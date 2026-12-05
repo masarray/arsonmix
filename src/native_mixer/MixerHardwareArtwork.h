@@ -1,0 +1,211 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#pragma once
+#include "MixerHardwareGeometry.h"
+#include <juce_gui_basics/juce_gui_basics.h>
+#include "NativeMixerArtworkBinary.h"
+#include <array>
+#include <cstdint>
+#include <optional>
+#include <stdexcept>
+
+namespace armix::native_mixer {
+// One cache per native mixer view owner. Construct on the message thread.
+// PNG decode, cell extraction and SVG parsing happen once, never in paint.
+class HardwareArtwork final {
+public:
+    HardwareArtwork()
+        : keys(load(NativeMixerArtworkBinary::keys_png,NativeMixerArtworkBinary::keys_pngSize)),
+          pfl(load(NativeMixerArtworkBinary::pfl_png,NativeMixerArtworkBinary::pfl_pngSize)),
+          silver(load(NativeMixerArtworkBinary::silver_png,NativeMixerArtworkBinary::silver_pngSize)),
+          rose(load(NativeMixerArtworkBinary::rose_png,NativeMixerArtworkBinary::rose_pngSize)),
+          pan(load(NativeMixerArtworkBinary::pan_png,NativeMixerArtworkBinary::pan_pngSize)),
+          gain(load(NativeMixerArtworkBinary::gain_png,NativeMixerArtworkBinary::gain_pngSize)),
+          grain(load(NativeMixerArtworkBinary::grain_png,NativeMixerArtworkBinary::grain_pngSize)),
+          route(svg(NativeMixerArtworkBinary::route_svg,NativeMixerArtworkBinary::route_svgSize)),
+          fx(svg(NativeMixerArtworkBinary::fx_svg,NativeMixerArtworkBinary::fx_svgSize)) {
+        if (keys.getWidth()!=228 || keys.getHeight()!=90 || pfl.getWidth()!=114 || pfl.getHeight()!=30)
+            throw std::runtime_error("Invalid hardware atlas dimensions");
+        for (int row=0;row<3;++row)
+            for(int col=0;col<4;++col)
+                keyCells[static_cast<size_t>(row*4+col)]=keys.getClippedImage({col*57,row*30,57,30}).createCopy();
+        for(int col=0;col<2;++col)
+            pflCells[static_cast<size_t>(col)]=pfl.getClippedImage({col*57,0,57,30}).createCopy();
+    }
+    HardwareArtwork(const HardwareArtwork&)=delete;
+    HardwareArtwork& operator=(const HardwareArtwork&)=delete;
+    const juce::Image& face(KeyKind kind, KeyFace state) const {
+        const auto c=cell(kind,state);
+        if(!c) throw std::invalid_argument("Invalid hardware key face");
+        return c->pflAtlas ? pflCells[static_cast<size_t>(c->column)]
+                           : keyCells[static_cast<size_t>(c->row*4+c->column)];
+    }
+    const juce::Image& cap(bool main) const noexcept {return main?rose:silver;}
+    const juce::Image& panCap() const noexcept {return pan;}
+    const juce::Image& gainKnob() const noexcept {return gain;}
+    // Same original tile, base and translucent tint stops as approved satin fader deck.
+    // Paint only when the panel cache is regenerated.
+    void drawFaderMetal(juce::Graphics& g,juce::Rectangle<int> bounds) const {
+        g.setColour(juce::Colour(0xff282b2e));g.fillRect(bounds);
+        g.setTiledImageFill(grain,bounds.getX(),bounds.getY(),1.0f);g.fillRect(bounds);
+        juce::ColourGradient tint(juce::Colour(0xe0232629),0,float(bounds.getY()),
+                                  juce::Colour(0xdd26292c),0,float(bounds.getBottom()),false);
+        tint.addColour(0.14,juce::Colour(0xd9292c2f));
+        tint.addColour(0.90,juce::Colour(0xd9292c2f));
+        g.setGradientFill(tint);g.fillRect(bounds);
+        g.setColour(juce::Colour(0x99060708));g.drawHorizontalLine(bounds.getY(),float(bounds.getX()),float(bounds.getRight()));
+    }
+    // Assembled /preview/ FX rack v2: original 256x128 grain under the
+    // same translucent material stops. Paint surfaces only; hitboxes stay
+    // with the strip, and no SVG/PNG decode or surface allocation happens here.
+    void drawRackPlate(juce::Graphics& g,juce::Rectangle<int> b)const{
+        if(b.isEmpty())return;
+        paintRackMaterial(g,b,0xff292c2f,0xc7303336,0xd9272a2d);
+        rackEdges(g,b,0xff141719,0xff202326,0xff505558,0xff080a0b);
+    }
+    void drawRackWell(juce::Graphics& g,juce::Rectangle<int> b)const{
+        if(b.isEmpty())return;
+        paintRackMaterial(g,b,0xff111416,0xe0111416,0xe0111416);
+        rackEdges(g,b,0xff080a0b,0xff232729,0xff484d50,0xff484d50);
+        g.setColour(juce::Colour(0x66060708));
+        g.drawHorizontalLine(b.getY()+1,float(b.getX()+1),float(b.getRight()-1));
+    }
+    void drawRackSlot(juce::Graphics& g,juce::Rectangle<int> b,bool effective)const{
+        if(b.isEmpty())return;
+        if(effective){
+            paintRackMaterial(g,b,0xff303336,0xc735383b,0xd9282b2e,
+                              juce::Colour(0xcf2e3134));
+            rackEdges(g,b,0xff555a5d,0xff54595c,0xff24282a,0xff080a0b);
+            g.setColour(juce::Colour(0x12ffffff));
+            g.drawHorizontalLine(b.getY()+1,float(b.getX()+2),float(b.getRight()-2));
+        }else{
+            paintRackMaterial(g,b,0xff202426,0xd9202426,0xd9202426);
+            rackEdges(g,b,0xff42484b,0xff393e41,0xff24282a,0xff080a0b);
+        }
+    }
+    // Same approved grain tile, elevated chassis and recessed utility well.
+    // Uses the already-decoded artwork; no secondary image cache/blur surfaces.
+    void drawUtilityMetal(juce::Graphics& g,juce::Rectangle<int> b,bool inset=false)const{
+        if(b.isEmpty())return;
+        juce::Graphics::ScopedSaveState state(g);
+        juce::ColourGradient tint(juce::Colour(inset?0xff22272b:0xff45494d),0,float(b.getY()),
+            juce::Colour(inset?0xff303539:0xff292e32),0,float(b.getBottom()),false);
+        tint.addColour(.19,juce::Colour(inset?0xff2b3034:0xff373c40));
+        g.setGradientFill(tint);g.fillRect(b);
+        g.setTiledImageFill(grain,b.getX(),b.getY(),inset?.24f:.42f);g.fillRect(b);
+        g.setColour(juce::Colour(inset?0xff151a1d:0xff797f83));g.drawRoundedRectangle(b.toFloat().reduced(.5f),4.f,1.f);
+        g.setColour(juce::Colour(inset?0x55000000:0x30ffffff));g.drawHorizontalLine(b.getY()+1,float(b.getX()+4),float(b.getRight()-4));
+    }
+    void drawFaderPocket(juce::Graphics& g,juce::Rectangle<float> bounds) const {
+        juce::Graphics::ScopedSaveState saved(g);
+        juce::Path mask;mask.addRoundedRectangle(bounds,3.0f);
+        g.reduceClipRegion(mask);
+        g.setColour(juce::Colour(0xff282b2d));g.fillRect(bounds);
+        g.setTiledImageFill(grain,int(bounds.getX()),int(bounds.getY()),1.0f);g.fillRect(bounds);
+        juce::ColourGradient tint(juce::Colour(0xdb232629),bounds.getX(),0,
+                                  juce::Colour(0xdb202326),bounds.getRight(),0,false);
+        tint.addColour(0.34,juce::Colour(0xb8303336));
+        tint.addColour(0.78,juce::Colour(0xca292c2f));
+        g.setGradientFill(tint);g.fillRect(bounds);
+        g.setColour(juce::Colour(0xff101316));g.drawRoundedRectangle(bounds.reduced(.5f),3,1);
+        g.setColour(juce::Colour(0xff51565a));
+        g.drawHorizontalLine(int(bounds.getBottom())-1,bounds.getX()+3,bounds.getRight()-3);
+    }
+    void drawRail(juce::Graphics& g, bool effects, juce::Rectangle<float> b) const {
+        (effects?fx:route)->drawWithin(g,b,juce::RectanglePlacement::centred,1.0f);
+    }
+    static void drawImage(juce::Graphics& g,const juce::Image& image,juce::Rectangle<float> b) {
+        g.drawImage(image,b,juce::RectanglePlacement::stretchToFit);
+    }
+    void drawKey(juce::Graphics& g,KeyKind kind,KeyFace state,Rect bounds) const {
+        const auto b=keyFaceBounds(bounds);
+        drawImage(g,face(kind,state),{b.x,b.y,b.w,b.h});
+    }
+private:
+    void paintRackMaterial(juce::Graphics& g,juce::Rectangle<int> b,std::uint32_t base,
+                           std::uint32_t top,std::uint32_t bottom,
+                           std::optional<juce::Colour> middle={})const{
+        juce::Graphics::ScopedSaveState state(g);
+        g.setColour(juce::Colour(base));g.fillRect(b);
+        g.setTiledImageFill(grain,b.getX(),b.getY(),1.f);g.fillRect(b);
+        if(top==bottom){g.setColour(juce::Colour(top));}
+        else{
+            juce::ColourGradient tint(juce::Colour(top),0,float(b.getY()),
+                juce::Colour(bottom),0,float(b.getBottom()),false);
+            if(middle)tint.addColour(.4,*middle);
+            g.setGradientFill(tint);
+        }
+        g.fillRect(b);
+    }
+    static void rackEdges(juce::Graphics& g,juce::Rectangle<int> b,
+                          std::uint32_t top,std::uint32_t left,
+                          std::uint32_t right,std::uint32_t bottom){
+        g.setColour(juce::Colour(left));
+        g.drawVerticalLine(b.getX(),float(b.getY()),float(b.getBottom()));
+        g.setColour(juce::Colour(right));
+        g.drawVerticalLine(b.getRight()-1,float(b.getY()),float(b.getBottom()));
+        g.setColour(juce::Colour(top));
+        g.drawHorizontalLine(b.getY(),float(b.getX()),float(b.getRight()));
+        g.setColour(juce::Colour(bottom));
+        g.drawHorizontalLine(b.getBottom()-1,float(b.getX()),float(b.getRight()));
+    }
+    static juce::Image load(const void* bytes,int size) {
+        auto image=juce::ImageFileFormat::loadFrom(bytes,static_cast<size_t>(size));
+        if(!image.isValid()) throw std::runtime_error("Invalid original hardware PNG");
+        return image;
+    }
+    static std::unique_ptr<juce::Drawable> svg(const char* bytes,int size) {
+        auto xml=juce::parseXML(juce::String::fromUTF8(bytes,size));
+        auto drawable=xml?juce::Drawable::createFromSVG(*xml):nullptr;
+        if(!drawable) throw std::runtime_error("Invalid source rail SVG");
+        return drawable;
+    }
+    const juce::Image keys,pfl,silver,rose,pan,gain,grain;
+    std::array<juce::Image,12> keyCells;
+    std::array<juce::Image,2> pflCells;
+    const std::unique_ptr<juce::Drawable> route,fx;
+};
+
+// Native button emits intent only. Accepted projection is the only setter
+// of the hardware face; no optimistic toggle, duplicate graph or fake ACK.
+// Caller owns channel identity/revision, pending lifetime and command routing.
+class HardwareKey final : public juce::Button {
+public:
+    HardwareKey(const HardwareArtwork& assets,KeyKind kind,juce::String label)
+        : juce::Button(label),artwork(assets),type(kind),
+          accepted(kind==KeyKind::tap?KeyFace::pre:KeyFace::off) {
+        setTitle(label);
+        setClickingTogglesState(false);
+        setWantsKeyboardFocus(true);
+    }
+    bool setAcceptedFace(KeyFace next) {
+        if(!cell(type,next)) return false;
+        if(next==accepted) return true;
+        accepted=next;
+        if(type!=KeyKind::tap)
+            setToggleState(next==KeyFace::on,juce::dontSendNotification);
+        repaint();
+        return true;
+    }
+    KeyFace acceptedFace() const noexcept {return accepted;}
+    void setIntentAvailable(bool available) {setEnabled(available);}
+protected:
+    void paintButton(juce::Graphics& g,bool hovered,bool pressed) override {
+        g.setOpacity(isEnabled()?1.0f:0.75f);
+        const auto r=getLocalBounds().toFloat();
+        artwork.drawKey(g,type,accepted,{r.getX(),r.getY(),r.getWidth(),r.getHeight()});
+        g.setOpacity(1.0f);
+        if (isEnabled() && (hovered || pressed)) {
+            g.setColour(pressed ? juce::Colour(0x30000000) : juce::Colour(0x12ffffff));
+            g.fillRoundedRectangle(r.reduced(3.0f, 4.0f), 3.0f);
+        }
+        if (hasKeyboardFocus(false)) {
+            g.setColour(juce::Colour(0xfff6ebc9));
+            g.fillRoundedRectangle(r.getCentreX() - 5.0f, r.getY() + 4.0f, 10.0f, 2.0f, 1.0f);
+        }
+    }
+private:
+    const HardwareArtwork& artwork; // cache outlives all controls
+    const KeyKind type;
+    KeyFace accepted;
+};
+}

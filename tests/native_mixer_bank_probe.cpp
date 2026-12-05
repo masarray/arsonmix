@@ -1,0 +1,741 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#include "NativeMixerPilotWindow.h"
+#include "NativeAuxiliaryPanels.h"
+#include "NativePlayerPanel.h"
+#include "NativeMidiPanel.h"
+#include <chrono>
+#if JUCE_LINUX
+#include <sys/resource.h>
+#endif
+#include <iostream>
+#include <cstdlib>
+using namespace armix::native_mixer;
+static void check(bool ok,const char* message){if(!ok){std::cerr<<message<<"\n";std::exit(1);}}
+int runBankProbe(int argc,char** argv){
+    juce::ScopedJuceInitialiser_GUI gui;
+    {
+        HardwareArtwork artwork;NativePerformancePanel perf(artwork);perf.setSize(850,410);
+        juce::var command;perf.dispatch=[&](const auto& q){command=q;};
+        perf.start(true);const auto id=perf.requestId();
+        check(perf.busy()&&command.getProperty("action",{})==juce::var("performanceBenchmark"),"native performance benchmark command");
+        check(!perf.receive(juce::JSON::parse(R"JSON({"requestId":"other","state":"COMPLETE"})JSON"))&&perf.busy(),"foreign performance receipt ignored");
+        auto receipt=juce::JSON::parse(R"JSON({"state":"COMPLETE","data":{"rows":[],"callback":{"calls":100}}})JSON");
+        receipt.getDynamicObject()->setProperty("requestId",id);
+        check(perf.receive(receipt)&&!perf.busy()&&perf.hasReport(),"native performance qualified completion");
+        perf.start(false);receipt.getDynamicObject()->setProperty("requestId",perf.requestId());receipt.getDynamicObject()->setProperty("state","DEVICE_CHANGED");
+        check(perf.receive(receipt)&&perf.hasReport(),"interrupted measurement preserves previous report");
+        perf.reset();check(!perf.busy()&&!perf.hasReport(),"performance close clears observation state");
+        NativeMidiPanel midi(artwork);midi.setSize(760,480);
+        auto projection=juce::JSON::parse(R"JSON({"schema":"arsonmix.midi-projection.v1","session":"9007199254740993","context":"9","revision":"7","phase":"idle"})JSON");
+        auto lease=midiAuxRequest(projection,"learn","12");check(lease.getProperty("expectedSessionId",{})==juce::var("9007199254740993")&&lease.getProperty("expectedMappingRevision",{})==juce::var("7"),"native MIDI exact lease");
+        check(!midiAuxRequest(juce::var{},"learn","12").isObject()&&midiAuxRequest(juce::var{},"list","13").isObject(),"MIDI commands require accepted projection");
+        midi.receive(projection);check(midi.createComponentSnapshot(midi.getLocalBounds()).isValid(),"native MIDI raster");
+        NativePlayerPanel player(artwork);player.setSize(480,610);
+        player.receive("arMixPlayerState",juce::JSON::parse(R"JSON({"schema":"arsonmix.player.v1","selected":0,"activeSetlist":0,"tracks":[{"id":0,"title":"Fixture"}],"transport":{"state":"STOPPED","durationSeconds":120,"currentSeconds":2,"volumePercent":50}})JSON"));
+        check(player.createComponentSnapshot(player.getLocalBounds()).isValid(),"native Player raster");
+        NativeSoundPadPanel pad(artwork);pad.setSize(460,450);
+        auto state=juce::JSON::parse(R"JSON({"epoch":"9007199254740993","pads":[{"id":0,"generation":"9007199254740995","ready":true,"loaded":true}]})JSON");
+        const auto trigger=soundPadTriggerRequest(state,0);
+        check(trigger.isObject()&&trigger.getProperty("epoch",{})==juce::var("9007199254740993")&&trigger.getProperty("generation",{})==juce::var("9007199254740995"),"soundpad exact epoch and generation");
+        state.getProperty("pads",{})[0].getDynamicObject()->setProperty("ready",false);
+        check(!soundPadTriggerRequest(state,0).isObject()&&!soundPadTriggerRequest(state,20).isObject(),"unready or invalid pad cannot trigger");
+        juce::Array<juce::var> pads;for(int i=0;i<20;++i){auto v=juce::var(new juce::DynamicObject());auto* o=v.getDynamicObject();o->setProperty("id",i);o->setProperty("generation","2");o->setProperty("label","Pad "+juce::String(i+1));o->setProperty("loaded",i<4);o->setProperty("ready",i<4);pads.add(v);}
+        state.getDynamicObject()->setProperty("pads",juce::var(pads));pad.receive(state);
+        {
+            SoundPadGlyphAtlas atlas;for(const auto& glyph:soundPadGlyphSources)check(atlas.find(glyph.id)!=nullptr,"original SoundPad SVG glyph parses");
+            check(atlas.find("unknown")==nullptr,"unknown SoundPad glyph rejected");
+            for(const int h:{420,450,480,620}){
+                pad.setSize(460,h);int count=0;
+                for(auto* child:pad.getChildren()){
+                    check(!child->getBounds().isEmpty()&&pad.getLocalBounds().contains(child->getBounds()),"SoundPad compact control geometry");
+                    check(!child->getBounds().intersects(pad.statusBounds()),"SoundPad status isolated from controls");
+                    if(auto* button=dynamic_cast<NativeSoundPadButton*>(child)){++count;check(button->hasGlyph(),"SoundPad icon available");}
+                }
+                check(count==20,"SoundPad 20 native icon pads");
+            }
+            pad.setSize(460,450);
+        }
+        perf.start(false);receipt.getDynamicObject()->setProperty("requestId",perf.requestId());receipt.getDynamicObject()->setProperty("state","COMPLETE");check(perf.receive(receipt),"performance raster receipt");
+        const auto capture=[&](juce::Component& c,const char* name){
+            for(auto* child:c.getChildren())check(!child->getBounds().isEmpty()&&c.getLocalBounds().contains(child->getBounds()),"auxiliary control bounds");
+            auto raster=c.createComponentSnapshot(c.getLocalBounds(),true,1.f);check(raster.isValid(),"auxiliary native raster");
+            if(argc>1){auto file=juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(argv[1])).getSiblingFile(name);check(!file.exists()||file.deleteFile(),"stale auxiliary raster");juce::FileOutputStream stream(file);check(stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(raster,stream),"auxiliary raster saved");}
+        };
+        capture(perf,"native-aux-performance.png");capture(pad,"native-aux-soundpad.png");capture(player,"native-aux-player.png");capture(midi,"native-aux-midi.png");
+    }
+    {
+        auto active=juce::JSON::parse(R"JSON({"driverReadbackStale":false,"open":true,"authorized":true,"deviceGeneration":42,"backend":"ASIO","captureDevice":"A","playbackDevice":"A"})JSON");
+        auto library=juce::JSON::parse(R"JSON({"revision":7,"readOnly":false,"entries":[]})JSON");
+        auto q=namedPresetRequest(active,library,true,"audioNamedProfileFile","OPEN",{});
+        check(q.isObject()&&q.getProperty("side",{})==juce::var("output")&&q.getProperty("revision",{})==juce::var(7)&&q.getProperty("deviceGeneration",{})==juce::var(42)&&q.getProperty("requestId",{}).toString().startsWith("io-file-"),"named profile exact native lease");
+        active.getDynamicObject()->setProperty("authorized",false);
+        check(!namedPresetRequest(active,library,false,"audioNamedPatchEdit","SAVE",{}).isObject(),"named preset unauthorized rejected");
+        active.getDynamicObject()->setProperty("authorized",true);
+        library.getDynamicObject()->setProperty("readOnly",true);
+        check(!namedPresetRequest(active,library,false,"audioNamedPatchEdit","SAVE",{}).isObject(),"named preset read-only preserved");
+        HardwareArtwork presetArtwork;NativePanelLook presetLook;NativeNamedPresetPanel panel;panel.setArtwork(&presetArtwork);panel.setLookAndFeel(&presetLook);panel.setSize(572,313);panel.setVisible(true);
+        juce::var request;panel.dispatch=[&](auto v){request=v;};panel.read();
+        check(panel.busy()&&request.getProperty("action",{})==juce::var("audioNamedPatchRead"),"native named read dispatch");
+        check(!panel.receive("arMixNamedPatchReadback",juce::JSON::parse(R"JSON({"requestId":"foreign"})JSON"))&&panel.busy(),"foreign receipt ignored");
+        auto receipt=juce::var(new juce::DynamicObject());receipt.getDynamicObject()->setProperty("requestId",request.getProperty("requestId",{}));
+        receipt.getDynamicObject()->setProperty("active",active);receipt.getDynamicObject()->setProperty("namedPatches",library);
+        check(panel.receive("arMixNamedPatchReadback",receipt)&&!panel.busy(),"correlated named library readback");
+        for(auto* child:panel.getChildren())check(!child->getBounds().isEmpty()&&panel.getLocalBounds().contains(child->getBounds()),"named preset controls fit panel");
+        auto raster=panel.createComponentSnapshot(panel.getLocalBounds(),true,1.f);
+        check(raster.isValid()&&raster.getWidth()==572&&raster.getHeight()==313,"named preset native raster");
+        if(argc>1){
+            auto file=juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(argv[1])).getSiblingFile("native-mixer-named-presets.png");
+            check(!file.exists()||file.deleteFile(),"stale named preset raster");
+            juce::FileOutputStream stream(file);check(stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(raster,stream),"named preset raster saved");
+        }
+    }
+    const auto snapshot=juce::JSON::parse(R"JSON({"schemaVersion":6,"workspaceGeneration":"4","globalFxBypassed":false,"device":{"epoch":"91"},"graph":{"revision":"25","rosterRevision":"9","mainChannelId":"18446744073709551615","capabilities":{"callbackOwnsChannelIds":true,"supportedOps":["SET_FADER","SET_MUTE","SET_SOLO","SET_PAN","SET_INPUT_GAIN","SET_WIRE_GAIN","APPLY_WIRE_TRANSACTION","SET_SEND_ENABLED","LOAD_INSERT","MOVE_INSERT","REMOVE_INSERT"]},"channels":[{"id":"9007199254740993","name":"Host","role":"INPUT","processingFormat":"MONO","primaryOutId":"18446744073709551615","source":{"label":"Input 1"},"controls":{"faderDb":0,"pan":0,"mute":false,"solo":false,"inputGainDb":0},"fxRackBypassed":false,"inserts":[{"name":"Parametric EQ","id":"exact-test-lease","catalogId":"armix.eq","bypassed":false}]},{"id":"12","name":"Music","role":"INPUT","processingFormat":"STEREO","primaryOutId":"18446744073709551615","controls":{"faderDb":-6,"pan":0,"mute":false,"solo":false},"fxRackBypassed":false,"inserts":[]},{"id":"18446744073709551615","name":"Master","role":"MAIN","processingFormat":"STEREO","controls":{"faderDb":0,"pan":0,"mute":false,"solo":false},"fxRackBypassed":false,"inserts":[]}],"edges":[{"edgeId":"9223372036854775808","from":"9007199254740993","to":"12","gainLinear":1,"enabled":true,"sendEnabled":true,"tap":"POST_FADER","primaryOutput":false}]},"telemetry":{"channelMeterGraphRevision":"25","channelMeterRmsPeak":{"9007199254740993":{"peakL":0.5,"peakR":0.5}}}})JSON");
+    auto p=MixerProjection::read(snapshot);check(p.has_value(),"canonical fixture");
+    {
+        auto offline=juce::JSON::parse(R"JSON({"schemaVersion":6,"workspaceGeneration":"4","graph":{"capabilities":{"callbackOwnsChannelIds":false}},"logicalMixer":{"schema":"arsonmix.native.logical-mixer.v1","authority":"LOGICAL_ONLY","physicalOutputAdmitted":false,"outputArmed":false,"readOnly":false,"graph":{"revision":"2","rosterRevision":"2","mainChannelId":"15","capabilities":{"callbackOwnsChannelIds":false,"supportedOps":["SET_FADER"]},"channels":[{"id":"1","name":"Saved Vocal","role":"INPUT","processingFormat":"MONO","primaryOutId":"15","controls":{"faderDb":-3,"pan":0,"mute":false,"solo":false},"inserts":[]},{"id":"15","name":"Main","role":"MAIN","processingFormat":"STEREO","controls":{"faderDb":0,"pan":0,"mute":true,"solo":false},"inserts":[]}],"edges":[{"edgeId":"1","from":"1","to":"15","gainLinear":1,"enabled":true,"sendEnabled":true,"primaryOutput":true,"tap":"SPLIT_PRE","tapStage":"PRE_FADER"}]}}})JSON");
+        auto q=MixerProjection::read(offline);
+        check(q&&q->logicalOnly&&!q->admitted&&q->channels.size()==2&&!q->allows(*q->find(1),"SET_FADER"),"actual logical schema read-only projection");
+        check(q->find(1)->peakL==-60&&q->edges.front().tap=="PRE_FADER","offline never invents PCM or legacy PRE tap");
+        NativeMixerBank bank;bank.setVisible(true);bank.setSize(626,866);bank.acceptSnapshot(offline);
+        check(bank.visibleStrips()==2&&bank.logicalOnly(),"offline workspace rendered as native strips");
+        auto* logical=offline.getProperty("logicalMixer",{}).getDynamicObject();
+        const auto token=juce::Uuid().toDashedString().toLowerCase();
+        logical->setProperty("workspaceToken",token);logical->setProperty("revision","2");
+        q=MixerProjection::read(offline);
+        check(q&&q->logicalOnly&&!q->admitted&&q->allows(*q->find(1),"SET_FADER"),"valid logical authority enables offline fader");
+        MixerIntentGate edit;
+        auto request=edit.begin(*q,1,"SET_FADER",-6.,10.);
+        check(request.isObject()&&request.getProperty("workspaceToken",{})==juce::var(token)&&request.getProperty("operation",{}).toString()=="SET_FADER"&&request.getProperty("deviceEpoch",{}).isVoid(),"logical request not physical");
+        auto ack=juce::var(new juce::DynamicObject());
+        ack.getDynamicObject()->setProperty("requestId",request.getProperty("requestId",{}));
+        ack.getDynamicObject()->setProperty("revision","3");ack.getDynamicObject()->setProperty("status","ACCEPTED");ack.getDynamicObject()->setProperty("physicalOutputAdmitted",false);
+        check(edit.acceptAck(ack),"logical ACK correlated");
+        edit.observe(*q,20.);check(edit.pending.has_value(),"old logical readback does not complete");
+        auto changed=*q;changed.revision=3;changed.roster=3;
+        for(auto& c:changed.channels)if(c.id==1)c.db=-6.;
+        edit.observe(changed,30.);check(!edit.pending&&edit.status=="Accepted","logical commit waits for matching readback");
+        request=edit.begin(changed,1,"SET_FADER",-8.,40.);
+        changed.logicalToken=juce::Uuid().toDashedString().toLowerCase();
+        edit.observe(changed,50.);check(!edit.pending&&edit.status!="Accepted","workspace switch invalidates logical edit");
+        offline.getProperty("logicalMixer",{}).getDynamicObject()->setProperty("outputArmed",true);
+        check(!MixerProjection::read(offline),"reject forged logical output authority");
+    }
+    {
+        // Same primary host component as the Windows FIELD, no fake browser
+        // state and no extra engine: exercise exclusive renderer visibility.
+        juce::Component compatibility;
+        NativeMixerHostSurface host(compatibility,[](auto){});
+        host.setSize(1440,900);host.setVisible(true);
+        check(!compatibility.isVisible()&&!host.nativeSurface().isVisible(),"no compatibility surface before native selection");
+        host.showNative(true);
+        check(!compatibility.isVisible()&&host.nativeSurface().isVisible(),"native primary exclusive");
+        juce::Button* mode=nullptr;juce::Button* panic=nullptr;
+        for(auto* child:host.getChildren())if(auto* button=dynamic_cast<juce::Button*>(child)){
+            if(button->getButtonText()=="COMPATIBILITY TOOLS")mode=button;
+            if(button->getButtonText()=="PANIC / STOP")panic=button;
+        }
+        check(mode&&panic&&panic->isVisible()&&panic->isEnabled(),"native compatibility and panic controls");
+        int stopped=0;host.onPanic=[&]{++stopped;};
+        const auto source=juce::Desktop::getInstance().getMainMouseSource();
+        const auto time=juce::Time::getCurrentTime();
+        const auto position=panic->getLocalBounds().getCentre().toFloat();
+        const auto event=[&](juce::ModifierKeys mods){return juce::MouseEvent(source,position,mods,0,0,0,0,0,panic,panic,time,position,time,1,false);};
+        auto& panicComponent=static_cast<juce::Component&>(*panic);
+        panicComponent.mouseDown(event(juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier)));
+        panicComponent.mouseUp(event({}));
+        host.showNative(false);
+        check(compatibility.isVisible()&&!host.nativeSurface().isVisible()&&panic->isVisible(),"explicit compatibility; panic retained");
+        host.showNative(true);
+        check(!compatibility.isVisible()&&host.nativeSurface().isVisible(),"return to native");
+        check(stopped==1,"panic callback independent of renderer");
+        for(int w:{680,720,960,1049,1050,1440,1680}){
+            host.setSize(w,900);
+            const auto mixer=host.nativeSurface().getBounds();
+            check(mixer.getY()==(w<1050?68:34),"adaptive native header preserves status");
+            std::vector<juce::Rectangle<int>> controls;
+            for(auto* child:host.getChildren())if(auto* b=dynamic_cast<juce::Button*>(child))if(b->isVisible()){
+                const auto bounds=b->getBounds();
+                check(!bounds.isEmpty()&&host.getLocalBounds().contains(bounds)&&bounds.getBottom()<=mixer.getY(),"header controls remain inside native header");
+                for(const auto& prev:controls)check(!prev.intersects(bounds),"header controls never overlap");
+                controls.push_back(bounds);
+            }
+            check(controls.size()==6,"all native header commands visible");
+        }
+    }
+    {
+        const auto inventory=juce::JSON::parse(R"JSON({"driverReadbackStale":false,"active":{"driverReadbackStale":false,"deviceGeneration":42,"open":true,"backend":"ASIO","captureDevice":"A","playbackDevice":"A","enabledInputs":[0,3],"enabledOutputs":[2,3]},"types":[{"name":"ASIO","separate":false,"inputs":["A","B"],"outputs":["A","B"]}]})JSON");
+        const auto same=nativeDeviceRequest(inventory,"ASIO","A","A",48000,256,"native-io-test");
+        check(same.isObject()&&same.getProperty("expectedDeviceGeneration",{})==juce::var(42),"native I/O exact generation");
+        const auto config=same.getProperty("config",{});
+        check(config.getProperty("enabledInputs",{}).getArray()->size()==2&&config.getProperty("enabledOutputs",{}).getArray()->getReference(0)==juce::var(2),"native I/O preserves inspected pins");
+        check(!nativeDeviceRequest(inventory,"ASIO","A","B",48000,256,"bad").isObject(),"duplex mismatch rejected");
+        const auto next=nativeDeviceRequest(inventory,"ASIO","B","B",48000,256,"new");
+        check(next.isObject()&&next.getProperty("config",{}).getProperty("sampleRate",{})==juce::var(0.)&&next.getProperty("config",{}).getProperty("enabledOutputs",{}).getArray()->isEmpty(),"new endpoint uses driver defaults");
+        auto stale=inventory.clone();stale.getDynamicObject()->setProperty("driverReadbackStale",true);
+        check(!nativeDeviceRequest(stale,"ASIO","A","A",48000,256,"stale").isObject(),"stalled driver cannot admit Apply");
+    }
+    {
+        auto live=snapshot.clone();
+        auto* root=live.getDynamicObject();
+        root->setProperty("mixerSession",juce::JSON::parse(R"JSON({"authority":"CHANNEL_ID","deviceEpoch":"91"})JSON"));
+        root->setProperty("device",juce::JSON::parse(R"JSON({"epoch":"91","backend":"ASIO","playbackDevice":"A","outputArmed":false,"enabledInputs":[0,1,3],"enabledOutputs":[0,1,2,3,4,5,6,7],"inputEndpoints":[{"port":0,"label":"L","active":true},{"port":1,"label":"R","active":true},{"port":3,"label":"Vocal","active":true},{"port":4,"label":"Unverified","active":true}],"outputEndpoints":[{"port":0,"label":"Main L","active":true},{"port":1,"label":"Main R","active":true},{"port":2,"label":"Monitor L","active":true},{"port":3,"label":"Monitor R","active":true},{"port":4,"label":"Ext L","active":true},{"port":5,"label":"Ext R","active":true},{"port":6,"label":"Reserved L","active":true},{"port":7,"label":"Reserved R","active":true}]})JSON"));
+        root->setProperty("physicalMainOutputs",juce::JSON::parse("[0,1]"));
+        root->setProperty("physicalMonitorOutputs",juce::JSON::parse("[2,3]"));
+        root->setProperty("logicalOutputRegistry",juce::JSON::parse(R"JSON({"ports":[{"bound":true,"playback":"A","backend":"ASIO","left":6,"right":7}]})JSON"));
+        root->setProperty("externalOutputs",juce::JSON::parse("[]"));
+        auto current=MixerProjection::read(live);check(current.has_value(),"physical projection fixture");
+        const auto id=9007199254740993ULL;
+        const auto inputs=physicalChoices(*current,live,id,false),outputs=physicalChoices(*current,live,id,true);
+        check(inputs.size()==5&&outputs.size()==2&&outputs[1].left==4&&outputs[1].right==5,"only enabled and unreserved physical endpoints");
+        check(physicalChoices(*current,live,current->main,false).empty(),"MAIN cannot patch input");
+        root->setProperty("driverReadbackStale",false);
+        auto* dev=live.getProperty("device",{}).getDynamicObject();
+        dev->setProperty("captureDevice","A");dev->setProperty("sampleRate",48000);
+        const auto active=namedRecallActive(live,true);
+        check(active.isObject()&&active.getProperty("inputNames",{})[3]==juce::var("Vocal")&&active.getProperty("inputNames",{})[4]==juce::var(""),"named recall uses only verified pins");
+        check(!namedRecallActive(live,false).isObject(),"named recall cannot grant authorization");
+        auto library=juce::JSON::parse(R"JSON({"revision":4,"readOnly":false,"entries":[{"id":"v","name":"Vocal mic","side":"input","backend":"ASIO","captureDevice":"A","playbackDevice":"A","mode":"MONO","left":3,"right":-1,"leftName":"Vocal","available":true},{"id":"o","name":"Ext stereo","side":"output","backend":"ASIO","captureDevice":"A","playbackDevice":"A","mode":"STEREO","left":4,"right":5,"leftName":"Ext L","rightName":"Ext R","available":true},{"id":"reserved","name":"Reserved","side":"output","backend":"ASIO","captureDevice":"A","playbackDevice":"A","mode":"STEREO","left":6,"right":7,"leftName":"Reserved L","rightName":"Reserved R","available":true}]})JSON");
+        const auto namedIn=namedRecallChoices(*current,live,id,false,library),namedOut=namedRecallChoices(*current,live,id,true,library);
+        check(namedIn.size()==1&&namedIn.front().physical.left==3&&namedOut.size()==1&&namedOut.front().physical.left==4,"named presets are exact admitted physical aliases");
+        auto renamed=library.clone();renamed.getProperty("entries",{})[0].getDynamicObject()->setProperty("leftName","wrong");
+        check(namedRecallChoices(*current,live,id,false,renamed).empty(),"renamed pin cannot recall");
+        renamed=library.clone();renamed.getDynamicObject()->setProperty("revision",5);
+        check(namedRecallChoices(*current,live,id,false,renamed).front()!=namedIn.front(),"library revision fences open popup");
+        root->setProperty("driverReadbackStale",true);
+        check(namedRecallChoices(*current,live,id,false,library).empty()&&!namedRecallActive(live,true).isObject(),"stale driver recall fails closed");
+        root->setProperty("driverReadbackStale",false);
+        const auto matrix=routingMatrixRows(*current,live,true);
+        check(matrix.size()==3&&matrix.front().id==id&&matrix.front().canInput&&matrix.front().canOutput&&matrix.front().canExternal&&matrix.front().output=="Master","matrix uses exact canonical identities");
+        check(matrix.back().external=="1/2"&&!matrix.back().canInput&&!matrix.back().canOutput&&!matrix.back().canExternal,"MAIN physical display only");
+        const auto busyMatrix=routingMatrixRows(*current,live,false);
+        check(!busyMatrix.front().canInput&&!busyMatrix.front().canOutput&&!busyMatrix.front().canExternal,"pending topology prevents matrix edits");
+        auto offlineMatrix=*current;offlineMatrix.admitted=false;offlineMatrix.logicalOnly=true;
+        const auto unavailable=routingMatrixRows(offlineMatrix,live,true);
+        check(unavailable.front().input=="Offline"&&unavailable.front().external=="Unavailable"&&!unavailable.front().canExternal,"offline cannot claim physical routing");
+        root->setProperty("logicalInputRegistry",juce::JSON::parse(R"JSON({"revision":"1","ports":[],"references":[]})JSON"));
+        LogicalIoIntent logical;
+        LogicalIoDraft q;q.operation="ADD";q.name="Vocal";q.format="MONO";
+        auto lr=logical.begin(*current,live,q,10);
+        check(lr.isObject()&&lr.getProperty("logicalRevision",{})==juce::var("1"),"logical intent revision");
+        auto la=juce::JSON::parse(R"JSON({"ok":true,"logicalRevision":"2","graphRevision":"25"})JSON");
+        la.getDynamicObject()->setProperty("requestId",lr.getProperty("requestId",{}));
+        check(logical.acceptAck(la),"logical ACK correlated");
+        logical.observe(*current,live,20);check(logical.pending.has_value(),"logical ACK not readback");
+        root->setProperty("logicalInputRegistry",juce::JSON::parse(R"JSON({"revision":"2","ports":[{"id":"101","name":"Vocal","format":"MONO","bound":false}],"references":[]})JSON"));
+        logical.observe(*current,live,30);check(!logical.pending&&logical.status=="Logical I/O verified","logical ADD exact accepted readback");
+        q.output=true;q.format="STEREO";
+        check(!logical.begin(*current,live,q,40).isObject(),"logical output edit fails closed without explicit mute proof");
+        LogicalIoDraft binding;binding.operation="BIND";binding.port="101";binding.format="MONO";binding.left=3;binding.leftName="wrong label";
+        check(!logicalEditAllowed(*current,live,binding),"logical binding requires verified exact pin identity");
+        binding.leftName="Vocal";check(logicalEditAllowed(*current,live,binding),"verified mono logical binding");
+        auto bindReq=logical.begin(*current,live,binding,50);
+        check(bindReq.isObject(),"logical binding request");
+        auto switched=*current;switched.workspace++;
+        logical.observe(switched,live,60);check(!logical.pending&&logical.status=="Logical I/O context changed","logical workspace fencing");
+        root->setProperty("physicalBusPatchSupported",true);root->setProperty("physicalBusOutputObserved",true);
+        root->setProperty("logicalOutputRegistry",juce::JSON::parse(R"JSON({"revision":"1","ports":[{"bound":true,"playback":"A","backend":"ASIO","left":6,"right":7}],"references":[]})JSON"));
+        const auto busOptions=busPairs(*current,live,false);
+        check(busOptions.size()==1&&busOptions[0].left==4&&busOptions[0].right==5,"bus remap excludes monitor and logical reservations");
+        PhysicalBusIntent bus;
+        auto busReq=bus.begin(*current,live,false,busOptions[0],busPairReadback(live,false).clone(),10);
+        check(busReq.isObject()&&busReq.getProperty("previousLeft",{})==juce::var(0)&&busReq.getProperty("confirmed",{})==juce::var(true),"bus exact previous pair and confirmation");
+        auto busAck=juce::JSON::parse(R"JSON({"ok":true})JSON");busAck.getDynamicObject()->setProperty("requestId",busReq.getProperty("requestId",{}));
+        check(bus.acceptAck(busAck),"bus correlated ACK");
+        bus.observe(*current,live,20);check(bus.pending.has_value(),"bus ACK not callback readback");
+        root->setProperty("physicalMainOutputs",juce::JSON::parse("[4,5]"));
+        bus.observe(*current,live,30);check(!bus.pending&&bus.status=="Bus mapping verified","bus readback accepted");
+        root->setProperty("physicalMainOutputs",juce::JSON::parse("[0,1]"));
+        const auto pins=pinRows(*current,live,true,{0,2,4,6},true);
+        check(pins.size()>=3&&pins[0].cells[0].face=="L"&&!pins[0].cells[1].enabled&&pins[0].cells[2].enabled&&!pins[0].cells[3].enabled,"physical matrix reserved pins and actual bus pair");
+        // Exercise real JUCE panels and retain runtime raster evidence.
+        {
+            NativeMixerBank bank;bank.setSize(720,866);bank.setVisible(true);
+            bank.onIntent=[](auto){};bank.acceptSnapshot(live);
+            NativeRoutingMatrix panel(bank);panel.setSize(960,460);panel.open();
+            auto activate=[](juce::Component& parent,const juce::String& label){
+                for(auto* child:parent.getChildren())if(auto* b=dynamic_cast<juce::TextButton*>(child))
+                    if(b->getButtonText()==label&&b->isVisible()){b->onClick();return true;}
+                return false;
+            };
+            auto render=[&](juce::Component& component,const char* filename){
+                auto raster=component.createComponentSnapshot(component.getLocalBounds(),true,1.f);
+                check(raster.isValid()&&raster.getWidth()==960&&raster.getHeight()==460,"native routing panel raster geometry");
+                if(argc<=1)return;
+                auto file=juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(argv[1])).getSiblingFile(filename);
+                check(!file.exists()||file.deleteFile(),"stale native routing evidence");
+                juce::FileOutputStream stream(file);check(stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(raster,stream),"native routing raster saved");
+            };
+            render(panel,"native-mixer-routing-overview.png");
+            check(activate(panel,"CROSSPOINTS"),"native crosspoint mode switch");render(panel,"native-mixer-crosspoints.png");
+            check(activate(panel,"PIN MATRIX"),"native physical matrix mode switch");render(panel,"native-mixer-pin-matrix.png");
+            check(activate(panel,"OVERVIEW"),"stable overview tab");
+            panel.hide();
+            NativeLogicalIoPanel logicalPanel(bank);logicalPanel.setSize(960,460);logicalPanel.open();
+            render(logicalPanel,"native-mixer-logical-inputs.png");
+            check(activate(logicalPanel,"OUTPUTS"),"native logical output mode switch");render(logicalPanel,"native-mixer-logical-outputs.png");
+            logicalPanel.hide();
+        }
+        PhysicalPatchIntent patch;
+        auto req=patch.begin(*current,live,id,true,outputs[1],100);
+        check(req.isObject()&&req.getProperty("confirmed",{})==juce::var(true)&&req.getProperty("channelId",{})==decimalText(id),"exact channel identity and explicit EXT intent");
+        auto ack=juce::JSON::parse(R"JSON({"ok":true,"channelId":"9007199254740993"})JSON");
+        ack.getDynamicObject()->setProperty("requestId",req.getProperty("requestId",{}));
+        check(patch.acceptAck(ack),"correlated EXT acknowledgement");
+        patch.observe(*current,live,200);check(patch.pending.has_value(),"ACK cannot establish physical readback");
+        root->setProperty("externalOutputs",juce::JSON::parse(R"JSON([{"channelId":"9007199254740993","physicalLeft":4,"physicalRight":5,"status":"PENDING"}])JSON"));
+        patch.observe(*current,live,300);check(patch.pending.has_value(),"pending callback must not settle");
+        root->setProperty("externalOutputs",juce::JSON::parse(R"JSON([{"channelId":"9007199254740993","physicalLeft":4,"physicalRight":5,"status":"ASSIGNED_SILENT"}])JSON"));
+        patch.observe(*current,live,400);check(!patch.pending&&physicalExtLabel(live,id)=="5/6 SILENT","silent physical assignment independently verified");
+        check(routingMatrixRows(*current,live,true).front().external=="5/6 SILENT","matrix reflects independent physical readback");
+        req=patch.begin(*current,live,id,true,outputs[0],500);
+        check(req.isObject()&&req.getProperty("left",{})==juce::var(-1)&&req.getProperty("right",{})==juce::var(-1),"EXT None exact removal");
+        auto source=patch.begin(*current,live,id,false,inputs[1],501);
+        check(!source.isObject(),"no duplicate physical transaction");
+        patch.invalidate();
+        source=patch.begin(*current,live,id,false,inputs[1],600);
+        check(source.isObject()&&source.getProperty("rosterRevision",{})==juce::var("9")&&source.getProperty("mode",{})==juce::var("MONO"),"native IN context");
+        auto changed=*current;changed.workspace++;
+        patch.observe(changed,live,601);check(!patch.pending,"workspace change invalidates intent");
+    }
+    check(p->globalFxBypassed==false&&p->allows(*p->find(p->main),"FX_RACK_POWER"),"canonical MAIN FX power admission");
+    check(fxPowerFace(false,false,false)==FxPowerFace::on&&fxPowerFace(false,true,false)==FxPowerFace::rackOff&&fxPowerFace(true,false,false)==FxPowerFace::rackOff&&fxPowerFace(false,false,true)==FxPowerFace::off&&fxPowerFace({},false,false)==FxPowerFace::unknown,"effective power state distinct from local slot preference");
+    check(p->main==UINT64_MAX&&p->channels[0].id==9007199254740993ULL,"uint64 identity");
+    const auto cross=crosspointRows(*p,{p->channels[0].id,p->channels[1].id,p->main},true);
+    check(cross.size()==2&&cross[0].cells[0]==CrosspointFace::unavailable&&cross[0].cells[1]==CrosspointFace::sendOn&&cross[0].cells[2]==CrosspointFace::empty,"crosspoint exact identities and accepted sends");
+    const auto disabledCross=crosspointRows(*p,{p->channels[1].id},false);
+    check(disabledCross[0].cells[0]==CrosspointFace::sendOn&&disabledCross[1].cells[0]==CrosspointFace::unavailable,"pending crosspoint preserves accepted face");
+    check(std::abs(p->channels[0].peakL+6.0206f)<.001f,"linear meter conversion");
+    {
+        auto power = *p;
+        auto& row = power.channels.front();
+        MixerIntentGate fx;
+        auto request = fx.begin(power, row.id, "FX_SLOT_POWER", true, 0, 0);
+        check(request.getProperty("insertId", {}).toString() == "exact-test-lease"
+              && request.getProperty("action", {}).toString() == "routingNativeFxInsertBypass",
+              "slot power uses installed instance, not catalog");
+        const auto receipt = [](const juce::var& command) {
+            auto accepted = std::make_unique<juce::DynamicObject>();
+            accepted->setProperty("requestId", command.getProperty("requestId", {}));
+            accepted->setProperty("channelId", command.getProperty("channelId", {}));
+            accepted->setProperty("bypassed", command.getProperty("value", {}));
+            accepted->setProperty("ok", true);
+            return juce::var(accepted.release());
+        };
+        check(fx.acceptAck(receipt(request)), "slot power receipt consumed");
+        fx.observe(power, 1);
+        check(fx.pending.has_value(), "slot waits for installed readback");
+        row.effects.front().instance = "replacement-test-lease";
+        row.effects.front().bypassed = true;
+        fx.observe(power, 2);
+        check(!fx.pending && fx.status == "FX insert changed", "replacement cannot settle old power");
+        auto rack = fx.begin(power, row.id, "FX_RACK_POWER", true, 3);
+        check(rack.getProperty("action", {}).toString() == "routingNativeFxRackBypass"
+              && fx.acceptAck(receipt(rack)), "rack power uses canonical rack handler");
+        fx.observe(power, 4);
+        check(fx.pending.has_value(), "rack waits for accepted state");
+        row.rackBypassed = true;
+        fx.observe(power, 5);
+        check(!fx.pending && fx.status == "Accepted", "rack settles without changing slot authority");
+        check(!fx.begin(power, row.id, "FX_SLOT_POWER", false, 6, 8).isObject(), "invalid slot unavailable");
+    }
+    {
+        auto rack=*p;
+        auto& row=rack.channels.front();
+        rack.ops.add(juce::String("MOVE_INSERT"));rack.ops.add(juce::String("REMOVE_INSERT"));rack.ops.add(juce::String("LOAD_INSERT"));
+        row.effects.push_back({"Second FX","second-lease",true});
+        MixerIntentGate edit;
+        auto move=edit.begin(rack,row.id,"MOVE_INSERT",fxMoveValue("exact-test-lease",row.id,1),0,0);
+        check(move.isObject(),"same-rack move admitted");
+        const auto payload=move.getProperty("payload",{});
+        check(payload.getProperty("instanceId",{}).toString()=="exact-test-lease","rack move exact instance");
+        check(payload.getProperty("toSlot",{}).isInt()&&int(payload.getProperty("toSlot",{}))==1,"rack move exact slot");
+        check(decimalId(payload.getProperty("toChannelId",{}))==std::optional<std::uint64_t>(row.id),"rack move exact destination");
+        const auto receipt=[&](const juce::var& request){
+            auto a=std::make_unique<juce::DynamicObject>();
+            a->setProperty("requestId",request.getProperty("requestId",{}));
+            a->setProperty("status","ACCEPTED");a->setProperty("deviceEpoch",decimalText(rack.epoch));
+            a->setProperty("graphRevision",decimalText(rack.revision+1));a->setProperty("rosterRevision",decimalText(rack.roster));
+            return juce::var(a.release());
+        };
+        check(edit.acceptAck(receipt(move)),"move ACK");
+        ++rack.revision;edit.observe(rack,1);check(edit.pending.has_value(),"unchanged order not settled");
+        std::swap(row.effects[0],row.effects[1]);edit.observe(rack,2);
+        check(!edit.pending&&edit.status=="Accepted","move exact ordered readback");
+        check(!edit.begin(rack,row.id,"REMOVE_INSERT","wrong-lease",3,1).isObject(),"stale remove rejected");
+        auto remove=edit.begin(rack,row.id,"REMOVE_INSERT","exact-test-lease",3,1);
+        check(remove.isObject()&&edit.acceptAck(receipt(remove)),"remove ACK");
+        ++rack.revision;edit.observe(rack,4);check(edit.pending.has_value(),"remove waits for producer");
+        row.effects.pop_back();edit.observe(rack,5);
+        check(!edit.pending&&edit.status=="Accepted","remove exact rack readback");
+        auto& target=rack.channels[1];
+        auto cross=edit.begin(rack,row.id,"MOVE_INSERT",fxMoveValue("second-lease",target.id,0),6,0);
+        check(cross.isObject()&&edit.acceptAck(receipt(cross)),"cross rack move admitted");
+        ++rack.revision;auto item=row.effects.front();row.effects.clear();
+        edit.observe(rack,7);check(edit.pending.has_value(),"source absence alone cannot settle move");
+        target.effects.push_back(item);edit.observe(rack,8);
+        check(!edit.pending&&edit.status=="Accepted","cross move both racks read back");
+        auto load=edit.begin(rack,row.id,"LOAD_INSERT",juce::String("armix.eq"),9,0);
+        check(load.isObject()&&load.getProperty("payload",{}).getProperty("catalogId",{}).toString()=="armix.eq","load canonical catalog");
+        check(edit.acceptAck(receipt(load)),"load ACK");
+        ++rack.revision;row.effects.push_back({"Wrong catalog","new-lease",false,"other"});
+        edit.observe(rack,10);check(edit.pending.has_value(),"wrong catalog cannot settle");
+        row.effects.front().catalog="armix.eq";edit.observe(rack,11);
+        check(!edit.pending&&edit.status=="Accepted","load exact catalog and new instance read back");
+        check(edit.begin(rack,rack.main,"LOAD_INSERT",juce::String("armix.eq"),12,0).isObject(),"MAIN FX admission independent of master scalar");
+        edit.invalidate();
+        row.effects.front().instance="second-lease";
+        FxEditorIntent editor;
+        auto open=editor.begin(rack,row.id,0,"second-lease",6);
+        check(open.getProperty("action",{})==juce::var("routingFxEditor")&&
+              open.getProperty("instanceId",{})==juce::var("second-lease"),"editor canonical lease");
+        check(edit.begin(rack,row.id,"SET_FADER",-2.,7).isObject(),"editor does not block scalar gate");
+        auto ack=std::make_unique<juce::DynamicObject>();ack->setProperty("requestId",open.getProperty("requestId",{}));
+        ack->setProperty("instanceId","second-lease");ack->setProperty("ok",true);
+        check(editor.acceptAck(juce::var(ack.release()))&&editor.status=="FX editor opened","editor presentation receipt");
+        check(!editor.begin(rack,row.id,0,"old-lease",8).isObject(),"stale editor unavailable");
+        check(editor.begin(rack,row.id,0,"second-lease",8).isObject(),"editor reopen");
+        ++rack.workspace;editor.observe(rack,9);check(!editor.pending,"editor workspace fence");
+    }
+    {
+        const auto catalog=juce::JSON::parse(R"JSON({"builtIns":[{"id":"eq","name":"Parametric EQ","category":"EQ","showInPicker":true},{"id":"hidden","name":"Old FX","showInPicker":false}],"items":[{"id":"waves","name":"R Vox","vendor":"Waves","category":"Dynamics","favorite":true},{"id":"waves","name":"Duplicate"}],"scanning":false})JSON");
+        const auto choices=readFxChoices(catalog);
+        check(choices.size()==2&&choices.front().id=="waves","catalog exact ID dedup and favorite ordering");
+        const auto matches=filterFxChoices(choices,"waves dynamics",1);
+        check(matches.size()==1&&choices[matches.front()].id=="waves","catalog multi-term search");
+        check(filterFxChoices(choices,"",2).size()==1&&filterFxChoices(choices,"",4).size()==1,"catalog type and favorite filters");
+        auto scanning=juce::JSON::parse(juce::JSON::toString(catalog));
+        scanning.getDynamicObject()->setProperty("scanning",true);
+        check(readFxChoices(scanning).size()==1,"busy scanner does not admit VST3 picker rows");
+        if(argc>1){
+            NativeFxCatalogPicker picker("Add FX · Host",choices,false,[](auto){});
+            auto image=picker.createComponentSnapshot(picker.getLocalBounds(),true,1.f);
+            auto output=juce::File(argv[1]).getSiblingFile("native-mixer-catalog-picker.png");
+            check(!output.exists()||output.deleteFile(),"stale picker capture");
+            juce::FileOutputStream stream(output);check(stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(image,stream),"catalog picker capture");
+        }
+        auto rack=*p;rack.ops.add("LOAD_INSERT");rack.ops.add("REMOVE_INSERT");
+        FxRackFileIntent file;
+        const auto id=rack.channels.front().id;
+        check(!file.begin(rack,id,"DEACTIVATE",0,"wrong").isObject(),"archive exact instance fence");
+        auto request=file.begin(rack,id,"SAVE_SINGLE",0,"exact-test-lease");
+        check(request.isObject()&&request.getProperty("action",{}).toString()=="fxRackFile"&&
+              request.getProperty("instanceId",{}).toString()=="exact-test-lease","archive canonical request");
+        check(decimalId(request.getProperty("channelId",{}))==std::optional<std::uint64_t>(id),"archive uint64 identity");
+        auto receipt=std::make_unique<juce::DynamicObject>();
+        for(auto* key:{"requestId","operation","channelId"})receipt->setProperty(key,request.getProperty(key,{}));
+        receipt->setProperty("phase","CHOOSER");
+        const juce::var response(receipt.release());
+        check(file.acceptAck(response)&&file.pending,"chooser not terminal");
+        ++rack.revision;file.observe(rack);check(file.pending.has_value(),"archive survives valid publication");
+        response.getDynamicObject()->setProperty("phase","CANCELLED");
+        check(file.acceptAck(response)&&!file.pending,"archive cancellation terminal");
+        check(file.begin(rack,id,"OPEN").isObject(),"archive open admitted");
+        ++rack.workspace;file.observe(rack);check(!file.pending,"archive workspace fence");
+    }
+    MixerIntentGate gate;auto r=gate.begin(*p,p->channels[0].id,"SET_FADER",-3.,1);
+    check(r.isObject()&&r.getProperty("targetChannelId","").toString()=="9007199254740993","exact intent identity");
+    check(!gate.begin(*p,p->main,"SET_FADER",0.,1).isObject(),"pending fenced");
+    auto ack=std::make_unique<juce::DynamicObject>();ack->setProperty("requestId",r.getProperty("requestId",{}));ack->setProperty("status","ACCEPTED");ack->setProperty("deviceEpoch","91");ack->setProperty("graphRevision","25");ack->setProperty("rosterRevision","9");
+    check(gate.acceptAck(juce::var(ack.release()))&&gate.pending.has_value(),"ack is not readback");
+    gate.observe(*p,2);check(gate.pending.has_value(),"wrong value cannot complete");p->channels[0].db=-3;gate.observe(*p,3);check(!gate.pending,"later readback completes");
+    check(!gate.begin(*p,p->main,"SET_FADER",0.,4).isObject(),"MAIN unsupported fenced");
+    check(gate.begin(*p,p->channels[0].id,"SET_WIRE_GAIN",-6.,4,p->edges[0].id).isObject(),"SOF edge intent");
+    p->epoch++;gate.observe(*p,5);check(!gate.pending,"epoch fence");
+    auto edge=p->edges.front();auto remove=gate.begin(*p,edge.from,"WIRE_REMOVE",{},6,edge.id);
+    check(remove.isObject()&&remove.getProperty("operation","").toString()=="APPLY_WIRE_TRANSACTION","wire transaction translation");
+    check(remove.getProperty("payload",{}).getProperty("changes",{})[0].getProperty("edgeId","").toString()==decimalText(edge.id),"exact remove identity");
+    auto receipt=std::make_unique<juce::DynamicObject>();receipt->setProperty("requestId",remove.getProperty("requestId",{}));receipt->setProperty("status","ACCEPTED");receipt->setProperty("deviceEpoch",decimalText(p->epoch));receipt->setProperty("graphRevision","26");receipt->setProperty("rosterRevision","10");
+    check(gate.acceptAck(juce::var(receipt.release())),"topology ACK");
+    p->revision=26;p->roster=10;gate.observe(*p,7);check(gate.pending.has_value(),"wire still present");
+    p->edges.clear();gate.observe(*p,8);check(!gate.pending&&gate.status=="Accepted","accepted remove readback");
+    check(gate.begin(*p,edge.from,"WIRE_CONNECT",decimalText(edge.to),9).isObject(),"connect intent");
+    gate.invalidate();check(!gate.begin(*p,edge.from,"WIRE_CONNECT",decimalText(p->main),10).isObject(),"no decorative MAIN wire");
+    p->edges.push_back(edge);
+    check(gate.begin(*p,edge.from,"SET_SEND_ENABLED",false,11,edge.id).isObject(),"send OFF does not delete wire");
+    gate.invalidate();
+    for(auto& c:p->channels)if(c.id==edge.from)c.out=p->main;
+    EdgeView primary{100,edge.from,p->main,1,true,true,true,"POST_FADER"};
+    p->edges.push_back(primary);
+    auto clear=gate.begin(*p,edge.from,"WIRE_CLEAR_PRIMARY",{},11.1,primary.id);
+    check(clear.isObject()&&clear.getProperty("payload",{}).getProperty("changes",{})[0].getProperty("op","").toString()=="REMOVE","clear exact primary edge");
+    gate.invalidate();
+    check(!gate.begin(*p,edge.from,"WIRE_CLEAR_PRIMARY",{},11.2,edge.id).isObject(),"parallel send cannot clear primary");
+    check(gate.begin(*p,edge.from,"WIRE_ROUTE_ONLY",decimalText(edge.to),11.3).isObject(),"primary route-only gateway");
+    gate.invalidate();
+    // Actual MAIN/PFL transport identity and subsequent receipt settlement.
+    p->mainAvailable=true;p->legacyRevision=3;
+    auto master=gate.begin(*p,p->main,"SET_FADER",-2.,12);
+    check(master.getProperty("action","").toString()=="routingM4Control"&&master.getProperty("parameter","").toString()=="masterGain","MAIN uses physical host gateway");
+    auto masterAck=std::make_unique<juce::DynamicObject>();masterAck->setProperty("requestId",master.getProperty("requestId",{}));masterAck->setProperty("ok",true);
+    masterAck->setProperty("channel",-1);masterAck->setProperty("parameter","masterGain");masterAck->setProperty("deviceEpoch",decimalText(p->epoch));masterAck->setProperty("routingRevision","3");
+    check(gate.acceptAck(juce::var(masterAck.release()))&&gate.pending,"MAIN ACK waits for readback");
+    gate.observe(*p,13);check(gate.pending.has_value(),"MAIN old value");
+    for(auto& c:p->channels)if(c.id==p->main)c.db=-2;
+    gate.observe(*p,14);check(!gate.pending&&gate.status=="Accepted","MAIN accepted readback");
+    check(!gate.begin(*p,edge.from,"SET_PFL",true,15).isObject(),"PFL unavailable without monitor");
+    p->pflAvailable=true;p->pflEligible.insert(edge.from);
+    auto cue=gate.begin(*p,edge.from,"SET_PFL",true,16);
+    check(cue.getProperty("action","").toString()=="routingNativePfl","PFL uses monitor gateway");
+    auto cueAck=std::make_unique<juce::DynamicObject>();cueAck->setProperty("requestId",cue.getProperty("requestId",{}));cueAck->setProperty("ok",true);
+    check(gate.acceptAck(juce::var(cueAck.release()))&&gate.pending,"PFL ACK waits for callback");
+    p->pflRequested=edge.from;gate.observe(*p,17);check(gate.pending.has_value(),"PFL requested is not applied");
+    p->pflSettled=true;p->pflApplied=edge.from;gate.observe(*p,18);check(!gate.pending&&gate.status=="Accepted","PFL callback readback");
+    NativeMixerBank bank;
+    bank.setVisible(true); // Component hit-testing requires visibility even offscreen.
+    bank.setBounds(0,0,626,866);
+    bank.acceptSnapshot(snapshot);
+    check(bank.visibleStrips()==3,"bank and MAIN");
+    {
+        NativeMixerBank interlock;
+        interlock.setVisible(true);interlock.setSize(626,866);
+        interlock.acceptSnapshot(snapshot);
+        NativeMixerStrip* host=nullptr;
+        for(auto* child:interlock.getChildren())if(auto* strip=dynamic_cast<NativeMixerStrip*>(child))
+            if(strip->identity()==9007199254740993ULL)host=strip;
+        check(host!=nullptr,"structural/scalar fixture");
+        NativeFaderPanel* fader=nullptr;
+        for(auto* child:host->getChildren())if(auto* f=dynamic_cast<NativeFaderPanel*>(child))fader=f;
+        check(fader!=nullptr,"fader target");
+        std::vector<juce::var> sent;
+        interlock.onIntent=[&](juce::var command){sent.push_back(command);};
+        auto area=host->row(Row::effects).reduced(6,5).withTrimmedTop(27);
+        const auto pos=juce::Point<float>(float(area.getRight()-10),float(area.getY()+NativeMixerStrip::fxRowHeight/2));
+        const auto source=juce::Desktop::getInstance().getMainMouseSource();
+        const auto time=juce::Time::getCurrentTime();
+        host->mouseDown(juce::MouseEvent(source,pos,juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier),0,0,0,0,0,host,host,time,pos,time,1,false));
+        check(sent.size()==1,"one rack mutation dispatched");
+        check(fader->keyPressed(juce::KeyPress(juce::KeyPress::downKey)),"fader accepts local gesture during rack edit");
+        check(sent.size()==1,"scalar held behind rack transaction");
+        auto ack=std::make_unique<juce::DynamicObject>();
+        ack->setProperty("requestId",sent.front().getProperty("requestId",{}));
+        ack->setProperty("status","REJECTED");
+        check(interlock.acceptAck(juce::var(ack.release())),"rack rejection correlated");
+        check(sent.size()==1,"ACK alone does not release scalar");
+        interlock.acceptSnapshot(snapshot);
+        check(sent.size()==2,"fresh authoritative snapshot releases queued scalar");
+    }
+    const auto findButton = [&](const juce::String& name) -> juce::Button* {
+        for (auto* child : bank.getChildren())
+            if (child->getName() == name)
+                return dynamic_cast<juce::Button*>(child);
+        return nullptr;
+    };
+    auto* routeRail = findButton("Input/output section");
+    auto* effectsRail = findButton("FX rack or gain section");
+    auto* wireRail = findButton("Wire section");
+    auto* gainMode = findButton("GAIN");
+    check(routeRail && effectsRail && wireRail && gainMode, "rail and toolbar buttons exist");
+    check(routeRail->getWantsKeyboardFocus() && effectsRail->getWantsKeyboardFocus()
+          && wireRail->getWantsKeyboardFocus(), "rail supports focus traversal");
+    const auto checkRail = [&](juce::Button& button, Row row) {
+        const auto layout = solveLayout(bank.getHeight() - 62, bank.foldState(), bank.getHeight() < 800);
+        auto expected = juce::Rectangle<int>{0, 42 + int(layout.top(row)), 27, int(layout.height(row))};
+        check(button.getBounds() == expected, "rail row geometry");
+        check(bank.getComponentAt(expected.getCentre()) == &button, "rail pointer reaches button");
+        for (auto* child : bank.getChildren())
+            if (auto* strip = dynamic_cast<NativeMixerStrip*>(child))
+                check(strip->row(row).translated(0, strip->getY()).getVerticalRange()
+                      == expected.getVerticalRange(), "rail aligned with strip and MAIN");
+    };
+    const auto click = [](juce::Component& button) {
+        const auto source = juce::Desktop::getInstance().getMainMouseSource();
+        const auto position = button.getLocalBounds().getCentre().toFloat();
+        const auto time = juce::Time::getCurrentTime();
+        const auto event = [&](juce::ModifierKeys mods) {
+            return juce::MouseEvent(source, position, mods, 0, 0, 0, 0, 0, &button, &button,
+                                    time, position, time, 1, false);
+        };
+        button.mouseDown(event(juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier)));
+        button.mouseUp(event({}));
+    };
+    {
+        // Actual component geometry: a compact strip must not hide the
+        // fifth through eighth insert from pointer/keyboard navigation.
+        auto rack=*p;auto& row=rack.channels.front();row.effects.clear();
+        for(int i=0;i<8;++i)row.effects.push_back({"FX "+juce::String(i+1),"instance-"+juce::String(i+1),false,"armix.eq"});
+        HardwareArtwork artwork;
+        {
+            // Paint the same materials as the strip. Keep the raised
+            // edge and visible grain, not a flat or washed-out fallback.
+            juce::Image raster(juce::Image::RGB,132,122,true);
+            juce::Graphics g(raster);
+            artwork.drawRackWell(g,{0,0,132,122});
+            artwork.drawRackSlot(g,{3,12,126,30},true);
+            artwork.drawRackSlot(g,{3,44,126,30},false);
+            const auto pixel=[&](int x,int y){return raster.getPixelAt(x,y).getRed();};
+            check(pixel(90,12)>pixel(90,41)+55,"active slot directional bevel");
+            check(pixel(90,44)>pixel(90,73)+35,"bypass slot keeps dark metal bevel");
+            check(pixel(90,12)>pixel(90,44)+10,"active and bypass hardware distinguishable");
+            check(pixel(90,26)>pixel(90,88)+10&&pixel(90,88)<32,"rack well remains recessed");
+            int lo=255,hi=0;
+            for(int y=88;y<112;++y)for(int x=20;x<110;++x){
+                const int v=pixel(x,y);lo=juce::jmin(lo,v);hi=juce::jmax(hi,v);
+            }
+            check(hi>lo&&hi-lo<18,"original grain retained, no raised sheen in well");
+        }
+        juce::String operation,identity;std::uint64_t actionSlot=99;
+        NativePanelLook scrollLook;
+        NativeMixerStrip strip(artwork,[&](auto id,auto op,auto v,auto slot,auto){check(id==row.id,"FX action channel");operation=op;identity=v.toString();actionSlot=slot;},[](auto){},scrollLook);
+        const auto layout=solveLayout(610,{true,true,true,ProcessingView::effects},true);
+        strip.setVisible(true);strip.setBounds(0,0,149,int(layout.extent()));
+        strip.setLayout(layout,{true,true,true,ProcessingView::effects});
+        strip.bind(rack,row,false,false,0);
+        std::uint64_t accessed=0;std::size_t clicked=99;
+        strip.onFxRack=[&](auto id){accessed=id;};
+        strip.onFxSlot=[&](auto id,auto slot,auto token,bool popup){
+            check(id==row.id&&!popup&&token==row.effects[slot].instance,"scroll hit exact FX identity");clicked=slot;
+        };
+        juce::Button* access=nullptr;
+        for(auto* child:strip.getChildren())if(child->getName()=="FX Rack access")access=dynamic_cast<juce::Button*>(child);
+        check(access&&access->isVisible()&&access->isEnabled()&&access->getWantsKeyboardFocus(),"full rack keyboard menu target");
+        click(*access);check(accessed==row.id,"count opens exact channel rack");
+        auto area=strip.row(Row::effects).reduced(6,5).withTrimmedTop(27);
+        const int capacity=(area.getHeight()+NativeMixerStrip::fxRowGap)/NativeMixerStrip::fxPitch;
+        check(capacity>0&&capacity<8,"compact fixture overflows");
+        juce::ScrollBar* scroll=nullptr;
+        for(auto* child:strip.getChildren())if(child->getName()=="FX rack scrollbar")scroll=dynamic_cast<juce::ScrollBar*>(child);
+        check(scroll&&scroll->isVisible()&&scroll->getWantsKeyboardFocus(),"overflow has interactive focusable scrollbar");
+        check(scroll->getBounds().getWidth()==12&&area.contains(scroll->getBounds()),"compact reserved scrollbar lane");
+        check(scroll->getCurrentRangeSize()==capacity&&scroll->getMaximumRangeLimit()==8.0,"thumb reflects visible rows");
+        const auto lane=scroll->getBounds();
+        const auto source=juce::Desktop::getInstance().getMainMouseSource();
+        const auto time=juce::Time::getCurrentTime();
+        const auto event=[&](juce::Point<float> position,juce::ModifierKeys mods){
+            return juce::MouseEvent(source,position,mods,0,0,0,0,0,&strip,&strip,time,position,time,1,false);
+        };
+        juce::MouseWheelDetails wheel{};wheel.deltaY=-1.0f;
+        for(int i=0;i<12;++i)strip.mouseWheelMove(event(area.getCentre().toFloat(),{}),wheel);
+        check(scroll->getCurrentRangeStart()==8-capacity,"wheel synchronizes thumb to bottom");
+        const juce::Point<float> last{float(area.getX()+45),float(area.getY()+(capacity-1)*NativeMixerStrip::fxPitch+NativeMixerStrip::fxRowHeight/2)};
+        strip.mouseDown(event(last,juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier)));
+        check(clicked==7,"eighth FX reachable by local scroll");
+        strip.mouseDown(event({float(lane.getX()-12),last.y},juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier)));
+        check(operation=="REMOVE_INSERT"&&identity==row.effects[7].instance&&actionSlot==7,"remove hit exact eighth insert");
+        strip.mouseDown(event({float(area.getX()+10),last.y},juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier)));
+        check(operation=="FX_SLOT_POWER"&&actionSlot==7,"power hit separate from editor and remove");
+        operation.clear();clicked=99;
+        strip.mouseDown(event(lane.getCentre().toFloat(),juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier)));
+        check(operation.isEmpty()&&clicked==99,"scrollbar lane cannot invoke insert commands");
+        scroll->setCurrentRangeStart(0.0,juce::sendNotificationSync);
+        strip.mouseDown(event({last.x,float(area.getY()+NativeMixerStrip::fxRowHeight/2)},juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier)));
+        check(clicked==0,"thumb navigation synchronizes insert hit testing");
+        for(int i=0;i<12;++i)strip.mouseWheelMove(event(area.getCentre().toFloat(),{}),wheel);
+        if(argc>1){
+            auto image=strip.createComponentSnapshot(strip.getLocalBounds(),true,1.f);
+            auto output=juce::File(argv[1]).getSiblingFile("native-mixer-rack-detail.png");
+            check(!output.exists()||output.deleteFile(),"stale rack detail");
+            juce::FileOutputStream stream(output);check(stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(image,stream),"rack detail capture");
+        }
+        strip.setLayout(solveLayout(610,{true,false,true,ProcessingView::effects},true),{true,false,true,ProcessingView::effects});
+        check(!access->isVisible()&&!scroll->isVisible(),"folded FX rack controls hidden");
+        row.effects.resize(1);
+        strip.setLayout(layout,{true,true,true,ProcessingView::effects});strip.bind(rack,row,false,false,0);
+        check(!scroll->isVisible(),"no scrollbar when all rows fit");
+        for(int i=1;i<capacity;++i)row.effects.push_back({"FX "+juce::String(i+1),"instance-"+juce::String(i+1),false,"armix.eq"});
+        strip.bind(rack,row,false,false,0);
+        check(scroll->isVisible()&&scroll->getMaximumRangeLimit()==capacity+1,"Add FX row counts toward overflow");
+        strip.setLayout(layout,{true,true,true,ProcessingView::gain});
+        check(!scroll->isVisible(),"gain view has no FX scrollbar");
+    }
+    for (int i = 0; i < 12; ++i) {
+        bank.setSize(i % 2 ? 750 : 626, i % 2 ? 760 : 866);
+        const auto routeWasExpanded = bank.foldState().route;
+        click(*routeRail);
+        check(routeRail->getToggleState() == bank.foldState().route
+              && bank.foldState().route != routeWasExpanded, "I/O click toggles the shared state");
+        checkRail(*routeRail, Row::route);
+        const auto wireWasExpanded = bank.foldState().wire;
+        click(*wireRail);
+        check(wireRail->getToggleState() == bank.foldState().wire
+              && bank.foldState().wire != wireWasExpanded, "WIRE click toggles the shared state");
+        checkRail(*wireRail, Row::wire);
+        gainMode->onClick();
+        check(bank.foldState().view == ProcessingView::gain, "toolbar selects gain");
+        const auto wasExpanded = bank.foldState().effects;
+        click(*effectsRail);
+        check(bank.foldState().view == ProcessingView::gain && bank.foldState().effects != wasExpanded,
+              "processing rail folds current mode");
+        checkRail(*effectsRail, Row::effects);
+    }
+    bank.setSize(626, 866);
+    bank.setFold({}, false);
+    if(argc>1){
+        auto image=bank.createComponentSnapshot(bank.getLocalBounds(),true,1.f);
+        auto file=juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(argv[1]));
+        check(!file.exists()||file.deleteFile(),"stale render");
+        juce::FileOutputStream stream(file);check(stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(image,stream),"bank render");
+    }
+    // Ten-channel fixture for offscreen workload and geometry; NOT field PCM.
+    auto full=juce::JSON::parse(juce::JSON::toString(snapshot,false));
+    auto rows=full.getProperty("graph",{}).getProperty("channels",{});
+    auto* channels=rows.getArray();
+    const std::array<juce::String,8> names{"Sound FX","Music Bed","Vocal 1","Vocal 2","Guitar","Keyboard","Playback","Ambience"};
+    const std::array<const char*,10> colours{"#2386a8","#a34560","#bc6a26","#ad923c","#38955d","#1c8f80","#227b9d","#2459a8","#743f94","#8f367c"};
+    juce::Array<juce::var> styles;
+    for(std::size_t i=0;i<names.size();++i){
+        auto c=juce::JSON::parse(juce::JSON::toString((*channels)[1],false));
+        c.getDynamicObject()->setProperty("id",decimalText(30+i));
+        c.getDynamicObject()->setProperty("name",names[i]);
+        channels->insert(2+int(i),c);
+    }
+    for(int i=0;i<10;++i){
+        auto a=std::make_unique<juce::DynamicObject>();
+        a->setProperty("id",(*channels)[i].getProperty("id",{}));
+        a->setProperty("color",colours[std::size_t(i)]);
+        a->setProperty("name",(*channels)[i].getProperty("name",{}));styles.add(juce::var(a.release()));
+    }
+    auto appearance=std::make_unique<juce::DynamicObject>();appearance->setProperty("entries",juce::var(styles));
+    full.getDynamicObject()->setProperty("channelAppearance",juce::var(appearance.release()));
+    bank.setBounds(0,0,1680,860);bank.acceptSnapshot(full);check(bank.visibleStrips()==11,"ten channels plus MAIN");
+    auto writeFrame=[&](const char* suffix){
+        if(argc<=1)return;
+        auto image=bank.createComponentSnapshot(bank.getLocalBounds(),true,1.f);
+        auto file=juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(argv[1])).getSiblingFile(suffix);
+        check(!file.exists()||file.deleteFile(),"stale full render");
+        juce::FileOutputStream stream(file);check(stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(image,stream),"full bank render");
+    };
+    writeFrame("native-mixer-full-fx.png");
+    bank.setFold({true,true,true,ProcessingView::gain},false);
+    bank.setViewportSize(1680, 860, 14);
+    writeFrame("native-mixer-full-gain.png");
+    bank.setFold({true,true,false,ProcessingView::effects},false);
+    bank.setViewportSize(1680, 860, 14);
+    std::array<double,120> durations{};
+    auto meters=full.getProperty("telemetry",{}).getProperty("channelMeterRmsPeak",{}).getProperty("9007199254740993",{});
+    for(std::size_t i=0;i<durations.size();++i){
+        meters.getDynamicObject()->setProperty("peakL",double(i%60)/60.);
+        const auto start=std::chrono::steady_clock::now();
+        bank.acceptSnapshot(full);
+        auto image=bank.createComponentSnapshot(bank.getLocalBounds(),true,1.f);
+        check(image.isValid(),"offscreen image");
+        durations[i]=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
+    }
+    std::sort(durations.begin(),durations.end());
+    std::cout<<"DIAGNOSTIC: 11-strip full offscreen raster + snapshot p50 "<<durations[59]<<" ms; p95 "<<durations[113]<<" ms; max "<<durations.back()<<" ms (not real frame/PCM)\n";
+#if JUCE_LINUX
+    struct rusage usage{};
+    if(getrusage(RUSAGE_SELF,&usage)==0)std::cout<<"DIAGNOSTIC: probe process peak RSS "<<usage.ru_maxrss<<" KiB; not incremental GUI memory or Windows/WebView comparison\n";
+#endif
+    const auto setShortViewport = [&] { bank.setViewportSize(1000, 680, 14); };
+    bank.setFold({true,true,true,ProcessingView::gain},false);
+    setShortViewport();
+    check(bank.getWidth() == 986 && bank.getHeight() > 680, "short viewport reserves and scrolls to footer");
+    for (auto* child : bank.getChildren())
+        if (auto* strip = dynamic_cast<NativeMixerStrip*>(child))
+            check(strip->getBottom() <= bank.getHeight() - 20, "footer clears qualification status");
+    bank.setFold({false,false,true,ProcessingView::gain},false);
+    setShortViewport();
+    check(bank.getWidth() == 1000 && bank.getHeight() == 680, "collapsed viewport uses the available space");
+    bank.acceptSnapshot({});check(bank.visibleStrips()==0,"invalid projection fails closed");
+    auto& routeComponent = static_cast<juce::Component&>(*routeRail);
+    const auto routeWasExpanded = bank.foldState().route;
+    check(routeComponent.keyPressed(juce::KeyPress(juce::KeyPress::returnKey)), "rail accepts Return");
+    auto* messages = juce::MessageManager::getInstance();
+    check(juce::MessageManager::callAsync([&] {
+        check(bank.foldState().route != routeWasExpanded, "keyboard action toggles rail");
+        messages->stopDispatchLoop();
+    }), "post keyboard assertion");
+    messages->runDispatchLoop();
+    std::cout<<"PASS: pointer and keyboard rail activation, repeated fold and resize; native bank, canonical uint64 snapshot/intent, amplitude meter, ACK/readback and epoch fencing\n";
+    return 0;
+}

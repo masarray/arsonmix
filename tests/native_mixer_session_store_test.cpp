@@ -4,6 +4,7 @@
 #endif
 #include <cassert>
 #include <iostream>
+#include <string_view>
 #include "../src/NativeMixerSessionStore.h"
 #include "../src/NativeSoundPadStreamReader.h"
 #include "../src/NativeMixerSessionRecovery.h"
@@ -731,9 +732,31 @@ static void nativeDeviceRecovery() {
         {WireChange::Kind::remove,{1},{11},101},
         {WireChange::Kind::remove,{1},{2},110}
     }};
-    auto wire=mixer.applyNativeWireTransaction(mixer.epoch(),patch.pcmRevision,
-                                               patch.rosterRevision,sourceOnly);
-    assert(wire.accepted);
+    // SOURCE ONLY removes the primary OUT as well as parallel SENDs.
+    // This is not a topology-preserving retirement: a live rejection must
+    // leave the full previous graph and both physical outputs unchanged.
+    process(false);
+    const auto beforeWireL=outL,beforeWireR=outR;
+    const auto epAfterRemap=mixer.epoch();
+    auto wire=mixer.applyNativeWireTransaction(epAfterRemap,patch.pcmRevision,
+        patch.rosterRevision,sourceOnly,false,{},RetirementCommitMode::begin);
+    assert(!wire.accepted && std::string_view(wire.error)=="NATIVE_WIRE_LIVE_CONTINUITY_UNAVAILABLE");
+    assert(wire.pcmRevision==patch.pcmRevision && wire.rosterRevision==patch.rosterRevision);
+    assert(mixer.controlRevision()==patch.pcmRevision);
+    assert(mixer.pollDeferredRetirement().fault==DynamicNativeSessionPublisher::Fault::retirementCancelled);
+    process(false);
+    for(std::size_t f=0;f<outL.size();++f){
+        assert(std::abs(outL[f]-beforeWireL[f])<1.e-6f);
+        assert(std::abs(outR[f]-beforeWireR[f])<1.e-6f);
+    }
+
+    // A deliberate operator stop is a different path. Simulate the disarmed
+    // render and use the stopped edit path, not a fallback from live denial.
+    process(true);
+    assert(outL.back()==0.f && outR.back()==0.f);
+    wire=mixer.applyNativeWireTransaction(epAfterRemap,patch.pcmRevision,
+        patch.rosterRevision,sourceOnly,true);
+    assert(wire.accepted && wire.pcmRevision==patch.pcmRevision+1);
     process(false);
     assert(outL.back()==0.f && outR.back()==0.f);
     graph=mixer.nativeBusStatus();
@@ -742,8 +765,9 @@ static void nativeDeviceRecovery() {
     const std::array<WireChange,1> reconnect{{
         {WireChange::Kind::routeOnly,{1},{16},0,1.f}
     }};
-    wire=mixer.applyNativeWireTransaction(mixer.epoch(),wire.pcmRevision,
-                                         wire.rosterRevision,reconnect);
+    process(true);
+    wire=mixer.applyNativeWireTransaction(epAfterRemap,wire.pcmRevision,
+        wire.rosterRevision,reconnect,true);
     assert(wire.accepted);
     process(false);
     assert(outL.back()>.02f && outR.back()>.02f);
@@ -1490,7 +1514,8 @@ static void verifyLogicalControlTransactions() {
     // Exercise every registered built-in without requiring an illegal ninth
     // insert on one rack; still explicitly prove overflow is rejected.
     const auto capacity=armix::mixer::ChannelRosterBudget{}.maximumInsertSlotsPerChannel;
-    assert(capacity>=2 && armix::builtin_fx::nativeBuiltInFx.size()<=2*capacity);
+    assert(capacity>=2);
+    std::vector<juce::String> ordinaryRackIds{bus,channel};
     std::size_t catalogIndex=0,wetCatalogCount=0;
     std::vector<const armix::builtin_fx::NativeBuiltInFx*> ordinaryCatalog;
     for(const auto& fx:armix::builtin_fx::nativeBuiltInFx) {
@@ -1516,8 +1541,18 @@ static void verifyLogicalControlTransactions() {
             reject("LOGICAL_EDIT_REJECTED");
             assert(!worker.busy() && control.readback().getProperty("revision",{})==revision);
         }
+        const auto rackIndex=catalogIndex/capacity;
+        if(rackIndex==ordinaryRackIds.size()){
+            const auto requestId=juce::String("logical-fx-spill-")+juce::String(static_cast<int>(rackIndex));
+            auto group=std::make_unique<juce::DynamicObject>();
+            group->setProperty("name",juce::String("FX Test Rack ")+juce::String(static_cast<int>(rackIndex+1)));
+            const auto id=accept(command(requestId.toRawUTF8(),"CREATE_GROUP",{},juce::var(group.release())));
+            assert(id.isNotEmpty());
+            ordinaryRackIds.push_back(id);
+        }
+        assert(rackIndex<ordinaryRackIds.size());
         accept(command((juce::String("logical-fx-")+fx.id).toRawUTF8(),
-            "ADD_FX_REFERENCE",catalogIndex<capacity?bus:channel,value));
+            "ADD_FX_REFERENCE",ordinaryRackIds[rackIndex],value));
         ++catalogIndex;
     }
     accept(command("logical-bypass","SET_FX_SLOT_BYPASS",bus,
@@ -1538,16 +1573,24 @@ static void verifyLogicalControlTransactions() {
     assert(wetCatalogCount==2&&ordinaryCatalog.size()+wetCatalogCount==armix::builtin_fx::nativeBuiltInFx.size());
     const auto bypassed=std::find_if(saved.inserts.begin(),saved.inserts.end(),[&](const auto& f){return f.channel==busId&&f.slot==1;});
     assert(bypassed!=saved.inserts.end()&&bypassed->bypass&&saved.rackBypassed.front()==busId);
-    assert(saved.roster.find(busId)->insertCatalogIds.size()==std::min(capacity,catalogIndex));
-    assert(saved.roster.find(trackId)->insertCatalogIds.size()==catalogIndex-std::min(capacity,catalogIndex));
+    const auto ordinaryRackChannel=[&](std::size_t rackIndex){
+        return ChannelId{static_cast<std::uint64_t>(ordinaryRackIds.at(rackIndex).getLargeIntValue())};
+    };
+    for(std::size_t rackIndex=0;rackIndex<ordinaryRackIds.size();++rackIndex){
+        const auto* row=saved.roster.find(ordinaryRackChannel(rackIndex));
+        const auto start=rackIndex*capacity;
+        const auto expectedCount=start<catalogIndex?std::min(capacity,catalogIndex-start):0;
+        assert(row && row->insertCatalogIds.size()==expectedCount);
+    }
     // Count alone could hide a missing FX replaced by a duplicate. Verify
     // each exact catalog ID at its intended channel and slot before restore.
     for(std::size_t i=0;i<catalogIndex;++i) {
-        const auto expectedChannel=i<capacity?busId:trackId;
-        const auto expectedSlot=i<capacity?i:i-capacity;
+        const auto expectedChannel=ordinaryRackChannel(i/capacity);
+        const auto expectedSlot=i%capacity;
         const auto& fx=*ordinaryCatalog[i];
         const auto* row=saved.roster.find(expectedChannel);
-        assert(row && row->insertCatalogIds[expectedSlot]==juce::String(fx.id).toStdString());
+        assert(row && expectedSlot<row->insertCatalogIds.size() &&
+               row->insertCatalogIds[expectedSlot]==juce::String(fx.id).toStdString());
         assert(std::count_if(saved.inserts.begin(),saved.inserts.end(),[&](const auto& insert){
             return insert.channel==expectedChannel && insert.slot==expectedSlot &&
                    insert.catalogId==juce::String(fx.id);
@@ -3221,13 +3264,16 @@ static void verifyLiveInsertWithSecondaryMainTap(){
             LiveDryRoutingLab::Block::hardFrameLimit);
         fresh->bypassRequested.store(fx.bypass,std::memory_order_release);
         assert(fresh->instanceId!=previousToken);
-        assert(!mixer.replaceRackFile(pins.epoch,current[0],current[1],{16},{fresh},false,
-            decoded.rackBypassed,-1,{},false).accepted); // no quiet authorization
-        assert(!mixer.replaceRackFile(pins.epoch,current[0]-1,current[1],{16},{fresh},false,
-            decoded.rackBypassed,-1,{},true).accepted); // stale revision
+        // R1 allows a topology/PDC-preserving replacement while audio is armed.
+        // Stale requests must still reject in both operating modes.
+        for(const bool disarmed:{false,true})
+            assert(!mixer.replaceRackFile(pins.epoch,current[0]-1,current[1],{16},{fresh},false,
+                decoded.rackBypassed,-1,{},disarmed).accepted);
         assert(revisions()==current&&std::abs(render()-priorPcm)<1.e-5f);
+        // Cover live publication twice and retain the stopped-output path once.
+        const bool outputsDisarmed=repeat==1;
         const auto replaced=mixer.replaceRackFile(pins.epoch,current[0],current[1],{16},{fresh},false,
-            decoded.rackBypassed,-1,{},true);
+            decoded.rackBypassed,-1,{},outputsDisarmed);
         assert(replaced.accepted&&replaced.pcmRevision==current[0]+1);
         assert(mixer.renderedNativeRevision()!=replaced.pcmRevision); // accepted is not yet PCM evidence
         render();render();
@@ -4047,6 +4093,17 @@ int main(){
         }
         assert(restoredStates.size()==1&&restoredStates[0].bytes==binary.bytes);
         const auto prior=Codec::encode(reopened);
+        const auto beforeFailedOverwrite=juce::SHA256(project);
+        auto corrupt=binary;
+        corrupt.bytes.append("BAD",3); // hash now mismatches the existing blob reference
+        varied.savedMs+=1000;
+        assert(NativeMixerSessionStore::writeFile(project,varied,{corrupt}).isNotEmpty());
+        assert(juce::SHA256(project)==beforeFailedOverwrite);
+        assert(NativeMixerSessionStore::writeFile(project,varied,{binary}).isEmpty());
+        assert(juce::SHA256(project)!=beforeFailedOverwrite);
+        MixerSessionDocument updated;
+        assert(NativeMixerSessionStore::readFile(project,updated,restoredStates).isEmpty());
+        assert(updated.savedMs==varied.savedMs&&restoredStates[0].bytes==binary.bytes);
         assert(project.replaceWithText("{broken"));
         assert(NativeMixerSessionStore::readFile(project,reopened,restoredStates).isNotEmpty());
         assert(Codec::encode(reopened)==prior);

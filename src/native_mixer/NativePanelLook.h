@@ -1,0 +1,136 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#pragma once
+#include <juce_gui_basics/juce_gui_basics.h>
+
+namespace armix::native_mixer {
+// Compact panel chrome. Original hardware-key and fader PNGs remain
+// owned by HardwareArtwork; this look only styles ordinary utility controls.
+class NativePanelLook final:public juce::LookAndFeel_V4 {
+public:
+    NativePanelLook(){
+        setColour(juce::TextButton::buttonColourId,juce::Colour(0xff303c41));
+        setColour(juce::TextButton::buttonOnColourId,juce::Colour(0xff254750));
+        setColour(juce::TextButton::textColourOffId,juce::Colour(0xffdce7eb));
+        setColour(juce::TextButton::textColourOnId,juce::Colour(0xffb7f5f8));
+        setColour(juce::TableHeaderComponent::backgroundColourId,juce::Colour(0xff28363c));
+        setColour(juce::TableHeaderComponent::textColourId,juce::Colour(0xffc3d4da));
+        setColour(juce::TableHeaderComponent::outlineColourId,juce::Colour(0xff405058));
+        setColour(juce::PopupMenu::backgroundColourId,juce::Colour(0xff192328));
+        setColour(juce::PopupMenu::textColourId,juce::Colour(0xffdce7eb));
+        setColour(juce::PopupMenu::highlightedBackgroundColourId,juce::Colour(0xff254750));
+        setColour(juce::PopupMenu::highlightedTextColourId,juce::Colour(0xffb7f5f8));
+    }
+    // BTN-180 semantic roles: raised steel action pads versus recessed
+    // LCD assignments. Latching changes colour, not geometry or depth.
+    static bool cellFace(juce::Button& b){return bool(b.getProperties().getWithDefault("armixLcd",false));}
+    static bool accent(juce::Button& b){return b.getToggleState()||bool(b.getProperties().getWithDefault("armixAccent",false));}
+    static bool danger(juce::Button& b){return bool(b.getProperties().getWithDefault("armixDanger",false));}
+    static void lcd(juce::Graphics& g,juce::Rectangle<float> a,juce::Colour low,juce::Colour high,juce::Colour edge){
+        if(a.isEmpty())return;
+        g.setGradientFill(juce::ColourGradient(low,0,a.getY(),high,0,a.getBottom(),false));g.fillRoundedRectangle(a,4.f);
+        g.setColour(juce::Colour(0x99040709));g.drawHorizontalLine(int(a.getY())+1,a.getX()+4,a.getRight()-4);
+        g.setColour(edge);g.drawRoundedRectangle(a,4.f,1.f);
+        g.setColour(juce::Colour(0x25ffffff));g.drawHorizontalLine(int(a.getBottom()),a.getX()+4,a.getRight()-4);
+    }
+    void drawButtonBackground(juce::Graphics& g,juce::Button& b,const juce::Colour& base,bool hover,bool down)override{
+        auto area=b.getLocalBounds().toFloat().reduced(2.f);
+        if(area.isEmpty())return;
+        const bool enabled=b.isEnabled();
+        if(cellFace(b)){
+            auto low=base.darker(.34f),high=base.darker(.07f);
+            if(!enabled){low=low.withMultipliedSaturation(.35f);high=high.withMultipliedSaturation(.35f);}
+            else if(hover){low=low.brighter(.12f);high=high.brighter(.12f);}
+            lcd(g,area,low,high,b.hasKeyboardFocus(false)?juce::Colour(0xff9ceaff):juce::Colour(0xff536168));
+            return;
+        }
+        auto top=juce::Colour(danger(b)?0xffe8a6a6:accent(b)?0xffb7f6fa:0xffe5e8e8);
+        auto mid=juce::Colour(danger(b)?0xffcc7377:accent(b)?0xff94e8ed:0xffc4cbcd);
+        auto bottom=juce::Colour(danger(b)?0xffa6464e:accent(b)?0xff4da9b7:0xff939da0);
+        auto edge=juce::Colour(danger(b)?0xffb75c63:accent(b)?0xff3b9caa:0xff768184);
+        if(!enabled){top=juce::Colour(0xff62686b);mid=juce::Colour(0xff565d60);bottom=juce::Colour(0xff464d50);edge=juce::Colour(0xff494f53);}
+        else if(hover&&!down){top=top.brighter(.035f);mid=mid.brighter(.035f);}
+        if(down&&enabled)area.translate(0,1);
+        g.setColour(juce::Colour(0x99000000));g.fillRoundedRectangle(area.translated(0,1),4.f);
+        juce::ColourGradient face(top,0,area.getY(),bottom,0,area.getBottom(),false);face.addColour(.19,mid);
+        if(down&&enabled){face=juce::ColourGradient(mid.darker(.12f),0,area.getY(),bottom,0,area.getBottom(),false);}
+        g.setGradientFill(face);g.fillRoundedRectangle(area,4.f);
+        g.setColour(edge);g.drawRoundedRectangle(area,4.f,1.f);
+        g.setColour(juce::Colour(0x55ffffff));g.drawHorizontalLine(int(area.getY())+1,area.getX()+4,area.getRight()-4);
+        g.setColour(juce::Colour(0x55000000));g.drawHorizontalLine(int(area.getBottom())-1,area.getX()+4,area.getRight()-4);
+        if(b.hasKeyboardFocus(false)){g.setColour(juce::Colour(0xff9ceaff));g.drawRoundedRectangle(area.expanded(.8f),4.f,1.f);}
+    }
+    juce::Font getTextButtonFont(juce::TextButton& b,int height)override{
+        return juce::Font(juce::FontOptions(juce::jlimit(10.f,12.f,float(height)*.42f),cellFace(b)?juce::Font::plain:juce::Font::bold));
+    }
+    void drawButtonText(juce::Graphics& g,juce::TextButton& b,bool,bool down)override{
+        g.setFont(getTextButtonFont(b,b.getHeight()));
+        const auto ink=cellFace(b)?b.findColour(juce::TextButton::textColourOffId):juce::Colour(!b.isEnabled()?0xffa2aaae:danger(b)?0xff32151e:accent(b)?0xff09252a:0xff172229);
+        g.setColour(cellFace(b)&&!b.isEnabled()?ink.withMultipliedAlpha(.65f):ink);
+        auto a=b.getLocalBounds().reduced(5,2);if(down&&b.isEnabled()&&!cellFace(b))a.translate(0,1);
+        if(bool(b.getProperties().getWithDefault("armixDropdown",false))){
+            auto arrow=a.removeFromRight(13).toFloat();chevron(g,arrow.getCentre(),ink);
+        }
+        g.drawFittedText(b.getButtonText(),a,juce::Justification::centred,1,.75f);
+    }
+    static void chevron(juce::Graphics& g,juce::Point<float> c,juce::Colour ink){
+        juce::Path p;p.startNewSubPath(c.x-3,c.y-1.5f);p.lineTo(c.x,c.y+1.5f);p.lineTo(c.x+3,c.y-1.5f);
+        g.setColour(ink);g.strokePath(p,juce::PathStrokeType(1.2f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
+    }
+    void drawComboBox(juce::Graphics& g,int w,int h,bool,int,int,int,int,juce::ComboBox& b)override{
+        auto a=juce::Rectangle<float>(0,0,float(w),float(h)).reduced(1.f);
+        lcd(g,a,juce::Colour(0xff11191e),juce::Colour(0xff1b2429),b.hasKeyboardFocus(true)?juce::Colour(0xff9ceaff):juce::Colour(0xff536168));
+        chevron(g,{float(w)-12,float(h)/2},juce::Colour(b.isEnabled()?0xffa9bdc5:0xff65757b));
+    }
+    juce::Font getComboBoxFont(juce::ComboBox&)override{return juce::Font(juce::FontOptions(11.f));}
+    void positionComboBoxText(juce::ComboBox& b,juce::Label& l)override{
+        l.setBounds(8,1,juce::jmax(0,b.getWidth()-30),juce::jmax(0,b.getHeight()-2));l.setFont(getComboBoxFont(b));l.setJustificationType(juce::Justification::centredLeft);
+    }
+    void fillTextEditorBackground(juce::Graphics& g,int w,int h,juce::TextEditor&)override{
+        lcd(g,juce::Rectangle<float>(0,0,float(w),float(h)).reduced(1.f),juce::Colour(0xff11191e),juce::Colour(0xff1b2429),juce::Colour(0xff536168));
+    }
+    void drawTextEditorOutline(juce::Graphics& g,int w,int h,juce::TextEditor& b)override{
+        if(b.hasKeyboardFocus(true)){g.setColour(juce::Colour(0xff9ceaff));g.drawRoundedRectangle(juce::Rectangle<float>(0,0,float(w),float(h)).reduced(1.f),4.f,1.f);}
+    }
+    // Only the FX rack uses this compact thumb; other lists keep their
+    // native scrollbar appearance and dimensions.
+    int getMinimumScrollbarThumbSize(juce::ScrollBar& bar)override{
+        return bool(bar.getProperties().getWithDefault("armixRackScroll",false))?18:juce::LookAndFeel_V4::getMinimumScrollbarThumbSize(bar);
+    }
+    void drawScrollbar(juce::Graphics& g,juce::ScrollBar& bar,int x,int y,int width,int height,
+                       bool vertical,int start,int size,bool over,bool down)override{
+        if(!vertical||!bool(bar.getProperties().getWithDefault("armixRackScroll",false))){
+            juce::LookAndFeel_V4::drawScrollbar(g,bar,x,y,width,height,vertical,start,size,over,down);return;
+        }
+        const bool active=over||down||bar.hasKeyboardFocus(false);
+        const auto track=juce::Rectangle<float>(float(x),float(y),float(width),float(height));
+        const auto rail=track.withSizeKeepingCentre(active?6.f:3.f,track.getHeight());
+        g.setColour(juce::Colour(active?0xff080e11:0xff202a2e));g.fillRoundedRectangle(rail,rail.getWidth()*.5f);
+        if(size<=0)return;
+        auto thumb=juce::Rectangle<float>(track.getCentreX()-(active?3.f:2.f),float(start),active?6.f:4.f,float(size)).getIntersection(track);
+        if(thumb.isEmpty())return;
+        juce::ColourGradient sheen(juce::Colour(down?0xffb4eef1:active?0xffc0d4da:0xff82979e),thumb.getX(),0,
+                                   juce::Colour(down?0xff539ea9:active?0xff718a92:0xff566a72),thumb.getRight(),0,false);
+        g.setGradientFill(sheen);g.fillRoundedRectangle(thumb,thumb.getWidth()*.5f);
+        if(active){g.setColour(juce::Colour(0x55ffffff));g.drawRoundedRectangle(thumb.reduced(.5f),thumb.getWidth()*.5f,1.f);}
+    }
+    void drawTableHeaderBackground(juce::Graphics& g,juce::TableHeaderComponent& header)override{
+        auto a=header.getLocalBounds();g.setGradientFill(juce::ColourGradient(juce::Colour(0xff53595d),0,0,juce::Colour(0xff373e42),0,float(a.getHeight()),false));g.fillRect(a);
+        g.setColour(juce::Colour(0xff242a2e));g.drawHorizontalLine(a.getBottom()-1,0,float(a.getWidth()));
+    }
+};
+inline void panelPrimary(juce::Button& b){b.getProperties().set("armixAccent",true);}
+inline void panelDanger(juce::Button& b){b.getProperties().set("armixDanger",true);}
+inline void panelLcd(juce::Button& b,bool dropdown=false){b.getProperties().set("armixLcd",true);b.getProperties().set("armixDropdown",dropdown);}
+inline void panelTab(juce::TextButton& b,bool selected){
+    b.setToggleState(selected,juce::dontSendNotification);
+}
+inline void fitTableColumns(juce::TableListBox& table,int count,int firstWidth,int minimum){
+    if(count<1)return;
+    auto& header=table.getHeader();
+    const int usable=juce::jmax(0,table.getWidth()-18); // reserve scrollbar
+    const int first=juce::jmin(firstWidth,juce::jmax(100,usable/4));
+    header.setColumnWidth(1,first);
+    const int remaining=juce::jmax(0,usable-first);
+    for(int i=0;i<count;++i)header.setColumnWidth(i+2,juce::jmax(minimum,remaining/count+(i<remaining%count?1:0)));
+}
+}

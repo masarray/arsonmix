@@ -882,7 +882,11 @@ function bankGeometry(){
  const rail=Number(document.querySelector('.section-rail')?.clientWidth)||32;
  const full=Math.max(0,panel-rail);
  const mode=body?.dataset?.density||'comfort';
- const minimum=DENSITY_WIDTH[mode]||DENSITY_WIDTH.comfort;
+ const preferred=DENSITY_WIDTH[mode]||DENSITY_WIDTH.comfort;
+ // Fit three playable tracks beside pinned MAIN at the native window floor,
+ // using the existing narrow strip width budget without changing VIEW.
+ const nativeCompact=panel>0&&panel<=760&&document.documentElement.classList.contains('armix-native-desktop');
+ const minimum=nativeCompact?Math.min(preferred,Math.max(DENSITY_WIDTH.compact,Math.floor(full/4))):preferred;
  const base=panel?Math.max(1,Math.min(10,Math.floor((full+2)/minimum)-1)):10;
  const unit=panel?full/(base+1):minimum;
  const pad=body?.querySelector?.('.sp-bank:not([hidden])');
@@ -3648,7 +3652,10 @@ function scheduleWireGeometryReflow(){
    // Structural bank changes always retire the previous socket lease.
    ++wireMotion.token;wireMotion.key=null;wireMotion.offset=0;
    wireMotion.geometry=null;wireMotion.path=null;
-   render(); // structural bank change only
+   // Keep the prior bank's first channel in view rather than interpreting its
+   // page number with a different capacity. Resize remains a local view edit.
+   const oldPage=Number(document.getElementById('bankSelect').value)||0;
+   render(Math.floor(oldPage*drawn/required)); // structural bank change only
   }else{
    applyBankGeometry(root,geometry);
    // A ResizeObserver delivery can follow a same-size DOM replacement.

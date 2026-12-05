@@ -1,0 +1,20 @@
+# Shared exact-artwork staging for probe and product.
+function(armix_stage_native_mixer_artwork REPO ART)
+  find_package(Python3 REQUIRED COMPONENTS Interpreter)
+  execute_process(COMMAND "${Python3_EXECUTABLE}" "${REPO}/scripts/stage_native_mixer_artwork.py" --out "${ART}" RESULT_VARIABLE result)
+  if(NOT result EQUAL 0)
+    message(FATAL_ERROR "Original artwork staging failed")
+  endif()
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${REPO}/scripts/stage_native_mixer_artwork.py"
+    "${REPO}/scripts/compose_operator_ux.py"
+    "${REPO}/design-references/native-svg-mixer/assets.json"
+    "${REPO}/site/preview-v2/assets/mixer-hardware-artwork.css"
+    "${REPO}/site/preview-v2/assets/mixer-gain-knob-brushed-steel.png"
+    "${REPO}/site/preview-buttons/assets/mixer-keys-thin-flat-v9-approved-off-shadow-57x30.png"
+    "${REPO}/site/preview-buttons/assets/mixer-keys-thin-flat-v9-pfl-font-matched-57x30.png"
+    "${REPO}/site/preview-v2/index.html")
+  juce_add_binary_data(NativeMixerArtwork NAMESPACE NativeMixerArtworkBinary HEADER_NAME NativeMixerArtworkBinary.h SOURCES
+    "${ART}/keys.png" "${ART}/pfl.png" "${ART}/silver.png" "${ART}/rose.png"
+    "${ART}/pan.png" "${ART}/gain.png" "${ART}/grain.png" "${ART}/route.svg" "${ART}/fx.svg")
+endfunction()

@@ -1,0 +1,1087 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#pragma once
+#include "CanonicalMixerProjection.h"
+#include "NativePhysicalPatch.h"
+#include "NativeLogicalIoIntent.h"
+#include "NativeFxCatalogPicker.h"
+#include "NativeFaderPanel.h"
+#include "NativeWireLayer.h"
+#include "NativePanelLook.h"
+#include "ScalarGestureQueue.h"
+#include <memory>
+
+namespace armix::native_mixer {
+enum class WireGesturePhase {begin,move,end,cancel};
+// Measured assembled /preview/ capture (run 47045746779): 30px row,
+// 32px pitch. Separate vector glyphs from canonical accepted state.
+inline void drawRackPower(juce::Graphics& g,juce::Rectangle<int> hit,FxPowerFace face,bool enabled,bool hover=false,bool pressed=false){
+    const auto colour=face==FxPowerFace::on?juce::Colour(0xff3ce86a):
+        face==FxPowerFace::off?juce::Colour(0xffee6b69):face==FxPowerFace::rackOff?juce::Colour(0xffe7bd76):juce::Colour(0xff84939b);
+    const auto r=hit.toFloat().withSizeKeepingCentre(21.f,21.f);
+    const auto centre=r.getCentre();
+    g.setColour(juce::Colour(pressed?0xff11191a:hover?0xff3a4848:0xff20282a));g.fillEllipse(r);
+    g.setColour(juce::Colour(0xff566064));g.drawEllipse(r.reduced(.6f),1.f);
+    g.setColour(colour.withMultipliedAlpha(enabled?1.f:.55f));
+    juce::Path symbol;symbol.addCentredArc(centre.x,centre.y,6.2f,6.2f,0.f,.72f,juce::MathConstants<float>::twoPi-.72f,true);
+    symbol.startNewSubPath(centre.x,centre.y-8.f);symbol.lineTo(centre.x,centre.y);
+    g.strokePath(symbol,juce::PathStrokeType(1.5f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
+    if(face==FxPowerFace::on)g.drawEllipse(r.reduced(2.f),.7f);
+}
+inline void drawRackRemove(juce::Graphics& g,juce::Rectangle<int> hit,bool enabled){
+    const auto r=hit.toFloat().withSizeKeepingCentre(21.f,21.f);
+    g.setColour(juce::Colour(0xff252b2d));g.fillEllipse(r);
+    g.setColour(juce::Colour(0xff51595d));g.drawEllipse(r.reduced(.5f),1.f);
+    g.setColour(juce::Colour(enabled?0xffc5d0d5:0xff66757b));
+    const auto c=r.getCentre();g.drawLine(c.x-3.3f,c.y-3.3f,c.x+3.3f,c.y+3.3f,1.5f);
+    g.drawLine(c.x+3.3f,c.y-3.3f,c.x-3.3f,c.y+3.3f,1.5f);
+}
+class RackPowerKey final:public juce::Button {
+public:
+    RackPowerKey():juce::Button("FX rack power"){setWantsKeyboardFocus(true);setToggleable(true);}
+    void setFace(FxPowerFace next){if(next!=face){face=next;repaint();}}
+private:
+    FxPowerFace face=FxPowerFace::unknown;
+    void paintButton(juce::Graphics& g,bool hover,bool pressed)override{
+        drawRackPower(g,getLocalBounds(),face,isEnabled(),hover,pressed);
+        if(hasKeyboardFocus(false)){
+            g.setColour(juce::Colour(0xfff6ebc9));g.drawRoundedRectangle(getLocalBounds().toFloat().reduced(1),2,1);
+        }
+    }
+};
+// The existing count label becomes a real focusable menu target without
+// changing the approved row material or allocating a component per insert.
+class RackAccessKey final:public juce::Button {
+public:
+    RackAccessKey():juce::Button("FX Rack access"){setWantsKeyboardFocus(true);}
+private:
+    void paintButton(juce::Graphics& g,bool hover,bool pressed)override{
+        if(!isEnabled())return;
+        if(hover||pressed){g.setColour(juce::Colour(pressed?0x30000000:0x16ffffff));g.fillRect(getLocalBounds());}
+        if(hasKeyboardFocus(false)){
+            g.setColour(juce::Colour(0xfff6ebc9));g.drawRoundedRectangle(getLocalBounds().toFloat().reduced(1.0f),2.0f,1.0f);
+        }
+    }
+};
+class NativeMixerStrip final:public juce::Component,private juce::ScrollBar::Listener {
+public:
+    using Submit=std::function<void(std::uint64_t,const juce::String&,juce::var,std::uint64_t,bool)>;
+    static constexpr int fxRowHeight=30,fxRowGap=2,fxPitch=fxRowHeight+fxRowGap;
+    NativeMixerStrip(const HardwareArtwork& a,Submit fn,std::function<void(std::uint64_t)> select,NativePanelLook& scrollLook):
+        art(a),submit(std::move(fn)),selectChannel(std::move(select)),fader(a),
+        mute(a,KeyKind::mute,"Mute"),solo(a,KeyKind::solo,"Solo"),pfl(a,KeyKind::pfl,"PFL"){
+        for(auto* c:std::array<juce::Component*,6>{&fader,&mute,&solo,&pfl,&rackPower,&rackAccess})addAndMakeVisible(*c);
+        rackScroll.setName("FX rack scrollbar");rackScroll.setTitle("FX rack scrollbar");
+        rackScroll.setDescription("Scroll FX inserts in this channel");
+        rackScroll.getProperties().set("armixRackScroll",true);
+        rackScroll.setLookAndFeel(&scrollLook);rackScroll.setAutoHide(false);
+        rackScroll.setSingleStepSize(1.0);rackScroll.setWantsKeyboardFocus(true);
+        rackScroll.addListener(this);addChildComponent(rackScroll);
+        fader.onIntent=[this](FaderIntent i){submit(i.channel,i.edge?"SET_WIRE_GAIN":"SET_FADER",double(i.db),i.edge,i.final);};
+        mute.onClick=[this]{submit(channel.id,"SET_MUTE",!channel.mute,0,true);};
+        solo.onClick=[this]{submit(channel.id,"SET_SOLO",!channel.solo,0,true);};
+        pfl.onClick=[this]{submit(channel.id,"SET_PFL",!pflRequested,0,true);};
+        pfl.setIntentAvailable(false);
+        rackPower.setTitle("FX rack power");
+        rackPower.setToggleable(true);
+        // Accepted face is painted by RackPowerKey, not a generic text button.
+        rackPower.onClick = [this] {
+            if (channel.rackBypassed) submit(channel.id, "FX_RACK_POWER", !*channel.rackBypassed, 0, true);
+        };
+        rackAccess.onClick=[this]{
+            const auto id=channel.id;auto callback=onFxRack;
+            selectChannel(id);if(callback)callback(id);
+        };
+        setOpaque(true);
+    }
+    ~NativeMixerStrip()override{rackScroll.removeListener(this);rackScroll.setLookAndFeel(nullptr);}
+    void bind(const MixerProjection& p,const ChannelView& c,bool busy,bool selected,std::uint64_t sof,const juce::String& extLabel="Unavailable"){
+        const auto* out=p.find(c.out);
+        juce::String nextOut=out?out->name:"None";
+        const bool nextPan=!busy&&p.allows(c,"SET_PAN");
+        const bool nextGain=!busy&&p.allows(c,"SET_INPUT_GAIN")&&c.inputGain.has_value();
+        const bool nextWireGain=!busy&&p.allows(c,"SET_WIRE_SUM_GAIN")&&c.wireGain.has_value();
+        if(channel.id!=c.id||panEnabled!=nextPan||gainEnabled!=nextGain||wireGainEnabled!=nextWireGain)drag=Drag::none;
+        const bool changed=channel.id!=c.id||channel.name!=c.name||channel.source!=c.source||channel.effects!=c.effects||
+            channel.pan!=c.pan||channel.inputGain!=c.inputGain||channel.wireGain!=c.wireGain||channel.role!=c.role||channel.color!=c.color||
+            channel.stereo!=c.stereo||channel.rackBypassed!=c.rackBypassed||outName!=nextOut||extName!=extLabel||chosen!=selected;
+        const bool mainChanged=channel.role!=c.role;
+        const bool rackChanged=channel.id!=c.id||channel.effects.size()!=c.effects.size();
+        if(channel.id!=c.id)fxFirst=0;
+        // Telemetry is consumed directly by the fader. Do not allocate a
+        // second rack/string-array copy for an unchanged meter-only frame.
+        if(changed||channel.mute!=c.mute||channel.solo!=c.solo||channel.known!=c.known||channel.db!=c.db)channel=c;
+        outName=nextOut;extName=extLabel;chosen=selected;panEnabled=nextPan;gainEnabled=nextGain;wireGainEnabled=nextWireGain;
+        if(mainChanged)resized();
+        FaderProjection v;v.channel=c.id;v.main=c.role=="MAIN";v.stereo=c.stereo;v.db=c.db;v.readable=c.known;
+        v.available=!busy&&p.allows(c,"SET_FADER")&&c.db<=10;v.meterLeft=c.peakL;v.meterRight=c.peakR;
+        v.accent=accent();
+        if(sof&&!v.main){
+            v.available=false;v.readable=false;v.edge=0;
+            for(const auto& e:p.edges)if(e.id==sof&&e.from==c.id&&e.enabled&&!e.primary){
+                v.edge=e.id;v.db=e.gain>0?float(std::max(-60.,20*std::log10(e.gain))):-60.f;
+                v.available=!busy&&p.allows(c,"SET_WIRE_GAIN")&&v.db<=6;v.readable=true;
+            }
+        }
+        fader.setAccepted(v);
+        pfl.setVisible(!v.main);
+        mute.setAcceptedFace(c.mute?KeyFace::on:KeyFace::off);solo.setAcceptedFace(c.solo?KeyFace::on:KeyFace::off);
+        mute.setIntentAvailable(!busy&&p.allows(c,"SET_MUTE"));solo.setIntentAvailable(!busy&&p.allows(c,"SET_SOLO"));
+        pflRequested=p.pflAvailable&&p.pflRequested==c.id;
+        pfl.setAcceptedFace(p.pflAvailable&&p.pflApplied==c.id?KeyFace::on:KeyFace::off);
+        pfl.setIntentAvailable(!busy&&p.allows(c,"SET_PFL"));
+        const bool nextAdd=p.allows(c,"LOAD_INSERT")&&c.effects.size()<8;
+        const bool nextRemove=p.allows(c,"REMOVE_INSERT")&&!busy;
+        const bool access=p.admitted&&c.known&&c.role!="MONITOR"&&(!c.effects.empty()||nextAdd);
+        const bool availabilityChanged=fxAddAvailable!=nextAdd||fxRemoveAvailable!=nextRemove||rackAccess.isEnabled()!=access||globalBypass!=p.globalFxBypassed;
+        fxAddAvailable=nextAdd;fxRemoveAvailable=nextRemove;globalBypass=p.globalFxBypassed;rackAccess.setEnabled(access);
+        if(changed||availabilityChanged){
+            rackAccess.setTitle("FX Rack for "+c.name+" · "+juce::String(c.effects.size())+" of 8 slots");
+            if(rackChanged)syncRackScroll();
+        }
+        fxPowerAvailable = !busy && p.allows(c, "FX_RACK_POWER");
+        rackPower.setEnabled(fxPowerAvailable);
+        rackPower.setFace(fxPowerFace(globalBypass,false,c.rackBypassed));
+        rackPower.setToggleState(c.rackBypassed == false, juce::dontSendNotification);
+        if(changed||availabilityChanged)repaint();
+    }
+    std::function<void(std::uint64_t)> onWireMenu,onOutMenu,onInMenu,onExtMenu;
+    std::function<void(std::uint64_t,std::size_t,juce::String,bool)> onFxSlot;
+    std::function<void(std::uint64_t)> onFxAdd,onFxRack;
+    std::function<void(std::uint64_t,WireGesturePhase,juce::Point<float>)> onWireGesture;
+    std::uint64_t identity()const noexcept{return channel.id;}
+    juce::Colour accent()const {
+        if(channel.color.isNotEmpty())return juce::Colour::fromString("ff"+channel.color.substring(1));
+        return channel.role=="MAIN"?juce::Colour(0xff9c6276):juce::Colour(0xff50a7bb);
+    }
+    void setLayout(Layout l,FoldState s){
+        if(layout.heights==l.heights&&fold==s)return;
+        layout=l;fold=s;resized();repaint();
+    }
+    juce::Rectangle<int> physicalMenuBounds(bool ext)const{
+        auto route=row(Row::route).reduced(4,3);route.removeFromTop(21);
+        if(ext)route.removeFromTop(52);
+        return localAreaToGlobal(route.removeFromTop(26).withTrimmedLeft(24));
+    }
+    juce::Rectangle<int> row(Row r)const{return {0,int(std::round(layout.top(r))),getWidth(),int(std::round(layout.top(static_cast<Row>(std::size_t(r)+1))))-int(std::round(layout.top(r)))};}
+    void resized()override{
+        auto r=row(Row::keys).reduced(5,5);
+        if(channel.role=="MAIN"){
+            r=r.withSizeKeepingCentre(std::min(93,r.getWidth()),29);
+            mute.setBounds(r.removeFromLeft(44));r.removeFromLeft(4);solo.setBounds(r);pfl.setBounds({});
+        }else{
+            const auto w=(r.getWidth()-8)/3;
+            mute.setBounds(r.removeFromLeft(w));r.removeFromLeft(4);
+            solo.setBounds(r.removeFromLeft(w));r.removeFromLeft(4);pfl.setBounds(r);
+        }
+        fader.setBounds(row(Row::fader).withTrimmedRight(1));
+        const auto effects = row(Row::effects);
+        rackPower.setVisible(fold.effects && fold.view == ProcessingView::effects && effects.getHeight() >= 30);
+        rackPower.setBounds(effects.reduced(7, 4).removeFromTop(24).removeFromRight(24));
+        rackAccess.setVisible(fold.effects&&fold.view==ProcessingView::effects&&effects.getHeight()>=30);
+        rackAccess.setBounds(effects.reduced(4,3).removeFromTop(27).withTrimmedRight(29).removeFromRight(30));
+        syncRackScroll();
+    }
+    void paint(juce::Graphics& g)override{
+        g.fillAll(juce::Colour(0xff272a2d));g.setFont(juce::FontOptions(11.f));
+        for(auto r:{Row::identity,Row::route,Row::effects,Row::wire,Row::pan,Row::keys,Row::footer}){
+            auto b=row(r);if(b.isEmpty())continue;
+            art.drawFaderMetal(g,b);g.setColour(juce::Colour(0xff101719));g.drawRect(b,1);
+        }
+        auto header=row(Row::identity).withTrimmedRight(1);
+        paintIdentity(g,header);
+        g.setColour(juce::Colour(0xfff3f9fb));
+        g.setFont(juce::FontOptions(10.f,juce::Font::bold));
+        g.drawText(channel.role=="MAIN"?"MASTER":channel.role=="GROUP"?"BUS":channel.role=="FX_RETURN"?"FX":"CH",header.reduced(5).removeFromLeft(40),juce::Justification::centredLeft);
+        g.setFont(juce::FontOptions(11.f,juce::Font::bold));
+        g.drawText(channel.name,header.reduced(5),juce::Justification::centred,true);
+        g.setFont(juce::FontOptions(11.f));
+        auto route=row(Row::route).reduced(4,3);
+        if(fold.route){
+            auto format=route.removeFromTop(21);
+            g.setColour(juce::Colour(0xff394951));g.fillRoundedRectangle(format.removeFromRight(19).reduced(1,2).toFloat(),2);
+            g.setColour(juce::Colour(0xffc9e3ed));g.drawText(channel.stereo?"ST":"M",row(Row::route).removeFromTop(22).removeFromRight(24),juce::Justification::centred);
+            textField(g,route.removeFromTop(26),"IN",channel.role=="MAIN"?"SUM BUS":channel.source.isEmpty()?"Unknown":channel.source);
+            textField(g,route.removeFromTop(26),"OUT",outName);
+            if(channel.role!="MAIN")textField(g,route.removeFromTop(26),"EXT",extName);
+        }else g.drawText("I/O",route,juce::Justification::centredLeft);
+        auto fx=row(Row::effects).reduced(4,3);
+        auto fxHeader=fx.removeFromTop(fold.effects?27:20);
+        if(fold.view==ProcessingView::effects)art.drawRackPlate(g,fxHeader);
+        g.setColour(juce::Colour(0xffdfe3e5));
+        g.setFont(juce::FontOptions(fold.view==ProcessingView::gain?11.f:10.f,juce::Font::bold));
+        g.drawText(fold.view==ProcessingView::gain?"GAIN":"FX RACK",
+                   fxHeader.withTrimmedLeft(fold.view==ProcessingView::gain?0:3),juce::Justification::centredLeft);
+        if(fold.effects&&fold.view==ProcessingView::effects){
+            g.setFont(juce::FontOptions(10.f));g.setColour(juce::Colour(0xffa1b2bd));
+            g.drawText(juce::String(channel.effects.size())+"/8",fxHeader.withTrimmedRight(29).removeFromRight(30),juce::Justification::centredRight);
+        }
+        g.setFont(juce::FontOptions(11.f));
+        if(fold.effects&&fx.getHeight()>0){
+            juce::Graphics::ScopedSaveState clipped(g);
+            g.reduceClipRegion(fx);
+            if(fold.view==ProcessingView::effects){
+                art.drawRackWell(g,fx);
+                auto slots=fxSlotArea();
+                for (std::size_t i=std::size_t(fxFirst);i<channel.effects.size();++i) {
+                    if (slots.getHeight() < fxRowHeight) break;
+                    const auto& insert=channel.effects[i];
+                    auto r = slots.removeFromTop(fxRowHeight);
+                    const auto face=fxPowerFace(globalBypass,channel.rackBypassed,insert.bypassed);
+                    art.drawRackSlot(g,r,face==FxPowerFace::on);
+                    auto label=r;
+                    const auto power=label.removeFromLeft(25);
+                    const auto remove=label.removeFromRight(25);
+                    drawRackPower(g,power,face,fxPowerAvailable&&insert.bypassed.has_value());
+                    drawRackRemove(g,remove,fxRemoveAvailable);
+                    g.setColour(face==FxPowerFace::on?juce::Colour(0xffe0e8ec):juce::Colour(0xffa2aaae));
+                    g.setFont(juce::FontOptions(12.f));
+                    g.drawText(insert.name,label.reduced(2,0),juce::Justification::centredLeft,true);
+                    slots.removeFromTop(fxRowGap);
+                }
+                if(channel.effects.size()<8&&slots.getHeight()>=fxRowHeight){
+                    auto r=slots.removeFromTop(fxRowHeight);g.setColour(juce::Colour(0xff1b1e20));g.fillRect(r);
+                    g.setColour(juce::Colour(0xff555a5d));
+                    const auto border=r.toFloat().reduced(.5f);const float dash[]={3.f,2.f};
+                    juce::Path outline;outline.addRoundedRectangle(border,2.f);juce::Path dashed;
+                    juce::PathStrokeType(1.f).createDashedStroke(dashed,outline,dash,2);
+                    g.fillPath(dashed);
+                    g.setColour(juce::Colour(fxAddAvailable?0xffa5b7bf:0xff8b979f));g.drawText(fxAddAvailable?"+ Add FX":"FX unavailable",r.reduced(2),juce::Justification::centred,true);
+                }
+            }else{
+                paintGainDial(g);
+            }
+        }
+        auto wire=row(Row::wire);
+        for(bool outJack:{false,true}){auto pt=jack(outJack);g.setColour(juce::Colour(0xff0a2029));g.fillEllipse(pt.x-5,pt.y-5,10,10);g.setColour(accent());g.drawEllipse(pt.x-5,pt.y-5,10,10,1);}
+        auto pan=row(Row::pan);auto pb=panBounds();g.setColour(juce::Colour(0xff09161c));g.fillRoundedRectangle(pb.toFloat().withSizeKeepingCentre(float(pb.getWidth()),5),2);
+        float value=drag==Drag::pan?draft:channel.pan;float x=pb.getX()+(value+1)*.5f*pb.getWidth();
+        g.setOpacity(1);art.drawImage(g,art.panCap(),{x-9,float(pan.getCentreY()-18),18,36});
+        g.setColour(juce::Colour(0xffc7d4d9));g.drawText("PAN",pan.removeFromLeft(29),juce::Justification::centred);
+        auto foot=row(Row::footer).withTrimmedTop(12).withTrimmedBottom(2).reduced(2,0);
+        paintIdentity(g,foot);g.setColour(juce::Colour(0xffdce9ed));
+        g.setFont(juce::FontOptions(11.f,juce::Font::bold));g.drawText(channel.name,foot.reduced(4),juce::Justification::centred,true);
+        if(chosen){g.setColour(accent().withAlpha(.9f));g.drawRect(getLocalBounds(),1);}
+    }
+    juce::Point<float> jack(bool out)const {
+        const auto b=row(Row::wire);
+        return {fold.wire?(out?21.f:float(getWidth())*.5f-6.f):float(getWidth()/2+(out?9:-9)),float(b.getY()+(fold.wire?18:15))};
+    }
+    void mouseDown(const juce::MouseEvent& e)override{
+        if(e.mods.isPopupMenu()&&fold.wire&&row(Row::wire).contains(e.getPosition())){
+            if(onWireMenu)onWireMenu(channel.id);return;
+        }
+        if (fold.effects && fold.view == ProcessingView::effects &&
+            (e.mods.isLeftButtonDown()||e.mods.isPopupMenu())) {
+            auto slots = fxSlotArea();
+            const auto point = e.getPosition();
+            for (std::size_t i = std::size_t(fxFirst); i < channel.effects.size() && slots.getHeight() >= fxRowHeight; ++i) {
+                auto rowHit = slots.removeFromTop(fxRowHeight);
+                const auto hit = rowHit.removeFromLeft(25);
+                const auto removeHit=rowHit.removeFromRight(25);
+                const auto& insert = channel.effects[i];
+                if ((hit.contains(point)||rowHit.contains(point)||removeHit.contains(point)) && insert.instance.isNotEmpty()) {
+                    const auto id=channel.id;
+                    const auto instance=insert.instance;
+                    const auto bypassed=insert.bypassed;
+                    selectChannel(id);
+                    if(!e.mods.isPopupMenu()&&hit.contains(point)){
+                        if(fxPowerAvailable&&bypassed)submit(id,"FX_SLOT_POWER",!*bypassed,i,true);
+                    }else if(!e.mods.isPopupMenu()&&removeHit.contains(point)){
+                        if(fxRemoveAvailable)submit(id,"REMOVE_INSERT",instance,i,true);
+                    }else if(onFxSlot)onFxSlot(id,i,instance,e.mods.isPopupMenu());
+                    return;
+                }
+                slots.removeFromTop(fxRowGap);
+            }
+            if(fxAddAvailable&&e.mods.isLeftButtonDown()&&slots.getHeight()>=fxRowHeight&&
+               slots.removeFromTop(fxRowHeight).contains(point)&&onFxAdd){
+                const auto id=channel.id;selectChannel(id);onFxAdd(id);return;
+            }
+        }
+        if(!e.mods.isLeftButtonDown())return;
+        selectChannel(channel.id);
+        if(fold.wire&&channel.role!="MAIN"&&onWireGesture&&jack(true).getDistanceFrom(e.position)<=12.f){
+            drag=Drag::wire;onWireGesture(channel.id,WireGesturePhase::begin,bankPoint(e.position));return;
+        }
+        if(fold.route&&channel.role!="MAIN"){
+            auto route=row(Row::route).reduced(4,3);route.removeFromTop(21);
+            const auto in=route.removeFromTop(26),out=route.removeFromTop(26),ext=route.removeFromTop(26);
+            if(in.contains(e.getPosition())){if(onInMenu)onInMenu(channel.id);return;}
+            if(out.contains(e.getPosition())){if(onOutMenu)onOutMenu(channel.id);return;}
+            if(ext.contains(e.getPosition())){if(onExtMenu)onExtMenu(channel.id);return;}
+        }
+        if(panEnabled&&row(Row::pan).contains(e.getPosition())){drag=Drag::pan;draft=channel.pan;}
+        else if(fold.effects&&fold.view==ProcessingView::gain&&(gainEnabled||wireGainEnabled)&&gainBounds().contains(e.getPosition())){
+            drag=Drag::gain;draft=float(gainEnabled?channel.inputGain.value_or(0):channel.wireGain.value_or(0));
+        }
+        start=draft;origin=e.position;latched=false;armed=false;
+    }
+    void mouseWheelMove(const juce::MouseEvent& e,const juce::MouseWheelDetails& wheel)override{
+        if(rackOverflow()&&row(Row::effects).contains(e.getPosition())&&wheel.deltaY!=0){
+            const auto next=std::clamp(fxFirst+(wheel.deltaY<0?1:-1),0,rackScrollMax());
+            if(next!=fxFirst){fxFirst=next;rackScroll.setCurrentRangeStart(double(next),juce::dontSendNotification);repaint(row(Row::effects));}
+            return;
+        }
+        juce::Component::mouseWheelMove(e,wheel);
+    }
+    void mouseDrag(const juce::MouseEvent& e)override{
+        if(drag==Drag::none)return;
+        if(drag==Drag::wire){if(onWireGesture)onWireGesture(channel.id,WireGesturePhase::move,bankPoint(e.position));return;}
+        if(!armed&&e.position.getDistanceFrom(origin)<6)return;armed=true;
+        if(drag==Drag::pan)draft=std::clamp(start+(e.position.x-origin.x)*2/std::max(1,panBounds().getWidth()),-1.f,1.f);
+        else {
+            auto val=std::clamp(start+(origin.y-e.position.y)*.25f,gainEnabled?-24.f:-60.f,gainEnabled?24.f:6.f);
+            if(!e.mods.isAltDown()&&std::abs(val)<=(latched?3.2f:1.6f)){latched=true;val=0;}else latched=false;
+            draft=std::round(val*10)/10;
+        }
+        repaint(drag==Drag::pan?row(Row::pan):row(Row::effects));
+        submit(channel.id,drag==Drag::pan?"SET_PAN":gainEnabled?"SET_INPUT_GAIN":"SET_WIRE_SUM_GAIN",double(draft),0,false);
+    }
+    void mouseUp(const juce::MouseEvent& e)override{
+        const auto type=drag;drag=Drag::none;repaint();
+        if(type==Drag::wire){if(onWireGesture)onWireGesture(channel.id,WireGesturePhase::end,bankPoint(e.position));return;}
+        if(!armed||type==Drag::none)return;
+        submit(channel.id,type==Drag::pan?"SET_PAN":gainEnabled?"SET_INPUT_GAIN":"SET_WIRE_SUM_GAIN",double(draft),0,true);
+    }
+    void visibilityChanged()override{if(!isShowing()){if(drag==Drag::wire&&onWireGesture)onWireGesture(channel.id,WireGesturePhase::cancel,{});drag=Drag::none;}}
+private:
+    juce::Point<float> bankPoint(juce::Point<float> p)const{return p.translated(float(getX()),float(getY()));}
+    enum class Drag{none,pan,gain,wire};Drag drag=Drag::none;
+    const HardwareArtwork& art;Submit submit;std::function<void(std::uint64_t)> selectChannel;
+    NativeFaderPanel fader;HardwareKey mute,solo,pfl;
+    RackPowerKey rackPower;RackAccessKey rackAccess;
+    juce::ScrollBar rackScroll{true};
+    int fxFirst=0;
+    bool fxPowerAvailable = false, fxAddAvailable = false, fxRemoveAvailable = false;
+    std::optional<bool> globalBypass;
+    ChannelView channel;juce::String outName,extName;Layout layout;FoldState fold;
+    bool pflRequested=false;
+    bool chosen=false,panEnabled=false,gainEnabled=false,wireGainEnabled=false,armed=false,latched=false;
+    juce::Point<float> origin;float start=0,draft=0;
+    static constexpr int rackScrollLane=12;
+    juce::Rectangle<int> fxContentArea()const{return row(Row::effects).reduced(6,5).withTrimmedTop(27);}
+    int rackRowCount()const{return int(channel.effects.size())+(channel.effects.size()<8?1:0);}
+    int rackCapacity()const{return std::max(0,(fxContentArea().getHeight()+fxRowGap)/fxPitch);}
+    int rackScrollMax()const{return std::max(0,rackRowCount()-std::max(1,rackCapacity()));}
+    bool rackOverflow()const{return fold.effects&&fold.view==ProcessingView::effects&&rackCapacity()>0&&rackScrollMax()>0;}
+    juce::Rectangle<int> fxSlotArea()const{
+        return fxContentArea().withTrimmedRight(rackOverflow()?rackScrollLane+2:0);
+    }
+    void syncRackScroll(){
+        const bool show=rackOverflow();
+        fxFirst=std::clamp(fxFirst,0,rackScrollMax());
+        if(!show){rackScroll.setVisible(false);return;}
+        auto lane=fxContentArea().removeFromRight(rackScrollLane);
+        rackScroll.setBounds(lane);
+        rackScroll.setRangeLimits(0.0,double(rackRowCount()),juce::dontSendNotification);
+        rackScroll.setCurrentRange(double(fxFirst),double(rackCapacity()),juce::dontSendNotification);
+        rackScroll.setVisible(true);
+    }
+    void scrollBarMoved(juce::ScrollBar* source,double position)override{
+        if(source!=&rackScroll||!rackOverflow())return;
+        // Keep the pointer's fractional drag position in JUCE; paint and hit
+        // testing share one snapped row index. No commands reach the engine.
+        const auto next=std::clamp(juce::roundToInt(position),0,rackScrollMax());
+        if(next!=fxFirst){fxFirst=next;repaint(row(Row::effects));}
+    }
+    juce::Rectangle<int> panBounds()const{return row(Row::pan).reduced(32,5);}
+    juce::Rectangle<int> gainBounds()const{return row(Row::effects).withTrimmedTop(25).withSizeKeepingCentre(58,58);}
+    juce::Rectangle<int> gainLcd()const{auto b=gainBounds();return {getWidth()/2-42,b.getBottom()+5,84,25};}
+    void paintGainDial(juce::Graphics& g) const {
+        const auto accepted = channel.inputGain ? channel.inputGain : channel.wireGain;
+        const auto dial = gainBounds().toFloat();
+        const auto centre = dial.getCentre();
+        const auto value = drag == Drag::gain ? double(draft) : accepted.value_or(0.0);
+        const bool input = channel.inputGain.has_value();
+        const auto min = input ? 24.0 : 60.0;
+        const auto max = input ? 24.0 : 6.0;
+        const auto rotation = float(std::clamp(value / (value < 0 ? min : max), -1.0, 1.0)) * 135.0f;
+        const auto radial = [centre](float degrees, float radius) {
+            const auto radians = juce::degreesToRadians(degrees);
+            return centre.translated(std::sin(radians) * radius, -std::cos(radians) * radius);
+        };
+        g.setColour(juce::Colour(0x66000000));
+        g.fillEllipse(dial.reduced(3.0f).translated(0.0f, 4.0f));
+        for (int tick = 0; tick < 30; ++tick) {
+            const float angle = -132.0f + float(tick) * 9.0f;
+            g.setColour(accepted && angle <= rotation ? juce::Colour(0xff81b8c6) : juce::Colour(0xff2b4148));
+            g.drawLine(juce::Line<float>(radial(angle, 24.0f), radial(angle, 28.0f)), 2.6f);
+        }
+        g.setOpacity(accepted ? 1.0f : 0.55f);
+        art.drawImage(g, art.gainKnob(), dial.reduced(6.0f));
+        if (accepted) {
+            g.setColour(juce::Colour(0xffe2f1f5));
+            g.drawLine(juce::Line<float>(radial(rotation, 14.0f), radial(rotation, 20.0f)), 2.5f);
+        }
+        const auto lcd = gainLcd().toFloat();
+        g.setColour(juce::Colour(0xff050d12));
+        g.fillRoundedRectangle(lcd, 4.0f);
+        g.setColour(juce::Colour(0x245e9fad));
+        g.drawRoundedRectangle(lcd.reduced(0.5f), 3.5f, 1.0f);
+        g.setColour(accepted ? juce::Colour(0xffa5dae4) : juce::Colour(0xff6d8791));
+        g.drawText(accepted ? juce::String(value, 1) + " dB" : "-- dB", gainLcd(), juce::Justification::centred);
+    }
+    void paintIdentity(juce::Graphics& g,juce::Rectangle<int> r)const{
+        const auto a=accent();
+        juce::ColourGradient fill(a.interpolatedWith(juce::Colour(0xff14202a),.22f),0,float(r.getY()),
+            a.interpolatedWith(juce::Colour(0xff11171d),.49f),0,float(r.getBottom()),false);
+        g.setGradientFill(fill);g.fillRect(r);
+        g.setColour(juce::Colour(0x36ffffff));g.drawHorizontalLine(r.getY(),float(r.getX()),float(r.getRight()));
+        g.setColour(juce::Colour(0x88000000));g.drawHorizontalLine(r.getBottom()-1,float(r.getX()),float(r.getRight()));
+    }
+    static void textField(juce::Graphics& g,juce::Rectangle<int> b,const juce::String& label,const juce::String& value){
+        g.setColour(juce::Colour(0xffb4c3ca));g.drawText(label,b.removeFromLeft(24),juce::Justification::centredLeft);
+        b=b.reduced(0,1);g.setColour(juce::Colour(0xff171a1c));g.fillRoundedRectangle(b.toFloat(),2);
+        g.setColour(juce::Colour(0xff494e51));g.drawRoundedRectangle(b.toFloat().reduced(.5f),2,1);
+        g.setColour(juce::Colour(0xffe0eff4));g.drawText(value,b.reduced(4),juce::Justification::centredLeft,true);
+    }
+};
+
+class SectionRailButton final : public juce::Button {
+public:
+    SectionRailButton(const HardwareArtwork& artwork, Row section, const juce::String& label)
+        : juce::Button(label), art(artwork), row(section) {
+        setTitle(label);
+        setWantsKeyboardFocus(true);
+        setToggleable(true);
+    }
+
+    void setExpanded(bool expanded) {
+        setToggleState(expanded, juce::dontSendNotification);
+    }
+
+private:
+    void paintButton(juce::Graphics& g, bool hovered, bool pressed) override {
+        const auto bounds = getLocalBounds();
+        art.drawFaderMetal(g, bounds);
+        g.setColour(pressed ? juce::Colour(0x44000000) : hovered ? juce::Colour(0x28ffffff)
+                                    : getToggleState() ? juce::Colour(0x15000000) : juce::Colour(0x35000000));
+        g.fillRect(bounds);
+        g.setColour(juce::Colour(0xff4b5358));
+        g.drawRect(bounds, 1);
+
+        const auto centre = bounds.toFloat().getCentre();
+        const auto icon = juce::Rectangle<float>(14.0f, 14.0f).withCentre(centre.translated(-3.0f, 0.0f));
+        if (row == Row::wire) {
+            g.setColour(juce::Colour(0xffe0e3e5));
+            g.drawEllipse(icon.getX() + 1, centre.y - 2, 4, 4, 1);
+            g.drawEllipse(icon.getRight() - 5, centre.y - 2, 4, 4, 1);
+            g.drawLine(icon.getX() + 5, centre.y, icon.getRight() - 5, centre.y, 1);
+        } else {
+            art.drawRail(g, row == Row::effects, icon);
+        }
+
+        const float x = centre.x + 8.0f;
+        const float y = centre.y;
+        const float tip = getToggleState() ? -1.5f : 1.5f;
+        juce::Path chevron;
+        chevron.startNewSubPath(x - tip, y - 2.5f);
+        chevron.lineTo(x + tip, y);
+        chevron.lineTo(x - tip, y + 2.5f);
+        g.setColour(juce::Colour(0xffc7d0d5));
+        g.strokePath(chevron, juce::PathStrokeType(1.2f));
+        if (hasKeyboardFocus(false)) {
+            g.setColour(juce::Colour(0xfff6ebc9));
+            g.fillRoundedRectangle(5.0f, y + 8.0f, 10.0f, 2.0f, 1.0f);
+        }
+    }
+
+    const HardwareArtwork& art;
+    const Row row;
+};
+
+class NativeMixerBank final:public juce::Component,private juce::Timer {
+public:
+    NativeMixerBank():motion(solveLayout(798,fold)){
+        for(auto* b:std::array<juce::TextButton*,7>{&prev,&next,&io,&fx,&gain,&wire,&sofButton}){b->setLookAndFeel(&panelLook);addAndMakeVisible(*b);}
+        prev.onClick=[this]{if(page){cancelWireDraft();queue.dropUnfinished();--page;layoutDirty=true;rebind();}};
+        next.onClick=[this]{if((page+1)*capacity()<normalCount()){cancelWireDraft();queue.dropUnfinished();++page;layoutDirty=true;rebind();}};
+        io.onClick=[this]{auto s=fold;s.route=!s.route;setFold(s);};
+        fx.onClick=[this]{auto s=fold;if(s.view==ProcessingView::effects)s.effects=!s.effects;else{s.view=ProcessingView::effects;s.effects=true;}setFold(s);};
+        gain.onClick=[this]{auto s=fold;if(s.view==ProcessingView::gain)s.effects=!s.effects;else{s.view=ProcessingView::gain;s.effects=true;}setFold(s);};
+        wire.onClick=[this]{auto s=fold;s.wire=!s.wire;setFold(s);};
+        railRoute.onClick=io.onClick;
+        railEffects.onClick=[this]{auto s=fold;s.effects=!s.effects;setFold(s);};
+        railWire.onClick=wire.onClick;
+        for (auto* button : {&railRoute, &railEffects, &railWire})
+            addAndMakeVisible(*button);
+        sofButton.onClick=[this]{if(selectedEdge){sof=sof?0:selectedEdge;rebind();}};
+        layer.onSelect=[this](std::uint64_t id){
+            for(const auto& e:projection.edges)if(e.id==id&&!e.primary){
+                queue.dropUnfinished();selection=e.from;selectedEdge=id;sof=0;layoutDirty=true;rebind();return;
+            }
+        };
+        layer.onMenu=[this](auto edge){showEdgeMenu(edge);};
+        addAndMakeVisible(layer);layer.setAlwaysOnTop(true);
+        setOpaque(true);
+    }
+    ~NativeMixerBank()override{for(auto* b:{&prev,&next,&io,&fx,&gain,&wire,&sofButton})b->setLookAndFeel(nullptr);dismissFxPicker();for(auto& strip:strips)strip->onWireGesture={};stopTimer();}
+    std::function<void(juce::var)> onIntent;
+    std::function<juce::var()> readFxCatalog;
+    std::function<juce::var(const juce::var&)> readNamedPresets;
+    void acceptSnapshot(const juce::var& s){
+        auto p=MixerProjection::read(s);
+        if(!p){busPatch.invalidate();logicalIo.invalidate();physical.invalidate();physicalSnapshot=juce::var{};cancelWireDraft();projection={};dismissFxPicker();gate.invalidate();rackGate.invalidate();fileGate.invalidate();editor.invalidate();queue.clear();freshReceipt=rackFreshReceipt=false;selection=sof=selectedEdge=0;layoutDirty=true;rebind();return;}
+        freshReceipt=rackFreshReceipt=false;lastSnapshot=now();
+        physicalSnapshot=s;physical.observe(*p,s,lastSnapshot);busPatch.observe(*p,s,lastSnapshot);logicalIo.observe(*p,s,lastSnapshot);
+        if(activeWire&&(activeWire->context.epoch!=p->epoch||activeWire->context.workspace!=p->workspace||activeWire->context.roster!=p->roster||activeWire->context.revision!=p->revision||!p->admitted))cancelWireDraft();
+        if(!p->admitted)queue.clear();
+        else queue.retain({p->epoch,p->workspace,p->roster});
+        if(projection.edges!=p->edges||projection.channels.size()!=p->channels.size()||projection.roster!=p->roster)layoutDirty=true;
+        else for(std::size_t i=0;i<p->channels.size();++i)if(projection.channels[i].id!=p->channels[i].id||projection.channels[i].color!=p->channels[i].color){layoutDirty=true;break;}
+        const auto pending=gate.pending;
+        const auto removed=pending&&pending->op=="WIRE_REMOVE"?layer.visualFor(pending->edge):std::nullopt;
+        if(projection.epoch!=p->epoch||projection.workspace!=p->workspace||(selection&&!p->find(selection))){selection=0;page=0;sof=0;selectedEdge=0;layoutDirty=true;queue.clear();}
+        gate.observe(*p,now());rackGate.observe(*p,now());fileGate.observe(*p);editor.observe(*p,now());
+        const bool completed=pending&&!gate.pending&&gate.status=="Accepted";
+        projection=std::move(*p);
+        if(selectedEdge&&!std::any_of(projection.edges.begin(),projection.edges.end(),[&](const auto& e){return e.id==selectedEdge&&!e.primary;})){selectedEdge=0;sof=0;}
+        rebind();
+        if(completed&&pending->op=="WIRE_CONNECT"){
+            auto to=decimalId(pending->value);
+            if(to)for(const auto& e:projection.edges)if(e.from==pending->channel&&e.to==*to&&!e.primary){layer.beginAcceptedImpact(e.id);break;}
+        }else if(completed&&removed)layer.beginAcceptedRetraction(*removed,removed->geometry.in);
+        drainScalar();
+    }
+    bool acceptAck(const juce::var& a){
+        if(busPatch.acceptAck(a)){repaint(0,0,getWidth(),commandHeight);return true;}
+        if(logicalIo.acceptAck(a)){repaint(0,0,getWidth(),commandHeight);return true;}
+        if(physical.acceptAck(a)){repaint(0,0,getWidth(),commandHeight);return true;}
+        if(fileGate.acceptAck(a)){repaint();return true;}
+        if(rackGate.acceptAck(a)){rackFreshReceipt=true;repaint(0,0,getWidth(),commandHeight);return true;}
+        if(editor.acceptAck(a)){repaint(0,0,getWidth(),commandHeight);return true;}
+        if(!gate.acceptAck(a))return false;
+        freshReceipt=true;return true;
+    }
+    std::size_t visibleStrips()const noexcept{return strips.size();}
+    bool logicalOnly()const noexcept{return projection.logicalOnly;}
+    FoldState foldState() const noexcept { return fold; }
+    const HardwareArtwork& routingArtwork()const noexcept{return art;}
+    bool routingReady()const{
+        return onIntent&&projection.admitted&&!busPatch.pending&&!logicalIo.pending&&!physical.pending&&!gate.pending&&!freshReceipt&&
+            !rackGate.pending&&!rackFreshReceipt&&!fileGate.pending&&!editor.pending&&!queue.size()&&now()-lastSnapshot<=2500;
+    }
+    juce::String physicalRoutingStatus()const{return busPatch.status.isNotEmpty()?busPatch.status:physical.status;}
+    void openPinCrosspoint(std::uint64_t id,bool output,int pin,const juce::String& bus,juce::Component& anchor,
+                           std::uint64_t epoch,std::uint64_t workspace,std::uint64_t revision,std::uint64_t roster){
+        if(!routingReady()||!isShowing()||!anchor.isShowing()||projection.epoch!=epoch||projection.workspace!=workspace||projection.revision!=revision||projection.roster!=roster)return;
+        if(bus.isEmpty()){showPhysicalMenu(id,output,&anchor,pin);return;}
+        if(!output||(bus!="MAIN"&&bus!="MONITOR"))return;
+        const bool monitor=bus=="MONITOR";
+        const auto previous=busPairReadback(physicalSnapshot,monitor).clone();
+        auto choices=busPairs(projection,physicalSnapshot,monitor);
+        choices.erase(std::remove_if(choices.begin(),choices.end(),[pin](const auto& c){return c.left!=pin&&c.right!=pin;}),choices.end());
+        if(choices.empty())return;
+        juce::PopupMenu menu;menu.addSectionHeader("Remap "+bus+" · audio may pause briefly");
+        for(std::size_t i=0;i<choices.size();++i)menu.addItem(int(i)+1,"Confirm "+choices[i].label());
+        const auto context=menuContext();
+        auto target=juce::Component::SafePointer<juce::Component>(&anchor);
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&anchor),
+            [safe=juce::Component::SafePointer<NativeMixerBank>(this),target,context,monitor,previous,choices=std::move(choices)](int n){
+                if(!safe||!target||!target->isShowing()||!safe->matches(context)||!safe->routingReady()||n<=0||std::size_t(n)>choices.size())return;
+                auto request=safe->busPatch.begin(safe->projection,safe->physicalSnapshot,monitor,choices[std::size_t(n-1)],previous,now());
+                if(request.isObject()){safe->physical.status.clear();auto callback=safe->onIntent;callback(request);}
+            });
+    }
+    const MixerProjection& routingProjection()const noexcept{return projection;}
+    const juce::var& routingSnapshot()const noexcept{return physicalSnapshot;}
+    juce::String logicalIoStatus()const{return logicalIo.status;}
+    bool logicalAllowed(const LogicalIoDraft& q)const{return routingReady()&&logicalEditAllowed(projection,physicalSnapshot,q);}
+    void editLogical(const LogicalIoDraft& q,std::uint64_t epoch,std::uint64_t workspace,std::uint64_t revision,std::uint64_t roster,const juce::String& logicalRevision){
+        if(!isShowing()||!logicalAllowed(q)||projection.epoch!=epoch||projection.workspace!=workspace||projection.revision!=revision||projection.roster!=roster||
+           logicalRegistry(physicalSnapshot,q.output).getProperty("revision",{})!=logicalRevision)return;
+        auto request=logicalIo.begin(projection,physicalSnapshot,q,now());
+        if(request.isObject()){auto callback=onIntent;callback(request);}
+    }
+    void crosspoint(std::uint64_t from,std::uint64_t to,bool primary,std::uint64_t epoch,std::uint64_t workspace,std::uint64_t revision,std::uint64_t roster){
+        if(!isShowing()||!routingReady()||projection.epoch!=epoch||projection.workspace!=workspace||projection.revision!=revision||projection.roster!=roster)return;
+        const auto* source=projection.find(from);const auto* dest=projection.find(to);
+        if(!source||!dest||from==to||!projection.allows(*source,"APPLY_WIRE_TRANSACTION"))return;
+        if(primary){
+            if(dest->role=="MONITOR")return;
+            if(source->out!=to){send(from,"WIRE_ROUTE_ONLY",decimalText(to),0);return;}
+            for(const auto& e:projection.edges)if(e.from==from&&e.to==to&&e.primary&&e.enabled){send(from,"WIRE_CLEAR_PRIMARY",{},e.id);return;}
+        }else if(dest->role!="MAIN"&&dest->role!="MONITOR"){
+            for(const auto& e:projection.edges)if(e.from==from&&e.to==to){
+                if(!e.primary&&e.enabled)send(from,"WIRE_REMOVE",{},e.id);
+                return;
+            }
+            send(from,"WIRE_CONNECT",decimalText(to),0);
+        }
+    }
+    std::vector<RoutingMatrixRow> routingRows()const{
+        return routingMatrixRows(projection,physicalSnapshot,routingReady());
+    }
+    void openRoutingCell(std::uint64_t id,int column,juce::Component& anchor){
+        if(!routingReady()||!isShowing()||!anchor.isShowing()||!projection.find(id))return;
+        if(column==2)showPhysicalMenu(id,false,&anchor);
+        else if(column==3)showOutMenu(id,&anchor);
+        else if(column==4)showPhysicalMenu(id,true,&anchor);
+    }
+
+    void setViewportSize(int width, int height, int scrollbarWidth) {
+        const auto previousViewportHeight = viewportHeight;
+        viewportHeight = height;
+        const int contentHeight = std::max(height, int(std::ceil(targetLayout().extent())) + chromeHeight);
+        const int contentWidth = std::max(0, width - (contentHeight > height ? scrollbarWidth : 0));
+        if (contentWidth != getWidth() || contentHeight != getHeight())
+            setSize(contentWidth, contentHeight);
+        else if (previousViewportHeight != viewportHeight)
+            resized();
+    }
+    std::function<void(FoldState)> onFoldChanged;
+    void setFold(FoldState s,bool animate=true){
+        if (s == fold) return;
+        cancelWireDraft();
+        queue.dropUnfinished();
+        layoutDirty = true;
+        fold = s;
+        const auto time = now();
+        motion.retarget(targetLayout(), time, animate && isShowing());
+        applyLayout(motion.at(time));
+        if (motion.active(time)) startTimerHz(60);
+        else stopTimer();
+        if (onFoldChanged) onFoldChanged(fold);
+    }
+    void resized()override{
+        cancelWireDraft();layoutDirty=true;
+        auto bar=getLocalBounds().removeFromTop(commandHeight).reduced(5,7);
+        for(auto* b:std::array<juce::TextButton*,7>{&prev,&next,&io,&fx,&gain,&wire,&sofButton})b->setBounds(bar.removeFromLeft(70).reduced(2));
+        motion.retarget(targetLayout(),now(),false);stopTimer();rebind();
+    }
+    void paint(juce::Graphics& g)override{
+        g.fillAll(juce::Colour(0xff171e22));
+        const auto bar=getLocalBounds().removeFromTop(commandHeight);
+        art.drawUtilityMetal(g,bar);
+        g.setColour(juce::Colour(0xff656a6e));g.drawHorizontalLine(commandHeight-1,0,float(getWidth()));
+        const auto& l=paintedLayout;
+        for(auto r:{Row::identity,Row::pan,Row::keys,Row::fader,Row::footer}){
+            const int y=commandHeight+int(std::round(l.top(r))),h=int(std::round(l.top(static_cast<Row>(std::size_t(r)+1))))-int(std::round(l.top(r)));
+            juce::Rectangle<int> cell(0,y,27,h);if(cell.isEmpty())continue;
+            art.drawFaderMetal(g,cell);g.setColour(juce::Colour(0xff4b5358));g.drawRect(cell,1);
+            g.setFont(juce::FontOptions(10.f,juce::Font::bold));
+            g.setColour(juce::Colour(0xffc7d0d5));
+            g.drawText(r==Row::identity?"CH":r==Row::pan?"○":r==Row::keys?"MSC":r==Row::fader?"dB":"■",cell,juce::Justification::centred);
+        }
+        // No synthetic strips or fictitious meters while the producer has
+        // not admitted a workspace. Keep the user oriented, including on
+        // an audio-free startup probe or first-run device recovery.
+        if(strips.empty()){
+            auto message=getLocalBounds().withTrimmedTop(commandHeight+44).withTrimmedLeft(28).reduced(20,0);
+            auto title=message.removeFromTop(28);
+            g.setColour(juce::Colour(0xffc5d5df));g.setFont(juce::FontOptions(16.f,juce::Font::bold));
+            g.drawText("Waiting for mixer workspace",title,juce::Justification::centredLeft,true);
+            g.setFont(juce::FontOptions(12.f));g.setColour(juce::Colour(0xff93a9b4));
+            g.drawText("No admitted channels. Open Compatibility Tools for Audio I/O or session recovery.",message.removeFromTop(24),juce::Justification::centredLeft,true);
+        }
+        g.setColour(juce::Colour(0xffc5d5df));g.setFont(juce::FontOptions(12.f));
+        g.drawText(projection.admitted?"Native mixer qualification - "+(physical.status.isNotEmpty()?physical.status+" | ":juce::String{})+(rackGate.pending?"FX "+rackGate.status:editor.pending?editor.status:gate.status.isNotEmpty()?gate.status:rackGate.status)+(rackGate.status.isNotEmpty()&&!rackGate.pending?" | FX "+rackGate.status:juce::String{})+(editor.status.isNotEmpty()&&!editor.pending?" | "+editor.status:juce::String{}):projection.logicalOnly?(projection.logicalToken.isNotEmpty()?"Offline workspace - "+(gate.status.isNotEmpty()?gate.status:juce::String("editable"))+" / no PCM":juce::String("Offline workspace - read-only / no PCM")):"No admitted ChannelId graph - read-only",getLocalBounds().removeFromTop(commandHeight).withTrimmedLeft(500),juce::Justification::centredLeft,true);
+        g.drawText(fileGate.status.isNotEmpty()?fileGate.status:juce::String("Native mixer FIELD - device and session setup in Compatibility Tools"),getLocalBounds().removeFromBottom(statusHeight).reduced(4,1),juce::Justification::centredLeft,true);
+    }
+    void visibilityChanged()override{if(!isShowing()){dismissFxPicker();cancelWireDraft();stopTimer();gate.invalidate();rackGate.invalidate();fileGate.invalidate();editor.invalidate();queue.clear();freshReceipt=rackFreshReceipt=false;}}
+private:
+    NativePanelLook panelLook;
+    HardwareArtwork art;MixerProjection projection;juce::var physicalSnapshot;PhysicalPatchIntent physical;PhysicalBusIntent busPatch;LogicalIoIntent logicalIo;MixerIntentGate gate,rackGate;FxRackFileIntent fileGate;FxEditorIntent editor;
+    juce::Component::SafePointer<juce::CallOutBox> fxPicker;
+    void dismissFxPicker(){if(fxPicker)fxPicker->dismiss();fxPicker=nullptr;}ScalarGestureQueue queue;
+    static constexpr int commandHeight=42;
+    static constexpr int statusHeight=20;
+    static constexpr int chromeHeight=commandHeight+statusHeight;
+    std::optional<int> viewportHeight;
+    Layout targetLayout() const noexcept {
+        const auto height = viewportHeight.value_or(getHeight());
+        return solveLayout(std::max(0, height - chromeHeight), fold, height < 800);
+    }
+    bool freshReceipt=false,rackFreshReceipt=false,layoutDirty=true;
+    double lastDispatch=-1000,lastSnapshot=-1000;
+    Layout paintedLayout;FoldState paintedFold;
+    juce::String paintedStatus;
+    bool paintedEmpty=true;
+    std::vector<std::unique_ptr<NativeMixerStrip>> strips;NativeWireLayer layer;
+    juce::TextButton prev{"<"},next{">"},io{"I/O"},fx{"FX RACK"},gain{"GAIN"},wire{"WIRE"},sofButton{"SOF"};
+    SectionRailButton railRoute{art, Row::route, "Input/output section"};
+    SectionRailButton railEffects{art, Row::effects, "FX rack or gain section"};
+    SectionRailButton railWire{art, Row::wire, "Wire section"};
+    FoldState fold;FoldMotion motion;std::size_t page=0;std::uint64_t selection=0,sof=0,selectedEdge=0;
+    static double now(){return juce::Time::getMillisecondCounterHiRes();}
+    std::size_t capacity()const{return std::size_t(std::clamp((getWidth()-28)/149-1,1,24));}
+    std::size_t normalCount()const{return std::count_if(projection.channels.begin(),projection.channels.end(),[](const auto& c){return c.role!="MAIN";});}
+    static constexpr std::array<const char*,7> scalarNames{"SET_FADER","SET_PAN","SET_INPUT_GAIN","SET_WIRE_SUM_GAIN","SET_WIRE_GAIN","SET_MUTE","SET_SOLO"};
+    static std::optional<ScalarOp> scalarOp(const juce::String& name){
+        for(std::size_t i=0;i<scalarNames.size();++i)if(name==scalarNames[i])return static_cast<ScalarOp>(i);
+        return {};
+    }
+    ScalarContext scalarContext()const{return {projection.epoch,projection.workspace,projection.roster};}
+    void dispatch(std::uint64_t id,const juce::String& op,juce::var value,std::uint64_t edge){
+        auto request=gate.begin(projection,id,op,std::move(value),now(),edge);
+        if(request.isObject()){lastDispatch=now();rebind();auto callback=onIntent;callback(request);}
+        else{gate.status="Control not admitted";repaint(0,0,getWidth(),commandHeight);}
+    }
+    void drainScalar(){
+        // A scalar may queue while an FX graph edit is in flight, but must
+        // not dispatch against the old graph before its terminal readback.
+        if(!onIntent||gate.pending||freshReceipt||rackGate.pending||rackFreshReceipt||fileGate.pending||!projection.admitted||now()-lastSnapshot>2500)return;
+        queue.retain(scalarContext());
+        if(auto q=queue.take(now(),lastDispatch)){
+            const auto op=q->target.op;
+            const auto value=(op==ScalarOp::mute||op==ScalarOp::solo)?juce::var(q->value!=0):juce::var(q->value);
+            dispatch(q->target.channel,scalarNames[std::size_t(op)],value,q->target.edge);
+        }
+    }
+    void send(std::uint64_t id,const juce::String& op,juce::var value,std::uint64_t edge,bool final=true){
+        if(!onIntent||now()-lastSnapshot>2500)return;
+        if(projection.logicalOnly){
+            const auto* c=projection.find(id);
+            if(final&&!gate.pending&&!freshReceipt&&c&&projection.allows(*c,op))
+                dispatch(id,op,std::move(value),edge);
+            return;
+        }
+        if(!projection.admitted)return;
+        if(auto kind=scalarOp(op)){
+            const auto* c=projection.find(id);
+            if(!c||!projection.allows(*c,op))return;
+            const auto n=value.isBool()?std::optional<double>(bool(value)?1.:0.):finiteNumber(value);
+            if(!n||!queue.push({scalarContext(),{id,edge,*kind},*n,final})){
+                gate.status="Control queue full or invalid";repaint(0,0,getWidth(),commandHeight);return;
+            }
+            drainScalar();return;
+        }
+        if(physical.pending||logicalIo.pending||busPatch.pending){gate.status="Physical patch pending - topology edit deferred";repaint(0,0,getWidth(),commandHeight);return;}
+        if(MixerIntentGate::rackEdit(op)){
+            if(gate.pending||freshReceipt||rackGate.pending||rackFreshReceipt||queue.size()||editor.pending||fileGate.pending){
+                rackGate.status="Wait for current FX/control";repaint(0,0,getWidth(),commandHeight);return;
+            }
+            auto request=rackGate.begin(projection,id,op,std::move(value),now(),edge);
+            if(request.isObject()){repaint(0,0,getWidth(),commandHeight);auto callback=onIntent;callback(request);}
+            else{rackGate.status="FX control not admitted";repaint(0,0,getWidth(),commandHeight);}
+            return;
+        }
+        if(gate.pending||freshReceipt||queue.size()||rackGate.pending||rackFreshReceipt){
+            gate.status="Wait for pending control";repaint(0,0,getWidth(),commandHeight);return;
+        }
+        dispatch(id,op,std::move(value),edge);
+    }
+    struct MenuContext {std::uint64_t epoch,revision,roster,workspace;};
+    struct ActiveWire {MenuContext context;std::uint64_t source;WirePoint anchor;juce::Colour colour;};
+    std::optional<ActiveWire> activeWire;
+    void cancelWireDraft(){activeWire.reset();layer.clearDraft();}
+    void wireGesture(std::uint64_t id,WireGesturePhase phase,juce::Point<float> at){
+        if(phase==WireGesturePhase::cancel){cancelWireDraft();return;}
+        if(phase==WireGesturePhase::begin){
+            cancelWireDraft();
+            const auto* owner=projection.find(id);
+            if(!owner||!fold.wire||gate.pending||queue.size()||!projection.allows(*owner,"APPLY_WIRE_TRANSACTION"))return;
+            for(const auto& strip:strips)if(strip->identity()==id){
+                const auto jack=strip->jack(true).translated(float(strip->getX()),float(strip->getY()-layer.getY()));
+                activeWire=ActiveWire{menuContext(),id,{jack.x,jack.y},strip->accent()};break;
+            }
+            return;
+        }
+        if(!activeWire||activeWire->source!=id||!matches(activeWire->context)||!fold.wire){cancelWireDraft();return;}
+        if(phase==WireGesturePhase::move){
+            layer.setDraft({activeWire->anchor,{at.x,at.y-layer.getY()},double(std::max(18,layer.getHeight()-22))},activeWire->colour);return;
+        }
+        // Target only a visible actual input socket, never nearest strip
+        // ordinal or a fabricated target when released outside the jack.
+        std::uint64_t target=0;
+        for(const auto& strip:strips){
+            if(strip->identity()==id)continue;
+            const auto jack=strip->jack(false).translated(float(strip->getX()),float(strip->getY()));
+            if(jack.getDistanceFrom(at)<=16.f){if(target){target=0;break;}target=strip->identity();}
+        }
+        cancelWireDraft();
+        if(target)send(id,target==projection.main?"WIRE_ROUTE_ONLY":"WIRE_CONNECT",decimalText(target),0);
+    }
+    MenuContext menuContext()const{return {projection.epoch,projection.revision,projection.roster,projection.workspace};}
+    bool matches(MenuContext c)const{return isShowing()&&projection.admitted&&!busPatch.pending&&!logicalIo.pending&&!physical.pending&&!gate.pending&&c.epoch==projection.epoch&&c.revision==projection.revision&&c.roster==projection.roster&&c.workspace==projection.workspace;}
+    void openFxEditor(std::uint64_t id,std::size_t slot,const juce::String& instance){
+        if(!onIntent||!projection.admitted||now()-lastSnapshot>2500||
+           (gate.pending&&MixerIntentGate::structural(gate.pending->op))||rackGate.pending||rackFreshReceipt)return;
+        auto request=editor.begin(projection,id,slot,instance,now());
+        if(request.isObject()){repaint(0,0,getWidth(),commandHeight);auto callback=onIntent;callback(request);}
+    }
+    bool rackReady()const{return !busPatch.pending&&!logicalIo.pending&&!gate.pending&&!freshReceipt&&!rackGate.pending&&!rackFreshReceipt&&!queue.size()&&!editor.pending&&!fileGate.pending;}
+    void showFxAdd(std::uint64_t id){
+        const auto* c=projection.find(id);
+        if(!c||!rackReady()||!readFxCatalog||!projection.allows(*c,"LOAD_INSERT")||c->effects.size()>=8)return;
+        if(fxPicker)return; // exactly one transient picker
+        const auto context=menuContext();const auto slot=c->effects.size();
+        const auto catalog=readFxCatalog();
+        juce::Component::SafePointer<NativeMixerBank> safe(this);
+        auto picker=std::make_unique<NativeFxCatalogPicker>("Add FX · "+c->name,readFxChoices(catalog),
+            catalog.getProperty("scanning",{})==juce::var(true),[safe,context,id,slot](juce::String key){
+                if(!safe||!safe->matches(context)||!safe->rackReady())return;
+                const auto* current=safe->projection.find(id);
+                if(current&&current->effects.size()==slot)safe->send(id,"LOAD_INSERT",std::move(key),slot);
+            });
+        auto* content=picker.get();
+        auto anchor=getScreenBounds().withHeight(commandHeight);
+        for(const auto& strip:strips)if(strip->identity()==id){
+            anchor=strip->localAreaToGlobal(strip->row(Row::effects).withHeight(27));break;
+        }
+        auto& box=juce::CallOutBox::launchAsynchronously(std::move(picker),anchor,nullptr);
+        fxPicker=&box;box.setDismissalMouseClicksAreAlwaysConsumed(false);
+        juce::Component::SafePointer<NativeFxCatalogPicker> safeContent(content);
+        juce::MessageManager::callAsync([safeContent]{if(safeContent)safeContent->focusSearch();});
+    }
+    void startRackFile(std::uint64_t id,const juce::String& op,std::size_t slot,const juce::String& instance){
+        if(!onIntent||!rackReady()||now()-lastSnapshot>2500)return;
+        auto request=fileGate.begin(projection,id,op,slot,instance);
+        if(request.isObject()){repaint();auto callback=onIntent;callback(request);}
+    }
+    struct FxMenuAction {juce::String op,instance;std::uint64_t channel;std::size_t slot;juce::var value;};
+    juce::PopupMenu buildFxSlotMenu(const ChannelView& c,std::size_t slot,std::vector<FxMenuAction>& actions){
+        juce::PopupMenu menu,destinations;
+        const auto& insert=c.effects[slot];
+        const auto add=[&](juce::PopupMenu& target,const juce::String& label,const juce::String& op,juce::var value,bool enabled){
+            actions.push_back({op,insert.instance,c.id,slot,std::move(value)});
+            target.addItem(int(actions.size()),label,enabled&&insert.instance.isNotEmpty());
+        };
+        add(menu,"Open editor","OPEN_EDITOR",{},!editor.pending&&!rackGate.pending);
+        if(insert.bypassed)add(menu,*insert.bypassed?"Enable FX":"Bypass FX","FX_SLOT_POWER",!*insert.bypassed,rackReady()&&projection.allows(c,"FX_SLOT_POWER"));
+        const bool moving=projection.allows(c,"MOVE_INSERT")&&rackReady();
+        add(menu,"Move up","MOVE_INSERT",fxMoveValue(insert.instance,c.id,int(slot)-1),moving&&slot>0);
+        add(menu,"Move down","MOVE_INSERT",fxMoveValue(insert.instance,c.id,int(slot)+1),moving&&slot+1<c.effects.size());
+        if(moving)for(const auto& target:projection.channels){
+            if(target.id==c.id||!projection.allows(target,"MOVE_INSERT")||target.effects.size()>=8)continue;
+            add(destinations,target.name,"MOVE_INSERT",fxMoveValue(insert.instance,target.id,int(target.effects.size())),true);
+        }
+        menu.addSubMenu("Move to rack (end)",destinations,destinations.getNumItems()>0);
+        menu.addSeparator();
+        add(menu,"Remove FX","REMOVE_INSERT",insert.instance,projection.allows(c,"REMOVE_INSERT")&&rackReady());
+        menu.addSeparator();
+        add(menu,"Save FX…","FILE_SAVE_SINGLE",{},rackReady()&&FxRackFileIntent::allows(projection,c,"SAVE_SINGLE"));
+        add(menu,"Deactivate and save…","FILE_DEACTIVATE",{},rackReady()&&FxRackFileIntent::allows(projection,c,"DEACTIVATE"));
+        return menu;
+    }
+    void showFxActions(juce::PopupMenu menu,std::vector<FxMenuAction> actions,MenuContext context){
+        juce::Component::SafePointer<NativeMixerBank> safe(this);
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this),[safe,context,actions=std::move(actions)](int n){
+            if(!safe||!safe->matches(context)||n<=0||std::size_t(n)>actions.size())return;
+            const auto& action=actions[std::size_t(n-1)];
+            const auto* c=safe->projection.find(action.channel);
+            if(!c)return;
+            if(action.op=="ADD_PICKER"){
+                if(c->effects.size()==action.slot)safe->showFxAdd(action.channel);
+                return;
+            }
+            if(action.op.startsWith("FILE_")){
+                safe->startRackFile(action.channel,action.op.substring(5),action.slot,action.instance);return;
+            }
+            if(action.slot>=c->effects.size()||c->effects[action.slot].instance!=action.instance)return;
+            if(action.op=="OPEN_EDITOR")safe->openFxEditor(action.channel,action.slot,action.instance);
+            else safe->send(action.channel,action.op,action.value,action.slot);
+        });
+    }
+    void showFxRack(std::uint64_t id){
+        const auto* c=projection.find(id);
+        if(!c||!projection.admitted||!c->known||c->role=="MONITOR")return;
+        juce::PopupMenu menu;std::vector<FxMenuAction> actions;
+        for(std::size_t slot=0;slot<c->effects.size();++slot){
+            auto submenu=buildFxSlotMenu(*c,slot,actions);
+            menu.addSubMenu(juce::String(slot+1)+" · "+c->effects[slot].name,submenu,c->effects[slot].instance.isNotEmpty());
+        }
+        if(c->effects.size()<8){
+            actions.push_back({"ADD_PICKER",{},id,c->effects.size(),{}});
+            menu.addItem(int(actions.size()),"Add FX…",rackReady()&&projection.allows(*c,"LOAD_INSERT"));
+        }
+        menu.addSeparator();
+        const auto file=[&](const juce::String& title,const juce::String& op){
+            actions.push_back({"FILE_"+op,{},id,0,{}});
+            menu.addItem(int(actions.size()),title,rackReady()&&FxRackFileIntent::allows(projection,*c,op));
+        };
+        file("Save rack…","SAVE");file("Open rack (replace)…","OPEN");file("Insert saved FX…","INSERT");
+        if(menu.getNumItems()>0)showFxActions(std::move(menu),std::move(actions),menuContext());
+    }
+    void showFxSlot(std::uint64_t id,std::size_t slot,juce::String instance,bool popup){
+        const auto* c=projection.find(id);
+        if(!c||slot>=c->effects.size()||c->effects[slot].instance!=instance)return;
+        if(!popup){openFxEditor(id,slot,instance);return;}
+        if(!projection.admitted)return;
+        std::vector<FxMenuAction> actions;
+        auto menu=buildFxSlotMenu(*c,slot,actions);
+        showFxActions(std::move(menu),std::move(actions),menuContext());
+    }
+    void showPhysicalMenu(std::uint64_t id,bool ext,juce::Component* anchor=nullptr,int pin=-1){
+        if(!onIntent||busPatch.pending||logicalIo.pending||physical.pending||gate.pending||freshReceipt||rackGate.pending||rackFreshReceipt||queue.size()||editor.pending||fileGate.pending||now()-lastSnapshot>2500)return;
+        if(ext&&hasLogicalOutputReference(physicalSnapshot,id))return;
+        auto choices=physicalChoices(projection,physicalSnapshot,id,ext);
+        if(pin>=0)choices.erase(std::remove_if(choices.begin(),choices.end(),[pin](const auto& c){return c.mode!="NONE"&&c.left!=pin&&c.right!=pin;}),choices.end());
+        if(choices.empty())return;
+        juce::PopupMenu menu;
+        menu.addSectionHeader(ext?"EXT · Physical output":"IN · Physical input");
+        // Presets are aliases for the exact same admitted physical choices.
+        // Pin matrix clicks deliberately remain pin-specific.
+        const auto named=pin<0&&readNamedPresets?
+            namedRecallChoices(projection,physicalSnapshot,id,ext,readNamedPresets(physicalSnapshot)):std::vector<NamedRecallChoice>{};
+        menu.addItem(1,choices.front().label,true,physicalChoiceMatches(physicalSnapshot,id,ext,choices.front()));
+        if(!named.empty()){
+            juce::PopupMenu presets;
+            for(std::size_t i=0;i<named.size();++i){
+                const auto& n=named[i];
+                presets.addItem(int(choices.size()+i+1),n.name+" · "+n.physical.label+(ext?" (confirm)":""),
+                    true,physicalChoiceMatches(physicalSnapshot,id,ext,n.physical));
+            }
+            menu.addSubMenu("Named presets",presets);menu.addSeparator();
+        }
+        juce::PopupMenu mono,stereo;
+        for(std::size_t i=1;i<choices.size();++i){
+            const auto& c=choices[i];
+            const auto label=ext?"Assign "+c.label+" (confirm)":c.label;
+            auto& target=c.mode=="MONO"?mono:stereo;
+            target.addItem(int(i+1),label,true,physicalChoiceMatches(physicalSnapshot,id,ext,c));
+        }
+        if(mono.getNumItems()>0)menu.addSubMenu("Mono inputs",mono);
+        if(stereo.getNumItems()>0)menu.addSubMenu(ext?"Stereo outputs":"Stereo inputs",stereo);
+        const auto context=menuContext();
+        auto target=juce::Component::SafePointer<juce::Component>(anchor?anchor:this);
+        auto options=juce::PopupMenu::Options().withTargetComponent(target.getComponent());
+        if(auto* strip=dynamic_cast<NativeMixerStrip*>(target.getComponent()))
+            options=options.withTargetScreenArea(strip->physicalMenuBounds(ext));
+        menu.showMenuAsync(options,
+            [safe=juce::Component::SafePointer<NativeMixerBank>(this),target,context,id,ext,choices=std::move(choices),named](int n){
+                if(!safe||!target||!target->isShowing()||!safe->matches(context)||n<=0||!safe->routingReady())return;
+                if(auto* strip=dynamic_cast<NativeMixerStrip*>(target.getComponent());strip&&strip->identity()!=id)return;
+                if(ext&&hasLogicalOutputReference(safe->physicalSnapshot,id))return;
+                PhysicalChoice choice;
+                const auto index=std::size_t(n-1);
+                if(index<choices.size())choice=choices[index];
+                else{
+                    const auto preset=index-choices.size();
+                    if(preset>=named.size()||!safe->readNamedPresets)return;
+                    const auto current=namedRecallChoices(safe->projection,safe->physicalSnapshot,id,ext,safe->readNamedPresets(safe->physicalSnapshot));
+                    if(std::find(current.begin(),current.end(),named[preset])==current.end()){
+                        safe->physical.status="Preset changed or unavailable · reopen routing menu";
+                        safe->repaint(0,0,safe->getWidth(),commandHeight);return;
+                    }
+                    choice=named[preset].physical;
+                }
+                auto request=safe->physical.begin(safe->projection,safe->physicalSnapshot,id,ext,choice,now());
+                if(request.isObject()){safe->busPatch.status.clear();safe->repaint(0,0,safe->getWidth(),commandHeight);auto callback=safe->onIntent;callback(request);}
+            });
+    }
+    void showOutMenu(std::uint64_t id,juce::Component* anchor=nullptr){
+        auto* source=projection.find(id);
+        if(!source||gate.pending||queue.size()||!projection.allows(*source,"APPLY_WIRE_TRANSACTION"))return;
+        juce::PopupMenu menu;std::vector<std::uint64_t> targets;
+        std::uint64_t primary=0;
+        for(const auto& e:projection.edges)if(e.from==id&&e.to==source->out&&e.primary&&e.enabled){if(primary){primary=0;break;}primary=e.id;}
+        menu.addItem(1,"None (source only)",primary!=0,source->out==0);
+        for(const auto& c:projection.channels)if(c.id!=id&&(c.role=="MAIN"||c.role=="INPUT"||c.role=="GROUP"||c.role=="FX_RETURN")){
+            targets.push_back(c.id);menu.addItem(int(targets.size()+1),c.name,true,c.id==source->out);
+        }
+        const auto context=menuContext();juce::Component::SafePointer<NativeMixerBank> safe(this);
+        auto target=juce::Component::SafePointer<juce::Component>(anchor?anchor:this);
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(target.getComponent()),[safe,target,context,id,primary,targets=std::move(targets)](int n){
+            if(!safe||!target||!target->isShowing()||!safe->matches(context))return;
+            if(n==1&&primary)safe->send(id,"WIRE_CLEAR_PRIMARY",{},primary);
+            else if(n>1&&std::size_t(n-2)<targets.size())safe->send(id,"WIRE_ROUTE_ONLY",decimalText(targets[std::size_t(n-2)]),0);
+        });
+    }
+    void showConnectMenu(std::uint64_t id){
+        auto* source=projection.find(id);if(!source||gate.pending||!projection.allows(*source,"APPLY_WIRE_TRANSACTION"))return;
+        select(id);juce::PopupMenu menu;std::vector<std::uint64_t> targets;
+        for(const auto& c:projection.channels){
+            if(c.id==id||(c.role!="INPUT"&&c.role!="GROUP"&&c.role!="FX_RETURN"))continue;
+            if(std::any_of(projection.edges.begin(),projection.edges.end(),[&](const auto& e){return e.from==id&&e.to==c.id;}))continue;
+            targets.push_back(c.id);menu.addItem(int(targets.size()),"Connect to "+c.name);
+        }
+        if(targets.empty())return;
+        auto context=menuContext();juce::Component::SafePointer<NativeMixerBank> safe(this);
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this),[safe,context,id,targets=std::move(targets)](int n){
+            if(safe&&safe->matches(context)&&n>0&&std::size_t(n)<=targets.size())safe->send(id,"WIRE_CONNECT",decimalText(targets[std::size_t(n-1)]),0);
+        });
+    }
+    void showEdgeMenu(std::uint64_t id){
+        auto it=std::find_if(projection.edges.begin(),projection.edges.end(),[&](const auto& e){return e.id==id&&!e.primary&&e.enabled;});
+        if(it==projection.edges.end()||gate.pending)return;
+        auto edge=*it;auto* owner=projection.find(edge.from);if(!owner)return;
+        queue.dropUnfinished();selection=edge.from;selectedEdge=id;sof=0;layoutDirty=true;rebind();
+        juce::PopupMenu menu;const bool topology=projection.allows(*owner,"APPLY_WIRE_TRANSACTION");
+        menu.addItem(1,"Remove WIRE",topology);menu.addItem(2,edge.tap=="PRE_FADER"?"Set POST":"Set PRE",topology);
+        menu.addItem(3,edge.sendEnabled?"Send OFF":"Send ON",projection.allows(*owner,"SET_SEND_ENABLED"));
+        auto context=menuContext();juce::Component::SafePointer<NativeMixerBank> safe(this);
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this),[safe,context,edge](int n){
+            if(!safe||!safe->matches(context))return;
+            if(n==1)safe->send(edge.from,"WIRE_REMOVE",{},edge.id);
+            else if(n==2)safe->send(edge.from,"WIRE_TAP",edge.tap=="PRE_FADER"?"POST_FADER":"PRE_FADER",edge.id);
+            else if(n==3)safe->send(edge.from,"SET_SEND_ENABLED",!edge.sendEnabled,edge.id);
+        });
+    }
+    void select(std::uint64_t id){if(selection!=id){cancelWireDraft();queue.dropUnfinished();selection=id;sof=0;selectedEdge=0;layoutDirty=true;rebind();}}
+    void rebind(){
+        const auto count=normalCount(),cap=capacity();
+        page=std::min(page,count?(count-1)/cap:std::size_t(0));
+        std::array<const ChannelView*, 25> visible{};
+        std::size_t size = 0, i = 0;
+        for (const auto& c : projection.channels)
+            if (c.role != "MAIN") {
+                if (i >= page * cap && i < (page + 1) * cap) visible[size++] = &c;
+                ++i;
+            }
+        if (auto* main = projection.find(projection.main)) visible[size++] = main;
+        while (strips.size() > size) strips.pop_back();
+        while(strips.size()<size){
+            auto s=std::make_unique<NativeMixerStrip>(art,[this](auto id,const auto& op,auto v,auto edge,bool final){send(id,op,v,edge,final);},[this](auto id){select(id);},panelLook);
+            s->onWireMenu=[this](auto id){showConnectMenu(id);};
+            s->onOutMenu=[this](auto id){showOutMenu(id);};
+            s->onInMenu=[this,strip=s.get()](auto id){showPhysicalMenu(id,false,strip);};
+            s->onExtMenu=[this,strip=s.get()](auto id){showPhysicalMenu(id,true,strip);};
+            s->onFxSlot=[this](auto id,auto slot,auto instance,auto popup){showFxSlot(id,slot,instance,popup);};
+            s->onFxAdd=[this](auto id){showFxAdd(id);};
+            s->onFxRack=[this](auto id){showFxRack(id);};
+            s->onWireGesture=[this](auto id,auto phase,auto point){wireGesture(id,phase,point);};
+            addAndMakeVisible(*s);strips.push_back(std::move(s));
+        }
+        for(i=0;i<strips.size();++i)strips[i]->bind(projection,*visible[i],gate.pending&&(projection.logicalOnly||MixerIntentGate::structural(gate.pending->op)),selection==visible[i]->id,sof,projection.admitted?physicalExtLabel(physicalSnapshot,visible[i]->id):juce::String("Unavailable"));
+        prev.setEnabled(page>0);next.setEnabled((page+1)*cap<count);
+        sofButton.setEnabled(selectedEdge!=0);sofButton.setButtonText(sof?"SOF ON":"SOF");
+        panelTab(io,fold.route);panelTab(fx,fold.effects&&fold.view==ProcessingView::effects);panelTab(gain,fold.effects&&fold.view==ProcessingView::gain);panelTab(wire,fold.wire);panelTab(sofButton,sof!=0);
+        applyLayout(motion.at(now()));
+        const auto statusKey=juce::String(projection.admitted?"admitted":projection.logicalOnly?"offline":"unadmitted")+"|"+gate.status+"|"+rackGate.status+"|"+editor.status+"|"+fileGate.status+"|"+physical.status;
+        if(paintedStatus!=statusKey){paintedStatus=statusKey;repaint(0,0,getWidth(),commandHeight);repaint(0,getHeight()-statusHeight,getWidth(),statusHeight);}
+        const bool empty=strips.empty();
+        if(empty!=paintedEmpty){paintedEmpty=empty;repaint();}
+    }
+    void applyLayout(Layout l){
+        if(!layoutDirty&&paintedLayout.heights==l.heights&&paintedFold==fold)return;
+        layoutDirty=false;paintedLayout=l;paintedFold=fold;
+        const double slot=double(std::max(0,getWidth()-28))/double(capacity()+1);
+        const auto boundary=[&](std::size_t n){return 28+int(std::round(double(n)*slot));};
+        for(std::size_t i=0;i<strips.size();++i){
+            const bool main=projection.main==strips[i]->identity();
+            const int x=main?boundary(capacity())+2:boundary(i);
+            const int w=std::max(0,(main?getWidth():boundary(i+1))-x);
+            strips[i]->setBounds(x,commandHeight,w,int(std::ceil(l.extent())));
+            strips[i]->setLayout(l,fold);
+        }
+        const auto placeRail = [&](SectionRailButton& button, Row row, bool expanded) {
+            const auto top = int(std::round(l.top(row)));
+            const auto bottom = int(std::round(l.top(static_cast<Row>(std::size_t(row) + 1))));
+            button.setBounds(0, commandHeight + top, 27, bottom - top);
+            button.setExpanded(expanded);
+        };
+        placeRail(railRoute, Row::route, fold.route);
+        placeRail(railEffects, Row::effects, fold.effects);
+        placeRail(railWire, Row::wire, fold.wire);
+        const int top=commandHeight+int(std::round(l.top(Row::wire))),h=int(std::round(l.height(Row::wire)));
+        repaint(0,commandHeight,28,getHeight()-commandHeight);
+        layer.setBounds(0,top,getWidth(),std::max(0,h));
+        std::vector<WireVisual> paths;
+        if(fold.wire&&selection){
+            for(const auto& e:projection.edges){
+                if(!e.enabled||e.to==projection.main||(e.from!=selection&&e.to!=selection))continue;
+                NativeMixerStrip *a=nullptr,*b=nullptr;
+                for(auto& s:strips){if(s->identity()==e.from)a=s.get();if(s->identity()==e.to)b=s.get();}
+                if(!a&&!b)continue;
+                const auto p=a?a->jack(true):juce::Point<float>{12,float(l.top(Row::wire)+15)};
+                const auto q=b?b->jack(false):juce::Point<float>{float(getWidth()-12),float(l.top(Row::wire)+15)};
+                paths.push_back({e.id,e.from,e.to,false,{{double(p.x+(a?a->getX():0)),double(p.y+commandHeight-top)},
+                    {double(q.x+(b?b->getX():0)),double(q.y+commandHeight-top)},double(std::max(18,h-22))},(a?a->accent():juce::Colour(0xff50a7bb)).withMultipliedSaturation(e.sendEnabled?1.f:.25f)});
+            }
+        }
+        layer.setProjection(paths,selection,fold.wire);
+    }
+    void timerCallback()override{const auto t=now();applyLayout(motion.at(t));if(!motion.active(t)||!isShowing())stopTimer();}
+};
+}

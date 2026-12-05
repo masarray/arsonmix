@@ -1,0 +1,583 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#pragma once
+#include <juce_core/juce_core.h>
+#include <algorithm>
+#include <charconv>
+#include <cmath>
+#include <cstdint>
+#include <optional>
+#include <unordered_set>
+#include <vector>
+
+namespace armix::native_mixer {
+// A bounded presentation projection, not a session or a second graph.
+inline std::optional<std::uint64_t> decimalId(const juce::var& v,bool zero=false) {
+    if(!v.isString())return {};
+    const auto s=v.toString().toStdString();
+    if(s.empty()||(s.size()>1&&s.front()=='0'))return {};
+    std::uint64_t n=0;
+    auto r=std::from_chars(s.data(),s.data()+s.size(),n);
+    if(r.ec!=std::errc{}||r.ptr!=s.data()+s.size()||(!zero&&!n))return {};
+    return n;
+}
+inline juce::String decimalText(std::uint64_t v){return juce::String(std::to_string(v));}
+inline std::optional<double> finiteNumber(const juce::var& v){
+    if(!v.isInt()&&!v.isInt64()&&!v.isDouble())return {};
+    const auto d=double(v);return std::isfinite(d)?std::optional<double>(d):std::nullopt;
+}
+inline float amplitudeDb(const juce::var& v){
+    auto n=finiteNumber(v);
+    return n&&*n>0?float(std::clamp(20*std::log10(*n),-60.,0.)):-60.f;
+}
+// Separate saved local bypass from the effective global/rack power gate.
+enum class FxPowerFace { unknown,on,off,rackOff };
+inline FxPowerFace fxPowerFace(std::optional<bool> global,std::optional<bool> rack,std::optional<bool> local){
+    if(!global||!rack||!local)return FxPowerFace::unknown;
+    if(*local)return FxPowerFace::off;
+    if(*global||*rack)return FxPowerFace::rackOff;
+    return FxPowerFace::on;
+}
+struct InsertView {
+    juce::String name, instance;
+    std::optional<bool> bypassed;
+    juce::String catalog;
+    bool operator==(const InsertView&) const = default;
+};
+struct ChannelView {
+    std::uint64_t id=0,out=0;
+    juce::String name,role,source,color;
+    bool stereo=false,mute=false,solo=false,known=false;
+    float db=-60,pan=0,peakL=-60,peakR=-60;
+    std::optional<double> inputGain,wireGain;
+    std::optional<bool> rackBypassed;
+    std::vector<InsertView> effects;
+};
+struct EdgeView {std::uint64_t id=0,from=0,to=0;double gain=0;bool primary=false,enabled=false,sendEnabled=true;juce::String tap;bool operator==(const EdgeView&)const=default;};
+struct MixerProjection {
+    std::uint64_t epoch=0,revision=0,roster=0,workspace=0,main=0;
+    bool admitted=false,logicalOnly=false,mainAvailable=false,pflAvailable=false,pflSettled=false;
+    juce::String logicalToken;
+    std::optional<bool> globalFxBypassed;
+    std::uint64_t legacyRevision=0,pflRequested=0,pflApplied=0;
+    std::unordered_set<std::uint64_t> pflEligible;
+    juce::StringArray ops;
+    std::vector<ChannelView> channels;
+    std::vector<EdgeView> edges;
+    const ChannelView* find(std::uint64_t id)const {
+        auto it=std::find_if(channels.begin(),channels.end(),[id](const auto& c){return c.id==id;});
+        return it==channels.end()?nullptr:&*it;
+    }
+    bool allows(const ChannelView& c,const juce::String& op)const {
+        if(!c.known)return false;
+        if(logicalOnly){
+            if(logicalToken.isEmpty()||!ops.contains(op))return false;
+            if(c.role=="MAIN")return op=="SET_FADER"||op=="SET_MUTE";
+            return (c.role=="INPUT"||c.role=="GROUP"||c.role=="FX_RETURN")&&
+                (op=="SET_FADER"||op=="SET_PAN"||op=="SET_MUTE"||op=="SET_SOLO"||op=="SET_INPUT_GAIN"||op=="SET_WIRE_SUM_GAIN");
+        }
+        if(!admitted)return false;
+        if(op=="LOAD_INSERT"||op=="MOVE_INSERT"||op=="REMOVE_INSERT")
+            return (c.role=="INPUT"||c.role=="GROUP"||c.role=="FX_RETURN"||c.role=="MAIN")&&ops.contains(op);
+        if (op == "FX_RACK_POWER" || op == "FX_SLOT_POWER")
+            return c.rackBypassed.has_value() && (c.role == "INPUT" || c.role == "GROUP" || c.role == "FX_RETURN" || c.role=="MAIN");
+        if(c.id==main)return mainAvailable&&(op=="SET_FADER"||op=="SET_MUTE");
+        if(op=="SET_PFL")return pflAvailable&&pflEligible.count(c.id)!=0;
+        return (c.role=="INPUT"||c.role=="GROUP"||c.role=="FX_RETURN")&&ops.contains(op);
+    }
+    static std::optional<MixerProjection> read(const juce::var& s){
+        if(!s.getProperty("schemaVersion",{}).isInt()||s.getProperty("schemaVersion",{})!=juce::var(6))return {};
+        auto g=s.getProperty("graph",{}),d=s.getProperty("device",{}),caps=g.getProperty("capabilities",{});
+        // Display the actual saved/empty logical document while physical
+        // callback ownership is absent. It must NEVER grant live control.
+        const auto logical=s.getProperty("logicalMixer",{});
+        const bool offline=caps.getProperty("callbackOwnsChannelIds",{})!=juce::var(true)&&
+            logical.getProperty("schema",{})==juce::var("arsonmix.native.logical-mixer.v1")&&
+            logical.getProperty("authority",{})==juce::var("LOGICAL_ONLY")&&
+            logical.getProperty("physicalOutputAdmitted",{})==juce::var(false)&&
+            logical.getProperty("outputArmed",{})==juce::var(false)&&
+            logical.getProperty("readOnly",{})==juce::var(false);
+        if(offline){g=logical.getProperty("graph",{});caps=g.getProperty("capabilities",{});}
+        auto e=offline?std::optional<std::uint64_t>(0):decimalId(d.getProperty("epoch",{})),r=decimalId(g.getProperty("revision",{}),true),
+             rr=decimalId(g.getProperty("rosterRevision",{}),true),w=decimalId(s.getProperty("workspaceGeneration",{}),true),
+             mainId=decimalId(g.getProperty("mainChannelId",{}));
+        const auto rows=g.getProperty("channels",{}),edges=g.getProperty("edges",{}),operations=caps.getProperty("supportedOps",{});
+        if(!e||!r||!rr||!w||!mainId||!rows.isArray()||!edges.isArray()||!operations.isArray()||
+           rows.getArray()->size()>1024||edges.getArray()->size()>16384)return {};
+        MixerProjection p;p.epoch=*e;p.revision=*r;p.roster=*rr;p.workspace=*w;p.main=*mainId;
+        p.logicalOnly=offline;
+        const auto token=logical.getProperty("workspaceToken",{}).toString();
+        if(offline&&token.length()==36&&juce::Uuid(token).toDashedString().toLowerCase()==token&&
+           *r>0&&logical.getProperty("revision",{}).toString()==decimalText(*r)&&
+           caps.getProperty("callbackOwnsChannelIds",{})==juce::var(false)&&
+           s.getProperty("retainedOfflineFxPending",false)!=juce::var(true)&&
+           s.getProperty("nativeShowBusy",false)!=juce::var(true))p.logicalToken=token;
+        p.admitted=!offline&&caps.getProperty("callbackOwnsChannelIds",{})==juce::var(true)&&
+            s.getProperty("retainedOfflineFxPending",false)!=juce::var(true)&&
+            s.getProperty("nativeShowBusy",false)!=juce::var(true);
+        const auto global=s.getProperty("globalFxBypassed",{});
+        if(global.isBool())p.globalFxBypassed=bool(global);
+        for(const auto& op:*operations.getArray())if(op.isString())p.ops.addIfNotAlreadyThere(op.toString());
+        auto telemetry=s.getProperty("telemetry",{});
+        // Only matching graph-revision meters are meaningful.
+        const auto meters=!offline&&telemetry.getProperty("channelMeterGraphRevision",{})==g.getProperty("revision",{})?
+            telemetry.getProperty("channelMeterRmsPeak",{}):juce::var{};
+        std::unordered_set<std::uint64_t> ids,edgeIds;
+        for(const auto& row:*rows.getArray()){
+            auto id=decimalId(row.getProperty("id",{}));if(!id||!ids.insert(*id).second)return {};
+            ChannelView c;c.id=*id;c.name=row.getProperty("name","").toString();c.role=row.getProperty("role","").toString();
+            if(c.name.isEmpty()||(c.role!="INPUT"&&c.role!="GROUP"&&c.role!="FX_RETURN"&&c.role!="MAIN"&&c.role!="MONITOR"))return {};
+            auto fmt=row.getProperty("processingFormat","").toString();if(fmt!="MONO"&&fmt!="STEREO")return {};
+            c.stereo=fmt=="STEREO";
+            auto out=row.getProperty("primaryOutId",{});if(!out.isVoid()){auto n=decimalId(out);if(!n)return {};c.out=*n;}
+            auto ctl=row.getProperty("controls",{});auto db=finiteNumber(ctl.getProperty("faderDb",{})),pan=finiteNumber(ctl.getProperty("pan",{}));
+            auto mute=ctl.getProperty("mute",{}),solo=ctl.getProperty("solo",{});
+            c.known=db&&pan&&*db>=-60&&*db<=12&&std::abs(*pan)<=1&&mute.isBool()&&solo.isBool();
+            if(c.known){c.db=float(*db);c.pan=float(*pan);c.mute=bool(mute);c.solo=bool(solo);}
+            c.inputGain=finiteNumber(ctl.getProperty("inputGainDb",{}));c.wireGain=finiteNumber(ctl.getProperty("wireSumGainDb",{}));
+            const auto source=row.getProperty("source",{});
+            c.source=offline?"None":source.isObject()?source.getProperty("label",source.getProperty("kind","")).toString():juce::String{};
+            const auto inserts=row.getProperty("inserts",{});if(!inserts.isArray()||inserts.getArray()->size()>8)return {};
+            const auto rack = row.getProperty("fxRackBypassed", {});
+            if (rack.isBool()) c.rackBypassed = bool(rack);
+            for (const auto& fx : *inserts.getArray()) {
+                const auto state = fx.getProperty("bypassed", {});
+                const auto instance = fx.getProperty("id", {}); // Published ChannelId instance token.
+                c.effects.push_back({fx.getProperty("name", "").toString(),
+                                     instance.isString() ? instance.toString() : juce::String{},
+                                     state.isBool() ? std::optional<bool>(bool(state)) : std::nullopt,
+                                     fx.getProperty("catalogId", "").toString()});
+            }
+            const auto meter=meters.getProperty(juce::Identifier(decimalText(c.id)),{});
+            c.peakL=amplitudeDb(meter.getProperty("peakL",{}));c.peakR=amplitudeDb(meter.getProperty("peakR",{}));
+            p.channels.push_back(std::move(c));
+        }
+        const auto appearance=s.getProperty("channelAppearance",{}).getProperty("entries",{});
+        if(const auto* styles=appearance.getArray())for(const auto& a:*styles){
+            auto id=decimalId(a.getProperty("id",{}));if(!id)continue;
+            auto color=a.getProperty("color","").toString();
+            if(color.length()!=7||color[0]!='#'||!color.substring(1).containsOnly("0123456789abcdefABCDEF"))continue;
+            for(auto& c:p.channels)if(c.id==*id){c.color=color;auto name=a.getProperty("name","").toString();if(name.isNotEmpty())c.name=name;break;}
+        }
+        const auto* mainRow=p.find(p.main);if(!mainRow||mainRow->role!="MAIN")return {};
+        for(const auto& c:p.channels)if((c.role=="MAIN"&&c.id!=p.main)||(c.out&&!p.find(c.out)))return {};
+        for(const auto& x:*edges.getArray()){
+            auto id=decimalId(x.getProperty("edgeId",{})),a=decimalId(x.getProperty("from",{})),b=decimalId(x.getProperty("to",{}));
+            auto gain=finiteNumber(x.getProperty("gainLinear",{}));
+            if(!id||!a||!b||!gain||*gain<0||*gain>4||*a==*b||!ids.count(*a)||!ids.count(*b)||!edgeIds.insert(*id).second)return {};
+            if(!x.getProperty("primaryOutput",{}).isBool()||!x.getProperty("enabled",{}).isBool())return {};
+            const auto tap=x.getProperty(offline?"tapStage":"tap","").toString();
+            const auto send=x.getProperty("sendEnabled",{});
+            if((tap!="PRE_FADER"&&tap!="POST_FADER")||!send.isBool())return {};
+            p.edges.push_back({*id,*a,*b,*gain,bool(x.getProperty("primaryOutput",{})),bool(x.getProperty("enabled",{})),bool(send),tap});
+        }
+        // MAIN is the physical post-mixer host scalar, NOT a generic
+        // ChannelId setter. Preserve the same admitted legacy route tokens.
+        const auto session=s.getProperty("mixerSession",{}),legacy=s.getProperty("legacyM4",{});
+        const auto lr=decimalId(legacy.getProperty("routingRevision",{}));
+        const auto sm=session.getProperty("main",{});
+        const auto mainDb=finiteNumber(sm.getProperty("db",{}));
+        p.mainAvailable=p.admitted&&lr&&*lr<=9007199254740991ULL&&p.epoch<=9007199254740991ULL&&
+            session.getProperty("authority",{})==juce::var("CHANNEL_ID")&&
+            session.getProperty("deviceEpoch",{})==decimalText(p.epoch)&&
+            g.getProperty("bindingState",{})!=juce::var("NEEDS_REMAP")&&
+            mainDb&&*mainDb>=-60.01&&*mainDb<=10.01&&sm.getProperty("mute",{}).isBool();
+        if(p.mainAvailable)p.legacyRevision=*lr;
+        // PFL mirrors the verified independent MONITOR contract. The
+        // callback receipt remains the only authority for the blue key.
+        const auto cue=s.getProperty("nativePfl",{}),enabled=d.getProperty("enabledOutputs",{});
+        const auto physicalMain=s.getProperty("physicalMainOutputs",{}),monitor=s.getProperty("physicalMonitorOutputs",{});
+        const bool split=s.getProperty("secondaryMainOnly",false)==juce::var(true);
+        std::unordered_set<int> used;
+        const auto verifiedPins=[&](const juce::var& pins,int count){
+            if(!pins.isArray()||pins.size()!=count||!enabled.isArray())return false;
+            for(const auto& pin:*pins.getArray()){
+                if(!pin.isInt()||!enabled.getArray()->contains(pin)||!used.insert(int(pin)).second)return false;
+            }
+            return true;
+        };
+        if(p.admitted&&cue.getProperty("available",{})==juce::var(true)&&
+           s.getProperty("physicalBusOutputObserved",{})==juce::var(true)&&d.getProperty("outputArmed",{})==juce::var(true)&&
+           cue.getProperty("deviceEpoch",{})==decimalText(p.epoch)&&cue.getProperty("graphRevision",{})==decimalText(p.revision)&&
+           cue.getProperty("settled",{}).isBool()&&verifiedPins(physicalMain,split?0:2)&&verifiedPins(monitor,2)){
+            const auto eligible=cue.getProperty("eligible",{});
+            bool valid=eligible.isArray();
+            if(valid)for(const auto& v:*eligible.getArray()){
+                const auto id=decimalId(v);const auto* row=id?p.find(*id):nullptr;
+                if(!row||(row->role!="INPUT"&&row->role!="GROUP"&&row->role!="FX_RETURN")||!p.pflEligible.insert(*id).second){valid=false;break;}
+            }
+            const auto cueId=[&](const juce::var& v)->std::optional<std::uint64_t>{
+                if(v.isString()&&v.toString().isEmpty())return 0;
+                const auto id=decimalId(v);return id&&p.pflEligible.count(*id)?id:std::nullopt;
+            };
+            const auto requested=cueId(cue.getProperty("requested",{})),applied=cueId(cue.getProperty("applied",{}));
+            p.pflSettled=bool(cue.getProperty("settled",{}));
+            p.pflAvailable=valid&&requested&&applied&&(!*applied||*applied==*requested)&&(p.pflSettled||!*applied);
+            if(p.pflAvailable){p.pflRequested=*requested;p.pflApplied=*applied;}
+            else p.pflEligible.clear();
+        }
+        return p;
+    }
+};
+// Single terminal command and one later producer readback. No fake ACK,
+// retries, session mutation, or stale context replay. Message-thread only.
+class MixerIntentGate {
+public:
+    struct Pending {std::uint64_t epoch,workspace,roster,channel,edge,revision;juce::String id,op;juce::var value;bool ack=false;double started=0;std::uint64_t legacyRevision=0;juce::String fxInstance;std::vector<juce::String> expectedRack;std::uint64_t destination=0;std::vector<juce::String> expectedDestination;juce::String catalog;juce::String logicalToken;};
+    std::optional<Pending> pending;
+    static bool fxPower(const juce::String& op) {
+        return op == "FX_RACK_POWER" || op == "FX_SLOT_POWER";
+    }
+    static bool rackEdit(const juce::String& op){return op=="MOVE_INSERT"||op=="REMOVE_INSERT"||op=="LOAD_INSERT";}
+    static bool structural(const juce::String& op){return topology(op)||rackEdit(op);}
+    static bool topology(const juce::String& op){return op=="WIRE_CONNECT"||op=="WIRE_REMOVE"||op=="WIRE_TAP"||op=="WIRE_ROUTE_ONLY"||op=="WIRE_CLEAR_PRIMARY";}
+    static juce::String canonicalOp(const juce::String& op){return topology(op)?"APPLY_WIRE_TRANSACTION":op;}
+    static const EdgeView* findSend(const MixerProjection& p,std::uint64_t channel,std::uint64_t edge){
+        for(const auto& e:p.edges)if(e.id==edge&&e.from==channel&&e.enabled&&!e.primary)return &e;
+        return nullptr;
+    }
+    juce::String status;
+    juce::var begin(const MixerProjection& p,std::uint64_t channel,const juce::String& op,juce::var value,double now,std::uint64_t edge=0){
+        if(pending)return {};
+        auto* c=p.find(channel);if(!c||!p.allows(*c,canonicalOp(op)))return {};
+        if (fxPower(op)) {
+            if (!value.isBool()) return {};
+            const bool rack = op == "FX_RACK_POWER";
+            const auto* insert = !rack && edge < c->effects.size() ? &c->effects[std::size_t(edge)] : nullptr;
+            if (rack ? !c->rackBypassed || *c->rackBypassed == bool(value)
+                     : !insert || !insert->bypassed || *insert->bypassed == bool(value) || insert->instance.isEmpty()) return {};
+            auto request = std::make_unique<juce::DynamicObject>();
+            auto id = "native-mixer-fx-" + juce::Uuid().toDashedString();
+            request->setProperty("requestId", id);
+            request->setProperty("action", rack ? "routingNativeFxRackBypass" : "routingNativeFxInsertBypass");
+            request->setProperty("channelId", decimalText(channel));
+            request->setProperty("deviceEpoch", decimalText(p.epoch));
+            request->setProperty("revision", decimalText(p.revision));
+            request->setProperty("value", value);
+            if (insert) {
+                request->setProperty("slot", int(edge));
+                request->setProperty("insertId", insert->instance);
+            }
+            pending = Pending{p.epoch, p.workspace, p.roster, channel, edge, p.revision, id, op,
+                              value, false, now, 0, insert ? insert->instance : juce::String{}};
+            status = "Pending";
+            return juce::var(request.release());
+        }
+        if(rackEdit(op)){
+            const auto ids=[](const ChannelView& row)->std::optional<std::vector<juce::String>>{
+                std::vector<juce::String> result;
+                for(const auto& item:row.effects){
+                    if(item.instance.isEmpty()||std::find(result.begin(),result.end(),item.instance)!=result.end())return {};
+                    result.push_back(item.instance);
+                }
+                return result;
+            };
+            auto source=ids(*c);if(!source)return {};
+            const bool loading=op=="LOAD_INSERT",moving=op=="MOVE_INSERT";
+            juce::String token,catalog;
+            std::uint64_t destination=0;
+            std::vector<juce::String> expectedDestination;
+            int position=-1;
+            auto payload=std::make_unique<juce::DynamicObject>();
+            if(loading){
+                catalog=value.isString()?value.toString():juce::String{};
+                if(catalog.isEmpty()||catalog.getNumBytesAsUTF8()>256||edge!=source->size()||edge>=8)return {};
+                payload->setProperty("catalogId",catalog);
+            }else{
+                if(edge>=source->size())return {};
+                token=(*source)[std::size_t(edge)];
+                // Always carry the captured instance token through the menu,
+                // including same-rack moves. Never trust just a slot ordinal.
+                if(moving){
+                    if(!value.isObject()||value.getProperty("instanceId",{}).toString()!=token)return {};
+                    const auto to=decimalId(value.getProperty("toChannelId",{}));
+                    const auto pos=value.getProperty("toSlot",{});
+                    if(!to||!pos.isInt())return {};
+                    position=int(pos);
+                    const auto* target=p.find(*to);
+                    if(!target||!p.allows(*target,"MOVE_INSERT"))return {};
+                    auto dest=ids(*target);if(!dest)return {};
+                    const auto count=dest->size()-(*to==channel?1u:0u);
+                    if(position<0||std::size_t(position)>count||count>=8||
+                       (*to==channel&&std::size_t(position)==edge))return {};
+                    destination=*to;
+                    if(destination!=channel){
+                        if(std::find(dest->begin(),dest->end(),token)!=dest->end())return {};
+                        expectedDestination=std::move(*dest);
+                        expectedDestination.insert(expectedDestination.begin()+position,token);
+                    }
+                    payload->setProperty("toChannelId",decimalText(destination));
+                    payload->setProperty("toSlot",position);
+                }else if(!value.isString()||value.toString()!=token)return {};
+                source->erase(source->begin()+std::ptrdiff_t(edge));
+                if(moving&&destination==channel)source->insert(source->begin()+position,token);
+                payload->setProperty("instanceId",token);
+            }
+            payload->setProperty("slot",int(edge));
+            auto request=std::make_unique<juce::DynamicObject>();
+            const juce::String id="native-mixer-"+juce::Uuid().toDashedString();
+            request->setProperty("requestId",id);
+            request->setProperty("deviceEpoch",decimalText(p.epoch));
+            request->setProperty("baseGraphRevision",decimalText(p.revision));
+            request->setProperty("baseRosterRevision",decimalText(p.roster));
+            request->setProperty("targetChannelId",decimalText(channel));
+            request->setProperty("operation",op);
+            request->setProperty("payload",juce::var(payload.release()));
+            pending=Pending{p.epoch,p.workspace,p.roster,channel,edge,p.revision,id,op,value,false,now,0,token,std::move(*source),destination,std::move(expectedDestination),catalog};
+            status="Pending";return juce::var(request.release());
+        }
+        auto n=finiteNumber(value);
+        auto dest=decimalId(value);const auto* send=findSend(p,channel,edge);
+        const auto* target=dest?p.find(*dest):nullptr;
+        const bool connect=op=="WIRE_CONNECT"&&target&&target->id!=channel&&
+            (target->role=="INPUT"||target->role=="GROUP"||target->role=="FX_RETURN")&&
+            std::none_of(p.edges.begin(),p.edges.end(),[&](const auto& e){return e.from==channel&&e.to==target->id;});
+        const bool routeOnly=op=="WIRE_ROUTE_ONLY"&&target&&target->id!=channel&&target->id!=c->out&&
+            (target->role=="MAIN"||target->role=="INPUT"||target->role=="GROUP"||target->role=="FX_RETURN");
+        const bool clearPrimary=op=="WIRE_CLEAR_PRIMARY"&&c->out&&
+            std::count_if(p.edges.begin(),p.edges.end(),[&](const auto& e){return e.id==edge&&e.from==channel&&e.to==c->out&&e.enabled&&e.primary;})==1;
+        const bool valid=routeOnly||clearPrimary||(op=="SET_PFL"&&value.isBool()&&bool(value)!=(p.pflRequested==channel))||connect||(op=="WIRE_REMOVE"&&send)||
+            (op=="WIRE_TAP"&&send&&(value.toString()=="PRE_FADER"||value.toString()=="POST_FADER")&&send->tap!=value.toString())||
+            (op=="SET_SEND_ENABLED"&&send&&value.isBool()&&send->sendEnabled!=bool(value))||
+            (op=="SET_FADER"&&n&&*n>=-60&&*n<=10)||
+            (op=="SET_PAN"&&n&&std::abs(*n)<=1)||
+            ((op=="SET_MUTE"||op=="SET_SOLO")&&value.isBool())||
+            (op=="SET_INPUT_GAIN"&&c->role=="INPUT"&&c->inputGain&&n&&*n>=-24&&*n<=24)||
+            (op=="SET_WIRE_SUM_GAIN"&&c->wireGain&&n&&*n>=-60&&*n<=6)||
+            (op=="SET_WIRE_GAIN"&&n&&*n>=-60&&*n<=6&&std::any_of(p.edges.begin(),p.edges.end(),[&](const auto& e){return e.id==edge&&e.from==channel&&e.enabled&&!e.primary;}));
+        if(!valid)return {};
+        if(p.logicalOnly){
+            auto request=std::make_unique<juce::DynamicObject>();
+            auto id="logical-"+juce::Uuid().toDashedString();
+            request->setProperty("requestId",id);request->setProperty("workspaceToken",p.logicalToken);
+            request->setProperty("baseRevision",decimalText(p.revision));
+            request->setProperty("channelId",decimalText(channel));
+            request->setProperty("operation",op);request->setProperty("value",value);
+            pending=Pending{p.epoch,p.workspace,p.roster,channel,edge,p.revision,id,op,value,false,now};
+            pending->logicalToken=p.logicalToken;status="Pending";return juce::var(request.release());
+        }
+        auto request=std::make_unique<juce::DynamicObject>();auto payload=std::make_unique<juce::DynamicObject>();
+        const bool master=channel==p.main;
+        const bool pfl=op=="SET_PFL";
+        auto id=juce::String(master?"m4-native-":pfl?"native-mixer-pfl-":"native-mixer-")+juce::Uuid().toDashedString();
+        if(master||pfl){
+            request->setProperty("requestId",id);
+            request->setProperty("deviceEpoch",decimalText(p.epoch));
+            if(master){
+                request->setProperty("action","routingM4Control");request->setProperty("channel",-1);
+                request->setProperty("parameter",op=="SET_FADER"?"masterGain":"masterMute");
+                request->setProperty("controlValue",value);request->setProperty("revision",decimalText(p.legacyRevision));
+            }else{
+                request->setProperty("action","routingNativePfl");request->setProperty("channelId",decimalText(channel));
+                request->setProperty("enabled",value);request->setProperty("graphRevision",decimalText(p.revision));
+                request->setProperty("workspaceGeneration",decimalText(p.workspace));
+            }
+            pending=Pending{p.epoch,p.workspace,p.roster,channel,edge,p.revision,id,op,value,false,now,master?p.legacyRevision:0};
+            status="Pending";return juce::var(request.release());
+        }
+        request->setProperty("requestId",id);request->setProperty("deviceEpoch",decimalText(p.epoch));
+        request->setProperty("baseGraphRevision",decimalText(p.revision));request->setProperty("baseRosterRevision",decimalText(p.roster));
+        request->setProperty("targetChannelId",decimalText(channel));request->setProperty("operation",canonicalOp(op));
+        if(topology(op)){
+            auto change=std::make_unique<juce::DynamicObject>();change->setProperty("from",decimalText(channel));
+            if(connect||routeOnly){change->setProperty("op",routeOnly?"ROUTE_ONLY":"CONNECT");change->setProperty("to",value);change->setProperty("tap","POST_FADER");change->setProperty("gainLinear",1.);}
+            else{change->setProperty("op",op=="WIRE_REMOVE"||clearPrimary?"REMOVE":"SET_TAP");change->setProperty("edgeId",decimalText(edge));if(op=="WIRE_TAP")change->setProperty("tap",value);}
+            juce::Array<juce::var> changes;changes.add(juce::var(change.release()));payload->setProperty("changes",juce::var(changes));
+        }else if(op=="SET_SEND_ENABLED"){payload->setProperty("edgeId",decimalText(edge));payload->setProperty("enabled",value);}
+        else if(op=="SET_WIRE_GAIN"){payload->setProperty("edgeId",decimalText(edge));payload->setProperty("gainLinear",*n<=-60?0.:std::pow(10.,*n/20.));}
+        else payload->setProperty(op=="SET_FADER"||op=="SET_INPUT_GAIN"||op=="SET_WIRE_SUM_GAIN"?"valueDb":"value",value);
+        request->setProperty("payload",juce::var(payload.release()));
+        pending=Pending{p.epoch,p.workspace,p.roster,channel,edge,p.revision,id,op,value,false,now};status="Pending";
+        return juce::var(request.release());
+    }
+    bool acceptAck(const juce::var& a){
+        if(!pending||a.getProperty("requestId",{}).toString()!=pending->id)return false;
+        if(pending->logicalToken.isNotEmpty()){
+            auto r=decimalId(a.getProperty("revision",{}),true);
+            if(a.getProperty("status",{}).toString()!="ACCEPTED"||!r||*r<=pending->revision||
+               a.getProperty("physicalOutputAdmitted",{})!=juce::var(false)){
+                status="Rejected logical edit";pending.reset();return true;
+            }
+            pending->revision=*r;pending->ack=true;status="Awaiting readback";return true;
+        }
+        if(pending->legacyRevision||pending->op=="SET_PFL"||fxPower(pending->op)){
+            bool accepted=a.getProperty("ok",{})==juce::var(true);
+            if(pending->legacyRevision)accepted=accepted&&a.getProperty("channel",{})==juce::var(-1)&&
+                a.getProperty("deviceEpoch",{}).toString()==decimalText(pending->epoch)&&
+                a.getProperty("routingRevision",{}).toString()==decimalText(pending->legacyRevision)&&
+                a.getProperty("parameter",{})==juce::var(pending->op=="SET_FADER"?"masterGain":"masterMute");
+            if (fxPower(pending->op))
+                accepted = accepted && a.getProperty("channelId", {}) == juce::var(decimalText(pending->channel))
+                    && a.getProperty("bypassed", {}) == pending->value;
+            if(!accepted){status="Rejected";pending.reset();return true;}
+            pending->ack=true;status="Awaiting readback";return true;
+        }
+        const auto e=decimalId(a.getProperty("deviceEpoch",{})),r=decimalId(a.getProperty("graphRevision",{}),true),rr=decimalId(a.getProperty("rosterRevision",{}),true);
+        if(a.getProperty("status","").toString()!="ACCEPTED"||!e||!r||!rr||*e!=pending->epoch||(structural(pending->op)?*rr<pending->roster:*rr!=pending->roster)||*r<pending->revision){
+            status=a.getProperty("errorCode","Rejected").toString();pending.reset();return true;
+        }
+        pending->revision=*r;pending->roster=*rr;pending->ack=true;status="Awaiting readback";return true;
+    }
+    void observe(const MixerProjection& p,double now){
+        if(!pending)return;
+        auto& q=*pending;
+        if(q.logicalToken.isNotEmpty()){
+            if(!p.logicalOnly||p.logicalToken!=q.logicalToken||p.workspace!=q.workspace||
+               !p.find(q.channel)||now-q.started>15000||(q.ack&&p.revision>q.revision)){
+                pending.reset();status="Logical authority changed or timed out";return;
+            }
+        }else{
+            if(!p.admitted||p.epoch!=q.epoch||p.workspace!=q.workspace||(p.roster!=q.roster&&(!structural(q.op)||q.ack))||!p.find(q.channel)||now-q.started>(q.op=="LOAD_INSERT"?15000:2500)){
+                pending.reset();status="Control changed or timed out";return;
+            }
+            if((q.legacyRevision&&(!p.mainAvailable||q.legacyRevision!=p.legacyRevision))||
+               (q.op=="SET_PFL"&&(!p.pflAvailable||!p.pflEligible.count(q.channel)||q.revision!=p.revision))){
+                pending.reset();status="Control authority changed";return;
+            }
+        }
+        if(!q.ack||p.revision<q.revision||!p.find(q.channel)->known)return;
+        const auto& c=*p.find(q.channel);bool ok=false;
+        const auto matchesValue=[&](double v){auto n=finiteNumber(q.value);return n&&std::abs(v-*n)<=.12;};
+        if (q.op == "FX_RACK_POWER") ok = c.rackBypassed && *c.rackBypassed == bool(q.value);
+        else if (q.op == "FX_SLOT_POWER") {
+            if (q.edge >= c.effects.size() || c.effects[std::size_t(q.edge)].instance != q.fxInstance) {
+                pending.reset();status="FX insert changed";return;
+            }
+            const auto state = c.effects[std::size_t(q.edge)].bypassed;
+            ok = state && *state == bool(q.value);
+        }
+        else if(rackEdit(q.op)){
+            const auto matchesRack=[](const ChannelView& row,const std::vector<juce::String>& expected,bool appended=false){
+                if(row.effects.size()!=expected.size()+(appended?1u:0u))return false;
+                for(std::size_t i=0;i<expected.size();++i)if(row.effects[i].instance!=expected[i])return false;
+                return true;
+            };
+            const bool loading=q.op=="LOAD_INSERT";
+            ok=matchesRack(c,q.expectedRack,loading);
+            if(ok&&loading){
+                const auto& added=c.effects.back();
+                ok=added.catalog==q.catalog&&added.instance.isNotEmpty()&&
+                    std::find(q.expectedRack.begin(),q.expectedRack.end(),added.instance)==q.expectedRack.end();
+            }
+            if(ok&&q.destination&&q.destination!=q.channel){
+                const auto* target=p.find(q.destination);
+                ok=target&&matchesRack(*target,q.expectedDestination);
+            }
+        }
+        else if(q.op=="SET_FADER")ok=matchesValue(c.db);
+        else if(q.op=="SET_PAN"){auto n=finiteNumber(q.value);ok=n&&std::abs(c.pan-*n)<=.002;}
+        else if(q.op=="SET_MUTE")ok=c.mute==bool(q.value);
+        else if(q.op=="SET_SOLO")ok=c.solo==bool(q.value);
+        else if(q.op=="SET_INPUT_GAIN")ok=c.inputGain&&matchesValue(*c.inputGain);
+        else if(q.op=="SET_WIRE_SUM_GAIN")ok=c.wireGain&&matchesValue(*c.wireGain);
+        else if(q.op=="SET_WIRE_GAIN"){const auto* send=findSend(p,q.channel,q.edge);ok=send&&matchesValue(send->gain>0?20*std::log10(send->gain):-60.);}
+        else if(q.op=="WIRE_CONNECT"){auto to=decimalId(q.value);if(to)for(const auto& e:p.edges)if(e.from==q.channel&&e.to==*to&&e.enabled&&!e.primary&&e.tap=="POST_FADER"&&std::abs(e.gain-1.)<.001)ok=true;}
+        else if(q.op=="WIRE_ROUTE_ONLY"){auto to=decimalId(q.value);ok=to&&c.out==*to&&std::any_of(p.edges.begin(),p.edges.end(),[&](const auto& e){return e.from==q.channel&&e.to==*to&&e.enabled&&e.primary;});}
+        else if(q.op=="WIRE_CLEAR_PRIMARY")ok=c.out==0&&std::none_of(p.edges.begin(),p.edges.end(),[&](const auto& e){return e.id==q.edge;});
+        else if(q.op=="WIRE_REMOVE")ok=std::none_of(p.edges.begin(),p.edges.end(),[&](const auto& e){return e.id==q.edge;});
+        else if(q.op=="WIRE_TAP"){auto* e=findSend(p,q.channel,q.edge);ok=e&&e->tap==q.value.toString();}
+        else if(q.op=="SET_SEND_ENABLED"){auto* e=findSend(p,q.channel,q.edge);ok=e&&e->sendEnabled==bool(q.value);}
+        else if(q.op=="SET_PFL"){
+            const auto expected=bool(q.value)?q.channel:0;
+            ok=p.pflSettled&&p.pflRequested==expected&&p.pflApplied==expected;
+        }
+        if(ok){status="Accepted";pending.reset();}
+    }
+    void invalidate(){pending.reset();status="Unavailable";}
+};
+
+inline juce::var fxMoveValue(const juce::String& instance,std::uint64_t destination,int slot){
+    auto value=std::make_unique<juce::DynamicObject>();
+    value->setProperty("instanceId",instance);
+    value->setProperty("toChannelId",decimalText(destination));
+    value->setProperty("toSlot",slot);
+    return juce::var(value.release());
+}
+
+// Editor navigation is not a PCM mutation. The canonical presentation
+// receipt is sufficient; never occupy the scalar/graph gate.
+// Rack archive operations use the existing host file chooser and terminal
+// receipt, not a second serialization service. A chooser is NOT completion.
+class FxRackFileIntent {
+public:
+    struct Pending {std::uint64_t epoch,workspace,channel;juce::String request,op;};
+    std::optional<Pending> pending;
+    juce::String status;
+    static bool allows(const MixerProjection& p,const ChannelView& c,const juce::String& op){
+        if(!p.admitted||!c.known||c.role=="MONITOR")return false;
+        if(op=="SAVE"||op=="SAVE_SINGLE")return !c.effects.empty();
+        if(op=="DEACTIVATE")return !c.effects.empty()&&p.allows(c,"REMOVE_INSERT");
+        if(op=="OPEN")return p.allows(c,"LOAD_INSERT");
+        if(op=="INSERT")return p.allows(c,"LOAD_INSERT")&&c.effects.size()<8;
+        return false;
+    }
+    juce::var begin(const MixerProjection& p,std::uint64_t id,const juce::String& op,
+                    std::size_t slot=0,const juce::String& instance={}){
+        const auto* c=p.find(id);
+        if(pending||!c||!allows(p,*c,op))return {};
+        const bool single=op=="SAVE_SINGLE"||op=="DEACTIVATE";
+        if(single&&(slot>=c->effects.size()||instance.isEmpty()||c->effects[slot].instance!=instance))return {};
+        auto r=std::make_unique<juce::DynamicObject>();
+        auto request="fx-rack-file-"+juce::Uuid().toDashedString();
+        r->setProperty("action","fxRackFile");r->setProperty("requestId",request);
+        r->setProperty("operation",op);r->setProperty("channelId",decimalText(id));
+        r->setProperty("deviceEpoch",decimalText(p.epoch));r->setProperty("graphRevision",decimalText(p.revision));
+        r->setProperty("rosterRevision",decimalText(p.roster));
+        if(single){r->setProperty("slot",int(slot));r->setProperty("instanceId",instance);}
+        pending=Pending{p.epoch,p.workspace,id,request,op};status="FX rack file: opening chooser";
+        return juce::var(r.release());
+    }
+    void observe(const MixerProjection& p){
+        if(pending&&(p.epoch!=pending->epoch||p.workspace!=pending->workspace)){
+            pending.reset();status="FX rack file context changed; verify result before retrying";
+        }
+    }
+    bool acceptAck(const juce::var& receipt){
+        if(!pending||receipt.getProperty("requestId",{}).toString()!=pending->request||
+           receipt.getProperty("operation",{}).toString()!=pending->op||
+           receipt.getProperty("channelId",{}).toString()!=decimalText(pending->channel))return false;
+        const auto phase=receipt.getProperty("phase",{}).toString();
+        status=receipt.getProperty("message","FX rack file: result unavailable").toString();
+        if(phase!="CHOOSER"){
+            if(phase!="COMPLETED"&&phase!="FAILED"&&phase!="CANCELLED"&&phase!="UNKNOWN")
+                status="FX rack file: unrecognized result; verify before retrying";
+            pending.reset();
+        }
+        return true;
+    }
+    void invalidate(){pending.reset();status.clear();}
+};
+class FxEditorIntent {
+public:
+    struct Pending {std::uint64_t epoch,workspace,channel;std::size_t slot;juce::String request,instance;double started;};
+    std::optional<Pending> pending;
+    juce::String status;
+    juce::var begin(const MixerProjection& p,std::uint64_t id,std::size_t slot,const juce::String& instance,double now){
+        const auto* c=p.find(id);
+        if(pending||!p.admitted||!c||!c->known||c->role=="MONITOR"||slot>=c->effects.size()||
+           instance.isEmpty()||c->effects[slot].instance!=instance)return {};
+        auto r=std::make_unique<juce::DynamicObject>();
+        auto request="native-mixer-editor-"+juce::Uuid().toDashedString();
+        r->setProperty("action","routingFxEditor");r->setProperty("requestId",request);
+        r->setProperty("channelId",decimalText(id));r->setProperty("slot",int(slot));
+        r->setProperty("deviceEpoch",decimalText(p.epoch));r->setProperty("revision",decimalText(p.revision));
+        r->setProperty("instanceId",instance);
+        pending=Pending{p.epoch,p.workspace,id,slot,request,instance,now};status="Opening FX editor";
+        return juce::var(r.release());
+    }
+    void observe(const MixerProjection& p,double now){
+        if(!pending)return;
+        const auto* c=p.find(pending->channel);
+        if(!p.admitted||p.epoch!=pending->epoch||p.workspace!=pending->workspace||!c||
+           pending->slot>=c->effects.size()||c->effects[pending->slot].instance!=pending->instance||
+           now-pending->started>15000){pending.reset();status="FX editor target changed or timed out";}
+    }
+    bool acceptAck(const juce::var& a){
+        if(!pending||a.getProperty("requestId",{}).toString()!=pending->request)return false;
+        const bool opened=a.getProperty("ok",{})==juce::var(true)&&
+            a.getProperty("instanceId",{})==juce::var(pending->instance);
+        status=opened?"FX editor opened":"FX editor unavailable";
+        pending.reset();return true;
+    }
+    void invalidate(){pending.reset();status.clear();}
+};
+}

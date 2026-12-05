@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "../engine/device/AdaptiveClockBridge.h"
+#include "../engine/device/AudioContinuityPolicy.h"
 #include "../engine/device/ClockBridgeSizing.h"
 #include "../engine/core/LiveOutputRouteGate.h"
 #include "../engine/device/BridgeContinuityGate.h"
@@ -315,8 +316,51 @@ static void testAuthorizedSilentIntervals()
     std::puts("SECONDARY_AUTHORIZED_SILENCE_PCM_PASS 3 clock pairs, repeated 300ms gaps, no re-prime, exact explicit zero PCM");
 }
 
+static void testColdMonitorRetriesUntilActualStereoPcm()
+{
+    using namespace armix::device;
+    check(coldMonitorAction(false,true,false,false)==ColdMonitorAction::prepare);
+    check(coldMonitorAction(true,true,true,true)==ColdMonitorAction::wait);
+    check(coldMonitorAction(true,false,true,false)==ColdMonitorAction::wait);
+    check(coldMonitorAction(true,false,false,true)==ColdMonitorAction::wait);
+    check(coldMonitorAction(true,false,true,true)==ColdMonitorAction::resume);
+
+    AdaptiveClockBridge bridge;
+    check(bridge.prepare(48000,48000,2,8192,24.));
+    std::array<float,128> monitorL{},monitorR{},mainL{},mainR{};
+    mainL.fill(.25f); mainR.fill(-.125f);
+    const auto beforeL=mainL,beforeR=mainR;
+    const float* src[]={mainL.data(),mainR.data()};
+    float* out[]={monitorL.data(),monitorR.data()};
+    const auto observed=[&]{
+        const auto s=bridge.status();
+        return secondaryOutputRenderedPcm(s.pushedFrames,s.renderedFrames,s.primingFrames,s.underflowFrames);
+    };
+    SecondaryOutputGeneration sink;
+    const auto first=sink.beginRearm();
+    check(sink.authorize(first));
+    const ColdMonitorAttempt firstAttempt{first,7,5000};
+    bridge.pull(out,2,128); // callback alive, but no PCM
+    check(!observed()&&firstAttempt.poll(first,7,4999,observed())==ColdMonitorReceipt::waiting);
+    check(firstAttempt.poll(first,7,5000,observed())==ColdMonitorReceipt::retry);
+    sink.revoke(); // callback/device fault or explicit halt can revoke before deadline
+    check(firstAttempt.poll(0,7,1000,true)==ColdMonitorReceipt::retry);
+    const auto retry=sink.beginRearm();
+    check(sink.authorize(retry));
+    check(firstAttempt.poll(retry,7,5500,true)==ColdMonitorReceipt::superseded);
+    bridge.resetStopped();
+    const ColdMonitorAttempt nextAttempt{retry,7,11000};
+    for(int i=0;i<24;++i){bridge.push(src,2,128);bridge.pull(out,2,128);}
+    check(observed()&&nextAttempt.poll(retry,7,7000,observed())==ColdMonitorReceipt::playing);
+    check(monitorL.back()>.24f&&monitorR.back()<-.12f);
+    check(nextAttempt.poll(retry,8,7000,true)==ColdMonitorReceipt::retry);
+    check(mainL==beforeL&&mainR==beforeR); // MON recovery never rewrites source PCM
+    std::puts("COLD_MON_WAIT_PRIME_RETRY_EXACT_STEREO_AND_MAIN_PCM_PASS");
+}
+
 int main()
 {
+    testColdMonitorRetriesUntilActualStereoPcm();
     testAuthorizedSilentIntervals();
     testLiveOutputRouteGateAndIndependentClock();
     testLiveBridgeContinuityFailback();

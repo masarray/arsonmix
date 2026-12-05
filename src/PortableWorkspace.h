@@ -95,7 +95,11 @@ struct PortableWorkspace final
     static juce::File probeDataRoot()
     {
 #if defined(_WIN32)
-        const auto token=juce::SystemStats::getEnvironmentVariable("ARSONMIX_UPDATE_PROBE",{});
+        auto token=juce::SystemStats::getEnvironmentVariable("ARSONMIX_UPDATE_PROBE",{});
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        // FIELD-only verifier: separate from the updater health-probe route.
+        if(token.isEmpty())token=juce::SystemStats::getEnvironmentVariable("ARMIX_NATIVE_VISUAL_PROBE",{});
+#endif
         const auto local=juce::SystemStats::getEnvironmentVariable("LOCALAPPDATA",{});
         if(token.length()==36 && juce::Uuid(token).toDashedString()==token && local.isNotEmpty())
             return juce::File(local).getChildFile("ArSonMix/Updates/probes").getChildFile(token);

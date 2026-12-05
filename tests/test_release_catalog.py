@@ -101,6 +101,20 @@ class ReleaseCatalogContract(unittest.TestCase):
         result = mod.catalog([late, early])["platforms"]["windows"]
         self.assertEqual(result["tag"], "v0.5.0-alpha.5")
 
+    def test_public_beta_replaces_alpha_and_uses_beta_label(self):
+        tag = "v0.5.0-beta.1"
+        staged = release(tag, suffixes=[("Windows-x64-Setup.zip", "INSTALLER_PROVENANCE.json")])
+        alpha = release("v0.5.0-alpha.34")
+        html = (ROOT / "site/index.html").read_text("utf-8")
+        staged["draft"] = True
+        self.assertIn("Windows v0.5.0-alpha.34", mod.hydrate_landing(html, mod.catalog([alpha, staged])))
+        staged["draft"] = False
+        rendered = mod.hydrate_landing(html, mod.catalog([alpha, staged]))
+        self.assertIn(f"Windows {tag}", rendered)
+        self.assertIn(f"/{tag}/ArSonMix-{tag}-Windows-x64-Setup.zip", rendered)
+        self.assertIn("Public beta", rendered)
+        self.assertNotIn("Alpha preview", rendered)
+
     def test_invalid_zip_cannot_displace_verified_exe(self):
         tag = "v0.5.0-alpha.5"
         r = release(tag)

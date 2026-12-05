@@ -332,10 +332,10 @@ test('smart CI respects trusted merge-gate scope and never marks FAST as FULL',(
   const cases=[
     {files:['docs/README.md'],fast:[],full:[]},
     {files:['web/mixer-layout.js'],fast:[],full:['ui']},
-    {files:['engine/builtin_fx/ImerSipP92VisualSkin.h'],fast:['field'],full:['native']},
-    {files:['src/LiveAudioEngine.h','web/mixer-layout.js'],fast:['field'],
+    {files:['engine/builtin_fx/ImerSipP92VisualSkin.h'],fast:[],full:['native']},
+    {files:['src/LiveAudioEngine.h','web/mixer-layout.js'],fast:[],
      full:['ui','native']},
-    {files:['installer/ArSonMix.iss'],fast:['field'],full:['native']},
+    {files:['installer/ArSonMix.iss'],fast:[],full:['native']},
     {files:['scripts/chat_ci_dispatch.mjs','tests/chat_ci_dispatch_contract.test.mjs'],
      fast:[],full:[]}
   ];
@@ -379,8 +379,8 @@ test('smart CHECK verifies exact-SHA fast jobs, never requests paid workflows',a
   assert.equal(calls.some(c=>c.method==='POST'),false);
 });
 
-test('smart FAST uses existing FIELD portable and FULL selects independent native + GUI',async()=>{
-  for(const [mode,expected] of [['fast',['field']],['full',['ui','native']]]){
+test('smart FAST allocates no paid runner and FULL selects independent native + GUI',async()=>{
+  for(const [mode,expected] of [['fast',[]],['full',['ui','native']]]){
     const calls=[];
     const request=event('/arsonmix-ci '+mode+' '+sha);
     const api=async(path,method,data)=>{
@@ -404,16 +404,11 @@ test('smart FAST uses existing FIELD portable and FULL selects independent nativ
       throw Error('UNEXPECTED_API '+path);
     };
     const out=await performSmartMilestone({event:request,repo,api});
-    assert.equal(out.kind,'selected');
-    assert.deepEqual(out.results.map(r=>r.lane),expected);
+    assert.equal(out.kind,mode==='fast'?'checked':'selected');
+    assert.deepEqual((out.results||[]).map(r=>r.lane),expected);
     const writes=calls.filter(c=>c.method==='POST');
     assert.equal(writes.length,expected.length);
-    if(mode==='fast'){
-      assert.deepEqual(writes[0].data,{ref:'main',inputs:{
-        expected_sha:sha,package_fat:false,request_pr_number:'418',
-        field_preview:true
-      }});
-    }else{
+    if(mode==='full'){
       assert.deepEqual(writes.map(x=>x.path),[
         '/actions/workflows/ui-smoke.yml/dispatches',
         '/actions/workflows/p1-windows.yml/dispatches'
@@ -577,10 +572,10 @@ test('QUALIFY chooses one FAT package lane in place of NATIVE and keeps GUI qual
   assert.deepEqual(planSmartMilestone(['src/Main.cpp','web/mixer.js'],'qualify').targets,['ui','fat']);
   assert.deepEqual(planSmartMilestone(['docs/readme.md'],'qualify').targets,[]);
   assert.deepEqual(planSmartMilestone(['web/mixer.js'],'qualify').targets,['ui']);
-  assert.deepEqual(planSmartMilestone(['src/Main.cpp'],'resume').targets,['native']);
+  assert.deepEqual(planSmartMilestone(['src/Main.cpp'],'resume').targets,[]);
 });
 
-test('RESUME fills missing lane despite prior comment, never duplicates active or red UI',async()=>{
+test('RESUME rechecks fast source without dispatching any expensive lane',async()=>{
   for(const uiState of ['missing','active','red','green']){
     const calls=[];
     const req=event('/arsonmix-ci resume '+sha);
@@ -602,8 +597,8 @@ test('RESUME fills missing lane despite prior comment, never duplicates active o
       throw Error('UNEXPECTED_API '+path);
     };
     const out=await performSmartMilestone({event:req,repo,api});
-    assert.equal(out.results[0].kind,uiState==='missing'?'dispatched':'skipped');
-    assert.equal(calls.filter(c=>c.method==='POST').length,uiState==='missing'?1:0);
+    assert.equal(out.kind,'checked');
+    assert.equal(calls.filter(c=>c.method==='POST').length,0);
   }
 });
 
@@ -727,4 +722,12 @@ test('recoverable fast timeout is one shared budget; stale head and red checks s
     await assert.rejects(verifySmartFast({target,scope:{nativeFast:true,uiFast:true},api,waitForRegistration:true,waitForQuick:async()=>{waits++;}}),mode==='pending'?/CI_SMART_FAST_PENDING: uiFast/:mode==='stale'?/CI_STALE_SHA/:/CI_SMART_FAST_FAILED: uiFast failure/);
     assert.equal(waits,mode==='pending'?36:mode==='stale'?15:20);
   }
+});
+
+test('vendored DSP uses fast source checks and explicit full only',()=>{
+  const files=['third_party/arsonverb/src/Reverb.cpp'];
+  assert.deepEqual(planSmartMilestone(files,'fast').targets,[]);
+  assert.deepEqual(planSmartMilestone(files,'resume').targets,[]);
+  assert.deepEqual(planSmartMilestone(files,'full').targets,['native']);
+  assert.equal(planSmartMilestone(files,'fast').scope.nativeFast,true);
 });

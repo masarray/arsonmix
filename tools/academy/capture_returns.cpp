@@ -21,7 +21,7 @@ int main(int argc,char** argv){
         require(out.createDirectory().wasOk(),"mkdir");
         {
             auto* row=findNativeBuiltInFx(VocalReverbProcessor::wetReturnIdentity);
-            require(row&&row->showInPicker,"reverb return registry");
+            require(row&&!row->showInPicker,"legacy reverb return registry");
             auto owner=row->prepare(48000.,128,nullptr,0);
             auto* p=dynamic_cast<VocalReverbProcessor*>(owner.get());
             require(p&&p->wetReturnMode()&&p->bypassToSilence()&&p->desiredSettings().values[0]==1.f,"reverb wet authority");

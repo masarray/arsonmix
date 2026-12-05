@@ -4214,6 +4214,46 @@
     window.clearTimeout(toastTimer);
     toastTimer=window.setTimeout(()=>{element.hidden=true;},3400);
   }
+  // Native SonKu is a live renderer; offline logical workspace editing
+  // retains the existing mixer-hosted state editor, not a live fallback.
+  // Missing/unknown bootstrap data never admits a live browser editor.
+  function sonkuNativeRequired(view=activeView()){
+    if(view?.logical===true&&view.admitted===false&&view.retained===false&&
+       typeof view.workspaceToken==="string"&&view.workspaceToken.length>0)return false;
+    const data=window.__JUCE__?.initialisationData;
+    if(data)return data.arMixSonKuRenderer?.[0]!=="WEBVIEW2_AB";
+    return view?.raw?.sonkuNativeGuiPilot===true||hardware?.raw?.sonkuNativeGuiPilot===true;
+  }
+  // Pilot dispatch uses the accepted rack lease, not an old DOM editor.
+  let sonkuNativeOpenSerial=0,sonkuNativeOpenPending=null,sonkuNativeOpenTimer=0;
+  function requestSonKuNativeEditor(view,lease){
+    if(!view?.admitted||view.logical||lease.authority!=="CHANNEL_ID"){
+      nativeToast("SonKu JUCE · live ChannelId required (offline editor not migrated)");
+      return;
+    }
+    const requestId="sonku-open-"+Date.now()+"-"+(++sonkuNativeOpenSerial);
+    window.clearTimeout(sonkuNativeOpenTimer);
+    sonkuNativeOpenPending={requestId,instanceId:lease.instanceId};
+    sonkuNativeOpenTimer=window.setTimeout(()=>{
+      if(sonkuNativeOpenPending?.requestId!==requestId)return;
+      sonkuNativeOpenPending=null;
+      nativeToast("SonKu JUCE · native open not confirmed; reopen current FX Rack");
+    },2500);
+    nativeToast("SonKu JUCE · opening native editor");
+    backend.emitEvent("arMixAction",{action:"nativeSonKuEditorOpen",requestId,
+      channelId:lease.channelId,slot:lease.slot,instanceId:lease.instanceId,
+      deviceEpoch:view.device.epoch,graphRevision:view.graph.revision});
+  }
+  if(connected)backend.addEventListener("arMixSonKuNativeOpen",reply=>{
+    const pending=sonkuNativeOpenPending;
+    if(!pending||reply?.requestId!==pending.requestId||reply?.instanceId!==pending.instanceId)return;
+    sonkuNativeOpenPending=null;
+    window.clearTimeout(sonkuNativeOpenTimer);
+    if(reply.ok===true&&reply.renderer==="JUCE_SVG_PNG")
+      nativeToast("SonKu JUCE · native SVG/PNG editor opened");
+    else nativeToast("SonKu JUCE · "+(reply.reason||"native open rejected"));
+    // No implicit legacy fallback; explicit env=0 only.
+  });
   // Async confirmation must not rely on the old synchronous modal freeze.
   // Capture authority and routing state, never continuously changing meters.
   function ioConfirmationLease(){
@@ -5756,7 +5796,7 @@
     });
     const footer=document.querySelector("footer.status-bar");
     if(footer){
-      resumeOutputBtn=item("button","native-resume-output","Audio stopped · Resume");
+      resumeOutputBtn=item("button","native-resume-output","Resume output");
       resumeOutputBtn.type="button";resumeOutputBtn.hidden=true;
       resumeOutputBtn.addEventListener("click",()=>muteBtn.click());
       resumeOutputBtn.style.cssText="flex:none;margin:0 6px;padding:0 6px;border:1px solid #765b40;"+
@@ -5992,12 +6032,17 @@
     backend.addEventListener("arMixNativeSessionAck",ack=>{
       const save=ack?.operation==="SAVE";
       if(!save&&ack?.operation!=="OPEN"&&ack?.operation!=="NEW"&&ack?.operation!=="NEW_LIVE"&&ack?.operation!=="RESET_IO"&&ack?.operation!=="ARCHIVE")return;
+      const file=save&&typeof ack.fileName==="string"?ack.fileName:"";
+      if(save&&ack.pending===true){
+        status(file?"Saving "+file+"…":"Saving mixer…");
+        return;
+      }
       if(ack.ok!==true){
-        const error=String(ack.error||"Mixer file operation failed");
+        const error=(file?"Not saved ("+file+"): ":"")+String(ack.error||"Mixer file operation failed");
         status(error);nativeToast(error);
         return;
       }
-      const message=save?"Mixer saved as .smix":ack.operation==="NEW_LIVE"?"New mixer active · previous project archived · output muted":ack.operation==="NEW"?"New offline mixer saved · output remains muted":ack.operation==="RESET_IO"?"I/O defaults restored · mixer and FX retained":ack.operation==="ARCHIVE"?"Archived mixer opened · output remains muted":"Mixer opened";
+      const message=save?(file?"Saved "+file:"Mixer saved as .smix"):ack.operation==="NEW_LIVE"?"New mixer ready · previous project archived":ack.operation==="NEW"?"New offline mixer saved · output remains muted":ack.operation==="RESET_IO"?"I/O defaults restored · mixer and FX retained":ack.operation==="ARCHIVE"?"Archived mixer opened · output remains muted":"Mixer opened";
       status(message);nativeToast(message);
       if(!save)controller?.subscribe();
     });
@@ -6011,7 +6056,7 @@
           if(current.raw?.liveNewSessionAvailable!==true){
             nativeToast("Finish current operations before New Project");return;
           }
-          if(!await confirmArson("New Project","Start a new mixer? The current project is archived first. Output will remain muted.","New Project"))return;
+          if(!await confirmArson("New Project","Start a new mixer? Your current project stays active while it is archived. The verified audio device stays ready.","New Project"))return;
           const fresh=controller?.state()?.current;
           if(logicalView||fresh?.identity!==current.identity||fresh?.raw?.workspaceGeneration!==current.raw?.workspaceGeneration||fresh?.raw?.liveNewSessionAvailable!==true){nativeToast("Mixer changed · review New Project again");return;}
           retirePendingRackEditor();
@@ -7743,6 +7788,12 @@
               const view=activeView();
               const fresh=fxRackVM.refreshEditorNavigationLease(view,editor,{
                 hardwareConfiguration:protocol.nativeHardwareConfiguration(view?.device)});
+              if(surface.windowKey==="ArSonMixNativeSonKu"&&
+                 sonkuNativeRequired(view)){
+                if(!fresh)nativeToast("SonKu JUCE · accepted FX identity changed");
+                else requestSonKuNativeEditor(view,fresh);
+                return true;
+              }
               const host=window[surface.windowKey];
               if(!fresh||!inlineFxClip?.openExact(
                  host,surface.windowKey,t,slot,fresh.instanceId,fresh))
@@ -8149,6 +8200,7 @@
     },
     applyIdentity:acceptIdentityPresentation,
     fxEditorState:activeView,
+    sonkuNativeRequired:()=>sonkuNativeRequired(),
     state:()=>controller?.state() || null
   });
   window.__ARMIX_NATIVE_M2__ = nativeHooks;

@@ -1,0 +1,123 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# The actual no-argument EXE uses the production interrupted-device recovery
+# path, not a probe flag. Only a clean, disposable hosted runner is permitted.
+param([Parameter(Mandatory=$true)][string]$OutputDir,
+      [Parameter(Mandatory=$true)][string]$EvidenceDir,
+      [Parameter(Mandatory=$true)][string]$ExpectedSha)
+$ErrorActionPreference = 'Stop'
+if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'DISPOSABLE_HOSTED_RUNNER_REQUIRED' }
+$root = (Resolve-Path -LiteralPath $OutputDir).Path
+$m = Get-Content (Join-Path $root 'BUILD_PROVENANCE.json') -Raw | ConvertFrom-Json
+if ($m.sourceCommit -ne $ExpectedSha -or $m.mixerPresentation -ne 'NATIVE_JUCE_PRIMARY__LAZY_COMPATIBILITY') { throw 'NATIVE_NORMAL_LAUNCH_PACKAGE_MISMATCH' }
+$evidence = (New-Item -ItemType Directory -Path $EvidenceDir -Force).FullName
+$probeRoot = Join-Path $env:RUNNER_TEMP ('armix-normal-' + [guid]::NewGuid())
+$copy = Join-Path $probeRoot 'portable'
+$copy2 = Join-Path $probeRoot 'contender'
+$machine = Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'AR-MIX-Studio'
+if (Test-Path -LiteralPath $machine) { throw 'NATIVE_NORMAL_LAUNCH_MACHINE_STATE_ALREADY_EXISTS' }
+$ownedMachine = $false
+$process = $null
+$contender = $null
+$names = @('ARMIX_NATIVE_MIXER_PILOT','ARSONMIX_UPDATE_PROBE','ARSONMIX_PORTABLE_SUPERVISED','ARMIX_NATIVE_VISUAL_PROBE','ARMIX_NATIVE_STARTUP_EVIDENCE')
+$oldEnv = @{}
+Add-Type -AssemblyName System.Drawing
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class NativeFieldWindow {
+    [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; }
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out Rect r);
+    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+    [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
+}
+'@
+function Assert-NoBrowserDescendants([int]$RootPid) {
+    $all = @(Get-CimInstance Win32_Process)
+    $seen = [System.Collections.Generic.HashSet[int]]::new()
+    $null = $seen.Add($RootPid)
+    do {
+        $changed = $false
+        foreach ($p in $all) {
+            if ($seen.Contains([int]$p.ParentProcessId) -and $seen.Add([int]$p.ProcessId)) { $changed = $true }
+        }
+    } while ($changed)
+    if (@($all | Where-Object { $seen.Contains([int]$_.ProcessId) -and $_.Name -match 'webview|msedge' }).Count -ne 0) { throw 'NATIVE_NORMAL_LAUNCH_BROWSER_CHILD_FOUND' }
+}
+try {
+    foreach ($name in $names) {
+        $oldEnv[$name] = [Environment]::GetEnvironmentVariable($name,'Process')
+        [Environment]::SetEnvironmentVariable($name,$null,'Process')
+    }
+    New-Item -ItemType Directory -Path $probeRoot | Out-Null
+    Copy-Item -LiteralPath $root -Destination $copy -Recurse
+    Copy-Item -LiteralPath $root -Destination $copy2 -Recurse
+    $probeExe = Join-Path $copy 'ArSonMix-GUI10CH-P012-Windows-x64.exe'
+    $secondExe = Join-Path $copy2 'ArSonMix-GUI10CH-P012-Windows-x64.exe'
+    foreach ($path in @($probeExe,$secondExe)) {
+        if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant() -ne $m.exeSha256) { throw 'NATIVE_NORMAL_LAUNCH_EXE_HASH_MISMATCH' }
+    }
+    New-Item -ItemType Directory -Path $machine | Out-Null
+    $ownedMachine = $true
+    'DEVICE_OPEN_IN_PROGRESS' | Set-Content -LiteralPath (Join-Path $machine 'startup-device-open.pending') -Encoding ascii
+    'ARSONMIX_PORTABLE_LAUNCHER_V2' | Set-Content -LiteralPath (Join-Path $copy 'portable_launcher_v2.txt') -Encoding ascii
+    $log = Join-Path $copy 'Studio/diagnostics/audio-diagnostics.log'
+    $process = Start-Process -FilePath $probeExe -WorkingDirectory $copy -PassThru
+    $deadline = [DateTime]::UtcNow.AddSeconds(50)
+    $receipt = $null
+    do {
+        if ($process.HasExited) { throw "NATIVE_NORMAL_LAUNCH_EARLY_EXIT: $($process.ExitCode)" }
+        Assert-NoBrowserDescendants $process.Id
+        if (Test-Path -LiteralPath $log) {
+            $line = Get-Content -LiteralPath $log -ErrorAction SilentlyContinue | Where-Object { $_ -match ' \| NATIVE_PRIMARY_NORMAL_STARTUP \| ' } | Select-Object -Last 1
+            if ($line) { $receipt = ($line -split ' \| NATIVE_PRIMARY_NORMAL_STARTUP \| ',2)[1] | ConvertFrom-Json }
+        }
+        if (!$receipt) { Start-Sleep -Milliseconds 300 }
+    } while (!$receipt -and [DateTime]::UtcNow -lt $deadline)
+    if (!$receipt -or $receipt.sourceCommit -ne $ExpectedSha -or $receipt.renderer -ne 'NATIVE_JUCE_PRIMARY' -or !$receipt.noArguments -or !$receipt.nativeShowing -or $receipt.browserCreated -or $receipt.browserReady -or $receipt.visibleStrips -lt 1 -or !$receipt.logicalOnly -or $receipt.audioDeviceOpened -or !$receipt.outputsDisarmed -or !$receipt.deviceRecovery) { throw 'NATIVE_NORMAL_LAUNCH_RECEIPT_FAILED' }
+    $h = [IntPtr]::new([long]$receipt.windowHandle)
+    $ownerPid = [uint32]0
+    $null = [NativeFieldWindow]::GetWindowThreadProcessId($h,[ref]$ownerPid)
+    $rect = [NativeFieldWindow+Rect]::new()
+    if ($ownerPid -ne $process.Id -or ![NativeFieldWindow]::IsWindowVisible($h) -or ![NativeFieldWindow]::GetWindowRect($h,[ref]$rect)) { throw 'NATIVE_NORMAL_LAUNCH_HWND_FAILED' }
+    $width = $rect.Right - $rect.Left
+    $height = $rect.Bottom - $rect.Top
+    if ($width -lt 600 -or $height -lt 400 -or $width -gt 8192 -or $height -gt 8192) { throw 'NATIVE_NORMAL_LAUNCH_WINDOW_BOUNDS_FAILED' }
+    $bmp = [System.Drawing.Bitmap]::new($width,$height)
+    try {
+        $g = [System.Drawing.Graphics]::FromImage($bmp)
+        try {
+            $dc = $g.GetHdc()
+            try { if (![NativeFieldWindow]::PrintWindow($h,$dc,2)) { throw 'NATIVE_NORMAL_LAUNCH_PRINTWINDOW_FAILED' } }
+            finally { $g.ReleaseHdc($dc) }
+        } finally { $g.Dispose() }
+        $colors = [System.Collections.Generic.HashSet[int]]::new()
+        for ($y=0;$y -lt $height;$y+=16) { for ($x=0;$x -lt $width;$x+=16) { $null = $colors.Add($bmp.GetPixel($x,$y).ToArgb()) } }
+        if ($colors.Count -lt 32) { throw 'NATIVE_NORMAL_LAUNCH_BLANK_SCREENSHOT' }
+        $png = Join-Path $evidence 'native-normal-window.png'
+        $bmp.Save($png,[System.Drawing.Imaging.ImageFormat]::Png)
+    } finally { $bmp.Dispose() }
+    $contender = Start-Process -FilePath $secondExe -WorkingDirectory $copy2 -PassThru
+    $deadline = [DateTime]::UtcNow.AddSeconds(15)
+    do {
+        $contender.Refresh()
+        if ($contender.HasExited -or ($contender.MainWindowHandle -ne [IntPtr]::Zero -and $contender.MainWindowTitle -eq 'ArSonMix recovery')) { break }
+        Start-Sleep -Milliseconds 150
+    } while ([DateTime]::UtcNow -lt $deadline)
+    if ($contender.HasExited -or $contender.MainWindowTitle -ne 'ArSonMix recovery' -or (Test-Path -LiteralPath (Join-Path $copy2 'Studio/diagnostics/audio-diagnostics.log')) -or $process.HasExited -or ![NativeFieldWindow]::IsWindowVisible($h)) { throw 'NATIVE_NORMAL_LAUNCH_COLLISION_FAILED' }
+    if (!$contender.CloseMainWindow() -or !$contender.WaitForExit(15000) -or $contender.ExitCode -ne 2) { throw 'NATIVE_NORMAL_LAUNCH_COLLISION_EXIT_FAILED' }
+    Assert-NoBrowserDescendants $process.Id
+    $receipt | Add-Member -NotePropertyName exeSha256 -NotePropertyValue $m.exeSha256 -Force
+    $receipt | Add-Member -NotePropertyName windowScreenshotSha256 -NotePropertyValue (Get-FileHash -LiteralPath $png -Algorithm SHA256).Hash.ToLowerInvariant() -Force
+    $receipt | Add-Member -NotePropertyName duplicateLaunchRejected -NotePropertyValue $true -Force
+    $receipt | Add-Member -NotePropertyName browserDescendantSamplesPassed -NotePropertyValue $true -Force
+    if (!$process.CloseMainWindow() -or !$process.WaitForExit(20000) -or $process.ExitCode -ne 0) { throw 'NATIVE_NORMAL_LAUNCH_CLEAN_EXIT_FAILED' }
+    if (!(Test-Path -LiteralPath (Join-Path $machine 'startup-device-open.pending'))) { throw 'NATIVE_NORMAL_LAUNCH_RECOVERY_JOURNAL_LOST' }
+    $receipt | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $evidence 'native-normal-launch.json') -Encoding utf8
+    Write-Host "NATIVE_NORMAL_LAUNCH_PASS: $ExpectedSha / $($m.exeSha256) / no arguments / actual HWND / duplicate rejected"
+} finally {
+    foreach ($p in @($contender,$process)) { if ($p -and !$p.HasExited) { Stop-Process -Id $p.Id -Force } }
+    foreach ($name in $oldEnv.Keys) { [Environment]::SetEnvironmentVariable($name,$oldEnv[$name],'Process') }
+    if ($ownedMachine -and (Test-Path -LiteralPath $machine)) { Remove-Item -LiteralPath $machine -Recurse -Force }
+    if (Test-Path -LiteralPath $probeRoot) { Remove-Item -LiteralPath $probeRoot -Recurse -Force -ErrorAction SilentlyContinue }
+}

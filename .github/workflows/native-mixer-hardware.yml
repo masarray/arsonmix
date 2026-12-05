@@ -1,0 +1,211 @@
+name: Native mixer hardware primitives (isolated)
+on:
+  pull_request:
+    types: [opened, reopened, synchronize]
+    paths:
+      - 'src/native_mixer/**'
+      - 'src/Main.cpp'
+      - 'scripts/verify_native_mixer_primary_startup.ps1'
+      - 'tools/native_mixer_hardware/**'
+      - 'tests/native_mixer_hardware_probe.cpp'
+      - 'tests/native_mixer_fader_probe.cpp'
+      - 'tests/native_mixer_layout_test.cpp'
+      - 'tests/native_mixer_wire_*.cpp'
+      - 'tests/native_mixer_bank_probe.cpp'
+      - 'tests/native_mixer_scalar_queue_test.cpp'
+      - 'scripts/stage_native_mixer_artwork.py'
+      - '.github/workflows/native-mixer-hardware.yml'
+permissions:
+  contents: read
+concurrency:
+  group: native-mixer-hardware-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  native-hardware:
+    if: ${{ github.head_ref == 'feature/native-svg-mixer-visual-parity' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      field_requested: ${{ steps.field_request.outputs.requested }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Admit explicit exact-head native pilot FIELD request
+        id: field_request
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          if git log -1 --format=%s | grep -Fq '[native-mixer-field]'; then
+            echo 'requested=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'requested=false' >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: juce-framework/JUCE
+          ref: 91ad83ae34a81e0833b1a2b0866f54846370ae53
+          path: third_party/JUCE
+          persist-credentials: false
+      - name: Install JUCE graphics build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libfreetype6-dev libfontconfig1-dev libx11-dev libxcomposite-dev libxcursor-dev libxext-dev libxinerama-dev libxrandr-dev libxrender-dev libgl1-mesa-dev libglu1-mesa-dev xvfb gdb
+      - name: Configure only native hardware probe
+        run: cmake -S tools/native_mixer_hardware -B build-native-hardware -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE="-O3 -DNDEBUG -g1" -DJUCE_ROOT="$PWD/third_party/JUCE"
+      - name: Compile native hardware probe
+        run: cmake --build build-native-hardware --config Release --parallel 2
+      - name: Run actual JUCE graphics and accepted-state tests
+        shell: bash
+        run: |
+          set +e
+          xvfb-run -a ctest --test-dir build-native-hardware --verbose --output-on-failure
+          status=$?
+          if [ "$status" -ne 0 ]; then
+            xvfb-run -a gdb --batch -ex 'set pagination off' -ex run -ex 'thread apply all bt' --args "$PWD/build-native-hardware/ARMixNativeMixerHardwareProbe_artefacts/Release/ARMixNativeMixerHardwareProbe" --fader "$PWD/build-native-hardware/native-fader-debug.png" 2>&1 | tee build-native-hardware/native-fader-backtrace.txt
+          fi
+          exit "$status"
+      - name: Record local replay executable identity
+        if: ${{ success() }}
+        shell: bash
+        run: |
+          cd build-native-hardware
+          sha256sum ARMixNativeMixerHardwareProbe_artefacts/Release/ARMixNativeMixerHardwareProbe > native-probe-sha256.txt
+          ldd ARMixNativeMixerHardwareProbe_artefacts/Release/ARMixNativeMixerHardwareProbe > native-probe-dependencies.txt
+      - name: Store native component evidence (partial on failure)
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-mixer-hardware-${{ github.event.pull_request.head.sha }}
+          path: |
+            build-native-hardware/native-hardware.png
+            build-native-hardware/native-fader-panels.png
+            build-native-hardware/native-wire-panels.png
+            build-native-hardware/native-mixer-bank.png
+            build-native-hardware/native-mixer-full-fx.png
+            build-native-hardware/native-mixer-full-gain.png
+            build-native-hardware/native-mixer-rack-detail.png
+            build-native-hardware/native-mixer-catalog-picker.png
+            build-native-hardware/native-mixer-routing-overview.png
+            build-native-hardware/native-mixer-crosspoints.png
+            build-native-hardware/native-mixer-pin-matrix.png
+            build-native-hardware/native-mixer-logical-inputs.png
+            build-native-hardware/native-mixer-logical-outputs.png
+            build-native-hardware/native-mixer-named-presets.png
+            build-native-hardware/native-aux-performance.png
+            build-native-hardware/native-aux-soundpad.png
+            build-native-hardware/native-aux-player.png
+            build-native-hardware/native-aux-midi.png
+            build-native-hardware/native-fader-debug.png
+            build-native-hardware/native-fader-backtrace.txt
+            build-native-hardware/Testing/Temporary/LastTest.log
+            build-native-hardware/original-artwork/provenance.json
+            build-native-hardware/native-probe-sha256.txt
+            build-native-hardware/native-probe-dependencies.txt
+            build-native-hardware/ARMixNativeMixerHardwareProbe_artefacts/Release/ARMixNativeMixerHardwareProbe
+          if-no-files-found: error
+          retention-days: 14
+
+  # Explicitly requested feature pilot only, not the protected nativeFull,
+  # official integrated FIELD, installer, release or publishing workflow.
+  # Reuse the canonical package + independent verifier; no relaxed checks.
+  windows-pilot-field:
+    name: Native mixer development FIELD pilot (not release qualification)
+    needs: native-hardware
+    if: ${{ needs.native-hardware.outputs.field_requested == 'true' && github.event.pull_request.number == 1049 && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feature/native-svg-mixer-visual-parity' }}
+    runs-on: windows-2022
+    timeout-minutes: 40
+    env:
+      EXPECTED_SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Verify exact source and existing canonical GUI contracts
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD).Trim() -ne $env:EXPECTED_SOURCE_SHA) { throw 'NATIVE_MIXER_FIELD_HEAD_MISMATCH' }
+          node scripts/check_console_puzzle.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests -p approved_native_gui_bundle_test.py -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node --test tests/approved_native_m2_contract.test.cjs tests/fx_drag_reorder_contract_test.mjs tests/main_v08_native_integration_test.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: juce-framework/JUCE
+          ref: 91ad83ae34a81e0833b1a2b0866f54846370ae53
+          path: third_party/JUCE
+          persist-credentials: false
+      - name: Install pinned WebView2 SDK for approved fallback
+        shell: pwsh
+        run: |
+          nuget install Microsoft.Web.WebView2 -Version 1.0.3485.44 -OutputDirectory .deps -NonInteractive
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Confirm pinned JUCE shared application lock contract
+        shell: pwsh
+        run: |
+          $source = Get-Content -LiteralPath third_party/JUCE/modules/juce_events/messages/juce_ApplicationBase.cpp -Raw
+          if (!$source.Contains('appLock ("juceAppLock_" + appName)') -or !$source.Contains('if (appLock.enter (0))')) { throw 'NATIVE_MIXER_SHARED_LOCK_CONTRACT_CHANGED' }
+      - name: Configure exact native pilot Release x64 (app only)
+        shell: pwsh
+        run: |
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 "-DJUCE_ROOT=$env:GITHUB_WORKSPACE/third_party/JUCE" "-DJUCE_WEBVIEW2_PACKAGE_LOCATION=$env:GITHUB_WORKSPACE/.deps" -DBUILD_TESTING=OFF -DARMIX_NATIVE_MIXER_PILOT=ON -DARMIX_NATIVE_MIXER_PRIMARY=ON -DARMIX_IMMERSIB_RELEASE_CANDIDATE=ON -DARMIX_SONKU_APPROVED_P99_MAIN=ON
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $cache = @(Get-Content -LiteralPath build/CMakeCache.txt -Encoding UTF8)
+          foreach ($flag in @('BUILD_TESTING:BOOL=OFF','ARMIX_NATIVE_MIXER_PILOT:BOOL=ON','ARMIX_NATIVE_MIXER_PRIMARY:BOOL=ON','ARMIX_IMMERSIB_RELEASE_CANDIDATE:BOOL=ON','ARMIX_SONKU_APPROVED_P99_MAIN:BOOL=ON','ARMIX_IMMERSIB_STAGE_MONITOR_RESEARCH:BOOL=ON','ARMIX_IMMERSIB_MUSICAL_EQ_RESEARCH:BOOL=ON')) {
+            if ($flag -notin $cache) { throw "NATIVE_FIELD_CONFIG_MISMATCH: $flag" }
+          }
+          node scripts/check_approved_native_gui_release.mjs --source-only --bundle build/approved_gui
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build only ARMixConsole Release
+        shell: pwsh
+        run: |
+          cmake --build build --config Release --parallel 2 --target ARMixConsole
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Canonical portable package and approved FactoryFX inventory
+        shell: pwsh
+        run: |
+          & ./scripts/package_native_windows.ps1 -BuildDir build -OutputDir dist
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/factoryfx_release_bundle.py stage --lock config/factoryfx-approved-releases.json --output dist --best-effort
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $path = 'dist/BUILD_PROVENANCE.json'
+          $manifest = Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json
+          if ($manifest.sourceCommit -ne $env:EXPECTED_SOURCE_SHA) { throw 'FIELD_PREVIEW_SOURCE_SHA_MISMATCH' }
+          $manifest.fatStatus = 'FIELD_PREVIEW_FULL_CTEST_NOT_RUN'
+          $manifest | Add-Member -NotePropertyName mixerPresentation -NotePropertyValue 'NATIVE_JUCE_PRIMARY__LAZY_COMPATIBILITY' -Force
+          $manifest | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $path -Encoding utf8
+          & ./scripts/verify_native_windows_artifact.ps1 -OutputDir dist -NativeMixerPrimary
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify actual packaged native primary startup without audio
+        shell: pwsh
+        run: |
+          & ./scripts/verify_native_mixer_primary_startup.ps1 -OutputDir dist -EvidenceDir native-startup-evidence -ExpectedSha $env:EXPECTED_SOURCE_SHA
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify normal packaged EXE launch and cross-folder mixer exclusion
+        shell: pwsh
+        run: |
+          & ./scripts/verify_native_mixer_normal_launch.ps1 -OutputDir dist -EvidenceDir native-startup-evidence -ExpectedSha $env:EXPECTED_SOURCE_SHA
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Store actual Windows native startup receipt and raster
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-primary-startup-${{ github.event.pull_request.head.sha }}
+          path: native-startup-evidence/
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Upload private-to-repository pilot FIELD evidence (no release)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ArSonMix-NativeSVG-JUCE-FIELD-${{ github.event.pull_request.head.sha }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0

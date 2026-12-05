@@ -45,7 +45,8 @@ struct Harness {
     armix::dsp::FxMoveChannelRamp* voiceMove=nullptr;
     std::uint64_t epoch=9157,revision=1;
 
-    Harness(bool sourceOnly=false,bool withSources=true,bool withMonitor=false) {
+    Harness(bool sourceOnly=false,bool withSources=true,bool withMonitor=false,
+            MainLatencyPolicy timing=MainLatencyPolicy::aligned):publisher(timing) {
         const std::array<ChannelEdit,5> create{
             add(0,ChannelRole::input,"VOICE"),
             add(1,ChannelRole::input,"MUSIC"),
@@ -1086,7 +1087,93 @@ static void verifySafePhysicalInputEditPreservesTheOtherPath() {
     std::puts("LIVE_INPUT_WIDTH_REPATCH_STABLE_OTHER_PCM_PASS");
 }
 
+static void verifyDormantMusicWakesWhileMicKeepsItsLatencyAndOutput(int busCount) {
+    Harness h(true,false,false,MainLatencyPolicy::independentChannels);
+    const auto added=h.roster.edit(h.roster.revision(),std::array{
+        add(5,ChannelRole::input,"UNRELATED INPUT")});
+    assert(added.ok()&&added.createdIds.size()==1);
+    const auto unrelated=added.createdIds[0];
+    assert(h.roster.edit(h.roster.revision(),std::array{
+        out(h.voice,h.main),out(h.music,busCount?h.busA:h.main),
+        out(h.busA,busCount==2?h.busB:h.main),out(h.busB,h.main)}).ok());
+    h.request.sources={{h.voice,0,1,true}};
+    auto owner=std::make_shared<ChannelId>(h.voice);
+    const auto plan=[&](std::uint64_t revision){
+        DynamicNativeSessionPublisher::FxPlan fx;
+        fx.deviceEpoch=h.epoch;fx.graphRevision=revision;
+        fx.owner=owner;fx.context=owner.get();
+        fx.render=+[](void*,ChannelId,float*,float*,int) noexcept {};
+        fx.latency=+[](void* p,ChannelId id) noexcept {
+            return id==*static_cast<ChannelId*>(p)?256:0; // existing MIC insert/PDC contract
+        };
+        return fx;
+    };
+    const auto installed=h.publisher.commit(h.roster,h.request,1,h.epoch,h.epoch,true,plan(2));
+    assert(installed.ok()&&installed.revision==2);
+    assert(h.publisher.setExternalOutput(h.epoch,2,h.voice,2,3,8));
+    DynamicProgrammeTap stream;
+    stream.requested=h.voice;
+    for(int i=0;i<12;++i)assert(h.render(8,&stream));
+    assert(stream.state()==DynamicProgrammeTap::State::rendered);
+    const std::vector<float> streamLeft(stream.left().begin(),stream.left().end());
+    const std::vector<float> streamRight(stream.right().begin(),stream.right().end());
+    const auto before=h.output;
+    assert(before[0].back()>0.f&&before[2].back()>0.f);
+    auto repair=h.request;repair.sources.push_back({h.music,2,3,true});
+    auto join=plan(3);join.sourceJoin=h.music;
+    // Wrong/stale device lease must lose without disturbing the existing MIC.
+    const auto apply=[&](const DynamicGraphRequest& request,bool current){
+        return h.publisher.commit(h.roster,request,2,h.epoch,h.epoch,false,join,
+            false,true,nullptr,nullptr,true,{},0,[&]{return current;},
+            false,false,false,RetirementCommitMode::synchronous,{},8);
+    };
+    auto bad=repair;bad.sources.push_back({unrelated,0,1,true});
+    assert(!apply(bad,true).ok()); // only the selected source can join
+    assert(!apply(repair,false).ok()); // reject stale hardware lease
+    assert(h.render()&&h.output==before);
+    const auto changed=apply(repair,true);
+    assert(changed.ok()&&changed.revision==3);
+    assert(h.render(8,&stream));
+    assert(stream.captured()==h.voice&&std::ranges::equal(streamLeft,stream.left())&&
+           std::ranges::equal(streamRight,stream.right()));
+    assert(h.output[2]==before[2]&&h.output[3]==before[3]);
+    assert(h.output[0][0]>=before[0][0]&&h.output[0][0]<h.output[0].back());
+    assert(near(h.output[0].back(),before[0].back()+h.input[2].back()));
+    assert(near(h.output[1].back(),before[1].back()+h.input[3].back()));
+    assert(h.publisher.latencySamples(h.epoch,3)==256);
+    std::printf("LIVE_DORMANT_VC12_JOIN_THROUGH_%d_BUSES_MIC_EXTERNAL_AND_PDC_PRESERVED_PASS\n",busCount);
+}
+static void verifyNewWorkspaceCommitsSilenceWithoutDisarmingTheCallback() {
+    Harness h;
+    assert(h.render()&&h.render());
+    const auto before=h.output;
+    auto blank=h.request;blank.sources.clear();
+    assert(h.roster.edit(h.roster.revision(),std::array{out(h.music,h.main)}).ok());
+    DynamicNativeSessionPublisher::FxPlan fresh;
+    auto owner=std::make_shared<int>(0);
+    fresh.owner=owner;fresh.context=owner.get();fresh.deviceEpoch=h.epoch;fresh.graphRevision=2;
+    fresh.render=+[](void*,ChannelId,float*,float*,int) noexcept {};
+    const std::array mainPins{0,1};
+    const DynamicNativeSessionPublisher::InitialExternalPlan sameMain{8,mainPins,{}};
+    assert(!h.publisher.commitSilentWorkspace(h.roster,h.request,1,h.epoch,fresh,sameMain,[]{return true;}).ok());
+    assert(!h.publisher.commitSilentWorkspace(h.roster,blank,1,h.epoch,fresh,sameMain,[]{return false;}).ok());
+    assert(h.render()&&h.output==before); // cancelled New has no effect at all
+    assert(h.publisher.commitSilentWorkspace(h.roster,blank,1,h.epoch,fresh,sameMain,[]{return true;}).ok());
+    assert(h.render()); // same callback, valid silent mixer
+    for(int c:{0,1})for(float sample:h.output[c])assert(sample==0.f);
+    // The empty project remains armed and can take the first verified input.
+    blank.sources={{h.music,2,3,true}};
+    fresh.graphRevision=3;fresh.sourceJoin=h.music;
+    assert(h.publisher.commit(h.roster,blank,2,h.epoch,h.epoch,false,fresh,false,true,
+        nullptr,nullptr,true,{},0,[]{return true;},false,false,false,
+        RetirementCommitMode::synchronous,{},8).ok());
+    assert(h.render()&&h.render()&&h.output[0].back()>0.f&&h.output[1].back()>0.f);
+    std::puts("SILENT_NEW_WORKSPACE_SAME_CALLBACK_REJECT_ROLLBACK_AND_FIRST_INPUT_PASS");
+}
+
 int main() {
+    for(int n=0;n<=2;++n)verifyDormantMusicWakesWhileMicKeepsItsLatencyAndOutput(n);
+    verifyNewWorkspaceCommitsSilenceWithoutDisarmingTheCallback();
     verifyMainRemapKeepsTheProgramTap();
     verifySafePhysicalInputEditPreservesTheOtherPath();
     verifyMonitorRemapNeverFadesIndependentSinks();
