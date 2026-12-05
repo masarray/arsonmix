@@ -42,14 +42,20 @@ public:
             // change the discrete harmony; the contour remains audible.
             if(nearest!=pending_){
                 pending_=nearest;
-                settled_=0;
+                startSettling(n);
                 stepped_=confidence>.84f&&std::abs(step)>.78f&&
                     std::abs(n-float(nearest))<.20f;
             }else if(std::abs(step)<.095f&&std::abs(n-float(nearest))<.24f){
-                ++settled_;
-            }else settled_=0;
+                const float low=std::min(settlingLow_,n),high=std::max(settlingHigh_,n);
+                if(high-low<=.13f){settlingLow_=low;settlingHigh_=high;++settled_;}
+                else{startSettling(n);stepped_=false;}
+            }else{startSettling(n);stepped_=false;}
             const bool clearLeap=confidence>.84f&&std::abs(step)>1.45f&&distance>1.45f;
-            if(clearLeap||settled_>=(stepped_?1:3)){
+            // Five frame intervals in a narrow band, not five adjacent
+            // small deltas that could accumulate along a vibrato crest.
+            // This adds no PCM lookahead. Use the fast path for a true
+            // discrete jump; a bent entry needs evidence of a new center.
+            if(clearLeap||settled_>=(stepped_?1:5)){
                 anchor_=nearest;
                 clearPending();
             }
@@ -93,10 +99,11 @@ public:
         return out;
     }
 private:
+    void startSettling(float n) noexcept {settled_=0;settlingLow_=settlingHigh_=n;}
     void clearPending() noexcept {pending_=-1;settled_=0;stepped_=false;}
     int anchor_=-1,pending_=-1,settled_=0,misses_=0,direction_=0,run_=0,reversal_=0;
     bool stepped_=false;
-    float note_=0.f;
+    float note_=0.f,settlingLow_=0.f,settlingHigh_=0.f;
     Motion motion_=Motion::unvoiced;
     std::array<float,3> registers_{-1000.f,-1000.f,-1000.f};
     std::array<int,3> octaves_{99,99,99};

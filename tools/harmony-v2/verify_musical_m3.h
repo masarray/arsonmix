@@ -18,21 +18,28 @@ inline bool verifyMusicalM3(){
     g.observe(0,0);if(g.anchor()!=-1)return false;
     // Wide vibrato has legitimate extrema past the old retarget boundary.
     // It must not select a new scale step or erase the modulation.
-    for(const float speed:{4.5f,5.6f,7.f}){
-        g.reset();g.observe(hz(60.f),.99f);
-        float lo=0.f,hi=0.f;
-        for(int i=1;i<190;++i){
-            g.observe(hz(60.f+.9f*std::sin(float(2*pi)*speed*i*.0145f)),.98f);
-            if(g.anchor()!=60)return false;
-            lo=std::min(lo,g.expression());hi=std::max(hi,g.expression());
+    for(const float speed:{3.f,3.5f,4.5f,5.6f,7.f}){
+        for(int phase=0;phase<24;++phase){
+            g.reset();g.observe(hz(60.f),.99f);
+            float lo=0.f,hi=0.f;
+            for(int i=1;i<=189;++i){
+                const double n=.9*std::min(1.,i/16.)*
+                    std::sin(2*pi*(speed*i*.0145+phase/24.));
+                g.observe(hz(float(60.+n)),.98f);
+                if(g.anchor()!=60){
+                    std::fprintf(stderr,"False anchor: %.1f Hz vibrato phase %d frame %d\n",speed,phase,i);
+                    return false;
+                }
+                lo=std::min(lo,g.expression());hi=std::max(hi,g.expression());
+            }
+            if(lo>-.70f||hi<.70f)return false;
         }
-        if(lo>-.70f||hi<.70f)return false;
     }
     // An intentional semitone slide retains its shape until the singer
     // settles; certainty from one large detector jump may not cross a gap.
     for(float sign:{-1.f,1.f}){
         g.reset();g.observe(hz(60.f),.99f);
-        for(float step:{.20f,.45f,.68f,.84f,.96f,1.f,1.f}){
+        for(float step:{.20f,.45f,.68f,.84f,.96f,1.f,1.f,1.f,1.f}){
             g.observe(hz(60.f+sign*step),.98f);
             if(g.anchor()!=60||g.expression()*sign<=0.f)return false;
         }
@@ -80,6 +87,36 @@ inline bool verifyMusicalM3(){
         auto a=std::make_unique<HarmonyLiveRenderer>(),b=std::make_unique<HarmonyLiveRenderer>();
         if(!a->prepare(rate)||!b->prepare(rate)||a->latencySamples()!=0||a->backingLookbackSamples()!=std::lround(rate*.04))return false;
         if(!a->setControls(c)||!b->setControls(c))return false;
+        // Full renderer, not just direct F0 input: ramp a slow ±90-cent
+        // vibrato in after acquisition and check it over several cycles.
+        double wetSquare=0.;
+        int measured=0;
+        phase=0.;
+        const int sweepSamples=int(rate*3.2);
+        for(int i=0;i<sweepSamples;i+=32){
+            std::array<float,32> lead{},left{},right{};
+            const int span=std::min(32,sweepSamples-i);
+            for(int k=0;k<span;++k){
+                const double t=(i+k)/rate-.35;
+                const double n=60.+.9*std::clamp(t/.232,0.,1.)*std::sin(2*pi*3.5*t);
+                phase+=2*pi*hz(float(n))/rate;
+                lead[k]=left[k]=right[k]=float(.17*std::sin(phase)+.075*std::sin(2*phase)+.035*std::sin(3*phase));
+            }
+            a->process(left.data(),right.data(),span);
+            if(i/rate>.70){
+                if(a->musicalAnchor()!=60){
+                    std::fprintf(stderr,"Full renderer false anchor: %.0f Hz sample %d\n",rate,i);
+                    return false;
+                }
+                for(int k=0;k<span;++k){
+                    const double wet=left[k]-lead[k];
+                    if(!std::isfinite(wet))return false;
+                    wetSquare+=wet*wet;++measured;
+                }
+            }
+        }
+        if(measured==0||wetSquare/measured<1.e-4)return false;
+        if(!a->prepare(rate)||!a->setControls(c))return false;
         // At full send a pure side transient must remain at sample zero.
         std::vector<float> l(257),r(257);l[0]=.75f;r[0]=-.75f;auto dl=l,dr=r;
         a->process(l.data(),r.data(),int(l.size()));if(l!=dl||r!=dr)return false;

@@ -154,3 +154,13 @@ shift, bounded residual and clean arrival are distinct acceptance criteria.
 Blind listening on real sung material and hardware field testing are still
 necessary. Sustained chromatic notes are interpreted in the selected key
 and scale; the effect cannot infer chord changes from a monophonic lead.
+
+Slow-vibrato refinement: direct-control sweeps cover 3–7 Hz at 24 starting
+phases; an actual live render drives a 3.5 Hz harmonic voiced fixture at all
+five supported test rates. Small consecutive changes alone can be a slow
+crest; the bent-note path now requires five confirming detector intervals
+inside a narrow aggregate pitch band, without changing latency or buffer
+ownership. This is deliberate decision timing for ambiguous glides, not an
+audio delay. Abrupt, corroborated steps retain the fast path. The stress
+fixture reproduces note-state changes on the prior candidate, not a physical
+ASIO or subjective listening result.
