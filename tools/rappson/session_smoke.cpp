@@ -36,6 +36,9 @@ int main(){
     std::unique_ptr<juce::AudioProcessor> p(createPluginFilter()),other(createPluginFilter());
     auto s=PreviewPort().capture();s[index(Param::bypass)]=1.f;
     req(requested(*p)==0&&requested(*other)==0,"legacy default");
+    juce::MemoryBlock initial;p->getStateInformation(initial);Snapshot clean{};unsigned initialId=99;
+    req(decodeSession(std::string_view(static_cast<const char*>(initial.getData()),initial.getSize()),clean,initialId)&&clean==cleanStartSnapshot()&&initialId==0,"new instance clean tuning default");
+    req(clean[index(Param::fxOn)]==0&&clean[index(Param::tune)]==1&&clean[index(Param::fx6)]==0,"no default creative pulsing");
     for(unsigned id=0;id<8;++id)for(double rate:{32000.,44100.,48000.,88200.,96000.,176400.,192000.}){
         restore(*p,s,id);p->setRateAndBufferSizeDetails(rate,127);p->prepareToPlay(rate,127);
         impulse(*p,static_cast<int>(std::lround(rate*sessionProfiles[id].latency*.001)));

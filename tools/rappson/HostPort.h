@@ -18,7 +18,7 @@ public:
     static bool isNote(Param p) noexcept{return index(p)>=index(Param::note0)&&index(p)<=index(Param::note11);}
     static juce::AudioProcessorValueTreeState::ParameterLayout layout(){
         juce::AudioProcessorValueTreeState::ParameterLayout out;
-        const auto initial=PreviewPort().capture();
+        const auto initial=cleanStartSnapshot();
         for(unsigned i=0;i<index(Param::count);++i){
             const auto p=static_cast<Param>(i);const auto r=range(p);
             auto name=id(p);

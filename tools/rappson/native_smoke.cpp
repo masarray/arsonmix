@@ -104,7 +104,10 @@ int main() {
         auto dragEnd=juce::Point<float>(5+119*3,8);
         handle->mouseDown(pointerEvent(*handle,dragStart,dragStart,false));
         handle->mouseDrag(pointerEvent(*handle,dragEnd,dragStart,true));
+        auto* ghost=dynamic_cast<juce::ImageComponent*>(editor.control("fx.drag.ghost"));
+        REQUIRE_OR_FAIL(ghost&&ghost->isVisible()&&ghost->getImage().isValid()&&ghost->getX()==16+119*6,61);
         handle->mouseUp(pointerEvent(*handle,dragEnd,dragStart,true,true));
+        REQUIRE_OR_FAIL(!ghost->isVisible(),62);
         REQUIRE_OR_FAIL(!(rappson::decodeOrder(static_cast<unsigned>(p.read(rappson::Param::fxOrder)))[3]!=0||
            p.read(rappson::Param::fxX3)!=72||p.read(rappson::Param::mix0)!=75),13);
         undo->onClick();REQUIRE_OR_FAIL(!(p.capture()!=before),14);
@@ -115,6 +118,13 @@ int main() {
         auto* keyCombo=dynamic_cast<juce::ComboBox*>(editor.control("tune.key"));
         REQUIRE_OR_FAIL(!(!key||key->getButtonText()!=juce::String("C")+juce::String::charToString(0x266f)||
            !keyCombo||keyCombo->getItemText(3)!=juce::String("E")+juce::String::charToString(0x266d)),30);
+        // Real editor telemetry, independent of note enable/automation state.
+        const auto maskBefore=p.capture();
+        editor.presentMeter({440.f,0.f,.2f,.2f,69,0,true,false,true});
+        auto* aKey=editor.control("scale.a");
+        REQUIRE_OR_FAIL(aKey&&static_cast<bool>(aKey->getProperties().getWithDefault("liveTarget",false))&&editor.displayedMeterFrames()==1&&p.capture()==maskBefore,63);
+        editor.presentMeter({});
+        REQUIRE_OR_FAIL(!static_cast<bool>(aKey->getProperties().getWithDefault("liveTarget",false))&&editor.displayedMeterFrames()==0,64);
         motion->onClick();REQUIRE_OR_FAIL(!(xy->isVisible()||!motion->getToggleState()),15);
         auto* pattern=dynamic_cast<juce::TextButton*>(editor.control("motion.pattern.next"));
         REQUIRE_OR_FAIL(!(!pattern),31);

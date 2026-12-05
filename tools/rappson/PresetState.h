@@ -57,6 +57,14 @@ inline int motionPatternIndex(const Snapshot& s) noexcept {
     return -1;
 }
 inline constexpr std::array<std::string_view,5> factoryNames{"Trap Lead","Drill Dark","Cloud Rap","Robotic Flow","Double Stack"};
+// New host/preview sessions start with tuning only. Existing serialized states
+// and named creative presets retain their original explicit FX settings.
+inline Snapshot cleanStartSnapshot(){
+    PreviewPort p;
+    p.write(Param::fxOn,0);
+    for(unsigned i=1;i<7;++i)p.write(offset(Param::fx0,i),0);
+    return p.capture();
+}
 inline Snapshot factoryPreset(unsigned i){
     PreviewPort p;
     constexpr float retune[]{3,0,12,0,25},humanize[]{24,0,50,0,75};

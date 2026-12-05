@@ -45,22 +45,28 @@ public:
         const auto kind=b.getProperties().getWithDefault("optical",String()).toString();
         if(kind=="white"||kind=="black"){
             const bool black=kind=="black";
-            auto top=colour(black?0x53616c:0xbac8d0),bottom=colour(black?0x202c35:0x788994);
+            const bool target=static_cast<bool>(b.getProperties().getWithDefault("liveTarget",false));
+            const bool input=static_cast<bool>(b.getProperties().getWithDefault("liveInput",false));
+            auto top=colour(target?0xbdf6ef:black?0x53616c:b.getToggleState()?0xe0e6e8:0x84929d);
+            auto bottom=colour(target?0x419da7:black?0x18242c:b.getToggleState()?0x9bacb6:0x596774);
             if(over){top=top.brighter(.07f);bottom=bottom.brighter(.07f);}
             if(down){top=top.darker(.16f);bottom=bottom.darker(.16f);}
             if(black){g.setColour(Colours::black.withAlpha(.24f));g.fillRoundedRectangle(r.translated(0,1.7f),3);}
             g.setGradientFill(ColourGradient(top,0,r.getY(),bottom,0,r.getBottom(),false));g.fillRoundedRectangle(r,black?3.f:1.5f);
+            g.setColour(Colours::white.withAlpha(target?.65f:.24f));g.drawHorizontalLine(static_cast<int>(r.getY()+1),r.getX()+2,r.getRight()-2);
+            g.setColour(Colours::black.withAlpha(.5f));g.drawRoundedRectangle(r,black?3.f:1.5f,.8f);
             if(b.getToggleState()){
-                g.setColour(cyan.withAlpha(.14f));g.fillRect(r.withTop(r.getBottom()-5).reduced(3,0));
-                g.setColour(cyan);g.fillRoundedRectangle(r.withTop(r.getBottom()-2.5f).reduced(4,0),.8f);
+                g.setColour(cyan.withAlpha(target?.95f:.72f));g.fillRoundedRectangle(r.withTop(r.getBottom()-3.f).reduced(4,0),.8f);
             }
+            if(input){g.setColour(colour(0xffd49a));g.drawRoundedRectangle(r.reduced(1.5f),2,1.5f);}
             if(b.hasKeyboardFocus(true)){g.setColour(cyan);g.drawRoundedRectangle(r,2,1);}
             return;
         }
         if(kind=="led"){
-            const auto c=b.getToggleState()?colour(0x9de4cc):colour(0x63717c);
+            const bool audible=b.getToggleState()&&!static_cast<bool>(b.getProperties().getWithDefault("masterOff",false));
+            const auto c=audible?colour(0x9de4cc):colour(0x63717c);
             const auto pt=r.getCentre();
-            if(b.getToggleState()){g.setColour(c.withAlpha(.12f));g.fillEllipse(pt.x-5,pt.y-5,10,10);}
+            if(audible){g.setColour(c.withAlpha(.20f));g.fillEllipse(pt.x-5,pt.y-5,10,10);}
             g.setColour(over?c.brighter(.2f):c);g.fillEllipse(pt.x-3,pt.y-3,6,6);
             if(b.hasKeyboardFocus(true)){g.setColour(cyan);g.drawRoundedRectangle(r,3,1);}
             return;
@@ -74,15 +80,22 @@ public:
             return;
         }
         auto c=bg;if(over)c=c.brighter(.08f);if(down)c=c.darker(.16f);
-        g.setGradientFill(ColourGradient(c.brighter(.10f),0,r.getY(),c.darker(.13f),0,r.getBottom(),false));
-        g.fillRoundedRectangle(r,4);if(b.hasKeyboardFocus(true)){g.setColour(cyan.withAlpha(.65f));g.drawRoundedRectangle(r,4,1);}
+        g.setColour(Colours::black.withAlpha(.28f));g.fillRoundedRectangle(r.translated(0,1.1f),3);
+        ColourGradient metal(c.brighter(.20f),0,r.getY(),c.darker(.22f),0,r.getBottom(),false);
+        metal.addColour(.18,c.brighter(.06f));metal.addColour(.72,c.darker(.10f));
+        g.setGradientFill(metal);g.fillRoundedRectangle(r,3);
+        g.setColour(Colours::white.withAlpha(.13f));g.drawHorizontalLine(static_cast<int>(r.getY()+1),r.getX()+3,r.getRight()-3);
+        g.setColour(Colours::black.withAlpha(.42f));g.drawRoundedRectangle(r,3,.7f);
+        if(b.hasKeyboardFocus(true)){g.setColour(cyan.withAlpha(.65f));g.drawRoundedRectangle(r,3,1);}
     }
     Font getTextButtonFont(TextButton&,int h) override {return Font(FontOptions(jmin(11.5f,h*.48f)));}
     void drawButtonText(Graphics& g,TextButton& b,bool over,bool down) override {
         const auto kind=b.getProperties().getWithDefault("optical",String()).toString();
         if(kind=="led")return;
         if(kind=="white"||kind=="black"){
-            const bool black=kind=="black";g.setColour(colour(black?0xb5c6ce:0x293945));
+            const bool black=kind=="black";
+            const bool target=static_cast<bool>(b.getProperties().getWithDefault("liveTarget",false));
+            g.setColour(colour(target?0x153b40:black?0xc6d3da:0x283844));
             g.setFont(Font(FontOptions(9.f)));
             auto r=b.getLocalBounds();g.drawFittedText(b.getButtonText(),r.removeFromBottom(black?19:13).reduced(2,2),Justification::centred,1);return;
         }
@@ -128,10 +141,16 @@ public:
         const auto scale=std::min(w,h)/168.0f;
         g.addTransform(AffineTransform::scale(scale).translated(x+(w-168*scale)*.5f,y+(h-168*scale)*.5f));
         auto ellipse=[](float r){return Rectangle<float>(84-r,84-r,2*r,2*r);};
-        g.setColour(Colours::black.withAlpha(.24f));g.fillEllipse(ellipse(64).translated(0,3));
-        g.setGradientFill(ColourGradient(colour(0x73828B),64,28,colour(0x202C35),112,145,true));g.fillEllipse(ellipse(63));
-        g.setGradientFill(ColourGradient(colour(0x465660),60,25,colour(0x202C36),108,142,true));g.fillEllipse(ellipse(61.6f));
-        g.setGradientFill(ColourGradient(colour(0x203B43),73,58,colour(0x0D1D26),122,130,true));g.fillEllipse(ellipse(51));
+        for(float r:{66.f,65.f,64.f}){g.setColour(Colours::black.withAlpha(.17f));g.fillEllipse(ellipse(r).translated(0,3));}
+        ColourGradient rim(colour(0xa2aeb6),62,24,colour(0x151f26),112,145,false);
+        rim.addColour(.27,colour(0x5d6c77));rim.addColour(.55,colour(0x35434e));rim.addColour(.86,colour(0x26333c));
+        g.setGradientFill(rim);g.fillEllipse(ellipse(63.5f));
+        ColourGradient machined(colour(0x596973),56,29,colour(0x1b2730),112,142,false);
+        machined.addColour(.37,colour(0x3b4b55));machined.addColour(.75,colour(0x2d3943));
+        g.setGradientFill(machined);g.fillEllipse(ellipse(60.5f));
+        g.setColour(Colours::black.withAlpha(.6f));g.drawEllipse(ellipse(51.8f),2);
+        ColourGradient glassFill(colour(0x284650),72,46,colour(0x08171e),120,133,true);
+        glassFill.addColour(.52,colour(0x132d36));g.setGradientFill(glassFill);g.fillEllipse(ellipse(51));
         auto arc=[&](float a,float b,float width,Colour c){if(b<=a)return;Path p;p.addCentredArc(84,84,70,70,0,a,b,true);g.setColour(c);g.strokePath(p,PathStrokeType(width,PathStrokeType::curved,PathStrokeType::rounded));};
         const auto angle=start+std::clamp(pos,0.0f,1.0f)*(end-start);
         arc(start,end,6,colour(0x17222B));arc(start,angle,10,colour(0x83D8D8).withAlpha(.10f));arc(start,angle,5.3f,colour(0x92E1E1));
@@ -152,13 +171,31 @@ public:
     void setMotion(bool value){if(motion!=value){motion=value;repaint();}}
     void setLive(bool value){live=value;repaint();}
     void setProfileControls(bool value){profileControls=value;repaint();}
-    void setMeter(MeterFrame value){meter=value;repaint(198,90,464,188);repaint(675,50,158,27);}
+    void setMeter(MeterFrame value){
+        meter=value;
+        if(!value.active){history={};historyCount=historyNext=0;}
+        else{history[historyNext]=value;historyNext=(historyNext+1)%history.size();historyCount=std::min(historyCount+1,history.size());}
+        repaint(198,90,464,188);repaint(675,50,158,27);
+    }
+    std::size_t displayedFrames()const noexcept{return historyCount;}
     void paint(Graphics& g) override {
         const auto sx=getWidth()/860.f,sy=getHeight()/510.f;g.addTransform(AffineTransform::scale(sx,sy));
         auto plate=[&](Rectangle<float> r,uint32_t top,uint32_t bottom,float rad){g.setGradientFill(ColourGradient(colour(top),0,r.getY(),colour(bottom),0,r.getBottom(),false));g.fillRoundedRectangle(r,rad);};
-        plate({0,0,860,510},0x525D67,0x101820,12);plate({3,3,854,504},0x414750,0x1A222B,9);
-        plate({4,4,852,35},0x505965,0x28313B,7);plate({8,85,844,204},0x353E47,0x202832,9);
-        plate({198,90,464,188},0x0B151D,0x35434B,11);plate({202,94,456,180},0x142B35,0x091820,8);
+        // Square outer client area, native host titlebar owns window corners.
+        g.fillAll(colour(0x151f26));
+        ColourGradient shell(colour(0x67727c),0,0,colour(0x0e171e),0,510,false);
+        shell.addColour(.06,colour(0x303943));shell.addColour(.78,colour(0x202a32));
+        g.setGradientFill(shell);g.fillRect(0,0,860,510);
+        ColourGradient body(colour(0x414952),0,3,colour(0x18232b),0,507,false);
+        body.addColour(.13,colour(0x303a43));body.addColour(.58,colour(0x242e37));
+        g.setGradientFill(body);g.fillRect(3,3,854,504);
+        g.setColour(Colours::white.withAlpha(.14f));g.drawHorizontalLine(1,1,859);
+        g.setColour(Colours::black.withAlpha(.40f));g.drawRect(0,0,860,510,1);
+        plate({4,4,852,35},0x58636d,0x222c34,3);plate({8,85,844,204},0x343e47,0x1a252d,6);
+        g.setColour(Colours::black.withAlpha(.28f));g.fillRoundedRectangle(198,93,464,188,9);
+        plate({198,90,464,188},0x09141b,0x52616a,9);
+        plate({202,94,456,180},0x17313a,0x09171e,7);
+        g.setColour(Colours::white.withAlpha(.10f));g.drawRoundedRectangle(202,94,456,180,7,.8f);
         plate({343,294,175,24},0x111a22,0x1c2730,5);
         if(motion){
             plate({16,324,174,117},0x18232d,0x101a23,6);
@@ -166,7 +203,11 @@ public:
             plate({666,326,178,115},0x1d2b35,0x16222c,6);
         }else{
             for(int i=0;i<7;++i){
-                plate({16.f+119.f*i,325,110,44},0x44515d,0x27343e,4);
+                const float x=16.f+119.f*i;
+                g.setColour(Colours::black.withAlpha(.25f));g.fillRoundedRectangle(x,327,110,44,4);
+                plate({x,325,110,44},0x505b65,0x26323b,4);
+                g.setColour(Colours::white.withAlpha(.13f));g.drawHorizontalLine(326,x+4,x+106);
+                g.setColour(Colours::black.withAlpha(.35f));g.drawRoundedRectangle(x,325,110,44,4,.7f);
             }
             plate({16,376,828,65},0x18232d,0x101b24,7);
         }
@@ -184,16 +225,58 @@ public:
         g.drawText(meter.voiced?"CORR "+String(meter.correction,0)+" ct":"CORR -- ct",555,240,90,15,Justification::centredRight);
         g.setFont(Font(FontOptions(10.f)));g.drawText("TARGET NOTE",216,103,100,15,Justification::centredLeft);
         g.setColour(cyan);g.setFont(Font(FontOptions(36.f)));g.drawText(meter.voiced&&meter.note>=0?noteNames()[meter.note%12]+String(meter.note/12-1):glyph(0x2014),216,136,125,56,Justification::centredLeft);
-        g.setFont(Font(FontOptions(11.f)));g.setColour(sub);g.drawText(meter.voiced?"PITCH LOCK":(meter.active?"LISTENING":"NO SIGNAL"),352,157,288,32,Justification::centred);
-        g.setFont(Font(FontOptions(9.f)));if(!profileControls)g.drawText(live?"VOCAL EFX": "PREVIEW / NO DSP",16,470,166,20,Justification::centredLeft);
-        g.drawText("GLOW = ENABLED",680,470,164,20,Justification::centredRight);
+        drawPitchHistory(g);
+        g.setFont(Font(FontOptions(9.f)));g.setColour(sub);
+        if(!profileControls)g.drawText(live?"VOCAL EFX": "PREVIEW / NO DSP",16,470,166,20,Justification::centredLeft);
+        g.setColour(cyan);g.fillEllipse(690,465,5,5);g.setColour(sub);g.drawText("TARGET NOTE",700,460,142,14,Justification::centredLeft);
+        g.setColour(colour(0xffd49a));g.fillEllipse(690,481,5,5);g.setColour(sub);g.drawText("INPUT NOTE",700,476,142,14,Justification::centredLeft);
         if(live){
             const auto width=[](float peak){return 157.f*std::clamp((20.f*std::log10(std::max(.001f,peak))+60.f)/60.f,0.f,1.f);};
             g.setColour(colour(0x8edbd1));g.fillRoundedRectangle(675.f,54.f,width(meter.input),5.f,2.f);
             g.setColour(meter.output>1.f?colour(0xf6b18a):colour(0x8edbd1));g.fillRoundedRectangle(675.f,72.f,width(meter.output),5.f,2.f);
         }
     }
-private: bool motion=false,live=false,profileControls=false;MeterFrame meter{};
+private:
+    void drawPitchHistory(Graphics& g)const{
+        const Rectangle<float> graph(352,128,290,90);
+        const Rectangle<float> energy(352,222,290,12);
+        g.setColour(colour(0x06151b).withAlpha(.48f));g.fillRoundedRectangle(graph,3);
+        for(int i=0;i<=4;++i){const float y=graph.getY()+graph.getHeight()*i/4.f;g.setColour(sub.withAlpha(i==2?.22f:.09f));g.drawLine(graph.getX(),y,graph.getRight(),y,.7f);}
+        for(int i=1;i<6;++i){const float x=graph.getX()+graph.getWidth()*i/6.f;g.setColour(sub.withAlpha(.08f));g.drawLine(x,graph.getY(),x,graph.getBottom(),.6f);}
+        const auto frameAt=[&](std::size_t i)->const MeterFrame&{return history[(historyNext+history.size()-historyCount+i)%history.size()];};
+        const auto voiced=[](const MeterFrame& f){return f.voiced&&std::isfinite(f.hz)&&f.hz>0&&f.note>=0&&f.note<=127;};
+        float lo=128.f,hi=0.f;bool hasPitch=false;
+        for(std::size_t i=0;i<historyCount;++i){const auto& f=frameAt(i);if(!voiced(f))continue;
+            const float p=69.f+12.f*std::log2(f.hz/440.f);lo=std::min({lo,p,static_cast<float>(f.note)});hi=std::max({hi,p,static_cast<float>(f.note)});hasPitch=true;}
+        if(hasPitch){const float centre=(lo+hi)*.5f;const float radius=std::max(3.f,(hi-lo)*.5f+1.f);lo=centre-radius;hi=centre+radius;}
+        const auto yFor=[&](float p){return graph.getBottom()-graph.getHeight()*std::clamp((p-lo)/std::max(1.f,hi-lo),0.f,1.f);};
+        Path inputPath,targetPath;bool previous=false;float previousY=0;
+        for(std::size_t i=0;i<historyCount;++i){
+            const auto& f=frameAt(i);
+            const float x=graph.getX()+graph.getWidth()*static_cast<float>(history.size()-historyCount+i)/static_cast<float>(history.size()-1);
+            const float in=std::clamp((20.f*std::log10(std::max(.001f,f.input))+60.f)/60.f,0.f,1.f);
+            const float out=std::clamp((20.f*std::log10(std::max(.001f,f.output))+60.f)/60.f,0.f,1.f);
+            g.setColour(cyan.withAlpha(.45f));g.drawLine(x,energy.getCentreY(),x,energy.getCentreY()-in*5.f,1.5f);
+            g.setColour(violet.withAlpha(.40f));g.drawLine(x,energy.getCentreY(),x,energy.getCentreY()+out*5.f,1.5f);
+            if(!voiced(f)){previous=false;continue;}
+            const float iy=yFor(69.f+12.f*std::log2(f.hz/440.f)),ty=yFor(static_cast<float>(f.note));
+            if(previous){inputPath.lineTo(x,iy);targetPath.lineTo(x,previousY);targetPath.lineTo(x,ty);}
+            else{inputPath.startNewSubPath(x,iy);inputPath.lineTo(x+.1f,iy);targetPath.startNewSubPath(x,ty);targetPath.lineTo(x+.1f,ty);}
+            previous=true;previousY=ty;
+        }
+        {Graphics::ScopedSaveState clipped(g);g.reduceClipRegion(graph.toNearestInt());
+        g.setColour(violet.withAlpha(.66f));g.strokePath(targetPath,PathStrokeType(1.f));
+        g.setColour(cyan.withAlpha(.12f));g.strokePath(inputPath,PathStrokeType(6.f,PathStrokeType::curved,PathStrokeType::rounded));
+        g.setColour(colour(0xa4e8e3));g.strokePath(inputPath,PathStrokeType(1.6f,PathStrokeType::curved,PathStrokeType::rounded));}
+        g.setFont(Font(FontOptions(9.f)));g.setColour(sub);
+        if(!meter.voiced)g.drawText(!live?"OFFLINE":!meter.active?"STANDBY":meter.input>.001f?"UNVOICED / NO PITCH LOCK":"WAITING FOR INPUT",graph.toNearestInt(),Justification::centred);
+        g.setColour(cyan);g.drawText("IN",352,112,32,13,Justification::centredLeft);
+        g.setColour(violet);g.drawText("TARGET",390,112,70,13,Justification::centredLeft);
+        g.setColour(sub);g.drawText("PITCH HISTORY / 2.4 s",478,112,164,13,Justification::centredRight);
+    }
+    bool motion=false,live=false,profileControls=false;MeterFrame meter{};
+    std::array<MeterFrame,72> history{};
+    std::size_t historyCount=0,historyNext=0;
 };
 class Editor final : public Component,private Timer {
 public:
@@ -236,9 +319,9 @@ public:
         motion.push_back(&label("RATE",674,332,72,true));motion.push_back(&label("GATE",752,332,73,true));motion.push_back(&label("MIX",674,377,72,true));
         const auto notes=noteNames();
         constexpr int whiteNotes[]{0,2,4,5,7,9,11};
-        for(unsigned i=0;i<7;++i){auto& b=button(offset(Param::note0,static_cast<unsigned>(whiteNotes[i])),notes[whiteNotes[i]],{189+69*static_cast<int>(i),451,69,43});b.getProperties().set("optical","white");}
+        for(unsigned i=0;i<7;++i){auto& b=button(offset(Param::note0,static_cast<unsigned>(whiteNotes[i])),notes[whiteNotes[i]],{189+69*static_cast<int>(i),451,69,43});b.getProperties().set("optical","white");piano[whiteNotes[i]]=&b;b.setTooltip("Toggle permitted correction note");}
         constexpr int blackNotes[]{1,3,6,8,10}, slots[]{1,2,4,5,6};
-        for(unsigned i=0;i<5;++i){auto& b=button(offset(Param::note0,static_cast<unsigned>(blackNotes[i])),notes[blackNotes[i]],{189+69*slots[i]-24,451,48,27});b.getProperties().set("optical","black");}
+        for(unsigned i=0;i<5;++i){auto& b=button(offset(Param::note0,static_cast<unsigned>(blackNotes[i])),notes[blackNotes[i]],{189+69*slots[i]-24,451,48,27});b.getProperties().set("optical","black");piano[blackNotes[i]]=&b;b.setTooltip("Toggle permitted correction note");}
         if(profiles_&&requestProfile_){
             chassis.setProfileControls(true);
             auto& choice=own<ComboBox>({16,452,164,22});profileChoice_=&choice;
@@ -250,10 +333,11 @@ public:
             profileStatus_->setComponentID("session.profile.status");
             syncProfile();
         }
-        showMotion(false);setSize(860,510);refresh();startTimerHz(30);
+        showMotion(false);setSize(860,510);refresh();syncFxMaster();startTimerHz(30);
     }
     ~Editor() override {
         stopTimer();
+        for(auto& w:fxWidgets)if(w.handle){w.handle->ghost=nullptr;w.handle->preview=nullptr;w.handle->move=nullptr;}
         if(pad){pad->changed=nullptr;pad->endDrag();}
         efxTab.onClick=nullptr;motionTab.onClick=nullptr;
         for(auto& c:owned){
@@ -278,6 +362,21 @@ public:
     Component* control(const String& id) const {return canvas.findChildWithID(id);}
     // Message-thread host sync entry; also used by native regression tests.
     void synchronizeFromModel(){refresh();}
+    // Same message-thread update used by live timer and component regression.
+    void presentMeter(MeterFrame next){
+        chassis.setMeter(next);
+        const bool voiced=next.active&&next.voiced&&std::isfinite(next.hz)&&next.hz>0&&next.note>=0&&next.note<=127;
+        const int input=voiced?(roundToInt(69.f+12.f*std::log2(next.hz/440.f))%12+12)%12:-1;
+        const int target=voiced?next.note%12:-1;
+        for(int n=0;n<12;++n)if(auto* b=piano[static_cast<std::size_t>(n)]){
+            const bool a=input==n,t=target==n;
+            auto& props=b->getProperties();
+            if(static_cast<bool>(props.getWithDefault("liveInput",false))!=a||static_cast<bool>(props.getWithDefault("liveTarget",false))!=t){
+                props.set("liveInput",a);props.set("liveTarget",t);b->repaint();
+            }
+        }
+    }
+    std::size_t displayedMeterFrames()const noexcept{return chassis.displayedFrames();}
     void removeCreative(unsigned algorithm){applyTopology(removeFx(static_cast<unsigned>(vm.value(Param::fxOrder)),algorithm));}
     void installCreative(unsigned slot,unsigned algorithm){applyTopology(replaceFx(static_cast<unsigned>(vm.value(Param::fxOrder)),slot,algorithm));}
 private:
@@ -411,12 +510,15 @@ private:
                     moveCreative(i-3,std::clamp(from+delta,0,3));
                 };
                 w.handle->preview=[this](int to){showInsertion(to);};
+                w.handle->ghost=[this,i](Point<int> delta,bool active){showDragGhost(i,delta,active);};
                 w.menu=&action("x",{},[this,i]{openFxMenu(i-3);});w.menu->getProperties().set("optical","fxmenu");w.menu->setComponentID("fx.menu."+String(i-3));w.menu->setTooltip("Remove or replace effect");efx.push_back(w.menu);
             }
         }
         // Label overlay is a narrow optical insertion marker, non-interactive.
         auto& line=own<Label>({});line.setColour(Label::backgroundColourId,cyan);line.setInterceptsMouseClicks(false,false);line.setVisible(false);
         insertion=&line;
+        dragGhost.setComponentID("fx.drag.ghost");dragGhost.setInterceptsMouseClicks(false,false);dragGhost.setAlpha(.94f);
+        canvas.addChildComponent(dragGhost);
         auto p=std::make_unique<FxPad>(vm);pad=p.get();canvas.addAndMakeVisible(*pad);
         placements.push_back({pad,{280,386,264,48}});owned.push_back(std::move(p));efx.push_back(pad);
         pad->changed=[this]{refresh();};
@@ -427,7 +529,8 @@ private:
         fxYValue=&label("100%",557,406,110);efx.push_back(fxYValue);
         fxXValue->setColour(Label::textColourId,cyan);fxYValue->setColour(Label::textColourId,cyan);
         efx.push_back(&button(Param::solo,"SOLO",{28,407,55,23}));
-        efx.push_back(&button(Param::fxOn,"FX ON",{762,397,62,24}));
+        fxMaster=&button(Param::fxOn,"FX ON",{762,397,62,24});efx.push_back(fxMaster);
+        fxMaster->setTooltip("Creative effects master. OFF = clean tuning; individual settings are retained.");
         layoutFx();pad->sync();updateFxReadout();
     }
     void moveCreative(unsigned algorithm,int to){
@@ -478,10 +581,21 @@ private:
         const int i=motionPatternIndex(vm.capture());
         patternLabel->setText(i<0?"Custom":uiText(motionPatternNames[static_cast<unsigned>(i)]),dontSendNotification);
     }
+    void showDragGhost(unsigned algorithm,Point<int> delta,bool active){
+        if(!active){dragGhost.setVisible(false);dragGhost.setImage(Image{});return;}
+        if(algorithm>=fxWidgets.size()||!fxWidgets[algorithm].handle)return;
+        if(!dragGhost.isVisible()){
+            const int x=fxWidgets[algorithm].handle->getX()-1;
+            ghostOrigin={x,325,110,44};
+            dragGhost.setImage(canvas.createComponentSnapshot(ghostOrigin,true,1.f));
+            dragGhost.setVisible(true);
+        }
+        dragGhost.setBounds(ghostOrigin.translated(delta.x,delta.y));dragGhost.toFront(false);
+    }
     void showInsertion(int to){
         if(!insertion)return;
         insertion->setVisible(to>=0&&to<4);
-        if(to>=0&&to<4){place(insertion,{372+119*to,322,3,51});insertion->toFront(false);}
+        if(to>=0&&to<4){place(insertion,{372+119*to,322,3,51});insertion->toFront(false);if(dragGhost.isVisible())dragGhost.toFront(false);}
     }
     void layoutFx(){
         const auto order=decodeOrder(static_cast<unsigned>(vm.value(Param::fxOrder)));
@@ -516,7 +630,8 @@ private:
         vm.refresh();const auto changed=vm.takeChanges();
         if(changed.any()){
             for(auto& b:bindings)if(changed.test(index(b.id)))b.update(vm.value(b.id));
-            if(changed.test(index(Param::fxOrder)))layoutFx();
+            if(changed.test(index(Param::fxOrder))){for(auto& w:fxWidgets)if(w.handle)w.handle->cancelDrag();layoutFx();}
+            if(changed.test(index(Param::fxOn)))syncFxMaster();
             if(pad){
                 const auto i=pad->selectedForDisplay();
                 if(i!=lastFxDisplay||changed.test(index(Param::fxOrder))||changed.test(index(Param::fxSelected))||
@@ -532,6 +647,11 @@ private:
         if(cancelButton)cancelButton->setVisible(audition);
         if(saveButton)saveButton->setEnabled(vm.canRestore()&&storage&&!audition);
         if(compareButton)compareButton->setEnabled(vm.canRestore()&&!audition);
+    }
+    void syncFxMaster(){
+        const bool on=vm.value(Param::fxOn)>.5f;
+        if(fxMaster)fxMaster->setButtonText(on?"FX ON":"FX OFF");
+        for(auto& w:fxWidgets)if(w.power){w.power->getProperties().set("masterOff",!on);w.power->repaint();}
     }
     void syncProfile(){
         if(!profileChoice_)return;
@@ -550,8 +670,8 @@ private:
         refresh();syncProfile();
         if(meterSource){
             MeterFrame next{};
-            if(meterSource->read(next,meterRevision)){meterIdle=0;chassis.setMeter(next);}
-            else if(++meterIdle==15)chassis.setMeter({});
+            if(meterSource->read(next,meterRevision)){meterIdle=0;presentMeter(next);}
+            else if(++meterIdle==15)presentMeter({});
         }
         for(auto [id,s]:dialControls)
             if(!vm.editing(id)&&!hasTextEditor(*s)&&std::abs(s->getValue()-vm.value(id))>.0001)s->setValue(vm.value(id),dontSendNotification);
@@ -576,6 +696,9 @@ private:
     unsigned lastFxDisplay=7;
     Label *fxTitle=nullptr,*fxXName=nullptr,*fxYName=nullptr,*fxXValue=nullptr,*fxYValue=nullptr;
     Component* insertion=nullptr;
+    ImageComponent dragGhost;Rectangle<int> ghostOrigin{};
+    TextButton* fxMaster=nullptr;
+    std::array<TextButton*,12> piano{};
     struct FxWidgets {TextButton* select=nullptr;TextButton* power=nullptr;Slider* mix=nullptr;FxDragHandle* handle=nullptr;TextButton* menu=nullptr;};
     std::array<FxWidgets,7> fxWidgets{};
     std::vector<std::unique_ptr<Component>> owned;std::vector<std::pair<Component*,Rectangle<int>>> placements;

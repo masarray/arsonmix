@@ -12,7 +12,7 @@ public:
                                                .withOutput("Output",juce::AudioChannelSet::stereo(),true)),
         state_(*this,nullptr,"RAPPSON_HOST",HostPort::layout()),port_(state_),
         storage_(juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile("RappSon").getChildFile("VST3")),
-        current_(PreviewPort().capture()){}
+        current_(cleanStartSnapshot()){}
     const juce::String getName()const override{return "RappSon";}
     bool acceptsMidi()const override{return true;}
     bool producesMidi()const override{return false;}
