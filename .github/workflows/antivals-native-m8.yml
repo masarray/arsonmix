@@ -9,16 +9,16 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: masarray/antivals
           ref: 91fc3db70b5ba1d628a1979965f3864937f241d0
           path: av-source
           persist-credentials: false
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: juce-framework/JUCE
           ref: 91ad83ae34a81e0833b1a2b0866f54846370ae53
@@ -44,7 +44,7 @@ jobs:
           & $exe[0].FullName | Tee-Object -FilePath native-evidence.txt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (@(Select-String -Path native-evidence.txt -Pattern 'M8_NATIVE PASS').Count -ne 3) { throw 'qualification incomplete' }
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: M8-AntiVals-Native-Evidence
           path: native-evidence.txt
@@ -56,16 +56,16 @@ jobs:
     env:
       FIELD_PREVIEW: 'true'
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: masarray/antivals
           ref: 91fc3db70b5ba1d628a1979965f3864937f241d0
           path: av-source
           persist-credentials: false
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: juce-framework/JUCE
           ref: 91ad83ae34a81e0833b1a2b0866f54846370ae53
@@ -98,7 +98,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $manifest = Get-Content dist/BUILD_PROVENANCE.json -Raw | ConvertFrom-Json
           "M8_CONSOLE_BUILT source=$env:GITHUB_SHA antivals=$($manifest.antiValsCoreCommit) sha256=$($manifest.exeSha256) bytes=$($manifest.guiExeBytes)" | Tee-Object -FilePath console-evidence.txt
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: M8-ArSonMix-Console-Compile-Evidence
           path: |
