@@ -251,7 +251,7 @@ jobs:
           # Historical pre-Reverb snapshots have no vendored source. A
           # current adapter must always carry its corresponding core test.
           if [[ -f engine/builtin_fx/VocalReverbProcessor.h ]]; then
-            # The five executables have identical core flags. Compile each
+            # The six executables have identical core flags. Compile each
             # unchanged TU once; keep every independent PCM assertion and
             # executable invocation. No LTO or binary/test-result cache.
             flags=(-std=c++17 -O2 -fno-fast-math -Ithird_party/arsonverb/include)

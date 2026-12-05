@@ -452,7 +452,7 @@ test('promotion-only main push passes exact static publisher path guard',()=>{
   for(const path of ['src/Main.cpp','engine/device/AudioContinuityPolicy.h','web/bridge.js','site/preview-v2/index.html']) assert.ok(!allowed.includes(path),path+' must not use deployment-only path');
 });
 
-test('portable Reverb regression shares compiled core but runs all five executables',()=>{
+test('portable Reverb regression shares compiled core but runs all six executables',()=>{
   const section=native.split('Reverb-Sis portable wet return / mono fold regression (no JUCE)')[1].split('Reverb-Sis same-runner core CPU A/B')[0];
   assert.equal([...section.matchAll(/third_party\/arsonverb\/src\/Reverb\.cpp/g)].length,1);
   assert.equal([...section.matchAll(/third_party\/arsonverb\/src\/Presets\.cpp/g)].length,1);
@@ -460,7 +460,7 @@ test('portable Reverb regression shares compiled core but runs all five executab
   assert.match(section,/g\+\+ "\$\{flags\[@\]\}" -c third_party\/arsonverb\/src\/Reverb\.cpp/);
   assert.match(section,/g\+\+ "\$\{flags\[@\]\}" -c third_party\/arsonverb\/src\/Presets\.cpp/);
   assert.match(section,/test_mix_air\.cpp -o "\$RUNNER_TEMP\/armix-reverb-mix-air"\s+"\$RUNNER_TEMP\/armix-reverb-mix-air"/);
-  assert.match(section,/for test in test_sonic_structure test_audio_regression test_stress test_rt60_tail; do/);
+  assert.match(section,/for test in test_sonic_structure test_audio_regression test_stress test_rt60_tail test_angelic_mastering; do/);
   assert.match(section,/g\+\+ "\$\{flags\[@\]\}" "\$\{objects\[@\]\}"[\s\S]*?"\$RUNNER_TEMP\/armix-\$\{test\}"\s+"\$RUNNER_TEMP\/armix-\$\{test\}"/);
 });
 test('historical Reverb A/B runs if any benchmark input changed or base proof fails',()=>{
@@ -468,7 +468,7 @@ test('historical Reverb A/B runs if any benchmark input changed or base proof fa
   assert.match(section,/BASE_SHA: \$\{\{ github\.event\.pull_request\.base\.sha \}\}/);
   assert.match(section,/git fetch --no-tags --depth=1 origin "\$BASE_SHA"[^\n]*&&\s*git diff --quiet "\$BASE_SHA" HEAD -- third_party\/arsonverb scripts\/benchmark_reverb_sis_ab\.py; then/);
   assert.match(section,/REVERB_AB_NOT_APPLICABLE: exact benchmark inputs unchanged/);
-  assert.match(section,/elif \[\[ -f scripts\/benchmark_reverb_sis_ab\.py \]\]; then\s*python scripts\/benchmark_reverb_sis_ab\.py --reference [a-f0-9]{40} --verify-pcm --signature --preserve-signature --anchor --studio --singer/);
+  assert.match(section,/elif \[\[ -f scripts\/benchmark_reverb_sis_ab\.py \]\]; then\s*python scripts\/benchmark_reverb_sis_ab\.py --reference [a-f0-9]{40} --verify-pcm --signature --preserve-signature --anchor --studio --singer --angelic/);
 });
 test('real VST3 scoped CI caches compiler objects, never skips actual repeated regression',()=>{
   const runtime=read('.github/workflows/runtime-fx-mailbox.yml');
