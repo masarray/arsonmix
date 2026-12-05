@@ -230,7 +230,7 @@ test('Windows FAT actually repeats the installer while a graceful WM_CLOSE test 
   assert.match(ps, /INSTALLER_HANDSHAKE_SAVED/);
   assert.match(iss, /PrepareToInstall/);
   assert.match(legacyShutdown, /EventWaitHandle\]::OpenExisting/);
-  assert.match(legacyShutdown, /\$matches\[0\]\.SessionId -eq \$session/);
+  assert.match(legacyShutdown, /\$targets\[0\]\.SessionId -eq \$session/);
   const mixerPattern=legacyShutdown.match(/-imatch '([^']+)'/)?.[1];
   assert.ok(mixerPattern, 'installer handshake needs a mixer image filter');
   const mixerImage=new RegExp(mixerPattern,'i');

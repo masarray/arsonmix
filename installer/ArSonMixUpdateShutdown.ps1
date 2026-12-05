@@ -131,16 +131,16 @@ public static class ArSonMixInstallerWindowShutdown {
 }
 '@ -ErrorAction Stop | Out-Null
     $session=[System.Diagnostics.Process]::GetCurrentProcess().SessionId
-    $matches=@(Get-TargetProcesses)
+    $targets=@(Get-TargetProcesses)
     if($ProbeOnly) {
-        $count=$matches.Count
-        foreach($process in $matches){$process.Dispose()}
+        $count=$targets.Count
+        foreach($process in $targets){$process.Dispose()}
         if($script:unknownIdentity){exit 22}
         if($count -ne 0){exit 21}
         exit 0
     }
     if($script:unknownIdentity){exit 22}
-    if($matches.Count -eq 0){exit 0}
+    if($targets.Count -eq 0){exit 0}
     # Some JUCE versions have an ownerless top-level HWND; CloseMainWindow
     # alone reports false. Match HWND -> PID before posting WM_CLOSE.
     $original=@{}
@@ -150,16 +150,16 @@ public static class ArSonMixInstallerWindowShutdown {
         # verified installation is the sole mixer executable in scope.
         # Match mixer image names, not the ArSonMix-Windows-x64-Setup
         # process and its Inno loader child, which also start with ArSonMix.
-        if($matches.Count -eq 1 -and $matches[0].SessionId -eq $session) {
+        if($targets.Count -eq 1 -and $targets[0].SessionId -eq $session) {
             $others=[System.Diagnostics.Process]::GetProcesses()
             $ambiguous=$false
             foreach($other in $others) {
                 try {
-                    if($other.Id -ne $matches[0].Id -and ($other.ProcessName -imatch '^(?:ArSonMix$|ArSonMix-GUI|ArSonMix-Windows-x64-Portable)') -and
+                    if($other.Id -ne $targets[0].Id -and ($other.ProcessName -imatch '^(?:ArSonMix$|ArSonMix-GUI|ArSonMix-Windows-x64-Portable)') -and
                         $other.SessionId -eq $session){$ambiguous=$true}
                 } finally {$other.Dispose()}
             }
-            if(-not $ambiguous -and -not $matches[0].HasExited) {
+            if(-not $ambiguous -and -not $targets[0].HasExited) {
                 try {
                     $event=[System.Threading.EventWaitHandle]::OpenExisting(
                         'Local\ArSonMix.InstallShutdown.v1',
@@ -172,7 +172,7 @@ public static class ArSonMixInstallerWindowShutdown {
         # Legacy/denied event access: use the same exact process WM_CLOSE.
         [Console]::Error.WriteLine($_.Exception.Message)
     }
-    foreach($process in $matches) {
+    foreach($process in $targets) {
         try {
             if($process.HasExited){continue}
             if($process.SessionId -ne $session){exit 22}
