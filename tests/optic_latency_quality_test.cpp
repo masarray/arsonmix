@@ -2,6 +2,8 @@
 #include "../engine/builtin_fx/optic/OpticCore.h"
 #include <cassert>
 #include <chrono>
+#include <cstdint>
+#include <algorithm>
 #include <cmath>
 #include <iostream>
 #include <memory>
@@ -35,6 +37,53 @@ static Metrics voice(QualityProfile p, Character character,double hz){
  const double target=hz*std::exp2(characters[unsigned(character)].pitch/12.);
  return {component(l,target,12000),component(l,hz,12000),std::sqrt(sum/(l.size()-12000)),ms,acquired};
 }
+// Fixed synthetic phrase: harmonic-rich vowel, fricative-like noise, silence,
+// changed register, and a second consonant. No third-party recording.
+static std::vector<float> phrase(){
+ std::vector<float> x(48000*2);std::uint32_t seed=0x12345678u;float noise=0;double phase=0;
+ for(size_t i=0;i<x.size();++i){
+  const double t=i/rate;
+  seed^=seed<<13;seed^=seed>>17;seed^=seed<<5;
+  const float random=float(double(seed)/2147483648.-1.);
+  noise+=.35f*(random-noise);
+  const bool voiced=t<.5||(t>=.85&&t<1.38);
+  const bool fricative=(t>=.5&&t<.69)||(t>=1.38&&t<1.55);
+  const double f0=t<.5?155.+18*std::sin(tau*4*t):215.+25*std::sin(tau*3*t);
+  phase+=tau*f0/rate;
+  if(voiced){
+   const double local=t<.5?t:t-.85, length=t<.5?.5:.53;
+   const double env=std::min({1.,local/.012,(length-local)/.012});
+   double v=0;
+   for(int k=1;k<=18;++k){
+    const double freq=k*f0,q=(freq-850.)/320.,z=(freq-2200.)/440.;
+    v+=(.005+.028/(1+q*q)+.017/(1+z*z))*std::sin(k*phase+.13*k);
+   }
+   x[i]=float(v*env);
+  }else if(fricative)x[i]=.24f*noise;
+ }
+ return x;
+}
+static double corr(const std::vector<float>& x,const std::vector<float>& y,size_t a,size_t b,int delay){
+ double xy=0,xx=0,yy=0;
+ for(size_t i=a;i<b;++i){double l=x[i],r=y[i+size_t(delay)];xy+=l*r;xx+=l*l;yy+=r*r;}
+ return xy/std::sqrt(xx*yy+1e-20);
+}
+static double rms(const std::vector<float>& x,size_t a,size_t b){
+ double ss=0;for(size_t i=a;i<b;++i)ss+=double(x[i])*x[i];return std::sqrt(ss/(b-a));
+}
+struct PhraseResult{std::vector<float> l,r;int latency=0;uint64_t fits=0;double p99=0,max=0;};
+static PhraseResult phraseRender(const std::vector<float>& in,QualityProfile profile,int block){
+ auto c=std::make_unique<Core>();assert(c->prepare(rate,profile));Settings s{};s.character=Character::banana;assert(c->setSettings(s));
+ PhraseResult r{in,in,c->latencySamples(),0,0,0};std::vector<double> costs;costs.reserve(in.size()/block+1);
+ for(size_t i=0;i<in.size();){const int n=int(std::min<size_t>(block,in.size()-i));
+  auto t=std::chrono::steady_clock::now();c->process(r.l.data()+i,r.r.data()+i,n);
+  costs.push_back(std::chrono::duration<double>(std::chrono::steady_clock::now()-t).count()/(n/rate));
+  r.fits=std::max(r.fits,c->acceptedEnvelopeFits());i+=n;
+ }
+ std::sort(costs.begin(),costs.end());r.p99=costs[size_t(.99*(costs.size()-1))];r.max=costs.back();
+ for(size_t i=0;i<in.size();++i){assert(std::isfinite(r.l[i])&&std::isfinite(r.r[i]));assert(std::abs(r.l[i])<2&&std::abs(r.r[i])<2);}
+ return r;
+}
 int main(){
  impulse(QualityProfile::reference40ms,1920);impulse(QualityProfile::liveCandidate,1152);
  std::cout<<"aligned_impulse_samples reference=1920 candidate=1152\n";
@@ -49,5 +98,22 @@ int main(){
   assert(b.target>=a.target*.50);
   if(hz==180.)assert(b.acquired<=a.acquired);
  }
+ // Report extreme register/ratio diagnostics separately; do not silently
+ // call them qualified by the mid-register gate.
+ for(double hz:{65.,80.,110.})for(auto ch:{Character::chipmunk,Character::demon}){
+  const auto a=voice(QualityProfile::reference40ms,ch,hz),b=voice(QualityProfile::liveCandidate,ch,hz);
+  std::cout<<"edge "<<characters[unsigned(ch)].name<<" f0="<<hz<<" ref target="<<a.target<<" live target="<<b.target<<" rms="<<b.rms<<" acquire="<<b.acquired<<std::endl;
+  assert(std::isfinite(b.target)&&b.rms>.01&&b.rms<.5);
+ }
+ const auto input=phrase();
+ const auto a=phraseRender(input,QualityProfile::reference40ms,128);
+ const auto b=phraseRender(input,QualityProfile::liveCandidate,128);
+ const auto c=phraseRender(input,QualityProfile::liveCandidate,127);
+ double maxDiff=0;for(size_t i=0;i<b.l.size();++i){maxDiff=std::max({maxDiff,double(std::abs(b.l[i]-c.l[i])),double(std::abs(b.r[i]-c.r[i]))});}
+ const double refCorr=corr(input,a.l,24000+2400,33120-1000,a.latency);
+ const double liveCorr=corr(input,b.l,24000+2400,33120-1000,b.latency);
+ const double silence=rms(b.l,rate*.79+b.latency,rate*.83+b.latency);
+ std::cout<<"phrase ref_fricative_corr="<<refCorr<<" live_fricative_corr="<<liveCorr<<" silence_rms="<<silence<<" partition_max_diff="<<maxDiff<<" ref_fits="<<a.fits<<" live_fits="<<b.fits<<" ref_p99_budget="<<a.p99<<" live_p99_budget="<<b.p99<<" live_max_budget="<<b.max<<std::endl;
+ assert(maxDiff<1e-6);assert(liveCorr>.70);assert(silence<.001);
  std::cout<<"OPTIC latency and synthetic voiced qualification passed (recorded listening pending)\n";
 }

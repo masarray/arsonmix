@@ -14,7 +14,7 @@ int main(){
  for(int i=0;i<100;++i){assert(surprise.next(t,true));assert(t.character==s.character&&t.mix==s.mix&&t.outputDb==s.outputDb);}
  assert(surprise.discard(t)&&t.character==s.character&&t.effect==s.effect&&t.space==s.space);
  auto core=std::make_unique<Core>();assert(!core->prepare(0));
- for(double rate:{44100.,48000.,96000.,192000.}){
+ for(double rate:{32000.,44100.,48000.,96000.,192000.}){
   assert(core->prepare(rate));assert(core->latencySamples()==int(std::lround(rate*.024)));
   for(const auto& p:presets){
    assert(core->setSettings(p.sound));

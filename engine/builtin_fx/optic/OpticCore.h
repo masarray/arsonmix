@@ -54,6 +54,7 @@ public:
  }
  int latencySamples()const noexcept{return ready_?pitch_.latencySamples():0;}
  float trackedHz()const noexcept{return ready_?pitch_.trackedHz():0.f;}
+ std::uint64_t acceptedEnvelopeFits()const noexcept{return ready_?pitch_.acceptedEnvelopeFits(0):0;}
  bool setSettings(const Settings& s)noexcept{
   if(!ready_||!valid(s))return false;
   const auto v=characters[unsigned(s.character)];

@@ -95,6 +95,7 @@ public:
         // Opt-in aligned monophonic shift candidate only; all existing
         // Harmony callers keep their original 40 ms history.
         if(shortAlignedShift&&separateSum){rate_=0.;return false;}
+        shortAlignedShift_=shortAlignedShift;
         delay_ = static_cast<std::size_t>(std::lround(rate_ * (shortAlignedShift?.024:.040)));
         smoothing_ = rate_ > 0. ? float(-std::expm1(-1. / (rate_ * .008))) : 0.f;
         time_ = 0;
@@ -230,6 +231,7 @@ public:
             const float sourceF0=current.sourcePeriod>0.f?float(rate_)/current.sourcePeriod:0.f;
             const float delayedF0=detector?(time_>=delay_?pitchHistory_[dry/32]:0.f):sourceF0;
             const bool natural=separateSum_&&harmony;
+            const bool guardedShift=shortAlignedShift_&&shift;
             const bool hasRole=current.ratios[0]>0.f||current.ratios[1]>0.f||current.ratios[2]>0.f;
             bool retier=false;
             // Fixed absolute clock, not callback partition. Shrink only
@@ -245,18 +247,18 @@ public:
             // Detector snapshots already describe an older analysis window.
             // Do not delay their F0 a second time for live backing: verify
             // the actual grain-source timeline locally instead.
-            const float quality=natural?wetSource_.tick(mono_,time_,wetSourceIndex,wetDelay,hasRole?current.sourcePeriod:0.f):1.f;
-            const bool sourceTrusted=natural?(hasRole&&wetSource_.trusted()):
+            const float quality=(natural||guardedShift)?wetSource_.tick(mono_,time_,wetSourceIndex,wetDelay,hasRole&&!neutralShift?current.sourcePeriod:0.f):1.f;
+            const bool sourceTrusted=(natural||guardedShift)?(hasRole&&!neutralShift&&wetSource_.trusted()):
                 cfg.values.mode!=Mode::legacy&&!neutralShift&&hasRole&&
                 delayedF0>=65.f&&std::abs(delayedF0-sourceF0)<=.15f*sourceF0;
             // Invalidate the old spectral epoch on a source-timeline jump.
             // Keep accepted EQ gains releasing smoothly, never reset dry.
-            envelope_.pushSource(mono_[wetSourceIndex],sourceTrusted&&!retier,natural?sourceF0:delayedF0,natural);
+            envelope_.pushSource(mono_[wetSourceIndex],sourceTrusted&&!retier,(natural||guardedShift)?sourceF0:delayedF0,natural);
             for (std::size_t role = 0; role < pan.size(); ++role) {
                 const float ratio = current.ratios[role];
                 const bool active = !neutralShift && (!shift || role == 0) && ratio >= .5f && ratio <= 2.f &&
                                     current.sourcePeriod >= 8.f && current.sourcePeriod <= 3200.f;
-                const bool admit=active&&(!natural||(wetSource_.admit()&&
+                const bool admit=active&&(!guardedShift||wetSource_.admit())&&(!natural||(wetSource_.admit()&&
                     HarmonyWetLookback::supports(current.sourcePeriod,ratio,float(wetDelay))));
                 if (admit) {
                     roleRatio_[role] = ratio;
@@ -291,13 +293,16 @@ public:
                     if(trusted||envelopeRunning_[role]){
                         envelopeRunning_[role]=true;
                         sample=envelope_.processRole(role,sample,trusted,
-                            f0*roleRatio_[role],natural?std::min(v.coverage,quality):v.coverage,cfg.formantRatio,natural);
+                            f0*roleRatio_[role],(natural||guardedShift)?std::min(v.coverage,quality):v.coverage,cfg.formantRatio,natural);
                     }
                 }
-                const float voice = sample * roleGain_[role] * (shift ? coverage : natural?.38f*coverage*quality:.38f);
+                // Guarded shift fades unsupported/unvoiced segments into the aligned dry.
+                // Use the identical complementary coefficient in both contributions.
+                const float shiftBlend=coverage*(guardedShift?quality:1.f);
+                const float voice = sample * roleGain_[role] * (shift ? shiftBlend : natural?.38f*coverage*quality:.38f);
                 if (!shift) meter_.observe(role+1,voice);
                 if (shift) {
-                    shiftCoverage = roleGain_[role] * coverage;
+                    shiftCoverage = roleGain_[role] * shiftBlend;
                     sum[0] += voice; sum[1] += voice;
                 } else {
                     sum[0] += voice * (1.f - width_ * pan[role]);
@@ -367,6 +372,7 @@ private:
     std::array<float,2> lowState_{},highState_{};
     std::uint64_t time_ = 0;
     std::size_t delay_ = 0;
+    bool shortAlignedShift_=false;
     double rate_ = 0.;
     float smoothing_ = 0.f, wet_ = 0.f, drive_ = 0.f, width_ = 0.f;
     float gain_ = 1.f, lower_ = 0.f, upper_ = 1.f;
