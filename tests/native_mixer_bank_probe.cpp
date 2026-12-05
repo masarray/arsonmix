@@ -825,14 +825,23 @@ int runBankProbe(int argc,char** argv){
         check(last.isVoid(),"closed SoundPad has no stale playback commands");
         juce::Component legacy;
         NativeMixerHostSurface host(legacy,{});
-        host.setSize(1024,576);host.setVisible(true);host.showNative(true);
-        const auto before=host.nativeSurface().getWidth();
+        host.setSize(1024,576);
+        host.addToDesktop(0); // This fixture needs a peer; a detached component is never isShowing().
+        host.setVisible(true);host.showNative(true);
         auto& dock=host.showSoundPad();
-        check(host.soundPadShowing()&&!legacy.isShowing()&&host.nativeSurface().getWidth()<before&&
-              host.nativeSurface().getWidth()>700&&dock.getBoundsInParent().getBottom()<=host.getHeight()+1,
-              "compact native dock reserves only its own space with the compatibility view still hidden");
+        check(host.soundPadShowing()&&!legacy.isShowing(),"native SoundPad is visible without WebView");
+        for(const auto& size:std::array<juce::Point<int>,3>{{{800,480},{1024,576},{1680,960}}}){
+            host.setSize(size.x,size.y);
+            const auto dockBounds=dock.getBoundsInParent();
+            check(dockBounds.getX()==host.nativeSurface().getRight()&&
+                  dockBounds.getY()==host.nativeSurface().getY(),"SoundPad scale preserves anchor at the mixer edge");
+            check(dockBounds.getRight()>=size.x-1&&dockBounds.getRight()<=size.x+1&&
+                  dockBounds.getBottom()<=size.y+1&&dockBounds.getWidth()<=NativeSoundPadStrip::width,
+                  "SoundPad remains within the desktop and never stretches past approved width");
+        }
         host.hideSoundPad();
-        check(!host.soundPadShowing()&&host.nativeSurface().getWidth()==before,"closing the dock restores the full mixer layout");
+        check(!host.soundPadShowing()&&host.nativeSurface().getWidth()==host.getWidth(),"closing the dock restores the full mixer layout");
+        host.setVisible(false);host.removeFromDesktop();
 
     }
     // Ten-channel fixture for offscreen workload and geometry; NOT field PCM.

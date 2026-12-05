@@ -176,8 +176,9 @@ public:
         if(nativeSelected&&soundPad&&soundPad->isVisible()&&area.getHeight()>0){
             const auto scale=std::min(1.f,float(area.getHeight())/float(NativeSoundPadStrip::height));
             const auto dock=area.removeFromRight(int(std::ceil(float(NativeSoundPadStrip::width)*scale)));
-            soundPad->setTransform(juce::AffineTransform::scale(scale));
-            soundPad->setTopLeftPosition(dock.getTopLeft());
+            // JUCE transforms the child bounds including its position; place
+            // in parent pixels *after* scaling the fixed logical strip.
+            soundPad->placeScaled(scale,dock.getTopLeft());
         }
         native.setBounds(area);
         audioPanel.setBounds(area.withSizeKeepingCentre(juce::jmin(600,area.getWidth()),juce::jmin(410,area.getHeight())));

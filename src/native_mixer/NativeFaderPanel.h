@@ -54,6 +54,12 @@ public:
         }
     }
     std::function<void(FaderIntent)> onIntent;
+    // Called from the existing message-thread refresh. With settled LEDs
+    // there is no work; no reprojection, state reads or repaint at idle.
+    void advanceMeterHold(){
+        if(meters[0].held==meters[0].live&&meters[1].held==meters[1].live)return;
+        if(updateMeters(juce::Time::getMillisecondCounterHiRes(),false))repaint(meterDirty());
+    }
     void resized() override {
         cancelGesture();invalidateDeck();
         if(rowsForMeter()!=meterRows){updateMeters(juce::Time::getMillisecondCounterHiRes(),true);repaint(meterDirty());}
@@ -187,12 +193,29 @@ private:
         art.drawFaderMetal(g,getLocalBounds());
         const auto b=travel();
         auto pocket=b.expanded(0,27);
-        art.drawFaderPocket(g,pocket);
+        if(soundPad){
+            juce::ColourGradient inset(juce::Colour(0xff101417),pocket.getX(),0,
+                                      juce::Colour(0xff14191d),pocket.getRight(),0,false);
+            inset.addColour(.46,juce::Colour(0xff242b30));
+            g.setGradientFill(inset);g.fillRoundedRectangle(pocket,4);
+            g.setColour(juce::Colour(0xff04070a));g.drawRoundedRectangle(pocket.reduced(.5f),4,1.f);
+        }else art.drawFaderPocket(g,pocket);
         g.setColour(juce::Colour(0xff080e12));g.fillRect(b.withSizeKeepingCentre(5,b.getHeight()));
         g.setColour(juce::Colour(0xff090c0e));g.fillRoundedRectangle(juce::Rectangle<float>(3,6,float(w-6),31),2);
         buildMeterArtwork(g);
         const auto columns=columnsFor(w);
         g.setFont(juce::FontOptions(columns.labelWidth>=16?9.0f:8.0f));
+        if(soundPad){
+            static constexpr std::array<float,8> marks{10,5,0,-5,-10,-20,-40,-60};
+            for(const auto db:marks){
+                const auto y=int(std::round(b.getY()+b.getHeight()*(1.f-faderPercent(db)/100.f)));
+                const auto text=db==-60.f?juce::String::fromUTF8("\xE2\x88\x92\xE2\x88\x9E"):
+                    (db>0.f?"+":db<0.f?juce::String::fromUTF8("\xE2\x88\x92"):juce::String{})+juce::String(int(std::abs(db)));
+                g.setColour(juce::Colour(0xff85969c));g.drawHorizontalLine(y,117,122);
+                g.setColour(juce::Colour(0xffa7b5bc));g.drawText(text,122,y-5,20,10,juce::Justification::centredRight);
+            }
+            return;
+        }
         for(float db:faderDb){
             if(state.edge&&db==10)continue;
             const float y=b.getY()+b.getHeight()*(1-faderPercent(db,state.edge!=0)/100);

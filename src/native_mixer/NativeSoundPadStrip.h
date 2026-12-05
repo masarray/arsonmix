@@ -116,7 +116,10 @@ public:
         state=nextState;refreshPads();refreshLevel();
         if(previousProblem!=state.getProperty("error",{}))setDescription(state.getProperty("error","").toString());
     }
-    void advanceMeters(){if(isShowing())refreshLevel();}
+    void advanceMeters(){if(isShowing())level.advanceMeterHold();}
+    void placeScaled(float scale,juce::Point<int> parentOrigin){
+        setTransform(juce::AffineTransform::scale(scale).translated(float(parentOrigin.x),float(parentOrigin.y)));
+    }
     void reset(){state=juce::var{};faderLease=juce::var{};requests.fill(juce::String{});++presentation;level.cancelGesture();refreshLevel();refreshPads();}
     void ack(const juce::var& v){
         const auto id=v.getProperty("requestId",{}).toString();
@@ -155,7 +158,10 @@ public:
     }
 private:
     const HardwareArtwork& artwork;
-    SoundPadGlyphAtlas glyphs{juce::Colour(0xff253033)};
+    struct SiliconeGlyphAtlas final:SoundPadGlyphAtlas {
+        SiliconeGlyphAtlas():SoundPadGlyphAtlas(juce::Colour(0xff253033)){}
+    };
+    juce::SharedResourcePointer<SiliconeGlyphAtlas> glyphs;
     std::array<Cap,10> caps;
     NativeFaderPanel level;
     HardwareKey mute,solo,pfl;
@@ -255,9 +261,9 @@ private:
             auto hue=juce::Colour(palette[i]);const auto raw=p.getProperty("color","").toString();
             if(raw.startsWithChar('#')&&raw.length()==7&&raw.substring(1).containsOnly("0123456789abcdefABCDEF"))
                 hue=juce::Colour::fromString("ff"+raw.substring(1));
-            const auto* icon=glyphs.find(p.getProperty("icon","wave").toString());
-            cap.update(p.getProperty("label","Pad "+juce::String(id+1)).toString(),hue,icon?icon:glyphs.find("wave"),
-                bool(p.getProperty("loop",false))?glyphs.find("__loop"):nullptr,bool(p.getProperty("active",false)),bool(p.getProperty("loading",false)));
+            const auto* icon=glyphs->find(p.getProperty("icon","wave").toString());
+            cap.update(p.getProperty("label","Pad "+juce::String(id+1)).toString(),hue,icon?icon:glyphs->find("wave"),
+                bool(p.getProperty("loop",false))?glyphs->find("__loop"):nullptr,bool(p.getProperty("active",false)),bool(p.getProperty("loading",false)));
             cap.setEnabled(p.isObject());
         }
         prev.setEnabled(page>0);next.setEnabled(page<1);
@@ -273,8 +279,7 @@ public:
     void resized()override{
         const float scale=std::min(float(getWidth())/NativeSoundPadStrip::width,float(getHeight())/NativeSoundPadStrip::height);
         if(scale<=0.f)return;
-        strip.setTransform(juce::AffineTransform::scale(scale));
-        strip.setTopLeftPosition(int((getWidth()-NativeSoundPadStrip::width*scale)*.5f),0);
+        strip.placeScaled(scale,{int((getWidth()-NativeSoundPadStrip::width*scale)*.5f),0});
     }
 };
 
