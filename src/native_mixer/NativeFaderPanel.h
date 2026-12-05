@@ -121,7 +121,7 @@ private:
     // Approved /preview/ V51, mixer-meter-display.css + paintMeter. All
     // positions are logical pixels; the overlay never moves with the signal.
     static constexpr int meterPitch=14,meterCell=12,meterWidth=6,laneWidth=10;
-    static constexpr int boxY=43,meterTop=boxY+19;
+    static constexpr int boxY=43,opticalShift=1,meterTop=boxY+19+opticalShift;
     struct MeterFace {
         int live=0,held=0;
         double until=0,lastRelease=0;
@@ -202,7 +202,9 @@ private:
                 columns.labelX,rowY-6,columns.labelWidth,12,juce::Justification::centredRight);
         }
     }
-    int meterBottom() const noexcept{return getHeight()-16;}
+    // A fill whose bottom edge touches a one-pixel tick would end on
+    // the prior raster row. Lower the full stack while keeping the ruler fixed.
+    int meterBottom() const noexcept{return getHeight()-16+opticalShift;}
     int meterHeight() const noexcept{return std::max(0,meterBottom()-meterTop);}
     int rowsForMeter() const noexcept{return meterHeight()/meterPitch;}
     int meterX(int lane) const noexcept {
@@ -248,7 +250,7 @@ private:
         g.setFont(juce::FontOptions(8.5f));
         const int scaleX=columns.meterX+columns.wellWidth+2;
         for(int db:{0,-6,-12,-18,-24,-36,-48,-60}){
-            const int y=int(std::round(bottom-(1.0f+float(db)/60)*height));
+            const int y=int(std::round((bottom-opticalShift)-(1.0f+float(db)/60)*height));
             const bool major=db%12==0;
             g.setColour(juce::Colour(db==0?0xffcdebf3:major?0xffa5c0cc:0xff72929f));
             g.fillRect(scaleX,y,db==0?5:major?4:2,1);

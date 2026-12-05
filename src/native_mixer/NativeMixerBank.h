@@ -439,6 +439,17 @@ private:
     }
 };
 
+// Shared graphite base for interactive and passive cells on the section rail.
+inline void drawSectionRailFace(juce::Graphics& g,const HardwareArtwork& art,
+                                juce::Rectangle<int> bounds,juce::Colour shade=juce::Colours::transparentBlack) {
+    if(bounds.isEmpty())return;
+    art.drawFaderMetal(g,bounds);
+    if(!shade.isTransparent()){g.setColour(shade);g.fillRect(bounds);}
+    g.setColour(juce::Colour(0xff111518));
+    g.drawHorizontalLine(bounds.getBottom()-1,float(bounds.getX()),float(bounds.getRight()));
+    g.drawVerticalLine(bounds.getRight()-1,float(bounds.getY()),float(bounds.getBottom()));
+}
+
 class SectionRailButton final : public juce::Button {
 public:
     SectionRailButton(const HardwareArtwork& artwork, Row section, const juce::String& label)
@@ -455,12 +466,8 @@ public:
 private:
     void paintButton(juce::Graphics& g, bool hovered, bool pressed) override {
         const auto bounds = getLocalBounds();
-        art.drawFaderMetal(g, bounds);
-        g.setColour(pressed ? juce::Colour(0x44000000) : hovered ? juce::Colour(0x28ffffff)
-                                    : getToggleState() ? juce::Colour(0x15000000) : juce::Colour(0x35000000));
-        g.fillRect(bounds);
-        g.setColour(juce::Colour(0xff4b5358));
-        g.drawRect(bounds, 1);
+        drawSectionRailFace(g,art,bounds,pressed?juce::Colour(0x2e000000):hovered?juce::Colour(0x0dffffff)
+            :getToggleState()?juce::Colours::transparentBlack:juce::Colour(0x16000000));
 
         const auto centre = bounds.toFloat().getCentre();
         const auto icon = juce::Rectangle<float>(14.0f, 14.0f).withCentre(centre.translated(-3.0f, 0.0f));
@@ -659,10 +666,16 @@ public:
         for(auto r:{Row::identity,Row::pan,Row::keys,Row::fader,Row::footer}){
             const int y=commandHeight+int(std::round(l.top(r))),h=int(std::round(l.top(static_cast<Row>(std::size_t(r)+1))))-int(std::round(l.top(r)));
             juce::Rectangle<int> cell(0,y,27,h);if(cell.isEmpty())continue;
-            art.drawFaderMetal(g,cell);g.setColour(juce::Colour(0xff4b5358));g.drawRect(cell,1);
-            g.setFont(juce::FontOptions(10.f,juce::Font::bold));
+            drawSectionRailFace(g,art,cell);
             g.setColour(juce::Colour(0xffc7d0d5));
-            g.drawText(r==Row::identity?"CH":r==Row::pan?"○":r==Row::keys?"MSC":r==Row::fader?"dB":"■",cell,juce::Justification::centred);
+            // Shapes, not locale/encoding-dependent narrow string literals.
+            const auto marker=cell.toFloat().withSizeKeepingCentre(6.f,6.f);
+            if(r==Row::pan)g.drawEllipse(marker,1.2f);
+            else if(r==Row::footer)g.fillRect(marker);
+            else {
+                g.setFont(juce::FontOptions(10.f,juce::Font::bold));
+                g.drawText(r==Row::identity?"CH":r==Row::keys?"MSC":"dB",cell,juce::Justification::centred);
+            }
         }
         // No synthetic strips or fictitious meters while the producer has
         // not admitted a workspace. Keep the user oriented, including on

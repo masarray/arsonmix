@@ -39,7 +39,7 @@ int runFaderPanelProbe(int argc,char** argv){
     s.channel=1;s.main=false;s.stereo=false;s.db=0;ch.setAccepted(s);
     // Exercise actual JUCE pixels at one logical pixel per raster pixel.
     // The shifted 10px lane begins at x24; 2px each side leave six live pixels.
-    constexpr int x=27,bottom=277,pitch=14;
+    constexpr int x=27,bottom=278,pitch=14;
     auto raster=[&] {
         juce::Image result(juce::Image::RGB,149,293,true);
         juce::Graphics painter(result);ch.paint(painter);return result;
@@ -49,6 +49,9 @@ int runFaderPanelProbe(int argc,char** argv){
     check(off.getPixelAt(123,unityY)==juce::Colour(0xffa6c0cc),"drawn unity tick shares the exact fader taper row");
     s.meterLeft=-44;ch.setAccepted(s,1000);
     const auto low=raster();
+    check(low.getPixelAt(49,bottom-1)==juce::Colour(0xffa5c0cc)&&
+          low.getPixelAt(x,bottom-1)!=off.getPixelAt(x,bottom-1)&&
+          low.getPixelAt(x,bottom)==off.getPixelAt(x,bottom),"LED floor shares the last -60 dBFS tick pixel");
     s.meterLeft=-8;ch.setAccepted(s,1020);
     const auto high=raster();
     for(int column=26;column<32;++column)

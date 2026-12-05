@@ -707,6 +707,17 @@ int runBankProbe(int argc,char** argv){
     bank.setFold({}, false);
     if(argc>1){
         auto image=bank.createComponentSnapshot(bank.getLocalBounds(),true,1.f);
+        const auto model=solveLayout(bank.getHeight()-62,bank.foldState(),false);
+        const auto middle=[&](Row row){return 42+int(model.top(row))+int(model.height(row))/2;};
+        const auto panY=middle(Row::pan),footerY=middle(Row::footer);
+        int panOutline=0;
+        for(int x=9;x<=17;++x)panOutline=std::max(panOutline,int(image.getPixelAt(x,panY).getRed()));
+        check(panOutline>120&&image.getPixelAt(13,panY).getRed()<65,"PAN rail has a hollow vector circle");
+        check(image.getPixelAt(13,footerY).getRed()>150&&image.getPixelAt(8,footerY).getRed()<65,
+              "footer rail has a clean filled vector square");
+        for(const auto* button:{routeRail,effectsRail,wireRail})
+            check(image.getPixelAt(26,button->getY()+button->getHeight()/2).getRed()<35,
+                  "native section rail avoids a bright framing edge");
         auto file=juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(argv[1]));
         check(!file.exists()||file.deleteFile(),"stale render");
         juce::FileOutputStream stream(file);check(stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(image,stream),"bank render");
