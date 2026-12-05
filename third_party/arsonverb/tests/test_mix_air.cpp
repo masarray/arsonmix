@@ -531,7 +531,7 @@ static void singerPerformanceQualification() {
             double energy=0.;
             for(int event=0;event<24;++event) {
                 for(auto* e:{&large,&small}) {
-                    e->setVoicing(event%4==0?4u:event%4==1?5u:event%4==2?7u:8u);
+                    e->setVoicing(event%5==0?4u:event%5==1?5u:event%5==2?7u:event%5==3?8u:9u);
                     e->setParameter(P::Mix,event%2==0?.23f:.65f);
                     e->setParameter(P::PreDelayMs,event%2==0?8.f:150.f);
                     e->setParameter(P::Width,event%2==0?1.f:1.15f);
@@ -996,7 +996,102 @@ static void freshAirQualification() {
     std::puts("PASS Fresh Air: three-rate matched wet spectral, dark, ess and near support A/B");
 }
 
+// Actual Krenyess: mixed vowel/ess, upper air, dry onset and wet excitation.
+static void sourceSilkQualification() {
+    using P=arverb::Parameter;
+    using arverb::detail::SourceSilkGuard;
+    constexpr double pi=3.14159265358979323846;
+    const auto& preset=armix::builtin_fx::reverbSisFactoryPrograms[0];
+    check(preset.voicing==9,"Krenyess Source Silk identity");
+    const float duck=preset.values[static_cast<unsigned>(P::DuckAmount)];
+    for(int fs:{44100,48000,96000}) {
+        for(int hz:{5500,7300,9000,12500}) {
+            SourceSilkGuard guard;guard.prepare(float(fs));
+            double bodyBefore=0.,bodyAfter=0.,essBefore=0.,essAfter=0.,quadrature=0.;
+            for(int i=0;i<2*fs;++i) {
+                const float body=float(.12*std::sin(2*pi*250*i/fs));
+                const float ess=i>=fs/2&&i<fs?float(.12*std::sin(2*pi*hz*i/fs)):0.f;
+                float l=body+ess,r=-.5f*l;
+                guard.process(l,r,duck,1.f);
+                check(std::isfinite(l)&&std::abs(r+.5f*l)<1.e-6f,"Source Silk stereo link");
+                if(i>=3*fs/4&&i<fs) {
+                    bodyBefore+=double(body)*body;bodyAfter+=double(l)*body;
+                    essBefore+=double(ess)*ess;essAfter+=double(l)*ess;
+                    quadrature+=double(l)*.12*std::cos(2*pi*hz*i/fs);
+                }
+                if(i>fs*19/10)check(std::abs(l-body)<1.e-5f,"Source Silk vowel recovery");
+            }
+            const double bodyDb=20.*std::log10(std::abs(bodyAfter/bodyBefore));
+            const double essDb=20.*std::log10(std::hypot(essAfter,quadrature)/essBefore);
+            std::printf("SOURCE SILK fs=%d hz=%d bodyDb=%.3f essDb=%.3f\n",fs,hz,bodyDb,essDb);
+            check(std::abs(bodyDb)<.15,"Source Silk concurrent body");
+            if(hz==12500)check(std::abs(essDb)<.35,"Source Silk upper air remains open");
+            else check(essDb<-1.&&essDb>-7.,"Source Silk meaningful light ess control");
+        }
+        arverb::Engine old,now,bypass,off,offOld;
+        for(auto* e:{&old,&now,&bypass,&off,&offOld}) {
+            for(std::size_t i=0;i<preset.values.size();++i)
+                e->setParameter(static_cast<P>(i),preset.values[i]);
+            e->setAlgorithm(static_cast<arverb::Algorithm>(preset.algorithm));
+            e->setVoicing(e==&old||e==&offOld?8u:9u);
+            if(e==&old||e==&now) {
+                e->setParameter(P::EarlyLevel,0.f);e->setParameter(P::PreDelayMs,200.f);
+            }
+            if(e==&bypass)e->setParameter(P::Mix,0.f);
+            if(e==&off||e==&offOld)e->setParameter(P::DuckAmount,0.f);
+            e->prepare(fs,true);
+        }
+        std::array<float,128> in{},a{},b{},c{},d{},x{},y{},u{},v{},w{},z{};
+        double oldEss=0.,newEss=0.,newQuadrature=0.,oldBody=0.,newBody=0.;
+        for(int pos=0;pos<fs/5;pos+=128) {
+            const int n=std::min(128,fs/5-pos);
+            for(int i=0;i<n;++i)in[i]=float(.12*std::sin(2*pi*250*(pos+i)/fs)+.12*std::sin(2*pi*7300*(pos+i)/fs));
+            old.process(in.data(),in.data(),a.data(),b.data(),n);
+            now.process(in.data(),in.data(),c.data(),d.data(),n);
+            bypass.process(in.data(),in.data(),x.data(),y.data(),n);
+            off.process(in.data(),in.data(),u.data(),v.data(),n);
+            offOld.process(in.data(),in.data(),w.data(),z.data(),n);
+            for(int i=0;i<n;++i) {
+                check(x[i]==in[i]&&y[i]==in[i],"Source Silk exact Mix zero");
+                check(u[i]==w[i]&&v[i]==z[i],"Source Silk exact Duck zero legacy PCM");
+                // 80ms window, 20 cycles of body and 584 of ess, before wet.
+                if(pos+i>=fs*6/100&&pos+i<fs*14/100) {
+                    const double t=double(pos+i)/fs,h=std::sin(2*pi*7300*t),low=std::sin(2*pi*250*t);
+                    oldEss+=a[i]*h;newEss+=c[i]*h;newQuadrature+=c[i]*std::cos(2*pi*7300*t);
+                    oldBody+=a[i]*low;newBody+=c[i]*low;
+                }
+            }
+        }
+        const double dryDb=20.*std::log10(std::hypot(newEss,newQuadrature)/std::abs(oldEss));
+        const double dryBody=20.*std::log10(std::abs(newBody/oldBody));
+        std::printf("SOURCE SILK INSERT fs=%d dryEssDb=%.3f bodyDb=%.3f\n",fs,dryDb,dryBody);
+        check(dryDb<-3.&&dryDb>-7.&&std::abs(dryBody)<.15,"Krenyess direct ess and body");
+        double wetEnergy[2]{};
+        for(unsigned profile:{8u,9u}) {
+            arverb::Engine e;
+            for(std::size_t i=0;i<preset.values.size();++i)e.setParameter(static_cast<P>(i),preset.values[i]);
+            e.setAlgorithm(static_cast<arverb::Algorithm>(preset.algorithm));e.setVoicing(profile);
+            e.prepareWetReturn(fs,true);
+            for(int pos=0;pos<3*fs;pos+=128) {
+                const int n=std::min(128,3*fs-pos);
+                for(int i=0;i<n;++i)in[i]=float(.12*std::sin(2*pi*7300*(pos+i)/fs));
+                e.process(in.data(),in.data(),a.data(),b.data(),n);
+                for(int i=0;i<n;++i)if(pos+i>=2*fs)wetEnergy[profile-8]+=double(a[i])*a[i]+double(b[i])*b[i];
+            }
+        }
+        const double wetDb=10.*std::log10(wetEnergy[1]/wetEnergy[0]);
+        std::printf("SOURCE SILK WET fs=%d essDb=%.3f\n",fs,wetDb);
+        check(std::isfinite(wetDb)&&wetDb<-2.&&wetDb>-10.,"Krenyess wet source ess reduction");
+    }
+    for(int fs:{8000,16000}) {
+        SourceSilkGuard guard;guard.prepare(float(fs));
+        float l=.12f,r=-.13f;guard.process(l,r,1.f,1.f);
+        check(l==.12f&&r==-.13f,"Source Silk unavailable band bypass");
+    }
+    std::puts("PASS Source Silk: mixed ess, air/body, actual dry onset and wet source, Mix/Duck endpoints");
+}
 int main() {
+    sourceSilkQualification();
     freshAirQualification();
     coherentEarlyQualification();
     speechFirstFactoryQualification();

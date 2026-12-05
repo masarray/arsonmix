@@ -267,6 +267,46 @@ struct SilkDeEsser {
     }
 };
 
+// Source Silk: unity-peak bandpass reused for detector and subtraction.
+// Unlike a high shelf, correction vanishes at DC and Nyquist.
+struct SourceSilkGuard {
+    AlbumBell band;
+    AlbumBell::Memory memory[2];
+    float power=0.f,bandPower=0.f,depth=0.f;
+    float sense=0.f,attack=0.f,release=0.f,available=0.f;
+    void prepare(float fs) noexcept {
+        const double w=2.0*3.14159265358979323846*std::min(7200.f,fs*.4f)/fs;
+        const double alpha=std::sin(w)/3.0; // Q=1.5
+        const double norm=1.0/(1.0+alpha);
+        band.b0=float(alpha*norm);band.b1=0.f;band.b2=-band.b0;
+        band.a1=float(-2.0*std::cos(w)*norm);band.a2=float((1.0-alpha)*norm);
+        sense=1.f-std::exp(-1.f/(.0015f*fs));
+        attack=1.f-std::exp(-1.f/(.0012f*fs));
+        release=1.f-std::exp(-1.f/(.055f*fs));
+        available=clamp((fs-16000.f)/8000.f,0.f,1.f);
+        reset();
+    }
+    void reset() noexcept {
+        memory[0]={};memory[1]={};power=bandPower=depth=0.f;
+    }
+    void process(float& l,float& r,float duck,float blend) noexcept {
+        if(available==0.f)return;
+        const float bl=memory[0].process(l,band),br=memory[1].process(r,band);
+        const float p=.5f*(l*l+r*r),b=.5f*(bl*bl+br*br);
+        power=killDenormal(power+sense*(p-power));
+        bandPower=killDenormal(bandPower+sense*(b-bandPower));
+        float target=0.f;
+        if(duck>0.f&&power>1.e-9f&&bandPower>.15f*power) {
+            const float excess=clamp((bandPower/(power+1.e-9f)-.15f)/.18f,0.f,1.f);
+            target=.62f*duck/(.10f+duck)*excess*(power/(power+2.5e-7f));
+        }
+        depth=killDenormal(depth+(target>depth?attack:release)*(target-depth));
+        if(depth<1.e-5f&&target==0.f)depth=0.f;
+        const float amount=depth*blend*available;
+        if(amount>0.f){l-=amount*bl;r-=amount*br;}
+    }
+};
+
 // Studio Finish: gently shape the COMPLETE wet return, including early
 // reflections, without changing the tank, decay, dry vocal or user cutoffs.
 // Two shared coefficients, independent stereo states; no dynamic detector.

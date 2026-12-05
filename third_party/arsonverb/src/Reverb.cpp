@@ -227,10 +227,11 @@ struct Engine::State {
     detail::AlbumLateTone albumTone;
     detail::StudioWetTone studioTone;
     detail::SilkDeEsser silkDeEsser;
+    detail::SourceSilkGuard sourceSilk;
     float studioBlend=0.f,singerBlend=0.f,angelicBlend=0.f;
     LowPass angelicSideLow;
     LowPass coherentEarlyLow;
-    float coherentEarlyCoeff=0.f,coherentBlend=0.f,freshBlend=0.f;
+    float coherentEarlyCoeff=0.f,coherentBlend=0.f,freshBlend=0.f,sourceSilkBlend=0.f;
     float angelicSideCoeff=0.f;
     std::size_t nearL[3]{},nearR[3]{};
     LowPass albumBass[kLines];
@@ -284,6 +285,7 @@ struct Engine::State {
         albumTone.reset();
         studioTone.reset();
         silkDeEsser.reset();
+        sourceSilk.reset();
         angelicSideLow.reset();
         coherentEarlyLow.reset();
         for(auto& f:albumBass)f.reset();
@@ -364,6 +366,7 @@ void Engine::prepareMode(double sampleRate, bool musicalReturn, bool wetOnly) {
     s.albumTone.prepare(fs);
     s.studioTone.prepare(fs);
     s.silkDeEsser.prepare(fs);
+    s.sourceSilk.prepare(fs);
     s.albumStep=1.f/(.045f*fs);
     s.albumBassCoeff=lowPassCoeff(300.f,fs);
     s.angelicSideCoeff=lowPassCoeff(350.f,fs);
@@ -446,6 +449,7 @@ void Engine::reset() noexcept {
     s.angelicBlend=profile>=6u?1.f:0.f;
     s.coherentBlend=profile>=7u?1.f:0.f;
     s.freshBlend=profile>=8u?1.f:0.f;
+    s.sourceSilkBlend=profile>=9u?1.f:0.f;
     s.coefficientCooldownSamples=0;
     // Transport resets must not re-open an old half-finished tap transition.
     s.preTapCurrent = s.preTapNext;
@@ -520,7 +524,8 @@ void Engine::process(const float* inputLeft, const float* inputRight,
     const float angelicTarget=profile>=6u?1.f:0.f;
     const float coherentTarget=profile>=7u?1.f:0.f;
     const float freshTarget=profile>=8u?1.f:0.f;
-    bool profileMoving=s.albumBlend!=albumTarget||s.signatureBlend!=signatureTarget||s.studioBlend!=studioTarget||s.singerBlend!=singerTarget||s.angelicBlend!=angelicTarget||s.coherentBlend!=coherentTarget||s.freshBlend!=freshTarget;
+    const float sourceSilkTarget=profile>=9u?1.f:0.f;
+    bool profileMoving=s.albumBlend!=albumTarget||s.signatureBlend!=signatureTarget||s.studioBlend!=studioTarget||s.singerBlend!=singerTarget||s.angelicBlend!=angelicTarget||s.coherentBlend!=coherentTarget||s.freshBlend!=freshTarget||s.sourceSilkBlend!=sourceSilkTarget;
     const unsigned requested = algorithm_.load(std::memory_order_relaxed);
     if (requested != s.toAlgorithm && (profile<2u || s.algorithmBlend>=1.f)) {
         s.fromAlgorithm = (s.algorithmBlend < 0.5f)
@@ -667,6 +672,9 @@ void Engine::process(const float* inputLeft, const float* inputRight,
             const float previousCoherent=s.coherentBlend;
             s.coherentBlend=step(s.coherentBlend,coherentTarget);
             s.freshBlend=step(s.freshBlend,freshTarget);
+            const float previousSourceSilk=s.sourceSilkBlend;
+            s.sourceSilkBlend=step(s.sourceSilkBlend,sourceSilkTarget);
+            if(previousSourceSilk>0.f&&s.sourceSilkBlend==0.f)s.sourceSilk.reset();
             if(previousCoherent>0.f&&s.coherentBlend==0.f)s.coherentEarlyLow.reset();
             if(previousAngelic>0.f&&s.angelicBlend==0.f){s.angelicSideLow.reset();s.silkDeEsser.reset();}
             if(previousStudio>0.f&&s.studioBlend==0.f)s.studioTone.reset();
@@ -675,7 +683,7 @@ void Engine::process(const float* inputLeft, const float* inputRight,
             } else if(previousSignature>0.f&&s.signatureBlend==0.f) {
                 for(auto& memory:s.albumTone.bodyState)memory={};
             }
-            profileMoving=s.albumBlend!=albumTarget||s.signatureBlend!=signatureTarget||s.studioBlend!=studioTarget||s.singerBlend!=singerTarget||s.angelicBlend!=angelicTarget||s.coherentBlend!=coherentTarget||s.freshBlend!=freshTarget;
+            profileMoving=s.albumBlend!=albumTarget||s.signatureBlend!=signatureTarget||s.studioBlend!=studioTarget||s.singerBlend!=singerTarget||s.angelicBlend!=angelicTarget||s.coherentBlend!=coherentTarget||s.freshBlend!=freshTarget||s.sourceSilkBlend!=sourceSilkTarget;
         }
         const float album=s.albumBlend,signature=s.signatureBlend;
         if(album>0.f)s.albumLoss+=s.smoother*(s.targetAlbumLoss-s.albumLoss);
@@ -731,10 +739,20 @@ void Engine::process(const float* inputLeft, const float* inputRight,
         // Sanitise malformed host buffers, including finite values close to FLT_MAX.
         // +24 dBFS and beyond is valid; 32.0f preserves substantial headroom
         // while preventing the recursive matrix from reaching inf/NaN.
-        const float inL = std::isfinite(inputLeft[frame])
+        float inL = std::isfinite(inputLeft[frame])
             ? clamp(inputLeft[frame], -32.0f, 32.0f) : 0.0f;
-        const float inR = std::isfinite(inputRight[frame])
+        float inR = std::isfinite(inputRight[frame])
             ? clamp(inputRight[frame], -32.0f, 32.0f) : 0.0f;
+        float dryInL=inL,dryInR=inR;
+        if(s.sourceSilkBlend>0.f) {
+            // Correct source before it becomes near/late reflections.
+            // Preserve exact dry at Mix=0; fade correction into the dry
+            // path with wetGain, independent of the wet tank excitation.
+            s.sourceSilk.process(inL,inR,s.smooth[idx(Parameter::DuckAmount)],s.sourceSilkBlend);
+            const float dryBlend=clamp(wetGain*8.f,0.f,1.f);
+            dryInL+=dryBlend*(inL-dryInL);
+            dryInR+=dryBlend*(inR-dryInR);
+        }
         float preL = inL;
         float preR = inR;
         // Zero-delay does not access an unwritten ring slot.
@@ -967,8 +985,8 @@ void Engine::process(const float* inputLeft, const float* inputRight,
         // wet gain target. No new sample-loop operation or feedback change.
         // Historical 50% retains -3dB direct; Anchor retains -1.16dB.
         // Both 100% endpoints remain pure wet/send. No hidden limiter.
-        outputLeft[frame] = dryGain * inL + returnGain * (mid + side);
-        outputRight[frame] = dryGain * inR + returnGain * (mid - side);
+        outputLeft[frame] = dryGain * dryInL + returnGain * (mid + side);
+        outputRight[frame] = dryGain * dryInR + returnGain * (mid - side);
         if (s.preTapBlend < 1.0f) {
             s.preTapBlend = std::min(1.0f, s.preTapBlend + s.delayMorphStep);
             if (s.preTapBlend >= 1.0f) {
