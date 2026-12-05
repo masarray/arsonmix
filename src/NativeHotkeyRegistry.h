@@ -310,6 +310,12 @@ public:
         rebuildActive();
     }
     bool hasActiveBindings() const noexcept {return !registrations_.empty();}
+    bool ownsChord(unsigned vk,unsigned modifiers) const noexcept {
+        return std::any_of(registrations_.begin(),registrations_.end(),[&](const Registration& entry) {
+            const auto& mapping=entries_[entry.index];
+            return static_cast<unsigned>(mapping.vk)==vk&&static_cast<unsigned>(mapping.modifiers)==modifiers;
+        });
+    }
     // The only Windows keyboard API used is read-only high-bit state.
     // Low-bit "recently pressed" is shared/unreliable between applications.
     void poll() {

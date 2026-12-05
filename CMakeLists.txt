@@ -240,6 +240,18 @@ if(NOT ARMIX_WAVESHELL_PATCH_RESULT EQUAL 0)
   message(FATAL_ERROR "JUCE WaveShell VST3 host fix not verified: ${ARMIX_WAVESHELL_PATCH_ERROR}")
 endif()
 message(STATUS "${ARMIX_WAVESHELL_PATCH_MESSAGE}")
+if(WIN32)
+  execute_process(
+      COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/patch_juce_webview_mixer_zoom.py"
+              --juce-root "${JUCE_ROOT}"
+      RESULT_VARIABLE ARMIX_MIXER_ZOOM_PATCH_RESULT
+      OUTPUT_VARIABLE ARMIX_MIXER_ZOOM_PATCH_MESSAGE
+      ERROR_VARIABLE ARMIX_MIXER_ZOOM_PATCH_ERROR)
+  if(NOT ARMIX_MIXER_ZOOM_PATCH_RESULT EQUAL 0)
+    message(FATAL_ERROR "JUCE WebView2 mixer zoom bridge not verified: ${ARMIX_MIXER_ZOOM_PATCH_ERROR}")
+  endif()
+  message(STATUS "${ARMIX_MIXER_ZOOM_PATCH_MESSAGE}")
+endif()
 add_subdirectory("${JUCE_ROOT}" "${CMAKE_BINARY_DIR}/juce")
 # The independent exact-byte verifier must use the SAME Python interpreter
 # selected by CMake to generate compressed favicon/PNG resources (Windows
@@ -729,6 +741,9 @@ target_link_libraries(ARMixConsole PRIVATE
 
 include(CTest)
 if(BUILD_TESTING)
+  add_executable(ARMixMixerZoomPolicyTest tests/mixer_zoom_policy_test.cpp)
+  target_compile_features(ARMixMixerZoomPolicyTest PRIVATE cxx_std_20)
+  add_test(NAME MixerZoomPolicy COMMAND ARMixMixerZoomPolicyTest)
   add_test(NAME SonKuNativeGuiPilotSourceAndAssetContract
       COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/sonku_native_gui_pilot_contract.py")
   if(WIN32)
