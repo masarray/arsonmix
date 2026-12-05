@@ -8541,16 +8541,30 @@ test("no stock JUCE device selector survives in the production host",()=>{
 
 test("startup recovery and update use branded non-modal native notice, not stock JUCE",()=>{
  const host=read("src/Main.cpp");
+ const floatingChrome=read("src/ArSonFloatingCloseButton.h");
+ const mixerChrome=read("src/ArSonWindowChrome.h");
+ assert.match(host,/#include "ArSonFloatingCloseButton\.h"/);
+ assert.match(host,/#include "ArSonWindowChrome\.h"/);
+ assert.match(floatingChrome,/class FloatingCaptionLookAndFeel final[\s\S]*?createDocumentWindowButton\(int kind\) override[\s\S]*?if\(kind==juce::DocumentWindow::closeButton\)return new FloatingCloseButton;/);
+ assert.match(mixerChrome,/class MixerCaptionLookAndFeel final[\s\S]*?createDocumentWindowButton \(int kind\) override[\s\S]*?return new MixerCaptionButton \(kind\);/);
+ assert.match(host,/armix::ui::MixerCaptionLookAndFeel mixerCaption_;/);
+ assert.match(host,/setLookAndFeel\s*\(&mixerCaption_\);/);
+ const assertNoticeCaption=(notice)=>{
+  assert.match(notice,/armix::ui::FloatingCaptionLookAndFeel caption_;/);
+  assert.match(notice,/setLookAndFeel\(&caption_\);/);
+  assert.match(notice,/setLookAndFeel\(nullptr\);/);
+  assert.match(notice,/ArSonNoticeButton/);
+ };
  assert.doesNotMatch(host,/juce::NativeMessageBox::showAsync|juce::AlertWindow/);
  const recovery=host.slice(host.indexOf("class ArSonRecoveryNotice"),host.indexOf("class Browser final"));
- assert.match(recovery,/MixerCaptionLookAndFeel/);assert.match(recovery,/ArSonNoticeButton/);
+ assertNoticeCaption(recovery);
  assert.match(recovery,/clearContentComponent\(\)/);assert.match(recovery,/MessageManager::callAsync/);
  assert.match(recovery,/if\(accepted\)juce::URL/);
  const archive=host.slice(host.indexOf('if(commandLine.trim()=="--archive-mixer-session"'),host.indexOf("// Paint the approved dark native splash"));
  assert.match(archive,/if\(!accepted\)\{systemRequestedQuit\(\);return;\}/);
  assert.match(archive,/quarantineForStartupRecovery/);
  const update=host.slice(host.indexOf("class ArSonMixUpdateNotice"),host.indexOf("class ConsoleApp"));
- assert.match(update,/MixerCaptionLookAndFeel/);assert.match(update,/ArSonNoticeButton/);
+ assertNoticeCaption(update);
  assert.match(update,/onAccept_ && onAccept_\(\)/);
 });
 
