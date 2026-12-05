@@ -4,6 +4,8 @@ on:
     branches: [rappson/m7b-natural-fidelity]
     paths:
       - 'scripts/rappson_m7b9*'
+      - 'tools/rappson/dsp/**'
+      - 'engine/builtin_fx/HarmonyPitchSynchronous.h'
       - '.github/workflows/rappson-m7b9-fast.yml'
 permissions:
   contents: read
