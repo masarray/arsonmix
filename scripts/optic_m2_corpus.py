@@ -9,6 +9,7 @@ import hashlib
 import math
 import pathlib
 import random
+import shutil
 import subprocess
 import sys
 import urllib.request
@@ -51,6 +52,8 @@ def read_clip(source, raw):
     return normalize(data,.5)
 def main():
     exe, work, sha = sys.argv[1:]
+    if not shutil.which('ffmpeg'):
+        raise RuntimeError('FFmpeg is required only for offline corpus conversion')
     work = pathlib.Path(work)
     evidence = work/"evidence"; evidence.mkdir(parents=True, exist_ok=True)
     (evidence/"head.txt").write_text(sha+"\n", encoding="utf-8")

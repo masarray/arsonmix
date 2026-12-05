@@ -84,6 +84,39 @@ static PhraseResult phraseRender(const std::vector<float>& in,QualityProfile pro
  for(size_t i=0;i<in.size();++i){assert(std::isfinite(r.l[i])&&std::isfinite(r.r[i]));assert(std::abs(r.l[i])<2&&std::abs(r.r[i])<2);}
  return r;
 }
+// Analytic formant envelope oracle: compare the actual shifted PCM
+// against a known spectral shape, not accepted-fit counts. Gain-invariant
+// error on target harmonics, with the same test for the 40 ms baseline.
+static double shape(double f,double warp){
+ const auto peak=[&](double center,double width){const double x=(f-center*warp)/(width*warp);return 1./(1.+x*x);};
+ return .08+.9*peak(700,180)+.65*peak(1900,300)+.3*peak(2800,380);
+}
+static double formantError(QualityProfile profile,Character character,double f0){
+ auto c=std::make_unique<Core>();assert(c->prepare(rate,profile));
+ Settings s{};s.character=character;assert(c->setSettings(s));
+ std::vector<float> l(96000),r;
+ for(int k=1;k*f0<4500.;++k){
+  double amp=.035*shape(k*f0,1);
+  for(size_t i=0;i<l.size();++i)l[i]+=float(amp*std::sin(tau*k*f0*i/rate));
+ }
+ r=l;
+ uint64_t fits=0;
+ for(size_t i=0;i<l.size();i+=128){const auto n=int(std::min<size_t>(128,l.size()-i));c->process(l.data()+i,r.data()+i,n);fits=std::max(fits,c->acceptedEnvelopeFits());}
+ const auto v=characters[unsigned(character)];
+ const double dest=f0*std::exp2(v.pitch/12.),warp=std::exp2(.5*v.formant);
+ std::vector<double> errors;
+ for(int k=1;k*dest<3800;++k)if(k*dest>=350&&k*dest/warp<4300){
+  const double amp=std::max(1e-8,component(l,k*dest,48000));
+  errors.push_back(20*std::log10(amp/shape(k*dest,warp)));
+ }
+ assert(errors.size()>=5);
+ double mean=0,error=0;for(double e:errors)mean+=e;mean/=errors.size();
+ for(double e:errors)error+=(e-mean)*(e-mean);
+ error=std::sqrt(error/errors.size());
+ std::cout<<"formant_oracle "<<characters[unsigned(character)].name<<" f0="<<f0<<" delay="<<c->latencySamples()<<" error_db="<<error<<" fits="<<fits<<std::endl;
+ assert(std::isfinite(error));
+ return error;
+}
 int main(){
  impulse(QualityProfile::reference40ms,1920);impulse(QualityProfile::liveCandidate,1152);impulse(QualityProfile::ultra10msExperimental,480);
  std::cout<<"aligned_impulse_samples reference=1920 candidate=1152 experimental=480\n";
@@ -106,6 +139,13 @@ int main(){
   assert(std::isfinite(b.target)&&b.rms>.01&&b.rms<.5);
   if(hz>=80.)assert(b.target>.04&&b.target>=a.target*.45);
  }
+ double refError=0,liveError=0;int cases=0;
+ for(double f0:{110.,180.,260.})for(auto ch:{Character::banana,Character::giant}){
+  refError+=formantError(QualityProfile::reference40ms,ch,f0);
+  liveError+=formantError(QualityProfile::liveCandidate,ch,f0);++cases;
+ }
+ std::cout<<"formant_oracle_mean ref="<<refError/cases<<" live="<<liveError/cases<<std::endl;
+ assert(liveError/cases<=refError/cases+1.0);
  const auto input=phrase();
  const auto a=phraseRender(input,QualityProfile::reference40ms,128);
  const auto b=phraseRender(input,QualityProfile::liveCandidate,128);
@@ -123,6 +163,7 @@ int main(){
   const bool usable=u.target>.04&&u.target>u.original;
   std::cout<<"ultra10 "<<characters[unsigned(ch)].name<<" f0="<<hz<<" target="<<u.target<<" original="<<u.original<<" rms="<<u.rms<<" usable="<<usable<<std::endl;
   assert(std::isfinite(u.target)&&u.rms>.01&&u.rms<.5);
+  if(hz>=150.)assert(usable);
  }
  std::cout<<"OPTIC latency and synthetic voiced qualification passed (recorded listening pending)\n";
 }

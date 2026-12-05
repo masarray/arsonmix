@@ -34,6 +34,13 @@ jobs:
         with:
           persist-credentials: false
       - run: g++ -std=c++17 -O2 -Wall -Wextra -Werror tools/optic/render_m2.cpp -o /tmp/optic-render
+      - name: Provide offline corpus decoder (not a runtime dependency)
+        run: |
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+          ffmpeg -version
       - run: python3 scripts/optic_m2_corpus.py /tmp/optic-render "$RUNNER_TEMP/optic-m2" "$(git rev-parse HEAD)"
       - name: Publish measured corpus evidence and level-matched audition files
         if: always()
