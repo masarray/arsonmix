@@ -181,20 +181,9 @@ void naturalBloomCalibration() {
         const auto current=evaluateVoiceGeometry(id,factory,reference);
         std::printf("BLOOM FACTORY id=%zu eligible=%d primaryMin=%.3f otherMin=%.3f mean=%.3f gapMax=%.3f monoMin=%.3f\n",
             id,int(current.admissible),current.minimumPrimary,current.minimumOther,current.meanGain,current.maxGap,current.minimumMono);
-        // Bounded offline search is only a diagnostic: do not silently
-        // mutate runtime factory defaults based on the CI runner.
-        float bestDelay=old.values[1],bestSize=old.values[3];
-        double best=-1.e9;
-        for(float delay:{30.f,32.f,34.f})for(float size:{.8525f,.855f,.8575f,.86f,.865f,.87f,.875f,.88f}) {
-            auto trial=factory;trial.values[1]=delay;trial.values[3]=size;
-            const auto v=evaluateVoiceGeometry(id,trial,reference);
-            std::printf("BLOOM SCAN id=%zu delay=%.1f size=%.4f eligible=%d primaryMin=%.3f otherMin=%.3f mean=%.3f gapMax=%.3f monoMin=%.3f\n",
-                id,delay,size,int(v.admissible),v.minimumPrimary,v.minimumOther,v.meanGain,v.maxGap,v.minimumMono);
-            const double score=std::min(v.minimumPrimary,3.)+.5*v.meanGain+.25*v.minimumOther;
-            if(v.admissible&&score>best){best=score;bestDelay=delay;bestSize=size;}
-        }
-        std::printf("BLOOM SELECT id=%zu delay=%.1f size=%.4f score=%.4f eligible=%d\n",
-            id,bestDelay,bestSize,best,int(best>-1.e8));
+        // Calibration search completed on exact prior source (run 47518565056).
+        // Routine fast qualification now rechecks the selected factory only.
+        // Never repeat the offline search on unrelated future commits.
         accepted &= current.admissible;
     }
     // Keep the actual previous profile-7 geometry as the phase baseline.
@@ -212,7 +201,7 @@ void naturalBloomCalibration() {
     }
     std::fflush(stdout);
     check(accepted,"Natural Bloom factory acoustic acceptance");
-    std::puts("PASS Natural Bloom: multi-register factory A/B, bounded offline geometry search and matched phase");
+    std::puts("PASS Natural Bloom: multi-register factory A/B and matched phase");
 }
 
 }
