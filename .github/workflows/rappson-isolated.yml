@@ -45,7 +45,7 @@ jobs:
           if-no-files-found: error
   native:
     runs-on: windows-2022
-    timeout-minutes: 35
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -70,7 +70,7 @@ jobs:
       - name: Isolated native compile and component smoke
         shell: pwsh
         run: |
-          cmake -S tools/rappson -B build-rappson -G "Visual Studio 17 2022" -A x64 -DRAPPSON_BUILD_PREVIEW=ON "-DJUCE_ROOT=$env:GITHUB_WORKSPACE/third_party/JUCE" "-DRAPPSON_DIGITAL_FONT=$env:GITHUB_WORKSPACE/rappson-assets/DigitalNumbers-Regular.ttf"
+          cmake -S tools/rappson -B build-rappson -G "Visual Studio 17 2022" -A x64 -DRAPPSON_BUILD_PREVIEW=ON -DRAPPSON_BUILD_VST3=ON "-DJUCE_ROOT=$env:GITHUB_WORKSPACE/third_party/JUCE" "-DRAPPSON_DIGITAL_FONT=$env:GITHUB_WORKSPACE/rappson-assets/DigitalNumbers-Regular.ttf"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build build-rappson --config Release --parallel 2
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -91,5 +91,12 @@ jobs:
           path: |
             build-rappson/RappSonPreview_artefacts/Release/RappSon UI Preview.exe
             build-rappson/rappson-visual/*.png
+            rappson-assets/OFL.txt
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: rappson-vst3-windows-x64
+          path: |
+            build-rappson/RappSon_artefacts/Release/VST3/RappSon.vst3/
             rappson-assets/OFL.txt
           if-no-files-found: error

@@ -4,6 +4,7 @@
 #include "ParameterIds.h"
 #include "CreativeControls.h"
 #include "PresetFiles.h"
+#include "MeterMailbox.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <functional>
 #include <memory>
@@ -148,6 +149,8 @@ class Chassis final : public Component {
 public:
     Chassis(){setInterceptsMouseClicks(false,false);setBufferedToImage(true);}
     void setMotion(bool value){if(motion!=value){motion=value;repaint();}}
+    void setLive(bool value){live=value;repaint();}
+    void setMeter(MeterFrame value){meter=value;repaint(198,90,464,188);repaint(675,50,158,27);}
     void paint(Graphics& g) override {
         const auto sx=getWidth()/860.f,sy=getHeight()/510.f;g.addTransform(AffineTransform::scale(sx,sy));
         auto plate=[&](Rectangle<float> r,uint32_t top,uint32_t bottom,float rad){g.setGradientFill(ColourGradient(colour(top),0,r.getY(),colour(bottom),0,r.getBottom(),false));g.fillRoundedRectangle(r,rad);};
@@ -174,20 +177,26 @@ public:
         g.drawText("OUT",646,68,26,12,Justification::centredRight);
         g.setColour(colour(0xe0e8ed));g.setFont(Font(FontOptions(16.f,Font::bold)));g.drawText("RappSon",18,9,100,23,Justification::centredLeft);
         g.setColour(sub);g.setFont(Font(FontOptions(9.f)));
-        g.drawText("OFFLINE",570,103,75,13,Justification::centredRight);
-        g.drawText("IN -- Hz",216,240,100,15,Justification::centredLeft);
-        g.drawText("CORR -- ct",555,240,90,15,Justification::centredRight);
+        g.drawText(live?(meter.active?(meter.limited?"LIMIT":"LIVE"):"STANDBY"):"OFFLINE",570,103,75,13,Justification::centredRight);
+        g.drawText(meter.voiced?"IN "+String(meter.hz,1)+" Hz":"IN -- Hz",216,240,100,15,Justification::centredLeft);
+        g.drawText(meter.voiced?"CORR "+String(meter.correction,0)+" ct":"CORR -- ct",555,240,90,15,Justification::centredRight);
         g.setFont(Font(FontOptions(10.f)));g.drawText("TARGET NOTE",216,103,100,15,Justification::centredLeft);
-        g.setColour(cyan);g.setFont(Font(FontOptions(36.f)));g.drawText(glyph(0x2014),216,136,125,56,Justification::centredLeft);
-        g.setFont(Font(FontOptions(11.f)));g.setColour(sub);g.drawText("NO SIGNAL",352,157,288,32,Justification::centred);
-        g.setFont(Font(FontOptions(9.f)));g.drawText("PREVIEW / NO DSP",16,470,166,20,Justification::centredLeft);
+        g.setColour(cyan);g.setFont(Font(FontOptions(36.f)));g.drawText(meter.voiced&&meter.note>=0?noteNames()[meter.note%12]+String(meter.note/12-1):glyph(0x2014),216,136,125,56,Justification::centredLeft);
+        g.setFont(Font(FontOptions(11.f)));g.setColour(sub);g.drawText(meter.voiced?"PITCH LOCK":(meter.active?"LISTENING":"NO SIGNAL"),352,157,288,32,Justification::centred);
+        g.setFont(Font(FontOptions(9.f)));g.drawText(live?"VOCAL EFX": "PREVIEW / NO DSP",16,470,166,20,Justification::centredLeft);
         g.drawText("GLOW = ENABLED",680,470,164,20,Justification::centredRight);
+        if(live){
+            const auto width=[](float peak){return 157.f*std::clamp((juce::Decibels::gainToDecibels(peak,-60.f)+60.f)/60.f,0.f,1.f);};
+            g.setColour(colour(0x8edbd1));g.fillRoundedRectangle(675.f,54.f,width(meter.input),5.f,2.f);
+            g.setColour(meter.output>1.f?colour(0xf6b18a):colour(0x8edbd1));g.fillRoundedRectangle(675.f,72.f,width(meter.output),5.f,2.f);
+        }
     }
-private: bool motion=false;
+private: bool motion=false,live=false;MeterFrame meter{};
 };
 class Editor final : public Component,private Timer {
 public:
-    explicit Editor(ParameterPort& p,PresetFiles* files=nullptr):vm(p),storage(files),otherBank(p.capture()) {
+    explicit Editor(ParameterPort& p,PresetFiles* files=nullptr,const MeterMailbox* meters=nullptr):vm(p),storage(files),otherBank(p.capture()),meterSource(meters) {
+        chassis.setLive(meters!=nullptr);
         owned.reserve(112);placements.reserve(112);bindings.reserve(72);efx.reserve(48);motion.reserve(24);
         setLookAndFeel(&look);setOpaque(true);addAndMakeVisible(canvas);canvas.addAndMakeVisible(chassis);
         buildPresetHeader();
@@ -511,6 +520,11 @@ private:
     }
     void timerCallback() override {
         refresh();
+        if(meterSource){
+            MeterFrame next{};
+            if(meterSource->read(next,meterRevision)){meterIdle=0;chassis.setMeter(next);}
+            else if(++meterIdle==15)chassis.setMeter({});
+        }
         for(auto [id,s]:dialControls)
             if(!vm.editing(id)&&!hasTextEditor(*s)&&std::abs(s->getValue()-vm.value(id))>.0001)s->setValue(vm.value(id),dontSendNotification);
     }
@@ -518,6 +532,7 @@ private:
     EditorViewModel vm;OpticalLook look;Component canvas;Chassis chassis;TextButton efxTab,motionTab;TooltipWindow tooltip{this,600};
     PresetFiles* storage=nullptr;
     Snapshot otherBank{};
+    const MeterMailbox* meterSource=nullptr;std::uint32_t meterRevision=0;unsigned meterIdle=0;
     std::array<Snapshot,5> factoryBank{};
     std::array<Snapshot,4> userBank{};
     std::array<bool,4> userValid{};

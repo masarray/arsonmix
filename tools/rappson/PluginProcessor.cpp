@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#include "HostPort.h"
+#include "OpticalEditor.h"
+#include "dsp/Engine.h"
+#include "MeterMailbox.h"
+
+namespace rappson {
+class Processor final:public juce::AudioProcessor {
+public:
+    Processor():AudioProcessor(BusesProperties().withInput("Input",juce::AudioChannelSet::stereo(),true)
+                                               .withOutput("Output",juce::AudioChannelSet::stereo(),true)),
+        state_(*this,nullptr,"RAPPSON_HOST",HostPort::layout()),port_(state_),
+        storage_(juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile("RappSon").getChildFile("VST3")),
+        current_(PreviewPort().capture()){}
+    const juce::String getName()const override{return "RappSon";}
+    bool acceptsMidi()const override{return true;}
+    bool producesMidi()const override{return false;}
+    bool isMidiEffect()const override{return false;}
+    double getTailLengthSeconds()const override{return 60.;} // max feedback .95 and 1s delay; conservative decay
+    int getNumPrograms()override{return 1;}
+    int getCurrentProgram()override{return 0;}
+    void setCurrentProgram(int)override{}
+    const juce::String getProgramName(int)override{return {};}
+    void changeProgramName(int,const juce::String&)override{}
+    bool hasEditor()const override{return true;}
+    juce::AudioProcessorParameter* getBypassParameter()const override{return port_.parameter(Param::bypass);}
+    bool isBusesLayoutSupported(const BusesLayout& b)const override{
+        const auto in=b.getMainInputChannelSet(),out=b.getMainOutputChannelSet();
+        return in==out&&(in==juce::AudioChannelSet::mono()||in==juce::AudioChannelSet::stereo());
+    }
+    void prepareToPlay(double rate,int)override{
+        prepared_=engine_.prepare(rate,dsp::Engine::LatencyMode::balanced32);
+        setLatencySamples(prepared_?static_cast<int>(engine_.latencySamples()):0);
+        meterPeriod_=std::max(1,static_cast<int>(std::clamp(rate,8000.,192000.)/30.));
+        meterCountdown_=0;appliedValid_=false;port_.audioSnapshot(current_);
+        meters_.publish({});
+    }
+    void releaseResources()override{prepared_=false;meters_.publish({});}
+    void reset()override{
+        if(prepared_)engine_.reset();
+        appliedValid_=false;meterCountdown_=0;
+    }
+    void processBlock(juce::AudioBuffer<float>& b,juce::MidiBuffer& midi)override{process(b,midi,false);}
+    void processBlockBypassed(juce::AudioBuffer<float>& b,juce::MidiBuffer& midi)override{process(b,midi,true);}
+    void getStateInformation(juce::MemoryBlock& dest)override{
+        auto s=port_.stateSnapshot();
+        const auto text=encodeSnapshot(s);
+        dest.replaceAll(text.data(),text.size());
+    }
+    void setStateInformation(const void* data,int size)override{
+        if(!data||size<=0||size>16384)return;
+        Snapshot next{};
+        if(decodeSnapshot(std::string_view(static_cast<const char*>(data),static_cast<std::size_t>(size)),next))
+            port_.restoreFromHost(next);
+    }
+    juce::AudioProcessorEditor* createEditor()override;
+private:
+    void process(juce::AudioBuffer<float>& b,juce::MidiBuffer& midi,bool forcedBypass)noexcept{
+        juce::ScopedNoDenormals noDenormals;
+        const int n=b.getNumSamples(),channels=b.getNumChannels();
+        if(n<=0||channels<=0){midi.clear();return;}
+        for(int i=getTotalNumInputChannels();i<channels;++i)b.clear(i,0,n);
+        if(!prepared_){midi.clear();return;}
+        port_.audioSnapshot(current_);
+        auto s=current_;if(forcedBypass)s[index(Param::bypass)]=1.f;
+        if(!appliedValid_||s!=applied_){engine_.setParameters(s);applied_=s;appliedValid_=true;}
+        double bpm=120.;
+        if(auto* ph=getPlayHead())if(auto position=ph->getPosition())if(auto tempo=position->getBpm())bpm=*tempo;
+        auto* l=b.getWritePointer(0);auto* r=channels>1?b.getWritePointer(1):nullptr;
+        int cursor=0;
+        // Avoid MidiMessage construction (SysEx can allocate). Only note-on
+        // events control Motion; timestamps are retained within the block.
+        if(s[index(Param::trigger)]==1.f&&s[index(Param::play)]>.5f){
+            for(const auto event:midi){
+                if(event.numBytes<3||(event.data[0]&0xf0u)!=0x90u||event.data[2]==0)continue;
+                if(event.samplePosition<0||event.samplePosition>=n)continue;
+                const auto at=std::clamp(event.samplePosition,cursor,n);
+                if(at>cursor)engine_.processPrepared(l+cursor,r?r+cursor:nullptr,at-cursor,bpm);
+                engine_.triggerMidi();cursor=at;
+            }
+        }
+        if(n>cursor)engine_.processPrepared(l+cursor,r?r+cursor:nullptr,n-cursor,bpm);
+        midi.clear();
+        meterCountdown_-=n;
+        if(meterCountdown_<=0){
+            const auto& t=engine_.telemetry();
+            meters_.publish({t.inputHz,t.correctionCents,t.inputPeak,t.outputPeak,t.targetNote,t.motionStep,t.voiced,t.limited,true});
+            meterCountdown_=meterPeriod_;
+        }
+    }
+    class PluginEditor final:public juce::AudioProcessorEditor {
+    public:
+        explicit PluginEditor(Processor& p):juce::AudioProcessorEditor(p),editor_(p.port_,&p.storage_,&p.meters_){
+            addAndMakeVisible(editor_);setResizable(true,true);setResizeLimits(688,408,1720,1020);
+            if(auto* c=getConstrainer())c->setFixedAspectRatio(860./510.);
+            setSize(860,510);
+        }
+        void resized()override{editor_.setBounds(getLocalBounds());}
+    private:Editor editor_;
+    };
+    juce::AudioProcessorValueTreeState state_;
+    HostPort port_;PresetFiles storage_;dsp::Engine engine_;MeterMailbox meters_;
+    Snapshot current_{},applied_{};
+    bool prepared_=false,appliedValid_=false;int meterPeriod_=1600,meterCountdown_=0;
+};
+juce::AudioProcessorEditor* Processor::createEditor(){return new PluginEditor(*this);}
+}
+juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter(){return new rappson::Processor();}
