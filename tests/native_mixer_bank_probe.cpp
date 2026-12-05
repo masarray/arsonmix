@@ -30,8 +30,14 @@ int runBankProbe(int argc,char** argv){
         } window;
         auto* b=dynamic_cast<FloatingCloseButton*>(window.getCloseButton());
         check(b&&b->getWidth()==24&&b->getHeight()==24,"single 24px canonical caption close");
-        check(b->getTitle()=="Close"&&b->getWantsKeyboardFocus()&&b->getBounds().getCentreX()>280,
-              "caption close named, focusable and right aligned");
+        check(b->getTitle()=="Close","caption close accessible label");
+        check(b->getBounds().getCentreX()>280,"caption close right aligned");
+        // JUCE disables every caption button of an inactive window. This
+        // offscreen fixture deliberately has no active desktop peer; exercise
+        // the enabled state explicitly before checking keyboard/raster.
+        check(!b->isEnabled(),"inactive offscreen caption follows JUCE lifecycle");
+        b->setEnabled(true);
+        check(b->getWantsKeyboardFocus(),"enabled caption close is keyboard focusable");
         static_cast<juce::Component&>(window).userTriedToCloseWindow();
         check(window.closed==1,"native window close routes to its existing callback");
         // Coordinate transform at DPR=1 and 2: the SVG stays centered and
