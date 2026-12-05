@@ -2,6 +2,7 @@
 #pragma once
 #include "NativeAuxiliaryPanels.h"
 #include "../NativeOwnedFloatingWindow.h"
+#include "../ArSonFloatingCloseButton.h"
 namespace armix::native_mixer {
 // One reusable modeless owned peer. Closing a view never owns or tears down
 // the engine. The caller explicitly ends only its observation subscription.
@@ -9,10 +10,10 @@ template<class Panel> class NativeAuxiliaryWindow final:public juce::DocumentWin
 public:
     NativeAuxiliaryWindow(juce::Component& owner,const juce::String& title,const HardwareArtwork& art,int width,int height):
         juce::DocumentWindow(title,juce::Colour(0xff303539),closeButton,true),mixer(owner),panel(art){
-        setUsingNativeTitleBar(true);setResizable(true,false);setContentNonOwned(&panel,false);
+        setUsingNativeTitleBar(false);setLookAndFeel(&caption);setTitleBarButtonsRequired(closeButton,false);setTitleBarHeight(32);setResizable(true,false);setContentNonOwned(&panel,false);
         setResizeLimits(width,height,width*2,height*2);centreWithSize(width,height);
     }
-    ~NativeAuxiliaryWindow()override{clearContentComponent();}
+    ~NativeAuxiliaryWindow()override{clearContentComponent();setLookAndFeel(nullptr);}
     std::function<void()> beforeHide,onHidden;
     Panel panel;
     bool present(){
@@ -25,6 +26,7 @@ public:
 protected:
     int getDesktopWindowStyleFlags()const override{return juce::DocumentWindow::getDesktopWindowStyleFlags()&~juce::ComponentPeer::windowAppearsOnTaskbar;}
 private:
+    armix::ui::FloatingCaptionLookAndFeel caption;
     juce::Component& mixer;bool presented=false;
 };
 }

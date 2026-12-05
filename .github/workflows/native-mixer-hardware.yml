@@ -5,6 +5,7 @@ on:
     paths:
       - 'src/native_mixer/**'
       - 'src/Main.cpp'
+      - 'src/ArSonFloatingCloseButton.h'
       - 'scripts/verify_native_mixer_primary_startup.ps1'
       - 'tools/native_mixer_hardware/**'
       - 'tests/native_mixer_hardware_probe.cpp'
@@ -89,6 +90,7 @@ jobs:
             build-native-hardware/native-mixer-full-fx.png
             build-native-hardware/native-mixer-full-gain.png
             build-native-hardware/native-mixer-rack-detail.png
+            build-native-hardware/native-floating-close-states.png
             build-native-hardware/native-mixer-catalog-picker.png
             build-native-hardware/native-mixer-routing-overview.png
             build-native-hardware/native-mixer-crosspoints.png

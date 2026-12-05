@@ -4,6 +4,7 @@
 #include <cmath>
 #include <functional>
 #include "NativePanelLook.h"
+#include "../ArSonFloatingCloseButton.h"
 #include "NativeNamedPresetPanel.h"
 
 namespace armix::native_mixer {
@@ -58,9 +59,10 @@ public:
             c->setColour(juce::ComboBox::textColourId,juce::Colour(0xffe0e9ed));
             c->setColour(juce::ComboBox::outlineColourId,juce::Colour(0xff52636a));
         }
-        for(auto* b:{&refresh,&apply,&close}){
+        for(auto* b:{&refresh,&apply}){
             addAndMakeVisible(*b);b->setColour(juce::TextButton::buttonColourId,juce::Colour(0xff334249));
         }
+        addAndMakeVisible(close);
         panelPrimary(apply);
         backend.onChange=[this]{endpoints(false);};
         capture.onChange=[this]{if(!separate)select(playback,capture.getText());formats();};
@@ -105,13 +107,14 @@ public:
         inventory=juce::var{};sync();repaint();return true;
     }
     void resized()override{
-        auto a=getLocalBounds().reduced(14);auto header=a.removeFromTop(35);presetTab.setBounds(header.removeFromRight(150).reduced(2,3));
-        if(presetMode){auto b=a.removeFromBottom(34);close.setBounds(b.removeFromRight(86).reduced(2));named.setBounds(a);return;}
+        auto a=getLocalBounds().reduced(14);auto header=a.removeFromTop(35);
+        close.setBounds(header.removeFromRight(24).withSizeKeepingCentre(24,24));header.removeFromRight(8);presetTab.setBounds(header.removeFromRight(150).reduced(2,3));
+        if(presetMode){a.removeFromBottom(34);named.setBounds(a);return;}
         for(auto* c:{&backend,&capture,&playback,&rate,&buffer}){
             auto row=a.removeFromTop(34);row.removeFromLeft(110);c->setBounds(row.reduced(0,3));
         }
         auto b=a.removeFromBottom(34);
-        close.setBounds(b.removeFromRight(86).reduced(2));apply.setBounds(b.removeFromRight(108).reduced(2));
+        apply.setBounds(b.removeFromRight(108).reduced(2));
         refresh.setBounds(b.removeFromRight(100).reduced(2));
     }
     void paint(juce::Graphics& g)override{
@@ -119,7 +122,7 @@ public:
         if(artwork){artwork->drawUtilityMetal(g,getLocalBounds());artwork->drawUtilityMetal(g,getLocalBounds().reduced(8,0).withTrimmedTop(44).withTrimmedBottom(48),true);}
         auto a=getLocalBounds().reduced(14);
         g.setColour(juce::Colour(0xffe2e9eb));g.setFont(juce::FontOptions(15.f,juce::Font::bold));
-        g.drawText(presetMode?"AUDIO I/O / NAMED PRESETS":"AUDIO I/O / DEVICE SETUP",a.removeFromTop(35).withTrimmedRight(150),juce::Justification::centredLeft,true);
+        g.drawText(presetMode?"AUDIO I/O / NAMED PRESETS":"AUDIO I/O / DEVICE SETUP",a.removeFromTop(35).withTrimmedRight(182),juce::Justification::centredLeft,true);
         if(presetMode)return;
         g.setFont(juce::FontOptions(12.f));g.setColour(juce::Colour(0xffb5c2c9));
         for(const auto* label:{"Backend","Capture","Playback","Sample rate","Buffer"})
@@ -138,7 +141,8 @@ private:
         if(next)named.read();else if(onInventory)onInventory();
     }
     juce::ComboBox backend,capture,playback,rate,buffer;
-    juce::TextButton refresh{"Refresh"},apply{"Apply"},close{"Close"};
+    juce::TextButton refresh{"Refresh"},apply{"Apply"};
+    armix::ui::FloatingCloseButton close{"Close Audio I/O"};
     juce::var inventory;juce::String pending,message,installed;bool separate=false;
     static void select(juce::ComboBox& box,const juce::String& name){
         for(int i=0;i<box.getNumItems();++i)if(box.getItemText(i)==name){box.setSelectedItemIndex(i,juce::dontSendNotification);return;}

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
+#include "../../src/ArSonFloatingCloseButton.h"
 #include "NativeMidiScalarOwner.h"
 #include "GraphicEq31Core.h"
 #include "FxSpsc.h"
@@ -549,7 +550,6 @@ public:
         addAndMakeVisible(power_);
 
         close_.setComponentID("geq31.close");
-        close_.setButtonText({}); // shared built-in FX vector close icon
         close_.setTooltip("Close Graphic EQ 31");
         close_.onClick=[this]{
             if(auto* window=dynamic_cast<juce::DocumentWindow*>(
@@ -917,22 +917,6 @@ private:
         void drawButtonBackground(juce::Graphics& g,juce::Button& button,
                                   const juce::Colour&,bool highlighted,bool down) override {
             auto r=button.getLocalBounds().toFloat().reduced(.6f);
-            if(button.getComponentID()=="geq31.close") {
-                // Approved /preview/ 24px close: navy face, red on hover/
-                // press, #607d8c border and 4px corner radius.
-                const auto top=down?juce::Colour(0xffef3e50):
-                    highlighted?juce::Colour(0xff633840):juce::Colour(0xff3e5866);
-                const auto bottom=down?juce::Colour(0xffc52d40):
-                    highlighted?juce::Colour(0xff48292f):juce::Colour(0xff293e4b);
-                g.setGradientFill(juce::ColourGradient(
-                    top,0.f,r.getY(),bottom,0.f,r.getBottom(),false));
-                g.fillRoundedRectangle(r,4.f);
-                g.setColour(down?juce::Colour(0xffee8b93):
-                            highlighted?juce::Colour(0xffb27078):
-                                        juce::Colour(0xff607d8c));
-                g.drawRoundedRectangle(r,4.f,1.f);
-                return;
-            }
             const bool active=button.getComponentID()=="geq31.host-bypass" &&
                               button.getToggleState();
             const auto top=active?juce::Colour::fromRGB(209,235,228):
@@ -947,28 +931,6 @@ private:
                        juce::Colour::fromRGB(115,132,138));
             g.drawRoundedRectangle(r,3.5f,1.f);
         }
-        void drawButtonText(juce::Graphics& g,juce::TextButton& button,
-                            bool highlighted,bool down) override {
-            if(button.getComponentID()!="geq31.close") {
-                juce::LookAndFeel_V4::drawButtonText(g,button,highlighted,down);
-                return;
-            }
-            // Exact shared built-in FX X path, from CSS
-            // --armix-floating-close-icon, scaled to 22/24px.
-            juce::Path x;
-            x.startNewSubPath(6.4f,19.f);
-            x.lineTo(5.f,17.6f);x.lineTo(10.6f,12.f);
-            x.lineTo(5.f,6.4f);x.lineTo(6.4f,5.f);
-            x.lineTo(12.f,10.6f);x.lineTo(17.6f,5.f);
-            x.lineTo(19.f,6.4f);x.lineTo(13.4f,12.f);
-            x.lineTo(19.f,17.6f);x.lineTo(17.6f,19.f);
-            x.lineTo(12.f,13.4f);x.closeSubPath();
-            g.setColour(juce::Colour(0xfff4f8fa));
-            g.fillPath(x,juce::AffineTransform::scale(22.f/24.f)
-                .translated((button.getWidth()-22.f)*.5f,
-                            (button.getHeight()-22.f)*.5f));
-        }
-
         void drawRotarySlider(juce::Graphics& g,int x,int y,int width,
                               int height,float /*position*/,float,float,
                               juce::Slider& slider) override {
@@ -1222,7 +1184,8 @@ private:
     std::unique_ptr<Attachment> levelAttachment_;
     std::vector<std::unique_ptr<Attachment>> attachments_;
     juce::ComboBox preset_;
-    juce::TextButton flat_,save_,power_,close_;
+    juce::TextButton flat_,save_,power_;
+    armix::ui::FloatingCloseButton close_{"Close Graphic EQ 31"};
     std::vector<UserPresetEntry> userPresets_;
     juce::String selectedUserId_;
     std::array<float,GraphicEq31Core::bandCount> savedUserBands_{};

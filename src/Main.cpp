@@ -16,6 +16,7 @@
 #include "NativeSessionToken.h"
 #include "ArSonMixStartupSplash.h"
 #include "ArSonWindowChrome.h"
+#include "ArSonFloatingCloseButton.h"
 #include "ArSonWindowResizeGeometry.h"
 #include "ArSonWindowPlacement.h"
 #include "NativeOwnedFloatingWindow.h"
@@ -291,7 +292,7 @@ private:
             callback(accepted);
         });
     }
-    armix::ui::MixerCaptionLookAndFeel caption_;
+    armix::ui::FloatingCaptionLookAndFeel caption_;
     Panel panel_;
     std::function<void(bool)> onChoice_;
 };
@@ -410,15 +411,21 @@ public:
           mixer_ (mixer), ownedEditor_(std::move(editorOwner))
     {
         auto* editor=ownedEditor_.get();
-        // Reverb-Sis retains its existing native editor/lease but owns
-        // its own compact faceplate chrome, like other built-in FX.
-        const bool reverbFaceplate=dynamic_cast<armix::builtin_fx::VocalReverbEditor*>(editor)!=nullptr;
-        if(reverbFaceplate) {
+        // Editors with their own shared faceplate Close get no second caption.
+        const bool editorHasClose=dynamic_cast<armix::builtin_fx::VocalReverbEditor*>(editor)!=nullptr||
+            dynamic_cast<armix::builtin_fx::GraphicEq31Editor*>(editor)!=nullptr;
+        const bool vendor=dynamic_cast<juce::AudioPluginInstance*>(editor->getAudioProcessor())!=nullptr;
+        if(editorHasClose) {
             setUsingNativeTitleBar(false);
             setTitleBarButtonsRequired(0,false);
             setTitleBarHeight(0);
+        } else if(!vendor) {
+            setUsingNativeTitleBar(false);
+            setLookAndFeel(&floatingCaption_);
+            setTitleBarButtonsRequired(closeButton,false);
+            setTitleBarHeight(32);
         } else {
-            setUsingNativeTitleBar (true);
+            setUsingNativeTitleBar(true);
             if(!editor->isResizable())
                 setTitleBarButtonsRequired(closeButton|minimiseButton,false);
         }
@@ -468,6 +475,7 @@ public:
     ~PluginEditorWindow() override {
         if(auto* editor=ownedEditor_.get())editor->removeMouseListener(this);
         clearContentComponent();
+        setLookAndFeel(nullptr);
         ownedEditor_.reset(); // unregister active editor before the lease is released
     }
     bool presentationConfirmed() {
@@ -477,6 +485,7 @@ public:
 private:
     juce::Component& mixer_; // ConsoleWindow outlives all editor windows.
     armix::ui::HostedAudioEditor ownedEditor_;
+    armix::ui::FloatingCaptionLookAndFeel floatingCaption_;
     bool everPresented_=false;
 };
 
@@ -19034,7 +19043,7 @@ public:
     void closeButtonPressed() override { setVisible (false); }
 
 private:
-    armix::ui::MixerCaptionLookAndFeel caption_;
+    armix::ui::FloatingCaptionLookAndFeel caption_;
     struct Panel final : juce::Component
     {
         juce::String message;

@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#pragma once
+#include <juce_gui_basics/juce_gui_basics.h>
+
+namespace armix::ui {
+// Native counterpart of mixer-contextual-buttons.css ::after. Keep the
+// CSS polygon, logical hitbox and icon viewport in sync (see parity test).
+class FloatingCloseButton final : public juce::Button {
+public:
+    static constexpr int extent=24;
+    static constexpr float iconExtent=22.f;
+    static constexpr auto svgPath="M6.4,19L5,17.6L10.6,12L5,6.4L6.4,5L12,10.6L17.6,5L19,6.4L13.4,12L19,17.6L17.6,19L12,13.4L6.4,19Z";
+
+    explicit FloatingCloseButton(const juce::String& accessibleName="Close")
+        : Button(accessibleName) {
+        setTitle(accessibleName);
+        setWantsKeyboardFocus(true);
+        setMouseCursor(juce::MouseCursor::PointingHandCursor);
+    }
+
+    void paintButton(juce::Graphics& g,bool over,bool down) override {
+        const auto enabled=isEnabled();
+        const bool pressed=enabled&&down,hover=enabled&&over;
+        const auto face=getLocalBounds().toFloat();
+        const auto top=pressed?0xffef3e50u:hover?0xff633840u:0xff3e5866u;
+        const auto bottom=pressed?0xffc52d40u:hover?0xff48292fu:0xff293e4bu;
+        const auto border=pressed?0xffee8b93u:hover?0xffb27078u:0xff607d8cu;
+        juce::Graphics::ScopedSaveState saved(g);
+        if(!enabled)g.beginTransparencyLayer(.55f);
+        g.setGradientFill(juce::ColourGradient(juce::Colour(top),0.f,1.f,
+                         juce::Colour(bottom),0.f,face.getBottom()-1.f,false));
+        g.fillRoundedRectangle(face,4.f);
+        g.setColour(juce::Colour(border));
+        g.drawRoundedRectangle(face.reduced(.5f),3.5f,1.f);
+        g.setColour(juce::Colour(pressed?0x904c0c17u:0x22ffffffu));
+        g.drawHorizontalLine(1,4.f,face.getRight()-4.f);
+        // Insets keep native focus visible even in clipped faceplates.
+        if(enabled&&hasKeyboardFocus(false)){
+            g.setColour(juce::Colour(0xffa2dce9u));
+            g.drawRoundedRectangle(face.reduced(2.f),2.f,1.f);
+        }
+        g.setColour(juce::Colour(0xfff4f8fau));
+        g.fillPath(icon_,juce::AffineTransform::scale(iconExtent/24.f)
+                   .translated((face.getWidth()-iconExtent)*.5f,(face.getHeight()-iconExtent)*.5f));
+        if(!enabled)g.endTransparencyLayer();
+    }
+private:
+    // Parse once per UI instance, never on repaint.
+    const juce::Path icon_=juce::Drawable::parseSVGPath(svgPath);
+};
+} // namespace armix::ui
+
+namespace armix::ui {
+// Use a JUCE-owned caption button, not an overlay on an OS close button.
+// JUCE still owns window-drag, keyboard shortcuts and Close dispatch.
+class FloatingCaptionLookAndFeel final : public juce::LookAndFeel_V4 {
+public:
+    juce::Button* createDocumentWindowButton(int kind) override {
+        if(kind==juce::DocumentWindow::closeButton)return new FloatingCloseButton;
+        return juce::LookAndFeel_V4::createDocumentWindowButton(kind);
+    }
+    void positionDocumentWindowButtons(juce::DocumentWindow& window,int x,int y,int w,int h,
+        juce::Button* min,juce::Button* max,juce::Button* close,bool onLeft) override {
+        // Keep all other caption sizing/positioning under JUCE ownership.
+        juce::LookAndFeel_V4::positionDocumentWindowButtons(window,x,y,w,h,min,max,close,onLeft);
+        if(close!=nullptr){
+            constexpr auto size=FloatingCloseButton::extent;
+            close->setBounds(onLeft?x+6:x+w-size-6,y+(h-size)/2,size,size);
+            close->setWantsKeyboardFocus(true); // DocumentWindow defaults caption buttons to mouse-only
+        }
+    }
+};
+} // namespace armix::ui

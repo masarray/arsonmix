@@ -4,6 +4,7 @@
 #include "NativeCrosspointMatrix.h"
 #include "NativePhysicalPinMatrix.h"
 #include "NativePanelLook.h"
+#include "../ArSonFloatingCloseButton.h"
 
 namespace armix::native_mixer {
 // Modeless, virtualised route overview. Reuses the bank's exact same menu,
@@ -13,8 +14,6 @@ public:
     explicit NativeRoutingMatrix(NativeMixerBank& owner):bank(owner),crosspoints(owner),physicalPins(owner){
         setOpaque(true);setLookAndFeel(&look);
         addAndMakeVisible(close);
-        close.setColour(juce::TextButton::buttonColourId,juce::Colour(0xff334249));
-        close.setColour(juce::TextButton::textColourOffId,juce::Colour(0xffe0e9ed));
         close.onClick=[this]{hide();};
         addAndMakeVisible(view);view.setColour(juce::TextButton::buttonColourId,juce::Colour(0xff334249));
         addChildComponent(crosspoints);addChildComponent(physicalPins);
@@ -46,7 +45,7 @@ public:
     void visibilityChanged()override{if(!isShowing())stopTimer();}
     void resized()override{
         auto area=getLocalBounds().reduced(8,0);
-        auto bar=area.removeFromTop(40);close.setBounds(bar.removeFromRight(68).reduced(2,7));
+        auto bar=area.removeFromTop(40);close.setBounds(bar.removeFromRight(24).withSizeKeepingCentre(24,24));bar.removeFromRight(8);
         pinView.setBounds(bar.removeFromRight(116).reduced(3,7));view.setBounds(bar.removeFromRight(116).reduced(3,7));overview.setBounds(bar.removeFromRight(116).reduced(3,7));
         area.removeFromTop(2);area.removeFromBottom(36);table.setBounds(area);crosspoints.setBounds(area);physicalPins.setBounds(area);
         const auto width=juce::jmax(0,table.getWidth()-18);
@@ -62,9 +61,10 @@ public:
     }
 private:
     NativePanelLook look;
+    armix::ui::FloatingCloseButton close{"Close Routing Matrix"};
     NativeMixerBank& bank;
     std::vector<RoutingMatrixRow> rows;
-    juce::TextButton close{"CLOSE"},overview{"OVERVIEW"},view{"CROSSPOINTS"},pinView{"PIN MATRIX"};
+    juce::TextButton overview{"OVERVIEW"},view{"CROSSPOINTS"},pinView{"PIN MATRIX"};
     NativeCrosspointMatrix crosspoints;NativePhysicalPinMatrix physicalPins;bool crossMode=false,pinMode=false;
     void setView(int mode){
         crossMode=mode==1;pinMode=mode==2;table.setVisible(mode==0);crosspoints.setVisible(crossMode);physicalPins.setVisible(pinMode);

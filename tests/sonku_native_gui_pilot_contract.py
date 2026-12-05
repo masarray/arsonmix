@@ -279,9 +279,13 @@ print("V2.4 machined slot and photographic face geometry source guard PASS")
 # V2.5 owner refinement: four existing arc passes, no new blur, same icon footprint.
 assert '0x63d5ee).withAlpha(.18f)' in skin and '0x54bfda).withAlpha(.46f)' in skin
 assert '0xe0fbff).withAlpha(.72f)' in skin
-assert 'icon.startNewSubPath(cx-6.1875f,cy-6.1875f)' in skin
+chrome=(ROOT/"src/ArSonFloatingCloseButton.h").read_text(encoding="utf-8")
+approved=(ROOT/"site/preview-v2/assets/mixer-contextual-buttons.css").read_text(encoding="utf-8")
+icon=chrome.split('svgPath="',1)[1].split('"',1)[0]
+assert icon in approved and 'center / 22px 22px' in approved
+assert 'FloatingCloseButton closeButton_' in h and 'sonku.close' not in skin
 assert 'g.strokePath(icon,juce::PathStrokeType(1.7f' in skin
-assert 'headerIconButtonSize=26' in skin and 'closeButton_.setBounds(856,8,iconSize,iconSize)' in h
+assert 'headerIconButtonSize=26' in skin and 'closeButton_.setBounds(856+(iconSize-FloatingCloseButton::extent)/2' in h
 assert 'baselineTop' not in skin and '0x78bfce' not in skin
 assert 'italicFont(13.f)' in h
 print("V2.5 bounded LED arc and vector header icon source guard PASS")
@@ -290,7 +294,7 @@ print("V2.5 bounded LED arc and vector header icon source guard PASS")
 assert 'panelCornerRadius=7.f' in skin and 'panel.addRoundedRectangle(578.f,123.f,304.f,400.f,radius)' in h
 assert 'g.reduceClipRegion(panel)' in h
 assert 'PowerVisualState' in skin and 'state_.rackOff?PowerState::rackOff' in h
-assert '0xef3e50,0xc52d40,0xee8b93,0xffffff' in skin and '0x633840,0x48292f,0xb27078,0xffffff' in skin
+assert all('0xff'+value in chrome and '#'+value in approved.replace('%23','#') for value in ('ef3e50','c52d40','ee8b93','633840','48292f','b27078','f4f8fa'))
 assert '0x335c51,0x204539,0x428969,0x76f0b9' in skin
 print("V2.6 restrained LED, shared rounded panel and semantic header source guard PASS")
 

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
+#include "../ArSonFloatingCloseButton.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <algorithm>
 #include <array>
@@ -73,6 +74,7 @@ public:
         status.setFont(juce::FontOptions(11.f));status.setColour(juce::Label::textColourId,juce::Colour(0xff9cabb2));
         scanningNow=scanning;
         for(auto* c:std::array<juce::Component*,7>{&heading,&search,&kind,&list,&status,&add,&cancel})addAndMakeVisible(*c);
+        addAndMakeVisible(captionClose);captionClose.onClick=[this]{close();};
         search.onTextChange=[this]{refresh();};kind.onChange=[this]{refresh();};
         search.onReturnKey=[this]{commit(list.getSelectedRow());};
         add.onClick=[this]{commit(list.getSelectedRow());};
@@ -82,7 +84,8 @@ public:
     ~NativeFxCatalogPicker() override {list.setModel(nullptr);}
     void resized() override {
         auto area=getLocalBounds().reduced(8);
-        heading.setBounds(area.removeFromTop(22));area.removeFromTop(3);
+        auto title=area.removeFromTop(24);captionClose.setBounds(title.removeFromRight(24));
+        heading.setBounds(title.withTrimmedRight(8));area.removeFromTop(1);
         auto filters=area.removeFromTop(26);kind.setBounds(filters.removeFromRight(104));filters.removeFromRight(5);search.setBounds(filters);
         area.removeFromTop(5);auto bottom=area.removeFromBottom(27);area.removeFromBottom(4);
         cancel.setBounds(bottom.removeFromRight(64));bottom.removeFromRight(4);add.setBounds(bottom.removeFromRight(64));
@@ -96,6 +99,7 @@ private:
     std::function<void(juce::String)> onChoose;
     juce::Label heading,status;
     juce::TextEditor search;juce::ComboBox kind;juce::ListBox list;
+    armix::ui::FloatingCloseButton captionClose{"Close FX catalog"};
     juce::TextButton add{"Add"},cancel{"Cancel"};
     bool scanningNow=false,submitted=false;
     int getNumRows() override{return int(filtered.size());}

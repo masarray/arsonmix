@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "NativeMixerPilotWindow.h"
 #include "NativeAuxiliaryPanels.h"
+#include "NativeAuxiliaryWindow.h"
 #include "NativePlayerPanel.h"
 #include "NativeMidiPanel.h"
 #include <chrono>
@@ -13,6 +14,44 @@ using namespace armix::native_mixer;
 static void check(bool ok,const char* message){if(!ok){std::cerr<<message<<"\n";std::exit(1);}}
 int runBankProbe(int argc,char** argv){
     juce::ScopedJuceInitialiser_GUI gui;
+    {
+        using armix::ui::FloatingCloseButton;
+        class CaptionProbe final : public juce::DocumentWindow {
+        public:
+            CaptionProbe() : DocumentWindow("Close probe",juce::Colour(0xff303539),closeButton,false) {
+                setUsingNativeTitleBar(false);setLookAndFeel(&look);
+                setTitleBarHeight(32);setBounds(0,0,320,100);resized();
+            }
+            ~CaptionProbe() override {setLookAndFeel(nullptr);}
+            void closeButtonPressed() override {++closed;}
+            armix::ui::FloatingCaptionLookAndFeel look;
+            int closed=0;
+        } window;
+        auto* b=dynamic_cast<FloatingCloseButton*>(window.getCloseButton());
+        check(b&&b->getWidth()==24&&b->getHeight()==24,"single 24px canonical caption close");
+        check(b->getTitle()=="Close"&&b->getWantsKeyboardFocus()&&b->getBounds().getCentreX()>280,
+              "caption close named, focusable and right aligned");
+        static_cast<juce::Component&>(window).userTriedToCloseWindow();
+        check(window.closed==1,"native window close routes to its existing callback");
+        // Coordinate transform at DPR=1 and 2: the SVG stays centered and
+        // state transitions recolor the face but never change the glyph.
+        juce::Image combined(juce::Image::RGB,144,48,true);
+        for(int state=0;state<3;++state) {
+            juce::Image raster(juce::Image::RGB,48,48,true);
+            juce::Graphics g(raster);g.addTransform(juce::AffineTransform::scale(2.f));
+            b->paintButton(g,state>0,state==2);
+            check(raster.getPixelAt(24,24)==juce::Colour(0xfff4f8fa),"exact canonical X ink and centre");
+            auto face=raster.getPixelAt(10,24);
+            check(state==0?face.getBlue()>face.getRed():face.getRed()>face.getBlue(),"caption state palette");
+            juce::Graphics panel(combined);panel.drawImageAt(raster,state*48,0);
+        }
+        if(argc>1){
+            auto file=juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(argv[1])).getSiblingFile("native-floating-close-states.png");
+            check(!file.exists()||file.deleteFile(),"remove prior close state raster");
+            juce::FileOutputStream stream(file);
+            check(stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(combined,stream),"save close state raster");
+        }
+    }
     {
         HardwareArtwork artwork;NativePerformancePanel perf(artwork);perf.setSize(850,410);
         juce::var command;perf.dispatch=[&](const auto& q){command=q;};

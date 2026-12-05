@@ -167,18 +167,8 @@ class OwnerOriginalSvgLayersTests(unittest.TestCase):
         self.assertEqual(hashlib.sha256(TEXTURE.read_bytes()).hexdigest(),TEXTURE_SHA256)
 
     def test_close_matches_approved_shared_fx_24px_language(self):
-        self.assertIn('close_.setButtonText({})',self.native)
+        self.assertIn('armix::ui::FloatingCloseButton close_',self.native)
         self.assertIn('close_.setBounds(r-41,16,24,24)',self.native)
-        self.assertIn('button.getComponentID()=="geq31.close"',self.native)
-        self.assertIn('juce::Colour(0xff3e5866)',self.native)
-        self.assertIn('juce::Colour(0xff293e4b)',self.native)
-        self.assertIn('juce::Colour(0xff633840)',self.native)
-        self.assertIn('juce::Colour(0xffc52d40)',self.native)
-        self.assertIn('juce::Colour(0xff607d8c)',self.native)
-        self.assertIn('juce::Colour(0xfff4f8fa)',self.native)
-        self.assertIn('juce::AffineTransform::scale(22.f/24.f)',self.native)
-        self.assertIn('x.lineTo(17.6f,19.f)',self.native)
-        self.assertNotIn('close_.setButtonText(juce::String::fromUTF8("×"))',self.native)
         self.assertIn('window->setVisible(false)',self.native)
 
     def test_thumb_index_reaches_real_major_ticks(self):

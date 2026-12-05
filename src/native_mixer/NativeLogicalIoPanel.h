@@ -2,6 +2,7 @@
 #pragma once
 #include "NativeMixerBank.h"
 #include "NativePanelLook.h"
+#include "../ArSonFloatingCloseButton.h"
 namespace armix::native_mixer {
 // One editor for both sides; only draft controls are local. Registry
 // data, pin inventory, admission and accepted state come from the bank.
@@ -9,7 +10,7 @@ class NativeLogicalIoPanel final:public juce::Component,private juce::Timer{
 public:
     explicit NativeLogicalIoPanel(NativeMixerBank& b):bank(b){
         setOpaque(true);setLookAndFeel(&look);panelTab(input,true);
-        for(auto* button:{&input,&output,&close,&add,&rename,&remove,&bind,&unbind,&assign,&clear,&primary,&send}){
+        for(auto* button:{&input,&output,&add,&rename,&remove,&bind,&unbind,&assign,&clear,&primary,&send}){
             addAndMakeVisible(*button);button->setColour(juce::TextButton::buttonColourId,juce::Colour(0xff26343a));button->setColour(juce::TextButton::textColourOffId,juce::Colour(0xffdce7eb));
         }
         for(auto* box:{&ports,&format,&left,&right,&channel,&destination}){
@@ -20,7 +21,7 @@ public:
         addAndMakeVisible(confirm);confirm.setColour(juce::ToggleButton::textColourId,juce::Colour(0xffdce7eb));
         panelPrimary(bind);panelPrimary(assign);
         input.onClick=[this]{side(false);};output.onClick=[this]{side(true);};
-        close.onClick=[this]{hide();};
+        addAndMakeVisible(close);close.onClick=[this]{hide();};
         const auto changed=[this]{confirm.setToggleState(false,juce::dontSendNotification);update();};
         ports.onChange=[this]{loadPort();update();};format.onChange=changed;
         left.onChange=right.onChange=channel.onChange=destination.onChange=changed;
@@ -82,7 +83,7 @@ public:
     }
     void resized()override{
         auto a=getLocalBounds().reduced(8,0);auto top=a.removeFromTop(40);
-        close.setBounds(top.removeFromRight(68).reduced(2,7));output.setBounds(top.removeFromRight(112).reduced(3,7));input.setBounds(top.removeFromRight(116).reduced(3,7));
+        close.setBounds(top.removeFromRight(24).withSizeKeepingCentre(24,24));top.removeFromRight(8);output.setBounds(top.removeFromRight(112).reduced(3,7));input.setBounds(top.removeFromRight(116).reduced(3,7));
         const int col=(getWidth()-52)/2,x=20,x2=x+col+12;
         const int portW=col*51/100,nameW=col*29/100;
         ports.setBounds(x,95,portW-6,28);name.setBounds(x+portW,95,nameW-6,28);format.setBounds(x+portW+nameW,95,col-portW-nameW,28);
@@ -117,12 +118,13 @@ public:
     }
 private:
     NativePanelLook look;
+    armix::ui::FloatingCloseButton close{"Close Logical I/O"};
     static void split2(juce::Rectangle<int> a,juce::Component& l,juce::Component& r){auto b=a.removeFromLeft(a.getWidth()/2);l.setBounds(b.withTrimmedRight(3));r.setBounds(a.withTrimmedLeft(3));}
     static void split3(juce::Rectangle<int> a,juce::Component& l,juce::Component& m,juce::Component& r){auto b=a.removeFromLeft(a.getWidth()/3);l.setBounds(b.withTrimmedRight(4));b=a.removeFromLeft(a.getWidth()/2);m.setBounds(b.reduced(2,0));r.setBounds(a.withTrimmedLeft(4));}
     NativeMixerBank& bank;bool isOutput=false;juce::String key,logicalRevision;
     std::uint64_t epoch=0,workspace=0,revision=0,roster=0;
     std::vector<juce::String> portIds,channelIds,destinationIds,pinLabels;std::vector<int> pinIds;
-    juce::TextButton input{"INPUTS"},output{"OUTPUTS"},close{"CLOSE"},add{"ADD"},rename{"RENAME"},remove{"REMOVE"},bind{"BIND"},unbind{"UNBIND"},assign{"ASSIGN"},clear{"CLEAR"},primary{"PRIMARY"},send{"SEND"};
+    juce::TextButton input{"INPUTS"},output{"OUTPUTS"},add{"ADD"},rename{"RENAME"},remove{"REMOVE"},bind{"BIND"},unbind{"UNBIND"},assign{"ASSIGN"},clear{"CLEAR"},primary{"PRIMARY"},send{"SEND"};
     juce::ComboBox ports,format,left,right,channel,destination;
     juce::TextEditor name;juce::ToggleButton confirm{"Confirm hardware destination / update assigned channels"};
     static juce::String selected(const std::vector<juce::String>& ids,int i){return i>=0&&std::size_t(i)<ids.size()?ids[std::size_t(i)]:juce::String{};}
