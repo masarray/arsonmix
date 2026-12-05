@@ -2,7 +2,7 @@
 # Opt-in FAT ONLY: two genuine historical ArSonMix releases, update,
 # rollback, user-data retention. Not used by the low-cost PR smoke path.
 # This requires a disposable GitHub Windows runner, NEVER a user PC.
-param([string]$CandidateInstaller="",[string]$CandidateSource="",[switch]$M9Beta)
+param([string]$CandidateInstaller="",[string]$CandidateSource="",[switch]$M9Beta,[switch]$QualificationOnly)
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 if($env:GITHUB_ACTIONS -cne 'true' -or
@@ -28,10 +28,19 @@ $releaseHeaders=@{
 $repo='masarray/arsonmix'
 $bridge=[bool]$CandidateInstaller
 $candidateTag=if($M9Beta){'v0.5.0-beta.1'}else{'v0.5.0-alpha.34'}
+$candidateRef="releases/alpha/$candidateTag"
+$candidateLabel=$candidateTag
+if($QualificationOnly){
+    if(-not $M9Beta -or $env:ARMIX_RELEASE_TAG){
+        throw 'Qualification-only mode requires an untagged M9 candidate'
+    }
+    $candidateRef='qualification/m9-beta-windows-rc'
+    $candidateLabel='untagged M9 Windows qualification'
+}
 if($bridge -or $CandidateSource -or $M9Beta){
     if(-not $bridge -or $CandidateSource -cnotmatch '^[a-f0-9]{40}$' -or
        $CandidateSource -cne $env:GITHUB_SHA -or
-       $env:GITHUB_REF_NAME -cne "releases/alpha/$candidateTag" -or
+       $env:GITHUB_REF_NAME -cne $candidateRef -or
        $env:GITHUB_REPOSITORY -cne $repo){
         throw 'Exact ArSonMix release source required for installer migration FAT'
     }
@@ -144,8 +153,8 @@ try {
         $baselineTag=$downloaded[0].tag
         Run-Silent $downloaded[0].installer "$baselineTag initial"
         Verify-Installed $downloaded[0].sha "$baselineTag initial"
-        Run-Silent $CandidateInstaller "$candidateTag upgrade"
-        Verify-Installed $CandidateSource "$candidateTag upgrade"
+        Run-Silent $CandidateInstaller "$candidateLabel upgrade"
+        Verify-Installed $CandidateSource "$candidateLabel upgrade"
         $installedUpdater=Join-Path $install 'ArSonMixAutoUpdate.ps1'
         if((Get-FileHash -LiteralPath $installedUpdater -Algorithm SHA256).Hash -cne
            (Get-FileHash -LiteralPath 'installer/ArSonMixAutoUpdate.ps1' -Algorithm SHA256).Hash){
