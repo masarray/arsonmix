@@ -1,0 +1,154 @@
+name: RappSon M6A lean vocal candidate
+on:
+  push:
+    branches: [rappson/m6-lean-vocal]
+    paths:
+      - 'tools/rappson/**'
+      - 'engine/builtin_fx/HarmonyPitchSynchronous.h'
+      - '.github/workflows/rappson-m6-lean.yml'
+permissions:
+  contents: read
+concurrency:
+  group: rappson-m6-lean-vocal
+  cancel-in-progress: true
+jobs:
+  expressive-transitions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Independent transition, portamento, output-pitch and seam ablation
+        run: |
+          set -o pipefail
+          mkdir -p expressive-qa
+          c++ -std=c++20 -O3 -Wall -Wextra -Werror tools/rappson/expressive_test.cpp -o /tmp/expressive
+          /tmp/expressive | tee expressive-qa/optimized.log
+          c++ -std=c++20 -O3 -Wall -Wextra -Werror tools/rappson/high_register_test.cpp -o /tmp/high-register
+          /tmp/high-register | tee expressive-qa/high-register.log
+          clang++ -std=c++20 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-omit-frame-pointer tools/rappson/expressive_test.cpp -o /tmp/expressive-san
+          /tmp/expressive-san | tee expressive-qa/sanitized.log
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: rappson-m6bc-expressive-evidence
+          path: expressive-qa/
+          if-no-files-found: warn
+  musical-intelligence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Causal phrase intent ablation (offline candidate only)
+        run: |
+          set -o pipefail
+          mkdir -p intent-qa
+          c++ -std=c++20 -O3 -Wall -Wextra -Werror tools/rappson/musical_intent_test.cpp -o /tmp/intent
+          /tmp/intent | tee intent-qa/intent.log
+          clang++ -std=c++20 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-omit-frame-pointer tools/rappson/musical_intent_test.cpp -o /tmp/intent-san
+          /tmp/intent-san | tee intent-qa/sanitized.log
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: rappson-m6b-phrase-intent-evidence
+          path: intent-qa/
+          if-no-files-found: warn
+  real-vocal-ablation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Paired sustained-vowel continuity and audition renders
+        run: |
+          c++ -std=c++20 -O3 -Wall -Wextra -Werror tools/rappson/musical_intent_render.cpp -o /tmp/rappson-intent-render
+          python3 tools/rappson/qualify_musical_intent.py /tmp/rappson-intent-render intent-real
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: rappson-m6b-real-vocal-ablation
+          path: intent-real/
+          if-no-files-found: warn
+  expressive-real-vocal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Three-way real-vocal transition and seam ablation
+        run: |
+          c++ -std=c++20 -O3 -Wall -Wextra -Werror tools/rappson/musical_intent_render.cpp -o /tmp/rappson-intent-render
+          python3 tools/rappson/qualify_expressive.py /tmp/rappson-intent-render expressive-real
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: rappson-m6bc-real-vocal-evidence
+          path: expressive-real/
+          if-no-files-found: warn
+  expressive-performance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Candidate versus compatibility and M6B CPU/memory qualification
+        run: |
+          set -o pipefail
+          mkdir -p expressive-perf
+          c++ -std=c++20 -O3 -DNDEBUG -Wall -Wextra -Werror tools/rappson/focused_benchmark.cpp -o /tmp/expressive-perf
+          /tmp/expressive-perf --expressive | tee expressive-perf/paired.csv
+          python3 tools/rappson/expressive_performance_summary.py expressive-perf/paired.csv expressive-perf/summary.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: rappson-m6bc-expressive-performance
+          path: expressive-perf/
+          if-no-files-found: warn
+  paired-qualification:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 9d13be1a4d32f756d7b555b763d69ffdc898302c
+          path: frozen-v056
+          persist-credentials: false
+      - name: Compatibility regression and lean paired benchmark
+        run: |
+          set -o pipefail
+          mkdir -p focus-qa
+          cmake -S tools/rappson -B build-rappson -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-rappson --parallel 2
+          ctest --test-dir build-rappson --output-on-failure --no-tests=error
+          c++ -std=c++20 -O3 -DNDEBUG -Wall -Wextra -Werror tools/rappson/focused_benchmark.cpp -o /tmp/rappson-focused
+          /tmp/rappson-focused --diagnostic | tee focus-qa/paired.csv
+          # Distinguish compiler rounding/association from a real DSP-path difference.
+          c++ -std=c++20 -O3 -DNDEBUG -Wall -Wextra -Werror -ffp-contract=off -fno-tree-vectorize tools/rappson/focused_benchmark.cpp -o /tmp/rappson-focused-scalar
+          /tmp/rappson-focused-scalar --diagnostic | tee focus-qa/scalar.csv
+          python3 tools/rappson/focused_summary.py focus-qa/paired.csv focus-qa/summary.json
+          python3 tools/rappson/focused_summary.py focus-qa/scalar.csv focus-qa/scalar-summary.json --scalar
+          # Original full-rack workload includes active pitch/throat, tube,
+          # compressor, ping-pong echo, mutate and state automation.
+          c++ -std=c++20 -O3 -DNDEBUG -Wall -Wextra -Werror -pthread frozen-v056/tools/rappson/performance_test.cpp -o /tmp/rappson-frozen
+          c++ -std=c++20 -O3 -DNDEBUG -Wall -Wextra -Werror -pthread tools/rappson/performance_test.cpp -o /tmp/rappson-compat
+          /tmp/rappson-frozen > focus-qa/frozen-rack.csv
+          /tmp/rappson-compat > focus-qa/compat-rack.csv
+          python3 tools/rappson/compare_frozen_rack.py focus-qa/frozen-rack.csv focus-qa/compat-rack.csv
+          clang++ -std=c++20 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-omit-frame-pointer tools/rappson/focused_benchmark.cpp -o /tmp/rappson-focused-sanitized
+          /tmp/rappson-focused-sanitized --diagnostic > focus-qa/sanitized.csv
+          python3 tools/rappson/focused_summary.py focus-qa/sanitized.csv focus-qa/sanitized-summary.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: rappson-m6a-lean-paired-evidence
+          path: focus-qa/
+          if-no-files-found: warn
