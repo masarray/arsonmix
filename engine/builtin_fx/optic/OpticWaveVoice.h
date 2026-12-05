@@ -41,7 +41,7 @@ class WaveVoice final {
  double ratio_=1,target_=1,alpha_=0,old_=0,next_=0;
  double sourceRate_=48000,period_=0;
  std::uint64_t phaseHolds_=0,phaseSlips_=0;
- float rho_=1,recoveryGain_=1,recoveryTarget_=1,recoveryAlpha_=1;
+ float rho_=1;
  Index clock_=0;
  int hop_=0,delay_=0,search_=0,coarse_=0,span_=0,stride_=0,phase_=0;
  bool ready_=false,started_=false,fault_=false;
@@ -159,34 +159,6 @@ class WaveVoice final {
    }
   }
   return 0.;
- }
- // Source-clock envelope recovery: do not re-anchor a periodic or
- // nonperiodic waveform. Estimate the energy of the already-selected
- // overlap, and restore only a severe, locally varying deficit, with
- // a bounded smooth stereo-common gain. No silent-carrier amplification.
- void planRecovery()noexcept{
-  recoveryTarget_=1.f;
-  constexpr double moderate=1.4142135623730951;
-  const bool up=ratio_>moderate+1.e-8&&ratio_<1.85&&target_>moderate+1.e-8&&target_<1.85;
-  const bool down=ratio_<=.65&&target_<=.65&&period_==0.&&rho_<.50f;
-  if(!(up||down)||std::abs(ratio_-target_)>=.005||clock_<delay_||old_==next_||
-     (grainValid_&&clock_+hop_>grainStart_&&clock_<=grainEnd_))return;
-  constexpr int points=8;
-  const double nominal=double(clock_-delay_);
-  float wanted=0,estimated=0,hi=0,lo=1.e9f;
-  for(int j=0;j<points;++j){
-   const float t=(j+.5f)/points,w=t*t*(3-2*t),v=1-w;
-   const float e=energyAt(nominal+t*hop_);
-   const float a=energyAt(old_+ratio_*t*hop_),b=energyAt(next_+ratio_*t*hop_);
-   const float cross=2*rho_*v*w;
-   estimated+=(v*v*a+w*w*b+cross*std::sqrt(std::max(0.f,a*b)))/std::max(.5f,v*v+w*w+cross);
-   wanted+=e;hi=std::max(hi,e);lo=std::min(lo,e);
-  }
-  // Integrated hop energy, not an instantaneous inverse envelope.
-  // Only restore a non-silent, pronounced deficit; never attenuate
-  // normal vowels or compensate for a missing carrier.
-  if(hi>1.e-5f&&hi>4*std::max(lo,1.e-8f)&&estimated>.06f*wanted&&estimated<.50f*wanted)
-   recoveryTarget_=std::min(1.6f,std::sqrt(wanted/estimated));
  }
  void splice()noexcept{
   old_=next_;const double nominal=double(clock_-delay_);
@@ -428,7 +400,6 @@ public:
    for(int j=0;j<T;++j)dst[j]/=float(sum);
   }
   sourceRate_=rate;period_=0;phaseHolds_=phaseSlips_=0;
-  recoveryGain_=recoveryTarget_=1.f;recoveryAlpha_=float(-std::expm1(-1./(rate*.003)));
   ratio_=target_=1;alpha_=-std::expm1(-1./(rate*.012));clock_=phase_=0;old_=next_=-delay_;rho_=1;fault_=started_=false;ready_=true;return true;
  }
  int latencySamples()const noexcept{return ready_?delay_:0;}
@@ -458,7 +429,7 @@ public:
    }else if(brightSamples_!=0){brightSamples_=0;brightLo1_={};brightLo2_={};brightState_=0;}
    observeEvent(l[i],r[i]);
    if(++envelopeClock_>=envelopeStride_)envelopeClock_=0;
-   if(phase_==0){splice();planRecovery();started_=true;}
+   if(phase_==0){splice();started_=true;}
    // Complementary smooth crossfade, with correlation-aware energy
    // normalization for uncorrelated material. Never sum dry implicitly.
    const float t=float(phase_)/float(hop_-1);const float w=t*t*(3-2*t),v=1-w;
@@ -476,11 +447,6 @@ public:
      const float norm=1.f/std::sqrt(std::max(.5f,v*v+w*w+2*rho_*v*w));
      l[i]=fault_?0.f:norm*(v*a+w*c);r[i]=fault_?0.f:norm*(v*b+w*d);
     }
-   }
-   if(recoveryGain_!=1.f||recoveryTarget_!=1.f){
-    recoveryGain_+=recoveryAlpha_*(recoveryTarget_-recoveryGain_);
-    if(std::abs(recoveryGain_-recoveryTarget_)<1.e-5f)recoveryGain_=recoveryTarget_;
-    l[i]*=recoveryGain_;r[i]*=recoveryGain_;
    }
    if(grainValid_){
     if(clock_>grainEnd_)grainValid_=false;
