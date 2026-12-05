@@ -38,32 +38,30 @@ public:
         motion_=run_>=2&&std::abs(n-anchor_)>.75f?Motion::glide:reversal_>0?Motion::vibrato:Motion::steady;
         const float distance=std::abs(n-anchor_);
         const int nearest=int(std::lround(n));
-        if(nearest!=anchor_&&distance>.70f){
-            // Passing the half-step boundary is not evidence of a new note.
-            // Only a credible discontinuity or a settled arrival may
-            // change the discrete harmony; the contour remains audible.
+        if(nearest!=anchor_&&distance>.59f){
+            const int interval=std::abs(nearest-anchor_);
+            const bool confident=confidence>.84f;
             if(nearest!=pending_){
                 pending_=nearest;
-                startSettling(n);
-                stepped_=confidence>.84f&&std::abs(step)>.78f&&
-                    std::abs(n-float(nearest))<.20f;
-            }else if(std::abs(step)<.095f&&std::abs(n-float(nearest))<.24f){
-                const float low=std::min(settlingLow_,n),high=std::max(settlingHigh_,n);
-                if(high-low<=.13f){settlingLow_=low;settlingHigh_=high;++settled_;}
-                else{startSettling(n);stepped_=false;}
-            }else{startSettling(n);stepped_=false;}
-            const bool clearLeap=confidence>.84f&&std::abs(step)>1.45f&&distance>1.45f;
-            // Five frame intervals in a narrow band, not five adjacent
-            // small deltas that could accumulate along a vibrato crest.
-            // This adds no PCM lookahead. Use the fast path for a true
-            // discrete jump; a bent entry needs evidence of a new center.
-            if(clearLeap||settled_>=(stepped_?1:5)){
+                votes_=1;
+                stepped_=confident&&std::abs(step)>.49f&&std::abs(step-lastStep_)>.35f&&
+                    std::abs(n-float(nearest))<.42f;
+            }else ++votes_;
+            // Beyond the supported vibrato range, require corroboration
+            // but do not make a sung leap wait for pitch to become flat.
+            const bool clearLeap=confident&&distance>1.45f;
+            const bool sustainedLeap=confidence>.75f&&interval>=2&&votes_>=2;
+            const bool settledStep=stepped_&&votes_>=2&&std::abs(step)<.29f;
+            // Ambiguous adjacent contours need a persistent new center,
+            // not consecutive low slopes at a wide vibrato crest.
+            const bool clearCenter=confidence>.84f&&distance>1.01f&&votes_>=2;
+            if(clearLeap||sustainedLeap||clearCenter||settledStep||votes_>=8){
                 anchor_=nearest;
                 backing_.reset();
                 clearPending();
             }
         }else clearPending();
-        note_=n;
+        note_=n;lastStep_=step;
         if(std::abs(step)>.68f)backing_.reset();
         else backing_.observe(n-float(anchor_),seconds);
     }
@@ -104,11 +102,10 @@ public:
         return out;
     }
 private:
-    void startSettling(float n) noexcept {settled_=0;settlingLow_=settlingHigh_=n;}
-    void clearPending() noexcept {pending_=-1;settled_=0;stepped_=false;}
-    int anchor_=-1,pending_=-1,settled_=0,misses_=0,direction_=0,run_=0,reversal_=0;
+    void clearPending() noexcept {pending_=-1;votes_=0;stepped_=false;}
+    int anchor_=-1,pending_=-1,votes_=0,misses_=0,direction_=0,run_=0,reversal_=0;
     bool stepped_=false;
-    float note_=0.f,settlingLow_=0.f,settlingHigh_=0.f;
+    float note_=0.f,lastStep_=0.f;
     Motion motion_=Motion::unvoiced;
     HarmonyBackingExpression backing_{};
     std::array<float,3> registers_{-1000.f,-1000.f,-1000.f};

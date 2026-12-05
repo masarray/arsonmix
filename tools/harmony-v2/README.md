@@ -201,3 +201,41 @@ candidate should transport timestamped, confidence-gated chord evidence on
 an existing authorized route, revert to manual Key/Scale on invalid/lost
 evidence, and test distinct voicings over the same lead and different chord
 progressions. No corresponding public control has been added here.
+
+### Phrasing check on independent annotated vocals
+
+The narrow-band slow-vibrato gate above was too conservative on real
+short and moving notes. The current policy uses corroborated larger
+leaps, a near-note acceleration followed by a confirmed step, and longer
+same-destination evidence only for ambiguous adjacent contours. Clean
+steps still commit quickly; the 3–7 Hz, 24-phase stress gate and actual
+3.5 Hz five-rate renderer remain mandatory. Decision latency on ambiguous
+wet note transitions is distinct from lead PCM latency (still zero added).
+
+An offline engineering comparison used all 40 clips of
+[Vocadito v3](https://zenodo.org/records/5578807) (Bittner et al.;
+CC BY 4.0, archive MD5 dea40fd18f14d899643c4ba221b33a46).
+Same compiler, starting gain, manual Key/Scale and V2 route in both arms.
+Measure only fairly settled frames where both note annotations agree and
+voiced F0 is near that note; apply the same 45 ms observation offset in
+both arms. With 68,694 tracked eligible frames, Beta.1 had 59,877 anchor
+matches (87.16%), the former expression draft 35,404 (51.54%), and the
+revised contour policy 59,596 (86.76%). This is an engineering check on an
+independent recorded corpus; these annotations do not define the correct
+backing arrangement or an audible-quality ranking. It does not substitute
+for the owner's level-matched musical audition. No dataset audio is
+vendored or distributed with the plugin.
+
+To repeat the corpus comparison locally, build `verify_phrase_ab.cpp`
+with C++20 against each checkout's `engine/builtin_fx/harmony_v2` include
+directory (Beta.1 and this candidate). With Python 3.11+ and NumPy, pass the
+licensed archive downloaded separately and both executables:
+
+```sh
+python scripts/harmony_v2_phrase_ab.py --archive vocadito.zip \
+  --beta ./harmony-beta --candidate ./harmony-candidate --out ./phrase-evidence
+```
+
+The audit writes numerical reports, not audio, by default. Per-clip
+outliers still warrant listening, even when aggregate note agreement is
+within the paired baseline tolerance.
