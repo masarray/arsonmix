@@ -14,6 +14,9 @@ class WaveVoice final {
  std::array<std::array<float,Size>,2> ring_{};
  std::array<float,Size> mono_{},side_{};
  std::array<float,128> reference_{};
+ std::array<float,512> envelope_{}; // 2 kHz causal source-energy history
+ float envelopeState_=0.f,envelopeAlpha_=1.f;
+ int envelopeStride_=1,envelopeClock_=0;
  double ratio_=1,target_=1,alpha_=0,old_=0,next_=0;
  float rho_=1;
  Index clock_=0;
@@ -25,6 +28,12 @@ class WaveVoice final {
   const auto& lane=side?side_:mono_;
   const auto at=[&](Index n){return n<0?0.f:lane[std::size_t(n)&Mask];};
   return at(i)+(at(i+1)-at(i))*f;
+ }
+ float energyAt(double source)const noexcept{
+  if(source<0.)return 0.f;
+  const double at=source/envelopeStride_;const auto i=Index(at);const float f=float(at-i);
+  const float a=envelope_[std::size_t(i)&511],b=envelope_[std::size_t(i+1)&511];
+  return a+(b-a)*f;
  }
  const float* kernel(int c,int p)const noexcept{return table_.data()+(c*(P+1)+p)*T;}
  std::array<float,C*(P+1)*T> table_{};
@@ -78,6 +87,46 @@ class WaveVoice final {
   // always have the requested speed. Prefer the nominal source clock
   // on noise/attacks rather than jumping to accidental matches.
   if(q<.52f){best=0;q=score(nominal);}
+  // On weakly periodic attacks, waveform correlation alone may choose
+  // an unrelated part of the source with similar sign patterns. Compare
+  // the predicted overlap energy contour with the nominal source clock.
+  // All samples still pass through the requested varispeed renderer.
+  if(q<.94f){
+   constexpr int points=6;
+   std::array<float,points> wanted{},outgoing{},weights{};
+   float lo=1.e9f,hi=0.f,oldLo=1.e9f,oldHi=0.f;
+   for(int j=0;j<points;++j){
+    const float t=(j+.5f)/points;const double at=t*hop_;
+    wanted[j]=energyAt(nominal+at);outgoing[j]=energyAt(old_+ratio_*at);
+    weights[j]=t*t*(3-2*t);
+    lo=std::min(lo,wanted[j]);hi=std::max(hi,wanted[j]);
+    oldLo=std::min(oldLo,outgoing[j]);oldHi=std::max(oldHi,outgoing[j]);
+   }
+   if(std::max(hi,oldHi)>1.e-6f&&(hi>4*std::max(lo,1.e-8f)||oldHi>4*std::max(oldLo,1.e-8f))){
+    auto mismatch=[&](double x,float similarity){
+     float error=0,energy=0;
+     for(int j=0;j<points;++j){
+      const float w=weights[j],v=1-w;const double at=(j+.5)*hop_/points;
+      const float a=outgoing[j],b=energyAt(x+ratio_*at);
+      const float r=std::clamp(similarity,0.f,1.f);
+      const float predicted=(v*v*a+w*w*b+2*r*v*w*std::sqrt(std::max(0.f,a*b)))/std::max(.5f,v*v+w*w+2*r*v*w);
+      error+=std::abs(predicted-wanted[j]);energy+=predicted+wanted[j];
+     }
+     return error/std::max(energy,1.e-10f);
+    };
+    const float initial=mismatch(nominal+best,q);
+    int chosen=best;float chosenQ=q,chosenCost=initial,rank=initial-.15f*q;
+    auto envelopeConsider=[&](int d){
+     const float corr=score(nominal+d),cost=mismatch(nominal+d,corr);
+     const float value=cost-.15f*corr+.035f*float(std::abs(d))/search_;
+     if(value<rank){rank=value;chosen=d;chosenQ=corr;chosenCost=cost;}
+    };
+    for(int d=-search_;d<=search_;d+=coarse_)envelopeConsider(d);
+    const int center=chosen;
+    for(int d=std::max(-search_,center-coarse_);d<=std::min(search_,center+coarse_);++d)envelopeConsider(d);
+    if(chosenCost+.10f<initial){best=chosen;q=chosenQ;}
+   }
+  }
   double offset=best;
   // Fractional phase alignment only for strongly periodic pitch-up.
   // The low-register downshift experiment had a purity regression;
@@ -102,7 +151,9 @@ public:
   // At a splice: old continuation may reach nominal + search + (2-1)*hop + 2*span.
   if(delay_<=search_+hop_+2*span_+R+2||2*delay_+R>=Size)return false;
   for(auto& x:ring_)x.fill(0);
-  mono_.fill(0);side_.fill(0);
+  mono_.fill(0);side_.fill(0);envelope_.fill(0);
+  envelopeState_=0;envelopeClock_=0;envelopeStride_=std::max(1,int(std::lround(rate/2000.)));
+  envelopeAlpha_=float(-std::expm1(-1./(rate*.0015)));
   for(int c=0;c<C;++c)for(int p=0;p<=P;++p){const double cutoff=.94*(1.-.5*c/(C-1)),frac=double(p)/P;double sum=0;
    float* dst=table_.data()+(c*(P+1)+p)*T;
    for(int j=0;j<T;++j){const double x=j-R+1-frac;const double w=std::abs(x)>=R?0.:(std::abs(x)<1e-12?cutoff:std::sin(Pi*cutoff*x)/(Pi*x))*(.42+.5*std::cos(Pi*x/R)+.08*std::cos(2*Pi*x/R));dst[j]=float(w);sum+=w;}
@@ -117,6 +168,9 @@ public:
   if(!ready_||!l||!r||n<=0)return;
   for(int i=0;i<n;++i){
    const auto slot=std::size_t(clock_)&Mask;ring_[0][slot]=l[i];ring_[1][slot]=r[i];mono_[slot]=.5f*(l[i]+r[i]);side_[slot]=.5f*(l[i]-r[i]);
+   envelopeState_+=envelopeAlpha_*(.5f*(l[i]*l[i]+r[i]*r[i])-envelopeState_);
+   if(envelopeClock_==0)envelope_[std::size_t(clock_/envelopeStride_)&511]=envelopeState_;
+   if(++envelopeClock_>=envelopeStride_)envelopeClock_=0;
    if(phase_==0){splice();started_=true;}
    // Complementary smooth crossfade, with correlation-aware energy
    // normalization for uncorrelated material. Never sum dry implicitly.
