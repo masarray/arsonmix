@@ -38,7 +38,10 @@ def main():
     parser.add_argument("--anchor", action="store_true")
     parser.add_argument("--studio", action="store_true")
     parser.add_argument("--singer", action="store_true")
+    parser.add_argument("--angelic", action="store_true")
     args = parser.parse_args()
+    if args.angelic and not args.singer:
+        parser.error("--angelic requires --singer")
     if args.singer and not args.studio:
         parser.error('--singer requires --studio')
     if args.studio and not args.anchor:
@@ -159,5 +162,35 @@ def main():
             a1,b1,b2,a2=run(new,"--studio"),run(new,"--singer"),run(new,"--singer"),run(new,"--studio")
             ratios=[(b1[key][0]+b2[key][0])/(a1[key][0]+a2[key][0]) for key in a1]
             print(f"Singer Feel median cost ratio vs Studio Finish={statistics.median(ratios):.3f} (48 cases)")
+        if args.angelic:
+            # Profile 5 baseline predates profile 6. Use a separate binary
+            # from exact main, not the older Studio-only comparison above.
+            singer_sha = "cc1e1b3fda62e3e5e1ea16a955424381c01f300b"
+            try:
+                git("cat-file", "-e", singer_sha + "^{commit}")
+            except subprocess.CalledProcessError:
+                git("fetch", "--no-tags", "--depth=1", "origin", singer_sha)
+            singer_core = work / "singer-baseline"
+            for name in SOURCES:
+                p = singer_core / name
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_bytes(git("show", singer_sha + ":" + str(CORE / name)))
+            singer_bin = work / "singer"
+            compile_core(singer_core, singer_bin, True, True, True, True, True)
+            before = subprocess.check_output([str(singer_bin), "--pcm-singer"], text=True)
+            after = subprocess.check_output([str(new), "--pcm-singer"], text=True)
+            if len(before.splitlines()) != 20 or before != after:
+                raise RuntimeError("Singer Feel PCM fingerprint mismatch")
+            print("PASS Singer Feel PCM fingerprints: 20 cases")
+            a1,b1,b2,a2=run(new,"--singer"),run(new,"--angelic"),run(new,"--angelic"),run(new,"--singer")
+            ratios=[]
+            for key in sorted(a1):
+                fs,block,mode,count=key
+                a=statistics.mean([a1[key][0],a2[key][0]])
+                b=statistics.mean([b1[key][0],b2[key][0]])
+                p99=max(b1[key][1],b2[key][1])
+                ratios.append(b/a)
+                print(f"Angelic perf fs={fs} block={block} mode={mode} instances={count} singerP50={a:.2f} angelicP50={b:.2f} ratio={b/a:.3f} angelicP99={p99:.2f} budgetPct={100*p99/(block/fs*1e6):.2f}")
+            print(f"Angelic median cost ratio vs Singer Feel={statistics.median(ratios):.3f} (48 cases, non-gating)")
 if __name__ == "__main__":
     main()

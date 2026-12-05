@@ -492,6 +492,7 @@ void Engine::process(const float* inputLeft, const float* inputRight,
     const auto profile=s.musicalReturn?voicing_.load(std::memory_order_relaxed):0u;
     const bool anchor=profile>=3u;
     const bool angelic=profile==6u;
+    const bool exactEndpoint=angelic&&(requestedMix==0.f||requestedMix==1.f);
     if (requestedMix != s.cachedMix || anchor!=s.cachedAnchor || angelic!=s.cachedAngelic) {
         s.cachedMix = requestedMix;
         s.cachedAnchor=anchor;
@@ -628,6 +629,13 @@ void Engine::process(const float* inputLeft, const float* inputRight,
             s.smooth[p] += s.smoother * (target[p] - s.smooth[p]);
         s.currentDryGain += s.smoother*(s.targetDryGain-s.currentDryGain);
         s.currentWetGain += s.smoother*(s.targetWetGain-s.currentWetGain);
+        // Exponential float smoothing can stall short of unity (or approach
+        // zero through denormals). Settle only Angelic endpoints within a
+        // bounded sub -73 dB gain step; never change historical PCM.
+        if(exactEndpoint) {
+            if(std::abs(s.currentDryGain-s.targetDryGain)<.0002f)s.currentDryGain=s.targetDryGain;
+            if(std::abs(s.currentWetGain-s.targetWetGain)<.0002f)s.currentWetGain=s.targetWetGain;
+        }
         s.lateReturn += s.smoother*(s.targetLateReturn-s.lateReturn);
         // Fixed profiles skip morph updates; legacy preset recall stays clickless.
         if(profileMoving) {
@@ -864,11 +872,13 @@ void Engine::process(const float* inputLeft, const float* inputRight,
         // wet filters/ducking authoritative and all historical profiles exact.
         if(s.studioBlend>0.f)s.studioTone.process(wetL,wetR,s.studioBlend);
         const float mid = 0.5f * (wetL + wetR);
-        float side = 0.5f * (wetL - wetR) * width;
-        // Retain mono mid exactly; narrow only low-frequency wet side.
-        // A single causal one-pole, no new delay, no dry phase processing.
+        float side = 0.5f * (wetL - wetR);
+        // Filter the unscaled side, then apply Width. A changing Width must
+        // not be reintroduced by a filter's historical scaled-side state.
+        // Mono mid, dry and all historical profiles remain untouched.
         if(s.angelicBlend>0.f)
             side-=.65f*s.angelicBlend*s.angelicSideLow.process(side,s.angelicSideCoeff);
+        side*=width;
         const float loudness = std::max(std::fabs(inL), std::fabs(inR));
         const float envCoef = loudness > s.duckEnvelope ? s.envelopeAttack : s.envelopeRelease;
         s.duckEnvelope += envCoef * (loudness - s.duckEnvelope);

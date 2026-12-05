@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <vector>
 
 static void check(bool ok,const char* why) {
     if (!ok) {std::fprintf(stderr,"MIX/AIR FAILURE: %s\n",why);std::abort();}
@@ -628,7 +629,123 @@ static void angelicInsertQualification() {
     std::puts("PASS Angelic: 9 real insert endpoint/summing/partition/mono cases");
 }
 
+// Offline, time-invariant impulse probe (Duck=ModDepth=0). Not an
+// all-input phase guarantee or a perceptual rating. Report signed extrema
+// and fifth percentile of actual coherent mono transfer at 96 log points.
+static void angelicPhaseDensityQualification() {
+    using P=arverb::Parameter;
+    constexpr double pi=3.14159265358979323846;
+    const auto& preset=armix::builtin_fx::reverbSisFactoryPrograms.back();
+    for(int fs:{44100,48000,96000}) {
+        const int total=4*fs;
+        std::array<std::vector<double>,2> mono,side;
+        for(unsigned profile:{5u,6u}) {
+            const int k=int(profile-5);
+            mono[k].resize(total);side[k].resize(total);
+            arverb::Engine e;
+            for(std::size_t i=0;i<preset.values.size();++i)
+                e.setParameter(static_cast<P>(i),preset.values[i]);
+            e.setAlgorithm(static_cast<arverb::Algorithm>(preset.algorithm));
+            e.setVoicing(profile);e.setParameter(P::Mix,1.f);
+            e.setParameter(P::DuckAmount,0.f);e.setParameter(P::ModDepthMs,0.f);
+            e.prepare(fs,true);
+            std::array<float,128> l{},r{},a{},b{};
+            for(int pos=0;pos<total;pos+=128) {
+                l.fill(0.f);r.fill(0.f);if(pos==0)l[0]=r[0]=.5f;
+                int n=std::min(128,total-pos);
+                e.process(l.data(),r.data(),a.data(),b.data(),n);
+                for(int j=0;j<n;++j) {
+                    check(std::isfinite(a[j])&&std::isfinite(b[j]),"phase probe finite");
+                    mono[k][pos+j]=double(a[j])+b[j]; // normalized by .5 excitation
+                    side[k][pos+j]=double(a[j])-b[j];
+                }
+            }
+            check(mono[k][0]==0.&&side[k][0]==0.,"pure wet cold onset");
+            for(double mix:{.28,.50,.65}) {
+                const double dry=1.-mix*mix*mix;
+                const double q=std::clamp(2.*mix-1.,0.,1.);
+                const double wet=std::sin(pi*.5*mix)*(1.+.5*q*q*(3.-2.*q))/1.5;
+                std::array<double,96> db{};
+                for(std::size_t i=0;i<db.size();++i) {
+                    const double hz=100.*std::pow(80.,double(i)/(db.size()-1));
+                    const double w=2.*pi*hz/fs;
+                    // Goertzel-style backward Horner evaluation of H(z).
+                    const double co=std::cos(w),si=-std::sin(w);
+                    double re=0.,im=0.;
+                    for(int j=total-1;j>=0;--j) {
+                        const double next=mono[k][j]+co*re-si*im;
+                        im=si*re+co*im;re=next;
+                    }
+                    const double mag=std::hypot(dry+wet*re,wet*im)/dry;
+                    db[i]=20.*std::log10(std::max(mag,1e-12));
+                    check(std::isfinite(db[i]),"phase response finite");
+                }
+                std::sort(db.begin(),db.end());
+                std::printf("Angelic phase fs=%d profile=%u mix=%.2f minDb=%.3f p05Db=%.3f medianDb=%.3f maxDb=%.3f\n",
+                    fs,profile,mix,db.front(),db[4],db[48],db.back());
+            }
+            // Unweighted normalized echo density: fraction beyond one
+            // centered standard deviation / Gaussian expectation .31731.
+            for(int ms:{100,200,400,800}) {
+                const int begin=fs*ms/1000,n=fs/50;
+                double mean=0.,var=0.;
+                for(int j=0;j<n;++j)mean+=mono[k][begin+j];
+                mean/=n;
+                for(int j=0;j<n;++j){double x=mono[k][begin+j]-mean;var+=x*x;}
+                const double sd=std::sqrt(var/n);int beyond=0;
+                check(sd>0.,"nonzero tail density window");
+                for(int j=0;j<n;++j)if(std::abs(mono[k][begin+j]-mean)>sd)++beyond;
+                std::printf("Angelic density fs=%d profile=%u timeMs=%d ned=%.4f\n",
+                    fs,profile,ms,double(beyond)/n/.3173105079);
+            }
+        }
+        // At settled zero Width, filter state must not leak into stereo.
+        // Compare two independent identical engines at Width=0 vs 1.6;
+        // their mono sum must agree (up to float recombination rounding).
+        arverb::Engine narrow,wide;
+        for(auto* e:{&narrow,&wide}) {
+            for(std::size_t i=0;i<preset.values.size();++i)
+                e->setParameter(static_cast<P>(i),preset.values[i]);
+            e->setAlgorithm(arverb::Algorithm::Plate);e->setVoicing(6);
+            e->setParameter(P::Mix,.28f);
+            e->setParameter(P::Width,e==&narrow?0.f:1.6f);e->prepare(fs,true);
+        }
+        std::array<float,128> l{},r{},a{},b{},c{},d{};
+        double sideEnergy=0.;
+        for(int pos=0;pos<2*fs;pos+=128) {
+            for(int j=0;j<128;++j)l[j]=r[j]=float(.15*std::sin(2*pi*173*(pos+j)/fs));
+            narrow.process(l.data(),r.data(),a.data(),b.data(),128);
+            wide.process(l.data(),r.data(),c.data(),d.data(),128);
+            for(int j=0;j<128;++j) {
+                check(a[j]==b[j],"zero width exact mono for mono input");
+                check(std::abs(double(a[j])+b[j]-c[j]-d[j])<2e-6,"width independent mono sum");
+                sideEnergy+=double(c[j]-d[j])*(c[j]-d[j]);
+            }
+        }
+        check(sideEnergy>1e-8,"wide side actually present");
+    }
+    // Live Mix endpoint, not only cold prepare; test worst high-rate
+    // smoothing rounding and actual in-place PCM after a dense tail.
+    for(int fs:{8000,44100,48000,96000,192000}) {
+        arverb::Engine e;
+        e.setVoicing(6);e.setParameter(P::Mix,.65f);e.prepare(fs,true);
+        std::array<float,128> l{},r{};
+        for(int pass=0;pass<2;++pass) {
+            if(pass==1)e.setParameter(P::Mix,0.f);
+            for(int pos=0;pos<fs;pos+=128) {
+                l.fill(.125f);r.fill(-.1875f);
+                e.process(l.data(),r.data(),l.data(),r.data(),128);
+                if(pass==1&&pos>fs*3/4)
+                    for(int j=0;j<128;++j)
+                        check(l[j]==.125f&&r[j]==-.1875f,"automated Mix=0 exact dry");
+            }
+        }
+    }
+    std::puts("PASS Angelic phase diagnostics, width mono invariance, 5 live dry endpoints");
+}
+
 int main() {
+    angelicPhaseDensityQualification();
     angelicInsertQualification();
     singerPerformanceQualification();
     singerFeelQualification();

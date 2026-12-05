@@ -34,6 +34,9 @@ static int pcmFingerprint(unsigned profile=0) {
         if(profile==3)e.setVoicing(3);
 #ifdef ARVERB_STUDIO_BENCHMARK
         if(profile==4)e.setVoicing(4);
+#ifdef ARVERB_SINGER_BENCHMARK
+        if(profile==5)e.setVoicing(5);
+#endif
 #endif
 #endif
 #endif
@@ -88,6 +91,7 @@ int main(int argc,char** argv) {
     if(argc==2&&std::strcmp(argv[1],"--pcm-signature")==0)return pcmFingerprint(2);
     if(argc==2&&std::strcmp(argv[1],"--pcm-anchor")==0)return pcmFingerprint(3);
     if(argc==2&&std::strcmp(argv[1],"--pcm-studio")==0)return pcmFingerprint(4);
+    if(argc==2&&std::strcmp(argv[1],"--pcm-singer")==0)return pcmFingerprint(5);
     using Clock=std::chrono::steady_clock;
     using P=arverb::Parameter;
     constexpr int count=2048;
@@ -117,6 +121,7 @@ int main(int argc,char** argv) {
                 if(argc==2&&std::strcmp(argv[1],"--studio")==0)x.setVoicing(4);
 #ifdef ARVERB_SINGER_BENCHMARK
                 if(argc==2&&std::strcmp(argv[1],"--singer")==0)x.setVoicing(5);
+                if(argc==2&&std::strcmp(argv[1],"--angelic")==0)x.setVoicing(6);
 #endif
 #endif
 #endif

@@ -256,7 +256,7 @@ jobs:
         shell: bash
         run: |
           if [[ -f scripts/benchmark_reverb_sis_ab.py ]]; then
-            python scripts/benchmark_reverb_sis_ab.py --reference d1091783a5fc6cab9e8dd1653ec2ee27b0b538f5 --verify-pcm --signature --preserve-signature --anchor --studio --singer
+            python scripts/benchmark_reverb_sis_ab.py --reference d1091783a5fc6cab9e8dd1653ec2ee27b0b538f5 --verify-pcm --signature --preserve-signature --anchor --studio --singer --angelic
           fi
       - name: WaveShell JUCE 8 class-index regression (source-aware)
         shell: bash
