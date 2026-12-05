@@ -10,6 +10,9 @@
 #include "../engine/builtin_fx/AntiNoizProcessor.h"
 #include "../engine/builtin_fx/GraphicEq31Processor.h"
 #include "../engine/builtin_fx/ChannelHarmonyProcessor.h"
+#if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
+#include "../engine/builtin_fx/RappSonProcessor.h"
+#endif
 #if defined(ARMIX_NATIVE_ANTIVALS_CANDIDATE)
 #include "../engine/builtin_fx/AntiValsProcessor.h"
 #endif
@@ -175,6 +178,13 @@ inline constexpr std::array nativeBuiltInFx{
         "NATIVE_AV_UNSUPPORTED_AUDIO_FORMAT","NATIVE_AV_PREPARE_REJECTED",
         "NATIVE_AV_PREPARE_EXCEPTION","Saved AntiVals state rejected; graph unchanged",
         prepareNativeBuiltInFx<AntiValsProcessor>},
+#endif
+#if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
+    NativeBuiltInFx{RappSonProcessor::catalogIdentity,"RappSon Smart","Utility",true,32000.,192000.,
+        "NATIVE_RAPPSON_HOST_UNAVAILABLE","NATIVE_RAPPSON_DEVICE_CHANGED",
+        "NATIVE_RAPPSON_UNSUPPORTED_AUDIO_FORMAT","NATIVE_RAPPSON_PREPARE_OR_PDC_REJECTED",
+        "NATIVE_RAPPSON_PREPARE_EXCEPTION","Saved RappSon state rejected; graph unchanged",
+        prepareNativeBuiltInFx<RappSonProcessor>},
 #endif
     NativeBuiltInFx{ChannelHarmonyProcessor::catalogIdentity,"Harmonice","Utility",true,32000.,192000.,
         "NATIVE_HARMONY_HOST_UNAVAILABLE","NATIVE_HARMONY_DEVICE_CHANGED",
