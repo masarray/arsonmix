@@ -20,6 +20,7 @@ int runBankProbe(int argc,char** argv){
         public:
             CaptionProbe() : DocumentWindow("Close probe",juce::Colour(0xff303539),closeButton,false) {
                 setUsingNativeTitleBar(false);setLookAndFeel(&look);
+                setTitleBarButtonsRequired(closeButton,false);
                 setTitleBarHeight(32);setBounds(0,0,320,100);resized();
             }
             ~CaptionProbe() override {setLookAndFeel(nullptr);}
