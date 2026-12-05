@@ -108,6 +108,34 @@ class WaveVoice final {
     const float k=v+(w-v)*cw;const Index at=first+j;l+=k*raw(0,at);r+=k*raw(1,at);}
   }
  }
+ // Low-register selection is a bounded source analysis, not a wet/dry
+ // confidence gate. Use the first credible period (not a subharmonic).
+ bool lowRegister(double nominal,bool side)const noexcept{
+  const int step=2*stride_;
+  const double fs=double(hop_)/.008/step;
+  const int first=std::max(2,int(fs/450)),last=std::min(96,int(fs/55));
+  const int n=std::min(96,int(fs*.012));
+  const double begin=nominal-.006*hop_/.008;
+  if(begin-last*step<0)return false;
+  std::array<float,98> q{};double aa=0,ma=0;
+  std::array<float,96> x{};
+  for(int j=0;j<n;++j){const float z=mono(begin+j*step,side);x[j]=z;aa+=z*z;ma+=z;}
+  aa-=ma*ma/n;if(aa<1.e-7)return false;
+  float best=0;
+  for(int lag=first;lag<=last+1;++lag){
+   double ab=0,bb=0,mb=0;
+   for(int j=0;j<n;++j){const float z=mono(begin+(j-lag)*step,side);ab+=x[j]*z;bb+=z*z;mb+=z;}
+   ab-=ma*mb/n;bb-=mb*mb/n;
+   q[lag]=bb>1.e-8?float(ab/std::sqrt(aa*bb)):0.f;
+   if(lag<=last)best=std::max(best,q[lag]);
+  }
+  if(best<.68f)return false;
+  for(int lag=first+1;lag<=last;++lag){
+   if(q[lag]>=.68f&&q[lag]>=.88f*best&&q[lag]>=q[lag-1]&&q[lag]>q[lag+1])
+    return fs/lag<145.;
+  }
+  return false;
+ }
  void splice()noexcept{
   old_=next_;const double nominal=double(clock_-delay_);
   if(ratio_==1.&&target_==1.&&old_==nominal){next_=nominal;rho_=1;return;}
@@ -140,7 +168,7 @@ class WaveVoice final {
   // 3 ms of source at 0.5x. That is often just one flank of a low glottal
   // cycle. Add a longer correlation search when source bounds and stable
   // ratio permit; retain short-overlap correlation for actual crossfade.
-  if(ratio_<=.65&&target_<=.65&&std::abs(ratio_-target_)<.005&&q>=.45f){
+  if(ratio_<=.65&&target_<=.65&&std::abs(ratio_-target_)<.005&&q>=.45f&&lowRegister(nominal,side)){
    constexpr int cap=192;
    const int count=std::min(cap,3*span_/stride_);
    std::array<float,cap> ref{};
