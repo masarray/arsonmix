@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
+#include "../ChannelInstrumentIcons.h"
 #include "MixerHardwareGeometry.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "NativeMixerArtworkBinary.h"
@@ -191,13 +192,31 @@ inline void paintChannelIdentityPlate(juce::Graphics& g,juce::Rectangle<int> r,j
     g.setColour(juce::Colour(0x36ffffff));g.drawHorizontalLine(r.getY(),float(r.getX()),float(r.getRight()));
     g.setColour(juce::Colour(0x88000000));g.drawHorizontalLine(r.getBottom()-1,float(r.getX()),float(r.getRight()));
 }
+inline bool paintInstrumentIcon(juce::Graphics& g,const juce::String& id,
+                                juce::Rectangle<int> box,float pixels=15.f){
+    if(!id.startsWith("inst:"))return false;
+    const auto i=appearance::findInstrumentIcon(id.toRawUTF8());
+    if(i>=appearance::instrumentIcons.size())return false;
+    static const auto paths=[]{
+        std::array<juce::Path,appearance::instrumentIcons.size()> out;
+        for(std::size_t index=0;index<out.size();++index)
+            out[index]=juce::Drawable::parseSVGPath(appearance::instrumentIcons[index].svgPath);
+        return out;
+    }();
+    const float zoom=std::min(pixels,float(std::min(box.getWidth(),box.getHeight())))/24.f;
+    const auto center=box.toFloat().getCentre();
+    g.strokePath(paths[i],juce::PathStrokeType(1.65f*zoom,juce::PathStrokeType::curved,
+                juce::PathStrokeType::rounded),juce::AffineTransform::scale(zoom).translated(
+                    center.x-12.f*zoom,center.y-12.f*zoom));
+    return true;
+}
 inline void paintChannelIdentityHeader(juce::Graphics& g,juce::Rectangle<int> r,const ChannelIdentityFace& face){
     paintChannelIdentityPlate(g,r,face.accent);
     g.setColour(juce::Colour(0xfff3f9fb));g.setFont(juce::FontOptions(10.f,juce::Font::bold));
     g.drawText(face.badge,r.reduced(5).removeFromLeft(40),juce::Justification::centredLeft);
     g.setFont(juce::FontOptions(11.f,juce::Font::bold));
     auto label=r.reduced(5,0);
-    if(face.icon.isNotEmpty()){auto icon=label.removeFromRight(18);g.drawFittedText(face.icon,icon,juce::Justification::centred,1);}
+    if(face.icon.isNotEmpty()){auto icon=label.removeFromRight(18);if(!paintInstrumentIcon(g,face.icon,icon))g.drawFittedText(face.icon,icon,juce::Justification::centred,1);}
     g.drawFittedText(face.name,label.withTrimmedLeft(face.icon.isNotEmpty()?27:0),juce::Justification::centred,1);
 }
 inline void paintChannelIdentityFooter(juce::Graphics& g,juce::Rectangle<int> r,const ChannelIdentityFace& face){

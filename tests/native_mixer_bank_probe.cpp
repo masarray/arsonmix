@@ -796,8 +796,8 @@ int runBankProbe(int argc,char** argv){
         check(!ChannelIdentityDraft::read(fixture,"1"),"identity never resolves an ordinal alias");
         NativeChannelIdentityPanel panel;
         panel.begin(*draft);
-        check(panel.getWidth()==302&&panel.getHeight()==304&&panel.getNumChildComponents()==27,"native editable name, twelve icons, twelve colours, apply and cancel");
-        auto edit=*draft;edit.name="Backing Vocal";edit.color="#b92e41";edit.icon=armix::appearance::Store::icons()[3];
+        check(panel.getWidth()==302&&panel.getHeight()==304&&panel.getNumChildComponents()==45,"native editable name, legacy and instrument icons, colors and actions");
+        auto edit=*draft;edit.name="Backing Vocal";edit.color="#b92e41";edit.icon="inst:contrabass";
         check(store.apply(edit.request(),fixture).isEmpty(),"native identity request saves through canonical store");
         auto stale=*draft;stale.name="Stale draft";
         check(store.apply(stale.request(),fixture)=="STALE_CHANNEL_APPEARANCE_REVISION","stale editor cannot overwrite accepted values");
@@ -805,7 +805,28 @@ int runBankProbe(int argc,char** argv){
         root->setProperty("channelAppearance",reopened.snapshot(fixture.getProperty("graph",{})));
         const auto confirmed=ChannelIdentityDraft::read(fixture,edit.id);
         check(confirmed&&confirmed->sameValues(edit)&&confirmed->revision=="1","accepted readback survives store reopen");
-        panel.begin(*confirmed);
+        const auto stored=juce::JSON::parse(dir.getChildFile("channel-appearance.v1.json").loadFileAsString());
+        const auto row=stored.getProperty("entries",{})[0];
+        check(row.getProperty("icon",{}).toString()==armix::appearance::Store::icons()[4]&&
+            row.getProperty("instrumentIcon",{}).toString()=="inst:contrabass","old builds retain valid fallback");
+        for(const auto& icon:armix::appearance::instrumentIcons)
+            check(!juce::Drawable::parseSVGPath(icon.svgPath).isEmpty(),"every instrument has vector artwork");
+        auto image=juce::Image(juce::Image::ARGB,24,24,true);juce::Graphics iconGraphics(image);
+        iconGraphics.setColour(juce::Colours::white);
+        check(paintInstrumentIcon(iconGraphics,"inst:contrabass",{0,0,24,24},20.f),"resolved strip vector");
+        int visible=0;for(int y=0;y<24;++y)for(int x=0;x<24;++x)
+            if(image.getPixelAt(x,y).getAlpha()>0)++visible;
+        check(visible>=12,"instrument renders without emoji fonts");
+
+        auto legacyRename=*confirmed;legacyRename.name="String Bass";
+        auto oldRequest=legacyRename.request();
+        oldRequest.getDynamicObject()->removeProperty("iconSelectionExplicit");
+        oldRequest.getDynamicObject()->setProperty("icon",armix::appearance::Store::icons()[4]);
+        check(reopened.apply(oldRequest,fixture).isEmpty(),"old client can rename using fallback");
+        root->setProperty("channelAppearance",reopened.snapshot(fixture.getProperty("graph",{})));
+        const auto renamed=ChannelIdentityDraft::read(fixture,edit.id);
+        check(renamed&&renamed->icon=="inst:contrabass"&&renamed->name=="String Bass","old client does not clear instrument on rename");
+        panel.begin(*renamed);
         if(argc>1){
             auto image=panel.createComponentSnapshot(panel.getLocalBounds(),true,1.f);
             auto file=juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(argv[1])).getSiblingFile("native-channel-identity.png");

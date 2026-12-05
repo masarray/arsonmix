@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
+#include "../NativeChannelAppearanceStore.h"
 #include <juce_core/juce_core.h>
 #include <algorithm>
 #include <charconv>
@@ -156,7 +157,7 @@ struct MixerProjection {
             auto id=decimalId(a.getProperty("id",{}));if(!id)continue;
             auto color=a.getProperty("color","").toString();
             if(color.length()!=7||color[0]!='#'||!color.substring(1).containsOnly("0123456789abcdefABCDEF"))continue;
-            for(auto& c:p.channels)if(c.id==*id){c.color=color;c.icon=a.getProperty("icon","").toString();auto name=a.getProperty("name","").toString();if(name.isNotEmpty())c.name=name;break;}
+            for(auto& c:p.channels)if(c.id==*id){c.color=color;c.icon=appearance::Store::resolvedIcon(a);auto name=a.getProperty("name","").toString();if(name.isNotEmpty())c.name=name;break;}
         }
         const auto* mainRow=p.find(p.main);if(!mainRow||mainRow->role!="MAIN")return {};
         for(const auto& c:p.channels)if((c.role=="MAIN"&&c.id!=p.main)||(c.out&&!p.find(c.out)))return {};

@@ -40,7 +40,7 @@ struct ChannelIdentityDraft {
                 if(entry.getProperty("id",{}).toString()==id){
                     d.name=entry.getProperty("name",{}).toString();
                     d.color=entry.getProperty("color",{}).toString();
-                    d.icon=entry.getProperty("icon",{}).toString();
+                    d.icon=appearance::Store::resolvedIcon(entry);
                     break;
                 }
             std::uint64_t check{};
@@ -63,7 +63,7 @@ struct ChannelIdentityDraft {
         v->setProperty("channelId",id);v->setProperty("deviceEpoch",epoch);
         v->setProperty("graphRevision",graph);v->setProperty("rosterRevision",roster);
         v->setProperty("appearanceRevision",revision);v->setProperty("name",name);
-        v->setProperty("color",color);v->setProperty("icon",icon);
+        v->setProperty("color",color);v->setProperty("icon",icon);v->setProperty("iconSelectionExplicit",true);
         return juce::var(v.release());
     }
 };
@@ -92,6 +92,7 @@ class NativeChannelIdentityPanel final:public juce::Component {
                 g.fillRoundedRectangle(r.reduced(1.f),4.f);
             }
             g.setColour(juce::Colour(0xffedf8fd));g.setFont(juce::FontOptions(swatch?12.f:15.f));
+            if(!swatch&&paintInstrumentIcon(g,value,getLocalBounds(),19.f))return;
             g.drawFittedText(swatch?(selected?juce::String::fromUTF8("\xE2\x9C\x93"):juce::String{}):value,
                              getLocalBounds(),juce::Justification::centred,1);
         }
@@ -131,10 +132,25 @@ public:
             auto& c=swatches[i];c.value=palette[i];c.swatch=juce::Colour::fromString("ff"+c.value.substring(1));c.setTitle(colors[i]);c.setName(colors[i]);c.setToggleable(true);
             c.onClick=[this,i]{draft.color=swatches[i].value;refreshChoices();};addAndMakeVisible(c);
         }
+        for(std::size_t i=0;i<instruments.size();++i){
+            const auto& spec=appearance::instrumentIcons[i];
+            auto& b=instruments[i];b.value=spec.id;b.setTitle(spec.label);b.setName(spec.label);
+            b.setTooltip(spec.label);b.setToggleable(true);
+            b.onClick=[this,i]{draft.icon=instruments[i].value;refreshChoices();};
+            addChildComponent(b);
+        }
+        for(auto* b:{&general,&instrument}){
+            panelSilicone(*b);b->setLookAndFeel(&actions);b->setToggleable(true);addAndMakeVisible(*b);
+        }
+        general.onClick=[this]{showInstrumentChoices(false);};
+        instrument.onClick=[this]{showInstrumentChoices(true);};
+        showInstrumentChoices(false);
         for(auto* b:{&cancel,&apply}){panelSilicone(*b);b->setLookAndFeel(&actions);addAndMakeVisible(*b);}
         cancel.onClick=[this]{if(onCancel)onCancel();};apply.onClick=[this]{attempt();};
     }
-    ~NativeChannelIdentityPanel()override{cancel.setLookAndFeel(nullptr);apply.setLookAndFeel(nullptr);}
+    ~NativeChannelIdentityPanel()override{
+        for(auto* b:{&cancel,&apply,&general,&instrument})b->setLookAndFeel(nullptr);
+    }
     std::function<void(const ChannelIdentityDraft&)> submit;
     std::function<void()> onCancel;
     const juce::String& channelId()const{return draft.id;}
@@ -142,7 +158,8 @@ public:
         draft=std::move(value);resetStatus();name.setText(draft.name,false);name.setReadOnly(!draft.writable);
         apply.setEnabled(draft.writable);
         for(auto* bank:{&icons,&swatches})for(auto& b:*bank)b.setEnabled(draft.writable);
-        refreshChoices();
+        for(auto& b:instruments)b.setEnabled(draft.writable);
+        showInstrumentChoices(appearance::Store::isInstrument(draft.icon));
         if(!draft.writable)reject("Channel identity is read-only.");
     }
     void reset(){draft={};name.setText({},false);resetStatus();}
@@ -152,11 +169,14 @@ public:
         g.fillAll(juce::Colour(0xff15242b));
         g.setColour(juce::Colour(0xff3e5864));g.drawRect(getLocalBounds());
         g.setFont(juce::FontOptions(10.f,juce::Font::bold));g.setColour(juce::Colour(0xff97b7c6));
-        for(const auto& [label,y]:std::array<std::pair<const char*,int>,3>{{{"NAME",8},{"CHANNEL ICON",66},{"CHANNEL COLOR",157}}})
+        for(const auto& [label,y]:std::array<std::pair<const char*,int>,3>{{{"NAME",8},{"ICON",62},{"CHANNEL COLOR",157}}})
             g.drawText(label,9,y,getWidth()-18,15,juce::Justification::centredLeft);
         g.setFont(juce::FontOptions(10.f));
         if(status.isNotEmpty())g.setColour(juce::Colour(0xffffbe9c));
-        g.drawFittedText(status.isNotEmpty()?status:juce::String("Name: up to 30 characters."),{9,234,getWidth()-18,23},juce::Justification::centredLeft,1);
+        auto caption=juce::String("Name: up to 30 characters.");
+        const auto index=appearance::findInstrumentIcon(draft.icon.toRawUTF8());
+        if(index<appearance::instrumentIcons.size())caption="Selected: "+juce::String(appearance::instrumentIcons[index].label);
+        g.drawFittedText(status.isNotEmpty()?status:caption,{9,234,getWidth()-18,23},juce::Justification::centredLeft,1);
     }
     void resized()override{
         const auto gridWidth=getWidth()-20;
@@ -164,9 +184,15 @@ public:
         for(int i=0;i<12;++i){
             const int x=9+(i%6)*(gridWidth+4)/6;
             const int width=((i%6+1)*(gridWidth+4)/6)-((i%6)*(gridWidth+4)/6)-4;
-            icons[std::size_t(i)].setBounds(x,83+(i/6)*34,width,30);
+            icons[std::size_t(i)].setBounds(x,85+(i/6)*33,width,29);
             swatches[std::size_t(i)].setBounds(x,173+(i/6)*31,width,24);
         }
+        for(int i=0;i<int(instruments.size());++i){
+            const int left=(i%8)*(gridWidth+4)/8;
+            const int right=(i%8+1)*(gridWidth+4)/8;
+            instruments[std::size_t(i)].setBounds(9+left,85+(i/8)*33,right-left-4,29);
+        }
+        general.setBounds(76,59,100,23);instrument.setBounds(180,59,getWidth()-190,23);
         cancel.setBounds(getWidth()-171,263,77,29);apply.setBounds(getWidth()-90,263,77,29);
     }
     bool keyPressed(const juce::KeyPress& key)override{
@@ -177,13 +203,24 @@ private:
     NativePanelLook actions;
     Field name;
     std::array<Choice,12> icons,swatches;
+    std::array<Choice,appearance::instrumentIcons.size()> instruments;
+    juce::TextButton general{"General"},instrument{"Instruments"};
     juce::TextButton cancel{"Cancel"},apply{"Apply"};
     ChannelIdentityDraft draft;
     juce::String status;
     void resetStatus(){status.clear();repaint();}
+    void showInstrumentChoices(bool show){
+        general.setToggleState(!show,juce::dontSendNotification);
+        instrument.setToggleState(show,juce::dontSendNotification);
+        for(auto& b:icons)b.setVisible(!show);
+        for(auto& b:instruments)b.setVisible(show);
+        refreshChoices();
+    }
     void refreshChoices(){
         for(auto& k:icons)k.setToggleState(k.value==draft.icon,juce::dontSendNotification);
+        for(auto& b:instruments)b.setToggleState(b.value==draft.icon,juce::dontSendNotification);
         for(auto& c:swatches)c.setToggleState(c.value.equalsIgnoreCase(draft.color),juce::dontSendNotification);
+        repaint();
     }
     void attempt(){
         if(!draft.writable||!submit)return;

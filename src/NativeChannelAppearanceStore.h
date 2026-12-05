@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
+#include "ChannelInstrumentIcons.h"
 #include <juce_core/juce_core.h>
 #include <array>
 #include <algorithm>
@@ -67,7 +68,22 @@ public:
     }
     static bool validIcon(const juce::String& icon) {
         const auto& allowed=icons();
-        return std::find(allowed.begin(),allowed.end(),icon)!=allowed.end();
+        return isInstrument(icon)||std::find(allowed.begin(),allowed.end(),icon)!=allowed.end();
+    }
+    static bool isInstrument(const juce::String& id) {
+        return id.startsWith("inst:")&&findInstrumentIcon(id.toRawUTF8())<instrumentIcons.size();
+    }
+    static juce::String fallbackIcon(const juce::String& icon) {
+        if(!isInstrument(icon))return icon;
+        const auto i=findInstrumentIcon(icon.toRawUTF8());
+        if(i<=5||i==15)return icons()[6]; // drums / percussion
+        if(i<=7)return icons()[5];        // keyboard / piano
+        if(i==10||i==11||i==12||i==14)return icons()[4];
+        return icons()[0];
+    }
+    static juce::String resolvedIcon(const juce::var& row) {
+        const auto extended=row.getProperty("instrumentIcon",{}).toString();
+        return isInstrument(extended)?extended:row.getProperty("icon",{}).toString();
     }
 
     // Only the accepted control-thread graph may authorize a ChannelId edit.
@@ -102,7 +118,7 @@ public:
         const auto iconVar=request.getProperty("icon",{});
         if(!nameVar.isString()||!colorVar.isString()||!iconVar.isString())
             return "INVALID_CHANNEL_APPEARANCE_FIELDS";
-        const Entry next{nameVar.toString(),colorVar.toString(),iconVar.toString()};
+        Entry next{nameVar.toString(),colorVar.toString(),iconVar.toString()};
         if(!validName(next.name)||!validColor(next.color)||!validIcon(next.icon))
             return "INVALID_CHANNEL_NAME_COLOR_OR_ICON";
         bool found=false;
@@ -119,6 +135,12 @@ public:
         if(!found)return "CHANNEL_NOT_IN_NATIVE_ROSTER";
         const auto key=idText.toStdString();
         const auto existing=entries_.find(key);
+        // Older WebView clients see a compatible glyph. Preserve the richer
+        // choice when they submit just a name/color with that same glyph.
+        if(existing!=entries_.end()&&isInstrument(existing->second.icon)&&
+           request.getProperty("iconSelectionExplicit",false)!=juce::var(true)&&
+           next.icon==fallbackIcon(existing->second.icon))
+            next.icon=existing->second.icon;
         if(existing!=entries_.end() && existing->second.name==next.name &&
            existing->second.color==next.color && existing->second.icon==next.icon)
             return {}; // idempotent; no flash, no unnecessary disk IO
@@ -149,7 +171,7 @@ public:
                 row->setProperty("id",id);
                 row->setProperty("name",found->second.name);
                 row->setProperty("color",found->second.color);
-                row->setProperty("icon",found->second.icon);
+                writeIcon(*row,found->second.icon);
                 rows.add(juce::var(row.release()));
             }
         }
@@ -163,6 +185,11 @@ private:
     std::uint64_t revision_=0;
     juce::String loadError_;
 
+    static void writeIcon(juce::DynamicObject& object,const juce::String& icon) {
+        // Beta.1/older readers can still read the whole document.
+        object.setProperty("icon",fallbackIcon(icon));
+        if(isInstrument(icon))object.setProperty("instrumentIcon",icon);
+    }
     static juce::var encode(const std::map<std::string,Entry>& entries,
                             std::uint64_t revision) {
         auto root=std::make_unique<juce::DynamicObject>();
@@ -174,7 +201,7 @@ private:
             item->setProperty("id",juce::String(key));
             item->setProperty("name",entry.name);
             item->setProperty("color",entry.color);
-            item->setProperty("icon",entry.icon);
+            writeIcon(*item,entry.icon);
             rows.add(juce::var(item.release()));
         }
         root->setProperty("entries",juce::var(rows));
@@ -225,7 +252,7 @@ private:
                !validName(name.toString())||!validColor(color.toString())||
                !validIcon(icon.toString())||
                !candidate.emplace(id.toString().toStdString(),
-                   Entry{name.toString(),color.toString(),icon.toString()}).second) {
+                   Entry{name.toString(),color.toString(),resolvedIcon(item)}).second) {
                 loadError_="CHANNEL_APPEARANCE_ENTRY_INVALID";return;
             }
         }
