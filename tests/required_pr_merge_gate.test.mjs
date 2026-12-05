@@ -427,3 +427,12 @@ test("job registration is pending; completed missing jobs still fail closed",()=
   assert.equal(evaluate(lanes,{native:run},{10:[]}).state,"failure");
 });
 
+
+test("vendored Reverb-Sis DSP and its benchmark cannot escape the native fast gate",()=>{
+  for(const path of ["third_party/arsonverb/src/Reverb.cpp","third_party/arsonverb/src/dsp/Primitives.hpp","scripts/benchmark_reverb_sis_ab.py"]){
+    const lanes=requiredLanes([path]);
+    assert.equal(lanes.nativeFast,true,path);
+    assert.equal(lanes.nativeFull,false,path);
+    assert.equal(evaluate(lanes,{},{}).state,"pending");
+  }
+});

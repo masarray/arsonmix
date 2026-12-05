@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <vector>
 
 static void check(bool ok,const char* why) {
     if (!ok) {std::fprintf(stderr,"MIX/AIR FAILURE: %s\n",why);std::abort();}
@@ -468,13 +469,13 @@ static void singerPerformanceQualification() {
     for(int fs:{44100,48000,96000}) {
         for(std::size_t program=0;program<reverbSisFactoryPrograms.size();++program) {
             const auto& preset=reverbSisFactoryPrograms[program];
-            if(preset.voicing!=5)continue;
+            if(preset.voicing!=5&&preset.voicing!=6)continue;
             for(float mix:{preset.values[0],.35f,.50f,.65f}) {
                 arverb::Engine separate,inPlace;
                 for(auto* e:{&separate,&inPlace}) {
                     for(std::size_t i=0;i<preset.values.size();++i)e->setParameter(static_cast<P>(i),preset.values[i]);
                     e->setAlgorithm(static_cast<arverb::Algorithm>(preset.algorithm));
-                    e->setParameter(P::Mix,mix);e->setVoicing(5);e->prepare(fs,true);
+                    e->setParameter(P::Mix,mix);e->setVoicing(static_cast<unsigned>(preset.voicing));e->prepare(fs,true);
                 }
                 std::array<float,n> l{},r{},a{},b{},c{},d{};
                 double inputEnergy=0.,monoEnergy=0.,wetEnergy=0.;
@@ -557,10 +558,327 @@ static void singerPerformanceQualification() {
             ++partitionCases;
         }
     }
-    check(insertCases==168&&partitionCases==12,"Singer performance case coverage");
+    check(insertCases==192&&partitionCases==12,"Singer performance case coverage");
     std::printf("PASS Singer Performance: %d insert/in-place/headroom cases, %d exact callback-partition transition cases\n",insertCases,partitionCases);
 }
+// Singer-first ordinary insert. Independent pure-wet and dry endpoints
+// reconstruct mixed PCM; verifies timing, polarity and no duplicate dry.
+// Synthetic voiced probes are not a proof of phase-free sound for all inputs.
+static void angelicInsertQualification() {
+    using P=arverb::Parameter;
+    const auto& preset=armix::builtin_fx::reverbSisFactoryPrograms.back();
+    check(preset.voicing==6,"Angelic factory profile");
+    constexpr int n=128;
+    for(int fs:{44100,48000,96000}) {
+        for(float mix:{.15f,.28f,.50f}) {
+            arverb::Engine dry,wet,insert,split;
+            for(auto* e:{&dry,&wet,&insert,&split}) {
+                for(std::size_t i=0;i<preset.values.size();++i)
+                    e->setParameter(static_cast<P>(i),preset.values[i]);
+                e->setVoicing(6);
+                e->setAlgorithm(static_cast<arverb::Algorithm>(preset.algorithm));
+                e->setParameter(P::Mix,e==&dry?0.f:e==&wet?1.f:mix);
+                e->prepare(fs,true);
+            }
+            std::array<float,n> l{},r{},a{},b{},c{},d{},x{},y{},u{},v{};
+            const double dg=1.-double(mix)*mix*mix;
+            const double wg=std::sin(1.5707963267948966*mix)/1.5;
+            double dryEnergy=0,monoEnergy=0,wetEnergy=0,cross=0;
+            for(int block=0;block<2*fs/n;++block) {
+                for(int i=0;i<n;++i) {
+                    const double time=double(block*n+i)/fs;
+                    const double env=time<.2?0.:time<1.5?1.:0.;
+                    const double voice=env*(.16*std::sin(6.283185307179586*173.*time)+
+                        .07*std::sin(6.283185307179586*519.*time)+
+                        .025*std::sin(6.283185307179586*1903.*time));
+                    l[i]=r[i]=float(voice);
+                }
+                if(block==0){l[0]=.3f;r[0]=-.17f;}
+                dry.process(l.data(),r.data(),a.data(),b.data(),n);
+                wet.process(l.data(),r.data(),c.data(),d.data(),n);
+                insert.process(l.data(),r.data(),x.data(),y.data(),n);
+                u=l;v=r;
+                split.process(u.data(),v.data(),u.data(),v.data(),17);
+                split.process(u.data()+17,v.data()+17,u.data()+17,v.data()+17,n-17);
+                for(int i=0;i<n;++i) {
+                    check(a[i]==l[i]&&b[i]==r[i],"Angelic exact zero-delay dry");
+                    check(x[i]==u[i]&&y[i]==v[i],"Angelic partition/in-place parity");
+                    check(std::isfinite(x[i])&&std::isfinite(y[i]),"Angelic finite");
+                    check(std::abs(x[i]-(dg*l[i]+wg*c[i]))<2e-6 &&
+                          std::abs(y[i]-(dg*r[i]+wg*d[i]))<2e-6,
+                          "Angelic independent dry plus wet summing");
+                    if(block==0&&i==0)
+                        check(c[i]==0.f&&d[i]==0.f&&x[i]>0.f&&y[i]<0.f,
+                              "Angelic cold onset no wet dry leak or polarity inversion");
+                    if(block*n+i>fs/2&&block*n+i<fs*14/10) {
+                        const double direct=dg*.5*(l[i]+r[i]);
+                        const double residual=wg*.5*(c[i]+d[i]);
+                        const double mono=.5*(x[i]+y[i]);
+                        dryEnergy+=direct*direct;wetEnergy+=residual*residual;
+                        monoEnergy+=mono*mono;cross+=direct*residual;
+                    }
+                }
+            }
+            check(dryEnergy>0&&wetEnergy>1e-9,"Angelic audible wet residual");
+            check(monoEnergy>.64*dryEnergy,"Angelic nominal voiced mono retention");
+            std::printf("Angelic fs=%d mix=%.2f mono/direct=%.3f dB wet/direct=%.3f dB corr=%.4f\n",
+                fs,mix,10.*std::log10(monoEnergy/dryEnergy),
+                10.*std::log10(wetEnergy/dryEnergy),cross/std::sqrt(dryEnergy*wetEnergy));
+        }
+    }
+    std::puts("PASS Angelic: 9 real insert endpoint/summing/partition/mono cases");
+}
+
+// Offline, time-invariant impulse probe (Duck=ModDepth=0). Not an
+// all-input phase guarantee or a perceptual rating. Report signed extrema
+// and fifth percentile of actual coherent mono transfer at 96 log points.
+static void angelicPhaseDensityQualification() {
+    using P=arverb::Parameter;
+    constexpr double pi=3.14159265358979323846;
+    const auto& preset=armix::builtin_fx::reverbSisFactoryPrograms.back();
+    for(int fs:{44100,48000,96000}) {
+        const int total=4*fs;
+        std::array<std::vector<double>,2> mono,side;
+        for(unsigned profile:{5u,6u}) {
+            const int k=int(profile-5);
+            mono[k].resize(total);side[k].resize(total);
+            arverb::Engine e;
+            for(std::size_t i=0;i<preset.values.size();++i)
+                e.setParameter(static_cast<P>(i),preset.values[i]);
+            e.setAlgorithm(static_cast<arverb::Algorithm>(preset.algorithm));
+            e.setVoicing(profile);e.setParameter(P::Mix,1.f);
+            e.setParameter(P::DuckAmount,0.f);e.setParameter(P::ModDepthMs,0.f);
+            e.prepare(fs,true);
+            std::array<float,128> l{},r{},a{},b{};
+            for(int pos=0;pos<total;pos+=128) {
+                l.fill(0.f);r.fill(0.f);if(pos==0)l[0]=r[0]=.5f;
+                int n=std::min(128,total-pos);
+                e.process(l.data(),r.data(),a.data(),b.data(),n);
+                for(int j=0;j<n;++j) {
+                    check(std::isfinite(a[j])&&std::isfinite(b[j]),"phase probe finite");
+                    mono[k][pos+j]=double(a[j])+b[j]; // normalized by .5 excitation
+                    side[k][pos+j]=double(a[j])-b[j];
+                }
+            }
+            check(mono[k][0]==0.&&side[k][0]==0.,"pure wet cold onset");
+            for(double mix:{.28,.50,.65}) {
+                const double dry=1.-mix*mix*mix;
+                const double q=std::clamp(2.*mix-1.,0.,1.);
+                const double wet=std::sin(pi*.5*mix)*(1.+.5*q*q*(3.-2.*q))/1.5;
+                std::array<double,96> db{};
+                for(std::size_t i=0;i<db.size();++i) {
+                    const double hz=100.*std::pow(80.,double(i)/(db.size()-1));
+                    const double w=2.*pi*hz/fs;
+                    // Goertzel-style backward Horner evaluation of H(z).
+                    const double co=std::cos(w),si=-std::sin(w);
+                    double re=0.,im=0.;
+                    for(int j=total-1;j>=0;--j) {
+                        const double next=mono[k][j]+co*re-si*im;
+                        im=si*re+co*im;re=next;
+                    }
+                    const double mag=std::hypot(dry+wet*re,wet*im)/dry;
+                    db[i]=20.*std::log10(std::max(mag,1e-12));
+                    check(std::isfinite(db[i]),"phase response finite");
+                }
+                std::sort(db.begin(),db.end());
+                std::printf("Angelic phase fs=%d profile=%u mix=%.2f minDb=%.3f p05Db=%.3f medianDb=%.3f maxDb=%.3f\n",
+                    fs,profile,mix,db.front(),db[4],db[48],db.back());
+            }
+            // Unweighted normalized echo density: fraction beyond one
+            // centered standard deviation / Gaussian expectation .31731.
+            for(int ms:{100,200,400,800}) {
+                const int begin=fs*ms/1000,n=fs/50;
+                double mean=0.,var=0.;
+                for(int j=0;j<n;++j)mean+=mono[k][begin+j];
+                mean/=n;
+                for(int j=0;j<n;++j){double x=mono[k][begin+j]-mean;var+=x*x;}
+                const double sd=std::sqrt(var/n);int beyond=0;
+                check(sd>0.,"nonzero tail density window");
+                for(int j=0;j<n;++j)if(std::abs(mono[k][begin+j]-mean)>sd)++beyond;
+                std::printf("Angelic density fs=%d profile=%u timeMs=%d ned=%.4f\n",
+                    fs,profile,ms,double(beyond)/n/.3173105079);
+            }
+        }
+        // At settled zero Width, filter state must not leak into stereo.
+        // Compare two independent identical engines at Width=0 vs 1.6;
+        // their mono sum must agree (up to float recombination rounding).
+        arverb::Engine narrow,wide;
+        for(auto* e:{&narrow,&wide}) {
+            for(std::size_t i=0;i<preset.values.size();++i)
+                e->setParameter(static_cast<P>(i),preset.values[i]);
+            e->setAlgorithm(arverb::Algorithm::Plate);e->setVoicing(6);
+            e->setParameter(P::Mix,.28f);
+            e->setParameter(P::Width,e==&narrow?0.f:1.6f);e->prepare(fs,true);
+        }
+        std::array<float,128> l{},r{},a{},b{},c{},d{};
+        double sideEnergy=0.;
+        for(int pos=0;pos<2*fs;pos+=128) {
+            for(int j=0;j<128;++j)l[j]=r[j]=float(.15*std::sin(2*pi*173*(pos+j)/fs));
+            narrow.process(l.data(),r.data(),a.data(),b.data(),128);
+            wide.process(l.data(),r.data(),c.data(),d.data(),128);
+            for(int j=0;j<128;++j) {
+                check(a[j]==b[j],"zero width exact mono for mono input");
+                check(std::abs(double(a[j])+b[j]-c[j]-d[j])<2e-6,"width independent mono sum");
+                sideEnergy+=double(c[j]-d[j])*(c[j]-d[j]);
+            }
+        }
+        check(sideEnergy>1e-8,"wide side actually present");
+        wide.setParameter(P::Width,0.f);
+        for(int pos=0;pos<fs;pos+=128) {
+            for(int j=0;j<128;++j)l[j]=r[j]=float(.15*std::sin(2*pi*173*(pos+j)/fs));
+            narrow.process(l.data(),r.data(),a.data(),b.data(),128);
+            wide.process(l.data(),r.data(),c.data(),d.data(),128);
+            if(pos>fs*3/4)for(int j=0;j<128;++j) {
+                check(c[j]==d[j],"live Width zero exact mono");
+                check(a[j]==c[j]&&b[j]==d[j],"settled Width automation no side history");
+            }
+        }
+    }
+    // Live Mix endpoint, not only cold prepare; test worst high-rate
+    // smoothing rounding and actual in-place PCM after a dense tail.
+    for(int fs:{8000,44100,48000,96000,192000}) {
+        arverb::Engine e;
+        e.setVoicing(6);e.setParameter(P::Mix,.65f);e.prepare(fs,true);
+        std::array<float,128> l{},r{};
+        for(int pass=0;pass<2;++pass) {
+            if(pass==1)e.setParameter(P::Mix,0.f);
+            for(int pos=0;pos<fs;pos+=128) {
+                l.fill(.125f);r.fill(-.1875f);
+                e.process(l.data(),r.data(),l.data(),r.data(),128);
+                if(pass==1&&pos>fs*3/4)
+                    for(int j=0;j<128;++j)
+                        check(l[j]==.125f&&r[j]==-.1875f,"automated Mix=0 exact dry");
+            }
+        }
+    }
+    std::puts("PASS Angelic phase diagnostics, width mono invariance, 5 live dry endpoints");
+}
+
+static void silkDeEsserQualification() {
+    using arverb::detail::SilkDeEsser;
+    constexpr double pi=3.14159265358979323846;
+    for(int fs:{44100,48000,96000}) {
+        for(float duck:{0.f,.25f,.65f}) {
+            for(int hz:{250,1000,7300,10000}) {
+                SilkDeEsser d;d.prepare(float(fs));
+                double before=0.,after=0.;
+                for(int i=0;i<fs;++i) {
+                    const float in=float(.09*std::sin(2*pi*hz*i/fs));
+                    float l=in,r=-in*.5f;
+                    d.process(l,r,duck,1.f);
+                    check(std::isfinite(l)&&std::isfinite(r),"Silk finite");
+                    check(std::abs(r+.5f*l)<1e-6f,"Silk linked stereo");
+                    if(duck==0.f)check(l==in&&r==-in*.5f,"Silk Duck zero exact");
+                    if(i>fs/2){before+=double(in)*in;after+=double(l)*l;}
+                }
+                const double db=10.*std::log10(after/before);
+                std::printf("Silk deess fs=%d duck=%.2f hz=%d attenuationDb=%.3f\n",fs,duck,hz,db);
+                if(hz<=1000)check(std::abs(db)<.15,"Silk vowel body retained");
+                if(hz==7300&&duck>0.f)check(db<-2.0&&db>-8.0,"Silk meaningful bounded ess attenuation");
+                if(hz==10000&&duck>0.f)check(db<=.05&&db>-8.0,"Silk bounded upper ess");
+                // Automation recovers after an existing hot ess; no state
+                // freeze or abrupt dry-like gain change on Duck=0.
+                for(int i=0;i<fs*2;++i) {
+                    float l=.05f,r=-.03f;d.process(l,r,0.f,1.f);
+                    if(i>fs)check(l==.05f&&r==-.03f,"Silk settled exact bypass");
+                }
+            }
+        }
+    }
+    for(int fs:{8000,10000}) {
+        SilkDeEsser d;d.prepare(float(fs));
+        float l=.12f,r=-.13f;d.process(l,r,1.f,1.f);
+        check(l==.12f&&r==-.13f,"Silk low rate no false sibilant band");
+    }
+    std::puts("PASS Silk de-esser: 36 spectral/stereo/bypass cases plus low-rate guards");
+    // A voiced vowel plus a finite-duration ess. Retain the low component
+    // while the high component is attenuated, then release to exact unity
+    // even though Duck remains enabled. Test on two amplitudes, three rates.
+    for(int fs:{44100,48000,96000})for(float level:{.05f,.16f}) {
+        SilkDeEsser d;d.prepare(float(fs));
+        double bodyBefore=0.,bodyAfter=0.,essBefore=0.,essAfter=0.;
+        for(int i=0;i<2*fs;++i) {
+            const float body=float(level*std::sin(2*pi*250*i/fs));
+            const float ess=(i>=fs/2&&i<fs)?float(level*std::sin(2*pi*7300*i/fs)):0.f;
+            float l=body+ess,r=l;
+            d.process(l,r,.25f,1.f);
+            check(l==r&&std::isfinite(l),"Silk mixed signal linked/finite");
+            if(i>=3*fs/4&&i<fs) {
+                // Orthogonal projections over a quarter second (both
+                // frequencies complete integer periods at each rate).
+                bodyBefore+=double(body+ess)*body;bodyAfter+=double(l)*body;
+                essBefore+=double(body+ess)*ess;essAfter+=double(l)*ess;
+            }
+            if(i>fs*19/10)check(std::abs(l-body)<1.e-5f,"Silk vowel recovery with Duck active");
+        }
+        const double bodyDb=20.*std::log10(std::abs(bodyAfter/bodyBefore));
+        const double essDb=20.*std::log10(std::abs(essAfter/essBefore));
+        std::printf("Silk mixed fs=%d level=%.2f bodyDb=%.3f essDb=%.3f\n",fs,level,bodyDb,essDb);
+        check(std::abs(bodyDb)<.25,"Silk concurrent vowel preservation");
+        check(essDb<-.7&&essDb>-8.,"Silk mixed ess meaningful bounded attenuation");
+    }
+    std::puts("PASS Silk mixed vowel/ess: 6 cases, body and recovery");
+}
+static void speechFirstFactoryQualification() {
+    using P=arverb::Parameter;
+    using namespace armix::builtin_fx;
+    const auto& mc=reverbSisFactoryPrograms[12];
+    const ReverbSisFactoryProgram previous{2,{{.14f,27.f,.78f,.8f,.78f,8300.f,215.f,12800.f,.045f,.22f,1.02f,.4f,.42f}},4};
+    constexpr double pi=3.14159265358979323846;
+    check(mc.voicing==6&&mc.values[0]<.1f&&mc.values[2]<.5f,"MC close speech factory");
+    for(int fs:{44100,48000,96000}) {
+        // Compare actual factory insert with the previous MC on a
+        // deterministic voiced phrase with consonant bursts, then silence.
+        // The dry gain is known analytically; remove it to measure wet only.
+        double total[2]{},gap[2]{},direct[2]{},side[2]{};
+        for(int version=0;version<2;++version) {
+            const auto& program=version?mc:previous;
+            arverb::Engine engine;
+            for(std::size_t i=0;i<program.values.size();++i)
+                engine.setParameter(static_cast<P>(i),program.values[i]);
+            engine.setAlgorithm(static_cast<arverb::Algorithm>(program.algorithm));
+            engine.setVoicing(static_cast<unsigned>(program.voicing));
+            engine.prepare(fs,true);
+            const float mix=program.values[0],dry=1.f-mix*mix*mix;
+            std::array<float,128> in{},l{},r{};
+            for(int pos=0;pos<2*fs;pos+=128) {
+                const int n=std::min(128,2*fs-pos);
+                for(int j=0;j<n;++j) {
+                    const int k=pos+j;const double t=double(k)/fs;
+                    const double env=k<fs?std::min(1.,std::min(t*100.,(1.-t)*100.)):0.;
+                    const double ess=(k>fs/3&&k<fs/2)?.045*std::sin(2*pi*7300*t):0.;
+                    in[j]=float(env*(.13*std::cos(2*pi*150*t)+.075*std::sin(2*pi*300*t)+
+                          .04*std::sin(2*pi*750*t)+.025*std::sin(2*pi*2450*t)+ess));
+                }
+                engine.process(in.data(),in.data(),l.data(),r.data(),n);
+                for(int j=0;j<n;++j) {
+                    check(std::isfinite(l[j])&&std::isfinite(r[j]),"MC finite");
+                    check(std::abs(l[j])<1.f&&std::abs(r[j])<1.f,"MC nominal phrase headroom");
+                    const double mid=.5*(double(l[j])+r[j]),wet=mid-dry*in[j];
+                    total[version]+=wet*wet;
+                    direct[version]+=double(dry*in[j])*dry*in[j];
+                    const double s=.5*(double(l[j])-r[j]);side[version]+=s*s;
+                    if(pos+j>fs+fs/5)gap[version]+=wet*wet;
+                }
+            }
+            check(total[version]>1.e-8&&direct[version]>1.e-8,"MC non-silent ambience and direct");
+        }
+        const double wetDelta=10.*std::log10(total[1]/total[0]);
+        const double gapDelta=10.*std::log10(std::max(1.e-30,gap[1])/std::max(1.e-30,gap[0]));
+        const double wetDirect=10.*std::log10(total[1]/direct[1]);
+        std::printf("MC speech fs=%d wetDeltaDb=%.3f gapDeltaDb=%.3f wetDirectDb=%.3f sideDeltaDb=%.3f\n",
+                    fs,wetDelta,gapDelta,wetDirect,10.*std::log10(side[1]/side[0]));
+        check(wetDelta<-3.,"MC lower ambience energy than previous factory");
+        check(gapDelta<-6.,"MC reduced phrase-gap ringing");
+        check(wetDirect<-15.,"MC direct speech dominance");
+    }
+    std::puts("PASS MC speech-first: 3 rates, actual previous/current factory A/B");
+}
 int main() {
+    speechFirstFactoryQualification();
+    silkDeEsserQualification();
+    angelicPhaseDensityQualification();
+    angelicInsertQualification();
     singerPerformanceQualification();
     singerFeelQualification();
     studioFinishQualification();

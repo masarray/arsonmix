@@ -281,7 +281,7 @@ jobs:
           # Historical pre-Reverb snapshots have no vendored source. A
           # current adapter must always carry its corresponding core test.
           if [[ -f engine/builtin_fx/VocalReverbProcessor.h ]]; then
-            # The five executables have identical core flags. Compile each
+            # The six executables have identical core flags. Compile each
             # unchanged TU once; keep every independent PCM assertion and
             # executable invocation. No LTO or binary/test-result cache.
             flags=(-std=c++17 -O2 -fno-fast-math -Ithird_party/arsonverb/include)
@@ -292,7 +292,7 @@ jobs:
             "$RUNNER_TEMP/armix-reverb-mix-air"
             # Run density/phrase and both-profile RT stress in the same
             # cheap portable job; CTest remains the full Windows authority.
-            for test in test_sonic_structure test_audio_regression test_stress test_rt60_tail; do
+            for test in test_sonic_structure test_audio_regression test_stress test_rt60_tail test_angelic_mastering; do
               g++ "${flags[@]}" "${objects[@]}" \
                 "third_party/arsonverb/tests/${test}.cpp" -o "$RUNNER_TEMP/armix-${test}"
               "$RUNNER_TEMP/armix-${test}"
@@ -314,7 +314,7 @@ jobs:
              git diff --quiet "$BASE_SHA" HEAD -- third_party/arsonverb scripts/benchmark_reverb_sis_ab.py; then
             echo 'REVERB_AB_NOT_APPLICABLE: exact benchmark inputs unchanged'
           elif [[ -f scripts/benchmark_reverb_sis_ab.py ]]; then
-            python scripts/benchmark_reverb_sis_ab.py --reference d1091783a5fc6cab9e8dd1653ec2ee27b0b538f5 --verify-pcm --signature --preserve-signature --anchor --studio --singer
+            python scripts/benchmark_reverb_sis_ab.py --reference d1091783a5fc6cab9e8dd1653ec2ee27b0b538f5 --verify-pcm --signature --preserve-signature --anchor --studio --singer --angelic
           fi
       - name: WaveShell JUCE 8 class-index regression (source-aware)
         shell: bash
