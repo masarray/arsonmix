@@ -191,6 +191,7 @@ int main(int argc,char** argv) {
 #ifdef ARVERB_SINGER_BENCHMARK
                 if(argc==2&&std::strcmp(argv[1],"--singer")==0)x.setVoicing(5);
                 if(argc==2&&std::strcmp(argv[1],"--angelic")==0)x.setVoicing(6);
+                if(argc==2&&std::strcmp(argv[1],"--coherent")==0)x.setVoicing(7);
 #endif
 #endif
 #endif

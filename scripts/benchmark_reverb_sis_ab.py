@@ -252,5 +252,16 @@ def main():
             a1,b1,b2,a2=run(silk_bin,"--angelic"),run(new,"--angelic"),run(new,"--angelic"),run(silk_bin,"--angelic")
             ratios=[(b1[k][0]+b2[k][0])/(a1[k][0]+a2[k][0]) for k in a1]
             print(f"Silk median cost ratio vs pre-Silk Angelic={statistics.median(ratios):.3f} (48 cases, non-gating)")
+            # Missing profile-7 cost evidence: compare both profiles in the
+            # SAME binary, same runner, with counterbalanced order.
+            a1,b1,b2,a2=run(new,"--angelic"),run(new,"--coherent"),run(new,"--coherent"),run(new,"--angelic")
+            ratios=[]
+            for k in sorted(a1):
+                fs,block,mode,instances=k
+                ratio=(b1[k][0]+b2[k][0])/(a1[k][0]+a2[k][0])
+                ratios.append(ratio)
+                p99=max(b1[k][1],b2[k][1])
+                print(f"Coherent perf fs={fs} block={block} mode={mode} instances={instances} ratio={ratio:.3f} P99us={p99:.2f} budgetPct={100*p99/(block/fs*1e6):.2f}")
+            print(f"Coherent median cost ratio vs Angelic Silk={statistics.median(ratios):.3f} (48 cases, non-gating)")
 if __name__ == "__main__":
     main()
