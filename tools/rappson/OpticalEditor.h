@@ -208,6 +208,8 @@ public:
                 pixels.setPixelColour(x,y,(v>=0.f?Colours::white:Colours::black).withAlpha(std::abs(v)));
             }
         }
+        for(auto* p:{&inputPath,&targetPath,&commandPath,&glowPath,&gapPath})
+            p->preallocateSpace(static_cast<int>(PitchDisplay::capacity*10));
         setInterceptsMouseClicks(false,false);setBufferedToImage(true);
     }
     void setMotion(bool value){if(motion!=value){motion=value;repaint();}}
@@ -215,7 +217,7 @@ public:
     void setProfileControls(bool value){profileControls=value;repaint();}
     void setMeter(MeterFrame value){
         if(!value.active&&!meter.active&&history.size()==0)return;
-        meter=value;history.push(value);
+        meter=value;history.push(value);rebuildPitchPaths();
         repaint(198,90,464,188);repaint(675,50,158,27);
     }
     std::size_t displayedFrames()const noexcept{return history.size();}
@@ -264,7 +266,7 @@ public:
             }
             plate({16,376,828,65},0x18232d,0x101b24,7);
         }
-        g.setColour(colour(0x060d12));g.fillRoundedRectangle(186,448,488,51,5);
+        g.setColour(colour(0x060d12));g.fillRoundedRectangle(RegisterLayout::trayX,448,RegisterLayout::trayWidth,49,5);
         plate({188,450,484,47},0x101c24,0x293943,3);
         // No simulated signal levels in an offline editor.
         plate({675,54,157,5},0x111a22,0x111a22,2);
@@ -281,9 +283,9 @@ public:
         g.setColour(cyan);g.setFont(Font(FontOptions(36.f)));g.drawText(meter.voiced&&meter.note>=0?noteNames()[meter.note%12]+String(meter.note/12-1):glyph(0x2014),216,136,125,56,Justification::centredLeft);
         drawPitchHistory(g);
         g.setFont(Font(FontOptions(9.f)));g.setColour(sub);
-        if(!profileControls)g.drawText(live?"VOCAL EFX": "PREVIEW / NO DSP",16,470,166,20,Justification::centredLeft);
-        g.setColour(cyan);g.fillEllipse(690,465,5,5);g.setColour(sub);g.drawText("TARGET NOTE",700,460,142,14,Justification::centredLeft);
-        g.setColour(colour(0xffd49a));g.fillEllipse(690,481,5,5);g.setColour(sub);g.drawText("INPUT NOTE",700,476,142,14,Justification::centredLeft);
+        if(!profileControls)g.drawText(live?"VOCAL EFX": "PREVIEW / NO DSP",16,470,140,20,Justification::centredLeft);
+        g.setColour(cyan);g.fillEllipse(610,501,4,4);g.setColour(sub);g.drawText("TARGET NOTE",618,497,104,12,Justification::centredLeft);
+        g.setColour(colour(0xffd49a));g.fillEllipse(746,501,4,4);g.setColour(sub);g.drawText("INPUT NOTE",754,497,88,12,Justification::centredLeft);
         if(live){
             const auto width=[](float peak){return 157.f*std::clamp((20.f*std::log10(std::max(.001f,peak))+60.f)/60.f,0.f,1.f);};
             g.setColour(colour(0x8edbd1));g.fillRoundedRectangle(675.f,54.f,width(meter.input),5.f,2.f);
@@ -291,40 +293,49 @@ public:
         }
     }
 private:
-    void drawPitchHistory(Graphics& g)const{
-        const Rectangle<float> graph(352,128,290,106);
-        g.setColour(colour(0x06151b).withAlpha(.48f));g.fillRoundedRectangle(graph,3);
-        for(int i=1;i<4;++i){const float y=graph.getY()+graph.getHeight()*i/4.f;g.setColour(sub.withAlpha(.10f));g.drawLine(graph.getX(),y,graph.getRight(),y,.7f);}
-        const auto xFor=[&](std::size_t i){return graph.getX()+graph.getWidth()*static_cast<float>(PitchDisplay::capacity-history.size()+i)/static_cast<float>(PitchDisplay::capacity-1);};
-        const auto yFor=[&](float p){return graph.getBottom()-graph.getHeight()*std::clamp((p-history.low())/(history.high()-history.low()),0.f,1.f);};
-        Path inputPath,targetPath,commandPath,glowPath,gapPath;
+    static constexpr float plotX=352.f,plotY=128.f,plotW=290.f,plotH=106.f;
+    float pitchY(float p)const noexcept {
+        return plotY+plotH-plotH*std::clamp((p-history.low())/(history.high()-history.low()),0.f,1.f);
+    }
+    void rebuildPitchPaths(){
+        // Cached geometry is rebuilt only on a distinct meter publication.
+        // Other control repaints reuse it. No audio-owner work or raster blur.
+        inputPath.clear();targetPath.clear();commandPath.clear();glowPath.clear();gapPath.clear();
+        using T=PitchDisplay::Trace;
+        const auto xFor=[&](std::size_t i){return plotX+plotW*static_cast<float>(PitchDisplay::capacity-history.size()+i)/static_cast<float>(PitchDisplay::capacity-1);};
         for(std::size_t i=1;i<history.size();++i){
             const auto& a=history.at(i-1);const auto& b=history.at(i);
+            const float x0=xFor(i-1),x1=xFor(i),third=(x1-x0)/3.f;
+            const auto segment=[&](Path& p,const PitchDisplay::Cubic& c,bool join){
+                if(!join)p.startNewSubPath(x0,pitchY(c.from));
+                p.cubicTo(x0+third,pitchY(c.c1),x1-third,pitchY(c.c2),x1,pitchY(c.to));
+            };
             if(a.valid&&b.valid){
-                const float x0=xFor(i-1),x1=xFor(i);
-                const auto segment=[&](Path& p,float y0,float y1,bool join){
-                    if(!join)p.startNewSubPath(x0,y0);
-                    p.lineTo(x1,y1);
-                };
                 const bool join=i>1&&history.at(i-2).valid;
-                segment(inputPath,yFor(a.input),yFor(b.input),join);
-                if(!join)targetPath.startNewSubPath(x0,yFor(a.target));
-                targetPath.lineTo(x1,yFor(a.target));targetPath.lineTo(x1,yFor(b.target));
+                segment(inputPath,history.curve(i-1,T::input),join);
+                segment(targetPath,history.curve(i-1,T::target),join);
                 if(a.commandEnabled&&b.commandEnabled){
                     const bool prior=join&&history.at(i-2).commandEnabled;
-                    segment(commandPath,yFor(a.command),yFor(b.command),prior);
+                    const auto c=history.curve(i-1,T::command);
+                    segment(commandPath,c,prior);
                     if(a.correcting||b.correcting){
                         const bool priorGlow=prior&&(history.at(i-2).correcting||a.correcting);
-                        segment(glowPath,yFor(a.command),yFor(b.command),priorGlow);
+                        segment(glowPath,c,priorGlow);
                     }
                 }
             }else if(history.bridges(i)){
-                // One isolated missing observation only. Dim inferred line,
-                // no measured points inserted, no correction glow in the gap.
-                const auto& c=history.at(i+1);
-                gapPath.startNewSubPath(xFor(i-1),yFor(a.input));gapPath.lineTo(xFor(i+1),yFor(c.input));
+                // The inferred gap is still dim, not measured, and never glows.
+                // Horizontal endpoint tangents join the observed traces smoothly.
+                const auto& c=history.at(i+1);const float x2=xFor(i+1),h=(x2-x0)/3.f;
+                gapPath.startNewSubPath(x0,pitchY(a.input));
+                gapPath.cubicTo(x0+h,pitchY(a.input),x2-h,pitchY(c.input),x2,pitchY(c.input));
             }
         }
+    }
+    void drawPitchHistory(Graphics& g)const{
+        const Rectangle<float> graph(plotX,plotY,plotW,plotH);
+        g.setColour(colour(0x06151b).withAlpha(.48f));g.fillRoundedRectangle(graph,3);
+        for(int i=1;i<4;++i){const float y=graph.getY()+graph.getHeight()*i/4.f;g.setColour(sub.withAlpha(.10f));g.drawLine(graph.getX(),y,graph.getRight(),y,.7f);}
         {Graphics::ScopedSaveState clipped(g);g.reduceClipRegion(graph.toNearestInt());
         g.setColour(violet.withAlpha(.42f));g.strokePath(targetPath,PathStrokeType(1.f));
         g.setColour(colour(0x8dc9c3).withAlpha(.72f));g.strokePath(inputPath,PathStrokeType(1.25f,PathStrokeType::curved,PathStrokeType::rounded));
@@ -334,7 +345,7 @@ private:
         g.setColour(cyan.withAlpha(.20f));g.strokePath(glowPath,PathStrokeType(2.8f,PathStrokeType::curved,PathStrokeType::rounded));
         g.setColour(cyan.withAlpha(.92f));g.strokePath(commandPath,PathStrokeType(1.45f,PathStrokeType::curved,PathStrokeType::rounded));
         if(history.size()>0){const auto& p=history.at(history.size()-1);if(p.valid){
-            const float x=graph.getRight()-1.f,y=yFor(p.commandEnabled?p.command:p.input);
+            const float x=graph.getRight()-1.f,y=pitchY(p.commandEnabled?p.command:p.input);
             g.setColour(p.correcting?cyan:colour(0x8dc9c3));g.fillEllipse(x-1.8f,y-1.8f,3.6f,3.6f);
         }}}
         g.setFont(Font(FontOptions(9.f)));g.setColour(sub);
@@ -347,6 +358,7 @@ private:
     bool motion=false,live=false,profileControls=false;MeterFrame meter{};
     Image texture;
     PitchDisplay history;
+    Path inputPath,targetPath,commandPath,glowPath,gapPath;
 };
 class Editor final : public Component,private Timer {
 public:
@@ -399,19 +411,22 @@ public:
             b.getProperties().set("optical",black?"black":"white");
             piano[static_cast<std::size_t>(12*octave+pc)]=&b;
         };
-        for(int oct=0;oct<2;++oct)for(int i=0;i<7;++i)
-            key(oct,whiteNotes[i],false,{189+roundToInt((oct*7+i)*34.5f),451,34,43});
+        using K=RegisterLayout;
+        for(int oct=0;oct<2;++oct)for(int i=0;i<7;++i){
+            const int n=oct*7+i,x=K::boundary(n);
+            key(oct,whiteNotes[i],false,{x,K::keyY,K::boundary(n+1)-x,K::whiteHeight});
+        }
         for(int oct=0;oct<2;++oct)for(int i=0;i<5;++i)
-            key(oct,blackNotes[i],true,{189+roundToInt((oct*7+slots[i])*34.5f)-12,451,24,27});
+            key(oct,blackNotes[i],true,{K::boundary(oct*7+slots[i])-K::blackWidth/2,K::keyY,K::blackWidth,K::blackHeight});
         refreshRegisterLabels();
         if(profiles_&&requestProfile_){
             chassis.setProfileControls(true);
-            auto& choice=own<ComboBox>({16,452,164,22});profileChoice_=&choice;
+            auto& choice=own<ComboBox>({16,452,140,22});profileChoice_=&choice;
             choice.setComponentID("session.profile");
             for(unsigned i=0;i<sessionProfileNames.size();++i)choice.addItem(sessionProfileNames[i],static_cast<int>(i+1));
             choice.setTooltip("DSP latency / quality. Applies when the host reinitializes audio. Fast12 supports estimated F0 >=160 Hz.");
             choice.onChange=[this]{if(profileChoice_->getSelectedId()>0)requestProfile_(static_cast<unsigned>(profileChoice_->getSelectedId()-1));syncProfile();};
-            profileStatus_=&label("",16,478,164);
+            profileStatus_=&label("",16,478,140);
             profileStatus_->setComponentID("session.profile.status");
             syncProfile();
         }

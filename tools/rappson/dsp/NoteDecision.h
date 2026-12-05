@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "../ParameterIds.h"
+#include "MusicalNote.h"
 #include <algorithm>
 #include <cmath>
 namespace rappson::dsp {
@@ -24,6 +25,44 @@ public:
     void interrupt() noexcept {candidate_=-1;count_=0;}
 private:
     int note_=-1,candidate_=-1;unsigned count_=0;
+};
+// Causal phrase-intent candidate for the focused advanced engine only.
+// Raw F0 remains the correction input; a slower note centre is used solely
+// for discrete note selection. Large or sustained centred changes remain fast.
+class PhraseNoteDecision final {
+public:
+    void prepare(double controlRate) noexcept {
+        centreA_=static_cast<float>(1.-std::exp(-1./(controlRate*.055)));
+        nearTicks_=std::max(1u,static_cast<unsigned>(std::lround(controlRate*.012)));
+        reset();
+    }
+    void reset() noexcept {decision_.reset();centre_=0;note_=near_=-1;nearCount_=0;initialized_=false;}
+    void interrupt() noexcept {decision_.interrupt();near_=-1;nearCount_=0;}
+    int update(float midi,int proposed,unsigned mask,float confidence,unsigned dwell,float humanize) noexcept {
+        if(!initialized_){centre_=midi;initialized_=true;}
+        centre_+=centreA_*(midi-centre_);
+        const bool allowed=note_>=0&&(mask&(1u<<static_cast<unsigned>((note_%12+12)%12)));
+        if(humanize<.30f||!allowed){
+            centre_=midi;near_=-1;nearCount_=0;
+            return note_=decision_.update(midi,proposed,mask,confidence,dwell);
+        }
+        if(proposed!=note_&&confidence>=.90f&&std::abs(midi-proposed)<=.16f){
+            if(near_!=proposed){near_=proposed;nearCount_=0;}
+            ++nearCount_;
+        }else{near_=-1;nearCount_=0;}
+        if(confidence>=.90f&&proposed!=note_&&
+           (std::abs(midi-note_)>=1.5f||nearCount_>=nearTicks_)){
+            centre_=midi;
+            return note_=decision_.update(midi,proposed,mask,confidence,dwell);
+        }
+        // Blend the centre towards raw F0 at intermediate Humanize values.
+        const float amount=std::clamp((humanize-.30f)/.40f,0.f,1.f);
+        const float intent=midi+amount*(centre_-midi);
+        return note_=decision_.update(intent,nearestNote(intent,mask),mask,confidence,dwell);
+    }
+private:
+    NoteDecision decision_;float centre_=0,centreA_=0;int note_=-1,near_=-1;
+    unsigned nearCount_=0,nearTicks_=12;bool initialized_=false;
 };
 // Near-unity clock admission. Never run an inaudible independent synthesis
 // clock indefinitely: its phase can drift from the fixed-delay dry source.

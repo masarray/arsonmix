@@ -8,6 +8,27 @@ concurrency:
   group: rappson-m6-lean-vocal
   cancel-in-progress: true
 jobs:
+  musical-intelligence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Causal phrase intent ablation (offline candidate only)
+        run: |
+          set -o pipefail
+          mkdir -p intent-qa
+          c++ -std=c++20 -O3 -Wall -Wextra -Werror tools/rappson/musical_intent_test.cpp -o /tmp/intent
+          /tmp/intent | tee intent-qa/intent.log
+          clang++ -std=c++20 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-omit-frame-pointer tools/rappson/musical_intent_test.cpp -o /tmp/intent-san
+          /tmp/intent-san | tee intent-qa/sanitized.log
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: rappson-m6b-phrase-intent-evidence
+          path: intent-qa/
+          if-no-files-found: warn
   paired-qualification:
     runs-on: ubuntu-latest
     timeout-minutes: 15

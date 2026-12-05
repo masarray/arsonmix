@@ -16,7 +16,7 @@ enum class LatencyMode {live20,balanced32,creative48,fast12};
 enum class QualityMode {legacy,advanced};
 // Compile-time topology selection: old projects keep the full compatibility
 // engine; the isolated focused core has no creative buffers or secondary voices.
-template<bool Creative> class EngineCore final {
+template<bool Creative,bool PhraseAware=false> class EngineCore final {
     struct NoCreativeMotion {};
     struct NoCreativeRack {};
     static constexpr int voiceCount=Creative?3:1;
@@ -37,6 +37,7 @@ public:
         for(auto& energy:energy_)energy.prepare(rate);
         controlPeriod_=std::max(1u,static_cast<unsigned>(std::lround(rate*.001)));
         if(advanced_){formant_.prepare(rate);contour_.prepare(rate/controlPeriod_);transient_.prepare(rate);}
+        if constexpr(PhraseAware)noteDecision_.prepare(rate/controlPeriod_);
         alpha_=coefficient(rate,5);topologyStep_=1.f/static_cast<float>(rate*.004);
         reset();return true;
     }
@@ -148,7 +149,9 @@ private:
         period_=static_cast<float>(rate_)/o.hz;
         const float midi=69.f+12.f*std::log2(o.hz/440.f);
         const int proposed=nearestNote(midi,noteMask_);
-        const int target=noteDecision_.update(midi,proposed,noteMask_,o.confidence,6u);
+        int target;
+        if constexpr(PhraseAware)target=noteDecision_.update(midi,proposed,noteMask_,o.confidence,6u,advanced_?get(Param::humanize)*.01f:0.f);
+        else target=noteDecision_.update(midi,proposed,noteMask_,o.confidence,6u);
         const bool newNote=target!=targetNote_||!wasVoiced_;
         if(newNote)noteAge_=0;else noteAge_=std::min(noteAge_+controlPeriod_,static_cast<unsigned>(rate_*2.));
         targetNote_=target;wasVoiced_=true;
@@ -356,11 +359,12 @@ private:
     std::array<Drain,voiceCount> drains_{};
     std::array<VoiceEnergy,voiceCount> energy_{};
     float heldMotion_=0;
-    NoteDecision noteDecision_;
+    std::conditional_t<PhraseAware,PhraseNoteDecision,NoteDecision> noteDecision_;
     unsigned unvoicedTicks_=0;
     LeadActivity leadActivity_;bool leadActive_=false;
     Smooth wet_,gain_,motionAmount_;
 };
 using Engine=EngineCore<true>; // Compatibility product: existing ID and state.
 using FocusedEngine=EngineCore<false>; // Offline M6A candidate; no production admission yet.
+using MusicalFocusedEngine=EngineCore<false,true>; // M6B ablation only; not the production engine.
 }

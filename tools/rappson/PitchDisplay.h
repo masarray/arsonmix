@@ -8,6 +8,11 @@
 namespace rappson {
 // Message-thread only. Absolute MIDI register, separate from the canonical
 // 12-pitch-class scale mask. Never changes the detector or DSP target.
+struct RegisterLayout {
+    static constexpr int trayX=162,trayWidth=682,keyX=165,keyWidth=676,keyY=451;
+    static constexpr int whiteHeight=43,blackHeight=27,blackWidth=34;
+    static constexpr int boundary(int i)noexcept{return keyX+(i*keyWidth+7)/14;}
+};
 class PitchRegister final {
 public:
     static constexpr int keys=24,initialBase=48;
@@ -21,10 +26,13 @@ public:
         const bool changed=next!=base_;base_=next;return changed;
     }
     int slot(int note) const noexcept{return note>=base_&&note<base_+keys&&note<=127?note-base_:-1;}
-    static int midi(float hz) noexcept {
-        if(!std::isfinite(hz)||hz<=0)return -1;
+    static float continuousMidi(float hz) noexcept {
+        if(!std::isfinite(hz)||hz<=0)return -1.f;
         const float p=69.f+12.f*std::log2(hz/440.f);
-        return std::isfinite(p)&&p>=-.5f&&p<127.5f?static_cast<int>(std::lround(p)):-1;
+        return std::isfinite(p)&&p>=-.5f&&p<127.5f?p:-1.f;
+    }
+    static int midi(float hz) noexcept {
+        const float p=continuousMidi(hz);return p>=-.5f?static_cast<int>(std::lround(p)):-1;
     }
 private:
     int base_=initialBase;
@@ -42,8 +50,9 @@ public:
     void push(const MeterFrame& f) noexcept {
         if(!f.active){next_=count_=quiet_=0;lo_=48.f;hi_=60.f;return;}
         Point p{};p.bridgeable=std::isfinite(f.input)&&f.input>.002f;
-        if(f.voiced&&PitchRegister::midi(f.hz)>=0&&f.note>=0&&f.note<=127){
-            p.input=69.f+12.f*std::log2(f.hz/440.f);p.target=static_cast<float>(f.note);
+        const float pitch=f.voiced?PitchRegister::continuousMidi(f.hz):-1.f;
+        if(pitch>=-.5f&&f.note>=0&&f.note<=127){
+            p.input=pitch;p.target=static_cast<float>(f.note);
             const float c=std::isfinite(f.correction)?std::clamp(f.correction,-1200.f,1200.f):0.f;
             p.commandEnabled=f.correctionEnabled;
             p.command=p.input+(p.commandEnabled?c*.01f:0.f);
@@ -59,6 +68,26 @@ public:
         const auto& p=at(i);const auto& a=at(i-1);const auto& b=at(i+1);
         return !p.valid&&p.bridgeable&&a.valid&&b.valid&&
             std::abs(a.input-b.input)<=1.5f&&std::abs(a.target-b.target)<=1.f;
+    }
+    enum class Trace {input,target,command};
+    struct Cubic {float from,c1,c2,to;};
+    static float tangent(float a,float b) noexcept {
+        // Equal-step monotone Hermite: no overshoot, zero at extrema.
+        return (a>0.f&&b>0.f)||(a<0.f&&b<0.f)?2.f*a*b/(a+b):0.f;
+    }
+    bool valid(std::size_t i,Trace t)const noexcept {
+        return i<count_&&at(i).valid&&(t!=Trace::command||at(i).commandEnabled);
+    }
+    float value(std::size_t i,Trace t)const noexcept {
+        const auto& p=at(i);return t==Trace::input?p.input:t==Trace::target?p.target:p.command;
+    }
+    // The caller only asks for adjacent valid observations. Endpoint slopes
+    // vanish at discontinuities; adjacent cubics have identical derivatives.
+    Cubic curve(std::size_t i,Trace t)const noexcept {
+        const float a=value(i,t),b=value(i+1,t),d=b-a;
+        const float m0=i>0&&valid(i-1,t)?tangent(a-value(i-1,t),d):0.f;
+        const float m1=valid(i+2,t)?tangent(d,value(i+2,t)-b):0.f;
+        return {a,a+m0/3.f,b-m1/3.f,b};
     }
     float low()const noexcept{return lo_;}
     float high()const noexcept{return hi_;}
