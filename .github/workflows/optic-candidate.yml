@@ -89,10 +89,17 @@ jobs:
           ref: e87e0cc938c01b003fc7cb7b2f3c5afef6ea3393
           path: optic-m2w-baseline
           persist-credentials: false
+      - name: Check out qualified M2x reference
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: b6d44158f96220c5517a6578c85c48105b888f97
+          path: optic-m2x-baseline
+          persist-credentials: false
       - name: Paired expressive performance
         run: |
           g++ -std=c++17 -O2 -Wall -Wextra -Werror optic-m2w-baseline/tools/optic/render_m2.cpp -o /tmp/optic-m2w
-          python3 scripts/optic_m2_expression.py /tmp/optic-render /tmp/optic-m2w /tmp/optic-pcm "$RUNNER_TEMP/optic-m2" "$RUNNER_TEMP/optic-expression" "$(git rev-parse HEAD)"
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror optic-m2x-baseline/tools/optic/render_m2.cpp -o /tmp/optic-m2x
+          python3 scripts/optic_m2_expression.py /tmp/optic-render /tmp/optic-m2w /tmp/optic-pcm "$RUNNER_TEMP/optic-m2" "$RUNNER_TEMP/optic-expression" "$(git rev-parse HEAD)" /tmp/optic-m2x
       - name: Offline source-clock trace (same fixtures, raw PCM identity)
         run: |
           g++ -std=c++17 -O2 -Wall -Wextra -Werror -DOPTIC_OFFLINE_TRACE tools/optic/render_m2.cpp -o /tmp/optic-trace

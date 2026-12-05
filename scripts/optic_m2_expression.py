@@ -104,7 +104,7 @@ def contour(dry,wet):
     return len(p),dips,c
 
 def main():
-    exe,base,diagnostic,previous,folder,sha=sys.argv[1:]
+    exe,base,diagnostic,previous,folder,sha,prior=sys.argv[1:]
     work=pathlib.Path(folder);work.mkdir(parents=True,exist_ok=True)
     ev=work/"evidence";ev.mkdir(exist_ok=True)
     (ev/"head.txt").write_text(sha+"\n")
@@ -135,6 +135,25 @@ def main():
                     pair.append((pcm,p,c,float(m[12]),float(m[13]),tr))
                     clips.append((preset,rev,pcm))
                 a,b=pair
+                # Preserve the historical M2w gate below and compare the
+                # new scheduler directly against the exact admitted M2x.
+                prior_line=subprocess.check_output([prior,str(raw),str(RATE),str(i),"5",str(wet)],text=True,timeout=30).splitlines()[0].split(",")
+                if len(prior_line)!=15 or int(prior_line[4])!=1536:raise RuntimeError("M2x renderer")
+                prev_pcm=floats(wet)
+                if len(prev_pcm)!=len(dry) or not all(math.isfinite(v) for v in prev_pcm):raise RuntimeError("M2x PCM")
+                prev_c=contour(dry,prev_pcm)
+                if i in (0,2,12) and prev_pcm!=b[0]:fail.append(label+"/"+preset+"/M2x unchanged")
+                if i in (3,11):
+                    prev_p=signature_pitch(diagnostic,raw,wet,shift) if label.startswith(("speech","sing")) else (0,0,0,0,0)
+                    n0,t0,d0,u0,r0=prev_p
+                    nn,tt,dd,uu,rr=b[1]
+                    if nn!=n0 or tt<t0-math.ceil(.03*n0) or dd>d0+1 or uu>u0+math.ceil(.03*n0) or rr>r0+1:fail.append(label+"/"+preset+"/M2x pitch")
+                    if b[2][0]!=prev_c[0] or b[2][1]>prev_c[1]+1 or b[2][2]<prev_c[2]-.015:fail.append(label+"/"+preset+"/M2x contour")
+                    if label=="laugh" and b[2][1]>prev_c[1]:fail.append(preset+"/M2x laugh noninferiority")
+                    if b[5] is not None:
+                        tr0=trajectory(diagnostic,raw,wet,shift)
+                        tr1=b[5]
+                        if tr0[0]!=tr1[0] or tr1[1]<tr0[1]-math.ceil(.03*tr0[0]) or tr1[2]>tr0[2]+10 or tr1[3]>tr0[3]+10:fail.append(label+"/"+preset+"/M2x trajectory")
                 if i==12 and a[0]!=b[0]:fail.append(label+"/unchanged demon")
                 n,t,d,u,run=a[1];nn,tt,dd,uu,rr=b[1]
                 if n!=nn or tt<t-math.ceil(.03*n) or dd>d+1 or uu>u+math.ceil(.03*n) or rr>run+1:fail.append(label+"/"+preset+"/pitch")
@@ -160,6 +179,7 @@ def main():
     old=sum(r[13] for r in laugh);new=sum(r[16] for r in laugh)
     print("laugh_dropout_summary",old,new,flush=True)
     if new>=old:fail.append("rapid laugh dropout improvement")
+    if new>=20:fail.append("strict improvement over M2x 20 dips")
     with (ev/"expression-pairs.csv").open("w",newline="") as f:
         w=csv.writer(f);w.writerow(["source","preset","base_voiced","base_target","base_original_like","base_unresolved","base_run","current_voiced","current_target","current_original_like","current_unresolved","current_run","base_active","base_dips","base_corr","current_active","current_dips","current_corr","base_wall","current_wall","base_p99","current_p99"]);w.writerows(rows)
     print("expression_complete",len(rows),"failures",len(fail),flush=True)

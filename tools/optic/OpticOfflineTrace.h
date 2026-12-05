@@ -12,7 +12,7 @@ namespace optic_offline {
 class Trace {
  struct Hop {
   std::size_t count=0,grainSamples=0;
-  double waveEnergy=0.,ratio=0.,rho=0.,period=0.,cursorError=0.,grainWeight=0.;
+  double waveEnergy=0.,ratio=0.,rho=0.,period=0.,cursorError=0.,signedError=0.,grainWeight=0.;
   std::uint64_t holds=0,slips=0;
  };
  std::size_t n_,delay_,hop_;
@@ -39,10 +39,11 @@ public:
   h.waveEnergy+=.5*(double(l)*l+double(r)*r);
   h.ratio+=ratio;h.rho+=rho;h.period+=period;h.holds=holds;h.slips=slips;
   h.cursorError+=a*std::abs(old-double(i))+b*std::abs(next-double(i))+g*std::abs(grain-double(i));
+  h.signedError+=a*(old-double(i))+b*(next-double(i))+g*(grain-double(i));
  }
  void write(const char* path,const std::vector<float>& dry,const std::vector<float>& wet) const {
   std::ofstream out(path);out<<std::setprecision(12);
-  out<<"source_sample,count,source_energy,wave_energy,final_energy,unvisited_samples,unvisited_source_energy,mean_center_occupancy,mean_abs_cursor_error_samples,mean_ratio,mean_rho,mean_period_samples,phase_holds_total,phase_slips_total,grain_samples,mean_grain_weight\n";
+  out<<"source_sample,count,source_energy,wave_energy,final_energy,unvisited_samples,unvisited_source_energy,mean_center_occupancy,mean_abs_cursor_error_samples,mean_signed_cursor_error_samples,mean_ratio,mean_rho,mean_period_samples,phase_holds_total,phase_slips_total,grain_samples,mean_grain_weight\n";
   for(std::size_t k=0;k<hops_.size();++k){
    const auto start=k*hop_,end=std::min(n_,start+hop_);const auto& h=hops_[k];
    if(h.count!=end-start)throw std::runtime_error("trace coverage");
@@ -53,7 +54,7 @@ public:
     if(coverage_[i]<=1.e-6){++missed;missE+=e;}
    }
    const double n=double(h.count);
-   out<<start<<','<<h.count<<','<<dryE/n<<','<<h.waveEnergy/n<<','<<wetE/n<<','<<missed<<','<<missE/n<<','<<occupancy/n<<','<<h.cursorError/n<<','<<h.ratio/n<<','<<h.rho/n<<','<<h.period/n<<','<<h.holds<<','<<h.slips<<','<<h.grainSamples<<','<<h.grainWeight/n<<'\n';
+   out<<start<<','<<h.count<<','<<dryE/n<<','<<h.waveEnergy/n<<','<<wetE/n<<','<<missed<<','<<missE/n<<','<<occupancy/n<<','<<h.cursorError/n<<','<<h.signedError/n<<','<<h.ratio/n<<','<<h.rho/n<<','<<h.period/n<<','<<h.holds<<','<<h.slips<<','<<h.grainSamples<<','<<h.grainWeight/n<<'\n';
   }
   if(!out)throw std::runtime_error("trace write");
  }

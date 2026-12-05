@@ -161,7 +161,18 @@ class WaveVoice final {
   return 0.;
  }
  void splice()noexcept{
-  old_=next_;const double nominal=double(clock_-delay_);
+  old_=next_;
+  // Both heads run at ratio while the source clock advances at unity.
+  // For an unbiased two-hop overlap, the mean cursor lead is (r-1)*H:
+  // outgoing displacement (r-1)*H, incoming zero, plus in-hop drift.
+  // Recenter the *search origin*, not the playback ratio or output delay.
+  // First admit only stable high-but-suboctave upshifts. Deep periodic
+  // holds/slips and isolated grains have a different coverage mechanism;
+  // moderate M2x and exact octave controls retain the established path.
+  const bool centered=ratio_>1.4142135623730951+1.e-8&&ratio_<1.85&&
+    target_>1.4142135623730951+1.e-8&&target_<1.85&&std::abs(ratio_-target_)<.005;
+  const double clockBias=centered?std::round((ratio_-1.)*hop_):0.;
+  const double nominal=double(clock_-delay_)-clockBias;
   if(ratio_==1.&&target_==1.&&old_==nominal){next_=nominal;rho_=1;return;}
   if(!started_||clock_<delay_-search_){next_=nominal;rho_=1;return;}
   // Compare outgoing resampled continuation with candidate incoming
