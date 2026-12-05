@@ -82,21 +82,21 @@ jobs:
           g++ -std=c++17 -O2 -Wall -Wextra -Werror -Iengine/builtin_fx/optic tests/optic_transient_test.cpp -o /tmp/optic-transient
           g++ -std=c++17 -O2 -Wall -Wextra -Werror -Ioptic-m2i-baseline/engine/builtin_fx/optic tests/optic_transient_test.cpp -o /tmp/optic-transient-base
           python3 scripts/optic_transient_compare.py /tmp/optic-transient-base /tmp/optic-transient "$RUNNER_TEMP/optic-m2/evidence/transient-pairs.csv"
-      - name: Check out M2w expressive baseline
+      - name: Check out M2x expressive baseline
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: e87e0cc938c01b003fc7cb7b2f3c5afef6ea3393
-          path: optic-m2w-baseline
+          ref: b6d44158f96220c5517a6578c85c48105b888f97
+          path: optic-m2x-baseline
           persist-credentials: false
       - name: Paired expressive performance
         run: |
-          g++ -std=c++17 -O2 -Wall -Wextra -Werror optic-m2w-baseline/tools/optic/render_m2.cpp -o /tmp/optic-m2w
-          python3 scripts/optic_m2_expression.py /tmp/optic-render /tmp/optic-m2w /tmp/optic-pcm "$RUNNER_TEMP/optic-m2" "$RUNNER_TEMP/optic-expression" "$(git rev-parse HEAD)"
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror optic-m2x-baseline/tools/optic/render_m2.cpp -o /tmp/optic-m2x
+          python3 scripts/optic_m2_expression.py /tmp/optic-render /tmp/optic-m2x /tmp/optic-pcm "$RUNNER_TEMP/optic-m2" "$RUNNER_TEMP/optic-expression" "$(git rev-parse HEAD)"
       - name: Publish expression evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: optic-m2x-expression-${{ github.event.pull_request.head.sha }}
+          name: optic-m2y-expression-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/optic-expression/evidence/
           if-no-files-found: warn
           retention-days: 30

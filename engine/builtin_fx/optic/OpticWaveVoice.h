@@ -41,7 +41,7 @@ class WaveVoice final {
  double ratio_=1,target_=1,alpha_=0,old_=0,next_=0;
  double sourceRate_=48000,period_=0;
  std::uint64_t phaseHolds_=0,phaseSlips_=0;
- float rho_=1;
+ float rho_=1,overlapBias_=0;
  Index clock_=0;
  int hop_=0,delay_=0,search_=0,coarse_=0,span_=0,stride_=0,phase_=0;
  bool ready_=false,started_=false,fault_=false;
@@ -161,6 +161,7 @@ class WaveVoice final {
   return 0.;
  }
  void splice()noexcept{
+  overlapBias_=0;
   old_=next_;const double nominal=double(clock_-delay_);
   if(ratio_==1.&&target_==1.&&old_==nominal){next_=nominal;rho_=1;return;}
   if(!started_||clock_<delay_-search_){next_=nominal;rho_=1;return;}
@@ -368,6 +369,35 @@ class WaveVoice final {
    }
   }
   next_=nominal+offset;rho_=std::clamp(q,0.f,1.f);
+  // Extreme nonperiodic splices: keep both source clocks unchanged.
+  // Compare three smooth overlap windows on the existing energy history.
+  // The bias vanishes at each endpoint, preserves unity sum and cannot
+  // reverse the crossfade (|bias|<=.20). No third read, new filter, gain
+  // boost or dry route. Accepted cycle holds/slips return before this.
+  const bool extreme=(ratio_>maxExpressiveRatio+1.e-8&&target_>maxExpressiveRatio+1.e-8)||
+   (ratio_<=.65&&target_<=.65&&period_==0.);
+  if(extreme&&std::abs(ratio_-target_)<.005&&q<.50f&&
+     (!grainValid_||clock_+hop_<=grainStart_||clock_>grainEnd_)){
+   constexpr int points=8;
+   float cost[3]={},wantedSum=0,baselineSum=0,hi=0,lo=1.e9f;
+   for(int j=0;j<points;++j){
+    const float t=(j+.5f)/points,w=t*t*(3-2*t);
+    const float a=energyAt(old_+ratio_*t*hop_),b=energyAt(next_+ratio_*t*hop_);
+    const float wanted=energyAt(nominal+t*hop_);
+    hi=std::max(hi,wanted);lo=std::min(lo,wanted);wantedSum+=wanted;
+    const float cross=2*rho_*std::sqrt(std::max(0.f,a*b));
+    for(int k=0;k<3;++k){
+     const float x=w+(k-1)*.20f*4*w*(1-w),y=1-x;
+     const float e=(y*y*a+x*x*b+cross*x*y)/std::max(.5f,y*y+x*x+2*rho_*x*y);
+     cost[k]+=std::abs(e-wanted);
+     if(k==1)baselineSum+=e;
+    }
+   }
+   if(hi>1.e-5f&&hi>6*std::max(lo,1.e-8f)&&baselineSum<.80f*wantedSum){
+    const int bestWindow=cost[0]<cost[2]?0:2;
+    if(cost[bestWindow]+.08f*wantedSum<cost[1])overlapBias_=(bestWindow-1)*.20f;
+   }
+  }
  }
 public:
  bool prepare(double rate)noexcept{
@@ -400,7 +430,7 @@ public:
    for(int j=0;j<T;++j)dst[j]/=float(sum);
   }
   sourceRate_=rate;period_=0;phaseHolds_=phaseSlips_=0;
-  ratio_=target_=1;alpha_=-std::expm1(-1./(rate*.012));clock_=phase_=0;old_=next_=-delay_;rho_=1;fault_=started_=false;ready_=true;return true;
+  ratio_=target_=1;alpha_=-std::expm1(-1./(rate*.012));clock_=phase_=0;old_=next_=-delay_;rho_=1;overlapBias_=0;fault_=started_=false;ready_=true;return true;
  }
  int latencySamples()const noexcept{return ready_?delay_:0;}
  std::size_t storageBytes()const noexcept{return sizeof(WaveVoice)+4*historySize_*sizeof(float);}
@@ -432,7 +462,9 @@ public:
    if(phase_==0){splice();started_=true;}
    // Complementary smooth crossfade, with correlation-aware energy
    // normalization for uncorrelated material. Never sum dry implicitly.
-   const float t=float(phase_)/float(hop_-1);const float w=t*t*(3-2*t),v=1-w;
+   const float t=float(phase_)/float(hop_-1);float w=t*t*(3-2*t);
+   if(overlapBias_!=0.f)w+=overlapBias_*4*w*(1-w);
+   const float v=1-w;
    const double nominal=double(clock_-delay_);
    if(ratio_==1.&&target_==1.&&old_==nominal&&next_==nominal){
     // Exact sample-domain unity, including history during neutral operation.

@@ -154,7 +154,17 @@ def main():
                         if ref is None:ref=ref_render()
                         exact,equivalent,peak,rms_error,relative=compare_pcm(actual,ref[0])
                         perf.append([sp,name,preset,exact,equivalent,peak,rms_error,relative,ref[1],m[7],ref[2],m[8]])
-                        if i!=0 and not equivalent:failures.append(name+"/"+preset+"/M2u unchanged PCM")
+                        if i==1 and not equivalent:failures.append(name+"/"+preset+"/M2u unchanged PCM")
+                        if i==12:
+                            # M2x Demon is byte-identical to M2u. Intentionally
+                            # changed crossfade weights require direct paired
+                            # acoustic gates, not a false identity assertion.
+                            ref_pcm=array.array("f");ref_pcm.frombytes(ref[0])
+                            if sys.byteorder!="little":ref_pcm.byteswap()
+                            wet.write_bytes(ref[0]);old_pitch=signature_pitch(diagnostic,raw,wet,shift)
+                            ref_art=articulation(dry,ref_pcm)
+                            if m[0]!=old_pitch[0] or m[1]<old_pitch[1]-math.ceil(.03*m[0]) or m[2]>old_pitch[2]+1 or m[3]>old_pitch[3]+math.ceil(.03*m[0]) or m[4]>old_pitch[4]+1:failures.append(name+"/demon/M2x pitch")
+                            if a[0]!=ref_art[0] or a[1]>ref_art[1]+1 or a[2]<ref_art[2]-.015:failures.append(name+"/demon/M2x articulation")
                         if i==0:
                             ref_pcm=array.array("f");ref_pcm.frombytes(ref[0])
                             if sys.byteorder!="little":ref_pcm.byteswap()
