@@ -104,6 +104,7 @@ int main(){
   const auto a=voice(QualityProfile::reference40ms,ch,hz),b=voice(QualityProfile::liveCandidate,ch,hz);
   std::cout<<"edge "<<characters[unsigned(ch)].name<<" f0="<<hz<<" ref target="<<a.target<<" live target="<<b.target<<" rms="<<b.rms<<" acquire="<<b.acquired<<std::endl;
   assert(std::isfinite(b.target)&&b.rms>.01&&b.rms<.5);
+  if(hz>=80.)assert(b.target>.04&&b.target>=a.target*.45);
  }
  const auto input=phrase();
  const auto a=phraseRender(input,QualityProfile::reference40ms,128);

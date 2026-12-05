@@ -247,13 +247,13 @@ public:
             // Detector snapshots already describe an older analysis window.
             // Do not delay their F0 a second time for live backing: verify
             // the actual grain-source timeline locally instead.
-            const float quality=(natural||guardedShift)?wetSource_.tick(mono_,time_,wetSourceIndex,wetDelay,hasRole&&!neutralShift?current.sourcePeriod:0.f):1.f;
+            const float quality=(natural||guardedShift)?wetSource_.tick(mono_,time_,wetSourceIndex,wetDelay,hasRole&&!neutralShift?current.sourcePeriod:0.f,guardedShift):1.f;
             const bool sourceTrusted=(natural||guardedShift)?(hasRole&&!neutralShift&&wetSource_.trusted()):
                 cfg.values.mode!=Mode::legacy&&!neutralShift&&hasRole&&
                 delayedF0>=65.f&&std::abs(delayedF0-sourceF0)<=.15f*sourceF0;
             // Invalidate the old spectral epoch on a source-timeline jump.
             // Keep accepted EQ gains releasing smoothly, never reset dry.
-            envelope_.pushSource(mono_[wetSourceIndex],sourceTrusted&&!retier,(natural||guardedShift)?sourceF0:delayedF0,natural);
+            envelope_.pushSource(mono_[wetSourceIndex],sourceTrusted&&!retier,(natural||guardedShift)?sourceF0:delayedF0,natural,guardedShift);
             for (std::size_t role = 0; role < pan.size(); ++role) {
                 const float ratio = current.ratios[role];
                 const bool active = !neutralShift && (!shift || role == 0) && ratio >= .5f && ratio <= 2.f &&
@@ -275,7 +275,7 @@ public:
                     static_cast<float>(wetDelay), cfg.values.mode==Mode::legacy?cfg.resonance:1.f,
                     true, true, true, admit, natural&&wetSource_.trusted()&&quality>.85f, true,
                     natural&&roleRatio_[role]>=1.5f, nullptr, false, false, true,
-                    cfg.values.mode!=Mode::legacy);
+                    cfg.values.mode!=Mode::legacy,guardedShift);
                 approach(roleGain_[role], admit && v.ready ? 1.f : 0.f);
                 // Do not amplify nearly empty overlap into an audible
                 // fragment. Existing coverage is continuous at its floor.
@@ -293,7 +293,7 @@ public:
                     if(trusted||envelopeRunning_[role]){
                         envelopeRunning_[role]=true;
                         sample=envelope_.processRole(role,sample,trusted,
-                            f0*roleRatio_[role],(natural||guardedShift)?std::min(v.coverage,quality):v.coverage,cfg.formantRatio,natural);
+                            f0*roleRatio_[role],(natural||guardedShift)?std::min(v.coverage,quality):v.coverage,cfg.formantRatio,natural||guardedShift);
                     }
                 }
                 // Guarded shift fades unsupported/unvoiced segments into the aligned dry.

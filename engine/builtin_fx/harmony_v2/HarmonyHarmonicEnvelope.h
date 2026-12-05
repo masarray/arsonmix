@@ -108,8 +108,8 @@ public:
     }
     // Always exactly once per audio sample before processRole(). Absolute
     // clock is independent of callback partition and role activation.
-    void pushSource(float input,bool trusted,float f0,bool liveCalibration=false) noexcept{
-        liveCalibration_=liveCalibration;ticked_=false;
+    void pushSource(float input,bool trusted,float f0,bool liveCalibration=false,bool shortHistory=false) noexcept{
+        liveCalibration_=liveCalibration;shortHistory_=shortHistory;ticked_=false;
         if(ar_<=0)return;
         trusted=trusted&&std::isfinite(f0)&&f0>=65&&f0<=1200;
         // F0 is a control snapshot, not audio-rate modulation. Only
@@ -205,7 +205,7 @@ private:
     int requiredHistory(float f0) const noexcept {
         // Two complete periods plus anti-alias filter settling. The old
         // fixed 40 ms warm-up discarded usable short voiced fragments.
-        return liveCalibration_?std::min(warm_,int(std::ceil(ar_*(2.f/f0+.006f)))+2):warm_;
+        return (liveCalibration_||shortHistory_)?std::min(warm_,int(std::ceil(ar_*(2.f/f0+.006f)))+2):warm_;
     }
     static int index(std::uint64_t t) noexcept{return int(t&(ringSize-1));}
     static void neutral(Role& r) noexcept{for(auto& e:r.eq)e.target=0;}
@@ -336,7 +336,7 @@ private:
     std::uint64_t tick_=0,generation_=0;
     int decimation_=1,decCounter_=0,warm_=0,hop_=0,hopCounter_=0;
     unsigned tickButterflies_=0;
-    bool sourceTrusted_=false,ticked_=false,liveCalibration_=false;
+    bool sourceTrusted_=false,ticked_=false,liveCalibration_=false,shortHistory_=false;
 };
 // Single-role compatibility facade for independent acoustic oracle.
 class HarmonicEnvelope final {

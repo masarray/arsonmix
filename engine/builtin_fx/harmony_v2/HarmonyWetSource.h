@@ -24,7 +24,7 @@ public:
     bool admit() const noexcept{return admit_;}
     template<std::size_t N>
     float tick(const std::array<float,N>& ring,std::uint64_t time,std::size_t center,
-               std::size_t delay,float period) noexcept {
+               std::size_t delay,float period,bool adaptive=false) noexcept {
         static_assert((N&(N-1))==0);
         if(!(period>=8.f&&period<=3200.f)||!std::isfinite(period)){
             target_=0;trusted_=admit_=false;counter_=0;
@@ -52,6 +52,12 @@ public:
                 // High harmonics make a small F0 error look aperiodic.
                 // Try the two nearest alternatives only on uncertain input.
                 if(q>=.25f&&q<.82f)q=std::max({q,score(period*.97f),score(period*1.03f)});
+                // OPTIC only: a changing vocal F0 can differ from the
+                // detector snapshot. Bounded local comparisons rescue trust,
+                // not the target pitch. Never search an unrelated octave.
+                if(adaptive&&q<.82f)
+                    q=std::max({q,score(period*.94f),score(period*1.06f),
+                                  score(period*.90f),score(period*1.10f)});
                 target_=std::clamp((q-.30f)/.45f,0.f,1.f);
                 // Hysteresis stops a weak consonant/noise decision from
                 // repeatedly opening and closing grain admission.
