@@ -11,11 +11,11 @@ This is a review checkpoint, not an approval, public tag, or second publishing l
 
 ## Private qualification configuration
 
-From a clean Windows x64 tree, use the usual pinned AntiVals/JUCE/WebView2 checkouts and atlas preparation. Only the private qualification build uses this CMake init file:
+From a clean Windows x64 tree, use the usual pinned AntiVals/JUCE/WebView2 checkouts and atlas preparation. Provide a separate clean checkout of owner-tested d25ac4856387c819454c7d83ec05dd455aae9821 at `m9-field-gui-reference`. Both GUI bundles are assembled with the same Windows/Python runner so the gate does not mistake host-dependent assembly bytes for a different design. Only the private qualification build uses this CMake init file:
 
 ```powershell
 Remove-Item Env:FIELD_PREVIEW -ErrorAction SilentlyContinue
-cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -C cmake/M9BetaQualificationCache.cmake "-DJUCE_ROOT=$PWD/third_party/JUCE" "-DJUCE_WEBVIEW2_PACKAGE_LOCATION=$PWD/.deps" "-DANTIVALS_ROOT=$PWD/av-source" "-DANTIVALS_UI_DIR=$PWD/av-ui" -DBUILD_TESTING=OFF
+cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -C cmake/M9BetaQualificationCache.cmake "-DARMIX_M9_GUI_REFERENCE_SOURCE=$PWD/m9-field-gui-reference" "-DJUCE_ROOT=$PWD/third_party/JUCE" "-DJUCE_WEBVIEW2_PACKAGE_LOCATION=$PWD/.deps" "-DANTIVALS_ROOT=$PWD/av-source" "-DANTIVALS_UI_DIR=$PWD/av-ui" -DBUILD_TESTING=OFF
 cmake --build build --config Release --target ARMixConsole --parallel 2
 ```
 

@@ -668,6 +668,12 @@ jobs:
           ref: 91ad83ae34a81e0833b1a2b0866f54846370ae53
           path: third_party/JUCE
           persist-credentials: false
+      - name: Checkout exact owner FIELD GUI reference for same-runner comparison
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: d25ac4856387c819454c7d83ec05dd455aae9821
+          path: m9-field-gui-reference
+          persist-credentials: false
       - name: Assemble pinned dependencies and verify owner-approved GUI before compiling
         shell: pwsh
         run: |
@@ -679,9 +685,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           nuget install Microsoft.Web.WebView2 -Version 1.0.3485.44 -OutputDirectory .deps -NonInteractive
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -C cmake/M9BetaQualificationCache.cmake -DBUILD_TESTING=OFF "-DJUCE_ROOT=$PWD/third_party/JUCE" "-DJUCE_WEBVIEW2_PACKAGE_LOCATION=$PWD/.deps" "-DANTIVALS_ROOT=$PWD/av-source" "-DANTIVALS_UI_DIR=$PWD/av-ui"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python scripts/verify_m9_mixer_gui.py build/approved_gui
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -C cmake/M9BetaQualificationCache.cmake -DBUILD_TESTING=OFF "-DARMIX_M9_GUI_REFERENCE_SOURCE=$PWD/m9-field-gui-reference" "-DJUCE_ROOT=$PWD/third_party/JUCE" "-DJUCE_WEBVIEW2_PACKAGE_LOCATION=$PWD/.deps" "-DANTIVALS_ROOT=$PWD/av-source" "-DANTIVALS_UI_DIR=$PWD/av-ui"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Compile the actual application and its M9 native catalog
         run: cmake --build build --config Release --target ARMixConsole --parallel 2

@@ -619,9 +619,13 @@ if(ARMIX_M9_BETA_QUALIFICATION)
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/scripts/verify_m9_mixer_gui.py"
     "${CMAKE_CURRENT_SOURCE_DIR}/config/m9-approved-mixer-gui.json")
+  set(ARMIX_M9_GUI_REFERENCE_SOURCE "" CACHE PATH "Separate clean owner FIELD source checkout")
+  if(NOT IS_DIRECTORY "${ARMIX_M9_GUI_REFERENCE_SOURCE}")
+    message(FATAL_ERROR "M9 Windows qualification needs the pinned FIELD GUI reference checkout")
+  endif()
   execute_process(
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/verify_m9_mixer_gui.py"
-            "${ARMIX_APPROVED_GUI_DIR}"
+            "${ARMIX_APPROVED_GUI_DIR}" --reference-source "${ARMIX_M9_GUI_REFERENCE_SOURCE}"
     COMMAND_ERROR_IS_FATAL ANY)
   # Check the actual registry compiled into ARMixConsole, not a test-only copy.
   target_compile_definitions(ARMixConsole PRIVATE ARMIX_M9_BETA_QUALIFICATION=1)
