@@ -4,6 +4,7 @@ on:
     paths:
       - 'tools/rappson/**'
       - '.github/workflows/rappson-isolated.yml'
+      - 'tests/factory_fx_host_probe.cpp'
 permissions:
   contents: read
 concurrency:
@@ -76,6 +77,18 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ctest --test-dir build-rappson -C Release --output-on-failure --no-tests=error
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Actual VST3 host and production graph qualification
+        shell: pwsh
+        run: |
+          $module = (Resolve-Path 'build-rappson/RappSon_artefacts/Release/VST3/RappSon.vst3').Path
+          $probe = (Resolve-Path 'build-rappson/RappSonHostProbe_artefacts/Release/RappSon Host Probe.exe').Path
+          $receipt = Join-Path $env:GITHUB_WORKSPACE 'rappson-host-receipt.json'
+          & $probe $module $receipt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-Content $receipt
+          $bin = Join-Path $module 'Contents/x86_64-win/RappSon.vst3'
+          if (!(Test-Path $bin)) { throw 'VST3_X64_BINARY_MISSING' }
+          Get-FileHash $bin -Algorithm SHA256 | Format-List
       - name: Upload test diagnostics on failure
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -98,5 +111,6 @@ jobs:
           name: rappson-vst3-windows-x64
           path: |
             build-rappson/RappSon_artefacts/Release/VST3/RappSon.vst3/
+            rappson-host-receipt.json
             rappson-assets/OFL.txt
           if-no-files-found: error

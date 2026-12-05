@@ -31,7 +31,7 @@ public:
     void prepareToPlay(double rate,int)override{
         prepared_=engine_.prepare(rate,dsp::Engine::LatencyMode::balanced32);
         setLatencySamples(prepared_?static_cast<int>(engine_.latencySamples()):0);
-        meterPeriod_=std::max(1,static_cast<int>(std::clamp(rate,8000.,192000.)/30.));
+        meterPeriod_=std::max(1,static_cast<int>((std::isfinite(rate)?std::clamp(rate,8000.,192000.):48000.)/30.));
         meterCountdown_=0;appliedValid_=false;port_.audioSnapshot(current_);
         meters_.publish({});
     }

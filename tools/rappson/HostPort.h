@@ -46,6 +46,8 @@ public:
     void begin(Param p)override {const auto i=index(p);if(!active_[i]){active_[i]=true;params_[i]->beginChangeGesture();}}
     void end(Param p)override {const auto i=index(p);if(active_[i]){active_[i]=false;params_[i]->endChangeGesture();}}
     void write(Param p,float v)override {
+        std::lock_guard<std::recursive_mutex> lock(writer_);
+        if(revision_.load()&1u)return;
         v=sanitize(p,v);
         if(p==Param::key||p==Param::scale){
             auto s=capture();if(s[index(p)]==v)return;s[index(p)]=v;
@@ -67,12 +69,12 @@ public:
     bool restore(const Snapshot& s)override{return restoreImpl(s,true);}
     bool restoreFromHost(const Snapshot& s){return restoreImpl(s,false);}
     bool audioSnapshot(Snapshot& dst)const noexcept {
-        const auto before=revision_.load(std::memory_order_acquire);
+        const auto before=revision_.load();
         if(before&1u)return false;
         Snapshot next{};
-        for(unsigned i=0;i<index(Param::count);++i)next[i]=raw_[i]->load(std::memory_order_relaxed);
+        for(unsigned i=0;i<index(Param::count);++i)next[i]=raw_[i]->load();
         decodeNotes(next);
-        if(revision_.load(std::memory_order_acquire)!=before)return false;
+        if(revision_.load()!=before)return false;
         if(!validSnapshot(next))return false;
         dst=next;return true;
     }
@@ -80,7 +82,7 @@ public:
         // Non-RT host save; serialize against preset/session replacement.
         std::lock_guard<std::recursive_mutex> lock(writer_);
         Snapshot next{};
-        for(unsigned i=0;i<index(Param::count);++i)next[i]=raw_[i]->load(std::memory_order_relaxed);
+        for(unsigned i=0;i<index(Param::count);++i)next[i]=raw_[i]->load();
         decodeNotes(next);return next;
     }
 private:
@@ -106,8 +108,8 @@ private:
         std::lock_guard<std::recursive_mutex> lock(writer_);
         // Reject a recursive restore from a host notification, not the audio.
         if(revision_.load()&1u)return false;
-        revision_.fetch_add(1,std::memory_order_acq_rel);
-        struct End {std::atomic<std::uint64_t>& r;~End(){r.fetch_add(1,std::memory_order_release);}} end{revision_};
+        revision_.fetch_add(1);
+        struct End {std::atomic<std::uint64_t>& r;~End(){r.fetch_add(1);}} end{revision_};
         const auto base=scaleMask(static_cast<unsigned>(s[index(Param::key)]),static_cast<unsigned>(s[index(Param::scale)]));
         for(unsigned i=0;i<index(Param::count);++i){
             const auto p=static_cast<Param>(i);float v=s[i];

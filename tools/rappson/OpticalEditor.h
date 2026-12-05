@@ -186,7 +186,7 @@ public:
         g.setFont(Font(FontOptions(9.f)));g.drawText(live?"VOCAL EFX": "PREVIEW / NO DSP",16,470,166,20,Justification::centredLeft);
         g.drawText("GLOW = ENABLED",680,470,164,20,Justification::centredRight);
         if(live){
-            const auto width=[](float peak){return 157.f*std::clamp((juce::Decibels::gainToDecibels(peak,-60.f)+60.f)/60.f,0.f,1.f);};
+            const auto width=[](float peak){return 157.f*std::clamp((20.f*std::log10(std::max(.001f,peak))+60.f)/60.f,0.f,1.f);};
             g.setColour(colour(0x8edbd1));g.fillRoundedRectangle(675.f,54.f,width(meter.input),5.f,2.f);
             g.setColour(meter.output>1.f?colour(0xf6b18a):colour(0x8edbd1));g.fillRoundedRectangle(675.f,72.f,width(meter.output),5.f,2.f);
         }
