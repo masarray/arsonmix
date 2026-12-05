@@ -31,8 +31,9 @@ class WaveVoice final {
  }
  float energyAt(double source)const noexcept{
   if(source<0.)return 0.f;
-  const double at=source/envelopeStride_;const auto i=Index(at);const float f=float(at-i);
-  const float a=envelope_[std::size_t(i)&511],b=envelope_[std::size_t(i+1)&511];
+  const double at=std::min(source/envelopeStride_,double(clock_/envelopeStride_));const auto i=Index(at);const float f=float(at-i);
+  const float a=envelope_[std::size_t(i)&511];
+  const float b=i>=clock_/envelopeStride_?a:envelope_[std::size_t(i+1)&511];
   return a+(b-a)*f;
  }
  const float* kernel(int c,int p)const noexcept{return table_.data()+(c*(P+1)+p)*T;}
@@ -91,7 +92,7 @@ class WaveVoice final {
   // an unrelated part of the source with similar sign patterns. Compare
   // the predicted overlap energy contour with the nominal source clock.
   // All samples still pass through the requested varispeed renderer.
-  if(q<.94f){
+  if(q<.50f){
    constexpr int points=6;
    std::array<float,points> wanted{},outgoing{},weights{};
    float lo=1.e9f,hi=0.f,oldLo=1.e9f,oldHi=0.f;
@@ -102,7 +103,9 @@ class WaveVoice final {
     lo=std::min(lo,wanted[j]);hi=std::max(hi,wanted[j]);
     oldLo=std::min(oldLo,outgoing[j]);oldHi=std::max(oldHi,outgoing[j]);
    }
-   if(std::max(hi,oldHi)>1.e-6f&&(hi>4*std::max(lo,1.e-8f)||oldHi>4*std::max(oldLo,1.e-8f))){
+   // Restrict to a sharp onset/offset against an almost silent floor.
+   // Moderate vowel/voiced-consonant envelope movement is not a transient.
+   if(std::max(hi,oldHi)>1.e-5f&&hi>25*std::max(lo,1.e-8f)&&oldHi>20*std::max(oldLo,1.e-8f)){
     auto mismatch=[&](double x,float similarity){
      float error=0,energy=0;
      for(int j=0;j<points;++j){
@@ -124,7 +127,7 @@ class WaveVoice final {
     for(int d=-search_;d<=search_;d+=coarse_)envelopeConsider(d);
     const int center=chosen;
     for(int d=std::max(-search_,center-coarse_);d<=std::min(search_,center+coarse_);++d)envelopeConsider(d);
-    if(chosenCost+.10f<initial){best=chosen;q=chosenQ;}
+    if(chosenCost+.22f<initial&&chosenQ>=q-.12f){best=chosen;q=chosenQ;}
    }
   }
   double offset=best;

@@ -52,6 +52,7 @@ jobs:
       - run: g++ -std=c++17 -O2 -Wall -Wextra -Werror tools/optic/analyze_m2_pcm.cpp -o /tmp/optic-pcm
       - run: python3 scripts/optic_m2_corpus.py /tmp/optic-render "$RUNNER_TEMP/optic-m2" "$(git rev-parse HEAD)" /tmp/optic-m2i /tmp/optic-pcm
       - name: Paired transient fixture (same source, two renderer revisions)
+        if: always()
         run: |
           g++ -std=c++17 -O2 -Wall -Wextra -Werror -Iengine/builtin_fx/optic tests/optic_transient_test.cpp -o /tmp/optic-transient
           g++ -std=c++17 -O2 -Wall -Wextra -Werror -Ioptic-m2i-baseline/engine/builtin_fx/optic tests/optic_transient_test.cpp -o /tmp/optic-transient-base
