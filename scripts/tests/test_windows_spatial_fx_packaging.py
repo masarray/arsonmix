@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 from verify_windows_spatial_fx_packaging import (  # noqa: E402
     FLAGS, NATIVE_CATALOG_MARKERS, PNG_MAGIC, SCENES, main,
-    require_spatial_products,
+    require_spatial_products, require_rappson_product, RAPPSON_FLAG, RAPPSON_MARKERS,
 )
 
 
@@ -79,6 +79,22 @@ class WindowsSpatialFxArtifactGate(unittest.TestCase):
             require_spatial_products(self.cache, self.valid_exe[3:], self.scenes)
         with self.assertRaisesRegex(ValueError, "SPATIAL_NOT_ACTUAL_WIN64_GUI_EXE"):
             require_spatial_products(self.cache, b"MZtest", self.scenes)
+
+    def test_rappson_field_requires_native_catalog_and_both_embedded_fonts(self):
+        cache = self.cache + f"{RAPPSON_FLAG}:BOOL=ON\n".encode()
+        fonts = (b"OTTO" + b"inter" * 300, b"OTTO" + b"doto" * 300)
+        exe = self.valid_exe + b"".join(RAPPSON_MARKERS) + b"".join(fonts)
+        require_rappson_product(cache, exe, fonts)
+        with self.assertRaisesRegex(ValueError, "FEATURE_DISABLED"):
+            require_rappson_product(self.cache, exe, fonts)
+        with self.assertRaisesRegex(ValueError, "FEATURE_DISABLED"):
+            require_rappson_product(cache + f"{RAPPSON_FLAG}:BOOL=OFF\n".encode(), exe, fonts)
+        for marker in RAPPSON_MARKERS:
+            with self.assertRaisesRegex(ValueError, "CATALOG_MISSING"):
+                require_rappson_product(cache, exe.replace(marker, b""), fonts)
+        for font in fonts:
+            with self.assertRaisesRegex(ValueError, "FONT_MISSING"):
+                require_rappson_product(cache, exe.replace(font, b""), fonts)
 
     def test_cli_error_is_nonzero_and_success_reports_approved_identity(self):
         with tempfile.TemporaryDirectory() as folder:
