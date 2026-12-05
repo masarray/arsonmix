@@ -668,12 +668,20 @@
       const target=hotkeyRegister.querySelector("[data-hk-list]");
       const filter=hotkeyRegister.querySelector("[data-hk-search]").value.toLowerCase();
       target.replaceChildren();
+      const countByChord=new Map();
+      for(const row of hotkeyEntries)if(row.status==="REGISTERED"){
+        const key=row.vk+":"+row.modifiers;
+        countByChord.set(key,(countByChord.get(key)||0)+1);
+      }
       for(const mapping of hotkeyEntries){
         const title=hotkeyLabel(mapping),chord=shortcutLabel(mapping.vk,mapping.modifiers);
         if(!(title+" "+chord+" "+mapping.scope).toLowerCase().includes(filter))continue;
         const row=document.createElement("div");row.className="hk-row";
+        const shared=countByChord.get(mapping.vk+":"+mapping.modifiers)||0;
         const mappingStatus=mapping.status==="SHADOWED_BY_PANIC"?"PANIC priority":
-          mapping.status==="SHADOWED_BY_SOUND_PAD"?"SoundPad priority":mapping.status||"UNAVAILABLE";
+          mapping.status==="SHADOWED_BY_SOUND_PAD"?"SoundPad priority":
+          mapping.status==="REGISTERED"&&shared>1?"GROUP · "+shared:
+          mapping.status||"UNAVAILABLE";
         for(const [index,value] of [chord,title,mapping.scope,mappingStatus].entries()){
           const cell=document.createElement("span");cell.textContent=value;
           if(index===3){
@@ -727,7 +735,10 @@
       $("armixHkTarget").textContent=target.label;
       $("armixHkChord").textContent=hotkeyChord?
         shortcutLabel(hotkeyChord.vk,hotkeyChord.modifiers):"Press any key or combination";
-      $("armixHkError").textContent="Shared with OBS · works in background. Click Save to confirm.";
+      $("armixHkError").textContent=target.operation==="SET_FX_SLOT_BYPASS"||
+        target.operation==="SET_FX_RACK_BYPASS"?
+        "Reuse a compatible FX shortcut to control both. Click Save to confirm.":
+        "Shared with OBS · works in background. Click Save to confirm.";
       hotkeyCard.querySelector("[data-hk-save]").disabled=!hotkeyChord;
       hotkeyCard.hidden=false;
       place(hotkeyCard,Math.round((innerWidth-286)/2),Math.round(innerHeight/3));
@@ -824,6 +835,11 @@
       const target={scope:"APP",operation:"TRIGGER_SOUND_PAD",pad,label:"SoundPad · Pad "+(pad+1)};
       openHotkeyCapture(target,hotkeyEntries.find(m=>sameHotkeyTarget(m,target))||null);
     });
+    backend.addEventListener("arMixHotkeyFxGroupAck",ack=>{
+      if(hotkeyRegister.hidden||hotkeyPending||ack?.ok!==false)return;
+      hotkeyRegister.querySelector("[data-hk-feedback]").textContent=
+        "Shared FX shortcut not applied · check each assigned target";
+    });
     backend.addEventListener("arMixHotkeyRegistry",state=>{
       if(state?.schema!=="arsonmix.hotkey-registry.v1"||
          !Array.isArray(state.entries))return;
@@ -856,7 +872,7 @@
       if(hotkeyPending&&state.requestId===hotkeyPending.requestId){
         if(state.status!=="ACCEPTED"){
           $("armixHkError").textContent=state.errorCode==="HOTKEY_ALREADY_MAPPED"?
-            "Already assigned in ArSonMix · edit the existing mapping or choose another key":
+            "Incompatible shortcut · only distinct FX bypass targets can share a key":
             state.errorCode||"Native registration rejected";
           hotkeyRegister.querySelector("[data-hk-feedback]").textContent=
             state.errorCode||"Native registration rejected";
