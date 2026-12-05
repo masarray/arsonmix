@@ -34,6 +34,8 @@ class FormantShape final {
  unsigned eligible_=0,warm_=0;
  Character signature_=Character::natural;
  float signatureAmount_=0;
+ double effortReference_=0.,expressionAccent_=0.;
+ bool expressive_=false;
  // Creative spectral archetypes, not fitted celebrity/film voice models.
  // Band centers: 360,570,900,1420,2240,3540,5000 Hz.
  // Preserve fundamental, distinguish nasal/honky/bright/hollow cues.
@@ -68,7 +70,19 @@ class FormantShape final {
   double e0=0,e1=0;
   for(int j=0;j<window_;++j){const int p=(write_-window_+j+History)&(History-1);e0+=double(source_[0][p])*source_[0][p];e1+=double(source_[1][p])*source_[1][p];}
   const int lane=e1>e0?1:0;
-  if(std::max(e0,e1)<window_*1.e-8)return;
+  const double energy=std::max(e0,e1)/window_;
+  expressionAccent_=0.;
+  if(energy<1.e-8)return;
+  // Relative energy of the existing pre-emphasized analysis frame is a
+  // proxy for vocal effort, not a speech/laugh/singing classifier. Follow
+  // it only at LPC cadence (12 ms), with a slower reference (~300 ms).
+  // No absolute mic level, F0 modulation, amplitude gating or extra filter.
+  if(expressive_){
+   if(effortReference_<=0.)effortReference_=energy;
+   const double relative=energy/std::max(effortReference_,1.e-12);
+   expressionAccent_=.12*std::clamp((relative-1.5)/2.5,0.,1.);
+   effortReference_+=(energy-effortReference_)*(energy>effortReference_?.04:.025);
+  }
   // Unwindowed second-order prediction residual. A single sinusoid
   // (including low-register sinusoids) has an essentially exact AR(2)
   // representation. The stabilized LPC residual alone cannot distinguish
@@ -116,7 +130,7 @@ class FormantShape final {
    db=std::clamp(db,-3.0,3.0)*confidence*strength;
    // Reuse the existing fit confidence, bands and gain smoother. No
    // independent oscillators, dry injection, or additional filter stage.
-   if(signatureBias_[j]!=0)db=std::clamp(db+signatureBias_[j]*confidence,-3.5,3.5);
+   if(signatureBias_[j]!=0)db=std::clamp(db+signatureBias_[j]*confidence*(1.+expressionAccent_),-3.5,3.5);
    targets_[j]=float(std::pow(10.,db/20.)-1.);
   }
  }
@@ -131,7 +145,7 @@ public:
    filters_[j]={float(a/(1+a)),float(-2*std::cos(w)/(1+a)),float((1-a)/(1+a))};
   }
   states_={};source_={};accum_={};previous_={};gains_={};targets_={};
-  write_=filled_=decPhase_=0;until_=interval_;pitch_=formant_=0;active_=false;protectLow_=false;deep_=false;eligible_=warm_=0;signature_=Character::natural;signatureAmount_=0;signatureBias_={};
+  write_=filled_=decPhase_=0;until_=interval_;pitch_=formant_=0;active_=false;protectLow_=false;deep_=false;eligible_=warm_=0;signature_=Character::natural;signatureAmount_=0;signatureBias_={};effortReference_=expressionAccent_=0.;expressive_=false;
   alpha_=float(-std::expm1(-1./(rate*.018)));
   presencePole_=float(-std::expm1(-2*Pi*1800/rate));energyAlpha_=float(-std::expm1(-1./(rate*.003)));
   presenceAttack_=float(-std::expm1(-1./(rate*.004)));presenceRelease_=alpha_;
@@ -147,7 +161,9 @@ public:
   pitch_=pitch;formant_=formantSemitones;protectLow_=protectLow;
   signature_=signature;signatureAmount_=amount;
   signatureBias_=signatureDb(signature);
-  for(auto& db:signatureBias_)db*=amount;
+  expressive_=false;
+  for(auto& db:signatureBias_){db*=amount;expressive_=expressive_||db!=0.f;}
+  if(!expressive_)effortReference_=expressionAccent_=0.;
   const bool deep=protectLow_&&pitch_<-6;
   if(deep!=deep_){
    deep_=deep;presenceTarget_=deficitTarget_=0;
@@ -166,6 +182,7 @@ public:
   }
  }
  unsigned processingMask()const noexcept{return warm_;}
+ double expressionAccent()const noexcept{return expressionAccent_;}
  void process(float dryL,float dryR,float& l,float& r)noexcept{
   if(!ready_)return;
   // Source-guided consonant presence for deep characters. Analysis

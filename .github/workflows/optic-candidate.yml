@@ -12,6 +12,7 @@ on:
       - 'tools/optic/**'
       - 'scripts/optic_m2_corpus.py'
       - 'scripts/optic_m2_speakers.py'
+      - 'scripts/optic_m2_expression.py'
       - 'scripts/optic_m2_speaker_manifest.csv'
       - 'scripts/harmony_vocalset_qualification.py'
       - '.github/workflows/optic-candidate.yml'
@@ -81,6 +82,24 @@ jobs:
           g++ -std=c++17 -O2 -Wall -Wextra -Werror -Iengine/builtin_fx/optic tests/optic_transient_test.cpp -o /tmp/optic-transient
           g++ -std=c++17 -O2 -Wall -Wextra -Werror -Ioptic-m2i-baseline/engine/builtin_fx/optic tests/optic_transient_test.cpp -o /tmp/optic-transient-base
           python3 scripts/optic_transient_compare.py /tmp/optic-transient-base /tmp/optic-transient "$RUNNER_TEMP/optic-m2/evidence/transient-pairs.csv"
+      - name: Check out M2v expressive baseline
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: a6d20e821dca75ef5640392deab9c59a02d55ade
+          path: optic-m2v-baseline
+          persist-credentials: false
+      - name: Paired expressive performance
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror optic-m2v-baseline/tools/optic/render_m2.cpp -o /tmp/optic-m2v
+          python3 scripts/optic_m2_expression.py /tmp/optic-render /tmp/optic-m2v /tmp/optic-pcm "$RUNNER_TEMP/optic-m2" "$RUNNER_TEMP/optic-expression" "$(git rev-parse HEAD)"
+      - name: Publish expression evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: optic-m2w-expression-${{ github.event.pull_request.head.sha }}
+          path: ${{ runner.temp }}/optic-expression/evidence/
+          if-no-files-found: warn
+          retention-days: 30
       - name: Publish measured corpus evidence and level-matched audition files
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

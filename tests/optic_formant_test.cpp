@@ -136,4 +136,25 @@ int main(){
   std::cout<<"character_signature "<<unsigned(ch)<<" contrast="<<contrast<<" fundamental="<<fundamental<<std::endl;
   assert(contrast>1.06&&fundamental>.96&&fundamental<1.04);
  }
+ // Identical shape at two mic gains, then a relative effort sweep.
+ // Verify bounded source-following accent, settling, and exact neutral.
+ for(double sr:{32000.,44100.,48000.,96000.,192000.}){
+  FormantShape a,b;assert(a.prepare(sr)&&b.prepare(sr));
+  a.set(6,4,true,Character::banana,1);b.set(6,4,true,Character::banana,1);
+  std::uint32_t seed=1076;double peak=0,steady=0,error=0;
+  for(int i=0;i<int(sr*2.5);++i){
+   seed^=seed<<13;seed^=seed>>17;seed^=seed<<5;
+   const double t=i/sr;
+   const float src=float((t<.5?.025:.12)*(double(seed)/2147483648.-1.));
+   float l=.1f*float(std::sin(2*pi*900*t)),r=-l,x=l,y=r;
+   a.process(src,src,l,r);b.process(src*.5f,src*.5f,x,y);
+   assert(std::isfinite(l)&&std::abs(l+r)<1e-6);
+   peak=std::max(peak,a.expressionAccent());
+   if(t>.7)error=std::max(error,std::abs(a.expressionAccent()-b.expressionAccent()));
+   if(t>2.)steady=std::max(steady,a.expressionAccent());
+  }
+  std::cout<<"expressive_effort "<<sr<<" peak="<<peak<<" steady="<<steady<<" mic_gain_error="<<error<<std::endl;
+  assert(peak>.10&&peak<=.12&&steady<.01&&error<1e-5);
+  a.set(0,0,true,Character::natural,0);assert(a.expressionAccent()==0.);
+ }
 }
