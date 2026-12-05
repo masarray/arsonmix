@@ -61,22 +61,32 @@ public:
                         if(v>q){q=v;best=candidate;}
                     };
                     if(q<.995f){
-                        // On moving speech use the last locally proven period
-                        // as a second seed, but only within a narrow register.
-                        if(fidelity&&localPeriod_>=.80f*period&&localPeriod_<=1.20f*period){
-                            consider(localPeriod_);
-                            consider(localPeriod_*.97f);consider(localPeriod_*1.03f);
-                        }
+                        // Preserve the original narrow path when it is reliable.
                         for(float scale:{.97f,1.03f,.94f,1.06f,.90f,1.10f})
                             consider(period*scale);
-                        if(fidelity&&q<.86f){consider(period*.85f);consider(period*1.15f);consider(period*.80f);consider(period*1.20f);}
                         const float step=.015f*period;
-                        const float a=score(best-step),b=score(best),c=score(best+step);
-                        const float curvature=a-2*b+c;
-                        if(curvature<-.00001f){
-                            const float delta=std::clamp(.5f*(a-c)/curvature,-1.f,1.f);
-                            const float extent=fidelity?.20f:.10f;
-                            consider(std::clamp(best+delta*step,(1.f-extent)*period,(1.f+extent)*period));
+                        const auto refine=[&](float extent){
+                            const float a=score(best-step),b=score(best),c=score(best+step);
+                            const float curvature=a-2*b+c;
+                            if(curvature<-.00001f){
+                                const float delta=std::clamp(.5f*(a-c)/curvature,-1.f,1.f);
+                                consider(std::clamp(best+delta*step,(1.f-extent)*period,(1.f+extent)*period));
+                            }
+                        };
+                        refine(.10f);
+                        // Widen only after the standard search cannot establish
+                        // trust. Require a strong local proof, never replace a
+                        // credible narrow estimate by a marginal improvement.
+                        if(fidelity&&q<.72f){
+                            const float narrowQ=q,narrowBest=best;
+                            if(localPeriod_>=.80f*period&&localPeriod_<=1.20f*period){
+                                consider(localPeriod_);
+                                consider(std::clamp(localPeriod_*.97f,.8f*period,1.2f*period));
+                                consider(std::clamp(localPeriod_*1.03f,.8f*period,1.2f*period));
+                            }
+                            for(float scale:{.85f,1.15f,.80f,1.20f})consider(period*scale);
+                            refine(.20f);
+                            if(q<.80f){q=narrowQ;best=narrowBest;}
                         }
                     }
                     // 1 kHz local tracking, no extra lookahead; guard against
