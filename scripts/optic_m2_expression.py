@@ -143,6 +143,10 @@ def main():
                     aa,bb=a[5],b[5]
                     trajectories.append([label,preset,*aa,*bb])
                     if aa[0]!=bb[0] or bb[1]<aa[1]-math.ceil(.03*aa[0]) or bb[2]>aa[2]+10 or bb[3]>aa[3]+10:fail.append(label+"/"+preset+"/trajectory")
+                    # Absolute musical engineering gate in addition to paired
+                    # noninferiority. Estimate coverage, cents error and
+                    # frame-to-frame residual; not a human vibrato score.
+                    if bb[1]<.95*bb[0] or bb[2]>25 or bb[3]>12:fail.append(label+"/"+preset+"/absolute intonation")
                     print("intonation_pair",label,preset,aa,bb,flush=True)
                 rows.append([label,preset,*a[1],*b[1],*a[2],*b[2],a[3],b[3],a[4],b[4]])
                 print("expression_pair",label,preset,a[1],b[1],a[2],b[2],flush=True)

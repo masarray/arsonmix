@@ -309,7 +309,9 @@ class WaveVoice final {
   // Expressive upshift: a fast read head can skip a vocal burst.
   // Reuse source contour and overlap weights. Keep periodic and deep
   // phase paths intact; consider only severe temporal mismatch.
-  if(ratio_>1.1&&ratio_<1.85&&std::abs(ratio_-target_)<.005&&q<.72f){
+  // Never override an admitted periodic splice (q>=.52). The broad
+  // moderate-correlation trial improved laughter but regressed speech.
+  if(ratio_>1.1&&ratio_<1.85&&std::abs(ratio_-target_)<.005&&q<.50f){
    constexpr int points=6;
    std::array<float,points> wanted{},outgoing{},weight{};
    float hi=0,lo=1.e9f;
