@@ -1,0 +1,30 @@
+name: RappSon M7B.9 scoped FAST
+on:
+  push:
+    branches: [rappson/m7b-natural-fidelity]
+    paths:
+      - 'scripts/rappson_m7b9*'
+      - '.github/workflows/rappson-m7b9-fast.yml'
+permissions:
+  contents: read
+concurrency:
+  group: rappson-m7b9-fast
+  cancel-in-progress: true
+jobs:
+  attribution:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Independent pitch attribution, unchanged M7B baseline
+        run: |
+          c++ -std=c++20 -O3 -Wall -Wextra -Werror scripts/rappson_m7b9_trace.cpp -o /tmp/m7b9
+          python3 scripts/rappson_m7b9_diagnose.py /tmp/m7b9 m7b9-evidence
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: rappson-m7b9-point-attribution
+          path: m7b9-evidence/
+          if-no-files-found: warn
