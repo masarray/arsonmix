@@ -201,9 +201,9 @@ int main() {
         auto engine=std::make_unique<rappson::dsp::Engine>();
         REQUIRE_OR_FAIL(engine->prepare(48000,rappson::dsp::Engine::LatencyMode::balanced32,rappson::dsp::Engine::QualityMode::advanced),66);
         engine->setParameters(p.capture());
-        std::array<float,1600> pcm{};double phase=0.;unsigned voiced=0;std::uint32_t revision=0;
-        for(unsigned frame=0;frame<80;++frame){
-            const int note=frame<18?63:frame<36?65:frame<54?67:63;
+        std::array<float,800> pcm{};double phase=0.;unsigned voiced=0;std::uint32_t revision=0;
+        for(unsigned frame=0;frame<rappson::PitchDisplay::capacity+8;++frame){
+            const int note=frame<36?63:frame<72?65:frame<108?67:63;
             for(unsigned n=0;n<pcm.size();++n){
                 const double time=(frame*pcm.size()+n)/48000.;
                 const double hz=440.*std::exp2((note-69.+.16*std::sin(2.*3.141592653589793*5.1*time))/12.);
@@ -215,7 +215,7 @@ int main() {
             mailbox.publish({t.inputHz,t.correctionCents,t.inputPeak,t.outputPeak,t.targetNote,t.motionStep,t.voiced,t.limited,true,true});
             rappson::MeterFrame observed{};REQUIRE_OR_FAIL(mailbox.read(observed,revision),67);editor.presentMeter(observed);
         }
-        REQUIRE_OR_FAIL(voiced>=60&&editor.displayedMeterFrames()==72,68);
+        REQUIRE_OR_FAIL(voiced>=120&&editor.displayedMeterFrames()==rappson::PitchDisplay::capacity,68);
         auto* key=editor.control("scale.ds");
         if(!key)key=editor.control("scale.eb");
         REQUIRE_OR_FAIL(key&&static_cast<bool>(key->getProperties().getWithDefault("liveTarget",false)),69);

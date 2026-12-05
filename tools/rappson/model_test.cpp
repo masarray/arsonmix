@@ -44,9 +44,9 @@ int main() {
     gap.input=0;trace.push(gap);trace.push(a);check(!trace.bridges(4));
     gap.input=.2f;trace.push(gap);trace.push(gap);trace.push(a);check(trace.bridges(6)&&trace.bridgeEnd(5)==8&&!trace.bridges(7));
     check(trace.at(6).activity>0.f&&trace.at(4).activity==0.f);
-    PitchDisplay longGap;longGap.push(a);for(int i=0;i<3;++i)longGap.push(gap);longGap.push(a);check(!longGap.bridges(1));
+    PitchDisplay longGap;longGap.push(a);for(int i=0;i<5;++i)longGap.push(gap);longGap.push(a);check(!longGap.bridges(1));
     a.correctionEnabled=false;trace.push(a);check(!trace.at(trace.size()-1).correcting&&trace.at(trace.size()-1).command==trace.at(trace.size()-1).input);
-    for(int i=0;i<100;++i)trace.push(a);
+    for(std::size_t i=0;i<PitchDisplay::capacity+10;++i)trace.push(a);
     check(trace.size()==PitchDisplay::capacity);trace.push({});check(trace.size()==0);
     // Shape preservation, endpoints and C1 continuity, including extrema
     // and discrete target changes. The renderer never extrapolates pitch.
@@ -85,9 +85,25 @@ int main() {
     for(unsigned i=1;i<=5;++i){a.step=i;queued.publish(a);}
     for(unsigned i=1;i<=5;++i)check(queued.readNext(observed,cursor,lost)&&!lost&&observed.step==i);
     check(!queued.readNext(observed,cursor,lost));
-    for(unsigned i=6;i<=80;++i){a.step=i;queued.publish(a);}
+    constexpr auto last=MeterMailbox::capacity+16u;
+    for(unsigned i=6;i<=last;++i){a.step=i;queued.publish(a);}
     check(queued.readNext(observed,cursor,lost)&&lost&&observed.step==17);
-    for(unsigned i=18;i<=80;++i)check(queued.readNext(observed,cursor,lost)&&!lost&&observed.step==i);
+    for(unsigned i=18;i<=last;++i)check(queued.readNext(observed,cursor,lost)&&!lost&&observed.step==i);
     queued.publish({});check(queued.readNext(observed,cursor,lost)&&!observed.active);
+    unsigned cadenceCases=0;
+    for(int rate:{8000,32000,44100,48000,88200,96000,176400,192000})
+        for(int block:{1,64,127,257,1024,4096,8192}){
+            MeterCadence cadence;cadence.prepare(rate);int at=0,ticks=0;
+            while(at<rate*2){
+                int remain=std::min(block,rate*2-at);
+                while(remain){
+                    const int n=cadence.span(remain);check(n>0&&n<=remain);
+                    at+=n;remain-=n;
+                    if(cadence.advance(n)){++ticks;check(at==ticks*rate/MeterCadence::hz);}
+                }
+            }
+            check(ticks==120);cadence.reset();check(cadence.span(rate)==rate/MeterCadence::hz);++cadenceCases;
+        }
+    std::cout<<"RAPPSON_METER_CADENCE cases="<<cadenceCases<<" ticks_per_second="<<MeterCadence::hz<<"\n";
     std::cout<<"RappSon model failures: "<<failures<<"\n";return failures?1:0;
 }

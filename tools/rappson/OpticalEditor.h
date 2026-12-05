@@ -23,7 +23,7 @@ static Colour colour(uint32_t rgb) { return Colour(0xff000000u|rgb); }
 static const auto cyan=colour(0xCEF9F3), sub=colour(0xA6B6C0), violet=colour(0xBEB0E6);
 static String glyph(juce_wchar code){return String::charToString(code);}
 // ASCII accidentals are in the checked-in Inter cmap; U+266D/U+266F are not.
-static StringArray noteNames(){return {"C","C#","D","Eb","E","F","F#","G","Ab","A","Bb","B"};}
+static const StringArray& noteNames(){static const StringArray names{"C","C#","D","Eb","E","F","F#","G","Ab","A","Bb","B"};return names;}
 // Single embedded UI face; no dependence on installed OS typefaces.
 static Typeface::Ptr interFace(){
     static const auto face=[] { int size=0;const auto* bytes=RappSonInter::getNamedResource(RappSonInter::namedResourceList[0],size);
@@ -461,7 +461,7 @@ public:
             label("Adaptive note transitions / single vocal voice",552,331,285);
         }
         const int footer=smart_?-80:0;
-        const auto notes=noteNames();
+        const auto& notes=noteNames();
         constexpr int whiteNotes[]{0,2,4,5,7,9,11};
         constexpr int blackNotes[]{1,3,6,8,10}, slots[]{1,2,4,5,6};
         const auto key=[&](int octave,int pc,bool black,Rectangle<int> bounds){
@@ -555,7 +555,7 @@ public:
     void installCreative(unsigned slot,unsigned algorithm){applyTopology(replaceFx(static_cast<unsigned>(vm.value(Param::fxOrder)),slot,algorithm));}
 private:
     void refreshRegisterLabels(){
-        const auto names=noteNames();
+        const auto& names=noteNames();
         for(int i=0;i<PitchRegister::keys;++i)if(auto* b=piano[static_cast<std::size_t>(i)]){
             const int midi=register_.base()+i;const auto name=names[i%12]+String(midi/12-1);
             b->setButtonText(i%12==0?name:names[i%12]);
@@ -840,6 +840,8 @@ private:
     void syncProfile(){
         if(!profileChoice_)return;
         const auto requested=profiles_->requested();const auto active=profiles_->active();
+        if(requested==shownProfile_&&active==shownActiveProfile_)return;
+        shownProfile_=requested;shownActiveProfile_=active;
         profileChoice_->setSelectedId(static_cast<int>(requested+1),dontSendNotification);
         const auto text=active<0?String("Applies on host prepare"):
             active==static_cast<int>(requested)?String("Active: ")+sessionProfileNames[requested]:
@@ -862,10 +864,10 @@ private:
                 last=next;got=true;
             }
             if(got){meterIdle=0;presentMeter(last);}
-            else if(++meterIdle==15)presentMeter({});
+            else if(meterIdle<15&&++meterIdle==15)presentMeter({});
         }
         for(auto [id,s]:dialControls)
-            if(!vm.editing(id)&&!hasTextEditor(*s)&&std::abs(s->getValue()-vm.value(id))>.0001)s->setValue(vm.value(id),dontSendNotification);
+            if(std::abs(s->getValue()-vm.value(id))>.0001&&!vm.editing(id)&&!hasTextEditor(*s))s->setValue(vm.value(id),dontSendNotification);
     }
     void showMotion(bool m){if(pad)pad->endDrag();showInsertion(-1);vm.finishAll();motionShown=m;chassis.setMotion(m);for(auto* c:efx)c->setVisible(!m);for(auto* c:motion)c->setVisible(m);efxTab.setToggleState(!m,dontSendNotification);motionTab.setToggleState(m,dontSendNotification);layoutFx();refresh();}
     EditorViewModel vm;OpticalLook look;Component canvas;Chassis chassis;TextButton efxTab,motionTab;TooltipWindow tooltip{this,600};
@@ -874,6 +876,7 @@ private:
     const MeterMailbox* meterSource=nullptr;std::uint32_t meterRevision=0;unsigned meterIdle=0;
     const ProfileSelection* profiles_=nullptr;std::function<void(unsigned)> requestProfile_;
     ComboBox* profileChoice_=nullptr;Label* profileStatus_=nullptr;
+    unsigned shownProfile_=~0u;int shownActiveProfile_=-2;
     std::array<Snapshot,5> factoryBank{};
     std::array<Snapshot,4> userBank{};
     std::array<bool,4> userValid{};

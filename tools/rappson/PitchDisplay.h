@@ -39,10 +39,10 @@ private:
 };
 // Bounded history at the existing meter publication cadence. A short,
 // energetic confidence gap may be bridged for display only, dimmed and never
-// treated as measured pitch. Silence and gaps longer than two frames are not bridged.
+// treated as measured pitch. Silence and gaps longer than four frames are not bridged.
 class PitchDisplay final {
 public:
-    static constexpr std::size_t capacity=72;
+    static constexpr std::size_t capacity=MeterCadence::hz*12/5; // 2.4 seconds
     struct Point {
         float input=0,target=0,command=0,activity=0;
         bool valid=false,targetValid=false,bridgeable=false,correcting=false,commandEnabled=false;
@@ -66,11 +66,11 @@ public:
     }
     std::size_t size()const noexcept{return count_;}
     const Point& at(std::size_t i) const noexcept{return ring_[(next_+capacity-count_+i)%capacity];}
-    // Up to two energetic missing 30Hz frames; bracketed only. The
+    // Up to four energetic missing 60Hz frames; same duration limit as before. The
     // interpolant is cosmetic, dim and never shown as a command or target.
     std::size_t bridgeEnd(std::size_t start)const noexcept{
         if(start>=count_||!at(start).valid)return count_;
-        for(std::size_t missing=1;missing<=2;++missing){
+        for(std::size_t missing=1;missing<=static_cast<std::size_t>(MeterCadence::hz/15);++missing){
             const auto i=start+missing;
             if(i+1>=count_||at(i).valid||!at(i).bridgeable)return count_;
             if(at(i+1).valid){
@@ -116,7 +116,7 @@ private:
         const float span=std::max(8.f,std::ceil(hi-lo+2.f));
         const float centre=std::round((lo+hi)*.5f);
         // Reframe only when needed; shrink only after a sustained narrow range.
-        if(lo<lo_+.5f||hi>hi_-.5f||(hi_-lo_>span+4.f&&++quiet_>=24u)){
+        if(lo<lo_+.5f||hi>hi_-.5f||(hi_-lo_>span+4.f&&++quiet_>=static_cast<unsigned>(MeterCadence::hz*4/5))){
             lo_=centre-span*.5f;hi_=centre+span*.5f;quiet_=0;
         }else if(hi_-lo_<=span+4.f)quiet_=0;
     }

@@ -47,14 +47,13 @@ public:
         prepared_=engine_.prepare(rate,mode,config.advanced?dsp::Engine::QualityMode::advanced:dsp::Engine::QualityMode::legacy);
         if(prepared_)profile_.applied(requested);else profile_.inactive();
         setLatencySamples(prepared_?static_cast<int>(engine_.latencySamples()):0);
-        meterPeriod_=std::max(1,static_cast<int>((std::isfinite(rate)?std::clamp(rate,8000.,192000.):48000.)/30.));
-        meterCountdown_=0;appliedValid_=false;port_.audioSnapshot(current_);
+        meterCadence_.prepare(rate);appliedValid_=false;port_.audioSnapshot(current_);
         meters_.publish({});
     }
     void releaseResources()override{prepared_=false;profile_.inactive();meters_.publish({});}
     void reset()override{
         if(prepared_)engine_.reset();
-        appliedValid_=false;meterCountdown_=0;
+        appliedValid_=false;meterCadence_.reset();meters_.publish({});
     }
     void processBlock(juce::AudioBuffer<float>& b,juce::MidiBuffer& midi)override{process(b,midi,false);}
     void processBlockBypassed(juce::AudioBuffer<float>& b,juce::MidiBuffer& midi)override{process(b,midi,true);}
@@ -95,6 +94,21 @@ private:
         if constexpr(!smartProduct)if(auto* ph=getPlayHead())if(auto position=ph->getPosition())if(auto tempo=position->getBpm())bpm=*tempo;
         auto* l=b.getWritePointer(0);auto* r=channels>1?b.getWritePointer(1):nullptr;
         int cursor=0;
+        const bool correctionEnabled=appliedValid_&&applied_[index(Param::tune)]>.5f&&
+            !forcedBypass&&applied_[index(Param::bypass)]<.5f&&applied_[index(Param::mix)]>.01f;
+        // Render at actual meter/event boundaries; processPrepared is a pure
+        // sample loop. Large host buffers no longer skip meter intervals.
+        const auto renderUntil=[&](int end) noexcept {
+            while(cursor<end){
+                const int count=meterCadence_.span(end-cursor);
+                engine_.processPrepared(l+cursor,r?r+cursor:nullptr,count,bpm);
+                cursor+=count;
+                if(meterCadence_.advance(count)){
+                    const auto& t=engine_.telemetry();
+                    meters_.publish({t.inputHz,t.correctionCents,t.inputPeak,t.outputPeak,t.targetNote,t.motionStep,t.voiced,t.limited,true,correctionEnabled});
+                }
+            }
+        };
         // Avoid MidiMessage construction (SysEx can allocate). Only note-on
         // events control Motion; timestamps are retained within the block.
         if constexpr(!smartProduct)if(s[index(Param::trigger)]==1.f&&s[index(Param::play)]>.5f){
@@ -102,21 +116,12 @@ private:
                 if(event.numBytes<3||(event.data[0]&0xf0u)!=0x90u||event.data[2]==0)continue;
                 if(event.samplePosition<0||event.samplePosition>=n)continue;
                 const auto at=std::clamp(event.samplePosition,cursor,n);
-                if(at>cursor)engine_.processPrepared(l+cursor,r?r+cursor:nullptr,at-cursor,bpm);
-                engine_.triggerMidi();cursor=at;
+                renderUntil(at);
+                engine_.triggerMidi();
             }
         }
-        if(n>cursor)engine_.processPrepared(l+cursor,r?r+cursor:nullptr,n-cursor,bpm);
+        renderUntil(n);
         midi.clear();
-        meterCountdown_-=n;
-        if(meterCountdown_<=0){
-            const auto& t=engine_.telemetry();
-            const bool correctionEnabled=s[index(Param::tune)]>.5f&&s[index(Param::bypass)]<.5f&&s[index(Param::mix)]>.01f;
-            meters_.publish({t.inputHz,t.correctionCents,t.inputPeak,t.outputPeak,t.targetNote,t.motionStep,t.voiced,t.limited,true,correctionEnabled});
-            // Keep the nominal cadence across non-divisor host block sizes.
-            // At most one publication per block; no fabricated intermediate frames.
-            meterCountdown_+=((-meterCountdown_)/meterPeriod_+1)*meterPeriod_;
-        }
     }
     class PluginEditor final:public juce::AudioProcessorEditor {
     public:
@@ -133,7 +138,7 @@ private:
     ProductPort port_;PresetFiles storage_;ProductEngine engine_;MeterMailbox meters_;
     ProfileSelection profile_{smartProduct?1u:0u};
     Snapshot current_{},applied_{};
-    bool prepared_=false,appliedValid_=false;int meterPeriod_=1600,meterCountdown_=0;
+    bool prepared_=false,appliedValid_=false;MeterCadence meterCadence_;
 };
 juce::AudioProcessorEditor* Processor::createEditor(){return new PluginEditor(*this);}
 }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "dsp/Engine.h"
+#include "MeterMailbox.h"
 #include <chrono>
 #include <cstdlib>
 #include <iostream>
@@ -293,7 +294,46 @@ static void liveProfiles(){
         }
     }
 }
+static void meterPartitionIdentity(){
+    auto s=clean();put(s,Param::tune,1);put(s,Param::humanize,70);put(s,Param::retune,3);
+    unsigned cases=0;std::size_t samples=0;
+    for(double rate:{32000.,44100.,48000.,96000.}){
+        auto plain=signal(rate,223.,.35),split=plain;
+        auto a=std::make_unique<M7BFocusedEngine>(),b=std::make_unique<M7BFocusedEngine>();
+        require(a->prepare(rate,LatencyMode::balanced32,QualityMode::advanced)&&
+                b->prepare(rate,LatencyMode::balanced32,QualityMode::advanced)&&
+                a->trySetParameters(s)&&b->trySetParameters(s),"meter partition prepare");
+        MeterCadence cadence;cadence.prepare(rate);MeterMailbox mailbox;
+        std::size_t at=0;unsigned ticks=0;
+        for(unsigned block=0;at<plain.size();++block){
+            constexpr int blocks[]{64,127,4096,257,8192,1024};
+            const int n=static_cast<int>(std::min(plain.size()-at,static_cast<std::size_t>(blocks[block%6])));
+            a->processPrepared(plain.data()+at,nullptr,n);
+            int cursor=0;
+            trackAudioAllocations=true;
+            while(cursor<n){
+                const int count=cadence.span(n-cursor);
+                b->processPrepared(split.data()+at+cursor,nullptr,count);cursor+=count;
+                if(cadence.advance(count)){
+                    const auto& f=b->telemetry();
+                    mailbox.publish({f.inputHz,f.correctionCents,f.inputPeak,f.outputPeak,f.targetNote,f.motionStep,f.voiced,f.limited,true,true});
+                    ++ticks;
+                }
+            }
+            trackAudioAllocations=false;
+            at+=static_cast<std::size_t>(n);
+        }
+        require(plain==split,"M7B exact PCM with sample-clock telemetry");
+        require(audioAllocations==0,"meter split and publication allocate nothing");
+        require(ticks==static_cast<unsigned>(plain.size()*MeterCadence::hz/static_cast<std::size_t>(rate)),"meter ticks count");
+        MeterFrame frame;std::uint32_t rev=0;bool lost=false;unsigned read=0;
+        while(mailbox.readNext(frame,rev,lost)){require(!lost&&frame.active,"meter coherent history");++read;}
+        require(read==ticks,"meter history retained");++cases;samples+=plain.size();
+    }
+    std::cout<<"RAPPSON_METER_PCM cases="<<cases<<" samples="<<samples<<" exact=1 allocations=0\n";
+}
 int main(){
+    meterPartitionIdentity();
     liveProfiles();
     fieldMusicality();
     latencyAndPitch();fxAndMotion();mailboxAndStress();dynamicVoice();
