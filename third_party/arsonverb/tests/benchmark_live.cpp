@@ -85,7 +85,47 @@ static int pcmFingerprint(unsigned profile=0) {
     }
     return 0;
 }
+// Exact-source spectral probe, same parameter values in both binaries.
+// Steady synthetic tones deliberately isolate the wet frequency response;
+// this is not a substitute for musical/sibilance listening.
+static int sparkleProbe() {
+    using P=arverb::Parameter;
+    constexpr double pi=3.14159265358979323846;
+    for(int fs:{44100,48000,96000})
+    for(int probe=0;probe<8;++probe) {
+        constexpr int frequencies[]{250,1000,3500,7500,10000,12500,7500,7500};
+        const int hz=frequencies[probe];
+        arverb::Engine e;
+        e.setVoicing(6);
+        e.setAlgorithm(static_cast<arverb::Algorithm>(1));
+        constexpr std::array<float,arverb::parameterCount> values{{
+            1.f,38.f,2.8f,1.05f,.94f,10500.f,15500.f,0.f,.27f,1.18f,.32f,0.f}};
+        for(std::size_t i=0;i<values.size();++i)e.setParameter(static_cast<P>(i),values[i]);
+        if(probe==6)e.setParameter(P::DuckAmount,.65f);
+        if(probe==7)e.setParameter(P::HighCutHz,4500.f);
+        e.prepare(fs,true);
+        std::array<float,128> l{},r{},a{},b{};
+        double energy=0.,peak=0.;int samples=0;
+        for(int pos=0;pos<3*fs;pos+=128) {
+            const int n=std::min(128,3*fs-pos);
+            for(int j=0;j<n;++j)l[j]=r[j]=float(.18*std::sin(2*pi*hz*(pos+j)/fs));
+            e.process(l.data(),r.data(),a.data(),b.data(),n);
+            for(int j=0;j<n;++j) {
+                if(!std::isfinite(a[j])||!std::isfinite(b[j]))return 1;
+                if(pos+j>=2*fs){
+                    energy+=.5*(double(a[j])*a[j]+double(b[j])*b[j]);
+                    peak=std::max(peak,double(std::max(std::abs(a[j]),std::abs(b[j]))));
+                    ++samples;
+                }
+            }
+        }
+        if(!(energy>1e-18)||samples!=fs)return 2;
+        std::printf("%d,%d,%.12g,%.12g\n",fs,probe,energy/samples,peak);
+    }
+    return 0;
+}
 int main(int argc,char** argv) {
+    if(argc==2&&std::strcmp(argv[1],"--sparkle-probe")==0)return sparkleProbe();
     if(argc==2&&std::strcmp(argv[1],"--pcm")==0)return pcmFingerprint();
     if(argc==2&&std::strcmp(argv[1],"--pcm-album")==0)return pcmFingerprint(1);
     if(argc==2&&std::strcmp(argv[1],"--pcm-signature")==0)return pcmFingerprint(2);

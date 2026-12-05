@@ -665,7 +665,12 @@ void Engine::process(const float* inputLeft, const float* inputRight,
         // Hoist per-frame coefficient outside all eight FDN lines.
         // Signature retains 55% of extra LF absorption, never boosts feedback.
         const float albumFeedbackLoss=album*s.albumLoss*(signature>0.f?1.f-.45f*signature:1.f);
-        const float airLift=signature>0.f?s.airLift*(1.f+.12f*signature):s.airLift;
+        const float baseAirLift=signature>0.f?s.airLift*(1.f+.12f*signature):s.airLift;
+        // Angelic Silk: increase the EXISTING wet air shelf, not the tank
+        // feedback or dry EQ. The existing smoothed openness gate keeps
+        // deliberately dark High Cut settings dark. No extra filter state.
+        const float airLift=s.angelicBlend>0.f?
+            baseAirLift*(1.f+.60f*s.angelicBlend):baseAirLift;
         const float dryGain=s.currentDryGain;
         const float wetGain=s.currentWetGain;
         const float preSamples = s.preTapCurrent;
@@ -837,7 +842,15 @@ void Engine::process(const float* inputLeft, const float* inputRight,
 
         // Recover audible late-space level without brightening the dry
         // channel or altering the feedback loop's internal stability.
-        if(album>0.f)s.albumTone.process(inL,inR,tailL,tailR,duckAmount,album,signature);
+        if(album>0.f) {
+            // Keep stronger frequency-selective late-tail de-essing than
+            // broadband ducking: airy vowels, controlled sustained esses.
+            // Restore part of the Angelic duck budget only to this existing
+            // detector. At Duck=0 both paths remain exactly transparent.
+            const float essDuck=s.angelicBlend>0.f?
+                duckAmount+.30f*s.angelicBlend*s.smooth[idx(Parameter::DuckAmount)]:duckAmount;
+            s.albumTone.process(inL,inR,tailL,tailR,essDuck,album,signature);
+        }
         float wetL = tailL * s.lateReturn + earlyL * (0.42f * earlyAmount);
         float wetR = tailR * s.lateReturn + earlyR * (0.42f * earlyAmount);
         if(s.singerBlend>0.f) {

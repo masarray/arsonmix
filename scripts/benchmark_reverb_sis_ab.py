@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Non-gating timing, same-runner A/B of real core with identical settings."""
 import argparse
+import math
 import pathlib
 import statistics
 import subprocess
@@ -192,5 +193,42 @@ def main():
                 ratios.append(b/a)
                 print(f"Angelic perf fs={fs} block={block} mode={mode} instances={count} singerP50={a:.2f} angelicP50={b:.2f} ratio={b/a:.3f} angelicP99={p99:.2f} budgetPct={100*p99/(block/fs*1e6):.2f}")
             print(f"Angelic median cost ratio vs Singer Feel={statistics.median(ratios):.3f} (48 cases, non-gating)")
+            # Exact pre-Silk candidate, not the obsolete pre-Angelic main.
+            silk_sha = "2da4c028f7578b95254e0be4e62edd58392d4c3e"
+            try:
+                git("cat-file", "-e", silk_sha + "^{commit}")
+            except subprocess.CalledProcessError:
+                git("fetch", "--no-tags", "--depth=1", "origin", silk_sha)
+            silk_core = work / "pre-silk"
+            for name in SOURCES:
+                p = silk_core / name
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_bytes(git("show", silk_sha + ":" + str(CORE / name)))
+            silk_bin = work / "silk-reference"
+            compile_core(silk_core, silk_bin, True, True, True, True, True)
+            def probe(binary):
+                result = {}
+                for line in subprocess.check_output([str(binary), "--sparkle-probe"], text=True).splitlines():
+                    fs, p, energy, peak = line.split(",")
+                    result[int(fs), int(p)] = (float(energy), float(peak))
+                if len(result) != 24 or any(not math.isfinite(v) or v <= 0 for row in result.values() for v in row):
+                    raise RuntimeError("invalid sparkle probe")
+                return result
+            old, fresh = probe(silk_bin), probe(new)
+            for fs in (44100, 48000, 96000):
+                delta = [10 * math.log10(fresh[fs,p][0]/old[fs,p][0]) for p in range(8)]
+                # Keep dark cutoff authoritative, body substantially intact,
+                # and seek bounded rather than maximal top-end lift.
+                print(f"Silk fs={fs} body250={delta[0]:.3f} body1k={delta[1]:.3f} presence={delta[2]:.3f} ess={delta[3]:.3f} air10k={delta[4]:.3f} air12k5={delta[5]:.3f} activeEss={delta[6]:.3f} dark={delta[7]:.6f}", flush=True)
+                if abs(delta[7]) > 1e-6 or max(abs(delta[0]), abs(delta[1])) > .7:
+                    raise RuntimeError("Silk dark/body authority regression")
+                if not (.25 <= delta[4] <= 3.0 and .25 <= delta[5] <= 3.0):
+                    raise RuntimeError("Silk air tilt outside bounded target")
+                if delta[6] > delta[3]+.05:
+                    raise RuntimeError("Silk active sibilant attenuation regressed")
+            print("PASS Silk: 24 exact-source spectral/duck/cutoff probes")
+            a1,b1,b2,a2=run(silk_bin,"--angelic"),run(new,"--angelic"),run(new,"--angelic"),run(silk_bin,"--angelic")
+            ratios=[(b1[k][0]+b2[k][0])/(a1[k][0]+a2[k][0]) for k in a1]
+            print(f"Silk median cost ratio vs pre-Silk Angelic={statistics.median(ratios):.3f} (48 cases, non-gating)")
 if __name__ == "__main__":
     main()
