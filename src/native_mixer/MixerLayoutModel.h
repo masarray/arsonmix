@@ -66,6 +66,24 @@ private:
     double start=0;
     bool moving=false;
 };
+// Horizontal layout of the level/fader instrument group. At normal bank
+// widths the meter, fader and ruler move together. On very narrow panels the
+// optical cells keep their size while the well/rulers reclaim free margins.
+struct LevelFaderColumns {
+    int meterX,meterWidth,wellWidth,faderX,faderWidth,labelX,labelWidth;
+};
+inline constexpr LevelFaderColumns levelFaderColumns(int width) noexcept {
+    const int w=std::max(width,100);
+    const int shift=std::clamp(w-142,0,5);
+    const int faderWidth=std::clamp(w-73,27,32);
+    const int rightGutter=std::clamp(w-105,13,32)+5-shift;
+    const int faderX=w-rightGutter-faderWidth;
+    const int meterX=4+shift;
+    const int meterWidth=std::min(70,faderX-meterX-3);
+    const int wellWidth=std::min(38,meterWidth-21);
+    const int labelX=w-rightGutter+(rightGutter>=24?10:4);
+    return {meterX,meterWidth,wellWidth,faderX,faderWidth,labelX,w-labelX-1};
+}
 // Approved mixer taper (NOT audio gain computation).
 inline constexpr std::array<float,9> faderDb{-60,-48,-36,-24,-12,-6,0,6,10};
 inline constexpr std::array<float,9> faderPct{0,15,27,39,54,65,77,92,100};

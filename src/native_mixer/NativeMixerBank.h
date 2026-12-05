@@ -186,7 +186,8 @@ public:
         g.fillAll(juce::Colour(0xff272a2d));g.setFont(juce::FontOptions(11.f));
         for(auto r:{Row::identity,Row::route,Row::effects,Row::wire,Row::pan,Row::keys,Row::footer}){
             auto b=row(r);if(b.isEmpty())continue;
-            art.drawFaderMetal(g,b);g.setColour(juce::Colour(0xff101719));g.drawRect(b,1);
+            const bool controlPlate=r==Row::wire||r==Row::pan||r==Row::keys;
+            art.drawFaderMetal(g,b,controlPlate);g.setColour(juce::Colour(0xff101719));g.drawRect(b,1);
         }
         auto header=row(Row::identity).withTrimmedRight(1);
         paintIdentity(g,header);

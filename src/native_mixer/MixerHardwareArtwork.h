@@ -43,14 +43,17 @@ public:
     const juce::Image& panCap() const noexcept {return pan;}
     const juce::Image& gainKnob() const noexcept {return gain;}
     // Same original tile, base and translucent tint stops as approved satin fader deck.
-    // Paint only when the panel cache is regenerated.
-    void drawFaderMetal(juce::Graphics& g,juce::Rectangle<int> bounds) const {
+    // Reuse its decoded grain for the cached fader deck and strip control plates.
+    void drawFaderMetal(juce::Graphics& g,juce::Rectangle<int> bounds,bool continuousControls=false) const {
         g.setColour(juce::Colour(0xff282b2e));g.fillRect(bounds);
-        g.setTiledImageFill(grain,bounds.getX(),bounds.getY(),1.0f);g.fillRect(bounds);
-        juce::ColourGradient tint(juce::Colour(0xe0232629),0,float(bounds.getY()),
-                                  juce::Colour(0xdd26292c),0,float(bounds.getBottom()),false);
-        tint.addColour(0.14,juce::Colour(0xd9292c2f));
-        tint.addColour(0.90,juce::Colour(0xd9292c2f));
+        // Panels in the control bank share the strip's fixed tile origin:
+        // moving section boundaries can't accidentally phase-shift its grain.
+        g.setTiledImageFill(grain,continuousControls?0:bounds.getX(),continuousControls?0:bounds.getY(),1.0f);g.fillRect(bounds);
+        juce::ColourGradient tint(juce::Colour(continuousControls?0xcd232629:0xe0232629),0,float(bounds.getY()),
+                                  juce::Colour(continuousControls?0xc826292c:0xdd26292c),0,float(bounds.getBottom()),false);
+        const auto mid=juce::Colour(continuousControls?0xc4292c2f:0xd9292c2f);
+        tint.addColour(0.14,mid);
+        tint.addColour(0.90,mid);
         g.setGradientFill(tint);g.fillRect(bounds);
         g.setColour(juce::Colour(0x99060708));g.drawHorizontalLine(bounds.getY(),float(bounds.getX()),float(bounds.getRight()));
     }

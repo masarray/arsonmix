@@ -17,6 +17,16 @@ int main(){
         check(l.height(Row::fader)>=130&&l.extent()>=610,"minimum geometry");
         for(float n:l.heights)check(n>0,"nonpositive row");
     }
+    const auto normal=levelFaderColumns(149);
+    check(normal.meterX==9&&normal.meterWidth==70&&normal.wellWidth==38&&normal.faderX==85&&
+          normal.faderWidth==32&&normal.labelX==127&&normal.labelWidth==21,"level/fader group moves right five pixels");
+    for(int w=100;w<=512;++w){
+        const auto cols=levelFaderColumns(w);
+        check(cols.meterX>=4&&cols.wellWidth>=25&&cols.meterWidth>=cols.wellWidth+21&&
+              cols.meterX+cols.meterWidth+3<=cols.faderX,"meter and fader fit without overlap");
+        check(cols.faderWidth>=27&&cols.labelX>cols.faderX+cols.faderWidth&&
+              cols.labelWidth>=12&&cols.labelX+cols.labelWidth<w,"gain cap and scale fit without clipping");
+    }
     auto a=solveLayout(804,{true,true,false}),b=solveLayout(804,{false,false,false});
     FoldMotion motion(a);motion.retarget(b,100);
     check(motion.at(100).heights==a.heights&&motion.active(100),"motion start");

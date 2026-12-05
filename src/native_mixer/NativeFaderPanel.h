@@ -109,7 +109,8 @@ public:
         return false;
     }
     juce::Rectangle<float> travel() const noexcept {
-        return {float(getWidth()-69),70,32,float(std::max(0,getHeight()-103))};
+        const auto columns=levelFaderColumns(getWidth());
+        return {float(columns.faderX),70,float(columns.faderWidth),float(std::max(0,getHeight()-103))};
     }
     // Accessible host can use this for cancellation on scene/context switch.
     void cancelGesture() noexcept {dragging=false;latched=false;}
@@ -120,7 +121,7 @@ private:
     // Approved /preview/ V51, mixer-meter-display.css + paintMeter. All
     // positions are logical pixels; the overlay never moves with the signal.
     static constexpr int meterPitch=14,meterCell=12,meterWidth=6,laneWidth=10;
-    static constexpr int boxX=4,boxY=43,boxWidth=70,opticalWidth=38,meterTop=boxY+19;
+    static constexpr int boxY=43,meterTop=boxY+19;
     struct MeterFace {
         int live=0,held=0;
         double until=0,lastRelease=0;
@@ -151,8 +152,14 @@ private:
     float draft=-60;
     bool dragging=false,latched=false;
     void invalidateDeck(){deck={};meterRamp={};meterGrille={};}
-    juce::Rectangle<int> faderDirty() const {return {std::max(0,getWidth()-78),0,std::min(78,getWidth()),getHeight()};}
-    juce::Rectangle<int> meterDirty() const {return {boxX,boxY,boxWidth,std::max(0,getHeight()-boxY-2)};}
+    juce::Rectangle<int> faderDirty() const {
+        const int x=levelFaderColumns(getWidth()).faderX-5;
+        return {x,0,std::max(0,getWidth()-x),getHeight()};
+    }
+    juce::Rectangle<int> meterDirty() const {
+        const auto columns=levelFaderColumns(getWidth());
+        return {columns.meterX,boxY,columns.meterWidth,std::max(0,getHeight()-boxY-2)};
+    }
     void updateDraft(const juce::MouseEvent& e,bool final) {
         const auto b=travel();
         if(b.isEmpty())return;
@@ -180,13 +187,19 @@ private:
         g.setColour(juce::Colour(0xff080e12));g.fillRect(b.withSizeKeepingCentre(5,b.getHeight()));
         g.setColour(juce::Colour(0xff090c0e));g.fillRoundedRectangle(juce::Rectangle<float>(3,6,float(w-6),31),2);
         buildMeterArtwork(g);
-        g.setFont(juce::FontOptions(9.0f));
+        const auto columns=levelFaderColumns(w);
+        g.setFont(juce::FontOptions(columns.labelWidth>=16?9.0f:8.0f));
         for(float db:faderDb){
             if(state.edge&&db==10)continue;
             const float y=b.getY()+b.getHeight()*(1-faderPercent(db,state.edge!=0)/100);
             g.setColour(juce::Colour(0xffa6c0cc));
-            g.drawHorizontalLine(int(std::round(y)),b.getRight()+5,b.getRight()+(db==0?14:10));
-            if(db!=6&&db!=-6)g.drawText((db>0?juce::String("+"):juce::String())+juce::String(int(db)),int(b.getRight()+10),int(y)-6,22,12,juce::Justification::centredRight);
+            const int rowY=int(std::round(y));
+            const bool compact=columns.labelX-b.getRight()<8;
+            const float tickLeft=b.getRight()+(compact?1.f:5.f);
+            const float tickRight=std::min(b.getRight()+(db==0?14.f:10.f),float(compact?columns.labelX-1:w-1));
+            g.drawHorizontalLine(rowY,tickLeft,tickRight);
+            if(db!=-6&&(db!=6||state.edge))g.drawText((db>0?juce::String("+"):juce::String())+juce::String(int(db)),
+                columns.labelX,rowY-6,columns.labelWidth,12,juce::Justification::centredRight);
         }
     }
     int meterBottom() const noexcept{return getHeight()-16;}
@@ -194,14 +207,18 @@ private:
     int rowsForMeter() const noexcept{return meterHeight()/meterPitch;}
     int meterX(int lane) const noexcept {
         // Center the mono lane or the 10 + 3 + 10 stereo bank in the well.
-        return boxX+(state.stereo?9+lane*(laneWidth+3):15);
+        const auto columns=levelFaderColumns(getWidth());
+        const int center=state.stereo?(columns.wellWidth-2*laneWidth-3+1)/2+lane*(laneWidth+3)
+                                     :(columns.wellWidth-laneWidth)/2;
+        return columns.meterX+1+center;
     }
     void buildMeterArtwork(juce::Graphics& g) {
         const int height=meterHeight(),bottom=meterBottom();
-        const juce::Rectangle<float> lens(float(boxX),float(boxY),float(boxWidth),float(getHeight()-boxY-2));
+        const auto columns=levelFaderColumns(getWidth());
+        const juce::Rectangle<float> lens(float(columns.meterX),float(boxY),float(columns.meterWidth),float(getHeight()-boxY-2));
         g.setColour(juce::Colour(0xff061219));g.fillRoundedRectangle(lens,5);
         g.setColour(juce::Colour(0xff314b57));g.drawRoundedRectangle(lens.reduced(.5f),4.5f,1);
-        auto well=lens.withWidth(float(opticalWidth)).reduced(1,1);
+        auto well=lens.withWidth(float(columns.wellWidth)).reduced(1,1);
         g.setColour(juce::Colour(0xff06121a));g.fillRoundedRectangle(well,4);
         for(int lane=0;lane<(state.stereo?2:1);++lane){
             const int x=meterX(lane);
@@ -229,7 +246,7 @@ private:
         for(int y=height-meterPitch;y+meterPitch-meterCell>0;y-=meterPitch)
             grille.fillRect(0,y,meterWidth,meterPitch-meterCell);
         g.setFont(juce::FontOptions(8.5f));
-        const int scaleX=boxX+opticalWidth+2;
+        const int scaleX=columns.meterX+columns.wellWidth+2;
         for(int db:{0,-6,-12,-18,-24,-36,-48,-60}){
             const int y=int(std::round(bottom-(1.0f+float(db)/60)*height));
             const bool major=db%12==0;
@@ -237,7 +254,8 @@ private:
             g.fillRect(scaleX,y,db==0?5:major?4:2,1);
             if(major){
                 g.setColour(juce::Colour(db==0?0xfff0fbff:0xffbdd0d9));
-                g.drawText(juce::String(db),scaleX+7,y-5,16,11,juce::Justification::centredRight);
+                const int labelLeft=scaleX+(columns.meterWidth>=60?7:5);
+                g.drawText(juce::String(db),labelLeft,y-5,columns.meterX+columns.meterWidth-labelLeft-2,11,juce::Justification::centredRight);
             }
         }
     }
