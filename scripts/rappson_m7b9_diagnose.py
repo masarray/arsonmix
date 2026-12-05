@@ -48,10 +48,13 @@ def main():
     raw=get(URL,65_000_000);assert hashlib.md5(raw).hexdigest()==MD5
     rows=[];conts=[];fail=[]
     holdout=(2,7,12,17,22,27,32,37)
+    # Fixed before first render of this candidate; no point selection changes.
+    fresh=(3,8,13,18,23,28,33,38)
+    assert len(set((*TRACKS,*holdout,*fresh)))==24
     with zipfile.ZipFile(io.BytesIO(raw)) as z:
-        for n in (*TRACKS,*holdout):
+        for n in (*TRACKS,*holdout,*fresh):
             rate,x=decode(select(z,f"vocadito_{n}.wav"));f=table(select(z,f"vocadito_{n}_f0.csv"),2);pts=points(f,table(select(z,f"vocadito_{n}_notesA1.csv"),3),table(select(z,f"vocadito_{n}_notesA2.csv"),3))
-            split="development" if n in TRACKS else "holdout";metrics={}
+            split="development" if n in TRACKS else "holdout" if n in holdout else "fresh";metrics={}
             for variant in ("base","accuracy"):
                 q,c=analyze(exe,out,n,x,rate,f,pts,variant=variant)
                 rows.extend(dict(split=split,**v) for v in q);metrics[variant]=c
@@ -64,7 +67,7 @@ def main():
     for k in ("input.f32","output.f32","trace.csv"):(out/k).unlink(missing_ok=True)
     (out/"points.json").write_text(json.dumps(rows,indent=2));(out/"continuity.json").write_text(json.dumps(conts,indent=2))
     summary=[]
-    for split in ("development","holdout"):
+    for split in ("development","holdout","fresh"):
         for variant in ("base","accuracy"):
             for key in ("dry_acf","wet_acf","dry_yin","wet_yin"):
                 rr=[q for q in rows if q["variant"]==variant and q["split"]==split]
@@ -78,9 +81,15 @@ def main():
     # penalty; no credit for dropping difficult observations. Holdout
     # thresholds and independent estimator coverage must be reported even
     # when an experimental variant fails. No annotations enter the DSP.
-    for split in ("development","holdout"):
-        dry=getrow(split,"base","dry_acf");a=getrow(split,"base","wet_acf");b=getrow(split,"accuracy","wet_acf")
-        if b["missing"]>a["missing"] or b["gross"]>a["gross"] or b["penalized_mean"]>=dry["penalized_mean"]:fail.append((split,"absolute ACF accuracy",dry,a,b))
+    assert sum(q["split"]=="fresh" and q["variant"]=="base" for q in rows)>=80
+    for split in ("development","holdout","fresh"):
+        for method in ("acf","yin"):
+            dry=getrow(split,"base","dry_"+method);a=getrow(split,"base","wet_"+method);b=getrow(split,"accuracy","wet_"+method)
+            if b["missing"]>a["missing"] or b["gross"]>a["gross"] or b["penalized_mean"]>=dry["penalized_mean"]:fail.append((split,"absolute "+method+" accuracy",dry,a,b))
+            # No new gross output error when the corresponding dry
+            # estimator and annotation agree within 100 cents.
+            added=[(q["track"],q["t"]) for q in rows if q["split"]==split and q["variant"]=="accuracy" and q["dry_"+method] is not None and abs(q["dry_"+method])<=100 and (q["wet_"+method] is None or abs(q["wet_"+method])>100)]
+            if added:fail.append((split,"introduced "+method+" errors",added))
     print("M7B9_ACCEPTANCE_FAILURES "+json.dumps(fail),flush=True)
     assert not fail,fail
 if __name__=="__main__":main()

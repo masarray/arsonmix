@@ -91,6 +91,28 @@ template<class E> R render(double rate,LatencyMode mode,int block,int note,float
     return r;
 }
 #if defined(RAPPSON_M7B9_REGRESSION)
+static void spectralHarmonics(){
+    constexpr double rate=48000.;unsigned correct=0,count=0;
+    for(double f:{165.,220.,275.})for(int multiple:{2,3})for(bool missing:{false,true}){
+        PitchTracker tr;tr.prepare(rate,PitchTracker::Analysis::balanced,true,true,true,true,true);
+        unsigned revision=0;double phase=0;
+        for(unsigned i=0;i<static_cast<unsigned>(rate*.32);++i){
+            phase+=2.*pi*f/rate;
+            // A real low fundamental and a pure high harmonic must not be
+            // collapsed into the same pitch. No reference enters the tracker.
+            const float x=static_cast<float>(.60*std::sin(multiple*phase)+
+                (missing?0.:.10*std::sin(phase+.4)+.07*std::sin((multiple+1)*phase+.8)));
+            tr.push(x,i,3);
+            if(tr.revision()==revision)continue;
+            revision=tr.revision();const auto o=tr.latest();
+            if(o.at/rate<.10)continue;
+            const double expected=missing?f*multiple:f;
+            ++count;if(o.hz>0&&o.confidence>=.84f&&std::abs(1200.*std::log2(o.hz/expected))<35.)++correct;
+        }
+    }
+    std::cout<<"M7B9_SPECTRAL correct="<<correct<<" total="<<count<<'\n';
+    req(count>=300&&correct==count,"dominant harmonic versus true isolated tone");
+}
 static void centredEvidence(){
     double oldError=0,newError=0;unsigned paired=0,oldCount=0,newCount=0;
     constexpr double rate=48000.;
@@ -123,7 +145,7 @@ static void centredEvidence(){
 #endif
 int main(){
 #if defined(RAPPSON_M7B9_REGRESSION)
-    centredEvidence();
+    centredEvidence();spectralHarmonics();
     using Candidate=AccuracyFocusedEngine;
 #elif defined(RAPPSON_M7B_REGRESSION)
     using Candidate=M7BFocusedEngine;

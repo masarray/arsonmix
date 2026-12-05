@@ -18,7 +18,7 @@ enum class LatencyMode {live20,balanced32,creative48,fast12};
 enum class QualityMode {legacy,advanced};
 // Compile-time topology selection: old projects keep the full compatibility
 // engine; the isolated focused core has no creative buffers or secondary voices.
-template<bool Creative,bool PhraseAware=false,bool Transitions=false,bool CoherentSeam=false,bool HighRegister=false,bool TimedIntent=false,bool UnifiedSeam=false,bool Articulation=false,bool LazyFormant=false,bool PeriodicTransient=false,bool HarmonicEvidence=false,bool EpochCoherence=false,bool BoundaryGuard=false,bool CentredEvidence=false> class EngineCore final {
+template<bool Creative,bool PhraseAware=false,bool Transitions=false,bool CoherentSeam=false,bool HighRegister=false,bool TimedIntent=false,bool UnifiedSeam=false,bool Articulation=false,bool LazyFormant=false,bool PeriodicTransient=false,bool HarmonicEvidence=false,bool EpochCoherence=false,bool BoundaryGuard=false,bool CentredEvidence=false,bool SpectralEvidence=false,bool StableSourceMark=false> class EngineCore final {
     struct NoCreativeMotion {};
     struct NoCreativeRack {};
     static constexpr int voiceCount=Creative?3:1;
@@ -33,7 +33,7 @@ public:
         const double ms=mode==LatencyMode::fast12?12.:mode==LatencyMode::live20?20.:mode==LatencyMode::creative48?48.:32.;
         latency_=static_cast<unsigned>(std::lround(rate*ms*.001));
         tracker_.prepare(rate,mode==LatencyMode::fast12?PitchTracker::Analysis::fastHigh:
-            mode==LatencyMode::live20?PitchTracker::Analysis::live:PitchTracker::Analysis::balanced,advanced_,HighRegister,HarmonicEvidence,CentredEvidence);
+            mode==LatencyMode::live20?PitchTracker::Analysis::live:PitchTracker::Analysis::balanced,advanced_,HighRegister,HarmonicEvidence,CentredEvidence,SpectralEvidence);
         if constexpr(Creative){motion_.prepare(rate);fx_.prepare(rate);}
         for(auto& seam:seams_)seam.prepare(rate);
         for(auto& energy:energy_)energy.prepare(rate);
@@ -306,7 +306,7 @@ private:
         if(admit||time_<drain.until){
             const auto& q=admit?p:drain.last;
             const auto result=shifter_.process(voice,time_,static_cast<std::size_t>(time_)&mask,mid_,q.period,q.ratio,q.delay,
-                q.resonance,true,true,true,admit,true,true,true,nullptr,false,true,true,EpochCoherence&&advanced_);
+                q.resonance,true,true,true,admit,true,true,true,nullptr,false,true,true,EpochCoherence&&advanced_,StableSourceMark&&advanced_);
             ready=result.ready;tuned=result.sample;coverage=result.coverage;
         }
         if(mix>.0001f&&p.limited)telemetry_.limited=true;
@@ -475,5 +475,8 @@ using HarmonicFocusedEngine=EngineCore<false,true,true,true,true,true,true,true,
 using EpochFocusedEngine=EngineCore<false,true,true,true,true,true,true,true,true,true,false,true,false>;
 using HarmonicEpochFocusedEngine=EngineCore<false,true,true,true,true,true,true,true,true,true,true,true,false>;
 using AccuracyBaselineFocusedEngine=EngineCore<false,true,true,true,true,true,true,true,true,true,true,true,true>; // Frozen M7B.9 reference.
-using AccuracyFocusedEngine=EngineCore<false,true,true,true,true,true,true,true,true,true,true,true,true,true>; // Centred evidence ablation; not production.
+using CentredAccuracyFocusedEngine=EngineCore<false,true,true,true,true,true,true,true,true,true,true,true,true,true>; // Frozen centred evidence.
+using SpectralAccuracyFocusedEngine=EngineCore<false,true,true,true,true,true,true,true,true,true,true,true,true,true,true,false>;
+using PhaseAccuracyFocusedEngine=EngineCore<false,true,true,true,true,true,true,true,true,true,true,true,true,true,false,true>;
+using AccuracyFocusedEngine=EngineCore<false,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true>; // Combined candidate only.
 }

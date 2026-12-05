@@ -13,8 +13,9 @@ class PitchTracker final {
 public:
     struct Observation {double at=0.;float hz=0.f,confidence=0.f;};
     enum class Analysis { balanced, live, fastHigh };
-    void prepare(double rate,Analysis profile=Analysis::balanced,bool advanced=false,bool fractionalGuard=false,bool harmonicEvidence=false,bool centredEvidence=false) noexcept {
+    void prepare(double rate,Analysis profile=Analysis::balanced,bool advanced=false,bool fractionalGuard=false,bool harmonicEvidence=false,bool centredEvidence=false,bool spectralEvidence=false) noexcept {
         advanced_=advanced;fractionalGuard_=fractionalGuard;harmonicEvidence_=harmonicEvidence;centredEvidence_=centredEvidence&&advanced&&profile!=Analysis::fastHigh;
+        spectralEvidence_=spectralEvidence&&centredEvidence_;
         rate_=rate;dec_=std::max(1,static_cast<int>(std::lround(rate/8000.)));
         fs_=rate/dec_;
         // The default profile is the qualified v0.4.1 algorithm unchanged.
@@ -147,7 +148,7 @@ private:
         }
         return best;
     }
-    bool advanced_=false,fractionalGuard_=false,harmonicEvidence_=false,centredEvidence_=false;
+    bool advanced_=false,fractionalGuard_=false,harmonicEvidence_=false,centredEvidence_=false,spectralEvidence_=false;
     int guardCount_=0;
     float previousHz_=0;
     std::array<float,244> guard_{};
@@ -171,6 +172,37 @@ private:
             e+=d*d;energy+=x*x+y*y;
         }
         return e/std::max(energy,1.e-12f);
+    }
+    // Independent frequency-domain evidence on the same causal PCM.
+    // Evaluate only near a plausible integer-multiple YIN minimum.
+    // Triangular taper reduces leakage; no FFT, heap, history or new hop.
+    float spectralPower(float hz)const noexcept{
+        const int n=window_+maxLag_;
+        const float omega=static_cast<float>(6.283185307179586*hz/fs_);
+        const float c=2.f*std::cos(omega),inv=2.f/static_cast<float>(n-1);
+        float z1=0,z2=0;
+        for(int i=0;i<n;++i){
+            const float taper=1.f-std::abs(i*inv-1.f);
+            const float z=frame_[i]*taper+c*z1-z2;z2=z1;z1=z;
+        }
+        return std::max(0.f,z1*z1+z2*z2-c*z1*z2);
+    }
+    bool spectralSpacing(float period,int multiple)const noexcept{
+        const float f=static_cast<float>(fs_)/period;
+        // Insufficient resolution is not negative evidence. Never fold
+        // an isolated sinusoid or a spectrum without a distinct off-grid line.
+        if((window_+maxLag_)/period<3.5f)return false;
+        const float shared=spectralPower(f*multiple);
+        if(shared<1.e-8f)return false;
+        for(int h:{1,multiple==2?3:2}){
+            const float hz=f*h;
+            if(hz+f*.5f>=fs_*.45f)continue;
+            const float line=spectralPower(hz);
+            if(line<shared*.004f)continue;
+            const float sides=std::max(spectralPower(hz-f*.5f),spectralPower(hz+f*.5f));
+            if(line>2.5f*sides)return true;
+        }
+        return false;
     }
     float refineLag(int k)const noexcept{
         const float a=difference_[k-1],b=difference_[k],c=difference_[k+1],den=a-2*b+c;
@@ -263,8 +295,9 @@ private:
             // fractional waveform mismatch only for plausible multiples.
             const float initial=sameFrameError(period);
             float selectedError=initial;int selected=best;float selectedPeriod=period;
-            if(initial>.012f){
+            if(initial>.012f||(spectralEvidence_&&initial>.004f)){
                 for(int multiple=2;multiple<=3;++multiple){
+                    int weak=0;float weakError=selectedError,weakPeriod=0.f;
                     const int c=static_cast<int>(std::lround(period*multiple));
                     for(int k=std::max(minLag_+1,c-2);k<=std::min(maxLag_-1,c+2);++k){
                         if(difference_[k]>.16f||difference_[k]>difference_[k-1]||difference_[k]>difference_[k+1])continue;
@@ -275,6 +308,11 @@ private:
                         const bool consistent=previousHz_>0.f&&std::abs(hz-previousHz_)<.08f*hz;
                         const float margin=consistent?.010f:.025f;
                         if(err<selectedError*.65f&&selectedError-err>margin){selected=k;selectedPeriod=p;selectedError=err;}
+                        else if(spectralEvidence_&&err<weakError*.95f&&initial-err>.002f&&std::abs(p/(period*multiple)-1.f)<.035f){weak=k;weakPeriod=p;weakError=err;}
+                    }
+                    // At most one extra candidate per integer multiple.
+                    if(weak&&weakError<selectedError*.95f&&spectralSpacing(weakPeriod,multiple)){
+                        selected=weak;selectedPeriod=weakPeriod;selectedError=weakError;
                     }
                 }
             }

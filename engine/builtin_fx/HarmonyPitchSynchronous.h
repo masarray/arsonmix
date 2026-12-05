@@ -77,9 +77,9 @@ public:
                    const std::array<float,Capacity>& input,
                    float sourcePeriod,float ratio,float fixedDelay,
                    float resonanceScale=1.f,bool continuous=true,bool supportAware=true,
-                   bool phaseAware=true,bool admitNew=true,bool recoverEpoch=false,bool reuseFailedSearch=true,bool cubic=false,AdmissionTrace* trace=nullptr,bool adaptiveRecovery=false,bool localRecovery=false,bool reuseFreeSlot=true,bool epochCoherence=false) noexcept {
+                   bool phaseAware=true,bool admitNew=true,bool recoverEpoch=false,bool reuseFailedSearch=true,bool cubic=false,AdmissionTrace* trace=nullptr,bool adaptiveRecovery=false,bool localRecovery=false,bool reuseFreeSlot=true,bool epochCoherence=false,bool stableSourceMark=false) noexcept {
         const auto out=render<false>(v,time,writeIndex,input,input,input,
-                                     sourcePeriod,ratio,fixedDelay,resonanceScale,continuous,supportAware,phaseAware,admitNew,recoverEpoch,reuseFailedSearch,cubic,trace,adaptiveRecovery,localRecovery,reuseFreeSlot,epochCoherence);
+                                     sourcePeriod,ratio,fixedDelay,resonanceScale,continuous,supportAware,phaseAware,admitNew,recoverEpoch,reuseFailedSearch,cubic,trace,adaptiveRecovery,localRecovery,reuseFreeSlot,epochCoherence,stableSourceMark);
         return {out.left,out.ready,out.coverage,out.recovered,out.recoverySites};
     }
 
@@ -91,7 +91,7 @@ public:
                    const std::array<float,Capacity>& right,
                    float sourcePeriod,float ratio,float fixedDelay) noexcept {
         return render<true>(v,time,writeIndex,epochs,left,right,
-                            sourcePeriod,ratio,fixedDelay,1.f,false,false,false,true,false,true,false,nullptr,false,false,false,false);
+                            sourcePeriod,ratio,fixedDelay,1.f,false,false,false,true,false,true,false,nullptr,false,false,false,false,false);
     }
 private:
     template <bool Stereo>
@@ -100,7 +100,7 @@ private:
                    const std::array<float,Capacity>& left,
                    const std::array<float,Capacity>& right,
                    float sourcePeriod,float ratio,float fixedDelay,
-                   float resonanceScale,bool continuous,bool supportAware,bool phaseAware,bool admitNew,bool recoverEpoch,bool reuseFailedSearch,bool cubic,AdmissionTrace* trace,bool adaptiveRecovery,bool localRecovery,bool reuseFreeSlot,bool epochCoherence) noexcept {
+                   float resonanceScale,bool continuous,bool supportAware,bool phaseAware,bool admitNew,bool recoverEpoch,bool reuseFailedSearch,bool cubic,AdmissionTrace* trace,bool adaptiveRecovery,bool localRecovery,bool reuseFreeSlot,bool epochCoherence,bool stableSourceMark) noexcept {
         if(v<0||v>=Voices||!std::isfinite(sourcePeriod)||
            !std::isfinite(ratio)||!std::isfinite(fixedDelay)||
            sourcePeriod<8.f||sourcePeriod>3200.f||
@@ -150,8 +150,16 @@ private:
                 const double predicted=state.lastEpoch+
                     std::round((desired-state.lastEpoch)/period)*period;
                 if(std::abs(predicted-desired)<=.55*period){
-                    if(epochCoherence)
-                        peak=findCoherentPeak(epochs,time,writeIndex,state.lastEpoch,predicted,period,state.epochPolarity);
+                    // A repeated source cycle owns one landmark. Re-searching
+                    // it can choose a different harmonic peak even though no
+                    // new source cycle was requested by the synthesis clock.
+                    if(stableSourceMark&&predicted==state.lastEpoch){
+                        const auto previous=static_cast<std::int64_t>(std::llround(state.lastEpoch));
+                        const double oldest=time>=Capacity-3?double(time-(Capacity-3)):0.;
+                        if(previous>oldest+1.&&previous<double(time)-2.)peak=previous;
+                    }
+                    if(peak<0&&epochCoherence)
+                        peak=findCoherentPeak(epochs,time,writeIndex,state.lastEpoch,predicted,period,state.epochPolarity,stableSourceMark);
                     if(peak<0)
                         peak=findLocalEpoch(epochs,time,writeIndex,predicted,
                                         .24*period,state.epochPolarity,phaseAware);
@@ -473,7 +481,7 @@ private:
     // Only ambiguous multi-peak periods need bounded waveform comparison.
     static std::int64_t findCoherentPeak(const std::array<float,Capacity>& input,
           std::uint64_t time,std::size_t writeIndex,double prior,double predicted,
-          double period,int polarity) noexcept {
+          double period,int polarity,bool stableSourceMark) noexcept {
         if(time<3||polarity==0)return -1;
         const auto oldest=static_cast<std::int64_t>(time>=Capacity-3?time-(Capacity-3):0);
         const auto newest=static_cast<std::int64_t>(time)-2;
@@ -500,7 +508,7 @@ private:
             prev=cur;cur=next;
         }
         if(choices[1].at<0)return choices[0].at;
-        constexpr int n=16;const double span=.36*period;
+        constexpr int n=16;const double span=(stableSourceMark?.46:.36)*period;
         if(prior-span<double(oldest)||prior+span>double(newest))return choices[0].at;
         std::array<float,n> x{};float sx=0,xx=0;
         for(int k=0;k<n;++k){const float a=readAtKnown(input,time,writeIndex,prior+span*(2.*k/(n-1)-1.));x[k]=a;sx+=a;xx+=a*a;}
@@ -515,7 +523,7 @@ private:
             yy-=sy*sy/n;xy-=sx*sy/n;
             if(yy<xx*.20f||yy>xx*5.f||xy<=0.f)continue;
             const float score=xy*xy/(xx*yy);
-            if(score>best){best=score;chosen=q.at;if(score>.985f)break;}
+            if(score>best){best=score;chosen=q.at;if(score>.985f&&!stableSourceMark)break;}
         }
         return chosen>=0?chosen:choices[0].at;
     }

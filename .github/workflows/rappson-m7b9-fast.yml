@@ -15,12 +15,12 @@ concurrency:
 jobs:
   attribution:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - name: Frozen 193-point development and predetermined 8-track holdout
+      - name: Frozen development, prior holdout and fresh predetermined eight tracks
         run: |
           c++ -std=c++20 -O3 -Wall -Wextra -Werror scripts/rappson_m7b9_trace.cpp -o /tmp/m7b9
           python3 scripts/rappson_m7b9_diagnose.py /tmp/m7b9 m7b9-evidence
