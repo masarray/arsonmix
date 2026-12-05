@@ -15,9 +15,9 @@ public:
         release_=1.f/static_cast<float>(std::max(1.,std::round(rate*.002)));
         reset();
     }
-    void reset() noexcept {gain_=target_=1.f;}
+    void reset() noexcept {gain_=target_=1.f;periodic_=false;}
     template<std::size_t N> void observe(const std::array<float,N>& ring,std::uint64_t now,unsigned delay,float period,bool relevant) noexcept {
-        target_=1.f;
+        target_=1.f;periodic_=false;
         if(!relevant||!std::isfinite(period)||period<8.f||period>3200.f)return;
         constexpr unsigned taps=24;
         const unsigned span=(taps/2)*stride_;
@@ -36,13 +36,18 @@ public:
         }
         if(energy<1.e-9f)return;
         const float mismatch=error/(energy+refEnergy+1.e-12f),roughness=rough/energy;
+        // Only suppress a transient re-trigger when the local waveform and
+        // previous period agree, including their energy. A fresh onset or
+        // plosive is not stable just because the tracker still reports F0.
+        periodic_=mismatch<.085f&&refEnergy>.65f*energy&&refEnergy<1.55f*energy;
         const auto smooth=[](float x){x=std::clamp(x,0.f,1.f);return x*x*(3.f-2.f*x);};
         target_=1.f-smooth((mismatch-.45f)/.40f)*smooth((roughness-.65f)/.65f);
     }
     bool admit()const noexcept{return target_>.15f;}
+    bool stablePeriodic()const noexcept{return periodic_;}
     float tick()noexcept{gain_+=std::clamp(target_-gain_,-attack_,release_);return gain_;}
     float target()const noexcept{return target_;}
 private:
-    unsigned stride_=6;float attack_=1,release_=1,gain_=1,target_=1;
+    unsigned stride_=6;float attack_=1,release_=1,gain_=1,target_=1;bool periodic_=false;
 };
 }

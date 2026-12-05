@@ -9,9 +9,12 @@ SPEAKERS=("F02","F04","F07","F09","M02","M04","M07","M09")
 SING={"f2_long_straight_a.wav":("9ea8d2066cfa82a61499c6b81e4f181e1b3f1770",1055986),
       "f3_long_straight_i.wav":("4f2f9bf98d8b69becc74e57ee3189fb655c5e598",942854),
       "f4_long_straight_o.wav":("7c0497333b95aec2a77b29e2c4835f42834aeebe",983662),
-      "m1_long_straight_i.wav":("6b21881a24e0ec17afab623512937983b5049abd",897668)}
-# m1 is a frozen regression reference; other three singers are held out.
-VARIANTS=("m7a","m7b","dilated")
+      "m1_long_straight_i.wav":("6b21881a24e0ec17afab623512937983b5049abd",897668),
+      "m3_long_straight_a.wav":("8b56049761e620000620ef77838a76e363b5b48a",1037528),
+      "m4_long_straight_o.wav":("9ba6360132ad1354b426e83043fd18d1e7da5963",649850),
+      "m5_long_straight_u.wav":("b2b4720dbe7b85b171520853423d3552f14dea66",954328)}
+# m1 is a frozen regression reference; six other singers are held out.
+VARIANTS=("m7a","m7b","dilated","periodic","natural")
 def rendered(exe,out,data,rate,variant,h):
     src=out/"source.f32";dst=out/"render.f32";src.write_bytes(data.tobytes())
     meta=run(exe,variant,rate,64,h,src,dst);raw=dst.read_bytes()

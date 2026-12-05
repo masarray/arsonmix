@@ -14,11 +14,11 @@ static void guardModel(){
         ArticulationGuard g;g.prepare(rate);const unsigned delay=static_cast<unsigned>(rate*.032),now=static_cast<unsigned>(rate*.06);
         for(float hz:{82.f,110.f,220.f,440.f,880.f}){
             for(unsigned i=0;i<N;++i){const double p=2.*pi*hz*i/rate;x[i]=static_cast<float>(.08*std::sin(p)+.12*std::sin(3*p+.3)+.07*std::sin(4*p));}
-            g.observe(x,now,delay,static_cast<float>(rate/hz),true);req(g.target()>.98f,"bright periodic vowel passes");++periodicFrames;
+            g.observe(x,now,delay,static_cast<float>(rate/hz),true);req(g.target()>.98f&&g.stablePeriodic(),"bright periodic vowel passes");++periodicFrames;
         }
         std::uint32_t seed=971;for(auto& y:x){seed=seed*1664525u+1013904223u;y=.12f*(static_cast<float>(seed>>16)/32768.f-1.f);}
         g.observe(x,now,delay,static_cast<float>(rate/220),true);
-        req(g.target()<.45f,"aperiodic consonant protected");++protectedFrames;
+        req(g.target()<.45f&&!g.stablePeriodic(),"aperiodic consonant protected");++protectedFrames;
         g.observe(x,1,delay,static_cast<float>(rate/220),true);req(g.target()==1.f,"no invalid history access");
     }
     std::cout<<"M7B_GUARD periodic="<<periodicFrames<<" noise="<<protectedFrames<<'\n';
@@ -36,7 +36,7 @@ static void formantNeutral(){
     req(error/reference<1.e-5,"formant automation parity");
     std::cout<<"M7B_FORMANT neutral_exact="<<exact<<" automation_relative_rms="<<std::sqrt(error/reference)<<'\n';
 }
-struct Result{std::vector<float> y;double noiseError=0,noisePower=0,vowelError=0,vowelPower=0,centre=0,hz=0;unsigned stable=0,voiced=0,dips=0,limited=0;};
+struct Result{std::vector<float> y;double noiseError=0,noisePower=0,vowelError=0,vowelPower=0,centre=0,hz=0;unsigned stable=0,voiced=0,dips=0,longDips=0,limited=0;};
 static double midiAt(const std::vector<float>& x,double rate,int center){
     const int stride=std::max(1,static_cast<int>(rate/12000.)),lo=static_cast<int>(rate/stride/1400.),hi=static_cast<int>(rate/stride/55.),width=static_cast<int>(rate*.045);
     std::vector<double> q(hi+2);double peak=-1.;
@@ -98,24 +98,31 @@ template<class E> Result render(const std::vector<float>& x,double rate,LatencyM
     const double midi=midiAt(r.y,rate,static_cast<int>(rate*.30)+lat);
     r.centre=100*std::abs(midi-note);r.hz=440.*std::exp2((midi-69.)/12.);
     const unsigned w=static_cast<unsigned>(rate*.010);for(unsigned i=lat+w;i+w<r.y.size();i+=w/2){double a=0,b=0;for(unsigned j=0;j<w;++j){a+=x[i+j-lat]*x[i+j-lat];b+=r.y[i+j]*r.y[i+j];}if(a/w>.0001&&b<a*.25)++r.dips;}
+    const unsigned longW=std::max(static_cast<unsigned>(rate*.025),static_cast<unsigned>(std::ceil(3.*rate/(440.*std::exp2((note-69.)/12.)))));
+    for(unsigned i=lat+longW;i+longW<r.y.size();i+=w/2){double a=0,b=0;for(unsigned j=0;j<longW;++j){a+=x[i+j-lat]*x[i+j-lat];b+=r.y[i+j]*r.y[i+j];}if(a/longW>.0001&&b<a*.25)++r.longDips;}
     r.y.erase(r.y.begin(),r.y.begin()+lat);return r;
 }
 int main(){
-    guardModel();formantNeutral();double oldNoise=0,newNoise=0,power=0,oldPitch=0,newPitch=0;unsigned oldDips=0,newDips=0,phaseDips=0,supported=0,cases=0;double phaseNoise=0,phasePitch=0,oldEnvelope=0,newEnvelope=0,phaseEnvelope=0,lowOld=0,lowNew=0,lowPhase=0;unsigned lowCases=0;
+    guardModel();formantNeutral();double oldNoise=0,newNoise=0,power=0,oldPitch=0,newPitch=0;unsigned oldDips=0,newDips=0,phaseDips=0,supported=0,cases=0;double phaseNoise=0,phasePitch=0,oldEnvelope=0,newEnvelope=0,phaseEnvelope=0,lowOld=0,lowNew=0,lowPhase=0;unsigned lowCases=0;unsigned periodicDips=0,naturalDips=0,oldLong=0,newLong=0,phaseLong=0,periodicLong=0,naturalLong=0;double periodicNoise=0,naturalNoise=0,periodicPitch=0,naturalPitch=0,periodicEnvelope=0,naturalEnvelope=0;
     for(double rate:{32000.,48000.,96000.})for(int note:{40,45,57,69})for(int vowel:{0,1,2}){
         const unsigned input=note<57?2:1;const auto x=source(rate,note,vowel);
         const auto a=render<M7AFocusedEngine>(x,rate,LatencyMode::balanced32,note,input,64);
         const auto b=render<ArticulationFocusedEngine>(x,rate,LatencyMode::balanced32,note,input,64);
         const auto c=render<M7BFocusedEngine>(x,rate,LatencyMode::balanced32,note,input,257);
         const auto phase=render<PhaseDilatedFocusedEngine>(x,rate,LatencyMode::balanced32,note,input,64);
+        const auto periodic=render<PeriodicTransientFocusedEngine>(x,rate,LatencyMode::balanced32,note,input,64);
+        const auto natural=render<NaturalFocusedEngine>(x,rate,LatencyMode::balanced32,note,input,257);
+        periodicDips+=periodic.dips;naturalDips+=natural.dips;periodicNoise+=periodic.noiseError;naturalNoise+=natural.noiseError;periodicPitch+=periodic.centre;naturalPitch+=natural.centre;
+        oldLong+=a.longDips;newLong+=c.longDips;phaseLong+=phase.longDips;periodicLong+=periodic.longDips;naturalLong+=natural.longDips;
         phaseDips+=phase.dips;phaseNoise+=phase.noiseError;phasePitch+=phase.centre;
         const auto ae=envelopeError(a.y,rate,a.hz,vowel),ce=envelopeError(c.y,rate,c.hz,vowel),pe=envelopeError(phase.y,rate,phase.hz,vowel);
+        const auto qe=envelopeError(periodic.y,rate,periodic.hz,vowel),ne=envelopeError(natural.y,rate,natural.hz,vowel);periodicEnvelope+=qe;naturalEnvelope+=ne;
         oldEnvelope+=ae;newEnvelope+=ce;phaseEnvelope+=pe;if(note<57){++lowCases;lowOld+=ae;lowNew+=ce;lowPhase+=pe;}
         req(b.y==c.y,"default formant neutral and partition exact");req(a.voiced==c.voiced,"detector/target unchanged");
         oldNoise+=a.noiseError;newNoise+=c.noiseError;power+=a.noisePower;oldDips+=a.dips;newDips+=c.dips;++cases;
         if(a.voiced>=a.stable*.9&&a.centre<50){++supported;oldPitch+=a.centre;newPitch+=c.centre;req(c.centre<=a.centre+5.,"supported stable pitch noninferiority");}
-        std::cout<<"M7B_CASE rate="<<rate<<" note="<<note<<" vowel="<<vowel<<" old_noise_error="<<a.noiseError<<" new_noise_error="<<c.noiseError<<" old_pitch="<<a.centre<<" new_pitch="<<c.centre<<" old_dips="<<a.dips<<" new_dips="<<c.dips<<" phase_dips="<<phase.dips<<" phase_pitch="<<phase.centre<<" old_envelope_db="<<ae<<" candidate_envelope_db="<<ce<<" phase_envelope_db="<<pe<<" voiced="<<a.voiced<<"/"<<a.stable<<" limited="<<a.limited<<'\n';
+        std::cout<<"M7B_CASE rate="<<rate<<" note="<<note<<" vowel="<<vowel<<" old_noise_error="<<a.noiseError<<" new_noise_error="<<c.noiseError<<" old_pitch="<<a.centre<<" new_pitch="<<c.centre<<" old_dips="<<a.dips<<" new_dips="<<c.dips<<" phase_dips="<<phase.dips<<" phase_pitch="<<phase.centre<<" periodic_dips="<<periodic.dips<<" natural_dips="<<natural.dips<<" old_long_dips="<<a.longDips<<" phase_long_dips="<<phase.longDips<<" natural_long_dips="<<natural.longDips<<" natural_pitch="<<natural.centre<<" periodic_pitch="<<periodic.centre<<" natural_envelope_db="<<ne<<" periodic_envelope_db="<<qe<<" old_envelope_db="<<ae<<" candidate_envelope_db="<<ce<<" phase_envelope_db="<<pe<<" voiced="<<a.voiced<<"/"<<a.stable<<" limited="<<a.limited<<'\n';
     }
-    std::cout<<"M7B_SUMMARY cases="<<cases<<" supported="<<supported<<" old_noise_nrmse="<<std::sqrt(oldNoise/power)<<" new_noise_nrmse="<<std::sqrt(newNoise/power)<<" old_pitch_mean="<<oldPitch/std::max(1u,supported)<<" new_pitch_mean="<<newPitch/std::max(1u,supported)<<" old_dips="<<oldDips<<" new_dips="<<newDips<<" phase_dips="<<phaseDips<<" phase_noise_nrmse="<<std::sqrt(phaseNoise/power)<<" phase_pitch_mean="<<phasePitch/cases<<" old_envelope_mean="<<oldEnvelope/cases<<" new_envelope_mean="<<newEnvelope/cases<<" phase_envelope_mean="<<phaseEnvelope/cases<<" low_old_envelope="<<lowOld/lowCases<<" low_new_envelope="<<lowNew/lowCases<<" low_phase_envelope="<<lowPhase/lowCases<<'\n';
+    std::cout<<"M7B_SUMMARY cases="<<cases<<" supported="<<supported<<" old_noise_nrmse="<<std::sqrt(oldNoise/power)<<" new_noise_nrmse="<<std::sqrt(newNoise/power)<<" old_pitch_mean="<<oldPitch/std::max(1u,supported)<<" new_pitch_mean="<<newPitch/std::max(1u,supported)<<" old_dips="<<oldDips<<" new_dips="<<newDips<<" phase_dips="<<phaseDips<<" phase_noise_nrmse="<<std::sqrt(phaseNoise/power)<<" phase_pitch_mean="<<phasePitch/cases<<" old_envelope_mean="<<oldEnvelope/cases<<" new_envelope_mean="<<newEnvelope/cases<<" phase_envelope_mean="<<phaseEnvelope/cases<<" low_old_envelope="<<lowOld/lowCases<<" low_new_envelope="<<lowNew/lowCases<<" low_phase_envelope="<<lowPhase/lowCases<<" periodic_dips="<<periodicDips<<" natural_dips="<<naturalDips<<" old_long_dips="<<oldLong<<" new_long_dips="<<newLong<<" phase_long_dips="<<phaseLong<<" periodic_long_dips="<<periodicLong<<" natural_long_dips="<<naturalLong<<" periodic_noise_nrmse="<<std::sqrt(periodicNoise/power)<<" natural_noise_nrmse="<<std::sqrt(naturalNoise/power)<<" periodic_pitch_mean="<<periodicPitch/cases<<" natural_pitch_mean="<<naturalPitch/cases<<" periodic_envelope_mean="<<periodicEnvelope/cases<<" natural_envelope_mean="<<naturalEnvelope/cases<<'\n';
     req(supported>=18&&newNoise<oldNoise,"consonant benefit");req(newDips<=oldDips+3,"continuity aggregate");
 }

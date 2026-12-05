@@ -18,7 +18,7 @@ enum class LatencyMode {live20,balanced32,creative48,fast12};
 enum class QualityMode {legacy,advanced};
 // Compile-time topology selection: old projects keep the full compatibility
 // engine; the isolated focused core has no creative buffers or secondary voices.
-template<bool Creative,bool PhraseAware=false,bool Transitions=false,bool CoherentSeam=false,bool HighRegister=false,bool TimedIntent=false,bool UnifiedSeam=false,bool Articulation=false,bool LazyFormant=false,bool PhaseDilation=false> class EngineCore final {
+template<bool Creative,bool PhraseAware=false,bool Transitions=false,bool CoherentSeam=false,bool HighRegister=false,bool TimedIntent=false,bool UnifiedSeam=false,bool Articulation=false,bool LazyFormant=false,bool PhaseDilation=false,bool PeriodicTransient=false> class EngineCore final {
     struct NoCreativeMotion {};
     struct NoCreativeRack {};
     static constexpr int voiceCount=Creative?3:1;
@@ -354,7 +354,11 @@ private:
         float seamMix=1.f;
         if constexpr(UnifiedSeam){
             seamMix=wet_.tick();
-            if(advanced_){seamMix*=transient_.process(dryMid);formant_.analyse(dryMid,voiced,formantRatio_);}
+            if(advanced_){
+                if constexpr(PeriodicTransient)seamMix*=transient_.process(dryMid,articulation_.stablePeriodic());
+                else seamMix*=transient_.process(dryMid);
+                formant_.analyse(dryMid,voiced,formantRatio_);
+            }
             if constexpr(Articulation)if(advanced_)seamMix*=articulation_.tick();
         }
         float main=renderVoice(0,dryMid,1.f,seamMix);
@@ -447,4 +451,6 @@ using M7AFocusedEngine=EngineCore<false,true,true,true,true,true,true>; // Froze
 using ArticulationFocusedEngine=EngineCore<false,true,true,true,true,true,true,true,false>;
 using M7BFocusedEngine=EngineCore<false,true,true,true,true,true,true,true,true>;
 using PhaseDilatedFocusedEngine=EngineCore<false,true,true,true,true,true,true,true,true,true>;
+using PeriodicTransientFocusedEngine=EngineCore<false,true,true,true,true,true,true,true,true,false,true>;
+using NaturalFocusedEngine=EngineCore<false,true,true,true,true,true,true,true,true,true,true>;
 }

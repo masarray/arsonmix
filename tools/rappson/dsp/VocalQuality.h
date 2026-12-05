@@ -156,10 +156,10 @@ public:
         release_=coefficient(rate,3);attackStep_=1.f/static_cast<float>(std::max(1.,std::round(rate*.001)));holdSamples_=std::max(1u,static_cast<unsigned>(rate*.003));reset();
     }
     void reset()noexcept{fast_=slow_=previous_=0;gain_=1;hold_=0;}
-    float process(float x)noexcept{
+    float process(float x,bool stablePeriodic=false)noexcept{
         const float e=x*x;fast_=flush(fast_+fastA_*(e-fast_));slow_=flush(slow_+slowA_*(e-slow_));
         const float delta=std::abs(x-previous_);previous_=x;
-        if(fast_>4.f*slow_+1.e-6f&&delta>.015f)hold_=holdSamples_;
+        if(!stablePeriodic&&fast_>4.f*slow_+1.e-6f&&delta>.015f)hold_=holdSamples_;
         if(hold_){--hold_;gain_=std::max(0.f,gain_-attackStep_);}
         else gain_+=release_*(1.f-gain_);
         return gain_;
