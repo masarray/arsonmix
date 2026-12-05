@@ -262,10 +262,19 @@ bool qualifyGraph(std::unique_ptr<juce::AudioPluginInstance> first,
 // RappSon-specific binary contract. The generic factory graph probe below
 // remains unchanged for its original four products.
 bool qualifyRappSon(juce::AudioPluginInstance& p,juce::AudioPluginInstance& other,juce::DynamicObject& receipt){
-    if(p.getNumPrograms()!=1||p.getProgramName(0).trim().isEmpty()){
-        std::cerr<<"RAPPSON_HOST_PROGRAM_CONTRACT_FAIL"<<std::endl;return false;
+    // JUCE's VST3 client exposes a program-change parameter only for
+    // >1 programs. Its host syncProgramNames() returns early without that
+    // parameter, so a valid singleton IUnitInfo list is not host-enumerated.
+    // The mandatory Steinberg SDK Scan Programs gate separately checks
+    // the underlying singleton and its exact name.
+    const int hostPrograms=p.getNumPrograms();
+    if(hostPrograms<0||hostPrograms>1||
+       (hostPrograms==1&&p.getProgramName(0)!="Default")){
+        std::cerr<<"RAPPSON_HOST_PROGRAM_CONTRACT_FAIL count="<<hostPrograms<<std::endl;return false;
     }
-    receipt.setProperty("rappsonHostProgramName",p.getProgramName(0));
+    receipt.setProperty("rappsonHostExposedProgramCount",hostPrograms);
+    receipt.setProperty("rappsonHostProgramName",hostPrograms==1?p.getProgramName(0):juce::String{});
+    receipt.setProperty("rappsonProgramListAuthority","Steinberg SDK IUnitInfo");
     const auto reject=[](int line){std::cerr<<"RAPPSON_BINARY_CONTRACT_FAIL line="<<line<<std::endl;return false;};
     const auto setNamed=[&](const char* name,float v){return set(findParam(p,name),v);};
     if(!setNamed("global.bypass",1.f))return reject(__LINE__);

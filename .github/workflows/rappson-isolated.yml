@@ -166,6 +166,7 @@ jobs:
             pluginval-stderr.txt
           if-no-files-found: ignore
       - name: Stage corresponding-source and third-party licence notices
+        id: licences
         if: ${{ !cancelled() && steps.native_compile.outcome == 'success' }}
         shell: pwsh
         run: |
@@ -215,11 +216,12 @@ jobs:
             if ([int]$row.Groups[2].Value -ne 0) { throw 'SDK_VALIDATOR_TEST_FAILURE' }
           }
           if ($passed -le 0) { throw 'SDK_VALIDATOR_ZERO_TESTS' }
+          if ($raw -notmatch 'Programlist\s+000\s*\(id=\d+\):\s+"Factory Presets"\s*\(1 programs\)' -or $raw -notmatch 'Programlist\s+000->Program\s+000:\s*"Default"') { throw 'SDK_SINGLETON_PROGRAM_CONTRACT_MISMATCH' }
           $bin = Join-Path $module 'Contents/x86_64-win/RappSon.vst3'
           $hash = (Get-FileHash $bin -Algorithm SHA256).Hash.ToLowerInvariant()
           $meta = Get-Content 'rappson-candidate/buildinfo.json' -Raw | ConvertFrom-Json
           if ($meta.binarySha256 -ne $hash -or $meta.sourceCommit -ne (git rev-parse HEAD).Trim()) { throw 'CANDIDATE_PROVENANCE_CHANGED' }
-          @{candidateSource=$meta.sourceCommit;binarySha256=$hash;sdkCommit='3cdf9ca5d1f5b1b21e0a86832aa4abe55607bd96';testsPassed=$passed;testsFailed=0;status='PASS'} | ConvertTo-Json | Set-Content rappson-sdk-evidence/sdk-receipt.json
+          @{candidateSource=$meta.sourceCommit;binarySha256=$hash;sdkCommit='3cdf9ca5d1f5b1b21e0a86832aa4abe55607bd96';testsPassed=$passed;testsFailed=0;hostProgramName='Default';hostProgramCount=1;status='PASS'} | ConvertTo-Json | Set-Content rappson-sdk-evidence/sdk-receipt.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
@@ -227,14 +229,14 @@ jobs:
           path: rappson-sdk-evidence/
           if-no-files-found: ignore
       - name: Record binary admission verdict
-        if: ${{ !cancelled() && steps.native_host.outcome == 'success' && steps.pluginval.outcome == 'success' && steps.sdk_validator.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.native_host.outcome == 'success' && steps.pluginval.outcome == 'success' && steps.sdk_validator.outcome == 'success' && steps.licences.outcome == 'success' }}
         shell: pwsh
         run: |
           $file = 'rappson-candidate/buildinfo.json'
           $info = Get-Content $file -Raw | ConvertFrom-Json
           $info.status = 'AUTOMATED_HOST_PLUGINVAL_SDK_QUALIFIED'
           $info | ConvertTo-Json | Set-Content $file
-      - if: ${{ !cancelled() && steps.native_host.outcome == 'success' && steps.pluginval.outcome == 'success' && steps.sdk_validator.outcome == 'success' }}
+      - if: ${{ !cancelled() && steps.native_host.outcome == 'success' && steps.pluginval.outcome == 'success' && steps.sdk_validator.outcome == 'success' && steps.licences.outcome == 'success' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: rappson-vst3-windows-x64-qualified
