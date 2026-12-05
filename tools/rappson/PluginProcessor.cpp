@@ -12,7 +12,7 @@ inline constexpr bool smartProduct=true;
 inline constexpr bool smartProduct=false;
 #endif
 using ProductPort=std::conditional_t<smartProduct,SmartHostPort,HostPort>;
-using ProductEngine=std::conditional_t<smartProduct,dsp::M7AFocusedEngine,dsp::Engine>;
+using ProductEngine=std::conditional_t<smartProduct,dsp::M7BFocusedEngine,dsp::Engine>;
 class Processor final:public juce::AudioProcessor {
 public:
     Processor():AudioProcessor(BusesProperties().withInput("Input",juce::AudioChannelSet::stereo(),true)

@@ -103,26 +103,25 @@ template<class E> Result render(const std::vector<float>& x,double rate,LatencyM
     r.y.erase(r.y.begin(),r.y.begin()+lat);return r;
 }
 int main(){
-    guardModel();formantNeutral();double oldNoise=0,newNoise=0,power=0,oldPitch=0,newPitch=0;unsigned oldDips=0,newDips=0,phaseDips=0,supported=0,cases=0;double phaseNoise=0,phasePitch=0,oldEnvelope=0,newEnvelope=0,phaseEnvelope=0,lowOld=0,lowNew=0,lowPhase=0;unsigned lowCases=0;unsigned periodicDips=0,naturalDips=0,oldLong=0,newLong=0,phaseLong=0,periodicLong=0,naturalLong=0;double periodicNoise=0,naturalNoise=0,periodicPitch=0,naturalPitch=0,periodicEnvelope=0,naturalEnvelope=0;
+    guardModel();formantNeutral();double oldNoise=0,newNoise=0,power=0,oldPitch=0,newPitch=0,oldEnvelope=0,newEnvelope=0;
+    unsigned oldDips=0,newDips=0,oldLong=0,newLong=0,cases=0;
     for(double rate:{32000.,48000.,96000.})for(int note:{40,45,57,69})for(int vowel:{0,1,2}){
         const unsigned input=note<57?2:1;const auto x=source(rate,note,vowel);
         const auto a=render<M7AFocusedEngine>(x,rate,LatencyMode::balanced32,note,input,64);
         const auto b=render<ArticulationFocusedEngine>(x,rate,LatencyMode::balanced32,note,input,64);
-        const auto c=render<M7BFocusedEngine>(x,rate,LatencyMode::balanced32,note,input,257);
-        const auto phase=render<PhaseDilatedFocusedEngine>(x,rate,LatencyMode::balanced32,note,input,64);
-        const auto periodic=render<PeriodicTransientFocusedEngine>(x,rate,LatencyMode::balanced32,note,input,64);
-        const auto natural=render<NaturalFocusedEngine>(x,rate,LatencyMode::balanced32,note,input,257);
-        periodicDips+=periodic.dips;naturalDips+=natural.dips;periodicNoise+=periodic.noiseError;naturalNoise+=natural.noiseError;periodicPitch+=periodic.centre;naturalPitch+=natural.centre;
-        oldLong+=a.longDips;newLong+=c.longDips;phaseLong+=phase.longDips;periodicLong+=periodic.longDips;naturalLong+=natural.longDips;
-        phaseDips+=phase.dips;phaseNoise+=phase.noiseError;phasePitch+=phase.centre;
-        const auto ae=envelopeError(a.y,rate,a.hz,vowel),ce=envelopeError(c.y,rate,c.hz,vowel),pe=envelopeError(phase.y,rate,phase.hz,vowel);
-        const auto qe=envelopeError(periodic.y,rate,periodic.hz,vowel),ne=envelopeError(natural.y,rate,natural.hz,vowel);periodicEnvelope+=qe;naturalEnvelope+=ne;
-        oldEnvelope+=ae;newEnvelope+=ce;phaseEnvelope+=pe;if(note<57){++lowCases;lowOld+=ae;lowNew+=ce;lowPhase+=pe;}
-        req(b.y==c.y,"default formant neutral and partition exact");req(a.voiced==c.voiced,"detector/target unchanged");
-        oldNoise+=a.noiseError;newNoise+=c.noiseError;power+=a.noisePower;oldDips+=a.dips;newDips+=c.dips;++cases;
-        if(a.voiced>=a.stable*.9&&a.centre<50){++supported;oldPitch+=a.centre;newPitch+=c.centre;req(c.centre<=a.centre+5.,"supported stable pitch noninferiority");}
-        std::cout<<"M7B_CASE rate="<<rate<<" note="<<note<<" vowel="<<vowel<<" old_noise_error="<<a.noiseError<<" new_noise_error="<<c.noiseError<<" old_pitch="<<a.centre<<" new_pitch="<<c.centre<<" old_dips="<<a.dips<<" new_dips="<<c.dips<<" phase_dips="<<phase.dips<<" phase_pitch="<<phase.centre<<" periodic_dips="<<periodic.dips<<" natural_dips="<<natural.dips<<" old_long_dips="<<a.longDips<<" phase_long_dips="<<phase.longDips<<" natural_long_dips="<<natural.longDips<<" natural_pitch="<<natural.centre<<" periodic_pitch="<<periodic.centre<<" natural_envelope_db="<<ne<<" periodic_envelope_db="<<qe<<" old_envelope_db="<<ae<<" candidate_envelope_db="<<ce<<" phase_envelope_db="<<pe<<" voiced="<<a.voiced<<"/"<<a.stable<<" limited="<<a.limited<<'\n';
+        const auto lazy=render<ArticulationLazyFocusedEngine>(x,rate,LatencyMode::balanced32,note,input,257);
+        const auto c=render<M7BFocusedEngine>(x,rate,LatencyMode::balanced32,note,input,64);
+        const auto partition=render<M7BFocusedEngine>(x,rate,LatencyMode::balanced32,note,input,257);
+        req(b.y==lazy.y,"default formant neutral exact");req(c.y==partition.y,"candidate partition exact");
+        req(a.voiced==c.voiced&&a.voiced>=a.stable*.9,"supported detector/target unchanged");
+        const double ae=envelopeError(a.y,rate,a.hz,vowel),ce=envelopeError(c.y,rate,c.hz,vowel);
+        req(c.centre<=a.centre+5.,"stable pitch noninferiority");req(ce<=ae+.25,"fixed-formant shape noninferiority");
+        oldNoise+=a.noiseError;newNoise+=c.noiseError;power+=a.noisePower;oldDips+=a.dips;newDips+=c.dips;
+        oldLong+=a.longDips;newLong+=c.longDips;oldPitch+=a.centre;newPitch+=c.centre;oldEnvelope+=ae;newEnvelope+=ce;++cases;
+        std::cout<<"M7B_CASE rate="<<rate<<" note="<<note<<" vowel="<<vowel<<" old_pitch="<<a.centre<<" new_pitch="<<c.centre<<" old_envelope_db="<<ae<<" new_envelope_db="<<ce<<" old_dips="<<a.dips<<" new_dips="<<c.dips<<" old_long_dips="<<a.longDips<<" new_long_dips="<<c.longDips<<'\n';
     }
-    std::cout<<"M7B_SUMMARY cases="<<cases<<" supported="<<supported<<" old_noise_nrmse="<<std::sqrt(oldNoise/power)<<" new_noise_nrmse="<<std::sqrt(newNoise/power)<<" old_pitch_mean="<<oldPitch/std::max(1u,supported)<<" new_pitch_mean="<<newPitch/std::max(1u,supported)<<" old_dips="<<oldDips<<" new_dips="<<newDips<<" phase_dips="<<phaseDips<<" phase_noise_nrmse="<<std::sqrt(phaseNoise/power)<<" phase_pitch_mean="<<phasePitch/cases<<" old_envelope_mean="<<oldEnvelope/cases<<" new_envelope_mean="<<newEnvelope/cases<<" phase_envelope_mean="<<phaseEnvelope/cases<<" low_old_envelope="<<lowOld/lowCases<<" low_new_envelope="<<lowNew/lowCases<<" low_phase_envelope="<<lowPhase/lowCases<<" periodic_dips="<<periodicDips<<" natural_dips="<<naturalDips<<" old_long_dips="<<oldLong<<" new_long_dips="<<newLong<<" phase_long_dips="<<phaseLong<<" periodic_long_dips="<<periodicLong<<" natural_long_dips="<<naturalLong<<" periodic_noise_nrmse="<<std::sqrt(periodicNoise/power)<<" natural_noise_nrmse="<<std::sqrt(naturalNoise/power)<<" periodic_pitch_mean="<<periodicPitch/cases<<" natural_pitch_mean="<<naturalPitch/cases<<" periodic_envelope_mean="<<periodicEnvelope/cases<<" natural_envelope_mean="<<naturalEnvelope/cases<<'\n';
-    req(supported>=18&&newNoise<oldNoise,"consonant benefit");req(newDips<=oldDips+3,"continuity aggregate");
+    std::cout<<"M7B_SUMMARY cases="<<cases<<" old_noise_nrmse="<<std::sqrt(oldNoise/power)<<" new_noise_nrmse="<<std::sqrt(newNoise/power)<<" old_pitch_mean="<<oldPitch/cases<<" new_pitch_mean="<<newPitch/cases<<" old_envelope_mean="<<oldEnvelope/cases<<" new_envelope_mean="<<newEnvelope/cases<<" old_dips="<<oldDips<<" new_dips="<<newDips<<" old_long_dips="<<oldLong<<" new_long_dips="<<newLong<<'\n';
+    req(cases==36&&newNoise<oldNoise*.0625,"consonant PCM NRMSE improves at least 75%");
+    req(newPitch<oldPitch*.5&&newEnvelope<oldEnvelope*.75,"pitch and envelope benefit");
+    req(newDips<oldDips*.6&&oldLong>0&&newLong==0,"period-normalized continuity benefit");
 }

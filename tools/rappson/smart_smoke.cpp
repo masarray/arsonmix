@@ -41,7 +41,7 @@ int main(){
     // Compare the actual processor output to the qualified specialized DSP on the same snapshot.
     s=smartDefaults();s[index(Param::scale)]=2;for(unsigned i=0;i<12;++i)s[index(offset(Param::note0,i))]=1;
     restore(*p,s,1);p->prepareToPlay(48000,128);
-    auto engine=std::make_unique<dsp::M7AFocusedEngine>();req(engine->prepare(48000,dsp::LatencyMode::balanced32,dsp::QualityMode::advanced)&&engine->trySetParameters(s),"reference prepare");
+    auto engine=std::make_unique<dsp::M7BFocusedEngine>();req(engine->prepare(48000,dsp::LatencyMode::balanced32,dsp::QualityMode::advanced)&&engine->trySetParameters(s),"reference prepare");
     juce::AudioBuffer<float> b(2,128);juce::MidiBuffer midi;std::array<float,128> l{},r{};double delta=0,energy=0;
     for(int k=0;k<375;++k){for(int i=0;i<128;++i){const double t=(k*128+i)/48000.;l[i]=r[i]=static_cast<float>(.18*std::sin(2.*dsp::pi*223.*t)+.05*std::sin(2.*dsp::pi*446.*t));b.setSample(0,i,l[i]);b.setSample(1,i,r[i]);}
         p->processBlock(b,midi);engine->processPrepared(l.data(),r.data(),128);

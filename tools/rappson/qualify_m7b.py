@@ -14,7 +14,7 @@ SING={"f2_long_straight_a.wav":("9ea8d2066cfa82a61499c6b81e4f181e1b3f1770",10559
       "m4_long_straight_o.wav":("9ba6360132ad1354b426e83043fd18d1e7da5963",649850),
       "m5_long_straight_u.wav":("b2b4720dbe7b85b171520853423d3552f14dea66",954328)}
 # m1 is a frozen regression reference; six other singers are held out.
-VARIANTS=("m7a","m7b","dilated","periodic","natural")
+VARIANTS=("m7a","m7b")
 def rendered(exe,out,data,rate,variant,h):
     src=out/"source.f32";dst=out/"render.f32";src.write_bytes(data.tobytes())
     meta=run(exe,variant,rate,64,h,src,dst);raw=dst.read_bytes()
@@ -87,7 +87,8 @@ def main():
     (OUT/"summary.json").write_text(json.dumps(result,indent=2))
     (OUT/"ATTRIBUTION.txt").write_text("PTDB-TUG (Pirker et al., 2011), ODbL/DbCL; https://www.spsc.tugraz.at/databases-and-tools/ptdb-tug-pitch-tracking-database-from-graz-university-of-technology.html . Speech not redistributed; independent laryngograph-derived reference, offset 6/16/26ms sensitivity. VocalSet (Wilkins et al., ISMIR 2018), CC BY 4.0 https://zenodo.org/records/1442513 ; pinned mirror "+REV+". Sustained vowels, not connected lyrics; processed latency-aligned shared peak-safe gain. No rap or subjective listening claim.\n")
     print("M7B_REAL_SUMMARY "+json.dumps(result),flush=True)
-    # Gate the articulation/lazy candidate. Phase dilation remains an ablation.
+    # Gate the selected periodic-aware candidate at exact final source.
     assert not FAIL["m7b"],FAIL["m7b"]
     assert result["variants"]["m7b"]["edge_nrmse_16"]<=result["variants"]["m7a"]["edge_nrmse_16"]*1.01,"speech transition noninferiority"
+    assert result["variants"]["m7b"]["dip_pct_mean"]<=result["variants"]["m7a"]["dip_pct_mean"],"real continuity noninferiority"
 if __name__=="__main__":main()

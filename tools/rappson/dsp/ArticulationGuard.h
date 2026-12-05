@@ -19,6 +19,7 @@ public:
     template<std::size_t N> void observe(const std::array<float,N>& ring,std::uint64_t now,unsigned delay,float period,bool relevant) noexcept {
         target_=1.f;periodic_=false;
         if(!relevant||!std::isfinite(period)||period<8.f||period>3200.f)return;
+        static_assert(N>0&&(N&(N-1))==0);
         constexpr unsigned taps=24;
         const unsigned span=(taps/2)*stride_;
         const unsigned lag=static_cast<unsigned>(period);

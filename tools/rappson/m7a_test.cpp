@@ -91,14 +91,19 @@ template<class E> R render(double rate,LatencyMode mode,int block,int note,float
     return r;
 }
 int main(){
+#ifdef RAPPSON_M7B_REGRESSION
+    using Candidate=M7BFocusedEngine;
+#else
+    using Candidate=M7AFocusedEngine;
+#endif
     model();seam();double oldCentre=0,newCentre=0,oldGlide=0,newGlide=0,oldOutput=0,newOutput=0,oldVibrato=0,newVibrato=0,oldVibratoCentre=0,newVibratoCentre=0;unsigned count=0,wrong=0,oldShort=0,newShort=0,oldDips=0,newDips=0;std::vector<double> cpu;
     for(double rate:{32000.,48000.,96000.})for(auto mode:{LatencyMode::live20,LatencyMode::balanced32,LatencyMode::creative48,LatencyMode::fast12})for(int note:{60,72}){
-        auto a=render<HighRegisterFocusedEngine>(rate,mode,64,note,100),b=render<TimedFocusedEngine>(rate,mode,64,note,100),c=render<M7AFocusedEngine>(rate,mode,64,note,100),d=render<M7AFocusedEngine>(rate,mode,257,note,100);
+        auto a=render<HighRegisterFocusedEngine>(rate,mode,64,note,100),b=render<TimedFocusedEngine>(rate,mode,64,note,100),c=render<Candidate>(rate,mode,64,note,100),d=render<Candidate>(rate,mode,257,note,100);
         req(c.y==d.y,"partition exact");req(b.wrong==c.wrong&&b.shortHits==c.shortHits,"seam does not alter decision");
         oldOutput+=a.outputError;newOutput+=c.outputError;oldVibrato+=a.vibratoAmplitude;newVibrato+=c.vibratoAmplitude;oldVibratoCentre+=a.vibratoCentre;newVibratoCentre+=c.vibratoCentre;oldCentre+=a.centre;newCentre+=c.centre;count+=c.count;wrong+=c.wrong;oldShort+=a.shortHits;newShort+=c.shortHits;oldGlide+=a.glide;newGlide+=c.glide;oldDips+=a.dips;newDips+=c.dips;cpu.push_back(c.cpu/a.cpu);
         std::cout<<"M7A_CASE rate="<<rate<<" mode="<<static_cast<int>(mode)<<" note="<<note<<" old_center_sum="<<a.centre<<" new_center_sum="<<c.centre<<" old_wrong="<<a.wrong<<" new_wrong="<<c.wrong<<" old_short="<<a.shortHits<<" new_short="<<c.shortHits<<" old_dips="<<a.dips<<" new_dips="<<c.dips<<" old_output_error="<<a.outputError<<" new_output_error="<<c.outputError<<" old_vibrato_amplitude="<<a.vibratoAmplitude<<" new_vibrato_amplitude="<<c.vibratoAmplitude<<" old_vibrato_centre="<<a.vibratoCentre<<" new_vibrato_centre="<<c.vibratoCentre<<" old_glide="<<a.glide<<" new_glide="<<c.glide<<'\n';
     }
-    for(auto mode:{LatencyMode::live20,LatencyMode::balanced32,LatencyMode::creative48,LatencyMode::fast12})render<M7AFocusedEngine>(48000,mode,127,60,70,true);
+    for(auto mode:{LatencyMode::live20,LatencyMode::balanced32,LatencyMode::creative48,LatencyMode::fast12})render<Candidate>(48000,mode,127,60,70,true);
     std::sort(cpu.begin(),cpu.end());
     std::cout<<"M7A_SUMMARY count="<<count<<" wrong="<<wrong<<" old_center_mean="<<oldCentre/count<<" new_center_mean="<<newCentre/count<<" old_short="<<oldShort<<" new_short="<<newShort<<" old_glide="<<oldGlide<<" new_glide="<<newGlide<<" old_dips="<<oldDips<<" new_dips="<<newDips<<" old_output_mean="<<oldOutput/cpu.size()<<" new_output_mean="<<newOutput/cpu.size()<<" old_vibrato_amplitude="<<oldVibrato/cpu.size()<<" new_vibrato_amplitude="<<newVibrato/cpu.size()<<" old_vibrato_centre="<<oldVibratoCentre/cpu.size()<<" new_vibrato_centre="<<newVibratoCentre/cpu.size()<<" median_cpu_ratio="<<cpu[cpu.size()/2]<<'\n';
     req(count>5000&&wrong==0&&newCentre<oldCentre*.5,"steady pitch centre improvement");

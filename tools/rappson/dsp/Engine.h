@@ -18,7 +18,7 @@ enum class LatencyMode {live20,balanced32,creative48,fast12};
 enum class QualityMode {legacy,advanced};
 // Compile-time topology selection: old projects keep the full compatibility
 // engine; the isolated focused core has no creative buffers or secondary voices.
-template<bool Creative,bool PhraseAware=false,bool Transitions=false,bool CoherentSeam=false,bool HighRegister=false,bool TimedIntent=false,bool UnifiedSeam=false,bool Articulation=false,bool LazyFormant=false,bool PhaseDilation=false,bool PeriodicTransient=false> class EngineCore final {
+template<bool Creative,bool PhraseAware=false,bool Transitions=false,bool CoherentSeam=false,bool HighRegister=false,bool TimedIntent=false,bool UnifiedSeam=false,bool Articulation=false,bool LazyFormant=false,bool PeriodicTransient=false> class EngineCore final {
     struct NoCreativeMotion {};
     struct NoCreativeRack {};
     static constexpr int voiceCount=Creative?3:1;
@@ -254,17 +254,6 @@ private:
             p.limited=true;
         }
         p.valid=Shifter::completeEpochWindow(period_,p.ratio,p.delay);
-        if constexpr(PhaseDilation)if(advanced_&&p.valid&&enabled(Param::formant)){
-            // Adjacent target centres are P/ratio apart. For small low-F0
-            // shifts, reading at ratio makes adjacent source taps differ
-            // by one source period instead of two different harmonic phases.
-            // Trade at most a small formant displacement for coherence;
-            // taper continuously by register and shift magnitude.
-            const float hz=static_cast<float>(rate_)/period_;
-            const float registerWeight=std::clamp((150.f-hz)/30.f,0.f,1.f);
-            const float shiftWeight=std::clamp((.075f-std::abs(p.ratio-1.f))/.02f,0.f,1.f);
-            p.resonance=1.f+(p.ratio-1.f)*registerWeight*shiftWeight;
-        }
         p.period=period_;
         if(p.valid)p.tail=static_cast<unsigned>(std::ceil(2.f*std::max(period_,period_/p.ratio)))+3u;
         p.energyStrength=voice==2?0.f:std::clamp((std::abs(semitones)-1.f)*.25f,0.f,1.f);
@@ -449,8 +438,6 @@ using HighRegisterFocusedEngine=EngineCore<false,true,true,true,true>; // Frozen
 using TimedFocusedEngine=EngineCore<false,true,true,true,true,true,false>;
 using M7AFocusedEngine=EngineCore<false,true,true,true,true,true,true>; // Frozen M7A reference.
 using ArticulationFocusedEngine=EngineCore<false,true,true,true,true,true,true,true,false>;
-using M7BFocusedEngine=EngineCore<false,true,true,true,true,true,true,true,true>;
-using PhaseDilatedFocusedEngine=EngineCore<false,true,true,true,true,true,true,true,true,true>;
-using PeriodicTransientFocusedEngine=EngineCore<false,true,true,true,true,true,true,true,true,false,true>;
-using NaturalFocusedEngine=EngineCore<false,true,true,true,true,true,true,true,true,true,true>;
+using ArticulationLazyFocusedEngine=EngineCore<false,true,true,true,true,true,true,true,true>; // M7B ablation.
+using M7BFocusedEngine=EngineCore<false,true,true,true,true,true,true,true,true,true>; // Selected natural fidelity product.
 }
