@@ -197,6 +197,15 @@ def main():
         w=csv.writer(f);w.writerow(["clip","profile","highband_rich_frames","mapped_energy_dips_below_minus12dB","mapped_log_envelope_corr","output_presence_share_db"]);w.writerows(articulation_rows)
     with (evidence/"pitch-wide-pcm.csv").open("w",newline="",encoding="utf-8") as f:
         w=csv.writer(f);w.writerow(["clip","preset","profile","voiced_input_frames","target_within_100c","dry_within_100c","unresolved_output","max_dry_run_20ms","median_abs_target_error_cents"]);w.writerows(wide_rows)
+    # Preserve the earlier paired gate. Additional absolute wide-register
+    # speech admission is not a substitute for the historical estimator.
+    low=[r for r in wide_rows if r[1]=="demon" and r[2]==5 and r[0] in SPEECH]
+    if len(low)!=2: raise RuntimeError("missing low-register speech evidence")
+    for clip,preset,profile,n,t,d,u,run,err in low:
+        n,t,d,u,run=map(int,(n,t,d,u,run))
+        print("phase_absolute",clip,n,t,d,u,run,flush=True)
+        if d>0 or (clip=="speech_male" and (t<.65*n or u>.30*n)) or (clip=="speech_female" and t<.80*n):
+            raise RuntimeError("absolute low-register speech gate: "+clip)
     qualify_pairs(continuity,evidence)
     (evidence/"LISTENING.md").write_text(
         "# OPTIC blind audition — human panel pending\n\n"

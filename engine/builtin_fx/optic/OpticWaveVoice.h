@@ -31,6 +31,8 @@ class WaveVoice final {
  bool eventActive_=false,grainValid_=false;
  double grainRatio_=1.;
  double ratio_=1,target_=1,alpha_=0,old_=0,next_=0;
+ double sourceRate_=48000,period_=0;
+ std::uint64_t phaseHolds_=0,phaseSlips_=0;
  float rho_=1;
  Index clock_=0;
  int hop_=0,delay_=0,search_=0,coarse_=0,span_=0,stride_=0,phase_=0;
@@ -108,6 +110,36 @@ class WaveVoice final {
     const float k=v+(w-v)*cw;const Index at=first+j;l+=k*raw(0,at);r+=k*raw(1,at);}
   }
  }
+ // YIN-style cumulative mean-normalized squared difference on the
+ // source clock around the outgoing cursor. No output F0 or target hint.
+ // First credible local minimum prevents selecting arbitrary subharmonics.
+ // Analysis bounds are checked before any circular history access.
+ double sourcePeriod(double center,bool side)const noexcept{
+  constexpr int cap=160;
+  const double fs=sourceRate_/stride_;
+  const int n=std::min(cap,int(std::lround(fs*.014)));
+  const int first=std::max(2,int(fs/450.)),last=std::min(cap-2,int(fs/60.));
+  const double start=center-.5*n*stride_;
+  if(start<0||start<double(clock_)-double(historySize_)+2||
+     start+(n+last+1)*stride_+1>double(clock_))return 0.;
+  std::array<float,cap> reference{},q{};
+  double energy=0.;
+  for(int j=0;j<n;++j){const float z=mono(start+j*stride_,side);reference[j]=z;energy+=z*z;}
+  if(energy<n*1.e-8)return 0.;
+  q[0]=1;double cumulative=0;
+  for(int lag=1;lag<=last+1;++lag){
+   double d=0;for(int j=0;j<n;++j){const double diff=reference[j]-mono(start+(j+lag)*stride_,side);d+=diff*diff;}
+   cumulative+=d;q[lag]=float(d*lag/std::max(cumulative,1.e-20));
+  }
+  for(int lag=first;lag<=last;++lag){
+   const double a=q[lag-1],b=q[lag],c=q[lag+1],curvature=a-2*b+c;
+   if(b<.30&&b<=a&&b<c){
+    const double fraction=curvature>1.e-10?std::clamp(.5*(a-c)/curvature,-.5,.5):0.;
+    return (lag+fraction)*stride_;
+   }
+  }
+  return 0.;
+ }
  void splice()noexcept{
   old_=next_;const double nominal=double(clock_-delay_);
   if(ratio_==1.&&target_==1.&&old_==nominal){next_=nominal;rho_=1;return;}
@@ -123,10 +155,44 @@ class WaveVoice final {
   // anti-phase or side-heavy input.
   const bool side=ss>aa;
   if(side){reference_=sideRef;aa=ss;ma=ms;}
-  if(aa<1e-8){next_=nominal;rho_=0;return;}
+  if(aa<1e-8){next_=nominal;rho_=0;period_=0;return;}
   auto score=[&](double x){double ab=0,bb=0,mb=0;for(int j=0;j<n;++j){const float v=mono(x+ratio_*j*stride_,side);ab+=reference_[j]*v;bb+=v*v;mb+=v;}
    ab-=ma*mb/n;bb-=mb*mb/n;
    return bb>1e-8?float(ab/std::sqrt(aa*bb)):0.f;};
+  // Deep voice: preserve the resampled source phase until time drift
+  // actually requires a cycle slip. The 8 ms hop is an analysis cadence,
+  // not a compulsory source reset. On uncertain periodicity, keep the
+  // established transformed WSOLA path, never inject unshifted speech.
+  if(ratio_<=.65&&target_<=.65&&std::abs(ratio_-target_)<.005){
+   const double measured=sourcePeriod(old_,side);
+   if(measured>sourceRate_/180.&&measured<=sourceRate_/60.){
+    period_=period_>0&&std::abs(measured-period_)<.2*period_?.6*measured+.4*period_:measured;
+    const int cycles=int(std::floor((nominal-old_)/period_+.5));
+    const double predicted=old_+cycles*period_;
+    const double limit=search_+sourceRate_*.0025;
+    const auto admissible=[&](double at){
+     return std::abs(at-nominal)<=limit&&
+      at+ratio_*span_+R+2<clock_&&
+      at-R-2>double(clock_)-double(historySize_);
+    };
+    if(std::abs(cycles)<=2&&admissible(predicted)){
+     if(cycles==0){next_=old_;rho_=1;++phaseHolds_;return;}
+     // Refine only around the predicted equal-phase cycle. Do not search
+     // the entire arbitrary timeline or widen the comparison window.
+     const int width=std::max(1,int(period_*.12));
+     double selected=predicted;float quality=score(predicted),rank=quality;
+     const auto considerPhase=[&](double at){
+      if(!admissible(at))return;
+      const float q=score(at),value=q-.025f*float(std::abs(at-predicted)/width);
+      if(value>rank){selected=at;quality=q;rank=value;}
+     };
+     for(int d=-width;d<=width;d+=stride_)considerPhase(predicted+d);
+     const double coarse=selected;
+     for(int d=-stride_;d<=stride_;++d)considerPhase(coarse+d);
+     if(quality>=.65f){next_=selected;rho_=std::clamp(quality,0.f,1.f);++phaseSlips_;return;}
+    }
+   }else period_=0.;
+  }else period_=0.;
   int best=0;float q=score(nominal),merit=q;
   auto consider=[&](int d){const float s=score(nominal+d);const float rank=s-.025f*float(std::abs(d))/search_;
    if(rank>merit){merit=rank;q=s;best=d;}};
@@ -223,11 +289,14 @@ public:
    for(int j=0;j<T;++j){const double x=j-R+1-frac;const double w=std::abs(x)>=R?0.:(std::abs(x)<1e-12?cutoff:std::sin(Pi*cutoff*x)/(Pi*x))*(.42+.5*std::cos(Pi*x/R)+.08*std::cos(2*Pi*x/R));dst[j]=float(w);sum+=w;}
    for(int j=0;j<T;++j)dst[j]/=float(sum);
   }
+  sourceRate_=rate;period_=0;phaseHolds_=phaseSlips_=0;
   ratio_=target_=1;alpha_=-std::expm1(-1./(rate*.012));clock_=phase_=0;old_=next_=-delay_;rho_=1;fault_=started_=false;ready_=true;return true;
  }
  int latencySamples()const noexcept{return ready_?delay_:0;}
  std::size_t storageBytes()const noexcept{return sizeof(WaveVoice)+4*historySize_*sizeof(float);}
  bool faulted()const noexcept{return fault_;}
+ std::uint64_t phaseHolds()const noexcept{return phaseHolds_;}
+ std::uint64_t phaseSlips()const noexcept{return phaseSlips_;}
  void set(float semitones)noexcept{if(!std::isfinite(semitones))return;target_=std::exp2(std::clamp(double(semitones),-12.,12.)/12.);if(!started_)ratio_=target_;}
  void process(float* l,float* r,int n)noexcept{
   if(!ready_||!l||!r||n<=0)return;
@@ -248,10 +317,13 @@ public:
     l[i]=fault_?0.f:raw(0,clock_-delay_);r[i]=fault_?0.f:raw(1,clock_-delay_);
    }else{
     float a=0,b=0,c=0,d=0;
-    if(v!=0.f)read(old_,a,b);
-    if(w!=0.f)read(next_,c,d);
-    const float norm=1.f/std::sqrt(std::max(.5f,v*v+w*w+2*rho_*v*w));
-    l[i]=fault_?0.f:norm*(v*a+w*c);r[i]=fault_?0.f:norm*(v*b+w*d);
+    if(old_==next_){read(old_,a,b);l[i]=fault_?0.f:a;r[i]=fault_?0.f:b;}
+    else{
+     if(v!=0.f)read(old_,a,b);
+     if(w!=0.f)read(next_,c,d);
+     const float norm=1.f/std::sqrt(std::max(.5f,v*v+w*w+2*rho_*v*w));
+     l[i]=fault_?0.f:norm*(v*a+w*c);r[i]=fault_?0.f:norm*(v*b+w*d);
+    }
    }
    if(grainValid_){
     if(clock_>grainEnd_)grainValid_=false;

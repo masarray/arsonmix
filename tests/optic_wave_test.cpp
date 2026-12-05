@@ -60,6 +60,18 @@ int main(){
   // Activate after a fully populated neutral history: no reset/invalid read.
   unity->set(6);unity->process(x.data(),y.data(),int(n));assert(!unity->faulted());
  }
+ // Cycle-slip scheduler: continuous harmonic low voice, shared stereo
+ // phase and nonzero actual hold/slip activity across supported rates.
+ for(double sr:{32000.,44100.,48000.,96000.,192000.}){
+  auto phase=std::make_unique<WaveVoice>();assert(phase->prepare(sr));phase->set(-12);
+  const size_t n=size_t(sr*.6);std::vector<float> l(n),r(n);
+  for(size_t i=0;i<n;++i){const double p=tau*87*i/sr;l[i]=float(.14*std::sin(p)+.045*std::sin(2*p)+.025*std::sin(3*p));r[i]=-l[i];}
+  for(size_t i=0;i<n;){const int k=int(std::min<size_t>(127,n-i));phase->process(l.data()+i,r.data()+i,k);i+=k;}
+  const double target=component(l,sr,43.5,size_t(sr*.15),size_t(sr*.55));
+  std::cout<<"phase_cycle "<<sr<<" hold="<<phase->phaseHolds()<<" slip="<<phase->phaseSlips()<<" target="<<target<<std::endl;
+  assert(!phase->faulted()&&phase->phaseHolds()>10&&phase->phaseSlips()>5&&target>.10);
+  for(size_t i=0;i<n;++i)assert(std::abs(l[i]+r[i])<1.e-6f);
+ }
  // Above Nyquist after octave-up: ensure interpolation suppresses the alias.
  auto v=std::make_unique<WaveVoice>();assert(v->prepare(rate));v->set(12);
  std::vector<float> l(48000),r(l.size());
