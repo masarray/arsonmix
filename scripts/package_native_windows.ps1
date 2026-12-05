@@ -46,14 +46,18 @@ if ($LASTEXITCODE -ne 0) {
 $balanceRows = @(Select-String -LiteralPath (Join-Path $BuildDir 'CMakeCache.txt') -Pattern '^ARMIX_IMMERSIB_NATURAL_BALANCE_FIELD:BOOL=(ON|OFF)$')
 if ($balanceRows.Count -ne 1) { throw 'IMMER_SIB_AUDITION_CACHE_IDENTITY_MISSING_OR_AMBIGUOUS' }
 $naturalBalanceExpected = $balanceRows[0].Line -ceq 'ARMIX_IMMERSIB_NATURAL_BALANCE_FIELD:BOOL=ON'
-$marker = 'ARMIX_IMMERSIB_NATURAL_BALANCE_FIELD_AUDITION_V1' + [char]0
+$marker = 'ARMIX_IMMERSIB_NATURAL_BALANCE_FIELD_AUDITION_V2' + [char]0
 $appAscii = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $app).Path))
 $naturalBalanceCompiled = $appAscii.IndexOf($marker, [StringComparison]::Ordinal) -ge 0
+$staleNaturalBalanceMarker = 'ARMIX_IMMERSIB_NATURAL_BALANCE_FIELD_AUDITION_V1' + [char]0
+if ($appAscii.IndexOf($staleNaturalBalanceMarker, [StringComparison]::Ordinal) -ge 0) {
+    throw 'IMMER_SIB_AUDITION_STALE_EXE_REBUILD_REQUIRED'
+}
 Remove-Variable appAscii
 if ($naturalBalanceCompiled -ne $naturalBalanceExpected) { throw 'IMMER_SIB_AUDITION_CACHE_TO_EXE_MISMATCH' }
 if ($naturalBalanceCompiled -and $env:FIELD_PREVIEW -cne 'true') { throw 'IMMER_SIB_AUDITION_CANNOT_PACKAGE_OUTSIDE_FIELD' }
 $immersibAcousticProfile = if ($naturalBalanceCompiled) {
-    'NATURAL_BALANCE_PRIVATE_FIELD_AUDITION_V1'
+    'NATURAL_BALANCE_PRIVATE_FIELD_AUDITION_V2'
 } else {
     'P102_3_OWNER_APPROVED_REFERENCE'
 }

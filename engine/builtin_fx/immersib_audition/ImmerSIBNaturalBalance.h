@@ -35,11 +35,11 @@ public:
     static constexpr unsigned sectionsPerEar=4;
     bool prepare(double rate) noexcept{
         if(!std::isfinite(rate)||(std::abs(rate-44100.)>.1&&std::abs(rate-48000.)>.1))return false;
-        // Only four sections. Keep bass/body, temper presence, retain a
-        // modest shelf past the upper-mid band. Do not dynamically chase
-        // signal level or alter the original early/late or direct image.
+        // V2: tame the broad presence band instead of digging a narrow
+        // notch under a rising shelf. Keep air above it without adding a
+        // L/R-dependent filter, modulation, lookahead, or another stage.
         c_={bell(rate,230.,.90,4.70),bell(rate,1050.,.90,1.65),
-            bell(rate,6500.,2.1,-1.65),shelf(rate,3800.,2.6)};
+            bell(rate,5550.,1.0,-2.25),shelf(rate,9600.,.70)};
         step_=float(1.-std::exp(-1./(.025*rate)));
         release_=float(1.-std::exp(-1./(.08*rate)));
         reset();return true;

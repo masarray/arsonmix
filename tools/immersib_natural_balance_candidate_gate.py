@@ -84,7 +84,7 @@ endfunction()
             ["cmake", "-S", str(src), "-B", str(zone / name), *("-D" + x for x in settings)],
             cwd=ROOT, text=True, capture_output=True, timeout=30,
             env=dict(os.environ, FIELD_PREVIEW=field))
-        if (p.returncode == 0) != ok or ("NATURAL_BALANCE_PRIVATE_FIELD_AUDITION_V1" in p.stdout) != on:
+        if (p.returncode == 0) != ok or ("NATURAL_BALANCE_PRIVATE_FIELD_AUDITION_V2" in p.stdout) != on:
             raise ValueError((name, p.returncode, p.stdout, p.stderr))
         if not ok and "FIELD-only audition" not in p.stderr:
             raise ValueError((name, p.stderr))

@@ -81,9 +81,11 @@ static void toneResponse(int rate){
         const double delta=20*std::log10(next/orig);
         if(hz<=150)assert(std::abs(delta)<.11);
         if(hz==193||hz==250||hz==310)assert(std::abs(delta)<.18);
-        if(hz>=3240&&hz<=7400)assert(delta<-.79&&delta> -2.);
-        if(hz>=10000)assert(delta<-.65&&delta> -1.65&&next>.04*std::pow(10.,2./20.));
-        std::printf("EQ_DELTA,%d,%d,%+.3f\n",rate,hz,delta);
+        const double absolute=20*std::log10(next/.04);
+        if(hz>=3240&&hz<=7400)assert(delta< -2.&&delta> -6.);
+        if(hz>=10000)assert(delta< -2.&&delta> -5.&&absolute> -.55&&absolute< .85);
+        if(hz==4460||hz==5000||hz==6300)assert(absolute< -1.45&&absolute> -2.35);
+        std::printf("EQ_DELTA,%d,%d,%+.3f,absolute=%+.3f\n",rate,hz,delta,absolute);
     }
 }
 static void writeRaw(const char* path,const Stereo& x){
@@ -111,7 +113,7 @@ static void actualRender(int rate,int scene,const char* baseline,const char* can
     // Strongest center/side invariant: identical relative amplitude and
     // phase per ear on an actual linear full-render stereo stationary tone.
     // Validation with different audio levels is separate peak stress below.
-    for(int hz:{53,227,4451,6217}){
+    for(int hz:{53,227,4451,6217,10243}){
         const auto tone=[&](const Stereo& s,unsigned ear){return phasor(s[ear],rate,hz,rate/2);};
         const auto aL=tone(accepted,0),aR=tone(accepted,1),nL=tone(next,0),nR=tone(next,1);
         const auto mid=20*std::log10((std::abs(nL)+std::abs(nR))/(std::abs(aL)+std::abs(aR)));
@@ -119,9 +121,15 @@ static void actualRender(int rate,int scene,const char* baseline,const char* can
         const auto balance=20*std::log10(std::abs(earRatio));
         const auto relativePhase=std::abs(std::arg(earRatio));
         assert(std::abs(balance)<.06&&relativePhase<.004);
+        // Normalized mono summation measures cancellation independently of
+        // the deliberate tonal cut. The L/R transfer must not add a null.
+        const auto monoFactor=[](auto l,auto r){return std::abs(l+r)/(std::abs(l)+std::abs(r));};
+        const auto monoDelta=monoFactor(nL,nR)-monoFactor(aL,aR);
+        assert(std::abs(monoDelta)<.004);
         if(hz<300)assert(std::abs(mid)<.2);
-        else assert(mid<-.8&&mid> -2.);
-        if(scene==2)std::printf("FULL_PCM,%d,%d,%+.3f,balance=%+.4f,phase=%.6f\n",rate,hz,mid,balance,relativePhase);
+        else assert(mid< -2.&&mid> -6.);
+        if(scene==2)std::printf("FULL_PCM,%d,%d,%+.3f,balance=%+.4f,phase=%.6f,mono_delta=%+.6f\n",
+                                rate,hz,mid,balance,relativePhase,monoDelta);
     }
     assert(fullRender(rate,scene,128,in,false,true)==fullRender(rate,scene,128,in,true,true));
     assert(fullRender(rate,scene,128,in,false,false,true)==fullRender(rate,scene,128,in,true,false,true));
@@ -147,6 +155,12 @@ static void peakAndReset(int rate){
     for(int i=0;i<rate;++i){
         float l=x[0][i],r=.5f*l;eq.process(l,r,1.f);
         assert(std::isfinite(l)&&std::abs(l)<=.981f&&std::abs(r-.5f*l)<1.e-7f);
+    }
+    eq.reset();
+    // A mono center remains exactly centered including ramp and peak guard.
+    for(int i=0;i<rate;++i){
+        float l=x[0][i],r=l;eq.process(l,r,(i%2048)<1024?.35f:1.f);
+        assert(l==r&&std::isfinite(l));
     }
     eq.reset();for(int i=0;i<128;++i)eq.reset();
     float l=.37f,r=-.11f;
