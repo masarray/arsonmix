@@ -86,6 +86,26 @@ jobs:
           name: rappson-m6bc-real-vocal-evidence
           path: expressive-real/
           if-no-files-found: warn
+  expressive-performance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Candidate versus compatibility and M6B CPU/memory qualification
+        run: |
+          set -o pipefail
+          mkdir -p expressive-perf
+          c++ -std=c++20 -O3 -DNDEBUG -Wall -Wextra -Werror tools/rappson/focused_benchmark.cpp -o /tmp/expressive-perf
+          /tmp/expressive-perf --expressive | tee expressive-perf/paired.csv
+          python3 tools/rappson/expressive_performance_summary.py expressive-perf/paired.csv expressive-perf/summary.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: rappson-m6bc-expressive-performance
+          path: expressive-perf/
+          if-no-files-found: warn
   paired-qualification:
     runs-on: ubuntu-latest
     timeout-minutes: 15

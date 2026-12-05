@@ -95,8 +95,8 @@ static void source(double rate,std::vector<float>& l,std::vector<float>& r){
         r[i]=.83f*l[i];
     }
 }
-static void exactBypass(double rate,LatencyMode mode,QualityMode quality){
-    auto e=std::make_unique<FocusedEngine>();require(e->prepare(rate,mode,quality),"focused bypass prepare");
+template<class E=FocusedEngine> static void exactBypass(double rate,LatencyMode mode,QualityMode quality){
+    auto e=std::make_unique<E>();require(e->prepare(rate,mode,quality),"focused bypass prepare");
     auto s=initial();s[index(Param::bypass)]=1;require(e->trySetParameters(s),"focused bypass state");
     auto invalid=s;invalid[index(Param::fxOn)]=1;require(!e->trySetParameters(invalid),"reject active creative session");
     const unsigned latency=e->latencySamples(),n=latency+257;
@@ -114,7 +114,42 @@ static void exactBypass(double rate,LatencyMode mode,QualityMode quality){
     }
     require(audioAllocations==0,"bypass audio allocations");
 }
+static int expressiveBenchmark(){
+    std::cout<<std::setprecision(10)<<"rate,mode,quality,block,repeat,latency,compat_storage,m6b_storage,final_storage,compat_cpu,m6b_cpu,final_cpu,compat_p99,m6b_p99,final_p99,compat_p999,m6b_p999,final_p999,compat_misses,m6b_misses,final_misses,final_allocs,final_hash\n";
+    for(double rate:{32000.,44100.,48000.,88200.,96000.,176400.,192000.}){
+        std::vector<float> l,r;source(rate,l,r);
+        for(auto mode:{LatencyMode::fast12,LatencyMode::live20,LatencyMode::balanced32,LatencyMode::creative48}){
+            // Both preparation qualities must retain exact dry behavior.
+            exactBypass<HighRegisterFocusedEngine>(rate,mode,QualityMode::legacy);
+            exactBypass<HighRegisterFocusedEngine>(rate,mode,QualityMode::advanced);
+            std::uint64_t previous=0;
+            for(int block:{32,64,128,256,257}){
+                const int repetitions=rate==48000.&&mode==LatencyMode::balanced32&&(block==64||block==128)?5:1;
+                for(int repeat=0;repeat<repetitions;++repeat){
+                    Result a,b,c;
+                    constexpr auto quality=QualityMode::advanced;
+                    if(repeat%2){
+                        c=run<HighRegisterFocusedEngine>(rate,mode,quality,block,l,r);
+                        b=run<MusicalFocusedEngine>(rate,mode,quality,block,l,r);
+                        a=run<Engine>(rate,mode,quality,block,l,r);
+                    }else{
+                        a=run<Engine>(rate,mode,quality,block,l,r);
+                        b=run<MusicalFocusedEngine>(rate,mode,quality,block,l,r);
+                        c=run<HighRegisterFocusedEngine>(rate,mode,quality,block,l,r);
+                    }
+                    require(c.latency==a.latency&&c.latency==b.latency,"expressive latency unchanged");
+                    require(!previous||previous==c.hash,"expressive partition exact");previous=c.hash;
+                    require(c.storage<a.storage,"expressive retained storage smaller");
+                    std::cout<<static_cast<int>(rate)<<','<<static_cast<int>(mode)<<','<<static_cast<int>(quality)<<','<<block<<','<<repeat<<','<<c.latency<<','<<a.storage<<','<<b.storage<<','<<c.storage<<','<<a.cpu<<','<<b.cpu<<','<<c.cpu<<','<<a.p99<<','<<b.p99<<','<<c.p99<<','<<a.p999<<','<<b.p999<<','<<c.p999<<','<<a.misses<<','<<b.misses<<','<<c.misses<<','<<c.allocs<<','<<std::hex<<c.hash<<std::dec<<std::endl;
+                }
+            }
+        }
+    }
+    std::cerr<<"EXPRESSIVE_EXACT_BYPASS_PASS cases=56\n";
+    return 0;
+}
 int main(int argc,char** argv){
+    if(argc==2&&std::string_view(argv[1])=="--expressive")return expressiveBenchmark();
     const bool diagnostic=argc==2&&std::string_view(argv[1])=="--diagnostic";
     unsigned nonExact=0;
     auto s=initial();require(FocusedEngine::acceptsSnapshot(s),"focused snapshot");
