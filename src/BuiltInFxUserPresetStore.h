@@ -5,6 +5,7 @@
 #include "AntiNoizPortableSettings.h"
 #include "../engine/builtin_fx/vocal_delay/PortablePreset.h"
 #include "../engine/builtin_fx/LimiterCore.h"
+#include "../third_party/arsonverb/include/arverb/Reverb.hpp"
 #include "../engine/builtin_fx/harmony_v2/HarmonyV2Preset.h"
 #include <juce_core/juce_core.h>
 #include <juce_cryptography/juce_cryptography.h>
@@ -108,7 +109,7 @@ public:
             if(!containsOnly(settings,{"algorithm","values","voicing"})||
                !integer(settings,"algorithm",0,3)||
                (settings.getDynamicObject()->hasProperty("voicing")&&
-                !integer(settings,"voicing",0,6)))return false;
+                !integer(settings,"voicing",0,static_cast<int>(arverb::maxVoicingProfile))))return false;
             const auto values=settings.getProperty("values",{});
             constexpr std::array<float,13> lo{{0,0,.15f,.65f,0,800,30,1000,0,.05f,0,0,0}};
             constexpr std::array<float,13> hi{{1,250,12,2,1,18000,1200,20000,1.2f,2,1.6f,1,1}};
