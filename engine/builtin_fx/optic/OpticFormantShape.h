@@ -1,0 +1,125 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#pragma once
+#include <algorithm>
+#include <array>
+#include <cmath>
+namespace arsonmix::optic {
+// Bounded LPC envelope-ratio equalizer on the transformed signal only.
+// This is a low-resolution formant shaping approximation, not a
+// source-filter vocoder or exact pole-frequency relocation.
+class FormantShape final {
+ static constexpr int Order=12,History=512,Bands=7;
+ static constexpr double Pi=3.14159265358979323846;
+ inline static constexpr std::array<double,Bands> centers{360,570,900,1420,2240,3540,5000};
+ struct Filter {float b=0,a1=0,a2=0;};
+ struct State {float z1=0,z2=0;};
+ std::array<Filter,Bands> filters_{};
+ std::array<std::array<State,Bands>,2> states_{};
+ std::array<std::array<float,History>,2> source_{};
+ std::array<float,2> accum_{},previous_{};
+ std::array<float,Bands> gains_{},targets_{};
+ struct Basis {std::array<double,Order+1> re{},im{};double emphasis=1;bool valid=false;};
+ std::array<Basis,Bands> from_{},to_{};
+ double analysisRate_=12000,pitch_=0,formant_=0;
+ int decimation_=1,decPhase_=0,write_=0,filled_=0,until_=0,window_=288,interval_=144;
+ float alpha_=0;
+ bool active_=false,ready_=false;
+ Basis basis(double f)const noexcept{
+  Basis out;
+  if(f<80||f>analysisRate_*.43)return out;
+  const double w=2*Pi*f/analysisRate_,c=std::cos(w),s=std::sin(w);
+  out.re[0]=1;out.im[0]=0;
+  for(int j=1;j<=Order;++j){out.re[j]=out.re[j-1]*c-out.im[j-1]*s;out.im[j]=out.im[j-1]*c+out.re[j-1]*s;}
+  out.emphasis=1+.92*.92-2*.92*c;out.valid=true;return out;
+ }
+ static double denom(const Basis& b,const std::array<double,Order+1>& a)noexcept{
+  double re=1,im=0,expand=.985;
+  for(int j=1;j<=Order;++j){re+=expand*a[j]*b.re[j];im+=expand*a[j]*b.im[j];expand*=.985;}
+  return std::max(1.e-7,(re*re+im*im)*b.emphasis);
+ }
+ void fit()noexcept{
+  targets_.fill(0);
+  if(!active_||filled_<window_)return;
+  std::array<double,History> x{};
+  double e0=0,e1=0;
+  for(int j=0;j<window_;++j){const int p=(write_-window_+j+History)&(History-1);e0+=double(source_[0][p])*source_[0][p];e1+=double(source_[1][p])*source_[1][p];}
+  const int lane=e1>e0?1:0;
+  if(std::max(e0,e1)<window_*1.e-8)return;
+  // Tapered autocorrelation; stable reflection coefficients plus diagonal load.
+  for(int j=0;j<window_;++j){const double t=double(j)/(window_-1);x[j]=source_[lane][(write_-window_+j+History)&(History-1)]*(4*t*(1-t));}
+  std::array<double,Order+1> r{},a{},next{};
+  for(int lag=0;lag<=Order;++lag)for(int j=lag;j<window_;++j)r[lag]+=x[j]*x[j-lag];
+  if(r[0]<1.e-9)return;
+  double error=r[0]*1.0005;a[0]=1;
+  for(int k=1;k<=Order;++k){
+   double sum=r[k];for(int j=1;j<k;++j)sum+=a[j]*r[k-j];
+   const double reflection=std::clamp(-sum/std::max(error,1.e-12),-.95,.95);
+   next=a;next[k]=reflection;
+   for(int j=1;j<k;++j)next[j]=a[j]+reflection*a[k-j];
+   a=next;error*=1-reflection*reflection;
+  }
+  // Near-pure periodic test tones and unreliable/silent fits should not
+  // acquire resonant coloration. Attenuation changes only EQ, never dry mix.
+  const double residual=error/r[0];
+  const double confidence=std::clamp((residual-.002)/.018,0.,1.);
+  for(int j=0;j<Bands;++j){
+   if(!from_[j].valid||!to_[j].valid)continue;
+   // Envelope amplitude ratio E(f/formantRatio)/E(f/pitchRatio).
+   double db=10*std::log10(denom(from_[j],a)/denom(to_[j],a));
+   // Modest presence compensation for deep shifts, separate from
+   // inferred formant movement; never boost sub-bass.
+   if(pitch_<-6&&j>=3&&j<=5)db+=1.2*(-pitch_-6)/6;
+   db=std::clamp(db,-3.0,3.0)*confidence*.75;
+   targets_[j]=float(std::pow(10.,db/20.)-1.);
+  }
+ }
+public:
+ bool prepare(double rate)noexcept{
+  ready_=false;if(!std::isfinite(rate)||rate<32000||rate>192000)return false;
+  decimation_=std::max(1,int(std::lround(rate/12000.)));analysisRate_=rate/decimation_;
+  window_=std::clamp(int(std::lround(analysisRate_*.024)),Order+2,History);
+  interval_=std::max(1,int(std::lround(analysisRate_*.012)));
+  for(int j=0;j<Bands;++j){
+   const double w=2*Pi*centers[j]/rate,a=std::sin(w)/(2*1.45);
+   filters_[j]={float(a/(1+a)),float(-2*std::cos(w)/(1+a)),float((1-a)/(1+a))};
+  }
+  states_={};source_={};accum_={};previous_={};gains_={};targets_={};
+  write_=filled_=decPhase_=0;until_=interval_;pitch_=formant_=0;active_=false;
+  alpha_=float(-std::expm1(-1./(rate*.018)));ready_=true;return true;
+ }
+ void set(float pitch,float formantSemitones)noexcept{
+  if(!ready_||!std::isfinite(pitch)||!std::isfinite(formantSemitones))return;
+  if(pitch_==pitch&&formant_==formantSemitones)return;
+  pitch_=pitch;formant_=formantSemitones;
+  active_=std::abs(pitch_-formant_)>.15;
+  targets_.fill(0);
+  if(active_){
+   const double p=std::exp2(pitch_/12.),f=std::exp2(formant_/12.);
+   for(int j=0;j<Bands;++j){from_[j]=basis(centers[j]/p);to_[j]=basis(centers[j]/f);}
+  }
+ }
+ void process(float dryL,float dryR,float& l,float& r)noexcept{
+  if(!ready_)return;
+  accum_[0]+=.5f*(dryL+dryR);accum_[1]+=.5f*(dryL-dryR);
+  if(++decPhase_==decimation_){
+   decPhase_=0;
+   for(int c=0;c<2;++c){const float x=accum_[c]/decimation_;source_[c][write_]=x-.92f*previous_[c];previous_[c]=x;accum_[c]=0;}
+   write_=(write_+1)&(History-1);filled_=std::min(filled_+1,History);
+   if(--until_==0){fit();until_=interval_;}
+  }
+  bool enabled=false;
+  for(int j=0;j<Bands;++j){gains_[j]+=alpha_*(targets_[j]-gains_[j]);if(std::abs(gains_[j]-targets_[j])<1.e-6f)gains_[j]=targets_[j];enabled=enabled||gains_[j]!=0;}
+  // Keep filters warm for automation, use one wet-only correction sum.
+  float* lanes[2]={&l,&r};
+  for(int c=0;c<2;++c){const float x=*lanes[c];float correction=0;
+   for(int j=0;j<Bands;++j){const auto f=filters_[j];auto& z=states_[c][j];
+    const float y=f.b*x+z.z1;z.z1=z.z2-f.a1*y;z.z2=-f.b*x-f.a2*y;
+    if(std::abs(z.z1)<1.e-20f)z.z1=0;
+    if(std::abs(z.z2)<1.e-20f)z.z2=0;
+    correction+=gains_[j]*y;
+   }
+   if(enabled)*lanes[c]=x+correction;
+  }
+ }
+};
+} // namespace arsonmix::optic

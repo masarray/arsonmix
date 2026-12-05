@@ -2,6 +2,7 @@
 #pragma once
 #include "OpticPresets.h"
 #include "OpticWaveVoice.h"
+#include "OpticFormantShape.h"
 #include <memory>
 #include <algorithm>
 #include <array>
@@ -25,6 +26,7 @@ class Core {
  struct Channel {float lo=0,hi=0,water=0,held=0;};
  std::array<Channel,2> ch_{};
  std::unique_ptr<WaveVoice> wave_;
+ FormantShape formant_;
  float characterBlend_=0.f;
  Settings target_{};Fx current_{};
  double rate_=0;float alpha_=0,loA_=0,hiA_=0,waterA_=0,ringStep_=0,slowStep_=0;
@@ -42,7 +44,7 @@ public:
   wave_.reset();
   try{
    auto wave=std::make_unique<WaveVoice>();
-   if(!wave->prepare(rate))return false;
+   if(!wave->prepare(rate)||!formant_.prepare(rate))return false;
    const auto drySize=historyCapacity(std::size_t(wave->latencySamples())+1);
    // Maximum defined room tap is 117 ms; ceil before power-of-two rounding.
    const auto roomSize=historyCapacity(std::size_t(std::ceil(rate*.117))+1);
@@ -73,6 +75,8 @@ public:
   const float a=s.characterOn?s.characterAmount:0.f;
   const float semitones=v.pitch*a;
   wave_->set(semitones);
+  // Normalized preset formant values express up to +/-6 semitones.
+  formant_.set(semitones,6.f*v.formant*a);
   if(position_==0)characterBlend_=semitones!=0.f?1.f:0.f;
   target_=s;gainTarget_=std::pow(10.f,s.outputDb/20.f);roomTargets_.fill(0);roomTargets_[unsigned(s.space)]=1;
   // Before the first sample, recall is initialization, not automation.
@@ -98,6 +102,7 @@ public:
    }
    wave_->process(l+offset,r+offset,n);
    for(int i=0;i<n;++i,++position_){
+    formant_.process(dl[i],dr[i],l[offset+i],r[offset+i]);
     {
      const float wanted=target_.characterOn&&target_.characterAmount>0&&target_.character!=Character::natural?1.f:0.f;
      approach(characterBlend_,wanted);

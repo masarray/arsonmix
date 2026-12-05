@@ -7,6 +7,7 @@ on:
       - 'tests/optic_wave_test.cpp'
       - 'tests/optic_transient_test.cpp'
       - 'tests/optic_rt_alloc_test.cpp'
+      - 'tests/optic_formant_test.cpp'
       - 'scripts/optic_transient_compare.py'
       - 'tools/optic/**'
       - 'scripts/optic_m2_corpus.py'
@@ -26,6 +27,7 @@ jobs:
       - run: /tmp/optic-test
       - run: g++ -std=c++17 -O2 -Wall -Wextra -Werror tests/optic_wave_test.cpp -o /tmp/optic-wave
       - run: /tmp/optic-wave
+      - run: g++ -std=c++17 -O2 -Wall -Wextra -Werror tests/optic_formant_test.cpp -o /tmp/optic-formant && /tmp/optic-formant
       - run: g++ -std=c++17 -O2 -Wall -Wextra -Werror tests/optic_rt_alloc_test.cpp -o /tmp/optic-alloc && /tmp/optic-alloc
       - run: g++ -std=c++17 -O2 -Wall -Wextra -Werror tools/optic/analyze_m2_pcm.cpp -o /tmp/optic-pcm && /tmp/optic-pcm --self-test
 
@@ -44,7 +46,7 @@ jobs:
           $vsroot = (& $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1)
           if (-not $vsroot) { throw 'MSVC_CPP_TOOLCHAIN_MISSING' }
           $vcvars = Join-Path $vsroot 'VC\Auxiliary\Build\vcvars64.bat'
-          $cmdline = 'call "' + $vcvars + '" >nul && cl /nologo /std:c++17 /EHsc /O2 /W4 tests\optic_wave_test.cpp /Fe:optic-wave.exe && optic-wave.exe && cl /nologo /std:c++17 /EHsc /O2 /W4 tests\optic_rt_alloc_test.cpp /Fe:optic-alloc.exe && optic-alloc.exe'
+          $cmdline = 'call "' + $vcvars + '" >nul && cl /nologo /std:c++17 /EHsc /O2 /W4 tests\optic_wave_test.cpp /Fe:optic-wave.exe && optic-wave.exe && cl /nologo /std:c++17 /EHsc /O2 /W4 tests\optic_formant_test.cpp /Fe:optic-formant.exe && optic-formant.exe && cl /nologo /std:c++17 /EHsc /O2 /W4 tests\optic_rt_alloc_test.cpp /Fe:optic-alloc.exe && optic-alloc.exe'
           & cmd.exe /D /C $cmdline
           if ($LASTEXITCODE -ne 0) { throw 'OPTIC_WINDOWS_GATE_FAILED' }
   recorded-corpus:
