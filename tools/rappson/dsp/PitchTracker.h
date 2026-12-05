@@ -56,7 +56,7 @@ public:
         maxLag_=std::min(180,static_cast<int>(std::ceil(fs_/floor)));
         const int length=window_+maxLag_;
         if(filled_<length)return;
-        if(advanced_){
+        if(advanced_&&profile_==Analysis::fastHigh){
             guardCount_=std::min(filled_,244);
             for(int j=0;j<guardCount_;++j)guard_[j]=ring_[(cursor_+512-guardCount_+j)&511];
         }
@@ -136,7 +136,7 @@ private:
             if(std::abs(den)>1.e-8f)offset=std::clamp(.5f*(a-c)/den,-.5f,.5f);
         }
         float period=best+offset;
-        if(advanced_){
+        if(advanced_&&profile_==Analysis::fastHigh){
             // Prefer a similarly strong local candidate near the previous
             // pitch, but never override a clearly better new note.
             if(previousHz_>0){
@@ -159,10 +159,32 @@ private:
             // obvious sub-range harmonic locks (startup may be dry).
             if(profile_==Analysis::fastHigh&&guardCount_<244){publish({center_,0,0});return;}
             period=resolvePeriod(period);
+        }else if(advanced_){
+            // Full-range profiles already have long-lag YIN evidence.
+            // Never promote a later period based on a mismatched recent
+            // window: that produced octave-down errors on connected speech.
+            // Select a subharmonic only when a local minimum in this SAME
+            // analysis frame is dramatically better than the first dip.
+            const float initial=difference_[best];
+            if(initial>.06f){
+                int candidate=0;float error=std::min(.025f,.30f*initial);
+                for(int multiple=2;multiple<=3;++multiple){
+                    const int center=best*multiple;
+                    for(int i=std::max(minLag_+1,center-2);i<=std::min(maxLag_-1,center+2);++i)
+                        if(difference_[i]<error&&difference_[i]<=difference_[i-1]&&difference_[i]<=difference_[i+1]){
+                            error=difference_[i];candidate=i;
+                        }
+                }
+                if(candidate){
+                    best=candidate;period=static_cast<float>(best);
+                    const float a=difference_[best-1],b=difference_[best],c=difference_[best+1];
+                    if(std::abs(a-2*b+c)>1.e-8f)period+=std::clamp(.5f*(a-c)/(a-2*b+c),-.5f,.5f);
+                }
+            }
         }
         const float hz=static_cast<float>(fs_)/period;
         if(profile_==Analysis::fastHigh&&hz<160.f){publish({center_,0,0});return;}
-        const float confidence=advanced_?std::min(1.f-difference_[best],1.f-periodError(period)):1.f-difference_[best];
+        const float confidence=advanced_&&profile_==Analysis::fastHigh?std::min(1.f-difference_[best],1.f-periodError(period)):1.f-difference_[best];
         publish({center_,hz,std::clamp(confidence,0.f,1.f)});
     }
     double rate_=48000,fs_=8000,center_=0;

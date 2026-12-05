@@ -17,7 +17,9 @@ import urllib.request
 import wave
 
 BASE="https://www2.spsc.tugraz.at/databases/PTDB-TUG/SPEECH%20DATA"
-SPEAKERS=("F01","F03","F06","F10","M01","M03","M06","M10")
+PILOT=("F01","F03","F06","F10","M01","M03","M06","M10")
+HOLDOUT=tuple(f"{sex}{i:02d}" for sex in ("F","M") for i in range(1,11) if f"{sex}{i:02d}" not in PILOT)
+SPEAKERS=PILOT+HOLDOUT
 PROFILES=("balanced32","live20","fast12")
 QUALITIES=("legacy","advanced")
 OFFSETS=(6,16,26)  # nominal center 16 ms of documented 32-ms window; sensitivity ±10 ms
@@ -90,13 +92,15 @@ def main():
     with (out/"per_clip.csv").open("w",newline="") as f:
         writer=csv.DictWriter(f,fieldnames=list(rows[0]));writer.writeheader();writer.writerows(rows)
     summary=[]
-    for profile in PROFILES:
+    for split in ("pilot","holdout"):
+      members=PILOT if split=="pilot" else HOLDOUT
+      for profile in PROFILES:
         for quality in QUALITIES:
             for offset in OFFSETS:
-                chosen=[r for r in rows if (r["profile"],r["quality"],r["offset_ms"])==(profile,quality,offset)]
+                chosen=[r for r in rows if r["speaker"] in members and (r["profile"],r["quality"],r["offset_ms"])==(profile,quality,offset)]
                 total={k:sum(r[k] for r in chosen) for k in score([],{},profile,offset)}
                 def pct(n,d):return 100*total[n]/max(1,total[d])
-                record={"profile":profile,"quality":quality,"offset_ms":offset,**total,
+                record={"split":split,"profile":profile,"quality":quality,"offset_ms":offset,**total,
                         "miss_pct":pct("voiced_missed","eligible"),"false_voiced_pct":pct("unvoiced_false","reference_unvoiced"),
                         "unsupported_false_pct":pct("unsupported_false","unsupported"),"gross_paired_pct":pct("gross","paired"),
                         "octave_paired_pct":pct("octave","paired"),"mean_abs_cents":total["abs_cents_sum"]/max(1,total["paired"])}
@@ -104,6 +108,22 @@ def main():
     (out/"summary.json").write_text(json.dumps(summary,indent=2))
     (out/"source_manifest.json").write_text(json.dumps(provenance,indent=2))
     (out/"ATTRIBUTION.txt").write_text("PTDB-TUG, Pirker, Wohlmayr, Petrik, Pernkopf, Interspeech 2011, DOI 10.21437/Interspeech.2011-317. ODbL 1.0 and DbCL 1.0. https://www.spsc.tugraz.at/databases-and-tools/ptdb-tug-pitch-tracking-database-from-graz-university-of-technology.html\nNo raw speech redistributed. Reference derived by RAPT from laryngograph, 32ms window/10ms hop. Assumed center 16ms; offsets 6/26 sensitivity. Read speech not rap. Fast12 F0<160 excluded from eligible recall and reported separately. Pilot metrics not product certification.\n")
-    assert len(provenance)==16 and all(r["eligible"]>100 and r["reference_unvoiced"]>100 for r in summary)
-    print("PTDB_COMPLETE clips=16 comparisons=96 offset_metrics=288",flush=True)
+    assert len(provenance)==40 and all(r["eligible"]>100 and r["reference_unvoiced"]>100 for r in summary)
+    # Predetermined non-regression budgets, not a product certification.
+    # Apply separately to both speaker groups and all alignment assumptions.
+    failures=[]
+    for row in summary:
+        if row["quality"]!="advanced": continue
+        old=next(r for r in summary if r["quality"]=="legacy" and
+                 (r["split"],r["profile"],r["offset_ms"])==(row["split"],row["profile"],row["offset_ms"]))
+        budgets={"miss_pct":3.0 if row["profile"]=="fast12" else 1.0,
+                 "false_voiced_pct":.5,"gross_paired_pct":.5,"octave_paired_pct":.3}
+        for k,budget in budgets.items():
+            if row[k]>old[k]+budget: failures.append((row["split"],row["profile"],row["offset_ms"],k,old[k],row[k]))
+        if row["profile"]=="fast12" and row["unsupported_false_pct"]>old["unsupported_false_pct"]:
+            failures.append((row["split"],row["profile"],row["offset_ms"],"unsupported_false_pct",old["unsupported_false_pct"],row["unsupported_false_pct"]))
+    (out/"regression_verdict.json").write_text(json.dumps({"failures":failures,"passed":not failures},indent=2))
+    print("PTDB_COMPLETE clips=40 comparisons=240 offset_metrics=720",flush=True)
+    if failures: raise AssertionError("PTDB_REGRESSION "+repr(failures))
+    print("PTDB_REGRESSION_PASS",flush=True)
 if __name__=="__main__":main()
