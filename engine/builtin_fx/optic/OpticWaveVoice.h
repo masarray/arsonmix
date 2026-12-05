@@ -122,13 +122,17 @@ class WaveVoice final {
   const double start=center-.5*n*stride_;
   if(start<0||start<double(clock_)-double(historySize_)+2||
      start+(n+last+1)*stride_+1>double(clock_))return 0.;
-  std::array<float,cap> reference{},q{};
+  // Every lag uses the same uniformly spaced source history. Interpolate
+  // once, not n*last times; preserve arithmetic and selected period.
+  std::array<float,2*cap> samples{};
+  std::array<float,cap> q{};
+  for(int j=0;j<n+last+1;++j)samples[j]=mono(start+j*stride_,side);
   double energy=0.;
-  for(int j=0;j<n;++j){const float z=mono(start+j*stride_,side);reference[j]=z;energy+=z*z;}
+  for(int j=0;j<n;++j){const float z=samples[j];energy+=z*z;}
   if(energy<n*1.e-8)return 0.;
   q[0]=1;double cumulative=0;
   for(int lag=1;lag<=last+1;++lag){
-   double d=0;for(int j=0;j<n;++j){const double diff=reference[j]-mono(start+(j+lag)*stride_,side);d+=diff*diff;}
+   double d=0;for(int j=0;j<n;++j){const double diff=samples[j]-samples[j+lag];d+=diff*diff;}
    cumulative+=d;q[lag]=float(d*lag/std::max(cumulative,1.e-20));
   }
   for(int lag=first;lag<=last;++lag){
@@ -317,7 +321,7 @@ public:
     l[i]=fault_?0.f:raw(0,clock_-delay_);r[i]=fault_?0.f:raw(1,clock_-delay_);
    }else{
     float a=0,b=0,c=0,d=0;
-    if(old_==next_){read(old_,a,b);l[i]=fault_?0.f:a;r[i]=fault_?0.f:b;}
+    if(old_==next_&&rho_==1.f){read(old_,a,b);l[i]=fault_?0.f:a;r[i]=fault_?0.f:b;}
     else{
      if(v!=0.f)read(old_,a,b);
      if(w!=0.f)read(next_,c,d);

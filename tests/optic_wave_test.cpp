@@ -72,6 +72,40 @@ int main(){
   assert(!phase->faulted()&&phase->phaseHolds()>10&&phase->phaseSlips()>5&&target>.10);
   for(size_t i=0;i<n;++i)assert(std::abs(l[i]+r[i])<1.e-6f);
  }
+ // Dynamic source-phase regression: harmonic chirp, separated broadband
+ // consonant, silence, and a new voiced phrase. Same exact render under
+ // different callback partitions; no invalid history access or dry route.
+ {
+  constexpr int n=96000;
+  auto a=std::make_unique<WaveVoice>(),b=std::make_unique<WaveVoice>();
+  assert(a->prepare(rate)&&b->prepare(rate));a->set(-12);b->set(-12);
+  std::vector<float> l(n),r(n),x(n),y(n);
+  double p=0.;std::uint32_t seed=1076;
+  for(int i=0;i<n;++i){
+   const double t=i/rate,f=80+35*std::sin(tau*.7*t);
+   p+=tau*f/rate;float z=0;
+   if(t<.65||t>.85){
+    const double edge=t<.65?std::min(t,.65-t):t-.85;
+    z=float(std::clamp(edge/.008,0.,1.)*(.13*std::sin(p)+.06*std::sin(2*p)+.035*std::sin(3*p)));
+   }else if(t>.69&&t<.74){
+    seed^=seed<<13;seed^=seed>>17;seed^=seed<<5;
+    z=float(.09*(double(seed)/2147483648.-1.)*std::sin(3.141592653589793*(t-.69)/.05));
+   }
+   l[i]=x[i]=z;r[i]=y[i]=-z;
+  }
+  for(int i=0;i<n;){const int k=std::min(127,n-i);a->process(l.data()+i,r.data()+i,k);i+=k;}
+  for(int i=0;i<n;){const int k=std::min(251,n-i);b->process(x.data()+i,y.data()+i,k);i+=k;}
+  assert(!a->faulted()&&!b->faulted()&&a->phaseHolds()==b->phaseHolds()&&a->phaseSlips()==b->phaseSlips());
+  double peak=0,voiced=0,silent=0;
+  for(int i=0;i<n;++i){
+   assert(std::isfinite(l[i])&&std::abs(l[i]+r[i])<1.e-6f&&std::abs(l[i]-x[i])<1.e-7f);
+   peak=std::max(peak,double(std::abs(l[i])));
+   if(i>int(rate*.2)&&i<int(rate*.5))voiced+=double(l[i])*l[i];
+   if(i>int(rate*.79)&&i<int(rate*.85))silent+=double(l[i])*l[i];
+  }
+  std::cout<<"phase_dynamic hold="<<a->phaseHolds()<<" slip="<<a->phaseSlips()<<" peak="<<peak<<" voiced_rms="<<std::sqrt(voiced/(rate*.3))<<" silence_rms="<<std::sqrt(silent/(rate*.06))<<std::endl;
+  assert(a->phaseHolds()>30&&a->phaseSlips()>20&&peak<.5&&voiced>10&&silent<.01);
+ }
  // Above Nyquist after octave-up: ensure interpolation suppresses the alias.
  auto v=std::make_unique<WaveVoice>();assert(v->prepare(rate));v->set(12);
  std::vector<float> l(48000),r(l.size());
