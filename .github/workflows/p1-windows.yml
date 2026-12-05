@@ -54,6 +54,8 @@ on:
       - 'scripts/tests/test_windows_spatial_fx_packaging.py'
       - 'scripts/tests/test_immersib_approved_pcm_sources.py'
       - 'scripts/windows_feature_scope.mjs'
+      - 'scripts/reuse_windows_main_proof.mjs'
+      - 'tests/reuse_windows_main_proof.test.mjs'
       - 'tests/windows_feature_scope_contract.test.mjs'
       - '.github/workflows/p1-windows.yml'
   # Direct path scoped native qualification, without a second Windows call
@@ -104,6 +106,8 @@ on:
       - 'scripts/tests/test_windows_spatial_fx_packaging.py'
       - 'scripts/tests/test_immersib_approved_pcm_sources.py'
       - 'scripts/windows_feature_scope.mjs'
+      - 'scripts/reuse_windows_main_proof.mjs'
+      - 'tests/reuse_windows_main_proof.test.mjs'
       - 'tests/windows_feature_scope_contract.test.mjs'
       - '.github/workflows/p1-windows.yml'
       - 'tests/live_graph_contract_test.mjs'
@@ -154,6 +158,10 @@ jobs:
     name: Fast native contracts (no Windows / JUCE checkout)
     runs-on: ubuntu-latest
     timeout-minutes: 8
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
     outputs:
       native_required: ${{ steps.native_scope.outputs.native_required }}
     steps:
@@ -165,26 +173,34 @@ jobs:
         shell: bash
         env:
           BEFORE_SHA: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.event_name == 'push' && github.token || '' }}
         run: |
           set -euo pipefail
           required=true
-          # Manual FAT/native is ALWAYS full. On a main push, only this exact
-          # reviewed CI-control file allowlist may skip the expensive compiler.
+          # Manual FAT/native and tagged release remain separate authorities.
+          # Main can reuse exact-tree Windows evidence after a protected merge;
+          # only the explicit non-runtime allowlist needs no Windows evidence.
           # Unknown/invalid/incomplete git history fails closed to full MSVC.
           if [[ "$GITHUB_EVENT_NAME" == 'push' &&
                 "$BEFORE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
-            if git fetch --no-tags --depth=2 origin "$BEFORE_SHA" >/dev/null 2>&1; then
-              mapfile -t changed < <(git diff --name-only "$BEFORE_SHA" HEAD)
+            if git fetch --no-tags --depth=2 origin "$BEFORE_SHA" >/dev/null 2>&1 &&
+               diff_names=$(git diff --name-only "$BEFORE_SHA" HEAD) &&
+               [[ -n "$diff_names" ]]; then
+              mapfile -t changed <<< "$diff_names"
               if (( ${#changed[@]} > 0 )); then
                 required=false
                 for file in "${changed[@]}"; do
                   case "$file" in
-                    .github/workflows/p1-windows.yml|scripts/chat_ci_dispatch.mjs|scripts/required_pr_merge_gate.mjs|scripts/windows_feature_scope.mjs|tests/windows_feature_scope_contract.test.mjs|tests/chat_ci_dispatch_contract.test.mjs|tests/ci_workflow_efficiency_test.mjs|docs/SMART_CI_RUNNER_WORKFLOW.md|AGENTS.md) ;;
+                    .github/workflows/p1-windows.yml|scripts/chat_ci_dispatch.mjs|scripts/required_pr_merge_gate.mjs|scripts/windows_feature_scope.mjs|tests/windows_feature_scope_contract.test.mjs|tests/chat_ci_dispatch_contract.test.mjs|tests/ci_workflow_efficiency_test.mjs|docs/SMART_CI_RUNNER_WORKFLOW.md|AGENTS.md|scripts/reuse_windows_main_proof.mjs|tests/reuse_windows_main_proof.test.mjs) ;;
                     *) required=true; break ;;
                   esac
                 done
               fi
             fi
+          fi
+          if [[ "$required" == 'true' && "$GITHUB_EVENT_NAME" == 'push' &&
+                "$GITHUB_REF" == 'refs/heads/main' ]] && node scripts/reuse_windows_main_proof.mjs; then
+            required=false
           fi
           echo "native_required=$required" >> "$GITHUB_OUTPUT"
           echo "MAIN_NATIVE_GATE=$required"
@@ -215,7 +231,7 @@ jobs:
           g++ -std=c++20 -O2 -Wall -Wextra -Werror tests/first_run_endpoint_policy_test.cpp -o "$RUNNER_TEMP/armix-first-run-policy"
           "$RUNNER_TEMP/armix-first-run-policy"
           node --test tests/native_first_run_bootstrap_contract.test.mjs
-          node --test tests/rc_operator_workflow_contract.test.mjs tests/workstream_coordination_contract.test.mjs tests/ci_workflow_efficiency_test.mjs tests/chat_ci_dispatch_contract.test.mjs tests/windows_feature_scope_contract.test.mjs tests/approved_native_m2_contract.test.cjs tests/native_artifact_packaging_contract.test.mjs tests/windows_installer_contract_test.mjs tests/live_graph_contract_test.mjs tests/native_caption_wire_geometry_contract.test.cjs
+          node --test tests/rc_operator_workflow_contract.test.mjs tests/workstream_coordination_contract.test.mjs tests/ci_workflow_efficiency_test.mjs tests/reuse_windows_main_proof.test.mjs tests/chat_ci_dispatch_contract.test.mjs tests/windows_feature_scope_contract.test.mjs tests/approved_native_m2_contract.test.cjs tests/native_artifact_packaging_contract.test.mjs tests/windows_installer_contract_test.mjs tests/live_graph_contract_test.mjs tests/native_caption_wire_geometry_contract.test.cjs
           # Simulate Windows CP1252 before allocating MSVC: the native
           # inspector Python child must explicitly select UTF-8.
           PYTHONIOENCODING=cp1252 node --test --test-name-pattern="WIRE inspector controls PRIMARY BUS" tests/approved_native_m2_contract.test.cjs
@@ -392,7 +408,7 @@ jobs:
       - name: Configure Windows x64
         shell: pwsh
         env:
-          FAT_SPATIAL_PRODUCTS: ${{ github.event_name == 'workflow_dispatch' && (inputs.package_fat == true || inputs.field_preview == true) }}
+          FAT_SPATIAL_PRODUCTS: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && (inputs.package_fat == true || inputs.field_preview == true)) }}
         run: |
           $tests = if ($env:FIELD_PREVIEW -eq 'true') { 'OFF' } else { 'ON' }
           $configure = @(
@@ -402,8 +418,8 @@ jobs:
             "-DJUCE_WEBVIEW2_PACKAGE_LOCATION=$env:GITHUB_WORKSPACE/.deps"
           )
           if ($env:FAT_SPATIAL_PRODUCTS -eq 'true') {
-            # This distributable must match the already public, owner-accepted
-            # SonKu P9.9 + ImmerSIB feature set. CMake's dev default is OFF.
+            # Main fallback and FAT qualify the same admitted spatial profile.
+            # Ordinary developer / explicit native defaults remain unchanged.
             $configure += '-DARMIX_IMMERSIB_RELEASE_CANDIDATE=ON'
             $configure += '-DARMIX_SONKU_APPROVED_P99_MAIN=ON'
           }
