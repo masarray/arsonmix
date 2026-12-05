@@ -3513,6 +3513,17 @@ public:
     bool globalFxBypassed() const noexcept {
         return dryRoutingLab_.globalFxBypassed();
     }
+    bool bypassNativePowerGroup(std::uint64_t epoch,std::uint64_t revision,
+            std::span<const armix::mixer::NativeFxBypassTarget> targets,bool bypass) noexcept {
+        if(independent_.active()||routeReconfiguring_.load(std::memory_order_acquire)||
+           diagnosticRoute_.load(std::memory_order_acquire)!=
+               armix::diagnostics::Route::normal||isGraphSwitchPending())return false;
+        if(!dryRoutingLab_.bypassNativePowerGroup(epoch,revision,targets,bypass))return false;
+        for(const auto& target:targets)
+            if(target.slot==-1&&graphOwned_&&dryRoutingLab_.nativeChannelIsOriginalCh1(target.channel))
+                graphOwned_->rackBypassed.store(bypass,std::memory_order_release);
+        return true;
+    }
     bool bypassNativeFxRack(std::uint64_t epoch,std::uint64_t revision,
             armix::mixer::ChannelId id,bool bypass) noexcept {
         if(routeReconfiguring_.load(std::memory_order_acquire)||

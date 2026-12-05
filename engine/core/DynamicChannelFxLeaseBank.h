@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "DynamicChannelRoster.h"
+#include "NativeFxBypassTarget.h"
 #include "DynamicPreparedMixerBlock.h"
 #include "../builtin_fx/AutoDuckerProcessor.h"
 #include "LiveChannelFxGraph.h"
@@ -247,6 +248,39 @@ public:
         const auto* row=find(id);
         if(!row||!row->rackBypassed)return false;
         row->rackBypassed->store(bypass,std::memory_order_release);
+        return true;
+    }
+    bool setPowerGroup(std::uint64_t expectedEpoch,std::uint64_t expectedRevision,
+                       std::span<const NativeFxBypassTarget> group,bool bypass) const noexcept {
+        if(expectedEpoch!=epoch_||expectedRevision!=revision_||
+           group.size()<2||group.size()>maxNativeFxBypassGroup)return false;
+        std::array<std::atomic<bool>*,maxNativeFxBypassGroup> validated{};
+        for(std::size_t i=0;i<group.size();++i) {
+            const auto& target=group[i];
+            const auto* row=find(target.channel);
+            if(!target.channel.value||!row)return false;
+            const bool rack=target.slot==-1;
+            if(rack) {
+                if(target.instanceId.isNotEmpty()||!row->rackBypassed)return false;
+                validated[i]=row->rackBypassed.get();
+            } else {
+                if(target.slot<0||target.instanceId.isEmpty())return false;
+                const auto* owner=ownerForControl(target.channel,
+                    static_cast<std::size_t>(target.slot));
+                if(!owner||!*owner||!(*owner)->processor||
+                   (*owner)->instanceId!=target.instanceId)return false;
+                validated[i]=&(*owner)->bypassRequested;
+            }
+            for(std::size_t j=0;j<i;++j)
+                if(validated[i]==validated[j]||
+                   (target.channel==group[j].channel&&(rack||group[j].slot==-1)))
+                    return false;
+        }
+        // CONTROL preflight is all-or-none. The existing per-target wet/dry
+        // envelopes consume requests without waiting; this is not a
+        // sample-synchronous crossfade guarantee across channels.
+        for(std::size_t i=0;i<group.size();++i)
+            validated[i]->store(bypass,std::memory_order_release);
         return true;
     }
     // CONTROL once before publishing the bank. Shared control owner's

@@ -236,6 +236,17 @@ def main():
         emit(page,"arMixHotkeyRegistry",{
             "schema":"arsonmix.hotkey-registry.v1",
             "sessionId":mapping["sessionId"],"entries":[committed]})
+        # Independent native projection paints active sharing; unmatched
+        # requests and individual editor ACKs must not fabricate groups.
+        shared=[{**committed,"id":"fx-power-"+str(i),"status":"REGISTERED",
+                 "operation":"SET_FX_SLOT_BYPASS","slot":i,
+                 "insertId":"instance-"+str(i)} for i in range(2)]
+        emit(page,"arMixHotkeyRegistry",{
+            "schema":"arsonmix.hotkey-registry.v1",
+            "sessionId":mapping["sessionId"],"entries":shared})
+        assert registry.locator(".hk-status").all_text_contents()==["GROUP · 2","GROUP · 2"]
+        emit(page,"arMixHotkeyFxGroupAck",{"ok":False,"targetCount":2})
+        assert "Shared FX shortcut not applied" in registry.locator("[data-hk-feedback]").inner_text()
         registry.locator("[data-hk-register-close]").click()
 
         # Last Touched is NEVER fabricated: without a vendor gesture the
