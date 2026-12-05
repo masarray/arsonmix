@@ -30,6 +30,7 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or $output -notcontains 'ARSONMIX_UPDATER_POLICY_PASS' -or
               $output -notcontains 'ARSONMIX_UPDATER_AUTONOMOUS_POLICY_PASS' -or
               $output -notcontains 'ARSONMIX_UPDATER_ATTESTATION_POLICY_PASS' -or
+              $output -notcontains 'ARSONMIX_BETA_UPDATE_POLICY_PASS' -or
               $output -notcontains 'ARSONMIX_PORTABLE_DOWNLOAD_POLICY_PASS' -or
               $output -notcontains 'ARSONMIX_PORTABLE_PAYLOAD_PREPARATION_PASS' -or
               $output -notcontains 'ARSONMIX_PORTABLE_CACHE_REVALIDATION_PASS' -or

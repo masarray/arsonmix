@@ -95,6 +95,16 @@ function Version-Key([string]$tag) {
         return [pscustomobject]@{ Tag=$tag; Base=$base; Rank=$rank; Number=$n }
     } catch {return $null}
 }
+# Alpha and beta retain the same protected branch namespace and publisher.
+# Recognizing a semantic version does not authorize its binary.
+function Get-TrustedWindowsPreviewTrack([string]$tag) {
+    if($tag -cmatch '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-(alpha|beta)\.(0|[1-9][0-9]*)$' -and
+       $null -ne (Version-Key $tag)){
+        if($tag.Contains('-alpha.')){return 'alpha'}
+        return 'beta'
+    }
+    return $null
+}
 function Compare-Version([object]$a,[object]$b) {
     $base=$a.Base.CompareTo($b.Base)
     if($base -ne 0){return $base}
@@ -139,7 +149,7 @@ function Read-PublishedReleases([hashtable]$headers) {
 function Approved-Installer([object]$release) {
     if($null -eq $release -or $release.draft -or
        [string]$release.target_commitish -cnotmatch '^[a-f0-9]{40}$' -or
-       -not (Version-Key ([string]$release.tag_name)) -or
+       $null -eq (Get-TrustedWindowsPreviewTrack ([string]$release.tag_name)) -or
        [string]::IsNullOrWhiteSpace([string]$release.published_at)){return $null}
     $tag=[string]$release.tag_name
     if($null -eq (Find-Asset $release 'INSTALLER_PROVENANCE.json' 1) -or
@@ -298,8 +308,7 @@ function Get-AttestationVerifier([string]$installRoot=$PSScriptRoot) {
 }
 function Get-AttestationArguments([string]$path,[string]$tag,[string]$sha,[switch]$PortableZip) {
     $suffix=if($PortableZip){'Portable.zip'}else{'Setup.exe'}
-    if($tag -cnotmatch '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-alpha\.(0|[1-9][0-9]*)$' -or
-       $null -eq (Version-Key $tag) -or $sha -cnotmatch '^[a-f0-9]{40}$' -or
+    if($null -eq (Get-TrustedWindowsPreviewTrack $tag) -or $sha -cnotmatch '^[a-f0-9]{40}$' -or
        -not [IO.Path]::IsPathRooted($path) -or $path.Contains('"') -or
        [IO.Path]::GetFileName($path) -cne "ArSonMix-$tag-Windows-x64-$suffix"){return $null}
     return ('attestation verify "'+$path+'" --repo masarray/arsonmix'+
@@ -570,13 +579,23 @@ function Download-Release-Verified([object]$release,[object]$installer,[string]$
 function Approved-Portable([object]$release) {
     if($null -eq $release -or $release.draft -or
        [string]$release.target_commitish -cnotmatch '^[a-f0-9]{40}$' -or
-       $null -eq (Version-Key ([string]$release.tag_name)) -or
+       $null -eq (Get-TrustedWindowsPreviewTrack ([string]$release.tag_name)) -or
        [string]::IsNullOrWhiteSpace([string]$release.published_at)){return $null}
     if($null -eq (Find-Asset $release 'RELEASE_TRUST-windows.json' 1) -or
        $null -eq (Find-Asset $release 'SHA256SUMS.txt' 1)){return $null}
     return (Find-Asset $release "ArSonMix-$($release.tag_name)-Windows-x64-Portable.zip" 2097152)
 }
-function Select-PortableRelease([object[]]$releases,[string]$installedSha) {
+# Hosted payloads cannot rewrite the stable launcher. This is a compatibility
+# check only; publisher authorization remains cryptographic.
+function Test-PortableBetaBootstrap {
+    if(-not (Test-PortableLauncherRoot)){return $false}
+    try {
+        $cap=Join-Path $portableStableRoot 'portable_beta_launcher_v1.txt'
+        return ((Test-RegularUpdateFile $cap) -and (Get-Item -LiteralPath $cap).Length -le 128 -and
+            (Get-Content -LiteralPath $cap -Raw).Trim() -ceq 'ARSONMIX_PORTABLE_BETA_LAUNCHER_V1')
+    }catch{return $false}
+}
+function Select-PortableRelease([object[]]$releases,[string]$installedSha,[bool]$betaBootstrap=$false) {
     $baseline=$null;$new=$null
     foreach($release in $releases){
         if($release.target_commitish -ceq $installedSha -and $null -ne (Approved-Portable $release)){
@@ -586,6 +605,7 @@ function Select-PortableRelease([object[]]$releases,[string]$installedSha) {
     if($null -eq $baseline){return [pscustomobject]@{baseline=$null;candidate=$null}}
     foreach($release in $releases){
         if($null -eq (Approved-Portable $release) -or (-not $baseline.prerelease -and $release.prerelease)){continue}
+        if(-not $betaBootstrap -and (Get-TrustedWindowsPreviewTrack ([string]$release.tag_name)) -ceq 'beta'){continue}
         if((Compare-Version (Version-Key $release.tag_name) (Version-Key $baseline.tag_name)) -le 0){continue}
         if($null -eq $new -or (Compare-Version (Version-Key $release.tag_name) (Version-Key $new.tag_name)) -gt 0){$new=$release}
     }
@@ -670,7 +690,7 @@ function Invoke-PortableUpdateCheck {
     $state.phase='checking';$state.lastAttemptUtc=$now.ToString('o');Write-State $state
     Log-Result 'CHECKING_FOR_UPDATES'
     $headers=@{Accept='application/vnd.github+json';'User-Agent'='ArSonMix-SmartUpdater/2';'X-GitHub-Api-Version'='2022-11-28'}
-    $selection=Select-PortableRelease (Read-PublishedReleases $headers) $installedSha
+    $selection=Select-PortableRelease (Read-PublishedReleases $headers) $installedSha (Test-PortableBetaBootstrap)
     if($null -eq $selection.baseline){$state.phase='idle';Write-State $state;Log-Result 'NO_MATCHING_PUBLISHED_BASELINE';return}
     if($null -eq $selection.candidate){
         $state.phase='idle';$state.lastCheckUtc=$now.ToString('o');$state.candidateTag='';Write-State $state;Log-Result 'UP_TO_DATE';return
@@ -913,7 +933,7 @@ function Test-PortableDescriptor([object]$value,[object]$bootstrap) {
                 [long]$value.bytes -eq 0 -and $value.proofId -ceq '' -and $value.bundleHash -ceq '' -and $value.rootHash -ceq '')
         }
         return ($value.digest -cmatch '^sha256:[a-f0-9]{64}$' -and
-            $null -ne (Version-Key ([string]$value.tag)) -and $value.tag -cmatch '^v[0-9]+\.[0-9]+\.[0-9]+-alpha\.[0-9]+$' -and
+             $null -ne (Get-TrustedWindowsPreviewTrack ([string]$value.tag)) -and
             [long]$value.bytes -ge 2097152 -and [long]$value.bytes -le 209715200 -and
             $value.proofId -cmatch '^[a-f0-9]{32}$' -and $value.bundleHash -cmatch '^[a-f0-9]{64}$' -and $value.rootHash -cmatch '^[a-f0-9]{64}$')
     }catch{return $false}
@@ -1080,6 +1100,8 @@ function Commit-PortableCandidate([object]$state,[object]$asset,[string]$zipPath
     $bootstrap=Get-PortableBootstrap
     $selected=Get-PortableSelection $bootstrap
     if($selected.active.sourceCommit -cne $state.previousSha -or $selected.blockedDigest -ceq $asset.digest){return}
+    if((Get-TrustedWindowsPreviewTrack ([string]$state.candidateTag)) -ceq 'beta' -and
+       -not (Test-PortableBetaBootstrap)){return}
     # Do not activate packages without the matching launcher/workspace ABI.
     $cap=Join-Path $target 'portable_launcher_v2.txt'
     if(-not (Test-RegularUpdateFile $cap) -or (Get-Item -LiteralPath $cap).Length -gt 128 -or
@@ -1494,6 +1516,34 @@ if($PolicySelfTest) {
        (Test-ReleaseTransition 'upgrade' $candidate $previous) -or
        (Test-ReleaseTransition 'repair' $previous $candidate) -or
        -not (Test-ReleaseTransition 'repair' $previous $previous)){throw 'Unsafe release transition accepted'}
+    $betaTag='v0.5.0-beta.1'
+    $betaExe=Join-Path ([IO.Path]::GetTempPath()) "ArSonMix-$betaTag-Windows-x64-Setup.exe"
+    $betaArgs=Get-AttestationArguments $betaExe $betaTag ('f'*40)
+    if($null -eq $betaArgs -or $betaArgs -cnotmatch '--source-ref refs/heads/releases/alpha/v0\.5\.0-beta\.1' -or
+       $betaArgs -cnotmatch '--signer-workflow masarray/arsonmix/\.github/workflows/alpha-preview-publish\.yml' -or
+       $betaArgs -cnotmatch ('--source-digest '+('f'*40)+' --signer-digest '+('f'*40)+' --deny-self-hosted-runners')){
+        throw 'Beta changed Windows publisher trust'
+    }
+    foreach($invalid in @('v0.5.0-rc.1','v0.5.0','v0.5.0-Beta.1','v0.5.0-beta.01','v0.5.0-beta.1/alt')){
+        if($null -ne (Get-TrustedWindowsPreviewTrack $invalid)){throw 'Unsupported update track admitted'}
+    }
+    $betaAssets=@(foreach($priorAsset in @($asset,$sum,$proof)){
+        $name=([string]$priorAsset.name).Replace($tag,$betaTag)
+        [pscustomobject]@{name=$name;state='uploaded';size=$priorAsset.size;digest=$priorAsset.digest;
+            browser_download_url="https://github.com/$repo/releases/download/$betaTag/$name"}
+    })
+    $betaRelease=[pscustomobject]@{tag_name=$betaTag;target_commitish=('f'*40);prerelease=$true;
+        draft=$false;published_at='2026-12-05T00:00:00Z';assets=$betaAssets}
+    if($null -eq (Approved-Installer $betaRelease)){throw 'Beta installer not discoverable'}
+    $betaRelease.draft=$true
+    if($null -ne (Approved-Installer $betaRelease)){throw 'Draft beta installer admitted'}
+    $betaRelease.draft=$false
+    $stableRelease=[pscustomobject]@{tag_name='v0.4.9';target_commitish=('b'*40);prerelease=$false}
+    if(-not (Test-ReleaseTransition 'upgrade' $previous $betaRelease) -or
+       (Test-ReleaseTransition 'upgrade' $stableRelease $betaRelease) -or
+       (Test-ReleaseTransition 'upgrade' $betaRelease $previous)){
+        throw 'Beta upgrade/downgrade policy mismatch'
+    }
     if(-not (Test-AttestationBundleUri ([Uri]'https://tmaproduction.blob.core.windows.net/attestations/1432648251/2026/11/27/1.json.sn?sig=fixture') '1432648251') -or
        (Test-AttestationBundleUri ([Uri]'https://attacker.example/attestations/1432648251/1.json') '1432648251') -or
        (Test-AttestationBundleUri ([Uri]'https://tmaproduction.blob.core.windows.net/attestations/1/1.json') '1432648251') -or
@@ -1697,6 +1747,12 @@ if($PolicySelfTest) {
     $candidate=& $makePortable 'v0.5.0-alpha.9' ('b'*40)
     $selection=Select-PortableRelease @($baseline,$candidate) ('a'*40)
     if($selection.candidate.tag_name -cne $candidate.tag_name){throw 'Portable release selection failed'}
+    $portableBeta=& $makePortable 'v0.5.0-beta.1' ('d'*40)
+    if((Select-PortableRelease @($baseline,$candidate,$portableBeta) ('a'*40) $false).candidate.tag_name -cne $candidate.tag_name -or
+       (Select-PortableRelease @($baseline,$candidate,$portableBeta) ('a'*40) $true).candidate.tag_name -cne $portableBeta.tag_name){
+        throw 'Legacy/capable portable beta selection mismatch'
+    }
+    Write-Output 'ARSONMIX_BETA_UPDATE_POLICY_PASS'
     $candidate.assets=@($candidate.assets | Where-Object {$_.name -cne 'RELEASE_TRUST-windows.json'})
     if($null -ne (Select-PortableRelease @($baseline,$candidate) ('a'*40)).candidate){throw 'Portable release without trust manifest accepted'}
     if($null -ne (Select-PortableRelease @($baseline) ('c'*40)).baseline){throw 'Unknown portable baseline accepted'}
