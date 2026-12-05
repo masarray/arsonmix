@@ -124,6 +124,10 @@ int main() {
         auto* aKey=editor.control("scale.a");
         REQUIRE_OR_FAIL(aKey&&static_cast<bool>(aKey->getProperties().getWithDefault("liveTarget",false))&&editor.displayedMeterFrames()==1&&p.capture()==maskBefore,63);
         auto* lowerA=dynamic_cast<juce::TextButton*>(editor.control("register.lower.scale.a"));
+        auto* firstC=editor.control("register.lower.scale.c");
+        auto* lastB=editor.control("scale.b");
+        REQUIRE_OR_FAIL(firstC&&lastB&&firstC->getX()==rappson::RegisterLayout::keyX&&lastB->getRight()==rappson::RegisterLayout::keyX+rappson::RegisterLayout::keyWidth,79);
+        REQUIRE_OR_FAIL(key->getWidth()==rappson::RegisterLayout::blackWidth&&firstC->getWidth()>=48,80);
         REQUIRE_OR_FAIL(lowerA&&!static_cast<bool>(lowerA->getProperties().getWithDefault("liveTarget",false)),73);
         auto* upperA=dynamic_cast<juce::TextButton*>(aKey);
         REQUIRE_OR_FAIL(upperA&&lowerA->getToggleState()==upperA->getToggleState(),74);

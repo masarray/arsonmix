@@ -8,6 +8,11 @@
 namespace rappson {
 // Message-thread only. Absolute MIDI register, separate from the canonical
 // 12-pitch-class scale mask. Never changes the detector or DSP target.
+struct RegisterLayout {
+    static constexpr int trayX=162,trayWidth=682,keyX=165,keyWidth=676,keyY=451;
+    static constexpr int whiteHeight=43,blackHeight=27,blackWidth=34;
+    static constexpr int boundary(int i)noexcept{return keyX+(i*keyWidth+7)/14;}
+};
 class PitchRegister final {
 public:
     static constexpr int keys=24,initialBase=48;
@@ -21,10 +26,13 @@ public:
         const bool changed=next!=base_;base_=next;return changed;
     }
     int slot(int note) const noexcept{return note>=base_&&note<base_+keys&&note<=127?note-base_:-1;}
-    static int midi(float hz) noexcept {
-        if(!std::isfinite(hz)||hz<=0)return -1;
+    static float continuousMidi(float hz) noexcept {
+        if(!std::isfinite(hz)||hz<=0)return -1.f;
         const float p=69.f+12.f*std::log2(hz/440.f);
-        return std::isfinite(p)&&p>=-.5f&&p<127.5f?static_cast<int>(std::lround(p)):-1;
+        return std::isfinite(p)&&p>=-.5f&&p<127.5f?p:-1.f;
+    }
+    static int midi(float hz) noexcept {
+        const float p=continuousMidi(hz);return p>=-.5f?static_cast<int>(std::lround(p)):-1;
     }
 private:
     int base_=initialBase;
@@ -42,8 +50,9 @@ public:
     void push(const MeterFrame& f) noexcept {
         if(!f.active){next_=count_=quiet_=0;lo_=48.f;hi_=60.f;return;}
         Point p{};p.bridgeable=std::isfinite(f.input)&&f.input>.002f;
-        if(f.voiced&&PitchRegister::midi(f.hz)>=0&&f.note>=0&&f.note<=127){
-            p.input=69.f+12.f*std::log2(f.hz/440.f);p.target=static_cast<float>(f.note);
+        const float pitch=f.voiced?PitchRegister::continuousMidi(f.hz):-1.f;
+        if(pitch>=-.5f&&f.note>=0&&f.note<=127){
+            p.input=pitch;p.target=static_cast<float>(f.note);
             const float c=std::isfinite(f.correction)?std::clamp(f.correction,-1200.f,1200.f):0.f;
             p.commandEnabled=f.correctionEnabled;
             p.command=p.input+(p.commandEnabled?c*.01f:0.f);

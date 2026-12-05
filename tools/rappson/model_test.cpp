@@ -27,6 +27,10 @@ int main() {
     check(enabled==1);
     p.write(Param::humanize,100);check(p.read(Param::humanize)==100);
     p.write(Param::output,3.04f);check(std::abs(p.read(Param::output)-3)<.001f);
+    check(RegisterLayout::boundary(0)==RegisterLayout::keyX);
+    check(RegisterLayout::boundary(14)==RegisterLayout::keyX+RegisterLayout::keyWidth);
+    check(RegisterLayout::keyX+RegisterLayout::keyWidth<=RegisterLayout::trayX+RegisterLayout::trayWidth);
+    for(int i=0;i<14;++i){const int w=RegisterLayout::boundary(i+1)-RegisterLayout::boundary(i);check(w==48||w==49);}
     PitchRegister reg;
     check(reg.base()==48&&reg.slot(57)==9&&reg.slot(69)==21&&reg.slot(81)==-1);
     check(reg.follow(45)&&reg.base()==36&&reg.slot(45)==9);

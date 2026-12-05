@@ -266,7 +266,7 @@ public:
             }
             plate({16,376,828,65},0x18232d,0x101b24,7);
         }
-        g.setColour(colour(0x060d12));g.fillRoundedRectangle(186,448,488,51,5);
+        g.setColour(colour(0x060d12));g.fillRoundedRectangle(RegisterLayout::trayX,448,RegisterLayout::trayWidth,49,5);
         plate({188,450,484,47},0x101c24,0x293943,3);
         // No simulated signal levels in an offline editor.
         plate({675,54,157,5},0x111a22,0x111a22,2);
@@ -283,9 +283,9 @@ public:
         g.setColour(cyan);g.setFont(Font(FontOptions(36.f)));g.drawText(meter.voiced&&meter.note>=0?noteNames()[meter.note%12]+String(meter.note/12-1):glyph(0x2014),216,136,125,56,Justification::centredLeft);
         drawPitchHistory(g);
         g.setFont(Font(FontOptions(9.f)));g.setColour(sub);
-        if(!profileControls)g.drawText(live?"VOCAL EFX": "PREVIEW / NO DSP",16,470,166,20,Justification::centredLeft);
-        g.setColour(cyan);g.fillEllipse(690,465,5,5);g.setColour(sub);g.drawText("TARGET NOTE",700,460,142,14,Justification::centredLeft);
-        g.setColour(colour(0xffd49a));g.fillEllipse(690,481,5,5);g.setColour(sub);g.drawText("INPUT NOTE",700,476,142,14,Justification::centredLeft);
+        if(!profileControls)g.drawText(live?"VOCAL EFX": "PREVIEW / NO DSP",16,470,140,20,Justification::centredLeft);
+        g.setColour(cyan);g.fillEllipse(610,501,4,4);g.setColour(sub);g.drawText("TARGET NOTE",618,497,104,12,Justification::centredLeft);
+        g.setColour(colour(0xffd49a));g.fillEllipse(746,501,4,4);g.setColour(sub);g.drawText("INPUT NOTE",754,497,88,12,Justification::centredLeft);
         if(live){
             const auto width=[](float peak){return 157.f*std::clamp((20.f*std::log10(std::max(.001f,peak))+60.f)/60.f,0.f,1.f);};
             g.setColour(colour(0x8edbd1));g.fillRoundedRectangle(675.f,54.f,width(meter.input),5.f,2.f);
@@ -411,19 +411,22 @@ public:
             b.getProperties().set("optical",black?"black":"white");
             piano[static_cast<std::size_t>(12*octave+pc)]=&b;
         };
-        for(int oct=0;oct<2;++oct)for(int i=0;i<7;++i)
-            key(oct,whiteNotes[i],false,{189+roundToInt((oct*7+i)*34.5f),451,34,43});
+        using K=RegisterLayout;
+        for(int oct=0;oct<2;++oct)for(int i=0;i<7;++i){
+            const int n=oct*7+i,x=K::boundary(n);
+            key(oct,whiteNotes[i],false,{x,K::keyY,K::boundary(n+1)-x,K::whiteHeight});
+        }
         for(int oct=0;oct<2;++oct)for(int i=0;i<5;++i)
-            key(oct,blackNotes[i],true,{189+roundToInt((oct*7+slots[i])*34.5f)-12,451,24,27});
+            key(oct,blackNotes[i],true,{K::boundary(oct*7+slots[i])-K::blackWidth/2,K::keyY,K::blackWidth,K::blackHeight});
         refreshRegisterLabels();
         if(profiles_&&requestProfile_){
             chassis.setProfileControls(true);
-            auto& choice=own<ComboBox>({16,452,164,22});profileChoice_=&choice;
+            auto& choice=own<ComboBox>({16,452,140,22});profileChoice_=&choice;
             choice.setComponentID("session.profile");
             for(unsigned i=0;i<sessionProfileNames.size();++i)choice.addItem(sessionProfileNames[i],static_cast<int>(i+1));
             choice.setTooltip("DSP latency / quality. Applies when the host reinitializes audio. Fast12 supports estimated F0 >=160 Hz.");
             choice.onChange=[this]{if(profileChoice_->getSelectedId()>0)requestProfile_(static_cast<unsigned>(profileChoice_->getSelectedId()-1));syncProfile();};
-            profileStatus_=&label("",16,478,164);
+            profileStatus_=&label("",16,478,140);
             profileStatus_->setComponentID("session.profile.status");
             syncProfile();
         }
