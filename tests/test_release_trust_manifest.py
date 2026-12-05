@@ -21,8 +21,8 @@ class TrustTests(unittest.TestCase):
     def write(self, name, data):
         (self.root / name).write_text(json.dumps(data), encoding="utf-8")
 
-    def fixture(self, platform):
-        binaries, meta, sums = trust.layout(platform, TAG)
+    def fixture(self, platform, tag=TAG):
+        binaries, meta, sums = trust.layout(platform, tag)
         if platform == "windows":
             (self.root / binaries[0]).write_bytes(b"synthetic installer")
             with zipfile.ZipFile(self.root / binaries[1], "w") as z:
@@ -121,6 +121,39 @@ class TrustTests(unittest.TestCase):
         release["assets"][0]["digest"] = "sha256:" + "0"*64
         with self.assertRaisesRegex(ValueError, "digest mismatch"):
             trust.verify_uploaded_draft(self.root, release, TAG, SHA)
+
+    def test_exact_windows_beta_keeps_same_byte_and_source_checks(self):
+        tag = "v0.5.0-beta.1"
+        binaries, _, _ = self.fixture("windows", tag)
+        m = trust.calculate(self.root, "windows", tag, SHA)
+        self.assertEqual(m["tag"], tag)
+        self.write("RELEASE_TRUST-windows.json", m)
+        self.assertEqual(trust.calculate(self.root, "windows", tag, SHA, True), m)
+        release = {"tag_name": tag, "target_commitish": SHA, "draft": True,
+                   "prerelease": True,
+                   "assets": [{"name": p.name, "size": p.stat().st_size, "state": "uploaded",
+                               "digest": "sha256:" + trust.file_hash(p)} for p in self.root.iterdir()]}
+        trust.verify_uploaded_draft(self.root, release, tag, SHA)
+        for invalid in (False, "true", None):
+            release["prerelease"] = invalid
+            with self.subTest(prerelease=invalid), self.assertRaisesRegex(ValueError, "Draft release identity"):
+                trust.verify_uploaded_draft(self.root, release, tag, SHA)
+        with self.assertRaisesRegex(ValueError, "Windows source provenance"):
+            trust.calculate(self.root, "windows", tag, "b" * 40, True)
+        (self.root / binaries[0]).write_bytes(b"modified")
+        with self.assertRaisesRegex(ValueError, "checksum mismatch"):
+            trust.calculate(self.root, "windows", tag, SHA, True)
+
+    def test_unapproved_beta_tags_and_other_platforms_remain_invalid(self):
+        for platform, tag in (("linux", "v0.5.0-beta.1"),
+                              ("macos", "v0.5.0-beta.1"),
+                              ("windows", "v0.5.0-beta.2"),
+                              ("windows", "v0.5.0-beta.01"),
+                              ("windows", "v0.6.0-beta.1"),
+                              ("windows", "v0.5.0-rc.1"),
+                              ("windows", "v0.5.0")):
+            with self.subTest(platform=platform, tag=tag), self.assertRaisesRegex(ValueError, "Invalid release"):
+                trust.calculate(self.root, platform, tag, SHA)
 
     def test_manifest_changes_when_metadata_changes(self):
         _, meta, _ = self.fixture("linux")

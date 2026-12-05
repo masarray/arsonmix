@@ -14,6 +14,7 @@ from pathlib import Path, PurePosixPath
 
 SHA = re.compile(r"[0-9a-f]{40}")
 TAG = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+-alpha\.[0-9]+")
+M9_BETA = "v0.5.0-beta.1"
 HEX = re.compile(r"[0-9a-f]{64}")
 BLOCK = 1024 * 1024
 MAX_METADATA = 4 * 1024 * 1024
@@ -105,7 +106,8 @@ def zip_inventory(path):
     return sorted(rows, key=lambda row: row["path"])
 
 def calculate(root, platform, tag, sha, existing=False):
-    if not SHA.fullmatch(sha) or not TAG.fullmatch(tag):
+    if not SHA.fullmatch(sha) or not (TAG.fullmatch(tag) or
+                                      (platform == "windows" and tag == M9_BETA)):
         raise ValueError("Invalid release identity")
     root = Path(root)
     binary, metadata, sums = layout(platform, tag)
@@ -167,7 +169,8 @@ def calculate(root, platform, tag, sha, existing=False):
 
 def verify_uploaded_draft(root, release, tag, sha):
     if (release.get("tag_name") != tag or release.get("target_commitish") != sha
-            or release.get("draft") is not True):
+            or release.get("draft") is not True
+            or (tag == M9_BETA and release.get("prerelease") is not True)):
         raise ValueError("Draft release identity mismatch")
     assets = release.get("assets")
     if not isinstance(assets, list) or len(assets) != len(list(root.iterdir())):
