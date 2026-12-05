@@ -81,20 +81,25 @@ public:
     FxDragHandle(){setName("Reorder creative effect");setWantsKeyboardFocus(true);setMouseCursor(MouseCursor::DraggingHandCursor);}
     std::function<void(int)> preview,move;
     std::function<void(int)> relativeMove;
+    std::function<void(Point<int>,bool)> ghost;
     void paint(Graphics& g) override {
         g.setColour(Colour(0xffa6b6c0).withAlpha(isMouseOverOrDragging()?.95f:.55f));
         for(int row=0;row<3;++row)for(int col=0;col<2;++col)g.fillEllipse(3.f+col*4.f,7.f+row*4.f,2.f,2.f);
     }
-    void mouseDown(const MouseEvent&) override {grabKeyboardFocus();dragging=false;}
-    void visibilityChanged() override {if(!isVisible()){dragging=false;if(preview)preview(-1);}}
-    void focusLost(FocusChangeType) override {dragging=false;if(preview)preview(-1);}
+    void cancelDrag(){dragging=false;if(ghost)ghost({},false);if(preview)preview(-1);}
+    void mouseDown(const MouseEvent&) override {grabKeyboardFocus();cancelDrag();}
+    void visibilityChanged() override {if(!isVisible())cancelDrag();}
+    void focusLost(FocusChangeType) override {cancelDrag();}
     void mouseDrag(const MouseEvent& e) override {
         if(e.getDistanceFromDragStart()<5&&!dragging)return;
-        dragging=true;if(preview)preview(destination(e));
+        dragging=true;
+        if(ghost)ghost(e.getOffsetFromDragStart(),true);
+        if(preview)preview(destination(e));
     }
     void mouseUp(const MouseEvent& e) override {
-        if(dragging&&move){const auto to=destination(e);if(to>=0)move(to);}
-        dragging=false;if(preview)preview(-1);
+        const auto to=dragging?destination(e):-1;
+        cancelDrag();
+        if(to>=0&&move)move(to);
     }
     bool keyPressed(const KeyPress& k) override {
         if(k.getKeyCode()==KeyPress::leftKey||k.getKeyCode()==KeyPress::rightKey){if(relativeMove)relativeMove(k.getKeyCode()==KeyPress::leftKey?-1:1);return true;}return false;

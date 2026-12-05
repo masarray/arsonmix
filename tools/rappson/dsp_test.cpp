@@ -119,6 +119,47 @@ static void latencyAndPitch(){
     std::cout<<"RAPPSON_LOW_OCTAVE output_hz="<<lowHz<<" latency="<<low.latency<<std::endl;
     require(std::abs(lowHz-41.)<2.0,"low octave creative mode");
 }
+static void fieldMusicality(){
+    NoteDecision n;const unsigned mask=0xfffu;
+    require(n.update(69.f,69,mask,.98f,6)==69,"initial note");
+    for(int i=0;i<40;++i)require(n.update(i%2?69.51f:69.49f,i%2?70:69,mask,.94f,6)==69,"boundary vibrato stable");
+    require(n.update(70.f,70,mask,.98f,6)==70,"clear transition immediate");
+    n.reset();require(n.update(69.f,69,mask,.98f,6)==69,"reset");
+    for(int i=0;i<5;++i)require(n.update(69.68f,70,mask,.87f,6)==69,"ambiguous transition dwell");
+    require(n.update(69.68f,70,mask,.87f,6)==70,"confirmed transition");
+    require(n.update(69.f,69,1u<<9,.98f,6)==69,"removed note immediately changes");
+    LeadActivity activity;
+    require(!activity.update(.001f,1.f,true),"unity dry");
+    require(activity.update(.03f,1.f,true),"correction admission");
+    for(int i=0;i<7;++i)require(activity.update(.003f,1.f,true),"unity dwell");
+    require(!activity.update(.003f,1.f,true),"unity stops independent clock");
+    require(!activity.update(.01f,1.f,true),"unity hysteresis");
+    require(activity.update(.03f,1.f,true)&&!activity.update(.03f,1.f,false),"unvoiced stops admission");
+    DisplayNote display;
+    require(display.update(9,true)==9,"display acquire");
+    for(int i=0;i<20;++i)require(display.update(i%2?10:9,true)==9,"single-frame display flicker rejected");
+    require(display.update(10,true)==10,"display persistent new note");
+    require(display.update(-1,true)==10&&display.update(-1,true)==-1,"display short dropout hold");
+    require(display.update(2,true)==2&&display.update(2,false)==-1,"display inactive clears");
+    for(double rate:{32000.,48000.,96000.,192000.}){
+        CreativeFx echo;echo.prepare(rate);
+        const auto d=static_cast<unsigned>(rate*.1);
+        for(unsigned i=0;i<d;++i)echo.echo({},100.f,.60f,1.f);
+        std::array<double,3> l{},r{};
+        for(unsigned i=0;i<4*d;++i){
+            const Stereo in=i==0?Stereo{.5f,.5f}:Stereo{};
+            const auto out=echo.echo(in,100.f,.60f,1.f);
+            require(std::isfinite(out.l)&&std::isfinite(out.r),"echo finite");
+            if(i<d)require(out.l==in.l&&out.r==in.r,"dry direct");
+            if(i>=d&&i<4*d){const auto k=i/d-1;l[k]+=out.l*out.l;r[k]+=out.r*out.r;}
+        }
+        require(l[0]>1.e-4&&r[0]<l[0]*.001,"first repeat left");
+        require(r[1]>1.e-5&&l[1]<r[1]*.001,"second repeat right");
+        require(l[2]>1.e-6&&r[2]<l[2]*.001,"third repeat left");
+        require(l[2]<r[1]&&r[1]<l[0],"decaying repeats");
+        std::cout<<"PINGPONG rate="<<rate<<" L1="<<l[0]<<" R2="<<r[1]<<" L3="<<l[2]<<std::endl;
+    }
+}
 static void fxAndMotion(){
     constexpr double rate=48000;auto x=signal(rate,220.,.7);
     for(std::size_t i=0;i<x.size();++i)if(i>12000&&i<18000)x[i]=0;
@@ -217,7 +258,44 @@ static void dynamicVoice(){
     for(auto i=start;i<end;++i)require(a.pcm[i]==dry.pcm[i],"unvoiced fricative dry");
     require(!a.telemetry.voiced&&a.telemetry.targetNote==-1,"silence releases pitch target");
 }
+static void liveProfiles(){
+    for(const auto mode:{Engine::LatencyMode::fast12,Engine::LatencyMode::live20}){
+        const double ms=mode==Engine::LatencyMode::fast12?12.:20.;
+        for(double rate:{32000.,44100.,48000.,96000.,192000.}){
+            auto s=clean();put(s,Param::bypass,1);
+            auto x=signal(rate,220.,.15);
+            auto dry=render(x,rate,s,127,mode);
+            require(dry.latency==static_cast<unsigned>(std::lround(rate*ms*.001)),"live published delay");
+            for(std::size_t i=0;i<x.size();++i)
+                require(dry.pcm[i]==(i<dry.latency?0.f:x[i-dry.latency]),"live exact delay");
+            if(rate>96000.)continue;
+            for(double target:{220.,329.6275569,440.}){
+                auto in=signal(rate,target*std::exp2(.36/12.));
+                s=clean();put(s,Param::tune,1);put(s,Param::input,3);
+                auto a=render(in,rate,s,64,mode);
+                const auto hz=frequency(a.pcm,rate,target);
+                const auto err=1200.*std::log2(hz/target);
+                std::cout<<"RAPPSON_LIVE ms="<<ms<<" rate="<<rate<<" target="<<target<<" output="<<hz<<" cents="<<err<<" confidence="<<a.telemetry.confidence<<std::endl;
+                require(std::abs(err)<20.,"live hard tune error");
+                require(a.telemetry.voiced,"live voiced observation");
+                require(a.pcm==render(in,rate,s,257,mode).pcm,"live partition identity");
+            }
+            auto in=signal(rate,82.);
+            s=clean();put(s,Param::input,2);put(s,Param::fxOn,1);
+            for(unsigned i=0;i<7;++i)put(s,offset(Param::fx0,i),i==0?1.f:0.f);
+            put(s,Param::fxX0,-12);
+            auto low=render(in,rate,s,64,mode);
+            if(mode==Engine::LatencyMode::fast12){
+                require(!low.telemetry.voiced,"fast profile rejects synthetic sub-range");
+                auto baseline=render(in,rate,clean(),64,mode);
+                require(low.pcm==baseline.pcm,"fast unsupported pitch dry fallback");
+            }else require(low.telemetry.limited,"live constrained octave flagged");
+        }
+    }
+}
 int main(){
+    liveProfiles();
+    fieldMusicality();
     latencyAndPitch();fxAndMotion();mailboxAndStress();dynamicVoice();
     std::cout<<"RAPPSON_DSP_PASS checks="<<checks<<std::endl;
 }

@@ -23,7 +23,7 @@ jobs:
           cmake -S tools/rappson -B build-rappson -DCMAKE_BUILD_TYPE=Release
           cmake --build build-rappson --parallel 2
           ctest --test-dir build-rappson --output-on-failure --no-tests=error
-          for src in model_test view_model_test workflow_test dsp_test; do
+          for src in model_test view_model_test workflow_test dsp_test session_test quality_test; do
             clang++ -pthread -std=c++20 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tools/rappson/$src.cpp -o /tmp/$src
             /tmp/$src
           done
@@ -58,26 +58,78 @@ jobs:
           ref: 91ad83ae34a81e0833b1a2b0866f54846370ae53
           path: third_party/JUCE
           persist-credentials: false
-      - name: Obtain pinned Digital Numbers font and OFL notice
+      - name: Obtain pinned Doto Black font and OFL notice
         shell: pwsh
         run: |
           $root = Join-Path $env:GITHUB_WORKSPACE 'rappson-assets'
           New-Item -ItemType Directory -Force $root | Out-Null
-          $base = 'https://raw.githubusercontent.com/google/fonts/e860dd8502bff9c68f345ed29e82fe929038f4d6/ofl/digitalnumbers'
-          Invoke-WebRequest "$base/DigitalNumbers-Regular.ttf" -OutFile (Join-Path $root 'DigitalNumbers-Regular.ttf')
+          $base = 'https://raw.githubusercontent.com/google/fonts/2c982e6bdf88fefbe9e34e78695d8e9e02d788ec/ofl/doto'
+          Invoke-WebRequest "$base/Doto%5BROND%2Cwght%5D.ttf" -OutFile (Join-Path $root 'Doto-variable.ttf')
           Invoke-WebRequest "$base/OFL.txt" -OutFile (Join-Path $root 'OFL.txt')
-          if ((git hash-object --no-filters (Join-Path $root 'DigitalNumbers-Regular.ttf')).Trim() -ne 'd6017caef77c8df2a3e05473c7e4f1bade486f06') { throw 'FONT_HASH_MISMATCH' }
-          if ((git hash-object --no-filters (Join-Path $root 'OFL.txt')).Trim() -ne '52cd964d95dd073917bf6f5f48be770310550fb0') { throw 'FONT_LICENSE_HASH_MISMATCH' }
-      - name: Isolated native compile and component smoke
+          if ((git hash-object --no-filters (Join-Path $root 'Doto-variable.ttf')).Trim() -ne 'ed8f0db9fb890c570b558941201d1504483f5ebc') { throw 'FONT_HASH_MISMATCH' }
+          if ((git hash-object --no-filters (Join-Path $root 'OFL.txt')).Trim() -ne 'e0b8ec15325ee3a8500cf29df4c19e36372f180b') { throw 'FONT_LICENSE_HASH_MISMATCH' }
+          python -m pip install --disable-pip-version-check --no-deps fonttools==4.59.2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -c "from fontTools.ttLib import TTFont; from fontTools.varLib.instancer import instantiateVariableFont; f=instantiateVariableFont(TTFont('rappson-assets/Doto-variable.ttf'),{'wght':900,'ROND':0},inplace=True); assert 'fvar' not in f and f['OS/2'].usWeightClass==900; f.save('rappson-assets/Doto-Black.ttf')"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Fast FIELD build — Release x64 VST3 only
+        id: field_build
+        shell: pwsh
+        run: |
+          cmake -S tools/rappson -B build-rappson -G "Visual Studio 17 2022" -A x64 -DRAPPSON_BUILD_PREVIEW=ON -DRAPPSON_BUILD_VST3=ON "-DJUCE_ROOT=$env:GITHUB_WORKSPACE/third_party/JUCE" "-DRAPPSON_DIGITAL_FONT=$env:GITHUB_WORKSPACE/rappson-assets/Doto-Black.ttf"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build-rappson --config Release --target RappSon_VST3 --parallel 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Stage corresponding-source and third-party licence notices
+        id: licences
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force rappson-licences | Out-Null
+          Copy-Item LICENSE rappson-licences/AGPL-3.0.txt
+          Copy-Item LICENSE-NOTICE.txt rappson-licences/ArSonMix-notice.txt
+          Copy-Item third_party/JUCE/LICENSE.md rappson-licences/JUCE-LICENSE.md
+          Copy-Item third_party/JUCE/modules/juce_audio_processors_headless/format_types/VST3_SDK/LICENSE.txt rappson-licences/VST3-MIT.txt
+          Copy-Item rappson-assets/OFL.txt rappson-licences/Doto-OFL.txt
+          $sha = (git rev-parse HEAD).Trim()
+          @("Corresponding source: https://github.com/masarray/arsonmix/tree/$sha", "Build: tools/rappson/CMakeLists.txt and .github/workflows/rappson-isolated.yml", "JUCE modules pinned: https://github.com/juce-framework/JUCE/tree/91ad83ae34a81e0833b1a2b0866f54846370ae53", "Doto (OFL), static wght=900 ROND=0: https://github.com/google/fonts/tree/2c982e6bdf88fefbe9e34e78695d8e9e02d788ec/ofl/doto", "Engineering candidate; public distribution and physical acceptance not authorized by automated CI.") | Set-Content rappson-licences/CORRESPONDING-SOURCE.txt
+      - name: Stage FIELD candidate with source and binary provenance
+        shell: pwsh
+        run: |
+          $module = 'build-rappson/RappSon_artefacts/Release/VST3/RappSon.vst3'
+          $bin = Join-Path $module 'Contents/x86_64-win/RappSon.vst3'
+          if (!(Test-Path $bin -PathType Leaf)) { throw 'VST3_X64_BINARY_MISSING' }
+          $root = 'rappson-field'
+          New-Item -ItemType Directory -Force $root | Out-Null
+          Copy-Item $module (Join-Path $root 'RappSon.vst3') -Recurse
+          Copy-Item 'rappson-licences' (Join-Path $root 'licences') -Recurse
+          $hash = (Get-FileHash $bin -Algorithm SHA256).Hash.ToLowerInvariant()
+          $stagedHash = (Get-FileHash (Join-Path $root 'RappSon.vst3/Contents/x86_64-win/RappSon.vst3') -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($stagedHash -ne $hash) { throw 'FIELD_COPY_HASH_MISMATCH' }
+          @{sourceCommit=(git rev-parse HEAD).Trim(); binarySha256=$hash; status='FIELD_TEST_ONLY'; qualification='NOT_YET_VERIFIED'; architecture='x64'; configuration='Release'} | ConvertTo-Json | Set-Content (Join-Path $root 'buildinfo.json')
+          @('RappSon experimental FIELD candidate. Full automated qualification is separate; do not use in a live show or distribute as a release.', 'Close ArSonMix and other VST hosts. Back up the existing RappSon.vst3 bundle and Show. Copy the complete RappSon.vst3 directory to your VST3 scan location; rescan. Test in a separate Show at safe monitor levels. Keep the prior binary for rollback.', 'Verify the binary SHA256 against buildinfo.json. Profile changes require host audio reinitialization; transport stop alone may not reprepare. Report requested/active profile, host build, audio device/driver, sample rate and buffer.', 'For formal FAT, use the fully qualified artifact and M5D_FIELD_FAT.md from the corresponding source.') | Set-Content (Join-Path $root 'FIELD-README.txt')
+          Write-Host "FIELD_BINARY_SHA256=$hash"
+      - name: Publish FIELD build immediately
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: rappson-vst3-windows-x64-field
+          path: rappson-field/
+          if-no-files-found: error
+      - name: Full qualification compile and component smoke
         id: native_compile
         shell: pwsh
         run: |
-          cmake -S tools/rappson -B build-rappson -G "Visual Studio 17 2022" -A x64 -DRAPPSON_BUILD_PREVIEW=ON -DRAPPSON_BUILD_VST3=ON "-DJUCE_ROOT=$env:GITHUB_WORKSPACE/third_party/JUCE" "-DRAPPSON_DIGITAL_FONT=$env:GITHUB_WORKSPACE/rappson-assets/DigitalNumbers-Regular.ttf"
+          # Compile portable qualification targets before the remaining JUCE test targets.
+          cmake --build build-rappson --config Release --parallel 2 --target rappson_model_test rappson_view_model_test rappson_workflow_test rappson_dsp_test rappson_session_test rappson_quality_test rappson_continuity_test rappson_pitch_trace rappson_render
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ctest --test-dir build-rappson -C Release -R '^RappSon(Model|ViewModel|Workflow|Dsp|SessionCodec|VocalQuality|Continuity)$' --output-on-failure --no-tests=error
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build build-rappson --config Release --parallel 2
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ctest --test-dir build-rappson -C Release --output-on-failure --no-tests=error
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $field = Get-Content 'rappson-field/buildinfo.json' -Raw | ConvertFrom-Json
+          $bin = 'build-rappson/RappSon_artefacts/Release/VST3/RappSon.vst3/Contents/x86_64-win/RappSon.vst3'
+          if ((Get-FileHash $bin -Algorithm SHA256).Hash.ToLowerInvariant() -ne $field.binarySha256) { throw 'FIELD_BINARY_CHANGED_DURING_QUALIFICATION' }
       - name: Stage unqualified candidate for diagnostic reproduction
         shell: pwsh
         run: |
@@ -165,19 +217,6 @@ jobs:
             pluginval-stdout.txt
             pluginval-stderr.txt
           if-no-files-found: ignore
-      - name: Stage corresponding-source and third-party licence notices
-        id: licences
-        if: ${{ !cancelled() && steps.native_compile.outcome == 'success' }}
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force rappson-licences | Out-Null
-          Copy-Item LICENSE rappson-licences/AGPL-3.0.txt
-          Copy-Item LICENSE-NOTICE.txt rappson-licences/ArSonMix-notice.txt
-          Copy-Item third_party/JUCE/LICENSE.md rappson-licences/JUCE-LICENSE.md
-          Copy-Item third_party/JUCE/modules/juce_audio_processors_headless/format_types/VST3_SDK/LICENSE.txt rappson-licences/VST3-MIT.txt
-          Copy-Item rappson-assets/OFL.txt rappson-licences/DigitalNumbers-OFL.txt
-          $sha = (git rev-parse HEAD).Trim()
-          @("Corresponding source: https://github.com/masarray/arsonmix/tree/$sha", "Build: tools/rappson/CMakeLists.txt and .github/workflows/rappson-isolated.yml", "JUCE modules pinned: https://github.com/juce-framework/JUCE/tree/91ad83ae34a81e0833b1a2b0866f54846370ae53", "Digital Numbers: https://github.com/google/fonts/tree/e860dd8502bff9c68f345ed29e82fe929038f4d6/ofl/digitalnumbers", "Engineering candidate; public distribution and physical acceptance not authorized by automated CI.") | Set-Content rappson-licences/CORRESPONDING-SOURCE.txt
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         if: ${{ !cancelled() && steps.native_compile.outcome == 'success' }}
         with:
@@ -249,4 +288,5 @@ jobs:
             pluginval-stderr.txt
             rappson-sdk-evidence/
             rappson-licences/
+            tools/rappson/M5D_FIELD_FAT.md
           if-no-files-found: error

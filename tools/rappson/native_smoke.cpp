@@ -104,7 +104,10 @@ int main() {
         auto dragEnd=juce::Point<float>(5+119*3,8);
         handle->mouseDown(pointerEvent(*handle,dragStart,dragStart,false));
         handle->mouseDrag(pointerEvent(*handle,dragEnd,dragStart,true));
+        auto* ghost=dynamic_cast<juce::ImageComponent*>(editor.control("fx.drag.ghost"));
+        REQUIRE_OR_FAIL(ghost&&ghost->isVisible()&&ghost->getImage().isValid()&&ghost->getX()==16+119*6,61);
         handle->mouseUp(pointerEvent(*handle,dragEnd,dragStart,true,true));
+        REQUIRE_OR_FAIL(!ghost->isVisible(),62);
         REQUIRE_OR_FAIL(!(rappson::decodeOrder(static_cast<unsigned>(p.read(rappson::Param::fxOrder)))[3]!=0||
            p.read(rappson::Param::fxX3)!=72||p.read(rappson::Param::mix0)!=75),13);
         undo->onClick();REQUIRE_OR_FAIL(!(p.capture()!=before),14);
@@ -115,6 +118,33 @@ int main() {
         auto* keyCombo=dynamic_cast<juce::ComboBox*>(editor.control("tune.key"));
         REQUIRE_OR_FAIL(!(!key||key->getButtonText()!=juce::String("C")+juce::String::charToString(0x266f)||
            !keyCombo||keyCombo->getItemText(3)!=juce::String("E")+juce::String::charToString(0x266d)),30);
+        // Real editor telemetry, independent of note enable/automation state.
+        const auto maskBefore=p.capture();
+        editor.presentMeter({440.f,24.f,.2f,.2f,69,0,true,false,true,true});
+        auto* aKey=editor.control("scale.a");
+        REQUIRE_OR_FAIL(aKey&&static_cast<bool>(aKey->getProperties().getWithDefault("liveTarget",false))&&editor.displayedMeterFrames()==1&&p.capture()==maskBefore,63);
+        auto* lowerA=dynamic_cast<juce::TextButton*>(editor.control("register.lower.scale.a"));
+        auto* firstC=editor.control("register.lower.scale.c");
+        auto* lastB=editor.control("scale.b");
+        REQUIRE_OR_FAIL(firstC&&lastB&&firstC->getX()==rappson::RegisterLayout::keyX&&lastB->getRight()==rappson::RegisterLayout::keyX+rappson::RegisterLayout::keyWidth,79);
+        REQUIRE_OR_FAIL(key->getWidth()==rappson::RegisterLayout::blackWidth&&firstC->getWidth()>=48,80);
+        REQUIRE_OR_FAIL(lowerA&&!static_cast<bool>(lowerA->getProperties().getWithDefault("liveTarget",false)),73);
+        auto* upperA=dynamic_cast<juce::TextButton*>(aKey);
+        REQUIRE_OR_FAIL(upperA&&lowerA->getToggleState()==upperA->getToggleState(),74);
+        lowerA->setToggleState(!lowerA->getToggleState(),juce::dontSendNotification);lowerA->onClick();
+        REQUIRE_OR_FAIL(lowerA->getToggleState()==upperA->getToggleState(),75);
+        lowerA->setToggleState(!lowerA->getToggleState(),juce::dontSendNotification);lowerA->onClick();
+        REQUIRE_OR_FAIL(p.capture()==maskBefore,76);
+        editor.presentMeter({466.16f,0.f,.2f,.2f,70,0,true,false,true});
+        REQUIRE_OR_FAIL(static_cast<bool>(aKey->getProperties().getWithDefault("liveTarget",false)),65);
+        editor.presentMeter({});
+        REQUIRE_OR_FAIL(!static_cast<bool>(aKey->getProperties().getWithDefault("liveTarget",false))&&editor.displayedMeterFrames()==0,64);
+        editor.presentMeter({110.f,12.f,.2f,.2f,45,0,true,false,true,true});
+        REQUIRE_OR_FAIL(editor.displayedRegisterBase()==36&&static_cast<bool>(lowerA->getProperties().getWithDefault("liveTarget",false)),77);
+        editor.presentMeter({880.f,-22.f,.2f,.2f,81,0,true,false,true,true});
+        editor.presentMeter({880.f,-22.f,.2f,.2f,81,0,true,false,true,true});
+        REQUIRE_OR_FAIL(editor.displayedRegisterBase()==60&&static_cast<bool>(aKey->getProperties().getWithDefault("liveTarget",false)),78);
+        editor.presentMeter({});
         motion->onClick();REQUIRE_OR_FAIL(!(xy->isVisible()||!motion->getToggleState()),15);
         auto* pattern=dynamic_cast<juce::TextButton*>(editor.control("motion.pattern.next"));
         REQUIRE_OR_FAIL(!(!pattern),31);
@@ -153,6 +183,49 @@ int main() {
                 REQUIRE_OR_FAIL(!(!stream.openedOk()||!juce::PNGImageFormat().writeImageToStream(image,stream)),24);
             }
         }
+    }
+    // Capture active visual state from actual engine telemetry, not mock animation.
+    // Synthetic input is confined to this test executable, never the plugin.
+    {
+        rappson::PreviewPort p;
+        p.write(rappson::Param::key,3);p.write(rappson::Param::scale,0);
+        p.write(rappson::Param::retune,3);p.write(rappson::Param::humanize,24);
+        p.write(rappson::Param::fxOn,0);p.write(rappson::Param::tune,1);p.write(rappson::Param::play,0);
+        rappson::MeterMailbox mailbox;rappson::ProfileSelection profile;
+        profile.request(1);profile.applied(1);
+        rappson::Editor editor(p,nullptr,&mailbox,&profile);editor.setVisible(true);
+        auto engine=std::make_unique<rappson::dsp::Engine>();
+        REQUIRE_OR_FAIL(engine->prepare(48000,rappson::dsp::Engine::LatencyMode::balanced32,rappson::dsp::Engine::QualityMode::advanced),66);
+        engine->setParameters(p.capture());
+        std::array<float,1600> pcm{};double phase=0.;unsigned voiced=0;std::uint32_t revision=0;
+        for(unsigned frame=0;frame<80;++frame){
+            const int note=frame<18?63:frame<36?65:frame<54?67:63;
+            for(unsigned n=0;n<pcm.size();++n){
+                const double time=(frame*pcm.size()+n)/48000.;
+                const double hz=440.*std::exp2((note-69.+.16*std::sin(2.*3.141592653589793*5.1*time))/12.);
+                phase+=2.*3.141592653589793*hz/48000.;
+                pcm[n]=static_cast<float>(.18*std::sin(phase)+.035*std::sin(2.*phase+.2)+.018*std::sin(3.*phase+.7));
+            }
+            engine->processPrepared(pcm.data(),nullptr,static_cast<int>(pcm.size()));
+            const auto& t=engine->telemetry();if(t.voiced)++voiced;
+            mailbox.publish({t.inputHz,t.correctionCents,t.inputPeak,t.outputPeak,t.targetNote,t.motionStep,t.voiced,t.limited,true,true});
+            rappson::MeterFrame observed{};REQUIRE_OR_FAIL(mailbox.read(observed,revision),67);editor.presentMeter(observed);
+        }
+        REQUIRE_OR_FAIL(voiced>=60&&editor.displayedMeterFrames()==72,68);
+        auto* key=editor.control("scale.ds");
+        if(!key)key=editor.control("scale.eb");
+        REQUIRE_OR_FAIL(key&&static_cast<bool>(key->getProperties().getWithDefault("liveTarget",false)),69);
+        auto dir=juce::File::getCurrentWorkingDirectory().getChildFile("rappson-visual");
+        REQUIRE_OR_FAIL(dir.createDirectory().wasOk(),70);
+        for(int scale:{100,200}){
+            editor.setSize(860*scale/100,510*scale/100);
+            auto image=editor.createComponentSnapshot(editor.getLocalBounds());
+            REQUIRE_OR_FAIL(image.isValid()&&image.getWidth()==editor.getWidth()&&image.getHeight()==editor.getHeight(),71);
+            auto path=dir.getChildFile("active-engine-"+juce::String(scale)+".png");
+            path.deleteFile();juce::FileOutputStream stream(path);
+            REQUIRE_OR_FAIL(stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(image,stream),72);
+        }
+        std::cout<<"RAPPSON_ACTIVE_VISUAL_PASS voiced_frames="<<voiced<<" history="<<editor.displayedMeterFrames()<<std::endl;
     }
     // Actual native GUI -> canonical port -> audio-owner mailbox -> PCM.
     {

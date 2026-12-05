@@ -12,15 +12,23 @@ namespace rappson::dsp {
 class PitchTracker final {
 public:
     struct Observation {double at=0.;float hz=0.f,confidence=0.f;};
-    void prepare(double rate) noexcept {
+    enum class Analysis { balanced, live, fastHigh };
+    void prepare(double rate,Analysis profile=Analysis::balanced,bool advanced=false) noexcept {
+        advanced_=advanced;
         rate_=rate;dec_=std::max(1,static_cast<int>(std::lround(rate/8000.)));
-        fs_=rate/dec_;hop_=std::max(24,static_cast<int>(std::lround(fs_*.006)));
+        fs_=rate/dec_;
+        // The default profile is the qualified v0.4.1 algorithm unchanged.
+        // Shorter source windows and analysis hops reduce observation age.
+        profile_=profile;window_=profile==Analysis::fastHigh?64:profile==Analysis::live?96:128;
+        const double seconds=profile==Analysis::fastHigh?.003:profile==Analysis::live?.004:.006;
+        hop_=std::max(16,static_cast<int>(std::lround(fs_*seconds)));
+        if(profile==Analysis::balanced)hop_=std::max(24,hop_);
         alpha_=static_cast<float>(1.-std::exp(-2.*3.141592653589793*2400./rate));
         reset();
     }
     void reset() noexcept {
         ring_={};frame_={};difference_={};observations_={};
-        low1_=low2_=0;cursor_=filled_=decCount_=hopCount_=lag_=0;
+        guard_={};guardCount_=0;previousHz_=0;low1_=low2_=0;cursor_=filled_=decCount_=hopCount_=lag_=0;
         maxLag_=minLag_=0;count_=next_=0;running_=false;center_=0.;revision_=0;
     }
     void push(float x,std::uint64_t time,unsigned inputType) noexcept {
@@ -33,7 +41,7 @@ public:
             const int work=(maxLag_+hop_-1)/hop_;
             for(int n=0;n<work&&lag_<=maxLag_;++n,++lag_){
                 float d=0;
-                for(int j=0;j<window;++j){const float v=frame_[j]-frame_[j+lag_];d+=v*v;}
+                for(int j=0;j<window_;++j){const float v=frame_[j]-frame_[j+lag_];d+=v*v;}
                 difference_[lag_]=d;
             }
             if(lag_>maxLag_){finish();running_=false;}
@@ -44,9 +52,14 @@ public:
         constexpr std::array<float,5> high{1200,900,500,1400,400};
         const auto type=std::min(inputType,4u);
         minLag_=std::max(2,static_cast<int>(fs_/high[type]));
-        maxLag_=std::min(180,static_cast<int>(std::ceil(fs_/low[type])));
-        const int length=window+maxLag_;
+        const float floor=profile_==Analysis::fastHigh?std::max(160.f,low[type]):low[type];
+        maxLag_=std::min(180,static_cast<int>(std::ceil(fs_/floor)));
+        const int length=window_+maxLag_;
         if(filled_<length)return;
+        if(advanced_&&profile_==Analysis::fastHigh){
+            guardCount_=std::min(filled_,244);
+            for(int j=0;j<guardCount_;++j)guard_[j]=ring_[(cursor_+512-guardCount_+j)&511];
+        }
         float energy=0,mean=0;
         for(int j=0;j<length;++j){frame_[j]=ring_[(cursor_+512-length+j)&511];mean+=frame_[j];}
         mean/=static_cast<float>(length);
@@ -56,18 +69,89 @@ public:
         lag_=1;running_=true;
     }
     Observation at(double sourceTime) const noexcept {
-        Observation best{};double distance=fs_>0?rate_*.009:0.;
-        for(unsigned i=0;i<count_;++i){
-            const auto& v=observations_[i];const auto d=std::abs(v.at-sourceTime);
-            if(d<distance){distance=d;best=v;}
-        }
-        return best;
+        return lookup(sourceTime,false);
     }
+    // Diagnostic reference: exactly the v0.5.2 nearest-frame selector.
+    Observation nearestAtForOfflineTests(double sourceTime) const noexcept {
+        return lookup(sourceTime,false);
+    }
+    // No interpolation across voicing boundaries, stale frames or abrupt
+    // note changes. Both observations must already have been published.
+    static Observation interpolateVoiced(Observation nearest,Observation left,
+                                         Observation right,double at,double maxSpan) noexcept {
+        if(!(left.at<at&&at<right.at)||right.at-left.at>maxSpan||
+           left.hz<=0.f||right.hz<=0.f||
+           left.confidence<.84f||right.confidence<.84f)return nearest;
+        const float ratio=right.hz/left.hz;
+        // Restrict interpolation to local continuous contour (50 cents/hop).
+        // Larger excursions may be speech/note boundaries, even when voiced.
+        constexpr float maxRatio=1.0293022366f;
+        if(ratio<1.f/maxRatio||ratio>maxRatio)return nearest;
+        const float u=static_cast<float>((at-left.at)/(right.at-left.at));
+        // Log-F0 interpolation is linear in musical cents. No extrapolation.
+        return {at,left.hz*std::exp2(u*std::log2(ratio)),
+                    std::min(left.confidence,right.confidence)};
+    }
+    // Rejected production candidate retained for independent experimental characterization only.
+    Observation interpolatedAtForOfflineTests(double sourceTime) const noexcept {return lookup(sourceTime,advanced_&&profile_==Analysis::balanced);}
     unsigned revision() const noexcept {return revision_;}
     Observation latest() const noexcept {return count_?observations_[(next_+15)&15]:Observation{};}
 private:
-    static constexpr int window=128;
+    Observation lookup(double sourceTime,bool interpolate) const noexcept {
+        const double limit=fs_>0?rate_*(profile_==Analysis::fastHigh?.0045:profile_==Analysis::live?.006:.009):0.;
+        Observation best{},left{},right{};
+        double distance=limit,before=limit,after=limit;
+        bool haveLeft=false,haveRight=false;
+        for(unsigned i=0;i<count_;++i){
+            const auto& v=observations_[i];const auto d=std::abs(v.at-sourceTime);
+            if(d<distance){distance=d;best=v;}
+            if(interpolate){
+                if(v.at<sourceTime&&d<before){before=d;left=v;haveLeft=true;}
+                if(v.at>sourceTime&&d<after){after=d;right=v;haveRight=true;}
+            }
+        }
+        if(!interpolate||!haveLeft||!haveRight||best.at==sourceTime||
+           best.hz<=0.f||best.confidence<.84f)return best;
+        // Adjacent observations only: do not bridge a missing analysis hop.
+        return interpolateVoiced(best,left,right,sourceTime,static_cast<double>(hop_)*dec_+1.);
+    }
+    // Compare fractional periods over identical recent samples, rather
+    // than favouring a longer lag just because it uses a different window.
+    float periodError(float period)const noexcept {
+        if(period<2.f||period+65.f>guardCount_)return 1.f;
+        const int whole=static_cast<int>(period);const float frac=period-whole;
+        float err=0,energy=0;
+        for(int k=0;k<64;++k){
+            const int i=guardCount_-1-k;
+            const float a=guard_[i],b=guard_[i-whole]+frac*(guard_[i-whole-1]-guard_[i-whole]);
+            const float d=a-b;err+=d*d;energy+=a*a+b*b;
+        }
+        return err/std::max(energy,1.e-12f);
+    }
+    float resolvePeriod(float period,float initial)const noexcept {
+        float best=period,bestError=initial;
+        // An integer multiple is admitted only with substantial evidence.
+        // This is not unconditional octave folding or a future-frame HMM.
+        for(int multiple=2;multiple<=3;++multiple){
+            const float center=period*multiple;
+            if(center>fs_/55.f+1.f)break;
+            for(int step=-2;step<=2;++step){
+                const float candidate=center+.5f*step;
+                if(candidate+65.f>guardCount_)continue;
+                const float error=periodError(candidate);
+                if(error<bestError*.55f&&bestError-error>.012f){best=candidate;bestError=error;}
+            }
+        }
+        return best;
+    }
+    bool advanced_=false;
+    int guardCount_=0;
+    float previousHz_=0;
+    std::array<float,244> guard_{};
+    Analysis profile_=Analysis::balanced;
+    int window_=128;
     void publish(Observation o) noexcept {
+        if(advanced_)previousHz_=o.hz;
         observations_[next_]=o;next_=(next_+1)&15;count_=std::min(count_+1,16u);++revision_;
     }
     void finish() noexcept {
@@ -86,7 +170,68 @@ private:
             const float a=difference_[best-1],b=difference_[best],c=difference_[best+1],den=a-2*b+c;
             if(std::abs(den)>1.e-8f)offset=std::clamp(.5f*(a-c)/den,-.5f,.5f);
         }
-        publish({center_,static_cast<float>(fs_)/(best+offset),std::clamp(1.f-difference_[best],0.f,1.f)});
+        float period=best+offset;
+        if(advanced_&&profile_==Analysis::fastHigh){
+            // Prefer a similarly strong local candidate near the previous
+            // pitch, but never override a clearly better new note.
+            if(previousHz_>0){
+                const float oldPeriod=static_cast<float>(fs_)/previousHz_;
+                int alternative=0;float score=.16f;
+                for(int i=minLag_;i<maxLag_;++i){
+                    if(difference_[i]>difference_[i-1]||difference_[i]>difference_[i+1])continue;
+                    if(std::abs(std::log2(i/oldPeriod))>.10f)continue;
+                    if(difference_[i]<score){score=difference_[i];alternative=i;}
+                }
+                if(alternative&&score<=difference_[best]+.018f&&
+                    std::abs(std::log2(period/oldPeriod))>.30f&&
+                    std::abs(std::log2(period/oldPeriod))<.75f){
+                    best=alternative;period=static_cast<float>(best);
+                    const float a=difference_[best-1],b=difference_[best],c=difference_[best+1];
+                    if(std::abs(a-2*b+c)>1.e-8f)period+=std::clamp(.5f*(a-c)/(a-2*b+c),-.5f,.5f);
+                }
+            }
+            // Fast mode waits for enough causal history to rule out
+            // obvious sub-range harmonic locks (startup may be dry).
+            if(profile_==Analysis::fastHigh&&guardCount_<244){publish({center_,0,0});return;}
+            // The search is pure; avoid it when the existing veto predicate
+            // cannot accept its result. Reuse the identical initial error.
+            if(difference_[best]>.035f){
+                const float initial=periodError(period);
+                if(initial>.04f){
+                    const float guarded=resolvePeriod(period,initial);
+                    if(static_cast<float>(fs_)/guarded<160.f)period=guarded;
+                }
+            }
+        }else if(advanced_){
+            // Full-range profiles already have long-lag YIN evidence.
+            // Never promote a later period based on a mismatched recent
+            // window: that produced octave-down errors on connected speech.
+            // Select a subharmonic only when a local minimum in this SAME
+            // analysis frame is dramatically better than the first dip.
+            const float initial=difference_[best];
+            if(initial>.08f){
+                int candidate=0;float error=std::min(.020f,.25f*initial);
+                for(int multiple=2;multiple<=2;++multiple){
+                    const int center=best*multiple;
+                    for(int i=std::max(minLag_+1,center-2);i<=std::min(maxLag_-1,center+2);++i)
+                        if(difference_[i]<error&&difference_[i]<=difference_[i-1]&&difference_[i]<=difference_[i+1]){
+                            error=difference_[i];candidate=i;
+                        }
+                }
+                if(candidate){
+                    best=candidate;period=static_cast<float>(best);
+                    const float a=difference_[best-1],b=difference_[best],c=difference_[best+1];
+                    if(std::abs(a-2*b+c)>1.e-8f)period+=std::clamp(.5f*(a-c)/(a-2*b+c),-.5f,.5f);
+                }
+            }
+        }
+        const float hz=static_cast<float>(fs_)/period;
+        if(profile_==Analysis::fastHigh&&hz<160.f){publish({center_,0,0});return;}
+        // Historical evidence is a targeted subrange veto, not a second
+        // general voicing detector. Recent support differs in source time
+        // from the immutable YIN frame. Do not penalize valid fast notes.
+        const float confidence=1.f-difference_[best];
+        publish({center_,hz,std::clamp(confidence,0.f,1.f)});
     }
     double rate_=48000,fs_=8000,center_=0;
     float alpha_=0,low1_=0,low2_=0;
