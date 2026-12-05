@@ -3,6 +3,7 @@
 """M2s expanded, deterministic speaker-stratified paired evidence.
 Offline only, no model downloads or runtime dependencies. Never extract archive paths.
 """
+import array
 import csv
 import hashlib
 import math
@@ -79,6 +80,22 @@ def render(exe,diagnostic,raw,wet,index,shift):
     c=lines[2].split(",")
     return floats(wet),(n,t,d,u,run,int(c[5]),int(c[6]),float(m[12]),float(m[13]))
 
+def compare_pcm(actual,reference):
+    # Exact identity is recorded separately. Independent optimized builds
+    # may differ at float-rounding level. A full-scale numerical bound and
+    # a signal-relative bound must both hold; no gain/phase alignment,
+    # normalization, window omission, or quantization of raw PCM.
+    if len(actual)!=len(reference) or not actual or len(actual)%4:raise RuntimeError("unpaired PCM bytes")
+    a=array.array("f");b=array.array("f");a.frombytes(actual);b.frombytes(reference)
+    if sys.byteorder!="little":a.byteswap();b.byteswap()
+    peak=0.;energy=0.;ref_energy=0.
+    for x,y in zip(a,b):
+        if not math.isfinite(x) or not math.isfinite(y):raise RuntimeError("nonfinite reference PCM")
+        d=float(x)-float(y);peak=max(peak,abs(d));energy+=d*d;ref_energy+=float(y)*float(y)
+    rms_error=math.sqrt(energy/len(a));relative=math.sqrt(energy/max(ref_energy,1e-20))
+    equivalent=peak<=1e-6 and rms_error<=1e-7 and relative<=2e-6
+    return actual==reference,equivalent,peak,rms_error,relative
+
 def main():
     exe,base,diagnostic,work,sha,reference=sys.argv[1:]
     work=pathlib.Path(work);work.mkdir(parents=True,exist_ok=True);ev=work/"evidence";ev.mkdir(exist_ok=True)
@@ -95,7 +112,7 @@ def main():
             clips=[("dry","source",dry)]
             for i,preset,shift in PRESETS:
                 pair=[]
-                # Exact fixed-preset PCM comparison against M2t. Alternate
+                # Raw numerical-equivalence comparison against M2t. Alternate
                 # timing order to reduce systematic warm-cache bias.
                 def ref_render():
                     line=subprocess.check_output([reference,str(raw),str(RATE),str(i),"5",str(wet)],text=True,timeout=30).splitlines()[0].split(",")
@@ -111,9 +128,9 @@ def main():
                     if label=="current":
                         actual=wet.read_bytes()
                         if ref is None:ref=ref_render()
-                        exact=actual==ref[0]
-                        perf.append([sp,name,preset,exact,ref[1],m[7],ref[2],m[8]])
-                        if not exact:failures.append(name+"/"+preset+"/M2t PCM identity")
+                        exact,equivalent,peak,rms_error,relative=compare_pcm(actual,ref[0])
+                        perf.append([sp,name,preset,exact,equivalent,peak,rms_error,relative,ref[1],m[7],ref[2],m[8]])
+                        if not equivalent:failures.append(name+"/"+preset+"/M2t raw numerical equivalence")
                 (a,x),(b,y)=pair
                 if a[0]!=b[0]:raise RuntimeError("unpaired source")
                 margin=math.ceil(.03*a[0])
@@ -130,10 +147,10 @@ def main():
                 file=f"{name}-{j+1:02d}.wav";write_wav(ev/file,pcm,target/rms(pcm));key.writerow([file,name,preset,label])
     if len(perf)!=48:raise RuntimeError("performance coverage")
     with (ev/"optimization-pairs.csv").open("w",newline="") as f:
-        w=csv.writer(f);w.writerow(["speaker","utterance","preset","exact_pcm","m2t_wall_ratio","current_wall_ratio","m2t_p99","current_p99"]);w.writerows(perf)
+        w=csv.writer(f);w.writerow(["speaker","utterance","preset","exact_pcm","numerically_equivalent","peak_error_fs","rms_error_fs","relative_rms_error","m2t_wall_ratio","current_wall_ratio","m2t_p99","current_p99"]);w.writerows(perf)
     for _,preset,_ in PRESETS:
         p=[r for r in perf if r[2]==preset]
-        print("optimization_summary",preset,sum(r[3] for r in p),len(p),*[sum(r[j] for r in p)/len(p) for j in range(4,8)],flush=True)
+        print("optimization_summary",preset,"exact",sum(r[3] for r in p),"equivalent",sum(r[4] for r in p),"total",len(p),"errors",*[max(r[j] for r in p) for j in range(5,8)],"timing",*[sum(r[j] for r in p)/len(p) for j in range(8,12)],flush=True)
     if len(rows)!=16 or len({r[0] for r in rows})!=8:raise RuntimeError("coverage not met")
     for sp in sorted({r[0] for r in rows}):
         a=[r for r in rows if r[0]==sp]
@@ -150,5 +167,5 @@ def main():
     if new>22 or target<1221:failures.append("M2t absolute preservation")
     print("m2t_floor",target,new,nc,flush=True)
     (ev/"LISTENING.md").write_text("Blind RMS-matched audition, 8 metadata-stratified speakers, 16 utterances. Rate intelligibility, naturalness, character continuity and artifacts before opening blind-key.csv. No listener scores collected. These metrics are acoustic proxies, not MOS or WER.\n")
-    if failures:raise RuntimeError("M2s paired gate: "+", ".join(failures))
+    if failures:raise RuntimeError("M2u paired gate: "+", ".join(failures))
 if __name__=="__main__":main()
