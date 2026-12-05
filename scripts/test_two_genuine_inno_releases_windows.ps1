@@ -2,7 +2,7 @@
 # Opt-in FAT ONLY: two genuine historical ArSonMix releases, update,
 # rollback, user-data retention. Not used by the low-cost PR smoke path.
 # This requires a disposable GitHub Windows runner, NEVER a user PC.
-param()
+param([string]$CandidateInstaller="",[string]$CandidateSource="",[switch]$M9Beta)
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 if($env:GITHUB_ACTIONS -cne 'true' -or
@@ -26,18 +26,42 @@ $releaseHeaders=@{
     Authorization="Bearer $env:GITHUB_TOKEN"
 }
 $repo='masarray/arsonmix'
+$bridge=[bool]$CandidateInstaller
+$candidateTag=if($M9Beta){'v0.5.0-beta.1'}else{'v0.5.0-alpha.34'}
+if($bridge -or $CandidateSource -or $M9Beta){
+    if(-not $bridge -or $CandidateSource -cnotmatch '^[a-f0-9]{40}$' -or
+       $CandidateSource -cne $env:GITHUB_SHA -or
+       $env:GITHUB_REF_NAME -cne "releases/alpha/$candidateTag" -or
+       $env:GITHUB_REPOSITORY -cne $repo){
+        throw 'Exact ArSonMix release source required for installer migration FAT'
+    }
+    $CandidateInstaller=(Resolve-Path -LiteralPath $CandidateInstaller).Path
+    $candidateReceipt=Get-Content -LiteralPath (Join-Path (Split-Path -Parent $CandidateInstaller) 'INSTALLER_PROVENANCE.json') -Raw | ConvertFrom-Json
+    if($candidateReceipt.sourceCommit -cne $CandidateSource -or
+       $candidateReceipt.installerSha256 -cne (Get-FileHash -LiteralPath $CandidateInstaller -Algorithm SHA256).Hash.ToLowerInvariant()){
+        throw 'Candidate installer differs from its verified receipt'
+    }
+}
 $matrix=@(
     @{tag='v0.5.0-alpha.4';sha='7447d82e84a52e583c7e4c30b9a7bbcded1abd11'},
     @{tag='v0.5.0-alpha.5';sha='d7cf109ad1d45f0666431ce748d72572dd49facc'}
 )
+if($M9Beta){
+    # The bridge that actually recognizes Betas. Keep the verified source
+    # digest pinned even when a newer release appears in the public feed.
+    $matrix=@(@{tag='v0.5.0-alpha.34';sha='58188e19ea63894cc78ead0b3be1539c59be418f'})
+}elseif($bridge){
+    $matrix=@(@{tag='v0.5.0-alpha.33';sha='213d2a4b861cd592c41c3ce6a4b318bf347b9e7b'})
+}
 $root=Join-Path $env:RUNNER_TEMP ('arsonmix-genuine-upgrade-'+[guid]::NewGuid().ToString('N'))
 $packages=Join-Path $root 'packages'
 $install=Join-Path $root 'installed'
-$studio=Join-Path $root 'private-Studio'
+$studio=if($bridge){Join-Path $env:APPDATA 'AR-MIX-Studio'}else{Join-Path $root 'private-Studio'}
 [IO.Directory]::CreateDirectory($packages) | Out-Null
 [IO.Directory]::CreateDirectory($install) | Out-Null
 [IO.Directory]::CreateDirectory($studio) | Out-Null
-$sentinel=Join-Path $studio 'proof-user-session.smix'
+$sentinelName=if($bridge){'proof-user-session-'+[guid]::NewGuid().ToString('N')+'.smix'}else{'proof-user-session.smix'}
+$sentinel=Join-Path $studio $sentinelName
 $installSentinel=Join-Path $install 'USER_PRESERVE_ME.txt'
 [IO.File]::WriteAllText($sentinel,'real-release-upgrade-and-rollback')
 [IO.File]::WriteAllText($installSentinel,'first-party-unrecognized-user-file')
@@ -110,7 +134,35 @@ try {
         $line=$digest+'  '+$name
         Assert-True (@(Get-Content -LiteralPath $sums | Where-Object {$_ -ceq $line}).Count -eq 1) "Published release SHA256SUMS mismatch"
         Fetch-Verified $installerAsset $installer
+        if($bridge){
+            & gh attestation verify $installer --repo $repo --signer-workflow 'masarray/arsonmix/.github/workflows/alpha-preview-publish.yml' --source-ref "refs/heads/releases/alpha/$tag" --source-digest $item.sha --signer-digest $item.sha --deny-self-hosted-runners
+            if($LASTEXITCODE -ne 0){throw "Published $tag attestation failed; did not run installer"}
+        }
         $downloaded+=@{sha=$item.sha;tag=$tag;installer=$installer}
+    }
+    if($bridge){
+        $baselineTag=$downloaded[0].tag
+        Run-Silent $downloaded[0].installer "$baselineTag initial"
+        Verify-Installed $downloaded[0].sha "$baselineTag initial"
+        Run-Silent $CandidateInstaller "$candidateTag upgrade"
+        Verify-Installed $CandidateSource "$candidateTag upgrade"
+        $installedUpdater=Join-Path $install 'ArSonMixAutoUpdate.ps1'
+        if((Get-FileHash -LiteralPath $installedUpdater -Algorithm SHA256).Hash -cne
+           (Get-FileHash -LiteralPath 'installer/ArSonMixAutoUpdate.ps1' -Algorithm SHA256).Hash){
+            throw 'Installed updater differs from the candidate source'
+        }
+        $policy=& powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $installedUpdater -PolicySelfTest
+        $policy | Write-Host
+        if($LASTEXITCODE -ne 0 -or $policy -notcontains 'ARSONMIX_UNIFIED_UPDATE_POLICY_PASS'){
+            throw 'Installed candidate updater policy failed'
+        }
+        if($M9Beta){Write-Host 'M9_GENUINE_34_UPGRADE_PASS'}
+        else{Write-Host 'ALPHA_BRIDGE_GENUINE_33_UPGRADE_PASS'}
+        Run-Silent $downloaded[0].installer "$baselineTag rollback"
+        Verify-Installed $downloaded[0].sha "$baselineTag rollback"
+        if($M9Beta){Write-Host 'M9_GENUINE_34_ROLLBACK_PASS'}
+        else{Write-Host 'ALPHA_BRIDGE_GENUINE_33_ROLLBACK_PASS'}
+        return
     }
     Run-Silent $downloaded[0].installer 'alpha.4 initial'
     Verify-Installed $downloaded[0].sha 'alpha.4 initial'
@@ -131,5 +183,6 @@ try {
     }
     # This is a unique RUNNER_TEMP directory created by this script,
     # never the real installation or any ArSonMix user profile.
+    if($bridge -and (Test-Path -LiteralPath $sentinel)){Remove-Item -LiteralPath $sentinel -Force}
     if(Test-Path -LiteralPath $root){Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue}
 }

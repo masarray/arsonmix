@@ -838,3 +838,23 @@ test('FactoryFX installation proves native discovery using the same verified ins
   assert.match(build,/Assert-InstalledFactoryFx "fresh-install"\s+\$factoryFxScanCount=Test-InstalledFactoryFxScanner \$installedExe/);
   assert.match(build,/factoryFxInstalledScanCount=\$factoryFxScanCount/);
 });
+
+test('M9 installer FAT pins the authentic Alpha .34 bridge before either installer runs', () => {
+  const real = read('scripts/test_two_genuine_inno_releases_windows.ps1');
+  assert.match(real, /\$candidateTag=if\(\$M9Beta\)\{'v0\.5\.0-beta\.1'\}/);
+  assert.match(real, /\$env:GITHUB_REF_NAME -cne "releases\/alpha\/\$candidateTag"/);
+  assert.match(real, /\$env:GITHUB_REPOSITORY -cne \$repo/);
+  assert.match(real, /tag='v0\.5\.0-alpha\.34';sha='58188e19ea63894cc78ead0b3be1539c59be418f'/);
+  assert.match(real, /\$candidateReceipt\.sourceCommit -cne \$CandidateSource/);
+  assert.match(real, /\$candidateReceipt\.installerSha256 -cne \(Get-FileHash/);
+  assert.match(real, /--source-ref "refs\/heads\/releases\/alpha\/\$tag" --source-digest \$item\.sha --signer-digest \$item\.sha --deny-self-hosted-runners/);
+  const attested = real.indexOf('& gh attestation verify');
+  const initial = real.indexOf('Run-Silent $downloaded[0].installer "$baselineTag initial"');
+  const upgrade = real.indexOf('Verify-Installed $CandidateSource "$candidateTag upgrade"');
+  const policy = real.indexOf('ARSONMIX_UNIFIED_UPDATE_POLICY_PASS');
+  const rollback = real.indexOf('Verify-Installed $downloaded[0].sha "$baselineTag rollback"');
+  assert.ok(attested >= 0 && attested < initial && initial < upgrade && upgrade < policy && policy < rollback);
+  assert.match(real, /if\(\$bridge\)\{Join-Path \$env:APPDATA 'AR-MIX-Studio'\}/);
+  assert.match(real, /M9_GENUINE_34_UPGRADE_PASS/);
+  assert.match(real, /M9_GENUINE_34_ROLLBACK_PASS/);
+});
