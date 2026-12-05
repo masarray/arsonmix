@@ -62,9 +62,9 @@ test('workflow consumes proof only for private FIELD and publishes no release ev
  assert.match(s,/inputs\.field_preview && !inputs\.package_fat/);
  assert.doesNotMatch(section,/attestations: write|statuses: write|contents: write/);
 });
-test('both CI proof verifiers require mandatory quick checks, never full Windows',()=>{
- for(const file of ['scripts/reuse_windows_main_proof.mjs','tests/reuse_windows_main_proof.test.mjs',
-     'scripts/reuse_field_quick_proof.mjs','tests/reuse_field_quick_proof.test.mjs']){
+test('the verifier and required gate require mandatory quick checks, never full Windows',()=>{
+ for(const file of ['scripts/reuse_field_quick_proof.mjs','tests/reuse_field_quick_proof.test.mjs',
+     'scripts/required_pr_merge_gate.mjs','tests/required_pr_merge_gate.test.mjs']){
    const got=requiredLanes([file]);
    assert.equal(got.nativeFast,true,file);
    assert.equal(got.nativeFull,false,file);

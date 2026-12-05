@@ -54,8 +54,6 @@ on:
       - 'scripts/tests/test_windows_spatial_fx_packaging.py'
       - 'scripts/tests/test_immersib_approved_pcm_sources.py'
       - 'scripts/windows_feature_scope.mjs'
-      - 'scripts/reuse_windows_main_proof.mjs'
-      - 'tests/reuse_windows_main_proof.test.mjs'
       - 'scripts/reuse_field_quick_proof.mjs'
       - 'tests/reuse_field_quick_proof.test.mjs'
       - 'scripts/required_pr_merge_gate.mjs'
@@ -112,8 +110,6 @@ on:
       - 'scripts/tests/test_windows_spatial_fx_packaging.py'
       - 'scripts/tests/test_immersib_approved_pcm_sources.py'
       - 'scripts/windows_feature_scope.mjs'
-      - 'scripts/reuse_windows_main_proof.mjs'
-      - 'tests/reuse_windows_main_proof.test.mjs'
       - 'scripts/reuse_field_quick_proof.mjs'
       - 'tests/reuse_field_quick_proof.test.mjs'
       - 'scripts/required_pr_merge_gate.mjs'
@@ -205,48 +201,10 @@ jobs:
       contents: read
       pull-requests: read
       actions: read
-    outputs:
-      native_required: ${{ steps.native_scope.outputs.native_required }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ inputs.expected_sha != '' && inputs.expected_sha || github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
-      - name: Scope main CI-only changes without bypassing real native changes
-        id: native_scope
-        shell: bash
-        env:
-          BEFORE_SHA: ${{ github.event.before }}
-          GH_TOKEN: ${{ github.event_name == 'push' && github.token || '' }}
-        run: |
-          set -euo pipefail
-          required=true
-          # Manual FAT/native and tagged release remain separate authorities.
-          # Main can reuse exact-tree Windows evidence after a protected merge;
-          # only the explicit non-runtime allowlist needs no Windows evidence.
-          # Unknown/invalid/incomplete git history fails closed to full MSVC.
-          if [[ "$GITHUB_EVENT_NAME" == 'push' &&
-                "$BEFORE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
-            if git fetch --no-tags --depth=2 origin "$BEFORE_SHA" >/dev/null 2>&1 &&
-               diff_names=$(git diff --name-only "$BEFORE_SHA" HEAD) &&
-               [[ -n "$diff_names" ]]; then
-              mapfile -t changed <<< "$diff_names"
-              if (( ${#changed[@]} > 0 )); then
-                required=false
-                for file in "${changed[@]}"; do
-                  case "$file" in
-                    .github/workflows/p1-windows.yml|scripts/chat_ci_dispatch.mjs|scripts/required_pr_merge_gate.mjs|scripts/windows_feature_scope.mjs|tests/windows_feature_scope_contract.test.mjs|tests/chat_ci_dispatch_contract.test.mjs|tests/ci_workflow_efficiency_test.mjs|docs/SMART_CI_RUNNER_WORKFLOW.md|AGENTS.md|scripts/reuse_windows_main_proof.mjs|tests/reuse_windows_main_proof.test.mjs|scripts/reuse_field_quick_proof.mjs|tests/reuse_field_quick_proof.test.mjs|tests/required_pr_merge_gate.test.mjs) ;;
-                    *) required=true; break ;;
-                  esac
-                done
-              fi
-            fi
-          fi
-          if [[ "$required" == 'true' && "$GITHUB_EVENT_NAME" == 'push' &&
-                "$GITHUB_REF" == 'refs/heads/main' ]] && node scripts/reuse_windows_main_proof.mjs; then
-            required=false
-          fi
-          echo "native_required=$required" >> "$GITHUB_OUTPUT"
-          echo "MAIN_NATIVE_GATE=$required"
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.12"
@@ -274,7 +232,7 @@ jobs:
           g++ -std=c++20 -O2 -Wall -Wextra -Werror tests/first_run_endpoint_policy_test.cpp -o "$RUNNER_TEMP/armix-first-run-policy"
           "$RUNNER_TEMP/armix-first-run-policy"
           node --test tests/native_first_run_bootstrap_contract.test.mjs
-          node --test tests/rc_operator_workflow_contract.test.mjs tests/workstream_coordination_contract.test.mjs tests/ci_workflow_efficiency_test.mjs tests/reuse_windows_main_proof.test.mjs tests/reuse_field_quick_proof.test.mjs tests/required_pr_merge_gate.test.mjs tests/chat_ci_dispatch_contract.test.mjs tests/windows_feature_scope_contract.test.mjs tests/approved_native_m2_contract.test.cjs tests/native_artifact_packaging_contract.test.mjs tests/windows_installer_contract_test.mjs tests/live_graph_contract_test.mjs tests/native_caption_wire_geometry_contract.test.cjs
+          node --test tests/rc_operator_workflow_contract.test.mjs tests/workstream_coordination_contract.test.mjs tests/ci_workflow_efficiency_test.mjs tests/reuse_field_quick_proof.test.mjs tests/required_pr_merge_gate.test.mjs tests/chat_ci_dispatch_contract.test.mjs tests/windows_feature_scope_contract.test.mjs tests/approved_native_m2_contract.test.cjs tests/native_artifact_packaging_contract.test.mjs tests/windows_installer_contract_test.mjs tests/live_graph_contract_test.mjs tests/native_caption_wire_geometry_contract.test.cjs
           # Simulate Windows CP1252 before allocating MSVC: the native
           # inspector Python child must explicitly select UTF-8.
           PYTHONIOENCODING=cp1252 node --test --test-name-pattern="WIRE inspector controls PRIMARY BUS" tests/approved_native_m2_contract.test.cjs
@@ -404,17 +362,12 @@ jobs:
     needs: [quick, field_quick_proof]
     # A skipped quick job authorizes only private FIELD when exact prior
     # evidence succeeded. Missing proof and failed real checks never do.
-    # Draft commits never reserve expensive Windows runners. Non-draft PR
-    # synchronizations re-test latest HEAD. Main push and manual always run.
-    # A main push containing ONLY CI policy/contract files was already
-    # checked by the Linux native gate. Any runtime/native or unknown diff
-    # still performs full MSVC/CTest. Owner-dispatched runs always compile.
+    # Source pushes (including Main) never allocate MSVC. Windows packages,
+    # native CTest and FAT remain explicit independent owner milestones.
     if: >-
-      ${{ !cancelled() && github.event_name != 'pull_request' &&
-          (github.event_name != 'push' || needs.quick.outputs.native_required == 'true') &&
-          (github.event_name != 'workflow_dispatch' || inputs.feature_scope == '') &&
+      ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.feature_scope == '' &&
           (needs.quick.result == 'success' ||
-            (github.event_name == 'workflow_dispatch' && inputs.field_preview && !inputs.package_fat &&
+            (inputs.field_preview && !inputs.package_fat &&
              needs.quick.result == 'skipped' && needs.field_quick_proof.result == 'success' &&
              needs.field_quick_proof.outputs.reuse == 'true')) }}
     runs-on: windows-2022

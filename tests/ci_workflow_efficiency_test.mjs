@@ -59,13 +59,13 @@ test('visual GUI changes never consume Windows native runner on a PR or on main'
   }
 });
 
-test('native PCM and device changes always use Windows/CTest, never Chromium by accident', () => {
+test('native device changes use fast contracts and retain explicit Windows CTest, without Chromium', () => {
   for (const filename of [
     'src/LiveAudioEngine.h', 'engine/core/DynamicPreparedMixerBlock.h',
     'tests/channel_routing_contract_test.cpp'
   ]) {
     assert.ok(nativePrSelected(filename), filename + ' must qualify native PR');
-    assert.ok(selected(windowsPush, filename), filename + ' must qualify native main');
+    assert.ok(selected(windowsPush, filename), filename + ' must run native Main source contracts');
     assert.equal(uiPRSelected(filename), false, filename + ' wrongly triggers browser PR');
     assert.equal(selected(uiPush, filename), false, filename + ' wrongly triggers browser main');
   }
@@ -197,7 +197,7 @@ test('Windows realtime CTest is explicit for PR milestones; packaging requires d
   assert.match(native,/default: false/);
   assert.match(native,/^  quick:\n    needs: field_quick_proof[\s\S]*?name: Fast native contracts/m);
   assert.match(native,/^  windows-build:[\s\S]*?needs: \[quick, field_quick_proof\]\n/m);
-  assert.match(native,/github\.event_name != 'pull_request'/);
+  assert.match(native,/github\.event_name == 'workflow_dispatch' && inputs\.feature_scope == ''/);
   const fatOnly = [...native.matchAll(/^        if: .*inputs\.package_fat == true.*$/gm)].length;
   assert.equal(fatOnly,8,'All packaging, installer, sealing and cache steps must require deliberate FAT opt-in');
   assert.match(native,/Prove two authentic historical Inno releases upgrade and roll back/);
@@ -235,7 +235,7 @@ test('All PR commits run inexpensive filtered contracts; expensive CI is dispatc
   assert.match(ui,/^  quick:\n    name: Fast UI contracts/m);
   assert.match(native,/^  quick:\n    needs: field_quick_proof[\s\S]*?name: Fast native contracts/m);
   assert.match(ui,/^  frontend:[\s\S]*?needs: quick[\s\S]*?github\.event_name != 'pull_request'/m);
-  assert.match(native,/^  windows-build:[\s\S]*?needs: \[quick, field_quick_proof\][\s\S]*?github\.event_name != 'pull_request'/m);
+  assert.match(native,/^  windows-build:[\s\S]*?needs: \[quick, field_quick_proof\][\s\S]*?github\.event_name == 'workflow_dispatch'/m);
   assert.doesNotMatch(ui,/^  coordination:|^  qualification:|name: PR coordination admission|name: Product Qualification/m);
   assert.doesNotMatch(native,/^  workflow_call:|check_workstream_coordination\.mjs --pr/m);
   assert.doesNotMatch(ui,/uses: \.\/\.github\/workflows\/p1-windows\.yml/);
@@ -271,19 +271,17 @@ test('WaveShell preflight fails closed but accepts historical pre-patch source',
 });
 
 
-test('CI-only main promotion avoids native rebuild but any runtime change fails closed to MSVC',()=>{
-  assert.match(native,/native_required: \$\{\{ steps\.native_scope\.outputs\.native_required \}\}/);
-  assert.match(native,/if \[\[ "\$GITHUB_EVENT_NAME" == 'push'/);
-  assert.match(native,/required=true/);
-  assert.match(native,/git fetch --no-tags --depth=2 origin "\$BEFORE_SHA"/);
-  assert.match(native,/git diff --name-only "\$BEFORE_SHA" HEAD/);
-  assert.match(native,/\.github\/workflows\/p1-windows\.yml\|scripts\/chat_ci_dispatch\.mjs/);
-  assert.match(native,/\*\) required=true; break/);
-  assert.match(native,/needs\.quick\.outputs\.native_required == 'true'/);
-  assert.match(native,/github\.event_name != 'push' \|\| needs\.quick\.outputs\.native_required/);
+test('Main runs source checks only; Windows compile, FAT and FIELD are explicit milestones',()=>{
+  const start=native.indexOf('  windows-build:');
+  const end=native.indexOf('    runs-on: windows-2022',start);
+  const gate=native.slice(start,end);
+  assert.match(gate,/github\.event_name == 'workflow_dispatch' && inputs\.feature_scope == ''/);
+  assert.match(gate,/needs\.quick\.result == 'success'/);
+  assert.doesNotMatch(gate,/github\.event_name == 'push'|github\.event_name != 'pull_request'/);
+  assert.doesNotMatch(native,/native_required|reuse_windows_main_proof/);
   assert.match(native,/ctest --test-dir build -C Release --output-on-failure/);
+  assert.match(pages,/github\.event\.workflow_run\.conclusion == 'success'/);
 });
-
 
 test('CI-only main commits never schedule unqualified full Chromium or Pages workflow_run',()=>{
   const noVisualChange=[
