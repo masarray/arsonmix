@@ -164,3 +164,40 @@ ownership. This is deliberate decision timing for ambiguous glides, not an
 audio delay. Abrupt, corroborated steps retain the fast path. The stress
 fixture reproduces note-state changes on the prior candidate, not a physical
 ASIO or subjective listening result.
+
+## Role expression candidate
+
+Keep the same discrete diatonic targets; expression runs on the wet path
+at the existing fresh F0 clock. Three consecutive consistent alternating
+half-cycles corroborate a voiced vibrato. Straight tones, one-way bends and
+short notes do not trigger free-running modulation. Once the contour is
+corroborated, each fixed role blends a different amount of the source contour
+with a small, zero-centred periodic accent (at most 7.5 cents). Backing
+contour decays at the end of periodic evidence and resets across note changes
+or detector-confidence loss. No audio history allocation, worker handoff,
+new lookahead, preset schema or GUI change. Artwork reference:
+[Figma Harmony frame](https://www.figma.com/design/TFtmFnyY1ycHSDoBjfDOAc?node-id=25-209).
+The separate-and-sum dry lead still owns the current sample, and existing
+wet tier, supported ratio and role transition protections remain unchanged.
+
+Saitou et al. separate pitch preparation, overshoot, vibrato and finer
+variation in [INTERSPEECH 2007](https://www.isca-archive.org/interspeech_2007/saitou07_interspeech.html).
+Ternström and Sundberg measure part-to-part variations in
+[Synthesizing Choir Singing](https://kth.diva-portal.org/smash/get/diva2%3A1246598/FULLTEXT01.pdf).
+These inform structure, not a claim of trained singer likeness or borrowed
+production preset values.
+
+Qualification: require silent modulation on steady tones and one-way slides,
+role-specific zero-centred motion on vibrating tones, measurable voice-ratio
+contrast in the actual renderer, stable note anchor, finite wet and dry/side
+and block-partition invariance across five sample rates. Test human vocals
+in A/B before choosing production expression strengths.
+
+Chord arrangement is deliberately separate. The shipping V2 processor has
+manual Key/Scale, stereo lead input and no MIDI port. The existing MUSIC
+chord watcher is owned by the separate legacy ChannelHarmonyProcessor. Do
+not silently redirect its guide or infer chords from one note. A subsequent
+candidate should transport timestamped, confidence-gated chord evidence on
+an existing authorized route, revert to manual Key/Scale on invalid/lost
+evidence, and test distinct voicings over the same lead and different chord
+progressions. No corresponding public control has been added here.

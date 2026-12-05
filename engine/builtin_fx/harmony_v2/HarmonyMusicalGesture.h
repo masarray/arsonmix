@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "HarmonyVoiceCore.h"
+#include "HarmonyBackingExpression.h"
 namespace arsonmix::harmony_v2 {
 // Slew the absolute backing frequency, not the ratio: when lead F0
 // jumps, ratio slew alone can overshoot the intended harmony note.
@@ -16,9 +17,10 @@ class HarmonyMusicalGesture {
 public:
     enum class Motion {unvoiced,steady,vibrato,glide};
     void reset() noexcept {*this={};}
-    void observe(float hz,float confidence) noexcept {
+    void observe(float hz,float confidence,float seconds=.0145f) noexcept {
         if(!std::isfinite(hz)||hz<65.f||hz>900.f||!std::isfinite(confidence)||confidence<.69f){
             clearPending();
+            backing_.reset();
             if(++misses_>=2||hz<=0.f)reset();
             return;
         }
@@ -57,10 +59,13 @@ public:
             // discrete jump; a bent entry needs evidence of a new center.
             if(clearLeap||settled_>=(stepped_?1:5)){
                 anchor_=nearest;
+                backing_.reset();
                 clearPending();
             }
         }else clearPending();
         note_=n;
+        if(std::abs(step)>.68f)backing_.reset();
+        else backing_.observe(n-float(anchor_),seconds);
     }
     int anchor() const noexcept {return anchor_;}
     Motion motion() const noexcept {return motion_;}
@@ -80,7 +85,7 @@ public:
         const auto count=std::min<std::size_t>(settings.values.voices,3);
         for(std::size_t i=0;i<3;++i){
             if(i>=count||!notes->targetMidi[i]){registers_[i]=-1000.f;octaves_[i]=99;continue;}
-            const float desired=float(*notes->targetMidi[i])+settings.values.pitchSemitones+expression();
+            const float desired=float(*notes->targetMidi[i])+settings.values.pitchSemitones+backing_.contour(expression(),i);
             float chosen=0.f,best=10000.f;int chosenOctave=99;
             for(int octave=-2;octave<=2;++octave){
                 const float target=desired+12.f*octave,interval=target-input;
@@ -105,6 +110,7 @@ private:
     bool stepped_=false;
     float note_=0.f,settlingLow_=0.f,settlingHigh_=0.f;
     Motion motion_=Motion::unvoiced;
+    HarmonyBackingExpression backing_{};
     std::array<float,3> registers_{-1000.f,-1000.f,-1000.f};
     std::array<int,3> octaves_{99,99,99};
 };

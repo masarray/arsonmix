@@ -35,6 +35,33 @@ inline bool verifyMusicalM3(){
             if(lo>-.70f||hi<.70f)return false;
         }
     }
+    // A straight note and a one-way slide must not create modulation.
+    HarmonyBackingExpression roleMotion;
+    for(int i=0;i<140;++i){
+        const float straightOrBend=i<70?.09f:.09f+.004f*(i-70);
+        roleMotion.observe(straightOrBend,.0145f);
+        for(std::size_t role=0;role<3;++role)
+            if(roleMotion.contour(straightOrBend,role)!=straightOrBend)return false;
+    }
+    // Backing roles follow established vibrato unequally; their deviations
+    // stay zero-centred, bounded, and do not outlast the phrase.
+    roleMotion.reset();
+    std::array<double,3> sum{},sq{};
+    for(int i=0;i<280;++i){
+        const float residual=.42f*std::sin(float(2*pi)*5.4f*i*.0145f);
+        roleMotion.observe(residual,.0145f);
+        if(i<80)continue;
+        for(std::size_t role=0;role<3;++role){
+            const float v=roleMotion.contour(residual,role);
+            if(!std::isfinite(v)||std::abs(v)>.50f)return false;
+            sum[role]+=v;sq[role]+=v*v;
+        }
+    }
+    if(!(sq[0]>sq[1]*1.10&&sq[1]>sq[2]*1.10))return false;
+    for(double bias:sum)if(std::abs(bias/200.)>.02)return false;
+    for(int i=0;i<20;++i)roleMotion.observe(0.f,.0145f);
+    for(std::size_t role=0;role<3;++role)
+        if(roleMotion.contour(0.f,role)!=0.f)return false;
     // An intentional semitone slide retains its shape until the singer
     // settles; certainty from one large detector jump may not cross a gap.
     for(float sign:{-1.f,1.f}){
@@ -91,6 +118,7 @@ inline bool verifyMusicalM3(){
         // vibrato in after acquisition and check it over several cycles.
         double wetSquare=0.;
         int measured=0;
+        float roleContrast=0.f;
         phase=0.;
         const int sweepSamples=int(rate*3.2);
         for(int i=0;i<sweepSamples;i+=32){
@@ -108,6 +136,10 @@ inline bool verifyMusicalM3(){
                     std::fprintf(stderr,"Full renderer false anchor: %.0f Hz sample %d\n",rate,i);
                     return false;
                 }
+                const auto ratios=a->voiceRatios();
+                if(i/rate>1.4&&ratios[0]>0.f&&ratios[2]>0.f)
+                    roleContrast=std::max(roleContrast,std::abs(12.f*std::log2(
+                        (ratios[0]/ratios[2])/(hz(64.f)/hz(57.f)))));
                 for(int k=0;k<span;++k){
                     const double wet=left[k]-lead[k];
                     if(!std::isfinite(wet))return false;
@@ -115,7 +147,10 @@ inline bool verifyMusicalM3(){
                 }
             }
         }
-        if(measured==0||wetSquare/measured<1.e-4)return false;
+        if(measured==0||wetSquare/measured<1.e-4||roleContrast<.085f||roleContrast>.45f){
+            std::fprintf(stderr,"Wet expression contrast: %.0f Hz %.4f semitones\n",rate,roleContrast);
+            return false;
+        }
         if(!a->prepare(rate)||!a->setControls(c))return false;
         // At full send a pure side transient must remain at sample zero.
         std::vector<float> l(257),r(257);l[0]=.75f;r[0]=-.75f;auto dl=l,dr=r;
