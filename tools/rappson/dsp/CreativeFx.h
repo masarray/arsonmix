@@ -21,13 +21,17 @@ public:
     void prepare(double rate){
         rate_=rate;delay_.assign(static_cast<std::size_t>(std::ceil(rate*1.02))+4,{});
         a_=coefficient(rate,8);release_=coefficient(rate,100);
-        breathA_=coefficient(rate,.12);reset();
+        breathA_=coefficient(rate,.12);
+        echoLowA_=1.f-std::exp(-2.f*pi*5200.f/static_cast<float>(rate));
+        echoDcA_=1.f-std::exp(-2.f*pi*110.f/static_cast<float>(rate));
+        delayFadeStep_=1.f/static_cast<float>(std::max(1.,std::round(rate*.025)));reset();
     }
     std::size_t heapBytes()const noexcept{return delay_.capacity()*sizeof(Stereo);}
     void reset() noexcept {
         std::fill(delay_.begin(),delay_.end(),Stereo{});cursor_=0;phase_=0;
         low_={};tubeLow_={};previousDrive_={};envelope_=0;
-        delaySamples_=static_cast<float>(rate_*.25);feedback_=0;
+        delaySamples_=nextDelay_=static_cast<float>(rate_*.25);feedback_=0;
+        echoLow_={};echoDc_={};delayFade_=1.f;delayReady_=false;
     }
     void configure(float breathTone,float tubeTone,float attackMs) noexcept {
         breathA_=1.f-std::exp(-2.f*pi*(1800.f+breathTone*22.f)/static_cast<float>(rate_));
@@ -66,19 +70,35 @@ public:
     }
     Stereo echo(Stereo x,float ms,float feedback,float mix) noexcept {
         if(delay_.empty())return x;
-        const float target=ms*static_cast<float>(rate_*.001);
-        delaySamples_+=std::clamp((target-delaySamples_)*a_,-.25f,.25f);
-        feedback_+=a_*(feedback-feedback_);
-        const float delay=std::clamp(delaySamples_,1.f,static_cast<float>(delay_.size()-2));
-        const auto whole=static_cast<std::size_t>(delay);
-        const auto i=cursor_>=whole?cursor_-whole:cursor_+delay_.size()-whole;
-        const auto j=i?i-1:delay_.size()-1;
-        const auto wet=blend(delay_[i],delay_[j],delay-static_cast<float>(whole));
-        // A disabled send drains naturally without feeding new material.
+        const float target=std::clamp(ms*static_cast<float>(rate_*.001),1.f,static_cast<float>(delay_.size()-2));
+        if(!delayReady_){delaySamples_=nextDelay_=target;delayReady_=true;}
+        if(delayFade_>=1.f&&std::abs(target-delaySamples_)>1.f){nextDelay_=target;delayFade_=0.f;}
+        const auto tap=[&](float delay){
+            const auto whole=static_cast<std::size_t>(delay);
+            const auto i=cursor_>=whole?cursor_-whole:cursor_+delay_.size()-whole;
+            const auto j=i?i-1:delay_.size()-1;
+            return blend(delay_[i],delay_[j],delay-static_cast<float>(whole));
+        };
+        auto wet=tap(delaySamples_);
+        if(delayFade_<1.f){
+            const float u=delayFade_;wet=blend(wet,tap(nextDelay_),u*u*(3.f-2.f*u));
+            delayFade_=std::min(1.f,delayFade_+delayFadeStep_);
+            if(delayFade_>=1.f)delaySamples_=nextDelay_;
+        }
+        feedback_+=a_*(std::clamp(feedback,0.f,.95f)-feedback_);
+        // Roll off lows/highs on repeats; dry stereo is never narrowed or delayed.
+        echoLow_.l=flush(echoLow_.l+echoLowA_*(wet.l-echoLow_.l));
+        echoLow_.r=flush(echoLow_.r+echoLowA_*(wet.r-echoLow_.r));
+        echoDc_.l=flush(echoDc_.l+echoDcA_*(echoLow_.l-echoDc_.l));
+        echoDc_.r=flush(echoDc_.r+echoDcA_*(echoLow_.r-echoDc_.r));
+        const Stereo repeat{echoLow_.l-echoDc_.l,echoLow_.r-echoDc_.r};
         const float send=std::min(1.f,mix*20.f);
-        delay_[cursor_]={flush(x.l*send+wet.l*feedback_),flush(x.r*send+wet.r*feedback_)};
+        // Left injection, right-to-left and left-to-right cross feedback.
+        // Convex tap crossfade and <=.95 feedback keep the loop bounded.
+        const float mid=.5f*(x.l+x.r);
+        delay_[cursor_]={flush(mid*send+repeat.r*feedback_),flush(repeat.l*feedback_)};
         if(++cursor_==delay_.size())cursor_=0;
-        return {x.l+mix*wet.l,x.r+mix*wet.r};
+        return {x.l+mix*repeat.l,x.r+mix*repeat.r};
     }
     Stereo mutate(Stereo x,float hz,float depth,float mix) noexcept {
         // Bounded oscillator, no table allocation; bipolar ring modulation.
@@ -93,6 +113,8 @@ private:
     std::vector<Stereo> delay_;
     std::size_t cursor_=0;
     float a_=0,attack_=0,release_=0,breathA_=0,tubeA_=0,envelope_=0,delaySamples_=0,feedback_=0,phase_=0;
-    Stereo low_{},tubeLow_{},previousDrive_{};
+    float echoLowA_=0,echoDcA_=0,nextDelay_=0,delayFade_=1,delayFadeStep_=1;
+    bool delayReady_=false;
+    Stereo low_{},tubeLow_{},previousDrive_{},echoLow_{},echoDc_{};
 };
 }

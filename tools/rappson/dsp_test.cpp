@@ -119,6 +119,40 @@ static void latencyAndPitch(){
     std::cout<<"RAPPSON_LOW_OCTAVE output_hz="<<lowHz<<" latency="<<low.latency<<std::endl;
     require(std::abs(lowHz-41.)<2.0,"low octave creative mode");
 }
+static void fieldMusicality(){
+    NoteDecision n;const unsigned mask=0xfffu;
+    require(n.update(69.f,69,mask,.98f,6)==69,"initial note");
+    for(int i=0;i<40;++i)require(n.update(i%2?69.51f:69.49f,i%2?70:69,mask,.94f,6)==69,"boundary vibrato stable");
+    require(n.update(70.f,70,mask,.98f,6)==70,"clear transition immediate");
+    n.reset();require(n.update(69.f,69,mask,.98f,6)==69,"reset");
+    for(int i=0;i<5;++i)require(n.update(69.68f,70,mask,.87f,6)==69,"ambiguous transition dwell");
+    require(n.update(69.68f,70,mask,.87f,6)==70,"confirmed transition");
+    require(n.update(69.f,69,1u<<9,.98f,6)==69,"removed note immediately changes");
+    DisplayNote display;
+    require(display.update(9,true)==9,"display acquire");
+    for(int i=0;i<20;++i)require(display.update(i%2?10:9,true)==9,"single-frame display flicker rejected");
+    require(display.update(10,true)==10,"display persistent new note");
+    require(display.update(-1,true)==10&&display.update(-1,true)==-1,"display short dropout hold");
+    require(display.update(2,true)==2&&display.update(2,false)==-1,"display inactive clears");
+    for(double rate:{32000.,48000.,96000.,192000.}){
+        CreativeFx echo;echo.prepare(rate);
+        const auto d=static_cast<unsigned>(rate*.1);
+        for(unsigned i=0;i<d;++i)echo.echo({},100.f,.60f,1.f);
+        std::array<double,3> l{},r{};
+        for(unsigned i=0;i<4*d;++i){
+            const Stereo in=i==0?Stereo{.5f,.5f}:Stereo{};
+            const auto out=echo.echo(in,100.f,.60f,1.f);
+            require(std::isfinite(out.l)&&std::isfinite(out.r),"echo finite");
+            if(i<d)require(out.l==in.l&&out.r==in.r,"dry direct");
+            if(i>=d&&i<4*d){const auto k=i/d-1;l[k]+=out.l*out.l;r[k]+=out.r*out.r;}
+        }
+        require(l[0]>1.e-4&&r[0]<l[0]*.001,"first repeat left");
+        require(r[1]>1.e-5&&l[1]<r[1]*.001,"second repeat right");
+        require(l[2]>1.e-6&&r[2]<l[2]*.001,"third repeat left");
+        require(l[2]<r[1]&&r[1]<l[0],"decaying repeats");
+        std::cout<<"PINGPONG rate="<<rate<<" L1="<<l[0]<<" R2="<<r[1]<<" L3="<<l[2]<<std::endl;
+    }
+}
 static void fxAndMotion(){
     constexpr double rate=48000;auto x=signal(rate,220.,.7);
     for(std::size_t i=0;i<x.size();++i)if(i>12000&&i<18000)x[i]=0;
@@ -254,6 +288,7 @@ static void liveProfiles(){
 }
 int main(){
     liveProfiles();
+    fieldMusicality();
     latencyAndPitch();fxAndMotion();mailboxAndStress();dynamicVoice();
     std::cout<<"RAPPSON_DSP_PASS checks="<<checks<<std::endl;
 }

@@ -90,9 +90,8 @@ def main():
                         old_run=subprocess.run([str(baseline),"48000",profile,quality,str(src)],check=True,capture_output=True,text=True,timeout=30)
                         old_trace={int(r["source_ms"]):(float(r["hz"]),float(r["confidence"])) for r in csv.DictReader(io.StringIO(old_run.stdout))}
                         assert old_trace.keys()==trace.keys(),"P1 reference frame grid mismatch"
-                        if (profile,quality)!=("balanced32","advanced"):
-                            assert old_trace==trace,"P1 unaffected tracker changed"
-                        else:
+                        assert old_trace==trace,"P1 rejected interpolation must not affect production tracking"
+                        if (profile,quality)==("balanced32","advanced"):
                             for t,(hz,conf) in trace.items():
                                 ohz,oc=old_trace[t]
                                 assert (hz>0 and conf>=.84)==(ohz>0 and oc>=.84),"P1 voicing classification changed"
@@ -158,7 +157,7 @@ def main():
                 if row[k]>prior[k]+budget+1.e-9: failures.append(("P1",row["split"],row["offset_ms"],k,prior[k],row[k]))
             record={"split":row["split"],"offset_ms":row["offset_ms"],"before":prior,"after":{k:row[k] for k in prior}}
             paired.append(record);print("P1_SPEECH_AB "+json.dumps(record),flush=True)
-        assert changed_frames>0 and len(paired)==9
+        assert changed_frames==0 and len(paired)==9
         (out/"p1_paired_baseline.json").write_text(json.dumps({"baseline_commit":"03cb1cb0078b8f614d71a68a137b0a4af5a88010","changed_frames":changed_frames,"total_frames":total_changed_profile_frames,"comparisons":paired},indent=2))
         print(f"P1_SPEECH_FRAMES changed={changed_frames} total={total_changed_profile_frames}",flush=True)
     (out/"regression_verdict.json").write_text(json.dumps({"failures":failures,"passed":not failures},indent=2))

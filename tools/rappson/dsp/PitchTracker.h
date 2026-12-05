@@ -69,7 +69,7 @@ public:
         lag_=1;running_=true;
     }
     Observation at(double sourceTime) const noexcept {
-        return lookup(sourceTime,advanced_&&profile_==Analysis::balanced);
+        return lookup(sourceTime,false);
     }
     // Diagnostic reference: exactly the v0.5.2 nearest-frame selector.
     Observation nearestAtForOfflineTests(double sourceTime) const noexcept {
@@ -92,6 +92,8 @@ public:
         return {at,left.hz*std::exp2(u*std::log2(ratio)),
                     std::min(left.confidence,right.confidence)};
     }
+    // Rejected production candidate retained for independent experimental characterization only.
+    Observation interpolatedAtForOfflineTests(double sourceTime) const noexcept {return lookup(sourceTime,advanced_&&profile_==Analysis::balanced);}
     unsigned revision() const noexcept {return revision_;}
     Observation latest() const noexcept {return count_?observations_[(next_+15)&15]:Observation{};}
 private:

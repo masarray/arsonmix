@@ -6,6 +6,7 @@
 #include "PresetFiles.h"
 #include "SessionProfile.h"
 #include "MeterMailbox.h"
+#include "dsp/NoteDecision.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <functional>
 #include <memory>
@@ -45,21 +46,30 @@ public:
         const auto kind=b.getProperties().getWithDefault("optical",String()).toString();
         if(kind=="white"||kind=="black"){
             const bool black=kind=="black";
-            const bool target=static_cast<bool>(b.getProperties().getWithDefault("liveTarget",false));
-            const bool input=static_cast<bool>(b.getProperties().getWithDefault("liveInput",false));
-            auto top=colour(target?0xbdf6ef:black?0x53616c:b.getToggleState()?0xe0e6e8:0x84929d);
-            auto bottom=colour(target?0x419da7:black?0x18242c:b.getToggleState()?0x9bacb6:0x596774);
-            if(over){top=top.brighter(.07f);bottom=bottom.brighter(.07f);}
-            if(down){top=top.darker(.16f);bottom=bottom.darker(.16f);}
-            if(black){g.setColour(Colours::black.withAlpha(.24f));g.fillRoundedRectangle(r.translated(0,1.7f),3);}
-            g.setGradientFill(ColourGradient(top,0,r.getY(),bottom,0,r.getBottom(),false));g.fillRoundedRectangle(r,black?3.f:1.5f);
-            g.setColour(Colours::white.withAlpha(target?.65f:.24f));g.drawHorizontalLine(static_cast<int>(r.getY()+1),r.getX()+2,r.getRight()-2);
-            g.setColour(Colours::black.withAlpha(.5f));g.drawRoundedRectangle(r,black?3.f:1.5f,.8f);
-            if(b.getToggleState()){
-                g.setColour(cyan.withAlpha(target?.95f:.72f));g.fillRoundedRectangle(r.withTop(r.getBottom()-3.f).reduced(4,0),.8f);
-            }
-            if(input){g.setColour(colour(0xffd49a));g.drawRoundedRectangle(r.reduced(1.5f),2,1.5f);}
-            if(b.hasKeyboardFocus(true)){g.setColour(cyan);g.drawRoundedRectangle(r,2,1);}
+            const auto intensity=[&](const char* id){return std::clamp(static_cast<float>(b.getProperties().getWithDefault(id,0.f)),0.f,1.f);};
+            const float target=intensity("targetLight"),input=intensity("inputLight");
+            const auto light=colour(0x86f3e4),amber=colour(0xf8cc91);
+            g.setColour(colour(0x071015));g.fillRoundedRectangle(r,black?3.f:2.f);
+            // Fixed black mechanical clearance; no coloured selection outline.
+            auto key=r.reduced(1.3f,1.f).translated(0,down?1.f:0.f);
+            auto top=colour(black?0x465761:b.getToggleState()?0xe6ecee:0x9aa8b0);
+            auto bottom=colour(black?0x101b23:b.getToggleState()?0xa8bac3:0x687781);
+            if(over||b.hasKeyboardFocus(true)){top=top.brighter(.09f);bottom=bottom.brighter(.07f);}
+            if(down){top=top.darker(.12f);bottom=bottom.darker(.12f);}
+            top=top.interpolatedWith(light,target*.48f);bottom=bottom.interpolatedWith(light,target*.70f);
+            ColourGradient surface(top,0,key.getY(),bottom,0,key.getBottom(),false);
+            surface.addColour(.18,top.darker(.07f));surface.addColour(.82,bottom.brighter(.09f));
+            g.setGradientFill(surface);g.fillRoundedRectangle(key,black?3.f:1.6f);
+            g.setColour(Colours::white.withAlpha(black?.24f:.45f));g.drawHorizontalLine(static_cast<int>(key.getY()+1),key.getX()+3,key.getRight()-3);
+            g.setColour(Colours::black.withAlpha(.36f));g.fillRoundedRectangle(key.withTop(key.getBottom()-2.8f),1.f);
+            // Under-key light spill, not a flat border or a flashing rectangle.
+            const auto glow=[&](Colour c,float a,float y){
+                if(a<=.005f)return;
+                ColourGradient glow(c.withAlpha(.64f*a),key.getCentreX(),y,c.withAlpha(0.f),key.getCentreX()+key.getWidth()*.56f,y,true);
+                g.setGradientFill(glow);g.fillRoundedRectangle(key,2.f);
+            };
+            glow(light,target,key.getBottom()-4.f);glow(amber,input,key.getY()+key.getHeight()*.28f);
+            if(b.getToggleState()&&!black){g.setColour(light.withAlpha(.16f));g.fillRoundedRectangle(key.withTop(key.getBottom()-5.f).reduced(3,0),1.f);}
             return;
         }
         if(kind=="led"){
@@ -76,17 +86,18 @@ public:
                 g.setColour((b.getToggleState()?colour(0x93ddd7):Colours::white).withAlpha(down?.06f:b.getToggleState()?.13f:.07f));
                 g.fillRoundedRectangle(r,3);
             }
-            if(b.hasKeyboardFocus(true)){g.setColour(cyan.withAlpha(.7f));g.drawRoundedRectangle(r,3,1);}
+            if(b.hasKeyboardFocus(true)){g.setColour(cyan.withAlpha(.08f));g.fillRoundedRectangle(r,3);}
             return;
         }
         auto c=bg;if(over)c=c.brighter(.08f);if(down)c=c.darker(.16f);
-        g.setColour(Colours::black.withAlpha(.28f));g.fillRoundedRectangle(r.translated(0,1.1f),3);
+        g.setColour(colour(0x081116));g.fillRoundedRectangle(r,4);
+        r=r.reduced(1.3f,1.4f);if(down)r.translate(0,1.f);
         ColourGradient metal(c.brighter(.20f),0,r.getY(),c.darker(.22f),0,r.getBottom(),false);
         metal.addColour(.18,c.brighter(.06f));metal.addColour(.72,c.darker(.10f));
         g.setGradientFill(metal);g.fillRoundedRectangle(r,3);
         g.setColour(Colours::white.withAlpha(.13f));g.drawHorizontalLine(static_cast<int>(r.getY()+1),r.getX()+3,r.getRight()-3);
-        g.setColour(Colours::black.withAlpha(.42f));g.drawRoundedRectangle(r,3,.7f);
-        if(b.hasKeyboardFocus(true)){g.setColour(cyan.withAlpha(.65f));g.drawRoundedRectangle(r,3,1);}
+        g.setColour(Colours::black.withAlpha(.36f));g.fillRoundedRectangle(r.withTop(r.getBottom()-1.8f),1.f);
+        if(b.getToggleState()||b.hasKeyboardFocus(true)){g.setColour(cyan.withAlpha(b.getToggleState()?.09f:.06f));g.fillRoundedRectangle(r,3);}
     }
     Font getTextButtonFont(TextButton&,int h) override {return Font(FontOptions(jmin(11.5f,h*.48f)));}
     void drawButtonText(Graphics& g,TextButton& b,bool over,bool down) override {
@@ -127,6 +138,7 @@ public:
         auto* l=LookAndFeel_V4::createSliderTextBox(s);
         if(s.getSliderStyle()==Slider::RotaryVerticalDrag){
             l->setFont(digitalFont());l->setBorderSize(BorderSize<int>(0));
+            l->setJustificationType(Justification::centred);l->getProperties().set("opticalDigital",true);
             l->setColour(Label::backgroundColourId,Colours::transparentBlack);
             l->setColour(Label::outlineColourId,Colours::transparentBlack);
             l->setColour(Label::textColourId,cyan);
@@ -136,12 +148,23 @@ public:
         }
         return l;
     }
+    void drawLabel(Graphics& g,Label& l) override {
+        if(!static_cast<bool>(l.getProperties().getWithDefault("opticalDigital",false))||l.isBeingEdited()){
+            LookAndFeel_V4::drawLabel(g,l);return;
+        }
+        g.setFont(l.getFont());const auto b=l.getLocalBounds();
+        for(auto offset:{Point<int>{-1,0},Point<int>{1,0},Point<int>{0,-1},Point<int>{0,1}}){
+            g.setColour(cyan.withAlpha(.12f));g.drawFittedText(l.getText(),b.translated(offset.x,offset.y),Justification::centred,1);
+        }
+        g.setColour(colour(0xdafaf3));g.drawFittedText(l.getText(),b,Justification::centred,1);
+    }
     void drawRotarySlider(Graphics& g,int x,int y,int w,int h,float pos,float start,float end,Slider& slider) override {
         Graphics::ScopedSaveState saved(g);
         const auto scale=std::min(w,h)/168.0f;
         g.addTransform(AffineTransform::scale(scale).translated(x+(w-168*scale)*.5f,y+(h-168*scale)*.5f));
         auto ellipse=[](float r){return Rectangle<float>(84-r,84-r,2*r,2*r);};
-        for(float r:{66.f,65.f,64.f}){g.setColour(Colours::black.withAlpha(.17f));g.fillEllipse(ellipse(r).translated(0,3));}
+        g.setColour(colour(0x080f14));g.fillEllipse(ellipse(68.5f));
+        for(float r:{67.f,66.f,65.f}){g.setColour(Colours::black.withAlpha(.27f));g.fillEllipse(ellipse(r).translated(0,2));}
         ColourGradient rim(colour(0xa2aeb6),62,24,colour(0x151f26),112,145,false);
         rim.addColour(.27,colour(0x5d6c77));rim.addColour(.55,colour(0x35434e));rim.addColour(.86,colour(0x26333c));
         g.setGradientFill(rim);g.fillEllipse(ellipse(63.5f));
@@ -167,7 +190,21 @@ public:
 };
 class Chassis final : public Component {
 public:
-    Chassis(){setInterceptsMouseClicks(false,false);setBufferedToImage(true);}
+    Chassis():texture(Image::ARGB,854,504,true){
+        // Deterministic micro-grain baked once; no per-frame random work.
+        std::uint32_t seed=0x73a9b51u;
+        Image::BitmapData pixels(texture,Image::BitmapData::writeOnly);
+        for(int y=0;y<texture.getHeight();++y){
+            seed=seed*1664525u+1013904223u;const unsigned row=(seed>>24)&7u;
+            for(int x=0;x<texture.getWidth();++x){
+                seed=seed*1664525u+1013904223u;
+                const unsigned v=(seed>>24)&15u;
+                const auto c=(v>7?Colours::white:Colours::black).withAlpha(static_cast<float>(row+v)*.0025f);
+                pixels.setPixelColour(x,y,c);
+            }
+        }
+        setInterceptsMouseClicks(false,false);setBufferedToImage(true);
+    }
     void setMotion(bool value){if(motion!=value){motion=value;repaint();}}
     void setLive(bool value){live=value;repaint();}
     void setProfileControls(bool value){profileControls=value;repaint();}
@@ -188,12 +225,17 @@ public:
         g.setGradientFill(shell);g.fillRect(0,0,860,510);
         ColourGradient body(colour(0x414952),0,3,colour(0x18232b),0,507,false);
         body.addColour(.13,colour(0x303a43));body.addColour(.58,colour(0x242e37));
-        g.setGradientFill(body);g.fillRect(3,3,854,504);
+        g.setGradientFill(body);g.fillRect(3,3,854,504);g.drawImageAt(texture,3,3);
         g.setColour(Colours::white.withAlpha(.14f));g.drawHorizontalLine(1,1,859);
         g.setColour(Colours::black.withAlpha(.40f));g.drawRect(0,0,860,510,1);
-        plate({4,4,852,35},0x58636d,0x222c34,3);plate({8,85,844,204},0x343e47,0x1a252d,6);
+        g.setColour(colour(0x10191f));g.fillRoundedRectangle(4,4,852,35,4);
+        plate({6,5,848,32},0x58636d,0x222c34,3);
+        g.setColour(colour(0x10191f));g.fillRoundedRectangle(8,85,844,204,7);
+        plate({10,87,840,200},0x343e47,0x1a252d,6);
+        g.setColour(Colours::white.withAlpha(.09f));g.drawHorizontalLine(88,18,842);
         g.setColour(Colours::black.withAlpha(.28f));g.fillRoundedRectangle(198,93,464,188,9);
-        plate({198,90,464,188},0x09141b,0x52616a,9);
+        g.setColour(colour(0x050b0f));g.fillRoundedRectangle(196,88,468,192,11);
+        plate({198,90,464,188},0x0a1116,0x52616a,9);
         plate({202,94,456,180},0x17313a,0x09171e,7);
         g.setColour(Colours::white.withAlpha(.10f));g.drawRoundedRectangle(202,94,456,180,7,.8f);
         plate({343,294,175,24},0x111a22,0x1c2730,5);
@@ -211,7 +253,8 @@ public:
             }
             plate({16,376,828,65},0x18232d,0x101b24,7);
         }
-        plate({186,448,488,51},0x0c161e,0x26343d,5);
+        g.setColour(colour(0x060d12));g.fillRoundedRectangle(186,448,488,51,5);
+        plate({188,450,484,47},0x101c24,0x293943,3);
         // No simulated signal levels in an offline editor.
         plate({675,54,157,5},0x111a22,0x111a22,2);
         plate({675,72,157,5},0x111a22,0x111a22,2);
@@ -275,6 +318,7 @@ private:
         g.setColour(sub);g.drawText("PITCH HISTORY / 2.4 s",478,112,164,13,Justification::centredRight);
     }
     bool motion=false,live=false,profileControls=false;MeterFrame meter{};
+    Image texture;
     std::array<MeterFrame,72> history{};
     std::size_t historyCount=0,historyNext=0;
 };
@@ -366,14 +410,21 @@ public:
     void presentMeter(MeterFrame next){
         chassis.setMeter(next);
         const bool voiced=next.active&&next.voiced&&std::isfinite(next.hz)&&next.hz>0&&next.note>=0&&next.note<=127;
-        const int input=voiced?(roundToInt(69.f+12.f*std::log2(next.hz/440.f))%12+12)%12:-1;
-        const int target=voiced?next.note%12:-1;
+        const int input=inputDisplay_.update(voiced?(roundToInt(69.f+12.f*std::log2(next.hz/440.f))%12+12)%12:-1,next.active);
+        const int target=targetDisplay_.update(voiced?next.note%12:-1,next.active);
         for(int n=0;n<12;++n)if(auto* b=piano[static_cast<std::size_t>(n)]){
             const bool a=input==n,t=target==n;
             auto& props=b->getProperties();
-            if(static_cast<bool>(props.getWithDefault("liveInput",false))!=a||static_cast<bool>(props.getWithDefault("liveTarget",false))!=t){
-                props.set("liveInput",a);props.set("liveTarget",t);b->repaint();
-            }
+            const auto approach=[&](const char* id,bool on){
+                const float old=static_cast<float>(props.getWithDefault(id,0.f));
+                float value=next.active?old+(on?1.f-old:-old)*(on?.72f:.38f):0.f;
+                if(value<.012f)value=0.f;if(value>.988f)value=1.f;
+                props.set(id,value);return std::abs(value-old)>.001f;
+            };
+            const bool changedInput=approach("inputLight",a),changedTarget=approach("targetLight",t);
+            const bool changed=static_cast<bool>(props.getWithDefault("liveInput",false))!=a||static_cast<bool>(props.getWithDefault("liveTarget",false))!=t;
+            if(changed){props.set("liveInput",a);props.set("liveTarget",t);}
+            if(changed||changedInput||changedTarget)b->repaint();
         }
     }
     std::size_t displayedMeterFrames()const noexcept{return chassis.displayedFrames();}
@@ -699,6 +750,7 @@ private:
     ImageComponent dragGhost;Rectangle<int> ghostOrigin{};
     TextButton* fxMaster=nullptr;
     std::array<TextButton*,12> piano{};
+    dsp::DisplayNote inputDisplay_,targetDisplay_;
     struct FxWidgets {TextButton* select=nullptr;TextButton* power=nullptr;Slider* mix=nullptr;FxDragHandle* handle=nullptr;TextButton* menu=nullptr;};
     std::array<FxWidgets,7> fxWidgets{};
     std::vector<std::unique_ptr<Component>> owned;std::vector<std::pair<Component*,Rectangle<int>>> placements;

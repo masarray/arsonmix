@@ -58,21 +58,25 @@ jobs:
           ref: 91ad83ae34a81e0833b1a2b0866f54846370ae53
           path: third_party/JUCE
           persist-credentials: false
-      - name: Obtain pinned Digital Numbers font and OFL notice
+      - name: Obtain pinned Doto Black font and OFL notice
         shell: pwsh
         run: |
           $root = Join-Path $env:GITHUB_WORKSPACE 'rappson-assets'
           New-Item -ItemType Directory -Force $root | Out-Null
-          $base = 'https://raw.githubusercontent.com/google/fonts/e860dd8502bff9c68f345ed29e82fe929038f4d6/ofl/digitalnumbers'
-          Invoke-WebRequest "$base/DigitalNumbers-Regular.ttf" -OutFile (Join-Path $root 'DigitalNumbers-Regular.ttf')
+          $base = 'https://raw.githubusercontent.com/google/fonts/2c982e6bdf88fefbe9e34e78695d8e9e02d788ec/ofl/doto'
+          Invoke-WebRequest "$base/Doto%5BROND%2Cwght%5D.ttf" -OutFile (Join-Path $root 'Doto-variable.ttf')
           Invoke-WebRequest "$base/OFL.txt" -OutFile (Join-Path $root 'OFL.txt')
-          if ((git hash-object --no-filters (Join-Path $root 'DigitalNumbers-Regular.ttf')).Trim() -ne 'd6017caef77c8df2a3e05473c7e4f1bade486f06') { throw 'FONT_HASH_MISMATCH' }
-          if ((git hash-object --no-filters (Join-Path $root 'OFL.txt')).Trim() -ne '52cd964d95dd073917bf6f5f48be770310550fb0') { throw 'FONT_LICENSE_HASH_MISMATCH' }
+          if ((git hash-object --no-filters (Join-Path $root 'Doto-variable.ttf')).Trim() -ne 'ed8f0db9fb890c570b558941201d1504483f5ebc') { throw 'FONT_HASH_MISMATCH' }
+          if ((git hash-object --no-filters (Join-Path $root 'OFL.txt')).Trim() -ne 'e0b8ec15325ee3a8500cf29df4c19e36372f180b') { throw 'FONT_LICENSE_HASH_MISMATCH' }
+          python -m pip install --disable-pip-version-check --no-deps fonttools==4.59.2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -c "from fontTools.ttLib import TTFont; from fontTools.varLib.instancer import instantiateVariableFont; f=instantiateVariableFont(TTFont('rappson-assets/Doto-variable.ttf'),{'wght':900,'ROND':0},inplace=True); assert 'fvar' not in f and f['OS/2'].usWeightClass==900; f.save('rappson-assets/Doto-Black.ttf')"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Fast FIELD build — Release x64 VST3 only
         id: field_build
         shell: pwsh
         run: |
-          cmake -S tools/rappson -B build-rappson -G "Visual Studio 17 2022" -A x64 -DRAPPSON_BUILD_PREVIEW=ON -DRAPPSON_BUILD_VST3=ON "-DJUCE_ROOT=$env:GITHUB_WORKSPACE/third_party/JUCE" "-DRAPPSON_DIGITAL_FONT=$env:GITHUB_WORKSPACE/rappson-assets/DigitalNumbers-Regular.ttf"
+          cmake -S tools/rappson -B build-rappson -G "Visual Studio 17 2022" -A x64 -DRAPPSON_BUILD_PREVIEW=ON -DRAPPSON_BUILD_VST3=ON "-DJUCE_ROOT=$env:GITHUB_WORKSPACE/third_party/JUCE" "-DRAPPSON_DIGITAL_FONT=$env:GITHUB_WORKSPACE/rappson-assets/Doto-Black.ttf"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build build-rappson --config Release --target RappSon_VST3 --parallel 2
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -85,9 +89,9 @@ jobs:
           Copy-Item LICENSE-NOTICE.txt rappson-licences/ArSonMix-notice.txt
           Copy-Item third_party/JUCE/LICENSE.md rappson-licences/JUCE-LICENSE.md
           Copy-Item third_party/JUCE/modules/juce_audio_processors_headless/format_types/VST3_SDK/LICENSE.txt rappson-licences/VST3-MIT.txt
-          Copy-Item rappson-assets/OFL.txt rappson-licences/DigitalNumbers-OFL.txt
+          Copy-Item rappson-assets/OFL.txt rappson-licences/Doto-OFL.txt
           $sha = (git rev-parse HEAD).Trim()
-          @("Corresponding source: https://github.com/masarray/arsonmix/tree/$sha", "Build: tools/rappson/CMakeLists.txt and .github/workflows/rappson-isolated.yml", "JUCE modules pinned: https://github.com/juce-framework/JUCE/tree/91ad83ae34a81e0833b1a2b0866f54846370ae53", "Digital Numbers: https://github.com/google/fonts/tree/e860dd8502bff9c68f345ed29e82fe929038f4d6/ofl/digitalnumbers", "Engineering candidate; public distribution and physical acceptance not authorized by automated CI.") | Set-Content rappson-licences/CORRESPONDING-SOURCE.txt
+          @("Corresponding source: https://github.com/masarray/arsonmix/tree/$sha", "Build: tools/rappson/CMakeLists.txt and .github/workflows/rappson-isolated.yml", "JUCE modules pinned: https://github.com/juce-framework/JUCE/tree/91ad83ae34a81e0833b1a2b0866f54846370ae53", "Doto (OFL), static wght=900 ROND=0: https://github.com/google/fonts/tree/2c982e6bdf88fefbe9e34e78695d8e9e02d788ec/ofl/doto", "Engineering candidate; public distribution and physical acceptance not authorized by automated CI.") | Set-Content rappson-licences/CORRESPONDING-SOURCE.txt
       - name: Stage FIELD candidate with source and binary provenance
         shell: pwsh
         run: |

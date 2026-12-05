@@ -7,6 +7,7 @@
 #include "VocalQuality.h"
 #include "../../../engine/builtin_fx/HarmonyPitchSynchronous.h"
 #include "VoiceContinuity.h"
+#include "NoteDecision.h"
 #include <limits>
 
 namespace rappson::dsp {
@@ -38,6 +39,7 @@ public:
         for(auto& energy:energy_)energy.reset();
         formant_.reset();contour_.reset();transient_.reset();formantRatio_=1.f;
         time_=0;revision_=0;controlCount_=0;period_=0;correction_=0;noteAge_=0;targetNote_=-1;wasVoiced_=false;
+        noteDecision_.reset();unvoicedTicks_=0;unityMix_.init(0.f,alpha_);
         telemetry_={};histogram_={};learning_=false;pendingMidi_=false;plans_={};drains_={};heldMotion_=0;
         params_=PreviewPort().capture();configure(params_,true);prepared_=latency_>0;
     }
@@ -104,13 +106,22 @@ private:
         const auto o=tracker_.at(at);
         const bool voiced=o.hz>0&&o.confidence>=.84f;
         telemetry_.voiced=voiced;telemetry_.inputHz=voiced?o.hz:0;telemetry_.confidence=o.confidence;
-        if(!voiced){if(advanced_)contour_.reset();targetNote_=-1;noteAge_=0;correction_=0;wasVoiced_=false;telemetry_.targetNote=-1;telemetry_.correctionCents=0;return;}
+        if(!voiced){
+            noteDecision_.interrupt();
+            // Short confidence holes do not reset the musical correction
+            // state. Admission still stops immediately on every unvoiced tick.
+            if(++unvoicedTicks_>=12u){
+                unvoicedTicks_=12u;noteDecision_.reset();
+                if(advanced_)contour_.reset();
+                targetNote_=-1;noteAge_=0;correction_=0;wasVoiced_=false;
+            }
+            telemetry_.targetNote=-1;telemetry_.correctionCents=0;return;
+        }
+        unvoicedTicks_=0;
         period_=static_cast<float>(rate_)/o.hz;
         const float midi=69.f+12.f*std::log2(o.hz/440.f);
-        int target=nearestNote(midi,noteMask_);
-        // Hysteresis around note boundaries: avoid alternating two targets.
-        if(targetNote_>=0&&(noteMask_&(1u<<static_cast<unsigned>((targetNote_%12+12)%12)))&&
-           std::abs(midi-targetNote_)<=std::abs(midi-target)+.12f)target=targetNote_;
+        const int proposed=nearestNote(midi,noteMask_);
+        const int target=noteDecision_.update(midi,proposed,noteMask_,o.confidence,6u);
         const bool newNote=target!=targetNote_||!wasVoiced_;
         if(newNote)noteAge_=0;else noteAge_=std::min(noteAge_+controlPeriod_,static_cast<unsigned>(rate_*2.));
         targetNote_=target;wasVoiced_=true;
@@ -162,13 +173,20 @@ private:
             return rendered*gain;
         }
     };
-    struct VoicePlan {float ratio=1,resonance=1,delay=0,energyStrength=0,period=0;unsigned tail=0;bool valid=false,limited=false;};
+    struct VoicePlan {float ratio=1,resonance=1,delay=0,energyStrength=0,period=0,audibility=1;unsigned tail=0;bool valid=false,limited=false;};
     struct Drain {VoicePlan last{};std::uint64_t until=0;};
     VoicePlan plan(float semitones,float resonance,int voice)const noexcept {
         VoicePlan p{};p.resonance=resonance;
         p.delay=static_cast<float>(latency_)+(voice==2?static_cast<float>(rate_*.006):0.f);
         if(!telemetry_.voiced||period_<8.f||period_>3200.f)return p;
-        if(voice!=2&&std::abs(semitones)<.002f&&std::abs(resonance-1.f)<.002f)return p;
+        const bool neutral=std::abs(semitones)<.002f&&std::abs(resonance-1.f)<.002f;
+        // Keep the lead synthesis clock running through unity during tuning.
+        // Exact neutral PCM is retained when tuning/creative shift are off.
+        if(voice!=2&&neutral&&!(voice==0&&enabled(Param::tune)))return p;
+        if(voice==0&&enabled(Param::tune)&&std::abs(resonance-1.f)<.002f){
+            const float u=std::clamp(std::abs(semitones)/.015f,0.f,1.f);
+            p.audibility=u*u*(3.f-2.f*u);
+        }
         p.ratio=std::exp2(std::clamp(semitones,-12.f,12.f)/12.f);
         p.limited=std::abs(semitones)>12.f;
         if(!Shifter::completeEpochWindow(period_,p.ratio,p.delay)){
@@ -205,7 +223,12 @@ private:
         // Existing supported grains drain during a voiced/plan/mix edge.
         // For a disabled voice the envelope releases while its outer FX
         // mix already fades. Coverage zero is exact latency-aligned dry.
-        return seam.process(dry,tuned,ready,admit,coverage,1.f);
+        float audible=1.f;
+        if(voice==0){
+            unityMix_.target=admit?p.audibility:0.f;
+            audible=unityMix_.tick();
+        }
+        return seam.process(dry,tuned,ready,admit,coverage,audible);
     }
     Stereo sample(float l,float r,double bpm) noexcept {
         const auto wi=static_cast<std::size_t>(time_)&mask;
@@ -300,6 +323,8 @@ private:
     std::array<Drain,3> drains_{};
     std::array<VoiceEnergy,3> energy_{};
     float heldMotion_=0;
-    Smooth wet_,gain_,motionAmount_;
+    NoteDecision noteDecision_;
+    unsigned unvoicedTicks_=0;
+    Smooth wet_,gain_,motionAmount_,unityMix_;
 };
 }

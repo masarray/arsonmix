@@ -64,7 +64,7 @@ static void pitchContour(){
         tracker.push(harmonic(phase,.15f),i,3);
         if(i<12000||i%48u!=0u)continue;
         const double at=static_cast<double>(i)-1536.;
-        const auto a=tracker.nearestAtForOfflineTests(at),b=tracker.at(at);
+        const auto a=tracker.nearestAtForOfflineTests(at),b=tracker.interpolatedAtForOfflineTests(at);
         const bool va=a.hz>0&&a.confidence>=.84f,vb=b.hz>0&&b.confidence>=.84f;
         req(va==vb,"voicing decision preserved");
         if(!va)continue;

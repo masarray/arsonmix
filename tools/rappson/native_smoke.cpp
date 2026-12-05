@@ -123,6 +123,8 @@ int main() {
         editor.presentMeter({440.f,0.f,.2f,.2f,69,0,true,false,true});
         auto* aKey=editor.control("scale.a");
         REQUIRE_OR_FAIL(aKey&&static_cast<bool>(aKey->getProperties().getWithDefault("liveTarget",false))&&editor.displayedMeterFrames()==1&&p.capture()==maskBefore,63);
+        editor.presentMeter({466.16f,0.f,.2f,.2f,70,0,true,false,true});
+        REQUIRE_OR_FAIL(static_cast<bool>(aKey->getProperties().getWithDefault("liveTarget",false)),65);
         editor.presentMeter({});
         REQUIRE_OR_FAIL(!static_cast<bool>(aKey->getProperties().getWithDefault("liveTarget",false))&&editor.displayedMeterFrames()==0,64);
         motion->onClick();REQUIRE_OR_FAIL(!(xy->isVisible()||!motion->getToggleState()),15);
