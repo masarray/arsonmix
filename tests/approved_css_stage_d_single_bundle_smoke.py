@@ -146,9 +146,14 @@ async def main():
                     await page.locator("#tracks .strip[data-id='1'] [data-hw-kind='pfl']").click()
                     assert await page.locator("#tracks .strip[data-id='1'] [data-hw-kind='pfl']").get_attribute("aria-pressed")=="false"
                     await page.locator("#sofToggle").click()
+                # Opening SoundPad must not introduce a late stylesheet.
+                await page.get_by_role("button",name="SoundPad",exact=True).click()
+                await page.locator(".sp-pad:visible").first.wait_for()
+                assert await page.locator(".sp-pad-matrix").evaluate("e=>getComputedStyle(e).display")=="grid"
+                assert await page.locator('link[rel="stylesheet"]').count()==1
                 assert len(css_requests) == 1, (size,css_requests)
                 await page.close()
-                print("PASS Stage D one stylesheet / 17 requests eliminated:",
+                print("PASS Stage D one stylesheet including SoundPad:",
                       size,"CSS rules",stats["cssRules"])
         finally:
             await browser.close()

@@ -26,6 +26,12 @@ int main() {
         0x74,6,2,"original-instance","vendor-vst3-class|uid",
         "vst3-param-id-27","Stereo Width"};
     assert(Registry::valid(param));
+    Mapping pad{"pad-20","APP","","","TRIGGER_SOUND_PAD",0x7b,0};
+    pad.pad=19;
+    auto padPlan=armix::hotkey::NativeHotkeyCommandPlan::planRegistration(Registry::encode(pad),{},{});
+    assert(padPlan.error.isEmpty() && padPlan.mapping.pad==19);
+    pad.vk=0x20;assert(!Registry::valid(pad));
+    pad.vk=0x7b;pad.pad=20;assert(!Registry::valid(pad));
     Mapping decodedParam;
     assert(Registry::decode(Registry::encode(param),decodedParam));
     assert(decodedParam.catalogId==param.catalogId);
@@ -67,11 +73,29 @@ int main() {
     assert(!Registry::decode(brokenSlot,restoredSlot));
     auto invalid=mute;
     invalid.channelId="";assert(!Registry::valid(invalid));
-    invalid=mute;invalid.modifiers=4;assert(!Registry::valid(invalid));
-    invalid=mute;invalid.vk=0x7b;assert(!Registry::valid(invalid)); // F12 reserved
+    invalid=mute;invalid.modifiers=4;assert(Registry::valid(invalid));
+    invalid=mute;invalid.modifiers=0;assert(Registry::valid(invalid));
+    invalid=mute;invalid.vk=0x7b;assert(Registry::valid(invalid)); // F12 is no longer registered exclusively
+    invalid=mute;invalid.vk=0x87;assert(Registry::valid(invalid)); // F24
+    invalid=mute;invalid.vk=0x62;assert(Registry::valid(invalid)); // numpad
+    invalid=mute;invalid.vk=0x20;assert(Registry::valid(invalid)); // Space
+    invalid=mute;invalid.vk=0x10;assert(!Registry::valid(invalid)); // modifier alone
     invalid=mute;invalid.scope="APP";assert(!Registry::valid(invalid));
     invalid=mute;invalid.operation="DELETE_CHANNEL";assert(!Registry::valid(invalid));
-    invalid=mute;invalid.modifiers=10;assert(!Registry::valid(invalid)); // WIN key
+    invalid=mute;invalid.modifiers=10;assert(Registry::valid(invalid)); // Win + Ctrl
+    invalid=mute;invalid.modifiers=16;assert(!Registry::valid(invalid));
+    armix::hotkey::PressEdge edge;
+    assert(!edge.observe(true,true)); // held at activation
+    assert(!edge.observe(false,true));
+    assert(edge.observe(true,true));
+    assert(!edge.observe(true,true)); // held/auto-repeat
+    assert(!edge.observe(true,false)); // modifier change
+    assert(!edge.observe(true,true)); // no retrigger on modifier release
+    assert(!edge.observe(false,true));
+    assert(!edge.observe(true,false)); // wrong modifiers
+    assert(!edge.observe(true,true)); // still held
+    assert(!edge.observe(false,true));
+    assert(edge.observe(true,true));
     Mapping roundtrip;
     assert(Registry::decode(Registry::encode(mute),roundtrip));
     assert(roundtrip.channelId=="5"&&roundtrip.operation=="SET_MUTE");
@@ -87,7 +111,45 @@ int main() {
         assert(window!=nullptr);
         registry.attach(window);
         assert(registry.attached());
+        // Even a chord already reserved by another native app is accepted.
+        // No real keyboard injection; verify dispatch with a deterministic reader.
+        const bool reserved=::RegisterHotKey(window,1,MOD_CONTROL|MOD_SHIFT,0x77)!=0;
         assert(registry.upsert(mute).isEmpty());
+        if(reserved)::UnregisterHotKey(window,1);
+        int firedCount=0;
+        registry.setHandler([&](const Mapping& fired){
+            assert(fired.id=="m5");++firedCount;
+        });
+        bool held=false;
+        auto key=[&](int vk){return vk==mute.vk&&held;};
+        registry.pollKeys(6,key);
+        held=true;registry.pollKeys(6,key);registry.pollKeys(6,key);
+        assert(firedCount==1);
+        registry.setCaptureMode(true);registry.pollKeys(6,key);
+        assert(registry.captureMode()&&!registry.hasActiveBindings());
+        assert(!registry.reconcileCaptureFocus(true));
+        assert(registry.captureMode());
+        assert(registry.reconcileCaptureFocus(false)); // lost WebView blur
+        assert(!registry.captureMode()&&registry.hasActiveBindings());
+        assert(!registry.reconcileCaptureFocus(false));
+        registry.pollKeys(6,key);
+        assert(firedCount==1); // held on capture completion
+        held=false;registry.pollKeys(6,key);
+        held=true;registry.pollKeys(6,key);
+        assert(firedCount==2);
+        // Two independent registries can observe the same key without
+        // contention; no exclusive registration or synthetic key event.
+        Registry other(temp.getChildFile("other-app"));
+        other.activateSession(session);
+        other.attach(window);
+        assert(other.upsert(mute).isEmpty());
+        int otherCount=0;
+        other.setHandler([&](const Mapping& fired){assert(fired.id=="m5");++otherCount;});
+        held=false;registry.pollKeys(6,key);other.pollKeys(6,key);
+        held=true;registry.pollKeys(6,key);other.pollKeys(6,key);
+        assert(firedCount==3&&otherCount==1);
+        registry.setHandler({});
+        other.detach();
         assert(registry.upsert(panic).isEmpty());
         assert(registry.upsert(rack).isEmpty());
         assert(registry.upsert(slot).isEmpty());
@@ -126,6 +188,63 @@ int main() {
         // OS registration is currently unavailable until an HWND attaches.
         for(const auto& item:*entries.getArray())
             assert(item.getProperty("status","").toString()=="UNAVAILABLE");
+    }
+#endif
+
+#if defined(_WIN32)
+    // An inactive session can have the same chord as a newly registered
+    // global PANIC. Opening/importing/reloading must not dispatch both, and
+    // must not discard the session shortcut or block the workspace.
+    {
+        const auto home=temp.getChildFile("panic-priority");
+        auto sessionMute=mute;sessionMute.vk=panic.vk;sessionMute.modifiers=panic.modifiers;
+        const auto window=::CreateWindowExW(0,L"STATIC",L"ArSonMixPanicPriority",
+            WS_POPUP,0,0,1,1,nullptr,nullptr,::GetModuleHandleW(nullptr),nullptr);
+        assert(window!=nullptr);
+        {
+            Registry registry(home);registry.attach(window);
+            assert(registry.activateSession(session).isEmpty());
+            assert(registry.upsert(sessionMute).isEmpty());
+            assert(registry.activateSession("other-session").isEmpty());
+            assert(registry.upsert(panic).isEmpty());
+            assert(registry.activateSession(session).isEmpty());
+            auto check=[&](const juce::String& expected){
+                std::vector<juce::String> fired;
+                registry.setHandler([&](const Mapping& m){fired.push_back(m.id);});
+                bool down=false;
+                auto reader=[&](int vk){return vk==panic.vk&&down;};
+                registry.pollKeys(panic.modifiers,reader);
+                down=true;registry.pollKeys(panic.modifiers,reader);
+                assert(fired.size()==1&&fired.front()==expected);
+                registry.setHandler({});
+            };
+            auto rows=registry.snapshot().getProperty("entries",{});
+            assert(rows.getArray()->size()==2);
+            assert(rows.getArray()->getReference(0).getProperty("status","").toString()=="SHADOWED_BY_PANIC");
+            check(panic.id);
+            const std::vector<Mapping> imported{sessionMute};
+            assert(registry.activateSession(session,&imported).isEmpty());
+            check(panic.id);
+            assert(registry.sessionEntries().size()==1);
+        }
+        {
+            Registry registry(home);registry.attach(window);
+            assert(registry.activateSession(session).isEmpty());
+            std::vector<juce::String> fired;
+            registry.setHandler([&](const Mapping& m){fired.push_back(m.id);});
+            bool down=false;
+            auto reader=[&](int vk){return vk==panic.vk&&down;};
+            registry.pollKeys(panic.modifiers,reader);
+            down=true;registry.pollKeys(panic.modifiers,reader);
+            assert(fired.size()==1&&fired.back()==panic.id);
+            assert(registry.remove(panic.id).isEmpty());
+            registry.pollKeys(panic.modifiers,reader); // held when reactivated
+            assert(fired.size()==1);
+            down=false;registry.pollKeys(panic.modifiers,reader);
+            down=true;registry.pollKeys(panic.modifiers,reader);
+            assert(fired.size()==2&&fired.back()==sessionMute.id);
+        }
+        ::DestroyWindow(window);
     }
 #endif
 
@@ -182,12 +301,15 @@ int main() {
                 .getProperty("value",{})));
     assert(!static_cast<bool>(channel.getProperty("controls",{})
                 .getProperty("mute",{}))); // never optimistic native mutation
-    // Pure registration admission strips extra WebView fields and overrides a
-    // forged client session without touching native state or OS registration.
+    // Registration is tied to the expected session; a stale WebView cannot
+    // retarget a shortcut to a different Show with reused ChannelIds.
     auto forged=Registry::encode(largeMute);
     forged.getDynamicObject()->setProperty("sessionId","wrong-session");
     forged.getDynamicObject()->setProperty("unexpectedField","ignore-me");
     auto planned=Planner::planRegistration(forged,accepted,session);
+    assert(planned.error=="HOTKEY_SESSION_CHANGED");
+    forged.getDynamicObject()->setProperty("sessionId",session);
+    planned=Planner::planRegistration(forged,accepted,session);
     assert(planned.error.isEmpty());
     assert(planned.mapping.sessionId==session);
     assert(planned.mapping.channelId==largeId);
@@ -195,6 +317,12 @@ int main() {
     auto malformed=juce::var(new juce::DynamicObject());
     assert(Planner::planRegistration(malformed,accepted,session).error==
            "INVALID_HOTKEY_MAPPING");
+    assert(Planner::planRegistration(forged,accepted,"").error==
+           "HOTKEY_SESSION_CHANGED");
+    forged.getDynamicObject()->setProperty("sessionId","");
+    assert(!Planner::sessionExpectationMatches(forged,session));
+    assert(Planner::sessionExpectationMatches(forged,""));
+    assert(Planner::planRegistration(forged,accepted,session).error.isEmpty());
     assert(Planner::planRegistration(forged,accepted,"").error==
            "INVALID_HOTKEY_MAPPING");
     auto panicPlan=Planner::planRegistration(Registry::encode(panic),{},session);
@@ -222,6 +350,24 @@ int main() {
            "HOTKEY_FX_INSTANCE_NOT_ADMITTED");
     assert(Planner::dispatch(staleSlot,accepted,session,true,44).kind==
            Planner::Kind::ignore);
+    // Same exact instance moved within its channel: old positional hint
+    // does not redirect to the replacement at slot 2 or disable the mapping.
+    juce::Array<juce::var> moved;
+    moved.add(inserts.getReference(2));moved.add(inserts.getReference(0));
+    moved.add(inserts.getReference(1));
+    channel.getDynamicObject()->setProperty("inserts",juce::var(moved));
+    power=Planner::dispatch(largeSlot,accepted,session,true,49);
+    assert(power.kind==Planner::Kind::action);
+    assert(power.request.getProperty("slot",-1)==juce::var(0));
+    assert(power.request.getProperty("insertId","").toString()=="original-instance");
+    assert(!static_cast<bool>(power.request.getProperty("value",{})));
+    const auto reassign=Planner::planRegistration(Registry::encode(largeSlot),accepted,session);
+    assert(reassign.error.isEmpty()&&reassign.mapping.slot==0);
+    moved.add(inserts.getReference(2)); // duplicate token must not be guessed
+    channel.getDynamicObject()->setProperty("inserts",juce::var(moved));
+    assert(Planner::dispatch(largeSlot,accepted,session,true,50).kind==Planner::Kind::ignore);
+    assert(Planner::registrationError(Registry::encode(largeSlot),accepted)=="HOTKEY_FX_INSTANCE_NOT_ADMITTED");
+    channel.getDynamicObject()->setProperty("inserts",juce::var(inserts));
     auto badGraph=accepted;
     auto capsOff=juce::var(new juce::DynamicObject());
     capsOff.getDynamicObject()->setProperty("callbackOwnsChannelIds",false);

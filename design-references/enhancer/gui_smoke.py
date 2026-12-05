@@ -23,7 +23,8 @@ with sync_playwright() as pw:
   assert page.locator(".led-segment").count()==126
   assert page.locator("#amount .lit").count()==14
   assert page.evaluate("""()=>{const r=[...document.querySelectorAll('.tone .knob')].map(e=>e.getBoundingClientRect());return r.every((x,i)=>!i||x.left>=r[i-1].right)}""")
-  assert page.evaluate("""()=>{const a=document.querySelector('#power').getBoundingClientRect(),b=document.querySelector('#close').getBoundingClientRect();return Math.abs(b.left-a.right-10)<.6}""")
+  # The current canonical built-in FX caption owner defines 24px square keys, 4px gap.
+  assert page.evaluate("""()=>{const a=document.querySelector('#power').getBoundingClientRect(),b=document.querySelector('#close').getBoundingClientRect(),g=document.querySelector('.armix-fx-caption-pair').getBoundingClientRect();return Math.abs(b.left-a.right-4)<.6&&[a.width,a.height,b.width,b.height].every(v=>Math.abs(v-24)<.6)&&Math.abs(g.width-52)<.6}""")
   def fits():
    assert page.evaluate("""()=>[...document.querySelectorAll('.lcd-recess,.meter-recess')].every(e=>{const r=e.getBoundingClientRect();return [...e.querySelectorAll('output')].every(o=>{const q=document.createRange();q.selectNodeContents(o);const b=q.getBoundingClientRect();return b.left>=r.left-.6&&b.right<=r.right+.6})})""")
   fits()

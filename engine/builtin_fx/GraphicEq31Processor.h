@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
+#include "NativeMidiScalarOwner.h"
 #include "GraphicEq31Core.h"
 #include "FxSpsc.h"
 #include "../core/RealtimeNativeFxControl.h"
@@ -22,7 +23,7 @@
 namespace armix::builtin_fx {
 
 class GraphicEq31Processor final : public juce::AudioProcessor,
-                                   public armix::mixer::RealtimeNativeFxControl {
+                                   public armix::mixer::RealtimeNativeFxControl, public NativeMidiScalarOwner {
 public:
     static constexpr const char* catalogIdentity="armix.builtin.graphic-eq31.v1";
     static constexpr int stateMagic=0x47455131; // GEQ1, independent of PEQ
@@ -78,7 +79,7 @@ public:
         // Regular single-band JUCE edits remain lock-free. A 31-band user
         // preset publishes one bounded even/odd generation so the audio
         // callback cannot observe a partially recalled EQ curve.
-        if(!ready_)return;
+        if(!ready_||midiAudioHold_.load(std::memory_order_acquire))return;
         const auto before=presetWriteSeq_.load(std::memory_order_acquire);
         if((before&1u)!=0u)return;
         std::array<float,GraphicEq31Core::bandCount> values{};
@@ -95,13 +96,23 @@ public:
         // The completed callback, NOT a WebView click, ACKs a native edit.
         // All parameters were published by CONTROL before the request token;
         // audio has now consumed the same atomic snapshot without allocating.
-        std::uint64_t requestId=0;
-        if(completionGeq_.canPush() && queuedGeq_.pop(requestId))
-            (void)completionGeq_.push({requestId,true});
+        GeqEdit edit{};
+        if(completionGeq_.canPush()&&queuedGeq_.pop(edit)){
+            bool applied=true;
+            if(edit.fence){
+                applied=edit.fence->load(std::memory_order_acquire)==edit.generation;
+                if(applied){
+                    if(edit.index==GraphicEq31Core::bandCount)rtLevelDb_.store(edit.db,std::memory_order_release);
+                    else applied=core_.setGain(edit.index,edit.db);
+                    if(applied)midiAudioHold_.store(true,std::memory_order_release);
+                }
+            }
+            (void)completionGeq_.push({edit.id,applied});
+        }
     }
     void sealForRealtime() noexcept override {published_=true;}
     bool stateSnapshotQuiescent() const noexcept override {
-        return ready_&&controlEditsSettled()&&
+        return ready_&&controlEditsSettled()&&!midiAudioHold_.load(std::memory_order_acquire)&&
                (presetWriteSeq_.load(std::memory_order_acquire)&1u)==0u &&
             queuedGeq_.empty() && completionGeq_.empty();
     }
@@ -111,7 +122,7 @@ public:
         // pending ACK always uses the ordinary DSP path, including tails.
         if(!ready_||frames<=0||!core_.flatSettled()||levelGain_.isSmoothing()||
            levelGain_.getCurrentValue()!=1.f||levelGain_.getTargetValue()!=1.f||
-           lastLevelDb_!=0.f||!queuedGeq_.empty()||!completionGeq_.empty())return false;
+           lastLevelDb_!=0.f||midiAudioHold_.load(std::memory_order_acquire)||!queuedGeq_.empty()||!completionGeq_.empty())return false;
         const auto before=presetWriteSeq_.load(std::memory_order_acquire);
         if(before&1u)return false;
         for(auto* value:bandValues_)
@@ -225,6 +236,7 @@ public:
     bool setBandsFromPreset(
             const std::array<float,GraphicEq31Core::bandCount>& values,
             float levelDb=0.f) {
+        if(midiPending())return false;
         for(const auto db:values)
             if(!std::isfinite(db)||db < -12.f||db > 12.f)return false;
         if(!std::isfinite(levelDb)||levelDb< -24.f||levelDb>6.f)return false;
@@ -242,39 +254,74 @@ public:
     // on the realtime thread. Band/Output edits use the same APVTS target
     // cache as native/editor factory recall, preserving legacy .smix states.
     bool queueBandEdit(std::size_t index,float db,std::uint64_t requestId) {
-        if(!ready_||requestId==0||index>=GraphicEq31Core::bandCount||
+        if(midiPending()||!ready_||requestId==0||index>=GraphicEq31Core::bandCount||
            !std::isfinite(db)||db<-12.f||db>12.f||!queuedGeq_.canPush())
             return false;
         setBandFromUi(index,db);
-        return trackControlEdit(queuedGeq_.push(requestId));
+        return trackControlEdit(queuedGeq_.push({requestId}));
     }
     bool queueOutputEdit(float db,std::uint64_t requestId) {
-        if(!ready_||requestId==0||!std::isfinite(db)||
+        if(midiPending()||!ready_||requestId==0||!std::isfinite(db)||
            db<-24.f||db>6.f||!queuedGeq_.canPush())return false;
         setLevelFromUi(db);
-        return trackControlEdit(queuedGeq_.push(requestId));
+        return trackControlEdit(queuedGeq_.push({requestId}));
     }
     bool queueCurveEdit(
             const std::array<float,GraphicEq31Core::bandCount>& bands,
             float outputDb,std::uint64_t requestId) {
-        if(!ready_||requestId==0||!queuedGeq_.canPush()||
+        if(midiPending()||!ready_||requestId==0||!queuedGeq_.canPush()||
            !setBandsFromPreset(bands,outputDb))return false;
-        return trackControlEdit(queuedGeq_.push(requestId));
+        return trackControlEdit(queuedGeq_.push({requestId}));
     }
     bool pollCompletion(Completion& result) noexcept {
-        return settleControlEdit(completionGeq_.pop(result));
+        if(!completionGeq_.pop(result))return false;
+        if(midiEdit_.id&&result.requestId==midiEdit_.id){
+            if(result.applied){
+                setParameter(midiEdit_.index==GraphicEq31Core::bandCount?juce::String("levelDb"):paramId(midiEdit_.index),midiEdit_.db);
+                midiAudioHold_.store(false,std::memory_order_release);
+            }
+            midiEdit_={};(void)settleControlEdit(true);
+            (void)settleMidiScalar(result.requestId,result.applied);
+            return false;
+        }
+        return settleControlEdit(true);
     }
+    size_t midiCount()const noexcept override{return GraphicEq31Core::bandCount+1;}
+    bool midiNativeReady()const noexcept override{return isReady();}
+    bool midiNativeQuiescent()const noexcept override{return stateSnapshotQuiescent();}
+    std::optional<MidiScalarSpec> midiSpec(size_t i)const noexcept override{
+        static constexpr std::array<std::string_view,31> ids{{
+"band0","band1","band2","band3","band4","band5","band6","band7","band8","band9","band10","band11","band12","band13","band14","band15","band16","band17","band18","band19","band20","band21","band22","band23","band24","band25","band26","band27","band28","band29","band30"
+        }};
+        if(i<ids.size())return MidiScalarSpec{ids[i],graphicEq31Labels[i],-12,12,false,241};
+        if(i==ids.size())return MidiScalarSpec{"levelDb","Output Level",-24,6,false,301};
+        return {};
+    }
+    double midiRaw(size_t i)const noexcept override{
+        if(i<GraphicEq31Core::bandCount)return bandValues_[i]->load(std::memory_order_acquire);
+        return i==GraphicEq31Core::bandCount?acceptedLevelDb():0.;
+    }
+    void serviceMidiScalar()noexcept override{if(midiPending()){Completion ignored{};(void)pollCompletion(ignored);}}
+protected:
+    bool midiSubmit(size_t i,double raw,uint64_t request,const std::atomic<uint64_t>* fence,uint64_t generation)noexcept override{
+        if(!midiSpec(i)||!queuedGeq_.canPush())return false;
+        const auto db=static_cast<float>(std::round(raw*10.)/10.);
+        GeqEdit edit{request,i,db,fence,generation};
+        if(!trackControlEdit(queuedGeq_.push(edit)))return false;
+        midiEdit_=edit;return true;
+    }
+public:
     float acceptedLevelDb() const noexcept {
         return levelValue_->load(std::memory_order_acquire);
     }
     void setLevelFromUi(float db) {
-        if(std::isfinite(db)&&db>=-24.f&&db<=6.f)
+        if(!midiPending()&&std::isfinite(db)&&db>=-24.f&&db<=6.f)
             setParameter("levelDb",db);
     }
     juce::AudioProcessorValueTreeState& parameters() noexcept {return params_;}
     float observedPeak() const noexcept {return peak_.load(std::memory_order_relaxed);}
     void setBandFromUi(std::size_t index,float db) {
-        if(index<GraphicEq31Core::bandCount&&std::isfinite(db)&&db>=-12.f&&db<=12.f)
+        if(!midiPending()&&index<GraphicEq31Core::bandCount&&std::isfinite(db)&&db>=-12.f&&db<=12.f)
             setParameter(paramId(index),db);
     }
     void setFlatFromUi() {
@@ -315,7 +362,10 @@ private:
     float lastLevelDb_=0.f;
     std::atomic<float> peak_{0.f};
     std::atomic<std::uint32_t> presetWriteSeq_{0u};
-    FxSpsc<std::uint64_t,16> queuedGeq_{};
+    struct GeqEdit {uint64_t id=0;size_t index=0;float db=0;const std::atomic<uint64_t>* fence=nullptr;uint64_t generation=0;};
+    FxSpsc<GeqEdit,16> queuedGeq_{};
+    GeqEdit midiEdit_{};
+    std::atomic<bool> midiAudioHold_{false};
     FxSpsc<Completion,16> completionGeq_{};
     bool published_=false,ready_=false;
 };

@@ -100,11 +100,14 @@ inline bool prepareNativeReverbReturnConversion(std::uint64_t epoch,
         DynamicChannelFxLeaseBank::Fault::none)return false;
     next=std::move(roster);nextBank=std::move(prepared);created=id;return true;
 }
+// Legacy .armix contains CH1 rack and mix, not a hardware session.
+struct LegacyPresetMix final {float gain=1.f,pan=0.f;bool mute=false;};
 inline bool prepareNativeFxRackReplacement(std::uint64_t epoch,std::uint64_t revision,
         std::uint64_t rosterRevision,const DynamicChannelRoster& prior,
         const DynamicChannelFxLeaseBank& bank,ChannelId target,
         std::vector<DynamicChannelFxLeaseBank::Lease> inserts,bool bypass,
-        DynamicChannelRoster& next,DynamicChannelFxLeaseBank& nextBank) {
+        DynamicChannelRoster& next,DynamicChannelFxLeaseBank& nextBank,
+        const LegacyPresetMix* presetMix=nullptr) {
     const auto* row=prior.find(target);
     if(!row||bank.epoch()!=epoch||bank.revision()!=revision||
        revision==std::numeric_limits<std::uint64_t>::max()||
@@ -123,6 +126,10 @@ inline bool prepareNativeFxRackReplacement(std::uint64_t epoch,std::uint64_t rev
     }
     DynamicChannelRoster roster;
     if(!prepareRackCatalogReplacement(prior,rosterRevision,target,catalogs,roster))return false;
+    // Mutate only the unpublished candidate, preserving unrelated controls.
+    if(presetMix&&(row->role!=ChannelRole::input||
+       !roster.rememberLiveMix(target,presetMix->gain,presetMix->pan)||
+       !roster.rememberLiveMuteSolo(target,presetMix->mute,row->solo)))return false;
     DynamicChannelFxLeaseBank prepared;
     if(DynamicChannelFxLeaseBank::replaceOwnedRack(epoch,revision+1,bank,target,
          row->format,std::move(inserts),bypass,prepared)!=DynamicChannelFxLeaseBank::Fault::none)

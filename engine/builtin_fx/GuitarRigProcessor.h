@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
+#include "NativeMidiScalarOwner.h"
 #include "guitar/GuitarRigCore.h"
 #include "FxSpsc.h"
 #include "../core/RealtimeNativeFxControl.h"
@@ -16,7 +17,7 @@
 // captures and NeuralAmpModeler are NOT silently embedded or represented.
 namespace armix::builtin_fx {
 class GuitarRigProcessor final : public juce::AudioProcessor,
-    public armix::mixer::RealtimeNativeFxControl {
+    public armix::mixer::RealtimeNativeFxControl, public NativeMidiScalarOwner {
 public:
     static constexpr const char* catalogIdentity="armix.builtin.guitar-rig.v1";
     static constexpr std::uint32_t stateMagic=0x47525831; // GRX1
@@ -65,6 +66,7 @@ public:
             pending_.fetch_sub(1,std::memory_order_release);
             lastCompletion_={stale.requestId,stale.program,false,stale.bank};
         }
+        abandonMidiScalarStopped();
         fadeLeft_=0;
         fullyBypassed_=false;
         ready_=maxBlock>=16&&maxBlock<=8192&&
@@ -132,6 +134,7 @@ public:
     void consumeRealtimeEdits() noexcept override {
         Edit next{};
         if(!ready_||fadeLeft_>0||!completed_.canPush()||!queued_.pop(next))return;
+        if(next.fence&&next.fence->load(std::memory_order_acquire)!=next.generation){(void)completed_.push({next.requestId,next.program,false,next.bank});return;}
         // An immutable program is prepared by CONTROL before publication.
         // Reuse compatible delay/envelope history; unmodified filters are
         // not restarted cold every time the player adjusts a small knob.
@@ -154,15 +157,15 @@ public:
     }
     bool queueProgram(const armix::guitarfx::Program& program,
                       std::uint64_t requestId,
-                      std::uint8_t bank=useCurrentBank) noexcept {
+                      std::uint8_t bank=useCurrentBank,const std::atomic<uint64_t>* fence=nullptr,uint64_t generation=0) noexcept {
         const auto selected=bank==useCurrentBank?activeBank_:bank;
-        if(selected>1 ||!ready_||!requestId||!std::isfinite(rate_)||
+        if((!fence&&midiPending())||selected>1 ||!ready_||!requestId||!std::isfinite(rate_)||
            !armix::guitarfx::GuitarRigCore::supportsProgram(program))
             return false;
         Edit next{};
         next.requestId=requestId;
         next.program=program;
-        next.bank=selected;
+        next.bank=selected;next.fence=fence;next.generation=generation;
         if(!next.prepared.prepare(rate_,program))return false;
         // CONTROL publishes outstanding intent before AUDIO can see a packet.
         // This closes the pop->ACK gap in stateSnapshotQuiescent(); .smix
@@ -182,11 +185,69 @@ public:
                 bankPrograms_[next.bank]=next.program;
                 activeBank_=next.bank;
             }
-            lastCompletion_=next;
             pending_.fetch_sub(1,std::memory_order_release);
+            if(settleMidiScalar(next.requestId,next.applied)){if(next.applied)++midiProgramRevision_;}
+            else lastCompletion_=next;
         }
     }
+    size_t midiCount()const noexcept override{return 11;}
+    bool midiNativeReady()const noexcept override{return isReady();}
+    bool midiNativeQuiescent()const noexcept override{return stateSnapshotQuiescent();}
+    std::optional<MidiScalarSpec> midiSpec(size_t i)const noexcept override{
+        static constexpr std::array<MidiScalarSpec,11> specs{{
+            {"gate.threshold","Gate Threshold",0,1,false,0},
+            {"gate.hold","Gate Hold",0,1,false,0},
+            {"gate.release","Gate Release",0,1,false,0},
+            {"drive.amount","Drive Amount",0,1,false,0},
+            {"amp.gain","Amp Gain",0,1,false,0},
+            {"amp.tone","Amp Tone",0,1,false,0},
+            {"amp.volume","Amp Volume",0,1,false,0},
+            {"gate.enabled","Gate Enable",0,1,false,2},
+            {"drive.enabled","Drive Enable",0,1,false,2},
+            {"amp.enabled","Amp Enable",0,1,false,2},
+            {"cab.enabled","Cab Enable",0,1,false,2},
+        }};
+        return i<specs.size()?std::optional<MidiScalarSpec>{specs[i]}:std::nullopt;
+    }
+    double midiRaw(size_t i)const noexcept override{
+        switch(i){
+            case 0:return accepted_.blocks[0].values[0];
+            case 1:return accepted_.blocks[0].values[1];
+            case 2:return accepted_.blocks[0].values[2];
+            case 3:return accepted_.blocks[1].values[0];
+            case 4:return accepted_.blocks[2].values[0];
+            case 5:return accepted_.blocks[2].values[1];
+            case 6:return accepted_.blocks[2].values[2];
+            case 7:return accepted_.blocks[0].enabled;
+            case 8:return accepted_.blocks[1].enabled;
+            case 9:return accepted_.blocks[2].enabled;
+            case 10:return accepted_.blocks[3].enabled;
+            default:return 0;
+        }
+    }
+    void serviceMidiScalar()noexcept override{if(midiPending())serviceCompletions();}
+protected:
+    bool midiSubmit(size_t i,double raw,uint64_t request,const std::atomic<uint64_t>* fence,uint64_t generation)noexcept override{
+        auto p=accepted_;
+        switch(i){
+            case 0:p.blocks[0].values[0]=float(raw);break;
+            case 1:p.blocks[0].values[1]=float(raw);break;
+            case 2:p.blocks[0].values[2]=float(raw);break;
+            case 3:p.blocks[1].values[0]=float(raw);break;
+            case 4:p.blocks[2].values[0]=float(raw);break;
+            case 5:p.blocks[2].values[1]=float(raw);break;
+            case 6:p.blocks[2].values[2]=float(raw);break;
+            case 7:p.blocks[0].enabled=raw>=.5;break;
+            case 8:p.blocks[1].enabled=raw>=.5;break;
+            case 9:p.blocks[2].enabled=raw>=.5;break;
+            case 10:p.blocks[3].enabled=raw>=.5;break;
+            default:return false;
+        }
+        return queueProgram(p,request,useCurrentBank,fence,generation);
+    }
+public:
     Completion lastCompletion() const noexcept {return lastCompletion_;}
+    uint64_t midiProgramRevision()const noexcept{return midiProgramRevision_;}
     std::uint8_t activeBank() const noexcept {return activeBank_;}
     const armix::guitarfx::Program& acceptedBankProgram(
             std::uint8_t bank) const noexcept {
@@ -303,7 +364,7 @@ private:
         std::uint64_t requestId=0;
         armix::guitarfx::Program program{};
         armix::guitarfx::GuitarRigCore prepared{};
-        std::uint8_t bank=0;
+        std::uint8_t bank=0;const std::atomic<uint64_t>* fence=nullptr;uint64_t generation=0;
     };
     armix::guitarfx::GuitarRigCore core_{};
     armix::guitarfx::GuitarRigCore beforeSwitch_{};
@@ -313,6 +374,7 @@ private:
     // CONTROL increments before publish and retires only on ACK/cancel.
     // Tracks the in-flight gap between queue pop and completed_.push.
     std::atomic<std::uint32_t> pending_{0};
+    uint64_t midiProgramRevision_=0;
     std::uint64_t requestSerial_=0; // CONTROL only
     int fadeLeft_=0; // audio-owned
     bool fullyBypassed_=false; // AUDIO callback only, host bypass hint

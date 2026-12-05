@@ -149,6 +149,72 @@ inline void run() {
     blocks[1].deviceLease=202;
     require(!plan.assemble(epoch+1,frames,blocks,virtualFrame) &&
             virtualFrame.count==0,"changed primary render epoch invalidates all");
-    std::puts("IO2_NATIVE_GRAPH_PASS: A+B PCM -> ChannelId -> BUS FX once -> MAIN; stale B isolated");
+    // Same-epoch FX/PDC edits must carry the qualified namespace. A missing
+    // map argument used to drop it and silence both devices on next render.
+    struct DelayedFx {
+        m::ChannelId source,bus;
+        std::array<float,7> left{},right{};
+        std::size_t position=0;
+        int busCalls=0;
+        static void process(void* context,m::ChannelId id,float* l,float* r,int n) noexcept {
+            auto& self=*static_cast<DelayedFx*>(context);
+            if(id==self.bus){++self.busCalls;return;}
+            if(id!=self.source)return;
+            for(int i=0;i<n;++i){
+                std::swap(l[i],self.left[self.position]);
+                std::swap(r[i],self.right[self.position]);
+                self.position=(self.position+1)%self.left.size();
+            }
+        }
+        static int latency(void* context,m::ChannelId id) noexcept {
+            return id==static_cast<DelayedFx*>(context)->source?7:0;
+        }
+    };
+    auto owner=std::make_shared<DelayedFx>();
+    owner->source=b;owner->bus=bus;
+    const auto fxPlan=[&](std::uint64_t rev){
+        m::DynamicNativeSessionPublisher::FxPlan p;
+        p.owner=owner;p.context=owner.get();p.render=&DelayedFx::process;
+        p.deviceEpoch=epoch;p.graphRevision=rev;p.latency=&DelayedFx::latency;
+        return p;
+    };
+    // Real delayed B processor; A's direct branch must get seven samples
+    // of graph PDC, not an extra clock bridge or second FX invocation.
+    const auto changed=native.commit(roster,accepted,1,epoch,epoch,false,
+        fxPlan(2),false,true);
+    require(changed.ok()&&changed.revision==2&&native.latencySamples(epoch,2)==7,
+        "qualified input map survives armed FX/PDC publication");
+    a2.fill(0);b0.fill(0);b7.fill(0);
+    require(render(fxCalls)&&owner->busCalls==1&&fxCalls==3,"single accepted FX owner");
+    a2[32]=.2f;b0[32]=.4f;b7[32]=.6f;
+    require(render(fxCalls)&&owner->busCalls==2,"qualified PDC impulse render");
+    require(near(l[32],0)&&near(r[32],0)&&near(l[39],.2f*center+.4f)&&
+            near(r[39],.2f*center+.6f),"A and delayed B align at common bus sample");
+    // Retain both PDC delay history and exact device map across the boundary.
+    a2.fill(0);b0.fill(0);b7.fill(0);
+    a2[frames-2]=.2f;b0[frames-2]=.4f;b7[frames-2]=.6f;
+    require(render(fxCalls),"cross-boundary impulse queued");
+    require(native.canRetimeLatency(epoch,2),"same-map graph can retime PDC");
+    const auto continuous=native.commit(roster,accepted,2,epoch,epoch,false,
+        fxPlan(3),false,true,nullptr,nullptr,true);
+    require(continuous.ok()&&continuous.revision==3,"continuous same-map FX edit");
+    a2.fill(0);b0.fill(0);b7.fill(0);
+    require(render(fxCalls)&&owner->busCalls==4,"one render after graph swap");
+    require(near(l[5],.2f*center+.4f)&&near(r[5],.2f*center+.6f),
+        "qualified swap retains cross-block delay history");
+    auto wrong=accepted;
+    wrong.sources[1].inputL=0;
+    require(!native.commit(roster,wrong,3,epoch,epoch,true,fxPlan(4),false,true).ok()&&
+        native.acceptedRevision()==3,"ordinal-only remap cannot inherit verified device map");
+    require(!native.setPhysicalSource(epoch,3,b,0,1,true),"ordinal patch remains prohibited");
+    // A legacy dense input buffer must not bypass the map's device lease.
+    const float* unqualified[]{a0.data(),a2.data(),b0.data(),b7.data()};
+    require(!native.render(epoch,unqualified,4,l.data(),r.data(),frames,false,
+        [](m::ChannelId,float*,float*,int) noexcept {}),"unqualified PCM cannot bypass accepted map");
+    blocks[1].admitted=false;
+    a2[32]=.2f;b0[32]=.9f;b7[32]=.9f;
+    require(render(fxCalls)&&owner->busCalls==5,"B failure after PDC edit leaves A running");
+    require(near(l[39],.2f*center)&&near(r[39],.2f*center),"stale B silent, A still aligned");
+    std::puts("IO2_NATIVE_GRAPH_PASS: A+B PCM -> ChannelId -> BUS FX once -> MAIN; stale B isolated; PDC history and source leases retained");
 }
 } // namespace armix::io2_graph_test

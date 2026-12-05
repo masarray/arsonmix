@@ -3,6 +3,7 @@
 #include "ChannelCompressor.h"
 #include "CompressorMeterMath.h"
 #include "FxSpsc.h"
+#include "NativeMidiScalarOwner.h"
 #include "../core/RealtimeNativeFxControl.h"
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <atomic>
@@ -13,7 +14,7 @@
 // lifecycle. No side thread, extra callback, FFT, lookahead or audio buffer.
 namespace armix::builtin_fx {
 class ChannelCompressorProcessor final : public juce::AudioProcessor,
-    public armix::mixer::RealtimeNativeFxControl {
+    public armix::mixer::RealtimeNativeFxControl, public NativeMidiScalarOwner {
 public:
     static constexpr const char* catalogIdentity="armix.builtin.channel-compressor.v1";
     struct Completion {
@@ -88,21 +89,74 @@ public:
     void consumeRealtimeEdits() noexcept override {
         Edit edit{};
         if(!ready_||!completion_.canPush()||!queued_.pop(edit))return;
-        const bool applied=core_.applyPrepared(edit.packet);
+        const bool applied=(!edit.fence||edit.fence->load(std::memory_order_acquire)==edit.generation)&&core_.applyPrepared(edit.packet);
         (void)completion_.push({edit.requestId,edit.packet.settings,applied});
     }
     // Single message-thread producer. The callback only copies prepared data.
     bool queueSettings(const CompressorSettings& s,std::uint64_t id) noexcept {
+        if(midiPending())return false;
+        return submitSettings(s,id,nullptr,0);
+    }
+private:
+    bool submitSettings(const CompressorSettings& s,std::uint64_t id,const std::atomic<uint64_t>* fence,uint64_t generation) noexcept {
         if(!ready_||!id)return false;
-        Edit edit{};edit.requestId=id;
+        Edit edit{};edit.requestId=id;edit.fence=fence;edit.generation=generation;
         if(!ChannelCompressor::prepareEdit(s,rate_,edit.packet))return false;
         return trackControlEdit(queued_.push(edit));
     }
+public:
     bool pollCompletion(Completion& c) noexcept {
         if(!completion_.pop(c))return false;
         if(c.applied)accepted_=c.settings;
-        return settleControlEdit(true);
+        (void)settleControlEdit(true);
+        if(settleMidiScalar(c.requestId,c.applied))return false;
+        return true;
     }
+    size_t midiCount()const noexcept override{return 7;}
+    bool midiNativeReady()const noexcept override{return isReady();}
+    bool midiNativeQuiescent()const noexcept override{return stateSnapshotQuiescent();}
+    std::optional<MidiScalarSpec> midiSpec(size_t i)const noexcept override{
+        static constexpr std::array<MidiScalarSpec,7> specs{{
+            {"threshold","Threshold",-60,0,false},
+            {"ratio","Ratio",1,20,true},
+            {"attack","Attack",0.1,100,true},
+            {"release","Release",10,2000,true},
+            {"knee","Knee",0,24,false},
+            {"makeup","Makeup",-12,24,false},
+            {"mix","Mix",0,1,false},
+        }};
+        if(i>=specs.size())return {};
+        return specs[i];
+    }
+    double midiRaw(size_t i)const noexcept override{
+        switch(i){
+            case 0:return accepted_.thresholdDb;
+            case 1:return accepted_.ratio;
+            case 2:return accepted_.attackMs;
+            case 3:return accepted_.releaseMs;
+            case 4:return accepted_.kneeDb;
+            case 5:return accepted_.makeupDb;
+            case 6:return accepted_.mix;
+            default:return 0;
+        }
+    }
+    void serviceMidiScalar()noexcept override{if(midiPending()){Completion ignored{};(void)pollCompletion(ignored);}}
+protected:
+    bool midiSubmit(size_t i,double raw,uint64_t request,const std::atomic<uint64_t>* fence,uint64_t generation)noexcept override{
+        CompressorSettings next=accepted_;
+        switch(i){
+            case 0:next.thresholdDb=static_cast<float>(raw);break;
+            case 1:next.ratio=static_cast<float>(raw);break;
+            case 2:next.attackMs=static_cast<float>(raw);break;
+            case 3:next.releaseMs=static_cast<float>(raw);break;
+            case 4:next.kneeDb=static_cast<float>(raw);break;
+            case 5:next.makeupDb=static_cast<float>(raw);break;
+            case 6:next.mix=static_cast<float>(raw);break;
+            default:return false;
+        }
+        return submitSettings(next,request,fence,generation);
+    }
+public:
     [[nodiscard]] CompressorSettings acceptedSettings() const noexcept {return accepted_;}
     [[nodiscard]] double acceptedSampleRate() const noexcept {return rate_;}
     [[nodiscard]] float observedGainReductionDb() const noexcept {
@@ -161,7 +215,7 @@ public:
         (void)restoreUnpublishedState(data,size);
     }
 private:
-    struct Edit {std::uint64_t requestId=0;ChannelCompressor::PreparedEdit packet{};};
+    struct Edit {std::uint64_t requestId=0;ChannelCompressor::PreparedEdit packet{};const std::atomic<uint64_t>* fence=nullptr;uint64_t generation=0;};
     ChannelCompressor core_{};
     FxSpsc<Edit,32> queued_{};
     FxSpsc<Completion,32> completion_{};

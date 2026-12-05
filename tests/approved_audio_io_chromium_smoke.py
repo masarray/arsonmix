@@ -39,6 +39,7 @@ def verify_custom_input(page,out):
     # Mixer + Anti Noiz may subscribe to the same real JUCE event.
     assert page.evaluate("()=>window.__nativeListenerCount('arMixConsoleSnapshot')") >= 2
     state=snapshot()
+    state["workspaceGeneration"]="0"
     state["productionCallbackLive"]=True
     state["device"].update(backend="ASIO",captureDevice="Test ASIO",playbackDevice="Test ASIO",
         enabledInputs=[0,2,3],inputEndpoints=[
@@ -103,16 +104,15 @@ def verify_custom_input(page,out):
     right=row.get_by_label("CH03 R pin",exact=True)
     left.select_option("3")
     right.select_option("3")
-    apply=row.get_by_role("button",name="Apply",exact=True)
+    apply=row.get_by_role("button",name="Set stereo pair",exact=True,include_hidden=True)
     assert apply.is_disabled(),"same physical pin must never become stereo"
     right.select_option("0")
     assert apply.is_enabled()
-    # A named preset resolves to the exact same verified physical choice.
-    select.select_option("preset:fixture-1")
-    assert apply.is_enabled()
-    assert row.locator('[data-draft="true"]').count()==2
     assert page.evaluate("()=>window.__actions.filter(x=>x.action==='routingNativeSourcePatch').length")==0
-    apply.click()
+    # A complete named preset is applied immediately, without an extra click.
+    select.select_option("preset:fixture-1")
+    assert apply.is_hidden()
+    assert row.locator('[data-mark="L"]').count()==0
     req=page.evaluate("()=>window.__actions.filter(x=>x.action==='routingNativeSourcePatch').at(-1)")
     assert req and req["channelId"]==SOURCE and req["mode"]=="STEREO",req
     assert (req["left"],req["right"])==(3,0),req
@@ -277,6 +277,15 @@ def verify_logical_inputs(page,out):
     emit(page,"arMixLogicalInputAck",{"requestId":assign["requestId"],"ok":False,"error":"fixture reject"})
     assert page.get_by_label("Logical input port",exact=True).is_enabled()
     assert page.get_by_label("Logical input channel",exact=True).locator("option[value='"+SOURCE+"']").inner_text().find("Live Vocal")==-1
+    # Simulate an accepted same-graph remap. Publication updates the
+    # logical binding immediately, while callback readback completes later.
+    ref={"channelId":SOURCE,"portId":portid,"state":"PENDING"}
+    state["logicalInputRegistry"]={"revision":"6","ports":[port],"references":[ref]}
+    emit(page,"arMixConsoleSnapshot",state)
+    assert "Switching input" in select.locator("option[value='"+portid+"']").inner_text()
+    ref["state"]="RESOLVED"
+    emit(page,"arMixConsoleSnapshot",state)
+    assert "Switching input" not in select.locator("option[value='"+portid+"']").inner_text()
     assert not errors,errors
 
 def verify_bus_remap(page,out):
@@ -312,15 +321,13 @@ def verify_bus_remap(page,out):
     assert len(choices)==2 and any(x.startswith("OUT 5/6") for x in choices),choices
     assert not any(x.startswith(("OUT 3/4","OUT 7/8")) for x in choices),choices
     select.select_option(label=next(x for x in choices if x.startswith("OUT 5/6")))
-    assert main.locator('[data-draft="true"]').count()==4
-    apply=main.get_by_role("button",name="Apply",exact=True)
-    apply.click()
+    assert main.locator('[data-draft="true"]').count()==0
     dialog=page.get_by_role("dialog",name="Remap bus output")
     assert dialog.is_visible()
     assert not page.evaluate("()=>window.__actions.some(x=>x.action==='routingPhysicalBusOutput')")
     dialog.get_by_role("button",name="Cancel",exact=True).click()
     assert not page.evaluate("()=>window.__actions.some(x=>x.action==='routingPhysicalBusOutput')")
-    apply.click()
+    select.select_option(label=next(x for x in choices if x.startswith("OUT 5/6")))
     state["device"]["outputArmed"]=False
     state["operatorOutputMuted"]=True
     emit(page,"arMixConsoleSnapshot",state)
@@ -331,7 +338,6 @@ def verify_bus_remap(page,out):
     emit(page,"arMixConsoleSnapshot",state)
     select=main.get_by_label("MAIN assignment",exact=True)
     select.select_option(label=next(x for x in select.locator("option").all_text_contents() if x.startswith("OUT 5/6")))
-    apply.click()
     dialog.get_by_role("button",name="Remap output",exact=True).click()
     req=page.evaluate("()=>window.__actions.filter(x=>x.action==='routingPhysicalBusOutput').at(-1)")
     assert req and req["bus"]=="MAIN" and req["confirmed"] is True,req
@@ -356,6 +362,36 @@ def verify_bus_remap(page,out):
     assert any(x.startswith("OUT 1/2") for x in choices),choices
     assert not any(x.startswith(("OUT 5/6","OUT 7/8")) for x in choices),choices
     assert not page.evaluate("()=>window.__actions.some(x=>x.action==='audioDeviceApply')")
+
+    # Separate explicit PDC choice with exactly the same hardware pairs.
+    state["monitorTiming"]={"policy":"INDEPENDENT_MONITOR","mainSamples":48,
+        "monitorSamples":0,"potentialSaving":48}
+    emit(page,"arMixConsoleSnapshot",state)
+    local=page.get_by_role("button",name="Align MONITOR only",exact=True)
+    assert local.is_disabled(), "timing policy cannot implicitly stop armed outputs"
+    state["device"]["outputArmed"]=False
+    state["operatorOutputMuted"]=True
+    emit(page,"arMixConsoleSnapshot",state)
+    local.click()
+    timing=page.get_by_role("dialog",name="Monitor timing",exact=True)
+    assert timing.is_visible() and "MAIN and independent outputs" in timing.inner_text()
+    timing.get_by_role("button",name="Apply timing",exact=True).click()
+    req=page.evaluate("()=>window.__actions.filter(x=>x.action==='routingMonitorTiming').at(-1)")
+    assert req["policy"]=="MONITOR_ONLY_ALIGNED" and req["main"]==[4,5] and req["monitor"]==[2,3]
+    emit(page,"arMixMonitorTimingAck",{"requestId":req["requestId"],"ok":True,"revision":"3"})
+    assert "Singer low latency" in page.locator("[data-monitor-timing-value]").inner_text()
+    state["graph"]["revision"]="3"
+    state["mixerSession"]["routeRevision"]="3"
+    state["physicalBusOutputObserved"]=False
+    state["monitorTiming"]={"policy":"MONITOR_ONLY_ALIGNED","mainSamples":48,
+        "monitorSamples":23,"potentialSaving":25}
+    emit(page,"arMixConsoleSnapshot",state)
+    assert local.is_disabled() and "awaiting callback" in page.locator("[data-monitor-timing-value]").inner_text()
+    state["physicalBusOutputObserved"]=True
+    emit(page,"arMixConsoleSnapshot",state)
+    assert "MONITOR aligned only" in page.locator("[data-monitor-timing-value]").inner_text()
+    assert "awaiting callback" not in page.locator("[data-monitor-timing-value]").inner_text()
+    assert not page.evaluate("()=>window.__actions.some(x=>['audioDeviceApply','monitor'].includes(x.action))")
     assert not errors,errors
 
 def verify_input_matrix_direct_patch(page,out):
@@ -369,8 +405,8 @@ def verify_input_matrix_direct_patch(page,out):
     state=snapshot()
     state["productionCallbackLive"]=True
     state["device"].update(backend="ASIO",captureDevice="Test ASIO",playbackDevice="Test ASIO",
-        enabledInputs=[0,1],inputEndpoints=[
-        {"id":"in:"+str(i),"port":i,"callback":i,"label":"Mic "+str(i+1),"active":True} for i in range(2)])
+        enabledInputs=[0,1,2,3],inputEndpoints=[
+        {"id":"in:"+str(i),"port":i,"callback":i,"label":"Mic "+str(i+1),"active":True} for i in range(4)])
     emit(page,"arMixConsoleSnapshot",state)
     open_verified_audio_io(page,state,"inputs")
     row=page.locator("[data-audio-input-grid] tbody tr").filter(has=page.get_by_label("CH03 assignment",exact=True))
@@ -385,16 +421,37 @@ def verify_input_matrix_direct_patch(page,out):
     state["mixerSession"].update(routeRevision="3",channels=copy.deepcopy(state["graph"]["channels"]))
     emit(page,"arMixConsoleSnapshot",state)
     assert cell.get_attribute("data-mark") in ("L","M")
-    cell.click()
+    # Same-revision physical retarget: native target ACK plus independent
+    # control readback, while the crossfade receipt is still pending.
+    target=row.locator(".armix-patch-cell").nth(2)
+    target.click()
+    switch=page.evaluate("()=>window.__actions.filter(x=>x.action==='routingNativeSourcePatch').at(-1)")
+    assert switch["requestId"]!=req["requestId"] and switch["mode"]==req["mode"],switch
+    # Capture pairs may overlap: the matrix intentionally supports 2+3,
+    # not merely even/odd physical output-style pairs.
+    assert 2 in (switch["left"],switch["right"]) and switch["left"]!=req["left"],switch
+    emit(page,"arMixNativeSourceAck",{"requestId":switch["requestId"],"channelId":SOURCE,"ok":True,
+        "graphRevision":"3","sourceSwitchTicket":"2"})
+    assert target.get_attribute("data-mark")=="","ACK alone cannot install a target"
+    state["graph"]["channels"][0]["source"]={"sourceFormat":switch["mode"],"portId":"in:"+str(switch["left"]),
+        **({"portIdRight":"in:"+str(switch["right"])} if switch["mode"]=="STEREO" else {}),
+        "requestedSwitchTicket":"2"}
+    state["mixerSession"].update(routeRevision="3",channels=copy.deepcopy(state["graph"]["channels"]))
+    emit(page,"arMixConsoleSnapshot",state)
+    assert target.get_attribute("data-mark") in ("L","R","M")
+    assert target.get_attribute("data-draft")=="true","callback pending is not PCM receipt"
+    assert target.is_enabled(),"accepted source target must not block subsequent input edits"
+    target.click()
     clear=page.evaluate("()=>window.__actions.filter(x=>x.action==='routingNativeSourcePatch').at(-1)")
-    assert clear["requestId"]!=req["requestId"] and clear["mode"]=="NONE",clear
-    assert cell.get_attribute("data-mark") in ("L","M")
+    assert clear["requestId"]!=switch["requestId"] and clear["mode"]=="NONE",clear
+    assert target.get_attribute("data-mark") in ("L","R","M")
     emit(page,"arMixNativeSourceAck",{"requestId":clear["requestId"],"channelId":SOURCE,"ok":True,"graphRevision":"4"})
     state["graph"]["revision"]="4"
     state["graph"]["channels"][0].pop("source",None)
     state["mixerSession"].update(routeRevision="4",channels=copy.deepcopy(state["graph"]["channels"]))
     emit(page,"arMixConsoleSnapshot",state)
     assert cell.get_attribute("data-mark")==""
+    assert target.get_attribute("data-mark")==""
 
 def verify_audio_io_shell(page, out, pin_count):
     page.add_init_script(NATIVE_EVENTS + """window.__JUCE__={backend:{
@@ -417,7 +474,10 @@ def verify_audio_io_shell(page, out, pin_count):
     open_verified_audio_io(page,state,"device")
     dialog = page.get_by_role("dialog", name="Audio hardware setup")
     close = page.get_by_role("button", name="Close Audio I/O")
+    from approved_floating_window_chromium_smoke import check_clip_and_recover
+    check_clip_and_recover(page,".armix-audio-dialog",".armix-audio-dialog .armix-audio-top")
     initial = dialog.bounding_box()
+    assert dialog.evaluate("""e=>{const s=getComputedStyle(e),b=getComputedStyle(document.querySelector('#tracks .strip'));return s.backgroundImage===b.backgroundImage&&s.backgroundColor===b.backgroundColor&&s.backgroundSize===b.backgroundSize&&s.backgroundSize.includes('256px 128px');}"""),"Native Audio I/O must share exact brushed chassis"
     for tab in ("Hardware Pins","Inputs","Outputs","Performance","Diagnostics","Audio Device"):
         page.get_by_role("tab", name=tab, exact=True).click()
         assert dialog.bounding_box() == initial, f"{tab} resized the Audio I/O shell"
@@ -456,14 +516,19 @@ def verify_output_matrix_direct_patch(page,out):
                           "label":"ASIO "+str(n+1),"active":True} for n in range(8)])
     state.update(physicalMainOutputs=[0,1],physicalMonitorOutputs=[],
         externalOutputs=[],externalRevision="2",physicalBusPatchSupported=True,
-        physicalBusOutputObserved=True,physicalBusSecondaryArmed=False,operatorOutputMuted=False)
+        physicalBusOutputObserved=True,physicalBusPatchPending=False,
+        physicalBusSecondaryArmed=False,operatorOutputMuted=False)
     emit(page,"arMixConsoleSnapshot",state)
     inventory=open_verified_audio_io(page,state,"routing")
     grid=page.locator("[data-audio-output-grid]")
+    assert grid.locator(".armix-custom-stereo").count()==0
+    assert grid.get_by_role("button",name="Set stereo pair",exact=True).count()==0
     emit(page,"arMixStatus",{"secondaryOutputReady":True,"secondaryOutputArmed":True,
         "secondaryOutputName":"Realtek HD Audio","secondaryOutputFault":False})
     assert "Realtek HD Audio" in grid.locator("[data-secondary-endpoint]").inner_text()
-    assert grid.get_by_label("MON / STREAM device").input_value()=="Realtek HD Audio"
+    assert grid.locator("[data-secondary-endpoint] td").first.inner_text()=="STREAM"
+    assert "MONITOR" not in grid.locator("tbody tr > td:first-child").all_inner_texts()
+    assert grid.get_by_label("STREAM playback device").input_value()=="Realtek HD Audio"
     assert page.get_by_label("MAIN secondary monitor output").input_value()=="Realtek HD Audio"
     row=grid.locator("tbody tr").filter(has=page.get_by_label("CH03 assignment",exact=True))
     cells=row.locator(".armix-patch-cell")
@@ -482,11 +547,38 @@ def verify_output_matrix_direct_patch(page,out):
     emit(page,"arMixConsoleSnapshot",state)
     assert cells.nth(2).get_attribute("data-mark")=="L"
     assert cells.nth(2).get_attribute("data-draft")=="false"
+    # Field reproduction: assignment remains valid but physical callback
+    # has no receipt while operator output is muted. Clear must not require
+    # Resume, source attachment, a new device setup, or an 8s timeout.
+    state["device"]["outputArmed"]=False
+    state["operatorOutputMuted"]=True
+    state["physicalBusOutputObserved"]=False
+    state["externalOutputs"][0]["status"]="PENDING"
+    emit(page,"arMixConsoleSnapshot",state)
+    assert cells.nth(3).is_enabled()
     cells.nth(3).click()
     assert cells.nth(2).get_attribute("data-mark")=="L","unassign must await native readback"
     remove=page.evaluate("()=>window.__actions.filter(x=>x.action==='routingExternalOutput').at(-1)")
     assert (remove["left"],remove["right"])==(-1,-1),remove
     emit(page,"arMixExternalOutputAck",{"requestId":remove["requestId"],"ok":True})
+    state["externalOutputs"]=[]
+    emit(page,"arMixConsoleSnapshot",state)
+    assert cells.nth(2).get_attribute("data-mark")==""
+    # Assign while muted, native ACK plus PENDING target readback (not
+    # audible PCM) must release row and every unrelated output selector.
+    cells.nth(2).click()
+    again=page.evaluate("()=>window.__actions.filter(x=>x.action==='routingExternalOutput').at(-1)")
+    assert again["requestId"]!=remove["requestId"] and (again["left"],again["right"])==(2,3)
+    emit(page,"arMixExternalOutputAck",{"requestId":again["requestId"],"ok":True})
+    state["externalOutputs"]=[{"channelId":SOURCE,"physicalLeft":2,"physicalRight":3,"status":"PENDING"}]
+    emit(page,"arMixConsoleSnapshot",state)
+    assert cells.nth(2).get_attribute("data-mark")=="L"
+    assert cells.nth(3).is_enabled(),"PCM observation cannot hold an accepted route transaction"
+    assert not page.evaluate("()=>window.__actions.some(x=>x.action==='monitor'&&x.value===true)")
+    row.get_by_label("CH03 assignment",exact=True).select_option(label="None")
+    final=page.evaluate("()=>window.__actions.filter(x=>x.action==='routingExternalOutput').at(-1)")
+    assert final["requestId"]!=again["requestId"] and (final["left"],final["right"])==(-1,-1)
+    emit(page,"arMixExternalOutputAck",{"requestId":final["requestId"],"ok":True})
     state["externalOutputs"]=[]
     emit(page,"arMixConsoleSnapshot",state)
     assert cells.nth(2).get_attribute("data-mark")==""
@@ -521,13 +613,12 @@ def verify_logical_outputs(page,out):
     title="Session logical outputs"
     page.get_by_text(title,exact=True).click()
     name=page.get_by_label("Logical output name",exact=True)
-    assert name.is_visible() and name.is_disabled()
-    # Close with a real mouse click, then reopen in the same task as the
-    # native mute readback that previously made the editor disappear.
+    assert name.is_visible() and name.is_enabled()
+    # Reopen on a fresh armed snapshot; metadata and individual external
+    # destinations do not require an operator STOP.
     page.get_by_text(title,exact=True).click()
     assert not name.is_visible()
-    state["device"]["outputArmed"]=False
-    state["operatorOutputMuted"]=True
+    state["physicalBusSecondaryArmed"]=True
     toggle_then_snapshot(page,title,state)
     assert name.is_visible() and name.is_enabled()
     name.fill("Stage Amp")
@@ -568,7 +659,7 @@ def verify_logical_outputs(page,out):
     page.get_by_role("button",name="Assign to channel",exact=True).click()
     page.get_by_role("dialog",name="Logical output").get_by_role("button",name="Apply output",exact=True).click()
     assign=page.evaluate("()=>window.__actions.filter(x=>x.action==='routingLogicalOutputEdit').at(-1)")
-    new_rev=str(int(rev)+1)
+    new_rev=rev # same PCM graph, local external target only
     emit(page,"arMixLogicalOutputAck",{"requestId":assign["requestId"],"ok":True,
         "logicalRevision":"4","graphRevision":new_rev})
     assert "Stage Amp" not in channel.locator("option[value='"+SOURCE+"']").inner_text()
@@ -584,6 +675,67 @@ def verify_logical_outputs(page,out):
     row=page.locator("[data-audio-output-grid] tbody tr").filter(has_text="CH03")
     assert row.get_by_label("CH03 assignment",exact=True).count()==0
     assert row.locator(".armix-patch-cell").nth(4).get_attribute("data-mark")=="L"
+    # Live disconnect and shared external edits remain available.
+    # Physical MAIN/MONITOR changes remain gated.
+    state["device"]["outputArmed"]=True
+    state["operatorOutputMuted"]=False
+    state["physicalBusSecondaryArmed"]=True
+    emit(page,"arMixConsoleSnapshot",state)
+    assert channel.is_enabled()
+    # Native replay protection survives WebView recreation. Preserve the
+    # accepted live state, reload only the presentation, and make CLEAR the
+    # first logical-I/O request of the new page (old serial would be 1 again).
+    assert not page.evaluate("()=>window.__actions.some(x=>x.action==='monitor'||x.action==='secondaryOutputEnable'||x.action==='audioDeviceApply')")
+    page.reload()
+    page.wait_for_function("()=>window.__ARMIX_NATIVE_M2__?.enabled")
+    emit(page,"arMixConsoleSnapshot",state)
+    open_verified_audio_io(page,state,"routing")
+    tools=page.locator("[data-audio-output-grid] [data-io-matrix-tools]")
+    if not tools.evaluate("(e)=>e.open"):
+        tools.locator(":scope > summary").click()
+    disclosure=page.get_by_text(title,exact=True)
+    if not disclosure.evaluate("(e)=>e.parentElement.open"):
+        disclosure.click()
+    assert channel.is_enabled()
+    channel.select_option(SOURCE)
+    page.get_by_label("Logical output port",exact=True).select_option(portid)
+    assert page.get_by_role("button",name="Assign to channel",exact=True).is_enabled()
+    assert page.get_by_role("button",name="Apply output pair",exact=True).is_enabled()
+    # A shared external alias remains editable; MAIN assignment does not.
+    other=next(c["id"] for c in state["graph"]["channels"] if c["id"]!=SOURCE and c["role"]=="INPUT")
+    state["logicalOutputRegistry"]["references"].append({"channelId":other,"portId":portid,"role":"EXTERNAL","state":"RESOLVED"})
+    state["logicalOutputRegistry"]["revision"]="5"
+    emit(page,"arMixConsoleSnapshot",state)
+    assert page.get_by_role("button",name="Apply output pair",exact=True).is_enabled()
+    assert page.get_by_role("button",name="Unbind port",exact=True).is_enabled()
+    mainid=next(c["id"] for c in state["graph"]["channels"] if c["role"]=="MAIN")
+    channel.select_option(mainid)
+    assert page.get_by_role("button",name="Assign to channel",exact=True).is_disabled()
+    channel.select_option(SOURCE)
+    state["logicalOutputRegistry"]["references"].pop()
+    state["logicalOutputRegistry"]["revision"]="6"
+    emit(page,"arMixConsoleSnapshot",state)
+    clear=page.get_by_role("button",name="Clear logical assignment",exact=True)
+    assert clear.is_enabled()
+    clear.click()
+    page.get_by_role("dialog",name="Logical output").get_by_role("button",name="Clear output",exact=True).click()
+    removed=page.evaluate("()=>window.__actions.filter(x=>x.action==='routingLogicalOutputEdit').at(-1)")
+    assert removed["operation"]=="CLEAR" and removed["channelId"]==SOURCE and removed["confirmed"] is True
+    assert removed["graphRevision"]==new_rev and removed["logicalRevision"]=="6"
+    assert removed["requestId"].startswith("logical-io-") and len(removed["requestId"])<=64
+    assert removed["requestId"]!=req["requestId"],"new WebView must not replay the old first request"
+    # A late ACK from the destroyed page cannot settle the new request.
+    emit(page,"arMixLogicalOutputAck",{"requestId":req["requestId"],"ok":False,"error":"old page ACK"})
+    assert clear.is_disabled() and "Stage Amp" in channel.locator("option[value='"+SOURCE+"']").inner_text()
+    emit(page,"arMixLogicalOutputAck",{"requestId":removed["requestId"],"ok":True,
+        "logicalRevision":"7","graphRevision":new_rev})
+    assert "Stage Amp" in channel.locator("option[value='"+SOURCE+"']").inner_text()
+    state["logicalOutputRegistry"]={"revision":"7","ports":[port],"references":[]}
+    state["externalOutputs"]=[]
+    emit(page,"arMixConsoleSnapshot",state)
+    assert "Stage Amp" not in channel.locator("option[value='"+SOURCE+"']").inner_text()
+    assert clear.is_disabled()
+    assert not page.evaluate("()=>window.__actions.some(x=>x.action==='monitor'||x.action==='secondaryOutputEnable'||x.action==='audioDeviceApply')")
     assert not page.evaluate("()=>window.__actions.some(x=>x.action==='routingPhysicalExternalOutput')")
     assert not errors,errors
 
@@ -680,6 +832,7 @@ def verify_additional_output(page,out):
     page.get_by_label("MAIN secondary monitor output").select_option("__armix_settings__")
     panel=page.get_by_role("dialog",name="Additional Output")
     assert panel.is_visible()
+    assert panel.evaluate("""e=>{const s=getComputedStyle(e),b=getComputedStyle(document.querySelector('#tracks .strip'));return s.backgroundImage===b.backgroundImage&&s.backgroundColor===b.backgroundColor&&s.backgroundSize===b.backgroundSize;}"""),"Additional Output chassis"
     assert page.evaluate("()=>typeof window.__arMixOpenAdditionalOutput")== "undefined"
     inventory_req=page.evaluate("()=>window.__actions.filter(a=>a.action==='secondaryOutputInventory').at(-1)")
     assert inventory_req["action"]=="secondaryOutputInventory"
@@ -845,7 +998,7 @@ def verify_main_monitor_shortcut(page,out):
     if latest and latest["requestId"]!=req["requestId"]:
         emit(page,"arMixSecondaryOutputInventory",{"requestId":latest["requestId"],
              "outputs":["CABLE Input","Speakers","USB DAC"]})
-    matrix_mon=page.get_by_label("MON / STREAM device",exact=True)
+    matrix_mon=page.get_by_label("STREAM playback device",exact=True)
     assert matrix_mon.input_value()=="USB DAC"
     matrix_mon.select_option("")
     stop=page.evaluate("()=>window.__actions.filter(a=>a.action==='secondaryOutputStop').at(-1)")
@@ -890,6 +1043,7 @@ def verify_independent_output(page,out,legacy_empty=False):
     page.goto((out/"index.html").as_uri())
     page.wait_for_function("()=>window.__ARMIX_NATIVE_M2__?.enabled")
     state=snapshot()
+    state["workspaceGeneration"]="0"
     state["productionCallbackLive"]=True
     state["device"].update(backend="ASIO",captureDevice="Test ASIO",playbackDevice="Test ASIO",
         outputArmed=True,enabledOutputs=[0,1],
@@ -909,6 +1063,39 @@ def verify_independent_output(page,out,legacy_empty=False):
     panel=page.get_by_role("dialog",name="Additional Output")
     req=page.evaluate("()=>window.__actions.at(-1)")
     emit(page,"arMixSecondaryOutputInventory",{"requestId":req["requestId"],"outputs":["CABLE Input"]})
+    if not legacy_empty:
+        # Actual GUI source assignment is independent of the physical pair,
+        # uses the accepted ChannelId, and waits for callback readback.
+        live.update(secondaryProgrammeSourceId="0",secondaryProgrammeSourceValid=True,
+                    secondaryProgrammeSourceApplied=True)
+        emit(page,"arMixStatus",live)
+        source=panel.get_by_label("Secondary programme source")
+        channel=next(ch for ch in state["graph"]["channels"] if ch["role"] in ("INPUT","GROUP","FX_RETURN"))
+        assert source.is_visible() and source.is_enabled() and source.input_value()=="0"
+        source.select_option(channel["id"])
+        source_req=page.evaluate("()=>window.__actions.at(-1)")
+        assert source_req["action"]=="secondaryOutputSource"
+        assert source_req["value"]=={"channelId":channel["id"],"deviceEpoch":state["device"]["epoch"],
+            "graphRevision":"2","rosterRevision":"2","workspaceGeneration":"0"}
+        assert source.input_value()=="0" and source.is_disabled()
+        emit(page,"arMixSecondaryOutputAck",{"requestId":source_req["requestId"],"action":source_req["action"],"ok":True})
+        assert source.is_disabled()
+        live.update(secondaryProgrammeSourceId=channel["id"],secondaryProgrammeSourceApplied=False)
+        emit(page,"arMixStatus",live)
+        assert source.input_value()==channel["id"] and source.is_disabled()
+        live["secondaryProgrammeSourceApplied"]=True
+        emit(page,"arMixStatus",live)
+        assert source.is_enabled() and source.input_value()==channel["id"]
+        assert panel.locator("[data-extra-mode]").inner_text()=="Independent programme"
+        assert panel.locator("[data-extra-mix]").is_disabled()
+        source.select_option("0")
+        restore=page.evaluate("()=>window.__actions.at(-1)")
+        assert restore["action"]=="secondaryOutputSource" and restore["value"]["channelId"]=="0"
+        emit(page,"arMixSecondaryOutputAck",{"requestId":restore["requestId"],"action":restore["action"],"ok":True})
+        live.update(secondaryProgrammeSourceId="0",secondaryProgrammeSourceApplied=True)
+        emit(page,"arMixStatus",live)
+        assert source.is_enabled() and source.input_value()=="0"
+        print("SECONDARY_PROGRAMME_SOURCE_READBACK_PASS",flush=True)
     button=panel.get_by_role("button",name="Separate headphone mix")
     assert button.is_enabled()
     button.click()
@@ -984,6 +1171,26 @@ def verify_independent_output(page,out,legacy_empty=False):
     # with no injected telemetry, timeout, or synthetic native action.
     assert mon.is_enabled() and mon.input_value()=="__armix_split__"
     assert page.evaluate("()=>window.__actions.length")==before
+    pfl=page.locator('#tracks .strip[data-id="1"] [data-action="cue"]')
+    assert pfl.is_disabled()
+    state["nativePfl"]={"available":True,"deviceEpoch":state["device"]["epoch"],
+        "graphRevision":state["graph"]["revision"],"eligible":[SOURCE],
+        "requested":"","applied":"","settled":True}
+    emit(page,"arMixConsoleSnapshot",state)
+    assert pfl.is_enabled() and pfl.get_attribute("aria-pressed")=="false"
+    pfl.click()
+    cue=page.evaluate("()=>window.__actions.at(-1)")
+    assert cue["action"]=="routingNativePfl" and cue["channelId"]==SOURCE and cue["enabled"] is True
+    assert pfl.is_disabled() and pfl.get_attribute("aria-pressed")=="false"
+    emit(page,"arMixNativePflAck",{"requestId":cue["requestId"],"ok":True})
+    assert pfl.is_disabled() and pfl.get_attribute("aria-pressed")=="false"
+    state["nativePfl"].update(requested=SOURCE,settled=False)
+    emit(page,"arMixConsoleSnapshot",state)
+    assert pfl.is_disabled() and pfl.get_attribute("aria-pressed")=="false"
+    state["nativePfl"].update(applied=SOURCE,settled=True)
+    emit(page,"arMixConsoleSnapshot",state)
+    assert pfl.is_enabled() and pfl.get_attribute("aria-pressed")=="true"
+    before=page.evaluate("()=>window.__actions.length")
     select_ribbon_workflow(page,"mixer")
     # Reproduce a transient admission lock on the entry button while SOF is
     # active. The real visible Return to Main must still escape locally.
@@ -996,6 +1203,16 @@ def verify_independent_output(page,out,legacy_empty=False):
     page.locator("#sofToggle").evaluate("el=>el.disabled=false")
     assert mon.is_enabled() and mon.input_value()=="__armix_split__"
     assert page.evaluate("()=>window.__actions.length")==before
+    assert pfl.is_enabled() and pfl.get_attribute("aria-pressed")=="true"
+    pfl.click()
+    clear=page.evaluate("()=>window.__actions.at(-1)")
+    assert clear["action"]=="routingNativePfl" and clear["enabled"] is False
+    # Readback-before-ACK must also settle without sending another intent.
+    state["nativePfl"].update(requested="",applied="",settled=True)
+    emit(page,"arMixConsoleSnapshot",state)
+    assert pfl.is_disabled()
+    emit(page,"arMixNativePflAck",{"requestId":clear["requestId"],"ok":True})
+    assert pfl.is_enabled() and pfl.get_attribute("aria-pressed")=="false"
     mon.select_option("__armix_settings__")
     panel.get_by_role("button",name="Use same mix").click()
     same=page.evaluate("()=>window.__actions.at(-1)")
@@ -1010,6 +1227,7 @@ def verify_independent_output(page,out,legacy_empty=False):
     emit(page,"arMixStatus",live)
     assert panel.get_by_role("button",name="Separate headphone mix").is_enabled()
     assert not panel.get_by_role("button",name="Edit headphone mix").is_visible()
+    assert pfl.is_disabled() and pfl.get_attribute("aria-pressed")=="false"
     # Re-enter Separate: no starter transaction and no change to the authored send.
     panel.get_by_role("button",name="Separate headphone mix").click()
     again=page.evaluate("()=>window.__actions.at(-1)")
@@ -1029,7 +1247,42 @@ def verify_independent_output(page,out,legacy_empty=False):
     assert panel.get_by_role("button",name="Edit headphone mix").is_enabled()
     assert any(e==monitor_edge for e in state["graph"]["edges"])
     assert page.evaluate("()=>window.__actions.filter(a=>a.action==='secondaryMonitorStarter').length")==int(legacy_empty)
-    assert page.evaluate("()=>window.__actions.filter(a=>['monitor','secondaryOutputArm'].includes(a.action)).length")==0
+    # A real operator can disconnect the Windows endpoint while split is
+    # active. MAIN must be recoverable to the original ASIO pins without
+    # re-enabling Windows or discarding the authored headphone sends.
+    panel.get_by_role("button",name="Disconnect").click()
+    stop=page.evaluate("()=>window.__actions.at(-1)")
+    assert stop["action"]=="secondaryOutputStop"
+    emit(page,"arMixSecondaryOutputAck",{"requestId":stop["requestId"],"action":stop["action"],"ok":True,"preferenceSaved":True})
+    live.update(secondaryOutputReady=False,secondaryOutputArmed=False,
+                secondaryOutputRecovering=False,secondaryOutputRecoveryName="",secondaryOutputName="")
+    emit(page,"arMixStatus",live)
+    restore=panel.get_by_role("button",name="Restore MAIN to ASIO")
+    assert restore.is_enabled()
+    restore.click()
+    recover=page.evaluate("()=>window.__actions.at(-1)")
+    assert recover["action"]=="secondaryOutputSplit" and recover["value"]["enabled"] is False
+    assert restore.is_disabled()
+    next_rev=str(int(next_rev)+1)
+    emit(page,"arMixSecondaryOutputAck",{"requestId":recover["requestId"],"action":recover["action"],
+        "ok":True,"graphRevision":next_rev,"resumeSecondary":False})
+    assert restore.is_disabled() # ACK alone cannot declare a new mapping
+    state.update(secondaryMainOnly=False,physicalMainOutputs=[0,1],
+                 physicalMonitorOutputs=[],physicalBusSecondaryArmed=False)
+    state["graph"]["revision"]=next_rev
+    state["mixerSession"]["routeRevision"]=next_rev
+    emit(page,"arMixConsoleSnapshot",state)
+    assert panel.locator("[data-extra-status]").inner_text().startswith("Verifying")
+    live["dryRoutingLab"].update(secondaryMainOnly=False,nativeBus={"graphRevision":next_rev})
+    emit(page,"arMixStatus",live)
+    # Same mix without an armed Windows destination hides the split action.
+    # Verify the real element too: hidden controls cannot be activated.
+    assert not panel.get_by_role("button",name="Separate headphone mix").is_visible()
+    assert panel.locator("[data-extra-mix]").is_disabled()
+    assert not panel.get_by_role("button",name="Edit headphone mix").is_visible()
+    assert not panel.locator("[data-extra-status]").inner_text().startswith("Verifying")
+    assert any(e==monitor_edge for e in state["graph"]["edges"])
+    assert page.evaluate("()=>window.__actions.filter(a=>['monitor','secondaryOutputArm','secondaryOutputEnable'].includes(a.action)).length")==0
     assert not errors,errors
 
 
@@ -1112,11 +1365,446 @@ def verify_custom_recovery_routes(page,out):
     assert dialog.is_visible() and dialog.count()==1
     assert not page.evaluate("()=>window.__actions.some(a=>a.action==='audioDeviceApply')")
 
+def verify_actionable_field_attention(page,out,screenshot=None):
+    page.clock.install()
+    page.add_init_script(NATIVE_EVENTS + """window.__actions=[];
+      window.__JUCE__={backend:{
+        emitEvent(name,payload){if(name==='arMixAction'||name==='arMixConsoleIntent')window.__actions.push({name,...payload});},
+        ...window.__nativeListenerMethods
+      }};""")
+    page.goto((out/"index.html").as_uri())
+    page.wait_for_function("()=>window.__ARMIX_NATIVE_M2__?.enabled")
+    state=snapshot()
+    state["productionCallbackLive"]=True
+    emit(page,"arMixConsoleSnapshot",state)
+    select_ribbon_workflow(page,"io")
+    out_field=page.locator('.strip.master select[data-field="output"]')
+    io=page.locator('.command-bar [data-native-io]')
+    mon=page.locator('.strip.master [data-main-monitor]')
+    assert out_field.count()==1 and io.count()==1 and mon.count()==1
+    assert out_field.get_attribute("data-armix-attention") is None
+    assert mon.get_attribute("data-armix-attention") is None
+    offline=copy.deepcopy(state)
+    offline["productionCallbackLive"]=False
+    offline["device"]["outputArmed"]=False
+    offline["graph"].update(revision="3",bindingState="NEEDS_REMAP")
+    offline["graph"]["capabilities"].update(callbackOwnsChannelIds=False,supportedOps=[])
+    offline["mixerSession"].update(routeRevision="3",bindingState="NEEDS_REMAP")
+    offline["secondaryOutputFault"]=True
+    emit(page,"arMixConsoleSnapshot",offline)
+    page.wait_for_function("()=>document.querySelector('.strip.master select[data-field=output]')?.dataset.armixAttention==='review'")
+    assert io.get_attribute("data-armix-attention")=="review"
+    assert mon.get_attribute("data-armix-attention") is None
+    assert "Open Audio I/O" in out_field.get_attribute("aria-description")
+    assert page.locator('.strip:not(.master) [data-armix-attention]').count()==0
+    assert out_field.evaluate("e=>getComputedStyle(e).outlineStyle")=="solid"
+    if screenshot: page.screenshot(path=screenshot)
+    io.click()
+    hint=page.locator("#armix-playback-attention")
+    assert hint.is_visible() and "then Apply" in hint.inner_text()
+    assert page.locator('[data-audio-field="playback"]').get_attribute("aria-describedby")== "armix-playback-attention"
+    assert not page.evaluate("()=>window.__actions.some(a=>a.action==='audioDeviceApply')")
+    page.locator("[data-audio-close]").click()
+    page.clock.run_for(2500)
+    emit(page,"arMixConsoleSnapshot",offline)
+    assert out_field.get_attribute("data-armix-attention")=="review"
+    page.clock.run_for(1600)
+    emit(page,"arMixConsoleSnapshot",offline)
+    assert out_field.get_attribute("data-armix-attention") is None
+    assert io.get_attribute("data-armix-attention") is None
+    assert "Open Audio I/O" in out_field.get_attribute("aria-description")
+    io.click() # remounting the dialog doesn't extend the episode
+    assert hint.is_visible()
+    assert page.locator('[data-audio-field="playback"]').get_attribute("data-armix-attention") is None
+    page.locator("[data-audio-close]").click()
+    state["graph"]["revision"]="4"
+    state["mixerSession"]["routeRevision"]="4"
+    emit(page,"arMixConsoleSnapshot",state)
+    page.wait_for_function("()=>!document.querySelector('.strip.master select[data-field=output]')?.dataset.armixAttention")
+    assert io.get_attribute("data-armix-attention") is None
+    # A fresh failure after confirmed recovery may pulse again. Clear it
+    # immediately on recovery, without waiting out the full four seconds.
+    offline["graph"]["revision"]="5"
+    offline["mixerSession"]["routeRevision"]="5"
+    emit(page,"arMixConsoleSnapshot",offline)
+    assert io.get_attribute("data-armix-attention")=="review"
+    state["graph"]["revision"]="6"
+    state["mixerSession"]["routeRevision"]="6"
+    state["device"]["outputArmed"]=False # a normal muted output is never an incident
+    emit(page,"arMixConsoleSnapshot",state)
+    assert io.get_attribute("data-armix-attention") is None
+    emit(page,"arMixStatus",{"secondaryOutputReady":False,
+      "secondaryOutputArmed":False,"secondaryOutputFault":True,"secondaryOutputName":"",
+      "dryRoutingLab":{"epoch":state["device"]["epoch"]}})
+    assert mon.get_attribute("data-armix-attention") is None
+    emit(page,"arMixStatus",{"secondaryOutputReady":False,"secondaryOutputArmed":False,
+      "secondaryOutputRecovering":True,"secondaryOutputName":"Stream Cable",
+      "dryRoutingLab":{"epoch":state["device"]["epoch"]}})
+    assert mon.get_attribute("data-armix-attention") is None
+    emit(page,"arMixStatus",{"secondaryOutputReady":False,"secondaryOutputArmed":False,
+      "secondaryOutputFault":True,"secondaryOutputName":"Stream Cable",
+      "dryRoutingLab":{"epoch":state["device"]["epoch"]}})
+    assert mon.get_attribute("data-armix-attention")=="fault"
+    assert "Disconnect" in mon.get_attribute("aria-description")
+    assert out_field.get_attribute("data-armix-attention") is None
+    emit(page,"arMixStatus",{"secondaryOutputReady":True,"secondaryOutputArmed":True,
+      "secondaryOutputFault":False,"secondaryOutputName":"Stream Cable",
+      "dryRoutingLab":{"epoch":state["device"]["epoch"]}})
+    assert mon.get_attribute("data-armix-attention") is None
+    assert not page.evaluate("""()=>window.__actions.some(a=>
+      a.name==="arMixConsoleIntent"||["audioDeviceApply","secondaryOutputStop","secondaryOutputArm","monitor"].includes(a.action))""")
+
+def verify_independent_field_attention(page,out):
+    page.clock.install()
+    page.add_init_script(NATIVE_EVENTS + """window.__actions=[];
+      window.__JUCE__={backend:{emitEvent(name,payload){
+        if(name==='arMixAction'||name==='arMixConsoleIntent')window.__actions.push({name,...payload});
+      },...window.__nativeListenerMethods}};""")
+    page.goto((out/"index.html").as_uri())
+    page.wait_for_function("()=>window.__ARMIX_NATIVE_M2__?.enabled")
+    state=snapshot()
+    state["productionCallbackLive"]=True
+    state["device"].update(backend="ASIO",captureDevice="Test ASIO",playbackDevice="Test ASIO",
+        outputArmed=True,enabledOutputs=list(range(8)),
+        outputEndpoints=[{"id":"out:"+str(n),"port":n,"callback":n,
+                          "label":"ASIO "+str(n+1),"active":True} for n in range(8)])
+    output={"channelId":SOURCE,"physicalLeft":4,"physicalRight":5,"status":"LIVE"}
+    state.update(physicalMainOutputs=[0,1],physicalMonitorOutputs=[],
+        externalOutputs=[output],externalRevision="2",physicalBusPatchSupported=True,
+        physicalBusOutputObserved=True,physicalBusPatchPending=False,
+        physicalBusSecondaryArmed=False,operatorOutputMuted=False)
+    ch=state["graph"]["channels"][0]
+    insert={"id":"owner-insert-2","catalogId":"Fixture.VST3","name":"Fixture VST3",
+            "bypassed":False,"editorFaulted":False,"runtimeFaulted":False}
+    ch.update(fxRackBypassed=False,inserts=[insert])
+    def publish():
+        state["mixerSession"]["channels"]=copy.deepcopy(state["graph"]["channels"])
+        emit(page,"arMixConsoleSnapshot",state)
+    publish()
+    fx=page.locator('button[data-action="openPlugin"]').filter(has_text="Fixture VST3")
+    strip=page.locator(".strip").filter(has=fx)
+    ext=strip.locator('[data-field="external"]')
+    power=strip.locator('[data-action="slotPower"][data-slot="0"]')
+    assert fx.count()==1 and ext.count()==1
+    assert fx.get_attribute("data-armix-attention") is None
+    assert ext.get_attribute("data-armix-attention") is None
+    output["status"]="NEEDS_REMAP"
+    insert["editorFaulted"]=True
+    publish()
+    assert fx.get_attribute("data-armix-attention")=="fault"
+    assert "audio processing remains independent" in fx.get_attribute("aria-description")
+    assert power.get_attribute("aria-pressed")=="true"
+    assert ext.get_attribute("data-armix-attention")=="review"
+    assert "choose a verified ASIO pair" in ext.get_attribute("aria-description")
+    assert ext.is_enabled() and fx.is_enabled()
+    assert page.locator('[data-armix-attention]').count()==2
+    page.clock.run_for(4100)
+    publish()
+    assert page.locator('[data-armix-attention]').count()==0
+    assert fx.evaluate("e=>e.style.getPropertyValue('color')")==""
+    assert "Retry the editor" in fx.get_attribute("aria-description")
+    # Unknown/missing FX metadata and a pin inventory mismatch without a
+    # native remap status cannot falsely rearm either episode.
+    del insert["editorFaulted"]
+    del insert["runtimeFaulted"]
+    output.update(status="LIVE",physicalLeft=20,physicalRight=21)
+    publish()
+    assert page.locator('[data-armix-attention]').count()==0
+    insert.update(editorFaulted=True,runtimeFaulted=False)
+    output["status"]="NEEDS_REMAP"
+    publish()
+    assert page.locator('[data-armix-attention]').count()==0
+    insert.update(editorFaulted=False,runtimeFaulted=False)
+    output.update(status="LIVE",physicalLeft=4,physicalRight=5)
+    publish()
+    assert fx.get_attribute("aria-description") is None
+    insert["editorFaulted"]=True
+    publish()
+    assert fx.get_attribute("data-armix-attention")=="fault"
+    assert ext.get_attribute("data-armix-attention") is None
+    assert page.evaluate("""()=>window.__actions.every(a=>
+      a.name!=="arMixConsoleIntent"&&
+      !["routingExternalOutput","routingFxEditor","audioDeviceApply","monitor"].includes(a.action))""")
+
+
+def verify_startup_audio_setup(page,out,manual=False):
+    page.add_init_script(NATIVE_EVENTS + """window.__events=[];
+      window.__JUCE__={backend:{
+        emitEvent(name,payload){window.__events.push({name,payload});},
+        ...window.__nativeListenerMethods
+      }};""")
+    page.goto((out/"index.html").as_uri())
+    page.wait_for_function("()=>document.querySelector('.command-bar > [data-native-io]')")
+    dialog=page.locator(".armix-audio-dialog")
+    emit(page,"arMixStatus",{"startupAudioSetupRequired":False})
+    assert not dialog.is_visible()
+    if manual:
+        emit(page,"arMixOpenAudioIO",True)
+        assert dialog.is_visible()
+        assert page.locator("[data-audio-startup-guide]").is_hidden()
+        page.locator("[data-audio-close]").click()
+    else:
+        page.evaluate("""()=>{const d=document.createElement('dialog');d.id='startup-block';document.body.append(d);d.showModal();}""")
+        emit(page,"arMixStatus",{"startupAudioSetupRequired":True})
+        assert not dialog.is_visible()
+        page.evaluate("()=>document.querySelector('#startup-block').remove()")
+    emit(page,"arMixStatus",{"startupAudioSetupRequired":True})
+    if not manual:
+        assert dialog.is_visible()
+        assert page.locator("[data-audio-startup-guide]").is_visible()
+        assert dialog.locator('[data-audio-tab="device"]').get_attribute("aria-selected")=="true"
+        page.locator("[data-audio-close]").click()
+    for _ in range(3):
+        emit(page,"arMixStatus",{"startupAudioSetupRequired":True})
+        assert not dialog.is_visible()
+    assert page.evaluate("()=>window.__events.filter(e=>e.name==='arMixAudioSetupPresented').length")==1
+    assert page.evaluate("()=>window.__events.filter(e=>e.name==='arMixAction'&&e.payload.action==='audioDeviceInventory').length")==1
+    assert not page.evaluate("""()=>window.__events.some(e=>e.name==='arMixAction'&&
+      ['audioDeviceApply','monitor','routingNativeSourcePatch','routingExternalOutput'].includes(e.payload.action))""")
+    emit(page,"arMixOpenAudioIO",True)
+    assert dialog.is_visible() and dialog.count()==1
+    page.locator("[data-audio-close]").click()
+    # Runtime recovery is passive: no dialog/focus/inventory until user acts.
+    inventories="()=>window.__events.filter(e=>e.name==='arMixAction'&&e.payload.action==='audioDeviceInventory').length"
+    inventory_before=page.evaluate(inventories)
+    for episode in ("1","1","2","2"):
+        emit(page,"arMixStatus",{"audioRecoverySetupEpisode":episode})
+        assert not dialog.is_visible() and page.evaluate(inventories)==inventory_before
+    emit(page,"arMixOpenAudioIO",True)
+    assert dialog.is_visible() and dialog.count()==1
+    assert page.locator("[data-audio-recovery-guide]").is_visible()
+    assert page.locator("[data-audio-startup-guide]").is_hidden()
+    emit(page,"arMixStatus",{"audioRecoverySetupEpisode":"2"})
+    assert page.evaluate(inventories)==inventory_before+1
+    page.locator("[data-audio-close]").click()
+    emit(page,"arMixStatus",{"audioRecoverySetupEpisode":"0"})
+    assert not dialog.is_visible()
+    emit(page,"arMixOpenAudioIO",True)
+    assert page.locator("[data-audio-recovery-guide]").is_hidden()
+    page.locator("[data-audio-close]").click()
+    assert not page.evaluate("""()=>window.__events.some(e=>e.name==='arMixAction'&&
+      ['audioDeviceApply','monitor','audioSetup'].includes(e.payload.action))""")
+
+def verify_performance_monitor(page,out):
+    """Real assembled renderer with explicit mock native receipts (not hardware)."""
+    page.add_init_script(NATIVE_EVENTS + """window.__actions=[];
+      window.__JUCE__={backend:{
+        emitEvent(name,payload){window.__actions.push({name,...payload});},
+        ...window.__nativeListenerMethods
+      }};""")
+    page.goto((out/"index.html").as_uri())
+    page.wait_for_function("()=>window.__ARMIX_NATIVE_M2__?.enabled")
+    state=snapshot()
+    state["workspaceGeneration"]="0"
+    state["productionCallbackLive"]=True
+    emit(page,"arMixConsoleSnapshot",state)
+    page.locator('#tracks .strip[data-id="1"] .strip-identity-top').click(button="right")
+    page.locator('[data-menu="channel-performance-check"]').click()
+    monitor=page.get_by_role("dialog",name="Performance Monitor")
+    monitor.wait_for()
+    assert monitor.get_attribute("aria-modal")=="false"
+    assert not page.locator(".armix-audio-dialog").is_visible()
+    assert page.evaluate("()=>!window.__actions.some(x=>x.action==='performanceStart')")
+    monitor.locator("[data-perf-live]").click()
+    req=page.evaluate("()=>window.__actions.filter(x=>x.action==='performanceStart').at(-1)")
+    assert req["channelId"]==SOURCE and req["instanceId"]=="" and req["workspaceGeneration"]=="0",req
+    copy_report=monitor.locator("[data-perf-copy]")
+    assert copy_report.is_disabled()
+    data={"rows":[
+        {"instance":"fixture-1","name":"ArSonEQ","channel":"CH03","channelId":SOURCE,"state":"ENABLED","declaredSamples":0,"stats":{"calls":240,"avgUs":8,"p95Us":10,"p99Us":12,"peakUs":16,"loadPct":0.6}},
+        {"instance":"fixture-2","name":"VST3 Fixture","channel":"CH03","channelId":SOURCE,"state":"ENABLED","declaredSamples":64,"stats":{"calls":240,"avgUs":24,"p95Us":32,"p99Us":40,"peakUs":50,"loadPct":1.8},"isolated":True,"workerStats":{"calls":239,"avgUs":17}},
+        {"instance":"fixture-3","name":"ArSonComp","channel":"CH03","channelId":SOURCE,"state":"BYPASS_REQUESTED","declaredSamples":0,"stats":{"calls":240,"avgUs":4,"p95Us":6,"p99Us":8,"peakUs":10,"loadPct":0.3}}
+    ],"config":{"scopeLabel":"CH03","rate":48000},"callback":{"calls":240,"loadPct":5.5,"headroomPct":94.5,"meanDeadlineUs":1333.3,"over":0},"cpu":2.2,"systemCpu":12.1,"ram":242,"seconds":4,
+    "nativeLatencyPlanValid":True,"nativeLatencyPlanMainIndependent":True,"nativeLatencyPlanHasMonitor":False,"nativeLatencyPlanMainEarliestSamples":0,"nativeLatencyPlanAlignedSamples":64}
+    emit(page,"arMixPerformanceCheck",{"requestId":"stale","state":"OBSERVING","data":data})
+    assert copy_report.is_disabled()
+    emit(page,"arMixPerformanceCheck",{"requestId":req["requestId"],"state":"OBSERVING","data":data})
+    assert copy_report.is_disabled()
+    assert monitor.locator("tbody tr").count()==3
+    assert monitor.locator("tbody tr").first.get_attribute("data-instance")=="fixture-2"
+    assert monitor.locator('[data-pm-metric="cpu"]').inner_text()=="2.2%"
+    monitor.locator('[data-perf-sort="name"]').click()
+    assert monitor.locator("tbody tr").first.get_attribute("data-instance")=="fixture-3"
+    assert monitor.locator('th[aria-sort="ascending"]').count()==1
+    assert not monitor.locator("details").evaluate("el=>el.open")
+    initial=monitor.bounding_box()
+    head=monitor.locator(".pm-head").bounding_box()
+    page.mouse.move(head["x"]+60,head["y"]+15)
+    page.mouse.down()
+    page.mouse.move(head["x"]+25,head["y"]+35,steps=5)
+    page.mouse.up()
+    moved=monitor.bounding_box()
+    assert moved["x"]!=initial["x"] or moved["y"]!=initial["y"],(initial,moved)
+    assert moved["x"]>=0 and moved["y"]>=0
+    monitor.screenshot(path="performance-monitor-"+str(page.viewport_size["width"])+".png")
+    monitor.locator("details summary").click()
+    assert "Accepted MAIN: independent / live-first" in monitor.locator("[data-pm-assistant]").inner_text()
+    monitor.locator("details summary").click()
+    assert copy_report.inner_text()=="Copy Report" and copy_report.is_disabled()
+    assert monitor.locator("[data-perf-progress]").get_attribute("aria-valuemax")=="60"
+    monitor.locator("[data-perf-stop]").click()
+    cmd=page.evaluate("()=>window.__actions.at(-1)")
+    assert cmd["action"]=="performanceFinish" and cmd["requestId"]==req["requestId"]
+    emit(page,"arMixPerformanceCheck",{"requestId":req["requestId"],"state":"COMPLETE","data":{**data,"captureStatus":"EARLY_STOP"}})
+    assert copy_report.is_enabled()
+    assert "Early stop" in monitor.locator("[data-perf-note]").inner_text()
+    assert page.evaluate("()=>!window.__actions.some(x=>x.action==='performanceCopy')")
+    copy_report.click()
+    cmd=page.evaluate("()=>window.__actions.at(-1)")
+    assert cmd["action"]=="performanceCopy" and cmd["requestId"]==req["requestId"]
+    emit(page,"arMixPerformanceCheck",{"requestId":req["requestId"],"state":"COPY_FAILED","data":data})
+    assert copy_report.is_enabled()
+    assert "retry" in monitor.locator("[data-perf-note]").inner_text()
+    copy_report.click()
+    emit(page,"arMixPerformanceCheck",{"requestId":req["requestId"],"state":"COPIED","data":data})
+    monitor.locator("[data-perf-bench]").click()
+    cmd=page.evaluate("()=>window.__actions.at(-1)")
+    assert cmd["action"]=="performanceBenchmark" and cmd["channelId"]==SOURCE
+    assert copy_report.is_disabled()
+    baseline={**data,"rows":[{**r,"stats":None,"workerStats":None} for r in data["rows"]],
+              "callback":None,"phaseElapsed":4,"phaseDuration":10,"baselineWaiting":False}
+    emit(page,"arMixPerformanceCheck",{"requestId":cmd["requestId"],"state":"BASELINE","data":baseline})
+    assert "profiler OFF" in monitor.locator("[data-perf-note]").inner_text()
+    assert "4/10 s" in monitor.locator("[data-perf-note]").inner_text()
+    assert monitor.locator("tbody tr").count()==3
+    assert "Not sampled" in monitor.locator("tbody").inner_text()
+    assert monitor.locator('[data-pm-metric="rt"]').inner_text()=="—"
+    assert monitor.locator("[data-perf-progress]").get_attribute("aria-valuenow")=="4"
+    assert monitor.locator("[data-perf-cancel]").is_enabled()
+    monitor.screenshot(path="performance-monitor-baseline-"+str(page.viewport_size["width"])+".png")
+    emit(page,"arMixPerformanceCheck",{"requestId":cmd["requestId"],"state":"COLLECTING","data":{**baseline,"phaseElapsed":0,"phaseOn":True}})
+    assert monitor.locator("[data-perf-progress]").get_attribute("aria-valuenow")=="10"
+    emit(page,"arMixPerformanceCheck",{"requestId":cmd["requestId"],"state":"OBSERVING","data":{**data,"phaseElapsed":5}})
+    assert copy_report.is_disabled()
+    assert "Profiling" in monitor.locator("[data-perf-note]").inner_text()
+    assert monitor.locator("[data-perf-progress]").get_attribute("aria-valuenow")=="15"
+    count=page.evaluate("()=>window.__actions.length")
+    paired={**data,"seconds":10.1,"pairedBenchmark":True,"baselineInterval":{"seconds":10.06},"activeInterval":{"seconds":10.1},"captureStatus":"PAIRED_BENCHMARK"}
+    emit(page,"arMixPerformanceCheck",{"requestId":cmd["requestId"],"state":"COMPLETE","data":paired})
+    assert page.evaluate("()=>window.__actions.length")==count
+    assert copy_report.is_enabled()
+    assert "OFF 10.1s / ON 10.1s" in monitor.locator("[data-perf-note]").inner_text()
+    assert monitor.locator("[data-perf-progress]").get_attribute("aria-valuenow")=="20"
+    assert copy_report.inner_text()=="Copy Report"
+    assert monitor.locator("[data-perf-bench]").inner_text()=="Run Benchmark"
+    monitor.locator("[data-perf-bench]").click()
+    second=page.evaluate("()=>window.__actions.at(-1)")
+    monitor.locator("[data-perf-cancel]").click()
+    assert page.evaluate("()=>window.__actions.at(-1).action")=="performanceStop"
+    assert page.evaluate("()=>window.__actions.at(-1).requestId")==second["requestId"]
+    emit(page,"arMixPerformanceCheck",{"requestId":second["requestId"],"state":"COPIED","data":data})
+    assert "Stopped" in monitor.locator("[data-perf-note]").inner_text()
+    monitor.locator("[data-perf-live]").click()
+    after_benchmark=page.evaluate("()=>window.__actions.at(-1)")
+    emit(page,"arMixPerformanceCheck",{"requestId":after_benchmark["requestId"],"state":"OBSERVING","data":{**data,"seconds":24}})
+    assert monitor.locator("[data-perf-progress]").get_attribute("aria-valuemax")=="60"
+    assert monitor.locator("[data-perf-progress]").get_attribute("aria-valuenow")=="24"
+    monitor.locator("[data-perf-close]").click()
+    assert not monitor.is_visible()
+    assert page.evaluate("()=>window.__actions.at(-1).action")=="performanceStop"
+    # Audio I/O is only an entry point, with no duplicated profiler.
+    inventory=open_verified_audio_io(page,state,"performance")
+    setup=page.locator(".armix-audio-dialog")
+    assert setup.locator("[data-perf-rows]").count()==0
+    setup.locator("[data-perf-open]").click()
+    assert not setup.is_visible() and monitor.is_visible()
+    monitor.locator("[data-perf-live]").click()
+    assert page.evaluate("()=>window.__actions.at(-1).action")=="performanceStart"
+    monitor.locator("[data-perf-close]").click()
+    # Native-owned capability must dispatch the desktop-open event, not DOM overlay.
+    state["performanceOwnedWindowSupported"]=True
+    state["graph"]["revision"]="3"
+    state["mixerSession"]["routeRevision"]="3"
+    emit(page,"arMixConsoleSnapshot",state)
+    page.locator('#tracks .strip[data-id="1"] .strip-identity-top').click(button="right")
+    page.locator('[data-menu="channel-performance-check"]').click()
+    assert page.evaluate("()=>window.__actions.at(-1).name")=="arMixPerformanceWindowOpen"
+    assert not monitor.is_visible()
+
+def verify_performance_desktop_renderer(page,out):
+    """Same HTML/JS/CSS loaded by owned WebView2; browser transport emulation."""
+    page.add_init_script(NATIVE_EVENTS + """window.__actions=[];
+      window.__JUCE__={backend:{emitEvent(name,payload){window.__actions.push({name,...payload});},...window.__nativeListenerMethods}};""")
+    page.goto((out/"assets"/"performance-window.html").as_uri())
+    page.wait_for_function("()=>window.__actions.some(x=>x.name==='arMixPerformanceWindowReady')")
+    emit(page,"arMixPerformanceWindowScope",{"channelId":"","instanceId":"","workspaceGeneration":"0"})
+    monitor=page.get_by_role("dialog",name="Performance Monitor")
+    assert monitor.is_visible()
+    assert page.evaluate("()=>!window.__actions.some(x=>x.action==='performanceStart')")
+    monitor.locator("[data-perf-live]").click()
+    req=page.evaluate("()=>window.__actions.at(-1)")
+    assert req["name"]=="arMixPerformanceWindowIntent" and req["action"]=="performanceStart"
+    emit(page,"arMixPerformanceCheck",{"requestId":req["requestId"],"state":"WAITING_GRAPH"})
+    assert "Waiting" in monitor.locator("[data-perf-note]").inner_text()
+    page.wait_for_timeout(800)
+    assert page.evaluate("()=>window.__actions.at(-1).requestId")==req["requestId"]
+    monitor.locator("[data-perf-live]").click()
+    req=page.evaluate("()=>window.__actions.at(-1)")
+    emit(page,"arMixPerformanceCheck",{"requestId":req["requestId"],"state":"OBSERVING","data":{"rows":[{"name":"ArSonEQ","channel":"CH03","instance":"native-fixture","state":"ENABLED","declaredSamples":0,"stats":{"calls":200,"avgUs":5,"p99Us":8,"peakUs":12,"loadPct":0.4}}],"callback":{"calls":200,"loadPct":4,"headroomPct":96,"meanDeadlineUs":1333,"over":0},"cpu":2,"ram":240,"config":{"rate":48000,"scopeLabel":"All FX"}}})
+    assert monitor.locator("tbody tr").first.get_attribute("data-instance")=="native-fixture"
+    monitor.screenshot(path="performance-monitor-desktop-renderer.png")
+    final={"rows":[{"name":"ArSonEQ","channel":"CH03","instance":"native-fixture","state":"ENABLED","declaredSamples":0,"stats":{"calls":45000,"avgUs":5}}],
+           "callback":{"calls":45000,"loadPct":4,"headroomPct":96,"meanDeadlineUs":1333,"over":0},"config":{"rate":48000,"scopeLabel":"All FX"},"seconds":60.1,"captureStatus":"COMPLETED_60S"}
+    emit(page,"arMixPerformanceCheck",{"requestId":req["requestId"],"state":"COMPLETE","data":final})
+    assert monitor.locator("[data-perf-copy]").inner_text()=="Copy Report"
+    assert monitor.locator("[data-perf-live]").inner_text()=="Start Recording"
+    count=page.evaluate("()=>window.__actions.length")
+    emit(page,"arMixPerformanceWindowScope",{"channelId":"","instanceId":"","workspaceGeneration":"0"})
+    emit(page,"arMixPerformanceCheck",{"requestId":req["requestId"],"state":"OBSERVING","data":{**final,"seconds":1}})
+    page.wait_for_timeout(800)
+    assert page.evaluate("()=>window.__actions.length")==count
+    assert monitor.locator("[data-perf-copy]").inner_text()=="Copy Report"
+    assert "60.1s" in monitor.locator("[data-perf-note]").inner_text()
+    monitor.screenshot(path="performance-monitor-desktop-complete.png")
+    monitor.locator("[data-perf-copy]").click()
+    assert page.evaluate("()=>window.__actions.at(-1).requestId")==req["requestId"]
+    emit(page,"arMixPerformanceCheck",{"requestId":req["requestId"],"state":"COPIED","data":final})
+    assert "60.1s" in monitor.locator("[data-perf-note]").inner_text()
+    monitor.locator("[data-perf-live]").click()
+    interrupted=page.evaluate("()=>window.__actions.at(-1)")
+    # Presentation scope notifications cannot cancel the admitted native request.
+    emit(page,"arMixPerformanceWindowScope",{"channelId":"","instanceId":"","workspaceGeneration":"1"})
+    assert page.evaluate("()=>window.__actions.at(-1).requestId")==interrupted["requestId"]
+    assert monitor.locator("[data-perf-stop]").is_enabled()
+    emit(page,"arMixPerformanceCheck",{"requestId":interrupted["requestId"],"state":"OUTPUT_STATE_CHANGED"})
+    assert "output state changed" in monitor.locator("[data-perf-note]").inner_text()
+    assert "previous report retained" in monitor.locator("[data-perf-note]").inner_text()
+    assert monitor.locator("[data-perf-copy]").is_enabled()
+    assert monitor.locator("[data-perf-progress]").get_attribute("aria-valuenow")=="60"
+    page.wait_for_timeout(800)
+    assert page.evaluate("()=>window.__actions.at(-1).requestId")==interrupted["requestId"]
+    monitor.locator("[data-perf-bench]").click()
+    bench=page.evaluate("()=>window.__actions.at(-1)")
+    assert bench["action"]=="performanceBenchmark" and bench["channelId"]=="" and bench["instanceId"]==""
+    inventory={"rows":[{"name":"ArSonEQ","channel":"CH03","instance":"native-fixture","state":"ENABLED","declaredSamples":0}],
+               "config":{"rate":48000,"scopeLabel":"All FX"},"phaseElapsed":6,"phaseDuration":10}
+    emit(page,"arMixPerformanceCheck",{"requestId":bench["requestId"],"state":"BASELINE","data":inventory})
+    assert monitor.locator("tbody tr").first.get_attribute("data-instance")=="native-fixture"
+    assert "6/10 s" in monitor.locator("[data-perf-note]").inner_text()
+    monitor.screenshot(path="performance-monitor-desktop-baseline.png")
+    emit(page,"arMixPerformanceCheck",{"requestId":bench["requestId"],"state":"BENCHMARK_TIMEOUT"})
+    assert "timed out" in monitor.locator("[data-perf-note]").inner_text()
+    assert monitor.locator("[data-perf-bench]").inner_text()=="Run Benchmark"
+    assert monitor.locator("[data-perf-progress]").is_visible() # prior 60s receipt retained
+    assert monitor.locator("[data-perf-copy]").is_enabled()
+    monitor.locator("[data-perf-copy]").click()
+    assert page.evaluate("()=>window.__actions.at(-1).requestId")==req["requestId"]
+    emit(page,"arMixPerformanceCheck",{"requestId":req["requestId"],"state":"COPIED","data":final})
+    monitor.locator("[data-perf-close]").click()
+    assert page.evaluate("()=>window.__actions.at(-1).name")=="arMixPerformanceWindowHide"
+
 def main():
     with tempfile.TemporaryDirectory(prefix="armix-audio-io-") as tmp,sync_playwright() as p:
         out=Path(tmp)
         bundle.stage(out)
         browser=p.chromium.launch(headless=True)
+        for width,height in [(1366,768),(800,520)]:
+            page=browser.new_page(viewport={"width":width,"height":height})
+            verify_performance_monitor(page,out)
+            page.close()
+        page=browser.new_page(viewport={"width":760,"height":430})
+        verify_performance_desktop_renderer(page,out)
+        page.close()
         for width,height,pins in [(1650,930,8),(1100,620,8),(880,540,32)]:
             page=browser.new_page(viewport={"width":width,"height":height})
             verify_audio_io_shell(page,out,pins)
@@ -1166,6 +1854,16 @@ def main():
         page.close()
         page=browser.new_page(viewport={"width":1366,"height":768})
         verify_custom_recovery_routes(page,out)
+        page.close()
+        for manual in (False,True):
+            page=browser.new_page(viewport={"width":1024,"height":576})
+            verify_startup_audio_setup(page,out,manual)
+            page.close()
+        page=browser.new_page(viewport={"width":1650,"height":930})
+        verify_actionable_field_attention(page,out)
+        page.close()
+        page=browser.new_page(viewport={"width":1650,"height":930})
+        verify_independent_field_attention(page,out)
         page.close()
         browser.close()
     print("PASS compiled Audio I/O pin discovery, stereo draft/ACK/readback, external output, muted bus remap, logical disclosure race and defaults")

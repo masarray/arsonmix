@@ -24,6 +24,36 @@ async def main():
             assert await page.evaluate("typeof window.ArSonMixPerf") == "object"
             assert await page.evaluate("window.ArSonMixPerf.active") is False
             assert await page.evaluate("window.ArSonMixPerf.last") is None
+            assert await page.locator("[title]").count() == 0, await page.locator("[title]").evaluate_all(
+                "nodes => nodes.slice(0, 20).map(n => ({tag:n.tagName, id:n.id, title:n.getAttribute('title')}))"
+            )
+            # The original handler always redrew on a non-source IN crossing.
+            # Observe synchronously in the same browser task to avoid unrelated
+            # ResizeObserver/startup geometry updates contaminating the result.
+            idle = await page.evaluate("""()=>{
+              const svg=document.getElementById('wireLayer');
+              const input=document.querySelector('#tracks .strip[data-id="2"] [data-action="wireRoute"]');
+              if(!svg||!input)return {missing:true};
+              const observer=new MutationObserver(()=>{});
+              observer.observe(svg,{childList:true,subtree:true,attributes:true});
+              const titles=new MutationObserver(()=>{});
+              titles.observe(document.documentElement,{subtree:true,attributes:true,attributeFilter:['title']});
+              for(let i=0;i<30;i++){
+                input.dispatchEvent(new PointerEvent('pointerover',{bubbles:true,pointerType:'mouse'}));
+                input.dispatchEvent(new PointerEvent('pointerout',{bubbles:true,pointerType:'mouse'}));
+              }
+              const result={wire:observer.takeRecords().length,titles:titles.takeRecords().length};
+              observer.disconnect();titles.disconnect();return result;
+            }""")
+            assert idle == {"wire": 0, "titles": 0}, idle
+            identity = page.locator("#tracks .strip[data-id='1'] .strip-identity-top")
+            normal = await identity.evaluate("e=>getComputedStyle(e).filter")
+            await identity.hover()
+            assert normal == "none" and await identity.evaluate("e=>getComputedStyle(e).filter") == normal
+            assert await page.locator("[title]").count() == 0, await page.locator("[title]").evaluate_all(
+                "nodes => nodes.slice(0, 20).map(n => ({tag:n.tagName, id:n.id, title:n.getAttribute('title')}))"
+            )
+
             assert await page.locator(".mx-hw-key[data-hw-kind='mute']").count() > 0
             before = await page.locator(".mx-hw-key[data-hw-kind='mute']").first.evaluate(
                 "node => getComputedStyle(node).backgroundImage"

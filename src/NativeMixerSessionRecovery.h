@@ -100,6 +100,7 @@ public:
         bool physicalOpen = false;
         bool directAuthorized = false;
         bool mainInterrupted = false;
+        bool liveCapture = false; // exact accepted owners support lock-free state readback
     };
     struct SavePlan {
         SaveAction action;
@@ -138,7 +139,8 @@ public:
            (!c.physicalOpen || !c.directAuthorized || c.mainInterrupted))
             return {SaveAction::reject,
                     "Automatic checkpoint paused until audio device recovery"};
-        if(c.secondaryArmed)
+        if(c.secondaryArmed && !(c.liveCapture&&c.channelIdInstalled&&
+            c.physicalOpen&&c.directAuthorized&&!c.retainedNative&&!c.mainInterrupted))
             return {SaveAction::reject, "Stop STREAM before saving the mixer"};
         return {SaveAction::captureInstalled, nullptr};
     }
@@ -190,8 +192,14 @@ public:
 
     static Plan plan(const MixerSessionDocument& doc, const Context& context) {
         auto mode=context.bindingMode;
+        // Cold startup and hot restart share the same capture-loss policy.
+        // A vendor ASIO checkpoint with a named output inventory can recover
+        // against the verified selected driver without requiring old inputs.
+        // Unnamed legacy vendor checkpoints retain exact-only admission.
         if(mode==BindingMode::exact && context.startupOnSavedDevice &&
-           MixerDeviceBindingPolicy::isAsio4All(doc.binding))
+           doc.binding.backend=="ASIO" &&
+           (MixerDeviceBindingPolicy::isAsio4All(doc.binding) ||
+            !doc.binding.outputNames.isEmpty()))
             mode=BindingMode::verifiedAsioRestart;
 
         const bool recoveringAfterDeviceApply=mode!=BindingMode::exact &&

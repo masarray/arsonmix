@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "ChannelSendPlan.h"
+#include "FxLifecyclePolicy.h"
 #include "AuxBusPlan.h"
 #include "RealtimeSlew64.h"
 #include "RealtimeStereoControlWord.h"
@@ -413,7 +414,8 @@ public:
                 const int b=static_cast<int>((fade.target>>16)&0xffffu);
                 if(fade.remaining==0){
                     if(valid(fade.target))for(int f=0;f<frames;++f){
-                        l[f]+=physical[a][f];r[f]+=physical[b][f];
+                        l[f]+=armix::rt::finitePcmOrZero(physical[a][f]);
+                        r[f]+=armix::rt::finitePcmOrZero(physical[b][f]);
                     }
                 }else{
                     const int oldA=static_cast<int>(fade.previous&0xffffu);
@@ -421,13 +423,14 @@ public:
                     const bool oldGood=valid(fade.previous),newGood=valid(fade.target);
                     for(int f=0;f<frames;++f){
                         const float t=1.f-static_cast<float>(--fade.remaining)/64.f;
-                        if(oldGood){l[f]+=physical[oldA][f]*(1.f-t);
-                                    r[f]+=physical[oldB][f]*(1.f-t);}
-                        if(newGood){l[f]+=physical[a][f]*t;
-                                    r[f]+=physical[b][f]*t;}
+                        if(oldGood){l[f]+=armix::rt::finitePcmOrZero(physical[oldA][f])*(1.f-t);
+                                    r[f]+=armix::rt::finitePcmOrZero(physical[oldB][f])*(1.f-t);}
+                        if(newGood){l[f]+=armix::rt::finitePcmOrZero(physical[a][f])*t;
+                                    r[f]+=armix::rt::finitePcmOrZero(physical[b][f])*t;}
                         if(fade.remaining==0){
                             if(newGood)for(int j=f+1;j<frames;++j){
-                                l[j]+=physical[a][j];r[j]+=physical[b][j];
+                                l[j]+=armix::rt::finitePcmOrZero(physical[a][j]);
+                                r[j]+=armix::rt::finitePcmOrZero(physical[b][j]);
                             }
                             break;
                         }

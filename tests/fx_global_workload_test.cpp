@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "../engine/core/FxWorkloadEvidence.h"
+#include "../engine/core/PerformanceObservation.h"
+#include <chrono>
 #include "../engine/core/FxLifecyclePolicy.h"
 #include <limits>
 #include "../engine/core/FxBypassEnvelope.h"
@@ -161,6 +163,56 @@ static void lifecycle(){
     e.prepare(96000.);s=e.snapshot();
     assert(s.validRate&&s.calls==0&&s.overBudget==0&&s.worstPermille==0&&s.silenceObserved==0);
 }
-int main(){workload();windows();history();lifecycle();
-    std::puts("PASS: 42000 latent blocks, 128 lifecycle combinations, silence/overload/reset, frame-weighted windows and advisory ranking");
+static void performanceObservation(){
+    using P=armix::rt::PerformanceObservation;
+    P a,b;assert(!P::active()&&!a.snapshot(0).coherent);
+    auto token=P::begin();assert(token&&!P::begin());
+    for(int i=0;i<100;++i)a.observe(token,i<95?10000:i<99?30000:250000,100000);
+    auto s=a.snapshot(token);assert(s.coherent&&s.calls==100&&s.totalNs==1320000&&s.budgetNs==10000000&&s.over==1);
+    assert(s.p95Ns==10000&&s.p99Ns==32000&&s.peakNs==250000);
+    assert(!b.snapshot(token).coherent);
+    P::stop(token);a.observe(token,1,100);assert(a.snapshot(token).calls==100);
+    const auto next=P::begin();assert(next!=token);a.observe(next,7000,10000);
+    assert(!a.snapshot(token).coherent&&a.snapshot(next).calls==1);
+    P::stop(next);
+    const auto boundary=P::begin();
+    {P::CallbackScope scope(true,64);assert(P::current()==boundary&&P::busy(boundary));
+        P::stop(boundary);assert(!P::begin());a.observe(boundary,2000,10000,64);scope.complete();}
+    assert(!P::busy(boundary)&&!P::incomplete(boundary)&&a.snapshot(boundary).frames==64);
+    const auto partial=P::begin();{P::CallbackScope scope(true,32);}
+    assert(P::incomplete(partial));P::stop(partial);
+    constexpr int n=1000000;
+    using Clock=std::chrono::steady_clock;
+    auto start=Clock::now();
+    for(int i=0;i<n;++i)a.observe(P::active(),10000,100000);
+    const auto idle=std::chrono::duration<double,std::nano>(Clock::now()-start).count()/n;
+    const auto active=P::begin();start=Clock::now();
+    for(int i=0;i<n;++i)a.observe(P::active(),10000,100000);
+    const auto enabled=std::chrono::duration<double,std::nano>(Clock::now()-start).count()/n;
+    assert(a.snapshot(active).calls==n);P::stop(active);
+    std::printf("PERFORMANCE_OBSERVATION_PASS idle_ns=%.2f enabled_ns=%.2f storage_bytes=%zu\n",idle,enabled,sizeof(P));
+}
+static void quarantineDeviceRestart(){
+    using armix::rt::prepareUnlessQuarantined;
+    std::array<std::atomic<bool>,4> faults{};
+    faults[0].store(true);
+    std::array<int,4> releases{},prepares{};
+    for(int pass=0;pass<3;++pass){
+        for(int i=0;i<4;++i){
+            const bool ok=prepareUnlessQuarantined(faults[i],[&]{
+                ++releases[i];
+                if(i==1)throw 1;
+                ++prepares[i];
+                if(i==2)throw 2;
+            });
+            assert(ok==(i==3));
+        }
+    }
+    assert(releases[0]==0&&prepares[0]==0);
+    assert(releases[1]==1&&prepares[1]==0&&faults[1].load());
+    assert(releases[2]==1&&prepares[2]==1&&faults[2].load());
+    assert(releases[3]==3&&prepares[3]==3&&!faults[3].load());
+}
+int main(){performanceObservation();workload();windows();history();lifecycle();quarantineDeviceRestart();
+    std::puts("PASS: 42000 latent blocks, 128 lifecycle combinations, silence/overload/reset, device reprepare quarantine, frame-weighted windows and advisory ranking");
 }

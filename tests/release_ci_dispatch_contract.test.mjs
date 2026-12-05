@@ -8,19 +8,20 @@ const ev=(body='/arsonmix-release '+TAG+' '+SHA)=>({
   repository:{full_name:'masarray/arsonmix'},issue:{number:450},
   comment:{id:100,body,author_association:'OWNER',user:{login:'masarray'}}
 });
-function fakeApi({refSha=SHA,comments=[],runs=[],released=false,notesReady=true,notesSize=200,nativeVersion='0.5.0',compareStatus='ahead',compareBehind=0,compareAhead=1}={}) {
+function fakeApi({refSha=SHA,comments=[],runs=[],released=false,notesReady=true,notesSize=200,nativeVersion='0.5.0',compareStatus='ahead',compareBehind=0,compareAhead=1,releaseTag=TAG,m9=false,m9Error=""}={}) {
   const calls=[];
+  const branch='releases/alpha/'+releaseTag;
   const api=async(path,method='GET',data)=>{
     calls.push({path,method,data});
-    if(path==='/git/ref/heads/'+BRANCH)
-      return {ref:'refs/heads/'+BRANCH,object:{sha:refSha}};
+    if(path==='/git/ref/heads/'+branch)
+      return {ref:'refs/heads/'+branch,object:{sha:refSha}};
     if(path==='/compare/main...'+SHA) return {status:compareStatus,behind_by:compareBehind,ahead_by:compareAhead};
     if(path.startsWith('/issues/450/comments'))return comments;
-    if(path==='/releases/tags/'+TAG){
-      if(released)return {tag_name:TAG};
+    if(path==='/releases/tags/'+releaseTag){
+      if(released)return {tag_name:releaseTag};
       throw Error('GITHUB_API_404');
     }
-    if(path==='/contents/docs/releases/'+TAG+'.md?ref='+SHA) {
+    if(path==='/contents/docs/releases/'+releaseTag+'.md?ref='+SHA) {
       if(!notesReady)throw Error('GITHUB_API_404');
       return {type:'file',size:notesSize};
     }
@@ -29,6 +30,25 @@ function fakeApi({refSha=SHA,comments=[],runs=[],released=false,notesReady=true,
         'project(ARMixConsole VERSION '+nativeVersion+' LANGUAGES C CXX)'
       ).toString('base64')};
     if(path.includes('/runs?event=workflow_dispatch'))return {workflow_runs:runs};
+    if(m9){
+      const rc='1da5c586e05a8efad5913b85e76fbaecf50b8dba';
+      if(path==='/compare/'+rc+'...'+SHA)return {status:'ahead',behind_by:m9Error==='ancestry'?1:0};
+      if(path==='/actions/runs/47472682079')return {id:47472682079,
+        head_sha:m9Error==='source'?'b'.repeat(40):rc, head_branch:'qualification/m9-beta-windows-rc',
+        path:'.github/workflows/m9-integrated-release-readiness.yml',
+        repository:{full_name:'masarray/arsonmix'},head_repository:{full_name:'masarray/arsonmix'},
+        conclusion:'success'};
+      if(path==='/actions/jobs/145524749521')return {id:145524749521,run_id:47472682079,conclusion:'success',
+        steps:['Audit exact GUI bytes inside the staged Windows EXE',
+          'Build and exercise actual Inno Setup installer and rollback',
+          'Native full CTest on the exact RC (reuse configured application tree)',
+          'Seal actual installer and Portable to the existing owner recipient'].map(name=>({name,
+            conclusion:m9Error==='tests'&&name.includes('CTest')?'skipped':'success'}))};
+      if(path==='/actions/artifacts/15913824733')return {id:15913824733,
+        expired:m9Error==='artifact',name:'M9-Beta-Windows-Qualification-'+rc,
+        digest:'sha256:ffdcec56f98dde73b6db6dced1c725fb415a42ce659cf5b57b3658e7231b6cc4',
+        workflow_run:{id:47472682079,head_sha:rc}};
+    }
     if(path.endsWith('/dispatches'))return null;
     throw Error('unexpected API path '+path);
   };
@@ -305,7 +325,14 @@ test('Windows alpha builds only the pinned application and validates release ass
   const workflow=readFileSync(new URL('../.github/workflows/alpha-preview-publish.yml',import.meta.url),'utf8');
   assert.match(workflow,/-DBUILD_TESTING=OFF/);
   assert.match(workflow,/cmake --build build --config Release --parallel 2 --target ARMixConsole/);
-  assert.doesNotMatch(workflow,/ctest --test-dir|Fast GUI, FactoryFX and Windows packaging contracts/);
+  const alphaConfigure=workflow.split('      - name: Configure release application')[1]
+    ?.split('      - name: Build release application only')[0]||'';
+  assert.match(alphaConfigure,/if: env.ARMIX_M9_PUBLIC_BETA != '1'/);
+  assert.doesNotMatch(alphaConfigure,/ctest --test-dir|Fast GUI, FactoryFX and Windows packaging contracts/);
+  const betaSuite=workflow.split('      - name: Verify public M9 native test suite')[1]
+    ?.split('      - name: Package exact-SHA portable native mixer')[0]||'';
+  assert.match(betaSuite,/if: env.ARMIX_M9_PUBLIC_BETA == '1'/);
+  assert.match(betaSuite,/ctest --test-dir build -C Release --output-on-failure --no-tests=error/);
   assert.match(workflow,/verify_native_windows_artifact\.ps1/);
   assert.match(workflow,/build_verify_windows_installer\.ps1/);
   const publish=workflow.split('      - name: Publish verified GitHub prerelease and its Windows binaries')[1]
@@ -322,7 +349,8 @@ test('Windows public release ZIP is a verifiable wrapper of the same exact Inno 
   assert.match(publish,/python scripts\/verify_release_setup_zip\.py --exe \$releasedExe --zip \$releasedZip/);
   assert.match(publish,/Installer ZIP failed byte-for-byte verification/);
   assert.match(publish,/if \(\$assets.Count -ne 3\)/);
-  assert.match(publish,/if \(\$assets.Count -ne 8\)/);
+  assert.match(publish,/\$expectedCount = if \(\$isM9Beta\) \{ 9 \} else \{ 8 \}/);
+  assert.match(publish,/if \(\$assets.Count -ne \$expectedCount\)/);
   assert.match(publish,/SHA256SUMS\.txt/);
 });
 
@@ -352,4 +380,20 @@ test("Alpha.33 Windows public release requires the exact three FactoryFX",()=>{
   assert.match(workflow,/factoryfx_release_bundle\.py stage --lock config\/factoryfx-approved-releases\.json --output dist --require three/);
   assert.match(workflow,/factoryfx_release_bundle\.py verify --lock config\/factoryfx-approved-releases\.json --output dist --require three/);
   assert.doesNotMatch(workflow,/factoryfx_release_bundle\.py stage[^\n]*--best-effort/);
+});
+
+test('first Windows Beta requires current main, pinned RC evidence and real owner command',async()=>{
+  const beta='v0.5.0-beta.1', event=ev('/arsonmix-release '+beta+' '+SHA);
+  for(const tag of ['v0.5.0-beta.0','v0.5.0-beta.2','v0.5.0-rc.1'])
+    assert.equal(parseReleaseCommand('/arsonmix-release '+tag+' '+SHA),null);
+  const valid=fakeApi({releaseTag:beta,m9:true});
+  assert.equal((await releaseDispatch({event,api:valid.api})).kind,'dispatched');
+  const posts=valid.calls.filter(c=>c.method==='POST');
+  assert.equal(posts.length,1);
+  assert.deepEqual(posts[0].data,{ref:'releases/alpha/'+beta,inputs:{release_tag:beta,expected_sha:SHA}});
+  for(const m9Error of ['ancestry','source','tests','artifact']){
+    const check=fakeApi({releaseTag:beta,m9:true,m9Error});
+    await assert.rejects(releaseDispatch({event,api:check.api}),/M9_/);
+    assert.equal(check.calls.some(c=>c.method==='POST'),false);
+  }
 });

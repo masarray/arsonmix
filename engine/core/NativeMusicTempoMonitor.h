@@ -115,9 +115,9 @@ private:
                     // a multi-beat period). Within 60–180 BPM, its largest
                     // possible candidate separation is <10 BPM. +/-12
                     // therefore cannot discard an original valid score.
-                    const int near=static_cast<int>(std::lround(targetBpm));
-                    const int lo=std::max(minBpm,near-12);
-                    const int hi=std::min(maxBpm,near+12);
+                    const int nearestBpm=static_cast<int>(std::lround(targetBpm));
+                    const int lo=std::max(minBpm,nearestBpm-12);
+                    const int hi=std::min(maxBpm,nearestBpm+12);
                     for(int bpm=lo;bpm<=hi;++bpm) {
                         ++compared;
                         const float period=6000.f/static_cast<float>(bpm);

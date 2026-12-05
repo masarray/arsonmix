@@ -70,11 +70,7 @@ function Find-EvergreenRuntime {
 $work=$null
 $bootstrapperStillRunning=$false
 try {
-  $os=Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction Stop
-  if(-not [Environment]::Is64BitOperatingSystem -or [int]$os.CurrentBuildNumber -lt 17763){
-    Record 'UNSUPPORTED_OS' 'ArSonMix requires Windows 10 build 17763+ x64 or Windows 11 x64'
-    exit 3
-  }
+  # Existing runtime first; Microsoft determines missing-runtime compatibility.
   $installed=Find-EvergreenRuntime
   if($installed){
     Record 'ALREADY_PRESENT' ('WebView2 '+$installed+' is installed; no changes needed')

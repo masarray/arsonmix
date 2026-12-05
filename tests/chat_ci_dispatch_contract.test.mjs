@@ -693,3 +693,38 @@ test('integrated development is portable-only; full CTest and installer require 
   assert.match(build,/P12_INTERNAL_INSTALLER_SOFTWARE_FAT_PASS/);
   assert.equal((build.match(/cmake --build build --parallel 2 --target ARMixConsole/g)||[]).length,1);
 });
+
+
+test('recoverable fast proof tolerates long native compilation without wasting another FAT',async()=>{
+  const target=validateMilestone(event('/arsonmix-ci qualify '+sha),repo,pr());
+  const pauses=[];
+  const api=async path=>{
+    if(path.startsWith('/pulls/418'))return pr();
+    if(path.includes('/p1-windows.yml/runs?'))return {workflow_runs:[{id:101,head_sha:sha,event:'pull_request',status:'in_progress'}]};
+    if(path.includes('/ui-smoke.yml/runs?'))return {workflow_runs:[{id:102,head_sha:sha,event:'pull_request',status:'in_progress'}]};
+    if(path.startsWith('/actions/runs/101/jobs'))return {jobs:[{name:'Fast native contracts (no Windows / JUCE checkout)',conclusion:pauses.length>=20?'success':null}]};
+    if(path.startsWith('/actions/runs/102/jobs'))return {jobs:[{name:'Fast UI contracts (every relevant PR commit)',conclusion:pauses.length>=25?'success':null}]};
+    throw Error('UNEXPECTED_API '+path);
+  };
+  const proof=await verifySmartFast({target,scope:{nativeFast:true,uiFast:true},api,waitForRegistration:true,waitForQuick:async ms=>{pauses.push(ms);}});
+  assert.deepEqual(proof.map(x=>x.run),[101,102]);
+  assert.equal(pauses.length,25);
+  assert.ok(pauses.every(ms=>ms===10000));
+});
+
+test('recoverable fast timeout is one shared budget; stale head and red checks still fail closed',async()=>{
+  const target=validateMilestone(event('/arsonmix-ci qualify '+sha),repo,pr());
+  for(const mode of ['pending','stale','red']){
+    let waits=0;
+    const api=async path=>{
+      if(path.startsWith('/pulls/418'))return pr(mode==='stale'&&waits>=15?'b'.repeat(40):sha);
+      if(path.includes('/p1-windows.yml/runs?'))return {workflow_runs:[{id:101,head_sha:sha,event:'pull_request',status:'in_progress'}]};
+      if(path.includes('/ui-smoke.yml/runs?'))return {workflow_runs:[{id:102,head_sha:sha,event:'pull_request',status:'in_progress'}]};
+      if(path.startsWith('/actions/runs/101/jobs'))return {jobs:[{name:'Fast native contracts (no Windows / JUCE checkout)',conclusion:waits>=20?'success':null}]};
+      if(path.startsWith('/actions/runs/102/jobs'))return {jobs:[{name:'Fast UI contracts (every relevant PR commit)',conclusion:mode==='red'?'failure':null}]};
+      throw Error('UNEXPECTED_API '+path);
+    };
+    await assert.rejects(verifySmartFast({target,scope:{nativeFast:true,uiFast:true},api,waitForRegistration:true,waitForQuick:async()=>{waits++;}}),mode==='pending'?/CI_SMART_FAST_PENDING: uiFast/:mode==='stale'?/CI_STALE_SHA/:/CI_SMART_FAST_FAILED: uiFast failure/);
+    assert.equal(waits,mode==='pending'?36:mode==='stale'?15:20);
+  }
+});

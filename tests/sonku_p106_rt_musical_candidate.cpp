@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Candidate evidence: identical input, actual full DSP, no mocked convolution.
 #include "../engine/builtin_fx/sonku/SonKuP99DefaultOrbitStage.h"
+#include "../engine/core/DynamicNativeSessionPublisher.h"
+#include "../engine/builtin_fx/key_control/KeyControlCore.h"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -174,7 +176,95 @@ static void fullOrbit(int rate){
     report(b,rate,block,"full_orbit_fir_only");
     report(c,rate,block,"full_orbit_fir_and_voicing");
 }
+// Exercise the approved P106 core AND real KeyControl in the accepted mixer
+// renderer. A separately prepared reference pair proves that neither music
+// stream nor the independent mic is delayed, degraded or double-rendered.
+// SonKu's spatial time cues remain in the reference; its host-declared PDC
+// latency is zero. This is core integration, not native JUCE/ASIO hardware FAT.
+static void verifyLiveMixerIsolation(int rate,int block){
+    using namespace armix::mixer;
+    using Key=armix::builtin_fx::key_control::Core;
+    DynamicChannelRoster roster;
+    std::array<ChannelEdit,5> edits{};
+    for(int i=0;i<5;++i){
+        auto& e=edits[i];e.kind=ChannelEdit::Kind::add;e.position=i;
+        e.role=i==3?ChannelRole::main:i==4?ChannelRole::monitor:ChannelRole::input;
+        e.format=ProcessingFormat::stereo;e.text="Live PCM";
+    }
+    const auto made=roster.edit(0,edits);assert(made.ok());
+    const auto& id=made.createdIds;
+    std::array<ChannelEdit,6> links{};
+    for(int i=0;i<3;++i)for(int j=0;j<2;++j){
+        auto& e=links[i*2+j];e.kind=ChannelEdit::Kind::addSendReference;
+        e.id=id[i];e.target=id[3+j];e.value=1.f;
+    }
+    assert(roster.edit(1,links).ok());
+    struct Fx {
+        ChannelId spatial{},keyId{};
+        std::unique_ptr<SonKuSpatialCore> sonku;
+        Key key;
+    };
+    const auto settings=p99::DefaultOrbitStage::settings();
+    auto fx=std::make_shared<Fx>();
+    fx->spatial=id[1];fx->keyId=id[2];fx->sonku=make(rate,true,true,settings);
+    auto refSonku=make(rate,true,true,settings);
+    auto refKey=std::make_unique<Key>();
+    assert(fx->key.prepare(rate,block)&&refKey->prepare(rate,block));
+    assert(fx->key.setKey(3)&&refKey->setKey(3));
+    const int delay=fx->key.latency();
+    assert(delay>0&&delay==refKey->latency());
+    DynamicGraphRequest req;req.physicalInputs=6;req.maxFrames=block;
+    req.sources={{id[0],0,1,true},{id[1],2,3,true},{id[2],4,5,true}};
+    req.monitorLatencyPolicy=MonitorLatencyPolicy::independent;
+    DynamicNativeSessionPublisher pub{MainLatencyPolicy::liveFirst};
+    DynamicNativeSessionPublisher::FxPlan plan;
+    plan.owner=fx;plan.context=fx.get();plan.deviceEpoch=106;plan.graphRevision=1;
+    plan.latency=+[](void* context,ChannelId lane) noexcept {
+        const auto& f=*static_cast<Fx*>(context);
+        return lane==f.keyId?f.key.latency():0;
+    };
+    plan.render=+[](void* context,ChannelId lane,float* l,float* r,int n) noexcept {
+        auto& f=*static_cast<Fx*>(context);
+        if(lane==f.spatial)f.sonku->process(l,r,n);
+        if(lane==f.keyId)assert(f.key.process(l,r,n));
+    };
+    assert(pub.commit(roster,req,0,106,106,true,plan).ok());
+    const auto summary=pub.latencyPlanSummary(106,1);
+    assert(summary.valid&&summary.mainEarliestSamples==0&&summary.monitorEarliestSamples==0);
+    assert(summary.alignedSamples==delay&&summary.monitorOutputSamples==delay);
+    std::array<float,256> mic{},micR{},a{},ar{},b{},br{},l{},r{},ml{},mr{};
+    const float* pins[]{mic.data(),micR.data(),a.data(),ar.data(),b.data(),br.data()};
+    std::vector<double> timings;timings.reserve(384);
+    double spatialEnergy=0.,keyEnergy=0.;
+    for(int n=0;n<384;++n){
+        for(int i=0;i<block;++i){
+            const int at=n*block+i;
+            mic[i]=at%97==0?.125f:0.f;micR[i]=mic[i]*.5f;
+            a[i]=float(.06*std::sin(at*.043));ar[i]=float(.05*std::cos(at*.061));
+            b[i]=float(.07*std::sin(at*.031));br[i]=-b[i];
+        }
+        auto al=a,rr=ar,kl=b,kr=br;
+        refSonku->process(al.data(),rr.data(),block);
+        assert(refKey->process(kl.data(),kr.data(),block));
+        const auto start=Clock::now();
+        assert(pub.render(106,pins,6,l.data(),r.data(),block,false,
+            [](ChannelId,float*,float*,int) noexcept{},ml.data(),mr.data()));
+        timings.push_back(std::chrono::duration<double,std::micro>(Clock::now()-start).count());
+        for(int i=0;i<block;++i){
+            const float expectedL=mic[i]+al[i]+kl[i],expectedR=micR[i]+rr[i]+kr[i];
+            assert(std::abs(l[i]-expectedL)<2.e-6f&&std::abs(r[i]-expectedR)<2.e-6f);
+            assert(std::abs(ml[i]-expectedL)<2.e-6f&&std::abs(mr[i]-expectedR)<2.e-6f);
+            spatialEnergy+=double(al[i])*al[i]+double(rr[i])*rr[i];
+            keyEnergy+=double(kl[i])*kl[i]+double(kr[i])*kr[i];
+        }
+    }
+    assert(spatialEnergy>0.01&&keyEnergy>0.01);
+    std::printf("LIVE_MIX_SONKU_KEYCONTROL_PCM rate=%d block=%d mic=0 key=%d MAIN_AND_MONITOR_PASS\n",rate,block,delay);
+    report(timings,rate,block,"live_mixer_keycontrol_sonku");
+}
 int main(){
+    verifyLiveMixerIsolation(44100,128);
+    verifyLiveMixerIsolation(48000,64);
     for(int rate:{44100,48000}){
         voicing(rate);for(int block:{64,128,256})parity(rate,block);
         partition(rate);fullOrbit(rate);

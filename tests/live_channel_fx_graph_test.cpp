@@ -45,6 +45,7 @@ class GainFx final : public juce::AudioProcessor {
 public:
     static inline int living=0, prepared=0, released=0;
     bool throwOnProcess=false;
+    bool nonFiniteOnProcess=false;
     int renderCalls=0;
     explicit GainFx(float gain,int delay=0,float offset=0)
       : AudioProcessor(BusesProperties()
@@ -62,6 +63,11 @@ public:
     void processBlock(juce::AudioBuffer<float>& buffer,juce::MidiBuffer&)override{
         ++renderCalls;
         if(throwOnProcess) {buffer.clear();throw 7;}
+        if(nonFiniteOnProcess) {
+            buffer.setSample(0,buffer.getNumSamples()-1,std::numeric_limits<float>::quiet_NaN());
+            buffer.setSample(1,0,std::numeric_limits<float>::infinity());
+            return;
+        }
         for(int c=0;c<buffer.getNumChannels();++c)
             for(int f=0;f<buffer.getNumSamples();++f)
                 buffer.getWritePointer(c)[f]=buffer.getWritePointer(c)[f]*gain_+offset_;
@@ -274,9 +280,7 @@ static void verifyUniversalChannelIdFxLeaseAndLivePcm() {
     DynamicNativeSessionPublisher::FxPlan ownerPlan;
     ownerPlan.owner=std::static_pointer_cast<void>(acceptedOwner);
     ownerPlan.context=acceptedOwner.get();
-    ownerPlan.render=+[](void* ctx,ChannelId id,float* l,float* r,int n) noexcept {
-        (*static_cast<Bank*>(ctx))(id,l,r,n);
-    };
+    ownerPlan.renderForRole=&Bank::renderForRole;
     ownerPlan.deviceEpoch=epoch;ownerPlan.graphRevision=2;
     assert(ownerPlan.valid());
     // A mismatched raw callback context cannot be published or overwrite a
@@ -3058,6 +3062,77 @@ int main(int argc,char** argv) {
         assert(std::all_of(right.begin(),right.end(),[](float x){return x==0.f;}));
         juce::MemoryBlock retained("safe",4);
         assert(!owner->tryCaptureState(retained)&&retained.getSize()==4);
+
+        // One exception cannot poison an unrelated channel's render lease.
+        // Remove the faulted owner from the next accepted FX bank without
+        // rebuilding or re-preparing the healthy processor.
+        using Bank=armix::mixer::DynamicChannelFxLeaseBank;
+        using Channel=armix::mixer::ChannelId;
+        auto healthyProcessor=std::make_unique<GainFx>(2.f);
+        auto* healthyRaw=healthyProcessor.get();
+        healthyProcessor->prepareToPlay(48000,32);
+        auto healthy=std::make_shared<LiveChannelFxGraph::FxInstance>(
+            std::move(healthyProcessor),"healthy-fixture","Healthy fixture",32);
+        Bank::Assignment failed,unaffected;
+        failed.id=Channel{23};failed.inserts.push_back(owner);
+        unaffected.id=Channel{24};unaffected.inserts.push_back(healthy);
+        const std::array<Bank::Assignment,2> rows{failed,unaffected};
+        Bank prior,next;
+        assert(Bank::prepare(17,1,rows,prior)==Bank::Fault::none);
+        left.fill(.25f);right.fill(.25f);
+        prior(unaffected.id,left.data(),right.data(),32);
+        assert(healthyRaw->renderCalls==1&&!healthy->processFaulted());
+        const auto expected=left;
+        left.fill(.25f);right.fill(.25f);
+        prior(failed.id,left.data(),right.data(),32);
+        assert(raw->renderCalls==1&&left.front()==0.f&&right.front()==0.f);
+        assert(Bank::reuseWithoutChannel(17,2,prior,failed.id,next)==Bank::Fault::none);
+        assert(next.insertCount(failed.id)==0&&prior.insertCount(failed.id)==1);
+        assert(next.ownerForControl(unaffected.id,0)->get()==healthy.get());
+        left.fill(.25f);right.fill(.25f);
+        next(unaffected.id,left.data(),right.data(),32);
+        assert(healthyRaw->renderCalls==2&&left==expected&&right==expected);
+        assert(!healthy->processFaulted());
+    }
+    // The production role-aware bank must bypass ONLY a verified serial
+    // effect; a return remains silent even if the same owner is moved.
+    for(bool invalid:{false,true})for(int latency:{0,7,47}){
+        auto p=std::make_unique<GainFx>(2.f,latency);
+        auto* raw=p.get();p->prepareToPlay(48000,32);
+        auto failed=std::make_shared<LiveChannelFxGraph::FxInstance>(
+            std::move(p),"verified-stereo-fixture","Throw",32,juce::String{},true);
+        auto q=std::make_unique<GainFx>(3.f);
+        auto* healthyRaw=q.get();q->prepareToPlay(48000,32);
+        auto healthy=std::make_shared<LiveChannelFxGraph::FxInstance>(
+            std::move(q),"healthy-fixture","Gain",32);
+        using Bank=DynamicChannelFxLeaseBank;
+        Bank::Assignment a;a.id=ChannelId{42};a.inserts={failed,healthy};
+        Bank accepted;assert(Bank::prepare(17,1,std::span(&a,1),accepted)==Bank::Fault::none);
+        armix::dsp::StereoLatencyDelay reference;assert(reference.prepare(latency));
+        std::array<float,32> l{},r{},dl{},dr{};
+        for(int block=0;block<12;++block){
+            for(int i=0;i<32;++i){
+                l[i]=float(block*32+i+1)/1000.f;r[i]=-l[i];
+                dl[i]=l[i];dr[i]=r[i];reference.process(dl[i],dr[i]);
+            }
+            if(block==3){
+                raw->throwOnProcess=!invalid;
+                raw->nonFiniteOnProcess=invalid;
+            }
+            const auto allocations=heapCalls.load(std::memory_order_relaxed);
+            Bank::renderForRole(&accepted,a.id,l.data(),r.data(),32,ChannelRole::input);
+            assert(heapCalls.load(std::memory_order_relaxed)==allocations);
+            const float gain=block<3?6.f:3.f;
+            for(int i=0;i<32;++i){assert(near(l[i],gain*dl[i]));assert(near(r[i],gain*dr[i]));}
+        }
+        assert(failed->processFaulted()&&raw->renderCalls==4&&healthyRaw->renderCalls==12);
+        assert(failed->invalidPcm.load()==invalid);
+        assert(failed->exceptions.load()==(invalid?0u:1u));
+        assert(!failed->bypassRequested.load()&&accepted.latencySamples(a.id)==latency);
+        l.fill(.25f);r.fill(.25f);
+        Bank::renderForRole(&accepted,a.id,l.data(),r.data(),32,ChannelRole::fxReturn);
+        assert(std::all_of(l.begin(),l.end(),[](float x){return x==0.f;}));
+        assert(raw->renderCalls==4&&healthyRaw->renderCalls==13);
     }
     // Tests above use a real JUCE AudioProcessor processing seam. Vendor
     // VST3 formats and sound quality require separate Windows hardware FAT.

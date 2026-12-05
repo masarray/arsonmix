@@ -36,6 +36,15 @@ if($LASTEXITCODE -ne 0 -or $startupOutput -notcontains 'ARSONMIX_STARTUP_DIAGNOS
     throw "Startup diagnostics classification regression: $startupOutput"
 }
 Write-Host "ARSONMIX_STARTUP_DIAGNOSTIC_POLICY_PASS"
+$setupPolicy=Get-Content -Raw -LiteralPath 'installer/ArSonMix.iss'
+$dependencyPolicy=Get-Content -Raw -LiteralPath $webviewPolicy
+$diagnosticPolicy=Get-Content -Raw -LiteralPath $startupPolicy
+if ($setupPolicy -match '(?im)^\s*MinVersion\s*=' -or
+    $dependencyPolicy -match '(?i)CurrentBuildNumber|Is64BitOperatingSystem' -or
+    $diagnosticPolicy -notmatch '\$SafeWebViewProfile -and \$exe\)') {
+    throw 'ArSonMix must not impose a product-specific OS build admission gate'
+}
+Write-Host 'ARSONMIX_NO_PRODUCT_OS_GATE_PASS'
 
 $ErrorActionPreference="Stop"
 # Exercise the same distribution verifier on an actual Windows nested archive.
@@ -66,7 +75,24 @@ try{
         if(-not $rejected){throw 'ZIP extra member regression not rejected'}
     }finally{$zip.Dispose()}
     Write-Host 'FACTORYFX_NESTED_WINDOWS_ZIP_INVENTORY_PASS'
-}finally{if(Test-Path -LiteralPath $zipWork){Remove-Item -LiteralPath $zipWork -Recurse -Force}}
+}finally{
+    # The isolated ZIP fixture may still have a transient Windows directory
+    # handle after the archive is disposed. Use bounded cleanup retries on
+    # this unique runner-temp path; never suppress a persistent error or
+    # change the actual payload integrity assertions above.
+    for($attempt=0;$attempt -lt 8;$attempt++){
+        if(-not (Test-Path -LiteralPath $zipWork)){break}
+        try{
+            [IO.Directory]::Delete($zipWork,$true)
+            break
+        }catch{
+            if(-not (Test-Path -LiteralPath $zipWork)){break}
+            if($attempt -eq 7){throw}
+            Start-Sleep -Milliseconds 250
+        }
+    }
+    if(Test-Path -LiteralPath $zipWork){throw "ZIP fixture cleanup incomplete: $zipWork"}
+}
 
 $root=(Resolve-Path .).Path
 $work=Join-Path $env:RUNNER_TEMP ("arsonmix-inno-smoke-"+[guid]::NewGuid().ToString("N"))
@@ -78,6 +104,7 @@ $closed=Join-Path $work "closed.marker"
 $log=Join-Path $work "upgrade.log"
 $studio=Join-Path $env:APPDATA "AR-MIX-Studio"
 $fixtureProcess=$null
+$unrelatedLink=$null
 $privateSentinel=Join-Path $studio ("installer-smoke-"+[guid]::NewGuid().ToString("N")+".keep")
 
 function Assert-Condition([bool]$condition,[string]$message) {
@@ -232,6 +259,36 @@ try {
     }
     $fixtureHash=(Get-FileHash -LiteralPath (Join-Path $stage "verified-gui.exe") -Algorithm SHA256).Hash
     Assert-Condition ((Get-FileHash -LiteralPath $installedExe -Algorithm SHA256).Hash -eq $fixtureHash) "First install changed test executable bytes"
+    # Real Windows shell links: current-user Start Menu, exact retired names only.
+    $programs=[Environment]::GetFolderPath([Environment+SpecialFolder]::Programs)
+    $support=Join-Path $programs 'ArSonMix Support'
+    $legacyLinks=@('Start ArSonMix with Recovery Profile','Archive ArSonMix Mixer Session',
+        'Repair ArSonMix','Diagnose ArSonMix Startup','Install optional VB-CABLE (Administrator approval required)')
+    $unrelatedLink=Join-Path $programs ("ArSonMix personal shortcut-"+[guid]::NewGuid().ToString("N")+".lnk")
+    $shell=New-Object -ComObject WScript.Shell
+    function Assert-CleanStartMenu {
+        foreach($name in $legacyLinks){
+            Assert-Condition (-not (Test-Path -LiteralPath (Join-Path $programs ($name+'.lnk')))) "Retired Start Menu link survived: $name"
+        }
+        $normal=$shell.CreateShortcut((Join-Path $programs 'ArSonMix.lnk'))
+        Assert-Condition ((Test-Path -LiteralPath (Join-Path $programs 'ArSonMix.lnk')) -and $normal.TargetPath -ieq $installedExe -and [string]::IsNullOrEmpty($normal.Arguments)) 'Normal launcher missing or has recovery arguments'
+        foreach($name in $legacyLinks[2..4]){
+            Assert-Condition (Test-Path -LiteralPath (Join-Path $support ($name+'.lnk')) -PathType Leaf) "Support action missing: $name"
+        }
+        Assert-Condition (Test-Path -LiteralPath $unrelatedLink -PathType Leaf) 'Unrelated personal shortcut removed'
+    }
+    function New-LegacyStartMenuLinks {
+        foreach($name in $legacyLinks){
+            $link=$shell.CreateShortcut((Join-Path $programs ($name+'.lnk')))
+            $link.TargetPath=$installedExe
+            $link.Save()
+        }
+    }
+    $personal=$shell.CreateShortcut($unrelatedLink)
+    $personal.TargetPath=$installedExe
+    $personal.Save()
+    Assert-CleanStartMenu
+    New-LegacyStartMenuLinks
     # Simulate an actual installed alpha.24 or earlier footprint.
     # Same-version in-place upgrade must remove only these known old files.
     $legacyLooseFiles=@("LICENSE","LICENSE-NOTICE.txt",
@@ -265,6 +322,8 @@ try {
     foreach($name in $legacyLooseFiles){
         Assert-Condition (-not (Test-Path -LiteralPath (Join-Path $install $name))) "Legacy legal file survived upgrade: $name"
     }
+    Assert-CleanStartMenu
+    Write-Host "INNO_START_MENU_MIGRATION_PASS: obsolete links gone, normal and grouped support links present, personal link retained"
     # Upgrade from a PRE-HANDSHAKE ArSonMix.exe, exactly the case the old
     # test omitted and which caused DeleteFile failed; code 5 in the field.
     # Its FormClosing marker proves an old GUI was asked to quit normally.
@@ -300,12 +359,14 @@ try {
         Start-Sleep -Milliseconds 200
     }
     Assert-Condition (Test-Path -LiteralPath $ready) "Auto-update active-session fixture not ready"
+    New-LegacyStartMenuLinks
     $autoAttempt=Start-Process -FilePath $setup -ArgumentList ($setupArgs + @('/ARSONMIXAUTOUPDATE')) -Wait -PassThru
     $fixtureProcess.Refresh()
     Assert-Condition ($autoAttempt.ExitCode -ne 0 -and -not $fixtureProcess.HasExited) "Auto updater closed/overwrote an active mixer"
     Assert-Condition (-not (Test-Path -LiteralPath $closed)) "Auto updater unexpectedly sent WM_CLOSE"
     Assert-Condition ((Get-FileHash -LiteralPath $installedExe -Algorithm SHA256).Hash -eq $fixtureHash) "Auto updater modified a locked executable"
     Assert-Condition ((Test-Path -LiteralPath $userFile) -and (Test-Path -LiteralPath $privateSentinel)) "Auto updater damaged user data"
+    foreach($name in $legacyLinks){Assert-Condition (Test-Path -LiteralPath (Join-Path $programs ($name+'.lnk'))) "Blocked update changed shortcuts: $name"}
     Write-Host "INNO_AUTO_UPDATE_LIVE_SESSION_PRESERVED_PASS: no WM_CLOSE, EXE untouched, Studio retained"
     # Close ONLY this test fixture through the pre-existing exact-path
     # graceful GUI helper. This is test teardown after proving that the
@@ -320,6 +381,7 @@ try {
     Assert-Condition ($autoSuccess.ExitCode -eq 0) "Automatic update rejected an exited ArSonMix installation"
     Assert-Condition ((Get-FileHash -LiteralPath $installedExe -Algorithm SHA256).Hash -eq $fixtureHash) "Auto-install changed expected product bytes"
     Assert-Condition ((Test-Path -LiteralPath $userFile) -and (Test-Path -LiteralPath $privateSentinel)) "Auto-install erased user data"
+    Assert-CleanStartMenu
     Write-Host "INNO_AUTO_UPDATE_AFTER_NORMAL_EXIT_PASS: silent setup, correct EXE, user data intact"
 
     # Test-only synthetic corruption: byte-level repair of vendor-owned EXE.
@@ -412,6 +474,9 @@ try {
     $uninstall=Start-Process -FilePath $uninstaller -ArgumentList @("/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART") -Wait -PassThru
     Assert-Condition ($uninstall.ExitCode -eq 0) "Uninstall failed"
     Assert-Condition (Test-Path -LiteralPath $privateSentinel) "Uninstall erased Studio"
+    Assert-Condition (Test-Path -LiteralPath $unrelatedLink) "Uninstall removed personal shortcut"
+    Assert-Condition (-not (Test-Path -LiteralPath (Join-Path $programs 'ArSonMix.lnk'))) "Uninstall left normal launcher"
+    foreach($name in $legacyLinks[2..4]){Assert-Condition (-not (Test-Path -LiteralPath (Join-Path $support ($name+'.lnk')))) "Uninstall left support shortcut: $name"}
     Write-Host "INNO_GRACEFUL_SMOKE_PASS: handshake + legacy GUI close, hung GUI fail-closed, same-path SHA, Studio retention, uninstall"
 } finally {
     # Test-only cleanup; never used by production Inno Setup.
@@ -422,6 +487,7 @@ try {
         }catch{}
         $fixtureProcess.Dispose()
     }
+    if($unrelatedLink -and (Test-Path -LiteralPath $unrelatedLink)){Remove-Item -LiteralPath $unrelatedLink -Force}
     if(Test-Path -LiteralPath $privateSentinel){Remove-Item -LiteralPath $privateSentinel -Force}
     if(Test-Path -LiteralPath $work){Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue}
 }

@@ -631,7 +631,8 @@ inline bool approvedNativeId(const juce::var& value,std::uint64_t& result) {
 template<class Engine>
 inline bool executeApprovedNativeControl(Engine& engine,
                                          const juce::var& translated,
-                                         juce::String* nativeError=nullptr) {
+                                         juce::String* nativeError=nullptr,
+                                         armix::mixer::RetirementCommitMode retirementMode=armix::mixer::RetirementCommitMode::synchronous) {
     if(!translated.isObject())return false;
     std::uint64_t epoch=0,revision=0,roster=0,id=0;
     if(!approvedNativeId(translated.getProperty("deviceEpoch",{}),epoch) ||
@@ -762,9 +763,12 @@ inline bool executeApprovedNativeControl(Engine& engine,
         if constexpr(requires(Engine& e, std::span<const armix::mixer::WireChange> values) {
             e.applyNativeWireTransaction(epoch,revision,roster,values);
         }) {
-            const auto applied=engine.applyNativeWireTransaction(
-                epoch,revision,roster,
-                std::span<const armix::mixer::WireChange>(changes));
+            const auto applied=[&]{
+                const auto values=std::span<const armix::mixer::WireChange>(changes);
+                if constexpr(requires{engine.applyNativeWireTransaction(epoch,revision,roster,values,retirementMode);})
+                    return engine.applyNativeWireTransaction(epoch,revision,roster,values,retirementMode);
+                else return engine.applyNativeWireTransaction(epoch,revision,roster,values);
+            }();
             if(!applied.accepted && nativeError && applied.error)
                 *nativeError=applied.error;
             // NativeBusResult.error is const char*, not juce::String.

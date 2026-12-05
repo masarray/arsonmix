@@ -13,7 +13,8 @@ HTML=ROOT/"site/preview-v2/index.html"
 FADER=ROOT/"site/preview-v2/assets/mixer-fader-assembly.css"
 METER=ROOT/"site/preview-v2/assets/mixer-meter-display.css"
 APPROVED_V27_METER_BLOB="e168fe3fde3b176ce46f2c637a17db65bc510944"
-APPROVED_FADER_SHADOW_BLOB="668f5000238e43d2f06bfb6e061e819d7b0f35c0"
+# 119a86e integrated the qualified focus-invariant fader (no geometry change).
+APPROVED_FADER_SHADOW_BLOB="56de1fc9eca6dac06d5b9a90342d7ad7a437b3cb"
 
 def git_blob(path):
     raw=path.read_bytes()
@@ -98,6 +99,24 @@ def inspect(page,width,height,density):
             width,density,"fader/meters collision",v)
         assert v["count"]>=8,(width,density,"gain ruler labels missing",v)
 
+def focus_invariance(page):
+    native=page.locator('#tracks .strip[data-id="1"] input.fader')
+    page.locator("#densitySelect").focus()
+    page.keyboard.press("Tab")
+    paint="""el=>{
+      const box=el.closest('.fader-box'),readout=el.closest('.fader-section').querySelector('.fader-readout');
+      return {well:getComputedStyle(box,'::before').boxShadow,
+        rim:getComputedStyle(box).boxShadow,outline:getComputedStyle(box).outlineStyle,
+        cue:getComputedStyle(readout).textDecorationLine,
+        visible:el.matches(':focus-visible')};
+    }"""
+    before=native.evaluate(paint)
+    native.focus()
+    focused=native.evaluate(paint)
+    assert focused["visible"] and "underline" in focused["cue"], focused
+    for key in ("well","rim","outline"):
+        assert focused[key]==before[key], ("hardware focus altered the fader",key,before,focused)
+
 def pointer_drag(page):
     fader=page.locator('#tracks .strip[data-id="1"] .fader-box')
     native=page.locator('#tracks .strip[data-id="1"] input.fader')
@@ -125,6 +144,7 @@ def main():
             for density in ("comfort","standard","compact"):
                 inspect(page,width,height,density)
             page.locator("#densitySelect").select_option("comfort")
+            focus_invariance(page)
             pointer_drag(page)
             if width==1680:
                 page.screenshot(path="pages-fader-rollback-console-1680.png")

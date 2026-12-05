@@ -233,11 +233,12 @@ def main():
             assert opened['instanceId']=='concert-accepted',opened
             assert str(opened['deviceEpoch'])==str(state['device']['epoch']),opened
             assert str(opened['revision'])==str(state['graph']['revision']),opened
-            emit(page,'arMixRoutingFxEditorAck',{'ok':True,'requestId':opened['requestId'],'instanceId':'concert-accepted'})
+            # Two independent editor clicks before either receives ACK.
             row(2,1).locator('[data-action="openPlugin"]').click()
             vst=page.evaluate('()=>window.__actions.at(-1)')
             assert vst['action']=='routingFxEditor' and vst['instanceId']=='dearvr-accepted',vst
             emit(page,'arMixRoutingFxEditorAck',{'ok':True,'requestId':vst['requestId'],'instanceId':'dearvr-accepted'})
+            emit(page,'arMixRoutingFxEditorAck',{'ok':True,'requestId':opened['requestId'],'instanceId':'concert-accepted'})
             row(2,0).locator('[data-action="openPlugin"]').click()
             reopened=page.evaluate('()=>window.__actions.at(-1)')
             assert reopened['action']=='routingFxEditor' and reopened['instanceId']=='concert-accepted',reopened
@@ -249,6 +250,10 @@ def main():
             # all editor errors merely to make the success case pass.
             row(2,1).locator('[data-action="openPlugin"]').click()
             failed=page.evaluate('()=>window.__actions.at(-1)')
+            # An unrelated newer click must not consume the failed owner's ACK.
+            row(2,0).locator('[data-action="openPlugin"]').click()
+            parallel=page.evaluate('()=>window.__actions.at(-1)')
+            emit(page,'arMixRoutingFxEditorAck',{'ok':True,'requestId':parallel['requestId'],'instanceId':parallel['instanceId']})
             emit(page,'arMixRoutingFxEditorAck',{'ok':False,'requestId':failed['requestId'],
                 'instanceId':failed['instanceId'],'error':'fixture native host rejected'})
             assert page.locator('#armixNativeToast:visible').count()==1

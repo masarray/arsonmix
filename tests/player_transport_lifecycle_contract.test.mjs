@@ -13,7 +13,14 @@ const timer=source.slice(begin,after);
 const service=timer.indexOf('engine_.servicePlayerTransition()');
 const next=timer.indexOf('const bool preEnd=playerFadeMilliseconds_>0');
 const loop=timer.indexOf('if(playerLoopCurrent_ && activeCurrent');
-const uiGate=timer.indexOf('if(!browser_.loaded)return;');
+// The owned Performance Monitor can still receive native observations when
+// the main WebView reloads. Neither UI consumer owns Player transport.
+const uiGate=timer.indexOf('if(!browser_.loaded&&!performanceJob_)return;');
+const statusPublish=source.indexOf('servicePerformance(state);',after);
+const mainWebViewGate=source.indexOf('if(!browser_.loaded)return;',statusPublish);
+const playerStatePublish=source.indexOf('browser_.emitEventIfBrowserIsVisible ("arMixStatus", state);',mainWebViewGate);
+assert.ok(statusPublish>after && mainWebViewGate>statusPublish && playerStatePublish>mainWebViewGate,
+          'owned monitor status can be serviced, main WebView publication must stay gated');
 assert.match(timer,/playerLoopCurrent_ \|\| playerPendingIndex_>=0/,
   'A-B must be serviced at 12 Hz when Auto Next is off');
 assert.ok(service>=0 && next>service && loop>service,
