@@ -16,7 +16,7 @@ enum class LatencyMode {live20,balanced32,creative48,fast12};
 enum class QualityMode {legacy,advanced};
 // Compile-time topology selection: old projects keep the full compatibility
 // engine; the isolated focused core has no creative buffers or secondary voices.
-template<bool Creative,bool PhraseAware=false> class EngineCore final {
+template<bool Creative,bool PhraseAware=false,bool Transitions=false,bool CoherentSeam=false> class EngineCore final {
     struct NoCreativeMotion {};
     struct NoCreativeRack {};
     static constexpr int voiceCount=Creative?3:1;
@@ -50,6 +50,7 @@ public:
         formant_.reset();contour_.reset();transient_.reset();formantRatio_=1.f;
         time_=0;revision_=0;controlCount_=0;period_=0;correction_=0;noteAge_=0;targetNote_=-1;wasVoiced_=false;
         noteDecision_.reset();unvoicedTicks_=0;leadActivity_.reset();leadActive_=false;
+        glideAnchor_=0;glideHolding_=false;
         telemetry_={};histogram_={};learning_=false;pendingMidi_=false;plans_={};drains_={};heldMotion_=0;
         params_=PreviewPort().capture();
         if constexpr(!Creative){params_[index(Param::fxOn)]=0;params_[index(Param::play)]=0;}
@@ -136,12 +137,14 @@ private:
         telemetry_.voiced=voiced;telemetry_.inputHz=voiced?o.hz:0;telemetry_.confidence=o.confidence;
         if(!voiced){
             noteDecision_.interrupt();
+            if constexpr(Transitions)glideHolding_=false;
             // Short confidence holes do not reset the musical correction
             // state. Admission still stops immediately on every unvoiced tick.
             if(++unvoicedTicks_>=12u){
                 unvoicedTicks_=12u;noteDecision_.reset();
                 if(advanced_)contour_.reset();
                 targetNote_=-1;noteAge_=0;correction_=0;wasVoiced_=false;
+                glideHolding_=false;glideAnchor_=0;
             }
             telemetry_.targetNote=-1;telemetry_.correctionCents=0;return;
         }
@@ -158,7 +161,13 @@ private:
         const float age=static_cast<float>(noteAge_/rate_);
         const float sustain=std::clamp((age-.08f)*5.f,0.f,1.f)*get(Param::humanize)*.01f;
         const float modulation=advanced_?contour_.update(midi,newNote,get(Param::humanize)*.01f,std::clamp((age-.06f)*8.f,0.f,1.f)):0.f;
-        const float desired=enabled(Param::tune)?(advanced_?(static_cast<float>(target)-midi)*(1.f-.20f*sustain)+modulation:(static_cast<float>(target)-midi)*(1.f-.82f*sustain)):0.f;
+        float desired=enabled(Param::tune)?(advanced_?(static_cast<float>(target)-midi)*(1.f-.20f*sustain)+modulation:(static_cast<float>(target)-midi)*(1.f-.82f*sustain)):0.f;
+        if constexpr(Transitions){
+            const float glide=advanced_&&enabled(Param::tune)?noteDecision_.glide()*get(Param::humanize)*.01f:0.f;
+            if(glide>0.f){if(!glideHolding_){glideAnchor_=correction_;glideHolding_=true;}
+                desired=blend(desired,glideAnchor_,glide);
+            }else glideHolding_=false;
+        }
         const float tau=get(Param::retune)*.001f+.001f+(advanced_?.025f:.12f)*sustain;
         const float a=1.f-std::exp(-static_cast<float>(controlPeriod_/rate_)/tau);
         correction_+=a*(desired-correction_);
@@ -352,14 +361,15 @@ private:
     PitchTracker tracker_;Shifter shifter_;
     std::conditional_t<Creative,MotionClock,NoCreativeMotion> motion_;
     std::conditional_t<Creative,CreativeFx,NoCreativeRack> fx_;
-    std::array<VoiceContinuity,voiceCount> seams_{};
+    std::array<std::conditional_t<CoherentSeam,CoherentVoiceContinuity,VoiceContinuity>,voiceCount> seams_{};
     std::array<Smooth,Creative?7:0> fxMix_{};std::array<Smooth,Creative?4:0> slotMix_{};
     std::array<Smooth,Creative?14:0> axes_{};
     std::array<VoicePlan,voiceCount> plans_{};
     std::array<Drain,voiceCount> drains_{};
     std::array<VoiceEnergy,voiceCount> energy_{};
     float heldMotion_=0;
-    std::conditional_t<PhraseAware,PhraseNoteDecision,NoteDecision> noteDecision_;
+    std::conditional_t<Transitions,TransitionNoteDecision,std::conditional_t<PhraseAware,PhraseNoteDecision,NoteDecision>> noteDecision_;
+    float glideAnchor_=0;bool glideHolding_=false;
     unsigned unvoicedTicks_=0;
     LeadActivity leadActivity_;bool leadActive_=false;
     Smooth wet_,gain_,motionAmount_;
@@ -367,4 +377,6 @@ private:
 using Engine=EngineCore<true>; // Compatibility product: existing ID and state.
 using FocusedEngine=EngineCore<false>; // Offline M6A candidate; no production admission yet.
 using MusicalFocusedEngine=EngineCore<false,true>; // M6B ablation only; not the production engine.
+using TransitionFocusedEngine=EngineCore<false,true,true,false>;
+using ExpressiveFocusedEngine=EngineCore<false,true,true,true>; // M6C seam ablation; offline only.
 }

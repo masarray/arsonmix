@@ -8,6 +8,27 @@ concurrency:
   group: rappson-m6-lean-vocal
   cancel-in-progress: true
 jobs:
+  expressive-transitions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Independent transition, portamento, output-pitch and seam ablation
+        run: |
+          set -o pipefail
+          mkdir -p expressive-qa
+          c++ -std=c++20 -O3 -Wall -Wextra -Werror tools/rappson/expressive_test.cpp -o /tmp/expressive
+          /tmp/expressive | tee expressive-qa/optimized.log
+          clang++ -std=c++20 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-omit-frame-pointer tools/rappson/expressive_test.cpp -o /tmp/expressive-san
+          /tmp/expressive-san | tee expressive-qa/sanitized.log
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: rappson-m6bc-expressive-evidence
+          path: expressive-qa/
+          if-no-files-found: warn
   musical-intelligence:
     runs-on: ubuntu-latest
     timeout-minutes: 8
