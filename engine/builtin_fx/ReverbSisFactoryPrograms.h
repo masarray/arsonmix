@@ -30,11 +30,12 @@ inline constexpr std::array<const char*,reverbSisPresetCount> vocalReverbPresetN
 struct ReverbSisFactoryProgram {int algorithm;std::array<float,arverb::parameterCount> values;int voicing;};
 // Mix, predelay, decay, size, diffusion, damping, low cut, high cut,
 // modulation depth/rate, width, early, duck. Stable IDs and names.
-// Six forward singing programs use Fresh Air (8); MC retains Coherent Silk (7).
+// Krenyess Vocal uses Post-Sum Silk (9); other forward vocal programs use Fresh Air (8).
+// MC retains Coherent Silk (7).
 // Saved
 // states retain their actual stored values/profile. No automatic migration.
 inline constexpr std::array<ReverbSisFactoryProgram,reverbSisPresetCount> reverbSisFactoryPrograms{{
-    {1, {{0.24f,32.0f,2.2f,0.89f,0.94f,10400.0f,130.0f,15500.0f,0.12f,0.28f,1.08f,0.4f,0.28f}}, 8}, // Krenyess Vocal
+    {1, {{0.24f,32.0f,2.2f,0.89f,0.94f,10400.0f,130.0f,15500.0f,0.12f,0.28f,1.08f,0.4f,0.28f}}, 9}, // Krenyess Vocal
     {1, {{0.26f,34.0f,1.85f,0.875f,0.9f,9800.0f,140.0f,14500.0f,0.09f,0.26f,1.06f,0.42f,0.28f}}, 8}, // Sweet Karaoke
     {1, {{0.2f,30.0f,1.5f,0.82f,0.92f,11000.0f,155.0f,14800.0f,0.07f,0.3f,1.06f,0.39f,0.3f}}, 8}, // Crisp Pop Plate
     {3, {{0.27f,48.0f,3.1f,1.4f,0.94f,7800.0f,145.0f,13500.0f,0.18f,0.28f,1.15f,0.31f,0.32f}}, 5}, // Silky Ballad
