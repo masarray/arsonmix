@@ -397,3 +397,55 @@ test('first Windows Beta requires current main, pinned RC evidence and real owne
     assert.equal(check.calls.some(c=>c.method==='POST'),false);
   }
 });
+
+test('owner-only prepare and promote do not schedule duplicate Windows or accept another build',async()=>{
+  const expectedRun=9000000041;
+  const branch='releases/alpha/'+TAG;
+  const run={id:expectedRun,status:'completed',conclusion:'success',event:'workflow_dispatch',
+    head_sha:SHA,head_branch:branch,display_title:'ArSonMix protected release prepare '+TAG+' '+SHA,
+    path:'.github/workflows/alpha-preview-publish.yml',
+    repository:{full_name:'masarray/arsonmix'},head_repository:{full_name:'masarray/arsonmix'}};
+  const {parseReleaseEscrowCommand}=await import('../scripts/release_ci_dispatch.mjs');
+  for(const body of ['/arsonmix-prepare '+TAG+' '+SHA+' '+expectedRun,
+    '/arsonmix-promote '+TAG+' '+SHA,'/arsonmix-prepare v0.5.0-beta.0 '+SHA,
+    '/arsonmix-promote '+TAG+' '+SHA+' 9999999999999999'])assert.equal(parseReleaseEscrowCommand(body),null);
+  const prepare=ev('/arsonmix-prepare '+TAG+' '+SHA);
+  const promote=ev('/arsonmix-promote '+TAG+' '+SHA+' '+expectedRun);
+  const prepareApi=fakeApi();
+  assert.equal((await releaseDispatch({event:prepare,api:prepareApi.api})).kind,'dispatched');
+  assert.deepEqual(prepareApi.calls.find(c=>c.method==='POST').data.inputs,
+    {release_tag:TAG,expected_sha:SHA,phase:'prepare'});
+  const build=fakeApi({runs:[run]});
+  const api=(path,...args)=>path==='/actions/runs/'+expectedRun?run:build.api(path,...args);
+  assert.equal((await releaseDispatch({event:promote,api})).kind,'dispatched');
+  assert.deepEqual(build.calls.find(c=>c.method==='POST').data.inputs,
+    {release_tag:TAG,expected_sha:SHA,phase:'promote',prepared_run_id:String(expectedRun)});
+  for(const wrong of [{head_sha:'b'.repeat(40)},{conclusion:'failure'},
+                      {head_branch:'main'},{display_title:'Ordinary release'}]){
+    const bad=fakeApi();
+    await assert.rejects(releaseDispatch({event:promote,api:(path,...args)=>
+      path==='/actions/runs/'+expectedRun?{...run,...wrong}:bad.api(path,...args)}),/RELEASE_WRONG_PREPARED_RUN/);
+    assert.equal(bad.calls.some(c=>c.method==='POST'),false);
+  }
+  assert.equal((await releaseDispatch({event:{...promote,comment:{...promote.comment,
+    author_association:'MEMBER'}},api})).kind,'ignored');
+});
+
+test('prepared releases encrypt before upload and only the no-compiler promotion stage publishes',()=>{
+  const y=readFileSync(new URL('../.github/workflows/alpha-preview-publish.yml',import.meta.url),'utf8');
+  assert.match(y,/if: github.repository == 'masarray\/arsonmix' && inputs.phase != 'promote'/);
+  const normal=y.split('      - name: Transfer verified candidate to isolated publisher')[1]
+    ?.split('      - name: Encrypt exact final candidate')[0];
+  assert.match(normal,/if: inputs.phase != 'prepare'/);
+  const prepared=y.split('      - name: Upload encrypted candidate')[1]?.split('  publish:')[0];
+  assert.match(prepared,/escrow\/candidate.cms/);
+  assert.doesNotMatch(prepared,/path: release/);
+  const publish=y.split('  publish:')[1];
+  assert.match(publish,/environment: arsonmix-windows-publication/);
+  assert.match(publish,/needs.alpha.result == 'skipped' && inputs.phase == 'promote'/);
+  assert.match(publish,/--source-digest "\$SOURCE_SHA" --signer-digest "\$SOURCE_SHA"/);
+  assert.ok(publish.indexOf('gh attestation verify') < publish.indexOf('openssl cms -decrypt'));
+  assert.ok(publish.indexOf('openssl cms -decrypt') < publish.indexOf('gh release create'));
+  assert.doesNotMatch(publish,/cmake --build/);
+  assert.ok(publish.indexOf('--draft=false') < publish.indexOf('gh workflow run pages-publish'));
+});

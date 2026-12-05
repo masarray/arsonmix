@@ -123,6 +123,8 @@ export function requiredLanes(files) {
      "scripts/build_release_catalog.py","scripts/verify_release_setup_zip.py",
      "scripts/release_ci_dispatch.mjs","scripts/check_platform_portability.py",
      "scripts/release_trust_manifest.py","tests/test_release_trust_manifest.py",
+     "scripts/release_candidate_escrow.py","scripts/seal_release_candidate_windows.ps1",
+     "tests/test_release_candidate_escrow.py",
      ".github/workflows/release-attestation-probe.yml",
      "tests/license_distribution_contract.test.mjs",
      "tests/test_release_catalog.py","tests/test_release_setup_zip.py",
