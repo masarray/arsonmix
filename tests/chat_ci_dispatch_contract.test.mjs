@@ -723,3 +723,11 @@ test('recoverable fast timeout is one shared budget; stale head and red checks s
     assert.equal(waits,mode==='pending'?36:mode==='stale'?15:20);
   }
 });
+
+test('vendored DSP uses fast source checks and explicit full only',()=>{
+  const files=['third_party/arsonverb/src/Reverb.cpp'];
+  assert.deepEqual(planSmartMilestone(files,'fast').targets,[]);
+  assert.deepEqual(planSmartMilestone(files,'resume').targets,[]);
+  assert.deepEqual(planSmartMilestone(files,'full').targets,['native']);
+  assert.equal(planSmartMilestone(files,'fast').scope.nativeFast,true);
+});

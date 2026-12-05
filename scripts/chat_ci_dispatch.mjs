@@ -318,7 +318,7 @@ export function planSmartMilestone(files,mode) {
   // A full binary is requested ONLY by explicit full/qualify (or direct
   // native/field/fat commands). Fast/resume never allocate a paid runner.
   const nativeBinary=files.some(f=>
-    /^src\/|^engine\/|^CMakeLists\.txt$/.test(f) ||
+    /^src\/|^engine\/|^third_party\/arsonverb\/|^CMakeLists\.txt$/.test(f) ||
     /^integration\/.*\.(?:h|hpp|cpp)$/.test(f) ||
     /^tests\/.*\.cpp$/.test(f) ||
     /^installer\//.test(f) ||

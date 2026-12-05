@@ -64,7 +64,7 @@ export function requiredLanes(files,{fullQualification=false}={}) {
     throw Error("INVALID_PR_FILES");
   const any=fn=>files.some(fn);
   const nativeCore=any(f=>/^src\/|^engine\/|^integration\/.*\.(?:cpp|hpp|h)$/.test(f)||
-    f==="CMakeLists.txt"||/^tests\/.*\.cpp$/.test(f));
+    f==="CMakeLists.txt"||/^tests\/.*\.cpp$/.test(f)||/^third_party\/arsonverb\//.test(f));
   // Must cover EVERY native fast-workflow trigger, including JS transport,
   // packaging, and release-source changes. A missing run is PENDING, not green.
   // Source integration requires fast exact-head evidence. Binary and visual

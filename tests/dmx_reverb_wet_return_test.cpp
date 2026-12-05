@@ -57,7 +57,7 @@ static void test(double rate,arverb::Algorithm algorithm,unsigned profile){
 int main(){
     for(double rate:{8000.,44100.,48000.,96000.,192000.})
         for(unsigned a=0;a<arverb::algorithmCount;++a)
-            for(unsigned profile:{0u,5u})
+            for(unsigned profile:{0u,5u,6u})
                 test(rate,static_cast<arverb::Algorithm>(a),profile);
-    std::puts("DMX_REVERB_WET_ONLY_PASS 40 real DSP cases; exact calibrated wet endpoint, Mix automation immunity, reset, legacy insert restore");
+    std::puts("DMX_REVERB_WET_ONLY_PASS 60 real DSP cases; exact calibrated wet endpoint, Mix automation immunity, reset, legacy insert restore");
 }
