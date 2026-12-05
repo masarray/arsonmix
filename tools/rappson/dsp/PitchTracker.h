@@ -13,8 +13,8 @@ class PitchTracker final {
 public:
     struct Observation {double at=0.;float hz=0.f,confidence=0.f;};
     enum class Analysis { balanced, live, fastHigh };
-    void prepare(double rate,Analysis profile=Analysis::balanced,bool advanced=false,bool fractionalGuard=false,bool harmonicEvidence=false) noexcept {
-        advanced_=advanced;fractionalGuard_=fractionalGuard;harmonicEvidence_=harmonicEvidence;
+    void prepare(double rate,Analysis profile=Analysis::balanced,bool advanced=false,bool fractionalGuard=false,bool harmonicEvidence=false,bool centredEvidence=false) noexcept {
+        advanced_=advanced;fractionalGuard_=fractionalGuard;harmonicEvidence_=harmonicEvidence;centredEvidence_=centredEvidence&&advanced&&profile!=Analysis::fastHigh;
         rate_=rate;dec_=std::max(1,static_cast<int>(std::lround(rate/8000.)));
         fs_=rate/dec_;
         // The default profile is the qualified v0.4.1 algorithm unchanged.
@@ -41,7 +41,10 @@ public:
             const int work=(maxLag_+hop_-1)/hop_;
             for(int n=0;n<work&&lag_<=maxLag_;++n,++lag_){
                 float d=0;
-                for(int j=0;j<window_;++j){const float v=frame_[j]-frame_[j+lag_];d+=v*v;}
+                // Keep every lag pair centred on the published frame time.
+                // Same tap count, same immutable history, no new lookahead.
+                const int start=centredEvidence_?(maxLag_-lag_)/2:0;
+                for(int j=start;j<start+window_;++j){const float v=frame_[j]-frame_[j+lag_];d+=v*v;}
                 difference_[lag_]=d;
             }
             if(lag_>maxLag_){finish();running_=false;}
@@ -144,7 +147,7 @@ private:
         }
         return best;
     }
-    bool advanced_=false,fractionalGuard_=false,harmonicEvidence_=false;
+    bool advanced_=false,fractionalGuard_=false,harmonicEvidence_=false,centredEvidence_=false;
     int guardCount_=0;
     float previousHz_=0;
     std::array<float,244> guard_{};
@@ -160,7 +163,10 @@ private:
         const int lag=static_cast<int>(p);
         if(lag<1||lag+1>maxLag_)return 1.f;
         const float frac=p-lag;float e=0,energy=0;
-        for(int i=0;i<window_;++i){
+        // Fractional evidence uses the same source centre; leave room for
+        // the interpolation tap even at the maximum supported lag.
+        const int start=centredEvidence_?(maxLag_-lag-1)/2:0;
+        for(int i=start;i<start+window_;++i){
             const float x=frame_[i],y=frame_[i+lag]+frac*(frame_[i+lag+1]-frame_[i+lag]),d=x-y;
             e+=d*d;energy+=x*x+y*y;
         }

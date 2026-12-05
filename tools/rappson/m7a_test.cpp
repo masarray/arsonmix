@@ -90,8 +90,40 @@ template<class E> R render(double rate,LatencyMode mode,int block,int note,float
     }
     return r;
 }
+#if defined(RAPPSON_M7B9_REGRESSION)
+static void centredEvidence(){
+    double oldError=0,newError=0;unsigned paired=0,oldCount=0,newCount=0;
+    constexpr double rate=48000.;
+    for(double centre:{180.,330.,520.,760.})for(double slope:{-14.,14.}){
+        PitchTracker oldTracker,newTracker;
+        oldTracker.prepare(rate,PitchTracker::Analysis::balanced,true,true,true,false);
+        newTracker.prepare(rate,PitchTracker::Analysis::balanced,true,true,true,true);
+        double phase=0;unsigned revision=0;
+        for(unsigned i=0;i<static_cast<unsigned>(rate*.8);++i){
+            const double t=i/rate;
+            phase+=2.*pi*centre*std::exp2(slope*(t-.4)/12.)/rate;
+            const float sample=static_cast<float>(.5*std::sin(phase)+.27*std::sin(2*phase+.5)+.12*std::sin(3*phase+.8));
+            oldTracker.push(sample,i,3);newTracker.push(sample,i,3);
+            if(oldTracker.revision()==revision)continue;
+            revision=oldTracker.revision();
+            req(revision==newTracker.revision(),"identical analysis cadence");
+            const auto a=oldTracker.latest(),b=newTracker.latest();
+            req(a.at==b.at,"identical published source timestamp");
+            if(a.at/rate<.15||a.at/rate>.65)continue;
+            const bool av=a.hz>0&&a.confidence>=.84f,bv=b.hz>0&&b.confidence>=.84f;
+            oldCount+=av;newCount+=bv;if(!av||!bv)continue;
+            const double reference=centre*std::exp2(slope*(a.at/rate-.4)/12.);
+            oldError+=1200.*std::abs(std::log2(a.hz/reference));
+            newError+=1200.*std::abs(std::log2(b.hz/reference));++paired;
+        }
+    }
+    std::cout<<"M7B9_CENTRED_EVIDENCE paired="<<paired<<" old_voiced="<<oldCount<<" new_voiced="<<newCount<<" old_mean="<<oldError/std::max(1u,paired)<<" new_mean="<<newError/std::max(1u,paired)<<'\n';
+    req(paired>=500&&newCount>=oldCount&&newError<oldError*.8,"centred source-time contour evidence");
+}
+#endif
 int main(){
 #if defined(RAPPSON_M7B9_REGRESSION)
+    centredEvidence();
     using Candidate=AccuracyFocusedEngine;
 #elif defined(RAPPSON_M7B_REGRESSION)
     using Candidate=M7BFocusedEngine;
