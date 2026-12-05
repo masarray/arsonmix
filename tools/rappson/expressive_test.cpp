@@ -77,10 +77,16 @@ template<class E> R render(double rate,int block,float base,float h){
 }
 int main(){
     model();seam();
-    unsigned oa=0,na=0,od=0,nd=0,baselineLimits=0,candidateFailures=0;double og=0,ng=0;std::vector<double> ratios;
+    unsigned oa=0,na=0,od=0,nd=0,baselineLimits=0,candidateFailures=0,highRecovered=0;double og=0,ng=0;std::vector<double> ratios;
     for(double rate:{32000.,48000.,96000.})for(float base:{45.f,57.f,69.f,76.f,81.f}){
         auto a=render<MusicalFocusedEngine>(rate,64,base,100),b=render<TransitionFocusedEngine>(rate,64,base,100),c=render<ExpressiveFocusedEngine>(rate,64,base,100),d=render<ExpressiveFocusedEngine>(rate,257,base,100);
         req(c.y==d.y,"partition parity");req(c.shortHits==b.shortHits,"seam does not change intent");
+        const auto high=render<HighRegisterFocusedEngine>(rate,64,base,100);
+        const auto highOther=render<HighRegisterFocusedEngine>(rate,257,base,100);
+        req(high.y==highOther.y,"high register partition parity");
+        if(high.stable>=high.total*.95&&std::abs(high.pitchError)<25.&&a.stable<a.total*.95)++highRecovered;
+        req(high.stable>=c.stable,"fractional guard cannot regress stable target count");
+        std::cout<<"M6BC_HIGH rate="<<rate<<" base="<<base<<" stable="<<high.stable<<'/'<<high.total<<" output_local_error="<<high.pitchError<<'\n';
         const bool supported=a.stable>=a.total*.95&&std::abs(a.pitchError)<25.;
         if(!supported)++baselineLimits;
         const bool candidateOK=b.stable>=b.total*.95&&c.stable>=c.total*.95&&std::abs(b.pitchError)<25.&&std::abs(c.pitchError)<25.;
@@ -94,4 +100,6 @@ int main(){
     std::sort(ratios.begin(),ratios.end());
     std::cout<<"M6BC_SUMMARY old_short_ticks="<<oa<<" new_short_ticks="<<na<<" old_glide_error="<<og<<" new_glide_error="<<ng<<" before_dips="<<od<<" after_dips="<<nd<<" median_cpu_ratio="<<ratios[ratios.size()/2]<<" baseline_limits="<<baselineLimits<<" candidate_failures="<<candidateFailures<<'\n';
     req(candidateFailures==0,"no candidate stable-note regression");
+    std::cout<<"M6BC_HIGH_RECOVERY "<<highRecovered<<"/"<<baselineLimits<<'\n';
+    req(highRecovered==baselineLimits&&baselineLimits==3,"restore all inherited high register failures");
 }

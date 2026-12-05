@@ -21,6 +21,8 @@ jobs:
           mkdir -p expressive-qa
           c++ -std=c++20 -O3 -Wall -Wextra -Werror tools/rappson/expressive_test.cpp -o /tmp/expressive
           /tmp/expressive | tee expressive-qa/optimized.log
+          c++ -std=c++20 -O3 -Wall -Wextra -Werror tools/rappson/high_register_test.cpp -o /tmp/high-register
+          /tmp/high-register | tee expressive-qa/high-register.log
           clang++ -std=c++20 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-omit-frame-pointer tools/rappson/expressive_test.cpp -o /tmp/expressive-san
           /tmp/expressive-san | tee expressive-qa/sanitized.log
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

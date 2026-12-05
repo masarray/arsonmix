@@ -47,6 +47,7 @@ int main(int argc,char** argv){
         if(variant=="candidate")return render<MusicalFocusedEngine>(rate,block,humanize,x,argv[6]);
         if(variant=="transition")return render<TransitionFocusedEngine>(rate,block,humanize,x,argv[6]);
         if(variant=="expressive")return render<ExpressiveFocusedEngine>(rate,block,humanize,x,argv[6]);
+        if(variant=="high")return render<HighRegisterFocusedEngine>(rate,block,humanize,x,argv[6]);
         return 2;
     }catch(const std::exception& ex){std::cerr<<ex.what()<<'\n';return 2;}
 }

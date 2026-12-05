@@ -13,8 +13,8 @@ class PitchTracker final {
 public:
     struct Observation {double at=0.;float hz=0.f,confidence=0.f;};
     enum class Analysis { balanced, live, fastHigh };
-    void prepare(double rate,Analysis profile=Analysis::balanced,bool advanced=false) noexcept {
-        advanced_=advanced;
+    void prepare(double rate,Analysis profile=Analysis::balanced,bool advanced=false,bool fractionalGuard=false) noexcept {
+        advanced_=advanced;fractionalGuard_=fractionalGuard;
         rate_=rate;dec_=std::max(1,static_cast<int>(std::lround(rate/8000.)));
         fs_=rate/dec_;
         // The default profile is the qualified v0.4.1 algorithm unchanged.
@@ -144,7 +144,7 @@ private:
         }
         return best;
     }
-    bool advanced_=false;
+    bool advanced_=false,fractionalGuard_=false;
     int guardCount_=0;
     float previousHz_=0;
     std::array<float,244> guard_{};
@@ -208,7 +208,16 @@ private:
             // window: that produced octave-down errors on connected speech.
             // Select a subharmonic only when a local minimum in this SAME
             // analysis frame is dramatically better than the first dip.
-            const float initial=difference_[best];
+            float initial=difference_[best];
+            // At high F0 an integer lag may miss the fractional minimum
+            // while twice the period lands close to an integer. Evaluate
+            // the same fitted CMND parabola already used for period
+            // refinement, only in the short-period octave-veto decision.
+            // Do not alter confidence, F0 interpolation or low-register policy.
+            if(fractionalGuard_&&best<=10&&best>1&&best<maxLag_&&initial>.08f){
+                const float a=difference_[best-1],c=difference_[best+1],den=a-2.f*initial+c;
+                if(den>1.e-8f)initial=std::max(0.f,initial+.5f*(c-a)*offset+.5f*den*offset*offset);
+            }
             if(initial>.08f){
                 int candidate=0;float error=std::min(.020f,.25f*initial);
                 for(int multiple=2;multiple<=2;++multiple){

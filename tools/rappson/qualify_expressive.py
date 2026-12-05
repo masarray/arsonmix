@@ -18,7 +18,7 @@ def main():
         dry=original[start:start+span];src=out/"source.f32";src.write_bytes(dry.tobytes())
         for humanize in (0,70,100):
             res={}; aligned={}
-            for variant in ("candidate","transition","expressive"):
+            for variant in ("candidate","transition","expressive","high"):
                 dst=out/"render.f32"
                 m=run(exe,variant,rate,64,humanize,src,dst)
                 raw=dst.read_bytes();m2=run(exe,variant,rate,257,humanize,src,dst)
@@ -34,7 +34,7 @@ def main():
             if humanize==0:assert a["hash"]==b["hash"],(name,"hard PCM")
             assert a["voiced_ticks"]==b["voiced_ticks"],(name,"voicing parity")
             # Prior continuity bounds independently applied to both ablations.
-            for stage,base,next_ in (("transition",a,b),("seam",b,res["expressive"]),("combined",a,res["expressive"])):
+            for stage,base,next_ in (("transition",a,b),("seam",b,res["expressive"]),("combined",a,res["expressive"]),("high",res["expressive"],res["high"])):
                 assert base["voiced_ticks"]==next_["voiced_ticks"],(name,stage,"voicing parity")
                 if next_["dip_pct"]>base["dip_pct"]+.25:fail.append((name,humanize,stage,"dip_pct",base["dip_pct"],next_["dip_pct"]))
                 if next_["p05_db"]<base["p05_db"]-.75:fail.append((name,humanize,stage,"p05_db",base["p05_db"],next_["p05_db"]))
@@ -58,6 +58,8 @@ def main():
         "seam_dip_pct_mean":statistics.mean(x["expressive_dip_pct"] for x in rows),
         "median_transition_cpu_ratio":statistics.median(float(x["transition_realtime_fraction"])/float(x["candidate_realtime_fraction"]) for x in rows),
         "median_combined_cpu_ratio":statistics.median(float(x["expressive_realtime_fraction"])/float(x["candidate_realtime_fraction"]) for x in rows),
+        "high_dip_pct_mean":statistics.mean(x["high_dip_pct"] for x in rows),
+        "median_final_cpu_ratio":statistics.median(float(x["high_realtime_fraction"])/float(x["candidate_realtime_fraction"]) for x in rows),
         "continuity_failures":fail}
     (out/"summary.json").write_text(json.dumps(summary,indent=2),encoding="utf-8")
     print("M6BC_REAL_SUMMARY "+json.dumps(summary),flush=True)

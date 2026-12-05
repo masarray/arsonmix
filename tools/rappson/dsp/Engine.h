@@ -16,7 +16,7 @@ enum class LatencyMode {live20,balanced32,creative48,fast12};
 enum class QualityMode {legacy,advanced};
 // Compile-time topology selection: old projects keep the full compatibility
 // engine; the isolated focused core has no creative buffers or secondary voices.
-template<bool Creative,bool PhraseAware=false,bool Transitions=false,bool CoherentSeam=false> class EngineCore final {
+template<bool Creative,bool PhraseAware=false,bool Transitions=false,bool CoherentSeam=false,bool HighRegister=false> class EngineCore final {
     struct NoCreativeMotion {};
     struct NoCreativeRack {};
     static constexpr int voiceCount=Creative?3:1;
@@ -31,7 +31,7 @@ public:
         const double ms=mode==LatencyMode::fast12?12.:mode==LatencyMode::live20?20.:mode==LatencyMode::creative48?48.:32.;
         latency_=static_cast<unsigned>(std::lround(rate*ms*.001));
         tracker_.prepare(rate,mode==LatencyMode::fast12?PitchTracker::Analysis::fastHigh:
-            mode==LatencyMode::live20?PitchTracker::Analysis::live:PitchTracker::Analysis::balanced,advanced_);
+            mode==LatencyMode::live20?PitchTracker::Analysis::live:PitchTracker::Analysis::balanced,advanced_,HighRegister);
         if constexpr(Creative){motion_.prepare(rate);fx_.prepare(rate);}
         for(auto& seam:seams_)seam.prepare(rate);
         for(auto& energy:energy_)energy.prepare(rate);
@@ -379,4 +379,5 @@ using FocusedEngine=EngineCore<false>; // Offline M6A candidate; no production a
 using MusicalFocusedEngine=EngineCore<false,true>; // M6B ablation only; not the production engine.
 using TransitionFocusedEngine=EngineCore<false,true,true,false>;
 using ExpressiveFocusedEngine=EngineCore<false,true,true,true>; // M6C seam ablation; offline only.
+using HighRegisterFocusedEngine=EngineCore<false,true,true,true,true>; // Additional fractional-period octave-veto ablation.
 }
