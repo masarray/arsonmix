@@ -4,8 +4,8 @@ name: Windows Native VST3 Host
 # which would refer to main for workflow_dispatch on main).
 run-name: "ArSonMix ${{ github.event_name == 'workflow_dispatch' && inputs.feature_scope != '' && 'FEATURE' || github.event_name == 'workflow_dispatch' && inputs.package_fat && 'FAT' || github.event_name == 'workflow_dispatch' && inputs.field_preview && 'FIELD' || github.event_name == 'workflow_dispatch' && 'NATIVE' || 'AUTO' }} PR${{ inputs.request_pr_number || '0' }} ${{ inputs.expected_sha || github.sha }}"
 on:
-  # Single canonical Windows release producer: main changes to shipped runtime,
-  # native C++ or distribution scripts. Historical feature branch pushes are PRs.
+  # Main and PR changes run fast source contracts only. Windows binaries
+  # require deliberate workflow_dispatch; official release has its own gate.
   push:
     branches: [main]
     paths:
@@ -26,6 +26,8 @@ on:
       - 'scripts/build_approved_native_gui.py'
       - 'tests/approved_native_gui_bundle_test.py'
       - 'engine/**'
+      - 'third_party/arsonverb/**'
+      - 'scripts/benchmark_reverb_sis_ab.py'
       # Only the native WebView bridge can trigger Windows; pure GUI/CSS uses Chromium + Pages.
       - 'web/bridge.js'
       - 'web/monitor.js'
@@ -77,6 +79,8 @@ on:
       - 'scripts/build_approved_native_gui.py'
       - 'tests/approved_native_gui_bundle_test.py'
       - 'engine/**'
+      - 'third_party/arsonverb/**'
+      - 'scripts/benchmark_reverb_sis_ab.py'
       - 'web/bridge.js'
       - 'web/monitor.js'
       - 'tests/*.cpp'
@@ -154,40 +158,10 @@ jobs:
     name: Fast native contracts (no Windows / JUCE checkout)
     runs-on: ubuntu-latest
     timeout-minutes: 8
-    outputs:
-      native_required: ${{ steps.native_scope.outputs.native_required }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ inputs.expected_sha != '' && inputs.expected_sha || github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
-      - name: Scope main CI-only changes without bypassing real native changes
-        id: native_scope
-        shell: bash
-        env:
-          BEFORE_SHA: ${{ github.event.before }}
-        run: |
-          set -euo pipefail
-          required=true
-          # Manual FAT/native is ALWAYS full. On a main push, only this exact
-          # reviewed CI-control file allowlist may skip the expensive compiler.
-          # Unknown/invalid/incomplete git history fails closed to full MSVC.
-          if [[ "$GITHUB_EVENT_NAME" == 'push' &&
-                "$BEFORE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
-            if git fetch --no-tags --depth=2 origin "$BEFORE_SHA" >/dev/null 2>&1; then
-              mapfile -t changed < <(git diff --name-only "$BEFORE_SHA" HEAD)
-              if (( ${#changed[@]} > 0 )); then
-                required=false
-                for file in "${changed[@]}"; do
-                  case "$file" in
-                    .github/workflows/p1-windows.yml|scripts/chat_ci_dispatch.mjs|scripts/required_pr_merge_gate.mjs|scripts/windows_feature_scope.mjs|tests/windows_feature_scope_contract.test.mjs|tests/chat_ci_dispatch_contract.test.mjs|tests/ci_workflow_efficiency_test.mjs|docs/SMART_CI_RUNNER_WORKFLOW.md|AGENTS.md) ;;
-                    *) required=true; break ;;
-                  esac
-                done
-              fi
-            fi
-          fi
-          echo "native_required=$required" >> "$GITHUB_OUTPUT"
-          echo "MAIN_NATIVE_GATE=$required"
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.12"
@@ -330,12 +304,10 @@ jobs:
   windows-build:
     name: Windows MSVC / realtime CTest
     needs: quick
-    # Draft commits never reserve expensive Windows runners. Non-draft PR
-    # synchronizations re-test latest HEAD. Main push and manual always run.
-    # A main push containing ONLY CI policy/contract files was already
-    # checked by the Linux native gate. Any runtime/native or unknown diff
-    # still performs full MSVC/CTest. Owner-dispatched runs always compile.
-    if: ${{ github.event_name != 'pull_request' && (github.event_name != 'push' || needs.quick.outputs.native_required == 'true') && (github.event_name != 'workflow_dispatch' || inputs.feature_scope == '') }}
+    # Source integration never automatically reserves Windows runners.
+    # Explicit native/field/FAT requests retain exact-SHA compilation and
+    # independent distribution verification. Release control is separate.
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.feature_scope == '' }}
     runs-on: windows-2022
     timeout-minutes: 50
     env:
@@ -451,7 +423,7 @@ jobs:
         run: node scripts/check_approved_native_gui_release.mjs --source-only --bundle build/approved_gui
       - name: Build executable and native RT tests
         if: ${{ env.FIELD_PREVIEW != 'true' }}
-        # Full build remains mandatory for main, release and native/full requests.
+        # Full build remains mandatory for explicit native/full/FAT requests.
         run: cmake --build build --config Release --parallel 2
       - name: Build portable Windows field preview
         if: ${{ env.FIELD_PREVIEW == 'true' }}

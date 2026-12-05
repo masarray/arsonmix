@@ -313,21 +313,20 @@ export async function performMilestone({event,repo,api,waitForQuick=()=>sleep(50
 // rewrites branch protection or silently upgrades a FIELD preview to a FAT.
 export function planSmartMilestone(files,mode) {
   if(!['check','fast','full','resume','qualify'].includes(mode))throw Error('CI_SMART_MODE_INVALID');
-  const scope=requiredLanes(files); // same reviewed file policy as merge gate
-  // The status publisher requests nativeFull only for actual C++/graph
-  // changes. Package, native bridge, and installer changes need a Windows
-  // binary as well, even when full status does not require it.
+  const scope=requiredLanes(files); // source-integration policy
+  const qualification=requiredLanes(files,{fullQualification:true});
+  // A full binary is requested ONLY by explicit full/qualify (or direct
+  // native/field/fat commands). Fast/resume never allocate a paid runner.
   const nativeBinary=files.some(f=>
-    /^src\/|^engine\/|^CMakeLists\.txt$/.test(f) ||
+    /^src\/|^engine\/|^third_party\/arsonverb\/|^CMakeLists\.txt$/.test(f) ||
     /^integration\/.*\.(?:h|hpp|cpp)$/.test(f) ||
     /^tests\/.*\.cpp$/.test(f) ||
     /^installer\//.test(f) ||
     /^web\/(?:approved-native-bridge|approved-native-contract|bridge|monitor)\.js$/.test(f) ||
     /^scripts\/(?:package_native_windows|build_verify_windows_installer|verify_native_windows_artifact|verify_windows_spatial_fx_packaging|verify_immersib_approved_pcm_sources)\./.test(f) ||
     /^config\/immersib_approved_pcm_sources\.json$/.test(f));
-  const targets=mode==='check'?[]:
-    mode==='fast'?(nativeBinary?['field']:[]):
-    [...(scope.uiFull?['ui']:[]),...(nativeBinary?[mode==='qualify'?'fat':'native']:[])];
+  const targets=['check','fast','resume'].includes(mode)?[]:
+    [...(qualification.uiFull?['ui']:[]),...(nativeBinary?[mode==='qualify'?'fat':'native']:[])];
   return {scope,nativeBinary,targets};
 }
 
@@ -342,7 +341,7 @@ const fastJobs=[
 // on a mixed PR and burn 30+ minutes of CI unnecessarily.
 export async function verifySmartFast({target,scope,api,waitForQuick=(ms=5000)=>sleep(ms),waitForRegistration=false}) {
   const proof=[];
-  // QUALIFY/RESUME can arrive while the exact-head fast job is still
+  // Explicit QUALIFY or source-only RESUME can arrive while the exact-head fast job is still
   // compiling portable C++ tests. Share one six-minute wait budget across
   // all lanes, rather than multiplying timeouts or redispatching builds.
   let remainingRecoveryWaits=36;

@@ -1,4 +1,6 @@
 # ArSonMix — SINGLE APPROVED GUI: /preview/
+
+**BINDING OWNER FAST INTEGRATION POLICY — 5 Dec 2026:** Routine source development and integration use exact-head scoped FAST CI only. `check`, `fast`, `resume` verify existing quick checks; none dispatch Windows/Chromium. On PR and ordinary main native push, no automatic full Windows build/CTest or FIELD packaging. Explicit `field` is for a requested testable executable; `native`, `full`, `qualify`, `fat`, `ui` are deliberate owner-authorized qualification only. Merge source after true fast gate, do not wait for binary/physical FAT. Explicit official release and Pages publication safeguards stay independent and must pass before distribution. Do not reinterpret a cancelled optional Windows job as a failed source check. This supersedes conflicting historical instructions below. See [Smart CI runbook](docs/SMART_CI_RUNNER_WORKFLOW.md).
 **BINDING OWNER CORRECTION 2026-11-04 — overrides prior incorrect /preview-v2/ target.**
 
 <!-- ARSONMIX_FX_FREEZE_20261127 -->

@@ -59,10 +59,11 @@ test('visual GUI changes never consume Windows native runner on a PR or on main'
   }
 });
 
-test('native PCM and device changes always use Windows/CTest, never Chromium by accident', () => {
+test('native PCM and device changes always use fast native contracts, never Chromium by accident', () => {
   for (const filename of [
     'src/LiveAudioEngine.h', 'engine/core/DynamicPreparedMixerBlock.h',
-    'tests/channel_routing_contract_test.cpp'
+    'tests/channel_routing_contract_test.cpp', 'third_party/arsonverb/src/Reverb.cpp',
+    'scripts/benchmark_reverb_sis_ab.py'
   ]) {
     assert.ok(nativePrSelected(filename), filename + ' must qualify native PR');
     assert.ok(selected(windowsPush, filename), filename + ' must qualify native main');
@@ -197,7 +198,7 @@ test('Windows realtime CTest is explicit for PR milestones; packaging requires d
   assert.match(native,/default: false/);
   assert.match(native,/^  quick:\n    name: Fast native contracts/m);
   assert.match(native,/^  windows-build:[\s\S]*?needs: quick\n/m);
-  assert.match(native,/github\.event_name != 'pull_request'/);
+  assert.match(native,/github\.event_name == 'workflow_dispatch' && inputs\.feature_scope == ''/);
   const fatOnly = [...native.matchAll(/^        if: .*inputs\.package_fat == true.*$/gm)].length;
   assert.equal(fatOnly,8,'All packaging, installer, sealing and cache steps must require deliberate FAT opt-in');
   assert.match(native,/Prove two authentic historical Inno releases upgrade and roll back/);
@@ -235,7 +236,7 @@ test('All PR commits run inexpensive filtered contracts; expensive CI is dispatc
   assert.match(ui,/^  quick:\n    name: Fast UI contracts/m);
   assert.match(native,/^  quick:\n    name: Fast native contracts/m);
   assert.match(ui,/^  frontend:[\s\S]*?needs: quick[\s\S]*?github\.event_name != 'pull_request'/m);
-  assert.match(native,/^  windows-build:[\s\S]*?needs: quick[\s\S]*?github\.event_name != 'pull_request'/m);
+  assert.match(native,/^  windows-build:[\s\S]*?needs: quick[\s\S]*?github\.event_name == 'workflow_dispatch' && inputs\.feature_scope == ''/m);
   assert.doesNotMatch(ui,/^  coordination:|^  qualification:|name: PR coordination admission|name: Product Qualification/m);
   assert.doesNotMatch(native,/^  workflow_call:|check_workstream_coordination\.mjs --pr/m);
   assert.doesNotMatch(ui,/uses: \.\/\.github\/workflows\/p1-windows\.yml/);
@@ -271,16 +272,10 @@ test('WaveShell preflight fails closed but accepts historical pre-patch source',
 });
 
 
-test('CI-only main promotion avoids native rebuild but any runtime change fails closed to MSVC',()=>{
-  assert.match(native,/native_required: \$\{\{ steps\.native_scope\.outputs\.native_required \}\}/);
-  assert.match(native,/if \[\[ "\$GITHUB_EVENT_NAME" == 'push'/);
-  assert.match(native,/required=true/);
-  assert.match(native,/git fetch --no-tags --depth=2 origin "\$BEFORE_SHA"/);
-  assert.match(native,/git diff --name-only "\$BEFORE_SHA" HEAD/);
-  assert.match(native,/\.github\/workflows\/p1-windows\.yml\|scripts\/chat_ci_dispatch\.mjs/);
-  assert.match(native,/\*\) required=true; break/);
-  assert.match(native,/needs\.quick\.outputs\.native_required == 'true'/);
-  assert.match(native,/github\.event_name != 'push' \|\| needs\.quick\.outputs\.native_required/);
+test('all main pushes and PRs run source-fast only; expensive Windows is explicit',()=>{
+  const section=native.slice(native.indexOf('  windows-build:'),native.indexOf('  windows-feature:')>0?native.indexOf('  windows-feature:'):native.length);
+  assert.match(section,/^    if: \$\{\{ github\.event_name == 'workflow_dispatch' && inputs\.feature_scope == '' \}\}$/m);
+  assert.doesNotMatch(native,/native_required|MAIN_NATIVE_GATE|id: native_scope/);
   assert.match(native,/ctest --test-dir build -C Release --output-on-failure/);
 });
 
