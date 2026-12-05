@@ -9,7 +9,7 @@ public:
     {
         phase_ = 0;
         usedHz_ = -1.f;
-        voicing_=target_={};targetMotionHz_.fill(0.f);gesture_.reset();usedSequence_=0;separateSum_=separateSum;
+        voicing_=target_={};targetMotionHz_.fill(0.f);gesture_.reset();usedSequence_=0;gestureSamples_=0;separateSum_=separateSum;
         ratioAlpha_=std::isfinite(rate)&&rate>0.?float(-std::expm1(-32./(rate*.010))):1.f;
         ready_ = core_.prepare(rate,separateSum);
         if (!ready_) return false;
@@ -22,7 +22,7 @@ public:
         const auto before=prepared_.values;
         if (!core_.prepareControls(controls,prepared_)) return false;
         detector_.setExpressive(separateSum_&&controls.mode==Mode::harmony);
-        if(before.mode!=controls.mode){gesture_.reset();usedSequence_=0;target_=voicing_={};targetMotionHz_.fill(0.f);}
+        if(before.mode!=controls.mode){gesture_.reset();usedSequence_=0;gestureSamples_=0;target_=voicing_={};targetMotionHz_.fill(0.f);}
         if(before.key!=controls.key||before.scale!=controls.scale||before.pitchSemitones!=controls.pitchSemitones)gesture_.clearRegisters();
         usedHz_ = -1.f;
         return true;
@@ -51,7 +51,12 @@ public:
             const float hz=detector_.hz();
             if(separateSum_&&prepared_.values.mode==Mode::harmony){
                 const auto seq=detector_.sequence();const bool fresh=seq!=usedSequence_;
-                if(fresh){usedSequence_=seq;gesture_.observe(hz,detector_.confidence());}
+                gestureSamples_=std::min(gestureSamples_+32,static_cast<int>(rate_*.25));
+                if(fresh){
+                    usedSequence_=seq;
+                    gesture_.observe(hz,detector_.confidence(),float(gestureSamples_/rate_));
+                    gestureSamples_=0;
+                }
                 if(fresh||hz!=usedHz_){
                     usedHz_=hz;target_=gesture_.plan(hz,prepared_,rate_);
                     if(detector_.confidence()<.69f)target_={};
@@ -77,6 +82,7 @@ private:
     HarmonyMusicalGesture gesture_{};
     std::array<float,3> targetMotionHz_{};
     unsigned usedSequence_=0;
+    int gestureSamples_=0;
     float ratioAlpha_=1.f;
     bool separateSum_=true;
     double rate_ = 0.;
