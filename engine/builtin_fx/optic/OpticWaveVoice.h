@@ -306,6 +306,47 @@ class WaveVoice final {
     if(chosen!=best&&chosenCost+.12f<initial){best=chosen;q=chosenQ;++consonantAnchors_;}
    }
   }
+  // Expressive upshift: a fast read head can skip a vocal burst.
+  // Reuse source contour and overlap weights. Keep periodic and deep
+  // phase paths intact; consider only severe temporal mismatch.
+  if(ratio_>1.1&&ratio_<1.85&&std::abs(ratio_-target_)<.005&&q<.72f){
+   constexpr int points=6;
+   std::array<float,points> wanted{},outgoing{},weight{};
+   float hi=0,lo=1.e9f;
+   for(int j=0;j<points;++j){
+    const float t=(j+.5f)/points;
+    wanted[j]=energyAt(nominal+t*hop_);
+    outgoing[j]=energyAt(old_+ratio_*t*hop_);
+    weight[j]=t*t*(3-2*t);
+    hi=std::max(hi,wanted[j]);lo=std::min(lo,wanted[j]);
+   }
+   if(hi>1.e-5f&&hi>6*std::max(lo,1.e-8f)){
+    const auto cost=[&](double at,float corr){
+     const float r=std::clamp(corr,0.f,1.f);float error=0,energy=0;
+     for(int j=0;j<points;++j){
+      const float w=weight[j],v=1-w,a=outgoing[j];
+      const float b=energyAt(at+ratio_*(j+.5)*hop_/points);
+      const float predicted=(v*v*a+w*w*b+2*r*v*w*std::sqrt(std::max(0.f,a*b)))/std::max(.5f,v*v+w*w+2*r*v*w);
+      error+=std::abs(predicted-wanted[j]);energy+=predicted+wanted[j];
+     }
+     return error/std::max(energy,1.e-10f);
+    };
+    const float initial=cost(nominal+best,q);
+    if(initial>.35f){
+     int selected=best;float selectedQ=q,selectedCost=initial,rank=initial;
+     const int center=int(std::lround((1.-ratio_)*hop_*.5));
+     const int step=std::max(1,int(std::lround(sourceRate_*.001)));
+     for(int j=-3;j<=3;++j){
+      const int d=std::clamp(center+j*step,-search_,search_);
+      const float c=score(nominal+d);
+      if(c<q-.10f)continue;
+      const float e=cost(nominal+d,c),value=e+.025f*float(std::abs(d))/search_;
+      if(value<rank){selected=d;selectedQ=c;selectedCost=e;rank=value;}
+     }
+     if(selectedCost+.12f<initial){best=selected;q=selectedQ;}
+    }
+   }
+  }
   double offset=best;
   // Fractional phase alignment only for strongly periodic pitch-up.
   // The low-register downshift experiment had a purity regression;

@@ -61,9 +61,16 @@ static void selfTest(){
 int main(int argc,char** argv){
  try{
   if(argc==2&&std::string(argv[1])=="--self-test"){selfTest();return 0;}
-  if(argc!=4)throw std::runtime_error("input.f32 output.f32 semitones");
+  const bool trajectory=argc==5&&std::string(argv[4])=="--trajectory";
+  if(argc!=4&&!trajectory)throw std::runtime_error("input.f32 output.f32 semitones [--trajectory]");
   const auto x=read(argv[1]),y=read(argv[2]);if(x.size()!=y.size())throw std::runtime_error("length mismatch");
   const double shift=std::stod(argv[3]);if(!std::isfinite(shift)||std::abs(shift)>12)throw std::runtime_error("shift");
+  if(trajectory){
+   std::cout<<"time_s,source_hz,wet_hz\n";
+   for(size_t i=720;i+240<x.size();i+=120)
+    std::cout<<double(i)/rate<<","<<f0(x,i)<<","<<f0(y,i)<<"\n";
+   return 0;
+  }
   unsigned n=0,t=0,d=0,u=0,run=0,maxRun=0;std::vector<double> errors;
   for(size_t i=720;i+240<x.size();i+=240){
    const double a=f0(x,i);if(a<65||a>900){run=0;continue;}
