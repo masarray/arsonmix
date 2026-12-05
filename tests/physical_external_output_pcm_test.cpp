@@ -180,6 +180,49 @@ static void verifyAtomicExternalTargetBatch(){
     assert(h.render()&&near(h.output[4].back(),0.f)&&near(h.output[0].back(),.71f));
     std::puts("COHERENT_EXTERNAL_TARGET_BATCH_PCM_PASS");
 }
+static void verifyLiveUnassignKeepsOtherTracksSampleExact() {
+    for(const auto timing:{MainLatencyPolicy::aligned,MainLatencyPolicy::independentChannels}) {
+        Harness h(false,true,true,timing);
+        // Shared capture with another strip: removing one subscriber must
+        // neither retire the sibling nor regroup its live latency timeline.
+        assert(h.publisher.setPhysicalSource(h.epoch,1,h.music,0,1,true));
+        assert(h.publisher.setExternalOutput(h.epoch,1,h.busA,2,3,8));
+        assert(h.publisher.setExternalOutput(h.epoch,1,h.busB,4,5,8));
+        assert(h.render()&&h.render());
+        const auto baseline=h.output;
+        const auto* routing=h.publisher.acceptedRouting(h.epoch,1);
+        const auto latency=h.publisher.latencySamples(h.epoch,1);
+        assert(routing);
+        assert(!h.publisher.setPhysicalSource(h.epoch-1,1,h.voice,-1,-1,false));
+        assert(!h.publisher.setPhysicalSource(h.epoch,1,h.voice,-1,0,false));
+        assert(!h.publisher.setPhysicalSource(h.epoch,1,h.voice,-1,-1,true));
+        assert(!h.publisher.setPhysicalSource(h.epoch,1,h.busA,-1,-1,false));
+        std::uint64_t detached=0,again=0;
+        assert(h.publisher.setPhysicalSource(h.epoch,1,h.voice,-1,-1,false,&detached));
+        assert(detached&&h.publisher.appliedPhysicalSourceTicket(h.epoch,1,h.voice)==0);
+        assert(h.render(8,nullptr,32));
+        assert(h.publisher.appliedPhysicalSourceTicket(h.epoch,1,h.voice)==0);
+        for(int frame=0;frame<32;++frame){
+            assert(near(h.output[2][frame],baseline[2][frame]*(1.f-(frame+1)/64.f)));
+            for(int bus:{4,5,6,7})assert(h.output[bus][frame]==baseline[bus][frame]);
+        }
+        assert(h.render(8,nullptr,32));
+        assert(h.publisher.appliedPhysicalSourceTicket(h.epoch,1,h.voice)==detached);
+        assert(h.render());
+        for(int frame=0;frame<64;++frame){
+            assert(h.output[2][frame]==0.f&&h.output[3][frame]==0.f);
+            for(int bus:{4,5,6,7})assert(h.output[bus][frame]==baseline[bus][frame]);
+            assert(near(h.output[0][frame],baseline[4][frame]));
+        }
+        assert(h.publisher.setPhysicalSource(h.epoch,1,h.voice,0,1,true,&again));
+        assert(again>detached&&h.publisher.appliedPhysicalSourceTicket(h.epoch,1,h.voice)==0);
+        assert(h.render()&&h.render());
+        assert(h.publisher.appliedPhysicalSourceTicket(h.epoch,1,h.voice)==again);
+        assert(h.output==baseline);
+        assert(h.publisher.acceptedRouting(h.epoch,1)==routing&&h.publisher.latencySamples(h.epoch,1)==latency);
+    }
+    std::puts("LIVE_PHYSICAL_UNASSIGN_REASSIGN_PRESERVES_TRACK_MIX_PDC_PASS");
+}
 static void verifyCoherentPhysicalSourceBatch() {
     Harness h;
     const std::array<DynamicSourcePatch,2> original{{{h.voice,0,1,true},{h.music,2,3,true}}};
@@ -1187,6 +1230,7 @@ int main() {
     verifyAtomicInitialExternalPlan();
     verifyIndependentBusPcmAndOncePerFx();
     verifyAtomicExternalTargetBatch();
+    verifyLiveUnassignKeepsOtherTracksSampleExact();
     verifyCoherentPhysicalSourceBatch();
     verifyDisconnectedZeroDelayTapThenWake();
     verifyEightPinIsolationAndAppliedReadback();
