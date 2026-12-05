@@ -191,16 +191,20 @@ public:
 class Chassis final : public Component {
 public:
     Chassis():texture(Image::ARGB,854,504,true){
-        // Deterministic micro-grain baked once; no per-frame random work.
+        // Fine, horizontally correlated satin brushing, not isotropic sandpaper.
+        // One baked texture per editor; no random generation in paint or DSP.
         std::uint32_t seed=0x73a9b51u;
+        const auto noise=[&]() noexcept {
+            seed=seed*1664525u+1013904223u;
+            return static_cast<float>((seed>>16)&65535u)*(2.f/65535.f)-1.f;
+        };
         Image::BitmapData pixels(texture,Image::BitmapData::writeOnly);
         for(int y=0;y<texture.getHeight();++y){
-            seed=seed*1664525u+1013904223u;const unsigned row=(seed>>24)&7u;
+            const float row=noise();float along=noise();
             for(int x=0;x<texture.getWidth();++x){
-                seed=seed*1664525u+1013904223u;
-                const unsigned v=(seed>>24)&15u;
-                const auto c=(v>7?Colours::white:Colours::black).withAlpha(static_cast<float>(row+v)*.0025f);
-                pixels.setPixelColour(x,y,c);
+                along+=.08f*(noise()-along);
+                const float v=.0105f*row+.0085f*along+.0015f*noise();
+                pixels.setPixelColour(x,y,(v>=0.f?Colours::white:Colours::black).withAlpha(std::abs(v)));
             }
         }
         setInterceptsMouseClicks(false,false);setBufferedToImage(true);
@@ -229,9 +233,16 @@ public:
         g.setColour(Colours::white.withAlpha(.14f));g.drawHorizontalLine(1,1,859);
         g.setColour(Colours::black.withAlpha(.40f));g.drawRect(0,0,860,510,1);
         g.setColour(colour(0x10191f));g.fillRoundedRectangle(4,4,852,35,4);
+        const auto brushedInset=[&](Rectangle<float> r,float radius,float opacity){
+            Graphics::ScopedSaveState saved(g);
+            Path clip;clip.addRoundedRectangle(r,radius);g.reduceClipRegion(clip);
+            g.setOpacity(opacity);g.drawImageAt(texture,3,3);
+        };
         plate({6,5,848,32},0x58636d,0x222c34,3);
+        brushedInset({6,5,848,32},3,.45f);
         g.setColour(colour(0x10191f));g.fillRoundedRectangle(8,85,844,204,7);
         plate({10,87,840,200},0x343e47,0x1a252d,6);
+        brushedInset({10,87,840,200},6,.35f);
         g.setColour(Colours::white.withAlpha(.09f));g.drawHorizontalLine(88,18,842);
         g.setColour(Colours::black.withAlpha(.28f));g.fillRoundedRectangle(198,93,464,188,9);
         g.setColour(colour(0x050b0f));g.fillRoundedRectangle(196,88,468,192,11);
