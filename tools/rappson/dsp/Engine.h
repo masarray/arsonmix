@@ -18,7 +18,7 @@ enum class LatencyMode {live20,balanced32,creative48,fast12};
 enum class QualityMode {legacy,advanced};
 // Compile-time topology selection: old projects keep the full compatibility
 // engine; the isolated focused core has no creative buffers or secondary voices.
-template<bool Creative,bool PhraseAware=false,bool Transitions=false,bool CoherentSeam=false,bool HighRegister=false,bool TimedIntent=false,bool UnifiedSeam=false,bool Articulation=false,bool LazyFormant=false,bool PeriodicTransient=false,bool HarmonicEvidence=false,bool EpochCoherence=false,bool BoundaryGuard=false,bool CentredEvidence=false,bool SpectralEvidence=false,bool StableSourceMark=false,bool CompactOverlap=false,bool ContinuousRenderPeriod=false,bool OverlapPhaseEvidence=false,bool CentreSourcePeriod=false> class EngineCore final {
+template<bool Creative,bool PhraseAware=false,bool Transitions=false,bool CoherentSeam=false,bool HighRegister=false,bool TimedIntent=false,bool UnifiedSeam=false,bool Articulation=false,bool LazyFormant=false,bool PeriodicTransient=false,bool HarmonicEvidence=false,bool EpochCoherence=false,bool BoundaryGuard=false,bool CentredEvidence=false,bool SpectralEvidence=false,bool StableSourceMark=false,bool CompactOverlap=false,bool ContinuousRenderPeriod=false,bool OverlapPhaseEvidence=false,bool CentreSourcePeriod=false,bool PhaseMatchedRead=false> class EngineCore final {
     struct NoCreativeMotion {};
     struct NoCreativeRack {};
     static constexpr int voiceCount=Creative?3:1;
@@ -328,7 +328,7 @@ private:
         if(admit||time_<drain.until){
             const auto& q=admit?p:drain.last;
             const auto result=shifter_.process(voice,time_,static_cast<std::size_t>(time_)&mask,mid_,q.period,q.ratio,q.delay,
-                q.resonance,true,true,true,admit,true,true,true,nullptr,false,true,true,false,EpochCoherence&&advanced_,StableSourceMark&&advanced_,CompactOverlap&&advanced_,OverlapPhaseEvidence&&advanced_);
+                q.resonance,true,true,true,admit,true,true,true,nullptr,false,true,true,false,EpochCoherence&&advanced_,StableSourceMark&&advanced_,CompactOverlap&&advanced_,OverlapPhaseEvidence&&advanced_,PhaseMatchedRead&&advanced_&&enabled(Param::formant));
             ready=result.ready;tuned=result.sample;coverage=result.coverage;
         }
         if(mix>.0001f&&p.limited)telemetry_.limited=true;
@@ -504,5 +504,6 @@ using HarmonicResolvedFocusedEngine=EngineCore<false,true,true,true,true,true,tr
 using CompactAccuracyFocusedEngine=EngineCore<false,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true>; // Rejected corpus ablation.
 using ContinuousAccuracyFocusedEngine=EngineCore<false,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,false,true>; // Frozen continuous-render candidate.
 using OverlapAccuracyFocusedEngine=EngineCore<false,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,false,true,true>; // Rejected overlap-only ablation.
-using AccuracyFocusedEngine=EngineCore<false,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,false,true,false,true>; // Causal grain-centre source period.
+using CentreAccuracyFocusedEngine=EngineCore<false,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,false,true,false,true>; // Frozen grain-centre candidate.
+using AccuracyFocusedEngine=EngineCore<false,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,false,true,false,true,true>; // Phase-matched near-unity local tap.
 }

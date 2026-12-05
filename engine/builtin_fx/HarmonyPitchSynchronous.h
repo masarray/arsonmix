@@ -77,9 +77,9 @@ public:
                    const std::array<float,Capacity>& input,
                    float sourcePeriod,float ratio,float fixedDelay,
                    float resonanceScale=1.f,bool continuous=true,bool supportAware=true,
-                   bool phaseAware=true,bool admitNew=true,bool recoverEpoch=false,bool reuseFailedSearch=true,bool cubic=false,AdmissionTrace* trace=nullptr,bool adaptiveRecovery=false,bool localRecovery=false,bool reuseFreeSlot=true,bool resamplePitch=false,bool epochCoherence=false,bool stableSourceMark=false,bool compactOverlap=false,bool overlapPhaseEvidence=false) noexcept {
+                   bool phaseAware=true,bool admitNew=true,bool recoverEpoch=false,bool reuseFailedSearch=true,bool cubic=false,AdmissionTrace* trace=nullptr,bool adaptiveRecovery=false,bool localRecovery=false,bool reuseFreeSlot=true,bool resamplePitch=false,bool epochCoherence=false,bool stableSourceMark=false,bool compactOverlap=false,bool overlapPhaseEvidence=false,bool phaseMatchedRead=false) noexcept {
         const auto out=render<false>(v,time,writeIndex,input,input,input,
-                                     sourcePeriod,ratio,fixedDelay,resonanceScale,continuous,supportAware,phaseAware,admitNew,recoverEpoch,reuseFailedSearch,cubic,trace,adaptiveRecovery,localRecovery,reuseFreeSlot,resamplePitch,epochCoherence,stableSourceMark,compactOverlap,overlapPhaseEvidence);
+                                     sourcePeriod,ratio,fixedDelay,resonanceScale,continuous,supportAware,phaseAware,admitNew,recoverEpoch,reuseFailedSearch,cubic,trace,adaptiveRecovery,localRecovery,reuseFreeSlot,resamplePitch,epochCoherence,stableSourceMark,compactOverlap,overlapPhaseEvidence,phaseMatchedRead);
         return {out.left,out.ready,out.coverage,out.recovered,out.recoverySites};
     }
 
@@ -91,7 +91,7 @@ public:
                    const std::array<float,Capacity>& right,
                    float sourcePeriod,float ratio,float fixedDelay) noexcept {
         return render<true>(v,time,writeIndex,epochs,left,right,
-                            sourcePeriod,ratio,fixedDelay,1.f,false,false,false,true,false,true,false,nullptr,false,false,false,false,false,false,false,false);
+                            sourcePeriod,ratio,fixedDelay,1.f,false,false,false,true,false,true,false,nullptr,false,false,false,false,false,false,false,false,false);
     }
 private:
     // Main's opt-in pitch resampling contract. Independent of RappSon's
@@ -109,7 +109,7 @@ private:
                    const std::array<float,Capacity>& left,
                    const std::array<float,Capacity>& right,
                    float sourcePeriod,float ratio,float fixedDelay,
-                   float resonanceScale,bool continuous,bool supportAware,bool phaseAware,bool admitNew,bool recoverEpoch,bool reuseFailedSearch,bool cubic,AdmissionTrace* trace,bool adaptiveRecovery,bool localRecovery,bool reuseFreeSlot,bool resamplePitch,bool epochCoherence,bool stableSourceMark,bool compactOverlap,bool overlapPhaseEvidence) noexcept {
+                   float resonanceScale,bool continuous,bool supportAware,bool phaseAware,bool admitNew,bool recoverEpoch,bool reuseFailedSearch,bool cubic,AdmissionTrace* trace,bool adaptiveRecovery,bool localRecovery,bool reuseFreeSlot,bool resamplePitch,bool epochCoherence,bool stableSourceMark,bool compactOverlap,bool overlapPhaseEvidence,bool phaseMatchedRead) noexcept {
         if(v<0||v>=Voices||!std::isfinite(sourcePeriod)||
            !std::isfinite(ratio)||!std::isfinite(fixedDelay)||
            sourcePeriod<8.f||sourcePeriod>3200.f||
@@ -297,7 +297,21 @@ private:
                         // Freeze local resampling rate per grain. Center spacing
                         // and tap progression agree, including octave-down.
                         scale=ratio*scale;
-                    } else gain=1.f+1.5f*std::max(0.f,1.f-scale);
+                    } else {
+                        gain=1.f+1.5f*std::max(0.f,1.f-scale);
+                        // Near unity, target centres are P/r apart while unity
+                        // taps accumulate a phase mismatch (especially at high
+                        // harmonics). Match the local tap rate to r only for
+                        // neutral-colour correction. Taper continuously outside
+                        // +/- 0.5 semitone; no large-shift formant displacement.
+                        // Freeze once per admitted grain; existing support proof
+                        // and overlap window remain authoritative.
+                        if(phaseMatchedRead&&scale==1.f&&resonanceScale==1.f){
+                            const float delta=std::abs(ratio-1.f);
+                            const float u=std::clamp((.06f-delta)/.03f,0.f,1.f);
+                            scale=1.f+(ratio-1.f)*u*u*(3.f-2.f*u);
+                        }
+                    }
                 }
                 const bool supported=resamplePitch?resampledGrainSupported(state.nextCenter,epoch,width,scale):
                     fullGrainSupported(state.nextCenter,epoch,width,scale);
