@@ -43,6 +43,19 @@ int main(){
   assert(partition<1e-6&&stereo<1e-6&&target>.15&&original<.025&&purity>.8&&energy>.10&&energy<.18);
   if(characters[unsigned(ch)].pitch>0)assert(purity>.98);
  }
+ // Neutral standalone waveform path must be sample-exact, including
+ // arbitrary high-band content and both stereo lanes, not just Core dry mix.
+ for(double sr:{32000.,44100.,48000.,96000.,192000.}){
+  auto unity=std::make_unique<WaveVoice>();assert(unity->prepare(sr));
+  const int delay=unity->latencySamples();const size_t n=size_t(sr*.2);
+  std::vector<float> x(n),y(n),dry(n),right(n);
+  for(size_t i=0;i<n;++i){x[i]=dry[i]=float(.2*std::sin(tau*.37*i)+.1*std::cos(tau*.11*i));y[i]=right[i]=float(.14*std::cos(tau*.31*i));}
+  for(size_t i=0;i<n;){const int k=int(std::min<size_t>(127,n-i));unity->process(x.data()+i,y.data()+i,k);i+=k;}
+  assert(!unity->faulted());
+  for(size_t i=0;i<n;++i){assert(x[i]==(i<size_t(delay)?0.f:dry[i-delay]));assert(y[i]==(i<size_t(delay)?0.f:right[i-delay]));}
+  // Activate after a fully populated neutral history: no reset/invalid read.
+  unity->set(6);unity->process(x.data(),y.data(),int(n));assert(!unity->faulted());
+ }
  // Above Nyquist after octave-up: ensure interpolation suppresses the alias.
  auto v=std::make_unique<WaveVoice>();assert(v->prepare(rate));v->set(12);
  std::vector<float> l(48000),r(l.size());

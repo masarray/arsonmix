@@ -23,6 +23,7 @@ jobs:
       - run: /tmp/optic-test
       - run: g++ -std=c++17 -O2 -Wall -Wextra -Werror tests/optic_wave_test.cpp -o /tmp/optic-wave
       - run: /tmp/optic-wave
+      - run: g++ -std=c++17 -O2 -Wall -Wextra -Werror tools/optic/analyze_m2_pcm.cpp -o /tmp/optic-pcm && /tmp/optic-pcm --self-test
 
   recorded-corpus:
     runs-on: ubuntu-latest
@@ -46,7 +47,8 @@ jobs:
           path: optic-m2i-baseline
           persist-credentials: false
       - run: g++ -std=c++17 -O2 -Wall -Wextra -Werror optic-m2i-baseline/tools/optic/render_m2.cpp -o /tmp/optic-m2i
-      - run: python3 scripts/optic_m2_corpus.py /tmp/optic-render "$RUNNER_TEMP/optic-m2" "$(git rev-parse HEAD)" /tmp/optic-m2i
+      - run: g++ -std=c++17 -O2 -Wall -Wextra -Werror tools/optic/analyze_m2_pcm.cpp -o /tmp/optic-pcm
+      - run: python3 scripts/optic_m2_corpus.py /tmp/optic-render "$RUNNER_TEMP/optic-m2" "$(git rev-parse HEAD)" /tmp/optic-m2i /tmp/optic-pcm
       - name: Publish measured corpus evidence and level-matched audition files
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

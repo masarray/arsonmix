@@ -69,9 +69,10 @@ def qualify_pairs(rows,evidence):
     if failures: raise RuntimeError("paired M2i regression: "+", ".join(failures))
 
 def main():
-    exe, work, sha, baseline = sys.argv[1:]
+    exe, work, sha, baseline, diagnostic = sys.argv[1:]
     continuity=[]
     wave_speech=[]
+    wide_rows=[]
     if not shutil.which('ffmpeg'):
         raise RuntimeError('FFmpeg is required only for offline corpus conversion')
     work = pathlib.Path(work)
@@ -145,6 +146,11 @@ def main():
                     cw.writerow([name,*c[1:]]);cont.flush()
                     print(name+","+lines[2],flush=True)
                     continuity.append((name,values[1],p,voiced,target,original,unresolved,dry_run,bad_run,dips))
+                    wide=subprocess.run([diagnostic,str(raw),str(wet),str({0:6,1:12,12:-12}[i])],check=True,text=True,capture_output=True,timeout=45).stdout.strip().split(",")
+                    if len(wide)!=7 or wide[0]!="wide_pcm" or int(wide[1])<=0:
+                        raise RuntimeError("invalid wide pitch diagnostic")
+                    wide_rows.append([name,values[1],p,*wide[1:]])
+                    print(name+","+values[1]+","+str(p)+","+",".join(wide),flush=True)
                     if p==5 and name in SPEECH and i==0:
                         wave_speech.append((name,voiced,target,original,unresolved,dry_run,bad_run,dips))
                 elif len(lines)!=1:
@@ -157,6 +163,8 @@ def main():
             for k,(preset,profile,pcm) in enumerate(recordings):
                 file=f"{stem}-{k+1:02d}.wav";write_wav(evidence/file,pcm,target/rms(pcm))
                 mapping.writerow([file,name,preset,profile])
+    with (evidence/"pitch-wide-pcm.csv").open("w",newline="",encoding="utf-8") as f:
+        w=csv.writer(f);w.writerow(["clip","preset","profile","voiced_input_frames","target_within_100c","dry_within_100c","unresolved_output","max_dry_run_20ms","median_abs_target_error_cents"]);w.writerows(wide_rows)
     qualify_pairs(continuity,evidence)
     (evidence/"LISTENING.md").write_text(
         "# OPTIC blind audition — human panel pending\n\n"

@@ -35,11 +35,24 @@ class WaveVoice final {
   const double cf=(1.-1./std::max(1.,ratio_))*2*(C-1);const int c=std::clamp(int(cf),0,C-2);const float cw=float(std::clamp(cf-c,0.,1.));
   const float *a=kernel(c,p),*b=kernel(c,p+1),*d=kernel(c+1,p),*e=kernel(c+1,p+1);
   l=r=0;
-  for(int j=0;j<T;++j){const float v=a[j]+(b[j]-a[j])*pf,w=d[j]+(e[j]-d[j])*pf;
-   const float k=v+(w-v)*cw;const Index at=i-R+1+j;l+=k*raw(0,at);r+=k*raw(1,at);}
+  const Index first=i-R+1;
+  if(first>=0){
+   auto at=std::size_t(first)&Mask;
+   if(cw==0.f){
+    for(int j=0;j<T;++j){const float k=a[j]+(b[j]-a[j])*pf;
+     l+=k*ring_[0][at];r+=k*ring_[1][at];at=(at+1)&Mask;}
+   }else{
+    for(int j=0;j<T;++j){const float v=a[j]+(b[j]-a[j])*pf,w=d[j]+(e[j]-d[j])*pf;
+     const float k=v+(w-v)*cw;l+=k*ring_[0][at];r+=k*ring_[1][at];at=(at+1)&Mask;}
+   }
+  }else{
+   for(int j=0;j<T;++j){const float v=a[j]+(b[j]-a[j])*pf,w=d[j]+(e[j]-d[j])*pf;
+    const float k=v+(w-v)*cw;const Index at=first+j;l+=k*raw(0,at);r+=k*raw(1,at);}
+  }
  }
  void splice()noexcept{
   old_=next_;const double nominal=double(clock_-delay_);
+  if(ratio_==1.&&target_==1.&&old_==nominal){next_=nominal;rho_=1;return;}
   if(!started_||clock_<delay_-search_){next_=nominal;rho_=1;return;}
   // Compare outgoing resampled continuation with candidate incoming
   // waveform at the same speed, over a bounded causal 6 ms support.
@@ -108,9 +121,18 @@ public:
    // Complementary smooth crossfade, with correlation-aware energy
    // normalization for uncorrelated material. Never sum dry implicitly.
    const float t=float(phase_)/float(hop_-1);const float w=t*t*(3-2*t),v=1-w;
-   float a,b,c,d;read(old_,a,b);read(next_,c,d);
-   const float norm=1.f/std::sqrt(std::max(.5f,v*v+w*w+2*rho_*v*w));
-   l[i]=fault_?0.f:norm*(v*a+w*c);r[i]=fault_?0.f:norm*(v*b+w*d);
+   const double nominal=double(clock_-delay_);
+   if(ratio_==1.&&target_==1.&&old_==nominal&&next_==nominal){
+    // Exact sample-domain unity, including history during neutral operation.
+    // No filtering, correlation or interpolator needed.
+    l[i]=fault_?0.f:raw(0,clock_-delay_);r[i]=fault_?0.f:raw(1,clock_-delay_);
+   }else{
+    float a=0,b=0,c=0,d=0;
+    if(v!=0.f)read(old_,a,b);
+    if(w!=0.f)read(next_,c,d);
+    const float norm=1.f/std::sqrt(std::max(.5f,v*v+w*w+2*rho_*v*w));
+    l[i]=fault_?0.f:norm*(v*a+w*c);r[i]=fault_?0.f:norm*(v*b+w*d);
+   }
    old_+=ratio_;next_+=ratio_;ratio_+=alpha_*(target_-ratio_);
    if(std::abs(target_-ratio_)<1e-8)ratio_=target_;
    ++clock_;if(++phase_==hop_)phase_=0;
