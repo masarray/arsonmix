@@ -79,6 +79,7 @@
 #endif
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
 #include "native_mixer/NativeAuxiliaryWindow.h"
+#include "native_mixer/NativeChannelIdentityPanel.h"
 #include "native_mixer/NativePlayerPanel.h"
 #include "native_mixer/NativeMidiPanel.h"
 #endif
@@ -1475,7 +1476,7 @@ public:
         midiWindow_.reset();
         soundPadWindow_.reset();
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
-        nativePerformanceWindow_.reset();nativeSoundPadWindow_.reset();nativePlayerWindow_.reset();nativeMidiWindow_.reset();
+        nativePerformanceWindow_.reset();nativeSoundPadWindow_.reset();nativePlayerWindow_.reset();nativeMidiWindow_.reset();nativeChannelIdentityWindow_.reset();
 #endif
         soundPad_.finish();
         playerWindow_.reset(); // GUI only, before engine/relay teardown
@@ -1559,6 +1560,7 @@ private:
     std::unique_ptr<armix::native_mixer::NativeAuxiliaryWindow<armix::native_mixer::NativeSoundPadPanel>> nativeSoundPadWindow_;
     std::unique_ptr<armix::native_mixer::NativeAuxiliaryWindow<armix::native_mixer::NativePlayerPanel>> nativePlayerWindow_;
     std::unique_ptr<armix::native_mixer::NativeAuxiliaryWindow<armix::native_mixer::NativeMidiPanel>> nativeMidiWindow_;
+    std::unique_ptr<armix::native_mixer::NativeAuxiliaryWindow<armix::native_mixer::NativeChannelIdentityPanel>> nativeChannelIdentityWindow_;
 #endif
     juce::var performanceWindowScope_;
     std::uint64_t soundPadPublished_=0;
@@ -1616,6 +1618,7 @@ private:
             consoleSubscribed_=true; // native subscriber, not a browser dependency
         }else{
             if(nativeMidiWindow_&&nativeMidiWindow_->ready())nativeMidiWindow_->hide();
+            if(nativeChannelIdentityWindow_&&nativeChannelIdentityWindow_->ready())nativeChannelIdentityWindow_->hide();
             if(!browser_.openCompatibility()){
                 nativeMixerHost_->showNative(true);
                 nativeMixerHost_->notice("Compatibility browser unavailable - native mixer remains active",true);
@@ -1711,6 +1714,7 @@ private:
             const auto action=request.getProperty("action",{}).toString();
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
             if(action=="nativeAuxPerformance"){openPerformanceWindow(juce::var(new juce::DynamicObject()));return;}
+            if(action=="nativeChannelIdentityOpen"){openNativeChannelIdentity(request.getProperty("channelId","").toString());return;}
             if(action=="nativeAuxSoundPad"){openNativeSoundPad();return;}
             if(action=="nativeAuxPlayer"){openNativePlayer();return;}
             if(action=="nativeAuxMidi"){openNativeMidi();return;}
@@ -4995,8 +4999,8 @@ private:
     }
     std::uint64_t lastMidiProjectionMs_=0;
 
-    // UI-only native transaction. No PCM mutation; never arm an output.
-    void handleNativeChannelIdentitySet(const juce::var& request)
+    // UI-only native transaction shared by WebView and JUCE. No PCM mutation.
+    juce::String applyNativeChannelIdentity(const juce::var& request)
     {
         const auto v=request.getProperty("requestId",{});
         const auto id=v.isString()?v.toString():juce::String{};
@@ -5011,18 +5015,73 @@ private:
                 acceptedAppearanceRequests_.remove(0);
             error=channelAppearance_.apply(request,approvedNativeSnapshot());
         }
-        auto ack=std::make_unique<juce::DynamicObject>();
-        ack->setProperty("requestId",id);
-        ack->setProperty("ok",error.isEmpty());
-        ack->setProperty("error",error);
-        if(browser_.loaded)
-            browser_.emitEventIfBrowserIsVisible("arMixChannelIdentityAck",juce::var(ack.release()));
         if(error.isEmpty()) {
             diagnostics_.record("NATIVE_CHANNEL_APPEARANCE_SAVED",
                 request.getProperty("channelId","").toString());
-            emitApprovedNativeSnapshot();
         } else diagnostics_.record("NATIVE_CHANNEL_APPEARANCE_REJECTED",error);
+        return error;
     }
+
+    void handleNativeChannelIdentitySet(const juce::var& request)
+    {
+        const auto error=applyNativeChannelIdentity(request);
+        auto ack=std::make_unique<juce::DynamicObject>();
+        const auto id=request.getProperty("requestId",{});
+        ack->setProperty("requestId",id.isString()?id.toString():juce::String{});
+        ack->setProperty("ok",error.isEmpty());ack->setProperty("error",error);
+        if(browser_.loaded)
+            browser_.emitEventIfBrowserIsVisible("arMixChannelIdentityAck",juce::var(ack.release()));
+        if(error.isEmpty())emitApprovedNativeSnapshot();
+    }
+
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+    void openNativeChannelIdentity(const juce::String& id)
+    {
+        using namespace armix::native_mixer;
+        if(!nativeMixerHost_||!nativeMixerHost_->nativeActive())return;
+        auto draft=ChannelIdentityDraft::read(approvedNativeSnapshot(),id);
+        if(!draft)return;
+        if(!nativeChannelIdentityWindow_){
+            using Window=NativeAuxiliaryWindow<NativeChannelIdentityPanel>;
+            auto& art=nativeMixerHost_->nativeSurface().artwork();
+            nativeChannelIdentityWindow_=std::make_unique<Window>(*this,"Channel Identity",art,302,339);
+            auto& window=*nativeChannelIdentityWindow_;
+            window.setResizable(false,false);window.setTitleBarTextCentred(false);window.setTitleBarHeight(35);
+            window.setContentComponentSize(302,304);
+            window.panel.onCancel=[this]{nativeChannelIdentityWindow_->hide();};
+            window.panel.submit=[this](const ChannelIdentityDraft& edit){
+                auto& w=*nativeChannelIdentityWindow_;
+                if(!w.ready()||!nativeMixerHost_||!nativeMixerHost_->nativeActive()){w.hide();return;}
+                auto current=ChannelIdentityDraft::read(approvedNativeSnapshot(),edit.id);
+                if(!current||current->workspace!=edit.workspace||current->roster!=edit.roster||
+                   current->epoch!=edit.epoch||current->revision!=edit.revision){
+                    w.panel.reject("Channel state changed. Reopen to edit current values.");return;
+                }
+                if(!current->writable){w.panel.reject("Channel identity is read-only.");return;}
+                if(current->sameValues(edit)){w.hide();return;}
+                // Unrelated graph edits (gain, bypass, etc.) do not invalidate
+                // the identity draft: the roster, epoch and workspace still match.
+                auto commit=edit;commit.graph=current->graph;
+                const auto error=applyNativeChannelIdentity(commit.request());
+                if(error.isNotEmpty()){
+                    if(error=="CHANNEL_NAME_ALREADY_IN_USE")w.panel.reject("This channel name is already in use.");
+                    else if(error.startsWith("STALE_"))w.panel.reject("Channel state changed. Reopen to edit current values.");
+                    else w.panel.reject("Cannot save channel identity. Changes were not applied.");
+                    return;
+                }
+                const auto confirmed=ChannelIdentityDraft::read(approvedNativeSnapshot(),edit.id);
+                emitApprovedNativeSnapshot();
+                if(confirmed&&confirmed->sameValues(edit))w.hide();
+                else w.panel.reject("Channel identity was saved; reopen to confirm.");
+            };
+        }
+        auto& window=*nativeChannelIdentityWindow_;
+        if(window.ready()&&window.panel.channelId()==id){window.toFront(true);return;}
+        window.setName("CHANNEL IDENTITY - "+draft->title);
+        window.panel.begin(std::move(*draft));
+        if(window.present())window.panel.focusName();
+    }
+#endif
 
     // One native dispatcher; the source of truth is the already installed
     // ENGINE callback. This code executes on the JUCE message thread, not RT.

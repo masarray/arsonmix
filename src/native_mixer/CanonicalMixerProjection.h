@@ -45,7 +45,7 @@ struct InsertView {
 };
 struct ChannelView {
     std::uint64_t id=0,out=0;
-    juce::String name,role,source,color;
+    juce::String name,role,source,color,icon;
     bool stereo=false,mute=false,solo=false,known=false;
     float db=-60,pan=0,peakL=-60,peakR=-60;
     std::optional<double> inputGain,wireGain;
@@ -156,7 +156,7 @@ struct MixerProjection {
             auto id=decimalId(a.getProperty("id",{}));if(!id)continue;
             auto color=a.getProperty("color","").toString();
             if(color.length()!=7||color[0]!='#'||!color.substring(1).containsOnly("0123456789abcdefABCDEF"))continue;
-            for(auto& c:p.channels)if(c.id==*id){c.color=color;auto name=a.getProperty("name","").toString();if(name.isNotEmpty())c.name=name;break;}
+            for(auto& c:p.channels)if(c.id==*id){c.color=color;c.icon=a.getProperty("icon","").toString();auto name=a.getProperty("name","").toString();if(name.isNotEmpty())c.name=name;break;}
         }
         const auto* mainRow=p.find(p.main);if(!mainRow||mainRow->role!="MAIN")return {};
         for(const auto& c:p.channels)if((c.role=="MAIN"&&c.id!=p.main)||(c.out&&!p.find(c.out)))return {};

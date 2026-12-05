@@ -102,6 +102,7 @@ jobs:
             build-native-hardware/native-aux-soundpad.png
             build-native-hardware/native-aux-player.png
             build-native-hardware/native-aux-midi.png
+            build-native-hardware/native-channel-identity.png
             build-native-hardware/native-fader-debug.png
             build-native-hardware/native-fader-backtrace.txt
             build-native-hardware/Testing/Temporary/LastTest.log

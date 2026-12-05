@@ -102,7 +102,7 @@ public:
         const bool nextWireGain=!busy&&p.allows(c,"SET_WIRE_SUM_GAIN")&&c.wireGain.has_value();
         if(channel.id!=c.id||panEnabled!=nextPan||gainEnabled!=nextGain||wireGainEnabled!=nextWireGain)drag=Drag::none;
         const bool changed=channel.id!=c.id||channel.name!=c.name||channel.source!=c.source||channel.effects!=c.effects||
-            channel.pan!=c.pan||channel.inputGain!=c.inputGain||channel.wireGain!=c.wireGain||channel.role!=c.role||channel.color!=c.color||
+            channel.pan!=c.pan||channel.inputGain!=c.inputGain||channel.wireGain!=c.wireGain||channel.role!=c.role||channel.color!=c.color||channel.icon!=c.icon||
             channel.stereo!=c.stereo||channel.rackBypassed!=c.rackBypassed||outName!=nextOut||extName!=extLabel||chosen!=selected;
         const bool mainChanged=channel.role!=c.role;
         const bool rackChanged=channel.id!=c.id||channel.effects.size()!=c.effects.size();
@@ -195,7 +195,9 @@ public:
         g.setFont(juce::FontOptions(10.f,juce::Font::bold));
         g.drawText(channel.role=="MAIN"?"MASTER":channel.role=="GROUP"?"BUS":channel.role=="FX_RETURN"?"FX":"CH",header.reduced(5).removeFromLeft(40),juce::Justification::centredLeft);
         g.setFont(juce::FontOptions(11.f,juce::Font::bold));
-        g.drawText(channel.name,header.reduced(5),juce::Justification::centred,true);
+        auto nameplate=header.reduced(5,0);
+        if(channel.icon.isNotEmpty()){auto r=nameplate.removeFromRight(18);g.drawFittedText(channel.icon,r,juce::Justification::centred,1);}
+        g.drawFittedText(channel.name,nameplate.withTrimmedLeft(channel.icon.isNotEmpty()?27:0),juce::Justification::centred,1);
         g.setFont(juce::FontOptions(11.f));
         auto route=row(Row::route).reduced(4,3);
         if(fold.route){
@@ -267,6 +269,11 @@ public:
     juce::Point<float> jack(bool out)const {
         const auto b=row(Row::wire);
         return {fold.wire?(out?21.f:float(getWidth())*.5f-6.f):float(getWidth()/2+(out?9:-9)),float(b.getY()+(fold.wire?18:15))};
+    }
+    std::function<void(std::uint64_t)> onIdentity;
+    void mouseDoubleClick(const juce::MouseEvent& e) override {
+        if(e.mods.isLeftButtonDown()&&channel.id&&onIdentity&&
+           (row(Row::identity).contains(e.getPosition())||row(Row::footer).contains(e.getPosition())))onIdentity(channel.id);
     }
     void mouseDown(const juce::MouseEvent& e)override{
         if(e.mods.isPopupMenu()&&fold.wire&&row(Row::wire).contains(e.getPosition())){
@@ -1037,6 +1044,13 @@ private:
         while (strips.size() > size) strips.pop_back();
         while(strips.size()<size){
             auto s=std::make_unique<NativeMixerStrip>(art,[this](auto id,const auto& op,auto v,auto edge,bool final){send(id,op,v,edge,final);},[this](auto id){select(id);},panelLook);
+            s->onIdentity=[this](auto id){
+                if(!onIntent||!projection.find(id))return;
+                auto request=std::make_unique<juce::DynamicObject>();
+                request->setProperty("action","nativeChannelIdentityOpen");
+                request->setProperty("channelId",decimalText(id));
+                onIntent(juce::var(request.release()));
+            };
             s->onWireMenu=[this](auto id){showConnectMenu(id);};
             s->onOutMenu=[this](auto id){showOutMenu(id);};
             s->onInMenu=[this,strip=s.get()](auto id){showPhysicalMenu(id,false,strip);};

@@ -2,6 +2,7 @@
 #include "NativeMixerPilotWindow.h"
 #include "NativeAuxiliaryPanels.h"
 #include "NativeAuxiliaryWindow.h"
+#include "NativeChannelIdentityPanel.h"
 #include "NativePlayerPanel.h"
 #include "NativeMidiPanel.h"
 #include <chrono>
@@ -532,6 +533,24 @@ int runBankProbe(int argc,char** argv){
     bank.acceptSnapshot(snapshot);
     check(bank.visibleStrips()==3,"bank and MAIN");
     {
+        NativeMixerStrip* strip=nullptr;
+        for(auto* child:bank.getChildren())if(auto* c=dynamic_cast<NativeMixerStrip*>(child))
+            if(c->identity()==9007199254740993ULL)strip=c;
+        check(strip!=nullptr,"channel identity strip");
+        juce::var action;
+        bank.onIntent=[&](juce::var q){action=q;};
+        const auto pos=strip->row(Row::identity).getCentre().toFloat();
+        const auto now=juce::Time::getCurrentTime();
+        const auto mouse=juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(),pos,
+            juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier),0,0,0,0,0,strip,strip,now,pos,now,2,false);
+        strip->mouseDoubleClick(mouse);
+        check(action.getProperty("action",{}).toString()=="nativeChannelIdentityOpen"&&
+            action.getProperty("channelId",{}).toString()=="9007199254740993"&&
+            action.getProperty("operation",{}).isVoid(),"double click opens only the selected channel identity");
+        bank.onIntent={};
+    }
+
+    {
         NativeMixerBank interlock;
         interlock.setVisible(true);interlock.setSize(626,866);
         interlock.acceptSnapshot(snapshot);
@@ -721,6 +740,43 @@ int runBankProbe(int argc,char** argv){
         auto file=juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(argv[1]));
         check(!file.exists()||file.deleteFile(),"stale render");
         juce::FileOutputStream stream(file);check(stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(image,stream),"bank render");
+    }
+    {
+        const auto identitySnapshot=juce::JSON::parse(R"({
+            "workspaceGeneration":"3","device":{"epoch":"8"},
+            "mixerSession":{"authority":"CHANNEL_ID"},"graph":{
+            "revision":"9","rosterRevision":"10","capabilities":{"callbackOwnsChannelIds":true},
+            "channels":[{"id":"9007199254740993","role":"INPUT","name":"Host Vocal"}]}})");
+        auto fixture=identitySnapshot;
+        auto* root=fixture.getDynamicObject();
+        auto dir=juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("armix-native-identity","",false);
+        check(dir.createDirectory().wasOk(),"identity fixture directory");
+        armix::appearance::Store store(dir);
+        root->setProperty("channelAppearance",store.snapshot(fixture.getProperty("graph",{})));
+        auto draft=ChannelIdentityDraft::read(fixture,"9007199254740993");
+        check(draft&&draft->writable&&draft->name=="Host Vocal"&&draft->title=="CH 01","identity accepted stable ChannelId beyond JS integer range");
+        check(!ChannelIdentityDraft::read(fixture,"1"),"identity never resolves an ordinal alias");
+        NativeChannelIdentityPanel panel;
+        panel.begin(*draft);
+        check(panel.getWidth()==302&&panel.getHeight()==304&&panel.getNumChildComponents()==27,"native editable name, twelve icons, twelve colours, apply and cancel");
+        auto edit=*draft;edit.name="Backing Vocal";edit.color="#b92e41";edit.icon=armix::appearance::Store::icons()[3];
+        check(store.apply(edit.request(),fixture).isEmpty(),"native identity request saves through canonical store");
+        auto stale=*draft;stale.name="Stale draft";
+        check(store.apply(stale.request(),fixture)=="STALE_CHANNEL_APPEARANCE_REVISION","stale editor cannot overwrite accepted values");
+        armix::appearance::Store reopened(dir);
+        root->setProperty("channelAppearance",reopened.snapshot(fixture.getProperty("graph",{})));
+        const auto confirmed=ChannelIdentityDraft::read(fixture,edit.id);
+        check(confirmed&&confirmed->sameValues(edit)&&confirmed->revision=="1","accepted readback survives store reopen");
+        panel.begin(*confirmed);
+        if(argc>1){
+            auto image=panel.createComponentSnapshot(panel.getLocalBounds(),true,1.f);
+            auto file=juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(argv[1])).getSiblingFile("native-channel-identity.png");
+            check(!file.exists()||file.deleteFile(),"stale identity render");
+            juce::FileOutputStream stream(file);
+            check(stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(image,stream),"native identity raster");
+        }
+        panel.reset();
+        check(dir.deleteRecursively(),"identity fixture cleanup");
     }
     // Ten-channel fixture for offscreen workload and geometry; NOT field PCM.
     auto full=juce::JSON::parse(juce::JSON::toString(snapshot,false));

@@ -45,7 +45,7 @@ public:
         }
         return true;
     }
-    static bool validIcon(const juce::String& icon) {
+    static const std::array<juce::String,12>& icons() {
         // Compiler-source codepages and JUCE's const-char* overloads differ on
         // Windows. Decode the canonical wire UTF-8 bytes explicitly; no
         // emoji literals or locale-sensitive constructors in native identity.
@@ -63,6 +63,10 @@ public:
             juce::String::fromUTF8("\xE2\x97\x8E"),
             juce::String::fromUTF8("\xE2\x8A\x9E")
         };
+        return allowed;
+    }
+    static bool validIcon(const juce::String& icon) {
+        const auto& allowed=icons();
         return std::find(allowed.begin(),allowed.end(),icon)!=allowed.end();
     }
 
