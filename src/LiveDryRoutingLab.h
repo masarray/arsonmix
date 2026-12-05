@@ -2715,18 +2715,17 @@ public:
         return std::pair<int,int>{l,stereo?r:-1};
     }
 
-    // Same-format physical-to-physical source retarget: no new graph,
-    // owner, clock, VST3 preparation or output authorization.
+    // Same-shape retarget (including NONE): park one prepared capture
+    // feeder without changing its timeline, render order, rack or PDC.
     std::optional<std::pair<int,int>> livePhysicalSourceCandidate(
             std::uint64_t ep,std::uint64_t rev,std::uint64_t roster,
             armix::mixer::ChannelId id,int left,int right,bool stereo) const noexcept {
         using namespace armix::mixer;
         const auto pins=nativeInputPatchPins(ep,rev,roster,id,left,right,stereo);
-        if(!pins||pins->first<0)return {};
+        if(!pins)return {};
         const auto& sources=nativeAccepted_.graph.request.sources;
         const auto found=std::find_if(sources.begin(),sources.end(),[id](const auto& p){return p.id==id;});
-        if(found==sources.end()||found->kind!=DynamicSourceKind::physical||
-           found->stereo!=stereo)return {};
+        if(found!=sources.end()&&found->kind!=DynamicSourceKind::physical)return {};
         if(!nativePublisher_.canSwitchPhysicalSource(ep,rev,id,pins->first,pins->second,stereo))return {};
         return pins;
     }
@@ -2738,12 +2737,27 @@ public:
         const auto pins=livePhysicalSourceCandidate(ep,rev,roster,id,left,right,stereo);
         if(!pins)return reply;
         auto& sources=nativeAccepted_.graph.request.sources;
-        const auto found=std::find_if(sources.begin(),sources.end(),[id](const auto& p){return p.id==id;});
-        if(found==sources.end()||!nativePublisher_.setPhysicalSource(ep,rev,id,
+        auto findSource=[&]{return std::find_if(sources.begin(),sources.end(),[id](const auto& p){return p.id==id;});};
+        auto found=findSource();
+        const bool detach=pins->first<0;
+        // Reserve before touching the callback so allocation failure cannot
+        // leave the physical intent and saved graph disagreeing.
+        if(!detach&&found==sources.end()) {
+            try { sources.reserve(sources.size()+1); } catch(...) { return reply; }
+            found=findSource();
+        }
+        if(!nativePublisher_.setPhysicalSource(ep,rev,id,
             pins->first,pins->second,stereo,&reply.sourceTicket))return reply;
-        if(found->inputL!=pins->first||found->inputR!=pins->second)
-            nativeAccepted_.graph.roster.rememberLiveSourceChange();
-        found->inputL=pins->first;found->inputR=pins->second;
+        const bool changed=found==sources.end()?!detach:
+            detach||found->inputL!=pins->first||found->inputR!=pins->second;
+        if(changed)nativeAccepted_.graph.roster.rememberLiveSourceChange();
+        if(detach) {
+            if(found!=sources.end())sources.erase(found); // durable graph really has no source
+        } else if(found==sources.end()) {
+            sources.push_back({id,pins->first,pins->second,stereo});
+        } else {
+            found->inputL=pins->first;found->inputR=pins->second;
+        }
         std::erase_if(waitingAsioInputs_,[id](const auto& pin){return pin.id==id;});
         if(logicalInputs_.assignedPort(id.value)){
             (void)logicalInputs_.assign(id.value,0);++logicalInputRevision_;
@@ -5092,6 +5106,22 @@ public:
                 }
                 row->setProperty("source",juce::var(physical.release()));
                 break;
+            }
+            // The canonical source is absent after a fast detach; project
+            // its bounded RT ticket only as an explicit NONE receipt.
+            if(!retained&&ch.role==armix::mixer::ChannelRole::input&&
+               !row->hasProperty("source")) {
+                const auto requested=nativePublisher_.requestedPhysicalSourceTicket(
+                    nativeAccepted_.deviceEpoch,nativeAccepted_.pcmRevision,ch.id);
+                if(requested){
+                    auto detached=std::make_unique<juce::DynamicObject>();
+                    detached->setProperty("sourceFormat","NONE");
+                    detached->setProperty("requestedSwitchTicket",juce::String(std::to_string(requested)));
+                    const auto applied=nativePublisher_.appliedPhysicalSourceTicket(
+                        nativeAccepted_.deviceEpoch,nativeAccepted_.pcmRevision,ch.id);
+                    if(applied)detached->setProperty("appliedSwitchTicket",juce::String(std::to_string(applied)));
+                    row->setProperty("source",juce::var(detached.release()));
+                }
             }
             if(const auto port=logicalInputs_.assignedPort(ch.id.value)){
                 row->setProperty("logicalInputPortId",juce::String(std::to_string(port)));

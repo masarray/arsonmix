@@ -383,15 +383,16 @@ public:
     // starts only after the current ramp completes, avoiding a click.
     bool canSwitchPhysicalSource(ChannelId id,int inputL,int inputR,
                                  bool stereo) const noexcept {
+        const bool detach=inputL==-1&&inputR==-1&&!stereo;
         if(!id.value ||
-           !validPhysicalPatch(physicalInputs_,inputL,inputR,stereo))
+           (!detach&&!validPhysicalPatch(physicalInputs_,inputL,inputR,stereo)))
             return false;
         const auto it=controlIndex_.find(id.value);
         if(it==controlIndex_.end())return false;
         const auto& lane=lanes_[it->second];
         return lane.role==ChannelRole::input && lane.inputL>=0 &&
-           !lane.playerDeckId && lane.inputStereo==stereo &&
-           canRetargetSource(it->second,inputL,inputR);
+           !lane.playerDeckId &&
+           (detach||(lane.inputStereo==stereo&&canRetargetSource(it->second,inputL,inputR)));
     }
     // One lock-free word binds the pin pair to its request generation.
     // A -> B -> A cannot settle on a receipt from the original A.
@@ -2016,8 +2017,8 @@ public:
         // A completion receipt follows successful delivery, including PDC
         // drain and physical taps. A cancelled request never authorizes removal.
         for(const auto i:renderOrder_){
-            // Receipt for a completed physical crossfade, never a null
-            // capture pair or an unrendered request. Same loop as retirement.
+            // Receipt for a completed physical crossfade. An explicit
+            // detach is intentional silence, not a failed/missing pin. Same loop as retirement.
             const auto& lane=lanes_[i];
             if(programme&&programme->requested==lane.id&&
                DynamicProgrammeTap::eligible(lane.role)){
@@ -2029,9 +2030,11 @@ public:
                 const auto pair=static_cast<std::uint32_t>(target);
                 const auto& fade=sourceFades_[i];
                 const int a=physicalLeft(pair),b=physicalRight(pair);
-                if(physical&&a>=0&&a<physicalCount&&physical[a]&&
-                   (!lane.inputStereo||(b>=0&&b<physicalCount&&physical[b]))&&
-                   !fade.remaining&&!fade.returnRemaining&&fade.current==pair)
+                const bool detached=pair==packPhysical(-1,-1);
+                const bool hasCapture=physical&&a>=0&&a<physicalCount&&physical[a]&&
+                    (!lane.inputStereo||(b>=0&&b<physicalCount&&physical[b]));
+                if((detached||(hasCapture&&!fade.returnRemaining))&&
+                   !fade.remaining&&fade.current==pair)
                     sourceAppliedTargets_[i].store(target,std::memory_order_release);
                 else
                     sourceAppliedTargets_[i].store(0,std::memory_order_release);
@@ -2146,7 +2149,7 @@ private:
         if(previous==next)return true;
         const auto overlaps=[](std::uint32_t a,std::uint32_t b){
             const int l=physicalLeft(a),r=physicalRight(a);
-            return l==physicalLeft(b)||l==physicalRight(b)||
+            return (l>=0&&(l==physicalLeft(b)||l==physicalRight(b)))||
                 (r>=0&&(r==physicalLeft(b)||r==physicalRight(b)));
         };
         for(const auto& timeline:sourceTimelines_){

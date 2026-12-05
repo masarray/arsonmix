@@ -3704,6 +3704,11 @@ public:
             std::uint64_t rosterRevision,armix::mixer::ChannelId channel,
             int left,int right,bool stereo,std::uint64_t virtualDeckId=0,
             const std::function<bool()>& lateSecondaryGate={}) {
+        // Explicit NONE for a prepared physical feeder uses the callback's
+        // existing source slew. Do not retire the strip/FX or rebuild PDC.
+        if(!lateSecondaryGate&&!virtualDeckId&&left==-1&&right==-1&&!stereo&&
+           canSwitchNativePhysicalSource(epoch,pcmRevision,rosterRevision,channel,-1,-1,false))
+            return switchNativePhysicalSource(epoch,pcmRevision,rosterRevision,channel,-1,-1,false);
         if(!lateSecondaryGate&&!allOutputsDisarmed()){
             const auto ticket=secondaryOutput_.captureProducerTicket();
             const auto valid=[this,epoch,pcmRevision,ticket]{

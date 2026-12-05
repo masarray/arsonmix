@@ -544,7 +544,7 @@ test('physical source validation precedes secondary continuity and requested rec
  assert.ok(source.indexOf('engine_.nativeInputPatchAdmitted(')>=0&&
    source.indexOf('engine_.nativeInputPatchAdmitted(')<source.indexOf('withNativeTopologyContinuity('));
  assert.doesNotMatch(source,/approvedNativeSnapshot\(|engine_\.status\(/);
- const resolved=read('src/LiveDryRoutingLab.h').split('nativeInputPatchPins(')[1].split('// Same-format physical-to-physical')[0];
+ const resolved=read('src/LiveDryRoutingLab.h').split('nativeInputPatchPins(')[1].split('// Same-shape retarget')[0];
  assert.match(resolved,/nativeTopologyMatches\(ep,rev\)/);
  assert.match(resolved,/if\(pin==left\)l=i/);
  assert.match(resolved,/if\(pin==right\)r=i/);
@@ -1566,4 +1566,13 @@ test('external batch writer validates all targets and audio adopts only a comple
  assert.doesNotMatch(audio,/while\s*\(|sleep\(|lock_guard|new\s|resize\(/);
  assert.match(block,/externalBlockTargets_\[i\]=old.externalBlockTargets_\[j\]/);
  assert.match(block,/snapshotExternalTargets\(\); \/\/ also supplies coherent retirement evidence/);
+});
+
+test('physical Unassign parks the feeder before considering topology/PDC replacement',()=>{
+ const patch=engine.split('NativeBusResult patchNativeInputSource(')[1].split('bool nativeLogicalEditMatches(')[0];
+ assert.match(patch,/left===?-1&&right===?-1&&!stereo[\s\S]*?return switchNativePhysicalSource/);
+ assert.ok(patch.indexOf('return switchNativePhysicalSource')<patch.indexOf('patchNativeInputSource(epoch,pcmRevision'));
+ const lab=read('src/LiveDryRoutingLab.h').split('NativeBusResult switchNativePhysicalSource(')[1]
+   .split('// Wire a verified physical capture')[0];
+ assert.match(lab,/setPhysicalSource[\s\S]*?if\(detach\)[\s\S]*?sources\.erase\(found\)/);
 });

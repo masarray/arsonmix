@@ -9190,6 +9190,30 @@ test("live same-revision physical source ACK needs exact callback ticket and pin
 });
 
 
+test("live Unassign uses exact same-revision NONE receipt without a retained pin",()=>{
+ const p={requestId:"source-native-100",id:"9",epoch:"8",beforeRevision:"7",
+  choice:{label:"None",mode:"NONE",left:-1,right:-1},acked:false};
+ const ack={requestId:p.requestId,channelId:p.id,ok:true,graphRevision:"7",sourceSwitchTicket:"4"};
+ const step=stripVM.sourceQueueAckTransition({authority:"CHANNEL_ID",pending:p,ack});
+ assert.equal(step.kind,"ACKED");
+ const source={sourceFormat:"NONE",requestedSwitchTicket:"4"};
+ const channel={id:"9",role:"INPUT",source};
+ const view={admitted:true,device:{epoch:"8"},graph:{revision:"7",channels:[channel]}};
+ const settle=()=>stripVM.sourceReadbackSettlement(step.pending,view);
+ assert.equal(settle(),"ASSIGNED","control settlement must not block once exact detach is accepted");
+ source.appliedSwitchTicket="3";
+ assert.equal(settle(),"ASSIGNED");
+ source.appliedSwitchTicket="4";
+ assert.equal(settle(),"CONFIRMED");
+ source.portId="in:1";
+ assert.equal(settle(),"PENDING","a pin still assigned cannot settle Unassign");
+ delete source.portId;
+ source.requestedSwitchTicket="5";
+ assert.equal(settle(),"PENDING","old callback ticket cannot confirm a different request");
+ delete channel.source;
+ assert.equal(settle(),"PENDING","old unticketed NONE is not a receipt");
+});
+
 test("LIVE-OPS scalar ACK may settle across unrelated graph publication only with exact entity proof",()=>{
  const base=acceptedFixture();base.workspaceGeneration="19";
  const id=base.graph.channels[0].id;

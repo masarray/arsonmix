@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Regression: FAT must fail when a successful generic build omits ImmerSIB."""
 import io
+import os
 from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from contextlib import redirect_stdout, redirect_stderr
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -110,6 +112,7 @@ class WindowsSpatialFxArtifactGate(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "FONT_MISSING"):
                 require_rappson_product(cache, exe.replace(font, b""), fonts)
 
+    @patch.dict(os.environ, {"FIELD_PREVIEW": "false"})
     def test_cli_error_is_nonzero_and_success_reports_approved_identity(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
