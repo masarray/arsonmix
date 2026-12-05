@@ -47,20 +47,23 @@ static double offlineF0(const std::vector<float>& x,size_t center){
  }
  return 0;
 }
-struct PitchEvidence{unsigned voiced=0,target=0,original=0,unresolved=0;double medianAbsCents=-1;};
+struct PitchEvidence{unsigned voiced=0,target=0,original=0,unresolved=0,maxDryRun=0,maxBadRun=0,dropouts=0;double medianAbsCents=-1;};
 static PitchEvidence pitchEvidence(const std::vector<float>& dry,const std::vector<float>& wet,size_t n,float shift){
  PitchEvidence result;
  const auto x=decimate(dry,n),y=decimate(wet,n);
  std::vector<double> errors;errors.reserve(x.size()/120);
+ unsigned dryRun=0,badRun=0;
  for(size_t i=300;i+120<x.size();i+=120){
-  const double a=offlineF0(x,i);if(a<65||a>900)continue;
+  const double a=offlineF0(x,i);if(a<65||a>900){dryRun=badRun=0;continue;}
   ++result.voiced;
   const double b=offlineF0(y,i);
-  if(b<=0){++result.unresolved;continue;}
+  double xe=0,ye=0;for(size_t j=i-60;j<i+60;++j){xe+=x[j]*x[j];ye+=y[j]*y[j];}
+  if(ye<xe*.0625)++result.dropouts;
+  if(b<=0){++result.unresolved;dryRun=0;result.maxBadRun=std::max(result.maxBadRun,++badRun);continue;}
   const double cents=1200*std::log2(b/a),err=std::abs(cents-100*shift);
   errors.push_back(err);
-  if(err<=100)++result.target;
-  if(std::abs(cents)<=100)++result.original;
+  if(err<=100){++result.target;badRun=0;}else result.maxBadRun=std::max(result.maxBadRun,++badRun);
+  if(std::abs(cents)<=100){++result.original;result.maxDryRun=std::max(result.maxDryRun,++dryRun);}else dryRun=0;
  }
  if(!errors.empty()){std::sort(errors.begin(),errors.end());result.medianAbsCents=errors[errors.size()/2];}
  return result;
@@ -69,8 +72,8 @@ int main(int argc,char** argv){
  try{
   if(argc!=6)throw std::runtime_error("input.f32 rate preset-index profile output.f32");
   const double rate=std::stod(argv[2]);const auto index=std::stoul(argv[3]);const int mode=std::stoi(argv[4]);
-  if(index>=presets.size()||mode<0||mode>4)throw std::runtime_error("invalid selector");
-  const auto profile=mode==0?QualityProfile::reference40ms:mode==1?QualityProfile::liveCandidate:mode==2?QualityProfile::ultra10msExperimental:mode==3?QualityProfile::continuousSpectralExperimental:QualityProfile::continuousCoupledExperimental;
+  if(index>=presets.size()||mode<0||mode>5)throw std::runtime_error("invalid selector");
+  const auto profile=mode==0?QualityProfile::reference40ms:mode==1?QualityProfile::liveCandidate:mode==2?QualityProfile::ultra10msExperimental:mode==3?QualityProfile::continuousSpectralExperimental:mode==4?QualityProfile::continuousCoupledExperimental:QualityProfile::waveformReplacementCandidate;
   auto core=std::make_unique<Core>();if(!core->prepare(rate,profile)||!core->setSettings(presets[index].sound))throw std::runtime_error("prepare");
   std::ifstream src(argv[1],std::ios::binary|std::ios::ate);const auto bytes=src.tellg();
   if(bytes<=0||bytes%4||bytes>std::streamoff(192000*60*4))throw std::runtime_error("invalid PCM length");
@@ -104,6 +107,7 @@ int main(int argc,char** argv){
   if(rate==48000.&&(index==0||index==1||index==12)){
    const auto p=pitchEvidence(dry,l,n,characters[unsigned(presets[index].sound.character)].pitch);
    std::cout<<"pitch_pcm,"<<presets[index].id<<","<<mode<<","<<p.voiced<<","<<p.target<<","<<p.original<<","<<p.unresolved<<","<<p.medianAbsCents<<"\n";
+   std::cout<<"continuity,"<<presets[index].id<<","<<mode<<","<<p.voiced<<","<<p.maxDryRun<<","<<p.maxBadRun<<","<<p.dropouts<<"\n";
   }
   return 0;
  }catch(const std::exception& e){std::cerr<<e.what()<<"\n";return 1;}

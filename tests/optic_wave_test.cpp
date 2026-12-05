@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#include "../engine/builtin_fx/optic/OpticCore.h"
+#include <algorithm>
+#include <cassert>
+#include <cmath>
+#include <iostream>
+#include <memory>
+#include <vector>
+using namespace arsonmix::optic;
+constexpr double tau=6.283185307179586;
+static double component(const std::vector<float>& x,double rate,double hz,size_t a,size_t b){
+ double i=0,q=0;for(size_t n=a;n<b;++n){i+=x[n]*std::cos(tau*hz*n/rate);q+=x[n]*std::sin(tau*hz*n/rate);}return 2*std::hypot(i,q)/(b-a);
+}
+static double rms(const std::vector<float>& x,size_t a,size_t b){
+ double e=0;for(size_t n=a;n<b;++n)e+=double(x[n])*x[n];return std::sqrt(e/(b-a));
+}
+int main(){
+ const auto profile=QualityProfile::waveformReplacementCandidate;
+ auto a=std::make_unique<Core>(),b=std::make_unique<Core>();
+ for(double rate:{32000.,44100.,48000.,96000.,192000.}){
+  Settings s{};s.character=Character::banana;s.mix=0;
+  assert(a->prepare(rate,profile)&&a->setSettings(s));
+  const int delay=a->latencySamples();assert(delay==int(std::lround(rate*.032)));
+  const size_t n=size_t(rate*.2);std::vector<float> l(n),r(n);
+  a->process(l.data(),r.data(),int(n));l[0]=.25f;r[0]=-.125f;
+  a->process(l.data(),r.data(),int(n));assert(!a->faulted());
+  for(size_t i=0;i<n;++i){assert(std::abs(l[i]-(i==size_t(delay)?.25f:0.f))<1e-6);assert(std::abs(r[i]-(i==size_t(delay)?-.125f:0.f))<1e-6);}
+ }
+ constexpr double rate=48000.;
+ for(double hz:{65.,80.,110.,155.,260.,400.})for(auto ch:{Character::banana,Character::chipmunk,Character::demon}){
+  Settings s{};s.character=ch;assert(a->prepare(rate,profile)&&b->prepare(rate,profile));assert(a->setSettings(s)&&b->setSettings(s));
+  std::vector<float> x(96000),y(x.size()),z(x.size()),w(x.size());
+  for(size_t i=0;i<x.size();++i){x[i]=z[i]=float(.2*std::sin(tau*hz*i/rate));y[i]=w[i]=-x[i];}
+  a->process(x.data(),y.data(),int(x.size()));
+  for(size_t i=0;i<z.size();){int n=int(std::min<size_t>(127,z.size()-i));b->process(z.data()+i,w.data()+i,n);i+=n;}
+  assert(!a->faulted()&&!b->faulted());
+  double partition=0,stereo=0;for(size_t i=0;i<x.size();++i){assert(std::isfinite(x[i])&&std::isfinite(y[i]));partition=std::max({partition,double(std::abs(x[i]-z[i])),double(std::abs(y[i]-w[i]))});stereo=std::max(stereo,double(std::abs(x[i]+y[i])));}
+  const double dest=hz*std::exp2(characters[unsigned(ch)].pitch/12.);
+  const double target=component(x,rate,dest,24000,72000),original=component(x,rate,hz,24000,72000),energy=rms(x,24000,72000),purity=target/(std::sqrt(2.)*energy);
+  std::cout<<"wave_tone "<<characters[unsigned(ch)].name<<" f0="<<hz<<" target="<<target<<" original="<<original<<" purity="<<purity<<" partition="<<partition<<" stereo="<<stereo<<std::endl;
+  assert(partition<1e-6&&stereo<1e-6&&target>.15&&original<.025&&purity>.8&&energy>.10&&energy<.18);
+ }
+ // Above Nyquist after octave-up: ensure interpolation suppresses the alias.
+ auto v=std::make_unique<WaveVoice>();assert(v->prepare(rate));v->set(12);
+ std::vector<float> l(48000),r(l.size());
+ for(size_t i=0;i<l.size();++i)l[i]=r[i]=float(.2*std::sin(tau*18000*i/rate));
+ v->process(l.data(),r.data(),int(l.size()));assert(!v->faulted());
+ const double alias=rms(l,12000,48000);std::cout<<"wave_alias_rms="<<alias<<std::endl;assert(alias<.01);
+ // Time-varying controls, format extremes and silence: fixed delay, no fault.
+ for(double sr:{32000.,192000.}){
+  assert(v->prepare(sr));const int delay=v->latencySamples();
+  std::vector<float> x(127),y(127);
+  for(int block=0;block<4000;++block){
+   if(block%31==0)v->set(float((block/31)%3==0?12:(block/31)%3==1?-12:0));
+   for(size_t i=0;i<x.size();++i){x[i]=block%200<100?float(.2*std::sin(tau*130*(block*127+i)/sr)):0.f;y[i]=x[i];}
+   v->process(x.data(),y.data(),int(x.size()));assert(!v->faulted()&&v->latencySamples()==delay);
+   for(float sample:x)assert(std::isfinite(sample)&&std::abs(sample)<1.f);
+  }
+ }
+ std::cout<<"waveform replacement engineering gates PASS; listening pending\n";
+}

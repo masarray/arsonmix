@@ -6,6 +6,7 @@ on:
       - 'tests/optic_candidate_test.cpp'
       - 'tests/optic_latency_quality_test.cpp'
       - 'tests/optic_continuous_test.cpp'
+      - 'tests/optic_wave_test.cpp'
       - 'third_party/signalsmith/**'
       - 'tools/optic/**'
       - 'scripts/optic_m2_corpus.py'
@@ -27,6 +28,18 @@ jobs:
       - run: /tmp/optic-test
       - run: g++ -std=c++17 -O2 -Wall -Wextra tests/optic_latency_quality_test.cpp -o /tmp/optic-quality
       - run: /tmp/optic-quality
+      - run: g++ -std=c++17 -O2 -Wall -Wextra -Werror tests/optic_wave_test.cpp -o /tmp/optic-wave
+      - run: /tmp/optic-wave
+
+  rejected-spectral-diagnostic:
+    # Preserve the earlier failed experimental quality gate; do not disguise
+    # its failure as a pass of the new waveform path.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
       - run: g++ -std=c++17 -O2 -Wall -Wextra tests/optic_continuous_test.cpp -o /tmp/optic-continuous
       - run: /tmp/optic-continuous
 

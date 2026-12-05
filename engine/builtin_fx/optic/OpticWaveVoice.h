@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#pragma once
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+namespace arsonmix::optic {
+// Fixed-delay, waveform-aligned varispeed overlap. No F0 gate or raw fallback.
+// One render owner. Fixed storage; prepare constructs FIR coefficients.
+class WaveVoice final {
+ using Index=std::int64_t;
+ static constexpr int Size=16384,Mask=Size-1,R=12,T=2*R,P=64,C=9;
+ static constexpr double Pi=3.14159265358979323846;
+ std::array<std::array<float,Size>,2> ring_{};
+ std::array<float,Size> mono_{},side_{};
+ std::array<float,128> reference_{};
+ double ratio_=1,target_=1,alpha_=0,old_=0,next_=0;
+ float rho_=1;
+ Index clock_=0;
+ int hop_=0,delay_=0,search_=0,coarse_=0,span_=0,stride_=0,phase_=0;
+ bool ready_=false,started_=false,fault_=false;
+ float raw(int lane,Index i)const noexcept{return i<0?0.f:ring_[lane][std::size_t(i)&Mask];}
+ float mono(double x,bool side=false)const noexcept{
+  const Index i=Index(std::floor(x));const float f=float(x-i);
+  const auto& lane=side?side_:mono_;
+  const auto at=[&](Index n){return n<0?0.f:lane[std::size_t(n)&Mask];};
+  return at(i)+(at(i+1)-at(i))*f;
+ }
+ const float* kernel(int c,int p)const noexcept{return table_.data()+(c*(P+1)+p)*T;}
+ std::array<float,C*(P+1)*T> table_{};
+ void read(double x,float& l,float& r)noexcept{
+  const Index i=Index(std::floor(x));
+  if(i+R>clock_||clock_-(i-R+1)>=Size){fault_=true;l=r=0;return;}
+  const double ph=(x-i)*P;const int p=std::clamp(int(ph),0,P-1);const float pf=float(ph-p);
+  const double cf=(1.-1./std::max(1.,ratio_))*2*(C-1);const int c=std::clamp(int(cf),0,C-2);const float cw=float(std::clamp(cf-c,0.,1.));
+  const float *a=kernel(c,p),*b=kernel(c,p+1),*d=kernel(c+1,p),*e=kernel(c+1,p+1);
+  l=r=0;
+  for(int j=0;j<T;++j){const float v=a[j]+(b[j]-a[j])*pf,w=d[j]+(e[j]-d[j])*pf;
+   const float k=v+(w-v)*cw;const Index at=i-R+1+j;l+=k*raw(0,at);r+=k*raw(1,at);}
+ }
+ void splice()noexcept{
+  old_=next_;const double nominal=double(clock_-delay_);
+  if(!started_||clock_<delay_-search_){next_=nominal;rho_=1;return;}
+  // Compare outgoing resampled continuation with candidate incoming
+  // waveform at the same speed, over a bounded causal 6 ms support.
+  const int n=std::min(128,span_/stride_);double aa=0,ma=0,ss=0,ms=0;
+  std::array<float,128> sideRef{};
+  for(int j=0;j<n;++j){const double at=old_+ratio_*j*stride_;const float v=mono(at),s=mono(at,true);
+   reference_[j]=v;sideRef[j]=s;aa+=v*v;ma+=v;ss+=s*s;ms+=s;}
+  aa-=ma*ma/n;ss-=ms*ms/n;
+  // Stereo lanes share exactly one splice; avoid mid cancellation on
+  // anti-phase or side-heavy input.
+  const bool side=ss>aa;
+  if(side){reference_=sideRef;aa=ss;ma=ms;}
+  if(aa<1e-8){next_=nominal;rho_=0;return;}
+  auto score=[&](double x){double ab=0,bb=0,mb=0;for(int j=0;j<n;++j){const float v=mono(x+ratio_*j*stride_,side);ab+=reference_[j]*v;bb+=v*v;mb+=v;}
+   ab-=ma*mb/n;bb-=mb*mb/n;
+   return bb>1e-8?float(ab/std::sqrt(aa*bb)):0.f;};
+  int best=0;float q=score(nominal),merit=q;
+  auto consider=[&](int d){const float s=score(nominal+d);const float rank=s-.025f*float(std::abs(d))/search_;
+   if(rank>merit){merit=rank;q=s;best=d;}};
+  for(int d=-search_;d<=search_;d+=coarse_)consider(d);
+  const int mid=best;for(int d=std::max(-search_,mid-coarse_);d<=std::min(search_,mid+coarse_);++d)consider(d);
+  // Weak similarity is not permission to return raw voice. Both reads
+  // always have the requested speed. Prefer the nominal source clock
+  // on noise/attacks rather than jumping to accidental matches.
+  if(q<.52f){best=0;q=score(nominal);}
+  next_=nominal+best;rho_=std::clamp(q,0.f,1.f);
+ }
+public:
+ bool prepare(double rate)noexcept{
+  ready_=false;if(!std::isfinite(rate)||rate<32000||rate>192000)return false;
+  hop_=int(std::lround(rate*.008));delay_=int(std::lround(rate*.032));search_=int(std::lround(rate*.009));span_=int(std::lround(rate*.006));
+  coarse_=std::max(1,int(std::lround(rate*.00025)));stride_=std::max(1,int(std::lround(rate/8000.)));
+  // At a splice: old continuation may reach nominal + search + (2-1)*hop + 2*span.
+  if(delay_<=search_+hop_+2*span_+R+2||2*delay_+R>=Size)return false;
+  for(auto& x:ring_)x.fill(0);
+  mono_.fill(0);side_.fill(0);
+  for(int c=0;c<C;++c)for(int p=0;p<=P;++p){const double cutoff=.94*(1.-.5*c/(C-1)),frac=double(p)/P;double sum=0;
+   float* dst=table_.data()+(c*(P+1)+p)*T;
+   for(int j=0;j<T;++j){const double x=j-R+1-frac;const double w=std::abs(x)>=R?0.:(std::abs(x)<1e-12?cutoff:std::sin(Pi*cutoff*x)/(Pi*x))*(.42+.5*std::cos(Pi*x/R)+.08*std::cos(2*Pi*x/R));dst[j]=float(w);sum+=w;}
+   for(int j=0;j<T;++j)dst[j]/=float(sum);
+  }
+  ratio_=target_=1;alpha_=-std::expm1(-1./(rate*.012));clock_=phase_=0;old_=next_=-delay_;rho_=1;fault_=started_=false;ready_=true;return true;
+ }
+ int latencySamples()const noexcept{return ready_?delay_:0;}
+ bool faulted()const noexcept{return fault_;}
+ void set(float semitones)noexcept{if(!std::isfinite(semitones))return;target_=std::exp2(std::clamp(double(semitones),-12.,12.)/12.);if(!started_)ratio_=target_;}
+ void process(float* l,float* r,int n)noexcept{
+  if(!ready_||!l||!r||n<=0)return;
+  for(int i=0;i<n;++i){
+   const auto slot=std::size_t(clock_)&Mask;ring_[0][slot]=l[i];ring_[1][slot]=r[i];mono_[slot]=.5f*(l[i]+r[i]);side_[slot]=.5f*(l[i]-r[i]);
+   if(phase_==0){splice();started_=true;}
+   // Complementary smooth crossfade, with correlation-aware energy
+   // normalization for uncorrelated material. Never sum dry implicitly.
+   const float t=float(phase_)/float(hop_-1);const float w=t*t*(3-2*t),v=1-w;
+   float a,b,c,d;read(old_,a,b);read(next_,c,d);
+   const float norm=1.f/std::sqrt(std::max(.5f,v*v+w*w+2*rho_*v*w));
+   l[i]=fault_?0.f:norm*(v*a+w*c);r[i]=fault_?0.f:norm*(v*b+w*d);
+   old_+=ratio_;next_+=ratio_;ratio_+=alpha_*(target_-ratio_);
+   if(std::abs(target_-ratio_)<1e-8)ratio_=target_;
+   ++clock_;if(++phase_==hop_)phase_=0;
+  }
+ }
+};
+} // namespace arsonmix::optic

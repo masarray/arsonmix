@@ -82,6 +82,8 @@ def main():
     if len(baseline)>1:
         raise RuntimeError('expected at most one pinned baseline renderer')
     pairs=[]
+    continuity=[]
+    wave_speech=[]
     if not shutil.which('ffmpeg'):
         raise RuntimeError('FFmpeg is required only for offline corpus conversion')
     work = pathlib.Path(work)
@@ -96,12 +98,14 @@ def main():
         + "\nAudition files are trimmed/resampled/peak-normalized or OPTIC-processed and RMS-matched derivatives. No endorsement implied.\n", encoding="utf-8")
     raw=work/"input.f32"; wet=work/"output.f32"
     rng=random.Random(1076)
-    with (evidence/"recorded.csv").open("w", newline="", encoding="utf-8") as f, (evidence/"blind-key.csv").open("w", newline="", encoding="utf-8") as key, (evidence/"pitch-pcm.csv").open("w", newline="", encoding="utf-8") as pitch:
+    with (evidence/"recorded.csv").open("w", newline="", encoding="utf-8") as f, (evidence/"blind-key.csv").open("w", newline="", encoding="utf-8") as key, (evidence/"pitch-pcm.csv").open("w", newline="", encoding="utf-8") as pitch, (evidence/"continuity.csv").open("w", newline="", encoding="utf-8") as cont:
         out=csv.writer(f); mapping=csv.writer(key)
         out.writerow(["clip","source_hash","preset","profile","rate","aligned_delay","input_rms","output_rms","peak","delta_rms_ratio","correlation","tracked_fraction","accepted_fits","wall_ratio","p99_budget","max_budget"])
         mapping.writerow(["file","clip","preset","profile"])
         pitch_writer=csv.writer(pitch)
         pitch_writer.writerow(["clip","preset","profile","voiced_input_frames","target_within_100c","dry_within_100c","unresolved_output","median_abs_target_error_cents"])
+        cw=csv.writer(cont)
+        cw.writerow(["clip","preset","profile","voiced_frames","max_dry_run_20ms","max_off_target_run_20ms","energy_dips_below_minus12dB"])
         for name in [*SPEECH,"f1_long_straight_a.wav","f1_long_straight_i.wav","m1_long_straight_a.wav","m2_long_straight_i.wav"]:
             if name in SPEECH:
                 file,digest,_=SPEECH[name]; source=work/file
@@ -117,6 +121,7 @@ def main():
             # All 18 presets on speech; pitch stress and audition A/B on all six recordings.
             tasks=[(i,1) for i in (range(18) if name in SPEECH else (0,1,12))]
             tasks += [(i,p) for i in (0,1,12) for p in (0,2,3,4)]
+            tasks += [(i,5) for i in (range(18) if name in SPEECH else (0,1,12))]
             recordings=[("dry","dry",dry)]
             for i,p in tasks:
                 result=subprocess.run([exe,str(raw),str(RATE),str(i),str(p),str(wet)],check=True,text=True,capture_output=True,timeout=30)
@@ -124,7 +129,7 @@ def main():
                 row=lines[0].split(",")
                 if len(row)!=15 or row[0]!="recorded":
                     raise RuntimeError("invalid renderer evidence")
-                if (p<3 and int(row[4])!=(1920,1152,480)[p]) or (p>=3 and not 1500<=int(row[4])<=2400):
+                if (p<3 and int(row[4])!=(1920,1152,480)[p]) or (3<=p<=4 and not 1500<=int(row[4])<=2400) or (p==5 and int(row[4])!=1536):
                     raise RuntimeError("wrong reported delay")
                 pcm=floats(wet)
                 if len(pcm)!=len(dry) or not all(math.isfinite(x) for x in pcm):
@@ -132,8 +137,8 @@ def main():
                 out.writerow([name,digest,*row[1:]]);f.flush()
                 print(name+","+lines[0],flush=True)
                 if i in (0,1,12):
-                    if len(lines)!=2:
-                        raise RuntimeError("missing independent PCM pitch diagnostic")
+                    if len(lines)!=3:
+                        raise RuntimeError("missing independent PCM pitch/continuity diagnostic")
                     values=lines[1].split(",")
                     if len(values)!=8 or values[0]!="pitch_pcm" or values[1:3]!=row[1:3]:
                         raise RuntimeError("invalid independent PCM pitch evidence")
@@ -142,6 +147,15 @@ def main():
                         raise RuntimeError("invalid pitch frame counts")
                     pitch_writer.writerow([name,*values[1:]]);pitch.flush()
                     print(name+","+lines[1],flush=True)
+                    c=lines[2].split(",")
+                    if len(c)!=7 or c[0]!="continuity" or c[1:4]!=values[1:4]:
+                        raise RuntimeError("invalid continuity evidence")
+                    dry_run,bad_run,dips=map(int,c[4:])
+                    cw.writerow([name,*c[1:]]);cont.flush()
+                    print(name+","+lines[2],flush=True)
+                    continuity.append((name,values[1],p,voiced,target,original,unresolved,dry_run,bad_run,dips))
+                    if p==5 and name in SPEECH and i==0:
+                        wave_speech.append((name,voiced,target,original,unresolved,dry_run,bad_run,dips))
                     if p==1 and baseline:
                         old=subprocess.run([baseline[0],str(raw),str(RATE),str(i),"1",str(wet)],check=True,text=True,capture_output=True,timeout=30)
                         old_lines=old.stdout.strip().splitlines()
@@ -168,7 +182,7 @@ def main():
         qualify_pairs(pairs,evidence)
     (evidence/"LISTENING.md").write_text(
         "# OPTIC blind audition — human panel pending\n\n"
-        "Profile 0=40 ms reference, 1=24 ms live, 2=10 ms experimental, 3=continuous spectral with adaptive formant correction, 4=coupled pitch/formant without adaptive correction (reported delay in recorded.csv). "
+        "Profile 0=40 ms reference, 1=24 ms live, 2=10 ms experimental, 3=continuous spectral with adaptive formant correction, 4=coupled spectral, 5=waveform replacement with coupled pitch/formant, 32 ms nominal source delay (reported delay in recorded.csv). "
         "Do not open blind-key.csv until ratings are recorded. Files within a clip share RMS target; "
         "delay-aligned to source. These are not commercial character references.\n\n"
         "For each file: identify character unaided, rate similarity to intended archetype, fun, intelligibility, "
@@ -176,4 +190,15 @@ def main():
         "Include separately authorized Minion reference and live laughter/singing tests before likeness admission. "
         "At least 5 independent listeners; target >=80% correct archetype recognition, median >=4/5 fun and intelligibility. "
         "No scores have been collected by this script.\n", encoding="utf-8")
+    # Fail closed on signature speech. Not a listener score: this guards
+    # the reported alternating original voice and prolonged transform loss.
+    if len(wave_speech)!=2:
+        raise RuntimeError("missing waveform signature speech")
+    failures=[]
+    for name,n,t,d,u,run,bad,dips in wave_speech:
+        print("wave_signature",name,n,t,d,u,run,bad,dips,flush=True)
+        if t<.85*n or d>2 or run>1 or u>.15*n or dips>.05*n:
+            failures.append(name)
+    if failures:
+        raise RuntimeError("waveform signature continuity gate: "+", ".join(failures))
 if __name__=="__main__":main()
