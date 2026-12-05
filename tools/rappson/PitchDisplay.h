@@ -44,12 +44,13 @@ class PitchDisplay final {
 public:
     static constexpr std::size_t capacity=72;
     struct Point {
-        float input=0,target=0,command=0;
+        float input=0,target=0,command=0,activity=0;
         bool valid=false,bridgeable=false,correcting=false,commandEnabled=false;
     };
     void push(const MeterFrame& f) noexcept {
         if(!f.active){next_=count_=quiet_=0;lo_=48.f;hi_=60.f;return;}
         Point p{};p.bridgeable=std::isfinite(f.input)&&f.input>.002f;
+        p.activity=std::isfinite(f.input)?std::clamp((20.f*std::log10(std::max(.001f,f.input))+60.f)/60.f,0.f,1.f):0.f;
         const float pitch=f.voiced?PitchRegister::continuousMidi(f.hz):-1.f;
         if(pitch>=-.5f&&f.note>=0&&f.note<=127){
             p.input=pitch;p.target=static_cast<float>(f.note);
@@ -63,11 +64,22 @@ public:
     }
     std::size_t size()const noexcept{return count_;}
     const Point& at(std::size_t i) const noexcept{return ring_[(next_+capacity-count_+i)%capacity];}
+    // Up to two energetic missing 30Hz frames; bracketed only. The
+    // interpolant is cosmetic, dim and never shown as a command or target.
+    std::size_t bridgeEnd(std::size_t start)const noexcept{
+        if(start>=count_||!at(start).valid)return count_;
+        for(std::size_t missing=1;missing<=2;++missing){
+            const auto i=start+missing;
+            if(i+1>=count_||at(i).valid||!at(i).bridgeable)return count_;
+            if(at(i+1).valid){
+                const auto& a=at(start);const auto& b=at(i+1);
+                return std::abs(a.input-b.input)<=1.5f&&std::abs(a.target-b.target)<=1.f?i+1:count_;
+            }
+        }
+        return count_;
+    }
     bool bridges(std::size_t i) const noexcept {
-        if(i==0||i+1>=count_)return false;
-        const auto& p=at(i);const auto& a=at(i-1);const auto& b=at(i+1);
-        return !p.valid&&p.bridgeable&&a.valid&&b.valid&&
-            std::abs(a.input-b.input)<=1.5f&&std::abs(a.target-b.target)<=1.f;
+        return i>0&&bridgeEnd(i-1)<count_;
     }
     enum class Trace {input,target,command};
     struct Cubic {float from,c1,c2,to;};

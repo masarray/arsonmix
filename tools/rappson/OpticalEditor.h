@@ -12,6 +12,7 @@
 #include <functional>
 #include <memory>
 #include <vector>
+#include "RappSonInter.h"
 #ifdef RAPPSON_EMBED_DIGITAL_FONT
 #include "RappSonFonts.h"
 #endif
@@ -22,6 +23,13 @@ static Colour colour(uint32_t rgb) { return Colour(0xff000000u|rgb); }
 static const auto cyan=colour(0xCEF9F3), sub=colour(0xA6B6C0), violet=colour(0xBEB0E6);
 static String glyph(juce_wchar code){return String::charToString(code);}
 static StringArray noteNames(){return {"C","C"+glyph(0x266f),"D","E"+glyph(0x266d),"E","F","F"+glyph(0x266f),"G","A"+glyph(0x266d),"A","B"+glyph(0x266d),"B"};}
+// Single embedded UI face; no dependence on installed OS typefaces.
+static Typeface::Ptr interFace(){
+    static const auto face=[] { int size=0;const auto* bytes=RappSonInter::getNamedResource(RappSonInter::namedResourceList[0],size);
+        return Typeface::createSystemTypefaceFor(bytes,static_cast<size_t>(size)); }();
+    return face;
+}
+static Font uiFont(float height){return Font(FontOptions(interFace()).withHeight(height));}
 static Font digitalFont() {
 #ifdef RAPPSON_EMBED_DIGITAL_FONT
     static auto face=[] { int size=0;const char* data=RappSonFonts::getNamedResource(RappSonFonts::namedResourceList[0],size);
@@ -33,6 +41,7 @@ static Font digitalFont() {
 class OpticalLook final : public LookAndFeel_V4 {
 public:
     OpticalLook() {
+        setDefaultSansSerifTypeface(interFace());
         setColour(TextButton::buttonColourId,colour(0x323D47));setColour(TextButton::buttonOnColourId,colour(0x38575D));
         setColour(TextButton::textColourOffId,sub);setColour(TextButton::textColourOnId,cyan);
         setColour(ComboBox::backgroundColourId,colour(0x19242D));setColour(ComboBox::textColourId,Colours::white);
@@ -100,7 +109,13 @@ public:
         g.setColour(Colours::black.withAlpha(.36f));g.fillRoundedRectangle(r.withTop(r.getBottom()-1.8f),1.f);
         if(b.getToggleState()||b.hasKeyboardFocus(true)){g.setColour(cyan.withAlpha(b.getToggleState()?.09f:.06f));g.fillRoundedRectangle(r,3);}
     }
-    Font getTextButtonFont(TextButton&,int h) override {return Font(FontOptions(jmin(11.5f,h*.48f)));}
+    Font getTextButtonFont(TextButton&,int h) override {return uiFont(jmin(11.5f,h*.48f));}
+    Font getComboBoxFont(ComboBox& c) override {return uiFont(jmin(13.5f,c.getHeight()*.60f));}
+    Font getPopupMenuFont() override {return uiFont(13.f);}
+    void drawTooltip(Graphics& g,const String& text,int w,int h) override {
+        g.fillAll(colour(0x17252d));g.setColour(colour(0x6f9197));g.drawRect(0,0,w,h,1);
+        g.setColour(cyan);g.setFont(uiFont(12.f));g.drawFittedText(text,Rectangle<int>(0,0,w,h).reduced(6,3),Justification::centredLeft,3);
+    }
     void drawButtonText(Graphics& g,TextButton& b,bool over,bool down) override {
         const auto kind=b.getProperties().getWithDefault("optical",String()).toString();
         if(kind=="led")return;
@@ -108,11 +123,11 @@ public:
             const bool black=kind=="black";
             const bool target=static_cast<bool>(b.getProperties().getWithDefault("liveTarget",false));
             g.setColour(colour(target?0x153b40:black?0xc6d3da:0x283844));
-            g.setFont(Font(FontOptions(9.f)));
+            g.setFont(uiFont(9.f));
             auto r=b.getLocalBounds();g.drawFittedText(b.getButtonText(),r.removeFromBottom(black?19:13).reduced(2,2),Justification::centred,1);return;
         }
         if(kind=="fxname"){
-            g.setFont(Font(FontOptions(10.5f)));g.setColour(b.getToggleState()?cyan:colour(0xd2dee5));
+            g.setFont(uiFont(10.5f));g.setColour(b.getToggleState()?cyan:colour(0xd2dee5));
             g.drawFittedText(b.getButtonText(),b.getLocalBounds().reduced(2,0),Justification::centredLeft,1);return;
         }
         LookAndFeel_V4::drawButtonText(g,b,over,down);
@@ -137,6 +152,7 @@ public:
     }
     Label* createSliderTextBox(Slider& s) override {
         auto* l=LookAndFeel_V4::createSliderTextBox(s);
+        l->setFont(uiFont(12.f));
         if(s.getSliderStyle()==Slider::RotaryVerticalDrag){
             l->setFont(digitalFont());l->setBorderSize(BorderSize<int>(0));
             l->setJustificationType(Justification::centred);l->getProperties().set("opticalDigital",true);
@@ -185,7 +201,7 @@ public:
         for(float r:{7.0f,5.0f,3.7f}){g.setColour(cyan.withAlpha(r>6?.07f:r>4?.22f:1.0f));g.fillEllipse(dot.x-r,dot.y-r,2*r,2*r);}
         { Graphics::ScopedSaveState clip(g); Path glass;glass.addEllipse(ellipse(51));g.reduceClipRegion(glass);
           g.setColour(cyan);
-          g.setFont(Font(FontOptions(10.0f)));g.drawText(slider.getName()=="Retune Speed"?"ms":"%",45,105,78,14,Justification::centred); }
+          g.setFont(uiFont(10.0f));g.drawText(slider.getName()=="Retune Speed"?"ms":"%",45,105,78,14,Justification::centred); }
         if(slider.hasKeyboardFocus(true)){g.setColour(cyan.withAlpha(.45f));g.drawEllipse(ellipse(83),1);}
     }
 };
@@ -208,7 +224,7 @@ public:
                 pixels.setPixelColour(x,y,(v>=0.f?Colours::white:Colours::black).withAlpha(std::abs(v)));
             }
         }
-        for(auto* p:{&inputPath,&targetPath,&commandPath,&glowPath,&gapPath})
+        for(auto* p:{&inputPath,&targetPath,&commandPath,&glowPath,&gapPath,&activityPath})
             p->preallocateSpace(static_cast<int>(PitchDisplay::capacity*10));
         setInterceptsMouseClicks(false,false);setBufferedToImage(true);
     }
@@ -216,10 +232,12 @@ public:
     void setMotion(bool value){if(motion!=value){motion=value;repaint();}}
     void setLive(bool value){live=value;repaint();}
     void setProfileControls(bool value){profileControls=value;repaint();}
-    void setMeter(MeterFrame value){
-        if(!value.active&&!meter.active&&history.size()==0)return;
-        meter=value;history.push(value);rebuildPitchPaths();
-        repaint(198,90,464,188);repaint(675,50,158,27);
+    void setMeter(MeterFrame value,bool redraw=true){
+        meter=value;history.push(value);
+        if(redraw){
+            rebuildPitchPaths();
+            repaint(198,90,464,188);repaint(675,50,158,27);
+        }
     }
     std::size_t displayedFrames()const noexcept{return history.size();}
     void paint(Graphics& g) override {
@@ -279,18 +297,18 @@ public:
         // No simulated signal levels in an offline editor.
         plate({675,54,157,5},0x111a22,0x111a22,2);
         plate({675,72,157,5},0x111a22,0x111a22,2);
-        g.setColour(sub);g.setFont(Font(FontOptions(9.f)));
+        g.setColour(sub);g.setFont(uiFont(9.f));
         g.drawText("IN",650,50,22,12,Justification::centredRight);
         g.drawText("OUT",646,68,26,12,Justification::centredRight);
-        g.setColour(colour(0xe0e8ed));g.setFont(Font(FontOptions(16.f,Font::bold)));g.drawText(smart?"RappSon Smart":"RappSon",18,9,130,23,Justification::centredLeft);
-        g.setColour(sub);g.setFont(Font(FontOptions(9.f)));
-        g.drawText(live?(meter.active?(meter.limited?"LIMIT":"LIVE"):"STANDBY"):"OFFLINE",570,103,75,13,Justification::centredRight);
+        g.setColour(colour(0xe0e8ed));g.setFont(uiFont(16.f));g.drawText(smart?"RappSon Smart":"RappSon",18,9,130,23,Justification::centredLeft);
+        g.setColour(sub);g.setFont(uiFont(9.f));
+        g.drawText(live?(meter.active?(meter.limited?"LIMIT":meter.voiced?"LOCKED":meter.input>.001f?"NO LOCK":"WAITING"):"STANDBY"):"OFFLINE",570,103,75,13,Justification::centredRight);
         g.drawText(meter.voiced?"IN "+String(meter.hz,1)+" Hz":"IN -- Hz",216,240,100,15,Justification::centredLeft);
         g.drawText(meter.voiced&&meter.correctionEnabled?"CMD "+String(meter.correction,0)+" ct":"CMD -- ct",555,240,90,15,Justification::centredRight);
-        g.setFont(Font(FontOptions(10.f)));g.drawText("TARGET NOTE",216,103,100,15,Justification::centredLeft);
-        g.setColour(cyan);g.setFont(Font(FontOptions(36.f)));g.drawText(meter.voiced&&meter.note>=0?noteNames()[meter.note%12]+String(meter.note/12-1):glyph(0x2014),216,136,125,56,Justification::centredLeft);
+        g.setFont(uiFont(10.f));g.drawText("TARGET NOTE",216,103,100,15,Justification::centredLeft);
+        g.setColour(cyan);g.setFont(uiFont(36.f));g.drawText(meter.voiced&&meter.note>=0?noteNames()[meter.note%12]+String(meter.note/12-1):glyph(0x2014),216,136,125,56,Justification::centredLeft);
         drawPitchHistory(g);
-        g.setFont(Font(FontOptions(9.f)));g.setColour(sub);
+        g.setFont(uiFont(9.f));g.setColour(sub);
         if(!profileControls)g.drawText(live?"VOCAL EFX": "PREVIEW / NO DSP",16,470+footer,140,20,Justification::centredLeft);
         g.setColour(cyan);g.fillEllipse(610.f,static_cast<float>(501+footer),4.f,4.f);g.setColour(sub);g.drawText("TARGET NOTE",618,497+footer,104,12,Justification::centredLeft);
         g.setColour(colour(0xffd49a));g.fillEllipse(746.f,static_cast<float>(501+footer),4.f,4.f);g.setColour(sub);g.drawText("INPUT NOTE",754,497+footer,88,12,Justification::centredLeft);
@@ -301,16 +319,21 @@ public:
         }
     }
 private:
-    static constexpr float plotX=352.f,plotY=128.f,plotW=290.f,plotH=106.f;
+    static constexpr float plotX=352.f,plotY=128.f,plotW=290.f,plotH=86.f;
+    static constexpr float activityY=219.f,activityH=15.f;
     float pitchY(float p)const noexcept {
         return plotY+plotH-plotH*std::clamp((p-history.low())/(history.high()-history.low()),0.f,1.f);
     }
     void rebuildPitchPaths(){
         // Cached geometry is rebuilt only on a distinct meter publication.
         // Other control repaints reuse it. No audio-owner work or raster blur.
-        inputPath.clear();targetPath.clear();commandPath.clear();glowPath.clear();gapPath.clear();
+        inputPath.clear();targetPath.clear();commandPath.clear();glowPath.clear();gapPath.clear();activityPath.clear();
         using T=PitchDisplay::Trace;
         const auto xFor=[&](std::size_t i){return plotX+plotW*static_cast<float>(PitchDisplay::capacity-history.size()+i)/static_cast<float>(PitchDisplay::capacity-1);};
+        for(std::size_t i=0;i<history.size();++i){
+            const float x=xFor(i),y=activityY+activityH-1.f-history.at(i).activity*(activityH-2.f);
+            if(i==0)activityPath.startNewSubPath(x,y);else activityPath.lineTo(x,y);
+        }
         for(std::size_t i=1;i<history.size();++i){
             const auto& a=history.at(i-1);const auto& b=history.at(i);
             const float x0=xFor(i-1),x1=xFor(i),third=(x1-x0)/3.f;
@@ -331,10 +354,10 @@ private:
                         segment(glowPath,c,priorGlow);
                     }
                 }
-            }else if(history.bridges(i)){
+            }else if(const auto end=history.bridgeEnd(i-1);end<history.size()){
                 // The inferred gap is still dim, not measured, and never glows.
                 // Horizontal endpoint tangents join the observed traces smoothly.
-                const auto& c=history.at(i+1);const float x2=xFor(i+1),h=(x2-x0)/3.f;
+                const auto& c=history.at(end);const float x2=xFor(end),h=(x2-x0)/3.f;
                 gapPath.startNewSubPath(x0,pitchY(a.input));
                 gapPath.cubicTo(x0+h,pitchY(a.input),x2-h,pitchY(c.input),x2,pitchY(c.input));
             }
@@ -356,8 +379,12 @@ private:
             const float x=graph.getRight()-1.f,y=pitchY(p.commandEnabled?p.command:p.input);
             g.setColour(p.correcting?cyan:colour(0x8dc9c3));g.fillEllipse(x-1.8f,y-1.8f,3.6f,3.6f);
         }}}
-        g.setFont(Font(FontOptions(9.f)));g.setColour(sub);
-        if(!meter.voiced)g.drawText(!live?"OFFLINE":!meter.active?"STANDBY":meter.input>.001f?"UNVOICED / NO PITCH LOCK":"WAITING FOR INPUT",graph.toNearestInt(),Justification::centred);
+        // Independent input-level history remains visible during unvoiced
+        // speech, consonants and silence. It is not invented F0 or output pitch.
+        g.setColour(colour(0x06151b).withAlpha(.52f));g.fillRoundedRectangle(plotX,activityY,plotW,activityH,2.f);
+        g.setColour(colour(0x8dc9c3).withAlpha(.56f));g.strokePath(activityPath,PathStrokeType(1.f,PathStrokeType::curved,PathStrokeType::rounded));
+        g.setFont(uiFont(8.f));g.setColour(sub.withAlpha(.8f));g.drawText("INPUT LEVEL",354,activityY,65,activityH,Justification::centredLeft);
+        g.setFont(uiFont(9.f));g.setColour(sub);
         g.setColour(colour(0x8dc9c3));g.drawText("IN",352,112,24,13,Justification::centredLeft);
         g.setColour(cyan);g.drawText("CMD",380,112,32,13,Justification::centredLeft);
         g.setColour(violet);g.drawText("TARGET",416,112,52,13,Justification::centredLeft);
@@ -366,7 +393,7 @@ private:
     bool motion=false,live=false,profileControls=false,smart=false;MeterFrame meter{};
     Image texture;
     PitchDisplay history;
-    Path inputPath,targetPath,commandPath,glowPath,gapPath;
+    Path inputPath,targetPath,commandPath,glowPath,gapPath,activityPath;
 };
 class Editor final : public Component,private Timer {
 public:
@@ -408,7 +435,7 @@ public:
         motion.push_back(&slider(Param::motionMix,"Motion Mix",{674,392,72,24},false));
         motion.push_back(&button(Param::sync,"SYNC",{752,392,73,24}));motion.push_back(&button(Param::scaleLock,"SCALE LOCK",{674,420,151,20}));
         motion.push_back(&label("PATTERN",26,332,140));
-        patternLabel=&label("Trap Octave",26,348,146);patternLabel->setColour(Label::textColourId,colour(0xe2eaf0));patternLabel->setFont(Font(FontOptions(13.f)));motion.push_back(patternLabel);
+        patternLabel=&label("Trap Octave",26,348,146);patternLabel->setColour(Label::textColourId,colour(0xe2eaf0));patternLabel->setFont(uiFont(13.f));motion.push_back(patternLabel);
         motion.push_back(&action("<",{26,373,29,24},[this]{changePattern(-1);}));
         auto& patternNext=action(">",{59,373,29,24},[this]{changePattern(1);});patternNext.setComponentID("motion.pattern.next");motion.push_back(&patternNext);
         motion.push_back(&button(Param::play,"PLAY",{95,373,83,24}));motion.push_back(&button(Param::motionLoop,"LOOP",{26,410,55,20}));
@@ -536,7 +563,7 @@ private:
         auto item=std::make_unique<T>();auto& c=*item;canvas.addAndMakeVisible(c);placements.push_back({&c,r});owned.push_back(std::move(item));return c;
     }
     Label& label(String s,int x,int y,int w,bool centre=false) {
-        auto& l=own<Label>({x,y,w,13});l.setText(s,dontSendNotification);l.setFont(Font(FontOptions(10.f)));l.setColour(Label::textColourId,sub);
+        auto& l=own<Label>({x,y,w,13});l.setText(s,dontSendNotification);l.setFont(uiFont(10.f));l.setColour(Label::textColourId,sub);
         l.setJustificationType(centre?Justification::centred:Justification::centredLeft);l.setInterceptsMouseClicks(false,false);return l;
     }
     void textButton(TextButton& b,String s,Rectangle<int> r){canvas.addAndMakeVisible(b);b.setButtonText(s);placements.push_back({&b,r});}
@@ -821,8 +848,15 @@ private:
     void timerCallback() override {
         refresh();syncProfile();
         if(meterSource){
-            MeterFrame next{};
-            if(meterSource->read(next,meterRevision)){meterIdle=0;presentMeter(next);}
+            MeterFrame next{},last{};bool got=false,overrun=false;
+            // Drain a bounded number of distinct observations, rebuilding
+            // native paths and keyboard only once on the newest frame.
+            for(std::uint32_t i=0;i<MeterMailbox::capacity&&meterSource->readNext(next,meterRevision,overrun);++i){
+                if(overrun){chassis.setMeter({},false);got=false;}
+                if(got)chassis.setMeter(last,false);
+                last=next;got=true;
+            }
+            if(got){meterIdle=0;presentMeter(last);}
             else if(++meterIdle==15)presentMeter({});
         }
         for(auto [id,s]:dialControls)

@@ -90,6 +90,7 @@ jobs:
           Copy-Item third_party/JUCE/LICENSE.md rappson-licences/JUCE-LICENSE.md
           Copy-Item third_party/JUCE/modules/juce_audio_processors_headless/format_types/VST3_SDK/LICENSE.txt rappson-licences/VST3-MIT.txt
           Copy-Item rappson-assets/OFL.txt rappson-licences/Doto-OFL.txt
+          Copy-Item web/assets/fonts/OFL-LICENSE-Inter.txt rappson-licences/Inter-OFL.txt
           $sha = (git rev-parse HEAD).Trim()
           @("Corresponding source: https://github.com/masarray/arsonmix/tree/$sha", "Build: tools/rappson/CMakeLists.txt and .github/workflows/rappson-isolated.yml", "JUCE modules pinned: https://github.com/juce-framework/JUCE/tree/91ad83ae34a81e0833b1a2b0866f54846370ae53", "Doto (OFL), static wght=900 ROND=0: https://github.com/google/fonts/tree/2c982e6bdf88fefbe9e34e78695d8e9e02d788ec/ofl/doto", "Engineering candidate; public distribution and physical acceptance not authorized by automated CI.") | Set-Content rappson-licences/CORRESPONDING-SOURCE.txt
       - name: Stage FIELD candidate with source and binary provenance

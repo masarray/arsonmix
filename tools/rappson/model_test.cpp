@@ -42,7 +42,9 @@ int main() {
     const float axis=trace.low();a.hz=442.f;trace.push(a);check(trace.low()==axis);
     auto gap=a;gap.voiced=false;gap.hz=0;trace.push(gap);trace.push(a);check(trace.bridges(2));
     gap.input=0;trace.push(gap);trace.push(a);check(!trace.bridges(4));
-    gap.input=.2f;trace.push(gap);trace.push(gap);trace.push(a);check(!trace.bridges(6)&&!trace.bridges(7));
+    gap.input=.2f;trace.push(gap);trace.push(gap);trace.push(a);check(trace.bridges(6)&&trace.bridgeEnd(5)==8&&!trace.bridges(7));
+    check(trace.at(6).activity>0.f&&trace.at(4).activity==0.f);
+    PitchDisplay longGap;longGap.push(a);for(int i=0;i<3;++i)longGap.push(gap);longGap.push(a);check(!longGap.bridges(1));
     a.correctionEnabled=false;trace.push(a);check(!trace.at(trace.size()-1).correcting&&trace.at(trace.size()-1).command==trace.at(trace.size()-1).input);
     for(int i=0;i<100;++i)trace.push(a);
     check(trace.size()==PitchDisplay::capacity);trace.push({});check(trace.size()==0);
@@ -72,5 +74,15 @@ int main() {
     check(PitchDisplay::tangent(1.f,-1.f)==0.f&&PitchDisplay::tangent(1.f,1.f)==1.f);
     MeterMailbox mail;MeterFrame observed{};std::uint32_t revision=0;a.correctionEnabled=true;
     mail.publish(a);check(mail.read(observed,revision)&&observed.correctionEnabled&&!mail.read(observed,revision));
+    // A slow reader receives every distinct frame, bounded overwrite and
+    // explicit discontinuity; latest readers still get only the newest.
+    MeterMailbox queued;std::uint32_t cursor=0;bool lost=false;
+    for(unsigned i=1;i<=5;++i){a.step=i;queued.publish(a);}
+    for(unsigned i=1;i<=5;++i)check(queued.readNext(observed,cursor,lost)&&!lost&&observed.step==i);
+    check(!queued.readNext(observed,cursor,lost));
+    for(unsigned i=6;i<=80;++i){a.step=i;queued.publish(a);}
+    check(queued.readNext(observed,cursor,lost)&&lost&&observed.step==17);
+    for(unsigned i=18;i<=80;++i)check(queued.readNext(observed,cursor,lost)&&!lost&&observed.step==i);
+    queued.publish({});check(queued.readNext(observed,cursor,lost)&&!observed.active);
     std::cout<<"RappSon model failures: "<<failures<<"\n";return failures?1:0;
 }
