@@ -92,8 +92,7 @@ private:
         }
         return err/std::max(energy,1.e-12f);
     }
-    float resolvePeriod(float period)const noexcept {
-        const float initial=periodError(period);
+    float resolvePeriod(float period,float initial)const noexcept {
         float best=period,bestError=initial;
         // An integer multiple is admitted only with substantial evidence.
         // This is not unconditional octave folding or a future-frame HMM.
@@ -158,13 +157,15 @@ private:
             // Fast mode waits for enough causal history to rule out
             // obvious sub-range harmonic locks (startup may be dry).
             if(profile_==Analysis::fastHigh&&guardCount_<244){publish({center_,0,0});return;}
-            const float guarded=resolvePeriod(period);
-            // Only veto a sub-range harmonic when the original YIN dip
-            // itself is imperfect and recent periodicity is clearly stronger.
-            // An in-range lower candidate is not a reason to overwrite a
-            // valid short-frame observation.
-            if(static_cast<float>(fs_)/guarded<160.f&&difference_[best]>.035f&&periodError(period)>.04f)
-                period=guarded;
+            // The search is pure; avoid it when the existing veto predicate
+            // cannot accept its result. Reuse the identical initial error.
+            if(difference_[best]>.035f){
+                const float initial=periodError(period);
+                if(initial>.04f){
+                    const float guarded=resolvePeriod(period,initial);
+                    if(static_cast<float>(fs_)/guarded<160.f)period=guarded;
+                }
+            }
         }else if(advanced_){
             // Full-range profiles already have long-lag YIN evidence.
             // Never promote a later period based on a mismatched recent

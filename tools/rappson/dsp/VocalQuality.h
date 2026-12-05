@@ -18,12 +18,16 @@ public:
             const float a=std::sin(w)/(2.f*1.4f),den=1.f+a;
             filters_[i].b=a/den;filters_[i].a1=-2.f*std::cos(w)/den;filters_[i].a2=(1.f-a)/den;
         }
+        for(unsigned i=0;i<window;++i)
+            hann_[i]=.5-.5*std::cos(2.*pi*i/(window-1));
+        for(unsigned i=0;i<bands;++i)
+            originalBasis_[i]=basis(centers_[i]);
         reset();
     }
     void reset() noexcept {
         ring_={};cursor_=filled_=counter_=decCounter_=0;low1_=low2_=previous_=0;
         gain_={};target_={};for(auto& f:filters_)f.z1=f.z2=0;
-        ready_=false;amount_=0;
+        ready_=false;amount_=0;cachedRatio_=0;
     }
     // Source is the latency-aligned dry mid. No extra delay is introduced.
     void analyse(float dry,bool voiced,float ratio) noexcept {
@@ -41,7 +45,7 @@ public:
         for(unsigned i=0;i<window;++i)mean+=ring_[i];
         mean/=window;
         for(unsigned i=0;i<window;++i)
-            frame[i]=(ring_[(cursor_+i)%window]-mean)*(.5-.5*std::cos(2.*pi*i/(window-1)));
+            frame[i]=(ring_[(cursor_+i)%window]-mean)*hann_[i];
         std::array<double,order+1> ac{},a{};
         for(unsigned lag=0;lag<=order;++lag)
             for(unsigned j=lag;j<window;++j)ac[lag]+=frame[j]*frame[j-lag];
@@ -55,10 +59,19 @@ public:
             a=next;error*=1.-reflection*reflection;
         }
         ratio=std::clamp(ratio,.5f,2.f);
+        // Cache only frequency-dependent terms, never the changing LPC coefficients.
+        // Exact ratio comparison avoids quantization and preserves the M5b transfer.
+        if(ratio!=cachedRatio_){
+            for(unsigned i=0;i<bands;++i){
+                const double warped=static_cast<double>(centers_[i])/ratio;
+                if(warped>=100.&&warped<=fs_*.43)warpedBasis_[i]=basis(warped);
+            }
+            cachedRatio_=ratio;
+        }
         for(unsigned i=0;i<bands;++i){
-            const double center=centers_[i],warped=center/ratio;
+            const double warped=static_cast<double>(centers_[i])/ratio;
             if(warped<100.||warped>fs_*.43)continue;
-            const double original=denominator(a,center),desired=denominator(a,warped);
+            const double original=denominator(a,originalBasis_[i]),desired=denominator(a,warpedBasis_[i]);
             // Compensate the envelope, not the excitation. Bounded gain
             // and partial band overlap avoid unstable all-pole filtering.
             target_[i]=static_cast<float>(std::clamp(std::sqrt(original/desired)-1.,-.65,.85));
@@ -76,9 +89,15 @@ public:
     }
     bool ready()const noexcept{return ready_;}
 private:
-    double denominator(const std::array<double,order+1>& a,double hz)const noexcept {
-        const double w=2.*pi*hz/fs_;double r=1.,im=0.;
-        for(unsigned k=1;k<=order;++k){r+=a[k]*std::cos(w*k);im-=a[k]*std::sin(w*k);}
+    struct Basis {std::array<double,order> c{},s{};};
+    Basis basis(double hz)const noexcept {
+        Basis b;const double w=2.*pi*hz/fs_;
+        for(unsigned k=1;k<=order;++k){b.c[k-1]=std::cos(w*k);b.s[k-1]=std::sin(w*k);}
+        return b;
+    }
+    static double denominator(const std::array<double,order+1>& a,const Basis& b) noexcept {
+        double r=1.,im=0.;
+        for(unsigned k=1;k<=order;++k){r+=a[k]*b.c[k-1];im-=a[k]*b.s[k-1];}
         return std::max(1.e-5,r*r+im*im);
     }
     struct Band {
@@ -94,6 +113,9 @@ private:
     float low1_=0,low2_=0,previous_=0,lowA_=0,smoothing_=0,amount_=0;
     bool ready_=false;
     std::array<float,window> ring_{};
+    std::array<double,window> hann_{};
+    std::array<Basis,bands> originalBasis_{},warpedBasis_{};
+    float cachedRatio_=0;
     std::array<float,bands> gain_{},target_{};
     std::array<Band,bands> filters_{};
 };
