@@ -96,15 +96,17 @@ jobs:
           path: optic-m2x-baseline
           persist-credentials: false
       - name: Paired expressive performance
+        id: expression
         run: |
           g++ -std=c++17 -O2 -Wall -Wextra -Werror optic-m2w-baseline/tools/optic/render_m2.cpp -o /tmp/optic-m2w
           g++ -std=c++17 -O2 -Wall -Wextra -Werror optic-m2x-baseline/tools/optic/render_m2.cpp -o /tmp/optic-m2x
           python3 scripts/optic_m2_expression.py /tmp/optic-render /tmp/optic-m2w /tmp/optic-pcm "$RUNNER_TEMP/optic-m2" "$RUNNER_TEMP/optic-expression" "$(git rev-parse HEAD)" /tmp/optic-m2x
       - name: Offline source-clock trace (same fixtures, raw PCM identity)
+        if: always() && !cancelled() && steps.expression.outcome != 'skipped'
         run: |
           g++ -std=c++17 -O2 -Wall -Wextra -Werror -DOPTIC_OFFLINE_TRACE tools/optic/render_m2.cpp -o /tmp/optic-trace
-          g++ -std=c++17 -O2 -Wall -Wextra -Werror -DOPTIC_OFFLINE_TRACE -DOPTIC_OFFLINE_BURST_EXPERIMENT tools/optic/render_m2.cpp -o /tmp/optic-burst-experiment
-          python3 scripts/optic_source_clock_trace.py /tmp/optic-render /tmp/optic-trace "$RUNNER_TEMP/optic-expression" "$RUNNER_TEMP/optic-m2" /tmp/optic-burst-experiment
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -DOPTIC_OFFLINE_TRACE -DOPTIC_OFFLINE_DISABLE_SPECTRAL tools/optic/render_m2.cpp -o /tmp/optic-spectral-disabled
+          python3 scripts/optic_source_clock_trace.py /tmp/optic-render /tmp/optic-trace /tmp/optic-spectral-disabled /tmp/optic-m2x "$RUNNER_TEMP/optic-expression" "$RUNNER_TEMP/optic-m2"
       - name: Package original expression fixtures for exact local replay
         if: success()
         run: |
@@ -177,13 +179,6 @@ jobs:
         with:
           path: ${{ runner.temp }}/optic-speakers/fixtures
           key: optic-speakers-v1-${{ hashFiles('scripts/optic_m2_speaker_manifest.csv') }}
-      - name: Check out exact spectral experiment for local replay
-        if: success()
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          ref: 342a5d085d0e8cd5bb22c14f35a97e6622834ed2
-          path: optic-spectral-replay
-          persist-credentials: false
       - name: Package bounded exact-source replay (no executables)
         if: success()
         run: |
@@ -191,9 +186,9 @@ jobs:
           mkdir -p "$out/fixtures" "$out/source" "$out/reference"
           cp "$RUNNER_TEMP/optic-speakers/fixtures/"*.flac "$out/fixtures/"
           cp "$RUNNER_TEMP/optic-speakers/evidence/attribution.txt" "$out/"
-          git -C optic-spectral-replay archive HEAD engine/builtin_fx/optic tools/optic scripts/optic_m2_corpus.py scripts/optic_m2_speakers.py scripts/optic_m2_expression.py scripts/optic_m2_speaker_manifest.csv scripts/harmony_vocalset_qualification.py tests/optic_wave_test.cpp tests/optic_rt_alloc_test.cpp tests/optic_transient_test.cpp tests/optic_formant_test.cpp | tar -x -C "$out/source"
+          git archive HEAD engine/builtin_fx/optic tools/optic scripts/optic_m2_corpus.py scripts/optic_m2_speakers.py scripts/optic_m2_expression.py scripts/optic_m2_speaker_manifest.csv scripts/harmony_vocalset_qualification.py tests/optic_wave_test.cpp tests/optic_rt_alloc_test.cpp tests/optic_transient_test.cpp tests/optic_formant_test.cpp | tar -x -C "$out/source"
           git -C optic-m2u-baseline archive HEAD engine/builtin_fx/optic tools/optic | tar -x -C "$out/reference"
-          git -C optic-spectral-replay rev-parse HEAD > "$out/source-head.txt"
+          git rev-parse HEAD > "$out/source-head.txt"
           git -C optic-m2u-baseline rev-parse HEAD > "$out/reference-head.txt"
           (cd "$out" && find fixtures source reference -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
       - name: Publish exact-source speaker replay bundle
