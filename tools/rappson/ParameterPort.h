@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <string_view>
 
 namespace rappson {
@@ -153,6 +154,7 @@ public:
     virtual void end(Param) {}
     Snapshot capture() const noexcept {Snapshot s{};for(std::size_t i=0;i<s.size();++i)s[i]=read(static_cast<Param>(i));return s;}
     // Compound restore is optional until a real processor supplies a transaction.
+    virtual std::uint64_t externalStateRevision() const noexcept {return 0;}
     virtual bool canRestore() const noexcept {return false;}
     virtual bool restore(const Snapshot&) {return false;}
 };

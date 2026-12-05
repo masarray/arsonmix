@@ -42,6 +42,7 @@ public:
         const auto mask=effectiveMask();
         return static_cast<float>((mask>>(index(p)-index(Param::note0)))&1u);
     }
+    std::uint64_t externalStateRevision()const noexcept override{return externalRevision_.load();}
     bool canRestore()const noexcept override{return true;}
     void begin(Param p)override {const auto i=index(p);if(!active_[i]){active_[i]=true;params_[i]->beginChangeGesture();}}
     void end(Param p)override {const auto i=index(p);if(active_[i]){active_[i]=false;params_[i]->endChangeGesture();}}
@@ -68,19 +69,20 @@ public:
     // if a compound writer overlaps. No lock is acquired by audio.
     bool restore(const Snapshot& s)override{return restoreImpl(s,true);}
     bool restoreFromHost(const Snapshot& s){return restoreImpl(s,false);}
-    bool audioSnapshot(Snapshot& dst)const noexcept {
+    bool audioSnapshot(Snapshot& dst) noexcept {
         const auto before=revision_.load();
         if(before&1u)return false;
         Snapshot next{};
         for(unsigned i=0;i<index(Param::count);++i)next[i]=raw_[i]->load();
-        decodeNotes(next);
         if(revision_.load()!=before)return false;
-        if(!validSnapshot(next))return false;
-        dst=next;return true;
+        if(rawCached_&&next==lastRaw_)return false;
+        lastRaw_=next;rawCached_=true;
+        decodeNotes(next);dst=next;return true;
     }
     Snapshot stateSnapshot()const {
         // Non-RT host save; serialize against preset/session replacement.
         std::lock_guard<std::recursive_mutex> lock(writer_);
+        if(revision_.load()&1u)return beforeRestore_;
         Snapshot next{};
         for(unsigned i=0;i<index(Param::count);++i)next[i]=raw_[i]->load();
         decodeNotes(next);return next;
@@ -108,6 +110,7 @@ private:
         std::lock_guard<std::recursive_mutex> lock(writer_);
         // Reject a recursive restore from a host notification, not the audio.
         if(revision_.load()&1u)return false;
+        beforeRestore_=stateSnapshot();
         revision_.fetch_add(1);
         struct End {std::atomic<std::uint64_t>& r;~End(){r.fetch_add(1);}} end{revision_};
         const auto base=scaleMask(static_cast<unsigned>(s[index(Param::key)]),static_cast<unsigned>(s[index(Param::scale)]));
@@ -116,6 +119,7 @@ private:
             if(isNote(p))v=static_cast<float>((v>.5f)!=((base&(1u<<(i-index(Param::note0))))!=0));
             setRaw(p,v,gestures);
         }
+        if(!gestures)externalRevision_.fetch_add(1);
         return true;
     }
     void setRaw(Param p,float v,bool gestures){
@@ -130,6 +134,8 @@ private:
     std::array<std::atomic<float>*,index(Param::count)> raw_{};
     std::array<bool,index(Param::count)> active_{};
     mutable std::recursive_mutex writer_;
-    std::atomic<std::uint64_t> revision_{0};
+    std::atomic<std::uint64_t> revision_{0},externalRevision_{0};
+    Snapshot beforeRestore_{},lastRaw_{}; // lastRaw_ is exclusively audio-owned
+    bool rawCached_=false;
 };
 }

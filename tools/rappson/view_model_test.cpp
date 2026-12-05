@@ -36,6 +36,26 @@ int main(){
     check(p.begins==p.ends);
     for(int i=0;i<10000;++i){EditorViewModel vm(p);vm.begin(Param::retune);vm.edit(Param::retune,static_cast<float>(i%101));}
     check(p.begins==p.ends);
+    // Session recall invalidates local audition and undo history.
+    struct HostEpoch final:ParameterPort {
+        PreviewPort state;std::uint64_t epoch=0;unsigned began=0,ended=0;
+        float read(Param p)const noexcept override{return state.read(p);}
+        void write(Param p,float v)override{state.write(p,v);}
+        void begin(Param)override{++began;}void end(Param)override{++ended;}
+        bool canRestore()const noexcept override{return true;}
+        bool restore(const Snapshot& s)override{return state.restore(s);}
+        std::uint64_t externalStateRevision()const noexcept override{return epoch;}
+    } host;
+    {
+        EditorViewModel vm(host);
+        vm.edit(Param::humanize,33);check(vm.canUndo());
+        auto s=host.capture();s[index(Param::retune)]=80;
+        check(vm.audition(s));vm.begin(Param::mix);
+        host.state.write(Param::retune,12);++host.epoch;
+        check(!vm.cancelAudition()&&!vm.canUndo()&&host.read(Param::retune)==12);
+        vm.refresh();check(vm.value(Param::retune)==12&&host.began==host.ended);
+    }
+    check(host.read(Param::retune)==12);
     std::cout<<"RappSon VM checks: "<<checks<<", failures: "<<failed<<"\n";
     return failed?1:0;
 }

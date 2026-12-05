@@ -114,3 +114,31 @@ jobs:
             rappson-host-receipt.json
             rappson-assets/OFL.txt
           if-no-files-found: error
+      - name: Independent pluginval compatibility gate
+        shell: pwsh
+        timeout-minutes: 10
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'pluginval-v1.0.4.zip'
+          Invoke-WebRequest 'https://github.com/Tracktion/pluginval/releases/download/v1.0.4/pluginval_Windows.zip' -OutFile $zip
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'c08e61ce3b96db41636f8ec7e76f4c7e2c13ebdac7fa1b5a1f52b4f32ec715ab') { throw 'PLUGINVAL_HASH_MISMATCH' }
+          $dir = Join-Path $env:RUNNER_TEMP 'rappson-pluginval'
+          Expand-Archive $zip $dir
+          $exe = Get-ChildItem $dir -Filter pluginval.exe -Recurse | Select-Object -First 1
+          if (!$exe) { throw 'PLUGINVAL_EXECUTABLE_MISSING' }
+          $module = (Resolve-Path 'build-rappson/RappSon_artefacts/Release/VST3/RappSon.vst3').Path
+          $stdout = Join-Path $env:GITHUB_WORKSPACE 'pluginval-stdout.txt'
+          $stderr = Join-Path $env:GITHUB_WORKSPACE 'pluginval-stderr.txt'
+          $arguments = @('--strictness-level','5','--validate',('"' + $module + '"'))
+          $p = Start-Process -FilePath $exe.FullName -ArgumentList $arguments -Wait -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+          Get-Content $stdout
+          Get-Content $stderr
+          if ($p.ExitCode -ne 0) { throw "PLUGINVAL_FAILED $($p.ExitCode)" }
+          if (!(Select-String -Path $stdout -Pattern 'SUCCESS|ALL TESTS PASSED' -Quiet)) { throw 'PLUGINVAL_VERDICT_MISSING' }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: rappson-pluginval-log
+          path: |
+            pluginval-stdout.txt
+            pluginval-stderr.txt
+          if-no-files-found: ignore

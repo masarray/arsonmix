@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "OpticalEditor.h"
 #include "ApvtsParameterPort.h"
+#include "HostPort.h"
 #include "dsp/Engine.h"
 #include <iostream>
 
@@ -10,7 +11,7 @@ using namespace rappson;
 // Test-only processor: no DSP or production plugin registration.
 class Fixture final : public AudioProcessor {
 public:
-    Fixture():AudioProcessor(BusesProperties()),state(*this,nullptr,"RAPPSON_TEST",layout()){}
+    explicit Fixture(bool host=false):AudioProcessor(BusesProperties()),state(*this,nullptr,"RAPPSON_TEST",host?HostPort::layout():layout()){}
     const String getName() const override{return "RappSon parameter fixture";}
     void prepareToPlay(double,int) override{}
     void releaseResources() override{}
@@ -174,6 +175,22 @@ int main() {
         std::fill(pcm.begin(),pcm.end(),.2f);
         engine->process(pcm.data(),nullptr,static_cast<int>(pcm.size()),p.mailbox());
         REQUIRE_OR_FAIL(std::abs(pcm.back()-.2f)<.0001f,40);
+    }
+    {
+        Fixture host(true);rappson::HostPort port(host.state);rappson::Snapshot audio{};
+        REQUIRE_OR_FAIL(port.audioSnapshot(audio)&&audio==port.capture(),41);
+        REQUIRE_OR_FAIL(!port.audioSnapshot(audio),42);
+        rappson::EditorViewModel vm(port);
+        auto changed=port.capture();changed[rappson::index(rappson::Param::retune)]=77;
+        REQUIRE_OR_FAIL(vm.audition(changed),43);
+        auto session=changed;session[rappson::index(rappson::Param::retune)]=11;
+        REQUIRE_OR_FAIL(port.restoreFromHost(session),44);
+        REQUIRE_OR_FAIL(!vm.cancelAudition()&&port.capture()==session,45);
+        REQUIRE_OR_FAIL(port.audioSnapshot(audio)&&audio==session,46);
+        auto* scale=port.parameter(rappson::Param::scale);
+        scale->setValueNotifyingHost(scale->convertTo0to1(2.f));
+        REQUIRE_OR_FAIL(port.audioSnapshot(audio),47);
+        for(unsigned i=0;i<12;++i)REQUIRE_OR_FAIL(audio[rappson::index(rappson::offset(rappson::Param::note0,i))]==1.f,48);
     }
     Fixture fixture;
     rappson::ApvtsParameterPort port(fixture.state);
