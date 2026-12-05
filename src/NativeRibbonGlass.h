@@ -28,6 +28,7 @@ inline void drawKey (juce::Graphics& g, juce::Rectangle<float> face,
 {
     if (face.getWidth() < 8.0f || face.getHeight() < 8.0f) return;
     hover &= enabled; pressed &= enabled; focused &= enabled;
+    const bool focusLight = focused && !pressed;
     constexpr float radius = 3.0f;
     const auto rim = juce::Colour(0xffc9ecf8);
     const float topInk = !enabled ? 0.018f : pressed ? 0.04f : hover ? 0.09f : selected ? 0.06f : 0.045f;
@@ -45,18 +46,39 @@ inline void drawKey (juce::Graphics& g, juce::Rectangle<float> face,
         g.setGradientFill(internal);
         g.fillRoundedRectangle(face.reduced(0.7f), radius - 0.3f);
     }
-    // Edge reflection drops into a black seam, not an all-white outline.
-    const float highlight = !enabled ? 0.11f : pressed ? 0.56f : hover ? 0.41f : 0.30f;
-    juce::ColourGradient rimLight((pressed ? accent.interpolatedWith(rim, 0.28f) : rim).withAlpha(highlight),
-                                 0.0f, face.getY(), juce::Colour(0xb5000204), 0.0f, face.getBottom(), false);
-    rimLight.addColour(0.42, rim.withAlpha(enabled ? 0.10f : 0.04f));
-    g.setGradientFill(rimLight);
-    g.drawRoundedRectangle(face.reduced(0.5f), radius, 1.0f);
-    const auto glint = juce::Rectangle<float>(face.getX() + 4.0f, face.getY() + 0.7f,
-                                            face.getWidth() * 0.30f, 0.8f);
-    g.setGradientFill(juce::ColourGradient(rim.withAlpha(enabled ? 0.23f : 0.07f), glint.getTopLeft(),
-                                          rim.withAlpha(0.0f), glint.getTopRight(), false));
-    g.fillRect(glint);
+    if (focusLight)
+    {
+        // One feathered optical pool, with no perimeter or borrowed hover light.
+        // Scale in local coordinates so small caption keys and wide ribbon
+        // commands also retain the same shape and an unchanged hit target.
+        const auto pool = face.reduced(1.0f);
+        const auto light = accent.interpolatedWith(rim, 0.46f);
+        juce::ColourGradient soft(light.withAlpha(0.24f), 0.0f, 0.0f,
+                                  light.withAlpha(0.0f), 1.0f, 0.0f, true);
+        soft.addColour(0.37, light.withAlpha(0.17f));
+        soft.addColour(0.66, light.withAlpha(0.075f));
+        juce::Graphics::ScopedSaveState saved(g);
+        g.addTransform(juce::AffineTransform::scale(pool.getWidth() * 0.5f,
+                                                   pool.getHeight() * 0.5f)
+                           .translated(pool.getCentreX(), pool.getCentreY()));
+        g.setGradientFill(soft);
+        g.fillEllipse(-1.0f, -1.0f, 2.0f, 2.0f);
+    }
+    else
+    {
+        // Edge reflection drops into a black seam, not an all-white outline.
+        const float highlight = !enabled ? 0.11f : pressed ? 0.56f : hover ? 0.41f : 0.30f;
+        juce::ColourGradient rimLight((pressed ? accent.interpolatedWith(rim, 0.28f) : rim).withAlpha(highlight),
+                                     0.0f, face.getY(), juce::Colour(0xb5000204), 0.0f, face.getBottom(), false);
+        rimLight.addColour(0.42, rim.withAlpha(enabled ? 0.10f : 0.04f));
+        g.setGradientFill(rimLight);
+        g.drawRoundedRectangle(face.reduced(0.5f), radius, 1.0f);
+        const auto glint = juce::Rectangle<float>(face.getX() + 4.0f, face.getY() + 0.7f,
+                                                face.getWidth() * 0.30f, 0.8f);
+        g.setGradientFill(juce::ColourGradient(rim.withAlpha(enabled ? 0.23f : 0.07f), glint.getTopLeft(),
+                                              rim.withAlpha(0.0f), glint.getTopRight(), false));
+        g.fillRect(glint);
+    }
     if (selected)
     {
         const auto rail = face.reduced(5.0f, 0.0f).withBottom(face.getBottom() - 2.0f);
@@ -65,11 +87,6 @@ inline void drawKey (juce::Graphics& g, juce::Rectangle<float> face,
             g.setColour(accent.withAlpha(!enabled ? 0.15f : pressed ? 0.87f : hover ? 0.68f : 0.53f));
             g.fillRect(rail.withTop(rail.getBottom() - 1.0f));
         }
-    }
-    if (focused)
-    {
-        g.setColour(juce::Colour(0xff9ceaff));
-        g.drawRoundedRectangle(face.expanded(0.8f), radius + 0.5f, 1.0f);
     }
 }
 } // namespace armix::ribbon_glass

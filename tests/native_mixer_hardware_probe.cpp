@@ -91,11 +91,17 @@ int main(int argc,char** argv) {
         const auto idle=paintRibbon(true,false,false,false),hover=paintRibbon(true,false,true,false);
         const auto pressed=paintRibbon(true,false,true,true),selected=paintRibbon(true,true,false,false);
         const auto focus=paintRibbon(true,false,false,false,true),disabled=paintRibbon(false,false,false,false);
-        const auto disabledPressed=paintRibbon(false,false,true,true);
+        const auto disabledPressed=paintRibbon(false,false,true,true,true);
         const auto brighter=[](const juce::Image& a,const juce::Image& b,int x,int y){return a.getPixelAt(x,y).getBlue()>b.getPixelAt(x,y).getBlue();};
         require(idle.getPixelAt(30,13).getBlue()<38,"idle glass is not transparent/dark");
         require(brighter(hover,idle,30,13)&&brighter(pressed,hover,30,13),"hover and internally lit press must be distinct");
-        require(brighter(selected,idle,30,21)&&brighter(focus,idle,30,1),"selected rail or focus edge missing");
+        require(brighter(selected,idle,30,21),"persistent selected rail missing");
+        require(brighter(focus,hover,30,13)&&brighter(pressed,focus,30,13),
+                "focus is a clear steady light, distinct from hover and press");
+        require(focus.getPixelAt(30,1)==idle.getPixelAt(30,1)&&
+                focus.getPixelAt(1,13)==idle.getPixelAt(1,13)&&
+                focus.getPixelAt(30,24)==idle.getPixelAt(30,24),
+                "focus must not paint an outline outside the optical face");
         for(int y=0;y<26;++y)for(int x=0;x<60;++x)
             require(disabled.getPixelAt(x,y)==disabledPressed.getPixelAt(x,y),"disabled key responded to pointer");
         const std::array ribbonStates{idle,hover,selected,pressed,focus,disabled};
