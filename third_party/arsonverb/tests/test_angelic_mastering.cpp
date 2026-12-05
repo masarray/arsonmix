@@ -161,7 +161,7 @@ Calibration evaluateVoiceGeometry(std::size_t id,const Program& p,const std::arr
         result.minimumMono=std::min(result.minimumMono,mono);
         result.admissible &= mono>=-1.5&&gap<=4.5&&wet<=7.;
         if(rates[k]==48000)
-            std::printf("BLOOM PROBE id=%zu delay=%.1f size=%.2f hz=%.0f oldWet=%.3f newWet=%.3f gain=%.3f gap=%.3f mono=%.3f correlation=%.4f\n",
+            std::printf("BLOOM PROBE id=%zu delay=%.1f size=%.4f hz=%.0f oldWet=%.3f newWet=%.3f gain=%.3f gap=%.3f mono=%.3f correlation=%.4f\n",
                 id,p.values[1],p.values[3],pitches[j],dbRatio(old.wet,old.direct),dbRatio(v.wet,v.direct),wet,gap,mono,v.cross/std::sqrt(v.direct*v.wet));
     }
     result.admissible &= result.minimumPrimary>=1.5&&result.minimumOther>=-1.5&&result.meanGain>=.5;
@@ -185,15 +185,15 @@ void naturalBloomCalibration() {
         // mutate runtime factory defaults based on the CI runner.
         float bestDelay=old.values[1],bestSize=old.values[3];
         double best=-1.e9;
-        for(float delay:{28.f,32.f,38.f,44.f})for(float size:{.82f,.89f,.95f,1.02f}) {
+        for(float delay:{30.f,32.f,34.f})for(float size:{.8525f,.855f,.8575f,.86f,.865f,.87f,.875f,.88f}) {
             auto trial=factory;trial.values[1]=delay;trial.values[3]=size;
             const auto v=evaluateVoiceGeometry(id,trial,reference);
-            std::printf("BLOOM SCAN id=%zu delay=%.1f size=%.2f eligible=%d primaryMin=%.3f otherMin=%.3f mean=%.3f gapMax=%.3f monoMin=%.3f\n",
+            std::printf("BLOOM SCAN id=%zu delay=%.1f size=%.4f eligible=%d primaryMin=%.3f otherMin=%.3f mean=%.3f gapMax=%.3f monoMin=%.3f\n",
                 id,delay,size,int(v.admissible),v.minimumPrimary,v.minimumOther,v.meanGain,v.maxGap,v.minimumMono);
             const double score=std::min(v.minimumPrimary,3.)+.5*v.meanGain+.25*v.minimumOther;
             if(v.admissible&&score>best){best=score;bestDelay=delay;bestSize=size;}
         }
-        std::printf("BLOOM SELECT id=%zu delay=%.1f size=%.2f score=%.4f eligible=%d\n",
+        std::printf("BLOOM SELECT id=%zu delay=%.1f size=%.4f score=%.4f eligible=%d\n",
             id,bestDelay,bestSize,best,int(best>-1.e8));
         accepted &= current.admissible;
     }
@@ -205,7 +205,7 @@ void naturalBloomCalibration() {
         const auto now=measure(fs,factory.values[1],factory.values[3],7u);
         const double wet=dbRatio(now.wetEnergy,old.wetEnergy),side=dbRatio(now.sideEnergy,old.sideEnergy);
         const bool good=std::abs(wet)<=1.&&std::abs(side)<=1.5&&now.density>=old.density-.08&&
-            now.minP05>=old.minP05-.02&&now.minBand>=old.minBand-.5&&now.maxBand<=old.maxBand+.5;
+            now.minP05>=old.minP05-.02&&now.minBand>=old.minBand-.5&&now.maxBand<=old.maxBand+.5&&now.minFine>=old.minFine-.5;
         std::printf("BLOOM PHASE fs=%d eligible=%d wet=%.3f side=%.3f p05Old=%.3f p05New=%.3f bandOld=%.3f bandNew=%.3f fineOld=%.3f fineNew=%.3f densityOld=%.4f densityNew=%.4f\n",
             fs,int(good),wet,side,old.minP05,now.minP05,old.minBand,now.minBand,old.minFine,now.minFine,old.density,now.density);
         accepted &= good;
@@ -238,14 +238,14 @@ int main() {
                 r.density>=base[k].density-.08 && r.maxBand<=base[k].maxBand+.5 &&
                 r.minBand>=base[k].minBand-.5;
             score=std::min(score,r.minP05);
-            std::printf("MASTER id=%d fs=%d delay=%.1f size=%.2f wetDb=%.3f sideDb=%.3f p05Band=%.3f minBand=%.3f maxBand=%.3f minFine=%.3f ned200=%.4f\n",
+            std::printf("MASTER id=%d fs=%d delay=%.1f size=%.4f wetDb=%.3f sideDb=%.3f p05Band=%.3f minBand=%.3f maxBand=%.3f minFine=%.3f ned200=%.4f\n",
                 id,rates[k],delay,size,wetDb,sideDb,r.minP05,r.minBand,r.maxBand,r.minFine,r.density);
         }
         std::printf("MASTER candidate=%d eligible=%d score=%.4f\n",id,int(eligible),score);
         if(eligible&&score>best){best=score;winner=id;}
     }
     check(winner>=0,"baseline eligible");
-    std::printf("MASTER selected=%d delay=%.1f size=%.2f score=%.4f (offline diagnostic, not automatic preset mutation)\n",
+    std::printf("MASTER selected=%d delay=%.1f size=%.4f score=%.4f (offline diagnostic, not automatic preset mutation)\n",
         winner,delays[winner/3],sizes[winner%3],best);
     std::puts("PASS Angelic mastering: 27 dense IR measurements, 3 Mix levels, equal-log bands");
     // Current factory controls, old and new at identical settings. Preserve
