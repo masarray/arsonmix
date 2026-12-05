@@ -2631,6 +2631,15 @@ public:
             }
             auto request=nativeAccepted_.graph.request;
             auto& inputs=request.sources;
+            // Selecting a deck on this strip must not silently unplug
+            // another strip while outputs are running.
+            if(!outputsDisarmed&&musicPlayer&&std::any_of(inputs.begin(),inputs.end(),
+                [channel,virtualDeckId](const auto& p){
+                    return p.id!=channel&&p.kind==DynamicSourceKind::playerDeck&&p.deckId==virtualDeckId;
+                })) {
+                reply.error="Music Player is already assigned to another channel. Previous input retained.";
+                return reply;
+            }
             inputs.erase(std::remove_if(inputs.begin(),inputs.end(),
                 [id](const auto& source){return source.id==id;}),
                 inputs.end());
@@ -2768,9 +2777,6 @@ public:
         reply.pcmRevision=nativeAccepted_.pcmRevision;
         reply.rosterRevision=nativeAccepted_.graph.roster.revision();
         if(!outputsDisarmed&&!stillValid){reply.error="OUTPUT_MUST_BE_DISARMED";return reply;}
-        if(!outputsDisarmed&&musicPlayer){
-            reply.error="Live source edit would change the source timeline. Previous input retained.";return reply;
-        }
         if(!channelIdPhysicalPcmActive()||!ready()||
            expectedEpoch!=epoch()||nativeAccepted_.deviceEpoch!=expectedEpoch||
            !nativeAccepted_.fxOwners||

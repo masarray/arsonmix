@@ -46,7 +46,7 @@ public:
         void (*sidechains)(void*,std::vector<DynamicSidechainDependency>&)=nullptr;
         void (*renderForRole)(void*,ChannelId,float*,float*,int,ChannelRole) noexcept=nullptr;
         ChannelId rackJoin{}; // archive replacement only
-        ChannelId sourceJoin{}; // local physical input changes on same timeline
+        ChannelId sourceJoin{}; // one strip source handoff on an unchanged timeline
         bool valid() const noexcept {
             return (!owner&&!rackJoin.value&&!sourceJoin.value&&!context&&!render&&!deviceEpoch&&!graphRevision&&!latency&&!sidechains&&!renderForRole) ||
                    (owner&&context==owner.get()&&(bool(render)!=bool(renderForRole))&&
