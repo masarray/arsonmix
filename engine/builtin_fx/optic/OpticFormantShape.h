@@ -85,7 +85,10 @@ class FormantShape final {
    // Modest presence compensation for deep shifts, separate from
    // inferred formant movement; never boost sub-bass.
    if(pitch_<-6&&j>=3&&j<=5)db+=1.2*(-pitch_-6)/6;
-   db=std::clamp(db,-3.0,3.0)*confidence*.75;
+   // Deep shifts have sparse/weak low harmonics; use conservative correction.
+   // Stronger shaping can alter periodicity cues on connected speech.
+   const double strength=pitch_<-8?.35:.75;
+   db=std::clamp(db,-3.0,3.0)*confidence*strength;
    targets_[j]=float(std::pow(10.,db/20.)-1.);
   }
  }

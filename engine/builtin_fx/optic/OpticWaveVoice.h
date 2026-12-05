@@ -132,7 +132,7 @@ class WaveVoice final {
   if(best<.68f)return false;
   for(int lag=first+1;lag<=last;++lag){
    if(q[lag]>=.68f&&q[lag]>=.88f*best&&q[lag]>=q[lag-1]&&q[lag]>q[lag+1])
-    return fs/lag<145.;
+    return fs/lag<115.;
   }
   return false;
  }
@@ -168,7 +168,7 @@ class WaveVoice final {
   // 3 ms of source at 0.5x. That is often just one flank of a low glottal
   // cycle. Add a longer correlation search when source bounds and stable
   // ratio permit; retain short-overlap correlation for actual crossfade.
-  if(ratio_<=.65&&target_<=.65&&std::abs(ratio_-target_)<.005&&q>=.45f&&lowRegister(nominal,side)){
+  if(ratio_<=.65&&target_<=.65&&std::abs(ratio_-target_)<.005&&q>=.45f&&q<.94f&&lowRegister(nominal,side)){
    constexpr int cap=192;
    const int count=std::min(cap,3*span_/stride_);
    std::array<float,cap> ref{};
@@ -186,16 +186,16 @@ class WaveVoice final {
     int selected=best;float selectedLong=prior,selectedShort=q,rank=prior;
     auto considerLong=[&](int d){
      const float l=longScore(nominal+d);
-     if(l<.75f||l<prior+.04f)return;
+     if(l<.80f||l<prior+.07f)return;
      const float sh=score(nominal+d);
-     if(sh<q-.08f||sh<.55f)return;
+     if(sh<q-.035f||sh<.60f)return;
      const float value=l-.025f*float(std::abs(d))/search_;
      if(value>rank){rank=value;selected=d;selectedLong=l;selectedShort=sh;}
     };
     for(int d=-search_;d<=search_;d+=coarse_)considerLong(d);
     const int center=selected;
     for(int d=std::max(-search_,center-coarse_);d<=std::min(search_,center+coarse_);++d)considerLong(d);
-    if(selectedLong>prior+.04f){best=selected;q=selectedShort;}
+    if(selectedLong>prior+.07f){best=selected;q=selectedShort;}
    }
   }
   // On weakly periodic attacks, waveform correlation alone may choose
