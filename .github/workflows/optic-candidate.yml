@@ -1,0 +1,19 @@
+name: OPTIC isolated candidate
+on:
+  pull_request:
+    paths:
+      - 'engine/builtin_fx/optic/**'
+      - 'tests/optic_candidate_test.cpp'
+      - 'engine/builtin_fx/harmony_v2/**'
+      - 'engine/builtin_fx/HarmonyPitchSynchronous.h'
+      - '.github/workflows/optic-candidate.yml'
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: g++ -std=c++17 -O2 -Wall -Wextra tests/optic_candidate_test.cpp -o /tmp/optic-test
+      - run: /tmp/optic-test
