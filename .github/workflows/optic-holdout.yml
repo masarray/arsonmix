@@ -31,6 +31,10 @@ jobs:
           g++ -std=c++17 -O2 -Wall -Wextra -Werror optic-frozen/tools/optic/render_m2.cpp -o /tmp/optic-candidate
           g++ -std=c++17 -O2 -Wall -Wextra -Werror optic-m2x-reference/tools/optic/render_m2.cpp -o /tmp/optic-reference
           g++ -std=c++17 -O2 -Wall -Wextra -Werror optic-frozen/tools/optic/analyze_m2_pcm.cpp -o /tmp/optic-pcm
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
           ffmpeg -version
       - name: Independent source-paired admission
         run: python3 scripts/optic_m2y4_holdout.py /tmp/optic-candidate /tmp/optic-reference /tmp/optic-pcm "$RUNNER_TEMP/optic-holdout" "7d5c0ef6344a108f17bec65628755b33328e887a"
