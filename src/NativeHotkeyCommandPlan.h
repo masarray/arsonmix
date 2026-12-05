@@ -2,6 +2,8 @@
 #pragma once
 #include "NativeHotkeyRegistry.h"
 #include <cstdint>
+#include <charconv>
+#include "../engine/core/NativeFxBypassTarget.h"
 
 // MV-13: CONTROL-thread-only decision boundary for native hotkey commands.
 // The JUCE ConsoleWindow owns one dispatcher and one authoritative snapshot;
@@ -126,6 +128,48 @@ public:
         return result;
     }
 
+    struct FxGroup final {
+        std::uint64_t epoch=0,revision=0;
+        std::vector<armix::mixer::NativeFxBypassTarget> targets;
+        bool bypass=false;
+        explicit operator bool() const noexcept {return targets.size()>=2;}
+    };
+    static FxGroup dispatchFxGroup(std::span<const Mapping> group,
+                                   const juce::var& accepted,
+                                   const juce::String& sessionId) {
+        if(group.size()<2||group.size()>armix::mixer::maxNativeFxBypassGroup)return {};
+        const auto graph=accepted.getProperty("graph",{});
+        FxGroup out;
+        out.epoch=decimal(accepted.getProperty("device",{}).getProperty("epoch",{}));
+        out.revision=decimal(graph.getProperty("revision",{}));
+        if(!out.epoch||!out.revision)return {};
+        out.targets.reserve(group.size());
+        bool allBypassed=true;
+        for(std::size_t i=0;i<group.size();++i) {
+            const auto& mapping=group[i];
+            if(!Registry::valid(mapping)||!fxBypass(mapping)||
+               mapping.scope!="SESSION"||mapping.sessionId!=sessionId)return {};
+            for(std::size_t j=0;j<i;++j)
+                if(!sameChord(group[j],mapping)||!canShareChord(group[j],mapping))return {};
+            const auto row=admittedChannel(graph,mapping.channelId);
+            const auto channel=decimal(juce::var(mapping.channelId));
+            if(!channel||!row.isObject())return {};
+            const bool rack=mapping.operation=="SET_FX_RACK_BYPASS";
+            const int slot=rack?-1:findFxSlot(row,mapping.insertId);
+            if(!rack&&slot<0)return {};
+            const auto current=rack?row.getProperty("fxRackBypassed",{}):
+                row.getProperty("inserts",{}).getArray()->getReference(slot)
+                   .getProperty("bypassed",{});
+            if(!current.isBool())return {};
+            allBypassed=allBypassed&&static_cast<bool>(current);
+            out.targets.push_back({armix::mixer::ChannelId{channel},slot,mapping.insertId});
+        }
+        // Mixed or fully wet => all bypassed. Only fully bypassed => all enabled.
+        // This is explicit local rack/slot state, never a rewrite of global A/B.
+        out.bypass=!allBypassed;
+        return out;
+    }
+
     // Plan only. ConsoleWindow's current onAction / handleApprovedNativeControl
     // remain the SINGLE transport and enforcement points, including ACK and
     // accepted post-ACK readback. No hotkey-specific graph mutation path.
@@ -185,6 +229,16 @@ public:
         target->setProperty("baseRosterRevision",graph.getProperty("rosterRevision","0"));
         target->setProperty("payload",value);
         return {Kind::intent,out};
+    }
+private:
+    static std::uint64_t decimal(const juce::var& v) {
+        if(!v.isString())return 0;
+        const auto wire=v.toString().toStdString();
+        if(wire.empty()||wire.size()>20||wire.front()=='0')return 0;
+        std::uint64_t value=0;
+        const auto* end=wire.data()+wire.size();
+        const auto result=std::from_chars(wire.data(),end,value);
+        return result.ec==std::errc{}&&result.ptr==end?value:0;
     }
 };
 } // namespace armix::hotkey

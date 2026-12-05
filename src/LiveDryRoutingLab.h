@@ -2082,6 +2082,11 @@ public:
     bool globalFxBypassed() const noexcept {
         return globalFxBypassed_.load(std::memory_order_acquire);
     }
+    bool bypassNativePowerGroup(std::uint64_t epochAtEdit,std::uint64_t pcmRevision,
+            std::span<const armix::mixer::NativeFxBypassTarget> targets,bool bypass) noexcept {
+        return nativeAccepted_.matches(nativePublisher_,epochAtEdit,pcmRevision)&&
+               nativeAccepted_.fxOwners->setPowerGroup(epochAtEdit,pcmRevision,targets,bypass);
+    }
     bool bypassNativeRack(std::uint64_t epochAtEdit,std::uint64_t pcmRevision,
                           armix::mixer::ChannelId target,bool bypass) noexcept {
         return nativeAccepted_.setFxRackBypass(nativePublisher_,epochAtEdit,

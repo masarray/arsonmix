@@ -342,6 +342,23 @@ static void verifyUniversalChannelIdFxLeaseAndLivePcm() {
     assert(near(left[31],((.2f*2.f+.1f*4.f)*3.f+
                           (.1f*4.f)*.5f*2.f)*center));
     assert(GainFx::living==livingAtBypass && legacyFallbackCalls==0);
+    // Shared shortcut admits all exact targets before touching any atomic.
+    const auto returnToken=(*acceptedBank->ownerForControl(ret,0))->instanceId;
+    const std::array sharedPower{NativeFxBypassTarget{ch11,0,ch11Id},
+                                 NativeFxBypassTarget{ret,0,returnToken}};
+    auto staleGroup=sharedPower;staleGroup[1].instanceId="stale";
+    assert(!acceptedBank->setPowerGroup(epoch,2,staleGroup,true));
+    assert(!(*acceptedBank->ownerForControl(ch11,0))->bypassRequested.load());
+    assert(!acceptedBank->setPowerGroup(epoch,1,sharedPower,true));
+    assert(acceptedBank->setPowerGroup(epoch,2,sharedPower,true));
+    for(int i=0;i<16;++i)
+        assert(native.render(epoch,pins,2,left.data(),right.data(),32,false,legacyFx));
+    assert(near(left[31],((.2f*2.f+.1f)*3.f+.1f*.5f)*center));
+    assert(acceptedBank->setPowerGroup(epoch,2,sharedPower,false));
+    for(int i=0;i<16;++i)
+        assert(native.render(epoch,pins,2,left.data(),right.data(),32,false,legacyFx));
+    assert(near(left[31],((.2f*2.f+.1f*4.f)*3.f+(.1f*4.f)*.5f*2.f)*center));
+    assert(GainFx::living==livingAtBypass&&legacyFallbackCalls==0);
     // M5.3 physical SOURCE hot switch reuses the exact live JUCE VST
     // instances; no catalog lookup, plugin restart, heap or extra renderer.
     const auto heapAtSource=heapCalls.load(std::memory_order_relaxed);
