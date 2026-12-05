@@ -23,7 +23,7 @@ class FormantShape final {
  double analysisRate_=12000,pitch_=0,formant_=0;
  int decimation_=1,decPhase_=0,write_=0,filled_=0,until_=0,window_=288,interval_=144;
  float alpha_=0;
- bool active_=false,ready_=false;
+ bool active_=false,ready_=false,protectLow_=false;
  Basis basis(double f)const noexcept{
   Basis out;
   if(f<80||f>analysisRate_*.43)return out;
@@ -80,6 +80,7 @@ class FormantShape final {
   const double confidence=complexity*std::clamp((residual-.002)/.018,0.,1.);
   for(int j=0;j<Bands;++j){
    if(!from_[j].valid||!to_[j].valid)continue;
+   if(protectLow_&&pitch_<-8&&j<3)continue;
    // Envelope amplitude ratio E(f/formantRatio)/E(f/pitchRatio).
    double db=10*std::log10(denom(from_[j],a)/denom(to_[j],a));
    // Modest presence compensation for deep shifts, separate from
@@ -87,7 +88,7 @@ class FormantShape final {
    if(pitch_<-6&&j>=3&&j<=5)db+=1.2*(-pitch_-6)/6;
    // Deep shifts have sparse/weak low harmonics; use conservative correction.
    // Stronger shaping can alter periodicity cues on connected speech.
-   const double strength=pitch_<-8?.35:.75;
+   const double strength=pitch_<-8?(protectLow_?.18:.35):.75;
    db=std::clamp(db,-3.0,3.0)*confidence*strength;
    targets_[j]=float(std::pow(10.,db/20.)-1.);
   }
@@ -103,13 +104,13 @@ public:
    filters_[j]={float(a/(1+a)),float(-2*std::cos(w)/(1+a)),float((1-a)/(1+a))};
   }
   states_={};source_={};accum_={};previous_={};gains_={};targets_={};
-  write_=filled_=decPhase_=0;until_=interval_;pitch_=formant_=0;active_=false;
+  write_=filled_=decPhase_=0;until_=interval_;pitch_=formant_=0;active_=false;protectLow_=false;
   alpha_=float(-std::expm1(-1./(rate*.018)));ready_=true;return true;
  }
- void set(float pitch,float formantSemitones)noexcept{
+ void set(float pitch,float formantSemitones,bool protectLow=false)noexcept{
   if(!ready_||!std::isfinite(pitch)||!std::isfinite(formantSemitones))return;
-  if(pitch_==pitch&&formant_==formantSemitones)return;
-  pitch_=pitch;formant_=formantSemitones;
+  if(pitch_==pitch&&formant_==formantSemitones&&protectLow_==protectLow)return;
+  pitch_=pitch;formant_=formantSemitones;protectLow_=protectLow;
   active_=std::abs(pitch_-formant_)>.15;
   targets_.fill(0);
   if(active_){
