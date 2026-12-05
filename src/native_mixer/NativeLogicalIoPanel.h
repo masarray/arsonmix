@@ -11,7 +11,7 @@ public:
     explicit NativeLogicalIoPanel(NativeMixerBank& b):bank(b){
         setOpaque(true);setLookAndFeel(&look);panelTab(input,true);
         for(auto* button:{&input,&output,&add,&rename,&remove,&bind,&unbind,&assign,&clear,&primary,&send}){
-            addAndMakeVisible(*button);button->setColour(juce::TextButton::buttonColourId,juce::Colour(0xff26343a));button->setColour(juce::TextButton::textColourOffId,juce::Colour(0xffdce7eb));
+            panelSilicone(*button);addAndMakeVisible(*button);button->setColour(juce::TextButton::buttonColourId,juce::Colour(0xff26343a));button->setColour(juce::TextButton::textColourOffId,juce::Colour(0xffdce7eb));
         }
         for(auto* box:{&ports,&format,&left,&right,&channel,&destination}){
             addAndMakeVisible(*box);box->setColour(juce::ComboBox::backgroundColourId,juce::Colour(0xff11181b));box->setColour(juce::ComboBox::textColourId,juce::Colour(0xffcce3ea));box->setColour(juce::ComboBox::outlineColourId,juce::Colour(0xff465158));

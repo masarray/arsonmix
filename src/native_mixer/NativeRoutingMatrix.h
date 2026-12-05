@@ -18,6 +18,7 @@ public:
         addAndMakeVisible(view);view.setColour(juce::TextButton::buttonColourId,juce::Colour(0xff334249));
         addChildComponent(crosspoints);addChildComponent(physicalPins);
         addAndMakeVisible(pinView);pinView.setColour(juce::TextButton::buttonColourId,juce::Colour(0xff334249));
+        for(auto* b:{&overview,&view,&pinView})panelSilicone(*b);
         addAndMakeVisible(overview);overview.onClick=[this]{setView(0);};
         view.onClick=[this]{setView(1);};pinView.onClick=[this]{setView(2);};
         panelTab(overview,true);

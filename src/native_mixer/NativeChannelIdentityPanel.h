@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "MixerHardwareArtwork.h"
+#include "NativePanelLook.h"
 #include "../NativeChannelAppearanceStore.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <optional>
@@ -107,18 +108,6 @@ class NativeChannelIdentityPanel final:public juce::Component {
             juce::TextEditor::paint(g);
         }
     };
-    class Actions final:public juce::LookAndFeel_V4 {
-        void drawButtonBackground(juce::Graphics& g,juce::Button& b,const juce::Colour& color,bool over,bool down)override{
-            const auto r=b.getLocalBounds().toFloat().reduced(.5f);
-            g.setColour(down?color.darker(.15f):over?color.brighter(.13f):color);
-            g.fillRoundedRectangle(r,4.f);g.setColour(juce::Colour(0xff506875));g.drawRoundedRectangle(r,4.f,1.f);
-            if(b.hasKeyboardFocus(false)){
-                const auto c=r.getCentre();g.setGradientFill(juce::ColourGradient(juce::Colour(0x508be6fb),c.x,c.y,
-                    juce::Colours::transparentBlack,c.x+r.getWidth()*.49f,c.y,true));
-                g.fillRoundedRectangle(r.reduced(1.f),4.f);
-            }
-        }
-    };
 public:
     explicit NativeChannelIdentityPanel(const HardwareArtwork&) : NativeChannelIdentityPanel() {}
     NativeChannelIdentityPanel() {
@@ -142,9 +131,7 @@ public:
             auto& c=swatches[i];c.value=palette[i];c.swatch=juce::Colour::fromString("ff"+c.value.substring(1));c.setTitle(colors[i]);c.setName(colors[i]);c.setToggleable(true);
             c.onClick=[this,i]{draft.color=swatches[i].value;refreshChoices();};addAndMakeVisible(c);
         }
-        cancel.setColour(juce::TextButton::buttonColourId,juce::Colour(0xff25343c));
-        apply.setColour(juce::TextButton::buttonColourId,juce::Colour(0xff285565));
-        for(auto* b:{&cancel,&apply}){b->setLookAndFeel(&actions);b->setColour(juce::TextButton::textColourOffId,juce::Colour(0xffe0edf1));addAndMakeVisible(*b);}
+        for(auto* b:{&cancel,&apply}){panelSilicone(*b);b->setLookAndFeel(&actions);addAndMakeVisible(*b);}
         cancel.onClick=[this]{if(onCancel)onCancel();};apply.onClick=[this]{attempt();};
     }
     ~NativeChannelIdentityPanel()override{cancel.setLookAndFeel(nullptr);apply.setLookAndFeel(nullptr);}
@@ -187,7 +174,7 @@ public:
         return false;
     }
 private:
-    Actions actions;
+    NativePanelLook actions;
     Field name;
     std::array<Choice,12> icons,swatches;
     juce::TextButton cancel{"Cancel"},apply{"Apply"};

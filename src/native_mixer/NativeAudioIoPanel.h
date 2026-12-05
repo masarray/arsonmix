@@ -50,7 +50,7 @@ class NativeAudioIoPanel final:public juce::Component{
 public:
     NativeAudioIoPanel(){
         setOpaque(true);setLookAndFeel(&look);
-        addChildComponent(named);addAndMakeVisible(presetTab);presetTab.setColour(juce::TextButton::buttonColourId,juce::Colour(0xff334249));presetTab.onClick=[this]{if(!busy())setPresetMode(!presetMode);};
+        addChildComponent(named);panelSilicone(presetTab);addAndMakeVisible(presetTab);presetTab.setColour(juce::TextButton::buttonColourId,juce::Colour(0xff334249));presetTab.onClick=[this]{if(!busy())setPresetMode(!presetMode);};
         named.dispatch=[this](juce::var q){if(onApply)onApply(std::move(q));};
         named.onBusyChanged=[this]{presetTab.setEnabled(!busy());if(presetMode)close.setEnabled(!busy());};
         for(auto* c:{&backend,&capture,&playback,&rate,&buffer}){
@@ -60,7 +60,7 @@ public:
             c->setColour(juce::ComboBox::outlineColourId,juce::Colour(0xff52636a));
         }
         for(auto* b:{&refresh,&apply}){
-            addAndMakeVisible(*b);b->setColour(juce::TextButton::buttonColourId,juce::Colour(0xff334249));
+            panelSilicone(*b);addAndMakeVisible(*b);b->setColour(juce::TextButton::buttonColourId,juce::Colour(0xff334249));
         }
         addAndMakeVisible(close);
         panelPrimary(apply);

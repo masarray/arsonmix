@@ -24,6 +24,35 @@ public:
     // BTN-180 semantic roles: raised steel action pads versus recessed
     // LCD assignments. Latching changes colour, not geometry or depth.
     static bool ribbonFace(juce::Button& b){return bool(b.getProperties().getWithDefault("armixRibbonGlass",false));}
+    static bool siliconeFace(const juce::Button& b){return bool(b.getProperties().getWithDefault("armixSilicone",false));}
+    struct SiliconePaint {juce::uint32 top,mid,bottom,wall,ink;float travel,skirt;};
+    static SiliconePaint siliconePaint(bool enabled,bool selected,bool hover,bool down){
+        if(!enabled)return {0xffbac2c4,0xffa7b0b3,0xff9da6a9,0xff8d979c,0xff3a474d,1.f,2.f};
+        if(down)return {0xffeffff9,0xffacf6e2,0xff65dabe,0xff46b29a,0xff092d26,2.f,1.f};
+        if(selected)return {0xffe3fff6,0xffbaf4e4,0xff89dcc7,0xff64b6a7,0xff092d26,1.f,2.f};
+        if(hover)return {0xffffffff,0xfff2f5f4,0xffe2e9e8,0xffc3cfd0,0xff192229,1.f,2.f};
+        return {0xfff9faf9,0xffe8ebeb,0xffd5dadc,0xffb4bcc0,0xff192229,1.f,2.f};
+    }
+    static void paintSilicone(juce::Graphics& g,juce::Rectangle<float> socket,SiliconePaint p,bool focus){
+        if(socket.getWidth()<9.f||socket.getHeight()<9.f)return;
+        g.setColour(juce::Colour(0xff142025));g.fillRoundedRectangle(socket,5.5f);
+        auto cap=socket.reduced(1.f,0.f).withTrimmedTop(p.travel).withTrimmedBottom(1.f);
+        g.setColour(juce::Colour(p.wall));g.fillRoundedRectangle(cap,4.5f);
+        const auto face=cap.withTrimmedBottom(p.skirt);
+        juce::ColourGradient fill(juce::Colour(p.top),0,face.getY(),juce::Colour(p.bottom),0,face.getBottom(),false);
+        fill.addColour(.30,juce::Colour(p.mid));fill.addColour(.92,juce::Colour(p.bottom));
+        g.setGradientFill(fill);g.fillRoundedRectangle(face,4.5f);
+        const auto shoulder=face.reduced(2.f,0.f).withTrimmedTop(1.f).withHeight(4.f);
+        g.setGradientFill(juce::ColourGradient(juce::Colours::white.withAlpha(.40f),0,shoulder.getY(),
+            juce::Colours::transparentWhite,0,shoulder.getBottom(),false));
+        g.fillRoundedRectangle(shoulder,2.f);
+        if(focus){
+            const auto c=face.getCentre();
+            g.setGradientFill(juce::ColourGradient(juce::Colour(0x3d008caa),c.x,c.y,
+                juce::Colour(0x00008caa),face.getRight(),c.y,true));
+            g.fillRoundedRectangle(face,4.5f);
+        }
+    }
     static bool cellFace(juce::Button& b){return bool(b.getProperties().getWithDefault("armixLcd",false));}
     static bool accent(juce::Button& b){return b.getToggleState()||bool(b.getProperties().getWithDefault("armixAccent",false));}
     static bool danger(juce::Button& b){return bool(b.getProperties().getWithDefault("armixDanger",false));}
@@ -50,6 +79,12 @@ public:
             lcd(g,area,low,high,b.hasKeyboardFocus(false)?juce::Colour(0xff9ceaff):juce::Colour(0xff536168));
             return;
         }
+        if(siliconeFace(b)){
+            // Primary call-to-action tint is not latching evidence.
+            paintSilicone(g,b.getLocalBounds().toFloat(),siliconePaint(enabled,b.getToggleState(),hover,down),
+                enabled&&b.hasKeyboardFocus(false));
+            return;
+        }
         auto top=juce::Colour(danger(b)?0xffe8a6a6:accent(b)?0xffb7f6fa:0xffe5e8e8);
         auto mid=juce::Colour(danger(b)?0xffcc7377:accent(b)?0xff94e8ed:0xffc4cbcd);
         auto bottom=juce::Colour(danger(b)?0xffa6464e:accent(b)?0xff4da9b7:0xff939da0);
@@ -71,6 +106,13 @@ public:
     }
     void drawButtonText(juce::Graphics& g,juce::TextButton& b,bool,bool down)override{
         g.setFont(getTextButtonFont(b,b.getHeight()));
+        if(siliconeFace(b)&&!cellFace(b)&&!ribbonFace(b)){
+            const auto p=siliconePaint(b.isEnabled(),b.getToggleState(),false,down);
+            g.setColour(juce::Colour(p.ink));
+            g.drawFittedText(b.getButtonText(),b.getLocalBounds().reduced(5,0).withTrimmedBottom(1).translated(0,int(p.travel)-1),
+                juce::Justification::centred,1,.75f);
+            return;
+        }
         const auto ink=ribbonFace(b)?juce::Colour(!b.isEnabled()?0xff788893:danger(b)?0xfff3b1b7:accent(b)?0xffb5edfa:0xffe0edf1):
             cellFace(b)?b.findColour(juce::TextButton::textColourOffId):juce::Colour(!b.isEnabled()?0xffa2aaae:danger(b)?0xff32151e:accent(b)?0xff09252a:0xff172229);
         g.setColour(cellFace(b)&&!b.isEnabled()?ink.withMultipliedAlpha(.65f):ink);
@@ -126,6 +168,7 @@ public:
         g.setColour(juce::Colour(0xff242a2e));g.drawHorizontalLine(a.getBottom()-1,0,float(a.getWidth()));
     }
 };
+inline void panelSilicone(juce::Button& b){b.getProperties().set("armixSilicone",true);}
 inline void panelRibbonGlass(juce::Button& b){b.getProperties().set("armixRibbonGlass",true);}
 inline void panelPrimary(juce::Button& b){b.getProperties().set("armixAccent",true);}
 inline void panelDanger(juce::Button& b){b.getProperties().set("armixDanger",true);}

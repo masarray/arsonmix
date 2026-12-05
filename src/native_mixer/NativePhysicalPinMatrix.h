@@ -49,7 +49,7 @@ inline std::vector<PinRow> pinRows(const MixerProjection& p,const juce::var& s,b
 class NativePhysicalPinMatrix final:public juce::Component,private juce::TableListBoxModel{
 public:
     explicit NativePhysicalPinMatrix(NativeMixerBank& b):bank(b){
-        for(auto* button:{&prev,&next,&side}){addAndMakeVisible(*button);button->setColour(juce::TextButton::buttonColourId,juce::Colour(0xff26343a));button->setColour(juce::TextButton::textColourOffId,juce::Colour(0xffdce7eb));}
+        for(auto* button:{&prev,&next,&side}){panelSilicone(*button);addAndMakeVisible(*button);button->setColour(juce::TextButton::buttonColourId,juce::Colour(0xff26343a));button->setColour(juce::TextButton::textColourOffId,juce::Colour(0xffdce7eb));}
         prev.onClick=[this]{if(page){--page;refresh();}};
         next.onClick=[this]{if((page+1)*pageSize<total){++page;refresh();}};
         panelPrimary(side);side.onClick=[this]{output=!output;page=0;side.setButtonText(output?"OUTPUT PINS":"INPUT PINS");refresh();repaint();};

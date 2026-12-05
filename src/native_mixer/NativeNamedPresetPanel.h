@@ -29,7 +29,7 @@ class NativeNamedPresetPanel final:public juce::Component{
 public:
     NativeNamedPresetPanel(){
         for(auto* b:{&input,&output,&save,&remove,&openFile,&exportFile,&importFile,&refresh}){
-            addAndMakeVisible(*b);b->setColour(juce::TextButton::buttonColourId,juce::Colour(0xff303c41));
+            panelSilicone(*b);addAndMakeVisible(*b);b->setColour(juce::TextButton::buttonColourId,juce::Colour(0xff303c41));
         }
         for(auto* c:{&presets,&format,&left,&right}){
             addAndMakeVisible(*c);c->setColour(juce::ComboBox::backgroundColourId,juce::Colour(0xff11191d));

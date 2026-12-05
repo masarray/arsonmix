@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "../ArSonFloatingCloseButton.h"
+#include "NativePanelLook.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <algorithm>
 #include <array>
@@ -74,6 +75,7 @@ public:
         status.setFont(juce::FontOptions(11.f));status.setColour(juce::Label::textColourId,juce::Colour(0xff9cabb2));
         scanningNow=scanning;
         for(auto* c:std::array<juce::Component*,7>{&heading,&search,&kind,&list,&status,&add,&cancel})addAndMakeVisible(*c);
+        for(auto* b:{&add,&cancel}){panelSilicone(*b);b->setLookAndFeel(&actionLook);}
         addAndMakeVisible(captionClose);captionClose.onClick=[this]{close();};
         search.onTextChange=[this]{refresh();};kind.onChange=[this]{refresh();};
         search.onReturnKey=[this]{commit(list.getSelectedRow());};
@@ -81,7 +83,7 @@ public:
         cancel.onClick=[this]{close();};
         setSize(390,340);refresh();
     }
-    ~NativeFxCatalogPicker() override {list.setModel(nullptr);}
+    ~NativeFxCatalogPicker() override {list.setModel(nullptr);add.setLookAndFeel(nullptr);cancel.setLookAndFeel(nullptr);}
     void resized() override {
         auto area=getLocalBounds().reduced(8);
         auto title=area.removeFromTop(24);captionClose.setBounds(title.removeFromRight(24));
@@ -100,6 +102,7 @@ private:
     juce::Label heading,status;
     juce::TextEditor search;juce::ComboBox kind;juce::ListBox list;
     armix::ui::FloatingCloseButton captionClose{"Close FX catalog"};
+    NativePanelLook actionLook;
     juce::TextButton add{"Add"},cancel{"Cancel"};
     bool scanningNow=false,submitted=false;
     int getNumRows() override{return int(filtered.size());}

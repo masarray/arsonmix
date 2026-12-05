@@ -52,7 +52,7 @@ int main(int argc,char** argv) {
         // Repeated readback never mutates immutable artwork or emits command.
         for(int i=0;i<1000;++i)require(mute.setAcceptedFace(i%2?KeyFace::on:KeyFace::off),"readback rejected");
         require(intents==0,"feedback loop");
-        juce::Image render(juce::Image::ARGB,460,320,true);
+        juce::Image render(juce::Image::ARGB,460,405,true);
         juce::Graphics g(render);
         g.fillAll(juce::Colour(0xff292c2f));
         for(size_t i=0;i<cases.size();++i){
@@ -107,6 +107,39 @@ int main(int argc,char** argv) {
         const std::array ribbonStates{idle,hover,selected,pressed,focus,disabled};
         for(std::size_t i=0;i<ribbonStates.size();++i)
             g.drawImageAt(ribbonStates[i],16+static_cast<int>(i)*69,276);
+        juce::TextButton softKey("Scan VST3");
+        softKey.setSize(120,28);panelSilicone(softKey);panelPrimary(softKey);
+        const auto paintSoft=[&](bool enabled,bool active,bool over,bool down){
+            juce::Image pixels(juce::Image::ARGB,120,28,true,juce::SoftwareImageType{});
+            juce::Graphics painter(pixels);
+            softKey.setEnabled(enabled);softKey.setToggleState(active,juce::dontSendNotification);
+            chrome.drawButtonBackground(painter,softKey,juce::Colours::grey,over,down);
+            return pixels;
+        };
+        const auto softIdle=paintSoft(true,false,false,false);
+        const auto softHover=paintSoft(true,false,true,false);
+        const auto softDown=paintSoft(true,false,true,true);
+        const auto softOn=paintSoft(true,true,false,false);
+        const auto softDisabled=paintSoft(false,true,false,false);
+        const auto softDisabledDown=paintSoft(false,true,true,true);
+        const auto center=[](const auto& img){return img.getPixelAt(60,14);};
+        const auto turquoise=[&](const auto& img){const auto c=center(img);return int(c.getGreen())-int(c.getRed());};
+        require(std::abs(turquoise(softIdle))<9&&std::abs(turquoise(softHover))<9
+                &&center(softHover).getRed()>center(softIdle).getRed(), "idle and hover must not emit LED colour");
+        require(turquoise(softDown)>turquoise(softOn)&&turquoise(softOn)>35
+                &&center(paintSoft(true,false,false,false))==center(softIdle),"momentary press/latching readback distinction");
+        require(NativePanelLook::siliconePaint(true,false,false,true).travel==2.f
+                && NativePanelLook::siliconePaint(true,false,false,false).travel==1.f,"rubber face travel");
+        for(int y=0;y<28;++y)for(int x=0;x<120;++x)
+            require(softDisabled.getPixelAt(x,y)==softDisabledDown.getPixelAt(x,y),"disabled silicone emits light");
+        const auto softStates=std::array{softIdle,softHover,softDown,softOn,softDisabled};
+        for(std::size_t i=0;i<softStates.size();++i){
+            auto labeled=softStates[i].createCopy();
+            juce::Graphics painter(labeled);
+            softKey.setEnabled(i!=4);softKey.setToggleState(i==3,juce::dontSendNotification);
+            chrome.drawButtonText(painter,softKey,i==1,i==2);
+            g.drawImageAt(labeled,16+static_cast<int>(i%3)*140,324+static_cast<int>(i/3)*37);
+        }
         if(argc>1){
             auto file=juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(argv[1]));
             require(file.getParentDirectory().createDirectory().wasOk(),"output directory");
