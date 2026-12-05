@@ -263,5 +263,8 @@ def main():
                 p99=max(b1[k][1],b2[k][1])
                 print(f"Coherent perf fs={fs} block={block} mode={mode} instances={instances} ratio={ratio:.3f} P99us={p99:.2f} budgetPct={100*p99/(block/fs*1e6):.2f}")
             print(f"Coherent median cost ratio vs Angelic Silk={statistics.median(ratios):.3f} (48 cases, non-gating)")
+            a1,b1,b2,a2=run(new,"--coherent"),run(new,"--fresh"),run(new,"--fresh"),run(new,"--coherent")
+            ratios=[(b1[k][0]+b2[k][0])/(a1[k][0]+a2[k][0]) for k in a1]
+            print(f"Fresh median cost ratio vs Coherent Silk={statistics.median(ratios):.3f} (48 cases, non-gating)")
 if __name__ == "__main__":
     main()
