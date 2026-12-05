@@ -44,3 +44,20 @@ jobs:
           name: rappson-m5-${{ matrix.profile }}-${{ matrix.quality }}
           path: qa/
           if-no-files-found: error
+  speech-reference:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: |
+          cmake -S tools/rappson -B build-rappson -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-rappson --target rappson_pitch_trace --parallel 2
+          python3 tools/rappson/qualify_speech.py build-rappson/rappson_pitch_trace speech-qa
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: rappson-m5-ptdb-tug-reference
+          path: speech-qa/
+          if-no-files-found: ignore

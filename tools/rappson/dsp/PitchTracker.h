@@ -148,7 +148,8 @@ private:
                     if(difference_[i]<score){score=difference_[i];alternative=i;}
                 }
                 if(alternative&&score<=difference_[best]+.018f&&
-                    std::abs(std::log2(period/oldPeriod))>.30f){
+                    std::abs(std::log2(period/oldPeriod))>.30f&&
+                    std::abs(std::log2(period/oldPeriod))<.75f){
                     best=alternative;period=static_cast<float>(best);
                     const float a=difference_[best-1],b=difference_[best],c=difference_[best+1];
                     if(std::abs(a-2*b+c)>1.e-8f)period+=std::clamp(.5f*(a-c)/(a-2*b+c),-.5f,.5f);

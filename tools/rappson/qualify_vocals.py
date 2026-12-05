@@ -60,7 +60,7 @@ def main():
         data=original[start:start+span]
         inp=out/"source.f32";inp.write_bytes(data.tobytes())
         results={}
-        for mode in ("dry","tune","creative","motion","chain"):
+        for mode in ("dry","tune","creative","motion","chain","throat50","throat150"):
             target=out/"result.f32"; metrics=run(renderer,rate,64,mode,inp,target,profile,quality)
             raw=target.read_bytes()
             other=out/"compare.f32";run(renderer,rate,257,mode,inp,other,profile,quality)

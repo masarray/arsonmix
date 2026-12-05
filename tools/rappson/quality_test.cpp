@@ -36,6 +36,19 @@ static void tracking(){
         }
     }
 }
+static void octaveTransitions(){
+    for(auto profile:{PitchTracker::Analysis::balanced,PitchTracker::Analysis::live,PitchTracker::Analysis::fastHigh}){
+        PitchTracker p;p.prepare(48000.,profile,true);
+        double phase=0;unsigned good=0,total=0;
+        for(unsigned i=0;i<48000;++i){
+            const double hz=i<24000?220.:440.;
+            phase+=2.*pi*hz/48000.;
+            p.push(harmonic(phase,.15f),i,3);
+            if(i>28800&&i%48==0){++total;const auto o=p.latest();if(o.confidence>=.84&&std::abs(o.hz-440.)<11.)++good;}
+        }
+        req(good>=total*.95,"genuine octave up not locked to prior note");
+    }
+}
 static void contour(){
     VocalContour v;v.prepare(1000);
     double projection=0,power=0;
@@ -103,4 +116,4 @@ static void engine(){
         render(127,true);
     }
 }
-int main(){tracking();contour();formant();engine();std::cout<<"QUALITY_PASS checks="<<checks<<std::endl;}
+int main(){tracking();octaveTransitions();contour();formant();engine();std::cout<<"QUALITY_PASS checks="<<checks<<std::endl;}

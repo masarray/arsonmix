@@ -35,6 +35,10 @@ int main(int argc,char** argv){
             p.write(Param::fxOn,1);
             for(unsigned i=0;i<7;++i)p.write(offset(Param::fx0,i),i==0?1.f:0.f);
             p.write(Param::fxX0,7);
+        }else if(mode=="throat50"||mode=="throat150"){
+            p.write(Param::fxOn,1);p.write(Param::formant,1);
+            for(unsigned i=0;i<7;++i)p.write(offset(Param::fx0,i),i==0?1.f:0.f);
+            p.write(Param::fxX0,0);p.write(Param::fxY0,mode=="throat50"?50.f:150.f);
         }else if(mode=="chain"){
             p.write(Param::fxOn,1);p.write(Param::tune,1);p.write(Param::retune,3);
             p.write(Param::fx0,0);p.write(Param::fx1,1);p.write(Param::fx2,1);
