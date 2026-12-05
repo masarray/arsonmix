@@ -39,11 +39,11 @@ void fft(std::vector<C>& x) {
     }
 }
 struct Result {double wetEnergy=0.,sideEnergy=0.,minP05=0.,minBand=0.,maxBand=0.,minFine=0.,density=0.;};
-Result measure(int fs,float delay,float size) {
+Result measure(int fs,float delay,float size,unsigned profile=6u) {
     const auto& preset=armix::builtin_fx::reverbSisFactoryPrograms.back();
     arverb::Engine e;
     for(std::size_t i=0;i<preset.values.size();++i)e.setParameter(static_cast<P>(i),preset.values[i]);
-    e.setAlgorithm(static_cast<arverb::Algorithm>(preset.algorithm));e.setVoicing(6);
+    e.setAlgorithm(static_cast<arverb::Algorithm>(preset.algorithm));e.setVoicing(profile);
     e.setParameter(P::Mix,1.f);e.setParameter(P::DuckAmount,0.f);
     e.setParameter(P::ModDepthMs,0.f);e.setParameter(P::PreDelayMs,delay);
     e.setParameter(P::Size,size);e.prepare(fs,true);
@@ -135,4 +135,21 @@ int main() {
     std::printf("MASTER selected=%d delay=%.1f size=%.2f score=%.4f (offline diagnostic, not automatic preset mutation)\n",
         winner,delays[winner/3],sizes[winner%3],best);
     std::puts("PASS Angelic mastering: 27 dense IR measurements, 3 Mix levels, equal-log bands");
+    // Current factory controls, old and new at identical settings. Preserve
+    // broad-band power and decay/density; report narrow notches rather than
+    // implying all-input phase immunity. A worse audible-band result blocks.
+    const auto& factory=armix::builtin_fx::reverbSisFactoryPrograms.back();
+    for(int fs:rates) {
+        const auto old=measure(fs,factory.values[1],factory.values[3],6u);
+        const auto now=measure(fs,factory.values[1],factory.values[3],7u);
+        const double wetDb=10.*std::log10(now.wetEnergy/old.wetEnergy);
+        const double sideDb=10.*std::log10(now.sideEnergy/old.sideEnergy);
+        std::printf("COHERENT MASTER fs=%d wetDb=%.3f sideDb=%.3f p05Old=%.3f p05New=%.3f bandMinOld=%.3f bandMinNew=%.3f fineOld=%.3f fineNew=%.3f nedOld=%.4f nedNew=%.4f\n",
+                    fs,wetDb,sideDb,old.minP05,now.minP05,old.minBand,now.minBand,old.minFine,now.minFine,old.density,now.density);
+        check(std::abs(wetDb)<=1.&&std::abs(sideDb)<=.05,"Coherent preserves diffuse level");
+        check(now.minBand>=old.minBand-.5&&now.minP05>=old.minP05-.5&&now.maxBand<=old.maxBand+.5,
+              "Coherent bounded equal-log band coloration");
+        check(now.density>=old.density-.08,"Coherent preserves echo density");
+    }
+    std::puts("PASS Coherent mastering: 6 dense matched IRs, 3 rates");
 }
