@@ -1,0 +1,116 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Offline recorded-voice M2 evidence and matched audition files.
+No runtime download, neural model, or fabricated listening scores.
+"""
+import array
+import csv
+import hashlib
+import math
+import pathlib
+import random
+import subprocess
+import sys
+import urllib.request
+import wave
+from harmony_vocalset_qualification import CLIPS, ATTRIBUTION, download
+
+SPEECH = {
+    "speech_male": ("5703-47212-0000.ogg", "a284612b46af0535f7e1873758c4387bb8369f6dbbe192ffdec1f171108f98dd", "Garth Comira, The Ashiel Mystery"),
+    "speech_female": ("198-209-0000.ogg", "0473ba9613befa1026db5e254546f105aeffba8366b5468fc5e8d474d844ca1d", "Heather Barnett, Sense and Sensibility"),
+}
+RATE = 48000
+def floats(path):
+    data = array.array("f")
+    data.frombytes(path.read_bytes())
+    if sys.byteorder != "little":
+        data.byteswap()
+    return data
+def save_float(path, data):
+    values = array.array("f", data)
+    if sys.byteorder != "little":
+        values.byteswap()
+    path.write_bytes(values.tobytes())
+def rms(data):
+    return math.sqrt(sum(x*x for x in data)/len(data))
+def normalize(data, peak):
+    gain = peak/max(abs(x) for x in data)
+    return array.array("f", (x*gain for x in data))
+def write_wav(path, data, gain):
+    samples = array.array("h", (round(max(-1., min(1., x*gain))*32767) for x in data))
+    if sys.byteorder != "little":
+        samples.byteswap()
+    with wave.open(str(path), "wb") as w:
+        w.setparams((1, 2, RATE, 0, "NONE", "not compressed"))
+        w.writeframes(samples.tobytes())
+def read_clip(source, raw):
+    subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", str(source), "-t", "6", "-ac", "1", "-ar", str(RATE), "-f", "f32le", str(raw)], check=True, timeout=30)
+    data = floats(raw)
+    if len(data)<RATE or not all(math.isfinite(x) for x in data):
+        raise RuntimeError("invalid corpus clip")
+    return normalize(data,.5)
+def main():
+    exe, work, sha = sys.argv[1:]
+    work = pathlib.Path(work)
+    evidence = work/"evidence"; evidence.mkdir(parents=True, exist_ok=True)
+    (evidence/"head.txt").write_text(sha+"\n", encoding="utf-8")
+    (evidence/"attribution.txt").write_text(
+        "LibriSpeech / OpenSLR 12, Vassil Panayotov and Daniel Povey et al.\n"
+        "https://www.openslr.org/12/ — CC BY 4.0 https://creativecommons.org/licenses/by/4.0/\n"
+        + "\n".join(f"{name}: {desc}; https://librosa.org/data/audio/{file}; SHA256 {digest}" for name,(file,digest,desc) in SPEECH.items())
+        + "\nChecksum registry: https://github.com/librosa/librosa/blob/main/librosa/util/example_data/registry.txt\n"
+        + ATTRIBUTION.replace("Harmonice processing", "OPTIC processing")
+        + "\nAudition files are trimmed/resampled/peak-normalized or OPTIC-processed and RMS-matched derivatives. No endorsement implied.\n", encoding="utf-8")
+    raw=work/"input.f32"; wet=work/"output.f32"
+    rng=random.Random(1076)
+    with (evidence/"recorded.csv").open("w", newline="", encoding="utf-8") as f, (evidence/"blind-key.csv").open("w", newline="", encoding="utf-8") as key:
+        out=csv.writer(f); mapping=csv.writer(key)
+        out.writerow(["clip","source_hash","preset","profile","rate","aligned_delay","input_rms","output_rms","peak","delta_rms_ratio","correlation","tracked_fraction","accepted_fits","wall_ratio","p99_budget","max_budget"])
+        mapping.writerow(["file","clip","preset","profile"])
+        for name in [*SPEECH,"f1_long_straight_a.wav","f1_long_straight_i.wav","m1_long_straight_a.wav","m2_long_straight_i.wav"]:
+            if name in SPEECH:
+                file,digest,_=SPEECH[name]; source=work/file
+                with urllib.request.urlopen("https://librosa.org/data/audio/"+file, timeout=30) as r:
+                    data=r.read(4*1024*1024+1)
+                if len(data)>4*1024*1024 or hashlib.sha256(data).hexdigest()!=digest:
+                    raise RuntimeError("speech source checksum mismatch")
+                source.write_bytes(data)
+            else:
+                digest,size=CLIPS[name];source=work/name;download(name,digest,size,source)
+            dry=read_clip(source,raw);save_float(raw,dry)
+            stem=pathlib.Path(name).stem
+            # All 18 presets on speech; pitch stress and audition A/B on all six recordings.
+            tasks=[(i,1) for i in (range(18) if name in SPEECH else (0,1,12))]
+            tasks += [(i,p) for i in (0,1,12) for p in (0,2)]
+            recordings=[("dry","dry",dry)]
+            for i,p in tasks:
+                result=subprocess.run([exe,str(raw),str(RATE),str(i),str(p),str(wet)],check=True,text=True,capture_output=True,timeout=30)
+                row=result.stdout.strip().split(",")
+                if len(row)!=15 or row[0]!="recorded":
+                    raise RuntimeError("invalid renderer evidence")
+                if int(row[4])!=(1920,1152,480)[p]:
+                    raise RuntimeError("wrong reported delay")
+                pcm=floats(wet)
+                if len(pcm)!=len(dry) or not all(math.isfinite(x) for x in pcm):
+                    raise RuntimeError("invalid rendered audio")
+                out.writerow([name,digest,*row[1:]]);f.flush()
+                print(name+","+result.stdout.strip(),flush=True)
+                # Only signature and extreme voice A/B/C plus all speech voices.
+                recordings.append((row[1],str(p),pcm))
+            # A single common RMS target, lowered when any sample would clip.
+            target=min(.08,min(.9*rms(x)/max(abs(v) for v in x) for _,_,x in recordings))
+            rng.shuffle(recordings)
+            for k,(preset,profile,pcm) in enumerate(recordings):
+                file=f"{stem}-{k+1:02d}.wav";write_wav(evidence/file,pcm,target/rms(pcm))
+                mapping.writerow([file,name,preset,profile])
+    (evidence/"LISTENING.md").write_text(
+        "# OPTIC blind audition — human panel pending\n\n"
+        "Profile 0=40 ms reference, 1=24 ms live, 2=10 ms experimental. "
+        "Do not open blind-key.csv until ratings are recorded. Files within a clip share RMS target; "
+        "delay-aligned to source. These are not commercial character references.\n\n"
+        "For each file: identify character unaided, rate similarity to intended archetype, fun, intelligibility, "
+        "naturalness and artifacts on 1–5 scale. Record source/character/score and comments. "
+        "Include separately authorized Minion reference and live laughter/singing tests before likeness admission. "
+        "At least 5 independent listeners; target >=80% correct archetype recognition, median >=4/5 fun and intelligibility. "
+        "No scores have been collected by this script.\n", encoding="utf-8")
+if __name__=="__main__":main()

@@ -85,8 +85,8 @@ static PhraseResult phraseRender(const std::vector<float>& in,QualityProfile pro
  return r;
 }
 int main(){
- impulse(QualityProfile::reference40ms,1920);impulse(QualityProfile::liveCandidate,1152);
- std::cout<<"aligned_impulse_samples reference=1920 candidate=1152\n";
+ impulse(QualityProfile::reference40ms,1920);impulse(QualityProfile::liveCandidate,1152);impulse(QualityProfile::ultra10msExperimental,480);
+ std::cout<<"aligned_impulse_samples reference=1920 candidate=1152 experimental=480\n";
  for(double hz:{110.,180.,260.})for(auto ch:{Character::banana,Character::giant}){
   const auto a=voice(QualityProfile::reference40ms,ch,hz),b=voice(QualityProfile::liveCandidate,ch,hz);
   std::cout<<"voice "<<characters[unsigned(ch)].name<<" f0="<<hz<<" ref target="<<a.target<<" source="<<a.original<<" rms="<<a.rms<<" acquire="<<a.acquired<<" cpu_ms="<<a.ms
@@ -115,6 +115,14 @@ int main(){
  const double liveCorr=corr(input,b.l,24000+2400,33120-1000,b.latency);
  const double silence=rms(b.l,rate*.79+b.latency,rate*.83+b.latency);
  std::cout<<"phrase ref_fricative_corr="<<refCorr<<" live_fricative_corr="<<liveCorr<<" silence_rms="<<silence<<" partition_max_diff="<<maxDiff<<" ref_fits="<<a.fits<<" live_fits="<<b.fits<<" ref_p99_budget="<<a.p99<<" live_p99_budget="<<b.p99<<" live_max_budget="<<b.max<<std::endl;
- assert(maxDiff<1e-6);assert(liveCorr>.70);assert(silence<.001);assert(b.fits>=5);
+ assert(maxDiff<1e-6);assert(liveCorr>.70);assert(silence<.001);assert(b.fits>=a.fits*.8);
+ // Experimental profile: report failure to transform rather than equating
+ // the dry impulse delay with usable shifted voice across the register.
+ for(double hz:{65.,80.,110.,150.,180.,260.,400.})for(auto ch:{Character::banana,Character::chipmunk,Character::demon}){
+  const auto u=voice(QualityProfile::ultra10msExperimental,ch,hz);
+  const bool usable=u.target>.04&&u.target>u.original;
+  std::cout<<"ultra10 "<<characters[unsigned(ch)].name<<" f0="<<hz<<" target="<<u.target<<" original="<<u.original<<" rms="<<u.rms<<" usable="<<usable<<std::endl;
+  assert(std::isfinite(u.target)&&u.rms>.01&&u.rms<.5);
+ }
  std::cout<<"OPTIC latency and synthetic voiced qualification passed (recorded listening pending)\n";
 }

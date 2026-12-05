@@ -5,13 +5,13 @@
 namespace arsonmix::harmony_v2 {
 class HarmonyLiveRenderer {
 public:
-    bool prepare(double rate,bool separateSum=true,bool shortAlignedShift=false) noexcept
+    bool prepare(double rate,bool separateSum=true,bool shortAlignedShift=false,int shortDelayMs=24) noexcept
     {
         phase_ = 0;
         usedHz_ = -1.f;
         voicing_=target_={};targetMotionHz_.fill(0.f);gesture_.reset();usedSequence_=0;separateSum_=separateSum;shortShift_=shortAlignedShift;
         ratioAlpha_=std::isfinite(rate)&&rate>0.?float(-std::expm1(-32./(rate*.010))):1.f;
-        ready_ = core_.prepare(rate,separateSum,shortShift_);
+        ready_ = core_.prepare(rate,separateSum,shortShift_,shortDelayMs);
         if (!ready_) return false;
         rate_ = rate;
         detector_.prepare(rate);detector_.setExpressive(shortShift_);

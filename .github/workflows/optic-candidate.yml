@@ -5,6 +5,9 @@ on:
       - 'engine/builtin_fx/optic/**'
       - 'tests/optic_candidate_test.cpp'
       - 'tests/optic_latency_quality_test.cpp'
+      - 'tools/optic/**'
+      - 'scripts/optic_m2_corpus.py'
+      - 'scripts/harmony_vocalset_qualification.py'
       - 'engine/builtin_fx/harmony_v2/**'
       - 'engine/builtin_fx/HarmonyPitchSynchronous.h'
       - '.github/workflows/optic-candidate.yml'
@@ -22,3 +25,21 @@ jobs:
       - run: /tmp/optic-test
       - run: g++ -std=c++17 -O2 -Wall -Wextra tests/optic_latency_quality_test.cpp -o /tmp/optic-quality
       - run: /tmp/optic-quality
+
+  recorded-corpus:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: g++ -std=c++17 -O2 -Wall -Wextra -Werror tools/optic/render_m2.cpp -o /tmp/optic-render
+      - run: python3 scripts/optic_m2_corpus.py /tmp/optic-render "$RUNNER_TEMP/optic-m2" "$(git rev-parse HEAD)"
+      - name: Publish measured corpus evidence and level-matched audition files
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: optic-m2-corpus-${{ github.event.pull_request.head.sha }}
+          path: ${{ runner.temp }}/optic-m2/evidence/
+          if-no-files-found: error
+          retention-days: 30
