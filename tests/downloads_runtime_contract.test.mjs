@@ -170,3 +170,18 @@ test('untrusted HTML seed is ignored rather than becoming a live download',async
   assert.equal(result.cards[0].nodes['[data-release-link]'].attr['aria-disabled'],'true');
 });
 
+
+test('verified public Beta replaces cached Alpha and is labeled Beta', async()=>{
+  const old = tag(34), beta = 'v0.5.0-beta.1';
+  const candidate = release(34,['Windows-x64-Setup.zip']);
+  candidate.tag_name = beta;
+  candidate.assets = candidate.assets.map(a=>({...a,
+    name:a.name.replaceAll(old,beta),
+    browser_download_url:a.browser_download_url.replaceAll(old,beta)
+  }));
+  const result = await render(local(34,'Windows-x64-Setup.zip'),[candidate]);
+  const nodes = result.cards[0].nodes;
+  assert.match(nodes['[data-release-link]'].href,/beta\.1-Windows-x64-Setup\.zip$/);
+  assert.match(nodes['[data-release-note]'].textContent,/Public beta/);
+  assert.doesNotMatch(nodes['[data-release-note]'].textContent,/Alpha preview/);
+});
