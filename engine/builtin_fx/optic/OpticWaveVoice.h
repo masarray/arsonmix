@@ -41,7 +41,7 @@ class WaveVoice final {
  double ratio_=1,target_=1,alpha_=0,old_=0,next_=0;
  double sourceRate_=48000,period_=0;
  std::uint64_t phaseHolds_=0,phaseSlips_=0;
- float rho_=1,overlapBias_=0;
+ float rho_=1;
  Index clock_=0;
  int hop_=0,delay_=0,search_=0,coarse_=0,span_=0,stride_=0,phase_=0;
  bool ready_=false,started_=false,fault_=false;
@@ -161,7 +161,6 @@ class WaveVoice final {
   return 0.;
  }
  void splice()noexcept{
-  overlapBias_=0;
   old_=next_;const double nominal=double(clock_-delay_);
   if(ratio_==1.&&target_==1.&&old_==nominal){next_=nominal;rho_=1;return;}
   if(!started_||clock_<delay_-search_){next_=nominal;rho_=1;return;}
@@ -354,6 +353,53 @@ class WaveVoice final {
     }
    }
   }
+  // Extreme nonperiodic burst coverage. Unlike the rejected broad
+  // envelope-cost search, intervene only when the selected two heads
+  // miss a locally prominent source crest by >=6 dB, after phase
+  // admission and isolated-event scheduling. Align the new head to
+  // the crest on the delayed source clock, not to a preset or F0 hint.
+  const bool extremeUp=ratio_>maxExpressiveRatio+1.e-8&&ratio_<1.85&&
+    target_>maxExpressiveRatio+1.e-8&&target_<1.85;
+  const bool extremeDown=ratio_<=.65&&target_<=.65&&period_==0.;
+  if((extremeUp||extremeDown)&&std::abs(ratio_-target_)<.005&&q<.50f&&
+     (!grainValid_||clock_+hop_<=grainStart_||clock_>grainEnd_)){
+   constexpr int points=8;
+   std::array<float,points> wanted{},outgoing{},weight{},baseline{};
+   float hi=0,lo=1.e9f,sum=0;int peak=0;
+   auto estimate=[](float a,float b,float w,float corr){
+    const float v=1-w,r=std::clamp(corr,0.f,1.f);
+    return (v*v*a+w*w*b+2*r*v*w*std::sqrt(std::max(0.f,a*b)))/
+      std::max(.5f,v*v+w*w+2*r*v*w);
+   };
+   for(int j=0;j<points;++j){
+    const float t=(j+.5f)/points;const double at=t*hop_;
+    wanted[j]=energyAt(nominal+at);outgoing[j]=energyAt(old_+ratio_*at);
+    weight[j]=t*t*(3-2*t);sum+=wanted[j];
+    baseline[j]=estimate(outgoing[j],energyAt(nominal+best+ratio_*at),weight[j],q);
+    if(wanted[j]>hi){hi=wanted[j];peak=j;}lo=std::min(lo,wanted[j]);
+   }
+   if(peak>=3&&hi>1.e-5f&&hi>6*std::max(lo,1.e-8f)&&baseline[peak]<.25f*hi){
+    float initial=0;for(int j=0;j<points;++j)initial+=std::abs(baseline[j]-wanted[j]);
+    int selected=best;float selectedQ=q,rank=initial;
+    const int center=int(std::lround((1.-ratio_)*(peak+.5)*hop_/points));
+    const int step=std::max(1,int(std::lround(sourceRate_*.0005)));
+    // Five causal candidates around the analytically aligned crest.
+    for(int k=-2;k<=2;++k){
+     const int d=std::clamp(center+k*step,-search_,search_);
+     const float corr=score(nominal+d);
+     if(corr<q-.12f)continue;
+     float error=0,crest=0,excess=0;
+     for(int j=0;j<points;++j){
+      const float e=estimate(outgoing[j],energyAt(nominal+d+ratio_*(j+.5)*hop_/points),weight[j],corr);
+      error+=std::abs(e-wanted[j]);excess+=std::max(0.f,e-2*wanted[j]);
+      if(j==peak)crest=e;
+     }
+     const float cost=error+.25f*excess+.025f*sum*float(std::abs(d))/search_;
+     if(crest>=.5f*hi&&cost+.08f*sum<rank){selected=d;selectedQ=corr;rank=cost;}
+    }
+    if(selected!=best){best=selected;q=selectedQ;}
+   }
+  }
   double offset=best;
   // Fractional phase alignment only for strongly periodic pitch-up.
   // The low-register downshift experiment had a purity regression;
@@ -369,35 +415,6 @@ class WaveVoice final {
    }
   }
   next_=nominal+offset;rho_=std::clamp(q,0.f,1.f);
-  // Extreme nonperiodic splices: keep both source clocks unchanged.
-  // Compare three smooth overlap windows on the existing energy history.
-  // The bias vanishes at each endpoint, preserves unity sum and cannot
-  // reverse the crossfade (|bias|<=.20). No third read, new filter, gain
-  // boost or dry route. Accepted cycle holds/slips return before this.
-  const bool extreme=(ratio_>maxExpressiveRatio+1.e-8&&target_>maxExpressiveRatio+1.e-8)||
-   (ratio_<=.65&&target_<=.65&&period_==0.);
-  if(extreme&&std::abs(ratio_-target_)<.005&&q<.50f&&
-     (!grainValid_||clock_+hop_<=grainStart_||clock_>grainEnd_)){
-   constexpr int points=8;
-   float cost[3]={},wantedSum=0,baselineSum=0,hi=0,lo=1.e9f;
-   for(int j=0;j<points;++j){
-    const float t=(j+.5f)/points,w=t*t*(3-2*t);
-    const float a=energyAt(old_+ratio_*t*hop_),b=energyAt(next_+ratio_*t*hop_);
-    const float wanted=energyAt(nominal+t*hop_);
-    hi=std::max(hi,wanted);lo=std::min(lo,wanted);wantedSum+=wanted;
-    const float cross=2*rho_*std::sqrt(std::max(0.f,a*b));
-    for(int k=0;k<3;++k){
-     const float x=w+(k-1)*.20f*4*w*(1-w),y=1-x;
-     const float e=(y*y*a+x*x*b+cross*x*y)/std::max(.5f,y*y+x*x+2*rho_*x*y);
-     cost[k]+=std::abs(e-wanted);
-     if(k==1)baselineSum+=e;
-    }
-   }
-   if(hi>1.e-5f&&hi>6*std::max(lo,1.e-8f)&&baselineSum<.80f*wantedSum){
-    const int bestWindow=cost[0]<cost[2]?0:2;
-    if(cost[bestWindow]+.08f*wantedSum<cost[1])overlapBias_=(bestWindow-1)*.20f;
-   }
-  }
  }
 public:
  bool prepare(double rate)noexcept{
@@ -430,7 +447,7 @@ public:
    for(int j=0;j<T;++j)dst[j]/=float(sum);
   }
   sourceRate_=rate;period_=0;phaseHolds_=phaseSlips_=0;
-  ratio_=target_=1;alpha_=-std::expm1(-1./(rate*.012));clock_=phase_=0;old_=next_=-delay_;rho_=1;overlapBias_=0;fault_=started_=false;ready_=true;return true;
+  ratio_=target_=1;alpha_=-std::expm1(-1./(rate*.012));clock_=phase_=0;old_=next_=-delay_;rho_=1;fault_=started_=false;ready_=true;return true;
  }
  int latencySamples()const noexcept{return ready_?delay_:0;}
  std::size_t storageBytes()const noexcept{return sizeof(WaveVoice)+4*historySize_*sizeof(float);}
@@ -462,9 +479,7 @@ public:
    if(phase_==0){splice();started_=true;}
    // Complementary smooth crossfade, with correlation-aware energy
    // normalization for uncorrelated material. Never sum dry implicitly.
-   const float t=float(phase_)/float(hop_-1);float w=t*t*(3-2*t);
-   if(overlapBias_!=0.f)w+=overlapBias_*4*w*(1-w);
-   const float v=1-w;
+   const float t=float(phase_)/float(hop_-1);const float w=t*t*(3-2*t),v=1-w;
    const double nominal=double(clock_-delay_);
    if(ratio_==1.&&target_==1.&&old_==nominal&&next_==nominal){
     // Exact sample-domain unity, including history during neutral operation.
