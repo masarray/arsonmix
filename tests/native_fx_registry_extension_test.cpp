@@ -3,6 +3,7 @@
 #undef NDEBUG
 #endif
 #include "../src/NativeBuiltInFx.h"
+#include "../engine/builtin_fx/KeyControlProcessor.h"
 #include "../src/NativeFxControlRequest.h"
 #include "../src/DeEzzerNativeBridgeContract.h"
 #include "../src/EnhancerNativeBridgeContract.h"
@@ -13,6 +14,9 @@
 #include <cstring>
 #include <limits>
 #include <type_traits>
+#include <algorithm>
+#include <chrono>
+#include <cstdio>
 
 // M4: a future native FX must extend the real host registry, not require
 // new branches in Main, the route graph, WebView or the JUCE callback.
@@ -544,11 +548,17 @@ static void verifyGraphicEq31Processor() {
         static_cast<int>(adjusted.getSize())));
 }
 
-#if defined(ARMIX_NATIVE_ENHANCER_CANDIDATE)
 static void verifyEnhancerNativeInsert() {
     using namespace armix::builtin_fx;
     const auto* d=findNativeBuiltInFx(EnhancerProcessor::catalogIdentity);
     assert(d&&d->showInPicker);
+    // A missing legacy ID must not claim a later durable owner's token.
+    using Lease=armix::mixer::LiveChannelFxGraph::FxInstance;
+    const auto durable="g5c-"+juce::String(static_cast<juce::int64>(Lease::nextId.load()));
+    Lease::reserveRestoredInstanceId(durable);
+    Lease legacy(d->prepare(48000.,128,nullptr,0),d->id,d->name,128);
+    Lease restored(d->prepare(48000.,128,nullptr,0),d->id,d->name,128,durable);
+    assert(legacy.instanceId!=restored.instanceId&&restored.instanceId==durable);
     assert(!d->prepare(32000.,128,nullptr,0));
     assert(!d->prepare(48000.,15,nullptr,0));
     for(double rate:{44100.,48000.,96000.,192000.}){
@@ -586,7 +596,6 @@ static void verifyEnhancerNativeInsert() {
         assert(!typed->restoreUnpublishedState(state.getData(),static_cast<int>(state.getSize())));
     }
 }
-#endif
 
 static void verifyDeEzzerNativeInsert() {
     using namespace armix::builtin_fx;
@@ -779,16 +788,200 @@ static void verifyNativeLimiterRegistry(){
     assert(!descriptor->prepare(384000.,128,nullptr,0));
 }
 #endif
+static void verifyKeyControlCandidateLease() {
+    using K=armix::builtin_fx::KeyControlProcessor;
+    using Lease=armix::mixer::LiveChannelFxGraph::FxInstance;
+    K offline;juce::MemoryBlock offlineBytes;
+    assert(!offline.isReady()&&offline.setUnpublishedKey(-5)&&!offline.setUnpublishedKey(7));
+    offline.getStateInformation(offlineBytes);assert(offlineBytes.getSize()==8);
+    K reopened;assert(reopened.restoreUnpublishedState(offlineBytes.getData(),int(offlineBytes.getSize())));
+    assert(reopened.acceptedKey()==-5&&!reopened.isReady());
+    reopened.sealForRealtime();assert(!reopened.setUnpublishedKey(1));
+    // Test through the real prepared host lease without production admission.
+#if defined(ARMIX_NATIVE_KEYCONTROL_CANDIDATE)
+    const auto* descriptor=armix::builtin_fx::findNativeBuiltInFx(K::catalogIdentity);
+    assert(descriptor&&descriptor->showInPicker&&descriptor->minimumLiveRate==44100.);
+#else
+    assert(!armix::builtin_fx::findNativeBuiltInFx(K::catalogIdentity));
+#endif
+    assert(!prepareNativeBuiltInFx<K>(32000.,128,nullptr,0));
+    constexpr int block=128,rate=48000;
+    auto p=prepareNativeBuiltInFx<K>(rate,block,nullptr,0);
+    auto* k=dynamic_cast<K*>(p.get());assert(k&&k->isReady());
+    const int delay=k->getLatencySamples();assert(delay>0);
+    juce::MemoryBlock initial;k->getStateInformation(initial);assert(initial.getSize()==8);
+    Lease lease(std::move(p),K::catalogIdentity,"KeyControl test candidate",block);
+    assert(lease.continuousBypassProcessing&&lease.latencySamples==delay);
+    assert(!k->restoreUnpublishedState(initial.getData(),int(initial.getSize())));
+    std::array<float,block> l{},r{};
+    // Neutral PCM and host declared latency must agree exactly, not twice.
+    for(int pos=0;pos<delay+block;pos+=block){
+        l.fill(0);r.fill(0);if(pos==0){l[0]=.25f;r[0]=-.125f;}
+        lease.render(l.data(),r.data(),block);
+        for(int i=0;i<block;++i){
+            assert(l[i]==(pos+i==delay?.25f:0.f));
+            assert(r[i]==(pos+i==delay?-.125f:0.f));
+        }
+    }
+    K::Completion ack;
+    juce::MemoryBlock saved;
+    assert(!k->queueKey(7,1)&&!k->queueKey(2,0));
+    assert(k->queueKey(3,1)&&!k->queueKey(4,2));
+    assert(k->acceptedKey()==0&&!lease.tryCaptureState(saved));
+    l.fill(0);r.fill(0);lease.render(l.data(),r.data(),block);
+    assert(k->pollCompletion(ack)&&ack.requestId==1&&ack.applied&&ack.semitones==3);
+    assert(k->acceptedKey()==3&&k->acceptedRevision()==1&&lease.tryCaptureState(saved)&&saved.getSize()==8);
+    auto restored=prepareNativeBuiltInFx<K>(rate,block,saved.getData(),int(saved.getSize()));
+    auto* restoredK=dynamic_cast<K*>(restored.get());
+    assert(restoredK&&restoredK->acceptedKey()==3);
+    assert(!prepareNativeBuiltInFx<K>(rate,block,saved.getData(),7));
+    juce::MemoryBlock roundTrip;restoredK->getStateInformation(roundTrip);assert(saved==roundTrip);
+    // Settle bypass, then test a queued edit and the host's aligned dry path.
+    for(int pos=0;pos<rate/4;pos+=block){l.fill(0);r.fill(0);lease.render(l.data(),r.data(),block,true);}
+    assert(k->queueKey(-4,2));
+    l.fill(0);r.fill(0);lease.render(l.data(),r.data(),block,true);
+    assert(k->pollCompletion(ack)&&ack.requestId==2&&ack.applied&&ack.semitones==-4);
+    // MIDI uses the real prepared native lease and the same callback ACK.
+    auto fence=std::make_shared<std::atomic<std::uint64_t>>(1);
+    assert(k->queueMidiKey(-3,fence,1)&&k->queueMidiKey(-2,fence,1));
+    auto queued=k->midiReceipt();assert(queued.accepted==-4&&queued.pending==-2&&queued.pendingTicket);
+    assert(!k->queueKey(0,10)&&!lease.tryCaptureState(saved));
+    l.fill(0);r.fill(0);lease.render(l.data(),r.data(),block,true);k->serviceMidiKey();
+    auto intermediate=k->midiReceipt();assert(intermediate.accepted==-3&&intermediate.pendingTicket==queued.pendingTicket);
+    l.fill(0);r.fill(0);lease.render(l.data(),r.data(),block,true);k->serviceMidiKey();
+    auto done=k->midiReceipt();assert(done.accepted==-2&&!done.pendingTicket&&done.settledTicket==queued.pendingTicket&&done.settledOk);
+    assert(k->queueMidiKey(5,fence,1));auto stale=k->midiReceipt();fence->store(2);
+    l.fill(0);r.fill(0);lease.render(l.data(),r.data(),block,true);k->serviceMidiKey();
+    done=k->midiReceipt();assert(done.accepted==-2&&!done.pendingTicket&&done.settledTicket==stale.pendingTicket&&!done.settledOk);
+    assert(k->queueKey(-4,3));l.fill(0);r.fill(0);lease.render(l.data(),r.data(),block,true);
+    assert(k->pollCompletion(ack)&&ack.applied&&k->acceptedKey()==-4);
+    for(int pos=0;pos<delay+block;pos+=block){
+        l.fill(0);r.fill(0);if(pos==0){l[0]=.125f;r[0]=-.25f;}
+        lease.render(l.data(),r.data(),block,true);
+        for(int i=0;i<block;++i){
+            assert(l[i]==(pos+i==delay?.125f:0.f));
+            assert(r[i]==(pos+i==delay?-.25f:0.f));
+        }
+    }
+    assert(k->getLatencySamples()==delay&&!k->faulted());
+}
+
+// Same real host lease, including bypassed callback mailbox. Multiple
+// parameters must retain independent receipts and preserve unrelated settings.
+template<class P> static void verifyNativeMidiScalarLease(const char* id1,const char* id2){
+    using namespace armix::builtin_fx;
+    constexpr int frames=128;
+    const auto* descriptor=findNativeBuiltInFx(P::catalogIdentity);assert(descriptor);
+    auto prepared=descriptor->prepare(48000.,frames,nullptr,0);
+    auto* p=dynamic_cast<P*>(prepared.get());assert(p&&p->isReady());
+    armix::mixer::LiveChannelFxGraph::FxInstance lease(std::move(prepared),P::catalogIdentity,"MIDI native",frames);
+    auto a=p->midiIndex(id1,false),b=p->midiIndex(id2,false);assert(a&&b&&*a!=*b);
+    auto fence=std::make_shared<std::atomic<uint64_t>>(1);
+    auto prior=p->midiRead(*a);assert(prior);
+    assert(p->queueMidiScalar(*a,.25,fence,1)&&p->queueMidiScalar(*b,.65,fence,1)&&p->queueMidiScalar(*a,.75,fence,1));
+    auto ap=p->midiRead(*a),bp=p->midiRead(*b);assert(ap&&bp&&ap->pendingTicket&&bp->pendingTicket&&ap->pendingTicket!=bp->pendingTicket);
+    assert(ap->value==prior->value);
+    juce::MemoryBlock state;assert(!lease.tryCaptureState(state));
+    std::array<float,frames> l{},rr{};
+    for(int i=0;i<8&&p->midiPending();++i){lease.render(l.data(),rr.data(),frames,true);p->serviceMidiScalar();}
+    auto av=p->midiRead(*a),bv=p->midiRead(*b);
+    assert(av&&bv&&!p->midiPending()&&av->settledOk&&bv->settledOk&&av->settledTicket==ap->pendingTicket&&bv->settledTicket==bp->pendingTicket);
+    assert(std::abs(av->value-.75)<1e-6&&std::abs(bv->value-.65)<1e-6&&lease.tryCaptureState(state));
+    assert(p->queueMidiScalar(*a,.15,fence,1)&&p->queueMidiScalar(*b,.35,fence,1));
+    fence->store(2);lease.render(l.data(),rr.data(),frames,true);p->serviceMidiScalar();
+    av=p->midiRead(*a);bv=p->midiRead(*b);
+    assert(av&&bv&&!p->midiPending()&&!av->settledOk&&!bv->settledOk&&std::abs(av->value-.75)<1e-6&&std::abs(bv->value-.65)<1e-6);
+}
+static void verifyPerformanceLease(){
+    using armix::rt::PerformanceObservation;
+    using Lease=armix::mixer::LiveChannelFxGraph::FxInstance;
+    constexpr int frames=128;
+    const float gain=.5f;
+    auto make=[&](){return fixture.prepare(48000.,frames,&gain,sizeof(gain));};
+    Lease a(make(),fixture.id,"Profile fixture A",frames);
+    Lease b(make(),fixture.id,"Profile fixture B",frames);
+    std::array<float,frames> l{},r{},refL{},refR{};
+    l.fill(.25f);r.fill(-.25f);refL=l;refR=r;
+    b.render(refL.data(),refR.data(),frames);
+    const auto token=PerformanceObservation::begin();
+    a.render(l.data(),r.data(),frames);
+    PerformanceObservation::stop(token);
+    const auto snap=a.performanceObservation.snapshot(token);
+    assert(l==refL&&r==refR&&snap.calls==1&&snap.budgetNs>0);
+    assert(b.performanceObservation.snapshot(token).calls==0);
+    for(int i=0;i<16;++i)a.render(l.data(),r.data(),frames,true);
+    const auto next=PerformanceObservation::begin();
+    a.render(l.data(),r.data(),frames,true);
+    assert(a.performanceObservation.snapshot(next).calls==0);
+    a.render(l.data(),r.data(),frames,false);
+    PerformanceObservation::stop(next);
+    assert(a.performanceObservation.snapshot(next).calls==1);
+    assert(b.performanceObservation.snapshot(next).calls==0);
+    // Paired actual prepared FX lease-chain workload, variable 32/64/128 frames.
+    // Diagnostic fixture, not a hardware callback or full graph benchmark.
+    using Clock=std::chrono::steady_clock;
+    Lease benchA(make(),fixture.id,"Profile benchmark A",frames),benchB(make(),fixture.id,"Profile benchmark B",frames);
+    std::array<double,2048> durations{};
+    auto run=[&](bool enabled){
+        const auto t=enabled?PerformanceObservation::begin():0;
+        if(enabled)assert(t);
+        double totalSeconds=0.,budgetSeconds=0.;
+        for(std::size_t i=0;i<durations.size();++i){
+            const int n=32<<static_cast<int>(i%3);
+            l.fill(.25f);r.fill(-.25f);const auto start=Clock::now();
+            {PerformanceObservation::CallbackScope scope(true,n);
+             benchA.render(l.data(),r.data(),n);benchB.render(l.data(),r.data(),n);scope.complete();}
+            const auto elapsed=std::chrono::duration<double>(Clock::now()-start).count();
+            const auto budget=n/48000.;totalSeconds+=elapsed;budgetSeconds+=budget;
+            durations[i]=100.*elapsed/budget;
+            for(int j=0;j<n;++j)assert(l[j]==.0625f&&r[j]==-.0625f);
+        }
+        if(t){PerformanceObservation::stop(t);assert(benchA.performanceObservation.snapshot(t).calls==durations.size());assert(benchB.performanceObservation.snapshot(t).calls==durations.size());}
+        std::sort(durations.begin(),durations.end());
+        std::printf("PERF_LEASE_PAIR %s avg_budget_pct=%.6f p99_budget_pct=%.6f peak_budget_pct=%.6f\n",enabled?"ON":"OFF",100.*totalSeconds/budgetSeconds,durations[2027],durations.back());
+    };
+    for(int i=0;i<3;++i){if(i%2){run(true);run(false);}else{run(false);run(true);}}
+}
 int main() {
     juce::ScopedJuceInitialiser_GUI init;
+    verifyPerformanceLease();
+    verifyKeyControlCandidateLease();
+    verifyNativeMidiScalarLease<armix::builtin_fx::ChannelCompressorProcessor>("threshold","ratio");
+    verifyNativeMidiScalarLease<armix::builtin_fx::ChannelEqProcessor>("peq-1.frequency","peq-1.gain");
+    verifyNativeMidiScalarLease<armix::builtin_fx::AutoDuckerProcessor>("threshold","depth");
+    verifyNativeMidiScalarLease<armix::builtin_fx::ChannelHarmonyProcessor>("wet","space");
+    verifyNativeMidiScalarLease<armix::builtin_fx::VocalThrowProcessor>("wet","ducking");
+#if defined(ARMIX_NATIVE_LIMITER_CANDIDATE)
+    verifyNativeMidiScalarLease<armix::builtin_fx::LimiterProcessor>("gain","ceiling");
+#endif
     verifyAutoDuckerProcessor();
 #if defined(ARMIX_NATIVE_LIMITER_CANDIDATE)
     verifyNativeLimiterRegistry();
 #endif
+    verifyNativeMidiScalarLease<armix::builtin_fx::AntiNoizProcessor>("clean","silence");
+    verifyNativeMidiScalarLease<armix::builtin_fx::DeEzzerProcessor>("amount","sensitivity");
+#if defined(ARMIX_NATIVE_ENHANCER_CANDIDATE)
+    verifyNativeMidiScalarLease<armix::builtin_fx::EnhancerProcessor>("amount","bass");
+#endif
+    verifyNativeMidiScalarLease<armix::builtin_fx::GraphicEq31Processor>("band0","band1");
+    verifyNativeMidiScalarLease<armix::builtin_fx::vocal_delay::JuceVocalDelayProcessor>("echo","duck");
+    // Spatial PCM owners are exact-source pinned. Do not expose direct
+    // MIDI scalar mappings by modifying the accepted DSP implementation.
+    // A separate control adapter must qualify before these targets appear.
+    static_assert(!std::is_base_of_v<armix::builtin_fx::NativeMidiScalarOwner,armix::builtin_fx::SonKuSpatialProcessor>);
+#if defined(ARMIX_IMMERSIB_RELEASE_CANDIDATE) && ARMIX_IMMERSIB_RELEASE_CANDIDATE
+    static_assert(!std::is_base_of_v<armix::builtin_fx::NativeMidiScalarOwner,armix::builtin_fx::ImerSipP92Processor>);
+#endif
+    verifyNativeMidiScalarLease<armix::builtin_fx::GuitarRigProcessor>("gate.threshold","amp.gain");
+    // Reverb stable IDs come directly from the vendor parameter descriptor.
+    verifyNativeMidiScalarLease<armix::builtin_fx::VocalReverbProcessor>(
+        arverb::parameterInfo(arverb::Parameter::Mix).id,arverb::parameterInfo(arverb::Parameter::Size).id);
     verifyVocalDelayNativeInsert();
     verifyDeEzzerNativeInsert();
 #if defined(ARMIX_NATIVE_ENHANCER_CANDIDATE)
     verifyEnhancerNativeInsert();
+#else
+    assert(!armix::builtin_fx::findNativeBuiltInFx(armix::builtin_fx::EnhancerProcessor::catalogIdentity));
 #endif
     verifyGraphicEq31Processor();
     verifySharedNativeFxControlRequest(); 

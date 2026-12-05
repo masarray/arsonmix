@@ -269,6 +269,9 @@ def optimize_css(stylesheets: list[tuple[str, str]]):
 # Stage D: one runtime CSSOM owner; the 18 historical sources and their
 # original cascade order remain independently maintainable.
 RUNTIME_CSS = "arsonmix-approved-runtime.css"
+# Preserve the original feature-owned last-in-cascade CSS bytes without
+# a late CSSOM. The 18 historical Stage C owners remain independently intact.
+RUNTIME_TAIL_OWNERS = ("soundpad.css",)
 
 
 def compile_runtime_bundle(stylesheets: list[tuple[str, str]]) -> str:
@@ -358,13 +361,18 @@ def optimize_assets(html: str, assets: Path, *, runtime_bundle: bool = False):
     # The browser/native WebView2 now *request just one* generated CSS file.
     # Packaging may discard redundant unreferenced owner copies separately
     # after the established exact-approved-PNG and WIRE provenance checks.
-    bundled = compile_runtime_bundle([(name, optimized[name]) for name, _ in files])
+    tail = [(name, (assets / name).read_text(encoding="utf-8"))
+            for name in RUNTIME_TAIL_OWNERS]
+    bundled = compile_runtime_bundle([(name, optimized[name]) for name, _ in files] + tail)
+    stats["runtimeTailOwners"] = {name: hashlib.sha256(css.encode("utf-8")).hexdigest()[:16]
+                                 for name, css in tail}
     digest = hashlib.sha256(bundled.encode("utf-8")).hexdigest()[:16]
     (assets / RUNTIME_CSS).write_text(bundled, encoding="utf-8", newline="")
     rendered = link_runtime_bundle(rendered, digest)
     stats["runtimeStylesheetCount"] = 1
-    stats["removedStylesheetRequests"] = len(files) - 1
+    stats["removedStylesheetRequests"] = len(files) + len(tail) - 1
     stats["runtimeBundleCssSHA256"] = digest
     stats["runtimeBundleBytes"] = len(bundled.encode("utf-8"))
-    stats["compiledOwnerBytes"] = sum(len(optimized[name].encode("utf-8")) for name, _ in files)
+    stats["compiledOwnerBytes"] = (sum(len(optimized[name].encode("utf-8")) for name, _ in files)
+                                    + sum(len(css.encode("utf-8")) for _, css in tail))
     return rendered, stats

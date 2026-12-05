@@ -52,7 +52,7 @@
     const caption = element("span", null, "more-tools-caption", "APPLICATION");
     const entry = element("button", "armix-open-legal", "tool", "About & Licenses");
     entry.type = "button";
-    entry.title = "Read ArSonMix license and third-party notices offline";
+    entry.ariaDescription = "Read ArSonMix license and third-party notices offline";
     menu.append(caption, entry);
 
     const style = element("style", "armix-legal-style");
@@ -81,7 +81,7 @@
     const footer=element("footer","armix-legal-footer");
     const status=element("span", null, null, "© 2026 ArSonMix contributors · AGPL-3.0-only · No warranty");
     const source=element("button",null,"armix-legal-action","View source");
-    source.type="button";source.title="Open the source code for this build";
+    source.type="button";source.ariaDescription="Open the source code for this build";
     source.addEventListener("click",()=>backend.emitEvent("arMixOpenLegalSource",{}));
     const copy=element("button",null,"armix-legal-action","Copy text");
     copy.type="button";

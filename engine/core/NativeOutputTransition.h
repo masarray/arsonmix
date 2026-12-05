@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
-#include "FxMoveRamp.h"
 #include <algorithm>
 #include <cmath>
 namespace armix::mixer {
-// One output-only de-click sweep after the authoritative native PCM graph.
+// Full-graph handoff only, never a local FX MOVE.
 // Covers MAIN, MONITOR and each EXTERNAL ASIO output. Constant-space AUDIO.
 struct NativeOutputTransition final {
     static void apply(float* const* outputs,int count,int frames,
-                      int moveStage,bool fadeOut,bool fadeIn,
+                      bool fadeOut,bool fadeIn,
                       const float* mainL,const float* mainR,
                       float& mainPeakL,float& mainPeakR) noexcept {
         mainPeakL=mainPeakR=0.f;
@@ -21,7 +20,7 @@ struct NativeOutputTransition final {
             for(int i=0;i<frames;++i) {
                 const float phase=static_cast<float>(i)*step;
                 const float graphGain=fadeOut?1.f-phase:fadeIn?phase:1.f;
-                pcm[i]*=graphGain*armix::dsp::FxMoveRamp::gain(moveStage,i,frames);
+                pcm[i]*=graphGain;
                 peak=std::max(peak,std::abs(pcm[i]));
             }
             if(pcm==mainL)mainPeakL=peak;

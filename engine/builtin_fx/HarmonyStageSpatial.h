@@ -67,9 +67,9 @@ public:
         // Space crossfades the level, NOT the delay (no Doppler sweep).
         const float cross=.68f*std::clamp(space,0.f,1.f)*
             std::clamp(2.15f*std::abs(direction),0.f,1.f);
-        const float far=source*(1.f-cross)+delayed*cross;
-        const float left=(direction>0.f?far:source)*mixL;
-        const float right=(direction<0.f?far:source)*mixR;
+        const float farSignal=source*(1.f-cross)+delayed*cross;
+        const float left=(direction>0.f?farSignal:source)*mixL;
+        const float right=(direction<0.f?farSignal:source)*mixR;
         // Center backing voice otherwise coincides with the center lead.
         // Recess its *direct* component slightly but retain early and
         // shared-room sends: a modest DRR cue, not a volume duck on lead.

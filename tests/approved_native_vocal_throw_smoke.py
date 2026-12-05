@@ -133,14 +133,14 @@ def main():
             assert page.locator("#mxNativeComp .armix-builtin-fx-close").count()==1
             assert editor.locator("#vtPower").get_attribute("data-fx-state")=="on"
             assert editor.locator("#vtPower").get_attribute("aria-pressed")=="true"
-            # EQ and Compressor have ONE CSS owner for 24px Close and 26px
-            # Power hit boxes, the same as Vocal Delay (no local overrides).
+            # The final shared caption pair has equal 24px controls and a 4px gap.
             close_box=editor.locator("#vtClose").bounding_box()
             power_box=editor.locator("#vtPower").bounding_box()
             assert close_box and power_box
             assert abs(close_box["width"]-24)<.1 and abs(close_box["height"]-24)<.1
-            assert abs(power_box["width"]-26)<.1 and abs(power_box["height"]-24)<.1
-            assert power_box["x"]+power_box["width"]<=close_box["x"]+1
+            assert abs(power_box["width"]-24)<.1 and abs(power_box["height"]-24)<.1
+            assert abs(close_box["x"]-power_box["x"]-power_box["width"]-4)<.5
+            assert abs(close_box["y"]-power_box["y"])<.5
             assert editor.locator("#vtMode").input_value()=="2"
             initial=last(page,"nativeThrowSnapshot")
             page.wait_for_timeout(300)

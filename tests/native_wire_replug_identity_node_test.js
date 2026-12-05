@@ -35,6 +35,7 @@ assert.equal(seen.length,0);
 assert.equal(instance.run(7,99,null,point,222),false);
 assert.deepEqual(seen,[{type:"REMOVE",sourceId:7,edgeId:222}]);
 assert.equal(instance.held().nativeEdge,"9992");
+assert.equal(instance.held().uiEdge,222);
 assert.equal(instance.held().oldDest,99);
 assert.equal(instance.held().primary,false);
 assert.equal(scope.wireEdges.length,3);
@@ -56,3 +57,24 @@ assert.equal(instance.run(7,99,null,point,333),false);
 assert.deepEqual(seen,[{type:"REMOVE",sourceId:7,edgeId:333}]);
 assert.equal(instance.held().primary,true);
 console.log("PASS V66 selected EdgeId, parallel sends, replug, logical and invalid pointer fences");
+
+const startImpact=src.indexOf("  function playAcceptedWireImpact(changes) {");
+const endImpact=src.indexOf("\n  // The schema-v6 controller",startImpact);
+assert(startImpact>=0&&endImpact>startImpact);
+const impacts=[];
+const createImpact=new Function("scope","uiByNativeId","held","performance",
+ "let pendingNativeWireRetract=held;\n"+src.slice(startImpact,endImpact)+
+ "\nreturn {play:playAcceptedWireImpact,held:()=>pendingNativeWireRetract};");
+const lease={uiSource:7,uiEdge:222,oldDest:99,nativeSource:"71",nativeEdge:"9992",
+ primary:false,point,createdAt:0};
+const view={wireEdges:edges.filter(e=>e.id!==222),master:{id:500},
+ animateAcceptedWireRetract:(...a)=>impacts.push(["retract",...a]),
+ playAcceptedWireSpring:(...a)=>impacts.push(["spring",...a])};
+const impact=createImpact(view,new Map([["71",7],["91",99]]),lease,{now:()=>1});
+impact.play([{op:"REMOVE",from:"71",edgeId:"9992"}]);
+assert.deepEqual(impacts,[["retract",7,point]],"parallel cable must not suppress exact removed edge animation");
+assert.equal(impact.held(),null);
+impact.play([{op:"REMOVE",from:"71",edgeId:"9992"}]);
+assert.equal(impacts.length,1);
+impact.play([{op:"CONNECT",from:"71",to:"91"}]);
+assert.deepEqual(impacts.at(-1),["spring",7,99]);

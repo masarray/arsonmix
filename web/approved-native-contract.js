@@ -50,6 +50,12 @@
     if(/^FX rack file:|^FX rack request invalid|^FX rack unchanged:|^FX saved; deactivation rejected:/i.test(raw))return raw;
     if(/\bDEVICE_REBIND_REQUIRED\b/.test(raw))
       return "Change not applied · Open Audio I/O and rebind the device";
+    if(raw.includes("NATIVE_CHANNEL_RETIREMENT_TIMEOUT")||raw.includes("NATIVE_WIRE_FADE_NOT_CONFIRMED"))
+      return "Change not applied · Audio transition not confirmed; previous routing retained";
+    if(raw.includes("NATIVE_CHANNEL_RETIREMENT_CANCELLED")||raw.includes("NATIVE_WIRE_RETIREMENT_CANCELLED"))
+      return "Change not applied · Mixer state changed; previous routing retained";
+    if(raw.includes("NATIVE_RETIREMENT_TRANSACTION_PENDING")||raw.includes("NATIVE_WIRE_TRANSACTION_PENDING"))
+      return "Mixer is finishing the previous routing change";
     if(raw.includes("DELETE_REQUIRES_MUTED_OUTPUTS_PDC_OR_ROUTING"))
       return "Delete not applied · Mute outputs before changing this routing";
     if(raw.includes("DELETE_FADE_NOT_CONFIRMED_RETRY_MUTED"))
@@ -67,6 +73,13 @@
     // Do not normalize those into a generic success/failure toast.
     if(/^EXTERNAL OUT:|^BUS OUTPUT:|^DMX:|^Secondary output requires|^MUTE hardware OUTPUT/i.test(raw))return raw;
     const failure=/\b(reject(?:ed|ion)?|fail(?:ed|ure)?|error|timed out|not applied|unavailable|invalid)\b|(?:^|[^A-Z0-9])(FAILED|ERROR|REJECTED|STALE|INVALID|TIMEOUT|MISSING|UNSUPPORTED|UNKNOWN|MISMATCH|CONFLICTING)(?:\b|_)/i.test(raw);
+    // Exact isolated-editor receipts are not interchangeable with generic
+    // navigation failures. This text has no audio or bypass authority.
+    if(raw.includes("VST3_EDITOR_FAILED"))return "FX editor failed · Check this insert";
+    if(raw.includes("VST3_NO_CUSTOM_EDITOR"))return "This plug-in has no custom editor";
+    if(raw.includes("VST3_INSERT_UNAVAILABLE"))return "FX instance unavailable · Reload this insert";
+    if(raw.includes("VST3_EDITOR_RECOVERING"))return "FX editor · Recovering this insert";
+    if(raw.includes("VST3_EDITOR_RETIRED_OR_RECOVERING"))return "FX editor request changed · Retry this insert";
     // Editor navigation cannot be reported as a successful FX edit.
     if(/\b(?:FX|VST3|plugin|effect|built-in)\b.*\beditor\b|\beditor\b.*\b(?:FX|VST3|plugin|effect|built-in)\b/i.test(raw)){
       if(failure||/\b(refresh|changed|expired|retry|close|finish|needs|could not|no native|does not|held|disconnected)\b/i.test(raw))
@@ -189,7 +202,10 @@
       typeof fx.id === "string" && fx.id.length > 0 &&
       typeof fx.catalogId === "string" && fx.catalogId.length > 0 &&
       (fx.name === undefined || typeof fx.name === "string") &&
-      (fx.bypassed === undefined || isBool(fx.bypassed));
+      (fx.bypassed === undefined || isBool(fx.bypassed)) &&
+      (fx.runtimeFaulted === undefined || isBool(fx.runtimeFaulted)) &&
+      (fx.editorFaulted === undefined || isBool(fx.editorFaulted)) &&
+      (fx.runtimeRecovering === undefined || isBool(fx.runtimeRecovering));
     if (hasAcceptedGraph) {
       const tokens=[];
       for (const ch of g.channels) {
@@ -278,11 +294,11 @@
   function monitorTimingView(snapshot) {
     const raw=snapshot?.raw,p=raw?.monitorTiming,d=snapshot?.device;
     if(!snapshot?.admitted||snapshot.retained||!p||d?.backend!=="ASIO"||
-       !["GLOBAL_ALIGNED","INDEPENDENT_MONITOR"].includes(p.policy)||
+       !["GLOBAL_ALIGNED","INDEPENDENT_MONITOR","MONITOR_ONLY_ALIGNED"].includes(p.policy)||
        ![p.mainSamples,p.monitorSamples,p.potentialSaving].every(n=>Number.isInteger(n)&&n>=0)||
-       p.monitorSamples>p.mainSamples||p.potentialSaving>p.mainSamples||
+       p.potentialSaving>p.mainSamples||
        (p.policy==="GLOBAL_ALIGNED"&&p.monitorSamples!==p.mainSamples)||
-       (p.policy==="INDEPENDENT_MONITOR"&&p.mainSamples-p.monitorSamples!==p.potentialSaving))return null;
+       (p.policy==="INDEPENDENT_MONITOR"&&Math.max(0,p.mainSamples-p.monitorSamples)!==p.potentialSaving))return null;
     const main=raw.physicalMainOutputs,monitor=raw.physicalMonitorOutputs;
     if(!Array.isArray(main)||!Array.isArray(monitor)||main.length!==2||monitor.length!==2||
        new Set([...main,...monitor]).size!==4||
@@ -296,12 +312,37 @@
         raw.physicalBusSecondaryArmed===false&&d.outputArmed===false,
       epoch:d.epoch,revision:snapshot.graph.revision,rosterRevision:snapshot.graph.rosterRevision};
   }
+  // Transient PFL is a callback receipt, not a persisted WIRE or GUI solo.
+  function nativePflView(snapshot) {
+    const off={available:false,eligible:[],requested:"",applied:"",settled:false};
+    const raw=snapshot?.raw,p=raw?.nativePfl,d=snapshot?.device,g=snapshot?.graph;
+    if(!snapshot?.admitted||snapshot.retained||p?.available!==true||
+       raw?.physicalBusOutputObserved!==true||d?.outputArmed!==true||
+       p.deviceEpoch!==d.epoch||p.graphRevision!==g?.revision||
+       [d.epoch,g?.revision,raw.workspaceGeneration].some(v=>decimal(v)===null)||
+       typeof p.settled!=="boolean"||!Array.isArray(p.eligible)||!unique(p.eligible)||
+       !Array.isArray(raw.physicalMainOutputs)||!Array.isArray(raw.physicalMonitorOutputs)||
+       !Array.isArray(d.enabledOutputs))return off;
+    const main=raw.physicalMainOutputs,mon=raw.physicalMonitorOutputs;
+    if(mon.length!==2||!unique(mon)||!mon.every(n=>Number.isInteger(n)&&d.enabledOutputs.includes(n))||
+       (raw.secondaryMainOnly===true?main.length!==0:
+         main.length!==2||!unique([...main,...mon])||!main.every(n=>Number.isInteger(n)&&d.enabledOutputs.includes(n))))
+      return off;
+    const eligible=new Set(g.channels.filter(c=>["INPUT","GROUP","FX_RETURN"].includes(c.role)).map(c=>c.id));
+    if(!p.eligible.every(id=>decimal(id)!==null&&eligible.has(id))||
+       ![p.requested,p.applied].every(id=>id===""||p.eligible.includes(id))||
+       (p.applied!==""&&p.applied!==p.requested)||(!p.settled&&p.applied!==""))return off;
+    return {available:true,eligible:p.eligible,requested:p.requested,applied:p.applied,
+      settled:p.settled,epoch:d.epoch,revision:g.revision,workspace:raw.workspaceGeneration};
+  }
   // One secondary destination projection for the quick output controller and
   // unified workspace. No ACK, friendly name or browser draft proves PCM.
   function secondaryMixMode(snapshot,live) {
     const raw=snapshot?.raw,d=snapshot?.device,g=snapshot?.graph;
     const output=secondaryOutputView(snapshot,live);
     const split=output.split;
+    if(!split&&output.programmeSourceId&&output.programmeSourceId!=="0")
+      return {available:false,split,reason:"Choose MAIN as programme source before changing headphone mode."};
     if(!snapshot?.admitted||snapshot.retained||d?.backend!=="ASIO"||
        d.enabledOutputs?.length!==2||raw?.physicalBusOutputObserved!==true||
        [d.epoch,g?.revision,g?.rosterRevision].some(v=>decimal(v)===null)||
@@ -318,9 +359,16 @@
       return {available:false,split,reason:"Existing monitor mapping is preserved."};
     // Returning to Same mix unbinds the physical MONITOR sink but preserves
     // the authored native graph/FX. It is not a destructive channel edit.
-    if(!output.armed||output.recovering)
-      return {available:false,split,reason:"Enable the additional output first."};
-    return {available:true,split,reason:split?"Secondary playback receives MAIN. Your headphone routing and effects are preserved when you select Same mix.":"Separate mix creates a quiet PRE-fader starter on first use; existing headphone settings are preserved.",
+    // An armed secondary is mandatory only when MAIN moves to Windows.
+    // An explicit return to the verified ASIO pair remains possible after
+    // STOP/fault, without authorizing a new Windows playback stream.
+    if(output.recovering||(!split&&!output.armed))
+      return {available:false,split,reason:output.recovering?
+        "Disconnect the recovering output first.":"Enable the additional output first."};
+    return {available:true,split,reason:split?
+      (output.armed?"Secondary playback receives MAIN. Your headphone routing and effects are preserved when you select Same mix.":
+        "Restore MAIN to the verified ASIO pair. Headphone routing and effects are preserved; Windows output stays off."):
+      "Separate mix creates a quiet PRE-fader starter on first use; existing headphone settings are preserved.",
       value:{enabled:!split,smart:true,deviceEpoch:d.epoch,graphRevision:g.revision,rosterRevision:g.rosterRevision}};
   }
   function secondaryMonitorStarter(snapshot,live) {
@@ -356,8 +404,13 @@
       if(cmp(snapshot.graph.revision,p.ackRevision)>0)return "STALE";
       if(reportedEpoch!==p.epoch||snapshot.graph.revision!==p.ackRevision||
          route?.nativeBus?.graphRevision!==p.ackRevision||
-         route?.busOutputObserved!==true||!armed||live.secondaryOutputName!==p.endpoint)
+         route?.busOutputObserved!==true)
         return "WAIT";
+      const returningWithoutStream=p.action==="secondaryOutputSplit"&&
+        p.value.enabled===false&&p.resumeSecondary===false;
+      if(returningWithoutStream){
+        if(live.secondaryOutputArmed!==false||live.secondaryOutputRecovering===true)return "WAIT";
+      }else if(!armed||live.secondaryOutputName!==p.endpoint)return "WAIT";
       if(p.action==="secondaryMonitorStarter"){
         const monitor=snapshot.graph.channels.find(c=>c.role==="MONITOR");
         return snapshot.raw?.secondaryMainOnly===true&&route.secondaryMainOnly===true&&monitor&&
@@ -370,6 +423,12 @@
         Array.isArray(active)&&Array.isArray(other)&&other.length===0&&
         Array.isArray(p.pair)&&active.length===2&&active.every((port,i)=>port===p.pair[i])?
         "SETTLED":"WAIT";
+    }
+    if(p.action==="secondaryOutputSource"){
+      if(!snapshot?.admitted||snapshot.retained||!p.value)return "STALE";
+      if(live.secondaryProgrammeSourceId!==p.value.channelId||
+         live.secondaryProgrammeSourceValid!==true)return "WAIT";
+      return !armed||live.secondaryProgrammeSourceApplied===true?"SETTLED":"WAIT";
     }
     if(p.action==="secondaryOutputEnable")return armed&&live.secondaryOutputName===p.value?"SETTLED":"WAIT";
     if(p.action==="secondaryOutputArm")return ready&&live.secondaryOutputArmed===p.value?"SETTLED":"WAIT";
@@ -409,13 +468,27 @@
     const recoveryName=String((current?live.secondaryOutputRecoveryName:raw?.secondaryOutputRecoveryName)||"");
     const state=recovering&&!armed?"RECOVERING":fault?"FAULT":!ready||!name?(split?"NEEDS_REMAP":"DISCONNECTED"):
       armed?"ENABLED":"MUTED";
-    return {split,name:name||recoveryName,ready:ready&&!fault,armed:ready&&!fault&&!!name&&armed,fault:!!fault,recovering:recovering&&!armed,state};
+    const programme=current&&decimal(live.secondaryProgrammeSourceId)!==null&&
+      typeof live.secondaryProgrammeSourceValid==="boolean"&&typeof live.secondaryProgrammeSourceApplied==="boolean";
+    const sourceId=programme?live.secondaryProgrammeSourceId:null;
+    const source=sourceId&&sourceId!=="0"?snapshot?.graph?.channels?.find(ch=>ch.id===sourceId&&
+      ["INPUT","GROUP","FX_RETURN"].includes(ch.role)):null;
+    const sourceValid=programme&&live.secondaryProgrammeSourceValid===true&&
+      (sourceId==="0"||!!source);
+    return {split,name:name||recoveryName,ready:ready&&!fault,armed:ready&&!fault&&!!name&&armed,fault:!!fault,recovering:recovering&&!armed,state,
+      ...(programme?{programmeSourceId:sourceId,programmeSourceValid:sourceValid,
+        programmeSourceApplied:sourceValid&&live.secondaryProgrammeSourceApplied===true,
+        programmeSourceName:sourceId==="0"?"MAIN":sourceValid?source.name:"Source unavailable"}:{})};
   }
   function secondaryOutputRow(snapshot,live) {
     const v=secondaryOutputView(snapshot,live);
     if(!v.split&&v.state==="DISCONNECTED")return null;
+    const custom=v.programmeSourceId&&v.programmeSourceId!=="0";
     return {pair:"STREAM",pins:v.name||"Windows playback endpoint disconnected",
-      role:v.split?"MAIN":"MAIN MIRROR",owners:"MAIN",status:v.state,shared:0};
+      role:custom?"PROGRAMME":v.split?"MAIN":"MAIN MIRROR",
+      owners:custom?v.programmeSourceName:"MAIN",
+      status:custom&&!v.programmeSourceValid?"NEEDS_REMAP":
+        custom&&v.armed&&!v.programmeSourceApplied?"PENDING":v.state,shared:0};
   }
   function physicalOutputOverview(snapshot) {
     const d=snapshot?.device,raw=snapshot?.raw;
@@ -471,6 +544,7 @@
       const logical=logicalPorts.find(p=>[p.left,p.right].some(pin=>pin===left||pin===right));
       const state=applied.length?(d.outputArmed?"LIVE":"MUTED"):
         items.some(p=>p.status==="PENDING")?"PENDING":
+        snapshot.admitted===true&&items.some(p=>p.status==="ASSIGNED_SILENT")?"ASSIGNED_SILENT":
         items.length?"NEEDS_REMAP":logical?"RESERVED":"FREE";
       rows.push({pair:pair(left,right),pins:pins(left,right),
         role:items.length?"EXTERNAL":logical?"LOGICAL":"AVAILABLE",
@@ -500,6 +574,79 @@
   // ACK alone is never physical evidence. Readback must prove that a known
   // control/route actually reached the accepted native graph. No invented UI
   // updates and no optimistic fader/edge commits.
+  // An absolute scalar addresses an entity, not the entire topology. A
+  // revision-independent lease is available only for a verified workspace,
+  // device and surviving channel/edge. Unknown legacy snapshots remain strict.
+  const STABLE_SCALAR_OPS=new Set(["SET_FADER","SET_PAN","SET_MUTE","SET_SOLO",
+    "SET_INPUT_GAIN","SET_WIRE_SUM_GAIN","SET_WIRE_GAIN","SET_SEND_ENABLED"]);
+  function scalarTargetLease(snapshot,operation,id,payload={}){
+    if(!STABLE_SCALAR_OPS.has(operation)||!snapshot?.admitted||snapshot.retained||
+       decimal(snapshot.raw?.workspaceGeneration)===null||
+       !snapshot.graph.capabilities.supportedOps.includes(operation))return null;
+    const ch=snapshot.graph.channels.find(c=>c.id===id);
+    if(!ch)return null;
+    const identity=[snapshot.device.epoch,snapshot.raw.workspaceGeneration,
+      snapshot.raw.mixerSession?.authority??"CHANNEL_ID",snapshot.hardwareConfiguration,
+      snapshot.device.backend,snapshot.device.captureDevice,snapshot.device.playbackDevice,
+      ch.id,ch.role,ch.processingFormat];
+    if(operation==="SET_WIRE_GAIN"||operation==="SET_SEND_ENABLED"){
+      const edges=snapshot.graph.edges.filter(e=>e.edgeId===payload.edgeId);
+      const edge=edges[0];
+      if(edges.length!==1||!edge.enabled||edge.primaryOutput!==false||edge.from!==id)return null;
+      identity.push(edge.edgeId,edge.to,edge.tap);
+    }
+    return JSON.stringify(identity);
+  }
+  // Bounded desired state for click toggles. Keep one unsent value per
+  // admitted entity, plus the currently sent value. The GUI model is never
+  // optimistic and an uncertain sent command is never replayed.
+  function createDesiredToggleQueue(){
+    const queued=new Map();
+    let active=null;
+    const key=(operation,id,edgeId)=>JSON.stringify([operation,id,edgeId??null]);
+    function actual(snapshot,operation,id,edgeId){
+      if(operation==="SET_SEND_ENABLED")
+        return snapshot?.graph?.edges.find(e=>e.edgeId===edgeId&&e.from===id)?.sendEnabled;
+      if(operation!=="SET_MUTE"&&operation!=="SET_SOLO")return undefined;
+      return snapshot?.graph?.channels.find(c=>c.id===id)?.controls?.[
+        operation==="SET_MUTE"?"mute":"solo"];
+    }
+    const valid=(snapshot,edit)=>scalarTargetLease(snapshot,edit.operation,
+      edit.targetChannelId,edit.payload)===edit.lease;
+    function prune(snapshot){
+      for(const [k,e] of queued)if(!valid(snapshot,e))queued.delete(k);
+    }
+    function stage(snapshot,operation,targetChannelId,edgeId){
+      const value=actual(snapshot,operation,targetChannelId,edgeId);
+      const lease=scalarTargetLease(snapshot,operation,targetChannelId,{edgeId});
+      if(typeof value!=="boolean"||lease===null)return false;
+      prune(snapshot);
+      const k=key(operation,targetChannelId,edgeId);
+      const previous=queued.get(k)??(active?.key===k?active:null);
+      const desired=!(previous?.lease===lease?previous.desired:value);
+      const payload=operation==="SET_SEND_ENABLED"?{edgeId,enabled:desired}:
+        {value:desired,enabled:desired};
+      queued.set(k,{key:k,operation,targetChannelId,payload,lease,desired});
+      return true;
+    }
+    function take(snapshot,ready=()=>true){
+      if(active)return null;
+      prune(snapshot);
+      for(const [k,e] of queued){
+        if(!ready(e.operation,e.targetChannelId,e.payload))continue;
+        queued.delete(k);
+        if(actual(snapshot,e.operation,e.targetChannelId,e.payload.edgeId)===e.desired)continue;
+        active=e;return e;
+      }
+      return null;
+    }
+    return Object.freeze({stage,take,prune,
+      finish:()=>{active=null;},
+      clear:()=>{queued.clear();active=null;},
+      hasQueued:()=>queued.size!==0,
+      supersedes:p=>queued.has(key(p.operation,p.targetChannelId,p.payload?.edgeId))});
+  }
+
   function readbackProvesIntent(next, pending) {
     // Also exposed as a pure test/helper API. A rejected/unadmitted native
     // snapshot cannot be used to prove an FX or WIRE command.
@@ -664,6 +811,26 @@
   // UI-only: this routine cannot patch, ARM, create PCM or certify speakers.
   // A novice shortcut is offered only for an empty physical input graph.
   // Do not take over a saved logical input, PLAYER, or authored source.
+  // Presentation only: the existing native hold bit still controls every
+  // authorization. Missing/unknown provenance is a generic hold, never panic.
+  function outputHoldPresentation(raw){
+    if(raw?.operatorOutputMuted!==true)return null;
+    const reason=raw.outputHoldReason;
+    if(reason==="OPERATOR_STOP")return {reason,button:"Resume after emergency stop",
+      warning:"EMERGENCY STOP · MORE → RESUME",action:"Emergency stop active; use More > Resume after emergency stop."};
+    const descriptions={
+      NEW_SESSION:"New project · output held",
+      IO_RESET:"I/O reset · output held",
+      SESSION_ARCHIVED:"Session archived · output held",
+      SAVED_MUTED:"Saved output is muted",
+      CHECKPOINT_RECOVERY:"Recovered checkpoint · output held",
+      BUS_REMAP_FAILED:"Output remap not verified",
+      FX_PLAYBACK_UNVERIFIED:"FX playback not verified"
+    };
+    const text=Object.hasOwn(descriptions,reason)?descriptions[reason]:"Output held";
+    return {reason,button:"Resume audio output",warning:text+" · RESUME",
+      action:text+". Verify Audio I/O, then Resume audio output."};
+  }
   function firstSoundPlan(snapshot) {
     const d=snapshot?.device,g=snapshot?.graph,raw=snapshot?.raw;
     if(!snapshot?.admitted||snapshot.retained||raw?.mixerSession?.authority!=="CHANNEL_ID"||
@@ -708,8 +875,7 @@
     else if(pin && raw===0)nextAction="Selected input is silent; check physical source and input gain.";
     else if(raw===null)nextAction="Capture peak unavailable; do not assume an active source.";
     else if(m4.routeAccepted!==true)nextAction="PATCH CH1 to the selected hardware input.";
-    else if(d.outputArmed!==true)nextAction=snapshot?.raw?.operatorOutputMuted===true?
-      "Emergency stop active; use More > Resume after emergency stop.":
+    else if(d.outputArmed!==true)nextAction=outputHoldPresentation(snapshot?.raw)?.action||
       "Output recovering automatically; if unavailable, check Audio I/O and MAIN route.";
     else if(!mainObserved)nextAction="No MAIN PCM measurement; check routing and output state.";
     else if(main===0)nextAction="MAIN PCM silent; check CH1 fader/MUTE and MASTER MUTE.";
@@ -858,17 +1024,101 @@
     }
   }
 
-  function createController({emit, onStatus=()=>{}, onAccepted=()=>{}}) {
+  // Only a verified pure parallel removal has a known bounded deferred
+  // retirement dependency. A primary OUT, retarget, tap or FX transaction
+  // must keep the original serial contract until its continuity is proved.
+  function removalDependencies(snapshot,p){
+    if(!snapshot?.admitted||snapshot.retained||
+       decimal(snapshot.raw?.workspaceGeneration)===null||
+       p?.operation!=="APPLY_WIRE_TRANSACTION"||
+       !Array.isArray(p.payload?.changes)||!p.payload.changes.length||
+       p.payload.changes.length>256)return null;
+    const removed=new Set();
+    for(const c of p.payload.changes){
+      const matches=snapshot.graph.edges.filter(e=>e.edgeId===c.edgeId);
+      if(c.op!=="REMOVE"||c.from!==p.targetChannelId||matches.length!==1||
+         matches[0].from!==c.from||matches[0].primaryOutput!==false||
+         !matches[0].enabled||removed.has(c.edgeId))return null;
+      removed.add(c.edgeId);
+    }
+    return removed;
+  }
+  function createController({emit, onStatus=()=>{}, onAccepted=()=>{},
+    onIndependentSettled=()=>{}, canRebaseScalar=()=>true}) {
     if (typeof emit !== "function") throw Error("Native emitter required");
     let current = null, pending = null, lastRequest = 0, lastError = "NATIVE_NOT_SUBSCRIBED";
+    // One native authority and one accepted snapshot. The independent
+    // correlation exists ONLY while a pure SEND removal awaits its receipt.
+    // No additional worker, polling, unbounded ledger or relaxed revisions.
+    let independent=null, independentRefresh=false;
     let sessionCounter = 0;
     // Per-WebView-session token. Never claim cryptographic authentication.
     const session = "m2-" + Date.now().toString(36) + "-" +
       Math.floor(Math.random() * 0x100000000).toString(36);
-    const state = () => ({current, pending:pending && {requestId:pending.requestId,operation:pending.operation},
+    const summary=p=>p&&{requestId:p.requestId,operation:p.operation};
+    const state = () => ({current, pending:summary(pending||independent),
+      primaryPending:summary(pending),independentPending:summary(independent),
       lastError, accepted:!!current?.admitted});
+    function canDispatchScalar(operation,id,payload={}){
+      if(independent||independentRefresh)return false;
+      if(!pending)return true; // original serial validation still applies
+      if(pending.ack||pending.rebase||!STABLE_SCALAR_OPS.has(operation)||
+         !scalarTargetLease(current,operation,id,payload))return false;
+      const removed=pending.removingEdges;
+      if(!removed)return false;
+      if(operation==="SET_WIRE_GAIN"||operation==="SET_SEND_ENABLED")
+        return !removed.has(payload.edgeId);
+      if(operation==="SET_WIRE_SUM_GAIN")
+        return current.graph.edges.some(e=>e.enabled&&e.to===id&&!removed.has(e.edgeId));
+      return true;
+    }
     const notify = () => onStatus(state());
     function subscribe() { emit("arMixConsoleSubscribe",{schemaVersion:6,requestId:session+"-sub-"+(++sessionCounter)}); }
+    function finishIndependent(error,refresh=false){
+      const p=independent;
+      independent=null;independentRefresh=refresh;
+      if(p)onIndependentSettled(p,error);
+      if(refresh)subscribe();
+    }
+    function independentSnapshotReady(next){
+      const p=independent, bound=p?.rebase||p?.ack;
+      return !!bound&&cmp(next.graph.revision,bound.graphRevision)>=0&&
+        cmp(next.graph.rosterRevision,bound.rosterRevision)>=0;
+    }
+    // The same stable lease and exact effect proof used by the serial
+    // path. A structural ACK cannot settle this request (or vice versa).
+    // Only a definite native pre-mutation stale rejection permits rebase.
+    function acceptSnapshot(next,confirmed){
+      current=next;independentRefresh=false;
+      let scalarConfirmed=null, scalarOutcome=null, retry=null;
+      const p=independent;
+      if(p){
+        if(scalarTargetLease(next,p.operation,p.targetChannelId,p.payload)!==p.scalarLease){
+          scalarOutcome="STALE_SCALAR_TARGET";
+        }else if(independentSnapshotReady(next)){
+          if(p.rebase){
+            if(!canRebaseScalar(p))scalarOutcome="STALE_NATIVE_CONTROL_REVISION";
+            else{
+              p.requestId=session+"-"+(++lastRequest);
+              p.baseGraphRevision=next.graph.revision;p.baseRosterRevision=next.graph.rosterRevision;
+              p.rebase=null;p.rebased=true;
+              retry={requestId:p.requestId,deviceEpoch:p.deviceEpoch,
+                baseGraphRevision:p.baseGraphRevision,baseRosterRevision:p.baseRosterRevision,
+                operation:p.operation,targetChannelId:p.targetChannelId,payload:p.payload};
+            }
+          }else{
+            scalarOutcome=readbackProvesIntent(next,p)?"ACCEPTED_READBACK":"ACK_READBACK_EFFECT_MISMATCH";
+            if(scalarOutcome==="ACCEPTED_READBACK")scalarConfirmed=p;
+          }
+        }
+      }
+      if(scalarOutcome)independent=null; // release before publishing accepted readback
+      if(confirmed&&scalarConfirmed)onAccepted(next,confirmed,scalarConfirmed);
+      else if(confirmed||scalarConfirmed)onAccepted(next,confirmed||scalarConfirmed);
+      else onAccepted(next);
+      if(scalarOutcome)onIndependentSettled(p,scalarOutcome);
+      if(retry)emit("arMixConsoleIntent",retry);
+    }
     function onSnapshot(raw) {
       const next = normalizeSnapshot(raw);
       if (!next) { lastError="INVALID_NATIVE_SNAPSHOT";notify();return false; }
@@ -903,13 +1153,55 @@
             current.raw?.mixerSession?.authority;
         const physicalStale=epochCompare!==0||next.retained||
           next.hardwareConfiguration!==current.hardwareConfiguration;
-        if (pending && (workspaceChanged||physicalStale||authorityChanged)) {
+        if ((pending||independent||independentRefresh) &&
+            (workspaceChanged||physicalStale||authorityChanged)) {
+          if(independent)finishIndependent("STALE_SCALAR_TARGET");
+          independentRefresh=false;
           pending=null;
           // Preserve existing NEEDS_REMAP/physical-error contracts even if
           // their PCM authority also changes. Distinguish only a pure
           // same-device ChannelId → M4/UNADMITTED owner switch.
           lastError=physicalStale?"STALE_DEVICE":authorityChanged?"STALE_NATIVE_AUTHORITY":"STALE_WORKSPACE";
         }
+      }
+      // Before the structural receipt, ONLY same-topology readback may
+      // advance a scalar. Never reveal a new graph on an unrelated ACK.
+      if(pending?.removingEdges&&
+         next.graph.revision===pending.baseGraphRevision&&
+         next.graph.rosterRevision===pending.baseRosterRevision&&
+         (independentSnapshotReady(next)||independentRefresh)){
+        acceptSnapshot(next);return true;
+      }
+      // Once the structural request is terminal, the independent scalar
+      // still owns its original receipt/deadline. Do not admit another
+      // primary transaction or use a pre-ACK snapshot as scalar proof.
+      if(!pending&&independent&&!independentSnapshotReady(next)&&
+         scalarTargetLease(next,independent.operation,independent.targetChannelId,
+           independent.payload)===independent.scalarLease)return true;
+      if(pending?.rebase){
+        const p=pending, min=p.rebase;
+        // A definite native pre-application rejection, not a lost ACK or
+        // optimistic retry. Wait for an installed graph at least as new as
+        // the rejecting producer; keep the original end-to-end timeout.
+        if(cmp(next.graph.revision,min.graphRevision)<0||
+           cmp(next.graph.rosterRevision,min.rosterRevision)<0)return true;
+        if(scalarTargetLease(next,p.operation,p.targetChannelId,p.payload)!==p.scalarLease||
+           !canRebaseScalar(p)){
+          pending=null;lastError="STALE_NATIVE_CONTROL_REVISION";
+          acceptSnapshot(next);notify();return true;
+        }
+        p.requestId=session+"-"+(++lastRequest);
+        p.baseGraphRevision=next.graph.revision;
+        p.baseRosterRevision=next.graph.rosterRevision;
+        p.rebase=null;p.rebased=true;
+        lastError="PENDING_NATIVE_ACK";
+        // The old command was rejected, so this snapshot is authoritative
+        // independently of the new command. Keep other controls serialized.
+        acceptSnapshot(next);
+        emit("arMixConsoleIntent",{requestId:p.requestId,deviceEpoch:p.deviceEpoch,
+          baseGraphRevision:p.baseGraphRevision,baseRosterRevision:p.baseRosterRevision,
+          operation:p.operation,targetChannelId:p.targetChannelId,payload:p.payload});
+        notify();return true;
       }
       if (pending && !pending.ack) {
         // Unsolicited snapshot must never repaint an un-ACKed local edit.
@@ -923,15 +1215,22 @@
         const ack=pending.ack;
         if (next.device.epoch !== ack.deviceEpoch) {
           pending=null;lastError="STALE_DEVICE";
-        } else if (next.graph.revision === ack.graphRevision &&
-                   next.graph.rosterRevision === ack.rosterRevision) {
-          if (!readbackProvesIntent(next,pending)) {
+        } else if ((next.graph.revision === ack.graphRevision &&
+                    next.graph.rosterRevision === ack.rosterRevision) ||
+                   (pending.scalarLease!==null &&
+                    cmp(next.graph.revision,ack.graphRevision)>=0 &&
+                    cmp(next.graph.rosterRevision,ack.rosterRevision)>=0 &&
+                    scalarTargetLease(next,pending.operation,pending.targetChannelId,pending.payload)===pending.scalarLease &&
+                    readbackProvesIntent(next,pending))) {
+          if ((pending.scalarLease!==null&&
+               scalarTargetLease(next,pending.operation,pending.targetChannelId,pending.payload)!==pending.scalarLease)||
+              !readbackProvesIntent(next,pending)) {
             pending=null;lastError="ACK_READBACK_EFFECT_MISMATCH";
             subscribe();notify();return false;
           }
           const confirmed=pending;
           pending=null;lastError="ACCEPTED_READBACK";
-          current=next;onAccepted(next,confirmed);
+          acceptSnapshot(next,confirmed);
           notify();return true;
         } else if (cmp(next.graph.revision,ack.graphRevision) > 0 ||
                    (cmp(next.graph.revision,ack.graphRevision) === 0 &&
@@ -943,7 +1242,7 @@
       // No local optimistic edit: existing accepted UI projection is frozen
       // until its exact matching native readback arrives.
       if (!pending || !pending.ack) {
-        current=next;onAccepted(next);
+        acceptSnapshot(next);
       }
       notify();return true;
     }
@@ -951,6 +1250,9 @@
     // observable controller status as a native rejection, without emitting
     // an intent, changing the accepted graph, or stranding a pending request.
     const refuseIntent = error => {
+      // A refused competing edit must not replace the structural receipt's
+      // status or reset recovery while a separate scalar owns its receipt.
+      if(independent||pending?.removingEdges)return {ok:false,error};
       lastError=error;notify();
       return {ok:false,error};
     };
@@ -958,7 +1260,10 @@
       if (!current || !current.admitted || !current.graph.capabilities.supportedOps.includes(operation)) {
         return refuseIntent("UNSUPPORTED_OR_UNADMITTED");
       }
-      if (pending) return refuseIntent("PENDING_NATIVE_ACK");
+      const concurrent=!!pending;
+      if ((pending||independent||independentRefresh)&&
+          !canDispatchScalar(operation,targetChannelId,payload))
+        return refuseIntent("PENDING_NATIVE_ACK");
       if (decimal(targetChannelId) === null || !current.graph.channels.some(ch => ch.id === targetChannelId)) {
         return refuseIntent("UNKNOWN_CHANNEL_ID");
       }
@@ -1009,20 +1314,58 @@
         baseGraphRevision:current.graph.revision,
         baseRosterRevision:current.graph.rosterRevision,
         operation,targetChannelId,payload};
-      pending={requestId,operation,targetChannelId,payload,wireIdentity,fxExpected,
+      const command={requestId,operation,targetChannelId,payload,wireIdentity,fxExpected,
+        originalRequestId:requestId,rebased:false,rebase:null,
+        scalarLease:scalarTargetLease(current,operation,targetChannelId,payload),
         originalPrimaryOutId:current.graph.channels.find(
           ch=>ch.id===targetChannelId)?.primaryOutId||null,
         deviceEpoch:msg.deviceEpoch,baseGraphRevision:msg.baseGraphRevision,
         baseRosterRevision:msg.baseRosterRevision,ack:null};
+      if(concurrent){
+        independent=command;
+        emit("arMixConsoleIntent",msg);return {ok:true,requestId};
+      }
+      if(operation==="APPLY_WIRE_TRANSACTION")
+        command.removingEdges=removalDependencies(current,command);
+      pending=command;
       lastError="PENDING_NATIVE_ACK";
       emit("arMixConsoleIntent",msg);notify();return {ok:true,requestId};
     }
+    function onIndependentAck(raw){
+      const p=independent;
+      if(!p||p.ack||p.rebase||!fields(raw,["requestId","status","deviceEpoch",
+          "graphRevision","rosterRevision","errorCode"]))return false;
+      if([raw.deviceEpoch,raw.graphRevision,raw.rosterRevision].some(x=>decimal(x)===null)){
+        finishIndependent("INVALID_NATIVE_ACK",true);return false;
+      }
+      if(raw.deviceEpoch!==p.deviceEpoch||raw.deviceEpoch!==current?.device.epoch){
+        finishIndependent("STALE_DEVICE",true);return false;
+      }
+      if(raw.status!=="ACCEPTED"||raw.errorCode!=="NONE"){
+        if(raw.status==="REJECTED"&&raw.errorCode==="STALE_NATIVE_CONTROL_REVISION"&&
+           !p.rebased&&canRebaseScalar(p)&&
+           cmp(raw.graphRevision,p.baseGraphRevision)>=0&&
+           cmp(raw.rosterRevision,p.baseRosterRevision)>=0&&
+           (raw.graphRevision!==p.baseGraphRevision||raw.rosterRevision!==p.baseRosterRevision)){
+          p.rebase={graphRevision:raw.graphRevision,rosterRevision:raw.rosterRevision};
+          subscribe();return true;
+        }
+        finishIndependent(typeof raw.errorCode==="string"?raw.errorCode:"NATIVE_REJECTED",true);
+        return false;
+      }
+      if(cmp(raw.graphRevision,p.baseGraphRevision)<0||cmp(raw.rosterRevision,p.baseRosterRevision)<0){
+        finishIndependent("STALE_NATIVE_ACK",true);return false;
+      }
+      p.ack={deviceEpoch:raw.deviceEpoch,graphRevision:raw.graphRevision,rosterRevision:raw.rosterRevision};
+      subscribe();return true;
+    }
     function onAck(raw) {
+      if(independent&&raw?.requestId===independent.requestId)return onIndependentAck(raw);
       // G-MV21: the first correlated native ACK owns this request's proof
       // lease. A duplicate positive, negative or malformed ACK cannot
       // overwrite its graph revision, demand another subscribe, or reject
       // a command already waiting for independent installed PCM readback.
-      if (pending?.ack) return false;
+      if (pending?.ack||pending?.rebase) return false;
       if (!pending || !fields(raw,["requestId","status","deviceEpoch","graphRevision","rosterRevision","errorCode"]) ||
           typeof raw.requestId !== "string" || raw.requestId !== pending.requestId) return false;
       if ([raw.deviceEpoch,raw.graphRevision,raw.rosterRevision].some(x=>decimal(x)===null)) {
@@ -1033,6 +1376,17 @@
         pending=null;lastError="STALE_DEVICE";subscribe();notify();return false;
       }
       if (raw.status !== "ACCEPTED" || raw.errorCode !== "NONE") {
+        // The translator checks revisions BEFORE executing any mutation.
+        // Only this explicit negative ACK can authorize one bounded rebase.
+        // Do not retry ambiguous, timeout, device, FX or topology failures.
+        if(raw.status==="REJECTED"&&raw.errorCode==="STALE_NATIVE_CONTROL_REVISION"&&
+           pending.scalarLease!==null&&!pending.rebased&&canRebaseScalar(pending)&&
+           cmp(raw.graphRevision,pending.baseGraphRevision)>=0&&
+           cmp(raw.rosterRevision,pending.baseRosterRevision)>=0&&
+           (raw.graphRevision!==pending.baseGraphRevision||raw.rosterRevision!==pending.baseRosterRevision)){
+          pending.rebase={graphRevision:raw.graphRevision,rosterRevision:raw.rosterRevision};
+          lastError="PENDING_SCALAR_REFRESH";notify();subscribe();return true;
+        }
         lastError=typeof raw.errorCode==="string"?raw.errorCode:"NATIVE_REJECTED";
         pending=null;subscribe();notify();return false;
       }
@@ -1048,11 +1402,14 @@
       return true;
     }
     function expire(requestId) {
-      if (!pending || pending.requestId!==requestId) return false;
+      if(independent&&(independent.requestId===requestId||independent.originalRequestId===requestId)){
+        finishIndependent("NATIVE_ACK_OR_READBACK_TIMEOUT",true);return true;
+      }
+      if (!pending || (pending.requestId!==requestId&&pending.originalRequestId!==requestId)) return false;
       pending=null;lastError="NATIVE_ACK_OR_READBACK_TIMEOUT";
       subscribe();notify();return true;
     }
-    return Object.freeze({subscribe,onSnapshot,onAck,intent,state,expire});
+    return Object.freeze({subscribe,onSnapshot,onAck,intent,state,expire,canDispatchScalar});
   }
 
   // Native health strip, explicitly separated from process/DSP authority.
@@ -1209,12 +1566,17 @@
     const rate=finite(live.rate);
     const ms=samples=>integer(samples)!==null&&rate>0?
       (1000*samples/rate).toFixed(2)+" ms":null;
+    const range=(earliest,latest)=>{
+      const end=ms(latest);
+      return end&&integer(earliest)!==null&&earliest>=0&&earliest<latest?
+        ms(earliest)+" – "+end:end;
+    };
     const latency=live.nativeLatencyPlanValid===true?Object.freeze({
-      main:ms(live.nativeLatencyPlanAlignedSamples),
+      main:range(live.nativeLatencyPlanMainEarliestSamples,live.nativeLatencyPlanAlignedSamples),
       monitor:live.nativeLatencyPlanHasMonitor===true?
-        ms(live.nativeLatencyPlanMonitorOutputSamples):null,
-      policy:live.nativeLatencyPlanMonitorPolicy==="INDEPENDENT_MONITOR"?
-        "Independent singer monitor":"Globally aligned",
+        range(live.nativeLatencyPlanMonitorEarliestSamples,live.nativeLatencyPlanMonitorOutputSamples):null,
+      policy:live.nativeLatencyPlanMainIndependent===true?"MAIN live-first":live.nativeLatencyPlanMainIndependent===false?"MAIN aligned":"MAIN policy unavailable",
+      monitorPolicy:live.nativeLatencyPlanHasMonitor===true?(live.nativeLatencyPlanMonitorIndependent===true?"MONITOR independent":live.nativeLatencyPlanMonitorIndependent===false?"MONITOR aligned":"MONITOR policy unavailable"):null,
       largest:ms(live.nativeMaxInsertLatencySamples),
       largestName:typeof live.nativeMaxInsertLatencyName==="string"?
         live.nativeMaxInsertLatencyName.slice(0,90):"",
@@ -1250,8 +1612,8 @@
   }
 
   return Object.freeze({smartPerformanceView,footerHealthFromLive,decimal,cmp,normalizeSnapshot,
-    nativeHardwareConfiguration,selectNativeReadModel,readbackProvesIntent,
-    logicalReadbackProves,firstSoundPlan,diagnoseFirstSound,createController,
+    nativeHardwareConfiguration,selectNativeReadModel,readbackProvesIntent,scalarTargetLease,createDesiredToggleQueue,
+    logicalReadbackProves,firstSoundPlan,diagnoseFirstSound,outputHoldPresentation,createController,
     validPresentationName,validPresentationColor,validPresentationIcon,
-    operatorMessage,physicalOutputOverview,secondaryMixMode,secondaryMonitorStarter,secondaryOutputSelection,mainMonitorPreference,secondaryOutputView,secondaryOutputRow,secondaryOutputSettlement,monitorTimingView});
+    operatorMessage,physicalOutputOverview,nativePflView,secondaryMixMode,secondaryMonitorStarter,secondaryOutputSelection,mainMonitorPreference,secondaryOutputView,secondaryOutputRow,secondaryOutputSettlement,monitorTimingView});
 });

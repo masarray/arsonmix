@@ -2,6 +2,7 @@
 #pragma once
 #include "ChannelEq.h"
 #include "FxSpsc.h"
+#include "NativeMidiScalarOwner.h"
 #include "../core/RealtimeNativeFxControl.h"
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <array>
@@ -18,7 +19,7 @@ namespace armix::builtin_fx {
 template<class T,std::size_t Capacity> using EqSpsc=FxSpsc<T,Capacity>;
 
 class ChannelEqProcessor final : public juce::AudioProcessor,
-    public armix::mixer::RealtimeNativeFxControl {
+    public armix::mixer::RealtimeNativeFxControl, public NativeMidiScalarOwner {
 public:
     static constexpr const char* catalogIdentity="armix.builtin.channel-eq.v1";
     struct Completion {
@@ -86,7 +87,7 @@ public:
     void consumeRealtimeEdits() noexcept override {
         Edit next;
         if(!ready_||!completion_.canPush()||!queued_.pop(next))return;
-        const bool ok=eq_.applyPreparedBand(next.prepared);
+        const bool ok=(!next.fence||next.fence->load(std::memory_order_acquire)==next.generation)&&eq_.applyPreparedBand(next.prepared);
         completion_.push({next.requestId,
             static_cast<std::uint8_t>(next.prepared.index),next.prepared.band,ok});
     }
@@ -94,20 +95,100 @@ public:
     // Control-thread only. Compiles coefficients off realtime, then publishes
     // one bounded block-boundary command. Queued is NOT DSP-applied.
     bool queueBand(std::size_t index,const Band& band,std::uint64_t id) noexcept {
+        if(midiPending())return false;
+        return submitBand(index,band,id,nullptr,0);
+    }
+private:
+    bool submitBand(std::size_t index,const Band& band,std::uint64_t id,const std::atomic<uint64_t>* fence,uint64_t generation) noexcept {
         if(!ready_||!id||index>=ChannelEq::bandCount)return false;
-        Edit e;e.requestId=id;
+        Edit e;e.requestId=id;e.fence=fence;e.generation=generation;
         if(!ChannelEq::prepareBandEdit(index,band,rate_,e.prepared))
             return false;
         return trackControlEdit(queued_.push(e));
     }
     // Control-thread only, after a callback completion: accepted_ is never
     // accessed by processBlock, so Show/GUI reads cannot race DSP histories.
+public:
     bool pollCompletion(Completion& result) noexcept {
         if(!completion_.pop(result))return false;
         if(result.applied&&result.bandIndex<accepted_.size())
             accepted_[result.bandIndex]=result.band;
-        return settleControlEdit(true);
+        (void)settleControlEdit(true);
+        if(settleMidiScalar(result.requestId,result.applied))return false;
+        return true;
     }
+    size_t midiCount()const noexcept override{return ChannelEq::bandCount*5;}
+    bool midiNativeReady()const noexcept override{return isReady();}
+    bool midiNativeQuiescent()const noexcept override{return stateSnapshotQuiescent();}
+    std::optional<MidiScalarSpec> midiSpec(size_t i)const noexcept override{
+        static constexpr std::array<MidiScalarSpec,40> specs{{
+            {"hpf.enabled","HPF · Enable",0,1,false,2},
+            {"hpf.frequency","HPF · Frequency",20,20000,true,0},
+            {"hpf.gain","HPF · Gain",-18,18,false,0},
+            {"hpf.q","HPF · Q",0.2,12,true,0},
+            {"hpf.slope","HPF · Slope",12,24,false,2},
+            {"low-shelf.enabled","Low shelf · Enable",0,1,false,2},
+            {"low-shelf.frequency","Low shelf · Frequency",20,20000,true,0},
+            {"low-shelf.gain","Low shelf · Gain",-18,18,false,0},
+            {"low-shelf.q","Low shelf · Q",0.2,12,true,0},
+            {"low-shelf.slope","Low shelf · Slope",12,24,false,2},
+            {"peq-1.enabled","PEQ 1 · Enable",0,1,false,2},
+            {"peq-1.frequency","PEQ 1 · Frequency",20,20000,true,0},
+            {"peq-1.gain","PEQ 1 · Gain",-18,18,false,0},
+            {"peq-1.q","PEQ 1 · Q",0.2,12,true,0},
+            {"peq-1.slope","PEQ 1 · Slope",12,24,false,2},
+            {"peq-2.enabled","PEQ 2 · Enable",0,1,false,2},
+            {"peq-2.frequency","PEQ 2 · Frequency",20,20000,true,0},
+            {"peq-2.gain","PEQ 2 · Gain",-18,18,false,0},
+            {"peq-2.q","PEQ 2 · Q",0.2,12,true,0},
+            {"peq-2.slope","PEQ 2 · Slope",12,24,false,2},
+            {"peq-3.enabled","PEQ 3 · Enable",0,1,false,2},
+            {"peq-3.frequency","PEQ 3 · Frequency",20,20000,true,0},
+            {"peq-3.gain","PEQ 3 · Gain",-18,18,false,0},
+            {"peq-3.q","PEQ 3 · Q",0.2,12,true,0},
+            {"peq-3.slope","PEQ 3 · Slope",12,24,false,2},
+            {"peq-4.enabled","PEQ 4 · Enable",0,1,false,2},
+            {"peq-4.frequency","PEQ 4 · Frequency",20,20000,true,0},
+            {"peq-4.gain","PEQ 4 · Gain",-18,18,false,0},
+            {"peq-4.q","PEQ 4 · Q",0.2,12,true,0},
+            {"peq-4.slope","PEQ 4 · Slope",12,24,false,2},
+            {"high-shelf.enabled","High shelf · Enable",0,1,false,2},
+            {"high-shelf.frequency","High shelf · Frequency",20,20000,true,0},
+            {"high-shelf.gain","High shelf · Gain",-18,18,false,0},
+            {"high-shelf.q","High shelf · Q",0.2,12,true,0},
+            {"high-shelf.slope","High shelf · Slope",12,24,false,2},
+            {"lpf.enabled","LPF · Enable",0,1,false,2},
+            {"lpf.frequency","LPF · Frequency",20,20000,true,0},
+            {"lpf.gain","LPF · Gain",-18,18,false,0},
+            {"lpf.q","LPF · Q",0.2,12,true,0},
+            {"lpf.slope","LPF · Slope",12,24,false,2},
+        }};
+        if(i>=specs.size())return {};
+        const bool cut=i/5==0||i/5==7;
+        if((cut&&i%5==2)||(!cut&&i%5==4))return {};
+        auto spec=specs[i];
+        if(i%5==1)spec.high=std::min(20000.,rate_*.45);
+        if(spec.high<=spec.low)return {};
+        return spec;
+    }
+    double midiRaw(size_t i)const noexcept override{
+        if(i>=midiCount())return 0;
+        const auto& b=accepted_[i/5];
+        switch(i%5){case 0:return b.enabled?1.:0.;case 1:return b.frequencyHz;
+            case 2:return b.gainDb;case 3:return b.q;case 4:return b.slope==Slope::db24?24.:12.;}
+        return 0;
+    }
+    void serviceMidiScalar()noexcept override{if(midiPending()){Completion ignored{};(void)pollCompletion(ignored);}}
+protected:
+    bool midiSubmit(size_t i,double raw,uint64_t request,const std::atomic<uint64_t>* fence,uint64_t generation)noexcept override{
+        if(!midiSpec(i))return false;
+        auto b=accepted_[i/5];
+        switch(i%5){case 0:b.enabled=raw>=.5;break;case 1:b.frequencyHz=static_cast<float>(raw);break;
+            case 2:b.gainDb=static_cast<float>(raw);break;case 3:b.q=static_cast<float>(raw);break;
+            case 4:b.slope=raw>=18?Slope::db24:Slope::db12;break;}
+        return submitBand(i/5,b,request,fence,generation);
+    }
+public:
     std::array<Band,ChannelEq::bandCount> acceptedBands() const noexcept {
         return accepted_; // CONTROL thread ONLY
     }
@@ -191,7 +272,7 @@ public:
     }
 
 private:
-    struct Edit {std::uint64_t requestId=0;ChannelEq::PreparedBandEdit prepared{};};
+    struct Edit {std::uint64_t requestId=0;ChannelEq::PreparedBandEdit prepared{};const std::atomic<uint64_t>* fence=nullptr;uint64_t generation=0;};
     ChannelEq eq_{};
     EqSpsc<Edit,32> queued_{};
     EqSpsc<Completion,32> completion_{};

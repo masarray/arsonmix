@@ -8,10 +8,16 @@
 #include <memory>
 #include <chrono>
 #include <string>
+#include <cstdlib>
 
 int main(int argc,char** argv) {
     using Isolation=armix::vst::ScanIsolation;
     using Outcome=Isolation::Outcome;
+    if(argc==3 && std::string(argv[1])=="--fixture-device-interrupt") {
+        armix::startup::StartupDeviceOpenGuard guard(juce::File(juce::String::fromUTF8(argv[2])));
+        if(!guard.arm())return 2;
+        std::_Exit(77);
+    }
     if(argc==2 && std::string(argv[1])=="--fixture-ok")return 0;
     if(argc==2 && std::string(argv[1])=="--fixture-fail")return 7;
     if(argc==2 && std::string(argv[1])=="--fixture-hang") {
@@ -32,6 +38,21 @@ int main(int argc,char** argv) {
     // arguments without opening the mixer or running the updater.
     if(argc==2) {
         assert(Isolation::launchAndWait({juce::String::fromUTF8(argv[1]),Isolation::workerFlag},5000)==Outcome::failed);
+#if defined(_WIN32)
+        // Production executable, not the standalone worker fixture. A
+        // malformed or orphaned runtime request must exit before normal UI.
+        const auto app=juce::String::fromUTF8(argv[1]);
+        for (const auto& args : {juce::StringArray{app,"--arsonmix-vst3-runtime-worker"},
+                                juce::StringArray{app,"--arsonmix-vst3-runtime-worker","invalid"},
+                                juce::StringArray{app,"--arsonmix-vst3-runtime-worker",
+                                    juce::Uuid().toString().removeCharacters("-{}")}}) {
+            juce::ChildProcess child;
+            assert(child.start(args,0));
+            const bool exited=child.waitForProcessToFinish(5000);
+            if (!exited) (void)child.kill();
+            assert(exited && child.getExitCode()==2);
+        }
+#endif
     }
     using armix::vst::DescriptionCache;
     DescriptionCache::Descriptions shell;
@@ -90,6 +111,34 @@ int main(int argc,char** argv) {
     assert(retryAfterCrash.arm());
     assert(retryAfterCrash.complete());
     assert(session.loadFileAsString()=="PRESERVE_USER_SESSION");
+    // Actual process termination while a physical open is outstanding.
+    const auto deviceRoot=temp.getChildFile("device-journal");
+    assert(deviceRoot.createDirectory().wasOk());
+    const auto profile=deviceRoot.getChildFile("audio-devices.xml");
+    assert(profile.replaceWithText("ORIGINAL_PROFILE"));
+    juce::ChildProcess deviceChild;
+    assert(deviceChild.start(juce::StringArray{self,"--fixture-device-interrupt",
+        deviceRoot.getFullPathName()},0));
+    assert(deviceChild.waitForProcessToFinish(10000)&&deviceChild.getExitCode()==77);
+    {
+        armix::startup::StartupDeviceOpenGuard blocked(deviceRoot);
+        assert(blocked.interrupted()&&!blocked.arm());
+        assert(profile.loadFileAsString()=="ORIGINAL_PROFILE");
+        assert(session.loadFileAsString()=="PRESERVE_USER_SESSION");
+    } // an ordinary recovery visit cannot erase evidence
+    armix::startup::StartupDeviceOpenGuard explicitApply(deviceRoot);
+    assert(explicitApply.interrupted());
+    const auto pending=deviceRoot.getChildFile("startup-device-open.pending");
+    const auto interruptedEvidence=pending.loadFileAsString();
+    assert(explicitApply.armExplicitRetry()&&pending.loadFileAsString()==interruptedEvidence);
+    assert(!explicitApply.arm()); // automatic still blocked during explicit retry
+    assert(profile.replaceWithText("VERIFIED_REPLACEMENT"));
+    assert(explicitApply.complete()&&!explicitApply.interrupted());
+    assert(explicitApply.arm()&&explicitApply.complete()); // returned open, even failure
+    assert(explicitApply.armExplicitRetry()&&explicitApply.interrupted());
+    assert(!explicitApply.arm()&&explicitApply.complete());
+    assert(deviceRoot.getChildFile("startup-device-open.pending").createDirectory().wasOk());
+    assert(explicitApply.interrupted()&&!explicitApply.arm()&&!explicitApply.armExplicitRetry()&&!explicitApply.complete());
     // Machine-local quarantine survives a new object/process and is keyed
     // by module identity. A changed file can be scanned again.
     const auto module=temp.getChildFile("Synthetic plugin.vst3");

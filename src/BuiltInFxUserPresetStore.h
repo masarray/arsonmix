@@ -5,6 +5,7 @@
 #include "AntiNoizPortableSettings.h"
 #include "../engine/builtin_fx/vocal_delay/PortablePreset.h"
 #include "../engine/builtin_fx/LimiterCore.h"
+#include "../engine/builtin_fx/harmony_v2/HarmonyV2Preset.h"
 #include <juce_core/juce_core.h>
 #include <juce_cryptography/juce_cryptography.h>
 #include <algorithm>
@@ -38,6 +39,7 @@ public:
         if(catalog=="armix.builtin.limiter.v1")return "limiter";
         if(catalog=="armix.builtin.anti-noiz.v1")return "anti-noiz";
         if(catalog=="armix.builtin.arson-harmony.v1")return "harmonice";
+        if(catalog=="armix.builtin.harmony-v2.v1")return "harmony-v2";
         if(catalog=="armix.builtin.vocal-throw.v1")return "vocal-throw";
         if(catalog=="armix.builtin.vocal-delay.v2")return "vocal-delay";
         if(catalog=="armix.builtin.de-ezzer.v1")return "de-ezzer";
@@ -86,6 +88,10 @@ public:
 
     static bool validateSettings(const juce::String& catalog,const juce::var& settings) {
         if(!settings.isObject()||effectFolder(catalog).isEmpty())return false;
+        if(catalog=="armix.builtin.harmony-v2.v1"){
+            arsonmix::harmony_v2::ParameterValues v{};
+            return arsonmix::harmony_v2::PortablePreset::decode(settings,v);
+        }
         if(catalog=="armix.builtin.limiter.v1"){
             if(!containsOnly(settings,{"gainDb","ceilingDb","releaseMs","style","autoRelease"})||
                 !number(settings,"gainDb",-12,18)||!number(settings,"ceilingDb",-24,0)||

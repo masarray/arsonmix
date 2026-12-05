@@ -123,6 +123,7 @@ def exercise(browser,out,width,height,tap,close_reference):
     page.locator("#sofToggle").click()
     page.locator("#sofTarget").select_option(label="AUX A")
     strip=page.locator('#tracks .strip[data-id="1"]')
+    assert strip.locator(".sof-view-body").evaluate("""e=>{const s=getComputedStyle(e);return s.backgroundImage.includes('data:image/png;base64,')&&s.backgroundSize.includes('256px 128px')&&s.boxShadow.split('inset').length===4;}"""),"SOF must share recessed brushed gain pocket"
     pre=strip.get_by_role("button",name="Assign PRE send")
     post=strip.get_by_role("button",name="Assign POST send")
     assert pre.is_enabled() and post.is_enabled()
@@ -160,7 +161,8 @@ def exercise(browser,out,width,height,tap,close_reference):
     page.locator("#pluginsButton").click()
     manager=page.locator("#pluginBrowser")
     assert manager.is_visible()
-    assert manager.locator(".plugin-results").evaluate("e=>getComputedStyle(e).backgroundColor")=="rgb(20, 38, 48)"
+    assert manager.locator(".plugin-results").evaluate("e=>getComputedStyle(e).backgroundColor")=="rgb(23, 26, 28)"
+    assert manager.evaluate("""e=>{const s=getComputedStyle(e),b=getComputedStyle(document.querySelector('#tracks .strip'));return s.backgroundImage===b.backgroundImage&&s.backgroundColor===b.backgroundColor&&s.backgroundSize===b.backgroundSize;}"""),"Plugin Manager must share exact mixer chassis"
     page.screenshot(path=f"v6-plugin-manager-initial-{width}.png")
     assert manager.locator("#pluginScan").evaluate("e=>getComputedStyle(e).backgroundImage")=="none"
     manager.locator("#pluginSearch").fill("zzzz-no-match")
@@ -216,7 +218,25 @@ def exercise(browser,out,width,height,tap,close_reference):
     expect(folder_list.get_by_role("listitem").nth(0)).to_contain_text("System")
     expect(folder_list.get_by_role("listitem").nth(1)).to_contain_text("Custom · Unavailable")
     remove=folder_list.get_by_role("button",name=f"Remove scan folder {custom_path}")
-    assert folder_list.get_by_role("button").count()==1
+    assert folder_list.get_by_role("button").count()==2
+    toggle=folder_list.get_by_role("button",name=f"Disable system scan folder {default_path}")
+    toggle.click()
+    assert page.evaluate("()=>window.__events.filter(e=>e.payload?.action==='setSystemScanFolderEnabled').at(-1).payload.enabled") is False
+    assert toggle.is_visible(),"wait for native system folder readback"
+    disabled_folders=[{**folders[0],"enabled":False},folders[1]]
+    emit(page,"arMixCatalog",{"items":[],"scanPaths":disabled_folders})
+    expect(folder_list.get_by_role("listitem").nth(0)).to_contain_text("System · Disabled")
+    folder_list.get_by_role("button",name=f"Enable system scan folder {default_path}").click()
+    assert page.evaluate("()=>window.__events.filter(e=>e.payload?.action==='setSystemScanFolderEnabled').at(-1).payload.enabled") is True
+    restore=manager.locator("#pluginRestoreScanFolders")
+    restore.click()
+    restore_dialog=page.get_by_role("dialog",name="Restore scan folders")
+    restore_dialog.get_by_role("button",name="Cancel").click()
+    assert not page.evaluate("()=>window.__events.some(e=>e.payload?.action==='restoreScanFolders')")
+    restore.click()
+    restore_dialog.get_by_role("button",name="Restore Defaults",exact=True).click()
+    assert page.evaluate("()=>window.__events.some(e=>e.payload?.action==='restoreScanFolders')")
+    assert folder_list.get_by_role("listitem").count()==2,"wait for native restore readback"
     remove.click()
     confirmation=page.get_by_role("dialog",name="Remove scan folder")
     confirmation.get_by_role("button",name="Cancel").click()
@@ -230,6 +250,7 @@ def exercise(browser,out,width,height,tap,close_reference):
                               "scanPaths":folders[:1],"scanning":True})
     assert folder_list.get_by_role("listitem").count()==1
     assert manager.locator("#pluginScan").is_disabled()
+    assert manager.locator("#pluginRestoreScanFolders").is_disabled()
     emit(page,"arMixScanProgress",{"reported":True,"active":True,"done":2,"total":5})
     expect(manager.locator("#pluginScanStatus")).to_contain_text("2/5")
     catalog=page.evaluate("()=>({items: Array.from({length:258},(_,i)=>({id:'fixture-'+i,name:'Fixture VST '+String(i).padStart(3,'0'),vendor:'Fixture Vendor',category:'Utility',format:'VST3'}))})")

@@ -7,12 +7,14 @@
 #define NOMINMAX 1
 #endif
 #include <juce_core/juce_core.h>
+#include "../engine/soundpad/PreparedSoundPad.h"
 #include <algorithm>
+#include <array>
+#include <cstdint>
 #include <functional>
 #include <vector>
 #if defined(_WIN32)
 #include <windows.h>
-#include <commctrl.h>
 // Some consumers may have included windows.h before this service: make sure
 // neither legacy macro escapes into the audio engine's source translation unit.
 #ifdef min
@@ -21,13 +23,11 @@
 #ifdef max
 #undef max
 #endif
-#if defined(_MSC_VER)
-#pragma comment(lib, "Comctl32.lib")
-#endif
 #endif
 
-// Control-thread only. Win32 registers chords; the existing JUCE mixer
-// dispatcher performs the action. This class NEVER touches audio callbacks.
+// Control-thread only. Observe only configured keys without claiming or
+// swallowing keyboard input; the existing JUCE mixer dispatcher owns actions.
+// This class NEVER touches audio callbacks.
 namespace armix::hotkey {
 struct Mapping final {
     juce::String id, scope, sessionId, channelId, operation;
@@ -37,6 +37,17 @@ struct Mapping final {
     juce::String insertId;
     // H2: real hosted VST3 identity. Index/slot are discovery hints only.
     juce::String catalogId,paramId,paramName;
+    int pad=-1;
+};
+// A primary key must be released before another trigger. Modifier changes,
+// auto-repeat, held keys at activation and capture completion never fire.
+struct PressEdge final {
+    bool observed=false,down=false;
+    bool observe(bool pressed,bool exactModifiers) noexcept {
+        const bool fire=observed&&!down&&pressed&&exactModifiers;
+        observed=true;down=pressed;
+        return fire;
+    }
 };
 class Registry final {
 public:
@@ -50,14 +61,21 @@ public:
     static bool valid(const Mapping& m) {
         const bool key=(m.vk>=0x30&&m.vk<=0x39) ||
                        (m.vk>=0x41&&m.vk<=0x5a) ||
-                       (m.vk>=0x70&&m.vk<=0x7a);
-        const bool chord=(m.modifiers&~7)==0 &&
-                         (m.modifiers&3)!=0; // global chords need Ctrl or Alt
+                       (m.vk>=0x60&&m.vk<=0x6f) || // numpad
+                       (m.vk>=0x70&&m.vk<=0x87) || // F1–F24
+                       (m.vk>=0x21&&m.vk<=0x28) ||
+                       (m.vk>=0xba&&m.vk<=0xc0) ||
+                       (m.vk>=0xdb&&m.vk<=0xdf) || m.vk==0xe2 ||
+                       m.vk==0x08||m.vk==0x09||m.vk==0x0c||m.vk==0x0d||m.vk==0x13||
+                       m.vk==0x14||m.vk==0x1b||m.vk==0x20||m.vk==0x2c||
+                       m.vk==0x2d||m.vk==0x2e||m.vk==0x90||m.vk==0x91;
+        const bool chord=(m.modifiers&~15)==0; // optional Alt/Ctrl/Shift/Win
         const bool fxSlot=m.operation=="SET_FX_SLOT_BYPASS";
         const bool fxParam=m.operation=="SET_FX_PARAM_TOGGLE"||
                            m.operation=="SET_FX_PARAM_UP"||
                            m.operation=="SET_FX_PARAM_DOWN";
-        const bool command=m.operation=="PANIC_MUTE" ||
+        const bool soundPad=m.operation=="TRIGGER_SOUND_PAD";
+        const bool command=m.operation=="PANIC_MUTE" || soundPad ||
                            m.operation=="SET_MUTE"||m.operation=="SET_SOLO"||
                            m.operation=="SET_FX_RACK_BYPASS"||fxSlot||fxParam;
         const bool hasInsert=m.slot>=0 && m.slot<8 && m.insertId.isNotEmpty() &&
@@ -70,14 +88,17 @@ public:
             fxSlot?(hasInsert&&m.catalogId.isEmpty()&&m.paramId.isEmpty()&&m.paramName.isEmpty()):
             (m.slot==-1&&m.insertId.isEmpty()&&
              m.catalogId.isEmpty()&&m.paramId.isEmpty()&&m.paramName.isEmpty());
-        const bool app=m.scope=="APP" && m.operation=="PANIC_MUTE" &&
+        const bool app=m.scope=="APP" && (m.operation=="PANIC_MUTE" || soundPad) &&
                        m.channelId.isEmpty() && m.sessionId.isEmpty();
-        const bool session=m.scope=="SESSION" && m.operation!="PANIC_MUTE" &&
+        const bool session=m.scope=="SESSION" && m.operation!="PANIC_MUTE" && !soundPad &&
                            m.channelId.containsOnly("0123456789") &&
                            m.channelId.isNotEmpty() && m.channelId!="0" &&
                            m.sessionId.isNotEmpty() && m.sessionId.length()<=48;
         return m.id.isNotEmpty()&&m.id.length()<=64 && key && chord &&
-               command && target && (app||session);
+               command && target && (app||session) && (soundPad?
+                   m.pad>=0 && static_cast<std::size_t>(m.pad)<armix::soundpad::PreparedSoundPad::pads &&
+                   (m.modifiers!=0 || (m.vk!=0x20 && m.vk!=0x0d)):
+                   m.pad==-1);
     }
     static juce::var encode(const Mapping& m) {
         auto out=juce::var(new juce::DynamicObject());
@@ -87,6 +108,7 @@ public:
         o->setProperty("channelId",m.channelId);
         o->setProperty("operation",m.operation);
         o->setProperty("vk",m.vk);o->setProperty("modifiers",m.modifiers);
+        if(m.operation=="TRIGGER_SOUND_PAD")o->setProperty("pad",m.pad);
         if(m.operation=="SET_FX_SLOT_BYPASS"||
            m.operation.startsWith("SET_FX_PARAM_")) {
             o->setProperty("slot",m.slot);
@@ -111,6 +133,9 @@ public:
            !field("sessionId",m.sessionId)||!field("channelId",m.channelId)||
            !field("operation",m.operation)||!vk.isInt()||!mods.isInt())return false;
         m.vk=static_cast<int>(vk);m.modifiers=static_cast<int>(mods);
+        const auto pad=v.getProperty("pad",{});
+        if(m.operation=="TRIGGER_SOUND_PAD"? !pad.isInt():!pad.isVoid())return false;
+        m.pad=pad.isInt()?static_cast<int>(pad):-1;
         m.slot=-1;m.insertId.clear();m.catalogId.clear();
         m.paramId.clear();m.paramName.clear();
         const bool fxParam=m.operation.startsWith("SET_FX_PARAM_");
@@ -148,8 +173,25 @@ public:
     void setCaptureMode(bool enabled) {
         if(capturing_==enabled)return;
         capturing_=enabled;
-        if(enabled)clearRegistrations();
-        else registerActive();
+        rebuildActive();
+    }
+    bool captureMode() const noexcept {return capturing_;}
+    // CONTROL authority independent of WebView's blur delivery. Called only
+    // while capture is requested/active; no extra idle keyboard polling.
+    bool captureWindowForeground() const noexcept {
+#if defined(_WIN32)
+        if(!window_)return false;
+        const auto foreground=::GetForegroundWindow();
+        const auto root=::GetAncestor(window_,GA_ROOT);
+        return foreground&&root&&::GetAncestor(foreground,GA_ROOT)==root;
+#else
+        return false;
+#endif
+    }
+    bool reconcileCaptureFocus(bool foreground) {
+        if(!capturing_||foreground)return false;
+        setCaptureMode(false); // new edge baseline; held capture chord cannot fire
+        return true;
     }
     // Import is explicit only for opening .smix. Implicit restart recovery
     // keeps the newer crash-safe local journal instead of overwriting it with
@@ -176,9 +218,8 @@ public:
             if(!save(next))return "HOTKEY_IMPORT_PERSISTENCE_FAILED";
             entries_=std::move(next);
         }
-        clearRegistrations();
         activeSession_=std::move(id);
-        registerActive();
+        rebuildActive();
         return {};
     }
     std::vector<Mapping> sessionEntries() const {
@@ -196,6 +237,8 @@ public:
             auto row=encode(m);
             row.getDynamicObject()->setProperty("status",
                 registered(m.id)?"REGISTERED":
+                shadowedByPanic(m)?"SHADOWED_BY_PANIC":
+                shadowedBySoundPad(m)?"SHADOWED_BY_SOUND_PAD":
 #if defined(_WIN32)
                 "UNAVAILABLE");
 #else
@@ -206,7 +249,8 @@ public:
         o.getDynamicObject()->setProperty("entries",juce::var(rows));
         return o;
     }
-    // A refused registration changes neither the OS registration nor disk.
+    // No OS reservation: OBS and ArSonMix may observe the same chord.
+    // Persistence failure leaves the previous working mapping untouched.
     juce::String upsert(Mapping m) {
         if(!valid(m)|| (m.scope=="SESSION" && m.sessionId!=activeSession_))
             return "INVALID_HOTKEY_TARGET";
@@ -214,37 +258,19 @@ public:
             [&m](const Mapping& item){return item.id==m.id;});
         if(it==entries_.end()&&entries_.size()>=256)return "HOTKEY_LIMIT_REACHED";
         for(const auto& old:entries_) {
-            if(old.id!=m.id && active(old) && old.vk==m.vk &&
+            if(old.id!=m.id && (active(old)||m.operation=="TRIGGER_SOUND_PAD") && old.vk==m.vk &&
                old.modifiers==m.modifiers)return "HOTKEY_ALREADY_MAPPED";
         }
-        const bool sameKey=it!=entries_.end() && active(*it) &&
-                           it->vk==m.vk&&it->modifiers==m.modifiers;
-        int staged=0;
-        if(!sameKey) {
-#if defined(_WIN32)
-            if(!window_)return "HOTKEY_NATIVE_WINDOW_NOT_READY";
-            staged=++nextId_;
-            if(!::RegisterHotKey(window_,staged,
-                static_cast<UINT>(m.modifiers)|MOD_NOREPEAT,static_cast<UINT>(m.vk)))
-                return "HOTKEY_OS_CONFLICT";
+#if !defined(_WIN32)
+        return "HOTKEY_PLATFORM_UNSUPPORTED";
 #else
-            return "HOTKEY_PLATFORM_UNSUPPORTED";
-#endif
-        }
         auto next=entries_;
         if(it==entries_.end())next.push_back(m);
         else next[static_cast<std::size_t>(it-entries_.begin())]=m;
-        if(!save(next)) {
-#if defined(_WIN32)
-            if(staged)::UnregisterHotKey(window_,staged);
-#endif
-            return "HOTKEY_PERSISTENCE_FAILED";
-        }
-        if(!sameKey) {
-            unregisterId(m.id);
-            registrations_.push_back({staged,m.id});
-        }
+        if(!save(next))return "HOTKEY_PERSISTENCE_FAILED";
         entries_=std::move(next);
+        rebuildActive();
+#endif
         return {};
     }
     juce::String remove(const juce::String& id) {
@@ -254,8 +280,8 @@ public:
         if(it==next.end()||!active(*it))return "UNKNOWN_HOTKEY_MAPPING";
         next.erase(it);
         if(!save(next))return "HOTKEY_PERSISTENCE_FAILED";
-        unregisterId(id);
         entries_=std::move(next);
+        rebuildActive();
         return {};
     }
     bool attached() const noexcept {
@@ -269,60 +295,89 @@ public:
 #if defined(_WIN32)
         auto* newWindow=static_cast<HWND>(nativeWindow);
         if(newWindow==window_)return;
-        detach();
-        if(!newWindow||!::IsWindow(newWindow))return;
-        if(!::SetWindowSubclass(newWindow,&Registry::windowProc,0xA551,
-                                reinterpret_cast<DWORD_PTR>(this)))return;
-        window_=newWindow;
-        registerActive();
+        window_=newWindow&&::IsWindow(newWindow)?newWindow:nullptr;
+        capturing_=false; // capture never survives replacement of its peer
+        rebuildActive();
 #else
         (void)nativeWindow;
 #endif
     }
     void detach() {
-        clearRegistrations();
 #if defined(_WIN32)
-        if(window_)::RemoveWindowSubclass(window_,&Registry::windowProc,0xA551);
         window_=nullptr;
 #endif
+        capturing_=false;
+        rebuildActive();
+    }
+    bool hasActiveBindings() const noexcept {return !registrations_.empty();}
+    // The only Windows keyboard API used is read-only high-bit state.
+    // Low-bit "recently pressed" is shared/unreliable between applications.
+    void poll() {
+#if defined(_WIN32)
+        if(!hasActiveBindings())return;
+        const auto pressed=[](int vk){return (::GetAsyncKeyState(vk)&0x8000)!=0;};
+        const int modifiers=(pressed(VK_MENU)?1:0)|(pressed(VK_CONTROL)?2:0)|
+            (pressed(VK_SHIFT)?4:0)|((pressed(VK_LWIN)||pressed(VK_RWIN))?8:0);
+        pollKeys(modifiers,pressed);
+#endif
+    }
+    // Injectable state reader for deterministic native tests. Each distinct
+    // mapped VK is read once per tick; no allocation on idle polls.
+    template<class ReadKey>
+    void pollKeys(int modifiers,ReadKey&& readKey) {
+        if(polling_||registrations_.empty())return;
+        struct Guard {bool& flag;~Guard(){flag=false;}} guard{polling_};
+        polling_=true;
+        std::array<std::int8_t,256> sampled{};
+        sampled.fill(-1);
+        std::array<std::size_t,256> fired{};
+        std::size_t count=0;
+        const auto generation=generation_;
+        for(auto& reg:registrations_) {
+            const auto& m=entries_[reg.index];
+            auto& down=sampled[static_cast<std::size_t>(m.vk)];
+            if(down<0)down=readKey(m.vk)?1:0;
+            if(reg.edge.observe(down!=0,modifiers==m.modifiers))
+                fired[count++]=reg.index;
+        }
+        for(std::size_t i=0;i<count&&generation==generation_;++i) {
+            // Copy only a fired action. Dispatch may change registry/session
+            // or run a nested JUCE modal loop; never hold a vector reference.
+            const auto mapping=entries_[fired[i]];
+            if(handler_)handler_(mapping);
+        }
     }
 private:
-    struct Registration {int id;juce::String mapping;};
+    struct Registration {std::size_t index;PressEdge edge;};
     bool active(const Mapping& m) const {
         return m.scope=="APP" ||
                (m.scope=="SESSION" && m.sessionId==activeSession_);
     }
+    // A global emergency chord can collide with an inactive session when
+    // that session is opened/imported. Keep both durable mappings, but give
+    // PANIC exclusive precedence inside this app. No OS reservation.
+    bool shadowedByPanic(const Mapping& m) const {
+        return m.scope=="SESSION" && std::any_of(entries_.begin(),entries_.end(),
+            [&m](const Mapping& other){return other.scope=="APP" &&
+                other.operation=="PANIC_MUTE" && other.vk==m.vk &&
+                other.modifiers==m.modifiers;});
+    }
+    bool shadowedBySoundPad(const Mapping& m) const {
+        return m.scope=="SESSION" && std::any_of(entries_.begin(),entries_.end(),
+            [&m](const Mapping& other){return other.operation=="TRIGGER_SOUND_PAD" &&
+                other.vk==m.vk && other.modifiers==m.modifiers;});
+    }
     bool registered(const juce::String& id) const {
         return std::any_of(registrations_.begin(),registrations_.end(),
-            [&id](const Registration& r){return r.mapping==id;});
+            [this,&id](const Registration& reg){return entries_[reg.index].id==id;});
     }
-    void unregisterId(const juce::String& mapping) {
-        auto it=registrations_.begin();
-        while(it!=registrations_.end()) {
-            if(it->mapping==mapping) {
-#if defined(_WIN32)
-                if(window_)::UnregisterHotKey(window_,it->id);
-#endif
-                it=registrations_.erase(it);
-            } else ++it;
-        }
-    }
-    void clearRegistrations() {
-#if defined(_WIN32)
-        if(window_)for(const auto& r:registrations_)::UnregisterHotKey(window_,r.id);
-#endif
+    void rebuildActive() {
+        ++generation_;
         registrations_.clear();
-    }
-    void registerActive() {
-#if defined(_WIN32)
-        if(!window_ || capturing_)return;
-        for(const auto& m:entries_)if(active(m) && !registered(m.id)) {
-            const int id=++nextId_;
-            if(::RegisterHotKey(window_,id,
-                static_cast<UINT>(m.modifiers)|MOD_NOREPEAT,static_cast<UINT>(m.vk)))
-                registrations_.push_back({id,m.id});
-        }
-#endif
+        if(!attached()||capturing_)return;
+        for(std::size_t i=0;i<entries_.size();++i)
+            if(active(entries_[i])&&!shadowedByPanic(entries_[i])&&!shadowedBySoundPad(entries_[i]))
+            registrations_.push_back({i,{}});
     }
     bool save(const std::vector<Mapping>& entries) const {
         auto o=juce::var(new juce::DynamicObject());
@@ -358,22 +413,6 @@ private:
         entries_=std::move(read);
     }
 #if defined(_WIN32)
-    static LRESULT CALLBACK windowProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp,
-                                       UINT_PTR subclass,DWORD_PTR data) {
-        auto* self=reinterpret_cast<Registry*>(data);
-        if(msg==WM_HOTKEY && self) {
-            const int keyId=static_cast<int>(wp);
-            for(const auto& r:self->registrations_)if(r.id==keyId) {
-                const auto it=std::find_if(self->entries_.begin(),self->entries_.end(),
-                    [&r](const Mapping& m){return m.id==r.mapping;});
-                if(it!=self->entries_.end() && self->active(*it)) {
-                    if(self->handler_)self->handler_(*it);
-                    return 0;
-                }
-            }
-        }
-        return ::DefSubclassProc(hwnd,msg,wp,lp);
-    }
     HWND window_=nullptr;
 #endif
     juce::File file_;
@@ -381,7 +420,7 @@ private:
     std::vector<Mapping> entries_;
     std::vector<Registration> registrations_;
     std::function<void(const Mapping&)> handler_;
-    int nextId_=0x7000;
-    bool capturing_=false;
+    std::uint64_t generation_=0;
+    bool capturing_=false,polling_=false;
 };
 } // namespace armix::hotkey

@@ -124,6 +124,14 @@ inline bool projectNativeGraph(juce::var& snapshot,const juce::var& bus,
             if(latency.isInt())insert->setProperty("latencySamples",latency);
             const auto changed=item.getProperty("latencyChanged",{});
             if(changed.isBool())insert->setProperty("latencyChanged",changed);
+            const auto fault=item.getProperty("runtimeFaulted",{});
+            if(!fault.isVoid()&&!fault.isBool())return false;
+            if(fault.isBool())insert->setProperty("runtimeFaulted",fault);
+            for(const auto* key:{"editorFaulted","runtimeRecovering"}){
+                const auto value=item.getProperty(key,{});
+                if(!value.isVoid()&&!value.isBool())return false;
+                if(value.isBool())insert->setProperty(key,value);
+            }
             fx.add(juce::var(insert.release()));
         }
         ch->setProperty("inserts",juce::var(fx));

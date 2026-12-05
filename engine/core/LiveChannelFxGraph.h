@@ -7,6 +7,7 @@
 #include "ImmerSIBIdlePolicy.h"
 #include "FxTimingSampler.h"
 #include "FxWorkloadEvidence.h"
+#include "PerformanceObservation.h"
 #include "FxLifecyclePolicy.h"
 #include <chrono>
 #include <stdexcept>
@@ -40,6 +41,7 @@ public:
         RealtimeNativeFxControl* nativeControl=nullptr; // bound once OFF realtime
         bool continuousBypassProcessing=false; // prepared once; no dynamic cast in RT
         bool silenceBypass=false; // immutable for this prepared processor lease
+        const bool faultDryEligible; // verified external stereo effect, never inferred in AUDIO
         juce::MidiBuffer midi;
         const juce::String catalogId;
         const juce::String name;
@@ -54,13 +56,41 @@ public:
         std::atomic<bool> bypassRequested{false};
         armix::dsp::FxBypassEnvelope bypassFade; // RT exclusive state
         std::vector<float> dryLeft,dryRight; // CONTROL allocation
-        inline static std::atomic<std::uint64_t> nextId{1};
+        // A per-process allocation namespace prevents a deleted legacy
+        // insert's g5c-1, g5c-2, ... token from being recycled on restart.
+        // Preserve the existing <=18-digit .smix token format. A 40-bit
+        // random namespace and 18-bit monotonic local range keep independent
+        // processes from routinely reusing the same identities.
+        static constexpr std::uint64_t idRange=std::uint64_t{1}<<18;
+        static constexpr std::uint64_t idMask=idRange-1;
+        static std::uint64_t freshIdBase() noexcept {
+            const juce::Uuid uuid;
+            const auto* bytes=uuid.getRawData();
+            std::uint64_t prefix=0;
+            for(unsigned i=0;i<5;++i)prefix=(prefix<<8)|bytes[i];
+            return (std::uint64_t{1}<<58)|(prefix<<18);
+        }
+        inline static std::atomic<std::uint64_t> nextId{freshIdBase()+1};
+        static std::uint64_t allocateInstanceId() noexcept {
+            auto id=nextId.load(std::memory_order_relaxed);
+            for(;;){
+                // Never walk linearly into another process's namespace.
+                const auto next=(id&idMask)==idMask?freshIdBase()+1:id+1;
+                if(nextId.compare_exchange_weak(id,next,std::memory_order_relaxed))return id;
+            }
+        }
         std::atomic_flag processing=ATOMIC_FLAG_INIT;
         std::atomic<unsigned> contention{0};
         std::atomic<unsigned> exceptions{0}; // nonzero permanently latches this owner
-        bool processFaulted() const noexcept {return exceptions.load(std::memory_order_acquire)!=0;}
+        std::atomic<bool> invalidPcm{false}; // returned NaN/Inf, not a thrown exception
+        bool processFaulted() const noexcept {
+            return exceptions.load(std::memory_order_acquire)!=0 ||
+                   invalidPcm.load(std::memory_order_acquire);
+        }
         armix::rt::FxTimingSampler processTiming;
         armix::rt::FxWorkloadEvidence workloadEvidence;
+        armix::rt::PerformanceObservation performanceObservation;
+        double performanceNsPerFrame=0.;
         // Lease-local: survives MOVE and accepted graph revisions, not a new DSP owner.
         bool nativeExactIdleAdmitted=false; // explicit native processor contract
         bool immerseIdleAdmitted=false; // CONTROL only, exact trusted native identity
@@ -79,37 +109,46 @@ public:
                           std::memory_order_relaxed);
         }
 
-        FxInstance(std::unique_ptr<Processor> p,juce::String id,juce::String label,
-                   int maxSamples,juce::String restoredInstance={})
-            : processor(std::move(p)),catalogId(std::move(id)),name(std::move(label)),
-              // A restored .smix insert retains the SAME logical identity.
-              // Newly-added FX still receive a fresh per-process token.
-              instanceId(restoredInstance.isNotEmpty()?std::move(restoredInstance):
-                  "g5c-"+juce::String(static_cast<juce::int64>(
-                      nextId.fetch_add(1,std::memory_order_relaxed)))),
-              latencySamples(processor?processor->getLatencySamples():0),
-              dryLeft(static_cast<std::size_t>(maxSamples)),
-              dryRight(static_cast<std::size_t>(maxSamples)) {
-            // CONTROL thread only. A restored ID must reserve its numeric
-            // space before subsequent Add FX operations in this process.
-            // The codec validates the prefix and decimal range; no RT work.
-            const auto number=instanceId.startsWith("g5c-")?
-                instanceId.substring(4):juce::String{};
+        // Reserve all durable IDs before allocating any missing legacy IDs.
+        static void reserveRestoredInstanceId(const juce::String& token) noexcept {
+            const auto number=token.startsWith("g5c-")?
+                token.substring(4):juce::String{};
             if(number.isNotEmpty() && number.length()<=18 &&
                number.containsOnly("0123456789")) {
                 const auto raw=number.getLargeIntValue();
                 if(raw>0) {
-                    const auto next=static_cast<std::uint64_t>(raw)+1u;
+                    const auto saved=static_cast<std::uint64_t>(raw);
                     auto observed=nextId.load(std::memory_order_relaxed);
-                    while(observed<next &&
-                          !nextId.compare_exchange_weak(observed,next,
-                              std::memory_order_relaxed)){}
+                    // Only reserve tokens in the currently allocated
+                    // namespace. An unrelated restored/legacy namespace must
+                    // never push this process into its deleted ID history.
+                    while((saved&~idMask)==(observed&~idMask)&&observed<=saved){
+                        const auto next=(saved&idMask)==idMask?freshIdBase()+1:saved+1;
+                        if(nextId.compare_exchange_weak(observed,next,std::memory_order_relaxed))break;
+                    }
                 }
             }
+        }
+
+        FxInstance(std::unique_ptr<Processor> p,juce::String id,juce::String label,
+                   int maxSamples,juce::String restoredInstance={},bool allowSerialFaultDry=false)
+            : processor(std::move(p)),faultDryEligible(allowSerialFaultDry),catalogId(std::move(id)),name(std::move(label)),
+              // A restored .smix insert retains the SAME logical identity.
+              // Newly-added FX still receive a fresh per-process token.
+              instanceId(restoredInstance.isNotEmpty()?std::move(restoredInstance):
+                  "g5c-"+juce::String(static_cast<juce::int64>(
+                      allocateInstanceId()))),
+              latencySamples(processor?processor->getLatencySamples():0),
+              dryLeft(static_cast<std::size_t>(maxSamples)),
+              dryRight(static_cast<std::size_t>(maxSamples)) {
+            reserveRestoredInstanceId(instanceId);
             if(!dryDelay.prepare(latencySamples))throw std::invalid_argument("VST3 latency exceeds prepared delay budget");
             midi.ensureSize(1024);
             processTiming.seed(static_cast<std::uint32_t>(instanceId.hashCode()));
             workloadEvidence.prepare(processor?processor->getSampleRate():0.);
+            const double profileRate=processor?processor->getSampleRate():0.;
+            if(std::isfinite(profileRate)&&profileRate>=8000.&&profileRate<=384000.)
+                performanceNsPerFrame=1.e9/profileRate;
             bypassFade.prepare(false,processor?processor->getSampleRate():48000.0,0);
             if(processor){
                 nativeControl=dynamic_cast<RealtimeNativeFxControl*>(processor.get());
@@ -202,7 +241,8 @@ public:
             processing.clear(std::memory_order_release);
             return ok;
         }
-        void render(float* left,float* right,int samples,bool rackBypassed=false) noexcept {
+        void render(float* left,float* right,int samples,bool rackBypassed=false,
+                    bool serialFaultDry=false) noexcept {
             if(processing.test_and_set(std::memory_order_acquire)) {
                 contention.fetch_add(1,std::memory_order_relaxed);
                 juce::FloatVectorOperations::clear(left,samples);
@@ -220,12 +260,22 @@ public:
                 processing.clear(std::memory_order_release);
                 return;
             }
-            // A thrown processBlock may leave vendor state inconsistent.
-            // Keep this exact owner silent even across MOVE or BYPASS toggles.
-            // No dry fallback, retries, allocations, logging or teardown here.
+            // Never re-enter a failed vendor. Only an explicitly prepared
+            // stereo effect on a serial channel may pass latency-aligned dry.
+            // A return/generator/unknown or native wet-only effect stays silent.
+            const bool faultDry=serialFaultDry&&faultDryEligible&&!silenceBypass;
             if(processFaulted()) {
-                juce::FloatVectorOperations::clear(left,samples);
-                juce::FloatVectorOperations::clear(right,samples);
+                if(faultDry){
+                    if(latencySamples!=0)
+                        for(int i=0;i<samples;++i)dryDelay.process(left[i],right[i]);
+                }else{
+                    // Retain chronology if this exact owner later moves from
+                    // an FX Return to an ordinary serial channel.
+                    if(faultDryEligible&&!silenceBypass&&latencySamples!=0)
+                        dryDelay.advanceHistory(left,right,samples);
+                    juce::FloatVectorOperations::clear(left,samples);
+                    juce::FloatVectorOperations::clear(right,samples);
+                }
                 processing.clear(std::memory_order_release);
                 return;
             }
@@ -260,11 +310,10 @@ public:
                     for(int i=0;i<samples;++i)dryDelay.process(left[i],right[i]);
                 processing.clear(std::memory_order_release);return;
             }
-            // Latent inserts must advance their dry delay every block, even
-            // when fully wet. Zero-latency inserts need dry scratch ONLY
-            // while mixing a fade or continuously processing a dry bypass.
-            // Stable wet and ordinary zero-latency bypass need no copy.
-            if(!silenceBypass && latencySamples!=0 && !latencyFault && !fading && !fullyBypassed) {
+            // A fault-eligible serial insert needs the aligned input BEFORE
+            // entering untrusted code: a throwing vendor may overwrite PCM.
+            // Reuse existing preallocated scratch. Other FX retain fast paths.
+            if(!faultDry && !silenceBypass && latencySamples!=0 && !latencyFault && !fading && !fullyBypassed) {
                 // Every latent FX, internal or vendor: a steady wet block
                 // does not consume delayed dry PCM. Keep its exact history
                 // for a future bypass/fault without materializing scratch.
@@ -275,7 +324,7 @@ public:
                     dryLeft[static_cast<std::size_t>(i)]=l;
                     dryRight[static_cast<std::size_t>(i)]=r;
                 }
-            } else if(!silenceBypass && (fading || (fullyBypassed&&continuousBypassProcessing))) {
+            } else if(!silenceBypass && (faultDry || fading || (fullyBypassed&&continuousBypassProcessing))) {
                 juce::FloatVectorOperations::copy(dryLeft.data(),left,samples);
                 juce::FloatVectorOperations::copy(dryRight.data(),right,samples);
             }
@@ -312,6 +361,7 @@ public:
             dspSleeping.store(false,std::memory_order_relaxed);
             const bool sampled=processTiming.shouldSample();
             const bool silentInput=sampled&&armix::rt::exactSilentStereo(left,right,samples);
+            const auto profileToken=armix::rt::PerformanceObservation::current();
             const auto dspStart=std::chrono::steady_clock::now();
             bool dspOk=true;
             try {
@@ -323,8 +373,23 @@ public:
                 // Vendor exceptions must never unwind through the callback.
                 exceptions.fetch_add(1,std::memory_order_release);
                 dspOk=false;
-                juce::FloatVectorOperations::clear(left,samples);
-                juce::FloatVectorOperations::clear(right,samples);
+            }
+            // A vendor can return normally with corrupt PCM. Contain it
+            // BEFORE the next serial insert, bus sum, meters or output.
+            // Built-in native contracts and isolated worker receipts already
+            // own their validation; scan only non-native returned blocks.
+            if(dspOk&&!nativeControl&&!armix::rt::finiteStereo(left,right,samples)) {
+                invalidPcm.store(true,std::memory_order_release);
+                dspOk=false;
+            }
+            if(!dspOk){
+                if(faultDry){
+                    juce::FloatVectorOperations::copy(left,dryLeft.data(),samples);
+                    juce::FloatVectorOperations::copy(right,dryRight.data(),samples);
+                }else{
+                    juce::FloatVectorOperations::clear(left,samples);
+                    juce::FloatVectorOperations::clear(right,samples);
+                }
             }
             // Reuse the existing two clock reads for both counters; no
             // extra clock query and no change to ImmerSIB idle admission.
@@ -333,6 +398,9 @@ public:
             const auto ns=static_cast<std::uint64_t>(std::max<std::int64_t>(0,
                 std::chrono::duration_cast<std::chrono::nanoseconds>(duration).count()));
             workloadEvidence.observe(ns,samples);
+            // Reuse existing inclusive host interval, never worker CPU.
+            if(profileToken&&performanceNsPerFrame>0.)
+                performanceObservation.observe(profileToken,ns,static_cast<std::uint64_t>(performanceNsPerFrame*samples),static_cast<std::uint64_t>(samples));
             if(sampled){
                 processTiming.record(ns,static_cast<unsigned>(samples),fullyBypassed);
                 if(dspOk)workloadEvidence.observeSilence(silentInput&&
@@ -349,7 +417,7 @@ public:
             if(immerseIdleAdmitted)
                 immerseIdle.rendered(left,right,samples,dspOk && idleStable &&
                     nativeControl->stateSnapshotQuiescent());
-            // Preserve timing/fault telemetry, but never mix dry into a failed block.
+            // Fault block is already replaced by the admitted fallback. Never blend corrupt wet PCM.
             if(!dspOk){processing.clear(std::memory_order_release);return;}
             if(silenceBypass){
                 if(fullyBypassed){
@@ -563,7 +631,8 @@ public:
                  RenderLevels* levels=nullptr,
                  void* externalContext=nullptr,
                  ExternalStripFx externalFx=nullptr,
-                 float* monitorL=nullptr,float* monitorR=nullptr) noexcept {
+                 float* monitorL=nullptr,float* monitorR=nullptr,
+                 bool allowUnmappedMonitor=false) noexcept {
         auto channelFx=[this,externalContext,externalFx]
           (int strip,float* l,float* r,int samples) noexcept {
             if(strip<0||strip>=fxSlots)return;
@@ -581,7 +650,10 @@ public:
                 // bypass. Never skip it abruptly or strip out its FX tail.
                 externalFx(externalContext,strip,l,r,samples);
         };
-        if(monitorEnabled_ && (!monitorL||!monitorR))return false;
+        // Suppress only the explicitly missing sink, not the graph.
+        // A half-pair is never writable, even in the degraded path.
+        if(monitorEnabled_&&(!monitorL||!monitorR)&&
+           !(allowUnmappedMonitor&&!monitorL&&!monitorR))return false;
         return block_->process(physical,inputs,left,right,frames,channelFx,levels,
                                &controls_,monitorEnabled_?&monitorGains_:nullptr,
                                monitorL,monitorR,

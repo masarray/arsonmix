@@ -179,8 +179,9 @@ struct ScanIsolation final {
     }
 
     static Outcome inspect(const juce::String& path,Descriptions& out,
-                           bool explicitRetry=false,const Cancel& cancel={}) {
+                           bool explicitRetry=false,const Cancel& cancel={},int budgetMs=timeoutMs) {
         out.clear();
+        if(budgetMs<=0)return Outcome::cancelled;
         if (!juce::File::isAbsolutePath(path) || path.length()>4096) return Outcome::unavailable;
         const auto stamp=moduleStamp(juce::File(path));
         if (stamp.isEmpty()) return Outcome::unavailable;
@@ -203,7 +204,10 @@ struct ScanIsolation final {
         if (!markFailure(path,stamp)) return Outcome::unavailable;
         const auto executable=juce::File::getSpecialLocation(juce::File::currentExecutableFile);
         auto result=launchAndWait(juce::StringArray{executable.getFullPathName(),
-                       workerFlag,path,nonce},timeoutMs,cancel);
+                       workerFlag,path,nonce},juce::jmin(timeoutMs,budgetMs),cancel);
+        // A caller's shorter transaction deadline is not evidence of a
+        // vendor hang. Only the full scanner timeout may quarantine it.
+        if(result==Outcome::timeout&&budgetMs<timeoutMs)result=Outcome::cancelled;
         if (result==Outcome::ok && !readReceipt(receipt,nonce,path,out)) result=Outcome::failed;
         if (stamp!=moduleStamp(juce::File(path))) {
             out.clear();

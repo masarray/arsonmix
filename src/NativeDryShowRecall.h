@@ -181,5 +181,6 @@ public:
         command=std::move(proposed);
         return {};
     }
+
 };
 } // namespace armix::shows

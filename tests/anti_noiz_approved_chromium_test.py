@@ -72,7 +72,12 @@ def assert_p1_geometry(root):
     assert max(m["w"] for m in modes)-min(m["w"] for m in modes)<=1,geometry
     assert max(m["h"] for m in modes)-min(m["h"] for m in modes)<=1,geometry
     assert all(abs(modes[i]["x"]+modes[i]["w"]-modes[i+1]["x"])<=1 for i in range(3)),geometry
-    assert all(r==geometry["radius"] for r in geometry["radii"]),geometry
+    # Caption controls share the same compact rectangular hardware face.
+    expected_radii=[geometry["radius"]]*7
+    expected_radii[2]=expected_radii[3]="4px"
+    assert geometry["radii"]==expected_radii,geometry
+    power=root.locator('[data-power]')
+    assert power.evaluate("e=>{const s=getComputedStyle(e,'::after');return s.maskImage!=='none'&&s.pointerEvents==='none';}"), 'shared vector power glyph'
 
 def assert_full_composition(root):
     g=root.evaluate("""el=>{
@@ -92,7 +97,8 @@ def assert_full_composition(root):
     assert abs(g["program"]["x"]-g["source"]["x"])<=1,g
     assert abs(g["power"]["y"]-g["close"]["y"])<=1,g
     assert all(abs(x["h"]-24)<=1 for x in g["controls"][:2]),g
-    assert abs(g["power"]["w"]-26)<=1 and abs(g["close"]["w"]-24)<=1,g
+    assert abs(g["power"]["w"]-24)<=1 and abs(g["close"]["w"]-24)<=1,g
+    assert abs(g["close"]["x"]-g["power"]["right"]-4)<.5,g
     assert all(abs(x["h"]-30)<=1 for x in g["controls"][2:]),g
     assert max(x["y"] for x in g["legend"])-min(x["y"] for x in g["legend"])<=1,g
     assert g["status"]["h"]==24 and not g["overflow"],g

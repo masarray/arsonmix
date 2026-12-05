@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
+#include "NativeMidiScalarOwner.h"
 #include "enhancer/Insert.h"
 #include "../core/RealtimeNativeFxControl.h"
 #include "../core/PreparedMixerBlock.h"
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <limits>
 namespace armix::builtin_fx {
-class EnhancerProcessor final : public juce::AudioProcessor,public armix::mixer::RealtimeNativeFxControl {
+class EnhancerProcessor final : public juce::AudioProcessor,public armix::mixer::RealtimeNativeFxControl, public NativeMidiScalarOwner {
 public:
     static constexpr const char* catalogIdentity="armix.builtin.enhancer.v1";
     EnhancerProcessor():juce::AudioProcessor(BusesProperties().withInput("Input",juce::AudioChannelSet::stereo(),true)
@@ -65,8 +66,58 @@ public:
     std::uint64_t epoch() const noexcept{return epoch_;}
     std::uint64_t revision() const noexcept{return insert_?insert_->revision():0;}
     enhancer::Parameters accepted() const noexcept{return insert_?insert_->accepted():saved_;}
-    bool queue(enhancer::Control::Command c) noexcept{return insert_&&insert_->submit(c);}
-    bool pollAck(enhancer::Control::Ack& a) noexcept{return insert_&&insert_->poll(a);}
+    bool queue(enhancer::Control::Command c) noexcept{return !midiPending()&&insert_&&insert_->submit(c);}
+    bool pollAck(enhancer::Control::Ack& a) noexcept{if(!insert_||!insert_->poll(a))return false;
+        if(midiRevision_&&a.revision==midiRevision_){const auto request=midiRequest_;midiRevision_=midiRequest_=0;(void)settleMidiScalar(request,a.applied);return false;}return true;}
+    size_t midiCount()const noexcept override{return 7;}
+    bool midiNativeReady()const noexcept override{return isReady();}
+    bool midiNativeQuiescent()const noexcept override{return stateSnapshotQuiescent();}
+    std::optional<MidiScalarSpec> midiSpec(size_t i)const noexcept override{
+        static constexpr std::array<MidiScalarSpec,7> specs{{
+            {"amount","Amount",0,1,false,0},
+            {"bass","Bass",0,1,false,0},
+            {"body","Body",0,1,false,0},
+            {"detail","Detail",0,1,false,0},
+            {"width","Width",0,1,false,0},
+            {"trim","Trim",-12,6,false,0},
+            {"smart","Smart",0,1,false,2},
+        }};
+        return i<specs.size()?std::optional<MidiScalarSpec>{specs[i]}:std::nullopt;
+    }
+    double midiRaw(size_t i)const noexcept override{
+        const auto settings=accepted();
+        switch(i){
+            case 0:return settings.amount;
+            case 1:return settings.bass;
+            case 2:return settings.body;
+            case 3:return settings.detail;
+            case 4:return settings.width;
+            case 5:return settings.trimDb;
+            case 6:return settings.smart;
+            default:return 0;
+        }
+    }
+    void serviceMidiScalar()noexcept override{if(midiPending()){enhancer::Control::Ack ignored{};(void)pollAck(ignored);}}
+protected:
+    bool midiSubmit(size_t i,double raw,uint64_t request,const std::atomic<uint64_t>* fence,uint64_t generation)noexcept override{
+        if(!midiSpec(i))return false;
+        auto settings=accepted();
+        switch(i){
+            case 0:settings.amount=static_cast<float>(raw);break;
+            case 1:settings.bass=static_cast<float>(raw);break;
+            case 2:settings.body=static_cast<float>(raw);break;
+            case 3:settings.detail=static_cast<float>(raw);break;
+            case 4:settings.width=static_cast<float>(raw);break;
+            case 5:settings.trimDb=static_cast<float>(raw);break;
+            case 6:settings.smart=raw>=.5;break;
+            default:return false;
+        }
+        if(!insert_||revision()==std::numeric_limits<uint64_t>::max())return false;
+        const auto next=revision()+1;
+        if(!insert_->submit({epoch_,next,settings,fence,generation}))return false;
+        midiRevision_=next;midiRequest_=request;return true;
+    }
+public:
     void requestObservation() noexcept{if(insert_)insert_->requestObservation();}
     bool pollObservation(enhancer::Insert::Observation& o) noexcept{return insert_&&insert_->pollObservation(o);}
     void getStateInformation(juce::MemoryBlock& out) override{
@@ -82,6 +133,6 @@ private:
     const std::uint64_t instance_;
     std::optional<enhancer::Insert> insert_;
     enhancer::Parameters saved_{};
-    std::uint64_t epoch_=0;bool sealed_=false;
+    std::uint64_t epoch_=0,midiRevision_=0,midiRequest_=0;bool sealed_=false;
 };
 }

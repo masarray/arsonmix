@@ -138,6 +138,61 @@ class PagesPublicOriginTest(unittest.TestCase):
             self.assertEqual(entries, [enhancer])
             self.assertNotIn(enhancer, NATIVE_FX_GUIDES)
             identities.remove(enhancer)
+        # KeyControl is likewise PRIVATE FIELD only. Do not silently
+        # weaken guide coverage for a publicly admitted native processor.
+        keycontrol = "KeyControlProcessor::catalogIdentity"
+        key_private = re.search(r'option\(ARMIX_NATIVE_KEYCONTROL_CANDIDATE\s+"[^"]+"\s+OFF\)', cmake)
+        if keycontrol in identities and key_private:
+            guarded = re.findall(r"#if defined\(ARMIX_NATIVE_KEYCONTROL_CANDIDATE\)\s*\n(.*?)\n#endif", registry, re.S)
+            entries = [identity for block in guarded for identity in re.findall(r"NativeBuiltInFx\{([\w:]+),", block)]
+            self.assertEqual(entries, [keycontrol])
+            self.assertNotIn(keycontrol, NATIVE_FX_GUIDES)
+            identities.remove(keycontrol)
+        # Harmony V2 is an independent, private FIELD candidate, not Harmonice.
+        # Only a proven guarded entry with public default OFF may be excluded;
+        # promotion requires a real bilingual guide and catalogue parity.
+        harmony_v2 = "arsonmix::harmony_v2::HarmonyV2Processor::catalogIdentity"
+        harmony_private = re.search(r'option\(ARMIX_NATIVE_HARMONY_V2_CANDIDATE\s+"[^"]+"\s+OFF\)', cmake)
+        if harmony_v2 in identities and harmony_private:
+            field_config = re.search(
+                r'if\("\$ENV\{FIELD_PREVIEW\}" STREQUAL "true"\)\s*\n'
+                r'\s*option\(ARMIX_NATIVE_HARMONY_V2_CANDIDATE\s+"[^"]+"\s+ON\)'
+                r'.*?else\(\)\s*\n'
+                r'\s*option\(ARMIX_NATIVE_HARMONY_V2_CANDIDATE\s+"[^"]+"\s+OFF\)\s*\nendif\(\)',
+                cmake, re.S)
+            self.assertIsNotNone(field_config)
+            self.assertIn("FIELD requires Harmony V2 candidate", field_config.group(0))
+            self.assertIn("add_compile_definitions(ARMIX_NATIVE_HARMONY_V2_CANDIDATE=1)", cmake)
+            guarded = re.search(
+                r"#if defined\(ARMIX_NATIVE_HARMONY_V2_CANDIDATE\)\s*\n"
+                r"(\s*NativeBuiltInFx\{.*?prepareNativeBuiltInFx<arsonmix::harmony_v2::HarmonyV2Processor>\},)\s*\n#endif",
+                registry, re.S)
+            self.assertIsNotNone(guarded)
+            self.assertEqual(re.findall(r"NativeBuiltInFx\{([\w:]+),", guarded.group(1)), [harmony_v2])
+            self.assertNotIn(harmony_v2, NATIVE_FX_GUIDES)
+            identities.remove(harmony_v2)
+        # AntiVals is an explicit owner-qualification candidate. Keep exact
+        # public guide parity once admitted; a guarded, default-OFF entry is
+        # excluded only while tagged builds still reject the candidate.
+        antival = "AntiValsProcessor::catalogIdentity"
+        antival_private = re.search(
+            r'^option\(ARMIX_NATIVE_ANTIVALS_CANDIDATE\s+"[^"]+"\s+OFF\)\s*$',
+            cmake, re.M)
+        if antival in identities and antival_private:
+            guarded = re.findall(
+                r"#if defined\(ARMIX_NATIVE_ANTIVALS_CANDIDATE\)\s*\n(.*?)\n#endif",
+                registry, re.S)
+            entries = [identity for block in guarded for identity in
+                       re.findall(r"NativeBuiltInFx\{([\w:]+),", block)]
+            self.assertEqual(entries, [antival])
+            self.assertEqual(len(re.findall(r"NativeBuiltInFx\{AntiValsProcessor::catalogIdentity,", registry)), 1)
+            self.assertRegex(
+                cmake,
+                r'if\(ARMIX_RELEASE_TAG\)\s*\n(?:\s*#[^\n]*\n)*'
+                r'\s*if\(ARMIX_NATIVE_ANTIVALS_CANDIDATE(?:\s+OR\s+[^)\n]+)?\)\s*\n'
+                r'\s*message\(FATAL_ERROR\s+"[^"]+"\)')
+            self.assertNotIn(antival, NATIVE_FX_GUIDES)
+            identities.remove(antival)
         self.assertEqual(identities, set(NATIVE_FX_GUIDES))
         self.assertEqual(len(FX_GUIDE_SLUGS), 14)
         for slug in FX_GUIDE_SLUGS:

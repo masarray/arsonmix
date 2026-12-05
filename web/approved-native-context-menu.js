@@ -9,15 +9,23 @@
   function install(){
     const css=document.createElement("style");
     css.textContent=[
-      "#armixContext{position:fixed;z-index:10020;min-width:188px;max-width:260px;padding:4px;background:#152732;border:1px solid #4a7181;border-radius:6px;box-shadow:0 12px 28px #000b;color:#dcebf1;font:12px Inter,system-ui,sans-serif}",
+      "#armixContext{position:fixed;z-index:10020;box-sizing:border-box;width:max-content;min-width:0;max-width:min(260px,calc(100vw - 16px));max-height:calc(100vh - 16px);overflow:auto;padding:3px;background:#182a35;border:1px solid #4a6574;border-radius:5px;box-shadow:0 6px 18px #0009;color:#dcebf1;font:11px/1.3 Inter,system-ui,sans-serif}",
       "#armixContext[hidden],#armixOrbit[hidden]{display:none!important}",
-      "#armixContext button{display:block;width:100%;padding:8px 10px;border:0;border-radius:4px;background:transparent;color:inherit;text-align:left;font:inherit;cursor:pointer}",
+      "#armixContext button{display:block;box-sizing:border-box;width:100%;min-height:25px;padding:5px 9px;border:0;border-radius:3px;background:transparent;color:inherit;text-align:left;font:inherit;cursor:pointer;overflow-wrap:anywhere}",
+      "#armixContext [role=separator]{height:1px;background:#3b515d;margin:3px 5px}",
+      "#armixContext .detail{max-width:220px;overflow-wrap:anywhere}",
       "#armixContext button:hover,#armixContext button:focus-visible{background:#2a4c5b;color:#fff;outline:none}",
       "#armixContext .danger{color:#ffc3bc}#armixContext .detail{font-size:10px;color:#a8bdc6;padding:5px 10px;line-height:1.5}",
       "#armixOrbit{position:fixed;z-index:10018;width:324px;max-width:calc(100vw - 16px);max-height:calc(100vh - 16px);overflow-y:auto;padding:13px;background:#142832;color:#e1eef3;border:1px solid #4b7081;border-radius:8px;box-shadow:0 16px 38px #000b;font:12px Inter,system-ui,sans-serif}",
       "#armixOrbit .head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;font-size:14px;font-weight:550;cursor:grab;touch-action:none}",
       "#armixOrbit .head:active{cursor:grabbing}",
       "#armixContext button:disabled{opacity:.35;cursor:default}",
+      "#armixContext [data-menu=latency-check] svg{vertical-align:middle;margin-right:6px}",
+      "#armixLatencyCheck{position:fixed;z-index:10026;width:296px;max-width:calc(100vw - 16px);max-height:calc(100vh - 16px);box-sizing:border-box;overflow:auto;padding:10px;border:1px solid #4b7081;border-radius:7px;background:#142832;color:#e1eef3;box-shadow:0 15px 35px #000b;font:12px/1.4 'ArSonMix Inter',Inter,system-ui,sans-serif}",
+      "#armixLatencyCheck[hidden]{display:none!important}#armixLatencyCheck header{display:flex;justify-content:space-between;align-items:center;margin-bottom:4px}",
+      "#armixLatencyCheck select,#armixLatencyCheck .latency-actions button{font:inherit;border:1px solid #426a7b;border-radius:4px;background:#0d202a;color:inherit;padding:4px 6px}",
+      "#armixLatencyCheck select{max-width:100%;margin:4px 0}#armixLatencyCheck button:disabled{opacity:.45}#armixLatencyCheck .latency-actions{display:flex;gap:5px;flex-wrap:wrap;margin-top:8px}",
+      "#armixLatencyCheck [data-latency-body]{white-space:pre-line;margin:7px 0;overflow-wrap:anywhere}#armixLatencyCheck [role=status]{color:#a9c2ca;font-size:11px}",
       "#armixHotkeyCard[hidden],#armixHotkeyRegister[hidden],#armixFxParamBrowse[hidden]{display:none!important}",
       "#armixFxParamBrowse{position:fixed;z-index:10026;width:355px;max-width:calc(100vw - 16px);max-height:76vh;box-sizing:border-box;display:flex;flex-direction:column;overflow:hidden;padding:11px;border:1px solid #507584;border-radius:7px;background:#142933;box-shadow:0 15px 35px #000b;color:#e0edf2;font:12px Inter,system-ui,sans-serif}",
       "#armixFxParamBrowse input{width:100%;box-sizing:border-box;height:29px;padding:5px 8px;background:#0d202a;color:#e5f4f6;border:1px solid #426a7b;border-radius:4px}",
@@ -54,26 +62,7 @@
       "#armixOrbit .state{color:#92e3d3}#armixOrbit button.close{background:transparent;border:0;font-size:16px;padding:1px 6px}"
     ].join("\n");
     document.head.appendChild(css);
-    // Chromium title tooltips look and behave like browser chrome, not a DAW.
-    // Keep aria-labels and actual editor hints; strip only native title bubbles.
-    function clearTitles(root){
-      if(root.nodeType!==1)return;
-      if(root.hasAttribute("title"))root.removeAttribute("title");
-      root.querySelectorAll?.("[title]").forEach(el=>el.removeAttribute("title"));
-    }
-    clearTitles(document.documentElement);
-    new MutationObserver(records=>{
-      for(const entry of records){
-        // A title attribute mutation affects only its own element. Do not
-        // rescan the descendant tree on each meter/control update.
-        if(entry.type==="attributes"){
-          if(entry.target.hasAttribute("title"))entry.target.removeAttribute("title");
-        }
-        else for(const node of entry.addedNodes)clearTitles(node);
-      }
-    }).observe(document.documentElement,{
-      subtree:true,childList:true,attributes:true,attributeFilter:["title"]
-    });
+    // The assembled GUI never emits hover titles. No global DOM observer.
     const hotkeyCard=document.createElement("section");
     hotkeyCard.id="armixHotkeyCard";hotkeyCard.hidden=true;
     hotkeyCard.setAttribute("role","dialog");
@@ -82,7 +71,7 @@
       '<div class="armix-hk-head"><span data-hk-title>ASSIGN HOTKEY</span><button type="button" data-hk-cancel aria-label="Close">×</button></div>'+
       '<div class="armix-hk-target" id="armixHkTarget"></div>'+
       '<div class="armix-hk-state">Please press Hotkey</div>'+
-      '<div class="armix-hk-chord" id="armixHkChord">Press Ctrl / Alt + key</div>'+
+      '<div class="armix-hk-chord" id="armixHkChord">Press any key or combination</div>'+
       '<div class="armix-hk-state" id="armixHkError" role="status"></div>'+
       '<div class="armix-hk-operations"><button type="button" data-hk-cancel>Cancel</button><button type="button" data-hk-save disabled>Save</button></div>';
     document.body.appendChild(hotkeyCard);
@@ -108,6 +97,121 @@
       '<div class="armix-hk-state" role="status" data-fxparam-state>Reading VST3 parameters…</div>'+
       '<div class="armix-param-list" data-fxparam-list></div>';
     document.body.appendChild(fxParamPanel);
+    const latencyCard=document.createElement("section");
+    latencyCard.id="armixLatencyCheck";latencyCard.hidden=true;
+    latencyCard.setAttribute("role","dialog");latencyCard.setAttribute("aria-label","Latency Check");
+    latencyCard.innerHTML='<header><span>Latency Check</span><button type="button" class="armix-floating-close" data-latency-close aria-label="Close Latency Check">'+
+      '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M6.4,19L5,17.6L10.6,12L5,6.4L6.4,5L12,10.6L17.6,5L19,6.4L13.4,12L19,17.6L17.6,19L12,13.4L6.4,19Z"/></svg></button></header>'+
+      '<div data-latency-source></div><select aria-label="Destination" data-latency-path hidden></select>'+
+      '<div data-latency-body></div><div role="status" data-latency-status></div>'+
+      '<details data-latency-advanced><summary>Advanced · physical loopback</summary><label data-latency-wired-row hidden><input type="checkbox" data-latency-wired> Graph + device via wired return</label><button type="button" data-latency-device>Device RTL…</button></details>'+
+      '<div class="latency-actions"><button type="button" data-latency-copy disabled>Copy Result</button>'+
+      '<button type="button" data-latency-measure disabled>Measure &amp; Copy</button>'+
+      '<button type="button" data-latency-cancel hidden>Cancel</button></div>';
+    document.body.appendChild(latencyCard);
+    const latencyEl=key=>latencyCard.querySelector("[data-latency-"+key+"]");
+    let latencySerial=0,latencyIdentity=null,latencyRequest="",latencyCopy="",latencyRunning=false,latencyAnchor=null;
+    function latencySend(action,requestId=latencyRequest){
+      backend.emitEvent("arMixAction",{action,requestId,...latencyIdentity,key:latencyEl("path").value,
+        physical:latencyEl("advanced").open&&!latencyEl("wired-row").hidden&&latencyEl("wired").checked});
+    }
+    function placeLatency(){
+      if(latencyCard.hidden)return;
+      const box=latencyAnchor?.getBoundingClientRect();
+      if(box)place(latencyCard,box.left,box.bottom+4);
+    }
+    function readLatency(){
+      latencyRequest="latency-"+Date.now()+"-"+ ++latencySerial;
+      latencyCopy="";
+      latencyEl("copy").disabled=latencyEl("measure").disabled=true;
+      latencyEl("status").textContent="Reading accepted route…";
+      latencySend("latencyCheckRead");
+    }
+    function closeLatency(focus){
+      if(latencyRunning)latencySend("latencyCheckCancel");
+      latencyRunning=false;latencyCard.hidden=true;latencyRequest="";latencyIdentity=null;
+      if(focus)latencyAnchor?.focus({preventScroll:true});
+      latencyAnchor=null;
+    }
+    function openLatency(track,anchor){
+      const target=hooks.latencyCheckTarget?.(track);
+      if(!target)return;
+      closeLatency(false);
+      latencyAnchor=anchor;latencyIdentity=target;
+      latencyEl("source").textContent=track.name;
+      latencyEl("body").textContent="";
+      latencyEl("path").replaceChildren();latencyEl("path").hidden=true;
+      latencyEl("cancel").hidden=true;
+      latencyEl("wired").checked=false;latencyEl("wired-row").hidden=true;latencyEl("advanced").open=false;
+      latencyCard.hidden=false;placeLatency();readLatency();
+      latencyEl("close").focus({preventScroll:true});
+    }
+    latencyEl("close").onclick=()=>closeLatency(true);
+    latencyEl("path").onchange=readLatency;
+    latencyEl("copy").onclick=()=>latencySend("latencyCheckCopy",latencyCopy);
+    latencyEl("cancel").onclick=()=>latencySend("latencyCheckCancel");
+    latencyEl("device").onclick=()=>{closeLatency(false);hooks.latencyCheckDeviceSetup?.();};
+    latencyEl("measure").onclick=()=>{
+      latencyRequest="latency-"+Date.now()+"-"+ ++latencySerial;latencyRunning=true;
+      latencyEl("measure").disabled=true;latencyEl("path").disabled=true;
+      latencyEl("cancel").hidden=false;latencySend("latencyCheckMeasure");
+    };
+    backend.addEventListener("arMixLatencyCheck",message=>{
+      const reply=message?.detail??message;
+      if(latencyCard.hidden||!reply)return;
+      if(reply.state==="COPIED"&&reply.requestId===latencyCopy){
+        latencyEl("status").textContent="Result copied.";return;
+      }
+      if(reply.state==="STALE_COPY"&&reply.requestId===latencyCopy){
+        latencyEl("status").textContent=reply.message;
+        latencyEl("copy").disabled=latencyEl("measure").disabled=true;
+        return;
+      }
+      if(reply.requestId!==latencyRequest)return;
+      const data=reply.data;
+      latencyRunning=reply.state==="CAPTURING";
+      latencyEl("cancel").hidden=!latencyRunning;
+      latencyEl("path").disabled=latencyRunning;
+      latencyEl("wired").disabled=latencyRunning;
+      latencyEl("status").textContent=reply.message||"";
+      if(!data?.paths){
+        if(!latencyRunning&&latencyCopy)latencyEl("measure").disabled=false;
+        return;
+      }
+      latencyEl("source").textContent=data.channel+(data.path?" → "+data.path.name:"");
+      const options=latencyEl("path");
+      options.replaceChildren(...data.paths.map(x=>new Option(x.name,x.key)));
+      options.hidden=data.paths.length<2;options.value=data.path?.key||"";
+      const ms=n=>(1000*n/data.rate).toFixed(2)+" ms";
+      const path=data.path,m=data.measured;
+      latencyEl("wired-row").hidden=!data.wiredAvailable;
+      if(!data.wiredAvailable)latencyEl("wired").checked=false;
+      const lines=[];
+      if(path){
+        const range=path.first!==path.last;
+        lines.push("Graph latency · "+ms(path.first)+(range?" – "+ms(path.last):""),
+          "FX / PDC · "+path.firstFx+" / "+path.firstPdc+" samples"+
+          (range?" first; "+path.lastFx+" / "+path.lastPdc+" last":""));
+        if(Number.isInteger(data.driver))lines.push("Device I/O hint · "+ms(data.driver));
+      }else lines.push("No admitted destination");
+      for(const fx of data.rack||[])if(fx.samples)
+        lines.push(fx.name+" · "+fx.samples+" samples"+(fx.bypassed?" · aligned bypass":""));
+      if(m){
+        lines.push((m.physical?"Measured graph + device":"Measured graph")+" · "+ms(m.median)+" · "+m.accepted+"/5 accepted",
+          "Min–max · "+m.minimum+"–"+m.maximum+" samples");
+        if(Number.isInteger(m.delta))lines.push("A/B · "+(m.delta>0?"+":"")+m.delta+" samples ("+ms(m.delta)+")");
+        else if(m.previousIncompatible)lines.push("Previous result uses a different configuration.");
+      }
+      if(Number.isInteger(data.deviceRtl))lines.push("Saved Device RTL · "+ms(data.deviceRtl));
+      if(data.policy)lines.push(data.policy);
+      lines.push(data.device+" · "+data.rate+" Hz · "+data.buffer+" fr");
+      latencyEl("body").textContent=lines.join("\n");
+      if(!reply.message)latencyEl("status").textContent="Physical latency: not measured. Device RTL is in Audio I/O.";
+      latencyCopy=reply.requestId;latencyEl("copy").disabled=false;
+      latencyEl("measure").disabled=!path||!["MAIN","MONITOR"].includes(path.role)||path.first!==path.last;
+      placeLatency();
+    });
+    window.addEventListener("resize",placeLatency);
     let fxParamSelection=null,fxParamStatus=null,fxParamRequest="";
     const moreTools=document.querySelector("#moreTools .more-tools-panel");
     if(moreTools){
@@ -137,33 +241,39 @@
       '<div class="foot"><button type="button" data-orbit-start disabled>Start Orbit</button><button type="button" data-orbit-stop>Stop</button></div>'+
       '<div class="info" id="armixOrbitInfo">Reading verified VST3 parameters…</div>';
     document.body.appendChild(orbit);
-    let menuTrack=null,menuSlot=-1,menuTarget=null,confirmation=false;
+    let menuTrack=null,menuSlot=-1,menuTarget=null,menuMidiTarget=null;
+    const midi=window.ArSonMidiLearn?.mount({backend,hooks,scope});
     let orbitTrack=null,orbitSlot=-1,orbitTarget=null,orbitState=null;
     let orbitDrag=null;
     const $=id=>document.getElementById(id);
-    const dismissMenu=()=>{menu.hidden=true;menuTrack=null;menuSlot=-1;menuTarget=null;confirmation=false;};
+    const dismissMenu=()=>{menu.hidden=true;menuTrack=null;menuSlot=-1;menuTarget=null;menuMidiTarget=null;};
+    // Both gestures use the same authoritative roster mutation. No local
+    // removal, bypass of pending native edits, or implicit multi-delete.
+    function deleteStrip(track){
+      if(!track||!["audio","fx","bus"].includes(track.kind)||
+         !hooks.canDeleteStrip?.(track))return false;
+      return hooks.requestDeleteStrip?.(track)===true;
+    }
     function place(el,x,y){
       el.style.left=Math.max(6,Math.min(x,window.innerWidth-(el.offsetWidth||222)-8))+"px";
       el.style.top=Math.max(6,Math.min(y,window.innerHeight-(el.offsetHeight||130)-8))+"px";
     }
     function showMenu(x,y,kind){
+      menu.dataset.kind=kind;
       menu.hidden=false;
       if(kind==="strip"){
         const kindName=menuTrack?.kind==="audio"?"Track":
           menuTrack?.kind==="fx"?"AUX":"BUS";
-        if(confirmation){
-          const confirmLabel=kindName==="AUX"?"Confirm Delete AUX":"Confirm Delete BUS";
-          menu.innerHTML='<div class="detail">Delete this '+kindName+
-            ' and disconnect its FX/WIRE? Other channels are preserved.</div>'+
-            '<button role="menuitem" class="danger" data-menu="confirm">'+confirmLabel+'</button>'+
-            '<button role="menuitem" data-menu="cancel">Cancel</button>';
-        }else{
           const canDelete=menuTrack?.kind!=="master" && hooks.canDeleteStrip?.(menuTrack);
           menu.innerHTML='<button role="menuitem" data-menu="rename">Rename…</button>'+
+            (hooks.latencyCheckTarget?.(menuTrack)?
+              '<button role="menuitem" data-menu="latency-check"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M10 2h4m-2 12 3-3"/><circle cx="12" cy="14" r="8"/></svg>Latency Check</button>':'')+
+            (hooks.channelPerformanceCheckTarget?.(menuTrack)?
+              '<button role="menuitem" data-menu="channel-performance-check">Performance Check</button>':'')+
             (hooks.canGroupSelected?.()?'<button role="menuitem" data-menu="group-selected">Group Selected</button>':'')+
             (hooks.canUngroupSelected?.()?'<button role="menuitem" data-menu="ungroup-selected">Ungroup Selected</button>':'')+
             '<button role="menuitem" class="danger" data-menu="delete" '+
-            (canDelete?'':'disabled')+'>'+(menuTrack?.kind==="audio"?"Delete Track":"Delete…")+'</button>'+
+            (canDelete?'':'disabled')+'>Delete '+kindName+'</button>'+
             (canDelete?'':'<div class="detail">Delete unavailable for this native strip</div>')+
             (eligibleHotkey(menuTrack,"SET_MUTE")?
               '<button role="menuitem" data-menu="hotkey-mute">Mute · Assign Hotkey…</button>'+
@@ -173,14 +283,13 @@
               '<button role="menuitem" data-menu="rack-insert">Insert Saved FX…</button>'+
               '<div class="detail">Disarm MAIN / STREAM first</div>':'')+
             '<button role="menuitem" data-menu="hotkey-register">Hotkey Register…</button>';
-        }
       }else if(kind==="rack"){
         menu.innerHTML='<button role="menuitem" data-menu="rack-save">Save FX Rack…</button>'+
           '<button role="menuitem" data-menu="rack-open">Open FX Rack (replace)…</button>'+
           '<button role="menuitem" data-menu="rack-insert">Insert Saved FX…</button>'+
           '<div class="detail">Disarm MAIN / STREAM first</div>';
       }else if(kind==="fx"){
-        menu.innerHTML=
+        menu.innerHTML=(hooks.performanceCheckTarget?.(menuTrack,menuSlot)?'<button role="menuitem" data-menu="performance-check">Performance Check</button>':'')+
           (hooks.canConvertReverbReturn?.(menuTrack,menuSlot)?
             '<button role="menuitem" data-menu="convert-reverb-return">Move to FX Return…</button>':'')+
           (hooks.rackFileTarget?.(menuTrack)?
@@ -209,8 +318,17 @@
           (existing?'<button role="menuitem" data-menu="hotkey-remove">Remove Hotkey</button>':'')+
           '<button role="menuitem" data-menu="hotkey-register">Hotkey Register…</button>';
       }
+      else if(kind==="midi")menu.replaceChildren();
       else menu.innerHTML='<button role="menuitem" data-menu="orbit">Orbit…</button>'+
           '<button role="menuitem" data-menu="hotkey-register">Hotkey Register…</button>';
+      if(menuMidiTarget&&midi){
+        const items=midi.menuItems(menuMidiTarget);
+        if(items.length&&menu.childElementCount){const sep=document.createElement("div");sep.setAttribute("role","separator");menu.append(sep);}
+        for(const item of items){
+          const b=document.createElement("button");b.type="button";b.setAttribute("role","menuitem");
+          b.dataset.menu=item.action;b.textContent=item.label;menu.append(b);
+        }
+      }
       place(menu,x,y);
       menu.querySelector("[role=menuitem]:not(:disabled)")?.focus({preventScroll:true});
     }
@@ -317,6 +435,8 @@
     let hotkeyEntries=[],hotkeySession="",hotkeyPending=null,hotkeyEdit=null;
     let hotkeyChord=null,hotkeyTarget=null,dragHotkey=null;
     let hotkeySerial=0;
+    let hotkeyPendingTimer=0;
+    const hotkeyRequestTimeoutMs=5000;
     const nextHotkeyRequest=()=> "hotkey-ui-"+Date.now().toString(36)+"-"+(++hotkeySerial);
     const activeNative=()=>hooks.state?.()?.current;
     function eligibleHotkey(track,operation) {
@@ -352,11 +472,12 @@
       return target && m.scope===target.scope &&
         m.operation===target.operation &&
         m.channelId===(target.channelId||"") &&
+        (target.operation!=="TRIGGER_SOUND_PAD"||m.pad===target.pad) &&
         (!target.operation.startsWith("SET_FX_PARAM_") ||
           (m.insertId===target.insertId&&m.catalogId===target.catalogId&&
            m.paramId===target.paramId)) &&
         (target.operation!=="SET_FX_SLOT_BYPASS" ||
-         (m.slot===target.slot&&m.insertId===target.insertId));
+         m.insertId===target.insertId);
     }
     function fxParameterOwner(track,slot){
       const state=activeNative(),channelId=hooks.nativeIdFor?.(track);
@@ -466,24 +587,76 @@
     function requestHotkeyList(){
       backend.emitEvent("arMixHotkeyIntent",{operation:"LIST"});
     }
+    // One bounded transaction; a missing bridge ACK/readback never leaves
+    // keyboard capture or the mutation controls permanently locked.
+    function clearHotkeyPending(){
+      clearTimeout(hotkeyPendingTimer);hotkeyPendingTimer=0;hotkeyPending=null;
+    }
+    function unconfirmedHotkey(message){
+      const showRegistry=!hotkeyCard.hidden&&document.hasFocus();
+      clearHotkeyPending();
+      closeHotkeyCapture();
+      hotkeyRegister.querySelector("[data-hk-feedback]").textContent=message;
+      // Never replay an ambiguous mutation. The host may have committed it.
+      if(showRegistry)openHotkeyRegister();
+      else requestHotkeyList();
+    }
+    function submitHotkeyMutation(kind,mapping){
+      if(hotkeyPending)return;
+      const requestId=nextHotkeyRequest();
+      hotkeyPending={kind,requestId,mapping};
+      hotkeyPendingTimer=setTimeout(()=>{
+        if(hotkeyPending?.requestId===requestId)
+          unconfirmedHotkey("Confirmation unavailable · check refreshed shortcuts before retry");
+      },hotkeyRequestTimeoutMs);
+      try{
+        // Release capture immediately, not only after a native reply.
+        setHotkeyCapture(false);
+        backend.emitEvent("arMixHotkeyIntent",kind==="REGISTER"?
+          {operation:kind,requestId,mapping}:{operation:kind,requestId,mappingId:mapping.id});
+      }catch{
+        unconfirmedHotkey("Native connection interrupted · check shortcuts before retry");
+      }
+    }
     function hotkeyLabel(mapping){
       if(mapping.operation==="PANIC_MUTE")return "Emergency Output Mute";
-      const name=activeNative()?.graph?.channels?.find(c=>c.id===mapping.channelId)?.name;
+      if(mapping.operation==="TRIGGER_SOUND_PAD")return "SoundPad · Pad "+(mapping.pad+1);
+      const channel=activeNative()?.graph?.channels?.find(c=>c.id===mapping.channelId);
+      const name=channel?.name;
+      const liveSlot=channel?.inserts?.findIndex(ins=>ins.id===mapping.insertId)??-1;
       const suffix=mapping.operation.startsWith("SET_FX_PARAM_")?
           "VST3 · "+(mapping.paramName||mapping.paramId)+" · "+
           (mapping.operation==="SET_FX_PARAM_TOGGLE"?"Toggle":
            mapping.operation==="SET_FX_PARAM_UP"?"Step +":"Step −"):
         mapping.operation==="SET_FX_RACK_BYPASS"?"FX Rack Power":
         mapping.operation==="SET_FX_SLOT_BYPASS"?
-          "FX "+(Number(mapping.slot)+1)+" · Power":
+          "FX "+((liveSlot>=0?liveSlot:Number(mapping.slot))+1)+" · Power":
         mapping.operation==="SET_MUTE"?"Mute":"Solo";
       return (name||"Channel "+mapping.channelId)+" · "+suffix;
     }
+    const specialKeys={
+      Backspace:[8,"Backspace"],Tab:[9,"Tab"],Enter:[13,"Enter"],
+      NumpadEnter:[13,"Enter"],Pause:[19,"Pause"],CapsLock:[20,"Caps Lock"],
+      Escape:[27,"Esc"],Space:[32,"Space"],PageUp:[33,"Page Up"],
+      PageDown:[34,"Page Down"],End:[35,"End"],Home:[36,"Home"],
+      ArrowLeft:[37,"Left"],ArrowUp:[38,"Up"],ArrowRight:[39,"Right"],ArrowDown:[40,"Down"],
+      PrintScreen:[44,"Print Screen"],Insert:[45,"Insert"],Delete:[46,"Delete"],
+      NumpadMultiply:[106,"Num *"],NumpadAdd:[107,"Num +"],NumpadSubtract:[109,"Num −"],
+      NumpadDecimal:[110,"Num ."],NumpadDivide:[111,"Num /"],
+      NumpadClear:[12,"Clear"],
+      NumLock:[144,"Num Lock"],ScrollLock:[145,"Scroll Lock"],
+      Semicolon:[186,";"],Equal:[187,"="],Comma:[188,","],Minus:[189,"-"],
+      Period:[190,"."],Slash:[191,"/"],Backquote:[192,"`"],
+      BracketLeft:[219,"["],Backslash:[220,"\\"],BracketRight:[221,"]"],
+      Quote:[222,"'"],IntlBackslash:[226,"Intl \\"]
+    };
     function shortcutLabel(vk,mods){
-      const label=vk>=0x70&&vk<=0x7a?"F"+(vk-0x6f):
-        String.fromCharCode(vk);
+      const special=Object.values(specialKeys).find(k=>k[0]===vk);
+      const label=vk>=0x70&&vk<=0x87?"F"+(vk-0x6f):
+        vk>=0x60&&vk<=0x69?"Num "+(vk-0x60):
+        special?special[1]:String.fromCharCode(vk);
       return [(mods&2)?"Ctrl":null,(mods&1)?"Alt":null,
-        (mods&4)?"Shift":null,label].filter(Boolean).join(" + ");
+        (mods&4)?"Shift":null,(mods&8)?"Win":null,label].filter(Boolean).join(" + ");
     }
     function openHotkeyRegister(){
       hotkeyRegister.hidden=false;
@@ -499,9 +672,15 @@
         const title=hotkeyLabel(mapping),chord=shortcutLabel(mapping.vk,mapping.modifiers);
         if(!(title+" "+chord+" "+mapping.scope).toLowerCase().includes(filter))continue;
         const row=document.createElement("div");row.className="hk-row";
-        for(const value of [chord,title,mapping.scope,mapping.status||"UNAVAILABLE"]){
+        const mappingStatus=mapping.status==="SHADOWED_BY_PANIC"?"PANIC priority":
+          mapping.status==="SHADOWED_BY_SOUND_PAD"?"SoundPad priority":mapping.status||"UNAVAILABLE";
+        for(const [index,value] of [chord,title,mapping.scope,mappingStatus].entries()){
           const cell=document.createElement("span");cell.textContent=value;
-          if(value===mapping.status)cell.className="hk-status";
+          if(index===3){
+            cell.className="hk-status";
+            if(mapping.status==="SHADOWED_BY_PANIC")
+              cell.setAttribute("aria-description","Saved shortcut is paused while the global emergency shortcut uses the same key.");
+          }
           row.appendChild(cell);
         }
         const actions=document.createElement("span");actions.className="hk-actions";
@@ -514,12 +693,10 @@
               channelId:mapping.channelId,operation:mapping.operation,
               slot:mapping.slot,insertId:mapping.insertId,
               catalogId:mapping.catalogId,paramId:mapping.paramId,
-              paramName:mapping.paramName,
+              paramName:mapping.paramName,pad:mapping.pad,
               label:title,scope:mapping.scope},mapping);
             else {
-              hotkeyPending={requestId:nextHotkeyRequest(),kind:"DELETE",mapping};
-              backend.emitEvent("arMixHotkeyIntent",{
-                operation:"DELETE",requestId:hotkeyPending.requestId,mappingId:mapping.id});
+              submitHotkeyMutation("DELETE",mapping);
             }
           });
           actions.appendChild(button);
@@ -537,60 +714,89 @@
     }
     function closeHotkeyCapture(){
       hotkeyCard.hidden=true;hotkeyTarget=null;hotkeyEdit=null;hotkeyChord=null;
-      if(!hotkeyPending)setHotkeyCapture(false);
+      setHotkeyCapture(false);
     }
     function openHotkeyCapture(target,editing=null){
-      if(!target)return;
-      closeHotkeyCapture();hotkeyTarget={...target};hotkeyEdit=editing;
+      if(!target||hotkeyPending)return;
+      closeHotkeyCapture();
+      hotkeyTarget={...target,sessionId:target.scope==="SESSION"?hotkeySession:""};
+      hotkeyEdit=editing;
       hotkeyCard.querySelector("[data-hk-title]").textContent=
         editing?"CHANGE HOTKEY":"ASSIGN HOTKEY";
       hotkeyChord=editing?{vk:editing.vk,modifiers:editing.modifiers}:null;
       $("armixHkTarget").textContent=target.label;
       $("armixHkChord").textContent=hotkeyChord?
-        shortcutLabel(hotkeyChord.vk,hotkeyChord.modifiers):"Press Ctrl / Alt + key";
-      $("armixHkError").textContent="Global shortcuts work while ArSonMix is minimized";
+        shortcutLabel(hotkeyChord.vk,hotkeyChord.modifiers):"Press any key or combination";
+      $("armixHkError").textContent="Shared with OBS · works in background. Click Save to confirm.";
       hotkeyCard.querySelector("[data-hk-save]").disabled=!hotkeyChord;
       hotkeyCard.hidden=false;
       place(hotkeyCard,Math.round((innerWidth-286)/2),Math.round(innerHeight/3));
       setHotkeyCapture(true);
       hotkeyCard.tabIndex=-1;hotkeyCard.focus({preventScroll:true});
     }
-    function keyToVk(code){
-      if(/^Key[A-Z]$/.test(code))return code.charCodeAt(3);
+    function keyToVk(code,key){
+      if(/^Key[A-Z]$/.test(code))return /^[a-z]$/i.test(key)?key.toUpperCase().charCodeAt(0):code.charCodeAt(3);
       if(/^Digit[0-9]$/.test(code))return code.charCodeAt(5);
-      if(/^F([1-9]|1[01])$/.test(code))return 0x6f+Number(code.slice(1));
-      return null;
+      // Num Lock off sends navigation VKs, not VK_NUMPADn. Match what
+      // GetAsyncKeyState observes rather than merely the physical location.
+      if(/^Numpad[0-9]$/.test(code)||code==="NumpadDecimal"){
+        const navigation={End:35,ArrowDown:40,PageDown:34,ArrowLeft:37,
+          Clear:12,ArrowRight:39,Home:36,ArrowUp:38,PageUp:33,Insert:45,Delete:46};
+        if(Object.prototype.hasOwnProperty.call(navigation,key))return navigation[key];
+        if(code==="NumpadDecimal")return 110;
+        return 0x60+Number(code.slice(6));
+      }
+      if(/^F([1-9]|1[0-9]|2[0-4])$/.test(code))return 0x6f+Number(code.slice(1));
+      return specialKeys[code]?.[0]??null;
     }
     document.addEventListener("keydown",e=>{
-      if(hotkeyCard.hidden)return;
+      if(hotkeyCard.hidden||hotkeyPending)return;
       e.preventDefault();e.stopImmediatePropagation();
-      if(e.key==="Escape"){closeHotkeyCapture();return;}
-      if(e.key==="Enter"&&hotkeyChord){
-        hotkeyCard.querySelector("[data-hk-save]").click();return;
-      }
       if(e.repeat)return;
-      const vk=keyToVk(e.code),modifiers=(e.altKey?1:0)|
-        (e.ctrlKey?2:0)|(e.shiftKey?4:0);
-      if(!vk || e.metaKey || e.getModifierState?.("AltGraph") ||
-         !(modifiers&3)){
-        hotkeyChord=null;$("armixHkChord").textContent="Invalid shortcut";
-        $("armixHkError").textContent="Use Ctrl or Alt + letter, digit or F1–F11; no Win/F12";
+      // Modifier-only press is normal while composing a chord, not an error.
+      if(/^(Control|Alt|Shift|Meta)(Left|Right)$/.test(e.code)||e.key==="AltGraph")return;
+      const vk=keyToVk(e.code,e.key),modifiers=(e.altKey?1:0)|
+        (e.ctrlKey?2:0)|(e.shiftKey?4:0)|(e.metaKey?8:0);
+      if(hotkeyTarget?.operation==="TRIGGER_SOUND_PAD"&&!modifiers&&(vk===32||vk===13)){
+        hotkeyChord=null;
+        $("armixHkChord").textContent="Press any key or combination";
+        $("armixHkError").textContent="Space and Enter activate the focused pad · choose another shortcut";
+        hotkeyCard.querySelector("[data-hk-save]").disabled=true;
+        return;
+      }
+      if(!vk){
+        $("armixHkError").textContent="Key not recognized · press another key";
+        return;
       }else{
         hotkeyChord={vk,modifiers};
         $("armixHkChord").textContent=shortcutLabel(vk,modifiers);
-        $("armixHkError").textContent="Ready to register with Windows";
+        $("armixHkError").textContent="Ready to save · other applications keep receiving this key";
       }
       hotkeyCard.querySelector("[data-hk-save]").disabled=!hotkeyChord;
     },true);
+    // Native focus revocation also works if WebView missed its blur event.
+    // Returning to the window never silently reacquires old capture authority.
+    backend.addEventListener("arMixHotkeyCaptureRevoked",()=>{
+      if(!hotkeyCard.hidden&&!hotkeyPending)closeHotkeyCapture();
+    });
+    window.addEventListener("focus",()=>{
+      if(!hotkeyCard.hidden&&!hotkeyPending)closeHotkeyCapture();
+    });
+    document.addEventListener("visibilitychange",()=>{
+      if(document.hidden&&!hotkeyCard.hidden)closeHotkeyCapture();
+    });
+    // Window blur below always releases capture; a pending mutation retains
+    // only its bounded confirmation state, not the keyboard.
     hotkeyCard.addEventListener("click",e=>{
       if(e.target.closest("[data-hk-cancel]"))return closeHotkeyCapture();
       if(!e.target.closest("[data-hk-save]")||!hotkeyTarget||!hotkeyChord||
          hotkeyPending)return;
       const mapping={
         id:hotkeyEdit?.id||"hk-"+Date.now().toString(36)+"-"+(++hotkeySerial),
-        scope:hotkeyTarget.scope,sessionId:hotkeyTarget.scope==="APP"?"":hotkeySession,
+        scope:hotkeyTarget.scope,sessionId:hotkeyTarget.sessionId,
         channelId:hotkeyTarget.channelId||"",operation:hotkeyTarget.operation,
         vk:hotkeyChord.vk,modifiers:hotkeyChord.modifiers,
+        ...(hotkeyTarget.operation==="TRIGGER_SOUND_PAD"?{pad:hotkeyTarget.pad}:{}),
         ...((hotkeyTarget.operation==="SET_FX_SLOT_BYPASS"||
              hotkeyTarget.operation.startsWith("SET_FX_PARAM_"))?
           {slot:hotkeyTarget.slot,insertId:hotkeyTarget.insertId}:{}),
@@ -598,11 +804,9 @@
           {catalogId:hotkeyTarget.catalogId,paramId:hotkeyTarget.paramId,
            paramName:hotkeyTarget.paramName}:{})
       };
-      hotkeyPending={kind:"REGISTER",requestId:nextHotkeyRequest(),mapping};
       $("armixHkError").textContent="Registering and saving in native host…";
       hotkeyCard.querySelector("[data-hk-save]").disabled=true;
-      backend.emitEvent("arMixHotkeyIntent",{
-        operation:"REGISTER",requestId:hotkeyPending.requestId,mapping});
+      submitHotkeyMutation("REGISTER",mapping);
     });
     hotkeyRegister.addEventListener("click",e=>{
       if(e.target.closest("[data-hk-register-close]")){
@@ -615,19 +819,53 @@
     });
     hotkeyRegister.querySelector("[data-hk-search]").addEventListener("input",paintHotkeyRegister);
     $("armixHotkeyRegisterOpen")?.addEventListener("click",openHotkeyRegister);
+    backend.addEventListener("arMixSoundPadAssignHotkey",pad=>{
+      if(!Number.isInteger(pad)||pad<0||pad>=(window.ArSonSoundPadVM?.palette.length??0))return;
+      const target={scope:"APP",operation:"TRIGGER_SOUND_PAD",pad,label:"SoundPad · Pad "+(pad+1)};
+      openHotkeyCapture(target,hotkeyEntries.find(m=>sameHotkeyTarget(m,target))||null);
+    });
     backend.addEventListener("arMixHotkeyRegistry",state=>{
       if(state?.schema!=="arsonmix.hotkey-registry.v1"||
          !Array.isArray(state.entries))return;
-      hotkeySession=String(state.sessionId||"");
+      // An expired/foreign ACK is not a current registry projection.
+      // Query again only when no newer transaction owns confirmation.
+      if(state.requestId&&state.requestId!==hotkeyPending?.requestId){
+        if(!hotkeyPending)requestHotkeyList();
+        return;
+      }
+      const nextSession=String(state.sessionId||"");
+      // A new authoritative session supersedes an in-flight session edit.
+      // Do not let a late ACK or LIST confirm a mapping from the old mixer.
+      // An initially unsaved session may legitimately acquire its first ID
+      // in the matching REGISTER ACK; that is not a session replacement.
+      if(!state.requestId && hotkeyPending?.mapping?.scope==="SESSION" &&
+         hotkeyPending.mapping.sessionId && hotkeyPending.mapping.sessionId!==nextSession){
+        clearHotkeyPending();
+        closeHotkeyCapture();
+        hotkeyRegister.querySelector("[data-hk-feedback]").textContent=
+          "Mixer session changed · choose the shortcut in the current mixer";
+      }
+      hotkeySession=nextSession;
       hotkeyEntries=state.entries;
+      if(!hotkeyPending&&!hotkeyCard.hidden&&hotkeyTarget?.scope==="SESSION"&&
+         hotkeyTarget.sessionId!==hotkeySession){
+        closeHotkeyCapture();
+        hotkeyRegister.querySelector("[data-hk-feedback]").textContent=
+          "Mixer session changed · choose the shortcut in the current mixer";
+      }
       if(hotkeyPending&&state.requestId===hotkeyPending.requestId){
         if(state.status!=="ACCEPTED"){
-          $("armixHkError").textContent=state.errorCode||"Native registration rejected";
+          $("armixHkError").textContent=state.errorCode==="HOTKEY_ALREADY_MAPPED"?
+            "Already assigned in ArSonMix · edit the existing mapping or choose another key":
+            state.errorCode||"Native registration rejected";
           hotkeyRegister.querySelector("[data-hk-feedback]").textContent=
             state.errorCode||"Native registration rejected";
           hotkeyCard.querySelector("[data-hk-save]").disabled=!hotkeyChord;
-          hotkeyPending=null;
-          if(!hotkeyCard.hidden)setHotkeyCapture(true);
+          clearHotkeyPending();
+          if(!hotkeyCard.hidden){
+            if(document.hasFocus())setHotkeyCapture(true);
+            else closeHotkeyCapture();
+          }
         }else{
           hotkeyPending.acked=true;
           requestHotkeyList(); // independent native readback, not optimistic DOM
@@ -638,18 +876,21 @@
         const confirmed=p.kind==="DELETE"?!hotkeyEntries.some(m=>m.id===p.mapping.id):
           found&&found.vk===p.mapping.vk&&
           found.modifiers===p.mapping.modifiers&&found.operation===p.mapping.operation&&
-          found.channelId===p.mapping.channelId&&
+          found.channelId===p.mapping.channelId&&found.scope===p.mapping.scope&&
+          (found.operation!=="TRIGGER_SOUND_PAD"||found.pad===p.mapping.pad)&&
+          found.sessionId===(p.mapping.scope==="APP"?"":p.mapping.sessionId||hotkeySession)&&
           (found.operation!=="SET_FX_SLOT_BYPASS"||
-           (found.slot===p.mapping.slot&&found.insertId===p.mapping.insertId))&&
+           found.insertId===p.mapping.insertId)&&
           (!found.operation.startsWith("SET_FX_PARAM_")||
            (found.insertId===p.mapping.insertId&&
             found.catalogId===p.mapping.catalogId&&
             found.paramId===p.mapping.paramId));
         if(confirmed){
-          hotkeyPending=null;if(p.kind==="REGISTER")closeHotkeyCapture();
+          clearHotkeyPending();
+          if(p.kind==="REGISTER")closeHotkeyCapture();
+          hotkeyRegister.querySelector("[data-hk-feedback]").textContent="";
         }else{
-          hotkeyPending=null;
-          $("armixHkError").textContent="Native readback mismatch; refresh before retry";
+          unconfirmedHotkey("Native readback mismatch · check refreshed shortcuts before retry");
         }
       }
       paintHotkeyRegister();
@@ -678,6 +919,10 @@
       // Never expose Chromium/WebView2 browser menu inside the native app.
       e.preventDefault();
       dismissMenu();
+      menuMidiTarget=midi?.resolve(e.target)||null;
+      if(menuMidiTarget&&["SET_FADER","SET_PAN","SET_GLOBAL_FX_BYPASS"].includes(menuMidiTarget.operation)){
+        showMenu(e.clientX,e.clientY,"midi");return;
+      }
       const power=e.target.closest?.('[data-action="slotPower"],[data-action="fxOn"]');
        if(power){
          const selected=nativeFxHotkeyTarget(power);
@@ -685,7 +930,7 @@
            menuTrack=scope.findTrack(power);menuSlot=selected.slot??-1;
            menuTarget=selected;requestHotkeyList();
            showMenu(e.clientX,e.clientY,"hotkey");
-         }
+         }else if(menuMidiTarget)showMenu(e.clientX,e.clientY,"midi");
          return;
        }
        const button=e.target.closest?.('.mx-hw-key[data-action="mute"],.mx-hw-key[data-action="solo"]');
@@ -698,7 +943,7 @@
           menuTarget={kind:"hotkey",channelId,operation,scope:"SESSION",
             label:track.name+" · "+button.dataset.action.toUpperCase()};
           showMenu(e.clientX,e.clientY,"hotkey");
-        }
+        }else if(menuMidiTarget)showMenu(e.clientX,e.clientY,"midi");
         return;
       }
       const header=e.target.closest?.(".strip-identity-top");
@@ -733,7 +978,8 @@
     menu.addEventListener("click",e=>{
       const btn=e.target.closest("[data-menu]");if(!btn)return;
       const action=btn.dataset.menu,track=menuTrack,slot=menuSlot;
-      const selected=menuTarget;
+      const selected=menuTarget,selectedMidi=menuMidiTarget;
+      if(action.startsWith("midi-")){dismissMenu();midi?.choose(action,selectedMidi);return;}
       // Read coordinates before dismissMenu(): hidden menu offset is zero.
       const originX=menu.offsetLeft,originY=menu.offsetTop+menu.offsetHeight;
       if(action.startsWith("rack-")){
@@ -759,9 +1005,7 @@
          const existing=hotkeyEntries.find(m=>sameHotkeyTarget(m,selected));
          dismissMenu();
          if(existing&&!hotkeyPending){
-           hotkeyPending={requestId:nextHotkeyRequest(),kind:"DELETE",mapping:existing};
-           backend.emitEvent("arMixHotkeyIntent",{operation:"DELETE",
-             requestId:hotkeyPending.requestId,mappingId:existing.id});
+           submitHotkeyMutation("DELETE",existing);
          }
          return;
        }
@@ -783,22 +1027,18 @@
         return;
       }
       if(action==="delete"){
-        if(!hooks.canDeleteStrip?.(track))return;
-        // An explicit right-click Delete Track is the user's confirmation.
-        // Keep the existing exact ChannelId / ACK gate; never remove optimistically.
-        if(track?.kind==="audio"){
-          dismissMenu();hooks.requestDeleteTrack(track);return;
-        }
-        confirmation=true;showMenu(menu.offsetLeft,menu.offsetTop,"strip");return;
+        dismissMenu();deleteStrip(track);return;
       }
       dismissMenu();
+      if(action==="performance-check"){hooks.performanceCheck?.(track,slot);return;}
+      if(action==="channel-performance-check"){hooks.channelPerformanceCheck?.(track);return;}
+      if(action==="latency-check"){
+        const anchor=document.querySelector('.strip[data-id="'+track?.id+'"] .strip-identity-top');
+        openLatency(track,anchor);return;
+      }
       if(action==="rename"){
         const anchor=document.querySelector('.strip[data-id="'+track?.id+'"] .strip-identity-top');
         hooks.renameStrip?.(track,anchor);return;
-      }
-      if(action==="confirm"){
-        if(track?.kind==="bus"||track?.kind==="fx")hooks.requestDeleteStrip?.(track);
-        return;
       }
       if(action!=="orbit")return;
       const actual=hooks.orbitTarget(track,slot);
@@ -837,9 +1077,57 @@
     });
     document.addEventListener("pointerdown",e=>{
       if(!menu.hidden&&!menu.contains(e.target))dismissMenu();
+      if(!latencyCard.hidden&&!latencyCard.contains(e.target))closeLatency(false);
     },true);
     document.addEventListener("keydown",e=>{
+      if(!menu.hidden&&["ArrowDown","ArrowUp","Home","End"].includes(e.key)){
+        const items=[...menu.querySelectorAll('[role=menuitem]:not(:disabled)')];
+        if(items.length){e.preventDefault();e.stopImmediatePropagation();const i=items.indexOf(document.activeElement);
+          const next=e.key==="Home"?0:e.key==="End"?items.length-1:e.key==="ArrowDown"?(i+1)%items.length:(i<=0?items.length-1:i-1);
+          items[next].focus({preventScroll:true});return;}
+      }
+      if((e.key==="ContextMenu"||(e.key==="F10"&&e.shiftKey))&&!e.repeat){
+        const t=midi?.resolve(e.target);
+        if(t){e.preventDefault();e.stopImmediatePropagation();dismissMenu();
+          menuMidiTarget=t;const r=e.target.getBoundingClientRect();
+          // Keyboard invokes the same existing menu/target ownership.
+          if(["SET_MUTE","SET_SOLO"].includes(t.operation)){
+            const track=scope.findTrack(e.target),id=eligibleHotkey(track,t.operation);
+            if(id){menuTrack=track;menuTarget={kind:"hotkey",channelId:id,operation:t.operation,scope:"SESSION",label:track.name+" · "+t.operation.slice(4)};
+              showMenu(r.left,r.bottom,"hotkey");return;}
+          }
+          if(["SET_FX_RACK_BYPASS","SET_FX_SLOT_BYPASS"].includes(t.operation)){
+            const selected=nativeFxHotkeyTarget(t.control);
+            if(selected){menuTrack=scope.findTrack(t.control);menuSlot=selected.slot??-1;menuTarget=selected;requestHotkeyList();showMenu(r.left,r.bottom,"hotkey");return;}
+          }
+          showMenu(r.left,r.bottom,"midi");return;
+        }
+        const identity=e.target.closest?.(".strip-identity-top");
+        const track=identity&&scope.findTrack(identity);
+        if(track&&hooks.latencyCheckTarget?.(track)){
+          e.preventDefault();e.stopImmediatePropagation();dismissMenu();
+          menuTrack=track;const r=identity.getBoundingClientRect();showMenu(r.left,r.bottom,"strip");return;
+        }
+      }
+      if(e.key==="Delete"){
+        if(e.defaultPrevented||e.repeat||e.ctrlKey||e.altKey||e.metaKey||e.shiftKey||
+           !menu.hidden||!hotkeyCard.hidden||!hotkeyRegister.hidden||!fxParamPanel.hidden||!orbit.hidden)return;
+        const target=e.target;
+        // Only the mixer canvas or a strip identity may initiate deletion.
+        // Text fields, faders, plugin tools, dialogs and other controls retain Delete.
+        if(target!==document.body&&!target.closest?.(".strip-identity-top,.footer-label .name"))return;
+        if(target.closest?.('input,textarea,select,[contenteditable]'))return;
+        if([...document.querySelectorAll('[role="dialog"],dialog')].some(el=>
+          !el.hidden&&el.getClientRects().length>0&&getComputedStyle(el).visibility!=="hidden"))return;
+        const selected=(scope.tracks||[]).filter(t=>t.selected);
+        if(selected.length!==1)return;
+        const focused=scope.findTrack(target);
+        if(focused&&focused.id!==selected[0].id)return;
+        if(deleteStrip(selected[0])){e.preventDefault();e.stopImmediatePropagation();}
+        return;
+      }
       if(e.key!=="Escape")return;
+      if(!latencyCard.hidden){e.preventDefault();e.stopImmediatePropagation();closeLatency(true);return;}
       if(!menu.hidden){e.preventDefault();e.stopImmediatePropagation();dismissMenu();}
       else if(!fxParamPanel.hidden){e.preventDefault();closeFxParamBrowser();}
       else if(!hotkeyRegister.hidden){e.preventDefault();hotkeyRegister.hidden=true;}
@@ -847,7 +1135,7 @@
     },true);
     window.addEventListener("blur",()=>{
       dismissMenu();
-      if(!hotkeyCard.hidden && !hotkeyPending)closeHotkeyCapture();
+      if(!hotkeyCard.hidden)closeHotkeyCapture();
     });
     window.addEventListener("resize",dismissMenu);
     document.addEventListener("scroll",dismissMenu,true);

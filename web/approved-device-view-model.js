@@ -168,10 +168,16 @@
       }
     }
     if(!input&&live&&snapshot.raw.physicalBusPatchSupported===true&&
-       Array.isArray(snapshot.raw.physicalMonitorOutputs)&&snapshot.raw.physicalMonitorOutputs.length===0)
-      rows.push({id:"physicalMonitorOutputs",name:"MONITOR",bus:true,editable:false,pending:false,
+       Array.isArray(snapshot.raw.physicalMonitorOutputs)&&snapshot.raw.physicalMonitorOutputs.length===0){
+      const logical=snapshot.raw.logicalOutputRegistry;
+      const ref=logical?.references?.find?.(r=>r.role==="MONITOR");
+      const port=logical?.ports?.find?.(p=>p.id===ref?.portId);
+      // Only a real saved logical MONITOR binding deserves a remap row.
+      // An unbound physical monitor is not a second playback destination.
+      if(port)rows.push({id:"physicalMonitorOutputs",name:"MONITOR",bus:true,editable:false,pending:false,
         choices:[],pair:[],cells:pins.map(()=>""),selected:"",
-        state:"No separate ASIO MON bus · see MON / STREAM endpoint"});
+        state:port.name+" · Needs remap"});
+    }
     if(!input&&live&&snapshot.raw.secondaryMainOnly===true&&
        snapshot.raw.physicalMainOutputs?.length===0&&snapshot.raw.physicalMonitorOutputs?.length===2)
       rows.push({id:"secondaryMainOnly",name:"MAIN",bus:true,editable:false,pending:false,
@@ -187,12 +193,15 @@
         const logical=snapshot.raw?.logicalInputRegistry;
         const ref=logical?.references?.find?.(r=>r.channelId===ch.id);
         const port=logical?.ports?.find?.(p=>p.id===ref?.portId);
+        const awaiting=Boolean(choice&&src?.requestedSwitchTicket&&
+          src.requestedSwitchTicket!==src.appliedSwitchTicket);
         const state=port?port.name+(ref.state==="NEEDS_REMAP"?" · Needs remap":""):
           src?.bindingState==="NEEDS_REMAP"?"Needs remap":
-          src?.sourceFormat==="PLAYER"?"Music Player":choice?"":"Other source";
+          awaiting?"Awaiting callback":src?.sourceFormat==="PLAYER"?(src.playerDeckId==="2"?"SoundPad":"Music Player"):choice?"":"Other source";
         rows.push({id:ch.id,name:ch.name,editable:true,
           format:ch.processingFormat,selected:choice?.label||null,
-          cells:choice?map(choice.left,choice.right,choice.mode==="MONO"):map(-1,-1),state});
+          cells:choice?map(choice.left,choice.right,choice.mode==="MONO"):map(-1,-1),state,
+          ...(awaiting?{pending:true}:{})});
       }else{
         const src=snapshot.raw.externalOutputs?.find?.(p=>p.channelId===ch.id);
         const choice=src?installedChoices.find(x=>x.left===src.physicalLeft&&x.right===src.physicalRight):choices[0];
@@ -278,17 +287,82 @@
   // Project one installed row for the existing DOM. ACK-only and logical
   // assignments never promote output status to LIVE; that still requires
   // matching verified pins AND accepted native graph AND armed output.
+  // Use accepted device/route evidence, never the labels of individual
+  // IN/OUT selectors. An offline project is not a set of broken FX.
+  function outputFieldAttention(snapshot,secondary=null,hasSavedSecondary=false) {
+    const d=snapshot?.device;
+    // Unknown evidence is quiet but does not prove an incident ended.
+    if(!d)return {primary:undefined,secondary:undefined};
+    const usable=Boolean(d.backend&&d.sampleRate>0&&d.enabledOutputs?.length>=2);
+    const primary=snapshot.retained===true?
+      {level:"review",summary:"MAIN OUT disconnected",action:"Open Audio I/O. Reconnect or choose playback, then Apply."}:
+      snapshot.admitted!==true||!usable?undefined:
+      secondary?.split&&secondary?.name&&secondary?.state==="NEEDS_REMAP"?
+        {level:"review",summary:"MAIN playback endpoint unavailable",action:"Choose the MAIN playback endpoint in Audio I/O."}:null;
+    // An unresolved primary route must not cascade to downstream fields;
+    // automatic reconnect is not an operator instruction.
+    const endpoint=primary!==null||!secondary||secondary.recovering===true?undefined:
+      secondary.fault===true?(secondary.name||hasSavedSecondary?
+      {level:"fault",summary:"Secondary output failed",action:"Choose the saved endpoint to retry, or Disconnect this output."}:undefined):
+      secondary.ready===true||(!secondary.name&&!hasSavedSecondary)?null:undefined;
+    return {primary,secondary:endpoint};
+  }
+  // Presentation only: one four-second pulse for each confirmed incident.
+  // null proves recovery/removal; undefined hides inconclusive evidence without
+  // rearming, so a noisy or missing snapshot cannot restart an ongoing pulse.
+  function fieldAttentionController({now=()=>performance.now(),schedule=setTimeout,cancel=clearTimeout}={}) {
+    const episodes=new Map();
+    const set=(el,level)=>{
+      if(!el?.dataset)return;
+      if(level){
+        if(el.dataset.armixAttention!==level)el.dataset.armixAttention=level;
+      }else if(el.dataset.armixAttention!==undefined)delete el.dataset.armixAttention;
+    };
+    const clear=episode=>{
+      for(const el of episode.nodes)set(el);
+      episode.nodes.clear();
+      if(episode.timer!==undefined)cancel(episode.timer);
+      episode.timer=undefined;
+      episode.ended=true;
+    };
+    const paint=(field,note,...elements)=>{
+      let episode=episodes.get(field);
+      if(!note){
+        if(episode)clear(episode);
+        if(note===null)episodes.delete(field);
+        for(const el of elements)set(el);
+        return;
+      }
+      if(!episode){
+        episode={until:now()+4000,nodes:new Set(),ended:false,timer:undefined};
+        episodes.set(field,episode);
+        episode.timer=schedule(()=>clear(episode),4000);
+      }
+      if(!episode.ended&&now()>=episode.until)clear(episode);
+      for(const el of elements)set(el,episode.ended?undefined:note.level);
+      if(episode.ended)return;
+      for(const el of episode.nodes)if(el.isConnected===false)episode.nodes.delete(el);
+      for(const el of elements)if(el?.dataset)episode.nodes.add(el);
+    };
+    function retain(prefix,keys){
+      for(const [field,episode] of episodes)
+        if(field.startsWith(prefix)&&!keys.has(field)){clear(episode);episodes.delete(field);}
+    }
+    return Object.freeze({paint,retain});
+  }
   function externalPresentation(snapshot,row,choices=outputChoices(snapshot,true)) {
     const match=row&&choices.find(p=>p.left===row.physicalLeft &&
       p.right===row.physicalRight);
     const installed=row?.status==="LIVE"&&match;
     const state=installed?(snapshot?.device?.outputArmed===true?"LIVE":"MUTED"):
+      row?.status==="ASSIGNED_SILENT"&&match?"ASSIGNED_SILENT":
       row?.status==="PENDING"&&match?"PENDING":row?"NEEDS_REMAP":"NONE";
-    const value=row?((state==="LIVE"||state==="MUTED")?match.label:
+    const value=row?((state==="LIVE"||state==="MUTED"||state==="ASSIGNED_SILENT")?match.label:
       (state==="PENDING"?"Pending · ":"Needs Remap · ")+
        "OUT "+(row.physicalLeft+1)+"/"+(row.physicalRight+1)):"None";
-    const marker=state==="NONE"?"":state==="NEEDS_REMAP"?"REMAP":state;
-    const title=state==="PENDING"?"Native PCM pending · wait for audio callback":
+    const marker=state==="NONE"?"":state==="NEEDS_REMAP"?"REMAP":state==="ASSIGNED_SILENT"?"SILENT":state;
+    const title=state==="ASSIGNED_SILENT"?"Output assigned · silent until a signal path is available":
+      state==="PENDING"?"Native PCM pending · wait for audio callback":
       state==="NEEDS_REMAP"?
       "Saved physical output disarmed; choose a verified ASIO pair":
       state==="MUTED"?"ASIO pair connected · output muted, settings retained":
@@ -299,8 +373,14 @@
 
   // One transient draft for the existing Device Setup dialog. All native
   // inventory and installed PCM remain external readback, never owned here.
+  // Pure presentation policy: only a positive native startup request can
+  // open the existing Audio I/O surface. Closing or manually opening it
+  // consumes the request for this application session.
+  function startupAudioSetupDecision(live,{presented=false,busy=false,blocked=false}={}){
+    return live?.startupAudioSetupRequired===true&&!presented&&!busy&&!blocked;
+  }
   function setupSameEndpoint(active,draft) {
-    return active?.open===true&&active.backend===draft?.backend&&
+    return active?.driverReadbackStale!==true&&active?.open===true&&active.backend===draft?.backend&&
       active.captureDevice===draft.capture&&active.playbackDevice===draft.playback;
   }
   // Pin discovery belongs to the accepted driver, never a candidate endpoint.
@@ -316,7 +396,8 @@
   // Generation and route epoch need not be identical (STOP/START advances epoch).
   function setupMatrixDeviceMatches(inventory,snapshot){
     const a=inventory?.active,d=snapshot?.device;
-    return a?.open===true&&a.authorized===true&&snapshot?.retained!==true&&
+    return a?.driverReadbackStale!==true&&snapshot?.raw?.driverReadbackStale!==true&&
+      a?.open===true&&a.authorized===true&&snapshot?.retained!==true&&
       Number.isSafeInteger(a.deviceGeneration)&&a.deviceGeneration>=0&&
       typeof d?.epoch==="string"&&/^[1-9][0-9]*$/.test(d.epoch)&&
       BigInt(d.epoch)>=BigInt(a.deviceGeneration)&&
@@ -389,17 +470,20 @@
     const input=frames(active.driverInputLatencyFrames);
     const output=frames(active.driverOutputLatencyFrames);
     const fx=frames(active.hostFxLatencyFrames);
+    const latestFx=frames(active.hostFxLatestLatencyFrames);
     const buffer=frames(active.buffer);
     const sameClock=active.latencyClockScope==="SINGLE_CLOCK_DRIVER_HINTS";
     const driverIo=sameClock&&input!==null&&output!==null?input+output:null;
     // Driver I/O reports may already include buffering. The callback period
     // is a separate metric, not an extra term in the estimate.
     const total=driverIo!==null&&fx!==null?driverIo+fx:null;
+    const latestTotal=total!==null&&latestFx!==null&&latestFx>fx?driverIo+latestFx:null;
     const ms=value=>value===null?null:1000*value/rate;
     const fmt=value=>value===null?"N/A":ms(value).toFixed(2)+" ms";
     return Object.freeze({
       ready:true,inputMs:ms(input),outputMs:ms(output),fxMs:ms(fx),bufferMs:ms(buffer),
       estimatedTotalMs:ms(total),driverIoHintMs:ms(driverIo),
+      estimatedLatestMs:ms(latestTotal),latestFxMs:latestTotal===null?null:ms(latestFx),
       line:"Input "+fmt(input)+" · Output "+fmt(output)+
         " · Buffer "+fmt(buffer)+" · FX/PDC "+fmt(fx),
       note:"Estimated total I/O "+fmt(total)+" · JUCE driver + host FX/PDC",
@@ -454,7 +538,7 @@
        validPinMask(selectedOutputPins,active.outputNames)&&
        selectedOutputPins.length>=2&&
        (!noInput||selectedInputPins.length===0));
-    const canApply=Boolean(type && draft?.backend && inputValid&&outputValid&&
+    const canApply=Boolean(active.driverReadbackStale!==true&&type && draft?.backend && inputValid&&outputValid&&
       (type.separate===true||draft.capture===draft.playback)&&
       validSelection&&rateValid&&bufferValid);
     const selectedPins=(key,enabled)=>Array.isArray(draft?.[key])?
@@ -471,7 +555,9 @@
         selectedOutputPins.length===2,
       canReusePins:same&&state.remapGeneration===active.deviceGeneration,
       asio4allHint:draft?.backend==="ASIO"&&/asio4all/i.test(draft?.capture||""),
-      activeText:state.message||(active.open?
+      activeText:active.driverReadbackStale===true?
+        "Driver stalled · Last readback retained; waiting for recovery":
+        state.message||(active.open?
         "ACTIVE · "+active.backend+" · "+active.rate+" Hz / "+active.buffer+" samples"+
         (mainPins.length===2?" · MAIN "+mainPins.join(" / "):""):
         "No verified audio device. Select a supported input and output.")};
@@ -492,6 +578,7 @@
     return setupPresentation(inventory,proposed,state).canApply?proposed:null;
   }
   function signalPathHint(a) {
+    if(a?.driverReadbackStale===true)return "Driver callback stalled. Hardware readback deferred; mixer settings retained.";
     if(!a?.open)return "No open audio device.";
     if(a.authorized!==true)return "Device route not authorized. Copy Audio Report.";
     if(a.captureDevice&&Array.isArray(a.enabledInputs)&&!a.enabledInputs.length)
@@ -604,6 +691,11 @@
     return {request,state:{phase:"APPLYING",pending,message:"",
       remapGeneration:null}};
   }
+  function setupProgress(state,progress) {
+    if(state.phase!=="APPLYING"||!state.pending||state.pending.ack||
+       state.pending.preparing||progress?.requestId!==state.pending.requestId)return state;
+    return {...state,pending:{...state.pending,preparing:true}};
+  }
   function setupAck(state,ack) {
     // G-MV21: first ACK wins while APPLYING. After a matching hardware
     // acceptance, the immutable ACK lease is verified only by an installed
@@ -613,7 +705,7 @@
     const active=ack.active;
     const accepted=ack.ok===true &&
       (ack.state==="ACCEPTED_LIVE"||ack.state==="ACCEPTED_MUTED") &&
-      active?.open===true&&active.authorized===true&&
+      active?.driverReadbackStale!==true&&active?.open===true&&active.authorized===true&&
       active.backend===state.pending.expected.backend&&
       active.captureDevice===state.pending.expected.captureDevice&&
       active.playbackDevice===state.pending.expected.playbackDevice&&
@@ -650,9 +742,17 @@
       active?.open===true&&active?.authorized===true&&
       Number.isSafeInteger(active.deviceGeneration)?
         active.deviceGeneration:null;
-    return {phase:ack.state==="RECOVERY_REQUIRED"?"RECOVERY_REQUIRED":"REJECTED",
+    const needsMain=ack.state==="NEEDS_REMAP"&&
+      ack.error==="NEEDS_REMAP: saved MAIN pair unavailable on the active playback pins"&&
+      active?.open===true&&active?.authorized===true&&
+      Number.isSafeInteger(active.deviceGeneration);
+    return {phase:ack.state==="RECOVERY_REQUIRED"?"RECOVERY_REQUIRED":
+      ack.state==="NEEDS_REMAP"?"NEEDS_REMAP":"REJECTED",
       pending:null,remapGeneration:remap,
-      message:ack.state==="NEEDS_REMAP"?
+      ...(needsMain?{mainRemapGeneration:active.deviceGeneration}:{}),
+      message:needsMain?
+        "Device connected · MAIN needs mapping. Select two playback pins and assign as MAIN. Mixer settings retained.":
+        ack.state==="NEEDS_REMAP"?
         String(ack.error||"Playback unavailable").replace(/^NEEDS_REMAP:\s*/,""):
         ack.state==="RESTORED_LIVE"||ack.state==="RESTORED_MUTED"?
           "New device rejected · Previous device restored":
@@ -660,6 +760,7 @@
   }
   function setupReadback(state,snapshot) {
     if(state.phase!=="VERIFYING"||!state.pending?.ack)return state;
+    if(snapshot?.raw?.driverReadbackStale===true)return state;
     const d=snapshot?.device,expected=state.pending.ack.active;
     const epoch=d?.epoch;
     if(typeof epoch!=="string"||!/^(0|[1-9]\d*)$/.test(epoch))return state;
@@ -708,7 +809,7 @@
   }
   function setupClearResult(state) {
     if(state.pending)return state;
-    return {...state,phase:"IDLE",message:"",remapGeneration:null};
+    return {...state,phase:"IDLE",message:"",remapGeneration:null,mainRemapGeneration:null};
   }
 
   // G-MV20: native schema-v6 normalizer publishes the *single* canonical
@@ -803,10 +904,10 @@
     }
     return result.filter(p=>ids.get(p.id)===1&&labels.get(p.label)===1);
   }
-  return Object.freeze({activeInputPins,inputChoices,inputLabel,inputLabelResolver,outputChoices,patchMatrix,matrixCrosspointChoice,physicalInputChoice,namedPatchChoices,busOutputChoices,
-    externalPresentation,setupDraft,setupPresentation,setupLatencyReadback,setupEditDraft,setupRoutingReady,setupPinsApplied,setupMatrixDeviceMatches,
+  return Object.freeze({activeInputPins,inputChoices,inputLabel,inputLabelResolver,fieldAttentionController,outputFieldAttention,outputChoices,patchMatrix,matrixCrosspointChoice,physicalInputChoice,namedPatchChoices,busOutputChoices,
+    externalPresentation,startupAudioSetupDecision,setupDraft,setupPresentation,setupLatencyReadback,setupEditDraft,setupRoutingReady,setupPinsApplied,setupMatrixDeviceMatches,
     pinInventory,setupSelectAllPins,setupBufferPeriod,setupHealthReadback,captureRecoveryDraft,signalPathHint,
-    setupInitial,setupBegin,setupAck,setupReadback,
+    setupInitial,setupBegin,setupProgress,setupAck,setupReadback,
     setupTimeout,setupClearResult,nativeLifecycleLease,nativeLifecycleDecision,
     nativeTransientReadbackPolicy});
 });

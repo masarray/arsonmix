@@ -78,7 +78,26 @@ def main():
         card=page.locator("#armixHotkeyCard")
         assert card.is_visible()
         assert "Stereo Mode" in card.locator("#armixHkTarget").inner_text()
-        page.keyboard.press("Control+Shift+F5")
+        # OBS-style plain F12, numpad, ordinary keys and Shift-only chords
+        # are captured without a compulsory Ctrl/Alt modifier.
+        for key,label in [("F12","F12"),("Numpad1","End"),("a","A"),
+                          ("Shift+F5","Shift + F5"),("Space","Space"),("Escape","Esc"),
+                          ("Enter","Enter")]:
+            page.keyboard.press(key)
+            assert card.is_visible()
+            assert card.locator("#armixHkChord").inner_text()==label
+            assert card.locator("[data-hk-save]").is_enabled()
+        # Chromium's Playwright Numpad1 defaults to navigation/NumLock off.
+        # Inject the corresponding NumLock-on DOM key representation through
+        # Chromium's input protocol to verify the separate VK_NUMPAD1 path.
+        cdp=page.context.new_cdp_session(page)
+        cdp.send("Input.dispatchKeyEvent",{"type":"keyDown","key":"1",
+            "code":"Numpad1","windowsVirtualKeyCode":97,"location":3})
+        cdp.send("Input.dispatchKeyEvent",{"type":"keyUp","key":"1",
+            "code":"Numpad1","windowsVirtualKeyCode":97,"location":3})
+        assert card.locator("#armixHkChord").inner_text()=="Num 1"
+        cdp.detach()
+        page.keyboard.press("F12")
         card.locator("[data-hk-save]").click()
         reg=page.evaluate("""()=>window.__events.filter(e=>
             e.name==='arMixHotkeyIntent'&&e.payload.operation==='REGISTER')
@@ -89,7 +108,7 @@ def main():
         assert mapping["catalogId"]=="vendor-vst3|class-7"
         assert mapping["paramId"]=="class:8" and mapping["paramName"]=="Stereo Mode"
         assert mapping["operation"]=="SET_FX_PARAM_TOGGLE"
-        assert mapping["vk"]==0x74 and mapping["modifiers"]==6
+        assert mapping["vk"]==0x7b and mapping["modifiers"]==0
         # A native ACK alone is not accepted as persistent success.
         assert card.is_visible()
         registered={**mapping,"status":"REGISTERED"}
@@ -102,6 +121,122 @@ def main():
             "schema":"arsonmix.hotkey-registry.v1",
             "sessionId":mapping["sessionId"],"entries":[registered]})
         assert card.is_hidden()
+
+        # A restored session may share the global PANIC chord. Show the
+        # native precedence without restoring visual hover tooltips.
+        shadowed={**registered,"status":"SHADOWED_BY_PANIC"}
+        panic={"id":"panic","scope":"APP","sessionId":"","channelId":"",
+               "operation":"PANIC_MUTE","vk":mapping["vk"],
+               "modifiers":mapping["modifiers"],"status":"REGISTERED"}
+        emit(page,"arMixHotkeyRegistry",{
+            "schema":"arsonmix.hotkey-registry.v1",
+            "sessionId":mapping["sessionId"],"entries":[shadowed,panic]})
+        registry=page.locator("#armixHotkeyRegister")
+        status=registry.locator(".hk-status").filter(has_text="PANIC priority")
+        assert status.count()==1
+        assert status.get_attribute("title") is None
+        assert "global emergency shortcut" in status.get_attribute("aria-description")
+        assert registry.locator("[title]").count()==0
+        emit(page,"arMixHotkeyRegistry",{
+            "schema":"arsonmix.hotkey-registry.v1",
+            "sessionId":mapping["sessionId"],"entries":[registered]})
+
+        # A dropped ACK must not leave global shortcuts disabled or the
+        # registry permanently locked. Use Chromium virtual time, no sleeps.
+        # Exercise the real cascading menu instead of clicking a hidden
+        # command in its inactive Scenes & Shows flyout.
+        page.locator("#moreTools > summary").click()
+        scenes=page.locator("#moreTools [data-menu-category=scenes]")
+        scenes.click()
+        assert scenes.get_attribute("aria-expanded")=="true"
+        open_register=page.locator("#armixHotkeyRegisterOpen")
+        assert open_register.is_visible()
+        open_register.click()
+        assert registry.is_visible()
+        page.clock.install()
+        registry.locator(".hk-row").first.get_by_role("button",name="Edit").click()
+        page.keyboard.press("F10")
+        card.locator("[data-hk-save]").click()
+        assert page.evaluate("""()=>window.__events.filter(e=>
+            e.name==='arMixHotkeyCapture').at(-1).payload.enabled""")==False
+        missing=page.evaluate("""()=>window.__events.filter(e=>
+            e.name==='arMixHotkeyIntent'&&e.payload.operation==='REGISTER').at(-1).payload""")
+        assert missing["mapping"]["vk"]==0x79
+        # Pending save does not consume keyboard input, and blur dismisses
+        # capture without discarding the transaction's confirmation state.
+        page.evaluate("""()=>{window.__hkKeySeen=0;document.addEventListener(
+            'keydown',()=>window.__hkKeySeen++); }""")
+        page.keyboard.press("F9")
+        assert page.evaluate("()=>window.__hkKeySeen")==1
+        page.evaluate("()=>window.dispatchEvent(new Event('blur'))")
+        assert card.is_hidden()
+        assert page.evaluate("""()=>window.__events.filter(e=>
+            e.name==='arMixHotkeyCapture').at(-1).payload.enabled""")==False
+        before=page.evaluate("""()=>window.__events.filter(e=>
+            e.name==='arMixHotkeyIntent'&&e.payload.operation==='REGISTER').length""")
+        page.clock.fast_forward(5100)
+        assert "Confirmation unavailable" in registry.locator("[data-hk-feedback]").inner_text()
+        assert page.evaluate("""()=>window.__events.filter(e=>
+            e.name==='arMixHotkeyIntent'&&e.payload.operation==='REGISTER').length""")==before
+        assert page.evaluate("""()=>window.__events.filter(e=>
+            e.name==='arMixHotkeyIntent').at(-1).payload.operation""")=="LIST"
+        # Host may have committed despite the lost ACK. Fresh authoritative
+        # readback must be visible; no duplicate save or optimistic success.
+        committed={**missing["mapping"],"status":"REGISTERED"}
+        emit(page,"arMixHotkeyRegistry",{
+            "schema":"arsonmix.hotkey-registry.v1",
+            "sessionId":mapping["sessionId"],"entries":[committed]})
+        assert "F10" in registry.locator(".hk-row").first.inner_text()
+        # A late ACK from the previous mutation must not roll back the
+        # authoritative list while a new capture is being edited.
+        emit(page,"arMixHotkeyRegistry",{
+            "schema":"arsonmix.hotkey-registry.v1",
+            "sessionId":mapping["sessionId"],"entries":[registered],
+            "requestId":reg["requestId"],"status":"ACCEPTED"})
+        assert "F10" in registry.locator(".hk-row").first.inner_text()
+        registry.locator(".hk-row").first.get_by_role("button",name="Edit").click()
+        assert card.is_visible()
+        # Native focus revocation dismisses capture even if the WebView
+        # did not receive a blur. A new session projection also revokes it.
+        emit(page,"arMixHotkeyCaptureRevoked",None)
+        assert card.is_hidden()
+        registry.locator(".hk-row").first.get_by_role("button",name="Edit").click()
+        assert card.is_visible()
+        emit(page,"arMixHotkeyRegistry",{
+            "schema":"arsonmix.hotkey-registry.v1","sessionId":"another-session","entries":[]})
+        assert card.is_hidden()
+        emit(page,"arMixHotkeyRegistry",{
+            "schema":"arsonmix.hotkey-registry.v1",
+            "sessionId":mapping["sessionId"],"entries":[committed]})
+        # A pending edit belongs to the session that authored it.
+        # An unsolicited new session must release the transaction immediately;
+        # its delayed ACK cannot replace the new authoritative projection.
+        registry.locator(".hk-row").first.get_by_role("button",name="Edit").click()
+        page.keyboard.press("F11")
+        card.locator("[data-hk-save]").click()
+        old_pending=page.evaluate("""()=>window.__events.filter(e=>
+            e.name==='arMixHotkeyIntent'&&e.payload.operation==='REGISTER').at(-1).payload""")
+        emit(page,"arMixHotkeyRegistry",{
+            "schema":"arsonmix.hotkey-registry.v1","sessionId":"another-session","entries":[]})
+        assert card.is_hidden()
+        assert "Mixer session changed" in registry.locator("[data-hk-feedback]").inner_text()
+        emit(page,"arMixHotkeyRegistry",{
+            "schema":"arsonmix.hotkey-registry.v1",
+            "sessionId":mapping["sessionId"],"entries":[committed],
+            "requestId":old_pending["requestId"],"status":"ACCEPTED"})
+        assert registry.locator(".hk-row").count()==0
+        # The next session can immediately edit a newly projected shortcut.
+        current={**committed,"id":"new-session-hotkey","sessionId":"another-session"}
+        emit(page,"arMixHotkeyRegistry",{
+            "schema":"arsonmix.hotkey-registry.v1","sessionId":"another-session","entries":[current]})
+        registry.locator(".hk-row").first.get_by_role("button",name="Edit").click()
+        assert card.is_visible()
+        emit(page,"arMixHotkeyCaptureRevoked",None)
+        assert card.is_hidden()
+        emit(page,"arMixHotkeyRegistry",{
+            "schema":"arsonmix.hotkey-registry.v1",
+            "sessionId":mapping["sessionId"],"entries":[committed]})
+        registry.locator("[data-hk-register-close]").click()
 
         # Last Touched is NEVER fabricated: without a vendor gesture the
         # browser offers a genuine parameter browse fallback.

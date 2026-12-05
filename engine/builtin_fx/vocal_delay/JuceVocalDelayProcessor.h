@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
+#include "../NativeMidiScalarOwner.h"
 #include "NativeSession.h"
 #include "SingerWorkflow.h"
 #include "MusicFollow.h"
@@ -12,7 +13,7 @@ namespace armix::builtin_fx::vocal_delay {
 // Explicit leases remain available for standalone contract tests. AVTH v1
 // stays with the legacy VocalThrowProcessor and its original catalog ID.
 class JuceVocalDelayProcessor final : public juce::AudioProcessor,
-                                     public armix::mixer::RealtimeNativeFxControl,private juce::Timer {
+                                     public armix::mixer::RealtimeNativeFxControl, public NativeMidiScalarOwner,private juce::Timer {
 public:
     static constexpr const char* catalogIdentity="armix.builtin.vocal-delay.v2";
     static constexpr const char* wetReturnIdentity="armix.builtin.vocal-delay-return.v1";
@@ -56,7 +57,7 @@ public:
         if(!next_.valid())return;
         setRateAndBufferSizeDetails(rate,frames);
         active_=prepared_?session_.restartStopped(rate,next_):session_.prepareStopped(rate,next_,initial_);
-        if(active_){prepared_=true;
+        if(active_){abandonMidiScalarStopped();midiRequest_=0;prepared_=true;
             if(published_&&localMailbox_){const auto p=singerDisplay();
                 if(p.smartStage&&!p.bpmQuarter&&p.timeMs>=140.f)follow_.enable(true,p.timeMs);
             }
@@ -94,7 +95,7 @@ public:
     bool stateSnapshotQuiescent() const noexcept override{return active_&&session_.quiescent()&&!singer_.pending()&&!singer_.fault();}
     Submit submit(const Edit& edit) noexcept{
         if(localMailbox_)return Submit::invalid;
-        if(editorOpen_||singer_.pending()||singer_.fault())return Submit::busy;
+        if(midiPending()||editorOpen_||singer_.pending()||singer_.fault())return Submit::busy;
         return active_?session_.submit(edit):Submit::notReady;
     }
     bool poll(Receipt& receipt) noexcept{return !localMailbox_&&active_&&!singer_.pending()&&session_.poll(receipt);}
@@ -105,7 +106,7 @@ public:
     }
     void endSingerEditor() noexcept{editorOpen_=false;serviceSingerControl();}
     bool offerSinger(const Parameters& p) noexcept{
-        if(!editorOpen_||!active_||!valid(p))return false;
+        if(midiPending()||!editorOpen_||!active_||!valid(p))return false;
         if(isDetached())return session_.applyDetached(p);
         return singer_.offer(session_.acceptedSnapshot(),p);
     }
@@ -124,7 +125,7 @@ public:
     MusicFollow::Status musicStatus() const noexcept{return follow_.status();}
     // Only called by the installed native graph's CONTROL traversal.
     void publishMusicObservation(const MusicObservation& o,std::uint64_t own,double now) noexcept{
-        if(!active_||!published_||!localMailbox_||!follow_.enabled()||singer_.fault())return;
+        if(midiPending()||!active_||!published_||!localMailbox_||!follow_.enabled()||singer_.fault())return;
         const auto base=singerDisplay();Parameters next{};
         if(follow_.update(o,own,now,base,next)&&singer_.offer(session_.acceptedSnapshot(),next)){
             startTimerHz(30);serviceSingerControl();
@@ -132,12 +133,50 @@ public:
     }
     Parameters singerDisplay() const noexcept{return singer_.display(session_.acceptedSnapshot());}
     bool isDetached() const noexcept{return localMailbox_&&!published_;}
-    bool singerPending() const noexcept{return singer_.pending();}
+    bool singerPending() const noexcept{return singer_.pending()||midiPending();}
     bool singerFault() const noexcept{return singer_.fault();}
     void serviceSingerControl() noexcept{
-        if(active_&&(editorOpen_||singer_.pending()))singer_.service(session_);
+        if(!midiPending()&&active_&&(editorOpen_||singer_.pending()))singer_.service(session_);
         if(!editorOpen_&&!singer_.pending())stopTimer();
     }
+    size_t midiCount()const noexcept override{return 7;}
+    bool midiNativeReady()const noexcept override{return active_&&published_&&localMailbox_&&!singer_.fault();}
+    bool midiNativeQuiescent()const noexcept override{return stateSnapshotQuiescent();}
+    std::optional<MidiScalarSpec> midiSpec(size_t i)const noexcept override{
+        static constexpr std::array<MidiScalarSpec,7> specs{{
+            {"echo","Echo",0,1,false,0},{"feedback","Feedback",0,.9,false,0},
+            {"duck","Ducking",0,1,false,0},{"duck-attack","Duck Attack",2,100,true,0},
+            {"duck-release","Duck Release",40,1000,true,0},{"time","Free Time",20,4000,true,0},
+            {"enabled","Power",0,1,false,2}
+        }};
+        if(i>=specs.size()||(i==5&&(follow_.enabled()||session_.acceptedSnapshot().accepted.bpmQuarter)))return {};
+        return specs[i];
+    }
+    double midiRaw(size_t i)const noexcept override{
+        const auto p=session_.acceptedSnapshot().accepted;
+        switch(i){case 0:return p.echo;case 1:return p.feedback;case 2:return p.duck;
+            case 3:return p.duckAttackMs;case 4:return p.duckReleaseMs;case 5:return p.timeMs;
+            case 6:return p.enabled?1.:0.;default:return 0;}
+    }
+    void serviceMidiScalar()noexcept override{
+        if(!midiPending()||!active_)return;
+        Receipt done{};
+        if(session_.poll(done)){const auto request=midiRequest_;midiRequest_=0;
+            (void)settleMidiScalar(request,done.applied);}
+    }
+protected:
+    bool midiSubmit(size_t i,double raw,uint64_t request,const std::atomic<uint64_t>* fence,uint64_t generation)noexcept override{
+        if(!midiSpec(i)||singer_.pending())return false;
+        const auto snapshot=session_.acceptedSnapshot();auto p=snapshot.accepted;
+        switch(i){case 0:p.echo=float(raw);break;case 1:p.feedback=float(raw);break;
+            case 2:p.duck=float(raw);break;case 3:p.duckAttackMs=float(raw);break;
+            case 4:p.duckReleaseMs=float(raw);break;case 5:freeTime(p,float(raw));break;
+            case 6:p.enabled=raw>=.5;break;default:return false;}
+        if(snapshot.lastSubmitted==std::numeric_limits<uint32_t>::max())return false;
+        if(session_.submit({snapshot.lease,snapshot.lastSubmitted+1,p,fence,generation})!=Submit::queued)return false;
+        midiRequest_=request;return true;
+    }
+public:
     Snapshot acceptedSnapshot() const noexcept{return session_.acceptedSnapshot();}
     bool isReady() const noexcept{return active_;}
     ContinuousDelayCore::Meter meter() const noexcept{return active_?session_.meter():ContinuousDelayCore::Meter{};}
@@ -157,6 +196,7 @@ private:
     void timerCallback() override{serviceSingerControl();}
     const bool wetOnly_;
     NativeSession session_;
+    uint64_t midiRequest_=0;
     SingerControl singer_{};
     MusicFollow follow_{};
     bool editorOpen_=false;
