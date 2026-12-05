@@ -115,9 +115,9 @@ jobs:
         shell: pwsh
         run: |
           # Compile portable qualification targets before the remaining JUCE test targets.
-          cmake --build build-rappson --config Release --parallel 2 --target rappson_model_test rappson_view_model_test rappson_workflow_test rappson_dsp_test rappson_session_test rappson_quality_test rappson_pitch_trace rappson_render
+          cmake --build build-rappson --config Release --parallel 2 --target rappson_model_test rappson_view_model_test rappson_workflow_test rappson_dsp_test rappson_session_test rappson_quality_test rappson_continuity_test rappson_pitch_trace rappson_render
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          ctest --test-dir build-rappson -C Release -R '^RappSon(Model|ViewModel|Workflow|Dsp|SessionCodec|VocalQuality)$' --output-on-failure --no-tests=error
+          ctest --test-dir build-rappson -C Release -R '^RappSon(Model|ViewModel|Workflow|Dsp|SessionCodec|VocalQuality|Continuity)$' --output-on-failure --no-tests=error
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build build-rappson --config Release --parallel 2
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

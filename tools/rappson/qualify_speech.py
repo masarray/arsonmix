@@ -74,7 +74,8 @@ def score(refs,trace,profile,offset):
     return counts
 def main():
     exe=pathlib.Path(sys.argv[1]).resolve();out=pathlib.Path(sys.argv[2]);out.mkdir(parents=True,exist_ok=True)
-    rows=[];provenance=[]
+    baseline=pathlib.Path(sys.argv[3]).resolve() if len(sys.argv)>3 else None
+    rows=[];baseline_rows=[];provenance=[];changed_frames=0;total_changed_profile_frames=0
     # Same predetermined phrases across eight speakers; no clip selected by result.
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
         for info,pcm,refs in pool.map(get_clip,[(s,u) for s in SPEAKERS for u in ("sa1","sa2",f"sx{3+45*(int(s[1:])-1)}")]):
@@ -84,9 +85,24 @@ def main():
                 for quality in QUALITIES:
                     p=subprocess.run([str(exe),"48000",profile,quality,str(src)],check=True,capture_output=True,text=True,timeout=30)
                     trace={int(r["source_ms"]):(float(r["hz"]),float(r["confidence"])) for r in csv.DictReader(io.StringIO(p.stdout))}
+                    old_trace=None
+                    if baseline:
+                        old_run=subprocess.run([str(baseline),"48000",profile,quality,str(src)],check=True,capture_output=True,text=True,timeout=30)
+                        old_trace={int(r["source_ms"]):(float(r["hz"]),float(r["confidence"])) for r in csv.DictReader(io.StringIO(old_run.stdout))}
+                        assert old_trace.keys()==trace.keys(),"P1 reference frame grid mismatch"
+                        if (profile,quality)!=("balanced32","advanced"):
+                            assert old_trace==trace,"P1 unaffected tracker changed"
+                        else:
+                            for t,(hz,conf) in trace.items():
+                                ohz,oc=old_trace[t]
+                                assert (hz>0 and conf>=.84)==(ohz>0 and oc>=.84),"P1 voicing classification changed"
+                                changed_frames+=int(hz!=ohz)
+                                total_changed_profile_frames+=1
                     for offset in OFFSETS:
                         counts=score(refs,trace,profile,offset)
-                        rows.append({"speaker":info["speaker"],"utterance":info["utterance"],"profile":profile,"quality":quality,"offset_ms":offset,**counts})
+                        meta={"speaker":info["speaker"],"utterance":info["utterance"],"profile":profile,"quality":quality,"offset_ms":offset}
+                        rows.append({**meta,**counts})
+                        if old_trace is not None: baseline_rows.append({**meta,**score(refs,old_trace,profile,offset)})
             print("PTDB_CLIP",info["speaker"],info["utterance"],len(refs),flush=True)
     src.unlink(missing_ok=True)
     with (out/"per_clip.csv").open("w",newline="") as f:
@@ -122,6 +138,29 @@ def main():
             if row[k]>old[k]+budget: failures.append((row["split"],row["profile"],row["offset_ms"],k,old[k],row[k]))
         if row["profile"]=="fast12" and row["unsupported_false_pct"]>old["unsupported_false_pct"]:
             failures.append((row["split"],row["profile"],row["offset_ms"],"unsupported_false_pct",old["unsupported_false_pct"],row["unsupported_false_pct"]))
+    if baseline:
+        # Paired same-input comparison against the last qualified version,
+        # not merely Advanced versus Legacy in the same commit.
+        paired=[]
+        for row in summary:
+            if (row["profile"],row["quality"])!=("balanced32","advanced"): continue
+            members=PILOT if row["split"]=="pilot" else HOLDOUT if row["split"]=="holdout" else SPEAKERS
+            chosen=[r for r in baseline_rows if r["speaker"] in members and
+                    (r["utterance"].startswith("sx")==(row["split"]=="new_phrase")) and
+                    (r["profile"],r["quality"],r["offset_ms"])==(row["profile"],row["quality"],row["offset_ms"])]
+            total={k:sum(r[k] for r in chosen) for k in score([],{},row["profile"],row["offset_ms"])}
+            def pct(n,d):return 100*total[n]/max(1,total[d])
+            prior={"miss_pct":pct("voiced_missed","eligible"),"false_voiced_pct":pct("unvoiced_false","reference_unvoiced"),
+                   "gross_paired_pct":pct("gross","paired"),"octave_paired_pct":pct("octave","paired"),
+                   "mean_abs_cents":total["abs_cents_sum"]/max(1,total["paired"])}
+            budgets={"miss_pct":0.,"false_voiced_pct":0.,"gross_paired_pct":.2,"octave_paired_pct":.1,"mean_abs_cents":1.}
+            for k,budget in budgets.items():
+                if row[k]>prior[k]+budget+1.e-9: failures.append(("P1",row["split"],row["offset_ms"],k,prior[k],row[k]))
+            record={"split":row["split"],"offset_ms":row["offset_ms"],"before":prior,"after":{k:row[k] for k in prior}}
+            paired.append(record);print("P1_SPEECH_AB "+json.dumps(record),flush=True)
+        assert changed_frames>0 and len(paired)==9
+        (out/"p1_paired_baseline.json").write_text(json.dumps({"baseline_commit":"03cb1cb0078b8f614d71a68a137b0a4af5a88010","changed_frames":changed_frames,"total_frames":total_changed_profile_frames,"comparisons":paired},indent=2))
+        print(f"P1_SPEECH_FRAMES changed={changed_frames} total={total_changed_profile_frames}",flush=True)
     (out/"regression_verdict.json").write_text(json.dumps({"failures":failures,"passed":not failures},indent=2))
     print("PTDB_COMPLETE clips=60 comparisons=360 offset_metrics=1080",flush=True)
     if failures: raise AssertionError("PTDB_REGRESSION "+repr(failures))

@@ -69,16 +69,49 @@ public:
         lag_=1;running_=true;
     }
     Observation at(double sourceTime) const noexcept {
-        Observation best{};double distance=fs_>0?rate_*(profile_==Analysis::fastHigh?.0045:profile_==Analysis::live?.006:.009):0.;
-        for(unsigned i=0;i<count_;++i){
-            const auto& v=observations_[i];const auto d=std::abs(v.at-sourceTime);
-            if(d<distance){distance=d;best=v;}
-        }
-        return best;
+        return lookup(sourceTime,advanced_&&profile_==Analysis::balanced);
+    }
+    // Diagnostic reference: exactly the v0.5.2 nearest-frame selector.
+    Observation nearestAtForOfflineTests(double sourceTime) const noexcept {
+        return lookup(sourceTime,false);
+    }
+    // No interpolation across voicing boundaries, stale frames or abrupt
+    // note changes. Both observations must already have been published.
+    static Observation interpolateVoiced(Observation nearest,Observation left,
+                                         Observation right,double at,double maxSpan) noexcept {
+        if(!(left.at<at&&at<right.at)||right.at-left.at>maxSpan||
+           left.hz<=0.f||right.hz<=0.f||
+           left.confidence<.84f||right.confidence<.84f)return nearest;
+        const float ratio=right.hz/left.hz;
+        // Two semitones per analysis hop: preserve real note/octave jumps.
+        constexpr float maxRatio=1.1224620483f;
+        if(ratio<1.f/maxRatio||ratio>maxRatio)return nearest;
+        const float u=static_cast<float>((at-left.at)/(right.at-left.at));
+        // Log-F0 interpolation is linear in musical cents. No extrapolation.
+        return {at,left.hz*std::exp2(u*std::log2(ratio)),
+                    std::min(left.confidence,right.confidence)};
     }
     unsigned revision() const noexcept {return revision_;}
     Observation latest() const noexcept {return count_?observations_[(next_+15)&15]:Observation{};}
 private:
+    Observation lookup(double sourceTime,bool interpolate) const noexcept {
+        const double limit=fs_>0?rate_*(profile_==Analysis::fastHigh?.0045:profile_==Analysis::live?.006:.009):0.;
+        Observation best{},left{},right{};
+        double distance=limit,before=limit,after=limit;
+        bool haveLeft=false,haveRight=false;
+        for(unsigned i=0;i<count_;++i){
+            const auto& v=observations_[i];const auto d=std::abs(v.at-sourceTime);
+            if(d<distance){distance=d;best=v;}
+            if(interpolate){
+                if(v.at<sourceTime&&d<before){before=d;left=v;haveLeft=true;}
+                if(v.at>sourceTime&&d<after){after=d;right=v;haveRight=true;}
+            }
+        }
+        if(!interpolate||!haveLeft||!haveRight||best.at==sourceTime||
+           best.hz<=0.f||best.confidence<.84f)return best;
+        // Adjacent observations only: do not bridge a missing analysis hop.
+        return interpolateVoiced(best,left,right,sourceTime,static_cast<double>(hop_)*dec_+1.);
+    }
     // Compare fractional periods over identical recent samples, rather
     // than favouring a longer lag just because it uses a different window.
     float periodError(float period)const noexcept {

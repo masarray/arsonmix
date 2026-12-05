@@ -15,11 +15,14 @@ def load(path):
     return keyed
 
 allow_audio_change = len(sys.argv) == 4 and sys.argv[3] == "--continuity-change"
+allow_contour_change = len(sys.argv) == 4 and sys.argv[3] == "--balanced-contour-change"
 a, b = map(load, sys.argv[1:3])
 changed = 0
 for key in sorted(a):
     changed += a[key]["pcm_hash"] != b[key]["pcm_hash"]
-    for field in (("latency",) if allow_audio_change else ("latency", "pcm_hash")):
+    # Engine enum: live20=0, balanced32=1, creative48=2, fast12=3.
+    changed_profile = allow_contour_change and key[1] in (1, 2) and key[2] == 1
+    for field in (("latency",) if allow_audio_change or changed_profile else ("latency", "pcm_hash")):
         if a[key][field] != b[key][field]:
             raise SystemExit(f"M5B parity failed {key}: {field}")
     if int(b[key]["allocations"]) or int(a[key]["allocations"]):
@@ -27,7 +30,9 @@ for key in sorted(a):
     for rows in (a, b):
         if rows[key]["pcm_hash"] != rows[key[:3] + (32,)]["pcm_hash"]:
             raise SystemExit(f"partition parity failed {key}")
-if allow_audio_change:
+if allow_contour_change:
+    print(f"P1 latency and partition parity: {len(b)}/{len(b)}; changed PCM rows: {changed}; all 126 unaffected rows exact; zero ordinary C++ allocations")
+elif allow_audio_change:
     print(f"P0 latency and within-version partition parity: {len(b)}/{len(b)}; intentional cross-version PCM differences: {changed}; zero ordinary C++ allocations")
 else:
     print(f"M5C exact M5b PCM digest / latency parity: {len(b)}/{len(b)}; zero ordinary C++ allocations")

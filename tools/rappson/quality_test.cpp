@@ -37,6 +37,51 @@ static void tracking(){
         }
     }
 }
+static void pitchContour(){
+    using P=PitchTracker;using O=P::Observation;
+    const O left{100.,220.f,.97f},right{388.,233.08188f,.94f};
+    const auto middle=P::interpolateVoiced(left,left,right,244.,289.);
+    req(std::abs(1200.f*std::log2(middle.hz/220.f)-50.f)<.01f,"log F0 midpoint");
+    req(middle.confidence==right.confidence&&middle.at==244.,"conservative confidence and time");
+    const auto same=[&](O a){return a.at==left.at&&a.hz==left.hz&&a.confidence==left.confidence;};
+    req(same(P::interpolateVoiced(left,left,{388.,0.f,0.f},244.,289.)),"no unvoiced bridge");
+    req(same(P::interpolateVoiced(left,left,{388.,233.f,.83f},244.,289.)),"no weak-confidence bridge");
+    req(same(P::interpolateVoiced(left,left,{388.,440.f,.99f},244.,289.)),"no octave bridge");
+    req(same(P::interpolateVoiced(left,left,{680.,233.f,.99f},244.,289.)),"no missing hop bridge");
+    req(same(P::interpolateVoiced(left,left,right,99.,289.)),"no extrapolation");
+    // Actual detector, not merely helper arithmetic. A continuous 5Hz
+    // vibrato and slow glide; compare both selectors on the same immutable
+    // observation ring at the existing 32ms alignment.
+    constexpr double rate=48000.;
+    P tracker;tracker.prepare(rate,P::Analysis::balanced,true);
+    double phase=0,oldPrev=0,newPrev=0,oldCurvature=0,newCurvature=0,oldDelta=0,newDelta=0;
+    double oldError=0,newError=0;unsigned n=0,interpolated=0;
+    for(unsigned i=0;i<96000;++i){
+        const double t=i/rate;
+        const auto midi=[&](double a){return 57.+1.2*a+.38*std::sin(2.*pi*5.*a);};
+        phase+=2.*pi*220.*std::exp2((midi(t)-57.)/12.)/rate;
+        tracker.push(harmonic(phase,.15f),i,3);
+        if(i<12000||i%48u!=0u)continue;
+        const double at=static_cast<double>(i)-1536.;
+        const auto a=tracker.nearestAtForOfflineTests(at),b=tracker.at(at);
+        const bool va=a.hz>0&&a.confidence>=.84f,vb=b.hz>0&&b.confidence>=.84f;
+        req(va==vb,"voicing decision preserved");
+        if(!va)continue;
+        const double ca=1200.*std::log2(a.hz/220.f),cb=1200.*std::log2(b.hz/220.f);
+        const double truth=100.*(midi(at/rate)-57.);
+        oldError+=std::abs(ca-truth);newError+=std::abs(cb-truth);
+        if(n>1){const double x=ca-oldPrev-oldDelta,y=cb-newPrev-newDelta;oldCurvature+=x*x;newCurvature+=y*y;}
+        oldDelta=ca-oldPrev;newDelta=cb-newPrev;oldPrev=ca;newPrev=cb;
+        ++n;if(a.hz!=b.hz)++interpolated;
+    }
+    req(n>1000&&interpolated>n/2,"real detector contour interpolation exercised");
+    req(oldCurvature>0&&newCurvature<oldCurvature*.5,"less F0 staircase curvature");
+    req(newError<=oldError+static_cast<double>(n),"glide accuracy not materially worse");
+    std::cout<<"P1_CONTOUR samples="<<n<<" interpolated="<<interpolated
+             <<" old_curvature_rms="<<std::sqrt(oldCurvature/(n-2))
+             <<" new_curvature_rms="<<std::sqrt(newCurvature/(n-2))
+             <<" old_mae_cents="<<oldError/n<<" new_mae_cents="<<newError/n<<std::endl;
+}
 static void octaveTransitions(){
     for(auto profile:{PitchTracker::Analysis::balanced,PitchTracker::Analysis::live,PitchTracker::Analysis::fastHigh}){
         PitchTracker p;p.prepare(48000.,profile,true);
@@ -153,4 +198,4 @@ static void engine(){
         render(127,true);
     }
 }
-int main(){tracking();octaveTransitions();contour();formant();outputVibrato();engine();std::cout<<"QUALITY_PASS checks="<<checks<<std::endl;}
+int main(){tracking();pitchContour();octaveTransitions();contour();formant();outputVibrato();engine();std::cout<<"QUALITY_PASS checks="<<checks<<std::endl;}
