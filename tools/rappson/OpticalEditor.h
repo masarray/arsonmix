@@ -236,7 +236,7 @@ public:
             const float row=noise();float along=noise();
             for(int x=0;x<texture.getWidth();++x){
                 along+=.08f*(noise()-along);
-                const float v=.0105f*row+.0085f*along+.0015f*noise();
+                const float v=.024f*row+.017f*along+.0015f*noise();
                 pixels.setPixelColour(x,y,(v>=0.f?Colours::white:Colours::black).withAlpha(std::abs(v)));
             }
         }
@@ -269,13 +269,14 @@ public:
         const auto sx=getWidth()/860.f,sy=getHeight()/static_cast<float>(height);g.addTransform(AffineTransform::scale(sx,sy));
         auto plate=[&](juce::Rectangle<float> r,uint32_t top,uint32_t bottom,float rad){g.setGradientFill(ColourGradient(colour(top),0,r.getY(),colour(bottom),0,r.getBottom(),false));g.fillRoundedRectangle(r,rad);};
         // Square outer client area, native host titlebar owns window corners.
-        g.fillAll(colour(0x151f26));
-        ColourGradient shell(colour(0x67727c),0,0,colour(0x0e171e),0,static_cast<float>(height),false);
-        shell.addColour(.06,colour(0x303943));shell.addColour(.78,colour(0x202a32));
+        g.fillAll(colour(smart?0x101419:0x151f26));
+        ColourGradient shell(colour(smart?0x535b63:0x67727c),0,0,colour(smart?0x090c10:0x0e171e),0,static_cast<float>(height),false);
+        shell.addColour(.06,colour(smart?0x262c32:0x303943));shell.addColour(.78,colour(smart?0x151a20:0x202a32));
         g.setGradientFill(shell);g.fillRect(0,0,860,height);
-        ColourGradient body(colour(0x414952),0,3,colour(0x18232b),0,static_cast<float>(height-3),false);
-        body.addColour(.13,colour(0x303a43));body.addColour(.58,colour(0x242e37));
-        g.setGradientFill(body);g.fillRect(3,3,854,height-6);g.drawImageAt(texture,3,3);
+        ColourGradient body(colour(smart?0x30363d:0x414952),0,3,colour(smart?0x11161b:0x18232b),0,static_cast<float>(height-3),false);
+        body.addColour(.13,colour(smart?0x242a30:0x303a43));body.addColour(.58,colour(smart?0x1a2026:0x242e37));
+        g.setGradientFill(body);g.fillRect(3,3,854,height-6);
+        g.setOpacity(smart?1.f:.44f);g.drawImageAt(texture,3,3);
         g.setColour(Colours::white.withAlpha(.14f));g.drawHorizontalLine(1,1,859);
         g.setColour(Colours::black.withAlpha(.40f));g.drawRect(0,0,860,height,1);
         g.setColour(colour(0x10191f));g.fillRoundedRectangle(4,4,852,35,4);
@@ -284,11 +285,12 @@ public:
             Path clip;clip.addRoundedRectangle(r,radius);g.reduceClipRegion(clip);
             g.setOpacity(opacity);g.drawImageAt(texture,3,3);
         };
-        plate({6,5,848,32},0x58636d,0x222c34,3);
-        brushedInset({6,5,848,32},3,.45f);
+        plate({6,5,848,32},smart?0x343c44:0x58636d,smart?0x151a20:0x222c34,3);
+        brushedInset({6,5,848,32},3,smart?.95f:.20f);
+        if(smart){g.setColour(Colours::white.withAlpha(.12f));g.drawHorizontalLine(6,10,850);}
         g.setColour(colour(0x10191f));g.fillRoundedRectangle(8,85,844,204,7);
-        plate({10,87,840,200},0x343e47,0x1a252d,6);
-        brushedInset({10,87,840,200},6,.35f);
+        plate({10,87,840,200},smart?0x292f36:0x343e47,smart?0x13181e:0x1a252d,6);
+        brushedInset({10,87,840,200},6,smart?.85f:.16f);
         g.setColour(Colours::white.withAlpha(.09f));g.drawHorizontalLine(88,18,842);
         g.setColour(Colours::black.withAlpha(.28f));g.fillRoundedRectangle(198,93,464,188,9);
         g.setColour(colour(0x050b0f));g.fillRoundedRectangle(196,88,468,192,11);
@@ -296,7 +298,7 @@ public:
         plate({202,94,456,180},0x17313a,0x09171e,7);
         g.setColour(Colours::white.withAlpha(.10f));g.drawRoundedRectangle(202,94,456,180,7,.8f);
         if(smart){
-            plate({16,302,828,59},0x101a21,0x1b2931,5);
+            plate({16,302,828,59},0x10151a,0x1b2229,5);
             g.setColour(Colours::white.withAlpha(.09f));g.drawHorizontalLine(303,21,839);
         }else{
         plate({343,294,175,24},0x111a22,0x1c2730,5);
@@ -402,6 +404,12 @@ public:
         chassis.setSmart(smart_);chassis.setLive(meters!=nullptr);
         owned.reserve(124);placements.reserve(124);bindings.reserve(84);efx.reserve(48);motion.reserve(24);
         setLookAndFeel(&look);setOpaque(true);addAndMakeVisible(canvas);canvas.addAndMakeVisible(chassis);
+        if(smart_){
+            headerDrag.setComponentID("smart.window.drag");
+            headerDrag.setMouseCursor(MouseCursor::DraggingHandCursor);
+            canvas.addAndMakeVisible(headerDrag);placements.push_back({&headerDrag,{4,4,852,35}});
+            headerDrag.addMouseListener(this,false);
+        }
         buildPresetHeader();
         label("INPUT TYPE",16,43,120);label("KEY",144,43,56);label("SCALE",208,43,87);
         combo(Param::input,{"Soprano","Alto-Tenor","Low Male","Instrument","Bass Instrument"},{16,55,120,22});
@@ -448,7 +456,7 @@ public:
                 }else hostChrome::requestClose(*this);
             };
             canvas.addChildComponent(*closeButton_);placements.push_back({closeButton_,{818,5,34,32}});
-            owned.push_back(std::move(close));canvas.addMouseListener(this,false);
+            owned.push_back(std::move(close));
         }
         label("RETUNE SPEED",16,90,168,true);label("HUMANIZE",676,90,168,true);
         slider(Param::retune,"Retune Speed",{16,108,168,168},true);slider(Param::humanize,"Humanize",{676,108,168,168},true);
@@ -540,7 +548,7 @@ public:
     }
 #endif
     ~Editor() override {
-        canvas.removeMouseListener(this);
+        headerDrag.removeMouseListener(this);
         stopTimer();
         for(auto& w:fxWidgets)if(w.handle){w.handle->ghost=nullptr;w.handle->preview=nullptr;w.handle->move=nullptr;}
         if(pad){pad->changed=nullptr;pad->endDrag();}
@@ -555,7 +563,7 @@ public:
         for(auto& c:owned)c->setLookAndFeel(nullptr);
         owned.clear();setLookAndFeel(nullptr);
     }
-    void paint(Graphics& g) override {g.fillAll(colour(0x101820));}
+    void paint(Graphics& g) override {g.fillAll(colour(smart_?0x101419:0x101820));}
     void resized() override {
         const int height=smart_?430:510;
         const float scale=std::min(getWidth()/860.f,getHeight()/static_cast<float>(height));
@@ -898,13 +906,17 @@ private:
             "DSP latency / quality. Applies at host prepare. Fast12 supports estimated F0 >=160 Hz; low voices may remain dry.");
     }
     void mouseDown(const MouseEvent& event) override {
-        if(smart_&&event.eventComponent==&canvas&&event.mods.isLeftButtonDown()&&event.x<145&&event.y<39){
-            if(native_){if(auto* window=findParentComponentOfClass<DocumentWindow>()){dragWindow_=window;nativeDrag_.startDraggingComponent(window,event);}}
-            else hostChrome::requestMove(*this,event.getScreenPosition());
-        }
+        if(!smart_||event.eventComponent!=&headerDrag||!event.mods.isLeftButtonDown())return;
+        if(native_){
+            if(auto* window=findParentComponentOfClass<DocumentWindow>()){
+                dragWindow_=window;
+                dragOffset_=event.getScreenPosition()-window->getScreenPosition();
+            }
+        }else hostChrome::requestMove(*this,event.getScreenPosition());
     }
     void mouseDrag(const MouseEvent& event)override{
-        if(native_&&dragWindow_!=nullptr)nativeDrag_.dragComponent(dragWindow_.getComponent(),event,nullptr);
+        if(native_&&dragWindow_!=nullptr&&event.eventComponent==&headerDrag&&event.mods.isLeftButtonDown())
+            dragWindow_->setTopLeftPosition(event.getScreenPosition()-dragOffset_);
     }
     void mouseUp(const MouseEvent&)override{dragWindow_=nullptr;}
 #if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
@@ -975,7 +987,7 @@ private:
     bool bankB=false,motionShown=false;
     Button* closeButton_=nullptr;
     const bool smart_,native_;
-    ComponentDragger nativeDrag_;Component::SafePointer<DocumentWindow> dragWindow_;
+    Component headerDrag;Component::SafePointer<DocumentWindow> dragWindow_;juce::Point<int> dragOffset_{};
 #if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
     TextButton *guideButton_=nullptr,*nativePower_=nullptr;
     Label *guideStatus_=nullptr,*chordStatus_=nullptr;
