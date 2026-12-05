@@ -87,12 +87,15 @@ class HarmonyVoiceCore {
 public:
     static constexpr std::size_t capacity = 16384;
 
-    bool prepare(double sampleRate,bool separateSum=false) noexcept
+    bool prepare(double sampleRate,bool separateSum=false,bool shortAlignedShift=false) noexcept
     {
         rate_ = std::isfinite(sampleRate) && sampleRate >= 32000. && sampleRate <= 192000.
               ? sampleRate : 0.;
         separateSum_=separateSum;
-        delay_ = static_cast<std::size_t>(std::lround(rate_ * .040));
+        // Opt-in aligned monophonic shift candidate only; all existing
+        // Harmony callers keep their original 40 ms history.
+        if(shortAlignedShift&&separateSum){rate_=0.;return false;}
+        delay_ = static_cast<std::size_t>(std::lround(rate_ * (shortAlignedShift?.024:.040)));
         smoothing_ = rate_ > 0. ? float(-std::expm1(-1. / (rate_ * .008))) : 0.f;
         time_ = 0;
         mono_.fill(0.f);

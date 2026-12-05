@@ -8,7 +8,9 @@
 namespace arsonmix::optic {
 // Isolated acoustic candidate. No catalog registration until admission.
 // Owner calls prepare off audio thread; setSettings/process serialized on render owner.
-// Fixed aligned latency from existing Harmony shift. No claim of <=10ms.
+// Fixed prepare-time latency. 40 ms reference remains available for A/B.
+// Live candidate 24 ms: no graph latency change on preset/automation.
+enum class QualityProfile { liveCandidate, reference40ms };
 class Core {
  struct Fx {float ring,drive,band,low,hold,flutter;};
  inline static constexpr std::array<Fx,10> fx{{
@@ -18,14 +20,14 @@ class Core {
   {0,0,0,.9f,0,.35f},{.38f,.23f,.25f,0,.95f,.55f},
   {0,.10f,0,.18f,0,.60f}
  }};
- static constexpr std::size_t drySize=8192, roomSize=65536;
+ static constexpr std::size_t drySize=8192, roomSize=32768;
  std::array<std::array<float,drySize>,2> dry_{};
  std::array<std::array<float,roomSize>,2> room_{};
  struct Channel {float lo=0,hi=0,water=0,held=0;};
  std::array<Channel,2> ch_{};
  harmony_v2::HarmonyLiveRenderer pitch_;
  Settings target_{};Fx current_{};
- double rate_=0;float alpha_=0,loA_=0,hiA_=0,waterA_=0;
+ double rate_=0;float alpha_=0,loA_=0,hiA_=0,waterA_=0,ringStep_=0,slowStep_=0;
  float mix_=1,gain_=1,gainTarget_=1,space_=0,feedback_=0,phase_=0,slow_=0;
  std::array<float,5> roomWeights_{1,0,0,0,0},roomTargets_{1,0,0,0,0};
  std::array<std::array<std::size_t,2>,5> roomTaps_{};
@@ -35,21 +37,23 @@ class Core {
  void approach(float& a,float b)const noexcept{a+=alpha_*(b-a);if(std::abs(a-b)<1e-6f)a=b;}
  static float soft(float x,float d)noexcept {return x/(1.f+d*std::abs(x));}
 public:
- bool prepare(double rate)noexcept{
+ bool prepare(double rate,QualityProfile profile=QualityProfile::liveCandidate)noexcept{
   ready_=false;if(!std::isfinite(rate)||rate<32000||rate>192000)return false;
-  if(!pitch_.prepare(rate,false))return false;
+  if(!pitch_.prepare(rate,false,profile==QualityProfile::liveCandidate))return false;
   rate_=rate;position_=holdClock_=0;phase_=slow_=0;current_={};ch_={};roomWeights_={1,0,0,0,0};roomTargets_=roomWeights_;
   for(auto& d:dry_)d.fill(0);
   for(auto& r:room_)r.fill(0);
   const auto coefficient=[rate](double hz){return float(-std::expm1(-6.283185307179586*hz/rate));};
   alpha_=coefficient(18);loA_=coefficient(380);hiA_=coefficient(3600);waterA_=coefficient(650);
   holdPeriod_=std::max<std::size_t>(1,std::size_t(rate/2400));
+  ringStep_=float(83./rate);slowStep_=float(6./rate);
   constexpr float taps[5][2]={{.011f,.017f},{.016f,.023f},{.039f,.053f},{.083f,.117f},{.061f,.097f}};
   for(std::size_t i=0;i<5;++i)for(std::size_t j=0;j<2;++j)roomTaps_[i][j]=std::size_t(rate*taps[i][j]);
   mix_=target_.mix;space_=feedback_=0;gain_=std::pow(10.f,target_.outputDb/20.f);
   ready_=true;return setSettings(target_);
  }
  int latencySamples()const noexcept{return ready_?pitch_.latencySamples():0;}
+ float trackedHz()const noexcept{return ready_?pitch_.trackedHz():0.f;}
  bool setSettings(const Settings& s)noexcept{
   if(!ready_||!valid(s))return false;
   const auto v=characters[unsigned(s.character)];
@@ -63,6 +67,7 @@ public:
  void process(float* l,float* r,int count)noexcept{
   if(!ready_||!l||!r||count<=0)return;
   const auto f=fx[unsigned(target_.effect)];const float ea=target_.effectOn?target_.effectAmount:0.f;
+  const Fx desired{f.ring*ea,f.drive*ea,f.band*ea,f.low*ea,f.hold*ea,f.flutter*ea};
   const float sa=target_.spaceOn&&target_.space!=Space::dry?target_.spaceAmount:0.f;
   const std::size_t latency=std::size_t(latencySamples());
   // One bounded chunk preserves aligned dry before the existing pitch engine writes wet PCM.
@@ -77,14 +82,15 @@ public:
    }
    pitch_.process(l+offset,r+offset,n);
    for(int i=0;i<n;++i,++position_){
-    approach(current_.ring,f.ring*ea);approach(current_.drive,f.drive*ea);approach(current_.band,f.band*ea);
-    approach(current_.low,f.low*ea);approach(current_.hold,f.hold*ea);approach(current_.flutter,f.flutter*ea);
+    approach(current_.ring,desired.ring);approach(current_.drive,desired.drive);approach(current_.band,desired.band);
+    approach(current_.low,desired.low);approach(current_.hold,desired.hold);approach(current_.flutter,desired.flutter);
     approach(space_,sa);approach(feedback_,sa*.48f);approach(mix_,target_.mix);approach(gain_,gainTarget_);
     for(std::size_t k=0;k<5;++k)approach(roomWeights_[k],roomTargets_[k]);
-    phase_+=float(83./rate_);if(phase_>=1)phase_-=1;slow_+=float(6./rate_);if(slow_>=1)slow_-=1;
+    phase_+=ringStep_;if(phase_>=1)phase_-=1;slow_+=slowStep_;if(slow_>=1)slow_-=1;
     // Triangle oscillators avoid transcendental per sample. Ring modulation, not a vocoder.
     const float ring=1.f-4.f*std::abs(phase_-.5f),flutter=1.f-4.f*std::abs(slow_-.5f);
-    const bool capture=holdClock_++%holdPeriod_==0;
+    const bool capture=holdClock_==0;
+    if(++holdClock_>=holdPeriod_)holdClock_=0;
     const auto pos=position_&(roomSize-1);
     float* sample[2]={l+offset+i,r+offset+i};const float dry[2]={dl[i],dr[i]};
     for(std::size_t c=0;c<2;++c){
@@ -97,7 +103,7 @@ public:
      x=soft(x*(1.f+current_.drive),current_.drive);
      float echo=0;
      // Fixed taps and smoothed profile weights: no abrupt delay read-head jumps.
-     for(std::size_t k=1;k<5;++k)if(roomWeights_[k]>0){
+     if(space_>0||feedback_>0)for(std::size_t k=1;k<5;++k)if(roomWeights_[k]>0){
       const auto a=(pos+roomSize-roomTaps_[k][c])&(roomSize-1);
       const auto b=(pos+roomSize-roomTaps_[k][1-c])&(roomSize-1);
       echo+=roomWeights_[k]*(.65f*room_[c][a]+.35f*room_[c][b]);

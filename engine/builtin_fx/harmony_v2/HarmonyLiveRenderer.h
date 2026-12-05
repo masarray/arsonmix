@@ -5,23 +5,24 @@
 namespace arsonmix::harmony_v2 {
 class HarmonyLiveRenderer {
 public:
-    bool prepare(double rate,bool separateSum=true) noexcept
+    bool prepare(double rate,bool separateSum=true,bool shortAlignedShift=false) noexcept
     {
         phase_ = 0;
         usedHz_ = -1.f;
-        voicing_=target_={};targetMotionHz_.fill(0.f);gesture_.reset();usedSequence_=0;separateSum_=separateSum;
+        voicing_=target_={};targetMotionHz_.fill(0.f);gesture_.reset();usedSequence_=0;separateSum_=separateSum;shortShift_=shortAlignedShift;
         ratioAlpha_=std::isfinite(rate)&&rate>0.?float(-std::expm1(-32./(rate*.010))):1.f;
-        ready_ = core_.prepare(rate,separateSum);
+        ready_ = core_.prepare(rate,separateSum,shortShift_);
         if (!ready_) return false;
         rate_ = rate;
-        detector_.prepare(rate);detector_.setExpressive(false);
+        detector_.prepare(rate);detector_.setExpressive(shortShift_);
         return core_.prepareControls({}, prepared_);
     }
     bool setControls(Controls controls) noexcept
     {
+        if(shortShift_&&controls.mode!=Mode::shift)return false;
         const auto before=prepared_.values;
         if (!core_.prepareControls(controls,prepared_)) return false;
-        detector_.setExpressive(separateSum_&&controls.mode==Mode::harmony);
+        detector_.setExpressive(shortShift_||(separateSum_&&controls.mode==Mode::harmony));
         if(before.mode!=controls.mode){gesture_.reset();usedSequence_=0;target_=voicing_={};targetMotionHz_.fill(0.f);}
         if(before.key!=controls.key||before.scale!=controls.scale||before.pitchSemitones!=controls.pitchSemitones)gesture_.clearRegisters();
         usedHz_ = -1.f;
@@ -65,7 +66,12 @@ public:
                         voicing_.ratios[i]=motion>0.f?std::clamp(motion*inverseHz,.5f,2.f):0.f;
                     }
                 }else{targetMotionHz_.fill(0.f);voicing_.ratios={};}
-            }else if(hz!=usedHz_){usedHz_=hz;voicing_=prepareVoicing(hz,prepared_,rate_);}
+            }else {
+                // A missed/uncertain frame must not keep admitting new voiced grains.
+                // The original path is untouched; only OPTIC's opt-in shift uses confidence.
+                const float accepted=shortShift_&&detector_.confidence()<.69f?0.f:hz;
+                if(accepted!=usedHz_){usedHz_=accepted;voicing_=prepareVoicing(accepted,prepared_,rate_);}
+            }
         }
     }
 
@@ -78,7 +84,7 @@ private:
     std::array<float,3> targetMotionHz_{};
     unsigned usedSequence_=0;
     float ratioAlpha_=1.f;
-    bool separateSum_=true;
+    bool separateSum_=true,shortShift_=false;
     double rate_ = 0.;
     float usedHz_ = -1.f;
     int phase_ = 0;

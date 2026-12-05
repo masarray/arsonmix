@@ -4,6 +4,7 @@ on:
     paths:
       - 'engine/builtin_fx/optic/**'
       - 'tests/optic_candidate_test.cpp'
+      - 'tests/optic_latency_quality_test.cpp'
       - 'engine/builtin_fx/harmony_v2/**'
       - 'engine/builtin_fx/HarmonyPitchSynchronous.h'
       - '.github/workflows/optic-candidate.yml'
@@ -19,3 +20,5 @@ jobs:
           persist-credentials: false
       - run: g++ -std=c++17 -O2 -Wall -Wextra tests/optic_candidate_test.cpp -o /tmp/optic-test
       - run: /tmp/optic-test
+      - run: g++ -std=c++17 -O2 -Wall -Wextra tests/optic_latency_quality_test.cpp -o /tmp/optic-quality
+      - run: /tmp/optic-quality
