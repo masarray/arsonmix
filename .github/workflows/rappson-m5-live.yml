@@ -21,6 +21,8 @@ jobs:
           ctest --test-dir build-rappson --output-on-failure --no-tests=error
           clang++ -pthread -std=c++20 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tools/rappson/dsp_test.cpp -o /tmp/rappson-dsp
           /tmp/rappson-dsp
+          clang++ -std=c++20 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tools/rappson/quality_test.cpp -o /tmp/rappson-quality
+          /tmp/rappson-quality
   corpus:
     runs-on: ubuntu-latest
     timeout-minutes: 18
@@ -28,6 +30,7 @@ jobs:
       fail-fast: false
       matrix:
         profile: [balanced32, live20, fast12]
+        quality: [legacy, advanced]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -35,9 +38,9 @@ jobs:
       - run: |
           cmake -S tools/rappson -B build-rappson -DCMAKE_BUILD_TYPE=Release
           cmake --build build-rappson --target rappson_render --parallel 2
-          python3 tools/rappson/qualify_vocals.py build-rappson/rappson_render qa ${{ matrix.profile }}
+          python3 tools/rappson/qualify_vocals.py build-rappson/rappson_render qa ${{ matrix.profile }} ${{ matrix.quality }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: rappson-m5-${{ matrix.profile }}
+          name: rappson-m5-${{ matrix.profile }}-${{ matrix.quality }}
           path: qa/
           if-no-files-found: error

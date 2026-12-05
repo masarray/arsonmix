@@ -4,6 +4,7 @@
 #include "EnginePort.h"
 #include "MotionClock.h"
 #include "CreativeFx.h"
+#include "VocalQuality.h"
 #include "../../../engine/builtin_fx/HarmonyPitchSynchronous.h"
 #include "../../../engine/builtin_fx/HarmonyLeadTune.h"
 #include <limits>
@@ -14,17 +15,19 @@ public:
     struct Telemetry {float inputHz=0,confidence=0,correctionCents=0,inputPeak=0,outputPeak=0;
         int targetNote=-1,learnedPitchClass=-1;unsigned motionStep=0;bool voiced=false,limited=false;};
     enum class LatencyMode {live20,balanced32,creative48,fast12};
-    bool prepare(double rate,LatencyMode mode=LatencyMode::balanced32){
+    enum class QualityMode { legacy, advanced };
+    bool prepare(double rate,LatencyMode mode=LatencyMode::balanced32,QualityMode quality=QualityMode::legacy){
         if(!std::isfinite(rate)||rate<32000||rate>192000)return false;
-        rate_=rate;
+        rate_=rate;advanced_=quality==QualityMode::advanced;
         const double ms=mode==LatencyMode::fast12?12.:mode==LatencyMode::live20?20.:mode==LatencyMode::creative48?48.:32.;
         latency_=static_cast<unsigned>(std::lround(rate*ms*.001));
         tracker_.prepare(rate,mode==LatencyMode::fast12?PitchTracker::Analysis::fastHigh:
-            mode==LatencyMode::live20?PitchTracker::Analysis::live:PitchTracker::Analysis::balanced);
+            mode==LatencyMode::live20?PitchTracker::Analysis::live:PitchTracker::Analysis::balanced,advanced_);
         motion_.prepare(rate);fx_.prepare(rate);
         for(auto& seam:seams_)seam.prepare(rate);
         for(auto& energy:energy_)energy.prepare(rate);
         controlPeriod_=std::max(1u,static_cast<unsigned>(std::lround(rate*.001)));
+        if(advanced_){formant_.prepare(rate);contour_.prepare(rate/controlPeriod_);transient_.prepare(rate);}
         alpha_=coefficient(rate,5);topologyStep_=1.f/static_cast<float>(rate*.004);
         reset();return true;
     }
@@ -33,6 +36,7 @@ public:
         mid_={};leftHistory_={};rightHistory_={};shifter_.reset();tracker_.reset();motion_.reset();fx_.reset();
         for(auto& s:seams_)s.reset();
         for(auto& energy:energy_)energy.reset();
+        formant_.reset();contour_.reset();transient_.reset();formantRatio_=1.f;
         time_=0;revision_=0;controlCount_=0;period_=0;correction_=0;noteAge_=0;targetNote_=-1;wasVoiced_=false;
         telemetry_={};histogram_={};learning_=false;pendingMidi_=false;plans_={};heldMotion_=0;
         params_=PreviewPort().capture();configure(params_,true);prepared_=latency_>0;
@@ -100,19 +104,21 @@ private:
         const auto o=tracker_.at(at);
         const bool voiced=o.hz>0&&o.confidence>=.84f;
         telemetry_.voiced=voiced;telemetry_.inputHz=voiced?o.hz:0;telemetry_.confidence=o.confidence;
-        if(!voiced){targetNote_=-1;noteAge_=0;correction_=0;wasVoiced_=false;telemetry_.targetNote=-1;telemetry_.correctionCents=0;return;}
+        if(!voiced){if(advanced_)contour_.reset();targetNote_=-1;noteAge_=0;correction_=0;wasVoiced_=false;telemetry_.targetNote=-1;telemetry_.correctionCents=0;return;}
         period_=static_cast<float>(rate_)/o.hz;
         const float midi=69.f+12.f*std::log2(o.hz/440.f);
         int target=nearestNote(midi,noteMask_);
         // Hysteresis around note boundaries: avoid alternating two targets.
         if(targetNote_>=0&&(noteMask_&(1u<<static_cast<unsigned>((targetNote_%12+12)%12)))&&
            std::abs(midi-targetNote_)<=std::abs(midi-target)+.12f)target=targetNote_;
-        if(target!=targetNote_||!wasVoiced_)noteAge_=0;else noteAge_=std::min(noteAge_+controlPeriod_,static_cast<unsigned>(rate_*2.));
+        const bool newNote=target!=targetNote_||!wasVoiced_;
+        if(newNote)noteAge_=0;else noteAge_=std::min(noteAge_+controlPeriod_,static_cast<unsigned>(rate_*2.));
         targetNote_=target;wasVoiced_=true;
         const float age=static_cast<float>(noteAge_/rate_);
         const float sustain=std::clamp((age-.08f)*5.f,0.f,1.f)*get(Param::humanize)*.01f;
-        const float desired=enabled(Param::tune)?(static_cast<float>(target)-midi)*(1.f-.82f*sustain):0.f;
-        const float tau=get(Param::retune)*.001f+.001f+.12f*sustain;
+        const float modulation=advanced_?contour_.update(midi,newNote,get(Param::humanize)*.01f,std::clamp((age-.06f)*8.f,0.f,1.f)):0.f;
+        const float desired=enabled(Param::tune)?(advanced_?(static_cast<float>(target)-midi)*(1.f-.20f*sustain)+modulation:(static_cast<float>(target)-midi)*(1.f-.82f*sustain)):0.f;
+        const float tau=get(Param::retune)*.001f+.001f+(advanced_?.025f:.12f)*sustain;
         const float a=1.f-std::exp(-static_cast<float>(controlPeriod_/rate_)/tau);
         correction_+=a*(desired-correction_);
         telemetry_.targetNote=target;telemetry_.correctionCents=100.f*correction_;
@@ -207,13 +213,15 @@ private:
         for(auto& axis:axes_)axis.tick();
         if(controlTick){
             const float base=correction_+x(0)*f[0];
-            const float resonance=std::clamp(1.f+f[0]*(y(0)-100.f)*.0016f+
+            const float resonance=advanced_?1.f:std::clamp(1.f+f[0]*(y(0)-100.f)*.0016f+
                 (enabled(Param::formant)?0.f:base*.0066667f),.92f,1.08f);
             if(pos.active&&voiced){
                 heldMotion_=get(offset(Param::step0,pos.step));
                 if(enabled(Param::scaleLock)&&targetNote_>=0)
                     heldMotion_=static_cast<float>(nearestNote(static_cast<float>(targetNote_)+heldMotion_,noteMask_)-targetNote_);
             }
+            if(advanced_)formantRatio_=std::clamp(1.f+f[0]*(100.f/std::max(50.f,y(0))-1.f),.5f,2.f)*
+                (enabled(Param::formant)?1.f:std::exp2(std::clamp(base,-12.f,12.f)/12.f));
             plans_[0]=plan(base,resonance,0);
             plans_[1]=plan(base+heldMotion_,resonance,1);
             plans_[2]=plan(base+x(2)*.01f,resonance,2);
@@ -223,7 +231,13 @@ private:
         motionAmount_.target=pos.active&&voiced?get(Param::motionMix)*.01f:0.f;
         const float m=motionAmount_.tick();
         const float moving=renderVoice(1,dryMid,m>.0001f?1.f:0.f);
-        const float main=blend(lead,moving,m);
+        float main=blend(lead,moving,m);
+        if(advanced_){
+            const float guard=transient_.process(dryMid);
+            formant_.analyse(dryMid,voiced,formantRatio_);
+            main=formant_.process(main,voiced);
+            main=blend(dryMid,main,guard);
+        }
         const unsigned duetDelay=latency_+static_cast<unsigned>(rate_*.006);
         const float duetDry=time_>=duetDelay?mid_[(wi+capacity-duetDelay)&mask]:0.f;
         const float duet=renderVoice(2,duetDry,f[2]>.0001f?1.f:0.f);
@@ -262,6 +276,8 @@ private:
     Snapshot params_{};Telemetry telemetry_{};
     std::array<float,12> histogram_{};
     std::array<float,capacity> mid_{},leftHistory_{},rightHistory_{};
+    bool advanced_=false;float formantRatio_=1.f;
+    FormantEnvelope formant_;VocalContour contour_;TransientGuard transient_;
     PitchTracker tracker_;Shifter shifter_;MotionClock motion_;CreativeFx fx_;
     std::array<armix::harmony::LeadRenderSeam,3> seams_{};
     std::array<Smooth,7> fxMix_{};std::array<Smooth,4> slotMix_{};

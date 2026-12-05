@@ -13,7 +13,8 @@ class PitchTracker final {
 public:
     struct Observation {double at=0.;float hz=0.f,confidence=0.f;};
     enum class Analysis { balanced, live, fastHigh };
-    void prepare(double rate,Analysis profile=Analysis::balanced) noexcept {
+    void prepare(double rate,Analysis profile=Analysis::balanced,bool advanced=false) noexcept {
+        advanced_=advanced;
         rate_=rate;dec_=std::max(1,static_cast<int>(std::lround(rate/8000.)));
         fs_=rate/dec_;
         // The default profile is the qualified v0.4.1 algorithm unchanged.
@@ -27,7 +28,7 @@ public:
     }
     void reset() noexcept {
         ring_={};frame_={};difference_={};observations_={};
-        low1_=low2_=0;cursor_=filled_=decCount_=hopCount_=lag_=0;
+        guard_={};guardCount_=0;previousHz_=0;low1_=low2_=0;cursor_=filled_=decCount_=hopCount_=lag_=0;
         maxLag_=minLag_=0;count_=next_=0;running_=false;center_=0.;revision_=0;
     }
     void push(float x,std::uint64_t time,unsigned inputType) noexcept {
@@ -55,6 +56,10 @@ public:
         maxLag_=std::min(180,static_cast<int>(std::ceil(fs_/floor)));
         const int length=window_+maxLag_;
         if(filled_<length)return;
+        if(advanced_){
+            guardCount_=std::min(filled_,244);
+            for(int j=0;j<guardCount_;++j)guard_[j]=ring_[(cursor_+512-guardCount_+j)&511];
+        }
         float energy=0,mean=0;
         for(int j=0;j<length;++j){frame_[j]=ring_[(cursor_+512-length+j)&511];mean+=frame_[j];}
         mean/=static_cast<float>(length);
@@ -74,9 +79,44 @@ public:
     unsigned revision() const noexcept {return revision_;}
     Observation latest() const noexcept {return count_?observations_[(next_+15)&15]:Observation{};}
 private:
+    // Compare fractional periods over identical recent samples, rather
+    // than favouring a longer lag just because it uses a different window.
+    float periodError(float period)const noexcept {
+        if(period<2.f||period+65.f>guardCount_)return 1.f;
+        const int whole=static_cast<int>(period);const float frac=period-whole;
+        float err=0,energy=0;
+        for(int k=0;k<64;++k){
+            const int i=guardCount_-1-k;
+            const float a=guard_[i],b=guard_[i-whole]+frac*(guard_[i-whole-1]-guard_[i-whole]);
+            const float d=a-b;err+=d*d;energy+=a*a+b*b;
+        }
+        return err/std::max(energy,1.e-12f);
+    }
+    float resolvePeriod(float period)const noexcept {
+        const float initial=periodError(period);
+        float best=period,bestError=initial;
+        // An integer multiple is admitted only with substantial evidence.
+        // This is not unconditional octave folding or a future-frame HMM.
+        for(int multiple=2;multiple<=3;++multiple){
+            const float center=period*multiple;
+            if(center>fs_/55.f+1.f)break;
+            for(int step=-2;step<=2;++step){
+                const float candidate=center+.5f*step;
+                if(candidate+65.f>guardCount_)continue;
+                const float error=periodError(candidate);
+                if(error<bestError*.55f&&bestError-error>.012f){best=candidate;bestError=error;}
+            }
+        }
+        return best;
+    }
+    bool advanced_=false;
+    int guardCount_=0;
+    float previousHz_=0;
+    std::array<float,244> guard_{};
     Analysis profile_=Analysis::balanced;
     int window_=128;
     void publish(Observation o) noexcept {
+        if(advanced_)previousHz_=o.hz;
         observations_[next_]=o;next_=(next_+1)&15;count_=std::min(count_+1,16u);++revision_;
     }
     void finish() noexcept {
@@ -95,9 +135,34 @@ private:
             const float a=difference_[best-1],b=difference_[best],c=difference_[best+1],den=a-2*b+c;
             if(std::abs(den)>1.e-8f)offset=std::clamp(.5f*(a-c)/den,-.5f,.5f);
         }
-        const float hz=static_cast<float>(fs_)/(best+offset);
+        float period=best+offset;
+        if(advanced_){
+            // Prefer a similarly strong local candidate near the previous
+            // pitch, but never override a clearly better new note.
+            if(previousHz_>0){
+                const float oldPeriod=static_cast<float>(fs_)/previousHz_;
+                int alternative=0;float score=.16f;
+                for(int i=minLag_;i<maxLag_;++i){
+                    if(difference_[i]>difference_[i-1]||difference_[i]>difference_[i+1])continue;
+                    if(std::abs(std::log2(i/oldPeriod))>.10f)continue;
+                    if(difference_[i]<score){score=difference_[i];alternative=i;}
+                }
+                if(alternative&&score<=difference_[best]+.018f&&
+                    std::abs(std::log2(period/oldPeriod))>.30f){
+                    best=alternative;period=static_cast<float>(best);
+                    const float a=difference_[best-1],b=difference_[best],c=difference_[best+1];
+                    if(std::abs(a-2*b+c)>1.e-8f)period+=std::clamp(.5f*(a-c)/(a-2*b+c),-.5f,.5f);
+                }
+            }
+            // Fast mode waits for enough causal history to rule out
+            // obvious sub-range harmonic locks (startup may be dry).
+            if(profile_==Analysis::fastHigh&&guardCount_<244){publish({center_,0,0});return;}
+            period=resolvePeriod(period);
+        }
+        const float hz=static_cast<float>(fs_)/period;
         if(profile_==Analysis::fastHigh&&hz<160.f){publish({center_,0,0});return;}
-        publish({center_,hz,std::clamp(1.f-difference_[best],0.f,1.f)});
+        const float confidence=advanced_?std::min(1.f-difference_[best],1.f-periodError(period)):1.f-difference_[best];
+        publish({center_,hz,std::clamp(confidence,0.f,1.f)});
     }
     double rate_=48000,fs_=8000,center_=0;
     float alpha_=0,low1_=0,low2_=0;

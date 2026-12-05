@@ -9,7 +9,7 @@
 using namespace rappson;
 using namespace rappson::dsp;
 int main(int argc,char** argv){
-    if(argc!=6&&argc!=7){std::cerr<<"usage: renderer rate block mode input.f32 output.f32 [balanced32|live20|fast12|creative48]\n";return 2;}
+    if(argc!=6&&argc!=7&&argc!=8){std::cerr<<"usage: renderer rate block mode input.f32 output.f32 [balanced32|live20|fast12|creative48]\n";return 2;}
     try{
         const double rate=std::stod(argv[1]);const int block=std::stoi(argv[2]);const std::string mode=argv[3];
         if(block<1||block>8192)return 2;
@@ -19,13 +19,15 @@ int main(int argc,char** argv){
         if(bytes<=0||bytes%sizeof(float)||bytes>100000000)return 2;
         std::vector<float> x(static_cast<std::size_t>(bytes)/sizeof(float));
         in.seekg(0);if(!in.read(reinterpret_cast<char*>(x.data()),bytes))return 2;
-        const std::string profile=argc==7?argv[6]:"balanced32";
+        const std::string profile=argc>=7?argv[6]:"balanced32";
+        const std::string quality=argc==8?argv[7]:"legacy";
+        if(quality!="legacy"&&quality!="advanced")return 2;
         auto latency=Engine::LatencyMode::balanced32;
         if(profile=="live20")latency=Engine::LatencyMode::live20;
         else if(profile=="fast12")latency=Engine::LatencyMode::fast12;
         else if(profile=="creative48")latency=Engine::LatencyMode::creative48;
         else if(profile!="balanced32")return 2;
-        auto e=std::make_unique<Engine>();if(!e->prepare(rate,latency))return 2;
+        auto e=std::make_unique<Engine>();if(!e->prepare(rate,latency,quality=="advanced"?Engine::QualityMode::advanced:Engine::QualityMode::legacy))return 2;
         PreviewPort p;p.write(Param::scale,2);p.write(Param::input,3);p.write(Param::fxOn,0);p.write(Param::tune,0);p.write(Param::play,0);
         if(mode=="dry")p.write(Param::bypass,1);
         else if(mode=="tune"){p.write(Param::tune,1);p.write(Param::retune,0);p.write(Param::humanize,0);}
