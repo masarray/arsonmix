@@ -611,6 +611,13 @@ target_compile_definitions(ARMixConsole PRIVATE
 # CMake cache option can be OFF to build the previous v2 production default.
 option(ARMIX_SONKU_APPROVED_P99_MAIN
        "Ship the user-listening-approved SonKu P9.9 in ARMixConsole only" ON)
+option(ARMIX_M9_BETA_QUALIFICATION "Validate private M9 Windows qualification flags" OFF)
+if(ARMIX_M9_BETA_QUALIFICATION)
+  include(cmake/M9BetaQualification.cmake)
+  armix_check_m9_beta_qualification()
+  # Check the actual registry compiled into ARMixConsole, not a test-only copy.
+  target_compile_definitions(ARMixConsole PRIVATE ARMIX_M9_BETA_QUALIFICATION=1)
+endif()
 if(ARMIX_SONKU_APPROVED_P99_MAIN)
   target_compile_definitions(ARMixConsole PRIVATE
     ARMIX_SONKU_EXPERIMENTAL_NATIVE_XYZ_RT=1

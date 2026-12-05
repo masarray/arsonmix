@@ -9,6 +9,18 @@ This is a review checkpoint, not an approval, public tag, or second publishing l
 - Intended public additions are built-in AntiVals, Harmony V2 and SonKu native SVG. Keep admitted ImmerSIB/SonKu audio profile and currently approved FactoryFX policy. The actual M9 FIELD enables other owner-audition FX through FIELD_PREVIEW; do not set it in the public lane or claim equivalent flags. The exact public build must independently verify native catalog identities and exclude unapproved FX. Preserve this distinction in the manifest and tests.
 - Keep the existing owner #450 path, branch protection and attestation path `.github/workflows/alpha-preview-publish.yml` under `refs/heads/releases/alpha/<tag>`. Any Beta enablement must be reviewed end to end across the main controller, Windows configure, attested assets and isolated publisher, and leave prior Alpha behavior intact. Do not replace tagged CMake admission with an unrestricted boolean or treat a successful public Alpha as a Beta approval.
 
+## Private qualification configuration
+
+From a clean Windows x64 tree, use the usual pinned AntiVals/JUCE/WebView2 checkouts and atlas preparation. Only the private qualification build uses this CMake init file:
+
+```powershell
+Remove-Item Env:FIELD_PREVIEW -ErrorAction SilentlyContinue
+cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -C cmake/M9BetaQualificationCache.cmake "-DJUCE_ROOT=$PWD/third_party/JUCE" "-DJUCE_WEBVIEW2_PACKAGE_LOCATION=$PWD/.deps" "-DANTIVALS_ROOT=$PWD/av-source" "-DANTIVALS_UI_DIR=$PWD/av-ui" -DBUILD_TESTING=OFF
+cmake --build build --config Release --target ARMixConsole --parallel 2
+```
+
+This creates a development-version build for private qualification, not a release or proof of completed Windows testing. The exact profile rejects tagged releases, FIELD environment, accidental candidate contamination, wrong architecture and missing intended FX. The production catalog compiled into this console must include the four named picker entries and exclude the three unadmitted private FX. The already-admitted SonKu P9.9/ImmerSIB acoustic definitions are retained; experiment cache overrides are rejected. Owner builds remain under the normal sealed FIELD/provenance policy. Before any public enablement, port the reviewed check into the same protected publication lane and qualify the exact approved tagged configuration; do not use this private switch to bypass admission.
+
 ## Corresponding-source inventory to verify and publish
 
 Deliver the exact release commit and scripts, source and notices for all combined code and shipped assets, and verified download access for each component. A GitHub auto-generated ArSonMix archive alone omits externally checked-out sources. These are candidate pins, not an approved legal receipt:
