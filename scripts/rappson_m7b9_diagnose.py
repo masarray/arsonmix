@@ -4,6 +4,7 @@ import array,bisect,csv,hashlib,io,json,math,pathlib,statistics,subprocess,sys,z
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]/"tools/rappson"))
 from qualify_connected_singing import URL,MD5,TRACKS,select,table,decode,points,down,f0,midi
 from qualify_speech import get
+from qualify_vocals import continuity_metrics
 def yin(x,fs,t):
     # Fixed same-length difference, independent of target and engine trace.
     c=round(t*fs);w=round(fs*.026);lo=max(2,int(fs/1400));hi=math.ceil(fs/65)
@@ -21,6 +22,8 @@ def analyze(exe,out,n,x,rate,f,pts,input_type=3,mask=4095,h=70,variant="base"):
     src=out/"input.f32";dst=out/"output.f32";tr=out/"trace.csv";src.write_bytes(x.tobytes())
     subprocess.run([str(exe),str(rate),"64",str(input_type),str(mask),str(h),str(src),str(dst),str(tr),variant],check=True,timeout=90)
     y=array.array("f");y.frombytes(dst.read_bytes());assert len(y)==len(x)
+    cont=continuity_metrics(x,y,rate)
+    print('M7B9_CONT '+json.dumps(dict(track=n,variant=variant,**cont)),flush=True)
     ticks=list(csv.DictReader(tr.open()));times=[int(q["sample"])/rate for q in ticks];ft=[q[0] for q in f]
     a,fs=down(x,rate);b,bs=down(y,rate);assert fs==bs
     rows=[]
@@ -39,20 +42,45 @@ def analyze(exe,out,n,x,rate,f,pts,input_type=3,mask=4095,h=70,variant="base"):
         rows.append(row)
         if row["wet_acf"] is None or abs(row["wet_acf"])>100 or abs(row["dry_acf"] or 0)>100:
             print("M7B9_OUTLIER "+json.dumps(row),flush=True)
-    return rows
+    return rows,cont
 def main():
     exe,out=pathlib.Path(sys.argv[1]).resolve(),pathlib.Path(sys.argv[2]).resolve();out.mkdir(parents=True,exist_ok=True)
     raw=get(URL,65_000_000);assert hashlib.md5(raw).hexdigest()==MD5
-    rows=[]
+    rows=[];conts=[];fail=[]
+    holdout=(2,7,12,17,22,27,32,37)
     with zipfile.ZipFile(io.BytesIO(raw)) as z:
-        for n in TRACKS:
+        for n in (*TRACKS,*holdout):
             rate,x=decode(select(z,f"vocadito_{n}.wav"));f=table(select(z,f"vocadito_{n}_f0.csv"),2);pts=points(f,table(select(z,f"vocadito_{n}_notesA1.csv"),3),table(select(z,f"vocadito_{n}_notesA2.csv"),3))
-            for variant in ("base","combined","accuracy"):
-                rows+=analyze(exe,out,n,x,rate,f,pts,variant=variant)
-    assert len(rows)==193*3
+            split="development" if n in TRACKS else "holdout";metrics={}
+            for variant in ("base","accuracy"):
+                q,c=analyze(exe,out,n,x,rate,f,pts,variant=variant)
+                rows.extend(dict(split=split,**v) for v in q);metrics[variant]=c
+                conts.append(dict(split=split,track=n,variant=variant,**c))
+            a,b=metrics["base"],metrics["accuracy"]
+            if b["dip_pct"]>a["dip_pct"]+.5:fail.append((n,"dip_pct",a["dip_pct"],b["dip_pct"]))
+            if b["p05_db"]<a["p05_db"]-.75:fail.append((n,"p05_db",a["p05_db"],b["p05_db"]))
+            if b["max_second_diff"]>a["max_second_diff"]*1.15+1.e-6:fail.append((n,"second_diff",a["max_second_diff"],b["max_second_diff"]))
+    assert sum(q["split"]=="development" and q["variant"]=="base" for q in rows)==193
     for k in ("input.f32","output.f32","trace.csv"):(out/k).unlink(missing_ok=True)
-    (out/"points.json").write_text(json.dumps(rows,indent=2))
-    for variant in ("base","combined","accuracy"):
-        for key in ("dry_acf","wet_acf","dry_yin","wet_yin"):
-            v=[abs(q[key]) for q in rows if q["variant"]==variant and q[key] is not None];print("M7B9_DIAG "+json.dumps(dict(variant=variant,method=key,paired=len(v),gross=sum(a>100 for a in v),mean=statistics.mean(v))),flush=True)
+    (out/"points.json").write_text(json.dumps(rows,indent=2));(out/"continuity.json").write_text(json.dumps(conts,indent=2))
+    summary=[]
+    for split in ("development","holdout"):
+        for variant in ("base","accuracy"):
+            for key in ("dry_acf","wet_acf","dry_yin","wet_yin"):
+                rr=[q for q in rows if q["variant"]==variant and q["split"]==split]
+                v=[abs(q[key]) for q in rr if q[key] is not None]
+                record=dict(split=split,variant=variant,method=key,total=len(rr),paired=len(v),missing=len(rr)-len(v),gross=sum(a>100 for a in v),mean=statistics.mean(v) if v else None,penalized_mean=(sum(v)+1200*(len(rr)-len(v)))/max(1,len(rr)))
+                summary.append(record);print("M7B9_DIAG "+json.dumps(record),flush=True)
+    (out/"summary.json").write_text(json.dumps(dict(metrics=summary,continuity_failures=fail),indent=2))
+    print("M7B9_CONTINUITY_FAILURES "+json.dumps(fail),flush=True)
+    def getrow(split,variant,method):return next(q for q in summary if (q["split"],q["variant"],q["method"])==(split,variant,method))
+    # Original ACF oracle unchanged. Missing output receives a full-octave
+    # penalty; no credit for dropping difficult observations. Holdout
+    # thresholds and independent estimator coverage must be reported even
+    # when an experimental variant fails. No annotations enter the DSP.
+    for split in ("development","holdout"):
+        dry=getrow(split,"base","dry_acf");a=getrow(split,"base","wet_acf");b=getrow(split,"accuracy","wet_acf")
+        if b["missing"]>a["missing"] or b["gross"]>a["gross"] or b["penalized_mean"]>=dry["penalized_mean"]:fail.append((split,"absolute ACF accuracy",dry,a,b))
+    print("M7B9_ACCEPTANCE_FAILURES "+json.dumps(fail),flush=True)
+    assert not fail,fail
 if __name__=="__main__":main()

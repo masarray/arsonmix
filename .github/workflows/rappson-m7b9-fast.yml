@@ -18,7 +18,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - name: Independent pitch attribution, unchanged M7B baseline
+      - name: Frozen 193-point development and predetermined 8-track holdout
         run: |
           c++ -std=c++20 -O3 -Wall -Wextra -Werror scripts/rappson_m7b9_trace.cpp -o /tmp/m7b9
           python3 scripts/rappson_m7b9_diagnose.py /tmp/m7b9 m7b9-evidence
@@ -27,4 +27,45 @@ jobs:
         with:
           name: rappson-m7b9-point-attribution
           path: m7b9-evidence/
+          if-no-files-found: warn
+  candidate-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: M7A and M7B candidate quality, ASan and UBSan
+        run: |
+          set -o pipefail
+          mkdir -p m7b9-regression
+          c++ -std=c++20 -O3 -Wall -Wextra -Werror -DRAPPSON_M7B9_REGRESSION=1 tools/rappson/m7a_test.cpp -o /tmp/m7b9-musical
+          /tmp/m7b9-musical | tee m7b9-regression/musical.log
+          clang++ -std=c++20 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-omit-frame-pointer -DRAPPSON_M7B9_REGRESSION=1 tools/rappson/m7b_test.cpp -o /tmp/m7b9-fidelity
+          /tmp/m7b9-fidelity | tee m7b9-regression/fidelity.log
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: rappson-m7b9-candidate-regression
+          path: m7b9-regression/
+          if-no-files-found: warn
+  candidate-performance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Exact candidate versus frozen M7B and compatibility
+        run: |
+          set -o pipefail
+          mkdir -p m7b9-perf
+          c++ -std=c++20 -O3 -DNDEBUG -Wall -Wextra -Werror tools/rappson/focused_benchmark.cpp -o /tmp/m7b9-perf
+          /tmp/m7b9-perf --m7b9 | tee m7b9-perf/paired.csv
+          python3 tools/rappson/m7b_performance_summary.py m7b9-perf/paired.csv m7b9-perf/summary.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: rappson-m7b9-performance
+          path: m7b9-perf/
           if-no-files-found: warn

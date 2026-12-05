@@ -103,6 +103,11 @@ template<class E> Result render(const std::vector<float>& x,double rate,LatencyM
     r.y.erase(r.y.begin(),r.y.begin()+lat);return r;
 }
 int main(){
+#ifdef RAPPSON_M7B9_REGRESSION
+    using Candidate=AccuracyFocusedEngine;
+#else
+    using Candidate=M7BFocusedEngine;
+#endif
     guardModel();formantNeutral();double oldNoise=0,newNoise=0,power=0,oldPitch=0,newPitch=0,oldEnvelope=0,newEnvelope=0;
     unsigned oldDips=0,newDips=0,oldLong=0,newLong=0,cases=0;
     for(double rate:{32000.,48000.,96000.})for(int note:{40,45,57,69})for(int vowel:{0,1,2}){
@@ -110,8 +115,8 @@ int main(){
         const auto a=render<M7AFocusedEngine>(x,rate,LatencyMode::balanced32,note,input,64);
         const auto b=render<ArticulationFocusedEngine>(x,rate,LatencyMode::balanced32,note,input,64);
         const auto lazy=render<ArticulationLazyFocusedEngine>(x,rate,LatencyMode::balanced32,note,input,257);
-        const auto c=render<M7BFocusedEngine>(x,rate,LatencyMode::balanced32,note,input,64);
-        const auto partition=render<M7BFocusedEngine>(x,rate,LatencyMode::balanced32,note,input,257);
+        const auto c=render<Candidate>(x,rate,LatencyMode::balanced32,note,input,64);
+        const auto partition=render<Candidate>(x,rate,LatencyMode::balanced32,note,input,257);
         req(b.y==lazy.y,"default formant neutral exact");req(c.y==partition.y,"candidate partition exact");
         req(a.voiced==c.voiced&&a.voiced>=a.stable*.9,"supported detector/target unchanged");
         const double ae=envelopeError(a.y,rate,a.hz,vowel),ce=envelopeError(c.y,rate,c.hz,vowel);

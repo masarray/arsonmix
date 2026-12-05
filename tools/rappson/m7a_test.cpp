@@ -91,7 +91,9 @@ template<class E> R render(double rate,LatencyMode mode,int block,int note,float
     return r;
 }
 int main(){
-#ifdef RAPPSON_M7B_REGRESSION
+#if defined(RAPPSON_M7B9_REGRESSION)
+    using Candidate=AccuracyFocusedEngine;
+#elif defined(RAPPSON_M7B_REGRESSION)
     using Candidate=M7BFocusedEngine;
 #else
     using Candidate=M7AFocusedEngine;
