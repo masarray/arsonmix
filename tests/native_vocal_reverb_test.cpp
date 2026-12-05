@@ -243,12 +243,12 @@ int main() {
     }
     for(int i=0;i<reverbSisPresetCount;++i)assert(validVocalReverbSettings(vocalReverbFactoryPreset(i)));
     static_assert(reverbSisPresetCount==20 && reverbSisCustomItem==21);
-    for(int i=0;i<reverbSisPresetCount;++i)assert(vocalReverbFactoryPreset(i).voicing==(i==19?6:(i>=8&&i<=12?4:5)));
+    for(int i=0;i<reverbSisPresetCount;++i)assert(vocalReverbFactoryPreset(i).voicing==((i==0||i==1||i==2||i==12||i==13||i==15||i==19)?6:(i>=8&&i<=11?4:5)));
     const auto mc=vocalReverbFactoryPreset(12);
     assert(juce::String(vocalReverbPresetNames[12])=="Master Ceremony");
     assert(mc.preset==12&&mc.algorithm==static_cast<int>(arverb::Algorithm::Chamber));
-    assert(mc.values[static_cast<unsigned>(arverb::Parameter::Mix)]==.14f);
-    assert(mc.values[static_cast<unsigned>(arverb::Parameter::DecaySeconds)]==.78f);
+    assert(mc.values[static_cast<unsigned>(arverb::Parameter::Mix)]==.075f);
+    assert(mc.values[static_cast<unsigned>(arverb::Parameter::DecaySeconds)]==.38f);
     const auto* entry=findNativeBuiltInFx(VocalReverbProcessor::catalogIdentity);
     assert(entry&&entry->showInPicker);
     assert(juce::String(entry->category)=="Reverb");
@@ -387,14 +387,14 @@ int main() {
         assert(owner->settingsPending()&&owner->desiredSettings().values==custom.values);
         owner->consumeRealtimeEdits();
         VocalReverbSettings accepted{};
-        assert(owner->acceptedSettings(accepted)&&accepted.values==custom.values&&accepted.voicing==5);
+        assert(owner->acceptedSettings(accepted)&&accepted.values==custom.values&&accepted.voicing==custom.voicing);
         assert(view->findChildWithID("armix.reverb.album-ready")==nullptr);
         juce::MemoryBlock albumBytes;assert(owner->captureDetachedState(albumBytes));
         assert(albumBytes.getSize()==VocalReverbProcessor::albumStateBytes);
         auto restored=entry->prepare(48000.,128,albumBytes.getData(),static_cast<int>(albumBytes.getSize()));
         auto* restoredOwner=dynamic_cast<VocalReverbProcessor*>(restored.get());
         VocalReverbSettings decoded{};
-        assert(restoredOwner&&restoredOwner->acceptedSettings(decoded)&&decoded.voicing==5&&decoded.values==custom.values);
+        assert(restoredOwner&&restoredOwner->acceptedSettings(decoded)&&decoded.voicing==custom.voicing&&decoded.values==custom.values);
         for(int profile:{0,1,2,3,4,5,6}) {
             auto legacy=custom;legacy.voicing=profile;
             assert(owner->queueSettings(legacy)>0);
@@ -408,7 +408,7 @@ int main() {
         assert(owner->queueSettings(invalidProfile)==0);
         list->setSelectedId(1,juce::sendNotificationSync);
         assert(owner->captureDetachedState(albumBytes));
-        assert(owner->acceptedSettings(decoded)&&decoded.voicing==5);
+        assert(owner->acceptedSettings(decoded)&&decoded.voicing==vocalReverbFactoryPreset(0).voicing);
         editor->bindHostBypassReadback([]{return VocalReverbEditor::HostBypassState{};});
         assert(!save->isEnabled());
     }

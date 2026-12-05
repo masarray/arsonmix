@@ -4,8 +4,8 @@ name: Windows Native VST3 Host
 # which would refer to main for workflow_dispatch on main).
 run-name: "ArSonMix ${{ github.event_name == 'workflow_dispatch' && inputs.feature_scope != '' && 'FEATURE' || github.event_name == 'workflow_dispatch' && inputs.package_fat && 'FAT' || github.event_name == 'workflow_dispatch' && inputs.field_preview && 'FIELD' || github.event_name == 'workflow_dispatch' && 'NATIVE' || 'AUTO' }} PR${{ inputs.request_pr_number || '0' }} ${{ inputs.expected_sha || github.sha }}"
 on:
-  # Main and PR changes run fast source contracts only. Windows binaries
-  # require deliberate workflow_dispatch; official release has its own gate.
+  # Single canonical Windows release producer: main changes to shipped runtime,
+  # native C++ or distribution scripts. Historical feature branch pushes are PRs.
   push:
     branches: [main]
     paths:
@@ -26,8 +26,6 @@ on:
       - 'scripts/build_approved_native_gui.py'
       - 'tests/approved_native_gui_bundle_test.py'
       - 'engine/**'
-      - 'third_party/arsonverb/**'
-      - 'scripts/benchmark_reverb_sis_ab.py'
       # Only the native WebView bridge can trigger Windows; pure GUI/CSS uses Chromium + Pages.
       - 'web/bridge.js'
       - 'web/monitor.js'
@@ -56,6 +54,10 @@ on:
       - 'scripts/tests/test_windows_spatial_fx_packaging.py'
       - 'scripts/tests/test_immersib_approved_pcm_sources.py'
       - 'scripts/windows_feature_scope.mjs'
+      - 'scripts/reuse_field_quick_proof.mjs'
+      - 'tests/reuse_field_quick_proof.test.mjs'
+      - 'scripts/required_pr_merge_gate.mjs'
+      - 'tests/required_pr_merge_gate.test.mjs'
       - 'tests/windows_feature_scope_contract.test.mjs'
       - '.github/workflows/p1-windows.yml'
   # Direct path scoped native qualification, without a second Windows call
@@ -79,8 +81,6 @@ on:
       - 'scripts/build_approved_native_gui.py'
       - 'tests/approved_native_gui_bundle_test.py'
       - 'engine/**'
-      - 'third_party/arsonverb/**'
-      - 'scripts/benchmark_reverb_sis_ab.py'
       - 'web/bridge.js'
       - 'web/monitor.js'
       - 'tests/*.cpp'
@@ -91,6 +91,8 @@ on:
       - 'tests/fixtures/installer_graceful_close.cs'
       - 'scripts/verify_native_windows_artifact.ps1'
       - 'scripts/verify_windows_spatial_fx_packaging.py'
+      - 'third_party/arsonverb/**'
+      - 'scripts/benchmark_reverb_sis_ab.py'
       - 'scripts/verify_immersib_approved_pcm_sources.py'
       - 'config/immersib_approved_pcm_sources.json'
       - 'scripts/collect_hardware_fat_windows.ps1'
@@ -108,6 +110,10 @@ on:
       - 'scripts/tests/test_windows_spatial_fx_packaging.py'
       - 'scripts/tests/test_immersib_approved_pcm_sources.py'
       - 'scripts/windows_feature_scope.mjs'
+      - 'scripts/reuse_field_quick_proof.mjs'
+      - 'tests/reuse_field_quick_proof.test.mjs'
+      - 'scripts/required_pr_merge_gate.mjs'
+      - 'tests/required_pr_merge_gate.test.mjs'
       - 'tests/windows_feature_scope_contract.test.mjs'
       - '.github/workflows/p1-windows.yml'
       - 'tests/live_graph_contract_test.mjs'
@@ -154,10 +160,47 @@ permissions:
 
 jobs:
 
+  field_quick_proof:
+    name: Reuse previously passed exact-source FIELD preflight
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.field_preview && !inputs.package_fat && inputs.feature_scope == '' && inputs.request_pr_number != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+    outputs:
+      reuse: ${{ steps.proof.outputs.reuse }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: scripts/reuse_field_quick_proof.mjs
+          sparse-checkout-cone-mode: false
+      - name: Verify successful prior exact-source PR contracts
+        id: proof
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FIELD_SHA: ${{ inputs.expected_sha }}
+          FIELD_PR: ${{ inputs.request_pr_number }}
+        run: |
+          set -euo pipefail
+          reuse=false
+          if node scripts/reuse_field_quick_proof.mjs; then reuse=true; fi
+          echo "reuse=$reuse" >> "$GITHUB_OUTPUT"
+
   quick:
+    needs: field_quick_proof
+    if: ${{ !cancelled() && needs.field_quick_proof.outputs.reuse != 'true' }}
     name: Fast native contracts (no Windows / JUCE checkout)
     runs-on: ubuntu-latest
     timeout-minutes: 8
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -189,7 +232,7 @@ jobs:
           g++ -std=c++20 -O2 -Wall -Wextra -Werror tests/first_run_endpoint_policy_test.cpp -o "$RUNNER_TEMP/armix-first-run-policy"
           "$RUNNER_TEMP/armix-first-run-policy"
           node --test tests/native_first_run_bootstrap_contract.test.mjs
-          node --test tests/rc_operator_workflow_contract.test.mjs tests/workstream_coordination_contract.test.mjs tests/ci_workflow_efficiency_test.mjs tests/chat_ci_dispatch_contract.test.mjs tests/windows_feature_scope_contract.test.mjs tests/approved_native_m2_contract.test.cjs tests/native_artifact_packaging_contract.test.mjs tests/windows_installer_contract_test.mjs tests/live_graph_contract_test.mjs tests/native_caption_wire_geometry_contract.test.cjs
+          node --test tests/rc_operator_workflow_contract.test.mjs tests/workstream_coordination_contract.test.mjs tests/ci_workflow_efficiency_test.mjs tests/reuse_field_quick_proof.test.mjs tests/required_pr_merge_gate.test.mjs tests/chat_ci_dispatch_contract.test.mjs tests/windows_feature_scope_contract.test.mjs tests/approved_native_m2_contract.test.cjs tests/native_artifact_packaging_contract.test.mjs tests/windows_installer_contract_test.mjs tests/live_graph_contract_test.mjs tests/native_caption_wire_geometry_contract.test.cjs
           # Simulate Windows CP1252 before allocating MSVC: the native
           # inspector Python child must explicitly select UTF-8.
           PYTHONIOENCODING=cp1252 node --test --test-name-pattern="WIRE inspector controls PRIMARY BUS" tests/approved_native_m2_contract.test.cjs
@@ -220,8 +263,21 @@ jobs:
           "$RUNNER_TEMP/armix-native-routing-pcm"
       - name: Reverb-Sis portable wet return / mono fold regression (no JUCE)
         shell: bash
+        env:
+          CHANGE_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event_name == 'push' && github.event.before || '' }}
         run: |
           set -euo pipefail
+          # These standalone binaries own no Main, mixer graph or JUCE
+          # inputs. Only a complete exact comparison permits skipping.
+          # On a manual run or unavailable history, keep the tests.
+          if [[ "$CHANGE_BASE" =~ ^[0-9a-f]{40}$ ]] &&
+             git fetch --no-tags --depth=1 origin "$CHANGE_BASE" >/dev/null 2>&1 &&
+             git diff --quiet "$CHANGE_BASE" HEAD -- third_party/arsonverb \
+               engine/builtin_fx/VocalReverbProcessor.h engine/builtin_fx/ReverbSisFactoryPrograms.h \
+               .github/workflows/p1-windows.yml; then
+            echo 'REVERB_CORE_NOT_APPLICABLE: exact PCM inputs unchanged'
+            exit 0
+          fi
           # Historical pre-Reverb snapshots have no vendored source. A
           # current adapter must always carry its corresponding core test.
           if [[ -f engine/builtin_fx/VocalReverbProcessor.h ]]; then
@@ -303,11 +359,17 @@ jobs:
           "$RUNNER_TEMP/native-vocal-throw-test"
   windows-build:
     name: Windows MSVC / realtime CTest
-    needs: quick
-    # Source integration never automatically reserves Windows runners.
-    # Explicit native/field/FAT requests retain exact-SHA compilation and
-    # independent distribution verification. Release control is separate.
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.feature_scope == '' }}
+    needs: [quick, field_quick_proof]
+    # A skipped quick job authorizes only private FIELD when exact prior
+    # evidence succeeded. Missing proof and failed real checks never do.
+    # Source pushes (including Main) never allocate MSVC. Windows packages,
+    # native CTest and FAT remain explicit independent owner milestones.
+    if: >-
+      ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.feature_scope == '' &&
+          (needs.quick.result == 'success' ||
+            (inputs.field_preview && !inputs.package_fat &&
+             needs.quick.result == 'skipped' && needs.field_quick_proof.result == 'success' &&
+             needs.field_quick_proof.outputs.reuse == 'true')) }}
     runs-on: windows-2022
     timeout-minutes: 50
     env:
@@ -392,7 +454,7 @@ jobs:
       - name: Configure Windows x64
         shell: pwsh
         env:
-          FAT_SPATIAL_PRODUCTS: ${{ github.event_name == 'workflow_dispatch' && (inputs.package_fat == true || inputs.field_preview == true) }}
+          FAT_SPATIAL_PRODUCTS: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && (inputs.package_fat == true || inputs.field_preview == true)) }}
         run: |
           $tests = if ($env:FIELD_PREVIEW -eq 'true') { 'OFF' } else { 'ON' }
           $configure = @(
@@ -402,8 +464,8 @@ jobs:
             "-DJUCE_WEBVIEW2_PACKAGE_LOCATION=$env:GITHUB_WORKSPACE/.deps"
           )
           if ($env:FAT_SPATIAL_PRODUCTS -eq 'true') {
-            # This distributable must match the already public, owner-accepted
-            # SonKu P9.9 + ImmerSIB feature set. CMake's dev default is OFF.
+            # Main fallback and FAT qualify the same admitted spatial profile.
+            # Ordinary developer / explicit native defaults remain unchanged.
             $configure += '-DARMIX_IMMERSIB_RELEASE_CANDIDATE=ON'
             $configure += '-DARMIX_SONKU_APPROVED_P99_MAIN=ON'
           }
@@ -423,7 +485,7 @@ jobs:
         run: node scripts/check_approved_native_gui_release.mjs --source-only --bundle build/approved_gui
       - name: Build executable and native RT tests
         if: ${{ env.FIELD_PREVIEW != 'true' }}
-        # Full build remains mandatory for explicit native/full/FAT requests.
+        # Full build remains mandatory for main, release and native/full requests.
         run: cmake --build build --config Release --parallel 2
       - name: Build portable Windows field preview
         if: ${{ env.FIELD_PREVIEW == 'true' }}

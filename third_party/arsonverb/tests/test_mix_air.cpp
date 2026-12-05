@@ -469,13 +469,13 @@ static void singerPerformanceQualification() {
     for(int fs:{44100,48000,96000}) {
         for(std::size_t program=0;program<reverbSisFactoryPrograms.size();++program) {
             const auto& preset=reverbSisFactoryPrograms[program];
-            if(preset.voicing!=5)continue;
+            if(preset.voicing!=5&&preset.voicing!=6)continue;
             for(float mix:{preset.values[0],.35f,.50f,.65f}) {
                 arverb::Engine separate,inPlace;
                 for(auto* e:{&separate,&inPlace}) {
                     for(std::size_t i=0;i<preset.values.size();++i)e->setParameter(static_cast<P>(i),preset.values[i]);
                     e->setAlgorithm(static_cast<arverb::Algorithm>(preset.algorithm));
-                    e->setParameter(P::Mix,mix);e->setVoicing(5);e->prepare(fs,true);
+                    e->setParameter(P::Mix,mix);e->setVoicing(static_cast<unsigned>(preset.voicing));e->prepare(fs,true);
                 }
                 std::array<float,n> l{},r{},a{},b{},c{},d{};
                 double inputEnergy=0.,monoEnergy=0.,wetEnergy=0.;
@@ -558,7 +558,7 @@ static void singerPerformanceQualification() {
             ++partitionCases;
         }
     }
-    check(insertCases==168&&partitionCases==12,"Singer performance case coverage");
+    check(insertCases==192&&partitionCases==12,"Singer performance case coverage");
     std::printf("PASS Singer Performance: %d insert/in-place/headroom cases, %d exact callback-partition transition cases\n",insertCases,partitionCases);
 }
 // Singer-first ordinary insert. Independent pure-wet and dry endpoints
@@ -819,7 +819,63 @@ static void silkDeEsserQualification() {
     }
     std::puts("PASS Silk mixed vowel/ess: 6 cases, body and recovery");
 }
+static void speechFirstFactoryQualification() {
+    using P=arverb::Parameter;
+    using namespace armix::builtin_fx;
+    const auto& mc=reverbSisFactoryPrograms[12];
+    const ReverbSisFactoryProgram previous{2,{{.14f,27.f,.78f,.8f,.78f,8300.f,215.f,12800.f,.045f,.22f,1.02f,.4f,.42f}},4};
+    constexpr double pi=3.14159265358979323846;
+    check(mc.voicing==6&&mc.values[0]<.1f&&mc.values[2]<.5f,"MC close speech factory");
+    for(int fs:{44100,48000,96000}) {
+        // Compare actual factory insert with the previous MC on a
+        // deterministic voiced phrase with consonant bursts, then silence.
+        // The dry gain is known analytically; remove it to measure wet only.
+        double total[2]{},gap[2]{},direct[2]{},side[2]{};
+        for(int version=0;version<2;++version) {
+            const auto& program=version?mc:previous;
+            arverb::Engine engine;
+            for(std::size_t i=0;i<program.values.size();++i)
+                engine.setParameter(static_cast<P>(i),program.values[i]);
+            engine.setAlgorithm(static_cast<arverb::Algorithm>(program.algorithm));
+            engine.setVoicing(static_cast<unsigned>(program.voicing));
+            engine.prepare(fs,true);
+            const float mix=program.values[0],dry=1.f-mix*mix*mix;
+            std::array<float,128> in{},l{},r{};
+            for(int pos=0;pos<2*fs;pos+=128) {
+                const int n=std::min(128,2*fs-pos);
+                for(int j=0;j<n;++j) {
+                    const int k=pos+j;const double t=double(k)/fs;
+                    const double env=k<fs?std::min(1.,std::min(t*100.,(1.-t)*100.)):0.;
+                    const double ess=(k>fs/3&&k<fs/2)?.045*std::sin(2*pi*7300*t):0.;
+                    in[j]=float(env*(.13*std::cos(2*pi*150*t)+.075*std::sin(2*pi*300*t)+
+                          .04*std::sin(2*pi*750*t)+.025*std::sin(2*pi*2450*t)+ess));
+                }
+                engine.process(in.data(),in.data(),l.data(),r.data(),n);
+                for(int j=0;j<n;++j) {
+                    check(std::isfinite(l[j])&&std::isfinite(r[j]),"MC finite");
+                    check(std::abs(l[j])<1.f&&std::abs(r[j])<1.f,"MC nominal phrase headroom");
+                    const double mid=.5*(double(l[j])+r[j]),wet=mid-dry*in[j];
+                    total[version]+=wet*wet;
+                    direct[version]+=double(dry*in[j])*dry*in[j];
+                    const double s=.5*(double(l[j])-r[j]);side[version]+=s*s;
+                    if(pos+j>fs+fs/5)gap[version]+=wet*wet;
+                }
+            }
+            check(total[version]>1.e-8&&direct[version]>1.e-8,"MC non-silent ambience and direct");
+        }
+        const double wetDelta=10.*std::log10(total[1]/total[0]);
+        const double gapDelta=10.*std::log10(std::max(1.e-30,gap[1])/std::max(1.e-30,gap[0]));
+        const double wetDirect=10.*std::log10(total[1]/direct[1]);
+        std::printf("MC speech fs=%d wetDeltaDb=%.3f gapDeltaDb=%.3f wetDirectDb=%.3f sideDeltaDb=%.3f\n",
+                    fs,wetDelta,gapDelta,wetDirect,10.*std::log10(side[1]/side[0]));
+        check(wetDelta<-3.,"MC lower ambience energy than previous factory");
+        check(gapDelta<-6.,"MC reduced phrase-gap ringing");
+        check(wetDirect<-15.,"MC direct speech dominance");
+    }
+    std::puts("PASS MC speech-first: 3 rates, actual previous/current factory A/B");
+}
 int main() {
+    speechFirstFactoryQualification();
     silkDeEsserQualification();
     angelicPhaseDensityQualification();
     angelicInsertQualification();
