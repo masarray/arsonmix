@@ -193,7 +193,7 @@ test("only server event identifiers drive PR reconciliation",()=>{
 });
 test("status publication is exact-head and uses deterministic scoped checks",async()=>{
   const writes=[];
-  const pr={state:"open",changed_files:1,base:{ref:"main",repo:{full_name:repo}},
+  const pr={state:"open",created_at:"2026-11-26T11:36:11Z",changed_files:1,base:{ref:"main",repo:{full_name:repo}},
     head:{sha,repo:{full_name:"contributor/fork"}}};
   const runs=[automatic(10,"p1-windows.yml"),dispatched(12,"p1-windows.yml")];
   const api=async(path,method,payload)=>{
@@ -316,4 +316,57 @@ test("truncated, duplicate, over-cap or changed inventory never publishes green"
     await assert.rejects(refreshOne(repo,number,api),/INVALID_PR_FILE_COUNT|INCOMPLETE_PR_FILE_INVENTORY|PR_CI_STALE_INVENTORY/);
     assert.equal(writes,0);
   }
+});
+
+test("merge publisher reads bounded PR lifetime, not global dispatch history",async()=>{
+  const created="2026-11-26T11:36:11Z";
+  const pr={state:"open",created_at:created,changed_files:1,
+    base:{ref:"main",sha:"b".repeat(40),repo:{full_name:repo}},head:{sha}};
+  const native=automatic(10,"p1-windows.yml");
+  const older=dispatched(12,"p1-windows.yml");
+  const newer=dispatched(42,"p1-windows.yml");
+  newer.conclusion="failure";
+  const writes=[],queries=[];
+  const api=async(path,method,payload)=>{
+    if(path==="/pulls/753")return pr;
+    if(path.startsWith("/pulls/753/files?"))return [file("tests/factory_fx_host_probe.cpp")];
+    if(path.startsWith("/actions/runs?"))return {workflow_runs:[native]};
+    if(path.startsWith("/actions/workflows/p1-windows.yml/runs?")){
+      const params=new URL("https://api.example"+path).searchParams;
+      const window=params.get("created");
+      assert.ok(window,"unbounded history must never be requested");
+      queries.push(window);
+      const [lo,hi]=window.split("..").map(Date.parse);
+      assert.ok(lo>=Date.parse(created));
+      // Force a dense root window to split. Include the exact SHA's
+      // older green run and its newer red run in separate windows.
+      if(queries.length===1)return {total_count:701,workflow_runs:[]};
+      if(lo===Date.parse(created))return {total_count:1,workflow_runs:[older]};
+      assert.ok(hi>=lo);
+      return {total_count:1,workflow_runs:[newer]};
+    }
+    if(path.startsWith("/actions/runs/10/jobs?"))return {jobs:[job(names.native)]};
+    if(path.startsWith("/actions/runs/42/jobs?"))return {jobs:[job(names.windows,"failure")]};
+    if(path==="/statuses/"+sha&&method==="POST"){writes.push(payload);return {};}
+    throw Error("Unexpected API "+path);
+  };
+  const result=await refreshOne(repo,number,api);
+  assert.equal(queries.length,3);
+  assert.equal(result.state,"failure");
+  assert.equal(writes.length,1);
+  assert.equal(writes[0].state,"failure");
+});
+test("merge publisher fails closed if PR lifetime metadata is invalid",async()=>{
+  const pr={state:"open",created_at:"invalid",changed_files:1,
+    base:{ref:"main",repo:{full_name:repo}},head:{sha}};
+  let writes=0;
+  const api=async(path,method)=>{
+    if(path==="/pulls/753")return pr;
+    if(path.startsWith("/pulls/753/files?"))return [file("tests/factory_fx_host_probe.cpp")];
+    if(path.startsWith("/actions/runs?"))return {workflow_runs:[]};
+    if(method==="POST"){++writes;return {};}
+    throw Error("Unexpected API "+path);
+  };
+  await assert.rejects(refreshOne(repo,number,api),/CI_PR_CREATED_AT_INVALID/);
+  assert.equal(writes,0);
 });
