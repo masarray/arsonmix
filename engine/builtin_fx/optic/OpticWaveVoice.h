@@ -200,8 +200,12 @@ class WaveVoice final {
   // actually requires a cycle slip. The 8 ms hop is an analysis cadence,
   // not a compulsory source reset. On uncertain periodicity, keep the
   // established transformed WSOLA path, never inject unshifted speech.
+  bool sourceNonperiodic=false;
   if(ratio_<=.65&&target_<=.65&&std::abs(ratio_-target_)<.005){
    const double measured=sourcePeriod(old_,side);
+   // A detected period outside the low-register scheduler's range is
+   // still voiced evidence. Do not equate a rejected cycle with noise.
+   sourceNonperiodic=measured==0.;
    if(measured>sourceRate_/180.&&measured<=sourceRate_/60.){
     period_=period_>0&&std::abs(measured-period_)<.2*period_?.6*measured+.4*period_:measured;
     const int cycles=int(std::floor((nominal-old_)/period_+.5));
@@ -232,7 +236,7 @@ class WaveVoice final {
   }else period_=0.;
   // The phase branch above always sees the original nominal. Recenter only
   // if it has no usable period; preserve the existing source-envelope target.
-  if(period_==0.)nominal+=deepBias;
+  if(sourceNonperiodic)nominal+=deepBias;
   int best=0;float q=score(nominal),merit=q;
   auto consider=[&](int d){const float s=score(nominal+d);const float rank=s-.025f*float(std::abs(d))/search_;
    if(rank>merit){merit=rank;q=s;best=d;}};
