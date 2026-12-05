@@ -672,6 +672,10 @@ void Engine::process(const float* inputLeft, const float* inputRight,
         const float size = s.sizeTapCurrent;
         const float diffusion = s.smooth[idx(Parameter::Diffusion)];
         const float modDepth = s.smooth[idx(Parameter::ModDepthMs)] * s.millisecondsToSamples;
+        // Width zero is a product endpoint, not an indefinitely decaying
+        // float smoother. Only Angelic changes; legacy PCM stays exact.
+        if(angelic&&target[idx(Parameter::Width)]==0.f&&s.smooth[idx(Parameter::Width)]<.0002f)
+            s.smooth[idx(Parameter::Width)]=0.f;
         const float width = s.smooth[idx(Parameter::Width)];
         const float earlyAmount = s.smooth[idx(Parameter::EarlyLevel)];
         const float duckAmount = s.smooth[idx(Parameter::DuckAmount)] *

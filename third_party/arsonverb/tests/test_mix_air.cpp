@@ -723,6 +723,16 @@ static void angelicPhaseDensityQualification() {
             }
         }
         check(sideEnergy>1e-8,"wide side actually present");
+        wide.setParameter(P::Width,0.f);
+        for(int pos=0;pos<fs;pos+=128) {
+            for(int j=0;j<128;++j)l[j]=r[j]=float(.15*std::sin(2*pi*173*(pos+j)/fs));
+            narrow.process(l.data(),r.data(),a.data(),b.data(),128);
+            wide.process(l.data(),r.data(),c.data(),d.data(),128);
+            if(pos>fs*3/4)for(int j=0;j<128;++j) {
+                check(c[j]==d[j],"live Width zero exact mono");
+                check(a[j]==c[j]&&b[j]==d[j],"settled Width automation no side history");
+            }
+        }
     }
     // Live Mix endpoint, not only cold prepare; test worst high-rate
     // smoothing rounding and actual in-place PCM after a dense tail.

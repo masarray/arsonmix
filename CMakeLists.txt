@@ -656,7 +656,7 @@ if(BUILD_TESTING)
   # rewritten "equivalent" tests and no proprietary DSP/IR dependency.
   set(ARMIX_ARVERB_UPSTREAM_TESTS
       test_contract test_audio_regression test_stress test_sonic_structure
-      test_algorithms test_mix_air test_rt60_tail test_preset_transition)
+      test_algorithms test_mix_air test_rt60_tail test_preset_transition test_angelic_mastering)
   foreach(arverb_test IN LISTS ARMIX_ARVERB_UPSTREAM_TESTS)
     add_executable(ARMixArVerb_${arverb_test}
         third_party/arsonverb/tests/${arverb_test}.cpp)
