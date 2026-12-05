@@ -184,7 +184,10 @@ private:
         }
         const float hz=static_cast<float>(fs_)/period;
         if(profile_==Analysis::fastHigh&&hz<160.f){publish({center_,0,0});return;}
-        const float confidence=advanced_&&profile_==Analysis::fastHigh?std::min(1.f-difference_[best],1.f-periodError(period)):1.f-difference_[best];
+        // Historical evidence is a targeted subrange veto, not a second
+        // general voicing detector. Recent support differs in source time
+        // from the immutable YIN frame. Do not penalize valid fast notes.
+        const float confidence=1.f-difference_[best];
         publish({center_,hz,std::clamp(confidence,0.f,1.f)});
     }
     double rate_=48000,fs_=8000,center_=0;

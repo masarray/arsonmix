@@ -77,7 +77,7 @@ def main():
     rows=[];provenance=[]
     # Same predetermined phrases across eight speakers; no clip selected by result.
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
-        for info,pcm,refs in pool.map(get_clip,[(s,u) for s in SPEAKERS for u in ("sa1","sa2")]):
+        for info,pcm,refs in pool.map(get_clip,[(s,u) for s in SPEAKERS for u in ("sa1","sa2",f"sx{3+45*(int(s[1:])-1)}")]):
             provenance.append(info)
             src=out/"speech.f32";src.write_bytes(pcm.tobytes())
             for profile in PROFILES:
@@ -92,12 +92,12 @@ def main():
     with (out/"per_clip.csv").open("w",newline="") as f:
         writer=csv.DictWriter(f,fieldnames=list(rows[0]));writer.writeheader();writer.writerows(rows)
     summary=[]
-    for split in ("pilot","holdout"):
-      members=PILOT if split=="pilot" else HOLDOUT
+    for split in ("pilot","holdout","new_phrase"):
+      members=PILOT if split=="pilot" else HOLDOUT if split=="holdout" else SPEAKERS
       for profile in PROFILES:
         for quality in QUALITIES:
             for offset in OFFSETS:
-                chosen=[r for r in rows if r["speaker"] in members and (r["profile"],r["quality"],r["offset_ms"])==(profile,quality,offset)]
+                chosen=[r for r in rows if r["speaker"] in members and (r["utterance"].startswith("sx")==(split=="new_phrase")) and (r["profile"],r["quality"],r["offset_ms"])==(profile,quality,offset)]
                 total={k:sum(r[k] for r in chosen) for k in score([],{},profile,offset)}
                 def pct(n,d):return 100*total[n]/max(1,total[d])
                 record={"split":split,"profile":profile,"quality":quality,"offset_ms":offset,**total,
@@ -108,7 +108,7 @@ def main():
     (out/"summary.json").write_text(json.dumps(summary,indent=2))
     (out/"source_manifest.json").write_text(json.dumps(provenance,indent=2))
     (out/"ATTRIBUTION.txt").write_text("PTDB-TUG, Pirker, Wohlmayr, Petrik, Pernkopf, Interspeech 2011, DOI 10.21437/Interspeech.2011-317. ODbL 1.0 and DbCL 1.0. https://www.spsc.tugraz.at/databases-and-tools/ptdb-tug-pitch-tracking-database-from-graz-university-of-technology.html\nNo raw speech redistributed. Reference derived by RAPT from laryngograph, 32ms window/10ms hop. Assumed center 16ms; offsets 6/26 sensitivity. Read speech not rap. Fast12 F0<160 excluded from eligible recall and reported separately. Pilot metrics not product certification.\n")
-    assert len(provenance)==40 and all(r["eligible"]>100 and r["reference_unvoiced"]>100 for r in summary)
+    assert len(provenance)==60 and all(r["eligible"]>100 and r["reference_unvoiced"]>100 for r in summary)
     # Predetermined non-regression budgets, not a product certification.
     # Apply separately to both speaker groups and all alignment assumptions.
     failures=[]
@@ -123,7 +123,7 @@ def main():
         if row["profile"]=="fast12" and row["unsupported_false_pct"]>old["unsupported_false_pct"]:
             failures.append((row["split"],row["profile"],row["offset_ms"],"unsupported_false_pct",old["unsupported_false_pct"],row["unsupported_false_pct"]))
     (out/"regression_verdict.json").write_text(json.dumps({"failures":failures,"passed":not failures},indent=2))
-    print("PTDB_COMPLETE clips=40 comparisons=240 offset_metrics=720",flush=True)
+    print("PTDB_COMPLETE clips=60 comparisons=360 offset_metrics=1080",flush=True)
     if failures: raise AssertionError("PTDB_REGRESSION "+repr(failures))
     print("PTDB_REGRESSION_PASS",flush=True)
 if __name__=="__main__":main()
