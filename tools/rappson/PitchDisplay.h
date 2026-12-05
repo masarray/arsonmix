@@ -60,6 +60,26 @@ public:
         return !p.valid&&p.bridgeable&&a.valid&&b.valid&&
             std::abs(a.input-b.input)<=1.5f&&std::abs(a.target-b.target)<=1.f;
     }
+    enum class Trace {input,target,command};
+    struct Cubic {float from,c1,c2,to;};
+    static float tangent(float a,float b) noexcept {
+        // Equal-step monotone Hermite: no overshoot, zero at extrema.
+        return (a>0.f&&b>0.f)||(a<0.f&&b<0.f)?2.f*a*b/(a+b):0.f;
+    }
+    bool valid(std::size_t i,Trace t)const noexcept {
+        return i<count_&&at(i).valid&&(t!=Trace::command||at(i).commandEnabled);
+    }
+    float value(std::size_t i,Trace t)const noexcept {
+        const auto& p=at(i);return t==Trace::input?p.input:t==Trace::target?p.target:p.command;
+    }
+    // The caller only asks for adjacent valid observations. Endpoint slopes
+    // vanish at discontinuities; adjacent cubics have identical derivatives.
+    Cubic curve(std::size_t i,Trace t)const noexcept {
+        const float a=value(i,t),b=value(i+1,t),d=b-a;
+        const float m0=i>0&&valid(i-1,t)?tangent(a-value(i-1,t),d):0.f;
+        const float m1=valid(i+2,t)?tangent(d,value(i+2,t)-b):0.f;
+        return {a,a+m0/3.f,b-m1/3.f,b};
+    }
     float low()const noexcept{return lo_;}
     float high()const noexcept{return hi_;}
 private:

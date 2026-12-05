@@ -42,6 +42,30 @@ int main() {
     a.correctionEnabled=false;trace.push(a);check(!trace.at(trace.size()-1).correcting&&trace.at(trace.size()-1).command==trace.at(trace.size()-1).input);
     for(int i=0;i<100;++i)trace.push(a);
     check(trace.size()==PitchDisplay::capacity);trace.push({});check(trace.size()==0);
+    // Shape preservation, endpoints and C1 continuity, including extrema
+    // and discrete target changes. The renderer never extrapolates pitch.
+    const auto sample=[](PitchDisplay::Cubic c,float t){
+        const float u=1.f-t;return u*u*u*c.from+3.f*u*u*t*c.c1+3.f*u*t*t*c.c2+t*t*t*c.to;
+    };
+    using T=PitchDisplay::Trace;
+    for(float base:{36.f,60.f,84.f}){
+        PitchDisplay curve;
+        for(float x:{0.f,.15f,.45f,.45f,-.6f,-.3f,2.f,2.1f,0.f}){
+            const float midi=base+x;
+            curve.push({440.f*std::exp2((midi-69.f)/12.f),25.f,.2f,.2f,static_cast<int>(std::lround(midi)),0,true,false,true,true});
+        }
+        for(auto type:{T::input,T::target,T::command})for(std::size_t i=0;i+1<curve.size();++i){
+            const auto c=curve.curve(i,type);check(c.from==curve.value(i,type)&&c.to==curve.value(i+1,type));
+            float previous=c.from;
+            for(int j=1;j<=64;++j){
+                const float v=sample(c,j/64.f);
+                check(v>=std::min(c.from,c.to)-.0001f&&v<=std::max(c.from,c.to)+.0001f);
+                check(c.to>=c.from?v>=previous-.0001f:v<=previous+.0001f);previous=v;
+            }
+            if(i+2<curve.size())check(std::abs((c.to-c.c2)-(curve.curve(i+1,type).c1-c.to))<.00002f);
+        }
+    }
+    check(PitchDisplay::tangent(1.f,-1.f)==0.f&&PitchDisplay::tangent(1.f,1.f)==1.f);
     MeterMailbox mail;MeterFrame observed{};std::uint32_t revision=0;a.correctionEnabled=true;
     mail.publish(a);check(mail.read(observed,revision)&&observed.correctionEnabled&&!mail.read(observed,revision));
     std::cout<<"RappSon model failures: "<<failures<<"\n";return failures?1:0;
