@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
-#include "CreativeFx.h"
+#include "DspPrimitives.h"
 #include <array>
 namespace rappson::dsp {
 // Causal, fixed-storage spectral-envelope shaping. LPC estimates the dry

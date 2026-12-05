@@ -1,0 +1,126 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#include "dsp/Engine.h"
+#include <chrono>
+#include <bit>
+#include <iomanip>
+#include <cstdlib>
+#include <iostream>
+#include <memory>
+#include <thread>
+#include <vector>
+#include <numeric>
+#include <new>
+
+// Instrument ordinary C++ heap allocation on the audio-owner thread.
+// The DSP source also contains no direct malloc or over-aligned allocation.
+static thread_local bool trackAudioAllocations=false;
+static thread_local unsigned audioAllocations=0;
+#if defined(__GNUC__) || defined(__clang__)
+#define RAPPSON_NOINLINE __attribute__((noinline))
+#elif defined(_MSC_VER)
+#define RAPPSON_NOINLINE __declspec(noinline)
+#else
+#define RAPPSON_NOINLINE
+#endif
+RAPPSON_NOINLINE void* operator new(std::size_t n){
+    if(trackAudioAllocations)++audioAllocations;
+    if(auto* p=std::malloc(n?n:1))return p;
+    throw std::bad_alloc();
+}
+RAPPSON_NOINLINE void* operator new[](std::size_t n){return ::operator new(n);}
+RAPPSON_NOINLINE void operator delete(void* p)noexcept{std::free(p);}
+RAPPSON_NOINLINE void operator delete[](void* p)noexcept{std::free(p);}
+RAPPSON_NOINLINE void operator delete(void* p,std::size_t)noexcept{std::free(p);}
+RAPPSON_NOINLINE void operator delete[](void* p,std::size_t)noexcept{std::free(p);}
+
+using namespace rappson;
+using namespace rappson::dsp;
+static void require(bool ok,const char* reason){
+    if(!ok){std::cerr<<"PERF_FAIL "<<reason<<std::endl;std::exit(1);}
+}
+static void hashFloat(std::uint64_t& hash,float x){
+    hash^=std::bit_cast<std::uint32_t>(x);hash*=1099511628211ULL;
+}
+struct Result {
+    std::uint64_t hash=0;std::size_t storage=0;unsigned latency=0,misses=0,allocs=0;
+    double cpu=0,p50=0,p99=0,p999=0;
+    std::vector<float> l,r;
+};
+static Snapshot initial(){
+    PreviewPort p;p.write(Param::fxOn,0);p.write(Param::play,0);p.write(Param::scale,2);
+    p.write(Param::input,3);p.write(Param::tune,1);p.write(Param::formant,1);
+    p.write(Param::humanize,70);p.write(Param::retune,3);p.write(Param::mix,100);p.write(Param::output,0);
+    return p.capture();
+}
+template<class E> static Result run(double rate,LatencyMode mode,QualityMode quality,int block,
+        const std::vector<float>& sourceL,const std::vector<float>& sourceR){
+    auto e=std::make_unique<E>();require(e->prepare(rate,mode,quality),"prepare");
+    auto s=initial();require(e->setParameters(s),"accept tune-only state");
+    Result out;out.l=sourceL;out.r=sourceR;out.latency=e->latencySamples();out.storage=e->preparedStorageBytes();
+    const auto count=static_cast<unsigned>(out.l.size()),event=count/2;
+    std::vector<double> timings;timings.reserve(count/static_cast<unsigned>(block)+8);
+    audioAllocations=0;double sum=0;unsigned at=0;
+    while(at<count){
+        if(at==event){s[index(Param::formant)]=0;s[index(Param::retune)]=12;s[index(Param::humanize)]=24;
+            require(e->setParameters(s),"accept tune automation");}
+        const unsigned end=at<event?event:count,n=std::min(static_cast<unsigned>(block),end-at);
+        const auto begin=std::chrono::steady_clock::now();
+        trackAudioAllocations=true;
+        e->processPrepared(out.l.data()+at,out.r.data()+at,static_cast<int>(n));
+        trackAudioAllocations=false;
+        const double us=std::chrono::duration<double,std::micro>(std::chrono::steady_clock::now()-begin).count();
+        const double ratio=us*rate/(1.e6*n);timings.push_back(ratio);sum+=us;if(ratio>1.)++out.misses;
+        at+=n;
+    }
+    out.allocs=audioAllocations;require(out.allocs==0,"ordinary C++ allocations on audio owner");
+    out.hash=14695981039346656037ULL;
+    for(unsigned i=0;i<count;++i){
+        require(std::isfinite(out.l[i])&&std::isfinite(out.r[i])&&std::abs(out.l[i])<=8.f&&std::abs(out.r[i])<=8.f,"finite stereo");
+        hashFloat(out.hash,out.l[i]==0.f?0.f:out.l[i]);hashFloat(out.hash,out.r[i]==0.f?0.f:out.r[i]);
+    }
+    std::sort(timings.begin(),timings.end());
+    const auto pct=[&](double q){return timings[static_cast<std::size_t>(std::ceil(q*timings.size()))-1];};
+    out.cpu=sum*rate/(1.e6*count);out.p50=pct(.50);out.p99=pct(.99);out.p999=pct(.999);return out;
+}
+static void source(double rate,std::vector<float>& l,std::vector<float>& r){
+    const auto n=static_cast<unsigned>(rate);l.resize(n);r.resize(n);
+    double phase=0.;std::uint32_t noise=17;
+    for(unsigned i=0;i<n;++i){
+        const double t=i/rate;
+        const double hz=t<.18?110.:t<.34?220.:t<.55?330.:t<.73?440.:660.;
+        phase+=2.*pi*hz*std::exp2((.38+.24*std::sin(2.*pi*5.1*t))/12.)/rate;
+        noise=noise*1664525u+1013904223u;
+        l[i]=t<.04||t>.96?0.f:t>.40&&t<.47?.025f*static_cast<float>(static_cast<int>(noise>>16)-32768)/32768.f:
+            static_cast<float>(.18*std::sin(phase)+.10*std::sin(2.*phase+.2)+.04*std::sin(3.*phase+.5));
+        r[i]=.83f*l[i];
+    }
+}
+int main(){
+    auto s=initial();require(FocusedEngine::acceptsSnapshot(s),"focused snapshot");
+    s[index(Param::fxOn)]=1;require(!FocusedEngine::acceptsSnapshot(s),"do not silently migrate FX sessions");
+    s[index(Param::fxOn)]=0;s[index(Param::play)]=1;require(!FocusedEngine::acceptsSnapshot(s),"do not silently migrate motion sessions");
+    std::cout<<std::setprecision(10)<<"rate,mode,quality,block,repeat,latency,legacy_hash,focus_hash,max_delta,legacy_storage,focus_storage,legacy_cpu,focus_cpu,legacy_p50,focus_p50,legacy_p99,focus_p99,legacy_p999,focus_p999,legacy_misses,focus_misses,legacy_allocs,focus_allocs\n";
+    for(double rate:{32000.,44100.,48000.,88200.,96000.,176400.,192000.}){
+        std::vector<float> l,r;source(rate,l,r);
+        for(auto mode:{LatencyMode::fast12,LatencyMode::live20,LatencyMode::balanced32,LatencyMode::creative48})
+            for(auto quality:{QualityMode::legacy,QualityMode::advanced}){
+                std::uint64_t prior=0;
+                for(int block:{32,64,128,257}){
+                    const int repetitions=rate==48000.&&mode==LatencyMode::balanced32&&(block==64||block==128)?3:1;
+                    for(int repeat=0;repeat<repetitions;++repeat){
+                        Result a,b;
+                        // Alternate ordering on primary workload repetitions.
+                        if(repeat%2){b=run<FocusedEngine>(rate,mode,quality,block,l,r);a=run<Engine>(rate,mode,quality,block,l,r);}
+                        else {a=run<Engine>(rate,mode,quality,block,l,r);b=run<FocusedEngine>(rate,mode,quality,block,l,r);}
+                        float delta=0;
+                        for(unsigned i=0;i<l.size();++i)delta=std::max({delta,std::abs(a.l[i]-b.l[i]),std::abs(a.r[i]-b.r[i])});
+                        std::cout<<static_cast<int>(rate)<<','<<static_cast<int>(mode)<<','<<static_cast<int>(quality)<<','<<block<<','<<repeat<<','<<a.latency<<','<<std::hex<<a.hash<<','<<b.hash<<std::dec<<','<<delta<<','<<a.storage<<','<<b.storage<<','<<a.cpu<<','<<b.cpu<<','<<a.p50<<','<<b.p50<<','<<a.p99<<','<<b.p99<<','<<a.p999<<','<<b.p999<<','<<a.misses<<','<<b.misses<<','<<a.allocs<<','<<b.allocs<<std::endl;
+                        require(a.latency==b.latency&&a.latency>0,"same latency");
+                        require(a.hash==b.hash&&delta==0.f,"identical tune-only PCM (signed zero normalized)");
+                        require(!prior||prior==b.hash,"partition parity");prior=b.hash;
+                        require(b.storage<a.storage,"smaller retained engine storage");
+                    }
+                }
+            }
+    }
+}

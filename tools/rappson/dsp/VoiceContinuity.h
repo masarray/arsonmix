@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
-#include "CreativeFx.h"
+#include "DspPrimitives.h"
 namespace rappson::dsp {
 // The wet signal is always current, supported PCM. Never hold a previous
 // correction sample (which creates a DC-like residual during speech edges).

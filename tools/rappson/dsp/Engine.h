@@ -9,14 +9,22 @@
 #include "VoiceContinuity.h"
 #include "NoteDecision.h"
 #include <limits>
+#include <type_traits>
 
 namespace rappson::dsp {
-class Engine final {
+enum class LatencyMode {live20,balanced32,creative48,fast12};
+enum class QualityMode {legacy,advanced};
+// Compile-time topology selection: old projects keep the full compatibility
+// engine; the isolated focused core has no creative buffers or secondary voices.
+template<bool Creative> class EngineCore final {
+    struct NoCreativeMotion {};
+    struct NoCreativeRack {};
+    static constexpr int voiceCount=Creative?3:1;
 public:
+    using LatencyMode=dsp::LatencyMode;
+    using QualityMode=dsp::QualityMode;
     struct Telemetry {float inputHz=0,confidence=0,correctionCents=0,inputPeak=0,outputPeak=0;
         int targetNote=-1,learnedPitchClass=-1;unsigned motionStep=0;bool voiced=false,limited=false;};
-    enum class LatencyMode {live20,balanced32,creative48,fast12};
-    enum class QualityMode { legacy, advanced };
     bool prepare(double rate,LatencyMode mode=LatencyMode::balanced32,QualityMode quality=QualityMode::legacy){
         if(!std::isfinite(rate)||rate<32000||rate>192000)return false;
         rate_=rate;advanced_=quality==QualityMode::advanced;
@@ -24,7 +32,7 @@ public:
         latency_=static_cast<unsigned>(std::lround(rate*ms*.001));
         tracker_.prepare(rate,mode==LatencyMode::fast12?PitchTracker::Analysis::fastHigh:
             mode==LatencyMode::live20?PitchTracker::Analysis::live:PitchTracker::Analysis::balanced,advanced_);
-        motion_.prepare(rate);fx_.prepare(rate);
+        if constexpr(Creative){motion_.prepare(rate);fx_.prepare(rate);}
         for(auto& seam:seams_)seam.prepare(rate);
         for(auto& energy:energy_)energy.prepare(rate);
         controlPeriod_=std::max(1u,static_cast<unsigned>(std::lround(rate*.001)));
@@ -34,28 +42,42 @@ public:
     }
     // Non-RT prepare/reset only. Audio-owner process and MIDI trigger are single-thread.
     void reset() noexcept {
-        mid_={};leftHistory_={};rightHistory_={};shifter_.reset();tracker_.reset();motion_.reset();fx_.reset();
+        mid_={};leftHistory_={};rightHistory_={};shifter_.reset();tracker_.reset();
+        if constexpr(Creative){motion_.reset();fx_.reset();}
         for(auto& s:seams_)s.reset();
         for(auto& energy:energy_)energy.reset();
         formant_.reset();contour_.reset();transient_.reset();formantRatio_=1.f;
         time_=0;revision_=0;controlCount_=0;period_=0;correction_=0;noteAge_=0;targetNote_=-1;wasVoiced_=false;
         noteDecision_.reset();unvoicedTicks_=0;leadActivity_.reset();leadActive_=false;
         telemetry_={};histogram_={};learning_=false;pendingMidi_=false;plans_={};drains_={};heldMotion_=0;
-        params_=PreviewPort().capture();configure(params_,true);prepared_=latency_>0;
+        params_=PreviewPort().capture();
+        if constexpr(!Creative){params_[index(Param::fxOn)]=0;params_[index(Param::play)]=0;}
+        configure(params_,true);prepared_=latency_>0;
     }
     unsigned latencySamples() const noexcept {return latency_;}
-    std::size_t preparedStorageBytes() const noexcept {return sizeof(Engine)+fx_.heapBytes();}
+    std::size_t preparedStorageBytes() const noexcept {
+        if constexpr(Creative)return sizeof(*this)+fx_.heapBytes();
+        return sizeof(*this);
+    }
+    static bool acceptsSnapshot(const Snapshot& s) noexcept {
+        if(!validSnapshot(s))return false;
+        if constexpr(!Creative)return s[index(Param::fxOn)]==0.f&&s[index(Param::play)]==0.f;
+        return true;
+    }
     const Telemetry& telemetry() const noexcept {return telemetry_;} // audio owner/offline only
-    void triggerMidi() noexcept {pendingMidi_=true;}
+    void triggerMidi() noexcept {if constexpr(Creative)pendingMidi_=true;}
     void process(float* left,float* right,int frames,const ParameterMailbox& mailbox,double bpm=120.) noexcept {
         if(!prepared_||!left||frames<=0)return;
         Snapshot next{};
-        if(mailbox.read(next,revision_))configure(next,time_==0);
+        if(mailbox.read(next,revision_)){
+            if constexpr(Creative)configure(next,time_==0);
+            else if(acceptsSnapshot(next))configure(next,time_==0);
+        }
         processPrepared(left,right,frames,bpm);
     }
     // For offline or future host adapter; caller provides a coherent validated
     // snapshot. Configure does not allocate and topology changes fade through dry.
-    void setParameters(const Snapshot& s) noexcept {if(validSnapshot(s))configure(s,time_==0);}
+    bool setParameters(const Snapshot& s) noexcept {if(!acceptsSnapshot(s))return false;configure(s,time_==0);return true;}
     void processPrepared(float* left,float* right,int frames,double bpm=120.) noexcept {
         if(!prepared_||!left||frames<=0)return;
         bpm=std::isfinite(bpm)?std::clamp(bpm,30.,300.):120.;
@@ -68,7 +90,7 @@ public:
     }
 private:
     static constexpr std::size_t capacity=32768,mask=capacity-1;
-    using Shifter=armix::harmony::PitchSynchronousVoice<capacity,3>;
+    using Shifter=armix::harmony::PitchSynchronousVoice<capacity,voiceCount>;
     float get(Param p)const noexcept{return params_[index(p)];}
     bool enabled(Param p)const noexcept{return get(p)>.5f;}
     float x(unsigned i)const noexcept{return axes_[i].value;}
@@ -76,6 +98,7 @@ private:
     void configure(const Snapshot& s,bool initial) noexcept {
         params_=s;noteMask_=0;
         for(unsigned i=0;i<12;++i)if(enabled(offset(Param::note0,i)))noteMask_|=1u<<i;
+        if constexpr(Creative){
         pendingTopology_=static_cast<unsigned>(get(Param::fxOrder));
         if(initial){topology_=pendingTopology_;topologyFade_=1.f;}
         const bool fxOn=enabled(Param::fxOn),solo=enabled(Param::solo);
@@ -88,16 +111,19 @@ private:
             const float target=get(offset(Param::mix0,i))*.01f;
             if(initial)slotMix_[i].init(target,alpha_);else slotMix_[i].target=target;
         }
+        }
         const float mix=enabled(Param::bypass)?0.f:get(Param::mix)*.01f;
         const float gain=enabled(Param::bypass)?1.f:std::pow(10.f,get(Param::output)*.05f);
         if(initial){wet_.init(mix,alpha_);gain_.init(gain,alpha_);motionAmount_.init(0.f,alpha_);}
         else {wet_.target=mix;gain_.target=gain;}
+        if constexpr(Creative){
         for(unsigned i=0;i<7;++i){
             const auto vx=get(offset(Param::fxX0,i)),vy=get(offset(Param::fxY0,i));
             if(initial){axes_[i].init(vx,alpha_);axes_[i+7].init(vy,alpha_);}
             else{axes_[i].target=vx;axes_[i+7].target=vy;}
         }
         fx_.configure(y(1),y(3),y(4));
+        }
         if(enabled(Param::learn)&&!learning_)histogram_={};
         learning_=enabled(Param::learn);
     }
@@ -229,48 +255,60 @@ private:
         if(controlTick){observe();controlCount_=controlPeriod_;}
         --controlCount_;
         const bool voiced=telemetry_.voiced;
-        motion_.update(enabled(Param::play),static_cast<unsigned>(get(Param::trigger)),voiced,pendingMidi_);
-        pendingMidi_=false;
-        const auto pos=motion_.tick(enabled(Param::sync)?bpm:120.,static_cast<unsigned>(get(Param::rate)),get(Param::gate)*.01f,enabled(Param::motionLoop));
+        MotionClock::Position pos{};
+        if constexpr(Creative){
+            motion_.update(enabled(Param::play),static_cast<unsigned>(get(Param::trigger)),voiced,pendingMidi_);
+            pendingMidi_=false;
+            pos=motion_.tick(enabled(Param::sync)?bpm:120.,static_cast<unsigned>(get(Param::rate)),get(Param::gate)*.01f,enabled(Param::motionLoop));
+        }
         telemetry_.motionStep=pos.step;telemetry_.limited=false;
         const auto di=(wi+capacity-latency_)&mask;
         const Stereo dry=time_>=latency_?Stereo{leftHistory_[di],rightHistory_[di]}:Stereo{};
         const float dryMid=.5f*(dry.l+dry.r),drySide=.5f*(dry.l-dry.r);
-        std::array<float,7> f{};for(unsigned n=0;n<7;++n)f[n]=fxMix_[n].tick();
-        for(auto& axis:axes_)axis.tick();
+        std::array<float,7> f{};
+        if constexpr(Creative){for(unsigned n=0;n<7;++n)f[n]=fxMix_[n].tick();for(auto& axis:axes_)axis.tick();}
         if(controlTick){
-            const float base=correction_+x(0)*f[0];
-            const float resonance=advanced_?1.f:std::clamp(1.f+f[0]*(y(0)-100.f)*.0016f+
+            float base=correction_,pitchFx=0.f,throat=100.f;
+            if constexpr(Creative){base=correction_+x(0)*f[0];pitchFx=f[0];throat=y(0);}
+            const float resonance=advanced_?1.f:std::clamp(1.f+pitchFx*(throat-100.f)*.0016f+
                 (enabled(Param::formant)?0.f:base*.0066667f),.92f,1.08f);
-            if(pos.active&&voiced){
-                heldMotion_=get(offset(Param::step0,pos.step));
-                if(enabled(Param::scaleLock)&&targetNote_>=0)
-                    heldMotion_=static_cast<float>(nearestNote(static_cast<float>(targetNote_)+heldMotion_,noteMask_)-targetNote_);
+            if constexpr(Creative){
+                if(pos.active&&voiced){
+                    heldMotion_=get(offset(Param::step0,pos.step));
+                    if(enabled(Param::scaleLock)&&targetNote_>=0)
+                        heldMotion_=static_cast<float>(nearestNote(static_cast<float>(targetNote_)+heldMotion_,noteMask_)-targetNote_);
+                }
             }
-            if(advanced_)formantRatio_=std::clamp(1.f+f[0]*(100.f/std::max(50.f,y(0))-1.f),.5f,2.f)*
+            if(advanced_)formantRatio_=std::clamp(1.f+pitchFx*(100.f/std::max(50.f,throat)-1.f),.5f,2.f)*
                 (enabled(Param::formant)?1.f:std::exp2(std::clamp(base,-12.f,12.f)/12.f));
             leadActive_=leadActivity_.update(base,resonance,voiced&&enabled(Param::tune));
             plans_[0]=plan(base,resonance,0);
-            plans_[1]=plan(base+heldMotion_,resonance,1);
-            plans_[2]=plan(base+x(2)*.01f,resonance,2);
-            fx_.configure(y(1),y(3),y(4));
+            if constexpr(Creative){
+                plans_[1]=plan(base+heldMotion_,resonance,1);
+                plans_[2]=plan(base+x(2)*.01f,resonance,2);
+                fx_.configure(y(1),y(3),y(4));
+            }
         }
-        const float lead=renderVoice(0,dryMid,1.f);
-        motionAmount_.target=pos.active&&voiced?get(Param::motionMix)*.01f:0.f;
-        const float m=motionAmount_.tick();
-        const float moving=renderVoice(1,dryMid,m>.0001f?1.f:0.f);
-        float main=blend(lead,moving,m);
+        float main=renderVoice(0,dryMid,1.f);
+        if constexpr(Creative){
+            motionAmount_.target=pos.active&&voiced?get(Param::motionMix)*.01f:0.f;
+            const float m=motionAmount_.tick();
+            const float moving=renderVoice(1,dryMid,m>.0001f?1.f:0.f);
+            main=blend(main,moving,m);
+        }
         if(advanced_){
             const float guard=transient_.process(dryMid);
             formant_.analyse(dryMid,voiced,formantRatio_);
             main=formant_.process(main,voiced);
             main=blend(dryMid,main,guard);
         }
+        Stereo wet{main+drySide,main-drySide};
+        if constexpr(Creative){
         const unsigned duetDelay=latency_+static_cast<unsigned>(rate_*.006);
         const float duetDry=time_>=duetDelay?mid_[(wi+capacity-duetDelay)&mask]:0.f;
         const float duet=renderVoice(2,duetDry,f[2]>.0001f?1.f:0.f);
         const float backing=f[2]*.24f,width=y(2)*.01f;
-        Stereo wet{main+drySide+backing*duet*(1.f+.35f*width),main-drySide+backing*duet*(1.f-.35f*width)};
+        wet={main+drySide+backing*duet*(1.f+.35f*width),main-drySide+backing*duet*(1.f-.35f*width)};
         wet=fx_.breath(wet,f[1]*x(1)*.01f);
         if(topology_!=pendingTopology_){
             topologyFade_=std::max(0.f,topologyFade_-topologyStep_);
@@ -290,6 +328,7 @@ private:
             }
         }
         wet=blend(beforeRack,wet,topologyFade_);
+        }
         auto out=blend(dry,wet,wet_.tick());
         const float gain=gain_.tick();
         out={finiteSample(out.l*gain),finiteSample(out.r*gain)};
@@ -306,17 +345,21 @@ private:
     std::array<float,capacity> mid_{},leftHistory_{},rightHistory_{};
     bool advanced_=false;float formantRatio_=1.f;
     FormantEnvelope formant_;VocalContour contour_;TransientGuard transient_;
-    PitchTracker tracker_;Shifter shifter_;MotionClock motion_;CreativeFx fx_;
-    std::array<VoiceContinuity,3> seams_{};
-    std::array<Smooth,7> fxMix_{};std::array<Smooth,4> slotMix_{};
-    std::array<Smooth,14> axes_{};
-    std::array<VoicePlan,3> plans_{};
-    std::array<Drain,3> drains_{};
-    std::array<VoiceEnergy,3> energy_{};
+    PitchTracker tracker_;Shifter shifter_;
+    std::conditional_t<Creative,MotionClock,NoCreativeMotion> motion_;
+    std::conditional_t<Creative,CreativeFx,NoCreativeRack> fx_;
+    std::array<VoiceContinuity,voiceCount> seams_{};
+    std::array<Smooth,Creative?7:0> fxMix_{};std::array<Smooth,Creative?4:0> slotMix_{};
+    std::array<Smooth,Creative?14:0> axes_{};
+    std::array<VoicePlan,voiceCount> plans_{};
+    std::array<Drain,voiceCount> drains_{};
+    std::array<VoiceEnergy,voiceCount> energy_{};
     float heldMotion_=0;
     NoteDecision noteDecision_;
     unsigned unvoicedTicks_=0;
     LeadActivity leadActivity_;bool leadActive_=false;
     Smooth wet_,gain_,motionAmount_;
 };
+using Engine=EngineCore<true>; // Compatibility product: existing ID and state.
+using FocusedEngine=EngineCore<false>; // Offline M6A candidate; no production admission yet.
 }

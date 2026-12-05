@@ -1,0 +1,33 @@
+name: RappSon M6A lean vocal candidate
+on:
+  push:
+    branches: [rappson/m6-lean-vocal]
+permissions:
+  contents: read
+concurrency:
+  group: rappson-m6-lean-vocal
+  cancel-in-progress: true
+jobs:
+  paired-qualification:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Compatibility regression and lean paired benchmark
+        run: |
+          set -o pipefail
+          mkdir -p focus-qa
+          cmake -S tools/rappson -B build-rappson -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-rappson --parallel 2
+          ctest --test-dir build-rappson --output-on-failure --no-tests=error
+          c++ -std=c++20 -O3 -DNDEBUG -Wall -Wextra -Werror tools/rappson/focused_benchmark.cpp -o /tmp/rappson-focused
+          /tmp/rappson-focused | tee focus-qa/paired.csv
+          python3 tools/rappson/focused_summary.py focus-qa/paired.csv focus-qa/summary.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: rappson-m6a-lean-paired-evidence
+          path: focus-qa/
+          if-no-files-found: warn
