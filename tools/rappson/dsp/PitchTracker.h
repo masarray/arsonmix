@@ -12,9 +12,16 @@ namespace rappson::dsp {
 class PitchTracker final {
 public:
     struct Observation {double at=0.;float hz=0.f,confidence=0.f;};
-    void prepare(double rate) noexcept {
+    enum class Analysis { balanced, live, fastHigh };
+    void prepare(double rate,Analysis profile=Analysis::balanced) noexcept {
         rate_=rate;dec_=std::max(1,static_cast<int>(std::lround(rate/8000.)));
-        fs_=rate/dec_;hop_=std::max(24,static_cast<int>(std::lround(fs_*.006)));
+        fs_=rate/dec_;
+        // The default profile is the qualified v0.4.1 algorithm unchanged.
+        // Shorter source windows and analysis hops reduce observation age.
+        profile_=profile;window_=profile==Analysis::fastHigh?64:profile==Analysis::live?96:128;
+        const double seconds=profile==Analysis::fastHigh?.003:profile==Analysis::live?.004:.006;
+        hop_=std::max(16,static_cast<int>(std::lround(fs_*seconds)));
+        if(profile==Analysis::balanced)hop_=std::max(24,hop_);
         alpha_=static_cast<float>(1.-std::exp(-2.*3.141592653589793*2400./rate));
         reset();
     }
@@ -33,7 +40,7 @@ public:
             const int work=(maxLag_+hop_-1)/hop_;
             for(int n=0;n<work&&lag_<=maxLag_;++n,++lag_){
                 float d=0;
-                for(int j=0;j<window;++j){const float v=frame_[j]-frame_[j+lag_];d+=v*v;}
+                for(int j=0;j<window_;++j){const float v=frame_[j]-frame_[j+lag_];d+=v*v;}
                 difference_[lag_]=d;
             }
             if(lag_>maxLag_){finish();running_=false;}
@@ -44,8 +51,9 @@ public:
         constexpr std::array<float,5> high{1200,900,500,1400,400};
         const auto type=std::min(inputType,4u);
         minLag_=std::max(2,static_cast<int>(fs_/high[type]));
-        maxLag_=std::min(180,static_cast<int>(std::ceil(fs_/low[type])));
-        const int length=window+maxLag_;
+        const float floor=profile_==Analysis::fastHigh?std::max(160.f,low[type]):low[type];
+        maxLag_=std::min(180,static_cast<int>(std::ceil(fs_/floor)));
+        const int length=window_+maxLag_;
         if(filled_<length)return;
         float energy=0,mean=0;
         for(int j=0;j<length;++j){frame_[j]=ring_[(cursor_+512-length+j)&511];mean+=frame_[j];}
@@ -56,7 +64,7 @@ public:
         lag_=1;running_=true;
     }
     Observation at(double sourceTime) const noexcept {
-        Observation best{};double distance=fs_>0?rate_*.009:0.;
+        Observation best{};double distance=fs_>0?rate_*(profile_==Analysis::fastHigh?.0045:profile_==Analysis::live?.006:.009):0.;
         for(unsigned i=0;i<count_;++i){
             const auto& v=observations_[i];const auto d=std::abs(v.at-sourceTime);
             if(d<distance){distance=d;best=v;}
@@ -66,7 +74,8 @@ public:
     unsigned revision() const noexcept {return revision_;}
     Observation latest() const noexcept {return count_?observations_[(next_+15)&15]:Observation{};}
 private:
-    static constexpr int window=128;
+    Analysis profile_=Analysis::balanced;
+    int window_=128;
     void publish(Observation o) noexcept {
         observations_[next_]=o;next_=(next_+1)&15;count_=std::min(count_+1,16u);++revision_;
     }
@@ -86,7 +95,9 @@ private:
             const float a=difference_[best-1],b=difference_[best],c=difference_[best+1],den=a-2*b+c;
             if(std::abs(den)>1.e-8f)offset=std::clamp(.5f*(a-c)/den,-.5f,.5f);
         }
-        publish({center_,static_cast<float>(fs_)/(best+offset),std::clamp(1.f-difference_[best],0.f,1.f)});
+        const float hz=static_cast<float>(fs_)/(best+offset);
+        if(profile_==Analysis::fastHigh&&hz<160.f){publish({center_,0,0});return;}
+        publish({center_,hz,std::clamp(1.f-difference_[best],0.f,1.f)});
     }
     double rate_=48000,fs_=8000,center_=0;
     float alpha_=0,low1_=0,low2_=0;

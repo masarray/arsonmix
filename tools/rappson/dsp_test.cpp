@@ -217,7 +217,43 @@ static void dynamicVoice(){
     for(auto i=start;i<end;++i)require(a.pcm[i]==dry.pcm[i],"unvoiced fricative dry");
     require(!a.telemetry.voiced&&a.telemetry.targetNote==-1,"silence releases pitch target");
 }
+static void liveProfiles(){
+    for(const auto mode:{Engine::LatencyMode::fast12,Engine::LatencyMode::live20}){
+        const double ms=mode==Engine::LatencyMode::fast12?12.:20.;
+        for(double rate:{32000.,44100.,48000.,96000.,192000.}){
+            auto s=clean();put(s,Param::bypass,1);
+            auto x=signal(rate,220.,.15);
+            auto dry=render(x,rate,s,127,mode);
+            require(dry.latency==static_cast<unsigned>(std::lround(rate*ms*.001)),"live published delay");
+            for(std::size_t i=0;i<x.size();++i)
+                require(dry.pcm[i]==(i<dry.latency?0.f:x[i-dry.latency]),"live exact delay");
+            if(rate>96000.)continue;
+            for(double target:{220.,329.6275569,440.}){
+                auto in=signal(rate,target*std::exp2(.36/12.));
+                s=clean();put(s,Param::tune,1);put(s,Param::input,3);
+                auto a=render(in,rate,s,64,mode);
+                const auto hz=frequency(a.pcm,rate,target);
+                const auto err=1200.*std::log2(hz/target);
+                std::cout<<"RAPPSON_LIVE ms="<<ms<<" rate="<<rate<<" target="<<target<<" output="<<hz<<" cents="<<err<<" confidence="<<a.telemetry.confidence<<std::endl;
+                require(std::abs(err)<20.,"live hard tune error");
+                require(a.telemetry.voiced,"live voiced observation");
+                require(a.pcm==render(in,rate,s,257,mode).pcm,"live partition identity");
+            }
+            auto in=signal(rate,82.);
+            s=clean();put(s,Param::input,2);put(s,Param::fxOn,1);
+            for(unsigned i=0;i<7;++i)put(s,offset(Param::fx0,i),i==0?1.f:0.f);
+            put(s,Param::fxX0,-12);
+            auto low=render(in,rate,s,64,mode);
+            if(mode==Engine::LatencyMode::fast12){
+                require(!low.telemetry.voiced,"fast profile rejects synthetic sub-range");
+                auto baseline=render(in,rate,clean(),64,mode);
+                require(low.pcm==baseline.pcm,"fast unsupported pitch dry fallback");
+            }else require(low.telemetry.limited,"live constrained octave flagged");
+        }
+    }
+}
 int main(){
+    liveProfiles();
     latencyAndPitch();fxAndMotion();mailboxAndStress();dynamicVoice();
     std::cout<<"RAPPSON_DSP_PASS checks="<<checks<<std::endl;
 }

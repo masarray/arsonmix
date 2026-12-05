@@ -13,13 +13,15 @@ class Engine final {
 public:
     struct Telemetry {float inputHz=0,confidence=0,correctionCents=0,inputPeak=0,outputPeak=0;
         int targetNote=-1,learnedPitchClass=-1;unsigned motionStep=0;bool voiced=false,limited=false;};
-    enum class LatencyMode {live20,balanced32,creative48};
+    enum class LatencyMode {live20,balanced32,creative48,fast12};
     bool prepare(double rate,LatencyMode mode=LatencyMode::balanced32){
         if(!std::isfinite(rate)||rate<32000||rate>192000)return false;
         rate_=rate;
-        const double ms=mode==LatencyMode::live20?20.:mode==LatencyMode::creative48?48.:32.;
+        const double ms=mode==LatencyMode::fast12?12.:mode==LatencyMode::live20?20.:mode==LatencyMode::creative48?48.:32.;
         latency_=static_cast<unsigned>(std::lround(rate*ms*.001));
-        tracker_.prepare(rate);motion_.prepare(rate);fx_.prepare(rate);
+        tracker_.prepare(rate,mode==LatencyMode::fast12?PitchTracker::Analysis::fastHigh:
+            mode==LatencyMode::live20?PitchTracker::Analysis::live:PitchTracker::Analysis::balanced);
+        motion_.prepare(rate);fx_.prepare(rate);
         for(auto& seam:seams_)seam.prepare(rate);
         for(auto& energy:energy_)energy.prepare(rate);
         controlPeriod_=std::max(1u,static_cast<unsigned>(std::lround(rate*.001)));
