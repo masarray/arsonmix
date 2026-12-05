@@ -146,6 +146,9 @@ int main(){
  }
  std::cout<<"formant_oracle_mean ref="<<refError/cases<<" live="<<liveError/cases<<std::endl;
  assert(liveError/cases<=refError/cases+1.0);
+ // M2d pinned 24 ms analytic mean was 14.3599 dB on this fixture.
+ // Preserve the existing 1 dB noninferiority budget against it too.
+ assert(liveError/cases<=14.3599+1.0);
  const auto input=phrase();
  const auto a=phraseRender(input,QualityProfile::reference40ms,128);
  const auto b=phraseRender(input,QualityProfile::liveCandidate,128);

@@ -50,8 +50,38 @@ def read_clip(source, raw):
     if len(data)<RATE or not all(math.isfinite(x) for x in data):
         raise RuntimeError("invalid corpus clip")
     return normalize(data,.5)
+def qualify_pairs(pairs,evidence):
+    # Keep the baseline immutable. Compare on the very same decoded PCM
+    # rather than hardcoding results from a different FFmpeg/runner version.
+    expected={(clip,preset) for clip in [*SPEECH,"f1_long_straight_a.wav","f1_long_straight_i.wav","m1_long_straight_a.wav","m2_long_straight_i.wav"] for preset in ("banana-crew","chipmunk","demon")}
+    if len(pairs)!=18 or {(c,p) for c,p,_,_ in pairs}!=expected:
+        raise RuntimeError("incomplete paired fidelity corpus")
+    failures=[]
+    with (evidence/"paired-m2d.csv").open("w",newline="",encoding="utf-8") as f:
+        w=csv.writer(f)
+        w.writerow(["preset","subset","input_frames","baseline_target","candidate_target","baseline_dry","candidate_dry","baseline_unresolved","candidate_unresolved"])
+        for preset in ("banana-crew","chipmunk","demon"):
+            for subset in ("speech","singing","all"):
+                rows=[(a,b) for c,p,a,b in pairs if p==preset and (subset=="all" or (c in SPEECH)==(subset=="speech"))]
+                a=[sum(row[0][j] for row in rows) for j in range(4)]
+                b=[sum(row[1][j] for row in rows) for j in range(4)]
+                w.writerow([preset,subset,a[0],a[1],b[1],a[2],b[2],a[3],b[3]])
+                print("paired_m2d",preset,subset,a,b,flush=True)
+                # Aggregate 2 percentage point noninferiority margin.
+                # Subsets are diagnostic except Banana signature speech.
+                margin=math.ceil(.02*a[0])
+                if subset=="all" and (b[1]<a[1]-margin or b[3]>a[3]+margin):
+                    failures.append(preset+": target or unresolved regression")
+                if preset=="banana-crew" and subset=="speech" and (b[1]<a[1] or b[2]>a[2]):
+                    failures.append("signature speech regression")
+    if failures:
+        raise RuntimeError("; ".join(failures))
+
 def main():
-    exe, work, sha = sys.argv[1:]
+    exe, work, sha, *baseline = sys.argv[1:]
+    if len(baseline)>1:
+        raise RuntimeError('expected at most one pinned baseline renderer')
+    pairs=[]
     if not shutil.which('ffmpeg'):
         raise RuntimeError('FFmpeg is required only for offline corpus conversion')
     work = pathlib.Path(work)
@@ -112,6 +142,18 @@ def main():
                         raise RuntimeError("invalid pitch frame counts")
                     pitch_writer.writerow([name,*values[1:]]);pitch.flush()
                     print(name+","+lines[1],flush=True)
+                    if p==1 and baseline:
+                        old=subprocess.run([baseline[0],str(raw),str(RATE),str(i),"1",str(wet)],check=True,text=True,capture_output=True,timeout=30)
+                        old_lines=old.stdout.strip().splitlines()
+                        if len(old_lines)!=2:
+                            raise RuntimeError("incomplete pinned baseline")
+                        prior=old_lines[1].split(",")
+                        if prior[:4]!=values[:4] or len(prior)!=8:
+                            raise RuntimeError("unpaired baseline input/pitch evidence")
+                        old_counts=tuple(map(int,prior[3:7]))
+                        if old_counts[0]!=voiced:
+                            raise RuntimeError("baseline input F0 mismatch")
+                        pairs.append((name,values[1],old_counts,(voiced,target,original,unresolved)))
                 elif len(lines)!=1:
                     raise RuntimeError("unexpected renderer evidence")
                 # Only signature and extreme voice A/B/C plus all speech voices.
@@ -122,6 +164,8 @@ def main():
             for k,(preset,profile,pcm) in enumerate(recordings):
                 file=f"{stem}-{k+1:02d}.wav";write_wav(evidence/file,pcm,target/rms(pcm))
                 mapping.writerow([file,name,preset,profile])
+    if baseline:
+        qualify_pairs(pairs,evidence)
     (evidence/"LISTENING.md").write_text(
         "# OPTIC blind audition — human panel pending\n\n"
         "Profile 0=40 ms reference, 1=24 ms live, 2=10 ms experimental. "

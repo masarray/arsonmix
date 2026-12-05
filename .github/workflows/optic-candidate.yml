@@ -41,7 +41,14 @@ jobs:
             sudo apt-get install -y --no-install-recommends ffmpeg
           fi
           ffmpeg -version
-      - run: python3 scripts/optic_m2_corpus.py /tmp/optic-render "$RUNNER_TEMP/optic-m2" "$(git rev-parse HEAD)"
+      - name: Check out pinned M2d live baseline
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: a689d2eee3771c5eb1ad2dacc2c419f8bdbb6655
+          path: optic-m2d-baseline
+          persist-credentials: false
+      - run: g++ -std=c++17 -O2 -Wall -Wextra -Werror optic-m2d-baseline/tools/optic/render_m2.cpp -o /tmp/optic-m2d
+      - run: python3 scripts/optic_m2_corpus.py /tmp/optic-render "$RUNNER_TEMP/optic-m2" "$(git rev-parse HEAD)" /tmp/optic-m2d
       - name: Publish measured corpus evidence and level-matched audition files
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
