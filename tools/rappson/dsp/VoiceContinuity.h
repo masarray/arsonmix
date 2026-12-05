@@ -60,4 +60,43 @@ private:
     float amount_=0,attack_=1,release_=1,momentA_=0,liftA_=0,d2_=0,w2_=0,cross_=0,lift_=0,target_=0;
     unsigned stride_=1,tick_=0;
 };
+// One correction seam for coverage, voice admission, transient guard and
+// user Mix. Estimate covariance at the actual blend weight. No extra
+// delayed tap, grain, extrapolated PCM or gain on exact dry/full wet.
+class UnifiedVoiceContinuity final {
+public:
+    void prepare(double rate) noexcept {
+        attack_=1.f/static_cast<float>(std::max(1.,std::round(rate*.002)));
+        release_=1.f/static_cast<float>(std::max(1.,std::round(rate*.004)));
+        momentA_=coefficient(rate,5);smooth_=coefficient(rate,2);
+        stride_=std::max(1u,static_cast<unsigned>(std::lround(rate*.001)));reset();
+    }
+    void reset()noexcept{amount_=d2_=w2_=cross_=lift_=target_=0;tick_=0;}
+    float process(float dry,float wet,bool ready,bool admit,float coverage,float mix)noexcept{
+        amount_=admit&&ready?std::min(1.f,amount_+attack_):std::max(0.f,amount_-release_);
+        const float u=amount_,w=ready?std::clamp(coverage*mix,0.f,1.f)*u*u*(3.f-2.f*u):0.f;
+        // Decay history through missing support, do not synthesize or hold
+        // old PCM. The envelope cannot conceal a complete phase null.
+        const float valid=ready?1.f:0.f;
+        d2_=flush(d2_+momentA_*(valid*dry*dry-d2_));
+        w2_=flush(w2_+momentA_*(valid*wet*wet-w2_));
+        cross_=flush(cross_+momentA_*(valid*dry*wet-cross_));
+        if(tick_==0){
+            target_=0;
+            if(d2_>1.e-7f&&w2_>1.e-7f){
+                const float sum=d2_+w2_;
+                const float denominator=std::max(.4f*sum,sum+2.f*cross_);
+                target_=std::clamp(std::sqrt(2.f*sum/denominator)-1.f,0.f,.42f);
+            }
+            tick_=stride_;
+        }
+        --tick_;lift_=flush(lift_+smooth_*(target_-lift_));
+        if(w<=0.f)return dry;
+        if(w>=1.f)return wet;
+        return blend(dry,wet,w)*(1.f+4.f*w*(1.f-w)*lift_);
+    }
+private:
+    float amount_=0,attack_=1,release_=1,momentA_=0,smooth_=0,d2_=0,w2_=0,cross_=0,lift_=0,target_=0;
+    unsigned stride_=1,tick_=0;
+};
 }

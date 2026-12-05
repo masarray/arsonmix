@@ -1,0 +1,34 @@
+name: RappSon M7A scoped FAST
+on:
+  push:
+    branches: [rappson/m7a-musical-continuity]
+    paths:
+      - 'tools/rappson/**'
+      - '.github/workflows/rappson-m7a-fast.yml'
+permissions:
+  contents: read
+concurrency:
+  group: rappson-m7a-fast
+  cancel-in-progress: true
+jobs:
+  musical-continuity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Targeted source clock, musical centre and phase seam regression
+        run: |
+          set -o pipefail
+          mkdir -p m7a-evidence
+          c++ -std=c++20 -O3 -Wall -Wextra -Werror tools/rappson/m7a_test.cpp -o /tmp/m7a
+          /tmp/m7a | tee m7a-evidence/optimized.log
+          clang++ -std=c++20 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-omit-frame-pointer tools/rappson/m7a_test.cpp -o /tmp/m7a-san
+          /tmp/m7a-san | tee m7a-evidence/sanitized.log
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: rappson-m7a-fast-evidence
+          path: m7a-evidence/
+          if-no-files-found: warn
