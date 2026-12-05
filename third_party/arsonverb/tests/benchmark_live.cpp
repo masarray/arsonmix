@@ -103,16 +103,21 @@ static int sparkleProbe() {
         for(std::size_t i=0;i<values.size();++i)e.setParameter(static_cast<P>(i),values[i]);
         if(probe==6)e.setParameter(P::DuckAmount,.65f);
         if(probe==7)e.setParameter(P::HighCutHz,4500.f);
-        e.prepare(fs,true);
+        for(std::size_t i=0;i<values.size();++i) {
+            const float expected=i==std::size_t(P::DuckAmount)&&probe==6?.65f:
+                i==std::size_t(P::HighCutHz)&&probe==7?4500.f:values[i];
+            if(e.getParameter(static_cast<P>(i))!=expected)return 3;
+        }
+        e.prepareWetReturn(fs,true);
         std::array<float,128> l{},r{},a{},b{};
         double energy=0.,peak=0.;int samples=0;
-        for(int pos=0;pos<3*fs;pos+=128) {
-            const int n=std::min(128,3*fs-pos);
+        for(int pos=0;pos<4*fs;pos+=128) {
+            const int n=std::min(128,4*fs-pos);
             for(int j=0;j<n;++j)l[j]=r[j]=float(.18*std::sin(2*pi*hz*(pos+j)/fs));
             e.process(l.data(),r.data(),a.data(),b.data(),n);
             for(int j=0;j<n;++j) {
                 if(!std::isfinite(a[j])||!std::isfinite(b[j]))return 1;
-                if(pos+j>=2*fs){
+                if(pos+j>=3*fs){
                     energy+=.5*(double(a[j])*a[j]+double(b[j])*b[j]);
                     peak=std::max(peak,double(std::max(std::abs(a[j]),std::abs(b[j]))));
                     ++samples;

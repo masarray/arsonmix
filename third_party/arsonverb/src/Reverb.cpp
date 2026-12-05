@@ -209,7 +209,7 @@ struct Engine::State {
     HighPass wetHP[2][2];
     LowPass wetLP[2][2];
     detail::AirShelf airShelf[2];
-    float airCoeff = 0.0f;
+    float airCoeff = 0.0f, silkAirCoeff = 0.0f;
     float wetHighSlope = 0.0f, targetHighSlope = 0.0f;
     float airLift = 0.0f, targetAirLift = 0.0f;
     float hfDampingBlend = 1.0f, targetHFDampingBlend = 1.0f;
@@ -362,6 +362,7 @@ void Engine::prepareMode(double sampleRate, bool musicalReturn, bool wetOnly) {
     s.albumBassCoeff=lowPassCoeff(300.f,fs);
     s.angelicSideCoeff=lowPassCoeff(350.f,fs);
     s.airCoeff = lowPassCoeff(7800.0f, fs);
+    s.silkAirCoeff = lowPassCoeff(6500.0f, fs);
     s.algorithmStep = 1.0f / std::max(1.0f, fs * 0.100f); // 100ms morph
     s.fromAlgorithm = s.toAlgorithm = algorithm_.load(std::memory_order_relaxed);
     s.algorithmBlend=1.0f;
@@ -670,7 +671,12 @@ void Engine::process(const float* inputLeft, const float* inputRight,
         // feedback or dry EQ. The existing smoothed openness gate keeps
         // deliberately dark High Cut settings dark. No extra filter state.
         const float airLift=s.angelicBlend>0.f?
-            baseAirLift*(1.f+.60f*s.angelicBlend):baseAirLift;
+            baseAirLift*(1.f+.45f*s.angelicBlend):baseAirLift;
+        // Move the same one-pole shelf's pivot gently towards the upper
+        // presence/air transition. The profile morph also interpolates the
+        // coefficient; no extra filters, reads, or discontinuous reset.
+        const float airCoeff=s.angelicBlend>0.f?
+            s.airCoeff+s.angelicBlend*(s.silkAirCoeff-s.airCoeff):s.airCoeff;
         const float dryGain=s.currentDryGain;
         const float wetGain=s.currentWetGain;
         const float preSamples = s.preTapCurrent;
@@ -875,9 +881,9 @@ void Engine::process(const float* inputLeft, const float* inputRight,
         // Dark cutoff retains the older steep roll-off. At high cutoff,
         // recover air and sheen with smooth post-filter slope morph.
         wetL = s.airShelf[0].process(
-            lpL2 + s.wetHighSlope * (lpL1 - lpL2), s.airCoeff, airLift);
+            lpL2 + s.wetHighSlope * (lpL1 - lpL2), airCoeff, airLift);
         wetR = s.airShelf[1].process(
-            lpR2 + s.wetHighSlope * (lpR1 - lpR2), s.airCoeff, airLift);
+            lpR2 + s.wetHighSlope * (lpR1 - lpR2), airCoeff, airLift);
 
         // Presence shaping is a wet-only complement to existing broadband
         // ducking; no lookahead, new parameter, or FDN topology change.
