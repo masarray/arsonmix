@@ -253,7 +253,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: ${{ !cancelled() && steps.native_compile.outcome == 'success' && steps.native_host.outcome == 'success' && steps.pluginval.outcome == 'success' && steps.sdk_validator.outcome == 'success' }}
         with:
-          name: rappson-smart-v063-win-x64-field-${{ inputs.expected_sha }}
+          name: rappson-smart-win-x64-field-${{ inputs.expected_sha }}
           path: |
             smart-field/
             smart-host-receipt.txt

@@ -44,13 +44,12 @@ class PitchDisplay final {
 public:
     static constexpr std::size_t capacity=MeterCadence::hz*12/5; // 2.4 seconds
     struct Point {
-        float input=0,target=0,command=0,activity=0;
+        float input=0,target=0,command=0;
         bool valid=false,targetValid=false,bridgeable=false,correcting=false,commandEnabled=false;
     };
     void push(const MeterFrame& f) noexcept {
         if(!f.active){next_=count_=quiet_=0;lo_=48.f;hi_=60.f;return;}
         Point p{};p.bridgeable=std::isfinite(f.input)&&f.input>.002f;
-        p.activity=std::isfinite(f.input)?std::clamp((20.f*std::log10(std::max(.001f,f.input))+60.f)/60.f,0.f,1.f):0.f;
         const float pitch=f.voiced?PitchRegister::continuousMidi(f.hz):-1.f;
         if(pitch>=-.5f){
             p.valid=true;p.input=pitch;
@@ -109,9 +108,7 @@ private:
     void updateRange() noexcept {
         float lo=128.f,hi=-1.f;
         for(std::size_t i=0;i<count_;++i){const auto& p=at(i);if(!p.valid)continue;
-            lo=std::min(lo,p.input);hi=std::max(hi,p.input);
-            if(p.targetValid){lo=std::min(lo,p.target);hi=std::max(hi,p.target);}
-            if(p.commandEnabled){lo=std::min(lo,p.command);hi=std::max(hi,p.command);}}
+            lo=std::min(lo,p.input);hi=std::max(hi,p.input);}
         if(hi<lo)return;
         const float span=std::max(8.f,std::ceil(hi-lo+2.f));
         const float centre=std::round((lo+hi)*.5f);

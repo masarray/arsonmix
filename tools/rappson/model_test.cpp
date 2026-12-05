@@ -43,7 +43,7 @@ int main() {
     auto gap=a;gap.voiced=false;gap.hz=0;trace.push(gap);trace.push(a);check(trace.bridges(2));
     gap.input=0;trace.push(gap);trace.push(a);check(!trace.bridges(4));
     gap.input=.2f;trace.push(gap);trace.push(gap);trace.push(a);check(trace.bridges(6)&&trace.bridgeEnd(5)==8&&!trace.bridges(7));
-    check(trace.at(6).activity>0.f&&trace.at(4).activity==0.f);
+    check(trace.at(6).bridgeable&&!trace.at(4).bridgeable);
     PitchDisplay longGap;longGap.push(a);for(int i=0;i<5;++i)longGap.push(gap);longGap.push(a);check(!longGap.bridges(1));
     a.correctionEnabled=false;trace.push(a);check(!trace.at(trace.size()-1).correcting&&trace.at(trace.size()-1).command==trace.at(trace.size()-1).input);
     for(std::size_t i=0;i<PitchDisplay::capacity+10;++i)trace.push(a);
@@ -55,6 +55,9 @@ int main() {
     acquisition.push(unlocked);acquisition.push(a);
     check(acquisition.valid(0,PitchDisplay::Trace::input)&&!acquisition.valid(0,PitchDisplay::Trace::target)&&!acquisition.valid(0,PitchDisplay::Trace::command));
     check(acquisition.low()>60.f&&acquisition.high()<80.f&&acquisition.curve(0,PitchDisplay::Trace::input).from==acquisition.at(0).input);
+    // A correction command must not alter the scale of the single measured contour.
+    PitchDisplay single;auto far=a;far.note=100;far.correction=1200;far.correctionEnabled=true;
+    single.push(far);check(single.low()>60.f&&single.high()<80.f);
     const auto sample=[](PitchDisplay::Cubic c,float t){
         const float u=1.f-t;return u*u*u*c.from+3.f*u*u*t*c.c1+3.f*u*t*t*c.c2+t*t*t*c.to;
     };
