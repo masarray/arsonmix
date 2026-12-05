@@ -92,6 +92,7 @@ def main():
             # estimator and annotation agree within 100 cents.
             added=[(q["track"],q["t"]) for q in rows if q["split"]==split and q["variant"]=="accuracy" and q["dry_"+method] is not None and abs(q["dry_"+method])<=100 and (q["wet_"+method] is None or abs(q["wet_"+method])>100)]
             if added:fail.append((split,"introduced "+method+" errors",added))
+    (out/"summary.json").write_text(json.dumps(dict(metrics=summary,continuity_failures=[v for v in fail if isinstance(v[0],int)],acceptance_failures=fail),indent=2))
     print("M7B9_ACCEPTANCE_FAILURES "+json.dumps(fail),flush=True)
     assert not fail,fail
 if __name__=="__main__":main()

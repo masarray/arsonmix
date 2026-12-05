@@ -77,9 +77,9 @@ public:
                    const std::array<float,Capacity>& input,
                    float sourcePeriod,float ratio,float fixedDelay,
                    float resonanceScale=1.f,bool continuous=true,bool supportAware=true,
-                   bool phaseAware=true,bool admitNew=true,bool recoverEpoch=false,bool reuseFailedSearch=true,bool cubic=false,AdmissionTrace* trace=nullptr,bool adaptiveRecovery=false,bool localRecovery=false,bool reuseFreeSlot=true,bool resamplePitch=false,bool epochCoherence=false,bool stableSourceMark=false,bool compactOverlap=false) noexcept {
+                   bool phaseAware=true,bool admitNew=true,bool recoverEpoch=false,bool reuseFailedSearch=true,bool cubic=false,AdmissionTrace* trace=nullptr,bool adaptiveRecovery=false,bool localRecovery=false,bool reuseFreeSlot=true,bool resamplePitch=false,bool epochCoherence=false,bool stableSourceMark=false,bool compactOverlap=false,bool overlapPhaseEvidence=false) noexcept {
         const auto out=render<false>(v,time,writeIndex,input,input,input,
-                                     sourcePeriod,ratio,fixedDelay,resonanceScale,continuous,supportAware,phaseAware,admitNew,recoverEpoch,reuseFailedSearch,cubic,trace,adaptiveRecovery,localRecovery,reuseFreeSlot,resamplePitch,epochCoherence,stableSourceMark,compactOverlap);
+                                     sourcePeriod,ratio,fixedDelay,resonanceScale,continuous,supportAware,phaseAware,admitNew,recoverEpoch,reuseFailedSearch,cubic,trace,adaptiveRecovery,localRecovery,reuseFreeSlot,resamplePitch,epochCoherence,stableSourceMark,compactOverlap,overlapPhaseEvidence);
         return {out.left,out.ready,out.coverage,out.recovered,out.recoverySites};
     }
 
@@ -91,7 +91,7 @@ public:
                    const std::array<float,Capacity>& right,
                    float sourcePeriod,float ratio,float fixedDelay) noexcept {
         return render<true>(v,time,writeIndex,epochs,left,right,
-                            sourcePeriod,ratio,fixedDelay,1.f,false,false,false,true,false,true,false,nullptr,false,false,false,false,false,false,false);
+                            sourcePeriod,ratio,fixedDelay,1.f,false,false,false,true,false,true,false,nullptr,false,false,false,false,false,false,false,false);
     }
 private:
     // Main's opt-in pitch resampling contract. Independent of RappSon's
@@ -109,7 +109,7 @@ private:
                    const std::array<float,Capacity>& left,
                    const std::array<float,Capacity>& right,
                    float sourcePeriod,float ratio,float fixedDelay,
-                   float resonanceScale,bool continuous,bool supportAware,bool phaseAware,bool admitNew,bool recoverEpoch,bool reuseFailedSearch,bool cubic,AdmissionTrace* trace,bool adaptiveRecovery,bool localRecovery,bool reuseFreeSlot,bool resamplePitch,bool epochCoherence,bool stableSourceMark,bool compactOverlap) noexcept {
+                   float resonanceScale,bool continuous,bool supportAware,bool phaseAware,bool admitNew,bool recoverEpoch,bool reuseFailedSearch,bool cubic,AdmissionTrace* trace,bool adaptiveRecovery,bool localRecovery,bool reuseFreeSlot,bool resamplePitch,bool epochCoherence,bool stableSourceMark,bool compactOverlap,bool overlapPhaseEvidence) noexcept {
         if(v<0||v>=Voices||!std::isfinite(sourcePeriod)||
            !std::isfinite(ratio)||!std::isfinite(fixedDelay)||
            sourcePeriod<8.f||sourcePeriod>3200.f||
@@ -174,8 +174,27 @@ private:
                         const double oldest=time>=Capacity-3?double(time-(Capacity-3)):0.;
                         if(previous>oldest+1.&&previous<double(time)-2.)peak=previous;
                     }
-                    if(peak<0&&epochCoherence)
-                        peak=findCoherentPeak(epochs,time,writeIndex,state.lastEpoch,predicted,period,state.epochPolarity,stableSourceMark);
+                    if(peak<0&&epochCoherence){
+                        // Score actual shared target-time overlap, not two
+                        // unrelated neighborhoods centred on the source marks.
+                        // The previous admitted grain owns its frozen width/rate.
+                        // Never use an inactive/stale grain or resampled tap.
+                        double priorOffset=0.,candidateOffset=0.,overlapSpan=0.;
+                        if(overlapPhaseEvidence&&!resamplePitch){
+                            const auto& prior=state.grains[(state.nextSlot+state.grains.size()-1)%state.grains.size()];
+                            const double delta=state.nextCenter-prior.center;
+                            if(prior.active&&prior.source==state.lastEpoch&&prior.resonanceScale==1.f&&resonanceScale==1.f&&delta>0.){
+                                const double lo=std::max(-prior.width,delta-width);
+                                const double hi=std::min(prior.width,delta+width);
+                                if(hi-lo>=.5*period){
+                                    priorOffset=.5*(lo+hi);
+                                    candidateOffset=priorOffset-delta;
+                                    overlapSpan=std::min(.46*period,.45*(hi-lo));
+                                }
+                            }
+                        }
+                        peak=findCoherentPeak(epochs,time,writeIndex,state.lastEpoch,predicted,period,state.epochPolarity,stableSourceMark,priorOffset,candidateOffset,overlapSpan);
+                    }
                     if(peak<0)
                         peak=findLocalEpoch(epochs,time,writeIndex,predicted,
                                         .24*period,state.epochPolarity,phaseAware);
@@ -502,7 +521,7 @@ private:
     // Only ambiguous multi-peak periods need bounded waveform comparison.
     static std::int64_t findCoherentPeak(const std::array<float,Capacity>& input,
           std::uint64_t time,std::size_t writeIndex,double prior,double predicted,
-          double period,int polarity,bool stableSourceMark) noexcept {
+          double period,int polarity,bool stableSourceMark,double priorOffset=0.,double candidateOffset=0.,double overlapSpan=0.) noexcept {
         if(time<3||polarity==0)return -1;
         const auto oldest=static_cast<std::int64_t>(time>=Capacity-3?time-(Capacity-3):0);
         const auto newest=static_cast<std::int64_t>(time)-2;
@@ -529,7 +548,8 @@ private:
             prev=cur;cur=next;
         }
         if(choices[1].at<0)return choices[0].at;
-        constexpr int n=16;const double span=(stableSourceMark?.46:.36)*period;
+        constexpr int n=16;const double span=overlapSpan>0.?overlapSpan:(stableSourceMark?.46:.36)*period;
+        prior+=priorOffset;
         if(prior-span<double(oldest)||prior+span>double(newest))return choices[0].at;
         std::array<float,n> x{};float sx=0,xx=0;
         for(int k=0;k<n;++k){const float a=readAtKnown(input,time,writeIndex,prior+span*(2.*k/(n-1)-1.));x[k]=a;sx+=a;xx+=a*a;}
@@ -537,7 +557,7 @@ private:
         float best=.80f;std::int64_t chosen=-1;
         for(const auto& q:choices){
             if(q.at<0||q.score<.18f*choices[0].score)continue;
-            const double at=refineEpoch(input,time,writeIndex,q.at,polarity);
+            const double at=refineEpoch(input,time,writeIndex,q.at,polarity)+candidateOffset;
             if(at-span<double(oldest)||at+span>double(newest))continue;
             float sy=0,yy=0,xy=0;
             for(int k=0;k<n;++k){const float y=readAtKnown(input,time,writeIndex,at+span*(2.*k/(n-1)-1.));sy+=y;yy+=y*y;xy+=x[k]*y;}
