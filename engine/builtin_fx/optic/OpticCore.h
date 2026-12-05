@@ -28,7 +28,8 @@ class Core {
  std::array<std::array<float,roomSize>,2> room_{};
  struct Channel {float lo=0,hi=0,water=0,held=0;};
  std::array<Channel,2> ch_{};
- harmony_v2::HarmonyLiveRenderer pitch_;
+ // Instantiate only the selected comparison renderer during prepare.
+ std::unique_ptr<harmony_v2::HarmonyLiveRenderer> pitch_;
  std::unique_ptr<ContinuousVoice> continuous_;
  std::unique_ptr<WaveVoice> wave_;
  float characterBlend_=0.f;
@@ -45,7 +46,7 @@ class Core {
 public:
  bool prepare(double rate,QualityProfile profile=QualityProfile::liveCandidate)noexcept{
   ready_=false;if(!std::isfinite(rate)||rate<32000||rate>192000)return false;
-  continuous_.reset();wave_.reset();
+  continuous_.reset();wave_.reset();pitch_.reset();
   if(profile==QualityProfile::waveformReplacementCandidate){
    try{wave_=std::make_unique<WaveVoice>();if(!wave_->prepare(rate)||wave_->latencySamples()>=int(drySize)){wave_.reset();return false;}}
    catch(...){wave_.reset();return false;}
@@ -56,7 +57,10 @@ public:
    }catch(...){continuous_.reset();return false;}
   }else{
    if(profile!=QualityProfile::liveCandidate&&profile!=QualityProfile::reference40ms&&profile!=QualityProfile::ultra10msExperimental)return false;
-   if(!pitch_.prepare(rate,false,profile!=QualityProfile::reference40ms,profile==QualityProfile::ultra10msExperimental?10:24))return false;
+   try{
+    pitch_=std::make_unique<harmony_v2::HarmonyLiveRenderer>();
+    if(!pitch_->prepare(rate,false,profile!=QualityProfile::reference40ms,profile==QualityProfile::ultra10msExperimental?10:24)){pitch_.reset();return false;}
+   }catch(...){pitch_.reset();return false;}
   }
   characterBlend_=target_.characterOn&&target_.characterAmount>0&&target_.character!=Character::natural?1.f:0.f;
   rate_=rate;position_=holdClock_=0;phase_=slow_=0;current_={};ch_={};roomWeights_={1,0,0,0,0};roomTargets_=roomWeights_;
@@ -71,9 +75,9 @@ public:
   mix_=target_.mix;space_=feedback_=0;gain_=std::pow(10.f,target_.outputDb/20.f);
   ready_=true;return setSettings(target_);
  }
- int latencySamples()const noexcept{return ready_?(wave_?wave_->latencySamples():continuous_?continuous_->latencySamples():pitch_.latencySamples()):0;}
- float trackedHz()const noexcept{return ready_&&!continuous_&&!wave_?pitch_.trackedHz():0.f;}
- std::uint64_t acceptedEnvelopeFits()const noexcept{return ready_&&!continuous_&&!wave_?pitch_.acceptedEnvelopeFits(0):0;}
+ int latencySamples()const noexcept{return ready_?(wave_?wave_->latencySamples():continuous_?continuous_->latencySamples():pitch_->latencySamples()):0;}
+ float trackedHz()const noexcept{return ready_&&pitch_?pitch_->trackedHz():0.f;}
+ std::uint64_t acceptedEnvelopeFits()const noexcept{return ready_&&pitch_?pitch_->acceptedEnvelopeFits(0):0;}
  bool faulted()const noexcept{return (wave_&&wave_->faulted())||(continuous_&&continuous_->faulted());}
  bool setSettings(const Settings& s)noexcept{
   if(!ready_||!valid(s))return false;
@@ -84,7 +88,7 @@ public:
   p.mix=(p.pitchSemitones!=0||p.formant!=0)?1.f:0.f;p.outputDb=0;
   if(wave_){wave_->set(p.pitchSemitones);if(position_==0)characterBlend_=p.mix;}
   else if(continuous_)continuous_->set(p.pitchSemitones,p.formant);
-  else if(!pitch_.setControls(p))return false;
+  else if(!pitch_||!pitch_->setControls(p))return false;
   target_=s;gainTarget_=std::pow(10.f,s.outputDb/20.f);roomTargets_.fill(0);roomTargets_[unsigned(s.space)]=1;
   // Before the first sample, recall is initialization, not automation.
   // Match explicit initial settings independent of prior prepare history.
@@ -109,7 +113,7 @@ public:
    }
    if(wave_)wave_->process(l+offset,r+offset,n);
    else if(continuous_)continuous_->process(l+offset,r+offset,n);
-   else pitch_.process(l+offset,r+offset,n);
+   else pitch_->process(l+offset,r+offset,n);
    for(int i=0;i<n;++i,++position_){
     if(continuous_||wave_){
      const float wanted=target_.characterOn&&target_.characterAmount>0&&target_.character!=Character::natural?1.f:0.f;
@@ -147,7 +151,7 @@ public:
      }
      room_[c][pos]=soft(x+feedback_*echo,.12f);
      x+=space_*.55f*echo;
-     *sample[c]=finite((dry[c]+mix_*(x-dry[c]))*gain_);
+     *sample[c]=finite((wave_?(mix_==1.f?x:mix_==0.f?dry[c]:dry[c]+mix_*(x-dry[c])):dry[c]+mix_*(x-dry[c]))*gain_);
     }
    }
    offset+=n;

@@ -65,7 +65,21 @@ class WaveVoice final {
   // always have the requested speed. Prefer the nominal source clock
   // on noise/attacks rather than jumping to accidental matches.
   if(q<.52f){best=0;q=score(nominal);}
-  next_=nominal+best;rho_=std::clamp(q,0.f,1.f);
+  double offset=best;
+  // Fractional phase alignment only for strongly periodic pitch-up.
+  // The low-register downshift experiment had a purity regression;
+  // leave its established integer search intact.
+  if(ratio_>1.0001&&q>=.98f&&best>-search_&&best<search_){
+   const float a=score(nominal+best-1),b=score(nominal+best),c=score(nominal+best+1);
+   const float curvature=a-2*b+c;
+   if(curvature<-1e-8f){
+    const double delta=std::clamp(.5*double(a-c)/curvature,-1.,1.);
+    const double candidate=std::clamp(double(best)+delta,-double(search_),double(search_));
+    const float refined=score(nominal+candidate);
+    if(refined>=q){offset=candidate;q=refined;}
+   }
+  }
+  next_=nominal+offset;rho_=std::clamp(q,0.f,1.f);
  }
 public:
  bool prepare(double rate)noexcept{

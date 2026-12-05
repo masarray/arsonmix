@@ -16,6 +16,7 @@ static double rms(const std::vector<float>& x,size_t a,size_t b){
 }
 int main(){
  const auto profile=QualityProfile::waveformReplacementCandidate;
+ std::cout<<"wave_storage core="<<sizeof(Core)<<" wave="<<sizeof(WaveVoice)<<" excluded_legacy="<<sizeof(arsonmix::harmony_v2::HarmonyLiveRenderer)<<std::endl;
  auto a=std::make_unique<Core>(),b=std::make_unique<Core>();
  for(double rate:{32000.,44100.,48000.,96000.,192000.}){
   Settings s{};s.character=Character::banana;s.mix=0;
@@ -41,6 +42,7 @@ int main(){
   const double target=component(x,rate,dest,24000,72000),original=component(x,rate,hz,24000,72000),energy=rms(x,24000,72000),purity=target/(std::sqrt(2.)*energy);
   std::cout<<"wave_tone "<<characters[unsigned(ch)].name<<" f0="<<hz<<" target="<<target<<" original="<<original<<" purity="<<purity<<" partition="<<partition<<" stereo="<<stereo<<std::endl;
   assert(partition<1e-6&&stereo<1e-6&&target>.15&&original<.025&&purity>.8&&energy>.10&&energy<.18);
+  if(characters[unsigned(ch)].pitch>0)assert(purity>.98);
  }
  // Above Nyquist after octave-up: ensure interpolation suppresses the alias.
  auto v=std::make_unique<WaveVoice>();assert(v->prepare(rate));v->set(12);
