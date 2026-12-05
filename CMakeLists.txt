@@ -728,6 +728,29 @@ target_link_libraries(ARMixConsole PRIVATE
     juce::juce_recommended_warning_flags)
 
 include(CTest)
+# Owner audition only: the existing official FIELD lane exports ENV and
+# explicitly configures BUILD_TESTING=OFF. A recycled cache may not leak
+# this sonic profile into a tagged, qualification, or normal test build.
+set(_armix_immersib_balance_default OFF)
+if(WIN32 AND MSVC AND "$ENV{FIELD_PREVIEW}" STREQUAL "true" AND ARMIX_IMMERSIB_RELEASE_CANDIDATE)
+  set(_armix_immersib_balance_default ON)
+endif()
+option(ARMIX_IMMERSIB_NATURAL_BALANCE_FIELD "Audition unapproved ImmerSIB Natural Balance in Windows FIELD"
+       ${_armix_immersib_balance_default})
+if(ARMIX_IMMERSIB_NATURAL_BALANCE_FIELD)
+  if(NOT _armix_immersib_balance_default OR BUILD_TESTING OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8
+     OR NOT ARMIX_IMMERSIB_MUSICAL_EQ_RESEARCH OR ARMIX_RELEASE_TAG
+     OR ARMIX_M9_PRIVATE_RC OR ARMIX_M9_BETA_QUALIFICATION OR NOT ARMIX_APP_VERSION MATCHES "-dev($|\\+)")
+    message(FATAL_ERROR "ImmerSIB Natural Balance is an untagged x64 MSVC FIELD-only audition, never FAT/release")
+  endif()
+  set(_armix_immersib_balance_header "${CMAKE_CURRENT_SOURCE_DIR}/engine/builtin_fx/immersib_audition/ImmerSIBNaturalBalanceField.h")
+  target_compile_definitions(ARMixConsole PRIVATE ARMIX_IMMERSIB_NATURAL_BALANCE_FIELD=1)
+  target_compile_options(ARMixConsole PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:/FI${_armix_immersib_balance_header}>")
+  target_sources(ARMixConsole PRIVATE engine/builtin_fx/immersib_audition/ImmerSIBNaturalBalanceFieldIdentity.cpp)
+  target_link_options(ARMixConsole PRIVATE "/INCLUDE:armix_immersib_natural_balance_field_identity")
+  message(STATUS "ImmerSIB acoustic profile: NATURAL_BALANCE_PRIVATE_FIELD_AUDITION_V1")
+endif()
+unset(_armix_immersib_balance_default)
 if(BUILD_TESTING)
   add_test(NAME SonKuNativeGuiPilotSourceAndAssetContract
       COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/sonku_native_gui_pilot_contract.py")

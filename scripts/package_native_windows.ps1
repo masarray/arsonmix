@@ -40,6 +40,25 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 
+# The pinned sources above remain the public P102.3 reference. The
+# audition is a compiler-scoped selection of a different post EQ. Record
+# it only when the configure cache and the *actual* shipped PE agree.
+$balanceRows = @(Select-String -LiteralPath (Join-Path $BuildDir 'CMakeCache.txt') -Pattern '^ARMIX_IMMERSIB_NATURAL_BALANCE_FIELD:BOOL=(ON|OFF)$')
+if ($balanceRows.Count -ne 1) { throw 'IMMER_SIB_AUDITION_CACHE_IDENTITY_MISSING_OR_AMBIGUOUS' }
+$naturalBalanceExpected = $balanceRows[0].Line -ceq 'ARMIX_IMMERSIB_NATURAL_BALANCE_FIELD:BOOL=ON'
+$marker = 'ARMIX_IMMERSIB_NATURAL_BALANCE_FIELD_AUDITION_V1' + [char]0
+$appAscii = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $app).Path))
+$naturalBalanceCompiled = $appAscii.IndexOf($marker, [StringComparison]::Ordinal) -ge 0
+Remove-Variable appAscii
+if ($naturalBalanceCompiled -ne $naturalBalanceExpected) { throw 'IMMER_SIB_AUDITION_CACHE_TO_EXE_MISMATCH' }
+if ($naturalBalanceCompiled -and $env:FIELD_PREVIEW -cne 'true') { throw 'IMMER_SIB_AUDITION_CANNOT_PACKAGE_OUTSIDE_FIELD' }
+$immersibAcousticProfile = if ($naturalBalanceCompiled) {
+    'NATURAL_BALANCE_PRIVATE_FIELD_AUDITION_V1'
+} else {
+    'P102_3_OWNER_APPROVED_REFERENCE'
+}
+
+
 # Structural PE check: AMD64 + PE32+ + Windows GUI subsystem (2).
 # Our previous wildcard packaging accidentally shipped a valid x64 CONSOLE
 # test binary (subsystem 3). File names, build success and CTest alone are
@@ -164,6 +183,7 @@ $manifest = [ordered]@{
     guiCalibration = "APPROVED_PAGES_VISUAL_PROVENANCE_ONLY__M1_NOT_PRODUCT_READY"
     spatialFxBuild = "SONKU_P99_AND_IMMERSIB_NATIVE_CATALOG_PLUS_SIX_EMBEDDED_SCENES_VERIFIED"
     spatialFxCatalogId = "armix.builtin.imersip.v1"
+    immersibAcousticProfile = $immersibAcousticProfile
     fatStatus = "SOFTWARE_VERIFIED_PREVIEW_CANDIDATE"
     note = "No assertion of clean 0-FX sound, measured round-trip latency or native render-hardware XRUN."
 }
