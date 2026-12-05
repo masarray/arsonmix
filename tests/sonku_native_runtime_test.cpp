@@ -109,6 +109,28 @@ int main(int argc,char** argv){
         auto& direction=button(*face,"CLOCKWISE");
         auto* stage=find<SonKuNativeStage>(*face);require(stage!=nullptr,"stage");
         auto* preset=find<juce::ComboBox>(*face);require(preset!=nullptr,"preset");
+        const auto verifyTitleDragZones=[&]{
+            // Check the actual production-layout hit predicate through the
+            // scaled component coordinates, not a separately copied x map.
+            const auto hit=[&](juce::Point<float> local){
+                const auto toWindow=window.getLocalPoint(face,local);
+                return face->isWindowDragPoint(face->getLocalPoint(&window,toWindow));
+            };
+            for(const float x:{12.f,510.f,650.f,float(face->getWidth()-4)})
+                require(hit({x,20.f}),"free title strip must drag across the faceplate");
+            require(hit({800.f,2.f}),"free right title chrome above size keys");
+            for(juce::Component* control:{static_cast<juce::Component*>(preset),
+                    static_cast<juce::Component*>(&button(*face,"SMALL")),
+                    static_cast<juce::Component*>(&button(*face,"LARGE")),
+                    static_cast<juce::Component*>(&button(*face,"ON")),
+                    static_cast<juce::Component*>(&button(*face,"Close"))})
+                require(!hit(control->getBounds().getCentre().toFloat()),"interactive title control must not drag");
+            require(!hit({510.f,46.f}),"editor body must not drag");
+            require(!hit({-1.f,20.f})&&!hit({float(face->getWidth()+1),20.f}),"outside title must not drag");
+        };
+        verifyTitleDragZones();
+        click(button(*face,"SMALL"));verifyTitleDragZones();
+        click(button(*face,"LARGE"));verifyTitleDragZones();
         if(v2){
             int lcdCount=0;
             for(int i=0;i<face->getNumChildComponents();++i){

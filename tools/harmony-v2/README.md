@@ -125,3 +125,117 @@ M3.4 qualification additionally measures cold acquisition separately from warm r
 Live Harmony only: two independent high-confidence short normalized-correlation frames before first pitch publication, bounded three lag computations per decimated sample, reuse existing storage; full tracker unchanged after lock and fallback on uncertain full history. Formant fit warm-up uses two complete periods plus 6 ms filter settling rather than fixed 40 ms; explicit warp permits bounded +/-6 dB EQ correction, neutral preservation retains +/-3.2 dB. These are EQ bounds, not claims of exact acoustic semitone warp. No lead delay or PDC changes. M3.5 objective qualification must validate isolated PCM, early pitch accuracy/noise rejection, formant response and paired callback timing; human listening and physical ASIO are separate release gates.
 
 M3.5 octave/coherence refinement: harmonic-rich 146.8 Hz at 32k produced competing double-period integer peaks in the full detector, starving formant coherence. Apply two 1.2 kHz detector-only one-pole stages at the decimated rate and fractional peak scoring in expressive acquisition/tracking; keep original waveform, aligned/Shift/Legacy detector path and grain timing intact. No additional FFT or correlation sweep. Qualification retains the original responsiveness threshold rather than accepting weak 32k formant spread.
+
+## Expression candidate: stabilize harmony through vibrato and slides
+
+The released M3.5 note latch could retarget when a normal wide vibrato crossed
+its distance threshold for two or three detector frames. At C4 with a
+synthetic ±90-cent vibrato, its discrete C4 anchor could flip while the
+singer sustained one note. This is not a pitch-detector replacement: the
+candidate separates the discrete diatonic note from the wet expressive
+residual. Motion classes no longer change the residual gain. Firm,
+high-confidence leaps can commit quickly; other passing arches keep the
+old note until the destination settles. A missing-confidence frame clears
+unconfirmed votes, and true unvoiced input resets the gesture. No future
+audio, new buffer, allocation, parameter ID, ABI, or change to the dry path
+or wet lookback policy. The existing separate lead/backing paths remain.
+
+Research rationale: DAFx [Realtime system for backing vocal harmonization](https://dafx.de/paper-archive/details/Z9FRw1IGxpECHCigVoJ1jA)
+and [Dynamic Pitch Warping for Expressive Vocal Retuning](https://dafx.de/paper-archive/details/sWdlau7ZOhe1JxhbaCEpPg).
+This is a bounded causal contour heuristic, not an implementation of DPW
+and not a claim of automatic chord recognition or subjective quality.
+
+Test detector-directed ±90-cent vibrato at 4.5/5.6/7 Hz, up/down slides,
+clean steps, unreliable frames and voiced reacquisition. A phase-continuous
+harmonic vocal fixture drives the full render at 32/44.1/48/96/192 kHz
+with exact block-partition parity, measured backing pitches and a current-
+sample dry/side check. A stable backing register, no false scale-degree
+shift, bounded residual and clean arrival are distinct acceptance criteria.
+Blind listening on real sung material and hardware field testing are still
+necessary. Sustained chromatic notes are interpreted in the selected key
+and scale; the effect cannot infer chord changes from a monophonic lead.
+
+Slow-vibrato refinement: direct-control sweeps cover 3–7 Hz at 24 starting
+phases; an actual live render drives a 3.5 Hz harmonic voiced fixture at all
+five supported test rates. Small consecutive changes alone can be a slow
+crest; the bent-note path now requires five confirming detector intervals
+inside a narrow aggregate pitch band, without changing latency or buffer
+ownership. This is deliberate decision timing for ambiguous glides, not an
+audio delay. Abrupt, corroborated steps retain the fast path. The stress
+fixture reproduces note-state changes on the prior candidate, not a physical
+ASIO or subjective listening result.
+
+## Role expression candidate
+
+Keep the same discrete diatonic targets; expression runs on the wet path
+at the existing fresh F0 clock. Three consecutive consistent alternating
+half-cycles corroborate a voiced vibrato. Straight tones, one-way bends and
+short notes do not trigger free-running modulation. Once the contour is
+corroborated, each fixed role blends a different amount of the source contour
+with a small, zero-centred periodic accent (at most 7.5 cents). Backing
+contour decays at the end of periodic evidence and resets across note changes
+or detector-confidence loss. No audio history allocation, worker handoff,
+new lookahead, preset schema or GUI change. Artwork reference:
+[Figma Harmony frame](https://www.figma.com/design/TFtmFnyY1ycHSDoBjfDOAc?node-id=25-209).
+The separate-and-sum dry lead still owns the current sample, and existing
+wet tier, supported ratio and role transition protections remain unchanged.
+
+Saitou et al. separate pitch preparation, overshoot, vibrato and finer
+variation in [INTERSPEECH 2007](https://www.isca-archive.org/interspeech_2007/saitou07_interspeech.html).
+Ternström and Sundberg measure part-to-part variations in
+[Synthesizing Choir Singing](https://kth.diva-portal.org/smash/get/diva2%3A1246598/FULLTEXT01.pdf).
+These inform structure, not a claim of trained singer likeness or borrowed
+production preset values.
+
+Qualification: require silent modulation on steady tones and one-way slides,
+role-specific zero-centred motion on vibrating tones, measurable voice-ratio
+contrast in the actual renderer, stable note anchor, finite wet and dry/side
+and block-partition invariance across five sample rates. Test human vocals
+in A/B before choosing production expression strengths.
+
+Chord arrangement is deliberately separate. The shipping V2 processor has
+manual Key/Scale, stereo lead input and no MIDI port. The existing MUSIC
+chord watcher is owned by the separate legacy ChannelHarmonyProcessor. Do
+not silently redirect its guide or infer chords from one note. A subsequent
+candidate should transport timestamped, confidence-gated chord evidence on
+an existing authorized route, revert to manual Key/Scale on invalid/lost
+evidence, and test distinct voicings over the same lead and different chord
+progressions. No corresponding public control has been added here.
+
+### Phrasing check on independent annotated vocals
+
+The narrow-band slow-vibrato gate above was too conservative on real
+short and moving notes. The current policy uses corroborated larger
+leaps, a near-note acceleration followed by a confirmed step, and longer
+same-destination evidence only for ambiguous adjacent contours. Clean
+steps still commit quickly; the 3–7 Hz, 24-phase stress gate and actual
+3.5 Hz five-rate renderer remain mandatory. Decision latency on ambiguous
+wet note transitions is distinct from lead PCM latency (still zero added).
+
+An offline engineering comparison used all 40 clips of
+[Vocadito v3](https://zenodo.org/records/5578807) (Bittner et al.;
+CC BY 4.0, archive MD5 dea40fd18f14d899643c4ba221b33a46).
+Same compiler, starting gain, manual Key/Scale and V2 route in both arms.
+Measure only fairly settled frames where both note annotations agree and
+voiced F0 is near that note; apply the same 45 ms observation offset in
+both arms. With 68,694 tracked eligible frames, Beta.1 had 59,877 anchor
+matches (87.16%), the former expression draft 35,404 (51.54%), and the
+revised contour policy 59,596 (86.76%). This is an engineering check on an
+independent recorded corpus; these annotations do not define the correct
+backing arrangement or an audible-quality ranking. It does not substitute
+for the owner's level-matched musical audition. No dataset audio is
+vendored or distributed with the plugin.
+
+To repeat the corpus comparison locally, build `verify_phrase_ab.cpp`
+with C++20 against each checkout's `engine/builtin_fx/harmony_v2` include
+directory (Beta.1 and this candidate). With Python 3.11+ and NumPy, pass the
+licensed archive downloaded separately and both executables:
+
+```sh
+python scripts/harmony_v2_phrase_ab.py --archive vocadito.zip \
+  --beta ./harmony-beta --candidate ./harmony-candidate --out ./phrase-evidence
+```
+
+The audit writes numerical reports, not audio, by default. Per-clip
+outliers still warrant listening, even when aggregate note agreement is
+within the paired baseline tolerance.

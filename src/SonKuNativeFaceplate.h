@@ -539,6 +539,18 @@ public:
     }
     ~SonKuNativeFaceplate() override {stopTimer();for(auto& slider:sliders_)slider.setLookAndFeel(nullptr);setLookAndFeel(nullptr);}
     bool ready() const {return look_.ready()&&stage_.ready()&&chassis_.isValid()&&(sonkuFlagshipV2Enabled()?chassisArtworkReady_:chassisArtworkReady_&&fastenerReady_);}
+    // The visual title strip is draggable wherever it is not an actual
+    // control. Reserve live control bounds even when a control is disabled,
+    // so power, close, size, and preset never become drag handles.
+    bool isWindowDragPoint(juce::Point<float> point) const {
+        const auto title=getLocalBounds().toFloat().withHeight(sonkuFlagshipV2Enabled()?43.f:37.f);
+        return title.contains(point)&&
+            !preset_.getBounds().toFloat().contains(point)&&
+            !small_.getBounds().toFloat().contains(point)&&
+            !large_.getBounds().toFloat().contains(point)&&
+            !powerButton_.getBounds().toFloat().contains(point)&&
+            !closeButton_.getBounds().toFloat().contains(point);
+    }
     void setSmallMode(bool compactMode){
         small_.setToggleState(compactMode,juce::dontSendNotification);
         large_.setToggleState(!compactMode,juce::dontSendNotification);
@@ -1074,18 +1086,20 @@ public:
         if(!verifyOwnedFloatingPresentation(*this,mixer_)){closeButtonPressed();return false;}
         editor_->activate();return true;
     }
-    void closeButtonPressed() override {if(editor_)editor_->deactivate();setVisible(false);}
+    void closeButtonPressed() override {dragWindow_=false;if(editor_)editor_->deactivate();setVisible(false);}
     bool keyPressed(const juce::KeyPress& k) override {
         if(k==juce::KeyPress::escapeKey){closeButtonPressed();return true;}
         return juce::DocumentWindow::keyPressed(k);
     }
     void mouseDown(const juce::MouseEvent& e) override {
+        dragWindow_=false;
+        if(!editor_||!e.mods.isLeftButtonDown())return;
         const auto p=e.getEventRelativeTo(editor_).position;
-        dragWindow_=p.y>=0&&p.y<(sonkuFlagshipV2Enabled()?43:37)&&p.x>=0&&p.x<(sonkuFlagshipV2Enabled()?242:172)&&e.mods.isLeftButtonDown();
+        dragWindow_=editor_->isWindowDragPoint(p);
         if(dragWindow_)dragger_.startDraggingComponent(this,e);
     }
     void mouseDrag(const juce::MouseEvent& e) override {
-        if(dragWindow_)dragger_.dragComponent(this,e,nullptr);
+        if(dragWindow_&&e.mods.isLeftButtonDown())dragger_.dragComponent(this,e,nullptr);
     }
     void mouseUp(const juce::MouseEvent&) override {dragWindow_=false;}
 private:

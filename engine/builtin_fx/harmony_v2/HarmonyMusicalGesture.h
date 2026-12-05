@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "HarmonyVoiceCore.h"
+#include "HarmonyBackingExpression.h"
 namespace arsonmix::harmony_v2 {
 // Slew the absolute backing frequency, not the ratio: when lead F0
 // jumps, ratio slew alone can overshoot the intended harmony note.
@@ -16,8 +17,10 @@ class HarmonyMusicalGesture {
 public:
     enum class Motion {unvoiced,steady,vibrato,glide};
     void reset() noexcept {*this={};}
-    void observe(float hz,float confidence) noexcept {
-        if(!std::isfinite(hz)||hz<65.f||hz>900.f||confidence<.69f){
+    void observe(float hz,float confidence,float seconds=.0145f) noexcept {
+        if(!std::isfinite(hz)||hz<65.f||hz>900.f||!std::isfinite(confidence)||confidence<.69f){
+            clearPending();
+            backing_.reset();
             if(++misses_>=2||hz<=0.f)reset();
             return;
         }
@@ -35,18 +38,40 @@ public:
         motion_=run_>=2&&std::abs(n-anchor_)>.75f?Motion::glide:reversal_>0?Motion::vibrato:Motion::steady;
         const float distance=std::abs(n-anchor_);
         const int nearest=int(std::lround(n));
-        if(nearest!=anchor_&&distance>.70f){
-            if(nearest==pending_)++votes_;else{pending_=nearest;votes_=1;}
-            const int needed=distance>.92f&&confidence>.84f?2:3;
-            if(distance>1.45f||votes_>=needed){anchor_=nearest;votes_=0;pending_=-1;}
-        }else{votes_=0;pending_=-1;}
-        note_=n;
+        if(nearest!=anchor_&&distance>.59f){
+            const int interval=std::abs(nearest-anchor_);
+            const bool confident=confidence>.84f;
+            if(nearest!=pending_){
+                pending_=nearest;
+                votes_=1;
+                stepped_=confident&&std::abs(step)>.49f&&std::abs(step-lastStep_)>.35f&&
+                    std::abs(n-float(nearest))<.42f;
+            }else ++votes_;
+            // Beyond the supported vibrato range, require corroboration
+            // but do not make a sung leap wait for pitch to become flat.
+            const bool clearLeap=confident&&distance>1.45f;
+            const bool sustainedLeap=confidence>.75f&&interval>=2&&votes_>=2;
+            const bool settledStep=stepped_&&votes_>=2&&std::abs(step)<.29f;
+            // Ambiguous adjacent contours need a persistent new center,
+            // not consecutive low slopes at a wide vibrato crest.
+            const bool clearCenter=confidence>.84f&&distance>1.01f&&votes_>=2;
+            if(clearLeap||sustainedLeap||clearCenter||settledStep||votes_>=8){
+                anchor_=nearest;
+                backing_.reset();
+                clearPending();
+            }
+        }else clearPending();
+        note_=n;lastStep_=step;
+        if(std::abs(step)>.68f)backing_.reset();
+        else backing_.observe(n-float(anchor_),seconds);
     }
     int anchor() const noexcept {return anchor_;}
     Motion motion() const noexcept {return motion_;}
     float expression() const noexcept {
         if(anchor_<0)return 0.f;
-        return std::clamp(note_-float(anchor_),-.8f,.8f)*(motion_==Motion::glide?.9f:.75f);
+        // No gain discontinuity when a vibrato crest is classified as
+        // steady/glide for one detector frame. Bound wet-only intonation.
+        return std::clamp((note_-float(anchor_))*.86f,-.82f,.82f);
     }
     void clearRegisters() noexcept {registers_.fill(-1000.f);octaves_.fill(99);}
     Voicing plan(float hz,const PreparedControls& settings,double rate) noexcept {
@@ -58,7 +83,7 @@ public:
         const auto count=std::min<std::size_t>(settings.values.voices,3);
         for(std::size_t i=0;i<3;++i){
             if(i>=count||!notes->targetMidi[i]){registers_[i]=-1000.f;octaves_[i]=99;continue;}
-            const float desired=float(*notes->targetMidi[i])+settings.values.pitchSemitones+expression();
+            const float desired=float(*notes->targetMidi[i])+settings.values.pitchSemitones+backing_.contour(expression(),i);
             float chosen=0.f,best=10000.f;int chosenOctave=99;
             for(int octave=-2;octave<=2;++octave){
                 const float target=desired+12.f*octave,interval=target-input;
@@ -77,9 +102,12 @@ public:
         return out;
     }
 private:
+    void clearPending() noexcept {pending_=-1;votes_=0;stepped_=false;}
     int anchor_=-1,pending_=-1,votes_=0,misses_=0,direction_=0,run_=0,reversal_=0;
-    float note_=0.f;
+    bool stepped_=false;
+    float note_=0.f,lastStep_=0.f;
     Motion motion_=Motion::unvoiced;
+    HarmonyBackingExpression backing_{};
     std::array<float,3> registers_{-1000.f,-1000.f,-1000.f};
     std::array<int,3> octaves_{99,99,99};
 };

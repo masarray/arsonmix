@@ -315,3 +315,16 @@ assert 'juce::Colour(0xd1181c18)' in h and 'sonkuColour(0x101412)' in h
 assert 'semiBoldFont(i<4?13.f:12.f)' in h and 'g.setFont(label.getFont())' in skin
 assert 'semiBoldFont(keyRow(b)==0?11.f:9.f)' in skin
 print("V2.7 Figma material and Inter typography source contract PASS (not runtime render)")
+
+# Native title chrome follows the logical faceplate width; control bounds (not
+# an x cutoff or a renderer-specific coordinate list) own interaction first.
+title_hit=h.split("bool isWindowDragPoint(",1)[1].split("void setSmallMode(",1)[0]
+assert "getLocalBounds().toFloat().withHeight" in title_hit
+for control in ("preset_", "small_", "large_", "powerButton_", "closeButton_"):
+    assert "!"+control+".getBounds().toFloat().contains(point)" in title_hit
+window=h.split("class SonKuNativeWindow final",1)[1]
+assert "e.getEventRelativeTo(editor_).position" in window
+assert "dragWindow_=editor_->isWindowDragPoint(p)" in window
+assert "if(!editor_||!e.mods.isLeftButtonDown())return" in window
+assert "if(dragWindow_&&e.mods.isLeftButtonDown())dragger_.dragComponent" in window
+print("SonKu native title drag routing and control exclusions PASS (source guard)")

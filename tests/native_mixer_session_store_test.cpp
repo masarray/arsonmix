@@ -1845,6 +1845,20 @@ static void verifyHotkeyDocumentIdentityAndMigration() {
     assert(decoded.hotkeys[3].slot==1 &&
            decoded.hotkeys[3].insertId=="plugin-instance-original");
     assert(decoded.hotkeys[0].channelId=="5"&&decoded.hotkeys[1].channelId=="16");
+    {
+        auto grouped=doc;
+        auto peer=slot;peer.id="another-power";peer.slot=0;peer.insertId="distinct-instance";
+        grouped.hotkeys.push_back(peer);
+        auto root=juce::JSON::parse(Codec::encode(grouped));
+        const auto primary=root.getProperty("hotkeys",{}),shared=root.getProperty("sharedFxHotkeys",{});
+        assert(primary.isArray()&&primary.getArray()->size()==4);
+        assert(shared.isArray()&&shared.getArray()->size()==1);
+        MixerSessionDocument roundtrip;
+        assert(Codec::decode(juce::JSON::toString(root,false),roundtrip)&&roundtrip.hotkeys.size()==5);
+        assert(roundtrip.hotkeys.back().insertId==peer.insertId);
+        root.getDynamicObject()->removeProperty("sharedFxHotkeys"); // legacy reads primary
+        assert(Codec::decode(juce::JSON::toString(root,false),roundtrip)&&roundtrip.hotkeys.size()==4);
+    }
     // Rename or visual channel reorder cannot retarget numeric ChannelId.
     auto renamed=decoded.roster.channels();
     for(auto& row:renamed)if(row.id.value==5)row.name="New Singer Name";

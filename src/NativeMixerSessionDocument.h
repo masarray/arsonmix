@@ -852,9 +852,9 @@ public:
         if(d.resumeMain.has_value())set(root,"resumeMain",*d.resumeMain);
         set(root,"legacyIds",ids(d.legacyIds));
         if(!d.hotkeys.empty()) {
-            juce::Array<juce::var> hotkeys;
-            for(const auto& mapping:d.hotkeys)hotkeys.add(armix::hotkey::Registry::encode(mapping));
-            set(root,"hotkeys",juce::var(hotkeys));
+            const auto rows=armix::hotkey::Registry::encodeRows(d.hotkeys);
+            set(root,"hotkeys",juce::var(rows.primary));
+            if(!rows.shared.isEmpty())set(root,"sharedFxHotkeys",juce::var(rows.shared));
         }
         if(d.midiMappings.isObject())set(root,"midiMappings",d.midiMappings);
         if(!d.soundPadBank.isVoid())set(root,"soundPadBank",d.soundPadBank);
@@ -1148,27 +1148,18 @@ public:
         // Optional additive H1 field. Old .smix sessions decode unchanged.
         // Exact ChannelId ownership prevents rename/reorder/strip replacement
         // from silently retargeting an operator's global shortcut.
-        const auto hotkeys=get(root,"hotkeys");
-        if(!hotkeys.isVoid()) {
-            const auto* mappings=hotkeys.getArray();
-            if(!mappings || mappings->size()>128)return false;
-            std::set<juce::String> ids;
-            std::set<std::pair<int,int>> chords;
-            for(const auto& entry:*mappings) {
-                armix::hotkey::Mapping mapping;
-                if(!armix::hotkey::Registry::decode(entry,mapping) ||
-                   mapping.scope!="SESSION" || mapping.sessionId!=doc.id ||
-                   !ids.insert(mapping.id).second ||
-                   !chords.emplace(mapping.vk,mapping.modifiers).second)return false;
+        const auto hotkeys=get(root,"hotkeys"),sharedHotkeys=get(root,"sharedFxHotkeys");
+        if(!hotkeys.isVoid()||!sharedHotkeys.isVoid()) {
+            std::vector<armix::hotkey::Mapping> rows;
+            if(!armix::hotkey::Registry::decodeRows(hotkeys,sharedHotkeys,128,rows))return false;
+            for(const auto& mapping:rows) {
                 std::uint64_t channelId=0;
-                // A removed channel retains an inert stable-id shortcut so
-                // the operator can explicitly remap/delete it. Reject
-                // malformed IDs, never rebind to the same strip ordinal.
-                if(!parseDecimal(juce::var(mapping.channelId),channelId) ||
-                   juce::String(std::to_string(channelId))!=mapping.channelId)
-                    return false;
-                doc.hotkeys.push_back(std::move(mapping));
+                // A removed channel retains an inert stable-id shortcut.
+                if(mapping.scope!="SESSION"||mapping.sessionId!=doc.id||
+                   !parseDecimal(juce::var(mapping.channelId),channelId)||
+                   juce::String(std::to_string(channelId))!=mapping.channelId)return false;
             }
+            doc.hotkeys=std::move(rows);
         }
         const auto midi=get(root,"midiMappings");
         if(!midi.isVoid()){
