@@ -55,7 +55,7 @@ public:
         time_=0;revision_=0;controlCount_=0;period_=0;correction_=0;noteAge_=0;targetNote_=-1;wasVoiced_=false;
         noteDecision_.reset();unvoicedTicks_=0;leadActivity_.reset();leadActive_=false;
         glideAnchor_=0;glideHolding_=false;
-        timedIntent_.reset();timedGlide_=0;cachedHz_=cachedMidi_=0;
+        timedIntent_.reset();timedGlide_=0;cachedHz_=cachedMidi_=0;periodConflict_=false;
         telemetry_={};histogram_={};learning_=false;pendingMidi_=false;plans_={};drains_={};heldMotion_=0;
         params_=PreviewPort().capture();
         if constexpr(!Creative){params_[index(Param::fxOn)]=0;params_[index(Param::play)]=0;}
@@ -141,6 +141,7 @@ private:
         const bool voiced=o.hz>0&&o.confidence>=.84f;
         telemetry_.voiced=voiced;telemetry_.inputHz=voiced?o.hz:0;telemetry_.confidence=o.confidence;
         if(!voiced){
+            periodConflict_=false;
             noteDecision_.interrupt();
             if constexpr(TimedIntent){timedIntent_.interrupt();timedGlide_=0;}
             if constexpr(Transitions)glideHolding_=false;
@@ -206,6 +207,22 @@ private:
                 desired*=.15f+.85f*u*u*(3.f-2.f*u);
             }
         }
+        if constexpr(BoundaryGuard){
+            // A stale musical target and a suddenly different detected
+            // period must not drive a multi-semitone automatic pitch shift.
+            // Respect explicitly sparse scales: compare against the closest
+            // legal note, not a fixed chromatic ceiling. Glides within the
+            // normal local tuning range retain their existing trajectory.
+            periodConflict_=false;
+            if(advanced_&&enabled(Param::tune)){
+                const float distance=std::abs(midi-static_cast<float>(target));
+                if(distance>1.5f){
+                    const float nearest=std::abs(midi-static_cast<float>(nearestNote(midi,noteMask_)));
+                    periodConflict_=distance>nearest+1.25f;
+                }
+                if(periodConflict_)desired=0.f;
+            }
+        }
         const float tau=get(Param::retune)*.001f+.001f+(advanced_?.025f:.12f)*sustain;
         const float a=1.f-std::exp(-static_cast<float>(controlPeriod_/rate_)/tau);
         correction_+=a*(desired-correction_);
@@ -256,6 +273,7 @@ private:
         VoicePlan p{};p.resonance=resonance;
         p.delay=static_cast<float>(latency_)+(voice==2?static_cast<float>(rate_*.006):0.f);
         if(!telemetry_.voiced||period_<8.f||period_>3200.f)return p;
+        if constexpr(BoundaryGuard)if(periodConflict_)return p;
         if(voice==0&&enabled(Param::tune)){
             if(!leadActive_)return p;
         }else if(voice!=2&&std::abs(semitones)<.002f&&std::abs(resonance-1.f)<.002f)return p;
@@ -439,7 +457,7 @@ private:
     [[no_unique_address]] std::conditional_t<TimedIntent,TimedNoteIntent,NoTimedIntent> timedIntent_;
     float timedGlide_=0,cachedHz_=0,cachedMidi_=0;
     unsigned unvoicedTicks_=0;
-    LeadActivity leadActivity_;bool leadActive_=false;
+    LeadActivity leadActivity_;bool leadActive_=false,periodConflict_=false;
     Smooth wet_,gain_,motionAmount_;
 };
 using Engine=EngineCore<true>; // Compatibility product: existing ID and state.
