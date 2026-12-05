@@ -6,6 +6,7 @@
 #include "PresetFiles.h"
 #include "SessionProfile.h"
 #include "MeterMailbox.h"
+#include "PitchDisplay.h"
 #include "dsp/NoteDecision.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <functional>
@@ -213,12 +214,11 @@ public:
     void setLive(bool value){live=value;repaint();}
     void setProfileControls(bool value){profileControls=value;repaint();}
     void setMeter(MeterFrame value){
-        meter=value;
-        if(!value.active){history={};historyCount=historyNext=0;}
-        else{history[historyNext]=value;historyNext=(historyNext+1)%history.size();historyCount=std::min(historyCount+1,history.size());}
+        if(!value.active&&!meter.active&&history.size()==0)return;
+        meter=value;history.push(value);
         repaint(198,90,464,188);repaint(675,50,158,27);
     }
-    std::size_t displayedFrames()const noexcept{return historyCount;}
+    std::size_t displayedFrames()const noexcept{return history.size();}
     void paint(Graphics& g) override {
         const auto sx=getWidth()/860.f,sy=getHeight()/510.f;g.addTransform(AffineTransform::scale(sx,sy));
         auto plate=[&](Rectangle<float> r,uint32_t top,uint32_t bottom,float rad){g.setGradientFill(ColourGradient(colour(top),0,r.getY(),colour(bottom),0,r.getBottom(),false));g.fillRoundedRectangle(r,rad);};
@@ -276,7 +276,7 @@ public:
         g.setColour(sub);g.setFont(Font(FontOptions(9.f)));
         g.drawText(live?(meter.active?(meter.limited?"LIMIT":"LIVE"):"STANDBY"):"OFFLINE",570,103,75,13,Justification::centredRight);
         g.drawText(meter.voiced?"IN "+String(meter.hz,1)+" Hz":"IN -- Hz",216,240,100,15,Justification::centredLeft);
-        g.drawText(meter.voiced?"CORR "+String(meter.correction,0)+" ct":"CORR -- ct",555,240,90,15,Justification::centredRight);
+        g.drawText(meter.voiced&&meter.correctionEnabled?"CMD "+String(meter.correction,0)+" ct":"CMD -- ct",555,240,90,15,Justification::centredRight);
         g.setFont(Font(FontOptions(10.f)));g.drawText("TARGET NOTE",216,103,100,15,Justification::centredLeft);
         g.setColour(cyan);g.setFont(Font(FontOptions(36.f)));g.drawText(meter.voiced&&meter.note>=0?noteNames()[meter.note%12]+String(meter.note/12-1):glyph(0x2014),216,136,125,56,Justification::centredLeft);
         drawPitchHistory(g);
@@ -292,46 +292,61 @@ public:
     }
 private:
     void drawPitchHistory(Graphics& g)const{
-        const Rectangle<float> graph(352,128,290,90);
-        const Rectangle<float> energy(352,222,290,12);
+        const Rectangle<float> graph(352,128,290,106);
         g.setColour(colour(0x06151b).withAlpha(.48f));g.fillRoundedRectangle(graph,3);
-        for(int i=0;i<=4;++i){const float y=graph.getY()+graph.getHeight()*i/4.f;g.setColour(sub.withAlpha(i==2?.22f:.09f));g.drawLine(graph.getX(),y,graph.getRight(),y,.7f);}
-        for(int i=1;i<6;++i){const float x=graph.getX()+graph.getWidth()*i/6.f;g.setColour(sub.withAlpha(.08f));g.drawLine(x,graph.getY(),x,graph.getBottom(),.6f);}
-        const auto frameAt=[&](std::size_t i)->const MeterFrame&{return history[(historyNext+history.size()-historyCount+i)%history.size()];};
-        const auto voiced=[](const MeterFrame& f){return f.voiced&&std::isfinite(f.hz)&&f.hz>0&&f.note>=0&&f.note<=127;};
-        float lo=128.f,hi=0.f;bool hasPitch=false;
-        for(std::size_t i=0;i<historyCount;++i){const auto& f=frameAt(i);if(!voiced(f))continue;
-            const float p=69.f+12.f*std::log2(f.hz/440.f);lo=std::min({lo,p,static_cast<float>(f.note)});hi=std::max({hi,p,static_cast<float>(f.note)});hasPitch=true;}
-        if(hasPitch){const float centre=(lo+hi)*.5f;const float radius=std::max(3.f,(hi-lo)*.5f+1.f);lo=centre-radius;hi=centre+radius;}
-        const auto yFor=[&](float p){return graph.getBottom()-graph.getHeight()*std::clamp((p-lo)/std::max(1.f,hi-lo),0.f,1.f);};
-        Path inputPath,targetPath;bool previous=false;float previousY=0;
-        for(std::size_t i=0;i<historyCount;++i){
-            const auto& f=frameAt(i);
-            const float x=graph.getX()+graph.getWidth()*static_cast<float>(history.size()-historyCount+i)/static_cast<float>(history.size()-1);
-            const float in=std::clamp((20.f*std::log10(std::max(.001f,f.input))+60.f)/60.f,0.f,1.f);
-            const float out=std::clamp((20.f*std::log10(std::max(.001f,f.output))+60.f)/60.f,0.f,1.f);
-            g.setColour(cyan.withAlpha(.45f));g.drawLine(x,energy.getCentreY(),x,energy.getCentreY()-in*5.f,1.5f);
-            g.setColour(violet.withAlpha(.40f));g.drawLine(x,energy.getCentreY(),x,energy.getCentreY()+out*5.f,1.5f);
-            if(!voiced(f)){previous=false;continue;}
-            const float iy=yFor(69.f+12.f*std::log2(f.hz/440.f)),ty=yFor(static_cast<float>(f.note));
-            if(previous){inputPath.lineTo(x,iy);targetPath.lineTo(x,previousY);targetPath.lineTo(x,ty);}
-            else{inputPath.startNewSubPath(x,iy);inputPath.lineTo(x+.1f,iy);targetPath.startNewSubPath(x,ty);targetPath.lineTo(x+.1f,ty);}
-            previous=true;previousY=ty;
+        for(int i=1;i<4;++i){const float y=graph.getY()+graph.getHeight()*i/4.f;g.setColour(sub.withAlpha(.10f));g.drawLine(graph.getX(),y,graph.getRight(),y,.7f);}
+        const auto xFor=[&](std::size_t i){return graph.getX()+graph.getWidth()*static_cast<float>(PitchDisplay::capacity-history.size()+i)/static_cast<float>(PitchDisplay::capacity-1);};
+        const auto yFor=[&](float p){return graph.getBottom()-graph.getHeight()*std::clamp((p-history.low())/(history.high()-history.low()),0.f,1.f);};
+        Path inputPath,targetPath,commandPath,glowPath,gapPath;
+        for(std::size_t i=1;i<history.size();++i){
+            const auto& a=history.at(i-1);const auto& b=history.at(i);
+            if(a.valid&&b.valid){
+                const float x0=xFor(i-1),x1=xFor(i);
+                const auto segment=[&](Path& p,float y0,float y1,bool join){
+                    if(!join)p.startNewSubPath(x0,y0);
+                    p.lineTo(x1,y1);
+                };
+                const bool join=i>1&&history.at(i-2).valid;
+                segment(inputPath,yFor(a.input),yFor(b.input),join);
+                if(!join)targetPath.startNewSubPath(x0,yFor(a.target));
+                targetPath.lineTo(x1,yFor(a.target));targetPath.lineTo(x1,yFor(b.target));
+                if(a.commandEnabled&&b.commandEnabled){
+                    const bool prior=join&&history.at(i-2).commandEnabled;
+                    segment(commandPath,yFor(a.command),yFor(b.command),prior);
+                    if(a.correcting||b.correcting){
+                        const bool priorGlow=prior&&(history.at(i-2).correcting||a.correcting);
+                        segment(glowPath,yFor(a.command),yFor(b.command),priorGlow);
+                    }
+                }
+            }else if(history.bridges(i)){
+                // One isolated missing observation only. Dim inferred line,
+                // no measured points inserted, no correction glow in the gap.
+                const auto& c=history.at(i+1);
+                gapPath.startNewSubPath(xFor(i-1),yFor(a.input));gapPath.lineTo(xFor(i+1),yFor(c.input));
+            }
         }
         {Graphics::ScopedSaveState clipped(g);g.reduceClipRegion(graph.toNearestInt());
-        g.setColour(violet.withAlpha(.66f));g.strokePath(targetPath,PathStrokeType(1.f));
-        g.setColour(cyan.withAlpha(.12f));g.strokePath(inputPath,PathStrokeType(6.f,PathStrokeType::curved,PathStrokeType::rounded));
-        g.setColour(colour(0xa4e8e3));g.strokePath(inputPath,PathStrokeType(1.6f,PathStrokeType::curved,PathStrokeType::rounded));}
+        g.setColour(violet.withAlpha(.42f));g.strokePath(targetPath,PathStrokeType(1.f));
+        g.setColour(colour(0x8dc9c3).withAlpha(.72f));g.strokePath(inputPath,PathStrokeType(1.25f,PathStrokeType::curved,PathStrokeType::rounded));
+        g.setColour(colour(0x8dc9c3).withAlpha(.30f));g.strokePath(gapPath,PathStrokeType(1.25f));
+        // Two vector strokes, no blur filter, offscreen surface or GPU effect.
+        g.setColour(cyan.withAlpha(.10f));g.strokePath(glowPath,PathStrokeType(5.f,PathStrokeType::curved,PathStrokeType::rounded));
+        g.setColour(cyan.withAlpha(.20f));g.strokePath(glowPath,PathStrokeType(2.8f,PathStrokeType::curved,PathStrokeType::rounded));
+        g.setColour(cyan.withAlpha(.92f));g.strokePath(commandPath,PathStrokeType(1.45f,PathStrokeType::curved,PathStrokeType::rounded));
+        if(history.size()>0){const auto& p=history.at(history.size()-1);if(p.valid){
+            const float x=graph.getRight()-1.f,y=yFor(p.commandEnabled?p.command:p.input);
+            g.setColour(p.correcting?cyan:colour(0x8dc9c3));g.fillEllipse(x-1.8f,y-1.8f,3.6f,3.6f);
+        }}}
         g.setFont(Font(FontOptions(9.f)));g.setColour(sub);
         if(!meter.voiced)g.drawText(!live?"OFFLINE":!meter.active?"STANDBY":meter.input>.001f?"UNVOICED / NO PITCH LOCK":"WAITING FOR INPUT",graph.toNearestInt(),Justification::centred);
-        g.setColour(cyan);g.drawText("IN",352,112,32,13,Justification::centredLeft);
-        g.setColour(violet);g.drawText("TARGET",390,112,70,13,Justification::centredLeft);
-        g.setColour(sub);g.drawText("PITCH HISTORY / 2.4 s",478,112,164,13,Justification::centredRight);
+        g.setColour(colour(0x8dc9c3));g.drawText("IN",352,112,24,13,Justification::centredLeft);
+        g.setColour(cyan);g.drawText("CMD",380,112,32,13,Justification::centredLeft);
+        g.setColour(violet);g.drawText("TARGET",416,112,52,13,Justification::centredLeft);
+        g.setColour(sub);g.drawText("PITCH TRACE",492,112,150,13,Justification::centredRight);
     }
     bool motion=false,live=false,profileControls=false;MeterFrame meter{};
     Image texture;
-    std::array<MeterFrame,72> history{};
-    std::size_t historyCount=0,historyNext=0;
+    PitchDisplay history;
 };
 class Editor final : public Component,private Timer {
 public:
@@ -339,7 +354,7 @@ public:
                     const ProfileSelection* profiles=nullptr,std::function<void(unsigned)> requestProfile={}):
         vm(p),storage(files),otherBank(p.capture()),meterSource(meters),profiles_(profiles),requestProfile_(std::move(requestProfile)) {
         chassis.setLive(meters!=nullptr);
-        owned.reserve(112);placements.reserve(112);bindings.reserve(72);efx.reserve(48);motion.reserve(24);
+        owned.reserve(124);placements.reserve(124);bindings.reserve(84);efx.reserve(48);motion.reserve(24);
         setLookAndFeel(&look);setOpaque(true);addAndMakeVisible(canvas);canvas.addAndMakeVisible(chassis);
         buildPresetHeader();
         label("INPUT TYPE",16,43,120);label("KEY",144,43,56);label("SCALE",208,43,87);
@@ -374,9 +389,21 @@ public:
         motion.push_back(&label("RATE",674,332,72,true));motion.push_back(&label("GATE",752,332,73,true));motion.push_back(&label("MIX",674,377,72,true));
         const auto notes=noteNames();
         constexpr int whiteNotes[]{0,2,4,5,7,9,11};
-        for(unsigned i=0;i<7;++i){auto& b=button(offset(Param::note0,static_cast<unsigned>(whiteNotes[i])),notes[whiteNotes[i]],{189+69*static_cast<int>(i),451,69,43});b.getProperties().set("optical","white");piano[whiteNotes[i]]=&b;b.setTooltip("Toggle permitted correction note");}
         constexpr int blackNotes[]{1,3,6,8,10}, slots[]{1,2,4,5,6};
-        for(unsigned i=0;i<5;++i){auto& b=button(offset(Param::note0,static_cast<unsigned>(blackNotes[i])),notes[blackNotes[i]],{189+69*slots[i]-24,451,48,27});b.getProperties().set("optical","black");piano[blackNotes[i]]=&b;b.setTooltip("Toggle permitted correction note");}
+        const auto key=[&](int octave,int pc,bool black,Rectangle<int> bounds){
+            const auto id=offset(Param::note0,static_cast<unsigned>(pc));
+            auto& b=button(id,notes[pc],bounds);
+            // Keep all twelve original control IDs on the upper octave.
+            // Lower duplicates share the same canonical param, never a second mask.
+            if(octave==0)b.setComponentID("register.lower."+b.getComponentID());
+            b.getProperties().set("optical",black?"black":"white");
+            piano[static_cast<std::size_t>(12*octave+pc)]=&b;
+        };
+        for(int oct=0;oct<2;++oct)for(int i=0;i<7;++i)
+            key(oct,whiteNotes[i],false,{189+roundToInt((oct*7+i)*34.5f),451,34,43});
+        for(int oct=0;oct<2;++oct)for(int i=0;i<5;++i)
+            key(oct,blackNotes[i],true,{189+roundToInt((oct*7+slots[i])*34.5f)-12,451,24,27});
+        refreshRegisterLabels();
         if(profiles_&&requestProfile_){
             chassis.setProfileControls(true);
             auto& choice=own<ComboBox>({16,452,164,22});profileChoice_=&choice;
@@ -421,10 +448,15 @@ public:
     void presentMeter(MeterFrame next){
         chassis.setMeter(next);
         const bool voiced=next.active&&next.voiced&&std::isfinite(next.hz)&&next.hz>0&&next.note>=0&&next.note<=127;
-        const int input=inputDisplay_.update(voiced?(roundToInt(69.f+12.f*std::log2(next.hz/440.f))%12+12)%12:-1,next.active);
-        const int target=targetDisplay_.update(voiced?next.note%12:-1,next.active);
-        for(int n=0;n<12;++n)if(auto* b=piano[static_cast<std::size_t>(n)]){
-            const bool a=input==n,t=target==n;
+        const int input=inputDisplay_.update(voiced?PitchRegister::midi(next.hz):-1,next.active);
+        const int target=targetDisplay_.update(voiced?next.note:-1,next.active);
+        if(register_.follow(target>=0?target:input)){
+            refreshRegisterLabels();
+            // Never leave a light at its old absolute pitch after a bank shift.
+            for(auto* b:piano)if(b){auto& p=b->getProperties();p.set("inputLight",0.f);p.set("targetLight",0.f);b->repaint();}
+        }
+        for(int n=0;n<PitchRegister::keys;++n)if(auto* b=piano[static_cast<std::size_t>(n)]){
+            const bool a=register_.slot(input)==n,t=register_.slot(target)==n;
             auto& props=b->getProperties();
             const auto approach=[&](const char* id,bool on){
                 const float old=static_cast<float>(props.getWithDefault(id,0.f));
@@ -439,9 +471,19 @@ public:
         }
     }
     std::size_t displayedMeterFrames()const noexcept{return chassis.displayedFrames();}
+    int displayedRegisterBase()const noexcept{return register_.base();}
     void removeCreative(unsigned algorithm){applyTopology(removeFx(static_cast<unsigned>(vm.value(Param::fxOrder)),algorithm));}
     void installCreative(unsigned slot,unsigned algorithm){applyTopology(replaceFx(static_cast<unsigned>(vm.value(Param::fxOrder)),slot,algorithm));}
 private:
+    void refreshRegisterLabels(){
+        const auto names=noteNames();
+        for(int i=0;i<PitchRegister::keys;++i)if(auto* b=piano[static_cast<std::size_t>(i)]){
+            const int midi=register_.base()+i;const auto name=names[i%12]+String(midi/12-1);
+            b->setButtonText(i%12==0?name:names[i%12]);
+            b->setTooltip(name+" / Toggle pitch class across all octaves");
+            b->setEnabled(midi<=127);
+        }
+    }
     struct Binding { Param id;std::function<void(float)> update; };
     template<class T> T& own(Rectangle<int> r) {
         auto item=std::make_unique<T>();auto& c=*item;canvas.addAndMakeVisible(c);placements.push_back({&c,r});owned.push_back(std::move(item));return c;
@@ -760,7 +802,8 @@ private:
     Component* insertion=nullptr;
     ImageComponent dragGhost;Rectangle<int> ghostOrigin{};
     TextButton* fxMaster=nullptr;
-    std::array<TextButton*,12> piano{};
+    std::array<TextButton*,PitchRegister::keys> piano{};
+    PitchRegister register_;
     dsp::DisplayNote inputDisplay_,targetDisplay_;
     struct FxWidgets {TextButton* select=nullptr;TextButton* power=nullptr;Slider* mix=nullptr;FxDragHandle* handle=nullptr;TextButton* menu=nullptr;};
     std::array<FxWidgets,7> fxWidgets{};

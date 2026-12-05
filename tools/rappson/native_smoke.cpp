@@ -120,13 +120,27 @@ int main() {
            !keyCombo||keyCombo->getItemText(3)!=juce::String("E")+juce::String::charToString(0x266d)),30);
         // Real editor telemetry, independent of note enable/automation state.
         const auto maskBefore=p.capture();
-        editor.presentMeter({440.f,0.f,.2f,.2f,69,0,true,false,true});
+        editor.presentMeter({440.f,24.f,.2f,.2f,69,0,true,false,true,true});
         auto* aKey=editor.control("scale.a");
         REQUIRE_OR_FAIL(aKey&&static_cast<bool>(aKey->getProperties().getWithDefault("liveTarget",false))&&editor.displayedMeterFrames()==1&&p.capture()==maskBefore,63);
+        auto* lowerA=dynamic_cast<juce::TextButton*>(editor.control("register.lower.scale.a"));
+        REQUIRE_OR_FAIL(lowerA&&!static_cast<bool>(lowerA->getProperties().getWithDefault("liveTarget",false)),73);
+        auto* upperA=dynamic_cast<juce::TextButton*>(aKey);
+        REQUIRE_OR_FAIL(upperA&&lowerA->getToggleState()==upperA->getToggleState(),74);
+        lowerA->setToggleState(!lowerA->getToggleState(),juce::dontSendNotification);lowerA->onClick();
+        REQUIRE_OR_FAIL(lowerA->getToggleState()==upperA->getToggleState(),75);
+        lowerA->setToggleState(!lowerA->getToggleState(),juce::dontSendNotification);lowerA->onClick();
+        REQUIRE_OR_FAIL(p.capture()==maskBefore,76);
         editor.presentMeter({466.16f,0.f,.2f,.2f,70,0,true,false,true});
         REQUIRE_OR_FAIL(static_cast<bool>(aKey->getProperties().getWithDefault("liveTarget",false)),65);
         editor.presentMeter({});
         REQUIRE_OR_FAIL(!static_cast<bool>(aKey->getProperties().getWithDefault("liveTarget",false))&&editor.displayedMeterFrames()==0,64);
+        editor.presentMeter({110.f,12.f,.2f,.2f,45,0,true,false,true,true});
+        REQUIRE_OR_FAIL(editor.displayedRegisterBase()==36&&static_cast<bool>(lowerA->getProperties().getWithDefault("liveTarget",false)),77);
+        editor.presentMeter({880.f,-22.f,.2f,.2f,81,0,true,false,true,true});
+        editor.presentMeter({880.f,-22.f,.2f,.2f,81,0,true,false,true,true});
+        REQUIRE_OR_FAIL(editor.displayedRegisterBase()==60&&static_cast<bool>(aKey->getProperties().getWithDefault("liveTarget",false)),78);
+        editor.presentMeter({});
         motion->onClick();REQUIRE_OR_FAIL(!(xy->isVisible()||!motion->getToggleState()),15);
         auto* pattern=dynamic_cast<juce::TextButton*>(editor.control("motion.pattern.next"));
         REQUIRE_OR_FAIL(!(!pattern),31);
@@ -190,7 +204,7 @@ int main() {
             }
             engine->processPrepared(pcm.data(),nullptr,static_cast<int>(pcm.size()));
             const auto& t=engine->telemetry();if(t.voiced)++voiced;
-            mailbox.publish({t.inputHz,t.correctionCents,t.inputPeak,t.outputPeak,t.targetNote,t.motionStep,t.voiced,t.limited,true});
+            mailbox.publish({t.inputHz,t.correctionCents,t.inputPeak,t.outputPeak,t.targetNote,t.motionStep,t.voiced,t.limited,true,true});
             rappson::MeterFrame observed{};REQUIRE_OR_FAIL(mailbox.read(observed,revision),67);editor.presentMeter(observed);
         }
         REQUIRE_OR_FAIL(voiced>=60&&editor.displayedMeterFrames()==72,68);

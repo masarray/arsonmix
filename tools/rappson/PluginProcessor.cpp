@@ -102,8 +102,11 @@ private:
         meterCountdown_-=n;
         if(meterCountdown_<=0){
             const auto& t=engine_.telemetry();
-            meters_.publish({t.inputHz,t.correctionCents,t.inputPeak,t.outputPeak,t.targetNote,t.motionStep,t.voiced,t.limited,true});
-            meterCountdown_=meterPeriod_;
+            const bool correctionEnabled=s[index(Param::tune)]>.5f&&s[index(Param::bypass)]<.5f&&s[index(Param::mix)]>.01f;
+            meters_.publish({t.inputHz,t.correctionCents,t.inputPeak,t.outputPeak,t.targetNote,t.motionStep,t.voiced,t.limited,true,correctionEnabled});
+            // Keep the nominal cadence across non-divisor host block sizes.
+            // At most one publication per block; no fabricated intermediate frames.
+            meterCountdown_+=((-meterCountdown_)/meterPeriod_+1)*meterPeriod_;
         }
     }
     class PluginEditor final:public juce::AudioProcessorEditor {

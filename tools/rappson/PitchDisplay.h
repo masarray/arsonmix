@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#pragma once
+#include "MeterMailbox.h"
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+namespace rappson {
+// Message-thread only. Absolute MIDI register, separate from the canonical
+// 12-pitch-class scale mask. Never changes the detector or DSP target.
+class PitchRegister final {
+public:
+    static constexpr int keys=24,initialBase=48;
+    int base() const noexcept{return base_;}
+    bool follow(int note) noexcept {
+        if(note<0||note>127)return false;
+        int next=base_;
+        if(note<base_)next=(note/12)*12;
+        else if(note>=base_+keys)next=(note/12)*12-12;
+        next=std::clamp(next,0,108);
+        const bool changed=next!=base_;base_=next;return changed;
+    }
+    int slot(int note) const noexcept{return note>=base_&&note<base_+keys&&note<=127?note-base_:-1;}
+    static int midi(float hz) noexcept {
+        if(!std::isfinite(hz)||hz<=0)return -1;
+        const float p=69.f+12.f*std::log2(hz/440.f);
+        return std::isfinite(p)&&p>=-.5f&&p<127.5f?static_cast<int>(std::lround(p)):-1;
+    }
+private:
+    int base_=initialBase;
+};
+// Bounded history at the existing meter publication cadence. A short,
+// energetic confidence gap may be bridged for display only, dimmed and never
+// treated as measured pitch. Silence and multi-frame gaps are not bridged.
+class PitchDisplay final {
+public:
+    static constexpr std::size_t capacity=72;
+    struct Point {
+        float input=0,target=0,command=0;
+        bool valid=false,bridgeable=false,correcting=false,commandEnabled=false;
+    };
+    void push(const MeterFrame& f) noexcept {
+        if(!f.active){next_=count_=quiet_=0;lo_=48.f;hi_=60.f;return;}
+        Point p{};p.bridgeable=std::isfinite(f.input)&&f.input>.002f;
+        if(f.voiced&&PitchRegister::midi(f.hz)>=0&&f.note>=0&&f.note<=127){
+            p.input=69.f+12.f*std::log2(f.hz/440.f);p.target=static_cast<float>(f.note);
+            const float c=std::isfinite(f.correction)?std::clamp(f.correction,-1200.f,1200.f):0.f;
+            p.commandEnabled=f.correctionEnabled;
+            p.command=p.input+(p.commandEnabled?c*.01f:0.f);
+            p.correcting=p.commandEnabled&&std::abs(c)>=3.f;p.valid=true;
+        }
+        ring_[next_]=p;next_=(next_+1)%capacity;count_=std::min(count_+1,capacity);
+        updateRange();
+    }
+    std::size_t size()const noexcept{return count_;}
+    const Point& at(std::size_t i) const noexcept{return ring_[(next_+capacity-count_+i)%capacity];}
+    bool bridges(std::size_t i) const noexcept {
+        if(i==0||i+1>=count_)return false;
+        const auto& p=at(i);const auto& a=at(i-1);const auto& b=at(i+1);
+        return !p.valid&&p.bridgeable&&a.valid&&b.valid&&
+            std::abs(a.input-b.input)<=1.5f&&std::abs(a.target-b.target)<=1.f;
+    }
+    float low()const noexcept{return lo_;}
+    float high()const noexcept{return hi_;}
+private:
+    void updateRange() noexcept {
+        float lo=128.f,hi=-1.f;
+        for(std::size_t i=0;i<count_;++i){const auto& p=at(i);if(!p.valid)continue;
+            lo=std::min({lo,p.input,p.target,p.command});hi=std::max({hi,p.input,p.target,p.command});}
+        if(hi<lo)return;
+        const float span=std::max(8.f,std::ceil(hi-lo+2.f));
+        const float centre=std::round((lo+hi)*.5f);
+        // Reframe only when needed; shrink only after a sustained narrow range.
+        if(lo<lo_+.5f||hi>hi_-.5f||(hi_-lo_>span+4.f&&++quiet_>=24u)){
+            lo_=centre-span*.5f;hi_=centre+span*.5f;quiet_=0;
+        }else if(hi_-lo_<=span+4.f)quiet_=0;
+    }
+    std::array<Point,capacity> ring_{};
+    std::size_t next_=0,count_=0;unsigned quiet_=0;float lo_=48.f,hi_=60.f;
+};
+}
