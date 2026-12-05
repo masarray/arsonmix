@@ -1,17 +1,54 @@
 name: RappSon Smart Windows FIELD and qualification
 on:
-  push:
-    branches: [rappson/m6-lean-vocal]
-    paths:
-      - 'tools/rappson/**'
-      - '.github/workflows/rappson-smart-windows.yml'
+  workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: 'Exact merged main commit SHA to build'
+        required: true
+        type: string
+      admitted_sha:
+        description: 'Exact protected PR HEAD with successful PCM and M7B FAST admission'
+        required: true
+        type: string
 permissions:
   contents: read
+  actions: read
+  statuses: read
 concurrency:
-  group: rappson-smart-windows
-  cancel-in-progress: true
+  group: rappson-smart-windows-${{ inputs.expected_sha }}
+  cancel-in-progress: false
 jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Owner-authorized exact source and admission proof
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED: ${{ inputs.expected_sha }}
+          ADMITTED: ${{ inputs.admitted_sha }}
+          ACTOR: ${{ github.actor }}
+          OWNER: ${{ github.repository_owner }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$ACTOR" = "$OWNER"
+          test "$GITHUB_REF" = refs/heads/main
+          [[ "$EXPECTED" =~ ^[0-9a-f]{40}$ && "$ADMITTED" =~ ^[0-9a-f]{40}$ ]]
+          test "$EXPECTED" = "$GITHUB_SHA"
+          # A protected merge commit may differ in SHA but must have the
+          # identical admitted source tree; never package a stale PR tree.
+          actual_tree=$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$EXPECTED" --jq .tree.sha)
+          admitted_tree=$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$ADMITTED" --jq .tree.sha)
+          test -n "$actual_tree"
+          test "$actual_tree" = "$admitted_tree"
+          gh api "repos/$GITHUB_REPOSITORY/commits/$ADMITTED/status" | jq -e '([.statuses[] | select(.context == "ArSonMix / Required CI Merge Gate")] | length == 1) and ([.statuses[] | select(.context == "ArSonMix / Required CI Merge Gate")][0].state == "success")'
+          for workflow in rappson-m7b9-fast.yml rappson-m7b-fast.yml; do
+            gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?head_sha=$ADMITTED&event=push&per_page=100" | jq -e --arg sha "$ADMITTED" '(.workflow_runs | length > 0) and (.workflow_runs[0] | .head_sha == $sha and .status == "completed" and .conclusion == "success")'
+          done
+          echo "FIELD_SOURCE_ADMITTED $EXPECTED $ADMITTED $actual_tree"
   native:
+    needs: preflight
     runs-on: windows-2022
     timeout-minutes: 55
     steps:
@@ -24,6 +61,14 @@ jobs:
           ref: 91ad83ae34a81e0833b1a2b0866f54846370ae53
           path: third_party/JUCE
           persist-credentials: false
+      - name: Verify exact checkout and selected Smart engine
+        env:
+          EXPECTED: ${{ inputs.expected_sha }}
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD).Trim() -ne $env:EXPECTED) { throw 'FIELD_SOURCE_SHA_MISMATCH' }
+          $processor = Get-Content tools/rappson/PluginProcessor.cpp -Raw
+          if ($processor -notmatch 'using ProductEngine=std::conditional_t<smartProduct,dsp::AccuracyFocusedEngine,dsp::Engine>;') { throw 'ADMITTED_SMART_ENGINE_NOT_SELECTED' }
       - name: Obtain pinned Doto Black font and OFL notice
         shell: pwsh
         run: |
@@ -68,11 +113,14 @@ jobs:
           Copy-Item rappson-licences smart-field/licences -Recurse
           $hash = (Get-FileHash $bin -Algorithm SHA256).Hash.ToLowerInvariant()
           if ((Get-FileHash 'smart-field/RappSon Smart.vst3/Contents/x86_64-win/RappSon Smart.vst3' -Algorithm SHA256).Hash.ToLowerInvariant() -ne $hash) { throw 'SMART_COPY_HASH_MISMATCH' }
-          @{sourceCommit=(git rev-parse HEAD).Trim();binarySha256=$hash;status='FIELD_TEST_ONLY';product='RappSon Smart';version='0.6.0'} | ConvertTo-Json | Set-Content smart-field/buildinfo.json
+          $cmake = Get-Content tools/rappson/CMakeLists.txt -Raw
+          $version = [regex]::Match($cmake,'juce_add_plugin\(RappSonSmart\s+VERSION\s+(\d+\.\d+\.\d+)')
+          if (!$version.Success) { throw 'SMART_VERSION_NOT_FOUND' }
+          @{sourceCommit=(git rev-parse HEAD).Trim();binarySha256=$hash;status='FIELD_TEST_ONLY';product='RappSon Smart';version=$version.Groups[1].Value} | ConvertTo-Json | Set-Content smart-field/buildinfo.json
           @('Install the complete RappSon Smart.vst3 bundle beside RappSon.vst3; do not overwrite the old plugin.', 'Separate component identity and state; create a new test Show, set key/scale manually, use 32ms Advanced first.', 'Do not use in a live show before physical approval. Full qualification is separate.', 'Profile selection applies on host reprepare. Fast12 is limited to supported F0 >=160 Hz.') | Set-Content smart-field/FIELD-README.txt
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: rappson-smart-v060-win-x64-field
+          name: rappson-smart-win-x64-field-${{ github.sha }}
           path: smart-field/
           if-no-files-found: error
       - name: Full focused native compile and component qualification
@@ -185,7 +233,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: ${{ !cancelled() && steps.native_compile.outcome == 'success' && steps.native_host.outcome == 'success' && steps.pluginval.outcome == 'success' && steps.sdk_validator.outcome == 'success' }}
         with:
-          name: rappson-smart-v060-win-x64-qualified
+          name: rappson-smart-win-x64-qualified-${{ github.sha }}
           path: |
             smart-field/
             smart-host-receipt.txt
