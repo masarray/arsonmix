@@ -15,6 +15,15 @@ export function parseReleaseCommand(body) {
     typeof body==='string'?body.trim():'');
   return m?{tag:m[1],sha:m[2],branch:'releases/alpha/'+m[1]}:null;
 }
+export function parseReleaseEscrowCommand(body) {
+  const first=/^\/arsonmix-(prepare|promote) (v\d+\.\d+\.\d+-alpha\.\d+|v0\.5\.0-beta\.1) ([0-9a-f]{40})(?: ([1-9]\d{0,15}))?$/.exec(
+    typeof body==='string'?body.trim():'');
+  if(!first||((first[1]==='promote')!==Boolean(first[4]))||
+     (first[4]&&!Number.isSafeInteger(Number(first[4]))))return null;
+  return {phase:first[1],tag:first[2],sha:first[3],branch:'releases/alpha/'+first[2],
+          ...(first[4]?{preparedRun:first[4]}:{})};
+}
+
 // One OS per explicitly requested milestone; no automatic platform matrix.
 export function parsePortCommand(body) {
   const m=/^\/arsonmix-port (linux|macos) ([a-zA-Z0-9][a-zA-Z0-9._/-]{0,94}) ([0-9a-f]{40})$/.exec(
@@ -66,7 +75,7 @@ async function verifyM9Admission(api, sha) {
 
 export async function releaseDispatch({event,api}) {
   if (!trustedReleaseComment(event)) return {kind:'ignored'};
-  const cmd=parseReleaseCommand(event.comment.body);
+  const cmd=parseReleaseCommand(event.comment.body)||parseReleaseEscrowCommand(event.comment.body);
   if (!cmd) return {kind:'ignored'};
   const ref=await api('/git/ref/heads/'+cmd.branch);
   if (ref?.ref!=='refs/heads/'+cmd.branch || ref?.object?.sha!==cmd.sha)
@@ -85,10 +94,16 @@ export async function releaseDispatch({event,api}) {
     if(chunk.length<100)break;
     if(page===10)throw Error('RELEASE_COMMENT_LIMIT');
   }
-  if(older.some(c=>c.id<event.comment.id && c.user?.login==='masarray'
-      && c.author_association==='OWNER'
-      && parseReleaseCommand(c.body)?.tag===cmd.tag))
-    return {kind:'skipped',reason:'earlier owner request for tag',...cmd};
+  const phase=cmd.phase||'ship';
+  const previous=older.filter(c=>c.id<event.comment.id&&c.user?.login==='masarray'&&
+        c.author_association==='OWNER').map(c=>parseReleaseCommand(c.body)||parseReleaseEscrowCommand(c.body))
+    .filter(x=>x?.tag===cmd.tag);
+  if(previous.some(x=>(x.phase||'ship')===phase&&
+       (phase==='ship'||(x.sha===cmd.sha&&x.preparedRun===cmd.preparedRun))))
+    return {kind:'skipped',reason:'earlier owner request for tag and phase',...cmd};
+  if((phase==='ship'&&previous.some(x=>x.phase==='prepare'))||
+     (phase!=='ship'&&previous.some(x=>!x.phase)))
+    throw Error('RELEASE_PHASE_CANNOT_MIX_SHIP_AND_ESCROW');
   try {
     await api('/releases/tags/'+cmd.tag);
     return {kind:'skipped',reason:'release already exists',...cmd};
@@ -97,7 +112,10 @@ export async function releaseDispatch({event,api}) {
   }
   const query='/actions/workflows/alpha-preview-publish.yml/runs?event=workflow_dispatch&branch='+
     encodeURIComponent(cmd.branch)+'&per_page=100';
-  const old=(await api(query)).workflow_runs||[];
+  const runs=(await api(query)).workflow_runs||[];
+  const title=x=>`ArSonMix protected release ${x} ${cmd.tag} ${cmd.sha}`;
+  const old=runs.filter(r=>r.display_title===title(phase)||
+    (phase==='ship'&&!['prepare','promote'].some(x=>r.display_title===title(x))));
   if(old.some(r=>r.head_sha===cmd.sha && r.conclusion==='success'))
     return {kind:'skipped',reason:'previously qualified',...cmd};
   if(old.some(r=>r.head_sha===cmd.sha && r.status!=='completed'))
@@ -123,8 +141,20 @@ export async function releaseDispatch({event,api}) {
         .includes('project(ARMixConsole VERSION '+version+' LANGUAGES'))
     throw Error('RELEASE_CMAKE_VERSION_PRECHECK');
   if(cmd.tag===M9_BETA)await verifyM9Admission(api,cmd.sha);
+  if(phase==='promote'){
+    const run=await api('/actions/runs/'+cmd.preparedRun);
+    if(run?.id!==Number(cmd.preparedRun)||run.display_title!==title('prepare')||
+      run.head_branch!==cmd.branch||run.head_sha!==cmd.sha||run.event!=='workflow_dispatch'||
+      run.status!=='completed'||run.conclusion!=='success'||
+      run.repository?.full_name!==REPO||run.head_repository?.full_name!==REPO||
+      !['.github/workflows/alpha-preview-publish.yml',
+        '.github/workflows/alpha-preview-publish.yml@refs/heads/'+cmd.branch].includes(run.path))
+      throw Error('RELEASE_WRONG_PREPARED_RUN');
+  }
   await api('/actions/workflows/alpha-preview-publish.yml/dispatches','POST',
-    {ref:cmd.branch, inputs:{release_tag:cmd.tag, expected_sha:cmd.sha}});
+    {ref:cmd.branch, inputs:{release_tag:cmd.tag, expected_sha:cmd.sha,
+      ...(cmd.phase?{phase:cmd.phase}:{}),
+      ...(cmd.preparedRun?{prepared_run_id:cmd.preparedRun}:{})}});
   return {kind:'dispatched',...cmd};
 }
 

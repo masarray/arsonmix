@@ -43,6 +43,9 @@ on:
       - 'tests/landing_page_download_contract_test.py'
       - 'tests/release_ci_dispatch_contract.test.mjs'
       - 'scripts/release_trust_manifest.py'
+      - 'scripts/release_candidate_escrow.py'
+      - 'scripts/seal_release_candidate_windows.ps1'
+      - 'tests/test_release_candidate_escrow.py'
       - 'tests/test_release_trust_manifest.py'
       - '.github/workflows/release-attestation-probe.yml'
       - '.github/workflows/release-control.yml'
@@ -87,6 +90,9 @@ on:
       - 'tests/landing_page_download_contract_test.py'
       - 'tests/release_ci_dispatch_contract.test.mjs'
       - 'scripts/release_trust_manifest.py'
+      - 'scripts/release_candidate_escrow.py'
+      - 'scripts/seal_release_candidate_windows.ps1'
+      - 'tests/test_release_candidate_escrow.py'
       - 'tests/test_release_trust_manifest.py'
       - '.github/workflows/release-attestation-probe.yml'
       - '.github/workflows/release-contracts.yml'
@@ -121,6 +127,7 @@ jobs:
           node --check scripts/release_ci_dispatch.mjs
           node --test tests/release_ci_dispatch_contract.test.mjs
           python -m unittest discover -s tests -p test_release_trust_manifest.py -v
+          python -m unittest discover -s tests -p test_release_candidate_escrow.py -v
           cmake --version
           python tests/test_m9_beta_qualification.py -v
           python scripts/build_approved_native_gui.py --out "$RUNNER_TEMP/m9-approved-gui"

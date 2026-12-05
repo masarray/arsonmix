@@ -1,4 +1,5 @@
 name: Publish verified ArSonMix Alpha Preview
+run-name: ArSonMix protected release ${{ inputs.phase || 'ship' }} ${{ inputs.release_tag }} ${{ inputs.expected_sha }}
 
 # Owner-comment dispatch only; no build on release candidate branch push.
 # No GitHub Release or tag is created unless every native and distribution gate passes.
@@ -13,6 +14,15 @@ on:
         type: string
         required: true
         description: Approved 40-character candidate commit
+      phase:
+        type: choice
+        options: [ship, prepare, promote]
+        default: ship
+        description: Prepare and promote use the same attested bytes; ordinary ship remains unchanged.
+      prepared_run_id:
+        type: string
+        default: ''
+        description: Exact successful prepare run ID; required only for promote.
 
 permissions:
   contents: read
@@ -24,7 +34,7 @@ concurrency:
 jobs:
   alpha:
     name: Windows x64 build and independently verify preview
-    if: github.repository == 'masarray/arsonmix'
+    if: github.repository == 'masarray/arsonmix' && inputs.phase != 'promote'
     runs-on: windows-2022
     timeout-minutes: ${{ inputs.release_tag == 'v0.5.0-beta.1' && 75 || 60 }}
     steps:
@@ -41,7 +51,17 @@ jobs:
           EXPECTED_SHA: ${{ inputs.expected_sha }}
           RELEASE_TAG: ${{ inputs.release_tag }}
           GH_TOKEN: ${{ github.token }}
+          RELEASE_PHASE: ${{ inputs.phase }}
+          PREPARED_RUN: ${{ inputs.prepared_run_id }}
+          PUBLISHER_CMS_CERT_DER_B64: ${{ vars.ARSONMIX_RELEASE_ESCROW_PUBLIC_CERT_DER_B64 }}
         run: |
+          if ($env:RELEASE_PHASE -cnotin @('', 'ship', 'prepare') -or $env:PREPARED_RUN) {
+            throw 'Unexpected compiler phase or prepare run input'
+          }
+          if ($env:RELEASE_PHASE -ceq 'prepare' -and
+              [string]::IsNullOrWhiteSpace($env:PUBLISHER_CMS_CERT_DER_B64)) {
+            throw 'Private preparation requires the approved publisher recipient'
+          }
           $tag = ($env:GITHUB_REF_NAME -split '/')[-1]
           if ($tag -ne $env:RELEASE_TAG -or $env:EXPECTED_SHA -notmatch '^[0-9a-f]{40}$') {
             throw "Release controller tag/SHA does not match branch and verified inputs"
@@ -295,6 +315,7 @@ jobs:
           python scripts/release_trust_manifest.py create --directory release --platform windows --tag $env:ARMIX_RELEASE_TAG --sha $env:GITHUB_SHA
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Transfer verified candidate to isolated publisher
+        if: inputs.phase != 'prepare'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: windows-release-${{ inputs.expected_sha }}
@@ -303,12 +324,50 @@ jobs:
           retention-days: 7
           compression-level: 0
 
+      - name: Encrypt exact final candidate to owner and isolated publisher
+        if: inputs.phase == 'prepare'
+        shell: pwsh
+        env:
+          PUBLISHER_CMS_CERT_DER_B64: ${{ vars.ARSONMIX_RELEASE_ESCROW_PUBLIC_CERT_DER_B64 }}
+        run: ./scripts/seal_release_candidate_windows.ps1
+      - name: Upload encrypted candidate and non-sensitive receipt only
+        if: inputs.phase == 'prepare'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: sealed-windows-candidate-${{ inputs.expected_sha }}
+          path: |
+            escrow/candidate.cms
+            escrow/candidate-receipt.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  seal-proof:
+    name: Attest prepared ciphertext (no public release)
+    needs: alpha
+    if: github.repository == 'masarray/arsonmix' && inputs.phase == 'prepare'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: sealed-windows-candidate-${{ inputs.expected_sha }}
+          path: escrow
+      - uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a
+        with:
+          subject-path: 'escrow/*'
+
   publish:
     name: Attest and publish exact Windows release (no compiler)
     needs: alpha
-    if: github.repository == 'masarray/arsonmix'
+    if: ${{ !cancelled() && github.repository == 'masarray/arsonmix' && ((needs.alpha.result == 'success' && (inputs.phase == '' || inputs.phase == 'ship')) || (needs.alpha.result == 'skipped' && inputs.phase == 'promote')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    environment: arsonmix-windows-publication
     permissions:
       contents: write
       actions: write
@@ -323,6 +382,7 @@ jobs:
           ref: ${{ inputs.expected_sha }}
           persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        if: inputs.phase != 'promote'
         with:
           name: windows-release-${{ inputs.expected_sha }}
           path: release
@@ -335,6 +395,47 @@ jobs:
           test "$GITHUB_REF" = "refs/heads/releases/alpha/$RELEASE_TAG"
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           test "$(git ls-remote origin "$GITHUB_REF" | cut -f1)" = "$SOURCE_SHA"
+      - name: Validate successful exact preparation run before restoring ciphertext
+        if: inputs.phase == 'promote'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREPARED_RUN: ${{ inputs.prepared_run_id }}
+        run: |
+          set -euo pipefail
+          [[ "$PREPARED_RUN" =~ ^[1-9][0-9]{0,15}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PREPARED_RUN" > "$RUNNER_TEMP/preparation.json"
+          python3 scripts/release_candidate_escrow.py check-run --tag "$RELEASE_TAG" --sha "$SOURCE_SHA" --run-id "$PREPARED_RUN" --path "$RUNNER_TEMP/preparation.json"
+      - name: Restore only encrypted artefacts from the approved build
+        if: inputs.phase == 'promote'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: sealed-windows-candidate-${{ inputs.expected_sha }}
+          path: escrow
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.prepared_run_id }}
+      - name: Verify attested escrow and recover the tested release bytes
+        if: inputs.phase == 'promote'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREPARED_RUN: ${{ inputs.prepared_run_id }}
+          PUBLISHER_PRIVATE_KEY_PEM: ${{ secrets.ARSONMIX_RELEASE_ESCROW_PRIVATE_KEY_PEM }}
+          PUBLISHER_CMS_CERT_DER_B64: ${{ vars.ARSONMIX_RELEASE_ESCROW_PUBLIC_CERT_DER_B64 }}
+        run: |
+          set -euo pipefail
+          for asset in escrow/candidate.cms escrow/candidate-receipt.json; do
+            gh attestation verify "$asset" --repo masarray/arsonmix --signer-workflow masarray/arsonmix/.github/workflows/alpha-preview-publish.yml --source-ref "$GITHUB_REF" --source-digest "$SOURCE_SHA" --signer-digest "$SOURCE_SHA" --deny-self-hosted-runners
+          done
+          [[ -n "$PUBLISHER_PRIVATE_KEY_PEM" && -n "$PUBLISHER_CMS_CERT_DER_B64" ]]
+          umask 077
+          work="$(mktemp -d "${RUNNER_TEMP}/arsonmix-release.XXXXXXXX")"
+          trap 'rm -rf -- "$work"' EXIT
+          printf '%s\n' "$PUBLISHER_PRIVATE_KEY_PEM" > "$work/key.pem"
+          printf '%s' "$PUBLISHER_CMS_CERT_DER_B64" | base64 --decode | openssl x509 -inform DER -out "$work/recipient.pem"
+          unset PUBLISHER_PRIVATE_KEY_PEM
+          openssl cms -decrypt -binary -inform DER -in escrow/candidate.cms -recip "$work/recipient.pem" -inkey "$work/key.pem" -out "$work/candidate.zip"
+          python3 scripts/release_candidate_escrow.py extract --tag "$RELEASE_TAG" --sha "$SOURCE_SHA" --run-id "$PREPARED_RUN" --path escrow/candidate-receipt.json --payload "$work/candidate.zip" --output release
       - name: Validate transferred release manifest and every asset
         run: python3 scripts/release_trust_manifest.py verify --directory release --platform windows --tag "$RELEASE_TAG" --sha "$SOURCE_SHA"
       - name: Attest final release bytes and metadata
