@@ -136,6 +136,29 @@ static void renderPeriodContinuity(){
     std::cout<<"M7B10_RENDER_PERIOD paired="<<count<<" discrete_mean="<<discreteError/count<<" render_mean="<<renderError/count<<'\n';
     req(count>2000&&renderError<discreteError*.9,"source period interpolation benefit");
 }
+static void sourceCentreEvidence(){
+    constexpr double rate=48000.;double leading=0,centred=0;unsigned paired=0,total=0;
+    for(double f:{110.,180.,330.,520.})for(double slope:{-10.,10.}){
+        PitchTracker tr;tr.prepare(rate,PitchTracker::Analysis::balanced,true,true,true,true,true);
+        double phase=0;
+        for(unsigned i=0;i<static_cast<unsigned>(rate*.8);++i){
+            const double sec=i/rate;phase+=2.*pi*f*std::exp2(slope*(sec-.4)/12.)/rate;
+            tr.push(static_cast<float>(.5*std::sin(phase)+.27*std::sin(2*phase+.5)+.12*std::sin(3*phase+.8)),i,3);
+            if(i%48||sec<.18||sec>.68)continue;
+            const double at=i-rate*.032;float hz=0;const auto raw=tr.atWithRenderPeriod(at,hz);
+            if(raw.hz<=0||raw.confidence<.84f||hz<=0)continue;
+            const double centre=at+rate/hz;
+            const float ahead=tr.renderHzAtCentre(centre,hz);++total;
+            req(tr.renderHzAtCentre(i+rate*.1,hz)==0.f,"no extrapolation");
+            if(ahead<=0.f)continue;
+            const double expected=f*std::exp2(slope*(centre/rate-.4)/12.);
+            leading+=1200.*std::abs(std::log2(hz/expected));
+            centred+=1200.*std::abs(std::log2(ahead/expected));++paired;
+        }
+    }
+    std::cout<<"M7B10_SOURCE_CENTRE paired="<<paired<<" total="<<total<<" leading_mean="<<leading/std::max(1u,paired)<<" centre_mean="<<centred/std::max(1u,paired)<<'\n';
+    req(paired>1000&&centred<leading*.75,"causal grain-centre evidence benefit");
+}
 static void centredEvidence(){
     double oldError=0,newError=0;unsigned paired=0,oldCount=0,newCount=0;
     constexpr double rate=48000.;
@@ -168,7 +191,7 @@ static void centredEvidence(){
 #endif
 int main(){
 #if defined(RAPPSON_M7B9_REGRESSION)
-    centredEvidence();spectralHarmonics();renderPeriodContinuity();
+    centredEvidence();spectralHarmonics();renderPeriodContinuity();sourceCentreEvidence();
     using Candidate=AccuracyFocusedEngine;
 #elif defined(RAPPSON_M7B_REGRESSION)
     using Candidate=M7BFocusedEngine;

@@ -18,7 +18,7 @@ enum class LatencyMode {live20,balanced32,creative48,fast12};
 enum class QualityMode {legacy,advanced};
 // Compile-time topology selection: old projects keep the full compatibility
 // engine; the isolated focused core has no creative buffers or secondary voices.
-template<bool Creative,bool PhraseAware=false,bool Transitions=false,bool CoherentSeam=false,bool HighRegister=false,bool TimedIntent=false,bool UnifiedSeam=false,bool Articulation=false,bool LazyFormant=false,bool PeriodicTransient=false,bool HarmonicEvidence=false,bool EpochCoherence=false,bool BoundaryGuard=false,bool CentredEvidence=false,bool SpectralEvidence=false,bool StableSourceMark=false,bool CompactOverlap=false,bool ContinuousRenderPeriod=false,bool OverlapPhaseEvidence=false> class EngineCore final {
+template<bool Creative,bool PhraseAware=false,bool Transitions=false,bool CoherentSeam=false,bool HighRegister=false,bool TimedIntent=false,bool UnifiedSeam=false,bool Articulation=false,bool LazyFormant=false,bool PeriodicTransient=false,bool HarmonicEvidence=false,bool EpochCoherence=false,bool BoundaryGuard=false,bool CentredEvidence=false,bool SpectralEvidence=false,bool StableSourceMark=false,bool CompactOverlap=false,bool ContinuousRenderPeriod=false,bool OverlapPhaseEvidence=false,bool CentreSourcePeriod=false> class EngineCore final {
     struct NoCreativeMotion {};
     struct NoCreativeRack {};
     static constexpr int voiceCount=Creative?3:1;
@@ -286,14 +286,29 @@ private:
         }else if(voice!=2&&std::abs(semitones)<.002f&&std::abs(resonance-1.f)<.002f)return p;
         p.ratio=std::exp2(std::clamp(semitones,-12.f,12.f)/12.f);
         p.limited=std::abs(semitones)>12.f;
-        if(!Shifter::completeEpochWindow(period_,p.ratio,p.delay)){
-            const float available=p.delay-.46f*period_-3.f;
-            if(available>=period_)p.ratio=std::max(p.ratio,period_/available);
+        float sourcePeriod=period_;
+        if constexpr(CentreSourcePeriod)if(advanced_&&voice==0&&std::abs(semitones)<=1.f){
+            // Admission is at the grain leading edge; the source
+            // landmark belongs at its centre. Only consume already
+            // bracketed observations, within the local voiced contour.
+            const double at=static_cast<double>(time_)-latency_;
+            const double lead=std::max(period_,period_/p.ratio);
+            const float hz=tracker_.renderHzAtCentre(at+lead,static_cast<float>(rate_)/period_);
+            if(hz>0.f){
+                sourcePeriod=static_cast<float>(rate_)/hz;
+                // Preserve requested target-centre spacing: this is a
+                // source landmark correction, not a second note decision.
+                p.ratio*=sourcePeriod/period_;
+            }
+        }
+        if(!Shifter::completeEpochWindow(sourcePeriod,p.ratio,p.delay)){
+            const float available=p.delay-.46f*sourcePeriod-3.f;
+            if(available>=sourcePeriod)p.ratio=std::max(p.ratio,sourcePeriod/available);
             p.limited=true;
         }
-        p.valid=Shifter::completeEpochWindow(period_,p.ratio,p.delay);
-        p.period=period_;
-        if(p.valid)p.tail=static_cast<unsigned>(std::ceil(2.f*std::max(period_,period_/p.ratio)))+3u;
+        p.valid=Shifter::completeEpochWindow(sourcePeriod,p.ratio,p.delay);
+        p.period=sourcePeriod;
+        if(p.valid)p.tail=static_cast<unsigned>(std::ceil(2.f*std::max(sourcePeriod,sourcePeriod/p.ratio)))+3u;
         p.energyStrength=voice==2?0.f:std::clamp((std::abs(semitones)-1.f)*.25f,0.f,1.f);
         return p;
     }
@@ -488,5 +503,6 @@ using PhaseAccuracyFocusedEngine=EngineCore<false,true,true,true,true,true,true,
 using HarmonicResolvedFocusedEngine=EngineCore<false,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true>; // Frozen M7B.9 reference.
 using CompactAccuracyFocusedEngine=EngineCore<false,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true>; // Rejected corpus ablation.
 using ContinuousAccuracyFocusedEngine=EngineCore<false,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,false,true>; // Frozen continuous-render candidate.
-using AccuracyFocusedEngine=EngineCore<false,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,false,true,true>; // Actual adjacent-grain overlap evidence.
+using OverlapAccuracyFocusedEngine=EngineCore<false,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,false,true,true>; // Rejected overlap-only ablation.
+using AccuracyFocusedEngine=EngineCore<false,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,false,true,false,true>; // Causal grain-centre source period.
 }

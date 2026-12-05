@@ -81,6 +81,16 @@ public:
         renderHz=continuous.hz;
         return discrete;
     }
+    // The grain centre may be ahead of the output cursor but still inside
+    // already published analysis history. Require a real bracket; never
+    // extrapolate beyond the newest voiced observation.
+    float renderHzAtCentre(double sourceTime,float currentHz) const noexcept {
+        if(!advanced_||profile_!=Analysis::balanced||currentHz<=0.f)return 0.f;
+        const auto o=lookup(sourceTime,true);
+        if(o.at!=sourceTime||o.confidence<.84f||o.hz<=0.f)return 0.f;
+        constexpr float local=1.0293022366f;
+        return o.hz>=currentHz/local&&o.hz<=currentHz*local?o.hz:0.f;
+    }
     // Diagnostic reference: exactly the v0.5.2 nearest-frame selector.
     Observation nearestAtForOfflineTests(double sourceTime) const noexcept {
         return lookup(sourceTime,false);
