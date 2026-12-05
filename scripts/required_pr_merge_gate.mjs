@@ -70,6 +70,7 @@ export function requiredLanes(files) {
   // Windows MSVC remains required separately only for actual C++/graph scope.
   const nativeFast=nativeCore||any(f=>
     /^integration\/console-v6\//.test(f) ||
+    /^third_party\/arsonverb\//.test(f) || f==="scripts/benchmark_reverb_sis_ab.py" ||
     /^config\/factoryfx-(?:approved-releases\.json|notices\/)/.test(f) ||
     /^installer\//.test(f) ||
     /^scripts\/(?:package_native_windows|build_verify_windows_installer|verify_native_windows_artifact|collect_hardware_fat_windows|console_v6_fat_gate|verify_console_s0_native_fixture|run_console_native_s0|check_console_puzzle|check_approved_native_gui_release|check_pr278_console_authority|m3e_fat_evidence_gate|factoryfx_release_bundle|build_approved_native_gui)\./.test(f) ||
@@ -85,6 +86,12 @@ export function requiredLanes(files) {
      "tests/live_routing_ui_contract_test.mjs",
      "scripts/windows_feature_scope.mjs",
      "tests/windows_feature_scope_contract.test.mjs",
+     "scripts/reuse_windows_main_proof.mjs",
+     "tests/reuse_windows_main_proof.test.mjs",
+     "scripts/reuse_field_quick_proof.mjs",
+     "tests/reuse_field_quick_proof.test.mjs",
+     "scripts/required_pr_merge_gate.mjs",
+     "tests/required_pr_merge_gate.test.mjs",
      ".github/workflows/p1-windows.yml"].includes(f));
   const uiFast=any(f=>/^web\/|^site\/preview-v2\/|^site\/preview-buttons\/|^integration\/console-v6\//.test(f)||
     (f.startsWith("tests/")&&f.endsWith(".py")&&

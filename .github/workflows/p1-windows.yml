@@ -56,6 +56,10 @@ on:
       - 'scripts/windows_feature_scope.mjs'
       - 'scripts/reuse_windows_main_proof.mjs'
       - 'tests/reuse_windows_main_proof.test.mjs'
+      - 'scripts/reuse_field_quick_proof.mjs'
+      - 'tests/reuse_field_quick_proof.test.mjs'
+      - 'scripts/required_pr_merge_gate.mjs'
+      - 'tests/required_pr_merge_gate.test.mjs'
       - 'tests/windows_feature_scope_contract.test.mjs'
       - '.github/workflows/p1-windows.yml'
   # Direct path scoped native qualification, without a second Windows call
@@ -89,6 +93,8 @@ on:
       - 'tests/fixtures/installer_graceful_close.cs'
       - 'scripts/verify_native_windows_artifact.ps1'
       - 'scripts/verify_windows_spatial_fx_packaging.py'
+      - 'third_party/arsonverb/**'
+      - 'scripts/benchmark_reverb_sis_ab.py'
       - 'scripts/verify_immersib_approved_pcm_sources.py'
       - 'config/immersib_approved_pcm_sources.json'
       - 'scripts/collect_hardware_fat_windows.ps1'
@@ -108,6 +114,10 @@ on:
       - 'scripts/windows_feature_scope.mjs'
       - 'scripts/reuse_windows_main_proof.mjs'
       - 'tests/reuse_windows_main_proof.test.mjs'
+      - 'scripts/reuse_field_quick_proof.mjs'
+      - 'tests/reuse_field_quick_proof.test.mjs'
+      - 'scripts/required_pr_merge_gate.mjs'
+      - 'tests/required_pr_merge_gate.test.mjs'
       - 'tests/windows_feature_scope_contract.test.mjs'
       - '.github/workflows/p1-windows.yml'
       - 'tests/live_graph_contract_test.mjs'
@@ -154,7 +164,40 @@ permissions:
 
 jobs:
 
+  field_quick_proof:
+    name: Reuse previously passed exact-source FIELD preflight
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.field_preview && !inputs.package_fat && inputs.feature_scope == '' && inputs.request_pr_number != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+    outputs:
+      reuse: ${{ steps.proof.outputs.reuse }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: scripts/reuse_field_quick_proof.mjs
+          sparse-checkout-cone-mode: false
+      - name: Verify successful prior exact-source PR contracts
+        id: proof
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FIELD_SHA: ${{ inputs.expected_sha }}
+          FIELD_PR: ${{ inputs.request_pr_number }}
+        run: |
+          set -euo pipefail
+          reuse=false
+          if node scripts/reuse_field_quick_proof.mjs; then reuse=true; fi
+          echo "reuse=$reuse" >> "$GITHUB_OUTPUT"
+
   quick:
+    needs: field_quick_proof
+    if: ${{ !cancelled() && needs.field_quick_proof.outputs.reuse != 'true' }}
     name: Fast native contracts (no Windows / JUCE checkout)
     runs-on: ubuntu-latest
     timeout-minutes: 8
@@ -191,7 +234,7 @@ jobs:
                 required=false
                 for file in "${changed[@]}"; do
                   case "$file" in
-                    .github/workflows/p1-windows.yml|scripts/chat_ci_dispatch.mjs|scripts/required_pr_merge_gate.mjs|scripts/windows_feature_scope.mjs|tests/windows_feature_scope_contract.test.mjs|tests/chat_ci_dispatch_contract.test.mjs|tests/ci_workflow_efficiency_test.mjs|docs/SMART_CI_RUNNER_WORKFLOW.md|AGENTS.md|scripts/reuse_windows_main_proof.mjs|tests/reuse_windows_main_proof.test.mjs) ;;
+                    .github/workflows/p1-windows.yml|scripts/chat_ci_dispatch.mjs|scripts/required_pr_merge_gate.mjs|scripts/windows_feature_scope.mjs|tests/windows_feature_scope_contract.test.mjs|tests/chat_ci_dispatch_contract.test.mjs|tests/ci_workflow_efficiency_test.mjs|docs/SMART_CI_RUNNER_WORKFLOW.md|AGENTS.md|scripts/reuse_windows_main_proof.mjs|tests/reuse_windows_main_proof.test.mjs|scripts/reuse_field_quick_proof.mjs|tests/reuse_field_quick_proof.test.mjs|tests/required_pr_merge_gate.test.mjs) ;;
                     *) required=true; break ;;
                   esac
                 done
@@ -231,7 +274,7 @@ jobs:
           g++ -std=c++20 -O2 -Wall -Wextra -Werror tests/first_run_endpoint_policy_test.cpp -o "$RUNNER_TEMP/armix-first-run-policy"
           "$RUNNER_TEMP/armix-first-run-policy"
           node --test tests/native_first_run_bootstrap_contract.test.mjs
-          node --test tests/rc_operator_workflow_contract.test.mjs tests/workstream_coordination_contract.test.mjs tests/ci_workflow_efficiency_test.mjs tests/reuse_windows_main_proof.test.mjs tests/chat_ci_dispatch_contract.test.mjs tests/windows_feature_scope_contract.test.mjs tests/approved_native_m2_contract.test.cjs tests/native_artifact_packaging_contract.test.mjs tests/windows_installer_contract_test.mjs tests/live_graph_contract_test.mjs tests/native_caption_wire_geometry_contract.test.cjs
+          node --test tests/rc_operator_workflow_contract.test.mjs tests/workstream_coordination_contract.test.mjs tests/ci_workflow_efficiency_test.mjs tests/reuse_windows_main_proof.test.mjs tests/reuse_field_quick_proof.test.mjs tests/required_pr_merge_gate.test.mjs tests/chat_ci_dispatch_contract.test.mjs tests/windows_feature_scope_contract.test.mjs tests/approved_native_m2_contract.test.cjs tests/native_artifact_packaging_contract.test.mjs tests/windows_installer_contract_test.mjs tests/live_graph_contract_test.mjs tests/native_caption_wire_geometry_contract.test.cjs
           # Simulate Windows CP1252 before allocating MSVC: the native
           # inspector Python child must explicitly select UTF-8.
           PYTHONIOENCODING=cp1252 node --test --test-name-pattern="WIRE inspector controls PRIMARY BUS" tests/approved_native_m2_contract.test.cjs
@@ -262,8 +305,21 @@ jobs:
           "$RUNNER_TEMP/armix-native-routing-pcm"
       - name: Reverb-Sis portable wet return / mono fold regression (no JUCE)
         shell: bash
+        env:
+          CHANGE_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event_name == 'push' && github.event.before || '' }}
         run: |
           set -euo pipefail
+          # These standalone binaries own no Main, mixer graph or JUCE
+          # inputs. Only a complete exact comparison permits skipping.
+          # On a manual run or unavailable history, keep the tests.
+          if [[ "$CHANGE_BASE" =~ ^[0-9a-f]{40}$ ]] &&
+             git fetch --no-tags --depth=1 origin "$CHANGE_BASE" >/dev/null 2>&1 &&
+             git diff --quiet "$CHANGE_BASE" HEAD -- third_party/arsonverb \
+               engine/builtin_fx/VocalReverbProcessor.h engine/builtin_fx/ReverbSisFactoryPrograms.h \
+               .github/workflows/p1-windows.yml; then
+            echo 'REVERB_CORE_NOT_APPLICABLE: exact PCM inputs unchanged'
+            exit 0
+          fi
           # Historical pre-Reverb snapshots have no vendored source. A
           # current adapter must always carry its corresponding core test.
           if [[ -f engine/builtin_fx/VocalReverbProcessor.h ]]; then
@@ -345,13 +401,22 @@ jobs:
           "$RUNNER_TEMP/native-vocal-throw-test"
   windows-build:
     name: Windows MSVC / realtime CTest
-    needs: quick
+    needs: [quick, field_quick_proof]
+    # A skipped quick job authorizes only private FIELD when exact prior
+    # evidence succeeded. Missing proof and failed real checks never do.
     # Draft commits never reserve expensive Windows runners. Non-draft PR
     # synchronizations re-test latest HEAD. Main push and manual always run.
     # A main push containing ONLY CI policy/contract files was already
     # checked by the Linux native gate. Any runtime/native or unknown diff
     # still performs full MSVC/CTest. Owner-dispatched runs always compile.
-    if: ${{ github.event_name != 'pull_request' && (github.event_name != 'push' || needs.quick.outputs.native_required == 'true') && (github.event_name != 'workflow_dispatch' || inputs.feature_scope == '') }}
+    if: >-
+      ${{ !cancelled() && github.event_name != 'pull_request' &&
+          (github.event_name != 'push' || needs.quick.outputs.native_required == 'true') &&
+          (github.event_name != 'workflow_dispatch' || inputs.feature_scope == '') &&
+          (needs.quick.result == 'success' ||
+            (github.event_name == 'workflow_dispatch' && inputs.field_preview && !inputs.package_fat &&
+             needs.quick.result == 'skipped' && needs.field_quick_proof.result == 'success' &&
+             needs.field_quick_proof.outputs.reuse == 'true')) }}
     runs-on: windows-2022
     timeout-minutes: 50
     env:

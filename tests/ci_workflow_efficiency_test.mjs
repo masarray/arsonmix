@@ -195,8 +195,8 @@ test('Windows realtime CTest is explicit for PR milestones; packaging requires d
   assert.match(native,/branches: \[main\]/);
   assert.match(native,/^  workflow_dispatch:\n    inputs:\n      package_fat:/m);
   assert.match(native,/default: false/);
-  assert.match(native,/^  quick:\n    name: Fast native contracts/m);
-  assert.match(native,/^  windows-build:[\s\S]*?needs: quick\n/m);
+  assert.match(native,/^  quick:\n    needs: field_quick_proof[\s\S]*?name: Fast native contracts/m);
+  assert.match(native,/^  windows-build:[\s\S]*?needs: \[quick, field_quick_proof\]\n/m);
   assert.match(native,/github\.event_name != 'pull_request'/);
   const fatOnly = [...native.matchAll(/^        if: .*inputs\.package_fat == true.*$/gm)].length;
   assert.equal(fatOnly,8,'All packaging, installer, sealing and cache steps must require deliberate FAT opt-in');
@@ -233,9 +233,9 @@ test('All PR commits run inexpensive filtered contracts; expensive CI is dispatc
   assert.match(ui,/^  pull_request:\n    types: \[opened, reopened, synchronize, ready_for_review, converted_to_draft\]\n    paths:/m);
   assert.match(native,/^  pull_request:\n    types: \[opened, reopened, synchronize, ready_for_review, converted_to_draft\]\n    paths:/m);
   assert.match(ui,/^  quick:\n    name: Fast UI contracts/m);
-  assert.match(native,/^  quick:\n    name: Fast native contracts/m);
+  assert.match(native,/^  quick:\n    needs: field_quick_proof[\s\S]*?name: Fast native contracts/m);
   assert.match(ui,/^  frontend:[\s\S]*?needs: quick[\s\S]*?github\.event_name != 'pull_request'/m);
-  assert.match(native,/^  windows-build:[\s\S]*?needs: quick[\s\S]*?github\.event_name != 'pull_request'/m);
+  assert.match(native,/^  windows-build:[\s\S]*?needs: \[quick, field_quick_proof\][\s\S]*?github\.event_name != 'pull_request'/m);
   assert.doesNotMatch(ui,/^  coordination:|^  qualification:|name: PR coordination admission|name: Product Qualification/m);
   assert.doesNotMatch(native,/^  workflow_call:|check_workstream_coordination\.mjs --pr/m);
   assert.doesNotMatch(ui,/uses: \.\/\.github\/workflows\/p1-windows\.yml/);

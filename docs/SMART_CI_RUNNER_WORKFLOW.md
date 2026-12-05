@@ -253,3 +253,31 @@ The trusted main-branch status publisher remains event-driven for normal PR chan
 When immediate status-only recovery is needed, the repository owner may run **ArSonMix Required Merge Gate** on main via Actions with the PR number. No compiler, browser, installer, release or merge is dispatched. Both recovery paths use the same trusted main code and existing read/write permissions. Never set success manually or use an untrusted PR checkout with a status-writing token. An absent, stale, cancelled or failed required run remains non-green.
 
 Incident evidence: #1015 UI run 46154045740 and #1016 UI run 46158220696 passed, but their required status remained `uiFull: not dispatched` until a publisher-only rerun. Both dispatched runs originated from github-actions[bot]; a completion run around #1016's finish (46159222691) processed PR #1017 instead. This establishes a missing effective refresh, not a definitive explanation of GitHub's delivery internals. The independent reconciliation also covers empty commit-to-PR association responses. No personal access token or new secret is required.
+
+## Three lanes for faster ArSonMix development
+
+1. **Quick PR:** check only applicable correctness. The required status still
+   comes from the trusted Main publisher. Standalone Reverb-Sis PCM does not
+   compile on an unrelated PR if exact dependency-tree comparison succeeds.
+   The five PCM executables still run when the core, adapter, preset data or
+   recipe changed, or if a comparison is unavailable. A Reverb-only source
+   change explicitly triggers the required fast lane.
+2. **Windows FIELD:** build a private-test portable candidate, not a release.
+   Use prior successful exact-head PR preflight only when the same repository,
+   open main-target PR, immutable SHA, workflow blob, latest completed attempt
+   and real fast job all agree. Verification runs from trusted Main, not PR
+   code. If evidence is missing, mismatched, failed, or stale, run the ordinary
+   preflight. Package/GUI and binary provenance checks still run on Windows.
+3. **Qualification / release:** full correctness on actual requested scope.
+   Publish installer and portable from one verified build, require immutable
+   release source and attestation, then refresh landing pages. Private FIELD
+   evidence does not satisfy FAT, required nativeFull, or publish admission.
+   Reuse *Main post-merge* Windows evidence only for an exact tree and matching
+   genuine FAT recipe; otherwise run the existing full fallback.
+
+Measured during integrated candidate #1081 on the old workflow: PR quick run
+47501826902 took 91 s, and FIELD run 47502081507 repeated essentially the same
+Linux preflight (106 s before its Windows job). Reverb's own core test step
+took 30 s and 36 s respectively with its actual inputs unchanged in this PR.
+Exact replay of the real GitHub API for #1081 selected its prior successful
+preflight; that experiment does not establish new hosted wall time.
