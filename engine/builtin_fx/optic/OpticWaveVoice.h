@@ -172,13 +172,7 @@ class WaveVoice final {
   const bool centered=ratio_>1.4142135623730951+1.e-8&&ratio_<1.85&&
     target_>1.4142135623730951+1.e-8&&target_<1.85&&std::abs(ratio_-target_)<.005;
   const double clockBias=centered?std::round((ratio_-1.)*hop_):0.;
-  double nominal=double(clock_-delay_)-clockBias;
-  const double envelopeNominal=nominal;
-  // Deep nonperiodic fallback has the opposite signed displacement.
-  // Do not move the periodic phase target or a scheduled isolated grain.
-  const bool deepCentered=ratio_<=.65&&target_<=.65&&std::abs(ratio_-target_)<.005&&
-    (!grainValid_||clock_+hop_<=grainStart_||clock_>grainEnd_);
-  const double deepBias=deepCentered?std::round((1.-ratio_)*hop_):0.;
+  const double nominal=double(clock_-delay_)-clockBias;
   if(ratio_==1.&&target_==1.&&old_==nominal){next_=nominal;rho_=1;return;}
   if(!started_||clock_<delay_-search_){next_=nominal;rho_=1;return;}
   // Compare outgoing resampled continuation with candidate incoming
@@ -192,7 +186,7 @@ class WaveVoice final {
   // anti-phase or side-heavy input.
   const bool side=ss>aa;
   if(side){reference_=sideRef;aa=ss;ma=ms;}
-  if(aa<1e-8){next_=nominal+deepBias;rho_=0;period_=0;return;}
+  if(aa<1e-8){next_=nominal;rho_=0;period_=0;return;}
   auto score=[&](double x){double ab=0,bb=0,mb=0;for(int j=0;j<n;++j){const float v=mono(x+ratio_*j*stride_,side);ab+=reference_[j]*v;bb+=v*v;mb+=v;}
    ab-=ma*mb/n;bb-=mb*mb/n;
    return bb>1e-8?float(ab/std::sqrt(aa*bb)):0.f;};
@@ -200,12 +194,8 @@ class WaveVoice final {
   // actually requires a cycle slip. The 8 ms hop is an analysis cadence,
   // not a compulsory source reset. On uncertain periodicity, keep the
   // established transformed WSOLA path, never inject unshifted speech.
-  bool sourceNonperiodic=false;
   if(ratio_<=.65&&target_<=.65&&std::abs(ratio_-target_)<.005){
    const double measured=sourcePeriod(old_,side);
-   // A detected period outside the low-register scheduler's range is
-   // still voiced evidence. Do not equate a rejected cycle with noise.
-   sourceNonperiodic=measured==0.;
    if(measured>sourceRate_/180.&&measured<=sourceRate_/60.){
     period_=period_>0&&std::abs(measured-period_)<.2*period_?.6*measured+.4*period_:measured;
     const int cycles=int(std::floor((nominal-old_)/period_+.5));
@@ -234,9 +224,6 @@ class WaveVoice final {
     }
    }else period_=0.;
   }else period_=0.;
-  // The phase branch above always sees the original nominal. Recenter only
-  // if it has no usable period; preserve the existing source-envelope target.
-  if(sourceNonperiodic)nominal+=deepBias;
   int best=0;float q=score(nominal),merit=q;
   auto consider=[&](int d){const float s=score(nominal+d);const float rank=s-.025f*float(std::abs(d))/search_;
    if(rank>merit){merit=rank;q=s;best=d;}};
@@ -256,7 +243,7 @@ class WaveVoice final {
    float lo=1.e9f,hi=0.f,oldLo=1.e9f,oldHi=0.f;
    for(int j=0;j<points;++j){
     const float t=(j+.5f)/points;const double at=t*hop_;
-    wanted[j]=energyAt(envelopeNominal+at);outgoing[j]=energyAt(old_+ratio_*at);
+    wanted[j]=energyAt(nominal+at);outgoing[j]=energyAt(old_+ratio_*at);
     weights[j]=t*t*(3-2*t);
     lo=std::min(lo,wanted[j]);hi=std::max(hi,wanted[j]);
     oldLo=std::min(oldLo,outgoing[j]);oldHi=std::max(oldHi,outgoing[j]);
@@ -299,9 +286,9 @@ class WaveVoice final {
    float hi=0,lo=1.e9f,sum=0,total=0;
    for(int j=0;j<points;++j){
     const float t=(j+.5f)/points;const double at=t*hop_;
-    wanted[j]=brightAt(envelopeNominal+at);outgoing[j]=brightAt(old_+ratio_*at);
+    wanted[j]=brightAt(nominal+at);outgoing[j]=brightAt(old_+ratio_*at);
     weight[j]=t*t*(3-2*t);hi=std::max(hi,wanted[j]);lo=std::min(lo,wanted[j]);
-    sum+=wanted[j];total+=energyAt(envelopeNominal+at);
+    sum+=wanted[j];total+=energyAt(nominal+at);
    }
    if(hi>1.e-7f&&hi>4*std::max(lo,1.e-9f)&&sum>.045f*std::max(total,1.e-9f)){
     auto mismatch=[&](double anchor,float correlation){
