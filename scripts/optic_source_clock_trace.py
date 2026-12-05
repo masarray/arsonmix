@@ -46,10 +46,11 @@ def main():
                     raise RuntimeError("invalid occupancy")
                 if not 0 <= float(row["mean_grain_weight"]) <= 1.00001:
                     raise RuntimeError("invalid grain weight")
-                state, source, bias = (int(row["read_period_state"]), int(row["source_period_state"]), float(row["clock_bias_samples"]))
-                if state not in (-1,0,1,2,3) or source not in (-1,0,1,2,3):
+                state, source, begin, end = (int(row[k]) for k in ("read_period_state","source_period_state","start_period_state","end_period_state"))
+                bias = float(row["clock_bias_samples"])
+                if any(v not in (-1,0,1,2,3) for v in (state,source,begin,end)):
                     raise RuntimeError("invalid period state")
-                if bias and (preset != 12 or state != 2 or source != 2 or bias != round(RATE*.008*.5)):
+                if bias and (preset != 12 or any(v!=2 for v in (state,source,begin,end)) or bias != round(RATE*.008*.5)):
                     raise RuntimeError("source-time scheduling contract")
                 if preset == 9:
                     if (int(row["unvisited_samples"]) or abs(float(row["mean_center_occupancy"])-1)>1e-6
@@ -63,7 +64,7 @@ def main():
                             sum(float(r["unvisited_source_energy"])*int(r["count"]) for r in rows),
                             sum(float(r["source_energy"])*int(r["count"]) for r in rows), "identical",
                             sum(float(r["clock_bias_samples"])!=0 for r in rows),
-                            sum(int(r["source_period_state"])==3 for r in rows)))
+                            sum(any(int(r[k])==3 for k in ("source_period_state","start_period_state","end_period_state")) for r in rows)))
     with (evidence/"summary.csv").open("w",newline="") as f:
         w=csv.writer(f)
         w.writerow(["source","preset","samples","hops","unvisited_samples","unvisited_source_energy_sum","source_energy_sum","raw_pcm","recentered_hops","voiced_source_veto_hops"])

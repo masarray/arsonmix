@@ -188,9 +188,18 @@ class WaveVoice final {
      (grainValid_&&clock_+hop_>grainStart_&&clock_<=grainEnd_)||
      readState!=PeriodState::aperiodic)return 0.;
   const auto sourceState=sourceTimeState(nominal+.5*hop_);
-  const double bias=sourceState==PeriodState::aperiodic?std::round((1.-ratio_)*hop_):0.;
+  // Mid-hop aperiodicity can be note acquisition or release.
+  // Examine both boundaries using the existing causal history.
+  // Short-circuit on voiced, quiet, or unavailable evidence.
+  auto endState=PeriodState::unavailable,startState=PeriodState::unavailable;
+  if(sourceState==PeriodState::aperiodic){
+   endState=sourceTimeState(nominal+hop_);
+   if(endState==PeriodState::aperiodic)startState=sourceTimeState(nominal);
+  }
+  const double bias=sourceState==PeriodState::aperiodic&&endState==PeriodState::aperiodic&&
+    startState==PeriodState::aperiodic?std::round((1.-ratio_)*hop_):0.;
   #ifdef ARSONMIX_OPTIC_TRACE_DECISION
-  ARSONMIX_OPTIC_TRACE_DECISION(clock_,int(readState),int(sourceState),bias);
+  ARSONMIX_OPTIC_TRACE_DECISION(clock_,int(readState),int(sourceState),int(startState),int(endState),bias);
   #endif
   return bias;
  }
