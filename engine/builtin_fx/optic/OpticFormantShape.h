@@ -41,7 +41,7 @@ class FormantShape final {
   switch(ch){
    case Character::banana:return {0,1.2f,1.8f,-1.0f,.55f,0,0};
    case Character::duck:return {0,-1.0f,1.8f,1.8f,0,-.35f,0};
-   case Character::baby:return {0,0,-.8f,0,1.5f,1.5f,0};
+   case Character::baby:return {0,0,-.35f,0,.65f,.65f,0};
    case Character::alien:return {0,0,.6f,-1.8f,1.8f,0,0};
    default:return {};
   }
