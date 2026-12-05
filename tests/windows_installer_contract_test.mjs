@@ -231,6 +231,13 @@ test('Windows FAT actually repeats the installer while a graceful WM_CLOSE test 
   assert.match(iss, /PrepareToInstall/);
   assert.match(legacyShutdown, /EventWaitHandle\]::OpenExisting/);
   assert.match(legacyShutdown, /\$matches\[0\]\.SessionId -eq \$session/);
+  const mixerPattern=legacyShutdown.match(/-imatch '([^']+)'/)?.[1];
+  assert.ok(mixerPattern, 'installer handshake needs a mixer image filter');
+  const mixerImage=new RegExp(mixerPattern,'i');
+  assert.equal(mixerImage.test('ArSonMix'),true);
+  assert.equal(mixerImage.test('ArSonMix-GUI10CH-P012-Windows-x64'),true);
+  assert.equal(mixerImage.test('ArSonMix-Windows-x64-Setup-Preview'),false);
+  assert.equal(mixerImage.test('ArSonMix-Windows-x64-Setup-Preview.tmp'),false);
   assert.match(iss, /CheckForMutexes/);
   assert.match(fixture, /ArSonMix\.InstallShutdown/);
   assert.match(fixture, /ArSonMix\.MixerRunning/);

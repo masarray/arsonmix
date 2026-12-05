@@ -147,13 +147,15 @@ public static class ArSonMixInstallerWindowShutdown {
     $handshake=$false
     try {
         # The compatibility event is session-wide. Only signal when the
-        # verified installation is the sole ArSonMix executable in scope.
+        # verified installation is the sole mixer executable in scope.
+        # Match mixer image names, not the ArSonMix-Windows-x64-Setup
+        # process and its Inno loader child, which also start with ArSonMix.
         if($matches.Count -eq 1 -and $matches[0].SessionId -eq $session) {
             $others=[System.Diagnostics.Process]::GetProcesses()
             $ambiguous=$false
             foreach($other in $others) {
                 try {
-                    if($other.Id -ne $matches[0].Id -and $other.ProcessName -like 'ArSonMix*' -and
+                    if($other.Id -ne $matches[0].Id -and ($other.ProcessName -imatch '^(?:ArSonMix$|ArSonMix-GUI|ArSonMix-Windows-x64-Portable)') -and
                         $other.SessionId -eq $session){$ambiguous=$true}
                 } finally {$other.Dispose()}
             }
