@@ -58,7 +58,7 @@ const securityPaths=new Set([
 ]);
 const releaseName="No native compiler; owner authorization, catalog integrity and YAML shape";
 
-export function requiredLanes(files) {
+export function requiredLanes(files,{fullQualification=false}={}) {
   if(!Array.isArray(files)||!files.length||
       files.some(f=>typeof f!=="string"||!f||f.includes("..")))
     throw Error("INVALID_PR_FILES");
@@ -67,7 +67,8 @@ export function requiredLanes(files) {
     f==="CMakeLists.txt"||/^tests\/.*\.cpp$/.test(f));
   // Must cover EVERY native fast-workflow trigger, including JS transport,
   // packaging, and release-source changes. A missing run is PENDING, not green.
-  // Windows MSVC remains required separately only for actual C++/graph scope.
+  // Source integration requires fast exact-head evidence. Binary and visual
+  // qualification are explicit product/release milestones, not source gates.
   const nativeFast=nativeCore||any(f=>
     /^integration\/console-v6\//.test(f) ||
     /^config\/factoryfx-(?:approved-releases\.json|notices\/)/.test(f) ||
@@ -133,7 +134,7 @@ export function requiredLanes(files) {
      ".github/workflows/release-control.yml",
      ".github/workflows/alpha-preview-publish.yml",
      ".github/workflows/crossplatform-native-qualification.yml"].includes(f));
-  return {nativeFast,nativeFull:nativeCore,uiFast,uiFull,releaseFast,securityRegression:any(f=>securityPaths.has(f))};
+  return {nativeFast,nativeFull:fullQualification&&nativeCore,uiFast,uiFull:fullQualification&&uiFull,releaseFast,securityRegression:any(f=>securityPaths.has(f))};
 }
 
 export function workflowPath(run,workflow) {
@@ -184,6 +185,7 @@ export function evaluate(lanes,matched,jobs) {
     const list=jobs[run.id];
     if(!Array.isArray(list)){waiting.push(key+": no job readback");continue;}
     const matching=list.filter(j=>j.name===jobName);
+    if(matching.length===0&&run.status!=="completed"){waiting.push(key+": registering job");continue;}
     if(matching.length!==1){failed.push(key+": missing/duplicate job");continue;}
     const j=matching[0];
     if(run.status!=="completed"||j.status!=="completed") {
@@ -316,17 +318,15 @@ export async function refreshOne(repo,number,api,{dedupe=false,expectedSha,skipD
   const lanes=requiredLanes(files);
   const allRuns=await allPages(api,"/actions/runs?head_sha="+sha,
     "workflow_runs",6);
-  // Manual Windows runs have main's head_sha. Their trusted run title
-  // includes the validated exact PR head SHA; never infer it from main.
-  // Use the same date-bounded history reader as the trusted owner
-  // dispatcher. Global workflow history can exceed the pagination cap.
-  // A valid owner milestone cannot predate its PR's server-created timestamp.
-  const winRuns=lanes.nativeFull?await recentScopedMilestones(api,
-    workflowNames.native,pr.created_at):[];
-  const matched=findRuns([...allRuns,...winRuns],number,sha);
+  // Source gate must never traverse manual Windows history or read jobs
+  // for optional binary/visual qualification. Explicit release workflows
+  // retain their independent immutable-SHA checks and artifact gates.
+  const matched=findRuns(allRuns,number,sha);
   const jobs={};
-  for(const run of new Set(Object.values(matched).filter(Boolean)))
-    jobs[run.id]=(await allPages(api,"/actions/runs/"+run.id+"/jobs","jobs",2));
+  for(const [key,run] of [["nativeFast",matched.native],["uiFast",matched.ui],
+      ["releaseFast",matched.release],["securityRegression",matched.security]])
+    if(lanes[key]&&run)
+      jobs[run.id]=(await allPages(api,"/actions/runs/"+run.id+"/jobs","jobs",2));
   const result=evaluate(lanes,matched,jobs);
   const target_url="https://github.com/"+repo+"/pull/"+number+"/checks";
   // Scheduled recovery must not consume the per-SHA status limit by

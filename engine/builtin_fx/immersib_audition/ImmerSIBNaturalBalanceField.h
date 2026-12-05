@@ -2,6 +2,9 @@
 #pragma once
 // Target-wide C++ forced include for the private Windows FIELD candidate.
 // Do not include from product code: that could split inline definitions.
+// Visual Studio shares forced-include options across C and C++ sources.
+// JUCE C sources must see no C++ headers or FIELD token substitutions.
+#if defined(__cplusplus)
 #if !defined(ARMIX_IMMERSIB_NATURAL_BALANCE_FIELD) || !ARMIX_IMMERSIB_NATURAL_BALANCE_FIELD || \
     !defined(ARMIX_IMMERSIB_MUSICAL_EQ_RESEARCH) || !ARMIX_IMMERSIB_MUSICAL_EQ_RESEARCH
 #error ImmerSIB Natural Balance can only replace the approved EQ at the FIELD compiler seam
@@ -28,3 +31,4 @@ static_assert(!AlreadyDefined<armix::sonku::SonKuSpatialCore>::value,
 #define FixedPaMusicalEq ImmerSIBNaturalBalance
 #include "../sonku/SonKuSpatialCore.h"
 #undef FixedPaMusicalEq
+#endif // defined(__cplusplus)
