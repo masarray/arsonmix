@@ -615,6 +615,14 @@ option(ARMIX_M9_BETA_QUALIFICATION "Validate private M9 Windows qualification fl
 if(ARMIX_M9_BETA_QUALIFICATION)
   include(cmake/M9BetaQualification.cmake)
   armix_check_m9_beta_qualification()
+  # A valid bundle can still be the wrong GUI. Compare with the exact owner FIELD.
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/scripts/verify_m9_mixer_gui.py"
+    "${CMAKE_CURRENT_SOURCE_DIR}/config/m9-approved-mixer-gui.json")
+  execute_process(
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/verify_m9_mixer_gui.py"
+            "${ARMIX_APPROVED_GUI_DIR}"
+    COMMAND_ERROR_IS_FATAL ANY)
   # Check the actual registry compiled into ARMixConsole, not a test-only copy.
   target_compile_definitions(ARMixConsole PRIVATE ARMIX_M9_BETA_QUALIFICATION=1)
 endif()
