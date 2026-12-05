@@ -222,7 +222,7 @@ struct Engine::State {
     // Separate from early level, feedback gain and dry/wet Mix.
     float lateReturn=.34f, targetLateReturn=.34f;
     float cachedMix=-1.0f;
-    bool cachedAnchor=false;
+    bool cachedAnchor=false, cachedAngelic=false;
     detail::PresenceDucker presence;
     detail::AlbumLateTone albumTone;
     detail::StudioWetTone studioTone;
@@ -369,7 +369,9 @@ void Engine::prepareMode(double sampleRate, bool musicalReturn, bool wetOnly) {
         s.smooth[i] = parameters_[i].load(std::memory_order_relaxed);
     s.cachedMix = s.wetOnly?1.f:s.smooth[static_cast<unsigned>(Parameter::Mix)];
     s.cachedAnchor=musicalReturn&&voicing_.load(std::memory_order_relaxed)>=3u;
-    s.currentDryGain = s.targetDryGain = dryMixTarget(s.cachedMix,s.cachedAnchor);
+    s.cachedAngelic=musicalReturn&&voicing_.load(std::memory_order_relaxed)==6u;
+    s.currentDryGain = s.targetDryGain = s.cachedAngelic&&s.cachedMix==0.f
+        ?1.f:dryMixTarget(s.cachedMix,s.cachedAnchor);
     s.currentWetGain = s.targetWetGain = wetMixTarget(s.cachedMix, s.musicalReturn);
     // Freeze initial taps at the host's actual restored preset.
     s.preTapCurrent = s.preTapNext = s.preTapTarget =
@@ -489,10 +491,14 @@ void Engine::process(const float* inputLeft, const float* inputRight,
     const float requestedMix = s.wetOnly?1.f:target[idx(Parameter::Mix)];
     const auto profile=s.musicalReturn?voicing_.load(std::memory_order_relaxed):0u;
     const bool anchor=profile>=3u;
-    if (requestedMix != s.cachedMix || anchor!=s.cachedAnchor) {
+    const bool angelic=profile==6u;
+    if (requestedMix != s.cachedMix || anchor!=s.cachedAnchor || angelic!=s.cachedAngelic) {
         s.cachedMix = requestedMix;
         s.cachedAnchor=anchor;
-        s.targetDryGain = dryMixTarget(requestedMix,anchor);
+        s.cachedAngelic=angelic;
+        // The legacy sine polynomial evaluates unity with a tiny rounding
+        // error; profile 6 explicitly pins the dry endpoint to exact unity.
+        s.targetDryGain = angelic&&requestedMix==0.f?1.f:dryMixTarget(requestedMix,anchor);
         s.targetWetGain = wetMixTarget(requestedMix, s.musicalReturn);
     }
     const float albumTarget=profile!=0u?1.f:0.f;
