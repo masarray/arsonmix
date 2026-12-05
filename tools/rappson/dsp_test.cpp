@@ -128,6 +128,13 @@ static void fieldMusicality(){
     for(int i=0;i<5;++i)require(n.update(69.68f,70,mask,.87f,6)==69,"ambiguous transition dwell");
     require(n.update(69.68f,70,mask,.87f,6)==70,"confirmed transition");
     require(n.update(69.f,69,1u<<9,.98f,6)==69,"removed note immediately changes");
+    LeadActivity activity;
+    require(!activity.update(.001f,1.f,true),"unity dry");
+    require(activity.update(.03f,1.f,true),"correction admission");
+    for(int i=0;i<7;++i)require(activity.update(.003f,1.f,true),"unity dwell");
+    require(!activity.update(.003f,1.f,true),"unity stops independent clock");
+    require(!activity.update(.01f,1.f,true),"unity hysteresis");
+    require(activity.update(.03f,1.f,true)&&!activity.update(.03f,1.f,false),"unvoiced stops admission");
     DisplayNote display;
     require(display.update(9,true)==9,"display acquire");
     for(int i=0;i<20;++i)require(display.update(i%2?10:9,true)==9,"single-frame display flicker rejected");

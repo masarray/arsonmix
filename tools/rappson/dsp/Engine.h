@@ -39,7 +39,7 @@ public:
         for(auto& energy:energy_)energy.reset();
         formant_.reset();contour_.reset();transient_.reset();formantRatio_=1.f;
         time_=0;revision_=0;controlCount_=0;period_=0;correction_=0;noteAge_=0;targetNote_=-1;wasVoiced_=false;
-        noteDecision_.reset();unvoicedTicks_=0;unityMix_.init(0.f,alpha_);
+        noteDecision_.reset();unvoicedTicks_=0;leadActivity_.reset();leadActive_=false;
         telemetry_={};histogram_={};learning_=false;pendingMidi_=false;plans_={};drains_={};heldMotion_=0;
         params_=PreviewPort().capture();configure(params_,true);prepared_=latency_>0;
     }
@@ -173,20 +173,15 @@ private:
             return rendered*gain;
         }
     };
-    struct VoicePlan {float ratio=1,resonance=1,delay=0,energyStrength=0,period=0,audibility=1;unsigned tail=0;bool valid=false,limited=false;};
+    struct VoicePlan {float ratio=1,resonance=1,delay=0,energyStrength=0,period=0;unsigned tail=0;bool valid=false,limited=false;};
     struct Drain {VoicePlan last{};std::uint64_t until=0;};
     VoicePlan plan(float semitones,float resonance,int voice)const noexcept {
         VoicePlan p{};p.resonance=resonance;
         p.delay=static_cast<float>(latency_)+(voice==2?static_cast<float>(rate_*.006):0.f);
         if(!telemetry_.voiced||period_<8.f||period_>3200.f)return p;
-        const bool neutral=std::abs(semitones)<.002f&&std::abs(resonance-1.f)<.002f;
-        // Keep the lead synthesis clock running through unity during tuning.
-        // Exact neutral PCM is retained when tuning/creative shift are off.
-        if(voice!=2&&neutral&&!(voice==0&&enabled(Param::tune)))return p;
-        if(voice==0&&enabled(Param::tune)&&std::abs(resonance-1.f)<.002f){
-            const float u=std::clamp(std::abs(semitones)/.015f,0.f,1.f);
-            p.audibility=u*u*(3.f-2.f*u);
-        }
+        if(voice==0&&enabled(Param::tune)){
+            if(!leadActive_)return p;
+        }else if(voice!=2&&std::abs(semitones)<.002f&&std::abs(resonance-1.f)<.002f)return p;
         p.ratio=std::exp2(std::clamp(semitones,-12.f,12.f)/12.f);
         p.limited=std::abs(semitones)>12.f;
         if(!Shifter::completeEpochWindow(period_,p.ratio,p.delay)){
@@ -223,12 +218,7 @@ private:
         // Existing supported grains drain during a voiced/plan/mix edge.
         // For a disabled voice the envelope releases while its outer FX
         // mix already fades. Coverage zero is exact latency-aligned dry.
-        float audible=1.f;
-        if(voice==0){
-            unityMix_.target=admit?p.audibility:0.f;
-            audible=unityMix_.tick();
-        }
-        return seam.process(dry,tuned,ready,admit,coverage,audible);
+        return seam.process(dry,tuned,ready,admit,coverage,1.f);
     }
     Stereo sample(float l,float r,double bpm) noexcept {
         const auto wi=static_cast<std::size_t>(time_)&mask;
@@ -259,6 +249,7 @@ private:
             }
             if(advanced_)formantRatio_=std::clamp(1.f+f[0]*(100.f/std::max(50.f,y(0))-1.f),.5f,2.f)*
                 (enabled(Param::formant)?1.f:std::exp2(std::clamp(base,-12.f,12.f)/12.f));
+            leadActive_=leadActivity_.update(base,resonance,voiced&&enabled(Param::tune));
             plans_[0]=plan(base,resonance,0);
             plans_[1]=plan(base+heldMotion_,resonance,1);
             plans_[2]=plan(base+x(2)*.01f,resonance,2);
@@ -325,6 +316,7 @@ private:
     float heldMotion_=0;
     NoteDecision noteDecision_;
     unsigned unvoicedTicks_=0;
-    Smooth wet_,gain_,motionAmount_,unityMix_;
+    LeadActivity leadActivity_;bool leadActive_=false;
+    Smooth wet_,gain_,motionAmount_;
 };
 }

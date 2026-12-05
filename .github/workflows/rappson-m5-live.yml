@@ -37,11 +37,23 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        if: matrix.profile == 'balanced32'
+        with:
+          ref: 03cb1cb0078b8f614d71a68a137b0a4af5a88010
+          path: p0-vocal-baseline
+          persist-credentials: false
       - run: |
           cmake -S tools/rappson -B build-rappson -DCMAKE_BUILD_TYPE=Release
           cmake --build build-rappson --target rappson_render --parallel 2
-          python3 tools/rappson/qualify_vocals.py build-rappson/rappson_render qa ${{ matrix.profile }} ${{ matrix.quality }}
+          baseline=()
+          if [ "${{ matrix.profile }}" = balanced32 ]; then
+            c++ -std=c++20 -O3 -DNDEBUG -Wall -Wextra -Werror p0-vocal-baseline/tools/rappson/render.cpp -o /tmp/rappson-p0-render
+            baseline=(/tmp/rappson-p0-render)
+          fi
+          python3 tools/rappson/qualify_vocals.py build-rappson/rappson_render qa ${{ matrix.profile }} ${{ matrix.quality }} "${baseline[@]}"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
         with:
           name: rappson-m5-${{ matrix.profile }}-${{ matrix.quality }}
           path: qa/

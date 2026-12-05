@@ -25,6 +25,26 @@ public:
 private:
     int note_=-1,candidate_=-1;unsigned count_=0;
 };
+// Near-unity clock admission. Never run an inaudible independent synthesis
+// clock indefinitely: its phase can drift from the fixed-delay dry source.
+// Small hysteresis plus dwell eliminates rapid stop/start near zero; the
+// existing supported grain seam handles all fades, without a second blend.
+class LeadActivity final {
+public:
+    void reset() noexcept {active_=false;quiet_=0;}
+    bool update(float semitones,float resonance,bool voiced) noexcept {
+        if(!voiced){reset();return false;}
+        const float cents=100.f*std::abs(semitones);
+        const bool colored=std::abs(resonance-1.f)>=.002f;
+        if(colored||cents>=2.f){active_=true;quiet_=0;}
+        else if(active_&&cents<=.5f){
+            if(++quiet_>=8u)reset();
+        }else quiet_=0;
+        return active_;
+    }
+private:
+    bool active_=false;unsigned quiet_=0;
+};
 // UI-only debouncer, clocked by distinct meter publications (30Hz).
 // First acquisition is immediate; a changed pitch class or loss of voicing
 // takes two consecutive observations. Inactive transport clears immediately.
