@@ -88,6 +88,7 @@ static int pcmFingerprint(unsigned profile=0) {
 // Exact-source spectral probe, same parameter values in both binaries.
 // Steady synthetic tones deliberately isolate the wet frequency response;
 // this is not a substitute for musical/sibilance listening.
+#ifdef ARVERB_SILK_PROBE
 static int sparkleProbe() {
     using P=arverb::Parameter;
     constexpr double pi=3.14159265358979323846;
@@ -129,8 +130,11 @@ static int sparkleProbe() {
     }
     return 0;
 }
+#endif
 int main(int argc,char** argv) {
+#ifdef ARVERB_SILK_PROBE
     if(argc==2&&std::strcmp(argv[1],"--sparkle-probe")==0)return sparkleProbe();
+#endif
     if(argc==2&&std::strcmp(argv[1],"--pcm")==0)return pcmFingerprint();
     if(argc==2&&std::strcmp(argv[1],"--pcm-album")==0)return pcmFingerprint(1);
     if(argc==2&&std::strcmp(argv[1],"--pcm-signature")==0)return pcmFingerprint(2);

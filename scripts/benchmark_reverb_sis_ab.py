@@ -16,11 +16,11 @@ SOURCES = ("src/Reverb.cpp", "src/Presets.cpp", "src/dsp/Primitives.hpp", "inclu
 def git(*args):
     return subprocess.check_output(["git", *args], cwd=ROOT)
 
-def compile_core(base, binary, album=False, signature=False, anchor=False, studio=False, singer=False):
+def compile_core(base, binary, album=False, signature=False, anchor=False, studio=False, singer=False, silk=False):
     subprocess.run(["g++", "-std=c++17", "-O2", "-fno-fast-math",
                     "-I" + str(base / "include"), str(base / "src/Reverb.cpp"),
                     str(base / "src/Presets.cpp"), str(ROOT / CORE / "tests/benchmark_live.cpp"),
-                    "-o", str(binary)] + (["-DARVERB_ALBUM_BENCHMARK"] if album else []) + (["-DARVERB_SIGNATURE_BENCHMARK"] if signature else []) + (["-DARVERB_ANCHOR_BENCHMARK"] if anchor else []) + (["-DARVERB_STUDIO_BENCHMARK"] if studio else []) + (["-DARVERB_SINGER_BENCHMARK"] if singer else []), check=True)
+                    "-o", str(binary)] + (["-DARVERB_ALBUM_BENCHMARK"] if album else []) + (["-DARVERB_SIGNATURE_BENCHMARK"] if signature else []) + (["-DARVERB_ANCHOR_BENCHMARK"] if anchor else []) + (["-DARVERB_STUDIO_BENCHMARK"] if studio else []) + (["-DARVERB_SINGER_BENCHMARK"] if singer else []) + (["-DARVERB_SILK_PROBE"] if silk else []), check=True)
 
 def run(binary, *args):
     rows = {}
@@ -68,7 +68,7 @@ def main():
             p.write_bytes(git("show", args.reference + ":" + str(CORE / name)))
         ref, new = work / "ref", work / "new"
         compile_core(old, ref, args.signature, args.preserve_signature, args.studio, args.singer)
-        compile_core(ROOT / CORE, new, args.album or args.signature, args.signature, args.anchor, args.studio, args.singer)
+        compile_core(ROOT / CORE, new, args.album or args.signature, args.signature, args.anchor, args.studio, args.singer, args.angelic)
         # Exact sound-preservation gate on a separate, untimed render.
         # Only enable for topology-equivalent optimization references.
         if args.verify_pcm:
@@ -121,7 +121,7 @@ def main():
                 p.parent.mkdir(parents=True, exist_ok=True)
                 p.write_bytes(git("show", silk_sha + ":" + str(CORE / name)))
             silk_bin = work / "silk-reference"
-            compile_core(silk_core, silk_bin, True, True, True, True, True)
+            compile_core(silk_core, silk_bin, True, True, True, True, True, True)
             def probe(binary):
                 result = {}
                 for line in subprocess.check_output([str(binary), "--sparkle-probe"], text=True).splitlines():
