@@ -9,6 +9,7 @@
 #include "VoiceContinuity.h"
 #include "NoteDecision.h"
 #include "TimedNoteIntent.h"
+#include "ArticulationGuard.h"
 #include <limits>
 #include <type_traits>
 
@@ -17,7 +18,7 @@ enum class LatencyMode {live20,balanced32,creative48,fast12};
 enum class QualityMode {legacy,advanced};
 // Compile-time topology selection: old projects keep the full compatibility
 // engine; the isolated focused core has no creative buffers or secondary voices.
-template<bool Creative,bool PhraseAware=false,bool Transitions=false,bool CoherentSeam=false,bool HighRegister=false,bool TimedIntent=false,bool UnifiedSeam=false> class EngineCore final {
+template<bool Creative,bool PhraseAware=false,bool Transitions=false,bool CoherentSeam=false,bool HighRegister=false,bool TimedIntent=false,bool UnifiedSeam=false,bool Articulation=false,bool LazyFormant=false> class EngineCore final {
     struct NoCreativeMotion {};
     struct NoCreativeRack {};
     static constexpr int voiceCount=Creative?3:1;
@@ -39,6 +40,7 @@ public:
         controlPeriod_=std::max(1u,static_cast<unsigned>(std::lround(rate*.001)));
         if(advanced_){formant_.prepare(rate);contour_.prepare(rate/controlPeriod_);transient_.prepare(rate);}
         if constexpr(PhraseAware)noteDecision_.prepare(rate/controlPeriod_);
+        if constexpr(Articulation)articulation_.prepare(rate);
         alpha_=coefficient(rate,5);topologyStep_=1.f/static_cast<float>(rate*.004);
         reset();return true;
     }
@@ -49,6 +51,7 @@ public:
         for(auto& s:seams_)s.reset();
         for(auto& energy:energy_)energy.reset();
         formant_.reset();contour_.reset();transient_.reset();formantRatio_=1.f;
+        if constexpr(Articulation)articulation_.reset();
         time_=0;revision_=0;controlCount_=0;period_=0;correction_=0;noteAge_=0;targetNote_=-1;wasVoiced_=false;
         noteDecision_.reset();unvoicedTicks_=0;leadActivity_.reset();leadActive_=false;
         glideAnchor_=0;glideHolding_=false;
@@ -260,7 +263,8 @@ private:
         const auto i=static_cast<std::size_t>(voice);
         auto& seam=seams_[i];auto& drain=drains_[i];
         const auto& p=plans_[i];
-        const bool admit=p.valid&&mix>.0001f;
+        bool admit=p.valid&&mix>.0001f;
+        if constexpr(Articulation)if(advanced_&&!articulation_.admit())admit=false;
         if(admit){
             drain.last=p;
             // A previous wider grain may still be active. Never shorten its
@@ -326,6 +330,10 @@ private:
                 if(voiced||unvoicedTicks_>=12u||!enabled(Param::tune))leadActive_=leadActivity_.update(base,resonance,voiced&&enabled(Param::tune));
             }else leadActive_=leadActivity_.update(base,resonance,voiced&&enabled(Param::tune));
             plans_[0]=plan(base,resonance,0);
+            if constexpr(Articulation)if(advanced_){
+                const bool draining=time_<drains_[0].until;
+                articulation_.observe(mid_,time_,latency_,plans_[0].valid?period_:drains_[0].last.period,plans_[0].valid||draining);
+            }
             if constexpr(Creative){
                 plans_[1]=plan(base+heldMotion_,resonance,1);
                 plans_[2]=plan(base+x(2)*.01f,resonance,2);
@@ -336,6 +344,7 @@ private:
         if constexpr(UnifiedSeam){
             seamMix=wet_.tick();
             if(advanced_){seamMix*=transient_.process(dryMid);formant_.analyse(dryMid,voiced,formantRatio_);}
+            if constexpr(Articulation)if(advanced_)seamMix*=articulation_.tick();
         }
         float main=renderVoice(0,dryMid,1.f,seamMix);
         if constexpr(Creative){
@@ -394,7 +403,9 @@ private:
     std::array<float,12> histogram_{};
     std::array<float,capacity> mid_{},leftHistory_{},rightHistory_{};
     bool advanced_=false;float formantRatio_=1.f;
-    FormantEnvelope formant_;VocalContour contour_;TransientGuard transient_;
+    std::conditional_t<LazyFormant,LazyFormantEnvelope,FormantEnvelope> formant_;VocalContour contour_;TransientGuard transient_;
+    struct NoArticulation{};
+    [[no_unique_address]] std::conditional_t<Articulation,ArticulationGuard,NoArticulation> articulation_;
     PitchTracker tracker_;Shifter shifter_;
     std::conditional_t<Creative,MotionClock,NoCreativeMotion> motion_;
     std::conditional_t<Creative,CreativeFx,NoCreativeRack> fx_;
@@ -421,5 +432,7 @@ using TransitionFocusedEngine=EngineCore<false,true,true,false>;
 using ExpressiveFocusedEngine=EngineCore<false,true,true,true>; // M6C seam ablation; offline only.
 using HighRegisterFocusedEngine=EngineCore<false,true,true,true,true>; // Frozen v0.6.0 reference.
 using TimedFocusedEngine=EngineCore<false,true,true,true,true,true,false>;
-using M7AFocusedEngine=EngineCore<false,true,true,true,true,true,true>; // Independent M7A candidate.
+using M7AFocusedEngine=EngineCore<false,true,true,true,true,true,true>; // Frozen M7A reference.
+using ArticulationFocusedEngine=EngineCore<false,true,true,true,true,true,true,true,false>;
+using M7BFocusedEngine=EngineCore<false,true,true,true,true,true,true,true,true>;
 }

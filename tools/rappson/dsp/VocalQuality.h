@@ -6,7 +6,7 @@ namespace rappson::dsp {
 // Causal, fixed-storage spectral-envelope shaping. LPC estimates the dry
 // vocal envelope; a bounded parallel band bank applies the warped/original
 // envelope ratio to the pitch-synchronous output. Not exact LPC resynthesis.
-class FormantEnvelope final {
+template<bool LazyNeutral=false> class FormantEnvelopeCore final {
 public:
     static constexpr unsigned bands=9,order=12,window=240;
     void prepare(double rate) noexcept {
@@ -27,7 +27,7 @@ public:
     void reset() noexcept {
         ring_={};cursor_=filled_=counter_=decCounter_=0;low1_=low2_=previous_=0;
         gain_={};target_={};for(auto& f:filters_)f.z1=f.z2=0;
-        ready_=false;amount_=0;cachedRatio_=0;
+        ready_=false;amount_=0;cachedRatio_=0;filterActive_=false;requested_=false;
     }
     // Source is the latency-aligned dry mid. No extra delay is introduced.
     void analyse(float dry,bool voiced,float ratio) noexcept {
@@ -35,6 +35,11 @@ public:
         if(++decCounter_>=dec_){
             decCounter_=0;ring_[cursor_]=low2_-.92f*previous_;previous_=low2_;
             cursor_=(cursor_+1)%window;filled_=std::min(window,filled_+1);
+        }
+        if constexpr(LazyNeutral){
+            requested_=voiced&&std::abs(ratio-1.f)>=.002f;
+            if(requested_)filterActive_=true;
+            if(!requested_&&!filterActive_)return;
         }
         if(!voiced||std::abs(ratio-1.f)<.002f){target_={};ready_=false;return;}
         if(++counter_<control_)return;
@@ -80,10 +85,16 @@ public:
     }
     float process(float x,bool voiced) noexcept {
         amount_+=smoothing_*((voiced?1.f:0.f)-amount_);
+        if constexpr(LazyNeutral)if(!filterActive_)return finiteSample(x);
         float delta=0;
         for(unsigned i=0;i<bands;++i){
             gain_[i]=flush(gain_[i]+smoothing_*(target_[i]-gain_[i]));
             delta+=gain_[i]*filters_[i].tick(x);
+        }
+        if constexpr(LazyNeutral){
+            if(!requested_&&!ready_&&std::all_of(gain_.begin(),gain_.end(),[](float x){return x==0.f;})){
+                filterActive_=false;for(auto& f:filters_)f.z1=f.z2=0;
+            }
         }
         return finiteSample(x+amount_*.65f*delta);
     }
@@ -111,7 +122,7 @@ private:
     double rate_=48000,fs_=12000;int dec_=4,decCounter_=0;
     unsigned cursor_=0,filled_=0,counter_=0,control_=480;
     float low1_=0,low2_=0,previous_=0,lowA_=0,smoothing_=0,amount_=0;
-    bool ready_=false;
+    bool ready_=false,filterActive_=false,requested_=false;
     std::array<float,window> ring_{};
     std::array<double,window> hann_{};
     std::array<Basis,bands> originalBasis_{},warpedBasis_{};
@@ -119,6 +130,8 @@ private:
     std::array<float,bands> gain_{},target_{};
     std::array<Band,bands> filters_{};
 };
+using FormantEnvelope=FormantEnvelopeCore<false>;
+using LazyFormantEnvelope=FormantEnvelopeCore<true>;
 // Slow pitch contour + faster modulation contour. This preserves some
 // vibrato with Humanize, rather than merely disabling sustained tuning.
 // Reset on genuine note changes; zero Humanize is still hard tune.

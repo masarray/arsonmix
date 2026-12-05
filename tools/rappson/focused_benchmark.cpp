@@ -151,6 +151,7 @@ template<class Reference=MusicalFocusedEngine,class Candidate=HighRegisterFocuse
 int main(int argc,char** argv){
     if(argc==2&&std::string_view(argv[1])=="--expressive")return expressiveBenchmark();
     if(argc==2&&std::string_view(argv[1])=="--m7a")return expressiveBenchmark<HighRegisterFocusedEngine,M7AFocusedEngine>();
+    if(argc==2&&std::string_view(argv[1])=="--m7b")return expressiveBenchmark<M7AFocusedEngine,M7BFocusedEngine>();
     const bool diagnostic=argc==2&&std::string_view(argv[1])=="--diagnostic";
     unsigned nonExact=0;
     auto s=initial();require(FocusedEngine::acceptsSnapshot(s),"focused snapshot");

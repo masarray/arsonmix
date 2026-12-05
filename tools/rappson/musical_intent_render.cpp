@@ -50,6 +50,8 @@ int main(int argc,char** argv){
         if(variant=="high")return render<HighRegisterFocusedEngine>(rate,block,humanize,x,argv[6]);
         if(variant=="timed")return render<TimedFocusedEngine>(rate,block,humanize,x,argv[6]);
         if(variant=="m7a")return render<M7AFocusedEngine>(rate,block,humanize,x,argv[6]);
+        if(variant=="articulation")return render<ArticulationFocusedEngine>(rate,block,humanize,x,argv[6]);
+        if(variant=="m7b")return render<M7BFocusedEngine>(rate,block,humanize,x,argv[6]);
         return 2;
     }catch(const std::exception& ex){std::cerr<<ex.what()<<'\n';return 2;}
 }
