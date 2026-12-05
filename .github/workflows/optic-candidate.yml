@@ -5,6 +5,8 @@ on:
       - 'engine/builtin_fx/optic/**'
       - 'tests/optic_candidate_test.cpp'
       - 'tests/optic_latency_quality_test.cpp'
+      - 'tests/optic_continuous_test.cpp'
+      - 'third_party/signalsmith/**'
       - 'tools/optic/**'
       - 'scripts/optic_m2_corpus.py'
       - 'scripts/harmony_vocalset_qualification.py'
@@ -25,6 +27,8 @@ jobs:
       - run: /tmp/optic-test
       - run: g++ -std=c++17 -O2 -Wall -Wextra tests/optic_latency_quality_test.cpp -o /tmp/optic-quality
       - run: /tmp/optic-quality
+      - run: g++ -std=c++17 -O2 -Wall -Wextra tests/optic_continuous_test.cpp -o /tmp/optic-continuous
+      - run: /tmp/optic-continuous
 
   recorded-corpus:
     runs-on: ubuntu-latest

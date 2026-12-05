@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "OpticPresets.h"
+#include "OpticContinuousVoice.h"
+#include <memory>
 #include "../harmony_v2/HarmonyLiveRenderer.h"
 #include <algorithm>
 #include <array>
@@ -10,7 +12,7 @@ namespace arsonmix::optic {
 // Owner calls prepare off audio thread; setSettings/process serialized on render owner.
 // Fixed prepare-time latency. 40 ms reference remains available for A/B.
 // Live candidate 24 ms: no graph latency change on preset/automation.
-enum class QualityProfile { liveCandidate, reference40ms, ultra10msExperimental };
+enum class QualityProfile { liveCandidate, reference40ms, ultra10msExperimental, continuousSpectralExperimental };
 class Core {
  struct Fx {float ring,drive,band,low,hold,flutter;};
  inline static constexpr std::array<Fx,10> fx{{
@@ -26,6 +28,8 @@ class Core {
  struct Channel {float lo=0,hi=0,water=0,held=0;};
  std::array<Channel,2> ch_{};
  harmony_v2::HarmonyLiveRenderer pitch_;
+ std::unique_ptr<ContinuousVoice> continuous_;
+ float characterBlend_=0.f;
  Settings target_{};Fx current_{};
  double rate_=0;float alpha_=0,loA_=0,hiA_=0,waterA_=0,ringStep_=0,slowStep_=0;
  float mix_=1,gain_=1,gainTarget_=1,space_=0,feedback_=0,phase_=0,slow_=0;
@@ -39,8 +43,17 @@ class Core {
 public:
  bool prepare(double rate,QualityProfile profile=QualityProfile::liveCandidate)noexcept{
   ready_=false;if(!std::isfinite(rate)||rate<32000||rate>192000)return false;
-  if(profile!=QualityProfile::liveCandidate&&profile!=QualityProfile::reference40ms&&profile!=QualityProfile::ultra10msExperimental)return false;
-  if(!pitch_.prepare(rate,false,profile!=QualityProfile::reference40ms,profile==QualityProfile::ultra10msExperimental?10:24))return false;
+  continuous_.reset();
+  if(profile==QualityProfile::continuousSpectralExperimental){
+   try{
+    continuous_=std::make_unique<ContinuousVoice>();
+    if(!continuous_->prepare(rate)||continuous_->latencySamples()>=int(drySize)){continuous_.reset();return false;}
+   }catch(...){continuous_.reset();return false;}
+  }else{
+   if(profile!=QualityProfile::liveCandidate&&profile!=QualityProfile::reference40ms&&profile!=QualityProfile::ultra10msExperimental)return false;
+   if(!pitch_.prepare(rate,false,profile!=QualityProfile::reference40ms,profile==QualityProfile::ultra10msExperimental?10:24))return false;
+  }
+  characterBlend_=target_.characterOn&&target_.characterAmount>0&&target_.character!=Character::natural?1.f:0.f;
   rate_=rate;position_=holdClock_=0;phase_=slow_=0;current_={};ch_={};roomWeights_={1,0,0,0,0};roomTargets_=roomWeights_;
   for(auto& d:dry_)d.fill(0);
   for(auto& r:room_)r.fill(0);
@@ -53,9 +66,10 @@ public:
   mix_=target_.mix;space_=feedback_=0;gain_=std::pow(10.f,target_.outputDb/20.f);
   ready_=true;return setSettings(target_);
  }
- int latencySamples()const noexcept{return ready_?pitch_.latencySamples():0;}
- float trackedHz()const noexcept{return ready_?pitch_.trackedHz():0.f;}
- std::uint64_t acceptedEnvelopeFits()const noexcept{return ready_?pitch_.acceptedEnvelopeFits(0):0;}
+ int latencySamples()const noexcept{return ready_?(continuous_?continuous_->latencySamples():pitch_.latencySamples()):0;}
+ float trackedHz()const noexcept{return ready_&&!continuous_?pitch_.trackedHz():0.f;}
+ std::uint64_t acceptedEnvelopeFits()const noexcept{return ready_&&!continuous_?pitch_.acceptedEnvelopeFits(0):0;}
+ bool faulted()const noexcept{return continuous_&&continuous_->faulted();}
  bool setSettings(const Settings& s)noexcept{
   if(!ready_||!valid(s))return false;
   const auto v=characters[unsigned(s.character)];
@@ -63,7 +77,8 @@ public:
   harmony_v2::Controls p{};p.mode=harmony_v2::Mode::shift;p.voices=0;
   p.pitchSemitones=v.pitch*a;p.formant=v.formant*a;p.drive=0;p.widener=0;p.lowCutHz=0;p.highCutHz=15000;
   p.mix=(p.pitchSemitones!=0||p.formant!=0)?1.f:0.f;p.outputDb=0;
-  if(!pitch_.setControls(p))return false;
+  if(continuous_)continuous_->set(p.pitchSemitones,p.formant);
+  else if(!pitch_.setControls(p))return false;
   target_=s;gainTarget_=std::pow(10.f,s.outputDb/20.f);roomTargets_.fill(0);roomTargets_[unsigned(s.space)]=1;return true;
  }
  void process(float* l,float* r,int count)noexcept{
@@ -82,8 +97,17 @@ public:
     dry_[0][pos]=l[offset+i];dry_[1][pos]=r[offset+i];
     const auto tap=(pos+drySize-latency)&(drySize-1);dl[i]=dry_[0][tap];dr[i]=dry_[1][tap];
    }
-   pitch_.process(l+offset,r+offset,n);
+   if(continuous_)continuous_->process(l+offset,r+offset,n);
+   else pitch_.process(l+offset,r+offset,n);
    for(int i=0;i<n;++i,++position_){
+    if(continuous_){
+     const float wanted=target_.characterOn&&target_.characterAmount>0&&target_.character!=Character::natural?1.f:0.f;
+     approach(characterBlend_,wanted);
+     // Only the user's explicit bypass/neutral setting can change this mix.
+     // No voicing, F0 or grain coverage is allowed to inject raw speech.
+     l[offset+i]=dl[i]+characterBlend_*(l[offset+i]-dl[i]);
+     r[offset+i]=dr[i]+characterBlend_*(r[offset+i]-dr[i]);
+    }
     approach(current_.ring,desired.ring);approach(current_.drive,desired.drive);approach(current_.band,desired.band);
     approach(current_.low,desired.low);approach(current_.hold,desired.hold);approach(current_.flutter,desired.flutter);
     approach(space_,sa);approach(feedback_,sa*.48f);approach(mix_,target_.mix);approach(gain_,gainTarget_);

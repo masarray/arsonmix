@@ -116,7 +116,7 @@ def main():
             stem=pathlib.Path(name).stem
             # All 18 presets on speech; pitch stress and audition A/B on all six recordings.
             tasks=[(i,1) for i in (range(18) if name in SPEECH else (0,1,12))]
-            tasks += [(i,p) for i in (0,1,12) for p in (0,2)]
+            tasks += [(i,p) for i in (0,1,12) for p in (0,2,3)]
             recordings=[("dry","dry",dry)]
             for i,p in tasks:
                 result=subprocess.run([exe,str(raw),str(RATE),str(i),str(p),str(wet)],check=True,text=True,capture_output=True,timeout=30)
@@ -124,7 +124,7 @@ def main():
                 row=lines[0].split(",")
                 if len(row)!=15 or row[0]!="recorded":
                     raise RuntimeError("invalid renderer evidence")
-                if int(row[4])!=(1920,1152,480)[p]:
+                if (p<3 and int(row[4])!=(1920,1152,480)[p]) or (p==3 and not 1500<=int(row[4])<=2400):
                     raise RuntimeError("wrong reported delay")
                 pcm=floats(wet)
                 if len(pcm)!=len(dry) or not all(math.isfinite(x) for x in pcm):
@@ -168,7 +168,7 @@ def main():
         qualify_pairs(pairs,evidence)
     (evidence/"LISTENING.md").write_text(
         "# OPTIC blind audition — human panel pending\n\n"
-        "Profile 0=40 ms reference, 1=24 ms live, 2=10 ms experimental. "
+        "Profile 0=40 ms reference, 1=24 ms live, 2=10 ms experimental, 3=continuous spectral experimental (reported delay in recorded.csv). "
         "Do not open blind-key.csv until ratings are recorded. Files within a clip share RMS target; "
         "delay-aligned to source. These are not commercial character references.\n\n"
         "For each file: identify character unaided, rate similarity to intended archetype, fun, intelligibility, "

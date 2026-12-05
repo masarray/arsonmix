@@ -69,8 +69,8 @@ int main(int argc,char** argv){
  try{
   if(argc!=6)throw std::runtime_error("input.f32 rate preset-index profile output.f32");
   const double rate=std::stod(argv[2]);const auto index=std::stoul(argv[3]);const int mode=std::stoi(argv[4]);
-  if(index>=presets.size()||mode<0||mode>2)throw std::runtime_error("invalid selector");
-  const auto profile=mode==0?QualityProfile::reference40ms:mode==1?QualityProfile::liveCandidate:QualityProfile::ultra10msExperimental;
+  if(index>=presets.size()||mode<0||mode>3)throw std::runtime_error("invalid selector");
+  const auto profile=mode==0?QualityProfile::reference40ms:mode==1?QualityProfile::liveCandidate:mode==2?QualityProfile::ultra10msExperimental:QualityProfile::continuousSpectralExperimental;
   auto core=std::make_unique<Core>();if(!core->prepare(rate,profile)||!core->setSettings(presets[index].sound))throw std::runtime_error("prepare");
   std::ifstream src(argv[1],std::ios::binary|std::ios::ate);const auto bytes=src.tellg();
   if(bytes<=0||bytes%4||bytes>std::streamoff(192000*60*4))throw std::runtime_error("invalid PCM length");
@@ -83,6 +83,7 @@ int main(int argc,char** argv){
   for(size_t at=0;at<l.size();){
    int block=int(std::min<size_t>(128,l.size()-at));auto t=std::chrono::steady_clock::now();
    core->process(l.data()+at,r.data()+at,block);
+   if(core->faulted())throw std::runtime_error("continuous renderer fault");
    const double elapsed=std::chrono::duration<double>(std::chrono::steady_clock::now()-t).count();
    total+=elapsed;costs.push_back(elapsed/(block/rate));
    if(core->trackedHz()>0)tracked+=size_t(block);
