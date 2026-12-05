@@ -6,6 +6,9 @@
 #include <cstdint>
 #include <memory>
 #include <utility>
+#if defined(OPTIC_OFFLINE_BURST_EXPERIMENT) && !defined(ARSONMIX_OPTIC_TRACE_SAMPLE)
+#error "Unqualified burst experiment is offline trace only"
+#endif
 namespace arsonmix::optic {
 // Only called by prepare with bounded sample-rate-derived sizes.
 inline std::size_t historyCapacity(std::size_t needed) noexcept {
@@ -38,8 +41,10 @@ class WaveVoice final {
  Index eventStart_=0,eventLast_=0,grainStart_=0,grainEnd_=0,grainCenter_=0;
  bool eventActive_=false,grainValid_=false;
  double grainRatio_=1.;
- // A finite, output-only burst grain. Never writes the canonical splice state.
+ #ifdef OPTIC_OFFLINE_BURST_EXPERIMENT
+ // Unqualified offline experiment: no production state or runtime path.
  double burstSource_=0.;bool burstActive_=false;
+ #endif
  double ratio_=1,target_=1,alpha_=0,old_=0,next_=0;
  double sourceRate_=48000,period_=0;
  std::uint64_t phaseHolds_=0,phaseSlips_=0;
@@ -132,9 +137,13 @@ class WaveVoice final {
  // source clock around the outgoing cursor. No output F0 or target hint.
  // First credible local minimum prevents selecting arbitrary subharmonics.
  // Analysis bounds are checked before any circular history access.
+ #ifdef OPTIC_OFFLINE_BURST_EXPERIMENT
  enum class PeriodState { unavailable, quiet, aperiodic, periodic };
  double sourcePeriod(double center,bool side,PeriodState* state=nullptr)const noexcept{
   if(state)*state=PeriodState::unavailable;
+ #else
+ double sourcePeriod(double center,bool side)const noexcept{
+ #endif
   constexpr int cap=160;
   const double fs=sourceRate_/stride_;
   const int n=std::min(cap,int(std::lround(fs*.014)));
@@ -149,8 +158,12 @@ class WaveVoice final {
   for(int j=0;j<n+last+1;++j)samples[j]=mono(start+j*stride_,side);
   double energy=0.;
   for(int j=0;j<n;++j){const float z=samples[j];energy+=z*z;}
+ #ifdef OPTIC_OFFLINE_BURST_EXPERIMENT
   if(energy<n*1.e-8){if(state)*state=PeriodState::quiet;return 0.;}
   if(state)*state=PeriodState::aperiodic;
+ #else
+  if(energy<n*1.e-8)return 0.;
+ #endif
   q[0]=1;double cumulative=0;
   for(int lag=1;lag<=last+1;++lag){
    double d=0;for(int j=0;j<n;++j){const double diff=samples[j]-samples[j+lag];d+=diff*diff;}
@@ -160,12 +173,15 @@ class WaveVoice final {
    const double a=q[lag-1],b=q[lag],c=q[lag+1],curvature=a-2*b+c;
    if(b<.30&&b<=a&&b<c){
     const double fraction=curvature>1.e-10?std::clamp(.5*(a-c)/curvature,-.5,.5):0.;
+    #ifdef OPTIC_OFFLINE_BURST_EXPERIMENT
     if(state)*state=PeriodState::periodic;
+    #endif
     return (lag+fraction)*stride_;
    }
   }
   return 0.;
  }
+ #ifdef OPTIC_OFFLINE_BURST_EXPERIMENT
  // Independent period evidence at the requested source time. This does
  // not write period_ (which belongs exclusively to the phase scheduler).
  PeriodState sourceTimeState(double center)const noexcept{
@@ -190,9 +206,6 @@ class WaveVoice final {
  // error, not another empirically tuned correlation/voicing threshold.
  void scheduleBurst()noexcept{
   burstActive_=false;
- #if defined(OPTIC_OFFLINE_DISABLE_BURST) && defined(ARSONMIX_OPTIC_TRACE_SAMPLE)
-  return; // exact paired counterfactual, offline trace executable only
- #endif
   if(!(ratio_<=.65&&target_<=.65&&std::abs(ratio_-target_)<.005)||
      period_!=0.||(grainValid_&&clock_+hop_>grainStart_&&clock_<=grainEnd_))return;
   const double nominal=double(clock_-delay_),mid=.5*(hop_-1);
@@ -224,6 +237,7 @@ class WaveVoice final {
   }
   if(after<before){burstSource_=anchor;burstActive_=true;}
  }
+ #endif
  void splice()noexcept{
   old_=next_;
   // Both heads run at ratio while the source clock advances at unity.
@@ -468,7 +482,10 @@ public:
   brightPole_=float(-std::expm1(-2*Pi*1800/rate));brightLo1_={};brightLo2_={};brightEnvelope_.fill(0);brightState_=0;brightSamples_=0;consonantAnchors_=0;
   eventA_=float(-std::expm1(-1./(rate*.00035)));
   quietMin_=int(std::ceil(rate*.010/envelopeStride_));eventMax_=int(std::ceil(rate*.009/envelopeStride_));tailMin_=int(std::ceil(rate*.003/envelopeStride_));
-  eventEnergy_=eventPeak_=0;quiet_=eventLength_=eventTail_=0;eventActive_=grainValid_=burstActive_=false;grainRatio_=1.;burstSource_=0.;
+  eventEnergy_=eventPeak_=0;quiet_=eventLength_=eventTail_=0;eventActive_=grainValid_=false;grainRatio_=1.;
+  #ifdef OPTIC_OFFLINE_BURST_EXPERIMENT
+  burstActive_=false;burstSource_=0.;
+  #endif
   for(int c=0;c<C;++c)for(int p=0;p<=P;++p){const double cutoff=.94*(1.-.5*c/(C-1)),frac=double(p)/P;double sum=0;
    float* dst=table_.data()+(c*(P+1)+p)*T;
    for(int j=0;j<T;++j){const double x=j-R+1-frac;const double w=std::abs(x)>=R?0.:(std::abs(x)<1e-12?cutoff:std::sin(Pi*cutoff*x)/(Pi*x))*(.42+.5*std::cos(Pi*x/R)+.08*std::cos(2*Pi*x/R));dst[j]=float(w);sum+=w;}
@@ -504,7 +521,11 @@ public:
    }else if(brightSamples_!=0){brightSamples_=0;brightLo1_={};brightLo2_={};brightState_=0;}
    observeEvent(l[i],r[i]);
    if(++envelopeClock_>=envelopeStride_)envelopeClock_=0;
-   if(phase_==0){splice();scheduleBurst();started_=true;}
+   if(phase_==0){splice();
+    #ifdef OPTIC_OFFLINE_BURST_EXPERIMENT
+    scheduleBurst();
+    #endif
+    started_=true;}
    // Complementary smooth crossfade, with correlation-aware energy
    // normalization for uncorrelated material. Never sum dry implicitly.
    const float t=float(phase_)/float(hop_-1);const float w=t*t*(3-2*t),v=1-w;
@@ -526,6 +547,7 @@ public:
    #ifdef ARSONMIX_OPTIC_TRACE_SAMPLE
    double traceGrainSource=0.,traceBurstSource=0.;float traceGrainWeight=0.f,traceBurstWeight=0.f;
    #endif
+   #ifdef OPTIC_OFFLINE_BURST_EXPERIMENT
    if(burstActive_){
     const float g=burstWeight(t),c=1-g;
     if(g>0.f){
@@ -538,6 +560,7 @@ public:
     }
     burstSource_+=ratio_;
    }
+   #endif
    // Existing isolated grain remains the final, higher-priority layer.
    if(grainValid_){
     if(clock_>grainEnd_)grainValid_=false;
