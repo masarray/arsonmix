@@ -142,6 +142,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m unittest discover -s tests -p approved_native_gui_bundle_test.py -v
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest discover -s scripts/tests -p test_windows_spatial_fx_packaging.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node --test tests/approved_native_m2_contract.test.cjs tests/fx_drag_reorder_contract_test.mjs tests/main_v08_native_integration_test.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -150,6 +152,21 @@ jobs:
           ref: 91ad83ae34a81e0833b1a2b0866f54846370ae53
           path: third_party/JUCE
           persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: masarray/antivals
+          ref: 91fc3db70b5ba1d628a1979965f3864937f241d0
+          path: av-source
+          persist-credentials: false
+      - name: Stage pinned AntiVals editor atlas
+        shell: pwsh
+        run: |
+          npm install --prefix av-assets --no-save --ignore-scripts @resvg/resvg-js@2.6.2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python av-source/tools/build_ui_assets.py av-source/assets/ui/AntiVals-ui.svg av-ui
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node av-source/tools/rasterize_ui.cjs av-ui av-assets
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Install pinned WebView2 SDK for approved fallback
         shell: pwsh
         run: |
@@ -163,7 +180,7 @@ jobs:
       - name: Configure exact native pilot Release x64 (app only)
         shell: pwsh
         run: |
-          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 "-DJUCE_ROOT=$env:GITHUB_WORKSPACE/third_party/JUCE" "-DJUCE_WEBVIEW2_PACKAGE_LOCATION=$env:GITHUB_WORKSPACE/.deps" -DBUILD_TESTING=OFF -DARMIX_NATIVE_MIXER_PILOT=ON -DARMIX_NATIVE_MIXER_PRIMARY=ON -DARMIX_IMMERSIB_RELEASE_CANDIDATE=ON -DARMIX_SONKU_APPROVED_P99_MAIN=ON
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 "-DJUCE_ROOT=$env:GITHUB_WORKSPACE/third_party/JUCE" "-DJUCE_WEBVIEW2_PACKAGE_LOCATION=$env:GITHUB_WORKSPACE/.deps" -DBUILD_TESTING=OFF -DARMIX_NATIVE_MIXER_PILOT=ON -DARMIX_NATIVE_MIXER_PRIMARY=ON -DARMIX_IMMERSIB_RELEASE_CANDIDATE=ON -DARMIX_SONKU_APPROVED_P99_MAIN=ON -DARMIX_SONKU_NATIVE_GUI_PILOT=ON -DARMIX_NATIVE_ANTIVALS_CANDIDATE=ON "-DANTIVALS_ROOT=$PWD/av-source" "-DANTIVALS_UI_DIR=$PWD/av-ui"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $cache = @(Get-Content -LiteralPath build/CMakeCache.txt -Encoding UTF8)
           foreach ($flag in @('BUILD_TESTING:BOOL=OFF','ARMIX_NATIVE_MIXER_PILOT:BOOL=ON','ARMIX_NATIVE_MIXER_PRIMARY:BOOL=ON','ARMIX_IMMERSIB_RELEASE_CANDIDATE:BOOL=ON','ARMIX_SONKU_APPROVED_P99_MAIN:BOOL=ON','ARMIX_IMMERSIB_STAGE_MONITOR_RESEARCH:BOOL=ON','ARMIX_IMMERSIB_MUSICAL_EQ_RESEARCH:BOOL=ON','ARMIX_IMMERSIB_NATURAL_BALANCE_FIELD:BOOL=ON')) {
@@ -187,11 +204,27 @@ jobs:
           $manifest = Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json
           if ($manifest.sourceCommit -ne $env:EXPECTED_SOURCE_SHA) { throw 'FIELD_PREVIEW_SOURCE_SHA_MISMATCH' }
           if ($manifest.immersibAcousticProfile -cne 'NATURAL_BALANCE_PRIVATE_FIELD_AUDITION_V2') { throw 'NATIVE_FIELD_IMMERSIB_WRONG_PROFILE' }
+          $avHead = (git -C av-source rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $avHead -cne '91fc3db70b5ba1d628a1979965f3864937f241d0') { throw 'FIELD_ANTIVALS_PIN_MISMATCH' }
+          $manifest | Add-Member -NotePropertyName antiValsSourceCommit -NotePropertyValue $avHead
+          $manifest | Add-Member -NotePropertyName antiValsLicenseSha256 -NotePropertyValue (Get-FileHash av-source/LICENSE -Algorithm SHA256).Hash.ToLowerInvariant()
+          python scripts/verify_windows_spatial_fx_packaging.py --build-dir build --exe "dist/$($manifest.executable)" --require-rappson --native-fx-receipt native-fx-inventory.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $inventory = Get-Content native-fx-inventory.json -Raw | ConvertFrom-Json
+          if ($inventory.exeSha256 -cne $manifest.exeSha256) { throw 'FIELD_NATIVE_FX_RECEIPT_PE_MISMATCH' }
+          $manifest | Add-Member -NotePropertyName nativeFxInventory -NotePropertyValue $inventory
           $manifest.fatStatus = 'FIELD_PREVIEW_FULL_CTEST_NOT_RUN'
           $manifest | Add-Member -NotePropertyName mixerPresentation -NotePropertyValue 'NATIVE_JUCE_PRIMARY__LAZY_COMPATIBILITY' -Force
           $manifest | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $path -Encoding utf8
           & ./scripts/verify_native_windows_artifact.ps1 -OutputDir dist -NativeMixerPrimary
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item -LiteralPath av-source/LICENSE -Destination dist/AntiVals-LICENSE.txt
+          if ((Get-FileHash dist/AntiVals-LICENSE.txt -Algorithm SHA256).Hash.ToLowerInvariant() -cne $manifest.antiValsLicenseSha256) { throw 'FIELD_ANTIVALS_LICENSE_MISMATCH' }
+          @(
+            'Integrated Windows FIELD for owner testing; not an official release.'
+            "ArSonMix exact source: https://github.com/masarray/arsonmix/tree/$env:EXPECTED_SOURCE_SHA"
+            "AntiVals exact source: https://github.com/masarray/antivals/tree/$avHead"
+          ) | Set-Content -LiteralPath dist/AntiVals-SOURCE-NOTICE.txt -Encoding utf8
       - name: Verify actual packaged native primary startup without audio
         shell: pwsh
         run: |
@@ -207,7 +240,9 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: native-primary-startup-${{ github.event.pull_request.head.sha }}
-          path: native-startup-evidence/
+          path: |
+            native-startup-evidence/
+            native-fx-inventory.json
           if-no-files-found: warn
           retention-days: 14
       - name: Upload private-to-repository pilot FIELD evidence (no release)

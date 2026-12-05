@@ -13,6 +13,9 @@
 #include "midi/NativeMidiHost.h"
 #include "NativeSoundPadController.h"
 #include "../engine/builtin_fx/GuitarRigEditor.h"
+#if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
+#include "../engine/builtin_fx/RappSonProcessor.h"
+#endif
 #include "NativeSessionToken.h"
 #include "ArSonMixStartupSplash.h"
 #include "ArSonWindowChrome.h"
@@ -414,7 +417,11 @@ public:
         auto* editor=ownedEditor_.get();
         // Editors with their own shared faceplate Close get no second caption.
         const bool editorHasClose=dynamic_cast<armix::builtin_fx::VocalReverbEditor*>(editor)!=nullptr||
-            dynamic_cast<armix::builtin_fx::GraphicEq31Editor*>(editor)!=nullptr;
+            dynamic_cast<armix::builtin_fx::GraphicEq31Editor*>(editor)!=nullptr
+#if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
+            ||dynamic_cast<armix::builtin_fx::RappSonNativeEditor*>(editor)!=nullptr
+#endif
+            ;
         const bool vendor=dynamic_cast<juce::AudioPluginInstance*>(editor->getAudioProcessor())!=nullptr;
         if(editorHasClose) {
             setUsingNativeTitleBar(false);
@@ -3336,6 +3343,51 @@ private:
                 std::uint64_t id=0;const auto role=row.getProperty("role","").toString();
                 if(armix::console::approvedNativeId(row.getProperty("id",{}),id)&&id==source.id&&
                    (role=="INPUT"||role=="GROUP"||role=="FX_RETURN"))valid=true;
+            }
+            if(!valid)return false;
+            target->setMusicSourceChannel(source.id);return true;
+        });
+    }
+#endif
+#if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
+    void bindRappSonMusicSources(armix::builtin_fx::RappSonNativeEditor& editor,
+                                 armix::builtin_fx::RappSonProcessor* target,std::function<bool()> access) {
+        using Source=armix::builtin_fx::RappSonNativeEditor::MusicSource;
+        editor.bindMusicSources([this,target,access]{
+            std::vector<Source> result;
+            if(!access()||deviceApply_.busy())return result;
+            const auto own=currentDelayChannel(target);
+            if(!own)return result;
+            const auto snap=approvedNativeSnapshot();const auto graph=snap.getProperty("graph",{});
+            std::uint64_t ep=0,rev=0;
+            if(!armix::console::approvedNativeId(snap.getProperty("device",{}).getProperty("epoch",{}),ep)||
+               !armix::console::approvedNativeId(graph.getProperty("revision",{}),rev))return result;
+            result.push_back({0,ep,rev,"Manual"});
+            const auto rows=graph.getProperty("channels",{});
+            if(const auto* items=rows.getArray())for(const auto& row:*items){
+                std::uint64_t id=0;const auto role=row.getProperty("role","").toString();
+                if(!armix::console::approvedNativeId(row.getProperty("id",{}),id)||id==own||
+                   (role!="INPUT"&&role!="GROUP"))continue;
+                auto name=row.getProperty("name","").toString();
+                if(name.isEmpty())name="Channel "+juce::String(std::to_string(id));
+                result.push_back({id,ep,rev,name});
+            }
+            return result;
+        },[this,target,access](const Source& source){
+            if(!access()||deviceApply_.busy())return false;
+            const auto own=currentDelayChannel(target);
+            if(!own||source.id==own)return false;
+            const auto snap=approvedNativeSnapshot();const auto graph=snap.getProperty("graph",{});
+            std::uint64_t ep=0,rev=0;
+            if(!armix::console::approvedNativeId(snap.getProperty("device",{}).getProperty("epoch",{}),ep)||
+               !armix::console::approvedNativeId(graph.getProperty("revision",{}),rev)||
+               ep!=source.epoch||rev!=source.revision)return false;
+            bool valid=source.id==0;
+            const auto rows=graph.getProperty("channels",{});
+            if(const auto* items=rows.getArray())for(const auto& row:*items){
+                std::uint64_t id=0;const auto role=row.getProperty("role","").toString();
+                if(armix::console::approvedNativeId(row.getProperty("id",{}),id)&&id==source.id&&
+                   (role=="INPUT"||role=="GROUP"))valid=true;
             }
             if(!valid)return false;
             target->setMusicSourceChannel(source.id);return true;
@@ -15669,6 +15721,22 @@ private:
                             if(!keepOtherVendorWindow)closePluginEditor();
                         if(auto ownedEditor=armix::ui::createHostedAudioEditor(*owner->processor)) {
                             auto* editor=ownedEditor.get();
+#if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
+                            if(auto* rapp=dynamic_cast<armix::builtin_fx::RappSonNativeEditor*>(editor)){
+                                auto held=owner;
+                                const auto power=[this,held,nativeTarget,nativeChannel,lane,slot,token] {
+                                    return nativeTarget?engine_.retainedNativeFxPower(held,armix::mixer::ChannelId{nativeChannel},std::size_t(slot),token):
+                                        engine_.retainedRoutedFxPower(held,lane,slot,token);
+                                };
+                                rapp->bindHostPower([this,held,nativeTarget,nativeChannel,lane,slot,token](bool bypass){
+                                    const bool ok=nativeTarget?engine_.bypassRetainedNativeFx(held,armix::mixer::ChannelId{nativeChannel},std::size_t(slot),token,bypass):
+                                        engine_.bypassRetainedRoutedFx(held,lane,slot,token,bypass);
+                                    if(ok)emitApprovedNativeSnapshot();return ok;
+                                },[power]{const auto p=power();return !p.valid?-1:p.globalBypassed||p.rackBypassed?2:p.slotBypassed?1:0;});
+                                if(nativeTarget)if(auto* proc=dynamic_cast<armix::builtin_fx::RappSonProcessor*>(held->processor.get()))
+                                    bindRappSonMusicSources(*rapp,proc,[power]{return power().valid;});
+                            }
+#endif
 #if defined(ARMIX_NATIVE_ANTIVALS_CANDIDATE)
                             if(nativeTarget)if(auto* av=dynamic_cast<armix::builtin_fx::AntiValsNativeEditor*>(editor))
                                 if(auto* processor=dynamic_cast<armix::builtin_fx::AntiValsProcessor*>(owner->processor.get()))

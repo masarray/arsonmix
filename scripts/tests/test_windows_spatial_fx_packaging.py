@@ -11,7 +11,8 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 from verify_windows_spatial_fx_packaging import (  # noqa: E402
     FLAGS, NATIVE_CATALOG_MARKERS, PNG_MAGIC, SCENES, main,
-    require_spatial_products,
+    require_spatial_products, require_rappson_product, RAPPSON_FLAG, RAPPSON_MARKERS,
+    ALL_NATIVE_FLAGS, ALL_NATIVE_CATALOG, SONKU_NATIVE_EDITOR_MARKERS, require_all_native_fx,
 )
 
 
@@ -29,6 +30,19 @@ class WindowsSpatialFxArtifactGate(unittest.TestCase):
             + b"".join(marker + b"\0" for marker in NATIVE_CATALOG_MARKERS)
             + b"".join(cls.scenes.values())
         )
+
+    def test_integrated_field_rejects_each_missing_fx_and_editor(self):
+        cache = ("\n".join(f"{flag}:BOOL=ON" for flag in ALL_NATIVE_FLAGS) + "\n").encode()
+        markers = tuple(f"NATIVE_{v}_PREPARE_EXCEPTION".encode() for v in ALL_NATIVE_CATALOG.values())
+        compiled = b"\0".join(markers + SONKU_NATIVE_EDITOR_MARKERS)
+        self.assertEqual(require_all_native_fx(cache, compiled), list(ALL_NATIVE_CATALOG))
+        for marker in markers + SONKU_NATIVE_EDITOR_MARKERS:
+            with self.subTest(marker=marker), self.assertRaisesRegex(ValueError, "FIELD_"):
+                require_all_native_fx(cache, compiled.replace(marker, b"OMITTED"))
+        for flag in ALL_NATIVE_FLAGS:
+            enabled = f"{flag}:BOOL=ON".encode()
+            with self.subTest(flag=flag), self.assertRaisesRegex(ValueError, "FLAG_MISSING"):
+                require_all_native_fx(cache.replace(enabled, b"OMITTED"), compiled)
 
     def test_catalog_flag_and_all_six_real_embedded_scenes_are_required(self):
         evidence = require_spatial_products(self.cache, self.valid_exe, self.scenes)
@@ -79,6 +93,22 @@ class WindowsSpatialFxArtifactGate(unittest.TestCase):
             require_spatial_products(self.cache, self.valid_exe[3:], self.scenes)
         with self.assertRaisesRegex(ValueError, "SPATIAL_NOT_ACTUAL_WIN64_GUI_EXE"):
             require_spatial_products(self.cache, b"MZtest", self.scenes)
+
+    def test_rappson_field_requires_native_catalog_and_both_embedded_fonts(self):
+        cache = self.cache + f"{RAPPSON_FLAG}:BOOL=ON\n".encode()
+        fonts = (b"OTTO" + b"inter" * 300, b"OTTO" + b"doto" * 300)
+        exe = self.valid_exe + b"".join(RAPPSON_MARKERS) + b"".join(fonts)
+        require_rappson_product(cache, exe, fonts)
+        with self.assertRaisesRegex(ValueError, "FEATURE_DISABLED"):
+            require_rappson_product(self.cache, exe, fonts)
+        with self.assertRaisesRegex(ValueError, "FEATURE_DISABLED"):
+            require_rappson_product(cache + f"{RAPPSON_FLAG}:BOOL=OFF\n".encode(), exe, fonts)
+        for marker in RAPPSON_MARKERS:
+            with self.assertRaisesRegex(ValueError, "CATALOG_MISSING"):
+                require_rappson_product(cache, exe.replace(marker, b""), fonts)
+        for font in fonts:
+            with self.assertRaisesRegex(ValueError, "FONT_MISSING"):
+                require_rappson_product(cache, exe.replace(font, b""), fonts)
 
     def test_cli_error_is_nonzero_and_success_reports_approved_identity(self):
         with tempfile.TemporaryDirectory() as folder:

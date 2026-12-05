@@ -188,6 +188,7 @@ $manifest = [ordered]@{
     spatialFxBuild = "SONKU_P99_AND_IMMERSIB_NATIVE_CATALOG_PLUS_SIX_EMBEDDED_SCENES_VERIFIED"
     spatialFxCatalogId = "armix.builtin.imersip.v1"
     immersibAcousticProfile = $immersibAcousticProfile
+    rappsonNativeField = ($env:FIELD_PREVIEW -ceq "true")
     fatStatus = "SOFTWARE_VERIFIED_PREVIEW_CANDIDATE"
     note = "No assertion of clean 0-FX sound, measured round-trip latency or native render-hardware XRUN."
 }

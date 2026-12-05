@@ -430,8 +430,51 @@ try {
     Assert-Condition ((Test-Path -LiteralPath $userFile) -and (Test-Path -LiteralPath $privateSentinel)) "Blocked upgrade removed personal files"
     Assert-Condition (-not (Test-Path -LiteralPath $closed)) "Blocked fixture unexpectedly wrote a saved-close marker"
     Write-Host "INNO_BLOCKED_FAIL_CLOSED_PASS: live process stays running, no overwrite, Studio intact"
-    Stop-Process -Id $fixtureProcess.Id -Force -ErrorAction Stop # TEST-ONLY synthetic fixture teardown
+    # Directly exercise the exact production force primitive against a test
+    # fixture only. The earlier silent run proves it is NOT called silently.
+    # Interactive consent itself remains a manual UI acceptance case.
+    $forceSource=[regex]::Match((Get-Content -LiteralPath $helper -Raw),"(?ms)^    Add-Type -TypeDefinition @'\r?\n(.*?)\r?\n'@")
+    Assert-Condition ($forceSource.Success) 'Could not find production exact-image close implementation'
+    Add-Type -TypeDefinition $forceSource.Groups[1].Value -ErrorAction Stop
+    $created=$fixtureProcess.StartTime.ToUniversalTime().ToFileTimeUtc()
+    $otherPath=Join-Path $work 'other\ArSonMix.exe'
+    Assert-Condition (-not [ArSonMixInstallerWindowShutdown]::ForceOriginal($fixtureProcess.Id,$created,$otherPath)) 'Different image path should never be terminated'
+    Assert-Condition (-not [ArSonMixInstallerWindowShutdown]::ForceOriginal($fixtureProcess.Id,($created-1),$installedExe)) 'Different creation time should never be terminated'
+    Assert-Condition (-not $fixtureProcess.HasExited) 'Wrong target identity stopped the fixture'
+    Assert-Condition ([ArSonMixInstallerWindowShutdown]::ForceOriginal($fixtureProcess.Id,$created,$installedExe)) 'Exact hung fixture could not be closed'
+    Assert-Condition ($fixtureProcess.WaitForExit(5000)) 'Exact hung fixture did not exit'
+    Write-Host 'INNO_FORCE_EXACT_IMAGE_PRIMITIVE_PASS: wrong identity refused, verified synthetic hung mixer exited'
+
     $fixtureProcess.Dispose();$fixtureProcess=$null
+
+    # A scanner-like lock remains after the old mixer is gone. Observe the
+    # exact preflight entering its retry loop, then release the real handle.
+    $transientLog=Join-Path $work 'transient-exe-lock.log'
+    $fileLock=[IO.File]::Open($installedExe,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+    $retrySetup=$null
+    try {
+        $retrySetup=Start-Process -FilePath $setup -ArgumentList ($setupArgs + @('/LOG="' + $transientLog + '"')) -PassThru
+        $waiting=$false
+        $watch=[Diagnostics.Stopwatch]::StartNew()
+        do {
+            if(Test-Path -LiteralPath $transientLog){
+                $logStream=[IO.File]::Open($transientLog,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::ReadWrite)
+                try {
+                    $logReader=[IO.StreamReader]::new($logStream)
+                    try { $waiting=$logReader.ReadToEnd().Contains('Waiting for ArSonMix.exe to be replaceable') }
+                    finally { $logReader.Dispose() }
+                } finally { $logStream.Dispose() }
+            }
+            if($waiting -or $retrySetup.HasExited){break}
+            Start-Sleep -Milliseconds 75
+        } while($watch.Elapsed.TotalSeconds -lt 30)
+    } finally { $fileLock.Dispose() }
+    Assert-Condition ($retrySetup.WaitForExit(30000)) 'Transient lock setup hung'
+    Assert-Condition ($waiting -and $retrySetup.ExitCode -eq 0) 'Installer did not wait for and recover from transient EXE lock'
+    Assert-Condition ((Get-FileHash -LiteralPath $installedExe -Algorithm SHA256).Hash -eq $fixtureHash) 'Transient retry changed the expected fixture bytes'
+    Assert-Condition ((Test-Path -LiteralPath $userFile) -and (Test-Path -LiteralPath $privateSentinel)) 'Transient retry removed personal files'
+    $retrySetup.Dispose()
+    Write-Host 'INNO_TRANSIENT_EXE_LOCK_RETRY_PASS: one setup resumed after lock cleared, Studio intact'
 
     # Independent second version: actual Inno upgrade then downgrade, with
     # the old setup file held read-only for the entire transaction. Test-only

@@ -8,15 +8,25 @@
 #include "MeterMailbox.h"
 #include "PitchDisplay.h"
 #include "HostChrome.h"
+#if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
+#include "../../src/ArSonWindowChrome.h"
+#include "NativeSmartCore.h"
+#else
 #define ARMIX_CAPTION_BUTTON_ONLY
 #include "../../src/ArSonWindowChrome.h"
 #undef ARMIX_CAPTION_BUTTON_ONLY
+#endif
 #include "dsp/NoteDecision.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <functional>
 #include <memory>
 #include <vector>
+#if defined(ARMIX_RAPPSON_SHARED_INTER)
+#include "ARMixReverbInterBinary.h"
+namespace RappSonInter=ARMixReverbInter;
+#else
 #include "RappSonInter.h"
+#endif
 #ifdef RAPPSON_EMBED_DIGITAL_FONT
 #include "RappSonFonts.h"
 #endif
@@ -61,14 +71,15 @@ public:
         const auto kind=b.getProperties().getWithDefault("optical",String()).toString();
         if(kind=="white"||kind=="black"){
             const bool black=kind=="black";
+            const bool scaleEnabled=b.getProperties().contains("guideScale")?static_cast<bool>(b.getProperties()["guideScale"]):b.getToggleState();
             const auto intensity=[&](const char* id){return std::clamp(static_cast<float>(b.getProperties().getWithDefault(id,0.f)),0.f,1.f);};
             const float target=intensity("targetLight"),input=intensity("inputLight");
             const auto light=colour(0x86f3e4),amber=colour(0xf8cc91);
             g.setColour(colour(0x071015));g.fillRoundedRectangle(r,black?3.f:2.f);
             // Fixed black mechanical clearance; no coloured selection outline.
             auto key=r.reduced(1.3f,1.f).translated(0,down?1.f:0.f);
-            auto top=colour(black?0x465761:b.getToggleState()?0xe6ecee:0x9aa8b0);
-            auto bottom=colour(black?0x101b23:b.getToggleState()?0xa8bac3:0x687781);
+            auto top=colour(black?0x465761:scaleEnabled?0xe6ecee:0x9aa8b0);
+            auto bottom=colour(black?0x101b23:scaleEnabled?0xa8bac3:0x687781);
             if(over||b.hasKeyboardFocus(true)){top=top.brighter(.09f);bottom=bottom.brighter(.07f);}
             if(down){top=top.darker(.12f);bottom=bottom.darker(.12f);}
             top=top.interpolatedWith(light,target*.48f);bottom=bottom.interpolatedWith(light,target*.70f);
@@ -84,7 +95,7 @@ public:
                 g.setGradientFill(glow);g.fillRoundedRectangle(key,2.f);
             };
             glow(light,target,key.getBottom()-4.f);glow(amber,input,key.getY()+key.getHeight()*.28f);
-            if(b.getToggleState()&&!black){g.setColour(light.withAlpha(.16f));g.fillRoundedRectangle(key.withTop(key.getBottom()-5.f).reduced(3,0),1.f);}
+            if(scaleEnabled&&!black){g.setColour(light.withAlpha(.16f));g.fillRoundedRectangle(key.withTop(key.getBottom()-5.f).reduced(3,0),1.f);}
             return;
         }
         if(kind=="led"){
@@ -119,7 +130,7 @@ public:
     Font getPopupMenuFont() override {return uiFont(13.f);}
     void drawTooltip(Graphics& g,const String& text,int w,int h) override {
         g.fillAll(colour(0x17252d));g.setColour(colour(0x6f9197));g.drawRect(0,0,w,h,1);
-        g.setColour(cyan);g.setFont(uiFont(12.f));g.drawFittedText(text,Rectangle<int>(0,0,w,h).reduced(6,3),Justification::centredLeft,3);
+        g.setColour(cyan);g.setFont(uiFont(12.f));g.drawFittedText(text,juce::Rectangle<int>(0,0,w,h).reduced(6,3),Justification::centredLeft,3);
     }
     void drawButtonText(Graphics& g,TextButton& b,bool over,bool down) override {
         const auto kind=b.getProperties().getWithDefault("optical",String()).toString();
@@ -141,18 +152,18 @@ public:
         if(s.getProperties().getWithDefault("optical",String()).toString()!="motion"){
             LookAndFeel_V4::drawLinearSlider(g,x,y,w,h,pos,minPos,maxPos,style,s);return;
         }
-        auto b=Rectangle<float>(static_cast<float>(x),static_cast<float>(y),static_cast<float>(w),static_cast<float>(h)).reduced(3,1);
+        auto b=juce::Rectangle<float>(static_cast<float>(x),static_cast<float>(y),static_cast<float>(w),static_cast<float>(h)).reduced(3,1);
         g.setGradientFill(ColourGradient(colour(0x293a48),0,b.getY(),colour(0x182732),0,b.getBottom(),false));g.fillRoundedRectangle(b,4);
         const float baseline=b.getCentreY();
         const float v=static_cast<float>(s.getValue()/12.0);
         const float height=std::abs(v)*(b.getHeight()*.43f);
-        auto bar=Rectangle<float>(b.getX()+6,v>=0?baseline-height:baseline,b.getWidth()-12,std::max(3.f,height));
+        auto bar=juce::Rectangle<float>(b.getX()+6,v>=0?baseline-height:baseline,b.getWidth()-12,std::max(3.f,height));
         g.setGradientFill(ColourGradient(colour(0xc2b4e8),0,bar.getY(),colour(0x8676b7),0,bar.getBottom(),false));g.fillRoundedRectangle(bar,2);
         if(s.hasKeyboardFocus(true)){g.setColour(violet);g.drawRoundedRectangle(b,4,1);}
     }
     Slider::SliderLayout getSliderLayout(Slider& s) override {
         if(s.getSliderStyle()==Slider::RotaryVerticalDrag)
-            return {s.getLocalBounds(),Rectangle<float>(Readout::x,Readout::y,Readout::w,Readout::h).toNearestInt()};
+            return {s.getLocalBounds(),juce::Rectangle<float>(Readout::x,Readout::y,Readout::w,Readout::h).toNearestInt()};
         return LookAndFeel_V4::getSliderLayout(s);
     }
     Label* createSliderTextBox(Slider& s) override {
@@ -175,7 +186,7 @@ public:
             LookAndFeel_V4::drawLabel(g,l);return;
         }
         g.setFont(l.getFont());const auto b=l.getLocalBounds();
-        for(auto offset:{Point<int>{-1,0},Point<int>{1,0},Point<int>{0,-1},Point<int>{0,1}}){
+        for(auto offset:{juce::Point<int>{-1,0},juce::Point<int>{1,0},juce::Point<int>{0,-1},juce::Point<int>{0,1}}){
             g.setColour(cyan.withAlpha(.12f));g.drawFittedText(l.getText(),b.translated(offset.x,offset.y),Justification::centred,1);
         }
         g.setColour(colour(0xdafaf3));g.drawFittedText(l.getText(),b,Justification::centred,1);
@@ -184,7 +195,7 @@ public:
         Graphics::ScopedSaveState saved(g);
         const auto scale=std::min(w,h)/168.0f;
         g.addTransform(AffineTransform::scale(scale).translated(x+(w-168*scale)*.5f,y+(h-168*scale)*.5f));
-        auto ellipse=[](float r){return Rectangle<float>(84-r,84-r,2*r,2*r);};
+        auto ellipse=[](float r){return juce::Rectangle<float>(84-r,84-r,2*r,2*r);};
         g.setColour(colour(0x080f14));g.fillEllipse(ellipse(68.5f));
         for(float r:{67.f,66.f,65.f}){g.setColour(Colours::black.withAlpha(.27f));g.fillEllipse(ellipse(r).translated(0,2));}
         ColourGradient rim(colour(0xa2aeb6),62,24,colour(0x151f26),112,145,false);
@@ -202,7 +213,7 @@ public:
         for(int i=0;i<=12;++i){const auto a=start+(end-start)*i/12.f;const bool major=i%3==0;
             g.setColour(sub.withAlpha(major?.65f:.28f));
             g.drawLine(84+std::sin(a)*(major?77:79),84-std::cos(a)*(major?77:79),84+std::sin(a)*82,84-std::cos(a)*82,major?1.4f:.8f);}
-        const Point<float> dot(84+70*std::sin(angle),84-70*std::cos(angle));
+        const juce::Point<float> dot(84+70*std::sin(angle),84-70*std::cos(angle));
         for(float r:{7.0f,5.0f,3.7f}){g.setColour(cyan.withAlpha(r>6?.07f:r>4?.22f:1.0f));g.fillEllipse(dot.x-r,dot.y-r,2*r,2*r);}
         { Graphics::ScopedSaveState clip(g); Path glass;glass.addEllipse(ellipse(51));g.reduceClipRegion(glass);
           g.setColour(cyan);
@@ -225,7 +236,7 @@ public:
             const float row=noise();float along=noise();
             for(int x=0;x<texture.getWidth();++x){
                 along+=.08f*(noise()-along);
-                const float v=.0105f*row+.0085f*along+.0015f*noise();
+                const float v=.024f*row+.017f*along+.0015f*noise();
                 pixels.setPixelColour(x,y,(v>=0.f?Colours::white:Colours::black).withAlpha(std::abs(v)));
             }
         }
@@ -256,28 +267,30 @@ public:
         const int height=smart?430:510;
         const int footer=smart?-80:0;
         const auto sx=getWidth()/860.f,sy=getHeight()/static_cast<float>(height);g.addTransform(AffineTransform::scale(sx,sy));
-        auto plate=[&](Rectangle<float> r,uint32_t top,uint32_t bottom,float rad){g.setGradientFill(ColourGradient(colour(top),0,r.getY(),colour(bottom),0,r.getBottom(),false));g.fillRoundedRectangle(r,rad);};
+        auto plate=[&](juce::Rectangle<float> r,uint32_t top,uint32_t bottom,float rad){g.setGradientFill(ColourGradient(colour(top),0,r.getY(),colour(bottom),0,r.getBottom(),false));g.fillRoundedRectangle(r,rad);};
         // Square outer client area, native host titlebar owns window corners.
-        g.fillAll(colour(0x151f26));
-        ColourGradient shell(colour(0x67727c),0,0,colour(0x0e171e),0,static_cast<float>(height),false);
-        shell.addColour(.06,colour(0x303943));shell.addColour(.78,colour(0x202a32));
+        g.fillAll(colour(smart?0x101419:0x151f26));
+        ColourGradient shell(colour(smart?0x535b63:0x67727c),0,0,colour(smart?0x090c10:0x0e171e),0,static_cast<float>(height),false);
+        shell.addColour(.06,colour(smart?0x262c32:0x303943));shell.addColour(.78,colour(smart?0x151a20:0x202a32));
         g.setGradientFill(shell);g.fillRect(0,0,860,height);
-        ColourGradient body(colour(0x414952),0,3,colour(0x18232b),0,static_cast<float>(height-3),false);
-        body.addColour(.13,colour(0x303a43));body.addColour(.58,colour(0x242e37));
-        g.setGradientFill(body);g.fillRect(3,3,854,height-6);g.drawImageAt(texture,3,3);
+        ColourGradient body(colour(smart?0x30363d:0x414952),0,3,colour(smart?0x11161b:0x18232b),0,static_cast<float>(height-3),false);
+        body.addColour(.13,colour(smart?0x242a30:0x303a43));body.addColour(.58,colour(smart?0x1a2026:0x242e37));
+        g.setGradientFill(body);g.fillRect(3,3,854,height-6);
+        g.setOpacity(smart?1.f:.44f);g.drawImageAt(texture,3,3);
         g.setColour(Colours::white.withAlpha(.14f));g.drawHorizontalLine(1,1,859);
         g.setColour(Colours::black.withAlpha(.40f));g.drawRect(0,0,860,height,1);
         g.setColour(colour(0x10191f));g.fillRoundedRectangle(4,4,852,35,4);
-        const auto brushedInset=[&](Rectangle<float> r,float radius,float opacity){
+        const auto brushedInset=[&](juce::Rectangle<float> r,float radius,float opacity){
             Graphics::ScopedSaveState saved(g);
             Path clip;clip.addRoundedRectangle(r,radius);g.reduceClipRegion(clip);
             g.setOpacity(opacity);g.drawImageAt(texture,3,3);
         };
-        plate({6,5,848,32},0x58636d,0x222c34,3);
-        brushedInset({6,5,848,32},3,.45f);
+        plate({6,5,848,32},smart?0x343c44:0x58636d,smart?0x151a20:0x222c34,3);
+        brushedInset({6,5,848,32},3,smart?.95f:.20f);
+        if(smart){g.setColour(Colours::white.withAlpha(.12f));g.drawHorizontalLine(6,10,850);}
         g.setColour(colour(0x10191f));g.fillRoundedRectangle(8,85,844,204,7);
-        plate({10,87,840,200},0x343e47,0x1a252d,6);
-        brushedInset({10,87,840,200},6,.35f);
+        plate({10,87,840,200},smart?0x292f36:0x343e47,smart?0x13181e:0x1a252d,6);
+        brushedInset({10,87,840,200},6,smart?.85f:.16f);
         g.setColour(Colours::white.withAlpha(.09f));g.drawHorizontalLine(88,18,842);
         g.setColour(Colours::black.withAlpha(.28f));g.fillRoundedRectangle(198,93,464,188,9);
         g.setColour(colour(0x050b0f));g.fillRoundedRectangle(196,88,468,192,11);
@@ -285,7 +298,7 @@ public:
         plate({202,94,456,180},0x17313a,0x09171e,7);
         g.setColour(Colours::white.withAlpha(.10f));g.drawRoundedRectangle(202,94,456,180,7,.8f);
         if(smart){
-            plate({16,302,828,59},0x101a21,0x1b2931,5);
+            plate({16,302,828,59},0x10151a,0x1b2229,5);
             g.setColour(Colours::white.withAlpha(.09f));g.drawHorizontalLine(303,21,839);
         }else{
         plate({343,294,175,24},0x111a22,0x1c2730,5);
@@ -364,7 +377,7 @@ private:
            (dotCount==0||dots[dotCount-1].x!=xFor(previous)))addDot(previous);
     }
     void drawPitchHistory(Graphics& g)const{
-        const Rectangle<float> graph(plotX,plotY,plotW,plotH);
+        const juce::Rectangle<float> graph(plotX,plotY,plotW,plotH);
         g.setColour(colour(0x06151b).withAlpha(.48f));g.fillRoundedRectangle(graph,3);
         Graphics::ScopedSaveState clipped(g);g.reduceClipRegion(graph.toNearestInt());
         // Exactly one input-pitch contour. Inferred short gaps are dimmed;
@@ -381,16 +394,22 @@ private:
     Image texture;
     PitchDisplay history;
     Path inputPath,gapPath;
-    Image dotGlow;std::array<Point<float>,PitchDisplay::capacity> dots{};std::size_t dotCount=0;
+    Image dotGlow;std::array<juce::Point<float>,PitchDisplay::capacity> dots{};std::size_t dotCount=0;
 };
 class Editor final : public Component,private Timer {
 public:
     explicit Editor(ParameterPort& p,PresetFiles* files=nullptr,const MeterMailbox* meters=nullptr,
-                    const ProfileSelection* profiles=nullptr,std::function<void(unsigned)> requestProfile={},bool smart=false):
-        vm(p),storage(files),otherBank(p.capture()),meterSource(meters),profiles_(profiles),requestProfile_(std::move(requestProfile)),smart_(smart) {
+                    const ProfileSelection* profiles=nullptr,std::function<void(unsigned)> requestProfile={},bool smart=false,bool native=false):
+        vm(p),storage(files),otherBank(p.capture()),meterSource(meters),profiles_(profiles),requestProfile_(std::move(requestProfile)),smart_(smart),native_(native) {
         chassis.setSmart(smart_);chassis.setLive(meters!=nullptr);
         owned.reserve(124);placements.reserve(124);bindings.reserve(84);efx.reserve(48);motion.reserve(24);
         setLookAndFeel(&look);setOpaque(true);addAndMakeVisible(canvas);canvas.addAndMakeVisible(chassis);
+        if(smart_){
+            headerDrag.setComponentID("smart.window.drag");
+            headerDrag.setMouseCursor(MouseCursor::DraggingHandCursor);
+            canvas.addAndMakeVisible(headerDrag);placements.push_back({&headerDrag,{4,4,852,35}});
+            headerDrag.addMouseListener(this,false);
+        }
         buildPresetHeader();
         label("INPUT TYPE",16,43,120);label("KEY",144,43,56);label("SCALE",208,43,87);
         combo(Param::input,{"Soprano","Alto-Tenor","Low Male","Instrument","Bass Instrument"},{16,55,120,22});
@@ -398,20 +417,46 @@ public:
         combo(Param::scale,{"Major","Minor","Chromatic","Pentatonic","Minor Pentatonic"},{208,55,87,22});
         if(smart_){
             button(Param::tune,"TUNE",{307,55,74,23});button(Param::formant,"FORMANT",{389,55,92,23});
-            label("ADAPTIVE VOCAL",498,60,143);
+#if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
+            if(native_){
+                label("KEY SOURCE",498,43,140);
+                guideButton_=&action("Manual",{498,55,135,22},[this]{chooseNativeSource();});
+                guideButton_->setComponentID("native.rappson.music.source");guideButton_->setEnabled(false);
+                guideStatus_=&label("",216,202,130);guideStatus_->setFont(uiFont(9.f));
+                chordStatus_=&label("",216,216,130);chordStatus_->setFont(uiFont(10.f));
+            }else
+#endif
+                label("ADAPTIVE VOCAL",498,60,143);
         }else{
             button(Param::learn,"LEARN",{307,55,54,23});button(Param::tune,"TUNE",{367,55,54,23});
             button(Param::formant,"FORMANT",{427,55,73,23});label("TRIGGER",516,43,70);
             combo(Param::trigger,{"AUTO","MIDI","MANUAL"},{516,55,74,23});button(Param::play,"PLAY",{596,55,48,23});
         }
-        button(Param::bypass,"BYPASS",{745,9,66,23});
+#if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
+        if(native_)nativePower_=&action("BYPASS",{745,9,66,23},[this]{
+            if(writePower_&&readPower_){const int state=readPower_();if(state>=0&&state<2)writePower_(state==0);}
+            syncNativeControls();
+        });
+        else
+#endif
+            button(Param::bypass,"BYPASS",{745,9,66,23});
+#if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
+        if(nativePower_)nativePower_->setEnabled(false);
+#endif
         if(smart_){
             auto close=std::make_unique<armix::ui::MixerCaptionButton>(DocumentWindow::closeButton);
             closeButton_=close.get();closeButton_->setComponentID("smart.window.close");
             closeButton_->setTitle("Close RappSon Smart editor");
-            closeButton_->onClick=[this]{hostChrome::requestClose(*this);};
+            closeButton_->onClick=[this]{
+                if(native_){
+                    if(auto* window=findParentComponentOfClass<DocumentWindow>()){
+                        Component::SafePointer<DocumentWindow> safe(window);
+                        MessageManager::callAsync([safe]{if(safe!=nullptr)safe->closeButtonPressed();});
+                    }
+                }else hostChrome::requestClose(*this);
+            };
             canvas.addChildComponent(*closeButton_);placements.push_back({closeButton_,{818,5,34,32}});
-            owned.push_back(std::move(close));canvas.addMouseListener(this,false);
+            owned.push_back(std::move(close));
         }
         label("RETUNE SPEED",16,90,168,true);label("HUMANIZE",676,90,168,true);
         slider(Param::retune,"Retune Speed",{16,108,168,168},true);slider(Param::humanize,"Humanize",{676,108,168,168},true);
@@ -455,7 +500,7 @@ public:
         const auto& notes=noteNames();
         constexpr int whiteNotes[]{0,2,4,5,7,9,11};
         constexpr int blackNotes[]{1,3,6,8,10}, slots[]{1,2,4,5,6};
-        const auto key=[&](int octave,int pc,bool black,Rectangle<int> bounds){
+        const auto key=[&](int octave,int pc,bool black,juce::Rectangle<int> bounds){
             const auto id=offset(Param::note0,static_cast<unsigned>(pc));
             auto& b=button(id,notes[pc],bounds);
             // Keep all twelve original control IDs on the upper octave.
@@ -476,7 +521,8 @@ public:
             chassis.setProfileControls(true);
             auto& choice=own<ComboBox>({16,452+footer,140,22});profileChoice_=&choice;
             choice.setComponentID("session.profile");
-            for(unsigned i=0;i<sessionProfileNames.size();++i)if(!smart_||validSmartProfile(i))choice.addItem(sessionProfileNames[i],static_cast<int>(i+1));
+            for(unsigned i=0;i<sessionProfileNames.size();++i)if((!native_||i==1)&&(!smart_||validSmartProfile(i)))choice.addItem(sessionProfileNames[i],static_cast<int>(i+1));
+            if(native_)choice.setEnabled(false);
             choice.setTooltip("DSP latency / quality. Applies when the host reinitializes audio. Fast12 supports estimated F0 >=160 Hz.");
             choice.onChange=[this]{if(profileChoice_->getSelectedId()>0)requestProfile_(static_cast<unsigned>(profileChoice_->getSelectedId()-1));syncProfile();};
             profileStatus_=&label("",16,478+footer,140);
@@ -486,8 +532,23 @@ public:
         if(!smart_)showMotion(false);
         setSize(860,smart_?430:510);refresh();syncFxMaster();startTimerHz(30);
     }
+#if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
+    struct MusicSource{std::uint64_t id=0,epoch=0,revision=0;String name;};
+    void bindNativeMusicSources(std::function<std::vector<MusicSource>()> list,std::function<bool(const MusicSource&)> select){
+        listSources_=std::move(list);selectSource_=std::move(select);
+        if(guideButton_)guideButton_->setEnabled(bool(listSources_)&&bool(selectSource_));
+        if(readSource_&&listSources_){const auto current=readSource_();for(const auto& s:listSources_())if(s.id==current){sourceName_=s.name;namedSource_=current;break;}}
+        syncNativeControls();
+    }
+    void bindNativeGuideReadback(std::function<NativeGuideReadback()> guide,std::function<std::uint64_t()> source){
+        readGuide_=std::move(guide);readSource_=std::move(source);
+    }
+    void bindNativePower(std::function<bool(bool)> write,std::function<int()> read){
+        writePower_=std::move(write);readPower_=std::move(read);syncNativeControls();
+    }
+#endif
     ~Editor() override {
-        canvas.removeMouseListener(this);
+        headerDrag.removeMouseListener(this);
         stopTimer();
         for(auto& w:fxWidgets)if(w.handle){w.handle->ghost=nullptr;w.handle->preview=nullptr;w.handle->move=nullptr;}
         if(pad){pad->changed=nullptr;pad->endDrag();}
@@ -502,7 +563,7 @@ public:
         for(auto& c:owned)c->setLookAndFeel(nullptr);
         owned.clear();setLookAndFeel(nullptr);
     }
-    void paint(Graphics& g) override {g.fillAll(colour(0x101820));}
+    void paint(Graphics& g) override {g.fillAll(colour(smart_?0x101419:0x101820));}
     void resized() override {
         const int height=smart_?430:510;
         const float scale=std::min(getWidth()/860.f,getHeight()/static_cast<float>(height));
@@ -556,25 +617,25 @@ private:
         }
     }
     struct Binding { Param id;std::function<void(float)> update; };
-    template<class T> T& own(Rectangle<int> r) {
+    template<class T> T& own(juce::Rectangle<int> r) {
         auto item=std::make_unique<T>();auto& c=*item;canvas.addAndMakeVisible(c);placements.push_back({&c,r});owned.push_back(std::move(item));return c;
     }
     Label& label(String s,int x,int y,int w,bool centre=false) {
         auto& l=own<Label>({x,y,w,13});l.setText(s,dontSendNotification);l.setFont(uiFont(10.f));l.setColour(Label::textColourId,sub);
         l.setJustificationType(centre?Justification::centred:Justification::centredLeft);l.setInterceptsMouseClicks(false,false);return l;
     }
-    void textButton(TextButton& b,String s,Rectangle<int> r){canvas.addAndMakeVisible(b);b.setButtonText(s);placements.push_back({&b,r});}
-    TextButton& button(Param id,String text,Rectangle<int> r) {
+    void textButton(TextButton& b,String s,juce::Rectangle<int> r){canvas.addAndMakeVisible(b);b.setButtonText(s);placements.push_back({&b,r});}
+    TextButton& button(Param id,String text,juce::Rectangle<int> r) {
         auto& b=own<TextButton>(r);b.setButtonText(text);b.setComponentID(String::fromUTF8(parameterId(id).data(),static_cast<int>(parameterId(id).size())));b.setClickingTogglesState(true);b.setToggleState(vm.value(id)>0,dontSendNotification);
         b.onClick=[this,id,&b]{vm.edit(id,b.getToggleState()?1.f:0.f);refresh();};
         bindings.push_back({id,[&b](float v){b.setToggleState(v>0,dontSendNotification);}});return b;
     }
-    ComboBox& combo(Param id,StringArray items,Rectangle<int> r) {
+    ComboBox& combo(Param id,StringArray items,juce::Rectangle<int> r) {
         auto& c=own<ComboBox>(r);c.setComponentID(String::fromUTF8(parameterId(id).data(),static_cast<int>(parameterId(id).size())));c.addItemList(items,1);c.setSelectedId(1+roundToInt(vm.value(id)),dontSendNotification);
         c.onChange=[this,id,&c]{if(c.getSelectedId()>0){vm.edit(id,static_cast<float>(c.getSelectedId()-1));refresh();}};
         bindings.push_back({id,[&c](float v){c.setSelectedId(1+roundToInt(v),dontSendNotification);}});return c;
     }
-    Slider& slider(Param id,String name,Rectangle<int> r,bool rotary,bool vertical=false) {
+    Slider& slider(Param id,String name,juce::Rectangle<int> r,bool rotary,bool vertical=false) {
         auto& s=own<Slider>(r);s.setName(name);s.setComponentID(String::fromUTF8(parameterId(id).data(),static_cast<int>(parameterId(id).size())));auto limits=range(id);s.setRange(limits.lo,limits.hi,limits.step);
         s.setSliderStyle(rotary?Slider::RotaryVerticalDrag:vertical?Slider::LinearVertical:Slider::LinearHorizontal);
         if(rotary){
@@ -602,11 +663,11 @@ private:
         for(int i=0;i<c.getNumChildComponents();++i)if(hasTextEditor(*c.getChildComponent(i)))return true;
         return false;
     }
-    void place(Component* c,Rectangle<int> r){
+    void place(Component* c,juce::Rectangle<int> r){
         if(!c)return;
         for(auto& a:placements)if(a.first==c){a.second=r;c->setBounds(r);return;}
     }
-    TextButton& action(String text,Rectangle<int> r,std::function<void()> callback){
+    TextButton& action(String text,juce::Rectangle<int> r,std::function<void()> callback){
         auto& b=own<TextButton>(r);b.setButtonText(text);b.onClick=std::move(callback);return b;
     }
     void buildPresetHeader(){
@@ -685,7 +746,7 @@ private:
                     moveCreative(i-3,std::clamp(from+delta,0,3));
                 };
                 w.handle->preview=[this](int to){showInsertion(to);};
-                w.handle->ghost=[this,i](Point<int> delta,bool active){showDragGhost(i,delta,active);};
+                w.handle->ghost=[this,i](juce::Point<int> delta,bool active){showDragGhost(i,delta,active);};
                 w.menu=&action("x",{},[this,i]{openFxMenu(i-3);});w.menu->getProperties().set("optical","fxmenu");w.menu->setComponentID("fx.menu."+String(i-3));w.menu->setTooltip("Remove or replace effect");efx.push_back(w.menu);
             }
         }
@@ -756,7 +817,7 @@ private:
         const int i=motionPatternIndex(vm.capture());
         patternLabel->setText(i<0?"Custom":uiText(motionPatternNames[static_cast<unsigned>(i)]),dontSendNotification);
     }
-    void showDragGhost(unsigned algorithm,Point<int> delta,bool active){
+    void showDragGhost(unsigned algorithm,juce::Point<int> delta,bool active){
         if(!active){dragGhost.setVisible(false);dragGhost.setImage(Image{});return;}
         if(algorithm>=fxWidgets.size()||!fxWidgets[algorithm].handle)return;
         if(!dragGhost.isVisible()){
@@ -845,11 +906,57 @@ private:
             "DSP latency / quality. Applies at host prepare. Fast12 supports estimated F0 >=160 Hz; low voices may remain dry.");
     }
     void mouseDown(const MouseEvent& event) override {
-        if(smart_&&event.eventComponent==&canvas&&event.mods.isLeftButtonDown()&&event.x<145&&event.y<39)
-            hostChrome::requestMove(*this,event.getScreenPosition());
+        if(!smart_||event.eventComponent!=&headerDrag||!event.mods.isLeftButtonDown())return;
+        if(native_){
+            if(auto* window=findParentComponentOfClass<DocumentWindow>()){
+                dragWindow_=window;
+                dragOffset_=event.getScreenPosition()-window->getScreenPosition();
+            }
+        }else hostChrome::requestMove(*this,event.getScreenPosition());
     }
+    void mouseDrag(const MouseEvent& event)override{
+        if(native_&&dragWindow_!=nullptr&&event.eventComponent==&headerDrag&&event.mods.isLeftButtonDown())
+            dragWindow_->setTopLeftPosition(event.getScreenPosition()-dragOffset_);
+    }
+    void mouseUp(const MouseEvent&)override{dragWindow_=nullptr;}
+#if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
+    void chooseNativeSource(){
+        if(!listSources_||!selectSource_)return;
+        auto sources=listSources_();if(sources.empty())return;
+        PopupMenu menu;const auto current=readSource_?readSource_():0;
+        for(std::size_t i=0;i<sources.size();++i)menu.addItem(int(i+1),sources[i].name,true,sources[i].id==current);
+        Component::SafePointer<Editor> safe(this);
+        menu.showMenuAsync(PopupMenu::Options().withTargetComponent(guideButton_),[safe,sources=std::move(sources)](int choice){
+            if(safe==nullptr||choice<=0||std::size_t(choice)>sources.size()||!safe->selectSource_)return;
+            const auto& s=sources[std::size_t(choice-1)];
+            if(safe->selectSource_(s)){safe->sourceName_=s.name;safe->namedSource_=s.id;safe->syncNativeControls();}
+        });
+    }
+    void syncNativeControls(){
+        if(!native_)return;
+        if(nativePower_&&readPower_){
+            const int state=readPower_();if(state!=shownPower_){shownPower_=state;nativePower_->setEnabled(state>=0&&state<2);nativePower_->setToggleState(state>0,dontSendNotification);}
+        }
+        if(!guideButton_||!readSource_||!readGuide_)return;
+        const auto source=readSource_();const auto g=readGuide_();const auto packet=g.encode();
+        if(source==shownSource_&&packet==shownGuide_)return;
+        shownSource_=source;shownGuide_=packet;
+        guideButton_->setButtonText(source==0?"Manual":namedSource_==source?sourceName_:"CH "+String(std::to_string(source)));
+        guideStatus_->setText(!source?"":g.following?"KEY  "+noteNames()[g.key]+(g.scale==0?" Major":" Minor"):"GUIDE: MANUAL FALLBACK",dontSendNotification);
+        chordStatus_->setText(source&&g.chord>=0?"CHORD  "+noteNames()[g.chord]+(g.quality==1?"m":""):"",dontSendNotification);
+        const bool follow=source&&g.following;const unsigned mask=follow?scaleMask(unsigned(g.key),unsigned(g.scale)):0;
+        for(std::size_t i=0;i<piano.size();++i)if(auto* b=piano[i]){
+            auto& properties=b->getProperties();
+            if(follow){const bool enabled=(mask&(1u<<(i%12)))!=0;if(!properties.contains("guideScale")||bool(properties["guideScale"])!=enabled){properties.set("guideScale",enabled);b->repaint();}}
+            else if(properties.contains("guideScale")){properties.remove("guideScale");b->repaint();}
+        }
+    }
+#endif
     void timerCallback() override {
-        if(closeButton_){const bool attached=!!hostChrome::owner(*this);if(closeButton_->isVisible()!=attached)closeButton_->setVisible(attached);}
+        if(closeButton_){const bool attached=native_||!!hostChrome::owner(*this);if(closeButton_->isVisible()!=attached)closeButton_->setVisible(attached);}
+#if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
+        syncNativeControls();
+#endif
         refresh();syncProfile();
         if(meterSource){
             MeterFrame next{},last{};bool got=false,overrun=false;
@@ -879,7 +986,16 @@ private:
     std::array<bool,4> userValid{};
     bool bankB=false,motionShown=false;
     Button* closeButton_=nullptr;
-    const bool smart_;
+    const bool smart_,native_;
+    Component headerDrag;Component::SafePointer<DocumentWindow> dragWindow_;juce::Point<int> dragOffset_{};
+#if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
+    TextButton *guideButton_=nullptr,*nativePower_=nullptr;
+    Label *guideStatus_=nullptr,*chordStatus_=nullptr;
+    std::function<std::vector<MusicSource>()> listSources_;std::function<bool(const MusicSource&)> selectSource_;
+    std::function<NativeGuideReadback()> readGuide_;std::function<std::uint64_t()> readSource_;
+    std::function<bool(bool)> writePower_;std::function<int()> readPower_;
+    String sourceName_;std::uint64_t namedSource_=0,shownSource_=~std::uint64_t{0};unsigned shownGuide_=~0u;int shownPower_=-2;
+#endif
     Label* patternLabel=nullptr;
     ComboBox* preset=nullptr;
     TextButton* undoButton=nullptr;
@@ -889,14 +1005,14 @@ private:
     unsigned lastFxDisplay=7;
     Label *fxTitle=nullptr,*fxXName=nullptr,*fxYName=nullptr,*fxXValue=nullptr,*fxYValue=nullptr;
     Component* insertion=nullptr;
-    ImageComponent dragGhost;Rectangle<int> ghostOrigin{};
+    ImageComponent dragGhost;juce::Rectangle<int> ghostOrigin{};
     TextButton* fxMaster=nullptr;
     std::array<TextButton*,PitchRegister::keys> piano{};
     PitchRegister register_;
     dsp::DisplayNote inputDisplay_,targetDisplay_;
     struct FxWidgets {TextButton* select=nullptr;TextButton* power=nullptr;Slider* mix=nullptr;FxDragHandle* handle=nullptr;TextButton* menu=nullptr;};
     std::array<FxWidgets,7> fxWidgets{};
-    std::vector<std::unique_ptr<Component>> owned;std::vector<std::pair<Component*,Rectangle<int>>> placements;
+    std::vector<std::unique_ptr<Component>> owned;std::vector<std::pair<Component*,juce::Rectangle<int>>> placements;
     std::vector<Binding> bindings;
     std::vector<std::pair<Param,Slider*>> dialControls;std::vector<Component*> efx,motion;
 };
