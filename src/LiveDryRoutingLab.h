@@ -2082,6 +2082,11 @@ public:
     bool globalFxBypassed() const noexcept {
         return globalFxBypassed_.load(std::memory_order_acquire);
     }
+    bool bypassNativePowerGroup(std::uint64_t epochAtEdit,std::uint64_t pcmRevision,
+            std::span<const armix::mixer::NativeFxBypassTarget> targets,bool bypass) noexcept {
+        return nativeAccepted_.matches(nativePublisher_,epochAtEdit,pcmRevision)&&
+               nativeAccepted_.fxOwners->setPowerGroup(epochAtEdit,pcmRevision,targets,bypass);
+    }
     bool bypassNativeRack(std::uint64_t epochAtEdit,std::uint64_t pcmRevision,
                           armix::mixer::ChannelId target,bool bypass) noexcept {
         return nativeAccepted_.setFxRackBypass(nativePublisher_,epochAtEdit,
@@ -2763,9 +2768,6 @@ public:
         reply.pcmRevision=nativeAccepted_.pcmRevision;
         reply.rosterRevision=nativeAccepted_.graph.roster.revision();
         if(!outputsDisarmed&&!stillValid){reply.error="OUTPUT_MUST_BE_DISARMED";return reply;}
-        if(!outputsDisarmed&&musicPlayer){
-            reply.error="Live source edit would change the source timeline. Previous input retained.";return reply;
-        }
         if(!channelIdPhysicalPcmActive()||!ready()||
            expectedEpoch!=epoch()||nativeAccepted_.deviceEpoch!=expectedEpoch||
            !nativeAccepted_.fxOwners||
@@ -2791,6 +2793,15 @@ public:
         try {
             auto request=nativeAccepted_.graph.request;
             auto& inputs=request.sources;
+            // Selecting a deck on this strip must not silently unplug
+            // another strip while outputs are running.
+            if(!outputsDisarmed&&musicPlayer&&std::any_of(inputs.begin(),inputs.end(),
+                [channel,virtualDeckId](const auto& p){
+                    return p.id!=channel&&p.kind==DynamicSourceKind::playerDeck&&p.deckId==virtualDeckId;
+                })) {
+                reply.error="Music Player is already assigned to another channel. Previous input retained.";
+                return reply;
+            }
             inputs.erase(std::remove_if(inputs.begin(),inputs.end(),
                 [channel,musicPlayer,virtualDeckId](const auto& p) {
                     // The decoder is pulled once per audio callback. Never
