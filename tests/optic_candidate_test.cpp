@@ -29,5 +29,20 @@ int main(){
  std::vector<float> l(8192),r(8192);core->process(l.data(),r.data(),8192);
  l[0]=.25f;r[0]=-.125f;core->process(l.data(),r.data(),8192);
  for(int i=0;i<8192;++i){assert(std::abs(l[i]-(i==1920?.25f:0.f))<1e-5f);assert(std::abs(r[i]-(i==1920?-.125f:0.f))<1e-5f);}
+ // Compare actual effect PCM across host callback partitions.
+ auto a=std::make_unique<Core>(),b=std::make_unique<Core>();
+ assert(a->prepare(48000)&&b->prepare(48000));
+ assert(a->setSettings(presets[9].sound)&&b->setSettings(presets[9].sound));
+ std::vector<float> x(16000),y(16000),z(16000),w(16000);
+ for(size_t i=0;i<x.size();++i)x[i]=y[i]=z[i]=w[i]=.25f*std::sin(6.283185307179586*173*i/48000.);
+ a->process(x.data(),y.data(),int(x.size()));
+ for(size_t i=0;i<z.size();){auto n=std::min<size_t>(127,z.size()-i);b->process(z.data()+i,w.data()+i,int(n));i+=n;}
+ double difference=0;
+ for(size_t i=4000;i<x.size();++i){
+  assert(std::abs(x[i]-z[i])<1e-6f&&std::abs(y[i]-w[i])<1e-6f);
+  const double dry=.25*std::sin(6.283185307179586*173*(i-1920)/48000.);
+  difference+=std::abs(x[i]-dry);
+ }
+ assert(difference>100.);
  std::cout<<"OPTIC candidate smoke passed (not acoustic admission)\n";
 }

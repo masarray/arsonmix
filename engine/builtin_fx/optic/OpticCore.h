@@ -39,7 +39,8 @@ public:
   ready_=false;if(!std::isfinite(rate)||rate<32000||rate>192000)return false;
   if(!pitch_.prepare(rate,false))return false;
   rate_=rate;position_=holdClock_=0;phase_=slow_=0;current_={};ch_={};roomWeights_={1,0,0,0,0};roomTargets_=roomWeights_;
-  for(auto& d:dry_)d.fill(0);for(auto& r:room_)r.fill(0);
+  for(auto& d:dry_)d.fill(0);
+  for(auto& r:room_)r.fill(0);
   const auto coefficient=[rate](double hz){return float(-std::expm1(-6.283185307179586*hz/rate));};
   alpha_=coefficient(18);loA_=coefficient(380);hiA_=coefficient(3600);waterA_=coefficient(650);
   holdPeriod_=std::max<std::size_t>(1,std::size_t(rate/2400));
@@ -91,7 +92,8 @@ public:
      s.lo+=loA_*(x-s.lo);s.hi+=hiA_*((x-s.lo)-s.hi);s.water+=waterA_*(x-s.water);
      x+=current_.band*(s.hi-x);x+=current_.low*(s.water-x);
      x*=1.f+current_.ring*(ring-1.f);x*=1.f+.32f*current_.flutter*flutter;
-     if(capture)s.held=x;x+=current_.hold*(s.held-x);
+     if(capture)s.held=x;
+     x+=current_.hold*(s.held-x);
      x=soft(x*(1.f+current_.drive),current_.drive);
      float echo=0;
      // Fixed taps and smoothed profile weights: no abrupt delay read-head jumps.
