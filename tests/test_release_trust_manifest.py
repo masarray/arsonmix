@@ -28,8 +28,12 @@ class TrustTests(unittest.TestCase):
             with zipfile.ZipFile(self.root / binaries[1], "w") as z:
                 z.write(self.root / binaries[0], binaries[0])
             gui = b"synthetic gui"
+            if tag == trust.M9_BETA:
+                self.write(trust.M9_SOURCE, trust.m9_source_inventory(SHA))
             with zipfile.ZipFile(self.root / binaries[2], "w") as z:
                 z.writestr("ArSonMix.exe", gui)
+                if tag == trust.M9_BETA:
+                    z.write(self.root / trust.M9_SOURCE, trust.M9_SOURCE)
             h = hashlib.sha256(gui).hexdigest()
             self.write(meta[0], {"sourceCommit": SHA, "exeSha256": h, "executable": "ArSonMix.exe"})
             self.write(meta[1], {"sourceCommit": SHA, "guiSha256": h, "installerSha256": trust.file_hash(self.root / binaries[0])})
@@ -143,6 +147,37 @@ class TrustTests(unittest.TestCase):
         (self.root / binaries[0]).write_bytes(b"modified")
         with self.assertRaisesRegex(ValueError, "checksum mismatch"):
             trust.calculate(self.root, "windows", tag, SHA, True)
+
+    def test_m9_source_cannot_be_missing_or_point_to_floating_revisions(self):
+        tag = trust.M9_BETA
+        self.fixture("windows", tag)
+        ref = self.root / trust.M9_SOURCE
+        orig = ref.read_bytes()
+        ref.unlink()
+        with self.assertRaisesRegex(ValueError, "Unexpected, missing"):
+            trust.calculate(self.root, "windows", tag, SHA)
+        altered = json.loads(orig)
+        altered["components"][1]["source"] = "https://github.com/masarray/antivals/archive/main.tar.gz"
+        self.write(trust.M9_SOURCE, altered)
+        with self.assertRaisesRegex(ValueError, "corresponding source does not match"):
+            trust.calculate(self.root, "windows", tag, SHA)
+        # Semantically correct JSON bytes must also match the packaged copy.
+        ref.write_bytes(orig + b"\n")
+        with self.assertRaisesRegex(ValueError, "different inside Portable"):
+            trust.calculate(self.root, "windows", tag, SHA)
+
+    def test_m9_main_dependencies_match_exercised_windows_preflight(self):
+        repo = Path(__file__).resolve().parents[1]
+        workflow = (repo / ".github/workflows/m9-integrated-release-readiness.yml").read_text()
+        preflight = workflow.split("  beta-windows-preflight:", 1)[1]
+        for _, repository, commit in trust.M9_EXTERNAL[:2]:
+            self.assertIn(f"repository: {repository}\n          ref: {commit}", preflight)
+
+    def test_m9_factory_source_pins_match_actual_packaging_lock(self):
+        lock = Path(__file__).resolve().parents[1] / "config/factoryfx-approved-releases.json"
+        observed = {(p["sourceRepo"], p["sourceCommit"])
+                    for p in json.loads(lock.read_text())["plugins"]}
+        self.assertEqual(observed, {(repo, commit) for _, repo, commit in trust.M9_EXTERNAL[2:]})
 
     def test_unapproved_beta_tags_and_other_platforms_remain_invalid(self):
         for platform, tag in (("linux", "v0.5.0-beta.1"),

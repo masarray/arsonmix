@@ -30,6 +30,16 @@ Deliver the exact release commit and scripts, source and notices for all combine
 - [JUCE](https://github.com/juce-framework/JUCE/tree/91ad83ae34a81e0833b1a2b0866f54846370ae53) 8.0.15: exact checkout. WebView2 SDK NuGet 1.0.3485.44 remains separately licensed; preserve publisher terms.
 - Approved FactoryFX binaries must match their release artifact digests and VST3 identities. Check source availability, pins and notices against `config/factoryfx-approved-releases.json`; ArSonKuPik is not part of this inventory. Verify installer-specific dependencies/redistribution and notices from the actual staged package as well.
 
+## Binding source inventory into the public release
+
+Before generating the final Windows Beta Portable ZIP, use:
+
+```powershell
+python scripts/release_trust_manifest.py create-m9-source --directory dist --platform windows --tag v0.5.0-beta.1 --sha $env:GITHUB_SHA
+```
+
+Carry the identical `CORRESPONDING_SOURCE.json` into the final release assets and Portable root. The Beta-only trust manifest rejects a missing report, branch/floating or changed source pins, and a parent release notice not identical to what Portable actually contains. Existing Alpha assets and verifier behavior are unchanged. This is an exact artifact binding, not proof that all third-party rights, notices or installer source delivery have been approved.
+
 ## Windows update and rollback proof
 
 The preparatory FAT fixture can select `-M9Beta` only for the exact first official Beta candidate, within the existing protected namespace on a disposable ArSonMix Windows runner. It must verify the candidate receipt/digest, verify the genuine Alpha .34 installer through hosted attestation with exact source and signer digests, install the baseline, upgrade the real installer, verify the installed application and unified updater, and roll back to the baseline while preserving a unique Studio .smix sentinel. It is an installer-and-policy test, not a live public-feed discovery or Portable activation test. The existing M9 workflow has a designated read-only qualification ref, `qualification/m9-beta-windows-rc`. Only that exact repository/ref runs `-M9Beta -QualificationOnly`: it builds the real ARMixConsole once, audits the exact GUI bytes embedded in the staged EXE, stages the exact three FactoryFX, builds the installer, and exercises the genuine .34 to candidate transition and rollback. Only evidence is uploaded. This does not build a tagged release, publish, or replace the final protected public qualification. Retain the separate Portable continuity and rollback proof and validate real feed discovery once the already-qualified public release is visible. Never describe a manual baseline migration for legacy roots as automatic.

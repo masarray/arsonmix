@@ -15,6 +15,14 @@ from pathlib import Path, PurePosixPath
 SHA = re.compile(r"[0-9a-f]{40}")
 TAG = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+-alpha\.[0-9]+")
 M9_BETA = "v0.5.0-beta.1"
+M9_SOURCE = "CORRESPONDING_SOURCE.json"
+M9_EXTERNAL = (
+    ("AntiVals", "masarray/antivals", "91fc3db70b5ba1d628a1979965f3864937f241d0"),
+    ("JUCE", "juce-framework/JUCE", "91ad83ae34a81e0833b1a2b0866f54846370ae53"),
+    ("ArSonEQ", "masarray/arson-eq", "1f9513d75faea306e06bafd7b68119d4b8bef276"),
+    ("ArSonComp", "masarray/arson-comp", "b1a8452a238bb237215788ed71b19e6e9d6c5f68"),
+    ("ArSonVerb", "masarray/arsonverb", "4c65f369348790bb6da7465deaffc2b3921fdeee"),
+)
 HEX = re.compile(r"[0-9a-f]{64}")
 BLOCK = 1024 * 1024
 MAX_METADATA = 4 * 1024 * 1024
@@ -36,12 +44,35 @@ def json_file(path):
         raise ValueError("Metadata too large: " + path.name)
     return json.loads(path.read_text(encoding="utf-8-sig"), object_pairs_hook=unique_object)
 
+def m9_source_inventory(sha):
+    if not SHA.fullmatch(sha):
+        raise ValueError("M9 corresponding source requires the exact release commit")
+    return {
+        "schema": "arsonmix.m9-corresponding-source.v1",
+        "tag": M9_BETA,
+        "sourceCommit": sha,
+        "components": [
+            {"name": name, "repository": "https://github.com/" + repo,
+             "commit": commit, "source": f"https://github.com/{repo}/archive/{commit}.tar.gz"}
+            for name, repo, commit in (("ArSonMix", "masarray/arsonmix", sha), *M9_EXTERNAL)
+        ],
+        "buildRecipe": f"https://github.com/masarray/arsonmix/blob/{sha}/.github/workflows/alpha-preview-publish.yml",
+        "licenseNotices": f"https://github.com/masarray/arsonmix/blob/{sha}/LICENSE-NOTICE.txt",
+        "measuredSpatialData": f"https://github.com/masarray/arsonmix/blob/{sha}/docs/THIRD_PARTY_8D_SONKU_HRTF.md",
+        "factoryLock": f"https://github.com/masarray/arsonmix/blob/{sha}/config/factoryfx-approved-releases.json",
+        "separateDependencies": ["Microsoft.Web.WebView2 SDK 1.0.3485.44", "VB-CABLE standard package (optional driver)"],
+    }
+
+
 def layout(platform, tag):
     prefix = f"ArSonMix-{tag}-"
     if platform == "windows":
         binaries = [prefix + "Windows-x64-" + x for x in ("Setup.exe", "Setup.zip", "Portable.zip")]
-        return binaries, ["BUILD_PROVENANCE.json", "INSTALLER_PROVENANCE.json",
-                          "FACTORYFX_STAGE_REPORT.json"], "SHA256SUMS.txt"
+        metadata = ["BUILD_PROVENANCE.json", "INSTALLER_PROVENANCE.json",
+                    "FACTORYFX_STAGE_REPORT.json"]
+        if tag == M9_BETA:
+            metadata.append(M9_SOURCE)
+        return binaries, metadata, "SHA256SUMS.txt"
     if platform == "linux":
         return [prefix + "Linux-x86_64.tar.gz"], ["LINUX_PROVENANCE.json"], "SHA256SUMS-Linux.txt"
     if platform == "macos":
@@ -149,6 +180,12 @@ def calculate(root, platform, tag, sha, existing=False):
                 if digest(f) != hashes[binary[0]]:
                     raise ValueError("Setup ZIP installer mismatch")
         portable = zip_inventory(root / binary[2])
+        if tag == M9_BETA:
+            if json_file(root / M9_SOURCE) != m9_source_inventory(sha):
+                raise ValueError("M9 corresponding source does not match the exact reviewed inputs")
+            if not any(r["path"] == M9_SOURCE and r["sha256"] == hashes[M9_SOURCE]
+                       for r in portable):
+                raise ValueError("M9 corresponding source is missing or different inside Portable")
         exe = build.get("executable")
         if not isinstance(exe, str) or not any(
                 r["path"] == exe and r["sha256"] == build.get("exeSha256") for r in portable):
@@ -198,12 +235,19 @@ def verify_github_draft(root, tag, sha):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("mode", choices=["create", "verify", "verify-upload"])
+    parser.add_argument("mode", choices=["create", "verify", "verify-upload", "create-m9-source"])
     parser.add_argument("--directory", required=True, type=Path)
     parser.add_argument("--platform", required=True, choices=["windows", "linux", "macos"])
     parser.add_argument("--tag", required=True)
     parser.add_argument("--sha", required=True)
     args = parser.parse_args()
+    if args.mode == "create-m9-source":
+        if args.platform != "windows" or args.tag != M9_BETA:
+            raise ValueError("Source inventory command is for the exact Windows M9 beta only")
+        with (args.directory / M9_SOURCE).open("x", encoding="utf-8", newline="\n") as f:
+            f.write(json.dumps(m9_source_inventory(args.sha), indent=2, sort_keys=True) + "\n")
+        print("M9_CORRESPONDING_SOURCE_WRITTEN", args.sha)
+        return
     path = args.directory / f"RELEASE_TRUST-{args.platform}.json"
     data = calculate(args.directory, args.platform, args.tag, args.sha, args.mode != "create")
     if args.mode == "create":
