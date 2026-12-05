@@ -30,12 +30,13 @@ inline constexpr std::array<const char*,reverbSisPresetCount> vocalReverbPresetN
 struct ReverbSisFactoryProgram {int algorithm;std::array<float,arverb::parameterCount> values;int voicing;};
 // Mix, predelay, decay, size, diffusion, damping, low cut, high cut,
 // modulation depth/rate, width, early, duck. Stable IDs and names.
-// Selected forward vocal programs and MC opt in to Coherent Silk (7); saved
+// Six forward singing programs use Fresh Air (8); MC retains Coherent Silk (7).
+// Saved
 // states retain their actual stored values/profile. No automatic migration.
 inline constexpr std::array<ReverbSisFactoryProgram,reverbSisPresetCount> reverbSisFactoryPrograms{{
-    {1, {{0.24f,32.0f,2.2f,0.89f,0.94f,10400.0f,130.0f,15500.0f,0.12f,0.28f,1.08f,0.4f,0.28f}}, 7}, // Krenyess Vocal
-    {1, {{0.26f,34.0f,1.85f,0.875f,0.9f,9800.0f,140.0f,14500.0f,0.09f,0.26f,1.06f,0.42f,0.28f}}, 7}, // Sweet Karaoke
-    {1, {{0.2f,30.0f,1.5f,0.82f,0.92f,11000.0f,155.0f,14800.0f,0.07f,0.3f,1.06f,0.39f,0.3f}}, 7}, // Crisp Pop Plate
+    {1, {{0.24f,32.0f,2.2f,0.89f,0.94f,10400.0f,130.0f,15500.0f,0.12f,0.28f,1.08f,0.4f,0.28f}}, 8}, // Krenyess Vocal
+    {1, {{0.26f,34.0f,1.85f,0.875f,0.9f,9800.0f,140.0f,14500.0f,0.09f,0.26f,1.06f,0.42f,0.28f}}, 8}, // Sweet Karaoke
+    {1, {{0.2f,30.0f,1.5f,0.82f,0.92f,11000.0f,155.0f,14800.0f,0.07f,0.3f,1.06f,0.39f,0.3f}}, 8}, // Crisp Pop Plate
     {3, {{0.27f,48.0f,3.1f,1.4f,0.94f,7800.0f,145.0f,13500.0f,0.18f,0.28f,1.15f,0.31f,0.32f}}, 5}, // Silky Ballad
     {2, {{0.2f,12.0f,1.0f,0.75f,0.75f,7400.0f,135.0f,11500.0f,0.045f,0.22f,1.0f,0.52f,0.24f}}, 5}, // Tight Live Chamber
     {3, {{0.25f,44.0f,2.75f,1.32f,0.94f,9800.0f,135.0f,15500.0f,0.14f,0.27f,1.15f,0.31f,0.32f}}, 5}, // Air Vocal Hall
@@ -46,12 +47,12 @@ inline constexpr std::array<ReverbSisFactoryProgram,reverbSisPresetCount> reverb
     {2, {{0.19f,8.0f,0.55f,0.7f,0.55f,6500.0f,100.0f,10300.0f,0.02f,0.16f,0.96f,0.66f,0.06f}}, 4}, // Drum Studio Room
     {3, {{0.27f,43.0f,4.4f,1.65f,0.9f,7000.0f,130.0f,12300.0f,0.28f,0.28f,1.2f,0.28f,0.12f}}, 4}, // Keys Dream Hall
     {2, {{0.10f,12.0f,0.38f,0.85f,0.90f,10500.0f,290.0f,14500.0f,0.015f,0.22f,0.72f,0.18f,0.65f}}, 7}, // Master Ceremony: close, speech-first ambience
-    {1, {{0.22f,38.0f,2.35f,0.95f,0.94f,10000.0f,135.0f,15500.0f,0.11f,0.28f,1.1f,0.38f,0.32f}}, 7}, // Album Ready Vocal
+    {1, {{0.22f,38.0f,2.35f,0.95f,0.94f,10000.0f,135.0f,15500.0f,0.11f,0.28f,1.1f,0.38f,0.32f}}, 8}, // Album Ready Vocal
     {3, {{0.25f,52.0f,3.1f,1.35f,0.94f,8800.0f,145.0f,14500.0f,0.16f,0.24f,1.16f,0.31f,0.32f}}, 5}, // Album Ready Ballad
-    {1, {{0.24f,34.0f,1.75f,0.875f,0.92f,10800.0f,155.0f,15500.0f,0.08f,0.32f,1.07f,0.4f,0.3f}}, 7}, // Album Ready Pop
+    {1, {{0.24f,34.0f,1.75f,0.875f,0.92f,10800.0f,155.0f,15500.0f,0.08f,0.32f,1.07f,0.4f,0.3f}}, 8}, // Album Ready Pop
     {2, {{.18f,20.f,.95f,.75f,.80f,8200.f,135.f,13500.f,.045f,.22f,.95f,.48f,.65f}}, 5}, // Live Vocal Focus
     {1, {{.23f,30.f,1.65f,.87f,.92f,9800.f,135.f,15000.f,.08f,.26f,1.05f,.44f,.68f}}, 5}, // Singer Comfort
     {3, {{.26f,42.f,2.60f,1.30f,.94f,8500.f,145.f,14500.f,.15f,.24f,1.15f,.37f,.75f}}, 5}, // Live Ballad
-    {1, {{.28f,38.f,2.8f,1.05f,.94f,10500.f,155.f,15500.f,.15f,.27f,1.18f,.32f,.25f}}, 7}, // Angelic Vocal candidate
+    {1, {{.28f,38.f,2.8f,1.05f,.94f,10500.f,155.f,15500.f,.15f,.27f,1.18f,.32f,.25f}}, 8}, // Angelic Vocal candidate
 }};
 } // namespace armix::builtin_fx

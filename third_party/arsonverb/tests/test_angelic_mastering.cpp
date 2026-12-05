@@ -171,7 +171,9 @@ void naturalBloomCalibration() {
     using namespace armix::builtin_fx;
     bool accepted=true;
     for(std::size_t id:{1u,15u}) {
-        const auto& factory=reverbSisFactoryPrograms[id];
+        // Preserve the original profile7 geometry qualification as a historical
+        // matched-control check; profile8 receives independent fresh A/B.
+        auto factory=reverbSisFactoryPrograms[id];factory.voicing=7;
         auto old=factory;old.values[1]=32.f;old.values[3]=.85f;
         const std::array<int,3> rates{{44100,48000,96000}};
         const std::array<double,3> pitches{{110.,173.,263.}};

@@ -531,7 +531,7 @@ static void singerPerformanceQualification() {
             double energy=0.;
             for(int event=0;event<24;++event) {
                 for(auto* e:{&large,&small}) {
-                    e->setVoicing(event%3==0?4u:5u);
+                    e->setVoicing(event%4==0?4u:event%4==1?5u:event%4==2?7u:8u);
                     e->setParameter(P::Mix,event%2==0?.23f:.65f);
                     e->setParameter(P::PreDelayMs,event%2==0?8.f:150.f);
                     e->setParameter(P::Width,event%2==0?1.f:1.15f);
@@ -567,7 +567,7 @@ static void singerPerformanceQualification() {
 static void angelicInsertQualification() {
     using P=arverb::Parameter;
     const auto& preset=armix::builtin_fx::reverbSisFactoryPrograms.back();
-    check(preset.voicing==7,"Coherent Silk factory profile");
+    check(preset.voicing==8,"Fresh Air factory profile");
     constexpr int n=128;
     for(int fs:{44100,48000,96000}) {
         for(float mix:{.15f,.28f,.50f}) {
@@ -638,8 +638,8 @@ static void angelicPhaseDensityQualification() {
     const auto& preset=armix::builtin_fx::reverbSisFactoryPrograms.back();
     for(int fs:{44100,48000,96000}) {
         const int total=4*fs;
-        std::array<std::vector<double>,3> mono,side;
-        for(unsigned profile:{5u,6u,7u}) {
+        std::array<std::vector<double>,4> mono,side;
+        for(unsigned profile:{5u,6u,7u,8u}) {
             const int k=int(profile-5);
             mono[k].resize(total);side[k].resize(total);
             arverb::Engine e;
@@ -706,7 +706,7 @@ static void angelicPhaseDensityQualification() {
         for(auto* e:{&narrow,&wide}) {
             for(std::size_t i=0;i<preset.values.size();++i)
                 e->setParameter(static_cast<P>(i),preset.values[i]);
-            e->setAlgorithm(arverb::Algorithm::Plate);e->setVoicing(7);
+            e->setAlgorithm(arverb::Algorithm::Plate);e->setVoicing(8);
             e->setParameter(P::Mix,.28f);
             e->setParameter(P::Width,e==&narrow?0.f:1.6f);e->prepare(fs,true);
         }
@@ -738,7 +738,7 @@ static void angelicPhaseDensityQualification() {
     // smoothing rounding and actual in-place PCM after a dense tail.
     for(int fs:{8000,44100,48000,96000,192000}) {
         arverb::Engine e;
-        e.setVoicing(7);e.setParameter(P::Mix,.65f);e.prepare(fs,true);
+        e.setVoicing(8);e.setParameter(P::Mix,.65f);e.prepare(fs,true);
         std::array<float,128> l{},r{};
         for(int pass=0;pass<2;++pass) {
             if(pass==1)e.setParameter(P::Mix,0.f);
@@ -929,7 +929,75 @@ static void coherentEarlyQualification() {
     }
     std::puts("PASS Coherent Silk: 3 rates, isolated early center and preserved side/late");
 }
+
+// Compare at identical controls, not louder Mix settings. Disable Early to
+// isolate late return and Duck/modulation for steady spectral evidence.
+// Additional active wet sibilance and near support probes retain real paths.
+static void freshAirQualification() {
+    using P=arverb::Parameter;
+    const auto& p=armix::builtin_fx::reverbSisFactoryPrograms.back();
+    constexpr double pi=3.14159265358979323846;
+    for(int fs:{44100,48000,96000}) {
+        auto energy=[&](unsigned profile,int hz,float duck,float highCut) {
+            arverb::Engine e;
+            for(std::size_t i=0;i<p.values.size();++i)e.setParameter(static_cast<P>(i),p.values[i]);
+            e.setVoicing(profile);e.setAlgorithm(static_cast<arverb::Algorithm>(p.algorithm));
+            e.setParameter(P::Mix,1.f);e.setParameter(P::EarlyLevel,0.f);
+            e.setParameter(P::ModDepthMs,0.f);e.setParameter(P::DuckAmount,duck);
+            e.setParameter(P::HighCutHz,highCut);e.prepareWetReturn(fs,true);
+            std::array<float,128> in{},l{},r{};double power=0.;
+            for(int pos=0;pos<4*fs;pos+=128) {
+                const int n=std::min(128,4*fs-pos);
+                for(int i=0;i<n;++i)in[i]=float(.18*std::sin(2*pi*hz*(pos+i)/fs));
+                e.process(in.data(),in.data(),l.data(),r.data(),n);
+                for(int i=0;i<n;++i) {
+                    check(std::isfinite(l[i])&&std::isfinite(r[i]),"Fresh finite");
+                    if(pos+i>=3*fs)power+=double(l[i])*l[i]+double(r[i])*r[i];
+                }
+            }
+            check(power>1.e-12,"Fresh measurable tone");
+            return power;
+        };
+        double body=0.,air=0.;
+        for(int hz:{250,1000,3500,7300,10000,12500}) {
+            const double gain=10.*std::log10(energy(8,hz,0.f,15500.f)/energy(7,hz,0.f,15500.f));
+            std::printf("FRESH TONE fs=%d hz=%d gainDb=%.3f\n",fs,hz,gain);
+            if(hz==250)body=gain;
+            if(hz==10000)air=gain;
+            check(gain>1.8&&gain<9.,"Fresh useful bounded late gain");
+        }
+        check(air-body>2.,"Fresh audible air relative to body");
+        const double dark=10.*std::log10(energy(8,10000,0.f,4500.f)/energy(7,10000,0.f,4500.f));
+        check(std::abs(dark-20.*std::log10(1.35))<.02,"Fresh dark shelf remains closed");
+        const double ess=10.*std::log10(energy(8,7300,.65f,15500.f)/energy(8,7300,0.f,15500.f));
+        std::printf("FRESH BALANCE fs=%d airMinusBodyDb=%.3f darkGainDb=%.3f activeEssDb=%.3f\n",fs,air-body,dark,ess);
+        check(ess<-2.,"Fresh wet self-keyed ess protection");
+        // Near support (200ms predelay isolates near reflections).
+        double near[2]{};
+        for(unsigned profile:{7u,8u}) {
+            arverb::Engine e;
+            for(std::size_t i=0;i<p.values.size();++i)e.setParameter(static_cast<P>(i),p.values[i]);
+            e.setAlgorithm(static_cast<arverb::Algorithm>(p.algorithm));e.setVoicing(profile);
+            e.setParameter(P::Mix,1.f);e.setParameter(P::PreDelayMs,200.f);
+            e.setParameter(P::ModDepthMs,0.f);e.setParameter(P::DuckAmount,0.f);
+            e.prepareWetReturn(fs,true);
+            std::array<float,128> in{},l{},r{};
+            for(int pos=0;pos<fs/20;pos+=128) {
+                const int n=std::min(128,fs/20-pos);
+                in.fill(0.f);if(pos==0)in[0]=.5f;
+                e.process(in.data(),in.data(),l.data(),r.data(),n);
+                for(int i=0;i<n;++i)near[profile-7]+=double(l[i])*l[i]+double(r[i])*r[i];
+            }
+        }
+        const double support=10.*std::log10(near[1]/near[0]);
+        std::printf("FRESH SUPPORT fs=%d nearEnergyDb=%.3f\n",fs,support);
+        check(support>5.&&support<15.,"Fresh meaningful near support");
+    }
+    std::puts("PASS Fresh Air: three-rate matched wet spectral, dark, ess and near support A/B");
+}
+
 int main() {
+    freshAirQualification();
     coherentEarlyQualification();
     speechFirstFactoryQualification();
     silkDeEsserQualification();
