@@ -754,7 +754,46 @@ static void angelicPhaseDensityQualification() {
     std::puts("PASS Angelic phase diagnostics, width mono invariance, 5 live dry endpoints");
 }
 
+static void silkDeEsserQualification() {
+    using arverb::detail::SilkDeEsser;
+    constexpr double pi=3.14159265358979323846;
+    for(int fs:{44100,48000,96000}) {
+        for(float duck:{0.f,.25f,.65f}) {
+            for(int hz:{250,1000,7300,10000}) {
+                SilkDeEsser d;d.prepare(float(fs));
+                double before=0.,after=0.;
+                for(int i=0;i<fs;++i) {
+                    const float in=float(.09*std::sin(2*pi*hz*i/fs));
+                    float l=in,r=-in*.5f;
+                    d.process(l,r,duck,1.f);
+                    check(std::isfinite(l)&&std::isfinite(r),"Silk finite");
+                    check(std::abs(r+.5f*l)<1e-6f,"Silk linked stereo");
+                    if(duck==0.f)check(l==in&&r==-in*.5f,"Silk Duck zero exact");
+                    if(i>fs/2){before+=double(in)*in;after+=double(l)*l;}
+                }
+                const double db=10.*std::log10(after/before);
+                std::printf("Silk deess fs=%d duck=%.2f hz=%d attenuationDb=%.3f\n",fs,duck,hz,db);
+                if(hz<=1000)check(std::abs(db)<.15,"Silk vowel body retained");
+                if(hz==7300&&duck>0.f)check(db<-2.0&&db>-8.0,"Silk meaningful bounded ess attenuation");
+                if(hz==10000&&duck>0.f)check(db<=.05&&db>-8.0,"Silk bounded upper ess");
+                // Automation recovers after an existing hot ess; no state
+                // freeze or abrupt dry-like gain change on Duck=0.
+                for(int i=0;i<fs*2;++i) {
+                    float l=.05f,r=-.03f;d.process(l,r,0.f,1.f);
+                    if(i>fs)check(l==.05f&&r==-.03f,"Silk settled exact bypass");
+                }
+            }
+        }
+    }
+    for(int fs:{8000,10000}) {
+        SilkDeEsser d;d.prepare(float(fs));
+        float l=.12f,r=-.13f;d.process(l,r,1.f,1.f);
+        check(l==.12f&&r==-.13f,"Silk low rate no false sibilant band");
+    }
+    std::puts("PASS Silk de-esser: 36 spectral/stereo/bypass cases plus low-rate guards");
+}
 int main() {
+    silkDeEsserQualification();
     angelicPhaseDensityQualification();
     angelicInsertQualification();
     singerPerformanceQualification();

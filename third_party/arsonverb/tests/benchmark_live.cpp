@@ -107,7 +107,15 @@ static int sparkleProbe() {
         for(std::size_t i=0;i<values.size();++i) {
             const float expected=i==std::size_t(P::DuckAmount)&&probe==6?.65f:
                 i==std::size_t(P::HighCutHz)&&probe==7?4500.f:values[i];
-            if(e.getParameter(static_cast<P>(i))!=expected)return 3;
+            const auto param=static_cast<P>(i);
+            const auto& info=arverb::parameterInfo(param);
+            const float requested=std::clamp(expected,info.minimum,info.maximum);
+            const float actual=e.getParameter(param);
+            if(actual!=requested||expected!=requested){
+                std::fprintf(stderr,"SILK_PROBE_PARAMETER_MISMATCH id=%s index=%zu expected=%.9g clamped=%.9g actual=%.9g range=[%.9g,%.9g]\n",
+                    info.id,i,expected,requested,actual,info.minimum,info.maximum);
+                return 3;
+            }
         }
         e.prepareWetReturn(fs,true);
         std::array<float,128> l{},r{},a{},b{};

@@ -226,6 +226,7 @@ struct Engine::State {
     detail::PresenceDucker presence;
     detail::AlbumLateTone albumTone;
     detail::StudioWetTone studioTone;
+    detail::SilkDeEsser silkDeEsser;
     float studioBlend=0.f,singerBlend=0.f,angelicBlend=0.f;
     LowPass angelicSideLow;
     float angelicSideCoeff=0.f;
@@ -280,6 +281,7 @@ struct Engine::State {
         presence.reset();
         albumTone.reset();
         studioTone.reset();
+        silkDeEsser.reset();
         angelicSideLow.reset();
         for(auto& f:albumBass)f.reset();
         for (std::size_t i = 0; i < kLines; ++i) {
@@ -358,6 +360,7 @@ void Engine::prepareMode(double sampleRate, bool musicalReturn, bool wetOnly) {
     s.presence.prepare(fs,musicalReturn);
     s.albumTone.prepare(fs);
     s.studioTone.prepare(fs);
+    s.silkDeEsser.prepare(fs);
     s.albumStep=1.f/(.045f*fs);
     s.albumBassCoeff=lowPassCoeff(300.f,fs);
     s.angelicSideCoeff=lowPassCoeff(350.f,fs);
@@ -652,7 +655,7 @@ void Engine::process(const float* inputLeft, const float* inputRight,
             s.singerBlend=step(s.singerBlend,singerTarget);
             const float previousAngelic=s.angelicBlend;
             s.angelicBlend=step(s.angelicBlend,angelicTarget);
-            if(previousAngelic>0.f&&s.angelicBlend==0.f)s.angelicSideLow.reset();
+            if(previousAngelic>0.f&&s.angelicBlend==0.f){s.angelicSideLow.reset();s.silkDeEsser.reset();}
             if(previousStudio>0.f&&s.studioBlend==0.f)s.studioTone.reset();
             if(previousAlbum>0.f&&s.albumBlend==0.f) {
                 s.albumTone.reset();for(auto& f:s.albumBass)f.reset();
@@ -848,15 +851,10 @@ void Engine::process(const float* inputLeft, const float* inputRight,
 
         // Recover audible late-space level without brightening the dry
         // channel or altering the feedback loop's internal stability.
-        if(album>0.f) {
-            // Keep stronger frequency-selective late-tail de-essing than
-            // broadband ducking: airy vowels, controlled sustained esses.
-            // Restore part of the Angelic duck budget only to this existing
-            // detector. At Duck=0 both paths remain exactly transparent.
-            const float essDuck=s.angelicBlend>0.f?
-                duckAmount+.30f*s.angelicBlend*s.smooth[idx(Parameter::DuckAmount)]:duckAmount;
-            s.albumTone.process(inL,inR,tailL,tailR,essDuck,album,signature);
-        }
+        // Keep the original reduced late-only duck budget. The new smart
+        // stage below handles the entire wet signal; avoid stacking the
+        // previous Silk-specific extra late-tail attenuation on top.
+        if(album>0.f)s.albumTone.process(inL,inR,tailL,tailR,duckAmount,album,signature);
         float wetL = tailL * s.lateReturn + earlyL * (0.42f * earlyAmount);
         float wetR = tailR * s.lateReturn + earlyR * (0.42f * earlyAmount);
         if(s.singerBlend>0.f) {
@@ -894,6 +892,7 @@ void Engine::process(const float* inputLeft, const float* inputRight,
         // Final full-wet musical contour (early + late); leave the existing
         // wet filters/ducking authoritative and all historical profiles exact.
         if(s.studioBlend>0.f)s.studioTone.process(wetL,wetR,s.studioBlend);
+        if(s.angelicBlend>0.f)s.silkDeEsser.process(wetL,wetR,s.smooth[idx(Parameter::DuckAmount)],s.angelicBlend);
         const float mid = 0.5f * (wetL + wetR);
         float side = 0.5f * (wetL - wetR);
         // Filter the unscaled side, then apply Width. A changing Width must
