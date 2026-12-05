@@ -158,7 +158,13 @@ private:
             // Fast mode waits for enough causal history to rule out
             // obvious sub-range harmonic locks (startup may be dry).
             if(profile_==Analysis::fastHigh&&guardCount_<244){publish({center_,0,0});return;}
-            period=resolvePeriod(period);
+            const float guarded=resolvePeriod(period);
+            // Only veto a sub-range harmonic when the original YIN dip
+            // itself is imperfect and recent periodicity is clearly stronger.
+            // An in-range lower candidate is not a reason to overwrite a
+            // valid short-frame observation.
+            if(static_cast<float>(fs_)/guarded<160.f&&difference_[best]>.035f&&periodError(period)>.04f)
+                period=guarded;
         }else if(advanced_){
             // Full-range profiles already have long-lag YIN evidence.
             // Never promote a later period based on a mismatched recent
@@ -166,9 +172,9 @@ private:
             // Select a subharmonic only when a local minimum in this SAME
             // analysis frame is dramatically better than the first dip.
             const float initial=difference_[best];
-            if(initial>.06f){
-                int candidate=0;float error=std::min(.025f,.30f*initial);
-                for(int multiple=2;multiple<=3;++multiple){
+            if(initial>.08f){
+                int candidate=0;float error=std::min(.020f,.25f*initial);
+                for(int multiple=2;multiple<=2;++multiple){
                     const int center=best*multiple;
                     for(int i=std::max(minLag_+1,center-2);i<=std::min(maxLag_-1,center+2);++i)
                         if(difference_[i]<error&&difference_[i]<=difference_[i-1]&&difference_[i]<=difference_[i+1]){

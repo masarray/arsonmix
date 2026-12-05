@@ -94,7 +94,7 @@ static void outputVibrato(){
     std::vector<float> input(96000);double phase=0;
     for(unsigned i=0;i<input.size();++i){
         const double t=i/rate;
-        const double hz=220.*std::exp2((.32+.28*std::sin(2.*pi*5.*t))/12.);
+        const double hz=220.*std::exp2((.18+.28*std::sin(2.*pi*5.*t))/12.);
         phase+=2.*pi*hz/rate;input[i]=harmonic(phase,.15f);
     }
     auto measure=[&](float humanize){
