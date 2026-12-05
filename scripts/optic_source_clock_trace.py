@@ -49,7 +49,7 @@ def main():
                 state, source, bias = (int(row["read_period_state"]), int(row["source_period_state"]), float(row["clock_bias_samples"]))
                 if state not in (-1,0,1,2,3) or source not in (-1,0,1,2,3):
                     raise RuntimeError("invalid period state")
-                if bias and (preset != 12 or state not in (1,2) or source != 2 or bias != round(RATE*.008*.5)):
+                if bias and (preset != 12 or state != 2 or source != 2 or bias != round(RATE*.008*.5)):
                     raise RuntimeError("source-time scheduling contract")
                 if preset == 9:
                     if (int(row["unvisited_samples"]) or abs(float(row["mean_center_occupancy"])-1)>1e-6

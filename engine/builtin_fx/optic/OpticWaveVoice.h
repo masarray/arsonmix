@@ -181,12 +181,12 @@ class WaveVoice final {
   return state;
  }
  // Eligible only when the source-time window positively supplies active
- // aperiodic evidence and the outgoing cursor is not voiced. Unknown
- // history and quiet source are not classified as unvoiced bursts.
+ // aperiodic evidence at BOTH clocks. Quiet outgoing acquisition is
+ // a separate phase-transition path, not a connected active burst.
  double deepClockBias(double nominal,PeriodState readState)const noexcept{
   if(!(ratio_<=.65&&target_<=.65&&std::abs(ratio_-target_)<.005)||
      (grainValid_&&clock_+hop_>grainStart_&&clock_<=grainEnd_)||
-     (readState!=PeriodState::aperiodic&&readState!=PeriodState::quiet))return 0.;
+     readState!=PeriodState::aperiodic)return 0.;
   const auto sourceState=sourceTimeState(nominal+.5*hop_);
   const double bias=sourceState==PeriodState::aperiodic?std::round((1.-ratio_)*hop_):0.;
   #ifdef ARSONMIX_OPTIC_TRACE_DECISION
@@ -221,7 +221,7 @@ class WaveVoice final {
   // anti-phase or side-heavy input.
   const bool side=ss>aa;
   if(side){reference_=sideRef;aa=ss;ma=ms;}
-  if(aa<1e-8){next_=nominal+deepClockBias(nominal,PeriodState::quiet);rho_=0;period_=0;return;}
+  if(aa<1e-8){next_=nominal;rho_=0;period_=0;return;}
   auto score=[&](double x){double ab=0,bb=0,mb=0;for(int j=0;j<n;++j){const float v=mono(x+ratio_*j*stride_,side);ab+=reference_[j]*v;bb+=v*v;mb+=v;}
    ab-=ma*mb/n;bb-=mb*mb/n;
    return bb>1e-8?float(ab/std::sqrt(aa*bb)):0.f;};
