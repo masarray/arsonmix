@@ -17,7 +17,8 @@ public:
     enum class Motion {unvoiced,steady,vibrato,glide};
     void reset() noexcept {*this={};}
     void observe(float hz,float confidence) noexcept {
-        if(!std::isfinite(hz)||hz<65.f||hz>900.f||confidence<.69f){
+        if(!std::isfinite(hz)||hz<65.f||hz>900.f||!std::isfinite(confidence)||confidence<.69f){
+            clearPending();
             if(++misses_>=2||hz<=0.f)reset();
             return;
         }
@@ -36,17 +37,32 @@ public:
         const float distance=std::abs(n-anchor_);
         const int nearest=int(std::lround(n));
         if(nearest!=anchor_&&distance>.70f){
-            if(nearest==pending_)++votes_;else{pending_=nearest;votes_=1;}
-            const int needed=distance>.92f&&confidence>.84f?2:3;
-            if(distance>1.45f||votes_>=needed){anchor_=nearest;votes_=0;pending_=-1;}
-        }else{votes_=0;pending_=-1;}
+            // Passing the half-step boundary is not evidence of a new note.
+            // Only a credible discontinuity or a settled arrival may
+            // change the discrete harmony; the contour remains audible.
+            if(nearest!=pending_){
+                pending_=nearest;
+                settled_=0;
+                stepped_=confidence>.84f&&std::abs(step)>.78f&&
+                    std::abs(n-float(nearest))<.20f;
+            }else if(std::abs(step)<.095f&&std::abs(n-float(nearest))<.24f){
+                ++settled_;
+            }else settled_=0;
+            const bool clearLeap=confidence>.84f&&std::abs(step)>1.45f&&distance>1.45f;
+            if(clearLeap||settled_>=(stepped_?1:3)){
+                anchor_=nearest;
+                clearPending();
+            }
+        }else clearPending();
         note_=n;
     }
     int anchor() const noexcept {return anchor_;}
     Motion motion() const noexcept {return motion_;}
     float expression() const noexcept {
         if(anchor_<0)return 0.f;
-        return std::clamp(note_-float(anchor_),-.8f,.8f)*(motion_==Motion::glide?.9f:.75f);
+        // No gain discontinuity when a vibrato crest is classified as
+        // steady/glide for one detector frame. Bound wet-only intonation.
+        return std::clamp((note_-float(anchor_))*.86f,-.82f,.82f);
     }
     void clearRegisters() noexcept {registers_.fill(-1000.f);octaves_.fill(99);}
     Voicing plan(float hz,const PreparedControls& settings,double rate) noexcept {
@@ -77,7 +93,9 @@ public:
         return out;
     }
 private:
-    int anchor_=-1,pending_=-1,votes_=0,misses_=0,direction_=0,run_=0,reversal_=0;
+    void clearPending() noexcept {pending_=-1;settled_=0;stepped_=false;}
+    int anchor_=-1,pending_=-1,settled_=0,misses_=0,direction_=0,run_=0,reversal_=0;
+    bool stepped_=false;
     float note_=0.f;
     Motion motion_=Motion::unvoiced;
     std::array<float,3> registers_{-1000.f,-1000.f,-1000.f};

@@ -125,3 +125,32 @@ M3.4 qualification additionally measures cold acquisition separately from warm r
 Live Harmony only: two independent high-confidence short normalized-correlation frames before first pitch publication, bounded three lag computations per decimated sample, reuse existing storage; full tracker unchanged after lock and fallback on uncertain full history. Formant fit warm-up uses two complete periods plus 6 ms filter settling rather than fixed 40 ms; explicit warp permits bounded +/-6 dB EQ correction, neutral preservation retains +/-3.2 dB. These are EQ bounds, not claims of exact acoustic semitone warp. No lead delay or PDC changes. M3.5 objective qualification must validate isolated PCM, early pitch accuracy/noise rejection, formant response and paired callback timing; human listening and physical ASIO are separate release gates.
 
 M3.5 octave/coherence refinement: harmonic-rich 146.8 Hz at 32k produced competing double-period integer peaks in the full detector, starving formant coherence. Apply two 1.2 kHz detector-only one-pole stages at the decimated rate and fractional peak scoring in expressive acquisition/tracking; keep original waveform, aligned/Shift/Legacy detector path and grain timing intact. No additional FFT or correlation sweep. Qualification retains the original responsiveness threshold rather than accepting weak 32k formant spread.
+
+## Expression candidate: stabilize harmony through vibrato and slides
+
+The released M3.5 note latch could retarget when a normal wide vibrato crossed
+its distance threshold for two or three detector frames. At C4 with a
+synthetic ±90-cent vibrato, its discrete C4 anchor could flip while the
+singer sustained one note. This is not a pitch-detector replacement: the
+candidate separates the discrete diatonic note from the wet expressive
+residual. Motion classes no longer change the residual gain. Firm,
+high-confidence leaps can commit quickly; other passing arches keep the
+old note until the destination settles. A missing-confidence frame clears
+unconfirmed votes, and true unvoiced input resets the gesture. No future
+audio, new buffer, allocation, parameter ID, ABI, or change to the dry path
+or wet lookback policy. The existing separate lead/backing paths remain.
+
+Research rationale: DAFx [Realtime system for backing vocal harmonization](https://dafx.de/paper-archive/details/Z9FRw1IGxpECHCigVoJ1jA)
+and [Dynamic Pitch Warping for Expressive Vocal Retuning](https://dafx.de/paper-archive/details/sWdlau7ZOhe1JxhbaCEpPg).
+This is a bounded causal contour heuristic, not an implementation of DPW
+and not a claim of automatic chord recognition or subjective quality.
+
+Test detector-directed ±90-cent vibrato at 4.5/5.6/7 Hz, up/down slides,
+clean steps, unreliable frames and voiced reacquisition. A phase-continuous
+harmonic vocal fixture drives the full render at 32/44.1/48/96/192 kHz
+with exact block-partition parity, measured backing pitches and a current-
+sample dry/side check. A stable backing register, no false scale-degree
+shift, bounded residual and clean arrival are distinct acceptance criteria.
+Blind listening on real sung material and hardware field testing are still
+necessary. Sustained chromatic notes are interpreted in the selected key
+and scale; the effect cannot infer chord changes from a monophonic lead.

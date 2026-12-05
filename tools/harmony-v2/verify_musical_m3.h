@@ -10,9 +10,40 @@ inline bool verifyMusicalM3(){
     const auto hz=[](float note){return 440.f*std::exp2((note-69.f)/12.f);};
     HarmonyMusicalGesture g;g.observe(hz(60.f),.95f);
     for(int i=0;i<80;++i){g.observe(hz(60.f+.62f*std::sin(float(i)*.5f)),.95f);if(g.anchor()!=60)return false;}
-    g.observe(hz(61.f),.98f);g.observe(hz(61.f),.98f);if(g.anchor()!=61)return false;
+    // A clean adjacent step commits after one confirming frame.
+    g.observe(hz(60.f),.98f);
+    g.observe(hz(61.f),.98f);if(g.anchor()!=60)return false;
+    g.observe(hz(61.f),.98f);if(g.anchor()!=61)return false;
     g.observe(hz(62.8f),.95f);if(g.anchor()!=63)return false;
     g.observe(0,0);if(g.anchor()!=-1)return false;
+    // Wide vibrato has legitimate extrema past the old retarget boundary.
+    // It must not select a new scale step or erase the modulation.
+    for(const float speed:{4.5f,5.6f,7.f}){
+        g.reset();g.observe(hz(60.f),.99f);
+        float lo=0.f,hi=0.f;
+        for(int i=1;i<190;++i){
+            g.observe(hz(60.f+.9f*std::sin(float(2*pi)*speed*i*.0145f)),.98f);
+            if(g.anchor()!=60)return false;
+            lo=std::min(lo,g.expression());hi=std::max(hi,g.expression());
+        }
+        if(lo>-.70f||hi<.70f)return false;
+    }
+    // An intentional semitone slide retains its shape until the singer
+    // settles; certainty from one large detector jump may not cross a gap.
+    for(float sign:{-1.f,1.f}){
+        g.reset();g.observe(hz(60.f),.99f);
+        for(float step:{.20f,.45f,.68f,.84f,.96f,1.f,1.f}){
+            g.observe(hz(60.f+sign*step),.98f);
+            if(g.anchor()!=60||g.expression()*sign<=0.f)return false;
+        }
+        g.observe(hz(60.f+sign),.98f);
+        if(g.anchor()!=int(60+sign)||std::abs(g.expression())>.01f)return false;
+        g.reset();g.observe(hz(60.f),.99f);
+        g.observe(hz(60.f+sign),.99f);g.observe(hz(60.f+sign),.6f);
+        g.observe(hz(60.f+sign),.99f);if(g.anchor()!=60)return false;
+        g.observe(0.f,0.f);g.observe(hz(60.f+sign),.99f);
+        if(g.anchor()!=int(60+sign))return false;
+    }
     auto core=std::make_unique<HarmonyVoiceCore>();if(!core->prepare(48000.))return false;
     PreparedControls p;Controls c;c.mode=Mode::harmony;c.key=0;c.scale=Scale::major;c.mix=1.f;c.widener=0;
     if(!core->prepareControls(c,p))return false;
@@ -55,7 +86,7 @@ inline bool verifyMusicalM3(){
         if(!a->prepare(rate)||!a->setControls(c))return false;
         const int count=int(rate*1.25);l.resize(count);r.resize(count);phase=0;
         for(int i=0;i<count;++i){
-            const double t=i/rate,n=t<.45?60.+.48*std::sin(2*pi*5*t):t<.8?62.:64.;
+            const double t=i/rate,n=t<.10?60.:t<.45?60.+.90*std::sin(2*pi*5.6*(t-.10)):t<.8?62.:64.;
             phase+=2*pi*hz(float(n))/rate;
             l[i]=r[i]=float(.17*std::sin(phase)+.075*std::sin(phase*2)+.035*std::sin(phase*3));
         }
