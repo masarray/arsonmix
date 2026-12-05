@@ -176,12 +176,19 @@ int runBankProbe(int argc,char** argv){
         check(!compatibility.isVisible()&&!host.nativeSurface().isVisible(),"no compatibility surface before native selection");
         host.showNative(true);
         check(!compatibility.isVisible()&&host.nativeSurface().isVisible(),"native primary exclusive");
-        juce::Button* mode=nullptr;juce::Button* panic=nullptr;
-        for(auto* child:host.getChildren())if(auto* button=dynamic_cast<juce::Button*>(child)){
-            if(button->getButtonText()=="COMPATIBILITY TOOLS")mode=button;
-            if(button->getButtonText()=="PANIC / STOP")panic=button;
-        }
-        check(mode&&panic&&panic->isVisible()&&panic->isEnabled(),"native compatibility and panic controls");
+        const auto findButton=[&](const juce::String& label)->juce::Button*{
+            const auto find=[&](const auto& self,juce::Component& node)->juce::Button*{
+                for(auto* c:node.getChildren()){
+                    if(auto* b=dynamic_cast<juce::Button*>(c);b&&b->getButtonText()==label)return b;
+                    if(auto* b=self(self,*c))return b;
+                }
+                return nullptr;
+            };
+            return find(find,host);
+        };
+        auto* mode=findButton("RETURN TO NATIVE MIXER");
+        auto* panic=findButton("PANIC / STOP");
+        check(mode&&!mode->isVisible()&&panic&&panic->isVisible()&&panic->isEnabled(),"compatibility no longer crowds the native header; panic remains");
         int stopped=0;host.onPanic=[&]{++stopped;};
         const auto source=juce::Desktop::getInstance().getMainMouseSource();
         const auto time=juce::Time::getCurrentTime();
@@ -198,7 +205,7 @@ int runBankProbe(int argc,char** argv){
         for(int w:{680,720,960,1049,1050,1440,1680}){
             host.setSize(w,900);
             const auto mixer=host.nativeSurface().getBounds();
-            check(mixer.getY()==(w<1050?68:34),"adaptive native header preserves status");
+            check(mixer.getY()==34,"one compact title row at every supported width");
             std::vector<juce::Rectangle<int>> controls;
             for(auto* child:host.getChildren())if(auto* b=dynamic_cast<juce::Button*>(child))if(b->isVisible()){
                 const auto bounds=b->getBounds();
@@ -206,7 +213,38 @@ int runBankProbe(int argc,char** argv){
                 for(const auto& prev:controls)check(!prev.intersects(bounds),"header controls never overlap");
                 controls.push_back(bounds);
             }
-            check(controls.size()==6,"all native header commands visible");
+            check(controls.size()==11,"six workflow tabs, menu, three caption buttons and Panic");
+        }
+        auto* tab=findButton("Player");
+        auto* open=findButton("Open Player");
+        auto* matrixButton=findButton("WIRE Matrix");
+        auto* mixerTab=findButton("Mixer");
+        auto* rackTab=findButton("FX Rack");
+        auto* fxPickerRibbon=findButton("Add FX for channel");
+        check(tab&&open&&matrixButton&&mixerTab&&rackTab&&fxPickerRibbon,"canonical workflow labels");
+        check(mixerTab->getToggleState()&&!open->isVisible()&&!matrixButton->isVisible(),"default native Mixer workflow only");
+        tab->onClick();
+        check(tab->getToggleState()&&open->isVisible()&&!matrixButton->isVisible()&&!mixerTab->getToggleState()
+            &&!compatibility.isVisible()&&host.nativeSurface().isVisible(),"Player changes its ribbon without switching renderer");
+        rackTab->onClick();
+        check(rackTab->getToggleState()&&!open->isVisible()&&fxPickerRibbon->isVisible(),
+            "FX tools replace Player tools");
+        findButton("Routing")->onClick();
+        check(matrixButton->isVisible()&&!fxPickerRibbon->isVisible(),"Routing only shows routing tools");
+        findButton("Scenes")->onClick();
+        check(findButton("Scenes in Compatibility Tools")->isVisible()&&!compatibility.isVisible(),"Scenes never silently creates a WebView");
+        mixerTab->onClick();
+        check(mixerTab->getToggleState()&&!matrixButton->isVisible(),"Mixer ribbon restored");
+        if(argc>1){
+            const auto root=juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(argv[1])).getParentDirectory();
+            for(auto w:{768,1440}){
+                host.setSize(w,320);
+                const auto raster=host.createComponentSnapshot({0,0,w,116},true,1.f);
+                const auto file=root.getChildFile("native-workflow-header-"+juce::String(w)+".png");
+                check(!file.exists()||file.deleteFile(),"old workflow raster");
+                juce::FileOutputStream stream(file);
+                check(raster.isValid()&&stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(raster,stream),"actual compact/desktop workflow raster");
+            }
         }
     }
     {

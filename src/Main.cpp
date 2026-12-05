@@ -1175,6 +1175,31 @@ public:
             armix::hotkey::Mapping mapping;mapping.operation="PANIC_MUTE";fireNativeHotkey(mapping);
         };
         nativeMixerHost_->onModeChanged=[this](bool native){nativeMixerPresentationChanged(native);};
+#if defined(_WIN32)
+        nativeMixerHost_->onWindow=[this](auto command){
+            using Command=armix::native_mixer::NativeMixerHostSurface::WindowCommand;
+            if(!isEnabled()||!nativeMixerHost_||!nativeMixerHost_->nativeActive())return;
+            switch(command){
+                case Command::minimise:
+                    if(operatorFullscreen_)toggleOperatorFullscreen();
+                    setMinimised(true);break;
+                case Command::maximise:
+                    if(operatorFullscreen_)toggleOperatorFullscreen();
+                    else setFullScreen(!isFullScreen());
+                    refreshVisibleFloatingOwners();nativeMixerHost_->repaint();break;
+                case Command::close:
+                    juce::MessageManager::callAsync([safe=juce::Component::SafePointer<ConsoleWindow>(this)]{if(safe)safe->closeButtonPressed();});
+                    break;
+                case Command::beginMove:
+                    if(!isFullScreen()&&!operatorFullscreen_&&(GetAsyncKeyState(VK_LBUTTON)&0x8000))if(auto* peer=getPeer()){
+                        auto hwnd=static_cast<HWND>(peer->getNativeHandle());
+                        ReleaseCapture();PostMessageW(hwnd,WM_SYSCOMMAND,SC_MOVE|HTCAPTION,0);
+                    }
+                    break;
+            }
+        };
+        setTitleBarHeight(0); // approved tabs, drag and caption share one native header
+#endif
         // Select before attaching to the visible top-level peer.
         nativeMixerHost_->showNative(true);
         setContentNonOwned(nativeMixerHost_.get(),false);
@@ -1340,7 +1365,11 @@ public:
             setAlwaysOnTop(topmostBeforeOperatorFullscreen_);
             if(!maximisedBeforeOperatorFullscreen_)setFullScreen(false);
             else setFullScreen(true);
-            setTitleBarHeight(ribbonChromeActive_ ? 0 : 31);
+            bool integratedCaption=ribbonChromeActive_;
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+            integratedCaption=integratedCaption||(nativeMixerHost_&&nativeMixerHost_->nativeActive());
+#endif
+            setTitleBarHeight(integratedCaption ? 0 : 31);
         }
         operatorFullscreen_=entering;
         // Native fullscreen/kiosk transitions can change peer styles or
@@ -1618,14 +1647,20 @@ private:
     void nativeMixerPresentationChanged(bool native){
         if(native){
             ribbonChromeActive_=false;lastRibbonWindowState_=-1;
-            if(!operatorFullscreen_)setTitleBarHeight(31);
+            if(!operatorFullscreen_)setTitleBarHeight(0);
             consoleSubscribed_=true; // native subscriber, not a browser dependency
         }else{
             if(nativeMidiWindow_&&nativeMidiWindow_->ready())nativeMidiWindow_->hide();
             if(nativeChannelIdentityWindow_&&nativeChannelIdentityWindow_->ready())nativeChannelIdentityWindow_->hide();
             if(nativeSoundPadDetached_&&nativeSoundPadDetached_->ready())nativeSoundPadDetached_->hide();
             if(nativeSoundPadWindow_&&nativeSoundPadWindow_->ready())nativeSoundPadWindow_->hide();
+#if defined(_WIN32)
+            if(!operatorFullscreen_)setTitleBarHeight(31);
+#endif
             if(!browser_.openCompatibility()){
+#if defined(_WIN32)
+                setTitleBarHeight(0);
+#endif
                 nativeMixerHost_->showNative(true);
                 nativeMixerHost_->notice("Compatibility browser unavailable - native mixer remains active",true);
                 return;

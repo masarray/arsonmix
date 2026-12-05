@@ -631,6 +631,24 @@ public:
             resized();
     }
     std::function<void(FoldState)> onFoldChanged;
+    static constexpr int workflowRibbonHeight=42;
+    void setMixerRibbonVisible(bool visible){
+        if(mixerRibbonVisible==visible)return;
+        mixerRibbonVisible=visible;
+        for(auto* b:{&prev,&next,&io,&fx,&gain,&wire,&sofButton})b->setVisible(visible);
+        repaint(0,0,getWidth(),commandHeight);
+    }
+    void openSelectedFxPicker(){
+        if(selection&&projection.find(selection)){showFxAdd(selection);return;}
+        rackGate.status="Select a mixer channel before opening the FX picker.";
+        repaint();
+    }
+    void showWireRibbon(bool enable){auto s=fold;s.wire=enable;setFold(s);}
+    void toggleSendsOnFaders(){if(selectedEdge){sof=sof?0:selectedEdge;rebind();}}
+    void setHostStatus(juce::String status){
+        if(status!=hostStatus){hostStatus=std::move(status);repaint(0,getHeight()-statusHeight,getWidth(),statusHeight);}
+    }
+
     void setFold(FoldState s,bool animate=true){
         if (s == fold) return;
         cancelWireDraft();
@@ -647,7 +665,11 @@ public:
     void resized()override{
         cancelWireDraft();layoutDirty=true;
         auto bar=getLocalBounds().removeFromTop(commandHeight).reduced(5,7);
-        for(auto* b:std::array<juce::TextButton*,7>{&prev,&next,&io,&fx,&gain,&wire,&sofButton})b->setBounds(bar.removeFromLeft(70).reduced(2));
+        // Keep the bank and GAIN / FX selectors grouped on the Mixer workflow.
+        for(auto* b:{&prev,&next})b->setBounds(bar.removeFromLeft(37).reduced(2));
+        for(auto* b:{&gain,&fx})b->setBounds(bar.removeFromLeft(b==&fx?82:62).reduced(2));
+        bar.removeFromLeft(9);
+        for(auto* b:{&io,&wire,&sofButton})b->setBounds(bar.removeFromLeft(58).reduced(2));
         motion.retarget(targetLayout(),now(),false);stopTimer();rebind();
     }
     void paint(juce::Graphics& g)override{
@@ -681,8 +703,8 @@ public:
             g.drawText("No admitted channels. Open Compatibility Tools for Audio I/O or session recovery.",message.removeFromTop(24),juce::Justification::centredLeft,true);
         }
         g.setColour(juce::Colour(0xffc5d5df));g.setFont(juce::FontOptions(12.f));
-        g.drawText(projection.admitted?"Native mixer qualification - "+(physical.status.isNotEmpty()?physical.status+" | ":juce::String{})+(rackGate.pending?"FX "+rackGate.status:editor.pending?editor.status:gate.status.isNotEmpty()?gate.status:rackGate.status)+(rackGate.status.isNotEmpty()&&!rackGate.pending?" | FX "+rackGate.status:juce::String{})+(editor.status.isNotEmpty()&&!editor.pending?" | "+editor.status:juce::String{}):projection.logicalOnly?(projection.logicalToken.isNotEmpty()?"Offline workspace - "+(gate.status.isNotEmpty()?gate.status:juce::String("editable"))+" / no PCM":juce::String("Offline workspace - read-only / no PCM")):"No admitted ChannelId graph - read-only",getLocalBounds().removeFromTop(commandHeight).withTrimmedLeft(500),juce::Justification::centredLeft,true);
-        g.drawText(fileGate.status.isNotEmpty()?fileGate.status:juce::String("Native mixer FIELD - device and session setup in Compatibility Tools"),getLocalBounds().removeFromBottom(statusHeight).reduced(4,1),juce::Justification::centredLeft,true);
+        if(mixerRibbonVisible)g.drawText(projection.admitted?"Mixer - "+(physical.status.isNotEmpty()?physical.status+" | ":juce::String{})+(rackGate.pending?"FX "+rackGate.status:editor.pending?editor.status:gate.status.isNotEmpty()?gate.status:rackGate.status)+(rackGate.status.isNotEmpty()&&!rackGate.pending?" | FX "+rackGate.status:juce::String{})+(editor.status.isNotEmpty()&&!editor.pending?" | "+editor.status:juce::String{}):projection.logicalOnly?(projection.logicalToken.isNotEmpty()?"Offline workspace - "+(gate.status.isNotEmpty()?gate.status:juce::String("editable"))+" / no PCM":juce::String("Offline workspace - read-only / no PCM")):"No admitted ChannelId graph - read-only",getLocalBounds().removeFromTop(commandHeight).withTrimmedLeft(420),juce::Justification::centredLeft,true);
+        g.drawText(fileGate.status.isNotEmpty()?fileGate.status:hostStatus.isNotEmpty()?hostStatus:juce::String("ArSonMix  |  Native JUCE"),getLocalBounds().removeFromBottom(statusHeight).reduced(4,1),juce::Justification::centredLeft,true);
     }
     void visibilityChanged()override{if(!isShowing()){dismissFxPicker();cancelWireDraft();stopTimer();gate.invalidate();rackGate.invalidate();fileGate.invalidate();editor.invalidate();queue.clear();freshReceipt=rackFreshReceipt=false;}}
 private:
@@ -690,7 +712,8 @@ private:
     HardwareArtwork art;MixerProjection projection;juce::var physicalSnapshot;PhysicalPatchIntent physical;PhysicalBusIntent busPatch;LogicalIoIntent logicalIo;MixerIntentGate gate,rackGate;FxRackFileIntent fileGate;FxEditorIntent editor;
     juce::Component::SafePointer<juce::CallOutBox> fxPicker;
     void dismissFxPicker(){if(fxPicker)fxPicker->dismiss();fxPicker=nullptr;}ScalarGestureQueue queue;
-    static constexpr int commandHeight=42;
+    static constexpr int commandHeight=workflowRibbonHeight;
+    bool mixerRibbonVisible=true;
     static constexpr int statusHeight=20;
     static constexpr int chromeHeight=commandHeight+statusHeight;
     std::optional<int> viewportHeight;
@@ -701,7 +724,7 @@ private:
     bool freshReceipt=false,rackFreshReceipt=false,layoutDirty=true;
     double lastDispatch=-1000,lastSnapshot=-1000;
     Layout paintedLayout;FoldState paintedFold;
-    juce::String paintedStatus;
+    juce::String paintedStatus,hostStatus;
     bool paintedEmpty=true;
     std::vector<std::unique_ptr<NativeMixerStrip>> strips;NativeWireLayer layer;
     juce::TextButton prev{"<"},next{">"},io{"I/O"},fx{"FX RACK"},gain{"GAIN"},wire{"WIRE"},sofButton{"SOF"};

@@ -87,6 +87,8 @@ jobs:
             build-native-hardware/native-fader-panels.png
             build-native-hardware/native-wire-panels.png
             build-native-hardware/native-mixer-bank.png
+            build-native-hardware/native-workflow-header-768.png
+            build-native-hardware/native-workflow-header-1440.png
             build-native-hardware/native-mixer-full-fx.png
             build-native-hardware/native-mixer-full-gain.png
             build-native-hardware/native-mixer-rack-detail.png
