@@ -35,38 +35,38 @@ def archive(path):
                 n+=len(b);h.update(b)
     if n!=SIZE or h.hexdigest()!=SHA: raise RuntimeError("LibriSpeech archive identity mismatch")
 
-def samples(path,work):
-    with tarfile.open(path,"r:gz") as t:
-        members=t.getmembers()
-        meta=next(m for m in members if m.name.endswith("/SPEAKERS.TXT"))
-        speakers={}
-        for line in t.extractfile(meta).read().decode("utf-8").splitlines():
-            p=[x.strip() for x in line.split("|")]
-            if len(p)>=5 and p[0].isdigit() and p[2]=="dev-clean": speakers[p[0]]=p[1]
-        groups={}
-        for m in members:
-            parts=pathlib.PurePosixPath(m.name).parts
-            if m.isfile() and len(parts)==5 and parts[1]=="dev-clean" and parts[-1].endswith(".flac") and parts[2] in speakers and 16000<m.size<2*1024*1024:
-                groups.setdefault(parts[2],[]).append(m)
-        ids=[]
-        for sex in ("F","M"):
-            pool=sorted((i for i in groups if speakers[i]==sex),key=int)
-            if len(pool)<4: raise RuntimeError("speaker coverage")
-            ids.extend(pool[k*(len(pool)-1)//3] for k in range(4))
-        # Select lexicographically, before rendering. Prefer 3–6s utterances
-        # using decoded duration only, never DSP success or F0 as selection.
-        for sp in ids:
-            count=0
-            for m in sorted(groups[sp],key=lambda m:m.name):
+def samples(work):
+    # Manifest frozen from successful M2s evidence (artifact 15930008846).
+    # Cache contains only these licensed public FLACs. Rehash every file,
+    # even on a cache hit. A corrupt/missing cache falls back to the archive.
+    manifest=pathlib.Path(__file__).with_name("optic_m2_speaker_manifest.csv")
+    with manifest.open(newline="") as f: rows=list(csv.DictReader(f))
+    if len(rows)!=16 or len({r["utterance"] for r in rows})!=16: raise RuntimeError("manifest coverage")
+    fixtures=work/"fixtures";fixtures.mkdir(exist_ok=True)
+    def valid(r):
+        p=fixtures/(r["utterance"]+".flac")
+        return p.is_file() and 16000<p.stat().st_size<2*1024*1024 and hashlib.sha256(p.read_bytes()).hexdigest()==r["sha256"]
+    missing={r["utterance"]:r for r in rows if not valid(r)}
+    if missing:
+        path=work/"dev-clean.tar.gz";archive(path)
+        with tarfile.open(path,"r|gz") as t:
+            for m in t:
+                parts=pathlib.PurePosixPath(m.name).parts
+                if not m.isfile() or len(parts)!=5 or parts[0]!="LibriSpeech" or parts[1]!="dev-clean" or not parts[-1].endswith(".flac"):continue
                 name=pathlib.PurePosixPath(m.name).stem
-                source=work/"source.flac"
-                source.write_bytes(t.extractfile(m).read())
-                duration=float(subprocess.check_output(["ffprobe","-v","error","-show_entries","format=duration","-of","default=noprint_wrappers=1:nokey=1",str(source)],text=True,timeout=15))
-                if duration<3 or duration>10: continue
-                yield sp,speakers[sp],name,source,duration,hashlib.sha256(source.read_bytes()).hexdigest()
-                count+=1
-                if count==2:break
-            if count!=2:raise RuntimeError("insufficient utterances "+sp)
+                if name not in missing:continue
+                if name.split("-")[:2]!=list(parts[2:4]) or not 16000<m.size<2*1024*1024:raise RuntimeError("invalid fixture member")
+                data=t.extractfile(m).read()
+                if hashlib.sha256(data).hexdigest()!=missing[name]["sha256"]:raise RuntimeError("fixture checksum")
+                (fixtures/(name+".flac")).write_bytes(data)
+                del missing[name]
+                if not missing:break
+        if missing:raise RuntimeError("missing fixture members")
+        path.unlink()
+    if not all(valid(r) for r in rows):raise RuntimeError("fixture verification")
+    for r in rows:
+        name=r["utterance"];source=fixtures/(name+".flac")
+        yield name.split("-")[0],r["sex_metadata"],name,source,float(r["source_duration"]),r["sha256"]
 
 def render(exe,diagnostic,raw,wet,index,shift):
     lines=subprocess.check_output([exe,str(raw),str(RATE),str(index),"5",str(wet)],text=True,timeout=30).strip().splitlines()
@@ -77,21 +77,20 @@ def render(exe,diagnostic,raw,wet,index,shift):
     n,t,d,u,run=map(int,wide[1:6])
     if not n or min(t,d,u,run)<0 or max(t,d,u)>n:raise RuntimeError("pitch counts")
     c=lines[2].split(",")
-    return floats(wet),(n,t,d,u,run,int(c[5]),int(c[6]),float(m[13]),float(m[14]))
+    return floats(wet),(n,t,d,u,run,int(c[5]),int(c[6]),float(m[12]),float(m[13]))
 
 def main():
     exe,base,diagnostic,work,sha=sys.argv[1:]
     work=pathlib.Path(work);work.mkdir(parents=True,exist_ok=True);ev=work/"evidence";ev.mkdir(exist_ok=True)
     (ev/"head.txt").write_text(sha+"\n")
     (ev/"attribution.txt").write_text("LibriSpeech / OpenSLR 12, Vassil Panayotov, Guoguo Chen, Daniel Povey, Sanjeev Khudanpur et al. CC BY 4.0 https://creativecommons.org/licenses/by/4.0/\n"+URL+" SHA256 "+SHA+"\nAudio resampled, peak-normalized, trimmed to 6s, OPTIC processed and level-matched. No endorsement.\n")
-    arc=work/"dev-clean.tar.gz";archive(arc)
     raw=work/"input.f32";wet=work/"output.f32"
     rows=[];failures=[];rng=random.Random(1076)
     with (ev/"paired.csv").open("w",newline="") as f,(ev/"blind-key.csv").open("w",newline="") as k:
         w=csv.writer(f);key=csv.writer(k)
         w.writerow(["speaker","sex_metadata","utterance","sha256","source_duration","preset","revision","voiced","target","original_like","unresolved","max_dry_run","legacy_max_bad_run","legacy_dips","wall_ratio","p99_budget","rich_frames","mapped_dips","mapped_corr","presence_db"])
         key.writerow(["file","utterance","preset","revision"])
-        for sp,sex,name,source,duration,digest in samples(arc,work):
+        for sp,sex,name,source,duration,digest in samples(work):
             dry=read_clip(source,raw);save_float(raw,dry)
             clips=[("dry","source",dry)]
             for i,preset,shift in PRESETS:
@@ -126,6 +125,11 @@ def main():
     # Aggregate articulation must not regress. Require an actual improvement
     # (fewer mapped dips or increased mean envelope correlation), not just EQ.
     if new>old or nc<oc-.002 or not (new<old or nc>oc+.001):failures.append("aggregate articulation")
+    # Retain the previously verified M2s improvement, not just M2r.
+    # Counts are from the exact frozen 16-utterance manifest, same estimator.
+    target=sum(r[3][1] for r in rows)
+    if new>26 or target<1213:failures.append("M2s absolute preservation")
+    print("m2s_floor",target,new,nc,flush=True)
     (ev/"LISTENING.md").write_text("Blind RMS-matched audition, 8 metadata-stratified speakers, 16 utterances. Rate intelligibility, naturalness, character continuity and artifacts before opening blind-key.csv. No listener scores collected. These metrics are acoustic proxies, not MOS or WER.\n")
     if failures:raise RuntimeError("M2s paired gate: "+", ".join(failures))
 if __name__=="__main__":main()

@@ -23,6 +23,14 @@ class WaveVoice final {
  std::array<float,128> reference_{};
  std::array<float,512> envelope_{}; // 2 kHz causal source-energy history
  float envelopeState_=0.f,envelopeAlpha_=1.f;
+ // Causal high-band source contour, sampled on the existing envelope clock.
+ // Only the nonperiodic fallback may use it; accepted cycle holds/slips
+ // return before this steering, and isolated transient grains take priority.
+ std::array<float,512> brightEnvelope_{};
+ std::array<float,2> brightLo1_{},brightLo2_{};
+ float brightPole_=0,brightState_=0;
+ int brightSamples_=0;
+ std::uint64_t consonantAnchors_=0;
  int envelopeStride_=1,envelopeClock_=0;
  // Isolated short-event scheduler. Only engaged for deep downward shifts.
  float eventEnergy_=0.f,eventA_=1.f,eventPeak_=0.f;
@@ -49,6 +57,14 @@ class WaveVoice final {
   const double at=std::min(source/envelopeStride_,double(clock_/envelopeStride_));const auto i=Index(at);const float f=float(at-i);
   const float a=envelope_[std::size_t(i)&511];
   const float b=i>=clock_/envelopeStride_?a:envelope_[std::size_t(i+1)&511];
+  return a+(b-a)*f;
+ }
+ float brightAt(double source)const noexcept{
+  if(source<0.)return 0.f;
+  const double at=std::min(source/envelopeStride_,double(clock_/envelopeStride_));
+  const auto i=Index(at);const float f=float(at-i);
+  const float a=brightEnvelope_[std::size_t(i)&511];
+  const float b=i>=clock_/envelopeStride_?a:brightEnvelope_[std::size_t(i+1)&511];
   return a+(b-a)*f;
  }
  // Causal detector at 2 kHz; a very quiet lead-in and tail are required.
@@ -248,6 +264,48 @@ class WaveVoice final {
     if(chosenCost+.22f<initial&&chosenQ>=q-.12f){best=chosen;q=chosenQ;}
    }
   }
+  // Connected unvoiced consonants: match the high-band temporal contour
+  // of the actual overlap to the source timeline. Restrict to the
+  // nonperiodic deep-downshift fallback (never touch admitted phase slips).
+  // No extra read head, lookahead, dry PCM or gain boost.
+  if(ratio_<=.65&&target_<=.65&&std::abs(ratio_-target_)<.005&&period_==0.&&q<.50f&&
+     brightSamples_>=2*delay_&&(!grainValid_||clock_+hop_<=grainStart_||clock_>grainEnd_)){
+   constexpr int points=8;
+   std::array<float,points> wanted{},outgoing{},weight{};
+   float hi=0,lo=1.e9f,sum=0,total=0;
+   for(int j=0;j<points;++j){
+    const float t=(j+.5f)/points;const double at=t*hop_;
+    wanted[j]=brightAt(nominal+at);outgoing[j]=brightAt(old_+ratio_*at);
+    weight[j]=t*t*(3-2*t);hi=std::max(hi,wanted[j]);lo=std::min(lo,wanted[j]);
+    sum+=wanted[j];total+=energyAt(nominal+at);
+   }
+   if(hi>1.e-7f&&hi>4*std::max(lo,1.e-9f)&&sum>.045f*std::max(total,1.e-9f)){
+    auto mismatch=[&](double anchor,float correlation){
+     const float r=std::clamp(correlation,0.f,1.f);float e=0,normalizer=0;
+     for(int j=0;j<points;++j){
+      const float w=weight[j],v=1-w;
+      const float a=outgoing[j],b=brightAt(anchor+ratio_*(j+.5)*hop_/points);
+      const float predicted=(v*v*a+w*w*b+2*r*v*w*std::sqrt(std::max(0.f,a*b)))/std::max(.5f,v*v+w*w+2*r*v*w);
+      e+=std::abs(predicted-wanted[j]);normalizer+=predicted+wanted[j];
+     }
+     return e/std::max(normalizer,1.e-10f);
+    };
+    const float initial=mismatch(nominal+best,q);
+    int chosen=best;float chosenQ=q,chosenCost=initial,rank=initial;
+    // Mid-hop alignment compensates the slower cursor. Search nine
+    // bounded anchors spanning +/-2ms around that center.
+    const int center=int(std::lround((1.-ratio_)*hop_*.5));
+    const int step=std::max(1,int(std::lround(sourceRate_*.0005)));
+    for(int j=-4;j<=4;++j){
+     const int d=std::clamp(center+j*step,-search_,search_);
+     const float corr=score(nominal+d);
+     if(corr<q-.12f)continue;
+     const float cost=mismatch(nominal+d,corr),value=cost+.025f*float(std::abs(d))/search_;
+     if(value<rank){chosen=d;chosenQ=corr;chosenCost=cost;rank=value;}
+    }
+    if(chosen!=best&&chosenCost+.12f<initial){best=chosen;q=chosenQ;++consonantAnchors_;}
+   }
+  }
   double offset=best;
   // Fractional phase alignment only for strongly periodic pitch-up.
   // The low-register downshift experiment had a purity regression;
@@ -285,6 +343,7 @@ public:
   historySize_=size;historyMask_=size-1;envelope_.fill(0);
   envelopeState_=0;envelopeClock_=0;envelopeStride_=std::max(1,int(std::lround(rate/2000.)));
   envelopeAlpha_=float(-std::expm1(-1./(rate*.0015)));
+  brightPole_=float(-std::expm1(-2*Pi*1800/rate));brightLo1_={};brightLo2_={};brightEnvelope_.fill(0);brightState_=0;brightSamples_=0;consonantAnchors_=0;
   eventA_=float(-std::expm1(-1./(rate*.00035)));
   quietMin_=int(std::ceil(rate*.010/envelopeStride_));eventMax_=int(std::ceil(rate*.009/envelopeStride_));tailMin_=int(std::ceil(rate*.003/envelopeStride_));
   eventEnergy_=eventPeak_=0;quiet_=eventLength_=eventTail_=0;eventActive_=grainValid_=false;grainRatio_=1.;
@@ -301,6 +360,7 @@ public:
  bool faulted()const noexcept{return fault_;}
  std::uint64_t phaseHolds()const noexcept{return phaseHolds_;}
  std::uint64_t phaseSlips()const noexcept{return phaseSlips_;}
+ std::uint64_t consonantAnchors()const noexcept{return consonantAnchors_;}
  void set(float semitones)noexcept{if(!std::isfinite(semitones))return;target_=std::exp2(std::clamp(double(semitones),-12.,12.)/12.);if(!started_)ratio_=target_;}
  void process(float* l,float* r,int n)noexcept{
   if(!ready_||!l||!r||n<=0)return;
@@ -308,6 +368,18 @@ public:
    const auto slot=std::size_t(clock_)&historyMask_;ring_[0][slot]=l[i];ring_[1][slot]=r[i];mono_[slot]=.5f*(l[i]+r[i]);side_[slot]=.5f*(l[i]-r[i]);
    envelopeState_+=envelopeAlpha_*(.5f*(l[i]*l[i]+r[i]*r[i])-envelopeState_);
    if(envelopeClock_==0)envelope_[std::size_t(clock_/envelopeStride_)&511]=envelopeState_;
+   // Skip the extra analysis entirely on neutral/upshift characters.
+   // A new deep mode must refill a valid history before steering.
+   if(target_<=.65){
+    const float source[2]={l[i],r[i]};float high=0;
+    for(int c=0;c<2;++c){
+     brightLo1_[c]+=brightPole_*(source[c]-brightLo1_[c]);const float h=source[c]-brightLo1_[c];
+     brightLo2_[c]+=brightPole_*(h-brightLo2_[c]);const float z=h-brightLo2_[c];high+=.5f*z*z;
+    }
+    brightState_+=envelopeAlpha_*(high-brightState_);
+    brightSamples_=std::min(brightSamples_+1,2*delay_);
+    if(envelopeClock_==0)brightEnvelope_[std::size_t(clock_/envelopeStride_)&511]=brightState_;
+   }else if(brightSamples_!=0){brightSamples_=0;brightLo1_={};brightLo2_={};brightState_=0;}
    observeEvent(l[i],r[i]);
    if(++envelopeClock_>=envelopeStride_)envelopeClock_=0;
    if(phase_==0){splice();started_=true;}

@@ -12,6 +12,7 @@ on:
       - 'tools/optic/**'
       - 'scripts/optic_m2_corpus.py'
       - 'scripts/optic_m2_speakers.py'
+      - 'scripts/optic_m2_speaker_manifest.csv'
       - 'scripts/harmony_vocalset_qualification.py'
       - '.github/workflows/optic-candidate.yml'
 permissions:
@@ -109,7 +110,19 @@ jobs:
             sudo apt-get update
             sudo apt-get install -y --no-install-recommends ffmpeg
           fi
+      - name: Restore hash-verified public speaker fixtures
+        id: speaker-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: ${{ runner.temp }}/optic-speakers/fixtures
+          key: optic-speakers-v1-${{ hashFiles('scripts/optic_m2_speaker_manifest.csv') }}
       - run: python3 scripts/optic_m2_speakers.py /tmp/optic-render /tmp/optic-m2r /tmp/optic-pcm "$RUNNER_TEMP/optic-speakers" "$(git rev-parse HEAD)"
+      - name: Cache verified public speaker fixtures
+        if: steps.speaker-cache.outputs.cache-hit != 'true' && success()
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: ${{ runner.temp }}/optic-speakers/fixtures
+          key: optic-speakers-v1-${{ hashFiles('scripts/optic_m2_speaker_manifest.csv') }}
       - name: Publish expanded paired evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
