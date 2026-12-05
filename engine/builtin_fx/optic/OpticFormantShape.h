@@ -23,6 +23,9 @@ class FormantShape final {
  double analysisRate_=12000,pitch_=0,formant_=0;
  int decimation_=1,decPhase_=0,write_=0,filled_=0,until_=0,window_=288,interval_=144;
  float alpha_=0;
+ std::array<float,2> presenceLo1_{},presenceLo2_{};
+ float presencePole_=0,energyAlpha_=0,presenceAttack_=0,presenceRelease_=0;
+ float sourceEnergy_=0,sourceHighEnergy_=0,presence_=0,presenceTarget_=0;
  bool active_=false,ready_=false,protectLow_=false;
  Basis basis(double f)const noexcept{
   Basis out;
@@ -105,7 +108,11 @@ public:
   }
   states_={};source_={};accum_={};previous_={};gains_={};targets_={};
   write_=filled_=decPhase_=0;until_=interval_;pitch_=formant_=0;active_=false;protectLow_=false;
-  alpha_=float(-std::expm1(-1./(rate*.018)));ready_=true;return true;
+  alpha_=float(-std::expm1(-1./(rate*.018)));
+  presencePole_=float(-std::expm1(-2*Pi*1800/rate));energyAlpha_=float(-std::expm1(-1./(rate*.003)));
+  presenceAttack_=float(-std::expm1(-1./(rate*.004)));presenceRelease_=alpha_;
+  presenceLo1_={};presenceLo2_={};sourceEnergy_=sourceHighEnergy_=presence_=presenceTarget_=0;
+  ready_=true;return true;
  }
  void set(float pitch,float formantSemitones,bool protectLow=false)noexcept{
   if(!ready_||!std::isfinite(pitch)||!std::isfinite(formantSemitones))return;
@@ -120,14 +127,29 @@ public:
  }
  void process(float dryL,float dryR,float& l,float& r)noexcept{
   if(!ready_)return;
+  // Source-guided consonant presence for deep characters. Analysis
+  // only: no source samples enter the wet correction sum. Two-pole
+  // highpass energy ratio distinguishes high-band-rich articulation.
+  const float source[2]={dryL,dryR};float highEnergy=0;
+  for(int c=0;c<2;++c){
+   presenceLo1_[c]+=presencePole_*(source[c]-presenceLo1_[c]);
+   const float h=source[c]-presenceLo1_[c];
+   presenceLo2_[c]+=presencePole_*(h-presenceLo2_[c]);
+   const float v=h-presenceLo2_[c];highEnergy+=.5f*v*v;
+  }
+  sourceEnergy_+=energyAlpha_*(.5f*(dryL*dryL+dryR*dryR)-sourceEnergy_);
+  sourceHighEnergy_+=energyAlpha_*(highEnergy-sourceHighEnergy_);
   accum_[0]+=.5f*(dryL+dryR);accum_[1]+=.5f*(dryL-dryR);
   if(++decPhase_==decimation_){
    decPhase_=0;
    for(int c=0;c<2;++c){const float x=accum_[c]/decimation_;source_[c][write_]=x-.92f*previous_[c];previous_[c]=x;accum_[c]=0;}
    write_=(write_+1)&(History-1);filled_=std::min(filled_+1,History);
    if(--until_==0){fit();until_=interval_;}
+   presenceTarget_=protectLow_&&pitch_<-6&&sourceEnergy_>1.e-6f?.18f*std::clamp((sourceHighEnergy_/sourceEnergy_-.035f)/.10f,0.f,1.f)*float(std::clamp((-pitch_-6)/6,0.,1.)):0.f;
   }
-  bool enabled=false;
+  presence_+=(presenceTarget_>presence_?presenceAttack_:presenceRelease_)*(presenceTarget_-presence_);
+  if(std::abs(presence_-presenceTarget_)<1.e-6f)presence_=presenceTarget_;
+  bool enabled=presence_!=0;
   for(int j=0;j<Bands;++j){gains_[j]+=alpha_*(targets_[j]-gains_[j]);if(std::abs(gains_[j]-targets_[j])<1.e-6f)gains_[j]=targets_[j];enabled=enabled||gains_[j]!=0;}
   // Keep filters warm for automation, use one wet-only correction sum.
   float* lanes[2]={&l,&r};
@@ -136,7 +158,8 @@ public:
     const float y=f.b*x+z.z1;z.z1=z.z2-f.a1*y;z.z2=-f.b*x-f.a2*y;
     if(std::abs(z.z1)<1.e-20f)z.z1=0;
     if(std::abs(z.z2)<1.e-20f)z.z2=0;
-    correction+=gains_[j]*y;
+    const float articulation=j==3?.6f:j==4?1.f:j==5?.8f:0.f;
+    correction+=(gains_[j]+presence_*articulation)*y;
    }
    if(enabled)*lanes[c]=x+correction;
   }

@@ -68,4 +68,18 @@ int main(){
  const double upAfter=amplitude(out,1000)/amplitude(out,1400);
  std::cout<<"formant_up "<<upBefore<<" "<<upAfter<<std::endl;
  assert(upAfter>upBefore*1.01);
+ // Presence path independently of LPC (requested and coupled formants
+ // match). Source-guided gain must not inject the source's 3 kHz tone.
+ assert(f.prepare(rate));f.set(-12,-12,true);
+ for(size_t i=0;i<base.size();++i){
+  const float src=float(.2*std::sin(2*pi*3000*i/rate));
+  const float wet=float(.2*std::sin(2*pi*1500*i/rate));
+  float l=wet,r=-wet;f.process(src,src,l,r);
+  base[i]=wet;out[i]=l;
+  assert(std::abs(l+r)<1.e-6);
+ }
+ const double presenceGain=amplitude(out,1500)/amplitude(base,1500);
+ const double leakage=amplitude(out,3000)/amplitude(out,1500);
+ std::cout<<"articulation_presence "<<presenceGain<<" source_leak="<<leakage<<std::endl;
+ assert(presenceGain>1.04&&presenceGain<1.4&&leakage<1.e-4);
 }
