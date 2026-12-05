@@ -4,8 +4,14 @@ import { readFileSync } from 'node:fs';
 
 const REPO='masarray/arsonmix';
 const CONTROL_ISSUE=450;
+const M9_BETA='v0.5.0-beta.1';
+const M9_RC_SHA='1da5c586e05a8efad5913b85e76fbaecf50b8dba';
+const M9_RC_RUN=47472682079;
+const M9_RC_JOB=145524749521;
+const M9_RC_ARTIFACT=15913824733;
+const M9_RC_ARTIFACT_DIGEST='sha256:ffdcec56f98dde73b6db6dced1c725fb415a42ce659cf5b57b3658e7231b6cc4';
 export function parseReleaseCommand(body) {
-  const m=/^\/arsonmix-release (v\d+\.\d+\.\d+-alpha\.\d+) ([0-9a-f]{40})$/.exec(
+  const m=/^\/arsonmix-release (v\d+\.\d+\.\d+-alpha\.\d+|v0\.5\.0-beta\.1) ([0-9a-f]{40})$/.exec(
     typeof body==='string'?body.trim():'');
   return m?{tag:m[1],sha:m[2],branch:'releases/alpha/'+m[1]}:null;
 }
@@ -30,6 +36,34 @@ export function trustedReleaseComment(event) {
     && event?.comment?.user?.login==='masarray'
     && Number.isSafeInteger(event.comment.id);
 }
+async function verifyM9Admission(api, sha) {
+  const ancestor = await api('/compare/'+M9_RC_SHA+'...'+sha);
+  if (ancestor?.status!=='ahead'||ancestor?.behind_by!==0)
+    throw Error('M9_BETA_CANDIDATE_MISSING_OWNER_RC');
+  const run=await api('/actions/runs/'+M9_RC_RUN);
+  if(run?.id!==M9_RC_RUN || run.head_sha!==M9_RC_SHA ||
+     run.head_branch!=='qualification/m9-beta-windows-rc' ||
+     run.path!=='.github/workflows/m9-integrated-release-readiness.yml' ||
+     run.repository?.full_name!==REPO || run.head_repository?.full_name!==REPO ||
+     run.conclusion!=='success')
+    throw Error('M9_RC_AUTHORITATIVE_RUN_MISMATCH');
+  const job=await api('/actions/jobs/'+M9_RC_JOB);
+  const required=['Audit exact GUI bytes inside the staged Windows EXE',
+    'Build and exercise actual Inno Setup installer and rollback',
+    'Native full CTest on the exact RC (reuse configured application tree)',
+    'Seal actual installer and Portable to the existing owner recipient'];
+  if (job?.id!==M9_RC_JOB || job.run_id!==M9_RC_RUN || job.conclusion!=='success' ||
+      !Array.isArray(job.steps) ||
+      required.some(name=>job.steps.filter(s=>s.name===name&&s.conclusion==='success').length!==1))
+    throw Error('M9_RC_QUALIFICATION_EVIDENCE_MISSING');
+  const artifact=await api('/actions/artifacts/'+M9_RC_ARTIFACT);
+  if (artifact?.id!==M9_RC_ARTIFACT || artifact.expired!==false ||
+      artifact.digest!==M9_RC_ARTIFACT_DIGEST ||
+      artifact.name!=='M9-Beta-Windows-Qualification-'+M9_RC_SHA ||
+      artifact.workflow_run?.id!==M9_RC_RUN || artifact.workflow_run?.head_sha!==M9_RC_SHA)
+    throw Error('M9_RC_ATTESTED_ARTIFACT_EVIDENCE_MISSING');
+}
+
 export async function releaseDispatch({event,api}) {
   if (!trustedReleaseComment(event)) return {kind:'ignored'};
   const cmd=parseReleaseCommand(event.comment.body);
@@ -83,11 +117,12 @@ export async function releaseDispatch({event,api}) {
   if(notes?.type!=='file'||!Number.isSafeInteger(notes.size)||notes.size<100)
     throw Error('RELEASE_NOTES_EMPTY_PRECHECK');
   const cmake=await api('/contents/CMakeLists.txt?ref='+cmd.sha);
-  const version=cmd.tag.match(/^v(\d+\.\d+\.\d+)-alpha\./)?.[1];
+  const version=cmd.tag.match(/^v(\d+\.\d+\.\d+)-(?:alpha|beta)\./)?.[1];
   if(cmake?.type!=='file'||cmake.encoding!=='base64'||!version||
       !Buffer.from(cmake.content||'','base64').toString('utf8')
         .includes('project(ARMixConsole VERSION '+version+' LANGUAGES'))
     throw Error('RELEASE_CMAKE_VERSION_PRECHECK');
+  if(cmd.tag===M9_BETA)await verifyM9Admission(api,cmd.sha);
   await api('/actions/workflows/alpha-preview-publish.yml/dispatches','POST',
     {ref:cmd.branch, inputs:{release_tag:cmd.tag, expected_sha:cmd.sha}});
   return {kind:'dispatched',...cmd};

@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
+#include "NativeMidiScalarOwner.h"
 #include "de_ezzer/DeEzzerInsert.h"
 #include "../core/RealtimeNativeFxControl.h"
 #include "../core/NativeFxCueBus.h"
 #include <juce_audio_processors/juce_audio_processors.h>
 namespace armix::builtin_fx {
 // Existing FxInstance owns this processor and its single stereo PCM callback.
-class DeEzzerProcessor final : public juce::AudioProcessor,public armix::mixer::RealtimeNativeFxControl {
+class DeEzzerProcessor final : public juce::AudioProcessor,public armix::mixer::RealtimeNativeFxControl, public NativeMidiScalarOwner {
 public:
     static constexpr const char* catalogIdentity="armix.builtin.de-ezzer.v1";
     DeEzzerProcessor():juce::AudioProcessor(BusesProperties()
@@ -34,7 +35,7 @@ public:
         ready_=epoch!=std::numeric_limits<std::uint64_t>::max()&&
             insert_.prepare({instance_,epoch+1},rate,2,frames);
         if(ready_)setRateAndBufferSizeDetails(rate,frames);
-        fullyBypassed_=false;cueBypassed_=false;audioEpoch_=ready_?epoch+1:0;
+        submittedSequence_=0;fullyBypassed_=false;cueBypassed_=false;audioEpoch_=ready_?epoch+1:0;
     }
     void releaseResources() override {ready_=false;audioEpoch_=0;}
     void processBlock(juce::AudioBuffer<float>& pcm,juce::MidiBuffer&) override {
@@ -60,8 +61,50 @@ public:
     void sealForRealtime() noexcept override {insert_.seal();}
     bool stateSnapshotQuiescent() const noexcept override {return insert_.stateSnapshotQuiescent();}
     bool isReady() const noexcept {return ready_;}
-    bool queue(const de_ezzer::Command& cmd) noexcept {return ready_&&insert_.submit(cmd);}
-    bool pollAck(de_ezzer::Ack& ack) noexcept {return insert_.pollAck(ack);}
+    bool queue(const de_ezzer::Command& cmd) noexcept {if(midiPending()||!ready_||!insert_.submit(cmd))return false;
+        submittedSequence_=std::max(submittedSequence_,cmd.sequence);return true;}
+    bool pollAck(de_ezzer::Ack& ack) noexcept {if(!insert_.pollAck(ack))return false;
+        if(midiSequence_&&ack.sequence==midiSequence_){const auto request=midiRequest_;midiSequence_=midiRequest_=0;(void)settleMidiScalar(request,ack.code==de_ezzer::AckCode::Applied);return false;}return true;}
+    size_t midiCount()const noexcept override{return 4;}
+    bool midiNativeReady()const noexcept override{return isReady();}
+    bool midiNativeQuiescent()const noexcept override{return stateSnapshotQuiescent();}
+    std::optional<MidiScalarSpec> midiSpec(size_t i)const noexcept override{
+        static constexpr std::array<MidiScalarSpec,4> specs{{
+            {"amount","Amount",0,1,false,0},
+            {"sensitivity","Sensitivity",0,1,false,0},
+            {"range","Range",0,18,false,0},
+            {"enabled","Power",0,1,false,2},
+        }};
+        return i<specs.size()?std::optional<MidiScalarSpec>{specs[i]}:std::nullopt;
+    }
+    double midiRaw(size_t i)const noexcept override{
+        const auto settings=insert_.acceptedSettings();
+        switch(i){
+            case 0:return settings.amount;
+            case 1:return settings.sensitivity;
+            case 2:return settings.rangeDb;
+            case 3:return settings.enabled;
+            default:return 0;
+        }
+    }
+    void serviceMidiScalar()noexcept override{if(midiPending()){de_ezzer::Ack ignored{};(void)pollAck(ignored);}}
+protected:
+    bool midiSubmit(size_t i,double raw,uint64_t request,const std::atomic<uint64_t>* fence,uint64_t generation)noexcept override{
+        if(!midiSpec(i))return false;
+        auto settings=insert_.acceptedSettings();
+        switch(i){
+            case 0:settings.amount=static_cast<float>(raw);break;
+            case 1:settings.sensitivity=static_cast<float>(raw);break;
+            case 2:settings.rangeDb=static_cast<float>(raw);break;
+            case 3:settings.enabled=raw>=.5;break;
+            default:return false;
+        }
+        if(submittedSequence_==std::numeric_limits<uint64_t>::max())return false;
+        const auto next=submittedSequence_+1;
+        if(!insert_.submit({identity(),next,settings,de_ezzer::Audition::Normal,fence,generation}))return false;
+        submittedSequence_=midiSequence_=next;midiRequest_=request;return true;
+    }
+public:
     void requestAnalysis() noexcept {if(ready_)insert_.requestAnalysis();}
     de_ezzer::Snapshot readback() noexcept {return insert_.readback();}
     de_ezzer::Identity identity() const noexcept {return insert_.identity();}
@@ -79,6 +122,7 @@ private:
     inline static std::atomic<std::uint64_t> nextInstance_{1};
     de_ezzer::Insert insert_;
     const std::uint64_t instance_;
+    std::uint64_t submittedSequence_=0,midiSequence_=0,midiRequest_=0;
     std::uint64_t audioEpoch_=0; // set only while quiescent, read on audio
     bool ready_=false,fullyBypassed_=false,cueBypassed_=false;
 };

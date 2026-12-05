@@ -30,3 +30,28 @@ assert.equal(cueStates.at(-1).applied,'Ess');
 cueTransport.cancelAudition();assert.equal(cueEvents.at(-1).mode,'Mix');
 ctx={...c,graphRevision:'12'};assert(!cueTransport.setCue('Delta'));
 console.log('PASS: separate private cue request, correlated applied status, explicit cancellation, stale graph rejection');
+
+
+const logical=contextFor({...view,admitted:false,logical:true,workspaceToken:"saved"},'42',0);
+assert.equal(logical.deviceEpoch,'0');
+let offlineModel;
+const offline=contextFor({...view,admitted:false,logical:true,workspaceToken:"saved"},'42',0);
+const saved=createTransport({backend,context:()=>offline,initialContext:offline,token:'dez-saved',now:()=>time,onInitial:x=>offlineModel.attach(x)});
+offlineModel=createModel({send:saved.send,offline:true,now:()=>time});
+saved.subscribe({ack:offlineModel.ack,disconnect:offlineModel.disconnect});
+saved.tick();
+let read=events.at(-1).p;
+const stateHash="a".repeat(64);
+assert(!saved.receive('snapshot',{...read,workspaceToken:"stale",ok:true,snapshot:{...s(),stateHash}}));
+assert(saved.receive('snapshot',{...read,ok:true,snapshot:{...s(),stateHash}}));
+time+=2000;offlineModel.tick();
+assert(offlineModel.view().editable);
+assert.equal(saved.setCue,undefined);
+assert(offlineModel.request({amount:.8}));
+const edit=events.at(-1).p;
+assert.equal(edit.stateHash,stateHash);
+assert(saved.receive('ack',{...edit,ok:true,ack:{requested:id,sequence:'1',code:'Applied',actual:{...s('1'),stateHash:"b".repeat(64),settings:{...defaults,amount:.8}}}}));
+assert.equal(offlineModel.view().actual.settings.amount,.8);
+assert(offlineModel.request({amount:.6}));
+assert.equal(events.at(-1).p.stateHash,"b".repeat(64));
+console.log('PASS: logical owner, durable state hash, edits without live PCM or monitor audition');

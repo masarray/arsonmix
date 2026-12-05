@@ -6,6 +6,7 @@
 #include <cassert>
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <atomic>
 #include <cmath>
 #include <cstdlib>
@@ -95,6 +96,15 @@ int main() {
     // Mono PRE send projects at -3dB center into a stereo BUS return.
     assert(near(outputL[0],.2f+.4f*.5f*.70710678118f));
     assert(near(outputR[0],.6f+.4f*.5f*.70710678118f));
+
+    // Legacy M4 capture uses the same bit-level PCM boundary as ChannelId.
+    auto damagedMusicL=musicL;
+    damagedMusicL[2]=std::bit_cast<float>(std::uint32_t{0x7f800000});
+    const float* damagedAudio[]={mono.data(),unrelated.data(),damagedMusicL.data(),musicR.data()};
+    assert(faderZero.process(damagedAudio,4,outputL.data(),outputR.data(),4,noFx));
+    assert(near(outputL[1],.2f+.4f*.5f*.70710678118f));
+    assert(near(outputL[2],.4f*.5f*.70710678118f));
+    assert(near(outputR[2],.6f+.4f*.5f*.70710678118f));
 
     // Duplicate L/R callback port, out-of-range physical input, feedback
     // self-loop, and send-cycle all reject atomically.

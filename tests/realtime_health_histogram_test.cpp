@@ -39,6 +39,17 @@ int main()
         check(phase.phaseObserved[p]==64);
         check(phase.phaseOverBudget[p]==(p==2?64u:0u));
     }
+    armix::rt::RealtimeHealthHistogram paired;
+    for(int i=0;i<128;++i)paired.observe(100,333);
+    const auto start=paired.snapshot();
+    for(int i=0;i<256;++i)paired.observe(i%4==2?400:100,333);
+    const auto finish=paired.snapshot();
+    armix::rt::RealtimeHealthHistogram::Snapshot delta;
+    check(armix::rt::RealtimeHealthHistogram::interval(start,finish,delta));
+    check(delta.total==256&&delta.counts.back()==64&&delta.p95Ceiling<0.&&delta.p99Ceiling<0.);
+    for(unsigned p=0;p<4;++p)check(delta.phaseObserved[p]==64&&delta.phaseOverBudget[p]==(p==2?64u:0u));
+    check(!armix::rt::RealtimeHealthHistogram::interval(finish,start,delta));
+    check(!armix::rt::RealtimeHealthHistogram::interval(finish,finish,delta));
     armix::rt::RealtimeHealthHistogram overloaded;
     for(int i=0;i<100;++i)overloaded.observe(25000,10000);
     auto over=overloaded.snapshot();

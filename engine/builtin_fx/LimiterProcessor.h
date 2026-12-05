@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "LimiterCore.h"
+#include "NativeMidiScalarOwner.h"
 #include "FxSpsc.h"
 #include "../core/RealtimeNativeFxControl.h"
 #include "../dsp/NativeInsertAnalysisSlot.h"
@@ -10,7 +11,7 @@
 
 namespace armix::builtin_fx {
 class LimiterProcessor final : public juce::AudioProcessor,
-    public armix::mixer::RealtimeNativeFxControl, private juce::Timer {
+    public armix::mixer::RealtimeNativeFxControl, public NativeMidiScalarOwner, private juce::Timer {
 public:
     static constexpr const char* catalogIdentity="armix.builtin.limiter.v1";
     using Settings=limiter::Settings;
@@ -87,7 +88,7 @@ public:
     void consumeRealtimeEdits() noexcept override {
         Edit e;
         if(!isReady()||!receipts_.canPush()||!edits_.pop(e))return;
-        const bool ok=e.id>cancelledThrough_.load(std::memory_order_acquire)&&core_.apply(e.prepared);
+        const bool ok=e.id>cancelledThrough_.load(std::memory_order_acquire)&&(!e.fence||e.fence->load(std::memory_order_acquire)==e.generation)&&core_.apply(e.prepared);
         (void)receipts_.push({e.id,ok,e.selection});
     }
     void onRealtimeBypass(bool requested,bool fully) noexcept override{
@@ -135,6 +136,7 @@ public:
     // preset/discrete barriers. Exactly one pending packet plus one in-flight.
     Submit submit(Selection next,bool continuous){
         if(!valid(next)||!isReady())return Submit::rejected;
+        if(midiPending())return Submit::busy;
         if(!published_){
             const auto p=limiter::Prepared::make(next.settings,acceptedSampleRate());
             if(!p||!core_.apply(*p))return Submit::rejected;
@@ -158,6 +160,8 @@ public:
         if(receipts_.pop(r)&&r.id==inFlight_){
             if(r.applied)accepted_=r.selection;
             rejected_=!r.applied;inFlight_=0;timedOut_=false;
+            const auto midiRequest=midiRequest_;midiRequest_=0;
+            if(midiRequest)(void)settleMidiScalar(midiRequest,r.applied);
             if(pending_){
                 const auto next=*pending_;pending_.reset();
                 if(next!=accepted_&&!enqueue(next,true))rejected_=true;
@@ -171,9 +175,39 @@ public:
         }
         if(!inFlight_)stopTimer();
     }
+    size_t midiCount()const noexcept override{return 5;}
+    bool midiNativeReady()const noexcept override{return isReady()&&published_;}
+    bool midiNativeQuiescent()const noexcept override{return stateSnapshotQuiescent();}
+    std::optional<MidiScalarSpec> midiSpec(size_t i)const noexcept override{
+        static constexpr std::array<MidiScalarSpec,5> specs{{
+            {"gain","Input Gain",-12,18,false,0},{"ceiling","Ceiling",-24,0,false,0},
+            {"release","Release",20,1000,true,0},{"style","Style",0,2,false,3},
+            {"auto-release","Auto Release",0,1,false,2}
+        }};
+        if(i>=specs.size()||(delivery_.outputLock&&i<2))return {};
+        return specs[i];
+    }
+    double midiRaw(size_t i)const noexcept override{
+        const auto& s=accepted_.settings;
+        switch(i){case 0:return s.gainDb;case 1:return s.ceilingDb;case 2:return s.releaseMs;
+            case 3:return static_cast<unsigned>(s.style);case 4:return s.autoRelease?1.:0.;default:return 0;}
+    }
+    void serviceMidiScalar()noexcept override{if(midiPending())serviceControl();}
+protected:
+    bool midiSubmit(size_t i,double raw,uint64_t request,const std::atomic<uint64_t>* fence,uint64_t generation)noexcept override{
+        if(!midiSpec(i)||inFlight_||pending_)return false;
+        auto next=accepted_;next.preset=-1;
+        auto& s=next.settings;
+        switch(i){case 0:s.gainDb=float(raw);break;case 1:s.ceilingDb=float(raw);break;
+            case 2:s.releaseMs=float(raw);break;case 3:s.style=static_cast<limiter::Style>(std::lround(raw));break;
+            case 4:s.autoRelease=raw>=.5;break;default:return false;}
+        if(!enqueue(next,true,fence,generation))return false;
+        midiRequest_=request;return true;
+    }
+public:
     Delivery delivery() const noexcept{return delivery_;}
     bool setDelivery(Delivery d) noexcept{
-        if(!validDelivery(d))return false;delivery_=d;return true;
+        if(!validDelivery(d)||midiPending())return false;delivery_=d;return true;
     }
     Target target() const noexcept {
         auto t=targets[static_cast<unsigned>(delivery_.profile)];
@@ -245,13 +279,13 @@ private:
             std::isfinite(d.customLufs)&&d.customLufs>=-36&&d.customLufs<=-6&&
             std::isfinite(d.customDbtp)&&d.customDbtp>=-6&&d.customDbtp<=0;
     }
-    struct Edit {std::uint64_t id=0;limiter::Prepared prepared{};Selection selection{};};
+    struct Edit {std::uint64_t id=0;limiter::Prepared prepared{};Selection selection{};const std::atomic<uint64_t>* fence=nullptr;uint64_t generation=0;};
     struct Receipt {std::uint64_t id=0;bool applied=false;Selection selection{};};
-    bool enqueue(Selection s,bool continuous){
+    bool enqueue(Selection s,bool continuous,const std::atomic<uint64_t>* fence=nullptr,uint64_t generation=0){
         const auto p=limiter::Prepared::make(s.settings,acceptedSampleRate());
         if(!p||nextId_==std::numeric_limits<std::uint64_t>::max())return false;
         const auto id=++nextId_;
-        if(!edits_.push({id,*p,s}))return false;
+        if(!edits_.push({id,*p,s,fence,generation}))return false;
         inFlight_=id;inFlightSelection_=s;inFlightContinuous_=continuous;
         submittedAt_=Clock::now();timedOut_=rejected_=false;
         startTimer(20);return true;
@@ -265,7 +299,7 @@ private:
     std::optional<Selection> pending_{};
     Delivery delivery_{};
     std::shared_ptr<Analysis> analysis_{};
-    std::uint64_t nextId_=0,inFlight_=0;
+    std::uint64_t nextId_=0,inFlight_=0,midiRequest_=0;
     Clock::time_point submittedAt_{};
     bool published_=false,inFlightContinuous_=false,timedOut_=false,rejected_=false,pinned_=false;
     bool bypassRequested_=false,fullyBypassed_=false; // AUDIO/quiescent only

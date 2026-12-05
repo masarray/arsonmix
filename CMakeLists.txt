@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 project(ARMixConsole VERSION 0.5.0 LANGUAGES C CXX)
+option(ARMIX_NATIVE_ANTIVALS_CANDIDATE "Opt-in AntiVals M8 native owner audition; not public distribution" OFF)
 # FIELD_PREVIEW is exported by the trusted Windows portable build lane.
 # Include the owner-accepted Limiter for attended field testing; ordinary
 # and public builds retain their separate admission/guide requirement.
@@ -26,6 +27,30 @@ else()
 endif()
 if(ARMIX_NATIVE_ENHANCER_CANDIDATE)
   add_compile_definitions(ARMIX_NATIVE_ENHANCER_CANDIDATE=1)
+endif()
+# KeyControl private FIELD candidate: real PCM and owned native editor.
+if("$ENV{FIELD_PREVIEW}" STREQUAL "true")
+  option(ARMIX_NATIVE_KEYCONTROL_CANDIDATE "Enable KeyControl in private FIELD" ON)
+  if(NOT ARMIX_NATIVE_KEYCONTROL_CANDIDATE)
+    message(FATAL_ERROR "FIELD requires KeyControl candidate; reconfigure with ARMIX_NATIVE_KEYCONTROL_CANDIDATE=ON")
+  endif()
+else()
+  option(ARMIX_NATIVE_KEYCONTROL_CANDIDATE "Enable KeyControl candidate" OFF)
+endif()
+if(ARMIX_NATIVE_KEYCONTROL_CANDIDATE)
+  add_compile_definitions(ARMIX_NATIVE_KEYCONTROL_CANDIDATE=1)
+endif()
+# Harmony V2 is a private candidate until physical acceptance and public guide admission.
+if("$ENV{FIELD_PREVIEW}" STREQUAL "true")
+  option(ARMIX_NATIVE_HARMONY_V2_CANDIDATE "Enable Harmony V2 in private FIELD" ON)
+  if(NOT ARMIX_NATIVE_HARMONY_V2_CANDIDATE)
+    message(FATAL_ERROR "FIELD requires Harmony V2 candidate; reconfigure with ARMIX_NATIVE_HARMONY_V2_CANDIDATE=ON")
+  endif()
+else()
+  option(ARMIX_NATIVE_HARMONY_V2_CANDIDATE "Enable unaccepted Harmony V2 candidate" OFF)
+endif()
+if(ARMIX_NATIVE_HARMONY_V2_CANDIDATE)
+  add_compile_definitions(ARMIX_NATIVE_HARMONY_V2_CANDIDATE=1)
 endif()
 # ImmerSIB is owner-listening-approved and shipped in Windows public alpha.26.
 # Official Windows releases explicitly enable this per-product flag; ordinary
@@ -292,10 +317,15 @@ list(APPEND ARMIX_APPROVED_GUI_SOURCE_INPUTS
     "${CMAKE_CURRENT_SOURCE_DIR}/tools/anti-noiz/web/editor.css"
     "${CMAKE_CURRENT_SOURCE_DIR}/tools/anti-noiz/web/native_transport.mjs"
     "${CMAKE_CURRENT_SOURCE_DIR}/tools/anti-noiz/web/native_entry.mjs"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/key-control/web/ArSonMix_KeyControl_V6.html"
+    "${CMAKE_CURRENT_SOURCE_DIR}/scripts/stage_keycontrol_native.py"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/key-control/web/native-frame.js"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/key-control/web/native-host.js"
     "${CMAKE_CURRENT_SOURCE_DIR}/scripts/stage_enhancer_native.py"
     "${CMAKE_CURRENT_SOURCE_DIR}/scripts/build_approved_native_gui.py"
     "${CMAKE_CURRENT_SOURCE_DIR}/scripts/build_pages.py"
-    "${CMAKE_CURRENT_SOURCE_DIR}/scripts/compose_native_peq.py")
+    "${CMAKE_CURRENT_SOURCE_DIR}/scripts/compose_native_peq.py"
+    "${CMAKE_CURRENT_SOURCE_DIR}/scripts/compose_idle_mixer.py")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${ARMIX_APPROVED_GUI_SOURCE_INPUTS})
 execute_process(
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/build_approved_native_gui.py"
@@ -418,7 +448,43 @@ foreach(ARMIX_LEGAL_RESOURCE IN LISTS ARMIX_LEGAL_RESOURCE_FILES)
     message(FATAL_ERROR "Missing legal BinaryData source: ${ARMIX_LEGAL_RESOURCE}")
   endif()
 endforeach()
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/HarmonyArtwork.cmake")
+# Native SonKu visual pilot: always compile on this development branch, but
+# expose its live editor only with the explicit runtime environment opt-in.
+option(ARMIX_SONKU_NATIVE_GUI_PILOT "Compile native SonKu SVG/PNG editor pilot" OFF)
+if(ARMIX_SONKU_NATIVE_GUI_PILOT)
+  target_compile_definitions(ARMixConsole PRIVATE ARMIX_SONKU_NATIVE_GUI_PILOT=1)
+  set(ARMIX_SONKU_NATIVE_ARTWORK
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/sonku_v12_pan_slider.png"
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/sonku_v12_brushed_graphite.jpg"
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/sonku_v12_fastener.svg"
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/sonku_v12_listener_preview.png"
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/sonku_v12_room_3d.png"
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/sonku_v12_speaker_approved.png"
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/sonku_thumb.png"
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/sonku_knob_reference.png"
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/sonku_button_skin.svg"
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/sonku_knob_gold_clean.png"
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/sonku_button_skin_clean.svg"
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/sonku_v12_knob.png"
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/flagship-v2/graphite.png"
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/flagship-v2/room.png"
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/flagship-v2/rotary.png"
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/flagship-v2/Inter-SemiBold.otf"
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/flagship-v2/Inter-Italic.otf"
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/photo-v6/transport_idle.png"
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/photo-v6/transport_hover.png"
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/photo-v6/transport_pressed.png"
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/photo-v6/transport_selected.png"
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/photo-v6/transport_disabled.png"
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/photo-v6/compact_idle.png"
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/photo-v6/compact_hover.png"
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/photo-v6/compact_pressed.png"
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/photo-v6/compact_selected.png"
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/photo-v6/compact_disabled.png")
+endif()
 juce_add_binary_data(ARMixAssets SOURCES
+    ${ARMIX_SONKU_NATIVE_ARTWORK}
     "${ARMIX_APPROVED_GUI_DIR}/index.html"
     "${ARMIX_APPROVED_GUI_DIR}/fx-window.html"
     "${ARMIX_APPROVED_GUI_DIR}/player-window.html" ${ARMIX_APPROVED_GUI_BINARIES}
@@ -429,11 +495,20 @@ juce_add_binary_data(ARMixAssets SOURCES
     ${ARMIX_LEGAL_RESOURCE_FILES}
     "${ARMIX_BRAND_DIR}/arsonmix-256.png"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/startup/arsonmix-splash-background.jpg"
-    ${ARMIX_IMERSIB_SCENE_PNG_SOURCES})
+    ${ARMIX_IMERSIB_SCENE_PNG_SOURCES}
+    "${ARMIX_HARMONY_CHASSIS_RESOURCE}"
+    "${ARMIX_HARMONY_FOREGROUND_RESOURCE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/harmony-v2/hv2_knob_pitch.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/harmony-v2/hv2_knob_small.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/harmony-v2/hv4_machined_cap.png")
+if(ARMIX_NATIVE_ANTIVALS_CANDIDATE)
+  include(cmake/AntiValsNative.cmake)
+  armix_enable_native_antivals(ARMixConsole)
+endif()
 target_include_directories(ARMixConsole PRIVATE "${ARMIX_APPROVED_GUI_DIR}")
 # Only the production GUI embeds the owner's complete grouped EQ31 SVG; isolated native
 # FX tests use the procedural fallback without depending on BinaryData.
-target_compile_definitions(ARMixConsole PRIVATE ARMIX_GEQ31_VECTOR_ASSET=1)
+target_compile_definitions(ARMixConsole PRIVATE ARMIX_GEQ31_VECTOR_ASSET=1 ARMIX_HARMONY_V2_NATIVE_EDITOR=1)
 
 target_link_libraries(ARMixConsole PRIVATE ARMixArVerbCore)
 target_link_libraries(ARMixConsole PRIVATE ARMixReverbInterFont)
@@ -457,11 +532,34 @@ endif()
 # artifact. The release controller validates and passes ARMIX_RELEASE_TAG
 # BEFORE the tag is published; an existing checkout of a release tag is also
 # supported. All other builds are visibly marked dev, never as a release.
-set(ARMIX_RELEASE_TAG "" CACHE STRING "Verified release tag (vX.Y.Z-alpha.N)")
+set(ARMIX_RELEASE_TAG "" CACHE STRING "Verified official release tag")
 string(REPLACE "." "\\." ARMIX_ESCAPED_PROJECT_VERSION "${PROJECT_VERSION}")
 set(ARMIX_RELEASE_TAG_PATTERN "^v${ARMIX_ESCAPED_PROJECT_VERSION}-alpha\\.[0-9]+$")
 set(ARMIX_APP_VERSION "${PROJECT_VERSION}-dev")
-if(ARMIX_RELEASE_TAG)
+option(ARMIX_M9_PRIVATE_RC "Version the private M9 Windows release candidate" OFF)
+unset(ARMIX_M9_RC_APP_VERSION CACHE)
+unset(ARMIX_M9_PUBLIC_APP_VERSION CACHE)
+if(ARMIX_M9_PRIVATE_RC)
+  if(NOT ARMIX_M9_BETA_QUALIFICATION OR ARMIX_RELEASE_TAG OR
+     NOT PROJECT_VERSION STREQUAL "0.5.0")
+    message(FATAL_ERROR "Private M9 RC identity requires the untagged M9 qualification profile")
+  endif()
+  # beta.0 intentionally precedes the first official beta.1. Do not tag or feed it.
+  set(ARMIX_APP_VERSION "${PROJECT_VERSION}-beta.0")
+  set(ARMIX_M9_RC_APP_VERSION "${ARMIX_APP_VERSION}" CACHE INTERNAL "Private M9 RC app version")
+elseif(ARMIX_RELEASE_TAG STREQUAL "v0.5.0-beta.1")
+  if(NOT PROJECT_VERSION STREQUAL "0.5.0" OR NOT ARMIX_M9_BETA_QUALIFICATION)
+    message(FATAL_ERROR "Beta.1 must use the verified M9 profile")
+  endif()
+  include(cmake/M9BetaQualification.cmake)
+  armix_check_m9_public_context()
+  set(ARMIX_APP_VERSION "0.5.0-beta.1")
+  set(ARMIX_M9_PUBLIC_APP_VERSION "${ARMIX_APP_VERSION}" CACHE INTERNAL "Public M9 application identity")
+elseif(ARMIX_RELEASE_TAG)
+  # M9 qualification is not permission to ship new combined binaries.
+  if(ARMIX_NATIVE_ANTIVALS_CANDIDATE OR ARMIX_NATIVE_HARMONY_V2_CANDIDATE OR ARMIX_SONKU_NATIVE_GUI_PILOT)
+    message(FATAL_ERROR "M9 new FX public admission requires reviewed license, exact RC and physical qualification")
+  endif()
   if(NOT ARMIX_RELEASE_TAG MATCHES "${ARMIX_RELEASE_TAG_PATTERN}")
     message(FATAL_ERROR "ARMIX_RELEASE_TAG must match v${PROJECT_VERSION}-alpha.N")
   endif()
@@ -532,6 +630,25 @@ target_compile_definitions(ARMixConsole PRIVATE
 # CMake cache option can be OFF to build the previous v2 production default.
 option(ARMIX_SONKU_APPROVED_P99_MAIN
        "Ship the user-listening-approved SonKu P9.9 in ARMixConsole only" ON)
+option(ARMIX_M9_BETA_QUALIFICATION "Validate private M9 Windows qualification flags" OFF)
+if(ARMIX_M9_BETA_QUALIFICATION)
+  include(cmake/M9BetaQualification.cmake)
+  armix_check_m9_beta_qualification()
+  # A valid bundle can still be the wrong GUI. Compare with the exact owner FIELD.
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/scripts/verify_m9_mixer_gui.py"
+    "${CMAKE_CURRENT_SOURCE_DIR}/config/m9-approved-mixer-gui.json")
+  set(ARMIX_M9_GUI_REFERENCE_SOURCE "" CACHE PATH "Separate clean owner FIELD source checkout")
+  if(NOT IS_DIRECTORY "${ARMIX_M9_GUI_REFERENCE_SOURCE}")
+    message(FATAL_ERROR "M9 Windows qualification needs the pinned FIELD GUI reference checkout")
+  endif()
+  execute_process(
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/verify_m9_mixer_gui.py"
+            "${ARMIX_APPROVED_GUI_DIR}" --reference-source "${ARMIX_M9_GUI_REFERENCE_SOURCE}"
+    COMMAND_ERROR_IS_FATAL ANY)
+  # Check the actual registry compiled into ARMixConsole, not a test-only copy.
+  target_compile_definitions(ARMixConsole PRIVATE ARMIX_M9_BETA_QUALIFICATION=1)
+endif()
 if(ARMIX_SONKU_APPROVED_P99_MAIN)
   target_compile_definitions(ARMixConsole PRIVATE
     ARMIX_SONKU_EXPERIMENTAL_NATIVE_XYZ_RT=1
@@ -612,6 +729,17 @@ target_link_libraries(ARMixConsole PRIVATE
 
 include(CTest)
 if(BUILD_TESTING)
+  add_test(NAME SonKuNativeGuiPilotSourceAndAssetContract
+      COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/sonku_native_gui_pilot_contract.py")
+  if(WIN32)
+    include("${CMAKE_CURRENT_SOURCE_DIR}/tests/runtime_vst3_process/targets.cmake")
+  endif()
+  juce_add_console_app(ARMixHarmonyV2NativeTests PRODUCT_NAME "Harmony V2 Native Adapter and Editor")
+  target_sources(ARMixHarmonyV2NativeTests PRIVATE tools/harmony-v2/verify_native.cpp)
+  target_compile_features(ARMixHarmonyV2NativeTests PRIVATE cxx_std_20)
+  target_compile_definitions(ARMixHarmonyV2NativeTests PRIVATE ARMIX_HARMONY_V2_NATIVE_EDITOR=1 JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+  target_link_libraries(ARMixHarmonyV2NativeTests PRIVATE ARMixAssets juce::juce_audio_processors juce::juce_recommended_config_flags)
+  add_test(NAME HarmonyV2NativeAdapterAndEditor COMMAND ARMixHarmonyV2NativeTests)
   add_executable(ARMixAutoDuckerCoreTests tests/auto_ducker_core_test.cpp)
   target_compile_features(ARMixAutoDuckerCoreTests PRIVATE cxx_std_20)
   add_test(NAME NativeAutoDuckerCoreTimingStereoAndKeyLoss COMMAND ARMixAutoDuckerCoreTests)
@@ -656,7 +784,7 @@ if(BUILD_TESTING)
   # rewritten "equivalent" tests and no proprietary DSP/IR dependency.
   set(ARMIX_ARVERB_UPSTREAM_TESTS
       test_contract test_audio_regression test_stress test_sonic_structure
-      test_algorithms test_mix_air test_rt60_tail test_preset_transition)
+      test_algorithms test_mix_air test_rt60_tail test_preset_transition test_angelic_mastering)
   foreach(arverb_test IN LISTS ARMIX_ARVERB_UPSTREAM_TESTS)
     add_executable(ARMixArVerb_${arverb_test}
         third_party/arsonverb/tests/${arverb_test}.cpp)
@@ -1476,6 +1604,11 @@ if(BUILD_TESTING)
   add_test(NAME ArSonPlayerM2IndependentKeyTempoStereoPCM
       COMMAND ARMixPlayerPitchTempoTests)
   add_dependencies(ARMixMixerRoutingTests ARMixPlayerPitchTempoTests)
+  # KeyControl candidate: standalone real PCM/RT evidence, not picker admission.
+  add_executable(ARMixKeyControlCoreTests tests/key_control_core_test.cpp)
+  target_compile_features(ARMixKeyControlCoreTests PRIVATE cxx_std_20)
+  add_test(NAME KeyControlCandidateFixedLatencyStereoPCM COMMAND ARMixKeyControlCoreTests)
+  add_dependencies(ARMixMixerRoutingTests ARMixKeyControlCoreTests)
   # Windows release workflow builds ARMixMixerRoutingTests explicitly, then runs
   # all CTests. Make its native session regression a build dependency so the
   # new executable is actually present (without editing the CI target list).
@@ -1730,6 +1863,11 @@ if(BUILD_TESTING)
   add_executable(ARMixFxBypassEnvelopeTests tests/fx_bypass_envelope_test.cpp)
   target_compile_features(ARMixFxBypassEnvelopeTests PRIVATE cxx_std_20)
   add_test(NAME P0FXBypassSampleAccurateDeClick COMMAND ARMixFxBypassEnvelopeTests)
+  add_executable(ARMixMixerWindowPlacementTests tests/mixer_window_placement_test.cpp)
+  target_compile_features(ARMixMixerWindowPlacementTests PRIVATE cxx_std_20)
+  add_test(NAME MixerWindowPlacementKeepsCompactBoundsOnVisibleDisplay COMMAND ARMixMixerWindowPlacementTests)
+  add_dependencies(ARMixMixerRoutingTests ARMixMixerWindowPlacementTests)
+
   add_executable(ARMixCrackleWindowTests tests/crackle_evidence_window_test.cpp)
   target_compile_features(ARMixCrackleWindowTests PRIVATE cxx_std_20)
   add_test(NAME P0PreMarkerFiveSecondEvidenceWindow COMMAND ARMixCrackleWindowTests)

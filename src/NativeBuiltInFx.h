@@ -10,6 +10,10 @@
 #include "../engine/builtin_fx/AntiNoizProcessor.h"
 #include "../engine/builtin_fx/GraphicEq31Processor.h"
 #include "../engine/builtin_fx/ChannelHarmonyProcessor.h"
+#if defined(ARMIX_NATIVE_ANTIVALS_CANDIDATE)
+#include "../engine/builtin_fx/AntiValsProcessor.h"
+#endif
+#include "../engine/builtin_fx/harmony_v2/HarmonyV2Processor.h"
 #include "../engine/builtin_fx/VocalThrowProcessor.h"
 #include "../engine/builtin_fx/vocal_delay/JuceVocalDelayProcessor.h"
 #include "../engine/builtin_fx/VocalReverbProcessor.h"
@@ -17,6 +21,7 @@
 #include "../engine/builtin_fx/SonKuSpatialProcessor.h"
 #include "../engine/builtin_fx/DeEzzerProcessor.h"
 #include "../engine/builtin_fx/EnhancerProcessor.h"
+#include "../engine/builtin_fx/KeyControlProcessor.h"
 #if defined(ARMIX_IMMERSIB_RELEASE_CANDIDATE) && ARMIX_IMMERSIB_RELEASE_CANDIDATE
 #include "../engine/builtin_fx/ImerSipP92Processor.h"
 #endif
@@ -125,6 +130,13 @@ inline std::unique_ptr<juce::AudioProcessor> prepareNativeVocalDelayReturn(
 }
 
 inline constexpr std::array nativeBuiltInFx{
+#if defined(ARMIX_NATIVE_KEYCONTROL_CANDIDATE)
+    NativeBuiltInFx{KeyControlProcessor::catalogIdentity,"KeyControl","Utility",true,44100.,96000.,
+        "NATIVE_KEYCONTROL_HOST_UNAVAILABLE","NATIVE_KEYCONTROL_DEVICE_CHANGED",
+        "NATIVE_KEYCONTROL_UNSUPPORTED_AUDIO_FORMAT","NATIVE_KEYCONTROL_PREPARE_OR_PDC_REJECTED",
+        "NATIVE_KEYCONTROL_PREPARE_EXCEPTION","Saved KeyControl state rejected; graph unchanged",
+        prepareNativeBuiltInFx<KeyControlProcessor>},
+#endif
     NativeBuiltInFx{ChannelEqProcessor::catalogIdentity,"Parametric EQ","EQ",true,8000.,384000.,
         "NATIVE_EQ_HOST_UNAVAILABLE","NATIVE_EQ_DEVICE_CHANGED",
         "NATIVE_EQ_UNSUPPORTED_AUDIO_FORMAT","NATIVE_EQ_PREPARE_REJECTED",
@@ -157,11 +169,32 @@ inline constexpr std::array nativeBuiltInFx{
         "NATIVE_AN_UNSUPPORTED_AUDIO_FORMAT","NATIVE_AN_PREPARE_OR_PDC_REJECTED",
         "NATIVE_AN_PREPARE_EXCEPTION","Saved Anti Noiz state rejected; graph unchanged",
         prepareNativeBuiltInFx<AntiNoizProcessor>},
+#if defined(ARMIX_NATIVE_ANTIVALS_CANDIDATE)
+    NativeBuiltInFx{AntiValsProcessor::catalogIdentity,"AntiVals","Utility",true,44100.,96000.,
+        "NATIVE_AV_HOST_UNAVAILABLE","NATIVE_AV_DEVICE_CHANGED",
+        "NATIVE_AV_UNSUPPORTED_AUDIO_FORMAT","NATIVE_AV_PREPARE_REJECTED",
+        "NATIVE_AV_PREPARE_EXCEPTION","Saved AntiVals state rejected; graph unchanged",
+        prepareNativeBuiltInFx<AntiValsProcessor>},
+#endif
     NativeBuiltInFx{ChannelHarmonyProcessor::catalogIdentity,"Harmonice","Utility",true,32000.,192000.,
         "NATIVE_HARMONY_HOST_UNAVAILABLE","NATIVE_HARMONY_DEVICE_CHANGED",
         "NATIVE_HARMONY_UNSUPPORTED_AUDIO_FORMAT","NATIVE_HARMONY_PREPARE_OR_PDC_REJECTED",
         "NATIVE_HARMONY_PREPARE_EXCEPTION","Saved native Harmony state rejected; graph unchanged",
         prepareNativeBuiltInFx<ChannelHarmonyProcessor>},
+#if defined(ARMIX_NATIVE_HARMONY_V2_CANDIDATE)
+    NativeBuiltInFx{arsonmix::harmony_v2::HarmonyV2Processor::catalogIdentity,
+        "Harmony V2","Utility",
+#if defined(ARMIX_HARMONY_V2_NATIVE_EDITOR)
+        true,
+#else
+        false,
+#endif
+        32000.,192000.,
+        "NATIVE_HARMONY_V2_HOST_UNAVAILABLE","NATIVE_HARMONY_V2_DEVICE_CHANGED",
+        "NATIVE_HARMONY_V2_UNSUPPORTED_AUDIO_FORMAT","NATIVE_HARMONY_V2_PREPARE_REJECTED",
+        "NATIVE_HARMONY_V2_PREPARE_EXCEPTION","Saved Harmony V2 state rejected; graph unchanged",
+        prepareNativeBuiltInFx<arsonmix::harmony_v2::HarmonyV2Processor>},
+#endif
     NativeBuiltInFx{VocalThrowProcessor::catalogIdentity,"Vocal Delay","Utility",false,8000.,192000.,
         "NATIVE_THROW_HOST_UNAVAILABLE","NATIVE_THROW_DEVICE_CHANGED",
         "NATIVE_THROW_UNSUPPORTED_AUDIO_FORMAT","NATIVE_THROW_PREPARE_REJECTED",
@@ -182,7 +215,7 @@ inline constexpr std::array nativeBuiltInFx{
         "NATIVE_VREV_UNSUPPORTED_AUDIO_FORMAT","NATIVE_VREV_PREPARE_REJECTED",
         "NATIVE_VREV_PREPARE_EXCEPTION","Saved Reverb-Sis state rejected; graph unchanged",
         prepareNativeVocalReverb},
-    NativeBuiltInFx{VocalReverbProcessor::wetReturnIdentity,"Reverb-Sis Return","Reverb",true,8000.,192000.,
+    NativeBuiltInFx{VocalReverbProcessor::wetReturnIdentity,"Reverb-Sis Return","Reverb",false,8000.,192000.,
         "NATIVE_VREV_RETURN_HOST_UNAVAILABLE","NATIVE_VREV_RETURN_DEVICE_CHANGED",
         "NATIVE_VREV_RETURN_UNSUPPORTED_AUDIO_FORMAT","NATIVE_VREV_RETURN_PREPARE_REJECTED",
         "NATIVE_VREV_RETURN_PREPARE_EXCEPTION","Saved Reverb-Sis Return rejected; graph unchanged",
@@ -211,8 +244,8 @@ inline constexpr std::array nativeBuiltInFx{
         "NATIVE_DEZ_UNSUPPORTED_AUDIO_FORMAT","NATIVE_DEZ_PREPARE_REJECTED",
         "NATIVE_DEZ_PREPARE_EXCEPTION","Saved de-Ezzer state rejected; graph unchanged",
         prepareNativeBuiltInFx<DeEzzerProcessor>},
-    // Private FIELD admission; public admission remains separate.
 #if defined(ARMIX_NATIVE_ENHANCER_CANDIDATE)
+    // Private FIELD listening candidate; not yet publicly admitted.
     NativeBuiltInFx{EnhancerProcessor::catalogIdentity,"Enhancer","Utility",true,44100.,192000.,
         "NATIVE_ENHANCER_HOST_UNAVAILABLE","NATIVE_ENHANCER_DEVICE_CHANGED",
         "NATIVE_ENHANCER_UNSUPPORTED_AUDIO_FORMAT","NATIVE_ENHANCER_PREPARE_REJECTED",
@@ -244,6 +277,32 @@ constexpr bool validNativeBuiltInFxCatalog(std::span<const NativeBuiltInFx> regi
     return true;
 }
 static_assert(validNativeBuiltInFxCatalog(nativeBuiltInFx));
+
+#if defined(ARMIX_M9_BETA_QUALIFICATION)
+constexpr bool hasM9PickerFx(std::string_view id) {
+    for(const auto& fx:nativeBuiltInFx)
+        if(id==fx.id && fx.showInPicker)
+            return true;
+    return false;
+}
+constexpr bool hasM9RegisteredFx(std::string_view id) {
+    for(const auto& fx:nativeBuiltInFx)
+        if(id==fx.id)
+            return true;
+    return false;
+}
+static_assert(hasM9PickerFx("armix.builtin.antivals.v1"));
+static_assert(hasM9PickerFx("armix.builtin.harmony-v2.v1"));
+static_assert(hasM9PickerFx("armix.builtin.8d-sonku.v1"));
+static_assert(hasM9PickerFx("armix.builtin.imersip.v1"));
+static_assert(!hasM9RegisteredFx("armix.builtin.limiter.v1"));
+static_assert(!hasM9RegisteredFx("armix.builtin.enhancer.v1"));
+static_assert(!hasM9RegisteredFx("armix.builtin.key-control.v1"));
+#if !defined(ARMIX_SONKU_NATIVE_GUI_PILOT)
+#error M9 qualification requires the native SonKu editor
+#endif
+#endif
+
 
 // One lookup contract for production registration and isolated extension
 // fixtures. Catalog IDs are exact and are never inferred from a slot index.

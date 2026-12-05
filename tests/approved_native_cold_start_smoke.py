@@ -9,7 +9,7 @@ from pathlib import Path
 import tempfile
 from playwright.sync_api import sync_playwright
 from native_event_fixture import NATIVE_EVENTS
-from approved_native_wire_gain_smoke import snapshot, emit, ack, SOURCE, RECEIVER, MAIN, open_audio_io_command, select_ribbon_workflow, open_menu_category
+from approved_native_wire_gain_smoke import snapshot, emit, ack, SOURCE, RECEIVER, MAIN, open_audio_io_command, open_verified_audio_io, select_ribbon_workflow, open_menu_category
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -54,7 +54,81 @@ def verify_workspace_restore(browser, out):
     g['destinations']=[{k:row[k] for k in ('id','role','name')} for row in g['channels']]
     state['mixerSession'].update(channels=copy.deepcopy(g['channels']),main={'db':-60,'mute':False})
     emit(page,'arMixConsoleSnapshot',state)
+    strip=page.locator("#tracks .strip .strip-identity-top").first
+    strip.click(button="right")
+    page.get_by_role("menuitem",name="Latency Check").click()
+    card=page.get_by_role("dialog",name="Latency Check")
+    assert card.is_visible()
+    assert card.locator("[data-latency-advanced]").get_attribute("open") is None
+    assert not card.get_by_role("button",name="Device RTL…").is_visible()
+    request=page.evaluate("""()=>window.__events.map(e=>e.payload)
+        .filter(p=>p?.action?.startsWith('latencyCheck')).at(-1)""")
+    assert request['action']=="latencyCheckRead" and request['channelId']==rows[0]['id']
+    main=dict(key="15",name="MAIN",role="MAIN",first=0,last=0,firstFx=0,firstPdc=0)
+    bus=dict(key="20",name="BUS",role="BUS",first=256,last=256,firstFx=0,firstPdc=256)
+    data=dict(channel="CH 01",paths=[main,bus],path=main,rack=[],
+              device="ASIO Fixture",rate=48000,buffer=64,driver=304)
+    emit(page,"arMixLatencyCheck",dict(requestId=request['requestId'],state="SNAPSHOT",data=data))
+    assert "Graph latency · 0.00 ms" in card.inner_text()
+    assert card.locator("[data-latency-path]").is_visible()
+    card.get_by_role("button",name="Copy Result").click()
+    assert page.evaluate("()=>window.__events.at(-1).payload.action")=="latencyCheckCopy"
+    card.get_by_label("Destination").select_option("20")
+    read_bus=page.evaluate("()=>window.__events.at(-1).payload")
+    assert read_bus['action']=="latencyCheckRead" and read_bus['key']=="20"
+    emit(page,"arMixLatencyCheck",dict(requestId=read_bus['requestId'],state="SNAPSHOT",data={**data,'path':bus}))
+    assert card.get_by_role("button",name="Measure & Copy").is_disabled()
+    card.get_by_label("Destination").select_option("15")
+    read_main=page.evaluate("()=>window.__events.at(-1).payload")
+    emit(page,"arMixLatencyCheck",dict(requestId=read_main['requestId'],state="SNAPSHOT",data=data))
+    card.get_by_role("button",name="Measure & Copy").click()
+    measure=page.evaluate("()=>window.__events.at(-1).payload")
+    assert measure['action']=="latencyCheckMeasure" and measure['key']=="15"
+    assert measure['physical'] is False
+    emit(page,"arMixLatencyCheck",dict(requestId=measure['requestId'],state="CAPTURING",message="Observing"))
+    page.keyboard.press("Escape")
+    assert not card.is_visible()
+    assert page.evaluate("()=>window.__events.at(-1).payload.action")=="latencyCheckCancel"
+    open_verified_audio_io(page,state,"performance")
+    page.locator("[data-perf-open]").click()
+    monitor=page.get_by_role("dialog",name="Performance Monitor")
+    assert monitor.is_visible()
+    assert page.evaluate("()=>!window.__events.some(e=>e.payload?.action==='performanceStart')")
+    monitor.locator("[data-perf-live]").click()
+    perf=page.evaluate("()=>window.__events.map(e=>e.payload).filter(p=>p?.action==='performanceStart').at(-1)")
+    assert perf['workspaceGeneration']=='1'
+    payload=dict(config=dict(rate=48000),seconds=2,cpu=1.5,ram=120,
+        callback=dict(calls=1500,loadPct=5,headroomPct=95,over=0),rows=[
+        dict(instance="fixture-a",name="Small FX",channel="CH 01",state="ENABLED",declaredSamples=48,stats=dict(avgUs=2,p99Us=4,peakUs=5,totalUs=20,loadPct=.1)),
+        dict(instance="fixture-b",name="Large FX",channel="CH 02",state="ENABLED",declaredSamples=0,stats=dict(avgUs=8,p99Us=16,peakUs=20,totalUs=80,loadPct=.4)),
+        dict(instance="fixture-c",name="Bypassed FX",channel="CH 03",state="BYPASS_REQUESTED",declaredSamples=0,stats=None)])
+    emit(page,"arMixPerformanceCheck",dict(requestId=perf["requestId"],state="OBSERVING",data=payload))
+    table=page.locator("[data-perf-rows]")
+    assert "Large FX" in table.locator("tr").first.inner_text()
+    assert "—" in table.locator("tr").last.inner_text()
+    page.locator('[data-perf-sort="latency"]').click()
+    assert "Small FX" in table.locator("tr").first.inner_text()
+    assert monitor.locator("[data-perf-bench]").is_disabled()
+    monitor.locator("[data-perf-stop]").click()
+    assert page.evaluate("()=>window.__events.at(-1).payload.action")=="performanceFinish"
+    emit(page,"arMixPerformanceCheck",dict(requestId=perf["requestId"],state="COMPLETE",data={**payload,"captureStatus":"EARLY_STOP"}))
+    monitor.locator("[data-perf-bench]").click()
+    bench=page.evaluate("()=>window.__events.map(e=>e.payload).filter(p=>p?.action==='performanceBenchmark').at(-1)")
+    assert bench['requestId']!=perf['requestId']
+    emit(page,"arMixPerformanceCheck",dict(requestId=perf["requestId"],state="OBSERVING",data=payload))
+    assert table.locator("tr").count()==1 and "Small FX" not in table.inner_text()
+    paired={**payload,"seconds":10.1,"baselineInterval":{"seconds":10.0},"activeInterval":{"seconds":10.1},"captureStatus":"PAIRED_BENCHMARK"}
+    emit(page,"arMixPerformanceCheck",dict(requestId=bench["requestId"],state="COMPLETE",data=paired))
+    assert "Benchmark" in monitor.locator("[data-perf-note]").inner_text()
+    monitor.locator("[data-perf-copy]").click()
+    assert page.evaluate("()=>window.__events.at(-1).payload.action")=="performanceCopy"
+    emit(page,"arMixPerformanceCheck",dict(requestId=bench["requestId"],state="COPIED",data=paired))
+    assert "copied" in monitor.locator("[data-perf-note]").inner_text()
+    monitor.locator("[data-perf-close]").click()
+    # Bank commands belong to the actual Mixer ribbon, not the FX workflow.
+    page.get_by_role("tab",name="Mixer",exact=True).click()
     bank=page.locator('#bankSelect')
+    assert bank.is_visible()
     assert bank.locator('option').count()>1
     previous_bank=str(bank.locator('option').count()-1)
     bank.select_option(previous_bank)
@@ -285,11 +359,60 @@ def main():
             assert progress.is_visible() and apply.is_disabled()
             emit_device_readback(main_active,'71')
             assert page.locator('.armix-audio-shade').is_hidden()
+            # P0 field replay: ASIO opens, but saved MAIN no longer matches.
+            # Discovery is not a failed driver. Expose the verified inventory
+            # and request explicit MAIN selection without changing the mixer.
+            open_audio_io_command(page)
+            aggregate='ASIO4ALL v2'
+            generic_active=dict(backend='ASIO',captureDevice=aggregate,
+                playbackDevice=aggregate,open=True,authorized=True,deviceGeneration=71,
+                inputNames=['Input 1','Input 2'],
+                outputNames=['HD Audio output 1','HD Audio output 2'],
+                enabledInputs=[0,1],enabledOutputs=[0,1],
+                rates=[48000],buffers=[256],rate=48000,buffer=256)
+            generic_inventory={'types':[dict(name='ASIO',separate=False,
+                inputs=[aggregate],outputs=[aggregate])],'active':generic_active}
+            emit(page,'arMixAudioDeviceInventory',generic_inventory)
+            page.get_by_role('tab',name='Audio Device').click()
+            apply.click()
+            wait_apply()
+            discovered=page.evaluate("""()=>window.__events.filter(e=>
+              e.payload?.action==='audioDeviceApply').at(-1)?.payload""")
+            assert 'assignSelectedPlaybackPinsToMain' not in discovered['config']
+            emit(page,'arMixAudioDeviceApplyAck',{
+                'requestId':discovered['requestId'],'ok':False,'state':'NEEDS_REMAP',
+                'error':'NEEDS_REMAP: saved MAIN pair unavailable on the active playback pins',
+                'active':generic_active,'outputMuted':True,'mixerBound':False,'canReusePins':False})
+            assert progress.is_hidden() and page.locator('.armix-audio-shade').is_visible()
+            assert 'Device connected' in page.locator('[data-audio-active]').inner_text()
+            emit(page,'arMixAudioDeviceInventory',generic_inventory)
+            assert page.get_by_role('tab',name='Hardware Pins').get_attribute('aria-selected')=='true'
+            assert assign_main.is_visible() and assign_main.is_enabled()
+            # Inventory refresh must not repeatedly navigate away from operator.
+            page.get_by_role('tab',name='Audio Device').click()
+            emit(page,'arMixAudioDeviceInventory',generic_inventory)
+            assert page.get_by_role('tab',name='Audio Device').get_attribute('aria-selected')=='true'
+            page.get_by_role('tab',name='Hardware Pins').click()
+            assign_main.click()
+            wait_apply()
+            explicit_main=page.evaluate("""()=>window.__events.filter(e=>
+              e.payload?.action==='audioDeviceApply').at(-1)?.payload""")
+            assert explicit_main['config']['assignSelectedPlaybackPinsToMain'] is True
+            assert explicit_main['config']['enabledOutputs']==[0,1]
+            assert explicit_main['expectedDeviceGeneration']==71
+            # No real driver in this Chromium fixture. End the simulated
+            # transaction with a NACK, not a fabricated physical success.
+            emit(page,'arMixAudioDeviceApplyAck',{
+                'requestId':explicit_main['requestId'],'ok':False,'state':'REJECTED',
+                'error':'Fixture ends native transaction'})
+            assert progress.is_hidden()
+            close.click()
+
             # Optional calibration is a native request with an explicit
             # consent boundary. Browser fixtures never emit real PCM.
             open_audio_io_command(page)
             asio='Studio ASIO'
-            emit(page,'arMixAudioDeviceInventory',{
+            io_inventory={
                 'types':[dict(name='ASIO',separate=False,inputs=[asio],outputs=[asio])],
                 'active':dict(backend='ASIO',captureDevice=asio,playbackDevice=asio,
                     open=True,authorized=True,deviceGeneration=71,
@@ -299,14 +422,22 @@ def main():
                     driverOutputLatencyFrames=360,hostFxLatencyFrames=96,
                     latencyClockScope='SINGLE_CLOCK_DRIVER_HINTS',
                     physicalLoopback=dict(deviceEpoch=71,inputs=[1],outputs=[0,1])),
-            })
+            }
+            emit(page,'arMixAudioDeviceInventory',io_inventory)
             latency=page.locator('[data-audio-latency]')
             assert latency.inner_text().strip()==(\
-                'Round-trip (estimated) 14.50 ms · Device 12.50 ms · FX/PDC 2.00 ms'), latency.inner_text()
+                'MAIN round-trip (estimated) 14.50 ms · Device 12.50 ms · FX/PDC 2.00 ms'), latency.inner_text()
+            io_inventory['active']['hostFxLatestLatencyFrames']=5708
+            emit(page,'arMixAudioDeviceInventory',io_inventory)
+            assert latency.inner_text().strip()==(
+                'MAIN round-trip (estimated) 14.50 ms–131.42 ms · Device 12.50 ms · FX/PDC 2.00 ms–118.92 ms'
+            ), latency.inner_text()
             # The approved native context menu strips Chromium title bubbles.
             # The visible estimated label and explicit measured-loopback flow
             # below are the real operator contract, not a browser tooltip.
             assert latency.get_attribute('title') is None
+            titles=page.locator('[title]').evaluate_all("""els=>els.map(e=>({tag:e.tagName,id:e.id,owner:e.closest(\'section\')?.id,title:e.getAttribute(\'title\')}))""")
+            assert not titles, f"Native mixer generated a tooltip during I/O readback: {titles}"
             page.get_by_role('tab',name='Diagnostics').click()
             details=page.locator('[data-audio-loopback-details]')
             details.locator('summary').click()
@@ -393,26 +524,32 @@ def main():
                 "action":"diagnosticRoute","value":"TOGGLE_MAIN_OUTPUT_TONE"}
             page.locator("[data-audio-close]").click()
             select_ribbon_workflow(page,"scenes")
+            def show_ack(event,payload):
+                request=page.evaluate("()=>window.__events.filter(e=>e.payload?.action?.startsWith('routingDryShow')).at(-1).payload")
+                assert request["requestId"].startswith("show-")
+                emit(page,event,{**payload,"requestId":request["requestId"]})
             show_click("Browse Shows")
             assert page.evaluate("()=>window.__events.at(-1).payload.action")=="routingDryShowList"
-            emit(page,"arMixNativeShowListAck",{"ok":True,"items":[
+            show_ack("arMixNativeShowListAck",{"ok":True,"items":[
                 {"id":show_id,"name":"Valid Performance","hasPrevious":True,"needsRecovery":False},
                 {"id":corrupt_id,"name":"Damaged HEAD","hasPrevious":True,"needsRecovery":True}]})
             assert show_select(show_id)=={"recall":True,"recover":True}
             assert show_select(corrupt_id)=={"recall":False,"recover":True}
             show_click("Recover Last Good")
             recovery=page.evaluate("()=>window.__events.at(-1).payload")
-            assert recovery=={"action":"routingDryShowRecover","value":corrupt_id}
+            assert recovery["requestId"].startswith("show-")
+            assert {k:v for k,v in recovery.items() if k!="requestId"}=={"action":"routingDryShowRecover","value":corrupt_id}
             assert not page.evaluate("()=>window.__events.some(e=>e.payload?.action==='monitor')")
-            emit(page,"arMixNativeShowRecoverAck",{"ok":True,"showId":corrupt_id})
+            show_ack("arMixNativeShowRecoverAck",{"ok":True,"showId":corrupt_id})
             assert page.evaluate("()=>window.__events.at(-1).payload.action")=="routingDryShowList"
-            emit(page,"arMixNativeShowListAck",{"ok":True,"items":[
+            show_ack("arMixNativeShowListAck",{"ok":True,"items":[
                 {"id":corrupt_id,"name":"Recovered Performance","hasPrevious":True,"needsRecovery":False}]})
             assert show_select(corrupt_id)["recall"] is True
             show_click("Recall Show")
             recalled=page.evaluate("()=>window.__events.at(-1).payload")
-            assert recalled=={"action":"routingDryShowRecall","value":corrupt_id}
-            emit(page,"arMixNativeShowRecallAck",{"ok":False,"error":"DEVICE_REBIND_REQUIRED"})
+            assert recalled["requestId"].startswith("show-")
+            assert {k:v for k,v in recalled.items() if k!="requestId"}=={"action":"routingDryShowRecall","value":corrupt_id}
+            show_ack("arMixNativeShowRecallAck",{"ok":False,"error":"DEVICE_REBIND_REQUIRED"})
             # Clean menu omits operation status; rejection must remain actionable.
             rejected_text="Change not applied · Open Audio I/O and rebind the device"
             assert page.locator("#info").inner_text()==rejected_text
@@ -422,22 +559,24 @@ def main():
             assert not page.evaluate("()=>window.__events.some(e=>e.payload?.action==='monitor')")
             assert show_select(corrupt_id)=={"recall":True,"recover":True}
             show_click("Save New Version")
-            assert page.evaluate("()=>window.__events.at(-1).payload")=={
+            updated=page.evaluate("()=>window.__events.at(-1).payload")
+            assert updated["requestId"].startswith("show-")
+            assert {k:v for k,v in updated.items() if k!="requestId"}=={
                 "action":"routingDryShowSave","value":corrupt_id}
-            emit(page,"arMixNativeShowSaveAck",{"ok":True,"showId":corrupt_id})
+            show_ack("arMixNativeShowSaveAck",{"ok":True,"showId":corrupt_id})
             assert page.evaluate("()=>window.__events.at(-1).payload.action")=="routingDryShowList"
-            emit(page,"arMixNativeShowListAck",{"ok":True,"items":[
+            show_ack("arMixNativeShowListAck",{"ok":True,"items":[
                 {"id":corrupt_id,"name":"Recovered Performance","hasPrevious":True,"needsRecovery":False}]})
             show_click("Save Show")
             assert page.evaluate("()=>window.__events.at(-1).payload.action")=="routingDryShowSave"
-            emit(page,"arMixNativeShowSaveAck",{"ok":True,"showId":show_id})
+            show_ack("arMixNativeShowSaveAck",{"ok":True,"showId":show_id})
             assert page.evaluate("()=>window.__events.at(-1).payload.action")=="routingDryShowList"
-            emit(page,"arMixNativeShowListAck",{"ok":False,"error":"Show storage unavailable"})
+            show_ack("arMixNativeShowListAck",{"ok":False,"error":"Show storage unavailable"})
             assert page.locator("#info").inner_text()=="Browse rejected: Show storage unavailable"
             assert page.locator("#armixNativeToast").is_visible()
             assert show_select("")=={"recall":False,"recover":False}
             show_click("Browse Shows")
-            emit(page,"arMixNativeShowListAck",{"ok":True,"items":[]})
+            show_ack("arMixNativeShowListAck",{"ok":True,"items":[]})
             assert page.locator("#info").inner_text()=="0 saved Shows"
             assert not page.evaluate("()=>window.__events.some(e=>e.payload?.action==='monitor')")
             select_ribbon_workflow(page,"mixer")

@@ -10,6 +10,8 @@ from approved_floating_fx_component_harness import project_approved_editor_for_c
 import tempfile
 from playwright.sync_api import sync_playwright
 from approved_native_wire_gain_smoke import snapshot, emit, ack, SOURCE
+from approved_native_offline_logical_smoke import snapshot as offline_snapshot
+from native_event_fixture import NATIVE_EVENTS
 
 ROOT=Path(__file__).resolve().parents[1]
 CATALOG="armix.builtin.8d-sonku.v1"
@@ -34,23 +36,28 @@ def last_action(page,name):
     assert actions, "Expected actual native action "+name
     return actions[-1]
 
-def accepted_snapshot(page,state,settings,applied=None,schema=2):
+def accepted_snapshot(page,state,settings,applied=None,schema=2,observed=None):
     read=last_action(page,"nativeSonKuSnapshot")
     payload={
         "requestId":read["requestId"],"status":"ACCEPTED","schemaVersion":schema,
         "channelId":SOURCE,"slot":0,"instanceId":INSTANCE,
         "deviceEpoch":state["device"]["epoch"],
         "graphRevision":state["graph"]["revision"],
-        "observedAzimuthDegrees":settings["startAzimuthDegrees"],
+        "observedAzimuthDegrees":settings["startAzimuthDegrees"] if observed is None else observed,
         "settings":copy.deepcopy(settings),
     }
-    if schema==11:
+    if schema in (11,12):
         payload.update(p84MusicFusion=True,p85AcousticCoherence=True,
             p86HorizontalFocus=True,p87MusicalAirBody=True,
             p88PerceptualAlignment=True,p89StereoRoomDepth=True,
             p90TrueExternalSpeaker=True,p91p92MusicBassFoundation=True)
+    if schema==12:
+        payload.update(p94FrontBackDepthCue=True,p95MusicalPresence=True,
+            p96DistanceReinforcement=True,p97StageImpact=True,
+            p98SceneVoicing=True,p99MusicalVocalDepth=True)
     if applied:payload["appliedRequestId"]=applied
     emit(page,"arMixBuiltinSonKuSnapshot",payload)
+    return read["requestId"]
 
 def exercise(browser,out,width,height):
     page=browser.new_page(viewport={"width":width,"height":height})
@@ -122,7 +129,7 @@ def exercise(browser,out,width,height):
     assert editor.locator("#skMap .sk-src").count()==2
     # Modeless native editor must be movable just like EQ and Compressor.
     # Drag only the non-interactive brand area; never start drags on Power
-    # or Presets, and clamp movement to the current viewport.
+    # or Presets. Native inline clipping is separately owned by the host.
     head=editor.locator(".sk-head")
     before_box=editor.bounding_box()
     assert before_box
@@ -146,96 +153,23 @@ def exercise(browser,out,width,height):
         "Missing native FX rack bypass readback must NOT fake power ON")
     assert editor.locator("#skPreset").is_disabled(),(
         "Old schema v2 must NOT offer P9.1+P9.2 factory scenes")
-    assert editor.locator("#skMap .sk-speaker-shell").count()==2
-    assert editor.locator("#skMap ellipse#skOrbitRail").count()==1
-    assert editor.locator("#skMap #skFarArc, #skMap #skNearArc").count()==0
-
-    # Exactly one painted ellipse; only far silhouette subtracts alpha.
-    assert page.evaluate("""() => {
-      const map=document.querySelector('#skMap');
-      const rail=map.querySelector('#skOrbitRail');
-      const art=map.querySelector('#skListenerArt');
-      const near=map.querySelector('#skNearSources');
-      return Boolean((art.compareDocumentPosition(rail)&Node.DOCUMENT_POSITION_FOLLOWING) &&
-                     (rail.compareDocumentPosition(near)&Node.DOCUMENT_POSITION_FOLLOWING) &&
-                     rail.getAttribute('rx')==='148' && rail.getAttribute('ry')==='83' &&
-                     rail.getAttribute('mask')==='url(#skRailOcclusion)' &&
-                     rail.getAttribute('stroke-width')==='1.15' &&
-                     !map.querySelector('use[href="#skOrbitRail"]') &&
-                     getComputedStyle(map.querySelector('#skGlass')).display!=='none');
-    }"""), "Single-pass rail / optical stack incorrect"
-    assert editor.locator("#skRenderMode, .sk-control-title, .sk-guide").count()==0
+    assert editor.locator("#skMap .sk-src").count()==2
+    assert editor.locator("#skMap svg, #skOrbitRail").count()==0
     assert editor.locator(".sk-stage .sk-rotary-grid .sk-dial").count()==4
-    assert editor.locator(".sk-dial-cap").first.evaluate(
-        """n=>getComputedStyle(n).backgroundImage.includes('mixer-gain-knob-brushed-steel.png')""")
-    assert page.evaluate("""async()=>{const im=new Image();
-      im.src='assets/mixer-gain-knob-brushed-steel.png';
-      await im.decode();return im.naturalWidth>0&&im.naturalHeight>0;
-    }"""),"Shared metal PNG missing from compiled bundle"
-    assert editor.locator("#skMap .sk-glass").get_attribute("pointer-events")=="none"
-    # Both cabinets have one material and the L/R labels retain identity.
-    # Chassis texture is decoded once and visible through both transparent decks.
+    assert editor.locator("#skListenerArt").get_attribute("data-orientation")=="front-up-rear"
+    assert editor.locator("#skListenerArt").get_attribute("src")=="assets/sonku-v12-listener-preview.png"
     assert editor.evaluate("""async n=>{
-      const im=new Image();im.src='assets/geq31-brushed-metal.jpg';await im.decode();
-      const cs=el=>getComputedStyle(el);
-      const sources=[...n.querySelectorAll('.sk-src')];
-      const shells=sources.map(el=>cs(el.querySelector('.sk-speaker-shell')).stroke);
-      const labels=sources.map(el=>cs(el.querySelector('.sk-speaker-label')).fill);
-      return im.naturalWidth>0 && cs(n).backgroundImage.includes('geq31-brushed-metal.jpg') &&
-        ['.sk-stage','.sk-controls'].every(sel=>cs(n.querySelector(sel)).backgroundImage==='none' &&
-          cs(n.querySelector(sel)).backgroundColor==='rgba(0, 0, 0, 0)') &&
-        shells.length===2 && shells[0]===shells[1] &&
-        labels[0]===labels[1] &&
-        sources[0].querySelector('.sk-tether').getAttribute('stroke')===
-          sources[1].querySelector('.sk-tether').getAttribute('stroke');
-    }"""),"Brushed chassis or unified speaker material missing"
-    # Each moving speaker is depth-sorted against the listener alpha silhouette.
-    assert page.evaluate("""() => {
-      const map=document.querySelector('#skMap');
-      const far=map.querySelector('#skFarSources');
-      const art=map.querySelector('#skListenerArt');
-      const near=map.querySelector('#skNearSources');
-      const rail=map.querySelector('#skOrbitRail');
-      const glass=map.querySelector('.sk-glass');
-      return Boolean((art.compareDocumentPosition(rail)&Node.DOCUMENT_POSITION_FOLLOWING) &&
-                     (rail.compareDocumentPosition(far)&Node.DOCUMENT_POSITION_FOLLOWING) &&
-                     (far.compareDocumentPosition(near)&Node.DOCUMENT_POSITION_FOLLOWING) &&
-                     (near.compareDocumentPosition(glass)&Node.DOCUMENT_POSITION_FOLLOWING) &&
-                     far.getAttribute('mask')==='url(#skFarSpeakerOcclusion)' &&
-                     !near.hasAttribute('mask') &&
-                     [...map.querySelectorAll('.sk-src')].every(n=>getComputedStyle(n).opacity==='1'));
-    }"""),"Opaque speaker cabinets must cover the rail and respect listener occlusion"
-    # Every rotation input remains an accessible native range, wrapped in
-    # a tactile rotary shell: no browser PCM, no fake processed state.
-    assert editor.locator(".sk-rotary-grid .sk-dial").count()==4
+      const assets=['brushed-graphite.jpg','fastener.svg','PAN-SLIDER.png','room-3d.png','listener-preview.png','speaker-approved.png','knob.png'];
+      for(const name of assets){const im=new Image();im.src='assets/sonku-v12-'+name;await im.decode();if(!im.naturalWidth)return false;}
+      const map=n.querySelector('#skMap'),box=map.getBoundingClientRect();
+      return Math.abs(box.width/box.height-16/9)<.02 &&
+        getComputedStyle(n.querySelector('#skListenerArt')).zIndex==='3' &&
+        [...map.querySelectorAll('.sk-src')].every(x=>x.parentElement===map) &&
+        getComputedStyle(n.querySelector('.skv12-face')).backgroundImage.includes('sonku-v12-brushed-graphite.jpg');
+    }"""),"V12 bundled assets or optical stack incorrect"
     for knob in ("skSpeed","skSpread","skHeadYaw","skTrim"):
         assert editor.locator("#"+knob).get_attribute("type")=="range"
         assert editor.locator("#"+knob).evaluate("(n)=>n.closest('.sk-dial')!==null")
-    art=editor.locator("#skListenerArt")
-    assert art.count()==1 and art.get_attribute("data-orientation")=="front-up-rear"
-    assert art.get_attribute("href")=="assets/sonku-listener-top.png"
-    # The rear-view alpha PNG must actually resolve in the BUILT
-    # native /preview/ bundle, as the true-color RGBA asset.
-    assert page.evaluate("""async () => new Promise(resolve => {
-       const image=document.querySelector('#skListenerArt');
-       const href=image.getAttribute('href');
-       // file:// origins prohibit fetch(); SVG images still resolve from
-       // the compiled GUI resource. Exercise actual Image.decode instead.
-       const im=new Image();
-       im.onload=()=>resolve(im.naturalWidth===512&&im.naturalHeight===512);
-       im.onerror=()=>resolve(false);
-       im.src=href;
-    })"""),"Rear-view transparent PNG missing from native GUI bundle"
-    # SVG <text> is not HTML text: Chromium 158 no longer exposes usable
-    # HTMLElement.innerText for these nodes. Read SVG textContent and verify
-    # the actual anchors, so front/rear cannot silently flip in the GUI.
-    direction=editor.locator("#skMap .sk-direction")
-    labels=direction.evaluate_all(
-        "(nodes)=>nodes.map(n=>({text:n.textContent.trim(),x:Number(n.getAttribute('x')),y:Number(n.getAttribute('y'))}))")
-    assert [x["text"] for x in labels]==["FRONT","REAR","LEFT","RIGHT"],labels
-    assert labels[0]["y"]<60 and labels[1]["y"]>290,labels
-    assert labels[2]["x"]<50 and labels[3]["x"]>300,labels
-    assert editor.locator("#skListenerArt").get_attribute("pointer-events")=="none"
     assert editor.locator("#skMotion").inner_text()=="ORBIT"
     assert editor.locator("#skDirection").inner_text()=="CLOCKWISE"
     assert editor.locator("#skMode").text_content()=="NATIVE HRTF"
@@ -254,13 +188,95 @@ def exercise(browser,out,width,height):
     emit(page,"arMixConsoleSnapshot",state)
     page.wait_for_function("""()=>document.getElementById('mxNativeSonKu')
                              ?.dataset.fxState==='on'""")
-    accepted_snapshot(page,state,SETTINGS)
+    # Capture the actual staged editor, with a native-transport fixture matching
+    # the approved V12 default. No screenshot of the independent prototype.
+    v12={**SETTINGS,"stereoSpreadDegrees":127.0,"startAzimuthDegrees":0.0,
+         "outputTrim":1.8,"spacePreset":3,"sourceDistanceMeters":2.7,
+         "roomAmount":1.0,"ambience":0.77,"renderMode":9,
+         "musicCompatibleLowFrequency":False,"headYawDegrees":0.0,
+         "directElevationDegrees":0.0,"hrtfElevationTrimDegrees":0.0,"sceneVoicing":1}
+    accepted_snapshot(page,state,v12,schema=12)
+    page.wait_for_function("""()=>document.getElementById('skPreset').value==='orbitStage'""")
+    assert editor.locator("#skElevationRow").is_visible()
+    assert editor.locator("#skHrtfAlignRow").is_visible()
+    assert editor.locator("#skTrimValue").inner_text()=="+5.1 dB"
+    assert abs(editor.bounding_box()["width"]-900)<2,editor.bounding_box()
+    assert editor.locator(".sk-dial").first.evaluate("n=>Math.abs(n.getBoundingClientRect().width-70)<1")
+    editor.screenshot(path="arsonmix-sonku-editor-v12-large.png")
+    editor.locator('[data-size-mode="small"]').click()
+    assert abs(editor.bounding_box()["width"]-720)<2,editor.bounding_box()
+    assert editor.locator(".sk-dial").first.evaluate("n=>Math.abs(n.getBoundingClientRect().width-56)<1")
+    editor.screenshot(path="arsonmix-sonku-editor-v12-small.png")
+    editor.locator('[data-size-mode="large"]').click()
+    assert abs(editor.bounding_box()["width"]-900)<2
+    page.wait_for_timeout(300)
+    # V12 above uses spread 127; the legacy test scene below uses 60.
+    # Capture the old geometry pair before the deliberate configuration
+    # change. A 721-keyframe predicate alone also matches that OLD pair
+    # until the next rAF installs the new geometry.
+    page.wait_for_function("""()=>[...document.querySelectorAll('#skMap .sk-src')]
+      .every(n=>n.getAnimations().some(a=>a.effect.getKeyframes().length===721))""")
+    page.evaluate("""()=>{
+      window.__sonkuOldOrbit=[...document.querySelectorAll('#skMap .sk-src')].map(n=>{
+        const a=n.getAnimations().find(a=>a.effect.getKeyframes().length===721);
+        return {n,a,first:a.effect.getKeyframes()[0].transform};
+      });
+    }""")
+    last_read=accepted_snapshot(page,state,SETTINGS)
+    page.wait_for_function("""()=>window.__sonkuOldOrbit.length===2 &&
+      window.__sonkuOldOrbit.every(({n,a,first})=>
+        !n.getAnimations().includes(a) && a.playState==='idle' &&
+        n.getAnimations().some(next=>next.playState==='running' &&
+          Number.isFinite(next.currentTime) &&
+          next.effect.getKeyframes().length===721 &&
+          next.effect.getKeyframes()[0].transform!==first))""")
+    page.evaluate("()=>delete window.__sonkuOldOrbit")
     # A true visual animation must advance BETWEEN native readbacks.
     # The old 250ms setInterval was ~4fps despite valid DSP PCM.
+    # Actual browser animation effects: both transforms run on one timeline,
+    # never animate layout or z-index. The existing depth metadata remains
+    # authoritative at each JS observation.
+    page.wait_for_function("""()=>[...document.querySelectorAll('#skMap .sk-src')].every(n=>
+      n.getAnimations().some(a=>a.effect.getKeyframes().length===721 &&
+        a.effect.getKeyframes().every(k=>typeof k.transform==='string')))""")
+    # Verify the actual production nodes, not a synthetic CSS animation.
+    # The compositor path must not keep writing inline transforms every frame.
+    page.evaluate("""()=>{
+      window.__sonkuOrbitProbe=[...document.querySelectorAll('#skMap .sk-src')].map(n=>{
+        const a=n.getAnimations().find(a=>a.effect.getKeyframes().length===721);
+        return {n,a,start:a.currentTime,transform:n.style.transform};
+      });
+    }""")
     vx0=editor.locator('.sk-src[data-index="0"]').get_attribute("data-visual-x")
     page.wait_for_timeout(150)
     vx1=editor.locator('.sk-src[data-index="0"]').get_attribute("data-visual-x")
+    orbit=page.evaluate("""()=>window.__sonkuOrbitProbe.map(({n,a,start,transform})=>({
+      sameAnimation:n.getAnimations().includes(a),
+      timeAdvanced:Number(a.currentTime)-Number(start),
+      inlineUnchanged:n.style.transform===transform
+    }))""")
+    assert len(orbit)==2 and all(v["sameAnimation"] and v["inlineUnchanged"] and
+        v["timeAdvanced"]>0 for v in orbit),orbit
+    assert abs(orbit[0]["timeAdvanced"]-orbit[1]["timeAdvanced"])<5,orbit
     assert abs(float(vx1)-float(vx0))>1.0,("Orbit is frozen between readbacks",vx0,vx1)
+    # Exercise an actual request-correlated steady-state native readback,
+    # not just a gap without telemetry. The same geometry must retain both
+    # animation objects, even with bounded correction of the running phase.
+    page.wait_for_function("""id=>window.__actions.filter(a=>
+      a.action==='nativeSonKuSnapshot').at(-1)?.requestId!==id""",arg=last_read)
+    phase=page.evaluate("""()=>((window.__sonkuOrbitProbe[0].a.currentTime/12000*360)%360+360)%360""")
+    accepted_snapshot(page,state,SETTINGS,observed=(phase+3)%360)
+    page.wait_for_timeout(150)
+    orbit=page.evaluate("""()=>window.__sonkuOrbitProbe.map(({n,a,start,transform})=>({
+      sameAnimation:n.getAnimations().includes(a),
+      timeAdvanced:Number(a.currentTime)-Number(start),
+      inlineUnchanged:n.style.transform===transform,
+      rate:a.playbackRate
+    }))""")
+    assert len(orbit)==2 and all(v["sameAnimation"] and v["inlineUnchanged"] and
+        v["timeAdvanced"]>0 and .8<=v["rate"]<=1.2 for v in orbit),orbit
+    assert abs(orbit[0]["timeAdvanced"]-orbit[1]["timeAdvanced"])<5,orbit
+    page.evaluate("()=>delete window.__sonkuOrbitProbe")
     # Regression: bypassed native PCM cannot advance azimuth. The visual
     # must FREEZE its last pose and ignore the stale 250ms readback PLL.
     # This is the user-reported erratic left/right icon flicker.
@@ -272,6 +288,7 @@ def exercise(browser,out,width,height):
     page.wait_for_timeout(450)
     still_x=editor.locator('.sk-src[data-index="0"]').get_attribute("data-visual-x")
     assert freeze_x==still_x,("Bypassed PCM must freeze last speaker icon",freeze_x,still_x)
+    assert editor.locator('#skMap .sk-src').evaluate_all("els=>els.every(n=>n.getAnimations().length===0)")
     state["graph"]["channels"][0]["inserts"][0]["bypassed"]=False
     emit(page,"arMixConsoleSnapshot",state)
     page.wait_for_function("""()=>document.getElementById('mxNativeSonKu')
@@ -287,6 +304,24 @@ def exercise(browser,out,width,height):
     assert editor.is_hidden()
     row=strip.locator('.fxslot-row[data-insert-id="'+INSTANCE+'"]')
     row.wait_for(state="visible")
+    # Real native bootstrap policy must override missing/false snapshot flags.
+    # Browser harness proves dispatch and no DOM fallback, not a JUCE HWND.
+    page.evaluate("""()=>{window.__JUCE__.initialisationData={
+        arMixSonKuRenderer:["JUCE_SVG_PNG"]};}""")
+    row.locator('[data-action="openPlugin"]').click()
+    command=last_action(page,"nativeSonKuEditorOpen")
+    assert command["instanceId"]==INSTANCE and command["channelId"]==SOURCE,command
+    assert editor.is_hidden()
+    emit(page,"arMixSonKuNativeOpen",{"requestId":command["requestId"],
+        "instanceId":INSTANCE,"ok":False,"renderer":"JUCE_SVG_PNG",
+        "reason":"TEST_REJECTION"})
+    assert editor.is_hidden()
+    assert page.evaluate("""()=>window.ArSonMixNativeSonKu.open(
+        {id:1,name:"TEST"},0)===false""")
+    assert editor.is_hidden()
+    # Explicit A/B mode preserves the existing WebView acceptance suite.
+    page.evaluate("""()=>{window.__JUCE__.initialisationData={
+        arMixSonKuRenderer:["WEBVIEW2_AB"]};}""")
     row.locator('[data-action="openPlugin"]').click()
     editor.wait_for(state="visible")
     accepted_snapshot(page,state,SETTINGS)
@@ -301,7 +336,8 @@ def exercise(browser,out,width,height):
         "requestId":command["requestId"],"status":"APPLIED"})
     accepted_snapshot(page,state,{**SETTINGS,"moving":False,"startAzimuthDegrees":127.0},
         applied=command["requestId"])
-    assert editor.locator("#skMotion").inner_text()=="STATIC"
+    assert editor.locator("#skMotion").inner_text()=="ORBIT"
+    assert editor.locator("#skMotion").get_attribute("aria-pressed")=="false"
     assert int(editor.locator("#skMap [aria-valuenow]").first.get_attribute("aria-valuenow"))==round(127-SETTINGS["stereoSpreadDegrees"]/2)
     assert "ACCEPTED" in editor.locator("#skHint").inner_text()
     # Verify native HRTF azimuth is unchanged while screen orientation
@@ -319,47 +355,34 @@ def exercise(browser,out,width,height):
           vx:Number(n.dataset.visualX),vy:Number(n.dataset.visualY),
           value:Number(n.getAttribute('aria-valuenow')),
           layer:n.parentElement.id,depth:n.dataset.depth,
-          scale:Number(n.getAttribute('transform').match(/scale\(([^)]+)\)/)?.[1]||0),
-          shade:Number(n.querySelector('.sk-speaker-shade').getAttribute('opacity')),
+          scale:new DOMMatrixReadOnly(getComputedStyle(n).transform).a,
+          z:Number(getComputedStyle(n).zIndex),
           opacity:Number(getComputedStyle(n).opacity)}))""")
         assert len(data)==2 and data[0]["value"]==data[1]["value"]==degrees,data
         assert abs(data[0]["ax"]-data[1]["ax"])<.01,data
         assert abs(data[0]["ay"]-data[1]["ay"])<.01,data
-        separation=((data[0]["vx"]-data[1]["vx"])**2+
-                    (data[0]["vy"]-data[1]["vy"])**2)**.5
-        assert separation>=44,("Two studio speakers overlap at zero spread",data)
-        # Independent painter planes alter only visual depth, never HRIR azimuth.
-        if degrees in (0,180):
-            expected="skFarSources" if degrees==0 else "skNearSources"
-            assert data[0]["layer"]==data[1]["layer"]==expected,(degrees,data)
+        scale=(data[0]["scale"]+data[1]["scale"])/2
+        assert (abs(data[0]["vx"]-data[1]["vx"])>=42*scale-.02 or
+                abs(data[0]["vy"]-data[1]["vy"])>=64.64*scale-.02),data
+        assert all(n["layer"]=="skMap" for n in data),data
         return data[0]["ax"],data[0]["ay"],data[0]
-    x,y,front=pose(0);assert abs(x-200)<1 and y<100,("FRONT",x,y)
+    x,y,front=pose(0);assert abs(x-280)<1 and abs(y-(171-64/1.22))<1,("FRONT",x,y)
     editor.locator("#skMap").screenshot(path=f"arsonmix-sonku-editor-front-depth-{width}.png")
-    x,y,right=pose(90);assert x>335 and abs(y-174)<1,("RIGHT",x,y)
-    x,y,rear=pose(180);assert abs(x-200)<1 and y>245,("REAR",x,y)
+    x,y,right=pose(90);assert abs(x-468)<1 and abs(y-171)<1,("RIGHT",x,y)
+    x,y,rear=pose(180);assert abs(x-280)<1 and abs(y-(171+64/.78))<1,("REAR",x,y)
     editor.locator("#skMap").screenshot(path=f"arsonmix-sonku-editor-rear-depth-{width}.png")
-    x,y,left=pose(-90);assert x<60 and abs(y-174)<1,("LEFT",x,y)
-    # Approved top-rear oblique perspective: full 360° azimuth with an SVG
-    # ellipse, not a flattened physical/acoustic source orbit.
-    for x,y in ((200,91),(348,174),(200,257),(52,174)):
-        assert abs(((x-200)/148)**2+((y-174)/83)**2-1)<.001
-    assert editor.locator(".sk-controls > .sk-space-panel").count()==1,(
-        "SPACE has one owner on the right; primary dials occupy the LCD deck")
+    x,y,left=pose(-90);assert abs(x-92)<1 and abs(y-171)<1,("LEFT",x,y)
+    assert editor.locator(".sk-controls > .sk-space-panel").count()==1
     assert editor.locator("#skPreset").count()==1
     assert editor.locator("#skPower.armix-builtin-fx-power").count()==1
     assert front["depth"]=="far" and rear["depth"]=="near"
-    assert front["scale"]<right["scale"]<rear["scale"],(front,right,rear)
-    assert rear["scale"]-front["scale"]>=.39,(front,rear)
-    assert front["shade"]>rear["shade"],(front,rear)
-    assert front["opacity"]==right["opacity"]==rear["opacity"]==1,(front,right,rear)
-    # At the edge-on horizons: layer swaps while 3D scaling remains continuous.
+    assert front["scale"]<right["scale"]<rear["scale"]
+    assert front["z"]<3<rear["z"]
     _,_,far_side=pose(89)
     _,_,near_side=pose(91)
     assert far_side["depth"]=="far" and near_side["depth"]=="near"
-    assert far_side["layer"]=="skFarSources" and near_side["layer"]=="skNearSources"
-    assert abs(far_side["scale"]-near_side["scale"])<.02,(far_side,near_side)
-    assert abs(far_side["shade"]-near_side["shade"])<.02,(far_side,near_side)
-    assert far_side["opacity"]==near_side["opacity"]==1,(far_side,near_side)
+    assert far_side["layer"]==near_side["layer"]=="skMap"
+    assert abs(far_side["scale"]-near_side["scale"])<.02
     # L and R belong to independent near/far planes when they straddle 90°.
     # Native control snapshots are request-correlated; allow a fresh read
     # instead of reusing the previous consumed requestId (rejected as stale).
@@ -387,9 +410,8 @@ def exercise(browser,out,width,height):
     assert svg
     def screen(x,y):
         return tuple(editor.locator("#skMap").evaluate("""(map,xy)=>{
-            const p=map.createSVGPoint();p.x=xy[0];p.y=xy[1];
-            const screen=p.matrixTransform(map.getScreenCTM());
-            return [screen.x,screen.y];
+            const b=map.getBoundingClientRect();
+            return [b.left+xy[0]*b.width/560,b.top+xy[1]*b.height/315];
         }""",[x,y]))
 
     # SVG speaker movement must affect the JUCE PCM route BEFORE mouseup.
@@ -397,7 +419,12 @@ def exercise(browser,out,width,height):
     source=editor.locator('.sk-src[data-index="0"]')
     sx,sy=screen(float(source.get_attribute("data-visual-x")),
                  float(source.get_attribute("data-visual-y")))
-    ex,ey=screen(200,91)
+    import math
+    vx,vy=float(source.get_attribute("data-visual-x")),float(source.get_attribute("data-visual-y"))
+    pointer_angle=math.degrees(math.atan2((vx-280)/188,-(vy-171)/64))
+    offset=((-90-pointer_angle+180)%360)-180
+    a=math.radians(-offset)
+    ex,ey=screen(280+188*math.sin(a),171-64*math.cos(a))
     before=command_count()
     page.mouse.move(sx,sy)
     page.mouse.down()
@@ -459,16 +486,21 @@ def exercise(browser,out,width,height):
     room=editor.locator('[data-sk-room="2"]')
     room.scroll_into_view_if_needed()
     assert room.get_attribute("aria-pressed")=="false"
-    # Dark released cap: no white bevel or bright border, even under shared chrome.
+    # V12 mechanical keys have dark edges and a deliberately subtle metallic bevel.
+    # Canonical power/close retain their independent semantic chrome.
     def assert_dark_released(locator):
         style=locator.evaluate("""n=>{
           const s=getComputedStyle(n);
           return {borders:[s.borderTopColor,s.borderRightColor,
             s.borderBottomColor,s.borderLeftColor],shadow:s.boxShadow};
         }""")
-        assert all(c in ("rgb(32, 43, 50)","rgb(16, 25, 31)")
-                   for c in style["borders"]),style
-        assert "255, 255, 255" not in style["shadow"],style
+        if locator.get_attribute("id") in ("skPower","skClose"):
+            expected=("rgb(82, 99, 107)" if locator.get_attribute("id")=="skPower"
+                      else "rgb(96, 125, 140)")
+            assert all(c==expected for c in style["borders"]),style
+        else:
+            assert all(c=="rgb(13, 17, 19)" for c in style["borders"]),style
+        assert style["shadow"]!="none",style
     assert_dark_released(room)
     assert_dark_released(editor.locator("#skClose"))
     released=room.evaluate("n=>getComputedStyle(n).boxShadow")
@@ -478,8 +510,15 @@ def exercise(browser,out,width,height):
     page.mouse.down()
     try:
         assert room.evaluate("n=>n.matches(':active')")
-        assert room.evaluate("n=>getComputedStyle(n).boxShadow")!=released
-        assert room.evaluate("n=>getComputedStyle(n).transform")!="none"
+        # V12's tactile depression is animated over 75 ms. Test the
+        # settled visual state while the pointer is still physically held.
+        page.wait_for_function("""shadow=>{
+          const n=document.querySelector('#mxNativeSonKu [data-sk-room="2"]');
+          const cs=getComputedStyle(n);
+          return n.matches(':active') && cs.boxShadow!==shadow &&
+            cs.transform!=='none' &&
+            Math.abs(new DOMMatrixReadOnly(cs.transform).m42-1)<.02;
+        }""",arg=released,timeout=1500)
         assert room.get_attribute("aria-pressed")=="false"
         editor.screenshot(path=f"arsonmix-sonku-hardware-pressed-{width}.png")
     finally:
@@ -498,8 +537,14 @@ def exercise(browser,out,width,height):
                 "spacePreset":2}
     accepted_snapshot(page,state,sceneState,applied=scene["requestId"])
     assert room.get_attribute("aria-pressed")=="true"
-    assert room.evaluate("n=>getComputedStyle(n).boxShadow")!=released
-    assert room.evaluate("n=>getComputedStyle(n).transform")=="none"
+    # Approved V12 room key remains mechanically latched 1px below its
+    # released face, not visually popped back up after the native ACK.
+    page.wait_for_function("""shadow=>{
+      const n=document.querySelector('#mxNativeSonKu [data-sk-room="2"]');
+      const cs=getComputedStyle(n),t=cs.transform;
+      return n.getAttribute('aria-pressed')==='true' && cs.boxShadow!==shadow &&
+        t!=='none' && Math.abs(new DOMMatrixReadOnly(t).m42-1)<.02;
+    }""",arg=released,timeout=1500)
     assert editor.locator("#skDistance").is_enabled()
     editor.screenshot(path=f"arsonmix-sonku-hardware-latched-{width}.png")
     assert editor.locator("#skAmbience").is_enabled()
@@ -661,7 +706,7 @@ def exercise(browser,out,width,height):
     assert editor.locator("#skYawRow").count()==0
     yaw=editor.locator("#skHeadYaw")
     assert yaw.is_enabled()
-    assert yaw.locator("xpath=ancestor::label").get_attribute("class")=="sk-rotary"
+    assert "sk-rotary" in yaw.locator("xpath=ancestor::label").get_attribute("class").split()
     before=command_count()
     yaw.evaluate("""n=>{n.value='-47';n.dispatchEvent(new Event('input',{bubbles:true}));}""")
     page.wait_for_timeout(58)
@@ -711,7 +756,7 @@ def exercise(browser,out,width,height):
             sweep:parseFloat(cs.getPropertyValue('--sk-sweep')),
             needle:Math.atan2(m.b,m.a)*180/Math.PI,
             duration:needle.transitionDuration,
-            gradient:track.backgroundImage};
+            lit:[...d.querySelectorAll('.skv12-led-segment')].map((e,i)=>e.classList.contains('skv12-lit')?i:-1).filter(i=>i>=0)};
         }""")
         sweep=135+value*.75
         assert arc["bipolar"] and abs(arc["sweep"]-sweep)<.011,arc
@@ -719,10 +764,8 @@ def exercise(browser,out,width,height):
         assert abs(arc["end"]-max(135,sweep))<.011,arc
         assert abs(arc["needle"]-(sweep-135))<.02,arc
         assert arc["duration"]=="0s",arc
-        # Verify the actually computed paint, not merely custom properties.
-        import re
-        stops=re.findall(r"rgb\(121, 198, 209\) ([0-9.]+)deg",arc["gradient"])
-        assert len(stops)==2 and abs(float(stops[0])-arc["start"])<.011 and abs(float(stops[1])-arc["end"])<.011,arc
+        idx=round((value+180)/360*20)
+        assert arc["lit"]==list(range(min(10,idx),max(10,idx)+1)),arc
     for value in (-180,-90,0,90,180):
         before=command_count()
         yaw.evaluate("""(n,v)=>{n.value=String(v);n.dispatchEvent(new Event('input',{bubbles:true}));}""",value)
@@ -762,19 +805,86 @@ def exercise(browser,out,width,height):
         "requestId":applied["requestId"],"status":"APPLIED"})
     accepted_snapshot(page,state,proposed,applied=applied["requestId"],schema=11)
     assert factory.input_value()=="music","Native-accepted preset did not stay selected"
+    # Owner regression: real held speaker drag with repeated native ACKs.
+    factory.evaluate("""n=>{
+      window.__presetDragMutations=[];
+      window.__presetDragObserver=new MutationObserver(records=>{
+        for(const r of records)window.__presetDragMutations.push(r.attributeName||r.type);
+      });
+      window.__presetDragObserver.observe(n,{attributes:true,childList:true,
+        subtree:true,attributeFilter:['disabled']});
+    }""")
+    speaker=editor.locator('.sk-src[data-index="0"]')
+    rect=speaker.bounding_box()
+    assert rect
+    page.mouse.move(rect["x"]+rect["width"]/2,rect["y"]+rect["height"]/2)
+    page.mouse.down()
+    before=command_count()
+    for x,y in [(280,107),(468,171),(280,235)]:
+        page.wait_for_timeout(50)
+        page.mouse.move(*screen(x,y))
+        page.wait_for_function("""n=>window.__actions.filter(a=>a.action==='nativeSonKuSet').length===n""",
+                               arg=before+1,timeout=2000)
+        assert factory.is_enabled() and factory.input_value()=="music"
+        cmd=last_action(page,"nativeSonKuSet")
+        assert cmd["settings"]["moving"] is False
+        emit(page,"arMixBuiltinSonKuAck",{"requestId":cmd["requestId"],"status":"APPLIED"})
+        assert factory.is_enabled() and factory.input_value()=="music"
+        accepted_snapshot(page,state,cmd["settings"],applied=cmd["requestId"],schema=11)
+        assert factory.is_enabled() and factory.input_value()=="music"
+        before+=1
+    page.mouse.up()
+    assert command_count()==before,"Release replayed already accepted speaker edit"
+    assert factory.is_enabled() and factory.input_value()=="CUSTOM"
+    mutations=factory.evaluate("""()=>{
+      const obs=window.__presetDragObserver;
+      for(const r of obs.takeRecords())window.__presetDragMutations.push(r.attributeName||r.type);
+      obs.disconnect();return window.__presetDragMutations;
+    }""")
+    assert not mutations,("Preset selector DOM mutated during manual drag",mutations)
+    factory.select_option("music")
+    restored=last_action(page,"nativeSonKuSet")
+    emit(page,"arMixBuiltinSonKuAck",{"requestId":restored["requestId"],"status":"APPLIED"})
+    accepted_snapshot(page,state,restored["settings"],applied=restored["requestId"],schema=11)
+    assert factory.is_enabled() and factory.input_value()=="music"
+    # Orbit transaction must not flash the accepted LED or preset availability.
+    motion=editor.locator("#skMotion")
+    page.evaluate("""()=>{
+      window.__orbitMutations=[];
+      const n=document.getElementById('skMotion'),p=document.getElementById('skPreset');
+      window.__orbitObserver=new MutationObserver(rs=>{
+        for(const r of rs)window.__orbitMutations.push([r.target.id,r.attributeName,r.oldValue]);
+      });
+      window.__orbitObserver.observe(n,{attributes:true,attributeOldValue:true,attributeFilter:['aria-pressed']});
+      window.__orbitObserver.observe(p,{attributes:true,attributeOldValue:true,attributeFilter:['disabled']});
+    }""")
     # P10.5: ACK received but accepted readback is lost. The existing
     # heartbeat must retry a READ, not replay SET or get stuck.
     before=command_count()
-    editor.locator("#skMotion").click()
+    motion.click()
     lost_read=last_action(page,"nativeSonKuSet")
     assert command_count()==before+1
+    assert factory.is_enabled() and factory.input_value()=="music"
+    assert motion.get_attribute("aria-pressed")=="true"
+    motion.evaluate("n=>n.click()")
+    assert command_count()==before+1,"Pending Orbit accepted a second SET"
+    assert not editor.locator(".sk-controls").evaluate("n=>n.inert")
+    assert page.evaluate("()=>window.__orbitMutations")==[]
     emit(page,"arMixBuiltinSonKuAck",{"requestId":lost_read["requestId"],"status":"APPLIED"})
     first_read=last_action(page,"nativeSonKuSnapshot")["requestId"]
     page.wait_for_function("""id=>window.__actions.filter(a=>a.action==='nativeSonKuSnapshot').at(-1).requestId!==id""",
                            arg=first_read,timeout=2500)
     assert command_count()==before+1
+    assert factory.is_enabled() and motion.get_attribute("aria-pressed")=="true"
     accepted_snapshot(page,state,lost_read["settings"],applied=lost_read["requestId"],schema=11)
     assert editor.locator("#skHint").inner_text()=="DSP APPLIED · ACCEPTED"
+    assert factory.is_enabled() and motion.get_attribute("aria-pressed")=="false"
+    mutations=page.evaluate("""()=>{
+      const o=window.__orbitObserver;
+      for(const r of o.takeRecords())window.__orbitMutations.push([r.target.id,r.attributeName,r.oldValue]);
+      o.disconnect();return window.__orbitMutations;
+    }""")
+    assert mutations==[["skMotion","aria-pressed","true"]],mutations
     # Missing ACK entirely. No optimistic success; readback must match the
     # exact applied request, not merely the same instance or settings.
     before=command_count()
@@ -847,29 +957,33 @@ def exercise(browser,out,width,height):
     def native_layout():
         return editor.evaluate("""n=>{
           const box=n.getBoundingClientRect(),head=n.querySelector('.sk-head');
-          const map=n.querySelector('#skMap'),m=map.getScreenCTM(),p=map.createSVGPoint();
-          p.x=348;p.y=174;
-          const back=p.matrixTransform(m).matrixTransform(m.inverse());
+          const map=n.querySelector('#skMap'),b=map.getBoundingClientRect();
           return {width:box.width,scroll:n.scrollWidth,client:n.clientWidth,
             headScroll:head.scrollWidth,headClient:head.clientWidth,
             mapWidth:map.getBoundingClientRect().width,mapHeight:map.getBoundingClientRect().height,
             columns:getComputedStyle(n.querySelector('.sk-content')).gridTemplateColumns,
             spaceColumns:getComputedStyle(n.querySelector('.sk-space-panel')).gridTemplateColumns,
-            roundTrip:Math.hypot(back.x-348,back.y-174)};
+            roundTrip:Math.abs(b.width/b.height-16/9)};
         }""")
+    before=command_count()
+    editor.locator('[data-size-mode="small"]').click()
+    assert abs(editor.bounding_box()["width"]-720)<2
+    editor.locator('[data-size-mode="large"]').click()
+    assert abs(editor.bounding_box()["width"]-900)<2
+    assert command_count()==before,"Size switch must not edit DSP"
     baseline=native_layout()
     for viewport in ({"width":680,"height":740},{"width":390,"height":740}):
         page.set_viewport_size(viewport)
         page.wait_for_timeout(100)
         layout=native_layout()
-        assert abs(layout["width"]-790)<2,layout
+        assert abs(layout["width"]-900)<2,layout
         assert layout["scroll"]<=layout["client"]+1,layout
         assert layout["headScroll"]<=layout["headClient"]+1,layout
         assert layout["columns"]==baseline["columns"],layout
         assert layout["spaceColumns"]==baseline["spaceColumns"],layout
         assert abs(layout["mapWidth"]-baseline["mapWidth"])<1,layout
         assert abs(layout["mapHeight"]-baseline["mapHeight"])<1,layout
-        assert layout["roundTrip"]<.001,layout
+        assert layout["roundTrip"]<.02,layout
         page.screenshot(path=f"arsonmix-sonku-editor-native-clipped-{viewport['width']}.png")
         # Use the actual production pan owner, then verify the close target
         # is physically reachable in the clipped viewport.
@@ -879,7 +993,7 @@ def exercise(browser,out,width,height):
         }""")
         close=editor.locator("#skClose").bounding_box()
         assert close and close["x"]>=0 and close["x"]+close["width"]<=viewport["width"],close
-        assert abs(editor.bounding_box()["width"]-790)<2
+        assert abs(editor.bounding_box()["width"]-900)<2
         page.screenshot(path=f"arsonmix-sonku-editor-native-panned-{viewport['width']}.png")
     editor.locator("#skClose").click()
     assert editor.is_hidden()
@@ -898,6 +1012,25 @@ def exercise_browser_layout(browser,out):
         {id:22,name:'VISUAL PREVIEW',slotBypass:[false]},0)""")
     editor=page.locator("#mxNativeSonKu")
     editor.wait_for(state="visible")
+    page.set_viewport_size({"width":1280,"height":800})
+    head=editor.locator(".sk-head")
+    before=editor.bounding_box()
+    h=head.bounding_box()
+    page.mouse.move(h["x"]+20,h["y"]+h["height"]/2)
+    page.mouse.down()
+    page.mouse.move(1277,797,steps=12)
+    page.mouse.up()
+    parked=editor.bounding_box()
+    assert parked["x"]+parked["width"]>1280+20,parked
+    assert parked["y"]+parked["height"]>800+20,parked
+    assert abs(parked["width"]-before["width"])<1,(before,parked)
+    assert page.evaluate("()=>scrollX===0&&scrollY===0")
+    page.screenshot(path="arsonmix-sonku-editor-browser-edge-parked.png")
+    h=head.bounding_box()
+    page.mouse.dblclick(h["x"]+12,min(795,h["y"]+10))
+    restored=editor.bounding_box()
+    assert restored["x"]>=0 and restored["x"]+restored["width"]<=1281,restored
+    assert restored["y"]>=0 and restored["y"]+restored["height"]<=801,restored
     for viewport in ({"width":680,"height":740},{"width":390,"height":740}):
         page.set_viewport_size(viewport)
         page.wait_for_timeout(100)
@@ -915,6 +1048,40 @@ def exercise_browser_layout(browser,out):
     assert not failures,failures
     page.close()
 
+def exercise_offline_workspace(browser,out):
+    # FIELD bootstrap selects JUCE for live. Offline logical state is a
+    # distinct authority and must retain its existing editor without audio.
+    page=browser.new_page(viewport={"width":1366,"height":768})
+    failures=[]
+    page.on("pageerror",lambda exc:failures.append(str(exc)))
+    page.add_init_script(NATIVE_EVENTS + """window.__events=[];
+      window.__JUCE__={initialisationData:{arMixSonKuRenderer:["JUCE_SVG_PNG"]},
+        backend:{emitEvent(name,payload){window.__events.push({name,payload});},
+                 ...window.__nativeListenerMethods}};""")
+    page.goto((out/"index.html").as_uri())
+    page.wait_for_function("()=>window.__ARMIX_NATIVE_M2__?.enabled")
+    project_approved_editor_for_component_smoke(page)
+    state=offline_snapshot()
+    state["logicalMixer"]["graph"]["channels"][0]["inserts"]=[
+        {"id":"logical-sonku","catalogId":CATALOG,"name":"8D-SonKu","bypassed":False}]
+    emit(page,"arMixConsoleSnapshot",state)
+    page.wait_for_function("()=>document.documentElement.dataset.armixNativeAuthority==='logical-editable'")
+    page.locator("#tracks .strip").first.locator('[data-action="openPlugin"][data-slot="0"]').click()
+    editor=page.locator("#mxNativeSonKu")
+    editor.wait_for(state="visible")
+    page.wait_for_function("()=>window.__events.some(e=>e.payload?.action==='nativeSonKuSnapshot')")
+    req=page.evaluate("()=>window.__events.find(e=>e.payload?.action==='nativeSonKuSnapshot').payload")
+    assert req["workspaceToken"]=="workspace-a" and req["deviceEpoch"]=="0",req
+    assert req["instanceId"]=="logical-sonku" and req["channelId"]=="1",req
+    assert not page.evaluate("()=>window.__events.some(e=>e.payload?.action==='nativeSonKuEditorOpen'||e.name==='arMixConsoleIntent')")
+    editor.locator("#skClose").click()
+    assert editor.is_hidden()
+    assert page.evaluate("()=>window.ArSonMixNativeSonKu.open({id:999,name:'UNKNOWN'},0)===false")
+    assert editor.is_hidden()
+    assert not failures,failures
+    page.close()
+    print("PASS SonKu FIELD bootstrap: accepted offline editor state-only, invalid identity rejected")
+
 def main():
     spec=importlib.util.spec_from_file_location(
         "bundle",ROOT/"scripts/build_approved_native_gui.py")
@@ -927,6 +1094,7 @@ def main():
         for width,height in [(1366,768)]:
             exercise(browser,out,width,height)
         exercise_browser_layout(browser,out)
+        exercise_offline_workspace(browser,out)
         browser.close()
     print("PASS 8D-SonKu actual native editor: insert intent, no premature GUI,"
           " ACK/readback, reopen, typed settings, native clipping and browser responsiveness."

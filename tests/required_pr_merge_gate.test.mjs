@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {context,requiredLanes,expectedWindowsTitle,workflowPath,findRuns,evaluate,
   extractPrNumbers,refreshOne,fallbackSourceForWorkflowRun,
-  associatedCurrentPrNumbers} from "../scripts/required_pr_merge_gate.mjs";
+  associatedCurrentPrNumbers,resolveEventPrNumbers,reconcileOpenPullRequests,manualPrNumber} from "../scripts/required_pr_merge_gate.mjs";
 
 const sha="478cf65d18f05d3bdb62285ab32e56e427304930";
 const repo="masarray/arsonmix",number=753;
@@ -93,8 +93,13 @@ test("release spatial verifier changes require both real native and release chec
        path+" must not bypass product-integrity checks");
   }
 });
-test("native changes fail closed until quick and exact-head Windows qualification",()=>{
-  const lanes=requiredLanes(["src/NativeLogicalMixerWorkspace.h","tests/native_mixer_session_store_test.cpp"]);
+test("explicit binary qualification retains exact-head Windows; routine source only requires quick",()=>{
+  const files=["src/NativeLogicalMixerWorkspace.h","tests/native_mixer_session_store_test.cpp"];
+  const lanes=requiredLanes(files,{fullQualification:true});
+  const source=requiredLanes(files);
+  assert.equal(source.nativeFull,false);
+  assert.equal(evaluate(source,{},{}).state,"pending");
+  assert.equal(evaluate(source,{native:automatic(10,"p1-windows.yml")},{10:[job(names.native)]}).state,"success");
   assert.equal(lanes.nativeFast,true);
   assert.equal(lanes.nativeFull,true);
   assert.equal(lanes.uiFast,false);
@@ -114,7 +119,7 @@ test("native changes fail closed until quick and exact-head Windows qualificatio
   assert.equal(result.state,"failure");
 });
 test("approved FAT Windows run fulfills the native CTest lane without duplicate NATIVE",()=>{
-  const lanes=requiredLanes(["src/LiveAudioEngine.h"]);
+  const lanes=requiredLanes(["src/LiveAudioEngine.h"],{fullQualification:true});
   const fast=automatic(10,"p1-windows.yml");
   const fat=dispatched(13,"p1-windows.yml");
   fat.display_title="ArSonMix FAT PR"+number+" "+sha;
@@ -126,7 +131,8 @@ test("approved FAT Windows run fulfills the native CTest lane without duplicate 
      14:[job("Security regression / native ASan UBSan fuzz and release contracts")]}).state,"success");
 });
 test("GUI bridge requires both fast native and full Chromium, not Windows CTest",()=>{
-  const lanes=requiredLanes(["web/approved-native-bridge.js"]);
+  const lanes=requiredLanes(["web/approved-native-bridge.js"],{fullQualification:true});
+  assert.equal(requiredLanes(["web/approved-native-bridge.js"]).uiFull,false);
   assert.equal(lanes.nativeFast,true);
   assert.equal(lanes.nativeFull,false);
   assert.equal(lanes.uiFast,true);
@@ -168,7 +174,7 @@ test("old head SHA, wrong PR and untrusted workflow source cannot qualify",()=>{
   assert.equal(found.fullWin,undefined);
 });
 test("fresh run is pending; cancelled or skipped jobs fail closed",()=>{
-  const lanes=requiredLanes(["web/styles.css"]);
+  const lanes=requiredLanes(["web/styles.css"],{fullQualification:true});
   const fast=automatic(20,"ui-smoke.yml");
   const full=dispatched(30,"ui-smoke.yml");
   full.status="in_progress";full.conclusion=null;
@@ -318,55 +324,115 @@ test("truncated, duplicate, over-cap or changed inventory never publishes green"
   }
 });
 
-test("merge publisher reads bounded PR lifetime, not global dispatch history",async()=>{
-  const created="2026-11-26T11:36:11Z";
-  const pr={state:"open",created_at:created,changed_files:1,
+test("manual full UI completion resolves exact current PR even when commit association is empty",async()=>{
+  const event={workflow_run:{event:"workflow_dispatch",status:"completed",
+    path:".github/workflows/ui-smoke.yml",head_sha:sha,pull_requests:[]}};
+  const good={number,state:"open",head:{sha},base:{ref:"main",repo:{full_name:repo}}};
+  const wrong={...good,number:754,head:{sha:"a".repeat(40)}};
+  const calls=[];
+  const api=async(path)=>{
+    calls.push(path);
+    if(path.startsWith("/commits/"+sha+"/pulls?"))return [];
+    if(path.startsWith("/pulls?state=open&base=main&"))return [wrong,good];
+    throw Error("Unexpected API "+path);
+  };
+  assert.deepEqual(await resolveEventPrNumbers(event,repo,api),[number]);
+  assert.equal(calls.length,2);
+  assert.deepEqual(await resolveEventPrNumbers({workflow_run:{...event.workflow_run,
+    path:".github/workflows/unknown.yml"}},repo,api),[]);
+  assert.equal(calls.length,2);
+});
+
+test("reconciliation repairs missed completion without new CI, duplicate status or draft work",async()=>{
+  const ready={number,state:"open",draft:false,changed_files:1,
     base:{ref:"main",sha:"b".repeat(40),repo:{full_name:repo}},head:{sha}};
-  const native=automatic(10,"p1-windows.yml");
-  const older=dispatched(12,"p1-windows.yml");
-  const newer=dispatched(42,"p1-windows.yml");
-  newer.conclusion="failure";
-  const writes=[],queries=[];
+  const draft={...ready,number:754,draft:true};
+  const closed={...ready,number:755,state:"closed"};
+  const foreign={...ready,number:756,base:{...ready.base,repo:{full_name:"other/repo"}}};
+  const fast=automatic(20,"ui-smoke.yml"),full=dispatched(30,"ui-smoke.yml");
+  const target_url="https://github.com/"+repo+"/pull/"+number+"/checks";
+  let previous={context,state:"pending",description:"uiFast: running",target_url};
+  const writes=[];
+  const api=async(path,method,payload)=>{
+    if(path.startsWith("/pulls?state=open&base=main&"))return [ready,draft,closed,foreign];
+    if(path==="/pulls/"+number)return ready;
+    if(path.startsWith("/pulls/"+number+"/files?"))return [file("web/styles.css")];
+    if(path.startsWith("/actions/runs?"))return {workflow_runs:[fast,full]};
+    if(path.startsWith("/actions/runs/20/jobs?"))return {jobs:[job(names.ui)]};
+    if(path.startsWith("/actions/runs/30/jobs?"))return {jobs:[job(names.browser)]};
+    if(path==="/commits/"+sha+"/status?per_page=100")return {statuses:[previous]};
+    if(path==="/statuses/"+sha&&method==="POST"){writes.push(payload);previous=payload;return {};}
+    throw Error("Unexpected API "+path);
+  };
+  const first=await reconcileOpenPullRequests(repo,api);
+  assert.equal(first.length,1);
+  assert.equal(first[0].kind,"published");
+  assert.equal(first[0].state,"success");
+  assert.equal(writes.length,1);
+  const again=await reconcileOpenPullRequests(repo,api);
+  assert.equal(again[0].kind,"unchanged");
+  assert.equal(writes.length,1);
+  // Do not preserve stale green when latest qualifying run is cancelled.
+  fast.conclusion="cancelled";
+  const retry=await reconcileOpenPullRequests(repo,api);
+  assert.equal(retry[0].state,"failure");
+  assert.equal(writes.length,2);
+});
+
+test("reconciliation isolates one API error and ignores moved heads",async()=>{
+  const ready={number,state:"open",draft:false,changed_files:1,
+    base:{ref:"main",sha:"b".repeat(40),repo:{full_name:repo}},head:{sha}};
+  const moved={...ready,number:754};
+  const failed={...ready,number:755};
+  const api=async(path)=>{
+    if(path.startsWith("/pulls?state=open&base=main&"))return [failed,moved];
+    if(path==="/pulls/755")throw Error("transient");
+    if(path==="/pulls/754")return {...moved,head:{sha:"c".repeat(40)}};
+    throw Error("Unexpected API "+path);
+  };
+  const result=await reconcileOpenPullRequests(repo,api);
+  assert.deepEqual(result.map(r=>r.kind),["error","ignored"]);
+  assert.equal(result[0].error,"transient");
+});
+
+test("manual reconciliation requires a safe positive integer PR number",()=>{
+  assert.equal(manualPrNumber({inputs:{pr_number:"1016"}}),1016);
+  for(const value of ["",0,-1,"1/2","1e3","01","9007199254740992",null])
+    assert.throws(()=>manualPrNumber({inputs:{pr_number:value}}),/INVALID_MANUAL_PR_NUMBER/);
+});
+
+test("source publisher ignores cancelled optional Windows run, never scans dispatch history",async()=>{
+  const pr={state:"open",changed_files:1,base:{ref:"main",sha:"b".repeat(40),repo:{full_name:repo}},head:{sha}};
+  const fast=automatic(10,"p1-windows.yml");
+  const cancelled=dispatched(42,"p1-windows.yml");
+  cancelled.conclusion="cancelled";
+  const writes=[];
   const api=async(path,method,payload)=>{
     if(path==="/pulls/753")return pr;
     if(path.startsWith("/pulls/753/files?"))return [file("tests/factory_fx_host_probe.cpp")];
-    if(path.startsWith("/actions/runs?"))return {workflow_runs:[native]};
-    if(path.startsWith("/actions/workflows/p1-windows.yml/runs?")){
-      const params=new URL("https://api.example"+path).searchParams;
-      const window=params.get("created");
-      assert.ok(window,"unbounded history must never be requested");
-      queries.push(window);
-      const [lo,hi]=window.split("..").map(Date.parse);
-      assert.ok(lo>=Date.parse(created));
-      // Force a dense root window to split. Include the exact SHA's
-      // older green run and its newer red run in separate windows.
-      if(queries.length===1)return {total_count:701,workflow_runs:[]};
-      if(lo===Date.parse(created))return {total_count:1,workflow_runs:[older]};
-      assert.ok(hi>=lo);
-      return {total_count:1,workflow_runs:[newer]};
-    }
+    if(path.startsWith("/actions/runs?"))return {workflow_runs:[fast,cancelled]};
     if(path.startsWith("/actions/runs/10/jobs?"))return {jobs:[job(names.native)]};
-    if(path.startsWith("/actions/runs/42/jobs?"))return {jobs:[job(names.windows,"failure")]};
     if(path==="/statuses/"+sha&&method==="POST"){writes.push(payload);return {};}
-    throw Error("Unexpected API "+path);
+    throw Error("Unexpected optional qualification API "+path);
   };
-  const result=await refreshOne(repo,number,api);
-  assert.equal(queries.length,3);
-  assert.equal(result.state,"failure");
+  assert.equal((await refreshOne(repo,number,api)).state,"success");
   assert.equal(writes.length,1);
-  assert.equal(writes[0].state,"failure");
 });
-test("merge publisher fails closed if PR lifetime metadata is invalid",async()=>{
-  const pr={state:"open",created_at:"invalid",changed_files:1,
-    base:{ref:"main",repo:{full_name:repo}},head:{sha}};
-  let writes=0;
-  const api=async(path,method)=>{
-    if(path==="/pulls/753")return pr;
-    if(path.startsWith("/pulls/753/files?"))return [file("tests/factory_fx_host_probe.cpp")];
-    if(path.startsWith("/actions/runs?"))return {workflow_runs:[]};
-    if(method==="POST"){++writes;return {};}
-    throw Error("Unexpected API "+path);
-  };
-  await assert.rejects(refreshOne(repo,number,api),/CI_PR_CREATED_AT_INVALID/);
-  assert.equal(writes,0);
+test("job registration is pending; completed missing jobs still fail closed",()=>{
+  const lanes=requiredLanes(["src/Example.h"]);
+  const run=automatic(10,"p1-windows.yml");
+  run.status="in_progress";
+  assert.equal(evaluate(lanes,{native:run},{10:[]}).state,"pending");
+  run.status="completed";
+  assert.equal(evaluate(lanes,{native:run},{10:[]}).state,"failure");
+});
+
+
+test("vendored Reverb-Sis DSP and its benchmark cannot escape the native fast gate",()=>{
+  for(const path of ["third_party/arsonverb/src/Reverb.cpp","third_party/arsonverb/src/dsp/Primitives.hpp","scripts/benchmark_reverb_sis_ab.py"]){
+    const lanes=requiredLanes([path]);
+    assert.equal(lanes.nativeFast,true,path);
+    assert.equal(lanes.nativeFull,false,path);
+    assert.equal(evaluate(lanes,{},{}).state,"pending");
+  }
 });

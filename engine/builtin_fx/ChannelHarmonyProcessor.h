@@ -10,7 +10,7 @@
 
 namespace armix::builtin_fx {
 class ChannelHarmonyProcessor final : public juce::AudioProcessor,
-                                      public armix::mixer::RealtimeNativeFxControl {
+                                      public armix::mixer::RealtimeNativeFxControl, public NativeMidiScalarOwner {
 public:
     static constexpr const char* catalogIdentity="armix.builtin.arson-harmony.v1";
     struct Completion {std::uint64_t requestId=0;bool applied=false;};
@@ -97,7 +97,7 @@ public:
         const auto& nextSettings=next.prepared.settings;
         const bool sourceChanged=previous.guideMode!=nextSettings.guideMode||
             previous.guideChannelId!=nextSettings.guideChannelId;
-        const bool applied=dsp_.applyPreparedSettings(next.prepared);
+        const bool applied=(!next.fence||next.fence->load(std::memory_order_acquire)==next.generation)&&dsp_.applyPreparedSettings(next.prepared);
         if(applied){
             if(sourceChanged){
                 guide_.reset();guideAge_=0;
@@ -113,11 +113,11 @@ public:
         completion_.push({next.requestId,applied});
     }
     bool queueSettings(const armix::harmony::Settings& settings,
-                       std::uint64_t requestId) noexcept {
-        if(!ready_||!requestId)return false;
+                       std::uint64_t requestId,const std::atomic<uint64_t>* fence=nullptr,uint64_t generation=0) noexcept {
+        if(!ready_||!requestId||(!fence&&midiPending()))return false;
         armix::harmony::Engine::PreparedSettings prepared;
         if(!armix::harmony::Engine::prepareSettings(settings,prepared))return false;
-        return trackControlEdit(queued_.push({requestId,prepared}));
+        return trackControlEdit(queued_.push({requestId,prepared,fence,generation}));
     }
     bool pollCompletion(Completion& completion) noexcept {
         if(!completion_.pop(completion))return false;
@@ -125,13 +125,45 @@ public:
             if(completion.applied)accepted_=pendingSettings_;
             pendingId_=0; // rejected terminal receipt also releases ownership
         }
-        return settleControlEdit(true);
+        (void)settleControlEdit(true);
+        if(settleMidiScalar(completion.requestId,completion.applied))return false;
+        return true;
     }
     bool queueAccepted(const armix::harmony::Settings& settings,
                        std::uint64_t requestId) noexcept {
         if(pendingId_||!queueSettings(settings,requestId))return false;
         pendingId_=requestId;pendingSettings_=settings;return true;
     }
+    size_t midiCount()const noexcept override{return 8;}
+    bool midiNativeReady()const noexcept override{return isReady();}
+    bool midiNativeQuiescent()const noexcept override{return stateSnapshotQuiescent();}
+    std::optional<MidiScalarSpec> midiSpec(size_t i)const noexcept override{
+        static constexpr std::array<MidiScalarSpec,8> specs{{
+            {"wet","Wet",0,1,false,0},{"space","Space",0,1,false,0},
+            {"color","Color",0,1,false,0},{"gain","Gain",-24,12,false,0},
+            {"key","Key",0,11,false,12},{"scale","Scale",0,1,false,2},
+            {"voices","Voices",2,5,false,4},{"correction","Correction",0,1,false,2}
+        }};
+        return i<specs.size()?std::optional<MidiScalarSpec>{specs[i]}:std::nullopt;
+    }
+    double midiRaw(size_t i)const noexcept override{
+        switch(i){case 0:return accepted_.wet;case 1:return accepted_.space;case 2:return accepted_.color;
+            case 3:return accepted_.gainDb;case 4:return accepted_.key;case 5:return accepted_.scale;
+            case 6:return accepted_.voices;case 7:return accepted_.correction?1.:0.;default:return 0;}
+    }
+    void serviceMidiScalar()noexcept override{if(midiPending()){Completion ignored{};(void)pollCompletion(ignored);}}
+protected:
+    bool midiSubmit(size_t i,double raw,uint64_t request,const std::atomic<uint64_t>* fence,uint64_t generation)noexcept override{
+        if(!midiSpec(i)||pendingId_)return false;
+        auto settings=accepted_;
+        switch(i){case 0:settings.wet=float(raw);break;case 1:settings.space=float(raw);break;
+            case 2:settings.color=float(raw);break;case 3:settings.gainDb=float(raw);break;
+            case 4:settings.key=int(std::lround(raw));break;case 5:settings.scale=int(std::lround(raw));break;
+            case 6:settings.voices=int(std::lround(raw));break;case 7:settings.correction=raw>=.5;break;default:return false;}
+        if(!queueSettings(settings,request,fence,generation))return false;
+        pendingId_=request;pendingSettings_=settings;return true;
+    }
+public:
     armix::harmony::Settings acceptedSettings() const noexcept {return accepted_;}
     int observedNote() const noexcept {return observedNote_.load(std::memory_order_relaxed);}
     // One atomic pair (scale*12+key) published by the single audio owner.
@@ -243,7 +275,7 @@ private:
         effectiveKeyCode_.store(dsp_.effectiveScale()*12+dsp_.effectiveKey(),
                                 std::memory_order_relaxed);
     }
-    struct Edit{std::uint64_t requestId=0;armix::harmony::Engine::PreparedSettings prepared;};
+    struct Edit{std::uint64_t requestId=0;armix::harmony::Engine::PreparedSettings prepared;const std::atomic<uint64_t>* fence=nullptr;uint64_t generation=0;};
     armix::harmony::Engine dsp_{};
     armix::harmony::MusicKeyDetector guide_{};
     // Requested source is published only by AUDIO after SPSC ACK. Snapshot

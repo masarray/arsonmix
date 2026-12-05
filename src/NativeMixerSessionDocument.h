@@ -12,6 +12,8 @@
 #include "NativeShowStore.h"
 #include "BoundedDataInput.h"
 #include "NativeHotkeyRegistry.h"
+#include "midi/NativeMidiMappingStore.h"
+#include "NativeSoundPadBank.h"
 #include <charconv>
 #include <cmath>
 #include <limits>
@@ -19,6 +21,7 @@
 #include <span>
 #include <string>
 #include <utility>
+#include <unordered_map>
 #include <vector>
 
 // The logical session and its hardware binding are deliberately separate.
@@ -83,6 +86,8 @@ struct MixerSessionDocument final {
     std::vector<PlannedSlotBypass> plannedSlotBypassed;
     // Session-specific global shortcuts; app-wide keys live in native settings.
     std::vector<armix::hotkey::Mapping> hotkeys;
+    juce::var midiMappings; // optional durable portable mapping snapshot; no driver authorization
+    juce::var soundPadBank; // optional media references + metadata; never PCM or playback intent
     float masterGain=1.f;
     bool masterMute=false,masterMono=false;
     // Internal checkpoint preference, distinct from the hardware monitor pair.
@@ -126,6 +131,17 @@ struct LogicalInputProjection final {
         Registry::Format format=Registry::Format::mono;
         Registry::Binding binding;
     };
+    static constexpr bool definitionOnly(Operation op) noexcept {
+        return op==Operation::add||op==Operation::rename||op==Operation::remove;
+    }
+    static bool editDefinition(Registry& registry,const Edit& e){
+        switch(e.operation){
+            case Operation::add:return registry.add(e.port,e.name,e.format);
+            case Operation::rename:return registry.rename(e.port,e.name);
+            case Operation::remove:return registry.erase(e.port);
+            default:return false;
+        }
+    }
     // Prepare a complete candidate without changing the accepted document.
     static bool edit(MixerSessionDocument& doc,const Edit& e,
                      const Registry::Inventory& live,bool& graphChanged) {
@@ -136,9 +152,9 @@ struct LogicalInputProjection final {
             [&](const auto& r){return r.port==e.port;});
         bool rebuild=false;
         switch(e.operation){
-            case Operation::add: if(!registry.add(e.port,e.name,e.format))return false;break;
-            case Operation::rename: if(!registry.rename(e.port,e.name))return false;break;
-            case Operation::remove: if(!registry.erase(e.port))return false;break;
+            case Operation::add:
+            case Operation::rename:
+            case Operation::remove:if(!editDefinition(registry,e))return false;break;
             case Operation::bind:
                 if(!registry.bind(e.port,e.binding,live,live.epoch))return false;
                 rebuild=used;break;
@@ -212,7 +228,10 @@ struct LogicalOutputProjection final {
             const auto& ref=d.reference;
             if(ref.role==R::Role::main||ref.role==R::Role::monitor){
                 const bool main=ref.role==R::Role::main;
-                if(d.state!=R::State::resolved||(!main&&!hw.monitorEnabled)||
+                // Dormant optional MONITOR has no PCM destination.
+                // Keep its logical reference without blocking verified MAIN.
+                if(!main&&!hw.monitorEnabled)continue;
+                if(d.state!=R::State::resolved||
                    d.callback!=R::Pair{main?hw.mainL:hw.monitorL,main?hw.mainR:hw.monitorR})return false;
                 continue;
             }
@@ -236,6 +255,18 @@ struct LogicalOutputProjection final {
         std::string name;R::Binding binding;
         bool confirmed=false;
     };
+    // Pure definition changes never project physical destinations or touch PCM.
+    static constexpr bool definitionOnly(Operation op) noexcept {
+        return op==Operation::add||op==Operation::rename||op==Operation::remove;
+    }
+    static bool editDefinition(R& reg,const Edit& e){
+        switch(e.operation){
+            case Operation::add:return reg.add(e.port,e.name);
+            case Operation::rename:return reg.rename(e.port,e.name);
+            case Operation::remove:return reg.erase(e.port);
+            default:return false;
+        }
+    }
     // Stage a complete candidate. MAIN/MONITOR aliases describe only the
     // verified physical pair; changing that pair is a separate muted operation.
     static bool edit(MixerSessionDocument& doc,const Edit& e,const R::Inventory& live,bool& graphChanged){
@@ -245,9 +276,9 @@ struct LogicalOutputProjection final {
             [&](const auto& ref){return ref.port==e.port;});
         bool rebuild=false,check=false;
         switch(e.operation){
-            case Operation::add:if(!reg.add(e.port,e.name))return false;break;
-            case Operation::rename:if(!reg.rename(e.port,e.name))return false;break;
-            case Operation::remove:if(!reg.erase(e.port))return false;break;
+            case Operation::add:
+            case Operation::rename:
+            case Operation::remove:if(!editDefinition(reg,e))return false;break;
             case Operation::bind:{
                 if(!e.confirmed)return false;
                 std::vector<int> reserved(live.reserved.begin(),live.reserved.end());
@@ -285,7 +316,9 @@ struct LogicalOutputProjection final {
             // prevented their projection. Unbound ports intentionally silence.
             if(e.operation==Operation::bind||e.operation==Operation::assign)
                 for(const auto& ref:reg.references()){
-                    if(ref.role!=R::Role::external||ref.port!=e.port)continue;
+                    if(ref.port!=e.port)continue;
+                    if(ref.role==R::Role::monitor&&!candidate.outputs.monitorEnabled)return false;
+                    if(ref.role!=R::Role::external)continue;
                     const auto* port=reg.find(ref.port);
                     if(port&&port->binding&&port->binding->device==live.device&&
                        std::none_of(candidate.externalOutputs.begin(),candidate.externalOutputs.end(),
@@ -382,10 +415,42 @@ struct MixerDeviceBindingPolicy final {
                 return unavailable;
             return document.outputs;
         }
-        if(mode==Mode::verifiedMainPinApply ||
-           (mode==Mode::verifiedDeviceApply &&
-            (saved.backend!=live.backend || saved.playback!=live.playback)))
-            return count==2?VerifiedNativeOutputs{count,0,1,-1,-1,false}:unavailable;
+        if(mode==Mode::verifiedMainPinApply) {
+            // Consent is to two inspected physical pins, not a vendor's
+            // naming convention. ASIO labels are identity, not a hardware
+            // classification; unnamed/duplicate labels cannot persist safely.
+            if(count!=2)return unavailable;
+            if(live.backend=="ASIO") {
+                const auto pins=mask(live.outputMask);
+                if(pins.countNumberOfSetBits()!=count)return unavailable;
+                for(int pin=pins.findNextSetBit(0);pin>=0;pin=pins.findNextSetBit(pin+1))
+                    if(pin>=live.outputNames.size() ||
+                       uniquePin(live.outputNames,live.outputNames[pin])!=pin)return unavailable;
+            }
+            return {count,0,1,-1,-1,false};
+        }
+        if(mode==Mode::verifiedDeviceApply &&
+           (saved.backend!=live.backend || saved.playback!=live.playback)) {
+            if(live.backend!="ASIO")
+                return count==2?VerifiedNativeOutputs{count,0,1,-1,-1,false}:unavailable;
+            // An explicit ASIO driver choice is not consent to output on
+            // arbitrary virtual pins. Resolve a unique named hardware MAIN
+            // on the verified enabled inventory, not a callback count.
+            const auto pins=mask(live.outputMask);
+            if(pins.countNumberOfSetBits()!=count)return unavailable;
+            if(const auto pair=uniqueNamedSpeakerPair(pins,live.outputNames,!isAsio4All(live)))
+                return {count,pair->first,pair->second,-1,-1,false};
+            // A dedicated two-output device with no other advertised jacks
+            // is unambiguous even if the manufacturer uses generic labels.
+            // A two-pin subset of a multi-output device is NOT that case.
+            if(!isAsio4All(live) && count==2 && live.outputNames.size()==2 &&
+               pins[0] && pins[1] &&
+               uniquePin(live.outputNames,live.outputNames[0])==0 &&
+               uniquePin(live.outputNames,live.outputNames[1])==1 &&
+               !nonMainOutput(live.outputNames[0]) && !nonMainOutput(live.outputNames[1]))
+                return {count,0,1,-1,-1,false};
+            return unavailable;
+        }
         // The host checks the pinned registered ASIO driver identity first.
         // Physical MAIN pin mapping still requires exact verified readback.
         if(mode==Mode::verifiedAsioRestart &&
@@ -464,10 +529,36 @@ struct MixerDeviceBindingPolicy final {
                 return "NEEDS_REMAP: MAIN does not match the verified playback pair";
         }
 
+        // Explicit MAIN-pair Apply may rebind that logical alias, retaining
+        // its stable PortId. Normal Apply never changes a saved alias.
+        using OutputRegistry=armix::device::LogicalOutputRegistry;
+        std::optional<OutputRegistry> reboundOutputs;
+        const auto mainPort=document.logicalOutputs.assignedPort(document.legacyIds.main.value);
+        if(mainPort && mode==Mode::verifiedMainPinApply && live.backend=="ASIO") {
+            const auto pins=mask(live.outputMask);
+            const int left=physicalAt(pins,outputs.mainL),right=physicalAt(pins,outputs.mainR);
+            if(left<0||right<0||left>=live.outputNames.size()||right>=live.outputNames.size())
+                return "NEEDS_REMAP: explicit logical MAIN pair is not uniquely identified";
+            const auto leftName=live.outputNames[left],rightName=live.outputNames[right];
+            if(uniquePin(live.outputNames,leftName)!=left||uniquePin(live.outputNames,rightName)!=right)
+                return "NEEDS_REMAP: explicit logical MAIN pair is not uniquely identified";
+            for(const auto& p:document.externalOutputs) {
+                const auto& owner=p.playbackDevice.isEmpty()?saved.playback:p.playbackDevice;
+                if(owner==live.playback&&(p.left==left||p.left==right||p.right==left||p.right==right))
+                    return "NEEDS_REMAP: explicit logical MAIN pair is reserved";
+            }
+            reboundOutputs=document.logicalOutputs;
+            if(!reboundOutputs->restoreIntent(mainPort,{{live.backend.toStdString(),
+                live.playback.toStdString()},left,right,leftName.toStdString(),rightName.toStdString()}))
+                return "NEEDS_REMAP: explicit logical MAIN pair is reserved or incompatible";
+        }
+
         auto& sources=document.request.sources;
-        if(isAsio4All(saved) && isAsio4All(live) && saved.playback==live.playback) {
-            // Binding playback is independent of capture. Keep the user's
-            // patch by physical identity until the selected input returns.
+        if(saved.backend=="ASIO" && live.backend=="ASIO" &&
+           saved.capture==live.capture && saved.playback==live.playback) {
+            // Capture availability is independent of verified playback for
+            // every ASIO driver, not only ASIO4ALL. Missing physical inputs
+            // remain silent with their durable intent until they return.
             auto desired=std::move(document.waitingAsioInputs);
             desired.reserve(desired.size()+sources.size());
             std::vector<DynamicSourcePatch> virtualSources;
@@ -480,20 +571,27 @@ struct MixerDeviceBindingPolicy final {
                 }
                 const auto left=physicalAt(oldPins,source.inputL);
                 const auto right=physicalAt(oldPins,source.inputR);
-                desired.push_back({source.id,left,right,
-                    saved.inputNames[left],saved.inputNames[right]});
+                // An unnamed legacy pin can be retained as intent, but
+                // must never auto-reconnect by ordinal after disappearance.
+                // Preserve existing ordinal mapping only if the inventory
+                // and enabled mask did not change in this transaction.
+                const auto leftName=saved.inputNames[left],rightName=saved.inputNames[right];
+                if(oldPins==newPins && saved.inputNames==live.inputNames) {
+                    virtualSources.push_back(source);
+                    continue;
+                }
+                desired.push_back({source.id,left,right,leftName,rightName});
             }
             sources=std::move(virtualSources);
             document.waitingAsioInputs.clear();
             for(auto& source:desired) {
                 const auto* channel=document.roster.find(source.id);
                 if(!channel || channel->role!=ChannelRole::input)continue;
-                const auto resolve=[&](int previous,const juce::String& label) {
-                    const auto pin=label.isEmpty()?previous:uniquePin(live.inputNames,label);
-                    return callbackAt(newPins,pin);
+                const auto resolve=[&](const juce::String& label) {
+                    return callbackAt(newPins,uniquePin(live.inputNames,label));
                 };
-                const auto left=resolve(source.left,source.leftName);
-                const auto right=resolve(source.right,source.rightName);
+                const auto left=resolve(source.leftName);
+                const auto right=resolve(source.rightName);
                 const bool stereo=source.right>=0;
                 if(left>=0 && (!stereo || (right>=0 && left!=right)))
                     sources.push_back({source.id,left,right,stereo});
@@ -520,8 +618,6 @@ struct MixerDeviceBindingPolicy final {
                         source.inputR=remapPin(oldPins,newPins,saved.inputNames,live.inputNames,source.inputR,false);
                     if(source.inputL>=0 && (!source.stereo || source.inputR>=0))mapped.push_back(source);
                 }
-                if(mode==Mode::verifiedAsioRestart && mapped.size()!=sources.size())
-                    return "NEEDS_REMAP: saved capture pins unavailable on the active ASIO driver";
                 sources=std::move(mapped);
             }
         }
@@ -532,6 +628,7 @@ struct MixerDeviceBindingPolicy final {
         for(auto& patch:document.externalOutputs)
             if(patch.playbackDevice.isEmpty())
                 patch.playbackDevice=document.binding.playback;
+        if(reboundOutputs)document.logicalOutputs=std::move(*reboundOutputs);
         document.request.physicalInputs=callbackInputs;
         document.binding=live;
         document.outputs=outputs;
@@ -543,8 +640,17 @@ private:
         bits.parseString(text,16);
         return bits;
     }
+    static bool nonMainOutput(const juce::String& name) {
+        const auto label=name.trim().toLowerCase();
+        return label.isEmpty() || label.contains("vb-audio") ||
+            label.contains("cable") || label.contains("virtual") ||
+            label.contains("loopback") || label.contains("monitor") ||
+            label.contains("digital") || label.contains("spdif") ||
+            (" "+label+" ").contains(" vc ");
+    }
     static std::optional<std::pair<int,int>> uniqueNamedSpeakerPair(
-            const juce::BigInteger& pins,const juce::StringArray& names) {
+            const juce::BigInteger& pins,const juce::StringArray& names,
+            bool dedicatedDriver=false) {
         std::optional<std::pair<int,int>> chosen;
         for(int leftPin=pins.findNextSetBit(0);leftPin>=0;
             leftPin=pins.findNextSetBit(leftPin+1)) {
@@ -552,11 +658,14 @@ private:
             const auto label=names[leftPin].trim().toLowerCase();
             if(!label.endsWith(" 1"))continue;
             const auto stem=label.dropLastCharacters(2);
-            if(stem.isEmpty() || stem.contains("vb-audio") || stem.contains("cable") ||
-               stem.contains("virtual") || stem.contains("loopback") ||
-               stem.contains("monitor") ||
-               !(stem.contains("realtek") || stem.contains("speaker") ||
-                 stem.contains("output with sst")))continue;
+            const bool namedSpeaker=stem.contains("realtek") || stem.contains("speaker") ||
+                stem.contains("output with sst");
+            const bool namedDedicatedMain=dedicatedDriver &&
+                (stem=="hp out" || stem.endsWith(" hp out") ||
+                 stem.contains("headphone") ||
+                 stem=="main out" || stem.endsWith(" main out") ||
+                 stem=="main output" || stem.endsWith(" main output"));
+            if(nonMainOutput(stem) || !(namedSpeaker || namedDedicatedMain))continue;
             int rightPin=-1;
             for(int pin=pins.findNextSetBit(0);pin>=0;pin=pins.findNextSetBit(pin+1)) {
                 if(pin<names.size() &&
@@ -747,6 +856,8 @@ public:
             for(const auto& mapping:d.hotkeys)hotkeys.add(armix::hotkey::Registry::encode(mapping));
             set(root,"hotkeys",juce::var(hotkeys));
         }
+        if(d.midiMappings.isObject())set(root,"midiMappings",d.midiMappings);
+        if(!d.soundPadBank.isVoid())set(root,"soundPadBank",d.soundPadBank);
         auto bind=object();
         set(bind,"backend",d.binding.backend);
         set(bind,"capture",d.binding.capture);
@@ -1059,6 +1170,17 @@ public:
                 doc.hotkeys.push_back(std::move(mapping));
             }
         }
+        const auto midi=get(root,"midiMappings");
+        if(!midi.isVoid()){
+            if(!armix::midi::MappingStore::validatePortable(midi,doc.id))return false;
+            doc.midiMappings=midi;
+        }
+        const auto bank=get(root,"soundPadBank");
+        if(!bank.isVoid()){
+            armix::soundpad::BankCodec::Bank decoded;
+            if(!armix::soundpad::BankCodec::decode(bank,decoded))return false;
+            doc.soundPadBank=bank;
+        }
         const auto seek=[&doc](ChannelId id,ChannelRole role){
             const auto* row=doc.roster.find(id);
             return row && row->role==role;
@@ -1119,7 +1241,8 @@ public:
             const auto waiting=get(root,"waitingAsioInputs");
             const auto* entries=waiting.getArray();
             if(!entries || entries->size()>channels->size() ||
-               !MixerDeviceBindingPolicy::isAsio4All(doc.binding))return false;
+               doc.binding.backend!="ASIO"||doc.binding.capture.isEmpty()||
+               doc.binding.capture!=doc.binding.playback)return false;
             for(const auto& entry:*entries) {
                 WaitingAsioInput pin;
                 if(!parseDecimal(get(entry,"id"),pin.id.value) ||
@@ -1267,39 +1390,33 @@ public:
                 doc.plannedSlotBypassed.push_back(p);
             }
         }
-        // Encode always emits in ChannelId/slot order. A manually shuffled or
-        // duplicated slot manifest is rejected; its vendor states must never
-        // attach to a different processor or channel.
-        for(const auto& ch:doc.roster.channels()) {
+        // Validate each stored owner once, then compare per-channel counts.
+        // Old validation scanned the full manifest for every channel
+        // (up to 2048 x 16384). Preserve per-channel ordering, sparse
+        // logical plans and the legacy AUX placeholder exactly.
+        std::unordered_map<std::uint64_t,std::size_t> slotCounts;
+        slotCounts.reserve(std::min(doc.inserts.size(),doc.roster.channels().size()));
+        for(const auto& fxRow:doc.inserts){
+            const auto* ch=doc.roster.find(fxRow.channel);
+            if(!ch)return false;
+            const bool legacyMarker=ch->insertCatalogIds.size()==1 &&
+                ch->insertCatalogIds[0]=="legacy:aux-rack";
+            auto& slot=slotCounts[fxRow.channel.value];
+            if((!doc.logicalOnly||legacyMarker)&&fxRow.slot!=slot)return false;
+            ++slot;
+            if(!legacyMarker&&(fxRow.slot>=ch->insertCatalogIds.size()||
+                ch->insertCatalogIds[fxRow.slot]!=fxRow.catalogId.toStdString()))return false;
+        }
+        for(const auto& ch:doc.roster.channels()){
             if(ch.role!=ChannelRole::fxReturn&&
                std::any_of(ch.insertCatalogIds.begin(),ch.insertCatalogIds.end(),
-                         armix::mixer::isWetReturnCatalog))
-                return false;
-            std::size_t slot=0;
-            const bool legacyMarker=ch.insertCatalogIds.size()==1 &&
+                           armix::mixer::isWetReturnCatalog))return false;
+            const auto found=slotCounts.find(ch.id.value);
+            const auto slot=found==slotCounts.end()?std::size_t{0}:found->second;
+            const bool legacyMarker=ch.insertCatalogIds.size()==1&&
                 ch.insertCatalogIds[0]=="legacy:aux-rack";
-            for(const auto& fxRow:doc.inserts)
-                if(fxRow.channel==ch.id) {
-                    if((!doc.logicalOnly || legacyMarker) && fxRow.slot!=slot)return false;
-                    ++slot;
-                    // A malformed, otherwise SHA-correct document can claim
-                    // more FX slots than the accepted roster's catalog.
-                    // Bound-check BEFORE indexing: never allow UB on restore.
-                    if(!legacyMarker &&
-                       (fxRow.slot>=ch.insertCatalogIds.size() ||
-                        ch.insertCatalogIds[fxRow.slot]!=fxRow.catalogId.toStdString()))
-                        return false;
-                }
-            // The old four AUX are declared as legacy:aux-rack placeholders
-            // even when no plugin is installed. They are NOT vendor leases.
-            // No orphan leases, and no phantom roster FX. In particular an
-            // empty catalog cannot authorize an installed vendor processor.
-            // Logical-only references are plans, not instantiated vendor
-            // processors. A stored FX state can be saved independently per slot; the
-            // remaining catalog references are deferred until physical bind.
-            if(!legacyMarker && (doc.logicalOnly?
-                slot>ch.insertCatalogIds.size():
-                slot!=ch.insertCatalogIds.size()))return false;
+            if(!legacyMarker&&(doc.logicalOnly?
+                slot>ch.insertCatalogIds.size():slot!=ch.insertCatalogIds.size()))return false;
         }
         output=std::move(doc);
         return true;

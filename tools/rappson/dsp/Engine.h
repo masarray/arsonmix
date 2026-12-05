@@ -313,7 +313,7 @@ private:
         if(admit||time_<drain.until){
             const auto& q=admit?p:drain.last;
             const auto result=shifter_.process(voice,time_,static_cast<std::size_t>(time_)&mask,mid_,q.period,q.ratio,q.delay,
-                q.resonance,true,true,true,admit,true,true,true,nullptr,false,true,true,EpochCoherence&&advanced_,StableSourceMark&&advanced_,CompactOverlap&&advanced_);
+                q.resonance,true,true,true,admit,true,true,true,nullptr,false,true,true,false,EpochCoherence&&advanced_,StableSourceMark&&advanced_,CompactOverlap&&advanced_);
             ready=result.ready;tuned=result.sample;coverage=result.coverage;
         }
         if(mix>.0001f&&p.limited)telemetry_.limited=true;

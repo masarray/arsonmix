@@ -1,0 +1,3 @@
+# SoundPad integrated strip candidate
+Base: canonical integration #1034 2e75b16fa9832c3a0e3a3d63eeb188e9f6cc0acc; transplant of #1037 0a73b4d998a2077ca4928283beb227b075cdb638, retaining newer source continuity, late publication gates and GUI. One pinned channel-width projection with upper brushed metal rubber pads, adaptive pages and canonical SFX ChannelId fader below. No PAN, MUTE, SOLO, PFL or independent volume DSP. Native per-pad trim stays. Detached window shares state and scalar identity. Browser fixture tests are not physical audio evidence. No merge or release.
+References: RODE RODECaster Pro II SMART Pad channel and Elgato Wave Link Soundboard separate channel.

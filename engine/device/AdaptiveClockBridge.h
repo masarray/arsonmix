@@ -147,6 +147,15 @@ public:
         return accepted;
     }
 
+    // A known producer time interval with no permitted PCM is silence, not
+    // missing clock frames. Reuse the same bounded SPSC ingress; never reset
+    // FIR history or the consumer clock to represent an intentional gap.
+    int pushSilence(int frames) noexcept
+    {
+        const float* zero[]={nullptr};
+        return push(zero,1,frames);
+    }
+
     // Render-clock consumer, sample-accurate bounded streaming polyphase FIR.
     void pull (float* const* render, int outputChannels, int frames) noexcept
     {
@@ -244,7 +253,9 @@ public:
         }
         if (missing) missingOutput_.fetch_add (missing, std::memory_order_relaxed);
         if (priming) primeOutput_.fetch_add (priming, std::memory_order_relaxed);
-        outputCount_.fetch_add (static_cast<std::uint64_t> (frames), std::memory_order_relaxed);
+        // Publish priming/underflow counts for the completed interval before
+        // CONTROL may use it as startup playback proof.
+        outputCount_.fetch_add (static_cast<std::uint64_t> (frames), std::memory_order_release);
     }
 
     Status status() const noexcept
@@ -253,7 +264,7 @@ public:
         const auto w = write_.load (std::memory_order_acquire);
         const auto r = read_.load (std::memory_order_acquire);
         s.pushedFrames = w;
-        s.renderedFrames = outputCount_.load (std::memory_order_relaxed);
+        s.renderedFrames = outputCount_.load (std::memory_order_acquire);
         s.overflowFrames = lostInput_.load (std::memory_order_relaxed);
         s.underflowFrames = missingOutput_.load (std::memory_order_relaxed);
         s.primingFrames = primeOutput_.load (std::memory_order_relaxed);

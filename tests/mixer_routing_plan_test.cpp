@@ -1288,8 +1288,22 @@ static void verifyContinuousLiveEditPcm() {
             }
         });
         const int fade=static_cast<int>(std::ceil(rate*.008));
+        using Fault=DynamicNativeSessionPublisher::Fault;
+        const auto pending=host.commit(next,nextReq,2,41,41,false,fxPlan(3),
+            false,false,nullptr,nullptr,false,gone,fade,{},false,false,false,RetirementCommitMode::begin);
+        assert(pending.fault==Fault::retirementPending);
+        // Drive the production nonblocking receipt protocol from the test
+        // control thread. Sleep only here to give the separate audio thread CPU.
+        auto receipt=host.pollDeferredRetirement();
+        const auto fadeDeadline=std::chrono::steady_clock::now()+std::chrono::milliseconds(250);
+        while(receipt.fault==Fault::retirementPending&&!failed.load()&&
+              std::chrono::steady_clock::now()<fadeDeadline){
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            receipt=host.pollDeferredRetirement();
+        }
+        assert(receipt.ok());
         const auto removed=host.commit(next,nextReq,2,41,41,false,fxPlan(3),
-            false,false,nullptr,nullptr,false,gone,fade);
+            false,false,nullptr,nullptr,false,gone,fade,{},false,false,false,RetirementCommitMode::resume);
         // Wait for the actual revision receipt, not an assumed sleep duration.
         const auto until=std::chrono::steady_clock::now()+std::chrono::milliseconds(250);
         while(!newRendered.load(std::memory_order_acquire)&&!failed.load()&&

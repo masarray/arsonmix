@@ -313,21 +313,20 @@ export async function performMilestone({event,repo,api,waitForQuick=()=>sleep(50
 // rewrites branch protection or silently upgrades a FIELD preview to a FAT.
 export function planSmartMilestone(files,mode) {
   if(!['check','fast','full','resume','qualify'].includes(mode))throw Error('CI_SMART_MODE_INVALID');
-  const scope=requiredLanes(files); // same reviewed file policy as merge gate
-  // The status publisher requests nativeFull only for actual C++/graph
-  // changes. Package, native bridge, and installer changes need a Windows
-  // binary as well, even when full status does not require it.
+  const scope=requiredLanes(files); // source-integration policy
+  const qualification=requiredLanes(files,{fullQualification:true});
+  // A full binary is requested ONLY by explicit full/qualify (or direct
+  // native/field/fat commands). Fast/resume never allocate a paid runner.
   const nativeBinary=files.some(f=>
-    /^src\/|^engine\/|^CMakeLists\.txt$/.test(f) ||
+    /^src\/|^engine\/|^third_party\/arsonverb\/|^CMakeLists\.txt$/.test(f) ||
     /^integration\/.*\.(?:h|hpp|cpp)$/.test(f) ||
     /^tests\/.*\.cpp$/.test(f) ||
     /^installer\//.test(f) ||
     /^web\/(?:approved-native-bridge|approved-native-contract|bridge|monitor)\.js$/.test(f) ||
     /^scripts\/(?:package_native_windows|build_verify_windows_installer|verify_native_windows_artifact|verify_windows_spatial_fx_packaging|verify_immersib_approved_pcm_sources)\./.test(f) ||
     /^config\/immersib_approved_pcm_sources\.json$/.test(f));
-  const targets=mode==='check'?[]:
-    mode==='fast'?(nativeBinary?['field']:[]):
-    [...(scope.uiFull?['ui']:[]),...(nativeBinary?[mode==='qualify'?'fat':'native']:[])];
+  const targets=['check','fast','resume'].includes(mode)?[]:
+    [...(qualification.uiFull?['ui']:[]),...(nativeBinary?[mode==='qualify'?'fat':'native']:[])];
   return {scope,nativeBinary,targets};
 }
 
@@ -340,13 +339,18 @@ const fastJobs=[
 // Fail closed if *any* required fast lane is missing, failed, cancelled or
 // stale. Checking only the target Windows quick lane can miss UI/release reds
 // on a mixed PR and burn 30+ minutes of CI unnecessarily.
-export async function verifySmartFast({target,scope,api,waitForQuick=()=>sleep(5000),waitForRegistration=false}) {
+export async function verifySmartFast({target,scope,api,waitForQuick=(ms=5000)=>sleep(ms),waitForRegistration=false}) {
   const proof=[];
+  // Explicit QUALIFY or source-only RESUME can arrive while the exact-head fast job is still
+  // compiling portable C++ tests. Share one six-minute wait budget across
+  // all lanes, rather than multiplying timeouts or redispatching builds.
+  let remainingRecoveryWaits=36;
   for(const [key,workflow,jobName] of fastJobs) {
     if(!scope[key])continue;
     const url='/actions/workflows/'+workflow+'/runs?event=pull_request&branch='+
       encodeURIComponent(target.branch)+'&per_page=100';
-    for(let attempt=0;attempt<=12;attempt++){
+    for(let attempt=0;;attempt++){
+      const exhausted=waitForRegistration?remainingRecoveryWaits===0:attempt===12;
       const body=await api(url);
       if(!Array.isArray(body?.workflow_runs))throw Error('CI_SMART_FAST_RUNS_INVALID');
       const exact=body.workflow_runs.filter(r=>r.head_sha===target.sha &&
@@ -354,11 +358,11 @@ export async function verifySmartFast({target,scope,api,waitForQuick=()=>sleep(5
         (r.path===undefined ||
           r.path.split('@',1)[0]==='.github/workflows/'+workflow))
         .sort((a,b)=>b.id-a.id)[0];
-      if(!exact&&(!waitForRegistration||attempt===12))throw Error('CI_SMART_FAST_MISSING: '+key+' '+target.sha);
+      if(!exact&&(!waitForRegistration||exhausted))throw Error('CI_SMART_FAST_MISSING: '+key+' '+target.sha);
       const jobs=exact?(await api('/actions/runs/'+exact.id+'/jobs?per_page=100'))?.jobs:[];
       if(!Array.isArray(jobs))throw Error('CI_SMART_FAST_JOBS_INVALID: '+key);
       const job=jobs.filter(j=>j.name===jobName);
-      if(job.length>1||(!job.length&&(!waitForRegistration||attempt===12||exact?.status==='completed')))
+      if(job.length>1||(!job.length&&(!waitForRegistration||exhausted||exact?.status==='completed')))
         throw Error('CI_SMART_FAST_JOB_MISSING: '+key);
       if(job[0]?.conclusion==='success'){
         proof.push({lane:key,run:exact.id,job:jobName});
@@ -366,8 +370,9 @@ export async function verifySmartFast({target,scope,api,waitForQuick=()=>sleep(5
       }
       if(job[0]?.conclusion)
         throw Error('CI_SMART_FAST_FAILED: '+key+' '+job[0].conclusion);
-      if(attempt===12)throw Error('CI_SMART_FAST_PENDING: '+key);
-      await waitForQuick();
+      if(exhausted)throw Error('CI_SMART_FAST_PENDING: '+key);
+      if(waitForRegistration)--remainingRecoveryWaits;
+      await waitForQuick(waitForRegistration?10000:5000);
       // A pushed commit during verification invalidates all earlier proof.
       const current=await api('/pulls/'+target.number);
       if(current?.head?.sha!==target.sha)throw Error('CI_STALE_SHA');
@@ -377,7 +382,7 @@ export async function verifySmartFast({target,scope,api,waitForQuick=()=>sleep(5
 }
 
 export async function performSmartMilestone({event,repo,api,
-  waitForQuick=()=>sleep(5000)}) {
+  waitForQuick=(ms=5000)=>sleep(ms)}) {
   if(!isTrustedOwnerComment(event,repo))throw Error('CI_OWNER_ONLY');
   const target=validateMilestone(event,repo,
     await api('/pulls/'+event.issue.number));

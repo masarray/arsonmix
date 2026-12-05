@@ -1,0 +1,119 @@
+name: Runtime FX mailbox real process isolation
+on:
+  pull_request:
+    paths:
+      - 'engine/core/RuntimeFxMailbox.h'
+      - 'engine/core/RuntimeFxProcessWin.h'
+      - 'src/RuntimeVst3Process.h'
+      - 'src/RuntimeVst3GraphProcessor.h'
+      - 'src/NativeMixerSessionFxRestore.h'
+      - 'src/RuntimeVst3SessionRestoreBatch.h'
+      - 'src/NativeFxParameterHotkey.h'
+      - 'engine/core/LiveChannelFxGraph.h'
+      - 'engine/core/DynamicChannelFxLeaseBank.h'
+      - 'engine/core/StereoLatencyDelay.h'
+      - 'tests/runtime_vst3_process/**'
+      - 'tests/runtime_fx_mailbox/**'
+      - '.github/workflows/runtime-fx-mailbox.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  process-boundary:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: cmake -S tests/runtime_fx_mailbox -B build/runtime-fx-mailbox -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build build/runtime-fx-mailbox --config Release --parallel
+      - run: ctest --test-dir build/runtime-fx-mailbox -C Release --output-on-failure --repeat until-fail:10
+  real-vst3-worker:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: juce-framework/JUCE
+          ref: 91ad83ae34a81e0833b1a2b0866f54846370ae53
+          path: third_party/JUCE
+          persist-credentials: false
+      - name: Apply same WaveShell host correction as the product
+        run: python scripts/patch_juce_vst3_waveshell.py --juce-root third_party/JUCE
+      - name: Restore scoped C/C++ compilation cache
+        id: compiler-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/arsonmix-runtime-sccache
+          key: runtime-vst3-sccache-v1-${{ runner.os }}-${{ runner.arch }}-91ad83ae-${{ github.sha }}
+          restore-keys: |
+            runtime-vst3-sccache-v1-${{ runner.os }}-${{ runner.arch }}-91ad83ae-
+      - name: Configure and compile scoped VST3 with bounded MSVC parallelism
+        shell: pwsh
+        env:
+          SCCACHE_DIR: ${{ runner.temp }}/arsonmix-runtime-sccache
+          SCCACHE_CACHE_SIZE: 512M
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$vs) { throw 'MSVC x64 toolchain missing' }
+          Import-Module (Join-Path $vs 'Common7/Tools/Microsoft.VisualStudio.DevShell.dll')
+          Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
+          $cores = [Environment]::ProcessorCount
+          $ramGiB = (Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB
+          $jobs = [Math]::Max(1,[Math]::Min(4,[Math]::Min($cores,[Math]::Floor($ramGiB / 3))))
+          $env:CMAKE_BUILD_PARALLEL_LEVEL = "$jobs"
+          Write-Host "BUILD_BUDGET: $cores logical cores, $([Math]::Round($ramGiB,1)) GiB, $jobs compiler jobs"
+          $archive = Join-Path $env:RUNNER_TEMP 'sccache-v0.20.1.zip'
+          $folder = Join-Path $env:RUNNER_TEMP 'arsonmix-sccache-tool'
+          $launcher = @()
+          try {
+            Invoke-WebRequest -Uri 'https://github.com/mozilla/sccache/releases/download/v0.20.1/sccache-v0.20.1-x86_64-pc-windows-msvc.zip' -OutFile $archive -TimeoutSec 30
+          } catch {
+            Remove-Item -LiteralPath $archive -Force -ErrorAction SilentlyContinue
+            Write-Warning 'Compiler cache download unavailable; compiling all sources with Ninja/MSVC'
+          }
+          if (Test-Path $archive) {
+            $digest = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($digest -ne 'ca500a01139e9af8d5f5a5e69b6a0dd941ed79ed3399a91cc35bba484fe732fa') {
+              throw 'SCCACHE_ARCHIVE_DIGEST_MISMATCH'
+            }
+            Expand-Archive -LiteralPath $archive -DestinationPath $folder
+            $exe = @(Get-ChildItem -LiteralPath $folder -Filter sccache.exe -File -Recurse)
+            if ($exe.Count -ne 1) { throw 'SCCACHE_BINARY_MISSING_OR_AMBIGUOUS' }
+            $cache = $exe[0].FullName
+            & $cache --version
+            if ($LASTEXITCODE) { throw 'SCCACHE_VERSION_FAILED' }
+            $launcher = @("-DCMAKE_C_COMPILER_LAUNCHER=$cache","-DCMAKE_CXX_COMPILER_LAUNCHER=$cache")
+          }
+          $timer = [Diagnostics.Stopwatch]::StartNew()
+          cmake -S tests/runtime_vst3_process -B build/runtime-vst3 -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl -DCMAKE_POLICY_DEFAULT_CMP0141=NEW -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded "-DJUCE_ROOT=${{ github.workspace }}/third_party/JUCE" @launcher
+          if ($LASTEXITCODE) { throw 'SCOPED_CONFIGURE_FAILED' }
+          Write-Host "SCOPED_CONFIGURE_SECONDS=$($timer.Elapsed.TotalSeconds)"
+          $timer.Restart()
+          cmake --build build/runtime-vst3 --config Release --target runtime_vst3_process_test --parallel $jobs
+          if ($LASTEXITCODE) { throw 'SCOPED_COMPILE_FAILED' }
+          Write-Host "SCOPED_COMPILE_SECONDS=$($timer.Elapsed.TotalSeconds)"
+          if ($cache) {
+            & $cache --show-stats
+            & $cache --stop-server
+          }
+      # Preserve successful numeric OFF/ON and worker receipt evidence in CI.
+      # This changes reporting only; the same scoped test/repeat policy runs.
+      - name: Run real VST3 regression and publish numerical profiling evidence
+        run: ctest --test-dir build/runtime-vst3 -C Release --output-on-failure --repeat until-fail:3 --verbose
+      - name: Save verified compilation cache
+        if: steps.compiler-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/arsonmix-runtime-sccache
+          key: runtime-vst3-sccache-v1-${{ runner.os }}-${{ runner.arch }}-91ad83ae-${{ github.sha }}

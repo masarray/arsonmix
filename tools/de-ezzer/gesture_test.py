@@ -106,8 +106,12 @@ with sync_playwright() as pw:
           peer.remove();return result;
         }""", state)
     assert chrome_parity('off')
-    assert page.locator('[data-power]').bounding_box()['width'] == 26
+    assert page.locator('[data-power]').bounding_box()['width'] == 24
     assert page.locator('[data-close]').bounding_box()['width'] == 24
+    assert page.locator('[data-power]').bounding_box()['height'] == page.locator('[data-close]').bounding_box()['height'] == 24
+    p=page.locator('[data-power]').bounding_box();c=page.locator('[data-close]').bounding_box()
+    assert abs(c['x']-p['x']-p['width']-4)<.5 and abs(c['y']-p['y'])<.5,(p,c)
+    assert page.locator('[data-power]').evaluate("e=>getComputedStyle(e).borderRadius") == page.locator('[data-close]').evaluate("e=>getComputedStyle(e).borderRadius") == "4px"
     assert page.locator('.knobs output').first.evaluate('(e)=>getComputedStyle(e,"::after").pointerEvents') == 'none'
     box = dial.bounding_box(); x=box['x']+box['width']/2; y=box['y']+box['height']/2
     page.mouse.move(x,y);page.mouse.down();page.mouse.move(x,y-32)
@@ -156,7 +160,9 @@ with sync_playwright() as pw:
     page.wait_for_timeout(70)
     page.evaluate('''()=>{const req=events.filter(p=>p.action==='nativeDeEzzerSnapshot').at(-1);s={...s,frames:String(BigInt(s.frames)+2400n),observation:{inputDb:[-55,-30,-12,-20,-41],wetDb:[-56,-32,-20,-25,-42],essDb:-20,sidechainDb:-16,deltaDb:-24}};listeners.arMixBuiltinDeEzzerSnapshot({...req,ok:true,snapshot:s});}''')
     assert page.locator('[data-ess]').inner_text()=='-20.0'
-    assert 'Wet -20.0 dBFS' in page.locator('.band').nth(2).get_attribute('title')
+    band=page.locator('.band').nth(2)
+    assert 'Wet -20.0 dBFS' in (band.get_attribute('aria-description') or '')
+    assert band.get_attribute('title') is None, 'visual tooltip must not return'
     assert page.locator('[data-analysis-status]').inner_text()=='Measured · pre rack bypass'
     assert page.locator('[data-history] i').last.evaluate('(e)=>parseFloat(e.style.height)>0')
     assert page.locator('[data-cue="Ess"]').is_disabled()

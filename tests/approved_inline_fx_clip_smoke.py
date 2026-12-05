@@ -18,7 +18,7 @@ SIX=(
     ("ArSonMixGraphicEq31","#mxNativeGeq31",1430),
     ("ArSonMixNativeHarmony","#mxNativeHarmony",800),
     ("ArSonMixNativeVocalThrow","#mxNativeVocalThrow",778),
-    ("ArSonMixNativeSonKu","#mxNativeSonKu",790),
+    ("ArSonMixNativeSonKu","#mxNativeSonKu",900),
 )
 BACKEND="""(()=>{
     const listeners=new Map();

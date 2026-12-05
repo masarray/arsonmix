@@ -1,4 +1,4 @@
-"""V6 contextual readability audit: DOM-computed ink on approved silver cap.
+"""V6 contextual readability audit: DOM-computed ink on approved glass bank face.
 
 Actual canonical/public/PNG pages in headless Chromium; verifies:
 - Arrow SVG not white on silver; high contrast in OFF and :active
@@ -8,7 +8,7 @@ Actual canonical/public/PNG pages in headless Chromium; verifies:
 - Original PNG MUTE/SOLO/PFL remains outside this styling
 """
 from pathlib import Path
-import subprocess, sys, tempfile
+import re, subprocess, sys, tempfile
 from playwright.sync_api import sync_playwright
 from approved_publication_fixture import published_console
 
@@ -33,22 +33,42 @@ def verify(page,label,path):
         return button.evaluate("""el=>{
           const svg=el.querySelector('svg'),p=svg.querySelector('path');
           const ir=svg.getBoundingClientRect(),r=el.getBoundingClientRect();
-          const style=getComputedStyle(el),ink=getComputedStyle(p);
+          const style=getComputedStyle(el),ink=getComputedStyle(p),paint=getComputedStyle(el,'::after');
           return {fill:ink.fill,stroke:ink.stroke,strokeWidth:ink.strokeWidth,
             d:p.getAttribute('d'),w:r.width,h:r.height,x:r.x,y:r.y,
             svgW:ir.width,svgH:ir.height,dx:ir.x+ir.width/2-r.x-r.width/2,
             dy:ir.y+ir.height/2-r.y-r.height/2,
-            face:style.backgroundColor,transform:style.transform};
+            face:paint.backgroundColor,coat:paint.backgroundImage,hitFace:style.backgroundColor,
+            travel:parseFloat(style.getPropertyValue('--glass-travel')),transform:style.transform};
         }""")
+    def rgba(value):
+        match=re.fullmatch(r"rgba?\(([^)]+)\)",value)
+        assert match,value
+        parts=[float(v) for v in match[1].split(",")]
+        assert len(parts) in (3,4),value
+        return parts if len(parts)==4 else parts+[1.0]
     def hexrgb(rgb):
-        return "".join(f"{int(v):02x}" for v in rgb[4:-1].split(","))
+        return "#"+"".join(f"{round(v):02x}" for v in rgb[:3])
+    def assert_painted_contrast(state):
+        base=rgba(state["face"])
+        assert base[3]==1 and rgba(state["hitFace"])[3]==0,state
+        stops=re.findall(r"rgba?\([^)]+\)",state["coat"])
+        assert state["coat"].startswith("linear-gradient(") and len(stops)==2,state
+        # The V6 coat is a two-stop translucent gradient on an opaque face.
+        # Check both painted endpoints, not the transparent semantic hitbox.
+        ink=hexrgb(rgba(state["stroke"]))
+        for stop in stops:
+            color=rgba(stop)
+            painted=[color[i]*color[3]+base[i]*(1-color[3]) for i in range(3)]
+            assert contrast(ink,hexrgb(painted))>=3,(label,state,painted)
     page.mouse.move(10,100)
     for key,d in (("bankPrev","M15 5L8 12l7 7"),("bankNext","M9 5l7 7-7 7")):
         result=arrow_state(page.locator("#"+key))
         assert result["fill"]=="none" and result["strokeWidth"]=="2.5px",(label,key,result)
         assert result["d"]==d and result["svgW"]==result["svgH"]==18,(label,key,result)
         assert result["w"]==result["h"]==28 and abs(result["dx"])<=.5 and abs(result["dy"])<=.5,(label,key,result)
-        assert contrast(hexrgb(result["stroke"]),hexrgb(result["face"]))>=3,(label,key,result)
+        assert result["travel"]==0,(label,key,result)
+        assert_painted_contrast(result)
     # Retain the dialog and semantic matrix contrast budgets independently.
     assert contrast("#263b43","#a3a6a7")>=4.5
     assert contrast("#194b3d","#a3a6a7")>=3.0
@@ -62,12 +82,16 @@ def verify(page,label,path):
     page.mouse.down()
     held=arrow_state(next_btn)
     assert held["stroke"]=="rgb(255, 255, 255)" and held["face"]=="rgb(65, 103, 118)",(label,held)
-    assert held["transform"]=="none",(label,held)
+    assert held["transform"]=="none" and held["travel"]==2,(label,held)
+    assert abs(held["dx"])<=.5 and abs(held["dy"]-held["travel"])<=.5,(label,held)
+    assert_painted_contrast(held)
     page.mouse.up()
     page.mouse.move(10,100)
     assert bank.input_value()!=initial,(label,"next bank did not change")
     released=arrow_state(next_btn)
     assert released["stroke"]=="rgb(224, 243, 250)" and released["face"]=="rgb(35, 62, 76)",(label,released)
+    assert released["travel"]==0,(label,released)
+    assert_painted_contrast(released)
     after=next_btn.bounding_box()
     assert all(abs(before[k]-after[k])<.5 for k in ("x","y","width","height")),(label,before,after)
     page.locator("#bankPrev").click()

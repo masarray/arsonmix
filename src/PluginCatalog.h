@@ -118,8 +118,14 @@ public:
         if (! folder.isDirectory() || folder.hasFileExtension (".vst3"))
             return "Choose a folder containing VST3 plug-ins.";
         const auto path = folder.getFullPathName();
-        if (! defaultFolders_.contains (path, !juce::File::areFileNamesCaseSensitive())
-            && ! customFolders_.contains (path, !juce::File::areFileNamesCaseSensitive()))
+        const auto ignoreCase = !juce::File::areFileNamesCaseSensitive();
+        if (defaultFolders_.contains (path, ignoreCase))
+        {
+            const auto error = setSystemDirectoryEnabled (path, true);
+            if (error.isNotEmpty()) return error;
+            if (busy()) return "Wait for the current VST3 scan to finish.";
+        }
+        else if (! customFolders_.contains (path, ignoreCase))
         {
             customFolders_.add (path);
             if (! save())
@@ -135,17 +141,60 @@ public:
     juce::String removeDirectory (const juce::String& path)
     {
         if (busy()) return "Wait for the current VST3 scan to finish.";
-        const auto index = customFolders_.indexOf (path);
+        const auto index = customFolders_.indexOf (path, !juce::File::areFileNamesCaseSensitive());
         if (index < 0 || defaultFolders_.contains (path, !juce::File::areFileNamesCaseSensitive()))
             return "Only a registered custom scan folder can be removed.";
+        const auto registeredPath = customFolders_[index];
         customFolders_.remove (index);
         if (! save())
         {
-            customFolders_.insert (index, path);
+            customFolders_.insert (index, registeredPath);
             return "Could not save the scan folder settings.";
         }
         // Removal changes future scan scope. Existing rack, catalog and
         // favorite identities remain valid while the actual modules exist.
+        if (onChanged) onChanged();
+        return {};
+    }
+
+    // System paths are discovered by JUCE; only explicit exclusions are
+    // persisted. Older catalogs with no exclusions retain their former scope.
+    juce::String setSystemDirectoryEnabled (const juce::String& path, bool enabled)
+    {
+        if (busy()) return "Wait for the current VST3 scan to finish.";
+        const auto ignoreCase = !juce::File::areFileNamesCaseSensitive();
+        const auto systemIndex = defaultFolders_.indexOf (path, ignoreCase);
+        if (systemIndex < 0) return "Unknown system scan folder.";
+        const auto canonical = defaultFolders_[systemIndex];
+        const auto index = disabledSystemFolders_.indexOf (canonical, ignoreCase);
+        if ((index < 0) == enabled) { if (onChanged) onChanged(); return {}; }
+        const auto previous = disabledSystemFolders_;
+        if (enabled) disabledSystemFolders_.remove (index);
+        else disabledSystemFolders_.add (canonical);
+        if (! save())
+        {
+            disabledSystemFolders_ = previous;
+            return "Could not save the scan folder settings.";
+        }
+        if (onChanged) onChanged();
+        return {};
+    }
+
+    juce::String restoreScanDirectories()
+    {
+        if (busy()) return "Wait for the current VST3 scan to finish.";
+        const auto previousCustom = customFolders_;
+        const auto previousDisabled = disabledSystemFolders_;
+        customFolders_.clear();
+        disabledSystemFolders_.clear();
+        if (! save())
+        {
+            customFolders_ = previousCustom;
+            disabledSystemFolders_ = previousDisabled;
+            return "Could not save the scan folder settings.";
+        }
+        // Only future scan scope changes. No file, descriptor, favorite,
+        // active processor or rack is touched.
         if (onChanged) onChanged();
         return {};
     }
@@ -160,9 +209,13 @@ public:
 
     void scanDefaults()
     {
-        auto paths = defaultFolders_;
+        juce::StringArray paths;
+        const auto ignoreCase = !juce::File::areFileNamesCaseSensitive();
+        for (const auto& path : defaultFolders_)
+            if (! disabledSystemFolders_.contains (path, ignoreCase)) paths.add (path);
         for (const auto& path : customFolders_)
-            paths.addIfNotAlreadyThere (path, !juce::File::areFileNamesCaseSensitive());
+            if (! defaultFolders_.contains (path, ignoreCase))
+                paths.addIfNotAlreadyThere (path, ignoreCase);
         scan (paths);
     }
 
@@ -227,18 +280,21 @@ public:
             list.add (entry.toVar());
         o->setProperty ("items", juce::var (list));
         juce::Array<juce::var> folders;
-        const auto addFolder = [&folders] (const juce::String& path, bool custom)
+        const auto addFolder = [&folders] (const juce::String& path, bool custom, bool enabled)
         {
             auto row = std::make_unique<juce::DynamicObject>();
             row->setProperty ("path", path);
             row->setProperty ("custom", custom);
+            row->setProperty ("enabled", enabled);
             row->setProperty ("available", juce::File (path).isDirectory());
             folders.add (juce::var (row.release()));
         };
-        for (const auto& path : defaultFolders_) addFolder (path, false);
+        for (const auto& path : defaultFolders_)
+            addFolder (path, false, !disabledSystemFolders_.contains (
+                path, !juce::File::areFileNamesCaseSensitive()));
         for (const auto& path : customFolders_)
             if (! defaultFolders_.contains (path, !juce::File::areFileNamesCaseSensitive()))
-                addFolder (path, true);
+                addFolder (path, true, true);
         o->setProperty ("scanPaths", juce::var (folders));
         o->setProperty ("scanning", busy());
         o->setProperty ("message", scanMessage_);
@@ -550,6 +606,15 @@ private:
                 if (juce::File::isAbsolutePath (path))
                     customFolders_.addIfNotAlreadyThere (path, !juce::File::areFileNamesCaseSensitive());
             }
+        const auto storedDisabled = json.getProperty ("disabledSystemFolders", {});
+        if (auto* disabled = storedDisabled.getArray())
+            for (const auto& item : *disabled)
+            {
+                const auto ignoreCase = !juce::File::areFileNamesCaseSensitive();
+                const auto index = defaultFolders_.indexOf (item.toString(), ignoreCase);
+                if (index >= 0)
+                    disabledSystemFolders_.addIfNotAlreadyThere (defaultFolders_[index], ignoreCase);
+            }
         const auto storedFactoryFavorites = json.getProperty ("factoryFavorites", {});
         if (auto* favorites = storedFactoryFavorites.getArray())
             for (const auto& id : *favorites)
@@ -579,6 +644,9 @@ private:
         o->setProperty ("schemaVersion", 1);
         o->setProperty ("items", juce::var (list));
         o->setProperty ("folders", juce::var (folders));
+        juce::Array<juce::var> disabled;
+        for (const auto& path : disabledSystemFolders_) disabled.add (path);
+        o->setProperty ("disabledSystemFolders", juce::var (disabled));
         juce::Array<juce::var> factoryFav;
         for (const auto& id : factoryFavorites_) factoryFav.add (id);
         o->setProperty ("factoryFavorites", juce::var (factoryFav));
@@ -588,7 +656,7 @@ private:
 
     juce::File dataFolder_;
     std::vector<CatalogEntry> entries_;
-    juce::StringArray defaultFolders_, customFolders_, factoryFavorites_;
+    juce::StringArray defaultFolders_, customFolders_, disabledSystemFolders_, factoryFavorites_;
     std::atomic<bool> alive_ { true }, scanning_ { false };
     std::shared_ptr<std::atomic<bool>> lifetime_ = std::make_shared<std::atomic<bool>> (true);
     mutable juce::CriticalSection progressLock_;

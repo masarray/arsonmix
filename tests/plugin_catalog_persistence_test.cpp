@@ -20,6 +20,21 @@ static bool customPath(const PluginCatalog& catalog,const juce::String& path,boo
                    bool(row.getProperty("available",false))==available;
     return false;
 }
+static juce::String systemPath(const PluginCatalog& catalog) {
+    const auto snapshot=catalog.snapshot();
+    const auto rows=snapshot.getProperty("scanPaths",{});
+    for(const auto& row:*rows.getArray())
+        if(!bool(row.getProperty("custom",false))) return row.getProperty("path",{}).toString();
+    return {};
+}
+static bool systemEnabled(const PluginCatalog& catalog,const juce::String& path) {
+    const auto snapshot=catalog.snapshot();
+    const auto rows=snapshot.getProperty("scanPaths",{});
+    for(const auto& row:*rows.getArray())
+        if(row.getProperty("path",{}).toString()==path)
+            return bool(row.getProperty("enabled",false));
+    assert(false);return false;
+}
 static void waitForScan(PluginCatalog& catalog) {
     const auto until=juce::Time::getMillisecondCounter()+10000u;
     while(catalog.busy()&&juce::Time::getMillisecondCounter()<until)
@@ -74,9 +89,16 @@ int main(){
         catalog.onChanged=nullptr;
         assert(catalog.setFavorite(original,true));
         assert(catalog.entries().front().favorite);
+        const auto system=systemPath(catalog);
+        assert(system.isNotEmpty()&&systemEnabled(catalog,system));
+        assert(catalog.setSystemDirectoryEnabled(system,false).isEmpty());
+        assert(!systemEnabled(catalog,system));
+        assert(catalog.setSystemDirectoryEnabled(folder.getFullPathName(),false).isNotEmpty());
     }
     {
         PluginCatalog catalog(studio); // restart: same native persisted folder
+        const auto system=systemPath(catalog);
+        assert(system.isNotEmpty()&&!systemEnabled(catalog,system));
         assert(customPath(catalog,folder.getFullPathName()));
         assert(catalog.entries().size()==1&&catalog.entries().front().key()==cached.key());
         assert(catalog.removeDirectory(second.getFullPathName()).isNotEmpty());
@@ -97,6 +119,10 @@ int main(){
         assert(customPath(catalog,folder.getFullPathName()));
         assert(catalog.addDirectory(second).isNotEmpty());
         assert(!customPath(catalog,second.getFullPathName())&&!catalog.busy());
+        assert(catalog.setSystemDirectoryEnabled(system,true).isNotEmpty());
+        assert(!systemEnabled(catalog,system));
+        assert(catalog.restoreScanDirectories().isNotEmpty());
+        assert(customPath(catalog,folder.getFullPathName())&&!systemEnabled(catalog,system));
         assert(file.deleteRecursively());
         assert(backup.moveFileTo(file));
         assert(catalog.setFavorite(cached.key(),false));
@@ -104,12 +130,19 @@ int main(){
         assert(catalog.removeDirectory(folder.getFullPathName()).isEmpty());
         assert(!customPath(catalog,folder.getFullPathName()));
         assert(catalog.entries().size()==1&&folder.isDirectory());
+        assert(catalog.addDirectory(folder).isEmpty());
+        waitForScan(catalog);
+        assert(catalog.restoreScanDirectories().isEmpty());
+        assert(!customPath(catalog,folder.getFullPathName())&&systemEnabled(catalog,system));
+        assert(catalog.entries().size()==1&&catalog.entries().front().key()==cached.key());
+        assert(folder.isDirectory());
     }
     {
         PluginCatalog catalog(studio);
         assert(!customPath(catalog,folder.getFullPathName()));
         assert(catalog.entries().size()==1&&catalog.entries().front().key()==cached.key());
         assert(!catalog.entries().front().favorite);
+        assert(systemEnabled(catalog,systemPath(catalog)));
     }
     assert(root.deleteRecursively());
     std::cout<<"PASS: real native chained scan retirement, scan-folder persistence, favorite rollback and restart\n";

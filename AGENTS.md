@@ -1,4 +1,6 @@
 # ArSonMix — SINGLE APPROVED GUI: /preview/
+
+**BINDING OWNER FAST INTEGRATION POLICY — 5 Dec 2026:** Routine source development and integration use exact-head scoped FAST CI only. `check`, `fast`, `resume` verify existing quick checks; none dispatch Windows/Chromium. On PR and ordinary main native push, no automatic full Windows build/CTest or FIELD packaging. Explicit `field` is for a requested testable executable; `native`, `full`, `qualify`, `fat`, `ui` are deliberate owner-authorized qualification only. Merge source after true fast gate, do not wait for binary/physical FAT. Explicit official release and Pages publication safeguards stay independent and must pass before distribution. Do not reinterpret a cancelled optional Windows job as a failed source check. This supersedes conflicting historical instructions below. See [Smart CI runbook](docs/SMART_CI_RUNNER_WORKFLOW.md).
 **BINDING OWNER CORRECTION 2026-11-04 — overrides prior incorrect /preview-v2/ target.**
 
 <!-- ARSONMIX_FX_FREEZE_20261127 -->
@@ -14,6 +16,14 @@
 
 **ONLY approved/public/product GUI: https://masarray.github.io/arsonmix/preview/**. There must be ONE public preview, ONE actual rendered GUI, and ONE native Windows GUI. **/preview-v2/ is rejected**: do not display, promote, publish or base native design on it as a separate UI. Do not substitute another console from `web/index.html`, `web/mixer-layout.js`, `web/console-native.html`, PR #278 or old M3/V48 mock. **The JUCE ENGINE must stitch into the EXACT approved /preview/ GUI**, never redesign it.
 
+
+<!-- ARSONMIX_HARDWARE_VISUAL_LANGUAGE_20261202 -->
+## Binding owner visual language — hardware realism (2 Dec 2026)
+
+**Owner-selected 8D-SonKu V12 (2 Dec 2026):** use the exact approved local V12 design, normal titlebar typography (no Story Script/Allison), original V12 assets, stable depth-sorted sprites, and native ACK/readback; see [V12 visual baseline](docs/SONKU_V12_APPROVED_GUI_20261202.md). KeyControl V6.1 is the product-wide aesthetic reference for future work, not permission to modify already accepted components.
+
+Read [Hardware visual and interaction contract](docs/ARSONMIX_HARDWARE_VISUAL_CONTRACT.md) before any GUI work. The approved SoundPad, dark-brushed MIDI Manager/Quick Learn, existing mixer hardware and KeyControl RESET are material references, not permission to redesign accepted controls. One shared close component, Lucide SVG icons centered in their own hitboxes, and real owned modeless desktop windows where external overlap is expected. Preserve accepted DSP/GUI and compact information density. Require actual assembled browser screenshots and interaction assertions for changed UI; desktop overlap requires native Windows evidence, not a DOM screenshot. No alternate public renderer or blanket reskin.
+<!-- END_ARSONMIX_HARDWARE_VISUAL_LANGUAGE_20261202 -->
 
 ## REQUIRED owner-facing completion message — every task, every ChatGPT thread (2026-11-18)
 

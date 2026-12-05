@@ -81,13 +81,19 @@ public:
     static bool desired(const juce::AudioProcessorParameter& p,
                         const juce::String& operation,float& next) {
         if(!operationAllowed(p,operation))return false;
-        const float before=p.getValue();
+        return desiredNormalized(p.getValue(),p.getNumSteps(),p.isDiscrete(),operation,next);
+    }
+    // Same normalized policy for a verified out-of-process vendor receipt.
+    static bool desiredNormalized(float before,int n,bool discrete,
+                                  const juce::String& operation,float& next) {
+        const bool toggle=discrete&&n==2;
+        if(toggle?operation!="SET_FX_PARAM_TOGGLE":
+           (operation!="SET_FX_PARAM_UP"&&operation!="SET_FX_PARAM_DOWN"))return false;
         if(!std::isfinite(before)||before<0.f||before>1.f)return false;
         if(operation=="SET_FX_PARAM_TOGGLE")
             next=before>=0.5f?0.f:1.f;
         else {
-            const int n=p.getNumSteps();
-            const float step=p.isDiscrete()&&n>2 && n<100000?
+            const float step=discrete&&n>2 && n<100000?
                 1.f/static_cast<float>(n-1):0.05f;
             next=std::clamp(before+(operation=="SET_FX_PARAM_UP"?step:-step),0.f,1.f);
         }

@@ -1,9 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include <bit>
+#include <atomic>
 #include <cstdint>
 
 namespace armix::rt {
+// Device lifecycle is not permission to re-enter a quarantined vendor.
+// The caller owns a stopped device/retired audio callback, never an RT block.
+// A returned exception latches just this exact owner and the caller may
+// continue with other slots; a permanent vendor hang still requires IPC.
+template<class Prepare>
+bool prepareUnlessQuarantined(std::atomic<bool>& fault,Prepare&& prepare) noexcept {
+    if(fault.load(std::memory_order_acquire))return false;
+    try {prepare();return true;}
+    catch(...){fault.store(true,std::memory_order_release);return false;}
+}
+
 // Policy is prepared from explicit processor capability, never name, cost,
 // zero input, reported tail length, or vendor metadata alone.
 enum class FxIdleCapability : std::uint8_t { conservative, exactNative, qualifiedTail };
@@ -18,6 +30,19 @@ constexpr FxRenderAction chooseFxRenderAction(FxIdleCapability capability,
     if(capability==FxIdleCapability::exactNative)return FxRenderAction::probeExact;
     if(capability==FxIdleCapability::qualifiedTail)return FxRenderAction::probeTail;
     return FxRenderAction::process;
+}
+// Untrusted PCM boundary. Inspect exponent bits so fast-math/FTZ cannot
+// optimize away detection of NaN or infinity. Finite subnormals are valid.
+constexpr bool finitePcmSample(float sample) noexcept {
+    return (std::bit_cast<std::uint32_t>(sample)&0x7f800000u)!=0x7f800000u;
+}
+constexpr float finitePcmOrZero(float sample) noexcept {
+    return finitePcmSample(sample)?sample:0.f;
+}
+inline bool finiteStereo(const float* l,const float* r,int n) noexcept {
+    for(int i=0;i<n;++i)
+        if(!finitePcmSample(l[i])||!finitePcmSample(r[i]))return false;
+    return true;
 }
 // Sampled diagnostic evidence only. Never grant sleep from this observation.
 // Signed zero is silent; subnormal, NaN and infinity are never silent, even

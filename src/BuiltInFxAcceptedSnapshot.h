@@ -5,6 +5,7 @@
 #include "../engine/builtin_fx/GraphicEq31Processor.h"
 #include "../engine/builtin_fx/ChannelCompressorProcessor.h"
 #include "../engine/builtin_fx/ChannelHarmonyProcessor.h"
+#include "../engine/builtin_fx/harmony_v2/HarmonyV2Processor.h"
 #include "../engine/builtin_fx/VocalThrowProcessor.h"
 #include "../engine/builtin_fx/DeEzzerProcessor.h"
 #include "../engine/builtin_fx/EnhancerProcessor.h"
@@ -43,6 +44,10 @@ struct BuiltInFxAcceptedSnapshot final {
             const auto* comp=dynamic_cast<armix::builtin_fx::ChannelCompressorProcessor*>(p);
             return comp&&comp->isReady();
         }
+        if(catalog==arsonmix::harmony_v2::HarmonyV2Processor::catalogIdentity){
+            const auto* fx=dynamic_cast<arsonmix::harmony_v2::HarmonyV2Processor*>(p);
+            return fx&&fx->isReady();
+        }
         if(catalog==armix::builtin_fx::ChannelHarmonyProcessor::catalogIdentity) {
             const auto* harmony=dynamic_cast<armix::builtin_fx::ChannelHarmonyProcessor*>(p);
             return harmony&&harmony->isReady();
@@ -65,6 +70,11 @@ struct BuiltInFxAcceptedSnapshot final {
     static juce::var acceptedSettings(juce::AudioProcessor* p,
                                       const juce::String& catalog) {
         if(!matchesReady(p,catalog))return {};
+        if(catalog==arsonmix::harmony_v2::HarmonyV2Processor::catalogIdentity){
+            const auto* fx=static_cast<arsonmix::harmony_v2::HarmonyV2Processor*>(p);
+            if(!fx->stateSnapshotQuiescent())return {};
+            return arsonmix::harmony_v2::PortablePreset::encode(fx->values());
+        }
         if(catalog==armix::builtin_fx::AntiNoizProcessor::catalogIdentity)
             return armix::builtin_fx::AntiNoizNativeBinding::settings(
                 static_cast<armix::builtin_fx::AntiNoizProcessor*>(p)->acceptedSettings());

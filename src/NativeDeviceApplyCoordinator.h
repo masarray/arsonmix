@@ -350,7 +350,7 @@ public:
           const juce::String& backend,
           const juce::AudioDeviceManager::AudioDeviceSetup& setup,
           bool resetDefaults,const RecordPhase& record) {
-        if(manager.getCurrentAudioDeviceType()==backend&&!resetDefaults) {
+        if(manager.getCurrentAudioDeviceType()==backend&&!resetDefaults&&manager.getCurrentAudioDevice()) {
             if(auto* device=manager.getCurrentAudioDevice();device&&!device->isOpen())
                 manager.closeAudioDevice();
             return manager.setAudioDeviceSetup(setup,true);
@@ -380,6 +380,22 @@ public:
     }
 
     using BindingMode=DeviceBindingMode;
+
+    // A verified explicit driver selection and a MAIN pin mapping are separate
+    // decisions. A missing MAIN must not reopen the previous driver merely
+    // because the previous graph was playable. Other restore failures on a
+    // formerly live mixer still take the existing verified rollback path.
+    static bool retainDeviceForRemap(BindingMode mode,bool authorized,
+            bool retained,bool previouslyBound,const juce::String& error) {
+        if(mode==BindingMode::exact || !authorized || !retained)return false;
+        return !previouslyBound ||
+            error=="NEEDS_REMAP: saved MAIN pair unavailable on the active playback pins" ||
+            error=="NEEDS_REMAP: MAIN does not match the verified playback pair" ||
+            error=="NEEDS_REMAP: logical MAIN/MONITOR or conflicting output references" ||
+            error=="NEEDS_REMAP: explicit logical MAIN pair is not uniquely identified" ||
+            error=="NEEDS_REMAP: explicit logical MAIN pair is reserved" ||
+            error=="NEEDS_REMAP: explicit logical MAIN pair is reserved or incompatible";
+    }
     using Setup=juce::AudioDeviceManager::AudioDeviceSetup;
 
     struct ApplyPlan {
@@ -478,7 +494,46 @@ public:
         return plan;
     }
 
-    enum class Outcome { rejected, accepted, needsRemap, topologyChanged, restored, recoveryRequired };
+    // Explicit MAIN confirmation is a mixer-binding operation when the
+    // inspected hardware configuration is already installed. Never stop or
+    // recreate a healthy ASIO callback solely to select its existing pair.
+    static bool sameInspectedAsioSetup(const ApplyPlan& plan) noexcept {
+        const auto& r=plan.requested;
+        const auto& a=plan.before;
+        const auto& b=plan.candidate;
+        return r.backend=="ASIO" &&
+            plan.recovery.reuseActivePins && plan.recovery.priorKnownOpen &&
+            plan.previousBackend==r.backend &&
+            a.inputDeviceName==r.capture && a.outputDeviceName==r.playback &&
+            a.inputChannels==b.inputChannels && a.outputChannels==b.outputChannels &&
+            b.outputChannels.countNumberOfSetBits()>=2 &&
+            !b.useDefaultInputChannels && !b.useDefaultOutputChannels &&
+            (r.rate==0. || r.rate==a.sampleRate) &&
+            (r.block==0. || r.block==a.bufferSize);
+    }
+
+    static bool isMappingOnly(const ApplyPlan& plan) noexcept {
+        return plan.requested.assignMain && sameInspectedAsioSetup(plan) &&
+            plan.candidate.outputChannels.countNumberOfSetBits()==2;
+    }
+    // Ordinary Apply with unchanged explicit settings is not a request to
+    // restart a working stream. AUTO may renegotiate, and explicit mapping
+    // or recovery still needs its own transaction. The host must separately
+    // prove the installed graph and physical readback before using this.
+    static bool isUnchangedLiveSelection(const ApplyPlan& plan) noexcept {
+        const auto& r=plan.requested;
+        return !r.assignMain && !r.confirmRetainedPinMapping &&
+            r.rate>0. && r.block>0. && sameInspectedAsioSetup(plan);
+    }
+
+    static bool verifyUnchangedLiveSelection(juce::AudioDeviceManager& manager,
+                                             const ApplyPlan& plan) {
+        return isUnchangedLiveSelection(plan) &&
+            matchesRollback(plan.before,plan.previousBackend,
+                plan.originalInputNames,plan.originalOutputNames,inspectRollback(manager));
+    }
+
+    enum class Outcome { rejected, accepted, needsRemap, topologyChanged, restored, recoveryRequired, deferred };
     struct ApplyResult {
         Outcome state;
         juce::String error;
@@ -488,6 +543,7 @@ public:
         juce::String error;
         bool needsRemap=false;
         bool canReusePins=false;
+        bool deferred=false; // actual terminal receipt belongs to prepared worker completion
     };
     struct ApplyHooks {
         std::function<bool()> prepareReplacement;
@@ -506,6 +562,7 @@ public:
         if(error.isEmpty()) {
             const auto bound=bind();
             if(bound.needsRemap)return {Outcome::needsRemap,bound.error,bound.canReusePins};
+            if(bound.deferred&&bound.error.isEmpty())return {Outcome::deferred,{}};
             if(bound.error.isEmpty())return {Outcome::accepted,{}};
             error=bound.error;
         }
@@ -521,6 +578,30 @@ public:
                 juce::String("Retained pin confirmation requires the current device")};
         if(!hooks.prepareReplacement())
             return {Outcome::rejected,"Failed to prepare an explicit replacement for the missing device"};
+
+        // Check current hardware again after prepareReplacement and before
+        // the binding attempt. A changed inventory cannot inherit the old
+        // explicit selection. The engine performs its own callback/epoch
+        // readback before graph publication and output authorization.
+        if(isMappingOnly(plan)) {
+            const auto matches=[&] {
+                return matchesRollback(plan.before,plan.previousBackend,
+                    plan.originalInputNames,plan.originalOutputNames,inspectRollback(manager));
+            };
+            if(!matches())return {Outcome::topologyChanged,
+                "Audio pins changed. Refresh Audio I/O before assigning MAIN."};
+            hooks.suspend();
+            if(!matches())return {Outcome::topologyChanged,
+                "Audio pins changed during MAIN assignment. Output remains muted."};
+            hooks.record("CUSTOM_AUDIO_PHASE","BIND_EXISTING_MAIN | "+plan.requested.backend);
+            const auto result=hooks.bind(BindingMode::verifiedMainPinApply);
+            // No driver transaction took place, so never replay/reopen it on
+            // a graph/FX failure. Keep the existing device and retained mixer.
+            if(result.needsRemap)return {Outcome::needsRemap,result.error,result.canReusePins};
+            if(result.deferred&&result.error.isEmpty())return {Outcome::deferred,{}};
+            if(result.error.isNotEmpty())return {Outcome::recoveryRequired,result.error};
+            return {Outcome::accepted,{}};
+        }
 
         hooks.suspend();
         const auto& r=plan.requested;
@@ -575,16 +656,30 @@ public:
             return hooks.bind(explicitPairStillIdentified?BindingMode::verifiedMainPinApply:
                                                          BindingMode::verifiedDeviceApply);
         },[&] {
-            hooks.suspend();
-            phase("ROLLBACK | "+plan.previousBackend);
-            if(!plan.recovery.priorKnownOpen || plan.previousBackend.isEmpty() ||
-               openSelected(manager,plan.previousBackend,plan.before,false,phase).isNotEmpty() ||
-               manager.getCurrentAudioDeviceType()!=plan.previousBackend)
-                return false;
-            return matchesRollback(plan.before,plan.previousBackend,plan.originalInputNames,
-                                    plan.originalOutputNames,inspectRollback(manager)) &&
-                   hooks.bind(BindingMode::exact).error.isEmpty();
+            return rollbackVerified(manager,plan,hooks);
         });
+    }
+
+    // Only the existing explicit Apply lease can roll back a returned
+    // worker failure. No rollback/reopen for a mapping-only operation.
+    bool rollbackVerified(juce::AudioDeviceManager& manager,const ApplyPlan& plan,
+                          const ApplyHooks& hooks) {
+        if(activePurpose()!=Purpose::explicitApply || isMappingOnly(plan))return false;
+        const auto phase=[&](const juce::String& message) {
+            hooks.record("CUSTOM_AUDIO_PHASE",message);
+        };
+        hooks.suspend();
+        phase("ROLLBACK | "+plan.previousBackend);
+        if(!plan.recovery.priorKnownOpen || plan.previousBackend.isEmpty() ||
+           openSelected(manager,plan.previousBackend,plan.before,false,phase).isNotEmpty() ||
+           manager.getCurrentAudioDeviceType()!=plan.previousBackend)
+            return false;
+        return matchesRollback(plan.before,plan.previousBackend,plan.originalInputNames,
+                                plan.originalOutputNames,inspectRollback(manager)) &&
+               [&]{
+                   const auto bound=hooks.bind(BindingMode::exact);
+                   return bound.error.isEmpty()&&!bound.needsRemap&&!bound.deferred;
+               }();
     }
 
 private:

@@ -30,6 +30,10 @@ def main():
                 window.__nativeListeners.set(name,old?p=>{old(p);fn(p);}:fn);}}};""")
             page.goto((out/"index.html").as_uri())
             page.wait_for_function("()=>window.ArSonMixNativeLimiter&&window.__ARMIX_NATIVE_M2__?.enabled")
+            cold_panel=page.locator("#mxNativeLimiter")
+            assert cold_panel.count()==1 and cold_panel.is_hidden()
+            assert cold_panel.locator("[title]").count()==0
+            assert cold_panel.locator(".mx-lim-meta").get_attribute("aria-description")=="0 added audio samples"
             state=snapshot()
             state["graph"]["channels"][0]["fxRackBypassed"]=False
             state["graph"]["channels"][0]["inserts"]=[{"id":INSTANCE,"catalogId":ID,"name":"Limiter","bypassed":False}]
@@ -77,6 +81,8 @@ def main():
             drive=panel.locator('[data-knob="gainDb"] input')
             gain.wait_for(state="visible")
             page.wait_for_function("()=>document.querySelector('#mxNativeLimiter [data-knob=thresholdDb] input').value==='-1'")
+            assert panel.locator("[title]").count()==0, "Limiter readback recreated a hover tooltip"
+            assert "Effective input threshold" in panel.locator('[data-knob="thresholdDb"] [role="slider"]').get_attribute("aria-description")
             assert panel.locator("img").count()==4
             assert panel.locator("img").evaluate_all("imgs=>imgs.every(i=>i.complete&&i.naturalWidth>0)")
             assert panel.locator("canvas").evaluate("c=>c.width>100&&c.height>100")

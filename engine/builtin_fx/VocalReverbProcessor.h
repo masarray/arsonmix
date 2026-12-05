@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
+#include "NativeMidiScalarOwner.h"
 #include "ReverbSisFactoryPrograms.h"
 #include "../core/RealtimeNativeFxControl.h"
 #include <juce_audio_processors/juce_audio_processors.h>
@@ -9,16 +10,17 @@
 #include <cmath>
 #include <cstdint>
 #include <memory>
+#include <limits>
 
 namespace armix::builtin_fx {
 struct VocalReverbSettings {
     std::array<float, arverb::parameterCount> values{};
     int algorithm=1; // Plate
     int preset=0;    // -1 means edited
-    int voicing=5; // all new instances and factory presets
+    int voicing=5; // legacy default; actual factory identity is explicit
 };
 inline bool validVocalReverbSettings(const VocalReverbSettings& v) noexcept {
-    if(v.voicing<0||v.voicing>5||v.algorithm<0||v.algorithm>=static_cast<int>(arverb::algorithmCount)||
+    if(v.voicing<0||v.voicing>static_cast<int>(arverb::maxVoicingProfile)||v.algorithm<0||v.algorithm>=static_cast<int>(arverb::algorithmCount)||
        v.preset < -1 || v.preset >= reverbSisPresetCount) return false;
     for(std::size_t i=0;i<v.values.size();++i) {
         const auto& d=arverb::parameterInfo(static_cast<arverb::Parameter>(i));
@@ -39,25 +41,25 @@ inline VocalReverbSettings vocalReverbFactoryPreset(int index) {
 }
 
 class VocalReverbProcessor final : public juce::AudioProcessor,
-    public armix::mixer::RealtimeNativeFxControl {
+    public armix::mixer::RealtimeNativeFxControl, public NativeMidiScalarOwner {
 public:
     static constexpr const char* catalogIdentity="armix.builtin.vocal-reverb.v1";
     static constexpr const char* wetReturnIdentity="armix.builtin.vocal-reverb-return.v1";
     static constexpr int stateBytes=16+static_cast<int>(arverb::parameterCount)*4;
     static constexpr int albumStateBytes=stateBytes+4;
-    // v1 original, v2 historical Album, v3 Signature, v4 Vocal Anchor, v5 Studio Finish, v6 Singer Feel.
+    // v1 original, v2 historical Album, v3 Signature, v4 Vocal Anchor, v5 Studio Finish, v6 Singer Feel, v7 Angelic Silk, v8 Coherent Silk.
     static bool decodeState(const void* data,int bytes,VocalReverbSettings& s) {
         if(!data||(bytes!=stateBytes&&bytes!=albumStateBytes))return false;
         juce::MemoryInputStream in(data,static_cast<std::size_t>(bytes),false);
         if(in.readInt()!=0x41565242)return false;
         const int version=in.readInt();
-        if((version!=1||bytes!=stateBytes)&&((version!=2&&version!=3&&version!=4&&version!=5&&version!=6)||bytes!=albumStateBytes))return false;
+        if((version!=1||bytes!=stateBytes)&&((version!=2&&version!=3&&version!=4&&version!=5&&version!=6&&version!=7&&version!=8)||bytes!=albumStateBytes))return false;
         s.preset=in.readInt();s.algorithm=in.readInt();
         for(auto& x:s.values)x=in.readFloat();
         const int flag=version==1?0:in.readInt();
         s.voicing=flag;
         return ((version==1&&flag==0)||(version==2&&(flag==0||flag==1))||
-                (version==3&&flag==2)||(version==4&&flag==3)||(version==5&&flag==4)||(version==6&&flag==5))&&in.isExhausted()&&validVocalReverbSettings(s);
+                (version==3&&flag==2)||(version==4&&flag==3)||(version==5&&flag==4)||(version==6&&flag==5)||(version==7&&flag==6)||(version==8&&flag==7))&&in.isExhausted()&&validVocalReverbSettings(s);
     }
     explicit VocalReverbProcessor(bool wetReturn=false):juce::AudioProcessor(BusesProperties()
         .withInput("Input",juce::AudioChannelSet::stereo(),true)
@@ -99,6 +101,8 @@ public:
         // FxInstance uses AudioProcessor rate metadata for its 8ms bypass
         // transition. Native direct prepare must publish the real rate too.
         setRateAndBufferSizeDetails(rate,maxBlock);
+        // Acoustic pre-delay belongs exclusively to wet, never host PDC.
+        setLatencySamples(0);
         renderedOnAir_=false;
         fullyBypassed_=false;
         draining_=false;
@@ -187,7 +191,7 @@ public:
         // Single latest-intent mailbox: a complete settings packet supersedes
         // older unrendered packets. No FIFO backlog during fast knob drags.
         const auto id=requestedId_.load(std::memory_order_seq_cst);
-        if(id<=appliedRequestId())return;
+        if(id<=terminalId_.load(std::memory_order_acquire))return;
         VocalReverbSettings edit;
         const auto before=requestedSequence_.load(std::memory_order_seq_cst);
         if(before&1u)return;
@@ -197,8 +201,11 @@ public:
         edit.preset=requestedPreset_.load(std::memory_order_seq_cst);
         edit.voicing=requestedVoicing_.load(std::memory_order_seq_cst);
         const auto capturedId=requestedId_.load(std::memory_order_seq_cst);
+        const auto* fence=requestedFence_.load(std::memory_order_seq_cst);
+        const auto generation=requestedGeneration_.load(std::memory_order_seq_cst);
         if(before!=requestedSequence_.load(std::memory_order_seq_cst)||
-           capturedId<=appliedRequestId())return; // bounded retry next block
+           capturedId<=terminalId_.load(std::memory_order_acquire))return; // bounded retry next block
+        if(fence&&fence->load(std::memory_order_acquire)!=generation){terminalId_.store(capturedId,std::memory_order_release);return;}
         applyToEngine(edit);
         storeAccepted(edit,capturedId); // PCM callback is the sole ACK authority
         if(fullyBypassed_&&draining_) {
@@ -212,7 +219,12 @@ public:
     // Message-thread single producer. Valid intent survives editor close and
     // audio stop; it is not an ACK until the next actual PCM callback.
     std::uint64_t queueSettings(const VocalReverbSettings& v) noexcept {
-        if(!validVocalReverbSettings(v))return 0;
+        if(midiPending())return 0;
+        return publishSettings(v,nullptr,0);
+    }
+private:
+    std::uint64_t publishSettings(const VocalReverbSettings& v,const std::atomic<uint64_t>* fence,uint64_t generation) noexcept {
+        if(!validVocalReverbSettings(v)||nextId_==std::numeric_limits<uint64_t>::max())return 0;
         const auto id=++nextId_;
         desired_=v;
         if(wetReturn_)desired_.values[0]=1.f;
@@ -222,16 +234,19 @@ public:
         requestedAlgorithm_.store(v.algorithm,std::memory_order_seq_cst);
         requestedPreset_.store(v.preset,std::memory_order_seq_cst);
         requestedVoicing_.store(v.voicing,std::memory_order_seq_cst);
+        requestedFence_.store(fence,std::memory_order_seq_cst);
+        requestedGeneration_.store(generation,std::memory_order_seq_cst);
         requestedId_.store(id,std::memory_order_seq_cst);
         requestedSequence_.fetch_add(1,std::memory_order_seq_cst);
         return id;
     }
+public:
     // Message-thread only: opening a new editor must show the last intent,
     // not roll back a value while waiting for the device/callback.
     VocalReverbSettings desiredSettings() const noexcept {return desired_;}
     bool settingsPending() const noexcept {
         return (requestedSequence_.load(std::memory_order_seq_cst)&1u)||
-               requestedId_.load(std::memory_order_seq_cst)!=appliedRequestId();
+               requestedId_.load(std::memory_order_seq_cst)!=terminalId_.load(std::memory_order_acquire);
     }
     std::uint64_t appliedRequestId() const noexcept {
         return appliedId_.load(std::memory_order_acquire);
@@ -258,6 +273,33 @@ public:
                 meterOutputL_.load(std::memory_order_relaxed),
                 meterOutputR_.load(std::memory_order_relaxed)};
     }
+    uint64_t midiEditRevision()const noexcept{return midiEditRevision_;}
+    size_t midiCount()const noexcept override{return arverb::parameterCount;}
+    bool midiNativeReady()const noexcept override{return isReady();}
+    bool midiNativeQuiescent()const noexcept override{return stateSnapshotQuiescent();}
+    std::optional<MidiScalarSpec> midiSpec(size_t i)const noexcept override{
+        if(i>=midiCount()||(wetReturn_&&i==0))return {};
+        const auto& p=arverb::parameterInfo(static_cast<arverb::Parameter>(i));
+        return MidiScalarSpec{p.id,p.name,p.minimum,p.maximum,false,0};
+    }
+    double midiRaw(size_t i)const noexcept override{return i<midiCount()?acceptedValues_[i].load(std::memory_order_acquire):0.;}
+    void serviceMidiScalar()noexcept override{
+        if(!midiId_||terminalId_.load(std::memory_order_acquire)!=midiId_)return;
+        const bool ok=appliedRequestId()==midiId_;
+        if(!ok)(void)readAccepted(desired_);
+        const auto request=midiRequest_;midiId_=midiRequest_=0;
+        ++midiEditRevision_;(void)settleMidiScalar(request,ok);
+    }
+protected:
+    bool midiSubmit(size_t i,double raw,uint64_t request,const std::atomic<uint64_t>* fence,uint64_t generation)noexcept override{
+        if(!midiSpec(i)||settingsPending())return false;
+        VocalReverbSettings settings{};
+        if(!readAccepted(settings))return false;
+        settings.values[i]=float(raw);settings.preset=-1;
+        const auto id=publishSettings(settings,fence,generation);if(!id)return false;
+        midiId_=id;midiRequest_=request;return true;
+    }
+public:
     bool acceptedSettings(VocalReverbSettings& v) const noexcept {
         return readAccepted(v);
     }
@@ -347,6 +389,7 @@ private:
         acceptedVoicing_.store(s.voicing,std::memory_order_seq_cst);
         acceptedSequence_.fetch_add(1,std::memory_order_seq_cst);
         appliedId_.store(id,std::memory_order_release);
+        terminalId_.store(id,std::memory_order_release);
     }
     bool readAccepted(VocalReverbSettings& v) const noexcept {
         for(int attempt=0;attempt<8;++attempt) {
@@ -369,7 +412,10 @@ private:
     std::atomic<int> requestedAlgorithm_{1},requestedPreset_{0};
     std::atomic<int> requestedVoicing_{5};
     std::atomic<std::uint32_t> requestedSequence_{0};
-    std::atomic<std::uint64_t> requestedId_{0};
+    std::atomic<std::uint64_t> requestedId_{0},requestedGeneration_{0},terminalId_{0};
+    std::atomic<const std::atomic<uint64_t>*> requestedFence_{nullptr};
+    static_assert(std::atomic<const std::atomic<uint64_t>*>::is_always_lock_free);
+    uint64_t midiId_=0,midiRequest_=0,midiEditRevision_=0;
     static_assert(std::atomic<float>::is_always_lock_free);
     static_assert(std::atomic<std::uint64_t>::is_always_lock_free);
     std::array<std::atomic<float>,arverb::parameterCount> acceptedValues_{};

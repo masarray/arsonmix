@@ -116,7 +116,7 @@ template<class E> Result render(const std::vector<float>& x,double rate,LatencyM
         for(unsigned i=0;i<n;++i){
             const double p=2.*pi*hz*i/rate;
             history[i&(N-1)]=static_cast<float>(.08*std::sin(p)+.22*std::sin(2*p+.3)+.12*std::sin(3*p+.7));
-            const auto o=shifter.process(0,i,i&(N-1),history,period,ratio,delay,1.f,true,true,true,true,true,true,true,nullptr,false,true,true,true,true,true);
+            const auto o=shifter.process(0,i,i&(N-1),history,period,ratio,delay,1.f,true,true,true,true,true,true,true,nullptr,false,true,true,false,true,true,true);
             pcm[i]=o.sample;req(std::isfinite(o.sample),"overlap finite PCM");
             if(i>rate*.15){++count;covered+=o.ready&&o.coverage>.99f;}
         }

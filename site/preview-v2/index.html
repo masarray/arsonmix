@@ -104,7 +104,7 @@
         <div class="rail-cell fader" title="Level and meter">dB</div>
         <div class="rail-cell footer" title="Track labels"><small>▦</small></div>
       </aside>
-      <div class="tracks-viewport" id="viewport" tabindex="0" aria-label="Visible channel bank; use upper arrow buttons for more channels"><div class="tracks" id="tracks"></div><svg id="wireLayer" class="routing-wire-overlay" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"></svg></div>
+      <div class="tracks-viewport" id="viewport" tabindex="0" aria-label="Visible channel bank; use upper arrow buttons for more channels"><div class="tracks" id="tracks"></div><svg id="wireLayer" class="routing-wire-overlay" aria-hidden="true" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg"></svg></div>
       <div id="master"></div>
     </section>
     <div id="channelIdentity" class="channel-identity" role="dialog" aria-label="Edit channel name icon and color" hidden>
@@ -799,7 +799,7 @@ window.ArSonMixMeterCalibration=Object.freeze({
  readDemo:()=>({frame:meterFrame,gain:tracks[0]?.level??0,running:preview})
 });
 function sectionFader(t){
- const isSend=sofEnabled&&isSofSource(t),value=isSend?getSofLevel(t):t.level,percent=faderPercent(value,isSend),gainMax=isSend?6:10;
+ const isSend=!t.padsVariant&&sofEnabled&&isSofSource(t),value=isSend?getSofLevel(t):t.level,percent=faderPercent(value,isSend),gainMax=isSend?6:10;
  const vuTicks=[0,-6,-12,-18,-24,-36,-48,-60],gainTicks=[gainMax,0,-6,-12,-24,-36,-48,-60];
  // Keep mathematically exact scale positions; suppress only intermediate
  // numerals that crowd the compact rails. Minor tick marks remain visible.
@@ -817,9 +817,29 @@ function sectionFader(t){
  +'<div class="fader-box" style="--fader-fill:'+percent+'%;--fader-lit:'+(percent/100)+';--fader-y:'+(100-percent)+'%;--fader-frac:'+(percent/100)+'"><div class="fader-travel"><div class="cap" aria-hidden="true"></div></div><input class="fader" type="range" min="-60" max="'+gainMax+'" value="'+value+'" step=".1" data-field="level" title="'+(isSend?'SEND to '+escapeHtml(sofTarget):'Main level')+'" aria-label="'+escapeHtml(t.name)+(isSend?' send level':' channel level')+'"'+(isSend&&!getSofEdge(t)&&!canDraftSof(t)?' disabled':'')+'></div>'
  +'<div class="fader-scale"><div class="gain-scale-travel">'+gainScale+'</div></div></div></div>';
 }
+function sectionFooter(t){
+ return '<div class="bottom-section"><div class="db-value">'+(!t.padsVariant&&sofEnabled&&isSofSource(t)?'S ': '')+formatDb(!t.padsVariant&&sofEnabled&&isSofSource(t)?getSofLevel(t):t.level)+'</div><div class="footer-label '+(t.kind==='master'?'master-label':t.kind==='bus'?'bus-label':'')+'"><span class="name" data-action="rename" title="Double-click to edit name, icon and color · F2" tabindex="0" role="button">'+escapeHtml(t.name)+'</span><span class="footer-icon" aria-hidden="true">'+escapeHtml(iconFor(t))+'</span><div class="color-strip"></div></div></div>';
+}
+function sectionSwitches(t){
+ // Approved v9 physical row: MUTE / SOLO / PFL on every non-MASTER strip
+ // in MAIN MIX and SOF. Send tap belongs to the selected WIRE EdgeId
+ // inspector (and the contextual SOF send panel), never this key row.
+ const showPfl=t.kind!=='master';
+ const isNative=!!window.__JUCE__?.backend;
+ const pflTitle=isNative?(t.nativePflAvailable?'PFL · private pre-fader MONITOR audition':
+   'PFL unavailable · independent native MONITOR L/R not admitted'):
+   'PFL · visual audition request only; no monitoring audio in browser preview';
+ let code='<div class="section switch-section mx-hw-row" role="group" data-tap-applicable="false" data-pfl-applicable="'+showPfl+'" aria-label="Channel Mute Solo'+(showPfl?' and PFL':'')+'">'
+   +'<button type="button" class="mx-hw-key" data-hw-kind="mute" data-action="mute" title="Mute channel" aria-label="Mute channel" aria-pressed="'+t.mute+'"><span class="mx-hw-fallback">MUTE</span></button>'
+   +'<button type="button" class="mx-hw-key" data-hw-kind="solo" data-action="solo" title="Solo channel" aria-label="Solo channel" aria-pressed="'+t.solo+'"><span class="mx-hw-fallback">SOLO</span></button>';
+ if(showPfl)code+='<button type="button" class="mx-hw-key" data-hw-kind="pfl" data-action="cue" title="'+escapeHtml(pflTitle)+'" aria-label="'+escapeHtml(t.name+' '+pflTitle)+'" aria-pressed="'+Boolean(isNative?t.nativePflApplied:t.cue)+'" '+(isNative&&!t.nativePflAvailable?'disabled':'')+'><span class="mx-hw-fallback">PFL</span></button>';
+ code+='</div>';
+ return code;
+}
 function strip(t){
  let code='<article class="strip '+t.kind+(t.selected?' selected':'')+'" data-id="'+t.id+'" data-native-role="'+escapeHtml(t.nativeRole||'')+'" style="--track-color:'+t.color+';--ch:'+t.color+'" aria-label="'+escapeHtml(t.name)+' channel">';
  code+='<button type="button" class="strip-identity-top" '+(t.kind==='master'?'':'draggable="true" ')+'data-action="editIdentity" title="'+(t.kind==='master'?'Double-click to edit channel identity':'Drag to arrange · Alt+arrows move · double-click/F2 edit')+'" aria-label="Double-click to edit '+escapeHtml(t.name)+' channel identity"><span class="identity-number">'+(t.kind==='master'?'MASTER':t.nativeRole==='MONITOR'?'MONITOR':'CH '+String(t.id).padStart(2,'0'))+'</span><span class="identity-name">'+escapeHtml(t.name)+'</span><span class="identity-symbol" aria-hidden="true">'+escapeHtml(iconFor(t))+'</span></button>';
+ if(t.padsVariant)return code+'<div class="section sp-metal-panel"></div>'+sectionSwitches(t)+sectionFader(t)+sectionFooter(t)+'</article>';
  code+='<div class="section route-section"><div class="route-top"><span class="route-indicator">'+(t.kind==='audio'?'▥':t.kind==='bus'?'↪':t.kind==='fx'?'∿':'➜')+'</span>'+(t.safe?'<span class="safe-marker" title="Snapshot safe · recall protected">SAFE</span>':'')+(t.group?'<span class="group-indicator" title="Linked group '+escapeHtml(t.group)+'">'+escapeHtml(t.group)+'</span>':'')+(t.kind==='audio'?'<button class="mx-util-key" data-util-kind="format" data-action="format" aria-label="Toggle mono stereo processing width" aria-pressed="'+(t.format==='stereo')+'" title="Processing width M/ST (preserves physical input source)">'+(t.format==='mono'?'M':'ST')+'</button>':'')+(t.kind!=='master'&&wireOutgoingCount(t.id)?'<span class="split-count" title="GUI-only routing destinations · no native PCM">⇢'+wireOutgoingCount(t.id)+'</span>':'')+'<button class="mx-util-key" data-util-kind="phase" data-action="phase" aria-label="Reverse polarity" aria-pressed="'+Boolean(t.phase)+'" title="Reverse polarity">'+materialIcon("swap_horiz")+'</button></div>';
  if(t.nativeRole==='MONITOR')code+='<div class="route-field"><span class="route-caption">IN</span><span class="route-identity">MONITOR SUM</span></div>';
  else if(t.kind==='audio')code+='<div class="route-field"><span class="route-caption">IN</span><select class="route-select" data-field="input" title="Input source (demo choices)" aria-label="'+escapeHtml(t.name)+' input">'+option(channelOptions(t,'input'),t.input)+'</select></div>';
@@ -841,37 +861,51 @@ function strip(t){
  code+=sectionFx(t)+sectionSend(t);
  code+='<div class="section pan-section"><span class="pan-icon" title="Pan / Balance">PAN</span><span class="pan-control '+(t.pan===0?'is-centered':'')+'" style="'+panStyle(t.pan)+'"><input class="center-pan" type="range" min="-100" max="100" step="1" value="'+t.pan+'" data-field="pan" title="PAN center detent: capture ±7, hold ±12; release snaps center; double-click resets" aria-label="Channel pan; center detent" aria-valuetext="'+(t.pan===0?'Center':t.pan<0?'Left '+Math.abs(t.pan):'Right '+t.pan)+'"></span><output>'+panLabel(t.pan)+'</output></div>';
 
- // Approved v9 physical row: MUTE / SOLO / PFL on every non-MASTER strip
- // in MAIN MIX and SOF. Send tap belongs to the selected WIRE EdgeId
- // inspector (and the contextual SOF send panel), never this key row.
- const showPfl=t.kind!=='master';
- const isNative=!!window.__JUCE__?.backend;
- const pflTitle=isNative?'PFL unavailable · independent native MONITOR L/R not admitted':
-   'PFL · visual audition request only; no monitoring audio in browser preview';
- code+='<div class="section switch-section mx-hw-row" role="group" data-tap-applicable="false" data-pfl-applicable="'+showPfl+'" aria-label="Channel Mute Solo'+(showPfl?' and PFL':'')+'">'
-   +'<button type="button" class="mx-hw-key" data-hw-kind="mute" data-action="mute" title="Mute channel" aria-label="Mute channel" aria-pressed="'+t.mute+'"><span class="mx-hw-fallback">MUTE</span></button>'
-   +'<button type="button" class="mx-hw-key" data-hw-kind="solo" data-action="solo" title="Solo channel" aria-label="Solo channel" aria-pressed="'+t.solo+'"><span class="mx-hw-fallback">SOLO</span></button>';
- if(showPfl)code+='<button type="button" class="mx-hw-key" data-hw-kind="pfl" data-action="cue" title="'+escapeHtml(pflTitle)+'" aria-label="'+escapeHtml(t.name+' '+pflTitle)+'" aria-pressed="'+Boolean(t.cue&&!isNative)+'" '+(isNative?'disabled':'')+'><span class="mx-hw-fallback">PFL</span></button>';
- code+='</div>';
+ code+=sectionSwitches(t);
   code+=sectionFader(t);
- code+='<div class="bottom-section"><div class="db-value">'+(sofEnabled&&isSofSource(t)?'S ': '')+formatDb(sofEnabled&&isSofSource(t)?getSofLevel(t):t.level)+'</div><div class="footer-label '+(t.kind==='master'?'master-label':t.kind==='bus'?'bus-label':'')+'"><span class="name" data-action="rename" title="Double-click to edit name, icon and color · F2" tabindex="0" role="button">'+escapeHtml(t.name)+'</span><span class="footer-icon" aria-hidden="true">'+escapeHtml(iconFor(t))+'</span><div class="color-strip"></div></div></div></article>';
+ code+=sectionFooter(t)+'</article>';
  return code;
 }
+// Pads is a real channel-strip variant, not a parallel skin. Same HTML,
+ // CSS, fader travel and meter renderer as all other input channels.
+window.ArSonPadsStrip=Object.freeze({
+ create:()=>strip({id:0,kind:'audio',name:'Sound FX',color:'#cf6b1e',format:'stereo',icon:'♬',level:0,clip:false,mute:false,solo:false,cue:false,nativePflAvailable:false,padsVariant:true}),
+ level:(root,db)=>syncFaderVisual({padsVariant:true,level:db},root,db),
+ meter:(fill,db,ts,key)=>displayMeterDbfs(fill,db,ts,key),
+ clearMeter:(fill,key)=>{meterPeakHolds.delete(key);if(fill){fill.style.setProperty('--lit','0%');const hold=fill.parentElement?.querySelector('.meter-peak-hold');if(hold)hold.style.opacity='0';}}
+});
 const DENSITY_WIDTH=Object.freeze({comfort:150,standard:134,compact:130});
 function bankGeometry(){
  const body=document.querySelector('.console-body');
  const panel=Number(body?.clientWidth)||0;
- // One budget for the section rail, source strips and pinned MAIN.
- // Floating Plugin Manager must never consume a mixer bank.
+ // One canonical budget: rail, fixed-width channel cells, pinned MAIN.
  const rail=Number(document.querySelector('.section-rail')?.clientWidth)||32;
- return {panel,usable:Math.max(0,panel-rail)};
+ const full=Math.max(0,panel-rail);
+ const mode=body?.dataset?.density||'comfort';
+ const preferred=DENSITY_WIDTH[mode]||DENSITY_WIDTH.comfort;
+ // Fit three playable tracks beside pinned MAIN at the native window floor,
+ // using the existing narrow strip width budget without changing VIEW.
+ const nativeCompact=panel>0&&panel<=760&&document.documentElement.classList.contains('armix-native-desktop');
+ const minimum=nativeCompact?Math.min(preferred,Math.max(DENSITY_WIDTH.compact,Math.floor(full/4))):preferred;
+ const base=panel?Math.max(1,Math.min(10,Math.floor((full+2)/minimum)-1)):10;
+ const unit=panel?full/(base+1):minimum;
+ const pad=body?.querySelector?.('.sp-bank:not([hidden])');
+ // A docked SoundPad owns exactly one original channel cell, never a fraction
+ // of every strip. On very narrow windows use an overlay, not squeezed strips.
+ const dock=pad?(base>=2?'docked':'overlay'):'none';
+ return {panel,usable:full-(dock==='docked'?unit:0),unit,capacity:base-(dock==='docked'?1:0),dock};
 }
-function bankCapacity(){
- const {panel,usable}=bankGeometry();
- const mode=document.querySelector('.console-body')?.dataset.density||'comfort';
- const minimum=DENSITY_WIDTH[mode]||DENSITY_WIDTH.comfort;
- // 2px subpixel grace prevents 1680px banks from losing a whole channel at 149.82px.
- return panel?Math.max(1,Math.min(10,Math.floor((usable+2)/minimum)-1)):10;
+function bankCapacity(){return bankGeometry().capacity;}
+function applyBankGeometry(root,geometry){
+ if(!geometry.panel||!root?.style?.setProperty)return;
+ const unit=geometry.unit.toFixed(3)+'px';
+ if(root.style.getPropertyValue?.('--channel-w')!==unit)root.style.setProperty('--channel-w',unit);
+ // The density stylesheet declares --master-w on .console-body itself.
+ // An inherited pane value cannot override that local declaration.
+ if(root.style.getPropertyValue?.('--master-w')!==unit)root.style.setProperty('--master-w',unit);
+ const pane=document.querySelector('.console-pane');
+ if(pane?.style?.setProperty&&pane.style.getPropertyValue?.('--master-w')!==unit)pane.style.setProperty('--master-w',unit);
+ if(root.dataset&&root.dataset.soundPadDock!==geometry.dock)root.dataset.soundPadDock=geometry.dock;
 }
 function render(pageOverride){
  if(faderGesture)cancelCapturedFader(); // never replay a detached gesture in a new context
@@ -889,13 +923,7 @@ function render(pageOverride){
  const root=document.querySelector('.console-body');
  if(root.style?.setProperty){
   root.style.setProperty('--bank-capacity',String(capacity));
-  const {panel,usable}=bankGeometry();
-  if(panel){
-   const unit=(usable/(capacity+1)).toFixed(3)+'px';
-   root.style.setProperty('--channel-w',unit);
-   const pane=document.querySelector('.console-pane');
-   if(pane?.style?.setProperty)pane.style.setProperty('--master-w',unit);
-  }
+  applyBankGeometry(root,bankGeometry());
  }
  if(tracksEl.style?.setProperty)tracksEl.style.setProperty('--bank-columns',String(capacity));
  // Release observers for detached bank DOM; never accumulate orphan lanes.
@@ -922,6 +950,8 @@ function render(pageOverride){
  syncGlobalFxButton();
  masterEl.innerHTML=strip(master);
  document.getElementById('viewport').scrollLeft=0;
+ refreshWireGeometryTargets();
+ wireFragmentGeometryDirty=true;
  document.getElementById('bankPrev').disabled=count<=1;
  document.getElementById('bankNext').disabled=count<=1;
  document.getElementById('trackCount').textContent=tracks.filter(t=>t.kind==='audio').length+' audio · '+tracks.filter(t=>t.kind==='bus').length+' bus · '+tracks.filter(t=>t.kind==='fx').length+' FX return · master';
@@ -931,17 +961,22 @@ function say(s){info.textContent=s;}
 function syncFaderVisual(t,element,previewDb){
  const root=element||document.querySelector('.strip[data-id="'+t.id+'"]');
  if(!root)return;
- const isSend=sofEnabled&&isSofSource(t),v=Number.isFinite(previewDb)?previewDb:isSend?getSofLevel(t):t.level;
+ const isSend=!t.padsVariant&&sofEnabled&&isSofSource(t),v=Number.isFinite(previewDb)?previewDb:isSend?getSofLevel(t):t.level;
  const value=formatDb(v);
  // Programmatic value assignment is silent; never dispatch an input/change intent.
  const range=root.querySelector('input.fader');
  if(range&&Number.isFinite(v)&&Math.abs(Number(range.value)-v)>.049)range.value=String(v);
  const readout=root.querySelector('.fader-readout');
- if(readout)readout.textContent=(isSend?'SEND ':'')+value+' dB';
+ const label=(isSend?'SEND ':'')+value+' dB';
+ if(readout&&readout.textContent!==label)readout.textContent=label;
  const box=root.querySelector('.fader-box');
- if(box?.style?.setProperty){box.style.setProperty('--fader-fill',faderPercent(v,isSend)+'%');box.style.setProperty('--fader-lit',String(faderPercent(v,isSend)/100));box.style.setProperty('--fader-frac',String(faderPercent(v,isSend)/100));box.style.setProperty('--fader-y',(100-faderPercent(v,isSend))+'%');}
- const db=root.querySelector('.db-value');
- if(db)db.textContent=(isSend?'S ':'')+value;
+ if(box?.style?.setProperty){
+  const pct=faderPercent(v,isSend),fraction=String(pct/100);
+  const set=(key,next)=>{if(box.style.getPropertyValue?.(key)!==next)box.style.setProperty(key,next);};
+  set('--fader-fill',pct+'%');set('--fader-lit',fraction);set('--fader-frac',fraction);set('--fader-y',(100-pct)+'%');
+ }
+ const db=root.querySelector('.db-value'),dbLabel=(isSend?'S ':'')+value;
+ if(db&&db.textContent!==dbLabel)db.textContent=dbLabel;
 }
 function faderVisualNeedsSync(t){
  const root=document.querySelector('.strip[data-id="'+t.id+'"]');
@@ -1075,7 +1110,7 @@ function selectTrack(t,add=false){
  if(count>1)say(count+' channels selected · Copy/Paste will apply to selection');
  // No cable work on fader ticks or repeated selection, only genuine focus
  // changes. Routing still commits exclusively through accepted WIRE actions.
- if(selection().map(x=>x.id).join(',')!==previousSelection)renderWireRouting();
+ if(selection().map(x=>x.id).join(',')!==previousSelection){renderWireRouting();window.dispatchEvent(new Event('armix-mixer-selection-changed'));}
 }
 function refreshWireRoutingNodes(){
  document.querySelectorAll('.strip').forEach(el=>{
@@ -1106,12 +1141,27 @@ function wirePathData(x0,y0,x1,y1,sagLimit,spring=0){
    cable. A per-edge geometry cache and SVG path attribute update mean other
    cables and the full mixer DOM are not rebuilt on animation frames.
    A new connection invalidates the prior motion token. */
-let wireMotion={key:null,offset:0,token:0},wireMotionGeometry=new Map();
+let wireMotion={key:null,offset:0,token:0,geometry:null,path:null},wireMotionGeometry=new Map();
+function sameWireSpringGeometry(a,b){
+ return !!a&&!!b&&a.length===b.length&&a.every((v,i)=>v===b[i]);
+}
+// Observer notification is not proof that socket coordinates changed.
+// Keep an accepted impact across a same-geometry remount; retire it when
+// the cable disappears or its real endpoints/sag clearance change.
+function retireWireSpringIfGeometryChanged(){
+ if(wireMotion.key!==null&&!sameWireSpringGeometry(wireMotion.geometry,wireMotionGeometry.get(wireMotion.key))){
+  ++wireMotion.token;wireMotion.key=null;wireMotion.offset=0;
+  wireMotion.geometry=null;wireMotion.path=null;
+ }
+}
 function wireCableKey(edge){return edge.sourceId+'-'+edge.destId;}
 function wirePathFor(edge,x0,y0,x1,y1,limit){
  const key=wireCableKey(edge);
- wireMotionGeometry.set(key,[x0,y0,x1,y1,limit]);
- return wirePathData(x0,y0,x1,y1,limit,wireMotion.key===key?wireMotion.offset:0);
+ const geometry=[x0,y0,x1,y1,limit];
+ wireMotionGeometry.set(key,geometry);
+ if(wireMotion.key===key&&wireMotion.path&&sameWireSpringGeometry(wireMotion.geometry,geometry))
+  return wireMotion.path;
+ return wirePathData(x0,y0,x1,y1,limit,0);
 }
 /* V62 damped cable whip: receiving IN flicks upward first, then the sine
    travels toward OUT at a readable tempo with much stronger end damping.
@@ -1160,26 +1210,29 @@ function kickWireSpring(sourceId,destId){
  const key=sourceId+'-'+destId,geometry=wireMotionGeometry.get(key);
  if(!geometry||document.hidden||window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches)return;
  const token=++wireMotion.token;
- wireMotion.key=key;wireMotion.offset=0;
+ wireMotion.key=key;wireMotion.offset=0;wireMotion.geometry=geometry;wireMotion.path=null;
  let paths=[...document.querySelectorAll('#wireLayer path[data-cable-key="'+key+'"]')];
- if(!paths.length){wireMotion.key=null;return;}
+ if(!paths.length){wireMotion.key=null;wireMotion.geometry=null;return;}
  function paint(d){
-  if(paths.every(path=>!path.isConnected))
+  if(paths.some(path=>!path.isConnected))
    paths=[...document.querySelectorAll('#wireLayer path[data-cable-key="'+key+'"]')];
+  wireMotion.path=d;
   for(const path of paths)if(path.isConnected&&path.getAttribute('d')!==d)path.setAttribute('d',d);
  }
  let began=null;
  function step(now){
   if(token!==wireMotion.token)return;
+  retireWireSpringIfGeometryChanged();
+  if(token!==wireMotion.token)return;
   if(document.hidden||window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches){
-   paint(wirePathData(...geometry,0));wireMotion.key=null;return;
+   paint(wirePathData(...geometry,0));wireMotion.key=null;wireMotion.geometry=null;wireMotion.path=null;return;
   }
   if(began===null)began=now;
   const elapsed=Math.max(0,now-began);
   paint(elapsed<WIRE_IMPACT_DURATION_MS?
    wireImpactPathData(...geometry,elapsed):wirePathData(...geometry,0));
   if(elapsed<WIRE_IMPACT_DURATION_MS)requestAnimationFrame(step);
-  else{wireMotion.offset=0;wireMotion.key=null;}
+  else{wireMotion.offset=0;wireMotion.key=null;wireMotion.geometry=null;wireMotion.path=null;}
  }
  paint(wireImpactPathData(...geometry,0));
  requestAnimationFrame(step);
@@ -1657,9 +1710,25 @@ function wireLegendHtml(focus,routes){
 function wireJackRect(button){
  if(!button)return null;
  const dot=button.querySelector?.(button.classList.contains('wire-node-out')?'.wire-pin':'.wire-arrow');
- return (dot||button).getBoundingClientRect?.()||null;
+ return dot?.getBoundingClientRect?.()||null;
 }
-/* One pair of short MAIN-colored stubs is a projection of ONE real edgeId. */
+// A CSS-zoomed SVG can have a different client origin from its bounding rect.
+ // Use the same matrix the browser uses to project path points. One inverse
+ // per geometry pass; plain rect fallback only for non-browser test doubles.
+ function wireClientMapper(svg,bounds){
+  if(typeof svg.getScreenCTM!=='function')return (x,y)=>[x-bounds.left,y-bounds.top];
+  const m=svg.getScreenCTM();
+  if(!m)return null;
+  const inv=m.inverse();
+  if(![inv.a,inv.b,inv.c,inv.d,inv.e,inv.f].every(Number.isFinite))return null;
+  return (x,y)=>[inv.a*x+inv.c*y+inv.e,inv.b*x+inv.d*y+inv.f];
+ }
+ function wireJackPoint(map,rect){return map(rect.left+rect.width*.5,rect.top+rect.height*.5);}
+ function syncWireViewBox(svg,bounds){
+  const value='0 0 '+bounds.width+' '+bounds.height;
+  if(svg.getAttribute?.('viewBox')!==value)svg.setAttribute('viewBox',value);
+ }
+ /* One pair of short MAIN-colored stubs is a projection of ONE real edgeId. */
 /* One accepted CH→MAIN edge is represented by two local cable fragments.
    Physical coordinates are measured from actual sockets; never connect strips
    with a long SVG crossing banks or alter the audio graph. */
@@ -1679,11 +1748,22 @@ function paintMainWireFragment(strip,edge,isMain){
  if(layer?.dataset.edgeId===String(edge.id)&&!wireFragmentGeometryDirty)return;
  const jack=section.querySelector(isMain?'.wire-node-in .wire-arrow':'.wire-node-out .wire-pin');
  const sectionRect=section.getBoundingClientRect(),pin=jack?.getBoundingClientRect();
- if(!pin||!sectionRect.width||!sectionRect.height)return;
- const x=pin.left+pin.width/2-sectionRect.left;
- const y=pin.top+pin.height/2-sectionRect.top;
- const lower=Math.min(sectionRect.height-2,Math.max(y+5,sectionRect.height-2));
- const dx=Math.min(8,Math.max(3,sectionRect.width*.07));
+ if(!pin?.width||!sectionRect.width||!sectionRect.height){layer?.remove();return;}
+ if(!layer){
+  layer=document.createElementNS('http://www.w3.org/2000/svg','svg');
+  layer.setAttribute('class','wire-main-fragment');
+  layer.setAttribute('aria-hidden','true');
+  layer.setAttribute('preserveAspectRatio','none');
+  section.appendChild(layer);
+ }
+ const bounds=layer.getBoundingClientRect();
+ if(!bounds.width||!bounds.height){layer.remove();return;}
+ syncWireViewBox(layer,bounds);
+ const map=wireClientMapper(layer,bounds);
+ if(!map){layer.remove();return;}
+ const [x,y]=wireJackPoint(map,pin);
+ const lower=bounds.height-2;
+ const dx=Math.min(8,Math.max(3,bounds.width*.07));
  const start=isMain?[x+dx,lower]:[x,y];
  const end=isMain?[x,y]:[x+dx,lower];
  const c1=isMain?[start[0],start[1]-Math.max(8,(lower-y)*.65)]:
@@ -1694,16 +1774,9 @@ function paintMainWireFragment(strip,edge,isMain){
   ' C'+c1.map(n=>n.toFixed(2)).join(' ')+','+
   c2.map(n=>n.toFixed(2)).join(' ')+','+
   end.map(n=>n.toFixed(2)).join(' ');
- const sig=edge.id+':'+sectionRect.width.toFixed(1)+':'+sectionRect.height.toFixed(1)+':'+path;
- if(layer?.dataset.geometry===sig)return;
- if(!layer){
-  layer=document.createElementNS('http://www.w3.org/2000/svg','svg');
-  layer.setAttribute('class','wire-main-fragment');
-  layer.setAttribute('aria-hidden','true');
-  section.appendChild(layer);
- }
+ const sig=edge.id+':'+bounds.width.toFixed(1)+':'+bounds.height.toFixed(1)+':'+path;
+ if(layer.dataset.geometry===sig)return;
  layer.dataset.geometry=sig;layer.dataset.edgeId=String(edge.id);
- layer.setAttribute('viewBox','0 0 '+sectionRect.width+' '+sectionRect.height);
  const p=(className,d)=>'<path class="'+className+'" d="'+d+'"/>';
  layer.innerHTML=p('wire-main-shadow',path)+p('wire-main-jacket',path)+
   p('wire-main-sheen',path)+
@@ -1736,6 +1809,8 @@ function syncMainWireFragments(){
  }
 }
 function renderWireRouting(){
+ // Rebuild the current visible geometry even on an early empty return.
+ wireMotionGeometry=new Map();
  syncMainWireFragments();
  wireFragmentGeometryDirty=false;
  if(wireWsOpen&&!wireGesture?.active)renderWireWorkspace();
@@ -1791,25 +1866,32 @@ function renderWireRouting(){
   syncVisibleWireDots(svg); // no visible cables means no illuminated receiving rings
   return;
  }
- const vp=viewport.getBoundingClientRect?.();
+ // Anchor against the rendered SVG surface, not its scrolling/bordered
+ // parent. Match the viewBox to its screen rect so every point uses one space.
+ const vp=svg.getBoundingClientRect?.();
  const wireBay=viewport.querySelector('.strip .send-section')?.getBoundingClientRect?.();
- if(vp&&wireBay)svg.style.clipPath='inset('+Math.max(0,wireBay.top-vp.top)+'px 0px '+Math.max(0,vp.bottom-wireBay.bottom)+'px 0px)';
+ if(vp&&wireBay&&vp.height>0){
+  const scale=svg.clientHeight/vp.height;
+  const clip='inset('+Math.max(0,(wireBay.top-vp.top)*scale)+'px 0px '+Math.max(0,(vp.bottom-wireBay.bottom)*scale)+'px 0px)';
+  if(svg.style.clipPath!==clip)svg.style.clipPath=clip;
+ }
  const fromEl=viewport.querySelector?.('.strip[data-id="'+source.id+'"] .wire-node-out');
  const from=wireJackRect(fromEl);
  const visibleSource=!!from?.width;
  const bankIn=viewport.querySelector?.('#tracks .strip .wire-node-in');
  const bankRect=wireJackRect(bankIn);
  if(!vp||!vp.width||!vp.height||(!visibleSource&&!bankRect?.width)){svg.innerHTML='';syncVisibleWireDots(svg);return;}
- svg.setAttribute('viewBox','0 0 '+vp.width+' '+vp.height);
+ syncWireViewBox(svg,vp);
+ const map=wireClientMapper(svg,vp);
+ if(!map){svg.replaceChildren();syncVisibleWireDots(svg);return;}
  // An off-bank SOURCE enters via the left patch-bay boundary. This is a
  // labelled portal, never a fabricated channel position across unseen banks.
  const anchor=visibleSource?from:bankRect;
- const x0=visibleSource?from.left-vp.left+from.width/2:12;
- const y0=anchor.top-vp.top+anchor.height*.5;
+ const [anchorX,y0]=wireJackPoint(map,anchor);
+ const x0=visibleSource?anchorX:12;
  const well=(visibleSource?fromEl:bankIn).closest?.('.send-section')?.getBoundingClientRect?.();
  const sagLimit=wireSagClearance(anchor,well);
  const paths=[];
- wireMotionGeometry=new Map();
  // Never render unrelated channels. Navigator and Matrix inspect all routes.
  // Physical incoming cables remain visible even when OUT is unarmed.
  // If patch source is pinned, also show inputs of the inspected channel.
@@ -1826,9 +1908,8 @@ function renderWireRouting(){
   // An off-bank source starts at the left patch-bay portal. Never fake a
   // hidden strip position or suppress a real incoming signal cable.
   const offBank=!fromRect?.width;
-  const xb=toRect.left-vp.left+toRect.width*.5,yb=toRect.top-vp.top+toRect.height*.5;
-  const xa=offBank?11:fromRect.left-vp.left+fromRect.width*.5;
-  const ya=offBank?yb+Math.min(9,offBankIncoming++*3):fromRect.top-vp.top+fromRect.height*.5;
+  const [xb,yb]=wireJackPoint(map,toRect);
+  const [xa,ya]=offBank?[11,yb+Math.min(9,offBankIncoming++*3)]:wireJackPoint(map,fromRect);
   const senderBay=fromNode?.closest?.('.send-section')?.getBoundingClientRect?.();
   const rise=offBank?wireSagClearance(toRect,toNode.closest?.('.send-section')?.getBoundingClientRect?.()):
     wireSagClearance(fromRect,senderBay);
@@ -1855,7 +1936,7 @@ function renderWireRouting(){
   if(!dest)continue;
   const rect=wireJackRect(viewport.querySelector?.('.strip[data-id="'+dest.id+'"] .wire-node-in'));
   if(!rect||!rect.width)continue;
-  const x1=rect.left-vp.left+rect.width/2,y1=rect.top-vp.top+rect.height/2;
+  const [x1,y1]=wireJackPoint(map,rect);
   const d=wirePathFor(edge,x0,visibleSource?y0:y1,x1,y1,sagLimit),color=source.color||'#93e5b4';
   paths.push('<path class="wire-outgoing-shadow" data-cable-key="'+wireCableKey(edge)+'" d="'+d+'" stroke="#06151b" stroke-width="'+(edge.preview?4:6)+'" opacity="'+(edge.preview?'.18':'.6')+'" fill="none" stroke-linecap="round"/>'+
    '<path class="wire-outgoing-line" data-cable-key="'+wireCableKey(edge)+'" data-from="'+source.id+'" data-to="'+edge.destId+
@@ -1867,16 +1948,16 @@ function renderWireRouting(){
   paths.push('<circle class="wire-offbank-entry" cx="'+x0+'" cy="'+y0+'" r="4" fill="'+source.color+'" stroke="#c9dfe6" stroke-width="1"/>');
  }
  if(dragging){
-  let x1=Math.max(2,Math.min(vp.width-2,wireGesture.point.x-vp.left));
-  let y1=Math.max(2,Math.min(vp.height-2,wireGesture.point.y-vp.top));
+  const [pointerX,pointerY]=map(wireGesture.point.x,wireGesture.point.y);
+  let x1=Math.max(2,Math.min(vp.width-2,pointerX));
+  let y1=Math.max(2,Math.min(vp.height-2,pointerY));
   const snap=tracks.concat(master).find(t=>t.id===wireGesture.snapId);
   const rect=snap?wireJackRect(viewport.querySelector?.('.strip[data-id="'+snap.id+'"] .wire-node-in')):null;
   if(rect?.width){
    // True magnetic PREVIEW: if the receiving ring is lit, the cable endpoint
    // visibly docks into that ring. Exiting 24px undocks immediately and
    // continues with the mouse. This never commits route state during drag.
-   x1=rect.left-vp.left+rect.width*.5;
-   y1=rect.top-vp.top+rect.height*.5;
+   [x1,y1]=wireJackPoint(map,rect);
   }
   const d=wirePathData(x0,y0,x1,y1,sagLimit);
   paths.push('<path class="wire-drag-line" d="'+d+'" stroke="#06151b" stroke-width="6" opacity=".25" fill="none" stroke-linecap="round"/>'+
@@ -2883,7 +2964,7 @@ function setWireExpansion(expanded){
  rail.setAttribute('aria-expanded',String(expanded));
  rail.setAttribute('aria-pressed',String(expanded));
  rail.title=expanded?'Collapse WIRE section':'Expand WIRE section';
- requestAnimationFrame(renderWireRouting);
+ scheduleWireGeometryReflow();
  return true;
 }
 function syncGlobalFxButton(){
@@ -3263,39 +3344,7 @@ document.getElementById('identityColors').addEventListener('click',e=>{
  identityColor=button.dataset.identityColor;renderChannelIdentityChoices();
 });
 
-// Plugin Manager is a modeless, movable tool window. Never captures background mixer input.
-let pluginWindowMove=null;
-function positionPluginWindow(ev){
- const panel=plugEl('pluginBrowser'),parent=document.querySelector('.console-pane');
- const bounds=parent?.getBoundingClientRect?.();
- if(!pluginWindowMove||!bounds||!panel.style?.setProperty)return;
- const w=panel.offsetWidth||400,h=panel.offsetHeight||390;
- const left=Math.max(4,Math.min(bounds.width-w-4,ev.clientX-bounds.left-pluginWindowMove.dx));
- const top=Math.max(4,Math.min(bounds.height-h-4,ev.clientY-bounds.top-pluginWindowMove.dy));
- panel.style.setProperty('left',left+'px','important');
- panel.style.setProperty('top',top+'px','important');
- panel.style.setProperty('right','auto','important');
- panel.style.setProperty('bottom','auto','important');
-}
-plugEl('pluginDragHandle').addEventListener('pointerdown',ev=>{
- if(ev.button!==undefined&&ev.button!==0)return;
- if(ev.target.closest?.('button,input,select'))return;
- const panel=plugEl('pluginBrowser'),r=panel.getBoundingClientRect?.();
- if(!r)return;
- pluginWindowMove={pointerId:ev.pointerId,dx:ev.clientX-r.left,dy:ev.clientY-r.top};
- plugEl('pluginDragHandle').setPointerCapture?.(ev.pointerId);
-});
-plugEl('pluginDragHandle').addEventListener('pointermove',ev=>{
- if(pluginWindowMove&&ev.pointerId===pluginWindowMove.pointerId)positionPluginWindow(ev);
-});
-plugEl('pluginDragHandle').addEventListener('pointerup',ev=>{
- if(!pluginWindowMove||ev.pointerId!==pluginWindowMove.pointerId)return;
- positionPluginWindow(ev);pluginWindowMove=null;
- plugEl('pluginDragHandle').releasePointerCapture?.(ev.pointerId);
-});
-plugEl('pluginDragHandle').addEventListener('pointercancel',ev=>{
- if(pluginWindowMove&&ev.pointerId===pluginWindowMove.pointerId)pluginWindowMove=null;
-});
+// Plugin Manager movement is owned by the shared modeless workspace controller.
 plugEl('pluginMinimize').addEventListener('click',()=>{
  const panel=plugEl('pluginBrowser'),minimized=panel.classList.toggle('minimized');
  plugEl('pluginMinimize').setAttribute('aria-expanded',String(!minimized));
@@ -3318,7 +3367,7 @@ function setBrowser(open){
  if(pluginOpen){
   // The FX fast picker is an independent tool, not a modal child of the manager.
   renderPluginCatalog();renderScanPaths();
-  const input=plugEl('pluginSearch');if(input.focus)input.focus();
+  const input=plugEl('pluginSearch');if(input.focus)input.focus({preventScroll:true});
  }
 }
 function setFastPicker(open){
@@ -3579,8 +3628,10 @@ function scheduleWireGeometryReflow(){
   wireGeometryDirty=false;
   const root=document.querySelector('.console-body');
   const drawn=Number(root?.style.getPropertyValue('--bank-capacity'));
-  const required=bankCapacity();
-  if(drawn&&required!==drawn){
+  const geometry=bankGeometry();
+  const required=geometry.capacity;
+  const oldDock=root?.dataset?.soundPadDock||'none';
+  if(drawn&&(required!==drawn||oldDock!==geometry.dock)){
    // A bank rebuild destroys pointer-capture owners. Retire only in-flight
    // UI gestures BEFORE the strips are replaced; the committed WIRE graph,
    // route identities and accepted fader level never change on resize.
@@ -3598,30 +3649,45 @@ function scheduleWireGeometryReflow(){
     const g=faderGesture;faderGesture=null;
     if(g.box?.hasPointerCapture?.(g.pointerId))g.box.releasePointerCapture?.(g.pointerId);
    }
-   // Kill any RAF that still closes over the pre-resize cable coordinates.
+   // Structural bank changes always retire the previous socket lease.
    ++wireMotion.token;wireMotion.key=null;wireMotion.offset=0;
-   render(); // structural bank change only
+   wireMotion.geometry=null;wireMotion.path=null;
+   // Keep the prior bank's first channel in view rather than interpreting its
+   // page number with a different capacity. Resize remains a local view edit.
+   const oldPage=Number(document.getElementById('bankSelect').value)||0;
+   render(Math.floor(oldPage*drawn/required)); // structural bank change only
   }else{
-   // Stop a still-running cable spring (its animation closes over old pixels).
-   ++wireMotion.token;wireMotion.key=null;wireMotion.offset=0;
+   applyBankGeometry(root,geometry);
+   // A ResizeObserver delivery can follow a same-size DOM replacement.
+   // Compare the actual post-layout endpoints before retiring the spring.
    wireFragmentGeometryDirty=true;
    renderWireRouting(); // geometry-only; no native graph/strip edits
+   retireWireSpringIfGeometryChanged();
   }
  });
 }
 // WebView2 can resize its child compositor one event AFTER the parent HWND.
-// Observe stable mixer boxes rather than polling or assuming old viewport width.
-if(typeof ResizeObserver==='function'){
- const wireGeometryObserver=new ResizeObserver(scheduleWireGeometryReflow);
- for(const id of ['viewport','tracks','master']){
-  const el=document.getElementById(id);
-  if(el)wireGeometryObserver.observe(el);
- }
- wireGeometryObserver.observe(document.querySelector('.console-body'));
+// The header, routing row and FX rack can shift WIRE without resizing its
+// sockets or the outer strip. Observe their layout boxes as well.
+const wireGeometryObserver=typeof ResizeObserver==='function'?new ResizeObserver(scheduleWireGeometryReflow):null;
+const observedWireGeometry=new Set();
+function refreshWireGeometryTargets(){
+ if(!wireGeometryObserver)return;
+ const next=new Set([...['viewport','tracks','master','wireLayer'].map(id=>document.getElementById(id)),
+  document.querySelector('.console-body'),
+  ...document.querySelectorAll('.strip > .strip-identity-top,.strip > .route-section,.strip > .fx-section,.strip > .send-section,.strip .wire-pin,.strip .wire-arrow')].filter(Boolean));
+ for(const el of observedWireGeometry)if(!next.has(el)){wireGeometryObserver.unobserve(el);observedWireGeometry.delete(el);}
+ for(const el of next)if(!observedWireGeometry.has(el)){wireGeometryObserver.observe(el);observedWireGeometry.add(el);}
 }
+refreshWireGeometryTargets();
 window.addEventListener('resize',scheduleWireGeometryReflow,{passive:true});
 window.visualViewport?.addEventListener?.('resize',scheduleWireGeometryReflow,{passive:true});
 document.getElementById('viewport')?.addEventListener?.('scroll',scheduleWireGeometryReflow,{passive:true});
+window.visualViewport?.addEventListener?.('scroll',scheduleWireGeometryReflow,{passive:true});
+document.querySelector('.console-body')?.addEventListener('transitionend',e=>{
+ if(/^(width|height|top|left|transform|padding|margin|flex|grid|gap)/.test(e.propertyName))scheduleWireGeometryReflow();
+});
+document.fonts?.addEventListener?.('loadingdone',scheduleWireGeometryReflow);
 window.addEventListener('focus',scheduleWireGeometryReflow,{passive:true});
 window.addEventListener('pageshow',scheduleWireGeometryReflow,{passive:true});
 document.addEventListener('visibilitychange',()=>{
