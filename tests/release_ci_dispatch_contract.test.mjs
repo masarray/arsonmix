@@ -397,3 +397,17 @@ test('first Windows Beta requires current main, pinned RC evidence and real owne
     assert.equal(check.calls.some(c=>c.method==='POST'),false);
   }
 });
+
+test('current GUI and immutable first Windows Beta GUI are qualified on separate scopes',()=>{
+  const quick=readFileSync('.github/workflows/release-contracts.yml','utf8');
+  const publisher=readFileSync('.github/workflows/alpha-preview-publish.yml','utf8');
+  assert.match(quick,/build_approved_native_gui\.py --out "\$RUNNER_TEMP\/current-approved-gui"/);
+  assert.match(quick,/CURRENT_APPROVED_GUI_INVENTORY_OK.*gui_resource_checks/);
+  assert.doesNotMatch(quick,/verify_m9_mixer_gui\.py "\$RUNNER_TEMP\/current-approved-gui"/);
+  assert.match(quick,/git diff --quiet "\$CHANGE_BASE" HEAD -- scripts\/verify_m9_mixer_gui\.py/);
+  assert.match(quick,/needed=true/);
+  assert.match(quick,/ref: 403ec857ebc080299a4d43a591425f0b36fa28bd/);
+  assert.match(quick,/verify_m9_mixer_gui\.py "\$RUNNER_TEMP\/m9-historical-gui"/);
+  assert.match(publisher,/ref: d25ac4856387c819454c7d83ec05dd455aae9821/);
+  assert.match(publisher,/ARMIX_M9_GUI_REFERENCE_SOURCE=\$PWD\/m9-field-gui-reference/);
+});
