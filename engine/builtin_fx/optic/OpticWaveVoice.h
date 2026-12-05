@@ -311,7 +311,11 @@ class WaveVoice final {
   // phase paths intact; consider only severe temporal mismatch.
   // Never override an admitted periodic splice (q>=.52). The broad
   // moderate-correlation trial improved laughter but regressed speech.
-  if(ratio_>1.1&&ratio_<1.85&&std::abs(ratio_-target_)<.005&&q<.50f){
+  // Admit moderate shifts only (up to +6 semitones). Larger read-speed
+  // excursions are not yet qualified for this temporal steering.
+  constexpr double maxExpressiveRatio=1.4142135623730951;
+  if(ratio_>1.1&&ratio_<=maxExpressiveRatio+1.e-8&&target_<=maxExpressiveRatio+1.e-8&&
+     std::abs(ratio_-target_)<.005&&q<.50f){
    constexpr int points=6;
    std::array<float,points> wanted{},outgoing{},weight{};
    float hi=0,lo=1.e9f;
