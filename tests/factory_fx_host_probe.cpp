@@ -262,8 +262,9 @@ bool qualifyGraph(std::unique_ptr<juce::AudioPluginInstance> first,
 // RappSon-specific binary contract. The generic factory graph probe below
 // remains unchanged for its original four products.
 bool qualifyRappSon(juce::AudioPluginInstance& p,juce::AudioPluginInstance& other,juce::DynamicObject& receipt){
+    const auto reject=[](int line){std::cerr<<"RAPPSON_BINARY_CONTRACT_FAIL line="<<line<<std::endl;return false;};
     const auto setNamed=[&](const char* name,float v){return set(findParam(p,name),v);};
-    if(!setNamed("global.bypass",1.f))return false;
+    if(!setNamed("global.bypass",1.f))return reject(__LINE__);
     // Exact impulse on both channels, across the real VST3 component and
     // controller at every supported sample rate. No PDC claim from metadata.
     for(double rate:{32000.,44100.,48000.,96000.,192000.}){
@@ -271,11 +272,11 @@ bool qualifyRappSon(juce::AudioPluginInstance& p,juce::AudioPluginInstance& othe
             auto layout=p.getBusesLayout();
             layout.inputBuses.set(0,mono?juce::AudioChannelSet::mono():juce::AudioChannelSet::stereo());
             layout.outputBuses.set(0,mono?juce::AudioChannelSet::mono():juce::AudioChannelSet::stereo());
-            if(!p.setBusesLayout(layout))return false;
+            if(!p.setBusesLayout(layout))return reject(__LINE__);
             constexpr int frames=127;
             p.setRateAndBufferSizeDetails(rate,frames);p.prepareToPlay(rate,frames);
             const int latency=p.getLatencySamples();
-            if(latency!=static_cast<int>(std::lround(rate*.032)))return false;
+            if(latency!=static_cast<int>(std::lround(rate*.032)))return reject(__LINE__);
             juce::AudioBuffer<float> pcm(mono?1:2,frames);juce::MidiBuffer midi;
             int seen=0;
             for(int b=0;b<(latency+frames*3)/frames;++b){
@@ -283,18 +284,18 @@ bool qualifyRappSon(juce::AudioPluginInstance& p,juce::AudioPluginInstance& othe
                 p.processBlock(pcm,midi);
                 for(int i=0;i<frames;++i){
                     const bool impulse=b*frames+i==latency;
-                    if(pcm.getSample(0,i)!=(impulse?.25f:0.f))return false;
-                    if(!mono&&pcm.getSample(1,i)!=(impulse?-.125f:0.f))return false;
+                    if(pcm.getSample(0,i)!=(impulse?.25f:0.f))return reject(__LINE__);
+                    if(!mono&&pcm.getSample(1,i)!=(impulse?-.125f:0.f))return reject(__LINE__);
                     seen+=impulse?1:0;
                 }
             }
-            if(seen!=1)return false;
+            if(seen!=1)return reject(__LINE__);
             p.releaseResources();
         }
     }
-    if(!prepare(p,48000.,128)||!prepare(other,48000.,128))return false;
+    if(!prepare(p,48000.,128)||!prepare(other,48000.,128))return reject(__LINE__);
     if(!setNamed("global.bypass",0.f)||!setNamed("global.mix",0.f)||
-       !setNamed("global.output",.5f))return false; // -6 dB in [-24,+12]
+       !setNamed("global.output",.5f))return reject(__LINE__); // -6 dB in [-24,+12]
     auto steady=[&](juce::AudioPluginInstance& a){
         juce::AudioBuffer<float> x(2,128);juce::MidiBuffer m;
         for(int block=0;block<160;++block){
@@ -303,19 +304,19 @@ bool qualifyRappSon(juce::AudioPluginInstance& p,juce::AudioPluginInstance& othe
         }
         return x.getSample(0,127);
     };
-    if(std::abs(steady(p)-.2f*std::pow(10.f,-.3f))>.0005f)return false;
+    if(std::abs(steady(p)-.2f*std::pow(10.f,-.3f))>.0005f)return reject(__LINE__);
     juce::MemoryBlock state;p.getStateInformation(state);
-    if(state.getSize()==0||state.getSize()>65536)return false;
+    if(state.getSize()==0||state.getSize()>65536)return reject(__LINE__);
     other.setStateInformation(state.getData(),static_cast<int>(state.getSize()));
-    if(std::abs(steady(other)-.2f*std::pow(10.f,-.3f))>.0005f)return false;
+    if(std::abs(steady(other)-.2f*std::pow(10.f,-.3f))>.0005f)return reject(__LINE__);
     if(!setNamed("global.output",2.f/3.f)||std::abs(steady(p)-.2f)>.0005f||
-       std::abs(steady(other)-.2f*std::pow(10.f,-.3f))>.0005f)return false;
+       std::abs(steady(other)-.2f*std::pow(10.f,-.3f))>.0005f)return reject(__LINE__);
     // Loaded controller key/scale and note override travel through VST3.
     if(!setNamed("tune.key",0.f)||!setNamed("tune.scale",.5f)||
-       !setNamed("scale.cs override",1.f))return false;
+       !setNamed("scale.cs override",1.f))return reject(__LINE__);
     p.getStateInformation(state);other.setStateInformation(state.getData(),static_cast<int>(state.getSize()));
     auto* note=findParam(other,"scale.cs override");
-    if(!note||note->getValue()<.5f)return false;
+    if(!note||note->getValue()<.5f)return reject(__LINE__);
     // MIDI note-on at offset 63 must be accepted by the loaded component.
     // Compare an armed MIDI-triggered Motion render against no MIDI, with
     // all other processing disabled. Host may translate note messages.
@@ -324,9 +325,9 @@ bool qualifyRappSon(juce::AudioPluginInstance& p,juce::AudioPluginInstance& othe
        !setNamed("fx.enabled",0.f)||!setNamed("tune.enabled",0.f)||
        !setNamed("motion.trigger",.5f)||!setNamed("motion.play",1.f)||
        !setNamed("motion.scale_lock",0.f)||!setNamed("motion.step1",19.f/24.f)||
-       !setNamed("motion.gate",1.f)||!setNamed("motion.rate",0.f))return false;
+       !setNamed("motion.gate",1.f)||!setNamed("motion.rate",0.f))return reject(__LINE__);
     p.getStateInformation(state);other.setStateInformation(state.getData(),static_cast<int>(state.getSize()));
-    if(!prepare(p,48000.,128)||!prepare(other,48000.,128))return false;
+    if(!prepare(p,48000.,128)||!prepare(other,48000.,128))return reject(__LINE__);
     juce::AudioBuffer<float> a(2,128),b(2,128);juce::MidiBuffer ma,mb;
     double difference=0,energy=0;
     for(int block=0;block<240;++block){
@@ -336,11 +337,11 @@ bool qualifyRappSon(juce::AudioPluginInstance& p,juce::AudioPluginInstance& othe
         p.processBlock(a,ma);other.processBlock(b,mb);
         for(int i=0;i<128;++i){
             const auto x=a.getSample(0,i),y=b.getSample(0,i);
-            if(!std::isfinite(x)||!std::isfinite(y))return false;
+            if(!std::isfinite(x)||!std::isfinite(y))return reject(__LINE__);
             if(block>=40){difference+=(x-y)*(x-y);energy+=x*x;}
         }
     }
-    if(difference<1.||energy<1.)return false;
+    if(difference<1.||energy<1.)return reject(__LINE__);
     receipt.setProperty("rappsonExactImpulseProfiles",10);
     receipt.setProperty("rappsonStateIsolation",true);
     receipt.setProperty("rappsonNoteOverrideRecall",true);

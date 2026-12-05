@@ -69,6 +69,7 @@ jobs:
           if ((git hash-object --no-filters (Join-Path $root 'DigitalNumbers-Regular.ttf')).Trim() -ne 'd6017caef77c8df2a3e05473c7e4f1bade486f06') { throw 'FONT_HASH_MISMATCH' }
           if ((git hash-object --no-filters (Join-Path $root 'OFL.txt')).Trim() -ne '52cd964d95dd073917bf6f5f48be770310550fb0') { throw 'FONT_LICENSE_HASH_MISMATCH' }
       - name: Isolated native compile and component smoke
+        id: native_compile
         shell: pwsh
         run: |
           cmake -S tools/rappson -B build-rappson -G "Visual Studio 17 2022" -A x64 -DRAPPSON_BUILD_PREVIEW=ON -DRAPPSON_BUILD_VST3=ON "-DJUCE_ROOT=$env:GITHUB_WORKSPACE/third_party/JUCE" "-DRAPPSON_DIGITAL_FONT=$env:GITHUB_WORKSPACE/rappson-assets/DigitalNumbers-Regular.ttf"
@@ -77,14 +78,39 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ctest --test-dir build-rappson -C Release --output-on-failure --no-tests=error
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Stage unqualified candidate for diagnostic reproduction
+        shell: pwsh
+        run: |
+          $module = 'build-rappson/RappSon_artefacts/Release/VST3/RappSon.vst3'
+          $bin = Join-Path $module 'Contents/x86_64-win/RappSon.vst3'
+          $probe = (Get-Content 'build-rappson/rappson-host-Release.path' -Raw).Trim()
+          if (!(Test-Path $bin -PathType Leaf) -or !(Test-Path $probe -PathType Leaf)) { throw 'VST3_OR_PROBE_MISSING' }
+          New-Item -ItemType Directory -Force 'rappson-candidate' | Out-Null
+          Copy-Item $module 'rappson-candidate/RappSon.vst3' -Recurse
+          Copy-Item $probe 'rappson-candidate/RappSonHostProbe.exe'
+          Copy-Item 'rappson-assets/OFL.txt' 'rappson-candidate/OFL.txt'
+          $hash = (Get-FileHash $bin -Algorithm SHA256).Hash.ToLowerInvariant()
+          @{sourceCommit=(git rev-parse HEAD).Trim(); binarySha256=$hash; status='UNQUALIFIED_DIAGNOSTIC_ONLY'} | ConvertTo-Json | Set-Content 'rappson-candidate/buildinfo.json'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: rappson-unqualified-diagnostic-candidate
+          path: rappson-candidate/
+          if-no-files-found: error
       - name: Actual VST3 host and production graph qualification
+        id: native_host
         shell: pwsh
         run: |
           $module = (Resolve-Path 'build-rappson/RappSon_artefacts/Release/VST3/RappSon.vst3').Path
-          $probe = (Resolve-Path 'build-rappson/RappSonHostProbe_artefacts/Release/RappSon Host Probe.exe').Path
+          $probe = (Get-Content 'build-rappson/rappson-host-Release.path' -Raw).Trim()
           $receipt = Join-Path $env:GITHUB_WORKSPACE 'rappson-host-receipt.json'
-          & $probe $module $receipt
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (Test-Path $receipt) { Remove-Item $receipt }
+          $stdout = Join-Path $env:GITHUB_WORKSPACE 'rappson-host-stdout.txt'
+          $stderr = Join-Path $env:GITHUB_WORKSPACE 'rappson-host-stderr.txt'
+          $p = Start-Process -FilePath $probe -ArgumentList @(('"' + $module + '"'),('"' + $receipt + '"')) -Wait -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+          Get-Content $stdout
+          Get-Content $stderr
+          if ($p.ExitCode -ne 0) { throw "HOST_PROBE_FAILED $($p.ExitCode)" }
+          if (!(Test-Path $receipt -PathType Leaf)) { throw 'HOST_RECEIPT_MISSING' }
           Get-Content $receipt
           $bin = Join-Path $module 'Contents/x86_64-win/RappSon.vst3'
           if (!(Test-Path $bin)) { throw 'VST3_X64_BINARY_MISSING' }
@@ -97,6 +123,9 @@ jobs:
           path: |
             build-rappson/Testing/Temporary/LastTest.log
             build-rappson/rappson-visual/*.png
+            rappson-host-stdout.txt
+            rappson-host-stderr.txt
+            rappson-host-receipt.json
           if-no-files-found: ignore
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -106,15 +135,9 @@ jobs:
             build-rappson/rappson-visual/*.png
             rappson-assets/OFL.txt
           if-no-files-found: error
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: rappson-vst3-windows-x64
-          path: |
-            build-rappson/RappSon_artefacts/Release/VST3/RappSon.vst3/
-            rappson-host-receipt.json
-            rappson-assets/OFL.txt
-          if-no-files-found: error
       - name: Independent pluginval compatibility gate
+        if: ${{ !cancelled() && steps.native_compile.outcome == 'success' }}
+        id: pluginval
         shell: pwsh
         timeout-minutes: 10
         run: |
@@ -133,7 +156,7 @@ jobs:
           Get-Content $stdout
           Get-Content $stderr
           if ($p.ExitCode -ne 0) { throw "PLUGINVAL_FAILED $($p.ExitCode)" }
-          if (!(Select-String -Path $stdout -Pattern 'SUCCESS|ALL TESTS PASSED' -Quiet)) { throw 'PLUGINVAL_VERDICT_MISSING' }
+          if (!(Select-String -Path $stdout -Pattern '\bSUCCESS\b|ALL TESTS PASSED' -Quiet)) { throw 'PLUGINVAL_VERDICT_MISSING' }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
@@ -142,3 +165,23 @@ jobs:
             pluginval-stdout.txt
             pluginval-stderr.txt
           if-no-files-found: ignore
+      - name: Record binary admission verdict
+        if: ${{ !cancelled() && steps.native_host.outcome == 'success' && steps.pluginval.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          $file = 'rappson-candidate/buildinfo.json'
+          $info = Get-Content $file -Raw | ConvertFrom-Json
+          $info.status = 'AUTOMATED_HOST_AND_PLUGINVAL_QUALIFIED'
+          $info | ConvertTo-Json | Set-Content $file
+      - if: ${{ !cancelled() && steps.native_host.outcome == 'success' && steps.pluginval.outcome == 'success' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: rappson-vst3-windows-x64-qualified
+          path: |
+            build-rappson/RappSon_artefacts/Release/VST3/RappSon.vst3/
+            rappson-host-receipt.json
+            rappson-assets/OFL.txt
+            rappson-candidate/buildinfo.json
+            pluginval-stdout.txt
+            pluginval-stderr.txt
+          if-no-files-found: error
