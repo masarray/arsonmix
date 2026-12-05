@@ -101,6 +101,7 @@ jobs:
           g++ -std=c++17 -O2 -Wall -Wextra -Werror optic-m2x-baseline/tools/optic/render_m2.cpp -o /tmp/optic-m2x
           python3 scripts/optic_m2_expression.py /tmp/optic-render /tmp/optic-m2w /tmp/optic-pcm "$RUNNER_TEMP/optic-m2" "$RUNNER_TEMP/optic-expression" "$(git rev-parse HEAD)" /tmp/optic-m2x
       - name: Offline source-clock trace (same fixtures, raw PCM identity)
+        if: always() && !cancelled()
         run: |
           g++ -std=c++17 -O2 -Wall -Wextra -Werror -DOPTIC_OFFLINE_TRACE tools/optic/render_m2.cpp -o /tmp/optic-trace
           python3 scripts/optic_source_clock_trace.py /tmp/optic-render /tmp/optic-trace "$RUNNER_TEMP/optic-expression"

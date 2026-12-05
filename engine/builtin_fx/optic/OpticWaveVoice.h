@@ -130,7 +130,9 @@ class WaveVoice final {
  // source clock around the outgoing cursor. No output F0 or target hint.
  // First credible local minimum prevents selecting arbitrary subharmonics.
  // Analysis bounds are checked before any circular history access.
- double sourcePeriod(double center,bool side)const noexcept{
+ enum class PeriodState { unavailable, quiet, aperiodic, periodic };
+ double sourcePeriod(double center,bool side,PeriodState* state=nullptr)const noexcept{
+  if(state)*state=PeriodState::unavailable;
   constexpr int cap=160;
   const double fs=sourceRate_/stride_;
   const int n=std::min(cap,int(std::lround(fs*.014)));
@@ -145,7 +147,8 @@ class WaveVoice final {
   for(int j=0;j<n+last+1;++j)samples[j]=mono(start+j*stride_,side);
   double energy=0.;
   for(int j=0;j<n;++j){const float z=samples[j];energy+=z*z;}
-  if(energy<n*1.e-8)return 0.;
+  if(energy<n*1.e-8){if(state)*state=PeriodState::quiet;return 0.;}
+  if(state)*state=PeriodState::aperiodic;
   q[0]=1;double cumulative=0;
   for(int lag=1;lag<=last+1;++lag){
    double d=0;for(int j=0;j<n;++j){const double diff=samples[j]-samples[j+lag];d+=diff*diff;}
@@ -155,10 +158,41 @@ class WaveVoice final {
    const double a=q[lag-1],b=q[lag],c=q[lag+1],curvature=a-2*b+c;
    if(b<.30&&b<=a&&b<c){
     const double fraction=curvature>1.e-10?std::clamp(.5*(a-c)/curvature,-.5,.5):0.;
+    if(state)*state=PeriodState::periodic;
     return (lag+fraction)*stride_;
    }
   }
   return 0.;
+ }
+ // Independent source-time lane selection, at the intended hop midpoint.
+ // The same period estimator and its existing evidence thresholds are used.
+ PeriodState sourceTimeState(double center)const noexcept{
+  if(center<0.||center-double(span_)/2.<double(clock_)-double(historySize_)+2||
+     center+double(span_)/2.+2>double(clock_))return PeriodState::unavailable;
+  const int n=std::min(128,span_/stride_);
+  double a=0.,b=0.,ma=0.,mb=0.;
+  for(int j=0;j<n;++j){
+   const double at=center-.5*n*stride_+j*stride_;
+   const float x=mono(at),y=mono(at,true);
+   a+=x*x;b+=y*y;ma+=x;mb+=y;
+  }
+  PeriodState state;
+  sourcePeriod(center,b-mb*mb/n>a-ma*ma/n,&state);
+  return state;
+ }
+ // Eligible only when the source-time window positively supplies active
+ // aperiodic evidence and the outgoing cursor is not voiced. Unknown
+ // history and quiet source are not classified as unvoiced bursts.
+ double deepClockBias(double nominal,PeriodState readState)const noexcept{
+  if(!(ratio_<=.65&&target_<=.65&&std::abs(ratio_-target_)<.005)||
+     (grainValid_&&clock_+hop_>grainStart_&&clock_<=grainEnd_)||
+     (readState!=PeriodState::aperiodic&&readState!=PeriodState::quiet))return 0.;
+  const auto sourceState=sourceTimeState(nominal+.5*hop_);
+  const double bias=sourceState==PeriodState::aperiodic?std::round((1.-ratio_)*hop_):0.;
+  #ifdef ARSONMIX_OPTIC_TRACE_DECISION
+  ARSONMIX_OPTIC_TRACE_DECISION(clock_,int(readState),int(sourceState),bias);
+  #endif
+  return bias;
  }
  void splice()noexcept{
   old_=next_;
@@ -172,7 +206,8 @@ class WaveVoice final {
   const bool centered=ratio_>1.4142135623730951+1.e-8&&ratio_<1.85&&
     target_>1.4142135623730951+1.e-8&&target_<1.85&&std::abs(ratio_-target_)<.005;
   const double clockBias=centered?std::round((ratio_-1.)*hop_):0.;
-  const double nominal=double(clock_-delay_)-clockBias;
+  double nominal=double(clock_-delay_)-clockBias;
+  const double envelopeNominal=nominal;
   if(ratio_==1.&&target_==1.&&old_==nominal){next_=nominal;rho_=1;return;}
   if(!started_||clock_<delay_-search_){next_=nominal;rho_=1;return;}
   // Compare outgoing resampled continuation with candidate incoming
@@ -186,7 +221,7 @@ class WaveVoice final {
   // anti-phase or side-heavy input.
   const bool side=ss>aa;
   if(side){reference_=sideRef;aa=ss;ma=ms;}
-  if(aa<1e-8){next_=nominal;rho_=0;period_=0;return;}
+  if(aa<1e-8){next_=nominal+deepClockBias(nominal,PeriodState::quiet);rho_=0;period_=0;return;}
   auto score=[&](double x){double ab=0,bb=0,mb=0;for(int j=0;j<n;++j){const float v=mono(x+ratio_*j*stride_,side);ab+=reference_[j]*v;bb+=v*v;mb+=v;}
    ab-=ma*mb/n;bb-=mb*mb/n;
    return bb>1e-8?float(ab/std::sqrt(aa*bb)):0.f;};
@@ -194,8 +229,9 @@ class WaveVoice final {
   // actually requires a cycle slip. The 8 ms hop is an analysis cadence,
   // not a compulsory source reset. On uncertain periodicity, keep the
   // established transformed WSOLA path, never inject unshifted speech.
+  PeriodState readState=PeriodState::unavailable;
   if(ratio_<=.65&&target_<=.65&&std::abs(ratio_-target_)<.005){
-   const double measured=sourcePeriod(old_,side);
+   const double measured=sourcePeriod(old_,side,&readState);
    if(measured>sourceRate_/180.&&measured<=sourceRate_/60.){
     period_=period_>0&&std::abs(measured-period_)<.2*period_?.6*measured+.4*period_:measured;
     const int cycles=int(std::floor((nominal-old_)/period_+.5));
@@ -224,6 +260,9 @@ class WaveVoice final {
     }
    }else period_=0.;
   }else period_=0.;
+  // Accepted periodic holds/slips returned above. Only the fallback
+  // may change its search center. Source envelope target stays absolute.
+  nominal+=deepClockBias(nominal,readState);
   int best=0;float q=score(nominal),merit=q;
   auto consider=[&](int d){const float s=score(nominal+d);const float rank=s-.025f*float(std::abs(d))/search_;
    if(rank>merit){merit=rank;q=s;best=d;}};
@@ -243,7 +282,7 @@ class WaveVoice final {
    float lo=1.e9f,hi=0.f,oldLo=1.e9f,oldHi=0.f;
    for(int j=0;j<points;++j){
     const float t=(j+.5f)/points;const double at=t*hop_;
-    wanted[j]=energyAt(nominal+at);outgoing[j]=energyAt(old_+ratio_*at);
+    wanted[j]=energyAt(envelopeNominal+at);outgoing[j]=energyAt(old_+ratio_*at);
     weights[j]=t*t*(3-2*t);
     lo=std::min(lo,wanted[j]);hi=std::max(hi,wanted[j]);
     oldLo=std::min(oldLo,outgoing[j]);oldHi=std::max(oldHi,outgoing[j]);
@@ -286,9 +325,9 @@ class WaveVoice final {
    float hi=0,lo=1.e9f,sum=0,total=0;
    for(int j=0;j<points;++j){
     const float t=(j+.5f)/points;const double at=t*hop_;
-    wanted[j]=brightAt(nominal+at);outgoing[j]=brightAt(old_+ratio_*at);
+    wanted[j]=brightAt(envelopeNominal+at);outgoing[j]=brightAt(old_+ratio_*at);
     weight[j]=t*t*(3-2*t);hi=std::max(hi,wanted[j]);lo=std::min(lo,wanted[j]);
-    sum+=wanted[j];total+=energyAt(nominal+at);
+    sum+=wanted[j];total+=energyAt(envelopeNominal+at);
    }
    if(hi>1.e-7f&&hi>4*std::max(lo,1.e-9f)&&sum>.045f*std::max(total,1.e-9f)){
     auto mismatch=[&](double anchor,float correlation){

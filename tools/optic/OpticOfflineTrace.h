@@ -14,6 +14,7 @@ class Trace {
   std::size_t count=0,grainSamples=0;
   double waveEnergy=0.,ratio=0.,rho=0.,period=0.,cursorError=0.,signedError=0.,grainWeight=0.;
   std::uint64_t holds=0,slips=0;
+  int readState=-1,sourceState=-1;double bias=0.;
  };
  std::size_t n_,delay_,hop_;
  std::vector<double> coverage_;
@@ -29,6 +30,10 @@ class Trace {
 public:
  Trace(std::size_t n,std::size_t delay,std::size_t hop):n_(n),delay_(delay),hop_(hop),
   coverage_(n),hops_((n+hop-1)/hop){}
+ void decision(std::int64_t clock,int readState,int sourceState,double bias) noexcept {
+  if(clock<std::int64_t(delay_)||clock-std::int64_t(delay_)>=std::int64_t(n_))return;
+  auto& h=hops_[(std::size_t(clock)-delay_)/hop_];h.readState=readState;h.sourceState=sourceState;h.bias=bias;
+ }
  void record(std::int64_t clock,double old,double next,float v,float w,double ratio,float rho,double period,
   std::uint64_t holds,std::uint64_t slips,double grain,float gw,float l,float r) noexcept {
   if(clock<std::int64_t(delay_)||clock-std::int64_t(delay_)>=std::int64_t(n_))return;
@@ -43,7 +48,7 @@ public:
  }
  void write(const char* path,const std::vector<float>& dry,const std::vector<float>& wet) const {
   std::ofstream out(path);out<<std::setprecision(12);
-  out<<"source_sample,count,source_energy,wave_energy,final_energy,unvisited_samples,unvisited_source_energy,mean_center_occupancy,mean_abs_cursor_error_samples,mean_signed_cursor_error_samples,mean_ratio,mean_rho,mean_period_samples,phase_holds_total,phase_slips_total,grain_samples,mean_grain_weight\n";
+  out<<"source_sample,count,source_energy,wave_energy,final_energy,unvisited_samples,unvisited_source_energy,mean_center_occupancy,mean_abs_cursor_error_samples,mean_signed_cursor_error_samples,mean_ratio,mean_rho,mean_period_samples,phase_holds_total,phase_slips_total,grain_samples,mean_grain_weight,read_period_state,source_period_state,clock_bias_samples\n";
   for(std::size_t k=0;k<hops_.size();++k){
    const auto start=k*hop_,end=std::min(n_,start+hop_);const auto& h=hops_[k];
    if(h.count!=end-start)throw std::runtime_error("trace coverage");
@@ -54,12 +59,15 @@ public:
     if(coverage_[i]<=1.e-6){++missed;missE+=e;}
    }
    const double n=double(h.count);
-   out<<start<<','<<h.count<<','<<dryE/n<<','<<h.waveEnergy/n<<','<<wetE/n<<','<<missed<<','<<missE/n<<','<<occupancy/n<<','<<h.cursorError/n<<','<<h.signedError/n<<','<<h.ratio/n<<','<<h.rho/n<<','<<h.period/n<<','<<h.holds<<','<<h.slips<<','<<h.grainSamples<<','<<h.grainWeight/n<<'\n';
+   out<<start<<','<<h.count<<','<<dryE/n<<','<<h.waveEnergy/n<<','<<wetE/n<<','<<missed<<','<<missE/n<<','<<occupancy/n<<','<<h.cursorError/n<<','<<h.signedError/n<<','<<h.ratio/n<<','<<h.rho/n<<','<<h.period/n<<','<<h.holds<<','<<h.slips<<','<<h.grainSamples<<','<<h.grainWeight/n<<','<<h.readState<<','<<h.sourceState<<','<<h.bias<<'\n';
   }
   if(!out)throw std::runtime_error("trace write");
  }
 };
 inline Trace* active=nullptr;
+inline void captureDecision(std::int64_t clock,int readState,int sourceState,double bias) noexcept {
+ if(active)active->decision(clock,readState,sourceState,bias);
+}
 inline void capture(std::int64_t clock,double old,double next,float v,float w,double ratio,float rho,double period,
  std::uint64_t holds,std::uint64_t slips,double grain,float gw,float l,float r) noexcept {
  if(active)active->record(clock,old,next,v,w,ratio,rho,period,holds,slips,grain,gw,l,r);
