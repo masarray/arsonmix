@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 cmake_minimum_required(VERSION 3.22)
-project(RappSonSmartGraphQualification LANGUAGES C CXX)
+project(RappSonSmartGraphQualification VERSION 0.6.0 LANGUAGES C CXX)
 if(NOT WIN32 OR NOT DEFINED JUCE_ROOT)
   message(FATAL_ERROR "Windows with pinned JUCE_ROOT required")
 endif()
