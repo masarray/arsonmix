@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "MixerHardwareArtwork.h"
+#include "NativePanelLook.h"
 #include <iostream>
 #include <cmath>
 #include <cstdlib>
@@ -69,6 +70,37 @@ int main(int argc,char** argv) {
             const auto kind=std::array{KeyKind::mute,KeyKind::solo,KeyKind::pfl}[i];
             assets.drawKey(g,kind,KeyFace::off,{16+keyX[i],230,keyWidth,keyHeight});
         }
+        // Compare production JUCE raster states on the same black glass.
+        // Use a deterministic software image; no screenshot or display/DPI claim.
+        NativePanelLook chrome;
+        juce::TextButton ribbonKey("I/O");
+        ribbonKey.setSize(60,26);
+        panelRibbonGlass(ribbonKey);
+        const auto paintRibbon=[&](bool enabled,bool selected,bool over,bool down,bool focus=false){
+            juce::Image surface(juce::Image::ARGB,60,26,true,juce::SoftwareImageType{});
+            {
+                juce::Graphics painter(surface);
+                armix::ribbon_glass::drawBand(painter,surface.getBounds());
+                ribbonKey.setEnabled(enabled);
+                ribbonKey.setToggleState(selected,juce::dontSendNotification);
+                if(focus) armix::ribbon_glass::drawKey(painter,surface.getBounds().toFloat().reduced(2.f),enabled,selected,over,down,true);
+                else chrome.drawButtonBackground(painter,ribbonKey,juce::Colours::grey,over,down);
+            }
+            return surface;
+        };
+        const auto idle=paintRibbon(true,false,false,false),hover=paintRibbon(true,false,true,false);
+        const auto pressed=paintRibbon(true,false,true,true),selected=paintRibbon(true,true,false,false);
+        const auto focus=paintRibbon(true,false,false,false,true),disabled=paintRibbon(false,false,false,false);
+        const auto disabledPressed=paintRibbon(false,false,true,true);
+        const auto brighter=[](const juce::Image& a,const juce::Image& b,int x,int y){return a.getPixelAt(x,y).getBlue()>b.getPixelAt(x,y).getBlue();};
+        require(idle.getPixelAt(30,13).getBlue()<38,"idle glass is not transparent/dark");
+        require(brighter(hover,idle,30,13)&&brighter(pressed,hover,30,13),"hover and internally lit press must be distinct");
+        require(brighter(selected,idle,30,21)&&brighter(focus,idle,30,1),"selected rail or focus edge missing");
+        for(int y=0;y<26;++y)for(int x=0;x<60;++x)
+            require(disabled.getPixelAt(x,y)==disabledPressed.getPixelAt(x,y),"disabled key responded to pointer");
+        const std::array ribbonStates{idle,hover,selected,pressed,focus,disabled};
+        for(std::size_t i=0;i<ribbonStates.size();++i)
+            g.drawImageAt(ribbonStates[i],16+static_cast<int>(i)*69,276);
         if(argc>1){
             auto file=juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(argv[1]));
             require(file.getParentDirectory().createDirectory().wasOk(),"output directory");
@@ -76,7 +108,7 @@ int main(int argc,char** argv) {
             juce::FileOutputStream stream(file);
             require(stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(render,stream),"PNG output failed");
         }
-        std::cout<<"PASS: 10 source cells pixel exact, state/readback isolation, native PNG and SVG rendering\n";
+        std::cout<<"PASS: 10 source cells pixel exact, state/readback isolation, native PNG and SVG rendering; glass key state raster\n";
         return 0;
     }catch(const std::exception& e){std::cerr<<e.what()<<"\n";return 1;}
 }

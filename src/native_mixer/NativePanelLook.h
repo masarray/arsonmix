@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include <juce_gui_basics/juce_gui_basics.h>
+#include "../NativeRibbonGlass.h"
 
 namespace armix::native_mixer {
 // Compact panel chrome. Original hardware-key and fader PNGs remain
@@ -22,6 +23,7 @@ public:
     }
     // BTN-180 semantic roles: raised steel action pads versus recessed
     // LCD assignments. Latching changes colour, not geometry or depth.
+    static bool ribbonFace(juce::Button& b){return bool(b.getProperties().getWithDefault("armixRibbonGlass",false));}
     static bool cellFace(juce::Button& b){return bool(b.getProperties().getWithDefault("armixLcd",false));}
     static bool accent(juce::Button& b){return b.getToggleState()||bool(b.getProperties().getWithDefault("armixAccent",false));}
     static bool danger(juce::Button& b){return bool(b.getProperties().getWithDefault("armixDanger",false));}
@@ -36,6 +38,11 @@ public:
         auto area=b.getLocalBounds().toFloat().reduced(2.f);
         if(area.isEmpty())return;
         const bool enabled=b.isEnabled();
+        if(ribbonFace(b)){
+            armix::ribbon_glass::drawKey(g,area,enabled,accent(b),hover,down,b.hasKeyboardFocus(false),
+                juce::Colour(danger(b)?0xfff06978:0xff55d9f3));
+            return;
+        }
         if(cellFace(b)){
             auto low=base.darker(.34f),high=base.darker(.07f);
             if(!enabled){low=low.withMultipliedSaturation(.35f);high=high.withMultipliedSaturation(.35f);}
@@ -64,9 +71,10 @@ public:
     }
     void drawButtonText(juce::Graphics& g,juce::TextButton& b,bool,bool down)override{
         g.setFont(getTextButtonFont(b,b.getHeight()));
-        const auto ink=cellFace(b)?b.findColour(juce::TextButton::textColourOffId):juce::Colour(!b.isEnabled()?0xffa2aaae:danger(b)?0xff32151e:accent(b)?0xff09252a:0xff172229);
+        const auto ink=ribbonFace(b)?juce::Colour(!b.isEnabled()?0xff788893:danger(b)?0xfff3b1b7:accent(b)?0xffb5edfa:0xffe0edf1):
+            cellFace(b)?b.findColour(juce::TextButton::textColourOffId):juce::Colour(!b.isEnabled()?0xffa2aaae:danger(b)?0xff32151e:accent(b)?0xff09252a:0xff172229);
         g.setColour(cellFace(b)&&!b.isEnabled()?ink.withMultipliedAlpha(.65f):ink);
-        auto a=b.getLocalBounds().reduced(5,2);if(down&&b.isEnabled()&&!cellFace(b))a.translate(0,1);
+        auto a=b.getLocalBounds().reduced(5,2);if(down&&b.isEnabled()&&!cellFace(b)&&!ribbonFace(b))a.translate(0,1);
         if(bool(b.getProperties().getWithDefault("armixDropdown",false))){
             auto arrow=a.removeFromRight(13).toFloat();chevron(g,arrow.getCentre(),ink);
         }
@@ -118,6 +126,7 @@ public:
         g.setColour(juce::Colour(0xff242a2e));g.drawHorizontalLine(a.getBottom()-1,0,float(a.getWidth()));
     }
 };
+inline void panelRibbonGlass(juce::Button& b){b.getProperties().set("armixRibbonGlass",true);}
 inline void panelPrimary(juce::Button& b){b.getProperties().set("armixAccent",true);}
 inline void panelDanger(juce::Button& b){b.getProperties().set("armixDanger",true);}
 inline void panelLcd(juce::Button& b,bool dropdown=false){b.getProperties().set("armixLcd",true);b.getProperties().set("armixDropdown",dropdown);}

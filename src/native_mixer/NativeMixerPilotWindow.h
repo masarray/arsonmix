@@ -85,7 +85,7 @@ public:
         setOpaque(true);
         addChildComponent(legacy);legacy.setVisible(false);addChildComponent(native);
         for(auto* button:{&audioIo,&routing,&logical,&file,&mode,&stop}){
-            addChildComponent(*button);button->setLookAndFeel(&panelLook);
+            addChildComponent(*button);button->setLookAndFeel(&panelLook);panelRibbonGlass(*button);
             button->setColour(juce::TextButton::buttonColourId,juce::Colour(0xff334249));
             button->setColour(juce::TextButton::textColourOffId,juce::Colour(0xffe0e9ed));
         }
@@ -166,11 +166,10 @@ public:
         if(!initialized)return;
         const int height=headerHeight();
         auto bar=getLocalBounds().removeFromTop(height);
-        native.artwork().drawUtilityMetal(g,bar);
-        g.setColour(juce::Colour(0xff535e64));g.drawHorizontalLine(height-1,0,float(getWidth()));
+        armix::ribbon_glass::drawBand(g,bar);
         bar=bar.removeFromTop(34).reduced(9,0);
         if(height==34)bar.removeFromRight(nativeSelected?642:316);
-        else {g.setColour(juce::Colour(0xff405058));g.drawHorizontalLine(33,0,float(getWidth()));}
+        else {g.setColour(juce::Colour(0xff262f35));g.drawHorizontalLine(33,0,float(getWidth()));}
         g.setFont(juce::FontOptions(12.f,juce::Font::bold));
         g.setColour(juce::Colour(0xffe2e9eb));g.drawText(nativeSelected?"ARSONMIX / NATIVE JUCE":"ARSONMIX / COMPATIBILITY",bar.removeFromLeft(208),juce::Justification::centredLeft,true);
         g.setFont(juce::FontOptions(11.f));
