@@ -229,7 +229,8 @@ test('Windows FAT actually repeats the installer while a graceful WM_CLOSE test 
   assert.match(ps, /RM_ENDSESSION_SAVED/);
   assert.match(ps, /INSTALLER_HANDSHAKE_SAVED/);
   assert.match(iss, /PrepareToInstall/);
-  assert.match(iss, /OpenEventW/);
+  assert.match(legacyShutdown, /EventWaitHandle\]::OpenExisting/);
+  assert.match(legacyShutdown, /\$matches\[0\]\.SessionId -eq \$session/);
   assert.match(iss, /CheckForMutexes/);
   assert.match(fixture, /ArSonMix\.InstallShutdown/);
   assert.match(fixture, /ArSonMix\.MixerRunning/);
@@ -239,7 +240,7 @@ test('Windows FAT actually repeats the installer while a graceful WM_CLOSE test 
 });
 
 test('Legacy pre-handshake mixer process is shut down before Inno touches its EXE', () => {
-  // No taskkill/force; close only an exact path-matched ArSonMix process.
+  // Never close by name. Match the exact image and avoid a broadcast.
   assert.match(iss, /^Source: "ArSonMixUpdateShutdown\.ps1"; Flags: dontcopy$/m);
   assert.match(iss, /ExtractTemporaryFile\('ArSonMixUpdateShutdown\.ps1'\)/);
   assert.match(iss, /PrepareToInstall/);
@@ -247,7 +248,7 @@ test('Legacy pre-handshake mixer process is shut down before Inno touches its EX
   assert.match(iss, /InstalledExeReplaceable\(Target\)/);
   assert.match(iss, /if ExitCode <> 0 then/);
   assert.match(legacyShutdown, /GetProcessesByName\('ArSonMix'\)/);
-  assert.match(legacyShutdown, /\.MainModule\.FileName/);
+  assert.match(legacyShutdown, /QueryFullProcessImageName/);
   assert.match(legacyShutdown, /OrdinalIgnoreCase/);
   assert.match(legacyShutdown, /CloseMainWindow/);
   assert.match(legacyShutdown, /EnumWindows/);
@@ -879,4 +880,22 @@ test('owner RC uses Beta.0 privately, without enabling publishing or weakening g
   assert.doesNotMatch(job, /(?:gh release|contents: write|attestations: write)/);
   assert.match(sealer, /m9-owner-field-recipient\.cer\.b64/);
   assert.match(sealer, /\$sealed\.Encrypt/);
+});
+
+test('interactive upgrade may force only the confirmed original image; silent update cannot', () => {
+  const preflight=iss.slice(iss.indexOf('function PrepareToInstall'));
+  assert.ok(preflight.indexOf('-ProbeOnly') < preflight.indexOf('-OfferForceClose'));
+  assert.match(preflight, /if not WizardSilent then\s+Params := Params \+ ' -OfferForceClose'/);
+  assert.match(legacyShutdown, /if\(-not \$OfferForceClose[^\n]+exit 21[^]*?ConfirmForceClose\(\)\)\{exit 23\}/);
+  assert.match(legacyShutdown, /created != expectedCreated[^]*?QueryFullProcessImageName\(handle[^]*?return TerminateProcess\(handle/);
+  assert.match(legacyShutdown, /0x50134/); // foreground, topmost, default No
+  assert.match(isolatedSmoke, /INNO_FORCE_EXACT_IMAGE_PRIMITIVE_PASS/);
+});
+
+test('installer retries only bounded transient EXE locks and logs actual Windows error', () => {
+  assert.match(iss, /Result := DLLGetLastError/);
+  assert.match(iss, /for Attempt := 0 to 32 do[^]*?Sleep\(125\)/);
+  assert.match(iss, /WinError := WaitForInstalledExe\(Target\)/);
+  assert.match(iss, /WinError = 5[^]*?Windows denied access/);
+  assert.match(isolatedSmoke, /INNO_TRANSIENT_EXE_LOCK_RETRY_PASS/);
 });
