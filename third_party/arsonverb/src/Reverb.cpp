@@ -226,7 +226,9 @@ struct Engine::State {
     detail::PresenceDucker presence;
     detail::AlbumLateTone albumTone;
     detail::StudioWetTone studioTone;
-    float studioBlend=0.f,singerBlend=0.f;
+    float studioBlend=0.f,singerBlend=0.f,angelicBlend=0.f;
+    LowPass angelicSideLow;
+    float angelicSideCoeff=0.f;
     std::size_t nearL[3]{},nearR[3]{};
     LowPass albumBass[kLines];
     float albumBlend=0.f,signatureBlend=0.f,albumStep=0.f,albumBassCoeff=0.f;
@@ -278,6 +280,7 @@ struct Engine::State {
         presence.reset();
         albumTone.reset();
         studioTone.reset();
+        angelicSideLow.reset();
         for(auto& f:albumBass)f.reset();
         for (std::size_t i = 0; i < kLines; ++i) {
             lfo[i].reset(static_cast<float>(i) * 1.7718f + 0.39f);
@@ -357,6 +360,7 @@ void Engine::prepareMode(double sampleRate, bool musicalReturn, bool wetOnly) {
     s.studioTone.prepare(fs);
     s.albumStep=1.f/(.045f*fs);
     s.albumBassCoeff=lowPassCoeff(300.f,fs);
+    s.angelicSideCoeff=lowPassCoeff(350.f,fs);
     s.airCoeff = lowPassCoeff(7800.0f, fs);
     s.algorithmStep = 1.0f / std::max(1.0f, fs * 0.100f); // 100ms morph
     s.fromAlgorithm = s.toAlgorithm = algorithm_.load(std::memory_order_relaxed);
@@ -427,7 +431,8 @@ void Engine::reset() noexcept {
     s.albumBlend=profile!=0u?1.f:0.f;
     s.signatureBlend=profile>=2u?1.f:0.f;
     s.studioBlend=profile>=4u?1.f:0.f;
-    s.singerBlend=profile==5u?1.f:0.f;
+    s.singerBlend=profile>=5u?1.f:0.f;
+    s.angelicBlend=profile==6u?1.f:0.f;
     s.coefficientCooldownSamples=0;
     // Transport resets must not re-open an old half-finished tap transition.
     s.preTapCurrent = s.preTapNext;
@@ -439,7 +444,7 @@ void Engine::setAlbumReady(bool enabled) noexcept {
     setVoicing(enabled?1u:0u);
 }
 void Engine::setVoicing(unsigned profile) noexcept {
-    if(profile<=5u)voicing_.store(profile,std::memory_order_relaxed);
+    if(profile<=6u)voicing_.store(profile,std::memory_order_relaxed);
 }
 void Engine::setAlgorithm(Algorithm value) noexcept {
     const auto v=static_cast<unsigned>(value);
@@ -493,8 +498,9 @@ void Engine::process(const float* inputLeft, const float* inputRight,
     const float albumTarget=profile!=0u?1.f:0.f;
     const float signatureTarget=profile>=2u?1.f:0.f;
     const float studioTarget=profile>=4u?1.f:0.f;
-    const float singerTarget=profile==5u?1.f:0.f;
-    bool profileMoving=s.albumBlend!=albumTarget||s.signatureBlend!=signatureTarget||s.studioBlend!=studioTarget||s.singerBlend!=singerTarget;
+    const float singerTarget=profile>=5u?1.f:0.f;
+    const float angelicTarget=profile==6u?1.f:0.f;
+    bool profileMoving=s.albumBlend!=albumTarget||s.signatureBlend!=signatureTarget||s.studioBlend!=studioTarget||s.singerBlend!=singerTarget||s.angelicBlend!=angelicTarget;
     const unsigned requested = algorithm_.load(std::memory_order_relaxed);
     if (requested != s.toAlgorithm && (profile<2u || s.algorithmBlend>=1.f)) {
         s.fromAlgorithm = (s.algorithmBlend < 0.5f)
@@ -629,13 +635,16 @@ void Engine::process(const float* inputLeft, const float* inputRight,
             const float previousStudio=s.studioBlend;
             s.studioBlend=step(s.studioBlend,studioTarget);
             s.singerBlend=step(s.singerBlend,singerTarget);
+            const float previousAngelic=s.angelicBlend;
+            s.angelicBlend=step(s.angelicBlend,angelicTarget);
+            if(previousAngelic>0.f&&s.angelicBlend==0.f)s.angelicSideLow.reset();
             if(previousStudio>0.f&&s.studioBlend==0.f)s.studioTone.reset();
             if(previousAlbum>0.f&&s.albumBlend==0.f) {
                 s.albumTone.reset();for(auto& f:s.albumBass)f.reset();
             } else if(previousSignature>0.f&&s.signatureBlend==0.f) {
                 for(auto& memory:s.albumTone.bodyState)memory={};
             }
-            profileMoving=s.albumBlend!=albumTarget||s.signatureBlend!=signatureTarget||s.studioBlend!=studioTarget||s.singerBlend!=singerTarget;
+            profileMoving=s.albumBlend!=albumTarget||s.signatureBlend!=signatureTarget||s.studioBlend!=studioTarget||s.singerBlend!=singerTarget||s.angelicBlend!=angelicTarget;
         }
         const float album=s.albumBlend,signature=s.signatureBlend;
         if(album>0.f)s.albumLoss+=s.smoother*(s.targetAlbumLoss-s.albumLoss);
@@ -651,7 +660,8 @@ void Engine::process(const float* inputLeft, const float* inputRight,
         const float modDepth = s.smooth[idx(Parameter::ModDepthMs)] * s.millisecondsToSamples;
         const float width = s.smooth[idx(Parameter::Width)];
         const float earlyAmount = s.smooth[idx(Parameter::EarlyLevel)];
-        const float duckAmount = s.smooth[idx(Parameter::DuckAmount)];
+        const float duckAmount = s.smooth[idx(Parameter::DuckAmount)] *
+            (1.f-.45f*s.angelicBlend); // shared attenuation budget, wet only
         // More echo density need not mean more short allpass ringing.
         // At high Diffusion trade a portion of the allpass coefficient
         // for independent feed-forward early texture. Smooth input
@@ -818,9 +828,9 @@ void Engine::process(const float* inputLeft, const float* inputRight,
             // Early=0 disables both reflection returns. Duck=0 disables
             // added tail attenuation; near support stays independent.
             const float activity=s.duckEnvelope/(.045f+s.duckEnvelope);
-            const float tailGain=1.f-.80f*duckAmount*activity;
+            const float tailGain=1.f-(.80f-.45f*s.angelicBlend)*duckAmount*activity;
             const float e=.42f*earlyAmount;
-            const float nearMix=.65f*s.singerBlend;
+            const float nearMix=.65f*s.singerBlend*(1.f-.70f*s.angelicBlend);
             const float lateGain=s.lateReturn*(1.f+s.singerBlend*(tailGain-1.f));
             wetL=tailL*lateGain+e*(earlyL+nearMix*(nearL-earlyL));
             wetR=tailR*lateGain+e*(earlyR+nearMix*(nearR-earlyR));
@@ -848,7 +858,11 @@ void Engine::process(const float* inputLeft, const float* inputRight,
         // wet filters/ducking authoritative and all historical profiles exact.
         if(s.studioBlend>0.f)s.studioTone.process(wetL,wetR,s.studioBlend);
         const float mid = 0.5f * (wetL + wetR);
-        const float side = 0.5f * (wetL - wetR) * width;
+        float side = 0.5f * (wetL - wetR) * width;
+        // Retain mono mid exactly; narrow only low-frequency wet side.
+        // A single causal one-pole, no new delay, no dry phase processing.
+        if(s.angelicBlend>0.f)
+            side-=.65f*s.angelicBlend*s.angelicSideLow.process(side,s.angelicSideCoeff);
         const float loudness = std::max(std::fabs(inL), std::fabs(inR));
         const float envCoef = loudness > s.duckEnvelope ? s.envelopeAttack : s.envelopeRelease;
         s.duckEnvelope += envCoef * (loudness - s.duckEnvelope);

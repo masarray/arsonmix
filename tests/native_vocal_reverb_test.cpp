@@ -86,7 +86,7 @@ int main() {
     // DMX native production registry -> real lease -> bypass and state.
     {
         const auto* ret=findNativeBuiltInFx(VocalReverbProcessor::wetReturnIdentity);
-        assert(ret&&ret->showInPicker);
+        assert(ret&&!ret->showInPicker); // legacy restore remains supported
         auto p=ret->prepare(48000.,128,nullptr,0);
         auto* typed=dynamic_cast<VocalReverbProcessor*>(p.get());
         assert(typed&&typed->wetReturnMode()&&typed->bypassToSilence());
@@ -242,8 +242,8 @@ int main() {
         }
     }
     for(int i=0;i<reverbSisPresetCount;++i)assert(validVocalReverbSettings(vocalReverbFactoryPreset(i)));
-    static_assert(reverbSisPresetCount==19 && reverbSisCustomItem==20);
-    for(int i=0;i<reverbSisPresetCount;++i)assert(vocalReverbFactoryPreset(i).voicing==(i>=8&&i<=12?4:5));
+    static_assert(reverbSisPresetCount==20 && reverbSisCustomItem==21);
+    for(int i=0;i<reverbSisPresetCount;++i)assert(vocalReverbFactoryPreset(i).voicing==(i==19?6:(i>=8&&i<=12?4:5)));
     const auto mc=vocalReverbFactoryPreset(12);
     assert(juce::String(vocalReverbPresetNames[12])=="Master Ceremony");
     assert(mc.preset==12&&mc.algorithm==static_cast<int>(arverb::Algorithm::Chamber));
@@ -395,7 +395,7 @@ int main() {
         auto* restoredOwner=dynamic_cast<VocalReverbProcessor*>(restored.get());
         VocalReverbSettings decoded{};
         assert(restoredOwner&&restoredOwner->acceptedSettings(decoded)&&decoded.voicing==5&&decoded.values==custom.values);
-        for(int profile:{0,1,2,3,4}) {
+        for(int profile:{0,1,2,3,4,6}) {
             auto legacy=custom;legacy.voicing=profile;
             assert(owner->queueSettings(legacy)>0);
             assert(owner->captureDetachedState(albumBytes));
@@ -404,7 +404,7 @@ int main() {
             auto* legacyOwner=dynamic_cast<VocalReverbProcessor*>(copy.get());
             assert(legacyOwner&&legacyOwner->acceptedSettings(decoded)&&decoded.voicing==profile&&decoded.values==legacy.values);
         }
-        auto invalidProfile=custom;invalidProfile.voicing=6;
+        auto invalidProfile=custom;invalidProfile.voicing=7;
         assert(owner->queueSettings(invalidProfile)==0);
         list->setSelectedId(1,juce::sendNotificationSync);
         assert(owner->captureDetachedState(albumBytes));

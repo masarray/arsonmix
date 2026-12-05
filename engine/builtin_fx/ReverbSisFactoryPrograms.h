@@ -3,7 +3,7 @@
 #include "../../third_party/arsonverb/include/arverb/Reverb.hpp"
 #include <array>
 namespace armix::builtin_fx {
-inline constexpr int reverbSisPresetCount=19;
+inline constexpr int reverbSisPresetCount=20;
 inline constexpr int reverbSisCustomItem=reverbSisPresetCount+1;
 inline constexpr std::array<const char*,reverbSisPresetCount> vocalReverbPresetNames{{
     "Krenyess Vocal",
@@ -24,7 +24,8 @@ inline constexpr std::array<const char*,reverbSisPresetCount> vocalReverbPresetN
     "Album Ready Pop",
     "Live Vocal Focus",
     "Singer Comfort",
-    "Live Ballad"
+    "Live Ballad",
+    "Angelic Vocal"
 }};
 struct ReverbSisFactoryProgram {int algorithm;std::array<float,arverb::parameterCount> values;int voicing;};
 // Mix, predelay, decay, size, diffusion, damping, low cut, high cut,
@@ -49,5 +50,6 @@ inline constexpr std::array<ReverbSisFactoryProgram,reverbSisPresetCount> reverb
     {2, {{.18f,20.f,.95f,.75f,.80f,8200.f,135.f,13500.f,.045f,.22f,.95f,.48f,.65f}}, 5}, // Live Vocal Focus
     {1, {{.23f,30.f,1.65f,.87f,.92f,9800.f,135.f,15000.f,.08f,.26f,1.05f,.44f,.68f}}, 5}, // Singer Comfort
     {3, {{.26f,42.f,2.60f,1.30f,.94f,8500.f,145.f,14500.f,.15f,.24f,1.15f,.37f,.75f}}, 5}, // Live Ballad
+    {1, {{.28f,38.f,2.8f,1.05f,.94f,10500.f,155.f,15500.f,.15f,.27f,1.18f,.32f,.25f}}, 6}, // Angelic Vocal candidate
 }};
 } // namespace armix::builtin_fx

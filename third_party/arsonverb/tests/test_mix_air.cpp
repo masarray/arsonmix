@@ -560,7 +560,76 @@ static void singerPerformanceQualification() {
     check(insertCases==168&&partitionCases==12,"Singer performance case coverage");
     std::printf("PASS Singer Performance: %d insert/in-place/headroom cases, %d exact callback-partition transition cases\n",insertCases,partitionCases);
 }
+// Singer-first ordinary insert. Independent pure-wet and dry endpoints
+// reconstruct mixed PCM; verifies timing, polarity and no duplicate dry.
+// Synthetic voiced probes are not a proof of phase-free sound for all inputs.
+static void angelicInsertQualification() {
+    using P=arverb::Parameter;
+    const auto& preset=armix::builtin_fx::reverbSisFactoryPrograms.back();
+    check(preset.voicing==6,"Angelic factory profile");
+    constexpr int n=128;
+    for(int fs:{44100,48000,96000}) {
+        for(float mix:{.15f,.28f,.50f}) {
+            arverb::Engine dry,wet,insert,split;
+            for(auto* e:{&dry,&wet,&insert,&split}) {
+                for(std::size_t i=0;i<preset.values.size();++i)
+                    e->setParameter(static_cast<P>(i),preset.values[i]);
+                e->setVoicing(6);
+                e->setAlgorithm(static_cast<arverb::Algorithm>(preset.algorithm));
+                e->setParameter(P::Mix,e==&dry?0.f:e==&wet?1.f:mix);
+                e->prepare(fs,true);
+            }
+            std::array<float,n> l{},r{},a{},b{},c{},d{},x{},y{},u{},v{};
+            const double dg=1.-double(mix)*mix*mix;
+            const double wg=std::sin(1.5707963267948966*mix)/1.5;
+            double dryEnergy=0,monoEnergy=0,wetEnergy=0,cross=0;
+            for(int block=0;block<2*fs/n;++block) {
+                for(int i=0;i<n;++i) {
+                    const double time=double(block*n+i)/fs;
+                    const double env=time<.2?0.:time<1.5?1.:0.;
+                    const double voice=env*(.16*std::sin(6.283185307179586*173.*time)+
+                        .07*std::sin(6.283185307179586*519.*time)+
+                        .025*std::sin(6.283185307179586*1903.*time));
+                    l[i]=r[i]=float(voice);
+                }
+                if(block==0){l[0]=.3f;r[0]=-.17f;}
+                dry.process(l.data(),r.data(),a.data(),b.data(),n);
+                wet.process(l.data(),r.data(),c.data(),d.data(),n);
+                insert.process(l.data(),r.data(),x.data(),y.data(),n);
+                u=l;v=r;
+                split.process(u.data(),v.data(),u.data(),v.data(),17);
+                split.process(u.data()+17,v.data()+17,u.data()+17,v.data()+17,n-17);
+                for(int i=0;i<n;++i) {
+                    check(a[i]==l[i]&&b[i]==r[i],"Angelic exact zero-delay dry");
+                    check(x[i]==u[i]&&y[i]==v[i],"Angelic partition/in-place parity");
+                    check(std::isfinite(x[i])&&std::isfinite(y[i]),"Angelic finite");
+                    check(std::abs(x[i]-(dg*l[i]+wg*c[i]))<2e-6 &&
+                          std::abs(y[i]-(dg*r[i]+wg*d[i]))<2e-6,
+                          "Angelic independent dry plus wet summing");
+                    if(block==0&&i==0)
+                        check(c[i]==0.f&&d[i]==0.f&&x[i]>0.f&&y[i]<0.f,
+                              "Angelic cold onset no wet dry leak or polarity inversion");
+                    if(block*n+i>fs/2&&block*n+i<fs*14/10) {
+                        const double direct=dg*.5*(l[i]+r[i]);
+                        const double residual=wg*.5*(c[i]+d[i]);
+                        const double mono=.5*(x[i]+y[i]);
+                        dryEnergy+=direct*direct;wetEnergy+=residual*residual;
+                        monoEnergy+=mono*mono;cross+=direct*residual;
+                    }
+                }
+            }
+            check(dryEnergy>0&&wetEnergy>1e-9,"Angelic audible wet residual");
+            check(monoEnergy>.64*dryEnergy,"Angelic nominal voiced mono retention");
+            std::printf("Angelic fs=%d mix=%.2f mono/direct=%.3f dB wet/direct=%.3f dB corr=%.4f\n",
+                fs,mix,10.*std::log10(monoEnergy/dryEnergy),
+                10.*std::log10(wetEnergy/dryEnergy),cross/std::sqrt(dryEnergy*wetEnergy));
+        }
+    }
+    std::puts("PASS Angelic: 9 real insert endpoint/summing/partition/mono cases");
+}
+
 int main() {
+    angelicInsertQualification();
     singerPerformanceQualification();
     singerFeelQualification();
     studioFinishQualification();
