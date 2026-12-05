@@ -568,7 +568,12 @@ public:
     }
     bool secondaryArmed() const noexcept{return secondaryOutput_.armed();}
     std::uint64_t secondaryPlaybackTicket() const noexcept {return secondaryOutput_.captureProducerTicket();}
-    bool secondaryPlaybackObserved(std::uint64_t ticket) const noexcept {return secondaryOutput_.playbackObserved(ticket);}
+    bool secondaryPlaybackObserved(std::uint64_t ticket) const noexcept {
+        // The secondary clock can consume injected zero blocks as well as
+        // routed PCM. A running clock alone cannot acknowledge startup.
+        return ticket!=0&&secondaryProgrammeAppliedTicket_.load(std::memory_order_acquire)==ticket&&
+            secondaryOutput_.playbackObserved(ticket);
+    }
     bool secondaryFaulted() const noexcept{return secondaryOutput_.faulted();}
 
     // FAST1: control-thread output arm preflight; physical MUTE always works.

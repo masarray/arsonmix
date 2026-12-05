@@ -129,8 +129,8 @@ public:
     }
 
     void stop() {
-        admission_.revoke();
         expectedRunning_.store(false,std::memory_order_release);
+        admission_.revoke();
         ready_.store(false,std::memory_order_release);
         // Wait on CONTROL, never on the audio callback. Reservations and
         // revocation share an SC order, including late old-generation work.
@@ -170,6 +170,9 @@ public:
     // Any direct clock restart invalidates the prepared source-rate ASRC.
     // Reconnect explicitly; never resume using stale sample-rate assumptions.
     void invalidateSource() noexcept {
+        // The primary clock also starts on a completely cold mixer. If no
+        // secondary endpoint has been opened, there is nothing to lose.
+        if(!expectedRunning_.load(std::memory_order_acquire))return;
         markFault();
         ready_.store(false,std::memory_order_release);
     }
@@ -217,6 +220,8 @@ public:
     }
 private:
     void markFault() noexcept {
+        // Ignore callbacks caused by intentional teardown of this endpoint.
+        if(!expectedRunning_.load(std::memory_order_acquire))return;
         fault_.store(true,std::memory_order_release);
         admission_.revoke();
     }

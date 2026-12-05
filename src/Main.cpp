@@ -7109,7 +7109,10 @@ private:
         loadSecondaryPreference();
         if(!secondaryPreference_||!secondaryPreference_->prepare||vendorSafeRecoveryActive())
             {cancelStartupSecondaryPreparation();return;}
-        if(mixerSessionRecoveryPending_||startupFxGuard_||deviceApply_.busy()||catalog_.busy()||
+        // Isolated FX restore must finish. Once the accepted MAIN callback
+        // is producing PCM, the remaining crash-journal observation period
+        // is not a new routing veto; the journal stays armed independently.
+        if(mixerSessionRecoveryPending_||startupIsolatedRestorePending_||deviceApply_.busy()||catalog_.busy()||
            nativeShowBusy_||studioBackupBusy_||mixerSessionWorker_.busy()||logicalVendorEditor_||
            pendingRetainedFxCapture_||retainedOfflineFxActive_||directCallbackStalled_||
            automaticDriverLifecycleBlocked()||pendingSecondaryStop_||engine_.hasPendingDirectRestore()||!engine_.secondaryResumeReady()||
@@ -7875,6 +7878,17 @@ private:
         result << "Configured playback: " << configured.outputDeviceName
                << " | Configured output mask(hex): " << configured.outputChannels.toString(16) << "\n";
         }
+        const auto yesNo=[](bool value){return value?"YES":"NO";};
+        result << "MON startup: pending=" << yesNo(startupSecondaryPending_)
+               << " | saved=" << yesNo(secondaryPreference_&&secondaryPreference_->prepare)
+               << " | saved play=" << yesNo(secondaryPreference_&&secondaryPreference_->autoResume)
+               << " | isolated restore=" << yesNo(startupIsolatedRestorePending_)
+               << " | vendor safe recovery=" << yesNo(vendorSafeRecoveryActive())
+               << " | MAIN verified=" << yesNo(engine_.verifiedMainPlaybackObserved())
+               << " | bind ready=" << yesNo(engine_.secondaryResumeReady()&&engine_.hasBoundMixerRoute())
+               << " | waiting for MON PCM=" << yesNo(startupSecondaryAttempt_.has_value())
+               << " | MON routed PCM=" << yesNo(engine_.secondaryPlaybackObserved(engine_.secondaryPlaybackTicket()))
+               << " | retries=" << static_cast<int>(startupSecondaryRetry_.attempts()) << "\n";
         result << "No automatic unmute, route rewrite or test tone is triggered by this report.\n\n";
         result << "=== DEVICE CAPABILITIES (backend-reported) ===\n";
         if (device != nullptr)
