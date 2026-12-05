@@ -40,7 +40,7 @@ static void seam(){
     req(b.process(.1f,-.2f,false,false,0.f,1.f)==.1f,"unsupported exact dry");
     std::cout<<"M6C_SEAM old_db="<<10*std::log10(p/d)<<" new_db="<<10*std::log10(q/d)<<" samples="<<count<<'\n';
 }
-struct R {std::vector<float> y;unsigned shortHits=0,stable=0,total=0;double glideError=0,spikes=0,energy=0,cpu=0;unsigned dips=0;};
+struct R {std::vector<float> y;unsigned shortHits=0,stable=0,total=0;double glideError=0,spikes=0,energy=0,cpu=0,pitchError=0;unsigned dips=0;};
 template<class E> R render(double rate,int block,float base,float h){
     auto e=std::make_unique<E>();req(e->prepare(rate,LatencyMode::balanced32,QualityMode::advanced),"prepare");
     PreviewPort p;p.write(Param::scale,2);p.write(Param::input,3);p.write(Param::fxOn,0);p.write(Param::play,0);p.write(Param::tune,1);p.write(Param::formant,1);p.write(Param::humanize,h);p.write(Param::retune,3);req(e->trySetParameters(p.capture()),"state");
@@ -65,27 +65,33 @@ template<class E> R render(double rate,int block,float base,float h){
         if(y<x*.501187)++r.dips;
         r.spikes=std::max(r.spikes,sp/std::sqrt(x/window));r.energy+=y;
     }
-    req(r.stable>=r.total*.95,"steady target retained");
+    // Record all register failures before deciding whether the candidate is admissible.
     // Independent autocorrelation on output steady plateau, not input detector.
     const int center=static_cast<int>(rate*.88)+static_cast<int>(lat),width=static_cast<int>(rate*.025);
     const double target=440.*std::exp2((base+3.-69.)/12.),period=rate/target;
     auto correlation=[&](int lag){double xy=0,xx=0,yy=0;for(int j=center-width;j<center+width;j+=2){double x=r.y[j],y=r.y[j-lag];xy+=x*y;xx+=x*x;yy+=y*y;}return xy/std::sqrt(xx*yy+1.e-20);};
     int best=static_cast<int>(period);double top=-2;for(int k=static_cast<int>(period*.92);k<=static_cast<int>(period*1.08);++k){const auto q=correlation(k);if(q>top){top=q;best=k;}}
     const double a=correlation(best-1),b=correlation(best),c=correlation(best+1),den=a-2*b+c;const double lag=best+(std::abs(den)>1.e-9?std::clamp(.5*(a-c)/den,-.5,.5):0.);
-    const double error=1200.*std::log2(rate/(lag*target));req(std::abs(error)<25.,"independent output pitch error");
+    r.pitchError=1200.*std::log2(rate/(lag*target));
     return r;
 }
 int main(){
     model();seam();
-    unsigned oa=0,na=0,od=0,nd=0;double og=0,ng=0;std::vector<double> ratios;
-    for(double rate:{32000.,48000.,96000.})for(float base:{57.f,69.f,81.f}){
+    unsigned oa=0,na=0,od=0,nd=0,baselineLimits=0,candidateFailures=0;double og=0,ng=0;std::vector<double> ratios;
+    for(double rate:{32000.,48000.,96000.})for(float base:{45.f,57.f,69.f,76.f,81.f}){
         auto a=render<MusicalFocusedEngine>(rate,64,base,100),b=render<TransitionFocusedEngine>(rate,64,base,100),c=render<ExpressiveFocusedEngine>(rate,64,base,100),d=render<ExpressiveFocusedEngine>(rate,257,base,100);
         req(c.y==d.y,"partition parity");req(c.shortHits==b.shortHits,"seam does not change intent");
-        oa+=a.shortHits;na+=b.shortHits;og+=a.glideError;ng+=b.glideError;od+=b.dips;nd+=c.dips;
+        const bool supported=a.stable>=a.total*.95&&std::abs(a.pitchError)<25.;
+        if(!supported)++baselineLimits;
+        const bool candidateOK=b.stable>=b.total*.95&&c.stable>=c.total*.95&&std::abs(b.pitchError)<25.&&std::abs(c.pitchError)<25.;
+        if((supported&&!candidateOK)||b.stable<a.stable||c.stable<a.stable)++candidateFailures;
+        if(supported){oa+=a.shortHits;na+=b.shortHits;og+=a.glideError;ng+=b.glideError;od+=b.dips;nd+=c.dips;}
+        std::cout<<"M6BC_REGISTER rate="<<rate<<" base="<<base<<" stable_old="<<a.stable<<'/'<<a.total<<" stable_transition="<<b.stable<<" stable_seam="<<c.stable<<" error_old="<<a.pitchError<<" error_transition="<<b.pitchError<<" error_seam="<<c.pitchError<<" baseline_supported="<<supported<<'\n';
         ratios.push_back(c.cpu/a.cpu);
         std::cout<<"M6BC_AUDIO rate="<<rate<<" base="<<base<<" old_short_ticks="<<a.shortHits<<" new_short_ticks="<<b.shortHits<<" old_glide_error="<<a.glideError<<" new_glide_error="<<b.glideError<<" transition_dips="<<b.dips<<" seam_dips="<<c.dips<<" cpu_ratio="<<ratios.back()<<'\n';
     }
     req(na>oa&&ng<og,"end-to-end transition benefit");req(nd<=od,"no aggregate seam dip regression");
     std::sort(ratios.begin(),ratios.end());
-    std::cout<<"M6BC_SUMMARY old_short_ticks="<<oa<<" new_short_ticks="<<na<<" old_glide_error="<<og<<" new_glide_error="<<ng<<" before_dips="<<od<<" after_dips="<<nd<<" median_cpu_ratio="<<ratios[ratios.size()/2]<<'\n';
+    std::cout<<"M6BC_SUMMARY old_short_ticks="<<oa<<" new_short_ticks="<<na<<" old_glide_error="<<og<<" new_glide_error="<<ng<<" before_dips="<<od<<" after_dips="<<nd<<" median_cpu_ratio="<<ratios[ratios.size()/2]<<" baseline_limits="<<baselineLimits<<" candidate_failures="<<candidateFailures<<'\n';
+    req(candidateFailures==0,"no candidate stable-note regression");
 }

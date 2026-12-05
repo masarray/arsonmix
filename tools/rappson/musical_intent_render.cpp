@@ -45,6 +45,8 @@ int main(int argc,char** argv){
         std::vector<float> x(static_cast<std::size_t>(bytes)/4);in.seekg(0);if(!in.read(reinterpret_cast<char*>(x.data()),bytes))return 2;
         if(variant=="baseline")return render<FocusedEngine>(rate,block,humanize,x,argv[6]);
         if(variant=="candidate")return render<MusicalFocusedEngine>(rate,block,humanize,x,argv[6]);
+        if(variant=="transition")return render<TransitionFocusedEngine>(rate,block,humanize,x,argv[6]);
+        if(variant=="expressive")return render<ExpressiveFocusedEngine>(rate,block,humanize,x,argv[6]);
         return 2;
     }catch(const std::exception& ex){std::cerr<<ex.what()<<'\n';return 2;}
 }

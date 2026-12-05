@@ -67,6 +67,23 @@ jobs:
           name: rappson-m6b-real-vocal-ablation
           path: intent-real/
           if-no-files-found: warn
+  expressive-real-vocal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Three-way real-vocal transition and seam ablation
+        run: |
+          c++ -std=c++20 -O3 -Wall -Wextra -Werror tools/rappson/musical_intent_render.cpp -o /tmp/rappson-intent-render
+          python3 tools/rappson/qualify_expressive.py /tmp/rappson-intent-render expressive-real
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: rappson-m6bc-real-vocal-evidence
+          path: expressive-real/
+          if-no-files-found: warn
   paired-qualification:
     runs-on: ubuntu-latest
     timeout-minutes: 15
