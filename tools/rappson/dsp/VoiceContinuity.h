@@ -61,7 +61,7 @@ private:
     unsigned stride_=1,tick_=0;
 };
 // One correction seam for coverage, voice admission, transient guard and
-// user Mix. Estimate covariance at the actual blend weight. No extra
+// user Mix. Apply covariance lift at the actual combined blend weight. No extra
 // delayed tap, grain, extrapolated PCM or gain on exact dry/full wet.
 class UnifiedVoiceContinuity final {
 public:
@@ -77,10 +77,15 @@ public:
         const float u=amount_,w=ready?std::clamp(coverage*mix,0.f,1.f)*u*u*(3.f-2.f*u):0.f;
         // Decay history through missing support, do not synthesize or hold
         // old PCM. The envelope cannot conceal a complete phase null.
-        const float valid=ready?1.f:0.f;
-        d2_=flush(d2_+momentA_*(valid*dry*dry-d2_));
-        w2_=flush(w2_+momentA_*(valid*wet*wet-w2_));
-        cross_=flush(cross_+momentA_*(valid*dry*wet-cross_));
+        if(!ready&&d2_==0.f&&w2_==0.f&&cross_==0.f&&lift_==0.f&&target_==0.f){
+            // Retain the control phase but avoid three empty moments and
+            // a square root decision during unsupported silence.
+            if(tick_==0)tick_=stride_;
+            --tick_;return dry;
+        }
+        d2_=flush(d2_+momentA_*((ready?dry*dry:0.f)-d2_));
+        w2_=flush(w2_+momentA_*((ready?wet*wet:0.f)-w2_));
+        cross_=flush(cross_+momentA_*((ready?dry*wet:0.f)-cross_));
         if(tick_==0){
             target_=0;
             if(d2_>1.e-7f&&w2_>1.e-7f){

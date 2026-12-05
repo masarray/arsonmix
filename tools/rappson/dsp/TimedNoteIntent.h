@@ -12,8 +12,8 @@ public:
     void interrupt() noexcept {pending_=-1;direction_=0;glide_=false;initialized_=false;slope_=0;}
     int update(double at,float midi,unsigned mask,float confidence,float humanize) noexcept {
         const bool allowed=note_>=0&&(mask&(1u<<static_cast<unsigned>((note_%12+12)%12)));
+        if(at<=lastAt_){if(!allowed){note_=nearestNote(midi,mask);pending_=-1;}return note_;}
         const int proposed=nearestNote(midi,mask);
-        if(at<=lastAt_){if(!allowed){note_=proposed;pending_=-1;}return note_;}
         const float dt=initialized_?static_cast<float>(at-lastAt_):0.f;
         lastAt_=at;++observations_;
         if(!initialized_||dt>.022f){

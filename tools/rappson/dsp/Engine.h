@@ -52,7 +52,7 @@ public:
         time_=0;revision_=0;controlCount_=0;period_=0;correction_=0;noteAge_=0;targetNote_=-1;wasVoiced_=false;
         noteDecision_.reset();unvoicedTicks_=0;leadActivity_.reset();leadActive_=false;
         glideAnchor_=0;glideHolding_=false;
-        timedIntent_.reset();timedGlide_=0;
+        timedIntent_.reset();timedGlide_=0;cachedHz_=cachedMidi_=0;
         telemetry_={};histogram_={};learning_=false;pendingMidi_=false;plans_={};drains_={};heldMotion_=0;
         params_=PreviewPort().capture();
         if constexpr(!Creative){params_[index(Param::fxOn)]=0;params_[index(Param::play)]=0;}
@@ -154,12 +154,20 @@ private:
         }
         unvoicedTicks_=0;
         period_=static_cast<float>(rate_)/o.hz;
-        const float midi=69.f+12.f*std::log2(o.hz/440.f);
-        const int proposed=nearestNote(midi,noteMask_);
+        float midi;
         int target;
-        if constexpr(TimedIntent)target=timedIntent_.update(o.at/rate_,midi,noteMask_,o.confidence,advanced_?get(Param::humanize)*.01f:0.f);
-        else if constexpr(PhraseAware)target=noteDecision_.update(midi,proposed,noteMask_,o.confidence,6u,advanced_?get(Param::humanize)*.01f:0.f);
-        else target=noteDecision_.update(midi,proposed,noteMask_,o.confidence,6u);
+        if constexpr(TimedIntent){
+            // Repeated observations still advance the continuous command
+            // clock, but do not redo the logarithm or the note search.
+            if(o.hz!=cachedHz_){cachedHz_=o.hz;cachedMidi_=69.f+12.f*std::log2(o.hz/440.f);}
+            midi=cachedMidi_;
+            target=timedIntent_.update(o.at/rate_,midi,noteMask_,o.confidence,advanced_?get(Param::humanize)*.01f:0.f);
+        }else{
+            midi=69.f+12.f*std::log2(o.hz/440.f);
+            const int proposed=nearestNote(midi,noteMask_);
+            if constexpr(PhraseAware)target=noteDecision_.update(midi,proposed,noteMask_,o.confidence,6u,advanced_?get(Param::humanize)*.01f:0.f);
+            else target=noteDecision_.update(midi,proposed,noteMask_,o.confidence,6u);
+        }
         const bool newNote=target!=targetNote_||!wasVoiced_;
         if(newNote)noteAge_=0;else noteAge_=std::min(noteAge_+controlPeriod_,static_cast<unsigned>(rate_*2.));
         targetNote_=target;wasVoiced_=true;
@@ -401,7 +409,7 @@ private:
     float glideAnchor_=0;bool glideHolding_=false;
     struct NoTimedIntent{void reset()noexcept{}};
     [[no_unique_address]] std::conditional_t<TimedIntent,TimedNoteIntent,NoTimedIntent> timedIntent_;
-    float timedGlide_=0;
+    float timedGlide_=0,cachedHz_=0,cachedMidi_=0;
     unsigned unvoicedTicks_=0;
     LeadActivity leadActivity_;bool leadActive_=false;
     Smooth wet_,gain_,motionAmount_;
