@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include "OpticPresets.h"
 namespace arsonmix::optic {
 // Bounded LPC envelope-ratio equalizer on the transformed signal only.
 // This is a low-resolution formant shaping approximation, not a
@@ -31,6 +32,21 @@ class FormantShape final {
  float wetPole_=0,wetEnergy_=0,wetHighEnergy_=0,deficit_=0,deficitTarget_=0;
  bool active_=false,ready_=false,protectLow_=false,deep_=false;
  unsigned eligible_=0,warm_=0;
+ Character signature_=Character::natural;
+ float signatureAmount_=0;
+ // Creative spectral archetypes, not fitted celebrity/film voice models.
+ // Band centers: 360,570,900,1420,2240,3540,5000 Hz.
+ // Preserve fundamental, distinguish nasal/honky/bright/hollow cues.
+ static constexpr std::array<float,Bands> signatureDb(Character ch)noexcept{
+  switch(ch){
+   case Character::banana:return {0,1.2f,1.8f,-1.0f,.55f,0,0};
+   case Character::duck:return {0,-1.0f,1.8f,1.8f,0,-.35f,0};
+   case Character::baby:return {0,0,-.8f,0,1.5f,1.5f,0};
+   case Character::alien:return {0,0,.6f,-1.8f,1.8f,0,0};
+   default:return {};
+  }
+ }
+ std::array<float,Bands> signatureBias_{};
  static constexpr unsigned PresenceMask=(1u<<3)|(1u<<4)|(1u<<5);
  Basis basis(double f)const noexcept{
   Basis out;
@@ -98,6 +114,9 @@ class FormantShape final {
    // Stronger shaping can alter periodicity cues on connected speech.
    const double strength=pitch_<-8?(protectLow_?.18:.35):.75;
    db=std::clamp(db,-3.0,3.0)*confidence*strength;
+   // Reuse the existing fit confidence, bands and gain smoother. No
+   // independent oscillators, dry injection, or additional filter stage.
+   if(signatureBias_[j]!=0)db=std::clamp(db+signatureBias_[j]*confidence,-3.5,3.5);
    targets_[j]=float(std::pow(10.,db/20.)-1.);
   }
  }
@@ -112,7 +131,7 @@ public:
    filters_[j]={float(a/(1+a)),float(-2*std::cos(w)/(1+a)),float((1-a)/(1+a))};
   }
   states_={};source_={};accum_={};previous_={};gains_={};targets_={};
-  write_=filled_=decPhase_=0;until_=interval_;pitch_=formant_=0;active_=false;protectLow_=false;deep_=false;eligible_=warm_=0;
+  write_=filled_=decPhase_=0;until_=interval_;pitch_=formant_=0;active_=false;protectLow_=false;deep_=false;eligible_=warm_=0;signature_=Character::natural;signatureAmount_=0;signatureBias_={};
   alpha_=float(-std::expm1(-1./(rate*.018)));
   presencePole_=float(-std::expm1(-2*Pi*1800/rate));energyAlpha_=float(-std::expm1(-1./(rate*.003)));
   presenceAttack_=float(-std::expm1(-1./(rate*.004)));presenceRelease_=alpha_;
@@ -121,10 +140,14 @@ public:
   presenceLo1_={};presenceLo2_={};sourceEnergy_=sourceHighEnergy_=presence_=presenceTarget_=0;
   ready_=true;return true;
  }
- void set(float pitch,float formantSemitones,bool protectLow=false)noexcept{
-  if(!ready_||!std::isfinite(pitch)||!std::isfinite(formantSemitones))return;
-  if(pitch_==pitch&&formant_==formantSemitones&&protectLow_==protectLow)return;
+ void set(float pitch,float formantSemitones,bool protectLow=false,Character signature=Character::natural,float amount=0.f)noexcept{
+  if(!ready_||!std::isfinite(pitch)||!std::isfinite(formantSemitones)||!std::isfinite(amount))return;
+  amount=std::clamp(amount,0.f,1.f);
+  if(pitch_==pitch&&formant_==formantSemitones&&protectLow_==protectLow&&signature_==signature&&signatureAmount_==amount)return;
   pitch_=pitch;formant_=formantSemitones;protectLow_=protectLow;
+  signature_=signature;signatureAmount_=amount;
+  signatureBias_=signatureDb(signature);
+  for(auto& db:signatureBias_)db*=amount;
   const bool deep=protectLow_&&pitch_<-6;
   if(deep!=deep_){
    deep_=deep;presenceTarget_=deficitTarget_=0;

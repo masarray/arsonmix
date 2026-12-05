@@ -76,7 +76,7 @@ public:
   const float semitones=v.pitch*a;
   wave_->set(semitones);
   // Normalized preset formant values express up to +/-6 semitones.
-  formant_.set(semitones,6.f*v.formant*a,true);
+  formant_.set(semitones,6.f*v.formant*a,true,s.character,a);
   if(position_==0)characterBlend_=semitones!=0.f?1.f:0.f;
   target_=s;gainTarget_=std::pow(10.f,s.outputDb/20.f);roomTargets_.fill(0);roomTargets_[unsigned(s.space)]=1;
   // Before the first sample, recall is initialization, not automation.

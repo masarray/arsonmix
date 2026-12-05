@@ -112,4 +112,28 @@ int main(){
   if(i>20000&&i<35000){assert((f.processingMask()&7u)==0&&f.processingMask()!=0);}
  }
  std::cout<<"formant_sparse_automation PASS"<<std::endl;
+ // Isolate each intentional spectral signature at unchanged pitch,
+ // formant and input. Broadband source exercises LPC complexity;
+ // wet multitone makes contrast measurable independent of pitch engine.
+ using arsonmix::optic::Character;
+ for(auto ch:{Character::banana,Character::duck,Character::baby,Character::alien}){
+  FormantShape ref,cur;assert(ref.prepare(rate)&&cur.prepare(rate));
+  ref.set(6,4,true);cur.set(6,4,true,ch,1);
+  std::uint32_t seed=1076;
+  for(size_t i=0;i<base.size();++i){
+   seed^=seed<<13;seed^=seed>>17;seed^=seed<<5;
+   const float src=float(.1*(double(seed)/2147483648.-1.));
+   float wet=0;
+   for(double hz:{150.,570.,900.,1420.,2240.,3540.})wet+=float(.02*std::sin(2*pi*hz*i/rate));
+   float l=wet,r=-wet,x=wet,y=-wet;
+   ref.process(src,src,l,r);cur.process(src,src,x,y);
+   base[i]=l;out[i]=x;assert(std::isfinite(x)&&std::abs(x+y)<1.e-6);
+  }
+  const double high=ch==Character::banana?900:ch==Character::duck?1420:2240;
+  const double low=ch==Character::duck?570:ch==Character::baby?900:1420;
+  const double contrast=(amplitude(out,high)/amplitude(out,low))/(amplitude(base,high)/amplitude(base,low));
+  const double fundamental=amplitude(out,150)/amplitude(base,150);
+  std::cout<<"character_signature "<<unsigned(ch)<<" contrast="<<contrast<<" fundamental="<<fundamental<<std::endl;
+  assert(contrast>1.06&&fundamental>.96&&fundamental<1.04);
+ }
 }

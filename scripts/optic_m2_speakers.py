@@ -11,6 +11,7 @@ import pathlib
 import random
 import subprocess
 import sys
+import statistics
 import tarfile
 import urllib.request
 from optic_m2_corpus import RATE, read_clip, save_float, floats, rms, articulation, write_wav
@@ -19,6 +20,8 @@ URL="https://www.openslr.org/resources/12/dev-clean.tar.gz"
 SHA="76f87d090650617fca0cac8f88b9416e0ebf80350acb97b343a85fa903728ab3"
 SIZE=337926286
 PRESETS=((0,"banana-crew",6),(1,"chipmunk",12),(12,"demon",-12))
+SIGNATURES={0:(900,1420),2:(1420,570),3:(2240,900),11:(2240,1420)}
+EXTRA=((2,"funny-duck",4),(3,"tiny-baby",9),(11,"tiny-alien",7))
 
 def archive(path):
     h=hashlib.sha256();n=0
@@ -96,13 +99,34 @@ def compare_pcm(actual,reference):
     equivalent=peak<=1e-6 and rms_error<=1e-7 and relative<=2e-6
     return actual==reference,equivalent,peak,rms_error,relative
 
+def spectral_contrast(pcm,index):
+    # Offline diagnostic only. Two fixed bandpasses (Q=2.5) measure
+    # relative energy, invariant to global level. No learned classifier,
+    # pitch labels, listener scores or original character references.
+    def energy(hz):
+        w=2*math.pi*hz/RATE;a=math.sin(w)/5
+        b=a/(1+a);a1=-2*math.cos(w)/(1+a);a2=(1-a)/(1+a)
+        z1=z2=e=0.
+        for x in pcm:
+            y=b*x+z1;z1=z2-a1*y;z2=-b*x-a2*y;e+=y*y
+        return e
+    high,low=SIGNATURES[index]
+    return 10*math.log10(max(energy(high),1e-15)/max(energy(low),1e-15))
+
+def signature_pitch(diagnostic,raw,wet,shift):
+    wide=subprocess.check_output([diagnostic,str(raw),str(wet),str(shift)],text=True,timeout=45).strip().split(",")
+    if len(wide)!=7 or wide[0]!="wide_pcm":raise RuntimeError("signature diagnostic")
+    n,t,d,u,run=map(int,wide[1:6])
+    if not n or min(t,d,u,run)<0 or max(t,d,u)>n:raise RuntimeError("signature pitch counts")
+    return n,t,d,u,run
+
 def main():
     exe,base,diagnostic,work,sha,reference=sys.argv[1:]
     work=pathlib.Path(work);work.mkdir(parents=True,exist_ok=True);ev=work/"evidence";ev.mkdir(exist_ok=True)
     (ev/"head.txt").write_text(sha+"\n")
     (ev/"attribution.txt").write_text("LibriSpeech / OpenSLR 12, Vassil Panayotov, Guoguo Chen, Daniel Povey, Sanjeev Khudanpur et al. CC BY 4.0 https://creativecommons.org/licenses/by/4.0/\n"+URL+" SHA256 "+SHA+"\nAudio resampled, peak-normalized, trimmed to 6s, OPTIC processed and level-matched. No endorsement.\n")
     raw=work/"input.f32";wet=work/"output.f32"
-    rows=[];failures=[];rng=random.Random(1076);perf=[]
+    rows=[];failures=[];rng=random.Random(1076);perf=[];signatures=[];seen=set()
     with (ev/"paired.csv").open("w",newline="") as f,(ev/"blind-key.csv").open("w",newline="") as k:
         w=csv.writer(f);key=csv.writer(k)
         w.writerow(["speaker","sex_metadata","utterance","sha256","source_duration","preset","revision","voiced","target","original_like","unresolved","max_dry_run","legacy_max_bad_run","legacy_dips","wall_ratio","p99_budget","rich_frames","mapped_dips","mapped_corr","presence_db"])
@@ -112,7 +136,7 @@ def main():
             clips=[("dry","source",dry)]
             for i,preset,shift in PRESETS:
                 pair=[]
-                # Raw numerical-equivalence comparison against M2t. Alternate
+                # M2u is the frozen pre-signature reference. Alternate
                 # timing order to reduce systematic warm-cache bias.
                 def ref_render():
                     line=subprocess.check_output([reference,str(raw),str(RATE),str(i),"5",str(wet)],text=True,timeout=30).splitlines()[0].split(",")
@@ -130,7 +154,15 @@ def main():
                         if ref is None:ref=ref_render()
                         exact,equivalent,peak,rms_error,relative=compare_pcm(actual,ref[0])
                         perf.append([sp,name,preset,exact,equivalent,peak,rms_error,relative,ref[1],m[7],ref[2],m[8]])
-                        if not equivalent:failures.append(name+"/"+preset+"/M2t raw numerical equivalence")
+                        if i!=0 and not equivalent:failures.append(name+"/"+preset+"/M2u unchanged PCM")
+                        if i==0:
+                            ref_pcm=array.array("f");ref_pcm.frombytes(ref[0])
+                            if sys.byteorder!="little":ref_pcm.byteswap()
+                            before=spectral_contrast(ref_pcm,i);after=spectral_contrast(pcm,i)
+                            wet.write_bytes(ref[0]);old_pitch=signature_pitch(diagnostic,raw,wet,shift)
+                            if m[0]!=old_pitch[0] or m[1]<old_pitch[1]-math.ceil(.03*m[0]) or m[2]>old_pitch[2]+1 or m[3]>old_pitch[3]+math.ceil(.03*m[0]) or m[4]>old_pitch[4]+1:failures.append(name+"/banana/M2u pitch")
+                            signatures.append([sp,name,preset,before,after,after-before,*old_pitch,*m[:5]])
+                            clips.append((preset,"M2u",ref_pcm))
                 (a,x),(b,y)=pair
                 if a[0]!=b[0]:raise RuntimeError("unpaired source")
                 margin=math.ceil(.03*a[0])
@@ -141,13 +173,37 @@ def main():
                     if y[1]>x[1]+1 or y[2]<x[2]-.015:failures.append(name+"/articulation")
                     rows.append((sp,name,a,b,x,y))
                     print("speaker_pair",sp,sex,name,a[:7],b[:7],x,y,flush=True)
+            # One deterministically selected utterance per speaker for
+            # the three additional archetypes. Retain full Banana coverage.
+            if sp not in seen:
+                seen.add(sp)
+                for i,preset,shift in EXTRA:
+                    pair=[]
+                    for label,renderer in (("M2u",reference),("current",exe)):
+                        line=subprocess.check_output([renderer,str(raw),str(RATE),str(i),"5",str(wet)],text=True,timeout=30).splitlines()[0].split(",")
+                        if len(line)!=15 or int(line[4])!=1536:raise RuntimeError("extra renderer evidence")
+                        pcm=floats(wet)
+                        if len(pcm)!=len(dry) or not all(math.isfinite(x) for x in pcm):raise RuntimeError("extra PCM")
+                        p=signature_pitch(diagnostic,raw,wet,shift)
+                        pair.append((spectral_contrast(pcm,i),p));clips.append((preset,label,pcm))
+                    (before,a),(after,b)=pair
+                    if a[0]!=b[0] or b[1]<a[1]-math.ceil(.03*a[0]) or b[2]>a[2]+1 or b[3]>a[3]+math.ceil(.03*a[0]) or b[4]>a[4]+1:failures.append(name+"/"+preset+"/M2u pitch")
+                    signatures.append([sp,name,preset,before,after,after-before,*a,*b])
             target=min(.08,min(.9*rms(x)/max(abs(v) for v in x) for _,_,x in clips))
             rng.shuffle(clips)
             for j,(preset,label,pcm) in enumerate(clips):
                 file=f"{name}-{j+1:02d}.wav";write_wav(ev/file,pcm,target/rms(pcm));key.writerow([file,name,preset,label])
+    if len(signatures)!=40 or len(seen)!=8:raise RuntimeError("signature coverage")
+    with (ev/"signature-pairs.csv").open("w",newline="") as f:
+        w=csv.writer(f);w.writerow(["speaker","utterance","preset","m2u_contrast_db","current_contrast_db","delta_db","m2u_voiced","m2u_target","m2u_original_like","m2u_unresolved","m2u_max_dry_run","current_voiced","current_target","current_original_like","current_unresolved","current_max_dry_run"]);w.writerows(signatures)
+    for preset in ("banana-crew","funny-duck","tiny-baby","tiny-alien"):
+        p=[r for r in signatures if r[2]==preset]
+        delta=statistics.median(r[5] for r in p);positive=sum(r[5]>0 for r in p)
+        print("signature_summary",preset,len(p),delta,positive,sum(r[7] for r in p),sum(r[12] for r in p),flush=True)
+        if delta<.25 or positive<math.ceil(.75*len(p)):failures.append(preset+"/spectral direction")
     if len(perf)!=48:raise RuntimeError("performance coverage")
     with (ev/"optimization-pairs.csv").open("w",newline="") as f:
-        w=csv.writer(f);w.writerow(["speaker","utterance","preset","exact_pcm","numerically_equivalent","peak_error_fs","rms_error_fs","relative_rms_error","m2t_wall_ratio","current_wall_ratio","m2t_p99","current_p99"]);w.writerows(perf)
+        w=csv.writer(f);w.writerow(["speaker","utterance","preset","exact_pcm","numerically_equivalent","peak_error_fs","rms_error_fs","relative_rms_error","m2u_wall_ratio","current_wall_ratio","m2u_p99","current_p99"]);w.writerows(perf)
     for _,preset,_ in PRESETS:
         p=[r for r in perf if r[2]==preset]
         print("optimization_summary",preset,"exact",sum(r[3] for r in p),"equivalent",sum(r[4] for r in p),"total",len(p),"errors",*[max(r[j] for r in p) for j in range(5,8)],"timing",*[sum(r[j] for r in p)/len(p) for j in range(8,12)],flush=True)
@@ -166,6 +222,6 @@ def main():
     target=sum(r[3][1] for r in rows)
     if new>22 or target<1221:failures.append("M2t absolute preservation")
     print("m2t_floor",target,new,nc,flush=True)
-    (ev/"LISTENING.md").write_text("Blind RMS-matched audition, 8 metadata-stratified speakers, 16 utterances. Rate intelligibility, naturalness, character continuity and artifacts before opening blind-key.csv. No listener scores collected. These metrics are acoustic proxies, not MOS or WER.\n")
-    if failures:raise RuntimeError("M2u paired gate: "+", ".join(failures))
+    (ev/"LISTENING.md").write_text("Blind RMS-matched audition, 8 metadata-stratified speakers, 16 utterances. Rate intelligibility, naturalness, character continuity and artifacts before opening blind-key.csv. M2u/current signature variants included for Banana, Duck, Baby, Alien. No listener scores collected. These metrics are acoustic proxies, not MOS, WER or verified character recognition.\n")
+    if failures:raise RuntimeError("M2v paired gate: "+", ".join(failures))
 if __name__=="__main__":main()
