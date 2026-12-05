@@ -2,6 +2,7 @@
 #pragma once
 #include "MixerHardwareArtwork.h"
 #include "MixerLayoutModel.h"
+#include <array>
 #include <functional>
 
 namespace armix::native_mixer {
@@ -13,6 +14,7 @@ struct FaderProjection {
     float db=-60, meterLeft=-60, meterRight=-60;
     bool stereo=false, main=false, available=false, clip=false, readable=false;
     juce::Colour accent{0xff72bbcc};
+    std::uint64_t meterEpoch=0,meterWorkspace=0;
 };
 struct FaderIntent {
     std::uint64_t channel,edge;
@@ -27,7 +29,7 @@ public:
         setOpaque(true);
     }
     // Rebinding cancels the previous gesture. Meter-only updates do not cancel it.
-    void setAccepted(FaderProjection next) {
+    void setAccepted(FaderProjection next,double now=juce::Time::getMillisecondCounterHiRes()) {
         const bool wasDragging=dragging;
         if(next.channel==0)next.available=false;
         if(!std::isfinite(next.meterLeft))next.meterLeft=-60;
@@ -39,17 +41,23 @@ public:
         if(!std::isfinite(next.db)) {next.db=-60;next.available=false;cancelGesture();}
         next.db=std::clamp(next.db,-60.0f,next.edge?6.0f:12.0f);
         const auto old=state;
+        const bool resetMeter=old.channel!=next.channel||old.stereo!=next.stereo||old.main!=next.main||
+            old.meterEpoch!=next.meterEpoch||old.meterWorkspace!=next.meterWorkspace;
         const bool staticChange=old.main!=next.main||old.stereo!=next.stereo||old.accent!=next.accent||old.edge!=next.edge;
         state=next;
+        const bool meterChanged=updateMeters(now,resetMeter);
         if(staticChange){invalidateDeck();repaint();}
         else {
             if(old.db!=state.db||old.available!=state.available||old.readable!=state.readable||(wasDragging&&!dragging)){repaint(faderDirty());repaint(0,0,getWidth(),43);}
-            if(old.meterLeft!=state.meterLeft||old.meterRight!=state.meterRight) repaint(meterDirty());
+            if(meterChanged)repaint(meterDirty());
             if(old.clip!=state.clip) repaint(getWidth()-30,12,24,21);
         }
     }
     std::function<void(FaderIntent)> onIntent;
-    void resized() override {cancelGesture();invalidateDeck();}
+    void resized() override {
+        cancelGesture();invalidateDeck();
+        if(rowsForMeter()!=meterRows){updateMeters(juce::Time::getMillisecondCounterHiRes(),true);repaint(meterDirty());}
+    }
     void focusLost(FocusChangeType) override {cancelGesture();repaint(faderDirty());repaint(0,0,getWidth(),43);}
     void visibilityChanged() override {if(!isShowing())cancelGesture();}
     void paint(juce::Graphics& g) override {
@@ -73,8 +81,8 @@ public:
         g.drawRect(getWidth()-30,12,24,21,1);
         g.setFont(juce::FontOptions(9.0f));
         g.drawText("CLIP",getWidth()-30,12,24,21,juce::Justification::centred);
-        drawMeter(g,state.meterLeft,0);
-        if(state.stereo)drawMeter(g,state.meterRight,1);
+        drawMeter(g,0);
+        if(state.stereo)drawMeter(g,1);
         if(hasKeyboardFocus(true)){g.setColour(juce::Colour(0xff9eddec));g.drawRect(getLocalBounds().reduced(1),1);}
     }
     void mouseDown(const juce::MouseEvent& e) override {
@@ -108,12 +116,43 @@ public:
 private:
     const HardwareArtwork& art;
     FaderProjection state;
-    juce::Image deck;
+    juce::Image deck,meterRamp,meterGrille;
+    // Approved /preview/ V51, mixer-meter-display.css + paintMeter. All
+    // positions are logical pixels; the overlay never moves with the signal.
+    static constexpr int meterPitch=14,meterCell=12,meterWidth=6,laneWidth=10;
+    static constexpr int boxX=4,boxY=43,boxWidth=70,opticalWidth=38,meterTop=boxY+19;
+    struct MeterFace {
+        int live=0,held=0;
+        double until=0,lastRelease=0;
+    };
+    std::array<MeterFace,2> meters{};
+    int meterRows=0;
+    bool updateMeters(double now,bool reset) noexcept {
+        meterRows=rowsForMeter();
+        bool changed=false;
+        for(std::size_t i=0;i<meters.size();++i){
+            auto& face=meters[i];
+            const auto old=face;
+            const int level=state.channel&&(i==0||state.stereo)
+                ?meterSteps(i==0?state.meterLeft:state.meterRight,meterRows):0;
+            if(reset)face={};
+            face.live=level;
+            if(level>face.held){
+                face.held=level;face.until=now+850;face.lastRelease=now;
+            }else if(face.held>level&&now>face.until){
+                const auto elapsed=(now-std::max(face.until,face.lastRelease))/120;
+                const auto released=static_cast<int>(std::min(double(face.held-level),elapsed));
+                if(released>0){face.held-=released;face.lastRelease=now;}
+            }
+            changed=changed||face.live!=old.live||face.held!=old.held;
+        }
+        return changed;
+    }
     float draft=-60;
     bool dragging=false,latched=false;
-    void invalidateDeck(){deck={};}
+    void invalidateDeck(){deck={};meterRamp={};meterGrille={};}
     juce::Rectangle<int> faderDirty() const {return {std::max(0,getWidth()-78),0,std::min(78,getWidth()),getHeight()};}
-    juce::Rectangle<int> meterDirty() const {return {3,43,std::max(0,getWidth()-78),std::max(0,getHeight()-49)};}
+    juce::Rectangle<int> meterDirty() const {return {boxX,boxY,boxWidth,std::max(0,getHeight()-boxY-2)};}
     void updateDraft(const juce::MouseEvent& e,bool final) {
         const auto b=travel();
         if(b.isEmpty())return;
@@ -140,25 +179,7 @@ private:
         art.drawFaderPocket(g,pocket);
         g.setColour(juce::Colour(0xff080e12));g.fillRect(b.withSizeKeepingCentre(5,b.getHeight()));
         g.setColour(juce::Colour(0xff090c0e));g.fillRoundedRectangle(juce::Rectangle<float>(3,6,float(w-6),31),2);
-        const juce::Rectangle<float> lens(4,43,float(w-82),float(h-49));
-        g.setColour(juce::Colour(0xff061219));g.fillRoundedRectangle(lens,3);
-        g.setColour(juce::Colour(0xff111f27));g.drawRoundedRectangle(lens.reduced(.5f),3,1);
-        const int bottom=meterBottom(),rows=meterRows();
-        for(int lane=0;lane<(state.stereo?2:1);++lane){
-            const int x=meterX(lane);
-            g.setColour(juce::Colour(0xff02080d));g.fillRect(x-1,bottom-rows*14-1,8,rows*14+2);
-            g.setColour(juce::Colour(0xff26343b));
-            for(int i=0;i<rows;++i)g.fillRect(x,bottom-(i+1)*14,6,12);
-        }
-        g.setFont(juce::FontOptions(9.0f));
-        const float scaleX=lens.getRight()-25;
-        for(int db=0;db>=-60;db-=6){
-            const int y=int(std::round(bottom-(1.0f+float(db)/60)*rows*14));
-            const bool major=db%12==0;
-            g.setColour(juce::Colour(major?0xff9ab5c0:0xff526875));
-            g.drawHorizontalLine(y,scaleX,scaleX+(major?5:3));
-            if(major)g.drawText(juce::String(db),int(scaleX+6),y-5,18,10,juce::Justification::centredRight);
-        }
+        buildMeterArtwork(g);
         g.setFont(juce::FontOptions(9.0f));
         for(float db:faderDb){
             if(state.edge&&db==10)continue;
@@ -168,17 +189,74 @@ private:
             if(db!=6&&db!=-6)g.drawText((db>0?juce::String("+"):juce::String())+juce::String(int(db)),int(b.getRight()+10),int(y)-6,22,12,juce::Justification::centredRight);
         }
     }
-    int meterBottom() const noexcept{return getHeight()-15;}
-    int meterRows() const noexcept{return std::max(1,(meterBottom()-60)/14);}
-    int meterX(int lane) const noexcept{return state.stereo?10+lane*12:19;}
-    void drawMeter(juce::Graphics& g,float db,int lane) const {
-        const int bottom=meterBottom(),rows=meterRows();
-        const int lit=meterSteps(db,rows),x=meterX(lane);
-        for(int i=0;i<lit;++i){
-            const float ratio=float(i)/float(std::max(1,rows-1));
-            const auto green=juce::Colour(0xff39ed79),yellow=juce::Colour(0xffffce26),red=juce::Colour(0xfff74635);
-            g.setColour(ratio<.72f?green:ratio<.92f?yellow:red);
-            g.fillRect(x,bottom-(i+1)*14,6,12);
+    int meterBottom() const noexcept{return getHeight()-16;}
+    int meterHeight() const noexcept{return std::max(0,meterBottom()-meterTop);}
+    int rowsForMeter() const noexcept{return meterHeight()/meterPitch;}
+    int meterX(int lane) const noexcept {
+        // Center the mono lane or the 10 + 3 + 10 stereo bank in the well.
+        return boxX+(state.stereo?9+lane*(laneWidth+3):15);
+    }
+    void buildMeterArtwork(juce::Graphics& g) {
+        const int height=meterHeight(),bottom=meterBottom();
+        const juce::Rectangle<float> lens(float(boxX),float(boxY),float(boxWidth),float(getHeight()-boxY-2));
+        g.setColour(juce::Colour(0xff061219));g.fillRoundedRectangle(lens,5);
+        g.setColour(juce::Colour(0xff314b57));g.drawRoundedRectangle(lens.reduced(.5f),4.5f,1);
+        auto well=lens.withWidth(float(opticalWidth)).reduced(1,1);
+        g.setColour(juce::Colour(0xff06121a));g.fillRoundedRectangle(well,4);
+        for(int lane=0;lane<(state.stereo?2:1);++lane){
+            const int x=meterX(lane);
+            g.setColour(juce::Colour(0xff030b11));g.fillRect(x,meterTop,laneWidth,height);
+            g.setColour(juce::Colour(0xff20303a));g.fillRect(x,meterTop,1,height);
+            g.setColour(juce::Colours::black);g.fillRect(x+laneWidth-1,meterTop,1,height);
+            g.setColour(juce::Colour(0xff26343b));g.fillRect(x+2,meterTop,meterWidth,height);
+        }
+        // Paint the continuously colored bed and stationary etched mask once
+        // per deck geometry, not per level telemetry or for each L/R lane.
+        meterRamp=juce::Image(juce::Image::RGB,meterWidth,height,true);
+        juce::Graphics ramp(meterRamp);
+        juce::ColourGradient spectrum(juce::Colour(0xff139b3d),0,float(height),
+            juce::Colour(0xffe83e2e),0,0,false);
+        spectrum.addColour(.24,juce::Colour(0xff37d443));spectrum.addColour(.43,juce::Colour(0xff68ed35));
+        spectrum.addColour(.62,juce::Colour(0xffcce732));spectrum.addColour(.74,juce::Colour(0xfff1d82d));
+        spectrum.addColour(.85,juce::Colour(0xffffab22));spectrum.addColour(.94,juce::Colour(0xfff87824));
+        ramp.setGradientFill(spectrum);ramp.fillAll();
+        meterGrille=juce::Image(juce::Image::ARGB,meterWidth,height,true);
+        juce::Graphics grille(meterGrille);
+        juce::ColourGradient edge(juce::Colour(0x16ffffff),0,0,juce::Colour(0x88000000),float(meterWidth),0,false);
+        edge.addColour(.44,juce::Colours::transparentBlack);
+        grille.setGradientFill(edge);grille.fillAll();
+        grille.setColour(juce::Colour(0xff02070b));
+        for(int y=height-meterPitch;y+meterPitch-meterCell>0;y-=meterPitch)
+            grille.fillRect(0,y,meterWidth,meterPitch-meterCell);
+        g.setFont(juce::FontOptions(8.5f));
+        const int scaleX=boxX+opticalWidth+2;
+        for(int db:{0,-6,-12,-18,-24,-36,-48,-60}){
+            const int y=int(std::round(bottom-(1.0f+float(db)/60)*height));
+            const bool major=db%12==0;
+            g.setColour(juce::Colour(db==0?0xffcdebf3:major?0xffa5c0cc:0xff72929f));
+            g.fillRect(scaleX,y,db==0?5:major?4:2,1);
+            if(major){
+                g.setColour(juce::Colour(db==0?0xfff0fbff:0xffbdd0d9));
+                g.drawText(juce::String(db),scaleX+7,y-5,16,11,juce::Justification::centredRight);
+            }
+        }
+    }
+    void drawMeter(juce::Graphics& g,std::size_t lane) const {
+        if(!meterRamp.isValid()||!meterGrille.isValid()||meterRows<=0)return;
+        const int bottom=meterBottom(),x=meterX(int(lane))+2;
+        const auto& face=meters[lane];
+        g.setOpacity(1.f);
+        const auto reveal=[&](int top,int height){
+            juce::Graphics::ScopedSaveState stateGuard(g);
+            if(g.reduceClipRegion(x,top,meterWidth,height))g.drawImageAt(meterRamp,x,meterTop);
+        };
+        if(face.live>0)reveal(bottom-face.live*meterPitch,face.live*meterPitch);
+        g.drawImageAt(meterGrille,x,meterTop);
+        // A single full portrait cell from the identical fixed-height ramp,
+        // separate from the existing CLIP lamp and above the live mask.
+        if(face.held>0){
+            const int row=std::min(meterRows-1,face.held);
+            reveal(bottom-row*meterPitch-meterCell,meterCell);
         }
     }
 };
