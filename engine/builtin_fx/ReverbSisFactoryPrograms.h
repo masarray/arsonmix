@@ -30,7 +30,7 @@ inline constexpr std::array<const char*,reverbSisPresetCount> vocalReverbPresetN
 struct ReverbSisFactoryProgram {int algorithm;std::array<float,arverb::parameterCount> values;int voicing;};
 // Mix, predelay, decay, size, diffusion, damping, low cut, high cut,
 // modulation depth/rate, width, early, duck. Stable IDs and names.
-// Krenyess Vocal uses Source Silk (9); other forward vocal programs use Fresh Air (8).
+// Krenyess Vocal uses Post-Sum Silk (9); other forward vocal programs use Fresh Air (8).
 // MC retains Coherent Silk (7).
 // Saved
 // states retain their actual stored values/profile. No automatic migration.

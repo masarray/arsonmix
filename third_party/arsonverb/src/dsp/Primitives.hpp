@@ -267,9 +267,10 @@ struct SilkDeEsser {
     }
 };
 
-// Source Silk: unity-peak bandpass reused for detector and subtraction.
+// Post-Sum Silk: unity-peak bandpass reused for detector and subtraction.
+// Self-keyed on the audible stereo sum, not the input or feedback tank.
 // Unlike a high shelf, correction vanishes at DC and Nyquist.
-struct SourceSilkGuard {
+struct PostSumSilkGuard {
     AlbumBell band;
     AlbumBell::Memory memory[2];
     float power=0.f,bandPower=0.f,depth=0.f;
