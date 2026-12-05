@@ -9,7 +9,8 @@ import sys
 from optic_m2_corpus import RATE, read_clip, save_float
 
 def main():
-    plain, instrumented, folder = sys.argv[1:]
+    plain, instrumented, disabled, reference, folder, previous = sys.argv[1:]
+    previous = pathlib.Path(previous)
     work = pathlib.Path(folder)
     evidence = work / "evidence" / "source-clock"
     evidence.mkdir(parents=True, exist_ok=True)
@@ -17,6 +18,9 @@ def main():
     cases = (
         ("laugh", "laugh.ogg", (0, 1, 2, 3, 11, 12)),
         ("speech_effort_1001", "1001_IEO_ANG_HI.wav", (3, 11, 12)),
+        ("speech_effort_1031", "1031_IEO_ANG_HI.wav", (12,)),
+        ("speech_female", previous / "198-209-0000.ogg", (12,)),
+        ("speech_male", previous / "5703-47212-0000.ogg", (12,)),
         ("sing_controlled", "synthetic_melody.wav", (3, 11, 12)),
         ("neutral_cursor_control", "laugh.ogg", (9,)),
     )
@@ -34,6 +38,19 @@ def main():
                 raise RuntimeError(f"trace changed raw PCM: {label}/{preset}")
             with trace.open(newline="") as f:
                 rows = list(csv.DictReader(f))
+            base_trace = evidence / f"{label}-{preset}-canonical.csv"
+            base_pcm = work / "trace-disabled.f32"
+            subprocess.run([disabled, *args, str(base_pcm), str(base_trace)], check=True, timeout=30, stdout=subprocess.DEVNULL)
+            with base_trace.open(newline="") as f:
+                base_rows = list(csv.DictReader(f))
+            if len(base_rows)!=len(rows) or any(a["canonical_hash"]!=b["canonical_hash"] for a,b in zip(rows,base_rows)):
+                raise RuntimeError(f"canonical phase trajectory changed: {label}/{preset}")
+            if preset==12:
+                ref_pcm=work/"trace-reference.f32"
+                subprocess.run([reference,*args,str(ref_pcm)],check=True,timeout=30,stdout=subprocess.DEVNULL)
+                if ref_pcm.read_bytes()!=base_pcm.read_bytes():raise RuntimeError("disabled Demon not exact M2x")
+            elif base_pcm.read_bytes()!=normal.read_bytes():
+                raise RuntimeError("unmodified character PCM changed")
             start = 0
             for row in rows:
                 count = int(row["count"])
@@ -45,6 +62,9 @@ def main():
                     raise RuntimeError("invalid occupancy")
                 if not 0 <= float(row["mean_grain_weight"]) <= 1.00001:
                     raise RuntimeError("invalid grain weight")
+                if not 0<=int(row["burst_samples"])<=count or not 0<=float(row["mean_burst_weight"])<=1.00001:
+                    raise RuntimeError("invalid burst coverage")
+                if preset!=12 and int(row["burst_samples"]):raise RuntimeError("unexpected character overlay")
                 if preset == 9:
                     if (int(row["unvisited_samples"]) or abs(float(row["mean_center_occupancy"])-1)>1e-6
                             or float(row["mean_abs_cursor_error_samples"])>1e-6
@@ -55,12 +75,14 @@ def main():
                 raise RuntimeError("trace length")
             summary.append((label, preset, len(dry), len(rows), sum(int(r["unvisited_samples"]) for r in rows),
                             sum(float(r["unvisited_source_energy"])*int(r["count"]) for r in rows),
-                            sum(float(r["source_energy"])*int(r["count"]) for r in rows), "identical"))
+                            sum(float(r["source_energy"])*int(r["count"]) for r in rows), "identical",
+                            sum(int(r["burst_samples"])>0 for r in rows), "identical"))
     with (evidence/"summary.csv").open("w",newline="") as f:
         w=csv.writer(f)
-        w.writerow(["source","preset","samples","hops","unvisited_samples","unvisited_source_energy_sum","source_energy_sum","raw_pcm"])
+        w.writerow(["source","preset","samples","hops","unvisited_samples","unvisited_source_energy_sum","source_energy_sum","raw_pcm","burst_hops","canonical_hash"])
         w.writerows(summary)
-    print("source_clock_trace",len(summary),"raw PCM identity and coverage PASS",flush=True)
+    if not any(r[0]=="laugh" and r[1]==12 and r[-2]>0 for r in summary):raise RuntimeError("no Demon burst intervention")
+    print("source_clock_trace",len(summary),"raw PCM identity, canonical trajectory and coverage PASS",flush=True)
 
 if __name__ == "__main__":
     main()

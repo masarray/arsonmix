@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <fstream>
 #include <iomanip>
 #include <stdexcept>
@@ -11,9 +12,10 @@
 namespace optic_offline {
 class Trace {
  struct Hop {
-  std::size_t count=0,grainSamples=0;
+  std::size_t count=0,grainSamples=0,burstSamples=0;
   double waveEnergy=0.,ratio=0.,rho=0.,period=0.,cursorError=0.,signedError=0.,grainWeight=0.;
-  std::uint64_t holds=0,slips=0;
+  std::uint64_t holds=0,slips=0,canonicalHash=14695981039346656037ull;
+  double burstWeight=0.;
  };
  std::size_t n_,delay_,hop_;
  std::vector<double> coverage_;
@@ -26,24 +28,32 @@ class Trace {
   if(i>=0)coverage_[std::size_t(i)]+=weight*(1.-f);
   if(i+1<std::int64_t(n_))coverage_[std::size_t(i+1)]+=weight*f;
  }
+ // Hash exact bit patterns of the canonical cursor path, excluding the
+ // output overlay and its disposable source. Offline only, every sample.
+ template<class T> static void hash(std::uint64_t& h,T value)noexcept{
+  unsigned char bytes[sizeof(T)];std::memcpy(bytes,&value,sizeof(T));
+  for(auto b:bytes){h^=b;h*=1099511628211ull;}
+ }
 public:
  Trace(std::size_t n,std::size_t delay,std::size_t hop):n_(n),delay_(delay),hop_(hop),
   coverage_(n),hops_((n+hop-1)/hop){}
  void record(std::int64_t clock,double old,double next,float v,float w,double ratio,float rho,double period,
-  std::uint64_t holds,std::uint64_t slips,double grain,float gw,float l,float r) noexcept {
+  std::uint64_t holds,std::uint64_t slips,double grain,float gw,double burst,float bw,float l,float r) noexcept {
   if(clock<std::int64_t(delay_)||clock-std::int64_t(delay_)>=std::int64_t(n_))return;
   const auto i=std::size_t(clock)-delay_;auto& h=hops_[i/hop_];
-  const double a=(1.-gw)*v,b=(1.-gw)*w,g=gw;
-  visit(old,a);visit(next,b);visit(grain,g);
+  const double a=(1.-gw)*(1.-bw)*v,b=(1.-gw)*(1.-bw)*w,g=gw,bb=(1.-gw)*bw;
+  visit(old,a);visit(next,b);visit(grain,g);visit(burst,bb);
+  hash(h.canonicalHash,old);hash(h.canonicalHash,next);hash(h.canonicalHash,ratio);hash(h.canonicalHash,rho);hash(h.canonicalHash,period);hash(h.canonicalHash,holds);hash(h.canonicalHash,slips);hash(h.canonicalHash,grain);hash(h.canonicalHash,gw);
+  h.burstSamples+=bb>0.;h.burstWeight+=bb;
   ++h.count;h.grainSamples+=gw>0.f;h.grainWeight+=g;
   h.waveEnergy+=.5*(double(l)*l+double(r)*r);
   h.ratio+=ratio;h.rho+=rho;h.period+=period;h.holds=holds;h.slips=slips;
-  h.cursorError+=a*std::abs(old-double(i))+b*std::abs(next-double(i))+g*std::abs(grain-double(i));
-  h.signedError+=a*(old-double(i))+b*(next-double(i))+g*(grain-double(i));
+  h.cursorError+=a*std::abs(old-double(i))+b*std::abs(next-double(i))+g*std::abs(grain-double(i))+bb*std::abs(burst-double(i));
+  h.signedError+=a*(old-double(i))+b*(next-double(i))+g*(grain-double(i))+bb*(burst-double(i));
  }
  void write(const char* path,const std::vector<float>& dry,const std::vector<float>& wet) const {
   std::ofstream out(path);out<<std::setprecision(12);
-  out<<"source_sample,count,source_energy,wave_energy,final_energy,unvisited_samples,unvisited_source_energy,mean_center_occupancy,mean_abs_cursor_error_samples,mean_signed_cursor_error_samples,mean_ratio,mean_rho,mean_period_samples,phase_holds_total,phase_slips_total,grain_samples,mean_grain_weight\n";
+  out<<"source_sample,count,source_energy,wave_energy,final_energy,unvisited_samples,unvisited_source_energy,mean_center_occupancy,mean_abs_cursor_error_samples,mean_signed_cursor_error_samples,mean_ratio,mean_rho,mean_period_samples,phase_holds_total,phase_slips_total,grain_samples,mean_grain_weight,burst_samples,mean_burst_weight,canonical_hash\n";
   for(std::size_t k=0;k<hops_.size();++k){
    const auto start=k*hop_,end=std::min(n_,start+hop_);const auto& h=hops_[k];
    if(h.count!=end-start)throw std::runtime_error("trace coverage");
@@ -54,14 +64,14 @@ public:
     if(coverage_[i]<=1.e-6){++missed;missE+=e;}
    }
    const double n=double(h.count);
-   out<<start<<','<<h.count<<','<<dryE/n<<','<<h.waveEnergy/n<<','<<wetE/n<<','<<missed<<','<<missE/n<<','<<occupancy/n<<','<<h.cursorError/n<<','<<h.signedError/n<<','<<h.ratio/n<<','<<h.rho/n<<','<<h.period/n<<','<<h.holds<<','<<h.slips<<','<<h.grainSamples<<','<<h.grainWeight/n<<'\n';
+   out<<start<<','<<h.count<<','<<dryE/n<<','<<h.waveEnergy/n<<','<<wetE/n<<','<<missed<<','<<missE/n<<','<<occupancy/n<<','<<h.cursorError/n<<','<<h.signedError/n<<','<<h.ratio/n<<','<<h.rho/n<<','<<h.period/n<<','<<h.holds<<','<<h.slips<<','<<h.grainSamples<<','<<h.grainWeight/n<<','<<h.burstSamples<<','<<h.burstWeight/n<<','<<h.canonicalHash<<'\n';
   }
   if(!out)throw std::runtime_error("trace write");
  }
 };
 inline Trace* active=nullptr;
 inline void capture(std::int64_t clock,double old,double next,float v,float w,double ratio,float rho,double period,
- std::uint64_t holds,std::uint64_t slips,double grain,float gw,float l,float r) noexcept {
- if(active)active->record(clock,old,next,v,w,ratio,rho,period,holds,slips,grain,gw,l,r);
+ std::uint64_t holds,std::uint64_t slips,double grain,float gw,double burst,float bw,float l,float r) noexcept {
+ if(active)active->record(clock,old,next,v,w,ratio,rho,period,holds,slips,grain,gw,burst,bw,l,r);
 }
 } // namespace optic_offline

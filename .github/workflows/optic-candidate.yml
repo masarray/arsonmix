@@ -96,14 +96,17 @@ jobs:
           path: optic-m2x-baseline
           persist-credentials: false
       - name: Paired expressive performance
+        id: expression
         run: |
           g++ -std=c++17 -O2 -Wall -Wextra -Werror optic-m2w-baseline/tools/optic/render_m2.cpp -o /tmp/optic-m2w
           g++ -std=c++17 -O2 -Wall -Wextra -Werror optic-m2x-baseline/tools/optic/render_m2.cpp -o /tmp/optic-m2x
           python3 scripts/optic_m2_expression.py /tmp/optic-render /tmp/optic-m2w /tmp/optic-pcm "$RUNNER_TEMP/optic-m2" "$RUNNER_TEMP/optic-expression" "$(git rev-parse HEAD)" /tmp/optic-m2x
       - name: Offline source-clock trace (same fixtures, raw PCM identity)
+        if: always() && !cancelled() && steps.expression.outcome != 'skipped'
         run: |
           g++ -std=c++17 -O2 -Wall -Wextra -Werror -DOPTIC_OFFLINE_TRACE tools/optic/render_m2.cpp -o /tmp/optic-trace
-          python3 scripts/optic_source_clock_trace.py /tmp/optic-render /tmp/optic-trace "$RUNNER_TEMP/optic-expression"
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -DOPTIC_OFFLINE_TRACE -DOPTIC_OFFLINE_DISABLE_BURST tools/optic/render_m2.cpp -o /tmp/optic-trace-disabled
+          python3 scripts/optic_source_clock_trace.py /tmp/optic-render /tmp/optic-trace /tmp/optic-trace-disabled /tmp/optic-m2x "$RUNNER_TEMP/optic-expression" "$RUNNER_TEMP/optic-m2"
       - name: Publish expression evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

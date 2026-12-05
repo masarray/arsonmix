@@ -38,6 +38,8 @@ class WaveVoice final {
  Index eventStart_=0,eventLast_=0,grainStart_=0,grainEnd_=0,grainCenter_=0;
  bool eventActive_=false,grainValid_=false;
  double grainRatio_=1.;
+ // A finite, output-only burst grain. Never writes the canonical splice state.
+ double burstSource_=0.;bool burstActive_=false;
  double ratio_=1,target_=1,alpha_=0,old_=0,next_=0;
  double sourceRate_=48000,period_=0;
  std::uint64_t phaseHolds_=0,phaseSlips_=0;
@@ -130,7 +132,9 @@ class WaveVoice final {
  // source clock around the outgoing cursor. No output F0 or target hint.
  // First credible local minimum prevents selecting arbitrary subharmonics.
  // Analysis bounds are checked before any circular history access.
- double sourcePeriod(double center,bool side)const noexcept{
+ enum class PeriodState { unavailable, quiet, aperiodic, periodic };
+ double sourcePeriod(double center,bool side,PeriodState* state=nullptr)const noexcept{
+  if(state)*state=PeriodState::unavailable;
   constexpr int cap=160;
   const double fs=sourceRate_/stride_;
   const int n=std::min(cap,int(std::lround(fs*.014)));
@@ -145,7 +149,8 @@ class WaveVoice final {
   for(int j=0;j<n+last+1;++j)samples[j]=mono(start+j*stride_,side);
   double energy=0.;
   for(int j=0;j<n;++j){const float z=samples[j];energy+=z*z;}
-  if(energy<n*1.e-8)return 0.;
+  if(energy<n*1.e-8){if(state)*state=PeriodState::quiet;return 0.;}
+  if(state)*state=PeriodState::aperiodic;
   q[0]=1;double cumulative=0;
   for(int lag=1;lag<=last+1;++lag){
    double d=0;for(int j=0;j<n;++j){const double diff=samples[j]-samples[j+lag];d+=diff*diff;}
@@ -155,10 +160,69 @@ class WaveVoice final {
    const double a=q[lag-1],b=q[lag],c=q[lag+1],curvature=a-2*b+c;
    if(b<.30&&b<=a&&b<c){
     const double fraction=curvature>1.e-10?std::clamp(.5*(a-c)/curvature,-.5,.5):0.;
+    if(state)*state=PeriodState::periodic;
     return (lag+fraction)*stride_;
    }
   }
   return 0.;
+ }
+ // Independent period evidence at the requested source time. This does
+ // not write period_ (which belongs exclusively to the phase scheduler).
+ PeriodState sourceTimeState(double center)const noexcept{
+  const int n=std::min(128,span_/stride_);
+  const double start=center-.5*n*stride_;
+  if(start<0.||start<double(clock_)-double(historySize_)+2||
+     start+n*stride_+2>double(clock_))return PeriodState::unavailable;
+  double a=0.,b=0.,ma=0.,mb=0.;
+  for(int j=0;j<n;++j){const double at=start+j*stride_;
+   const float x=mono(at),y=mono(at,true);
+   a+=x*x;b+=y*y;ma+=x;mb+=y;}
+  PeriodState state;
+  sourcePeriod(center,b-mb*mb/n>a-ma*ma/n,&state);
+  return state;
+ }
+ static float burstWeight(float t)noexcept{
+  const float a=4.f*t*(1.f-t);return a*a;
+ }
+ // A source-synchronous overlay is disposable at the end of its hop.
+ // It NEVER becomes old_/next_, changes period_, or influences future
+ // splice choices. Select by physical clock lag and predicted envelope
+ // error, not another empirically tuned correlation/voicing threshold.
+ void scheduleBurst()noexcept{
+  burstActive_=false;
+ #if defined(OPTIC_OFFLINE_DISABLE_BURST) && defined(ARSONMIX_OPTIC_TRACE_SAMPLE)
+  return; // exact paired counterfactual, offline trace executable only
+ #endif
+  if(!(ratio_<=.65&&target_<=.65&&std::abs(ratio_-target_)<.005)||
+     period_!=0.||(grainValid_&&clock_+hop_>grainStart_&&clock_<=grainEnd_))return;
+  const double nominal=double(clock_-delay_),mid=.5*(hop_-1);
+  if(nominal<0.||std::max(old_,next_)+ratio_*mid>=nominal+mid)return;
+  const double anchor=nominal+(1.-ratio_)*mid;
+  // Even if a later control change increases ratio to 2 within the hop,
+  // interpolation support remains in the existing causal history.
+  if(anchor-R-2<=double(clock_)-double(historySize_)||
+     anchor+2.*hop_+R+2>=double(clock_))return;
+  if(sourceTimeState(nominal+mid)!=PeriodState::aperiodic||
+     sourceTimeState(nominal+hop_)!=PeriodState::aperiodic||
+     sourceTimeState(nominal)!=PeriodState::aperiodic)return;
+  const auto a=sourceTimeState(old_+ratio_*mid),b=sourceTimeState(next_+ratio_*mid);
+  if(a==PeriodState::periodic||a==PeriodState::unavailable||
+     b==PeriodState::periodic||b==PeriodState::unavailable)return;
+  // Compare both predicted overlaps against the same absolute source
+  // envelope. Uncorrelated overlay normalization matches render math.
+  constexpr int points=8;
+  double before=0.,after=0.;
+  for(int j=0;j<points;++j){
+   const float t=(j+.5f)/points,w=t*t*(3-2*t),v=1-w,g=burstWeight(t),c=1-g;
+   const double at=t*(hop_-1);
+   const float x=energyAt(old_+ratio_*at),y=energyAt(next_+ratio_*at);
+   const float r=rho_,base=(v*v*x+w*w*y+2*r*v*w*std::sqrt(std::max(0.f,x*y)))/
+      std::max(.5f,v*v+w*w+2*r*v*w);
+   const float desired=energyAt(nominal+at),centered=energyAt(anchor+ratio_*at);
+   const float improved=(c*c*base+g*g*centered)/std::max(.5f,c*c+g*g);
+   before+=std::abs(base-desired);after+=std::abs(improved-desired);
+  }
+  if(after<before){burstSource_=anchor;burstActive_=true;}
  }
  void splice()noexcept{
   old_=next_;
@@ -404,7 +468,7 @@ public:
   brightPole_=float(-std::expm1(-2*Pi*1800/rate));brightLo1_={};brightLo2_={};brightEnvelope_.fill(0);brightState_=0;brightSamples_=0;consonantAnchors_=0;
   eventA_=float(-std::expm1(-1./(rate*.00035)));
   quietMin_=int(std::ceil(rate*.010/envelopeStride_));eventMax_=int(std::ceil(rate*.009/envelopeStride_));tailMin_=int(std::ceil(rate*.003/envelopeStride_));
-  eventEnergy_=eventPeak_=0;quiet_=eventLength_=eventTail_=0;eventActive_=grainValid_=false;grainRatio_=1.;
+  eventEnergy_=eventPeak_=0;quiet_=eventLength_=eventTail_=0;eventActive_=grainValid_=burstActive_=false;grainRatio_=1.;burstSource_=0.;
   for(int c=0;c<C;++c)for(int p=0;p<=P;++p){const double cutoff=.94*(1.-.5*c/(C-1)),frac=double(p)/P;double sum=0;
    float* dst=table_.data()+(c*(P+1)+p)*T;
    for(int j=0;j<T;++j){const double x=j-R+1-frac;const double w=std::abs(x)>=R?0.:(std::abs(x)<1e-12?cutoff:std::sin(Pi*cutoff*x)/(Pi*x))*(.42+.5*std::cos(Pi*x/R)+.08*std::cos(2*Pi*x/R));dst[j]=float(w);sum+=w;}
@@ -440,7 +504,7 @@ public:
    }else if(brightSamples_!=0){brightSamples_=0;brightLo1_={};brightLo2_={};brightState_=0;}
    observeEvent(l[i],r[i]);
    if(++envelopeClock_>=envelopeStride_)envelopeClock_=0;
-   if(phase_==0){splice();started_=true;}
+   if(phase_==0){splice();scheduleBurst();started_=true;}
    // Complementary smooth crossfade, with correlation-aware energy
    // normalization for uncorrelated material. Never sum dry implicitly.
    const float t=float(phase_)/float(hop_-1);const float w=t*t*(3-2*t),v=1-w;
@@ -460,8 +524,21 @@ public:
     }
    }
    #ifdef ARSONMIX_OPTIC_TRACE_SAMPLE
-   double traceGrainSource=0.;float traceGrainWeight=0.f;
+   double traceGrainSource=0.,traceBurstSource=0.;float traceGrainWeight=0.f,traceBurstWeight=0.f;
    #endif
+   if(burstActive_){
+    const float g=burstWeight(t),c=1-g;
+    if(g>0.f){
+     float bl=0,br=0;read(burstSource_,bl,br);
+     const float norm=1.f/std::sqrt(std::max(.5f,c*c+g*g));
+     l[i]=norm*(c*l[i]+g*bl);r[i]=norm*(c*r[i]+g*br);
+     #ifdef ARSONMIX_OPTIC_TRACE_SAMPLE
+     traceBurstSource=burstSource_;traceBurstWeight=g;
+     #endif
+    }
+    burstSource_+=ratio_;
+   }
+   // Existing isolated grain remains the final, higher-priority layer.
    if(grainValid_){
     if(clock_>grainEnd_)grainValid_=false;
     else if(clock_>=grainStart_){
@@ -480,7 +557,7 @@ public:
     }
    }
    #ifdef ARSONMIX_OPTIC_TRACE_SAMPLE
-   ARSONMIX_OPTIC_TRACE_SAMPLE(clock_,old_,next_,v,w,ratio_,rho_,period_,phaseHolds_,phaseSlips_,traceGrainSource,traceGrainWeight,l[i],r[i]);
+   ARSONMIX_OPTIC_TRACE_SAMPLE(clock_,old_,next_,v,w,ratio_,rho_,period_,phaseHolds_,phaseSlips_,traceGrainSource,traceGrainWeight,traceBurstSource,traceBurstWeight,l[i],r[i]);
    #endif
    old_+=ratio_;next_+=ratio_;ratio_+=alpha_*(target_-ratio_);
    if(std::abs(target_-ratio_)<1e-8)ratio_=target_;
