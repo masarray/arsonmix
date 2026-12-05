@@ -455,7 +455,7 @@ bool qualifyRappSon(juce::AudioPluginInstance& p,juce::AudioPluginInstance& othe
 }
 }
 int main(int argc,char** argv) {
-    if(argc!=3) return 2;
+    if(argc!=3&&argc!=4) return 2;
     juce::ScopedJuceInitialiser_GUI gui;
     const juce::File module(juce::String::fromUTF8(argv[1])), receipt(juce::String::fromUTF8(argv[2]));
     if(!module.isDirectory()||!module.hasFileExtension("vst3")||receipt.exists()) return 2;
@@ -475,11 +475,34 @@ int main(int argc,char** argv) {
         return fail("loaded-description-mismatch");
     const auto cid=runtimeClassId(module,loaded);
     if(cid.length()!=32) return fail("actual-factory-cid");
+    // Optional side-by-side admission test for the new focused product.
+    // Keep the original vendor component loaded through Smart graph testing.
+    std::unique_ptr<juce::AudioPluginInstance> compatibility;
+    juce::MemoryBlock compatibilityState;
+    juce::String compatibilityCid;
+    if(argc==4){
+        if(d.name!="RappSon Smart")return fail("smart-coexistence-product");
+        const juce::File oldModule(juce::String::fromUTF8(argv[3]));
+        juce::VST3PluginFormat oldFormat;
+        juce::OwnedArray<juce::PluginDescription> oldTypes;
+        oldFormat.findAllTypesForFile(oldTypes,oldModule.getFullPathName());
+        if(oldTypes.size()!=1||oldTypes[0]->name!="RappSon"||oldTypes[0]->uniqueId==d.uniqueId)
+            return fail("distinct-compatibility-identity");
+        compatibility=formats.createPluginInstance(*oldTypes[0],48000.,128,error);
+        if(!compatibility)return fail("compatibility-coexistence-load");
+        compatibilityCid=runtimeClassId(oldModule,compatibility->getPluginDescription());
+        if(compatibilityCid.length()!=32||compatibilityCid==cid)return fail("distinct-factory-cids");
+        if(!prepare(*compatibility,48000.,128)||!render(*compatibility,48000.,128,false,false).valid)
+            return fail("compatibility-coexistence-pcm");
+        compatibility->getStateInformation(compatibilityState);
+        if(compatibilityState.getSize()==0)return fail("compatibility-state");
+        compatibility->releaseResources();
+    }
     if(!prepare(*first,48000.,128)||!prepare(*second,48000.,128)) return fail("production-stereo-layout");
     auto before=render(*first,48000.,128,false,false);
     if(!before.valid) return fail("baseline-pcm");
     juce::AudioProcessorParameter* parameter=nullptr;
-    if(d.name=="RappSon") parameter=findParam(*first,"global.output");
+    if(d.name=="RappSon"||d.name=="RappSon Smart") parameter=findParam(*first,"global.output");
     else if(d.name=="ArSonEQ") {
         if(!set(findParam(*first,"Band 1 Enabled"),1.f)) return fail("eq-band-enable");
         parameter=findParam(*first,"Band 1 Gain");
@@ -563,6 +586,12 @@ int main(int argc,char** argv) {
         if(!set(findParam(*first,paramName),changed))return fail("rappson-graph-automation");
     }
     if (!qualifyGraph(std::move(first),std::move(second),d,paramName,changed,*row)) return fail("production-channel-aux-main-graph");
+    if(compatibility){
+        juce::MemoryBlock after;compatibility->getStateInformation(after);
+        if(after!=compatibilityState)return fail("compatibility-state-isolation");
+        row->setProperty("compatibilityRuntimeClassId",compatibilityCid);
+        row->setProperty("smartCompatibilityCoexistence",true);
+    }
     row->setProperty("scope","actual-factory-cid-production-stereo-layout-two-instance-automation-state-pcm-bypass-9-profiles-mono-adapted-editor-reopen; production ChannelId graph with CH/AUX/MAIN, PDC impulse, rack recall, rollback; no physical IO or full application UI/Show qualification");
     return receipt.replaceWithText(juce::JSON::toString(juce::var(row.release())))?0:9;
 }

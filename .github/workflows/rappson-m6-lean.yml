@@ -2,6 +2,10 @@ name: RappSon M6A lean vocal candidate
 on:
   push:
     branches: [rappson/m6-lean-vocal]
+    paths:
+      - 'tools/rappson/**'
+      - 'engine/builtin_fx/HarmonyPitchSynchronous.h'
+      - '.github/workflows/rappson-m6-lean.yml'
 permissions:
   contents: read
 concurrency:
