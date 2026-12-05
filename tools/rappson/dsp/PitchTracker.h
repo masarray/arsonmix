@@ -83,8 +83,9 @@ public:
            left.hz<=0.f||right.hz<=0.f||
            left.confidence<.84f||right.confidence<.84f)return nearest;
         const float ratio=right.hz/left.hz;
-        // Two semitones per analysis hop: preserve real note/octave jumps.
-        constexpr float maxRatio=1.1224620483f;
+        // Restrict interpolation to local continuous contour (50 cents/hop).
+        // Larger excursions may be speech/note boundaries, even when voiced.
+        constexpr float maxRatio=1.0293022366f;
         if(ratio<1.f/maxRatio||ratio>maxRatio)return nearest;
         const float u=static_cast<float>((at-left.at)/(right.at-left.at));
         // Log-F0 interpolation is linear in musical cents. No extrapolation.

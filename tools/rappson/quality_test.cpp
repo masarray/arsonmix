@@ -39,14 +39,15 @@ static void tracking(){
 }
 static void pitchContour(){
     using P=PitchTracker;using O=P::Observation;
-    const O left{100.,220.f,.97f},right{388.,233.08188f,.94f};
+    const O left{100.,220.f,.97f},right{388.,223.199f,.94f};
     const auto middle=P::interpolateVoiced(left,left,right,244.,289.);
-    req(std::abs(1200.f*std::log2(middle.hz/220.f)-50.f)<.01f,"log F0 midpoint");
+    req(std::abs(1200.f*std::log2(middle.hz/220.f)-12.5f)<.02f,"log F0 midpoint");
     req(middle.confidence==right.confidence&&middle.at==244.,"conservative confidence and time");
     const auto same=[&](O a){return a.at==left.at&&a.hz==left.hz&&a.confidence==left.confidence;};
     req(same(P::interpolateVoiced(left,left,{388.,0.f,0.f},244.,289.)),"no unvoiced bridge");
     req(same(P::interpolateVoiced(left,left,{388.,233.f,.83f},244.,289.)),"no weak-confidence bridge");
     req(same(P::interpolateVoiced(left,left,{388.,440.f,.99f},244.,289.)),"no octave bridge");
+    req(same(P::interpolateVoiced(left,left,{388.,230.f,.99f},244.,289.)),"no rapid voiced transition bridge");
     req(same(P::interpolateVoiced(left,left,{680.,233.f,.99f},244.,289.)),"no missing hop bridge");
     req(same(P::interpolateVoiced(left,left,right,99.,289.)),"no extrapolation");
     // Actual detector, not merely helper arithmetic. A continuous 5Hz
