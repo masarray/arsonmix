@@ -4,6 +4,7 @@
 #include "ParameterIds.h"
 #include "CreativeControls.h"
 #include "PresetFiles.h"
+#include "SessionProfile.h"
 #include "MeterMailbox.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <functional>
@@ -150,6 +151,7 @@ public:
     Chassis(){setInterceptsMouseClicks(false,false);setBufferedToImage(true);}
     void setMotion(bool value){if(motion!=value){motion=value;repaint();}}
     void setLive(bool value){live=value;repaint();}
+    void setProfileControls(bool value){profileControls=value;repaint();}
     void setMeter(MeterFrame value){meter=value;repaint(198,90,464,188);repaint(675,50,158,27);}
     void paint(Graphics& g) override {
         const auto sx=getWidth()/860.f,sy=getHeight()/510.f;g.addTransform(AffineTransform::scale(sx,sy));
@@ -183,7 +185,7 @@ public:
         g.setFont(Font(FontOptions(10.f)));g.drawText("TARGET NOTE",216,103,100,15,Justification::centredLeft);
         g.setColour(cyan);g.setFont(Font(FontOptions(36.f)));g.drawText(meter.voiced&&meter.note>=0?noteNames()[meter.note%12]+String(meter.note/12-1):glyph(0x2014),216,136,125,56,Justification::centredLeft);
         g.setFont(Font(FontOptions(11.f)));g.setColour(sub);g.drawText(meter.voiced?"PITCH LOCK":(meter.active?"LISTENING":"NO SIGNAL"),352,157,288,32,Justification::centred);
-        g.setFont(Font(FontOptions(9.f)));g.drawText(live?"VOCAL EFX": "PREVIEW / NO DSP",16,470,166,20,Justification::centredLeft);
+        g.setFont(Font(FontOptions(9.f)));if(!profileControls)g.drawText(live?"VOCAL EFX": "PREVIEW / NO DSP",16,470,166,20,Justification::centredLeft);
         g.drawText("GLOW = ENABLED",680,470,164,20,Justification::centredRight);
         if(live){
             const auto width=[](float peak){return 157.f*std::clamp((20.f*std::log10(std::max(.001f,peak))+60.f)/60.f,0.f,1.f);};
@@ -191,11 +193,13 @@ public:
             g.setColour(meter.output>1.f?colour(0xf6b18a):colour(0x8edbd1));g.fillRoundedRectangle(675.f,72.f,width(meter.output),5.f,2.f);
         }
     }
-private: bool motion=false,live=false;MeterFrame meter{};
+private: bool motion=false,live=false,profileControls=false;MeterFrame meter{};
 };
 class Editor final : public Component,private Timer {
 public:
-    explicit Editor(ParameterPort& p,PresetFiles* files=nullptr,const MeterMailbox* meters=nullptr):vm(p),storage(files),otherBank(p.capture()),meterSource(meters) {
+    explicit Editor(ParameterPort& p,PresetFiles* files=nullptr,const MeterMailbox* meters=nullptr,
+                    const ProfileSelection* profiles=nullptr,std::function<void(unsigned)> requestProfile={}):
+        vm(p),storage(files),otherBank(p.capture()),meterSource(meters),profiles_(profiles),requestProfile_(std::move(requestProfile)) {
         chassis.setLive(meters!=nullptr);
         owned.reserve(112);placements.reserve(112);bindings.reserve(72);efx.reserve(48);motion.reserve(24);
         setLookAndFeel(&look);setOpaque(true);addAndMakeVisible(canvas);canvas.addAndMakeVisible(chassis);
@@ -235,6 +239,17 @@ public:
         for(unsigned i=0;i<7;++i){auto& b=button(offset(Param::note0,static_cast<unsigned>(whiteNotes[i])),notes[whiteNotes[i]],{189+69*static_cast<int>(i),451,69,43});b.getProperties().set("optical","white");}
         constexpr int blackNotes[]{1,3,6,8,10}, slots[]{1,2,4,5,6};
         for(unsigned i=0;i<5;++i){auto& b=button(offset(Param::note0,static_cast<unsigned>(blackNotes[i])),notes[blackNotes[i]],{189+69*slots[i]-24,451,48,27});b.getProperties().set("optical","black");}
+        if(profiles_&&requestProfile_){
+            chassis.setProfileControls(true);
+            auto& choice=own<ComboBox>({16,452,164,22});profileChoice_=&choice;
+            choice.setComponentID("session.profile");
+            for(unsigned i=0;i<sessionProfileNames.size();++i)choice.addItem(sessionProfileNames[i],static_cast<int>(i+1));
+            choice.setTooltip("DSP latency / quality. Applies when the host reinitializes audio. Fast12 supports estimated F0 >=160 Hz.");
+            choice.onChange=[this]{if(profileChoice_->getSelectedId()>0)requestProfile_(static_cast<unsigned>(profileChoice_->getSelectedId()-1));syncProfile();};
+            profileStatus_=&label("",16,478,164);
+            profileStatus_->setComponentID("session.profile.status");
+            syncProfile();
+        }
         showMotion(false);setSize(860,510);refresh();startTimerHz(30);
     }
     ~Editor() override {
@@ -518,8 +533,21 @@ private:
         if(saveButton)saveButton->setEnabled(vm.canRestore()&&storage&&!audition);
         if(compareButton)compareButton->setEnabled(vm.canRestore()&&!audition);
     }
+    void syncProfile(){
+        if(!profileChoice_)return;
+        const auto requested=profiles_->requested();const auto active=profiles_->active();
+        profileChoice_->setSelectedId(static_cast<int>(requested+1),dontSendNotification);
+        const auto text=active<0?String("Applies on host prepare"):
+            active==static_cast<int>(requested)?String("Active: ")+sessionProfileNames[requested]:
+            String("Active ")+sessionProfileNames[static_cast<unsigned>(active)]+" *";
+        profileStatus_->setText(text,dontSendNotification);
+        profileStatus_->setColour(Label::textColourId,active>=0&&active!=static_cast<int>(requested)?colour(0xf6b18a):sub);
+        profileChoice_->setTooltip(active>=0&&active!=static_cast<int>(requested)?
+            "Pending: stop audio and reinitialize the host audio engine, or save/reload the session. Verify Active before performing.":
+            "DSP latency / quality. Applies at host prepare. Fast12 supports estimated F0 >=160 Hz; low voices may remain dry.");
+    }
     void timerCallback() override {
-        refresh();
+        refresh();syncProfile();
         if(meterSource){
             MeterFrame next{};
             if(meterSource->read(next,meterRevision)){meterIdle=0;chassis.setMeter(next);}
@@ -533,6 +561,8 @@ private:
     PresetFiles* storage=nullptr;
     Snapshot otherBank{};
     const MeterMailbox* meterSource=nullptr;std::uint32_t meterRevision=0;unsigned meterIdle=0;
+    const ProfileSelection* profiles_=nullptr;std::function<void(unsigned)> requestProfile_;
+    ComboBox* profileChoice_=nullptr;Label* profileStatus_=nullptr;
     std::array<Snapshot,5> factoryBank{};
     std::array<Snapshot,4> userBank{};
     std::array<bool,4> userValid{};

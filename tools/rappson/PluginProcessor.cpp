@@ -3,6 +3,7 @@
 #include "OpticalEditor.h"
 #include "dsp/Engine.h"
 #include "MeterMailbox.h"
+#include "SessionProfile.h"
 
 namespace rappson {
 class Processor final:public juce::AudioProcessor {
@@ -31,13 +32,19 @@ public:
         return in==out&&(in==juce::AudioChannelSet::mono()||in==juce::AudioChannelSet::stereo());
     }
     void prepareToPlay(double rate,int)override{
-        prepared_=engine_.prepare(rate,dsp::Engine::LatencyMode::balanced32);
+        const auto requested=profile_.requested();
+        const auto config=sessionProfiles[requested];
+        using Mode=dsp::Engine::LatencyMode;
+        const auto mode=config.latency==12?Mode::fast12:config.latency==20?Mode::live20:
+            config.latency==48?Mode::creative48:Mode::balanced32;
+        prepared_=engine_.prepare(rate,mode,config.advanced?dsp::Engine::QualityMode::advanced:dsp::Engine::QualityMode::legacy);
+        if(prepared_)profile_.applied(requested);else profile_.inactive();
         setLatencySamples(prepared_?static_cast<int>(engine_.latencySamples()):0);
         meterPeriod_=std::max(1,static_cast<int>((std::isfinite(rate)?std::clamp(rate,8000.,192000.):48000.)/30.));
         meterCountdown_=0;appliedValid_=false;port_.audioSnapshot(current_);
         meters_.publish({});
     }
-    void releaseResources()override{prepared_=false;meters_.publish({});}
+    void releaseResources()override{prepared_=false;profile_.inactive();meters_.publish({});}
     void reset()override{
         if(prepared_)engine_.reset();
         appliedValid_=false;meterCountdown_=0;
@@ -45,18 +52,27 @@ public:
     void processBlock(juce::AudioBuffer<float>& b,juce::MidiBuffer& midi)override{process(b,midi,false);}
     void processBlockBypassed(juce::AudioBuffer<float>& b,juce::MidiBuffer& midi)override{process(b,midi,true);}
     void getStateInformation(juce::MemoryBlock& dest)override{
+        std::lock_guard<std::recursive_mutex> lock(sessionWriter_);
         auto s=port_.stateSnapshot();
-        const auto text=encodeSnapshot(s);
+        const auto text=encodeSession(s,profile_.requested());
         dest.replaceAll(text.data(),text.size());
     }
     void setStateInformation(const void* data,int size)override{
         if(!data||size<=0||size>16384)return;
-        Snapshot next{};
-        if(decodeSnapshot(std::string_view(static_cast<const char*>(data),static_cast<std::size_t>(size)),next))
-            port_.restoreFromHost(next);
+        Snapshot next{};unsigned profile=0;
+        if(!decodeSession(std::string_view(static_cast<const char*>(data),static_cast<std::size_t>(size)),next,profile))return;
+        std::lock_guard<std::recursive_mutex> lock(sessionWriter_);
+        if(port_.restoreFromHost(next))profile_.request(profile);
+        // A late host recall changes requested state only. The active engine
+        // and PDC remain coherent until the next host prepare cycle.
     }
     juce::AudioProcessorEditor* createEditor()override;
 private:
+    void requestProfile(unsigned id){
+        bool changed=false;
+        {std::lock_guard<std::recursive_mutex> lock(sessionWriter_);changed=profile_.request(id);}
+        if(changed)updateHostDisplay(juce::AudioProcessorListener::ChangeDetails().withNonParameterStateChanged(true));
+    }
     void process(juce::AudioBuffer<float>& b,juce::MidiBuffer& midi,bool forcedBypass)noexcept{
         juce::ScopedNoDenormals noDenormals;
         const int n=b.getNumSamples(),channels=b.getNumChannels();
@@ -92,7 +108,7 @@ private:
     }
     class PluginEditor final:public juce::AudioProcessorEditor {
     public:
-        explicit PluginEditor(Processor& p):juce::AudioProcessorEditor(p),editor_(p.port_,&p.storage_,&p.meters_){
+        explicit PluginEditor(Processor& p):juce::AudioProcessorEditor(p),editor_(p.port_,&p.storage_,&p.meters_,&p.profile_,[&p](unsigned id){p.requestProfile(id);}){
             addAndMakeVisible(editor_);setResizable(true,true);setResizeLimits(688,408,1720,1020);
             if(auto* c=getConstrainer())c->setFixedAspectRatio(860./510.);
             setSize(860,510);
@@ -102,6 +118,7 @@ private:
     };
     juce::AudioProcessorValueTreeState state_;
     HostPort port_;PresetFiles storage_;dsp::Engine engine_;MeterMailbox meters_;
+    ProfileSelection profile_;std::recursive_mutex sessionWriter_;
     Snapshot current_{},applied_{};
     bool prepared_=false,appliedValid_=false;int meterPeriod_=1600,meterCountdown_=0;
 };
