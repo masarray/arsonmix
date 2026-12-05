@@ -18,7 +18,7 @@ enum class LatencyMode {live20,balanced32,creative48,fast12};
 enum class QualityMode {legacy,advanced};
 // Compile-time topology selection: old projects keep the full compatibility
 // engine; the isolated focused core has no creative buffers or secondary voices.
-template<bool Creative,bool PhraseAware=false,bool Transitions=false,bool CoherentSeam=false,bool HighRegister=false,bool TimedIntent=false,bool UnifiedSeam=false,bool Articulation=false,bool LazyFormant=false,bool PeriodicTransient=false,bool HarmonicEvidence=false,bool EpochCoherence=false,bool BoundaryGuard=false,bool CentredEvidence=false,bool SpectralEvidence=false,bool StableSourceMark=false,bool CompactOverlap=false> class EngineCore final {
+template<bool Creative,bool PhraseAware=false,bool Transitions=false,bool CoherentSeam=false,bool HighRegister=false,bool TimedIntent=false,bool UnifiedSeam=false,bool Articulation=false,bool LazyFormant=false,bool PeriodicTransient=false,bool HarmonicEvidence=false,bool EpochCoherence=false,bool BoundaryGuard=false,bool CentredEvidence=false,bool SpectralEvidence=false,bool StableSourceMark=false,bool CompactOverlap=false,bool ContinuousRenderPeriod=false> class EngineCore final {
     struct NoCreativeMotion {};
     struct NoCreativeRack {};
     static constexpr int voiceCount=Creative?3:1;
@@ -137,7 +137,11 @@ private:
     }
     void observe() noexcept {
         const auto at=static_cast<double>(time_)-latency_;
-        const auto o=tracker_.at(at);
+        float renderHz=0.f;
+        const auto o=[&]() noexcept {
+            if constexpr(ContinuousRenderPeriod)return tracker_.atWithRenderPeriod(at,renderHz);
+            else return tracker_.at(at);
+        }();
         const bool voiced=o.hz>0&&o.confidence>=.84f;
         telemetry_.voiced=voiced;telemetry_.inputHz=voiced?o.hz:0;telemetry_.confidence=o.confidence;
         if(!voiced){
@@ -157,7 +161,10 @@ private:
             telemetry_.targetNote=-1;telemetry_.correctionCents=0;return;
         }
         unvoicedTicks_=0;
-        period_=static_cast<float>(rate_)/o.hz;
+        // Musical intent consumes distinct original observations, while grain
+        // spacing follows a locally continuous source period. Never interpolate
+        // across a voicing hole or note jump (the tracker owns that proof).
+        period_=static_cast<float>(rate_)/(renderHz>0.f?renderHz:o.hz);
         float midi;
         int target;
         if constexpr(TimedIntent){
@@ -479,5 +486,6 @@ using CentredAccuracyFocusedEngine=EngineCore<false,true,true,true,true,true,tru
 using SpectralAccuracyFocusedEngine=EngineCore<false,true,true,true,true,true,true,true,true,true,true,true,true,true,true,false>;
 using PhaseAccuracyFocusedEngine=EngineCore<false,true,true,true,true,true,true,true,true,true,true,true,true,true,false,true>;
 using HarmonicResolvedFocusedEngine=EngineCore<false,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true>; // Frozen M7B.9 reference.
-using AccuracyFocusedEngine=EngineCore<false,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true>; // Compact-overlap ablation only.
+using CompactAccuracyFocusedEngine=EngineCore<false,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true>; // Rejected corpus ablation.
+using AccuracyFocusedEngine=EngineCore<false,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,false,true>; // Continuous render period; compact overlap disabled.
 }

@@ -103,7 +103,7 @@ template<class E> Result render(const std::vector<float>& x,double rate,LatencyM
     r.y.erase(r.y.begin(),r.y.begin()+lat);return r;
 }
 #ifdef RAPPSON_M7B9_REGRESSION
-static void overlapModel(){
+[[maybe_unused]] static void overlapModel(){
     using S=armix::harmony::PitchSynchronousVoice<32768,1>;
     constexpr unsigned N=32768;std::array<float,N> history{};
     double worst=0.;unsigned tested=0;
@@ -132,7 +132,7 @@ static void overlapModel(){
 #endif
 int main(){
 #ifdef RAPPSON_M7B9_REGRESSION
-    overlapModel();
+    // Compact-overlap fixture is retained for offline ablation, not rerun.
     using Candidate=AccuracyFocusedEngine;
 #else
     using Candidate=M7BFocusedEngine;

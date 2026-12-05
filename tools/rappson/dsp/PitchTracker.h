@@ -75,6 +75,12 @@ public:
     Observation at(double sourceTime) const noexcept {
         return lookup(sourceTime,false);
     }
+    Observation atWithRenderPeriod(double sourceTime,float& renderHz) const noexcept {
+        Observation discrete{};
+        const auto continuous=lookup(sourceTime,advanced_&&profile_==Analysis::balanced,&discrete);
+        renderHz=continuous.hz;
+        return discrete;
+    }
     // Diagnostic reference: exactly the v0.5.2 nearest-frame selector.
     Observation nearestAtForOfflineTests(double sourceTime) const noexcept {
         return lookup(sourceTime,false);
@@ -101,7 +107,7 @@ public:
     unsigned revision() const noexcept {return revision_;}
     Observation latest() const noexcept {return count_?observations_[(next_+15)&15]:Observation{};}
 private:
-    Observation lookup(double sourceTime,bool interpolate) const noexcept {
+    Observation lookup(double sourceTime,bool interpolate,Observation* discrete=nullptr) const noexcept {
         const double limit=fs_>0?rate_*(profile_==Analysis::fastHigh?.0045:profile_==Analysis::live?.006:.009):0.;
         Observation best{},left{},right{};
         double distance=limit,before=limit,after=limit;
@@ -114,6 +120,7 @@ private:
                 if(v.at>sourceTime&&d<after){after=d;right=v;haveRight=true;}
             }
         }
+        if(discrete)*discrete=best;
         if(!interpolate||!haveLeft||!haveRight||best.at==sourceTime||
            best.hz<=0.f||best.confidence<.84f)return best;
         // Adjacent observations only: do not bridge a missing analysis hop.
