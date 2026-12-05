@@ -7,6 +7,10 @@
 #include "SessionProfile.h"
 #include "MeterMailbox.h"
 #include "PitchDisplay.h"
+#include "HostChrome.h"
+#define ARMIX_CAPTION_BUTTON_ONLY
+#include "../../src/ArSonWindowChrome.h"
+#undef ARMIX_CAPTION_BUTTON_ONLY
 #include "dsp/NoteDecision.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <functional>
@@ -225,8 +229,15 @@ public:
                 pixels.setPixelColour(x,y,(v>=0.f?Colours::white:Colours::black).withAlpha(std::abs(v)));
             }
         }
-        for(auto* p:{&inputPath,&targetPath,&commandPath,&glowPath,&gapPath,&activityPath,&isolatedInputPath})
-            p->preallocateSpace(static_cast<int>(PitchDisplay::capacity*10));
+        inputPath.preallocateSpace(static_cast<int>(PitchDisplay::capacity*10));
+        gapPath.preallocateSpace(static_cast<int>(PitchDisplay::capacity*10));
+        // One tiny cached optical sprite; no full-surface blur or animation shader.
+        dotGlow=Image(Image::ARGB,20,20,true);
+        Graphics dot(dotGlow);
+        ColourGradient glow(cyan.withAlpha(.47f),10.f,10.f,cyan.withAlpha(0.f),20.f,10.f,true);
+        glow.addColour(.38,colour(0x8de6df).withAlpha(.23f));
+        dot.setGradientFill(glow);dot.fillEllipse(0.f,0.f,20.f,20.f);
+        dot.setColour(colour(0xe4fff9));dot.fillEllipse(7.1f,7.1f,5.8f,5.8f);
         setInterceptsMouseClicks(false,false);setBufferedToImage(true);
     }
     void setSmart(bool value){smart=value;repaint();}
@@ -308,6 +319,7 @@ public:
         g.drawText(meter.voiced&&meter.note>=0&&meter.note<=127&&meter.correctionEnabled?"CMD "+String(meter.correction,0)+" ct":"CMD -- ct",555,240,90,15,Justification::centredRight);
         g.setFont(uiFont(10.f));g.drawText("TARGET NOTE",216,103,100,15,Justification::centredLeft);
         g.setColour(cyan);g.setFont(uiFont(36.f));g.drawText(meter.voiced&&meter.note>=0&&meter.note<=127?noteNames()[meter.note%12]+String(meter.note/12-1):glyph(0x2014),216,136,125,56,Justification::centredLeft);
+        g.setFont(uiFont(9.f));g.setColour(sub);g.drawText("INPUT PITCH",352,112,120,13,Justification::centredLeft);
         drawPitchHistory(g);
         g.setFont(uiFont(9.f));g.setColour(sub);
         if(!profileControls)g.drawText(live?"VOCAL EFX": "PREVIEW / NO DSP",16,470+footer,140,20,Justification::centredLeft);
@@ -320,85 +332,56 @@ public:
         }
     }
 private:
-    static constexpr float plotX=352.f,plotY=128.f,plotW=290.f,plotH=86.f;
-    static constexpr float activityY=219.f,activityH=15.f;
+    static constexpr float plotX=352.f,plotY=128.f,plotW=290.f,plotH=106.f;
     float pitchY(float p)const noexcept {
-        return plotY+plotH-plotH*std::clamp((p-history.low())/(history.high()-history.low()),0.f,1.f);
+        return plotY+plotH-8.f-(plotH-16.f)*std::clamp((p-history.low())/(history.high()-history.low()),0.f,1.f);
     }
     void rebuildPitchPaths(){
-        // Cached geometry is rebuilt only on a distinct meter publication.
-        // Other control repaints reuse it. No audio-owner work or raster blur.
-        inputPath.clear();targetPath.clear();commandPath.clear();glowPath.clear();gapPath.clear();activityPath.clear();isolatedInputPath.clear();
+        inputPath.clear();gapPath.clear();dotCount=0;
         using T=PitchDisplay::Trace;
-        const auto xFor=[&](std::size_t i){return plotX+plotW*static_cast<float>(PitchDisplay::capacity-history.size()+i)/static_cast<float>(PitchDisplay::capacity-1);};
+        const auto xFor=[&](std::size_t i){return plotX+8.f+(plotW-16.f)*static_cast<float>(PitchDisplay::capacity-history.size()+i)/static_cast<float>(PitchDisplay::capacity-1);};
+        const auto addDot=[&](std::size_t i){
+            if(dotCount<dots.size())dots[dotCount++]={xFor(i),pitchY(history.at(i).input)};
+        };
+        std::size_t previous=history.size();
         for(std::size_t i=0;i<history.size();++i){
-            const float x=xFor(i),y=activityY+activityH-1.f-history.at(i).activity*(activityH-2.f);
-            if(i==0)activityPath.startNewSubPath(x,y);else activityPath.lineTo(x,y);
-            if(history.valid(i,T::input)&&(i==0||!history.valid(i-1,T::input))&&!history.valid(i+1,T::input))
-                isolatedInputPath.addEllipse(x-1.1f,pitchY(history.at(i).input)-1.1f,2.2f,2.2f);
-        }
-        for(std::size_t i=1;i<history.size();++i){
-            const auto& a=history.at(i-1);const auto& b=history.at(i);
-            const float x0=xFor(i-1),x1=xFor(i),third=(x1-x0)/3.f;
-            const auto segment=[&](Path& p,const PitchDisplay::Cubic& c,bool join){
-                if(!join)p.startNewSubPath(x0,pitchY(c.from));
-                p.cubicTo(x0+third,pitchY(c.c1),x1-third,pitchY(c.c2),x1,pitchY(c.to));
-            };
-            if(a.valid&&b.valid){
-                const bool join=i>1&&history.at(i-2).valid;
-                segment(inputPath,history.curve(i-1,T::input),join);
-                if(a.targetValid&&b.targetValid)
-                    segment(targetPath,history.curve(i-1,T::target),i>1&&history.valid(i-2,T::target));
-                if(a.commandEnabled&&b.commandEnabled){
-                    const bool prior=join&&history.at(i-2).commandEnabled;
-                    const auto c=history.curve(i-1,T::command);
-                    segment(commandPath,c,prior);
-                    if(a.correcting||b.correcting){
-                        const bool priorGlow=prior&&(history.at(i-2).correcting||a.correcting);
-                        segment(glowPath,c,priorGlow);
-                    }
-                }
-            }else if(const auto end=history.bridgeEnd(i-1);end<history.size()){
-                // The inferred gap is still dim, not measured, and never glows.
-                // Horizontal endpoint tangents join the observed traces smoothly.
-                const auto& c=history.at(end);const float x2=xFor(end),h=(x2-x0)/3.f;
-                gapPath.startNewSubPath(x0,pitchY(a.input));
-                gapPath.cubicTo(x0+h,pitchY(a.input),x2-h,pitchY(c.input),x2,pitchY(c.input));
+            if(!history.valid(i,T::input))continue;
+            const float x=xFor(i),y=pitchY(history.at(i).input);
+            if(previous<history.size()&&i==previous+1){
+                const float x0=xFor(previous),third=(x-x0)/3.f;
+                const auto c=history.curve(previous,T::input);
+                inputPath.cubicTo(x0+third,pitchY(c.c1),x-third,pitchY(c.c2),x,y);
+            }else{
+                if(previous<history.size()&&history.bridgeEnd(previous)==i){
+                    const float x0=xFor(previous),y0=pitchY(history.at(previous).input),third=(x-x0)/3.f;
+                    gapPath.startNewSubPath(x0,y0);gapPath.cubicTo(x0+third,y0,x-third,y,x,y);
+                }else addDot(i); // actual voiced onset / isolated detected F0
+                inputPath.startNewSubPath(x,y);
             }
+            previous=i;
         }
+        if(previous<history.size()&&previous+1==history.size()&&
+           (dotCount==0||dots[dotCount-1].x!=xFor(previous)))addDot(previous);
     }
     void drawPitchHistory(Graphics& g)const{
         const Rectangle<float> graph(plotX,plotY,plotW,plotH);
         g.setColour(colour(0x06151b).withAlpha(.48f));g.fillRoundedRectangle(graph,3);
-        for(int i=1;i<4;++i){const float y=graph.getY()+graph.getHeight()*i/4.f;g.setColour(sub.withAlpha(.10f));g.drawLine(graph.getX(),y,graph.getRight(),y,.7f);}
-        {Graphics::ScopedSaveState clipped(g);g.reduceClipRegion(graph.toNearestInt());
-        g.setColour(violet.withAlpha(.42f));g.strokePath(targetPath,PathStrokeType(1.f));
-        g.setColour(colour(0x8dc9c3).withAlpha(.72f));g.strokePath(inputPath,PathStrokeType(1.25f,PathStrokeType::curved,PathStrokeType::rounded));
-        g.fillPath(isolatedInputPath);
-        g.setColour(colour(0x8dc9c3).withAlpha(.30f));g.strokePath(gapPath,PathStrokeType(1.25f));
-        // Two vector strokes, no blur filter, offscreen surface or GPU effect.
-        g.setColour(cyan.withAlpha(.10f));g.strokePath(glowPath,PathStrokeType(5.f,PathStrokeType::curved,PathStrokeType::rounded));
-        g.setColour(cyan.withAlpha(.20f));g.strokePath(glowPath,PathStrokeType(2.8f,PathStrokeType::curved,PathStrokeType::rounded));
-        g.setColour(cyan.withAlpha(.92f));g.strokePath(commandPath,PathStrokeType(1.45f,PathStrokeType::curved,PathStrokeType::rounded));
-        if(history.size()>0){const auto& p=history.at(history.size()-1);if(p.valid){
-            const float x=graph.getRight()-1.f,y=pitchY(p.commandEnabled?p.command:p.input);
-            g.setColour(p.correcting?cyan:colour(0x8dc9c3));g.fillEllipse(x-1.8f,y-1.8f,3.6f,3.6f);
-        }}}
-        // Independent input-level history remains visible during unvoiced
-        // speech, consonants and silence. It is not invented F0 or output pitch.
-        g.setColour(colour(0x06151b).withAlpha(.52f));g.fillRoundedRectangle(plotX,activityY,plotW,activityH,2.f);
-        g.setColour(colour(0x8dc9c3).withAlpha(.56f));g.strokePath(activityPath,PathStrokeType(1.f,PathStrokeType::curved,PathStrokeType::rounded));
-        g.setFont(uiFont(8.f));g.setColour(sub.withAlpha(.8f));g.drawText("INPUT LEVEL",216,activityY,125,activityH,Justification::centredLeft);
-        g.setFont(uiFont(9.f));g.setColour(sub);
-        g.setColour(colour(0x8dc9c3));g.drawText("IN",352,112,24,13,Justification::centredLeft);
-        g.setColour(cyan);g.drawText("CMD",380,112,32,13,Justification::centredLeft);
-        g.setColour(violet);g.drawText("TARGET",416,112,52,13,Justification::centredLeft);
-        g.setColour(sub);g.drawText("PITCH TRACE",492,112,150,13,Justification::centredRight);
+        Graphics::ScopedSaveState clipped(g);g.reduceClipRegion(graph.toNearestInt());
+        // Exactly one input-pitch contour. Inferred short gaps are dimmed;
+        // true unvoiced intervals remain blank. No command/target/grid traces.
+        const PathStrokeType stroke(2.5f,PathStrokeType::curved,PathStrokeType::rounded);
+        g.setColour(cyan.withAlpha(.37f));g.strokePath(gapPath,stroke);
+        g.setColour(cyan);g.strokePath(inputPath,stroke);
+        for(std::size_t i=0;i<dotCount;++i)
+            g.drawImageTransformed(dotGlow,AffineTransform::translation(dots[i].x-10.f,dots[i].y-10.f));
+        g.setColour(sub);g.setFont(uiFont(9.f));
+        // Draw label outside the plot clip in the main chassis paint.
     }
     bool motion=false,live=false,profileControls=false,smart=false;MeterFrame meter{};
     Image texture;
     PitchDisplay history;
-    Path inputPath,targetPath,commandPath,glowPath,gapPath,activityPath,isolatedInputPath;
+    Path inputPath,gapPath;
+    Image dotGlow;std::array<Point<float>,PitchDisplay::capacity> dots{};std::size_t dotCount=0;
 };
 class Editor final : public Component,private Timer {
 public:
@@ -422,6 +405,14 @@ public:
             combo(Param::trigger,{"AUTO","MIDI","MANUAL"},{516,55,74,23});button(Param::play,"PLAY",{596,55,48,23});
         }
         button(Param::bypass,"BYPASS",{745,9,66,23});
+        if(smart_){
+            auto close=std::make_unique<armix::ui::MixerCaptionButton>(DocumentWindow::closeButton);
+            closeButton_=close.get();closeButton_->setComponentID("smart.window.close");
+            closeButton_->setTitle("Close RappSon Smart editor");
+            closeButton_->onClick=[this]{hostChrome::requestClose(*this);};
+            canvas.addChildComponent(*closeButton_);placements.push_back({closeButton_,{818,5,34,32}});
+            owned.push_back(std::move(close));canvas.addMouseListener(this,false);
+        }
         label("RETUNE SPEED",16,90,168,true);label("HUMANIZE",676,90,168,true);
         slider(Param::retune,"Retune Speed",{16,108,168,168},true);slider(Param::humanize,"Humanize",{676,108,168,168},true);
         label("OUTPUT",34,277,48);slider(Param::output,"Output",{80,274,88,17},false);
@@ -496,6 +487,7 @@ public:
         setSize(860,smart_?430:510);refresh();syncFxMaster();startTimerHz(30);
     }
     ~Editor() override {
+        canvas.removeMouseListener(this);
         stopTimer();
         for(auto& w:fxWidgets)if(w.handle){w.handle->ghost=nullptr;w.handle->preview=nullptr;w.handle->move=nullptr;}
         if(pad){pad->changed=nullptr;pad->endDrag();}
@@ -852,7 +844,12 @@ private:
             "Pending: stop audio and reinitialize the host audio engine, or save/reload the session. Verify Active before performing.":
             "DSP latency / quality. Applies at host prepare. Fast12 supports estimated F0 >=160 Hz; low voices may remain dry.");
     }
+    void mouseDown(const MouseEvent& event) override {
+        if(smart_&&event.eventComponent==&canvas&&event.mods.isLeftButtonDown()&&event.x<145&&event.y<39)
+            hostChrome::requestMove(*this,event.getScreenPosition());
+    }
     void timerCallback() override {
+        if(closeButton_){const bool attached=!!hostChrome::owner(*this);if(closeButton_->isVisible()!=attached)closeButton_->setVisible(attached);}
         refresh();syncProfile();
         if(meterSource){
             MeterFrame next{},last{};bool got=false,overrun=false;
@@ -881,6 +878,7 @@ private:
     std::array<Snapshot,4> userBank{};
     std::array<bool,4> userValid{};
     bool bankB=false,motionShown=false;
+    Button* closeButton_=nullptr;
     const bool smart_;
     Label* patternLabel=nullptr;
     ComboBox* preset=nullptr;

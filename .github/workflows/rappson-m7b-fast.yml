@@ -1,7 +1,7 @@
 name: RappSon M7B scoped FAST
 on:
   push:
-    branches: [rappson/m7b-natural-fidelity]
+    branches: [rappson/m7b-natural-fidelity, rappson/m7b-field-optical-chrome]
     paths:
       - 'tools/rappson/**'
       - '.github/workflows/rappson-m7b-fast.yml'

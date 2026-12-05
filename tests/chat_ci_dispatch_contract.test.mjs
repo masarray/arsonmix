@@ -740,6 +740,10 @@ test('RappSon FIELD is one owner-authorized, merged, selected-engine exact-tree 
     '.github/workflows/rappson-smart-windows.yml','scripts/chat_ci_dispatch.mjs'];
   assert.ok(focusedRappSonFieldScope(allowed));
   assert.equal(focusedRappSonFieldScope([...allowed,'src/Main.cpp']),false);
+  const chrome=['tools/rappson/HostChrome.h','tools/rappson/OpticalEditor.h','src/RuntimeVst3Process.h','src/ArSonWindowChrome.h'];
+  assert.ok(focusedRappSonFieldScope(chrome));
+  assert.equal(focusedRappSonFieldScope(['tools/rappson/OpticalEditor.h','src/RuntimeVst3Process.h']),false);
+  assert.equal(focusedRappSonFieldScope([...chrome,'src/Main.cpp']),false);
   const writes=[];
   const makeApi=(fault='')=>async(path,method,data)=>{
     if(method==='POST'){writes.push({path,data});return null;}
