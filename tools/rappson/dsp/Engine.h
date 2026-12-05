@@ -285,6 +285,16 @@ private:
             p.limited=true;
         }
         p.valid=Shifter::completeEpochWindow(period_,p.ratio,p.delay);
+        if constexpr(BoundaryGuard)if(advanced_&&p.valid&&enabled(Param::formant)){
+            // Near-unity micro-correction only: matching intra-grain rate
+            // to centre spacing reduces phase cancellation of adjacent
+            // harmonics. Bound the spectral displacement and taper back
+            // to unity before ordinary pitch correction. No extra voice.
+            const float cents=100.f*std::abs(semitones);
+            const float amount=std::clamp((38.f-cents)/10.f,0.f,1.f);
+            const float registerWeight=std::clamp((static_cast<float>(rate_)/period_-150.f)/40.f,0.f,1.f);
+            p.resonance=1.f+(p.ratio-1.f)*amount*registerWeight;
+        }
         p.period=period_;
         if(p.valid)p.tail=static_cast<unsigned>(std::ceil(2.f*std::max(period_,period_/p.ratio)))+3u;
         p.energyStrength=voice==2?0.f:std::clamp((std::abs(semitones)-1.f)*.25f,0.f,1.f);
