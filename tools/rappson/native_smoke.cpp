@@ -121,7 +121,11 @@ int main() {
         auto* key=dynamic_cast<juce::TextButton*>(editor.control("scale.cs"));
         auto* keyCombo=dynamic_cast<juce::ComboBox*>(editor.control("tune.key"));
         REQUIRE_OR_FAIL(!(!key||key->getButtonText()!=juce::String("C#")||
-           !keyCombo||keyCombo->getItemText(3)!=juce::String("E")+juce::String::charToString(0x266d)),30);
+           !keyCombo||keyCombo->getItemText(3)!=juce::String("Eb")),30);
+        // Assert the complete embedded-font pitch-class vocabulary.
+        const juce::StringArray expectedNotes{"C","C#","D","Eb","E","F","F#","G","Ab","A","Bb","B"};
+        REQUIRE_OR_FAIL(keyCombo->getNumItems()==expectedNotes.size(),83);
+        for(int i=0;i<expectedNotes.size();++i)REQUIRE_OR_FAIL(keyCombo->getItemText(i)==expectedNotes[i],84);
         // Real editor telemetry, independent of note enable/automation state.
         const auto maskBefore=p.capture();
         editor.presentMeter({440.f,24.f,.2f,.2f,69,0,true,false,true,true});

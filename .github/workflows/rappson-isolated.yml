@@ -1,5 +1,11 @@
 name: RappSon isolated native UI
 on:
+  workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: 'Exact source SHA for explicit legacy RappSon Windows qualification'
+        required: true
+        type: string
   pull_request:
     paths:
       - 'tools/rappson/**'
@@ -8,7 +14,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: rappson-${{ github.event.pull_request.number }}
+  group: rappson-${{ github.event_name == 'workflow_dispatch' && inputs.expected_sha || github.event.pull_request.number }}
   cancel-in-progress: true
 jobs:
   model:
@@ -44,7 +50,10 @@ jobs:
           name: rappson-vocal-qualification
           path: rappson-vocal-qa/
           if-no-files-found: error
+  # The legacy EFX product is not Smart. Ordinary PRs run the portable
+  # model/vocal gates only; explicit owner qualification retains the full lane.
   native:
+    if: github.event_name == 'workflow_dispatch' && github.actor == github.repository_owner && inputs.expected_sha == github.sha
     runs-on: windows-2022
     timeout-minutes: 60
     steps:

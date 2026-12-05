@@ -7,3 +7,6 @@ Design reference: https://www.figma.com/design/7s1p88PYLWreS4sOhpzYOK?node-id=10
 
 ## Sample-clock visual maturity
 60Hz telemetry at processed sample boundaries including oversized and uneven host blocks. Rational scheduling has no accumulated drift for integer device sample rates. 128-frame mailbox, 144-point display (2.4s), 30Hz redraw, same 66.7ms maximum missing-frame duration for cosmetic gap interpolation. Applied parameter snapshot determines command eligibility; reset clears old history. Static note names and unchanged profile projection avoid repeat string/tooltip work. Added tests cover 56 rate/block combinations, exact M7B PCM identity against ordinary block processing, no instrumented allocations, and retained telemetry. No pitch-DSP promotion, PDC change or new features.
+
+### Native smoke and lean CI follow-up
+The preceding Windows compile succeeded; native smoke failed only because a remaining assertion expected U+266D instead of ASCII Eb. Updated assertion and added all 12 pitch-class labels as an explicit contract. Legacy native Windows remains available through owner-only exact-SHA workflow dispatch; routine PRs do not start another legacy binary/SDK lane. Smart FIELD admission workflow remains unchanged (strict PCM and protected gate, exact source). No claim of native requalification from portable tests alone.
