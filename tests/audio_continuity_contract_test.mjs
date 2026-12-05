@@ -133,13 +133,21 @@ test('approved machine profile remains pending on IO failure and flushes on norm
 
 test('cold MON resumes saved playback intent only after verified restored MAIN',()=>{
  const s=main.split('void serviceStartupSecondaryPreparation()')[1].split('// Same-session, same-graph recovery only')[0];
- assert.match(s,/mixerSessionRecoveryPending_\|\|startupFxGuard_/);
+ assert.match(s,/mixerSessionRecoveryPending_\|\|startupIsolatedRestorePending_/);
+ assert.match(s,/vendorSafeRecoveryActive\(\)/);
+ assert.doesNotMatch(s,/startupFxGuard_/);
+ // Keep crash journaling for FX independently of MON eligibility.
+ assert.match(main,/if\(startupFxGuard_ && !startupIsolatedRestorePending_[\s\S]*?>=15000u\)/);
  assert.match(s,/!engine_\.secondaryResumeReady\(\)/);
  assert.match(s,/!engine_\.hasBoundMixerRoute\(\)/);
  assert.match(s,/current.selection.id!=wanted.id/);
  assert.match(s,/engine_\.connectSecondaryOutput\(wanted.name,wanted.id\)/);
- assert.match(s,/resume=wanted\.autoResume&&!operatorOutputMuted_/);
- assert.match(s,/if\(resume&&!engine_\.isMonitorEnabled\(\)\)return/);
+ assert.match(s,/coldMonitorAction\(wanted\.autoResume,operatorOutputMuted_,\s*engine_\.isMonitorEnabled\(\),engine_\.verifiedMainPlaybackObserved\(\)\)/);
+ assert.match(s,/if\(action==ColdMonitorAction::wait\)return/);
+ assert.match(s,/attempt\.poll\(engine_\.secondaryPlaybackTicket\(\),engine_\.dryRoutingLabEpoch\(\),/);
+ assert.match(s,/engine_\.secondaryPlaybackObserved\(attempt.ticket\)/);
+ assert.match(s,/receipt==ColdMonitorReceipt::playing[\s\S]*?SECONDARY_STARTUP_RESUMED/);
+ assert.match(s,/startupSecondaryAttempt_=armix::device::ColdMonitorAttempt/);
  assert.match(s,/resume\?engine_\.enableSecondaryOutput\(wanted.name,wanted.id\)/);
  assert.doesNotMatch(s,/setMonitorEnabled/);
  assert.match(s,/generation!=startupSecondaryRetry_\.generation\(\)/);
@@ -147,6 +155,18 @@ test('cold MON resumes saved playback intent only after verified restored MAIN',
  assert.match(s,/startupSecondaryRetry_\.failed\(now\)/);
  assert.match(main,/cancelSecondaryContinuity\(\);\s*cancelStartupSecondaryPreparation\(\)/);
  assert.match(main,/serviceSecondaryContinuity\(\);\s*serviceStartupSecondaryPreparation\(\)/);
+});
+
+test('an unopened MON is not a primary-start fault and substituted PCM is not a receipt',()=>{
+ const sink=read('engine/device/LiveSecondaryOutputDevice.h');
+ const invalidation=sink.split('void invalidateSource()')[1].split('bool ready()')[0];
+ assert.match(invalidation,/if\(!expectedRunning_\.load\(std::memory_order_acquire\)\)return;\s*markFault/);
+ const close=sink.split('void stop()')[1].split('bool arm(')[0];
+ assert.ok(close.indexOf('expectedRunning_.store(false')<close.indexOf('admission_.revoke()'));
+ const receipt=engine.split('bool secondaryPlaybackObserved(')[1].split('bool secondaryFaulted()')[0];
+ assert.match(receipt,/secondaryProgrammeAppliedTicket_\.load\(std::memory_order_acquire\)==ticket/);
+ assert.match(receipt,/secondaryOutput_\.playbackObserved\(ticket\)/);
+ assert.match(main,/MON startup: pending=/);
 });
 
 test('saved ASIO cold-open retries are bounded, exact-registration and single-callback',()=>{
