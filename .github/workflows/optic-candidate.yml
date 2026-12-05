@@ -11,6 +11,7 @@ on:
       - 'scripts/optic_transient_compare.py'
       - 'tools/optic/**'
       - 'scripts/optic_m2_corpus.py'
+      - 'scripts/optic_m2_speakers.py'
       - 'scripts/harmony_vocalset_qualification.py'
       - '.github/workflows/optic-candidate.yml'
 permissions:
@@ -85,5 +86,35 @@ jobs:
         with:
           name: optic-m2-corpus-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/optic-m2/evidence/
+          if-no-files-found: error
+          retention-days: 30
+  expanded-speakers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 7bb3bce4694f9e9d7f558119efdeedd723c189b9
+          path: optic-m2r-baseline
+          persist-credentials: false
+      - name: Build paired offline renderers
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror tools/optic/render_m2.cpp -o /tmp/optic-render
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror optic-m2r-baseline/tools/optic/render_m2.cpp -o /tmp/optic-m2r
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror tools/optic/analyze_m2_pcm.cpp -o /tmp/optic-pcm
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+      - run: python3 scripts/optic_m2_speakers.py /tmp/optic-render /tmp/optic-m2r /tmp/optic-pcm "$RUNNER_TEMP/optic-speakers" "$(git rev-parse HEAD)"
+      - name: Publish expanded paired evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: optic-m2s-speakers-${{ github.event.pull_request.head.sha }}
+          path: ${{ runner.temp }}/optic-speakers/evidence/
           if-no-files-found: error
           retention-days: 30

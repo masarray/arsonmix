@@ -82,4 +82,18 @@ int main(){
  const double leakage=amplitude(out,3000)/amplitude(out,1500);
  std::cout<<"articulation_presence "<<presenceGain<<" source_leak="<<leakage<<std::endl;
  assert(presenceGain>1.04&&presenceGain<1.4&&leakage<1.e-4);
+ // Connected articulation proxy: high-band-rich source with attenuated
+ // wet consonant on a strong low fundamental. Deficit correction must
+ // increase the existing mapped band, never inject source frequency.
+ assert(f.prepare(rate));f.set(-12,-12,true);
+ for(size_t i=0;i<base.size();++i){
+  const float src=float(.08*std::sin(2*pi*200*i/rate)+.17*std::sin(2*pi*3000*i/rate));
+  const float wet=float(.14*std::sin(2*pi*100*i/rate)+.035*std::sin(2*pi*1500*i/rate));
+  float l=wet,r=-wet;f.process(src,src,l,r);base[i]=wet;out[i]=l;
+  assert(std::isfinite(l)&&std::abs(l+r)<1.e-6);
+ }
+ const double hi=amplitude(out,1500)/amplitude(base,1500),lo=amplitude(out,100)/amplitude(base,100);
+ const double leak=amplitude(out,3000)/amplitude(out,1500);
+ std::cout<<"articulation_deficit gain="<<hi<<" low="<<lo<<" source_leak="<<leak<<std::endl;
+ assert(hi>1.25&&hi<1.6&&lo>.98&&lo<1.02&&leak<1.e-4);
 }
