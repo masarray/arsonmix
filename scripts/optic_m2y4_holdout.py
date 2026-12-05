@@ -98,7 +98,15 @@ def main():
     rows=[];fail=[];manifest=[];keys=[];trials=[]
     # A/B ordering independent of source selection and quality results.
     rng=random.Random(20261206)
-    for group,sp,sex,path,digest,credit in fixtures(work):
+    if head!=CANDIDATE:raise RuntimeError("frozen candidate identity")
+    sources=list(fixtures(work))
+    if len(sources)!=24 or len({v[3].name for v in sources})!=24:raise RuntimeError("source coverage")
+    with (ev/"acquired.csv").open("w",newline="") as f:
+        w=csv.writer(f);w.writerow(["category","speaker","sex_metadata","file","sha256","attribution"])
+        w.writerows((g,sp,sex,p.name,digest,credit) for g,sp,sex,p,digest,credit in sources)
+    print("holdout_acquired",len(sources),flush=True)
+    for group,sp,sex,path,digest,credit in sources:
+        print("holdout_fixture",group,path.name,flush=True)
         dry=read_clip(path,raw);dry=dry[:len(dry)//4*4];save_float(raw,dry)
         if len(dry)<RATE:raise RuntimeError("short fixture")
         manifest.append([group,sp,sex,path.name,digest,len(dry),credit])
@@ -106,7 +114,9 @@ def main():
             pair=[]
             for renderer in (base,exe):
                 lines=subprocess.check_output([renderer,str(raw),str(RATE),str(index),"5",str(wet)],text=True,timeout=30).splitlines()
-                if len(lines)!=3 or len(lines[0].split(","))!=15 or int(lines[0].split(",")[4])!=1536:raise RuntimeError("renderer evidence")
+                expected_lines=3 if index in (0,1,12) else 1
+                if len(lines)!=expected_lines or len(lines[0].split(","))!=15 or lines[0].split(",")[0]!="recorded" or int(lines[0].split(",")[4])!=1536:
+                    raise RuntimeError(f"renderer evidence {path.name}/{preset}/{renderer}: {lines!r}")
                 pcm=floats(wet)
                 if len(pcm)!=len(dry) or not all(math.isfinite(x) for x in pcm):raise RuntimeError("PCM coverage")
                 pitch=signature_pitch(diag,raw,wet,shift) if group!="laugh" else (0,0,0,0,0)
@@ -126,6 +136,8 @@ def main():
             ident=path.stem+"/"+preset
             fail.extend(ident+"/"+v for v in bad)
             rows.append([group,sp,path.name,preset,n,t,tt,d,dd,u,uu,run,rr,a[3][1],b[3][1],a[3][2],b[3][2],a[4][1],b[4][1],a[4][2],b[4][2],";".join(bad)])
+            with (ev/"partial-pairs.jsonl").open("a") as f:f.write(json.dumps(rows[-1])+"\n")
+            print("holdout_pair",ident,"PASS" if not bad else ",".join(bad),flush=True)
             # Focus blind test on changed characters; preselected subset:
             # all laughter/singing/emotion, first utterance per speech speaker.
             if index in (3,11,12) and (group!="speech" or sum(1 for v in manifest if v[0]=="speech" and v[1]==sp)==1):
