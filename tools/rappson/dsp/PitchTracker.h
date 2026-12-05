@@ -13,8 +13,8 @@ class PitchTracker final {
 public:
     struct Observation {double at=0.;float hz=0.f,confidence=0.f;};
     enum class Analysis { balanced, live, fastHigh };
-    void prepare(double rate,Analysis profile=Analysis::balanced,bool advanced=false,bool fractionalGuard=false) noexcept {
-        advanced_=advanced;fractionalGuard_=fractionalGuard;
+    void prepare(double rate,Analysis profile=Analysis::balanced,bool advanced=false,bool fractionalGuard=false,bool harmonicEvidence=false) noexcept {
+        advanced_=advanced;fractionalGuard_=fractionalGuard;harmonicEvidence_=harmonicEvidence;
         rate_=rate;dec_=std::max(1,static_cast<int>(std::lround(rate/8000.)));
         fs_=rate/dec_;
         // The default profile is the qualified v0.4.1 algorithm unchanged.
@@ -144,7 +144,7 @@ private:
         }
         return best;
     }
-    bool advanced_=false,fractionalGuard_=false;
+    bool advanced_=false,fractionalGuard_=false,harmonicEvidence_=false;
     int guardCount_=0;
     float previousHz_=0;
     std::array<float,244> guard_{};
@@ -153,6 +153,22 @@ private:
     void publish(Observation o) noexcept {
         if(advanced_)previousHz_=o.hz;
         observations_[next_]=o;next_=(next_+1)&15;count_=std::min(count_+1,16u);++revision_;
+    }
+    // Compare fractional lags on exactly the immutable YIN frame.
+    // Linear interpolation at 8kHz is adequate for evidence, not audio.
+    float sameFrameError(float p)const noexcept{
+        const int lag=static_cast<int>(p);
+        if(lag<1||lag+1>maxLag_)return 1.f;
+        const float frac=p-lag;float e=0,energy=0;
+        for(int i=0;i<window_;++i){
+            const float x=frame_[i],y=frame_[i+lag]+frac*(frame_[i+lag+1]-frame_[i+lag]),d=x-y;
+            e+=d*d;energy+=x*x+y*y;
+        }
+        return e/std::max(energy,1.e-12f);
+    }
+    float refineLag(int k)const noexcept{
+        const float a=difference_[k-1],b=difference_[k],c=difference_[k+1],den=a-2*b+c;
+        return k+(den>1.e-8f?std::clamp(.5f*(a-c)/den,-.5f,.5f):0.f);
     }
     void finish() noexcept {
         float sum=0;difference_[0]=1.f;
@@ -233,6 +249,30 @@ private:
                     if(std::abs(a-2*b+c)>1.e-8f)period+=std::clamp(.5f*(a-c)/(a-2*b+c),-.5f,.5f);
                 }
             }
+        }
+        if(harmonicEvidence_&&advanced_&&profile_!=Analysis::fastHigh&&best<maxLag_-1){
+            // Harmonic ambiguity is resolved by evidence, not a fixed octave
+            // fold. Short-period candidates may be a dominant second/third
+            // harmonic. Re-use the already computed CMND minima and compare
+            // fractional waveform mismatch only for plausible multiples.
+            const float initial=sameFrameError(period);
+            float selectedError=initial;int selected=best;float selectedPeriod=period;
+            if(initial>.012f){
+                for(int multiple=2;multiple<=3;++multiple){
+                    const int c=static_cast<int>(std::lround(period*multiple));
+                    for(int k=std::max(minLag_+1,c-2);k<=std::min(maxLag_-1,c+2);++k){
+                        if(difference_[k]>.16f||difference_[k]>difference_[k-1]||difference_[k]>difference_[k+1])continue;
+                        const float p=refineLag(k),err=sameFrameError(p);
+                        // Longer period needs a material improvement. A
+                        // prior near that period may support a weaker margin.
+                        const float hz=static_cast<float>(fs_)/p;
+                        const bool consistent=previousHz_>0.f&&std::abs(hz-previousHz_)<.08f*hz;
+                        const float margin=consistent?.010f:.025f;
+                        if(err<selectedError*.65f&&selectedError-err>margin){selected=k;selectedPeriod=p;selectedError=err;}
+                    }
+                }
+            }
+            best=selected;period=selectedPeriod;
         }
         const float hz=static_cast<float>(fs_)/period;
         if(profile_==Analysis::fastHigh&&hz<160.f){publish({center_,0,0});return;}

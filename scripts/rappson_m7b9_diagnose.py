@@ -17,9 +17,9 @@ def yin(x,fs,t):
             return fs/(i+off)
     return 0.
 def cents(h,n):return 100*(midi(h)-n) if h>0 else None
-def analyze(exe,out,n,x,rate,f,pts,input_type=3,mask=4095,h=70):
+def analyze(exe,out,n,x,rate,f,pts,input_type=3,mask=4095,h=70,variant="base"):
     src=out/"input.f32";dst=out/"output.f32";tr=out/"trace.csv";src.write_bytes(x.tobytes())
-    subprocess.run([str(exe),str(rate),"64",str(input_type),str(mask),str(h),str(src),str(dst),str(tr)],check=True,timeout=90)
+    subprocess.run([str(exe),str(rate),"64",str(input_type),str(mask),str(h),str(src),str(dst),str(tr),variant],check=True,timeout=90)
     y=array.array("f");y.frombytes(dst.read_bytes());assert len(y)==len(x)
     ticks=list(csv.DictReader(tr.open()));times=[int(q["sample"])/rate for q in ticks];ft=[q[0] for q in f]
     a,fs=down(x,rate);b,bs=down(y,rate);assert fs==bs
@@ -35,7 +35,7 @@ def analyze(exe,out,n,x,rate,f,pts,input_type=3,mask=4095,h=70):
         target=statistics.mode(targets) if targets else None
         cmd=statistics.median(midi(float(z["hz"]))+float(z["cents"])/100 for z in voiced) if voiced else None
         ah,bh=f0(a,fs,t),f0(b,fs,t);ay,by=yin(a,fs,t),yin(b,fs,t)
-        row=dict(track=n,t=round(t,6),note=note,reference=round(reference,3),dry_acf=cents(ah,note),wet_acf=cents(bh,note),dry_yin=cents(ay,note),wet_yin=cents(by,note),detector=det,target=target,command=cmd,voiced=len(voiced),ticks=len(region),limited=sum(int(z["limited"]) for z in region),input=input_type,mask=mask,humanize=h)
+        row=dict(track=n,t=round(t,6),note=note,reference=round(reference,3),dry_acf=cents(ah,note),wet_acf=cents(bh,note),dry_yin=cents(ay,note),wet_yin=cents(by,note),detector=det,target=target,command=cmd,voiced=len(voiced),ticks=len(region),limited=sum(int(z["limited"]) for z in region),input=input_type,mask=mask,humanize=h,variant=variant)
         rows.append(row)
         if row["wet_acf"] is None or abs(row["wet_acf"])>100 or abs(row["dry_acf"] or 0)>100:
             print("M7B9_OUTLIER "+json.dumps(row),flush=True)
@@ -47,10 +47,12 @@ def main():
     with zipfile.ZipFile(io.BytesIO(raw)) as z:
         for n in TRACKS:
             rate,x=decode(select(z,f"vocadito_{n}.wav"));f=table(select(z,f"vocadito_{n}_f0.csv"),2);pts=points(f,table(select(z,f"vocadito_{n}_notesA1.csv"),3),table(select(z,f"vocadito_{n}_notesA2.csv"),3))
-            rows+=analyze(exe,out,n,x,rate,f,pts)
-    assert len(rows)==193
+            for variant in ("base","harmonic","epoch","unity","accuracy"):
+                rows+=analyze(exe,out,n,x,rate,f,pts,variant=variant)
+    assert len(rows)==193*5
     for k in ("input.f32","output.f32","trace.csv"):(out/k).unlink(missing_ok=True)
     (out/"points.json").write_text(json.dumps(rows,indent=2))
-    for key in ("dry_acf","wet_acf","dry_yin","wet_yin"):
-        v=[abs(q[key]) for q in rows if q[key] is not None];print("M7B9_DIAG "+json.dumps(dict(method=key,paired=len(v),gross=sum(a>100 for a in v),mean=statistics.mean(v))),flush=True)
+    for variant in ("base","harmonic","epoch","unity","accuracy"):
+        for key in ("dry_acf","wet_acf","dry_yin","wet_yin"):
+            v=[abs(q[key]) for q in rows if q["variant"]==variant and q[key] is not None];print("M7B9_DIAG "+json.dumps(dict(variant=variant,method=key,paired=len(v),gross=sum(a>100 for a in v),mean=statistics.mean(v))),flush=True)
 if __name__=="__main__":main()

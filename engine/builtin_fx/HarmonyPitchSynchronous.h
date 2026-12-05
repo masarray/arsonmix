@@ -77,9 +77,9 @@ public:
                    const std::array<float,Capacity>& input,
                    float sourcePeriod,float ratio,float fixedDelay,
                    float resonanceScale=1.f,bool continuous=true,bool supportAware=true,
-                   bool phaseAware=true,bool admitNew=true,bool recoverEpoch=false,bool reuseFailedSearch=true,bool cubic=false,AdmissionTrace* trace=nullptr,bool adaptiveRecovery=false,bool localRecovery=false,bool reuseFreeSlot=true) noexcept {
+                   bool phaseAware=true,bool admitNew=true,bool recoverEpoch=false,bool reuseFailedSearch=true,bool cubic=false,AdmissionTrace* trace=nullptr,bool adaptiveRecovery=false,bool localRecovery=false,bool reuseFreeSlot=true,bool epochCoherence=false) noexcept {
         const auto out=render<false>(v,time,writeIndex,input,input,input,
-                                     sourcePeriod,ratio,fixedDelay,resonanceScale,continuous,supportAware,phaseAware,admitNew,recoverEpoch,reuseFailedSearch,cubic,trace,adaptiveRecovery,localRecovery,reuseFreeSlot);
+                                     sourcePeriod,ratio,fixedDelay,resonanceScale,continuous,supportAware,phaseAware,admitNew,recoverEpoch,reuseFailedSearch,cubic,trace,adaptiveRecovery,localRecovery,reuseFreeSlot,epochCoherence);
         return {out.left,out.ready,out.coverage,out.recovered,out.recoverySites};
     }
 
@@ -91,7 +91,7 @@ public:
                    const std::array<float,Capacity>& right,
                    float sourcePeriod,float ratio,float fixedDelay) noexcept {
         return render<true>(v,time,writeIndex,epochs,left,right,
-                            sourcePeriod,ratio,fixedDelay,1.f,false,false,false,true,false,true,false,nullptr,false,false,false);
+                            sourcePeriod,ratio,fixedDelay,1.f,false,false,false,true,false,true,false,nullptr,false,false,false,false);
     }
 private:
     template <bool Stereo>
@@ -100,7 +100,7 @@ private:
                    const std::array<float,Capacity>& left,
                    const std::array<float,Capacity>& right,
                    float sourcePeriod,float ratio,float fixedDelay,
-                   float resonanceScale,bool continuous,bool supportAware,bool phaseAware,bool admitNew,bool recoverEpoch,bool reuseFailedSearch,bool cubic,AdmissionTrace* trace,bool adaptiveRecovery,bool localRecovery,bool reuseFreeSlot) noexcept {
+                   float resonanceScale,bool continuous,bool supportAware,bool phaseAware,bool admitNew,bool recoverEpoch,bool reuseFailedSearch,bool cubic,AdmissionTrace* trace,bool adaptiveRecovery,bool localRecovery,bool reuseFreeSlot,bool epochCoherence) noexcept {
         if(v<0||v>=Voices||!std::isfinite(sourcePeriod)||
            !std::isfinite(ratio)||!std::isfinite(fixedDelay)||
            sourcePeriod<8.f||sourcePeriod>3200.f||
@@ -145,15 +145,23 @@ private:
             // Track a source landmark, not merely the largest sample
             // in an arbitrarily truncated search window. A predicted
             // period neighborhood avoids alternating vowel harmonics.
-            std::int64_t peak=-1;
+            std::int64_t peak=-1;double coherentEpoch=-1.;
             if(continuous&&state.haveEpoch){
                 const double predicted=state.lastEpoch+
                     std::round((desired-state.lastEpoch)/period)*period;
-                if(std::abs(predicted-desired)<=.55*period)
-                    peak=findLocalEpoch(epochs,time,writeIndex,predicted,
+                if(std::abs(predicted-desired)<=.55*period){
+                    if(epochCoherence){
+                        // An epoch is a repeatable waveform phase, not
+                        // necessarily its largest local peak. Follow the
+                        // previous phase if waveform similarity supports it.
+                        coherentEpoch=matchEpoch(epochs,time,writeIndex,state.lastEpoch,predicted,desired,period);
+                    }
+                    if(coherentEpoch<0.)
+                        peak=findLocalEpoch(epochs,time,writeIndex,predicted,
                                         .24*period,state.epochPolarity,phaseAware);
+                }
             }
-            if(peak<0){
+            if(peak<0&&coherentEpoch<0.){
                 if(continuous&&state.epochPolarity!=0)
                     peak=findLocalEpoch(epochs,time,writeIndex,desired,
                                         .56*period,state.epochPolarity);
@@ -167,7 +175,7 @@ private:
             // a bounded nearest-phase search; require a real local maximum
             // and the unchanged full-window safety proof below.
             bool rescue=false,adaptiveRescue=false,localRescue=false;
-            if(peak<0&&recoverEpoch&&continuous&&supportAware&&state.haveEpoch&&
+            if(peak<0&&coherentEpoch<0.&&recoverEpoch&&continuous&&supportAware&&state.haveEpoch&&
                state.epochPolarity!=0){
                 // Bound displacement to 1.5 periods and 40% of the
                 // actual prepared lookback including singer arrival.
@@ -209,7 +217,7 @@ private:
                     }
                 }
             }
-            if(peak>=0) {
+            if(peak>=0||coherentEpoch>=0.) {
                 // Preserve the common path and summation order. On a
                 // period contraction, an older wide grain can occupy the
                 // circular cursor while a newer narrow grain has expired.
@@ -234,7 +242,7 @@ private:
                     }
                 }
                 auto& grain=state.grains[slot];
-                const double epoch=refineEpoch(
+                const double epoch=coherentEpoch>=0.?coherentEpoch:refineEpoch(
                     epochs,time,writeIndex,peak,state.epochPolarity);
                 // Only at grain admission, reuse the already-computed
                 // width; no duplicate per-sample division or scale check.
@@ -461,6 +469,34 @@ private:
             if(yy>=std::max(1.e-8,xx*.1)&&yy<=10.*xx&&xy>0.&&xy*xy>=.7225*xx*yy)return true;
         }
         return false;
+    }
+    // Bounded normalized waveform correlation, same source landmark.
+    // Search at most seven fractional phase offsets, only after support
+    // checks; otherwise original signed peak path is unchanged.
+    static double matchEpoch(const std::array<float,Capacity>& input,
+          std::uint64_t time,std::size_t writeIndex,double prior,double predicted,
+          double desired,double period) noexcept {
+        constexpr int n=16;
+        const double radius=.40*period,step=.025*period;
+        const double oldest=time>=Capacity-3?double(time-(Capacity-3)):0.;
+        const double newest=double(time)-2.;
+        if(std::min(prior,predicted)-radius-3*step<oldest||
+           std::max(prior,predicted)+radius+3*step>newest)return -1.;
+        // Need complete interpolation support and bounded displacement.
+        std::array<float,n> x{};float sx=0,xx=0;
+        for(int k=0;k<n;++k){const float a=readAtKnown(input,time,writeIndex,prior+radius*(2.*k/(n-1)-1.));x[k]=a;sx+=a;xx+=a*a;}
+        xx-=sx*sx/n;if(xx<1.e-9f)return -1.;
+        float best=.86f;double at=-1.;
+        for(int j:{0,-1,1,-2,2,-3,3}){
+            const double p=predicted+j*step;if(std::abs(p-desired)>.46*period)continue;
+            float sy=0,yy=0,xy=0;
+            for(int k=0;k<n;++k){const float b=readAtKnown(input,time,writeIndex,p+radius*(2.*k/(n-1)-1.));sy+=b;yy+=b*b;xy+=x[k]*b;}
+            yy-=sy*sy/n;xy-=sx*sy/n;
+            if(yy<xx*.20f||yy>xx*5.f||xy<=0.f)continue;
+            const float score=xy*xy/(xx*yy);
+            if(score>best){best=score;at=p;if(score>.985f)break;}
+        }
+        return at;
     }
     static bool similarEpoch(const std::array<float,Capacity>& input,
           std::uint64_t time,std::size_t writeIndex,double prior,double candidate,

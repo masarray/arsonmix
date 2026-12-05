@@ -18,7 +18,7 @@ enum class LatencyMode {live20,balanced32,creative48,fast12};
 enum class QualityMode {legacy,advanced};
 // Compile-time topology selection: old projects keep the full compatibility
 // engine; the isolated focused core has no creative buffers or secondary voices.
-template<bool Creative,bool PhraseAware=false,bool Transitions=false,bool CoherentSeam=false,bool HighRegister=false,bool TimedIntent=false,bool UnifiedSeam=false,bool Articulation=false,bool LazyFormant=false,bool PeriodicTransient=false> class EngineCore final {
+template<bool Creative,bool PhraseAware=false,bool Transitions=false,bool CoherentSeam=false,bool HighRegister=false,bool TimedIntent=false,bool UnifiedSeam=false,bool Articulation=false,bool LazyFormant=false,bool PeriodicTransient=false,bool HarmonicEvidence=false,bool EpochCoherence=false,bool UnityGuard=false> class EngineCore final {
     struct NoCreativeMotion {};
     struct NoCreativeRack {};
     static constexpr int voiceCount=Creative?3:1;
@@ -33,7 +33,7 @@ public:
         const double ms=mode==LatencyMode::fast12?12.:mode==LatencyMode::live20?20.:mode==LatencyMode::creative48?48.:32.;
         latency_=static_cast<unsigned>(std::lround(rate*ms*.001));
         tracker_.prepare(rate,mode==LatencyMode::fast12?PitchTracker::Analysis::fastHigh:
-            mode==LatencyMode::live20?PitchTracker::Analysis::live:PitchTracker::Analysis::balanced,advanced_,HighRegister);
+            mode==LatencyMode::live20?PitchTracker::Analysis::live:PitchTracker::Analysis::balanced,advanced_,HighRegister,HarmonicEvidence);
         if constexpr(Creative){motion_.prepare(rate);fx_.prepare(rate);}
         for(auto& seam:seams_)seam.prepare(rate);
         for(auto& energy:energy_)energy.prepare(rate);
@@ -246,6 +246,7 @@ private:
         if(voice==0&&enabled(Param::tune)){
             if(!leadActive_)return p;
         }else if(voice!=2&&std::abs(semitones)<.002f&&std::abs(resonance-1.f)<.002f)return p;
+        if constexpr(UnityGuard)if(advanced_&&get(Param::humanize)>=30.f&&std::abs(semitones)<.035f)return p;
         p.ratio=std::exp2(std::clamp(semitones,-12.f,12.f)/12.f);
         p.limited=std::abs(semitones)>12.f;
         if(!Shifter::completeEpochWindow(period_,p.ratio,p.delay)){
@@ -275,7 +276,7 @@ private:
         if(admit||time_<drain.until){
             const auto& q=admit?p:drain.last;
             const auto result=shifter_.process(voice,time_,static_cast<std::size_t>(time_)&mask,mid_,q.period,q.ratio,q.delay,
-                q.resonance,true,true,true,admit,true,true,true,nullptr,false,true,true);
+                q.resonance,true,true,true,admit,true,true,true,nullptr,false,true,true,EpochCoherence&&advanced_);
             ready=result.ready;tuned=result.sample;coverage=result.coverage;
         }
         if(mix>.0001f&&p.limited)telemetry_.limited=true;
@@ -440,4 +441,8 @@ using M7AFocusedEngine=EngineCore<false,true,true,true,true,true,true>; // Froze
 using ArticulationFocusedEngine=EngineCore<false,true,true,true,true,true,true,true,false>;
 using ArticulationLazyFocusedEngine=EngineCore<false,true,true,true,true,true,true,true,true>; // M7B ablation.
 using M7BFocusedEngine=EngineCore<false,true,true,true,true,true,true,true,true,true>; // Selected natural fidelity product.
+using HarmonicFocusedEngine=EngineCore<false,true,true,true,true,true,true,true,true,true,true,false,false>;
+using EpochFocusedEngine=EngineCore<false,true,true,true,true,true,true,true,true,true,false,true,false>;
+using UnityFocusedEngine=EngineCore<false,true,true,true,true,true,true,true,true,true,false,false,true>;
+using AccuracyFocusedEngine=EngineCore<false,true,true,true,true,true,true,true,true,true,true,true,true>;
 }

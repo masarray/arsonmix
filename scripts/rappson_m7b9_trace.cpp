@@ -20,4 +20,9 @@ template<class E> int run(double rate,int block,unsigned input,unsigned mask,flo
     for(float v:x)if(!std::isfinite(v))return 3;
     std::ofstream out(dst,std::ios::binary);return out.write(reinterpret_cast<const char*>(x.data()+lat),bytes)&&tr?0:2;
 }
-int main(int argc,char**argv){if(argc!=9)return 2;try{const double rate=std::stod(argv[1]);const int block=std::stoi(argv[2]);const unsigned input=std::stoul(argv[3]),mask=std::stoul(argv[4]);const float h=std::stof(argv[5]);if(!std::isfinite(rate)||rate<32000||rate>192000||block<1||block>8192||input>4||!mask||mask>4095||!std::isfinite(h)||h<0||h>100)return 2;return run<M7BFocusedEngine>(rate,block,input,mask,h,argv[6],argv[7],argv[8]);}catch(...){return 2;}}
+int main(int argc,char**argv){if(argc!=9&&argc!=10)return 2;try{const double rate=std::stod(argv[1]);const int block=std::stoi(argv[2]);const unsigned input=std::stoul(argv[3]),mask=std::stoul(argv[4]);const float h=std::stof(argv[5]);if(!std::isfinite(rate)||rate<32000||rate>192000||block<1||block>8192||input>4||!mask||mask>4095||!std::isfinite(h)||h<0||h>100)return 2;const std::string mode=argc==10?argv[9]:"base";
+    if(mode=="harmonic")return run<HarmonicFocusedEngine>(rate,block,input,mask,h,argv[6],argv[7],argv[8]);
+    if(mode=="epoch")return run<EpochFocusedEngine>(rate,block,input,mask,h,argv[6],argv[7],argv[8]);
+    if(mode=="unity")return run<UnityFocusedEngine>(rate,block,input,mask,h,argv[6],argv[7],argv[8]);
+    if(mode=="accuracy")return run<AccuracyFocusedEngine>(rate,block,input,mask,h,argv[6],argv[7],argv[8]);
+    if(mode=="base")return run<M7BFocusedEngine>(rate,block,input,mask,h,argv[6],argv[7],argv[8]);return 2;}catch(...){return 2;}}
