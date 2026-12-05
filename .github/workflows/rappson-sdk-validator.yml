@@ -1,0 +1,79 @@
+name: RappSon immutable binary SDK qualification
+on:
+  push:
+    branches: [rappson/m4d-sdk-qualification]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: rappson-sdk-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  validator:
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - name: Retrieve exact qualified artifact
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $uri = 'https://api.github.com/repos/masarray/arsonmix/actions/artifacts/15906522228/zip'
+          curl.exe --fail --silent --show-error --location -H "Authorization: Bearer $env:GH_TOKEN" -H "Accept: application/vnd.github+json" $uri -o candidate.zip
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ((Get-FileHash candidate.zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'dd3672799dd7c9a095160c3243d29c13c878aad771be03550650989812c17ce1') { throw 'CANDIDATE_ARCHIVE_HASH_MISMATCH' }
+          Expand-Archive candidate.zip candidate
+          $bin = @(Get-ChildItem candidate -Recurse -File -Filter RappSon.vst3 | Where-Object { $_.Directory.Name -eq 'x86_64-win' })
+          if ($bin.Count -ne 1) { throw 'CANDIDATE_BINARY_NOT_UNIQUE' }
+          if ((Get-FileHash $bin[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant() -ne '1c3b333cd014b7d0a7f0686eef538ee35c74a99f7407a2cf7a63bf6d5b164c99') { throw 'BINARY_HASH_MISMATCH' }
+          $info = @(Get-ChildItem candidate -Recurse -File -Filter buildinfo.json)
+          if ($info.Count -ne 1) { throw 'BUILDINFO_NOT_UNIQUE' }
+          $meta = Get-Content $info[0].FullName -Raw | ConvertFrom-Json
+          if ($meta.sourceCommit -ne '1c414375d1f267d4650bbd9d23a7581464c808f0' -or $meta.status -ne 'AUTOMATED_HOST_AND_PLUGINVAL_QUALIFIED') { throw 'WRONG_PROVENANCE' }
+          $bundle = $bin[0].Directory.Parent.Parent.FullName
+          "RAPPSON_BUNDLE=$bundle" >> $env:GITHUB_ENV
+          New-Item -ItemType Directory -Force evidence | Out-Null
+          Copy-Item $info[0].FullName evidence/buildinfo.json
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: steinbergmedia/vst3sdk
+          ref: 3cdf9ca5d1f5b1b21e0a86832aa4abe55607bd96
+          submodules: recursive
+          path: sdk
+          persist-credentials: false
+      - name: Build official Steinberg validator only
+        shell: pwsh
+        run: |
+          if ((git -C sdk rev-parse HEAD).Trim() -ne '3cdf9ca5d1f5b1b21e0a86832aa4abe55607bd96') { throw 'SDK_SHA_MISMATCH' }
+          git -C sdk submodule status --recursive | Set-Content evidence/sdk-submodules.txt
+          cmake -S sdk -B sdk-build -G "Visual Studio 17 2022" -A x64 -DSMTG_ENABLE_VSTGUI_SUPPORT=OFF -DSMTG_ENABLE_VST3_PLUGIN_EXAMPLES=OFF -DSMTG_ENABLE_VST3_HOSTING_EXAMPLES=ON -DSMTG_CREATE_PLUGIN_LINK=OFF
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build sdk-build --config Release --target validator --parallel 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Validate immutable binary
+        shell: pwsh
+        run: |
+          $exe = @(Get-ChildItem sdk-build -Recurse -File -Filter validator.exe)
+          if ($exe.Count -ne 1) { throw 'VALIDATOR_NOT_UNIQUE' }
+          $stdout = Join-Path $env:GITHUB_WORKSPACE 'evidence/validator-stdout.txt'
+          $stderr = Join-Path $env:GITHUB_WORKSPACE 'evidence/validator-stderr.txt'
+          $p = Start-Process -FilePath $exe[0].FullName -ArgumentList @(('"' + $env:RAPPSON_BUNDLE + '"')) -Wait -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+          Get-Content $stdout
+          Get-Content $stderr
+          $raw = Get-Content $stdout -Raw
+          $result = [regex]::Matches($raw,'Result:\s+(\d+) tests passed,\s+(\d+) tests failed')
+          if ($p.ExitCode -ne 0 -or $result.Count -eq 0) { throw "SDK_VALIDATOR_FAILED_OR_NO_VERDICT $($p.ExitCode)" }
+          $passed = 0
+          foreach ($row in $result) {
+            $passed += [int]$row.Groups[1].Value
+            if ([int]$row.Groups[2].Value -ne 0) { throw 'SDK_VALIDATOR_TEST_FAILURE' }
+          }
+          if ($passed -le 0) { throw 'SDK_VALIDATOR_ZERO_TESTS' }
+          @{candidateSource='1c414375d1f267d4650bbd9d23a7581464c808f0';binarySha256='1c3b333cd014b7d0a7f0686eef538ee35c74a99f7407a2cf7a63bf6d5b164c99';sdkCommit='3cdf9ca5d1f5b1b21e0a86832aa4abe55607bd96';testsPassed=$passed;testsFailed=0;status='PASS'} | ConvertTo-Json | Set-Content evidence/sdk-receipt.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: rappson-steinberg-sdk-validation
+          path: evidence/
+          if-no-files-found: ignore
