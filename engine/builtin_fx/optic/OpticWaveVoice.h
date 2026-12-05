@@ -24,6 +24,12 @@ class WaveVoice final {
  std::array<float,512> envelope_{}; // 2 kHz causal source-energy history
  float envelopeState_=0.f,envelopeAlpha_=1.f;
  int envelopeStride_=1,envelopeClock_=0;
+ // Isolated short-event scheduler. Only engaged for deep downward shifts.
+ float eventEnergy_=0.f,eventA_=1.f,eventPeak_=0.f;
+ int quiet_=0,eventLength_=0,eventTail_=0,quietMin_=0,eventMax_=0,tailMin_=0;
+ Index eventStart_=0,eventLast_=0,grainStart_=0,grainEnd_=0,grainCenter_=0;
+ bool eventActive_=false,grainValid_=false;
+ double grainRatio_=1.;
  double ratio_=1,target_=1,alpha_=0,old_=0,next_=0;
  float rho_=1;
  Index clock_=0;
@@ -42,6 +48,41 @@ class WaveVoice final {
   const float a=envelope_[std::size_t(i)&511];
   const float b=i>=clock_/envelopeStride_?a:envelope_[std::size_t(i+1)&511];
   return a+(b-a)*f;
+ }
+ // Causal detector at 2 kHz; a very quiet lead-in and tail are required.
+ // A sustained vowel cannot qualify. Schedule before the delayed output
+ // reaches the event, without delaying the audio path or changing ratio.
+ void observeEvent(float l,float r)noexcept{
+  const float e=.5f*(l*l+r*r);
+  eventEnergy_+=eventA_*(e-eventEnergy_);
+  if(envelopeClock_!=0)return;
+  constexpr float floor=2.e-6f,start=1.e-5f;
+  if(!eventActive_){
+   if(eventEnergy_<floor){quiet_=std::min(quiet_+1,quietMin_);return;}
+   if(eventEnergy_>start&&quiet_>=quietMin_){
+    eventActive_=true;eventStart_=eventLast_=clock_;eventPeak_=eventEnergy_;
+    eventLength_=1;eventTail_=0;
+   }
+   quiet_=0;return;
+  }
+  ++eventLength_;eventPeak_=std::max(eventPeak_,eventEnergy_);
+  if(eventEnergy_>std::max(floor,eventPeak_*.015f)){eventLast_=clock_;eventTail_=0;}
+  else ++eventTail_;
+  if(eventLength_>eventMax_+tailMin_){eventActive_=false;quiet_=0;return;}
+  if(eventTail_<tailMin_)return;
+  if(eventPeak_>2.e-5f&&eventLast_-eventStart_<=Index(eventMax_)*envelopeStride_&&
+     ratio_<=.65&&target_<=.65&&std::abs(ratio_-target_)<.005){
+   const Index center=(eventStart_+eventLast_)/2;
+   // The support covers even an early/late normal read head. At 32 ms
+   // nominal delay this scheduling is causal; reject late detections.
+   const Index begin=eventStart_+delay_-search_-hop_/2;
+   const Index end=eventLast_+delay_+search_+hop_;
+   if(begin>=clock_&&(!grainValid_||begin>grainEnd_)){
+    grainStart_=begin;grainEnd_=end;grainCenter_=center+delay_;
+    grainRatio_=ratio_;grainValid_=true;
+   }
+  }
+  eventActive_=false;quiet_=std::min(eventTail_,quietMin_);
  }
  const float* kernel(int c,int p)const noexcept{return table_.data()+(c*(P+1)+p)*T;}
  std::array<float,C*(P+1)*T> table_{};
@@ -174,6 +215,9 @@ public:
   historySize_=size;historyMask_=size-1;envelope_.fill(0);
   envelopeState_=0;envelopeClock_=0;envelopeStride_=std::max(1,int(std::lround(rate/2000.)));
   envelopeAlpha_=float(-std::expm1(-1./(rate*.0015)));
+  eventA_=float(-std::expm1(-1./(rate*.00035)));
+  quietMin_=int(std::ceil(rate*.010/envelopeStride_));eventMax_=int(std::ceil(rate*.009/envelopeStride_));tailMin_=int(std::ceil(rate*.003/envelopeStride_));
+  eventEnergy_=eventPeak_=0;quiet_=eventLength_=eventTail_=0;eventActive_=grainValid_=false;grainRatio_=1.;
   for(int c=0;c<C;++c)for(int p=0;p<=P;++p){const double cutoff=.94*(1.-.5*c/(C-1)),frac=double(p)/P;double sum=0;
    float* dst=table_.data()+(c*(P+1)+p)*T;
    for(int j=0;j<T;++j){const double x=j-R+1-frac;const double w=std::abs(x)>=R?0.:(std::abs(x)<1e-12?cutoff:std::sin(Pi*cutoff*x)/(Pi*x))*(.42+.5*std::cos(Pi*x/R)+.08*std::cos(2*Pi*x/R));dst[j]=float(w);sum+=w;}
@@ -191,6 +235,7 @@ public:
    const auto slot=std::size_t(clock_)&historyMask_;ring_[0][slot]=l[i];ring_[1][slot]=r[i];mono_[slot]=.5f*(l[i]+r[i]);side_[slot]=.5f*(l[i]-r[i]);
    envelopeState_+=envelopeAlpha_*(.5f*(l[i]*l[i]+r[i]*r[i])-envelopeState_);
    if(envelopeClock_==0)envelope_[std::size_t(clock_/envelopeStride_)&511]=envelopeState_;
+   observeEvent(l[i],r[i]);
    if(++envelopeClock_>=envelopeStride_)envelopeClock_=0;
    if(phase_==0){splice();started_=true;}
    // Complementary smooth crossfade, with correlation-aware energy
@@ -207,6 +252,20 @@ public:
     if(w!=0.f)read(next_,c,d);
     const float norm=1.f/std::sqrt(std::max(.5f,v*v+w*w+2*rho_*v*w));
     l[i]=fault_?0.f:norm*(v*a+w*c);r[i]=fault_?0.f:norm*(v*b+w*d);
+   }
+   if(grainValid_){
+    if(clock_>grainEnd_)grainValid_=false;
+    else if(clock_>=grainStart_){
+     // Single resampled grain at a fixed center, with energy compensation
+     // for duration dilation. Crossfade only between transformed signals.
+     const double source=double(grainCenter_-delay_)+grainRatio_*double(clock_-grainCenter_);
+     float gl=0,gr=0;read(source,gl,gr);
+     const float edge=float(std::min(clock_-grainStart_,grainEnd_-clock_));
+     const float t=std::clamp(edge/float(std::max(1,hop_/4)),0.f,1.f);
+     const float w=t*t*(3-2*t)*float(std::clamp((.70-ratio_)/.05,0.,1.));
+     const float gain=float(std::sqrt(grainRatio_));
+     l[i]+=w*(gain*gl-l[i]);r[i]+=w*(gain*gr-r[i]);
+    }
    }
    old_+=ratio_;next_+=ratio_;ratio_+=alpha_*(target_-ratio_);
    if(std::abs(target_-ratio_)<1e-8)ratio_=target_;

@@ -30,7 +30,7 @@ def main():
             print("transient_pair",shift,a[shift],b[shift],flush=True)
             # No increased missing/excess event counts. Allow 1 ms / 1 dB
             # noninferiority for timing/energy error, not perceptual admission.
-            if mm>m or ee>e or cc>c+1 or dd>d+1:
+            if mm>m or ee>e or cc>c+1 or dd>d+1 or (shift==-12. and (mm>0 or ee>4 or cc>5 or dd>2.5)):
                 failures.append(str(shift))
     if failures: raise RuntimeError("transient regression: "+", ".join(failures))
 if __name__=="__main__":main()
