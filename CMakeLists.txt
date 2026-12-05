@@ -524,11 +524,10 @@ target_link_libraries(ARMixConsole PRIVATE ARMixReverbInterFont)
 if(ARMIX_NATIVE_RAPPSON_CANDIDATE)
   # Both fonts already ship as checked-in static OFL assets. Doto weight 900.
   # Target-specific opt-in: no resource dependencies for unrelated FX tests.
-  juce_add_binary_data(ARMixRappSonInter NAMESPACE RappSonInter HEADER_NAME RappSonInter.h
-      SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/reverb/Inter-Regular.ttf")
   juce_add_binary_data(ARMixRappSonDoto NAMESPACE RappSonFonts HEADER_NAME RappSonFonts.h
       SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/flagship-v2/Doto.ttf")
-  target_link_libraries(ARMixConsole PRIVATE ARMixRappSonInter ARMixRappSonDoto)
+  target_link_libraries(ARMixConsole PRIVATE ARMixRappSonDoto)
+  target_compile_definitions(ARMixConsole PRIVATE ARMIX_RAPPSON_SHARED_INTER=1)
   target_compile_definitions(ARMixConsole PRIVATE ARMIX_NATIVE_RAPPSON_CANDIDATE=1 RAPPSON_EMBED_DIGITAL_FONT=1)
 endif()
 target_compile_definitions(ARMixConsole PRIVATE ARMIX_REVERB_INTER_EMBEDDED=1)

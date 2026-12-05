@@ -28,6 +28,8 @@ int main(){
     NativeSmartPort restored;req(restored.decode(saved)&&restored.source()==22&&restored.capture()==manual,"state roundtrip");
     req(!restored.decode(saved+"corrupt")&&restored.source()==22&&restored.capture()==manual,"strict restore");
     // C major triads and repeated G/F/C accompaniment, no PCM alteration.
+    NativeMusicSourceAnalyzer analyzer;req(analyzer.prepare(rate),"shared analyzer prepare");
+    auto other=std::make_unique<NativeSmartCore>();req(other->prepare(rate),"second consumer prepare");other->port.setSource(22);
     bool followed=false,heardChord=false;
     for(int block=0;block<1600;++block){
         const std::array<double,3> notes=block<800?std::array<double,3>{261.6256,329.6276,391.9954}:
@@ -38,14 +40,19 @@ int main(){
             a[i]=b[i]=music;c[i]=d[i]=.1f*float(std::sin(2.*std::numbers::pi*223.*t));
         }
         const auto copy=a;
-        core->observe(22,a.data(),b.data(),n);req(a==copy&&b==copy,"music PCM read only");
-        core->render(c.data(),d.data(),n);
+        analyzer.observe(a.data(),b.data(),n,core->freshGuide(22)||other->freshGuide(22));
+        core->observeEstimate(22,analyzer.key(),analyzer.chord());other->observeEstimate(22,analyzer.key(),analyzer.chord());
+        req(a==copy&&b==copy,"music PCM read only");
+        auto e=c,f=d;core->render(c.data(),d.data(),n);other->render(e.data(),f.data(),n);
+        req(core->guideReadback().encode()==other->guideReadback().encode(),"shared source consistent");
         const auto g=core->guideReadback();followed|=g.following;heardChord|=g.chord>=0;
     }
     req(followed&&heardChord,"real music detector reaches key/chord");
     req(core->port.capture()==manual&&core->port.source()==22,"guide does not mutate manual state");
-    for(int block=0;block<110;++block){c.fill(0);d.fill(0);core->render(c.data(),d.data(),n);}
+    for(int block=0;block<110;++block){c.fill(0);d.fill(0);core->render(c.data(),d.data(),n);c.fill(0);d.fill(0);other->render(c.data(),d.data(),n);}
     req(!core->guideReadback().following&&core->guideReadback().chord<0,"missing source fallback");
+    analyzer.observe(a.data(),b.data(),n,core->freshGuide(22)||other->freshGuide(22));
+    core->observeEstimate(22,analyzer.key(),analyzer.chord());core->consume();req(!core->guideReadback().following,"no stale key on resume");
     core->port.write(Param::key,3);core->consume();req(core->musicSourceChannel()==0&&!core->guideReadback().following,"manual override");
-    std::cout<<"RAPPSON_NATIVE_CORE PASS manual_pcm=63500 stereo_samples_each pdc=1536 guide=1 fallback=1 state=1\n";
+    std::cout<<"RAPPSON_NATIVE_CORE PASS manual_pcm=63500 stereo_samples_each pdc=1536 guide=1 fallback=1 state=1 shared=2 stale_resume=0\n";
 }

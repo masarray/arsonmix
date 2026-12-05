@@ -83,6 +83,21 @@ private:
     std::array<std::atomic<float>,index(Param::count)> words_{};
     std::atomic<std::uint64_t> revision_{0},publishedSource_{0};
 };
+// One analyzer per accepted source, owned by the published native graph.
+class NativeMusicSourceAnalyzer final {
+public:
+    bool prepare(double rate)noexcept{active_=false;return detector_.prepare(rate);}
+    void idle()noexcept{if(active_){detector_.reset();active_=false;}}
+    void observe(const float* l,const float* r,int n,bool anyFresh)noexcept{
+        if(!active_||!anyFresh)detector_.reset();
+        active_=true;detector_.process(l,r,n);
+    }
+    armix::harmony::MusicKeyEstimate key()const noexcept{return detector_.estimate();}
+    armix::harmony::MusicChordEstimate chord()const noexcept{return detector_.chordEstimate();}
+private:
+    armix::harmony::MusicKeyDetector detector_{};
+    bool active_=false;
+};
 class NativeSmartCore final {
 public:
     NativeSmartPort port;
@@ -90,9 +105,9 @@ public:
     ProfileSelection profile{1};
     bool prepare(double rate) {
         ready_=false;
-        if(!engine_.prepare(rate,dsp::Engine::LatencyMode::balanced32,dsp::Engine::QualityMode::advanced)||!detector_.prepare(rate))return false;
+        if(!engine_.prepare(rate,dsp::Engine::LatencyMode::balanced32,dsp::Engine::QualityMode::advanced))return false;
         timeout_=static_cast<unsigned>(rate*.25);cadence_.prepare(rate);seen_=0;source_=0;age_=timeout_;received_=false;
-        accepted_.store(0);appliedValid_=false;guide_.store(0);ready_=true;profile.applied(1);consume();meters.publish({});return true;
+        accepted_.store(0);appliedRevision_=0;appliedKey_=-1;appliedValid_=false;lastGuide_=0;guide_.store(0);key_={};chord_={};ready_=true;profile.applied(1);consume();meters.publish({});return true;
     }
     void release()noexcept {ready_=false;profile.inactive();meters.publish({});}
     bool ready()const noexcept{return ready_;}
@@ -106,30 +121,37 @@ public:
         if(port.take(manual_,selected,seen_)&&selected!=source_){
             source_=selected;forget();
         }
-        auto effective=manual_;
-        const auto key=detector_.estimate();const auto chord=detector_.chordEstimate();
-        const bool follow=source_&&received_&&age_<timeout_&&key.valid();
-        if(follow){
-            effective[index(Param::key)]=float(key.key);effective[index(Param::scale)]=float(key.scale);
-            const auto mask=scaleMask(unsigned(key.key),unsigned(key.scale));
-            for(unsigned i=0;i<12;++i)effective[index(offset(Param::note0,i))]=float((mask>>i)&1u);
+        const bool follow=source_&&received_&&age_<timeout_&&key_.valid();
+        const int effectiveKey=follow?key_.key+12*key_.scale:-1;
+        // Only actual manual/key changes rebuild a snapshot. Chord changes are advisory.
+        if(!appliedValid_||seen_!=appliedRevision_||effectiveKey!=appliedKey_){
+            auto effective=manual_;
+            if(follow){
+                effective[index(Param::key)]=float(key_.key);effective[index(Param::scale)]=float(key_.scale);
+                const auto mask=scaleMask(unsigned(key_.key),unsigned(key_.scale));
+                for(unsigned i=0;i<12;++i)effective[index(offset(Param::note0,i))]=float((mask>>i)&1u);
+            }
+            if(!appliedValid_||effective!=applied_){
+                if(!engine_.trySetParameters(effective))return;
+                applied_=effective;appliedValid_=true;
+            }
+            appliedKey_=effectiveKey;appliedRevision_=seen_;accepted_.store(seen_);
         }
-        if(!appliedValid_||effective!=applied_){
-            if(!engine_.trySetParameters(effective))return;
-            applied_=effective;appliedValid_=true;
-        }
-        accepted_.store(seen_);
-        const NativeGuideReadback readback{follow?key.key:-1,follow?key.scale:-1,
-            received_&&chord.valid()?chord.root:-1,received_&&chord.valid()?chord.quality:-1,follow};
+        const bool fresh=received_&&age_<timeout_;
+        const NativeGuideReadback readback{follow?key_.key:-1,follow?key_.scale:-1,
+            fresh&&chord_.valid()?chord_.root:-1,fresh&&chord_.valid()?chord_.quality:-1,follow};
         const auto packet=readback.encode();if(packet!=lastGuide_){lastGuide_=packet;guide_.store(packet);}
     }
-    // Same audio owner as the vocal insert. Source can be processed before
-    // or after this channel; no PCM is routed/mixed into vocal.
-    void observe(std::uint64_t source,const float* l,const float* r,int n)noexcept{
-        if(!ready_||!l||n<=0)return;
+    // AUDIO-only freshness: a source can reset if all subscribers lost continuity.
+    bool freshGuide(std::uint64_t source)const noexcept{
+        return ready_&&source&&source_==source&&received_&&age_<timeout_;
+    }
+    void observeEstimate(std::uint64_t source,armix::harmony::MusicKeyEstimate key,
+                         armix::harmony::MusicChordEstimate chord)noexcept{
+        if(!ready_)return;
         consume();
         if(!source_||source!=source_)return;
-        detector_.process(l,r?r:l,n);age_=0;received_=true;
+        key_=key;chord_=chord;age_=0;received_=true;
     }
     void render(float* l,float* r,int n,bool hostBypassed=false)noexcept {
         if(!ready_||!l||n<=0)return;
@@ -149,14 +171,16 @@ public:
         }
     }
 private:
-    void forget()noexcept {detector_.reset();received_=false;age_=timeout_;}
+    void forget()noexcept {key_={};chord_={};received_=false;age_=timeout_;}
     dsp::M7BFocusedEngine engine_{};
-    armix::harmony::MusicKeyDetector detector_{};
+    armix::harmony::MusicKeyEstimate key_{};
+    armix::harmony::MusicChordEstimate chord_{};
     Snapshot manual_=smartDefaults(),applied_{};
     MeterCadence cadence_;
     std::atomic<std::uint64_t> accepted_{0};
     std::atomic<unsigned> guide_{0};
-    std::uint64_t seen_=0,source_=0;
+    std::uint64_t seen_=0,source_=0,appliedRevision_=0;
+    int appliedKey_=-1;
     unsigned age_=0,timeout_=1,lastGuide_=0;
     bool ready_=false,appliedValid_=false,received_=false;
 };

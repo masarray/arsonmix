@@ -43,7 +43,7 @@ public:
     void onRealtimeBypass(bool requested,bool fully)noexcept override{hostBypassed_=requested||fully;}
     void sealForRealtime()noexcept override{sealed_=true;}
     bool supportsLiveStateSnapshot()const noexcept override{return true;}
-    bool stateSnapshotQuiescent()const noexcept override{return core_.quiescent();}
+    bool stateSnapshotQuiescent()const noexcept override{return isReady()&&(!sealed_||core_.quiescent());}
     void processBlock(juce::AudioBuffer<float>& pcm,juce::MidiBuffer& midi)override{
         juce::ScopedNoDenormals noDenormals;
         midi.clear();const int n=pcm.getNumSamples(),ch=pcm.getNumChannels();
@@ -62,9 +62,9 @@ public:
     void setStateInformation(const void* data,int bytes)override{(void)restoreUnpublishedState(data,bytes);}
     std::uint64_t musicSourceChannel()const noexcept{return core_.musicSourceChannel();}
     void setMusicSourceChannel(std::uint64_t source){core_.port.setSource(source);}
-    void observeMusicTrack(std::uint64_t source,const float* l,const float* r,int n)noexcept{
-        if(n>0&&n<=maxFrames_)core_.observe(source,l,r,n);
-    }
+    bool freshMusicGuide(std::uint64_t source)const noexcept{return core_.freshGuide(source);}
+    void observeMusicEstimate(std::uint64_t source,armix::harmony::MusicKeyEstimate key,
+                              armix::harmony::MusicChordEstimate chord)noexcept{core_.observeEstimate(source,key,chord);}
     rappson::NativeSmartCore& core()noexcept{return core_;}
     rappson::PresetFiles& storage()noexcept{return storage_;}
 private:

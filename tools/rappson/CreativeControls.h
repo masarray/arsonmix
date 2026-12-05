@@ -72,8 +72,8 @@ public:
         if(hasKeyboardFocus(true)){g.setColour(Colour(0xffb9f5f0).withAlpha(.55f));g.drawRoundedRectangle(b,5,1);}
     }
 private:
-    Rectangle<float> area() const {return getLocalBounds().toFloat().reduced(11,8);}
-    void update(Point<float> p){const auto r=area();dragTo((p.x-r.getX())/r.getWidth(),(r.getBottom()-p.y)/r.getHeight());}
+    juce::Rectangle<float> area() const {return getLocalBounds().toFloat().reduced(11,8);}
+    void update(juce::Point<float> p){const auto r=area();dragTo((p.x-r.getX())/r.getWidth(),(r.getBottom()-p.y)/r.getHeight());}
     EditorViewModel& vm;unsigned target=0,shown=0;float x=0,y=100;bool dragging=false;
 };
 class FxDragHandle final : public Component {
@@ -81,7 +81,7 @@ public:
     FxDragHandle(){setName("Reorder creative effect");setWantsKeyboardFocus(true);setMouseCursor(MouseCursor::DraggingHandCursor);}
     std::function<void(int)> preview,move;
     std::function<void(int)> relativeMove;
-    std::function<void(Point<int>,bool)> ghost;
+    std::function<void(juce::Point<int>,bool)> ghost;
     void paint(Graphics& g) override {
         g.setColour(Colour(0xffa6b6c0).withAlpha(isMouseOverOrDragging()?.95f:.55f));
         for(int row=0;row<3;++row)for(int col=0;col<2;++col)g.fillEllipse(3.f+col*4.f,7.f+row*4.f,2.f,2.f);
