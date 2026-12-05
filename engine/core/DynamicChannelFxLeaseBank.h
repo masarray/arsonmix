@@ -5,6 +5,9 @@
 #include "../builtin_fx/AutoDuckerProcessor.h"
 #include "LiveChannelFxGraph.h"
 #include "../builtin_fx/ChannelHarmonyProcessor.h"
+#if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
+#include "../builtin_fx/RappSonProcessor.h"
+#endif
 #if defined(ARMIX_NATIVE_ANTIVALS_CANDIDATE)
 #include "../builtin_fx/AntiValsProcessor.h"
 #endif
@@ -155,6 +158,10 @@ public:
                 if(auto* harmony=dynamic_cast<armix::builtin_fx::ChannelHarmonyProcessor*>(
                         owner->processor.get()))
                     candidate.musicGuides_.push_back({b.id,harmony});
+#if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
+                if(auto* rapp=dynamic_cast<armix::builtin_fx::RappSonProcessor*>(owner->processor.get()))
+                    candidate.rappSonGuides_.push_back({b.id,rapp});
+#endif
 #if defined(ARMIX_NATIVE_ANTIVALS_CANDIDATE)
                 if(auto* av=dynamic_cast<armix::builtin_fx::AntiValsProcessor*>(owner->processor.get()))
                     candidate.antiValsGuides_.push_back({b.id,av});
@@ -597,6 +604,11 @@ public:
             if(guide.target!=id && guide.processor &&
                guide.processor->musicSourceChannel()==id.value)
                 guide.processor->observeMusicTrack(left,right,frames);
+#if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
+        for(const auto& guide:rappSonGuides_)
+            if(guide.target!=id&&guide.processor&&guide.processor->musicSourceChannel()==id.value)
+                guide.processor->observeMusicTrack(id.value,left,right,frames);
+#endif
 #if defined(ARMIX_NATIVE_ANTIVALS_CANDIDATE)
         for(const auto& guide:antiValsGuides_)
             if(guide.target!=id&&guide.processor&&guide.processor->musicSourceChannel()==id.value)
@@ -633,6 +645,10 @@ private:
     }
     std::vector<Row> rows_{};
     std::vector<MusicGuideTarget> musicGuides_{}; // prepared OFF RT
+#if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
+    struct RappSonGuideTarget {ChannelId target{};armix::builtin_fx::RappSonProcessor* processor=nullptr;};
+    std::vector<RappSonGuideTarget> rappSonGuides_{};
+#endif
     ExternalLease external_{}; // PCM snapshot retirement occurs off RT
     std::uint64_t epoch_=0,revision_=0;
 };

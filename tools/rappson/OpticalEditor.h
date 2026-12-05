@@ -8,9 +8,14 @@
 #include "MeterMailbox.h"
 #include "PitchDisplay.h"
 #include "HostChrome.h"
+#if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
+#include "../../src/ArSonWindowChrome.h"
+#include "NativeSmartCore.h"
+#else
 #define ARMIX_CAPTION_BUTTON_ONLY
 #include "../../src/ArSonWindowChrome.h"
 #undef ARMIX_CAPTION_BUTTON_ONLY
+#endif
 #include "dsp/NoteDecision.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <functional>
@@ -386,8 +391,8 @@ private:
 class Editor final : public Component,private Timer {
 public:
     explicit Editor(ParameterPort& p,PresetFiles* files=nullptr,const MeterMailbox* meters=nullptr,
-                    const ProfileSelection* profiles=nullptr,std::function<void(unsigned)> requestProfile={},bool smart=false):
-        vm(p),storage(files),otherBank(p.capture()),meterSource(meters),profiles_(profiles),requestProfile_(std::move(requestProfile)),smart_(smart) {
+                    const ProfileSelection* profiles=nullptr,std::function<void(unsigned)> requestProfile={},bool smart=false,bool native=false):
+        vm(p),storage(files),otherBank(p.capture()),meterSource(meters),profiles_(profiles),requestProfile_(std::move(requestProfile)),smart_(smart),native_(native) {
         chassis.setSmart(smart_);chassis.setLive(meters!=nullptr);
         owned.reserve(124);placements.reserve(124);bindings.reserve(84);efx.reserve(48);motion.reserve(24);
         setLookAndFeel(&look);setOpaque(true);addAndMakeVisible(canvas);canvas.addAndMakeVisible(chassis);
@@ -398,18 +403,41 @@ public:
         combo(Param::scale,{"Major","Minor","Chromatic","Pentatonic","Minor Pentatonic"},{208,55,87,22});
         if(smart_){
             button(Param::tune,"TUNE",{307,55,74,23});button(Param::formant,"FORMANT",{389,55,92,23});
-            label("ADAPTIVE VOCAL",498,60,143);
+#if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
+            if(native_){
+                label("KEY SOURCE",498,43,140);
+                guideButton_=&action("Manual",{498,55,135,22},[this]{chooseNativeSource();});
+                guideButton_->setComponentID("native.rappson.music.source");
+                guideStatus_=&label("",216,202,130);guideStatus_->setFont(uiFont(9.f));
+                chordStatus_=&label("",216,216,130);chordStatus_->setFont(uiFont(10.f));
+            }else
+#endif
+                label("ADAPTIVE VOCAL",498,60,143);
         }else{
             button(Param::learn,"LEARN",{307,55,54,23});button(Param::tune,"TUNE",{367,55,54,23});
             button(Param::formant,"FORMANT",{427,55,73,23});label("TRIGGER",516,43,70);
             combo(Param::trigger,{"AUTO","MIDI","MANUAL"},{516,55,74,23});button(Param::play,"PLAY",{596,55,48,23});
         }
-        button(Param::bypass,"BYPASS",{745,9,66,23});
+#if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
+        if(native_)nativePower_=&action("BYPASS",{745,9,66,23},[this]{
+            if(writePower_&&readPower_){const int state=readPower_();if(state>=0&&state<2)writePower_(state==0);}
+            syncNativeControls();
+        });
+        else
+#endif
+            button(Param::bypass,"BYPASS",{745,9,66,23});
         if(smart_){
             auto close=std::make_unique<armix::ui::MixerCaptionButton>(DocumentWindow::closeButton);
             closeButton_=close.get();closeButton_->setComponentID("smart.window.close");
             closeButton_->setTitle("Close RappSon Smart editor");
-            closeButton_->onClick=[this]{hostChrome::requestClose(*this);};
+            closeButton_->onClick=[this]{
+                if(native_){
+                    if(auto* window=findParentComponentOfClass<DocumentWindow>()){
+                        Component::SafePointer<DocumentWindow> safe(window);
+                        MessageManager::callAsync([safe]{if(safe!=nullptr)safe->closeButtonPressed();});
+                    }
+                }else hostChrome::requestClose(*this);
+            };
             canvas.addChildComponent(*closeButton_);placements.push_back({closeButton_,{818,5,34,32}});
             owned.push_back(std::move(close));canvas.addMouseListener(this,false);
         }
@@ -476,7 +504,8 @@ public:
             chassis.setProfileControls(true);
             auto& choice=own<ComboBox>({16,452+footer,140,22});profileChoice_=&choice;
             choice.setComponentID("session.profile");
-            for(unsigned i=0;i<sessionProfileNames.size();++i)if(!smart_||validSmartProfile(i))choice.addItem(sessionProfileNames[i],static_cast<int>(i+1));
+            for(unsigned i=0;i<sessionProfileNames.size();++i)if((!native_||i==1)&&(!smart_||validSmartProfile(i)))choice.addItem(sessionProfileNames[i],static_cast<int>(i+1));
+            if(native_)choice.setEnabled(false);
             choice.setTooltip("DSP latency / quality. Applies when the host reinitializes audio. Fast12 supports estimated F0 >=160 Hz.");
             choice.onChange=[this]{if(profileChoice_->getSelectedId()>0)requestProfile_(static_cast<unsigned>(profileChoice_->getSelectedId()-1));syncProfile();};
             profileStatus_=&label("",16,478+footer,140);
@@ -486,6 +515,20 @@ public:
         if(!smart_)showMotion(false);
         setSize(860,smart_?430:510);refresh();syncFxMaster();startTimerHz(30);
     }
+#if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
+    struct MusicSource{std::uint64_t id=0,epoch=0,revision=0;String name;};
+    void bindNativeMusicSources(std::function<std::vector<MusicSource>()> list,std::function<bool(const MusicSource&)> select){
+        listSources_=std::move(list);selectSource_=std::move(select);
+        if(readSource_&&listSources_){const auto current=readSource_();for(const auto& s:listSources_())if(s.id==current){sourceName_=s.name;namedSource_=current;break;}}
+        syncNativeControls();
+    }
+    void bindNativeGuideReadback(std::function<NativeGuideReadback()> guide,std::function<std::uint64_t()> source){
+        readGuide_=std::move(guide);readSource_=std::move(source);
+    }
+    void bindNativePower(std::function<bool(bool)> write,std::function<int()> read){
+        writePower_=std::move(write);readPower_=std::move(read);syncNativeControls();
+    }
+#endif
     ~Editor() override {
         canvas.removeMouseListener(this);
         stopTimer();
@@ -845,11 +888,47 @@ private:
             "DSP latency / quality. Applies at host prepare. Fast12 supports estimated F0 >=160 Hz; low voices may remain dry.");
     }
     void mouseDown(const MouseEvent& event) override {
-        if(smart_&&event.eventComponent==&canvas&&event.mods.isLeftButtonDown()&&event.x<145&&event.y<39)
-            hostChrome::requestMove(*this,event.getScreenPosition());
+        if(smart_&&event.eventComponent==&canvas&&event.mods.isLeftButtonDown()&&event.x<145&&event.y<39){
+            if(native_){if(auto* window=findParentComponentOfClass<DocumentWindow>()){dragWindow_=window;nativeDrag_.startDraggingComponent(window,event);}}
+            else hostChrome::requestMove(*this,event.getScreenPosition());
+        }
     }
+    void mouseDrag(const MouseEvent& event)override{
+        if(native_&&dragWindow_!=nullptr)nativeDrag_.dragComponent(dragWindow_.getComponent(),event,nullptr);
+    }
+    void mouseUp(const MouseEvent&)override{dragWindow_=nullptr;}
+#if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
+    void chooseNativeSource(){
+        if(!listSources_||!selectSource_)return;
+        auto sources=listSources_();if(sources.empty())return;
+        PopupMenu menu;const auto current=readSource_?readSource_():0;
+        for(std::size_t i=0;i<sources.size();++i)menu.addItem(int(i+1),sources[i].name,true,sources[i].id==current);
+        Component::SafePointer<Editor> safe(this);
+        menu.showMenuAsync(PopupMenu::Options().withTargetComponent(guideButton_),[safe,sources=std::move(sources)](int choice){
+            if(safe==nullptr||choice<=0||std::size_t(choice)>sources.size()||!safe->selectSource_)return;
+            const auto& s=sources[std::size_t(choice-1)];
+            if(safe->selectSource_(s)){safe->sourceName_=s.name;safe->namedSource_=s.id;safe->syncNativeControls();}
+        });
+    }
+    void syncNativeControls(){
+        if(!native_)return;
+        if(nativePower_&&readPower_){
+            const int state=readPower_();nativePower_->setEnabled(state>=0&&state<2);nativePower_->setToggleState(state>0,dontSendNotification);
+        }
+        if(!guideButton_||!readSource_||!readGuide_)return;
+        const auto source=readSource_();const auto g=readGuide_();const auto packet=g.encode();
+        if(source==shownSource_&&packet==shownGuide_)return;
+        shownSource_=source;shownGuide_=packet;
+        guideButton_->setButtonText(source==0?"Manual":namedSource_==source?sourceName_:"CH "+String(std::to_string(source)));
+        guideStatus_->setText(!source?"":g.following?"KEY  "+noteNames()[g.key]+(g.scale==0?" Major":" Minor"):"GUIDE: MANUAL FALLBACK",dontSendNotification);
+        chordStatus_->setText(source&&g.chord>=0?"CHORD  "+noteNames()[g.chord]+(g.quality==1?"m":""):"",dontSendNotification);
+    }
+#endif
     void timerCallback() override {
-        if(closeButton_){const bool attached=!!hostChrome::owner(*this);if(closeButton_->isVisible()!=attached)closeButton_->setVisible(attached);}
+        if(closeButton_){const bool attached=native_||!!hostChrome::owner(*this);if(closeButton_->isVisible()!=attached)closeButton_->setVisible(attached);}
+#if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
+        syncNativeControls();
+#endif
         refresh();syncProfile();
         if(meterSource){
             MeterFrame next{},last{};bool got=false,overrun=false;
@@ -879,7 +958,16 @@ private:
     std::array<bool,4> userValid{};
     bool bankB=false,motionShown=false;
     Button* closeButton_=nullptr;
-    const bool smart_;
+    const bool smart_,native_;
+    ComponentDragger nativeDrag_;Component::SafePointer<DocumentWindow> dragWindow_;
+#if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
+    TextButton *guideButton_=nullptr,*nativePower_=nullptr;
+    Label *guideStatus_=nullptr,*chordStatus_=nullptr;
+    std::function<std::vector<MusicSource>()> listSources_;std::function<bool(const MusicSource&)> selectSource_;
+    std::function<NativeGuideReadback()> readGuide_;std::function<std::uint64_t()> readSource_;
+    std::function<bool(bool)> writePower_;std::function<int()> readPower_;
+    String sourceName_;std::uint64_t namedSource_=0,shownSource_=~std::uint64_t{0};unsigned shownGuide_=~0u;
+#endif
     Label* patternLabel=nullptr;
     ComboBox* preset=nullptr;
     TextButton* undoButton=nullptr;
