@@ -102,8 +102,37 @@ template<class E> Result render(const std::vector<float>& x,double rate,LatencyM
     for(unsigned i=lat+longW;i+longW<r.y.size();i+=w/2){double a=0,b=0;for(unsigned j=0;j<longW;++j){a+=x[i+j-lat]*x[i+j-lat];b+=r.y[i+j]*r.y[i+j];}if(a/longW>.0001&&b<a*.25)++r.longDips;}
     r.y.erase(r.y.begin(),r.y.begin()+lat);return r;
 }
+#ifdef RAPPSON_M7B9_REGRESSION
+static void overlapModel(){
+    using S=armix::harmony::PitchSynchronousVoice<32768,1>;
+    constexpr unsigned N=32768;std::array<float,N> history{};
+    double worst=0.;unsigned tested=0;
+    for(double rate:{32000.,48000.,96000.})for(double hz:{110.3,220.7,329.4})for(float ratio:{.97f,1.03f}){
+        S shifter;history.fill(0.f);
+        const float period=static_cast<float>(rate/hz),delay=static_cast<float>(rate*.032);
+        const unsigned n=static_cast<unsigned>(rate*.40);
+        std::vector<float> pcm(n);
+        unsigned covered=0,count=0;
+        for(unsigned i=0;i<n;++i){
+            const double p=2.*pi*hz*i/rate;
+            history[i&(N-1)]=static_cast<float>(.08*std::sin(p)+.22*std::sin(2*p+.3)+.12*std::sin(3*p+.7));
+            const auto o=shifter.process(0,i,i&(N-1),history,period,ratio,delay,1.f,true,true,true,true,true,true,true,nullptr,false,true,true,true,true,true);
+            pcm[i]=o.sample;req(std::isfinite(o.sample),"overlap finite PCM");
+            if(i>rate*.15){++count;covered+=o.ready&&o.coverage>.99f;}
+        }
+        const double measured=midiAt(pcm,rate,static_cast<int>(rate*.28));
+        const double expected=69.+12.*std::log2(hz*ratio/440.);
+        const double err=100.*std::abs(measured-expected);worst=std::max(worst,err);
+        req(covered>=count*.995,"compact overlap has complete stationary support");
+        req(err<12.,"independent compact-overlap F0");
+        ++tested;
+    }
+    std::cout<<"M7B10_OVERLAP tested="<<tested<<" worst_cents="<<worst<<'\n';
+}
+#endif
 int main(){
 #ifdef RAPPSON_M7B9_REGRESSION
+    overlapModel();
     using Candidate=AccuracyFocusedEngine;
 #else
     using Candidate=M7BFocusedEngine;

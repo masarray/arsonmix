@@ -5,18 +5,20 @@ sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]/"tools/rappson
 from qualify_connected_singing import URL,MD5,TRACKS,select,table,decode,points,down,f0,midi
 from qualify_speech import get
 from qualify_vocals import continuity_metrics
-def yin(x,fs,t):
+def yin(x,fs,t,diagnostic=False):
     # Fixed same-length difference, independent of target and engine trace.
     c=round(t*fs);w=round(fs*.026);lo=max(2,int(fs/1400));hi=math.ceil(fs/65)
-    if c-w-hi-1<0 or c+w>=len(x):return 0.
+    if c-w-hi-1<0 or c+w>=len(x):return (0.,None,None) if diagnostic else 0.
     a=x[c-w:c+w];d=[0.]*(hi+2);s=0.
     for lag in range(1,hi+2):
         b=x[c-w-lag:c+w-lag];v=sum((u-v)**2 for u,v in zip(a,b));s+=v;d[lag]=v*lag/max(s,1.e-20)
     for i in range(lo,hi+1):
         if d[i]<.12 and d[i]<=d[i-1] and d[i]<=d[i+1]:
             l,m,r=d[i-1:i+2];den=l-2*m+r;off=max(-.5,min(.5,.5*(l-r)/den)) if abs(den)>1.e-9 else 0.
-            return fs/(i+off)
-    return 0.
+            hz=fs/(i+off)
+            return (hz,d[i],i) if diagnostic else hz
+    best=min(range(lo,hi+1),key=lambda k:d[k])
+    return (0.,d[best],best) if diagnostic else 0.
 def cents(h,n):return 100*(midi(h)-n) if h>0 else None
 def analyze(exe,out,n,x,rate,f,pts,input_type=3,mask=4095,h=70,variant="base"):
     src=out/"input.f32";dst=out/"output.f32";tr=out/"trace.csv";src.write_bytes(x.tobytes())
@@ -37,10 +39,10 @@ def analyze(exe,out,n,x,rate,f,pts,input_type=3,mask=4095,h=70,variant="base"):
         targets=[int(z["target"]) for z in voiced]
         target=statistics.mode(targets) if targets else None
         cmd=statistics.median(midi(float(z["hz"]))+float(z["cents"])/100 for z in voiced) if voiced else None
-        ah,bh=f0(a,fs,t),f0(b,fs,t);ay,by=yin(a,fs,t),yin(b,fs,t)
-        row=dict(track=n,t=round(t,6),note=note,reference=round(reference,3),dry_acf=cents(ah,note),wet_acf=cents(bh,note),dry_yin=cents(ay,note),wet_yin=cents(by,note),detector=det,target=target,command=cmd,voiced=len(voiced),ticks=len(region),limited=sum(int(z["limited"]) for z in region),input=input_type,mask=mask,humanize=h,variant=variant)
+        ah,bh=f0(a,fs,t),f0(b,fs,t);ay,by=yin(a,fs,t,True),yin(b,fs,t,True)
+        row=dict(track=n,t=round(t,6),note=note,reference=round(reference,3),dry_acf=cents(ah,note),wet_acf=cents(bh,note),dry_yin=cents(ay[0],note),wet_yin=cents(by[0],note),dry_cmnd=ay[1],wet_cmnd=by[1],dry_lag=ay[2],wet_lag=by[2],detector=det,target=target,command=cmd,voiced=len(voiced),ticks=len(region),limited=sum(int(z["limited"]) for z in region),input=input_type,mask=mask,humanize=h,variant=variant)
         rows.append(row)
-        if row["wet_acf"] is None or abs(row["wet_acf"])>100 or abs(row["dry_acf"] or 0)>100:
+        if row["wet_acf"] is None or abs(row["wet_acf"])>100 or abs(row["dry_acf"] or 0)>100 or row["wet_yin"] is None or abs(row["wet_yin"])>100:
             print("M7B9_OUTLIER "+json.dumps(row),flush=True)
     return rows,cont
 def main():

@@ -27,6 +27,7 @@ int main(int argc,char**argv){if(argc!=9&&argc!=10)return 2;try{const double rat
     if(mode=="centred")return run<CentredAccuracyFocusedEngine>(rate,block,input,mask,h,argv[6],argv[7],argv[8]);
     if(mode=="spectral")return run<SpectralAccuracyFocusedEngine>(rate,block,input,mask,h,argv[6],argv[7],argv[8]);
     if(mode=="phase")return run<PhaseAccuracyFocusedEngine>(rate,block,input,mask,h,argv[6],argv[7],argv[8]);
+    if(mode=="prior")return run<HarmonicResolvedFocusedEngine>(rate,block,input,mask,h,argv[6],argv[7],argv[8]);
     if(mode=="accuracy")return run<AccuracyFocusedEngine>(rate,block,input,mask,h,argv[6],argv[7],argv[8]);
     if(mode=="base")return run<M7BFocusedEngine>(rate,block,input,mask,h,argv[6],argv[7],argv[8]);
     return 2;}catch(...){return 2;}}
