@@ -2,7 +2,7 @@
 # Opt-in FAT ONLY: two genuine historical ArSonMix releases, update,
 # rollback, user-data retention. Not used by the low-cost PR smoke path.
 # This requires a disposable GitHub Windows runner, NEVER a user PC.
-param()
+param([string]$CandidateInstaller="",[string]$CandidateSource="")
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 if($env:GITHUB_ACTIONS -cne 'true' -or
@@ -26,18 +26,36 @@ $releaseHeaders=@{
     Authorization="Bearer $env:GITHUB_TOKEN"
 }
 $repo='masarray/arsonmix'
+$bridge=[bool]$CandidateInstaller
+if($bridge -or $CandidateSource){
+    if(-not $bridge -or $CandidateSource -cnotmatch '^[a-f0-9]{40}$' -or
+       $CandidateSource -cne $env:GITHUB_SHA -or
+       $env:GITHUB_REF_NAME -cne 'releases/alpha/v0.5.0-alpha.34'){
+        throw 'Exact official Alpha bridge workflow required'
+    }
+    $CandidateInstaller=(Resolve-Path -LiteralPath $CandidateInstaller).Path
+    $candidateReceipt=Get-Content -LiteralPath (Join-Path (Split-Path -Parent $CandidateInstaller) 'INSTALLER_PROVENANCE.json') -Raw | ConvertFrom-Json
+    if($candidateReceipt.sourceCommit -cne $CandidateSource -or
+       $candidateReceipt.installerSha256 -cne (Get-FileHash -LiteralPath $CandidateInstaller -Algorithm SHA256).Hash.ToLowerInvariant()){
+        throw 'Candidate installer differs from the verified Alpha bridge receipt'
+    }
+}
 $matrix=@(
     @{tag='v0.5.0-alpha.4';sha='7447d82e84a52e583c7e4c30b9a7bbcded1abd11'},
     @{tag='v0.5.0-alpha.5';sha='d7cf109ad1d45f0666431ce748d72572dd49facc'}
 )
+if($bridge){
+    $matrix=@(@{tag='v0.5.0-alpha.33';sha='213d2a4b861cd592c41c3ce6a4b318bf347b9e7b'})
+}
 $root=Join-Path $env:RUNNER_TEMP ('arsonmix-genuine-upgrade-'+[guid]::NewGuid().ToString('N'))
 $packages=Join-Path $root 'packages'
 $install=Join-Path $root 'installed'
-$studio=Join-Path $root 'private-Studio'
+$studio=if($bridge){Join-Path $env:APPDATA 'AR-MIX-Studio'}else{Join-Path $root 'private-Studio'}
 [IO.Directory]::CreateDirectory($packages) | Out-Null
 [IO.Directory]::CreateDirectory($install) | Out-Null
 [IO.Directory]::CreateDirectory($studio) | Out-Null
-$sentinel=Join-Path $studio 'proof-user-session.smix'
+$sentinelName=if($bridge){'proof-user-session-'+[guid]::NewGuid().ToString('N')+'.smix'}else{'proof-user-session.smix'}
+$sentinel=Join-Path $studio $sentinelName
 $installSentinel=Join-Path $install 'USER_PRESERVE_ME.txt'
 [IO.File]::WriteAllText($sentinel,'real-release-upgrade-and-rollback')
 [IO.File]::WriteAllText($installSentinel,'first-party-unrecognized-user-file')
@@ -110,7 +128,32 @@ try {
         $line=$digest+'  '+$name
         Assert-True (@(Get-Content -LiteralPath $sums | Where-Object {$_ -ceq $line}).Count -eq 1) "Published release SHA256SUMS mismatch"
         Fetch-Verified $installerAsset $installer
+        if($bridge){
+            & gh attestation verify $installer --repo $repo --signer-workflow 'masarray/arsonmix/.github/workflows/alpha-preview-publish.yml' --source-ref "refs/heads/releases/alpha/$tag" --source-digest $item.sha --signer-digest $item.sha --deny-self-hosted-runners
+            if($LASTEXITCODE -ne 0){throw 'Published alpha.33 attestation failed; did not run installer'}
+        }
         $downloaded+=@{sha=$item.sha;tag=$tag;installer=$installer}
+    }
+    if($bridge){
+        Run-Silent $downloaded[0].installer 'alpha.33 initial'
+        Verify-Installed $downloaded[0].sha 'alpha.33 initial'
+        Run-Silent $CandidateInstaller 'alpha.34 upgrade'
+        Verify-Installed $CandidateSource 'alpha.34 upgrade'
+        $installedUpdater=Join-Path $install 'ArSonMixAutoUpdate.ps1'
+        if((Get-FileHash -LiteralPath $installedUpdater -Algorithm SHA256).Hash -cne
+           (Get-FileHash -LiteralPath 'installer/ArSonMixAutoUpdate.ps1' -Algorithm SHA256).Hash){
+            throw 'Installed updater differs from the bridge source'
+        }
+        $policy=& powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $installedUpdater -PolicySelfTest
+        $policy | Write-Host
+        if($LASTEXITCODE -ne 0 -or $policy -notcontains 'ARSONMIX_UNIFIED_UPDATE_POLICY_PASS'){
+            throw 'Installed bridge updater policy failed'
+        }
+        Write-Host 'ALPHA_BRIDGE_GENUINE_33_UPGRADE_PASS'
+        Run-Silent $downloaded[0].installer 'alpha.33 rollback'
+        Verify-Installed $downloaded[0].sha 'alpha.33 rollback'
+        Write-Host 'ALPHA_BRIDGE_GENUINE_33_ROLLBACK_PASS'
+        return
     }
     Run-Silent $downloaded[0].installer 'alpha.4 initial'
     Verify-Installed $downloaded[0].sha 'alpha.4 initial'
@@ -131,5 +174,6 @@ try {
     }
     # This is a unique RUNNER_TEMP directory created by this script,
     # never the real installation or any ArSonMix user profile.
+    if($bridge -and (Test-Path -LiteralPath $sentinel)){Remove-Item -LiteralPath $sentinel -Force}
     if(Test-Path -LiteralPath $root){Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue}
 }
