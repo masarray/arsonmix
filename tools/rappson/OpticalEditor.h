@@ -212,6 +212,7 @@ public:
             p->preallocateSpace(static_cast<int>(PitchDisplay::capacity*10));
         setInterceptsMouseClicks(false,false);setBufferedToImage(true);
     }
+    void setSmart(bool value){smart=value;repaint();}
     void setMotion(bool value){if(motion!=value){motion=value;repaint();}}
     void setLive(bool value){live=value;repaint();}
     void setProfileControls(bool value){profileControls=value;repaint();}
@@ -222,18 +223,20 @@ public:
     }
     std::size_t displayedFrames()const noexcept{return history.size();}
     void paint(Graphics& g) override {
-        const auto sx=getWidth()/860.f,sy=getHeight()/510.f;g.addTransform(AffineTransform::scale(sx,sy));
+        const int height=smart?430:510;
+        const int footer=smart?-80:0;
+        const auto sx=getWidth()/860.f,sy=getHeight()/static_cast<float>(height);g.addTransform(AffineTransform::scale(sx,sy));
         auto plate=[&](Rectangle<float> r,uint32_t top,uint32_t bottom,float rad){g.setGradientFill(ColourGradient(colour(top),0,r.getY(),colour(bottom),0,r.getBottom(),false));g.fillRoundedRectangle(r,rad);};
         // Square outer client area, native host titlebar owns window corners.
         g.fillAll(colour(0x151f26));
-        ColourGradient shell(colour(0x67727c),0,0,colour(0x0e171e),0,510,false);
+        ColourGradient shell(colour(0x67727c),0,0,colour(0x0e171e),0,static_cast<float>(height),false);
         shell.addColour(.06,colour(0x303943));shell.addColour(.78,colour(0x202a32));
-        g.setGradientFill(shell);g.fillRect(0,0,860,510);
-        ColourGradient body(colour(0x414952),0,3,colour(0x18232b),0,507,false);
+        g.setGradientFill(shell);g.fillRect(0,0,860,height);
+        ColourGradient body(colour(0x414952),0,3,colour(0x18232b),0,static_cast<float>(height-3),false);
         body.addColour(.13,colour(0x303a43));body.addColour(.58,colour(0x242e37));
-        g.setGradientFill(body);g.fillRect(3,3,854,504);g.drawImageAt(texture,3,3);
+        g.setGradientFill(body);g.fillRect(3,3,854,height-6);g.drawImageAt(texture,3,3);
         g.setColour(Colours::white.withAlpha(.14f));g.drawHorizontalLine(1,1,859);
-        g.setColour(Colours::black.withAlpha(.40f));g.drawRect(0,0,860,510,1);
+        g.setColour(Colours::black.withAlpha(.40f));g.drawRect(0,0,860,height,1);
         g.setColour(colour(0x10191f));g.fillRoundedRectangle(4,4,852,35,4);
         const auto brushedInset=[&](Rectangle<float> r,float radius,float opacity){
             Graphics::ScopedSaveState saved(g);
@@ -251,6 +254,10 @@ public:
         plate({198,90,464,188},0x0a1116,0x52616a,9);
         plate({202,94,456,180},0x17313a,0x09171e,7);
         g.setColour(Colours::white.withAlpha(.10f));g.drawRoundedRectangle(202,94,456,180,7,.8f);
+        if(smart){
+            plate({16,302,828,59},0x101a21,0x1b2931,5);
+            g.setColour(Colours::white.withAlpha(.09f));g.drawHorizontalLine(303,21,839);
+        }else{
         plate({343,294,175,24},0x111a22,0x1c2730,5);
         if(motion){
             plate({16,324,174,117},0x18232d,0x101a23,6);
@@ -266,15 +273,16 @@ public:
             }
             plate({16,376,828,65},0x18232d,0x101b24,7);
         }
-        g.setColour(colour(0x060d12));g.fillRoundedRectangle(RegisterLayout::trayX,448,RegisterLayout::trayWidth,49,5);
-        plate({188,450,484,47},0x101c24,0x293943,3);
+        }
+        g.setColour(colour(0x060d12));g.fillRoundedRectangle(RegisterLayout::trayX,static_cast<float>(448+footer),RegisterLayout::trayWidth,49,5);
+        plate({static_cast<float>(RegisterLayout::trayX+2),static_cast<float>(450+footer),static_cast<float>(RegisterLayout::trayWidth-4),47},0x101c24,0x293943,3);
         // No simulated signal levels in an offline editor.
         plate({675,54,157,5},0x111a22,0x111a22,2);
         plate({675,72,157,5},0x111a22,0x111a22,2);
         g.setColour(sub);g.setFont(Font(FontOptions(9.f)));
         g.drawText("IN",650,50,22,12,Justification::centredRight);
         g.drawText("OUT",646,68,26,12,Justification::centredRight);
-        g.setColour(colour(0xe0e8ed));g.setFont(Font(FontOptions(16.f,Font::bold)));g.drawText("RappSon",18,9,100,23,Justification::centredLeft);
+        g.setColour(colour(0xe0e8ed));g.setFont(Font(FontOptions(16.f,Font::bold)));g.drawText(smart?"RappSon Smart":"RappSon",18,9,130,23,Justification::centredLeft);
         g.setColour(sub);g.setFont(Font(FontOptions(9.f)));
         g.drawText(live?(meter.active?(meter.limited?"LIMIT":"LIVE"):"STANDBY"):"OFFLINE",570,103,75,13,Justification::centredRight);
         g.drawText(meter.voiced?"IN "+String(meter.hz,1)+" Hz":"IN -- Hz",216,240,100,15,Justification::centredLeft);
@@ -283,9 +291,9 @@ public:
         g.setColour(cyan);g.setFont(Font(FontOptions(36.f)));g.drawText(meter.voiced&&meter.note>=0?noteNames()[meter.note%12]+String(meter.note/12-1):glyph(0x2014),216,136,125,56,Justification::centredLeft);
         drawPitchHistory(g);
         g.setFont(Font(FontOptions(9.f)));g.setColour(sub);
-        if(!profileControls)g.drawText(live?"VOCAL EFX": "PREVIEW / NO DSP",16,470,140,20,Justification::centredLeft);
-        g.setColour(cyan);g.fillEllipse(610,501,4,4);g.setColour(sub);g.drawText("TARGET NOTE",618,497,104,12,Justification::centredLeft);
-        g.setColour(colour(0xffd49a));g.fillEllipse(746,501,4,4);g.setColour(sub);g.drawText("INPUT NOTE",754,497,88,12,Justification::centredLeft);
+        if(!profileControls)g.drawText(live?"VOCAL EFX": "PREVIEW / NO DSP",16,470+footer,140,20,Justification::centredLeft);
+        g.setColour(cyan);g.fillEllipse(610.f,static_cast<float>(501+footer),4.f,4.f);g.setColour(sub);g.drawText("TARGET NOTE",618,497+footer,104,12,Justification::centredLeft);
+        g.setColour(colour(0xffd49a));g.fillEllipse(746.f,static_cast<float>(501+footer),4.f,4.f);g.setColour(sub);g.drawText("INPUT NOTE",754,497+footer,88,12,Justification::centredLeft);
         if(live){
             const auto width=[](float peak){return 157.f*std::clamp((20.f*std::log10(std::max(.001f,peak))+60.f)/60.f,0.f,1.f);};
             g.setColour(colour(0x8edbd1));g.fillRoundedRectangle(675.f,54.f,width(meter.input),5.f,2.f);
@@ -355,7 +363,7 @@ private:
         g.setColour(violet);g.drawText("TARGET",416,112,52,13,Justification::centredLeft);
         g.setColour(sub);g.drawText("PITCH TRACE",492,112,150,13,Justification::centredRight);
     }
-    bool motion=false,live=false,profileControls=false;MeterFrame meter{};
+    bool motion=false,live=false,profileControls=false,smart=false;MeterFrame meter{};
     Image texture;
     PitchDisplay history;
     Path inputPath,targetPath,commandPath,glowPath,gapPath;
@@ -363,9 +371,9 @@ private:
 class Editor final : public Component,private Timer {
 public:
     explicit Editor(ParameterPort& p,PresetFiles* files=nullptr,const MeterMailbox* meters=nullptr,
-                    const ProfileSelection* profiles=nullptr,std::function<void(unsigned)> requestProfile={}):
-        vm(p),storage(files),otherBank(p.capture()),meterSource(meters),profiles_(profiles),requestProfile_(std::move(requestProfile)) {
-        chassis.setLive(meters!=nullptr);
+                    const ProfileSelection* profiles=nullptr,std::function<void(unsigned)> requestProfile={},bool smart=false):
+        vm(p),storage(files),otherBank(p.capture()),meterSource(meters),profiles_(profiles),requestProfile_(std::move(requestProfile)),smart_(smart) {
+        chassis.setSmart(smart_);chassis.setLive(meters!=nullptr);
         owned.reserve(124);placements.reserve(124);bindings.reserve(84);efx.reserve(48);motion.reserve(24);
         setLookAndFeel(&look);setOpaque(true);addAndMakeVisible(canvas);canvas.addAndMakeVisible(chassis);
         buildPresetHeader();
@@ -373,14 +381,20 @@ public:
         combo(Param::input,{"Soprano","Alto-Tenor","Low Male","Instrument","Bass Instrument"},{16,55,120,22});
         combo(Param::key,noteNames(),{144,55,56,22});
         combo(Param::scale,{"Major","Minor","Chromatic","Pentatonic","Minor Pentatonic"},{208,55,87,22});
-        button(Param::learn,"LEARN",{307,55,54,23});button(Param::tune,"TUNE",{367,55,54,23});
-        button(Param::formant,"FORMANT",{427,55,73,23});label("TRIGGER",516,43,70);
-        combo(Param::trigger,{"AUTO","MIDI","MANUAL"},{516,55,74,23});button(Param::play,"PLAY",{596,55,48,23});
+        if(smart_){
+            button(Param::tune,"TUNE",{307,55,74,23});button(Param::formant,"FORMANT",{389,55,92,23});
+            label("ADAPTIVE VOCAL",498,60,143);
+        }else{
+            button(Param::learn,"LEARN",{307,55,54,23});button(Param::tune,"TUNE",{367,55,54,23});
+            button(Param::formant,"FORMANT",{427,55,73,23});label("TRIGGER",516,43,70);
+            combo(Param::trigger,{"AUTO","MIDI","MANUAL"},{516,55,74,23});button(Param::play,"PLAY",{596,55,48,23});
+        }
         button(Param::bypass,"BYPASS",{745,9,66,23});
         label("RETUNE SPEED",16,90,168,true);label("HUMANIZE",676,90,168,true);
         slider(Param::retune,"Retune Speed",{16,108,168,168},true);slider(Param::humanize,"Humanize",{676,108,168,168},true);
         label("OUTPUT",34,277,48);slider(Param::output,"Output",{80,274,88,17},false);
         label("MIX",694,277,35);slider(Param::mix,"Mix",{729,274,103,17},false);
+        if(!smart_){
         textButton(efxTab,"EFX",{343,296,86,23});textButton(motionTab,"MOTION",{430,296,86,23});efxTab.setComponentID("workspace.efx");motionTab.setComponentID("workspace.motion");
         efxTab.onClick=[this]{showMotion(false);};motionTab.onClick=[this]{showMotion(true);};
         buildFxWorkspace();
@@ -399,6 +413,22 @@ public:
         auto& patternNext=action(">",{59,373,29,24},[this]{changePattern(1);});patternNext.setComponentID("motion.pattern.next");motion.push_back(&patternNext);
         motion.push_back(&button(Param::play,"PLAY",{95,373,83,24}));motion.push_back(&button(Param::motionLoop,"LOOP",{26,410,55,20}));
         motion.push_back(&label("RATE",674,332,72,true));motion.push_back(&label("GATE",752,332,73,true));motion.push_back(&label("MIX",674,377,72,true));
+        }else{
+            label("VOCAL CHARACTER",28,309,135);
+            const auto style=[&](const char* name,int x,unsigned presetIndex){
+                auto& b=action(name,{x,325,112,24},[this,presetIndex]{
+                    if(vm.auditioning())vm.commitAudition();
+                    auto next=vm.capture();const auto style=smartFactoryPreset(presetIndex);
+                    next[index(Param::retune)]=style[index(Param::retune)];next[index(Param::humanize)]=style[index(Param::humanize)];
+                    vm.finishAll();vm.replace(next);refresh();
+                });b.setComponentID("smart.style."+String(presetIndex));
+                b.setTooltip("Set Retune and Humanize only; keeps key, scale, formant and mix.");
+            };
+            style("HARD",171,1);style("FREESTYLE",291,0);style("NATURAL",411,2);
+            label("RETUNE + HUMANIZE",552,313,245);
+            label("Adaptive note transitions / single vocal voice",552,331,285);
+        }
+        const int footer=smart_?-80:0;
         const auto notes=noteNames();
         constexpr int whiteNotes[]{0,2,4,5,7,9,11};
         constexpr int blackNotes[]{1,3,6,8,10}, slots[]{1,2,4,5,6};
@@ -414,23 +444,24 @@ public:
         using K=RegisterLayout;
         for(int oct=0;oct<2;++oct)for(int i=0;i<7;++i){
             const int n=oct*7+i,x=K::boundary(n);
-            key(oct,whiteNotes[i],false,{x,K::keyY,K::boundary(n+1)-x,K::whiteHeight});
+            key(oct,whiteNotes[i],false,{x,K::keyY+footer,K::boundary(n+1)-x,K::whiteHeight});
         }
         for(int oct=0;oct<2;++oct)for(int i=0;i<5;++i)
-            key(oct,blackNotes[i],true,{K::boundary(oct*7+slots[i])-K::blackWidth/2,K::keyY,K::blackWidth,K::blackHeight});
+            key(oct,blackNotes[i],true,{K::boundary(oct*7+slots[i])-K::blackWidth/2,K::keyY+footer,K::blackWidth,K::blackHeight});
         refreshRegisterLabels();
         if(profiles_&&requestProfile_){
             chassis.setProfileControls(true);
-            auto& choice=own<ComboBox>({16,452,140,22});profileChoice_=&choice;
+            auto& choice=own<ComboBox>({16,452+footer,140,22});profileChoice_=&choice;
             choice.setComponentID("session.profile");
-            for(unsigned i=0;i<sessionProfileNames.size();++i)choice.addItem(sessionProfileNames[i],static_cast<int>(i+1));
+            for(unsigned i=0;i<sessionProfileNames.size();++i)if(!smart_||validSmartProfile(i))choice.addItem(sessionProfileNames[i],static_cast<int>(i+1));
             choice.setTooltip("DSP latency / quality. Applies when the host reinitializes audio. Fast12 supports estimated F0 >=160 Hz.");
             choice.onChange=[this]{if(profileChoice_->getSelectedId()>0)requestProfile_(static_cast<unsigned>(profileChoice_->getSelectedId()-1));syncProfile();};
-            profileStatus_=&label("",16,478,140);
+            profileStatus_=&label("",16,478+footer,140);
             profileStatus_->setComponentID("session.profile.status");
             syncProfile();
         }
-        showMotion(false);setSize(860,510);refresh();syncFxMaster();startTimerHz(30);
+        if(!smart_)showMotion(false);
+        setSize(860,smart_?430:510);refresh();syncFxMaster();startTimerHz(30);
     }
     ~Editor() override {
         stopTimer();
@@ -449,11 +480,12 @@ public:
     }
     void paint(Graphics& g) override {g.fillAll(colour(0x101820));}
     void resized() override {
-        const float scale=std::min(getWidth()/860.f,getHeight()/510.f);
+        const int height=smart_?430:510;
+        const float scale=std::min(getWidth()/860.f,getHeight()/static_cast<float>(height));
         if(scale<=0)return;
-        canvas.setBounds(0,0,860,510);
-        canvas.setTransform(AffineTransform::scale(scale).translated((getWidth()-860*scale)*.5f,(getHeight()-510*scale)*.5f));
-        chassis.setBounds(0,0,860,510);
+        canvas.setBounds(0,0,860,height);
+        canvas.setTransform(AffineTransform::scale(scale).translated((getWidth()-860*scale)*.5f,(getHeight()-height*scale)*.5f));
+        chassis.setBounds(0,0,860,height);
         for(const auto& a:placements)a.first->setBounds(a.second);
     }
     Component* control(const String& id) const {return canvas.findChildWithID(id);}
@@ -554,12 +586,12 @@ private:
         auto& b=own<TextButton>(r);b.setButtonText(text);b.onClick=std::move(callback);return b;
     }
     void buildPresetHeader(){
-        for(unsigned i=0;i<factoryBank.size();++i)factoryBank[i]=factoryPreset(i);
+        for(unsigned i=0;i<factoryBank.size();++i)factoryBank[i]=smart_?smartFactoryPreset(i):factoryPreset(i);
         auto& c=own<ComboBox>({279,9,302,24});preset=&c;c.setComponentID("preset.browser");
         c.setTextWhenNothingSelected("Custom");
-        for(unsigned i=0;i<factoryBank.size();++i)c.addItem(uiText(factoryNames[i]),static_cast<int>(i+1));
+        for(unsigned i=0;i<factoryBank.size();++i)c.addItem(uiText(smart_?smartFactoryNames[i]:factoryNames[i]),static_cast<int>(i+1));
         for(unsigned i=0;i<userBank.size();++i){
-            userValid[i]=storage&&storage->loadUser(i,userBank[i]);
+            userValid[i]=storage&&storage->loadUser(i,userBank[i])&&(!smart_||validSmartSnapshot(userBank[i]));
             c.addItem("User "+String(i+1),static_cast<int>(i+6));c.setItemEnabled(static_cast<int>(i+6),userValid[i]);
         }
         c.setEnabled(vm.canRestore());c.onChange=[this]{selectPreset(preset->getSelectedId());};
@@ -717,6 +749,7 @@ private:
         if(to>=0&&to<4){place(insertion,{372+119*to,322,3,51});insertion->toFront(false);if(dragGhost.isVisible())dragGhost.toFront(false);}
     }
     void layoutFx(){
+        if(smart_)return;
         const auto order=decodeOrder(static_cast<unsigned>(vm.value(Param::fxOrder)));
         for(unsigned slot=0;slot<7;++slot){
             const unsigned i=slot<3?slot:order[slot-3]+3;auto& w=fxWidgets[i];
@@ -806,6 +839,7 @@ private:
     std::array<Snapshot,4> userBank{};
     std::array<bool,4> userValid{};
     bool bankB=false,motionShown=false;
+    const bool smart_;
     Label* patternLabel=nullptr;
     ComboBox* preset=nullptr;
     TextButton* undoButton=nullptr;

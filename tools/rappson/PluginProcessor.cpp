@@ -6,18 +6,25 @@
 #include "SessionProfile.h"
 
 namespace rappson {
+#ifdef RAPPSON_SMART_PRODUCT
+inline constexpr bool smartProduct=true;
+#else
+inline constexpr bool smartProduct=false;
+#endif
+using ProductPort=std::conditional_t<smartProduct,SmartHostPort,HostPort>;
+using ProductEngine=std::conditional_t<smartProduct,dsp::HighRegisterFocusedEngine,dsp::Engine>;
 class Processor final:public juce::AudioProcessor {
 public:
     Processor():AudioProcessor(BusesProperties().withInput("Input",juce::AudioChannelSet::stereo(),true)
                                                .withOutput("Output",juce::AudioChannelSet::stereo(),true)),
-        state_(*this,nullptr,"RAPPSON_HOST",HostPort::layout()),port_(state_),
-        storage_(juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile("RappSon").getChildFile("VST3")),
-        current_(cleanStartSnapshot()){}
-    const juce::String getName()const override{return "RappSon";}
-    bool acceptsMidi()const override{return true;}
+        state_(*this,nullptr,smartProduct?"RAPPSON_SMART_HOST":"RAPPSON_HOST",ProductPort::layout()),port_(state_),
+        storage_(juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile(smartProduct?"RappSonSmart":"RappSon").getChildFile("VST3")),
+        current_(smartProduct?smartDefaults():cleanStartSnapshot()){}
+    const juce::String getName()const override{return smartProduct?"RappSon Smart":"RappSon";}
+    bool acceptsMidi()const override{return !smartProduct;}
     bool producesMidi()const override{return false;}
     bool isMidiEffect()const override{return false;}
-    double getTailLengthSeconds()const override{return 60.;} // max feedback .95 and 1s delay; conservative decay
+    double getTailLengthSeconds()const override{return smartProduct?.20:60.;} // bounded grain drain vs legacy echo tail
     int getNumPrograms()override{return 1;}
     int getCurrentProgram()override{return 0;}
     void setCurrentProgram(int)override{}
@@ -52,17 +59,18 @@ public:
     void processBlock(juce::AudioBuffer<float>& b,juce::MidiBuffer& midi)override{process(b,midi,false);}
     void processBlockBypassed(juce::AudioBuffer<float>& b,juce::MidiBuffer& midi)override{process(b,midi,true);}
     void getStateInformation(juce::MemoryBlock& dest)override{
-        std::lock_guard<std::recursive_mutex> lock(sessionWriter_);
-        auto s=port_.stateSnapshot();
-        const auto text=encodeSession(s,profile_.requested());
-        dest.replaceAll(text.data(),text.size());
+        port_.withStateLock([&]{
+            auto s=port_.stateSnapshot();
+            const auto text=smartProduct?encodeSmartSession(s,profile_.requested()):encodeSession(s,profile_.requested());
+            dest.replaceAll(text.data(),text.size());
+        });
     }
     void setStateInformation(const void* data,int size)override{
         if(!data||size<=0||size>16384)return;
         Snapshot next{};unsigned profile=0;
-        if(!decodeSession(std::string_view(static_cast<const char*>(data),static_cast<std::size_t>(size)),next,profile))return;
-        std::lock_guard<std::recursive_mutex> lock(sessionWriter_);
-        if(port_.restoreFromHost(next))profile_.request(profile);
+        const std::string_view bytes(static_cast<const char*>(data),static_cast<std::size_t>(size));
+        if(!(smartProduct?decodeSmartSession(bytes,next,profile):decodeSession(bytes,next,profile)))return;
+        port_.withStateLock([&]{if(port_.restoreFromHost(next))profile_.request(profile);});
         // A late host recall changes requested state only. The active engine
         // and PDC remain coherent until the next host prepare cycle.
     }
@@ -70,7 +78,8 @@ public:
 private:
     void requestProfile(unsigned id){
         bool changed=false;
-        {std::lock_guard<std::recursive_mutex> lock(sessionWriter_);changed=profile_.request(id);}
+        if constexpr(smartProduct)if(!validSmartProfile(id))return;
+        port_.withStateLock([&]{changed=profile_.request(id);});
         if(changed)updateHostDisplay(juce::AudioProcessorListener::ChangeDetails().withNonParameterStateChanged(true));
     }
     void process(juce::AudioBuffer<float>& b,juce::MidiBuffer& midi,bool forcedBypass)noexcept{
@@ -81,14 +90,14 @@ private:
         if(!prepared_){midi.clear();return;}
         port_.audioSnapshot(current_);
         auto s=current_;if(forcedBypass)s[index(Param::bypass)]=1.f;
-        if(!appliedValid_||s!=applied_){engine_.setParameters(s);applied_=s;appliedValid_=true;}
+        if(!appliedValid_||s!=applied_){if(engine_.trySetParameters(s)){applied_=s;appliedValid_=true;}}
         double bpm=120.;
         if(auto* ph=getPlayHead())if(auto position=ph->getPosition())if(auto tempo=position->getBpm())bpm=*tempo;
         auto* l=b.getWritePointer(0);auto* r=channels>1?b.getWritePointer(1):nullptr;
         int cursor=0;
         // Avoid MidiMessage construction (SysEx can allocate). Only note-on
         // events control Motion; timestamps are retained within the block.
-        if(s[index(Param::trigger)]==1.f&&s[index(Param::play)]>.5f){
+        if constexpr(!smartProduct)if(s[index(Param::trigger)]==1.f&&s[index(Param::play)]>.5f){
             for(const auto event:midi){
                 if(event.numBytes<3||(event.data[0]&0xf0u)!=0x90u||event.data[2]==0)continue;
                 if(event.samplePosition<0||event.samplePosition>=n)continue;
@@ -111,17 +120,18 @@ private:
     }
     class PluginEditor final:public juce::AudioProcessorEditor {
     public:
-        explicit PluginEditor(Processor& p):juce::AudioProcessorEditor(p),editor_(p.port_,&p.storage_,&p.meters_,&p.profile_,[&p](unsigned id){p.requestProfile(id);}){
-            addAndMakeVisible(editor_);setResizable(true,true);setResizeLimits(688,408,1720,1020);
-            if(auto* c=getConstrainer())c->setFixedAspectRatio(860./510.);
-            setSize(860,510);
+        explicit PluginEditor(Processor& p):juce::AudioProcessorEditor(p),editor_(p.port_,&p.storage_,&p.meters_,&p.profile_,[&p](unsigned id){p.requestProfile(id);},smartProduct){
+            const int height=smartProduct?430:510;
+            addAndMakeVisible(editor_);setResizable(true,true);setResizeLimits(688,height*4/5,1720,height*2);
+            if(auto* c=getConstrainer())c->setFixedAspectRatio(860./height);
+            setSize(860,height);
         }
         void resized()override{editor_.setBounds(getLocalBounds());}
     private:Editor editor_;
     };
     juce::AudioProcessorValueTreeState state_;
-    HostPort port_;PresetFiles storage_;dsp::Engine engine_;MeterMailbox meters_;
-    ProfileSelection profile_;std::recursive_mutex sessionWriter_;
+    ProductPort port_;PresetFiles storage_;ProductEngine engine_;MeterMailbox meters_;
+    ProfileSelection profile_{smartProduct?1u:0u};
     Snapshot current_{},applied_{};
     bool prepared_=false,appliedValid_=false;int meterPeriod_=1600,meterCountdown_=0;
 };

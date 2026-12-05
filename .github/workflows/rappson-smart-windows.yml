@@ -1,0 +1,203 @@
+name: RappSon Smart Windows FIELD and qualification
+on:
+  push:
+    branches: [rappson/m6-lean-vocal]
+    paths:
+      - 'tools/rappson/**'
+      - '.github/workflows/rappson-smart-windows.yml'
+permissions:
+  contents: read
+concurrency:
+  group: rappson-smart-windows
+  cancel-in-progress: true
+jobs:
+  native:
+    runs-on: windows-2022
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: juce-framework/JUCE
+          ref: 91ad83ae34a81e0833b1a2b0866f54846370ae53
+          path: third_party/JUCE
+          persist-credentials: false
+      - name: Obtain pinned Doto Black font and OFL notice
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:GITHUB_WORKSPACE 'rappson-assets'
+          New-Item -ItemType Directory -Force $root | Out-Null
+          $base = 'https://raw.githubusercontent.com/google/fonts/2c982e6bdf88fefbe9e34e78695d8e9e02d788ec/ofl/doto'
+          Invoke-WebRequest "$base/Doto%5BROND%2Cwght%5D.ttf" -OutFile (Join-Path $root 'Doto-variable.ttf')
+          Invoke-WebRequest "$base/OFL.txt" -OutFile (Join-Path $root 'OFL.txt')
+          if ((git hash-object --no-filters (Join-Path $root 'Doto-variable.ttf')).Trim() -ne 'ed8f0db9fb890c570b558941201d1504483f5ebc') { throw 'FONT_HASH_MISMATCH' }
+          if ((git hash-object --no-filters (Join-Path $root 'OFL.txt')).Trim() -ne 'e0b8ec15325ee3a8500cf29df4c19e36372f180b') { throw 'FONT_LICENSE_HASH_MISMATCH' }
+          python -m pip install --disable-pip-version-check --no-deps fonttools==4.59.2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -c "from fontTools.ttLib import TTFont; from fontTools.varLib.instancer import instantiateVariableFont; f=instantiateVariableFont(TTFont('rappson-assets/Doto-variable.ttf'),{'wght':900,'ROND':0},inplace=True); assert 'fvar' not in f and f['OS/2'].usWeightClass==900; f.save('rappson-assets/Doto-Black.ttf')"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Fast focused FIELD build
+        shell: pwsh
+        run: |
+          cmake -S tools/rappson -B build-rappson -G "Visual Studio 17 2022" -A x64 -DRAPPSON_BUILD_SMART=ON "-DJUCE_ROOT=$env:GITHUB_WORKSPACE/third_party/JUCE" "-DRAPPSON_DIGITAL_FONT=$env:GITHUB_WORKSPACE/rappson-assets/Doto-Black.ttf"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build-rappson --config Release --target RappSonSmart_VST3 --parallel 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Stage corresponding-source and third-party licence notices
+        id: licences
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force rappson-licences | Out-Null
+          Copy-Item LICENSE rappson-licences/AGPL-3.0.txt
+          Copy-Item LICENSE-NOTICE.txt rappson-licences/ArSonMix-notice.txt
+          Copy-Item third_party/JUCE/LICENSE.md rappson-licences/JUCE-LICENSE.md
+          Copy-Item third_party/JUCE/modules/juce_audio_processors_headless/format_types/VST3_SDK/LICENSE.txt rappson-licences/VST3-MIT.txt
+          Copy-Item rappson-assets/OFL.txt rappson-licences/Doto-OFL.txt
+          $sha = (git rev-parse HEAD).Trim()
+          @("Corresponding source: https://github.com/masarray/arsonmix/tree/$sha", "Build: tools/rappson/CMakeLists.txt and .github/workflows/rappson-smart-windows.yml", "JUCE modules pinned: https://github.com/juce-framework/JUCE/tree/91ad83ae34a81e0833b1a2b0866f54846370ae53", "Doto (OFL), static wght=900 ROND=0: https://github.com/google/fonts/tree/2c982e6bdf88fefbe9e34e78695d8e9e02d788ec/ofl/doto", "Engineering candidate; public distribution and physical acceptance not authorized by automated CI.") | Set-Content rappson-licences/CORRESPONDING-SOURCE.txt
+      - name: Package separate Smart FIELD bundle
+        shell: pwsh
+        run: |
+          $module = 'build-rappson/RappSonSmart_artefacts/Release/VST3/RappSon Smart.vst3'
+          $bin = Join-Path $module 'Contents/x86_64-win/RappSon Smart.vst3'
+          if (!(Test-Path $bin -PathType Leaf)) { throw 'SMART_BINARY_MISSING' }
+          New-Item -ItemType Directory -Force smart-field | Out-Null
+          Copy-Item $module 'smart-field/RappSon Smart.vst3' -Recurse
+          Copy-Item rappson-licences smart-field/licences -Recurse
+          $hash = (Get-FileHash $bin -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ((Get-FileHash 'smart-field/RappSon Smart.vst3/Contents/x86_64-win/RappSon Smart.vst3' -Algorithm SHA256).Hash.ToLowerInvariant() -ne $hash) { throw 'SMART_COPY_HASH_MISMATCH' }
+          @{sourceCommit=(git rev-parse HEAD).Trim();binarySha256=$hash;status='FIELD_TEST_ONLY';product='RappSon Smart';version='0.6.0'} | ConvertTo-Json | Set-Content smart-field/buildinfo.json
+          @('Install the complete RappSon Smart.vst3 bundle beside RappSon.vst3; do not overwrite the old plugin.', 'Separate component identity and state; create a new test Show, set key/scale manually, use 32ms Advanced first.', 'Do not use in a live show before physical approval. Full qualification is separate.', 'Profile selection applies on host reprepare. Fast12 is limited to supported F0 >=160 Hz.') | Set-Content smart-field/FIELD-README.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: rappson-smart-v060-win-x64-field
+          path: smart-field/
+          if-no-files-found: error
+      - name: Full focused native compile and component qualification
+        id: native_compile
+        shell: pwsh
+        run: |
+          cmake --build build-rappson --config Release --parallel 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ctest --test-dir build-rappson -C Release --output-on-failure --no-tests=error
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $meta = Get-Content smart-field/buildinfo.json -Raw | ConvertFrom-Json
+          $bin = 'build-rappson/RappSonSmart_artefacts/Release/VST3/RappSon Smart.vst3/Contents/x86_64-win/RappSon Smart.vst3'
+          if ((Get-FileHash $bin -Algorithm SHA256).Hash.ToLowerInvariant() -ne $meta.binarySha256) { throw 'FIELD_BINARY_CHANGED' }
+      - name: Actual loaded Smart VST3 qualification
+        id: native_host
+        shell: pwsh
+        run: |
+          $module = (Resolve-Path 'build-rappson/RappSonSmart_artefacts/Release/VST3/RappSon Smart.vst3').Path
+          $probe = (Get-Content build-rappson/smart-host-Release.path -Raw).Trim()
+          $receipt = Join-Path $env:GITHUB_WORKSPACE 'smart-host-receipt.txt'
+          & $probe $module $receipt
+          if ($LASTEXITCODE -ne 0 -or !(Test-Path $receipt)) { throw 'SMART_HOST_FAILED' }
+      - name: Independent pluginval compatibility gate
+        if: ${{ !cancelled() && steps.native_compile.outcome == 'success' }}
+        id: pluginval
+        shell: pwsh
+        timeout-minutes: 10
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'pluginval-v1.0.4.zip'
+          Invoke-WebRequest 'https://github.com/Tracktion/pluginval/releases/download/v1.0.4/pluginval_Windows.zip' -OutFile $zip
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'c08e61ce3b96db41636f8ec7e76f4c7e2c13ebdac7fa1b5a1f52b4f32ec715ab') { throw 'PLUGINVAL_HASH_MISMATCH' }
+          $dir = Join-Path $env:RUNNER_TEMP 'rappson-pluginval'
+          Expand-Archive $zip $dir
+          $exe = Get-ChildItem $dir -Filter pluginval.exe -Recurse | Select-Object -First 1
+          if (!$exe) { throw 'PLUGINVAL_EXECUTABLE_MISSING' }
+          $module = (Resolve-Path 'build-rappson/RappSonSmart_artefacts/Release/VST3/RappSon Smart.vst3').Path
+          $stdout = Join-Path $env:GITHUB_WORKSPACE 'pluginval-stdout.txt'
+          $stderr = Join-Path $env:GITHUB_WORKSPACE 'pluginval-stderr.txt'
+          $arguments = @('--strictness-level','5','--validate',('"' + $module + '"'))
+          $p = Start-Process -FilePath $exe.FullName -ArgumentList $arguments -Wait -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+          Get-Content $stdout
+          Get-Content $stderr
+          if ($p.ExitCode -ne 0) { throw "PLUGINVAL_FAILED $($p.ExitCode)" }
+          if (!(Select-String -Path $stdout -Pattern '\bSUCCESS\b|ALL TESTS PASSED' -Quiet)) { throw 'PLUGINVAL_VERDICT_MISSING' }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: rappson-pluginval-log
+          path: |
+            pluginval-stdout.txt
+            pluginval-stderr.txt
+          if-no-files-found: ignore
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        if: ${{ !cancelled() && steps.native_compile.outcome == 'success' }}
+        with:
+          repository: steinbergmedia/vst3sdk
+          ref: 3cdf9ca5d1f5b1b21e0a86832aa4abe55607bd96
+          submodules: recursive
+          path: sdk-validator
+          persist-credentials: false
+      - name: Official Steinberg SDK validator
+        id: sdk_validator
+        if: ${{ !cancelled() && steps.native_compile.outcome == 'success' }}
+        shell: pwsh
+        timeout-minutes: 15
+        run: |
+          if ((git -C sdk-validator rev-parse HEAD).Trim() -ne '3cdf9ca5d1f5b1b21e0a86832aa4abe55607bd96') { throw 'SDK_SHA_MISMATCH' }
+          New-Item -ItemType Directory -Force rappson-sdk-evidence | Out-Null
+          git -C sdk-validator submodule status --recursive | Set-Content rappson-sdk-evidence/sdk-submodules.txt
+          cmake -S sdk-validator -B sdk-validator-build -G "Visual Studio 17 2022" -A x64 -DSMTG_ENABLE_VSTGUI_SUPPORT=OFF -DSMTG_ENABLE_VST3_PLUGIN_EXAMPLES=OFF -DSMTG_ENABLE_VST3_HOSTING_EXAMPLES=ON -DSMTG_CREATE_PLUGIN_LINK=OFF
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build sdk-validator-build --config Release --target validator --parallel 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $exe = @(Get-ChildItem sdk-validator-build -Recurse -File -Filter validator.exe)
+          if ($exe.Count -ne 1) { throw 'VALIDATOR_NOT_UNIQUE' }
+          $module = (Resolve-Path 'build-rappson/RappSonSmart_artefacts/Release/VST3/RappSon Smart.vst3').Path
+          $stdout = Join-Path $env:GITHUB_WORKSPACE 'rappson-sdk-evidence/validator-stdout.txt'
+          $stderr = Join-Path $env:GITHUB_WORKSPACE 'rappson-sdk-evidence/validator-stderr.txt'
+          $p = Start-Process -FilePath $exe[0].FullName -ArgumentList @(('"' + $module + '"')) -Wait -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+          Get-Content $stdout
+          Get-Content $stderr
+          $raw = Get-Content $stdout -Raw
+          $result = [regex]::Matches($raw,'Result:\s+(\d+) tests passed,\s+(\d+) tests failed')
+          if ($p.ExitCode -ne 0 -or $result.Count -eq 0) { throw "SDK_VALIDATOR_FAILED_OR_NO_VERDICT $($p.ExitCode)" }
+          $passed = 0
+          foreach ($row in $result) {
+            $passed += [int]$row.Groups[1].Value
+            if ([int]$row.Groups[2].Value -ne 0) { throw 'SDK_VALIDATOR_TEST_FAILURE' }
+          }
+          if ($passed -le 0) { throw 'SDK_VALIDATOR_ZERO_TESTS' }
+          if ($raw -notmatch 'Programlist\s+000\s*\(id=\d+\):\s+"Factory Presets"\s*\(1 programs\)' -or $raw -notmatch 'Programlist\s+000->Program\s+000:\s*"Default"') { throw 'SDK_SINGLETON_PROGRAM_CONTRACT_MISMATCH' }
+          $bin = Join-Path $module 'Contents/x86_64-win/RappSon Smart.vst3'
+          $hash = (Get-FileHash $bin -Algorithm SHA256).Hash.ToLowerInvariant()
+          $meta = Get-Content 'smart-field/buildinfo.json' -Raw | ConvertFrom-Json
+          if ($meta.binarySha256 -ne $hash -or $meta.sourceCommit -ne (git rev-parse HEAD).Trim()) { throw 'CANDIDATE_PROVENANCE_CHANGED' }
+          @{candidateSource=$meta.sourceCommit;binarySha256=$hash;sdkCommit='3cdf9ca5d1f5b1b21e0a86832aa4abe55607bd96';testsPassed=$passed;testsFailed=0;hostProgramName='Default';hostProgramCount=1;status='PASS'} | ConvertTo-Json | Set-Content rappson-sdk-evidence/sdk-receipt.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: rappson-steinberg-sdk-validation
+          path: rappson-sdk-evidence/
+          if-no-files-found: ignore
+      - name: Publish fully automated qualified Smart bundle
+        if: ${{ !cancelled() && steps.native_compile.outcome == 'success' && steps.native_host.outcome == 'success' && steps.pluginval.outcome == 'success' && steps.sdk_validator.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          $meta = Get-Content smart-field/buildinfo.json -Raw | ConvertFrom-Json
+          $meta.status='AUTOMATED_HOST_PLUGINVAL_SDK_QUALIFIED'
+          $meta | ConvertTo-Json | Set-Content smart-field/buildinfo.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ !cancelled() && steps.native_compile.outcome == 'success' && steps.native_host.outcome == 'success' && steps.pluginval.outcome == 'success' && steps.sdk_validator.outcome == 'success' }}
+        with:
+          name: rappson-smart-v060-win-x64-qualified
+          path: |
+            smart-field/
+            smart-host-receipt.txt
+            pluginval-stdout.txt
+            pluginval-stderr.txt
+            rappson-sdk-evidence/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: failure()
+        with:
+          name: rappson-smart-native-failure
+          path: |
+            build-rappson/Testing/Temporary/LastTest.log
+            smart-host-receipt.txt
+          if-no-files-found: ignore

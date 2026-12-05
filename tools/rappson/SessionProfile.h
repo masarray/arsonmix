@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
-#include "PresetState.h"
+#include "SmartState.h"
 #include <atomic>
 
 namespace rappson {
@@ -20,6 +20,7 @@ inline constexpr std::array<const char*,8> sessionProfileNames{{
 inline constexpr bool validProfile(unsigned id) noexcept {return id<sessionProfiles.size();}
 class ProfileSelection final {
 public:
+    explicit ProfileSelection(unsigned initial=0)noexcept:requested_(validProfile(initial)?initial:0){}
     unsigned requested() const noexcept {return requested_.load();}
     int active() const noexcept {return active_.load();}
     bool request(unsigned id) noexcept {
@@ -51,5 +52,16 @@ inline bool decodeSession(std::string_view text,Snapshot& s,unsigned& profile){
     Snapshot candidate{};
     if(!decodeSnapshot(text,candidate))return false;
     s=candidate;profile=id;return true;
+}
+inline std::string encodeSmartSession(const Snapshot& s,unsigned id){
+    if(!validSmartProfile(id)||!validSmartSnapshot(s))return {};
+    return "RAPPSON_SMART_SESSION_1\n"+encodeSession(s,id);
+}
+inline bool decodeSmartSession(std::string_view text,Snapshot& s,unsigned& id){
+    constexpr std::string_view prefix="RAPPSON_SMART_SESSION_1\n";
+    if(text.size()>16384||!text.starts_with(prefix))return false;
+    Snapshot next{};unsigned p=0;
+    if(!decodeSession(text.substr(prefix.size()),next,p)||!validSmartProfile(p)||!validSmartSnapshot(next))return false;
+    s=next;id=p;return true;
 }
 }
