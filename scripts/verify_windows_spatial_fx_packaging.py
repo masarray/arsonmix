@@ -67,8 +67,19 @@ def require_spatial_products(cache: bytes, executable: bytes, scenes: dict[str, 
     }
 
 
+def rappson_configured(cache: bytes) -> bool:
+    """Read the exact configured option; reject duplicate or ambiguous values."""
+    lines = cache.decode("utf-8-sig", errors="strict").splitlines()
+    matches = [line for line in lines if line.startswith(RAPPSON_FLAG + ":")]
+    if not matches or matches == [f"{RAPPSON_FLAG}:BOOL=OFF"]:
+        return False
+    if matches == [f"{RAPPSON_FLAG}:BOOL=ON"]:
+        return True
+    raise ValueError("RAPPSON_FEATURE_CONFIG_AMBIGUOUS")
+
+
 def require_rappson_product(cache: bytes, executable: bytes, fonts: tuple[bytes, ...]) -> None:
-    """Private FIELD: attest native catalog and actual embedded font bytes."""
+    """Attest native catalog and exact embedded font bytes in any build profile."""
     lines = cache.decode("utf-8-sig", errors="strict").splitlines()
     if [line for line in lines if line.startswith(RAPPSON_FLAG + ":")] != [f"{RAPPSON_FLAG}:BOOL=ON"]:
         raise ValueError("RAPPSON_FIELD_FEATURE_DISABLED_OR_UNVERIFIED")
@@ -96,9 +107,14 @@ def main(argv: list[str] | None = None) -> int:
         cache = (args.build_dir / "CMakeCache.txt").read_bytes()
         executable = args.exe.read_bytes()
         result = require_spatial_products(cache, executable, scenes)
-        if args.require_rappson:
+        configured = rappson_configured(cache)
+        if args.require_rappson or configured:
             require_rappson_product(cache, executable, tuple(path.read_bytes() for path in RAPPSON_FONTS))
-            print("RAPPSON_NATIVE_FIELD_BINARY_PASS catalog=armix.builtin.rappson.v1 fonts=Inter,Doto")
+            print("RAPPSON_NATIVE_BINARY_PASS catalog=armix.builtin.rappson.v1 fonts=Inter,Doto")
+            if os.environ.get("FIELD_PREVIEW") == "true":
+                print("RAPPSON_NATIVE_FIELD_BINARY_PASS catalog=armix.builtin.rappson.v1 fonts=Inter,Doto")
+        elif any(marker in executable for marker in RAPPSON_MARKERS[1:]):
+            raise ValueError("RAPPSON_NATIVE_CATALOG_WITHOUT_CONFIGURED_FEATURE")
     except (OSError, UnicodeDecodeError, ValueError) as error:
         print(f"WINDOWS_SPATIAL_PRODUCT_FAT_REJECTED: {error}", file=sys.stderr)
         return 1
