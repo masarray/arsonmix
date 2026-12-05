@@ -192,6 +192,7 @@ int main(int argc,char** argv) {
                 if(argc==2&&std::strcmp(argv[1],"--singer")==0)x.setVoicing(5);
                 if(argc==2&&std::strcmp(argv[1],"--angelic")==0)x.setVoicing(6);
                 if(argc==2&&std::strcmp(argv[1],"--coherent")==0)x.setVoicing(7);
+                if(argc==2&&std::strcmp(argv[1],"--fresh")==0)x.setVoicing(8);
 #endif
 #endif
 #endif
