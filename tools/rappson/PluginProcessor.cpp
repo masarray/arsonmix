@@ -20,7 +20,9 @@ public:
     int getNumPrograms()override{return 1;}
     int getCurrentProgram()override{return 0;}
     void setCurrentProgram(int)override{}
-    const juce::String getProgramName(int)override{return {};}
+    // JUCE exposes this single host program through VST3 IUnitInfo. It must
+    // have a name; actual factory/user preset selection remains editor-owned.
+    const juce::String getProgramName(int index)override{return index==0?juce::String("Default"):juce::String{};}
     void changeProgramName(int,const juce::String&)override{}
     bool hasEditor()const override{return true;}
     juce::AudioProcessorParameter* getBypassParameter()const override{return port_.parameter(Param::bypass);}

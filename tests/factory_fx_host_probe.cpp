@@ -262,6 +262,10 @@ bool qualifyGraph(std::unique_ptr<juce::AudioPluginInstance> first,
 // RappSon-specific binary contract. The generic factory graph probe below
 // remains unchanged for its original four products.
 bool qualifyRappSon(juce::AudioPluginInstance& p,juce::AudioPluginInstance& other,juce::DynamicObject& receipt){
+    if(p.getNumPrograms()!=1||p.getProgramName(0).trim().isEmpty()){
+        std::cerr<<"RAPPSON_HOST_PROGRAM_CONTRACT_FAIL"<<std::endl;return false;
+    }
+    receipt.setProperty("rappsonHostProgramName",p.getProgramName(0));
     const auto reject=[](int line){std::cerr<<"RAPPSON_BINARY_CONTRACT_FAIL line="<<line<<std::endl;return false;};
     const auto setNamed=[&](const char* name,float v){return set(findParam(p,name),v);};
     if(!setNamed("global.bypass",1.f))return reject(__LINE__);

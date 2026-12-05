@@ -46,7 +46,7 @@ jobs:
           if-no-files-found: error
   native:
     runs-on: windows-2022
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -165,15 +165,76 @@ jobs:
             pluginval-stdout.txt
             pluginval-stderr.txt
           if-no-files-found: ignore
+      - name: Stage corresponding-source and third-party licence notices
+        if: ${{ !cancelled() && steps.native_compile.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force rappson-licences | Out-Null
+          Copy-Item LICENSE rappson-licences/AGPL-3.0.txt
+          Copy-Item LICENSE-NOTICE.txt rappson-licences/ArSonMix-notice.txt
+          Copy-Item third_party/JUCE/LICENSE.md rappson-licences/JUCE-LICENSE.md
+          Copy-Item third_party/JUCE/modules/juce_audio_processors_headless/format_types/VST3_SDK/LICENSE.txt rappson-licences/VST3-MIT.txt
+          Copy-Item rappson-assets/OFL.txt rappson-licences/DigitalNumbers-OFL.txt
+          $sha = (git rev-parse HEAD).Trim()
+          @("Corresponding source: https://github.com/masarray/arsonmix/tree/$sha", "Build: tools/rappson/CMakeLists.txt and .github/workflows/rappson-isolated.yml", "JUCE modules pinned: https://github.com/juce-framework/JUCE/tree/91ad83ae34a81e0833b1a2b0866f54846370ae53", "Digital Numbers: https://github.com/google/fonts/tree/e860dd8502bff9c68f345ed29e82fe929038f4d6/ofl/digitalnumbers", "Engineering candidate; public distribution and physical acceptance not authorized by automated CI.") | Set-Content rappson-licences/CORRESPONDING-SOURCE.txt
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        if: ${{ !cancelled() && steps.native_compile.outcome == 'success' }}
+        with:
+          repository: steinbergmedia/vst3sdk
+          ref: 3cdf9ca5d1f5b1b21e0a86832aa4abe55607bd96
+          submodules: recursive
+          path: sdk-validator
+          persist-credentials: false
+      - name: Official Steinberg SDK validator
+        id: sdk_validator
+        if: ${{ !cancelled() && steps.native_compile.outcome == 'success' }}
+        shell: pwsh
+        timeout-minutes: 15
+        run: |
+          if ((git -C sdk-validator rev-parse HEAD).Trim() -ne '3cdf9ca5d1f5b1b21e0a86832aa4abe55607bd96') { throw 'SDK_SHA_MISMATCH' }
+          New-Item -ItemType Directory -Force rappson-sdk-evidence | Out-Null
+          git -C sdk-validator submodule status --recursive | Set-Content rappson-sdk-evidence/sdk-submodules.txt
+          cmake -S sdk-validator -B sdk-validator-build -G "Visual Studio 17 2022" -A x64 -DSMTG_ENABLE_VSTGUI_SUPPORT=OFF -DSMTG_ENABLE_VST3_PLUGIN_EXAMPLES=OFF -DSMTG_ENABLE_VST3_HOSTING_EXAMPLES=ON -DSMTG_CREATE_PLUGIN_LINK=OFF
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build sdk-validator-build --config Release --target validator --parallel 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $exe = @(Get-ChildItem sdk-validator-build -Recurse -File -Filter validator.exe)
+          if ($exe.Count -ne 1) { throw 'VALIDATOR_NOT_UNIQUE' }
+          $module = (Resolve-Path 'build-rappson/RappSon_artefacts/Release/VST3/RappSon.vst3').Path
+          $stdout = Join-Path $env:GITHUB_WORKSPACE 'rappson-sdk-evidence/validator-stdout.txt'
+          $stderr = Join-Path $env:GITHUB_WORKSPACE 'rappson-sdk-evidence/validator-stderr.txt'
+          $p = Start-Process -FilePath $exe[0].FullName -ArgumentList @(('"' + $module + '"')) -Wait -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+          Get-Content $stdout
+          Get-Content $stderr
+          $raw = Get-Content $stdout -Raw
+          $result = [regex]::Matches($raw,'Result:\s+(\d+) tests passed,\s+(\d+) tests failed')
+          if ($p.ExitCode -ne 0 -or $result.Count -eq 0) { throw "SDK_VALIDATOR_FAILED_OR_NO_VERDICT $($p.ExitCode)" }
+          $passed = 0
+          foreach ($row in $result) {
+            $passed += [int]$row.Groups[1].Value
+            if ([int]$row.Groups[2].Value -ne 0) { throw 'SDK_VALIDATOR_TEST_FAILURE' }
+          }
+          if ($passed -le 0) { throw 'SDK_VALIDATOR_ZERO_TESTS' }
+          $bin = Join-Path $module 'Contents/x86_64-win/RappSon.vst3'
+          $hash = (Get-FileHash $bin -Algorithm SHA256).Hash.ToLowerInvariant()
+          $meta = Get-Content 'rappson-candidate/buildinfo.json' -Raw | ConvertFrom-Json
+          if ($meta.binarySha256 -ne $hash -or $meta.sourceCommit -ne (git rev-parse HEAD).Trim()) { throw 'CANDIDATE_PROVENANCE_CHANGED' }
+          @{candidateSource=$meta.sourceCommit;binarySha256=$hash;sdkCommit='3cdf9ca5d1f5b1b21e0a86832aa4abe55607bd96';testsPassed=$passed;testsFailed=0;status='PASS'} | ConvertTo-Json | Set-Content rappson-sdk-evidence/sdk-receipt.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: rappson-steinberg-sdk-validation
+          path: rappson-sdk-evidence/
+          if-no-files-found: ignore
       - name: Record binary admission verdict
-        if: ${{ !cancelled() && steps.native_host.outcome == 'success' && steps.pluginval.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.native_host.outcome == 'success' && steps.pluginval.outcome == 'success' && steps.sdk_validator.outcome == 'success' }}
         shell: pwsh
         run: |
           $file = 'rappson-candidate/buildinfo.json'
           $info = Get-Content $file -Raw | ConvertFrom-Json
-          $info.status = 'AUTOMATED_HOST_AND_PLUGINVAL_QUALIFIED'
+          $info.status = 'AUTOMATED_HOST_PLUGINVAL_SDK_QUALIFIED'
           $info | ConvertTo-Json | Set-Content $file
-      - if: ${{ !cancelled() && steps.native_host.outcome == 'success' && steps.pluginval.outcome == 'success' }}
+      - if: ${{ !cancelled() && steps.native_host.outcome == 'success' && steps.pluginval.outcome == 'success' && steps.sdk_validator.outcome == 'success' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: rappson-vst3-windows-x64-qualified
@@ -184,4 +245,6 @@ jobs:
             rappson-candidate/buildinfo.json
             pluginval-stdout.txt
             pluginval-stderr.txt
+            rappson-sdk-evidence/
+            rappson-licences/
           if-no-files-found: error
