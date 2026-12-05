@@ -66,10 +66,12 @@ def main():
         + "\nAudition files are trimmed/resampled/peak-normalized or OPTIC-processed and RMS-matched derivatives. No endorsement implied.\n", encoding="utf-8")
     raw=work/"input.f32"; wet=work/"output.f32"
     rng=random.Random(1076)
-    with (evidence/"recorded.csv").open("w", newline="", encoding="utf-8") as f, (evidence/"blind-key.csv").open("w", newline="", encoding="utf-8") as key:
+    with (evidence/"recorded.csv").open("w", newline="", encoding="utf-8") as f, (evidence/"blind-key.csv").open("w", newline="", encoding="utf-8") as key, (evidence/"pitch-pcm.csv").open("w", newline="", encoding="utf-8") as pitch:
         out=csv.writer(f); mapping=csv.writer(key)
         out.writerow(["clip","source_hash","preset","profile","rate","aligned_delay","input_rms","output_rms","peak","delta_rms_ratio","correlation","tracked_fraction","accepted_fits","wall_ratio","p99_budget","max_budget"])
         mapping.writerow(["file","clip","preset","profile"])
+        pitch_writer=csv.writer(pitch)
+        pitch_writer.writerow(["clip","preset","profile","voiced_input_frames","target_within_100c","dry_within_100c","unresolved_output","median_abs_target_error_cents"])
         for name in [*SPEECH,"f1_long_straight_a.wav","f1_long_straight_i.wav","m1_long_straight_a.wav","m2_long_straight_i.wav"]:
             if name in SPEECH:
                 file,digest,_=SPEECH[name]; source=work/file
@@ -88,7 +90,8 @@ def main():
             recordings=[("dry","dry",dry)]
             for i,p in tasks:
                 result=subprocess.run([exe,str(raw),str(RATE),str(i),str(p),str(wet)],check=True,text=True,capture_output=True,timeout=30)
-                row=result.stdout.strip().split(",")
+                lines=result.stdout.strip().splitlines()
+                row=lines[0].split(",")
                 if len(row)!=15 or row[0]!="recorded":
                     raise RuntimeError("invalid renderer evidence")
                 if int(row[4])!=(1920,1152,480)[p]:
@@ -97,7 +100,20 @@ def main():
                 if len(pcm)!=len(dry) or not all(math.isfinite(x) for x in pcm):
                     raise RuntimeError("invalid rendered audio")
                 out.writerow([name,digest,*row[1:]]);f.flush()
-                print(name+","+result.stdout.strip(),flush=True)
+                print(name+","+lines[0],flush=True)
+                if i in (0,1,12):
+                    if len(lines)!=2:
+                        raise RuntimeError("missing independent PCM pitch diagnostic")
+                    values=lines[1].split(",")
+                    if len(values)!=8 or values[0]!="pitch_pcm" or values[1:3]!=row[1:3]:
+                        raise RuntimeError("invalid independent PCM pitch evidence")
+                    voiced,target,original,unresolved=map(int,values[3:7])
+                    if voiced<=0 or max(target,original,unresolved)>voiced:
+                        raise RuntimeError("invalid pitch frame counts")
+                    pitch_writer.writerow([name,*values[1:]]);pitch.flush()
+                    print(name+","+lines[1],flush=True)
+                elif len(lines)!=1:
+                    raise RuntimeError("unexpected renderer evidence")
                 # Only signature and extreme voice A/B/C plus all speech voices.
                 recordings.append((row[1],str(p),pcm))
             # A single common RMS target, lowered when any sample would clip.
