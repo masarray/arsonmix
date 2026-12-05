@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <array>
+#include <atomic>
 
 class RuntimeFixture final : public juce::AudioProcessor {
 public:
@@ -34,6 +35,7 @@ public:
             if(b.getSample(0,0)==.9375f)for(;;)std::this_thread::sleep_for(std::chrono::seconds(1));
             if(b.getSample(0,0)==-.9375f)std::_Exit(79);
             if(b.getSample(0,0)==.8125f)std::this_thread::sleep_for(std::chrono::milliseconds(80));
+            if(b.getSample(0,0)==.78125f)delayNextEditor_.store(true,std::memory_order_release);
         }
         const auto gain=gain_->get();
         // Test-only mode switch using the existing persisted gain parameter.
@@ -59,7 +61,12 @@ public:
     const juce::String getProgramName(int) override{return {};}
     void changeProgramName(int,const juce::String&) override{}
     bool hasEditor() const override{return true;}
-    juce::AudioProcessorEditor* createEditor() override{return new juce::GenericAudioProcessorEditor(*this);}
+    juce::AudioProcessorEditor* createEditor() override{
+        // Fail only the editor-open deadline; the vendor DSP keeps returning.
+        if(delayNextEditor_.exchange(false,std::memory_order_acq_rel))
+            std::this_thread::sleep_for(std::chrono::seconds(17));
+        return new juce::GenericAudioProcessorEditor(*this);
+    }
     void getStateInformation(juce::MemoryBlock& out) override{
         juce::MemoryOutputStream stream(out,false);stream.writeFloat(gain_->get());
         stream.writeFloat(azimuth_->get());stream.writeFloat(distance_->get());stream.writeFloat(elevation_->get());stream.writeInt(mode_->getIndex());
@@ -87,6 +94,7 @@ private:
     static constexpr std::size_t delayFrames=16;
     std::array<std::array<float,delayFrames>,2> delay_{};
     std::size_t cursor_=0;
+    std::atomic<bool> delayNextEditor_{false};
     juce::AudioParameterFloat *gain_=nullptr,*azimuth_=nullptr,*distance_=nullptr,*elevation_=nullptr;
     juce::AudioParameterChoice* mode_=nullptr;
 };

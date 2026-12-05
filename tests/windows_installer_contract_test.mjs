@@ -838,3 +838,45 @@ test('FactoryFX installation proves native discovery using the same verified ins
   assert.match(build,/Assert-InstalledFactoryFx "fresh-install"\s+\$factoryFxScanCount=Test-InstalledFactoryFxScanner \$installedExe/);
   assert.match(build,/factoryFxInstalledScanCount=\$factoryFxScanCount/);
 });
+
+test('M9 installer FAT pins the authentic Alpha .34 bridge before either installer runs', () => {
+  const real = read('scripts/test_two_genuine_inno_releases_windows.ps1');
+  assert.match(real, /\$candidateTag=if\(\$M9Beta\)\{'v0\.5\.0-beta\.1'\}/);
+  assert.match(real, /\$candidateRef="releases\/alpha\/\$candidateTag"/);
+  assert.match(real, /\$env:GITHUB_REF_NAME -cne \$candidateRef/);
+  assert.match(real, /if\(\$QualificationOnly\)\{\s*if\(-not \$M9Beta -or \$env:ARMIX_RELEASE_TAG\)/);
+  assert.match(real, /\$candidateRef='qualification\/m9-beta-windows-rc'/);
+  assert.match(real, /\$env:GITHUB_REPOSITORY -cne \$repo/);
+  assert.match(real, /tag='v0\.5\.0-alpha\.34';sha='58188e19ea63894cc78ead0b3be1539c59be418f'/);
+  assert.match(real, /\$candidateReceipt\.sourceCommit -cne \$CandidateSource/);
+  assert.match(real, /\$candidateReceipt\.installerSha256 -cne \(Get-FileHash/);
+  assert.match(real, /--source-ref "refs\/heads\/releases\/alpha\/\$tag" --source-digest \$item\.sha --signer-digest \$item\.sha --deny-self-hosted-runners/);
+  const attested = real.indexOf('& gh attestation verify');
+  const initial = real.indexOf('Run-Silent $downloaded[0].installer "$baselineTag initial"');
+  const upgrade = real.indexOf('Verify-Installed $CandidateSource "$candidateLabel upgrade"');
+  const policy = real.indexOf('ARSONMIX_UNIFIED_UPDATE_POLICY_PASS');
+  const rollback = real.indexOf('Verify-Installed $downloaded[0].sha "$baselineTag rollback"');
+  assert.ok(attested >= 0 && attested < initial && initial < upgrade && upgrade < policy && policy < rollback);
+  assert.match(real, /if\(\$bridge\)\{Join-Path \$env:APPDATA 'AR-MIX-Studio'\}/);
+  assert.match(real, /M9_GENUINE_34_UPGRADE_PASS/);
+  assert.match(real, /M9_GENUINE_34_ROLLBACK_PASS/);
+});
+
+test('owner RC uses Beta.0 privately, without enabling publishing or weakening gates', () => {
+  const cmake = read('CMakeLists.txt');
+  const installer = read('scripts/build_verify_windows_installer.ps1');
+  const workflow = read('.github/workflows/m9-integrated-release-readiness.yml');
+  const job = workflow.split('  beta-windows-preflight:')[1];
+  const sealer = read('scripts/seal_m9_owner_rc.ps1');
+  assert.match(cmake, /if\(ARMIX_M9_PRIVATE_RC\)\s*if\(NOT ARMIX_M9_BETA_QUALIFICATION OR ARMIX_RELEASE_TAG/);
+  assert.match(cmake, /set\(ARMIX_APP_VERSION "\${PROJECT_VERSION}-beta\.0"\)/);
+  assert.match(installer, /ARMIX_M9_RC_APP_VERSION:INTERNAL=\(0\\\.5\\\.0-beta\\\.0\)/);
+  assert.match(installer, /\$env:GITHUB_SHA -cne \$sha -or \$env:ARMIX_RELEASE_TAG/);
+  assert.match(job, /-DBUILD_TESTING=ON -DARMIX_M9_PRIVATE_RC=ON/);
+  assert.match(job, /ctest --test-dir build -C Release --output-on-failure --no-tests=error/);
+  assert.match(job, /M9-Owner-RC\.cms/);
+  assert.doesNotMatch(job.split('actions/upload-artifact')[1], /(?:\.exe|\.zip|dist\/\*)/);
+  assert.doesNotMatch(job, /(?:gh release|contents: write|attestations: write)/);
+  assert.match(sealer, /m9-owner-field-recipient\.cer\.b64/);
+  assert.match(sealer, /\$sealed\.Encrypt/);
+});

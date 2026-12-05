@@ -145,6 +145,7 @@ public:
 
     bool exportTo(const juce::File& file,Completion completion,const juce::var& soundPadBank={}) {
         auto doc=workspace_.document();
+        doc.savedMs=juce::Time::currentTimeMillis(); // this portable export, not the older internal checkpoint
         if(!soundPadBank.isVoid())doc.soundPadBank=soundPadBank;
         return !readOnly_ && worker_.save(studio_,std::move(doc),
             workspace_.states(),std::move(completion),file);

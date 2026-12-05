@@ -93,8 +93,13 @@ test("release spatial verifier changes require both real native and release chec
        path+" must not bypass product-integrity checks");
   }
 });
-test("native changes fail closed until quick and exact-head Windows qualification",()=>{
-  const lanes=requiredLanes(["src/NativeLogicalMixerWorkspace.h","tests/native_mixer_session_store_test.cpp"]);
+test("explicit binary qualification retains exact-head Windows; routine source only requires quick",()=>{
+  const files=["src/NativeLogicalMixerWorkspace.h","tests/native_mixer_session_store_test.cpp"];
+  const lanes=requiredLanes(files,{fullQualification:true});
+  const source=requiredLanes(files);
+  assert.equal(source.nativeFull,false);
+  assert.equal(evaluate(source,{},{}).state,"pending");
+  assert.equal(evaluate(source,{native:automatic(10,"p1-windows.yml")},{10:[job(names.native)]}).state,"success");
   assert.equal(lanes.nativeFast,true);
   assert.equal(lanes.nativeFull,true);
   assert.equal(lanes.uiFast,false);
@@ -114,7 +119,7 @@ test("native changes fail closed until quick and exact-head Windows qualificatio
   assert.equal(result.state,"failure");
 });
 test("approved FAT Windows run fulfills the native CTest lane without duplicate NATIVE",()=>{
-  const lanes=requiredLanes(["src/LiveAudioEngine.h"]);
+  const lanes=requiredLanes(["src/LiveAudioEngine.h"],{fullQualification:true});
   const fast=automatic(10,"p1-windows.yml");
   const fat=dispatched(13,"p1-windows.yml");
   fat.display_title="ArSonMix FAT PR"+number+" "+sha;
@@ -126,7 +131,8 @@ test("approved FAT Windows run fulfills the native CTest lane without duplicate 
      14:[job("Security regression / native ASan UBSan fuzz and release contracts")]}).state,"success");
 });
 test("GUI bridge requires both fast native and full Chromium, not Windows CTest",()=>{
-  const lanes=requiredLanes(["web/approved-native-bridge.js"]);
+  const lanes=requiredLanes(["web/approved-native-bridge.js"],{fullQualification:true});
+  assert.equal(requiredLanes(["web/approved-native-bridge.js"]).uiFull,false);
   assert.equal(lanes.nativeFast,true);
   assert.equal(lanes.nativeFull,false);
   assert.equal(lanes.uiFast,true);
@@ -168,7 +174,7 @@ test("old head SHA, wrong PR and untrusted workflow source cannot qualify",()=>{
   assert.equal(found.fullWin,undefined);
 });
 test("fresh run is pending; cancelled or skipped jobs fail closed",()=>{
-  const lanes=requiredLanes(["web/styles.css"]);
+  const lanes=requiredLanes(["web/styles.css"],{fullQualification:true});
   const fast=automatic(20,"ui-smoke.yml");
   const full=dispatched(30,"ui-smoke.yml");
   full.status="in_progress";full.conclusion=null;
@@ -193,7 +199,7 @@ test("only server event identifiers drive PR reconciliation",()=>{
 });
 test("status publication is exact-head and uses deterministic scoped checks",async()=>{
   const writes=[];
-  const pr={state:"open",changed_files:1,base:{ref:"main",repo:{full_name:repo}},
+  const pr={state:"open",created_at:"2026-11-26T11:36:11Z",changed_files:1,base:{ref:"main",repo:{full_name:repo}},
     head:{sha,repo:{full_name:"contributor/fork"}}};
   const runs=[automatic(10,"p1-windows.yml"),dispatched(12,"p1-windows.yml")];
   const api=async(path,method,payload)=>{
@@ -279,7 +285,7 @@ test("Security regression requires exact-head run and actual successful job",()=
 test("large PR inventory reads all 713 files; late security path gates merge",async()=>{
   const rows=Array.from({length:712},(_,i)=>file("docs/page-"+i+".md"));
   rows.push(file("src/StudioBackup.h"));
-  const pr={state:"open",changed_files:rows.length,base:{ref:"main",sha:"b".repeat(40),repo:{full_name:repo}},head:{sha}};
+  const pr={state:"open",created_at:"2026-11-26T11:36:11Z",changed_files:rows.length,base:{ref:"main",sha:"b".repeat(40),repo:{full_name:repo}},head:{sha}};
   const writes=[],pages=[];
   const api=async(path,method,payload)=>{
     if(path==="/pulls/753")return pr;
@@ -345,7 +351,7 @@ test("reconciliation repairs missed completion without new CI, duplicate status 
   const foreign={...ready,number:756,base:{...ready.base,repo:{full_name:"other/repo"}}};
   const fast=automatic(20,"ui-smoke.yml"),full=dispatched(30,"ui-smoke.yml");
   const target_url="https://github.com/"+repo+"/pull/"+number+"/checks";
-  let previous={context,state:"pending",description:"uiFull: not dispatched",target_url};
+  let previous={context,state:"pending",description:"uiFast: running",target_url};
   const writes=[];
   const api=async(path,method,payload)=>{
     if(path.startsWith("/pulls?state=open&base=main&"))return [ready,draft,closed,foreign];
@@ -367,7 +373,7 @@ test("reconciliation repairs missed completion without new CI, duplicate status 
   assert.equal(again[0].kind,"unchanged");
   assert.equal(writes.length,1);
   // Do not preserve stale green when latest qualifying run is cancelled.
-  full.conclusion="cancelled";
+  fast.conclusion="cancelled";
   const retry=await reconcileOpenPullRequests(repo,api);
   assert.equal(retry[0].state,"failure");
   assert.equal(writes.length,2);
@@ -393,4 +399,40 @@ test("manual reconciliation requires a safe positive integer PR number",()=>{
   assert.equal(manualPrNumber({inputs:{pr_number:"1016"}}),1016);
   for(const value of ["",0,-1,"1/2","1e3","01","9007199254740992",null])
     assert.throws(()=>manualPrNumber({inputs:{pr_number:value}}),/INVALID_MANUAL_PR_NUMBER/);
+});
+
+test("source publisher ignores cancelled optional Windows run, never scans dispatch history",async()=>{
+  const pr={state:"open",changed_files:1,base:{ref:"main",sha:"b".repeat(40),repo:{full_name:repo}},head:{sha}};
+  const fast=automatic(10,"p1-windows.yml");
+  const cancelled=dispatched(42,"p1-windows.yml");
+  cancelled.conclusion="cancelled";
+  const writes=[];
+  const api=async(path,method,payload)=>{
+    if(path==="/pulls/753")return pr;
+    if(path.startsWith("/pulls/753/files?"))return [file("tests/factory_fx_host_probe.cpp")];
+    if(path.startsWith("/actions/runs?"))return {workflow_runs:[fast,cancelled]};
+    if(path.startsWith("/actions/runs/10/jobs?"))return {jobs:[job(names.native)]};
+    if(path==="/statuses/"+sha&&method==="POST"){writes.push(payload);return {};}
+    throw Error("Unexpected optional qualification API "+path);
+  };
+  assert.equal((await refreshOne(repo,number,api)).state,"success");
+  assert.equal(writes.length,1);
+});
+test("job registration is pending; completed missing jobs still fail closed",()=>{
+  const lanes=requiredLanes(["src/Example.h"]);
+  const run=automatic(10,"p1-windows.yml");
+  run.status="in_progress";
+  assert.equal(evaluate(lanes,{native:run},{10:[]}).state,"pending");
+  run.status="completed";
+  assert.equal(evaluate(lanes,{native:run},{10:[]}).state,"failure");
+});
+
+
+test("vendored Reverb-Sis DSP and its benchmark cannot escape the native fast gate",()=>{
+  for(const path of ["third_party/arsonverb/src/Reverb.cpp","third_party/arsonverb/src/dsp/Primitives.hpp","scripts/benchmark_reverb_sis_ab.py"]){
+    const lanes=requiredLanes([path]);
+    assert.equal(lanes.nativeFast,true,path);
+    assert.equal(lanes.nativeFull,false,path);
+    assert.equal(evaluate(lanes,{},{}).state,"pending");
+  }
 });

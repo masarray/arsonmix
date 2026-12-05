@@ -409,9 +409,14 @@ test('INT-1B rejects missed/unknown data rather than counting missing as zero',(
 test("P11 render timing covers final output publication and flags incomplete sampling",()=>{
   // A split ASIO singer monitor is a physical render, but STREAM alone
   // is not evidence of armed physical hardware output. Verify both sinks.
-  assert.match(engine,/const bool wroteMain=outputGate\.hardware&&routed&&!splitMain&&nativeMain\[0\]&&nativeMain\[1\];/);
-  assert.match(engine,/const bool wroteMonitor=splitMain&&outputGate\.hardware&&routed&&nativeMonitor\[0\]&&nativeMonitor\[1\];/);
-  assert.match(engine,/if\(wroteMonitor\)\{[\s\S]*?publishDriverBufferPeaks\(l,r\);\s*\}else publishDriverBufferPeaks\(wroteMain\?audibleLeft:0\.f,wroteMain\?audibleRight:0\.f\);\s*const auto pressureRevision=nativePcm&&\(wroteMain\|\|wroteMonitor\)&&!cycle\.fadeIn&&!cycle\.fadeOut&&\s*routedFxMove==0&&!probePermit&&patchFade\.phase==armix::mixer::BusPatchEnvelope::idle\?\s*dryRoutingLab_\.renderedNativeRevision\(\):0;[\s\S]*?busPatchEnvelope_\.acknowledge\(patchFade\);\s*recordRenderTiming\(beginUs,periodUs,outputLease\.epoch,pressureRevision,nativePcm&&routed&&!probePermit\);\s*if\(nativePcm&&routed&&!probePermit\)performanceScope\.complete\(\);\s*return;/);
+  assert.match(engine,/const bool wroteMain=outputGate\.hardware&&routed&&physicalMain\[0\]&&physicalMain\[1\];/);
+  // A recovered hardware pair may be valid while STREAM still reads
+  // uninterrupted scratch. Driver telemetry may not borrow that scratch.
+  assert.match(engine,/const auto physicalMain=armix::mixer::NativeOutputPairTap::select\(\s*outputs,outputChannels,nativeMainPair\);/);
+  assert.match(engine,/const auto nativeMain=internalMain\?secondaryMainTap:physicalMain;/);
+  assert.match(engine,/const auto& pair=wroteMain\?physicalMain:nativeMonitor;/);
+  assert.match(engine,/const bool wroteMonitor=internalMain&&outputGate\.hardware&&routed&&nativeMonitor\[0\]&&nativeMonitor\[1\];/);
+  assert.match(engine,/if\(internalMain&&\(wroteMain\|\|wroteMonitor\)\)\{[\s\S]*?publishDriverBufferPeaks\(l,r\);\s*\}else publishDriverBufferPeaks\(wroteMain\?audibleLeft:0\.f,wroteMain\?audibleRight:0\.f\);\s*const auto pressureRevision=nativePcm&&\(wroteMain\|\|wroteMonitor\)&&!cycle\.fadeIn&&!cycle\.fadeOut&&\s*routedFxMove==0&&!probePermit&&patchFade\.phase==armix::mixer::BusPatchEnvelope::idle\?\s*dryRoutingLab_\.renderedNativeRevision\(\):0;[\s\S]*?busPatchEnvelope_\.acknowledge\(patchFade\);\s*mainPatchEnvelope_\.acknowledge\(mainPatchFade\);\s*monitorPatchEnvelope_\.acknowledge\(monitorPatchFade\);\s*recordRenderTiming\(beginUs,periodUs,outputLease\.epoch,pressureRevision,nativePcm&&routed&&!probePermit\);\s*if\(nativePcm&&routed&&!probePermit\)performanceScope\.complete\(\);\s*return;/);
   // Diagnostics retain lifetime histogram coverage but cannot extend an
   // armed-native pressure segment (default zero epoch/revision).
   assert.match(engine,/void recordRenderTiming\(std::uint64_t beginUs,double periodUs,\s*std::uint64_t epoch=0,std::uint64_t revision=0,bool profileNative=false\) noexcept/);

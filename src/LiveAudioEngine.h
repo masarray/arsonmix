@@ -103,6 +103,7 @@ public:
         // the audio callback only dereferences the leased Graph*.
         Graph() { dryScratch.setSize(2,maxFrames,false,true,false); }
         juce::AudioBuffer<float> dryScratch;
+        armix::dsp::FxMoveChannelRamp routedMoveRamp; // primary AUDIO lease only
         // Eight 4-bit physical slot indices in one x64 lock-free word.
         // Moving an insert publishes one complete order for the NEXT audio
         // block; the processor objects and their binary states never move.
@@ -566,6 +567,13 @@ public:
         return secondaryOutput_.ready()&&!secondaryOutput_.faulted()?secondaryOutput_.endpointId():std::wstring{};
     }
     bool secondaryArmed() const noexcept{return secondaryOutput_.armed();}
+    std::uint64_t secondaryPlaybackTicket() const noexcept {return secondaryOutput_.captureProducerTicket();}
+    bool secondaryPlaybackObserved(std::uint64_t ticket) const noexcept {
+        // The secondary clock can consume injected zero blocks as well as
+        // routed PCM. A running clock alone cannot acknowledge startup.
+        return ticket!=0&&secondaryProgrammeAppliedTicket_.load(std::memory_order_acquire)==ticket&&
+            secondaryOutput_.playbackObserved(ticket);
+    }
     bool secondaryFaulted() const noexcept{return secondaryOutput_.faulted();}
 
     // FAST1: control-thread output arm preflight; physical MUTE always works.
@@ -864,7 +872,7 @@ public:
         if(!dryRoutingLab_.describeRetainedAsioSession(document))return false;
         document.binding=*acceptedMixerBinding_;
         const bool resetTiming=document.request.alignLiveMonitor||
-            document.request.monitorLatencyPolicy==armix::mixer::MonitorLatencyPolicy::independent;
+            document.request.monitorLatencyPolicy!=armix::mixer::MonitorLatencyPolicy::aligned;
         MixerBindingInspection inspected;
         if(inspectNativeMixerSessionBinding(document,inspected,mode).isNotEmpty() ||
            inspected.live.rate!=document.binding.rate ||
@@ -1642,7 +1650,7 @@ public:
         const auto previous = graphOwned_->orderPacked.load (std::memory_order_acquire);
         const auto next = armix::dsp::FxOrderPlan::moved (previous, count, from, to);
         // Plugin objects are not moved. Acknowledge UI intent immediately,
-        // then run output ramp 1->0, publish at 0, ramp 0->1 in callback.
+        // then ramp CH1 1->0, publish at 0, ramp 0->1 in callback.
         if (!attached_ && !independent_.active())
         {
             graphOwned_->orderPacked.store (next, std::memory_order_release);
@@ -1874,18 +1882,31 @@ public:
         return dryRoutingLab_.patchDmxSplitOutput(ep,rev,rosterRev,enable,pins,allOutputsDisarmed(),seedStarter);
     }
 
-    bool beginPhysicalBusPatchFade() noexcept {
-        return secondaryResumeReady()&&attached_&&dryRoutingLab_.channelIdPhysicalPcmActive()&&
-            fxMovePhase_.load(std::memory_order_acquire)==0&&busPatchEnvelope_.begin();
+    enum class OutputFadeScope { whole,mainPins,monitorPins };
+    armix::mixer::BusPatchEnvelope& busFade(OutputFadeScope scope) noexcept {
+        if(scope==OutputFadeScope::mainPins)return mainPatchEnvelope_;
+        if(scope==OutputFadeScope::monitorPins)return monitorPatchEnvelope_;
+        return busPatchEnvelope_;
     }
-    bool physicalBusPatchFadeReady() const noexcept {return busPatchEnvelope_.ready();}
-    void finishPhysicalBusPatchFade(bool resume) noexcept {busPatchEnvelope_.finish(resume);}
+    bool beginPhysicalBusPatchFade(OutputFadeScope scope=OutputFadeScope::whole) noexcept {
+        return secondaryResumeReady()&&attached_&&dryRoutingLab_.channelIdPhysicalPcmActive()&&
+            fxMovePhase_.load(std::memory_order_acquire)==0&&busFade(scope).begin();
+    }
+    bool physicalBusPatchFadeReady(OutputFadeScope scope=OutputFadeScope::whole) noexcept {
+        return busFade(scope).ready();
+    }
+    void finishPhysicalBusPatchFade(bool resume,OutputFadeScope scope=OutputFadeScope::whole) noexcept {
+        busFade(scope).finish(resume);
+    }
     juce::String patchPhysicalBusOutput(std::uint64_t ep,std::uint64_t rev,
             bool monitor,std::array<int,2> previous,std::array<int,2> wanted,
-            const juce::String& leftName,const juce::String& rightName) {
-        // This CONTROL-only transaction already owns the physical gate.
-        // Desired RUNNING must not be cleared to authorize a silent patch.
-        if(!allOutputsDisarmed()||independent_.active()||
+            const juce::String& leftName,const juce::String& rightName,
+            bool validateOnly=false,const std::function<bool()>& stillValid={}) {
+        // Only the selected, verified pair needs a physical fade receipt.
+        // A live STREAM ticket is not an authorization for hardware output.
+        if((isMonitorEnabled()&&!validateOnly&&
+            !busFade(monitor?OutputFadeScope::monitorPins:OutputFadeScope::mainPins).ready())||
+           driverReadbackBlocked_||independent_.active()||
            !attached_||!directFence_.permitted()||handoff_.busy()||
            savedDirectSetup_||savedLiveSetup_||
            routeReconfiguring_.load(std::memory_order_acquire)||
@@ -1904,7 +1925,9 @@ public:
            acceptedMixerBinding_->outputNames!=live.outputNames||
            deviceManager_.getCurrentAudioDevice()!=device)
             return "BUS OUTPUT: verified playback identity changed";
-        return dryRoutingLab_.patchNativeBusOutput(ep,rev,monitor,previous,wanted,leftName,rightName,pins);
+        if(!directFence_.permitted()||(stillValid&&!stillValid()))
+            return "BUS OUTPUT: operation superseded; current mapping retained";
+        return dryRoutingLab_.patchNativeBusOutput(ep,rev,monitor,previous,wanted,leftName,rightName,pins,validateOnly);
     }
 
     juce::String setMonitorTimingPolicy(std::uint64_t ep,std::uint64_t rev,std::uint64_t roster,
@@ -2175,7 +2198,7 @@ public:
     }
 
     // CONTROL-only capability. No processor lock, driver query or PCM gate.
-    bool canCaptureLiveMixerSession() const {
+    bool canCaptureLiveMixerSession(bool explicitPortable=false) const {
         return !driverReadbackBlocked_&&!independent_.active()&&
             directFence_.permitted()&&acceptedMixerBinding_&&
             !dryRoutingLab_.hasRetainedNativeSession()&&
@@ -2183,14 +2206,14 @@ public:
             !routeReconfiguring_.load(std::memory_order_acquire)&&!handoff_.busy()&&
             fxMovePhase_.load(std::memory_order_acquire)==0&&
             diagnosticRoute_.load(std::memory_order_acquire)==armix::diagnostics::Route::normal&&
-            dryRoutingLab_.allAcceptedOwnedFx([](const auto& fx){
-                return fx.supportsLiveStateSnapshot()&&!fx.processFaulted();
+            dryRoutingLab_.allAcceptedOwnedFx([explicitPortable](const auto& fx){
+                return LiveDryRoutingLab::supportsSessionLiveCapture(fx,explicitPortable);
             });
     }
     juce::String captureNativeMixerSession(
             armix::session::MixerSessionDocument& document,
-            std::vector<armix::shows::BinaryState>& states,bool retained=false,bool live=false) {
-        if(live&&(retained||!canCaptureLiveMixerSession()))
+            std::vector<armix::shows::BinaryState>& states,bool retained=false,bool live=false,bool explicitPortable=false) {
+        if(live&&(retained||!canCaptureLiveMixerSession(explicitPortable)))
             return "Live mixer snapshot capability changed";
         auto* device=deviceManager_.getCurrentAudioDevice();
         const bool deviceOpen=device && device->isOpen();
@@ -2211,11 +2234,11 @@ public:
         if(retained && !acceptedMixerBinding_)
             return "Retained mixer device identity unavailable";
         const auto captureEpoch=dryRoutingLabEpoch();
-        auto error=dryRoutingLab_.captureNativeMixerSession(document,states,retained,live);
+        auto error=dryRoutingLab_.captureNativeMixerSession(document,states,retained,live,explicitPortable);
         if(error.isNotEmpty())return error;
         // Vendor state capture may re-enter CONTROL or span a driver STOP.
         // Never dereference the pre-capture device pointer after that call.
-        if(captureEpoch!=dryRoutingLabEpoch()||(live&&!canCaptureLiveMixerSession()))
+        if(captureEpoch!=dryRoutingLabEpoch()||(live&&!canCaptureLiveMixerSession(explicitPortable)))
             return "Audio device changed during session capture";
         if(live){
             // The verified binding belongs to the accepted epoch; no new
@@ -2326,7 +2349,8 @@ public:
             bool replaceActive=false,bool* sameLiveOutputs=nullptr,
             armix::session::MixerDeviceBindingPolicy::Mode mode=
                 armix::session::MixerDeviceBindingPolicy::Mode::exact,
-            const armix::session::NativeMixerSessionFxRestore::ExternalFactory* external=nullptr) {
+            const armix::session::NativeMixerSessionFxRestore::ExternalFactory* external=nullptr,
+            bool keepVerifiedMain=false) {
         if((replaceActive?secondaryOutput_.armed():!allOutputsDisarmed())||
            independent_.active()||!attached_||
            !directFence_.permitted()||handoff_.busy()||
@@ -2352,8 +2376,11 @@ public:
             mode=armix::session::MixerDeviceBindingPolicy::Mode::exact;
         }
         using BindingPolicy=armix::session::MixerDeviceBindingPolicy;
-        if(sameLiveOutputs)
-            *sameLiveOutputs=dryRoutingLab_.matchesNativeMixerOutputs(inspected.outputs);
+        const bool sameOutputs=dryRoutingLab_.matchesNativeMixerOutputs(inspected.outputs);
+        if(sameLiveOutputs)*sameLiveOutputs=sameOutputs;
+        if(keepVerifiedMain&&(!sameOutputs||!replaceActive||!states.empty()||
+           !document.inserts.empty()||!document.request.sources.empty()))
+            return "New Project needs the same verified MAIN mapping; previous mixer retained";
         bindingError=BindingPolicy::apply(document,inspected.live,inspected.outputs,
                                          inspected.callbackInputs,mode);
         if(bindingError.isNotEmpty())return bindingError;
@@ -2405,20 +2432,28 @@ public:
         const bool monitoring=isMonitorEnabled();
         // Graph publication is a temporary PHYSICAL silence, not a user MUTE.
         // Retain MAIN intent across the accepted ChannelId/FX rebind.
-        if(monitoring)setOutputMuted(true);
+        if(monitoring&&!keepVerifiedMain)setOutputMuted(true);
         const auto applied=dryRoutingLab_.restoreNativeMixerSession(
             std::move(document),std::move(bank),inspected.pins,
-            allOutputsDisarmed(),replaceActive);
+            allOutputsDisarmed(),replaceActive,keepVerifiedMain);
         if(applied.isNotEmpty()) {
-            if(monitoring&&ep==dryRoutingLab_.epoch()&&liveOutputArmFault(false).isEmpty())
+            if(monitoring&&!keepVerifiedMain&&ep==dryRoutingLab_.epoch()&&liveOutputArmFault(false).isEmpty())
                 setOutputMuted(false); // same user intent; safe original graph
             return applied;
         }
         acceptedWasapiBinding_=std::move(profile);
         acceptedMixerBinding_=std::move(inspected.live);
-        setMasterGainLinear(gain);
-        setMasterMuted(mute);setMasterMono(mono);
+        if(!keepVerifiedMain){
+            setMasterGainLinear(gain);
+            setMasterMuted(mute);setMasterMono(mono);
+        }
         return {};
+    }
+
+    juce::String startBlankWorkspaceWithVerifiedMain(armix::session::MixerSessionDocument document) {
+        if(!document.logicalOnly)return "New Project must be empty";
+        return restoreNativeMixerSession(std::move(document),{},true,nullptr,
+            armix::session::MixerDeviceBindingPolicy::Mode::exact,nullptr,true);
     }
 
     // Cold-start restore ONLY: the installed native SOURCE NONE starter has
@@ -2718,6 +2753,9 @@ public:
     }
     bool nativeTopologyMatches(std::uint64_t ep,std::uint64_t rev) const noexcept {
         return dryRoutingLab_.nativeTopologyMatches(ep,rev);
+    }
+    bool nativeTopologyMatches(std::uint64_t ep,std::uint64_t rev,std::uint64_t roster) const noexcept {
+        return dryRoutingLab_.nativeTopologyMatches(ep,rev,roster);
     }
     // One native ChannelId bus transaction on the installed DIRECT device.
     // The GUI only obtains accepted state after successful native publisher
@@ -3325,9 +3363,11 @@ public:
             bool rackBypassed,int removeSlot,const juce::String& token,
             const armix::storage::Snapshot* preset=nullptr) {
         auto* device=deviceManager_.getCurrentAudioDevice();
-        if(!device||device!=prepared.device||device->getCurrentSampleRate()!=prepared.rate||
-           device->getCurrentBufferSizeSamples()!=prepared.frames||
-           !rackFileAllowed(ep,rev,roster,target))return "Device or rack changed before restore";
+        if(driverReadbackBlocked_||!rackFileTargetAvailable(ep,rev,roster,target)||
+           (preset&&!rackFileAllowed(ep,rev,roster,target))||
+           !device||device!=prepared.device||device->getCurrentSampleRate()!=prepared.rate||
+           device->getCurrentBufferSizeSamples()!=prepared.frames)
+            return "Device or rack changed before restore";
         armix::mixer::LegacyPresetMix mix;
         if(preset){
             if(!std::isfinite(preset->channelDb)||preset->channelDb< -60.f||preset->channelDb>10.f||
@@ -3336,7 +3376,7 @@ public:
             mix={juce::Decibels::decibelsToGain(preset->channelDb),preset->pan,preset->channelMute};
         }
         const auto result=dryRoutingLab_.replaceRackFile(ep,rev,roster,target,std::move(prepared.leases),
-            append,rackBypassed,removeSlot,token,true,preset?&mix:nullptr);
+            append,rackBypassed,removeSlot,token,preset||allOutputsDisarmed(),preset?&mix:nullptr);
         if(result.accepted&&preset){
             setMasterGainDb(preset->masterDb);setMasterMuted(preset->masterMute);
         }
@@ -3653,6 +3693,19 @@ public:
             std::uint64_t rosterRevision,armix::mixer::ChannelId channel,
             int left,int right,bool stereo,std::uint64_t virtualDeckId=0,
             const std::function<bool()>& lateSecondaryGate={}) {
+        if(!lateSecondaryGate&&!allOutputsDisarmed()){
+            const auto ticket=secondaryOutput_.captureProducerTicket();
+            const auto valid=[this,epoch,pcmRevision,ticket]{
+                return dormantAdditionReady(epoch,pcmRevision)&&
+                    ticket==secondaryOutput_.captureProducerTicket()&&!allOutputsDisarmed();
+            };
+            if(!valid()){
+                LiveDryRoutingLab::NativeBusResult result;
+                result.error="NATIVE_SOURCE_DEVICE_UNAVAILABLE";return result;
+            }
+            return dryRoutingLab_.patchNativeInputSource(epoch,pcmRevision,rosterRevision,
+                channel,left,right,stereo,false,{},virtualDeckId,valid);
+        }
         const auto oldSfx=dryRoutingLab_.nativePlayerSource(soundPadDeckId);
         auto result=editNativeInputTopology(epoch,"NATIVE_SOURCE_DEVICE_UNAVAILABLE",
             "NATIVE_SOURCE_PUBLICATION_EXCEPTION",[&](const auto& beforePublish){
@@ -4722,7 +4775,8 @@ public:
             o->setProperty("nativeLatencyPlanMonitorIndependent",latencyPlan.monitorIndependent);
             o->setProperty("nativeLatencyPlanMonitorPolicy",
                 latencyPlan.monitorPolicy==armix::mixer::MonitorLatencyPolicy::independent?
-                    "INDEPENDENT_MONITOR":"GLOBAL_ALIGNED");
+                    "INDEPENDENT_MONITOR":latencyPlan.monitorPolicy==armix::mixer::MonitorLatencyPolicy::monitorOnly?
+                        "MONITOR_ONLY_ALIGNED":"GLOBAL_ALIGNED");
             if(latencyPlan.hasMonitor) {
                 o->setProperty("nativeLatencyPlanMonitorBeforeAlignment",latencyPlan.monitorBeforeAlignment);
                 o->setProperty("nativeLatencyPlanMonitorAlignmentPad",latencyPlan.monitorAlignmentPad());
@@ -5075,7 +5129,7 @@ private:
     Loopback loopback_;
     std::atomic_flag loopbackRendering_=ATOMIC_FLAG_INIT;
     std::atomic<bool> topologyPublicationMute_ { false };
-    armix::mixer::BusPatchEnvelope busPatchEnvelope_;
+    armix::mixer::BusPatchEnvelope busPatchEnvelope_,mainPatchEnvelope_,monitorPatchEnvelope_;
     // Persistent in-process operator intent; independent of audio device epoch.
     armix::device::OutputContinuityIntent mainOutputIntent_;
     std::atomic<bool> resumeMainAfterAsioReset_{false};
@@ -5246,6 +5300,8 @@ private:
     void audioDeviceStopped() override
     {
         busPatchEnvelope_.reset();
+        mainPatchEnvelope_.reset();
+        monitorPatchEnvelope_.reset();
         // Never turn a device STOP into a persistent MUTE. Display idle is not
         // a device event, and even a genuine device STOP preserves desired MAIN.
         if(mainOutputIntent_.desired()) {
@@ -5364,6 +5420,15 @@ private:
         }
     }
 
+    static void renderRoutedOriginalChannelOneGraph(Graph& graph,float* left,
+                                                    float* right,int frames) noexcept
+    {
+        renderOriginalChannelOneGraph(graph,left,right,frames);
+        // This is the rack output before sends, faders and summing, including
+        // when a failed insert returned local dry/silence for this slice.
+        graph.routedMoveRamp.apply(left,right,frames);
+    }
+
     // The M4 callback borrows the already-active graph from the same native
     // handoff cycle. No vendor object is copied or re-instantiated.
     struct LegacyChannelOneLease final {Graph* graph;};
@@ -5372,7 +5437,7 @@ private:
     {
         if(lane!=0||!token)return;
         auto* graph=static_cast<LegacyChannelOneLease*>(token)->graph;
-        if(graph)renderOriginalChannelOneGraph(*graph,left,right,frames);
+        if(graph)renderRoutedOriginalChannelOneGraph(*graph,left,right,frames);
     }
 
     // Native external FX is a raw callback on the EXACT shared Graph owner
@@ -5381,7 +5446,7 @@ private:
     static void processOwnedChannelOne(void* token,float* left,
                                        float* right,int frames) noexcept
     {
-        if(token)renderOriginalChannelOneGraph(
+        if(token)renderRoutedOriginalChannelOneGraph(
             *static_cast<Graph*>(token),left,right,frames);
     }
     armix::mixer::DynamicChannelFxLeaseBank::ExternalLease
@@ -5544,8 +5609,14 @@ private:
         if (renderOwner ==
             armix::mixer::NativeRenderOwner::acceptedM4Session)
         {
+            // Pin the phase BEFORE the map: a fade-in released after
+            // publication can never be used with the old physical pair.
+            const auto mainPatch=mainPatchEnvelope_.capture();
+            const auto monitorPatch=monitorPatchEnvelope_.capture();
             const auto outputLease=dryRoutingLab_.captureNativeOutputLease();
             const bool nativePcm=dryRoutingLab_.channelIdPhysicalPcmActive();
+            const bool separateMainCopy=nativePcm&&samples<=LiveDryRoutingLab::Block::hardFrameLimit&&
+                armix::mixer::BusPatchEnvelope::active(mainPatch);
             armix::rt::PerformanceObservation::CallbackScope performanceScope(nativePcm&&!probePermit,static_cast<std::uint64_t>(samples));
             const bool mainOnlyMuted=nativePcm &&
                 masterMute_.load(std::memory_order_relaxed);
@@ -5603,6 +5674,10 @@ private:
             armix::dsp::NativeInsertAnalysisScope limiterAnalysisScope(
                 independent_.active()?nullptr:masterLoudness_.insertAnalysisRaw());
 #endif
+            // Bind the envelope to the exact original rack owner for this
+            // whole callback, not to every physical/stream output.
+            const int routedFxMove=fxMovePhase_.load(std::memory_order_acquire);
+            if(cycle.graph)cycle.graph->routedMoveRamp.begin(routedFxMove,samples);
             const bool routed=dryRoutingLab_.process(inputs,inputChannels,outputs,
                      outputChannels,samples,
                      masterGain_.load(std::memory_order_relaxed),
@@ -5615,8 +5690,19 @@ private:
                      std::span<const armix::mixer::DynamicPlayerPcmBlock>(
                          deckBlocks.data(),deckCount),mainOnlyMuted,&outputLease,
                      outputGate.hardware&&!mainOnlyMuted&&!cycle.fadeOut&&!cycle.fadeIn&&
-                     fxMovePhase_.load(std::memory_order_acquire)==0&&privateDeEzzerCueAllowed(),
-                     &secondaryMainTap,captureProgramme?&secondaryProgrammePcm_:nullptr);
+                     routedFxMove==0&&privateDeEzzerCueAllowed(),
+                     &secondaryMainTap,captureProgramme?&secondaryProgrammePcm_:nullptr,separateMainCopy);
+            if(cycle.graph){
+                cycle.graph->routedMoveRamp.begin(0,0);
+                // All slices of the old rack are complete before publication.
+                if(routedFxMove==1){
+                    cycle.graph->orderPacked.store(
+                        fxMovePendingOrder_.load(std::memory_order_acquire),
+                        std::memory_order_release);
+                    fxMovePhase_.store(2,std::memory_order_release);
+                }else if(routedFxMove==2)
+                    fxMovePhase_.store(0,std::memory_order_release);
+            }
             // Never use MAIN as a fallback when a custom source is missing.
             auto programmePcm=captureProgramme&&
                 programmeWorkspace==dryRoutingLab_.programmeWorkspace()&&
@@ -5624,9 +5710,10 @@ private:
                 secondaryProgrammePcm_.pcm():std::array<float*,2>{nullptr,nullptr};
             // Constant-time, callback-local physical PCM tap. Nothing is
             // reconfigured or acquired from another graph generation.
-            const bool splitMain=secondaryMainTap[0]&&secondaryMainTap[1];
-            const auto nativeMain=splitMain?secondaryMainTap:
-                armix::mixer::NativeOutputPairTap::select(outputs,outputChannels,nativeMainPair);
+            const bool internalMain=secondaryMainTap[0]&&secondaryMainTap[1];
+            const auto physicalMain=armix::mixer::NativeOutputPairTap::select(
+                outputs,outputChannels,nativeMainPair);
+            const auto nativeMain=internalMain?secondaryMainTap:physicalMain;
             const auto nativeMonitor=armix::mixer::NativeOutputPairTap::select(
                 outputs,outputChannels,nativeMonitorPair);
             // STOP can race after the outer active() check. Never leave a
@@ -5636,43 +5723,31 @@ private:
                     if(outputs && outputs[c])
                         juce::FloatVectorOperations::clear(outputs[c],samples);
             }
-            // R0B: when routed CH1 borrows the original vendor rack, apply
-            // the SAME two-buffer FX MOVE de-click as the original callback.
-            // The physical instance pointers do not change. Publish the new
-            // logical order only after the old render has faded to zero.
-            // No heap, plugin lifecycle, callback detach, locks or UI on RT.
-            const int routedFxMove=fxMovePhase_.load(std::memory_order_acquire);
             float movedPeakL=0.f,movedPeakR=0.f;
-            // Graph handoff and physical-order MOVE are mutually exclusive.
-            // Apply a single output de-click gain per sample, AFTER graph DSP,
-            // without touching third-party plugin lifecycle on the callback.
-            if(routedFxMove!=0 || cycle.fadeOut || cycle.fadeIn) {
-                // ONE post-FX envelope for MAIN, MONITOR and ALL physical
-                // ASIO taps. No second render, user ARM or blocking gate.
+            // Only a real graph handoff owns a whole-output de-click.
+            if(cycle.fadeOut || cycle.fadeIn) {
                 armix::mixer::NativeOutputTransition::apply(
-                    outputs,outputChannels,samples,routedFxMove,
-                    cycle.fadeOut,cycle.fadeIn,
+                    outputs,outputChannels,samples,cycle.fadeOut,cycle.fadeIn,
                     nativeMain[0],nativeMain[1],movedPeakL,movedPeakR);
-                // The internal MAIN buffer is not in the driver output list.
-                // Apply the same post-render envelope exactly once to it.
-                if(splitMain)armix::mixer::NativeOutputTransition::apply(
-                    secondaryMainTap.data(),2,samples,routedFxMove,cycle.fadeOut,cycle.fadeIn,
+                if(internalMain)armix::mixer::NativeOutputTransition::apply(
+                    secondaryMainTap.data(),2,samples,cycle.fadeOut,cycle.fadeIn,
                     nativeMain[0],nativeMain[1],movedPeakL,movedPeakR);
                 if(programmePcm[0]&&programmePcm[1]){
                     float ignoredL=0.f,ignoredR=0.f;
                     armix::mixer::NativeOutputTransition::apply(programmePcm.data(),2,samples,
-                        routedFxMove,cycle.fadeOut,cycle.fadeIn,nullptr,nullptr,ignoredL,ignoredR);
+                        cycle.fadeOut,cycle.fadeIn,nullptr,nullptr,ignoredL,ignoredR);
                 }
-                if(routedFxMove==1 && cycle.graph) {
-                    cycle.graph->orderPacked.store(
-                        fxMovePendingOrder_.load(std::memory_order_acquire),
-                        std::memory_order_release);
-                    fxMovePhase_.store(2,std::memory_order_release);
-                } else if(routedFxMove==2)
-                    fxMovePhase_.store(0,std::memory_order_release);
             }
+            // Scratch remains the unfaded logical MAIN used by STREAM.
+            // Unsafe/oversized MAIN blocks cannot grant a fade receipt.
+            const auto mainPatchFade=separateMainCopy&&internalMain?
+                mainPatchEnvelope_.processCapturedPair(mainPatch,physicalMain,samples,
+                    sampleRateHz_,routed,outputGate.hardware):
+                armix::mixer::BusPatchEnvelope::Block{};
+            const auto monitorPatchFade=monitorPatchEnvelope_.processCapturedPair(monitorPatch,
+                nativeMonitor,samples,sampleRateHz_,routed&&nativePcm,outputGate.hardware);
             const auto patchFade=busPatchEnvelope_.process(outputs,outputChannels,
-                splitMain?secondaryMainTap[0]:nullptr,splitMain?secondaryMainTap[1]:nullptr,
+                internalMain?secondaryMainTap[0]:nullptr,internalMain?secondaryMainTap[1]:nullptr,
                 samples,sampleRateHz_,routed&&nativePcm,outputGate.hardware||outputGate.secondary,
                 programmePcm[0],programmePcm[1]);
             if(patchFade.phase!=armix::mixer::BusPatchEnvelope::idle){
@@ -5692,6 +5767,8 @@ private:
                     !outputGate.secondary && !secondaryOutput_.armed() &&
                     !cycle.fadeOut && !cycle.fadeIn && routedFxMove==0 &&
                     patchFade.phase==armix::mixer::BusPatchEnvelope::idle &&
+                    mainPatchFade.phase==armix::mixer::BusPatchEnvelope::idle &&
+                    monitorPatchFade.phase==armix::mixer::BusPatchEnvelope::idle &&
                     monitor_.load(std::memory_order_acquire) && directFence_.permitted() &&
                     !masterMute_.load(std::memory_order_acquire) &&
                     !routeReconfiguring_.load(std::memory_order_acquire) &&
@@ -5731,7 +5808,7 @@ private:
             // Only actually routed audio can produce a live output meter.
             const float left=routed?dryRoutingLab_.peakLeft():0.f;
             const float right=routed?dryRoutingLab_.peakRight():0.f;
-            const bool transitioning=routedFxMove!=0||cycle.fadeOut||cycle.fadeIn||
+            const bool transitioning=cycle.fadeOut||cycle.fadeIn||
                 patchFade.phase!=armix::mixer::BusPatchEnvelope::idle;
             const float audibleLeft=transitioning?movedPeakL:left;
             const float audibleRight=transitioning?movedPeakR:right;
@@ -5749,14 +5826,15 @@ private:
                     if(outputs && outputs[channel])
                         juce::FloatVectorOperations::clear(outputs[channel],samples);
             // Reuse the exact post-DSP/fade peaks rather than re-scanning PCM.
-            const bool wroteMain=outputGate.hardware&&routed&&!splitMain&&nativeMain[0]&&nativeMain[1];
-            const bool wroteMonitor=splitMain&&outputGate.hardware&&routed&&nativeMonitor[0]&&nativeMonitor[1];
-            if(wroteMonitor){
-                // Physical telemetry describes the actual singer output,
-                // not the isolated stream MAIN scratch.
+            const bool wroteMain=outputGate.hardware&&routed&&physicalMain[0]&&physicalMain[1];
+            const bool wroteMonitor=internalMain&&outputGate.hardware&&routed&&nativeMonitor[0]&&nativeMonitor[1];
+            if(internalMain&&(wroteMain||wroteMonitor)){
+                // Do not report the stream scratch as driver PCM. Prefer
+                // restored MAIN; otherwise report the surviving MONITOR.
+                const auto& pair=wroteMain?physicalMain:nativeMonitor;
                 float l=0.f,r=0.f;
-                for(int i=0;i<samples;++i){l=std::max(l,std::abs(nativeMonitor[0][i]));
-                    r=std::max(r,std::abs(nativeMonitor[1][i]));}
+                for(int i=0;i<samples;++i){l=std::max(l,std::abs(pair[0][i]));
+                    r=std::max(r,std::abs(pair[1][i]));}
                 publishDriverBufferPeaks(l,r);
             }else publishDriverBufferPeaks(wroteMain?audibleLeft:0.f,wroteMain?audibleRight:0.f);
             const auto pressureRevision=nativePcm&&(wroteMain||wroteMonitor)&&!cycle.fadeIn&&!cycle.fadeOut&&
@@ -5764,6 +5842,8 @@ private:
                 dryRoutingLab_.renderedNativeRevision():0;
             // Fade-out receipt is visible only after hardware/tap PCM is processed.
             busPatchEnvelope_.acknowledge(patchFade);
+            mainPatchEnvelope_.acknowledge(mainPatchFade);
+            monitorPatchEnvelope_.acknowledge(monitorPatchFade);
             recordRenderTiming(beginUs,periodUs,outputLease.epoch,pressureRevision,nativePcm&&routed&&!probePermit);
             if(nativePcm&&routed&&!probePermit)performanceScope.complete();
             return;

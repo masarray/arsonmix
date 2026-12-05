@@ -1673,7 +1673,11 @@ test("native G0 preserves verified first-sound M4 route without claiming Channel
   const nativeMain=read("src/Main.cpp");
   // The MIDI observer consumes the same accepted status, never a second
   // engine status call. The existing late native snapshot remains mandatory.
-  assert.match(nativeMain,/if \(consoleSubscribed_\)[\s\S]*?const auto snapshot=approvedNativeSnapshot\(state\);\s*if\(midi_\.active\(\)\)midi_\.observe\(snapshot,engine_,midiActionOptions\(\)\);\s*browser_\.emitEventIfBrowserIsVisible\("arMixConsoleSnapshot",snapshot\);/);
+  assert.match(nativeMain,/if \(consoleSubscribed_\)[\s\S]*?const auto snapshot=approvedNativeSnapshot\(state\);[\s\S]*?if\(midi_\.active\(\)\)midi_\.observe\(snapshot,engine_,midiActionOptions\(\)\);\s*browser_\.emitEventIfBrowserIsVisible\("arMixConsoleSnapshot",snapshot\);/);
+  const statusPublisher=nativeMain.slice(nativeMain.lastIndexOf("if (consoleSubscribed_)"),nativeMain.lastIndexOf("if (consoleSubscribed_)")+1800);
+  assert.equal((statusPublisher.match(/approvedNativeSnapshot\(state\)/g)||[]).length,1);
+  assert.ok(statusPublisher.indexOf("sonkuPassiveSnapshot_=snapshot;")>=0 && statusPublisher.indexOf("sonkuPassiveSnapshot_=snapshot;")<statusPublisher.indexOf("midi_.observe(snapshot"));
+  assert.equal((statusPublisher.match(/"arMixConsoleSnapshot"/g)||[]).length,1);
   const nativeBridge=read("web/approved-native-bridge.js");
   assert.match(nativeBridge,/const legacy=\(\)=>hardware\?\.raw\?\.legacyM4/);
   assert.match(read("src/ApprovedConsoleNativeTransportV6.h"),
@@ -3832,7 +3836,7 @@ test("native Windows operator can explicitly patch first physical input, arm and
  const main=read("src/Main.cpp");
  const engine=read("src/LiveAudioEngine.h");
  assert.match(js,/AUDIO \/ SAFETY/);
- assert.match(js,/function openNativeAudioIO\(trigger=null,startup=false,recovery=false\)/);
+ assert.match(js,/function openNativeAudioIO\(trigger=null,startup=false,recovery=passiveRecoveryNeeded\)/);
  assert.match(js,/action:"audioDeviceInventory"/);
  assert.match(read("web/approved-device-view-model.js"),/action:"audioDeviceApply"/);
  assert.match(js,/backend\.emitEvent\("arMixAction",begun\.request\)/);
@@ -7417,8 +7421,8 @@ test("P0 startup Audio I/O presentation is one-shot, native-owned and non-mutati
 });
 test("P0 Audio I/O help reacts to explicit failed operator intent without auto-ARM",()=>{
  const bridge=read("web/approved-native-bridge.js");
- assert.match(bridge,/function recommendAudioRepair\(context\)/);
- assert.match(bridge,/if\(!deviceReady\(\)\)recommendAudioRepair\("INPUT unavailable"\)/);
+ assert.match(bridge,/function recommendAudioRepair\(\)/);
+ assert.match(bridge,/if\(!deviceReady\(\)\)recommendAudioRepair\(\)/);
  const editor=bridge.slice(bridge.indexOf('if(action==="openPlugin"){'),bridge.indexOf('if(action==="globalFxOn"){'));
  assert.match(editor,/status\("FX editor waiting for the native mixer workspace"\)/);
  assert.doesNotMatch(editor,/recommendAudioRepair|openNativeAudioIO/);
@@ -7426,8 +7430,9 @@ test("P0 Audio I/O help reacts to explicit failed operator intent without auto-A
  assert.match(bridge,/requestRetainedFxAction\(t,Number\(btn\?\.dataset\.slot\),"slotPower"\)/);
  assert.match(bridge,/requestRetainedFxAction\(t,0,"fxOn"\)/);
  assert.match(bridge,/window\.setTimeout\(\(\)=>\{/);
- assert.match(bridge,/openNativeAudioIO\(\); \/\/ explicit repair prompt/);
- assert.match(bridge,/if\(now-lastAudioRepairAt<1600\)return true/);
+ const advice=bridge.split("function recommendAudioRepair()")[1].split("document.addEventListener")[0];
+ assert.doesNotMatch(advice,/openNativeAudioIO|window.setTimeout|nativeToast|emitEvent/);
+ assert.match(advice,/paintPrimaryOutputAttention\(hardware\)/);
  assert.match(bridge,/data-audio-tab="routing"/);
  assert.match(bridge,/selectAudioSetupPage\(tab\.dataset\.audioTab\)/);
  assert.match(bridge,/if\(!tab\|\|!dialog\|\|deviceBusy\(\)\|\|tab\.disabled\|\|loopbackPending\)return/);
@@ -7451,7 +7456,7 @@ test("P0 real-time gain pointer cancellation compensates native PCM through one 
 
 test("P0 Audio I/O repair never steals retained offline FX editor recovery",()=>{
  const bridge=read("web/approved-native-bridge.js");
- assert.match(bridge,/if\(field==="input"&&event.type==="change"\)\s*recommendAudioRepair\("INPUT audio device disconnected"\)/);
+ assert.match(bridge,/if\(field==="input"&&event.type==="change"\)\s*recommendAudioRepair\(\)/);
  assert.match(bridge,/editorView\?\.admitted!==true&&\s*editorView\?\.retained!==true\)\{/);
  assert.match(bridge,/retainedFxOfflineOpen/);
  assert.match(bridge,/pendingRetainedEditor=\{/);
@@ -7799,19 +7804,32 @@ test("RTR closes affected inline FX editors before rack mutation",()=>{
 });
 
 
-test("RTR live New Project requires verified archive before native replacement",()=>{
+test("RTR live New Project keeps audio active and requires verified archive before replacement",()=>{
  const m=read("src/Main.cpp"),w=read("src/NativeMixerSessionSaveWorker.h"),b=read("web/approved-native-bridge.js");
  const reset=m.slice(m.indexOf("void createLiveSession("),m.indexOf("void createOfflineSession("));
+ const preflight=m.slice(m.indexOf("void awaitLiveNewSessionFx("),m.indexOf("void createLiveSession("));
+ assert.match(preflight,/RUNTIME_VST3_STATE_PENDING[\s\S]*?Timer::callAfterDelay/);
+ assert.match(preflight,/workspaceGeneration_!=workspace/);
+ assert.match(preflight,/monotonicMilliseconds\(\)>=deadline/);
+ assert.doesNotMatch(preflight,/setMonitorEnabled|setOutputHoldReason|disconnectSecondaryOutput|playerStop/);
+ assert.match(reset,/awaitLiveNewSessionFx\(args,workspace,[^;]*[\s\S]*?archiveLiveNewSession/);
+ assert.match(reset,/save\([\s\S]*?awaitLiveNewSessionFx\(args,workspace,[\s\S]*?captureNativeMixerSession\(current,currentStates,false,true,true\)/);
+ const swap=reset.indexOf("startBlankWorkspaceWithVerifiedMain(");
+ assert.ok(swap>0&&swap<reset.indexOf("closeAllPluginEditors()")&&swap<reset.indexOf("engine_.playerStop("));
+ const lease=m.slice(m.indexOf("bool liveNewSessionLeaseMatches("),m.indexOf("void rejectLiveNewSession("));
+ assert.match(lease,/engine_\.nativeTopologyMatches\(epoch,graph,roster\)/);
+ assert.doesNotMatch(lease,/approvedNativeSnapshot|getCurrentAudioDevice|Thread::sleep/);
  assert.match(reset,/liveNewSessionLeaseMatches\(args\)/);
- assert.ok(reset.indexOf("mixerSessionWorker_.save(")<reset.indexOf("restoreNativeMixerSession("));
+ assert.ok(reset.indexOf("mixerSessionWorker_.save(")<swap);
  assert.match(reset,/Codec::encode\(current\)!=expected/);
- assert.match(reset,/setMonitorEnabled\(false\)/);
- assert.doesNotMatch(reset,/setMonitorEnabled\(true\)/);
+ assert.doesNotMatch(reset,/setMonitorEnabled|setOutputHoldReason|disconnectSecondaryOutput/);
+ assert.match(read("src/LiveAudioEngine.h"),/monitoring&&!keepVerifiedMain\)setOutputMuted\(true\)/);
+ assert.match(read("src/LiveDryRoutingLab.h"),/matchesNativeMixerOutputs\(document.outputs\)[\s\S]*?commitSilentWorkspace/);
  assert.match(w,/verifyExportArchive_/);
  assert.match(w,/Session archive readback mismatch/);
  assert.match(b,/action:"nativeMixerNewLive",confirmed:true/);
+ assert.match(b,/New mixer ready · previous project archived/);
 });
-
 
 test("M3 MONITOR timing requires admitted physical pairs, disarm and observed revision",()=>{
   const raw=gmv20AcceptedGraph();
@@ -7829,6 +7847,9 @@ test("M3 MONITOR timing requires admitted physical pairs, disarm and observed re
   raw.monitorTiming.policy="INDEPENDENT_MONITOR";raw.monitorTiming.monitorSamples=304;
   assert.equal(read()?.monitorSamples,304);
   raw.monitorTiming.monitorSamples=305;assert.equal(read(),null);
+  raw.monitorTiming={policy:"MONITOR_ONLY_ALIGNED",mainSamples:700,monitorSamples:304,potentialSaving:0};
+  assert.equal(read()?.policy,"MONITOR_ONLY_ALIGNED");
+  raw.monitorTiming={policy:"INDEPENDENT_MONITOR",mainSamples:1456,monitorSamples:305,potentialSaving:1152};
   raw.monitorTiming.monitorSamples=304;raw.physicalMonitorOutputs=[1,5];assert.equal(read(),null);
 });
 
@@ -8031,7 +8052,7 @@ test("DMX sole ASIO pair belongs to MONITOR; MAIN readback names only the second
 test("DMX split topology creates native ChannelId and preserves authored MONITOR on return",()=>{
   const source=read("src/LiveDryRoutingLab.h");
   const start=source.indexOf("juce::String patchDmxSplitOutput(");
-  const end=source.indexOf("// CONTROL only, explicit operator MUTE",start);
+  const end=source.indexOf("juce::String patchNativeBusOutput(",start);
   assert.ok(start>=0&&end>start);
   const body=source.slice(start,end);
   assert.match(body,/armix::mixer::ChannelEdit edit;edit.kind=armix::mixer::ChannelEdit::Kind::add;/);
@@ -8733,8 +8754,8 @@ function profileExternalProjection(fragment,deviceVM,stripVM){
  let nodes=new Map(tracks.slice(0,12).map(t=>[t.id,selectFor()]));
  const document={querySelector:s=>nodes.get(Number(s.match(/data-id="(\d+)"/)[1])),createElement:()=>({})};
  const scope={tracks};
- const paint=new Function("deviceVM","stripVM","hardwareOutputPairs","stripNamedChoices","pendingExternal","scope","nativeIdFor","document","status",fragment+"\nreturn paintExternalReadback")(
-   deviceVM,stripVM,()=>deviceVM.outputChoices(next),()=>[{label:"Preset · A"}],pendingExternal,scope,idFor,document,m=>messages.push(m));
+ const paint=new Function("deviceVM","stripVM","hardwareOutputPairs","stripNamedChoices","pendingExternal","scope","nativeIdFor","document","status","fieldAttention",fragment+"\nreturn paintExternalReadback")(
+   deviceVM,stripVM,()=>deviceVM.outputChoices(next),()=>[{label:"Preset · A"}],pendingExternal,scope,idFor,document,m=>messages.push(m),deviceVM.fieldAttentionController());
  const snapshot=()=>({tracks:tracks.map(t=>t.externalOutput),nodes:[...nodes].map(([id,n])=>[id,n.snapshot()]),pending:[...pendingExternal.keys()],messages:[...messages]});
  paint(next);const live=snapshot();ops.rowIdReads=ops.domWrites=0;
  for(let n=0;n<120;n++)paint(next);
@@ -9619,8 +9640,7 @@ test("Returned FX fault does not block a verified hardware bus patch or programm
  }
  assert.match(bus,/confirmed.isBool\(\)/);
  assert.match(source,/workspaceGeneration/);
- assert.match(read("web/approved-native-bridge.js"),/caption\.style\.setProperty\("color","#ff6262","important"\)/);
- assert.match(read("web/approved-native-bridge.js"),/caption\.style\.removeProperty\("color"\)/);
+ assert.doesNotMatch(read("web/approved-native-bridge.js"),/caption\.style\.setProperty\("color","#ff6262"/);
 });
 
 test("Faulted native FX cannot be re-entered by editor or Orbit",()=>{
@@ -9647,4 +9667,69 @@ test("Returned FX faults do not disable verified topology/DMX; stalled callback 
  assert.match(legacy,/slot\.faultDryEligible&&slot\.latency==0/);
  assert.match(legacy,/if\(faultDry\)continue;/);
  assert.match(legacy,/remaining healthy serial FX still run/);
+});
+
+test("Field attention follows accepted evidence, not mute, reconnect, unknown or a global offline cascade",()=>{
+ const device={backend:"Windows Audio",sampleRate:48000,enabledOutputs:[0,1],outputArmed:false};
+ const fault={fault:true,name:"Saved Stream"};
+ const read=(extra={},secondary=null,hasSaved=false)=>deviceVM.outputFieldAttention({device,admitted:true,...extra},secondary,hasSaved);
+ assert.deepEqual(deviceVM.outputFieldAttention(null),{primary:undefined,secondary:undefined});
+ assert.deepEqual(read(),{primary:null,secondary:undefined},"A normal MUTE is not a fault");
+ assert.deepEqual(read({}, {fault:true,name:""}),{primary:null,secondary:undefined},
+   "Optional MON with no named/retained endpoint is not broken");
+ const retained=read({retained:true},fault,true);
+ assert.equal(retained.primary.level,"review");
+ assert.match(retained.primary.action,/Audio I\/O.*Apply/);
+ assert.equal(retained.secondary,undefined);
+ assert.deepEqual(read({device:{...device,enabledOutputs:[]}},fault),{primary:undefined,secondary:undefined});
+ assert.deepEqual(read({admitted:false},fault),{primary:undefined,secondary:undefined});
+ assert.deepEqual(read({},fault),{primary:null,secondary:{
+   level:"fault",summary:"Secondary output failed",
+   action:"Choose the saved endpoint to retry, or Disconnect this output."
+ }});
+ assert.equal(read({}, {recovering:true,fault:true,name:"Saved Stream"}).secondary,undefined);
+ assert.equal(read({}, {split:true,state:"NEEDS_REMAP"}).primary,null);
+ assert.equal(read({}, {split:true,state:"NEEDS_REMAP",name:"Saved Stream"}).primary.level,"review");
+ assert.deepEqual(read({}, {ready:true,name:"Saved Stream",armed:true}),{primary:null,secondary:null});
+});
+
+test("Field attention uses one view-only pulse across aliases, remount, uncertainty, recovery and removal",()=>{
+ let ms=0,next=0;const jobs=new Map();
+ const attention=deviceVM.fieldAttentionController({
+   now:()=>ms,schedule:(call,delay)=>{jobs.set(++next,{call,at:ms+delay});return next;},
+   cancel:id=>jobs.delete(id)
+ });
+ const advance=to=>{ms=to;for(const [id,job] of jobs)if(job.at<=ms){jobs.delete(id);job.call();}};
+ const el=()=>({dataset:{}}),old=el(),first=el(),alias=el(),other=el(),fault={level:"fault"};
+ const flag=node=>node.dataset.armixAttention;
+ attention.paint("primary",undefined,old);
+ attention.paint("primary",null,old);
+ assert.equal(jobs.size,0);
+ attention.paint("primary",fault,old);
+ advance(2500);
+ attention.paint("primary",fault,first,alias);
+ assert.equal(jobs.size,1);
+ assert.equal(flag(alias),"fault");
+ advance(4001);
+ assert.equal(flag(first),undefined);
+ assert.equal(flag(old),undefined);
+ attention.paint("primary",fault,first);
+ assert.equal(flag(first),undefined);
+ attention.paint("primary",null,first);
+ attention.paint("primary",fault,first,alias);
+ attention.paint("fx:7",fault,other);
+ assert.equal(flag(first),"fault");
+ assert.equal(flag(other),"fault");
+ attention.paint("primary",undefined,first);
+ assert.equal(flag(first),undefined);
+ assert.equal(flag(alias),undefined);
+ assert.equal(flag(other),"fault");
+ attention.paint("primary",fault,first);
+ assert.equal(flag(first),undefined);
+ attention.paint("primary",null,first);
+ attention.paint("primary",fault,first);
+ assert.equal(flag(first),"fault");
+ attention.retain("fx:",new Set());
+ assert.equal(flag(other),undefined);
+ assert.equal(flag(first),"fault");
 });

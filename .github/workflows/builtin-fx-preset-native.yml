@@ -15,7 +15,17 @@ on:
       - 'engine/builtin_fx/ChannelCompressorProcessor.h'
       - 'engine/builtin_fx/ChannelHarmonyProcessor.h'
       - 'engine/builtin_fx/VocalThrowProcessor.h'
+      - 'engine/builtin_fx/harmony_v2/**'
+      - 'tools/harmony-v2/**'
+      - 'assets/fx/harmony-v2/**'
       - '.github/workflows/builtin-fx-preset-native.yml'
+      - 'src/Main.cpp'
+      - 'src/NativeBuiltInFx.h'
+      - 'src/LiveAudioEngine.h'
+      - 'engine/core/RealtimeNativeFxControl.h'
+      - 'engine/builtin_fx/HarmonyPitchSynchronous.h'
+      - 'engine/builtin_fx/HarmonyCausalEnvelope.h'
+      - 'cmake/HarmonyArtwork.cmake'
       - 'CMakeLists.txt'
 
 permissions:
@@ -27,7 +37,7 @@ concurrency:
 
 jobs:
   scope:
-    name: Verify tip commit actually changed native preset sources
+    name: Check native preset and host integration change scope
     runs-on: ubuntu-latest
     outputs:
       build: ${{ steps.diff.outputs.build }}
@@ -36,16 +46,22 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 2
-      - name: Check current tip delta, not entire historical PR
+      - name: Check complete synchronization delta when available
         id: diff
         shell: bash
         env:
           PR_ACTION: ${{ github.event.action }}
+          PR_BEFORE: ${{ github.event.before }}
         run: |
-          if [[ "$PR_ACTION" != "synchronize" ]] || ! git rev-parse --verify HEAD^ >/dev/null 2>&1; then
+          # Synchronize can contain more than one commit (or a merge). Only
+          # skip when the complete event delta is locally available. A missing
+          # or shallow before object is not evidence that native inputs are unchanged.
+          if [[ "$PR_ACTION" != "synchronize" ]] || [[ ! "$PR_BEFORE" =~ ^[0-9a-f]{40}$ ]] || ! git cat-file -e "${PR_BEFORE}^{commit}" 2>/dev/null; then
             echo 'build=true' >> "$GITHUB_OUTPUT"
-          elif git diff --name-only HEAD^ HEAD -- \
-             CMakeLists.txt src/BuiltInFxUserPresetStore.h src/AntiNoizPortableSettings.h src/AntiNoizNativeBinding.h site/preview-v2/assets/mixer-builtin-fx-preset-bar.js \
+          elif git diff --quiet "$PR_BEFORE" HEAD -- \
+             CMakeLists.txt cmake/HarmonyArtwork.cmake src/Main.cpp src/NativeBuiltInFx.h src/LiveAudioEngine.h \
+             engine/core/RealtimeNativeFxControl.h engine/builtin_fx/HarmonyPitchSynchronous.h engine/builtin_fx/HarmonyCausalEnvelope.h \
+             src/BuiltInFxUserPresetStore.h src/AntiNoizPortableSettings.h src/AntiNoizNativeBinding.h site/preview-v2/assets/mixer-builtin-fx-preset-bar.js \
              src/BuiltInFxAcceptedSnapshot.h \
              tests/builtin_fx_user_preset_store_test.cpp \
              tests/builtin_fx_accepted_snapshot_test.cpp \
@@ -54,13 +70,34 @@ jobs:
              engine/builtin_fx/ChannelCompressorProcessor.h \
              engine/builtin_fx/ChannelHarmonyProcessor.h \
              engine/builtin_fx/VocalThrowProcessor.h \
-             .github/workflows/builtin-fx-preset-native.yml | grep -q .; then
-            echo 'build=true' >> "$GITHUB_OUTPUT"
-          else
+             engine/builtin_fx/harmony_v2 tools/harmony-v2 assets/fx/harmony-v2 \
+             .github/workflows/builtin-fx-preset-native.yml; then
             echo 'build=false' >> "$GITHUB_OUTPUT"
-            echo 'No native preset target changes at HEAD; Windows CTest already qualified earlier'
+            echo 'No scoped native preset or host inputs changed in this synchronization; no new native qualification claimed'
+          else
+            # A changed path or a diff failure both require qualification.
+            echo 'build=true' >> "$GITHUB_OUTPUT"
           fi
 
+  harmony-v2-semantic:
+    name: Harmony V2 standalone semantic and PCM qualification (Linux)
+    needs: scope
+    if: ${{ needs.scope.outputs.build == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Compile and run exact-head portable V2 regression
+        shell: bash
+        run: |
+          set -euo pipefail
+          for test in verify_scale verify_pcm verify_live verify_meter verify_waveform verify_semantic_m1; do
+            echo "HARMONY_V2_TEST:$test"
+            c++ -std=c++20 -O2 -Wall -Wextra -Werror -Iengine/builtin_fx/harmony_v2 "tools/harmony-v2/$test.cpp" -o "/tmp/$test"
+            "/tmp/$test"
+          done
   native-preset:
     name: Windows MSVC two-target disk + accepted DSP CTest (Release)
     needs: scope
@@ -120,3 +157,26 @@ jobs:
             -R '^BuiltInFxUserPreset(NativePortableSaveAndRecovery|FourRealJuceAdaptersAndColdReopen)$'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Write-Host 'PRESET_NATIVE_TWO_TARGETS_STORE_AND_ACCEPTED_PCM_SNAPSHOT=PASS'
+
+      # Piggyback on this existing scoped Windows lane, never a second full FAT.
+      - name: Harmony V2 actual JUCE PCM and editor raster qualification
+        if: ${{ hashFiles('tools/harmony-v2/verify_native.cpp') != '' }}
+        shell: pwsh
+        env:
+          HARMONY_V2_VISUAL_ARTIFACT_DIR: ${{ github.workspace }}/harmony-v2-visual
+        run: |
+          cmake --build build --config Release --parallel 2 --target ARMixHarmonyV2NativeTests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ctest --test-dir build -C Release --output-on-failure -R '^HarmonyV2NativeAdapterAndEditor$'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($name in @('01-idle','02-voiced','03-voiced-next','04-return-to-idle','05-control-extremes')) {
+            if (!(Test-Path (Join-Path $env:HARMONY_V2_VISUAL_ARTIFACT_DIR "$name.png"))) { throw "HARMONY_RASTER_MISSING:$name" }
+          }
+      - name: Upload actual Harmony V2 native rasters
+        if: ${{ always() && hashFiles('harmony-v2-visual/*.png') != '' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Harmony-V2-native-visual-${{ github.event.pull_request.head.sha }}
+          path: harmony-v2-visual/*.png
+          if-no-files-found: error
+          retention-days: 14

@@ -554,6 +554,25 @@ int runBankProbe(int argc,char** argv){
         auto rack=*p;auto& row=rack.channels.front();row.effects.clear();
         for(int i=0;i<8;++i)row.effects.push_back({"FX "+juce::String(i+1),"instance-"+juce::String(i+1),false,"armix.eq"});
         HardwareArtwork artwork;
+        {
+            // Paint the same materials as the strip. Keep the raised
+            // edge and visible grain, not a flat or washed-out fallback.
+            juce::Image raster(juce::Image::RGB,132,122,true);
+            juce::Graphics g(raster);
+            artwork.drawRackWell(g,{0,0,132,122});
+            artwork.drawRackSlot(g,{3,12,126,30},true);
+            artwork.drawRackSlot(g,{3,44,126,30},false);
+            const auto pixel=[&](int x,int y){return raster.getPixelAt(x,y).getRed();};
+            check(pixel(90,12)>pixel(90,41)+55,"active slot directional bevel");
+            check(pixel(90,44)>pixel(90,73)+35,"bypass slot keeps dark metal bevel");
+            check(pixel(90,12)>pixel(90,44)+10,"active and bypass hardware distinguishable");
+            check(pixel(90,26)>pixel(90,88)+10&&pixel(90,88)<32,"rack well remains recessed");
+            int lo=255,hi=0;
+            for(int y=88;y<112;++y)for(int x=20;x<110;++x){
+                const int v=pixel(x,y);lo=juce::jmin(lo,v);hi=juce::jmax(hi,v);
+            }
+            check(hi>lo&&hi-lo<18,"original grain retained, no raised sheen in well");
+        }
         juce::String operation,identity;std::uint64_t actionSlot=99;
         NativePanelLook scrollLook;
         NativeMixerStrip strip(artwork,[&](auto id,auto op,auto v,auto slot,auto){check(id==row.id,"FX action channel");operation=op;identity=v.toString();actionSlot=slot;},[](auto){},scrollLook);

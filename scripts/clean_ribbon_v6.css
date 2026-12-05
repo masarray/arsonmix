@@ -269,6 +269,10 @@ html .app #armix-ribbon-commands.armix-ribbon>[data-ribbon-audio-summary]{displa
 .armix-ribbon-audio-label{color:#9bb1be;font-size:10px;white-space:nowrap}
 .armix-ribbon-audio-value{background:#0d202a66;border:1px solid #83a6b42e;border-radius:14px;padding:5px 10px;color:#d2e2e9;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:13px}
 .armix-ribbon-audio-value[data-audio-value=output]{min-width:80px;max-width:200px}
+html .app [data-armix-attention="review"]:not(:focus-visible){outline:1px solid #e4b664!important;outline-offset:-2px}
+html .app [data-armix-attention="fault"]:not(:focus-visible){outline:1px solid #ff6262!important;outline-offset:-2px}
+.armix-playback-attention{font-size:10px;color:#f0c87e;line-height:1.25}
+.armix-playback-attention[hidden]{display:none}
 html .app #armix-ribbon-commands.armix-ribbon>[data-ribbon-audio-summary][data-ribbon-hidden=true]{display:none!important}
 html .app #armix-ribbon-commands .armix-ribbon-scene button{letter-spacing:0!important;text-transform:none!important}
 @media(max-width:1100px){.armix-ribbon-nav-status{display:none}.armix-ribbon-nav-tools{padding-inline:4px 0}.armix-ribbon-audio-value[data-audio-value=output]{max-width:130px}}
@@ -430,4 +434,20 @@ html .app #armix-ribbon-commands.command-bar.armix-ribbon .toolbar-select{
 html .app #armix-ribbon-commands.command-bar.armix-ribbon .armix-ribbon-scene>button::after{display:none!important}
  html .app #armix-ribbon-commands.command-bar.armix-ribbon>button.tool:not(.bank-arrow):not(#mixContext):not(#ribbonEmergency),html .app #armix-ribbon-commands.command-bar.armix-ribbon .armix-ribbon-scene>button,html .app #armix-ribbon-commands.command-bar.armix-ribbon>button.bank-arrow:is(#bankPrev,#bankNext):not([data-ribbon-hidden=true]),html .app #armix-ribbon-commands.command-bar.armix-ribbon .strip-view-switch>button.tool,html .app #armix-ribbon-commands.command-bar.armix-ribbon .toolbar-select{background:ButtonFace!important;color:ButtonText!important;border:1px solid ButtonText!important;box-shadow:none!important}
  html .app #armix-ribbon-commands.command-bar.armix-ribbon>button.tool:not(.bank-arrow):not(#mixContext):not(#ribbonEmergency):is(.active,[aria-pressed=true],[aria-expanded=true]),html .app #armix-ribbon-commands.command-bar.armix-ribbon .strip-view-switch>button.tool[aria-pressed=true],html .app #armix-ribbon-commands.command-bar.armix-ribbon .armix-ribbon-scene>button:is(.active,[aria-pressed=true],[aria-expanded=true]),html .app #armix-ribbon-commands.armix-ribbon .armix-ribbon-options button[aria-pressed=true]{background:Highlight!important;color:HighlightText!important}
+}
+
+/* Native side-by-side window: overflow is navigable, not clipped. Keep
+   the real application menu outside the command scroller and preserve
+   all commands, including the independent Emergency Output menu action. */
+@media (max-width:850px){
+ html.armix-native-desktop .app #armix-ribbon-commands.command-bar.armix-ribbon{
+  overflow-x:auto!important;overflow-y:hidden!important;scrollbar-width:thin;
+  overscroll-behavior-x:contain;
+ }
+ html.armix-native-desktop .app #armix-ribbon-commands.command-bar.armix-ribbon>*{
+  flex-shrink:0!important;
+ }
+ html.armix-native-desktop .app #armix-ribbon-commands.armix-ribbon>#moreTools{
+  position:fixed!important;top:0!important;left:0!important;
+ }
 }

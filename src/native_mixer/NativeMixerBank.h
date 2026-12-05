@@ -205,9 +205,12 @@ public:
             if(channel.role!="MAIN")textField(g,route.removeFromTop(26),"EXT",extName);
         }else g.drawText("I/O",route,juce::Justification::centredLeft);
         auto fx=row(Row::effects).reduced(4,3);
-        g.setColour(juce::Colour(0xffc0cbd1));auto fxHeader=fx.removeFromTop(fold.effects?27:20);
-        g.setFont(juce::FontOptions(11.f,juce::Font::bold));
-        g.drawText(fold.view==ProcessingView::gain?"GAIN":"FX RACK",fxHeader,juce::Justification::centredLeft);
+        auto fxHeader=fx.removeFromTop(fold.effects?27:20);
+        if(fold.view==ProcessingView::effects)art.drawRackPlate(g,fxHeader);
+        g.setColour(juce::Colour(0xffdfe3e5));
+        g.setFont(juce::FontOptions(fold.view==ProcessingView::gain?11.f:10.f,juce::Font::bold));
+        g.drawText(fold.view==ProcessingView::gain?"GAIN":"FX RACK",
+                   fxHeader.withTrimmedLeft(fold.view==ProcessingView::gain?0:3),juce::Justification::centredLeft);
         if(fold.effects&&fold.view==ProcessingView::effects){
             g.setFont(juce::FontOptions(10.f));g.setColour(juce::Colour(0xffa1b2bd));
             g.drawText(juce::String(channel.effects.size())+"/8",fxHeader.withTrimmedRight(29).removeFromRight(30),juce::Justification::centredRight);
@@ -217,27 +220,27 @@ public:
             juce::Graphics::ScopedSaveState clipped(g);
             g.reduceClipRegion(fx);
             if(fold.view==ProcessingView::effects){
-                g.setColour(juce::Colour(0xff111315));g.fillRect(fx);
-                g.setColour(juce::Colour(0xff495057));g.drawRect(fx,1);
+                art.drawRackWell(g,fx);
                 auto slots=fxSlotArea();
                 for (std::size_t i=std::size_t(fxFirst);i<channel.effects.size();++i) {
                     if (slots.getHeight() < fxRowHeight) break;
                     const auto& insert=channel.effects[i];
                     auto r = slots.removeFromTop(fxRowHeight);
-                    art.drawFaderMetal(g,r);g.setColour(juce::Colour(0xff555b60));g.drawRoundedRectangle(r.toFloat().reduced(.5f),2,1);
+                    const auto face=fxPowerFace(globalBypass,channel.rackBypassed,insert.bypassed);
+                    art.drawRackSlot(g,r,face==FxPowerFace::on);
                     auto label=r;
                     const auto power=label.removeFromLeft(25);
                     const auto remove=label.removeFromRight(25);
-                    const auto face=fxPowerFace(globalBypass,channel.rackBypassed,insert.bypassed);
                     drawRackPower(g,power,face,fxPowerAvailable&&insert.bypassed.has_value());
                     drawRackRemove(g,remove,fxRemoveAvailable);
-                    g.setColour(face==FxPowerFace::on?juce::Colour(0xffe1ebee):juce::Colour(0xffa4adb0));
+                    g.setColour(face==FxPowerFace::on?juce::Colour(0xffe0e8ec):juce::Colour(0xffa2aaae));
+                    g.setFont(juce::FontOptions(12.f));
                     g.drawText(insert.name,label.reduced(2,0),juce::Justification::centredLeft,true);
                     slots.removeFromTop(fxRowGap);
                 }
                 if(channel.effects.size()<8&&slots.getHeight()>=fxRowHeight){
                     auto r=slots.removeFromTop(fxRowHeight);g.setColour(juce::Colour(0xff1b1e20));g.fillRect(r);
-                    g.setColour(juce::Colour(0xff62696d));
+                    g.setColour(juce::Colour(0xff555a5d));
                     const auto border=r.toFloat().reduced(.5f);const float dash[]={3.f,2.f};
                     juce::Path outline;outline.addRoundedRectangle(border,2.f);juce::Path dashed;
                     juce::PathStrokeType(1.f).createDashedStroke(dashed,outline,dash,2);

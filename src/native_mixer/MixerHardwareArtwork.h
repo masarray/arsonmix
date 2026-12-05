@@ -4,6 +4,8 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "NativeMixerArtworkBinary.h"
 #include <array>
+#include <cstdint>
+#include <optional>
 #include <stdexcept>
 
 namespace armix::native_mixer {
@@ -52,6 +54,34 @@ public:
         g.setGradientFill(tint);g.fillRect(bounds);
         g.setColour(juce::Colour(0x99060708));g.drawHorizontalLine(bounds.getY(),float(bounds.getX()),float(bounds.getRight()));
     }
+    // Assembled /preview/ FX rack v2: original 256x128 grain under the
+    // same translucent material stops. Paint surfaces only; hitboxes stay
+    // with the strip, and no SVG/PNG decode or surface allocation happens here.
+    void drawRackPlate(juce::Graphics& g,juce::Rectangle<int> b)const{
+        if(b.isEmpty())return;
+        paintRackMaterial(g,b,0xff292c2f,0xc7303336,0xd9272a2d);
+        rackEdges(g,b,0xff141719,0xff202326,0xff505558,0xff080a0b);
+    }
+    void drawRackWell(juce::Graphics& g,juce::Rectangle<int> b)const{
+        if(b.isEmpty())return;
+        paintRackMaterial(g,b,0xff111416,0xe0111416,0xe0111416);
+        rackEdges(g,b,0xff080a0b,0xff232729,0xff484d50,0xff484d50);
+        g.setColour(juce::Colour(0x66060708));
+        g.drawHorizontalLine(b.getY()+1,float(b.getX()+1),float(b.getRight()-1));
+    }
+    void drawRackSlot(juce::Graphics& g,juce::Rectangle<int> b,bool effective)const{
+        if(b.isEmpty())return;
+        if(effective){
+            paintRackMaterial(g,b,0xff303336,0xc735383b,0xd9282b2e,
+                              juce::Colour(0xcf2e3134));
+            rackEdges(g,b,0xff555a5d,0xff54595c,0xff24282a,0xff080a0b);
+            g.setColour(juce::Colour(0x12ffffff));
+            g.drawHorizontalLine(b.getY()+1,float(b.getX()+2),float(b.getRight()-2));
+        }else{
+            paintRackMaterial(g,b,0xff202426,0xd9202426,0xd9202426);
+            rackEdges(g,b,0xff42484b,0xff393e41,0xff24282a,0xff080a0b);
+        }
+    }
     // Same approved grain tile, elevated chassis and recessed utility well.
     // Uses the already-decoded artwork; no secondary image cache/blur surfaces.
     void drawUtilityMetal(juce::Graphics& g,juce::Rectangle<int> b,bool inset=false)const{
@@ -91,6 +121,33 @@ public:
         drawImage(g,face(kind,state),{b.x,b.y,b.w,b.h});
     }
 private:
+    void paintRackMaterial(juce::Graphics& g,juce::Rectangle<int> b,std::uint32_t base,
+                           std::uint32_t top,std::uint32_t bottom,
+                           std::optional<juce::Colour> middle={})const{
+        juce::Graphics::ScopedSaveState state(g);
+        g.setColour(juce::Colour(base));g.fillRect(b);
+        g.setTiledImageFill(grain,b.getX(),b.getY(),1.f);g.fillRect(b);
+        if(top==bottom){g.setColour(juce::Colour(top));}
+        else{
+            juce::ColourGradient tint(juce::Colour(top),0,float(b.getY()),
+                juce::Colour(bottom),0,float(b.getBottom()),false);
+            if(middle)tint.addColour(.4,*middle);
+            g.setGradientFill(tint);
+        }
+        g.fillRect(b);
+    }
+    static void rackEdges(juce::Graphics& g,juce::Rectangle<int> b,
+                          std::uint32_t top,std::uint32_t left,
+                          std::uint32_t right,std::uint32_t bottom){
+        g.setColour(juce::Colour(left));
+        g.drawVerticalLine(b.getX(),float(b.getY()),float(b.getBottom()));
+        g.setColour(juce::Colour(right));
+        g.drawVerticalLine(b.getRight()-1,float(b.getY()),float(b.getBottom()));
+        g.setColour(juce::Colour(top));
+        g.drawHorizontalLine(b.getY(),float(b.getX()),float(b.getRight()));
+        g.setColour(juce::Colour(bottom));
+        g.drawHorizontalLine(b.getBottom()-1,float(b.getX()),float(b.getRight()));
+    }
     static juce::Image load(const void* bytes,int size) {
         auto image=juce::ImageFileFormat::loadFrom(bytes,static_cast<size_t>(size));
         if(!image.isValid()) throw std::runtime_error("Invalid original hardware PNG");

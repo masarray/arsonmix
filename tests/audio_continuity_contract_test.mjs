@@ -133,13 +133,21 @@ test('approved machine profile remains pending on IO failure and flushes on norm
 
 test('cold MON resumes saved playback intent only after verified restored MAIN',()=>{
  const s=main.split('void serviceStartupSecondaryPreparation()')[1].split('// Same-session, same-graph recovery only')[0];
- assert.match(s,/mixerSessionRecoveryPending_\|\|startupFxGuard_/);
+ assert.match(s,/mixerSessionRecoveryPending_\|\|startupIsolatedRestorePending_/);
+ assert.match(s,/vendorSafeRecoveryActive\(\)/);
+ assert.doesNotMatch(s,/startupFxGuard_/);
+ // Keep crash journaling for FX independently of MON eligibility.
+ assert.match(main,/if\(startupFxGuard_ && !startupIsolatedRestorePending_[\s\S]*?>=15000u\)/);
  assert.match(s,/!engine_\.secondaryResumeReady\(\)/);
  assert.match(s,/!engine_\.hasBoundMixerRoute\(\)/);
  assert.match(s,/current.selection.id!=wanted.id/);
  assert.match(s,/engine_\.connectSecondaryOutput\(wanted.name,wanted.id\)/);
- assert.match(s,/resume=wanted\.autoResume&&!operatorOutputMuted_/);
- assert.match(s,/if\(resume&&!engine_\.isMonitorEnabled\(\)\)return/);
+ assert.match(s,/coldMonitorAction\(wanted\.autoResume,operatorOutputMuted_,\s*engine_\.isMonitorEnabled\(\),engine_\.verifiedMainPlaybackObserved\(\)\)/);
+ assert.match(s,/if\(action==ColdMonitorAction::wait\)return/);
+ assert.match(s,/attempt\.poll\(engine_\.secondaryPlaybackTicket\(\),engine_\.dryRoutingLabEpoch\(\),/);
+ assert.match(s,/engine_\.secondaryPlaybackObserved\(attempt.ticket\)/);
+ assert.match(s,/receipt==ColdMonitorReceipt::playing[\s\S]*?SECONDARY_STARTUP_RESUMED/);
+ assert.match(s,/startupSecondaryAttempt_=armix::device::ColdMonitorAttempt/);
  assert.match(s,/resume\?engine_\.enableSecondaryOutput\(wanted.name,wanted.id\)/);
  assert.doesNotMatch(s,/setMonitorEnabled/);
  assert.match(s,/generation!=startupSecondaryRetry_\.generation\(\)/);
@@ -147,6 +155,18 @@ test('cold MON resumes saved playback intent only after verified restored MAIN',
  assert.match(s,/startupSecondaryRetry_\.failed\(now\)/);
  assert.match(main,/cancelSecondaryContinuity\(\);\s*cancelStartupSecondaryPreparation\(\)/);
  assert.match(main,/serviceSecondaryContinuity\(\);\s*serviceStartupSecondaryPreparation\(\)/);
+});
+
+test('an unopened MON is not a primary-start fault and substituted PCM is not a receipt',()=>{
+ const sink=read('engine/device/LiveSecondaryOutputDevice.h');
+ const invalidation=sink.split('void invalidateSource()')[1].split('bool ready()')[0];
+ assert.match(invalidation,/if\(!expectedRunning_\.load\(std::memory_order_acquire\)\)return;\s*markFault/);
+ const close=sink.split('void stop()')[1].split('bool arm(')[0];
+ assert.ok(close.indexOf('expectedRunning_.store(false')<close.indexOf('admission_.revoke()'));
+ const receipt=engine.split('bool secondaryPlaybackObserved(')[1].split('bool secondaryFaulted()')[0];
+ assert.match(receipt,/secondaryProgrammeAppliedTicket_\.load\(std::memory_order_acquire\)==ticket/);
+ assert.match(receipt,/secondaryOutput_\.playbackObserved\(ticket\)/);
+ assert.match(main,/MON startup: pending=/);
 });
 
 test('saved ASIO cold-open retries are bounded, exact-registration and single-callback',()=>{
@@ -249,17 +269,20 @@ test('nested device transaction permits explicit STOP but rejects ARM with nativ
  assert.match(monitor,/arMixAudioArmAck/);
 });
 
-test('smart bus remap uses native temporary stop and verified continuation, not an operator latch on success',()=>{
- const p=main.split('void handlePhysicalBusOutput(')[1].split('void serviceSecondaryContinuity()')[0];
- assert.match(p,/const bool resumeMain=engine_\.wantsMainContinuation\(\)&&!operatorOutputMuted_/);
- assert.match(p,/engine_\.captureSecondaryResumeIntent\(\)/);
- assert.ok(p.indexOf('engine_.setOutputMuted(true)')<p.indexOf('engine_.patchPhysicalBusOutput('));
- assert.doesNotMatch(p,/setMonitorEnabled\(false\)|setOutputHoldReason\("BUS_REMAP_FAILED"\)/);
- assert.ok(p.indexOf('engine_.disarmSecondaryOutput()')<p.indexOf('engine_.patchPhysicalBusOutput('));
- assert.match(p,/if\(resumeMain&&!operatorOutputMuted_&&engine_\.wantsMainContinuation\(\)\)\s*requestAutomaticMain\(false\)/);
- assert.match(p,/error.isEmpty\(\)\|\|engine_\.outputArmRevision\(\)==previousRevision/);
- assert.match(p,/if\(stream\)pendingVendorStream_=PendingVendorStream/);
- assert.match(p,/mainAuthorizedEpoch_=0;\s*diagnostics_\.record\("MAIN_RECOVERY_PENDING"/);
+test('Same-device MAIN and MONITOR remaps use only their exact physical pair',()=>{
+ const bus=main.split('void handlePhysicalBusOutput(')[1].split('std::optional<SecondaryContinuity> retainedSecondaryContinuity')[0];
+ assert.match(bus,/error=patch\(true\);/);
+ assert.match(bus,/beginPhysicalBusPatchFade\(scope\)/);
+ assert.match(bus,/finishPhysicalBusPatchFade\(engine_\.isMonitorEnabled\(\),scope\)/);
+ assert.match(bus,/previousRevision==engine_\.outputArmRevision\(\)/);
+ assert.doesNotMatch(bus,/setOutputMuted|disarmSecondaryOutput|cancelSecondaryContinuity|requestAutomaticMain/);
+ const ack=main.split('void emitPhysicalBusOutputAck(')[1].split('static LiveAudioEngine::OutputFadeScope')[0];
+ assert.match(ack,/if\(error.isEmpty\(\)&&!deviceApply_\.busy\(\)&&!directCallbackStalled_\)\s*emitApprovedNativeSnapshot\(\)/);
+ assert.doesNotMatch(ack,/emitNotice/);
+ const audio=engine.split('const auto mainPatch=mainPatchEnvelope_.capture();')[1];
+ assert.match(audio,/monitorPatchEnvelope_\.capture\(\)[\s\S]*?captureNativeOutputLease\(\)/);
+ assert.match(audio,/mainPatchEnvelope_\.processCapturedPair\(mainPatch,physicalMain/);
+ assert.match(audio,/const auto nativeMain=internalMain\?secondaryMainTap:physicalMain/);
  const panic=main.split('if(mapping.operation=="PANIC_MUTE")')[1].split('// Existing control-thread guards')[0];
  assert.match(panic,/pendingVendorStream_\.reset\(\)/);
  assert.match(panic,/cancelStartupSecondaryPreparation\(\)/);
@@ -271,11 +294,12 @@ test('smart bus remap uses native temporary stop and verified continuation, not 
 test('physical bus remap waits for AUDIO fade receipt with bounded CONTROL lease',()=>{
  const p=main.split('void servicePendingPhysicalBusPatch()')[1].split('void serviceSecondaryContinuity()')[0];
  assert.match(p,/monotonicMilliseconds\(\)\)>=p.deadline/);
- assert.match(p,/if\(!engine_\.physicalBusPatchFadeReady\(\)\)return/);
+ assert.match(p,/if\(!engine_\.physicalBusPatchFadeReady\(physicalBusFadeScope\(p.args\)\)\)return/);
  assert.match(p,/handlePhysicalBusOutput\(args,true\)/);
- assert.match(p,/engine_\.beginPhysicalBusPatchFade\(\)/);
+ assert.match(p,/engine_\.beginPhysicalBusPatchFade\(scope\)/);
  assert.match(p,/Purpose::busOutputPatch/);
  assert.match(engine,/busPatchEnvelope_\.process\(outputs,outputChannels/);
+ assert.match(engine,/monitorPatchEnvelope_\.processCapturedPair\(monitorPatch,\s*nativeMonitor,samples,sampleRateHz_,routed&&nativePcm,outputGate.hardware\)/);
  assert.ok(engine.indexOf('busPatchEnvelope_.process(outputs,outputChannels')<engine.indexOf('secondaryOutput_.publish(secondaryTicket,nativeMain[0],nativeMain[1],samples)'));
  assert.ok(engine.indexOf('secondaryOutput_.publish(secondaryTicket,nativeMain[0],nativeMain[1],samples)')<engine.indexOf('busPatchEnvelope_.acknowledge(patchFade)'));
  // Service both transitions before the busy-lease return.
@@ -289,7 +313,7 @@ test('integrated FIELD serializes physical bus remap with FX rack file operation
  assert.match(rack,/safe->engine_\.rackFileTargetAvailable\(ep,rev,roster,channel\)/);
  const bus=main.split('void handlePhysicalBusOutput(')[1].split('void serviceSecondaryContinuity()')[0];
  assert.match(bus,/Purpose::busOutputPatch/);
- assert.match(bus,/!deviceApply_\.busy\(\)/);
+ assert.match(bus,/if\(!\*lease\|\|!id.startsWith/);
  const actions=main.split('void onAction (const juce::var& args)')[1];
  assert.match(actions,/if\(action=="fxRackFileReadback"\)return readFxRackFileResult\(args\)/);
  assert.match(actions,/cancelPendingPhysicalBusPatch\("BUS OUTPUT: superseded by operator action"\)/);
@@ -310,6 +334,20 @@ test('FX file transition preserves the operator gates and the callback verifies 
  assert.match(choose,/rackArchive\(\[file,rack\]\{return Archive::save/);
 });
 
+
+test('live rack archive verifies callback revision without muting or rearming any sink',()=>{
+ const local=main.split('if(job.local){')[1].split('if(!engine_.nativeTopologyMatches(job.epoch,job.revision)||')[0];
+ assert.match(local,/rackOutputRevisionObserved/);
+ assert.doesNotMatch(local,/setOutputMuted|disarmSecondaryOutput|finishPhysicalBusPatchFade|requestAutomaticMain/);
+ const run=main.split('if(local&&!engine_.allOutputsDisarmed()){')[1].split('if(!quietRequired')[0];
+ assert.match(run,/Purpose::fxRackFile/);
+ assert.match(run,/if\(error.isNotEmpty\(\)\)return complete\(error\)/);
+ assert.doesNotMatch(run,/beginPhysicalBusPatchFade|disarmSecondaryOutput/);
+ const rack=read('src/LiveDryRoutingLab.h').split('NativeBusResult replaceRackFile(')[1].split('bool serviceRuntimeLatencyReplacement(')[0];
+ assert.match(rack,/if\(live\)fx.rackJoin=target/);
+ assert.match(rack,/outputsDisarmed,std::move\(fx\),false,live,nullptr,nullptr,live/);
+ assert.match(rack,/current rack retained/);
+});
 
 test('session capture cannot reopen MAIN after a newer operator STOP or device/graph change',()=>{
  const s=main.split('juce::String saveMixerSession(bool resumeMain')[1].split('const auto pendingId=doc.id;')[0];
@@ -458,12 +496,24 @@ test('same-format physical source retarget preserves output generation and requi
  assert.match(core,/sourceAppliedTargets_\[i\]\.store\(target,std::memory_order_release\)/);
  assert.match(lab,/nativePublisher_\.setPhysicalSource\(ep,rev,id,[\s\S]*?&reply.sourceTicket/);
  assert.match(lab,/rememberLiveSourceChange\(\)/);
- assert.match(main,/if\(liveSwitch\)return engine_\.switchNativePhysicalSource\([\s\S]*?\},liveSwitch,\[&\]\(const auto& gate\)\{[\s\S]*?engine_\.patchNativeInputSource\([\s\S]*?player\?\(deck=="2"\?2u:1u\):0u,gate\);/);
+ assert.match(main,/if\(liveSwitch\)return engine_\.switchNativePhysicalSource\([\s\S]*?\},liveEdit,\[&\]\(const auto& gate\)\{[\s\S]*?engine_\.patchNativeInputSource\([\s\S]*?player\?\(deck=="2"\?2u:1u\):0u,gate\);/);
  assert.match(main,/\(player\?\(deck=="1"\|\|deck=="2"\):deck\.isEmpty\(\)\)/);
  assert.match(main,/"sourceSwitchTicket"/);
  assert.match(vm,/channel.source\?\.appliedSwitchTicket===pending.sourceSwitchTicket/);
 });
 
+
+test('R1 admits physical input changes only when the live candidate preserves the graph timeline',()=>{
+ const entry=engine.split('LiveDryRoutingLab::NativeBusResult patchNativeInputSource(')[1].split('bool nativeLogicalEditMatches(')[0];
+ const live=entry.slice(entry.indexOf('if(!lateSecondaryGate&&!allOutputsDisarmed())'),entry.indexOf('const auto oldSfx='));
+ assert.match(live,/captureProducerTicket/);
+ assert.match(live,/channel,left,right,stereo,false,\{\},virtualDeckId,valid/);
+ assert.doesNotMatch(live,/setOutputMuted|disarmSecondaryOutput|editNativeInputTopology/);
+ const graph=read('engine/core/DynamicPreparedMixerBlock.h');
+ assert.match(graph,/sourceTimelines_!=old.sourceTimelines_/);
+ assert.match(graph,/changingSource&&\(n.role!=ChannelRole::input\|\|n.playerDeckId\|\|o.playerDeckId/);
+ assert.match(main,/const bool liveEdit=!engine_\.allOutputsDisarmed\(\)\|\|liveSwitch/);
+});
 
 test('custom secondary programme preserves generation, whole callback, and independent MAIN',()=>{
  const start=engine.indexOf('const auto secondaryTicket=secondaryOutput_.captureProducerTicket()');
@@ -547,7 +597,8 @@ test('parallel WIRE retirement waits for exact edge receipt without changing per
  assert.match(lab,/NATIVE_WIRE_FADE_NOT_CONFIRMED/);
  assert.match(core,/retireReceipt.store\(ticket,std::memory_order_release\)/);
  assert.match(core,/if\(prior.primary\)return false/);
- assert.match(publisher,/wireFading->wireRetirementComplete\(retired,ticket\)/);
+ assert.match(publisher,/p.graph->wireRetirementComplete\(p.edges,p.ticket\)/);
+ assert.doesNotMatch(publisher,/sleep_for/);
  assert.match(publisher,/wireFading->cancelWireRetirement\(retired\)/);
 });
 
@@ -559,7 +610,7 @@ test('stopped native WIRE edits do not wait for a fade; active edits retain the 
  assert.match(entry,/changes,stopped,valid,retirementMode/);
  const lab=read('src/LiveDryRoutingLab.h');
  assert.match(lab,/auto published=outputsDisarmed\?nativePublisher_\.commit\([\s\S]*?ep,epoch\(\),true,fx,true/);
- assert.match(lab,/!outputsDisarmed&&\(addition\|\|removal\)/);
+ assert.match(lab,/NATIVE_WIRE_LIVE_CONTINUITY_UNAVAILABLE/);
 });
 
 
@@ -579,7 +630,7 @@ test('approved live WIRE removal defers only pre-publication receipt and sends o
  assert.match(deferred,/beginWireRetirement\(retired\)[\s\S]*?Fault::retirementPending;return report/);
  assert.match(host,/serviceDeferredRetirementControl\(\); \/\/ existing 12 Hz CONTROL tick/);
  assert.match(lab,/auto roster=nativeAccepted_\.graph\.roster;[\s\S]*?roster\.wireTransaction\(expectedRosterRev,changes\)/);
- assert.match(lab,/retirementMode!=RetirementCommitMode::resume&&!outputsDisarmed/);
+ assert.doesNotMatch(lab,/retirementMode!=RetirementCommitMode::resume&&!outputsDisarmed/);
  assert.match(core,/void unpublish\(\) noexcept \{\s*cancelDeferredRetirement\(\)/);
 });
 
@@ -1366,25 +1417,59 @@ test('persistent endpoint loss offers existing setup without automatic output or
  assert.match(offer,/pendingStartupWasapi_&&wasapiRecovery_\.attempts\(\)>=2/);
  assert.match(offer,/audioRecoveryOffer_\.observe\(/);
  assert.doesNotMatch(offer,/setOutputMuted|setMonitorEnabled|openSelectedAudioDevice|disarmSecondaryOutput/);
- const ui=read('web/approved-native-bridge.js').split('function maybePresentRecoveryAudioSetup(live)')[1].split('function closeNativeAudioIO()')[0];
- assert.match(ui,/lastAudioRecoveryEpisode/);
- assert.match(ui,/openNativeAudioIO\(null,false,true\)/);
- assert.doesNotMatch(ui,/audioDeviceApply|emitEvent/);
+ const bridge=read('web/approved-native-bridge.js');
+ const ui=bridge.split('function observeAudioRecoveryOffer(live)')[1].split('function closeNativeAudioIO()')[0];
+ assert.match(ui,/passiveRecoveryNeeded=true/);
+ assert.match(bridge,/function openNativeAudioIO\(trigger=null,startup=false,recovery=passiveRecoveryNeeded\)/);
+ assert.doesNotMatch(ui,/openNativeAudioIO|audioDeviceApply|emitEvent/);
 });
 
 
 test('live-safe complete session snapshot does not mute or take a render permit',()=>{
  const save=main.split('juce::String saveMixerSession(bool resumeMain')[1].split('void openMixerFile(')[0];
- assert.match(save,/save\.liveCapture=!shutdownCheckpoint&&!engine_\.allOutputsDisarmed\(\)&&\s*engine_\.canCaptureLiveMixerSession\(\)/);
+ assert.match(save,/save\.liveCapture=!shutdownCheckpoint&&!engine_\.allOutputsDisarmed\(\)&&\s*engine_\.canCaptureLiveMixerSession\(!automatic\)/);
  const live=save.split('if(save.liveCapture){')[1].split('}else{')[0];
- assert.match(live,/captureNativeMixerSession\(doc,states,false,true\)/);
+ assert.match(live,/captureNativeMixerSession\(doc,states,false,true,!automatic\)/);
  assert.doesNotMatch(live,/setOutputMuted|setMonitorEnabled|disarmSecondaryOutput/);
- const cap=read('src/LiveDryRoutingLab.h').split('juce::String captureNativeMixerSession(')[1].split('// O1 CONTROL:')[0];
+ const dry=read('src/LiveDryRoutingLab.h');
+ const cap=dry.split('juce::String captureNativeMixerSession(')[1].split('// O1 CONTROL:')[0];
  assert.match(cap,/if\(!live\)\{[\s\S]*?renderPermit\.emplace\(rendering_\)/);
  assert.match(cap,/live\?\(\*owner\)->captureLiveState\(bytes\):\(\*owner\)->tryCaptureState\(bytes\)/);
- assert.match(cap,/supportsLiveStateSnapshot\(\)&&!fx\.processFaulted\(\)/);
- assert.match(save,/automatic&&!shutdownCheckpoint&&!engine_\.allOutputsDisarmed\(\)&&!save\.liveCapture/);
+ assert.match(cap,/if\(live&&explicitPortable\)[\s\S]*?proxy->stateSnapshotQuiescent\(\)[\s\S]*?proxy->getStateInformation\(bytes\)/);
+ assert.match(dry,/if\(fx\.processFaulted\(\)\)return false;[\s\S]*?if\(fx\.supportsLiveStateSnapshot\(\)\)return true;[\s\S]*?return explicitPortable&&/);
+ assert.match(save,/!shutdownCheckpoint&&!engine_\.allOutputsDisarmed\(\)&&!save\.liveCapture/);
  assert.match(main,/const bool liveFullCheckpoint=checkpointReady&&!engine_\.allOutputsDisarmed\(\)&&\s*engine_\.canCaptureLiveMixerSession\(\)/);
+});
+
+test('portable Save waits for an occupied IO worker but never commits to another workspace',()=>{
+ const manual=main.split('if(pendingRuntimeSave_){')[1].split('if(pendingRuntimeRackCapture_)')[0];
+ assert.match(manual,/job\.workspaceGeneration!=workspaceGeneration_/);
+ assert.match(manual,/now\(\)>=job\.deadline/);
+ assert.match(manual,/else if\(busy\|\|catalog_\.busy\(\)\|\|engine_\.isGraphSwitchPending\(\)\)[\s\S]*?error="RUNTIME_VST3_STATE_PENDING"/);
+ const chooser=main.split('void chooseMixerFile(')[1].split('// Versioned setlist')[0];
+ assert.match(chooser,/emitMixerSessionAck\("SAVE",\{\},file,true\)/);
+ assert.doesNotMatch(chooser,/lastMixerFile_=file/);
+ const finish=main.split('void finishMixerFileSave(')[1].split('juce::String resolveMixerSessionCatalog')[0];
+ assert.match(finish,/if\(error\.isEmpty\(\)\)lastMixerFile_=file/);
+ assert.match(main,/if\(portableMixerSaveTarget_\)\{portableQuitAfterSave_=true;return;\}/);
+ assert.match(finish,/portableMixerSaveTarget_\.reset\(\)/);
+ assert.match(finish,/if\(requestedClose&&error\.isEmpty\(\)&&!sessionLifecycleShuttingDown_\)/);
+ assert.match(main,/checkpointReady=!liveNewSessionPreparing_&&!manualSavePreparing&&/);
+ const store=read('src/NativeMixerSessionStore.h');
+ assert.match(store,/replaceWithData\(payload\.toRawUTF8\(\),bytes\)[\s\S]*?juce::SHA256\(staging\.getFile\(\)\)!=expected[\s\S]*?overwriteTargetFileWithTemporary/);
+});
+
+test('Save uses pending and a filename-qualified terminal notice, never success on request alone',()=>{
+ const source=read('web/approved-native-bridge.js').split('    backend.addEventListener("arMixNativeSessionAck",ack=>{')[1].split('    const newSessionButtons=')[0];
+ const status=[], toasts=[];
+ const handler=new Function('status','nativeToast','controller','return ack=>{'+source.slice(0,source.lastIndexOf('});'))+'};')(s=>status.push(s),s=>toasts.push(s),null);
+ handler({operation:'SAVE',pending:true,ok:false,fileName:'Karaoke.smix'});
+ assert.deepEqual(status,['Saving Karaoke.smix…']);
+ assert.deepEqual(toasts,[]);
+ handler({operation:'SAVE',ok:false,fileName:'Karaoke.smix',error:'prior file preserved'});
+ assert.equal(toasts.pop(),'Not saved (Karaoke.smix): prior file preserved');
+ handler({operation:'SAVE',ok:true,fileName:'Karaoke.smix'});
+ assert.equal(toasts.pop(),'Saved Karaoke.smix');
 });
 
 

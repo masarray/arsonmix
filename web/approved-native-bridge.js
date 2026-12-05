@@ -1114,12 +1114,24 @@
   function setFxReadbackAttribute(el,key,value){
     if(el.getAttribute(key)!==value)el.setAttribute(key,value);
   }
+  const fieldAttention=deviceVM?.fieldAttentionController?.();
+  const fxAttentionKey=id=>"fx:"+id;
+  function fxAttentionEvidence(insert){
+    // Mixed-version or recovering metadata is inconclusive, not fresh failure.
+    if(insert?.runtimeFaulted===true||insert?.editorFaulted===true)return {level:"fault"};
+    if(insert?.runtimeRecovering===true)return undefined;
+    return insert?.runtimeFaulted===false&&(insert.editorFaulted===false||insert.editorFaulted===undefined)?
+      null:undefined;
+  }
   function setFxReadbackData(el,key,value){
     if(el.dataset[key]!==value)el.dataset[key]=value;
   }
   function paintNativeFxPowerReadback(ch,t,globalFxBypassed){
     const readback=fxRackVM.powerReadback(ch,globalFxBypassed,t.name);
-    if(!readback)return true; // no authoritative DSP value to paint
+    if(!readback){
+      for(const insert of ch.inserts||[])fieldAttention.paint(fxAttentionKey(insert.id),undefined);
+      return true; // no authoritative DSP value to paint
+    }
     const strip=document.querySelector('.strip[data-id="'+t.id+'"]');
     // GAIN/SOF can hide the rack without losing its accepted power model.
     const rackArea=strip?.querySelector(".fx-section");
@@ -1140,7 +1152,10 @@
     t.fxOn=readback.enabled;
     if(!Array.isArray(t.slotBypass))t.slotBypass=Array(8).fill(false);
     for(const slot of readback.slots)t.slotBypass[slot.index]=slot.bypassed;
-    if(!rack)return true; // virtual bank: native snapshot still owns model
+    if(!rack){
+      ch.inserts.forEach(insert=>fieldAttention.paint(fxAttentionKey(insert.id),fxAttentionEvidence(insert)));
+      return true; // the accepted incident outlives the virtual bank
+    }
     setFxReadbackData(rack,"fxChainEnabled",String(readback.enabled));
     setFxReadbackData(rack,"globalFxEnabled",String(readback.globalEnabled));
     if(rack.classList.contains("is-chain-bypassed")!==readback.chainBypassed)
@@ -1160,24 +1175,21 @@
       const button=row.querySelector('[data-action="slotPower"]');
       setFxReadbackAttribute(button,"aria-pressed",slot.pressed);
       setFxReadbackAttribute(button,"aria-label",slot.label);
+      const insert=ch.inserts[slot.index];
+      const note=fxAttentionEvidence(insert);
+      const faultHelp=note?slot.faultTitle+
+        (insert.editorFaulted===true&&insert.runtimeFaulted!==true?
+          " · Retry the editor, or reload this insert if needed.":""):"";
       const description=slot.title+(slot.latencyTitle?" · "+slot.latencyTitle:"")+
-        (slot.faultTitle?" · "+slot.faultTitle:"");
+        (faultHelp?" · "+faultHelp:"");
       setFxReadbackAttribute(button,"aria-description",description);
       // Caption belongs to the exact mounted instance, not the rack/channel.
       // Preserve the approved healthy palette without adding a CSS owner.
       const caption=row.querySelector('[data-action="openPlugin"]');
       if(caption){
-        if(slot.faulted){
-          if(row.dataset.fxRuntimeFault!=="true"){
-            row.dataset.fxRuntimeFault="true";
-            caption.style.setProperty("color","#ff6262","important");
-          }
-          setFxReadbackAttribute(caption,"aria-description",slot.faultTitle);
-        }else if(row.dataset.fxRuntimeFault==="true"){
-          delete row.dataset.fxRuntimeFault;
-          caption.style.removeProperty("color");
-          caption.removeAttribute("aria-description");
-        }
+        fieldAttention.paint(fxAttentionKey(slot.insertId),note,caption);
+        if(note)setFxReadbackAttribute(caption,"aria-description",faultHelp);
+        else if(caption.hasAttribute("aria-description"))caption.removeAttribute("aria-description");
       }
     }
     return true;
@@ -1301,8 +1313,17 @@
         ch.inserts?.map(fx=>[fx.id,fx.catalogId,fx.name])]),
       next.graph.edges.map(e=>[e.edgeId,e.from,e.to,e.tap,e.enabled,e.primaryOutput])]);
     if(structure!==lastNativeTopologySignature){
+      if(next.admitted||next.logical)
+        fieldAttention.retain("fx:",new Set(next.graph.channels.flatMap(ch=>
+          (ch.inserts||[]).map(insert=>fxAttentionKey(insert.id)))));
       if(!projection(next))return false;
+      for(const ch of next.graph.channels){
+        const id=uiByNativeId.get(ch.id);
+        const t=id===scope?.master?.id?scope?.master:scope?.tracks?.find(x=>x.id===id);
+        if(t&&ch.controls)paintNativeFxPowerReadback(ch,t,next.raw?.globalFxBypassed);
+      }
       paintExternalReadback(next);
+      paintPrimaryOutputAttention(hardware);
       lastNativeTopologySignature=structure;
       return true;
     }
@@ -1514,6 +1535,8 @@
     const named=stripNamedChoices("output").map(p=>p.label);
     const commonLabels=[...availableChoices.map(p=>p.label),...named];
     const commonSignature=commonLabels.join("|");
+    if(next?.admitted&&Array.isArray(next.raw?.externalOutputs))
+      fieldAttention.retain("external:",new Set([...byChannel.keys()].map(id=>"external:"+id)));
     // Settle every accepted ChannelId, including channels not projected
     // into a visible mixer bank. The strip is presentation only.
     for(const [id,pending] of pendingExternal){
@@ -1542,6 +1565,10 @@
       t.externalOutput=value;
       const select=document.querySelector('.strip[data-id="'+t.id+
         '"] select[data-field="external"]');
+      const known=next?.admitted&&!next.retained&&Array.isArray(next.raw?.externalOutputs);
+      const attention=known?(row?.status==="NEEDS_REMAP"?{level:"review"}:
+        state==="NEEDS_REMAP"||state==="PENDING"?undefined:null):undefined;
+      if(id)fieldAttention.paint("external:"+id,attention,select);
       if(!select?.dataset)continue; // headless contract mocks may omit DOM dataset
       const listed=commonLabels.includes(value);
       const signature=listed?commonSignature:[...commonLabels,value].join("|");
@@ -3018,19 +3045,25 @@
     if(!p)return;
     const value=row.querySelector("[data-monitor-timing-value]");
     const toggle=row.querySelector("[data-monitor-timing-toggle]");
+    const local=row.querySelector("[data-monitor-timing-local]");
     const ms=n=>(n*1000/next.device.sampleRate).toFixed(2)+" ms";
-    const summary=(p.policy==="INDEPENDENT_MONITOR"?"Singer low latency":"Aligned")+" · MAIN "+
+    const summary=(p.policy==="INDEPENDENT_MONITOR"?"Singer low latency":
+      p.policy==="MONITOR_ONLY_ALIGNED"?"MONITOR aligned only":"Aligned")+" · MAIN "+
       ms(p.mainSamples)+" · MONITOR "+ms(p.monitorSamples)+(p.observed?"":" · awaiting callback");
     if(value.textContent!==summary)value.textContent=summary;
     toggle.textContent=busy?"Applying…":p.policy==="INDEPENDENT_MONITOR"?"Use aligned":"Use singer low latency";
     toggle.disabled=busy||!p.editable||matrixBusy()||!matrixReady(next);
-    toggle.onclick=async()=>{
+    if(local)local.disabled=toggle.disabled||p.policy==="MONITOR_ONLY_ALIGNED";
+    const chooseTiming=async monitorOnly=>{
       const live=protocol.monitorTimingView(hardware);
       if(!live?.editable||live.revision!==p.revision||live.epoch!==p.epoch||matrixBusy()||!matrixReady(hardware))return;
-      const policy=live.policy==="GLOBAL_ALIGNED"?"INDEPENDENT_MONITOR":"GLOBAL_ALIGNED";
+      const policy=monitorOnly?"MONITOR_ONLY_ALIGNED":
+        live.policy==="INDEPENDENT_MONITOR"?"GLOBAL_ALIGNED":"INDEPENDENT_MONITOR";
       const warning=policy==="INDEPENDENT_MONITOR"?
         "Use a separate singer monitor only. MAIN and MONITOR may have different timing; do not sum them acoustically or electrically. Removes up to "+ms(live.potentialSaving)+" of graph alignment, not hardware or insert latency.":
-        "Restore global MAIN/MONITOR alignment?";
+        policy==="MONITOR_ONLY_ALIGNED"?
+          "Align only MONITOR inputs. MAIN and independent outputs keep their live timing. Do not sum MAIN and MONITOR together.":
+          "Restore global MAIN/MONITOR alignment?";
       if(!await confirmIo("Monitor timing",warning+" Outputs remain disarmed. Session only.","Apply timing"))return;
       if(!matrixReady(hardware)||JSON.stringify(protocol.monitorTimingView(hardware))!==JSON.stringify(live))return;
       const requestId="monitor-timing-"+(++monitorTimingSerial);
@@ -3046,6 +3079,8 @@
         paintMonitorTiming(hardware);
       },5000);
     };
+    toggle.onclick=()=>chooseTiming(false);
+    if(local)local.onclick=()=>chooseTiming(true);
   }
   function settleMonitorTiming(next){
     const q=monitorTimingPending;
@@ -4043,6 +4078,29 @@
     if(performanceWindowVisible)backend.emitEvent("arMixPerformanceAssistant",data||{});
   }
 
+  function paintPrimaryOutputAttention(next){
+    const note=deviceVM.outputFieldAttention(next,protocol.secondaryOutputView(next,extraLive),extraHasSaved).primary;
+    const out=document.querySelector?.('.strip.master select[data-field="output"]');
+    const entry=document.querySelector?.('.command-bar [data-native-io]');
+    const playback=devicePanel?.querySelector('[data-audio-field="playback"]');
+    fieldAttention.paint("primary",note,out,entry,playback);
+    for(const el of [out,entry]){
+      if(!el)continue;
+      const normal=el===entry?"Select ASIO/WASAPI driver and capture/playback device":"Primary output";
+      const description=note?note.summary+". "+note.action:normal;
+      if(el.ariaDescription!==description)el.ariaDescription=description;
+    }
+    const hint=devicePanel?.querySelector('#armix-playback-attention');
+    if(hint){
+      if(hint.hidden===Boolean(note))hint.hidden=!note;
+      const text=note?note.summary+". "+note.action:"";
+      if(hint.textContent!==text)hint.textContent=text;
+      if(playback){
+        if(note)setFxReadbackAttribute(playback,"aria-describedby",hint.id);
+        else if(playback.hasAttribute("aria-describedby"))playback.removeAttribute("aria-describedby");
+      }
+    }
+  }
   function updateHardwarePanel(next,paintRouting=true) {
     const prev=hardware;
     hardware=next || null;
@@ -4078,6 +4136,7 @@
       scope.master.output=mainOutput;
       if(!next?.admitted && !next?.retained)scope.render?.();
     }
+    paintPrimaryOutputAttention(next);
     paintAudioHealthFooter(next);
     paintSmartPerformance();
     if(!inputSelect)return;
@@ -4155,6 +4214,46 @@
     window.clearTimeout(toastTimer);
     toastTimer=window.setTimeout(()=>{element.hidden=true;},3400);
   }
+  // Native SonKu is a live renderer; offline logical workspace editing
+  // retains the existing mixer-hosted state editor, not a live fallback.
+  // Missing/unknown bootstrap data never admits a live browser editor.
+  function sonkuNativeRequired(view=activeView()){
+    if(view?.logical===true&&view.admitted===false&&view.retained===false&&
+       typeof view.workspaceToken==="string"&&view.workspaceToken.length>0)return false;
+    const data=window.__JUCE__?.initialisationData;
+    if(data)return data.arMixSonKuRenderer?.[0]!=="WEBVIEW2_AB";
+    return view?.raw?.sonkuNativeGuiPilot===true||hardware?.raw?.sonkuNativeGuiPilot===true;
+  }
+  // Pilot dispatch uses the accepted rack lease, not an old DOM editor.
+  let sonkuNativeOpenSerial=0,sonkuNativeOpenPending=null,sonkuNativeOpenTimer=0;
+  function requestSonKuNativeEditor(view,lease){
+    if(!view?.admitted||view.logical||lease.authority!=="CHANNEL_ID"){
+      nativeToast("SonKu JUCE · live ChannelId required (offline editor not migrated)");
+      return;
+    }
+    const requestId="sonku-open-"+Date.now()+"-"+(++sonkuNativeOpenSerial);
+    window.clearTimeout(sonkuNativeOpenTimer);
+    sonkuNativeOpenPending={requestId,instanceId:lease.instanceId};
+    sonkuNativeOpenTimer=window.setTimeout(()=>{
+      if(sonkuNativeOpenPending?.requestId!==requestId)return;
+      sonkuNativeOpenPending=null;
+      nativeToast("SonKu JUCE · native open not confirmed; reopen current FX Rack");
+    },2500);
+    nativeToast("SonKu JUCE · opening native editor");
+    backend.emitEvent("arMixAction",{action:"nativeSonKuEditorOpen",requestId,
+      channelId:lease.channelId,slot:lease.slot,instanceId:lease.instanceId,
+      deviceEpoch:view.device.epoch,graphRevision:view.graph.revision});
+  }
+  if(connected)backend.addEventListener("arMixSonKuNativeOpen",reply=>{
+    const pending=sonkuNativeOpenPending;
+    if(!pending||reply?.requestId!==pending.requestId||reply?.instanceId!==pending.instanceId)return;
+    sonkuNativeOpenPending=null;
+    window.clearTimeout(sonkuNativeOpenTimer);
+    if(reply.ok===true&&reply.renderer==="JUCE_SVG_PNG")
+      nativeToast("SonKu JUCE · native SVG/PNG editor opened");
+    else nativeToast("SonKu JUCE · "+(reply.reason||"native open rejected"));
+    // No implicit legacy fallback; explicit env=0 only.
+  });
   // Async confirmation must not rely on the old synchronous modal freeze.
   // Capture authority and routing state, never continuously changing meters.
   function ioConfirmationLease(){
@@ -4205,21 +4304,11 @@
       try{dialog.showModal();cancel.focus();}catch{finish(false);}
     });
   }
-  let lastAudioRepairAt=-Infinity;
-  function recommendAudioRepair(context) {
-    // The user explicitly attempted a live input or FX operation. Avoid
-    // repeated repair overlays and silent driver fallback. First-run setup
-    // has its own native request and one-shot presentation receipt.
+  function recommendAudioRepair() {
+    // Deliberate input/FX clicks reuse the same accepted field evidence.
+    // No advice for an unknown state, repeated toast, or unsolicited modal.
     if(deviceBusy()||deviceReady())return false;
-    const now=performance.now();
-    if(now-lastAudioRepairAt<1600)return true;
-    lastAudioRepairAt=now;
-    nativeToast(context+" · Check Audio I/O");
-    status("AUDIO NOT READY · choose and Apply the correct driver and endpoint");
-    if(!logicalView)window.setTimeout(()=>{
-      if(!logicalView&&!deviceReady()&&!deviceBusy()&&(!devicePanel||devicePanel.hidden))
-        openNativeAudioIO(); // explicit repair prompt, no automatic Apply
-    },220);
+    paintPrimaryOutputAttention(hardware);
     return true;
   }
   // Disabled physical inputs cannot emit a change event. Their route field
@@ -4227,7 +4316,7 @@
   document.addEventListener("pointerdown",event=>{
     const field=event.target.closest?.(".route-field");
     if(field?.querySelector('select[data-field="input"]')&&!deviceReady()&&!logicalView)
-      recommendAudioRepair("INPUT requires an audio device");
+      recommendAudioRepair();
   },true);
   let loopbackSerial=0,loopbackId="",loopbackPending=false;
   const loopbackField=name=>devicePanel?.querySelector("[data-audio-loopback-"+name+"]");
@@ -4308,14 +4397,16 @@
   let extraAutoInventoryStarted=false;
   function paintMainMonitor(){
     const selects=document.querySelectorAll?.("[data-main-monitor]")??[document.querySelector?.("[data-main-monitor]")].filter(Boolean);
-    if(!selects.length)return;
     const v=protocol.secondaryOutputView(hardware,extraLive);
     const active=v.armed||v.recovering;
+    const attention=deviceVM.outputFieldAttention(hardware,v,extraHasSaved).secondary;
+    fieldAttention.paint("secondary",extraPending?undefined:attention,...selects);
+    if(!selects.length)return;
     const primary=String(hardware?.device?.playbackDevice||"").toLowerCase();
     const names=extraInventory.filter(n=>n.toLowerCase()!==primary);
     const prepared=v.ready&&!v.fault&&!active&&v.name===extraPreferred;
     const saved=protocol.mainMonitorPreference(names,extraPreferred,extraHasSaved,prepared);
-    const opts=[["","None"+(extraPending?" · applying":v.fault?" · fault":v.ready&&!active?" · muted":"")]];
+    const opts=[["","None"+(extraPending?" · applying":attention?.level==="fault"?" · retry or disconnect":v.ready&&!active?" · muted":"")]];
     if(!active&&!v.split&&saved.value)opts.push([saved.value,saved.label]);
     if(active&&v.name)opts.push([v.name,v.name+(v.recovering?" · reconnecting":"")]);
     else if(!v.split&&mainMonitorAllowed()&&extraInventoryKnown&&!extraInventoryPending)
@@ -4336,12 +4427,12 @@
       if(select.value!==value)select.value=value;
       select.disabled=Boolean(extraPending)||deviceBusy();
       select.dataset.status=extraPending?"PENDING":v.state;
-    const title=extraError||(v.split?"Separate mix · choose MON settings to configure.":
-      v.fault?"Secondary output fault · select endpoint to retry or Disconnect.":
-      active?"Secondary output "+v.state+" · choose None before switching devices.":
-      !mainMonitorAllowed()?"Configure the primary audio device and mixer route first.":
-      "Choose a compatible Windows playback endpoint to send "+(v.programmeSourceName||"MAIN")+". Primary OUT is unchanged.");
-    if(select.ariaDescription!==title)select.ariaDescription=title;
+      const title=attention&&!extraPending?attention.summary+". "+attention.action:
+        extraError||(v.split?"Separate mix · choose MON settings to configure.":
+        active?"Secondary output "+v.state+" · choose None before switching devices.":
+        !mainMonitorAllowed()?"Configure the primary audio device and mixer route first.":
+        "Choose a compatible Windows playback endpoint to send "+(v.programmeSourceName||"MAIN")+". Primary OUT is unchanged.");
+      if(select.ariaDescription!==title)select.ariaDescription=title;
     }
   }
   document.addEventListener("change",event=>{
@@ -4576,7 +4667,7 @@
     paintAdditionalOutput();
     refreshAdditionalInventory();
   }
-  let audioIoReturnFocus=null,startupAudioSetupPresented=false,lastAudioRecoveryEpisode="0";
+  let audioIoReturnFocus=null,startupAudioSetupPresented=false,passiveRecoveryNeeded=false;
   let performanceView=null,performanceWindowVisible=false;
   function openPerformanceMonitor(channelId="",instanceId=""){
     const current=controller?.state()?.current;
@@ -4611,18 +4702,13 @@
        busy:deviceBusy(),blocked}))
       openNativeAudioIO(null,true);
   }
-  function maybePresentRecoveryAudioSetup(live){
+  function observeAudioRecoveryOffer(live){
     const episode=live?.audioRecoverySetupEpisode;
-    if(typeof episode!=="string"||! /^[1-9][0-9]*$/.test(episode)||
-       episode===lastAudioRecoveryEpisode||deviceBusy()||document.visibilityState==="hidden")return;
-    // An already-open setup satisfies this episode. Never reset its draft
-    // or re-enumerate while the operator is choosing a replacement endpoint.
-    if(devicePanel&&!devicePanel.hidden){lastAudioRecoveryEpisode=episode;return;}
-    const blocked=[...document.querySelectorAll('[aria-modal="true"],dialog[open]')].some(el=>
-      !el.hidden&&el.getClientRects().length>0&&getComputedStyle(el).visibility!=="hidden");
-    if(blocked)return;
-    lastAudioRecoveryEpisode=episode;
-    openNativeAudioIO(null,false,true);
+    // A native recovery offer is informational. Never take focus, reset
+    // a draft, open a dialog or enumerate devices from a status event.
+    if(episode==="0")passiveRecoveryNeeded=false;
+    else if(typeof episode==="string"&&/^[1-9][0-9]*$/.test(episode))
+      passiveRecoveryNeeded=true;
   }
   function closeNativeAudioIO(){
     if(!devicePanel||devicePanel.hidden)return;
@@ -4695,7 +4781,7 @@
 
     if(!deviceBusy())apply.textContent=page==="pins"?"Apply pins":"Apply device";
   }
-  function openNativeAudioIO(trigger=null,startup=false,recovery=false){
+  function openNativeAudioIO(trigger=null,startup=false,recovery=passiveRecoveryNeeded){
     if(!devicePanel){
       const style=document.createElement("style");
       style.textContent=`
@@ -4897,7 +4983,8 @@
           </div>
           <label>Audio driver<select data-audio-field="backend"></select></label>
           <label>Recording / input<select data-audio-field="capture"></select></label>
-          <label>Playback / monitor<select data-audio-field="playback"></select></label>
+          <label>Playback / monitor<select data-audio-field="playback"></select>
+            <small id="armix-playback-attention" class="armix-playback-attention" hidden></small></label>
           <div class="armix-device-note" data-audio-active>Reading current audio device…</div>
           <div class="armix-device-note" data-audio-signal-path role="status"></div>
           <div class="armix-device-actions">
@@ -4974,6 +5061,7 @@
           <div data-monitor-timing hidden class="armix-device-note">
             <strong>MONITOR timing</strong> · <span data-monitor-timing-value></span>
             <button type="button" data-monitor-timing-toggle disabled>Use singer low latency</button>
+            <button type="button" data-monitor-timing-local disabled>Align MONITOR only</button>
             <div>Graph latency only · separate singer monitor, do not combine with MAIN · session only</div>
           </div>
           <div class="armix-device-note">Status from the audio engine · listening in the receiving app is not verified</div>
@@ -5102,7 +5190,7 @@
     devicePanel.hidden=false;
     if(opening){
       devicePanel.querySelector("[data-audio-startup-guide]").hidden=!startup;
-      devicePanel.querySelector("[data-audio-recovery-guide]").hidden=!recovery;
+      devicePanel.querySelector("[data-audio-recovery-guide]").hidden=startup||!recovery;
       devicePanel.querySelector("[data-audio-close]").focus({preventScroll:true});
     }
     if(!startupAudioSetupPresented){
@@ -5114,6 +5202,7 @@
       return;
     }
     selectAudioSetupPage("device");
+    paintPrimaryOutputAttention(hardware);
     for(const item of devicePanel.querySelectorAll('button[data-audio-tab="pins"],button[data-audio-tab="inputs"],button[data-audio-tab="routing"]'))
       item.disabled=true;
     paintPhysicalOutputs(hardware);
@@ -5156,6 +5245,7 @@
     fillAudioSelect("backend",view.backendOptions,deviceChoice.backend);
     fillAudioSelect("capture",view.inputOptions,deviceChoice.capture);
     fillAudioSelect("playback",view.outputOptions,deviceChoice.playback);
+    paintPrimaryOutputAttention(hardware);
     fillAudioSelect("rate",view.rateOptions,String(deviceChoice.rate||0));
     fillAudioSelect("buffer",view.bufferOptions,String(deviceChoice.buffer||0));
     const rateSelect=devicePanel.querySelector('[data-audio-field="rate"]');
@@ -5706,7 +5796,7 @@
     });
     const footer=document.querySelector("footer.status-bar");
     if(footer){
-      resumeOutputBtn=item("button","native-resume-output","Audio stopped · Resume");
+      resumeOutputBtn=item("button","native-resume-output","Resume output");
       resumeOutputBtn.type="button";resumeOutputBtn.hidden=true;
       resumeOutputBtn.addEventListener("click",()=>muteBtn.click());
       resumeOutputBtn.style.cssText="flex:none;margin:0 6px;padding:0 6px;border:1px solid #765b40;"+
@@ -5942,12 +6032,17 @@
     backend.addEventListener("arMixNativeSessionAck",ack=>{
       const save=ack?.operation==="SAVE";
       if(!save&&ack?.operation!=="OPEN"&&ack?.operation!=="NEW"&&ack?.operation!=="NEW_LIVE"&&ack?.operation!=="RESET_IO"&&ack?.operation!=="ARCHIVE")return;
+      const file=save&&typeof ack.fileName==="string"?ack.fileName:"";
+      if(save&&ack.pending===true){
+        status(file?"Saving "+file+"…":"Saving mixer…");
+        return;
+      }
       if(ack.ok!==true){
-        const error=String(ack.error||"Mixer file operation failed");
+        const error=(file?"Not saved ("+file+"): ":"")+String(ack.error||"Mixer file operation failed");
         status(error);nativeToast(error);
         return;
       }
-      const message=save?"Mixer saved as .smix":ack.operation==="NEW_LIVE"?"New mixer active · previous project archived · output muted":ack.operation==="NEW"?"New offline mixer saved · output remains muted":ack.operation==="RESET_IO"?"I/O defaults restored · mixer and FX retained":ack.operation==="ARCHIVE"?"Archived mixer opened · output remains muted":"Mixer opened";
+      const message=save?(file?"Saved "+file:"Mixer saved as .smix"):ack.operation==="NEW_LIVE"?"New mixer ready · previous project archived":ack.operation==="NEW"?"New offline mixer saved · output remains muted":ack.operation==="RESET_IO"?"I/O defaults restored · mixer and FX retained":ack.operation==="ARCHIVE"?"Archived mixer opened · output remains muted":"Mixer opened";
       status(message);nativeToast(message);
       if(!save)controller?.subscribe();
     });
@@ -5961,7 +6056,7 @@
           if(current.raw?.liveNewSessionAvailable!==true){
             nativeToast("Finish current operations before New Project");return;
           }
-          if(!await confirmArson("New Project","Start a new mixer? The current project is archived first. Output will remain muted.","New Project"))return;
+          if(!await confirmArson("New Project","Start a new mixer? Your current project stays active while it is archived. The verified audio device stays ready.","New Project"))return;
           const fresh=controller?.state()?.current;
           if(logicalView||fresh?.identity!==current.identity||fresh?.raw?.workspaceGeneration!==current.raw?.workspaceGeneration||fresh?.raw?.liveNewSessionAvailable!==true){nativeToast("Mixer changed · review New Project again");return;}
           retirePendingRackEditor();
@@ -6836,12 +6931,14 @@
     });
     backend.addEventListener("arMixStatus", live=>{
       maybePresentStartupAudioSetup(live);
-      maybePresentRecoveryAudioSetup(live);
+      observeAudioRecoveryOffer(live);
       const previous=protocol.secondaryOutputView(hardware,extraLive);
       extraLive=live;++extraStatusSerial;
       settleAdditionalOutput(live);
       paintAdditionalOutput();
       const current=protocol.secondaryOutputView(hardware,live);
+      if(previous.state!==current.state||previous.split!==current.split||previous.name!==current.name)
+        paintPrimaryOutputAttention(hardware);
       // Read saved identity even when audio is offline; discovery has no ARM side effect.
       if(!extraAutoInventoryStarted&&document.querySelector("[data-main-monitor]")){
         extraAutoInventoryStarted=true;
@@ -7344,11 +7441,11 @@
       const t=scope?.findTrack?.(el) || null;
       if (!t)return true;
       if(field==="input"&&event.type==="change"&&!deviceReady()){
-        recommendAudioRepair("INPUT requires an audio device");el.value=String(t.input);return true;
+        recommendAudioRepair();el.value=String(t.input);return true;
       }
       if(controller?.state()?.current?.retained&&!logicalView){
         if(field==="input"&&event.type==="change")
-          recommendAudioRepair("INPUT audio device disconnected");
+          recommendAudioRepair();
         if(field==="output" && t.kind==="master" && event.type==="change")
           openNativeAudioIO();
         if(field==="level" || field==="pan" || field==="input" || field==="output")
@@ -7361,7 +7458,7 @@
         const raw=Number(el.value);
         if(!accepted||!Number.isFinite(raw)||raw< -24||raw>24){
           el.value=String(Number.isFinite(t.trim)?t.trim:0);
-          if(!logicalView&&!deviceReady())recommendAudioRepair("GAIN unavailable");
+          if(!logicalView&&!deviceReady())recommendAudioRepair();
           status("INPUT GAIN unavailable · native PCM admission required");
           return true;
         }
@@ -7418,7 +7515,7 @@
       if(field==="wireChannelLevel"){
         const db=Number(el.value);
         if(!requestLiveWireSumGain(t,db,event.type==="change")){
-          if(!logicalView&&!deviceReady())recommendAudioRepair("WIRE SUM LVL unavailable");
+          if(!logicalView&&!deviceReady())recommendAudioRepair();
           status("WIRE SUM LVL unavailable · verify receiver and Audio I/O");
           if(Number.isFinite(t.wireSumGainDb)){
             el.value=String(t.wireSumGainDb);scope?.paintWireKnob?.(el,t.wireSumGainDb);
@@ -7454,7 +7551,7 @@
         const id=nativeOwner?nativeIdFor(t):null;
         if((nativeOwner&&(!id||!controller?.state()?.current?.admitted))||
            (!nativeOwner&&(channel<0||channel>=10))||!deviceReady()){
-          if(!deviceReady())recommendAudioRepair("INPUT unavailable");
+          if(!deviceReady())recommendAudioRepair();
           status("INPUT REJECTED · verify native channel and hardware pins");
           el.value=t.input;return true;
         }
@@ -7691,6 +7788,12 @@
               const view=activeView();
               const fresh=fxRackVM.refreshEditorNavigationLease(view,editor,{
                 hardwareConfiguration:protocol.nativeHardwareConfiguration(view?.device)});
+              if(surface.windowKey==="ArSonMixNativeSonKu"&&
+                 sonkuNativeRequired(view)){
+                if(!fresh)nativeToast("SonKu JUCE · accepted FX identity changed");
+                else requestSonKuNativeEditor(view,fresh);
+                return true;
+              }
               const host=window[surface.windowKey];
               if(!fresh||!inlineFxClip?.openExact(
                  host,surface.windowKey,t,slot,fresh.instanceId,fresh))
@@ -8097,6 +8200,7 @@
     },
     applyIdentity:acceptIdentityPresentation,
     fxEditorState:activeView,
+    sonkuNativeRequired:()=>sonkuNativeRequired(),
     state:()=>controller?.state() || null
   });
   window.__ARMIX_NATIVE_M2__ = nativeHooks;

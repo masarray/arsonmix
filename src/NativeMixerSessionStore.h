@@ -215,9 +215,19 @@ public:
             return "Incomplete mixer plug-in state";
         root.getDynamicObject()->setProperty("pluginState",blobs);
         juce::TemporaryFile staging(file);
-        if(!staging.getFile().replaceWithText(juce::JSON::toString(root,false)) ||
-           !staging.overwriteTargetFileWithTemporary())
-            return "Could not write mixer file";
+        // Hash the exact UTF-8 payload once, then verify the staged bytes on
+        // IO before replacing the selected target. The previous file survives
+        // a failed write/readback; no second JSON parse or vendor blob copy.
+        const auto payload=juce::JSON::toString(root,false);
+        const auto bytes=payload.getNumBytesAsUTF8();
+        const auto expected=juce::SHA256(payload.toRawUTF8(),bytes);
+        if(!staging.getFile().replaceWithData(payload.toRawUTF8(),bytes))
+            return "Could not write mixer file; previous file preserved";
+        if(staging.getFile().getSize()!=static_cast<juce::int64>(bytes) ||
+           juce::SHA256(staging.getFile())!=expected)
+            return "Mixer file verification failed; previous file preserved";
+        if(!staging.overwriteTargetFileWithTemporary())
+            return "Could not replace mixer file; previous file preserved";
         return {};
     }
 

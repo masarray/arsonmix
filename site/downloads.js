@@ -140,9 +140,15 @@
     link.removeAttribute("aria-disabled");
     link.removeAttribute("tabindex");
     link.setAttribute("aria-label", tr("Download verified ", "Unduh paket terverifikasi ") + item.name);
+    const stage = tagPattern.exec(item.tag)?.[4];
+    const stageLabel = {
+      alpha: tr(" · Alpha preview", " · Preview alpha"),
+      beta: tr(" · Public beta", " · Beta publik"),
+      rc: tr(" · Release candidate", " · Kandidat rilis")
+    }[stage] || "";
     card.querySelector("[data-release-note]").textContent =
       item.tag + " · " + (item.size / 1048576).toFixed(1) + " MB" +
-      (item.prerelease ? tr(" · Alpha preview", " · Preview alpha") : "") +
+      (item.prerelease ? stageLabel : "") +
       (zipped ? tr(" · Extract ZIP, run Setup", " · Ekstrak ZIP, jalankan Setup") : "");
   }
   function render(selected, source) {

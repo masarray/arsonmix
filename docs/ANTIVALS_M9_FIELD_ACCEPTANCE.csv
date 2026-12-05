@@ -1,0 +1,1 @@
+source_sha,exe_sha256,driver,interface,sample_rate,buffer_frames,scenario,measured_latency_samples,dropouts_observed,xruns_reported,private_bytes_start,private_bytes_end,handles_start,handles_end,gdi_start,gdi_end,user_start,user_end,listener,observed_result,evidence_path
