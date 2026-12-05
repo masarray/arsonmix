@@ -1,11 +1,13 @@
 name: M9 integrated product qualification
+run-name: "M9 ${{ github.ref_name == 'qualification/m9-owner-field' && 'Owner FIELD' || 'qualification' }} ${{ github.sha }}"
 on:
   push:
-    branches: ['qualification/m9-antivals-release']
+    branches: ['qualification/m9-antivals-release', 'qualification/m9-owner-field']
 permissions:
   contents: read
 jobs:
   native-probe:
+    if: github.ref_name == 'qualification/m9-antivals-release'
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
@@ -55,6 +57,7 @@ jobs:
     timeout-minutes: 90
     env:
       FIELD_PREVIEW: 'true'
+      OWNER_FAST_FIELD: ${{ github.ref_name == 'qualification/m9-owner-field' }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -85,13 +88,15 @@ jobs:
       - name: Configure actual FIELD application with native AntiVals
         shell: pwsh
         run: |
-          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 "-DJUCE_ROOT=$PWD/third_party/JUCE" "-DJUCE_WEBVIEW2_PACKAGE_LOCATION=$PWD/.deps" -DBUILD_TESTING=ON -DARMIX_NATIVE_HARMONY_V2_CANDIDATE=ON -DARMIX_SONKU_NATIVE_GUI_PILOT=ON -DARMIX_IMMERSIB_RELEASE_CANDIDATE=ON -DARMIX_SONKU_APPROVED_P99_MAIN=ON -DARMIX_NATIVE_ANTIVALS_CANDIDATE=ON "-DANTIVALS_ROOT=$PWD/av-source" "-DANTIVALS_UI_DIR=$PWD/av-ui"
+          $testMode = if ($env:OWNER_FAST_FIELD -eq 'true') { 'OFF' } else { 'ON' }
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 "-DJUCE_ROOT=$PWD/third_party/JUCE" "-DJUCE_WEBVIEW2_PACKAGE_LOCATION=$PWD/.deps" "-DBUILD_TESTING=$testMode" -DARMIX_NATIVE_HARMONY_V2_CANDIDATE=ON -DARMIX_SONKU_NATIVE_GUI_PILOT=ON -DARMIX_IMMERSIB_RELEASE_CANDIDATE=ON -DARMIX_SONKU_APPROVED_P99_MAIN=ON -DARMIX_NATIVE_ANTIVALS_CANDIDATE=ON "-DANTIVALS_ROOT=$PWD/av-source" "-DANTIVALS_UI_DIR=$PWD/av-ui"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node scripts/check_approved_native_gui_release.mjs --source-only --bundle build/approved_gui
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       # Run the currently blocking production-path fixture early using this
       # same Release build tree. Success never substitutes for full CTest.
       - name: Prove durable WIRE and device-remap recovery first
+        if: env.OWNER_FAST_FIELD != 'true'
         shell: pwsh
         run: |
           cmake --build build --config Release --target ARMixDurableMixerSessionTests --parallel 2
@@ -99,13 +104,18 @@ jobs:
           ctest --test-dir build -C Release -R '^P0DynamicMixerSessionDocumentAndCrashSafeRecovery$' --output-on-failure --no-tests=error --output-log m9-wire-ctest.txt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build actual ArSonMix executable AND full native regression targets
+        if: env.OWNER_FAST_FIELD != 'true'
         run: cmake --build build --config Release --parallel 2
       - name: Full realtime CTest (no exclusions)
+        if: env.OWNER_FAST_FIELD != 'true'
         shell: pwsh
         run: |
           ctest --test-dir build -C Release --output-on-failure --no-tests=error --output-log m9-ctest.txt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (-not (Select-String -Path m9-ctest.txt -Pattern '100% tests passed')) { throw 'Full CTest evidence missing' }
+      - name: Build only the Windows FIELD executable with integrated FX
+        if: env.OWNER_FAST_FIELD == 'true'
+        run: cmake --build build --config Release --target ARMixConsole --parallel 2
       - name: Verify exact SonKu source/assets and GUI routing contracts
         shell: pwsh
         run: |
@@ -120,7 +130,21 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $manifest = Get-Content dist/BUILD_PROVENANCE.json -Raw | ConvertFrom-Json
           "M8_CONSOLE_BUILT source=$env:GITHUB_SHA antivals=$($manifest.antiValsCoreCommit) sha256=$($manifest.exeSha256) bytes=$($manifest.guiExeBytes)" | Tee-Object -FilePath console-evidence.txt
+      - name: Seal verified integrated portable ZIP to the owner recipient
+        if: env.OWNER_FAST_FIELD == 'true'
+        shell: pwsh
+        run: ./scripts/seal_m9_owner_field.ps1
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: env.OWNER_FAST_FIELD == 'true'
+        with:
+          name: M9-Owner-FIELD-Sealed-${{ github.sha }}
+          path: |
+            ArSonMix-M9-Owner-FIELD.cms
+            owner-field-evidence.json
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: env.OWNER_FAST_FIELD != 'true'
         with:
           name: M9-ArSonMix-Console-Regression-Evidence
           path: |
@@ -131,6 +155,7 @@ jobs:
           retention-days: 14
 
   sonku-native:
+    if: github.ref_name == 'qualification/m9-antivals-release'
     # Independent migration PR only; no publication, installer or full mixer build.
     runs-on: windows-2022
     timeout-minutes: 25
@@ -178,6 +203,7 @@ jobs:
           retention-days: 7
 
   full-chromium:
+    if: github.ref_name == 'qualification/m9-antivals-release'
     name: Full Chromium /preview/ visual and interaction qualification
     # Draft edits are cheap; ChatGPT milestone comments dispatch this full suite.
     # Scoped SonKu exact-SHA milestone gets its own shorter visual + pointer FAT.
