@@ -209,7 +209,7 @@ struct Engine::State {
     HighPass wetHP[2][2];
     LowPass wetLP[2][2];
     detail::AirShelf airShelf[2];
-    float airCoeff = 0.0f, silkAirCoeff = 0.0f;
+    float airCoeff = 0.0f, silkAirCoeff = 0.0f, freshAirCoeff=0.f;
     float wetHighSlope = 0.0f, targetHighSlope = 0.0f;
     float airLift = 0.0f, targetAirLift = 0.0f;
     float hfDampingBlend = 1.0f, targetHFDampingBlend = 1.0f;
@@ -230,7 +230,7 @@ struct Engine::State {
     float studioBlend=0.f,singerBlend=0.f,angelicBlend=0.f;
     LowPass angelicSideLow;
     LowPass coherentEarlyLow;
-    float coherentEarlyCoeff=0.f,coherentBlend=0.f;
+    float coherentEarlyCoeff=0.f,coherentBlend=0.f,freshBlend=0.f;
     float angelicSideCoeff=0.f;
     std::size_t nearL[3]{},nearR[3]{};
     LowPass albumBass[kLines];
@@ -370,6 +370,7 @@ void Engine::prepareMode(double sampleRate, bool musicalReturn, bool wetOnly) {
     s.coherentEarlyCoeff=lowPassCoeff(1400.f,fs);
     s.airCoeff = lowPassCoeff(7800.0f, fs);
     s.silkAirCoeff = lowPassCoeff(6500.0f, fs);
+    s.freshAirCoeff=lowPassCoeff(4800.f,fs);
     s.algorithmStep = 1.0f / std::max(1.0f, fs * 0.100f); // 100ms morph
     s.fromAlgorithm = s.toAlgorithm = algorithm_.load(std::memory_order_relaxed);
     s.algorithmBlend=1.0f;
@@ -444,6 +445,7 @@ void Engine::reset() noexcept {
     s.singerBlend=profile>=5u?1.f:0.f;
     s.angelicBlend=profile>=6u?1.f:0.f;
     s.coherentBlend=profile>=7u?1.f:0.f;
+    s.freshBlend=profile>=8u?1.f:0.f;
     s.coefficientCooldownSamples=0;
     // Transport resets must not re-open an old half-finished tap transition.
     s.preTapCurrent = s.preTapNext;
@@ -517,7 +519,8 @@ void Engine::process(const float* inputLeft, const float* inputRight,
     const float singerTarget=profile>=5u?1.f:0.f;
     const float angelicTarget=profile>=6u?1.f:0.f;
     const float coherentTarget=profile>=7u?1.f:0.f;
-    bool profileMoving=s.albumBlend!=albumTarget||s.signatureBlend!=signatureTarget||s.studioBlend!=studioTarget||s.singerBlend!=singerTarget||s.angelicBlend!=angelicTarget||s.coherentBlend!=coherentTarget;
+    const float freshTarget=profile>=8u?1.f:0.f;
+    bool profileMoving=s.albumBlend!=albumTarget||s.signatureBlend!=signatureTarget||s.studioBlend!=studioTarget||s.singerBlend!=singerTarget||s.angelicBlend!=angelicTarget||s.coherentBlend!=coherentTarget||s.freshBlend!=freshTarget;
     const unsigned requested = algorithm_.load(std::memory_order_relaxed);
     if (requested != s.toAlgorithm && (profile<2u || s.algorithmBlend>=1.f)) {
         s.fromAlgorithm = (s.algorithmBlend < 0.5f)
@@ -663,6 +666,7 @@ void Engine::process(const float* inputLeft, const float* inputRight,
             s.angelicBlend=step(s.angelicBlend,angelicTarget);
             const float previousCoherent=s.coherentBlend;
             s.coherentBlend=step(s.coherentBlend,coherentTarget);
+            s.freshBlend=step(s.freshBlend,freshTarget);
             if(previousCoherent>0.f&&s.coherentBlend==0.f)s.coherentEarlyLow.reset();
             if(previousAngelic>0.f&&s.angelicBlend==0.f){s.angelicSideLow.reset();s.silkDeEsser.reset();}
             if(previousStudio>0.f&&s.studioBlend==0.f)s.studioTone.reset();
@@ -671,7 +675,7 @@ void Engine::process(const float* inputLeft, const float* inputRight,
             } else if(previousSignature>0.f&&s.signatureBlend==0.f) {
                 for(auto& memory:s.albumTone.bodyState)memory={};
             }
-            profileMoving=s.albumBlend!=albumTarget||s.signatureBlend!=signatureTarget||s.studioBlend!=studioTarget||s.singerBlend!=singerTarget||s.angelicBlend!=angelicTarget||s.coherentBlend!=coherentTarget;
+            profileMoving=s.albumBlend!=albumTarget||s.signatureBlend!=signatureTarget||s.studioBlend!=studioTarget||s.singerBlend!=singerTarget||s.angelicBlend!=angelicTarget||s.coherentBlend!=coherentTarget||s.freshBlend!=freshTarget;
         }
         const float album=s.albumBlend,signature=s.signatureBlend;
         if(album>0.f)s.albumLoss+=s.smoother*(s.targetAlbumLoss-s.albumLoss);
@@ -682,13 +686,18 @@ void Engine::process(const float* inputLeft, const float* inputRight,
         // Angelic Silk: increase the EXISTING wet air shelf, not the tank
         // feedback or dry EQ. The existing smoothed openness gate keeps
         // deliberately dark High Cut settings dark. No extra filter state.
-        const float airLift=s.angelicBlend>0.f?
+        float airLift=s.angelicBlend>0.f?
             baseAirLift*(1.f+.45f*s.angelicBlend):baseAirLift;
+        // Fresh Air: audible presence/air enhancement, not tiny EQ deltas.
+        // Reuse the same shelf and its High Cut/Damping openness control.
+        // At dark cutoff the lift is still zero. Never boost FDN feedback.
+        if(s.freshBlend>0.f)airLift+=1.35f*s.freshBlend*baseAirLift;
         // Move the same one-pole shelf's pivot gently towards the upper
         // presence/air transition. The profile morph also interpolates the
         // coefficient; no extra filters, reads, or discontinuous reset.
-        const float airCoeff=s.angelicBlend>0.f?
+        float airCoeff=s.angelicBlend>0.f?
             s.airCoeff+s.angelicBlend*(s.silkAirCoeff-s.airCoeff):s.airCoeff;
+        if(s.freshBlend>0.f)airCoeff+=s.freshBlend*(s.freshAirCoeff-s.silkAirCoeff);
         const float dryGain=s.currentDryGain;
         const float wetGain=s.currentWetGain;
         const float preSamples = s.preTapCurrent;
@@ -875,9 +884,20 @@ void Engine::process(const float* inputLeft, const float* inputRight,
             const float tailGain=1.f-(.80f-.45f*s.angelicBlend)*duckAmount*activity;
             const float e=.42f*earlyAmount;
             const float nearMix=.65f*s.singerBlend*(1.f-.70f*s.angelicBlend);
-            const float lateGain=s.lateReturn*(1.f+s.singerBlend*(tailGain-1.f));
-            const float reflectedL=earlyL+nearMix*(nearL-earlyL);
-            const float reflectedR=earlyR+nearMix*(nearR-earlyR);
+            float lateGain=s.lateReturn*(1.f+s.singerBlend*(tailGain-1.f));
+            float reflectedL=earlyL+nearMix*(nearL-earlyL);
+            float reflectedR=earlyR+nearMix*(nearR-earlyR);
+            // Auditory support: retain the delayed reflection bank and add
+            // an audible close reflection contribution from the EXISTING
+            // near taps. Early=0 still mutes all audible early return.
+            // Diffuse output bloom +2.61 dB at steady profile8, outside
+            // feedback; same RT60, delay lines, dry law and onset.
+            if(s.freshBlend>0.f) {
+                const float nearSupport=.30f*s.freshBlend;
+                reflectedL+=nearSupport*nearL;
+                reflectedR+=nearSupport*nearR;
+                lateGain*=1.f+.35f*s.freshBlend;
+            }
             wetL=tailL*lateGain+e*reflectedL;
             wetR=tailR*lateGain+e*reflectedR;
             // Coherent Silk: soften only the correlated low-mid component
@@ -914,7 +934,13 @@ void Engine::process(const float* inputLeft, const float* inputRight,
         // Final full-wet musical contour (early + late); leave the existing
         // wet filters/ducking authoritative and all historical profiles exact.
         if(s.studioBlend>0.f)s.studioTone.process(wetL,wetR,s.studioBlend);
-        if(s.angelicBlend>0.f)s.silkDeEsser.process(wetL,wetR,s.smooth[idx(Parameter::DuckAmount)],s.angelicBlend);
+        if(s.angelicBlend>0.f) {
+            float silkDuck=s.smooth[idx(Parameter::DuckAmount)];
+            // Retain true Duck=0 bypass; more protection only for the
+            // boosted fresh wet return, not a dry vocal processor.
+            if(s.freshBlend>0.f)silkDuck=clamp(silkDuck*(1.f+.75f*s.freshBlend),0.f,1.f);
+            s.silkDeEsser.process(wetL,wetR,silkDuck,s.angelicBlend);
+        }
         const float mid = 0.5f * (wetL + wetR);
         float side = 0.5f * (wetL - wetR);
         // Filter the unscaled side, then apply Width. A changing Width must

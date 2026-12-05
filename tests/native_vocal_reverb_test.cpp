@@ -243,7 +243,7 @@ int main() {
     }
     for(int i=0;i<reverbSisPresetCount;++i)assert(validVocalReverbSettings(vocalReverbFactoryPreset(i)));
     static_assert(reverbSisPresetCount==20 && reverbSisCustomItem==21);
-    for(int i=0;i<reverbSisPresetCount;++i)assert(vocalReverbFactoryPreset(i).voicing==((i==0||i==1||i==2||i==12||i==13||i==15||i==19)?7:(i>=8&&i<=11?4:5)));
+    for(int i=0;i<reverbSisPresetCount;++i)assert(vocalReverbFactoryPreset(i).voicing==((i==0||i==1||i==2||i==13||i==15||i==19)?8:(i==12?7:(i>=8&&i<=11?4:5))));
     const auto mc=vocalReverbFactoryPreset(12);
     assert(juce::String(vocalReverbPresetNames[12])=="Master Ceremony");
     assert(mc.preset==12&&mc.algorithm==static_cast<int>(arverb::Algorithm::Chamber));
@@ -395,7 +395,7 @@ int main() {
         auto* restoredOwner=dynamic_cast<VocalReverbProcessor*>(restored.get());
         VocalReverbSettings decoded{};
         assert(restoredOwner&&restoredOwner->acceptedSettings(decoded)&&decoded.voicing==custom.voicing&&decoded.values==custom.values);
-        for(int profile:{0,1,2,3,4,5,6,7}) {
+        for(int profile:{0,1,2,3,4,5,6,7,8}) {
             auto legacy=custom;legacy.voicing=profile;
             assert(owner->queueSettings(legacy)>0);
             assert(owner->captureDetachedState(albumBytes));
@@ -404,7 +404,7 @@ int main() {
             auto* legacyOwner=dynamic_cast<VocalReverbProcessor*>(copy.get());
             assert(legacyOwner&&legacyOwner->acceptedSettings(decoded)&&decoded.voicing==profile&&decoded.values==legacy.values);
         }
-        auto invalidProfile=custom;invalidProfile.voicing=8;
+        auto invalidProfile=custom;invalidProfile.voicing=9;
         assert(owner->queueSettings(invalidProfile)==0);
         list->setSelectedId(1,juce::sendNotificationSync);
         assert(owner->captureDetachedState(albumBytes));
