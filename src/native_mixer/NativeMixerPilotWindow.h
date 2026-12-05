@@ -146,8 +146,14 @@ public:
                 [safe=juce::Component::SafePointer<NativeMixerHostSurface>(this)](int result){
                     if(!safe||!safe->nativeActive()||!safe->dispatchFile||result<1||result>7)return;
                     if(result==7){safe->switchRenderer();return;}
-                    static constexpr const char* actions[]={"nativeMixerFileOpen","nativeMixerFileSave","nativeAuxPerformance","nativeAuxSoundPad","nativeAuxPlayer","nativeAuxMidi"};
-                    safe->dispatchAudioIo(actions[result-1]);
+                    if(result<=2){
+                        auto action=std::make_unique<juce::DynamicObject>();
+                        action->setProperty("action",result==1?"nativeMixerFileOpen":"nativeMixerFileSave");
+                        safe->dispatchFile(juce::var(action.release()));
+                        return;
+                    }
+                    static constexpr const char* tools[]={"nativeAuxPerformance","nativeAuxSoundPad","nativeAuxPlayer","nativeAuxMidi"};
+                    safe->dispatchAudioIo(tools[result-3]);
                 });
         };
     }
