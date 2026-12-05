@@ -247,7 +247,7 @@ int main() {
     const auto mc=vocalReverbFactoryPreset(12);
     assert(juce::String(vocalReverbPresetNames[12])=="Master Ceremony");
     assert(mc.preset==12&&mc.algorithm==static_cast<int>(arverb::Algorithm::Chamber));
-    assert(mc.values[static_cast<unsigned>(arverb::Parameter::Mix)]==.10f);
+    assert(mc.values[static_cast<unsigned>(arverb::Parameter::Mix)]==.115f);
     assert(mc.values[static_cast<unsigned>(arverb::Parameter::DecaySeconds)]==.38f);
     const auto* entry=findNativeBuiltInFx(VocalReverbProcessor::catalogIdentity);
     assert(entry&&entry->showInPicker);
