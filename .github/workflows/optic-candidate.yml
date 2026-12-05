@@ -101,10 +101,16 @@ jobs:
           ref: 7bb3bce4694f9e9d7f558119efdeedd723c189b9
           path: optic-m2r-baseline
           persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 31ef4508d322d205ca6dcd82fa34682edf3d9b82
+          path: optic-m2t-baseline
+          persist-credentials: false
       - name: Build paired offline renderers
         run: |
           g++ -std=c++17 -O2 -Wall -Wextra -Werror tools/optic/render_m2.cpp -o /tmp/optic-render
           g++ -std=c++17 -O2 -Wall -Wextra -Werror optic-m2r-baseline/tools/optic/render_m2.cpp -o /tmp/optic-m2r
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror optic-m2t-baseline/tools/optic/render_m2.cpp -o /tmp/optic-m2t
           g++ -std=c++17 -O2 -Wall -Wextra -Werror tools/optic/analyze_m2_pcm.cpp -o /tmp/optic-pcm
           if ! command -v ffmpeg >/dev/null 2>&1; then
             sudo apt-get update
@@ -116,7 +122,7 @@ jobs:
         with:
           path: ${{ runner.temp }}/optic-speakers/fixtures
           key: optic-speakers-v1-${{ hashFiles('scripts/optic_m2_speaker_manifest.csv') }}
-      - run: python3 scripts/optic_m2_speakers.py /tmp/optic-render /tmp/optic-m2r /tmp/optic-pcm "$RUNNER_TEMP/optic-speakers" "$(git rev-parse HEAD)"
+      - run: python3 scripts/optic_m2_speakers.py /tmp/optic-render /tmp/optic-m2r /tmp/optic-pcm "$RUNNER_TEMP/optic-speakers" "$(git rev-parse HEAD)" /tmp/optic-m2t
       - name: Cache verified public speaker fixtures
         if: steps.speaker-cache.outputs.cache-hit != 'true' && success()
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830

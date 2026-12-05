@@ -30,6 +30,8 @@ class FormantShape final {
  std::array<float,2> wetLo1_{},wetLo2_{};
  float wetPole_=0,wetEnergy_=0,wetHighEnergy_=0,deficit_=0,deficitTarget_=0;
  bool active_=false,ready_=false,protectLow_=false,deep_=false;
+ unsigned eligible_=0,warm_=0;
+ static constexpr unsigned PresenceMask=(1u<<3)|(1u<<4)|(1u<<5);
  Basis basis(double f)const noexcept{
   Basis out;
   if(f<80||f>analysisRate_*.43)return out;
@@ -110,7 +112,7 @@ public:
    filters_[j]={float(a/(1+a)),float(-2*std::cos(w)/(1+a)),float((1-a)/(1+a))};
   }
   states_={};source_={};accum_={};previous_={};gains_={};targets_={};
-  write_=filled_=decPhase_=0;until_=interval_;pitch_=formant_=0;active_=false;protectLow_=false;deep_=false;
+  write_=filled_=decPhase_=0;until_=interval_;pitch_=formant_=0;active_=false;protectLow_=false;deep_=false;eligible_=warm_=0;
   alpha_=float(-std::expm1(-1./(rate*.018)));
   presencePole_=float(-std::expm1(-2*Pi*1800/rate));energyAlpha_=float(-std::expm1(-1./(rate*.003)));
   presenceAttack_=float(-std::expm1(-1./(rate*.004)));presenceRelease_=alpha_;
@@ -130,12 +132,17 @@ public:
    sourceEnergy_=sourceHighEnergy_=wetEnergy_=wetHighEnergy_=0;
   }
   active_=std::abs(pitch_-formant_)>.15;
+  eligible_=deep_?PresenceMask:0u;
   targets_.fill(0);
   if(active_){
    const double p=std::exp2(pitch_/12.),f=std::exp2(formant_/12.);
-   for(int j=0;j<Bands;++j){from_[j]=basis(centers[j]/p);to_[j]=basis(centers[j]/f);}
+   for(int j=0;j<Bands;++j){
+    from_[j]=basis(centers[j]/p);to_[j]=basis(centers[j]/f);
+    if(from_[j].valid&&to_[j].valid&&!(protectLow_&&pitch_<-8&&j<3))eligible_|=1u<<j;
+   }
   }
  }
+ unsigned processingMask()const noexcept{return warm_;}
  void process(float dryL,float dryR,float& l,float& r)noexcept{
   if(!ready_)return;
   // Source-guided consonant presence for deep characters. Analysis
@@ -184,16 +191,27 @@ public:
   if(std::abs(deficit_-deficitTarget_)<1.e-6f)deficit_=deficitTarget_;
   const float presence=presence_+deficit_;
   bool enabled=presence_!=0;
+  unsigned running=eligible_|(presence!=0?PresenceMask:0u);
   std::array<float,Bands> combined{};
   for(int j=0;j<Bands;++j){
+   const unsigned bit=1u<<j;
+   if(!(running&bit)&&gains_[j]==0&&targets_[j]==0)continue;
    gains_[j]+=alpha_*(targets_[j]-gains_[j]);if(std::abs(gains_[j]-targets_[j])<1.e-6f)gains_[j]=targets_[j];
    const float articulation=j==3?.6f:j==4?1.f:j==5?.8f:0.f;
    combined[j]=gains_[j]+presence*articulation;enabled=enabled||gains_[j]!=0;
+   if(gains_[j]!=0||targets_[j]!=0)running|=bit;
   }
-  // Keep filters warm for automation, use one wet-only correction sum.
+  // All eligible bands are warm before the first fit. Retired bands
+  // continue rendering throughout their smooth gain release, then clear
+  // state once. Ineligible bands cannot contribute to the correction.
+  const unsigned retired=warm_&~running;
+  if(retired)for(int j=0;j<Bands;++j)if(retired&(1u<<j)){states_[0][j]={};states_[1][j]={};}
+  warm_=running;
+  if(!running)return;
+  // Use one wet-only correction sum.
   float* lanes[2]={&l,&r};
   for(int c=0;c<2;++c){const float x=*lanes[c];float correction=0;
-   for(int j=0;j<Bands;++j){const auto f=filters_[j];auto& z=states_[c][j];
+   for(int j=0;j<Bands;++j){if(!(running&(1u<<j)))continue;const auto f=filters_[j];auto& z=states_[c][j];
     const float y=f.b*x+z.z1;z.z1=z.z2-f.a1*y;z.z2=-f.b*x-f.a2*y;
     if(std::abs(z.z1)<1.e-20f)z.z1=0;
     if(std::abs(z.z2)<1.e-20f)z.z2=0;

@@ -96,4 +96,20 @@ int main(){
  const double leak=amplitude(out,3000)/amplitude(out,1500);
  std::cout<<"articulation_deficit gain="<<hi<<" low="<<lo<<" source_leak="<<leak<<std::endl;
  assert(hi>1.25&&hi<1.6&&lo>.98&&lo<1.02&&leak<1.e-4);
+ // Eligible filters warm before fitting; neutral and retired bands
+ // stop processing only after gain release. Exercise live transitions.
+ assert(f.prepare(rate));
+ for(int i=0;i<96000;++i){
+  if(i==12000)f.set(-12,-4.32f,true);
+  if(i==36000)f.set(0,0,true);
+  if(i==60000)f.set(12,5.4f,true);
+  if(i==72000)f.set(0,0,true);
+  const float src=float(.08*std::sin(2*pi*200*i/rate)+.12*std::sin(2*pi*3000*i/rate));
+  const float wet=float(.10*std::sin(2*pi*100*i/rate)+.08*std::sin(2*pi*1500*i/rate));
+  float l=wet,r=-wet;f.process(src,src,l,r);
+  assert(std::isfinite(l)&&std::abs(l+r)<1.e-6&&std::abs(l)<.4f);
+  if(i<12000||i>90000){assert(f.processingMask()==0&&l==wet);}
+  if(i>20000&&i<35000){assert((f.processingMask()&7u)==0&&f.processingMask()!=0);}
+ }
+ std::cout<<"formant_sparse_automation PASS"<<std::endl;
 }

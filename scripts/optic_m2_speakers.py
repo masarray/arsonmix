@@ -80,12 +80,12 @@ def render(exe,diagnostic,raw,wet,index,shift):
     return floats(wet),(n,t,d,u,run,int(c[5]),int(c[6]),float(m[12]),float(m[13]))
 
 def main():
-    exe,base,diagnostic,work,sha=sys.argv[1:]
+    exe,base,diagnostic,work,sha,reference=sys.argv[1:]
     work=pathlib.Path(work);work.mkdir(parents=True,exist_ok=True);ev=work/"evidence";ev.mkdir(exist_ok=True)
     (ev/"head.txt").write_text(sha+"\n")
     (ev/"attribution.txt").write_text("LibriSpeech / OpenSLR 12, Vassil Panayotov, Guoguo Chen, Daniel Povey, Sanjeev Khudanpur et al. CC BY 4.0 https://creativecommons.org/licenses/by/4.0/\n"+URL+" SHA256 "+SHA+"\nAudio resampled, peak-normalized, trimmed to 6s, OPTIC processed and level-matched. No endorsement.\n")
     raw=work/"input.f32";wet=work/"output.f32"
-    rows=[];failures=[];rng=random.Random(1076)
+    rows=[];failures=[];rng=random.Random(1076);perf=[]
     with (ev/"paired.csv").open("w",newline="") as f,(ev/"blind-key.csv").open("w",newline="") as k:
         w=csv.writer(f);key=csv.writer(k)
         w.writerow(["speaker","sex_metadata","utterance","sha256","source_duration","preset","revision","voiced","target","original_like","unresolved","max_dry_run","legacy_max_bad_run","legacy_dips","wall_ratio","p99_budget","rich_frames","mapped_dips","mapped_corr","presence_db"])
@@ -95,12 +95,25 @@ def main():
             clips=[("dry","source",dry)]
             for i,preset,shift in PRESETS:
                 pair=[]
+                # Exact fixed-preset PCM comparison against M2t. Alternate
+                # timing order to reduce systematic warm-cache bias.
+                def ref_render():
+                    line=subprocess.check_output([reference,str(raw),str(RATE),str(i),"5",str(wet)],text=True,timeout=30).splitlines()[0].split(",")
+                    if len(line)!=15 or int(line[4])!=1536:raise RuntimeError("reference evidence")
+                    return wet.read_bytes(),float(line[12]),float(line[13])
+                ref=ref_render() if len(perf)%2==0 else None
                 for label,renderer in (("M2r",base),("current",exe)):
                     pcm,m=render(renderer,diagnostic,raw,wet,i,shift)
                     if len(pcm)!=len(dry) or not all(math.isfinite(x) for x in pcm):raise RuntimeError("PCM")
                     a=articulation(dry,pcm) if i==12 else ["","","",""]
                     row=[sp,sex,name,digest,round(duration,3),preset,label,*m,*a];w.writerow(row);f.flush()
                     pair.append((m,a));clips.append((preset,label,pcm))
+                    if label=="current":
+                        actual=wet.read_bytes()
+                        if ref is None:ref=ref_render()
+                        exact=actual==ref[0]
+                        perf.append([sp,name,preset,exact,ref[1],m[7],ref[2],m[8]])
+                        if not exact:failures.append(name+"/"+preset+"/M2t PCM identity")
                 (a,x),(b,y)=pair
                 if a[0]!=b[0]:raise RuntimeError("unpaired source")
                 margin=math.ceil(.03*a[0])
@@ -115,6 +128,12 @@ def main():
             rng.shuffle(clips)
             for j,(preset,label,pcm) in enumerate(clips):
                 file=f"{name}-{j+1:02d}.wav";write_wav(ev/file,pcm,target/rms(pcm));key.writerow([file,name,preset,label])
+    if len(perf)!=48:raise RuntimeError("performance coverage")
+    with (ev/"optimization-pairs.csv").open("w",newline="") as f:
+        w=csv.writer(f);w.writerow(["speaker","utterance","preset","exact_pcm","m2t_wall_ratio","current_wall_ratio","m2t_p99","current_p99"]);w.writerows(perf)
+    for _,preset,_ in PRESETS:
+        p=[r for r in perf if r[2]==preset]
+        print("optimization_summary",preset,sum(r[3] for r in p),len(p),*[sum(r[j] for r in p)/len(p) for j in range(4,8)],flush=True)
     if len(rows)!=16 or len({r[0] for r in rows})!=8:raise RuntimeError("coverage not met")
     for sp in sorted({r[0] for r in rows}):
         a=[r for r in rows if r[0]==sp]
@@ -128,8 +147,8 @@ def main():
     # Retain the previously verified M2s improvement, not just M2r.
     # Counts are from the exact frozen 16-utterance manifest, same estimator.
     target=sum(r[3][1] for r in rows)
-    if new>26 or target<1213:failures.append("M2s absolute preservation")
-    print("m2s_floor",target,new,nc,flush=True)
+    if new>22 or target<1221:failures.append("M2t absolute preservation")
+    print("m2t_floor",target,new,nc,flush=True)
     (ev/"LISTENING.md").write_text("Blind RMS-matched audition, 8 metadata-stratified speakers, 16 utterances. Rate intelligibility, naturalness, character continuity and artifacts before opening blind-key.csv. No listener scores collected. These metrics are acoustic proxies, not MOS or WER.\n")
     if failures:raise RuntimeError("M2s paired gate: "+", ".join(failures))
 if __name__=="__main__":main()
