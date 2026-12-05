@@ -503,7 +503,7 @@ test('same-format physical source retarget preserves output generation and requi
 });
 
 
-test('R1 admits physical input changes only when the live candidate preserves the graph timeline',()=>{
+test('R1 admits a local input source handoff only when the live candidate retains routing and PDC',()=>{
  const entry=engine.split('LiveDryRoutingLab::NativeBusResult patchNativeInputSource(')[1].split('bool nativeLogicalEditMatches(')[0];
  const live=entry.slice(entry.indexOf('if(!lateSecondaryGate&&!allOutputsDisarmed())'),entry.indexOf('const auto oldSfx='));
  assert.match(live,/captureProducerTicket/);
@@ -511,7 +511,13 @@ test('R1 admits physical input changes only when the live candidate preserves th
  assert.doesNotMatch(live,/setOutputMuted|disarmSecondaryOutput|editNativeInputTopology/);
  const graph=read('engine/core/DynamicPreparedMixerBlock.h');
  assert.match(graph,/sourceTimelines_!=old.sourceTimelines_/);
- assert.match(graph,/changingSource&&\(n.role!=ChannelRole::input\|\|n.playerDeckId\|\|o.playerDeckId/);
+ assert.match(graph,/changingSource&&\(n.role!=ChannelRole::input\|\|\s*\(!waking&&wasScheduled!=nowScheduled\)/);
+ assert.match(graph,/!runtimeLatencyRetime&&latencySamples_!=old.latencySamples_/);
+ assert.match(graph,/!delayEqual\(edgeDelays_,e,old.edgeDelays_,k\)/);
+ const patch=read('src/LiveDryRoutingLab.h').split('NativeBusResult patchNativeInputSource(')[1].split('// Definitions are CONTROL metadata')[0];
+ const occupied=patch.indexOf('p.id!=channel&&p.kind==DynamicSourceKind::playerDeck');
+ assert.ok(occupied>=0&&occupied<patch.indexOf('inputs.erase('));
+ assert.match(patch,/if\(live\)fx.sourceJoin=channel/);
  assert.match(main,/const bool liveEdit=!engine_\.allOutputsDisarmed\(\)\|\|liveSwitch/);
 });
 

@@ -2631,15 +2631,6 @@ public:
             }
             auto request=nativeAccepted_.graph.request;
             auto& inputs=request.sources;
-            // Selecting a deck on this strip must not silently unplug
-            // another strip while outputs are running.
-            if(!outputsDisarmed&&musicPlayer&&std::any_of(inputs.begin(),inputs.end(),
-                [channel,virtualDeckId](const auto& p){
-                    return p.id!=channel&&p.kind==DynamicSourceKind::playerDeck&&p.deckId==virtualDeckId;
-                })) {
-                reply.error="Music Player is already assigned to another channel. Previous input retained.";
-                return reply;
-            }
             inputs.erase(std::remove_if(inputs.begin(),inputs.end(),
                 [id](const auto& source){return source.id==id;}),
                 inputs.end());
@@ -2802,6 +2793,15 @@ public:
         try {
             auto request=nativeAccepted_.graph.request;
             auto& inputs=request.sources;
+            // Selecting a deck on this strip must not silently unplug
+            // another strip while outputs are running.
+            if(!outputsDisarmed&&musicPlayer&&std::any_of(inputs.begin(),inputs.end(),
+                [channel,virtualDeckId](const auto& p){
+                    return p.id!=channel&&p.kind==DynamicSourceKind::playerDeck&&p.deckId==virtualDeckId;
+                })) {
+                reply.error="Music Player is already assigned to another channel. Previous input retained.";
+                return reply;
+            }
             inputs.erase(std::remove_if(inputs.begin(),inputs.end(),
                 [channel,musicPlayer,virtualDeckId](const auto& p) {
                     // The decoder is pulled once per audio callback. Never
