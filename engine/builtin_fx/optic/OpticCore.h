@@ -12,7 +12,7 @@ namespace arsonmix::optic {
 // Owner calls prepare off audio thread; setSettings/process serialized on render owner.
 // Fixed prepare-time latency. 40 ms reference remains available for A/B.
 // Live candidate 24 ms: no graph latency change on preset/automation.
-enum class QualityProfile { liveCandidate, reference40ms, ultra10msExperimental, continuousSpectralExperimental };
+enum class QualityProfile { liveCandidate, reference40ms, ultra10msExperimental, continuousSpectralExperimental, continuousCoupledExperimental };
 class Core {
  struct Fx {float ring,drive,band,low,hold,flutter;};
  inline static constexpr std::array<Fx,10> fx{{
@@ -44,10 +44,10 @@ public:
  bool prepare(double rate,QualityProfile profile=QualityProfile::liveCandidate)noexcept{
   ready_=false;if(!std::isfinite(rate)||rate<32000||rate>192000)return false;
   continuous_.reset();
-  if(profile==QualityProfile::continuousSpectralExperimental){
+  if(profile==QualityProfile::continuousSpectralExperimental||profile==QualityProfile::continuousCoupledExperimental){
    try{
     continuous_=std::make_unique<ContinuousVoice>();
-    if(!continuous_->prepare(rate)||continuous_->latencySamples()>=int(drySize)){continuous_.reset();return false;}
+    if(!continuous_->prepare(rate,profile==QualityProfile::continuousCoupledExperimental)||continuous_->latencySamples()>=int(drySize)){continuous_.reset();return false;}
    }catch(...){continuous_.reset();return false;}
   }else{
    if(profile!=QualityProfile::liveCandidate&&profile!=QualityProfile::reference40ms&&profile!=QualityProfile::ultra10msExperimental)return false;

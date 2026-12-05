@@ -20,8 +20,10 @@ int main(){
   assert(a->prepare(sr,QualityProfile::continuousSpectralExperimental));
   assert(a->latencySamples()>0&&a->latencySamples()<8192);
  }
+ int failed=0;
+ for(auto profile:{QualityProfile::continuousSpectralExperimental,QualityProfile::continuousCoupledExperimental})
  for(double hz:{80.,155.,260.})for(auto ch:{Character::banana,Character::chipmunk,Character::demon}){
-  assert(a->prepare(rate,QualityProfile::continuousSpectralExperimental)&&b->prepare(rate,QualityProfile::continuousSpectralExperimental));
+  assert(a->prepare(rate,profile)&&b->prepare(rate,profile));
   Settings s{};s.character=ch;assert(a->setSettings(s)&&b->setSettings(s));
   std::vector<float> x(48000),y(48000),z(48000),w(48000);
   for(size_t i=0;i<x.size();++i)x[i]=y[i]=z[i]=w[i]=float(.2*std::sin(tau*hz*i/rate));
@@ -37,7 +39,10 @@ int main(){
    shiftI+=x[i]*std::cos(tau*target*i/rate);shiftQ+=x[i]*std::sin(tau*target*i/rate);
   }
   const double original=2*std::hypot(origI,origQ)/36000.,shifted=2*std::hypot(shiftI,shiftQ)/36000.;
-  std::cout<<"continuous_tone "<<characters[unsigned(ch)].name<<" f0="<<hz<<" original="<<original<<" target="<<shifted<<" partition="<<error<<std::endl;
-  assert(error<1e-6&&shifted>.035&&shifted>original);
+  std::cout<<"continuous_tone profile="<<int(profile)<<" "<<characters[unsigned(ch)].name<<" f0="<<hz<<" original="<<original<<" target="<<shifted<<" partition="<<error<<std::endl;
+  assert(error<1e-6);
+  if(!(shifted>.035&&shifted>original))++failed;
  }
+ std::cout<<"continuous_failed_quality_cases="<<failed<<std::endl;
+ assert(failed==0);
 }

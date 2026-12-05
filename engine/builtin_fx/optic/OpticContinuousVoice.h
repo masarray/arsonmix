@@ -15,9 +15,10 @@ class ContinuousVoice final {
  std::array<std::array<float,Q>,2> input_{},output_{};
  int pos_=0,delay_=0;
  float pitch_=0,formant_=0,targetPitch_=0,targetFormant_=0,alpha_=1;
- bool ready_=false,fault_=false,started_=false;
+ bool ready_=false,fault_=false,started_=false,coupled_=false;
 public:
- bool prepare(double rate) {
+ bool prepare(double rate,bool coupled=false) {
+  coupled_=coupled;
   ready_=false;fault_=false;started_=false;pos_=0;input_={};output_={};
   if(!std::isfinite(rate)||rate<32000||rate>192000)return false;
   stretch_.configure(2,int(std::lround(rate*.032)),int(std::lround(rate*.008)),true);
@@ -25,7 +26,7 @@ public:
   delay_=stretch_.inputLatency()+stretch_.outputLatency()+Q;
   alpha_=float(-std::expm1(-Q/(rate*.015)));
   pitch_=formant_=targetPitch_=targetFormant_=0;
-  stretch_.setTransposeFactor(1.f);stretch_.setFormantFactor(1.f,true);
+  stretch_.setTransposeFactor(1.f);stretch_.setFormantFactor(1.f,!coupled_);
   stretch_.setFormantBase(0.f);
   ready_=delay_>Q;
   return ready_;
@@ -51,7 +52,7 @@ public:
    try{
     // Absolute formant warp, independently of the pitch shift.
     stretch_.setTransposeSemitones(pitch_);
-    stretch_.setFormantSemitones(formant_,true);
+    if(!coupled_)stretch_.setFormantSemitones(formant_,true);
     const float* in[]={input_[0].data(),input_[1].data()};
     float* out[]={output_[0].data(),output_[1].data()};
     stretch_.process(in,Q,out,Q,false);
