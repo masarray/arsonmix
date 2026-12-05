@@ -448,6 +448,9 @@ public:
      l[i]=fault_?0.f:norm*(v*a+w*c);r[i]=fault_?0.f:norm*(v*b+w*d);
     }
    }
+   #ifdef ARSONMIX_OPTIC_TRACE_SAMPLE
+   double traceGrainSource=0.;float traceGrainWeight=0.f;
+   #endif
    if(grainValid_){
     if(clock_>grainEnd_)grainValid_=false;
     else if(clock_>=grainStart_){
@@ -458,10 +461,16 @@ public:
      const float edge=float(std::min(clock_-grainStart_,grainEnd_-clock_));
      const float t=std::clamp(edge/float(std::max(1,hop_/4)),0.f,1.f);
      const float w=t*t*(3-2*t)*float(std::clamp((.70-ratio_)/.05,0.,1.));
+     #ifdef ARSONMIX_OPTIC_TRACE_SAMPLE
+     traceGrainSource=source;traceGrainWeight=w;
+     #endif
      const float gain=float(std::sqrt(grainRatio_));
      l[i]+=w*(gain*gl-l[i]);r[i]+=w*(gain*gr-r[i]);
     }
    }
+   #ifdef ARSONMIX_OPTIC_TRACE_SAMPLE
+   ARSONMIX_OPTIC_TRACE_SAMPLE(clock_,old_,next_,v,w,ratio_,rho_,period_,phaseHolds_,phaseSlips_,traceGrainSource,traceGrainWeight,l[i],r[i]);
+   #endif
    old_+=ratio_;next_+=ratio_;ratio_+=alpha_*(target_-ratio_);
    if(std::abs(target_-ratio_)<1e-8)ratio_=target_;
    ++clock_;if(++phase_==hop_)phase_=0;

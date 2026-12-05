@@ -1,4 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+#ifdef OPTIC_OFFLINE_TRACE
+#include "OpticOfflineTrace.h"
+#define ARSONMIX_OPTIC_TRACE_SAMPLE(...) ::optic_offline::capture(__VA_ARGS__)
+#endif
 #include "../../engine/builtin_fx/optic/OpticCore.h"
 #include <algorithm>
 #include <array>
@@ -70,7 +74,11 @@ static PitchEvidence pitchEvidence(const std::vector<float>& dry,const std::vect
 }
 int main(int argc,char** argv){
  try{
+  #ifdef OPTIC_OFFLINE_TRACE
+  if(argc!=7)throw std::runtime_error("input.f32 rate preset-index profile output.f32 trace.csv");
+  #else
   if(argc!=6)throw std::runtime_error("input.f32 rate preset-index profile output.f32");
+  #endif
   const double rate=std::stod(argv[2]);const auto index=std::stoul(argv[3]);const int mode=std::stoi(argv[4]);
   if(index>=presets.size()||mode!=5)throw std::runtime_error("current renderer supports waveform profile 5 only");
   auto core=std::make_unique<Core>();if(!core->prepare(rate)||!core->setSettings(presets[index].sound))throw std::runtime_error("prepare");
@@ -81,6 +89,10 @@ int main(int argc,char** argv){
   if(!src)throw std::runtime_error("PCM read");
   for(float v:dry)if(!std::isfinite(v)||std::abs(v)>1.f)throw std::runtime_error("PCM value");
   std::copy(dry.begin(),dry.end(),l.begin());r=l;
+  #ifdef OPTIC_OFFLINE_TRACE
+  optic_offline::Trace trace(n,delay,size_t(std::lround(rate*.008)));
+  optic_offline::active=&trace;
+  #endif
   double total=0;std::vector<double> costs;costs.reserve(l.size()/128+1);
   for(size_t at=0;at<l.size();){
    int block=int(std::min<size_t>(128,l.size()-at));auto t=std::chrono::steady_clock::now();
@@ -97,6 +109,10 @@ at+=size_t(block);
    x2+=x*x;y2+=y*y;d2+=(x-y)*(x-y);xy+=x*y;peak=std::max({peak,std::abs(double(l[i+delay])),std::abs(double(r[i+delay]))});
    l[i]=float(y);
   }
+  #ifdef OPTIC_OFFLINE_TRACE
+  optic_offline::active=nullptr;
+  trace.write(argv[6],dry,l);
+  #endif
   if(x2<1.e-8||y2<1.e-8||peak>4.)throw std::runtime_error("silent or unbounded output");
   std::ofstream dst(argv[5],std::ios::binary);dst.write(reinterpret_cast<const char*>(l.data()),std::streamsize(n*sizeof(float)));
   if(!dst)throw std::runtime_error("PCM write");

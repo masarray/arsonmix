@@ -13,6 +13,7 @@ on:
       - 'scripts/optic_m2_corpus.py'
       - 'scripts/optic_m2_speakers.py'
       - 'scripts/optic_m2_expression.py'
+      - 'scripts/optic_source_clock_trace.py'
       - 'scripts/optic_m2_speaker_manifest.csv'
       - 'scripts/harmony_vocalset_qualification.py'
       - '.github/workflows/optic-candidate.yml'
@@ -92,6 +93,10 @@ jobs:
         run: |
           g++ -std=c++17 -O2 -Wall -Wextra -Werror optic-m2w-baseline/tools/optic/render_m2.cpp -o /tmp/optic-m2w
           python3 scripts/optic_m2_expression.py /tmp/optic-render /tmp/optic-m2w /tmp/optic-pcm "$RUNNER_TEMP/optic-m2" "$RUNNER_TEMP/optic-expression" "$(git rev-parse HEAD)"
+      - name: Offline source-clock trace (same fixtures, raw PCM identity)
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -DOPTIC_OFFLINE_TRACE tools/optic/render_m2.cpp -o /tmp/optic-trace
+          python3 scripts/optic_source_clock_trace.py /tmp/optic-render /tmp/optic-trace "$RUNNER_TEMP/optic-expression"
       - name: Publish expression evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
