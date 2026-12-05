@@ -155,8 +155,10 @@ def main():
                     failures.append(f"{fs} dark/body authority regression")
                 if not (.25 <= delta[4] <= 3.0 and .25 <= delta[5] <= 3.0):
                     failures.append(f"{fs} air tilt outside bounded target")
-                if delta[6] > delta[3]+.05:
-                    failures.append(f"{fs} active sibilant attenuation regressed")
+                # The newly integrated de-esser must provide measurable
+                # additional reduction relative to the shelf-only gain.
+                if delta[6] > delta[3]-.5:
+                    failures.append(f"{fs} active sibilant attenuation insufficient")
             if failures:
                 raise RuntimeError("Silk: "+"; ".join(failures))
             print("PASS Silk: 24 exact-source spectral/duck/cutoff probes and analytical shelf transfer")

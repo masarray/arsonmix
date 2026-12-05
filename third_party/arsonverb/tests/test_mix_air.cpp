@@ -791,6 +791,33 @@ static void silkDeEsserQualification() {
         check(l==.12f&&r==-.13f,"Silk low rate no false sibilant band");
     }
     std::puts("PASS Silk de-esser: 36 spectral/stereo/bypass cases plus low-rate guards");
+    // A voiced vowel plus a finite-duration ess. Retain the low component
+    // while the high component is attenuated, then release to exact unity
+    // even though Duck remains enabled. Test on two amplitudes, three rates.
+    for(int fs:{44100,48000,96000})for(float level:{.05f,.16f}) {
+        SilkDeEsser d;d.prepare(float(fs));
+        double bodyBefore=0.,bodyAfter=0.,essBefore=0.,essAfter=0.;
+        for(int i=0;i<2*fs;++i) {
+            const float body=float(level*std::sin(2*pi*250*i/fs));
+            const float ess=(i>=fs/2&&i<fs)?float(level*std::sin(2*pi*7300*i/fs)):0.f;
+            float l=body+ess,r=l;
+            d.process(l,r,.25f,1.f);
+            check(l==r&&std::isfinite(l),"Silk mixed signal linked/finite");
+            if(i>=3*fs/4&&i<fs) {
+                // Orthogonal projections over a quarter second (both
+                // frequencies complete integer periods at each rate).
+                bodyBefore+=double(body+ess)*body;bodyAfter+=double(l)*body;
+                essBefore+=double(body+ess)*ess;essAfter+=double(l)*ess;
+            }
+            if(i>fs*19/10)check(std::abs(l-body)<1.e-5f,"Silk vowel recovery with Duck active");
+        }
+        const double bodyDb=20.*std::log10(std::abs(bodyAfter/bodyBefore));
+        const double essDb=20.*std::log10(std::abs(essAfter/essBefore));
+        std::printf("Silk mixed fs=%d level=%.2f bodyDb=%.3f essDb=%.3f\n",fs,level,bodyDb,essDb);
+        check(std::abs(bodyDb)<.25,"Silk concurrent vowel preservation");
+        check(essDb<-.7&&essDb>-8.,"Silk mixed ess meaningful bounded attenuation");
+    }
+    std::puts("PASS Silk mixed vowel/ess: 6 cases, body and recovery");
 }
 int main() {
     silkDeEsserQualification();

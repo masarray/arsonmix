@@ -99,15 +99,27 @@ static int sparkleProbe() {
         arverb::Engine e;
         e.setVoicing(6);
         e.setAlgorithm(static_cast<arverb::Algorithm>(1));
-        constexpr std::array<float,arverb::parameterCount> values{{
-            1.f,38.f,2.8f,1.05f,.94f,10500.f,15500.f,0.f,.27f,1.18f,.32f,0.f}};
-        for(std::size_t i=0;i<values.size();++i)e.setParameter(static_cast<P>(i),values[i]);
-        if(probe==6)e.setParameter(P::DuckAmount,.65f);
-        if(probe==7)e.setParameter(P::HighCutHz,4500.f);
-        for(std::size_t i=0;i<values.size();++i) {
-            const float expected=i==std::size_t(P::DuckAmount)&&probe==6?.65f:
-                i==std::size_t(P::HighCutHz)&&probe==7?4500.f:values[i];
-            const auto param=static_cast<P>(i);
+        // Named parameter IDs, no partially initialized positional array:
+        // the previous fixture omitted LowCutHz and shifted every later
+        // value, accidentally closing the wet air shelf.
+        struct Setting {P id;float value;};
+        const Setting values[]{
+            {P::Mix,1.f},{P::PreDelayMs,38.f},{P::DecaySeconds,2.8f},
+            {P::Size,1.05f},{P::Diffusion,.94f},{P::DampingHz,10500.f},
+            {P::LowCutHz,155.f},{P::HighCutHz,probe==7?4500.f:15500.f},
+            {P::ModDepthMs,0.f},{P::ModRateHz,.27f},{P::Width,1.18f},
+            {P::EarlyLevel,.32f},{P::DuckAmount,probe==6?.65f:0.f}
+        };
+        static_assert(sizeof(values)/sizeof(values[0])==arverb::parameterCount,
+                      "Silk fixture must cover every parameter");
+        std::array<bool,arverb::parameterCount> seen{};
+        for(const auto& value:values) {
+            const auto param=value.id;
+            const auto i=static_cast<std::size_t>(param);
+            if(i>=seen.size()||seen[i])return 4;
+            seen[i]=true;
+            const float expected=value.value;
+            e.setParameter(param,expected);
             const auto& info=arverb::parameterInfo(param);
             const float requested=std::clamp(expected,info.minimum,info.maximum);
             const float actual=e.getParameter(param);
