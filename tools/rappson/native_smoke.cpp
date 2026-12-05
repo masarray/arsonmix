@@ -73,6 +73,36 @@ int main() {
         auto image=editor.createComponentSnapshot(editor.getLocalBounds());
         REQUIRE_OR_FAIL(!(!image.isValid()||image.getWidth()!=860||image.getHeight()!=510),5);
     }
+    // Native Smart chrome: real hit-test precedence plus screen-coordinate drag.
+    // The window owns no audio processor in this fixture; the native adapter
+    // uses the same Editor/native=true path and the same DocumentWindow parent.
+    {
+        rappson::PreviewPort p;
+        rappson::Editor editor(p,nullptr,nullptr,nullptr,{},true,true);
+        struct Window final:juce::DocumentWindow {
+            Window():DocumentWindow("Native Smart chrome",juce::Colours::black,0){
+                setUsingNativeTitleBar(false);setTitleBarHeight(0);setResizable(false,false);
+            }
+            void closeButtonPressed()override{setVisible(false);}
+        } window;
+        window.setContentNonOwned(&editor,true);window.centreWithSize(window.getWidth(),window.getHeight());window.setVisible(true);
+        auto* drag=editor.control("smart.window.drag");
+        auto* preset=editor.control("preset.browser");
+        auto* close=editor.control("smart.window.close");
+        REQUIRE_OR_FAIL(drag&&preset&&close,83);
+        REQUIRE_OR_FAIL(editor.getComponentAt(40,20)==drag&&editor.getComponentAt(180,20)==drag,84);
+        REQUIRE_OR_FAIL(editor.getComponentAt(430,20)!=drag&&editor.getComponentAt(835,20)!=drag,85);
+        const auto before=window.getScreenPosition();
+        auto& receiver=static_cast<juce::Component&>(editor);
+        receiver.mouseDown(pointerEvent(*drag,{30,15},{30,15},false));
+        receiver.mouseDrag(pointerEvent(*drag,{67,42},{30,15},true));
+        REQUIRE_OR_FAIL(window.getScreenPosition()==before+juce::Point<int>(37,27),86);
+        receiver.mouseUp(pointerEvent(*drag,{67,42},{30,15},true,true));
+        const auto stopped=window.getScreenPosition();
+        receiver.mouseDrag(pointerEvent(*drag,{70,45},{30,15},true));
+        REQUIRE_OR_FAIL(window.getScreenPosition()==stopped,87);
+        window.clearContentComponent();
+    }
     // Actual native component bindings, independent algorithm values, reorder and snapshot persistence.
     {
         const auto dir=juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("RappSon-smoke","",false);
