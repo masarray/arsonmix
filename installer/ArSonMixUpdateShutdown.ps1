@@ -110,8 +110,8 @@ public static class ArSonMixInstallerWindowShutdown {
     private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
     [DllImport("user32.dll")]
     private static extern bool IsWindowVisible(IntPtr hwnd);
-    [DllImport("user32.dll")]
-    private static extern IntPtr GetWindow(IntPtr hwnd, uint command);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)]
+    private static extern int GetClassName(IntPtr hwnd, StringBuilder name, int length);
     [DllImport("user32.dll", SetLastError=true)]
     private static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr w, IntPtr l);
     public static int CloseTopLevelWindows(int targetPid) {
@@ -119,8 +119,14 @@ public static class ArSonMixInstallerWindowShutdown {
         EnumWindows(delegate(IntPtr hwnd, IntPtr unused) {
             uint owner;
             GetWindowThreadProcessId(hwnd,out owner);
-            if (owner == (uint)targetPid && IsWindowVisible(hwnd) && GetWindow(hwnd, 4) == IntPtr.Zero
-                && PostMessage(hwnd, 0x0010, IntPtr.Zero, IntPtr.Zero)) {
+            if (owner != (uint)targetPid || !IsWindowVisible(hwnd)) return true;
+            // Windows can assign an invisible owner to the only real app
+            // window (e.g. taskbar-hidden WinForms and old JUCE wrappers).
+            // Reject actual native dialogs instead of rejecting all owners.
+            var windowClass = new StringBuilder(256);
+            if (GetClassName(hwnd, windowClass, windowClass.Capacity) == 0
+                || windowClass.ToString() == "#32770") return true;
+            if (PostMessage(hwnd, 0x0010, IntPtr.Zero, IntPtr.Zero)) {
                 ++requested;
                 return false;
             }
