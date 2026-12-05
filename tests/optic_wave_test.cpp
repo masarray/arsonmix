@@ -21,11 +21,15 @@ int main(){
   Settings s{};s.character=Character::banana;s.mix=0;
   assert(a->prepare(rate)&&a->setSettings(s));
   const int delay=a->latencySamples();assert(delay==int(std::lround(rate*.032)));
+  std::cout<<"storage_at_rate "<<rate<<" "<<a->storageBytes()<<std::endl;
+  if(rate<=48000)assert(a->storageBytes()<225*1024);
   const size_t n=size_t(rate*.2);std::vector<float> l(n),r(n);
   a->process(l.data(),r.data(),int(n));l[0]=.25f;r[0]=-.125f;
   a->process(l.data(),r.data(),int(n));assert(!a->faulted());
   for(size_t i=0;i<n;++i){assert(std::abs(l[i]-(i==size_t(delay)?.25f:0.f))<1e-6);assert(std::abs(r[i]-(i==size_t(delay)?-.125f:0.f))<1e-6);}
  }
+ // Reprepare down from 192k must actually release maximum history capacity.
+ assert(a->prepare(48000));assert(a->storageBytes()<225*1024);
  constexpr double rate=48000.;
  for(double hz:{65.,80.,110.,155.,260.,400.})for(auto ch:{Character::banana,Character::chipmunk,Character::demon}){
   // A was previously prepared with mix=0; B initially has mix=1.

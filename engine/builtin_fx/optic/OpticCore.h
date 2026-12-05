@@ -19,9 +19,9 @@ class Core {
   {0,0,0,.9f,0,.35f},{.38f,.23f,.25f,0,.95f,.55f},
   {0,.10f,0,.18f,0,.60f}
  }};
- static constexpr std::size_t drySize=8192, roomSize=32768;
- std::array<std::array<float,drySize>,2> dry_{};
- std::array<std::array<float,roomSize>,2> room_{};
+ static constexpr std::size_t MaxDry=8192,MaxRoom=32768;
+ std::array<std::unique_ptr<float[]>,2> dry_{},room_{};
+ std::size_t drySize_=0,roomSize_=0;
  struct Channel {float lo=0,hi=0,water=0,held=0;};
  std::array<Channel,2> ch_{};
  std::unique_ptr<WaveVoice> wave_;
@@ -40,12 +40,21 @@ public:
  bool prepare(double rate)noexcept{
   ready_=false;if(!std::isfinite(rate)||rate<32000||rate>192000)return false;
   wave_.reset();
-  try{wave_=std::make_unique<WaveVoice>();if(!wave_->prepare(rate)||wave_->latencySamples()>=int(drySize)){wave_.reset();return false;}}
-  catch(...){wave_.reset();return false;}
+  try{
+   auto wave=std::make_unique<WaveVoice>();
+   if(!wave->prepare(rate))return false;
+   const auto drySize=historyCapacity(std::size_t(wave->latencySamples())+1);
+   // Maximum defined room tap is 117 ms; ceil before power-of-two rounding.
+   const auto roomSize=historyCapacity(std::size_t(std::ceil(rate*.117))+1);
+   if(drySize>MaxDry||roomSize>MaxRoom)return false;
+   std::array<std::unique_ptr<float[]>,2> dry,room;
+   for(auto& x:dry)x=std::make_unique<float[]>(drySize);
+   for(auto& x:room)x=std::make_unique<float[]>(roomSize);
+   wave_=std::move(wave);dry_=std::move(dry);room_=std::move(room);
+   drySize_=drySize;roomSize_=roomSize;
+  }catch(...){return false;}
   characterBlend_=target_.characterOn&&target_.characterAmount>0&&target_.character!=Character::natural?1.f:0.f;
   rate_=rate;position_=holdClock_=0;phase_=slow_=0;current_={};ch_={};roomWeights_={1,0,0,0,0};roomTargets_=roomWeights_;
-  for(auto& d:dry_)d.fill(0);
-  for(auto& r:room_)r.fill(0);
   const auto coefficient=[rate](double hz){return float(-std::expm1(-6.283185307179586*hz/rate));};
   alpha_=coefficient(18);loA_=coefficient(380);hiA_=coefficient(3600);waterA_=coefficient(650);
   holdPeriod_=std::max<std::size_t>(1,std::size_t(rate/2400));
@@ -56,6 +65,7 @@ public:
   ready_=true;return setSettings(target_);
  }
  int latencySamples()const noexcept{return ready_?wave_->latencySamples():0;}
+ std::size_t storageBytes()const noexcept{return sizeof(Core)+(wave_?wave_->storageBytes():0)+2*(drySize_+roomSize_)*sizeof(float);}
  bool faulted()const noexcept{return wave_&&wave_->faulted();}
  bool setSettings(const Settings& s)noexcept{
   if(!ready_||!valid(s))return false;
@@ -81,10 +91,10 @@ public:
    const int n=std::min(64,count-offset);
    std::array<float,64> dl{},dr{};
    for(int i=0;i<n;++i){
-    const auto pos=(position_+std::size_t(i))&(drySize-1);
+    const auto pos=(position_+std::size_t(i))&(drySize_-1);
     l[offset+i]=finite(l[offset+i]);r[offset+i]=finite(r[offset+i]);
     dry_[0][pos]=l[offset+i];dry_[1][pos]=r[offset+i];
-    const auto tap=(pos+drySize-latency)&(drySize-1);dl[i]=dry_[0][tap];dr[i]=dry_[1][tap];
+    const auto tap=(pos+drySize_-latency)&(drySize_-1);dl[i]=dry_[0][tap];dr[i]=dry_[1][tap];
    }
    wave_->process(l+offset,r+offset,n);
    for(int i=0;i<n;++i,++position_){
@@ -105,7 +115,7 @@ public:
     const float ring=1.f-4.f*std::abs(phase_-.5f),flutter=1.f-4.f*std::abs(slow_-.5f);
     const bool capture=holdClock_==0;
     if(++holdClock_>=holdPeriod_)holdClock_=0;
-    const auto pos=position_&(roomSize-1);
+    const auto pos=position_&(roomSize_-1);
     float* sample[2]={l+offset+i,r+offset+i};const float dry[2]={dl[i],dr[i]};
     for(std::size_t c=0;c<2;++c){
      auto& s=ch_[c];float x=finite(*sample[c]);
@@ -118,8 +128,8 @@ public:
      float echo=0;
      // Fixed taps and smoothed profile weights: no abrupt delay read-head jumps.
      if(space_>0||feedback_>0)for(std::size_t k=1;k<5;++k)if(roomWeights_[k]>0){
-      const auto a=(pos+roomSize-roomTaps_[k][c])&(roomSize-1);
-      const auto b=(pos+roomSize-roomTaps_[k][1-c])&(roomSize-1);
+      const auto a=(pos+roomSize_-roomTaps_[k][c])&(roomSize_-1);
+      const auto b=(pos+roomSize_-roomTaps_[k][1-c])&(roomSize_-1);
       echo+=roomWeights_[k]*(.65f*room_[c][a]+.35f*room_[c][b]);
      }
      room_[c][pos]=soft(x+feedback_*echo,.12f);

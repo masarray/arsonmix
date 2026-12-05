@@ -4,15 +4,22 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <memory>
+#include <utility>
 namespace arsonmix::optic {
+// Only called by prepare with bounded sample-rate-derived sizes.
+inline std::size_t historyCapacity(std::size_t needed) noexcept {
+ std::size_t size=1;while(size<needed)size*=2;return size;
+}
 // Fixed-delay, waveform-aligned varispeed overlap. No F0 gate or raw fallback.
-// One render owner. Fixed storage; prepare constructs FIR coefficients.
+// One render owner. History allocated to sample-rate capacity at prepare; fixed during render.
 class WaveVoice final {
  using Index=std::int64_t;
- static constexpr int Size=16384,Mask=Size-1,R=12,T=2*R,P=64,C=9;
+ static constexpr int MaxSize=16384,R=12,T=2*R,P=64,C=9;
  static constexpr double Pi=3.14159265358979323846;
- std::array<std::array<float,Size>,2> ring_{};
- std::array<float,Size> mono_{},side_{};
+ std::array<std::unique_ptr<float[]>,2> ring_{};
+ std::unique_ptr<float[]> mono_,side_;
+ std::size_t historySize_=0,historyMask_=0;
  std::array<float,128> reference_{};
  std::array<float,512> envelope_{}; // 2 kHz causal source-energy history
  float envelopeState_=0.f,envelopeAlpha_=1.f;
@@ -22,11 +29,11 @@ class WaveVoice final {
  Index clock_=0;
  int hop_=0,delay_=0,search_=0,coarse_=0,span_=0,stride_=0,phase_=0;
  bool ready_=false,started_=false,fault_=false;
- float raw(int lane,Index i)const noexcept{return i<0?0.f:ring_[lane][std::size_t(i)&Mask];}
+ float raw(int lane,Index i)const noexcept{return i<0?0.f:ring_[lane][std::size_t(i)&historyMask_];}
  float mono(double x,bool side=false)const noexcept{
   const Index i=Index(std::floor(x));const float f=float(x-i);
   const auto& lane=side?side_:mono_;
-  const auto at=[&](Index n){return n<0?0.f:lane[std::size_t(n)&Mask];};
+  const auto at=[&](Index n){return n<0?0.f:lane[std::size_t(n)&historyMask_];};
   return at(i)+(at(i+1)-at(i))*f;
  }
  float energyAt(double source)const noexcept{
@@ -40,20 +47,20 @@ class WaveVoice final {
  std::array<float,C*(P+1)*T> table_{};
  void read(double x,float& l,float& r)noexcept{
   const Index i=Index(std::floor(x));
-  if(i+R>clock_||clock_-(i-R+1)>=Size){fault_=true;l=r=0;return;}
+  if(i+R>clock_||clock_-(i-R+1)>=Index(historySize_)){fault_=true;l=r=0;return;}
   const double ph=(x-i)*P;const int p=std::clamp(int(ph),0,P-1);const float pf=float(ph-p);
   const double cf=(1.-1./std::max(1.,ratio_))*2*(C-1);const int c=std::clamp(int(cf),0,C-2);const float cw=float(std::clamp(cf-c,0.,1.));
   const float *a=kernel(c,p),*b=kernel(c,p+1),*d=kernel(c+1,p),*e=kernel(c+1,p+1);
   l=r=0;
   const Index first=i-R+1;
   if(first>=0){
-   auto at=std::size_t(first)&Mask;
+   auto at=std::size_t(first)&historyMask_;
    if(cw==0.f){
     for(int j=0;j<T;++j){const float k=a[j]+(b[j]-a[j])*pf;
-     l+=k*ring_[0][at];r+=k*ring_[1][at];at=(at+1)&Mask;}
+     l+=k*ring_[0][at];r+=k*ring_[1][at];at=(at+1)&historyMask_;}
    }else{
     for(int j=0;j<T;++j){const float v=a[j]+(b[j]-a[j])*pf,w=d[j]+(e[j]-d[j])*pf;
-     const float k=v+(w-v)*cw;l+=k*ring_[0][at];r+=k*ring_[1][at];at=(at+1)&Mask;}
+     const float k=v+(w-v)*cw;l+=k*ring_[0][at];r+=k*ring_[1][at];at=(at+1)&historyMask_;}
    }
   }else{
    for(int j=0;j<T;++j){const float v=a[j]+(b[j]-a[j])*pf,w=d[j]+(e[j]-d[j])*pf;
@@ -152,9 +159,19 @@ public:
   hop_=int(std::lround(rate*.008));delay_=int(std::lround(rate*.032));search_=int(std::lround(rate*.009));span_=int(std::lround(rate*.006));
   coarse_=std::max(1,int(std::lround(rate*.00025)));stride_=std::max(1,int(std::lround(rate/8000.)));
   // At a splice: old continuation may reach nominal + search + (2-1)*hop + 2*span.
-  if(delay_<=search_+hop_+2*span_+R+2||2*delay_+R>=Size)return false;
-  for(auto& x:ring_)x.fill(0);
-  mono_.fill(0);side_.fill(0);envelope_.fill(0);
+  const auto size=historyCapacity(std::size_t(2*delay_+R+1));
+  if(delay_<=search_+hop_+2*span_+R+2||size>MaxSize)return false;
+  // The 2*delay bound covers the oldest possible read at ratio 0.5:
+  // delay + search + 2*(1-0.5)*hop + FIR radius. Reprepare replaces
+  // storage rather than retaining the maximum sample-rate allocation.
+  if(size<=std::size_t(delay_+search_+hop_+R+2))return false;
+  try{
+   std::array<std::unique_ptr<float[]>,2> nextRing;
+   for(auto& x:nextRing)x=std::make_unique<float[]>(size);
+   auto mid=std::make_unique<float[]>(size),side=std::make_unique<float[]>(size);
+   ring_=std::move(nextRing);mono_=std::move(mid);side_=std::move(side);
+  }catch(...){return false;}
+  historySize_=size;historyMask_=size-1;envelope_.fill(0);
   envelopeState_=0;envelopeClock_=0;envelopeStride_=std::max(1,int(std::lround(rate/2000.)));
   envelopeAlpha_=float(-std::expm1(-1./(rate*.0015)));
   for(int c=0;c<C;++c)for(int p=0;p<=P;++p){const double cutoff=.94*(1.-.5*c/(C-1)),frac=double(p)/P;double sum=0;
@@ -165,12 +182,13 @@ public:
   ratio_=target_=1;alpha_=-std::expm1(-1./(rate*.012));clock_=phase_=0;old_=next_=-delay_;rho_=1;fault_=started_=false;ready_=true;return true;
  }
  int latencySamples()const noexcept{return ready_?delay_:0;}
+ std::size_t storageBytes()const noexcept{return sizeof(WaveVoice)+4*historySize_*sizeof(float);}
  bool faulted()const noexcept{return fault_;}
  void set(float semitones)noexcept{if(!std::isfinite(semitones))return;target_=std::exp2(std::clamp(double(semitones),-12.,12.)/12.);if(!started_)ratio_=target_;}
  void process(float* l,float* r,int n)noexcept{
   if(!ready_||!l||!r||n<=0)return;
   for(int i=0;i<n;++i){
-   const auto slot=std::size_t(clock_)&Mask;ring_[0][slot]=l[i];ring_[1][slot]=r[i];mono_[slot]=.5f*(l[i]+r[i]);side_[slot]=.5f*(l[i]-r[i]);
+   const auto slot=std::size_t(clock_)&historyMask_;ring_[0][slot]=l[i];ring_[1][slot]=r[i];mono_[slot]=.5f*(l[i]+r[i]);side_[slot]=.5f*(l[i]-r[i]);
    envelopeState_+=envelopeAlpha_*(.5f*(l[i]*l[i]+r[i]*r[i])-envelopeState_);
    if(envelopeClock_==0)envelope_[std::size_t(clock_/envelopeStride_)&511]=envelopeState_;
    if(++envelopeClock_>=envelopeStride_)envelopeClock_=0;
