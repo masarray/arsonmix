@@ -27,6 +27,23 @@ def run(*argv):
 def build(src, exe, *, field=False):
     run(os.environ.get("CXX", "g++"), *OPTIONS, *(FIELD if field else ()), src, "-o", str(exe))
 
+def probe_shared_c_force_include(zone):
+    """Visual Studio's target-wide /FI may also be applied to plain JUCE C."""
+    source = zone / "juce_c_force_include_probe.c"
+    source.write_text(
+        "#include <stddef.h>\n"
+        "#if defined(__cplusplus) || defined(FixedPaMusicalEq)\n"
+        '#error Unexpected C++ candidate or leaked alias\n'
+        "#endif\n"
+        "int armixCProbe(void) { return sizeof(size_t) != 0; }\n", encoding="utf-8")
+    for candidate in ([], ["-DARMIX_IMMERSIB_NATURAL_BALANCE_FIELD=1",
+                           "-DARMIX_IMMERSIB_MUSICAL_EQ_RESEARCH=1"]):
+        run(os.environ.get("CC", "cc"), "-x", "c", "-std=c11",
+            "-Wall", "-Wextra", "-Werror", "-pedantic", *candidate,
+            "-include", str(HEADER), "-fsyntax-only", str(source))
+    print("IMMERSIB_FIELD_RAW_C_FORCE_INCLUDE_PASS with and without FIELD definitions")
+
+
 def probe_cmake_seam(zone):
     """Exercise actual guard text with synthetic configure metadata (no MSVC here)."""
     import re
@@ -80,6 +97,7 @@ def main():
     run("python3", "scripts/verify_immersib_approved_pcm_sources.py")
     with tempfile.TemporaryDirectory(prefix="immersib-balance-") as d:
         tmp = Path(d)
+        probe_shared_c_force_include(tmp)
         probe_cmake_seam(tmp)
         late = tmp / "late.cpp"
         late.write_text(
