@@ -1,0 +1,252 @@
+name: RappSon isolated native UI
+on:
+  pull_request:
+    paths:
+      - 'tools/rappson/**'
+      - '.github/workflows/rappson-isolated.yml'
+      - 'tests/factory_fx_host_probe.cpp'
+permissions:
+  contents: read
+concurrency:
+  group: rappson-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  model:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - run: |
+          cmake -S tools/rappson -B build-rappson -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-rappson --parallel 2
+          ctest --test-dir build-rappson --output-on-failure --no-tests=error
+          for src in model_test view_model_test workflow_test dsp_test; do
+            clang++ -pthread -std=c++20 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tools/rappson/$src.cpp -o /tmp/$src
+            /tmp/$src
+          done
+  vocal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - run: |
+          cmake -S tools/rappson -B build-rappson -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-rappson --target rappson_render --parallel 2
+          python3 tools/rappson/qualify_vocals.py build-rappson/rappson_render rappson-vocal-qa
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: rappson-vocal-qualification
+          path: rappson-vocal-qa/
+          if-no-files-found: error
+  native:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: juce-framework/JUCE
+          ref: 91ad83ae34a81e0833b1a2b0866f54846370ae53
+          path: third_party/JUCE
+          persist-credentials: false
+      - name: Obtain pinned Digital Numbers font and OFL notice
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:GITHUB_WORKSPACE 'rappson-assets'
+          New-Item -ItemType Directory -Force $root | Out-Null
+          $base = 'https://raw.githubusercontent.com/google/fonts/e860dd8502bff9c68f345ed29e82fe929038f4d6/ofl/digitalnumbers'
+          Invoke-WebRequest "$base/DigitalNumbers-Regular.ttf" -OutFile (Join-Path $root 'DigitalNumbers-Regular.ttf')
+          Invoke-WebRequest "$base/OFL.txt" -OutFile (Join-Path $root 'OFL.txt')
+          if ((git hash-object --no-filters (Join-Path $root 'DigitalNumbers-Regular.ttf')).Trim() -ne 'd6017caef77c8df2a3e05473c7e4f1bade486f06') { throw 'FONT_HASH_MISMATCH' }
+          if ((git hash-object --no-filters (Join-Path $root 'OFL.txt')).Trim() -ne '52cd964d95dd073917bf6f5f48be770310550fb0') { throw 'FONT_LICENSE_HASH_MISMATCH' }
+      - name: Isolated native compile and component smoke
+        id: native_compile
+        shell: pwsh
+        run: |
+          cmake -S tools/rappson -B build-rappson -G "Visual Studio 17 2022" -A x64 -DRAPPSON_BUILD_PREVIEW=ON -DRAPPSON_BUILD_VST3=ON "-DJUCE_ROOT=$env:GITHUB_WORKSPACE/third_party/JUCE" "-DRAPPSON_DIGITAL_FONT=$env:GITHUB_WORKSPACE/rappson-assets/DigitalNumbers-Regular.ttf"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build-rappson --config Release --parallel 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ctest --test-dir build-rappson -C Release --output-on-failure --no-tests=error
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Stage unqualified candidate for diagnostic reproduction
+        shell: pwsh
+        run: |
+          $module = 'build-rappson/RappSon_artefacts/Release/VST3/RappSon.vst3'
+          $bin = Join-Path $module 'Contents/x86_64-win/RappSon.vst3'
+          $probe = (Get-Content 'build-rappson/rappson-host-Release.path' -Raw).Trim()
+          if (!(Test-Path $bin -PathType Leaf) -or !(Test-Path $probe -PathType Leaf)) { throw 'VST3_OR_PROBE_MISSING' }
+          New-Item -ItemType Directory -Force 'rappson-candidate' | Out-Null
+          Copy-Item $module 'rappson-candidate/RappSon.vst3' -Recurse
+          Copy-Item $probe 'rappson-candidate/RappSonHostProbe.exe'
+          Copy-Item 'rappson-assets/OFL.txt' 'rappson-candidate/OFL.txt'
+          $hash = (Get-FileHash $bin -Algorithm SHA256).Hash.ToLowerInvariant()
+          @{sourceCommit=(git rev-parse HEAD).Trim(); binarySha256=$hash; status='UNQUALIFIED_DIAGNOSTIC_ONLY'} | ConvertTo-Json | Set-Content 'rappson-candidate/buildinfo.json'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: rappson-unqualified-diagnostic-candidate
+          path: rappson-candidate/
+          if-no-files-found: error
+      - name: Actual VST3 host and production graph qualification
+        id: native_host
+        shell: pwsh
+        run: |
+          $module = (Resolve-Path 'build-rappson/RappSon_artefacts/Release/VST3/RappSon.vst3').Path
+          $probe = (Get-Content 'build-rappson/rappson-host-Release.path' -Raw).Trim()
+          $receipt = Join-Path $env:GITHUB_WORKSPACE 'rappson-host-receipt.json'
+          if (Test-Path $receipt) { Remove-Item $receipt }
+          $stdout = Join-Path $env:GITHUB_WORKSPACE 'rappson-host-stdout.txt'
+          $stderr = Join-Path $env:GITHUB_WORKSPACE 'rappson-host-stderr.txt'
+          $p = Start-Process -FilePath $probe -ArgumentList @(('"' + $module + '"'),('"' + $receipt + '"')) -Wait -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+          Get-Content $stdout
+          Get-Content $stderr
+          if ($p.ExitCode -ne 0) { throw "HOST_PROBE_FAILED $($p.ExitCode)" }
+          if (!(Test-Path $receipt -PathType Leaf)) { throw 'HOST_RECEIPT_MISSING' }
+          Get-Content $receipt
+          $bin = Join-Path $module 'Contents/x86_64-win/RappSon.vst3'
+          if (!(Test-Path $bin)) { throw 'VST3_X64_BINARY_MISSING' }
+          Get-FileHash $bin -Algorithm SHA256 | Format-List
+      - name: Upload test diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: rappson-native-failed-diagnostics
+          path: |
+            build-rappson/Testing/Temporary/LastTest.log
+            build-rappson/rappson-visual/*.png
+            rappson-host-stdout.txt
+            rappson-host-stderr.txt
+            rappson-host-receipt.json
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: rappson-native-preview-and-visual
+          path: |
+            build-rappson/RappSonPreview_artefacts/Release/RappSon UI Preview.exe
+            build-rappson/rappson-visual/*.png
+            rappson-assets/OFL.txt
+          if-no-files-found: error
+      - name: Independent pluginval compatibility gate
+        if: ${{ !cancelled() && steps.native_compile.outcome == 'success' }}
+        id: pluginval
+        shell: pwsh
+        timeout-minutes: 10
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'pluginval-v1.0.4.zip'
+          Invoke-WebRequest 'https://github.com/Tracktion/pluginval/releases/download/v1.0.4/pluginval_Windows.zip' -OutFile $zip
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'c08e61ce3b96db41636f8ec7e76f4c7e2c13ebdac7fa1b5a1f52b4f32ec715ab') { throw 'PLUGINVAL_HASH_MISMATCH' }
+          $dir = Join-Path $env:RUNNER_TEMP 'rappson-pluginval'
+          Expand-Archive $zip $dir
+          $exe = Get-ChildItem $dir -Filter pluginval.exe -Recurse | Select-Object -First 1
+          if (!$exe) { throw 'PLUGINVAL_EXECUTABLE_MISSING' }
+          $module = (Resolve-Path 'build-rappson/RappSon_artefacts/Release/VST3/RappSon.vst3').Path
+          $stdout = Join-Path $env:GITHUB_WORKSPACE 'pluginval-stdout.txt'
+          $stderr = Join-Path $env:GITHUB_WORKSPACE 'pluginval-stderr.txt'
+          $arguments = @('--strictness-level','5','--validate',('"' + $module + '"'))
+          $p = Start-Process -FilePath $exe.FullName -ArgumentList $arguments -Wait -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+          Get-Content $stdout
+          Get-Content $stderr
+          if ($p.ExitCode -ne 0) { throw "PLUGINVAL_FAILED $($p.ExitCode)" }
+          if (!(Select-String -Path $stdout -Pattern '\bSUCCESS\b|ALL TESTS PASSED' -Quiet)) { throw 'PLUGINVAL_VERDICT_MISSING' }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: rappson-pluginval-log
+          path: |
+            pluginval-stdout.txt
+            pluginval-stderr.txt
+          if-no-files-found: ignore
+      - name: Stage corresponding-source and third-party licence notices
+        id: licences
+        if: ${{ !cancelled() && steps.native_compile.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force rappson-licences | Out-Null
+          Copy-Item LICENSE rappson-licences/AGPL-3.0.txt
+          Copy-Item LICENSE-NOTICE.txt rappson-licences/ArSonMix-notice.txt
+          Copy-Item third_party/JUCE/LICENSE.md rappson-licences/JUCE-LICENSE.md
+          Copy-Item third_party/JUCE/modules/juce_audio_processors_headless/format_types/VST3_SDK/LICENSE.txt rappson-licences/VST3-MIT.txt
+          Copy-Item rappson-assets/OFL.txt rappson-licences/DigitalNumbers-OFL.txt
+          $sha = (git rev-parse HEAD).Trim()
+          @("Corresponding source: https://github.com/masarray/arsonmix/tree/$sha", "Build: tools/rappson/CMakeLists.txt and .github/workflows/rappson-isolated.yml", "JUCE modules pinned: https://github.com/juce-framework/JUCE/tree/91ad83ae34a81e0833b1a2b0866f54846370ae53", "Digital Numbers: https://github.com/google/fonts/tree/e860dd8502bff9c68f345ed29e82fe929038f4d6/ofl/digitalnumbers", "Engineering candidate; public distribution and physical acceptance not authorized by automated CI.") | Set-Content rappson-licences/CORRESPONDING-SOURCE.txt
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        if: ${{ !cancelled() && steps.native_compile.outcome == 'success' }}
+        with:
+          repository: steinbergmedia/vst3sdk
+          ref: 3cdf9ca5d1f5b1b21e0a86832aa4abe55607bd96
+          submodules: recursive
+          path: sdk-validator
+          persist-credentials: false
+      - name: Official Steinberg SDK validator
+        id: sdk_validator
+        if: ${{ !cancelled() && steps.native_compile.outcome == 'success' }}
+        shell: pwsh
+        timeout-minutes: 15
+        run: |
+          if ((git -C sdk-validator rev-parse HEAD).Trim() -ne '3cdf9ca5d1f5b1b21e0a86832aa4abe55607bd96') { throw 'SDK_SHA_MISMATCH' }
+          New-Item -ItemType Directory -Force rappson-sdk-evidence | Out-Null
+          git -C sdk-validator submodule status --recursive | Set-Content rappson-sdk-evidence/sdk-submodules.txt
+          cmake -S sdk-validator -B sdk-validator-build -G "Visual Studio 17 2022" -A x64 -DSMTG_ENABLE_VSTGUI_SUPPORT=OFF -DSMTG_ENABLE_VST3_PLUGIN_EXAMPLES=OFF -DSMTG_ENABLE_VST3_HOSTING_EXAMPLES=ON -DSMTG_CREATE_PLUGIN_LINK=OFF
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build sdk-validator-build --config Release --target validator --parallel 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $exe = @(Get-ChildItem sdk-validator-build -Recurse -File -Filter validator.exe)
+          if ($exe.Count -ne 1) { throw 'VALIDATOR_NOT_UNIQUE' }
+          $module = (Resolve-Path 'build-rappson/RappSon_artefacts/Release/VST3/RappSon.vst3').Path
+          $stdout = Join-Path $env:GITHUB_WORKSPACE 'rappson-sdk-evidence/validator-stdout.txt'
+          $stderr = Join-Path $env:GITHUB_WORKSPACE 'rappson-sdk-evidence/validator-stderr.txt'
+          $p = Start-Process -FilePath $exe[0].FullName -ArgumentList @(('"' + $module + '"')) -Wait -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+          Get-Content $stdout
+          Get-Content $stderr
+          $raw = Get-Content $stdout -Raw
+          $result = [regex]::Matches($raw,'Result:\s+(\d+) tests passed,\s+(\d+) tests failed')
+          if ($p.ExitCode -ne 0 -or $result.Count -eq 0) { throw "SDK_VALIDATOR_FAILED_OR_NO_VERDICT $($p.ExitCode)" }
+          $passed = 0
+          foreach ($row in $result) {
+            $passed += [int]$row.Groups[1].Value
+            if ([int]$row.Groups[2].Value -ne 0) { throw 'SDK_VALIDATOR_TEST_FAILURE' }
+          }
+          if ($passed -le 0) { throw 'SDK_VALIDATOR_ZERO_TESTS' }
+          if ($raw -notmatch 'Programlist\s+000\s*\(id=\d+\):\s+"Factory Presets"\s*\(1 programs\)' -or $raw -notmatch 'Programlist\s+000->Program\s+000:\s*"Default"') { throw 'SDK_SINGLETON_PROGRAM_CONTRACT_MISMATCH' }
+          $bin = Join-Path $module 'Contents/x86_64-win/RappSon.vst3'
+          $hash = (Get-FileHash $bin -Algorithm SHA256).Hash.ToLowerInvariant()
+          $meta = Get-Content 'rappson-candidate/buildinfo.json' -Raw | ConvertFrom-Json
+          if ($meta.binarySha256 -ne $hash -or $meta.sourceCommit -ne (git rev-parse HEAD).Trim()) { throw 'CANDIDATE_PROVENANCE_CHANGED' }
+          @{candidateSource=$meta.sourceCommit;binarySha256=$hash;sdkCommit='3cdf9ca5d1f5b1b21e0a86832aa4abe55607bd96';testsPassed=$passed;testsFailed=0;hostProgramName='Default';hostProgramCount=1;status='PASS'} | ConvertTo-Json | Set-Content rappson-sdk-evidence/sdk-receipt.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: rappson-steinberg-sdk-validation
+          path: rappson-sdk-evidence/
+          if-no-files-found: ignore
+      - name: Record binary admission verdict
+        if: ${{ !cancelled() && steps.native_host.outcome == 'success' && steps.pluginval.outcome == 'success' && steps.sdk_validator.outcome == 'success' && steps.licences.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          $file = 'rappson-candidate/buildinfo.json'
+          $info = Get-Content $file -Raw | ConvertFrom-Json
+          $info.status = 'AUTOMATED_HOST_PLUGINVAL_SDK_QUALIFIED'
+          $info | ConvertTo-Json | Set-Content $file
+      - if: ${{ !cancelled() && steps.native_host.outcome == 'success' && steps.pluginval.outcome == 'success' && steps.sdk_validator.outcome == 'success' && steps.licences.outcome == 'success' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: rappson-vst3-windows-x64-qualified
+          path: |
+            build-rappson/RappSon_artefacts/Release/VST3/RappSon.vst3/
+            rappson-host-receipt.json
+            rappson-assets/OFL.txt
+            rappson-candidate/buildinfo.json
+            pluginval-stdout.txt
+            pluginval-stderr.txt
+            rappson-sdk-evidence/
+            rappson-licences/
+          if-no-files-found: error
