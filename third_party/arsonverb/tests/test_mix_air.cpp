@@ -469,7 +469,7 @@ static void singerPerformanceQualification() {
     for(int fs:{44100,48000,96000}) {
         for(std::size_t program=0;program<reverbSisFactoryPrograms.size();++program) {
             const auto& preset=reverbSisFactoryPrograms[program];
-            if(preset.voicing!=5&&preset.voicing!=6)continue;
+            if(preset.voicing<5)continue;
             for(float mix:{preset.values[0],.35f,.50f,.65f}) {
                 arverb::Engine separate,inPlace;
                 for(auto* e:{&separate,&inPlace}) {
@@ -567,7 +567,7 @@ static void singerPerformanceQualification() {
 static void angelicInsertQualification() {
     using P=arverb::Parameter;
     const auto& preset=armix::builtin_fx::reverbSisFactoryPrograms.back();
-    check(preset.voicing==6,"Angelic factory profile");
+    check(preset.voicing==7,"Coherent Silk factory profile");
     constexpr int n=128;
     for(int fs:{44100,48000,96000}) {
         for(float mix:{.15f,.28f,.50f}) {
@@ -575,7 +575,7 @@ static void angelicInsertQualification() {
             for(auto* e:{&dry,&wet,&insert,&split}) {
                 for(std::size_t i=0;i<preset.values.size();++i)
                     e->setParameter(static_cast<P>(i),preset.values[i]);
-                e->setVoicing(6);
+                e->setVoicing(static_cast<unsigned>(preset.voicing));
                 e->setAlgorithm(static_cast<arverb::Algorithm>(preset.algorithm));
                 e->setParameter(P::Mix,e==&dry?0.f:e==&wet?1.f:mix);
                 e->prepare(fs,true);
@@ -638,8 +638,8 @@ static void angelicPhaseDensityQualification() {
     const auto& preset=armix::builtin_fx::reverbSisFactoryPrograms.back();
     for(int fs:{44100,48000,96000}) {
         const int total=4*fs;
-        std::array<std::vector<double>,2> mono,side;
-        for(unsigned profile:{5u,6u}) {
+        std::array<std::vector<double>,3> mono,side;
+        for(unsigned profile:{5u,6u,7u}) {
             const int k=int(profile-5);
             mono[k].resize(total);side[k].resize(total);
             arverb::Engine e;
@@ -706,7 +706,7 @@ static void angelicPhaseDensityQualification() {
         for(auto* e:{&narrow,&wide}) {
             for(std::size_t i=0;i<preset.values.size();++i)
                 e->setParameter(static_cast<P>(i),preset.values[i]);
-            e->setAlgorithm(arverb::Algorithm::Plate);e->setVoicing(6);
+            e->setAlgorithm(arverb::Algorithm::Plate);e->setVoicing(7);
             e->setParameter(P::Mix,.28f);
             e->setParameter(P::Width,e==&narrow?0.f:1.6f);e->prepare(fs,true);
         }
@@ -738,7 +738,7 @@ static void angelicPhaseDensityQualification() {
     // smoothing rounding and actual in-place PCM after a dense tail.
     for(int fs:{8000,44100,48000,96000,192000}) {
         arverb::Engine e;
-        e.setVoicing(6);e.setParameter(P::Mix,.65f);e.prepare(fs,true);
+        e.setVoicing(7);e.setParameter(P::Mix,.65f);e.prepare(fs,true);
         std::array<float,128> l{},r{};
         for(int pass=0;pass<2;++pass) {
             if(pass==1)e.setParameter(P::Mix,0.f);
@@ -825,7 +825,7 @@ static void speechFirstFactoryQualification() {
     const auto& mc=reverbSisFactoryPrograms[12];
     const ReverbSisFactoryProgram previous{2,{{.14f,27.f,.78f,.8f,.78f,8300.f,215.f,12800.f,.045f,.22f,1.02f,.4f,.42f}},4};
     constexpr double pi=3.14159265358979323846;
-    check(mc.voicing==6&&mc.values[0]<.1f&&mc.values[2]<.5f,"MC close speech factory");
+    check(mc.voicing==7&&mc.values[0]<=.1f&&mc.values[2]<.5f,"MC close speech factory");
     for(int fs:{44100,48000,96000}) {
         // Compare actual factory insert with the previous MC on a
         // deterministic voiced phrase with consonant bursts, then silence.
@@ -874,7 +874,63 @@ static void speechFirstFactoryQualification() {
     }
     std::puts("PASS MC speech-first: 3 rates, actual previous/current factory A/B");
 }
+
+// Isolate the coherent near return using 200ms predelay: the first 50ms
+// contains only existing near taps, not the FDN or delayed early bank.
+// Duck=0 makes all wet processing linear. Compare exact old/new profiles
+// at identical controls, not two differently loud factory presets.
+static void coherentEarlyQualification() {
+    using P=arverb::Parameter;
+    const auto& preset=armix::builtin_fx::reverbSisFactoryPrograms.back();
+    for(int fs:{44100,48000,96000}) {
+        arverb::Engine old,now,off;
+        for(auto* e:{&old,&now,&off}) {
+            for(std::size_t i=0;i<preset.values.size();++i)
+                e->setParameter(static_cast<P>(i),preset.values[i]);
+            e->setAlgorithm(static_cast<arverb::Algorithm>(preset.algorithm));
+            e->setVoicing(e==&old?6u:7u);
+            e->setParameter(P::Mix,1.f);
+            e->setParameter(P::PreDelayMs,200.f);
+            e->setParameter(P::DuckAmount,0.f);
+            e->setParameter(P::ModDepthMs,0.f);
+            if(e==&off)e->setParameter(P::EarlyLevel,0.f);
+            e->prepareWetReturn(fs,true);
+        }
+        std::array<float,128> in{},a{},b{},c{},d{},u{},v{};
+        double midOld=0.,midNew=0.,sideRef=0.,sideError=0.,lateRef=0.,lateError=0.;
+        for(int pos=0;pos<2*fs;pos+=128) {
+            const int n=std::min(128,2*fs-pos);
+            in.fill(0.f);if(pos==0)in[0]=.5f;
+            old.process(in.data(),in.data(),a.data(),b.data(),n);
+            now.process(in.data(),in.data(),c.data(),d.data(),n);
+            off.process(in.data(),in.data(),u.data(),v.data(),n);
+            for(int j=0;j<n;++j) {
+                const double m0=.5*(double(a[j])+b[j]),m1=.5*(double(c[j])+d[j]);
+                const double s0=.5*(double(a[j])-b[j]),s1=.5*(double(c[j])-d[j]);
+                check(std::isfinite(m1)&&std::isfinite(s1),"Coherent finite");
+                if(pos+j<fs/20) {
+                    midOld+=m0*m0;midNew+=m1*m1;
+                    sideRef+=s0*s0;sideError+=(s1-s0)*(s1-s0);
+                    check(u[j]==0.f&&v[j]==0.f,"Early zero no near leakage");
+                }
+                if(pos+j>fs*3/5) {
+                    lateRef+=m0*m0+s0*s0;
+                    lateError+=(m1-m0)*(m1-m0)+(s1-s0)*(s1-s0);
+                }
+            }
+        }
+        check(midOld>1e-10&&midNew>1e-10&&sideRef>1e-10&&lateRef>1e-10,"Coherent probe non-silent");
+        const double midDb=10.*std::log10(midNew/midOld);
+        std::printf("COHERENT fs=%d earlyMidDb=%.4f sideErrorRatio=%.9g lateErrorRatio=%.9g\n",
+                    fs,midDb,sideError/sideRef,lateError/lateRef);
+        check(midDb<-.15&&midDb>-6.1,"Coherent reduced near center, bounded");
+        check(sideError/sideRef<1.e-8,"Coherent early side preservation");
+        check(lateError/lateRef<1.e-8,"Coherent late diffuse tank unchanged");
+    }
+    std::puts("PASS Coherent Silk: 3 rates, isolated early center and preserved side/late");
+}
 int main() {
+    coherentEarlyQualification();
     speechFirstFactoryQualification();
     silkDeEsserQualification();
     angelicPhaseDensityQualification();

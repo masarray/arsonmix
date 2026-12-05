@@ -17,10 +17,10 @@ struct VocalReverbSettings {
     std::array<float, arverb::parameterCount> values{};
     int algorithm=1; // Plate
     int preset=0;    // -1 means edited
-    int voicing=5; // all new instances and factory presets
+    int voicing=5; // legacy default; actual factory identity is explicit
 };
 inline bool validVocalReverbSettings(const VocalReverbSettings& v) noexcept {
-    if(v.voicing<0||v.voicing>6||v.algorithm<0||v.algorithm>=static_cast<int>(arverb::algorithmCount)||
+    if(v.voicing<0||v.voicing>static_cast<int>(arverb::maxVoicingProfile)||v.algorithm<0||v.algorithm>=static_cast<int>(arverb::algorithmCount)||
        v.preset < -1 || v.preset >= reverbSisPresetCount) return false;
     for(std::size_t i=0;i<v.values.size();++i) {
         const auto& d=arverb::parameterInfo(static_cast<arverb::Parameter>(i));
@@ -47,19 +47,19 @@ public:
     static constexpr const char* wetReturnIdentity="armix.builtin.vocal-reverb-return.v1";
     static constexpr int stateBytes=16+static_cast<int>(arverb::parameterCount)*4;
     static constexpr int albumStateBytes=stateBytes+4;
-    // v1 original, v2 historical Album, v3 Signature, v4 Vocal Anchor, v5 Studio Finish, v6 Singer Feel, v7 Angelic.
+    // v1 original, v2 historical Album, v3 Signature, v4 Vocal Anchor, v5 Studio Finish, v6 Singer Feel, v7 Angelic Silk, v8 Coherent Silk.
     static bool decodeState(const void* data,int bytes,VocalReverbSettings& s) {
         if(!data||(bytes!=stateBytes&&bytes!=albumStateBytes))return false;
         juce::MemoryInputStream in(data,static_cast<std::size_t>(bytes),false);
         if(in.readInt()!=0x41565242)return false;
         const int version=in.readInt();
-        if((version!=1||bytes!=stateBytes)&&((version!=2&&version!=3&&version!=4&&version!=5&&version!=6&&version!=7)||bytes!=albumStateBytes))return false;
+        if((version!=1||bytes!=stateBytes)&&((version!=2&&version!=3&&version!=4&&version!=5&&version!=6&&version!=7&&version!=8)||bytes!=albumStateBytes))return false;
         s.preset=in.readInt();s.algorithm=in.readInt();
         for(auto& x:s.values)x=in.readFloat();
         const int flag=version==1?0:in.readInt();
         s.voicing=flag;
         return ((version==1&&flag==0)||(version==2&&(flag==0||flag==1))||
-                (version==3&&flag==2)||(version==4&&flag==3)||(version==5&&flag==4)||(version==6&&flag==5)||(version==7&&flag==6))&&in.isExhausted()&&validVocalReverbSettings(s);
+                (version==3&&flag==2)||(version==4&&flag==3)||(version==5&&flag==4)||(version==6&&flag==5)||(version==7&&flag==6)||(version==8&&flag==7))&&in.isExhausted()&&validVocalReverbSettings(s);
     }
     explicit VocalReverbProcessor(bool wetReturn=false):juce::AudioProcessor(BusesProperties()
         .withInput("Input",juce::AudioChannelSet::stereo(),true)
