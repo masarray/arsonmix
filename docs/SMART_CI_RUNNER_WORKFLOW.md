@@ -1,5 +1,9 @@
 # Smart CI: fast feedback, deliberate expensive qualification
 
+## Binding 2026-12-05 policy: fast source integration, separate release qualification
+
+Routine source PRs require exact-head scoped native/UI/release/security **fast** checks only. `check`, `fast`, and `resume` verify source gates and never dispatch paid native/Chromium jobs. `full`, `qualify`, `native`, `field`, `fat`, and `ui` remain explicit owner-authorized product/binary qualification commands. Source green is not binary/release green: public release, installer and physical FAT remain separately qualified. No automatic native/FAT request just to merge source. This supersedes contradictory historic instructions below. Incident PR1066: passing portable DSP and PCM qualification was blocked by a cancelled ~50-minute Windows job; source integration must not depend on that optional run. Required fast jobs still fail closed on missing, duplicate, failed, cancelled or stale evidence. Main release producer is unchanged in this initial policy change.
+
 **Binding fast-delivery update (2026-11-09):** [Autonomous Fast Delivery Contract](AUTONOMOUS_FAST_DELIVERY_CONTRACT_20261109.md) is the operative agent behavior. Develop independently while quick CI runs; do not convert the M0 source audit into a separate PR/reviewer gate; one product PR and meaningful revisions; first working ArSon Player MVP gets one exact-SHA `ui + fat` (fat already includes native) for an early testable installer. No repeated Windows/Chromium on each push. Preserve current secure owner-only dispatcher, exact SHA/required tests, release and physical FAT safety. **No changes to Actions workflow code are necessary unless a measured bottleneck is found.**
 
 
