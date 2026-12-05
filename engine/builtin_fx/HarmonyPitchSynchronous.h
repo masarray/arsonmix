@@ -145,23 +145,19 @@ private:
             // Track a source landmark, not merely the largest sample
             // in an arbitrarily truncated search window. A predicted
             // period neighborhood avoids alternating vowel harmonics.
-            std::int64_t peak=-1;double coherentEpoch=-1.;
+            std::int64_t peak=-1;
             if(continuous&&state.haveEpoch){
                 const double predicted=state.lastEpoch+
                     std::round((desired-state.lastEpoch)/period)*period;
                 if(std::abs(predicted-desired)<=.55*period){
-                    if(epochCoherence){
-                        // An epoch is a repeatable waveform phase, not
-                        // necessarily its largest local peak. Follow the
-                        // previous phase if waveform similarity supports it.
-                        coherentEpoch=matchEpoch(epochs,time,writeIndex,state.lastEpoch,predicted,desired,period);
-                    }
-                    if(coherentEpoch<0.)
+                    if(epochCoherence)
+                        peak=findCoherentPeak(epochs,time,writeIndex,state.lastEpoch,predicted,period,state.epochPolarity);
+                    if(peak<0)
                         peak=findLocalEpoch(epochs,time,writeIndex,predicted,
                                         .24*period,state.epochPolarity,phaseAware);
                 }
             }
-            if(peak<0&&coherentEpoch<0.){
+            if(peak<0){
                 if(continuous&&state.epochPolarity!=0)
                     peak=findLocalEpoch(epochs,time,writeIndex,desired,
                                         .56*period,state.epochPolarity);
@@ -175,7 +171,7 @@ private:
             // a bounded nearest-phase search; require a real local maximum
             // and the unchanged full-window safety proof below.
             bool rescue=false,adaptiveRescue=false,localRescue=false;
-            if(peak<0&&coherentEpoch<0.&&recoverEpoch&&continuous&&supportAware&&state.haveEpoch&&
+            if(peak<0&&recoverEpoch&&continuous&&supportAware&&state.haveEpoch&&
                state.epochPolarity!=0){
                 // Bound displacement to 1.5 periods and 40% of the
                 // actual prepared lookback including singer arrival.
@@ -217,7 +213,7 @@ private:
                     }
                 }
             }
-            if(peak>=0||coherentEpoch>=0.) {
+            if(peak>=0) {
                 // Preserve the common path and summation order. On a
                 // period contraction, an older wide grain can occupy the
                 // circular cursor while a newer narrow grain has expired.
@@ -242,7 +238,7 @@ private:
                     }
                 }
                 auto& grain=state.grains[slot];
-                const double epoch=coherentEpoch>=0.?coherentEpoch:refineEpoch(
+                const double epoch=refineEpoch(
                     epochs,time,writeIndex,peak,state.epochPolarity);
                 // Only at grain admission, reuse the already-computed
                 // width; no duplicate per-sample division or scale check.
@@ -470,33 +466,58 @@ private:
         }
         return false;
     }
-    // Bounded normalized waveform correlation, same source landmark.
-    // Search at most seven fractional phase offsets, only after support
-    // checks; otherwise original signed peak path is unchanged.
-    static double matchEpoch(const std::array<float,Capacity>& input,
+    // Select a REAL local maximum. Arbitrary fractional waveform matches
+    // can drift with the target clock and inadvertently cancel pitch
+    // correction even when their local correlation looks excellent.
+    // Keep the original phase-weighted peak on the single-candidate path.
+    // Only ambiguous multi-peak periods need bounded waveform comparison.
+    static std::int64_t findCoherentPeak(const std::array<float,Capacity>& input,
           std::uint64_t time,std::size_t writeIndex,double prior,double predicted,
-          double desired,double period) noexcept {
-        constexpr int n=16;
-        const double radius=.40*period,step=.025*period;
-        const double oldest=time>=Capacity-3?double(time-(Capacity-3)):0.;
-        const double newest=double(time)-2.;
-        if(std::min(prior,predicted)-radius-3*step<oldest||
-           std::max(prior,predicted)+radius+3*step>newest)return -1.;
-        // Need complete interpolation support and bounded displacement.
+          double period,int polarity) noexcept {
+        if(time<3||polarity==0)return -1;
+        const auto oldest=static_cast<std::int64_t>(time>=Capacity-3?time-(Capacity-3):0);
+        const auto newest=static_cast<std::int64_t>(time)-2;
+        const auto center=static_cast<std::int64_t>(std::llround(predicted));
+        const double radius=.24*period;
+        const auto half=static_cast<std::int64_t>(std::ceil(radius));
+        const auto first=std::max(oldest+1,center-half),last=std::min(newest,center+half);
+        if(last<first)return -1;
+        const float sign=polarity>0?1.f:-1.f;
+        struct Candidate {std::int64_t at=-1;float score=0;};
+        std::array<Candidate,4> choices{};
+        const double invRadius=1./std::max(1.,radius);
+        auto ix=(writeIndex+Capacity-static_cast<std::size_t>(static_cast<std::int64_t>(time)-first))&(Capacity-1);
+        float prev=sign*input[(ix+Capacity-1)&(Capacity-1)],cur=sign*input[ix];
+        for(auto t=first;t<=last;++t){
+            ix=(ix+1)&(Capacity-1);const float next=sign*input[ix];
+            if(cur>=prev&&cur>next&&cur>1.e-5f){
+                const float score=cur*static_cast<float>(1.-.75*std::min(1.,std::abs(double(t)-predicted)*invRadius));
+                if(score>choices.back().score){
+                    Candidate v{t,score};
+                    for(auto& q:choices)if(v.score>q.score)std::swap(v,q);
+                }
+            }
+            prev=cur;cur=next;
+        }
+        if(choices[1].at<0)return choices[0].at;
+        constexpr int n=16;const double span=.36*period;
+        if(prior-span<double(oldest)||prior+span>double(newest))return choices[0].at;
         std::array<float,n> x{};float sx=0,xx=0;
-        for(int k=0;k<n;++k){const float a=readAtKnown(input,time,writeIndex,prior+radius*(2.*k/(n-1)-1.));x[k]=a;sx+=a;xx+=a*a;}
-        xx-=sx*sx/n;if(xx<1.e-9f)return -1.;
-        float best=.86f;double at=-1.;
-        for(int j:{0,-1,1,-2,2,-3,3}){
-            const double p=predicted+j*step;if(std::abs(p-desired)>.46*period)continue;
+        for(int k=0;k<n;++k){const float a=readAtKnown(input,time,writeIndex,prior+span*(2.*k/(n-1)-1.));x[k]=a;sx+=a;xx+=a*a;}
+        xx-=sx*sx/n;if(xx<1.e-9f)return choices[0].at;
+        float best=.80f;std::int64_t chosen=-1;
+        for(const auto& q:choices){
+            if(q.at<0||q.score<.18f*choices[0].score)continue;
+            const double at=refineEpoch(input,time,writeIndex,q.at,polarity);
+            if(at-span<double(oldest)||at+span>double(newest))continue;
             float sy=0,yy=0,xy=0;
-            for(int k=0;k<n;++k){const float b=readAtKnown(input,time,writeIndex,p+radius*(2.*k/(n-1)-1.));sy+=b;yy+=b*b;xy+=x[k]*b;}
+            for(int k=0;k<n;++k){const float y=readAtKnown(input,time,writeIndex,at+span*(2.*k/(n-1)-1.));sy+=y;yy+=y*y;xy+=x[k]*y;}
             yy-=sy*sy/n;xy-=sx*sy/n;
             if(yy<xx*.20f||yy>xx*5.f||xy<=0.f)continue;
             const float score=xy*xy/(xx*yy);
-            if(score>best){best=score;at=p;if(score>.985f)break;}
+            if(score>best){best=score;chosen=q.at;if(score>.985f)break;}
         }
-        return at;
+        return chosen>=0?chosen:choices[0].at;
     }
     static bool similarEpoch(const std::array<float,Capacity>& input,
           std::uint64_t time,std::size_t writeIndex,double prior,double candidate,
