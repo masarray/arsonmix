@@ -81,17 +81,19 @@ template<class E> Result render(const std::vector<float>& x,double rate,LatencyM
     r.y.erase(r.y.begin(),r.y.begin()+lat);return r;
 }
 int main(){
-    guardModel();formantNeutral();double oldNoise=0,newNoise=0,power=0,oldPitch=0,newPitch=0;unsigned oldDips=0,newDips=0,supported=0,cases=0;
+    guardModel();formantNeutral();double oldNoise=0,newNoise=0,power=0,oldPitch=0,newPitch=0;unsigned oldDips=0,newDips=0,phaseDips=0,supported=0,cases=0;double phaseNoise=0,phasePitch=0;
     for(double rate:{32000.,48000.,96000.})for(int note:{40,45,57,69})for(int vowel:{0,1,2}){
         const unsigned input=note<57?2:1;const auto x=source(rate,note,vowel);
         const auto a=render<M7AFocusedEngine>(x,rate,LatencyMode::balanced32,note,input,64);
         const auto b=render<ArticulationFocusedEngine>(x,rate,LatencyMode::balanced32,note,input,64);
         const auto c=render<M7BFocusedEngine>(x,rate,LatencyMode::balanced32,note,input,257);
+        const auto phase=render<LowPhaseFocusedEngine>(x,rate,LatencyMode::balanced32,note,input,64);
+        phaseDips+=phase.dips;phaseNoise+=phase.noiseError;phasePitch+=phase.centre;
         req(b.y==c.y,"default formant neutral and partition exact");req(a.voiced==c.voiced,"detector/target unchanged");
         oldNoise+=a.noiseError;newNoise+=c.noiseError;power+=a.noisePower;oldDips+=a.dips;newDips+=c.dips;++cases;
         if(a.voiced>=a.stable*.9&&a.centre<50){++supported;oldPitch+=a.centre;newPitch+=c.centre;req(c.centre<=a.centre+5.,"supported stable pitch noninferiority");}
-        std::cout<<"M7B_CASE rate="<<rate<<" note="<<note<<" vowel="<<vowel<<" old_noise_error="<<a.noiseError<<" new_noise_error="<<c.noiseError<<" old_pitch="<<a.centre<<" new_pitch="<<c.centre<<" old_dips="<<a.dips<<" new_dips="<<c.dips<<" voiced="<<a.voiced<<"/"<<a.stable<<" limited="<<a.limited<<'\n';
+        std::cout<<"M7B_CASE rate="<<rate<<" note="<<note<<" vowel="<<vowel<<" old_noise_error="<<a.noiseError<<" new_noise_error="<<c.noiseError<<" old_pitch="<<a.centre<<" new_pitch="<<c.centre<<" old_dips="<<a.dips<<" new_dips="<<c.dips<<" phase_dips="<<phase.dips<<" phase_pitch="<<phase.centre<<" voiced="<<a.voiced<<"/"<<a.stable<<" limited="<<a.limited<<'\n';
     }
-    std::cout<<"M7B_SUMMARY cases="<<cases<<" supported="<<supported<<" old_noise_nrmse="<<std::sqrt(oldNoise/power)<<" new_noise_nrmse="<<std::sqrt(newNoise/power)<<" old_pitch_mean="<<oldPitch/std::max(1u,supported)<<" new_pitch_mean="<<newPitch/std::max(1u,supported)<<" old_dips="<<oldDips<<" new_dips="<<newDips<<'\n';
+    std::cout<<"M7B_SUMMARY cases="<<cases<<" supported="<<supported<<" old_noise_nrmse="<<std::sqrt(oldNoise/power)<<" new_noise_nrmse="<<std::sqrt(newNoise/power)<<" old_pitch_mean="<<oldPitch/std::max(1u,supported)<<" new_pitch_mean="<<newPitch/std::max(1u,supported)<<" old_dips="<<oldDips<<" new_dips="<<newDips<<" phase_dips="<<phaseDips<<" phase_noise_nrmse="<<std::sqrt(phaseNoise/power)<<" phase_pitch_mean="<<phasePitch/cases<<'\n';
     req(supported>=18&&newNoise<oldNoise,"consonant benefit");req(newDips<=oldDips+3,"continuity aggregate");
 }
