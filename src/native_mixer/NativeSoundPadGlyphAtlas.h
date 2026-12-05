@@ -59,10 +59,14 @@ inline constexpr std::array<SoundPadGlyphSource,33> soundPadGlyphSources{{
 }};
 class SoundPadGlyphAtlas final {
 public:
-    SoundPadGlyphAtlas() {
+    explicit SoundPadGlyphAtlas(juce::Colour ink=juce::Colour(0xffdce7eb)) {
         for (std::size_t i=0; i<soundPadGlyphSources.size(); ++i)
             if (auto xml=juce::XmlDocument::parse(juce::String::fromUTF8(soundPadGlyphSources[i].svg)))
-                drawables[i]=juce::Drawable::createFromSVG(*xml);
+                {
+                    drawables[i]=juce::Drawable::createFromSVG(*xml);
+                    if(drawables[i]&&ink!=juce::Colour(0xffdce7eb))
+                        drawables[i]->replaceColour(juce::Colour(0xffdce7eb),ink);
+                }
     }
     const juce::Drawable* find(const juce::String& id) const noexcept {
         for (std::size_t i=0; i<soundPadGlyphSources.size(); ++i)

@@ -5,6 +5,7 @@
 #include "NativeRoutingMatrix.h"
 #include "NativeLogicalIoPanel.h"
 #include "NativePanelLook.h"
+#include "NativeSoundPadStrip.h"
 namespace armix::native_mixer {
 // Reusable native surface: the primary host and the historical opt-in
 // pilot use exactly the same bank, artwork, layout and canonical adapter.
@@ -125,11 +126,24 @@ public:
         // KeepPageLoadedWhenBrowserIsHidden preserves the sole host session.
         legacy.setVisible(!next);native.setVisible(next);
         mode.setButtonText(next?"COMPATIBILITY TOOLS":"RETURN TO NATIVE MIXER");
-        mode.setVisible(true);stop.setVisible(true);file.setVisible(next);audioIo.setVisible(next);routing.setVisible(next);logical.setVisible(next);if(!next){audioPanel.setVisible(false);native.closeRouting();}
+        mode.setVisible(true);stop.setVisible(true);file.setVisible(next);audioIo.setVisible(next);routing.setVisible(next);logical.setVisible(next);if(!next){audioPanel.setVisible(false);native.closeRouting();hideSoundPad();}
         resized();repaint();
     }
     bool nativeActive()const{return initialized&&nativeSelected&&native.isShowing()&&native.bankShowing()&&!legacy.isShowing();}
     NativeMixerSurface& nativeSurface(){return native;}
+    NativeSoundPadStrip& showSoundPad(){
+        if(!soundPad){
+            soundPad=std::make_unique<NativeSoundPadStrip>(native.artwork());addChildComponent(*soundPad);
+        }
+        soundPad->setVisible(true);resized();
+        return *soundPad;
+    }
+    bool soundPadShowing()const{return nativeSelected&&soundPad&&soundPad->isShowing();}
+    void hideSoundPad(){
+        if(!soundPad||!soundPad->isVisible())return;
+        soundPad->setVisible(false);soundPad->reset();resized();
+    }
+    NativeSoundPadStrip* soundPadStrip()const noexcept{return soundPad.get();}
     void openAudioIo(){if(nativeActive()){native.closeRouting();audioPanel.open();}}
     void deviceInventory(const juce::var& v){audioPanel.acceptInventory(v);}
     void deviceInventoryRejected(const juce::String& reason){audioPanel.rejectInventory(reason);}
@@ -158,7 +172,14 @@ public:
                 routing.setBounds(bar.removeFromRight(80));
             }
         }
-        legacy.setBounds(area);native.setBounds(area);
+        legacy.setBounds(area);
+        if(nativeSelected&&soundPad&&soundPad->isVisible()&&area.getHeight()>0){
+            const auto scale=std::min(1.f,float(area.getHeight())/float(NativeSoundPadStrip::height));
+            const auto dock=area.removeFromRight(int(std::ceil(float(NativeSoundPadStrip::width)*scale)));
+            soundPad->setTransform(juce::AffineTransform::scale(scale));
+            soundPad->setTopLeftPosition(dock.getTopLeft());
+        }
+        native.setBounds(area);
         audioPanel.setBounds(area.withSizeKeepingCentre(juce::jmin(600,area.getWidth()),juce::jmin(410,area.getHeight())));
     }
     void paint(juce::Graphics& g)override{
@@ -183,6 +204,7 @@ private:
     NativePanelLook panelLook;
     juce::Component& legacy;
     NativeMixerSurface native;
+    std::unique_ptr<NativeSoundPadStrip> soundPad;
     std::function<void(juce::var)> dispatchFile;
     void dispatchAudioIo(const char* name){
         if(!dispatchFile||!nativeActive())return;

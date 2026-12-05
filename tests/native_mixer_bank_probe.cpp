@@ -778,6 +778,63 @@ int runBankProbe(int argc,char** argv){
         panel.reset();
         check(dir.deleteRecursively(),"identity fixture cleanup");
     }
+    {
+        HardwareArtwork assets;
+        NativeSoundPadStrip strip(assets);
+        strip.setVisible(true);
+        constexpr auto bigId="9007199254740993";
+        juce::Array<juce::var> pads;
+        for(int id=0;id<20;++id){
+            auto* pad=new juce::DynamicObject;
+            pad->setProperty("id",id);pad->setProperty("label","Pad "+juce::String(id+1));
+            pad->setProperty("generation",juce::String(id+50));
+            pad->setProperty("ready",id==10);pad->setProperty("loaded",id==10);
+            pads.add(juce::var(pad));
+        }
+        auto fixture=juce::JSON::parse(R"({"epoch":"7","fader":{"channel":"9007199254740993","deviceEpoch":"8","graphRevision":"9","db":0,"meterValid":true,"peakL":0,"peakR":0,"pflAvailable":true,"pflSettled":true}})");
+        fixture.getDynamicObject()->setProperty("pads",juce::var(pads));
+        strip.receive(fixture);
+        check(strip.getWidth()==167&&strip.getHeight()==840,"approved SoundPad dimensions");
+        auto* first=dynamic_cast<juce::Button*>(strip.getChildComponent(0));
+        check(first&&first->getTitle()=="Pad 1"&&first->getBounds()==juce::Rectangle<int>(3,28,78,76),"approved two-column mechanical cap geometry");
+        juce::var last;
+        strip.dispatch=[&](const juce::var& q){last=q;};
+        click(*first);
+        check(last.getProperty("action",{}).toString()=="soundPadLoad"&&last.getProperty("pad",{})==juce::var(0),"empty cap loads bank sample without firing");
+        strip.changePage(1);check(first->getTitle()=="Pad 11","SoundPad two pages use the same controls");
+        click(*first);
+        check(last.getProperty("action",{}).toString()=="soundPadTrigger"&&last.getProperty("pad",{})==juce::var(10)&&
+              last.getProperty("epoch",{}).toString()=="7"&&last.getProperty("generation",{}).toString()=="60","occupied cap uses canonical prepared generation, not a router");
+        NativeFaderPanel* fader=nullptr;
+        for(auto* child:strip.getChildren())if(auto* f=dynamic_cast<NativeFaderPanel*>(child))fader=f;
+        check(fader&&fader->keyPressed(juce::KeyPress(juce::KeyPress::upKey)),"SoundPad fader keyboard uses native taper");
+        check(last.getProperty("action",{}).toString()=="soundPadFader"&&last.getProperty("channel",{}).toString()==bigId&&
+              last.getProperty("graphRevision",{}).toString()=="9","SoundPad fader preserves exact 64-bit ChannelId and current graph lease");
+        strip.changePage(0);
+        if(argc>1){
+            auto raster=strip.createComponentSnapshot(strip.getLocalBounds(),true,1.f);
+            check(raster.getPixelAt(25,65).getRed()>raster.getPixelAt(25,65).getGreen()+20&&
+                  raster.getPixelAt(101,224).getBlue()>raster.getPixelAt(101,224).getRed()+16,
+                  "differentiated translucent silicone faces in the real native painter");
+            auto file=juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(argv[1])).getSiblingFile("native-soundpad-strip.png");
+            check(!file.exists()||file.deleteFile(),"stale SoundPad render");
+            juce::FileOutputStream stream(file);
+            check(stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(raster,stream),"SoundPad silicone strip raster");
+        }
+        strip.reset();last=juce::var{};click(*first);
+        check(last.isVoid(),"closed SoundPad has no stale playback commands");
+        juce::Component legacy;
+        NativeMixerHostSurface host(legacy,{});
+        host.setSize(1024,576);host.setVisible(true);host.showNative(true);
+        const auto before=host.nativeSurface().getWidth();
+        auto& dock=host.showSoundPad();
+        check(host.soundPadShowing()&&!legacy.isShowing()&&host.nativeSurface().getWidth()<before&&
+              host.nativeSurface().getWidth()>700&&dock.getBoundsInParent().getBottom()<=host.getHeight()+1,
+              "compact native dock reserves only its own space with the compatibility view still hidden");
+        host.hideSoundPad();
+        check(!host.soundPadShowing()&&host.nativeSurface().getWidth()==before,"closing the dock restores the full mixer layout");
+
+    }
     // Ten-channel fixture for offscreen workload and geometry; NOT field PCM.
     auto full=juce::JSON::parse(juce::JSON::toString(snapshot,false));
     auto rows=full.getProperty("graph",{}).getProperty("channels",{});

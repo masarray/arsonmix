@@ -182,6 +182,7 @@ public:
         sync();repaint();
     }
     void reset(){++presentationGeneration;state=juce::var{};faderLease=juce::var{};triggerId.clear();triggerNotice.clear();loadDraft();sync();repaint();}
+    void selectPad(int id){if(id>=0&&id<count){selected=id;chooser.setSelectedId(id+1,juce::dontSendNotification);loadDraft();sync();}}
     juce::Rectangle<int> statusBounds()const{return getLocalBounds().reduced(10).removeFromBottom(48);}
     void ack(const juce::var& v){if(triggerId.isEmpty()||v.getProperty("requestId",{})!=juce::var(triggerId))return;triggerId.clear();triggerNotice=bool(v.getProperty("ok",false))?"Trigger admitted":"Trigger rejected · check pad and route";repaint();}
     void resized()override{
