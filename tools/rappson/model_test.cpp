@@ -50,6 +50,11 @@ int main() {
     check(trace.size()==PitchDisplay::capacity);trace.push({});check(trace.size()==0);
     // Shape preservation, endpoints and C1 continuity, including extrema
     // and discrete target changes. The renderer never extrapolates pitch.
+    // A valid detected F0 is still rendered when no musical target exists.
+    PitchDisplay acquisition;auto unlocked=a;unlocked.note=-1;unlocked.correctionEnabled=true;
+    acquisition.push(unlocked);acquisition.push(a);
+    check(acquisition.valid(0,PitchDisplay::Trace::input)&&!acquisition.valid(0,PitchDisplay::Trace::target)&&!acquisition.valid(0,PitchDisplay::Trace::command));
+    check(acquisition.low()>60.f&&acquisition.high()<80.f&&acquisition.curve(0,PitchDisplay::Trace::input).from==acquisition.at(0).input);
     const auto sample=[](PitchDisplay::Cubic c,float t){
         const float u=1.f-t;return u*u*u*c.from+3.f*u*u*t*c.c1+3.f*u*t*t*c.c2+t*t*t*c.to;
     };

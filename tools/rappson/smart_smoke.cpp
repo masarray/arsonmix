@@ -35,6 +35,17 @@ int main(){
     std::unique_ptr<juce::AudioProcessorEditor> editor(p->createEditorIfNeeded());req(editor&&editor->getWidth()==860&&editor->getHeight()==430,"compact editor");
     req(!find(*editor,"workspace.efx")&&!find(*editor,"workspace.motion")&&!find(*editor,"fx.enabled"),"no creative controls");
     req(find(*editor,"smart.style.0")&&find(*editor,"register.lower.scale.c"),"focused controls");
+    const auto checkLabelFace=[&](const char* id,const char* family){
+        auto* component=find(*editor,id);req(component!=nullptr,"font control exists");
+        bool found=false;
+        for(int i=0;i<component->getNumChildComponents();++i)
+            if(auto* label=dynamic_cast<juce::Label*>(component->getChildComponent(i))){
+                req(label->getFont().getTypefaceName().containsIgnoreCase(family),"embedded control font");found=true;
+            }
+        req(found,"embedded label exists");
+    };
+    checkLabelFace("tune.retune","Doto");checkLabelFace("tune.humanize","Doto");
+    checkLabelFace("session.profile","Inter");
     auto* choice=dynamic_cast<juce::ComboBox*>(find(*editor,"session.profile"));req(choice&&choice->getNumItems()==4&&choice->getSelectedId()==6,"advanced profiles only");
     choice->setSelectedId(4,juce::sendNotificationSync);req(state(*p,3)==s&&p->getLatencySamples()==1536,"pending selection");
     editor.reset();p->releaseResources();p->prepareToPlay(48000,127);impulse(*p,960);p->releaseResources();

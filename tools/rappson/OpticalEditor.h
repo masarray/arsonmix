@@ -22,7 +22,8 @@ using namespace juce;
 static Colour colour(uint32_t rgb) { return Colour(0xff000000u|rgb); }
 static const auto cyan=colour(0xCEF9F3), sub=colour(0xA6B6C0), violet=colour(0xBEB0E6);
 static String glyph(juce_wchar code){return String::charToString(code);}
-static StringArray noteNames(){return {"C","C"+glyph(0x266f),"D","E"+glyph(0x266d),"E","F","F"+glyph(0x266f),"G","A"+glyph(0x266d),"A","B"+glyph(0x266d),"B"};}
+// ASCII accidentals are in the checked-in Inter cmap; U+266D/U+266F are not.
+static StringArray noteNames(){return {"C","C#","D","Eb","E","F","F#","G","Ab","A","Bb","B"};}
 // Single embedded UI face; no dependence on installed OS typefaces.
 static Typeface::Ptr interFace(){
     static const auto face=[] { int size=0;const auto* bytes=RappSonInter::getNamedResource(RappSonInter::namedResourceList[0],size);
@@ -224,7 +225,7 @@ public:
                 pixels.setPixelColour(x,y,(v>=0.f?Colours::white:Colours::black).withAlpha(std::abs(v)));
             }
         }
-        for(auto* p:{&inputPath,&targetPath,&commandPath,&glowPath,&gapPath,&activityPath})
+        for(auto* p:{&inputPath,&targetPath,&commandPath,&glowPath,&gapPath,&activityPath,&isolatedInputPath})
             p->preallocateSpace(static_cast<int>(PitchDisplay::capacity*10));
         setInterceptsMouseClicks(false,false);setBufferedToImage(true);
     }
@@ -302,11 +303,11 @@ public:
         g.drawText("OUT",646,68,26,12,Justification::centredRight);
         g.setColour(colour(0xe0e8ed));g.setFont(uiFont(16.f));g.drawText(smart?"RappSon Smart":"RappSon",18,9,130,23,Justification::centredLeft);
         g.setColour(sub);g.setFont(uiFont(9.f));
-        g.drawText(live?(meter.active?(meter.limited?"LIMIT":meter.voiced?"LOCKED":meter.input>.001f?"NO LOCK":"WAITING"):"STANDBY"):"OFFLINE",570,103,75,13,Justification::centredRight);
+        g.drawText(live?(meter.active?(meter.limited?"LIMIT":meter.voiced?(meter.note>=0&&meter.note<=127?"LOCKED":"TRACKING"):meter.input>.001f?"NO LOCK":"WAITING"):"STANDBY"):"OFFLINE",570,103,75,13,Justification::centredRight);
         g.drawText(meter.voiced?"IN "+String(meter.hz,1)+" Hz":"IN -- Hz",216,240,100,15,Justification::centredLeft);
-        g.drawText(meter.voiced&&meter.correctionEnabled?"CMD "+String(meter.correction,0)+" ct":"CMD -- ct",555,240,90,15,Justification::centredRight);
+        g.drawText(meter.voiced&&meter.note>=0&&meter.note<=127&&meter.correctionEnabled?"CMD "+String(meter.correction,0)+" ct":"CMD -- ct",555,240,90,15,Justification::centredRight);
         g.setFont(uiFont(10.f));g.drawText("TARGET NOTE",216,103,100,15,Justification::centredLeft);
-        g.setColour(cyan);g.setFont(uiFont(36.f));g.drawText(meter.voiced&&meter.note>=0?noteNames()[meter.note%12]+String(meter.note/12-1):glyph(0x2014),216,136,125,56,Justification::centredLeft);
+        g.setColour(cyan);g.setFont(uiFont(36.f));g.drawText(meter.voiced&&meter.note>=0&&meter.note<=127?noteNames()[meter.note%12]+String(meter.note/12-1):glyph(0x2014),216,136,125,56,Justification::centredLeft);
         drawPitchHistory(g);
         g.setFont(uiFont(9.f));g.setColour(sub);
         if(!profileControls)g.drawText(live?"VOCAL EFX": "PREVIEW / NO DSP",16,470+footer,140,20,Justification::centredLeft);
@@ -327,12 +328,14 @@ private:
     void rebuildPitchPaths(){
         // Cached geometry is rebuilt only on a distinct meter publication.
         // Other control repaints reuse it. No audio-owner work or raster blur.
-        inputPath.clear();targetPath.clear();commandPath.clear();glowPath.clear();gapPath.clear();activityPath.clear();
+        inputPath.clear();targetPath.clear();commandPath.clear();glowPath.clear();gapPath.clear();activityPath.clear();isolatedInputPath.clear();
         using T=PitchDisplay::Trace;
         const auto xFor=[&](std::size_t i){return plotX+plotW*static_cast<float>(PitchDisplay::capacity-history.size()+i)/static_cast<float>(PitchDisplay::capacity-1);};
         for(std::size_t i=0;i<history.size();++i){
             const float x=xFor(i),y=activityY+activityH-1.f-history.at(i).activity*(activityH-2.f);
             if(i==0)activityPath.startNewSubPath(x,y);else activityPath.lineTo(x,y);
+            if(history.valid(i,T::input)&&(i==0||!history.valid(i-1,T::input))&&!history.valid(i+1,T::input))
+                isolatedInputPath.addEllipse(x-1.1f,pitchY(history.at(i).input)-1.1f,2.2f,2.2f);
         }
         for(std::size_t i=1;i<history.size();++i){
             const auto& a=history.at(i-1);const auto& b=history.at(i);
@@ -344,7 +347,8 @@ private:
             if(a.valid&&b.valid){
                 const bool join=i>1&&history.at(i-2).valid;
                 segment(inputPath,history.curve(i-1,T::input),join);
-                segment(targetPath,history.curve(i-1,T::target),join);
+                if(a.targetValid&&b.targetValid)
+                    segment(targetPath,history.curve(i-1,T::target),i>1&&history.valid(i-2,T::target));
                 if(a.commandEnabled&&b.commandEnabled){
                     const bool prior=join&&history.at(i-2).commandEnabled;
                     const auto c=history.curve(i-1,T::command);
@@ -370,6 +374,7 @@ private:
         {Graphics::ScopedSaveState clipped(g);g.reduceClipRegion(graph.toNearestInt());
         g.setColour(violet.withAlpha(.42f));g.strokePath(targetPath,PathStrokeType(1.f));
         g.setColour(colour(0x8dc9c3).withAlpha(.72f));g.strokePath(inputPath,PathStrokeType(1.25f,PathStrokeType::curved,PathStrokeType::rounded));
+        g.fillPath(isolatedInputPath);
         g.setColour(colour(0x8dc9c3).withAlpha(.30f));g.strokePath(gapPath,PathStrokeType(1.25f));
         // Two vector strokes, no blur filter, offscreen surface or GPU effect.
         g.setColour(cyan.withAlpha(.10f));g.strokePath(glowPath,PathStrokeType(5.f,PathStrokeType::curved,PathStrokeType::rounded));
@@ -383,7 +388,7 @@ private:
         // speech, consonants and silence. It is not invented F0 or output pitch.
         g.setColour(colour(0x06151b).withAlpha(.52f));g.fillRoundedRectangle(plotX,activityY,plotW,activityH,2.f);
         g.setColour(colour(0x8dc9c3).withAlpha(.56f));g.strokePath(activityPath,PathStrokeType(1.f,PathStrokeType::curved,PathStrokeType::rounded));
-        g.setFont(uiFont(8.f));g.setColour(sub.withAlpha(.8f));g.drawText("INPUT LEVEL",354,activityY,65,activityH,Justification::centredLeft);
+        g.setFont(uiFont(8.f));g.setColour(sub.withAlpha(.8f));g.drawText("INPUT LEVEL",216,activityY,125,activityH,Justification::centredLeft);
         g.setFont(uiFont(9.f));g.setColour(sub);
         g.setColour(colour(0x8dc9c3));g.drawText("IN",352,112,24,13,Justification::centredLeft);
         g.setColour(cyan);g.drawText("CMD",380,112,32,13,Justification::centredLeft);
@@ -393,7 +398,7 @@ private:
     bool motion=false,live=false,profileControls=false,smart=false;MeterFrame meter{};
     Image texture;
     PitchDisplay history;
-    Path inputPath,targetPath,commandPath,glowPath,gapPath,activityPath;
+    Path inputPath,targetPath,commandPath,glowPath,gapPath,activityPath,isolatedInputPath;
 };
 class Editor final : public Component,private Timer {
 public:
@@ -521,9 +526,9 @@ public:
     // Same message-thread update used by live timer and component regression.
     void presentMeter(MeterFrame next){
         chassis.setMeter(next);
-        const bool voiced=next.active&&next.voiced&&std::isfinite(next.hz)&&next.hz>0&&next.note>=0&&next.note<=127;
+        const bool voiced=next.active&&next.voiced&&std::isfinite(next.hz)&&next.hz>0;
         const int input=inputDisplay_.update(voiced?PitchRegister::midi(next.hz):-1,next.active);
-        const int target=targetDisplay_.update(voiced?next.note:-1,next.active);
+        const int target=targetDisplay_.update(voiced&&next.note>=0&&next.note<=127?next.note:-1,next.active);
         if(register_.follow(target>=0?target:input)){
             refreshRegisterLabels();
             // Never leave a light at its old absolute pitch after a bank shift.
@@ -669,7 +674,7 @@ private:
         vm.finishAll();auto s=soundSnapshot(vm.capture());
         if(storage->saveUser(i,s)){
             userBank[i]=s;userValid[i]=true;preset->setItemEnabled(static_cast<int>(i+6),true);syncPreset();
-        }else AlertWindow::showMessageBoxAsync(MessageBoxIconType::WarningIcon,"RappSon","Could not save preset. Previous file is unchanged.");
+        }else AlertWindow::showMessageBoxAsync(MessageBoxIconType::WarningIcon,"RappSon","Could not save preset. Previous file is unchanged.","OK",this);
     }
     void buildFxWorkspace(){
         for(unsigned i=0;i<fxWidgets.size();++i){

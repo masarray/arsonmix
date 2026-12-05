@@ -52,6 +52,10 @@ static int fail(int code,const char* expression,int line){
 #define REQUIRE_OR_FAIL(condition,code) do {if(!(condition))return fail(code,#condition,__LINE__);}while(false)
 int main() {
     juce::ScopedJuceInitialiser_GUI gui;
+    REQUIRE_OR_FAIL(rappson::interFace()!=nullptr&&rappson::uiFont(12.f).getTypefaceName().containsIgnoreCase("Inter"),81);
+#ifdef RAPPSON_EMBED_DIGITAL_FONT
+    REQUIRE_OR_FAIL(rappson::digitalFont().getTypefaceName().containsIgnoreCase("Doto"),82);
+#endif
     rappson::PreviewPort model;
     for(int i=0;i<100;++i){
         rappson::Editor editor(model);
@@ -116,7 +120,7 @@ int main() {
         undo->onClick();undo->onClick();REQUIRE_OR_FAIL(!(p.capture()!=before),29);
         auto* key=dynamic_cast<juce::TextButton*>(editor.control("scale.cs"));
         auto* keyCombo=dynamic_cast<juce::ComboBox*>(editor.control("tune.key"));
-        REQUIRE_OR_FAIL(!(!key||key->getButtonText()!=juce::String("C")+juce::String::charToString(0x266f)||
+        REQUIRE_OR_FAIL(!(!key||key->getButtonText()!=juce::String("C#")||
            !keyCombo||keyCombo->getItemText(3)!=juce::String("E")+juce::String::charToString(0x266d)),30);
         // Real editor telemetry, independent of note enable/automation state.
         const auto maskBefore=p.capture();

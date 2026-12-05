@@ -39,25 +39,27 @@ private:
 };
 // Bounded history at the existing meter publication cadence. A short,
 // energetic confidence gap may be bridged for display only, dimmed and never
-// treated as measured pitch. Silence and multi-frame gaps are not bridged.
+// treated as measured pitch. Silence and gaps longer than two frames are not bridged.
 class PitchDisplay final {
 public:
     static constexpr std::size_t capacity=72;
     struct Point {
         float input=0,target=0,command=0,activity=0;
-        bool valid=false,bridgeable=false,correcting=false,commandEnabled=false;
+        bool valid=false,targetValid=false,bridgeable=false,correcting=false,commandEnabled=false;
     };
     void push(const MeterFrame& f) noexcept {
         if(!f.active){next_=count_=quiet_=0;lo_=48.f;hi_=60.f;return;}
         Point p{};p.bridgeable=std::isfinite(f.input)&&f.input>.002f;
         p.activity=std::isfinite(f.input)?std::clamp((20.f*std::log10(std::max(.001f,f.input))+60.f)/60.f,0.f,1.f):0.f;
         const float pitch=f.voiced?PitchRegister::continuousMidi(f.hz):-1.f;
-        if(pitch>=-.5f&&f.note>=0&&f.note<=127){
-            p.input=pitch;p.target=static_cast<float>(f.note);
+        if(pitch>=-.5f){
+            p.valid=true;p.input=pitch;
+            p.targetValid=f.note>=0&&f.note<=127;
+            if(p.targetValid)p.target=static_cast<float>(f.note);
             const float c=std::isfinite(f.correction)?std::clamp(f.correction,-1200.f,1200.f):0.f;
-            p.commandEnabled=f.correctionEnabled;
+            p.commandEnabled=p.targetValid&&f.correctionEnabled&&std::isfinite(f.correction);
             p.command=p.input+(p.commandEnabled?c*.01f:0.f);
-            p.correcting=p.commandEnabled&&std::abs(c)>=3.f;p.valid=true;
+            p.correcting=p.commandEnabled&&std::abs(c)>=3.f;
         }
         ring_[next_]=p;next_=(next_+1)%capacity;count_=std::min(count_+1,capacity);
         updateRange();
@@ -73,7 +75,7 @@ public:
             if(i+1>=count_||at(i).valid||!at(i).bridgeable)return count_;
             if(at(i+1).valid){
                 const auto& a=at(start);const auto& b=at(i+1);
-                return std::abs(a.input-b.input)<=1.5f&&std::abs(a.target-b.target)<=1.f?i+1:count_;
+                return std::abs(a.input-b.input)<=1.5f&&(!a.targetValid||!b.targetValid||std::abs(a.target-b.target)<=1.f)?i+1:count_;
             }
         }
         return count_;
@@ -88,7 +90,7 @@ public:
         return (a>0.f&&b>0.f)||(a<0.f&&b<0.f)?2.f*a*b/(a+b):0.f;
     }
     bool valid(std::size_t i,Trace t)const noexcept {
-        return i<count_&&at(i).valid&&(t!=Trace::command||at(i).commandEnabled);
+        return i<count_&&at(i).valid&&(t==Trace::input||(t==Trace::target?at(i).targetValid:at(i).commandEnabled));
     }
     float value(std::size_t i,Trace t)const noexcept {
         const auto& p=at(i);return t==Trace::input?p.input:t==Trace::target?p.target:p.command;
@@ -107,7 +109,9 @@ private:
     void updateRange() noexcept {
         float lo=128.f,hi=-1.f;
         for(std::size_t i=0;i<count_;++i){const auto& p=at(i);if(!p.valid)continue;
-            lo=std::min({lo,p.input,p.target,p.command});hi=std::max({hi,p.input,p.target,p.command});}
+            lo=std::min(lo,p.input);hi=std::max(hi,p.input);
+            if(p.targetValid){lo=std::min(lo,p.target);hi=std::max(hi,p.target);}
+            if(p.commandEnabled){lo=std::min(lo,p.command);hi=std::max(hi,p.command);}}
         if(hi<lo)return;
         const float span=std::max(8.f,std::ceil(hi-lo+2.f));
         const float centre=std::round((lo+hi)*.5f);
