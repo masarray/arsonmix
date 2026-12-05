@@ -25,9 +25,9 @@ jobs:
           persist-credentials: false
       - run: g++ -std=c++17 -O2 -Wall -Wextra tests/optic_candidate_test.cpp -o /tmp/optic-test
       - run: /tmp/optic-test
+      - run: g++ -std=c++17 -O2 -Wall -Wextra -Werror tests/optic_formant_test.cpp -o /tmp/optic-formant && /tmp/optic-formant
       - run: g++ -std=c++17 -O2 -Wall -Wextra -Werror tests/optic_wave_test.cpp -o /tmp/optic-wave
       - run: /tmp/optic-wave
-      - run: g++ -std=c++17 -O2 -Wall -Wextra -Werror tests/optic_formant_test.cpp -o /tmp/optic-formant && /tmp/optic-formant
       - run: g++ -std=c++17 -O2 -Wall -Wextra -Werror tests/optic_rt_alloc_test.cpp -o /tmp/optic-alloc && /tmp/optic-alloc
       - run: g++ -std=c++17 -O2 -Wall -Wextra -Werror tools/optic/analyze_m2_pcm.cpp -o /tmp/optic-pcm && /tmp/optic-pcm --self-test
 

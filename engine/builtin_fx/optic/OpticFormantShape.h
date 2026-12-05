@@ -45,6 +45,22 @@ class FormantShape final {
   for(int j=0;j<window_;++j){const int p=(write_-window_+j+History)&(History-1);e0+=double(source_[0][p])*source_[0][p];e1+=double(source_[1][p])*source_[1][p];}
   const int lane=e1>e0?1:0;
   if(std::max(e0,e1)<window_*1.e-8)return;
+  // Unwindowed second-order prediction residual. A single sinusoid
+  // (including low-register sinusoids) has an essentially exact AR(2)
+  // representation. The stabilized LPC residual alone cannot distinguish
+  // it from real vocal excitation because reflection clipping raises it.
+  double p00=0,p01=0,p11=0,p0=0,p1=0,yy=0;
+  for(int j=2;j<window_;++j){
+   const int p=(write_-window_+j+History)&(History-1);
+   const double y=source_[lane][p],u=source_[lane][(p+History-1)&(History-1)],v=source_[lane][(p+History-2)&(History-1)];
+   p00+=u*u;p01+=u*v;p11+=v*v;p0+=u*y;p1+=v*y;yy+=y*y;
+  }
+  const double determinant=p00*p11-p01*p01;
+  if(yy<=1.e-12||determinant<=1.e-12*p00*p11)return;
+  const double b0=(p0*p11-p1*p01)/determinant,b1=(p1*p00-p0*p01)/determinant;
+  const double ar2Residual=std::max(0.,(yy-b0*p0-b1*p1)/yy);
+  const double complexity=std::clamp((ar2Residual-.00015)/.006,0.,1.);
+  if(complexity==0)return;
   // Tapered autocorrelation; stable reflection coefficients plus diagonal load.
   for(int j=0;j<window_;++j){const double t=double(j)/(window_-1);x[j]=source_[lane][(write_-window_+j+History)&(History-1)]*(4*t*(1-t));}
   std::array<double,Order+1> r{},a{},next{};
@@ -61,7 +77,7 @@ class FormantShape final {
   // Near-pure periodic test tones and unreliable/silent fits should not
   // acquire resonant coloration. Attenuation changes only EQ, never dry mix.
   const double residual=error/r[0];
-  const double confidence=std::clamp((residual-.002)/.018,0.,1.);
+  const double confidence=complexity*std::clamp((residual-.002)/.018,0.,1.);
   for(int j=0;j<Bands;++j){
    if(!from_[j].valid||!to_[j].valid)continue;
    // Envelope amplitude ratio E(f/formantRatio)/E(f/pitchRatio).
