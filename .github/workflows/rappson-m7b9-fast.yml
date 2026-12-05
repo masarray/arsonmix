@@ -1,15 +1,7 @@
 name: RappSon M7B.9 scoped FAST
+# Research-only: retained criteria and fixtures; never triggered by FIELD UI changes.
 on:
-  push:
-    branches: [rappson/m7b-natural-fidelity]
-    paths:
-      - 'scripts/rappson_m7b9*'
-      - 'tools/rappson/dsp/**'
-      - 'tools/rappson/PluginProcessor.cpp'
-      - 'tools/rappson/CMakeLists.txt'
-      - '.github/workflows/rappson-smart-windows.yml'
-      - 'engine/builtin_fx/HarmonyPitchSynchronous.h'
-      - '.github/workflows/rappson-m7b9-fast.yml'
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:
