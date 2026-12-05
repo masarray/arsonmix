@@ -15,6 +15,7 @@
 #include <cstring>
 #include <iostream>
 #include <vector>
+#include <string_view>
 
 namespace {
 int fail(const char* reason) { std::cerr << "FACTORYFX_HOST_REJECTED " << reason << "\n"; return 1; }
@@ -259,6 +260,97 @@ bool qualifyGraph(std::unique_ptr<juce::AudioPluginInstance> first,
     receipt.setProperty("graphRejectedCandidatePreservedRevision",true);
     return true;
 }
+#if defined(RAPPSON_M5_SESSION_PROBE)
+// Test-only fixture for pinned JUCE VST3 host state envelope. Preserve the
+// actual component bytes and JUCE private trailer, change only RappSon's
+// application session prefix, and exercise the real loaded component.
+bool rappsonComponentState(const juce::MemoryBlock& state,juce::MemoryBlock& raw){
+    auto xml=juce::AudioProcessor::getXmlFromBinary(state.getData(),static_cast<int>(state.getSize()));
+    if(!xml||!xml->hasTagName("VST3PluginState"))return false;
+    auto* component=xml->getChildByName("IComponent");
+    return component&&raw.fromBase64Encoding(component->getAllSubText());
+}
+bool rappsonProfileState(const juce::MemoryBlock& legacy,unsigned id,juce::MemoryBlock& result){
+    if(id>7)return false;
+    auto xml=juce::AudioProcessor::getXmlFromBinary(legacy.getData(),static_cast<int>(legacy.getSize()));
+    juce::MemoryBlock raw;
+    if(!xml||!rappsonComponentState(legacy,raw))return false;
+    const std::string_view bytes(static_cast<const char*>(raw.getData()),raw.getSize());
+    if(!bytes.starts_with("RAPPSON_STATE_1\n"))return false;
+    juce::MemoryBlock next;
+    if(id){
+        const auto header=std::string("RAPPSON_SESSION_2\nprofile=")+std::to_string(id)+"\n";
+        next.append(header.data(),header.size());
+    }
+    next.append(raw.getData(),raw.getSize());
+    auto* component=xml->getChildByName("IComponent");
+    if(!component)return false;
+    component->deleteAllChildElements();component->addTextElement(next.toBase64Encoding());
+    juce::AudioProcessor::copyXmlToBinary(*xml,result);return true;
+}
+bool rappsonRequested(juce::AudioPluginInstance& p,unsigned id){
+    juce::MemoryBlock state,raw;p.getStateInformation(state);
+    if(!rappsonComponentState(state,raw))return false;
+    const std::string_view bytes(static_cast<const char*>(raw.getData()),raw.getSize());
+    if(!id)return bytes.starts_with("RAPPSON_STATE_1\n");
+    return bytes.starts_with(std::string("RAPPSON_SESSION_2\nprofile=")+std::to_string(id)+"\nRAPPSON_STATE_1\n");
+}
+bool qualifyRappSonSession(juce::AudioPluginInstance& p,juce::AudioPluginInstance& other,juce::DynamicObject& receipt){
+    const auto reject=[](int line){std::cerr<<"RAPPSON_M5_SESSION_BINARY_FAIL line="<<line<<std::endl;return false;};
+    juce::MemoryBlock original;p.getStateInformation(original);
+    if(!set(findParam(p,"global.bypass"),1.f))return reject(__LINE__);
+    juce::MemoryBlock legacy;p.getStateInformation(legacy);
+    constexpr std::array<int,8> ms{32,32,20,20,12,12,48,48};
+    auto impulse=[&](int delay){
+        if(p.getLatencySamples()!=delay){
+            std::cerr<<"RAPPSON_M5_PDC expected="<<delay<<" actual="<<p.getLatencySamples()<<std::endl;return false;
+        }
+        constexpr int frames=127;juce::AudioBuffer<float> pcm(2,frames);juce::MidiBuffer midi;
+        for(int b=0;b<(delay+frames*3)/frames;++b){
+            pcm.clear();if(!b){pcm.setSample(0,0,.25f);pcm.setSample(1,0,-.125f);}
+            p.processBlock(pcm,midi);
+            for(int i=0;i<frames;++i){
+                const bool hit=b*frames+i==delay;
+                if(pcm.getSample(0,i)!=(hit?.25f:0.f)||pcm.getSample(1,i)!=(hit?-.125f:0.f))return false;
+            }
+        }
+        return true;
+    };
+    for(unsigned id=0;id<ms.size();++id){
+        juce::MemoryBlock state;if(!rappsonProfileState(legacy,id,state))return reject(__LINE__);
+        for(double rate:{32000.,44100.,48000.,88200.,96000.,176400.,192000.}){
+            p.setStateInformation(state.getData(),static_cast<int>(state.getSize()));
+            if(!rappsonRequested(p,id)||!rappsonRequested(other,0)||!prepare(p,rate,127))return reject(__LINE__);
+            if(!impulse(static_cast<int>(std::lround(rate*ms[id]*.001))))return reject(__LINE__);
+            p.releaseResources();
+        }
+    }
+    p.setStateInformation(legacy.getData(),static_cast<int>(legacy.getSize()));
+    if(!prepare(p,48000.,127))return reject(__LINE__);
+    juce::MemoryBlock fast;if(!rappsonProfileState(legacy,5,fast))return reject(__LINE__);
+    p.setStateInformation(fast.getData(),static_cast<int>(fast.getSize()));
+    if(!rappsonRequested(p,5)||!impulse(1536))return reject(__LINE__);
+    p.releaseResources();
+    if(!prepare(p,48000.,127)||!impulse(576))return reject(__LINE__);
+    p.releaseResources();
+    // A second loaded component must accept the exact state emitted by
+    // the first, not just the synthetic test envelope.
+    juce::MemoryBlock recalled;p.getStateInformation(recalled);
+    juce::MemoryBlock otherOriginal;other.getStateInformation(otherOriginal);
+    other.setStateInformation(recalled.getData(),static_cast<int>(recalled.getSize()));
+    if(!rappsonRequested(other,5)||!prepare(other,48000.,127)||other.getLatencySamples()!=576)return reject(__LINE__);
+    other.releaseResources();
+    p.setStateInformation(original.getData(),static_cast<int>(original.getSize()));
+    other.setStateInformation(otherOriginal.getData(),static_cast<int>(otherOriginal.getSize()));
+    if(!rappsonRequested(p,0)||!rappsonRequested(other,0))return reject(__LINE__);
+    receipt.setProperty("rappsonM5ActualVst3ProfileImpulseCases",56);
+    receipt.setProperty("rappsonM5LateRecallPending",true);
+    receipt.setProperty("rappsonM5ProfileStateIsolation",true);
+    std::cout<<"RAPPSON_M5_SESSION_BINARY_PASS exact_impulse_cases=56 late_recall=PASS state_isolation=PASS"<<std::endl;
+    return true;
+}
+#endif
+
 // RappSon-specific binary contract. The generic factory graph probe below
 // remains unchanged for its original four products.
 bool qualifyRappSon(juce::AudioPluginInstance& p,juce::AudioPluginInstance& other,juce::DynamicObject& receipt){
@@ -464,6 +556,9 @@ int main(int argc,char** argv) {
     if(d.name=="RappSon"){
         first->releaseResources();second->releaseResources();
         if(!qualifyRappSon(*first,*second,*row))return fail("rappson-binary-contract");
+#if defined(RAPPSON_M5_SESSION_PROBE)
+        if(!qualifyRappSonSession(*first,*second,*row))return fail("rappson-m5-session-binary-contract");
+#endif
         if(!prepare(*first,48000.,128)||!prepare(*second,48000.,128))return fail("rappson-graph-prepare");
         if(!set(findParam(*first,paramName),changed))return fail("rappson-graph-automation");
     }
