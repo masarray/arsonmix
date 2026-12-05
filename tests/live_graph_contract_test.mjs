@@ -73,8 +73,8 @@ test('bypass is sample-smoothed by one original CH1 DSP owner for M4 and native 
  assert.match(originalDSP,/bypass\.next\(\)/);
  assert.match(originalDSP,/bypass\.shouldProcessWet\(\)/);
  assert.match(e,/Graph\(\) \{ dryScratch\.setSize\(2,maxFrames,false,true,false\); \}/);
- assert.match(adapters,/renderOriginalChannelOneGraph\(\*graph,left,right,frames\)/);
- assert.match(adapters,/renderOriginalChannelOneGraph\(\s*\*static_cast<Graph\*>\(token\)/);
+ assert.match(adapters,/renderRoutedOriginalChannelOneGraph\(\*graph,left,right,frames\)/);
+ assert.match(adapters,/renderRoutedOriginalChannelOneGraph\(\s*\*static_cast<Graph\*>\(token\)/);
  assert.match(adapters,/fx\.owner=std::static_pointer_cast<void>\(graphOwned_\)/);
  assert.doesNotMatch(e.slice(e.indexOf('bool setBypass'),e.indexOf('bool removeAt')),/detach\(|prepareToPlay|releaseResources/);
 });
@@ -88,19 +88,23 @@ test('R0B CH1 MOVE inside routed 10CH graph uses the same callback-boundary de-c
   const begin=e.indexOf('if (renderOwner ==',e.indexOf('callbackCount_.fetch_add'));
   const end=e.indexOf('const bool enabled = monitor_',begin);
   const routed=e.slice(begin,end);
-  // The same FX MOVE envelope now runs across ALL native physical ASIO pins,
-  // in a shared output-only helper after the single authoritative DSP pass.
-  assert.match(routed,/NativeOutputTransition::apply\(/);
-  assert.match(routed,/outputs,outputChannels,samples,routedFxMove/);
+  // MOVE is local to the exact CH1 lease and completes after the
+  // callback's last slice. Whole-output fades are reserved for handoff.
+  assert.match(e,/renderOriginalChannelOneGraph\(graph,left,right,frames\);[\s\S]*?graph\.routedMoveRamp\.apply\(left,right,frames\);/);
+  const beginMove=routed.indexOf('routedMoveRamp.begin(routedFxMove,samples)');
+  const renderMix=routed.indexOf('dryRoutingLab_.process(');
+  const endMove=routed.indexOf('routedMoveRamp.begin(0,0)');
+  assert.ok(beginMove>=0&&beginMove<renderMix&&renderMix<endMove);
+  assert.match(routed,/if\(cycle\.fadeOut \|\| cycle\.fadeIn\) \{\s*armix::mixer::NativeOutputTransition::apply\(\s*outputs,outputChannels,samples,cycle\.fadeOut,cycle\.fadeIn/);
   assert.match(externalTransition,/for\(int c=0;c<count;\+\+c\)/);
-  assert.match(externalTransition,/FxMoveRamp::gain\(moveStage,i,frames\)/);
+  assert.doesNotMatch(externalTransition,/FxMoveRamp|moveStage/);
   assert.match(routed,/fxMovePhase_\.store\(2,std::memory_order_release\)/);
   assert.match(routed,/fxMovePhase_\.store\(0,std::memory_order_release\)/);
   assert.match(routed,/cycle\.graph->orderPacked\.store/);
   const analysis=routed.indexOf('masterLoudness_.publish(measured,2,samples)');
   const transition=routed.indexOf('NativeOutputTransition::apply');
   assert.ok(transition>=0&&analysis>transition);
-  assert.match(routed,/const bool transitioning=routedFxMove!=0\|\|cycle\.fadeOut\|\|cycle\.fadeIn\|\|\s*patchFade\.phase!=armix::mixer::BusPatchEnvelope::idle/);
+  assert.match(routed,/const bool transitioning=cycle\.fadeOut\|\|cycle\.fadeIn\|\|\s*patchFade\.phase!=armix::mixer::BusPatchEnvelope::idle/);
   assert.match(routed,/audibleLeft=transitioning\?movedPeakL:left/);
   assert.match(routed,/audibleRight=transitioning\?movedPeakR:right/);
   assert.ok(routed.indexOf('busPatchEnvelope_.process')<analysis);
@@ -268,7 +272,7 @@ test('R0B B3 never processes MASTER FX, strips or AUX until explicit ACK',()=>{
 test('OUTPUT1 secondary MAIN stays meter-visible before physically muted MAIN/MONITOR buffers are cleared',()=>{
   const source=readFileSync(new URL('../src/LiveAudioEngine.h',import.meta.url),'utf8');
   const controller=readFileSync(new URL('../web/monitor.js',import.meta.url),'utf8');
-  const a=source.indexOf('secondaryOutput_.publish(nativeMain[0],nativeMain[1],samples)');
+  const a=source.indexOf('secondaryOutput_.publish(secondaryTicket,nativeMain[0],nativeMain[1],samples)');
   const b=source.indexOf('masterLoudness_.publish(measured,2,samples)',a);
   const c=source.indexOf('if(!outputGate.hardware)',b);
   assert.ok(a>=0&&b>a&&c>b,'secondary PCM publish → MAIN meter → physical output clear');

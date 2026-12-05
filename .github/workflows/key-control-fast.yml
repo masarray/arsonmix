@@ -1,0 +1,161 @@
+name: KeyControl live insert DSP qualification
+on:
+  pull_request:
+    paths:
+      - 'engine/builtin_fx/key_control/**'
+      - 'engine/builtin_fx/KeyControlProcessor.h'
+      - 'src/NativeBuiltInFx.h'
+      - 'tests/native_fx_registry_extension_test.cpp'
+      - 'tests/key_control_core_test.cpp'
+      - 'tests/dynamic_latency_compensation_test.cpp'
+      - '.gitattributes'
+      - 'tests/key_control_music_qualification.cpp'
+      - 'tools/key-control/web/**'
+      - 'scripts/stage_keycontrol_native.py'
+      - 'tests/key_control_native_editor_test.py'
+      - 'tests/key_control_approved_bundle_test.py'
+      - 'src/Main.cpp'
+      - 'web/approved-native-bridge.js'
+      - 'web/approved-fx-rack-view-model.js'
+      - 'third_party/signalsmith/**'
+      - '.github/workflows/key-control-fast.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: key-control-dsp-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  real-pcm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Selected precision stream - real PCM, accuracy, transitions, fixed delay and heap audit
+        run: |
+          g++ -std=c++20 -O2 -DNDEBUG tests/key_control_core_test.cpp -o "$RUNNER_TEMP/key-control"
+          "$RUNNER_TEMP/key-control"
+      - name: Real KeyControl PCM in native graph PDC and independent mic monitor
+        run: |
+          g++ -std=c++20 -O2 tests/dynamic_latency_compensation_test.cpp -o "$RUNNER_TEMP/key-control-pdc"
+          "$RUNNER_TEMP/key-control-pdc"
+      - name: Player worker regression after scoped library change
+        if: ${{ !cancelled() }}
+        run: |
+          g++ -std=c++20 -O2 -DNDEBUG tests/player_pitch_tempo_test.cpp -o "$RUNNER_TEMP/player-key-regression"
+          "$RUNNER_TEMP/player-key-regression"
+      - name: Synthetic polyphonic music, silence timeline and A/B/C render
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/key-control-listening"
+          g++ -std=c++20 -O2 -DNDEBUG tests/key_control_music_qualification.cpp -o "$RUNNER_TEMP/key-control-music"
+          "$RUNNER_TEMP/key-control-music" "$RUNNER_TEMP/key-control-listening"
+      - name: Preserve equal-length stereo A/B/C WAV evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: KeyControl-music-AB
+          path: ${{ runner.temp }}/key-control-listening
+          if-no-files-found: error
+          retention-days: 7
+      - name: Memory and undefined behavior smoke (real vendored DSP)
+        if: ${{ !cancelled() }}
+        run: |
+          g++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/key_control_core_test.cpp -o "$RUNNER_TEMP/key-control-san"
+          "$RUNNER_TEMP/key-control-san"
+  native-editor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Install scoped Chromium
+        run: |
+          python -m pip install playwright pillow
+          python -m playwright install --with-deps chromium
+      - name: Exact approved V6.1 visual master regression
+        run: python tools/key-control/web/v6_smoke.py tools/key-control/web/ArSonMix_KeyControl_V6.html
+      - name: Native transport and hardware face parity in Chromium
+        run: python tests/key_control_native_editor_test.py
+      - name: Actual approved mixer bundle FX Rack navigation and ACK
+        run: python tests/key_control_approved_bundle_test.py
+  windows-native-adapter:
+    # Scoped PR qualification only; never publish a portable, satisfy the
+    # protected nativeFull gate, or replace authorized integrated FIELD.
+    runs-on: windows-2022
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Scope Windows compilation to KeyControl integration changes
+        id: scope
+        shell: bash
+        run: |
+          if ! git rev-parse --verify HEAD^ >/dev/null 2>&1 ||
+             git diff --name-only HEAD^ HEAD -- .gitattributes CMakeLists.txt engine/builtin_fx/KeyControlProcessor.h engine/builtin_fx/key_control/ src/NativeBuiltInFx.h src/Main.cpp tests/native_fx_registry_extension_test.cpp tests/dynamic_latency_compensation_test.cpp scripts/stage_keycontrol_native.py tools/key-control/web/ third_party/signalsmith/ .github/workflows/key-control-fast.yml | grep -q .; then
+            echo 'build=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'build=false' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Verify exact HEAD and immutable GUI bytes on Windows
+        if: steps.scope.outputs.build == 'true'
+        shell: pwsh
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          if ((git rev-parse HEAD).Trim() -ne $env:EXPECTED_SHA) { throw 'KEYCONTROL_SOURCE_SHA_MISMATCH' }
+          $hash = (Get-FileHash tools/key-control/web/ArSonMix_KeyControl_V6.html -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne '1355ac38a4f50fe1767c05e7acecb7f7ab77af6dee44be195a7ed42a9a9aea0d') { throw 'KEYCONTROL_WINDOWS_MASTER_BYTES_MISMATCH' }
+          python -m unittest discover -s tests -p approved_native_gui_bundle_test.py -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Checkout pinned JUCE 8
+        if: steps.scope.outputs.build == 'true'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: juce-framework/JUCE
+          ref: 91ad83ae34a81e0833b1a2b0866f54846370ae53
+          path: third_party/JUCE
+          persist-credentials: false
+      - name: Install WebView2 SDK
+        if: steps.scope.outputs.build == 'true'
+        shell: pwsh
+        run: |
+          nuget install Microsoft.Web.WebView2 -Version 1.0.3485.44 -OutputDirectory .deps -NonInteractive
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Configure candidate and compile only native registry and PDC test targets
+        if: steps.scope.outputs.build == 'true'
+        shell: pwsh
+        run: |
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 "-DJUCE_ROOT=$env:GITHUB_WORKSPACE/third_party/JUCE" "-DJUCE_WEBVIEW2_PACKAGE_LOCATION=$env:GITHUB_WORKSPACE/.deps" -DBUILD_TESTING=ON -DARMIX_NATIVE_KEYCONTROL_CANDIDATE=ON
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Select-String -LiteralPath build/CMakeCache.txt -SimpleMatch 'ARMIX_NATIVE_KEYCONTROL_CANDIDATE:BOOL=ON')) { throw 'KEYCONTROL_CANDIDATE_DISABLED' }
+          cmake --build build --config Release --parallel 2 --target ARMixNativeFxExtensionTests ARMixLatencyCompensationTests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Real JUCE processor lease and state qualification
+        if: steps.scope.outputs.build == 'true'
+        shell: pwsh
+        run: |
+          ctest --test-dir build -C Release --output-on-failure --no-tests=error -R '^M4NativeFxCatalogExtensionAndStatePreparation$'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $catalog = ctest --test-dir build -C Release --show-only=json-v1 | Out-String | ConvertFrom-Json
+          $pdc = @($catalog.tests | Where-Object { $_.command -and $_.command[0] -match 'ARMixLatencyCompensationTests' })
+          if ($pdc.Count -ne 1) { throw 'KEYCONTROL_PDC_CTEST_MISSING' }
+          $pattern = '^' + [regex]::Escape($pdc[0].name) + '$'
+          ctest --test-dir build -C Release --output-on-failure --no-tests=error -R $pattern
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Compile actual Windows mixer candidate with native KeyControl bridge
+        if: steps.scope.outputs.build == 'true'
+        shell: pwsh
+        run: |
+          # Compile/link qualification only. No packaging, artifact upload,
+          # public admission or substitution for authorized integrated FIELD.
+          cmake --build build --config Release --parallel 2 --target ARMixConsole
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

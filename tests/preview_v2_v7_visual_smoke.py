@@ -10,6 +10,7 @@ from pathlib import Path
 import subprocess, sys
 from playwright.sync_api import sync_playwright
 from approved_publication_fixture import published_console
+from operator_wire_menu import open_wire_tool
 
 ROOT = Path(__file__).resolve().parents[1]
 PAGE = (ROOT / "site/preview-v2/index.html").resolve()
@@ -17,8 +18,13 @@ PUBLIC = (ROOT / "_preview-public-qa/preview/index.html").resolve()
 SIZES = [(1366, 768), (1666, 888), (1711, 1005), (1920, 1080)]
 
 
+def assert_shared_chassis(page, selector):
+    panel = page.locator(selector)
+    assert panel.is_visible(), selector
+    assert panel.evaluate("""e=>{const s=getComputedStyle(e),b=getComputedStyle(document.querySelector('#tracks .strip'));return s.backgroundImage===b.backgroundImage&&s.backgroundColor===b.backgroundColor&&s.backgroundSize===b.backgroundSize&&s.backgroundSize.includes('256px 128px');}"""), (selector,"shared brushed chassis missing")
+
 def audit_geometry(page, title):
-    problems = page.evaluate("""() => {
+    problems = page.evaluate("""(published) => {
         const r=e=>e.getBoundingClientRect();
         const strips=[...document.querySelectorAll('#tracks .strip')];
         const m=document.querySelector('#master .strip');
@@ -32,7 +38,8 @@ def audit_geometry(page, title):
         const width=r(m).width;
         for(const t of [...strips,m]){
             const tag=t.getAttribute('data-id');
-            if(Math.abs(r(t).width-width)>1.2)problems.push('Master/ch width mismatch '+tag);
+            if(Math.abs(r(t).width-width)>1.2)problems.push('Master/ch width mismatch '+tag+
+                ' channel='+r(t).width+' master='+width+' density='+document.querySelector('.console-body')?.dataset.density);
             const top=t.querySelector('.strip-identity-top');
             const bottom=t.querySelector('.footer-label');
             if(!top||!bottom)problems.push('missing matched nameplates '+tag);
@@ -80,17 +87,44 @@ def audit_geometry(page, title):
         const well=strips[0].querySelector('.fader-box');
         const before=getComputedStyle(well,'::before');
         const wellRgb=(before.backgroundColor.match(/[0-9]+/g)||[]).slice(0,3).map(Number);
-        const historicalFlat=before.backgroundImage==='none'&&wellRgb.length===3&&
-           Math.max(...wellRgb)<=46&&Math.min(...wellRgb)>=4;
-        // Owner-directed rollback: only the original V51 graphite cavity,
-        // exactly the surface accepted before V52/V54/V55. V52 bevel is
-        // explicitly disallowed; preserving old mechanics is intentional.
-        if(!historicalFlat || !before.boxShadow.includes('inset'))
-            problems.push('owner-restored flat graphite fader cavity missing');
+        const darkWell=wellRgb.length===3&&Math.max(...wellRgb)<=46&&Math.min(...wellRgb)>=4;
+        const historicalFlat=before.backgroundImage==='none'&&darkWell;
+        const satinRecess=before.backgroundImage.includes('data:image/png;base64,')&&
+           before.backgroundImage.includes('linear-gradient')&&darkWell;
+        // This suite deliberately exercises two different source stages:
+        // locked historical authoring HTML and current assembled publication.
+        if(!(published?satinRecess:historicalFlat)||!before.boxShadow.includes('inset'))
+            problems.push((published?'recessed brushed':'historical flat graphite')+
+              ' fader cavity missing; color='+before.backgroundColor+
+              ' gradient='+before.backgroundImage.includes('linear-gradient')+
+              ' shadow='+before.boxShadow);
         if(Math.abs(parseFloat(getComputedStyle(well,'::after').width)-5)>.7)
             problems.push('original 5px fader tail aperture missing');
-        if(!getComputedStyle(strips[0]).boxShadow.includes('inset'))
-            problems.push('missing metallic strip edge');
+        if(published){
+            for(const strip of [...strips,m].filter(Boolean)){
+                const s=getComputedStyle(strip),a=getComputedStyle(strip,'::after');
+                if(s.boxShadow!=='none'||s.borderLeftColor!=='rgba(0, 0, 0, 0)'||s.borderRightColor!=='rgb(29, 32, 35)'||
+                   (!strip.classList.contains('selected')&&(a.boxShadow!=='none'||a.backgroundColor!=='rgba(0, 0, 0, 0)')))
+                    problems.push('non-coplanar channel seam '+strip.dataset.id);
+                if(strip.classList.contains('selected')){
+                    // Final owner (mixer-wire-dots.css) intentionally uses a
+                    // 1px, 58% optical rim over the assembled console.
+                    const expected=document.createElement('span');
+                    expected.style.color='var(--ch,#7ed5e4)';
+                    strip.append(expected);
+                    const color=getComputedStyle(expected).color;
+                    expected.remove();
+                    if(a.content==='none'||a.pointerEvents!=='none'||a.position!=='absolute'||
+                       Number(a.zIndex)<60||a.opacity!=='0.58'||
+                       !['Top','Right','Bottom','Left'].every(side=>
+                           a['border'+side+'Width']==='1px'&&a['border'+side+'Style']==='solid'&&
+                           a['border'+side+'Color']===color))
+                        problems.push('selected channel rim missing '+strip.dataset.id+
+                            ' width='+a.borderTopWidth+' opacity='+a.opacity+' color='+a.borderTopColor);
+                }
+            }
+        }else if(!getComputedStyle(strips[0]).boxShadow.includes('inset'))
+            problems.push('missing historical metallic strip edge');
         for(const [name, selector] of Object.entries(cells)){
             const cell=rail.querySelector(name==='identity'?'.rail-cell.identity':'.rail-cell.'+name);
             const panel=strips[0].querySelector(selector);
@@ -100,7 +134,7 @@ def audit_geometry(page, title):
                 problems.push('rail/channel row misalign '+name+': '+a.top+'-'+a.bottom+' vs '+b.top+'-'+b.bottom);
         }
         return [...new Set(problems)];
-    }""")
+    }""",page.url==PUBLIC.as_uri())
     assert not problems, title + ":\n" + "\n".join(problems)
 
 
@@ -109,7 +143,7 @@ def audit_geometry(page, title):
 
 
 def audit_v29_operator_collapse(page, label):
-    """Real published V60: one comfort layout, bounded fader-priority split.
+    """Real published V60: one comfort layout, balanced processing/fader split.
 
     Keep all eight actual operator fold combinations, not the obsolete V7
     fixed-viewport fader-height law. Legacy V7 geometry remains independently
@@ -184,8 +218,8 @@ def audit_v29_operator_collapse(page, label):
             if not any(target):
                 upper=rows["pan"]["strip"]["top"]-data["root"]["top"]
                 lower=rows["footer"]["strip"]["bottom"]-rows["pan"]["strip"]["top"]
-                assert rows["fx"]["strip"]["height"]>=124,(label,"V60 lost the reserved 125px FX bay",data)
-                assert -3<=lower-upper<=100,(label,"V60 tactile fader priority must be bounded",upper,lower,data)
+                assert rows["fx"]["strip"]["height"]>=149,(label,"V2 lost the reserved 150px FX bay",data)
+                assert -3<=lower-upper<=28,(label,"V2 spare fader allocation must be bounded",upper,lower,data)
             assert page.locator('#tracks .strip[data-id="5"] .wire-node-out').get_attribute("data-wire-main-edge")==initial_edge,(
                 label,status,"fold changed accepted MAIN EdgeId")
     finally:
@@ -416,6 +450,11 @@ def main():
                 errors=[]
                 page.on("pageerror",lambda error: errors.append(str(error)))
                 page.goto(PAGE.as_uri())
+                # Exercise the fully loaded raw authoring page, including
+                # the tail owner that the published single CSSOM bundles.
+                page.locator(".sp-bank").wait_for(state="attached")
+                assert page.locator(".sp-bank").is_hidden()
+                assert page.locator('link[rel="stylesheet"][href*="soundpad.css"]').count()==1
                 audit_geometry(page,f"{width}x{height} default");count+=1
                 audit_p0_collapse(page,f"{width}x{height} P0");count+=1
                 audit_p0_pan_center(page,f"{width}x{height} PAN");count+=1
@@ -496,12 +535,12 @@ def main():
                 assert page.locator('#tracks .strip').count()>0
                 assert page.get_by_text('SIMULATED METERS · NO REAL AUDIO').is_visible()
                 page.locator('#tracks .strip-identity-top').first.dblclick()
-                assert page.locator('#channelIdentity').is_visible()
+                assert_shared_chassis(page, '#channelIdentity')
                 page.locator('#identityCancel').click()
                 page.locator('#pluginsButton').click()
-                assert page.locator('#pluginBrowser').is_visible()
+                assert_shared_chassis(page, '#pluginBrowser')
                 page.locator('#tracks .fx-pick.empty').first.click()
-                assert page.locator('#fastPicker').is_visible()
+                assert_shared_chassis(page, '#fastPicker')
                 assert page.locator('#pluginBrowser').is_hidden(), (
                     "public preview outside-click must dismiss prior Manager")
                 page.locator('#fastClose').click()
@@ -509,6 +548,11 @@ def main():
                 assert page.locator('#pluginBrowser').is_visible()
                 page.locator('#pluginClose').click()
                 assert page.locator('#pluginBrowser').is_hidden()
+                for kind in ('routes','matrix','config'):
+                    open_wire_tool(page,kind)
+                    selector='#wireConfigWindow' if kind=='config' else '#wireWorkspace'
+                    assert_shared_chassis(page,selector)
+                    page.locator('#wireConfigClose' if kind=='config' else '#wireWsClose').click()
                 page.locator('#bankNext').click()
                 audit_geometry(page,f"PUBLIC bank paging {width}x{height}");count+=1
                 assert not errors, f"PUBLIC {width}x{height}: {errors}"

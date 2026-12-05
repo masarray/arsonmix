@@ -72,6 +72,25 @@ public:
         return choose(descriptions,uid,name);
     }
 
+    // IO-thread only. A registered module may predate the machine-local
+    // cache (portable workspace, cache eviction, or a vendor update).
+    // Never resolve a cache miss by loading the vendor in the mixer.
+    std::optional<juce::PluginDescription> findOrScanOnIo(
+            const juce::String& path,int uid,const juce::String& name,int budgetMs) const {
+        if(budgetMs<=0||!juce::File::isAbsolutePath(path)||ScanIsolation::blocked(path))return {};
+        auto known=read(path);
+        // An attested current inventory with no exact match is authoritative.
+        // Do not repeatedly scan a WaveShell for an ambiguous/missing UID.
+        if(!known.isEmpty())return choose(known,uid,name);
+        const auto stamp=moduleStamp(juce::File(path));
+        if(stamp.isEmpty())return {};
+        Descriptions discovered;
+        if(ScanIsolation::inspect(path,discovered,false,{},budgetMs)!=ScanIsolation::Outcome::ok||
+           stamp!=moduleStamp(juce::File(path)))return {};
+        remember(discovered);
+        return choose(discovered,uid,name);
+    }
+
     Descriptions read(const juce::String& path) const {
         Descriptions descriptions;
         if(!juce::File::isAbsolutePath(path)||ScanIsolation::blocked(path))return descriptions;

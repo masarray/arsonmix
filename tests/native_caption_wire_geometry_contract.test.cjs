@@ -137,11 +137,11 @@ assert.match(page, /let wireFragmentGeometryDirty=false/);
 assert.match(page, /wireMotion\.token;wireMotion\.key=null/);
 assert.match(page, /if\(layer\?\.dataset\.edgeId===String\(edge\.id\)&&!wireFragmentGeometryDirty\)return/);
 assert.match(page, /new ResizeObserver\(scheduleWireGeometryReflow\)/);
-assert.match(page, /if\(drawn&&required!==drawn\)\{/);
+assert.match(page, /if\(drawn&&\(required!==drawn\|\|oldDock!==geometry\.dock\)\)\{/);
 assert.match(page, /if\(wireGesture\)\{/);
 assert.match(page, /wireGesture=null;wireSuppressClick=true/);
 assert.match(page, /if\(faderGesture\)\{/);
-assert.match(page, /render\(\); \/\/ structural bank change only/);
+assert.match(page, /render\(Math\.floor\(oldPage\*drawn\/required\)\); \/\/ structural bank change only/);
 assert.match(page, /renderWireRouting\(\); \/\/ geometry-only/);
 assert.match(page, /document\.addEventListener\('visibilitychange'/);
 assert.doesNotMatch(page, /resizeQueued=false;render\(\)/);
@@ -247,35 +247,58 @@ const end=page.indexOf('restorePluginPreferences();init();',begin);
 assert.ok(begin>=0&&end>begin,'geometry scheduler source must exist');
 let drawn=9, required=9, width=800, hidden=false;
 let renderCount=0, wireCount=0;
+const bankSelect={value:'2'},renderedPages=[];
 const raf=[], events=new Map(), docEvents=new Map();
 const node={clientWidth:width,clientHeight:600};
+const geometryRoot={style:{getPropertyValue:()=>String(drawn)},addEventListener:(name,handler)=>docEvents.set(name,handler)};
+const oldConnector={},newConnector={};let geometryTargets=[oldConnector];
+const observed=new Set(),observeCalls=[],unobserveCalls=[];
 const dom={
  get hidden(){return hidden;},
- getElementById:()=>{node.clientWidth=width;return node;},
- querySelector:()=>({style:{getPropertyValue:()=>String(drawn)}}),
+ getElementById:id=>{if(id==='bankSelect')return bankSelect;node.clientWidth=width;return node;},
+ querySelector:()=>geometryRoot,
+ querySelectorAll:()=>geometryTargets,
  addEventListener:(name,handler)=>docEvents.set(name,handler)
 };
 const browser={addEventListener:(name,handler)=>events.set(name,handler)};
-const motion={token:7,key:'stale-edge',offset:3};
+const motion={token:7,key:'stale-edge',offset:3,geometry:[10,20,30,40,50],path:'M 10 20 L 30 40'};
+const liveGeometry=new Map([['stale-edge',[10,20,30,40,50]]]);
 const changed={graph:0,cancelled:0,captureReleased:0};
-class FakeResizeObserver{constructor(handler){this.handler=handler}observe(){}}
+class FakeResizeObserver{
+ constructor(handler){this.handler=handler}
+ observe(el){assert.ok(!observed.has(el),'no redundant observation');observed.add(el);observeCalls.push(el);}
+ unobserve(el){assert.ok(observed.delete(el),'only retire observed elements');unobserveCalls.push(el);}
+}
 const sandbox={
  document:dom,window:browser,ResizeObserver:FakeResizeObserver,
  wireGesture:null,faderGesture:null,wireSuppressClick:false,
  setWireSnapTarget:()=>changed.cancelled++,
- wireMotion:motion,wireFragmentGeometryDirty:false,
+ wireMotion:motion,wireMotionGeometry:liveGeometry,wireFragmentGeometryDirty:false,
  requestAnimationFrame:fn=>{raf.push(fn);return raf.length;},
- bankCapacity:()=>required,render:()=>{renderCount++},
+ bankGeometry:()=>({capacity:required,dock:"none"}),applyBankGeometry:()=>{},render:page=>{renderCount++;renderedPages.push(page)},
  renderWireRouting:()=>{wireCount++;assert.equal(sandbox.wireFragmentGeometryDirty,true);sandbox.wireFragmentGeometryDirty=false;}
 };
-vm.runInNewContext(page.slice(begin,end),sandbox,{filename:'wire-reflow-runtime.js'});
+const springGuard=page.slice(page.indexOf('function sameWireSpringGeometry('),page.indexOf('function wireCableKey('));
+vm.runInNewContext(springGuard+page.slice(begin,end),sandbox,{filename:'wire-reflow-runtime.js'});
+assert.ok(observed.has(oldConnector),'rendered connectors must be observed');
+const firstObserveCount=observeCalls.length;
+sandbox.refreshWireGeometryTargets();
+assert.equal(observeCalls.length,firstObserveCount,'stable layout must not rebind observers');
+geometryTargets=[newConnector];sandbox.refreshWireGeometryTargets();
+assert.ok(!observed.has(oldConnector)&&observed.has(newConnector),'bank remount replaces connector observation');
+assert.deepEqual(unobserveCalls,[oldConnector],'detached connector released exactly once');
 const frame=()=>{assert.equal(raf.length,1);raf.shift()();};
 events.get('resize')();events.get('resize')();
 frame();
 assert.equal(wireCount,1,'two resize events need just one geometry pass');
-assert.equal(motion.token,8,'in-flight wire animation cancels once');
-assert.equal(motion.key,null,'stale wire coordinates are retired');
+assert.equal(motion.token,7,'same-geometry observer must not cancel accepted impact');
+assert.equal(motion.key,'stale-edge');
+assert.equal(motion.path,'M 10 20 L 30 40');
 assert.equal(renderCount,0,'no full mixer rebuild within a bank');
+liveGeometry.set('stale-edge',[10,20,31,40,50]);events.get('resize')();frame();
+assert.equal(motion.token,8,'actual changed endpoints retire the animation once');
+assert.equal(motion.key,null,'stale wire coordinates are retired');
+assert.equal(motion.path,null);
 required=8;events.get('resize')();frame();
 assert.equal(renderCount,1,'bank boundary requires structural render');
 assert.equal(motion.token,9,'structural resize must also cancel old WIRE motion');
@@ -289,8 +312,10 @@ dom.querySelector=()=>({
  querySelector:()=>({hasPointerCapture:()=>true,releasePointerCapture:()=>changed.captureReleased++})
 });
 sandbox.wireGesture={pointerId:88,sourceId:5,originDestId:null,active:true};
+bankSelect.value='4';
 required=7;events.get('resize')();frame();
 assert.equal(renderCount,2,'second bank change must still redraw');
+assert.deepEqual(renderedPages,[2,5],'retain the first previously visible channel across capacity changes');
 assert.equal(sandbox.wireGesture,null,'detached WIRE drag must be cancelled');
 assert.equal(sandbox.wireSuppressClick,true,'late click must not create a route');
 assert.equal(changed.cancelled,1,'snap outline must be cleared once');
@@ -300,9 +325,43 @@ drawn=7; // simulate the structural render committing its new bank geometry
 hidden=true;events.get('resize')();
 assert.equal(raf.length,0,'hidden window must not repaint');
 hidden=false;docEvents.get('visibilitychange')();frame();
-assert.equal(wireCount,2,'restore repaints live pin geometry');
+assert.equal(wireCount,3,'restore repaints live pin geometry');
 width=0;events.get('focus')();frame();
-assert.equal(wireCount,2,'zero viewport must not paint stale SVG');
+assert.equal(wireCount,3,'zero viewport must not paint stale SVG');
 width=800;events.get('pageshow')();frame();
-assert.equal(wireCount,3,'recovered WebView viewport repaints');
+assert.equal(wireCount,4,'recovered WebView viewport repaints');
 console.log('Coalesced runtime WIRE resize / restore scheduler PASS');
+
+// The actual bank budget preserves pre-dock channel and MAIN geometry.
+const budgetStart=page.indexOf('const DENSITY_WIDTH=');
+const budgetEnd=page.indexOf('function render(pageOverride)',budgetStart);
+let panelWidth=1080, docked=false, density="comfort", native=false;
+const bankRoot={get clientWidth(){return panelWidth},dataset:{get density(){return density}},querySelector:()=>docked?{}:null};
+const bankCtx={document:{documentElement:{classList:{contains:()=>native}},querySelector:s=>s===".console-body"?bankRoot:s===".section-rail"?{clientWidth:28}:null}};
+vm.runInNewContext(page.slice(budgetStart,budgetEnd),bankCtx);
+for(const mode of ["comfort","standard","compact"]){density=mode;for(const w of [390,620,900,1080,1366,1920,3840]){panelWidth=w;docked=false;const before=bankCtx.bankGeometry();docked=true;const after=bankCtx.bankGeometry();assert.equal(after.unit,before.unit);assert.equal(after.capacity,before.capacity>1?before.capacity-1:before.capacity);assert.equal(after.dock,before.capacity>1?"docked":"overlay");assert.ok(Math.abs(after.usable-(after.capacity+1)*after.unit)<.00001);}}
+native=true; panelWidth=568;
+for(const mode of ["comfort","standard","compact"]){
+ density=mode; docked=false;
+ const compact=bankCtx.bankGeometry();
+ assert.equal(compact.capacity,3,'native minimum fits three channels plus MAIN');
+ assert.ok(compact.unit>=130,'strip width never falls below approved Compact');
+}
+console.log('Dock reserves one complete channel cell; native floor fits three + MAIN PASS');
+
+// Source-bound matrix and viewBox contract: actual SVG projection, not rect origin.
+const mapStart=page.indexOf('function wireClientMapper('),mapEnd=page.indexOf('/* One pair of short MAIN-colored stubs',mapStart);
+assert.ok(mapStart>=0&&mapEnd>mapStart);
+const mapping={};vm.runInNewContext(page.slice(mapStart,mapEnd),mapping);
+const bounds={left:40,top:100,width:1200,height:700};
+let viewBox='',viewWrites=0;
+const surface={getAttribute:()=>viewBox,setAttribute:(k,v)=>{viewBox=v;viewWrites++;},getScreenCTM:()=>({inverse:()=>({a:1,b:0,c:0,d:1,e:-40,f:-70.275})})};
+mapping.syncWireViewBox(surface,bounds);mapping.syncWireViewBox(surface,bounds);
+assert.equal(viewWrites,1,'unchanged viewBox must not invalidate SVG');
+const toUser=mapping.wireClientMapper(surface,bounds);
+const point=mapping.wireJackPoint(toUser,{left:708.859375,top:460.203125,width:10,height:10});
+assert.ok(Math.abs(point[0]+40-713.859375)<1e-8);
+assert.ok(Math.abs(point[1]+70.275-465.203125)<1e-8);
+assert.equal(mapping.wireClientMapper({getScreenCTM:()=>null},bounds),null);
+assert.equal(mapping.wireClientMapper({getScreenCTM:()=>({inverse:()=>({a:NaN,b:0,c:0,d:1,e:0,f:0})})},bounds),null);
+console.log('WIRE client-space matrix projection and dirty viewBox PASS');

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
+#include "FxLifecyclePolicy.h"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -50,7 +51,7 @@ public:
             int leading = frames;
             for (int i = 0; i < frames; ++i) {
                 const auto v = samples[i];
-                if (!std::isfinite(v)) { ++nonFinite; continue; }
+                if (!finitePcmSample(v)) { ++nonFinite; continue; }
                 const auto mag = std::abs(v);
                 peak = std::max(peak, mag);
                 channelPeak = std::max(channelPeak, mag);

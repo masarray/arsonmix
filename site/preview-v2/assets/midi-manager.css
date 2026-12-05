@@ -1,0 +1,118 @@
+/* Owner-approved MIDI hardware finish: dark brushed chassis, recessed
+   readouts and KeyControl V6.1 RESET key material. Feature-scoped only;
+   do not reskin the mixer toolbar or the approved FX editors. */
+.am-midi-panel{
+ --midi-ink:#e0e5e7;--midi-dim:#b1b9bd;--midi-accent:#83c9c4;
+ --midi-brush:repeating-linear-gradient(0deg,#ffffff04 0px,#ffffff04 1px,#00000008 1px,#00000008 2px,transparent 2px,transparent 4px),linear-gradient(105deg,#ffffff07,transparent 42%,#00000019 78%,#ffffff05);
+ --midi-key-face:linear-gradient(145deg,#777e83 0%,#4c5257 5%,#30363b 50%,#252a2f 95%);
+ --midi-key-relief:inset 0 1px #d4d8db66,inset 1px 0 #ffffff22,inset -1px 0 #0007,inset 0 -3px #181c20,0 2px 3px #0008;
+ display:flex;flex-direction:column;gap:0;box-sizing:border-box;
+ width:min(608px,100%);min-width:0;max-height:min(520px,calc(100dvh - 24px));
+ background-color:#282b2e;background-image:var(--midi-brush);color:var(--midi-ink);font:11px/1.35 "Segoe UI",Arial,sans-serif;
+ border:1px solid #767e82;border-radius:7px;overflow:hidden;
+ box-shadow:0 0 0 1px #08090b,inset 0 1px #d0d2d355,0 4px 0 #101316,0 10px 24px #0009;
+}
+.am-midi-panel *{box-sizing:border-box}
+.am-midi-head,.am-midi-device-row,.am-midi-learn,.am-midi-tools,.am-midi-foot{display:flex;align-items:center;gap:7px;min-width:0}
+.am-midi-head{height:34px;flex:none;cursor:grab;touch-action:none;user-select:none;padding:0 8px;background:linear-gradient(#393e41,#1e2327);border-bottom:1px solid #090c0e;box-shadow:inset 0 1px #ffffff28}
+.am-midi-accent{width:3px;height:13px;flex:none;background:#83c9c4;box-shadow:0 0 0 1px #0a1819,0 0 3px #83c9c433}
+.am-midi-title{flex:1;min-width:0;font-weight:600;letter-spacing:.15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.am-midi-caption-tag{font:9px/1 Consolas,monospace;letter-spacing:.45px;color:#95abb6;white-space:nowrap}
+/* Close material is owned by mixer-contextual-buttons.css (.armix-floating-close). */
+.am-midi-close{flex:none}
+.am-midi-bay{display:grid;flex:0 1 auto;min-height:0;overflow:auto;scrollbar-width:thin;gap:4px;padding:7px 10px 6px;background:var(--midi-brush),#303538;border-top:1px solid #71787b66;border-bottom:1px solid #111518}
+.am-midi-legend,.am-midi-section-label{font:600 9px/1.3 "Segoe UI",Arial,sans-serif;letter-spacing:.55px;color:#a1b3bc;text-shadow:0 1px #101a21;white-space:nowrap}
+.am-midi-legend{width:48px;flex:none}
+/* Same face/depth as KeyControl V6.1 .reset; active indicators are
+   semantic ink/rim, not a different plastic material.
+   The panel ID deliberately outranks the shared BTN-180 :is() selector
+   (which includes #masterLeft) without changing its global ownership. */
+.am-midi-panel#armixMidiManagerPanel .am-midi-btn.native-btn{
+ appearance:none;height:25px;min-height:25px!important;min-width:58px;flex:none;
+ border:1px solid #0b0d0f!important;border-radius:6px!important;
+ background:var(--midi-key-face)!important;box-shadow:var(--midi-key-relief)!important;
+ color:#e1e3e4!important;text-shadow:0 1px #000!important;
+ font:500 11px/1 "Segoe UI",Arial,sans-serif!important;letter-spacing:.08px!important;
+ padding:0 8px!important;transform:none!important;filter:none!important;cursor:pointer;
+ transition:filter 80ms,box-shadow 80ms!important;
+}
+.am-midi-panel#armixMidiManagerPanel .am-midi-btn.native-btn.primary:enabled{color:#c9f3ec!important;border-color:#4f8782!important}
+.am-midi-panel#armixMidiManagerPanel .am-midi-btn.native-btn.on{color:#9de3c5!important;border-color:#568e78!important}
+.am-midi-panel#armixMidiManagerPanel .am-midi-btn.native-btn:hover:enabled{filter:brightness(1.13)!important}
+.am-midi-panel#armixMidiManagerPanel .am-midi-btn.native-btn:active:enabled{background:linear-gradient(145deg,#282e33,#42494f)!important;box-shadow:inset 0 3px 9px #000b,0 1px #a3a8aa33!important;filter:none!important}
+.am-midi-panel#armixMidiManagerPanel .am-midi-btn.native-btn:disabled{opacity:1!important;color:#929a9e!important;background:linear-gradient(145deg,#41474b,#2b3034)!important;box-shadow:inset 0 1px #ffffff19,inset 0 -2px #1a1e21,0 1px 1px #0006!important;cursor:default!important}
+.am-midi-panel#armixMidiManagerPanel .am-midi-btn.native-btn.on:disabled{color:#9bd0b8!important;border-color:#527a68!important}
+.am-midi-panel#armixMidiManagerPanel .am-midi-btn.native-btn:focus-visible{outline:1px solid #ffc16e!important;outline-offset:-3px!important}
+.am-midi-bank-nav{display:flex;align-items:center;gap:4px;flex:none}
+.am-midi-bank-nav .am-midi-hint{flex:none;min-width:36px;text-align:center;white-space:nowrap;color:#c3cdcf;font-variant-numeric:tabular-nums}
+.am-midi-panel#armixMidiManagerPanel .am-midi-bank-nav .am-midi-btn.native-btn[aria-label$="bank"]{min-width:26px!important;width:26px;padding:0!important;font-size:13px!important}
+@media(prefers-reduced-motion:reduce){.am-midi-panel#armixMidiManagerPanel .am-midi-btn.native-btn{transition:none!important}}
+.am-midi-select,.am-midi-search{height:25px;min-width:0;flex:1;padding:0 7px;border:1px solid #515b60;border-radius:3px;background:#10191e;color:#d8e4e6;font:inherit;box-shadow:inset 0 2px 3px #060d13aa,0 1px #ffffff12}
+.am-midi-select{color-scheme:dark}
+select.am-midi-select,#armixMidiLearn select.am-midi-quick-device{
+ appearance:none;padding-right:23px!important;
+ background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23b9c7cd' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E")!important;
+ background-repeat:no-repeat!important;background-position:right 6px center!important;background-size:14px 14px!important;
+}
+.am-midi-bank-nav .am-midi-btn.native-btn[aria-label$="bank"]{display:inline-flex!important;align-items:center!important;justify-content:center!important}
+.am-midi-bank-nav svg{display:block;width:14px;height:14px;flex:none;pointer-events:none}
+html[data-armix-midi-window=true],html[data-armix-midi-window=true] body{margin:0;width:100%;height:100%;overflow:hidden;background:#282b2e}
+html[data-armix-midi-window=true] .am-midi-panel{width:100%;height:100dvh;max-height:none;border-radius:5px;box-shadow:none}
+html[data-armix-midi-window=true] .am-midi-registry{min-height:92px}
+html[data-armix-midi-window=true] .am-midi-table-wrap{flex:1;max-height:none}
+.am-midi-device-status{display:flex;align-items:center;gap:5px;color:#a1b5bf;white-space:nowrap;min-width:76px}
+.am-midi-device-status::before{content:"";width:7px;height:7px;flex:none;border-radius:50%;background:#4b5960;box-shadow:inset 0 1px 2px #111b22,0 0 0 1px #10191e}
+.am-midi-device-status[data-ready=true]{color:#9cddbc}
+.am-midi-device-status[data-ready=true]::before{background:#63c58a;box-shadow:0 0 0 1px #183f32}
+.am-midi-notice{min-height:29px;padding:5px 8px;display:flex;align-items:center;background:#0b1a22;border:1px solid #46606e;border-radius:2px;box-shadow:inset 0 2px 4px #0008,0 1px #ffffff12;color:#b9d5df;font:11px/1.35 "Segoe UI",Arial,sans-serif}
+.am-midi-panel[data-phase=armed] .am-midi-notice{border-color:#5d9eac;color:#a6edf0}
+.am-midi-panel[data-phase=pending] .am-midi-notice{color:#e1c487}
+.am-midi-registry{display:flex;flex:1 1 auto;flex-direction:column;min-height:92px;padding:6px 10px 7px;gap:4px;background:var(--midi-brush),#282d30}
+.am-midi-tools{height:25px;flex:none}
+.am-midi-section-label{margin-right:3px}
+.am-midi-count,.am-midi-hint{color:var(--midi-dim);white-space:nowrap;font-size:10px}
+.am-midi-table-wrap{overflow:auto;min-height:48px;max-height:264px;border:1px solid #505b61;border-radius:3px;background:#151e23;box-shadow:inset 0 2px 4px #0007;scrollbar-width:thin}
+.am-midi-table{width:100%;border-collapse:collapse;table-layout:fixed;text-align:left;font:inherit}
+.am-midi-table th{position:sticky;top:0;z-index:1;background:linear-gradient(#3b4247,#2b3338);color:#d0d7da;font-weight:500;font-size:10px;padding:5px 7px;border-bottom:1px solid #101e26;border-right:1px solid #22323d;box-shadow:inset 0 1px #ffffff12}
+.am-midi-table th:nth-child(1){width:24%}.am-midi-table th:nth-child(2){width:35%}.am-midi-table th:nth-child(3){width:16%}.am-midi-table th:nth-child(4){width:25%}
+.am-midi-table td{height:24px;padding:3px 7px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-bottom:1px solid #30434d;border-right:1px solid #263944}
+.am-midi-table th:last-child,.am-midi-table td:last-child{border-right:0}
+.am-midi-table td:first-child{font-family:Consolas,"Segoe UI",monospace;color:#b7d3df}
+.am-midi-table tr:nth-child(even){background:#1d282e}
+.am-midi-table tbody tr:hover{background:#263f4b;cursor:pointer}
+.am-midi-table tr[data-selected=true]{background:#354b50;box-shadow:inset 2px 0 #83c9c4}
+.am-midi-table td[data-state=Active]{color:#98d5af}
+.am-midi-table td[data-state="Waiting for pickup"]{color:#e3c285}
+.am-midi-table td[data-state=Disconnected],.am-midi-table td[data-state="Target unavailable"]{color:#b6a99f}
+.am-midi-foot{min-height:34px;flex:none;padding:4px 10px;background:var(--midi-brush),#303538;border-top:1px solid #62696d;box-shadow:inset 0 -1px #15191c}
+.am-midi-hint{flex:1;overflow:hidden;text-overflow:ellipsis}
+.am-midi-panel :is(button,input,select,tr):focus-visible{outline:1px solid var(--armix-floating-action-focus,#9bdde9);outline-offset:-2px}
+.am-midi-head:active{cursor:grabbing}
+.am-midi-panel .am-midi-head .am-midi-close:focus-visible{outline-offset:-3px!important}
+.am-midi-hint{white-space:normal;overflow-wrap:anywhere}
+.am-midi-foot .am-midi-hint{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.am-midi-panel input[type=checkbox]{accent-color:#86c7ba}
+@media(max-height:360px){.am-midi-panel{overflow:auto}.am-midi-bay{flex:none;overflow:visible}.am-midi-registry{flex:none}}
+@media(max-width:420px){
+ .am-midi-caption-tag{display:none}.am-midi-bay,.am-midi-registry,.am-midi-foot{padding-left:6px;padding-right:6px}
+ .am-midi-device-row,.am-midi-learn,.am-midi-tools,.am-midi-foot{gap:4px}
+ .am-midi-device-row,.am-midi-learn{flex-wrap:wrap}
+ .am-midi-device-row .am-midi-select,.am-midi-learn .am-midi-select{flex-basis:100px}
+ .am-midi-response input[type=number]{flex-basis:44px;width:44px}
+ .am-midi-legend{width:36px;font-size:8px}.am-midi-section-label{font-size:8px;margin-right:0}
+  .am-midi-panel#armixMidiManagerPanel .am-midi-btn.native-btn{min-width:48px;font-size:10px!important;padding-inline:5px!important}
+ .am-midi-bank-nav{margin-left:auto}
+ .am-midi-device-status{min-width:0;max-width:70px;overflow:hidden;text-overflow:ellipsis}
+ .am-midi-table th,.am-midi-table td{padding-left:4px;padding-right:4px}
+}
+
+.am-midi-panel [hidden]{display:none!important}
+
+/* Compact surface navigation; preserve existing manager width. */
+.am-midi-device-row [aria-label="Previous bank"],.am-midi-device-row [aria-label="Next bank"]{min-width:24px;width:24px;padding:0}
+.am-midi-device-row [aria-label="Banked surface"]{min-width:44px}
+
+.am-midi-device-row[hidden]{display:none}
+.am-midi-device-row [aria-label="Feedback-only MIDI channel"]{flex:none;width:72px}
+
+.am-midi-response input[type=number]{flex:none;width:54px;min-width:0;padding:0 4px;text-align:right}.am-midi-response label{display:flex;align-items:center;gap:4px;white-space:nowrap}.am-midi-response [aria-label="Invert MIDI response"]{margin:0}.am-midi-response button{margin-left:auto}

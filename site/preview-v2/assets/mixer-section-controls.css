@@ -178,7 +178,7 @@
  /* Keyboard-accessible range, but never browser click-to-seek. */
  cursor:ns-resize;writing-mode:vertical-lr;direction:rtl;pointer-events:none;
 }
-.console-body .strip .gain-dial:focus-within{
+.console-body .strip .gain-dial:has(:focus-visible){
  outline:8px solid #8ebdcb18;outline-offset:-2px;
 }
 .console-body .strip .gain-dial:has(input:disabled){opacity:.55;cursor:not-allowed}

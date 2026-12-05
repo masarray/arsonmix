@@ -94,6 +94,9 @@ struct ChannelEditResult final {
     bool ok() const noexcept {return fault==ChannelEditFault::none;}
 };
 
+// CONTROL transaction phase for a bounded, deferred local retirement.
+enum class RetirementCommitMode : std::uint8_t { synchronous, begin, resume };
+
 struct WireChange final {
     enum class Kind : std::uint8_t {connect,remove,retarget,routeOnly,setTap};
     Kind kind=Kind::connect;
@@ -109,6 +112,9 @@ public:
     std::uint64_t revision() const noexcept {return revision_;}
     // Separate persistence hint: live controls must NOT invalidate graph/ACK identity.
     std::uint64_t liveStateRevision() const noexcept {return liveStateRevision_;}
+    // The accepted graph request owns source patches; autosave needs a
+    // persistence hint without invalidating PCM topology identity.
+    void rememberLiveSourceChange() noexcept {++liveStateRevision_;}
     std::size_t size() const noexcept {return channels_.size();}
     const std::vector<ChannelStripDefinition>& channels() const noexcept {return channels_;}
     const ChannelStripDefinition* find(ChannelId id) const noexcept {

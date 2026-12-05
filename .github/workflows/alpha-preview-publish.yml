@@ -8,7 +8,7 @@ on:
       release_tag:
         type: string
         required: true
-        description: Approved immutable alpha tag
+        description: Approved immutable Windows prerelease tag
       expected_sha:
         type: string
         required: true
@@ -26,7 +26,7 @@ jobs:
     name: Windows x64 build and independently verify preview
     if: github.repository == 'masarray/arsonmix'
     runs-on: windows-2022
-    timeout-minutes: 60
+    timeout-minutes: ${{ inputs.release_tag == 'v0.5.0-beta.1' && 75 || 60 }}
     steps:
       - name: Checkout exact candidate source
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -46,11 +46,27 @@ jobs:
           if ($tag -ne $env:RELEASE_TAG -or $env:EXPECTED_SHA -notmatch '^[0-9a-f]{40}$') {
             throw "Release controller tag/SHA does not match branch and verified inputs"
           }
+          $isM9Beta = $tag -ceq 'v0.5.0-beta.1'
           if ($env:GITHUB_REF_NAME -ne "releases/alpha/$tag" -or
-              $tag -notmatch '^v([0-9]+\.[0-9]+\.[0-9]+)-alpha\.[0-9]+$') {
-            throw "Release must use releases/alpha/vX.Y.Z-alpha.N"
+              (-not $isM9Beta -and $tag -cnotmatch '^v([0-9]+\.[0-9]+\.[0-9]+)-alpha\.[0-9]+$')) {
+            throw "Release must use its exact protected prerelease branch"
           }
-          $version = $Matches[1]
+          $version = if ($isM9Beta) { '0.5.0' } else { $Matches[1] }
+          if ($isM9Beta) {
+            $rc = '1da5c586e05a8efad5913b85e76fbaecf50b8dba'
+            git merge-base --is-ancestor $rc $env:EXPECTED_SHA
+            if ($LASTEXITCODE -ne 0) { throw 'Public Beta must contain the owner-tested RC' }
+            # Public plumbing may change, but not a single native/GUI runtime source
+            # after RC acceptance. Enforce this before allocating the compile.
+            $changed = @(git diff --name-only $rc $env:EXPECTED_SHA)
+            if ($LASTEXITCODE -ne 0) { throw 'Cannot compare public source to owner RC' }
+            foreach ($path in $changed) {
+              if ($path -cnotmatch '^(?:\.github/workflows/|cmake/|scripts/|tests/|docs/|CMakeLists\.txt$|site/downloads\.js$|installer/ArSonMix\.iss$)') {
+                throw "Public Beta changes accepted RC scope: $path"
+              }
+            }
+            "ARMIX_M9_PUBLIC_BETA=1" >> $env:GITHUB_ENV
+          }
           $cmake = Get-Content -LiteralPath CMakeLists.txt -Raw -Encoding UTF8
           if (-not $cmake.Contains("project(ARMixConsole VERSION $version LANGUAGES")) {
             throw "Pre-release version does not match native product version"
@@ -117,7 +133,35 @@ jobs:
           nuget install Microsoft.Web.WebView2 -Version 1.0.3485.44 -OutputDirectory .deps -NonInteractive
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Checkout pinned AntiVals full source (M9 only)
+        if: env.ARMIX_M9_PUBLIC_BETA == '1'
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: masarray/antivals
+          ref: 91fc3db70b5ba1d628a1979965f3864937f241d0
+          path: av-source
+          persist-credentials: false
+      - name: Checkout exact owner FIELD GUI reference for same-runner comparison
+        if: env.ARMIX_M9_PUBLIC_BETA == '1'
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: d25ac4856387c819454c7d83ec05dd455aae9821
+          path: m9-field-gui-reference
+          persist-credentials: false
+      - name: Assemble pinned M9 assets and verify owner-approved GUI before compiling
+        if: env.ARMIX_M9_PUBLIC_BETA == '1'
+        shell: pwsh
+        run: |
+          npm install --prefix av-assets --no-save --ignore-scripts @resvg/resvg-js@2.6.2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python av-source/tools/build_ui_assets.py av-source/assets/ui/AntiVals-ui.svg av-ui
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node av-source/tools/rasterize_ui.cjs av-ui av-assets
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -C cmake/M9BetaQualificationCache.cmake -DBUILD_TESTING=ON "-DARMIX_RELEASE_TAG=$env:ARMIX_RELEASE_TAG" "-DARMIX_M9_GUI_REFERENCE_SOURCE=$PWD/m9-field-gui-reference" "-DJUCE_ROOT=$PWD/third_party/JUCE" "-DJUCE_WEBVIEW2_PACKAGE_LOCATION=$PWD/.deps" "-DANTIVALS_ROOT=$PWD/av-source" "-DANTIVALS_UI_DIR=$PWD/av-ui"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Configure release application
+        if: env.ARMIX_M9_PUBLIC_BETA != '1'
         shell: pwsh
         run: |
           cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DJUCE_ROOT="$env:GITHUB_WORKSPACE/third_party/JUCE" -DBUILD_TESTING=OFF -DJUCE_WEBVIEW2_PACKAGE_LOCATION="$env:GITHUB_WORKSPACE/.deps" -DARMIX_RELEASE_TAG="$env:ARMIX_RELEASE_TAG" -DARMIX_IMMERSIB_RELEASE_CANDIDATE=ON -DARMIX_SONKU_APPROVED_P99_MAIN=ON
@@ -137,6 +181,15 @@ jobs:
         shell: pwsh
         run: |
           cmake --build build --config Release --parallel 2 --target ARMixConsole
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify public M9 native test suite
+        if: env.ARMIX_M9_PUBLIC_BETA == '1'
+        shell: pwsh
+        run: |
+          cmake --build build --config Release --parallel 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ctest --test-dir build -C Release --output-on-failure --no-tests=error
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Package exact-SHA portable native mixer
@@ -168,11 +221,32 @@ jobs:
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
 
+      - name: Stage pinned M9 corresponding source and AntiVals license
+        if: env.ARMIX_M9_PUBLIC_BETA == '1'
+        shell: pwsh
+        run: |
+          python scripts/release_trust_manifest.py create-m9-source --directory dist --platform windows --tag $env:ARMIX_RELEASE_TAG --sha $env:GITHUB_SHA
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item -LiteralPath av-source/LICENSE -Destination dist/AntiVals-LICENSE.txt
+
       - name: Build, install, upgrade and uninstall exact verified Windows installer
         shell: pwsh
         run: |
           & ./scripts/build_verify_windows_installer.ps1 -OutputDir dist -InstallerOutput installer-output -IncludePortableUpdater
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Qualify real M9 public installer migration and rollback
+        if: env.ARMIX_M9_PUBLIC_BETA == '1'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          $result = @(./scripts/test_two_genuine_inno_releases_windows.ps1 -M9Beta -CandidateInstaller installer-output/ArSonMix-Windows-x64-Setup-Preview.exe -CandidateSource $env:GITHUB_SHA 6>&1 | ForEach-Object { [string]$_ })
+          $result | Write-Host
+          if ($result -notcontains 'M9_GENUINE_34_UPGRADE_PASS' -or $result -notcontains 'M9_GENUINE_34_ROLLBACK_PASS') {
+            throw 'Public Beta installer migration or rollback evidence missing'
+          }
 
       - name: Create release assets with checksums
         shell: pwsh
@@ -191,6 +265,9 @@ jobs:
           Compress-Archive -LiteralPath $releasedExe -DestinationPath $releasedZip -CompressionLevel Fastest
           python scripts/verify_release_setup_zip.py --exe $releasedExe --zip $releasedZip
           if ($LASTEXITCODE -ne 0) { throw "Installer ZIP failed byte-for-byte verification" }
+          if ($env:ARMIX_M9_PUBLIC_BETA -ceq '1') {
+            Copy-Item -LiteralPath dist/CORRESPONDING_SOURCE.json -Destination release/CORRESPONDING_SOURCE.json
+          }
           Compress-Archive -Path 'dist/*' -DestinationPath "release/ArSonMix-$tag-Windows-x64-Portable.zip" -CompressionLevel Fastest
           # Compare actual public ZIP (not only the temporary audit ZIP) to
           # every verified distribution file, including nested VST3 resources.
@@ -253,7 +330,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-alpha\.[0-9]+$ ]]
+          [[ "$RELEASE_TAG" == "v0.5.0-beta.1" || "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-alpha\.[0-9]+$ ]]
           test "$GITHUB_SHA" = "$SOURCE_SHA"
           test "$GITHUB_REF" = "refs/heads/releases/alpha/$RELEASE_TAG"
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
@@ -284,7 +361,9 @@ jobs:
             throw "Release $tag already exists; never replace immutable published assets"
           }
           $assets = @(Get-ChildItem -LiteralPath release -File | Sort-Object Name | ForEach-Object FullName)
-          if ($assets.Count -ne 8) { throw "Unexpected release asset count: $($assets.Count)" }
+          $isM9Beta = $tag -ceq 'v0.5.0-beta.1'
+          $expectedCount = if ($isM9Beta) { 9 } else { 8 }
+          if ($assets.Count -ne $expectedCount) { throw "Unexpected release asset count: $($assets.Count)" }
           $remote = & git ls-remote origin "refs/heads/$env:GITHUB_REF_NAME"
           if ($LASTEXITCODE -ne 0 -or -not $remote -or ($remote -split '\s+')[0] -ne $env:GITHUB_SHA) {
             throw "Release branch advanced during qualification; stale promotion rejected"
@@ -293,7 +372,8 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or $existingTag) { throw "Release tag already exists or cannot be verified" }
           # The owner dispatcher requires current main before scheduling.
           # Subsequent development can continue while this pinned SHA builds.
-          & gh release create $tag @assets --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title "ArSonMix $tag — Alpha Preview" --notes-file "docs/releases/$tag.md" --prerelease --latest=false --draft
+          $stage = if ($isM9Beta) { 'Public Beta' } else { 'Alpha Preview' }
+          & gh release create $tag @assets --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title "ArSonMix $tag — $stage" --notes-file "docs/releases/$tag.md" --prerelease --latest=false --draft
           if ($LASTEXITCODE -ne 0) { throw "GitHub Release draft upload failed" }
           python3 scripts/release_trust_manifest.py verify-upload --directory release --platform windows --tag $tag --sha $env:SOURCE_SHA
           if ($LASTEXITCODE -ne 0) { throw "Draft asset integrity check failed; draft retained" }

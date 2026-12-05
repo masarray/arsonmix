@@ -65,13 +65,31 @@ inline juce::var snapshot (const juce::var& live,
 
     auto dev = std::make_unique<juce::DynamicObject>();
     dev->setProperty ("epoch", decimal (deviceGeneration (live)));
-    dev->setProperty ("backend", manager.getCurrentAudioDeviceType());
+    const bool readbackBlocked=bool(live.getProperty("driverReadbackStale",false));
+    root->setProperty("driverReadbackStale",readbackBlocked);
+    dev->setProperty ("backend", readbackBlocked?live.getProperty("driver",{}).toString():
+                                             manager.getCurrentAudioDeviceType());
     dev->setProperty ("captureDevice", live.getProperty ("inputDevice", juce::var ("")));
     dev->setProperty ("playbackDevice", live.getProperty ("outputDevice", juce::var ("")));
     juce::Array<juce::var> enabledInputs, enabledOutputs;
     juce::var inputs (juce::Array<juce::var>{}), outputs (juce::Array<juce::var>{});
-    auto* active = manager.getCurrentAudioDevice(); // JUCE AudioIODevice getters are not const-qualified
+    auto* active = readbackBlocked?nullptr:manager.getCurrentAudioDevice();
     const bool direct = ! static_cast<bool> (live.getProperty ("adaptiveClockActive", false));
+    if(readbackBlocked&&direct&&bool(live.getProperty("driverReadbackCached",false))){
+        // Prior accepted identity for graph presentation, NOT fresh proof.
+        const auto labels=[&](const char* key){
+            juce::StringArray result;
+            const auto value=live.getProperty(key,{});
+            if(const auto* rows=value.getArray())for(const auto& row:*rows)
+                result.add(row.toString());
+            return result;
+        };
+        juce::BigInteger inMask,outMask;
+        inMask.parseString(live.getProperty("activeInputMaskHex",{}).toString(),16);
+        outMask.parseString(live.getProperty("activeOutputMaskHex",{}).toString(),16);
+        inputs=realDevicePorts(labels("cachedDriverInputNames"),inMask,"in:",enabledInputs);
+        outputs=realDevicePorts(labels("cachedDriverOutputNames"),outMask,"out:",enabledOutputs);
+    }
     if (active != nullptr && active->isOpen())
     {
         outputs = realDevicePorts (active->getOutputChannelNames(),
@@ -84,10 +102,12 @@ inline juce::var snapshot (const juce::var& live,
     dev->setProperty ("outputEndpoints", outputs);
     dev->setProperty ("enabledInputs", juce::var (enabledInputs));
     dev->setProperty ("enabledOutputs", juce::var (enabledOutputs));
-    dev->setProperty ("sampleRate", active != nullptr && active->isOpen()
-                                          ? active->getCurrentSampleRate() : 0.0);
-    dev->setProperty ("bufferFrames", active != nullptr && active->isOpen()
-                                           ? active->getCurrentBufferSizeSamples() : 0);
+    const bool cachedFormat=readbackBlocked&&direct&&
+        bool(live.getProperty("driverReadbackCached",false))&&!enabledOutputs.isEmpty();
+    dev->setProperty ("sampleRate", cachedFormat?static_cast<double>(live.getProperty("rate",0)):
+                         active != nullptr && active->isOpen()?active->getCurrentSampleRate():0.0);
+    dev->setProperty ("bufferFrames", cachedFormat?static_cast<int>(live.getProperty("buffer",0)):
+                         active != nullptr && active->isOpen()?active->getCurrentBufferSizeSamples():0);
     dev->setProperty ("outputArmed", primaryOutputArmed);
     root->setProperty ("device", juce::var (dev.release()));
 

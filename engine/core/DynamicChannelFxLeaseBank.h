@@ -5,6 +5,9 @@
 #include "../builtin_fx/AutoDuckerProcessor.h"
 #include "LiveChannelFxGraph.h"
 #include "../builtin_fx/ChannelHarmonyProcessor.h"
+#if defined(ARMIX_NATIVE_ANTIVALS_CANDIDATE)
+#include "../builtin_fx/AntiValsProcessor.h"
+#endif
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -76,6 +79,7 @@ public:
         if(lane<0||lane>=FxGraph::fxSlots||!nativeId.value)return false;
         Assignment staged;
         staged.id=nativeId;staged.format=format;
+        staged.rackBypassed=std::make_shared<std::atomic<bool>>(prior.rackBypassed(lane));
         for(int slot=0;slot<prior.insertsOn(lane);++slot){
             const auto& token=prior.insertInstanceId(lane,slot);
             if(token.isEmpty())return false;
@@ -151,6 +155,10 @@ public:
                 if(auto* harmony=dynamic_cast<armix::builtin_fx::ChannelHarmonyProcessor*>(
                         owner->processor.get()))
                     candidate.musicGuides_.push_back({b.id,harmony});
+#if defined(ARMIX_NATIVE_ANTIVALS_CANDIDATE)
+                if(auto* av=dynamic_cast<armix::builtin_fx::AntiValsProcessor*>(owner->processor.get()))
+                    candidate.antiValsGuides_.push_back({b.id,av});
+#endif
             }
             candidate.rows_.push_back(std::move(row));
         }
@@ -466,6 +474,25 @@ public:
         return prepare(epoch,revision,list,destination,prior.external_);
     }
 
+    // Replace one exact prepared owner without changing roster, catalog IDs,
+    // rack gate or any other processor identity. CONTROL only.
+    static Fault replacePreparedOwner(std::uint64_t epoch,std::uint64_t revision,
+            const DynamicChannelFxLeaseBank& prior,ChannelId target,std::size_t slot,
+            const Lease& expected,Lease replacement,DynamicChannelFxLeaseBank& destination) {
+        if(!epoch||epoch!=prior.epoch_||revision<=prior.revision_)return Fault::invalidEpoch;
+        const auto* old=prior.ownerForControl(target,slot);
+        if(!old||!*old||*old!=expected||!replacement||replacement==expected||
+           replacement->instanceId!=expected->instanceId||replacement->catalogId!=expected->catalogId)
+            return Fault::staleInstance;
+        std::vector<Assignment> list;list.reserve(prior.rows_.size());
+        for(const auto& row:prior.rows_){
+            Assignment a;a.id=row.id;a.format=row.format;a.rackBypassed=row.rackBypassed;
+            for(std::size_t i=0;i<row.count;++i)a.inserts.push_back(row.id==target&&i==slot?replacement:row.owners[i]);
+            list.push_back(std::move(a));
+        }
+        return prepare(epoch,revision,list,destination,prior.external_);
+    }
+
     // Replace just one rack. All unrelated leases and gates retain identity;
     // target gate is new so a failed publication cannot mutate old bypass.
     static Fault replaceOwnedRack(std::uint64_t epoch,std::uint64_t revision,
@@ -524,6 +551,9 @@ public:
         DynamicChannelFxLeaseBank candidate;
         candidate.epoch_=prior.epoch_;candidate.revision_=nextRevision;
         candidate.rows_=prior.rows_;candidate.musicGuides_=prior.musicGuides_;
+#if defined(ARMIX_NATIVE_ANTIVALS_CANDIDATE)
+        candidate.antiValsGuides_=prior.antiValsGuides_;
+#endif
         candidate.external_=prior.external_;candidate.globalRackOverride_=prior.globalRackOverride_;
         for(auto& row:candidate.rows_)if(row.id==target)
             for(auto& route:row.duckerRoutes)if(route.slot==slot){
@@ -535,7 +565,13 @@ public:
     // Process each M4 VST exactly once at its target ChannelId. CPU work is
     // proportional to that node's FX rack, not every Channel in the session.
     // Call only on the native audio thread after epoch/revision graph admission.
-    void operator()(ChannelId id,float* left,float* right,int frames) const noexcept {
+    static void renderForRole(void* context,ChannelId id,float* left,float* right,
+                              int frames,ChannelRole role) noexcept {
+        (*static_cast<DynamicChannelFxLeaseBank*>(context))(id,left,right,frames,
+            role==ChannelRole::input||role==ChannelRole::group||role==ChannelRole::main);
+    }
+    void operator()(ChannelId id,float* left,float* right,int frames,
+                    bool serialFaultDry=false) const noexcept {
         if(!left||!right||left==right||frames<=0)return;
         const Row* row=find(id);
         if(external_.id.value && external_.id==id && external_.render) {
@@ -550,8 +586,8 @@ public:
                 if(route<row->duckerRoutes.size()&&row->duckerRoutes[route].slot==i){
                     const auto& s=row->duckerRoutes[route++].settings;
                     const armix::builtin_fx::AutoDuckerSelectionScope selection({s.sources.data(),s.count});
-                    row->raw[i]->render(left,right,frames,rackOff);
-                }else row->raw[i]->render(left,right,frames,rackOff);
+                    row->raw[i]->render(left,right,frames,rackOff,serialFaultDry);
+                }else row->raw[i]->render(left,right,frames,rackOff,serialFaultDry);
             }
         }
         // Post-FX / pre-fader PCM tap of the selected OTHER ChannelId.
@@ -561,6 +597,11 @@ public:
             if(guide.target!=id && guide.processor &&
                guide.processor->musicSourceChannel()==id.value)
                 guide.processor->observeMusicTrack(left,right,frames);
+#if defined(ARMIX_NATIVE_ANTIVALS_CANDIDATE)
+        for(const auto& guide:antiValsGuides_)
+            if(guide.target!=id&&guide.processor&&guide.processor->musicSourceChannel()==id.value)
+                guide.processor->observeMusicTrack(id.value,left,right,frames);
+#endif
     }
 
 private:
@@ -571,6 +612,10 @@ private:
         ChannelId target{};
         armix::builtin_fx::ChannelHarmonyProcessor* processor=nullptr;
     };
+#if defined(ARMIX_NATIVE_ANTIVALS_CANDIDATE)
+    struct AntiValsGuideTarget final {ChannelId target{};armix::builtin_fx::AntiValsProcessor* processor=nullptr;};
+    std::vector<AntiValsGuideTarget> antiValsGuides_{};
+#endif
     struct DuckerRoute final {std::size_t slot=0;armix::builtin_fx::AutoDuckerProcessor::Settings settings{};};
     struct Row final {
         ChannelId id{};

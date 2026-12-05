@@ -121,7 +121,7 @@ test("G-MV21 NEEDS_REMAP native inventory refresh restores reuse-pins recovery",
  const state=vm.setupAck(begin.state,{requestId:"needs-remap",
    ok:false,state:"NEEDS_REMAP",error:"NEEDS_REMAP: Confirm physical pins",
    canReusePins:true,active:newActive});
- assert.equal(state.phase,"REJECTED");
+ assert.equal(state.phase,"NEEDS_REMAP");
  assert.equal(state.remapGeneration,42);
  assert.equal(vm.setupPresentation(f.inventory,f.draft,state).canReusePins,false,
    "stale old endpoint generation cannot authorize a remap");
@@ -420,7 +420,7 @@ test("MV-19 invalid read-model and malformed device identity cannot mutate hardw
   const noLease=at("if(!lease)");
   const fence=at("lastNativeLifecycleLease=lease");
   const setup=at("deviceVM.setupReadback(deviceState,next)");
-  const hardware=at("updateHardwarePanel(next)");
+  const hardware=at("updateHardwarePanel(next,false)");
   const paint=at("paintExternalReadback(next)");
   const wirePaint=at("scope?.syncNativeWireGains?.([])");
   assert.ok(selector<invalid&&invalid<lease&&lease<noLease&&
@@ -554,6 +554,12 @@ test("P0 approved Audio I/O latency shows real driver frames, never a fake loopb
   assert.equal(ready.line,"Input 5.00 ms · Output 7.50 ms · Buffer 5.33 ms · FX/PDC 2.00 ms");
   assert.equal(ready.driverIoHintMs,12.5);
   assert.equal(ready.estimatedTotalMs,14.5);
+  assert.equal(ready.estimatedLatestMs,null);
+  const liveFirst=vm.setupLatencyReadback({...active,driverInputLatencyFrames:136,
+    driverOutputLatencyFrames:168,hostFxLatencyFrames:0,hostFxLatestLatencyFrames:5708});
+  assert.equal(liveFirst.estimatedTotalMs,304/48);
+  assert.equal(liveFirst.estimatedLatestMs,125.25);
+  assert.equal(liveFirst.latestFxMs,5708/48);
   assert.match(ready.note,/Estimated total I\/O 14.50 ms/);
   assert.equal(vm.setupLatencyReadback({...active,authorized:false}).ready,false);
   assert.equal(vm.setupLatencyReadback({...active,hostFxLatencyFrames:null}).estimatedTotalMs,null);
@@ -568,6 +574,8 @@ test("P0 approved Audio I/O latency shows real driver frames, never a fake loopb
     latencyClockScope:"INDEPENDENT_CLOCKS_NO_DIRECT_ROUNDTRIP_ESTIMATE"});
   assert.equal(separate.driverIoHintMs,null);
   assert.equal(separate.estimatedTotalMs,null);
+  assert.equal(vm.setupLatencyReadback({...active,hostFxLatestLatencyFrames:5708,
+    latencyClockScope:"INDEPENDENT_CLOCKS_NO_DIRECT_ROUNDTRIP_ESTIMATE"}).estimatedLatestMs,null);
   assert.equal(vm.setupLatencyReadback({...active,driverOutputLatencyFrames:-1}).outputMs,null);
   assert.equal(vm.setupLatencyReadback({...active,driverInputLatencyFrames:0}).inputMs,0);
   const bridge=readFileSync("web/approved-native-bridge.js","utf8");
@@ -576,7 +584,7 @@ test("P0 approved Audio I/O latency shows real driver frames, never a fake loopb
   assert.match(bridge,/Electrical round-trip requires physical loopback calibration/);
   const host=readFileSync("src/Main.cpp","utf8");
   for(const key of ["driverInputLatencyFrames","driverOutputLatencyFrames",
-                    "hostFxLatencyFrames","latencyClockScope","latencyProvenance"])
+                    "hostFxLatencyFrames","hostFxLatestLatencyFrames","latencyClockScope","latencyProvenance"])
     assert.ok(host.includes("setProperty(\""+key+"\""));
 });
 
@@ -812,6 +820,22 @@ test("Bus remap choices preserve masks and reservations, allow live drafts, requ
  assert.equal(vm.patchMatrix({...snap,device:{...d,outputArmed:true}},"output").rows[0].editable,true);
 });
 
+test("Dormant logical MONITOR keeps its alias and leaves verified MAIN editable",()=>{
+ const d={epoch:"41",backend:"ASIO",enabledOutputs:[0,1,2,3],
+   outputEndpoints:[0,1,2,3].map(port=>({port,active:true,label:"Out "+port}))};
+ const raw={physicalBusPatchSupported:true,physicalBusOutputObserved:true,
+   physicalMainOutputs:[0,1],physicalMonitorOutputs:[],externalOutputs:[],
+   mixerSession:{authority:"CHANNEL_ID",deviceEpoch:"41"},
+   logicalOutputRegistry:{ports:[{id:"91",name:"Singer phones",bound:true,playback:"Old ASIO"}],
+     references:[{channelId:"17",portId:"91",role:"MONITOR",state:"NEEDS_REMAP"}]}};
+ const snap={device:d,raw,admitted:true,hardwareConfiguration:"exact",graph:{channels:[]}};
+ const rows=vm.patchMatrix(snap,"output").rows;
+ assert.equal(rows[0].editable,true);
+ assert.equal(rows[1].state,"Singer phones · Needs remap");
+ assert.deepEqual(rows[1].pair,[]);
+ assert.equal(rows[1].editable,false);
+});
+
 // #861 successor: proposed Windows capture pins are not installed pins.
 test("capture recovery preserves exact endpoint, rate, output mask and explicit Apply",()=>{
   const f=fixture(),a={...f.active,backend:"Windows Audio",captureDevice:"Microphone",playbackDevice:"Speakers",enabledInputs:[],inputNames:["Left","Right"]};
@@ -830,4 +854,62 @@ test("capture recovery preserves exact endpoint, rate, output mask and explicit 
   const bridge=readFileSync("web/approved-native-bridge.js","utf8");
   const action=bridge.slice(bridge.indexOf('querySelector("[data-audio-review-capture]").onclick'),bridge.indexOf('querySelector("[data-audio-apply]").onclick'));
   assert.match(action,/captureRecoveryDraft/);assert.doesNotMatch(action,/sendDeviceApply\(/);
+});
+
+test("P0 unknown ASIO4ALL MAIN remains a connected-device mapping operation",()=>{
+  const f=fixture();
+  const active={...f.active,deviceGeneration:42,outputNames:["HD Audio output 1","HD Audio output 2"],
+    enabledOutputs:[0,1],mainOutputs:[]};
+  const inv={...f.inventory,active};
+  const begun=f.begin("hd-discovery");
+  const state=vm.setupAck(begun.state,{requestId:"hd-discovery",ok:false,state:"NEEDS_REMAP",
+    error:"NEEDS_REMAP: saved MAIN pair unavailable on the active playback pins",
+    canReusePins:false,active});
+  assert.equal(state.phase,"NEEDS_REMAP");
+  assert.equal(state.mainRemapGeneration,42);
+  assert.match(state.message,/Device connected.*MAIN needs mapping/);
+  assert.equal(state.pending,null);
+  const draft=vm.setupDraft(inv);
+  assert.equal(vm.setupRoutingReady(inv,draft,state),true);
+  assert.equal(vm.setupPresentation(inv,draft,state).canAssignMain,true);
+  const retry=vm.setupBegin(state,{inventory:inv,draft,requestId:"hd-main",assignMain:true});
+  assert.equal(retry.request.config.assignSelectedPlaybackPinsToMain,true);
+  assert.deepEqual(retry.request.config.enabledOutputs,[0,1]);
+  assert.equal(retry.request.expectedDeviceGeneration,42);
+  assert.equal(vm.setupClearResult(state).mainRemapGeneration,null);
+});
+
+test("P0 deferred Apply progress extends only its own pending transaction, never acknowledges it",()=>{
+  const f=fixture(),begun=f.begin("live-format");
+  const progress={requestId:"live-format"};
+  assert.strictEqual(vm.setupProgress(begun.state,{requestId:"stale"}),begun.state);
+  const pending=vm.setupProgress(begun.state,progress);
+  assert.equal(pending.phase,"APPLYING");
+  assert.equal(pending.pending.preparing,true);
+  assert.strictEqual(vm.setupProgress(pending,progress),pending);
+  const verifying=vm.setupAck(pending,f.ack("live-format"));
+  assert.equal(verifying.phase,"VERIFYING");
+  assert.strictEqual(vm.setupProgress(verifying,progress),verifying);
+  const expired=vm.setupTimeout(pending,"live-format");
+  assert.equal(expired.phase,"TIMEOUT");
+  assert.strictEqual(vm.setupProgress(expired,progress),expired);
+  assert.strictEqual(vm.setupAck(expired,f.ack("live-format")),expired);
+});
+
+test("confirmed driver stall preserves display but rejects Apply and stale hardware receipts",()=>{
+ const f=fixture(),active={...f.active,driverReadbackStale:true};
+ const inventory={...f.inventory,active},draft=vm.setupDraft(inventory);
+ assert.equal(vm.setupPresentation(inventory,draft).canApply,false);
+ assert.equal(vm.setupRoutingReady(inventory,draft),false);
+ assert.equal(vm.setupPinsApplied(inventory,draft),false);
+ assert.equal(vm.setupBegin(vm.setupInitial(),{inventory,draft,requestId:"stalled"}),null);
+ assert.match(vm.setupPresentation(inventory,draft).activeText,/Driver stalled/);
+ assert.match(vm.signalPathHint(active),/Hardware readback deferred/);
+ const begun=f.begin("stall-ack");
+ assert.notEqual(vm.setupAck(begun.state,f.ack("stall-ack",{active:{...f.ack("stall-ack").active,driverReadbackStale:true}})).phase,"VERIFYING");
+ const verifying=vm.setupAck(begun.state,f.ack("stall-ack"));
+ assert.equal(verifying.phase,"VERIFYING");
+ assert.strictEqual(vm.setupReadback(verifying,{...f.readback,raw:{...f.readback.raw,driverReadbackStale:true}}),verifying);
+ assert.equal(vm.setupReadback(verifying,f.readback).phase,"ACCEPTED");
+ assert.equal(vm.setupPresentation(f.inventory,f.draft).canApply,true);
 });
