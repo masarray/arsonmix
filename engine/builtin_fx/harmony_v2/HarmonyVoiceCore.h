@@ -96,6 +96,8 @@ public:
         // Harmony callers keep their original 40 ms history.
         if(shortAlignedShift&&(separateSum||(shortDelayMs!=24&&shortDelayMs!=10))){rate_=0.;return false;}
         shortAlignedShift_=shortAlignedShift;
+        fidelityShift_=shortAlignedShift&&shortDelayMs==24;
+        shiftAttack_=rate_>0.?float(-std::expm1(-1./(rate_*.0025))):1.f;
         delay_ = static_cast<std::size_t>(std::lround(rate_ * (shortAlignedShift?shortDelayMs*.001:.040)));
         smoothing_ = rate_ > 0. ? float(-std::expm1(-1. / (rate_ * .008))) : 0.f;
         time_ = 0;
@@ -247,7 +249,7 @@ public:
             // Detector snapshots already describe an older analysis window.
             // Do not delay their F0 a second time for live backing: verify
             // the actual grain-source timeline locally instead.
-            const float quality=(natural||guardedShift)?wetSource_.tick(mono_,time_,wetSourceIndex,wetDelay,hasRole&&!neutralShift?current.sourcePeriod:0.f,guardedShift):1.f;
+            const float quality=(natural||guardedShift)?wetSource_.tick(mono_,time_,wetSourceIndex,wetDelay,hasRole&&!neutralShift?current.sourcePeriod:0.f,guardedShift,guardedShift&&fidelityShift_):1.f;
             const float localPeriod=guardedShift?wetSource_.localPeriod():0.f;
             const float renderPeriod=localPeriod>0.f?localPeriod:current.sourcePeriod;
             const float renderF0=renderPeriod>0.f?float(rate_)/renderPeriod:0.f;
@@ -279,7 +281,9 @@ public:
                     true, true, true, admit, natural&&wetSource_.trusted()&&quality>.85f, true,
                     natural&&roleRatio_[role]>=1.5f, nullptr, false, false, true,
                     cfg.values.mode!=Mode::legacy,guardedShift);
-                approach(roleGain_[role], admit && v.ready ? 1.f : 0.f);
+                if(guardedShift&&fidelityShift_&&admit&&v.ready&&wetSource_.trusted())
+                    roleGain_[role]+=shiftAttack_*(1.f-roleGain_[role]);
+                else approach(roleGain_[role], admit && v.ready ? 1.f : 0.f);
                 // Do not amplify nearly empty overlap into an audible
                 // fragment. Existing coverage is continuous at its floor.
                 const float coverage = (shift||natural)?std::clamp(v.coverage,0.f,1.f):1.f;
@@ -375,7 +379,8 @@ private:
     std::array<float,2> lowState_{},highState_{};
     std::uint64_t time_ = 0;
     std::size_t delay_ = 0;
-    bool shortAlignedShift_=false;
+    bool shortAlignedShift_=false,fidelityShift_=false;
+    float shiftAttack_=1.f;
     double rate_ = 0.;
     float smoothing_ = 0.f, wet_ = 0.f, drive_ = 0.f, width_ = 0.f;
     float gain_ = 1.f, lower_ = 0.f, upper_ = 1.f;

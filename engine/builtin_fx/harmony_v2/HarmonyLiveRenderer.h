@@ -9,6 +9,8 @@ public:
     {
         phase_ = 0;
         usedHz_ = -1.f;
+        lastTrustedHz_=0.f;seedAge_=0;seedHold_=std::isfinite(rate)&&rate>0.?unsigned(std::lround(rate*.032)):0u;
+        fidelityShift_=shortAlignedShift&&shortDelayMs==24;
         voicing_=target_={};targetMotionHz_.fill(0.f);gesture_.reset();usedSequence_=0;separateSum_=separateSum;shortShift_=shortAlignedShift;
         ratioAlpha_=std::isfinite(rate)&&rate>0.?float(-std::expm1(-32./(rate*.010))):1.f;
         ready_ = core_.prepare(rate,separateSum,shortShift_,shortDelayMs);
@@ -69,7 +71,13 @@ public:
             }else {
                 // A missed/uncertain frame must not keep admitting new voiced grains.
                 // The original path is untouched; only OPTIC's opt-in shift uses confidence.
-                const float accepted=shortShift_&&detector_.confidence()<.69f?0.f:hz;
+                float accepted=shortShift_&&detector_.confidence()<.69f?0.f:hz;
+                if(fidelityShift_){
+                    // Retain only a bounded seed. The delayed-source guard must
+                    // independently prove periodicity before any new grain.
+                    if(accepted>0.f){lastTrustedHz_=accepted;seedAge_=0;}
+                    else if(seedAge_<seedHold_){seedAge_=std::min(seedHold_,seedAge_+32u);accepted=lastTrustedHz_;}
+                }
                 if(accepted!=usedHz_){usedHz_=accepted;voicing_=prepareVoicing(accepted,prepared_,rate_);}
             }
         }
@@ -84,7 +92,9 @@ private:
     std::array<float,3> targetMotionHz_{};
     unsigned usedSequence_=0;
     float ratioAlpha_=1.f;
-    bool separateSum_=true,shortShift_=false;
+    bool separateSum_=true,shortShift_=false,fidelityShift_=false;
+    float lastTrustedHz_=0.f;
+    unsigned seedAge_=0,seedHold_=0;
     double rate_ = 0.;
     float usedHz_ = -1.f;
     int phase_ = 0;

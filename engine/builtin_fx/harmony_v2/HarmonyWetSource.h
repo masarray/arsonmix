@@ -25,7 +25,7 @@ public:
     float localPeriod() const noexcept{return trusted_?localPeriod_:0.f;}
     template<std::size_t N>
     float tick(const std::array<float,N>& ring,std::uint64_t time,std::size_t center,
-               std::size_t delay,float period,bool adaptive=false) noexcept {
+               std::size_t delay,float period,bool adaptive=false,bool fidelity=false) noexcept {
         static_assert((N&(N-1))==0);
         if(!(period>=8.f&&period<=3200.f)||!std::isfinite(period)){
             target_=localPeriod_=0;trusted_=admit_=false;counter_=0;
@@ -61,14 +61,22 @@ public:
                         if(v>q){q=v;best=candidate;}
                     };
                     if(q<.995f){
+                        // On moving speech use the last locally proven period
+                        // as a second seed, but only within a narrow register.
+                        if(fidelity&&localPeriod_>=.80f*period&&localPeriod_<=1.20f*period){
+                            consider(localPeriod_);
+                            consider(localPeriod_*.97f);consider(localPeriod_*1.03f);
+                        }
                         for(float scale:{.97f,1.03f,.94f,1.06f,.90f,1.10f})
                             consider(period*scale);
+                        if(fidelity&&q<.86f){consider(period*.85f);consider(period*1.15f);consider(period*.80f);consider(period*1.20f);}
                         const float step=.015f*period;
                         const float a=score(best-step),b=score(best),c=score(best+step);
                         const float curvature=a-2*b+c;
                         if(curvature<-.00001f){
                             const float delta=std::clamp(.5f*(a-c)/curvature,-1.f,1.f);
-                            consider(std::clamp(best+delta*step,.9f*period,1.1f*period));
+                            const float extent=fidelity?.20f:.10f;
+                            consider(std::clamp(best+delta*step,(1.f-extent)*period,(1.f+extent)*period));
                         }
                     }
                     // 1 kHz local tracking, no extra lookahead; guard against
