@@ -50,6 +50,31 @@ def read_clip(source, raw):
     if len(data)<RATE or not all(math.isfinite(x) for x in data):
         raise RuntimeError("invalid corpus clip")
     return normalize(data,.5)
+def articulation(dry,wet):
+    # Diagnostic only: 20 ms log-band-energy contour, no F0 label or
+    # listener score. Downshift maps source 2–5 kHz into 1–2.5 kHz.
+    def bands(samples,low,high):
+        a=1-math.exp(-2*math.pi*low/RATE);b=1-math.exp(-2*math.pi*high/RATE)
+        l1=l2=h1=h2=0.;e=t=0.;out=[]
+        for j,x in enumerate(samples):
+            l1+=a*(x-l1);z=x-l1;l2+=a*(z-l2);z-=l2
+            h1+=b*(z-h1);h2+=b*(h1-h2)
+            e+=h2*h2;t+=x*x
+            if (j+1)%960==0:
+                out.append((e/960,t/960));e=t=0.
+        return out
+    x=bands(dry,2000,5000);y=bands(wet,1000,2500);z=bands(wet,2000,5000)
+    xg=max(1e-12,rms(dry)**2);yg=max(1e-12,rms(wet)**2)
+    pairs=[(10*math.log10(max(a/xg,1e-9)),10*math.log10(max(b/yg,1e-9))) for (a,t),(b,u) in zip(x,y) if t>1e-5]
+    if len(pairs)<3: raise RuntimeError("insufficient articulation frames")
+    mx=sum(a for a,b in pairs)/len(pairs);my=sum(b for a,b in pairs)/len(pairs)
+    xx=sum((a-mx)**2 for a,b in pairs);yy=sum((b-my)**2 for a,b in pairs)
+    corr=sum((a-mx)*(b-my) for a,b in pairs)/math.sqrt(max(xx*yy,1e-12))
+    rich=[(a,b) for (a,t),(b,u) in zip(x,y) if t>1e-5 and a/t>.025]
+    dips=sum(b/yg<a/xg*.0625 for a,b in rich)
+    presence=10*math.log10(max(1e-12,sum(a for a,t in z)/max(1e-12,sum(t for a,t in z))))
+    return [len(rich),dips,round(corr,6),round(presence,6)]
+
 def qualify_pairs(rows,evidence):
     by={(r[0],r[1],r[2]):r[3:] for r in rows}
     failures=[]
@@ -73,6 +98,7 @@ def main():
     continuity=[]
     wave_speech=[]
     wide_rows=[]
+    articulation_rows=[]
     if not shutil.which('ffmpeg'):
         raise RuntimeError('FFmpeg is required only for offline corpus conversion')
     work = pathlib.Path(work)
@@ -125,6 +151,10 @@ def main():
                 if len(pcm)!=len(dry) or not all(math.isfinite(x) for x in pcm):
                     raise RuntimeError("invalid rendered audio")
                 out.writerow([name,digest,*row[1:]]);f.flush()
+                if i==12 and name in SPEECH:
+                    metrics=articulation(dry,pcm)
+                    articulation_rows.append([name,p,*metrics])
+                    print("articulation",name,p,*metrics,flush=True)
                 print(name+","+lines[0],flush=True)
                 if i in (0,1,12):
                     if len(lines)!=3:
@@ -163,6 +193,8 @@ def main():
             for k,(preset,profile,pcm) in enumerate(recordings):
                 file=f"{stem}-{k+1:02d}.wav";write_wav(evidence/file,pcm,target/rms(pcm))
                 mapping.writerow([file,name,preset,profile])
+    with (evidence/"articulation.csv").open("w",newline="",encoding="utf-8") as f:
+        w=csv.writer(f);w.writerow(["clip","profile","highband_rich_frames","mapped_energy_dips_below_minus12dB","mapped_log_envelope_corr","output_presence_share_db"]);w.writerows(articulation_rows)
     with (evidence/"pitch-wide-pcm.csv").open("w",newline="",encoding="utf-8") as f:
         w=csv.writer(f);w.writerow(["clip","preset","profile","voiced_input_frames","target_within_100c","dry_within_100c","unresolved_output","max_dry_run_20ms","median_abs_target_error_cents"]);w.writerows(wide_rows)
     qualify_pairs(continuity,evidence)

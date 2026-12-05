@@ -39,4 +39,33 @@ int main(){
  const double after=(amplitude(out,750)+amplitude(out,800))/amplitude(out,500);
  std::cout<<"formant_direction "<<before<<" "<<after<<std::endl;
  assert(after>before*1.01);
+ // Actual runtime protected-low mode: F2 should move toward 1870 Hz,
+ // not further attenuate the low harmonic structure.
+ assert(f.prepare(rate));f.set(-12,-4.32f,true);
+ Resonator ds1(1000,180),ds2(2400,240),dw1(500,90),dw2(1200,120);
+ for(size_t i=0;i<base.size();++i){
+  const double src=ds2.process(ds1.process(i%480==0?1.:0.));
+  const float wet=float(dw2.process(dw1.process(i%960==0?1.:0.)));
+  float l=wet,r=-wet;f.process(float(src),float(src),l,r);
+  base[i]=wet;out[i]=l;
+ }
+ const double protectedBefore=(amplitude(base,1850)+amplitude(base,1900))/amplitude(base,1200);
+ const double protectedAfter=(amplitude(out,1850)+amplitude(out,1900))/amplitude(out,1200);
+ const double lowRatio=amplitude(out,50)/amplitude(base,50);
+ std::cout<<"formant_protected "<<protectedBefore<<" "<<protectedAfter<<" low="<<lowRatio<<std::endl;
+ assert(protectedAfter>=protectedBefore&&lowRatio>.98&&lowRatio<1.02);
+ // Actual runtime high-character envelope direction, pitch +12,
+ // desired formant +5.4 st: 700 Hz source F1 -> ~956 vs coupled 1400.
+ assert(f.prepare(rate));f.set(12,5.4f,true);
+ Resonator us1(700,140),us2(1600,220),uw1(1400,280),uw2(3200,440);
+ for(size_t i=0;i<base.size();++i){
+  const double src=us2.process(us1.process(i%480==0?1.:0.));
+  const float wet=float(uw2.process(uw1.process(i%240==0?1.:0.)));
+  float l=wet,r=-wet;f.process(float(src),float(src),l,r);
+  base[i]=wet;out[i]=l;
+ }
+ const double upBefore=amplitude(base,1000)/amplitude(base,1400);
+ const double upAfter=amplitude(out,1000)/amplitude(out,1400);
+ std::cout<<"formant_up "<<upBefore<<" "<<upAfter<<std::endl;
+ assert(upAfter>upBefore*1.01);
 }
