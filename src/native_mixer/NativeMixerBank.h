@@ -150,10 +150,8 @@ public:
     std::function<void(std::uint64_t)> onFxAdd,onFxRack;
     std::function<void(std::uint64_t,WireGesturePhase,juce::Point<float>)> onWireGesture;
     std::uint64_t identity()const noexcept{return channel.id;}
-    juce::Colour accent()const {
-        if(channel.color.isNotEmpty())return juce::Colour::fromString("ff"+channel.color.substring(1));
-        return channel.role=="MAIN"?juce::Colour(0xff9c6276):juce::Colour(0xff50a7bb);
-    }
+    ChannelIdentityFace identityFace()const{return channelIdentityFace(channel.name,channel.icon,channel.role,channel.color);}
+    juce::Colour accent()const{return identityFace().accent;}
     void setLayout(Layout l,FoldState s){
         if(layout.heights==l.heights&&fold==s)return;
         layout=l;fold=s;resized();repaint();
@@ -189,15 +187,8 @@ public:
             const bool controlPlate=r==Row::wire||r==Row::pan||r==Row::keys;
             art.drawFaderMetal(g,b,controlPlate);g.setColour(juce::Colour(0xff101719));g.drawRect(b,1);
         }
-        auto header=row(Row::identity).withTrimmedRight(1);
-        paintIdentity(g,header);
-        g.setColour(juce::Colour(0xfff3f9fb));
-        g.setFont(juce::FontOptions(10.f,juce::Font::bold));
-        g.drawText(channel.role=="MAIN"?"MASTER":channel.role=="GROUP"?"BUS":channel.role=="FX_RETURN"?"FX":"CH",header.reduced(5).removeFromLeft(40),juce::Justification::centredLeft);
-        g.setFont(juce::FontOptions(11.f,juce::Font::bold));
-        auto nameplate=header.reduced(5,0);
-        if(channel.icon.isNotEmpty()){auto r=nameplate.removeFromRight(18);g.drawFittedText(channel.icon,r,juce::Justification::centred,1);}
-        g.drawFittedText(channel.name,nameplate.withTrimmedLeft(channel.icon.isNotEmpty()?27:0),juce::Justification::centred,1);
+        const auto face=identityFace();
+        paintChannelIdentityHeader(g,row(Row::identity).withTrimmedRight(1),face);
         g.setFont(juce::FontOptions(11.f));
         auto route=row(Row::route).reduced(4,3);
         if(fold.route){
@@ -261,9 +252,7 @@ public:
         float value=drag==Drag::pan?draft:channel.pan;float x=pb.getX()+(value+1)*.5f*pb.getWidth();
         g.setOpacity(1);art.drawImage(g,art.panCap(),{x-9,float(pan.getCentreY()-18),18,36});
         g.setColour(juce::Colour(0xffc7d4d9));g.drawText("PAN",pan.removeFromLeft(29),juce::Justification::centred);
-        auto foot=row(Row::footer).withTrimmedTop(12).withTrimmedBottom(2).reduced(2,0);
-        paintIdentity(g,foot);g.setColour(juce::Colour(0xffdce9ed));
-        g.setFont(juce::FontOptions(11.f,juce::Font::bold));g.drawText(channel.name,foot.reduced(4),juce::Justification::centred,true);
+        paintChannelIdentityFooter(g,row(Row::footer),face);
         if(chosen){g.setColour(accent().withAlpha(.9f));g.drawRect(getLocalBounds(),1);}
     }
     juce::Point<float> jack(bool out)const {
@@ -430,14 +419,6 @@ private:
         g.setColour(accepted ? juce::Colour(0xffa5dae4) : juce::Colour(0xff6d8791));
         g.drawText(accepted ? juce::String(value, 1) + " dB" : "-- dB", gainLcd(), juce::Justification::centred);
     }
-    void paintIdentity(juce::Graphics& g,juce::Rectangle<int> r)const{
-        const auto a=accent();
-        juce::ColourGradient fill(a.interpolatedWith(juce::Colour(0xff14202a),.22f),0,float(r.getY()),
-            a.interpolatedWith(juce::Colour(0xff11171d),.49f),0,float(r.getBottom()),false);
-        g.setGradientFill(fill);g.fillRect(r);
-        g.setColour(juce::Colour(0x36ffffff));g.drawHorizontalLine(r.getY(),float(r.getX()),float(r.getRight()));
-        g.setColour(juce::Colour(0x88000000));g.drawHorizontalLine(r.getBottom()-1,float(r.getX()),float(r.getRight()));
-    }
     static void textField(juce::Graphics& g,juce::Rectangle<int> b,const juce::String& label,const juce::String& value){
         g.setColour(juce::Colour(0xffb4c3ca));g.drawText(label,b.removeFromLeft(24),juce::Justification::centredLeft);
         b=b.reduced(0,1);g.setColour(juce::Colour(0xff171a1c));g.fillRoundedRectangle(b.toFloat(),2);
@@ -572,6 +553,10 @@ public:
     std::size_t visibleStrips()const noexcept{return strips.size();}
     bool logicalOnly()const noexcept{return projection.logicalOnly;}
     FoldState foldState() const noexcept { return fold; }
+    std::optional<ChannelIdentityFace> acceptedIdentity(std::uint64_t id)const{
+        if(const auto* c=projection.find(id))return channelIdentityFace(c->name,c->icon,c->role,c->color);
+        return {};
+    }
     const HardwareArtwork& routingArtwork()const noexcept{return art;}
     bool routingReady()const{
         return onIntent&&projection.admitted&&!busPatch.pending&&!logicalIo.pending&&!physical.pending&&!gate.pending&&!freshReceipt&&

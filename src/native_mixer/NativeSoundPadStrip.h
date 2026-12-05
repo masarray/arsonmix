@@ -6,7 +6,7 @@
 #include "../ArSonFloatingCloseButton.h"
 
 namespace armix::native_mixer {
-// Native presentation of the owner's 167 x 840 SoundPad design. The sole
+// Native presentation of the owner's 172 x 876 SoundPad design. The sole
 // runtime/controller already owns the sample bank, ChannelId and readback.
 class NativeSoundPadStrip final : public juce::Component {
     class Cap final : public juce::Button {
@@ -85,8 +85,8 @@ class NativeSoundPadStrip final : public juce::Component {
         juce::Path path;
     };
 public:
-    static constexpr int width=167,height=840;
-    explicit NativeSoundPadStrip(const HardwareArtwork& a):artwork(a),level(a,true),
+    static constexpr int width=172,height=876,levelTop=485,levelHeight=359,footerHeight=32;
+    explicit NativeSoundPadStrip(const HardwareArtwork& a):artwork(a),level(a),
         mute(a,KeyKind::mute,"Mute SoundPad"),solo(a,KeyKind::solo,"Solo SoundPad"),pfl(a,KeyKind::pfl,"PFL SoundPad"){
         setSize(width,height);setOpaque(true);setTitle("ArSon SoundPad");
         for(int i=0;i<10;++i){
@@ -104,6 +104,7 @@ public:
     std::function<void(const juce::var&)> dispatch;
     std::function<void()> onClose,onMove;
     std::function<void(int)> onSetup;
+    std::function<std::optional<ChannelIdentityFace>(std::uint64_t)> readIdentity;
     int pageIndex()const noexcept{return page;}
     void changePage(int value){const auto p=juce::jlimit(0,1,value);if(p==page)return;page=p;refreshPads();repaint(21,425,37,19);}
     void setDetached(bool detached){move.setTitle(detached?"Dock SoundPad":"Detach SoundPad");}
@@ -116,11 +117,15 @@ public:
         state=nextState;refreshPads();refreshLevel();
         if(previousProblem!=state.getProperty("error",{}))setDescription(state.getProperty("error","").toString());
     }
-    void advanceMeters(){if(isShowing())level.advanceMeterHold();}
+    void advanceMeters(){
+        if(!isShowing())return;
+        if(refreshIdentity())refreshLevel();
+        else level.advanceMeterHold();
+    }
     void placeScaled(float scale,juce::Point<int> parentOrigin){
         setTransform(juce::AffineTransform::scale(scale).translated(float(parentOrigin.x),float(parentOrigin.y)));
     }
-    void reset(){state=juce::var{};faderLease=juce::var{};requests.fill(juce::String{});++presentation;level.cancelGesture();refreshLevel();refreshPads();}
+    void reset(){state=juce::var{};acceptedChannel=0;refreshIdentity();faderLease=juce::var{};requests.fill(juce::String{});++presentation;level.cancelGesture();refreshLevel();refreshPads();}
     void ack(const juce::var& v){
         const auto id=v.getProperty("requestId",{}).toString();
         if(id.isEmpty())return;
@@ -131,28 +136,21 @@ public:
         }
     }
     void resized()override{
-        for(int i=0;i<10;++i)caps[std::size_t(i)].setBounds(i%2?85:3,28+80*(i/2),78,76);
-        prev.setBounds(2,427,15,15);next.setBounds(62,427,15,15);stop.setBounds(91,427,15,15);move.setBounds(120,427,15,15);
-        close.setBounds(149,427,15,15);
+        for(int i=0;i<10;++i)caps[std::size_t(i)].setBounds(i%2?87:5,28+80*(i/2),78,76);
+        prev.setBounds(4,427,15,15);next.setBounds(64,427,15,15);stop.setBounds(93,427,15,15);move.setBounds(122,427,15,15);
+        close.setBounds(151,427,15,15);
         mute.setBounds(5,450,50,29);solo.setBounds(59,450,50,29);pfl.setBounds(113,450,50,29);
-        level.setBounds(0,485,166,311);
+        level.setBounds(0,levelTop,width-1,levelHeight);
     }
     void paint(juce::Graphics& g)override{
         g.fillAll(juce::Colour(0xff25292a));
-        const auto copper=[&](int y,int h){
-            juce::ColourGradient gradient(juce::Colour(0xffaa682e),0,float(y),juce::Colour(0xff74441f),0,float(y+h),false);
-            g.setGradientFill(gradient);g.fillRect(0,y,166,h);
-        };
-        copper(0,25);copper(796,44);
-        artwork.drawFaderMetal(g,{0,445,166,40},true);
-        g.setColour(juce::Colour(0xff17191b));g.drawHorizontalLine(445,0,166);g.drawHorizontalLine(484,0,166);
-        g.setColour(juce::Colour(0xfffff3de));g.setFont(juce::FontOptions(10.f,juce::Font::bold));
-        g.drawText("SFX",5,0,29,25,juce::Justification::centredLeft);
-        g.drawText("Sound FX",32,0,102,25,juce::Justification::centred);
-        g.drawText("Sound FX",18,796,130,43,juce::Justification::centred);
-        const auto note=juce::String::fromUTF8("\xE2\x99\xAC");
-        g.drawText(note,142,0,19,25,juce::Justification::centred);
-        g.drawText(note,143,796,18,43,juce::Justification::centred);
+        const juce::Rectangle<int> footer(0,height-footerHeight,width,footerHeight);
+        paintChannelIdentityHeader(g,{0,0,width-1,25},face);
+        artwork.drawFaderMetal(g,footer);
+        paintChannelIdentityFooter(g,footer,face);
+        artwork.drawFaderMetal(g,{0,445,width-1,40},true);
+        g.setColour(juce::Colour(0xff17191b));g.drawHorizontalLine(445,0,width-1);g.drawHorizontalLine(484,0,width-1);
+        g.setColour(juce::Colour(0xfffff3de));
         g.setFont(juce::FontOptions(8.f));
         g.drawText(juce::String(page+1)+" / 2",22,427,35,15,juce::Justification::centred);
     }
@@ -170,6 +168,16 @@ private:
     armix::ui::FloatingCloseButton close{"Close SoundPad"};
     juce::var state,faderLease;
     std::array<juce::String,20> requests;
+    std::uint64_t acceptedChannel=0;
+    ChannelIdentityFace face=channelIdentityFace("Sound FX",{},"INPUT",{});
+    bool refreshIdentity(){
+        const auto canonical=acceptedChannel&&readIdentity?readIdentity(acceptedChannel):std::optional<ChannelIdentityFace>{};
+        auto next=canonical.value_or(channelIdentityFace("Sound FX",{},"INPUT",{}));
+        if(next==face)return false;
+        face=std::move(next);
+        repaint(0,0,width,25);repaint(0,height-footerHeight,width,footerHeight);
+        return true;
+    }
     int page=0;std::uint64_t presentation=0;juce::uint32 lastFader=0;
     static bool sameContext(const juce::var& a,const juce::var& b){
         for(const auto* k:{"channel","deviceEpoch","graphRevision"})if(a.getProperty(k,{})!=b.getProperty(k,{}))return false;
@@ -237,6 +245,7 @@ private:
     void refreshLevel(){
         const auto f=state.getProperty("fader",{});
         FaderProjection nextFader;nextFader.channel=decimalId(f.getProperty("channel",{})).value_or(0);
+        acceptedChannel=nextFader.channel;refreshIdentity();nextFader.accent=face.accent;
         nextFader.stereo=true;nextFader.meterEpoch=decimalId(f.getProperty("deviceEpoch",{})).value_or(0);
         nextFader.meterWorkspace=decimalId(f.getProperty("graphRevision",{})).value_or(0);
         nextFader.db=float(finiteNumber(f.getProperty("db",{})).value_or(-60.));

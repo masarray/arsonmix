@@ -171,6 +171,42 @@ private:
 // Native button emits intent only. Accepted projection is the only setter
 // of the hardware face; no optimistic toggle, duplicate graph or fake ACK.
 // Caller owns channel identity/revision, pending lifetime and command routing.
+// Channel identity and raster geometry are the same for regular and dedicated strips.
+struct ChannelIdentityFace {
+    juce::String name, icon, badge;
+    juce::Colour accent{0xff50a7bb};
+    bool operator==(const ChannelIdentityFace&) const = default;
+};
+inline ChannelIdentityFace channelIdentityFace(const juce::String& name,const juce::String& icon,
+                                                const juce::String& role,const juce::String& colour){
+    return {name,icon,role=="MAIN"?"MASTER":role=="GROUP"?"BUS":role=="FX_RETURN"?"FX":"CH",
+            colour.isNotEmpty()?juce::Colour::fromString("ff"+colour.substring(1)):
+                juce::Colour(role=="MAIN"?0xff9c6276:0xff50a7bb)};
+}
+inline void paintChannelIdentityPlate(juce::Graphics& g,juce::Rectangle<int> r,juce::Colour accent){
+    if(r.isEmpty())return;
+    juce::ColourGradient fill(accent.interpolatedWith(juce::Colour(0xff14202a),.22f),0,float(r.getY()),
+        accent.interpolatedWith(juce::Colour(0xff11171d),.49f),0,float(r.getBottom()),false);
+    g.setGradientFill(fill);g.fillRect(r);
+    g.setColour(juce::Colour(0x36ffffff));g.drawHorizontalLine(r.getY(),float(r.getX()),float(r.getRight()));
+    g.setColour(juce::Colour(0x88000000));g.drawHorizontalLine(r.getBottom()-1,float(r.getX()),float(r.getRight()));
+}
+inline void paintChannelIdentityHeader(juce::Graphics& g,juce::Rectangle<int> r,const ChannelIdentityFace& face){
+    paintChannelIdentityPlate(g,r,face.accent);
+    g.setColour(juce::Colour(0xfff3f9fb));g.setFont(juce::FontOptions(10.f,juce::Font::bold));
+    g.drawText(face.badge,r.reduced(5).removeFromLeft(40),juce::Justification::centredLeft);
+    g.setFont(juce::FontOptions(11.f,juce::Font::bold));
+    auto label=r.reduced(5,0);
+    if(face.icon.isNotEmpty()){auto icon=label.removeFromRight(18);g.drawFittedText(face.icon,icon,juce::Justification::centred,1);}
+    g.drawFittedText(face.name,label.withTrimmedLeft(face.icon.isNotEmpty()?27:0),juce::Justification::centred,1);
+}
+inline void paintChannelIdentityFooter(juce::Graphics& g,juce::Rectangle<int> r,const ChannelIdentityFace& face){
+    auto plate=r.withTrimmedTop(12).withTrimmedBottom(2).reduced(2,0);
+    paintChannelIdentityPlate(g,plate,face.accent);
+    g.setColour(juce::Colour(0xffdce9ed));g.setFont(juce::FontOptions(11.f,juce::Font::bold));
+    g.drawText(face.name,plate.reduced(4),juce::Justification::centred,true);
+}
+
 class HardwareKey final : public juce::Button {
 public:
     HardwareKey(const HardwareArtwork& assets,KeyKind kind,juce::String label)

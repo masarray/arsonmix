@@ -794,9 +794,9 @@ int runBankProbe(int argc,char** argv){
         auto fixture=juce::JSON::parse(R"({"epoch":"7","fader":{"channel":"9007199254740993","deviceEpoch":"8","graphRevision":"9","db":0,"meterValid":true,"peakL":0,"peakR":0,"pflAvailable":true,"pflSettled":true}})");
         fixture.getDynamicObject()->setProperty("pads",juce::var(pads));
         strip.receive(fixture);
-        check(strip.getWidth()==167&&strip.getHeight()==840,"approved SoundPad dimensions");
+        check(strip.getWidth()==172&&strip.getHeight()==876,"approved SoundPad dimensions");
         auto* first=dynamic_cast<juce::Button*>(strip.getChildComponent(0));
-        check(first&&first->getTitle()=="Pad 1"&&first->getBounds()==juce::Rectangle<int>(3,28,78,76),"approved two-column mechanical cap geometry");
+        check(first&&first->getTitle()=="Pad 1"&&first->getBounds()==juce::Rectangle<int>(5,28,78,76),"approved two-column mechanical cap geometry");
         juce::var last;
         strip.dispatch=[&](const juce::var& q){last=q;};
         click(*first);
@@ -810,6 +810,21 @@ int runBankProbe(int argc,char** argv){
         check(fader&&fader->keyPressed(juce::KeyPress(juce::KeyPress::upKey)),"SoundPad fader keyboard uses native taper");
         check(last.getProperty("action",{}).toString()=="soundPadFader"&&last.getProperty("channel",{}).toString()==bigId&&
               last.getProperty("graphRevision",{}).toString()=="9","SoundPad fader preserves exact 64-bit ChannelId and current graph lease");
+        // Compare the actual level-deck pixels against a regular stereo
+        // channel at equal bounds, level and telemetry, not an approximation.
+        NativeFaderPanel regular(assets);
+        regular.setSize(171,359);
+        FaderProjection standard;
+        standard.channel=9007199254740993ULL;standard.meterEpoch=8;standard.meterWorkspace=9;
+        standard.stereo=true;standard.available=true;standard.db=0;standard.accent=juce::Colour(0xff50a7bb);
+        regular.setAccepted(standard);
+        check(fader->getBounds()==juce::Rectangle<int>(0,485,171,359),"SoundPad uses the full ordinary meter and fader deck");
+        const auto expect=regular.createComponentSnapshot(regular.getLocalBounds(),true,1.f);
+        const auto actual=fader->createComponentSnapshot(fader->getLocalBounds(),true,1.f);
+        bool equivalent=true;
+        for(int y=0;y<expect.getHeight()&&equivalent;++y)for(int x=0;x<expect.getWidth();++x)
+            if(expect.getPixelAt(x,y)!=actual.getPixelAt(x,y)){equivalent=false;break;}
+        check(equivalent,"SoundPad meter, scale, fader and display are pixel-identical to ordinary stereo channel");
         strip.changePage(0);
         if(argc>1){
             auto raster=strip.createComponentSnapshot(strip.getLocalBounds(),true,1.f);

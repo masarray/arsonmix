@@ -12110,6 +12110,9 @@ private:
     void bindNativeSoundPadStrip(armix::native_mixer::NativeSoundPadStrip& strip){
         strip.dispatch=[this](const juce::var& q){onAction(q);};
         strip.onSetup=[this](int pad){openNativeSoundPadSetup(pad);};
+        strip.readIdentity=[this](std::uint64_t id){
+            return nativeMixerHost_->nativeSurface().acceptedIdentity(id);
+        };
     }
     void openNativeSoundPad(){
         if(!canPresentNativeSoundPad())return;

@@ -23,7 +23,7 @@ struct FaderIntent {
 };
 class NativeFaderPanel final : public juce::Component {
 public:
-    explicit NativeFaderPanel(const HardwareArtwork& resources,bool soundPadDeck=false):art(resources),soundPad(soundPadDeck) {
+    explicit NativeFaderPanel(const HardwareArtwork& resources):art(resources) {
         setWantsKeyboardFocus(true);
         setTitle("Channel fader");
         setOpaque(true);
@@ -81,10 +81,10 @@ public:
         g.setOpacity(1.0f);
         art.drawImage(g,art.cap(state.main),{b.getCentreX()-13.5f,y-27,27,54});
         g.setColour(state.available?(state.main?juce::Colour(0xffddc1a1):juce::Colour(0xff79d3e3)):juce::Colour(0xff7c8589));
-        g.setFont(juce::FontOptions(soundPad?13.f:15.f));
-        g.drawText((state.available||state.readable)?juce::String(shown,1)+" dB":"-- dB",5,soundPad?7:6,getWidth()-(soundPad?10:35),31,juce::Justification::centred);
-        g.setColour(state.clip?juce::Colour(0xffd54b42):juce::Colour(soundPad?0xff8a494b:0xff57332e));
-        if(!soundPad)g.drawRect(getWidth()-30,12,24,21,1);
+        g.setFont(juce::FontOptions(15.f));
+        g.drawText((state.available||state.readable)?juce::String(shown,1)+" dB":"-- dB",5,6,getWidth()-35,31,juce::Justification::centred);
+        g.setColour(state.clip?juce::Colour(0xffd54b42):juce::Colour(0xff57332e));
+        g.drawRect(getWidth()-30,12,24,21,1);
         g.setFont(juce::FontOptions(9.0f));
         g.drawText("CLIP",getWidth()-30,12,24,21,juce::Justification::centred);
         drawMeter(g,0);
@@ -115,17 +115,13 @@ public:
         return false;
     }
     juce::Rectangle<float> travel() const noexcept {
-        const auto columns=columnsFor(getWidth());
+        const auto columns=levelFaderColumns(getWidth());
         return {float(columns.faderX),70,float(columns.faderWidth),float(std::max(0,getHeight()-103))};
     }
     // Accessible host can use this for cancellation on scene/context switch.
     void cancelGesture() noexcept {dragging=false;latched=false;}
 private:
     const HardwareArtwork& art;
-    const bool soundPad;
-    LevelFaderColumns columnsFor(int width) const noexcept {
-        return soundPad&&width==166?LevelFaderColumns{2,70,39,80,32,122,20}:levelFaderColumns(width);
-    }
     FaderProjection state;
     juce::Image deck,meterRamp,meterGrille;
     // Approved /preview/ V51, mixer-meter-display.css + paintMeter. All
@@ -167,7 +163,7 @@ private:
         return {x,0,std::max(0,getWidth()-x),getHeight()};
     }
     juce::Rectangle<int> meterDirty() const {
-        const auto columns=columnsFor(getWidth());
+        const auto columns=levelFaderColumns(getWidth());
         return {columns.meterX,boxY,columns.meterWidth,std::max(0,getHeight()-boxY-2)};
     }
     void updateDraft(const juce::MouseEvent& e,bool final) {
@@ -193,29 +189,12 @@ private:
         art.drawFaderMetal(g,getLocalBounds());
         const auto b=travel();
         auto pocket=b.expanded(0,27);
-        if(soundPad){
-            juce::ColourGradient inset(juce::Colour(0xff101417),pocket.getX(),0,
-                                      juce::Colour(0xff14191d),pocket.getRight(),0,false);
-            inset.addColour(.46,juce::Colour(0xff242b30));
-            g.setGradientFill(inset);g.fillRoundedRectangle(pocket,4);
-            g.setColour(juce::Colour(0xff04070a));g.drawRoundedRectangle(pocket.reduced(.5f),4,1.f);
-        }else art.drawFaderPocket(g,pocket);
+        art.drawFaderPocket(g,pocket);
         g.setColour(juce::Colour(0xff080e12));g.fillRect(b.withSizeKeepingCentre(5,b.getHeight()));
         g.setColour(juce::Colour(0xff090c0e));g.fillRoundedRectangle(juce::Rectangle<float>(3,6,float(w-6),31),2);
         buildMeterArtwork(g);
-        const auto columns=columnsFor(w);
+        const auto columns=levelFaderColumns(w);
         g.setFont(juce::FontOptions(columns.labelWidth>=16?9.0f:8.0f));
-        if(soundPad){
-            static constexpr std::array<float,8> marks{10,5,0,-5,-10,-20,-40,-60};
-            for(const auto db:marks){
-                const auto y=int(std::round(b.getY()+b.getHeight()*(1.f-faderPercent(db)/100.f)));
-                const auto text=db==-60.f?juce::String::fromUTF8("\xE2\x88\x92\xE2\x88\x9E"):
-                    (db>0.f?"+":db<0.f?juce::String::fromUTF8("\xE2\x88\x92"):juce::String{})+juce::String(int(std::abs(db)));
-                g.setColour(juce::Colour(0xff85969c));g.drawHorizontalLine(y,117,122);
-                g.setColour(juce::Colour(0xffa7b5bc));g.drawText(text,122,y-5,20,10,juce::Justification::centredRight);
-            }
-            return;
-        }
         for(float db:faderDb){
             if(state.edge&&db==10)continue;
             const float y=b.getY()+b.getHeight()*(1-faderPercent(db,state.edge!=0)/100);
@@ -231,22 +210,22 @@ private:
     }
     // A fill whose bottom edge touches a one-pixel tick would end on
     // the prior raster row. Lower the full stack while keeping the ruler fixed.
-    int meterBottom() const noexcept{return getHeight()-(soundPad?21:16)+opticalShift;}
+    int meterBottom() const noexcept{return getHeight()-16+opticalShift;}
     int meterHeight() const noexcept{return std::max(0,meterBottom()-meterTop);}
     int rowsForMeter() const noexcept{return meterHeight()/meterPitch;}
     int meterX(int lane) const noexcept {
         // Center the mono lane or the 10 + 3 + 10 stereo bank in the well.
-        const auto columns=columnsFor(getWidth());
+        const auto columns=levelFaderColumns(getWidth());
         const int center=state.stereo?(columns.wellWidth-2*laneWidth-3+1)/2+lane*(laneWidth+3)
                                      :(columns.wellWidth-laneWidth)/2;
-        return soundPad&&state.stereo?10+lane*13:columns.meterX+1+center;
+        return columns.meterX+1+center;
     }
     void buildMeterArtwork(juce::Graphics& g) {
         const int height=meterHeight(),bottom=meterBottom();
-        const auto columns=columnsFor(getWidth());
-        const juce::Rectangle<float> lens(float(columns.meterX),float(boxY),float(columns.meterWidth),float(getHeight()-boxY-(soundPad?6:2)));
+        const auto columns=levelFaderColumns(getWidth());
+        const juce::Rectangle<float> lens(float(columns.meterX),float(boxY),float(columns.meterWidth),float(getHeight()-boxY-2));
         g.setColour(juce::Colour(0xff061219));g.fillRoundedRectangle(lens,5);
-        if(!soundPad){g.setColour(juce::Colour(0xff314b57));g.drawRoundedRectangle(lens.reduced(.5f),4.5f,1);}
+        g.setColour(juce::Colour(0xff314b57));g.drawRoundedRectangle(lens.reduced(.5f),4.5f,1);
         auto well=lens.withWidth(float(columns.wellWidth)).reduced(1,1);
         g.setColour(juce::Colour(0xff06121a));g.fillRoundedRectangle(well,4);
         for(int lane=0;lane<(state.stereo?2:1);++lane){
