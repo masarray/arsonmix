@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Independent FAT-only GUI installer build AND real per-user install/uninstall.
-param([string]$OutputDir="dist",[string]$InstallerOutput="installer-output",[switch]$IncludePortableUpdater)
+param([string]$OutputDir="dist",[string]$InstallerOutput="installer-output",[switch]$IncludePortableUpdater,[switch]$PrivateM9Rc)
 Set-StrictMode -Version Latest
 $ErrorActionPreference="Stop"
 $dist=(Resolve-Path -LiteralPath $OutputDir).Path
@@ -29,6 +29,18 @@ if($cmake -notmatch '(?m)^project\(ARMixConsole VERSION ([0-9]+\.[0-9]+\.[0-9]+)
     throw "Installer version does not match the native CMake project"
 }
 $appVersion=$Matches[1]
+if($PrivateM9Rc){
+    if($env:GITHUB_ACTIONS -cne 'true' -or $env:GITHUB_REPOSITORY -cne 'masarray/arsonmix' -or
+       $env:GITHUB_REF_NAME -cne 'qualification/m9-beta-windows-rc' -or
+       $env:GITHUB_SHA -cne $sha -or $env:ARMIX_RELEASE_TAG){
+        throw "Private M9 RC installer requires exact untagged qualification source"
+    }
+    $rcCache=Get-Content -LiteralPath (Join-Path $root 'build/CMakeCache.txt') -Raw -Encoding UTF8
+    if($rcCache -cnotmatch '(?m)^ARMIX_M9_RC_APP_VERSION:INTERNAL=(0\.5\.0-beta\.0)?$'){
+        throw "Private M9 RC installer requires the compiled Beta.0 identity"
+    }
+    $appVersion=$Matches[1]
+}
 $out=Join-Path $root $InstallerOutput
 New-Item -ItemType Directory -Force -Path $out | Out-Null
 $stage=Join-Path $env:RUNNER_TEMP ("arsonmix-install-stage-"+[guid]::NewGuid().ToString("N"))

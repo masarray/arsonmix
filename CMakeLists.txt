@@ -536,7 +536,17 @@ set(ARMIX_RELEASE_TAG "" CACHE STRING "Verified release tag (vX.Y.Z-alpha.N)")
 string(REPLACE "." "\\." ARMIX_ESCAPED_PROJECT_VERSION "${PROJECT_VERSION}")
 set(ARMIX_RELEASE_TAG_PATTERN "^v${ARMIX_ESCAPED_PROJECT_VERSION}-alpha\\.[0-9]+$")
 set(ARMIX_APP_VERSION "${PROJECT_VERSION}-dev")
-if(ARMIX_RELEASE_TAG)
+option(ARMIX_M9_PRIVATE_RC "Version the private M9 Windows release candidate" OFF)
+unset(ARMIX_M9_RC_APP_VERSION CACHE)
+if(ARMIX_M9_PRIVATE_RC)
+  if(NOT ARMIX_M9_BETA_QUALIFICATION OR ARMIX_RELEASE_TAG OR
+     NOT PROJECT_VERSION STREQUAL "0.5.0")
+    message(FATAL_ERROR "Private M9 RC identity requires the untagged M9 qualification profile")
+  endif()
+  # beta.0 intentionally precedes the first official beta.1. Do not tag or feed it.
+  set(ARMIX_APP_VERSION "${PROJECT_VERSION}-beta.0")
+  set(ARMIX_M9_RC_APP_VERSION "${ARMIX_APP_VERSION}" CACHE INTERNAL "Private M9 RC app version")
+elseif(ARMIX_RELEASE_TAG)
   # M9 qualification is not permission to ship new combined binaries.
   if(ARMIX_NATIVE_ANTIVALS_CANDIDATE OR ARMIX_NATIVE_HARMONY_V2_CANDIDATE OR ARMIX_SONKU_NATIVE_GUI_PILOT)
     message(FATAL_ERROR "M9 new FX public admission requires reviewed license, exact RC and physical qualification")
@@ -611,6 +621,25 @@ target_compile_definitions(ARMixConsole PRIVATE
 # CMake cache option can be OFF to build the previous v2 production default.
 option(ARMIX_SONKU_APPROVED_P99_MAIN
        "Ship the user-listening-approved SonKu P9.9 in ARMixConsole only" ON)
+option(ARMIX_M9_BETA_QUALIFICATION "Validate private M9 Windows qualification flags" OFF)
+if(ARMIX_M9_BETA_QUALIFICATION)
+  include(cmake/M9BetaQualification.cmake)
+  armix_check_m9_beta_qualification()
+  # A valid bundle can still be the wrong GUI. Compare with the exact owner FIELD.
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/scripts/verify_m9_mixer_gui.py"
+    "${CMAKE_CURRENT_SOURCE_DIR}/config/m9-approved-mixer-gui.json")
+  set(ARMIX_M9_GUI_REFERENCE_SOURCE "" CACHE PATH "Separate clean owner FIELD source checkout")
+  if(NOT IS_DIRECTORY "${ARMIX_M9_GUI_REFERENCE_SOURCE}")
+    message(FATAL_ERROR "M9 Windows qualification needs the pinned FIELD GUI reference checkout")
+  endif()
+  execute_process(
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/verify_m9_mixer_gui.py"
+            "${ARMIX_APPROVED_GUI_DIR}" --reference-source "${ARMIX_M9_GUI_REFERENCE_SOURCE}"
+    COMMAND_ERROR_IS_FATAL ANY)
+  # Check the actual registry compiled into ARMixConsole, not a test-only copy.
+  target_compile_definitions(ARMixConsole PRIVATE ARMIX_M9_BETA_QUALIFICATION=1)
+endif()
 if(ARMIX_SONKU_APPROVED_P99_MAIN)
   target_compile_definitions(ARMixConsole PRIVATE
     ARMIX_SONKU_EXPERIMENTAL_NATIVE_XYZ_RT=1

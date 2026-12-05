@@ -1,8 +1,8 @@
 name: M9 integrated product qualification
-run-name: "M9 ${{ github.ref_name == 'qualification/m9-owner-field' && 'Owner FIELD' || 'qualification' }} ${{ github.sha }}"
+run-name: "M9 ${{ github.ref_name == 'qualification/m9-beta-windows-rc' && 'Windows installer preflight' || github.ref_name == 'qualification/m9-owner-field' && 'Owner FIELD' || 'qualification' }} ${{ github.sha }}"
 on:
   push:
-    branches: ['qualification/m9-antivals-release', 'qualification/m9-owner-field']
+    branches: ['qualification/m9-antivals-release', 'qualification/m9-owner-field', 'qualification/m9-beta-windows-rc']
 permissions:
   contents: read
 jobs:
@@ -53,6 +53,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
   integrated-console:
+    if: github.ref_name != 'qualification/m9-beta-windows-rc'
     runs-on: windows-2022
     timeout-minutes: 90
     env:
@@ -630,3 +631,114 @@ jobs:
             native-peq-*.png
           if-no-files-found: ignore
           retention-days: 3
+
+  beta-windows-preflight:
+    if: github.repository == 'masarray/arsonmix' && github.ref == 'refs/heads/qualification/m9-beta-windows-rc'
+    name: M9 private Windows Beta.0 RC (no publish)
+    runs-on: windows-2022
+    timeout-minutes: 90
+    concurrency:
+      group: m9-beta-windows-preflight
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Check exact candidate and approved FactoryFX before compiling
+        shell: pwsh
+        run: |
+          $actual = (git rev-parse HEAD).Trim()
+          $remote = git ls-remote origin "refs/heads/$env:GITHUB_REF_NAME"
+          if ($LASTEXITCODE -ne 0 -or -not $remote -or
+              ($remote -split '\s+')[0] -cne $actual -or $actual -cne $env:GITHUB_SHA) {
+            throw 'M9_RC_SOURCE_IS_NOT_CURRENT_EXACT_BRANCH_HEAD'
+          }
+          python scripts/factoryfx_release_bundle.py preflight --lock config/factoryfx-approved-releases.json --require three
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: masarray/antivals
+          ref: 91fc3db70b5ba1d628a1979965f3864937f241d0
+          path: av-source
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: juce-framework/JUCE
+          ref: 91ad83ae34a81e0833b1a2b0866f54846370ae53
+          path: third_party/JUCE
+          persist-credentials: false
+      - name: Checkout exact owner FIELD GUI reference for same-runner comparison
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: d25ac4856387c819454c7d83ec05dd455aae9821
+          path: m9-field-gui-reference
+          persist-credentials: false
+      - name: Assemble pinned dependencies and verify owner-approved GUI before compiling
+        shell: pwsh
+        run: |
+          npm install --prefix av-assets --no-save --ignore-scripts @resvg/resvg-js@2.6.2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python av-source/tools/build_ui_assets.py av-source/assets/ui/AntiVals-ui.svg av-ui
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node av-source/tools/rasterize_ui.cjs av-ui av-assets
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          nuget install Microsoft.Web.WebView2 -Version 1.0.3485.44 -OutputDirectory .deps -NonInteractive
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -C cmake/M9BetaQualificationCache.cmake -DBUILD_TESTING=ON -DARMIX_M9_PRIVATE_RC=ON "-DARMIX_M9_GUI_REFERENCE_SOURCE=$PWD/m9-field-gui-reference" "-DJUCE_ROOT=$PWD/third_party/JUCE" "-DJUCE_WEBVIEW2_PACKAGE_LOCATION=$PWD/.deps" "-DANTIVALS_ROOT=$PWD/av-source" "-DANTIVALS_UI_DIR=$PWD/av-ui"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Compile the actual application and its M9 native catalog
+        run: cmake --build build --config Release --target ARMixConsole --parallel 2
+      - name: Audit exact GUI bytes inside the staged Windows EXE
+        shell: pwsh
+        run: |
+          ./scripts/package_native_windows.ps1 -BuildDir build -OutputDir dist
+          python scripts/factoryfx_release_bundle.py stage --lock config/factoryfx-approved-releases.json --output dist --require three
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/factoryfx_release_bundle.py verify --lock config/factoryfx-approved-releases.json --output dist --require three
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./scripts/verify_native_windows_artifact.ps1 -OutputDir dist
+      - name: Build and exercise actual Inno Setup installer and rollback
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          if (-not (Get-Command ISCC.exe -ErrorAction SilentlyContinue) -and
+              -not (Test-Path -LiteralPath 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe')) {
+            choco install innosetup --yes --no-progress --limit-output
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          ./scripts/build_verify_windows_installer.ps1 -OutputDir dist -InstallerOutput installer-output -IncludePortableUpdater -PrivateM9Rc
+          $result = @(./scripts/test_two_genuine_inno_releases_windows.ps1 -M9Beta -QualificationOnly -CandidateInstaller installer-output/ArSonMix-Windows-x64-Setup-Preview.exe -CandidateSource $env:GITHUB_SHA 6>&1 | ForEach-Object { [string]$_ })
+          $result | Tee-Object -FilePath m9-beta-windows-installation.txt
+          if ($result -notcontains 'M9_GENUINE_34_UPGRADE_PASS' -or $result -notcontains 'M9_GENUINE_34_ROLLBACK_PASS') {
+            throw 'M9_REAL_ALPHA_34_INSTALLER_TRANSITION_EVIDENCE_MISSING'
+          }
+      - name: Native full CTest on the exact RC (reuse configured application tree)
+        shell: pwsh
+        run: |
+          cmake --build build --config Release --parallel 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ctest --test-dir build -C Release --output-on-failure --no-tests=error --output-log m9-beta-rc-ctest.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Select-String -Path m9-beta-rc-ctest.txt -Pattern '100% tests passed')) {
+            throw 'Full RC CTest evidence missing'
+          }
+      - name: Seal actual installer and Portable to the existing owner recipient
+        shell: pwsh
+        run: ./scripts/seal_m9_owner_rc.ps1
+      - name: Record evidence and owner-encrypted RC (never public release)
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: M9-Beta-Windows-Qualification-${{ github.sha }}
+          path: |
+            build/approved_gui/approved-gui-manifest.json
+            dist/BUILD_PROVENANCE.json
+            installer-output/INSTALLER_PROVENANCE.json
+            m9-beta-windows-installation.txt
+            m9-beta-rc-ctest.txt
+            M9-Owner-RC.cms
+            M9-Owner-RC-RECEIPT.json
+          if-no-files-found: error
+          retention-days: 14

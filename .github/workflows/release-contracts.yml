@@ -21,6 +21,11 @@ on:
       - 'src/Main.cpp'
       - 'scripts/build_approved_native_gui.py'
       - 'CMakeLists.txt'
+      - 'cmake/M9BetaQualification*.cmake'
+      - 'src/NativeBuiltInFx.h'
+      - 'tests/test_m9_beta_qualification.py'
+      - 'scripts/verify_m9_mixer_gui.py'
+      - 'config/m9-approved-mixer-gui.json'
       - 'site/index.html'
       - 'site/downloads.js'
       - 'scripts/build_release_catalog.py'
@@ -66,6 +71,11 @@ on:
       - 'src/Main.cpp'
       - 'scripts/build_approved_native_gui.py'
       - 'CMakeLists.txt'
+      - 'cmake/M9BetaQualification*.cmake'
+      - 'src/NativeBuiltInFx.h'
+      - 'tests/test_m9_beta_qualification.py'
+      - 'scripts/verify_m9_mixer_gui.py'
+      - 'config/m9-approved-mixer-gui.json'
       - 'scripts/build_release_catalog.py'
       - 'scripts/build_cloudflare_pages.py'
       - 'tests/test_cloudflare_pages_build.py'
@@ -111,6 +121,10 @@ jobs:
           node --check scripts/release_ci_dispatch.mjs
           node --test tests/release_ci_dispatch_contract.test.mjs
           python -m unittest discover -s tests -p test_release_trust_manifest.py -v
+          cmake --version
+          python tests/test_m9_beta_qualification.py -v
+          python scripts/build_approved_native_gui.py --out "$RUNNER_TEMP/m9-approved-gui"
+          python scripts/verify_m9_mixer_gui.py "$RUNNER_TEMP/m9-approved-gui"
           python tests/test_release_catalog.py
           python tests/test_cloudflare_pages_build.py
           python tests/test_release_setup_zip.py

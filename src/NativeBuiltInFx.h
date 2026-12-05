@@ -278,6 +278,32 @@ constexpr bool validNativeBuiltInFxCatalog(std::span<const NativeBuiltInFx> regi
 }
 static_assert(validNativeBuiltInFxCatalog(nativeBuiltInFx));
 
+#if defined(ARMIX_M9_BETA_QUALIFICATION)
+constexpr bool hasM9PickerFx(std::string_view id) {
+    for(const auto& fx:nativeBuiltInFx)
+        if(id==fx.id && fx.showInPicker)
+            return true;
+    return false;
+}
+constexpr bool hasM9RegisteredFx(std::string_view id) {
+    for(const auto& fx:nativeBuiltInFx)
+        if(id==fx.id)
+            return true;
+    return false;
+}
+static_assert(hasM9PickerFx("armix.builtin.antivals.v1"));
+static_assert(hasM9PickerFx("armix.builtin.harmony-v2.v1"));
+static_assert(hasM9PickerFx("armix.builtin.8d-sonku.v1"));
+static_assert(hasM9PickerFx("armix.builtin.imersip.v1"));
+static_assert(!hasM9RegisteredFx("armix.builtin.limiter.v1"));
+static_assert(!hasM9RegisteredFx("armix.builtin.enhancer.v1"));
+static_assert(!hasM9RegisteredFx("armix.builtin.key-control.v1"));
+#if !defined(ARMIX_SONKU_NATIVE_GUI_PILOT)
+#error M9 qualification requires the native SonKu editor
+#endif
+#endif
+
+
 // One lookup contract for production registration and isolated extension
 // fixtures. Catalog IDs are exact and are never inferred from a slot index.
 inline const NativeBuiltInFx* findNativeBuiltInFxIn(
