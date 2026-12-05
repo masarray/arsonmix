@@ -15,12 +15,11 @@ static double rms(const std::vector<float>& x,size_t a,size_t b){
  double e=0;for(size_t n=a;n<b;++n)e+=double(x[n])*x[n];return std::sqrt(e/(b-a));
 }
 int main(){
- const auto profile=QualityProfile::waveformReplacementCandidate;
- std::cout<<"wave_storage core="<<sizeof(Core)<<" wave="<<sizeof(WaveVoice)<<" excluded_legacy="<<sizeof(arsonmix::harmony_v2::HarmonyLiveRenderer)<<std::endl;
+ std::cout<<"wave_storage core="<<sizeof(Core)<<" wave="<<sizeof(WaveVoice)<<std::endl;
  auto a=std::make_unique<Core>(),b=std::make_unique<Core>();
  for(double rate:{32000.,44100.,48000.,96000.,192000.}){
   Settings s{};s.character=Character::banana;s.mix=0;
-  assert(a->prepare(rate,profile)&&a->setSettings(s));
+  assert(a->prepare(rate)&&a->setSettings(s));
   const int delay=a->latencySamples();assert(delay==int(std::lround(rate*.032)));
   const size_t n=size_t(rate*.2);std::vector<float> l(n),r(n);
   a->process(l.data(),r.data(),int(n));l[0]=.25f;r[0]=-.125f;
@@ -31,7 +30,7 @@ int main(){
  for(double hz:{65.,80.,110.,155.,260.,400.})for(auto ch:{Character::banana,Character::chipmunk,Character::demon}){
   // A was previously prepared with mix=0; B initially has mix=1.
   // Identical explicit pre-audio recall must remove that history dependence.
-  Settings s{};s.character=ch;assert(a->prepare(rate,profile)&&b->prepare(rate,profile));assert(a->setSettings(s)&&b->setSettings(s));
+  Settings s{};s.character=ch;assert(a->prepare(rate)&&b->prepare(rate));assert(a->setSettings(s)&&b->setSettings(s));
   std::vector<float> x(96000),y(x.size()),z(x.size()),w(x.size());
   for(size_t i=0;i<x.size();++i){x[i]=z[i]=float(.2*std::sin(tau*hz*i/rate));y[i]=w[i]=-x[i];}
   a->process(x.data(),y.data(),int(x.size()));

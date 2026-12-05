@@ -77,9 +77,9 @@ public:
                    const std::array<float,Capacity>& input,
                    float sourcePeriod,float ratio,float fixedDelay,
                    float resonanceScale=1.f,bool continuous=true,bool supportAware=true,
-                   bool phaseAware=true,bool admitNew=true,bool recoverEpoch=false,bool reuseFailedSearch=true,bool cubic=false,AdmissionTrace* trace=nullptr,bool adaptiveRecovery=false,bool localRecovery=false,bool reuseFreeSlot=true,bool resamplePitch=false,bool compactDownGrains=false) noexcept {
+                   bool phaseAware=true,bool admitNew=true,bool recoverEpoch=false,bool reuseFailedSearch=true,bool cubic=false,AdmissionTrace* trace=nullptr,bool adaptiveRecovery=false,bool localRecovery=false,bool reuseFreeSlot=true,bool resamplePitch=false) noexcept {
         const auto out=render<false>(v,time,writeIndex,input,input,input,
-                                     sourcePeriod,ratio,fixedDelay,resonanceScale,continuous,supportAware,phaseAware,admitNew,recoverEpoch,reuseFailedSearch,cubic,trace,adaptiveRecovery,localRecovery,reuseFreeSlot,resamplePitch,compactDownGrains);
+                                     sourcePeriod,ratio,fixedDelay,resonanceScale,continuous,supportAware,phaseAware,admitNew,recoverEpoch,reuseFailedSearch,cubic,trace,adaptiveRecovery,localRecovery,reuseFreeSlot,resamplePitch);
         return {out.left,out.ready,out.coverage,out.recovered,out.recoverySites};
     }
 
@@ -91,7 +91,7 @@ public:
                    const std::array<float,Capacity>& right,
                    float sourcePeriod,float ratio,float fixedDelay) noexcept {
         return render<true>(v,time,writeIndex,epochs,left,right,
-                            sourcePeriod,ratio,fixedDelay,1.f,false,false,false,true,false,true,false,nullptr,false,false,false,false,false);
+                            sourcePeriod,ratio,fixedDelay,1.f,false,false,false,true,false,true,false,nullptr,false,false,false,false);
     }
 private:
     // Generalized causal bound for the opt-in pitch-resampled grain only.
@@ -109,7 +109,7 @@ private:
                    const std::array<float,Capacity>& left,
                    const std::array<float,Capacity>& right,
                    float sourcePeriod,float ratio,float fixedDelay,
-                   float resonanceScale,bool continuous,bool supportAware,bool phaseAware,bool admitNew,bool recoverEpoch,bool reuseFailedSearch,bool cubic,AdmissionTrace* trace,bool adaptiveRecovery,bool localRecovery,bool reuseFreeSlot,bool resamplePitch,bool compactDownGrains) noexcept {
+                   float resonanceScale,bool continuous,bool supportAware,bool phaseAware,bool admitNew,bool recoverEpoch,bool reuseFailedSearch,bool cubic,AdmissionTrace* trace,bool adaptiveRecovery,bool localRecovery,bool reuseFreeSlot,bool resamplePitch) noexcept {
         if(v<0||v>=Voices||!std::isfinite(sourcePeriod)||
            !std::isfinite(ratio)||!std::isfinite(fixedDelay)||
            sourcePeriod<8.f||sourcePeriod>3200.f||
@@ -129,14 +129,7 @@ private:
         const double spacing=period/static_cast<double>(ratio);
         // Opt-in resampled grains span one target period either side. At a
         // half ratio unity-speed repeated epochs can retain the source F0.
-        // Short aligned shift only: a full target-period half-window may
-        // schedule the desired source epoch in the future at octave-down.
-        // Shorten the frozen window, never the target spacing or tap scale.
-        // Keep >=70% of one target period; the existing support proof and
-        // coverage fade still own admission when a low register cannot fit.
-        const double width=compactDownGrains&&resamplePitch&&ratio<1.f?
-            std::min(spacing,std::max(.70*spacing,double(fixedDelay)-.20*period)):
-            resamplePitch?spacing:std::max(period,spacing);
+        const double width=resamplePitch?spacing:std::max(period,spacing);
         if(!state.initialized) {
             if(!admitNew)return {};
             state.initialized=true;

@@ -15,12 +15,12 @@ int main(){
  assert(surprise.discard(t)&&t.character==s.character&&t.effect==s.effect&&t.space==s.space);
  auto core=std::make_unique<Core>();assert(!core->prepare(0));
  for(double rate:{32000.,44100.,48000.,96000.,192000.}){
-  assert(core->prepare(rate));assert(core->latencySamples()==int(std::lround(rate*.024)));
+  assert(core->prepare(rate));assert(core->latencySamples()==int(std::lround(rate*.032)));
   for(const auto& p:presets){
    assert(core->setSettings(p.sound));
    std::vector<float> l(4096),r(4096);
    for(size_t i=0;i<l.size();++i)l[i]=r[i]=.2f*std::sin(6.283185307179586*180*i/rate);
-   core->process(l.data(),r.data(),int(l.size()));
+   core->process(l.data(),r.data(),int(l.size()));assert(!core->faulted());
    for(size_t i=0;i<l.size();++i)assert(std::isfinite(l[i])&&std::isfinite(r[i])&&std::abs(l[i])<8&&std::abs(r[i])<8);
   }
  }
@@ -28,7 +28,7 @@ int main(){
  // Allow control ramp to settle; check exact fixed-delay dry impulse.
  std::vector<float> l(8192),r(8192);core->process(l.data(),r.data(),8192);
  l[0]=.25f;r[0]=-.125f;core->process(l.data(),r.data(),8192);
- for(int i=0;i<8192;++i){assert(std::abs(l[i]-(i==1152?.25f:0.f))<1e-5f);assert(std::abs(r[i]-(i==1152?-.125f:0.f))<1e-5f);}
+ for(int i=0;i<8192;++i){assert(std::abs(l[i]-(i==1536?.25f:0.f))<1e-5f);assert(std::abs(r[i]-(i==1536?-.125f:0.f))<1e-5f);}
  // Compare actual effect PCM across host callback partitions.
  auto a=std::make_unique<Core>(),b=std::make_unique<Core>();
  assert(a->prepare(48000)&&b->prepare(48000));
@@ -40,7 +40,7 @@ int main(){
  double difference=0;
  for(size_t i=4000;i<x.size();++i){
   assert(std::abs(x[i]-z[i])<1e-6f&&std::abs(y[i]-w[i])<1e-6f);
-  const double dry=.25*std::sin(6.283185307179586*173*(i-1152)/48000.);
+  const double dry=.25*std::sin(6.283185307179586*173*(i-1536)/48000.);
   difference+=std::abs(x[i]-dry);
  }
  assert(difference>100.);

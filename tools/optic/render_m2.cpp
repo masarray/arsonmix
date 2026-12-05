@@ -72,9 +72,8 @@ int main(int argc,char** argv){
  try{
   if(argc!=6)throw std::runtime_error("input.f32 rate preset-index profile output.f32");
   const double rate=std::stod(argv[2]);const auto index=std::stoul(argv[3]);const int mode=std::stoi(argv[4]);
-  if(index>=presets.size()||mode<0||mode>5)throw std::runtime_error("invalid selector");
-  const auto profile=mode==0?QualityProfile::reference40ms:mode==1?QualityProfile::liveCandidate:mode==2?QualityProfile::ultra10msExperimental:mode==3?QualityProfile::continuousSpectralExperimental:mode==4?QualityProfile::continuousCoupledExperimental:QualityProfile::waveformReplacementCandidate;
-  auto core=std::make_unique<Core>();if(!core->prepare(rate,profile)||!core->setSettings(presets[index].sound))throw std::runtime_error("prepare");
+  if(index>=presets.size()||mode!=5)throw std::runtime_error("current renderer supports waveform profile 5 only");
+  auto core=std::make_unique<Core>();if(!core->prepare(rate)||!core->setSettings(presets[index].sound))throw std::runtime_error("prepare");
   std::ifstream src(argv[1],std::ios::binary|std::ios::ate);const auto bytes=src.tellg();
   if(bytes<=0||bytes%4||bytes>std::streamoff(192000*60*4))throw std::runtime_error("invalid PCM length");
   const size_t n=size_t(bytes)/sizeof(float);const size_t delay=size_t(core->latencySamples());
@@ -82,15 +81,14 @@ int main(int argc,char** argv){
   if(!src)throw std::runtime_error("PCM read");
   for(float v:dry)if(!std::isfinite(v)||std::abs(v)>1.f)throw std::runtime_error("PCM value");
   std::copy(dry.begin(),dry.end(),l.begin());r=l;
-  double total=0;std::vector<double> costs;costs.reserve(l.size()/128+1);size_t tracked=0;uint64_t fits=0;
+  double total=0;std::vector<double> costs;costs.reserve(l.size()/128+1);
   for(size_t at=0;at<l.size();){
    int block=int(std::min<size_t>(128,l.size()-at));auto t=std::chrono::steady_clock::now();
    core->process(l.data()+at,r.data()+at,block);
    if(core->faulted())throw std::runtime_error("continuous renderer fault");
    const double elapsed=std::chrono::duration<double>(std::chrono::steady_clock::now()-t).count();
    total+=elapsed;costs.push_back(elapsed/(block/rate));
-   if(core->trackedHz()>0)tracked+=size_t(block);
-   fits=std::max(fits,core->acceptedEnvelopeFits());at+=size_t(block);
+at+=size_t(block);
   }
   double x2=0,y2=0,d2=0,xy=0,peak=0;
   for(size_t i=0;i<n;++i){
@@ -103,7 +101,7 @@ int main(int argc,char** argv){
   std::ofstream dst(argv[5],std::ios::binary);dst.write(reinterpret_cast<const char*>(l.data()),std::streamsize(n*sizeof(float)));
   if(!dst)throw std::runtime_error("PCM write");
   std::sort(costs.begin(),costs.end());
-  std::cout<<"recorded,"<<presets[index].id<<","<<mode<<","<<rate<<","<<delay<<","<<std::sqrt(x2/n)<<","<<std::sqrt(y2/n)<<","<<peak<<","<<std::sqrt(d2/x2)<<","<<xy/std::sqrt(x2*y2)<<","<<double(tracked)/l.size()<<","<<fits<<","<<total/(l.size()/rate)<<","<<costs[size_t(.99*(costs.size()-1))]<<","<<costs.back()<<"\n";
+  std::cout<<"recorded,"<<presets[index].id<<","<<mode<<","<<rate<<","<<delay<<","<<std::sqrt(x2/n)<<","<<std::sqrt(y2/n)<<","<<peak<<","<<std::sqrt(d2/x2)<<","<<xy/std::sqrt(x2*y2)<<","<<0<<","<<0<<","<<total/(l.size()/rate)<<","<<costs[size_t(.99*(costs.size()-1))]<<","<<costs.back()<<"\n";
   if(rate==48000.&&(index==0||index==1||index==12)){
    const auto p=pitchEvidence(dry,l,n,characters[unsigned(presets[index].sound.character)].pitch);
    std::cout<<"pitch_pcm,"<<presets[index].id<<","<<mode<<","<<p.voiced<<","<<p.target<<","<<p.original<<","<<p.unresolved<<","<<p.medianAbsCents<<"\n";

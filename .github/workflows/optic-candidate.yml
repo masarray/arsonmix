@@ -4,15 +4,10 @@ on:
     paths:
       - 'engine/builtin_fx/optic/**'
       - 'tests/optic_candidate_test.cpp'
-      - 'tests/optic_latency_quality_test.cpp'
-      - 'tests/optic_continuous_test.cpp'
       - 'tests/optic_wave_test.cpp'
-      - 'third_party/signalsmith/**'
       - 'tools/optic/**'
       - 'scripts/optic_m2_corpus.py'
       - 'scripts/harmony_vocalset_qualification.py'
-      - 'engine/builtin_fx/harmony_v2/**'
-      - 'engine/builtin_fx/HarmonyPitchSynchronous.h'
       - '.github/workflows/optic-candidate.yml'
 permissions:
   contents: read
@@ -26,22 +21,8 @@ jobs:
           persist-credentials: false
       - run: g++ -std=c++17 -O2 -Wall -Wextra tests/optic_candidate_test.cpp -o /tmp/optic-test
       - run: /tmp/optic-test
-      - run: g++ -std=c++17 -O2 -Wall -Wextra tests/optic_latency_quality_test.cpp -o /tmp/optic-quality
-      - run: /tmp/optic-quality
       - run: g++ -std=c++17 -O2 -Wall -Wextra -Werror tests/optic_wave_test.cpp -o /tmp/optic-wave
       - run: /tmp/optic-wave
-
-  rejected-spectral-diagnostic:
-    # Preserve the earlier failed experimental quality gate; do not disguise
-    # its failure as a pass of the new waveform path.
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          persist-credentials: false
-      - run: g++ -std=c++17 -O2 -Wall -Wextra tests/optic_continuous_test.cpp -o /tmp/optic-continuous
-      - run: /tmp/optic-continuous
 
   recorded-corpus:
     runs-on: ubuntu-latest
@@ -58,14 +39,14 @@ jobs:
             sudo apt-get install -y --no-install-recommends ffmpeg
           fi
           ffmpeg -version
-      - name: Check out pinned M2d live baseline
+      - name: Check out pinned M2i historical baseline
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: a689d2eee3771c5eb1ad2dacc2c419f8bdbb6655
-          path: optic-m2d-baseline
+          ref: 9caa815b877f9ae980a268be9c5243f6257b4ebb
+          path: optic-m2i-baseline
           persist-credentials: false
-      - run: g++ -std=c++17 -O2 -Wall -Wextra -Werror optic-m2d-baseline/tools/optic/render_m2.cpp -o /tmp/optic-m2d
-      - run: python3 scripts/optic_m2_corpus.py /tmp/optic-render "$RUNNER_TEMP/optic-m2" "$(git rev-parse HEAD)" /tmp/optic-m2d
+      - run: g++ -std=c++17 -O2 -Wall -Wextra -Werror optic-m2i-baseline/tools/optic/render_m2.cpp -o /tmp/optic-m2i
+      - run: python3 scripts/optic_m2_corpus.py /tmp/optic-render "$RUNNER_TEMP/optic-m2" "$(git rev-parse HEAD)" /tmp/optic-m2i
       - name: Publish measured corpus evidence and level-matched audition files
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

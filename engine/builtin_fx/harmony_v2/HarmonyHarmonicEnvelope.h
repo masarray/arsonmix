@@ -49,7 +49,6 @@ class HarmonicEnvelopeBank final {
     struct Eq{float b0=0,a1=0,a2=0,z1=0,z2=0,gain=0,target=0;};
     struct Role{
         Channel dst;
-        Spectrum sourceSnapshot{}; // opt-in frozen source epoch
         std::array<Eq,bands> eq{};
         std::array<float,bands> means{},rhs{};
         std::array<std::array<float,bands>,bands> gram{};
@@ -109,8 +108,8 @@ public:
     }
     // Always exactly once per audio sample before processRole(). Absolute
     // clock is independent of callback partition and role activation.
-    void pushSource(float input,bool trusted,float f0,bool liveCalibration=false,bool shortHistory=false) noexcept{
-        liveCalibration_=liveCalibration;shortHistory_=shortHistory;ticked_=false;
+    void pushSource(float input,bool trusted,float f0,bool liveCalibration=false) noexcept{
+        liveCalibration_=liveCalibration;ticked_=false;
         if(ar_<=0)return;
         trusted=trusted&&std::isfinite(f0)&&f0>=65&&f0<=1200;
         // F0 is a control snapshot, not audio-rate modulation. Only
@@ -162,7 +161,7 @@ public:
             if(trusted)c.warm=std::min(ringSize,c.warm+1);
             // Source publication is immutable until next generation. Abort
             // an unfinished fit rather than mixing two different epochs.
-            if(!shortHistory_&&c.work!=Work::idle&&r.generation!=published_.generation)c.work=Work::idle;
+            if(c.work!=Work::idle&&r.generation!=published_.generation)c.work=Work::idle;
             // One destination slot per tick, even when all three are ready.
             if(trusted&&tick_%Roles==i){
                 if(c.work==Work::idle&&published_.generation&&r.generation!=published_.generation&&
@@ -170,7 +169,6 @@ public:
                     c.warm>=requiredHistory(targetF0)+int(tick_-published_.tick)){
                     begin(c,targetF0,published_.tick);r.sourceF0=published_.f0;
                     r.generation=published_.generation;r.quality=quality;r.warp=warp;
-                    if(shortHistory_)r.sourceSnapshot=published_;
                 }
                 if(c.work==Work::sample||c.work==Work::fft||c.work==Work::peak){
                     if(advanceSpectrum(c,false)){
@@ -207,7 +205,7 @@ private:
     int requiredHistory(float f0) const noexcept {
         // Two complete periods plus anti-alias filter settling. The old
         // fixed 40 ms warm-up discarded usable short voiced fragments.
-        return (liveCalibration_||shortHistory_)?std::min(warm_,int(std::ceil(ar_*(2.f/f0+.006f)))+2):warm_;
+        return liveCalibration_?std::min(warm_,int(std::ceil(ar_*(2.f/f0+.006f)))+2):warm_;
     }
     static int index(std::uint64_t t) noexcept{return int(t&(ringSize-1));}
     static void neutral(Role& r) noexcept{for(auto& e:r.eq)e.target=0;}
@@ -284,7 +282,7 @@ private:
         return false;
     }
     void accumulate(Role& r,int k) noexcept{
-        const auto& src=shortHistory_?r.sourceSnapshot:published_;const auto& dst=r.dst.spectrum;
+        const auto& src=published_;const auto& dst=r.dst.spectrum;
         const float f=dst.f0*k,sourceFrequency=f/r.warp;
         if(f<350||f>4300||sourceFrequency<src.f0||sourceFrequency>4800)return;
         const float h=sourceFrequency/src.f0;const int lo=int(h),hi=lo+1;
@@ -338,7 +336,7 @@ private:
     std::uint64_t tick_=0,generation_=0;
     int decimation_=1,decCounter_=0,warm_=0,hop_=0,hopCounter_=0;
     unsigned tickButterflies_=0;
-    bool sourceTrusted_=false,ticked_=false,liveCalibration_=false,shortHistory_=false;
+    bool sourceTrusted_=false,ticked_=false,liveCalibration_=false;
 };
 // Single-role compatibility facade for independent acoustic oracle.
 class HarmonicEnvelope final {
