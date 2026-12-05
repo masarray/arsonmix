@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "SessionProfile.h"
+#include "HostChrome.h"
 #include "dsp/Engine.h"
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <iostream>
@@ -35,7 +36,32 @@ int main(){
     std::unique_ptr<juce::AudioProcessorEditor> editor(p->createEditorIfNeeded());req(editor&&editor->getWidth()==860&&editor->getHeight()==430,"compact editor");
     req(!find(*editor,"workspace.efx")&&!find(*editor,"workspace.motion")&&!find(*editor,"fx.enabled"),"no creative controls");
     req(find(*editor,"smart.style.0")&&find(*editor,"register.lower.scale.c"),"focused controls");
-    auto* close=find(*editor,"smart.window.close");req(close&&!close->isVisible(),"unopted host retains its own close");
+    auto* close=dynamic_cast<juce::Button*>(find(*editor,"smart.window.close"));
+    req(close&&!close->isVisible(),"unopted host retains its own close");
+#if JUCE_WINDOWS
+    {
+        // Exercise the real same-process native ancestor and the asynchronous
+        // host-owned close path without touching the audio processor lifetime.
+        struct TestWindow final:juce::DocumentWindow{
+            TestWindow():DocumentWindow("Smart chrome probe",juce::Colours::black,juce::DocumentWindow::closeButton){
+                setUsingNativeTitleBar(false);setTitleBarHeight(0);
+            }
+            void closeButtonPressed()override{++closed;setVisible(false);}
+            int closed=0;
+        } window;
+        window.setContentNonOwned(editor.get(),true);window.setVisible(true);
+        auto hwnd=static_cast<HWND>(window.getWindowHandle());
+        req(hwnd&&hostChrome::sameProcess(hwnd)&&!hostChrome::owner(*close),"unmarked native owner");
+        close->onClick();MSG message{};
+        req(!PeekMessageW(&message,hwnd,WM_CLOSE,WM_CLOSE,PM_REMOVE),"no close without opt in");
+        req(hostChrome::attach(hwnd)&&hostChrome::owner(*close)==hwnd,"marked native ancestor");
+        close->onClick();
+        req(PeekMessageW(&message,hwnd,WM_CLOSE,WM_CLOSE,PM_REMOVE)!=0,"asynchronous close request");
+        DispatchMessageW(&message);
+        req(window.closed==1&&!window.isVisible()&&p->getActiveEditor()==editor.get(),"host close preserves processor/editor lease");
+        hostChrome::detach(hwnd);window.clearContentComponent();
+    }
+#endif
     const auto checkLabelFace=[&](const char* id,const char* family){
         auto* component=find(*editor,id);req(component!=nullptr,"font control exists");
         bool found=false;

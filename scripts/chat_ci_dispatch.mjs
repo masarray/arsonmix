@@ -173,7 +173,8 @@ export function quickResult(jobs,lane) {
 }
 export function focusedRappSonFieldScope(files) {
   const owned=/^tools\/rappson\//;
-  const permitted=f=>owned.test(f)||/^\.github\/workflows\/rappson-[a-z0-9-]+\.yml$/.test(f)||
+  const chrome=Array.isArray(files)&&files.includes("tools/rappson/HostChrome.h")&&files.includes("tools/rappson/OpticalEditor.h");
+  const permitted=f=>owned.test(f)||(chrome&&["src/RuntimeVst3Process.h","src/ArSonWindowChrome.h"].includes(f))||/^\.github\/workflows\/rappson-[a-z0-9-]+\.yml$/.test(f)||
     /^scripts\/rappson_m7b9_(?:diagnose\.py|trace\.cpp)$/.test(f)||
     ["engine/builtin_fx/HarmonyPitchSynchronous.h","tests/factory_fx_host_probe.cpp",
       "tests/rappson_smart_graph/CMakeLists.txt","scripts/chat_ci_dispatch.mjs",
