@@ -8,6 +8,7 @@
 #include "../../../engine/builtin_fx/HarmonyPitchSynchronous.h"
 #include "VoiceContinuity.h"
 #include "NoteDecision.h"
+#include "TimedNoteIntent.h"
 #include <limits>
 #include <type_traits>
 
@@ -16,7 +17,7 @@ enum class LatencyMode {live20,balanced32,creative48,fast12};
 enum class QualityMode {legacy,advanced};
 // Compile-time topology selection: old projects keep the full compatibility
 // engine; the isolated focused core has no creative buffers or secondary voices.
-template<bool Creative,bool PhraseAware=false,bool Transitions=false,bool CoherentSeam=false,bool HighRegister=false> class EngineCore final {
+template<bool Creative,bool PhraseAware=false,bool Transitions=false,bool CoherentSeam=false,bool HighRegister=false,bool TimedIntent=false,bool UnifiedSeam=false> class EngineCore final {
     struct NoCreativeMotion {};
     struct NoCreativeRack {};
     static constexpr int voiceCount=Creative?3:1;
@@ -51,6 +52,7 @@ public:
         time_=0;revision_=0;controlCount_=0;period_=0;correction_=0;noteAge_=0;targetNote_=-1;wasVoiced_=false;
         noteDecision_.reset();unvoicedTicks_=0;leadActivity_.reset();leadActive_=false;
         glideAnchor_=0;glideHolding_=false;
+        timedIntent_.reset();timedGlide_=0;cachedHz_=cachedMidi_=0;
         telemetry_={};histogram_={};learning_=false;pendingMidi_=false;plans_={};drains_={};heldMotion_=0;
         params_=PreviewPort().capture();
         if constexpr(!Creative){params_[index(Param::fxOn)]=0;params_[index(Param::play)]=0;}
@@ -137,11 +139,13 @@ private:
         telemetry_.voiced=voiced;telemetry_.inputHz=voiced?o.hz:0;telemetry_.confidence=o.confidence;
         if(!voiced){
             noteDecision_.interrupt();
+            if constexpr(TimedIntent){timedIntent_.interrupt();timedGlide_=0;}
             if constexpr(Transitions)glideHolding_=false;
             // Short confidence holes do not reset the musical correction
             // state. Admission still stops immediately on every unvoiced tick.
             if(++unvoicedTicks_>=12u){
                 unvoicedTicks_=12u;noteDecision_.reset();
+                if constexpr(TimedIntent)timedIntent_.reset();
                 if(advanced_)contour_.reset();
                 targetNote_=-1;noteAge_=0;correction_=0;wasVoiced_=false;
                 glideHolding_=false;glideAnchor_=0;
@@ -150,11 +154,20 @@ private:
         }
         unvoicedTicks_=0;
         period_=static_cast<float>(rate_)/o.hz;
-        const float midi=69.f+12.f*std::log2(o.hz/440.f);
-        const int proposed=nearestNote(midi,noteMask_);
+        float midi;
         int target;
-        if constexpr(PhraseAware)target=noteDecision_.update(midi,proposed,noteMask_,o.confidence,6u,advanced_?get(Param::humanize)*.01f:0.f);
-        else target=noteDecision_.update(midi,proposed,noteMask_,o.confidence,6u);
+        if constexpr(TimedIntent){
+            // Repeated observations still advance the continuous command
+            // clock, but do not redo the logarithm or the note search.
+            if(o.hz!=cachedHz_){cachedHz_=o.hz;cachedMidi_=69.f+12.f*std::log2(o.hz/440.f);}
+            midi=cachedMidi_;
+            target=timedIntent_.update(o.at/rate_,midi,noteMask_,o.confidence,advanced_?get(Param::humanize)*.01f:0.f);
+        }else{
+            midi=69.f+12.f*std::log2(o.hz/440.f);
+            const int proposed=nearestNote(midi,noteMask_);
+            if constexpr(PhraseAware)target=noteDecision_.update(midi,proposed,noteMask_,o.confidence,6u,advanced_?get(Param::humanize)*.01f:0.f);
+            else target=noteDecision_.update(midi,proposed,noteMask_,o.confidence,6u);
+        }
         const bool newNote=target!=targetNote_||!wasVoiced_;
         if(newNote)noteAge_=0;else noteAge_=std::min(noteAge_+controlPeriod_,static_cast<unsigned>(rate_*2.));
         targetNote_=target;wasVoiced_=true;
@@ -162,9 +175,18 @@ private:
         const float sustain=std::clamp((age-.08f)*5.f,0.f,1.f)*get(Param::humanize)*.01f;
         const float modulation=advanced_?contour_.update(midi,newNote,get(Param::humanize)*.01f,std::clamp((age-.06f)*8.f,0.f,1.f)):0.f;
         float desired=enabled(Param::tune)?(advanced_?(static_cast<float>(target)-midi)*(1.f-.20f*sustain)+modulation:(static_cast<float>(target)-midi)*(1.f-.82f*sustain)):0.f;
+        if constexpr(TimedIntent)if(advanced_&&enabled(Param::tune))desired=centredCorrection(static_cast<float>(target),midi,modulation);
         if constexpr(Transitions){
-            const float glide=advanced_&&enabled(Param::tune)?noteDecision_.glide()*get(Param::humanize)*.01f:0.f;
-            if(glide>0.f){if(!glideHolding_){glideAnchor_=correction_;glideHolding_=true;}
+            float glideAmount=noteDecision_.glide();
+            if constexpr(TimedIntent){
+                const float dt=static_cast<float>(controlPeriod_/rate_);
+                timedGlide_+=std::clamp((timedIntent_.gliding()?1.f:0.f)-timedGlide_,-dt/.012f,dt/.006f);
+                glideAmount=timedGlide_;
+            }
+            const float glide=advanced_&&enabled(Param::tune)?glideAmount*get(Param::humanize)*.01f:0.f;
+            if(glide>0.f){if(!glideHolding_){
+                    if constexpr(TimedIntent)glideAnchor_=timedIntent_.glideAnchor();else glideAnchor_=correction_;
+                    glideHolding_=true;}
                 desired=blend(desired,glideAnchor_,glide);
             }else glideHolding_=false;
         }
@@ -234,7 +256,7 @@ private:
         p.energyStrength=voice==2?0.f:std::clamp((std::abs(semitones)-1.f)*.25f,0.f,1.f);
         return p;
     }
-    float renderVoice(int voice,float dry,float mix) noexcept {
+    float renderVoice(int voice,float dry,float mix,float seamMix=1.f) noexcept {
         const auto i=static_cast<std::size_t>(voice);
         auto& seam=seams_[i];auto& drain=drains_[i];
         const auto& p=plans_[i];
@@ -257,6 +279,10 @@ private:
         // Existing supported grains drain during a voiced/plan/mix edge.
         // For a disabled voice the envelope releases while its outer FX
         // mix already fades. Coverage zero is exact latency-aligned dry.
+        if constexpr(UnifiedSeam){
+            if(advanced_)tuned=formant_.process(tuned,ready&&telemetry_.voiced);
+            return seam.process(dry,tuned,ready,admit,coverage,seamMix);
+        }
         return seam.process(dry,tuned,ready,admit,coverage,1.f);
     }
     Stereo sample(float l,float r,double bpm) noexcept {
@@ -294,7 +320,11 @@ private:
             }
             if(advanced_)formantRatio_=std::clamp(1.f+pitchFx*(100.f/std::max(50.f,throat)-1.f),.5f,2.f)*
                 (enabled(Param::formant)?1.f:std::exp2(std::clamp(base,-12.f,12.f)/12.f));
-            leadActive_=leadActivity_.update(base,resonance,voiced&&enabled(Param::tune));
+            if constexpr(TimedIntent){
+                // A short uncertain observation may interrupt new grain admission,
+                // but need not discard the near-unity hysteresis state.
+                if(voiced||unvoicedTicks_>=12u||!enabled(Param::tune))leadActive_=leadActivity_.update(base,resonance,voiced&&enabled(Param::tune));
+            }else leadActive_=leadActivity_.update(base,resonance,voiced&&enabled(Param::tune));
             plans_[0]=plan(base,resonance,0);
             if constexpr(Creative){
                 plans_[1]=plan(base+heldMotion_,resonance,1);
@@ -302,14 +332,19 @@ private:
                 fx_.configure(y(1),y(3),y(4));
             }
         }
-        float main=renderVoice(0,dryMid,1.f);
+        float seamMix=1.f;
+        if constexpr(UnifiedSeam){
+            seamMix=wet_.tick();
+            if(advanced_){seamMix*=transient_.process(dryMid);formant_.analyse(dryMid,voiced,formantRatio_);}
+        }
+        float main=renderVoice(0,dryMid,1.f,seamMix);
         if constexpr(Creative){
             motionAmount_.target=pos.active&&voiced?get(Param::motionMix)*.01f:0.f;
             const float m=motionAmount_.tick();
             const float moving=renderVoice(1,dryMid,m>.0001f?1.f:0.f);
             main=blend(main,moving,m);
         }
-        if(advanced_){
+        if(advanced_&&!UnifiedSeam){
             const float guard=transient_.process(dryMid);
             formant_.analyse(dryMid,voiced,formantRatio_);
             main=formant_.process(main,voiced);
@@ -342,7 +377,9 @@ private:
         }
         wet=blend(beforeRack,wet,topologyFade_);
         }
-        auto out=blend(dry,wet,wet_.tick());
+        Stereo out;
+        if constexpr(UnifiedSeam){const float delta=main-dryMid;out={dry.l+delta,dry.r+delta};}
+        else out=blend(dry,wet,wet_.tick());
         const float gain=gain_.tick();
         out={finiteSample(out.l*gain),finiteSample(out.r*gain)};
         telemetry_.inputPeak=std::max(std::max(std::abs(l),std::abs(r)),telemetry_.inputPeak*.9995f);
@@ -361,7 +398,7 @@ private:
     PitchTracker tracker_;Shifter shifter_;
     std::conditional_t<Creative,MotionClock,NoCreativeMotion> motion_;
     std::conditional_t<Creative,CreativeFx,NoCreativeRack> fx_;
-    std::array<std::conditional_t<CoherentSeam,CoherentVoiceContinuity,VoiceContinuity>,voiceCount> seams_{};
+    std::array<std::conditional_t<UnifiedSeam,UnifiedVoiceContinuity,std::conditional_t<CoherentSeam,CoherentVoiceContinuity,VoiceContinuity>>,voiceCount> seams_{};
     std::array<Smooth,Creative?7:0> fxMix_{};std::array<Smooth,Creative?4:0> slotMix_{};
     std::array<Smooth,Creative?14:0> axes_{};
     std::array<VoicePlan,voiceCount> plans_{};
@@ -370,6 +407,9 @@ private:
     float heldMotion_=0;
     std::conditional_t<Transitions,TransitionNoteDecision,std::conditional_t<PhraseAware,PhraseNoteDecision,NoteDecision>> noteDecision_;
     float glideAnchor_=0;bool glideHolding_=false;
+    struct NoTimedIntent{void reset()noexcept{}};
+    [[no_unique_address]] std::conditional_t<TimedIntent,TimedNoteIntent,NoTimedIntent> timedIntent_;
+    float timedGlide_=0,cachedHz_=0,cachedMidi_=0;
     unsigned unvoicedTicks_=0;
     LeadActivity leadActivity_;bool leadActive_=false;
     Smooth wet_,gain_,motionAmount_;
@@ -379,5 +419,7 @@ using FocusedEngine=EngineCore<false>; // Offline M6A candidate; no production a
 using MusicalFocusedEngine=EngineCore<false,true>; // M6B ablation only; not the production engine.
 using TransitionFocusedEngine=EngineCore<false,true,true,false>;
 using ExpressiveFocusedEngine=EngineCore<false,true,true,true>; // M6C seam ablation; offline only.
-using HighRegisterFocusedEngine=EngineCore<false,true,true,true,true>; // Additional fractional-period octave-veto ablation.
+using HighRegisterFocusedEngine=EngineCore<false,true,true,true,true>; // Frozen v0.6.0 reference.
+using TimedFocusedEngine=EngineCore<false,true,true,true,true,true,false>;
+using M7AFocusedEngine=EngineCore<false,true,true,true,true,true,true>; // Independent M7A candidate.
 }

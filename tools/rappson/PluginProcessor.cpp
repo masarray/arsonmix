@@ -12,7 +12,7 @@ inline constexpr bool smartProduct=true;
 inline constexpr bool smartProduct=false;
 #endif
 using ProductPort=std::conditional_t<smartProduct,SmartHostPort,HostPort>;
-using ProductEngine=std::conditional_t<smartProduct,dsp::HighRegisterFocusedEngine,dsp::Engine>;
+using ProductEngine=std::conditional_t<smartProduct,dsp::M7AFocusedEngine,dsp::Engine>;
 class Processor final:public juce::AudioProcessor {
 public:
     Processor():AudioProcessor(BusesProperties().withInput("Input",juce::AudioChannelSet::stereo(),true)
@@ -92,7 +92,7 @@ private:
         auto s=current_;if(forcedBypass)s[index(Param::bypass)]=1.f;
         if(!appliedValid_||s!=applied_){if(engine_.trySetParameters(s)){applied_=s;appliedValid_=true;}}
         double bpm=120.;
-        if(auto* ph=getPlayHead())if(auto position=ph->getPosition())if(auto tempo=position->getBpm())bpm=*tempo;
+        if constexpr(!smartProduct)if(auto* ph=getPlayHead())if(auto position=ph->getPosition())if(auto tempo=position->getBpm())bpm=*tempo;
         auto* l=b.getWritePointer(0);auto* r=channels>1?b.getWritePointer(1):nullptr;
         int cursor=0;
         // Avoid MidiMessage construction (SysEx can allocate). Only note-on
