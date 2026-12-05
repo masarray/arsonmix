@@ -181,6 +181,8 @@ def calculate(root, platform, tag, sha, existing=False):
                     raise ValueError("Setup ZIP installer mismatch")
         portable = zip_inventory(root / binary[2])
         if tag == M9_BETA:
+            if installer.get("appVersion") != tag[1:]:
+                raise ValueError("M9 installer version does not match official Beta tag")
             if json_file(root / M9_SOURCE) != m9_source_inventory(sha):
                 raise ValueError("M9 corresponding source does not match the exact reviewed inputs")
             if not any(r["path"] == M9_SOURCE and r["sha256"] == hashes[M9_SOURCE]

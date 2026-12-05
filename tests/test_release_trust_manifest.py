@@ -36,7 +36,8 @@ class TrustTests(unittest.TestCase):
                     z.write(self.root / trust.M9_SOURCE, trust.M9_SOURCE)
             h = hashlib.sha256(gui).hexdigest()
             self.write(meta[0], {"sourceCommit": SHA, "exeSha256": h, "executable": "ArSonMix.exe"})
-            self.write(meta[1], {"sourceCommit": SHA, "guiSha256": h, "installerSha256": trust.file_hash(self.root / binaries[0])})
+            self.write(meta[1], {"sourceCommit": SHA, "guiSha256": h, "appVersion": tag[1:],
+                                 "installerSha256": trust.file_hash(self.root / binaries[0])})
             self.write(meta[2], {"test": True})
         else:
             (self.root / binaries[0]).write_bytes(b"synthetic package")
@@ -147,6 +148,15 @@ class TrustTests(unittest.TestCase):
         (self.root / binaries[0]).write_bytes(b"modified")
         with self.assertRaisesRegex(ValueError, "checksum mismatch"):
             trust.calculate(self.root, "windows", tag, SHA, True)
+
+    def test_m9_public_beta_never_attests_an_rc_installer(self):
+        self.fixture("windows", trust.M9_BETA)
+        receipt = self.root / "INSTALLER_PROVENANCE.json"
+        changed = json.loads(receipt.read_text())
+        changed["appVersion"] = "0.5.0-beta.0"
+        self.write(receipt.name, changed)
+        with self.assertRaisesRegex(ValueError, "installer version"):
+            trust.calculate(self.root, "windows", trust.M9_BETA, SHA)
 
     def test_m9_source_cannot_be_missing_or_point_to_floating_revisions(self):
         tag = trust.M9_BETA

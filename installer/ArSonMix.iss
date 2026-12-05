@@ -65,6 +65,11 @@ Type: files; Name: "{autoprograms}\Repair ArSonMix.lnk"
 Type: files; Name: "{autoprograms}\Diagnose ArSonMix Startup.lnk"
 Type: files; Name: "{autoprograms}\Install optional VB-CABLE (Administrator approval required).lnk"
 [Files]
+#ifdef M9PublicBeta
+; Exact-source delivery is scoped to this public Beta, not the installed root.
+Source: "{#SourceRoot}\CORRESPONDING_SOURCE.json"; DestDir: "{app}\ThirdParty\M9Source"; Flags: ignoreversion
+Source: "{#SourceRoot}\AntiVals-LICENSE.txt"; DestDir: "{app}\ThirdParty\M9Source"; Flags: ignoreversion
+#endif
 ; The vendor standard cable ZIP is kept AS IS, with mandatory attribution.
 ; Do not redistribute extra A+B / C+D driver packages.
 Source: "{#SourceRoot}\VBCABLE_Driver_Pack45.zip"; DestDir: "{app}\ThirdParty\VB-Audio"; Flags: ignoreversion

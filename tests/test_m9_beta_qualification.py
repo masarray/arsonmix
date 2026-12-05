@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 @unittest.skipUnless(shutil.which("cmake"), "CMake 3.22+ required")
 class M9BetaQualification(unittest.TestCase):
-    def invoke(self, *args, pointer_bytes=8, architecture="x64", field=None):
+    def invoke(self, *args, pointer_bytes=8, architecture="x64", field=None, public=None):
         with tempfile.TemporaryDirectory() as temp:
             script = Path(temp) / "check.cmake"
             validator = (ROOT / "cmake/M9BetaQualification.cmake").as_posix()
@@ -21,10 +21,15 @@ class M9BetaQualification(unittest.TestCase):
                 f'set(CMAKE_SIZEOF_VOID_P {pointer_bytes})\n'
                 f'set(CMAKE_GENERATOR_PLATFORM "{architecture}")\n'
                 f'include("{validator}")\n'
+                'set(ARMIX_BUILD_SOURCE_SHA "$ENV{M9_TEST_SOURCE}")\n'
                 'armix_check_m9_beta_qualification()\n'
                 'message(STATUS "M9_QUALIFICATION_PROFILE_PASS")\n', encoding="utf-8")
             env = dict(os.environ)
             env.pop("FIELD_PREVIEW", None)
+            for key in ("GITHUB_ACTIONS", "GITHUB_EVENT_NAME", "GITHUB_REPOSITORY",
+                        "GITHUB_REF", "GITHUB_WORKFLOW_REF", "GITHUB_SHA", "M9_TEST_SOURCE"):
+                env.pop(key, None)
+            env.update(public or {})
             if field is not None:
                 env["FIELD_PREVIEW"] = field
             result = subprocess.run(
@@ -46,7 +51,29 @@ class M9BetaQualification(unittest.TestCase):
             with self.subTest(args=args, env=env):
                 status, output = self.invoke(*args, **env)
                 self.assertNotEqual(status, 0, output)
-                self.assertIn("cannot use ARMIX_RELEASE_TAG or FIELD_PREVIEW", output)
+                self.assertRegex(output, "exact official Windows publisher|cannot use ARMIX_RELEASE_TAG or FIELD_PREVIEW")
+
+    def test_public_exact_context_only_and_no_field_preview(self):
+        ref = "refs/heads/releases/alpha/v0.5.0-beta.1"
+        env = {
+            "GITHUB_ACTIONS": "true", "GITHUB_EVENT_NAME": "workflow_dispatch",
+            "GITHUB_REPOSITORY": "masarray/arsonmix", "GITHUB_REF": ref,
+            "GITHUB_WORKFLOW_REF": f"masarray/arsonmix/.github/workflows/alpha-preview-publish.yml@{ref}",
+            "GITHUB_SHA": "a" * 40, "M9_TEST_SOURCE": "a" * 40,
+        }
+        tag = "-DARMIX_RELEASE_TAG=v0.5.0-beta.1"
+        status, output = self.invoke(tag, public=env)
+        self.assertEqual(status, 0, output)
+        for key in env:
+            with self.subTest(key=key):
+                status, output = self.invoke(tag, public={**env, key: "b"})
+                self.assertNotEqual(status, 0, output)
+        for additional in [("-DARMIX_NATIVE_KEYCONTROL_CANDIDATE=ON",),
+                           ("-DARMIX_NATIVE_ANTIVALS_CANDIDATE=OFF",)]:
+            status, output = self.invoke(tag, *additional, public=env)
+            self.assertNotEqual(status, 0, output)
+        status, output = self.invoke(tag, public=env, field="true")
+        self.assertNotEqual(status, 0, output)
 
     def test_no_private_fx_or_extra_research(self):
         for flag in ("ARMIX_NATIVE_LIMITER_CANDIDATE",

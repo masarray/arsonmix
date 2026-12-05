@@ -36,8 +36,22 @@ if($PrivateM9Rc){
         throw "Private M9 RC installer requires exact untagged qualification source"
     }
     $rcCache=Get-Content -LiteralPath (Join-Path $root 'build/CMakeCache.txt') -Raw -Encoding UTF8
-    if($rcCache -cnotmatch '(?m)^ARMIX_M9_RC_APP_VERSION:INTERNAL=(0\.5\.0-beta\.0)?$'){
+    if($rcCache -cnotmatch '(?m)^ARMIX_M9_RC_APP_VERSION:INTERNAL=(0\.5\.0-beta\.0)\r?$'){
         throw "Private M9 RC installer requires the compiled Beta.0 identity"
+    }
+    $appVersion=$Matches[1]
+}
+$publicBeta=$env:ARMIX_RELEASE_TAG -ceq 'v0.5.0-beta.1'
+if($publicBeta){
+    if($PrivateM9Rc -or $env:GITHUB_ACTIONS -cne 'true' -or
+       $env:GITHUB_REPOSITORY -cne 'masarray/arsonmix' -or
+       $env:GITHUB_REF -cne 'refs/heads/releases/alpha/v0.5.0-beta.1' -or
+       $env:GITHUB_SHA -cne $sha){
+        throw 'Public M9 installer requires official exact Beta.1 source'
+    }
+    $betaCache=Get-Content -LiteralPath (Join-Path $root 'build/CMakeCache.txt') -Raw -Encoding UTF8
+    if($betaCache -cnotmatch '(?m)^ARMIX_M9_PUBLIC_APP_VERSION:INTERNAL=(0\.5\.0-beta\.1)\r?$'){
+        throw 'Public M9 installer requires the native Beta.1 application identity'
     }
     $appVersion=$Matches[1]
 }
@@ -167,7 +181,20 @@ try {
     & ./scripts/prepare_vbcable_package.ps1 -StageDirectory $stage
     & ./scripts/prepare_update_verifier.ps1 -StageDirectory $stage
     $vendor=Get-Content -LiteralPath "config/vbcable-official-package.json" -Raw -Encoding UTF8 | ConvertFrom-Json
-    & $iscc "/Qp" "/DSourceRoot=$stage" "/DOutputRoot=$out" "/DSourceAppVersion=$appVersion" "/DVBCableSha256=$($vendor.sha256)" "installer/ArSonMix.iss"
+    $betaInno=@()
+    if($publicBeta){
+        $betaInno=@('/DM9PublicBeta=1')
+        $source=Get-Content -LiteralPath (Join-Path $dist 'CORRESPONDING_SOURCE.json') -Raw | ConvertFrom-Json
+        if($source.sourceCommit -cne $sha -or $source.tag -cne 'v0.5.0-beta.1' -or
+           (Get-FileHash -LiteralPath (Join-Path $dist 'AntiVals-LICENSE.txt') -Algorithm SHA256).Hash -cne
+           (Get-FileHash -LiteralPath 'av-source/LICENSE' -Algorithm SHA256).Hash){
+            throw 'M9 source and AntiVals license must be the declared distribution bytes'
+        }
+        foreach($name in @('CORRESPONDING_SOURCE.json','AntiVals-LICENSE.txt')){
+            Copy-Item -LiteralPath (Join-Path $dist $name) -Destination $stage
+        }
+    }
+    & $iscc "/Qp" "/DSourceRoot=$stage" "/DOutputRoot=$out" "/DSourceAppVersion=$appVersion" "/DVBCableSha256=$($vendor.sha256)" @betaInno "installer/ArSonMix.iss"
     $setup=Join-Path $out "ArSonMix-Windows-x64-Setup-Preview.exe"
     if($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $setup -PathType Leaf) -or
        (Get-Item -LiteralPath $setup).Length -lt 2MB){throw "ISCC failed to build installer RC"}
@@ -228,6 +255,15 @@ try {
         "OFL-LICENSE-Inter.txt","THIRD_PARTY_8D_SONKU_HRTF.md")){
         if(Test-Path -LiteralPath (Join-Path $install $name)){
             throw "Installer left a redundant top-level legal document: $name"
+        }
+    }
+    if($publicBeta){
+        foreach($name in @('CORRESPONDING_SOURCE.json','AntiVals-LICENSE.txt')){
+            $installed=Join-Path (Join-Path $install 'ThirdParty/M9Source') $name
+            if((Get-FileHash -LiteralPath $installed -Algorithm SHA256).Hash -cne
+               (Get-FileHash -LiteralPath (Join-Path $dist $name) -Algorithm SHA256).Hash){
+                throw "Installed M9 source document differs: $name"
+            }
         }
     }
     # REAL Windows in-place UPDATE test: replace the *test-installed* PE

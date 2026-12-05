@@ -532,12 +532,13 @@ endif()
 # artifact. The release controller validates and passes ARMIX_RELEASE_TAG
 # BEFORE the tag is published; an existing checkout of a release tag is also
 # supported. All other builds are visibly marked dev, never as a release.
-set(ARMIX_RELEASE_TAG "" CACHE STRING "Verified release tag (vX.Y.Z-alpha.N)")
+set(ARMIX_RELEASE_TAG "" CACHE STRING "Verified official release tag")
 string(REPLACE "." "\\." ARMIX_ESCAPED_PROJECT_VERSION "${PROJECT_VERSION}")
 set(ARMIX_RELEASE_TAG_PATTERN "^v${ARMIX_ESCAPED_PROJECT_VERSION}-alpha\\.[0-9]+$")
 set(ARMIX_APP_VERSION "${PROJECT_VERSION}-dev")
 option(ARMIX_M9_PRIVATE_RC "Version the private M9 Windows release candidate" OFF)
 unset(ARMIX_M9_RC_APP_VERSION CACHE)
+unset(ARMIX_M9_PUBLIC_APP_VERSION CACHE)
 if(ARMIX_M9_PRIVATE_RC)
   if(NOT ARMIX_M9_BETA_QUALIFICATION OR ARMIX_RELEASE_TAG OR
      NOT PROJECT_VERSION STREQUAL "0.5.0")
@@ -546,6 +547,14 @@ if(ARMIX_M9_PRIVATE_RC)
   # beta.0 intentionally precedes the first official beta.1. Do not tag or feed it.
   set(ARMIX_APP_VERSION "${PROJECT_VERSION}-beta.0")
   set(ARMIX_M9_RC_APP_VERSION "${ARMIX_APP_VERSION}" CACHE INTERNAL "Private M9 RC app version")
+elseif(ARMIX_RELEASE_TAG STREQUAL "v0.5.0-beta.1")
+  if(NOT PROJECT_VERSION STREQUAL "0.5.0" OR NOT ARMIX_M9_BETA_QUALIFICATION)
+    message(FATAL_ERROR "Beta.1 must use the verified M9 profile")
+  endif()
+  include(cmake/M9BetaQualification.cmake)
+  armix_check_m9_public_context()
+  set(ARMIX_APP_VERSION "0.5.0-beta.1")
+  set(ARMIX_M9_PUBLIC_APP_VERSION "${ARMIX_APP_VERSION}" CACHE INTERNAL "Public M9 application identity")
 elseif(ARMIX_RELEASE_TAG)
   # M9 qualification is not permission to ship new combined binaries.
   if(ARMIX_NATIVE_ANTIVALS_CANDIDATE OR ARMIX_NATIVE_HARMONY_V2_CANDIDATE OR ARMIX_SONKU_NATIVE_GUI_PILOT)
