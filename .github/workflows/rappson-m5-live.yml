@@ -23,6 +23,8 @@ jobs:
           /tmp/rappson-dsp
           clang++ -std=c++20 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tools/rappson/quality_test.cpp -o /tmp/rappson-quality
           /tmp/rappson-quality
+          clang++ -std=c++20 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tools/rappson/continuity_test.cpp -o /tmp/rappson-continuity
+          /tmp/rappson-continuity
   corpus:
     runs-on: ubuntu-latest
     timeout-minutes: 18
@@ -70,7 +72,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: 050c7bd261fe91dc6744054377b80e6a5e6ab723
+          ref: a327ba8c65b72a5b439e288dec88ee40cbd996b4
           path: m5b-baseline
           persist-credentials: false
       - run: |
@@ -80,7 +82,7 @@ jobs:
           c++ -std=c++20 -O3 -DNDEBUG -Wall -Wextra -Werror tools/rappson/performance_test.cpp -o /tmp/rappson-optimized
           /tmp/rappson-baseline > perf-qa/baseline.csv
           /tmp/rappson-optimized > perf-qa/optimized.csv
-          python3 tools/rappson/compare_performance.py perf-qa/baseline.csv perf-qa/optimized.csv | tee perf-qa/summary.txt
+          python3 tools/rappson/compare_performance.py perf-qa/baseline.csv perf-qa/optimized.csv --continuity-change | tee perf-qa/summary.txt
         shell: bash
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()

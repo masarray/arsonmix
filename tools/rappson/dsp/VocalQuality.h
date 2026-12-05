@@ -140,19 +140,19 @@ class TransientGuard final {
 public:
     void prepare(double rate)noexcept{
         fastA_=coefficient(rate,.8);slowA_=coefficient(rate,12);
-        release_=coefficient(rate,3);holdSamples_=std::max(1u,static_cast<unsigned>(rate*.003));reset();
+        release_=coefficient(rate,3);attackStep_=1.f/static_cast<float>(std::max(1.,std::round(rate*.001)));holdSamples_=std::max(1u,static_cast<unsigned>(rate*.003));reset();
     }
     void reset()noexcept{fast_=slow_=previous_=0;gain_=1;hold_=0;}
     float process(float x)noexcept{
         const float e=x*x;fast_=flush(fast_+fastA_*(e-fast_));slow_=flush(slow_+slowA_*(e-slow_));
         const float delta=std::abs(x-previous_);previous_=x;
         if(fast_>4.f*slow_+1.e-6f&&delta>.015f)hold_=holdSamples_;
-        if(hold_){--hold_;gain_=std::max(0.f,gain_-.25f);}
+        if(hold_){--hold_;gain_=std::max(0.f,gain_-attackStep_);}
         else gain_+=release_*(1.f-gain_);
         return gain_;
     }
 private:
-    float fast_=0,slow_=0,previous_=0,gain_=1,fastA_=0,slowA_=0,release_=0;
+    float fast_=0,slow_=0,previous_=0,gain_=1,fastA_=0,slowA_=0,release_=0,attackStep_=1;
     unsigned hold_=0,holdSamples_=1;
 };
 }

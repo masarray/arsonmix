@@ -14,9 +14,12 @@ def load(path):
         raise SystemExit("incomplete performance matrix")
     return keyed
 
-a, b = map(load, sys.argv[1:])
+allow_audio_change = len(sys.argv) == 4 and sys.argv[3] == "--continuity-change"
+a, b = map(load, sys.argv[1:3])
+changed = 0
 for key in sorted(a):
-    for field in ("latency", "pcm_hash"):
+    changed += a[key]["pcm_hash"] != b[key]["pcm_hash"]
+    for field in (("latency",) if allow_audio_change else ("latency", "pcm_hash")):
         if a[key][field] != b[key][field]:
             raise SystemExit(f"M5B parity failed {key}: {field}")
     if int(b[key]["allocations"]) or int(a[key]["allocations"]):
@@ -24,7 +27,10 @@ for key in sorted(a):
     for rows in (a, b):
         if rows[key]["pcm_hash"] != rows[key[:3] + (32,)]["pcm_hash"]:
             raise SystemExit(f"partition parity failed {key}")
-print(f"M5C exact M5b PCM digest / latency parity: {len(b)}/{len(b)}; zero ordinary C++ allocations")
+if allow_audio_change:
+    print(f"P0 latency and within-version partition parity: {len(b)}/{len(b)}; intentional cross-version PCM differences: {changed}; zero ordinary C++ allocations")
+else:
+    print(f"M5C exact M5b PCM digest / latency parity: {len(b)}/{len(b)}; zero ordinary C++ allocations")
 for quality in (0, 1):
     keys = [k for k in b if k[2] == quality]
     print("quality", quality, "median relative realtime fraction",

@@ -6,7 +6,7 @@
 #include "CreativeFx.h"
 #include "VocalQuality.h"
 #include "../../../engine/builtin_fx/HarmonyPitchSynchronous.h"
-#include "../../../engine/builtin_fx/HarmonyLeadTune.h"
+#include "VoiceContinuity.h"
 #include <limits>
 
 namespace rappson::dsp {
@@ -38,7 +38,7 @@ public:
         for(auto& energy:energy_)energy.reset();
         formant_.reset();contour_.reset();transient_.reset();formantRatio_=1.f;
         time_=0;revision_=0;controlCount_=0;period_=0;correction_=0;noteAge_=0;targetNote_=-1;wasVoiced_=false;
-        telemetry_={};histogram_={};learning_=false;pendingMidi_=false;plans_={};heldMotion_=0;
+        telemetry_={};histogram_={};learning_=false;pendingMidi_=false;plans_={};drains_={};heldMotion_=0;
         params_=PreviewPort().capture();configure(params_,true);prepared_=latency_>0;
     }
     unsigned latencySamples() const noexcept {return latency_;}
@@ -162,7 +162,8 @@ private:
             return rendered*gain;
         }
     };
-    struct VoicePlan {float ratio=1,resonance=1,delay=0,energyStrength=0;bool valid=false,limited=false;};
+    struct VoicePlan {float ratio=1,resonance=1,delay=0,energyStrength=0,period=0;unsigned tail=0;bool valid=false,limited=false;};
+    struct Drain {VoicePlan last{};std::uint64_t until=0;};
     VoicePlan plan(float semitones,float resonance,int voice)const noexcept {
         VoicePlan p{};p.resonance=resonance;
         p.delay=static_cast<float>(latency_)+(voice==2?static_cast<float>(rate_*.006):0.f);
@@ -176,22 +177,35 @@ private:
             p.limited=true;
         }
         p.valid=Shifter::completeEpochWindow(period_,p.ratio,p.delay);
+        p.period=period_;
+        if(p.valid)p.tail=static_cast<unsigned>(std::ceil(2.f*std::max(period_,period_/p.ratio)))+3u;
         p.energyStrength=voice==2?0.f:std::clamp((std::abs(semitones)-1.f)*.25f,0.f,1.f);
         return p;
     }
     float renderVoice(int voice,float dry,float mix) noexcept {
-        auto& seam=seams_[static_cast<std::size_t>(voice)];
-        const auto& p=plans_[static_cast<std::size_t>(voice)];
+        const auto i=static_cast<std::size_t>(voice);
+        auto& seam=seams_[i];auto& drain=drains_[i];
+        const auto& p=plans_[i];
+        const bool admit=p.valid&&mix>.0001f;
+        if(admit){
+            drain.last=p;
+            // A previous wider grain may still be active. Never shorten its
+            // proven lifetime on a pitch jump. No new grains during release.
+            drain.until=std::max(drain.until,time_+p.tail);
+        }
         bool ready=false;float tuned=dry,coverage=0;
-        if(p.valid&&mix>.0001f){
-            const auto result=shifter_.process(voice,time_,static_cast<std::size_t>(time_)&mask,mid_,period_,p.ratio,p.delay,
-                p.resonance,true,true,true,true,true,true,true,nullptr,false,true,true);
+        if(admit||time_<drain.until){
+            const auto& q=admit?p:drain.last;
+            const auto result=shifter_.process(voice,time_,static_cast<std::size_t>(time_)&mask,mid_,q.period,q.ratio,q.delay,
+                q.resonance,true,true,true,admit,true,true,true,nullptr,false,true,true);
             ready=result.ready;tuned=result.sample;coverage=result.coverage;
         }
         if(mix>.0001f&&p.limited)telemetry_.limited=true;
-        tuned=energy_[static_cast<std::size_t>(voice)].process(dry,tuned,ready&&coverage>.70f&&telemetry_.confidence>.88f,p.energyStrength);
-        float a=dry,b=dry;seam.process(a,b,tuned,tuned,ready,mix*coverage);
-        return a;
+        tuned=energy_[i].process(dry,tuned,admit&&ready&&coverage>.70f&&telemetry_.confidence>.88f,p.energyStrength);
+        // Existing supported grains drain during a voiced/plan/mix edge.
+        // For a disabled voice the envelope releases while its outer FX
+        // mix already fades. Coverage zero is exact latency-aligned dry.
+        return seam.process(dry,tuned,ready,admit,coverage,1.f);
     }
     Stereo sample(float l,float r,double bpm) noexcept {
         const auto wi=static_cast<std::size_t>(time_)&mask;
@@ -279,10 +293,11 @@ private:
     bool advanced_=false;float formantRatio_=1.f;
     FormantEnvelope formant_;VocalContour contour_;TransientGuard transient_;
     PitchTracker tracker_;Shifter shifter_;MotionClock motion_;CreativeFx fx_;
-    std::array<armix::harmony::LeadRenderSeam,3> seams_{};
+    std::array<VoiceContinuity,3> seams_{};
     std::array<Smooth,7> fxMix_{};std::array<Smooth,4> slotMix_{};
     std::array<Smooth,14> axes_{};
     std::array<VoicePlan,3> plans_{};
+    std::array<Drain,3> drains_{};
     std::array<VoiceEnergy,3> energy_{};
     float heldMotion_=0;
     Smooth wet_,gain_,motionAmount_;
