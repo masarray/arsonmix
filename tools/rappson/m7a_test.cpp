@@ -44,7 +44,7 @@ static void seam(){
     req(a.process(.123f,-.2f,true,true,1.f,0.f)==.123f,"zero mix exact dry");
     std::cout<<"M7A_SEAM single_vs_nested_db="<<10*std::log10(e/old)<<'\n';
 }
-struct R{std::vector<float> y;double centre=0,glide=0,cpu=0;unsigned count=0,shortHits=0,wrong=0,dips=0;};
+struct R{std::vector<float> y;double centre=0,glide=0,cpu=0,outputError=0;unsigned count=0,shortHits=0,wrong=0,dips=0;};
 template<class E> R render(double rate,LatencyMode mode,int block,int note,float h,bool bypass=false){
     auto e=std::make_unique<E>();req(e->prepare(rate,mode,QualityMode::advanced),"prepare");
     auto s=smartDefaults();s[index(Param::input)]=1;s[index(Param::key)]=0;s[index(Param::scale)]=0;
@@ -61,19 +61,31 @@ template<class E> R render(double rate,LatencyMode mode,int block,int note,float
     }
     for(unsigned i=0;i<n;++i){req(std::isfinite(r.y[i])&&std::abs(r.y[i])<=8,"finite");if(bypass)req(r.y[i]==(i>=lat?dry[i-lat]:0.f),"exact bypass");}
     const unsigned w=static_cast<unsigned>(rate*.010);for(unsigned i=lat+w;i+w<n;i+=w/2){double a=0,b=0;for(unsigned j=0;j<w;++j){a+=dry[i+j-lat]*dry[i+j-lat];b+=r.y[i+j]*r.y[i+j];}if(a/w>.003&&b<a*.25)++r.dips;}
+    if(!bypass){
+        // Full 65..1400 Hz range, independent normalized correlation.
+        // Earliest strong local peak avoids picking a multiple of the period.
+        const int step=std::max(1,static_cast<int>(rate/12000.)),lo=static_cast<int>(rate/step/1400.),hi=static_cast<int>(rate/step/65.);
+        const int centre=static_cast<int>(rate*.70)+static_cast<int>(lat),width=static_cast<int>(rate*.032);
+        std::vector<double> corr(hi+2);double max=-1.;
+        for(int lag=lo-1;lag<=hi+1;++lag){double xy=0,xx=0,yy=0;for(int i=centre-width;i<centre+width;i+=step){const double x=r.y[i],y=r.y[i-lag*step];xy+=x*y;xx+=x*x;yy+=y*y;}corr[lag]=xy/std::sqrt(xx*yy+1.e-20);if(lag>=lo&&lag<=hi)max=std::max(max,corr[lag]);}
+        int best=lo;for(int lag=lo;lag<=hi;++lag)if(corr[lag]>=std::max(.70,max*.92)&&corr[lag]>=corr[lag-1]&&corr[lag]>=corr[lag+1]){best=lag;break;}
+        const double a=corr[best-1],b=corr[best],c=corr[best+1],den=a-2*b+c;
+        const double lag=best+(std::abs(den)>1.e-9?std::clamp(.5*(a-c)/den,-.5,.5):0.);
+        r.outputError=std::abs(1200*std::log2(rate/(step*lag)/(440*std::exp2((note-69.)/12.))));
+    }
     return r;
 }
 int main(){
-    model();seam();double oldCentre=0,newCentre=0,oldGlide=0,newGlide=0;unsigned count=0,wrong=0,oldShort=0,newShort=0,oldDips=0,newDips=0;std::vector<double> cpu;
+    model();seam();double oldCentre=0,newCentre=0,oldGlide=0,newGlide=0,oldOutput=0,newOutput=0;unsigned count=0,wrong=0,oldShort=0,newShort=0,oldDips=0,newDips=0;std::vector<double> cpu;
     for(double rate:{32000.,48000.,96000.})for(auto mode:{LatencyMode::live20,LatencyMode::balanced32,LatencyMode::creative48,LatencyMode::fast12})for(int note:{60,72}){
         auto a=render<HighRegisterFocusedEngine>(rate,mode,64,note,100),b=render<TimedFocusedEngine>(rate,mode,64,note,100),c=render<M7AFocusedEngine>(rate,mode,64,note,100),d=render<M7AFocusedEngine>(rate,mode,257,note,100);
         req(c.y==d.y,"partition exact");req(b.wrong==c.wrong&&b.shortHits==c.shortHits,"seam does not alter decision");
-        oldCentre+=a.centre;newCentre+=c.centre;count+=c.count;wrong+=c.wrong;oldShort+=a.shortHits;newShort+=c.shortHits;oldGlide+=a.glide;newGlide+=c.glide;oldDips+=a.dips;newDips+=c.dips;cpu.push_back(c.cpu/a.cpu);
-        std::cout<<"M7A_CASE rate="<<rate<<" mode="<<static_cast<int>(mode)<<" note="<<note<<" old_center_sum="<<a.centre<<" new_center_sum="<<c.centre<<" old_wrong="<<a.wrong<<" new_wrong="<<c.wrong<<" old_short="<<a.shortHits<<" new_short="<<c.shortHits<<" old_dips="<<a.dips<<" new_dips="<<c.dips<<" old_glide="<<a.glide<<" new_glide="<<c.glide<<'\n';
+        oldOutput+=a.outputError;newOutput+=c.outputError;oldCentre+=a.centre;newCentre+=c.centre;count+=c.count;wrong+=c.wrong;oldShort+=a.shortHits;newShort+=c.shortHits;oldGlide+=a.glide;newGlide+=c.glide;oldDips+=a.dips;newDips+=c.dips;cpu.push_back(c.cpu/a.cpu);
+        std::cout<<"M7A_CASE rate="<<rate<<" mode="<<static_cast<int>(mode)<<" note="<<note<<" old_center_sum="<<a.centre<<" new_center_sum="<<c.centre<<" old_wrong="<<a.wrong<<" new_wrong="<<c.wrong<<" old_short="<<a.shortHits<<" new_short="<<c.shortHits<<" old_dips="<<a.dips<<" new_dips="<<c.dips<<" old_output_error="<<a.outputError<<" new_output_error="<<c.outputError<<" old_glide="<<a.glide<<" new_glide="<<c.glide<<'\n';
     }
     for(auto mode:{LatencyMode::live20,LatencyMode::balanced32,LatencyMode::creative48,LatencyMode::fast12})render<M7AFocusedEngine>(48000,mode,127,60,70,true);
     std::sort(cpu.begin(),cpu.end());
-    std::cout<<"M7A_SUMMARY count="<<count<<" wrong="<<wrong<<" old_center_mean="<<oldCentre/count<<" new_center_mean="<<newCentre/count<<" old_short="<<oldShort<<" new_short="<<newShort<<" old_glide="<<oldGlide<<" new_glide="<<newGlide<<" old_dips="<<oldDips<<" new_dips="<<newDips<<" median_cpu_ratio="<<cpu[cpu.size()/2]<<'\n';
+    std::cout<<"M7A_SUMMARY count="<<count<<" wrong="<<wrong<<" old_center_mean="<<oldCentre/count<<" new_center_mean="<<newCentre/count<<" old_short="<<oldShort<<" new_short="<<newShort<<" old_glide="<<oldGlide<<" new_glide="<<newGlide<<" old_dips="<<oldDips<<" new_dips="<<newDips<<" old_output_mean="<<oldOutput/cpu.size()<<" new_output_mean="<<newOutput/cpu.size()<<" median_cpu_ratio="<<cpu[cpu.size()/2]<<'\n';
     req(count>5000&&wrong==0&&newCentre<oldCentre*.5,"steady pitch centre improvement");
-    req(newShort>=oldShort,"short note noninferiority");req(newDips<=oldDips,"continuity noninferiority");
+    req(newShort>=oldShort,"short note noninferiority");req(newDips<=oldDips,"continuity noninferiority");req(newGlide<=oldGlide,"glide noninferiority");req(newOutput<=oldOutput&&newOutput/cpu.size()<5.,"independent output centre accuracy");
 }

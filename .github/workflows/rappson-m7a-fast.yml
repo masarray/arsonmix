@@ -32,3 +32,20 @@ jobs:
           name: rappson-m7a-fast-evidence
           path: m7a-evidence/
           if-no-files-found: warn
+  real-vocal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Same real-vocal PCM paired against v0.6.0
+        run: |
+          c++ -std=c++20 -O3 -Wall -Wextra -Werror tools/rappson/musical_intent_render.cpp -o /tmp/m7a-render
+          python3 tools/rappson/qualify_m7a.py /tmp/m7a-render m7a-real
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: rappson-m7a-vocal-ablation
+          path: m7a-real/
+          if-no-files-found: warn

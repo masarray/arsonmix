@@ -176,7 +176,9 @@ private:
                 glideAmount=timedGlide_;
             }
             const float glide=advanced_&&enabled(Param::tune)?glideAmount*get(Param::humanize)*.01f:0.f;
-            if(glide>0.f){if(!glideHolding_){glideAnchor_=correction_;glideHolding_=true;}
+            if(glide>0.f){if(!glideHolding_){
+                    if constexpr(TimedIntent)glideAnchor_=timedIntent_.glideAnchor();else glideAnchor_=correction_;
+                    glideHolding_=true;}
                 desired=blend(desired,glideAnchor_,glide);
             }else glideHolding_=false;
         }

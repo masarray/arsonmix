@@ -8,7 +8,7 @@ namespace rappson::dsp {
 // out-of-order observations cannot create a new musical decision.
 class TimedNoteIntent final {
 public:
-    void reset() noexcept {note_=-1;lastAt_=-1.;centre_=previous_=origin_=slope_=0;pending_=-1;pendingAt_=motionAt_=0;direction_=0;glide_=false;initialized_=false;observations_=0;}
+    void reset() noexcept {note_=-1;lastAt_=-1.;centre_=previous_=origin_=slope_=0;pending_=-1;pendingAt_=motionAt_=0;direction_=0;glide_=false;initialized_=false;observations_=0;anchor_=0;}
     void interrupt() noexcept {pending_=-1;direction_=0;glide_=false;initialized_=false;slope_=0;}
     int update(double at,float midi,unsigned mask,float confidence,float humanize) noexcept {
         const bool allowed=note_>=0&&(mask&(1u<<static_cast<unsigned>((note_%12+12)%12)));
@@ -19,6 +19,7 @@ public:
         if(!initialized_||dt>.022f){
             centre_=previous_=origin_=midi;slope_=0;direction_=0;glide_=false;pending_=-1;initialized_=true;motionAt_=at;
         }else{
+            const float before=centre_,prev=previous_;
             const float delta=midi-previous_;previous_=midi;
             centre_+=std::min(1.f,dt/.055f)*(midi-centre_);
             // Actual elapsed source time, not repeated zero derivatives.
@@ -27,7 +28,7 @@ public:
             }else{
                 slope_+=std::min(1.f,dt/.010f)*(delta/dt-slope_);
                 const int sign=slope_>10.f?1:slope_<-10.f?-1:0;
-                if(sign!=0&&sign!=direction_){direction_=sign;origin_=midi;motionAt_=at;glide_=false;}
+                if(sign!=0&&sign!=direction_){direction_=sign;origin_=prev;motionAt_=at-dt;glide_=false;anchor_=note_>=0?static_cast<float>(note_)-before:0.f;}
                 if(sign!=0&&at-motionAt_>=.014&&std::abs(midi-origin_)>=.85f&&(midi-origin_)*sign>0)glide_=true;
                 if(std::abs(slope_)<5.f){direction_=0;origin_=midi;motionAt_=at;glide_=false;}
             }
@@ -50,11 +51,12 @@ public:
         return note_;
     }
     bool gliding()const noexcept{return glide_;}
+    float glideAnchor()const noexcept{return anchor_;}
     unsigned observations()const noexcept{return observations_;}
 private:
     int accept(int n,float midi)noexcept{note_=n;centre_=midi;pending_=-1;return n;}
     double lastAt_=-1.,pendingAt_=0.,motionAt_=0.;
-    float centre_=0,previous_=0,origin_=0,slope_=0;
+    float centre_=0,previous_=0,origin_=0,slope_=0,anchor_=0;
     int note_=-1,pending_=-1,direction_=0;unsigned observations_=0;
     bool glide_=false,initialized_=false;
 };
