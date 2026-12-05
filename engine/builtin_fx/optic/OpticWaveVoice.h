@@ -136,6 +136,40 @@ class WaveVoice final {
   // always have the requested speed. Prefer the nominal source clock
   // on noise/attacks rather than jumping to accidental matches.
   if(q<.52f){best=0;q=score(nominal);}
+  // Deep downshift maps the ordinary 6 ms correlation window to only
+  // 3 ms of source at 0.5x. That is often just one flank of a low glottal
+  // cycle. Add a longer correlation search when source bounds and stable
+  // ratio permit; retain short-overlap correlation for actual crossfade.
+  if(ratio_<=.65&&target_<=.65&&std::abs(ratio_-target_)<.005&&q>=.45f){
+   constexpr int cap=192;
+   const int count=std::min(cap,3*span_/stride_);
+   std::array<float,cap> ref{};
+   double ra=0,rm=0;
+   for(int j=0;j<count;++j){const float z=mono(old_+ratio_*j*stride_,side);ref[j]=z;ra+=z*z;rm+=z;}
+   ra-=rm*rm/count;
+   if(ra>1.e-8){
+    auto longScore=[&](double at){
+     double ab=0,bb=0,mb=0;
+     for(int j=0;j<count;++j){const float z=mono(at+ratio_*j*stride_,side);ab+=ref[j]*z;bb+=z*z;mb+=z;}
+     ab-=rm*mb/count;bb-=mb*mb/count;
+     return bb>1.e-8?float(ab/std::sqrt(ra*bb)):0.f;
+    };
+    const float prior=longScore(nominal+best);
+    int selected=best;float selectedLong=prior,selectedShort=q,rank=prior;
+    auto considerLong=[&](int d){
+     const float l=longScore(nominal+d);
+     if(l<.75f||l<prior+.04f)return;
+     const float sh=score(nominal+d);
+     if(sh<q-.08f||sh<.55f)return;
+     const float value=l-.025f*float(std::abs(d))/search_;
+     if(value>rank){rank=value;selected=d;selectedLong=l;selectedShort=sh;}
+    };
+    for(int d=-search_;d<=search_;d+=coarse_)considerLong(d);
+    const int center=selected;
+    for(int d=std::max(-search_,center-coarse_);d<=std::min(search_,center+coarse_);++d)considerLong(d);
+    if(selectedLong>prior+.04f){best=selected;q=selectedShort;}
+   }
+  }
   // On weakly periodic attacks, waveform correlation alone may choose
   // an unrelated part of the source with similar sign patterns. Compare
   // the predicted overlap energy contour with the nominal source clock.
