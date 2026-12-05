@@ -2,7 +2,6 @@
 #ifdef OPTIC_OFFLINE_TRACE
 #include "OpticOfflineTrace.h"
 #define ARSONMIX_OPTIC_TRACE_SAMPLE(...) ::optic_offline::capture(__VA_ARGS__)
-#define ARSONMIX_OPTIC_TRACE_DECISION(...) ::optic_offline::captureDecision(__VA_ARGS__)
 #endif
 #include "../../engine/builtin_fx/optic/OpticCore.h"
 #include <algorithm>
