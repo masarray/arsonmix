@@ -85,7 +85,11 @@ public:
   if(wave_){wave_->set(p.pitchSemitones);if(position_==0)characterBlend_=p.mix;}
   else if(continuous_)continuous_->set(p.pitchSemitones,p.formant);
   else if(!pitch_.setControls(p))return false;
-  target_=s;gainTarget_=std::pow(10.f,s.outputDb/20.f);roomTargets_.fill(0);roomTargets_[unsigned(s.space)]=1;return true;
+  target_=s;gainTarget_=std::pow(10.f,s.outputDb/20.f);roomTargets_.fill(0);roomTargets_[unsigned(s.space)]=1;
+  // Before the first sample, recall is initialization, not automation.
+  // Match explicit initial settings independent of prior prepare history.
+  if(wave_&&position_==0){mix_=s.mix;gain_=gainTarget_;roomWeights_=roomTargets_;}
+  return true;
  }
  void process(float* l,float* r,int count)noexcept{
   if(!ready_||!l||!r||count<=0)return;

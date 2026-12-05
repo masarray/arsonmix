@@ -28,6 +28,8 @@ int main(){
  }
  constexpr double rate=48000.;
  for(double hz:{65.,80.,110.,155.,260.,400.})for(auto ch:{Character::banana,Character::chipmunk,Character::demon}){
+  // A was previously prepared with mix=0; B initially has mix=1.
+  // Identical explicit pre-audio recall must remove that history dependence.
   Settings s{};s.character=ch;assert(a->prepare(rate,profile)&&b->prepare(rate,profile));assert(a->setSettings(s)&&b->setSettings(s));
   std::vector<float> x(96000),y(x.size()),z(x.size()),w(x.size());
   for(size_t i=0;i<x.size();++i){x[i]=z[i]=float(.2*std::sin(tau*hz*i/rate));y[i]=w[i]=-x[i];}
