@@ -18,7 +18,7 @@ enum class LatencyMode {live20,balanced32,creative48,fast12};
 enum class QualityMode {legacy,advanced};
 // Compile-time topology selection: old projects keep the full compatibility
 // engine; the isolated focused core has no creative buffers or secondary voices.
-template<bool Creative,bool PhraseAware=false,bool Transitions=false,bool CoherentSeam=false,bool HighRegister=false,bool TimedIntent=false,bool UnifiedSeam=false,bool Articulation=false,bool LazyFormant=false,bool PeriodicTransient=false,bool HarmonicEvidence=false,bool EpochCoherence=false,bool UnityGuard=false> class EngineCore final {
+template<bool Creative,bool PhraseAware=false,bool Transitions=false,bool CoherentSeam=false,bool HighRegister=false,bool TimedIntent=false,bool UnifiedSeam=false,bool Articulation=false,bool LazyFormant=false,bool PeriodicTransient=false,bool HarmonicEvidence=false,bool EpochCoherence=false,bool BoundaryGuard=false> class EngineCore final {
     struct NoCreativeMotion {};
     struct NoCreativeRack {};
     static constexpr int voiceCount=Creative?3:1;
@@ -193,6 +193,19 @@ private:
                 desired=blend(desired,glideAnchor_,glide);
             }else glideHolding_=false;
         }
+        if constexpr(BoundaryGuard)if(advanced_&&enabled(Param::tune)&&get(Param::humanize)>=30.f){
+            // When both adjacent semitones are legal, an observed note
+            // near their midpoint contains insufficient local information
+            // to justify a full snap. Soften only this narrow ambiguity
+            // band, never override a user-excluded scale note or Hard Lock.
+            const int lower=static_cast<int>(std::floor(midi));
+            const unsigned lo=static_cast<unsigned>((lower%12+12)%12),hi=(lo+1u)%12u;
+            if((noteMask_&(1u<<lo))&&(noteMask_&(1u<<hi))&&(target==lower||target==lower+1)){
+                const float margin=std::abs(midi-static_cast<float>(lower)-.5f);
+                const float u=std::clamp(margin/.055f,0.f,1.f);
+                desired*=.15f+.85f*u*u*(3.f-2.f*u);
+            }
+        }
         const float tau=get(Param::retune)*.001f+.001f+(advanced_?.025f:.12f)*sustain;
         const float a=1.f-std::exp(-static_cast<float>(controlPeriod_/rate_)/tau);
         correction_+=a*(desired-correction_);
@@ -246,7 +259,6 @@ private:
         if(voice==0&&enabled(Param::tune)){
             if(!leadActive_)return p;
         }else if(voice!=2&&std::abs(semitones)<.002f&&std::abs(resonance-1.f)<.002f)return p;
-        if constexpr(UnityGuard)if(advanced_&&get(Param::humanize)>=30.f&&std::abs(semitones)<.035f)return p;
         p.ratio=std::exp2(std::clamp(semitones,-12.f,12.f)/12.f);
         p.limited=std::abs(semitones)>12.f;
         if(!Shifter::completeEpochWindow(period_,p.ratio,p.delay)){
@@ -443,6 +455,6 @@ using ArticulationLazyFocusedEngine=EngineCore<false,true,true,true,true,true,tr
 using M7BFocusedEngine=EngineCore<false,true,true,true,true,true,true,true,true,true>; // Selected natural fidelity product.
 using HarmonicFocusedEngine=EngineCore<false,true,true,true,true,true,true,true,true,true,true,false,false>;
 using EpochFocusedEngine=EngineCore<false,true,true,true,true,true,true,true,true,true,false,true,false>;
-using UnityFocusedEngine=EngineCore<false,true,true,true,true,true,true,true,true,true,false,false,true>;
+using HarmonicEpochFocusedEngine=EngineCore<false,true,true,true,true,true,true,true,true,true,true,true,false>;
 using AccuracyFocusedEngine=EngineCore<false,true,true,true,true,true,true,true,true,true,true,true,true>;
 }

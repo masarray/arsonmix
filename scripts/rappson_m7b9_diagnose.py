@@ -47,12 +47,12 @@ def main():
     with zipfile.ZipFile(io.BytesIO(raw)) as z:
         for n in TRACKS:
             rate,x=decode(select(z,f"vocadito_{n}.wav"));f=table(select(z,f"vocadito_{n}_f0.csv"),2);pts=points(f,table(select(z,f"vocadito_{n}_notesA1.csv"),3),table(select(z,f"vocadito_{n}_notesA2.csv"),3))
-            for variant in ("base","harmonic","epoch","unity","accuracy"):
+            for variant in ("base","combined","accuracy"):
                 rows+=analyze(exe,out,n,x,rate,f,pts,variant=variant)
-    assert len(rows)==193*5
+    assert len(rows)==193*3
     for k in ("input.f32","output.f32","trace.csv"):(out/k).unlink(missing_ok=True)
     (out/"points.json").write_text(json.dumps(rows,indent=2))
-    for variant in ("base","harmonic","epoch","unity","accuracy"):
+    for variant in ("base","combined","accuracy"):
         for key in ("dry_acf","wet_acf","dry_yin","wet_yin"):
             v=[abs(q[key]) for q in rows if q["variant"]==variant and q[key] is not None];print("M7B9_DIAG "+json.dumps(dict(variant=variant,method=key,paired=len(v),gross=sum(a>100 for a in v),mean=statistics.mean(v))),flush=True)
 if __name__=="__main__":main()
