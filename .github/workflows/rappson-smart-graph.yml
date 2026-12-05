@@ -1,0 +1,78 @@
+name: RappSon Smart exact-binary production graph
+on:
+  push:
+    branches: [rappson/m6-lean-vocal]
+    paths:
+      - 'tests/rappson_smart_graph/**'
+      - '.github/workflows/rappson-smart-graph.yml'
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: rappson-smart-graph
+  cancel-in-progress: true
+jobs:
+  graph:
+    runs-on: windows-2022
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: juce-framework/JUCE
+          ref: 91ad83ae34a81e0833b1a2b0866f54846370ae53
+          path: third_party/JUCE
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: rappson-smart-v060-win-x64-field
+          path: smart-binary
+          run-id: '47511380717'
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: rappson-vst3-windows-x64-qualified
+          path: legacy-binary
+          run-id: '47508329242'
+          github-token: ${{ github.token }}
+      - name: Verify exact binary provenance and compile host probe only
+        shell: pwsh
+        run: |
+          $smart = @(Get-ChildItem smart-binary -Directory -Recurse -Filter 'RappSon Smart.vst3')
+          $old = @(Get-ChildItem legacy-binary -Directory -Recurse -Filter 'RappSon.vst3')
+          if ($smart.Count -ne 1 -or $old.Count -ne 1) { throw 'BUNDLE_NOT_UNIQUE' }
+          $smartMeta = @(Get-ChildItem smart-binary -Recurse -File -Filter buildinfo.json)
+          $oldMeta = @(Get-ChildItem legacy-binary -Recurse -File -Filter buildinfo.json)
+          if ($smartMeta.Count -ne 1 -or $oldMeta.Count -ne 1) { throw 'BUILDINFO_NOT_UNIQUE' }
+          $sm = Get-Content $smartMeta[0].FullName -Raw | ConvertFrom-Json
+          $om = Get-Content $oldMeta[0].FullName -Raw | ConvertFrom-Json
+          if ($sm.sourceCommit -ne '5c2d9ae0780d6461ba506ce4e9c18315e7f9e310' -or $om.sourceCommit -ne '1d49aaf65220c7f6c39c429102502e4c5a962925') { throw 'SOURCE_SHA_MISMATCH' }
+          $sh = (Get-FileHash (Join-Path $smart[0].FullName 'Contents/x86_64-win/RappSon Smart.vst3') -Algorithm SHA256).Hash.ToLowerInvariant()
+          $oh = (Get-FileHash (Join-Path $old[0].FullName 'Contents/x86_64-win/RappSon.vst3') -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($sh -ne $sm.binarySha256 -or $oh -ne $om.binarySha256) { throw 'BINARY_SHA_MISMATCH' }
+          New-Item -ItemType Directory -Force graph-evidence | Out-Null
+          @{smartSource=$sm.sourceCommit;smartSha256=$sh;legacySource=$om.sourceCommit;legacySha256=$oh;probeSource=(git rev-parse HEAD).Trim()} | ConvertTo-Json | Set-Content graph-evidence/provenance.json
+          cmake -S tests/rappson_smart_graph -B build-smart-graph -G "Visual Studio 17 2022" -A x64 "-DJUCE_ROOT=$env:GITHUB_WORKSPACE/third_party/JUCE"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build-smart-graph --config Release --parallel 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Actual ArSonMix production ChannelId graph and old/new coexistence
+        shell: pwsh
+        run: |
+          $smart = @(Get-ChildItem smart-binary -Directory -Recurse -Filter 'RappSon Smart.vst3')[0].FullName
+          $old = @(Get-ChildItem legacy-binary -Directory -Recurse -Filter 'RappSon.vst3')[0].FullName
+          $probe = (Get-Content build-smart-graph/graph-Release.path -Raw).Trim()
+          $receipt = Join-Path $env:GITHUB_WORKSPACE 'graph-evidence/receipt.json'
+          & $probe $smart $receipt $old
+          if ($LASTEXITCODE -ne 0 -or !(Test-Path $receipt)) { throw 'PRODUCTION_GRAPH_FAILED' }
+          $result = Get-Content $receipt -Raw | ConvertFrom-Json
+          if (!$result.smartCompatibilityCoexistence -or !$result.graphChannelAuxMain -or $result.graphBypassedImpulseSample -ne $result.graphLatencySamples -or !$result.graphRackStateRecall) { throw 'GRAPH_VERDICT_MISSING' }
+          Get-Content $receipt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: rappson-smart-production-graph-evidence
+          path: graph-evidence/
+          if-no-files-found: warn

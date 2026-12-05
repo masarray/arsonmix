@@ -15,6 +15,7 @@
 #include <cstring>
 #include <iostream>
 #include <vector>
+#include <string_view>
 
 namespace {
 int fail(const char* reason) { std::cerr << "FACTORYFX_HOST_REJECTED " << reason << "\n"; return 1; }
@@ -259,9 +260,202 @@ bool qualifyGraph(std::unique_ptr<juce::AudioPluginInstance> first,
     receipt.setProperty("graphRejectedCandidatePreservedRevision",true);
     return true;
 }
+#if defined(RAPPSON_M5_SESSION_PROBE)
+// Test-only fixture for pinned JUCE VST3 host state envelope. Preserve the
+// actual component bytes and JUCE private trailer, change only RappSon's
+// application session prefix, and exercise the real loaded component.
+bool rappsonComponentState(const juce::MemoryBlock& state,juce::MemoryBlock& raw){
+    auto xml=juce::AudioProcessor::getXmlFromBinary(state.getData(),static_cast<int>(state.getSize()));
+    if(!xml||!xml->hasTagName("VST3PluginState"))return false;
+    auto* component=xml->getChildByName("IComponent");
+    return component&&raw.fromBase64Encoding(component->getAllSubText());
+}
+bool rappsonProfileState(const juce::MemoryBlock& legacy,unsigned id,juce::MemoryBlock& result){
+    if(id>7)return false;
+    auto xml=juce::AudioProcessor::getXmlFromBinary(legacy.getData(),static_cast<int>(legacy.getSize()));
+    juce::MemoryBlock raw;
+    if(!xml||!rappsonComponentState(legacy,raw))return false;
+    const std::string_view bytes(static_cast<const char*>(raw.getData()),raw.getSize());
+    if(!bytes.starts_with("RAPPSON_STATE_1\n"))return false;
+    juce::MemoryBlock next;
+    if(id){
+        const auto header=std::string("RAPPSON_SESSION_2\nprofile=")+std::to_string(id)+"\n";
+        next.append(header.data(),header.size());
+    }
+    next.append(raw.getData(),raw.getSize());
+    auto* component=xml->getChildByName("IComponent");
+    if(!component)return false;
+    component->deleteAllChildElements();component->addTextElement(next.toBase64Encoding());
+    juce::AudioProcessor::copyXmlToBinary(*xml,result);return true;
+}
+bool rappsonRequested(juce::AudioPluginInstance& p,unsigned id){
+    juce::MemoryBlock state,raw;p.getStateInformation(state);
+    if(!rappsonComponentState(state,raw))return false;
+    const std::string_view bytes(static_cast<const char*>(raw.getData()),raw.getSize());
+    if(!id)return bytes.starts_with("RAPPSON_STATE_1\n");
+    return bytes.starts_with(std::string("RAPPSON_SESSION_2\nprofile=")+std::to_string(id)+"\nRAPPSON_STATE_1\n");
+}
+bool qualifyRappSonSession(juce::AudioPluginInstance& p,juce::AudioPluginInstance& other,juce::DynamicObject& receipt){
+    const auto reject=[](int line){std::cerr<<"RAPPSON_M5_SESSION_BINARY_FAIL line="<<line<<std::endl;return false;};
+    juce::MemoryBlock original;p.getStateInformation(original);
+    if(!set(findParam(p,"global.bypass"),1.f))return reject(__LINE__);
+    juce::MemoryBlock legacy;p.getStateInformation(legacy);
+    constexpr std::array<int,8> ms{32,32,20,20,12,12,48,48};
+    auto impulse=[&](int delay){
+        if(p.getLatencySamples()!=delay){
+            std::cerr<<"RAPPSON_M5_PDC expected="<<delay<<" actual="<<p.getLatencySamples()<<std::endl;return false;
+        }
+        constexpr int frames=127;juce::AudioBuffer<float> pcm(2,frames);juce::MidiBuffer midi;
+        for(int b=0;b<(delay+frames*3)/frames;++b){
+            pcm.clear();if(!b){pcm.setSample(0,0,.25f);pcm.setSample(1,0,-.125f);}
+            p.processBlock(pcm,midi);
+            for(int i=0;i<frames;++i){
+                const bool hit=b*frames+i==delay;
+                if(pcm.getSample(0,i)!=(hit?.25f:0.f)||pcm.getSample(1,i)!=(hit?-.125f:0.f))return false;
+            }
+        }
+        return true;
+    };
+    for(unsigned id=0;id<ms.size();++id){
+        juce::MemoryBlock state;if(!rappsonProfileState(legacy,id,state))return reject(__LINE__);
+        for(double rate:{32000.,44100.,48000.,88200.,96000.,176400.,192000.}){
+            p.setStateInformation(state.getData(),static_cast<int>(state.getSize()));
+            if(!rappsonRequested(p,id)||!rappsonRequested(other,0)||!prepare(p,rate,127))return reject(__LINE__);
+            if(!impulse(static_cast<int>(std::lround(rate*ms[id]*.001))))return reject(__LINE__);
+            p.releaseResources();
+        }
+    }
+    p.setStateInformation(legacy.getData(),static_cast<int>(legacy.getSize()));
+    if(!prepare(p,48000.,127))return reject(__LINE__);
+    juce::MemoryBlock fast;if(!rappsonProfileState(legacy,5,fast))return reject(__LINE__);
+    p.setStateInformation(fast.getData(),static_cast<int>(fast.getSize()));
+    if(!rappsonRequested(p,5)||!impulse(1536))return reject(__LINE__);
+    p.releaseResources();
+    if(!prepare(p,48000.,127)||!impulse(576))return reject(__LINE__);
+    p.releaseResources();
+    // A second loaded component must accept the exact state emitted by
+    // the first, not just the synthetic test envelope.
+    juce::MemoryBlock recalled;p.getStateInformation(recalled);
+    juce::MemoryBlock otherOriginal;other.getStateInformation(otherOriginal);
+    other.setStateInformation(recalled.getData(),static_cast<int>(recalled.getSize()));
+    if(!rappsonRequested(other,5)||!prepare(other,48000.,127)||other.getLatencySamples()!=576)return reject(__LINE__);
+    other.releaseResources();
+    p.setStateInformation(original.getData(),static_cast<int>(original.getSize()));
+    other.setStateInformation(otherOriginal.getData(),static_cast<int>(otherOriginal.getSize()));
+    if(!rappsonRequested(p,0)||!rappsonRequested(other,0))return reject(__LINE__);
+    receipt.setProperty("rappsonM5ActualVst3ProfileImpulseCases",56);
+    receipt.setProperty("rappsonM5LateRecallPending",true);
+    receipt.setProperty("rappsonM5ProfileStateIsolation",true);
+    std::cout<<"RAPPSON_M5_SESSION_BINARY_PASS exact_impulse_cases=56 late_recall=PASS state_isolation=PASS"<<std::endl;
+    return true;
+}
+#endif
+
+// RappSon-specific binary contract. The generic factory graph probe below
+// remains unchanged for its original four products.
+bool qualifyRappSon(juce::AudioPluginInstance& p,juce::AudioPluginInstance& other,juce::DynamicObject& receipt){
+    // JUCE's VST3 client exposes a program-change parameter only for
+    // >1 programs. Its host syncProgramNames() returns early without that
+    // parameter, so a valid singleton IUnitInfo list is not host-enumerated.
+    // The mandatory Steinberg SDK Scan Programs gate separately checks
+    // the underlying singleton and its exact name.
+    const int hostPrograms=p.getNumPrograms();
+    if(hostPrograms<0||hostPrograms>1||
+       (hostPrograms==1&&p.getProgramName(0)!="Default")){
+        std::cerr<<"RAPPSON_HOST_PROGRAM_CONTRACT_FAIL count="<<hostPrograms<<std::endl;return false;
+    }
+    receipt.setProperty("rappsonHostExposedProgramCount",hostPrograms);
+    receipt.setProperty("rappsonHostProgramName",hostPrograms==1?p.getProgramName(0):juce::String{});
+    receipt.setProperty("rappsonProgramListAuthority","Steinberg SDK IUnitInfo");
+    const auto reject=[](int line){std::cerr<<"RAPPSON_BINARY_CONTRACT_FAIL line="<<line<<std::endl;return false;};
+    const auto setNamed=[&](const char* name,float v){return set(findParam(p,name),v);};
+    if(!setNamed("global.bypass",1.f))return reject(__LINE__);
+    // Exact impulse on both channels, across the real VST3 component and
+    // controller at every supported sample rate. No PDC claim from metadata.
+    for(double rate:{32000.,44100.,48000.,96000.,192000.}){
+        for(bool mono:{false,true}){
+            auto layout=p.getBusesLayout();
+            layout.inputBuses.set(0,mono?juce::AudioChannelSet::mono():juce::AudioChannelSet::stereo());
+            layout.outputBuses.set(0,mono?juce::AudioChannelSet::mono():juce::AudioChannelSet::stereo());
+            if(!p.setBusesLayout(layout))return reject(__LINE__);
+            constexpr int frames=127;
+            p.setRateAndBufferSizeDetails(rate,frames);p.prepareToPlay(rate,frames);
+            const int latency=p.getLatencySamples();
+            if(latency!=static_cast<int>(std::lround(rate*.032)))return reject(__LINE__);
+            juce::AudioBuffer<float> pcm(mono?1:2,frames);juce::MidiBuffer midi;
+            int seen=0;
+            for(int b=0;b<(latency+frames*3)/frames;++b){
+                pcm.clear();if(!b){pcm.setSample(0,0,.25f);if(!mono)pcm.setSample(1,0,-.125f);}
+                p.processBlock(pcm,midi);
+                for(int i=0;i<frames;++i){
+                    const bool impulse=b*frames+i==latency;
+                    if(pcm.getSample(0,i)!=(impulse?.25f:0.f))return reject(__LINE__);
+                    if(!mono&&pcm.getSample(1,i)!=(impulse?-.125f:0.f))return reject(__LINE__);
+                    seen+=impulse?1:0;
+                }
+            }
+            if(seen!=1)return reject(__LINE__);
+            p.releaseResources();
+        }
+    }
+    if(!prepare(p,48000.,128)||!prepare(other,48000.,128))return reject(__LINE__);
+    if(!setNamed("global.bypass",0.f)||!setNamed("global.mix",0.f)||
+       !setNamed("global.output",.5f))return reject(__LINE__); // -6 dB in [-24,+12]
+    auto steady=[&](juce::AudioPluginInstance& a){
+        juce::AudioBuffer<float> x(2,128);juce::MidiBuffer m;
+        for(int block=0;block<160;++block){
+            for(int i=0;i<128;++i){x.setSample(0,i,.2f);x.setSample(1,i,-.1f);}
+            a.processBlock(x,m);
+        }
+        return x.getSample(0,127);
+    };
+    if(std::abs(steady(p)-.2f*std::pow(10.f,-.3f))>.0005f)return reject(__LINE__);
+    juce::MemoryBlock state;p.getStateInformation(state);
+    if(state.getSize()==0||state.getSize()>65536)return reject(__LINE__);
+    other.setStateInformation(state.getData(),static_cast<int>(state.getSize()));
+    if(std::abs(steady(other)-.2f*std::pow(10.f,-.3f))>.0005f)return reject(__LINE__);
+    if(!setNamed("global.output",2.f/3.f)||std::abs(steady(p)-.2f)>.0005f||
+       std::abs(steady(other)-.2f*std::pow(10.f,-.3f))>.0005f)return reject(__LINE__);
+    // Loaded controller key/scale and note override travel through VST3.
+    if(!setNamed("tune.key",0.f)||!setNamed("tune.scale",.5f)||
+       !setNamed("scale.cs override",1.f))return reject(__LINE__);
+    p.getStateInformation(state);other.setStateInformation(state.getData(),static_cast<int>(state.getSize()));
+    auto* note=findParam(other,"scale.cs override");
+    if(!note||note->getValue()<.5f)return reject(__LINE__);
+    // MIDI note-on at offset 63 must be accepted by the loaded component.
+    // Compare an armed MIDI-triggered Motion render against no MIDI, with
+    // all other processing disabled. Host may translate note messages.
+    p.releaseResources();other.releaseResources();
+    if(!setNamed("global.mix",1.f)||!setNamed("global.output",2.f/3.f)||
+       !setNamed("fx.enabled",0.f)||!setNamed("tune.enabled",0.f)||
+       !setNamed("motion.trigger",.5f)||!setNamed("motion.play",1.f)||
+       !setNamed("motion.scale_lock",0.f)||!setNamed("motion.step1",19.f/24.f)||
+       !setNamed("motion.gate",1.f)||!setNamed("motion.rate",0.f))return reject(__LINE__);
+    p.getStateInformation(state);other.setStateInformation(state.getData(),static_cast<int>(state.getSize()));
+    if(!prepare(p,48000.,128)||!prepare(other,48000.,128))return reject(__LINE__);
+    juce::AudioBuffer<float> a(2,128),b(2,128);juce::MidiBuffer ma,mb;
+    double difference=0,energy=0;
+    for(int block=0;block<240;++block){
+        for(int i=0;i<128;++i){const float x=.18f*std::sin(static_cast<float>((block*128+i)*2.*3.141592653589793*220./48000.));a.setSample(0,i,x);a.setSample(1,i,x);}
+        b.makeCopyOf(a,true);ma.clear();mb.clear();
+        if(block==20)ma.addEvent(juce::MidiMessage::noteOn(1,60,static_cast<juce::uint8>(100)),63);
+        p.processBlock(a,ma);other.processBlock(b,mb);
+        for(int i=0;i<128;++i){
+            const auto x=a.getSample(0,i),y=b.getSample(0,i);
+            if(!std::isfinite(x)||!std::isfinite(y))return reject(__LINE__);
+            if(block>=40){difference+=(x-y)*(x-y);energy+=x*x;}
+        }
+    }
+    if(difference<1.||energy<1.)return reject(__LINE__);
+    receipt.setProperty("rappsonExactImpulseProfiles",10);
+    receipt.setProperty("rappsonStateIsolation",true);
+    receipt.setProperty("rappsonNoteOverrideRecall",true);
+    receipt.setProperty("rappsonMidiMotionDifferenceEnergy",difference);
+    p.releaseResources();other.releaseResources();return true;
+}
 }
 int main(int argc,char** argv) {
-    if(argc!=3) return 2;
+    if(argc!=3&&argc!=4) return 2;
     juce::ScopedJuceInitialiser_GUI gui;
     const juce::File module(juce::String::fromUTF8(argv[1])), receipt(juce::String::fromUTF8(argv[2]));
     if(!module.isDirectory()||!module.hasFileExtension("vst3")||receipt.exists()) return 2;
@@ -281,11 +475,35 @@ int main(int argc,char** argv) {
         return fail("loaded-description-mismatch");
     const auto cid=runtimeClassId(module,loaded);
     if(cid.length()!=32) return fail("actual-factory-cid");
+    // Optional side-by-side admission test for the new focused product.
+    // Keep the original vendor component loaded through Smart graph testing.
+    std::unique_ptr<juce::AudioPluginInstance> compatibility;
+    juce::MemoryBlock compatibilityState;
+    juce::String compatibilityCid;
+    if(argc==4){
+        if(d.name!="RappSon Smart")return fail("smart-coexistence-product");
+        const juce::File oldModule(juce::String::fromUTF8(argv[3]));
+        juce::VST3PluginFormat oldFormat;
+        juce::OwnedArray<juce::PluginDescription> oldTypes;
+        oldFormat.findAllTypesForFile(oldTypes,oldModule.getFullPathName());
+        if(oldTypes.size()!=1||oldTypes[0]->name!="RappSon"||oldTypes[0]->uniqueId==d.uniqueId)
+            return fail("distinct-compatibility-identity");
+        compatibility=formats.createPluginInstance(*oldTypes[0],48000.,128,error);
+        if(!compatibility)return fail("compatibility-coexistence-load");
+        compatibilityCid=runtimeClassId(oldModule,compatibility->getPluginDescription());
+        if(compatibilityCid.length()!=32||compatibilityCid==cid)return fail("distinct-factory-cids");
+        if(!prepare(*compatibility,48000.,128)||!render(*compatibility,48000.,128,false,false).valid)
+            return fail("compatibility-coexistence-pcm");
+        compatibility->getStateInformation(compatibilityState);
+        if(compatibilityState.getSize()==0)return fail("compatibility-state");
+        compatibility->releaseResources();
+    }
     if(!prepare(*first,48000.,128)||!prepare(*second,48000.,128)) return fail("production-stereo-layout");
     auto before=render(*first,48000.,128,false,false);
     if(!before.valid) return fail("baseline-pcm");
     juce::AudioProcessorParameter* parameter=nullptr;
-    if(d.name=="ArSonEQ") {
+    if(d.name=="RappSon"||d.name=="RappSon Smart") parameter=findParam(*first,"global.output");
+    else if(d.name=="ArSonEQ") {
         if(!set(findParam(*first,"Band 1 Enabled"),1.f)) return fail("eq-band-enable");
         parameter=findParam(*first,"Band 1 Gain");
     } else if(d.name=="ArSonComp") parameter=findParam(*first,"Makeup");
@@ -358,7 +576,22 @@ int main(int argc,char** argv) {
     row->setProperty("wetDifferenceEnergy",wet.delta); row->setProperty("bypassPeak",bypass.peak);
     row->setProperty("editorCreated",true); row->setProperty("editorReopened",true);
     row->setProperty("profiles",juce::var(profiles));
+    if(d.name=="RappSon"){
+        first->releaseResources();second->releaseResources();
+        if(!qualifyRappSon(*first,*second,*row))return fail("rappson-binary-contract");
+#if defined(RAPPSON_M5_SESSION_PROBE)
+        if(!qualifyRappSonSession(*first,*second,*row))return fail("rappson-m5-session-binary-contract");
+#endif
+        if(!prepare(*first,48000.,128)||!prepare(*second,48000.,128))return fail("rappson-graph-prepare");
+        if(!set(findParam(*first,paramName),changed))return fail("rappson-graph-automation");
+    }
     if (!qualifyGraph(std::move(first),std::move(second),d,paramName,changed,*row)) return fail("production-channel-aux-main-graph");
+    if(compatibility){
+        juce::MemoryBlock after;compatibility->getStateInformation(after);
+        if(after!=compatibilityState)return fail("compatibility-state-isolation");
+        row->setProperty("compatibilityRuntimeClassId",compatibilityCid);
+        row->setProperty("smartCompatibilityCoexistence",true);
+    }
     row->setProperty("scope","actual-factory-cid-production-stereo-layout-two-instance-automation-state-pcm-bypass-9-profiles-mono-adapted-editor-reopen; production ChannelId graph with CH/AUX/MAIN, PDC impulse, rack recall, rollback; no physical IO or full application UI/Show qualification");
     return receipt.replaceWithText(juce::JSON::toString(juce::var(row.release())))?0:9;
 }

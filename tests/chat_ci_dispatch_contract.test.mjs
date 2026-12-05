@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {parseMilestoneCommand,isTrustedOwnerComment,validateMilestone,
   hadEarlierIdenticalRequest,hasPriorDispatch,quickResult,performMilestone,
-  focusedImmerSIBFileScope,parseImmerSIBFocusedRun,
+  focusedImmerSIBFileScope,parseImmerSIBFocusedRun,focusedRappSonFieldScope,performRappSonField,
   parseWindowsMilestoneRun,guardWindowsMilestone,
   planSmartMilestone,verifySmartFast,performSmartMilestone,recentScopedMilestones}
   from '../scripts/chat_ci_dispatch.mjs';
@@ -21,7 +21,7 @@ const pr=(head=sha)=>({
 });
 
 test('owner command parser requires a single bounded command and lowercase SHA',()=>{
-  for(const lane of ['check','fast','full','resume','qualify','ui','native','fat','field','feature','immersib','stop'])
+  for(const lane of ['check','fast','full','resume','qualify','ui','native','fat','field','feature','immersib','rappson','stop'])
     assert.deepEqual(parseMilestoneCommand('/arsonmix-ci '+lane+' '+sha),{lane,sha});
   for(const bad of ['/arsonmix-ci all '+sha,'/arsonmix-ci fat main',
     '/arsonmix-ci fat '+sha+'; rm -rf .','/arsonmix-ci fat '+sha+'\necho unsafe',
@@ -730,4 +730,36 @@ test('vendored DSP uses fast source checks and explicit full only',()=>{
   assert.deepEqual(planSmartMilestone(files,'resume').targets,[]);
   assert.deepEqual(planSmartMilestone(files,'full').targets,['native']);
   assert.equal(planSmartMilestone(files,'fast').scope.nativeFast,true);
+});
+
+test('RappSon FIELD is one owner-authorized, merged, selected-engine exact-tree build',async()=>{
+  const merged='b'.repeat(40),tree='c'.repeat(40);
+  const request=event('/arsonmix-ci rappson '+sha);
+  const closed={...pr(),state:'closed',merged:true,merge_commit_sha:merged};
+  const allowed=['tools/rappson/OpticalEditor.h','engine/builtin_fx/HarmonyPitchSynchronous.h',
+    '.github/workflows/rappson-smart-windows.yml','scripts/chat_ci_dispatch.mjs'];
+  assert.ok(focusedRappSonFieldScope(allowed));
+  assert.equal(focusedRappSonFieldScope([...allowed,'src/Main.cpp']),false);
+  const writes=[];
+  const makeApi=(fault='')=>async(path,method,data)=>{
+    if(method==='POST'){writes.push({path,data});return null;}
+    if(path.startsWith('/pulls/418/files'))return (fault==='scope'?[...allowed,'src/Main.cpp']:allowed).map(filename=>({filename}));
+    if(path==='/pulls/418')return fault==='open'?pr():closed;
+    if(path.startsWith('/git/commits/'))return {tree:{sha:fault==='tree'&&path.endsWith(merged)?sha:tree}};
+    if(path.startsWith('/compare/'))return {behind_by:fault==='ancestor'?1:0};
+    if(path.endsWith('/status'))return {statuses:[{context:'ArSonMix / Required CI Merge Gate',state:fault==='gate'?'failure':'success'}]};
+    if(path.includes('head_sha='))return {workflow_runs:[{id:7,head_sha:sha,event:path.includes('event=push')?'push':'pull_request',status:'completed',conclusion:fault==='pcm'?'failure':'success'}]};
+    if(path.includes('event=workflow_dispatch'))return {workflow_runs:fault==='duplicate'?[{id:8,event:'workflow_dispatch',display_title:'ArSonMix RAPPSON PR418 '+merged,status:'in_progress'}]:[]};
+    throw Error('unexpected '+path);
+  };
+  for(const [fault,reason] of [['open','MERGED_PR'],['scope','FIELD_SCOPE'],['tree','TREE_MISMATCH'],['ancestor','NOT_ON_MAIN'],['gate','PROTECTED_GATE'],['pcm','FAST_NOT_ADMITTED']])
+    await assert.rejects(performRappSonField({event:request,repo,api:makeApi(fault)}),new RegExp(reason));
+  const impostor={...request,comment:{...request.comment,user:{login:'intruder'}}};
+  await assert.rejects(performRappSonField({event:impostor,repo,api:makeApi()}),/CI_OWNER_ONLY/);
+  assert.equal(writes.length,0);
+  assert.equal((await performRappSonField({event:request,repo,api:makeApi('duplicate')})).kind,'skipped');
+  assert.equal(writes.length,0);
+  assert.equal((await performRappSonField({event:request,repo,api:makeApi()})).kind,'dispatched');
+  assert.deepEqual(writes,[{path:'/actions/workflows/rappson-smart-windows.yml/dispatches',
+    data:{ref:'main',inputs:{expected_sha:merged,admitted_sha:sha,request_pr_number:'418',request_comment_id:'48'}}}]);
 });

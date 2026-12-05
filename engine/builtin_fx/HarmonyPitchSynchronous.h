@@ -77,9 +77,9 @@ public:
                    const std::array<float,Capacity>& input,
                    float sourcePeriod,float ratio,float fixedDelay,
                    float resonanceScale=1.f,bool continuous=true,bool supportAware=true,
-                   bool phaseAware=true,bool admitNew=true,bool recoverEpoch=false,bool reuseFailedSearch=true,bool cubic=false,AdmissionTrace* trace=nullptr,bool adaptiveRecovery=false,bool localRecovery=false,bool reuseFreeSlot=true,bool resamplePitch=false) noexcept {
+                   bool phaseAware=true,bool admitNew=true,bool recoverEpoch=false,bool reuseFailedSearch=true,bool cubic=false,AdmissionTrace* trace=nullptr,bool adaptiveRecovery=false,bool localRecovery=false,bool reuseFreeSlot=true,bool resamplePitch=false,bool epochCoherence=false,bool stableSourceMark=false,bool compactOverlap=false,bool overlapPhaseEvidence=false,bool phaseMatchedRead=false) noexcept {
         const auto out=render<false>(v,time,writeIndex,input,input,input,
-                                     sourcePeriod,ratio,fixedDelay,resonanceScale,continuous,supportAware,phaseAware,admitNew,recoverEpoch,reuseFailedSearch,cubic,trace,adaptiveRecovery,localRecovery,reuseFreeSlot,resamplePitch);
+                                     sourcePeriod,ratio,fixedDelay,resonanceScale,continuous,supportAware,phaseAware,admitNew,recoverEpoch,reuseFailedSearch,cubic,trace,adaptiveRecovery,localRecovery,reuseFreeSlot,resamplePitch,epochCoherence,stableSourceMark,compactOverlap,overlapPhaseEvidence,phaseMatchedRead);
         return {out.left,out.ready,out.coverage,out.recovered,out.recoverySites};
     }
 
@@ -91,11 +91,11 @@ public:
                    const std::array<float,Capacity>& right,
                    float sourcePeriod,float ratio,float fixedDelay) noexcept {
         return render<true>(v,time,writeIndex,epochs,left,right,
-                            sourcePeriod,ratio,fixedDelay,1.f,false,false,false,true,false,true,false,nullptr,false,false,false,false);
+                            sourcePeriod,ratio,fixedDelay,1.f,false,false,false,true,false,true,false,nullptr,false,false,false,false,false,false,false,false,false);
     }
 private:
-    // Generalized causal bound for the opt-in pitch-resampled grain only.
-    // Preserve the stricter legacy resonance contract and interpolation margin.
+    // Main's opt-in pitch resampling contract. Independent of RappSon's
+    // source-mark/overlap policy and unchanged for existing callers.
     static bool resampledGrainSupported(double center,double epoch,double width,float scale) noexcept {
         if(!std::isfinite(center)||!std::isfinite(epoch)||!std::isfinite(width)||
            !std::isfinite(scale)||width<=0.||scale<.45f||scale>2.18f)return false;
@@ -109,7 +109,7 @@ private:
                    const std::array<float,Capacity>& left,
                    const std::array<float,Capacity>& right,
                    float sourcePeriod,float ratio,float fixedDelay,
-                   float resonanceScale,bool continuous,bool supportAware,bool phaseAware,bool admitNew,bool recoverEpoch,bool reuseFailedSearch,bool cubic,AdmissionTrace* trace,bool adaptiveRecovery,bool localRecovery,bool reuseFreeSlot,bool resamplePitch) noexcept {
+                   float resonanceScale,bool continuous,bool supportAware,bool phaseAware,bool admitNew,bool recoverEpoch,bool reuseFailedSearch,bool cubic,AdmissionTrace* trace,bool adaptiveRecovery,bool localRecovery,bool reuseFreeSlot,bool resamplePitch,bool epochCoherence,bool stableSourceMark,bool compactOverlap,bool overlapPhaseEvidence,bool phaseMatchedRead) noexcept {
         if(v<0||v>=Voices||!std::isfinite(sourcePeriod)||
            !std::isfinite(ratio)||!std::isfinite(fixedDelay)||
            sourcePeriod<8.f||sourcePeriod>3200.f||
@@ -127,9 +127,14 @@ private:
         state.lastTime=time;
         const double period=static_cast<double>(sourcePeriod);
         const double spacing=period/static_cast<double>(ratio);
-        // Opt-in resampled grains span one target period either side. At a
-        // half ratio unity-speed repeated epochs can retain the source F0.
-        const double width=resamplePitch?spacing:std::max(period,spacing);
+        // Near unity, two target cycles already provide ample overlap.
+        // Narrow only the redundant outer part of each window, reducing
+        // summation of conflicting high-harmonic phases. At .85 spacing,
+        // the midpoint of two raised-polynomial windows has total weight
+        // > .85, above the full-coverage threshold .55. The old causal
+        // support gate remains conservative. No tap dilation or new voice.
+        const double width=resamplePitch?spacing:std::max(period,spacing)*(compactOverlap?
+            1.-.15*std::clamp((.12-std::abs(double(ratio)-1.))/.06,0.,1.):1.);
         if(!state.initialized) {
             if(!admitNew)return {};
             state.initialized=true;
@@ -160,9 +165,40 @@ private:
             if(continuous&&state.haveEpoch){
                 const double predicted=state.lastEpoch+
                     std::round((desired-state.lastEpoch)/period)*period;
-                if(std::abs(predicted-desired)<=.55*period)
-                    peak=findLocalEpoch(epochs,time,writeIndex,predicted,
+                if(std::abs(predicted-desired)<=.55*period){
+                    // A repeated source cycle owns one landmark. Re-searching
+                    // it can choose a different harmonic peak even though no
+                    // new source cycle was requested by the synthesis clock.
+                    if(stableSourceMark&&predicted==state.lastEpoch){
+                        const auto previous=static_cast<std::int64_t>(std::llround(state.lastEpoch));
+                        const double oldest=time>=Capacity-3?double(time-(Capacity-3)):0.;
+                        if(previous>oldest+1.&&previous<double(time)-2.)peak=previous;
+                    }
+                    if(peak<0&&epochCoherence){
+                        // Score actual shared target-time overlap, not two
+                        // unrelated neighborhoods centred on the source marks.
+                        // The previous admitted grain owns its frozen width/rate.
+                        // Never use an inactive/stale grain or resampled tap.
+                        double priorOffset=0.,candidateOffset=0.,overlapSpan=0.;
+                        if(overlapPhaseEvidence&&!resamplePitch){
+                            const auto& prior=state.grains[(state.nextSlot+state.grains.size()-1)%state.grains.size()];
+                            const double delta=state.nextCenter-prior.center;
+                            if(prior.active&&prior.source==state.lastEpoch&&prior.resonanceScale==1.f&&resonanceScale==1.f&&delta>0.){
+                                const double lo=std::max(-prior.width,delta-width);
+                                const double hi=std::min(prior.width,delta+width);
+                                if(hi-lo>=.5*period){
+                                    priorOffset=.5*(lo+hi);
+                                    candidateOffset=priorOffset-delta;
+                                    overlapSpan=std::min(.46*period,.45*(hi-lo));
+                                }
+                            }
+                        }
+                        peak=findCoherentPeak(epochs,time,writeIndex,state.lastEpoch,predicted,period,state.epochPolarity,stableSourceMark,priorOffset,candidateOffset,overlapSpan);
+                    }
+                    if(peak<0)
+                        peak=findLocalEpoch(epochs,time,writeIndex,predicted,
                                         .24*period,state.epochPolarity,phaseAware);
+                }
             }
             if(peak<0){
                 if(continuous&&state.epochPolarity!=0)
@@ -259,10 +295,23 @@ private:
                     // grain and weighted by its smooth overlap window.
                     if(resamplePitch) {
                         // Freeze local resampling rate per grain. Center spacing
-                        // and tap progression now agree, including octave-down.
-                        // Independent spectral formant correction is a later gate.
+                        // and tap progression agree, including octave-down.
                         scale=ratio*scale;
-                    } else gain=1.f+1.5f*std::max(0.f,1.f-scale);
+                    } else {
+                        gain=1.f+1.5f*std::max(0.f,1.f-scale);
+                        // Near unity, target centres are P/r apart while unity
+                        // taps accumulate a phase mismatch (especially at high
+                        // harmonics). Match the local tap rate to r only for
+                        // neutral-colour correction. Taper continuously outside
+                        // +/- 0.5 semitone; no large-shift formant displacement.
+                        // Freeze once per admitted grain; existing support proof
+                        // and overlap window remain authoritative.
+                        if(phaseMatchedRead&&scale==1.f&&resonanceScale==1.f){
+                            const float delta=std::abs(ratio-1.f);
+                            const float u=std::clamp((.06f-delta)/.03f,0.f,1.f);
+                            scale=1.f+(ratio-1.f)*u*u*(3.f-2.f*u);
+                        }
+                    }
                 }
                 const bool supported=resamplePitch?resampledGrainSupported(state.nextCenter,epoch,width,scale):
                     fullGrainSupported(state.nextCenter,epoch,width,scale);
@@ -478,6 +527,60 @@ private:
             if(yy>=std::max(1.e-8,xx*.1)&&yy<=10.*xx&&xy>0.&&xy*xy>=.7225*xx*yy)return true;
         }
         return false;
+    }
+    // Select a REAL local maximum. Arbitrary fractional waveform matches
+    // can drift with the target clock and inadvertently cancel pitch
+    // correction even when their local correlation looks excellent.
+    // Keep the original phase-weighted peak on the single-candidate path.
+    // Only ambiguous multi-peak periods need bounded waveform comparison.
+    static std::int64_t findCoherentPeak(const std::array<float,Capacity>& input,
+          std::uint64_t time,std::size_t writeIndex,double prior,double predicted,
+          double period,int polarity,bool stableSourceMark,double priorOffset=0.,double candidateOffset=0.,double overlapSpan=0.) noexcept {
+        if(time<3||polarity==0)return -1;
+        const auto oldest=static_cast<std::int64_t>(time>=Capacity-3?time-(Capacity-3):0);
+        const auto newest=static_cast<std::int64_t>(time)-2;
+        const auto center=static_cast<std::int64_t>(std::llround(predicted));
+        const double radius=.24*period;
+        const auto half=static_cast<std::int64_t>(std::ceil(radius));
+        const auto first=std::max(oldest+1,center-half),last=std::min(newest,center+half);
+        if(last<first)return -1;
+        const float sign=polarity>0?1.f:-1.f;
+        struct Candidate {std::int64_t at=-1;float score=0;};
+        std::array<Candidate,4> choices{};
+        const double invRadius=1./std::max(1.,radius);
+        auto ix=(writeIndex+Capacity-static_cast<std::size_t>(static_cast<std::int64_t>(time)-first))&(Capacity-1);
+        float prev=sign*input[(ix+Capacity-1)&(Capacity-1)],cur=sign*input[ix];
+        for(auto t=first;t<=last;++t){
+            ix=(ix+1)&(Capacity-1);const float next=sign*input[ix];
+            if(cur>=prev&&cur>next&&cur>1.e-5f){
+                const float score=cur*static_cast<float>(1.-.75*std::min(1.,std::abs(double(t)-predicted)*invRadius));
+                if(score>choices.back().score){
+                    Candidate v{t,score};
+                    for(auto& q:choices)if(v.score>q.score)std::swap(v,q);
+                }
+            }
+            prev=cur;cur=next;
+        }
+        if(choices[1].at<0)return choices[0].at;
+        constexpr int n=16;const double span=overlapSpan>0.?overlapSpan:(stableSourceMark?.46:.36)*period;
+        prior+=priorOffset;
+        if(prior-span<double(oldest)||prior+span>double(newest))return choices[0].at;
+        std::array<float,n> x{};float sx=0,xx=0;
+        for(int k=0;k<n;++k){const float a=readAtKnown(input,time,writeIndex,prior+span*(2.*k/(n-1)-1.));x[k]=a;sx+=a;xx+=a*a;}
+        xx-=sx*sx/n;if(xx<1.e-9f)return choices[0].at;
+        float best=.80f;std::int64_t chosen=-1;
+        for(const auto& q:choices){
+            if(q.at<0||q.score<.18f*choices[0].score)continue;
+            const double at=refineEpoch(input,time,writeIndex,q.at,polarity)+candidateOffset;
+            if(at-span<double(oldest)||at+span>double(newest))continue;
+            float sy=0,yy=0,xy=0;
+            for(int k=0;k<n;++k){const float y=readAtKnown(input,time,writeIndex,at+span*(2.*k/(n-1)-1.));sy+=y;yy+=y*y;xy+=x[k]*y;}
+            yy-=sy*sy/n;xy-=sx*sy/n;
+            if(yy<xx*.20f||yy>xx*5.f||xy<=0.f)continue;
+            const float score=xy*xy/(xx*yy);
+            if(score>best){best=score;chosen=q.at;if(score>.985f&&!stableSourceMark)break;}
+        }
+        return chosen>=0?chosen:choices[0].at;
     }
     static bool similarEpoch(const std::array<float,Capacity>& input,
           std::uint64_t time,std::size_t writeIndex,double prior,double candidate,
