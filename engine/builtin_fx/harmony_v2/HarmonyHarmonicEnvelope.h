@@ -49,6 +49,7 @@ class HarmonicEnvelopeBank final {
     struct Eq{float b0=0,a1=0,a2=0,z1=0,z2=0,gain=0,target=0;};
     struct Role{
         Channel dst;
+        Spectrum sourceSnapshot{}; // opt-in frozen source epoch
         std::array<Eq,bands> eq{};
         std::array<float,bands> means{},rhs{};
         std::array<std::array<float,bands>,bands> gram{};
@@ -161,7 +162,7 @@ public:
             if(trusted)c.warm=std::min(ringSize,c.warm+1);
             // Source publication is immutable until next generation. Abort
             // an unfinished fit rather than mixing two different epochs.
-            if(c.work!=Work::idle&&r.generation!=published_.generation)c.work=Work::idle;
+            if(!shortHistory_&&c.work!=Work::idle&&r.generation!=published_.generation)c.work=Work::idle;
             // One destination slot per tick, even when all three are ready.
             if(trusted&&tick_%Roles==i){
                 if(c.work==Work::idle&&published_.generation&&r.generation!=published_.generation&&
@@ -169,6 +170,7 @@ public:
                     c.warm>=requiredHistory(targetF0)+int(tick_-published_.tick)){
                     begin(c,targetF0,published_.tick);r.sourceF0=published_.f0;
                     r.generation=published_.generation;r.quality=quality;r.warp=warp;
+                    if(shortHistory_)r.sourceSnapshot=published_;
                 }
                 if(c.work==Work::sample||c.work==Work::fft||c.work==Work::peak){
                     if(advanceSpectrum(c,false)){
@@ -282,7 +284,7 @@ private:
         return false;
     }
     void accumulate(Role& r,int k) noexcept{
-        const auto& src=published_;const auto& dst=r.dst.spectrum;
+        const auto& src=shortHistory_?r.sourceSnapshot:published_;const auto& dst=r.dst.spectrum;
         const float f=dst.f0*k,sourceFrequency=f/r.warp;
         if(f<350||f>4300||sourceFrequency<src.f0||sourceFrequency>4800)return;
         const float h=sourceFrequency/src.f0;const int lo=int(h),hi=lo+1;

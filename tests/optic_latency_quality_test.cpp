@@ -115,6 +115,6 @@ int main(){
  const double liveCorr=corr(input,b.l,24000+2400,33120-1000,b.latency);
  const double silence=rms(b.l,rate*.79+b.latency,rate*.83+b.latency);
  std::cout<<"phrase ref_fricative_corr="<<refCorr<<" live_fricative_corr="<<liveCorr<<" silence_rms="<<silence<<" partition_max_diff="<<maxDiff<<" ref_fits="<<a.fits<<" live_fits="<<b.fits<<" ref_p99_budget="<<a.p99<<" live_p99_budget="<<b.p99<<" live_max_budget="<<b.max<<std::endl;
- assert(maxDiff<1e-6);assert(liveCorr>.70);assert(silence<.001);
+ assert(maxDiff<1e-6);assert(liveCorr>.70);assert(silence<.001);assert(b.fits>=5);
  std::cout<<"OPTIC latency and synthetic voiced qualification passed (recorded listening pending)\n";
 }

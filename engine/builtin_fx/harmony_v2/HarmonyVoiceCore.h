@@ -248,12 +248,15 @@ public:
             // Do not delay their F0 a second time for live backing: verify
             // the actual grain-source timeline locally instead.
             const float quality=(natural||guardedShift)?wetSource_.tick(mono_,time_,wetSourceIndex,wetDelay,hasRole&&!neutralShift?current.sourcePeriod:0.f,guardedShift):1.f;
+            const float localPeriod=guardedShift?wetSource_.localPeriod():0.f;
+            const float renderPeriod=localPeriod>0.f?localPeriod:current.sourcePeriod;
+            const float renderF0=renderPeriod>0.f?float(rate_)/renderPeriod:0.f;
             const bool sourceTrusted=(natural||guardedShift)?(hasRole&&!neutralShift&&wetSource_.trusted()):
                 cfg.values.mode!=Mode::legacy&&!neutralShift&&hasRole&&
                 delayedF0>=65.f&&std::abs(delayedF0-sourceF0)<=.15f*sourceF0;
             // Invalidate the old spectral epoch on a source-timeline jump.
             // Keep accepted EQ gains releasing smoothly, never reset dry.
-            envelope_.pushSource(mono_[wetSourceIndex],sourceTrusted&&!retier,(natural||guardedShift)?sourceF0:delayedF0,natural,guardedShift);
+            envelope_.pushSource(mono_[wetSourceIndex],sourceTrusted&&!retier,guardedShift?renderF0:natural?sourceF0:delayedF0,natural,guardedShift);
             for (std::size_t role = 0; role < pan.size(); ++role) {
                 const float ratio = current.ratios[role];
                 const bool active = !neutralShift && (!shift || role == 0) && ratio >= .5f && ratio <= 2.f &&
@@ -262,7 +265,7 @@ public:
                     HarmonyWetLookback::supports(current.sourcePeriod,ratio,float(wetDelay))));
                 if (admit) {
                     roleRatio_[role] = ratio;
-                    rolePeriod_[role] = current.sourcePeriod;
+                    rolePeriod_[role] = guardedShift?renderPeriod:current.sourcePeriod;
                 } else if (roleGain_[role] < .0001f) {
                     if(envelopeRunning_[role]){envelope_.clearRole(role);envelopeRunning_[role]=false;}
                     if (roleRatio_[role] > 0.f)
@@ -284,7 +287,7 @@ public:
                 if(cfg.values.mode!=Mode::legacy){
                     // Active roles just accepted the common source period.
                     // A draining role needs no new F0 or analysis admission.
-                    const float f0=active?sourceF0:0.f;
+                    const float f0=active?(guardedShift?renderF0:sourceF0):0.f;
                     // The shared source uses the same delayed F0 for all roles.
                     // The detector is live while the source comparator is
                     // delayed. Release the correction on disagreement rather
