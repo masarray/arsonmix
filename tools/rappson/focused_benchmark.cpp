@@ -55,14 +55,14 @@ static Snapshot initial(){
 template<class E> static Result run(double rate,LatencyMode mode,QualityMode quality,int block,
         const std::vector<float>& sourceL,const std::vector<float>& sourceR){
     auto e=std::make_unique<E>();require(e->prepare(rate,mode,quality),"prepare");
-    auto s=initial();require(e->setParameters(s),"accept tune-only state");
+    auto s=initial();require(e->trySetParameters(s),"accept tune-only state");
     Result out;out.l=sourceL;out.r=sourceR;out.latency=e->latencySamples();out.storage=e->preparedStorageBytes();
     const auto count=static_cast<unsigned>(out.l.size()),event=count/2;
     std::vector<double> timings;timings.reserve(count/static_cast<unsigned>(block)+8);
     audioAllocations=0;double sum=0;unsigned at=0;
     while(at<count){
         if(at==event){s[index(Param::formant)]=0;s[index(Param::retune)]=12;s[index(Param::humanize)]=24;
-            require(e->setParameters(s),"accept tune automation");}
+            require(e->trySetParameters(s),"accept tune automation");}
         const unsigned end=at<event?event:count,n=std::min(static_cast<unsigned>(block),end-at);
         const auto begin=std::chrono::steady_clock::now();
         trackAudioAllocations=true;
@@ -95,6 +95,25 @@ static void source(double rate,std::vector<float>& l,std::vector<float>& r){
         r[i]=.83f*l[i];
     }
 }
+static void exactBypass(double rate,LatencyMode mode,QualityMode quality){
+    auto e=std::make_unique<FocusedEngine>();require(e->prepare(rate,mode,quality),"focused bypass prepare");
+    auto s=initial();s[index(Param::bypass)]=1;require(e->trySetParameters(s),"focused bypass state");
+    auto invalid=s;invalid[index(Param::fxOn)]=1;require(!e->trySetParameters(invalid),"reject active creative session");
+    const unsigned latency=e->latencySamples(),n=latency+257;
+    std::vector<float> l(n),r(n);
+    l[0]=.75f;r[0]=-.25f;l[13]=-.125f;r[13]=.5f;
+    for(unsigned at=0;at<n;at+=64){
+        trackAudioAllocations=true;
+        e->processPrepared(l.data()+at,r.data()+at,static_cast<int>(std::min(64u,n-at)));
+        trackAudioAllocations=false;
+    }
+    for(unsigned i=0;i<n;++i){
+        const float a=i==latency?.75f:i==latency+13?-.125f:0.f;
+        const float b=i==latency?-.25f:i==latency+13?.5f:0.f;
+        require(l[i]==a&&r[i]==b,"focused exact stereo delayed bypass");
+    }
+    require(audioAllocations==0,"bypass audio allocations");
+}
 int main(int argc,char** argv){
     const bool diagnostic=argc==2&&std::string_view(argv[1])=="--diagnostic";
     unsigned nonExact=0;
@@ -106,6 +125,7 @@ int main(int argc,char** argv){
         std::vector<float> l,r;source(rate,l,r);
         for(auto mode:{LatencyMode::fast12,LatencyMode::live20,LatencyMode::balanced32,LatencyMode::creative48})
             for(auto quality:{QualityMode::legacy,QualityMode::advanced}){
+                exactBypass(rate,mode,quality);
                 std::uint64_t prior=0,priorLegacy=0;
                 for(int block:{32,64,128,257}){
                     const int repetitions=rate==48000.&&mode==LatencyMode::balanced32&&(block==64||block==128)?3:1;
@@ -132,6 +152,7 @@ int main(int argc,char** argv){
             }
     }
     std::cerr<<"FOCUSED_NONEXACT_PAIRS "<<nonExact<<'\n';
+    std::cerr<<"FOCUSED_EXACT_BYPASS_PASS cases=56\n";
     // Diagnostics collect the full matrix; strict default is still bit-exact.
     return nonExact&&!diagnostic?1:0;
 }

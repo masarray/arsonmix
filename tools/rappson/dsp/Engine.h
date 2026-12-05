@@ -77,7 +77,8 @@ public:
     }
     // For offline or future host adapter; caller provides a coherent validated
     // snapshot. Configure does not allocate and topology changes fade through dry.
-    bool setParameters(const Snapshot& s) noexcept {if(!acceptsSnapshot(s))return false;configure(s,time_==0);return true;}
+    void setParameters(const Snapshot& s) noexcept {static_cast<void>(trySetParameters(s));}
+    bool trySetParameters(const Snapshot& s) noexcept {if(!acceptsSnapshot(s))return false;configure(s,time_==0);return true;}
     void processPrepared(float* left,float* right,int frames,double bpm=120.) noexcept {
         if(!prepared_||!left||frames<=0)return;
         bpm=std::isfinite(bpm)?std::clamp(bpm,30.,300.):120.;
