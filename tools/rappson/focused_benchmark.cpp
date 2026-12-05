@@ -95,16 +95,18 @@ static void source(double rate,std::vector<float>& l,std::vector<float>& r){
         r[i]=.83f*l[i];
     }
 }
-int main(){
+int main(int argc,char** argv){
+    const bool diagnostic=argc==2&&std::string_view(argv[1])=="--diagnostic";
+    unsigned nonExact=0;
     auto s=initial();require(FocusedEngine::acceptsSnapshot(s),"focused snapshot");
     s[index(Param::fxOn)]=1;require(!FocusedEngine::acceptsSnapshot(s),"do not silently migrate FX sessions");
     s[index(Param::fxOn)]=0;s[index(Param::play)]=1;require(!FocusedEngine::acceptsSnapshot(s),"do not silently migrate motion sessions");
-    std::cout<<std::setprecision(10)<<"rate,mode,quality,block,repeat,latency,legacy_hash,focus_hash,max_delta,legacy_storage,focus_storage,legacy_cpu,focus_cpu,legacy_p50,focus_p50,legacy_p99,focus_p99,legacy_p999,focus_p999,legacy_misses,focus_misses,legacy_allocs,focus_allocs\n";
+    std::cout<<std::setprecision(10)<<"rate,mode,quality,block,repeat,latency,legacy_hash,focus_hash,max_delta,null_rms,reference_rms,legacy_storage,focus_storage,legacy_cpu,focus_cpu,legacy_p50,focus_p50,legacy_p99,focus_p99,legacy_p999,focus_p999,legacy_misses,focus_misses,legacy_allocs,focus_allocs\n";
     for(double rate:{32000.,44100.,48000.,88200.,96000.,176400.,192000.}){
         std::vector<float> l,r;source(rate,l,r);
         for(auto mode:{LatencyMode::fast12,LatencyMode::live20,LatencyMode::balanced32,LatencyMode::creative48})
             for(auto quality:{QualityMode::legacy,QualityMode::advanced}){
-                std::uint64_t prior=0;
+                std::uint64_t prior=0,priorLegacy=0;
                 for(int block:{32,64,128,257}){
                     const int repetitions=rate==48000.&&mode==LatencyMode::balanced32&&(block==64||block==128)?3:1;
                     for(int repeat=0;repeat<repetitions;++repeat){
@@ -112,15 +114,24 @@ int main(){
                         // Alternate ordering on primary workload repetitions.
                         if(repeat%2){b=run<FocusedEngine>(rate,mode,quality,block,l,r);a=run<Engine>(rate,mode,quality,block,l,r);}
                         else {a=run<Engine>(rate,mode,quality,block,l,r);b=run<FocusedEngine>(rate,mode,quality,block,l,r);}
-                        float delta=0;
-                        for(unsigned i=0;i<l.size();++i)delta=std::max({delta,std::abs(a.l[i]-b.l[i]),std::abs(a.r[i]-b.r[i])});
-                        std::cout<<static_cast<int>(rate)<<','<<static_cast<int>(mode)<<','<<static_cast<int>(quality)<<','<<block<<','<<repeat<<','<<a.latency<<','<<std::hex<<a.hash<<','<<b.hash<<std::dec<<','<<delta<<','<<a.storage<<','<<b.storage<<','<<a.cpu<<','<<b.cpu<<','<<a.p50<<','<<b.p50<<','<<a.p99<<','<<b.p99<<','<<a.p999<<','<<b.p999<<','<<a.misses<<','<<b.misses<<','<<a.allocs<<','<<b.allocs<<std::endl;
+                        float delta=0;double residual=0,reference=0;
+                        for(unsigned i=0;i<l.size();++i){
+                            const double dl=static_cast<double>(a.l[i])-b.l[i],dr=static_cast<double>(a.r[i])-b.r[i];
+                            delta=std::max({delta,static_cast<float>(std::abs(dl)),static_cast<float>(std::abs(dr))});
+                            residual+=dl*dl+dr*dr;reference+=static_cast<double>(a.l[i])*a.l[i]+static_cast<double>(a.r[i])*a.r[i];
+                        }
+                        const double nullRms=std::sqrt(residual/(2.*l.size())),refRms=std::sqrt(reference/(2.*l.size()));
+                        std::cout<<static_cast<int>(rate)<<','<<static_cast<int>(mode)<<','<<static_cast<int>(quality)<<','<<block<<','<<repeat<<','<<a.latency<<','<<std::hex<<a.hash<<','<<b.hash<<std::dec<<','<<delta<<','<<nullRms<<','<<refRms<<','<<a.storage<<','<<b.storage<<','<<a.cpu<<','<<b.cpu<<','<<a.p50<<','<<b.p50<<','<<a.p99<<','<<b.p99<<','<<a.p999<<','<<b.p999<<','<<a.misses<<','<<b.misses<<','<<a.allocs<<','<<b.allocs<<std::endl;
                         require(a.latency==b.latency&&a.latency>0,"same latency");
-                        require(a.hash==b.hash&&delta==0.f,"identical tune-only PCM (signed zero normalized)");
-                        require(!prior||prior==b.hash,"partition parity");prior=b.hash;
+                        if(a.hash!=b.hash||delta!=0.f)++nonExact;
+                        require(!prior||prior==b.hash,"focus partition parity");prior=b.hash;
+                        require(!priorLegacy||priorLegacy==a.hash,"legacy partition parity");priorLegacy=a.hash;
                         require(b.storage<a.storage,"smaller retained engine storage");
                     }
                 }
             }
     }
+    std::cerr<<"FOCUSED_NONEXACT_PAIRS "<<nonExact<<'\n';
+    // Diagnostics collect the full matrix; strict default is still bit-exact.
+    return nonExact&&!diagnostic?1:0;
 }
