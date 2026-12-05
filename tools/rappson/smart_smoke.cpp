@@ -35,6 +35,7 @@ int main(){
     std::unique_ptr<juce::AudioProcessorEditor> editor(p->createEditorIfNeeded());req(editor&&editor->getWidth()==860&&editor->getHeight()==430,"compact editor");
     req(!find(*editor,"workspace.efx")&&!find(*editor,"workspace.motion")&&!find(*editor,"fx.enabled"),"no creative controls");
     req(find(*editor,"smart.style.0")&&find(*editor,"register.lower.scale.c"),"focused controls");
+    auto* close=find(*editor,"smart.window.close");req(close&&!close->isVisible(),"unopted host retains its own close");
     const auto checkLabelFace=[&](const char* id,const char* family){
         auto* component=find(*editor,id);req(component!=nullptr,"font control exists");
         bool found=false;
