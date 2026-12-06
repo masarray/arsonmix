@@ -5,18 +5,22 @@
 
 namespace armix::native_mixer {
 // The modeless library reads the same accepted catalogue as Add FX. It
-// never inserts effects, owns a scanner, or stores a second copy on disk.
+// only sends a selected key back to the mixer owner; it never owns scanning or DSP.
 class NativeFxManager final:public juce::Component,private juce::ListBoxModel,private juce::Timer,private juce::FocusChangeListener {
 public:
     static constexpr int auxiliaryTitleHeight=46;
     static constexpr const char* auxiliaryCaptionSubtitle="VST3 catalog / Built-in effects";
     explicit NativeFxManager(const HardwareArtwork& artwork):art(artwork){
         setLookAndFeel(&look);setOpaque(true);
-        for(auto* b:{&importFx,&scan,&addFolder,&updateFolder,&listed,&favorite,&reload}){
+        for(auto* b:{&importFx,&scan,&addFolder,&updateFolder,&listed,&favorite,&reload,&loadFx}){
             panelSilicone(*b);addAndMakeVisible(*b);
         }
         for(auto* c:std::array<juce::Component*,6>{&search,&category,&view,&paths,&status,&list})addAndMakeVisible(*c);
         search.setComponentID("fx.manager.search");
+        loadFx.setComponentID("fx.manager.load");
+        loadFx.setTitle("Load selected FX into the displayed insert");
+        loadFx.onClick=[this]{loadSelected();};
+        loadFx.setVisible(false);
         list.setComponentID("fx.manager.inventory");
         scan.setComponentID("fx.manager.scan");
         favorite.setComponentID("fx.manager.favorite");
@@ -60,6 +64,18 @@ public:
     std::function<juce::var()> read;
     std::function<void(juce::var)> dispatch;
     std::function<void()> onShortcut;
+    void setLoadHandler(std::function<void(juce::String)> load){
+        requestLoad=std::move(load);resized();syncButtons();
+    }
+    bool setInsertTarget(juce::String caption,bool admitted,juce::String detail={}){
+        const bool captionChanged=insertCaption!=caption;
+        if(captionChanged||insertAvailable!=admitted||insertDetail!=detail){
+            insertCaption=std::move(caption);insertAvailable=admitted;insertDetail=std::move(detail);
+            syncButtons();syncStatus();
+        }
+        return captionChanged;
+    }
+    juce::String currentAuxiliarySubtitle()const{return insertCaption.isNotEmpty()?insertCaption:auxiliaryCaptionSubtitle;}
     void reset(){
         stopTimer();++focusTicket;inside=false;
         if(listening){juce::Desktop::getInstance().removeFocusChangeListener(this);listening=false;}
@@ -73,8 +89,7 @@ public:
     void accept(const juce::var& snapshot){
         // Invalid readback must not masquerade as an empty verified catalogue.
         if(!snapshot.isObject()){
-            status.setText("Catalogue unavailable",juce::dontSendNotification);
-            ready=false;syncButtons();return;
+            ready=false;syncButtons();syncStatus();return;
         }
         ready=true;
         const bool nextBusy=bool(snapshot.getProperty("scanning",false));
@@ -97,7 +112,7 @@ public:
             paths.setSelectedId(selectedId,juce::dontSendNotification);
         }
         busy=nextBusy;message=snapshot.getProperty("message",{}).toString();
-        status.setText(busy?"Scanning VST3...  "+message:message,juce::dontSendNotification);
+        syncStatus();
         if(busy&&isShowing()){if(!isTimerRunning())startTimer(1250);}else stopTimer();
         syncButtons();
     }
@@ -117,8 +132,11 @@ public:
         filters.removeFromRight(10);search.setBounds(filters);
         area.removeFromTop(8);heading=area.removeFromTop(23);
         auto foot=area.removeFromBottom(33);
+        loadFx.setVisible(bool(requestLoad));
+        if(loadFx.isVisible())loadFx.setBounds(foot.removeFromRight(91).reduced(1,4));
+        reload.setBounds(foot.removeFromRight(70).reduced(1,4));
+        favorite.setBounds(foot.removeFromRight(122).reduced(1,4));
         listed.setBounds(foot.removeFromRight(132).reduced(1,4));
-        favorite.setBounds(foot.removeFromRight(122).reduced(1,4));reload.setBounds(foot.removeFromRight(70).reduced(1,4));
         status.setBounds(foot.reduced(1,2));list.setBounds(area);
     }
     void paint(juce::Graphics& g) override{
@@ -141,11 +159,13 @@ public:
 private:
     struct Folder{juce::String path;bool custom,enabled,available;bool operator==(const Folder&)const=default;};
     const HardwareArtwork& art;NativePanelLook look;
-    juce::TextButton importFx{"Import..."},scan{"Scan VST3"},addFolder{"Add folder..."},updateFolder{"Folder state"},listed{"Remove from list"},favorite{"Favorite"},reload{"Refresh"};
+    juce::TextButton importFx{"Import..."},scan{"Scan VST3"},addFolder{"Add folder..."},updateFolder{"Folder state"},listed{"Remove from list"},favorite{"Favorite"},reload{"Refresh"},loadFx{"Load FX"};
     juce::TextEditor search;juce::ComboBox category,view,paths;juce::Label status;juce::ListBox list;
     juce::Rectangle<int> library,inventory,heading;
     std::vector<FxCatalogChoice> rows;std::vector<Folder> folders;std::vector<std::size_t> visible;
     juce::String message;bool ready=false,busy=false,listening=false,inside=false;
+    std::function<void(juce::String)> requestLoad;
+    juce::String insertCaption,insertDetail;bool insertAvailable=false;
     unsigned focusTicket=0;
     void globalFocusChanged(juce::Component* focused) override{
         const bool now=focused&&(focused==this||isParentOf(focused));
@@ -218,6 +238,19 @@ private:
             fx->category,fx->builtin?"Built-in":"VST3",fx->hidden?"Removed":fx->favorite?"Favorite":busy&&!fx->builtin?"Updating":"Listed"};
         columns(cell,[&](int col,juce::Rectangle<int> r){g.drawText(values[std::size_t(col)],r,juce::Justification::centredLeft,true);});
     }
+    void loadSelected(){
+        if(const auto* row=selected();row&&loadFx.isEnabled()&&requestLoad){
+            auto offer=requestLoad;offer(row->id);
+        }
+    }
+    void returnKeyPressed(int row)override{
+        if(item(row)==selected())loadSelected();
+    }
+    void syncStatus(){
+        const auto next=!ready?juce::String("Catalogue unavailable"):busy?"Scanning VST3...  "+message:
+            insertDetail.isNotEmpty()?insertDetail:message;
+        if(status.getText()!=next)status.setText(next,juce::dontSendNotification);
+    }
     void syncButtons(){
         const auto* p=selectedFolder();const auto* row=selected();const bool writable=ready&&bool(dispatch)&&!busy;
         for(auto* b:{&importFx,&scan,&addFolder})b->setEnabled(writable);
@@ -227,6 +260,7 @@ private:
         listed.setButtonText(row&&row->hidden?"Restore to list":"Remove from list");
         favorite.setEnabled(writable&&row&&!row->builtin&&!row->hidden);
         favorite.setButtonText(row&&row->favorite?"Remove favorite":"Favorite");
+        loadFx.setEnabled(ready&&insertAvailable&&bool(requestLoad)&&row&&!row->hidden&&(!busy||row->builtin));
     }
     void timerCallback()override{if(isShowing())refresh();else stopTimer();}
     void run(const char* action,const char* key=nullptr,const juce::var& value={},

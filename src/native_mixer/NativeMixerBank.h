@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "MixerRibbonGeometry.h"
+#include "../../engine/core/WetReturnCatalog.h"
 #include "CanonicalMixerProjection.h"
 #include "NativePhysicalPatch.h"
 #include "NativeLogicalIoIntent.h"
@@ -786,7 +787,7 @@ public:
         if(logicalIo.acceptAck(a)){repaint(0,0,getWidth(),commandHeight);return true;}
         if(physical.acceptAck(a)){repaint(0,0,getWidth(),commandHeight);return true;}
         if(fileGate.acceptAck(a)){repaint();repaintStatus();return true;}
-        if(rackGate.acceptAck(a)){rackFreshReceipt=true;repaint(0,0,getWidth(),commandHeight);return true;}
+        if(rackGate.acceptAck(a)){rackFreshReceipt=true;syncFxManagerInsert();repaint(0,0,getWidth(),commandHeight);return true;}
         if(editor.acceptAck(a)){repaintStatus();return true;}
         if(!gate.acceptAck(a))return false;
         freshReceipt=true;return true;
@@ -907,7 +908,7 @@ public:
         layoutMixerCommands();
         repaint(0,0,getWidth(),commandHeight);
     }
-    void closeFxManager(){if(fxManager)fxManager->hide();}
+    void closeFxManager(){if(fxManager)fxManager->hide();managerTarget.reset();}
     void toggleFxManager(){
         if(fxManager&&fxManager->ready())closeFxManager();
         else openFxManager();
@@ -917,7 +918,7 @@ public:
         bindGlobalFxFace(face);
         syncGlobalFx();
     }
-    void openFxManager(){
+    void openFxManager(std::uint64_t pinnedChannel=0){
         if(!isShowing()||!readFxCatalog||!onIntent)return;
         if(!fxManager){
             auto* top=getTopLevelComponent();
@@ -927,11 +928,16 @@ public:
                 width=juce::jlimit(650,1108,display->userArea.getWidth()-24);
             fxManager=std::make_unique<NativeAuxiliaryWindow<NativeFxManager>>(*top,"Plugin Manager",art,width,356);
             fxManager->panel.onShortcut=[this]{closeFxManager();};
+            fxManager->panel.setLoadHandler([this](juce::String key){loadFxFromManager(std::move(key));});
+            fxManager->onHidden=[this]{managerTarget.reset();};
             fxManager->panel.read=[this]{return readFxCatalog?readFxCatalog():juce::var{};};
             fxManager->panel.dispatch=[this](juce::var command){if(onIntent&&isShowing())onIntent(std::move(command));};
         }
         dismissFxPicker();
-        if(fxManager->present()){fxManager->panel.refresh();fxManager->panel.focusSearch();}
+        managerTarget=FxManagerTarget::pin(projection,pinnedChannel?pinnedChannel:selection);
+        if(fxManager->present()){
+            syncFxManagerInsert();fxManager->panel.refresh();fxManager->panel.focusSearch();
+        }else managerTarget.reset();
     }
     void showWireRibbon(bool enable){auto s=fold;s.wire=enable;setFold(s);}
     void toggleSendsOnFaders(){if(selectedEdge){sof=sof?0:selectedEdge;rebind();repaint(0,0,getWidth(),commandHeight);}}
@@ -1239,7 +1245,7 @@ private:
                 rackGate.status="Wait for current FX/control";repaint(0,0,getWidth(),commandHeight);return;
             }
             auto request=rackGate.begin(projection,id,op,std::move(value),now(),edge);
-            if(request.isObject()){repaint(0,0,getWidth(),commandHeight);auto callback=onIntent;callback(request);}
+            if(request.isObject()){syncFxManagerInsert();repaint(0,0,getWidth(),commandHeight);auto callback=onIntent;callback(request);}
             else{rackGate.status="FX control not admitted";repaint(0,0,getWidth(),commandHeight);}
             return;
         }
@@ -1369,6 +1375,45 @@ private:
             !physical.pending&&now()-lastSnapshot<=2500;
     }
     bool rackReady()const{return !busPatch.pending&&!logicalIo.pending&&!gate.pending&&!freshReceipt&&!rackGate.pending&&!rackFreshReceipt&&!queue.size()&&!editor.pending&&!fileGate.pending;}
+    std::optional<FxManagerTarget> managerTarget;
+    void syncFxManagerInsert(){
+        if(!fxManager||!fxManager->ready())return;
+        const auto* row=managerTarget?managerTarget->find(projection):nullptr;
+        const auto caption=row?row->name+" · Insert "+juce::String(int(managerTarget->slot+1)):
+            juce::String("No available target · choose a channel and reopen");
+        const bool append=managerTarget&&managerTarget->canAppend(projection);
+        const bool ready=append&&rackReady()&&now()-lastSnapshot<=2500;
+        juce::String detail;
+        const auto& intent=projection.logicalOnly?gate:rackGate;
+        const auto& pending=intent.pending;
+        if(row&&pending&&pending->op=="LOAD_INSERT"&&pending->channel==row->id&&pending->edge==managerTarget->slot)
+            detail="Loading FX · waiting for mixer readback";
+        else if(row&&row->effects.size()>managerTarget->slot)
+            detail="Insert contains "+row->effects[managerTarget->slot].name;
+        else if(append&&!ready)
+            detail="Waiting for mixer readback";
+        else if(append)
+            detail="Select an FX, then Load FX or Enter";
+        if(fxManager->panel.setInsertTarget(caption,ready,detail))fxManager->repaint();
+    }
+    void loadFxFromManager(juce::String key){
+        if(!isShowing()||!fxManager||!fxManager->ready()||!managerTarget||!readFxCatalog||
+           !managerTarget->canAppend(projection)||!rackReady()||now()-lastSnapshot>2500){
+            syncFxManagerInsert();return;
+        }
+        const auto catalogue=readFxCatalog();
+        // Use the same admission as Add FX, with a fresh list on explicit
+        // Load only. Library changes never turn an old row into a dispatch.
+        const auto available=readFxChoices(catalogue);
+        const auto found=std::find_if(available.begin(),available.end(),[&](const auto& effect){return effect.id==key;});
+        if(found==available.end()){fxManager->panel.accept(catalogue);return;}
+        const auto* row=managerTarget->find(projection);
+        if(armix::mixer::isWetReturnCatalog(key.toRawUTF8())&&row->role!="FX_RETURN"){
+            fxManager->panel.setInsertTarget(row->name+" · Insert "+juce::String(int(managerTarget->slot+1)),
+                true,"This effect requires an FX Return strip");return;
+        }
+        send(managerTarget->channel,"LOAD_INSERT",std::move(key),managerTarget->slot);
+    }
     void showFxAdd(std::uint64_t id){
         const auto* c=projection.find(id);
         if(!c||!rackReady()||!readFxCatalog||!projection.allows(*c,"LOAD_INSERT")||c->effects.size()>=8)return;
@@ -1381,7 +1426,7 @@ private:
                 if(!safe||!safe->matchesFxContext(context)||!safe->rackReady())return;
                 const auto* current=safe->projection.find(id);
                 if(current&&current->effects.size()==slot)safe->send(id,"LOAD_INSERT",std::move(key),slot);
-            },[safe]{if(safe)safe->openFxManager();});
+            },[safe,id]{if(safe)safe->openFxManager(id);});
         auto* content=picker.get();
         auto anchor=getScreenBounds().withHeight(commandHeight);
         for(const auto& strip:strips)if(strip->identity()==id){
@@ -1654,6 +1699,7 @@ private:
             });
     }
     void rebind(){
+        syncFxManagerInsert();
         const auto count=normalCount(),cap=capacity();
         if(paintedCapacity&&paintedCapacity!=cap)page=reflowBank(page,paintedCapacity,cap,count);
         paintedCapacity=cap;

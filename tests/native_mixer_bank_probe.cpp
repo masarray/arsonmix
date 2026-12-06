@@ -117,6 +117,71 @@ int runBankProbe(int argc,char** argv){
         auto* bank=locateBank(locateBank,host.nativeSurface());
         check(bank!=nullptr,"mounted native mixer owns the shared FX latch");
         bank->acceptSnapshot(admitted);
+        {
+            const auto p=MixerProjection::read(admitted);
+            check(p&&p->liveRosterVerified,"plugin manager requires accepted channel identities");
+            const auto target=FxManagerTarget::pin(*p,9007199254740993ull);
+            check(target&&target->slot==1&&target->canAppend(*p),"selected channel pins next empty insert");
+            const auto fallback=FxManagerTarget::pin(*p,0);
+            check(fallback&&fallback->channel==target->channel,"F8 without selection shows the first available channel");
+            check(!FxManagerTarget::pin(*p,999),"unrecognized explicit channel is never replaced");
+            MixerIntentGate gate;
+            const auto q=gate.begin(*p,target->channel,"LOAD_INSERT","armix.comp",100,target->slot);
+            check(q.getProperty("targetChannelId",{}).toString()=="9007199254740993"&&
+                  q.getProperty("payload",{}).getProperty("slot",{})==juce::var(1),
+                  "manager shares canonical typed target, slot, and insert gate");
+            check(!gate.begin(*p,target->channel,"LOAD_INSERT","armix.comp",101,target->slot).isObject(),
+                  "repeated requests do not duplicate insert");
+            auto reject=juce::var(new juce::DynamicObject());
+            reject.getDynamicObject()->setProperty("requestId",q.getProperty("requestId",{}));
+            reject.getDynamicObject()->setProperty("status","REJECTED");
+            check(gate.acceptAck(reject)&&!gate.pending&&target->canAppend(*p),"rejected insert never fills or advances slot");
+            auto changed=*p;auto next=changed.find(target->channel)->effects.front();next.instance="new-instance";
+            for(auto& row:changed.channels)if(row.id==target->channel)row.effects.push_back(next);
+            check(!target->canAppend(changed),"occupied target is not overwritten or advanced");
+            const auto loadAgain=gate.begin(*p,target->channel,"LOAD_INSERT","armix.comp",110,target->slot);
+            auto accept=juce::JSON::parse(R"({"status":"ACCEPTED","deviceEpoch":"91","graphRevision":"26","rosterRevision":"9"})");
+            accept.getDynamicObject()->setProperty("requestId",loadAgain.getProperty("requestId",{}));
+            check(gate.acceptAck(accept)&&gate.pending,"accepted ACK alone does not settle");
+            gate.observe(*p,111);
+            check(gate.pending.has_value(),"old snapshot cannot settle accepted append");
+            changed.revision=26;
+            for(auto& row:changed.channels)if(row.id==target->channel)row.effects.back().catalog="armix.comp";
+            gate.observe(changed,112);
+            check(!gate.pending&&gate.status=="Accepted"&&!target->canAppend(changed),"committed readback settles once and leaves slot pinned");
+            changed=*p;++changed.workspace;
+            check(!target->canAppend(changed),"target from an old workspace is rejected");
+            changed=*p;++changed.revision;
+            check(target->canAppend(changed),"unrelated graph revision does not move the explicit target");
+            changed=*p;changed.liveRosterVerified=false;
+            check(!target->canAppend(changed),"lost device authority never loads a plugin");
+            HardwareArtwork art;NativeFxManager manager(art);
+            manager.setVisible(true);
+            juce::String requestedKey;
+            manager.setLoadHandler([&](juce::String key){requestedKey=std::move(key);});
+            manager.setSize(1108,310);
+            manager.accept(juce::JSON::parse(R"({"builtIns":[{"id":"armix.comp","name":"Compressor","showInPicker":true}],"items":[]})"));
+            auto* load=dynamic_cast<juce::TextButton*>(manager.findChildWithID("fx.manager.load"));
+            auto* list=dynamic_cast<juce::ListBox*>(manager.findChildWithID("fx.manager.inventory"));
+            check(load&&list&&load->isVisible()&&!load->isEnabled(),"load is explicit and unavailable before target");
+            check(list->getListBoxModel()->getNumRows()==1,"verified manager catalogue fixture listed");
+            list->selectRow(0);
+            check(list->getSelectedRow()==0,"existing FX catalogue row selected");
+            const auto destination=juce::String::fromUTF8("Host \xc2\xb7 Insert 2");
+            manager.setInsertTarget(destination,true,"");
+            check(manager.currentAuxiliarySubtitle()==destination,"caption shows verified destination");
+            check(load->isEnabled(),"selected row and admitted insert enable Load");
+            load->onClick();
+            check(requestedKey=="armix.comp","selected built-in is forwarded by catalogue key");
+            requestedKey.clear();manager.setInsertTarget(destination,false,"Waiting for mixer readback");
+            load->onClick();
+            check(!load->isEnabled()&&requestedKey.isEmpty(),"waiting refuses second panel dispatch");
+            const auto image=manager.createComponentSnapshot(manager.getLocalBounds(),true,1.f);
+            const auto file=juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(argv[2])).getChildFile("native-manager-insert-1108.png");
+            if(file.existsAsFile())file.deleteFile();
+            juce::FileOutputStream stream(file);
+            check(image.isValid()&&stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(image,stream),"visible JUCE manager load raster");
+        }
         const auto selectTab=[&](const juce::String& label){
             for(auto* c:host.getChildren())
                 if(auto* t=dynamic_cast<NativeWorkflowTab*>(c);t&&t->getButtonText()==label){t->onClick();return;}
@@ -828,12 +893,18 @@ int runBankProbe(int argc,char** argv){
         check(global->getBounds()==juce::Rectangle<int>(359,5,62,28)&&
               filter->getBounds()==juce::Rectangle<int>(513,5,96,28)&&
               add->getBounds()==juce::Rectangle<int>(617,5,110,28),"desktop global FX sits between strip view and channel filter");
-        check(mixerTab->getToggleState()&&filter->isVisible()&&!open->isVisible()&&!matrixButton->isVisible(),"default native Mixer workflow only");
+        // A nested child can keep its own visible flag even when its
+        // workflow parent is hidden. Judge the complete host ancestry.
+        const auto shownInHost=[&](const juce::Component* c){
+            for(;c&&c!=&host;c=c->getParentComponent())if(!c->isVisible())return false;
+            return c==&host;
+        };
+        check(mixerTab->getToggleState()&&filter->isVisible()&&!shownInHost(open)&&!matrixButton->isVisible(),"default native Mixer workflow only");
         tab->onClick();
-        check(tab->getToggleState()&&open->isVisible()&&!filter->isVisible()&&!matrixButton->isVisible()&&!mixerTab->getToggleState()
+        check(tab->getToggleState()&&shownInHost(open)&&!filter->isVisible()&&!matrixButton->isVisible()&&!mixerTab->getToggleState()
             &&!compatibility.isVisible()&&host.nativeSurface().isVisible(),"Player changes its ribbon without switching renderer");
         rackTab->onClick();
-        check(rackTab->getToggleState()&&!open->isVisible()&&fxManagerRibbon->isVisible(),
+        check(rackTab->getToggleState()&&!shownInHost(open)&&fxManagerRibbon->isVisible(),
             "FX tools replace Player tools");
         findButton("Routing")->onClick();
         check(matrixButton->isVisible()&&!fxManagerRibbon->isVisible(),"Routing only shows routing tools");

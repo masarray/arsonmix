@@ -703,6 +703,32 @@ public:
     void invalidate(){pending.reset();status.clear();}
 };
 // A/B is one additive hardware gate; no per-insert write or synthetic PCM.
+// A modeless catalogue may remain open while selection or topology changes.
+// Pin a ChannelId and the displayed append slot, never a bank index.
+struct FxManagerTarget {
+    std::uint64_t epoch{},workspace{},channel{};
+    std::size_t slot{};
+    juce::String logicalToken;
+    static std::optional<FxManagerTarget> pin(const MixerProjection& p,std::uint64_t selected){
+        if(!selected){
+            for(const auto& c:p.channels)if(c.id!=p.main&&p.allows(c,"LOAD_INSERT")){selected=c.id;break;}
+        }
+        const auto* row=p.find(selected);
+        if(!row||(!p.liveRosterVerified&&(!p.logicalOnly||p.logicalToken.isEmpty()))||
+           !p.allows(*row,"LOAD_INSERT")||row->effects.size()>=8)return {};
+        return FxManagerTarget{p.epoch,p.workspace,selected,row->effects.size(),p.logicalToken};
+    }
+    const ChannelView* find(const MixerProjection& p)const{
+        if(p.epoch!=epoch||p.workspace!=workspace||p.logicalToken!=logicalToken||
+           (!p.liveRosterVerified&&(!p.logicalOnly||logicalToken.isEmpty())))return nullptr;
+        return p.find(channel);
+    }
+    bool canAppend(const MixerProjection& p)const{
+        const auto* row=find(p);
+        return row&&row->effects.size()==slot&&slot<8&&p.allows(*row,"LOAD_INSERT");
+    }
+};
+
 class GlobalFxIntent {
 public:
     struct Pending {std::uint64_t epoch,workspace,revision;juce::String id;bool bypassed,acked;double started;};

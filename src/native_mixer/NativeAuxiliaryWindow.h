@@ -72,7 +72,12 @@ private:
                 g.setFont(juce::FontOptions(14.f,juce::Font::bold));g.setColour(juce::Colour(0xffe1ebef));
                 g.drawFittedText(window.getName(),{x,5,span,20},juce::Justification::centredLeft,1,.8f);
                 g.setFont(juce::FontOptions(11.f));g.setColour(juce::Colour(0xffa5bfcc));
-                g.drawFittedText(Panel::auxiliaryCaptionSubtitle,{x,24,span,15},juce::Justification::centredLeft,1,.8f);
+                juce::String subtitle=Panel::auxiliaryCaptionSubtitle;
+                if constexpr(requires(const Panel& panel){panel.currentAuxiliarySubtitle();}){
+                    if(const auto* panel=dynamic_cast<const Panel*>(window.getContentComponent()))
+                        subtitle=panel->currentAuxiliarySubtitle();
+                }
+                g.drawFittedText(subtitle,{x,24,span,15},juce::Justification::centredLeft,1,.8f);
             }else armix::ui::FloatingCaptionLookAndFeel::drawDocumentWindowTitleBar(window,g,w,h,titleX,titleW,icon,left);
         }
     } caption;
