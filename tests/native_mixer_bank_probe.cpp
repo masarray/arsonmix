@@ -163,6 +163,8 @@ int runBankProbe(int argc,char** argv){
         NativeMixerBank bank;bank.setVisible(true);bank.setSize(626,866);bank.acceptSnapshot(offline);
         check(bank.visibleStrips()==2&&bank.logicalOnly(),"offline workspace rendered as native strips");
         auto* logical=offline.getProperty("logicalMixer",{}).getDynamicObject();
+        auto* capabilities=logical->getProperty("graph").getProperty("capabilities",{}).getDynamicObject();
+        capabilities->setProperty("supportedOps",juce::var(juce::Array<juce::var>{"SET_FADER","SET_PROCESSING_FORMAT"}));
         const auto token=juce::Uuid().toDashedString().toLowerCase();
         logical->setProperty("workspaceToken",token);logical->setProperty("revision","2");
         q=MixerProjection::read(offline);
@@ -181,6 +183,29 @@ int runBankProbe(int argc,char** argv){
         request=edit.begin(changed,1,"SET_FADER",-8.,40.);
         changed.logicalToken=juce::Uuid().toDashedString().toLowerCase();
         edit.observe(changed,50.);check(!edit.pending&&edit.status!="Accepted","workspace switch invalidates logical edit");
+        juce::var submitted;
+        bank.onIntent=[&](auto value){submitted=std::move(value);};
+        bank.acceptSnapshot(offline);
+        NativeMixerStrip* inputStrip=nullptr;
+        for(auto* child:bank.getChildren())
+            if(auto* strip=dynamic_cast<NativeMixerStrip*>(child);strip&&strip->identity()==1)inputStrip=strip;
+        auto* key=inputStrip?dynamic_cast<juce::TextButton*>(inputStrip->findChildWithID("processing-format")):nullptr;
+        check(key&&key->isVisible()&&key->isEnabled()&&key->getButtonText()=="M","native logical M/ST is a real accessible input key");
+        key->onClick();
+        check(submitted.getProperty("operation",{})==juce::var("SET_PROCESSING_FORMAT")&&
+              key->getButtonText()=="M"&&!key->isEnabled(),"M/ST sends one real request without an optimistic face");
+        auto receipt=juce::var(new juce::DynamicObject());
+        receipt.getDynamicObject()->setProperty("requestId",submitted.getProperty("requestId",{}));
+        receipt.getDynamicObject()->setProperty("status","ACCEPTED");
+        receipt.getDynamicObject()->setProperty("revision","3");
+        receipt.getDynamicObject()->setProperty("physicalOutputAdmitted",false);
+        check(bank.acceptAck(receipt)&&key->getButtonText()=="M","ACK does not paint ST");
+        logical->setProperty("revision","3");
+        const auto graph=logical->getProperty("graph");
+        graph.getDynamicObject()->setProperty("revision","3");
+        graph.getProperty("channels",{}).getArray()->getReference(0).getDynamicObject()->setProperty("processingFormat","STEREO");
+        bank.acceptSnapshot(offline);
+        check(key->getButtonText()=="ST"&&key->isEnabled(),"real accepted format readback updates the native key");
         offline.getProperty("logicalMixer",{}).getDynamicObject()->setProperty("outputArmed",true);
         check(!MixerProjection::read(offline),"reject forged logical output authority");
     }

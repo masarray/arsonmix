@@ -140,5 +140,38 @@ int main(){
     check(liveEdit.getProperty("action",{})==juce::var("routingFxEditor")&&
           liveEdit.getProperty("revision",{})==juce::var("5")&&
           liveEdit.getProperty("workspaceToken",{}).isVoid(),"live editor keeps the existing PCM envelope");
+    saved.ops.add("SET_PROCESSING_FORMAT");saved.channels[0].out=saved.main;
+    check(!gate.begin(saved,15,"SET_PROCESSING_FORMAT","STEREO",25).isObject(),"no M/ST operation on MAIN");
+    check(!gate.begin(saved,13,"SET_PROCESSING_FORMAT","MONO",25).isObject(),"no unchanged format command");
+    request=gate.begin(saved,13,"SET_PROCESSING_FORMAT","STEREO",25);
+    check(request.getProperty("payload",{}).getProperty("format",{})==juce::var("STEREO")&&
+          request.getProperty("workspaceToken",{})==juce::var(saved.logicalToken)&&
+          request.getProperty("deviceEpoch",{}).isVoid(),"offline M/ST edits format only, no PCM");
+    check(gate.acceptAck(ack(request))&&gate.pending.has_value(),"offline ACK alone never changes the face");
+    next=saved;next.revision=6;next.channels[0].stereo=true;
+    next.channels[0].out=0;gate.observe(next,26);check(gate.pending.has_value(),"do not settle M/ST against a different route");
+    next.channels[0].out=saved.main;gate.observe(next,27);
+    check(!gate.pending&&gate.status=="Accepted","offline accepts exact document format and unchanged route");
+
+    live.ops.add("SET_PROCESSING_FORMAT");live.channels[0].out=live.main;
+    request=gate.begin(live,13,"SET_PROCESSING_FORMAT","STEREO",28);
+    const auto patch=request.getProperty("payload",{});
+    check(request.getProperty("operation",{})==juce::var("SET_PROCESSING_FORMAT")&&
+          request.getProperty("deviceEpoch",{})==juce::var("77")&&
+          request.getProperty("baseGraphRevision",{})==juce::var("5")&&
+          patch.getProperty("format",{})==juce::var("STEREO")&&patch.getDynamicObject()->getProperties().size()==1,
+          "live format changes no source, pins, or route payload");
+    reply->setProperty("requestId",request.getProperty("requestId",{}));
+    reply->setProperty("status","ACCEPTED");reply->setProperty("deviceEpoch","77");
+    reply->setProperty("graphRevision","5");reply->setProperty("rosterRevision","3");
+    check(gate.acceptAck(result)&&!gate.pending&&gate.status!="Accepted","stale graph ACK cannot assert a new processing format");
+    request=gate.begin(live,13,"SET_PROCESSING_FORMAT","STEREO",29);
+    reply->setProperty("requestId",request.getProperty("requestId",{}));
+    reply->setProperty("graphRevision","6");reply->setProperty("rosterRevision","4");
+    check(gate.acceptAck(result)&&gate.pending&&gate.pending->ack,"live format ACK arms accepted readback");
+    next=live;next.revision=6;next.roster=4;
+    gate.observe(next,30);check(gate.pending.has_value(),"old M face stays until ST installed");
+    next.channels[0].stereo=true;gate.observe(next,31);
+    check(!gate.pending&&gate.status=="Accepted","format is confirmed by matching live graph");
     std::cout<<"Native offline FX document intent/readback pass\n";
 }

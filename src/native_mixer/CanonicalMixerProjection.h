@@ -87,6 +87,9 @@ struct MixerProjection {
     }
     bool allows(const ChannelView& c,const juce::String& op)const {
         if(!c.known)return false;
+        if(op=="SET_PROCESSING_FORMAT")
+            return c.role=="INPUT"&&ops.contains(op)&&
+                (logicalOnly?logicalToken.isNotEmpty():liveRosterVerified);
         if(logicalOnly){
             if(logicalToken.isEmpty())return false;
             const auto rackOp=logicalRackOperation(op);
@@ -257,7 +260,7 @@ public:
         return op == "FX_RACK_POWER" || op == "FX_SLOT_POWER";
     }
     static bool rackEdit(const juce::String& op){return op=="MOVE_INSERT"||op=="REMOVE_INSERT"||op=="LOAD_INSERT";}
-    static bool structural(const juce::String& op){return topology(op)||rackEdit(op);}
+    static bool structural(const juce::String& op){return topology(op)||rackEdit(op)||op=="SET_PROCESSING_FORMAT";}
     static bool topology(const juce::String& op){return op=="WIRE_CONNECT"||op=="WIRE_REMOVE"||op=="WIRE_TAP"||op=="WIRE_ROUTE_ONLY"||op=="WIRE_CLEAR_PRIMARY";}
     static juce::String canonicalOp(const juce::String& op){return topology(op)?"APPLY_WIRE_TRANSACTION":op;}
     static const EdgeView* findSend(const MixerProjection& p,std::uint64_t channel,std::uint64_t edge){
@@ -407,7 +410,9 @@ public:
             (target->role=="MAIN"||target->role=="INPUT"||target->role=="GROUP"||target->role=="FX_RETURN");
         const bool clearPrimary=op=="WIRE_CLEAR_PRIMARY"&&c->out&&
             std::count_if(p.edges.begin(),p.edges.end(),[&](const auto& e){return e.id==edge&&e.from==channel&&e.to==c->out&&e.enabled&&e.primary;})==1;
-        const bool valid=routeOnly||clearPrimary||(op=="SET_PFL"&&value.isBool()&&bool(value)!=(p.pflRequested==channel))||connect||(op=="WIRE_REMOVE"&&send)||
+        const bool formatEdit=op=="SET_PROCESSING_FORMAT"&&value.isString()&&
+            value.toString()==(c->stereo?"MONO":"STEREO");
+        const bool valid=formatEdit||routeOnly||clearPrimary||(op=="SET_PFL"&&value.isBool()&&bool(value)!=(p.pflRequested==channel))||connect||(op=="WIRE_REMOVE"&&send)||
             (op=="WIRE_TAP"&&send&&(value.toString()=="PRE_FADER"||value.toString()=="POST_FADER")&&send->tap!=value.toString())||
             (op=="SET_SEND_ENABLED"&&send&&value.isBool()&&send->sendEnabled!=bool(value))||
             (op=="SET_FADER"&&n&&*n>=-60&&*n<=10)||
@@ -423,8 +428,13 @@ public:
             request->setProperty("requestId",id);request->setProperty("workspaceToken",p.logicalToken);
             request->setProperty("baseRevision",decimalText(p.revision));
             request->setProperty("channelId",decimalText(channel));
-            request->setProperty("operation",op);request->setProperty("value",value);
+            request->setProperty("operation",op);
+            if(formatEdit){
+                juce::var payload(new juce::DynamicObject());
+                payload.getDynamicObject()->setProperty("format",value);request->setProperty("payload",payload);
+            }else request->setProperty("value",value);
             pending=Pending{p.epoch,p.workspace,p.roster,channel,edge,p.revision,id,op,value,false,now};
+            if(formatEdit)pending->destination=c->out;
             pending->logicalToken=p.logicalToken;status="Pending";return juce::var(request.release());
         }
         auto request=std::make_unique<juce::DynamicObject>();auto payload=std::make_unique<juce::DynamicObject>();
@@ -456,10 +466,12 @@ public:
             juce::Array<juce::var> changes;changes.add(juce::var(change.release()));payload->setProperty("changes",juce::var(changes));
         }else if(op=="SET_SEND_ENABLED"){payload->setProperty("edgeId",decimalText(edge));payload->setProperty("enabled",value);}
         else if(op=="SET_WIRE_GAIN"){payload->setProperty("edgeId",decimalText(edge));payload->setProperty("gainLinear",*n<=-60?0.:std::pow(10.,*n/20.));}
+        else if(formatEdit)payload->setProperty("format",value);
         else payload->setProperty(op=="SET_FADER"||op=="SET_INPUT_GAIN"||op=="SET_WIRE_SUM_GAIN"?"valueDb":"value",value);
         request->setProperty("payload",juce::var(payload.release()));
-        pending=Pending{p.epoch,p.workspace,p.roster,channel,edge,p.revision,id,op,value,false,now};status="Pending";
-        return juce::var(request.release());
+        pending=Pending{p.epoch,p.workspace,p.roster,channel,edge,p.revision,id,op,value,false,now};
+        if(formatEdit)pending->destination=c->out;
+        status="Pending";return juce::var(request.release());
     }
     static bool canCreateTrack(const MixerProjection& p){
         return p.find(p.main)&&p.ops.contains("CREATE_CHANNEL")&&
@@ -536,7 +548,8 @@ public:
             pending->ack=true;status="Awaiting readback";return true;
         }
         const auto e=decimalId(a.getProperty("deviceEpoch",{})),r=decimalId(a.getProperty("graphRevision",{}),true),rr=decimalId(a.getProperty("rosterRevision",{}),true);
-        if(a.getProperty("status","").toString()!="ACCEPTED"||!e||!r||!rr||*e!=pending->epoch||(structural(pending->op)?*rr<pending->roster:*rr!=pending->roster)||*r<pending->revision){
+        if(a.getProperty("status","").toString()!="ACCEPTED"||!e||!r||!rr||*e!=pending->epoch||(structural(pending->op)?*rr<pending->roster:*rr!=pending->roster)||*r<pending->revision||
+           (pending->op=="SET_PROCESSING_FORMAT"&&*r==pending->revision)){
             status=a.getProperty("errorCode","Rejected").toString();pending.reset();return true;
         }
         pending->revision=*r;pending->roster=*rr;pending->ack=true;status="Awaiting readback";return true;
@@ -556,7 +569,7 @@ public:
             }
             if(p.roster==q.roster)return;
         }else{
-            if(!p.admitted||p.epoch!=q.epoch||p.workspace!=q.workspace||(p.roster!=q.roster&&(!structural(q.op)||q.ack))||!p.find(q.channel)||now-q.started>(q.op=="LOAD_INSERT"?15000:2500)){
+            if(!p.admitted||p.epoch!=q.epoch||p.workspace!=q.workspace||(p.roster!=q.roster&&(!structural(q.op)||q.ack))||!p.find(q.channel)||now-q.started>(q.op=="LOAD_INSERT"?15000:q.op=="SET_PROCESSING_FORMAT"?8000:2500)){
                 pending.reset();status="Control changed or timed out";return;
             }
             if((q.legacyRevision&&(!p.mainAvailable||q.legacyRevision!=p.legacyRevision))||
@@ -604,6 +617,8 @@ public:
             const auto* added=p.find(q.destination);
             ok=added&&added->known&&added->role=="INPUT"&&added->stereo&&added->out==p.main;
         }
+        else if(q.op=="SET_PROCESSING_FORMAT")
+            ok=c.role=="INPUT"&&c.out==q.destination&&c.stereo==(q.value==juce::var("STEREO"));
         else if(q.op=="SET_FADER")ok=matchesValue(c.db);
         else if(q.op=="SET_PAN"){auto n=finiteNumber(q.value);ok=n&&std::abs(c.pan-*n)<=.002;}
         else if(q.op=="SET_MUTE")ok=c.mute==bool(q.value);

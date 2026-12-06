@@ -70,7 +70,12 @@ public:
     NativeMixerStrip(const HardwareArtwork& a,Submit fn,std::function<void(std::uint64_t)> select,NativePanelLook& scrollLook):
         art(a),submit(std::move(fn)),selectChannel(std::move(select)),fader(a),
         mute(a,KeyKind::mute,"Mute"),solo(a,KeyKind::solo,"Solo"),pfl(a,KeyKind::pfl,"PFL"){
-        for(auto* c:std::array<juce::Component*,6>{&fader,&mute,&solo,&pfl,&rackPower,&rackAccess})addAndMakeVisible(*c);
+        for(auto* c:std::array<juce::Component*,7>{&fader,&mute,&solo,&pfl,&rackPower,&rackAccess,&formatKey})addAndMakeVisible(*c);
+        formatKey.setLookAndFeel(&scrollLook);panelSilicone(formatKey);
+        formatKey.setComponentID("processing-format");formatKey.setName("Processing width M/ST");formatKey.setTitle("Processing width M/ST");
+        formatKey.setTooltip("Toggle mono/stereo processing without changing the physical input.");
+        formatKey.setToggleable(true);formatKey.setClickingTogglesState(false);
+        formatKey.onClick=[this]{submit(channel.id,"SET_PROCESSING_FORMAT",channel.stereo?"MONO":"STEREO",0,true);};
         rackScroll.setName("FX rack scrollbar");rackScroll.setTitle("FX rack scrollbar");
         rackScroll.setDescription("Scroll FX inserts in this channel");
         rackScroll.getProperties().set("armixRackScroll",true);
@@ -94,8 +99,8 @@ public:
         };
         setOpaque(true);
     }
-    ~NativeMixerStrip()override{rackScroll.removeListener(this);rackScroll.setLookAndFeel(nullptr);}
-    void bind(const MixerProjection& p,const ChannelView& c,bool busy,bool selected,std::uint64_t sof,const juce::String& extLabel="Unavailable"){
+    ~NativeMixerStrip()override{rackScroll.removeListener(this);rackScroll.setLookAndFeel(nullptr);formatKey.setLookAndFeel(nullptr);}
+    void bind(const MixerProjection& p,const ChannelView& c,bool busy,bool selected,std::uint64_t sof,const juce::String& extLabel="Unavailable",bool formatBusy=false){
         const auto* out=p.find(c.out);
         juce::String nextOut=out?out->name:"None";
         const bool nextPan=!busy&&p.allows(c,"SET_PAN");
@@ -112,6 +117,10 @@ public:
         // second rack/string-array copy for an unchanged meter-only frame.
         if(changed||channel.mute!=c.mute||channel.solo!=c.solo||channel.known!=c.known||channel.db!=c.db)channel=c;
         outName=nextOut;extName=extLabel;chosen=selected;panEnabled=nextPan;gainEnabled=nextGain;wireGainEnabled=nextWireGain;
+        const auto acceptedFormat=c.stereo?juce::String("ST"):juce::String("M");
+        if(formatKey.getButtonText()!=acceptedFormat)formatKey.setButtonText(acceptedFormat);
+        formatKey.setToggleState(c.stereo,juce::dontSendNotification);
+        formatKey.setEnabled(!busy&&!formatBusy&&p.allows(c,"SET_PROCESSING_FORMAT"));
         if(mainChanged)resized();
         FaderProjection v;v.channel=c.id;v.main=c.role=="MAIN";v.stereo=c.stereo;v.db=c.db;v.readable=c.known;
         v.available=!busy&&p.allows(c,"SET_FADER")&&c.db<=10;v.meterLeft=c.peakL;v.meterRight=c.peakR;
@@ -173,6 +182,8 @@ public:
             mute.setBounds(r.removeFromLeft(w));r.removeFromLeft(4);
             solo.setBounds(r.removeFromLeft(w));r.removeFromLeft(4);pfl.setBounds(r);
         }
+        formatKey.setVisible(fold.route&&channel.role=="INPUT");
+        formatKey.setBounds(row(Row::route).withTrimmedRight(5).removeFromRight(20).withTrimmedTop(3).withHeight(20));
         fader.setBounds(row(Row::fader).withTrimmedRight(1));
         const auto effects = row(Row::effects);
         rackPower.setVisible(fold.effects && fold.view == ProcessingView::effects && effects.getHeight() >= 30);
@@ -193,9 +204,7 @@ public:
         g.setFont(juce::FontOptions(11.f));
         auto route=row(Row::route).reduced(4,3);
         if(fold.route){
-            auto format=route.removeFromTop(21);
-            g.setColour(juce::Colour(0xff394951));g.fillRoundedRectangle(format.removeFromRight(19).reduced(1,2).toFloat(),2);
-            g.setColour(juce::Colour(0xffc9e3ed));g.drawText(channel.stereo?"ST":"M",row(Row::route).removeFromTop(22).removeFromRight(24),juce::Justification::centred);
+            route.removeFromTop(21);
             textField(g,route.removeFromTop(26),"IN",channel.role=="MAIN"?"SUM BUS":channel.source.isEmpty()?"Unknown":channel.source);
             textField(g,route.removeFromTop(26),"OUT",outName);
             if(channel.role!="MAIN")textField(g,route.removeFromTop(26),"EXT",extName);
@@ -352,7 +361,7 @@ private:
     enum class Drag{none,pan,gain,wire};Drag drag=Drag::none;
     const HardwareArtwork& art;Submit submit;std::function<void(std::uint64_t)> selectChannel;
     NativeFaderPanel fader;HardwareKey mute,solo,pfl;
-    RackPowerKey rackPower;RackAccessKey rackAccess;
+    RackPowerKey rackPower;RackAccessKey rackAccess;juce::TextButton formatKey{"M"};
     juce::ScrollBar rackScroll{true};
     int fxFirst=0;
     bool fxPowerAvailable = false, fxAddAvailable = false, fxRemoveAvailable = false;
@@ -854,6 +863,7 @@ private:
     }
     void send(std::uint64_t id,const juce::String& op,juce::var value,std::uint64_t edge,bool final=true){
         if(!onIntent||now()-lastSnapshot>2500)return;
+        if(op=="SET_PROCESSING_FORMAT"&&!rackReady())return;
         if(projection.logicalOnly){
             const auto* c=projection.find(id);
             if(final&&!gate.pending&&!freshReceipt&&c&&projection.allows(*c,op))
@@ -1237,7 +1247,8 @@ private:
             s->onWireGesture=[this](auto id,auto phase,auto point){wireGesture(id,phase,point);};
             addAndMakeVisible(*s);strips.push_back(std::move(s));
         }
-        for(i=0;i<strips.size();++i)strips[i]->bind(projection,*visible[i],gate.pending&&(projection.logicalOnly||MixerIntentGate::structural(gate.pending->op)),selection==visible[i]->id,sof,projection.admitted?physicalExtLabel(physicalSnapshot,visible[i]->id):juce::String("Unavailable"));
+        for(i=0;i<strips.size();++i)strips[i]->bind(projection,*visible[i],gate.pending&&gate.pending->op!="SET_PROCESSING_FORMAT"&&(projection.logicalOnly||MixerIntentGate::structural(gate.pending->op)),selection==visible[i]->id,sof,projection.admitted?physicalExtLabel(physicalSnapshot,visible[i]->id):juce::String("Unavailable"),
+            !rackReady()||physical.pending.has_value());
         const bool several=bankCount(count,cap)>1;
         prev.setEnabled(several);next.setEnabled(several);
         const auto label=bankLabel(bankRange(page,count,cap));
