@@ -1,0 +1,57 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+import pathlib
+import sys
+import tempfile
+import subprocess
+import unittest
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts"))
+from verify_windows_spatial_fx_packaging import (
+    FULL_FX_CATALOG, FULL_FX_FLAGS, WEBVIEW_EXCLUDED_FLAGS, require_webview_full_fx)
+
+
+class WebViewFullFxQualification(unittest.TestCase):
+    def setUp(self):
+        self.cache = ("\r\n".join([f"{x}:BOOL=ON" for x in FULL_FX_FLAGS] +
+                                 [f"{x}:BOOL=OFF" for x in WEBVIEW_EXCLUDED_FLAGS])).encode()
+        self.exe = b"WEBVIEW_AWAITING_GUI_READY SONKU_NATIVE_EDITOR_PRESENTED JUCE_SVG_PNG " + b" ".join(
+            f"NATIVE_{token}_PREPARE_EXCEPTION".encode() for token in FULL_FX_CATALOG.values())
+
+    def test_verified_fx_list(self):
+        self.assertEqual(require_webview_full_fx(self.cache, self.exe), list(FULL_FX_CATALOG))
+        self.assertEqual(len(FULL_FX_CATALOG), 21)
+
+    def test_cache_init_matches_binary_admission(self):
+        profile = pathlib.Path(__file__).resolve().parents[1] / "cmake/WebViewFullFxQualificationCache.cmake"
+        with tempfile.TemporaryDirectory() as temporary:
+            root = pathlib.Path(temporary)
+            (root / "CMakeLists.txt").write_text(
+                "cmake_minimum_required(VERSION 3.15)\nproject(WebViewProfile NONE)\n",
+                encoding="utf-8")
+            subprocess.run(["cmake", "-S", str(root), "-B", str(root / "build"),
+                            "-C", str(profile)], check=True, capture_output=True)
+            cache = (root / "build/CMakeCache.txt").read_bytes()
+            self.assertIn(b"BUILD_TESTING:BOOL=ON", cache)
+            self.assertEqual(len(require_webview_full_fx(cache, self.exe)), 21)
+
+    def test_every_missing_descriptor_fails(self):
+        for name, token in FULL_FX_CATALOG.items():
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "NOT_COMPILED"):
+                require_webview_full_fx(self.cache, self.exe.replace(
+                    f"NATIVE_{token}_PREPARE_EXCEPTION".encode(), b""))
+
+    def test_native_or_research_configuration_fails(self):
+        for flag in WEBVIEW_EXCLUDED_FLAGS:
+            with self.subTest(flag=flag), self.assertRaisesRegex(ValueError, flag):
+                require_webview_full_fx(self.cache.replace(f"{flag}:BOOL=OFF".encode(),
+                                                          f"{flag}:BOOL=ON".encode()), self.exe)
+        with self.assertRaisesRegex(ValueError, "ARMIX_NATIVE_LIMITER_CANDIDATE"):
+            require_webview_full_fx(self.cache + b"\r\nARMIX_NATIVE_LIMITER_CANDIDATE:BOOL=ON", self.exe)
+        with self.assertRaisesRegex(ValueError, "DESKTOP_PROVENANCE"):
+            require_webview_full_fx(self.cache, self.exe + b" NATIVE_PRIMARY_STARTUP_PASS")
+        with self.assertRaisesRegex(ValueError, "DESKTOP_PROVENANCE"):
+            require_webview_full_fx(self.cache, self.exe.replace(b"WEBVIEW_AWAITING_GUI_READY", b""))
+
+
+if __name__ == "__main__":
+    unittest.main()

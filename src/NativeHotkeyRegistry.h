@@ -12,6 +12,7 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <span>
 #include <vector>
 #if defined(_WIN32)
 #include <windows.h>
@@ -39,6 +40,22 @@ struct Mapping final {
     juce::String catalogId,paramId,paramName;
     int pad=-1;
 };
+inline bool sameChord(const Mapping& a,const Mapping& b) noexcept {
+    return a.vk==b.vk&&a.modifiers==b.modifiers;
+}
+inline bool fxBypass(const Mapping& m) {
+    return m.operation=="SET_FX_SLOT_BYPASS"||m.operation=="SET_FX_RACK_BYPASS";
+}
+// Deliberate whitelist: coordinated FX bypass only. Two actions may not
+// address the same instance, or a rack and its own child. APP/Panic, SoundPad,
+// mute/solo and ParamID operations remain exclusive.
+inline bool canShareChord(const Mapping& a,const Mapping& b) {
+    if(a.scope!="SESSION"||b.scope!="SESSION"||a.sessionId!=b.sessionId||
+       !fxBypass(a)||!fxBypass(b)||a.id==b.id)return false;
+    if(a.channelId!=b.channelId)return true;
+    return a.operation=="SET_FX_SLOT_BYPASS"&&b.operation=="SET_FX_SLOT_BYPASS"&&
+           a.insertId!=b.insertId;
+}
 // A primary key must be released before another trigger. Modifier changes,
 // auto-repeat, held keys at activation and capture completion never fire.
 struct PressEdge final {
@@ -166,8 +183,56 @@ public:
                   !v.getProperty("paramName",{}).isVoid())return false;
         return valid(m);
     }
+    struct PortableRows final {juce::Array<juce::var> primary,shared;};
+    static PortableRows encodeRows(std::span<const Mapping> mappings) {
+        PortableRows rows;
+        for(std::size_t i=0;i<mappings.size();++i) {
+            const auto& m=mappings[i];
+            bool extra=false;
+            for(std::size_t j=0;j<i&&!extra;++j) {
+                const auto& prior=mappings[j];
+                extra=prior.scope==m.scope&&prior.sessionId==m.sessionId&&sameChord(prior,m);
+            }
+            (extra?rows.shared:rows.primary).add(encode(m));
+        }
+        return rows;
+    }
+    static bool decodeRows(const juce::var& first,const juce::var& extra,
+                           std::size_t limit,std::vector<Mapping>& destination) {
+        const auto* primary=first.getArray();
+        const auto* shared=extra.getArray();
+        if(!primary||(!extra.isVoid()&&!shared)||
+           static_cast<std::size_t>(primary->size())+
+                 (shared?static_cast<std::size_t>(shared->size()):0)>limit)
+            return false;
+        std::vector<Mapping> all;
+        auto sameDomain=[](const Mapping& a,const Mapping& b){
+            return a.scope==b.scope&&a.sessionId==b.sessionId&&sameChord(a,b);
+        };
+        for(const auto& row:*primary) {
+            Mapping m;
+            if(!decode(row,m)||std::any_of(all.begin(),all.end(),[&](const Mapping& prior){
+                return prior.id==m.id||sameDomain(prior,m);
+            }))return false;
+            all.push_back(std::move(m));
+        }
+        if(shared)for(const auto& row:*shared) {
+            Mapping m;
+            if(!decode(row,m)||!std::any_of(all.begin(),all.begin()+primary->size(),[&](const Mapping& prior){
+                return sameDomain(prior,m)&&canShareChord(prior,m);
+            })||std::any_of(all.begin(),all.end(),[&](const Mapping& prior){
+                return prior.id==m.id||(sameDomain(prior,m)&&!canShareChord(prior,m));
+            }))return false;
+            all.push_back(std::move(m));
+        }
+        destination=std::move(all);
+        return true;
+    }
     void setHandler(std::function<void(const Mapping&)> handler) {
         handler_=std::move(handler);
+    }
+    void setGroupHandler(std::function<void(std::span<const Mapping>)> handler) {
+        groupHandler_=std::move(handler);
     }
     juce::String activeSession() const {return activeSession_;}
     void setCaptureMode(bool enabled) {
@@ -204,13 +269,14 @@ public:
             next.erase(std::remove_if(next.begin(),next.end(),
                 [&id](const Mapping& m){return m.scope=="SESSION"&&m.sessionId==id;}),
                 next.end());
+            if(imported->size()>128)return "HOTKEY_LIMIT_REACHED";
             for(const auto& m:*imported) {
                 if(!valid(m)||m.scope!="SESSION"||m.sessionId!=id)
                     return "INVALID_IMPORTED_HOTKEY";
                 if(std::any_of(next.begin(),next.end(),
                     [&m](const Mapping& other){return other.id==m.id ||
                         (other.scope=="SESSION"&&other.sessionId==m.sessionId &&
-                         other.vk==m.vk&&other.modifiers==m.modifiers);}))
+                         sameChord(other,m)&&!canShareChord(other,m));}))
                     return "DUPLICATE_IMPORTED_HOTKEY";
                 next.push_back(m);
             }
@@ -256,10 +322,15 @@ public:
             return "INVALID_HOTKEY_TARGET";
         const auto it=std::find_if(entries_.begin(),entries_.end(),
             [&m](const Mapping& item){return item.id==m.id;});
-        if(it==entries_.end()&&entries_.size()>=256)return "HOTKEY_LIMIT_REACHED";
+        const bool newSessionRow=m.scope=="SESSION"&&(it==entries_.end()||
+            it->scope!=m.scope||it->sessionId!=m.sessionId);
+        if((it==entries_.end()&&entries_.size()>=256)||
+           (newSessionRow&&std::count_if(entries_.begin(),entries_.end(),[&m](const Mapping& row){
+               return row.scope=="SESSION"&&row.sessionId==m.sessionId;
+           })>=128))return "HOTKEY_LIMIT_REACHED";
         for(const auto& old:entries_) {
-            if(old.id!=m.id && (active(old)||m.operation=="TRIGGER_SOUND_PAD") && old.vk==m.vk &&
-               old.modifiers==m.modifiers)return "HOTKEY_ALREADY_MAPPED";
+            if(old.id!=m.id && (active(old)||m.operation=="TRIGGER_SOUND_PAD") &&
+               sameChord(old,m)&&!canShareChord(old,m))return "HOTKEY_ALREADY_MAPPED";
         }
 #if !defined(_WIN32)
         return "HOTKEY_PLATFORM_UNSUPPORTED";
@@ -310,6 +381,12 @@ public:
         rebuildActive();
     }
     bool hasActiveBindings() const noexcept {return !registrations_.empty();}
+    bool ownsChord(unsigned vk,unsigned modifiers) const noexcept {
+        return std::any_of(registrations_.begin(),registrations_.end(),[&](const Registration& entry) {
+            const auto& mapping=entries_[entry.index];
+            return static_cast<unsigned>(mapping.vk)==vk&&static_cast<unsigned>(mapping.modifiers)==modifiers;
+        });
+    }
     // The only Windows keyboard API used is read-only high-bit state.
     // Low-bit "recently pressed" is shared/unreliable between applications.
     void poll() {
@@ -340,11 +417,22 @@ public:
             if(reg.edge.observe(down!=0,modifiers==m.modifiers))
                 fired[count++]=reg.index;
         }
+        std::array<bool,256> consumed{};
         for(std::size_t i=0;i<count&&generation==generation_;++i) {
-            // Copy only a fired action. Dispatch may change registry/session
-            // or run a nested JUCE modal loop; never hold a vector reference.
+            if(consumed[i])continue;
+            // One CONTROL dispatch for each physical edge. Copy only fired
+            // rows: nested modal loops/session changes cannot invalidate them.
             const auto mapping=entries_[fired[i]];
-            if(handler_)handler_(mapping);
+            std::vector<Mapping> group;
+            for(std::size_t j=i+1;j<count;++j) {
+                const auto& other=entries_[fired[j]];
+                if(!sameChord(mapping,other))continue;
+                if(group.empty())group.push_back(mapping);
+                group.push_back(other);consumed[j]=true;
+            }
+            if(group.empty()) {
+                if(handler_)handler_(mapping);
+            } else if(groupHandler_)groupHandler_(group);
         }
     }
 private:
@@ -382,9 +470,10 @@ private:
     bool save(const std::vector<Mapping>& entries) const {
         auto o=juce::var(new juce::DynamicObject());
         o.getDynamicObject()->setProperty("schema","arsonmix.hotkey-registry.v1");
-        juce::Array<juce::var> rows;
-        for(const auto& m:entries)rows.add(encode(m));
-        o.getDynamicObject()->setProperty("entries",juce::var(rows));
+        auto rows=encodeRows(entries);
+        o.getDynamicObject()->setProperty("entries",juce::var(rows.primary));
+        if(!rows.shared.isEmpty())
+            o.getDynamicObject()->setProperty("sharedFxMappings",juce::var(rows.shared));
         if(file_.getParentDirectory().createDirectory().failed())return false;
         juce::TemporaryFile tmp(file_);
         return tmp.getFile().replaceWithText(juce::JSON::toString(o,false)) &&
@@ -396,20 +485,9 @@ private:
         if(content.getNumBytesAsUTF8()>128*1024)return;
         const auto doc=juce::JSON::parse(content);
         if(doc.getProperty("schema","").toString()!="arsonmix.hotkey-registry.v1")return;
-        const auto entriesValue=doc.getProperty("entries",{});
-        const auto* rows=entriesValue.getArray();
-        if(!rows || rows->size()>256)return;
         std::vector<Mapping> read;
-        for(const auto& row:*rows) {
-            Mapping m;
-            if(!decode(row,m))return;
-            if(std::any_of(read.begin(),read.end(),[&m](const Mapping& other) {
-                return other.id==m.id ||
-                    (other.scope==m.scope && other.sessionId==m.sessionId &&
-                     other.vk==m.vk && other.modifiers==m.modifiers);
-            }))return;
-            read.push_back(std::move(m));
-        }
+        if(!decodeRows(doc.getProperty("entries",{}),doc.getProperty("sharedFxMappings",{}),
+                       256,read))return;
         entries_=std::move(read);
     }
 #if defined(_WIN32)
@@ -420,6 +498,7 @@ private:
     std::vector<Mapping> entries_;
     std::vector<Registration> registrations_;
     std::function<void(const Mapping&)> handler_;
+    std::function<void(std::span<const Mapping>)> groupHandler_;
     std::uint64_t generation_=0;
     bool capturing_=false,polling_=false;
 };
