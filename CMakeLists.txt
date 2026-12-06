@@ -1,6 +1,19 @@
 cmake_minimum_required(VERSION 3.22)
 project(ARMixConsole VERSION 0.5.0 LANGUAGES C CXX)
 option(ARMIX_NATIVE_ANTIVALS_CANDIDATE "Opt-in AntiVals M8 native owner audition; not public distribution" OFF)
+# The authenticated FIELD lane is the explicit private audition opt-in.
+# Fixed-inventory and public profiles have no FIELD_PREVIEW and stay unchanged.
+if("$ENV{FIELD_PREVIEW}" STREQUAL "true")
+  option(ARMIX_NATIVE_OPTIC_CANDIDATE "Enable OPTIC in private FIELD" ON)
+  if(NOT ARMIX_NATIVE_OPTIC_CANDIDATE)
+    message(FATAL_ERROR "FIELD requires OPTIC native candidate")
+  endif()
+else()
+  option(ARMIX_NATIVE_OPTIC_CANDIDATE "Enable private OPTIC native FIELD audition" OFF)
+endif()
+if(ARMIX_NATIVE_OPTIC_CANDIDATE)
+  add_compile_definitions(ARMIX_NATIVE_OPTIC_CANDIDATE=1)
+endif()
 # RappSon is an internal FIELD FX, not a bundled VST3. Keep public admission separate.
 if("$ENV{FIELD_PREVIEW}" STREQUAL "true")
   option(ARMIX_NATIVE_RAPPSON_CANDIDATE "Enable RappSon Smart in integrated FIELD" ON)
@@ -563,6 +576,9 @@ endif()
 # BEFORE the tag is published; an existing checkout of a release tag is also
 # supported. All other builds are visibly marked dev, never as a release.
 set(ARMIX_RELEASE_TAG "" CACHE STRING "Verified official release tag")
+if(ARMIX_NATIVE_OPTIC_CANDIDATE AND (ARMIX_RELEASE_TAG OR ARMIX_M9_BETA_QUALIFICATION OR ARMIX_M9_PRIVATE_RC))
+  message(FATAL_ERROR "OPTIC is a private FIELD candidate, not public-release admitted")
+endif()
 string(REPLACE "." "\\." ARMIX_ESCAPED_PROJECT_VERSION "${PROJECT_VERSION}")
 set(ARMIX_RELEASE_TAG_PATTERN "^v${ARMIX_ESCAPED_PROJECT_VERSION}-alpha\\.[0-9]+$")
 set(ARMIX_APP_VERSION "${PROJECT_VERSION}-dev")
