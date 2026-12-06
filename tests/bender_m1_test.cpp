@@ -80,6 +80,33 @@ int main(int argc,char** argv){constexpr int rate=48000;int failures=0;Core core
     std::sort(errors.begin(),errors.end());const double median=errors.empty()?1e9:errors[errors.size()/2],p95=errors.empty()?1e9:errors[errors.size()*95/100];
     const bool glidePass=valid>=.99*total&&median<10&&p95<35;failures+=!glidePass+(allocs!=0);
     std::printf("glide tracker median %.2f / p95 %.2f cents coverage %.3f%% allocations %u %s\n",median,p95,100.*valid/total,allocs,glidePass?"PASS":"FAIL");
+    // Connected vowel -> consonant/silence -> different vowel. A retained
+    // prior pitch must not prevent real reacquisition. Hann-weight the PCM
+    // oracle to avoid counting finite-window sidelobes as source leakage.
+    int reentryCases=0,reentryFailures=0,reentryWrong=0;
+    double reentrySum=0,reentryWorst=0;
+    for(int sr:{44100,48000,96000})for(int f:{80,150,220,440})for(int gap:{20,60,180}){
+        core.prepare(sr);core.setParameters(Parameters{7,0,1,50,false});
+        unsigned random=12345;float last=0;
+        auto render=[&](float x){rt=true;core.process(&x,1);rt=false;return x;};
+        for(int i=0;i<sr/6;++i){const double t=2*pi*180*i/sr;render(float(.12*std::sin(t)+.04*std::sin(2*t)+.02*std::sin(3*t)));}
+        for(int i=0;i<sr*gap/1000;++i){random^=random<<13;random^=random>>17;random^=random<<5;const float x=float(random>>8)/8388608.f-1;render(gap==180?0.f:.05f*(x-last));last=x;}
+        int streak=0,first=-1,late=0,wrong=0,after=0;double shiftedRe=0,shiftedIm=0,dryRe=0,dryIm=0;
+        const double target=f*std::exp2(7./12);
+        for(int i=0;i<sr/6;++i){const double t=2*pi*f*i/sr;const float y=render(float(.12*std::sin(t)+.04*std::sin(2*t)+.02*std::sin(3*t)));
+            const float hz=core.detectedHz();const double error=hz>0?std::abs(1200*std::log2(hz/f)):1e5;const bool ok=error<50;
+            if(ok){if(++streak>=sr/250&&first<0)first=i-streak+1;}else streak=0;
+            if(i>=sr*.035){++after;if(ok)++late;if(hz>0&&error>300)++wrong;}
+            if(i>=sr*.07){const double w=.5-.5*std::cos(2*pi*(i-sr*.07)/(sr/6-sr*.07));shiftedRe+=w*y*std::cos(2*pi*target*i/sr);shiftedIm+=w*y*std::sin(2*pi*target*i/sr);dryRe+=w*y*std::cos(t);dryIm+=w*y*std::sin(t);}
+        }
+        const double transformed=std::hypot(shiftedRe,shiftedIm),raw=std::hypot(dryRe,dryIm);
+        const bool pass=first>=0&&first<sr*.035&&late>.98*after&&wrong==0&&transformed>.01*(sr/6-sr*.07)&&raw<.05*transformed;
+        const double ms=first<0?1000./6:1000.*first/sr;
+        ++reentryCases;reentryFailures+=!pass;reentryWrong+=wrong;reentrySum+=ms;reentryWorst=std::max(reentryWorst,ms);
+        if(!pass)std::printf("reentry FAIL %d Hz @%d gap %d: first %.2f ms coverage %.3f wrong %d\n",f,sr,gap,ms,1.*late/after,wrong);
+    }
+    failures+=reentryFailures+(allocs!=0);
+    std::printf("reentry %d/%d cases, mean %.2f ms worst %.2f ms, late wrong samples %d, allocations %u\n",reentryCases-reentryFailures,reentryCases,reentrySum/reentryCases,reentryWorst,reentryWrong,allocs);
     if(argc==3||argc==5){std::FILE* in=std::fopen(argv[1],"rb"),*out=std::fopen(argv[2],"wb");if(!in||!out)return 3;core.prepare(rate);core.setParameters(Parameters{argc==5?float(std::atof(argv[3])):7.f,argc==5?float(std::atof(argv[4])):4.f,1,50,false});float buf[64];std::size_t n;while((n=std::fread(buf,sizeof(float),64,in))!=0){core.process(buf,int(n));std::fwrite(buf,sizeof(float),n,out);}std::fclose(in);std::fclose(out);}
     std::printf("pitch/contract failures %d\n",failures);return failures?1:0;
 }

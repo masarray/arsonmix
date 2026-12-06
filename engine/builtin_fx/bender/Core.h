@@ -61,10 +61,12 @@ class Core final {
     unsigned scans_=0;
     bool forceGlobal_=false;
     bool localScan_=false, refreshCycle_=false;
-    unsigned snapshotSample_=0, observationSample_=0;
+    unsigned snapshotSample_=0, observationSample_=0, acceptedSample_=0;
     float observationHz_=0, slope_=0;
+    float periodCross_=0,periodCurrent_=0,periodPrevious_=0,periodEvidence_=0,evidenceA_=0;
     bool ready_=false,haveCycle_=false;
     static float step(float v,float t,float a) noexcept {return v+(t-v)*a;}
+    static float fadeWeight(float t) noexcept {return t*t*(3-2*t);}
     static float parameterStep(float v,float t,float a) noexcept {return std::abs(v-t)<1e-6f?t:step(v,t,a);}
     static float finite(float x) noexcept {return std::isfinite(x)?std::clamp(x,-8.f,8.f):0.f;}
     float past(float delay) const noexcept {
@@ -80,10 +82,30 @@ class Core final {
             spectrum_[i+j]=a+b;spectrum_[i+j+len/2]=a-b;
         }
     }
+    // Independent recent periodicity evidence, computed at detector rate.
+    // It may support a short synthesis bridge; it never grants a pitch lock.
+    void observePeriodEvidence() noexcept {
+        if(f0_<=0)return;
+        const float d=dr_/f0_;const unsigned whole=unsigned(d);const float frac=d-whole;
+        if(ds_<=whole+2)return;
+        const unsigned at=dp_-1;const float u=detector_[at&(D-1)],a=detector_[(at-whole)&(D-1)],b=detector_[(at-whole-1)&(D-1)];
+        const float v=a+(b-a)*frac;
+        periodCross_=step(periodCross_,u*v,evidenceA_);
+        periodCurrent_=step(periodCurrent_,u*u,evidenceA_);
+        periodPrevious_=step(periodPrevious_,v*v,evidenceA_);
+        periodEvidence_=std::clamp(2*periodCross_/(periodCurrent_+periodPrevious_+1e-12f),0.f,1.f);
+    }
+    float modelVoicingTarget() const noexcept {
+        if(!haveCycle_||energy_<=1e-8f)return 0;
+        if(confidence_>.78f)return 1;
+        if(pos_-acceptedSample_>=unsigned(rate_*.025f))return 0;
+        return std::clamp((periodEvidence_-.68f)/.22f,0.f,1.f);
+    }
     void detect(float x) noexcept {
         decLP_=step(decLP_,x,loA_);decSum_+=decLP_;
         if(++dc_!=dec_)return;
         detector_[dp_++&(D-1)]=decSum_/float(dec_);dc_=0;decSum_=0;ds_=std::min(ds_+1,unsigned(D));
+        observePeriodEvidence();
         if(wait_>0){--wait_;return;}
         if(lag_==0){
             // A short causal window follows the period; longer lags become
@@ -112,13 +134,17 @@ class Core final {
             scores_[lag_]=aa>1e-7f&&bb>1e-7f?ab/std::sqrt(aa*bb):0.f;
         }
         if(lag_<=scanLast_)return;
+        // Warm reacquisition may use a shorter overlap, but only near a recent
+        // accepted observation. The new pitch still has to pass fractional-lag
+        // rejection; no prior pitch is forced onto a returning vowel.
+        const bool warm=haveCycle_&&pos_-acceptedSample_<unsigned(rate_*.160f);
         const float best=*std::max_element(scores_.begin()+scanFirst_,scores_.begin()+scanLast_+1);
         float candidate=0,q=0;
         for(int i=scanFirst_+1;i<scanLast_;++i){const float a=scores_[i-1],b=scores_[i],c=scores_[i+1];
             if(b<.70f||b<a||b<=c)continue;
             const float off=std::clamp(.5f*(a-c)/(a-2*b+c),-.5f,.5f);
             const float peak=std::min(1.f,b-.25f*(a-c)*off);
-            if(peak<best*.91f||peak<(confidence_>.78f?.82f:.965f))continue;
+            if(peak<best*.91f||peak<(confidence_>.78f?.82f:warm?.86f:.965f))continue;
             float hz=dr_/(i+off);
             if(hz<63.f||hz>960.f)continue;
             // At short periods decimated parabolic interpolation is biased
@@ -141,10 +167,11 @@ class Core final {
             }
             if(hz<64.f||hz>915.f)continue;
             if(confidence_<=.78f){
-                // Verify a short-window onset peak against all available
-                // independent overlap (bounded to 2 periods or 48 ticks).
+                // Verify against fresh independent overlap. For connected phonemes
+                // use the latest period instead of averaging preceding noise.
+                // Cold acquisition retains the original longer verification.
                 const float period=dr_/hz;
-                const int n=std::min(int(ds_)-int(period)-2,std::max(48,2*int(period)));
+                const int n=std::min(int(ds_)-int(period)-2,warm?std::max(24,int(period)):std::max(48,2*int(period)));
                 if(n<24)continue;
                 auto overlap=[&](float delay){
                     const unsigned whole=unsigned(delay);const float fraction=delay-whole;
@@ -158,7 +185,7 @@ class Core final {
                     return aa>1e-7f&&bb>1e-7f?2*ab/(aa+bb):0.f;
                 };
                 const float verified=overlap(period);
-                if(verified<.90f||verified<std::max(overlap(period*.5f),overlap(period*.75f))+.04f)continue;
+                if(verified<(warm?.88f:.90f)||verified<std::max(overlap(period*.5f),overlap(period*.75f))+.04f)continue;
             }
             candidate=std::clamp(hz,65.f,900.f);q=peak;break;
         }
@@ -174,7 +201,7 @@ class Core final {
             observationHz_=candidate;observationSample_=stamp;
             f0_=candidate;
             if(confidence_<=.78f||!haveCycle_)refreshCycle_=true;
-            confidence_=q;misses_=0;if(lockSample_==0)lockSample_=seen_;
+            confidence_=q;acceptedSample_=pos_;misses_=0;if(lockSample_==0)lockSample_=seen_;
         }else if(localScan_){forceGlobal_=true;}
         else {misses_=std::min(2,misses_+1);if(misses_==2)confidence_=0;}
         lag_=0;wait_=forceGlobal_?0:localScan_?std::max(1,int(dr_*.0005f)):std::max(1,int(dr_*.00075f));
@@ -224,7 +251,8 @@ class Core final {
         // Collapse the in-flight interpolation before replacing the next cycle.
         float synthesizedEnergy=0;for(int i=0;i<N;++i){float x=spectrum_[i].real()/N;synthesizedEnergy+=x*x;}
         const float gainLimit=std::clamp(std::sqrt(sourceEnergy/(synthesizedEnergy+1e-12f)),.5f,2.f);
-        for(int i=0;i<N;++i){const float x=gainLimit*spectrum_[i].real()/N;previous_[i]=haveCycle_?step(previous_[i],cycle_[i],cycleFade_):x;cycle_[i]=x;}
+        const float fade=fadeWeight(cycleFade_);
+        for(int i=0;i<N;++i){const float x=gainLimit*spectrum_[i].real()/N;previous_[i]=haveCycle_?step(previous_[i],cycle_[i],fade):x;cycle_[i]=x;}
         cycleFade_=haveCycle_?0.f:1.f;
         if(!haveCycle_)firstCycleSample_=seen_;
         haveCycle_=true;age_=unsigned(period);
@@ -252,9 +280,12 @@ class Core final {
             band.noiseEnergy=step(band.noiseEnergy,excitation*excitation,envA_);
             if((pos_&15u)==0){
                 const float corr=validPeriod&&k>=3?std::clamp(band.cross/std::sqrt(band.energy*band.delayedEnergy+1e-12f),0.f,1.f):0;
-                const float coherent=std::max(std::clamp((corr-.12f)/.88f,0.f,1.f),k<3?1.f:k==3?.85f:0.f);
+                const float coherent=std::max(std::clamp((corr-.12f)/.88f,0.f,1.f),k<3?1.f:k==3?.75f:0.f);
                 const float residual=1-voiced_*coherent;
-                const float target=band.energy*residual*(k<3?residual:1.f);
+                // Avoid boosting tiny upper-band residuals of nearly periodic tones.
+                // Substantial fricative energy keeps its independent excitation.
+                const float salience=k<3?residual:std::clamp(band.energy/(.002f*energy_+1e-12f),.05f,1.f);
+                const float target=band.energy*residual*salience;
                 band.gain=std::min(4.f,std::sqrt(target/(band.noiseEnergy+1e-7f)));
             }
             y+=excitation*band.gain;
@@ -268,7 +299,8 @@ public:
         *this=Core{};rate_=float(rate);invRate_=1/rate_;dec_=std::max(1,int(std::lround(rate/8000.)));dr_=rate_/dec_;
         minLag_=std::max(2,int(dr_/900.f)-1);
         auto a=[rate](double seconds){return float(-std::expm1(-1/(rate*seconds)));};
-        alpha_=a(.003);voiceAttack_=a(.0018);voiceRelease_=a(.009);envA_=a(.002);cycleStep_=1/(rate_*.003f);
+        alpha_=a(.003);voiceAttack_=a(.0018);voiceRelease_=a(.009);envA_=a(.002);cycleStep_=1/(rate_*.0015f);
+        evidenceA_=float(-std::expm1(-1/(dr_*.004f)));
         loA_=float(-std::expm1(-2*pi*700/rate));
         constexpr std::array<float,Bands> centers{250,550,1300,3000,6500,11500};
         for(int i=0;i<Bands;++i){bands_[i].input.prepare(rate_,centers[i],i==0?0:i==Bands-1?2:1);bands_[i].output=bands_[i].input;}
@@ -302,11 +334,12 @@ public:
             transform_=parameterStep(transform_,(params_.pitch!=0||params_.formant!=0||params_.flatten)?1.f:0.f,alpha_);
             const float targetHz=std::clamp((params_.flatten?flatHz_:f0_)*pitchRatio_,25.f,1800.f);
             if(f0_>0){sourcePhase_+=f0_*invRate_;if(sourcePhase_>=1||refreshCycle_){sourcePhase_=sourcePhase_>=1?sourcePhase_-1:0; if(confidence_>.78f)rebuild(rate_/std::max(65.f,f0_-slope_*rate_/(2*f0_)),targetHz);refreshCycle_=false;}}
-            const float v=haveCycle_&&confidence_>.78f&&energy_>1e-8f?1.f:0.f;voiced_=step(voiced_,v,v>voiced_?voiceAttack_:voiceRelease_);
+            const float v=modelVoicingTarget();voiced_=step(voiced_,v,v>voiced_?voiceAttack_:voiceRelease_);
             if(firstSettledSample_==0&&voiced_>=.9f)firstSettledSample_=seen_;
             phase_+=targetHz*invRate_;if(phase_>=1)phase_-=1;cycleFade_=std::min(1.f,cycleFade_+cycleStep_);
             const float level=std::min(1.f,std::sqrt(energy_/(cycleEnergy_+1e-12f)));
-            const float periodic=level*step(interpolate(previous_,phase_),interpolate(cycle_,phase_),cycleFade_);
+            const float f=fadeWeight(cycleFade_);
+            const float periodic=level*step(interpolate(previous_,phase_),interpolate(cycle_,phase_),f);
             // Full wet is one synthesized stream. Dry is only the explicit mix/neutral transition.
             const float wet=finite(voiced_*periodic+noise);
             const float amount=mix_*transform_;

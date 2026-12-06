@@ -90,6 +90,11 @@ public:
  }
  bool render(float* l,float* r,int n)noexcept{
   if(!ready_||!l||n<1||n>maxFrames_||r==l)return false;
+  // Normal active audio owns the latest complete control snapshot.
+  // FxInstance's explicit consume hook is only guaranteed in settled bypass.
+  // No wait, acknowledgement gate or message-thread DSP mutation: one
+  // bounded mailbox read at the real render boundary, including silence.
+  consume();
   if(r)core_.process(l,r,n);
   else{
    std::array<float,64> other{};
