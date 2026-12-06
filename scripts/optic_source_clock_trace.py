@@ -9,7 +9,7 @@ import sys
 from optic_m2_corpus import RATE, read_clip, save_float
 
 def main():
-    plain, instrumented, disabled, reference, qualified, folder, previous = sys.argv[1:]
+    plain, instrumented, disabled, reference, folder, previous = sys.argv[1:]
     previous = pathlib.Path(previous)
     work = pathlib.Path(folder)
     evidence = work / "evidence" / "source-clock"
@@ -49,10 +49,6 @@ def main():
                 ref_pcm=work/"trace-reference.f32"
                 subprocess.run([reference,*args,str(ref_pcm)],check=True,timeout=30,stdout=subprocess.DEVNULL)
                 if ref_pcm.read_bytes()!=base_pcm.read_bytes():raise RuntimeError("disabled Demon not exact M2x")
-            elif preset in (3,11):
-                ref_pcm=work/"trace-reference.f32"
-                subprocess.run([qualified,*args,str(ref_pcm)],check=True,timeout=30,stdout=subprocess.DEVNULL)
-                if ref_pcm.read_bytes()!=base_pcm.read_bytes():raise RuntimeError("disabled Tiny not exact M2y.3d")
             elif base_pcm.read_bytes()!=normal.read_bytes():
                 raise RuntimeError("unmodified character PCM changed")
             correction_hops=sum(int(r["burst_samples"])>0 for r in rows)
