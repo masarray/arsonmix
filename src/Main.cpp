@@ -82,6 +82,7 @@
 #endif
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
 #include "native_mixer/NativeAuxiliaryWindow.h"
+#include "native_mixer/NativeFxShortcutPanel.h"
 #include "native_mixer/NativeChannelIdentityPanel.h"
 #include "native_mixer/NativePlayerPanel.h"
 #include "native_mixer/NativeMidiPanel.h"
@@ -1176,6 +1177,12 @@ public:
             [this](juce::var request){dispatchNativeMixerIntent(std::move(request));},
             settingsDirectory().getChildFile("native-mixer-layout-v1.json"));
         nativeMixerHost_->nativeSurface().setFxCatalogReader([this]{return canonicalFxCatalog();});
+#if defined(_WIN32)
+        nativeMixerHost_->nativeSurface().setFxShortcutEditor(
+            [this](auto channel,int slot,const auto& instance,const auto& name) {
+                return nativeFxShortcutPanel(channel,slot,instance,name);
+            });
+#endif
         nativeMixerHost_->nativeSurface().setNamedPresetReader([this](const juce::var& s){return nativeNamedRecallLibrary(s);});
         nativeMixerHost_->onPanic=[this]{
             if(updaterProbeMode_||sessionLifecycleShuttingDown_)return;
@@ -4077,6 +4084,89 @@ private:
             browser_.emitEventIfBrowserIsVisible("arMixHotkeyRegistry",state);
     }
 
+    juce::String registerNativeHotkey(const juce::var& supplied) {
+        juce::String error;
+        const bool session=supplied.getProperty("scope","").toString()=="SESSION";
+        const auto sessionId=session && mixerSessionId_.isEmpty()
+            ? juce::Uuid().toDashedString().toLowerCase() : mixerSessionId_;
+        using Planner=armix::hotkey::NativeHotkeyCommandPlan;
+        Planner::Registration plan;
+        if(session&&!Planner::sessionExpectationMatches(supplied,mixerSessionId_))
+            error="HOTKEY_SESSION_CHANGED";
+        else {
+            plan=armix::hotkey::NativeHotkeyCommandPlan::planRegistration(
+                supplied,session?approvedNativeSnapshot():juce::var{},sessionId);
+            error=plan.error;
+        }
+        if(error.isEmpty() && session) {
+            if(mixerSessionId_.isEmpty())mixerSessionId_=sessionId;
+            if(hotkeys_.activeSession()!=mixerSessionId_)
+                error=hotkeys_.activateSession(mixerSessionId_);
+        }
+        // VST3 ParamID ownership stays in its specialized service.
+        if(error.isEmpty()&&plan.mapping.operation.startsWith("SET_FX_PARAM_")&&
+           !fxParameterHotkeyAdmitted(plan.mapping))
+            error="HOTKEY_PARAMETER_ID_OR_INSTANCE_UNAVAILABLE";
+        if(error.isEmpty())error=hotkeys_.upsert(std::move(plan.mapping));
+        return error;
+    }
+
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY) && defined(_WIN32)
+    std::unique_ptr<juce::Component> nativeFxShortcutPanel(
+        std::uint64_t channel,int slot,const juce::String& instance,const juce::String& title) {
+        using namespace armix::hotkey;
+        if(!nativeMixerHost_||!nativeMixerHost_->nativeActive()||
+           sessionLifecycleShuttingDown_||updaterProbeMode_)return {};
+        const auto session=mixerSessionId_;
+        Mapping mapping;
+        mapping.id="hk-"+juce::Uuid().toDashedString();
+        mapping.scope="SESSION";
+        mapping.sessionId=session;
+        mapping.channelId=juce::String(std::to_string(channel));
+        mapping.operation=slot<0?"SET_FX_RACK_BYPASS":"SET_FX_SLOT_BYPASS";
+        mapping.slot=slot;
+        mapping.insertId=instance;
+        if(NativeHotkeyCommandPlan::registrationError(Registry::encode(mapping),
+            approvedNativeSnapshot()).isNotEmpty())return {};
+        const auto sameTarget=[mapping](const Mapping& row){
+            return row.channelId==mapping.channelId&&row.operation==mapping.operation&&
+                   row.insertId==mapping.insertId;
+        };
+        if(hotkeys_.activeSession()==session)
+            for(const auto& row:hotkeys_.sessionEntries())
+                if(sameTarget(row)){mapping=row;break;}
+        const auto original=mapping;
+        juce::Component::SafePointer<ConsoleWindow> safe(this);
+        return std::make_unique<armix::native_mixer::NativeFxShortcutPanel>(
+            title,mapping.vk,mapping.modifiers,[safe,session,original,sameTarget](int vk,int mods,bool clear){
+                const juce::String changed="Mixer or shortcut changed. Reopen this editor.";
+                if(!safe||!safe->nativeMixerHost_||!safe->nativeMixerHost_->nativeActive()||
+                   safe->sessionLifecycleShuttingDown_||safe->mixerSessionId_!=session)
+                    return changed;
+                bool found=false;
+                if(safe->hotkeys_.activeSession()==session)
+                    for(const auto& row:safe->hotkeys_.sessionEntries())if(sameTarget(row)){
+                        if(found||row.id!=original.id||row.vk!=original.vk||row.modifiers!=original.modifiers)
+                            return changed;
+                        found=true;
+                    }
+                if(found!=(original.vk!=0))return changed;
+                auto next=original;next.vk=vk;next.modifiers=mods;
+                const auto error=clear?safe->hotkeys_.remove(original.id):
+                    safe->registerNativeHotkey(Registry::encode(next));
+                safe->hotkeyPollTimer_.sync();
+                if(error=="HOTKEY_ALREADY_MAPPED")
+                    return juce::String("Already used by an incompatible target. Distinct FX can share.");
+                if(error=="HOTKEY_PERSISTENCE_FAILED")
+                    return juce::String("Couldn't save the shortcut. Previous shortcuts are unchanged.");
+                if(error.isNotEmpty())return changed;
+                if(safe->nativeMixerHost_)
+                    safe->nativeMixerHost_->notice(clear?"FX shortcut removed":"FX shortcut saved",false);
+                return juce::String{};
+            });
+    }
+#endif
+
     void handleNativeHotkeyIntent(const juce::var& args) {
         const auto action=args.getProperty("operation","").toString();
         const auto requestId=args.getProperty("requestId","").toString();
@@ -4096,29 +4186,7 @@ private:
                 const auto id=args.getProperty("mappingId",{}).toString();
                 error=hotkeys_.remove(id);
             } else if(action=="REGISTER") {
-                const auto supplied=args.getProperty("mapping",{});
-                const bool session=supplied.getProperty("scope","").toString()=="SESSION";
-                const auto sessionId=session && mixerSessionId_.isEmpty()
-                    ? juce::Uuid().toDashedString().toLowerCase() : mixerSessionId_;
-                using Planner=armix::hotkey::NativeHotkeyCommandPlan;
-                Planner::Registration plan;
-                if(session&&!Planner::sessionExpectationMatches(supplied,mixerSessionId_))
-                    error="HOTKEY_SESSION_CHANGED";
-                else {
-                    plan=armix::hotkey::NativeHotkeyCommandPlan::planRegistration(
-                        supplied,session?approvedNativeSnapshot():juce::var{},sessionId);
-                    error=plan.error;
-                }
-                if(error.isEmpty() && session) {
-                    if(mixerSessionId_.isEmpty())mixerSessionId_=sessionId;
-                    if(hotkeys_.activeSession()!=mixerSessionId_)
-                        error=hotkeys_.activateSession(mixerSessionId_);
-                }
-                // VST3 ParamID ownership stays in its specialized service.
-                if(error.isEmpty()&&plan.mapping.operation.startsWith("SET_FX_PARAM_")&&
-                   !fxParameterHotkeyAdmitted(plan.mapping))
-                    error="HOTKEY_PARAMETER_ID_OR_INSTANCE_UNAVAILABLE";
-                if(error.isEmpty())error=hotkeys_.upsert(std::move(plan.mapping));
+                error=registerNativeHotkey(args.getProperty("mapping",{}));
             } else error="UNSUPPORTED_HOTKEY_OPERATION";
         }
         hotkeyPollTimer_.sync();

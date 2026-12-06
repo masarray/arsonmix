@@ -515,6 +515,9 @@ public:
     ~NativeMixerBank()override{for(auto* b:{&prev,&next,&io,&fx,&gain,&wire,&sofButton})b->setLookAndFeel(nullptr);dismissFxPicker();for(auto& strip:strips)strip->onWireGesture={};stopTimer();}
     std::function<void(juce::var)> onIntent;
     std::function<juce::var()> readFxCatalog;
+    using FxShortcutEditor = std::function<std::unique_ptr<juce::Component>(
+        std::uint64_t, int, const juce::String&, const juce::String&)>;
+    FxShortcutEditor editFxShortcut;
     std::function<juce::var(const juce::var&)> readNamedPresets;
     void acceptSnapshot(const juce::var& s){
         auto p=MixerProjection::read(s);
@@ -868,6 +871,7 @@ private:
         };
         add(menu,"Open editor","OPEN_EDITOR",{},!editor.pending&&!rackGate.pending);
         if(insert.bypassed)add(menu,*insert.bypassed?"Enable FX":"Bypass FX","FX_SLOT_POWER",!*insert.bypassed,rackReady()&&projection.allows(c,"FX_SLOT_POWER"));
+        if(editFxShortcut&&insert.bypassed)add(menu,"Assign or edit FX shortcut…","HOTKEY_SLOT",{},true);
         const bool moving=projection.allows(c,"MOVE_INSERT")&&rackReady();
         add(menu,"Move up","MOVE_INSERT",fxMoveValue(insert.instance,c.id,int(slot)-1),moving&&slot>0);
         add(menu,"Move down","MOVE_INSERT",fxMoveValue(insert.instance,c.id,int(slot)+1),moving&&slot+1<c.effects.size());
@@ -897,10 +901,24 @@ private:
             if(action.op.startsWith("FILE_")){
                 safe->startRackFile(action.channel,action.op.substring(5),action.slot,action.instance);return;
             }
+            if(action.op=="HOTKEY_RACK"){safe->showFxShortcut(*c,-1);return;}
             if(action.slot>=c->effects.size()||c->effects[action.slot].instance!=action.instance)return;
+            if(action.op=="HOTKEY_SLOT"){safe->showFxShortcut(*c,static_cast<int>(action.slot));return;}
             if(action.op=="OPEN_EDITOR")safe->openFxEditor(action.channel,action.slot,action.instance);
             else safe->send(action.channel,action.op,action.value,action.slot);
         });
+    }
+    void showFxShortcut(const ChannelView& c,int slot){
+        if(!editFxShortcut||fxPicker||!isShowing())return;
+        const auto name=slot<0?c.name+" · FX rack":c.name+" · "+c.effects[std::size_t(slot)].name;
+        auto panel=editFxShortcut(c.id,slot,slot<0?juce::String{}:c.effects[std::size_t(slot)].instance,name);
+        if(!panel)return;
+        auto anchor=getScreenBounds().withHeight(commandHeight);
+        for(const auto& strip:strips)if(strip->identity()==c.id){
+            anchor=strip->localAreaToGlobal(strip->row(Row::effects).withHeight(27));break;
+        }
+        auto& box=juce::CallOutBox::launchAsynchronously(std::move(panel),anchor,nullptr);
+        fxPicker=&box;box.setDismissalMouseClicksAreAlwaysConsumed(false);
     }
     void showFxRack(std::uint64_t id){
         const auto* c=projection.find(id);
@@ -909,6 +927,10 @@ private:
         for(std::size_t slot=0;slot<c->effects.size();++slot){
             auto submenu=buildFxSlotMenu(*c,slot,actions);
             menu.addSubMenu(juce::String(slot+1)+" · "+c->effects[slot].name,submenu,c->effects[slot].instance.isNotEmpty());
+        }
+        if(editFxShortcut&&c->rackBypassed.has_value()){
+            actions.push_back({"HOTKEY_RACK",{},id,0,{}});
+            menu.addItem(int(actions.size()),"Assign or edit rack shortcut…",true);
         }
         if(c->effects.size()<8){
             actions.push_back({"ADD_PICKER",{},id,c->effects.size(),{}});

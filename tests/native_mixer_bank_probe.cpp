@@ -5,6 +5,7 @@
 #include "NativeChannelIdentityPanel.h"
 #include "NativePlayerPanel.h"
 #include "NativeMidiPanel.h"
+#include "NativeFxShortcutPanel.h"
 #include <chrono>
 #if JUCE_LINUX
 #include <sys/resource.h>
@@ -15,6 +16,22 @@ using namespace armix::native_mixer;
 static void check(bool ok,const char* message){if(!ok){std::cerr<<message<<"\n";std::exit(1);}}
 int runBankProbe(int argc,char** argv){
     juce::ScopedJuceInitialiser_GUI gui;
+    {
+        int saves=0;
+        for(int insert=0;insert<2;++insert){
+            NativeFxShortcutPanel editor("Test FX "+juce::String(insert),0x76,6,
+                [&](int vk,int modifiers,bool remove){
+                    check(vk==0x76&&modifiers==6&&!remove,"Save submits the same Ctrl+Shift+F7 chord for each FX");
+                    ++saves;return juce::String{};
+                });
+            juce::TextButton* save=nullptr;
+            for(auto* child:editor.getChildren())
+                if(auto* button=dynamic_cast<juce::TextButton*>(child);button&&button->getButtonText()=="Save")save=button;
+            check(save&&save->isEnabled(),"existing chord stays editable");
+            save->onClick();
+        }
+        check(saves==2,"native Save does not reject a chord used by another FX");
+    }
     {
         using armix::ui::FloatingCloseButton;
         class CaptionProbe final : public juce::DocumentWindow {

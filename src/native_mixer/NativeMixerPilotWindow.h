@@ -58,6 +58,7 @@ public:
     void toggleSof(){bank.toggleSendsOnFaders();}
     bool ack(const juce::var& a){return bank.acceptAck(a);}
     void setFxCatalogReader(std::function<juce::var()> reader){bank.readFxCatalog=std::move(reader);}
+    void setFxShortcutEditor(NativeMixerBank::FxShortcutEditor editor){bank.editFxShortcut=std::move(editor);}
     void setNamedPresetReader(std::function<juce::var(const juce::var&)> reader){bank.readNamedPresets=std::move(reader);}
     std::optional<ChannelIdentityFace> acceptedIdentity(std::uint64_t id)const{return bank.acceptedIdentity(id);}
     const HardwareArtwork& artwork()const noexcept{return bank.routingArtwork();}

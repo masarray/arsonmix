@@ -270,6 +270,22 @@ int main() {
             assert(grouped.activateSession(session,&rejected)=="DUPLICATE_IMPORTED_HOTKEY");
             assert(grouped.sessionEntries().size()==2);
         }
+#if defined(_WIN32)
+        // Exercise the actual Save/upsert path (not just imported .smix).
+        const auto savedHome=temp.getChildFile("shared-through-save");
+        {
+            Registry saving(savedHome);
+            assert(saving.activateSession(session).isEmpty());
+            assert(saving.upsert(slot).isEmpty());
+            assert(saving.upsert(second).isEmpty());
+            assert(saving.upsert(mixed)=="HOTKEY_ALREADY_MAPPED");
+        }
+        {
+            Registry reopened(savedHome);
+            assert(reopened.activateSession(session).isEmpty());
+            assert(reopened.sessionEntries().size()==2);
+        }
+#endif
         Registry grouped(home);
         assert(grouped.activateSession(session).isEmpty());
         assert(grouped.sessionEntries().size()==2);
