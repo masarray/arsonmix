@@ -404,6 +404,91 @@ int runBankProbe(int argc,char** argv){
             auto stale=scope;++stale.workspace;
             check(!panel.chooseSource(stale,26)&&!panel.chooseConnectTarget(stale,27),"stale workspace never reuses a target");
         }
+        {
+            NativeMixerBank group;group.setViewportSize(555,1032,0,3);group.setVisible(true);
+            constexpr std::uint64_t first=9007199254740993ull, second=47;
+            juce::var sent;int calls=0;bool hasSof=false;std::size_t picked=0;
+            group.onIntent=[&](juce::var q){sent=std::move(q);++calls;};
+            group.onRoutingState=[&](bool,bool,bool sof){hasSof=sof;};
+            group.onGroupSelectionState=[&](std::size_t count,bool){picked=count;};
+            auto view=juce::JSON::parse(juce::JSON::toString(admitted,true));
+            auto graph=view.getProperty("graph",{});
+            auto* rows=graph.getProperty("channels",{}).getArray();
+            for(int id:{44,45,46,47}){
+                auto row=juce::JSON::parse(juce::JSON::toString(rows->getReference(1),true));
+                row.getDynamicObject()->setProperty("id",juce::String(id));
+                row.getDynamicObject()->setProperty("name","Selected target "+juce::String(id));rows->add(row);
+            }
+            group.acceptSnapshot(view);
+            const auto accepted=group.routingProjection();
+            MixerIntentGate dry;
+            check(!dry.beginCreateStrip(accepted,MixerStripKind::group,100,{first}).isObject()&&
+                  !dry.beginCreateStrip(accepted,MixerStripKind::group,100,{first,first}).isObject()&&
+                  !dry.beginCreateStrip(accepted,MixerStripKind::group,100,{first,accepted.main}).isObject()&&
+                  !dry.beginCreateStrip(accepted,MixerStripKind::group,100,{first,10099}).isObject(),"single, duplicate, MAIN and missing group members reject");
+            auto offline=accepted;offline.logicalOnly=true;offline.liveRosterVerified=false;offline.logicalToken="workspace-group-test";
+            const auto offlineReq=dry.beginCreateStrip(offline,MixerStripKind::group,101,{first,second});
+            check(offlineReq.getProperty("operation",{})==juce::var("CREATE_GROUP")&&
+                  offlineReq.getProperty("payload",{}).getProperty("selection",{}).getArray()->size()==2&&
+                  offlineReq.getProperty("action",{}).isVoid(),"offline selected group creates one logical-only operation");
+            check(!group.groupSelection()&&calls==0,"empty selection never creates an empty Group");
+            for(auto* c:group.getChildren())if(auto* layer=dynamic_cast<NativeWireLayer*>(c))
+                if(layer->onSelect)layer->onSelect(9223372036854775808ull);
+            const auto clickMember=[&](std::uint64_t id){
+                for(auto* c:group.getChildren())if(auto* strip=dynamic_cast<NativeMixerStrip*>(c);strip&&strip->identity()==id){
+                    auto mouse=juce::Desktop::getInstance().getMainMouseSource();
+                    const auto pt=strip->row(Row::footer).getCentre().toFloat();
+                    const auto time=juce::Time::getCurrentTime();
+                    strip->mouseDown(juce::MouseEvent(mouse,pt,juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier|juce::ModifierKeys::ctrlModifier),
+                        0.f,0.f,0.f,0.f,0.f,strip,strip,time,pt,time,1,false));return true;
+                }
+                return false;
+            };
+            check(hasSof&&clickMember(first)&&picked==1&&!group.groupSelection(),"Ctrl-click selects a group member without retargeting existing WIRE");
+            const auto nav=group.navigatorView();
+            check(group.jumpNavigator(nav.scope,second)&&clickMember(second)&&picked==2&&hasSof&&calls==0,
+                  "member identity and WIRE focus persist across banks with no engine request");
+            const auto review=group.groupSelection();
+            check(review&&review->ids==std::vector<std::uint64_t>{first,second}&&review->labels.size()==2,
+                  "confirmation contains exactly the indicated ChannelIds");
+            HardwareArtwork art;NativeGroupConfirmation dialog(art);dialog.setSize(470,244);
+            std::optional<GroupSelectionIntent> confirmed;
+            dialog.onChoice=[&](auto c){confirmed=std::move(c);};
+            auto* confirm=dynamic_cast<juce::TextButton*>(dialog.findChildWithID("group.confirm"));
+            auto* cancel=dynamic_cast<juce::TextButton*>(dialog.findChildWithID("group.cancel"));
+            auto* memberText=dynamic_cast<juce::TextEditor*>(dialog.findChildWithID("group.members"));
+            dialog.open(*review);
+            check(memberText&&memberText->getText().contains("Selected target 47")&&calls==0,"dialog visibly lists members before commit");
+            cancel->onClick();check(!confirmed&&calls==0,"Cancel never sends");
+            dialog.open(*review);confirm->onClick();
+            check(confirmed&&*confirmed==*review&&calls==0,"confirmation returns intent before actual bank commit");
+            graph.getDynamicObject()->setProperty("revision","26");
+            view.getProperty("mixerSession",{}).getDynamicObject()->setProperty("routeRevision","26");
+            group.acceptSnapshot(view);
+            check(!group.createSelectedGroup(*confirmed)&&calls==0,"stale confirmed topology cannot route a different set");
+            const auto current=group.groupSelection();
+            check(current&&group.createSelectedGroup(*current)&&!group.createSelectedGroup(*current)&&calls==1,
+                  "one fresh confirmed grouping dispatches through existing gate");
+            const auto members=sent.getProperty("selection",{});
+            check(sent.getProperty("action",{})==juce::var("routingNativeBusCreate")&&
+                  sent.getProperty("purpose",{})==juce::var("GROUP")&&members.getArray()->size()==2&&
+                  members[0]==juce::var("9007199254740993")&&members[1]==juce::var("47"),"exact canonical GROUP member payload");
+            auto ack=juce::JSON::parse(R"({"ok":true,"createdId":"80","graphRevision":"27"})");
+            ack.getDynamicObject()->setProperty("requestId",sent.getProperty("requestId",{}));
+            check(group.acceptAck(ack)&&picked==2,"ACK alone keeps existing group state");
+            auto dest=juce::JSON::parse(juce::JSON::toString(rows->getReference(1),true));
+            dest.getDynamicObject()->setProperty("id","80");dest.getDynamicObject()->setProperty("role","GROUP");rows->add(dest);
+            graph.getDynamicObject()->setProperty("revision","27");
+            graph.getDynamicObject()->setProperty("rosterRevision","10");
+            auto session=view.getProperty("mixerSession",{});
+            session.getDynamicObject()->setProperty("routeRevision","27");session.getDynamicObject()->setProperty("rosterRevision","10");
+            group.acceptSnapshot(view);
+            check(picked==2&&!group.groupSelection(),"new row without accepted member routing is not completion");
+            for(auto& row:*rows){auto id=row.getProperty("id",{}).toString();
+                if(id=="9007199254740993"||id=="47")row.getDynamicObject()->setProperty("primaryOutId","80");}
+            group.acceptSnapshot(view);
+            check(picked==0&&hasSof&&calls==1,"only complete accepted membership settles and preserves WIRE selection");
+        }
         const auto selectTab=[&](const juce::String& label){
             for(auto* c:host.getChildren())
                 if(auto* t=dynamic_cast<NativeWorkflowTab*>(c);t&&t->getButtonText()==label){t->onClick();return;}

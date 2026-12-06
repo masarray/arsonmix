@@ -8,6 +8,7 @@
 #include "NativeLogicalIoIntent.h"
 #include "NativeFxCatalogPicker.h"
 #include "NativeProjectIntent.h"
+#include "NativeGroupConfirmation.h"
 #include "NativeFxStereoMeter.h"
 #include "NativeFxManager.h"
 #include "NativeAuxiliaryWindow.h"
@@ -376,6 +377,11 @@ public:
             pan.removeFromRight(30).withTrimmedRight(4),juce::Justification::centredRight,1,.8f);
         paintChannelIdentityFooter(g,row(Row::footer),face,true);
         if(chosen){g.setColour(accent().withAlpha(.9f));g.drawRect(getLocalBounds(),1);}
+        if(groupMember){
+            const auto box=row(Row::footer);
+            g.setColour(juce::Colour(0x3c78d9ec));g.fillEllipse(float(box.getRight()-16),float(box.getCentreY()-6),12.f,12.f);
+            g.setColour(juce::Colour(0xff91e2ef));g.fillEllipse(float(box.getRight()-13),float(box.getCentreY()-3),6.f,6.f);
+        }
     }
     juce::Point<float> jack(bool out)const {
         const auto b=row(Row::wire);
@@ -383,11 +389,22 @@ public:
         return {x,float(b.getY()+(fold.wire?18:b.getHeight()/2))};
     }
     std::function<void(std::uint64_t)> onIdentity;
+    std::function<void(std::uint64_t,bool)> onGroupPick;
+    void paintGroupMember(bool value){
+        if(groupMember==value)return;
+        groupMember=value;repaint(row(Row::footer));
+    }
     void mouseDoubleClick(const juce::MouseEvent& e) override {
-        if(e.mods.isLeftButtonDown()&&channel.id&&onIdentity&&
+        if(e.mods.isLeftButtonDown()&&!e.mods.isCtrlDown()&&!e.mods.isShiftDown()&&!e.mods.isCommandDown()&&channel.id&&onIdentity&&
            (row(Row::identity).contains(e.getPosition())||row(Row::footer).contains(e.getPosition())))onIdentity(channel.id);
     }
     void mouseDown(const juce::MouseEvent& e)override{
+        const bool identity=row(Row::identity).contains(e.getPosition())||row(Row::footer).contains(e.getPosition());
+        if(e.mods.isLeftButtonDown()&&identity&&onGroupPick){
+            const bool add=e.mods.isCtrlDown()||e.mods.isShiftDown()||e.mods.isCommandDown();
+            onGroupPick(channel.id,add);
+            if(add)return; // Picking members never changes the WIRE source.
+        }
         if(e.mods.isPopupMenu()&&fold.wire&&row(Row::wire).contains(e.getPosition())){
             if(onWireMenu)onWireMenu(channel.id);return;
         }
@@ -558,6 +575,7 @@ private:
     }
     bool chosen=false,panEnabled=false,gainEnabled=false,wireGainEnabled=false,armed=false,latched=false;
     juce::Point<float> origin;float start=0,draft=0;
+    bool groupMember=false;
     static constexpr int rackScrollLane=12;
     juce::Rectangle<int> fxContentArea()const{return row(Row::effects).reduced(6,5).withTrimmedTop(27);}
     int rackRowCount()const{return int(channel.effects.size())+(channel.effects.size()<8?1:0);}
@@ -757,7 +775,7 @@ public:
     std::function<juce::var(const juce::var&)> readNamedPresets;
     void acceptSnapshot(const juce::var& s){
         auto p=MixerProjection::read(s);
-        if(!p){busPatch.invalidate();logicalIo.invalidate();physical.invalidate();physicalSnapshot=juce::var{};cancelWireDraft();projection={};dismissFxPicker();gate.invalidate();rackGate.invalidate();fileGate.invalidate();editor.invalidate();globalFxIntent.invalidate();queue.clear();freshReceipt=rackFreshReceipt=false;selection=sof=selectedEdge=0;layoutDirty=true;rebind();return;}
+        if(!p){busPatch.invalidate();logicalIo.invalidate();physical.invalidate();physicalSnapshot=juce::var{};cancelWireDraft();projection={};dismissFxPicker();gate.invalidate();rackGate.invalidate();fileGate.invalidate();editor.invalidate();globalFxIntent.invalidate();queue.clear();groupMembers.clear();freshReceipt=rackFreshReceipt=false;selection=sof=selectedEdge=0;layoutDirty=true;rebind();return;}
         freshReceipt=rackFreshReceipt=false;lastSnapshot=now();
         physicalSnapshot=s;physical.observe(*p,s,lastSnapshot);busPatch.observe(*p,s,lastSnapshot);logicalIo.observe(*p,s,lastSnapshot);
         if(activeWire&&(activeWire->context.epoch!=p->epoch||activeWire->context.workspace!=p->workspace||activeWire->context.roster!=p->roster||activeWire->context.revision!=p->revision||!p->admitted))cancelWireDraft();
@@ -765,12 +783,15 @@ public:
         else queue.retain({p->epoch,p->workspace,p->roster});
         if(projection.edges!=p->edges||projection.channels.size()!=p->channels.size()||projection.roster!=p->roster)layoutDirty=true;
         else for(std::size_t i=0;i<p->channels.size();++i)if(projection.channels[i].id!=p->channels[i].id||projection.channels[i].color!=p->channels[i].color){layoutDirty=true;break;}
+        if(projection.epoch!=p->epoch||projection.workspace!=p->workspace||projection.logicalToken!=p->logicalToken)groupMembers.clear();
+        else std::erase_if(groupMembers,[&](auto id){return !MixerIntentGate::canGroupMember(*p,id);});
         const auto pending=gate.pending;
         const auto removed=pending&&pending->op=="WIRE_REMOVE"?layer.visualFor(pending->edge):std::nullopt;
         if(projection.epoch!=p->epoch||projection.workspace!=p->workspace||(selection&&!p->find(selection))){selection=0;page=0;sof=0;selectedEdge=0;layoutDirty=true;queue.clear();}
         gate.observe(*p,now());rackGate.observe(*p,now());fileGate.observe(*p);editor.observe(*p,now());globalFxIntent.observe(*p,now());
         const bool completed=pending&&!gate.pending&&gate.status=="Accepted";
         projection=std::move(*p);
+        if(completed&&!pending->groupMembers.empty()&&pending->groupMembers==groupMembers)groupMembers.clear();
         if(activeFx&&!fxSourceFresh())cancelFxDrag();
         if(selectedEdge&&!std::any_of(projection.edges.begin(),projection.edges.end(),[&](const auto& e){return e.id==selectedEdge&&!e.primary;})){selectedEdge=0;sof=0;}
         rebind();
@@ -1031,6 +1052,35 @@ public:
         else openFxManager();
     }
     std::function<void(bool,bool,bool)> onRoutingState;
+    std::function<void(std::size_t,bool)> onGroupSelectionState;
+    void pickGroupMember(std::uint64_t id,bool add){
+        if(!add)groupMembers.clear();
+        if(MixerIntentGate::canGroupMember(projection,id)){
+            const auto member=std::find(groupMembers.begin(),groupMembers.end(),id);
+            if(member==groupMembers.end())groupMembers.push_back(id);
+            else if(add)groupMembers.erase(member);
+        }
+        syncGroupSelection();
+    }
+    std::optional<GroupSelectionIntent> groupSelection()const{
+        if(groupMembers.size()<2||!stripCreationReady(MixerStripKind::group,now()))return {};
+        GroupSelectionIntent next{projection.epoch,projection.workspace,projection.revision,projection.roster,
+            projection.logicalToken,groupMembers,{}};
+        for(const auto id:groupMembers){
+            if(!MixerIntentGate::canGroupMember(projection,id))return {};
+            const auto* row=projection.find(id);
+            const auto ordinal=std::count_if(projection.channels.data(),row,[this](const auto& c){return c.id!=projection.main;})+1;
+            next.labels.add("CH"+juce::String(int(ordinal)).paddedLeft('0',2)+" · "+row->name+" · "+row->role);
+        }
+        return next;
+    }
+    bool createSelectedGroup(const GroupSelectionIntent& expected){
+        const auto current=groupSelection();
+        if(!current||*current!=expected)return false;
+        auto request=gate.beginCreateStrip(projection,MixerStripKind::group,now(),expected.ids);
+        if(!request.isObject())return false;
+        rebind();auto callback=onIntent;callback(request);return true;
+    }
     void createWorkflowStrip(MixerStripKind kind){
         const auto t=now();
         if(!stripCreationReady(kind,t))return;
@@ -1821,6 +1871,13 @@ private:
                 safe->selectBank(static_cast<std::size_t>(chosen-1));
             });
     }
+    std::vector<std::uint64_t> groupMembers;
+    void syncGroupSelection(){
+        for(auto& strip:strips)
+            strip->paintGroupMember(std::find(groupMembers.begin(),groupMembers.end(),strip->identity())!=groupMembers.end());
+        if(onGroupSelectionState)onGroupSelectionState(groupMembers.size(),
+            groupMembers.size()>=2&&stripCreationReady(MixerStripKind::group,now()));
+    }
     void rebind(){
         syncFxManagerInsert();
         const auto count=normalCount(),cap=capacity();
@@ -1838,6 +1895,7 @@ private:
         while (strips.size() > size){cancelFxDrag();strips.pop_back();}
         while(strips.size()<size){
             auto s=std::make_unique<NativeMixerStrip>(art,[this](auto id,const auto& op,auto v,auto edge,bool final){send(id,op,v,edge,final);},[this](auto id){select(id);},panelLook);
+            s->onGroupPick=[this](auto id,bool add){pickGroupMember(id,add);};
             s->onIdentity=[this](auto id){
                 if(!onIntent||!projection.find(id))return;
                 auto request=std::make_unique<juce::DynamicObject>();
@@ -1866,7 +1924,7 @@ private:
         bankSelect.setEnabled(several);
         const auto t=now();
         const bool trackAvailable=stripCreationReady(MixerStripKind::audio,t);
-        addAudio.setEnabled(trackAvailable);syncGlobalFx();
+        addAudio.setEnabled(trackAvailable);syncGlobalFx();syncGroupSelection();
         if(onRoutingState)onRoutingState(trackAvailable,stripCreationReady(MixerStripKind::aux,t),selectedEdge!=0);
         panelTab(fx,fold.view==ProcessingView::effects);panelTab(gain,fold.view==ProcessingView::gain);
         applyLayout(motion.at(now()));

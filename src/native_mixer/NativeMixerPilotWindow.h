@@ -111,6 +111,9 @@ public:
     void setMidiIndicatorReady(bool ready){bank.setMidiIndicatorReady(ready);}
     void setHostStatus(juce::String status){bank.setHostStatus(std::move(status));}
     void createWorkflowStrip(MixerStripKind kind){bank.createWorkflowStrip(kind);}
+    std::optional<GroupSelectionIntent> groupSelection()const{return bank.groupSelection();}
+    bool createSelectedGroup(const GroupSelectionIntent& intent){return bank.createSelectedGroup(intent);}
+    void setGroupSelectionListener(std::function<void(std::size_t,bool)> fn){bank.onGroupSelectionState=std::move(fn);}
     void setRoutingStateListener(std::function<void(bool,bool,bool)> fn){bank.onRoutingState=std::move(fn);}
     void toggleSof(){bank.toggleSendsOnFaders();}
     bool ack(const juce::var& a){return bank.acceptAck(a);}
@@ -166,7 +169,7 @@ class NativeMixerHostSurface final:public juce::Component {
 public:
     NativeMixerHostSurface(juce::Component& compatibility,std::function<void(juce::var)> dispatch,
                            juce::File preferences={}):
-        legacy(compatibility),native(dispatch,std::move(preferences)),dispatchFile(std::move(dispatch)),project(native.artwork()),showLibrary(native.artwork()){
+        legacy(compatibility),native(dispatch,std::move(preferences)),dispatchFile(std::move(dispatch)),project(native.artwork()),groupConfirm(native.artwork()),showLibrary(native.artwork()){
         setOpaque(true);
         addChildComponent(legacy);legacy.setVisible(false);addChildComponent(native);
         for(auto* button:std::array<juce::TextButton*,4>{&file,&mode,&stop,&quickPlayer}){
@@ -207,6 +210,23 @@ public:
         routeAux.setTitle("Add AUX without a MAIN route");
         routeFx.setTitle("Add FX Return");
         routeGroup.setTitle("Add an empty Group BUS");
+        groupSelected.setComponentID("routing.group.selected");
+        groupSelected.setTitle("Group selected channels; Ctrl or Shift-click a channel name to add or remove");
+        groupSelected.setEnabled(false);
+        native.setGroupSelectionListener([this](std::size_t count,bool ready){
+            const auto label=count?"Group Selected ("+juce::String(count)+")":juce::String("Group Selected…");
+            if(groupSelected.getButtonText()!=label)groupSelected.setButtonText(label);
+            groupSelected.setEnabled(ready);
+        });
+        addChildComponent(groupConfirm);
+        groupSelected.onClick=[this]{
+            if(nativeActive())if(auto request=native.groupSelection())groupConfirm.open(std::move(*request));
+        };
+        groupConfirm.onChoice=[this](std::optional<GroupSelectionIntent> accepted){
+            if(!nativeActive()||!accepted)return;
+            if(!native.createSelectedGroup(*accepted))
+                notice("Mixer or selection changed. Review the group members again.",true);
+        };
         ribbon.addChildComponent(ioViewport);
         ioViewport.setViewedComponent(&ioCommands,false);
         ioViewport.setScrollBarsShown(false,true,false,true);
@@ -309,6 +329,7 @@ public:
     ~NativeMixerHostSurface()override{
         for(auto* b:std::array<juce::TextButton*,4>{&file,&mode,&stop,&quickPlayer})b->setLookAndFeel(nullptr);
         for(auto* b:ribbonButtons())b->setLookAndFeel(nullptr);
+        native.setGroupSelectionListener({});
         for(auto* b:routingButtons())b->setLookAndFeel(nullptr);
         routingViewport.setViewedComponent(nullptr);
         audioIo.setLookAndFeel(nullptr);ioSoundPad.setLookAndFeel(nullptr);
@@ -342,7 +363,7 @@ public:
         file.setVisible(next);mode.setVisible(!next);quickPlayer.setVisible(next);stop.setVisible(true);
         for(auto* tab:workflowTabs())tab->setVisible(next);
         for(auto* c:captionButtons())c->setVisible(next);
-        if(!next){project.dismiss();showLibrary.hide();showLibrary.observe({});ioReadback.accept({});audioPanel.setVisible(false);native.closeRouting();native.closeFxManager();hideSoundPad();}
+        if(!next){project.dismiss();groupConfirm.dismiss();showLibrary.hide();showLibrary.observe({});ioReadback.accept({});audioPanel.setVisible(false);native.closeRouting();native.closeFxManager();hideSoundPad();}
         selectWorkflow(next?0:currentWorkflow);
     }
     bool nativeActive()const{return initialized&&nativeSelected&&native.isShowing()&&native.bankShowing()&&!legacy.isShowing();}
@@ -433,6 +454,7 @@ public:
         native.setResponsiveBounds(area,geometry.dockWidth>0?
             std::optional<std::size_t>{geometry.mainBank}:std::nullopt);
         audioPanel.setBounds(area.withSizeKeepingCentre(juce::jmin(600,area.getWidth()),juce::jmin(410,area.getHeight())));
+        groupConfirm.setBounds(area.withSizeKeepingCentre(juce::jmin(470,area.getWidth()),juce::jmin(244,area.getHeight())));
         project.setBounds(area.withSizeKeepingCentre(juce::jmin(420,area.getWidth()),juce::jmin(176,area.getHeight())));
         showLibrary.setBounds(area.withSizeKeepingCentre(juce::jmin(540,area.getWidth()),juce::jmin(228,area.getHeight())));
         ribbon.setBounds(area.withTrimmedRight(ribbonInset).withHeight(NativeMixerBank::workflowRibbonHeight));
@@ -519,7 +541,7 @@ private:
         if(i!=5)ioViewport.setViewPosition(0,0);
         native.setMixerRibbonVisible(i==0);
         ribbon.setVisible(show&&i!=0);
-        if(i!=3)native.closeRouting();
+        if(i!=3){groupConfirm.dismiss();native.closeRouting();}
         if(i!=5)audioPanel.setVisible(false);
         refreshStatus();resized();repaint();
         if(enteredPlayer)dispatchAudioIo("nativePlayerRibbonSubscribe");
@@ -538,11 +560,11 @@ private:
     }
     std::array<NativeWorkflowTab*,6> workflowTabs(){return {&mixerTab,&playerTab,&fxTab,&routingTab,&scenesTab,&ioTab};}
     std::array<juce::TextButton*,6> ribbonButtons(){return {&workflowFxPower,&plugins,&fxSoundPad,&showSave,&showBrowse,&sceneSoundPad};}
-    std::array<juce::TextButton*,9> routingButtons(){return {&routes,&routing,&sof,&routeTrack,&routeAux,&routeFx,&routeGroup,&routeSoundPad,&logical};}
+    std::array<juce::TextButton*,10> routingButtons(){return {&routes,&routing,&sof,&routeTrack,&routeAux,&routeFx,&routeGroup,&groupSelected,&routeSoundPad,&logical};}
     void createRouteStrip(MixerStripKind kind){if(nativeSelected)native.createWorkflowStrip(kind);}
     void layoutRoutingRibbon(){
         routingViewport.setBounds(ribbon.getLocalBounds());
-        constexpr std::array<int,9> widths{70,65,58,83,48,76,82,67,81};
+        constexpr std::array<int,10> widths{70,65,58,83,48,76,82,136,67,81};
         const bool narrow=getWidth()<=1000;
         int x=13;
         const auto buttons=routingButtons();
@@ -566,6 +588,7 @@ private:
     }
     NativeAudioIoPanel audioPanel;
     NativeProjectPanel project;
+    NativeGroupConfirmation groupConfirm;
     NativeShowPanel showLibrary;
     using Workflow=NativeWorkflowTab::Workflow;
     NativeWorkflowTab mixerTab{"Mixer",Workflow::mixer},playerTab{"Player",Workflow::player},fxTab{"FX Rack",Workflow::fx},
@@ -594,7 +617,8 @@ private:
     juce::Viewport routingViewport;
     using RoutingButton=NativeMixerBank::ScrollRibbonButton;
     RoutingButton routes{"Routes"},routing{"Matrix"},logical{"Logical I/O"},routeTrack{"+ Audio Track"},
-        routeAux{"+ AUX"},routeFx{"+ FX Return"},routeGroup{"+ Group BUS"},routeSoundPad{"SoundPad"};
+        routeAux{"+ AUX"},routeFx{"+ FX Return"},routeGroup{"+ Group BUS"},
+        groupSelected{"Group Selected…"},routeSoundPad{"SoundPad"};
     RibbonCommand sof{"SOF",RibbonCommand::Glyph::sof};
     juce::Rectangle<int> statusBounds;
     std::size_t currentWorkflow=0;

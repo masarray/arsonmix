@@ -255,7 +255,7 @@ struct MixerProjection {
 enum class MixerStripKind { audio,aux,fxReturn,group };
 class MixerIntentGate {
 public:
-    struct Pending {std::uint64_t epoch,workspace,roster,channel,edge,revision;juce::String id,op;juce::var value;bool ack=false;double started=0;std::uint64_t legacyRevision=0;juce::String fxInstance;std::vector<juce::String> expectedRack;std::uint64_t destination=0;std::vector<juce::String> expectedDestination;juce::String catalog;juce::String logicalToken;std::vector<std::uint64_t> previousIds;};
+    struct Pending {std::uint64_t epoch,workspace,roster,channel,edge,revision;juce::String id,op;juce::var value;bool ack=false;double started=0;std::uint64_t legacyRevision=0;juce::String fxInstance;std::vector<juce::String> expectedRack;std::uint64_t destination=0;std::vector<juce::String> expectedDestination;juce::String catalog;juce::String logicalToken;std::vector<std::uint64_t> previousIds,groupMembers;};
     std::optional<Pending> pending;
     static bool fxPower(const juce::String& op) {
         return op == "FX_RACK_POWER" || op == "FX_SLOT_POWER";
@@ -484,8 +484,19 @@ public:
     juce::var beginLogicalTrack(const MixerProjection& p,double now){
         return p.logicalOnly?beginTrack(p,now):juce::var{};
     }
-    juce::var beginCreateStrip(const MixerProjection& p,MixerStripKind kind,double now){
+    static bool canGroupMember(const MixerProjection& p,std::uint64_t id){
+        const auto* row=p.find(id);
+        return row&&row->known&&(row->role=="INPUT"||row->role=="GROUP"||row->role=="FX_RETURN");
+    }
+    juce::var beginCreateStrip(const MixerProjection& p,MixerStripKind kind,double now,
+                               const std::vector<std::uint64_t>& groupMembers={}){
         if(pending||!canCreateStrip(p,kind))return {};
+        auto unique=groupMembers;std::sort(unique.begin(),unique.end());
+        if(!unique.empty()&&(kind!=MixerStripKind::group||unique.size()<2||unique.size()>p.channels.size()||
+           std::adjacent_find(unique.begin(),unique.end())!=unique.end()||
+           std::any_of(unique.begin(),unique.end(),[&](auto id){return !canGroupMember(p,id); })))return {};
+        juce::Array<juce::var> members;
+        for(const auto id:groupMembers)members.add(decimalText(id));
         const bool track=kind==MixerStripKind::audio;
         const char* purpose=kind==MixerStripKind::aux?"AUX":kind==MixerStripKind::fxReturn?"FX":"GROUP";
         const auto op=juce::String(track?"CREATE_CHANNEL":"CREATE_GROUP");
@@ -506,6 +517,7 @@ public:
                 payload->setProperty("name",name);
                 payload->setProperty("purpose",purpose);
                 payload->setProperty("connectMain",kind!=MixerStripKind::aux);
+                if(!members.isEmpty())payload->setProperty("selection",juce::var(members));
             }
             request->setProperty("payload",juce::var(payload.release()));
         }else{
@@ -514,9 +526,11 @@ public:
             request->setProperty("graphRevision",decimalText(p.revision));
             request->setProperty("rosterRevision",decimalText(p.roster));
             if(!track)request->setProperty("purpose",purpose);
+            if(!members.isEmpty())request->setProperty("selection",juce::var(members));
         }
         pending=Pending{p.epoch,p.workspace,p.roster,p.main,0,p.revision,id,op,track?juce::var{}:juce::var(purpose),false,now};
         pending->logicalToken=p.logicalToken;
+        pending->groupMembers=groupMembers;
         pending->previousIds.reserve(p.channels.size());
         for(const auto& row:p.channels)pending->previousIds.push_back(row.id);
         status=track?"Adding Audio Track":"Adding "+juce::String(purpose);
@@ -633,6 +647,10 @@ public:
             const bool track=q.op=="CREATE_CHANNEL",aux=q.value==juce::var("AUX");
             const char* role=track?"INPUT":q.value==juce::var("FX")?"FX_RETURN":"GROUP";
             ok=added&&added->known&&added->role==role&&(!track||added->stereo)&&added->out==(aux?0:p.main);
+            if(ok)for(const auto id:q.groupMembers){
+                const auto* member=p.find(id);
+                if(!member||!member->known||member->out!=q.destination){ok=false;break;}
+            }
         }
         else if(q.op=="SET_PROCESSING_FORMAT")
             ok=c.role=="INPUT"&&c.out==q.destination&&c.stereo==(q.value==juce::var("STEREO"));
