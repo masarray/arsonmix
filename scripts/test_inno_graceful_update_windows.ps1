@@ -178,6 +178,17 @@ function Test-VBCableSmartDetection {
             }
         }
         Assert-Condition ($global:ArSonMixTestVendorHandoffCount -eq 0) "Preflight PnP fixtures unexpectedly launched vendor"
+        # Simulate the shortcut racing the Setup finish action.
+        $env:APPDATA=Join-Path $work 'cable-occupied'
+        $state=Join-Path $env:APPDATA 'AR-MIX-Studio'
+        New-Item -ItemType Directory -Force -Path $state | Out-Null
+        $lease=[IO.File]::Open((Join-Path $state 'VB-CABLE-INSTALL.lock'),
+            [IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
+        try {
+            & $bootstrap -Archive (Join-Path $work 'absent-vendor.zip') -ExpectedSha256 ('0'*64)
+            Assert-Condition ($LASTEXITCODE -eq 4) "Concurrent VB-CABLE action did not decline"
+            Assert-Condition (-not (Test-Path -LiteralPath (Join-Path $state 'VB-CABLE-STATUS.json'))) "Concurrent action touched the first driver's transaction record"
+        } finally { $lease.Dispose() }
         # Use a synthetic ZIP and a mocked signature to enter the *real*
         # setup handoff code without ever executing a driver or showing UAC.
         $source=Join-Path $work 'vendor-handoff-source'
@@ -241,8 +252,13 @@ try {
     $setup=Join-Path $out "ArSonMix-Windows-x64-Setup-Preview.exe"
     Assert-Condition (Test-Path -LiteralPath $setup -PathType Leaf) "Compiled Inno test installer missing"
     $setupArgs=@("/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/CURRENTUSER","/NOCLOSEAPPLICATIONS","/DIR=$install")
-    $first=Start-Process -FilePath $setup -ArgumentList $setupArgs -Wait -PassThru
+    $firstLog=Join-Path $work "vbcable-silent-install.log"
+    $first=Start-Process -FilePath $setup -ArgumentList ($setupArgs+('/LOG="'+$firstLog+'"')) -Wait -PassThru
     Assert-Condition ($first.ExitCode -eq 0) ("First test install exit="+$first.ExitCode)
+    $firstLogText=Get-Content -LiteralPath $firstLog -Raw
+    # Installed payload may be logged. A Parameters entry would mean execution.
+    Assert-Condition ($firstLogText -notmatch '(?im)^.*Parameters:.*ArSonMixVBCableInstall\.ps1') "Silent Inno setup executed the driver helper"
+    Write-Host 'INNO_VBCABLE_SILENT_SKIP_PASS'
     $installedExe=Join-Path $install "ArSonMix.exe"
     Assert-Condition (Test-Path -LiteralPath $installedExe -PathType Leaf) "Installed fixture missing"
     foreach($item in @("gh.exe","verifier.json","LICENSE.txt","THIRD-PARTY-LICENSES.txt")){
