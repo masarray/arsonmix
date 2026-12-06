@@ -22,6 +22,44 @@ inline int run(const juce::File& output,const juce::String& source,std::unique_p
         std::unique_ptr<juce::AudioProcessorEditor,decltype(destroy)> owned(p.createEditorAndMakeActive(),destroy);
         auto* editor=dynamic_cast<MultibandV41Editor*>(owned.get());
         require(editor&&editor->getWidth()==1040&&editor->getHeight()==560&&editor->assetsValid(),"native faceplate and exact asset sizes");
+        editor->setVisible(true); // getComponentAt requires a visible root, even in offscreen smoke
+        // Real component hit-testing, including the owner-reported right header.
+        for(auto p: {juce::Point<int>{20,20},{300,20},{558,20},{750,20},{900,20},{990,20},{1034,20}})
+            require(editor->headerDraggableAt(p),"header background must drag across both sides");
+        for(auto p: {juce::Point<int>{323,24},{400,24},{541,24},{600,24},{650,24},{700,24},{950,24},{1012,24},{200,150},{310,365}})
+            require(!editor->headerDraggableAt(p),"controls and plot must not drag window");
+        {
+            // Exercise the actual production editor down/drag/up implementation
+            // and JUCE ComponentDragger without moving the CI desktop cursor.
+            juce::DocumentWindow window("Multiband drag regression",juce::Colours::black,0,false);
+            window.setBounds(100,100,1040,560);
+            window.addAndMakeVisible(editor);
+            editor->setTopLeftPosition(0,0);
+            auto gesture=[&](juce::Point<float> start,juce::Point<int> delta,bool moves){
+                const auto before=window.getPosition();
+                const auto time=juce::Time::getCurrentTime();
+                const auto source=juce::Desktop::getInstance().getMainMouseSource();
+                const juce::ModifierKeys left(juce::ModifierKeys::leftButtonModifier);
+                auto event=[&](juce::Point<float> where,bool dragged,juce::ModifierKeys mods){
+                    return juce::MouseEvent(source,where,mods,1.f,0.f,0.f,0.f,0.f,editor,editor,time,start,time,1,dragged);
+                };
+                editor->mouseDown(event(start,false,left));
+                editor->mouseDrag(event(start+delta.toFloat(),true,left));
+                editor->mouseUp(event(start,true,juce::ModifierKeys{}));
+                require(window.getPosition()==before+(moves?delta:juce::Point<int>{}),"editor titlebar gesture displacement");
+                // A new drag event after release may never carry the old lease.
+                const auto released=window.getPosition();
+                editor->mouseDrag(event(start+delta.toFloat(),true,left));
+                require(window.getPosition()==released,"released drag must not move window");
+            };
+            gesture({40.f,20.f},{25,17},true);
+            gesture({800.f,20.f},{-31,13},true);
+            gesture({990.f,20.f},{19,-12},true);
+            gesture({400.f,24.f},{23,10},false); // preset button
+            gesture({950.f,24.f},{23,10},false); // power button
+            gesture({1012.f,24.f},{23,10},false); // close button
+            window.removeChildComponent(editor);
+        }
         editor->bindHostPower([&](bool b){slot.bypassRequested.store(b);return true;},[&]{return slot.bypassRequested.load()?1:0;});
         editor->setHostVisible(true);
         auto find=[&](const juce::String& id)->juce::Component*{
