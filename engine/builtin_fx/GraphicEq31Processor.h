@@ -448,6 +448,13 @@ public:
         refreshHostPower();
     }
     void synchronizeHostPower() {refreshHostPower();}
+    // Size is presentation-only. The host returns the applied size when
+    // a smaller mode is required to fit the current monitor work area.
+    void bindHostFaceSize(int initial,std::function<int(int)> request){
+        requestFaceSize_=std::move(request);
+        for(auto* b:sizeButtons())b->setVisible(bool(requestFaceSize_));
+        setFaceSelection(initial);resized();
+    }
     using StereoMeterSteps=std::array<int,2>;
     void bindHostStereoMeter(std::function<StereoMeterSteps()> readback){
         readHostStereoMeter_=std::move(readback);refreshHostStereoMeter();
@@ -572,6 +579,14 @@ public:
                                   juce::dontSendNotification);
         };
         addAndMakeVisible(flat_);
+        for(std::size_t i=0;i<faceModes_.size();++i){
+            auto* b=sizeButtons()[i];const int percent=faceModes_[i];
+            b->setComponentID("geq31.size."+juce::String(percent));
+            b->setTitle("Graphic EQ size "+juce::String(percent)+"%");
+            b->setToggleable(true);
+            addChildComponent(b); // no native host binding, no interactive target
+            b->onClick=[this,percent]{if(requestFaceSize_)setFaceSelection(requestFaceSize_(percent));};
+        }
         setResizable(true,true);
         // Hardware stays 1:1 as authored SVG; only the 31-band viewport
         // renders at 80%. Header/control sizes are deliberately unchanged.
@@ -701,6 +716,13 @@ public:
         preset_.setBounds(r-349,16,152,24);
         save_.setBounds(r-189,16,56,24);
         flat_.setBounds(r-125,16,44,24);
+        if(requestFaceSize_){
+            constexpr int groupWidth=69;
+            preset_.setBounds(preset_.getBounds().translated(-groupWidth,0));
+            for(auto* b:{&save_,&flat_})b->setBounds(b->getBounds().translated(-groupWidth,0));
+            int x=r-144;
+            for(auto* b:sizeButtons()){b->setBounds(x,16,21,24);x+=22;}
+        }
         power_.setBounds(r-73,16,24,24);
         close_.setBounds(r-41,16,24,24);
     }
@@ -954,8 +976,8 @@ private:
         void drawButtonBackground(juce::Graphics& g,juce::Button& button,
                                   const juce::Colour&,bool highlighted,bool down) override {
             auto r=button.getLocalBounds().toFloat().reduced(.6f);
-            const bool active=button.getComponentID()=="geq31.host-bypass" &&
-                              button.getToggleState();
+            const bool active=(button.getComponentID()=="geq31.host-bypass"||
+                               button.getComponentID().startsWith("geq31.size."))&&button.getToggleState();
             const auto top=active?juce::Colour::fromRGB(209,235,228):
                       juce::Colour::fromRGB(226,232,233);
             const auto bottom=active?juce::Colour::fromRGB(166,200,189):
@@ -1222,6 +1244,14 @@ private:
     std::vector<std::unique_ptr<Attachment>> attachments_;
     juce::ComboBox preset_;
     juce::TextButton flat_,save_,power_;
+    juce::TextButton small_{"S"},medium_{"M"},large_{"L"};
+    static constexpr std::array<int,3> faceModes_{50,75,100};
+    std::function<int(int)> requestFaceSize_;
+    std::array<juce::TextButton*,3> sizeButtons(){return {&small_,&medium_,&large_};}
+    void setFaceSelection(int selected){
+        for(std::size_t i=0;i<faceModes_.size();++i)
+            sizeButtons()[i]->setToggleState(faceModes_[i]==selected,juce::dontSendNotification);
+    }
     armix::ui::FloatingCloseButton close_{"Close Graphic EQ 31"};
     std::vector<UserPresetEntry> userPresets_;
     juce::String selectedUserId_;

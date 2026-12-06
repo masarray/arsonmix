@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "NativeMixerPilotWindow.h"
+#include "../src/ArSonFixedFxFace.h"
 #include "../src/NativeBuiltInFxBypassOverlay.h"
 #include "NativeAuxiliaryPanels.h"
 #include "NativeAuxiliaryWindow.h"
@@ -179,6 +180,36 @@ int runBankProbe(int argc,char** argv){
         check(read(view)==std::array<int,2>{},"stale graph snapshot does not light meter");
         --accepted.revision;accepted.logicalOnly=true;
         check(read(view)==std::array<int,2>{},"offline editor never simulates PCM meter");
+    }
+    {
+        juce::Component editor;editor.setSize(1430,305);
+        juce::TextButton control{"existing EQ control"};editor.addAndMakeVisible(control);control.setBounds(120,28,40,24);
+        int clicks=0;control.onClick=[&]{++clicks;};
+        armix::ui::FixedFxFace face(editor);
+        juce::DocumentWindow host("GEQ fixture",juce::Colours::black,0,false);
+        host.setUsingNativeTitleBar(false);host.setTitleBarHeight(0);host.setResizable(false,false);
+        host.setContentNonOwned(&face,true);
+        const auto frame=juce::Point<int>{host.getWidth()-face.getWidth(),host.getHeight()-face.getHeight()};
+        check(face.fit(100,{768,500})==50&&face.fit(100,{1200,500})==75&&face.fit(100,{1600,900})==100,
+              "GEQ chooses an exact mode fitting the current monitor");
+        check(!face.apply(62)&&face.getWidth()==1430,"invalid GEQ mode does not change geometry");
+        for(const auto ratio:{50,75,100,50}){
+            check(face.apply(ratio),"verified GEQ size mode");
+            const auto extent=face.extentFor(ratio);
+            check(face.getWidth()==extent.x&&face.getHeight()==extent.y&&!face.isTransformed(),
+                  "host-facing holder stays untransformed and contains the full scaled face");
+            check(host.getWidth()==extent.x+frame.x&&host.getHeight()==extent.y+frame.y,
+                  "same DocumentWindow follows the scaled content");
+            check(editor.getLocalBounds()==juce::Rectangle<int>(0,0,1430,305)&&control.getBounds()==juce::Rectangle<int>(120,28,40,24),
+                  "S M L never reflows the authored faceplate");
+            const auto centre=face.getLocalPoint(&control,control.getLocalBounds().getCentre());
+            check(face.getComponentAt(centre)==&control,"transformed hit target is still the original control");
+            control.onClick();
+        }
+        check(clicks==4&&host.getContentComponent()==&face,"size changes preserve the control and content identities");
+        check(armix::ui::FixedFxFace::clampOrigin({700,480},{715,153},{0,0,768,500})==juce::Point<int>(53,347),
+              "clamp resized popup fully into the display work area");
+        host.clearContentComponent();
     }
     {
         using armix::ui::FloatingCloseButton;

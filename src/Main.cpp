@@ -20,6 +20,7 @@
 #include "ArSonMixStartupSplash.h"
 #include "ArSonWindowChrome.h"
 #include "ArSonFloatingCloseButton.h"
+#include "ArSonFixedFxFace.h"
 #include "ArSonWindowResizeGeometry.h"
 #include "ArSonWindowPlacement.h"
 #include "MixerZoomPolicy.h"
@@ -415,7 +416,7 @@ class PluginEditorWindow final : public juce::DocumentWindow
 {
 public:
     PluginEditorWindow (const juce::String& title, armix::ui::HostedAudioEditor editorOwner,
-                        juce::Component& mixer)
+                        juce::Component& mixer,bool svgFaceSizing=false)
         : DocumentWindow (title, juce::Colour (0xff14212a), allButtons),
           mixer_ (mixer), ownedEditor_(std::move(editorOwner))
     {
@@ -446,10 +447,18 @@ public:
         // Configure host frame BEFORE installing content. JUCE fits the
         // window to the plugin's requested client size, including borders.
         // Never resize a fixed VST3 just to satisfy an arbitrary host minimum.
-        setResizable (editor->isResizable(), false);
-        // The RAII owner notifies the processor before deletion, including
-        // exceptions during construction. JUCE window is presentation only.
-        setContentNonOwned (editor, true);
+        auto* geq=svgFaceSizing?dynamic_cast<armix::builtin_fx::GraphicEq31Editor*>(editor):nullptr;
+        setResizable (!geq&&editor->isResizable(), false);
+        // The owning window controls layout, not the audio processor.
+        if(geq){
+            fixedFace_=std::make_unique<armix::ui::FixedFxFace>(*geq);
+            const auto prefs=settingsDirectory().getChildFile("geq31-native-editor-size-v1.txt");
+            const auto saved=prefs.existsAsFile()&&prefs.getSize()<=12?prefs.loadFileAsString().trim():juce::String{};
+            const int preferred=saved=="50"?50:saved=="75"?75:100;
+            const int applied=applyGeqFaceSize(preferred,false);
+            setContentNonOwned(fixedFace_.get(),true);
+            geq->bindHostFaceSize(applied,[this](int request){return applyGeqFaceSize(request,true);});
+        }else setContentNonOwned (editor, true);
         editor->addMouseListener(this,true); // descendant JUCE controls, not a new editor owner
         centreWithSize(getWidth(),getHeight());
         // A Win32-owned floating editor stays above THIS mixer, not every app.
@@ -486,8 +495,13 @@ public:
         return juce::DocumentWindow::keyPressed(key);
     }
     ~PluginEditorWindow() override {
-        if(auto* editor=ownedEditor_.get())editor->removeMouseListener(this);
+        if(auto* editor=ownedEditor_.get()){
+            editor->removeMouseListener(this);
+            if(fixedFace_)
+                static_cast<armix::builtin_fx::GraphicEq31Editor*>(editor)->bindHostFaceSize(100,{});
+        }
         clearContentComponent();
+        fixedFace_.reset(); // detach transformed face before releasing its editor
         setLookAndFeel(nullptr);
         ownedEditor_.reset(); // unregister active editor before the lease is released
     }
@@ -496,8 +510,28 @@ public:
     }
     void closeButtonPressed() override { setVisible (false); }
 private:
+    int applyGeqFaceSize(int requested,bool savePreference){
+        const auto& displays=juce::Desktop::getInstance().getDisplays();
+        const auto* display=displays.getDisplayForRect(isVisible()?getScreenBounds():mixer_.getScreenBounds());
+        if(!display)display=displays.getPrimaryDisplay();
+        const auto borders=getContentComponentBorder();
+        const auto available=display?juce::Point<int>{display->userArea.getWidth()-borders.getLeftAndRight(),
+                                                     display->userArea.getHeight()-borders.getTopAndBottom()}:
+            juce::Point<int>{16384,16384};
+        const int applied=fixedFace_->fit(requested,available);
+        const auto origin=getPosition();
+        fixedFace_->apply(applied);
+        if(isVisible()&&display)
+            setTopLeftPosition(armix::ui::FixedFxFace::clampOrigin(origin,{getWidth(),getHeight()},display->userArea));
+        if(savePreference&&armix::ui::FixedFxFace::valid(requested)){
+            const auto prefs=settingsDirectory().getChildFile("geq31-native-editor-size-v1.txt");
+            (void)prefs.replaceWithText(juce::String(requested));
+        }
+        return applied;
+    }
     juce::Component& mixer_; // ConsoleWindow outlives all editor windows.
     armix::ui::HostedAudioEditor ownedEditor_;
+    std::unique_ptr<armix::ui::FixedFxFace> fixedFace_;
     armix::ui::FloatingCaptionLookAndFeel floatingCaption_;
     bool everPresented_=false;
 };
@@ -3692,6 +3726,14 @@ private:
             });
     }
 
+    bool useNativeFxFaceSizing() const {
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        return nativeMixerHost_&&nativeMixerHost_->nativeActive();
+#else
+        return false;
+#endif
+    }
+
     void emitLogicalEditorResult(const juce::var& request,bool opened,const juce::String& error){
         if(request.getProperty("requestId",{}).isString())
             emitRoutingFxEditorReceipt(request,opened,false,error);
@@ -3758,7 +3800,7 @@ private:
                     const juce::Component::SafePointer<arsonmix::harmony_v2::HarmonyV2Editor> preparedHarmonyV2(
                         dynamic_cast<arsonmix::harmony_v2::HarmonyV2Editor*>(editor.get()));
                     prepared.window=std::make_unique<PluginEditorWindow>(
-                        prepared.processor->getName(),std::move(editor),*this);
+                        prepared.processor->getName(),std::move(editor),*this,useNativeFxFaceSizing());
                     if(static_cast<bool>(request.getProperty("recenter",false)))
                         prepared.window->present(true); // first-open must also centre on mixer
                     prepared.workspaceToken=logicalMixer_.workspace().workspaceToken();
@@ -16210,7 +16252,7 @@ private:
                                 entry->slot=slot;entry->instanceId=token;
                                 entry->processor=owner->processor.get();
                                 entry->window=std::make_unique<PluginEditorWindow>(
-                                    owner->processor->getName(),std::move(ownedEditor),*this);
+                                    owner->processor->getName(),std::move(ownedEditor),*this,useNativeFxFaceSizing());
                                 if(static_cast<bool>(args.getProperty("recenter",false)))
                                     entry->window->present(true);
                                 createdWindow=entry->window.get();
@@ -16219,7 +16261,7 @@ private:
                                 shownOwner=owner;
                                 shownEpoch=retainedEpoch;
                                 shownWindow=std::make_unique<PluginEditorWindow>(
-                                    owner->processor->getName(),std::move(ownedEditor),*this);
+                                    owner->processor->getName(),std::move(ownedEditor),*this,useNativeFxFaceSizing());
                                 if(static_cast<bool>(args.getProperty("recenter",false)))
                                     shownWindow->present(true); // new HWND: centre on mixer too
                                 shownProcessor=owner->processor.get();
