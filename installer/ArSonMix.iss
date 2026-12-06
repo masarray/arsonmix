@@ -36,7 +36,7 @@ UsePreviousAppDir=yes
 DisableWelcomePage=yes
 DisableDirPage=yes
 DisableReadyPage=yes
-DisableFinishedPage=yes
+DisableFinishedPage=no
 SetupMutex=ArSonMix.PerUserInstaller.SingleInstance
 ; Our pre-install shutdown owns the lifecycle for BOTH new and legacy
 ; releases. Do not let Windows Restart Manager issue a second shutdown or
@@ -121,10 +121,11 @@ Name: "{autoprograms}\ArSonMix Support\Install optional VB-CABLE (Administrator 
 ; WebView2 is a real GUI prerequisite. Check/install only when missing;
 ; silent/enterprise/auto-update installs never fetch or alter OS components.
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -NoProfile -ExecutionPolicy Bypass -File ""{app}\ArSonMixWebView2Prerequisite.ps1"""; WorkingDir: "{app}"; StatusMsg: "Checking Microsoft WebView2 for ArSonMix..."; Flags: runasoriginaluser skipifsilent waituntilterminated runhidden
-; VB-CABLE is NOT required for the mixer to start. Do not auto-run the vendor
-; GUI from [Run] and do not wait for its Install Driver button or descendants.
-; The verified, explicit, optional Start Menu action above remains available.
-Filename: "{app}\ArSonMix.exe"; WorkingDir: "{app}"; Flags: nowait runasoriginaluser skipifsilent
+; Launch the mixer independently, even if the optional driver is declined.
+Filename: "{app}\ArSonMix.exe"; WorkingDir: "{app}"; Description: "Launch ArSonMix"; Flags: postinstall nowait runasoriginaluser skipifsilent
+; An unchecked Finish-page action gives explicit consent without waiting on UAC
+; or the vendor UI. The same helper detects existing/pending devices.
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -NoProfile -ExecutionPolicy Bypass -File ""{app}\ThirdParty\VB-Audio\ArSonMixVBCableInstall.ps1"" -Archive ""{app}\ThirdParty\VB-Audio\VBCABLE_Driver_Pack45.zip"" -ExpectedSha256 ""{#VBCableSha256}"""; WorkingDir: "{app}"; Description: "Set up VB-CABLE if missing (optional; administrator approval and restart required)"; Flags: postinstall unchecked skipifsilent nowait runasoriginaluser; Check: OfferInteractiveVBCable
 
 ; Never delete private Studio data on install/update/uninstall; never install
 ; portable_mode.txt or silently ARM an audio output.
@@ -210,6 +211,11 @@ begin
       Result := True;
       Exit;
     end;
+end;
+
+function OfferInteractiveVBCable: Boolean;
+begin
+  Result := not WizardSilent and not IsArSonMixAutoUpdate and not IsArSonMixRecovery;
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
