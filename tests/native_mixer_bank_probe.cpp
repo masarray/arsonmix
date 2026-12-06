@@ -927,7 +927,9 @@ int runBankProbe(int argc,char** argv){
             juce::FileOutputStream stream(file);
             check(raster.isValid()&&stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(raster,stream),"save live Plugin Manager raster");
         }
-        manager.hide();check(!manager.ready()&&commands.size()==2,"closing manager does not touch mixer commands");
+        check(commands.size()==4,"favorite, scan, unlist and folder removal dispatch exactly once each");
+        const auto beforeClose=commands.size();
+        manager.hide();check(!manager.ready()&&commands.size()==beforeClose,"closing manager does not touch mixer commands");
         owner.removeFromDesktop();
     }
     {
