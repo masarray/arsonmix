@@ -5,6 +5,7 @@
 #include "NativePhysicalPatch.h"
 #include "NativeLogicalIoIntent.h"
 #include "NativeFxCatalogPicker.h"
+#include "NativeProjectIntent.h"
 #include "NativeFxManager.h"
 #include "NativeAuxiliaryWindow.h"
 #include "NativeFaderPanel.h"
@@ -734,6 +735,10 @@ public:
     }
     std::size_t visibleStrips()const noexcept{return strips.size();}
     bool logicalOnly()const noexcept{return projection.logicalOnly;}
+    std::optional<ProjectIntent> readProjectIntent(ProjectAction action)const{
+        if(now()-lastSnapshot>2500||!rackReady()||physical.pending||freshReceipt)return {};
+        return ProjectIntent::read(action,projection,physicalSnapshot);
+    }
     FoldState foldState() const noexcept { return fold; }
     std::optional<ChannelIdentityFace> acceptedIdentity(std::uint64_t id)const{
         if(const auto* c=projection.find(id))return channelIdentityFace(c->name,c->icon,c->role,c->color);

@@ -62,6 +62,55 @@ int runBankProbe(int argc,char** argv){
         check(saves==2,"native Save does not reject a chord used by another FX");
     }
     {
+        HardwareArtwork art;
+        NativeProjectPanel panel(art);
+        panel.setSize(420,176);
+        MixerProjection view;view.admitted=true;view.epoch=9007199254740993ull;
+        view.revision=51;view.roster=0;view.workspace=9;
+        const auto usable=juce::JSON::parse(R"({"liveNewSessionAvailable":true,"offlineNewSessionAvailable":true,"offlineResetIoAvailable":true,"ioDefaults":{"revision":"5","readOnly":false,"inputs":2,"outputs":0}})");
+        auto live=ProjectIntent::read(ProjectAction::empty,view,usable);
+        check(live&&!ProjectIntent::read(ProjectAction::defaults,view,usable),"live New Project does not expose offline authority");
+        check(!ProjectIntent::read(ProjectAction::empty,view,juce::JSON::parse(R"({"liveNewSessionAvailable":"true"})")),"no bool coercion at project boundary");
+        auto submit=juce::var{};int cancelled=0,confirmed=0;
+        panel.onChoice=[&](auto choice){if(choice){++confirmed;submit=choice->confirmedRequest();}else ++cancelled;};
+        panel.open(*live);
+        auto click=[&](const char* id){
+            auto* button=dynamic_cast<juce::Button*>(panel.findChildWithID(id));
+            check(button&&button->isVisible()&&panel.getLocalBounds().contains(button->getBounds()),"project confirmation action reachable");
+            button->onClick();
+        };
+        auto* close=dynamic_cast<armix::ui::FloatingCloseButton*>(panel.findChildWithID("project.cancel.close"));
+        check(close&&close->getWidth()==24,"project confirmation uses canonical X");
+        click("project.cancel.close");
+        check(cancelled==1&&submit.isVoid()&&!panel.isVisible(),"X cancels project without dispatch");
+        panel.open(*live);click("project.cancel");
+        check(cancelled==2&&submit.isVoid(),"Cancel never creates a mixer");
+        panel.open(*live);
+        check(panel.createComponentSnapshot(panel.getLocalBounds()).isValid(),"confirmed project dialog renders native hardware");
+        click("project.confirm");click("project.confirm"); // no saved pending intent on repeat
+        check(confirmed==1&&submit.getProperty("action",{})==juce::var("nativeMixerNewLive")&&
+            submit.getProperty("deviceEpoch",{})==juce::var("9007199254740993")&&
+            submit.getProperty("confirmed",{})==juce::var(true),"confirm sends exact live project identity");
+        ++view.workspace;
+        check(ProjectIntent::read(ProjectAction::empty,view,usable)!=live,"workspace change invalidates old confirmation");
+        view.admitted=false;view.logicalOnly=true;view.logicalToken="11223344-1234-4abc-8123-010203040506";
+        for(const auto action:{ProjectAction::empty,ProjectAction::defaults,ProjectAction::resetIo,ProjectAction::archive}){
+            const auto intent=ProjectIntent::read(action,view,usable);
+            check(intent&&!intent->live,"offline project uses logical authority only");
+            const auto req=intent->confirmedRequest();
+            check(req.getProperty("workspaceToken",{})==juce::var(view.logicalToken)&&
+                req.getProperty("baseRevision",{})==juce::var("51")&&req.getProperty("deviceEpoch",{}).isVoid(),
+                "offline receipt retains token and revision without physical identity");
+            if(action==ProjectAction::archive)check(req.getProperty("action",{})==juce::var("nativeMixerOpenArchive"),"archive uses existing dispatcher");
+        }
+        auto updated=usable.clone();
+        updated.getProperty("ioDefaults",{}).getDynamicObject()->setProperty("revision","6");
+        check(ProjectIntent::read(ProjectAction::defaults,view,usable)!=ProjectIntent::read(ProjectAction::defaults,view,updated),
+            "a different I/O defaults revision requires another confirmation");
+        check(!ProjectIntent::read(ProjectAction::resetIo,view,juce::JSON::parse(R"({"offlineNewSessionAvailable":true})")),
+            "reset requires explicit offline reset eligibility");
+    }
+    {
         using armix::ui::FloatingCloseButton;
         class CaptionProbe final : public juce::DocumentWindow {
         public:

@@ -57,3 +57,7 @@ The actual approved Windows desktop WebView remains the visual and interaction r
 #### Responsive desktop bank
 
 Use the live desktop WebView at both user-provided widths, not a scaled 1920px mockup. The rail, titlebar, command row and fixed status footer remain fixed logical heights; the viewport reflows the accepted bank and MAIN. SoundPad reserves one original channel cell only when the bank can still fit at least three inputs plus MAIN. Below that it becomes a temporary overlay next to MAIN, without dropping an extra channel or opening another audio path. Bank width and slot count are applied together so opening the dock cannot perform two consecutive bank conversions. Keep actual device/zoom, workflow and saved session identical in the comparison; no audio configuration changes caused by resizing.
+
+### Native Project menu
+
+The [Figma Project menu and confirmation](https://www.figma.com/design/fI4OYD8s0Tj91TmIZKQpcW?node-id=209-5480) reuse the mixer metal, silicone actions and shared X. Live New Project, offline New, New from I/O defaults, Reset I/O and Open session archive call existing session dispatchers. Cancellation and stale accepted state never submit; the engine retains archive-before-swap and output authority. Scenes/Snapshot and Show workflows are separate; this does not remove Compatibility Tools or claim Windows field qualification.

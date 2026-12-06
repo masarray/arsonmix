@@ -5,6 +5,7 @@
 #include "NativeRoutingMatrix.h"
 #include "NativeLogicalIoPanel.h"
 #include "NativePanelLook.h"
+#include "NativeProjectPanel.h"
 #include "NativeSoundPadStrip.h"
 #include "NativeWorkflowTab.h"
 // The isolated raster target has no application version/titlebar.
@@ -82,6 +83,7 @@ public:
     bool bankShowing()const{return bank.isShowing();}
     std::size_t visibleStrips()const{return bank.visibleStrips();}
     bool logicalOnly()const{return bank.logicalOnly();}
+    std::optional<ProjectIntent> readProjectIntent(ProjectAction action)const{return bank.readProjectIntent(action);}
 private:
     void layoutViewport(){bank.setViewportSize(viewport.getWidth(),viewport.getHeight(),
         viewport.getScrollBarThickness(),viewportBankCapacity);}
@@ -119,7 +121,7 @@ class NativeMixerHostSurface final:public juce::Component {
 public:
     NativeMixerHostSurface(juce::Component& compatibility,std::function<void(juce::var)> dispatch,
                            juce::File preferences={}):
-        legacy(compatibility),native(dispatch,std::move(preferences)),dispatchFile(std::move(dispatch)){
+        legacy(compatibility),native(dispatch,std::move(preferences)),dispatchFile(std::move(dispatch)),project(native.artwork()){
         setOpaque(true);
         addChildComponent(legacy);legacy.setVisible(false);addChildComponent(native);
         for(auto* button:std::array<juce::TextButton*,4>{&file,&mode,&stop,&quickPlayer}){
@@ -156,11 +158,26 @@ public:
         for(std::size_t i=0;i<tabs.size();++i)tabs[i]->onClick=[this,i]{selectWorkflow(i);};
         audioPanel.onInventory=[this]{dispatchAudioIo("nativeAudioIoInventory");};
         audioPanel.onApply=[this](juce::var request){if(dispatchFile)dispatchFile(std::move(request));};
+        addChildComponent(project);
+        project.onChoice=[this](std::optional<ProjectIntent> expected){
+            if(!nativeActive())return;
+            file.grabKeyboardFocus();
+            if(!expected||!dispatchFile)return; // Cancel, Esc and [X] never submit.
+            if(native.readProjectIntent(expected->action)!=expected){
+                notice("Mixer changed. Review the project operation again.",true);return;
+            }
+            notice(expected->live?"Archiving current mixer. Preparing New Project.":"Preparing project operation.",false);
+            dispatchFile(expected->confirmedRequest());
+        };
         stop.onClick=[this]{if(onPanic)onPanic();};
         file.setTitle("ArSonMix — session and tools menu");
         file.onClick=[this]{
             if(!nativeActive()||!dispatchFile)return;
             auto menu=makeMixerSvgMenu();
+            auto projectMenu=makeMixerSvgMenu();
+            static constexpr const char* names[]={"New Project · empty mixer","New from I/O defaults","Reset I/O to defaults","Open session archive"};
+            for(int i=0;i<4;++i)projectMenu.addItem(9+i,names[i]);
+            menu.addSubMenu("Project",projectMenu);
             menu.addItem(1,"Open mixer (.smix)…");
             menu.addItem(2,"Save mixer (.smix)…");
             menu.addSeparator();menu.addSectionHeader("Native auxiliary tools");
@@ -169,7 +186,15 @@ public:
             menu.addSeparator();menu.addItem(7,"Compatibility Tools");
             menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&file),
                 [safe=juce::Component::SafePointer<NativeMixerHostSurface>(this)](int result){
-                    if(!safe||!safe->nativeActive()||!safe->dispatchFile||result<1||result>8)return;
+                    if(!safe||!safe->nativeActive()||!safe->dispatchFile||result<1||result>12)return;
+                    if(result>=9){
+                        const auto action=static_cast<ProjectAction>(result-9);
+                        if(auto intent=safe->native.readProjectIntent(action))safe->project.open(std::move(*intent));
+                        else safe->notice(action==ProjectAction::empty?"New Project is not ready. Finish current operations and try again.":
+                                          action==ProjectAction::archive?"Open the archive from an idle offline mixer.":
+                                          "This operation requires an eligible offline mixer and saved I/O defaults.",true);
+                        return;
+                    }
                     if(result==8){safe->native.showFxManager();return;}
                     if(result==7){safe->switchRenderer();return;}
                     if(result<=2){
@@ -214,7 +239,7 @@ public:
         file.setVisible(next);mode.setVisible(!next);quickPlayer.setVisible(next);stop.setVisible(true);
         for(auto* tab:workflowTabs())tab->setVisible(next);
         for(auto* c:captionButtons())c->setVisible(next);
-        if(!next){audioPanel.setVisible(false);native.closeRouting();native.closeFxManager();hideSoundPad();}
+        if(!next){project.dismiss();audioPanel.setVisible(false);native.closeRouting();native.closeFxManager();hideSoundPad();}
         selectWorkflow(next?0:currentWorkflow);
     }
     bool nativeActive()const{return initialized&&nativeSelected&&native.isShowing()&&native.bankShowing()&&!legacy.isShowing();}
@@ -297,6 +322,7 @@ public:
         native.setResponsiveBounds(area,geometry.dockWidth>0?
             std::optional<std::size_t>{geometry.mainBank}:std::nullopt);
         audioPanel.setBounds(area.withSizeKeepingCentre(juce::jmin(600,area.getWidth()),juce::jmin(410,area.getHeight())));
+        project.setBounds(area.withSizeKeepingCentre(juce::jmin(420,area.getWidth()),juce::jmin(176,area.getHeight())));
         ribbon.setBounds(area.withHeight(NativeMixerBank::workflowRibbonHeight));
         auto tools=ribbon.getLocalBounds().withTrimmedLeft(13).withTrimmedRight(12)
             .withY(mixerRibbonControlY).withHeight(mixerRibbonControlHeight);
@@ -384,6 +410,7 @@ private:
         dispatchFile(juce::var(request.release()));
     }
     NativeAudioIoPanel audioPanel;
+    NativeProjectPanel project;
     using Workflow=NativeWorkflowTab::Workflow;
     NativeWorkflowTab mixerTab{"Mixer",Workflow::mixer},playerTab{"Player",Workflow::player},fxTab{"FX Rack",Workflow::fx},
         routingTab{"Routing",Workflow::routing},scenesTab{"Scenes",Workflow::scenes},ioTab{"Audio I/O",Workflow::audioIo};
