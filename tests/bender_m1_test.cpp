@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#include "../engine/builtin_fx/bender/Core.h"
+#include <cstdio>
+#include <cstdlib>
+#include <vector>
+#include <chrono>
+#include <new>
+using arsonmix::bender::Core;using arsonmix::bender::Parameters;
+static bool rt=false;static unsigned allocs=0;
+void* operator new(std::size_t n){if(rt)++allocs;if(void* p=std::malloc(n))return p;throw std::bad_alloc();}
+void operator delete(void* p) noexcept {std::free(p);} void operator delete(void* p,std::size_t) noexcept {std::free(p);}
+static constexpr double pi=3.141592653589793;
+static double amplitude(const std::vector<float>& x,double hz,int start,int end,double rate){double a=0,b=0;for(int i=start;i<end;i++){double t=2*pi*hz*i/rate;a+=x[i]*std::cos(t);b+=x[i]*std::sin(t);}return 2*std::hypot(a,b)/(end-start);}
+static double estimate(const std::vector<float>& x,double target,int start,int end,double rate){double best=0,hz=0;for(int i=-80;i<=80;i++){double f=target*std::exp2(i/1200.);double a=amplitude(x,f,start,end,rate);if(a>best){best=a;hz=f;}}return 1200*std::log2(hz/target);}
+int main(int argc,char** argv){constexpr int rate=48000;int failures=0;Core core;
+    for(int f:{80,110,220,440})for(int st:{-12,-7,3,12}){
+        if(!core.prepare(rate)||!core.setParameters(Parameters{float(st),0,1,50,false}))return 2;
+        std::vector<float> x(rate);for(int i=0;i<rate;i++){double t=2*pi*f*i/rate;x[i]=float(.15*std::sin(t)+.07*std::sin(2*t)+.03*std::sin(3*t));}
+        std::vector<double> timing;timing.reserve(750);for(int i=0;i<rate;i+=64){auto a=std::chrono::steady_clock::now();rt=true;core.process(x.data()+i,64);rt=false;timing.push_back(std::chrono::duration<double,std::micro>(std::chrono::steady_clock::now()-a).count());}
+        std::sort(timing.begin(),timing.end());double target=f*std::exp2(st/12.);double cents=estimate(x,target,24000,48000,rate);double amp=amplitude(x,target,24000,48000,rate);bool pass=std::abs(cents)<=15&&amp>.01;failures+=!pass;
+        std::printf("pitch %d %+d: %.1f cents, amplitude %.4f, lock %.2f ms, p99 %.1f us, max %.1f us %s\n",f,st,cents,amp,core.firstLockSamples()/48.,timing[742],timing.back(),pass?"PASS":"FAIL");
+    }
+    // Spectral envelope proxy: vowel-like harmonic resonance centered at 800 Hz, fixed F0.
+    for(int st:{-12,0,12}){core.prepare(rate);core.setParameters(Parameters{0,float(st),1,50,false});std::vector<float> x(rate);
+        for(int i=0;i<rate;i++){double t=2*pi*100*i/rate;for(int k=1;k<=40;k++){double f=k*100.;x[i]+=float(.08*std::exp(-.5*std::pow((f-800)/240,2))*std::sin(k*t)+.004*std::sin(k*t)/k);}}
+        for(int i=0;i<rate;i+=64)core.process(x.data()+i,64);
+        double a=0,b=0;for(int k=1;k<=32;k++){double v=amplitude(x,k*100.,24000,48000,rate);a+=k*100*v*v;b+=v*v;}
+        double center=a/b,target=800*std::exp2(st/12.);double cents=estimate(x,100,24000,48000,rate);
+        bool pass=std::abs(center/target-1)<.12&&std::abs(cents)<=15;failures+=!pass;
+        std::printf("formant %+d: spectral centroid %.1f Hz, F0 error %.1f cents %s\n",st,center,cents,pass?"PASS":"FAIL");
+    }
+    // Exact neutral, partition invariance, finite silence, no allocations.
+    std::vector<float> input(48000),a,b;for(int i=0;i<48000;i++)input[i]=float(.12*std::sin(i*.023)+.02*std::sin(i*.241));a=b=input;core.prepare(rate);core.process(a.data(),int(a.size()));bool neutral=a==input;
+    core.prepare(rate);core.setParameters(Parameters{7,-3,1,50,false});core.process(a.data(),int(a.size()));core.prepare(rate);core.setParameters(Parameters{7,-3,1,50,false});for(int i=0;i<48000;i+=127)core.process(b.data()+i,std::min(127,48000-i));bool partition=a==b;
+    std::vector<float> z(48000);core.prepare(rate);core.setParameters(Parameters{12,12,1,50,false});core.process(z.data(),int(z.size()));bool silence=std::all_of(z.begin(),z.end(),[](float v){return v==0;});
+    std::printf("neutral %d partition %d silence %d allocation %u storage %zu transport %d\n",neutral,partition,silence,allocs,core.storageBytes(),core.latencySamples());failures+=!neutral+!partition+!silence+(allocs!=0);
+    for(int sr:{44100,48000,88200,96000}){
+        core.prepare(sr);core.setParameters(Parameters{0,0,1,50,true});std::vector<float> x(sr);
+        for(int i=0;i<sr;++i)x[i]=.15f*std::sin(float(2*pi*220*i/sr));
+        for(int i=0;i<sr;i+=64){rt=true;core.process(x.data()+i,std::min(64,sr-i));rt=false;}
+        double hz=440*std::exp2((50-69)/12.);double cents=estimate(x,hz,sr/2,sr,sr);
+        bool pass=std::abs(cents)<=15&&amplitude(x,hz,sr/2,sr,sr)>.01;failures+=!pass;std::printf("flatten rate %d: %.1f cents %s\n",sr,cents,pass?"PASS":"FAIL");
+    }
+    core.prepare(rate);core.setParameters(Parameters{7,0,1,50,false});std::vector<float> burst(4800);unsigned rnd=1234;
+    for(int i=480;i<1440;++i){rnd^=rnd<<13;rnd^=rnd>>17;rnd^=rnd<<5;burst[i]=.1f*(float(rnd>>8)/8388608.f-1);}
+    core.process(burst.data(),int(burst.size()));int onset=-1;double tail=0;
+    for(int i=0;i<int(burst.size());++i){if(onset<0&&std::abs(burst[i])>.001f)onset=i;if(i>=4320)tail+=burst[i]*burst[i];}
+    bool burstPass=onset>=480&&onset<720&&std::sqrt(tail/480)<.002;failures+=!burstPass;
+    std::printf("aperiodic onset %.3f ms after input, tail RMS %.6f %s\n",(onset-480)/48.,std::sqrt(tail/480),burstPass?"PASS":"FAIL");
+    core.prepare(rate);core.setParameters(Parameters{7,0,1,50,false});std::vector<float> sine(rate);for(int i=0;i<rate;++i)sine[i]=.15f*std::sin(float(2*pi*200*i/rate));
+    core.process(sine.data(),rate/2);const double shifted=amplitude(sine,200*std::exp2(7/12.),12000,24000,rate),original=amplitude(sine,200,12000,24000,rate);
+    core.setParameters(Parameters{7,0,0,50,false});core.process(sine.data()+rate/2,rate/2);
+    bool dry=true;for(int i=rate*3/4;i<rate;++i)dry&=sine[i]==.15f*std::sin(float(2*pi*200*i/rate));
+    bool leak=shifted>.01&&original/shifted<.03;failures+=!dry+!leak+(allocs!=0);
+    std::printf("original/target %.5f, settled dry exact %d, allocations %u %s\n",original/shifted,dry,allocs,leak&&dry?"PASS":"FAIL");
+    if(argc==3||argc==5){std::FILE* in=std::fopen(argv[1],"rb"),*out=std::fopen(argv[2],"wb");if(!in||!out)return 3;core.prepare(rate);core.setParameters(Parameters{argc==5?float(std::atof(argv[3])):7.f,argc==5?float(std::atof(argv[4])):4.f,1,50,false});float buf[64];std::size_t n;while((n=std::fread(buf,sizeof(float),64,in))!=0){core.process(buf,int(n));std::fwrite(buf,sizeof(float),n,out);}std::fclose(in);std::fclose(out);}
+    std::printf("pitch/contract failures %d\n",failures);return failures?1:0;
+}
