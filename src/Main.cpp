@@ -1049,6 +1049,9 @@ public:
         hotkeys_.setHandler([this](const armix::hotkey::Mapping& mapping) {
             fireNativeHotkey(mapping);
         });
+        hotkeys_.setGroupHandler([this](std::span<const armix::hotkey::Mapping> group) {
+            fireNativeHotkeyFxGroup(group);
+        });
         if(!updaterProbeMode_)soundPad_.restore(); // local pad bank, never autoplay
         restorePlayerLibrary(); // portable, local song paths only; NEVER autoplay on launch
         catalog_.onChanged = [this]
@@ -3822,6 +3825,36 @@ private:
         }
         hotkeyPollTimer_.sync();
         sendHotkeyRegistry(requestId,error);
+    }
+
+    void fireNativeHotkeyFxGroup(std::span<const armix::hotkey::Mapping> group) {
+        if(deviceApply_.busy()||nativeShowBusy_||studioBackupBusy_||
+           engine_.independentClockActive()||engine_.isGraphSwitchPending())return;
+        const auto plan=armix::hotkey::NativeHotkeyCommandPlan::dispatchFxGroup(
+            group,approvedNativeSnapshot(),mixerSessionId_);
+        const bool applied=plan&&engine_.bypassNativePowerGroup(
+            plan.epoch,plan.revision,plan.targets,plan.bypass);
+        // One CONTROL receipt; accepted-state snapshot still owns the display.
+        if(browser_.loaded) {
+            auto ack=std::make_unique<juce::DynamicObject>();
+            ack->setProperty("requestId","hotkey-fx-group-"+
+                juce::String(static_cast<juce::int64>(++firedHotkeySerial_)));
+            ack->setProperty("ok",applied);
+            ack->setProperty("targetCount",static_cast<int>(group.size()));
+            if(applied)ack->setProperty("bypassed",plan.bypass);
+            browser_.emitEventIfBrowserIsVisible("arMixHotkeyFxGroupAck",juce::var(ack.release()));
+        }
+        if(!applied) {
+            diagnostics_.record("NATIVE_FX_POWER_REJECTED",
+                "Shared shortcut: accepted session or at least one FX target changed");
+            return;
+        }
+        // Only a single accepted snapshot for the coordinated CONTROL edit.
+        synchronizeOpenImmerSIBPower();
+        diagnostics_.record("NATIVE_FX_POWER",
+            "Shared shortcut "+juce::String(static_cast<int>(plan.targets.size()))+
+            (plan.bypass?" FX BYPASS":" FX ENABLE"));
+        emitApprovedNativeSnapshot();
     }
 
     void fireNativeHotkey(const armix::hotkey::Mapping& mapping) {

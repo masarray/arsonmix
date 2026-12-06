@@ -22,6 +22,8 @@ on:
       - 'scripts/build_approved_native_gui.py'
       - 'CMakeLists.txt'
       - 'cmake/M9BetaQualification*.cmake'
+      - 'cmake/WebViewFullFxQualificationCache.cmake'
+      - 'tests/webview_full_fx_candidate_test.py'
       - 'src/NativeBuiltInFx.h'
       - 'tests/test_m9_beta_qualification.py'
       - 'scripts/verify_m9_mixer_gui.py'
@@ -72,6 +74,8 @@ on:
       - 'scripts/build_approved_native_gui.py'
       - 'CMakeLists.txt'
       - 'cmake/M9BetaQualification*.cmake'
+      - 'cmake/WebViewFullFxQualificationCache.cmake'
+      - 'tests/webview_full_fx_candidate_test.py'
       - 'src/NativeBuiltInFx.h'
       - 'tests/test_m9_beta_qualification.py'
       - 'scripts/verify_m9_mixer_gui.py'
@@ -114,6 +118,7 @@ jobs:
           node --test tests/license_distribution_contract.test.mjs
           python scripts/verify_embedded_legal.py --self-test
           python -m unittest discover -s scripts/tests -p test_windows_spatial_fx_packaging.py -v
+          python tests/webview_full_fx_candidate_test.py -v
           python -m unittest discover -s scripts/tests -p test_immersib_approved_pcm_sources.py -v
           python scripts/verify_immersib_approved_pcm_sources.py
           node --check web/approved-native-legal.js
