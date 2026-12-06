@@ -5,6 +5,8 @@ on:
       - 'engine/builtin_fx/optic/**'
       - 'engine/builtin_fx/OpticProcessor.h'
       - 'tests/optic_native_core_test.cpp'
+      - 'tests/optic_field_packaging_test.py'
+      - 'scripts/verify_windows_spatial_fx_packaging.py'
       - 'tests/optic_native/**'
       - 'tests/optic_candidate_test.cpp'
       - 'tests/optic_wave_test.cpp'
@@ -32,6 +34,7 @@ jobs:
           persist-credentials: false
       - run: g++ -std=c++17 -O2 -Wall -Wextra tests/optic_candidate_test.cpp -o /tmp/optic-test
       - run: /tmp/optic-test
+      - run: python3 tests/optic_field_packaging_test.py
       - run: g++ -std=c++17 -O2 -Wall -Wextra -Werror tests/optic_formant_test.cpp -o /tmp/optic-formant && /tmp/optic-formant
       - run: g++ -std=c++17 -O2 -Wall -Wextra -Werror tests/optic_wave_test.cpp -o /tmp/optic-wave
       - run: /tmp/optic-wave

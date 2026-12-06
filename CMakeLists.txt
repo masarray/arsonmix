@@ -1,9 +1,16 @@
 cmake_minimum_required(VERSION 3.22)
 project(ARMixConsole VERSION 0.5.0 LANGUAGES C CXX)
 option(ARMIX_NATIVE_ANTIVALS_CANDIDATE "Opt-in AntiVals M8 native owner audition; not public distribution" OFF)
-# Private OPTIC FIELD: opt in explicitly so existing fixed-inventory
-# portable/public profiles and other native FX are not changed.
-option(ARMIX_NATIVE_OPTIC_CANDIDATE "Enable private OPTIC native FIELD audition" OFF)
+# The authenticated FIELD lane is the explicit private audition opt-in.
+# Fixed-inventory and public profiles have no FIELD_PREVIEW and stay unchanged.
+if("$ENV{FIELD_PREVIEW}" STREQUAL "true")
+  option(ARMIX_NATIVE_OPTIC_CANDIDATE "Enable OPTIC in private FIELD" ON)
+  if(NOT ARMIX_NATIVE_OPTIC_CANDIDATE)
+    message(FATAL_ERROR "FIELD requires OPTIC native candidate")
+  endif()
+else()
+  option(ARMIX_NATIVE_OPTIC_CANDIDATE "Enable private OPTIC native FIELD audition" OFF)
+endif()
 if(ARMIX_NATIVE_OPTIC_CANDIDATE)
   add_compile_definitions(ARMIX_NATIVE_OPTIC_CANDIDATE=1)
 endif()

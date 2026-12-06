@@ -138,6 +138,30 @@ def require_rappson_product(cache: bytes, executable: bytes, fonts: tuple[bytes,
             raise ValueError(f"RAPPSON_FIELD_FONT_MISSING:{path.name}")
 
 
+OPTIC_FLAG = "ARMIX_NATIVE_OPTIC_CANDIDATE"
+OPTIC_MARKERS = (b"armix.builtin.optic.v1", b"NATIVE_OPTIC_PREPARE_EXCEPTION",
+                 b"Saved OPTIC state rejected; graph unchanged")
+
+
+def require_optic_field(cache: bytes, executable: bytes, required: bool) -> bool:
+    lines = cache.decode("utf-8-sig", errors="strict").splitlines()
+    matches = [line for line in lines if line.startswith(OPTIC_FLAG + ":")]
+    enabled = matches == [f"{OPTIC_FLAG}:BOOL=ON"]
+    if not enabled and matches not in ([], [f"{OPTIC_FLAG}:BOOL=OFF"]):
+        raise ValueError("OPTIC_CONFIG_AMBIGUOUS")
+    if required and not enabled:
+        raise ValueError("OPTIC_FIELD_FEATURE_DISABLED")
+    if enabled:
+        if len(executable) < 4 * 1024 * 1024 or not executable.startswith(b"MZ"):
+            raise ValueError("OPTIC_FIELD_NOT_GUI_EXE")
+        for marker in OPTIC_MARKERS:
+            if marker not in executable:
+                raise ValueError(f"OPTIC_FIELD_CATALOG_MISSING:{marker.decode()}")
+    elif any(marker in executable for marker in OPTIC_MARKERS):
+        raise ValueError("OPTIC_NATIVE_CATALOG_WITHOUT_CONFIGURED_FEATURE")
+    return enabled
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build-dir", type=Path, required=True)
@@ -159,6 +183,8 @@ def main(argv: list[str] | None = None) -> int:
                 print("RAPPSON_NATIVE_FIELD_BINARY_PASS catalog=armix.builtin.rappson.v1 fonts=Inter,Doto")
         elif any(marker in executable for marker in RAPPSON_MARKERS[1:]):
             raise ValueError("RAPPSON_NATIVE_CATALOG_WITHOUT_CONFIGURED_FEATURE")
+        if require_optic_field(cache, executable, os.environ.get("FIELD_PREVIEW") == "true"):
+            print("OPTIC_NATIVE_BINARY_PASS catalog=armix.builtin.optic.v1")
         if args.webview_full_fx_receipt:
             effects = require_webview_full_fx(cache, executable)
             args.webview_full_fx_receipt.write_text(json.dumps({
