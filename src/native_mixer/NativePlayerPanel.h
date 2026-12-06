@@ -55,6 +55,14 @@ public:
         panelTab(tracksTab,true);
         options.onClick=[this]{more=!more;resized();repaint();};
         addAndMakeVisible(sets);addAndMakeVisible(setName);addAndMakeVisible(volume);addAndMakeVisible(seek);addAndMakeVisible(fade);
+        addAndMakeVisible(search);search.setTitle("Search music");
+        search.setInputRestrictions(120);
+        search.setTextToShowWhenEmpty("Search music",juce::Colour(0xffa8bbc4));
+        search.setColour(juce::TextEditor::textColourId,juce::Colour(0xffe9f1f3));
+        search.setColour(juce::TextEditor::backgroundColourId,juce::Colour(0xff18262c));
+        search.setColour(juce::TextEditor::outlineColourId,juce::Colour(0xff567477));
+        search.onTextChange=[this]{refreshList();};
+        search.onEscapeKey=[this]{if(search.getText().isNotEmpty())search.clear();};
         setName.setInputRestrictions(64);setName.setColour(juce::TextEditor::backgroundColourId,juce::Colour(0xff11191d));setName.setColour(juce::TextEditor::textColourId,juce::Colour(0xffdce7eb));
         for(auto* s:{&volume,&seek}){s->setSliderStyle(juce::Slider::LinearHorizontal);s->setTextBoxStyle(juce::Slider::NoTextBox,false,0,0);}
         volume.setRange(0.,100.,1.);seek.setRange(0.,1.,.01);
@@ -84,8 +92,8 @@ public:
     void receive(const juce::String& event,const juce::var& v){
         if(event=="arMixPlayerCatalogue"){catalogue=v.getProperty("rows",{});if(mode==2)refreshList();return;}
         if(event=="arMixPlayerActivity"){activity=v;repaint();return;}
-        if(event=="arMixPlayerMediaReset"){media.clear();list.repaint();return;}
-        if(event=="arMixPlayerMedia"){const auto rows=v.getProperty("rows",{});if(auto* a=rows.getArray())for(const auto& row:*a)if(row.getProperty("catalogId",{}).isInt())media[int(row.getProperty("catalogId",0))]=row;list.repaint();return;}
+        if(event=="arMixPlayerMediaReset"){media.clear();if(filtering)refreshList();else list.repaint();return;}
+        if(event=="arMixPlayerMedia"){const auto rows=v.getProperty("rows",{});if(auto* a=rows.getArray())for(const auto& row:*a)if(row.getProperty("catalogId",{}).isInt())media[int(row.getProperty("catalogId",0))]=row;if(filtering)refreshList();else list.repaint();return;}
         if(event!="arMixPlayerState"||v.getProperty("schema",{})!=juce::var("arsonmix.player.v1"))return;
         const auto oldSet=state.getProperty("activeSetlist",{});state=v;
         const auto t=v.getProperty("tracks",{}),q=v.getProperty("queue",{}),s=v.getProperty("setlists",{});
@@ -99,7 +107,7 @@ public:
         sets.setSelectedId(int(v.getProperty("activeSetlist",-1))+1,juce::dontSendNotification);
         if(changed)refreshList();else list.repaint();sync();repaint();
     }
-    void reset(){state=tracks=queue=catalogue=activity=setRows=juce::var{};seekGeneration.clear();media.clear();volumeDragging=false;sets.clear(juce::dontSendNotification);setName.clear();refreshList();sync();}
+    void reset(){state=tracks=queue=catalogue=activity=setRows=juce::var{};seekGeneration.clear();media.clear();volumeDragging=false;sets.clear(juce::dontSendNotification);setName.clear();search.setText({},false);more=false;resized();refreshList();sync();}
     void resized()override{
         const int center=getWidth()/2;
         const int transportY=y(245);
@@ -124,6 +132,7 @@ public:
         const auto cue=band(383,435);
         for(auto* b:{&cueIn,&cueOut,&cueGo,&cueClear,&output})b->setVisible(more);
         for(auto* v:std::array<juce::Component*,4>{&volume,&fade,&setName,&setApply})v->setVisible(more);
+        search.setVisible(!more);search.setBounds(13,collection+75,getWidth()-26,34);
         if(more){
             split(cue.withHeight(24),{&cueIn,&cueOut,&cueGo,&cueClear,&output});
             auto row=cue.withTrimmedTop(25).withHeight(22);volume.setBounds(row.removeFromLeft(row.getWidth()-95));fade.setBounds(row);
@@ -210,14 +219,41 @@ private:
         const auto t=int(std::min(seconds,359999.));
         return juce::String(t/60).paddedLeft('0',2)+":"+juce::String(t%60).paddedLeft('0',2);
     }
-    juce::ComboBox sets,fade;juce::TextEditor setName;juce::Slider volume,seek;juce::var state,tracks,queue,catalogue,activity,setRows;int mode=0;juce::String seekGeneration;std::map<int,juce::var> media;bool volumeDragging=false,updatingControls=false;juce::uint32 lastVolumeDispatch=0;
+    juce::ComboBox sets,fade;juce::TextEditor setName,search;
+    std::vector<int> filteredRows;bool filtering=false;juce::Slider volume,seek;juce::var state,tracks,queue,catalogue,activity,setRows;int mode=0;juce::String seekGeneration;std::map<int,juce::var> media;bool volumeDragging=false,updatingControls=false;juce::uint32 lastVolumeDispatch=0;
     static void split(juce::Rectangle<int> a,std::initializer_list<juce::Component*> controls){int n=int(controls.size());for(auto* c:controls)c->setBounds(a.removeFromLeft(a.getWidth()/n--).reduced(2));}
     juce::var transport()const{return state.getProperty("transport",{});}
     const juce::var& items()const{return mode==0?tracks:mode==1?queue:catalogue;}
     juce::var item(int row)const{const auto& a=items();return a.isArray()&&row>=0&&row<a.size()?a[row]:juce::var{};}
     void send(const char* action,const juce::var& value={}){if(dispatch){auto q=auxiliaryCommand(action);q.getDynamicObject()->setProperty("value",value);dispatch(q);}}
     void view(int v){mode=v;panelTab(tracksTab,v==0);panelTab(queueTab,v==1);panelTab(catalogueTab,v==2);refreshList();}
-    void refreshList(){list.updateContent();list.repaint();if(mode==0)list.selectRow(int(state.getProperty("selected",-1)),false,true);}
+    // The visual index can change when filtering; commands retain the
+    // accepted source index, never the index shown in the search results.
+    int sourceRow(int visible)const{
+        if(visible<0)return -1;
+        if(!filtering)return visible<items().size()?visible:-1;
+        return visible<int(filteredRows.size())?filteredRows[std::size_t(visible)]:-1;
+    }
+    juce::String searchableTitle(const juce::var& v)const{
+        auto title=v.getProperty("title","").toString();
+        if(const auto it=media.find(int(v.getProperty("catalogId",-1)));it!=media.end()){
+            title=it->second.getProperty("title",title).toString();
+            const auto artist=it->second.getProperty("artist","").toString();
+            if(artist.isNotEmpty())title+=" · "+artist;
+        }
+        return title;
+    }
+    void refreshList(){
+        const auto q=search.getText().trim();filtering=q.isNotEmpty();filteredRows.clear();
+        const auto* rows=items().getArray();
+        if(filtering&&rows)for(int i=0;i<rows->size();++i)
+            if(searchableTitle((*rows)[i]).containsIgnoreCase(q))filteredRows.push_back(i);
+        list.updateContent();list.repaint();
+        if(mode!=0){list.deselectAllRows();return;}
+        int selected=int(state.getProperty("selected",-1));
+        if(filtering){const auto it=std::find(filteredRows.begin(),filteredRows.end(),selected);selected=it==filteredRows.end()?-1:int(it-filteredRows.begin());}
+        if(selected<0)list.deselectAllRows();else list.selectRow(selected,false,true);
+    }
     void sync(){juce::ScopedValueSetter<bool> guard(updatingControls,true);const auto t=transport();const bool ready=state.isObject(),has=tracks.isArray()&&tracks.size()>0,pending=int(state.getProperty("pending",-1))>=0;
         const auto phase=t.getProperty("state","EMPTY").toString();
         play.showPause(phase=="PLAYING");play.setEnabled(ready&&((has&&!pending)||phase=="PLAYING"));pause.setEnabled(ready&&phase=="PLAYING");stop.setEnabled(ready);next.setEnabled(has&&!pending);previous.setEnabled(!pending&&int(state.getProperty("current",-1))>0);
@@ -229,22 +265,27 @@ private:
         if(seekGeneration.isEmpty()&&!seek.isMouseButtonDown()){seek.setRange(0.,juce::jmax(.01,duration),.01);seek.setValue(double(t.getProperty("currentSeconds",0)),juce::dontSendNotification);}
         volume.setEnabled(ready);if(!volumeDragging&&!volume.isMouseButtonDown())volume.setValue(double(t.getProperty("volumePercent",50)),juce::dontSendNotification);
     }
-    int getNumRows()override{return items().isArray()?items().size():0;}
-    void paintListBoxItem(int row,juce::Graphics& g,int w,int h,bool selected)override{
-        const auto v=item(row);if(!v.isObject())return;
+    int getNumRows()override{return filtering?int(filteredRows.size()):items().size();}
+    void paintListBoxItem(int shown,juce::Graphics& g,int w,int h,bool selected)override{
+        const int row=sourceRow(shown);const auto v=item(row);if(!v.isObject())return;
         const bool current=mode==0&&row==int(state.getProperty("current",-1));
         g.fillAll(juce::Colour(current?0xff254750:selected?0xff35454d:row%2?0xff222b30:0xff293237));g.setColour(juce::Colour(current?0xff9de1e8:0xffdce7eb));g.setFont(juce::FontOptions(11.f));
-        auto title=v.getProperty("title","").toString();const auto it=media.find(int(v.getProperty("catalogId",-1)));if(it!=media.end()){const auto artist=it->second.getProperty("artist","").toString();title=it->second.getProperty("title",title).toString();if(artist.isNotEmpty())title+=" · "+artist;}if(bool(v.getProperty("missing",false)))title+=" · MISSING";
+        auto title=searchableTitle(v);
+        if(bool(v.getProperty("missing",false)))title+=" · MISSING";
         g.drawText(juce::String(row+1),6,0,25,h,juce::Justification::centredLeft,true);g.drawText(title,33,0,juce::jmax(0,w-39),h,juce::Justification::centredLeft,true);
     }
-    void listBoxItemClicked(int row,const juce::MouseEvent&)override{if(mode==0&&item(row).isObject())send("playerSelect",row);}
-    void listBoxItemDoubleClicked(int row,const juce::MouseEvent&)override{if(mode==0&&item(row).isObject()&&!bool(item(row).getProperty("missing",false)))send("playerPlayNow",row);}
+    void listBoxItemClicked(int visible,const juce::MouseEvent&)override{
+        const int row=sourceRow(visible);if(mode==0&&item(row).isObject())send("playerSelect",row);
+    }
+    void listBoxItemDoubleClicked(int visible,const juce::MouseEvent&)override{
+        const int row=sourceRow(visible);if(mode==0&&item(row).isObject()&&!bool(item(row).getProperty("missing",false)))send("playerPlayNow",row);
+    }
     void showActions(){
-        const int row=list.getSelectedRow(),set=int(state.getProperty("activeSetlist",-1)),revision=int(state.getProperty("queueRevision",-1)),v=mode;
+        const int row=sourceRow(list.getSelectedRow()),set=int(state.getProperty("activeSetlist",-1)),revision=int(state.getProperty("queueRevision",-1)),v=mode;
         const auto chosen=item(row),previous=items();juce::PopupMenu menu;
         menu.addItem(1,"New setlist");menu.addItem(2,"Delete current setlist (confirm)",setRows.size()>1);menu.addItem(3,"Undo remove",bool(state.getProperty("canUndoRemove",false)));
-        menu.addSeparator();if(v==0){menu.addItem(4,"Play now",chosen.isObject()&&!bool(chosen.getProperty("missing",false)));menu.addItem(5,"Play next",chosen.isObject());menu.addItem(6,"Add to queue",chosen.isObject());menu.addItem(7,"Move earlier",row>0);menu.addItem(8,"Move later",row>=0&&row+1<getNumRows());menu.addItem(9,"Remove song (confirm)",chosen.isObject());menu.addItem(10,"Locate missing file",chosen.isObject()&&bool(chosen.getProperty("missing",false)));menu.addItem(11,"Toggle favorite",chosen.getProperty("catalogId",{}).isInt());}
-        if(v==1){menu.addItem(12,"Remove queue entry",chosen.isObject());menu.addItem(13,"Move earlier",row>0);menu.addItem(14,"Move later",row>=0&&row+1<getNumRows());}
+        menu.addSeparator();if(v==0){menu.addItem(4,"Play now",chosen.isObject()&&!bool(chosen.getProperty("missing",false)));menu.addItem(5,"Play next",chosen.isObject());menu.addItem(6,"Add to queue",chosen.isObject());menu.addItem(7,"Move earlier",row>0);menu.addItem(8,"Move later",row>=0&&row+1<items().size());menu.addItem(9,"Remove song (confirm)",chosen.isObject());menu.addItem(10,"Locate missing file",chosen.isObject()&&bool(chosen.getProperty("missing",false)));menu.addItem(11,"Toggle favorite",chosen.getProperty("catalogId",{}).isInt());}
+        if(v==1){menu.addItem(12,"Remove queue entry",chosen.isObject());menu.addItem(13,"Move earlier",row>0);menu.addItem(14,"Move later",row>=0&&row+1<items().size());}
         if(v==2)menu.addItem(15,"Add to current setlist",chosen.getProperty("catalogId",{}).isInt());
         menu.addSeparator();menu.addItem(16,"Repeat one");menu.addItem(17,"Repeat all");menu.addItem(18,"Stop after song");menu.addItem(19,"Clear history");menu.addItem(23,"Refresh media metadata");if(v==0&&chosen.getProperty("catalogId",{}).isInt()){menu.addItem(20,"After track: follow setlist");menu.addItem(21,"After track: stop");menu.addItem(22,"After track: continue");}
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&edit),[safe=juce::Component::SafePointer<NativePlayerPanel>(this),row,set,revision,v,chosen,previous](int n){

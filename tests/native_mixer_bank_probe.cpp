@@ -119,6 +119,25 @@ int runBankProbe(int argc,char** argv){
             controls->onClick();
         }
         player.setSize(410,760);
+        player.receive("arMixPlayerState",juce::JSON::parse(R"JSON({"schema":"arsonmix.player.v1","activeSetlist":0,"selected":1,"tracks":[{"id":11,"title":"First"},{"id":12,"title":"Second"}],"transport":{"state":"STOPPED"}})JSON"));
+        auto* filter=static_cast<juce::TextEditor*>(nullptr);
+        auto* collection=static_cast<juce::ListBox*>(nullptr);
+        for(auto* n:player.getChildren()){
+            if(n->getTitle()=="Search music")filter=dynamic_cast<juce::TextEditor*>(n);
+            if(auto* list=dynamic_cast<juce::ListBox*>(n))collection=list;
+        }
+        check(filter&&collection&&collection->getModel(),"real Player search and collection controls");
+        auto request=juce::var{};player.dispatch=[&](const auto& v){request=v;};
+        filter->setText("second",false);filter->onTextChange();
+        check(collection->getModel()->getNumRows()==1,"search only shows matching track");
+        {
+            const auto time=juce::Time::getCurrentTime();const juce::Point<float> pt{1,1};
+            const juce::MouseEvent event(juce::Desktop::getInstance().getMainMouseSource(),pt,{},0,0,0,0,0,collection,collection,time,pt,time,2,false);
+            collection->getModel()->listBoxItemDoubleClicked(0,event);
+        }
+        check(request.getProperty("action",{})==juce::var("playerPlayNow")&&int(request.getProperty("value",{}))==1,
+              "first filtered row still plays exact canonical track");
+        filter->setText("",false);filter->onTextChange();
         NativeSoundPadPanel pad(artwork);pad.setSize(460,450);
         auto state=juce::JSON::parse(R"JSON({"epoch":"9007199254740993","pads":[{"id":0,"generation":"9007199254740995","ready":true,"loaded":true}]})JSON");
         const auto trigger=soundPadTriggerRequest(state,0);
