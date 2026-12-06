@@ -254,7 +254,7 @@ private:
     void init(Button& b,juce::String label,std::function<void()> fn){addAndMakeVisible(b);b.setButtonText(label);b.setColour(Button::textColourOffId,multiband_v41::colour(0xb7c3c8));b.setColour(Button::textColourOnId,multiband_v41::colour(0xa7e1d4));b.onClick=std::move(fn);}
     static void unavailable(Button& b,const char* why){b.setEnabled(false);b.setTooltip(why);}
     void initNumber(Number& n){addAndMakeVisible(n);n.setFont(juce::Font(juce::FontOptions(14.f)));n.setJustificationType(juce::Justification::centred);n.setColour(juce::Label::textColourId,multiband_v41::colour(0xe8eded));n.setEditable(false,true,false);n.start=[this]{beginGesture();};n.end=[this]{endGesture();};}
-    void initSlider(juce::Slider& s,int mode){addAndMakeVisible(s);s.setSliderStyle(juce::Slider::LinearVertical);s.setTextBoxStyle(juce::Slider::NoTextBox,false,0,0);s.setRange(0.,1.,.0001);s.setSliderSnapsToMousePosition(false);s.setScrollWheelEnabled(false);s.setMouseDragSensitivity(150);s.getProperties().set("mode",mode);s.setWantsKeyboardFocus(true);s.onDragStart=[this]{beginGesture();};s.onDragEnd=[this]{endGesture();};}
+    void initSlider(juce::Slider& s,int mode){s.getProperties().set("mode",mode);addAndMakeVisible(s);s.setSliderStyle(juce::Slider::LinearVertical);s.setTextBoxStyle(juce::Slider::NoTextBox,false,0,0);s.setRange(0.,1.,.0001);s.setSliderSnapsToMousePosition(false);s.setScrollWheelEnabled(false);s.setMouseDragSensitivity(150);s.setWantsKeyboardFocus(true);s.onDragStart=[this]{beginGesture();};s.onDragEnd=[this]{endGesture();};}
     void place(juce::Component& c,R r,bool visible=true){c.setBounds(r);c.setVisible(visible);}
     void layout(){
         const bool all=vm_.editor()==Editor::allBands,ex=vm_.editor()==Editor::expert,lim=limiter(),normal=!all&&!ex;
@@ -267,7 +267,7 @@ private:
             for(std::size_t j=0;j<3;++j)place(quick_[i*3+j],{qx+74,332+32*int(j),116,25},all);}
         place(all_,{740,241,94,19});place(link_,{740,264,94,20});place(clearSolo_,{818,12,94,24},settings_.soloMask!=0);
         place(stage_,{lim?458:390,307,lim?75:69,23},normal);place(back_,{713,307,116,23},ex||lim);
-        place(threshold_,{143,323,30,149},!all);place(thresholdValue_,{29,345,102,30},!all);place(reset_,{29,451,100,15},!all);
+        place(threshold_,{136,323,44,149},!all);place(thresholdValue_,{29,345,102,30},!all);place(reset_,{29,451,100,15},!all);
         for(std::size_t i=0;i<6;++i){const int center=lim?317+116*int(i):310+94*int(i);const bool show=normal&&(!lim||i<5);
             place(sliders_[i],{center-13,334,26,94},show);place(values_[i],{center-44,441,88,21},show);}
         place(knee_,{270,360,132,28},ex);place(exDetector_,{412,360,132,28},ex);place(stereoLink_,{554,360,132,28},ex);place(exRelease_,{696,421,132,28},ex);
