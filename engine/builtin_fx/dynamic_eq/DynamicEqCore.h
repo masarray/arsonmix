@@ -23,6 +23,8 @@ struct Band {
     Detector detector=Detector::internal;
     double frequency=1000., gain=0., q=1., range=-6., threshold=-24.;
     double attackMs=12., releaseMs=140.;
+    // Distinguish an empty slot from a bypassed, editable band.
+    bool present=false;
 };
 inline bool gainShape(Shape s) noexcept {
     return s==Shape::bell||s==Shape::lowShelf||s==Shape::highShelf;
@@ -37,10 +39,22 @@ struct BandReadback {
     ResponseCoefficients response{};
     double detectorPower=0.;
 };
+struct MonitorSettings {
+    double amount=1.,outputDb=0.;
+    bool delta=false;
+    int solo=-1;
+};
+struct PreparedMonitor {
+    MonitorSettings settings{};
+    double linearGain=1.;
+};
 struct Snapshot {
     std::array<BandReadback,bandCount> bands{};
     bool fxEnabled=true, externalAvailable=false;
     double fxWet=1.,sampleRate=0.;
+    MonitorSettings monitor{};
+    double amount=1.,outputLinear=1.,deltaWet=0.,soloWet=0.;
+    ResponseCoefficients soloResponse{};
 };
 class Core;
 class PreparedBand {
@@ -125,6 +139,19 @@ inline double clean(float v) noexcept {
 inline float output(double v) noexcept {
     return std::isfinite(v)?static_cast<float>(std::clamp(v,-numericalCeiling,numericalCeiling)):0.f;
 }
+template<class Factor>
+inline Mix audioMix(Shape shape,double g,double k,double db,Factor factor) noexcept {
+        if(!gainShape(shape)) {
+            if(shape==Shape::highPass)return {g,k,1.,-k,-1.};
+            if(shape==Shape::lowPass)return {g,k,0.,0.,1.};
+            return {g,k,1.,-k,0.};
+        }
+        const double a=db==0.?1.:factor(db),a2=a*a;
+        if(shape==Shape::bell){const double kb=k/a;return {g,kb,1.,kb*(a2-1.),0.};}
+        const double root=db==0.?1.:factor(db*.5);
+        if(shape==Shape::lowShelf)return {g/root,k,1.,k*(a-1.),a2-1.};
+        return {g*root,k,a2,k*(1.-a)*a,1.-a2};
+    }
 } // namespace detail
 
 // Unpublished prepare / CONTROL-only prepareBand / exclusive AUDIO-only apply,
@@ -151,7 +178,7 @@ public:
            !valid(b.threshold,-80.,0.)||!valid(b.attackMs,.1,200.)||
            !valid(b.releaseMs,5.,2000.))return false;
         PreparedBand p;
-        p.settings_=b;p.index_=index;p.rate_=rate;
+        p.settings_=b;p.settings_.present=b.present||b.enabled;p.index_=index;p.rate_=rate;
         // Preserve requested frequency in canonical state. Effective response
         // is clamped below Nyquist (also keeps prewarp well conditioned).
         p.g_=std::tan(pi*std::min(b.frequency,rate*.45)/rate);
@@ -169,11 +196,19 @@ public:
         p.saturationPower_=std::pow(10.,(b.threshold+9.)/10.);
         result=p;return true;
     }
+    static bool prepareMonitor(const MonitorSettings& v,PreparedMonitor& out) noexcept {
+        if(!std::isfinite(v.amount)||v.amount<0.||v.amount>2.||
+           !std::isfinite(v.outputDb)||v.outputDb< -18.||v.outputDb>18.||
+           v.solo< -1||v.solo>=static_cast<int>(bandCount))return false;
+        out={v,std::pow(10.,v.outputDb/20.)};return true;
+    }
     bool prepare(double rate) noexcept {
         if(!validRate(rate))return false;
         rate_=rate;active_=externalMask_=0;phase_=0;slots_={};
         quantum_=controlQuantum(rate);
         fx_={1.,1.,0.,0};externalAvailable_=false;
+        monitor_={};amount_={1.,1.,0.,0};trim_={1.,1.,0.,0};
+        delta_={};solo_={};soloKernel_={};soloL_={};soloR_={};
         fade_=std::max(1u,static_cast<unsigned>(rate*.005));
         paramPole_=std::exp(-1000.*quantum_/(rate*5.));
         for(std::size_t i=0;i<factors_.size();++i)
@@ -209,9 +244,17 @@ public:
         s.wet.aim(s.settings.enabled?1.:0.,fade_);
         return true;
     }
+    // CONTROL prepares the linear gain, AUDIO applies a bounded transition.
+    void applyMonitor(const PreparedMonitor& p) noexcept {
+        if(rate_==0.)return;
+        monitor_=p.settings;amount_.aim(monitor_.amount,fade_);
+        trim_.aim(p.linearGain,fade_);delta_.aim(monitor_.delta?1.:0.,fade_);
+        if(monitor_.solo<0)solo_.aim(0.,fade_);
+    }
     void setFxEnabled(bool enabled) noexcept {
         if(rate_==0.)return;
         if(enabled&&fx_.value==0.&&fx_.target==0.) {
+            soloL_={};soloR_={};solo_={};
             auto mask=active_;
             while(mask){const auto j=std::countr_zero(mask);mask&=mask-1;
                 auto& s=slots_[j];s.audioL={};s.audioR={};clearDetector(s);
@@ -236,7 +279,8 @@ public:
             }
         }
         const bool useExternal=externalAvailable_&&(externalMask_&active_);
-        if(!active_){
+        const bool monitorActive=!monitorNeutral();
+        if(!active_&&!monitorActive){
             fx_.advanceBy(frames);
             advancePhase(frames);
             return;
@@ -291,10 +335,36 @@ public:
                 if(badL)l=dryL;
                 if(badR)r=dryR;
             }
+            if(monitorActive){
+                if(phase_==0){
+                    const bool valid=monitor_.solo>=0&&slots_[static_cast<std::size_t>(monitor_.solo)].settings.present;
+                    if(valid){
+                        const auto slot=static_cast<std::size_t>(monitor_.solo);
+                        const auto& b=slots_[slot];
+                        const bool running=(active_&(std::uint32_t{1}<<slot))!=0;
+                        const double g=running?b.g:b.targetG,k=running?b.k:b.targetK;
+                        const detail::Mix mix{g,k,0.,k,0.};
+                        if(solo_.value==0.&&solo_.target==0.){
+                            soloKernel_.reset(mix);soloL_={};soloR_={};
+                        }else soloKernel_.aim(mix,quantum_);
+                        solo_.aim(1.,fade_);
+                    }else solo_.aim(0.,fade_);
+                }
+                amount_.advance();trim_.advance();delta_.advance();solo_.advance();
+                // EQ amount is wet/dry intensity; Delta auditions the correction.
+                l=dryL*(1.-delta_.value)+amount_.value*(l-dryL);
+                r=dryR*(1.-delta_.value)+amount_.value*(r-dryR);
+                if(solo_.value!=0.||solo_.target!=0.){
+                    soloKernel_.advance();
+                    l+=solo_.value*(soloL_.run(dryL,soloKernel_)-l);
+                    r+=solo_.value*(soloR_.run(dryR,soloKernel_)-r);
+                }
+                l*=trim_.value;r*=trim_.value;
+            }
             left[i]=detail::output(fx_.value==1.?l:dryL+fx_.value*(l-dryL));
             right[i]=detail::output(fx_.value==1.?r:dryR+fx_.value*(r-dryR));
             if(++phase_==quantum_)phase_=0;
-            if(!active_){
+            if(!active_&&!monitorActive){
                 const auto remaining=frames-i-1;
                 fx_.advanceBy(remaining);advancePhase(remaining);return;
             }
@@ -303,6 +373,8 @@ public:
     Snapshot snapshot() const noexcept {
         Snapshot s{};s.fxEnabled=fx_.target!=0.;s.fxWet=fx_.value;
         s.externalAvailable=externalAvailable_;s.sampleRate=rate_;
+        s.monitor=monitor_;s.amount=amount_.value;s.outputLinear=trim_.value;
+        s.deltaWet=delta_.value;s.soloWet=solo_.value;s.soloResponse=soloKernel_.c;
         for(std::size_t i=0;i<bandCount;++i) {
             const auto& b=slots_[i];
             s.bands[i]={b.settings,fx_.value!=0.?b.dyn:0.,b.wet.value,
@@ -327,7 +399,13 @@ private:
     void advancePhase(std::size_t frames) noexcept {
         phase_=static_cast<unsigned>((phase_+frames%quantum_)%quantum_);
     }
+    bool monitorNeutral() const noexcept {
+        return monitor_.solo<0&&solo_.value==0.&&solo_.target==0.&&
+               amount_.value==1.&&amount_.target==1.&&trim_.value==1.&&trim_.target==1.&&
+               delta_.value==0.&&delta_.target==0.;
+    }
     void advanceBypassed(std::size_t frames) noexcept {
+        amount_.advanceBy(frames);trim_.advanceBy(frames);delta_.advanceBy(frames);solo_.advanceBy(frames);
         auto mask=active_;
         while(mask){const auto j=std::countr_zero(mask);mask&=mask-1;
             auto& s=slots_[j];s.wet.advanceBy(frames);
@@ -345,16 +423,7 @@ private:
         return factors_[i]+(x-i)*(factors_[i+1]-factors_[i]);
     }
     detail::Mix audioMix(Shape shape,double g,double k,double db) const noexcept {
-        if(!gainShape(shape)) {
-            if(shape==Shape::highPass)return {g,k,1.,-k,-1.};
-            if(shape==Shape::lowPass)return {g,k,0.,0.,1.};
-            return {g,k,1.,-k,0.};
-        }
-        const double a=db==0.?1.:factor(db),a2=a*a;
-        if(shape==Shape::bell){const double kb=k/a;return {g,kb,1.,kb*(a2-1.),0.};}
-        const double root=db==0.?1.:factor(db*.5);
-        if(shape==Shape::lowShelf)return {g/root,k,1.,k*(a-1.),a2-1.};
-        return {g*root,k,a2,k*(1.-a)*a,1.-a2};
+        return detail::audioMix(shape,g,k,db,[this](double v){return factor(v);});
     }
     static detail::Mix detectorMix(Shape shape,double g,double k) noexcept {
         // Shelf detector is monotonic regardless of audio shelf Q.
@@ -401,5 +470,9 @@ private:
     std::uint32_t active_=0,externalMask_=0;
     detail::WetRamp fx_{1.,1.,0.,0};
     bool externalAvailable_=false;
+    MonitorSettings monitor_{};
+    detail::WetRamp amount_{1.,1.,0.,0},trim_{1.,1.,0.,0},delta_{},solo_{};
+    detail::Kernel soloKernel_{};
+    detail::History soloL_{},soloR_{};
 };
 } // namespace armix::builtin_fx::dynamic_eq
