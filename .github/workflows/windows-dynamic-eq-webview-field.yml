@@ -127,40 +127,60 @@ jobs:
           $ErrorActionPreference='Stop'
           $p='dist/BUILD_PROVENANCE.json'
           $manifest=Get-Content -LiteralPath $p -Raw | ConvertFrom-Json
-          $root=Join-Path $env:RUNNER_TEMP ('webview-launch-'+[guid]::NewGuid().ToString('N'))
-          $local=Join-Path $root 'Local'
-          $roaming=Join-Path $root 'Roaming'
-          $image=Join-Path $root 'Image'
-          New-Item -ItemType Directory -Force -Path $local,$roaming | Out-Null
-          Copy-Item -LiteralPath dist -Destination $image -Recurse
-          $probe=[guid]::NewGuid().ToString('D')
-          $receipt=Join-Path $local "ArSonMix/Updates/health/$probe.ready"
-          $info=[Diagnostics.ProcessStartInfo]::new()
-          $info.FileName=Join-Path $image $manifest.executable
-          $info.WorkingDirectory=$image
-          if ((Get-FileHash -LiteralPath $info.FileName -Algorithm SHA256).Hash.ToLowerInvariant() -cne $manifest.exeSha256) { throw 'WEBVIEW_FIELD_LAUNCH_IMAGE_MISMATCH' }
-          $info.UseShellExecute=$false
-          $info.EnvironmentVariables['ARSONMIX_UPDATE_PROBE']=$probe
-          $info.EnvironmentVariables['ARSONMIX_PORTABLE_SUPERVISED']='1'
-          $info.EnvironmentVariables['APPDATA']=$roaming
-          $info.EnvironmentVariables['LOCALAPPDATA']=$local
-          $child=[Diagnostics.Process]::Start($info)
-          if ($null -eq $child) { throw 'WEBVIEW_FIELD_GUI_NOT_STARTED' }
-          try {
-            if (!$child.WaitForExit(75000)) { throw 'WEBVIEW_FIELD_GUI_TIMEOUT' }
-            if ($child.ExitCode -ne 0 -or !(Test-Path -LiteralPath $receipt -PathType Leaf) -or
-                (Get-Content -LiteralPath $receipt -Raw).Trim() -cne 'GUI_READY_NO_AUDIO') {
-              throw "WEBVIEW_FIELD_GUI_HANDSHAKE_MISSING exit=$($child.ExitCode)"
+          $passed=$false
+          for ($attempt=1; $attempt -le 2; $attempt++) {
+            $root=Join-Path $env:RUNNER_TEMP ('webview-launch-'+[guid]::NewGuid().ToString('N'))
+            $local=Join-Path $root 'Local'
+            $roaming=Join-Path $root 'Roaming'
+            $image=Join-Path $root 'Image'
+            New-Item -ItemType Directory -Force -Path $local,$roaming | Out-Null
+            Copy-Item -LiteralPath dist -Destination $image -Recurse
+            $probe=[guid]::NewGuid().ToString('D')
+            $receipt=Join-Path $local "ArSonMix/Updates/health/$probe.ready"
+            $diagnostic=Join-Path $local 'ArSonMix/diagnostics/startup-failure.txt'
+            $info=[Diagnostics.ProcessStartInfo]::new()
+            $info.FileName=Join-Path $image $manifest.executable
+            $info.WorkingDirectory=$image
+            if ((Get-FileHash -LiteralPath $info.FileName -Algorithm SHA256).Hash.ToLowerInvariant() -cne $manifest.exeSha256) { throw 'WEBVIEW_FIELD_LAUNCH_IMAGE_MISMATCH' }
+            $info.UseShellExecute=$false
+            $info.EnvironmentVariables['ARSONMIX_UPDATE_PROBE']=$probe
+            $info.EnvironmentVariables['ARSONMIX_PORTABLE_SUPERVISED']='1'
+            $info.EnvironmentVariables['APPDATA']=$roaming
+            $info.EnvironmentVariables['LOCALAPPDATA']=$local
+            $child=[Diagnostics.Process]::Start($info)
+            if ($null -eq $child) { throw 'WEBVIEW_FIELD_GUI_NOT_STARTED' }
+            $report=''
+            try {
+              if (!$child.WaitForExit(75000)) { throw 'WEBVIEW_FIELD_GUI_TIMEOUT' }
+              if (Test-Path -LiteralPath $diagnostic -PathType Leaf) {
+                $report=Get-Content -LiteralPath $diagnostic -Raw
+                Write-Host "WEBVIEW_NATIVE_DIAGNOSTIC attempt=$attempt"
+                Write-Host $report
+              }
+              if ($child.ExitCode -eq 0 -and (Test-Path -LiteralPath $receipt -PathType Leaf) -and
+                  (Get-Content -LiteralPath $receipt -Raw).Trim() -ceq 'GUI_READY_NO_AUDIO') {
+                $passed=$true
+                break
+              }
+              # Only an observed native WebView timeout permits a single
+              # isolated cold-profile retry; all other failures are terminal.
+              if ($attempt -ne 1 -or $child.ExitCode -ne 0 -or
+                  $report -notmatch '(?m)^Stage: WEBVIEW_GUI_READY_TIMEOUT\s*$') {
+                throw "WEBVIEW_FIELD_GUI_HANDSHAKE_MISSING attempt=$attempt exit=$($child.ExitCode)"
+              }
+              Write-Warning 'Native WebView startup timed out; one exact-image fresh-profile retry.'
+            } finally {
+              if (!$child.HasExited) { $child.Kill() }
+              $child.Dispose()
             }
-            $manifest | Add-Member -NotePropertyName webViewStartupSmoke -NotePropertyValue 'EXACT_PACKAGED_EXE_GUI_READY_NO_AUDIO' -Force
-            $manifest.nativeFxInventory.launchVerified=$true
-            $manifest.nativeFxInventory | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath dist/webview-full-fx-inventory.json -Encoding utf8
-            $manifest | ConvertTo-Json -Depth 15 | Set-Content -LiteralPath $p -Encoding utf8
-            Write-Host "WEBVIEW_PORTABLE_GUI_READY source=$env:GITHUB_SHA exe=$($manifest.exeSha256) nativeFx=$($manifest.nativeFxInventory.nativeFx.Count)"
-          } finally {
-            if (!$child.HasExited) { $child.Kill() }
-            $child.Dispose()
           }
+          if (!$passed) { throw 'WEBVIEW_FIELD_GUI_HANDSHAKE_MISSING' }
+          $manifest | Add-Member -NotePropertyName webViewStartupSmoke -NotePropertyValue 'EXACT_PACKAGED_EXE_GUI_READY_NO_AUDIO' -Force
+          $manifest | Add-Member -NotePropertyName webViewStartupAttempts -NotePropertyValue $attempt -Force
+          $manifest.nativeFxInventory.launchVerified=$true
+          $manifest.nativeFxInventory | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath dist/webview-full-fx-inventory.json -Encoding utf8
+          $manifest | ConvertTo-Json -Depth 15 | Set-Content -LiteralPath $p -Encoding utf8
+          Write-Host "WEBVIEW_PORTABLE_GUI_READY source=$env:GITHUB_SHA exe=$($manifest.exeSha256) nativeFx=$($manifest.nativeFxInventory.nativeFx.Count) attempts=$attempt"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: ArSonMix-DynamicEQ-WebView-Portable-${{ github.sha }}
