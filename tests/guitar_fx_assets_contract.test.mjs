@@ -216,7 +216,12 @@ test("generated ON and OFF PNGs have byte-identical silhouettes and frame pixels
  // draggable controls are JUCE child widgets, not burned-in knob pixels.
  for(const name of ["gfx-pedal-gate-body.png","gfx-pedal-drive-body.png"]){
   const body=decode(find(name));
-  const x=Math.floor(body.w*.5),y=Math.floor(body.h*.82);
+  const x=Math.floor(body.w*.5),y=name.includes("gate")?322:316;
+  const editor=readFileSync(resolve(root,"engine/builtin_fx/GuitarRigEditor.h"),"utf8");
+  assert(editor.includes("focus_==0?322.f/420.f:316.f/420.f"),
+    "native hit target must follow both measured mounting-well centres");
+  assert(editor.includes("a.getHeight()*wellY"),"native switch uses body-relative anchor");
+  assert(y-37>=body.h*.65 && y+37<=body.h*.93,"switch footprint clears mounting plate");
   const k=y*(body.w*4+1)+1+x*4;
   assert(body.raw[k]<75,"stomp well must not contain a baked shiny switch");
  }

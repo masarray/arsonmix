@@ -25,6 +25,12 @@ Place all 12 artist-approved **RGBA (8-bit, non-interlaced) PNG** images in `des
 
 **Never bake parameters into bodies.** The bodies contain mechanical wells but no working knob, no ON/OFF position, no labels, and no active DSP indicators. One composited `juce::Slider` lives over each actual DSP knob, and one `juce::TextButton` lives over the pedal footswitch. Gate has three real controls (Threshold/Hold/Release); Drive currently has one real drive control; Amplifier has three (Gain/Tone/Master); Cabinet has no invented rotary control.
 
+## Optical mounting and reference policy
+
+The existing 300×420 production pedal art has mounting-well centres at Gate (150, 322) and Drive (150, 316), measured in source pixels. The deterministic fallback and native hit target must use these same normalized anchors. New artist bodies require remeasurement against actual visible metal faceplate geometry (not the padded alpha canvas or a common bottom-edge offset). Both mechanical switch states must retain the same mounting origin, visual footprint and hitbox. The independent LED reports effect state, not momentary mechanical travel.
+
+Use real-world guitar-driver construction (paper cone, dust cap, gasket, basket and magnet) and distinct instrument dynamic, ribbon and large-diaphragm microphone archetypes for expansion artwork. Use original, unbranded assets and generic names; visual concepts must not claim modeled DSP. FORGE V5.1 Figma corrections are design-only and are not embedded by this source change.
+
 ## Packaging / clean-up boundary
 
 CMake builds deterministic original PNG fallbacks when `artist-source/` is absent and embeds only `design-references/guitar-fx/assets/gfx-*.png`. All prior `pedal-chorus.png`, `pedal-reverb.png`, `pedal-delay.png`, old baked `pedal-gate.png` / `pedal-overdrive.png`, and other concept PNGs remain for the archived design prototype but are **not shipped** into the native application. Do not delete assets used by the historical prototype or other applications.
