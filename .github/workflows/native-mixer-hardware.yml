@@ -73,8 +73,25 @@ jobs:
             trap "kill $wm 2>/dev/null || true" EXIT
             for i in {1..50}; do
               if xprop -root _NET_SUPPORTING_WM_CHECK | grep -q "window id"; then
-                ctest --test-dir build-native-hardware --verbose --output-on-failure
-                exit $?
+                result=0
+                ctest --test-dir build-native-hardware --verbose --output-on-failure || result=$?
+                # Capture the failing GUI probe, not an unrelated fader
+                # backtrace. Reuse the same ready X11 window manager.
+                if [ "$result" -ne 0 ] && [ -s build-native-hardware/Testing/Temporary/LastTestsFailed.log ]; then
+                  while IFS=: read -r index name; do
+                    case "$name" in
+                      NativeMixerBankCanonicalProjection) mode=bank ;;
+                      NativeMixerFaderPanel) mode=fader ;;
+                      NativeMixerWirePanel) mode=wire ;;
+                      *) continue ;;
+                    esac
+                    gdb --batch -ex "set pagination off" -ex run -ex "thread apply all bt" \
+                      --args "$PWD/build-native-hardware/ARMixNativeMixerHardwareProbe_artefacts/Release/ARMixNativeMixerHardwareProbe" \
+                      "--$mode" "$PWD/build-native-hardware/native-$mode-debug.png" \
+                      2>&1 | tee "build-native-hardware/native-$mode-backtrace.txt" || true
+                  done < build-native-hardware/Testing/Temporary/LastTestsFailed.log
+                fi
+                exit "$result"
               fi
               sleep 0.1
             done
@@ -82,9 +99,6 @@ jobs:
             exit 1
           '
           status=$?
-          if [ "$status" -ne 0 ]; then
-            xvfb-run -a gdb --batch -ex 'set pagination off' -ex run -ex 'thread apply all bt' --args "$PWD/build-native-hardware/ARMixNativeMixerHardwareProbe_artefacts/Release/ARMixNativeMixerHardwareProbe" --fader "$PWD/build-native-hardware/native-fader-debug.png" 2>&1 | tee build-native-hardware/native-fader-backtrace.txt
-          fi
           exit "$status"
       - name: Record local replay executable identity
         if: ${{ success() }}
@@ -125,8 +139,8 @@ jobs:
             build-native-hardware/native-aux-midi.png
             build-native-hardware/native-channel-identity.png
             build-native-hardware/native-soundpad-strip.png
-            build-native-hardware/native-fader-debug.png
-            build-native-hardware/native-fader-backtrace.txt
+            build-native-hardware/native-*-debug.png
+            build-native-hardware/native-*-backtrace.txt
             build-native-hardware/Testing/Temporary/LastTest.log
             build-native-hardware/original-artwork/provenance.json
             build-native-hardware/native-probe-sha256.txt

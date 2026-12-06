@@ -508,8 +508,12 @@ int runBankProbe(int argc,char** argv){
             "FX tools replace Player tools");
         findButton("Routing")->onClick();
         check(matrixButton->isVisible()&&!fxManagerRibbon->isVisible(),"Routing only shows routing tools");
-        findButton("Scenes")->onClick();
-        check(findButton("Scenes in Compatibility Tools")->isVisible()&&!compatibility.isVisible(),"Scenes never silently creates a WebView");
+        auto* scenes=findButton("Scenes");
+        auto* showLibrary=findButton("Show Library");
+        check(scenes&&showLibrary&&!showLibrary->isVisible(),"native Show Library has a dedicated Scenes command");
+        scenes->onClick();
+        check(showLibrary->isVisible()&&!compatibility.isVisible()&&!matrixButton->isVisible(),
+            "Scenes exposes the native Show Library and no Compatibility WebView");
         mixerTab->onClick();
         check(mixerTab->getToggleState()&&!matrixButton->isVisible(),"Mixer ribbon restored");
         if(argc>1){
