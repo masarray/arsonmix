@@ -2,7 +2,7 @@ name: Windows WebView Full FX Fast Portable
 run-name: "ArSonMix WEBVIEW FULL FX FIELD ${{ github.sha }}"
 on:
   push:
-    branches: [qualification/webview-full-fx-field, qualification/webview-full-fx-field-voice-changer]
+    branches: [qualification/webview-full-fx-field, qualification/webview-full-fx-field-voice-changer, qualification/webview-full-fx-field-multiband]
 
 permissions:
   contents: read
@@ -13,9 +13,11 @@ concurrency:
 
 jobs:
   portable:
-    if: github.repository == 'masarray/arsonmix' && (github.ref == 'refs/heads/qualification/webview-full-fx-field' || github.ref == 'refs/heads/qualification/webview-full-fx-field-voice-changer') && contains(github.event.head_commit.message, '[webview-full-fx-field]')
+    if: github.repository == 'masarray/arsonmix' && (github.ref == 'refs/heads/qualification/webview-full-fx-field' || github.ref == 'refs/heads/qualification/webview-full-fx-field-voice-changer' || github.ref == 'refs/heads/qualification/webview-full-fx-field-multiband') && contains(github.event.head_commit.message, '[webview-full-fx-field]')
     runs-on: windows-2022
     timeout-minutes: 35
+    env:
+      FIELD_PREVIEW: ${{ github.ref == 'refs/heads/qualification/webview-full-fx-field-multiband' && 'true' || '' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -64,7 +66,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build build --config Release --target ARMixConsole --parallel 2
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Package, check actual Win64 image and verify 22 compiled FX entries
+      - name: Package and verify exact private WebView FX inventory
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -80,7 +82,24 @@ jobs:
           python scripts/verify_windows_spatial_fx_packaging.py --build-dir build --exe "dist/$($manifest.executable)" --require-rappson --webview-private-field --webview-full-fx-receipt dist/webview-full-fx-inventory.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $inventory=Get-Content -LiteralPath dist/webview-full-fx-inventory.json -Raw | ConvertFrom-Json
-          if ($inventory.exeSha256 -cne $manifest.exeSha256 -or $inventory.nativeFx.Count -ne 22 -or 'Voice Changer' -cnotin $inventory.nativeFx) { throw 'WEBVIEW_FIELD_INVENTORY_MISMATCH' }
+          $expectedCount=if ($env:FIELD_PREVIEW -ceq 'true') { 23 } else { 22 }
+          if ($inventory.exeSha256 -cne $manifest.exeSha256 -or $inventory.nativeFx.Count -ne $expectedCount -or 'Voice Changer' -cnotin $inventory.nativeFx) { throw 'WEBVIEW_FIELD_INVENTORY_MISMATCH' }
+          if ($env:FIELD_PREVIEW -ceq 'true') {
+            if ('Multiband Dynamics' -cnotin $inventory.nativeFx) { throw 'MULTIBAND_FIELD_INVENTORY_MISSING' }
+            $proof='build/multiband-qualification'
+            $receipt=(Get-Content -LiteralPath "$proof/report.txt" -Raw)
+            if (!$receipt.StartsWith("MULTIBAND_V41_NATIVE_SMOKE_PASS $env:GITHUB_SHA")) { throw 'MULTIBAND_FIELD_SMOKE_MISSING_OR_STALE' }
+            $evidence=New-Item -ItemType Directory -Path dist/MultibandQualification
+            $snapshots=@('selected','all-bands','limiter','expert','history','spectral-gr','learn','solo','bypass')
+            $hashes=[ordered]@{}
+            foreach ($state in $snapshots) {
+              $name="$state.png"
+              Copy-Item -LiteralPath "$proof/$name" -Destination $evidence.FullName
+              $hashes[$name]=(Get-FileHash -LiteralPath "$($evidence.FullName)/$name" -Algorithm SHA256).Hash.ToLowerInvariant()
+            }
+            Copy-Item -LiteralPath "$proof/report.txt" -Destination $evidence.FullName
+            $manifest | Add-Member -NotePropertyName multibandNativeSmoke -NotePropertyValue ([ordered]@{source=$env:GITHUB_SHA;status='OFFLINE_NATIVE_SMOKE_PASS';snapshots=$hashes}) -Force
+          }
           $av=(git -C av-source rev-parse HEAD).Trim()
           if ($LASTEXITCODE -ne 0 -or $av -cne '91fc3db70b5ba1d628a1979965f3864937f241d0') { throw 'WEBVIEW_FIELD_ANTIVALS_SOURCE_MISMATCH' }
           Copy-Item -LiteralPath av-source/LICENSE -Destination dist/AntiVals-LICENSE.txt

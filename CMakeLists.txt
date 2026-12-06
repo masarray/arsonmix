@@ -555,6 +555,21 @@ if(ARMIX_NATIVE_RAPPSON_CANDIDATE)
   target_compile_definitions(ARMixConsole PRIVATE ARMIX_RAPPSON_SHARED_INTER=1)
   target_compile_definitions(ARMixConsole PRIVATE ARMIX_NATIVE_RAPPSON_CANDIDATE=1 RAPPSON_EMBED_DIGITAL_FONT=1)
 endif()
+# The trusted portable FIELD lane must include this private WebView FX.
+if("$ENV{FIELD_PREVIEW}" STREQUAL "true")
+  option(ARMIX_NATIVE_MULTIBAND_CANDIDATE "Enable Multiband V4.1 in private FIELD" ON)
+  if(NOT ARMIX_NATIVE_MULTIBAND_CANDIDATE)
+    message(FATAL_ERROR "FIELD requires Multiband V4.1 native candidate")
+  endif()
+else()
+  option(ARMIX_NATIVE_MULTIBAND_CANDIDATE "Enable isolated native Multiband V4.1 WebView candidate" OFF)
+endif()
+if(ARMIX_NATIVE_MULTIBAND_CANDIDATE)
+  include(cmake/MultibandV41Assets.cmake)
+  armix_enable_multiband_v41_assets(ARMixConsole)
+  target_compile_definitions(ARMixConsole PRIVATE ARMIX_NATIVE_MULTIBAND_CANDIDATE=1)
+
+endif()
 if(ARMIX_NATIVE_OPTIC_CANDIDATE)
   include(cmake/OpticV22Assets.cmake)
   armix_enable_optic_v22_assets(ARMixConsole)
@@ -575,11 +590,25 @@ execute_process(COMMAND git rev-parse --verify HEAD
 if(NOT ARMIX_BUILD_SOURCE_STATUS EQUAL 0 OR NOT ARMIX_BUILD_SOURCE_SHA MATCHES "^[0-9a-f]+$")
   set(ARMIX_BUILD_SOURCE_SHA "unavailable")
 endif()
+if(ARMIX_NATIVE_MULTIBAND_CANDIDATE)
+  if(WIN32 AND "$ENV{FIELD_PREVIEW}" STREQUAL "true")
+    target_compile_definitions(ARMixConsole PRIVATE ARMIX_MULTIBAND_FIELD_SMOKE=1)
+    add_custom_command(TARGET ARMixConsole POST_BUILD
+      COMMAND "${CMAKE_COMMAND}" "-DAPP=$<TARGET_FILE:ARMixConsole>"
+              "-DEVIDENCE=${CMAKE_BINARY_DIR}/multiband-qualification"
+              "-DSOURCE=${ARMIX_BUILD_SOURCE_SHA}"
+              -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/VerifyMultibandField.cmake"
+      VERBATIM)
+  endif()
+endif()
 # Keep the native caption / About version aligned with the exact release
 # artifact. The release controller validates and passes ARMIX_RELEASE_TAG
 # BEFORE the tag is published; an existing checkout of a release tag is also
 # supported. All other builds are visibly marked dev, never as a release.
 set(ARMIX_RELEASE_TAG "" CACHE STRING "Verified official release tag")
+if(ARMIX_NATIVE_MULTIBAND_CANDIDATE AND (ARMIX_RELEASE_TAG OR ARMIX_M9_BETA_QUALIFICATION OR ARMIX_M9_PRIVATE_RC OR ARMIX_NATIVE_MIXER_PILOT OR ARMIX_NATIVE_MIXER_PRIMARY))
+  message(FATAL_ERROR "Multiband V4.1 is a private WebView candidate; not admitted to release or SVG mixer")
+endif()
 if(ARMIX_NATIVE_OPTIC_CANDIDATE AND (ARMIX_RELEASE_TAG OR ARMIX_M9_BETA_QUALIFICATION OR ARMIX_M9_PRIVATE_RC))
   message(FATAL_ERROR "OPTIC is a private FIELD candidate, not public-release admitted")
 endif()

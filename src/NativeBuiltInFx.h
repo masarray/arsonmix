@@ -13,6 +13,9 @@
 #if defined(ARMIX_NATIVE_OPTIC_CANDIDATE)
 #include "../engine/builtin_fx/OpticProcessor.h"
 #endif
+#if defined(ARMIX_NATIVE_MULTIBAND_CANDIDATE)
+#include "../engine/builtin_fx/MultibandProcessor.h"
+#endif
 #if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
 #include "../engine/builtin_fx/RappSonProcessor.h"
 #endif
@@ -195,6 +198,13 @@ inline constexpr std::array nativeBuiltInFx{
         "NATIVE_OPTIC_UNSUPPORTED_AUDIO_FORMAT","NATIVE_OPTIC_PREPARE_OR_PDC_REJECTED",
         "NATIVE_OPTIC_PREPARE_EXCEPTION","Saved Voice Changer state rejected; graph unchanged",
         prepareNativeBuiltInFx<OpticProcessor>},
+#endif
+#if defined(ARMIX_NATIVE_MULTIBAND_CANDIDATE)
+    NativeBuiltInFx{MultibandProcessor::catalogIdentity,"Multiband Dynamics","Dynamics",true,32000.,192000.,
+        "NATIVE_MULTIBAND_HOST_UNAVAILABLE","NATIVE_MULTIBAND_DEVICE_CHANGED",
+        "NATIVE_MULTIBAND_UNSUPPORTED_AUDIO_FORMAT","NATIVE_MULTIBAND_PREPARE_OR_PDC_REJECTED",
+        "NATIVE_MULTIBAND_PREPARE_EXCEPTION","Saved Multiband Dynamics state rejected; graph unchanged",
+        prepareNativeBuiltInFx<MultibandProcessor>},
 #endif
     NativeBuiltInFx{ChannelHarmonyProcessor::catalogIdentity,"Harmonice","Utility",true,32000.,192000.,
         "NATIVE_HARMONY_HOST_UNAVAILABLE","NATIVE_HARMONY_DEVICE_CHANGED",

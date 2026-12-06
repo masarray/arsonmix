@@ -8,7 +8,7 @@ import unittest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts"))
 from verify_windows_spatial_fx_packaging import (
     FULL_FX_CATALOG, FULL_FX_FLAGS, WEBVIEW_EXCLUDED_FLAGS, OPTIC_FLAG, OPTIC_MARKERS,
-    require_webview_full_fx)
+    MULTIBAND_FLAG, MULTIBAND_MARKERS, require_multiband_field, require_webview_full_fx)
 
 
 class WebViewFullFxQualification(unittest.TestCase):
@@ -50,6 +50,21 @@ class WebViewFullFxQualification(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "OPTIC_CONFIG_AMBIGUOUS"):
             require_webview_full_fx(cache + f"\r\n{OPTIC_FLAG}:BOOL=OFF".encode(),
                                    exe, private_field=True)
+
+    def test_multiband_extends_private_inventory_only(self):
+        cache = self.cache + f"\r\n{OPTIC_FLAG}:BOOL=ON\r\n{MULTIBAND_FLAG}:BOOL=ON".encode()
+        exe = b"MZ" + self.exe + b" ".join(OPTIC_MARKERS + MULTIBAND_MARKERS) + b"\x00" * (4 * 1024 * 1024)
+        self.assertEqual(require_webview_full_fx(cache, exe, private_field=True),
+                         list(FULL_FX_CATALOG) + ["Voice Changer", "Multiband Dynamics"])
+        with self.assertRaisesRegex(ValueError, "PUBLIC_PRIVATE_FX_FORBIDDEN"):
+            require_webview_full_fx(cache, exe)
+        with self.assertRaisesRegex(ValueError, "MULTIBAND_FIELD_FEATURE_DISABLED"):
+            require_multiband_field(self.cache, exe, required=True)
+        with self.assertRaisesRegex(ValueError, "MULTIBAND_CONFIG_AMBIGUOUS"):
+            require_multiband_field(cache + f"\r\n{MULTIBAND_FLAG}:BOOL=OFF".encode(), exe, required=True)
+        for marker in MULTIBAND_MARKERS:
+            with self.subTest(marker=marker), self.assertRaisesRegex(ValueError, "MULTIBAND_FIELD_CATALOG_MISSING"):
+                require_multiband_field(cache, exe.replace(marker, b""), required=True)
 
     def test_every_missing_descriptor_fails(self):
         for name, token in FULL_FX_CATALOG.items():

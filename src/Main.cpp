@@ -10,6 +10,9 @@
 #include "../integration/ApprovedNativeRuntimeSnapshot.h"
 #include "../integration/ApprovedNativeControlIntent.h"
 #include "LiveAudioEngine.h"
+#if defined(ARMIX_MULTIBAND_FIELD_SMOKE)
+#include "../engine/builtin_fx/multiband/MultibandFieldQualification.h"
+#endif
 #include "midi/NativeMidiHost.h"
 #include "NativeSoundPadController.h"
 #include "../engine/builtin_fx/GuitarRigEditor.h"
@@ -388,7 +391,13 @@ public:
 #else
             false;
 #endif
-        if(reverbFaceplate||rappSonFaceplate||opticFaceplate) {
+        const bool multibandFaceplate=
+#if defined(ARMIX_NATIVE_MULTIBAND_CANDIDATE)
+            dynamic_cast<armix::builtin_fx::MultibandV41Editor*>(editor)!=nullptr;
+#else
+            false;
+#endif
+        if(reverbFaceplate||rappSonFaceplate||opticFaceplate||multibandFaceplate) {
             setUsingNativeTitleBar(false);
             setTitleBarButtonsRequired(0,false);
             setTitleBarHeight(0);
@@ -427,6 +436,10 @@ public:
         if(auto* optic=dynamic_cast<armix::builtin_fx::OpticV22Editor*>(ownedEditor_.get()))
             optic->setHostVisible(isShowing());
 #endif
+#if defined(ARMIX_NATIVE_MULTIBAND_CANDIDATE)
+        if(auto* multiband=dynamic_cast<armix::builtin_fx::MultibandV41Editor*>(ownedEditor_.get()))
+            multiband->setHostVisible(isShowing());
+#endif
         // Reopen after native style/peer changes with the current mixer
         // HWND, not the owner captured by the first constructor call.
         (void)armix::ui::attachOwnedFloatingWindow(*this,mixer_);
@@ -457,6 +470,10 @@ public:
 #if defined(ARMIX_NATIVE_OPTIC_CANDIDATE)
         if(auto* optic=dynamic_cast<armix::builtin_fx::OpticV22Editor*>(ownedEditor_.get()))
             optic->setHostVisible(isShowing());
+#endif
+#if defined(ARMIX_NATIVE_MULTIBAND_CANDIDATE)
+        if(auto* multiband=dynamic_cast<armix::builtin_fx::MultibandV41Editor*>(ownedEditor_.get()))
+            multiband->setHostVisible(isShowing());
 #endif
     }
     void closeButtonPressed() override { setVisible (false); }
@@ -15214,6 +15231,21 @@ private:
                                 },readPower);
                             }
 #endif
+#if defined(ARMIX_NATIVE_MULTIBAND_CANDIDATE)
+                            if(auto* multiband=dynamic_cast<armix::builtin_fx::MultibandV41Editor*>(editor)){
+                                auto held=owner;
+                                const auto readPower=[this,held,nativeTarget,nativeChannel,lane,slot,token] {
+                                    const auto p=nativeTarget?engine_.retainedNativeFxPower(held,armix::mixer::ChannelId{nativeChannel},std::size_t(slot),token):
+                                        engine_.retainedRoutedFxPower(held,lane,slot,token);
+                                    return !p.valid?-1:p.globalBypassed||p.rackBypassed?2:p.slotBypassed?1:0;
+                                };
+                                multiband->bindHostPower([this,held,nativeTarget,nativeChannel,lane,slot,token](bool bypass){
+                                    const bool ok=nativeTarget?engine_.bypassRetainedNativeFx(held,armix::mixer::ChannelId{nativeChannel},std::size_t(slot),token,bypass):
+                                        engine_.bypassRetainedRoutedFx(held,lane,slot,token,bypass);
+                                    if(ok)emitApprovedNativeSnapshot();return ok;
+                                },readPower);
+                            }
+#endif
 #if defined(ARMIX_NATIVE_ANTIVALS_CANDIDATE)
                             if(nativeTarget)if(auto* av=dynamic_cast<armix::builtin_fx::AntiValsNativeEditor*>(editor))
                                 if(auto* processor=dynamic_cast<armix::builtin_fx::AntiValsProcessor*>(owner->processor.get()))
@@ -18726,6 +18758,15 @@ public:
     }
     void initialise (const juce::String& commandLine) override
     {
+#if defined(ARMIX_MULTIBAND_FIELD_SMOKE)
+        // Exact private FIELD build only; no device, workspace or launcher.
+        if(commandLine.trim()=="--multiband-v41-smoke" &&
+           juce::SystemStats::getEnvironmentVariable("FIELD_PREVIEW",{})=="true"){
+            const auto output=juce::File::getCurrentWorkingDirectory().getChildFile("multiband-qualification");
+            setApplicationReturnValue(armix::builtin_fx::multiband::qualification::run(output,ARMIX_BUILD_SOURCE_SHA));
+            quit();return;
+        }
+#endif
         const auto args=getCommandLineParameterArray();
         const auto appFolder=armix::storage::PortableWorkspace::executableDirectory();
         if(armix::storage::PortableWorkspace::hasManagedPayloadShape(appFolder) &&
