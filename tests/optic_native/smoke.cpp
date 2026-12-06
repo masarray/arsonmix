@@ -12,6 +12,8 @@
 #include "../../engine/core/LiveChannelFxGraph.h"
 #include <iostream>
 #include <cstdlib>
+#include <thread>
+#include <chrono>
 using namespace arsonmix::optic;
 using armix::builtin_fx::OpticProcessor;
 using armix::mixer::LiveChannelFxGraph;
@@ -74,6 +76,17 @@ int main(){
   check(encodeWords(p.port().requested())==encodeWords(fieldPreset(i)),"GUI writes complete preset");
  };
  for(int k=0;k<32;++k)block(false,true);
+ arsonmix::optic::visual::Frame wave;
+ check(p.readVisualFrame(wave)&&wave.input.level>0&&wave.output.level>0,"actual retained PCM produces Liquid Light telemetry");
+ optical->refreshDisplay();std::this_thread::sleep_for(std::chrono::milliseconds(60));
+ screenshot("optic-v22-liquid-light.png");
+ auto liveA=editor->createComponentSnapshot(juce::Rectangle<int>(250,78,490,108),true,1.0f);
+ for(int k=0;k<8;++k)block(false,true);
+ std::this_thread::sleep_for(std::chrono::milliseconds(35));optical->refreshDisplay();
+ auto liveB=editor->createComponentSnapshot(juce::Rectangle<int>(250,78,490,108),true,1.0f);
+ bool changedWave=false;
+ for(int j=0;j<108&&!changedWave;++j)for(int i=0;i<490;++i)if(liveA.getPixelAt(i,j)!=liveB.getPixelAt(i,j)){changedWave=true;break;}
+ check(changedWave,"native LCD pixels evolve with PCM");
  for(std::size_t i:{10u,12u,0u,1u,3u,11u,9u}){
   select(i);check(!p.stateSnapshotQuiescent(),"edit pending before callback");
   check(ref->setSettings(fieldPreset(i)),"reference preset");
@@ -116,6 +129,7 @@ int main(){
  optical->setHostVisible(true);browser->showPopup();click("optic.voice.0");
  optical->setHostVisible(false);check(encodeWords(p.port().requested())==encodeWords(original),"host hide cancels preview");
  const auto meterSerial=p.meters().serial;block(false,false);check(p.meters().serial==meterSerial,"hidden editor does not meter");
+ check(!p.readVisualFrame(wave),"hidden editor invalidates Liquid Light snapshot");
  p.editorBeingDeleted(editor);delete editor;check(!p.getActiveEditor(),"close");
  editor=p.createEditorAndMakeActive();check(editor!=nullptr,"reopen");p.editorBeingDeleted(editor);delete editor;
  std::cout<<"OPTIC GUI -> retained FxInstance -> normal PCM/ACK, latest intent, silent block, rack bypass and editor reopen PASS\n";
