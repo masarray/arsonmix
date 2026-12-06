@@ -1,0 +1,146 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#pragma once
+#include "NativeMixerBank.h"
+#include "NativePanelLook.h"
+
+namespace armix::native_mixer {
+// Audio I/O Inputs is a view of the existing physical patch owner:
+// one independent device epoch, one accepted source lease and one dispatcher.
+class NativeAudioInputMatrix final : public juce::Component,private juce::TableListBoxModel{
+public:
+    explicit NativeAudioInputMatrix(NativeMixerBank& b):bank(b){
+        setLookAndFeel(&look);
+        addAndMakeVisible(table);table.setModel(this);
+        table.setRowHeight(35);table.setHeaderHeight(34);
+        table.setColour(juce::ListBox::backgroundColourId,juce::Colour(0xff171c1f));
+        addAndMakeVisible(previous);addAndMakeVisible(next);
+        panelRibbonGlass(previous);panelRibbonGlass(next);
+        previous.onClick=[this]{if(page){--page;refresh();}};
+        next.onClick=[this]{if((page+1)*perPage<total){++page;refresh();}};
+    }
+    ~NativeAudioInputMatrix()override{table.setModel(nullptr);setLookAndFeel(nullptr);}
+    void setSuspended(bool state){suspended=state;}
+    void refresh(){
+        const auto& p=bank.routingProjection();const auto& snapshot=bank.routingSnapshot();
+        const auto installed=verifiedPhysicalPins(snapshot,false);
+        total=installed.size();if(page*perPage>=total)page=0;
+        std::vector<std::pair<int,juce::String>> visible;
+        auto it=installed.begin();std::advance(it,std::min(total,page*perPage));
+        for(;it!=installed.end()&&visible.size()<perPage;++it)visible.emplace_back(it->first,it->second);
+        const bool columns=pins!=visible||!initialized;
+        const bool ready=!suspended&&bank.routingReady()&&snapshot.getProperty("driverReadbackStale",false)!=juce::var(true)&&physicalPatchAdmitted(p,snapshot);
+        const Context stamp{p.epoch,p.workspace,p.revision,p.roster,ready};
+        std::vector<Row> fresh;fresh.reserve(p.channels.size());
+        const auto acceptedRows=snapshot.getProperty("graph",{}).getProperty("channels",{});
+        std::unordered_map<std::uint64_t,juce::var> sources;
+        if(const auto* accepted=acceptedRows.getArray()){
+            sources.reserve(static_cast<size_t>(accepted->size()));
+            for(const auto& row:*accepted)if(const auto id=decimalId(row.getProperty("id",{})))
+                sources.try_emplace(*id,row.getProperty("source",{}));
+        }
+        for(const auto& c:p.channels){
+            if(c.role!="INPUT"||!c.known)continue;
+            const auto hit=sources.find(c.id);
+            const auto source=hit==sources.end()?juce::var{}:hit->second;
+            const bool pending=bank.inputMatrixPending(c.id)||
+                source.getProperty("requestedSwitchTicket",{}).toString()!=source.getProperty("appliedSwitchTicket",{}).toString();
+            const auto mark=[&](const char* key){
+                const auto id=source.getProperty(key,{}).toString();if(!id.startsWith("in:"))return -1;
+                const auto n=id.substring(3);
+                if(n.isEmpty()||n.length()>2||!n.containsOnly("0123456789"))return -1;
+                return n.getIntValue();
+            };
+            const bool remap=source.getProperty("bindingState",{})==juce::var("NEEDS_REMAP");
+            fresh.push_back({c.id,c.name,c.source.isNotEmpty()?c.source:juce::String("None"),
+                pending?"Pending":p.logicalOnly?"Offline":remap?"Review":juce::String{},
+                remap?-1:mark("portId"),remap?-1:mark("portIdRight"),ready&&!pending});
+        }
+        if(columns){
+            initialized=true;pins=std::move(visible);
+            auto& h=table.getHeader();h.removeAllColumns();h.addColumn("Mixer input",1,150);
+            for(size_t n=0;n<pins.size();++n){
+                const auto& [pin,name]=pins[n];
+                h.addColumn(juce::String(pin+1)+" / "+name,int(n)+2,85);
+            }
+            h.addColumn("Source / pair",sourceColumn(),220);h.addColumn("Status",statusColumn(),90);
+            resized();
+        }
+        const bool bounded=total>perPage;
+        previous.setVisible(bounded);next.setVisible(bounded);
+        previous.setEnabled(page>0);next.setEnabled((page+1)*perPage<total);
+        if(columns||stamp!=context||fresh!=rows){
+            context=stamp;rows=std::move(fresh);resized();table.updateContent();table.repaint();repaint();
+        }
+    }
+    void resized()override{
+        auto a=getLocalBounds();auto info=a.removeFromTop(46);
+        next.setBounds(info.removeFromRight(33).reduced(1,8));previous.setBounds(info.removeFromRight(33).reduced(1,8));
+        table.setBounds(a.withHeight(std::min(a.getHeight(),38+35*static_cast<int>(rows.size()))));
+        if(initialized){
+            const int count=static_cast<int>(pins.size()),available=std::max(0,a.getWidth()-12);
+            const int pinWidth=juce::jlimit(48,105,(available-360)/std::max(1,count));
+            auto& h=table.getHeader();
+            h.setColumnWidth(1,juce::jlimit(82,190,available/4));h.setColumnWidth(sourceColumn(),juce::jlimit(128,230,available/3));
+            h.setColumnWidth(statusColumn(),80);
+            for(int i=0;i<count;++i)h.setColumnWidth(i+2,pinWidth);
+        }
+    }
+    void paint(juce::Graphics& g)override{
+        g.setFont(juce::FontOptions(12.f));g.setColour(juce::Colour(0xffd0e0e6));
+        g.drawText("Input patch matrix",0,0,getWidth(),21,juce::Justification::centredLeft);
+        g.setColour(juce::Colour(0xffa4c4d0));
+        const auto hint=context.ready?"Click a pin or open Source / pair.":"Waiting for verified routing or a pending change.";
+        g.drawText(hint,0,21,std::max(0,getWidth()-70),22,juce::Justification::centredLeft);
+    }
+private:
+    struct Context{
+        std::uint64_t epoch=0,workspace=0,revision=0,roster=0;bool ready=false;
+        bool operator==(const Context&)const=default;
+    };
+    struct Row{
+        std::uint64_t id;juce::String name,source,status;int left,right;bool editable;
+        bool operator==(const Row&)const=default;
+    };
+    NativeMixerBank& bank;
+    NativePanelLook look;
+    juce::TableListBox table;
+    juce::TextButton previous{"<"},next{">"};
+    static constexpr size_t perPage=6;
+    size_t page=0,total=0;
+    bool initialized=false,suspended=false;
+    Context context;
+    std::vector<std::pair<int,juce::String>> pins;
+    std::vector<Row> rows;
+    int sourceColumn()const{return static_cast<int>(pins.size())+2;}
+    int statusColumn()const{return sourceColumn()+1;}
+    int getNumRows()override{return static_cast<int>(rows.size());}
+    void paintRowBackground(juce::Graphics& g,int row,int w,int h,bool selected)override{
+        g.setColour(juce::Colour(selected?0xff263742:row%2?0xff292e32:0xff2f3336));g.fillRect(0,0,w,h);
+    }
+    void paintCell(juce::Graphics& g,int n,int col,int w,int h,bool)override{
+        if(n<0||size_t(n)>=rows.size()||(col!=1&&col!=statusColumn()))return;
+        g.setColour(juce::Colour(0xffd3dfe5));g.setFont(juce::FontOptions(11.f));
+        g.drawText(col==1?rows[size_t(n)].name:rows[size_t(n)].status,5,0,w-10,h,juce::Justification::centredLeft,true);
+    }
+    juce::Component* refreshComponentForCell(int n,int col,bool,juce::Component* old)override{
+        if(n<0||size_t(n)>=rows.size()||col<2||col>sourceColumn()){delete old;return nullptr;}
+        auto* b=static_cast<juce::TextButton*>(old);
+        if(!b)b=new juce::TextButton();
+        const auto r=rows[size_t(n)];const auto stamp=context;
+        const bool source=col==sourceColumn();
+        const int pin=source?-1:pins[size_t(col-2)].first;
+        const bool selected=!source&&(pin==r.left||pin==r.right);
+        panelLcd(*b,source);
+        b->setButtonText(source?r.source:selected?(r.right<0?"M":pin==r.left?"L":"R"):"");
+        b->setTitle(r.name+(source?" source / pair":" pin "+juce::String(pin+1)));
+        b->setColour(juce::TextButton::buttonColourId,juce::Colour(selected?0xff316680:0xff152832));
+        b->setEnabled(r.editable);
+        b->onClick=[safe=juce::Component::SafePointer<NativeAudioInputMatrix>(this),id=r.id,stamp,pin,b]{
+            if(!safe||!safe->isShowing())return;
+            if(pin<0)safe->bank.openMatrixInputChoices(id,*b,stamp.epoch,stamp.workspace,stamp.revision,stamp.roster);
+            else if(safe->bank.commitMatrixInput(id,pin,stamp.epoch,stamp.workspace,stamp.revision,stamp.roster))safe->refresh();
+        };
+        return b;
+    }
+};
+}

@@ -115,6 +115,50 @@ int runBankProbe(int argc,char** argv){
             "matching readback verifies while requiring fresh inventory before re-Apply");
         pins.getProperty("active",{}).getDynamicObject()->setProperty("enabledInputs",juce::JSON::parse("[0,0]"));
         check(!AudioPinDraft::read(pins),"duplicate enabled pins do not authorize a new draft");
+        auto state=snapshot.clone();
+        state.getDynamicObject()->setProperty("mixerSession",juce::JSON::parse(
+            R"({"authority":"CHANNEL_ID","deviceEpoch":"91","routeRevision":"25","rosterRevision":"9"})"));
+        state.getDynamicObject()->setProperty("device",juce::JSON::parse(
+            R"({"epoch":"91","backend":"ASIO","inputEndpoints":[{"port":0,"label":"Mic","active":true},{"port":1,"label":"Line","active":true}],"enabledInputs":[0,1]})"));
+        auto rows=state.getProperty("graph",{}).getProperty("channels",{});
+        rows[0].getDynamicObject()->setProperty("source",juce::JSON::parse(R"({"label":"Mic","sourceFormat":"MONO","portId":"in:0"})"));
+        const auto srcBefore=juce::JSON::toString(rows[1].getProperty("source",{}),true);
+        NativeMixerBank bank;bank.setVisible(true);bank.setSize(744,620);
+        bank.acceptSnapshot(state);
+        juce::var inputRequest;
+        bank.onIntent=[&](auto q){inputRequest=std::move(q);};
+        NativeAudioInputMatrix inputMatrix(bank);inputMatrix.setVisible(true);inputMatrix.setSize(702,586);inputMatrix.refresh();
+        const auto saveMatrix=[&]{
+            auto dir=juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(argv[2]));
+            auto f=dir.getChildFile("native-audio-io-input-matrix.png");check(!f.exists()||f.deleteFile(),"replace Inputs raster");
+            auto img=inputMatrix.createComponentSnapshot(inputMatrix.getLocalBounds(),true,1.f);
+            juce::FileOutputStream stream(f);
+            check(img.isValid()&&stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(img,stream),"Inputs raster saved");
+        };
+        saveMatrix();
+        constexpr std::uint64_t ch=9007199254740993ull;
+        check(!bank.commitMatrixInput(ch,0,90,4,25,9)&&!bank.commitMatrixInput(ch,12,91,4,25,9)&&inputRequest.isVoid(),
+            "stale replay and non-enabled physical pin rejected");
+        check(bank.commitMatrixInput(ch,0,91,4,25,9)&&bank.inputMatrixPending(ch)&&!bank.inputMatrixPending(12),
+            "Inputs click uses the one canonical patch owner and flags only this row");
+        check(inputRequest.getProperty("channelId",{})==juce::var("9007199254740993")&&
+              inputRequest.getProperty("action",{})==juce::var("routingNativeSourcePatch")&&
+              inputRequest.getProperty("mode",{})==juce::var("NONE"),
+              "clicking installed mono source performs explicit Unassign on exact long ChannelId");
+        check(rows[0].getProperty("source",{}).getProperty("portId",{})==juce::var("in:0")&&
+              juce::JSON::toString(rows[1].getProperty("source",{}),true)==srcBefore,"matrix never rewrites either accepted route optimistically");
+        check(!bank.commitMatrixInput(ch,1,91,4,25,9),"same canonical lease blocks a duplicate in-flight edit");
+        auto receipt=std::make_unique<juce::DynamicObject>();
+        receipt->setProperty("requestId",inputRequest.getProperty("requestId",{}));
+        receipt->setProperty("channelId","9007199254740993");receipt->setProperty("ok",true);
+        check(bank.acceptAck(juce::var(receipt.release()))&&bank.inputMatrixPending(ch),"input ACK does not settle before source snapshot");
+        rows[0].getDynamicObject()->setProperty("source",juce::JSON::parse(R"({"label":"None","sourceFormat":"NONE"})"));
+        bank.acceptSnapshot(state);
+        check(!bank.inputMatrixPending(ch)&&juce::JSON::toString(rows[1].getProperty("source",{}),true)==srcBefore,
+              "matching snapshot settles this input without mutating another input");
+        check(bank.commitMatrixInput(ch,1,91,4,25,9)&&inputRequest.getProperty("mode",{})==juce::var("MONO")&&
+            inputRequest.getProperty("left",{})==juce::var(1),"enabled Line pin dispatches Mono by accepted physical index");
+
 
         return 0;
     }

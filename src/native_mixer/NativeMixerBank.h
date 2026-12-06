@@ -853,6 +853,45 @@ public:
             !rackGate.pending&&!rackFreshReceipt&&!fileGate.pending&&!editor.pending&&!queue.size()&&now()-lastSnapshot<=2500;
     }
     juce::String physicalRoutingStatus()const{return busPatch.status.isNotEmpty()?busPatch.status:physical.status;}
+    bool inputMatrixPending(std::uint64_t id)const{
+        return physical.pending&&physical.pending->channel==id&&!physical.pending->ext;
+    }
+    bool commitMatrixInput(std::uint64_t id,int pin,std::uint64_t epoch,std::uint64_t workspace,
+                           std::uint64_t revision,std::uint64_t roster){
+        if(!routingReady()||projection.epoch!=epoch||projection.workspace!=workspace||
+           projection.revision!=revision||projection.roster!=roster||
+           physicalSnapshot.getProperty("driverReadbackStale",false)==juce::var(true))return false;
+        const auto choices=physicalChoices(projection,physicalSnapshot,id,false);
+        const auto* channel=projection.find(id);
+        if(choices.empty()||!channel||!verifiedPhysicalPins(physicalSnapshot,false).count(pin))return false;
+        const auto source=physicalRow(physicalSnapshot.getProperty("graph",{}).getProperty("channels",{}),id,"id").getProperty("source",{});
+        const auto mode=source.getProperty("sourceFormat",{}).toString();
+        const auto installed=source.getProperty("requestedSwitchTicket",{}).toString()==
+            source.getProperty("appliedSwitchTicket",{}).toString()&&
+            source.getProperty("bindingState",{})!=juce::var("NEEDS_REMAP");
+        if(!installed)return false;
+        const auto key="in:"+juce::String(pin);
+        const bool remove=(mode=="MONO"||mode=="STEREO")&&
+            (source.getProperty("portId",{}).toString()==key||(mode=="STEREO"&&source.getProperty("portIdRight",{}).toString()==key));
+        const bool stereo=mode=="STEREO"||((mode.isEmpty()||mode=="NONE")&&channel->stereo);
+        const auto it=remove?choices.begin():std::find_if(choices.begin(),choices.end(),[&](const auto& c){
+            return c.mode==(stereo?"STEREO":"MONO")&&(c.left==pin||c.right==pin);
+        });
+        if(it==choices.end())return false;
+        const auto& choice=*it;
+        auto q=physical.begin(projection,physicalSnapshot,id,false,choice,now());
+        if(!q.isObject())return false;
+        busPatch.status.clear();repaint(0,0,getWidth(),commandHeight);
+        auto callback=onIntent;callback(std::move(q));return true;
+    }
+    void openMatrixInputChoices(std::uint64_t id,juce::Component& anchor,
+                                std::uint64_t epoch,std::uint64_t workspace,
+                                std::uint64_t revision,std::uint64_t roster){
+        if(!routingReady()||!isShowing()||!anchor.isShowing()||projection.epoch!=epoch||
+           projection.workspace!=workspace||projection.revision!=revision||projection.roster!=roster)return;
+        showPhysicalMenu(id,false,&anchor,-1,true);
+    }
+
     void openPinCrosspoint(std::uint64_t id,bool output,int pin,const juce::String& bus,juce::Component& anchor,
                            std::uint64_t epoch,std::uint64_t workspace,std::uint64_t revision,std::uint64_t roster){
         if(!routingReady()||!isShowing()||!anchor.isShowing()||projection.epoch!=epoch||projection.workspace!=workspace||projection.revision!=revision||projection.roster!=roster)return;
@@ -1778,11 +1817,11 @@ private:
         auto menu=buildFxSlotMenu(*c,slot,actions);
         showFxActions(std::move(menu),std::move(actions),menuContext());
     }
-    void showPhysicalMenu(std::uint64_t id,bool ext,juce::Component* anchor=nullptr,int pin=-1){
+    void showPhysicalMenu(std::uint64_t id,bool ext,juce::Component* anchor=nullptr,int pin=-1,bool includeInternal=false){
         if(!onIntent||busPatch.pending||logicalIo.pending||physical.pending||gate.pending||freshReceipt||rackGate.pending||rackFreshReceipt||queue.size()||editor.pending||fileGate.pending||now()-lastSnapshot>2500)return;
         if(ext&&hasLogicalOutputReference(physicalSnapshot,id))return;
         const auto* stripAnchor=dynamic_cast<NativeMixerStrip*>(anchor);
-        auto choices=!ext&&stripAnchor&&pin<0?mixerInputChoices(projection,physicalSnapshot,id):physicalChoices(projection,physicalSnapshot,id,ext);
+        auto choices=!ext&&(stripAnchor||includeInternal)&&pin<0?mixerInputChoices(projection,physicalSnapshot,id):physicalChoices(projection,physicalSnapshot,id,ext);
         if(pin>=0)choices.erase(std::remove_if(choices.begin(),choices.end(),[pin](const auto& c){return c.mode!="NONE"&&c.left!=pin&&c.right!=pin;}),choices.end());
         if(choices.empty())return;
         auto menu=makeMixerSvgMenu();

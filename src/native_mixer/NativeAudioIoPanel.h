@@ -8,6 +8,7 @@
 #include "../ArSonFloatingCloseButton.h"
 #include "NativeNamedPresetPanel.h"
 #include "NativeAudioPinDraft.h"
+#include "NativeAudioInputMatrix.h"
 
 namespace armix::native_mixer {
 inline juce::StringArray deviceNames(const juce::var& v){
@@ -60,11 +61,13 @@ public:
         controls.setViewedComponent(&body,false);
         controls.setScrollBarsShown(true,false);
         controls.setScrollBarThickness(9);
-        for(auto* tab:{&deviceTab,&pinsTab,&performanceTab,&presetTab}){
+        for(auto* tab:{&deviceTab,&pinsTab,&inputsTab,&performanceTab,&presetTab}){
             tab->setWantsKeyboardFocus(true);addAndMakeVisible(*tab);
         }
         deviceTab.onClick=[this]{setPage(Page::device);};
         pinsTab.onClick=[this]{setPage(Page::pins);};
+        inputsTab.onClick=[this]{if(inputsMatrix)setPage(Page::inputs);};
+        inputsTab.setVisible(false);
         performanceTab.onClick=[this]{setPage(Page::performance);};
         presetTab.onClick=[this]{if(!busy())setPage(Page::presets);};
         named.dispatch=[this](juce::var q){if(onApply)onApply(std::move(q));};
@@ -118,11 +121,16 @@ public:
     }
     ~NativeAudioIoPanel()override{setLookAndFeel(nullptr);}
     void setArtwork(const HardwareArtwork* a){artwork=a;named.setArtwork(a);repaint();}
+    void bindInputs(NativeMixerBank& bank){
+        if(inputsMatrix)return;
+        inputsMatrix=std::make_unique<NativeAudioInputMatrix>(bank);
+        addChildComponent(*inputsMatrix);inputsTab.setVisible(true);resized();
+    }
     std::function<void()> onInventory,onReport,onPerformance;
     std::function<void(juce::var)> onApply;
     bool busy()const{return pending.isNotEmpty()||named.busy();}
     bool namedReceipt(const char* event,const juce::var& v){return named.receive(event,v);}
-    void open(){setVisible(true);toFront(false);if(!busy()){if(page==Page::presets)named.read();else if((page==Page::device||page==Page::pins)&&onInventory)onInventory();}}
+    void open(){setVisible(true);toFront(false);if(page==Page::inputs&&inputsMatrix)inputsMatrix->refresh();if(!busy()){if(page==Page::presets)named.read();else if((page==Page::device||page==Page::pins)&&onInventory)onInventory();}}
     void rejectInventory(const juce::String& reason){if(!busy()){inventory=juce::var{};pinDraft.reset();rebuildPins();named.acceptInventory(inventory);message=reason;sync();body.repaint();repaint();}}
     void acceptInventory(const juce::var& value){
         if(busy())return;
@@ -163,6 +171,7 @@ public:
         inventory=juce::var{};pinDraft.reset();rebuildPins();sync();body.repaint();repaint();return true;
     }
     void observeDeviceSnapshot(const juce::var& state){
+        if(inputsMatrix&&page==Page::inputs&&isVisible()){inputsMatrix->setSuspended(busy());inputsMatrix->refresh();}
         const auto device=state.getProperty("device",{});
         const auto epoch=device.getProperty("epoch",{}).toString();
         if(state.getProperty("schemaVersion",{})!=juce::var(6)||
@@ -180,12 +189,15 @@ public:
         close.setBounds(w-43,14,24,24);
         deviceTab.setBounds(15,52,110,35);
         pinsTab.setBounds(127,52,117,35);
-        performanceTab.setBounds(w>=632?393:246,52,109,35);
+        inputsTab.setBounds(246,52,66,35);
+        const int px=w>=632?393:inputsMatrix?314:246;
+        performanceTab.setBounds(px,52,std::max(0,std::min(109,w-131-px)),35);
         presetTab.setBounds(w-129,52,114,35);
         const int footer=hasApplyFooter()?56:0;
         auto inner=juce::Rectangle<int>(1,88,std::max(0,w-2),std::max(0,h-89-footer));
         controls.setBounds(inner);
         named.setBounds(inner.reduced(12,6));
+        if(inputsMatrix)inputsMatrix->setBounds(inner.reduced(20,12));
         const int contentHeight=page==Page::device?470:page==Page::pins?pinBodyHeight():94;
         const int gutter=controls.getScrollBarThickness();
         body.setSize(std::max(0,inner.getWidth()-gutter),contentHeight);
@@ -214,7 +226,7 @@ public:
         return juce::Component::keyPressed(key);
     }
 private:
-    enum class Page{device,pins,performance,presets};
+    enum class Page{device,pins,inputs,performance,presets};
     class Tab final:public juce::Button{
     public:
         explicit Tab(const juce::String& name):juce::Button(name){setTitle(name);}
@@ -254,8 +266,9 @@ private:
     AudioIoLook look;
     const HardwareArtwork* artwork=nullptr;
     NativeNamedPresetPanel named;
-    Tab deviceTab{"Audio Device"},pinsTab{"Hardware Pins"},performanceTab{"Performance"},presetTab{"Named Presets"};
+    Tab deviceTab{"Audio Device"},pinsTab{"Hardware Pins"},inputsTab{"Inputs"},performanceTab{"Performance"},presetTab{"Named Presets"};
     Page page=Page::device;
+    std::unique_ptr<NativeAudioInputMatrix> inputsMatrix;
     Body body;
     juce::Viewport controls;
     std::optional<AudioPinDraft> pinDraft,requestedPins;
@@ -316,13 +329,14 @@ private:
     void setPage(Page next){
         if(page==next)return;
         page=next;
-        deviceTab.selected=page==Page::device;pinsTab.selected=page==Page::pins;performanceTab.selected=page==Page::performance;presetTab.selected=page==Page::presets;
-        named.setVisible(page==Page::presets);controls.setVisible(page!=Page::presets);
+        deviceTab.selected=page==Page::device;pinsTab.selected=page==Page::pins;inputsTab.selected=page==Page::inputs;performanceTab.selected=page==Page::performance;presetTab.selected=page==Page::presets;
+        named.setVisible(page==Page::presets);controls.setVisible(page!=Page::presets&&page!=Page::inputs);
+        if(inputsMatrix){inputsMatrix->setVisible(page==Page::inputs);if(page==Page::inputs){inputsMatrix->setSuspended(busy());inputsMatrix->refresh();}}
         for(auto* c:{&backend,&capture,&playback,&rate,&buffer})c->setVisible(page==Page::device);
         apply.setVisible(hasApplyFooter());refresh.setVisible(hasApplyFooter());report.setVisible(page==Page::device);
         apply.setButtonText(page==Page::pins?"Apply pins":"Apply device");sync();
         openPerformance.setVisible(page==Page::performance);controls.setViewPosition(0,0);
-        resized();body.repaint();deviceTab.repaint();pinsTab.repaint();performanceTab.repaint();presetTab.repaint();repaint();
+        resized();body.repaint();deviceTab.repaint();pinsTab.repaint();inputsTab.repaint();performanceTab.repaint();presetTab.repaint();repaint();
         if(page==Page::presets)named.read();
         else if((page==Page::device||page==Page::pins)&&!busy()&&onInventory)onInventory();
     }

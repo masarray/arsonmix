@@ -122,6 +122,7 @@ public:
     void setNamedPresetReader(std::function<juce::var(const juce::var&)> reader){bank.readNamedPresets=std::move(reader);}
     std::optional<ChannelIdentityFace> acceptedIdentity(std::uint64_t id)const{return bank.acceptedIdentity(id);}
     const HardwareArtwork& artwork()const noexcept{return bank.routingArtwork();}
+    NativeMixerBank& routingBank()noexcept{return bank;}
     bool bankShowing()const{return bank.isShowing();}
     std::size_t visibleStrips()const{return bank.visibleStrips();}
     bool logicalOnly()const{return bank.logicalOnly();}
@@ -258,7 +259,7 @@ private:
         quickPlayer.onClick=[this]{dispatchAudioIo("nativeAuxPlayer");};
         mode.setTitle("Return to the native mixer");
         mode.onClick=[this]{switchRenderer();};
-        addChildComponent(audioPanel);audioPanel.setArtwork(&native.artwork());
+        addChildComponent(audioPanel);audioPanel.setArtwork(&native.artwork());audioPanel.bindInputs(native.routingBank());
         audioIo.onClick=[this]{openAudioIo();};
         native.setOpenAudioIo([this]{openAudioIo();});
         routing.onClick=[this]{if(nativeActive()){audioPanel.setVisible(false);native.openRouting();}};
