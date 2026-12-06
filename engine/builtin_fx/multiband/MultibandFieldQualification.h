@@ -22,6 +22,11 @@ inline int run(const juce::File& output,const juce::String& source,std::unique_p
         std::unique_ptr<juce::AudioProcessorEditor,decltype(destroy)> owned(p.createEditorAndMakeActive(),destroy);
         auto* editor=dynamic_cast<MultibandV41Editor*>(owned.get());
         require(editor&&editor->getWidth()==1040&&editor->getHeight()==560&&editor->assetsValid(),"native faceplate and exact asset sizes");
+        // Real component hit-testing, including the owner-reported right header.
+        for(auto p: {juce::Point<int>{20,20},{300,20},{558,20},{750,20},{900,20},{990,20},{1034,20}})
+            require(editor->headerDraggableAt(p),"header background must drag across both sides");
+        for(auto p: {juce::Point<int>{323,24},{400,24},{541,24},{600,24},{650,24},{700,24},{950,24},{1012,24},{200,150},{310,365}})
+            require(!editor->headerDraggableAt(p),"controls and plot must not drag window");
         editor->bindHostPower([&](bool b){slot.bypassRequested.store(b);return true;},[&]{return slot.bypassRequested.load()?1:0;});
         editor->setHostVisible(true);
         auto find=[&](const juce::String& id)->juce::Component*{
