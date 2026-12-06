@@ -93,13 +93,13 @@ struct Geometry {std::array<std::array<float,points>,ribbons> y{};float energy=0
 // GUI-only, Figma 53:1132: 490x108, five correlated curves. The original
 // SVG pose is the optical reference; actual PCM deforms every path.
 class Motion {
- float energy_=0,rough_=0,phase_=0,balance_=0;
+ float energy_=0,rough_=0,phase_=0,phaseB_=0,phaseC_=0,balance_=0;
  std::array<float,bins> shape_{};
  static float follow(float old,float target,float dt,float attack,float release) noexcept {
   return old+(target-old)*(1.f-std::exp(-dt/(target>old?attack:release)));
  }
 public:
- void reset()noexcept{energy_=rough_=phase_=balance_=0;shape_.fill(0);}
+ void reset()noexcept{energy_=rough_=phase_=phaseB_=phaseC_=balance_=0;shape_.fill(0);}
  bool active()const noexcept{return energy_>.004f;}
  void advance(const Frame* f,float dt) noexcept {
   dt=std::clamp(dt,.001f,.1f);
@@ -112,7 +112,14 @@ public:
    const float v=f&&target>0?(a*f->input.shape[std::size_t(i)]+b*f->output.shape[std::size_t(i)])/std::max(.001f,a+b):0;
    shape_[std::size_t(i)]=follow(shape_[std::size_t(i)],v,dt,.05f,.18f);
   }
-  if(active())phase_=std::fmod(phase_+dt*(1.6f+1.9f*energy_+2.2f*rough_),2*pi);
+  if(active()){
+   const float delta=dt*(1.6f+1.9f*energy_+2.2f*rough_);
+   phase_=std::fmod(phase_+delta,2*pi);
+   // Each partial wraps independently; fractional multiples of a wrapped
+   // phase would otherwise produce a visible jump every few seconds.
+   phaseB_=std::fmod(phaseB_+.57f*delta,2*pi);
+   phaseC_=std::fmod(phaseC_+.33f*delta,2*pi);
+  }
  }
  Geometry geometry()const noexcept {
   // Static spatial envelope is shared; no repeated pow/exp in each ribbon.
@@ -131,8 +138,8 @@ public:
     const float f=bi-float(lo),shape=shape_[lo]+f*(shape_[hi]-shape_[lo]);
     const float twist=.7f*rough_+.6f*balance_;
     const float carrier=(17.f+2.7f*j)*std::sin(2*t+.6f*j+phase_+shape*twist)
-     +(6.f+3.f*rough_)*std::sin(3.7f*t-.34f*j-.57f*phase_+balance_)
-     +(3.f+2.f*rough_)*std::sin(5.1f*t+.9f*j+.33f*phase_+shape*.8f)+offset*shape*2.2f;
+     +(6.f+3.f*rough_)*std::sin(3.7f*t-.34f*j-phaseB_+balance_)
+     +(3.f+2.f*rough_)*std::sin(5.1f*t+.9f*j+phaseC_+shape*.8f)+offset*shape*2.2f;
     g.y[std::size_t(i)][std::size_t(k)]=std::clamp(54.f+envelope[std::size_t(k)]*carrier*energy_*(.54f+.65f*shape),12.f,96.f);
    }
   }

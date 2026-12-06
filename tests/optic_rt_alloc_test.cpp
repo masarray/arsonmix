@@ -2,6 +2,7 @@
 // Render-owner allocation counter. Only normal C++ new/delete are instrumented;
 // no claim about arbitrary system allocator hooks or other threads.
 #include "../engine/builtin_fx/optic/OpticCore.h"
+#include "../engine/builtin_fx/optic/OpticLiquidLight.h"
 #include <cstdlib>
 #include <new>
 #include <array>
@@ -34,12 +35,17 @@ int main(){
   assert(core->prepare(rate));
   const auto bytes=core->storageBytes();const int delay=core->latencySamples();
   std::array<float,257> l{},r{};
+  visual::Capture capture;capture.prepare(rate);capture.enable(true);
   calls=0;frees=0;measure=true;
   for(int b=0;b<1800;++b){
    if(b%29==0){auto p=presets[unsigned(b/29)%presets.size()].sound;p.characterAmount=float(b%11)/10.f;p.mix=float(b%7)/6.f;assert(core->setSettings(p));}
    const int n=1+(b*37)%257;
    for(int i=0;i<n;++i){l[i]=b%60<45?float(.25*std::sin(6.283185307179586*173*(b*257+i)/rate)):0.f;r[i]=-.7f*l[i];}
+   const auto epoch=capture.token();
+   capture.begin(epoch,l.data(),r.data(),n);
    core->process(l.data(),r.data(),n);
+   capture.end(epoch,l.data(),r.data(),n);
+   visual::Frame frame;(void)capture.read(frame);
    assert(!core->faulted()&&core->latencySamples()==delay&&core->storageBytes()==bytes);
    for(int i=0;i<n;++i)assert(std::isfinite(l[i])&&std::isfinite(r[i]));
   }

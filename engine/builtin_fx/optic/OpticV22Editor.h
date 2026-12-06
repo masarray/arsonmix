@@ -112,7 +112,7 @@ class OpticV22Editor final:public juce::AudioProcessorEditor,private juce::Timer
   const bool visible=isShowing();
   // The owning window also explicitly suspends us on hide. A minimised
   // native peer can become non-showing without changing this child's flag.
-  if(hostVisible_&&visible!=meterActive_){meterActive_=visible;p_.setMetering(visible);startTimerHz(visible?60:4);}
+  if(hostVisible_&&visible!=meterActive_){meterActive_=visible;p_.setMetering(visible);startTimerHz(visible?30:4);}
   auto m=p_.meters();auto now=juce::Time::getMillisecondCounterHiRes();
   if(m.serial!=meterSeen_){meterSeen_=m.serial;meterTime_=now;}
   auto live=m.serial!=0&&now-meterTime_<250;
@@ -131,6 +131,8 @@ class OpticV22Editor final:public juce::AudioProcessorEditor,private juce::Timer
   if(bypass||!(epoch&1u)){liquid_.reset();visualTime_=0;}
   else liquid_.advance(fresh?&visualFrame_:nullptr,dt);
   if(wasActive||liquid_.active())repaint(250,78,490,108);
+  const int hz=liquid_.active()&&!bypass?60:30;
+  if(meterActive_&&getTimerInterval()!=1000/hz)startTimerHz(hz);
  }
  void button(juce::Component& parent,Button& b,const String& name,R bounds,std::function<void()> fn,bool bare=false){
   b.setButtonText(name);b.setBounds(bounds);b.getProperties().set("optic.static",bare);b.onClick=std::move(fn);parent.addAndMakeVisible(b);
@@ -265,7 +267,7 @@ public:
  void setHostVisible(bool visible){
   if(visible==hostVisible_)return;
   hostVisible_=visible;
-  if(visible){meterActive_=isShowing();p_.setMetering(meterActive_);startTimerHz(meterActive_?60:4);timerCallback();}
+  if(visible){meterActive_=isShowing();p_.setMetering(meterActive_);startTimerHz(meterActive_?30:4);timerCallback();}
   else{stopTimer();meterActive_=false;p_.setMetering(false);closeLayers();meterLive_=false;in_=out_=0;liquid_.reset();visualFrame_={};visualTime_=visualTick_=0;repaint(26,74,848,113);}
  }
  void visibilityChanged()override{if(isShowing())setHostVisible(true);else if(hostVisible_)setHostVisible(false);}

@@ -22,6 +22,13 @@ static void testLiquidLight(){
  const auto gx=x.geometry(),gy=y.geometry();assert(gx.y!=gy.y&&x.active());
  for(const auto& line:gx.y)for(float q:line)assert(std::isfinite(q)&&q>=12&&q<=96);
  const auto before=x.geometry();x.advance(&first,1.f/60);assert(before.y!=x.geometry().y);
+ // Many phase wraps at a constant sustained voice: reject visible jumps.
+ for(int i=0;i<60;++i)x.advance(&first,1.f/60);
+ for(int i=0;i<1200;++i){
+  const auto old=x.geometry();x.advance(&first,1.f/60);const auto next=x.geometry();
+  for(int j=0;j<v::ribbons;++j)for(int k=0;k<v::points;++k)
+   assert(std::abs(old.y[std::size_t(j)][std::size_t(k)]-next.y[std::size_t(j)][std::size_t(k)])<8.f);
+ }
  const auto silence=capture(zero,zero,128);assert(silence.input.level==0&&silence.output.level==0);
  for(int i=0;i<180;++i)x.advance(&silence,1.f/60);
  assert(!x.active());
