@@ -45,7 +45,7 @@ public:
   auto peak=[&]{float v=0;for(int c=0;c<ch;++c)v=std::max(v,pcm.getMagnitude(c,0,n));return std::isfinite(v)?v:0.f;};
   const float input=meter?peak():0.f;
   if(!isReady()||(ch!=1&&ch!=2)||!core_.render(pcm.getWritePointer(0),ch==2?pcm.getWritePointer(1):nullptr,n))pcm.clear();
-  if(meter){input_.store(arsonmix::optic::bits(input),std::memory_order_relaxed);output_.store(arsonmix::optic::bits(peak()),std::memory_order_relaxed);serial_.fetch_add(1,std::memory_order_release);}
+  if(meter){input_.store(arsonmix::optic::bits(input),std::memory_order_relaxed);output_.store(arsonmix::optic::bits(peak()),std::memory_order_relaxed);serial_.store(serial_.load(std::memory_order_relaxed)+1,std::memory_order_release);}
  }
  void getStateInformation(juce::MemoryBlock& out)override{
   out.setSize(0);if(!stateSnapshotQuiescent())return;

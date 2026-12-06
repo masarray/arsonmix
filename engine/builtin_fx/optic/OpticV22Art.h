@@ -124,6 +124,10 @@ public:
  void drawButtonText(Graphics& g,TextButton& b,bool,bool)override{
   const int arrow=int(b.getProperties().getWithDefault("optic.arrow",0));
   if(arrow){Path p;const auto c=b.getLocalBounds().toFloat().getCentre();p.startNewSubPath(c.x-2.f*arrow,c.y-4);p.lineTo(c.x+2.f*arrow,c.y);p.lineTo(c.x-2.f*arrow,c.y+4);g.setColour(rgb(0xa6b2c2));g.strokePath(p,PathStrokeType(1.4f,PathStrokeType::curved,PathStrokeType::rounded));return;}
+  if(bool(b.getProperties().getWithDefault("optic.row",false))){
+   const auto t=b.getButtonText();label(g,t.upToFirstOccurrenceOf("\n",false,false),{11,2,b.getWidth()-18,16},13,b.getToggleState()?0xffd19a:0xe4effb);
+   label(g,t.fromFirstOccurrenceOf("\n",false,false),{11,17,b.getWidth()-18,12},10,0x9aaec5);return;
+  }
   const auto size=float(double(b.getProperties().getWithDefault("optic.font",12.0)));
   g.setFont(font(size));g.setColour((b.getToggleState()?rgb(0x91f7ff):rgb(0xcfdae8)).withMultipliedAlpha(b.isEnabled()?1.f:.42f));
   g.drawFittedText(b.getButtonText(),b.getLocalBounds().reduced(3,0),Justification::centred,2,.8f);

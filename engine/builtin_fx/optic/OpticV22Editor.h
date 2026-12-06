@@ -102,7 +102,6 @@ class OpticV22Editor final:public juce::AudioProcessorEditor,private juce::Timer
   if(seen_!=p_.port().revision())refresh();
   const int ps=readPower_?readPower_():-1;
   if(ps!=powerState_){powerState_=ps;power_.setEnabled(ps==0||ps==1);power_.setButtonText(ps==0?"ON":ps==1?"OFF":"--");power_.setToggleState(ps==0,juce::dontSendNotification);repaint(819,20,58,44);repaint(26,74,848,113);}
-  p_.setMetering(isShowing());
   auto m=p_.meters();auto now=juce::Time::getMillisecondCounterHiRes();
   if(m.serial!=meterSeen_){meterSeen_=m.serial;meterTime_=now;}
   auto live=m.serial!=0&&now-meterTime_<250;
@@ -219,10 +218,12 @@ public:
   for(int i=0;i<3;++i){button(surprisePanel_,locks_[i],String(modules_[i])+(locked_[i]?" / Locked":" / Free"),lockBounds[i],[this,i]{locked_[i]=!locked_[i];locks_[i].setButtonText(String(modules_[i])+(locked_[i]?" / Locked":" / Free"));locks_[i].setToggleState(locked_[i],juce::dontSendNotification);});locks_[i].setToggleState(locked_[i],juce::dontSendNotification);}
   button(surprisePanel_,try_,"Try another",{549,65,112,35},[this]{nextSurprise();});button(surprisePanel_,keep_,"Keep",{670,65,76,35},[this]{finishSurprise(true);});keep_.setToggleState(true,juce::dontSendNotification);button(surprisePanel_,discard_,"Discard",{754,65,84,35},[this]{finishSurprise(false);});discard_.setComponentID("optic.surprise.discard");
   entry_.setFont(font(18,true));entry_.setInputRestrictions(8,"0123456789.-");entry_.onReturnKey=[this]{finishEntry(true);};entry_.onEscapeKey=[this]{finishEntry(false);};entry_.onFocusLost=[this]{if(editing_)finishEntry(true);};addChildComponent(entry_);
-  setSize(900,590);refresh();startTimerHz(30);
+  setSize(900,590);refresh();if(isShowing()){p_.setMetering(true);startTimerHz(30);}
  }
  ~OpticV22Editor()override{stopTimer();closeLayers();p_.setMetering(false);setLookAndFeel(nullptr);}
- void visibilityChanged()override{if(!isShowing())closeLayers();p_.setMetering(isShowing());}
+ void visibilityChanged()override{if(!isShowing()){closeLayers();stopTimer();p_.setMetering(false);}else{p_.setMetering(true);startTimerHz(30);}}
+ void parentHierarchyChanged()override{if(isShowing()){p_.setMetering(true);startTimerHz(30);}}
+ void refreshDisplay(){timerCallback();}
  bool keyPressed(const juce::KeyPress& k)override{if(k==juce::KeyPress::escapeKey&&(editing_||preview_||randomBase_||advancedPanel_.isVisible()||performancePanel_.isVisible())){closeLayers();return true;}return false;}
  void mouseDown(const juce::MouseEvent& e)override{if(e.y<60&&e.mods.isLeftButtonDown())if(auto* w=findParentComponentOfClass<juce::DocumentWindow>())dragger_.startDraggingComponent(w,e);}
  void mouseDrag(const juce::MouseEvent& e)override{if(e.getMouseDownY()<60&&e.mods.isLeftButtonDown())if(auto* w=findParentComponentOfClass<juce::DocumentWindow>())dragger_.dragComponent(w,e,nullptr);}
@@ -237,7 +238,7 @@ public:
   // Original illustrative Living Voice art, emission driven by real PCM peak,
   // never a claimed waveform or invented signal during silence.
   if(live){float a=juce::jlimit(0.f,1.f,std::sqrt(std::max(in_,out_))*2);if(a>.001f){art.put(g,Art::signal_ambient,250,78,.8f*a);art.put(g,Art::signal_bloom,250,78,a);art.put(g,Art::signal_core,250,78,a);}}
-  label(g,db(in_),{750,142,62,19},13,0xd9f0ff);label(g,db(out_),{812,142,62,19},13,0xd9f0ff);
+  label(g,db(in_),{750,142,62,19},13,0xd9f0ff);label(g,bypass?"--":db(out_),{812,142,62,19},13,0xd9f0ff);
   auto& v=characters[size_t(s.character)];float a=s.characterOn?s.characterAmount:0;
   label(g,"Pitch "+String(v.pitch*a,1)+" st / Formant "+String(v.formant*a,2),{42,480,260,17},11,0xa0acbe,juce::Justification::centred);
   label(g,"Amount "+String(s.effectAmount*100,1)+"%",{320,480,260,17},11,0xa0acbe,juce::Justification::centred);label(g,"Amount "+String(s.spaceAmount*100,1)+"%",{598,480,260,17},11,0xa0acbe,juce::Justification::centred);
