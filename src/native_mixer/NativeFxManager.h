@@ -24,7 +24,7 @@ public:
         updateFolder.setComponentID("fx.manager.folderAction");
         paths.setComponentID("fx.manager.folders");
         search.setName("Find effects");search.setInputRestrictions(120);
-        search.setTextToShowWhenEmpty("Search effects or vendor...   F8",juce::Colour(0xffa6bcc5));
+        search.setTextToShowWhenEmpty("Search effects or vendor...",juce::Colour(0xffa6bcc5));
         search.onTextChange=[this]{filter();};
         view.addItem("Available",1);view.addItem("Favorites",2);view.addItem("Built-in",3);view.addItem("VST3",4);view.addItem("Removed VST3",5);
         view.setSelectedId(1,juce::dontSendNotification);
@@ -59,6 +59,7 @@ public:
     ~NativeFxManager()override{reset();list.setModel(nullptr);setLookAndFeel(nullptr);}
     std::function<juce::var()> read;
     std::function<void(juce::var)> dispatch;
+    std::function<void()> onShortcut;
     void reset(){
         stopTimer();++focusTicket;inside=false;
         if(listening){juce::Desktop::getInstance().removeFocusChangeListener(this);listening=false;}
@@ -133,7 +134,8 @@ public:
         });
     }
     bool keyPressed(const juce::KeyPress& key)override{
-        if(key.getKeyCode()==juce::KeyPress::F8Key&&!key.getModifiers().isAnyModifierKeyDown()){focusSearch();return true;}
+        if(key.getKeyCode()==juce::KeyPress::F8Key&&!key.getModifiers().isAnyModifierKeyDown()
+            &&!dynamic_cast<juce::TextEditor*>(getCurrentlyFocusedComponent())&&onShortcut){onShortcut();return true;}
         return false;
     }
 private:

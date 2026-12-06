@@ -712,15 +712,8 @@ public:
         filter.setTitle("Filter channel types");filter.onClick=[this]{showFilterMenu();};
         for(auto* b:{&gain,&fx})b->getProperties().set("armixRibbonSegment",true);
         addAudio.getProperties().set("armixRibbonAdd",true);
-        globalPower.getProperties().set("armixV6Green",true);
-        globalPower.setTitle("Global FX A/B");
-        globalPower.setTooltip("Bypass or restore all effects without changing individual FX switches");
-        globalPower.setToggleable(true);globalPower.setClickingTogglesState(false);
-        globalPower.onClick=[this]{
-            if(!onIntent||now()-lastSnapshot>2500)return;
-            const auto request=globalFxIntent.begin(projection,now());
-            if(request.isObject()){syncGlobalFx();auto callback=onIntent;callback(request);}
-        };
+        globalPower.setComponentID("mixer.bank.fx.power");
+        bindGlobalFxFace(globalPower);
         prev.setTitle("Previous channel bank");next.setTitle("Next channel bank");
         bankSelect.setTitle("Mixer bank");
         prev.onClick=[this]{selectBank(stepBank(page,bankCount(normalCount(),capacity()),-1));};
@@ -742,7 +735,7 @@ public:
         sofRibbon.setTitle("Sends on faders");
         sofRibbon.onClick=[this]{toggleSendsOnFaders();};
         pluginRibbon.setTitle("FX picker for the selected channel");
-        pluginRibbon.onClick=[this]{openSelectedFxPicker();};
+        pluginRibbon.onClick=[this]{toggleFxManager();};
         midiRibbon.setTitle("Open MIDI Manager");
         midiRibbon.onClick=[this]{if(onMidiTool)onMidiTool();};
         padRibbon.onClick=[this]{if(onSoundPadTool)onSoundPadTool();};
@@ -915,6 +908,15 @@ public:
         repaint(0,0,getWidth(),commandHeight);
     }
     void closeFxManager(){if(fxManager)fxManager->hide();}
+    void toggleFxManager(){
+        if(fxManager&&fxManager->ready())closeFxManager();
+        else openFxManager();
+    }
+    void setWorkflowGlobalFxFace(juce::Button& face){
+        workflowGlobalFx=&face;
+        bindGlobalFxFace(face);
+        syncGlobalFx();
+    }
     void openFxManager(){
         if(!isShowing()||!readFxCatalog||!onIntent)return;
         if(!fxManager){
@@ -924,16 +926,12 @@ public:
             if(const auto* display=juce::Desktop::getInstance().getDisplays().getDisplayForRect(top->getScreenBounds()))
                 width=juce::jlimit(650,1108,display->userArea.getWidth()-24);
             fxManager=std::make_unique<NativeAuxiliaryWindow<NativeFxManager>>(*top,"Plugin Manager",art,width,356);
+            fxManager->panel.onShortcut=[this]{closeFxManager();};
             fxManager->panel.read=[this]{return readFxCatalog?readFxCatalog():juce::var{};};
             fxManager->panel.dispatch=[this](juce::var command){if(onIntent&&isShowing())onIntent(std::move(command));};
         }
         dismissFxPicker();
         if(fxManager->present()){fxManager->panel.refresh();fxManager->panel.focusSearch();}
-    }
-    void openSelectedFxPicker(){
-        if(selection&&projection.find(selection)){showFxAdd(selection);return;}
-        rackGate.status="Select a mixer channel before opening the FX picker.";
-        repaint();
     }
     void showWireRibbon(bool enable){auto s=fold;s.wire=enable;setFold(s);}
     void toggleSendsOnFaders(){if(selectedEdge){sof=sof?0:selectedEdge;rebind();repaint(0,0,getWidth(),commandHeight);}}
@@ -1041,6 +1039,7 @@ private:
     juce::String paintedStatus,hostStatus;
     bool paintedEmpty=true;
     std::vector<std::unique_ptr<NativeMixerStrip>> strips;NativeWireLayer layer;
+public: // Shared ribbon hardware face for the host workflow lane.
     class ScrollRibbonButton : public juce::TextButton {
     public:
         using juce::TextButton::TextButton;
@@ -1110,6 +1109,7 @@ private:
             }
         }
     };
+private:
     RibbonCommand prev{"<",RibbonCommand::Glyph::back},bankSelect{"CH",RibbonCommand::Glyph::disclosure},
         next{">",RibbonCommand::Glyph::forward},filter{"All",RibbonCommand::Glyph::disclosure};
     ScrollRibbonButton fx{"FX RACK"},gain{"GAIN"},addAudio{"+ Audio Track"};
@@ -1149,10 +1149,31 @@ private:
         ribbonContent.repaint();
         if(!overflow)ribbonViewport.setViewPosition(0,0);
     }
+    juce::Component::SafePointer<juce::Button> workflowGlobalFx;
+    void bindGlobalFxFace(juce::Button& face){
+        face.getProperties().set("armixV6Green",true);
+        face.setTitle("Global FX A/B");
+        face.setTooltip("Bypass or restore all effects without changing individual FX switches");
+        face.setToggleable(true);face.setClickingTogglesState(false);
+        face.onClick=[safe=juce::Component::SafePointer<NativeMixerBank>(this)]{
+            if(safe)safe->requestGlobalFxToggle();
+        };
+    }
+    void requestGlobalFxToggle(){
+        const auto t=now();
+        if(!onIntent||t-lastSnapshot>2500)return;
+        const auto request=globalFxIntent.begin(projection,t);
+        if(request.isObject()){syncGlobalFx();auto callback=onIntent;callback(request);}
+    }
     void syncGlobalFx(){
-        globalPower.setEnabled(bool(onIntent)&&GlobalFxIntent::supports(projection)&&!globalFxIntent.pending);
-        if(!globalFxIntent.pending)
-            globalPower.setToggleState(projection.globalFxBypassed==false,juce::dontSendNotification);
+        const bool enabled=bool(onIntent)&&GlobalFxIntent::supports(projection)&&!globalFxIntent.pending;
+        const auto sync=[&](juce::Button& face){
+            face.setEnabled(enabled);
+            if(!globalFxIntent.pending)
+                face.setToggleState(projection.globalFxBypassed==false,juce::dontSendNotification);
+        };
+        sync(globalPower);
+        if(workflowGlobalFx)sync(*workflowGlobalFx);
     }
     enum class ChannelFilter { all=0,audio,bus,fx,solo };
     ChannelFilter channelFilter=ChannelFilter::all;

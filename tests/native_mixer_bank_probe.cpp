@@ -100,14 +100,31 @@ int runBankProbe(int argc,char** argv){
     if(argc>2 && juce::String::fromUTF8(argv[1])=="--compact-host"){
         juce::Component compatibility;
         int dispatched=0,stops=0;
-        NativeMixerHostSurface host(compatibility,[&](juce::var){++dispatched;});
+        juce::var lastRequest;
+        NativeMixerHostSurface host(compatibility,[&](juce::var q){++dispatched;lastRequest=std::move(q);});
         host.onPanic=[&]{++stops;};
         host.setVisible(true);host.setSize(768,1032);host.showNative(true);
-        host.nativeSurface().snapshot(snapshot);
+        auto admitted=juce::JSON::parse(juce::JSON::toString(snapshot,true));
+        admitted.getDynamicObject()->setProperty("mixerSession",juce::JSON::parse(
+            R"({"authority":"CHANNEL_ID","deviceEpoch":"91","routeRevision":"25","rosterRevision":"9"})"));
+        // The host intentionally drops snapshots with no desktop peer. Probe
+        // the actual mounted projection owner directly in this headless lane.
+        const auto locateBank=[](auto&& self,juce::Component& root)->NativeMixerBank*{
+            if(auto* bank=dynamic_cast<NativeMixerBank*>(&root))return bank;
+            for(auto* c:root.getChildren())if(auto* bank=self(self,*c))return bank;
+            return nullptr;
+        };
+        auto* bank=locateBank(locateBank,host.nativeSurface());
+        check(bank!=nullptr,"mounted native mixer owns the shared FX latch");
+        bank->acceptSnapshot(admitted);
+        const auto selectTab=[&](const juce::String& label){
+            for(auto* c:host.getChildren())
+                if(auto* t=dynamic_cast<NativeWorkflowTab*>(c);t&&t->getButtonText()==label){t->onClick();return;}
+        };
         const auto find=[&](auto&& self,juce::Component& parent,const juce::String& name)->juce::Button*{
             for(auto* c:parent.getChildren()){
                 if(!c->isVisible())continue;
-                if(auto* b=dynamic_cast<juce::Button*>(c);b&&b->getButtonText()==name&&b->isVisible())return b;
+                if(auto* b=dynamic_cast<juce::Button*>(c);b&&(b->getButtonText()==name||b->getComponentID()==name)&&b->isVisible())return b;
                 if(auto* b=self(self,*c,name))return b;
             }
             return nullptr;
@@ -137,6 +154,13 @@ int runBankProbe(int argc,char** argv){
                       "emergency STOP independently reachable");
                 if(width==768||width==1920)
                     raster("native-host-"+juce::String(width)+"-"+juce::String(label).replaceCharacter('/','-')+".png");
+                if(juce::String(label)=="FX Rack"){
+                    for(const auto& caption:juce::StringArray{"mixer.workflow.fx.power","mixer.workflow.fx.plugins","SoundPad"}){
+                        auto* button=find(find,host,caption);
+                        check(button&&host.getComponentAt(host.getLocalPoint(button,button->getLocalBounds().getCentre()))==button,
+                              "each FX workflow control receives pointer without STOP overlap");
+                    }
+                }
                 if(juce::String(label)=="Mixer"){
                     if(auto* pad=find(find,host,"SoundPad")){
                         auto* viewport=pad->findParentComponentOfClass<juce::Viewport>();
@@ -160,6 +184,45 @@ int runBankProbe(int argc,char** argv){
         }
         check(stops==0,"workflow navigation must not submit emergency output");
         check(dispatched==0,"switching workflow never dispatches an audio or file action");
+        selectTab("FX Rack");
+        auto* ribbonPower=find(find,host,"mixer.workflow.fx.power");
+        auto* pad=find(find,host,"SoundPad");
+        check(ribbonPower&&ribbonPower->getToggleState()&&ribbonPower->isEnabled()&&pad,"accepted live FX starts enabled");
+        ribbonPower->onClick();
+        check(dispatched==1&&lastRequest.getProperty("action",{})==juce::var("routingGlobalFxBypass")
+              &&lastRequest.getProperty("value",{})==juce::var(true),"one canonical global bypass command");
+        check(!ribbonPower->isEnabled()&&ribbonPower->getToggleState(),"pending never paints a false bypass");
+        selectTab("Mixer");
+        auto* mixerPower=find(find,host,"mixer.bank.fx.power");
+        check(mixerPower&&mixerPower!=ribbonPower&&!mixerPower->isEnabled(),"both faces observe the same pending request");
+        mixerPower->onClick();
+        check(dispatched==1,"no duplicate dispatch from second face");
+        auto ack=juce::var(new juce::DynamicObject());
+        ack.getDynamicObject()->setProperty("requestId",lastRequest.getProperty("requestId",{}));
+        ack.getDynamicObject()->setProperty("ok",true);
+        ack.getDynamicObject()->setProperty("bypassed",true);
+        check(host.nativeSurface().ack(ack)&&!ribbonPower->isEnabled()&&ribbonPower->getToggleState(),"ACK is not readback");
+        admitted.getDynamicObject()->setProperty("globalFxBypassed",true);
+        bank->acceptSnapshot(admitted);
+        check(ribbonPower->isEnabled()&&!ribbonPower->getToggleState()&&!mixerPower->getToggleState(),
+              "accepted readback updates both faces");
+        selectTab("FX Rack");ribbonPower->onClick();
+        check(dispatched==2&&lastRequest.getProperty("value",{})==juce::var(false),"restore requests the accepted inverse");
+        ack.getDynamicObject()->setProperty("requestId",lastRequest.getProperty("requestId",{}));
+        ack.getDynamicObject()->setProperty("ok",false);
+        check(host.nativeSurface().ack(ack)&&ribbonPower->isEnabled()&&!ribbonPower->getToggleState(),"rejected restore preserves bypass");
+        ribbonPower->onClick();
+        ack.getDynamicObject()->setProperty("requestId",lastRequest.getProperty("requestId",{}));
+        ack.getDynamicObject()->setProperty("ok",true);
+        ack.getDynamicObject()->setProperty("bypassed",false);
+        check(host.nativeSurface().ack(ack),"restore can be accepted");
+        admitted.getDynamicObject()->setProperty("globalFxBypassed",false);
+        bank->acceptSnapshot(admitted);
+        check(ribbonPower->isEnabled()&&ribbonPower->getToggleState()&&mixerPower->getToggleState(),"accepted restore lights both");
+        pad->onClick();
+        check(dispatched==3,"headless SoundPad cannot dispatch without a native peer");
+        bank->acceptSnapshot(snapshot);
+        check(!ribbonPower->isEnabled()&&!mixerPower->isEnabled(),"no verified physical session means no global command");
         std::cout<<"PASS: whole native host workflow hit targets, fixed STOP clearance and rasters\n";
         return 0;
     }
@@ -705,7 +768,7 @@ int runBankProbe(int argc,char** argv){
         const auto findButton=[&](const juce::String& label)->juce::Button*{
             const auto find=[&](const auto& self,juce::Component& node)->juce::Button*{
                 for(auto* c:node.getChildren()){
-                    if(auto* b=dynamic_cast<juce::Button*>(c);b&&b->getButtonText()==label)return b;
+                    if(auto* b=dynamic_cast<juce::Button*>(c);b&&(b->getButtonText()==label||b->getComponentID()==label))return b;
                     if(auto* b=self(self,*c))return b;
                 }
                 return nullptr;
@@ -756,7 +819,7 @@ int runBankProbe(int argc,char** argv){
         auto* matrixButton=findButton("WIRE Matrix");
         auto* mixerTab=findButton("Mixer");
         auto* rackTab=findButton("FX Rack");
-        auto* fxManagerRibbon=findButton("Plugin Manager");
+        auto* fxManagerRibbon=findButton("mixer.workflow.fx.plugins");
         check(tab&&open&&matrixButton&&mixerTab&&rackTab&&fxManagerRibbon,"canonical workflow labels");
         auto* filter=findButton("All");
         auto* add=findButton("+ Audio Track");

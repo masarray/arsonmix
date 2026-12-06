@@ -69,7 +69,8 @@ public:
     void setMixerRibbonVisible(bool enabled){bank.setMixerRibbonVisible(enabled);}
     void setMixerRibbonTrailingInset(int pixels){bank.setMixerRibbonTrailingInset(pixels);}
     void setOpenAudioIo(std::function<void()> fn){bank.onOpenAudioIo=std::move(fn);}
-    void showFxPicker(){bank.openSelectedFxPicker();}
+    void toggleFxManager(){bank.toggleFxManager();}
+    void setWorkflowGlobalFxFace(juce::Button& face){bank.setWorkflowGlobalFxFace(face);}
     void showFxManager(){bank.openFxManager();}
     void closeFxManager(){bank.closeFxManager();}
     void setAuxRibbon(std::function<void()> midi,std::function<void()> soundPad){
@@ -159,7 +160,15 @@ public:
         logical.onClick=[this]{if(nativeActive()){audioPanel.setVisible(false);native.openLogical();}};
         routes.onClick=[this]{if(nativeActive())native.showWire();};
         sof.onClick=[this]{if(nativeActive())native.toggleSof();};
-        plugins.onClick=[this]{if(nativeActive())native.showFxManager();};
+        for(auto* button:{static_cast<juce::TextButton*>(&workflowFxPower),static_cast<juce::TextButton*>(&plugins),&fxSoundPad}){
+            button->getProperties().set("armixGlassPill",true);button->getProperties().set("armixDesktopV6",true);
+        }
+        workflowFxPower.setComponentID("mixer.workflow.fx.power");
+        native.setWorkflowGlobalFxFace(workflowFxPower);
+        plugins.setTitle("Open Plugin Manager (F8)");
+        plugins.setComponentID("mixer.workflow.fx.plugins");
+        plugins.onClick=[this]{if(nativeActive())native.toggleFxManager();};
+        fxSoundPad.onClick=[this]{dispatchAudioIo("nativeAuxSoundPad");};
 
         native.setAuxRibbon([this]{dispatchAudioIo("nativeAuxMidi");},[this]{dispatchAudioIo("nativeAuxSoundPad");});
         showBrowse.onClick=[this]{if(nativeActive())showLibrary.open();};
@@ -226,7 +235,8 @@ public:
     }
     bool keyPressed(const juce::KeyPress& key)override{
         if(nativeActive()&&key.getKeyCode()==juce::KeyPress::F8Key&&!key.getModifiers().isAnyModifierKeyDown()){
-            native.showFxPicker();return true;
+            if(dynamic_cast<juce::TextEditor*>(getCurrentlyFocusedComponent()))return false;
+            native.toggleFxManager();return true;
         }
         return juce::Component::keyPressed(key);
     }
@@ -348,11 +358,20 @@ public:
         playerRibbon.setBounds(ribbon.getLocalBounds());
         auto tools=ribbon.getLocalBounds().withTrimmedLeft(13).withTrimmedRight(12)
             .withY(mixerRibbonControlY).withHeight(mixerRibbonControlHeight);
-        for(auto* button:ribbonButtons())if(button->isVisible()){
+        for(auto* button:ribbonButtons())if(currentWorkflow!=2&&button->isVisible()){
             const auto size=panelLook.getTextButtonFont(*button,mixerRibbonControlHeight);
             const int width=juce::jmax(64,juce::roundToInt(juce::TextLayout::getStringWidth(size,button->getButtonText()))+32);
             button->setBounds(tools.removeFromLeft(width));
             tools.removeFromLeft(8);
+        }
+        if(currentWorkflow==2){
+            // Measured against the actual approved WebView FX workflow.
+            const bool narrow=getWidth()<=1000;
+            workflowFxPower.setBounds(13,6,52,27);
+            plugins.setBounds(narrow?70:73,6,narrow?96:102,27);
+            fxSoundPad.setBounds(narrow?171:183,6,67,27);
+            tools=ribbon.getLocalBounds().withTrimmedLeft(fxSoundPad.getRight()+8)
+                .withTrimmedRight(12).withY(6).withHeight(27);
         }
         ribbon.statusBounds=tools.reduced(9,0);
     }
@@ -397,7 +416,7 @@ private:
         const bool show=nativeSelected;
         const bool enteredPlayer=show&&i==1&&!playerRibbon.active();
         playerRibbon.setActive(show&&i==1);
-        plugins.setVisible(show&&i==2);
+        workflowFxPower.setVisible(show&&i==2);plugins.setVisible(show&&i==2);fxSoundPad.setVisible(show&&i==2);
         routes.setVisible(show&&i==3);routing.setVisible(show&&i==3);
         logical.setVisible(show&&i==3);sof.setVisible(show&&i==3);
         showBrowse.setVisible(show&&i==4);
@@ -423,7 +442,7 @@ private:
         showNative(!nativeSelected);if(onModeChanged)onModeChanged(nativeSelected);
     }
     std::array<NativeWorkflowTab*,6> workflowTabs(){return {&mixerTab,&playerTab,&fxTab,&routingTab,&scenesTab,&ioTab};}
-    std::array<juce::TextButton*,7> ribbonButtons(){return {&plugins,&routes,&routing,&logical,&sof,&showBrowse,&audioIo};}
+    std::array<juce::TextButton*,9> ribbonButtons(){return {&workflowFxPower,&plugins,&fxSoundPad,&routes,&routing,&logical,&sof,&showBrowse,&audioIo};}
     std::array<armix::ui::MixerCaptionButton*,3> captionButtons(){return {&minimise,&maximise,&close};}
     NativePanelLook panelLook;
     juce::Component& legacy;
@@ -453,7 +472,10 @@ private:
         g.drawText(getButtonText(),36,0,getWidth()-36,getHeight(),juce::Justification::centredLeft);
     }} file;
     juce::TextButton mode{"RETURN TO NATIVE MIXER"},stop{"!"},quickPlayer{juce::String::fromUTF8("\xe2\x99\xab")};
-    juce::TextButton plugins{"Plugin Manager"},routes{"WIRE Routes"},
+    using RibbonCommand=NativeMixerBank::RibbonCommand;
+    RibbonCommand workflowFxPower{"FX",RibbonCommand::Glyph::power},
+        plugins{juce::String::fromUTF8("Plugins \xc2\xb7 F8"),RibbonCommand::Glyph::plugins};
+    juce::TextButton fxSoundPad{"SoundPad"},routes{"WIRE Routes"},
         routing{"WIRE Matrix"},logical{"Logical I/O"},sof{"SOF"},showBrowse{"Show Library"},audioIo{"Audio I/O"};
     juce::Rectangle<int> statusBounds;
     std::size_t currentWorkflow=0;
