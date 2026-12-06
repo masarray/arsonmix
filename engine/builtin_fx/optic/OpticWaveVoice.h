@@ -61,6 +61,15 @@ class WaveVoice final {
  Index protectedUntil_=0;
  int coherentHistory_=0;
  #endif
+ // Phonetic lane is a source-clock prediction residual, independent of
+ // the canonical waveform splice. Reuse the existing causal PCM history.
+ struct PhonFilter {float b0=0,b1=0,b2=0,a1=0,a2=0;};
+ struct PhonState {float z1=0,z2=0;};
+ std::array<PhonFilter,2> phonFilters_{};
+ std::array<std::array<PhonState,2>,2> phonStates_{};
+ float phonTarget_=0.f,phonBlend_=0.f,phonAlpha_=0.f,phonEnergy_=0.f;
+ std::array<double,2> phonPeriod_{},phonPrevious_{};
+ std::array<float,2> phonNoise_{},phonPreviousNoise_{};
  double ratio_=1,target_=1,alpha_=0,old_=0,next_=0;
  double sourceRate_=48000,period_=0;
  std::uint64_t phaseHolds_=0,phaseSlips_=0;
@@ -153,7 +162,8 @@ class WaveVoice final {
  // source clock around the outgoing cursor. No output F0 or target hint.
  // First credible local minimum prevents selecting arbitrary subharmonics.
  // Analysis bounds are checked before any circular history access.
- double sourcePeriod(double center,bool side)const noexcept{
+ double sourcePeriod(double center,bool side,float* innovation=nullptr)const noexcept{
+  if(innovation)*innovation=-1.f;
   constexpr int cap=160;
   const double fs=sourceRate_/stride_;
   const int n=std::min(cap,int(std::lround(fs*.014)));
@@ -168,7 +178,8 @@ class WaveVoice final {
   for(int j=0;j<n+last+1;++j)samples[j]=mono(start+j*stride_,side);
   double energy=0.;
   for(int j=0;j<n;++j){const float z=samples[j];energy+=z*z;}
-  if(energy<n*1.e-8)return 0.;
+  if(energy<n*1.e-8){if(innovation)*innovation=0.f;return 0.;}
+  if(innovation)*innovation=1.f;
   q[0]=1;double cumulative=0;
   for(int lag=1;lag<=last+1;++lag){
    double d=0;for(int j=0;j<n;++j){const double diff=samples[j]-samples[j+lag];d+=diff*diff;}
@@ -178,10 +189,58 @@ class WaveVoice final {
    const double a=q[lag-1],b=q[lag],c=q[lag+1],curvature=a-2*b+c;
    if(b<.30&&b<=a&&b<c){
     const double fraction=curvature>1.e-10?std::clamp(.5*(a-c)/curvature,-.5,.5):0.;
+    if(innovation)*innovation=float(std::sqrt(std::clamp(b/.30,0.,1.)));
     return (lag+fraction)*stride_;
    }
   }
   return 0.;
+ }
+ // Estimate each stereo analysis lane separately. A common mono F0
+ // must not erase an independent side signal. Existing YIN estimator
+ // is evaluated on the source timeline, not the displaced read head.
+ void schedulePhonetic()noexcept{
+  phonPrevious_=phonPeriod_;phonPreviousNoise_=phonNoise_;
+  const double center=double(clock_-delay_)+.5*(hop_-1);
+  for(int c=0;c<2;++c){
+   phonPeriod_[c]=sourcePeriod(center,c!=0,&phonNoise_[c]);
+   // At startup an incomplete analysis may not veto a real onset.
+   if(phonNoise_[c]<0.f)phonNoise_[c]=1.f;
+  }
+ }
+ float phonResidual(int c,double at,double period)const noexcept{
+  const auto sample=[&](double x){const Index i=Index(std::floor(x));return i>=0&&i+1<=clock_&&clock_-i<Index(historySize_)?mono(x,c!=0):0.f;};
+  const float x=sample(at);
+  if(period<=0.||at-period<0.||at+period+1>clock_||clock_-(at-period)>=historySize_-1)return x;
+  // Symmetric cycle prediction preserves source timing. Normalize the
+  // innovation for uncorrelated noise; periodic energy cancels.
+  return .81649658f*(x-.5f*(sample(at-period)+sample(at+period)));
+ }
+ void renderPhonetic(float w,float& l,float& r,float& mask)noexcept{
+  l=r=mask=0.f;
+  phonBlend_+=phonAlpha_*(phonTarget_-phonBlend_);
+  if(std::abs(phonTarget_-phonBlend_)<1.e-6f)phonBlend_=phonTarget_;
+  if(phonBlend_==0.f){phonStates_={};phonPeriod_={};phonPrevious_={};phonNoise_={};phonPreviousNoise_={};phonEnergy_=0.f;return;}
+  if(clock_<delay_)return;
+  const double at=double(clock_-delay_);
+  float lane[2]{};
+  for(int c=0;c<2;++c){
+   float x=phonPreviousNoise_[c]*phonResidual(c,at,phonPrevious_[c]);
+   if(phonPeriod_[c]!=phonPrevious_[c]||phonNoise_[c]!=phonPreviousNoise_[c])x+=w*(phonNoise_[c]*phonResidual(c,at,phonPeriod_[c])-x);
+   for(int j=0;j<2;++j){auto& z=phonStates_[c][j];const auto& f=phonFilters_[j];
+    const float y=f.b0*x+z.z1;z.z1=f.b1*x-f.a1*y+z.z2;z.z2=f.b2*x-f.a2*y;
+    if(std::abs(z.z1)<1.e-20f)z.z1=0.f;
+    if(std::abs(z.z2)<1.e-20f)z.z2=0.f;
+    x=y;
+   }
+   lane[c]=x*phonBlend_;
+  }
+  phonEnergy_+=envelopeAlpha_*(lane[0]*lane[0]+lane[1]*lane[1]-phonEnergy_);
+  // Bound residual power to the aligned source envelope, then use its
+  // power fraction for complementary upper-band attenuation. This is
+  // a smoothed power budget, not exact instantaneous energy conservation.
+  const float source=energyAt(at),fraction=source>1.e-12f?std::clamp(phonEnergy_/source,0.f,1.f):0.f;
+  const float limit=std::sqrt(std::clamp(source/std::max(phonEnergy_,1.e-12f),0.f,1.f));
+  l=limit*(lane[0]+lane[1]);r=limit*(lane[0]-lane[1]);mask=fraction;
  }
  #ifndef OPTIC_OFFLINE_DISABLE_SPECTRAL
  float midAt(double source)const noexcept{
@@ -583,6 +642,12 @@ public:
    for(int j=0;j<T;++j){const double x=j-R+1-frac;const double w=std::abs(x)>=R?0.:(std::abs(x)<1e-12?cutoff:std::sin(Pi*cutoff*x)/(Pi*x))*(.42+.5*std::cos(Pi*x/R)+.08*std::cos(2*Pi*x/R));dst[j]=float(w);sum+=w;}
    for(int j=0;j<T;++j)dst[j]/=float(sum);
   }
+  phonStates_={};phonPeriod_={};phonPrevious_={};phonNoise_={};phonPreviousNoise_={};phonTarget_=phonBlend_=phonEnergy_=0.f;
+  phonAlpha_=float(-std::expm1(-1./(rate*.006)));
+  for(int j=0;j<2;++j){const double q=j==0?.541196100146197:1.306562964876377;
+   const double w=2*Pi*1800/rate,c=std::cos(w),a=std::sin(w)/(2*q),b=(1+c)/(2*(1+a));
+   phonFilters_[j]={float(b),float(-2*b),float(b),float(-2*c/(1+a)),float((1-a)/(1+a))};
+  }
   sourceRate_=rate;period_=0;phaseHolds_=phaseSlips_=0;
   ratio_=target_=1;alpha_=-std::expm1(-1./(rate*.012));clock_=phase_=0;old_=next_=-delay_;rho_=1;fault_=started_=false;ready_=true;return true;
  }
@@ -593,7 +658,11 @@ public:
  std::uint64_t phaseSlips()const noexcept{return phaseSlips_;}
  std::uint64_t consonantAnchors()const noexcept{return consonantAnchors_;}
  void set(float semitones)noexcept{if(!std::isfinite(semitones))return;target_=std::exp2(std::clamp(double(semitones),-12.,12.)/12.);if(!started_)ratio_=target_;}
- void process(float* l,float* r,int n)noexcept{
+ void setPhonetic(float amount)noexcept{
+  if(!std::isfinite(amount))return;
+  phonTarget_=std::clamp(amount,0.f,1.f);if(!started_)phonBlend_=phonTarget_;
+ }
+ void process(float* l,float* r,int n,float* phonL=nullptr,float* phonR=nullptr,float* phonMask=nullptr)noexcept{
   if(!ready_||!l||!r||n<=0)return;
   for(int i=0;i<n;++i){
    const auto slot=std::size_t(clock_)&historyMask_;ring_[0][slot]=l[i];ring_[1][slot]=r[i];mono_[slot]=.5f*(l[i]+r[i]);side_[slot]=.5f*(l[i]-r[i]);
@@ -633,6 +702,7 @@ public:
     #ifndef OPTIC_OFFLINE_DISABLE_SPECTRAL
     scheduleSpectral();
     #endif
+    if(phonTarget_>0.f||phonBlend_>0.f)schedulePhonetic();
     started_=true;}
    // Complementary smooth crossfade, with correlation-aware energy
    // normalization for uncorrelated material. Never sum dry implicitly.
@@ -709,6 +779,10 @@ public:
    #ifdef ARSONMIX_OPTIC_TRACE_SAMPLE
    ARSONMIX_OPTIC_TRACE_SAMPLE(clock_,old_,next_,v,w,ratio_,rho_,period_,phaseHolds_,phaseSlips_,traceGrainSource,traceGrainWeight,traceBurstSource,traceBurstWeight,l[i],r[i]);
    #endif
+   if(phonL&&phonR&&phonMask){
+    if(phonTarget_>0.f||phonBlend_>0.f)renderPhonetic(w,phonL[i],phonR[i],phonMask[i]);
+    else phonL[i]=phonR[i]=phonMask[i]=0.f;
+   }
    old_+=ratio_;next_+=ratio_;ratio_+=alpha_*(target_-ratio_);
    if(std::abs(target_-ratio_)<1e-8)ratio_=target_;
    ++clock_;if(++phase_==hop_)phase_=0;

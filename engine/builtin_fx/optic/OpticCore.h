@@ -23,18 +23,23 @@ class Core {
  static constexpr std::size_t MaxDry=8192,MaxRoom=32768;
  std::array<std::unique_ptr<float[]>,2> dry_{},room_{};
  std::size_t drySize_=0,roomSize_=0;
- struct Channel {float lo=0,hi=0,water=0,held=0;};
+ struct Channel {float lo=0,hi=0,water=0,held=0,phonLo1=0,phonLo2=0;};
  std::array<Channel,2> ch_{};
  std::unique_ptr<WaveVoice> wave_;
  FormantShape formant_;
- float characterBlend_=0.f;
+ float characterBlend_=0.f,phonDirect_=1.f;
  Settings target_{};Fx current_{};
- double rate_=0;float alpha_=0,loA_=0,hiA_=0,waterA_=0,ringStep_=0,slowStep_=0;
+ double rate_=0;float alpha_=0,loA_=0,hiA_=0,waterA_=0,phonA_=0,phonTargetA_=0,ringStep_=0,slowStep_=0;
  float mix_=1,gain_=1,gainTarget_=1,space_=0,feedback_=0,phase_=0,slow_=0;
  std::array<float,5> roomWeights_{1,0,0,0,0},roomTargets_{1,0,0,0,0};
  std::array<std::array<std::size_t,2>,5> roomTaps_{};
  std::size_t position_=0,holdClock_=0,holdPeriod_=1;
  bool ready_=false;
+ // Preserve direct consonants for clean/elastic/grit, but do not
+ // silently bypass deliberately destructive radio/ring/underwater FX.
+ static float directPhonetic(const Settings& s)noexcept{
+  return !s.effectOn||s.effect==Effect::clean||s.effect==Effect::elastic||s.effect==Effect::grit?1.f:1.f-s.effectAmount;
+ }
  static float finite(float v)noexcept{return std::isfinite(v)?v:0.f;}
  void approach(float& a,float b)const noexcept{a+=alpha_*(b-a);if(std::abs(a-b)<1e-6f)a=b;}
  static float soft(float x,float d)noexcept {return x/(1.f+d*std::abs(x));}
@@ -58,7 +63,7 @@ public:
   characterBlend_=target_.characterOn&&target_.characterAmount>0&&target_.character!=Character::natural?1.f:0.f;
   rate_=rate;position_=holdClock_=0;phase_=slow_=0;current_={};ch_={};roomWeights_={1,0,0,0,0};roomTargets_=roomWeights_;
   const auto coefficient=[rate](double hz){return float(-std::expm1(-6.283185307179586*hz/rate));};
-  alpha_=coefficient(18);loA_=coefficient(380);hiA_=coefficient(3600);waterA_=coefficient(650);
+  alpha_=coefficient(18);loA_=coefficient(380);hiA_=coefficient(3600);waterA_=coefficient(650);phonA_=phonTargetA_=coefficient(900);
   holdPeriod_=std::max<std::size_t>(1,std::size_t(rate/2400));
   ringStep_=float(83./rate);slowStep_=float(6./rate);
   constexpr float taps[5][2]={{.011f,.017f},{.016f,.023f},{.039f,.053f},{.083f,.117f},{.061f,.097f}};
@@ -75,13 +80,22 @@ public:
   const float a=s.characterOn?s.characterAmount:0.f;
   const float semitones=v.pitch*a;
   wave_->set(semitones);
+  const bool phonetic=s.character==Character::demon||s.character==Character::baby||s.character==Character::alien;
+  // Historical disabled trace removes both additive reconstruction paths.
+  #if defined(OPTIC_OFFLINE_DISABLE_SPECTRAL)
+  (void)phonetic;wave_->setPhonetic(0.f);
+  #else
+  wave_->setPhonetic(phonetic?std::abs(semitones)/12.f:0.f);
+  #endif
+  phonTargetA_=float(-std::expm1(-6.283185307179586*1800.*std::exp2(semitones/12.)/rate_));
+  if(position_==0)phonA_=phonTargetA_;
   // Normalized preset formant values express up to +/-6 semitones.
   formant_.set(semitones,6.f*v.formant*a,true,s.character,a);
   if(position_==0)characterBlend_=semitones!=0.f?1.f:0.f;
   target_=s;gainTarget_=std::pow(10.f,s.outputDb/20.f);roomTargets_.fill(0);roomTargets_[unsigned(s.space)]=1;
   // Before the first sample, recall is initialization, not automation.
   // Match explicit initial settings independent of prior prepare history.
-  if(position_==0){mix_=s.mix;gain_=gainTarget_;roomWeights_=roomTargets_;}
+  if(position_==0){mix_=s.mix;gain_=gainTarget_;roomWeights_=roomTargets_;phonDirect_=directPhonetic(s); }
   return true;
  }
  void process(float* l,float* r,int count)noexcept{
@@ -100,7 +114,8 @@ public:
     dry_[0][pos]=l[offset+i];dry_[1][pos]=r[offset+i];
     const auto tap=(pos+drySize_-latency)&(drySize_-1);dl[i]=dry_[0][tap];dr[i]=dry_[1][tap];
    }
-   wave_->process(l+offset,r+offset,n);
+   std::array<float,64> phonL{},phonR{},phonMask{};
+   wave_->process(l+offset,r+offset,n,phonL.data(),phonR.data(),phonMask.data());
    for(int i=0;i<n;++i,++position_){
     formant_.process(dl[i],dr[i],l[offset+i],r[offset+i]);
     {
@@ -115,6 +130,7 @@ public:
     approach(current_.low,desired.low);approach(current_.hold,desired.hold);approach(current_.flutter,desired.flutter);
     approach(space_,sa);approach(feedback_,sa*.48f);approach(mix_,target_.mix);approach(gain_,gainTarget_);
     for(std::size_t k=0;k<5;++k)approach(roomWeights_[k],roomTargets_[k]);
+    approach(phonA_,phonTargetA_);approach(phonDirect_,directPhonetic(target_));
     phase_+=ringStep_;if(phase_>=1)phase_-=1;slow_+=slowStep_;if(slow_>=1)slow_-=1;
     // Triangle oscillators avoid transcendental per sample. Ring modulation, not a vocoder.
     const float ring=1.f-4.f*std::abs(phase_-.5f),flutter=1.f-4.f*std::abs(slow_-.5f);
@@ -124,6 +140,12 @@ public:
     float* sample[2]={l+offset+i,r+offset+i};const float dry[2]={dl[i],dr[i]};
     for(std::size_t c=0;c<2;++c){
      auto& s=ch_[c];float x=finite(*sample[c]);
+     if(phonMask[i]>0.f){
+      s.phonLo1+=phonA_*(x-s.phonLo1);const float hp=x-s.phonLo1;
+      s.phonLo2+=phonA_*(hp-s.phonLo2);x-=phonMask[i]*(hp-s.phonLo2);
+     }else{s.phonLo1=s.phonLo2=0.f;}
+     const float phonetic=c==0?phonL[i]:phonR[i];
+     if(phonetic!=0.f&&phonDirect_!=1.f)x+=(1.f-phonDirect_)*phonetic;
      s.lo+=loA_*(x-s.lo);s.hi+=hiA_*((x-s.lo)-s.hi);s.water+=waterA_*(x-s.water);
      x+=current_.band*(s.hi-x);x+=current_.low*(s.water-x);
      x*=1.f+current_.ring*(ring-1.f);x*=1.f+.32f*current_.flutter*flutter;
@@ -139,6 +161,10 @@ public:
      }
      room_[c][pos]=soft(x+feedback_*echo,.12f);
      x+=space_*.55f*echo;
+     // Direct phonetic innovation is not sent through grit or room.
+     // Its source-clock position and spectral bandwidth are independent
+     // of pitch and creative body effects; user mix/gain remain final.
+     if(phonetic!=0.f)x+=phonDirect_*phonetic;
      *sample[c]=finite((mix_==1.f?x:mix_==0.f?dry[c]:dry[c]+mix_*(x-dry[c]))*gain_);
     }
    }

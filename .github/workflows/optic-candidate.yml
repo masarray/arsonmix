@@ -8,6 +8,7 @@ on:
       - 'tests/optic_transient_test.cpp'
       - 'tests/optic_rt_alloc_test.cpp'
       - 'tests/optic_formant_test.cpp'
+      - 'tests/optic_phonetic_test.cpp'
       - 'scripts/optic_transient_compare.py'
       - 'tools/optic/**'
       - 'scripts/optic_m2_corpus.py'
@@ -32,6 +33,7 @@ jobs:
       - run: g++ -std=c++17 -O2 -Wall -Wextra -Werror tests/optic_formant_test.cpp -o /tmp/optic-formant && /tmp/optic-formant
       - run: g++ -std=c++17 -O2 -Wall -Wextra -Werror tests/optic_wave_test.cpp -o /tmp/optic-wave
       - run: /tmp/optic-wave
+      - run: g++ -std=c++17 -O2 -Wall -Wextra -Werror tests/optic_phonetic_test.cpp -o /tmp/optic-phonetic && /tmp/optic-phonetic
       - run: g++ -std=c++17 -O2 -Wall -Wextra -Werror tests/optic_rt_alloc_test.cpp -o /tmp/optic-alloc && /tmp/optic-alloc
       - run: g++ -std=c++17 -O2 -Wall -Wextra -Werror tools/optic/analyze_m2_pcm.cpp -o /tmp/optic-pcm && /tmp/optic-pcm --self-test
 
@@ -101,12 +103,20 @@ jobs:
           g++ -std=c++17 -O2 -Wall -Wextra -Werror optic-m2w-baseline/tools/optic/render_m2.cpp -o /tmp/optic-m2w
           g++ -std=c++17 -O2 -Wall -Wextra -Werror optic-m2x-baseline/tools/optic/render_m2.cpp -o /tmp/optic-m2x
           python3 scripts/optic_m2_expression.py /tmp/optic-render /tmp/optic-m2w /tmp/optic-pcm "$RUNNER_TEMP/optic-m2" "$RUNNER_TEMP/optic-expression" "$(git rev-parse HEAD)" /tmp/optic-m2x
+      - name: Check out qualified M2y.3d reference for disabled Tiny
+        if: always() && !cancelled() && steps.expression.outcome != 'skipped'
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 7d5c0ef6344a108f17bec65628755b33328e887a
+          path: optic-m2y3d-reference
+          persist-credentials: false
       - name: Offline source-clock trace (same fixtures, raw PCM identity)
         if: always() && !cancelled() && steps.expression.outcome != 'skipped'
         run: |
           g++ -std=c++17 -O2 -Wall -Wextra -Werror -DOPTIC_OFFLINE_TRACE tools/optic/render_m2.cpp -o /tmp/optic-trace
           g++ -std=c++17 -O2 -Wall -Wextra -Werror -DOPTIC_OFFLINE_TRACE -DOPTIC_OFFLINE_DISABLE_SPECTRAL tools/optic/render_m2.cpp -o /tmp/optic-spectral-disabled
-          python3 scripts/optic_source_clock_trace.py /tmp/optic-render /tmp/optic-trace /tmp/optic-spectral-disabled /tmp/optic-m2x "$RUNNER_TEMP/optic-expression" "$RUNNER_TEMP/optic-m2"
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror optic-m2y3d-reference/tools/optic/render_m2.cpp -o /tmp/optic-m2y3d
+          python3 scripts/optic_source_clock_trace.py /tmp/optic-render /tmp/optic-trace /tmp/optic-spectral-disabled /tmp/optic-m2x /tmp/optic-m2y3d "$RUNNER_TEMP/optic-expression" "$RUNNER_TEMP/optic-m2"
       - name: Package original expression fixtures for exact local replay
         if: success()
         run: |
