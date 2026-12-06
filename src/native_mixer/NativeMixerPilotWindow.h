@@ -52,6 +52,12 @@ public:
         bank.drawStatusFooter(g,getLocalBounds().removeFromBottom(NativeMixerBank::statusHeight));
     }
     void resized()override{viewport.setBounds(getLocalBounds().withTrimmedBottom(NativeMixerBank::statusHeight));layoutViewport();matrix.setBounds(getLocalBounds().withSizeKeepingCentre(juce::jmax(0,juce::jmin(960,getWidth()-16)),juce::jmax(0,juce::jmin(460,getHeight()-16))));logicalPanel.setBounds(matrix.getBounds());}
+    // Commit the rectangle and bank budget together. Applying an
+    // intermediate width first would reflow channel selection twice.
+    void setResponsiveBounds(juce::Rectangle<int> bounds,std::optional<std::size_t> capacity){
+        viewportBankCapacity=capacity;
+        if(bounds==getBounds())layoutViewport();else setBounds(bounds);
+    }
     void snapshot(const juce::var& s){if(isShowing()){bank.acceptSnapshot(s);}}
     void openRouting(){if(isShowing()){logicalPanel.hide();matrix.open();}}
     void openLogical(){if(isShowing()){matrix.hide();logicalPanel.open();}}
@@ -71,7 +77,9 @@ public:
     std::size_t visibleStrips()const{return bank.visibleStrips();}
     bool logicalOnly()const{return bank.logicalOnly();}
 private:
-    void layoutViewport(){bank.setViewportSize(viewport.getWidth(),viewport.getHeight(),viewport.getScrollBarThickness());}
+    void layoutViewport(){bank.setViewportSize(viewport.getWidth(),viewport.getHeight(),
+        viewport.getScrollBarThickness(),viewportBankCapacity);}
+    std::optional<std::size_t> viewportBankCapacity;
     NativeMixerBank bank;
     juce::Viewport viewport;
     NativeRoutingMatrix matrix{bank};
@@ -240,12 +248,25 @@ public:
             statusBounds=bar.reduced(4,0);
         }
         legacy.setBounds(area);
-        if(nativeSelected&&soundPad&&soundPad->isVisible()&&area.getHeight()>0){
-            const auto scale=std::min(1.f,float(area.getHeight())/float(NativeSoundPadStrip::height));
-            const auto dock=area.removeFromRight(int(std::ceil(float(NativeSoundPadStrip::width)*scale)));
-            soundPad->placeScaled(scale,dock.getTopLeft());
+        const bool padOpen=nativeSelected&&soundPad&&soundPad->isVisible()&&area.getHeight()>0;
+        const auto geometry=responsiveBankGeometry(area.getWidth(),padOpen);
+        if(padOpen){
+            const auto dock=area.removeFromRight(geometry.dockWidth);
+            // While narrow, keep MAIN reachable and overlay one strip only
+            // until the user closes or detaches the existing SoundPad.
+            const auto overlayRight=std::max(area.getX(),area.getRight()-geometry.mainWidth-18);
+            const auto budget=geometry.overlay?std::min(NativeSoundPadStrip::width,overlayRight-area.getX()):dock.getWidth();
+            if(budget>0){
+                const auto scale=std::min({1.f,float(area.getHeight())/NativeSoundPadStrip::height,
+                    float(budget)/NativeSoundPadStrip::width});
+                const int padPixels=int(std::ceil(scale*NativeSoundPadStrip::width));
+                const auto origin=geometry.overlay?juce::Point<int>{overlayRight-padPixels,area.getY()}:
+                    juce::Point<int>{dock.getRight()-padPixels,dock.getY()};
+                soundPad->placeScaled(scale,origin);
+            }
         }
-        native.setBounds(area);
+        native.setResponsiveBounds(area,geometry.dockWidth>0?
+            std::optional<std::size_t>{geometry.mainBank}:std::nullopt);
         audioPanel.setBounds(area.withSizeKeepingCentre(juce::jmin(600,area.getWidth()),juce::jmin(410,area.getHeight())));
         ribbon.setBounds(area.withHeight(NativeMixerBank::workflowRibbonHeight));
         auto tools=ribbon.getLocalBounds().reduced(7,6);

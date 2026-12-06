@@ -52,3 +52,8 @@ The strip ruler correction in fb1df12 was verified in the real [JUCE raster](htt
 #### Desktop authority and overlapping workflow tabs
 
 The actual approved Windows desktop WebView remains the visual and interaction reference at narrow and wide sizes. Figma is a downstream design reference. For the titlebar, the owner explicitly chose the overlapping Figma tab silhouettes. The previous portable used six independent painted JUCE faces even after the nav arrow/disclosure SVG import. Import the two original 126×32 Figma faces for each of six tabs from the linked Mixer and five contextual variants. Use a 104 px advance at desktop size and a 22 px overlap, paint right-to-left below the captions, and preserve independent non-overlapping keyboard and pointer targets. Do not mistake the overlap correction for overall desktop parity.
+
+
+#### Responsive desktop bank
+
+Use the live desktop WebView at both user-provided widths, not a scaled 1920px mockup. The rail, titlebar, command row and fixed status footer remain fixed logical heights; the viewport reflows the accepted bank and MAIN. SoundPad reserves one original channel cell only when the bank can still fit at least three inputs plus MAIN. Below that it becomes a temporary overlay next to MAIN, without dropping an extra channel or opening another audio path. Bank width and slot count are applied together so opening the dock cannot perform two consecutive bank conversions. Keep actual device/zoom, workflow and saved session identical in the comparison; no audio configuration changes caused by resizing.

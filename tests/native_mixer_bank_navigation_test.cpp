@@ -15,4 +15,15 @@ static_assert(comfortBankCapacity(1000)==5);
 static_assert(comfortBankCapacity(760)==3);
 static_assert(comfortBankCapacity(628)==3);
 static_assert(comfortBankCapacity(0)==1);
+// Minimum, actual desktop fixture widths, and wide responsive dock.
+static_assert(responsiveBankGeometry(628,true).overlay);
+static_assert(responsiveBankGeometry(628,true).mainBank==3);
+static_assert(responsiveBankGeometry(768,true).overlay);
+static_assert(responsiveBankGeometry(800,true).mainBank==3);
+static_assert(responsiveBankGeometry(800,true).dockWidth==154);
+static_assert(responsiveBankGeometry(1067,false).mainBank==5);
+static_assert(responsiveBankGeometry(1067,true).mainBank==4);
+static_assert(responsiveBankGeometry(1920,false).mainBank==10);
+static_assert(responsiveBankGeometry(1920,true).dockWidth==172);
+static_assert(responsiveBankGeometry(1920,true).mainBank==9);
 int main(){}

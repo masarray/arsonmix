@@ -11,6 +11,21 @@ constexpr std::size_t comfortBankCapacity(int width){
     const int minimum=width<=760?std::clamp(full/4,130,150):150;
     return static_cast<std::size_t>(std::clamp((full+2)/minimum-1,1,10));
 }
+// Reserve a whole cell from the original desktop bank. Never choose a
+// second density from the narrower remainder. Preserve the three-input
+// compact workspace by using a temporary overlay if a dock would shrink it.
+struct ResponsiveBankGeometry {
+    std::size_t mainBank;
+    int dockWidth,mainWidth;
+    bool overlay;
+};
+constexpr ResponsiveBankGeometry responsiveBankGeometry(int width,bool soundPadOpen){
+    const auto cap=comfortBankCapacity(width);
+    const int cells=static_cast<int>(cap)+1;
+    const int cellWidth=(std::max(0,width-28)+cells/2)/cells;
+    const bool dock=soundPadOpen&&cap>3;
+    return {cap-(dock?1u:0u),dock?cellWidth:0,cellWidth,soundPadOpen&&!dock};
+}
 struct BankRange {
     std::size_t first{},last{};
     bool operator==(const BankRange&) const = default;

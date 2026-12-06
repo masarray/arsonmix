@@ -659,14 +659,17 @@ public:
         else if(column==4)showPhysicalMenu(id,true,&anchor);
     }
 
-    void setViewportSize(int width, int height, int scrollbarWidth) {
+    void setViewportSize(int width, int height, int scrollbarWidth,
+                         std::optional<std::size_t> requestedCapacity={}) {
         const auto previousViewportHeight = viewportHeight;
+        const bool capacityChanged=viewportBankCapacity!=requestedCapacity;
         viewportHeight = height;
+        viewportBankCapacity=requestedCapacity;
         const int contentHeight = std::max(height, int(std::ceil(targetLayout().extent())) + chromeHeight());
         const int contentWidth = std::max(0, width - (contentHeight > height ? scrollbarWidth : 0));
         if (contentWidth != getWidth() || contentHeight != getHeight())
             setSize(contentWidth, contentHeight);
-        else if (previousViewportHeight != viewportHeight)
+        else if (previousViewportHeight != viewportHeight || capacityChanged)
             resized();
     }
     std::function<void(FoldState)> onFoldChanged;
@@ -789,6 +792,7 @@ private:
         else repaint(0,getHeight()-statusHeight,getWidth(),statusHeight);
     }
     std::optional<int> viewportHeight;
+    std::optional<std::size_t> viewportBankCapacity;
     Layout targetLayout() const noexcept {
         const auto height = viewportHeight.value_or(getHeight());
         return solveLayout(std::max(0, height - chromeHeight()), fold, height+(externalFooter?statusHeight:0) < 800);
@@ -854,7 +858,7 @@ private:
     SectionRailButton railWire{art, Row::wire, "Wire section"};
     FoldState fold;FoldMotion motion;std::size_t page=0,paintedCapacity=0;std::uint64_t selection=0,sof=0,selectedEdge=0;
     static double now(){return juce::Time::getMillisecondCounterHiRes();}
-    std::size_t capacity()const{return comfortBankCapacity(getWidth());}
+    std::size_t capacity()const{return viewportBankCapacity.value_or(comfortBankCapacity(getWidth()));}
     std::size_t normalCount()const{return std::count_if(projection.channels.begin(),projection.channels.end(),[this](const auto& c){return includedInBank(c);});}
     static constexpr std::array<const char*,7> scalarNames{"SET_FADER","SET_PAN","SET_INPUT_GAIN","SET_WIRE_SUM_GAIN","SET_WIRE_GAIN","SET_MUTE","SET_SOLO"};
     static std::optional<ScalarOp> scalarOp(const juce::String& name){

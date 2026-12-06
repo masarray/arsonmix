@@ -964,14 +964,19 @@ int runBankProbe(int argc,char** argv){
         host.setVisible(true);host.showNative(true);
         auto& dock=host.showSoundPad();
         check(dock.isVisible()&&!legacy.isVisible(),"native SoundPad is visible without WebView");
-        for(const auto& size:std::array<juce::Point<int>,3>{{{800,480},{1024,576},{1680,960}}}){
+        for(const auto& size:std::array<juce::Point<int>,6>{{{628,704},{768,704},{800,480},{1024,576},{1680,960},{1920,1032}}}){
             host.setSize(size.x,size.y);
+            const auto plan=responsiveBankGeometry(size.x,true);
             const auto dockBounds=dock.getBoundsInParent();
-            check(dockBounds.getX()==host.nativeSurface().getRight()&&
-                  dockBounds.getY()==host.nativeSurface().getY(),"SoundPad scale preserves anchor at the mixer edge");
-            check(dockBounds.getRight()>=size.x-1&&dockBounds.getRight()<=size.x+1&&
+            check(host.nativeSurface().getWidth()==size.x-plan.dockWidth,"reserve one original SoundPad cell without reflowing twice");
+            check(dockBounds.getY()==host.nativeSurface().getY()&&dockBounds.getX()>=0&&
                   dockBounds.getBottom()<=size.y+1&&dockBounds.getWidth()<=NativeSoundPadStrip::width,
-                  "SoundPad remains within the desktop and never stretches past approved width");
+                  "SoundPad stays anchored in real host at the approved asset scale");
+            if(plan.overlay)
+                check(dockBounds.getRight()<=size.x-plan.mainWidth,"compact overlay preserves MAIN at the right");
+            else check(dockBounds.getX()>=host.nativeSurface().getRight()-1&&
+                  dockBounds.getRight()>=size.x-1&&dockBounds.getRight()<=size.x+1,
+                  "SoundPad stays inside its desktop channel cell");
         }
         host.hideSoundPad();
         check(!dock.isVisible()&&host.nativeSurface().getWidth()==host.getWidth(),"closing the dock restores the full mixer layout");
@@ -1029,6 +1034,14 @@ int runBankProbe(int argc,char** argv){
         check(!file.exists()||file.deleteFile(),"stale frame 06 raster");
         juce::FileOutputStream stream(file);
         check(stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(raster,stream),"Figma 06 real JUCE host capture");
+        host.showSoundPad();
+        check(host.nativeSurface().visibleStrips()==10,"wide dock reserves one of ten channels, keeps MAIN");
+        host.setSize(1067,1032);
+        check(host.nativeSurface().visibleStrips()==5,"narrow dock keeps four channels plus MAIN");
+        host.setSize(628,704);
+        check(host.nativeSurface().visibleStrips()==4,"minimum-width overlay retains three channels plus MAIN");
+        host.hideSoundPad();host.setSize(1920,1020);
+        check(host.nativeSurface().visibleStrips()==11,"restore width and close pad restores ten channels plus MAIN");
     }
     bank.setFold({true,true,true,ProcessingView::gain},false);
     bank.setViewportSize(1680, 860, 14);
