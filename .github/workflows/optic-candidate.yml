@@ -3,6 +3,9 @@ on:
   pull_request:
     paths:
       - 'engine/builtin_fx/optic/**'
+      - 'engine/builtin_fx/OpticProcessor.h'
+      - 'tests/optic_native_core_test.cpp'
+      - 'tests/optic_native/**'
       - 'tests/optic_candidate_test.cpp'
       - 'tests/optic_wave_test.cpp'
       - 'tests/optic_transient_test.cpp'
@@ -32,12 +35,13 @@ jobs:
       - run: g++ -std=c++17 -O2 -Wall -Wextra -Werror tests/optic_formant_test.cpp -o /tmp/optic-formant && /tmp/optic-formant
       - run: g++ -std=c++17 -O2 -Wall -Wextra -Werror tests/optic_wave_test.cpp -o /tmp/optic-wave
       - run: /tmp/optic-wave
+      - run: g++ -std=c++17 -O2 -Wall -Wextra -Werror tests/optic_native_core_test.cpp -o /tmp/optic-native-core && /tmp/optic-native-core
       - run: g++ -std=c++17 -O2 -Wall -Wextra -Werror tests/optic_rt_alloc_test.cpp -o /tmp/optic-alloc && /tmp/optic-alloc
       - run: g++ -std=c++17 -O2 -Wall -Wextra -Werror tools/optic/analyze_m2_pcm.cpp -o /tmp/optic-pcm && /tmp/optic-pcm --self-test
 
   windows-smoke:
     runs-on: windows-2022
-    timeout-minutes: 8
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -53,6 +57,21 @@ jobs:
           $cmdline = 'call "' + $vcvars + '" >nul && cl /nologo /std:c++17 /EHsc /O2 /W4 tests\optic_wave_test.cpp /Fe:optic-wave.exe && optic-wave.exe && cl /nologo /std:c++17 /EHsc /O2 /W4 tests\optic_formant_test.cpp /Fe:optic-formant.exe && optic-formant.exe && cl /nologo /std:c++17 /EHsc /O2 /W4 tests\optic_rt_alloc_test.cpp /Fe:optic-alloc.exe && optic-alloc.exe'
           & cmd.exe /D /C $cmdline
           if ($LASTEXITCODE -ne 0) { throw 'OPTIC_WINDOWS_GATE_FAILED' }
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: juce-framework/JUCE
+          ref: 91ad83ae34a81e0833b1a2b0866f54846370ae53
+          path: third_party/JUCE
+          persist-credentials: false
+      - name: Focused native OPTIC processor and editor (not a full app build)
+        shell: pwsh
+        run: |
+          cmake -S tests/optic_native -B build-optic-native -G "Visual Studio 17 2022" -A x64 "-DJUCE_ROOT=$env:GITHUB_WORKSPACE/third_party/JUCE"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build-optic-native --config Release --parallel 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ctest --test-dir build-optic-native -C Release --output-on-failure
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
   recorded-corpus:
     runs-on: ubuntu-latest
     timeout-minutes: 8

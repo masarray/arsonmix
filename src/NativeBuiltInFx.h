@@ -10,6 +10,12 @@
 #include "../engine/builtin_fx/AntiNoizProcessor.h"
 #include "../engine/builtin_fx/GraphicEq31Processor.h"
 #include "../engine/builtin_fx/ChannelHarmonyProcessor.h"
+#if defined(ARMIX_NATIVE_OPTIC_CANDIDATE)
+#include "../engine/builtin_fx/OpticProcessor.h"
+#endif
+#if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
+#include "../engine/builtin_fx/RappSonProcessor.h"
+#endif
 #if defined(ARMIX_NATIVE_ANTIVALS_CANDIDATE)
 #include "../engine/builtin_fx/AntiValsProcessor.h"
 #endif
@@ -176,6 +182,20 @@ inline constexpr std::array nativeBuiltInFx{
         "NATIVE_AV_PREPARE_EXCEPTION","Saved AntiVals state rejected; graph unchanged",
         prepareNativeBuiltInFx<AntiValsProcessor>},
 #endif
+#if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
+    NativeBuiltInFx{RappSonProcessor::catalogIdentity,"RappSon Smart","Utility",true,32000.,192000.,
+        "NATIVE_RAPPSON_HOST_UNAVAILABLE","NATIVE_RAPPSON_DEVICE_CHANGED",
+        "NATIVE_RAPPSON_UNSUPPORTED_AUDIO_FORMAT","NATIVE_RAPPSON_PREPARE_OR_PDC_REJECTED",
+        "NATIVE_RAPPSON_PREPARE_EXCEPTION","Saved RappSon state rejected; graph unchanged",
+        prepareNativeBuiltInFx<RappSonProcessor>},
+#endif
+#if defined(ARMIX_NATIVE_OPTIC_CANDIDATE)
+    NativeBuiltInFx{OpticProcessor::catalogIdentity,"OPTIC Voice Changer","Utility",true,32000.,192000.,
+        "NATIVE_OPTIC_HOST_UNAVAILABLE","NATIVE_OPTIC_DEVICE_CHANGED",
+        "NATIVE_OPTIC_UNSUPPORTED_AUDIO_FORMAT","NATIVE_OPTIC_PREPARE_OR_PDC_REJECTED",
+        "NATIVE_OPTIC_PREPARE_EXCEPTION","Saved OPTIC state rejected; graph unchanged",
+        prepareNativeBuiltInFx<OpticProcessor>},
+#endif
     NativeBuiltInFx{ChannelHarmonyProcessor::catalogIdentity,"Harmonice","Utility",true,32000.,192000.,
         "NATIVE_HARMONY_HOST_UNAVAILABLE","NATIVE_HARMONY_DEVICE_CHANGED",
         "NATIVE_HARMONY_UNSUPPORTED_AUDIO_FORMAT","NATIVE_HARMONY_PREPARE_OR_PDC_REJECTED",
@@ -215,7 +235,7 @@ inline constexpr std::array nativeBuiltInFx{
         "NATIVE_VREV_UNSUPPORTED_AUDIO_FORMAT","NATIVE_VREV_PREPARE_REJECTED",
         "NATIVE_VREV_PREPARE_EXCEPTION","Saved Reverb-Sis state rejected; graph unchanged",
         prepareNativeVocalReverb},
-    NativeBuiltInFx{VocalReverbProcessor::wetReturnIdentity,"Reverb-Sis Return","Reverb",true,8000.,192000.,
+    NativeBuiltInFx{VocalReverbProcessor::wetReturnIdentity,"Reverb-Sis Return","Reverb",false,8000.,192000.,
         "NATIVE_VREV_RETURN_HOST_UNAVAILABLE","NATIVE_VREV_RETURN_DEVICE_CHANGED",
         "NATIVE_VREV_RETURN_UNSUPPORTED_AUDIO_FORMAT","NATIVE_VREV_RETURN_PREPARE_REJECTED",
         "NATIVE_VREV_RETURN_PREPARE_EXCEPTION","Saved Reverb-Sis Return rejected; graph unchanged",

@@ -21,10 +21,12 @@ struct Settings {
  Character character=Character::natural; Effect effect=Effect::clean; Space space=Space::dry;
  float characterAmount=1, effectAmount=0, spaceAmount=0, mix=1, outputDb=0;
  bool characterOn=true,effectOn=true,spaceOn=true;
+ // Explicit wet-only creative voicing; historical factory acoustic profile is neutral.
+ float voicing=0.f;
 };
 inline bool valid(const Settings& s) noexcept {
  if(unsigned(s.character)>=unsigned(Character::count)||unsigned(s.effect)>=unsigned(Effect::count)||unsigned(s.space)>=unsigned(Space::count))return false;
- for(float v:{s.characterAmount,s.effectAmount,s.spaceAmount,s.mix})if(!std::isfinite(v)||v<0||v>1)return false;
+ for(float v:{s.characterAmount,s.effectAmount,s.spaceAmount,s.mix,s.voicing})if(!std::isfinite(v)||v<0||v>1)return false;
  return std::isfinite(s.outputDb)&&s.outputDb>=-24&&s.outputDb<=6;
 }
 struct Preset {const char* id;const char* name;const char* category;Settings sound;};

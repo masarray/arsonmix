@@ -102,7 +102,7 @@ public:
   const float semitones=v.pitch*a;
   wave_->set(semitones);
   #ifndef OPTIC_OFFLINE_DISABLE_SPECTRAL
-  toneTarget_={s.character==Character::banana?a:0.f,s.character==Character::demon?a:0.f};
+  toneTarget_={s.character==Character::banana?a*s.voicing:0.f,s.character==Character::demon?a*s.voicing:0.f};
   #else
   toneTarget_={};
   #endif
