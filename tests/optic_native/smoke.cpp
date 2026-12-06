@@ -98,7 +98,7 @@ int main(){
  click("optic.advanced");screenshot("optic-v22-advanced.png");click("optic.advanced");
  for(int i=0;i<3;++i){auto* c=dynamic_cast<armix::builtin_fx::optic_v22::PresetBox*>(find(("optic.module."+juce::String(i)+".choice").toRawUTF8()));check(c!=nullptr,"optical module selector");c->showPopup();
   auto* panel=find("optic.module.library");check(panel&&panel->isVisible()&&panel->getBounds()==juce::Rectangle<int>(49+278*i,174,246,274),"approved selector overlay");
-  const auto file="optic-v22-module-"+juce::String(i)+".png";screenshot(file.toRawUTF8());check(editor->keyPressed(juce::KeyPress::escapeKey),"selector escape");check(!panel->isVisible(),"selector dismissed");}
+  const auto file="optic-v22-module-"+juce::String(i)+".png";screenshot(file.toRawUTF8());check(editor->keyPressed(juce::KeyPress(juce::KeyPress::escapeKey)),"selector escape");check(!panel->isVisible(),"selector dismissed");}
  check(encodeWords(p.port().requested())==encodeWords(original),"selector open/cancel leaves sound unchanged");
  click("optic.power");check(slot.bypassRequested.load(),"host slot bypass");block(false,false);click("optic.power");check(!slot.bypassRequested.load(),"host slot enable");
  check(p.meters().serial!=0,"real PCM metering");
