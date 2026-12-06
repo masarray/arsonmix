@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 project(ARMixConsole VERSION 0.5.0 LANGUAGES C CXX)
+option(ARMIX_NATIVE_BENDER_CANDIDATE "Opt-in private FLUX V3.4 native candidate; not public distribution" OFF)
 option(ARMIX_NATIVE_ANTIVALS_CANDIDATE "Opt-in AntiVals M8 native owner audition; not public distribution" OFF)
 # The authenticated FIELD lane is the explicit private audition opt-in.
 # Fixed-inventory and public profiles have no FIELD_PREVIEW and stay unchanged.
@@ -535,6 +536,10 @@ juce_add_binary_data(ARMixAssets SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/harmony-v2/hv2_knob_pitch.png"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/harmony-v2/hv2_knob_small.png"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/harmony-v2/hv4_machined_cap.png")
+if(ARMIX_NATIVE_BENDER_CANDIDATE)
+  include(cmake/BenderArtwork.cmake)
+  armix_enable_native_bender(ARMixConsole)
+endif()
 if(ARMIX_NATIVE_ANTIVALS_CANDIDATE)
   include(cmake/AntiValsNative.cmake)
   armix_enable_native_antivals(ARMixConsole)
@@ -576,6 +581,9 @@ endif()
 # BEFORE the tag is published; an existing checkout of a release tag is also
 # supported. All other builds are visibly marked dev, never as a release.
 set(ARMIX_RELEASE_TAG "" CACHE STRING "Verified official release tag")
+if(ARMIX_NATIVE_BENDER_CANDIDATE AND (ARMIX_RELEASE_TAG OR ARMIX_M9_BETA_QUALIFICATION OR ARMIX_M9_PRIVATE_RC))
+  message(FATAL_ERROR "FLUX is a private native candidate, not public-release admitted")
+endif()
 if(ARMIX_NATIVE_OPTIC_CANDIDATE AND (ARMIX_RELEASE_TAG OR ARMIX_M9_BETA_QUALIFICATION OR ARMIX_M9_PRIVATE_RC))
   message(FATAL_ERROR "OPTIC is a private FIELD candidate, not public-release admitted")
 endif()

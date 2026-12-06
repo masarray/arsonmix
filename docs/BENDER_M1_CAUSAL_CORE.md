@@ -124,3 +124,47 @@ Core blob acb91035bc75bc349bd887d4c14e774334afb964; test blob ab51e76e29f210e8e7
 | Downshift envelope correlations (low/mid/high) |.960/.824/.328|.962/.864/.397|
 
 The upshift coverage regression from earliest M1 (98 resolved/113) is recovered; downshift remains below earliest M1 (105 resolved/121). Downshift p95 slightly worsens while median improves. All evidence is from controlled synthetic signals and two short speech excerpts, no actual Waves reference or human comparative listening. Upper-band envelope response remains limited; its correlation is not an intelligibility or perceptual similarity score. Full acoustic admission remains open; cold low-note readiness and dynamic/upshift error targets still miss desired thresholds. Do not claim product-ready, fully completed acoustic milestone, or zero effective latency. Continue same isolated workstream; no native registration, Windows/FIELD or FAT performed in this milestone.
+
+
+## M1c continuation / M2 native candidate (2026-12-06)
+
+Base main audited: `aeb4fa639f9581f7307ab427edc458909e6ae93d`; prior PR #1108 head `4e81c5e9566dfff11ee2c5d182d65ebba3fead13`. Continued existing branch, no parallel replacement. Selective full-rate fractional-lag refinement uses only existing causal history, with support bounded to H-2 and gated on coherent moving F0. No enlarged DSP state, no extra FIFO or raw wet overlay. Rejected alternatives that worsened connected speech.
+
+### Exact local evidence
+GCC C++20 release M1 regression: 16/16 stationary pitch, 84/84 phased onset, 36/36 reentry; 3/3 formant proxy, 4/4 sample-rate flatten, allocation and identity/partition checks PASS. Pitch/contract failures 0. A/B against previous PR head using same diagnostic inputs:
+
+| Output metric | Previous | Revised |
+|---|---:|---:|
+| Glide median absolute error (cents) | 5.1605 | 4.4931 |
+| Glide p95 (cents) | 15.255 | 13.219 |
+| Speech1 +7/+4 median / p95 (cents) | 5.0537 / 21.662 | 4.2631 / 20.3847 |
+| Speech2 -7/-4 median / p95 (cents) | 2.5211 / 13.238 | 2.9212 / 10.486 |
+| Speech1 target / resolved / total | 97 / 98 / 113 | 97 / 98 / 113 |
+| Speech2 target / resolved / total | 99 / 99 / 121 | 99 / 99 / 121 |
+| Downshift HF envelope correlation | .397 | .378 |
+| Synthetic mixed HF contrast (dB) | 44.264 | 44.220 |
+
+No original F0 hits in these speech excerpts, not proof of no leakage on every input. First-cycle acquisition unchanged at 65/80/110/220/440/900 Hz: 21.75/19.125/14.375/9/6.375/4.25 ms. Imposed transport latency 0 samples is not effective acoustic zero latency. Original core state 44.70 KiB unchanged; timing in final Linux run p99 15.9–59.5 us, maximum 499.2 us at 48k/64, advisory not Windows ASIO proof. Upshift p95 still above 15 cents, downshift median and HF envelope slightly worse; formant proxy is not perceptual proof. No comparative listening/Waves capture available. Do not claim full acoustic admission.
+
+New headless native model/viewmodel/render test PASS in release and ASan/UBSan with leak detection: state encode/decode and invalid-state preservation, canonical mailbox ACK, linked pitch/formant limits, anchored fine gesture, A/B, neutral and dry stereo identity, fully wet coherent stereo, all four modulation sources change actual PCM, block partition and telemetry invariance. Stereo wet is a single reconstructed mid voice, not two independently pitched channels; explicit dry mix retains original side. Synthetic original/target .004942 and side/target .021976. Native core 46,824 bytes (45.73 KiB), no owned heap, zero instrumented scalar-new calls in render; full native timing and actual host audio remain to verify.
+
+Reproduce from repository root:
+```sh
+g++ -std=c++20 -O3 tests/bender_m1_test.cpp -o /tmp/bender_m1 && /tmp/bender_m1
+g++ -std=c++20 -O3 -Wall -Wextra -Werror -Wno-mismatched-new-delete tests/bender_native_core_test.cpp -o /tmp/bender_native && /tmp/bender_native
+g++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/bender_native_core_test.cpp -o /tmp/bender_native_san && ASAN_OPTIONS=detect_leaks=1 /tmp/bender_native_san
+```
+
+### Native internal FX source handoff
+Stable ID `armix.builtin.bender.v1`. Explicit private opt-in `-DARMIX_NATIVE_BENDER_CANDIDATE=ON`, default OFF, not auto-enabled in unrelated FIELD builds or public releases. Existing native factory, retained insert, realtime control, sealed state restore, continuous bypass and native/routed power lease path reused. One coherent canonical control snapshot (FLX1 296 bytes), 32-sample modulation quantum, no extra thread/device/graph owner. Four sources M1/M2 (LFO/SEQ), AM, PT route directly to Pitch/Formant/Mix. Source cross-modulation, host BPM binding, exact Waves motion law, persistent user presets and persistent A/B are not admitted; current sync uses manual BPM, A/B editor-local, eight original factory presets. These are explicit remaining feature limits.
+
+GUI source uses the approved [compact](https://www.figma.com/design/6QaLgLmQtMwZcwmbKP4G3L?node-id=24-79) and [expanded](https://www.figma.com/design/6QaLgLmQtMwZcwmbKP4G3L?node-id=25-79) V3.4 coordinate system (1802x832/1321, native logical 901x416/661). Thirteen original independent PNG exports from Figma, not a flattened full-window screenshot: compact body 24:80; expanded rail 25:84; motion body 25:185; compact controls atlas 24:86; motion controls atlas 25:186; pitch/formant/fine/mix caps 24:125/130/135/140; corresponding shadows 27:79/81/83/85. Shared immutable decoded artwork; native sprites, dynamic pointers, numeric readback, 30Hz visible-only audio telemetry and native expansion. No WebView. Some baked atlas labels/state lighting are overlaid by live labels and need final screenshot comparison; actual native visual fidelity is **not yet verified**.
+
+### Native smoke admission remains open
+Added `tests/bender_native` for actual JUCE editor -> retained FxInstance -> PCM, ACK, state, expansion/collapse, bypass and reopen. Local environment lacks JUCE; native compilation and smoke are NOT RUN, no fabricated PASS. Run with the existing checked-out JUCE source:
+```sh
+cmake -S tests/bender_native -B build/bender-native -DJUCE_ROOT=/path/to/JUCE -DCMAKE_BUILD_TYPE=Release
+cmake --build build/bender-native --config Release
+ctest --test-dir build/bender-native -C Release --output-on-failure
+```
+Then validate actual native editor screenshot/interaction, host integration, exact-head FAST checks and private audition before admission. No Windows/FIELD/installer or physical qualification produced in this milestone. Keep draft and keep production/default inventory unchanged; no further acoustic research loop should block independent native source validation. 

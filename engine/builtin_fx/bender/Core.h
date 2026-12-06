@@ -165,6 +165,20 @@ class Core final {
                     hz=rate_/(guess+(bestIndex-2+correction)*increment);
                 }
             }
+            // Refine the fractional lag against the same source-time window
+            // at full sample rate. Fixed number of observations, no new history.
+            if(confidence_>.78f&&periodEvidence_>0.98f&&std::abs(slope_)*rate_>.20f*f0_&&hz<=500.f){
+                const float guess=rate_/hz,inc=float(dec_)*.5f;
+                const float offset=float(pos_-snapshotSample_);
+                const float width=float(window_*dec_);
+                const float support=offset+width+guess+2*dec_+4;
+                if(float(seen_)>support&&support<H-2){
+                    auto corr=[&](float period){float ab=0,aa=0,bb=0;for(int j=0;j<48;++j){float t=offset+width*j/48.f;float u=past(t),v=past(t+period);ab+=u*v;aa+=u*u;bb+=v*v;}return ab/std::sqrt(aa*bb+1e-12f);};
+                    float a=corr(guess-inc),b=corr(guess),c=corr(guess+inc);
+                    const float den=a-2*b+c;
+                    if(den<-1e-6f)hz=rate_/(guess+std::clamp(.5f*(a-c)/den,-1.f,1.f)*inc);
+                }
+            }
             if(hz<64.f||hz>915.f)continue;
             if(confidence_<=.78f){
                 // Verify against fresh independent overlap. For connected phonemes
@@ -319,6 +333,7 @@ public:
     // Acquisition telemetry measured from prepare, not host latency compensation.
     unsigned firstCycleSamples() const noexcept {return firstCycleSample_;}
     unsigned firstSettledVoicingSamples() const noexcept {return firstSettledSample_;}
+    float wetAmount() const noexcept {return mix_*transform_;}
     float detectedHz() const noexcept {return confidence_>.78f?f0_:0;}
     std::size_t storageBytes() const noexcept {return sizeof(*this);}
     bool process(float* data,int count) noexcept {
