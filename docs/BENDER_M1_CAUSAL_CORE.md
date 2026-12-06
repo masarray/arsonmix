@@ -307,3 +307,5 @@ requires same-input listening and realtime validation. References:
 https://praat.org/manual/overlap-add.html and
 https://speechprocessingbook.aalto.fi/representations/pitch-synchoronous-overlap-add-psola/
 and https://www.waves.com/plugins/vocal-bender.
+
+Audition WAV decode and polyphase resampling use scipy directly; no FFmpeg runtime needed. The earlier a37c8fe baseline retains the pre-continuity version for a useful third comparison, rather than rendering the same core twice.

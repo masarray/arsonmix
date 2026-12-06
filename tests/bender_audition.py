@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import math
 from pathlib import Path
 import subprocess
 import tempfile
@@ -14,7 +15,7 @@ from scipy.io import wavfile
 from bender_m1c_diagnostics import PROBE, FS, pitch_oracle, envelope_correlation
 from bender_psola_lab import render as psola_render, self_test as psola_self_test
 
-BASE = "91c827f4940fd372d30ad38c306b19999add8ccb"
+BASE = "a37c8fe721e22491585e22de187c77ef3d1cd88b"
 CORPUS = "9388a431e40ecb121018997686bff570967d84b0"
 CLIPS = {
     "1089-134691-0001.wav": "cf4e5fa075c2d58b2babe8c8f9c6972772a734ee",
@@ -59,6 +60,26 @@ def band_energy(y):
     return [float(10*np.log10(max(float(p[(f>=lo)&(f<hi)].sum())/total,1e-12)))
             for lo,hi in [(0,300),(300,1000),(1000,3000),(3000,8000),(8000,24000)]]
 
+def read_wav(path):
+    sr,pcm=wavfile.read(path)
+    if sr<=0 or pcm.ndim not in (1,2):
+        raise ValueError("Invalid WAV: "+str(path))
+    if pcm.dtype.kind=="i":
+        pcm=pcm.astype(np.float64)/float(-np.iinfo(pcm.dtype).min)
+    elif pcm.dtype.kind=="u":
+        mid=(np.iinfo(pcm.dtype).max+1)/2
+        pcm=(pcm.astype(np.float64)-mid)/mid
+    elif pcm.dtype.kind=="f":
+        pcm=pcm.astype(np.float64)
+    else:
+        raise ValueError("Unsupported WAV PCM: "+str(path))
+    if pcm.ndim==2:
+        pcm=pcm.mean(axis=1)
+    if sr!=FS:
+        divisor=math.gcd(sr,FS)
+        pcm=signal.resample_poly(pcm,FS//divisor,sr//divisor)
+    return pcm.astype("<f4")
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
@@ -98,8 +119,7 @@ def main():
                 inputs.append(path)
         for index, path in enumerate(inputs):
             raw = work / "in.raw"
-            subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(path), "-ac", "1", "-ar", str(FS), "-f", "f32le", str(raw)], check=True)
-            x = np.fromfile(raw, dtype="<f4")
+            x = read_wav(path)
             if len(x) < FS//2 or len(x) > 60*FS or not np.isfinite(x).all():
                 raise ValueError("Invalid input: " + str(path))
             # One fixed input level for all A/B variants, not independent peak normalization.
