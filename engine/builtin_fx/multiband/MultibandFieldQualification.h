@@ -65,9 +65,10 @@ inline int run(const juce::File& output,const juce::String& source,std::unique_p
         auto find=[&](const juce::String& id)->juce::Component*{
             for(int i=0;i<editor->getNumChildComponents();++i){auto* c=editor->getChildComponent(i);if(c->getComponentID()==id)return c;}return nullptr;
         };
-        auto click=[&](const juce::String& id){auto* b=dynamic_cast<juce::Button*>(find(id));require(b&&b->isVisible()&&b->isEnabled()&&bool(b->onClick),"visible button");b->onClick();};
-        auto slider=[&](const juce::String& id,double v){auto* s=dynamic_cast<juce::Slider*>(find(id));require(s&&s->isVisible(),"visible slider");s->setValue(v,juce::sendNotificationSync);};
-        auto number=[&](const juce::String& id,const juce::String& value){auto* n=dynamic_cast<juce::Label*>(find(id));require(n&&n->isVisible()&&bool(n->onTextChange),"visible numeric edit");n->setText(value,juce::dontSendNotification);n->onTextChange();};
+        auto hit=[&](juce::Component* c){require(c&&c->isVisible()&&editor->getComponentAt(c->getBounds().getCentre())==c,"control center reachable by real JUCE hit test");};
+        auto click=[&](const juce::String& id){auto* b=dynamic_cast<juce::Button*>(find(id));require(b&&b->isVisible()&&b->isEnabled()&&bool(b->onClick),"visible button");hit(b);b->onClick();};
+        auto slider=[&](const juce::String& id,double v){auto* s=dynamic_cast<juce::Slider*>(find(id));require(s&&s->isVisible(),"visible slider");hit(s);s->setValue(v,juce::sendNotificationSync);};
+        auto number=[&](const juce::String& id,const juce::String& value){auto* n=dynamic_cast<juce::Label*>(find(id));require(n&&n->isVisible()&&bool(n->onTextChange),"visible numeric edit");hit(n);n->setText(value,juce::dontSendNotification);n->onTextChange();};
         auto screenshot=[&](const char* name){
             editor->refreshForQualification();
             const auto image=editor->createComponentSnapshot(editor->getLocalBounds(),true,1.f);
@@ -136,6 +137,26 @@ inline int run(const juce::File& output,const juce::String& source,std::unique_p
         click("multiband.preset.next");settle();require(p.accepted().band[0].compressor.ratio>1.,"preset next");
         click("multiband.preset.prev");settle();require(p.accepted().band[0].compressor.ratio==1.,"preset previous");
         click("multiband.reset");settle();
+        // Exercise actual relative mouse dispatch on value label (not onTextChange/setValue).
+        {
+            auto* n=dynamic_cast<multiband_v41::Number*>(find("multiband.value.0"));hit(n);
+            const auto before=p.requested();
+            const auto pos=n->getLocalBounds().getCentre().toFloat();const auto time=juce::Time::getCurrentTime();
+            const auto source=juce::Desktop::getInstance().getMainMouseSource();
+            const juce::ModifierKeys left(juce::ModifierKeys::leftButtonModifier);
+            auto event=[&](juce::Point<float> where,bool dragged,juce::ModifierKeys mods){return juce::MouseEvent(source,where,mods,1.f,0.f,0.f,0.f,0.f,n,n,time,pos,time,1,dragged);};
+            n->mouseDown(event(pos,false,left));n->mouseDrag(event(pos-juce::Point<float>{0.f,20.f},true,left));n->mouseUp(event(pos-juce::Point<float>{0.f,20.f},true,juce::ModifierKeys{}));settle();
+            require(p.accepted().band[2].compressor.ratio>before.band[2].compressor.ratio,"relative numeric pointer drag reaches native ACK");
+            click("multiband.undo");settle();require(p.accepted()==before,"one gesture undo");
+        }
+        // Real input/output measurement and an undoable, bounded output trim correction.
+        require(p.submit(neutral),"neutral match fixture");settle();
+        number("multiband.trim.value.1","-6 dB");settle();const auto beforeMatch=p.accepted();
+        click("multiband.gainMatch");
+        for(int i=0;i<65;++i){for(int j=0;j<16;++j)block(false);editor->refreshForQualification();}
+        settle();require(p.accepted().outputDb>beforeMatch.outputDb+3.&&p.accepted().outputDb<=beforeMatch.outputDb+6.001,"measured bounded gain match");
+        click("multiband.undo");settle();require(p.accepted()==beforeMatch,"gain match undo");
+        click("multiband.gainMatch");click("multiband.gainMatch");settle();require(p.accepted()==beforeMatch,"gain match cancellation audio neutral");
         // Audition files are generated exclusively OFFLINE by this smoke command.
         // Original four-second musical surrogate, same input and sample timeline;
         // never presented as a recorded-music listening result.
