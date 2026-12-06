@@ -15,7 +15,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - name: Source-local articulation and neutral-formant regression
@@ -28,7 +28,7 @@ jobs:
           /tmp/m7b-san | tee m7b-evidence/sanitized.log
           c++ -std=c++20 -O3 -Wall -Wextra -Werror -DRAPPSON_M7B_REGRESSION=1 tools/rappson/m7a_test.cpp -o /tmp/m7b-musical-regression
           /tmp/m7b-musical-regression | tee m7b-evidence/musical-regression.log
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
           name: rappson-m7b-controlled-evidence
@@ -38,14 +38,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - name: Connected reference speech and held-out singers, paired PCM
         run: |
           c++ -std=c++20 -O3 -Wall -Wextra -Werror tools/rappson/musical_intent_render.cpp -o /tmp/m7b-render
           python3 tools/rappson/qualify_m7b.py /tmp/m7b-render m7b-real
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
           name: rappson-m7b-real-evidence
@@ -55,10 +55,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: f393a253390a1c368fd14739a4fc2c230c2fd6f6
           path: frozen-m7a
@@ -75,7 +75,7 @@ jobs:
           /tmp/m7b-frozen > m7b-perf/frozen.csv
           /tmp/m7b-compat > m7b-perf/compat.csv
           python3 tools/rappson/compare_frozen_rack.py m7b-perf/frozen.csv m7b-perf/compat.csv
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
           name: rappson-m7b-performance-evidence
@@ -85,14 +85,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - name: Independent connected singing note and continuity evidence
         run: |
           c++ -std=c++20 -O3 -Wall -Wextra -Werror tools/rappson/musical_intent_render.cpp -o /tmp/m7b-render
           python3 tools/rappson/qualify_connected_singing.py /tmp/m7b-render m7b-connected
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
           name: rappson-m7b-connected-singing-evidence
