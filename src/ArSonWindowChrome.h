@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include <juce_gui_basics/juce_gui_basics.h>
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+#include "NativeRibbonGlass.h"
+#endif
 
 namespace armix::ui
 {
-// Only the main JUCE mixer window uses this caption. No WebView2 command
+// Shared native caption control (mixer and opted-in RappSon). No WebView2 command
 // round trips for minimise, maximise, close, drag or OS window resizing.
 class MixerCaptionButton final : public juce::Button
 {
@@ -39,6 +42,12 @@ public:
         // Native window caption: semantic, low-glare hover followed by a
         // clearly lit pressed face. No animations, timers, CSS or WebView2.
         // Keep the existing 34 px click target and original SVG geometry.
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        const auto tone = kind_ == juce::DocumentWindow::closeButton ? 0xfff06978u
+                        : kind_ == juce::DocumentWindow::minimiseButton ? 0xff64dfa3u : 0xffffcc65u;
+        armix::ribbon_glass::drawKey(g,getLocalBounds().toFloat().reduced(2.0f,3.0f),
+                                    isEnabled(),false,over,down,hasKeyboardFocus(true),juce::Colour(tone));
+#else
         if (over || down)
         {
             const auto palette = paletteFor (kind_);
@@ -53,12 +62,18 @@ public:
             g.setColour (juce::Colour (0xff68d9f2));
             g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (1.5f, 2.5f), 3.0f, 1.0f);
         }
+#endif
         auto* parent = findParentComponentOfClass<juce::DocumentWindow>();
         const bool restoring = kind_ == juce::DocumentWindow::maximiseButton &&
                                parent != nullptr && parent->isFullScreen();
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        // The transparent pressed face stays dark enough for the original light SVG ink.
+        auto* image = restoring ? restoreIcon_.get() : icon_.get();
+#else
         auto* image = restoring
                     ? (down && pressedRestoreIcon_ != nullptr ? pressedRestoreIcon_.get() : restoreIcon_.get())
                     : (down && pressedIcon_ != nullptr ? pressedIcon_.get() : icon_.get());
+#endif
         if (image != nullptr)
         {
             const auto b = getLocalBounds().toFloat();
@@ -103,6 +118,7 @@ private:
     std::unique_ptr<juce::Drawable> icon_, restoreIcon_, pressedIcon_, pressedRestoreIcon_;
 };
 
+#ifndef ARMIX_CAPTION_BUTTON_ONLY
 class MixerCaptionLookAndFeel final : public juce::LookAndFeel_V4
 {
 public:
@@ -152,9 +168,13 @@ public:
                                      int w, int h, int titleX, int titleW,
                                      const juce::Image* icon, bool) override
     {
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        armix::ribbon_glass::drawBand(g,{0,0,w,h});
+#else
         g.fillAll (juce::Colour (0xff112632));
         g.setColour (juce::Colour (0xff365b6b));
         g.drawHorizontalLine (h - 1, 0.0f, static_cast<float> (w));
+#endif
         int x = juce::jmax (10, titleX + 9);
         if (icon != nullptr && icon->isValid())
         {
@@ -208,4 +228,5 @@ public:
         }
     }
 };
+#endif
 } // namespace armix::ui

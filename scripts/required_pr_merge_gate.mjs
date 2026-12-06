@@ -58,18 +58,20 @@ const securityPaths=new Set([
 ]);
 const releaseName="No native compiler; owner authorization, catalog integrity and YAML shape";
 
-export function requiredLanes(files) {
+export function requiredLanes(files,{fullQualification=false}={}) {
   if(!Array.isArray(files)||!files.length||
       files.some(f=>typeof f!=="string"||!f||f.includes("..")))
     throw Error("INVALID_PR_FILES");
   const any=fn=>files.some(fn);
   const nativeCore=any(f=>/^src\/|^engine\/|^integration\/.*\.(?:cpp|hpp|h)$/.test(f)||
-    f==="CMakeLists.txt"||/^tests\/.*\.cpp$/.test(f));
+    f==="CMakeLists.txt"||/^tests\/.*\.cpp$/.test(f)||/^third_party\/arsonverb\//.test(f));
   // Must cover EVERY native fast-workflow trigger, including JS transport,
   // packaging, and release-source changes. A missing run is PENDING, not green.
-  // Windows MSVC remains required separately only for actual C++/graph scope.
+  // Source integration requires fast exact-head evidence. Binary and visual
+  // qualification are explicit product/release milestones, not source gates.
   const nativeFast=nativeCore||any(f=>
     /^integration\/console-v6\//.test(f) ||
+    /^third_party\/arsonverb\//.test(f) || f==="scripts/benchmark_reverb_sis_ab.py" ||
     /^config\/factoryfx-(?:approved-releases\.json|notices\/)/.test(f) ||
     /^installer\//.test(f) ||
     /^scripts\/(?:package_native_windows|build_verify_windows_installer|verify_native_windows_artifact|collect_hardware_fat_windows|console_v6_fat_gate|verify_console_s0_native_fixture|run_console_native_s0|check_console_puzzle|check_approved_native_gui_release|check_pr278_console_authority|m3e_fat_evidence_gate|factoryfx_release_bundle|build_approved_native_gui)\./.test(f) ||
@@ -85,6 +87,10 @@ export function requiredLanes(files) {
      "tests/live_routing_ui_contract_test.mjs",
      "scripts/windows_feature_scope.mjs",
      "tests/windows_feature_scope_contract.test.mjs",
+     "scripts/reuse_field_quick_proof.mjs",
+     "tests/reuse_field_quick_proof.test.mjs",
+     "scripts/required_pr_merge_gate.mjs",
+     "tests/required_pr_merge_gate.test.mjs",
      ".github/workflows/p1-windows.yml"].includes(f));
   const uiFast=any(f=>/^web\/|^site\/preview-v2\/|^site\/preview-buttons\/|^integration\/console-v6\//.test(f)||
     (f.startsWith("tests/")&&f.endsWith(".py")&&
@@ -133,7 +139,7 @@ export function requiredLanes(files) {
      ".github/workflows/release-control.yml",
      ".github/workflows/alpha-preview-publish.yml",
      ".github/workflows/crossplatform-native-qualification.yml"].includes(f));
-  return {nativeFast,nativeFull:nativeCore,uiFast,uiFull,releaseFast,securityRegression:any(f=>securityPaths.has(f))};
+  return {nativeFast,nativeFull:fullQualification&&nativeCore,uiFast,uiFull:fullQualification&&uiFull,releaseFast,securityRegression:any(f=>securityPaths.has(f))};
 }
 
 export function workflowPath(run,workflow) {
@@ -184,6 +190,7 @@ export function evaluate(lanes,matched,jobs) {
     const list=jobs[run.id];
     if(!Array.isArray(list)){waiting.push(key+": no job readback");continue;}
     const matching=list.filter(j=>j.name===jobName);
+    if(matching.length===0&&run.status!=="completed"){waiting.push(key+": registering job");continue;}
     if(matching.length!==1){failed.push(key+": missing/duplicate job");continue;}
     const j=matching[0];
     if(run.status!=="completed"||j.status!=="completed") {
@@ -221,6 +228,42 @@ async function allPages(api,path,key,max=7) {
   }
   throw Error("PR_CI_PAGINATION_LIMIT_"+path);
 }
+// No valid owner milestone can predate its PR. Search only that PR's
+// lifetime, and split busy intervals before GitHub's 1,000-result search
+// cap. Exhaustion fails closed; never silently ignore an active or red run.
+export async function recentScopedMilestones(api,workflow,createdAt,now=Date.now()) {
+  const from=Math.floor(Date.parse(createdAt)/1000),until=Math.floor(now/1000);
+  if(!Number.isSafeInteger(from)||!Number.isSafeInteger(until)||from>until)throw Error('CI_PR_CREATED_AT_INVALID');
+  const iso=n=>new Date(n*1000).toISOString().replace('.000Z','Z');
+  const found=new Map();let requests=0;
+  async function scan(lo,hi) {
+    const query='/actions/workflows/'+workflow+'/runs?event=workflow_dispatch&created='+encodeURIComponent(iso(lo)+'..'+iso(hi))+'&per_page=100&page=';
+    async function read(page) {
+      if(++requests>100)throw Error('CI_DISPATCH_HISTORY_BUDGET');
+      const response=await api(query+page);
+      if(!Array.isArray(response?.workflow_runs))throw Error('CI_DISPATCH_RUNS_INVALID');
+      return response;
+    }
+    const first=await read(1);
+    if(Number.isSafeInteger(first.total_count)&&first.total_count>400) {
+      if(lo===hi)throw Error('CI_DISPATCH_HISTORY_DENSITY');
+      const mid=Math.floor((lo+hi)/2);
+      await scan(lo,mid);await scan(mid+1,hi);return;
+    }
+    for(let page=1;page<=10;page++) {
+      const response=page===1?first:await read(page);
+      for(const run of response.workflow_runs) {
+        if(!Number.isSafeInteger(run.id))throw Error('CI_DISPATCH_RUN_ID_INVALID');
+        found.set(run.id,run);
+      }
+      if(response.workflow_runs.length<100)return;
+    }
+    throw Error('CI_DISPATCH_RUNS_PAGINATION_LIMIT');
+  }
+  await scan(from,until);
+  return [...found.values()].sort((a,b)=>b.id-a.id);
+}
+
 export function extractPrNumbers(event) {
   if(event.pull_request?.number)return [event.pull_request.number];
   const run=event.workflow_run;
@@ -280,15 +323,15 @@ export async function refreshOne(repo,number,api,{dedupe=false,expectedSha,skipD
   const lanes=requiredLanes(files);
   const allRuns=await allPages(api,"/actions/runs?head_sha="+sha,
     "workflow_runs",6);
-  // Manual Windows runs have main's head_sha. Their trusted run title
-  // includes the validated exact PR head SHA; never infer it from main.
-  const winRuns=lanes.nativeFull?await allPages(api,
-    "/actions/workflows/p1-windows.yml/runs?event=workflow_dispatch",
-    "workflow_runs",6):[];
-  const matched=findRuns([...allRuns,...winRuns],number,sha);
+  // Source gate must never traverse manual Windows history or read jobs
+  // for optional binary/visual qualification. Explicit release workflows
+  // retain their independent immutable-SHA checks and artifact gates.
+  const matched=findRuns(allRuns,number,sha);
   const jobs={};
-  for(const run of new Set(Object.values(matched).filter(Boolean)))
-    jobs[run.id]=(await allPages(api,"/actions/runs/"+run.id+"/jobs","jobs",2));
+  for(const [key,run] of [["nativeFast",matched.native],["uiFast",matched.ui],
+      ["releaseFast",matched.release],["securityRegression",matched.security]])
+    if(lanes[key]&&run)
+      jobs[run.id]=(await allPages(api,"/actions/runs/"+run.id+"/jobs","jobs",2));
   const result=evaluate(lanes,matched,jobs);
   const target_url="https://github.com/"+repo+"/pull/"+number+"/checks";
   // Scheduled recovery must not consume the per-SHA status limit by

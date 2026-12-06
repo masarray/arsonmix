@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#include "MixerLayoutModel.h"
+#include "MixerRibbonGeometry.h"
+#include <iostream>
+#include <cstdlib>
+#include <limits>
+using namespace armix::native_mixer;
+void check(bool v,const char* msg){if(!v){std::cerr<<msg<<"\n";std::exit(1);}}
+int main(){
+    static_assert(mixerRibbonControlHeight==28&&panCapOffsetY==-2);
+    const auto desktop=mixerRibbonSlots(1920);
+    check(desktop[1].x==49&&desktop[1].width==114&&desktop[7].width==96&&desktop[9].width==124,
+          "Figma ribbon dropdown and action spacing");
+    for(int w=555;w<=1920;++w){
+        const auto slots=mixerRibbonSlots(w);
+        const std::array<std::size_t,12> narrowOrder{0,1,2,3,4,5,6,7,9,10,11,8};
+        int last=0;
+        for(std::size_t i=0;i<narrowOrder.size();++i){
+            const auto c=slots[w<1050?narrowOrder[i]:i];
+            check(c.x>=last&&c.x+c.width<=mixerRibbonContentWidth(w),"Ribbon commands fit accessible scrolling content");
+            check(c.width>=28,"No compressed or missing compact hit targets");
+            last=c.x+c.width;
+        }
+        check(slots[9].width>=93&&slots[10].width>=49&&slots[11].width>=65,"Plugins, MIDI and SoundPad stay direct");
+    }
+    check(mixerRibbonContentWidth(768)==866&&mixerRibbonContentWidth(1920)==1920,"Only overflow scrolls");
+    // Exact qualification oracle, both GAIN and FX (same rack geometry).
+    for(auto view:{ProcessingView::effects,ProcessingView::gain}){
+        check(solveLayout(804,{false,false,false,view}).heights==std::array<float,8>{25,23,23,27,37,40,585,44},"000 geometry");
+        check(solveLayout(804,{true,true,false,view}).heights==std::array<float,8>{25,108,230,27,37,40,293,44},"110 geometry");
+        check(solveLayout(804,{true,true,true,view}).heights==std::array<float,8>{25,108,164,112,37,40,288,44},"111 geometry");
+    }
+    const auto frame06=solveLayout(924,{true,true,false});
+    check(frame06.heights==std::array<float,8>{25,108,296,27,37,40,359,32},"Figma 06 924px body");
+    check(frame06.extent()==924&&frame06.top(Row::footer)==892,"Frame 06 fader and nameplate boundary");
+    const auto glass=levelFaderColumns(171);
+    check(glass.meterX==5&&glass.meterWidth==70&&glass.faderX==88&&glass.faderWidth==32&&
+          glass.labelX==125&&glass.labelWidth==26,"Frame 06 measured meter / pocket / ruler");
+    for(int h=240;h<=1600;h+=17)for(int mask=0;mask<8;++mask){
+        auto l=solveLayout(h,{bool(mask&4),bool(mask&2),bool(mask&1)});
+        check(l.height(Row::fader)>=130&&l.extent()>=610,"minimum geometry");
+        for(float n:l.heights)check(n>0,"nonpositive row");
+    }
+    const auto normal=levelFaderColumns(149);
+    check(normal.meterX==9&&normal.meterWidth==70&&normal.wellWidth==38&&normal.faderX==85&&
+          normal.faderWidth==32&&normal.labelX==127&&normal.labelWidth==21,"level/fader group moves right five pixels");
+    for(int w=100;w<=512;++w){
+        const auto cols=levelFaderColumns(w);
+        check(cols.meterX>=4&&cols.wellWidth>=25&&cols.meterWidth>=cols.wellWidth+21&&
+              cols.meterX+cols.meterWidth+3<=cols.faderX,"meter and fader fit without overlap");
+        check(cols.faderWidth>=27&&cols.labelX>cols.faderX+cols.faderWidth&&
+              cols.labelWidth>=12&&cols.labelX+cols.labelWidth<w,"gain cap and scale fit without clipping");
+    }
+    auto a=solveLayout(804,{true,true,false}),b=solveLayout(804,{false,false,false});
+    FoldMotion motion(a);motion.retarget(b,100);
+    check(motion.at(100).heights==a.heights&&motion.active(100),"motion start");
+    auto midway=motion.at(190);
+    motion.retarget(a,190);
+    check(motion.at(190).heights==midway.heights,"reversal discontinuity");
+    check(motion.at(370).heights==a.heights&&!motion.active(370),"reversal endpoint");
+    motion.retarget(b,400,false);
+    check(motion.at(400).heights==b.heights&&!motion.active(400),"immediate geometry");
+    for(bool send:{false,true})for(int i=-600;i<=(send?60:100);++i){
+        float db=float(i)/10;
+        check(std::abs(faderFromPercent(faderPercent(db,send),send)-db)<0.001f,"taper roundtrip");
+    }
+    check(faderPercent(0)==77&&faderPercent(-60)==0&&faderPercent(10)==100,"source taper knots");
+    bool latch=false;check(dragFader(50,190,false,false,latch)==0&&latch,"unity capture");
+    check(dragFader(54,190,false,false,latch)==0&&latch,"unity release hysteresis");
+    check(dragFader(58,190,false,false,latch)!=0&&!latch,"unity release");
+    check(dragFader(50,190,false,true,latch)!=0&&!latch,"alt bypass");
+    check(meterSteps(-60,15)==0&&meterSteps(0,15)==15&&meterSteps(-30,15)==8,"meter mapping");
+    check(meterSteps(std::numeric_limits<float>::quiet_NaN(),15)==0,"nonfinite meter");
+    std::cout<<"PASS: 7 exact geometry fixtures; 8 folds x 81 heights; reversible motion; 1362 taper roundtrips; detent; meter bounds\n";
+}

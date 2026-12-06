@@ -1,0 +1,100 @@
+name: RappSon M7B scoped FAST
+on:
+  push:
+    branches: [rappson/m7b-natural-fidelity, rappson/m7b-field-optical-chrome]
+    paths:
+      - 'tools/rappson/**'
+      - '.github/workflows/rappson-m7b-fast.yml'
+permissions:
+  contents: read
+concurrency:
+  group: rappson-m7b-fast
+  cancel-in-progress: true
+jobs:
+  natural-fidelity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Source-local articulation and neutral-formant regression
+        run: |
+          set -o pipefail
+          mkdir -p m7b-evidence
+          c++ -std=c++20 -O3 -Wall -Wextra -Werror tools/rappson/m7b_test.cpp -o /tmp/m7b
+          /tmp/m7b | tee m7b-evidence/optimized.log
+          clang++ -std=c++20 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-omit-frame-pointer tools/rappson/m7b_test.cpp -o /tmp/m7b-san
+          /tmp/m7b-san | tee m7b-evidence/sanitized.log
+          c++ -std=c++20 -O3 -Wall -Wextra -Werror -DRAPPSON_M7B_REGRESSION=1 tools/rappson/m7a_test.cpp -o /tmp/m7b-musical-regression
+          /tmp/m7b-musical-regression | tee m7b-evidence/musical-regression.log
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: rappson-m7b-controlled-evidence
+          path: m7b-evidence/
+          if-no-files-found: warn
+  real-vocal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Connected reference speech and held-out singers, paired PCM
+        run: |
+          c++ -std=c++20 -O3 -Wall -Wextra -Werror tools/rappson/musical_intent_render.cpp -o /tmp/m7b-render
+          python3 tools/rappson/qualify_m7b.py /tmp/m7b-render m7b-real
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: rappson-m7b-real-evidence
+          path: m7b-real/
+          if-no-files-found: warn
+  performance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: f393a253390a1c368fd14739a4fc2c230c2fd6f6
+          path: frozen-m7a
+          persist-credentials: false
+      - name: Compare actual M7B and M7A processing
+        run: |
+          set -o pipefail
+          mkdir -p m7b-perf
+          c++ -std=c++20 -O3 -DNDEBUG -Wall -Wextra -Werror tools/rappson/focused_benchmark.cpp -o /tmp/m7b-perf
+          /tmp/m7b-perf --m7b | tee m7b-perf/paired.csv
+          python3 tools/rappson/m7b_performance_summary.py m7b-perf/paired.csv m7b-perf/summary.json
+          c++ -std=c++20 -O3 -DNDEBUG -Wall -Wextra -Werror -pthread frozen-m7a/tools/rappson/performance_test.cpp -o /tmp/m7b-frozen
+          c++ -std=c++20 -O3 -DNDEBUG -Wall -Wextra -Werror -pthread tools/rappson/performance_test.cpp -o /tmp/m7b-compat
+          /tmp/m7b-frozen > m7b-perf/frozen.csv
+          /tmp/m7b-compat > m7b-perf/compat.csv
+          python3 tools/rappson/compare_frozen_rack.py m7b-perf/frozen.csv m7b-perf/compat.csv
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: rappson-m7b-performance-evidence
+          path: m7b-perf/
+          if-no-files-found: warn
+  annotated-singing:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Independent connected singing note and continuity evidence
+        run: |
+          c++ -std=c++20 -O3 -Wall -Wextra -Werror tools/rappson/musical_intent_render.cpp -o /tmp/m7b-render
+          python3 tools/rappson/qualify_connected_singing.py /tmp/m7b-render m7b-connected
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: rappson-m7b-connected-singing-evidence
+          path: m7b-connected/
+          if-no-files-found: warn

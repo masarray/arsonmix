@@ -8,6 +8,7 @@
 #include "NativePresetArchive.h"
 #include "NativeFxParameterHotkey.h"
 #include "VstOrbitState.h"
+#include "../tools/rappson/HostChrome.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <atomic>
 #include <chrono>
@@ -482,28 +483,42 @@ private:
     }
     class EditorWindow final : public juce::DocumentWindow {
     public:
-        EditorWindow(const juce::String& name,juce::AudioProcessorEditor& editor)
-            : DocumentWindow(name,juce::Colours::black,juce::DocumentWindow::closeButton) {
-            setUsingNativeTitleBar(true);
+        EditorWindow(const juce::String& name,juce::AudioProcessorEditor& editor,bool optical)
+            : DocumentWindow(name,juce::Colours::black,juce::DocumentWindow::closeButton),optical_(optical) {
+            setUsingNativeTitleBar(!optical_);
+            if(optical_)setTitleBarHeight(0);
             setContentNonOwned(&editor,true);
             setResizable(editor.isResizable(),false);
             centreWithSize(juce::jmax(1,getWidth()),juce::jmax(1,getHeight()));
+        }
+        ~EditorWindow() override {rappson::hostChrome::detach(static_cast<HWND>(getWindowHandle()));}
+        void activateChrome(){
+            if(!optical_)return;
+            if(!rappson::hostChrome::attach(static_cast<HWND>(getWindowHandle()))){
+                // Failed opt-in must never leave an uncloseable editor.
+                optical_=false;setUsingNativeTitleBar(true);setTitleBarHeight(26);
+            }
         }
         void closeButtonPressed() override {
             // Do not destroy this window from its own callback. CLOSED is
             // published only by closeOwnedEditor after vendor teardown.
             setVisible(false);
         }
+    private:bool optical_=false;
     };
     bool showOwnedEditor() {
         if(!plugin_||!plugin_->hasEditor())return false;
         if(!editorWindow_){
             std::unique_ptr<juce::AudioProcessorEditor> editor(plugin_->createEditorAndMakeActive());
             if(!editor)return false;
-            editorWindow_=std::make_unique<EditorWindow>(plugin_->getName(),*editor);
+            // Only the compatible Smart revision reserves the in-panel close
+            // hit target. Other vendors and older versions retain OS chrome.
+            const auto desc=plugin_->getPluginDescription();
+            const bool optical=desc.name=="RappSon Smart"&&desc.manufacturerName=="ArSon"&&desc.version=="0.6.4";
+            editorWindow_=std::make_unique<EditorWindow>(plugin_->getName(),*editor,optical);
             editor_=std::move(editor);
         }
-        editorWindow_->setVisible(true);editorWindow_->toFront(true);
+        editorWindow_->setVisible(true);editorWindow_->activateChrome();editorWindow_->toFront(true);
         const auto hwnd=static_cast<HWND>(editorWindow_->getWindowHandle());
         DWORD pid=0;
         if(hwnd) (void)GetWindowThreadProcessId(hwnd,&pid);

@@ -148,6 +148,89 @@ class PagesPublicOriginTest(unittest.TestCase):
             self.assertEqual(entries, [keycontrol])
             self.assertNotIn(keycontrol, NATIVE_FX_GUIDES)
             identities.remove(keycontrol)
+        # Harmony V2 is an independent, private FIELD candidate, not Harmonice.
+        # Only a proven guarded entry with public default OFF may be excluded;
+        # promotion requires a real bilingual guide and catalogue parity.
+        harmony_v2 = "arsonmix::harmony_v2::HarmonyV2Processor::catalogIdentity"
+        harmony_private = re.search(r'option\(ARMIX_NATIVE_HARMONY_V2_CANDIDATE\s+"[^"]+"\s+OFF\)', cmake)
+        if harmony_v2 in identities and harmony_private:
+            field_config = re.search(
+                r'if\("\$ENV\{FIELD_PREVIEW\}" STREQUAL "true"\)\s*\n'
+                r'\s*option\(ARMIX_NATIVE_HARMONY_V2_CANDIDATE\s+"[^"]+"\s+ON\)'
+                r'.*?else\(\)\s*\n'
+                r'\s*option\(ARMIX_NATIVE_HARMONY_V2_CANDIDATE\s+"[^"]+"\s+OFF\)\s*\nendif\(\)',
+                cmake, re.S)
+            self.assertIsNotNone(field_config)
+            self.assertIn("FIELD requires Harmony V2 candidate", field_config.group(0))
+            self.assertIn("add_compile_definitions(ARMIX_NATIVE_HARMONY_V2_CANDIDATE=1)", cmake)
+            guarded = re.search(
+                r"#if defined\(ARMIX_NATIVE_HARMONY_V2_CANDIDATE\)\s*\n"
+                r"(\s*NativeBuiltInFx\{.*?prepareNativeBuiltInFx<arsonmix::harmony_v2::HarmonyV2Processor>\},)\s*\n#endif",
+                registry, re.S)
+            self.assertIsNotNone(guarded)
+            self.assertEqual(re.findall(r"NativeBuiltInFx\{([\w:]+),", guarded.group(1)), [harmony_v2])
+            self.assertNotIn(harmony_v2, NATIVE_FX_GUIDES)
+            identities.remove(harmony_v2)
+        guard = re.search(
+            r'^elseif\(ARMIX_RELEASE_TAG\)\s*\n(?:\s*#[^\n]*\n)*'
+            r'\s*if\(([A-Z0-9_]+(?:\s+OR\s+[A-Z0-9_]+)*)\)\s*\n'
+            r'\s*message\(FATAL_ERROR\s+"[^"]+"\)', cmake, re.M)
+        self.assertIsNotNone(guard, "tagged non-M9 builds need a fail-closed FX admission guard")
+        self.assertTrue({"ARMIX_NATIVE_ANTIVALS_CANDIDATE", "ARMIX_NATIVE_RAPPSON_CANDIDATE",
+                         "ARMIX_NATIVE_HARMONY_V2_CANDIDATE", "ARMIX_SONKU_NATIVE_GUI_PILOT"}
+                        .issubset(set(re.split(r"\s+OR\s+", guard.group(1)))))
+        # AntiVals is an explicit owner-qualification candidate. Keep exact
+        # public guide parity once admitted; a guarded, default-OFF entry is
+        # excluded only while tagged builds still reject the candidate.
+        antival = "AntiValsProcessor::catalogIdentity"
+        antival_private = re.search(
+            r'^option\(ARMIX_NATIVE_ANTIVALS_CANDIDATE\s+"[^"]+"\s+OFF\)\s*$',
+            cmake, re.M)
+        if antival in identities and antival_private:
+            guarded = re.findall(
+                r"#if defined\(ARMIX_NATIVE_ANTIVALS_CANDIDATE\)\s*\n(.*?)\n#endif",
+                registry, re.S)
+            entries = [identity for block in guarded for identity in
+                       re.findall(r"NativeBuiltInFx\{([\w:]+),", block)]
+            self.assertEqual(entries, [antival])
+            self.assertEqual(len(re.findall(r"NativeBuiltInFx\{AntiValsProcessor::catalogIdentity,", registry)), 1)
+            self.assertNotIn(antival, NATIVE_FX_GUIDES)
+            identities.remove(antival)
+        rappson = "RappSonProcessor::catalogIdentity"
+        rappson_flag = "ARMIX_NATIVE_RAPPSON_CANDIDATE"
+        if rappson in identities and re.search(
+                r'option\(' + rappson_flag + r'\s+"[^"]+"\s+OFF\)', cmake):
+            rappson_entries = re.findall(
+                r"#if defined\(" + rappson_flag + r"\)\s*\n(.*?)\n#endif", registry, re.S)
+            self.assertEqual([identity for block in rappson_entries for identity in
+                              re.findall(r"NativeBuiltInFx\{([\w:]+),", block)], [rappson])
+            m9 = (ROOT / "cmake/M9BetaQualification.cmake").read_text("utf-8")
+            m9_on = re.search(r"set\(ARMIX_M9_BETA_REQUIRED_ON([^)]*)\)", m9)
+            self.assertIsNotNone(m9_on)
+            self.assertNotIn(rappson_flag, m9_on.group(1).split())
+            self.assertNotIn(rappson, NATIVE_FX_GUIDES)
+            identities.remove(rappson)
+        # OPTIC is private FIELD only. Exclusion is legal only when the
+        # actual guarded descriptor and release exclusion remain intact.
+        optic = "OpticProcessor::catalogIdentity"
+        optic_flag = "ARMIX_NATIVE_OPTIC_CANDIDATE"
+        if optic in identities and re.search(
+                r'option\(' + optic_flag + r'\s+"[^"]+"\s+OFF\)', cmake):
+            field_config = re.search(
+                r'if\("\$ENV\{FIELD_PREVIEW\}" STREQUAL "true"\)\s*\n'
+                r'\s*option\(ARMIX_NATIVE_OPTIC_CANDIDATE\s+"[^"]+"\s+ON\)'
+                r'.*?else\(\)\s*\n'
+                r'\s*option\(ARMIX_NATIVE_OPTIC_CANDIDATE\s+"[^"]+"\s+OFF\)\s*\nendif\(\)',
+                cmake, re.S)
+            self.assertIsNotNone(field_config)
+            self.assertIn("FIELD requires OPTIC native candidate", field_config.group(0))
+            self.assertIn("add_compile_definitions(ARMIX_NATIVE_OPTIC_CANDIDATE=1)", cmake)
+            self.assertRegex(cmake, r'if\(ARMIX_NATIVE_OPTIC_CANDIDATE AND \(ARMIX_RELEASE_TAG OR ARMIX_M9_BETA_QUALIFICATION OR ARMIX_M9_PRIVATE_RC\)\)\s*\n\s*message\(FATAL_ERROR')
+            entries = re.findall(r"#if defined\(ARMIX_NATIVE_OPTIC_CANDIDATE\)\s*\n(.*?)\n#endif", registry, re.S)
+            self.assertEqual([identity for block in entries for identity in
+                              re.findall(r"NativeBuiltInFx\{([\w:]+),", block)], [optic])
+            self.assertNotIn(optic, NATIVE_FX_GUIDES)
+            identities.remove(optic)
         self.assertEqual(identities, set(NATIVE_FX_GUIDES))
         self.assertEqual(len(FX_GUIDE_SLUGS), 14)
         for slug in FX_GUIDE_SLUGS:

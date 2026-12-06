@@ -2,7 +2,7 @@
 # Independent post-package acceptance. An EXE build and 24 CTests can pass
 # while upload-artifact delivers a WRONG console executable: verify the
 # DISTRIBUTION, its actual GUI resources and its compressed ZIP integrity.
-param([string] $OutputDir = "dist")
+param([string] $OutputDir = "dist", [switch] $NativeMixerPrimary)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "windows_zip_member_paths.ps1")
@@ -122,8 +122,20 @@ if ($manifest.spatialFxBuild -ne "SONKU_P99_AND_IMMERSIB_NATIVE_CATALOG_PLUS_SIX
 $exePath = Join-Path $OutputDir "ArSonMix-GUI10CH-P012-Windows-x64.exe"
 & python scripts/verify_immersib_approved_pcm_sources.py
 if ($LASTEXITCODE -ne 0) { throw "WINDOWS_FAT_IMMERSIB_APPROVED_SOURCE_CHANGED" }
-& python scripts/verify_windows_spatial_fx_packaging.py --build-dir build --exe $exePath
-if ($LASTEXITCODE -ne 0) { throw "WINDOWS_FAT_SPATIAL_BINARY_MISMATCH" }
+# FIELD provenance is bound to the same configured cache and shipped PE.
+if ($env:FIELD_PREVIEW -ceq "true") {
+    if ($manifest.rappsonNativeField -ne $true) { throw "RAPPSON_FIELD_PROVENANCE_MISSING" }
+    $spatialEvidence = @(& python scripts/verify_windows_spatial_fx_packaging.py --build-dir build --exe $exePath --require-rappson)
+} else {
+    $spatialEvidence = @(& python scripts/verify_windows_spatial_fx_packaging.py --build-dir build --exe $exePath)
+}
+$spatialExit = $LASTEXITCODE
+$spatialEvidence | Write-Output
+if ($spatialExit -ne 0) { throw "WINDOWS_FAT_SPATIAL_BINARY_MISMATCH" }
+$actualRappson = @($spatialEvidence | Where-Object { $_ -clike "RAPPSON_NATIVE_BINARY_PASS *" }).Count -eq 1
+if ($manifest.rappsonNative -isnot [bool] -or $manifest.rappsonNative -ne $actualRappson) {
+    throw "RAPPSON_NATIVE_PROVENANCE_MISMATCH"
+}
 
 $bytes = [System.IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $exePath).Path)
 if ($bytes.Length -lt 4MB) { throw "REJECT: suspiciously small executable ($($bytes.Length) bytes)" }
@@ -191,11 +203,30 @@ if ($LASTEXITCODE -ne 0) {
 # Human-readable startup markers are additional checks, never a substitute
 # for the raw byte fingerprint of every HTML/CSS/JS/SVG/PNG resource.
 $embeddedText = [Text.Encoding]::UTF8.GetString($bytes)
-if ($embeddedText.IndexOf('APPROVED_PAGES_PREVIEW_BUTTONS', [StringComparison]::Ordinal) -lt 0 -or
-    $embeddedText.IndexOf('M1_VISUAL_BUNDLE_ONLY__NOT_AUDIO_READY', [StringComparison]::Ordinal) -lt 0 -or
-    $embeddedText.IndexOf('WEBVIEW2_GUI_READY_TIMEOUT', [StringComparison]::Ordinal) -lt 0 -or
-    $embeddedText.IndexOf('AUDIO_GLITCH_WINDOW', [StringComparison]::Ordinal) -lt 0) {
-    throw "REJECT: approved GUI bridge or native device safety markers absent"
+# The primary build intentionally compiles out the legacy browser startup
+# timeout. Require its actual fail-closed native startup diagnostic instead.
+# This exception is explicit, scoped to development FIELD, and cannot be
+# inferred from a package manifest alone. The legacy verifier stays strict.
+$cache = @(Get-Content -LiteralPath "build/CMakeCache.txt" -Encoding UTF8)
+if ($NativeMixerPrimary) {
+    if ('ARMIX_NATIVE_MIXER_PRIMARY:BOOL=ON' -notin $cache -or
+        'ARMIX_NATIVE_MIXER_PILOT:BOOL=ON' -notin $cache -or
+        $manifest.fatStatus -ne 'FIELD_PREVIEW_FULL_CTEST_NOT_RUN' -or
+        $manifest.mixerPresentation -ne 'NATIVE_JUCE_PRIMARY__LAZY_COMPATIBILITY') {
+        throw "REJECT: native primary FIELD verification mode/config mismatch"
+    }
+    $startupMarker = 'NATIVE_MIXER_PRIMARY_FAILED'
+} else {
+    if ('ARMIX_NATIVE_MIXER_PRIMARY:BOOL=ON' -in $cache) {
+        throw "REJECT: native primary FIELD requires its explicit verification mode"
+    }
+    $startupMarker = 'WEBVIEW2_GUI_READY_TIMEOUT'
+}
+foreach ($marker in @('APPROVED_PAGES_PREVIEW_BUTTONS',
+    'M1_VISUAL_BUNDLE_ONLY__NOT_AUDIO_READY', $startupMarker, 'AUDIO_GLITCH_WINDOW')) {
+    if ($embeddedText.IndexOf($marker, [StringComparison]::Ordinal) -lt 0) {
+        throw "REJECT: approved GUI bridge or native device safety marker absent: $marker"
+    }
 }
 Write-Host "APPROVED_GUI_EMBEDDED: /preview/ exact PNG skin and renderer resource hashes verified"
 Write-Host "NOT_PRODUCT_READY: native accepted PCM/ACK + hardware/FAT remain separate release blockers"

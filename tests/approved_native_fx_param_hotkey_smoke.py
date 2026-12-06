@@ -236,6 +236,17 @@ def main():
         emit(page,"arMixHotkeyRegistry",{
             "schema":"arsonmix.hotkey-registry.v1",
             "sessionId":mapping["sessionId"],"entries":[committed]})
+        # Independent native projection paints active sharing; unmatched
+        # requests and individual editor ACKs must not fabricate groups.
+        shared=[{**committed,"id":"fx-power-"+str(i),"status":"REGISTERED",
+                 "operation":"SET_FX_SLOT_BYPASS","slot":i,
+                 "insertId":"instance-"+str(i)} for i in range(2)]
+        emit(page,"arMixHotkeyRegistry",{
+            "schema":"arsonmix.hotkey-registry.v1",
+            "sessionId":mapping["sessionId"],"entries":shared})
+        assert registry.locator(".hk-status").all_text_contents()==["GROUP · 2","GROUP · 2"]
+        emit(page,"arMixHotkeyFxGroupAck",{"ok":False,"targetCount":2})
+        assert "Shared FX shortcut not applied" in registry.locator("[data-hk-feedback]").inner_text()
         registry.locator("[data-hk-register-close]").click()
 
         # Last Touched is NEVER fabricated: without a vendor gesture the
@@ -273,6 +284,37 @@ def main():
         assert panel.is_hidden()
         assert page.evaluate("""()=>window.__events.filter(e=>
             e.name==='arMixHotkeyIntent'&&e.payload.operation==='REGISTER').length""")==before
+        # Drive the real approved WebView controls: two power menus, same
+        # captured chord, independent Save/ACK and authoritative readback.
+        # The separate C++ test covers the device-independent journal.
+        two=copy.deepcopy(replaced)
+        two["graph"]["revision"]="4"
+        two["graph"]["channels"][0]["inserts"].append({
+            "id":"second-shared-fx","catalogId":"vendor-vst3|class-8",
+            "name":"Second FX","bypassed":True,"latencySamples":0})
+        two["mixerSession"]["routeRevision"]="4"
+        two["mixerSession"]["channels"]=copy.deepcopy(two["graph"]["channels"])
+        emit(page,"arMixConsoleSnapshot",two)
+        shared_state={"schema":"arsonmix.hotkey-registry.v1",
+                      "sessionId":mapping["sessionId"],"entries":[]}
+        emit(page,"arMixHotkeyRegistry",shared_state)
+        buttons=page.locator('#tracks .strip[data-id="1"] .fxslot-row:not(.is-empty) [data-action="slotPower"]')
+        buttons.nth(1).wait_for()
+        for slot, token in enumerate(("g5c-replaced","second-shared-fx")):
+            buttons.nth(slot).click(button="right")
+            menu.locator('[data-menu="hotkey-add"]').click()
+            page.keyboard.press("Shift+F7")
+            card.locator("[data-hk-save]").click()
+            result=page.evaluate("""()=>window.__events.filter(e=>
+                e.name==='arMixHotkeyIntent'&&e.payload.operation==='REGISTER').at(-1).payload""")
+            saved=result["mapping"]
+            assert (saved["channelId"],saved["slot"],saved["insertId"])==(SOURCE,slot,token)
+            assert saved["operation"]=="SET_FX_SLOT_BYPASS" and (saved["vk"],saved["modifiers"])==(0x76,4)
+            shared_state["entries"].append({**saved,"status":"REGISTERED"})
+            emit(page,"arMixHotkeyRegistry",{**shared_state,"requestId":result["requestId"],"status":"ACCEPTED"})
+            assert card.is_visible(), "ACK alone must not complete Save"
+            emit(page,"arMixHotkeyRegistry",shared_state)
+            assert card.is_hidden(), "exact independent readback must complete Save"
         assert not errors,errors
         browser.close()
     print("H2 compiled native VST3 ParamID Browse/Last Touched/ACK identity: PASS")

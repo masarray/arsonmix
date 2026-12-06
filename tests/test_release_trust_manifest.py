@@ -21,18 +21,34 @@ class TrustTests(unittest.TestCase):
     def write(self, name, data):
         (self.root / name).write_text(json.dumps(data), encoding="utf-8")
 
-    def fixture(self, platform):
-        binaries, meta, sums = trust.layout(platform, TAG)
+    def fixture(self, platform, tag=TAG):
+        binaries, meta, sums = trust.layout(platform, tag)
         if platform == "windows":
             (self.root / binaries[0]).write_bytes(b"synthetic installer")
             with zipfile.ZipFile(self.root / binaries[1], "w") as z:
                 z.write(self.root / binaries[0], binaries[0])
             gui = b"synthetic gui"
+            if tag in trust.WINDOWS_BETAS:
+                self.write(trust.M9_SOURCE, trust.m9_source_inventory(SHA, tag))
+            h = hashlib.sha256(gui).hexdigest()
+            build = {"sourceCommit": SHA, "exeSha256": h, "executable": "ArSonMix.exe"}
+            if tag == trust.WEBVIEW_BETA:
+                evidence = {"mixerPresentation": "WEBVIEW_DESKTOP_PROFILE",
+                            "exeSha256": h, "launchVerified": True, "nativeFx": list(trust.WEBVIEW_FX)}
+                build.update(mixerPresentation="WEBVIEW_DESKTOP_PRIMARY",
+                             webViewStartupSmoke="EXACT_PACKAGED_EXE_GUI_READY_NO_AUDIO",
+                             fatStatus="SOFTWARE_VERIFIED_PREVIEW_CANDIDATE",
+                             ownerAcceptedRuntimeBaseline=trust.WEBVIEW_PHYSICAL_BASELINE,
+                             nativeFxInventory=evidence)
             with zipfile.ZipFile(self.root / binaries[2], "w") as z:
                 z.writestr("ArSonMix.exe", gui)
-            h = hashlib.sha256(gui).hexdigest()
-            self.write(meta[0], {"sourceCommit": SHA, "exeSha256": h, "executable": "ArSonMix.exe"})
-            self.write(meta[1], {"sourceCommit": SHA, "guiSha256": h, "installerSha256": trust.file_hash(self.root / binaries[0])})
+                if tag == trust.WEBVIEW_BETA:
+                    z.writestr(trust.WEBVIEW_INVENTORY, json.dumps(evidence))
+                if tag in trust.WINDOWS_BETAS:
+                    z.write(self.root / trust.M9_SOURCE, trust.M9_SOURCE)
+            self.write(meta[0], build)
+            self.write(meta[1], {"sourceCommit": SHA, "guiSha256": h, "appVersion": tag[1:],
+                                 "installerSha256": trust.file_hash(self.root / binaries[0])})
             self.write(meta[2], {"test": True})
         else:
             (self.root / binaries[0]).write_bytes(b"synthetic package")
@@ -121,6 +137,96 @@ class TrustTests(unittest.TestCase):
         release["assets"][0]["digest"] = "sha256:" + "0"*64
         with self.assertRaisesRegex(ValueError, "digest mismatch"):
             trust.verify_uploaded_draft(self.root, release, TAG, SHA)
+
+    def test_exact_windows_beta_keeps_same_byte_and_source_checks(self):
+        tag = "v0.5.0-beta.1"
+        binaries, _, _ = self.fixture("windows", tag)
+        m = trust.calculate(self.root, "windows", tag, SHA)
+        self.assertEqual(m["tag"], tag)
+        self.write("RELEASE_TRUST-windows.json", m)
+        self.assertEqual(trust.calculate(self.root, "windows", tag, SHA, True), m)
+        release = {"tag_name": tag, "target_commitish": SHA, "draft": True,
+                   "prerelease": True,
+                   "assets": [{"name": p.name, "size": p.stat().st_size, "state": "uploaded",
+                               "digest": "sha256:" + trust.file_hash(p)} for p in self.root.iterdir()]}
+        trust.verify_uploaded_draft(self.root, release, tag, SHA)
+        for invalid in (False, "true", None):
+            release["prerelease"] = invalid
+            with self.subTest(prerelease=invalid), self.assertRaisesRegex(ValueError, "Draft release identity"):
+                trust.verify_uploaded_draft(self.root, release, tag, SHA)
+        with self.assertRaisesRegex(ValueError, "Windows source provenance"):
+            trust.calculate(self.root, "windows", tag, "b" * 40, True)
+        (self.root / binaries[0]).write_bytes(b"modified")
+        with self.assertRaisesRegex(ValueError, "checksum mismatch"):
+            trust.calculate(self.root, "windows", tag, SHA, True)
+
+    def test_m9_public_beta_never_attests_an_rc_installer(self):
+        self.fixture("windows", trust.M9_BETA)
+        receipt = self.root / "INSTALLER_PROVENANCE.json"
+        changed = json.loads(receipt.read_text())
+        changed["appVersion"] = "0.5.0-beta.0"
+        self.write(receipt.name, changed)
+        with self.assertRaisesRegex(ValueError, "installer version"):
+            trust.calculate(self.root, "windows", trust.M9_BETA, SHA)
+
+    def test_m9_source_cannot_be_missing_or_point_to_floating_revisions(self):
+        tag = trust.M9_BETA
+        self.fixture("windows", tag)
+        ref = self.root / trust.M9_SOURCE
+        orig = ref.read_bytes()
+        ref.unlink()
+        with self.assertRaisesRegex(ValueError, "Unexpected, missing"):
+            trust.calculate(self.root, "windows", tag, SHA)
+        altered = json.loads(orig)
+        altered["components"][1]["source"] = "https://github.com/masarray/antivals/archive/main.tar.gz"
+        self.write(trust.M9_SOURCE, altered)
+        with self.assertRaisesRegex(ValueError, "corresponding source does not match"):
+            trust.calculate(self.root, "windows", tag, SHA)
+        # Semantically correct JSON bytes must also match the packaged copy.
+        ref.write_bytes(orig + b"\n")
+        with self.assertRaisesRegex(ValueError, "different inside Portable"):
+            trust.calculate(self.root, "windows", tag, SHA)
+
+    def test_m9_main_dependencies_match_exercised_windows_preflight(self):
+        repo = Path(__file__).resolve().parents[1]
+        workflow = (repo / ".github/workflows/m9-integrated-release-readiness.yml").read_text()
+        preflight = workflow.split("  beta-windows-preflight:", 1)[1]
+        for _, repository, commit in trust.M9_EXTERNAL[:2]:
+            self.assertIn(f"repository: {repository}\n          ref: {commit}", preflight)
+
+    def test_m9_factory_source_pins_match_actual_packaging_lock(self):
+        lock = Path(__file__).resolve().parents[1] / "config/factoryfx-approved-releases.json"
+        observed = {(p["sourceRepo"], p["sourceCommit"])
+                    for p in json.loads(lock.read_text())["plugins"]}
+        self.assertEqual(observed, {(repo, commit) for _, repo, commit in trust.M9_EXTERNAL[2:]})
+
+    def test_unapproved_beta_tags_and_other_platforms_remain_invalid(self):
+        for platform, tag in (("linux", "v0.5.0-beta.1"),
+                              ("macos", "v0.5.0-beta.1"),
+                              ("linux", "v0.5.0-beta.2"),
+                              ("macos", "v0.5.0-beta.2"),
+                              ("windows", "v0.5.0-beta.3"),
+                              ("windows", "v0.5.0-beta.01"),
+                              ("windows", "v0.6.0-beta.1"),
+                              ("windows", "v0.5.0-rc.1"),
+                              ("windows", "v0.5.0")):
+            with self.subTest(platform=platform, tag=tag), self.assertRaisesRegex(ValueError, "Invalid release"):
+                trust.calculate(self.root, platform, tag, SHA)
+
+    def test_public_webview_requires_full_fx_and_verified_windows_startup(self):
+        tag = trust.WEBVIEW_BETA
+        _, meta, _ = self.fixture("windows", tag)
+        self.assertEqual(trust.calculate(self.root, "windows", tag, SHA)["tag"], tag)
+        proof = json.loads((self.root / meta[0]).read_text())
+        for k, value in (("mixerPresentation", "NATIVE_SVG_PRIMARY"),
+                         ("webViewStartupSmoke", None),
+                         ("fatStatus", "FIELD_PREVIEW_FULL_CTEST_NOT_RUN"),
+                         ("ownerAcceptedRuntimeBaseline", "b" * 40),
+                         ("nativeFxInventory", {"nativeFx": ["Enhancer"]})):
+            with self.subTest(field=k):
+                self.write(meta[0], dict(proof, **{k: value}))
+                with self.assertRaisesRegex(ValueError, "full-FX evidence"):
+                    trust.calculate(self.root, "windows", tag, SHA)
 
     def test_manifest_changes_when_metadata_changes(self):
         _, meta, _ = self.fixture("linux")

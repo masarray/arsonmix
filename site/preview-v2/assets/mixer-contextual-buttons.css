@@ -246,7 +246,11 @@ body :is(.mx-peq-global,.mx-comp-power,.mx-harm-power,.armix-builtin-fx-power){d
 }
 :is(.app,body) :is(#identityClose,#pluginClose,#fastClose,#wireConfigClose,#wireWsClose,#routeChoiceClose,#playerClose,[data-audio-close],[data-io-close],[data-send-close],[data-source-close],.arRouteClose,.armix-floating-close,.mx-peq-close,.mx-comp-close,.mx-harm-close,.armix-builtin-fx-close):hover:not(:disabled){color:#fff!important;border-color:#b27078!important;background:linear-gradient(#633840,#48292f)!important}
 :is(.app,body) :is(#identityClose,#pluginClose,#fastClose,#wireConfigClose,#wireWsClose,#routeChoiceClose,#playerClose,[data-audio-close],[data-io-close],[data-send-close],[data-source-close],.arRouteClose,.armix-floating-close,.mx-peq-close,.mx-comp-close,.mx-harm-close,.armix-builtin-fx-close):active:not(:disabled){color:#fff!important;border-color:#ee8b93!important;background:linear-gradient(#ef3e50,#c52d40)!important;box-shadow:inset 0 2px 4px #4c0c1790,0 0 0 1px #ef698069!important;transition:none!important}
-:is(.app,body) :is(#identityClose,#pluginClose,#fastClose,#wireConfigClose,#wireWsClose,#routeChoiceClose,#playerClose,[data-audio-close],[data-io-close],[data-send-close],[data-source-close],.arRouteClose,.armix-floating-close,.mx-peq-close,.mx-comp-close,.mx-harm-close,.armix-builtin-fx-close):focus-visible{outline:2px solid #a2dce9!important;outline-offset:2px!important}
+:is(.app,body) :is(#identityClose,#pluginClose,#fastClose,#wireConfigClose,#wireWsClose,#routeChoiceClose,#playerClose,[data-audio-close],[data-io-close],[data-send-close],[data-source-close],.arRouteClose,.armix-floating-close,.mx-peq-close,.mx-comp-close,.mx-harm-close,.armix-builtin-fx-close):focus-visible:not(:disabled){outline:none!important}
+:is(.app,body) :is(#identityClose,#pluginClose,#fastClose,#wireConfigClose,#wireWsClose,#routeChoiceClose,#playerClose,[data-audio-close],[data-io-close],[data-send-close],[data-source-close],.arRouteClose,.armix-floating-close,.mx-peq-close,.mx-comp-close,.mx-harm-close,.armix-builtin-fx-close):focus-visible:not(:disabled)::after{
+  background:var(--armix-floating-close-icon) center / 22px 22px no-repeat,
+    radial-gradient(circle closest-side,#a2dce9d0,#a2dce900) center / 100% 100% no-repeat!important;
+}
 /* Fixed caption pair: one right-aligned, non-wrapping 52px group.
    Do not distribute free space between Power and Close. */
 body .armix-fx-caption-pair{

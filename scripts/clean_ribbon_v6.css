@@ -435,3 +435,19 @@ html .app #armix-ribbon-commands.command-bar.armix-ribbon .armix-ribbon-scene>bu
  html .app #armix-ribbon-commands.command-bar.armix-ribbon>button.tool:not(.bank-arrow):not(#mixContext):not(#ribbonEmergency),html .app #armix-ribbon-commands.command-bar.armix-ribbon .armix-ribbon-scene>button,html .app #armix-ribbon-commands.command-bar.armix-ribbon>button.bank-arrow:is(#bankPrev,#bankNext):not([data-ribbon-hidden=true]),html .app #armix-ribbon-commands.command-bar.armix-ribbon .strip-view-switch>button.tool,html .app #armix-ribbon-commands.command-bar.armix-ribbon .toolbar-select{background:ButtonFace!important;color:ButtonText!important;border:1px solid ButtonText!important;box-shadow:none!important}
  html .app #armix-ribbon-commands.command-bar.armix-ribbon>button.tool:not(.bank-arrow):not(#mixContext):not(#ribbonEmergency):is(.active,[aria-pressed=true],[aria-expanded=true]),html .app #armix-ribbon-commands.command-bar.armix-ribbon .strip-view-switch>button.tool[aria-pressed=true],html .app #armix-ribbon-commands.command-bar.armix-ribbon .armix-ribbon-scene>button:is(.active,[aria-pressed=true],[aria-expanded=true]),html .app #armix-ribbon-commands.armix-ribbon .armix-ribbon-options button[aria-pressed=true]{background:Highlight!important;color:HighlightText!important}
 }
+
+/* Native side-by-side window: overflow is navigable, not clipped. Keep
+   the real application menu outside the command scroller and preserve
+   all commands, including the independent Emergency Output menu action. */
+@media (max-width:850px){
+ html.armix-native-desktop .app #armix-ribbon-commands.command-bar.armix-ribbon{
+  overflow-x:auto!important;overflow-y:hidden!important;scrollbar-width:thin;
+  overscroll-behavior-x:contain;
+ }
+ html.armix-native-desktop .app #armix-ribbon-commands.command-bar.armix-ribbon>*{
+  flex-shrink:0!important;
+ }
+ html.armix-native-desktop .app #armix-ribbon-commands.armix-ribbon>#moreTools{
+  position:fixed!important;top:0!important;left:0!important;
+ }
+}

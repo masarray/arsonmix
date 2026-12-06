@@ -190,6 +190,7 @@ struct Rig {
         cmd("list");
         until([&]{const auto a=view.getProperty("devices",{});return !target("SET_FADER").isVoid()&&a.getArray()&&a.getArray()->size()==1;});
         enable();
+        assert(host.hasReadyInput());
     }
 };
 int main(){
@@ -237,7 +238,7 @@ int main(){
         FakeDevice::failScan.store(true);r.now+=1100;
         r.until([&]{return !FakeDevice::failScan.load();});
         for(int i=0;i<8;++i){r.tick();std::this_thread::sleep_for(std::chrono::milliseconds(1));}
-        assert(r.ready());r.note(0);r.note(127);r.tick();assert(!r.e.scalar.mute);
+        assert(r.ready()&&r.host.hasReadyInput());r.note(0);r.note(127);r.tick();assert(!r.e.scalar.mute);
         // Simulate more than the descriptor capacity of cumulative channel
         // replacement while preserving the two existing orphan mappings.
         const auto first=r.target("SET_FADER").toString();
@@ -578,7 +579,8 @@ int main(){
         assert(existing.ok&&existing.autoReconnect&&existing.rows.entries().size()==1);
         Rig r(other);r.uuid=insertUuid;r.e.insert=42;r.host.importPortable(insertUuid,portable);
         r.until([&]{const auto devices=r.view.getProperty("devices",{});return r.mappings()==1&&!r.target("SET_FX_SLOT_BYPASS").isVoid()&&devices.getArray()&&devices.getArray()->size()==1;});
-        assert(!r.ready());r.enable();r.note(0);r.tick();r.note(127);r.tick();assert(r.e.slotFx);
+        assert(!r.ready()&&!r.host.hasReadyInput());r.enable();r.note(0);r.tick();r.note(127);r.tick();assert(r.e.slotFx);
+        r.host.shutdown();assert(!r.host.hasReadyInput());
     }
     assert(home.deleteRecursively());
     std::cout<<"Native MIDI host async endpoint, actual disk persistence, restore and mixer readback PASS\n";

@@ -241,3 +241,21 @@ test('nested FactoryFX ZIP inventory uses Windows-safe single-character normaliz
   const publish=read('.github/workflows/alpha-preview-publish.yml');
   assert.match(publish,/Assert-ArSonMixZipPayload \$portableZip \$distRoot/);
 });
+
+test('ImmerSIB tonal audition is a private FIELD-only PE profile, not the approved PCM release',()=>{
+  const guard=cmake.split('option(ARMIX_IMMERSIB_NATURAL_BALANCE_FIELD')[1]?.split('unset(_armix_immersib_balance_default)')[0]||'';
+  assert.match(cmake,/WIN32 AND MSVC AND "\$ENV\{FIELD_PREVIEW\}" STREQUAL "true" AND ARMIX_IMMERSIB_RELEASE_CANDIDATE/);
+  for(const v of ['BUILD_TESTING','ARMIX_RELEASE_TAG','ARMIX_M9_PRIVATE_RC','ARMIX_M9_BETA_QUALIFICATION'])assert.ok(guard.includes(v));
+  assert.match(guard,/target_compile_options\(ARMixConsole PRIVATE "\$<\$<COMPILE_LANGUAGE:CXX>:\/FI/);
+  assert.match(guard,/target_link_options\(ARMixConsole PRIVATE "\/INCLUDE:armix_immersib_natural_balance_field_identity"\)/);
+  const marker=read('engine/builtin_fx/immersib_audition/ImmerSIBNaturalBalanceFieldIdentity.cpp');
+  assert.match(marker,/ARMIX_IMMERSIB_NATURAL_BALANCE_FIELD_AUDITION_V2/);
+  assert.match(packaging,/\$naturalBalanceCompiled -ne \$naturalBalanceExpected/);
+  assert.match(packaging,/\$naturalBalanceCompiled -and \$env:FIELD_PREVIEW -cne 'true'/);
+  assert.match(packaging,/immersibAcousticProfile = \$immersibAcousticProfile/);
+  assert.match(packaging,/NATURAL_BALANCE_PRIVATE_FIELD_AUDITION_V2/);
+  assert.match(packaging,/IMMER_SIB_AUDITION_STALE_EXE_REBUILD_REQUIRED/);
+  assert.match(packaging,/P102_3_OWNER_APPROVED_REFERENCE/);
+  assert.match(packaging,/verify_immersib_approved_pcm_sources\.py/);
+  assert.match(packaging,/ex[eE]Sha256 = \(Get-FileHash/);
+});

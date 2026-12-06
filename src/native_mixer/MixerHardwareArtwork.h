@@ -1,0 +1,312 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#pragma once
+#include "../ChannelInstrumentIcons.h"
+#include "MixerHardwareGeometry.h"
+#include <juce_gui_basics/juce_gui_basics.h>
+#include "NativeMixerArtworkBinary.h"
+#include <array>
+#include <cstdint>
+#include <optional>
+#include <stdexcept>
+
+namespace armix::native_mixer {
+// One cache per native mixer view owner. Construct on the message thread.
+// PNG decode, cell extraction and SVG parsing happen once, never in paint.
+class HardwareArtwork final {
+public:
+    HardwareArtwork()
+        : keys(load(NativeMixerArtworkBinary::keys_png,NativeMixerArtworkBinary::keys_pngSize)),
+          pfl(load(NativeMixerArtworkBinary::pfl_png,NativeMixerArtworkBinary::pfl_pngSize)),
+          silver(load(NativeMixerArtworkBinary::silver_png,NativeMixerArtworkBinary::silver_pngSize)),
+          rose(load(NativeMixerArtworkBinary::rose_png,NativeMixerArtworkBinary::rose_pngSize)),
+          pan(load(NativeMixerArtworkBinary::pan_png,NativeMixerArtworkBinary::pan_pngSize)),
+          gain(load(NativeMixerArtworkBinary::gain_png,NativeMixerArtworkBinary::gain_pngSize)),
+          grain(sharedConsoleGrain()),
+          route(svg(NativeMixerArtworkBinary::route_svg,NativeMixerArtworkBinary::route_svgSize)),
+          fx(svg(NativeMixerArtworkBinary::fx_svg,NativeMixerArtworkBinary::fx_svgSize)),
+          phase(svg(NativeMixerArtworkBinary::phase_svg,NativeMixerArtworkBinary::phase_svgSize)) {
+        if (keys.getWidth()!=228 || keys.getHeight()!=90 || pfl.getWidth()!=114 || pfl.getHeight()!=30)
+            throw std::runtime_error("Invalid hardware atlas dimensions");
+        for (int row=0;row<3;++row)
+            for(int col=0;col<4;++col)
+                keyCells[static_cast<size_t>(row*4+col)]=keys.getClippedImage({col*57,row*30,57,30}).createCopy();
+        for(int col=0;col<2;++col)
+            pflCells[static_cast<size_t>(col)]=pfl.getClippedImage({col*57,0,57,30}).createCopy();
+    }
+    HardwareArtwork(const HardwareArtwork&)=delete;
+    HardwareArtwork& operator=(const HardwareArtwork&)=delete;
+    const juce::Image& face(KeyKind kind, KeyFace state) const {
+        const auto c=cell(kind,state);
+        if(!c) throw std::invalid_argument("Invalid hardware key face");
+        return c->pflAtlas ? pflCells[static_cast<size_t>(c->column)]
+                           : keyCells[static_cast<size_t>(c->row*4+c->column)];
+    }
+    const juce::Image& cap(bool main) const noexcept {return main?rose:silver;}
+    const juce::Image& panCap() const noexcept {return pan;}
+    const juce::Image& gainKnob() const noexcept {return gain;}
+    // Shipped WebView --armix-chassis: one unbroken grain/tint on each
+    // strip. Individual controls seat into the plate; they do not repaint
+    // the entire plate with a new dark gradient on every row.
+    void drawConsoleChassis(juce::Graphics& g,juce::Rectangle<int> b)const{
+        if(b.isEmpty())return;
+        paintRackMaterial(g,b,0xff303336,0xc735383b,0xd9282b2e,juce::Colour(0xcf2e3134));
+        g.setColour(juce::Colour(0xff1d2023));
+        g.drawVerticalLine(b.getRight()-1,float(b.getY()),float(b.getBottom()));
+    }
+    // Same original tile, base and translucent tint stops as approved satin fader deck.
+    // Reuse its decoded grain for the cached fader deck and strip control plates.
+    void drawFaderMetal(juce::Graphics& g,juce::Rectangle<int> bounds,bool continuousControls=false) const {
+        g.setColour(juce::Colour(0xff282b2e));g.fillRect(bounds);
+        // Panels in the control bank share the strip's fixed tile origin:
+        // moving section boundaries can't accidentally phase-shift its grain.
+        g.setTiledImageFill(grain,continuousControls?0:bounds.getX(),continuousControls?0:bounds.getY(),1.0f);g.fillRect(bounds);
+        juce::ColourGradient tint(juce::Colour(continuousControls?0xcd232629:0xe0232629),0,float(bounds.getY()),
+                                  juce::Colour(continuousControls?0xc826292c:0xdd26292c),0,float(bounds.getBottom()),false);
+        const auto mid=juce::Colour(continuousControls?0xc4292c2f:0xd9292c2f);
+        tint.addColour(0.14,mid);
+        tint.addColour(0.90,mid);
+        g.setGradientFill(tint);g.fillRect(bounds);
+        g.setColour(juce::Colour(0x99060708));g.drawHorizontalLine(bounds.getY(),float(bounds.getX()),float(bounds.getRight()));
+    }
+    // Assembled /preview/ FX rack v2: original 256x128 grain under the
+    // same translucent material stops. Paint surfaces only; hitboxes stay
+    // with the strip, and no SVG/PNG decode or surface allocation happens here.
+    // Figma 37:4005, 14x14 original polarity glyph. This is an unavailable
+    // utility face only; do not invent a polarity command in the native UI.
+    void drawUnavailablePhase(juce::Graphics& g,juce::Rectangle<int> r)const{
+        if(r.isEmpty()||!phase)return;
+        g.setColour(juce::Colour(0xff2f363a));g.fillRoundedRectangle(r.toFloat(),2.f);
+        g.setColour(juce::Colour(0xff444c50));g.drawRoundedRectangle(r.toFloat().reduced(.5f),2.f,1.f);
+        phase->drawWithin(g,r.toFloat().withSizeKeepingCentre(14.f,14.f),juce::RectanglePlacement::centred,.37f);
+    }
+    void drawRackPlate(juce::Graphics& g,juce::Rectangle<int> b)const{
+        if(b.isEmpty())return;
+        paintRackMaterial(g,b,0xff292c2f,0xc7303336,0xd9272a2d);
+        rackEdges(g,b,0xff141719,0xff202326,0xff505558,0xff080a0b);
+    }
+    void drawRackWell(juce::Graphics& g,juce::Rectangle<int> b)const{
+        if(b.isEmpty())return;
+        paintRackMaterial(g,b,0xff111416,0xe0111416,0xe0111416);
+        rackEdges(g,b,0xff080a0b,0xff232729,0xff484d50,0xff484d50);
+        g.setColour(juce::Colour(0x66060708));
+        g.drawHorizontalLine(b.getY()+1,float(b.getX()+1),float(b.getRight()-1));
+    }
+    void drawRackSlot(juce::Graphics& g,juce::Rectangle<int> b,bool effective)const{
+        if(b.isEmpty())return;
+        if(effective){
+            paintRackMaterial(g,b,0xff303336,0xc735383b,0xd9282b2e,
+                              juce::Colour(0xcf2e3134));
+            rackEdges(g,b,0xff555a5d,0xff54595c,0xff24282a,0xff080a0b);
+            g.setColour(juce::Colour(0x12ffffff));
+            g.drawHorizontalLine(b.getY()+1,float(b.getX()+2),float(b.getRight()-2));
+        }else{
+            paintRackMaterial(g,b,0xff202426,0xd9202426,0xd9202426);
+            rackEdges(g,b,0xff42484b,0xff393e41,0xff24282a,0xff080a0b);
+        }
+    }
+    // Shared console metal for first-party utility cards and SVG menu shells.
+    // juce::Image shares the decoded pixels; no per-window decode or blur.
+    static const juce::Image& sharedConsoleGrain(){
+        static const auto grainImage=load(NativeMixerArtworkBinary::grain_png,NativeMixerArtworkBinary::grain_pngSize);
+        return grainImage;
+    }
+    static void drawPopupChassis(juce::Graphics& g,juce::Rectangle<int> b){
+        if(b.isEmpty())return;
+        juce::Graphics::ScopedSaveState state(g);
+        g.setColour(juce::Colour(0xff282b2e));g.fillRect(b);
+        g.setTiledImageFill(sharedConsoleGrain(),b.getX(),b.getY(),1.f);g.fillRect(b);
+        juce::ColourGradient tint(juce::Colour(0xe0232629),0,float(b.getY()),juce::Colour(0xdd26292c),0,float(b.getBottom()),false);
+        tint.addColour(.14,juce::Colour(0xd9292c2f));tint.addColour(.90,juce::Colour(0xd9292c2f));
+        g.setGradientFill(tint);g.fillRect(b);
+    }
+    // Same approved grain tile, elevated chassis and recessed utility well.
+    // Uses the already-decoded artwork; no secondary image cache/blur surfaces.
+    void drawUtilityMetal(juce::Graphics& g,juce::Rectangle<int> b,bool inset=false)const{
+        if(b.isEmpty())return;
+        juce::Graphics::ScopedSaveState state(g);
+        if(!inset){drawPopupChassis(g,b);return;}
+        juce::ColourGradient tint(juce::Colour(0xff22272b),0,float(b.getY()),
+            juce::Colour(0xff303539),0,float(b.getBottom()),false);
+        tint.addColour(.19,juce::Colour(0xff2b3034));
+        g.setGradientFill(tint);g.fillRect(b);
+        g.setTiledImageFill(grain,b.getX(),b.getY(),.24f);g.fillRect(b);
+        g.setColour(juce::Colour(0xff151a1d));g.drawRoundedRectangle(b.toFloat().reduced(.5f),4.f,1.f);
+        g.setColour(juce::Colour(0x55000000));g.drawHorizontalLine(b.getY()+1,float(b.getX()+4),float(b.getRight()-4));
+    }
+    void drawFaderPocket(juce::Graphics& g,juce::Rectangle<float> bounds) const {
+        juce::Graphics::ScopedSaveState saved(g);
+        juce::Path mask;mask.addRoundedRectangle(bounds,3.0f);
+        g.reduceClipRegion(mask);
+        g.setColour(juce::Colour(0xff282b2d));g.fillRect(bounds);
+        g.setTiledImageFill(grain,int(bounds.getX()),int(bounds.getY()),1.0f);g.fillRect(bounds);
+        juce::ColourGradient tint(juce::Colour(0xdb232629),bounds.getX(),0,
+                                  juce::Colour(0xdb202326),bounds.getRight(),0,false);
+        tint.addColour(0.34,juce::Colour(0xb8303336));
+        tint.addColour(0.78,juce::Colour(0xca292c2f));
+        g.setGradientFill(tint);g.fillRect(bounds);
+        g.setColour(juce::Colour(0xff101316));g.drawRoundedRectangle(bounds.reduced(.5f),3,1);
+        g.setColour(juce::Colour(0xff51565a));
+        g.drawHorizontalLine(int(bounds.getBottom())-1,bounds.getX()+3,bounds.getRight()-3);
+    }
+    void drawRail(juce::Graphics& g, bool effects, juce::Rectangle<float> b) const {
+        (effects?fx:route)->drawWithin(g,b,juce::RectanglePlacement::centred,1.0f);
+    }
+    static void drawImage(juce::Graphics& g,const juce::Image& image,juce::Rectangle<float> b) {
+        g.drawImage(image,b,juce::RectanglePlacement::stretchToFit);
+    }
+    void drawKey(juce::Graphics& g,KeyKind kind,KeyFace state,Rect bounds) const {
+        const auto b=keyFaceBounds(bounds);
+        drawImage(g,face(kind,state),{b.x,b.y,b.w,b.h});
+    }
+private:
+    void paintRackMaterial(juce::Graphics& g,juce::Rectangle<int> b,std::uint32_t base,
+                           std::uint32_t top,std::uint32_t bottom,
+                           std::optional<juce::Colour> middle={})const{
+        juce::Graphics::ScopedSaveState state(g);
+        g.setColour(juce::Colour(base));g.fillRect(b);
+        g.setTiledImageFill(grain,b.getX(),b.getY(),1.f);g.fillRect(b);
+        if(top==bottom){g.setColour(juce::Colour(top));}
+        else{
+            juce::ColourGradient tint(juce::Colour(top),0,float(b.getY()),
+                juce::Colour(bottom),0,float(b.getBottom()),false);
+            if(middle)tint.addColour(.4,*middle);
+            g.setGradientFill(tint);
+        }
+        g.fillRect(b);
+    }
+    static void rackEdges(juce::Graphics& g,juce::Rectangle<int> b,
+                          std::uint32_t top,std::uint32_t left,
+                          std::uint32_t right,std::uint32_t bottom){
+        g.setColour(juce::Colour(left));
+        g.drawVerticalLine(b.getX(),float(b.getY()),float(b.getBottom()));
+        g.setColour(juce::Colour(right));
+        g.drawVerticalLine(b.getRight()-1,float(b.getY()),float(b.getBottom()));
+        g.setColour(juce::Colour(top));
+        g.drawHorizontalLine(b.getY(),float(b.getX()),float(b.getRight()));
+        g.setColour(juce::Colour(bottom));
+        g.drawHorizontalLine(b.getBottom()-1,float(b.getX()),float(b.getRight()));
+    }
+    static juce::Image load(const void* bytes,int size) {
+        auto image=juce::ImageFileFormat::loadFrom(bytes,static_cast<size_t>(size));
+        if(!image.isValid()) throw std::runtime_error("Invalid original hardware PNG");
+        return image;
+    }
+    static std::unique_ptr<juce::Drawable> svg(const char* bytes,int size) {
+        auto xml=juce::parseXML(juce::String::fromUTF8(bytes,size));
+        auto drawable=xml?juce::Drawable::createFromSVG(*xml):nullptr;
+        if(!drawable) throw std::runtime_error("Invalid source rail SVG");
+        return drawable;
+    }
+    const juce::Image keys,pfl,silver,rose,pan,gain,grain;
+    std::array<juce::Image,12> keyCells;
+    std::array<juce::Image,2> pflCells;
+    const std::unique_ptr<juce::Drawable> route,fx,phase;
+};
+
+// Native button emits intent only. Accepted projection is the only setter
+// of the hardware face; no optimistic toggle, duplicate graph or fake ACK.
+// Caller owns channel identity/revision, pending lifetime and command routing.
+// Channel identity and raster geometry are the same for regular and dedicated strips.
+struct ChannelIdentityFace {
+    juce::String name, icon, badge;
+    juce::Colour accent{0xff50a7bb};
+    bool operator==(const ChannelIdentityFace&) const = default;
+};
+inline ChannelIdentityFace channelIdentityFace(const juce::String& name,const juce::String& icon,
+                                                const juce::String& role,const juce::String& colour){
+    return {name,icon,role=="MAIN"?"MASTER":role=="GROUP"?"BUS":role=="FX_RETURN"?"FX":"CH",
+            colour.isNotEmpty()?juce::Colour::fromString("ff"+colour.substring(1)):
+                juce::Colour(role=="MAIN"?0xff9c6276:0xff50a7bb)};
+}
+inline void paintChannelIdentityPlate(juce::Graphics& g,juce::Rectangle<int> r,juce::Colour accent){
+    if(r.isEmpty())return;
+    juce::ColourGradient fill(accent.interpolatedWith(juce::Colour(0xff14202a),.22f),0,float(r.getY()),
+        accent.interpolatedWith(juce::Colour(0xff11171d),.49f),0,float(r.getBottom()),false);
+    g.setGradientFill(fill);g.fillRect(r);
+    g.setColour(juce::Colour(0x36ffffff));g.drawHorizontalLine(r.getY(),float(r.getX()),float(r.getRight()));
+    g.setColour(juce::Colour(0x88000000));g.drawHorizontalLine(r.getBottom()-1,float(r.getX()),float(r.getRight()));
+}
+inline bool paintInstrumentIcon(juce::Graphics& g,const juce::String& id,
+                                juce::Rectangle<int> box,float pixels=15.f){
+    if(!id.startsWith("inst:"))return false;
+    const auto i=appearance::findInstrumentIcon(id.toRawUTF8());
+    if(i>=appearance::instrumentIcons.size())return false;
+    static const auto paths=[]{
+        std::array<juce::Path,appearance::instrumentIcons.size()> out;
+        for(std::size_t index=0;index<out.size();++index)
+            out[index]=juce::Drawable::parseSVGPath(appearance::instrumentIcons[index].svgPath);
+        return out;
+    }();
+    const float zoom=std::min(pixels,float(std::min(box.getWidth(),box.getHeight())))/24.f;
+    const auto center=box.toFloat().getCentre();
+    g.strokePath(paths[i],juce::PathStrokeType(1.65f*zoom,juce::PathStrokeType::curved,
+                juce::PathStrokeType::rounded),juce::AffineTransform::scale(zoom).translated(
+                    center.x-12.f*zoom,center.y-12.f*zoom));
+    return true;
+}
+inline void paintChannelIdentityHeader(juce::Graphics& g,juce::Rectangle<int> r,const ChannelIdentityFace& face){
+    paintChannelIdentityPlate(g,r,face.accent);
+    g.setColour(juce::Colour(0xfff3f9fb));g.setFont(juce::FontOptions(10.f,juce::Font::bold));
+    g.drawText(face.badge,r.reduced(5).removeFromLeft(40),juce::Justification::centredLeft);
+    g.setFont(juce::FontOptions(11.f,juce::Font::bold));
+    auto label=r.reduced(5,0);
+    if(face.icon.isNotEmpty()){auto icon=label.removeFromRight(18);if(!paintInstrumentIcon(g,face.icon,icon))g.drawFittedText(face.icon,icon,juce::Justification::centred,1);}
+    g.drawFittedText(face.name,label.withTrimmedLeft(face.icon.isNotEmpty()?27:0),juce::Justification::centred,1);
+}
+inline void paintChannelIdentityFooter(juce::Graphics& g,juce::Rectangle<int> r,const ChannelIdentityFace& face,
+                                       bool frame06=false){
+    auto plate=r.withTrimmedBottom(2).reduced(2,0);
+    plate=plate.withTrimmedTop(frame06?std::max(0,plate.getHeight()-30):12);
+    paintChannelIdentityPlate(g,plate,face.accent);
+    g.setColour(juce::Colour(0xffdce9ed));g.setFont(juce::FontOptions(11.f,juce::Font::bold));
+    auto caption=plate.reduced(5,0);
+    if(frame06&&face.icon.isNotEmpty()){
+        const auto icon=caption.removeFromRight(18);
+        if(!paintInstrumentIcon(g,face.icon,icon,13.f))
+            g.drawFittedText(face.icon,icon,juce::Justification::centred,1);
+        caption.removeFromLeft(18);
+    }
+    g.drawFittedText(face.name,caption,juce::Justification::centred,1);
+}
+
+class HardwareKey final : public juce::Button {
+public:
+    HardwareKey(const HardwareArtwork& assets,KeyKind kind,juce::String label)
+        : juce::Button(label),artwork(assets),type(kind),
+          accepted(kind==KeyKind::tap?KeyFace::pre:KeyFace::off) {
+        setTitle(label);
+        setClickingTogglesState(false);
+        setWantsKeyboardFocus(true);
+    }
+    bool setAcceptedFace(KeyFace next) {
+        if(!cell(type,next)) return false;
+        if(next==accepted) return true;
+        accepted=next;
+        if(type!=KeyKind::tap)
+            setToggleState(next==KeyFace::on,juce::dontSendNotification);
+        repaint();
+        return true;
+    }
+    KeyFace acceptedFace() const noexcept {return accepted;}
+    void setIntentAvailable(bool available) {setEnabled(available);}
+protected:
+    void paintButton(juce::Graphics& g,bool hovered,bool pressed) override {
+        g.setOpacity(isEnabled()?1.0f:0.75f);
+        const auto r=getLocalBounds().toFloat();
+        artwork.drawKey(g,type,accepted,{r.getX(),r.getY(),r.getWidth(),r.getHeight()});
+        g.setOpacity(1.0f);
+        if (isEnabled() && (hovered || pressed)) {
+            g.setColour(pressed ? juce::Colour(0x30000000) : juce::Colour(0x12ffffff));
+            g.fillRoundedRectangle(r.reduced(3.0f, 4.0f), 3.0f);
+        }
+        if (hasKeyboardFocus(false)) {
+            g.setColour(juce::Colour(0xfff6ebc9));
+            g.fillRoundedRectangle(r.getCentreX() - 5.0f, r.getY() + 4.0f, 10.0f, 2.0f, 1.0f);
+        }
+    }
+private:
+    const HardwareArtwork& artwork; // cache outlives all controls
+    const KeyKind type;
+    KeyFace accepted;
+};
+}

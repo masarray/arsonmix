@@ -2082,6 +2082,11 @@ public:
     bool globalFxBypassed() const noexcept {
         return globalFxBypassed_.load(std::memory_order_acquire);
     }
+    bool bypassNativePowerGroup(std::uint64_t epochAtEdit,std::uint64_t pcmRevision,
+            std::span<const armix::mixer::NativeFxBypassTarget> targets,bool bypass) noexcept {
+        return nativeAccepted_.matches(nativePublisher_,epochAtEdit,pcmRevision)&&
+               nativeAccepted_.fxOwners->setPowerGroup(epochAtEdit,pcmRevision,targets,bypass);
+    }
     bool bypassNativeRack(std::uint64_t epochAtEdit,std::uint64_t pcmRevision,
                           armix::mixer::ChannelId target,bool bypass) noexcept {
         return nativeAccepted_.setFxRackBypass(nativePublisher_,epochAtEdit,
@@ -2710,18 +2715,17 @@ public:
         return std::pair<int,int>{l,stereo?r:-1};
     }
 
-    // Same-format physical-to-physical source retarget: no new graph,
-    // owner, clock, VST3 preparation or output authorization.
+    // Same-shape retarget (including NONE): park one prepared capture
+    // feeder without changing its timeline, render order, rack or PDC.
     std::optional<std::pair<int,int>> livePhysicalSourceCandidate(
             std::uint64_t ep,std::uint64_t rev,std::uint64_t roster,
             armix::mixer::ChannelId id,int left,int right,bool stereo) const noexcept {
         using namespace armix::mixer;
         const auto pins=nativeInputPatchPins(ep,rev,roster,id,left,right,stereo);
-        if(!pins||pins->first<0)return {};
+        if(!pins)return {};
         const auto& sources=nativeAccepted_.graph.request.sources;
         const auto found=std::find_if(sources.begin(),sources.end(),[id](const auto& p){return p.id==id;});
-        if(found==sources.end()||found->kind!=DynamicSourceKind::physical||
-           found->stereo!=stereo)return {};
+        if(found!=sources.end()&&found->kind!=DynamicSourceKind::physical)return {};
         if(!nativePublisher_.canSwitchPhysicalSource(ep,rev,id,pins->first,pins->second,stereo))return {};
         return pins;
     }
@@ -2733,12 +2737,27 @@ public:
         const auto pins=livePhysicalSourceCandidate(ep,rev,roster,id,left,right,stereo);
         if(!pins)return reply;
         auto& sources=nativeAccepted_.graph.request.sources;
-        const auto found=std::find_if(sources.begin(),sources.end(),[id](const auto& p){return p.id==id;});
-        if(found==sources.end()||!nativePublisher_.setPhysicalSource(ep,rev,id,
+        auto findSource=[&]{return std::find_if(sources.begin(),sources.end(),[id](const auto& p){return p.id==id;});};
+        auto found=findSource();
+        const bool detach=pins->first<0;
+        // Reserve before touching the callback so allocation failure cannot
+        // leave the physical intent and saved graph disagreeing.
+        if(!detach&&found==sources.end()) {
+            try { sources.reserve(sources.size()+1); } catch(...) { return reply; }
+            found=findSource();
+        }
+        if(!nativePublisher_.setPhysicalSource(ep,rev,id,
             pins->first,pins->second,stereo,&reply.sourceTicket))return reply;
-        if(found->inputL!=pins->first||found->inputR!=pins->second)
-            nativeAccepted_.graph.roster.rememberLiveSourceChange();
-        found->inputL=pins->first;found->inputR=pins->second;
+        const bool changed=found==sources.end()?!detach:
+            detach||found->inputL!=pins->first||found->inputR!=pins->second;
+        if(changed)nativeAccepted_.graph.roster.rememberLiveSourceChange();
+        if(detach) {
+            if(found!=sources.end())sources.erase(found); // durable graph really has no source
+        } else if(found==sources.end()) {
+            sources.push_back({id,pins->first,pins->second,stereo});
+        } else {
+            found->inputL=pins->first;found->inputR=pins->second;
+        }
         std::erase_if(waitingAsioInputs_,[id](const auto& pin){return pin.id==id;});
         if(logicalInputs_.assignedPort(id.value)){
             (void)logicalInputs_.assign(id.value,0);++logicalInputRevision_;
@@ -2763,9 +2782,6 @@ public:
         reply.pcmRevision=nativeAccepted_.pcmRevision;
         reply.rosterRevision=nativeAccepted_.graph.roster.revision();
         if(!outputsDisarmed&&!stillValid){reply.error="OUTPUT_MUST_BE_DISARMED";return reply;}
-        if(!outputsDisarmed&&musicPlayer){
-            reply.error="Live source edit would change the source timeline. Previous input retained.";return reply;
-        }
         if(!channelIdPhysicalPcmActive()||!ready()||
            expectedEpoch!=epoch()||nativeAccepted_.deviceEpoch!=expectedEpoch||
            !nativeAccepted_.fxOwners||
@@ -2791,6 +2807,15 @@ public:
         try {
             auto request=nativeAccepted_.graph.request;
             auto& inputs=request.sources;
+            // Selecting a deck on this strip must not silently unplug
+            // another strip while outputs are running.
+            if(!outputsDisarmed&&musicPlayer&&std::any_of(inputs.begin(),inputs.end(),
+                [channel,virtualDeckId](const auto& p){
+                    return p.id!=channel&&p.kind==DynamicSourceKind::playerDeck&&p.deckId==virtualDeckId;
+                })) {
+                reply.error="Music Player is already assigned to another channel. Previous input retained.";
+                return reply;
+            }
             inputs.erase(std::remove_if(inputs.begin(),inputs.end(),
                 [channel,musicPlayer,virtualDeckId](const auto& p) {
                     // The decoder is pulled once per audio callback. Never
@@ -4075,10 +4100,26 @@ public:
         return {};
     }
 
+    // Only explicit portable Save can consume an isolated worker's fresh
+    // immutable receipt. This does not make general vendor state live-safe.
+    static bool supportsSessionLiveCapture(
+            const armix::mixer::LiveChannelFxGraph::FxInstance& fx,
+            bool explicitPortable) noexcept {
+        if(fx.processFaulted())return false;
+        if(fx.supportsLiveStateSnapshot())return true;
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+        return explicitPortable&&
+            dynamic_cast<const armix::vst::RuntimeVst3GraphProcessor*>(fx.processor.get())!=nullptr;
+#else
+        juce::ignoreUnused(explicitPortable);
+        return false;
+#endif
+    }
+
     juce::String captureNativeMixerSession(
             armix::session::MixerSessionDocument& document,
             std::vector<armix::shows::BinaryState>& blobs,
-            bool retained=false,bool live=false) noexcept {
+            bool retained=false,bool live=false,bool explicitPortable=false) noexcept {
         using namespace armix::mixer;
         const auto observedEpoch=epoch();
         const auto documentEpoch=retained?nativeAccepted_.deviceEpoch:observedEpoch;
@@ -4101,8 +4142,8 @@ public:
             return "External CH1 FX owner cannot yet be serialized independently";
         // Live mode is explicitly opt-in per accepted processor. It must
         // never take the global render permit or the per-FX process gate.
-        if(live&&(retained||!allAcceptedOwnedFx([](const auto& fx){
-            return fx.supportsLiveStateSnapshot()&&!fx.processFaulted();
+        if(live&&(retained||!allAcceptedOwnedFx([explicitPortable](const auto& fx){
+            return supportsSessionLiveCapture(fx,explicitPortable);
         })))return "Mixer contains FX requiring offline state capture";
         std::optional<armix::rt::RealtimeRenderPermit> renderPermit;
         if(!live){
@@ -4140,7 +4181,24 @@ public:
                        (*owner)->catalogId.isEmpty())
                         return "Native FX lease missing during capture";
                     juce::MemoryBlock bytes;
-                    const bool captured=live?(*owner)->captureLiveState(bytes):(*owner)->tryCaptureState(bytes);
+                    bool captured=false;
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+                    if(live&&explicitPortable)
+                        if(auto* proxy=dynamic_cast<armix::vst::RuntimeVst3GraphProcessor*>((*owner)->processor.get())){
+                            // CONTROL copies a single-use receipt, never waits on the
+                            // process, calls a vendor or takes FxInstance::processing.
+                            if(proxy->stateSnapshotQuiescent()){
+                                try{
+                                    proxy->getStateInformation(bytes);
+                                    captured=!bytes.isEmpty()&&bytes.getSize()<=8U*1024U*1024U&&
+                                        !(*owner)->processFaulted();
+                                }catch(...){/* a worker parameter receipt changed; retry explicit Save */}
+                            }
+                            if(!captured)return "FX state not quiescent: "+(*owner)->name;
+                        }
+#endif
+                    if(!captured)
+                        captured=live?(*owner)->captureLiveState(bytes):(*owner)->tryCaptureState(bytes);
                     if(!captured)
                         return "FX state not quiescent: "+(*owner)->catalogId;
                     total+=static_cast<juce::int64>(bytes.getSize());
@@ -4620,9 +4678,14 @@ public:
             armix::session::MixerSessionDocument document,
             std::shared_ptr<armix::mixer::DynamicChannelFxLeaseBank> bank,
             const armix::device::JuceActivePortSnapshot& pins,
-            bool outputsDisarmed,bool replaceActive=false) {
+            bool outputsDisarmed,bool replaceActive=false,bool keepVerifiedMain=false) {
         using namespace armix::mixer;
-        if(!outputsDisarmed || (!replaceActive && channelIdPhysicalPcmActive()) || !bank)
+        if(keepVerifiedMain&&(!replaceActive||!matchesNativeMixerOutputs(document.outputs)||
+           document.outputs.monitorEnabled||document.outputs.secondaryMain()||
+           !externalOutputVerified_.empty()||!document.externalOutputs.empty()||
+           !document.logicalInputs.empty()||!document.logicalOutputs.empty()))
+            return "New Project cannot keep the current output mapping; previous mixer retained";
+        if((!outputsDisarmed&&!keepVerifiedMain) || (!replaceActive && channelIdPhysicalPcmActive()) || !bank)
             return "Restore requires a muted device";
         const auto generation=pins.epoch;
         if(!matchesSessionDevice(pins) || bank->epoch()!=generation ||
@@ -4717,9 +4780,15 @@ public:
             }
             const DynamicNativeSessionPublisher::InitialExternalPlan externalPlan{
                 pins.outputCount,{reserved.data(),document.outputs.sinkPlan().reservedCount()},externalTargets};
-            const auto published=nativePublisher_.commit(
-                document.roster,document.request,previous,generation,epoch(),
-                true,std::move(fx),false,false,nullptr,&externalPlan);
+            const auto stillVerified=[&]{
+                return generation==epoch()&&matchesSessionDevice(pins)&&
+                       matchesNativeMixerOutputs(document.outputs);
+            };
+            const auto published=keepVerifiedMain&&!outputsDisarmed?
+                nativePublisher_.commitSilentWorkspace(document.roster,document.request,previous,
+                    generation,std::move(fx),externalPlan,stillVerified):
+                nativePublisher_.commit(document.roster,document.request,previous,generation,epoch(),
+                    true,std::move(fx),false,false,nullptr,&externalPlan);
             if(!published.ok())
                 return "Native ChannelId PCM rejected persisted topology: "+
                     juce::String(static_cast<int>(published.fault));
@@ -4746,9 +4815,9 @@ public:
             publishedEpoch_.store(0,std::memory_order_release);
             publisher_.unpublish();
             nativeMeterEpoch_.store(0,std::memory_order_release);
-            // Only the logical source patch is restored. Physical OUT remains
-            // disarmed until the user independently enables monitoring.
-            installNativeHardware(generation,nativeAccepted_.hardware,
+            // New Workspace never changes the already published MAIN pins
+            // or their callback gate. Other restores keep the explicit arm policy.
+            if(!keepVerifiedMain)installNativeHardware(generation,nativeAccepted_.hardware,
                                   nativeAccepted_.graph.request.maxFrames);
             return channelIdPhysicalPcmActive()?juce::String{}:
                 juce::String("NEEDS_REMAP: device changed during native publication");
@@ -5038,6 +5107,22 @@ public:
                 row->setProperty("source",juce::var(physical.release()));
                 break;
             }
+            // The canonical source is absent after a fast detach; project
+            // its bounded RT ticket only as an explicit NONE receipt.
+            if(!retained&&ch.role==armix::mixer::ChannelRole::input&&
+               !row->hasProperty("source")) {
+                const auto requested=nativePublisher_.requestedPhysicalSourceTicket(
+                    nativeAccepted_.deviceEpoch,nativeAccepted_.pcmRevision,ch.id);
+                if(requested){
+                    auto detached=std::make_unique<juce::DynamicObject>();
+                    detached->setProperty("sourceFormat","NONE");
+                    detached->setProperty("requestedSwitchTicket",juce::String(std::to_string(requested)));
+                    const auto applied=nativePublisher_.appliedPhysicalSourceTicket(
+                        nativeAccepted_.deviceEpoch,nativeAccepted_.pcmRevision,ch.id);
+                    if(applied)detached->setProperty("appliedSwitchTicket",juce::String(std::to_string(applied)));
+                    row->setProperty("source",juce::var(detached.release()));
+                }
+            }
             if(const auto port=logicalInputs_.assignedPort(ch.id.value)){
                 row->setProperty("logicalInputPortId",juce::String(std::to_string(port)));
                 const auto* logical=logicalInputs_.find(port);
@@ -5099,6 +5184,9 @@ public:
     bool nativeTopologyMatches(std::uint64_t ep,std::uint64_t rev) const noexcept {
         return ready()&&channelIdPhysicalPcmActive()&&
             nativeAccepted_.matches(nativePublisher_,ep,rev);
+    }
+    bool nativeTopologyMatches(std::uint64_t ep,std::uint64_t rev,std::uint64_t roster) const noexcept {
+        return nativeTopologyMatches(ep,rev)&&nativeAccepted_.graph.roster.revision()==roster;
     }
     // CONTROL only: source binding follows a stable ChannelId within one
     // workspace, not the current graph revision or a strip ordinal.

@@ -10,6 +10,8 @@ from approved_floating_fx_component_harness import project_approved_editor_for_c
 import tempfile
 from playwright.sync_api import sync_playwright
 from approved_native_wire_gain_smoke import snapshot, emit, ack, SOURCE
+from approved_native_offline_logical_smoke import snapshot as offline_snapshot
+from native_event_fixture import NATIVE_EVENTS
 
 ROOT=Path(__file__).resolve().parents[1]
 CATALOG="armix.builtin.8d-sonku.v1"
@@ -302,6 +304,24 @@ def exercise(browser,out,width,height):
     assert editor.is_hidden()
     row=strip.locator('.fxslot-row[data-insert-id="'+INSTANCE+'"]')
     row.wait_for(state="visible")
+    # Real native bootstrap policy must override missing/false snapshot flags.
+    # Browser harness proves dispatch and no DOM fallback, not a JUCE HWND.
+    page.evaluate("""()=>{window.__JUCE__.initialisationData={
+        arMixSonKuRenderer:["JUCE_SVG_PNG"]};}""")
+    row.locator('[data-action="openPlugin"]').click()
+    command=last_action(page,"nativeSonKuEditorOpen")
+    assert command["instanceId"]==INSTANCE and command["channelId"]==SOURCE,command
+    assert editor.is_hidden()
+    emit(page,"arMixSonKuNativeOpen",{"requestId":command["requestId"],
+        "instanceId":INSTANCE,"ok":False,"renderer":"JUCE_SVG_PNG",
+        "reason":"TEST_REJECTION"})
+    assert editor.is_hidden()
+    assert page.evaluate("""()=>window.ArSonMixNativeSonKu.open(
+        {id:1,name:"TEST"},0)===false""")
+    assert editor.is_hidden()
+    # Explicit A/B mode preserves the existing WebView acceptance suite.
+    page.evaluate("""()=>{window.__JUCE__.initialisationData={
+        arMixSonKuRenderer:["WEBVIEW2_AB"]};}""")
     row.locator('[data-action="openPlugin"]').click()
     editor.wait_for(state="visible")
     accepted_snapshot(page,state,SETTINGS)
@@ -1028,6 +1048,40 @@ def exercise_browser_layout(browser,out):
     assert not failures,failures
     page.close()
 
+def exercise_offline_workspace(browser,out):
+    # FIELD bootstrap selects JUCE for live. Offline logical state is a
+    # distinct authority and must retain its existing editor without audio.
+    page=browser.new_page(viewport={"width":1366,"height":768})
+    failures=[]
+    page.on("pageerror",lambda exc:failures.append(str(exc)))
+    page.add_init_script(NATIVE_EVENTS + """window.__events=[];
+      window.__JUCE__={initialisationData:{arMixSonKuRenderer:["JUCE_SVG_PNG"]},
+        backend:{emitEvent(name,payload){window.__events.push({name,payload});},
+                 ...window.__nativeListenerMethods}};""")
+    page.goto((out/"index.html").as_uri())
+    page.wait_for_function("()=>window.__ARMIX_NATIVE_M2__?.enabled")
+    project_approved_editor_for_component_smoke(page)
+    state=offline_snapshot()
+    state["logicalMixer"]["graph"]["channels"][0]["inserts"]=[
+        {"id":"logical-sonku","catalogId":CATALOG,"name":"8D-SonKu","bypassed":False}]
+    emit(page,"arMixConsoleSnapshot",state)
+    page.wait_for_function("()=>document.documentElement.dataset.armixNativeAuthority==='logical-editable'")
+    page.locator("#tracks .strip").first.locator('[data-action="openPlugin"][data-slot="0"]').click()
+    editor=page.locator("#mxNativeSonKu")
+    editor.wait_for(state="visible")
+    page.wait_for_function("()=>window.__events.some(e=>e.payload?.action==='nativeSonKuSnapshot')")
+    req=page.evaluate("()=>window.__events.find(e=>e.payload?.action==='nativeSonKuSnapshot').payload")
+    assert req["workspaceToken"]=="workspace-a" and req["deviceEpoch"]=="0",req
+    assert req["instanceId"]=="logical-sonku" and req["channelId"]=="1",req
+    assert not page.evaluate("()=>window.__events.some(e=>e.payload?.action==='nativeSonKuEditorOpen'||e.name==='arMixConsoleIntent')")
+    editor.locator("#skClose").click()
+    assert editor.is_hidden()
+    assert page.evaluate("()=>window.ArSonMixNativeSonKu.open({id:999,name:'UNKNOWN'},0)===false")
+    assert editor.is_hidden()
+    assert not failures,failures
+    page.close()
+    print("PASS SonKu FIELD bootstrap: accepted offline editor state-only, invalid identity rejected")
+
 def main():
     spec=importlib.util.spec_from_file_location(
         "bundle",ROOT/"scripts/build_approved_native_gui.py")
@@ -1040,6 +1094,7 @@ def main():
         for width,height in [(1366,768)]:
             exercise(browser,out,width,height)
         exercise_browser_layout(browser,out)
+        exercise_offline_workspace(browser,out)
         browser.close()
     print("PASS 8D-SonKu actual native editor: insert intent, no premature GUI,"
           " ACK/readback, reopen, typed settings, native clipping and browser responsiveness."

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
+#include "../../src/ArSonFloatingCloseButton.h"
 #include "NativeMidiScalarOwner.h"
 #include "GraphicEq31Core.h"
 #include "FxSpsc.h"
@@ -447,6 +448,17 @@ public:
         refreshHostPower();
     }
     void synchronizeHostPower() {refreshHostPower();}
+    // Size is presentation-only. The host returns the applied size when
+    // a smaller mode is required to fit the current monitor work area.
+    void bindHostFaceSize(int initial,std::function<int(int)> request){
+        requestFaceSize_=std::move(request);
+        for(auto* b:sizeButtons())b->setVisible(bool(requestFaceSize_));
+        setFaceSelection(initial);resized();
+    }
+    using StereoMeterSteps=std::array<int,2>;
+    void bindHostStereoMeter(std::function<StereoMeterSteps()> readback){
+        readHostStereoMeter_=std::move(readback);refreshHostStereoMeter();
+    }
 
     struct UserPresetEntry {juce::String id,name;};
     // Host owns disk IO, exact graph lease and typed .armixfx validation.
@@ -549,7 +561,6 @@ public:
         addAndMakeVisible(power_);
 
         close_.setComponentID("geq31.close");
-        close_.setButtonText({}); // shared built-in FX vector close icon
         close_.setTooltip("Close Graphic EQ 31");
         close_.onClick=[this]{
             if(auto* window=dynamic_cast<juce::DocumentWindow*>(
@@ -568,6 +579,14 @@ public:
                                   juce::dontSendNotification);
         };
         addAndMakeVisible(flat_);
+        for(std::size_t i=0;i<faceModes_.size();++i){
+            auto* b=sizeButtons()[i];const int percent=faceModes_[i];
+            b->setComponentID("geq31.size."+juce::String(percent));
+            b->setTitle("Graphic EQ size "+juce::String(percent)+"%");
+            b->setToggleable(true);
+            addChildComponent(b); // no native host binding, no interactive target
+            b->onClick=[this,percent]{if(requestFaceSize_)setFaceSelection(requestFaceSize_(percent));};
+        }
         setResizable(true,true);
         // Hardware stays 1:1 as authored SVG; only the 31-band viewport
         // renders at 80%. Header/control sizes are deliberately unchanged.
@@ -646,7 +665,8 @@ public:
         }
         g.setColour(juce::Colour(0xff344047));
         g.setFont(inter(10.f).boldened());
-        g.drawText("OUTPUT",getWidth()-rightRailWidth-14,104,
+        paintHostStereoMeter(g);
+        g.drawText("OUTPUT",getWidth()-rightRailWidth-14,76,
                    rightRailWidth,17,juce::Justification::centred);
         g.setFont(inter(10.f));
         g.drawText(juce::String(level_.getValue(),1)+" dB",
@@ -696,6 +716,13 @@ public:
         preset_.setBounds(r-349,16,152,24);
         save_.setBounds(r-189,16,56,24);
         flat_.setBounds(r-125,16,44,24);
+        if(requestFaceSize_){
+            constexpr int groupWidth=69;
+            preset_.setBounds(preset_.getBounds().translated(-groupWidth,0));
+            for(auto* b:{&save_,&flat_})b->setBounds(b->getBounds().translated(-groupWidth,0));
+            int x=r-144;
+            for(auto* b:sizeButtons()){b->setBounds(x,16,21,24);x+=22;}
+        }
         power_.setBounds(r-73,16,24,24);
         close_.setBounds(r-41,16,24,24);
     }
@@ -755,8 +782,40 @@ private:
         }
         return 1;
     }
+    juce::Rectangle<int> hostStereoMeterBounds()const {
+        return {getWidth()-rightRailWidth-14,97,rightRailWidth,24};
+    }
+    void refreshHostStereoMeter(){
+        const auto next=readHostStereoMeter_?readHostStereoMeter_():StereoMeterSteps{};
+        if(next!=meterSteps_){meterSteps_=next;repaint(hostStereoMeterBounds());}
+    }
+    void paintHostStereoMeter(juce::Graphics& g){
+        const auto box=hostStereoMeterBounds();
+        g.setColour(juce::Colour(0xff172226));
+        g.fillRoundedRectangle(box.toFloat(),3.f);
+        const auto left=box.getX()+13,right=left+82;
+        for(int side=0;side<2;++side){
+            const int y=box.getY()+4+side*10;
+            const int lit=juce::jlimit(0,6,meterSteps_[std::size_t(side)]);
+            g.setColour(juce::Colour(0xff8ea3a8));g.setFont(inter(7.f));
+            g.drawText(side==0?"L":"R",box.getX()+3,y-1,8,8,juce::Justification::centred);
+            if(lit>0){
+                juce::ColourGradient ramp(juce::Colour(0xff2ccbb1),float(left),0.f,
+                    juce::Colour(0xfff1635d),float(right),0.f,false);
+                ramp.addColour(.65,juce::Colour(0xffa7d256));ramp.addColour(.83,juce::Colour(0xffedbd53));
+                g.setGradientFill(ramp);g.fillRect(left,y,14*lit-2,6);
+            }
+            for(int i=0;i<6;++i){
+                const auto cell=juce::Rectangle<int>(left+14*i,y,12,6);
+                if(i>=lit){g.setColour(juce::Colour(0xff253238));g.fillRect(cell);}
+                g.setColour(juce::Colour(0x7012181b));g.drawRect(cell,1);
+                if(i<5){g.setColour(juce::Colour(0xff10191d));g.fillRect(cell.getRight(),y,2,6);}
+            }
+        }
+    }
     void timerCallback() override {
-        refreshHostPower();
+        if(!isShowing())return;
+        refreshHostPower();refreshHostStereoMeter();
         int accepted=matchingFactoryPreset();
         if(selectedUserId_.isNotEmpty()) {
             const auto current=processor_.acceptedBands();
@@ -917,24 +976,8 @@ private:
         void drawButtonBackground(juce::Graphics& g,juce::Button& button,
                                   const juce::Colour&,bool highlighted,bool down) override {
             auto r=button.getLocalBounds().toFloat().reduced(.6f);
-            if(button.getComponentID()=="geq31.close") {
-                // Approved /preview/ 24px close: navy face, red on hover/
-                // press, #607d8c border and 4px corner radius.
-                const auto top=down?juce::Colour(0xffef3e50):
-                    highlighted?juce::Colour(0xff633840):juce::Colour(0xff3e5866);
-                const auto bottom=down?juce::Colour(0xffc52d40):
-                    highlighted?juce::Colour(0xff48292f):juce::Colour(0xff293e4b);
-                g.setGradientFill(juce::ColourGradient(
-                    top,0.f,r.getY(),bottom,0.f,r.getBottom(),false));
-                g.fillRoundedRectangle(r,4.f);
-                g.setColour(down?juce::Colour(0xffee8b93):
-                            highlighted?juce::Colour(0xffb27078):
-                                        juce::Colour(0xff607d8c));
-                g.drawRoundedRectangle(r,4.f,1.f);
-                return;
-            }
-            const bool active=button.getComponentID()=="geq31.host-bypass" &&
-                              button.getToggleState();
+            const bool active=(button.getComponentID()=="geq31.host-bypass"||
+                               button.getComponentID().startsWith("geq31.size."))&&button.getToggleState();
             const auto top=active?juce::Colour::fromRGB(209,235,228):
                       juce::Colour::fromRGB(226,232,233);
             const auto bottom=active?juce::Colour::fromRGB(166,200,189):
@@ -947,28 +990,6 @@ private:
                        juce::Colour::fromRGB(115,132,138));
             g.drawRoundedRectangle(r,3.5f,1.f);
         }
-        void drawButtonText(juce::Graphics& g,juce::TextButton& button,
-                            bool highlighted,bool down) override {
-            if(button.getComponentID()!="geq31.close") {
-                juce::LookAndFeel_V4::drawButtonText(g,button,highlighted,down);
-                return;
-            }
-            // Exact shared built-in FX X path, from CSS
-            // --armix-floating-close-icon, scaled to 22/24px.
-            juce::Path x;
-            x.startNewSubPath(6.4f,19.f);
-            x.lineTo(5.f,17.6f);x.lineTo(10.6f,12.f);
-            x.lineTo(5.f,6.4f);x.lineTo(6.4f,5.f);
-            x.lineTo(12.f,10.6f);x.lineTo(17.6f,5.f);
-            x.lineTo(19.f,6.4f);x.lineTo(13.4f,12.f);
-            x.lineTo(19.f,17.6f);x.lineTo(17.6f,19.f);
-            x.lineTo(12.f,13.4f);x.closeSubPath();
-            g.setColour(juce::Colour(0xfff4f8fa));
-            g.fillPath(x,juce::AffineTransform::scale(22.f/24.f)
-                .translated((button.getWidth()-22.f)*.5f,
-                            (button.getHeight()-22.f)*.5f));
-        }
-
         void drawRotarySlider(juce::Graphics& g,int x,int y,int width,
                               int height,float /*position*/,float,float,
                               juce::Slider& slider) override {
@@ -1222,7 +1243,16 @@ private:
     std::unique_ptr<Attachment> levelAttachment_;
     std::vector<std::unique_ptr<Attachment>> attachments_;
     juce::ComboBox preset_;
-    juce::TextButton flat_,save_,power_,close_;
+    juce::TextButton flat_,save_,power_;
+    juce::TextButton small_{"S"},medium_{"M"},large_{"L"};
+    static constexpr std::array<int,3> faceModes_{50,75,100};
+    std::function<int(int)> requestFaceSize_;
+    std::array<juce::TextButton*,3> sizeButtons(){return {&small_,&medium_,&large_};}
+    void setFaceSelection(int selected){
+        for(std::size_t i=0;i<faceModes_.size();++i)
+            sizeButtons()[i]->setToggleState(faceModes_[i]==selected,juce::dontSendNotification);
+    }
+    armix::ui::FloatingCloseButton close_{"Close Graphic EQ 31"};
     std::vector<UserPresetEntry> userPresets_;
     juce::String selectedUserId_;
     std::array<float,GraphicEq31Core::bandCount> savedUserBands_{};
@@ -1234,6 +1264,8 @@ private:
     std::function<bool(const juce::String&)> recallUserPreset_;
     std::function<bool(bool)> requestBypass_;
     std::function<HostBypassState()> readHostPower_;
+    std::function<StereoMeterSteps()> readHostStereoMeter_;
+    StereoMeterSteps meterSteps_{};
     juce::ComponentDragger windowDragger_;
     juce::Component::SafePointer<juce::DocumentWindow> dragWindow_;
 };

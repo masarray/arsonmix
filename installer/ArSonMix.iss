@@ -40,8 +40,8 @@ DisableFinishedPage=yes
 SetupMutex=ArSonMix.PerUserInstaller.SingleInstance
 ; Our pre-install shutdown owns the lifecycle for BOTH new and legacy
 ; releases. Do not let Windows Restart Manager issue a second shutdown or
-; force a hung mixer after our fail-closed check. A single controlled
-; WM_CLOSE followed by full process exit is required before replacing EXE.
+; force a hung mixer after our preflight. Only a user-confirmed exact
+; installed-process close is allowed when normal shutdown times out.
 CloseApplications=no
 RestartApplications=no
 ; The vendor can queue driver files for the next boot. Setup still opens ArSonMix.
@@ -65,6 +65,11 @@ Type: files; Name: "{autoprograms}\Repair ArSonMix.lnk"
 Type: files; Name: "{autoprograms}\Diagnose ArSonMix Startup.lnk"
 Type: files; Name: "{autoprograms}\Install optional VB-CABLE (Administrator approval required).lnk"
 [Files]
+#ifdef M9PublicBeta
+; Exact-source delivery is scoped to this public Beta, not the installed root.
+Source: "{#SourceRoot}\CORRESPONDING_SOURCE.json"; DestDir: "{app}\ThirdParty\M9Source"; Flags: ignoreversion
+Source: "{#SourceRoot}\AntiVals-LICENSE.txt"; DestDir: "{app}\ThirdParty\M9Source"; Flags: ignoreversion
+#endif
 ; The vendor standard cable ZIP is kept AS IS, with mandatory attribution.
 ; Do not redistribute extra A+B / C+D driver packages.
 Source: "{#SourceRoot}\VBCABLE_Driver_Pack45.zip"; DestDir: "{app}\ThirdParty\VB-Audio"; Flags: ignoreversion
@@ -108,7 +113,7 @@ Name: "{autoprograms}\ArSonMix Support\Diagnose ArSonMix Startup"; Filename: "{s
 ; approval and an explicit Install Driver click. Offer a discoverable action
 ; instead of blocking installation or launching driver UI without consent.
 Name: "{autoprograms}\ArSonMix Support\Install optional VB-CABLE (Administrator approval required)"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -NoProfile -ExecutionPolicy Bypass -File ""{app}\ThirdParty\VB-Audio\ArSonMixVBCableInstall.ps1"" -Archive ""{app}\ThirdParty\VB-Audio\VBCABLE_Driver_Pack45.zip"" -ExpectedSha256 ""{#VBCableSha256}"""; WorkingDir: "{app}"
-; Do not create a second copy of an already running mixer. Restart Manager
+; Do not create a second copy of an already running mixer. Upgrade
 ; preflight closes the prior verified app before [Files]; [Run] launches exactly
 ; one new executable only after a successful interactive install/update.
 ; Silent enterprise/FAT installs deliberately do not launch desktop audio.
@@ -126,12 +131,8 @@ Filename: "{app}\ArSonMix.exe"; WorkingDir: "{app}"; Flags: nowait runasoriginal
 
 ; Upgrade preflight operates BEFORE [Files]: save+close native apps, support
 ; legacy versions with no shutdown handshake, verify the EXE is replaceable.
-; Never force-terminate, never skip an occupied file, and never erase Studio.
+; Never force silently, skip an occupied file, or erase Studio.
 [Code]
-function OpenEventW(Access: LongWord; InheritHandle: Boolean; Name: string): THandle;
-  external 'OpenEventW@kernel32.dll stdcall';
-function SignalEvent(EventHandle: THandle): Boolean;
-  external 'SetEvent@kernel32.dll stdcall';
 function CloseWinHandle(EventHandle: THandle): Boolean;
   external 'CloseHandle@kernel32.dll stdcall';
 function OpenExclusiveFile(Path: string; DesiredAccess, ShareMode: LongWord;
@@ -139,22 +140,48 @@ function OpenExclusiveFile(Path: string; DesiredAccess, ShareMode: LongWord;
   Template: THandle): THandle;
   external 'CreateFileW@kernel32.dll stdcall';
 
-function InstalledExeReplaceable(Path: string): Boolean;
+function InstalledExeOpenError(Path: string): Integer;
 var
   H: THandle;
 begin
-  if not FileExists(Path) then
-  begin
-    Result := True;
-    Exit;
-  end;
-  { Require read/write on the target and forbid sharing while we check.
-    A loaded image, other process handle, filesystem permissions or AV
-    quarantine must prevent installation before any user files are changed. }
   H := OpenExclusiveFile(Path, $C0000000, 0, 0, 3, $80, 0);
-  Result := H <> THandle(-1);
-  if Result then
+  if H = THandle(-1) then
+  begin
+    Result := DLLGetLastError;
+    if Result = 0 then
+      Result := -1;
+  end
+  else
+  begin
+    Result := 0;
     CloseWinHandle(H);
+  end;
+end;
+
+function InstalledExeReplaceable(Path: string): Boolean;
+begin
+  if not FileExists(Path) then
+    Result := True
+  else
+    Result := InstalledExeOpenError(Path) = 0;
+end;
+
+function WaitForInstalledExe(Path: string): Integer;
+var
+  Attempt: Integer;
+begin
+  { Allow brief filesystem locks to clear before changing any files. }
+  for Attempt := 0 to 32 do
+  begin
+    Result := InstalledExeOpenError(Path);
+    if (Result <> 5) and (Result <> 32) and (Result <> 33) and
+       (Result <> 1224) then
+      Exit;
+    if Attempt = 0 then
+      Log('Waiting for ArSonMix.exe to be replaceable, Windows error ' + IntToStr(Result));
+    if Attempt < 32 then
+      Sleep(125);
+  end;
 end;
 
 { An automatic update must never close a new live-mixing session.
@@ -188,8 +215,7 @@ end;
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Target, HelperPath, PowerShellExe, Params: string;
-  ShutdownSignal: THandle;
-  Attempt, ExitCode: Integer;
+  ExitCode, WinError: Integer;
 begin
   Result := '';
   Target := ExpandConstant('{app}\ArSonMix.exe');
@@ -236,37 +262,16 @@ begin
   if not FileExists(Target) then
     Exit; { first install: there is no existing exe to close }
 
-  { First attempt: updated app receives its OWN graceful GUI-thread quit
-    event. Never signal on the audio callback or issue terminate/kill. }
-  ShutdownSignal := OpenEventW($0002, False,
-    'Local\ArSonMix.InstallShutdown.v1');
-  if ShutdownSignal <> 0 then
-  begin
-    if not SignalEvent(ShutdownSignal) then
-    begin
-      CloseWinHandle(ShutdownSignal);
-      Result := 'ArSonMix could not begin its safe session shutdown. Close the mixer normally and run Setup again. Your Studio files were not changed.';
-      Exit;
-    end;
-    CloseWinHandle(ShutdownSignal);
-    for Attempt := 1 to 100 do
-    begin
-      if not CheckForMutexes('Local\ArSonMix.MixerRunning.v1') then
-        Break;
-      Sleep(200);
-    end;
-  end;
-
-  { Critical legacy upgrade path: older ArSonMix versions do not own the
-    event or mutex above. Locate ONLY processes executing the exact
-    installation path, request WM_CLOSE and wait for the exit of ALL of them.
-    Doing this explicitly avoids showing Inno's late DeleteFile code 5 UI. }
+  { The exact-image helper chooses the native save-and-quit handshake or
+    legacy WM_CLOSE. Windows Restart Manager stays out of this transaction. }
   ExtractTemporaryFile('ArSonMixUpdateShutdown.ps1');
   HelperPath := ExpandConstant('{tmp}\ArSonMixUpdateShutdown.ps1');
   PowerShellExe := ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe');
   Params := '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File ' +
     AddQuotes(HelperPath) + ' -TargetPath ' + AddQuotes(Target) +
     ' -WaitSeconds 25';
+  if not WizardSilent then
+    Params := Params + ' -OfferForceClose';
   ExitCode := -1;
   if not Exec(PowerShellExe, Params, '', SW_HIDE,
       ewWaitUntilTerminated, ExitCode) then
@@ -276,14 +281,25 @@ begin
   end;
   if ExitCode <> 0 then
   begin
-    Log('ArSonMix legacy close preflight failed, helper exit=' + IntToStr(ExitCode));
-    Result := 'ArSonMix is still running or its shutdown could not be verified. Close the mixer normally, save the session, then run Setup again. No program files were replaced.';
+    Log('ArSonMix close preflight failed, helper exit=' + IntToStr(ExitCode));
+    if ExitCode = 23 then
+      Result := 'Force close declined. Save and close the mixer normally before trying Setup again. No files were replaced.'
+    else if ExitCode = 21 then
+      Result := 'ArSonMix is still running. Save and close the mixer, then run Setup again. No files were replaced.'
+    else
+      Result := 'Setup could not verify or close the installed ArSonMix process. Save and close it in its Windows session, then retry. No files were replaced.';
     Exit;
   end;
 
-  { An unrelated process (AV, backup, another plugin host) can still hold
-    the file even after ArSonMix exits. Test an EXCLUSIVE writable handle
-    before Inno begins updating anything. Fail closed, no Skip/Retry UI. }
-  if not InstalledExeReplaceable(Target) then
-    Result := 'ArSonMix.exe is still locked or Windows does not permit replacement. Close any running mixer, check Windows access permissions and retry Setup. Your Studio data and existing executable were not modified.';
+  WinError := WaitForInstalledExe(Target);
+  if WinError = 0 then
+    Exit;
+  Log('ArSonMix EXE replacement probe failed after shutdown, Windows error ' + IntToStr(WinError));
+  if (WinError = 32) or (WinError = 33) or (WinError = 1224) then
+    Result := 'Windows still has ArSonMix.exe open (error ' + IntToStr(WinError) + '). Wait a moment or restart Windows, then retry Setup.'
+  else if WinError = 5 then
+    Result := 'Windows denied access to ArSonMix.exe (error 5). Check the installation folder permissions or Windows Security protection history before retrying Setup.'
+  else
+    Result := 'Windows could not open ArSonMix.exe for replacement (error ' + IntToStr(WinError) + ').';
+  Result := Result + ' Your Studio data and existing executable were not modified.';
 end;

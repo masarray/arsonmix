@@ -567,6 +567,13 @@ public:
         return secondaryOutput_.ready()&&!secondaryOutput_.faulted()?secondaryOutput_.endpointId():std::wstring{};
     }
     bool secondaryArmed() const noexcept{return secondaryOutput_.armed();}
+    std::uint64_t secondaryPlaybackTicket() const noexcept {return secondaryOutput_.captureProducerTicket();}
+    bool secondaryPlaybackObserved(std::uint64_t ticket) const noexcept {
+        // The secondary clock can consume injected zero blocks as well as
+        // routed PCM. A running clock alone cannot acknowledge startup.
+        return ticket!=0&&secondaryProgrammeAppliedTicket_.load(std::memory_order_acquire)==ticket&&
+            secondaryOutput_.playbackObserved(ticket);
+    }
     bool secondaryFaulted() const noexcept{return secondaryOutput_.faulted();}
 
     // FAST1: control-thread output arm preflight; physical MUTE always works.
@@ -2191,7 +2198,7 @@ public:
     }
 
     // CONTROL-only capability. No processor lock, driver query or PCM gate.
-    bool canCaptureLiveMixerSession() const {
+    bool canCaptureLiveMixerSession(bool explicitPortable=false) const {
         return !driverReadbackBlocked_&&!independent_.active()&&
             directFence_.permitted()&&acceptedMixerBinding_&&
             !dryRoutingLab_.hasRetainedNativeSession()&&
@@ -2199,14 +2206,14 @@ public:
             !routeReconfiguring_.load(std::memory_order_acquire)&&!handoff_.busy()&&
             fxMovePhase_.load(std::memory_order_acquire)==0&&
             diagnosticRoute_.load(std::memory_order_acquire)==armix::diagnostics::Route::normal&&
-            dryRoutingLab_.allAcceptedOwnedFx([](const auto& fx){
-                return fx.supportsLiveStateSnapshot()&&!fx.processFaulted();
+            dryRoutingLab_.allAcceptedOwnedFx([explicitPortable](const auto& fx){
+                return LiveDryRoutingLab::supportsSessionLiveCapture(fx,explicitPortable);
             });
     }
     juce::String captureNativeMixerSession(
             armix::session::MixerSessionDocument& document,
-            std::vector<armix::shows::BinaryState>& states,bool retained=false,bool live=false) {
-        if(live&&(retained||!canCaptureLiveMixerSession()))
+            std::vector<armix::shows::BinaryState>& states,bool retained=false,bool live=false,bool explicitPortable=false) {
+        if(live&&(retained||!canCaptureLiveMixerSession(explicitPortable)))
             return "Live mixer snapshot capability changed";
         auto* device=deviceManager_.getCurrentAudioDevice();
         const bool deviceOpen=device && device->isOpen();
@@ -2227,11 +2234,11 @@ public:
         if(retained && !acceptedMixerBinding_)
             return "Retained mixer device identity unavailable";
         const auto captureEpoch=dryRoutingLabEpoch();
-        auto error=dryRoutingLab_.captureNativeMixerSession(document,states,retained,live);
+        auto error=dryRoutingLab_.captureNativeMixerSession(document,states,retained,live,explicitPortable);
         if(error.isNotEmpty())return error;
         // Vendor state capture may re-enter CONTROL or span a driver STOP.
         // Never dereference the pre-capture device pointer after that call.
-        if(captureEpoch!=dryRoutingLabEpoch()||(live&&!canCaptureLiveMixerSession()))
+        if(captureEpoch!=dryRoutingLabEpoch()||(live&&!canCaptureLiveMixerSession(explicitPortable)))
             return "Audio device changed during session capture";
         if(live){
             // The verified binding belongs to the accepted epoch; no new
@@ -2342,7 +2349,8 @@ public:
             bool replaceActive=false,bool* sameLiveOutputs=nullptr,
             armix::session::MixerDeviceBindingPolicy::Mode mode=
                 armix::session::MixerDeviceBindingPolicy::Mode::exact,
-            const armix::session::NativeMixerSessionFxRestore::ExternalFactory* external=nullptr) {
+            const armix::session::NativeMixerSessionFxRestore::ExternalFactory* external=nullptr,
+            bool keepVerifiedMain=false) {
         if((replaceActive?secondaryOutput_.armed():!allOutputsDisarmed())||
            independent_.active()||!attached_||
            !directFence_.permitted()||handoff_.busy()||
@@ -2368,8 +2376,11 @@ public:
             mode=armix::session::MixerDeviceBindingPolicy::Mode::exact;
         }
         using BindingPolicy=armix::session::MixerDeviceBindingPolicy;
-        if(sameLiveOutputs)
-            *sameLiveOutputs=dryRoutingLab_.matchesNativeMixerOutputs(inspected.outputs);
+        const bool sameOutputs=dryRoutingLab_.matchesNativeMixerOutputs(inspected.outputs);
+        if(sameLiveOutputs)*sameLiveOutputs=sameOutputs;
+        if(keepVerifiedMain&&(!sameOutputs||!replaceActive||!states.empty()||
+           !document.inserts.empty()||!document.request.sources.empty()))
+            return "New Project needs the same verified MAIN mapping; previous mixer retained";
         bindingError=BindingPolicy::apply(document,inspected.live,inspected.outputs,
                                          inspected.callbackInputs,mode);
         if(bindingError.isNotEmpty())return bindingError;
@@ -2421,20 +2432,28 @@ public:
         const bool monitoring=isMonitorEnabled();
         // Graph publication is a temporary PHYSICAL silence, not a user MUTE.
         // Retain MAIN intent across the accepted ChannelId/FX rebind.
-        if(monitoring)setOutputMuted(true);
+        if(monitoring&&!keepVerifiedMain)setOutputMuted(true);
         const auto applied=dryRoutingLab_.restoreNativeMixerSession(
             std::move(document),std::move(bank),inspected.pins,
-            allOutputsDisarmed(),replaceActive);
+            allOutputsDisarmed(),replaceActive,keepVerifiedMain);
         if(applied.isNotEmpty()) {
-            if(monitoring&&ep==dryRoutingLab_.epoch()&&liveOutputArmFault(false).isEmpty())
+            if(monitoring&&!keepVerifiedMain&&ep==dryRoutingLab_.epoch()&&liveOutputArmFault(false).isEmpty())
                 setOutputMuted(false); // same user intent; safe original graph
             return applied;
         }
         acceptedWasapiBinding_=std::move(profile);
         acceptedMixerBinding_=std::move(inspected.live);
-        setMasterGainLinear(gain);
-        setMasterMuted(mute);setMasterMono(mono);
+        if(!keepVerifiedMain){
+            setMasterGainLinear(gain);
+            setMasterMuted(mute);setMasterMono(mono);
+        }
         return {};
+    }
+
+    juce::String startBlankWorkspaceWithVerifiedMain(armix::session::MixerSessionDocument document) {
+        if(!document.logicalOnly)return "New Project must be empty";
+        return restoreNativeMixerSession(std::move(document),{},true,nullptr,
+            armix::session::MixerDeviceBindingPolicy::Mode::exact,nullptr,true);
     }
 
     // Cold-start restore ONLY: the installed native SOURCE NONE starter has
@@ -2734,6 +2753,9 @@ public:
     }
     bool nativeTopologyMatches(std::uint64_t ep,std::uint64_t rev) const noexcept {
         return dryRoutingLab_.nativeTopologyMatches(ep,rev);
+    }
+    bool nativeTopologyMatches(std::uint64_t ep,std::uint64_t rev,std::uint64_t roster) const noexcept {
+        return dryRoutingLab_.nativeTopologyMatches(ep,rev,roster);
     }
     // One native ChannelId bus transaction on the installed DIRECT device.
     // The GUI only obtains accepted state after successful native publisher
@@ -3491,6 +3513,17 @@ public:
     bool globalFxBypassed() const noexcept {
         return dryRoutingLab_.globalFxBypassed();
     }
+    bool bypassNativePowerGroup(std::uint64_t epoch,std::uint64_t revision,
+            std::span<const armix::mixer::NativeFxBypassTarget> targets,bool bypass) noexcept {
+        if(independent_.active()||routeReconfiguring_.load(std::memory_order_acquire)||
+           diagnosticRoute_.load(std::memory_order_acquire)!=
+               armix::diagnostics::Route::normal||isGraphSwitchPending())return false;
+        if(!dryRoutingLab_.bypassNativePowerGroup(epoch,revision,targets,bypass))return false;
+        for(const auto& target:targets)
+            if(target.slot==-1&&graphOwned_&&dryRoutingLab_.nativeChannelIsOriginalCh1(target.channel))
+                graphOwned_->rackBypassed.store(bypass,std::memory_order_release);
+        return true;
+    }
     bool bypassNativeFxRack(std::uint64_t epoch,std::uint64_t revision,
             armix::mixer::ChannelId id,bool bypass) noexcept {
         if(routeReconfiguring_.load(std::memory_order_acquire)||
@@ -3671,6 +3704,11 @@ public:
             std::uint64_t rosterRevision,armix::mixer::ChannelId channel,
             int left,int right,bool stereo,std::uint64_t virtualDeckId=0,
             const std::function<bool()>& lateSecondaryGate={}) {
+        // Explicit NONE for a prepared physical feeder uses the callback's
+        // existing source slew. Do not retire the strip/FX or rebuild PDC.
+        if(!lateSecondaryGate&&!virtualDeckId&&left==-1&&right==-1&&!stereo&&
+           canSwitchNativePhysicalSource(epoch,pcmRevision,rosterRevision,channel,-1,-1,false))
+            return switchNativePhysicalSource(epoch,pcmRevision,rosterRevision,channel,-1,-1,false);
         if(!lateSecondaryGate&&!allOutputsDisarmed()){
             const auto ticket=secondaryOutput_.captureProducerTicket();
             const auto valid=[this,epoch,pcmRevision,ticket]{

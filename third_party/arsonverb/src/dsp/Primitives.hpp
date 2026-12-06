@@ -221,6 +221,93 @@ struct AlbumLateTone {
     }
 };
 
+// Angelic Silk: self-keyed wet sibilance reduction, after air/room color.
+// The residual of a single fixed bell per channel is both the detector
+// and the corrective band; no parallel filter bank, lookahead or FFT.
+// Stereo-linked power ratio distinguishes high-band dominance from level.
+// Wet self-keying catches delayed esses even at long acoustic pre-delay.
+struct SilkDeEsser {
+    AlbumBell cut;
+    AlbumBell::Memory memory[2];
+    float power=0.f,essPower=0.f,depth=0.f;
+    float sense=0.f,attack=0.f,release=0.f,bandAvailable=0.f;
+    void prepare(float fs) noexcept {
+        cut.prepare(fs,7300.f,.9f,-12.f);
+        sense=1.f-std::exp(-1.f/(.004f*fs));
+        attack=1.f-std::exp(-1.f/(.003f*fs));
+        release=1.f-std::exp(-1.f/(.105f*fs));
+        // Do not turn low-rate vocal presence into an artificial ess band.
+        bandAvailable=clamp((fs-10000.f)/6000.f,0.f,1.f);
+        reset();
+    }
+    void reset() noexcept {
+        memory[0]={};memory[1]={};power=essPower=depth=0.f;
+    }
+    void process(float& l,float& r,float duck,float profileBlend) noexcept {
+        if(bandAvailable==0.f)return;
+        const float dl=l-memory[0].process(l,cut);
+        const float dr=r-memory[1].process(r,cut);
+        const float p=std::max(l*l,r*r),b=std::max(dl*dl,dr*dr);
+        power=killDenormal(power+sense*(p-power));
+        essPower=killDenormal(essPower+sense*(b-essPower));
+        // Relative spectral dominance plus soft absolute noise-floor knee.
+        // Cut strength <= .8, with exact bypass at Duck=0. The bell itself
+        // is stable and bounded; its dynamic blend never enters feedback.
+        float target=0.f;
+        if(duck>0.f&&essPower>.10f*power&&power>1.e-9f) {
+            const float ratio=essPower/(power+1.e-9f);
+            const float dominance=clamp((ratio-.10f)/.30f,0.f,1.f);
+            const float activity=power/(power+2.5e-7f);
+            target=.8f*duck/(.15f+duck)*dominance*activity;
+        }
+        depth=killDenormal(depth+(target>depth?attack:release)*(target-depth));
+        if(duck==0.f&&depth<.0001f)depth=0.f;
+        const float amount=depth*profileBlend*bandAvailable;
+        if(amount>0.f){l-=amount*dl;r-=amount*dr;}
+    }
+};
+
+// Post-Sum Silk: unity-peak bandpass reused for detector and subtraction.
+// Self-keyed on the audible stereo sum, not the input or feedback tank.
+// Unlike a high shelf, correction vanishes at DC and Nyquist.
+struct PostSumSilkGuard {
+    AlbumBell band;
+    AlbumBell::Memory memory[2];
+    float power=0.f,bandPower=0.f,depth=0.f;
+    float sense=0.f,attack=0.f,release=0.f,available=0.f;
+    void prepare(float fs) noexcept {
+        const double w=2.0*3.14159265358979323846*std::min(7200.f,fs*.4f)/fs;
+        const double alpha=std::sin(w)/3.0; // Q=1.5
+        const double norm=1.0/(1.0+alpha);
+        band.b0=float(alpha*norm);band.b1=0.f;band.b2=-band.b0;
+        band.a1=float(-2.0*std::cos(w)*norm);band.a2=float((1.0-alpha)*norm);
+        sense=1.f-std::exp(-1.f/(.0015f*fs));
+        attack=1.f-std::exp(-1.f/(.0012f*fs));
+        release=1.f-std::exp(-1.f/(.055f*fs));
+        available=clamp((fs-16000.f)/8000.f,0.f,1.f);
+        reset();
+    }
+    void reset() noexcept {
+        memory[0]={};memory[1]={};power=bandPower=depth=0.f;
+    }
+    void process(float& l,float& r,float duck,float blend) noexcept {
+        if(available==0.f)return;
+        const float bl=memory[0].process(l,band),br=memory[1].process(r,band);
+        const float p=.5f*(l*l+r*r),b=.5f*(bl*bl+br*br);
+        power=killDenormal(power+sense*(p-power));
+        bandPower=killDenormal(bandPower+sense*(b-bandPower));
+        float target=0.f;
+        if(duck>0.f&&power>1.e-9f&&bandPower>.15f*power) {
+            const float excess=clamp((bandPower/(power+1.e-9f)-.15f)/.18f,0.f,1.f);
+            target=.62f*duck/(.10f+duck)*excess*(power/(power+2.5e-7f));
+        }
+        depth=killDenormal(depth+(target>depth?attack:release)*(target-depth));
+        if(depth<1.e-5f&&target==0.f)depth=0.f;
+        const float amount=depth*blend*available;
+        if(amount>0.f){l-=amount*bl;r-=amount*br;}
+    }
+};
+
 // Studio Finish: gently shape the COMPLETE wet return, including early
 // reflections, without changing the tank, decay, dry vocal or user cutoffs.
 // Two shared coefficients, independent stereo states; no dynamic detector.

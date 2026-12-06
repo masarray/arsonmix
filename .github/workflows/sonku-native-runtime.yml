@@ -1,0 +1,68 @@
+name: SonKu focused native renderer runtime (Windows)
+on:
+  pull_request:
+    types: [opened, reopened, synchronize]
+    paths:
+      - 'src/SonKuNativeFaceplate.h'
+      - 'src/SonKuFlagshipV2Skin.h'
+      - 'src/NativeOwnedFloatingWindow.h'
+      - 'src/NativeFxWin32Owner.*'
+      - 'assets/fx/sonku-native/**'
+      - 'tests/sonku_native_runtime_test.cpp'
+      - 'tests/sonku_native_runtime/**'
+      - 'tests/sonku_native_gui_pilot_contract.py'
+      - '.github/workflows/sonku-native-runtime.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: sonku-renderer-runtime-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  focused:
+    # Independent migration PR only; no publication, installer or full mixer build.
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.pull_request.number == 1048 }}
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Exact source and asset gate
+        shell: pwsh
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          $actual = (git rev-parse HEAD).Trim()
+          if ($actual -ne $env:EXPECTED) { throw 'SOURCE_SHA_MISMATCH' }
+          python -X utf8 tests/sonku_native_gui_pilot_contract.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: juce-framework/JUCE
+          ref: 91ad83ae34a81e0833b1a2b0866f54846370ae53
+          path: third_party/JUCE
+          persist-credentials: false
+      - name: Compile actual native renderer (no mixer or WebView)
+        shell: pwsh
+        run: |
+          cmake -S tests/sonku_native_runtime -B build-sonku-runtime -G "Visual Studio 17 2022" -A x64 -DJUCE_ROOT="${{ github.workspace }}/third_party/JUCE"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build-sonku-runtime --config Release --parallel 2 --target SonKuRuntimeQualification
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Native V12 and V2 runtime qualification
+        shell: pwsh
+        run: |
+          ctest --test-dir build-sonku-runtime -C Release --output-on-failure -R '^SonKuNativeRuntime(V12|V2)$' --no-tests=error
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Upload renderer evidence even on failure
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: sonku-native-runtime-${{ github.event.pull_request.head.sha || github.sha }}
+          path: |
+            build-sonku-runtime/evidence
+            build-sonku-runtime/Testing/Temporary/LastTest.log
+          if-no-files-found: warn
+          retention-days: 7

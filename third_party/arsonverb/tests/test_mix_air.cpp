@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <vector>
 
 static void check(bool ok,const char* why) {
     if (!ok) {std::fprintf(stderr,"MIX/AIR FAILURE: %s\n",why);std::abort();}
@@ -468,13 +469,13 @@ static void singerPerformanceQualification() {
     for(int fs:{44100,48000,96000}) {
         for(std::size_t program=0;program<reverbSisFactoryPrograms.size();++program) {
             const auto& preset=reverbSisFactoryPrograms[program];
-            if(preset.voicing!=5)continue;
+            if(preset.voicing<5)continue;
             for(float mix:{preset.values[0],.35f,.50f,.65f}) {
                 arverb::Engine separate,inPlace;
                 for(auto* e:{&separate,&inPlace}) {
                     for(std::size_t i=0;i<preset.values.size();++i)e->setParameter(static_cast<P>(i),preset.values[i]);
                     e->setAlgorithm(static_cast<arverb::Algorithm>(preset.algorithm));
-                    e->setParameter(P::Mix,mix);e->setVoicing(5);e->prepare(fs,true);
+                    e->setParameter(P::Mix,mix);e->setVoicing(static_cast<unsigned>(preset.voicing));e->prepare(fs,true);
                 }
                 std::array<float,n> l{},r{},a{},b{},c{},d{};
                 double inputEnergy=0.,monoEnergy=0.,wetEnergy=0.;
@@ -530,7 +531,7 @@ static void singerPerformanceQualification() {
             double energy=0.;
             for(int event=0;event<24;++event) {
                 for(auto* e:{&large,&small}) {
-                    e->setVoicing(event%3==0?4u:5u);
+                    e->setVoicing(event%5==0?4u:event%5==1?5u:event%5==2?7u:event%5==3?8u:9u);
                     e->setParameter(P::Mix,event%2==0?.23f:.65f);
                     e->setParameter(P::PreDelayMs,event%2==0?8.f:150.f);
                     e->setParameter(P::Width,event%2==0?1.f:1.15f);
@@ -557,10 +558,685 @@ static void singerPerformanceQualification() {
             ++partitionCases;
         }
     }
-    check(insertCases==168&&partitionCases==12,"Singer performance case coverage");
+    check(insertCases==192&&partitionCases==12,"Singer performance case coverage");
     std::printf("PASS Singer Performance: %d insert/in-place/headroom cases, %d exact callback-partition transition cases\n",insertCases,partitionCases);
 }
+// Singer-first ordinary insert. Independent pure-wet and dry endpoints
+// reconstruct mixed PCM; verifies timing, polarity and no duplicate dry.
+// Synthetic voiced probes are not a proof of phase-free sound for all inputs.
+static void angelicInsertQualification() {
+    using P=arverb::Parameter;
+    const auto& preset=armix::builtin_fx::reverbSisFactoryPrograms.back();
+    check(preset.voicing==8,"Fresh Air factory profile");
+    constexpr int n=128;
+    for(int fs:{44100,48000,96000}) {
+        for(float mix:{.15f,.28f,.50f}) {
+            arverb::Engine dry,wet,insert,split;
+            for(auto* e:{&dry,&wet,&insert,&split}) {
+                for(std::size_t i=0;i<preset.values.size();++i)
+                    e->setParameter(static_cast<P>(i),preset.values[i]);
+                e->setVoicing(static_cast<unsigned>(preset.voicing));
+                e->setAlgorithm(static_cast<arverb::Algorithm>(preset.algorithm));
+                e->setParameter(P::Mix,e==&dry?0.f:e==&wet?1.f:mix);
+                e->prepare(fs,true);
+            }
+            std::array<float,n> l{},r{},a{},b{},c{},d{},x{},y{},u{},v{};
+            const double dg=1.-double(mix)*mix*mix;
+            const double wg=std::sin(1.5707963267948966*mix)/1.5;
+            double dryEnergy=0,monoEnergy=0,wetEnergy=0,cross=0;
+            for(int block=0;block<2*fs/n;++block) {
+                for(int i=0;i<n;++i) {
+                    const double time=double(block*n+i)/fs;
+                    const double env=time<.2?0.:time<1.5?1.:0.;
+                    const double voice=env*(.16*std::sin(6.283185307179586*173.*time)+
+                        .07*std::sin(6.283185307179586*519.*time)+
+                        .025*std::sin(6.283185307179586*1903.*time));
+                    l[i]=r[i]=float(voice);
+                }
+                if(block==0){l[0]=.3f;r[0]=-.17f;}
+                dry.process(l.data(),r.data(),a.data(),b.data(),n);
+                wet.process(l.data(),r.data(),c.data(),d.data(),n);
+                insert.process(l.data(),r.data(),x.data(),y.data(),n);
+                u=l;v=r;
+                split.process(u.data(),v.data(),u.data(),v.data(),17);
+                split.process(u.data()+17,v.data()+17,u.data()+17,v.data()+17,n-17);
+                for(int i=0;i<n;++i) {
+                    check(a[i]==l[i]&&b[i]==r[i],"Angelic exact zero-delay dry");
+                    check(x[i]==u[i]&&y[i]==v[i],"Angelic partition/in-place parity");
+                    check(std::isfinite(x[i])&&std::isfinite(y[i]),"Angelic finite");
+                    check(std::abs(x[i]-(dg*l[i]+wg*c[i]))<2e-6 &&
+                          std::abs(y[i]-(dg*r[i]+wg*d[i]))<2e-6,
+                          "Angelic independent dry plus wet summing");
+                    if(block==0&&i==0)
+                        check(c[i]==0.f&&d[i]==0.f&&x[i]>0.f&&y[i]<0.f,
+                              "Angelic cold onset no wet dry leak or polarity inversion");
+                    if(block*n+i>fs/2&&block*n+i<fs*14/10) {
+                        const double direct=dg*.5*(l[i]+r[i]);
+                        const double residual=wg*.5*(c[i]+d[i]);
+                        const double mono=.5*(x[i]+y[i]);
+                        dryEnergy+=direct*direct;wetEnergy+=residual*residual;
+                        monoEnergy+=mono*mono;cross+=direct*residual;
+                    }
+                }
+            }
+            check(dryEnergy>0&&wetEnergy>1e-9,"Angelic audible wet residual");
+            check(monoEnergy>.64*dryEnergy,"Angelic nominal voiced mono retention");
+            std::printf("Angelic fs=%d mix=%.2f mono/direct=%.3f dB wet/direct=%.3f dB corr=%.4f\n",
+                fs,mix,10.*std::log10(monoEnergy/dryEnergy),
+                10.*std::log10(wetEnergy/dryEnergy),cross/std::sqrt(dryEnergy*wetEnergy));
+        }
+    }
+    std::puts("PASS Angelic: 9 real insert endpoint/summing/partition/mono cases");
+}
+
+// Offline, time-invariant impulse probe (Duck=ModDepth=0). Not an
+// all-input phase guarantee or a perceptual rating. Report signed extrema
+// and fifth percentile of actual coherent mono transfer at 96 log points.
+static void angelicPhaseDensityQualification() {
+    using P=arverb::Parameter;
+    constexpr double pi=3.14159265358979323846;
+    const auto& preset=armix::builtin_fx::reverbSisFactoryPrograms.back();
+    for(int fs:{44100,48000,96000}) {
+        const int total=4*fs;
+        std::array<std::vector<double>,4> mono,side;
+        for(unsigned profile:{5u,6u,7u,8u}) {
+            const int k=int(profile-5);
+            mono[k].resize(total);side[k].resize(total);
+            arverb::Engine e;
+            for(std::size_t i=0;i<preset.values.size();++i)
+                e.setParameter(static_cast<P>(i),preset.values[i]);
+            e.setAlgorithm(static_cast<arverb::Algorithm>(preset.algorithm));
+            e.setVoicing(profile);e.setParameter(P::Mix,1.f);
+            e.setParameter(P::DuckAmount,0.f);e.setParameter(P::ModDepthMs,0.f);
+            e.prepare(fs,true);
+            std::array<float,128> l{},r{},a{},b{};
+            for(int pos=0;pos<total;pos+=128) {
+                l.fill(0.f);r.fill(0.f);if(pos==0)l[0]=r[0]=.5f;
+                int n=std::min(128,total-pos);
+                e.process(l.data(),r.data(),a.data(),b.data(),n);
+                for(int j=0;j<n;++j) {
+                    check(std::isfinite(a[j])&&std::isfinite(b[j]),"phase probe finite");
+                    mono[k][pos+j]=double(a[j])+b[j]; // normalized by .5 excitation
+                    side[k][pos+j]=double(a[j])-b[j];
+                }
+            }
+            check(mono[k][0]==0.&&side[k][0]==0.,"pure wet cold onset");
+            for(double mix:{.28,.50,.65}) {
+                const double dry=1.-mix*mix*mix;
+                const double q=std::clamp(2.*mix-1.,0.,1.);
+                const double wet=std::sin(pi*.5*mix)*(1.+.5*q*q*(3.-2.*q))/1.5;
+                std::array<double,96> db{};
+                for(std::size_t i=0;i<db.size();++i) {
+                    const double hz=100.*std::pow(80.,double(i)/(db.size()-1));
+                    const double w=2.*pi*hz/fs;
+                    // Goertzel-style backward Horner evaluation of H(z).
+                    const double co=std::cos(w),si=-std::sin(w);
+                    double re=0.,im=0.;
+                    for(int j=total-1;j>=0;--j) {
+                        const double next=mono[k][j]+co*re-si*im;
+                        im=si*re+co*im;re=next;
+                    }
+                    const double mag=std::hypot(dry+wet*re,wet*im)/dry;
+                    db[i]=20.*std::log10(std::max(mag,1e-12));
+                    check(std::isfinite(db[i]),"phase response finite");
+                }
+                std::sort(db.begin(),db.end());
+                std::printf("Angelic phase fs=%d profile=%u mix=%.2f minDb=%.3f p05Db=%.3f medianDb=%.3f maxDb=%.3f\n",
+                    fs,profile,mix,db.front(),db[4],db[48],db.back());
+            }
+            // Unweighted normalized echo density: fraction beyond one
+            // centered standard deviation / Gaussian expectation .31731.
+            for(int ms:{100,200,400,800}) {
+                const int begin=fs*ms/1000,n=fs/50;
+                double mean=0.,var=0.;
+                for(int j=0;j<n;++j)mean+=mono[k][begin+j];
+                mean/=n;
+                for(int j=0;j<n;++j){double x=mono[k][begin+j]-mean;var+=x*x;}
+                const double sd=std::sqrt(var/n);int beyond=0;
+                check(sd>0.,"nonzero tail density window");
+                for(int j=0;j<n;++j)if(std::abs(mono[k][begin+j]-mean)>sd)++beyond;
+                std::printf("Angelic density fs=%d profile=%u timeMs=%d ned=%.4f\n",
+                    fs,profile,ms,double(beyond)/n/.3173105079);
+            }
+        }
+        // At settled zero Width, filter state must not leak into stereo.
+        // Compare two independent identical engines at Width=0 vs 1.6;
+        // their mono sum must agree (up to float recombination rounding).
+        arverb::Engine narrow,wide;
+        for(auto* e:{&narrow,&wide}) {
+            for(std::size_t i=0;i<preset.values.size();++i)
+                e->setParameter(static_cast<P>(i),preset.values[i]);
+            e->setAlgorithm(arverb::Algorithm::Plate);e->setVoicing(8);
+            e->setParameter(P::Mix,.28f);
+            e->setParameter(P::Width,e==&narrow?0.f:1.6f);e->prepare(fs,true);
+        }
+        std::array<float,128> l{},r{},a{},b{},c{},d{};
+        double sideEnergy=0.;
+        for(int pos=0;pos<2*fs;pos+=128) {
+            for(int j=0;j<128;++j)l[j]=r[j]=float(.15*std::sin(2*pi*173*(pos+j)/fs));
+            narrow.process(l.data(),r.data(),a.data(),b.data(),128);
+            wide.process(l.data(),r.data(),c.data(),d.data(),128);
+            for(int j=0;j<128;++j) {
+                check(a[j]==b[j],"zero width exact mono for mono input");
+                check(std::abs(double(a[j])+b[j]-c[j]-d[j])<2e-6,"width independent mono sum");
+                sideEnergy+=double(c[j]-d[j])*(c[j]-d[j]);
+            }
+        }
+        check(sideEnergy>1e-8,"wide side actually present");
+        wide.setParameter(P::Width,0.f);
+        for(int pos=0;pos<fs;pos+=128) {
+            for(int j=0;j<128;++j)l[j]=r[j]=float(.15*std::sin(2*pi*173*(pos+j)/fs));
+            narrow.process(l.data(),r.data(),a.data(),b.data(),128);
+            wide.process(l.data(),r.data(),c.data(),d.data(),128);
+            if(pos>fs*3/4)for(int j=0;j<128;++j) {
+                check(c[j]==d[j],"live Width zero exact mono");
+                check(a[j]==c[j]&&b[j]==d[j],"settled Width automation no side history");
+            }
+        }
+    }
+    // Live Mix endpoint, not only cold prepare; test worst high-rate
+    // smoothing rounding and actual in-place PCM after a dense tail.
+    for(int fs:{8000,44100,48000,96000,192000}) {
+        arverb::Engine e;
+        e.setVoicing(8);e.setParameter(P::Mix,.65f);e.prepare(fs,true);
+        std::array<float,128> l{},r{};
+        for(int pass=0;pass<2;++pass) {
+            if(pass==1)e.setParameter(P::Mix,0.f);
+            for(int pos=0;pos<fs;pos+=128) {
+                l.fill(.125f);r.fill(-.1875f);
+                e.process(l.data(),r.data(),l.data(),r.data(),128);
+                if(pass==1&&pos>fs*3/4)
+                    for(int j=0;j<128;++j)
+                        check(l[j]==.125f&&r[j]==-.1875f,"automated Mix=0 exact dry");
+            }
+        }
+    }
+    std::puts("PASS Angelic phase diagnostics, width mono invariance, 5 live dry endpoints");
+}
+
+static void silkDeEsserQualification() {
+    using arverb::detail::SilkDeEsser;
+    constexpr double pi=3.14159265358979323846;
+    for(int fs:{44100,48000,96000}) {
+        for(float duck:{0.f,.25f,.65f}) {
+            for(int hz:{250,1000,7300,10000}) {
+                SilkDeEsser d;d.prepare(float(fs));
+                double before=0.,after=0.;
+                for(int i=0;i<fs;++i) {
+                    const float in=float(.09*std::sin(2*pi*hz*i/fs));
+                    float l=in,r=-in*.5f;
+                    d.process(l,r,duck,1.f);
+                    check(std::isfinite(l)&&std::isfinite(r),"Silk finite");
+                    check(std::abs(r+.5f*l)<1e-6f,"Silk linked stereo");
+                    if(duck==0.f)check(l==in&&r==-in*.5f,"Silk Duck zero exact");
+                    if(i>fs/2){before+=double(in)*in;after+=double(l)*l;}
+                }
+                const double db=10.*std::log10(after/before);
+                std::printf("Silk deess fs=%d duck=%.2f hz=%d attenuationDb=%.3f\n",fs,duck,hz,db);
+                if(hz<=1000)check(std::abs(db)<.15,"Silk vowel body retained");
+                if(hz==7300&&duck>0.f)check(db<-2.0&&db>-8.0,"Silk meaningful bounded ess attenuation");
+                if(hz==10000&&duck>0.f)check(db<=.05&&db>-8.0,"Silk bounded upper ess");
+                // Automation recovers after an existing hot ess; no state
+                // freeze or abrupt dry-like gain change on Duck=0.
+                for(int i=0;i<fs*2;++i) {
+                    float l=.05f,r=-.03f;d.process(l,r,0.f,1.f);
+                    if(i>fs)check(l==.05f&&r==-.03f,"Silk settled exact bypass");
+                }
+            }
+        }
+    }
+    for(int fs:{8000,10000}) {
+        SilkDeEsser d;d.prepare(float(fs));
+        float l=.12f,r=-.13f;d.process(l,r,1.f,1.f);
+        check(l==.12f&&r==-.13f,"Silk low rate no false sibilant band");
+    }
+    std::puts("PASS Silk de-esser: 36 spectral/stereo/bypass cases plus low-rate guards");
+    // A voiced vowel plus a finite-duration ess. Retain the low component
+    // while the high component is attenuated, then release to exact unity
+    // even though Duck remains enabled. Test on two amplitudes, three rates.
+    for(int fs:{44100,48000,96000})for(float level:{.05f,.16f}) {
+        SilkDeEsser d;d.prepare(float(fs));
+        double bodyBefore=0.,bodyAfter=0.,essBefore=0.,essAfter=0.;
+        for(int i=0;i<2*fs;++i) {
+            const float body=float(level*std::sin(2*pi*250*i/fs));
+            const float ess=(i>=fs/2&&i<fs)?float(level*std::sin(2*pi*7300*i/fs)):0.f;
+            float l=body+ess,r=l;
+            d.process(l,r,.25f,1.f);
+            check(l==r&&std::isfinite(l),"Silk mixed signal linked/finite");
+            if(i>=3*fs/4&&i<fs) {
+                // Orthogonal projections over a quarter second (both
+                // frequencies complete integer periods at each rate).
+                bodyBefore+=double(body+ess)*body;bodyAfter+=double(l)*body;
+                essBefore+=double(body+ess)*ess;essAfter+=double(l)*ess;
+            }
+            if(i>fs*19/10)check(std::abs(l-body)<1.e-5f,"Silk vowel recovery with Duck active");
+        }
+        const double bodyDb=20.*std::log10(std::abs(bodyAfter/bodyBefore));
+        const double essDb=20.*std::log10(std::abs(essAfter/essBefore));
+        std::printf("Silk mixed fs=%d level=%.2f bodyDb=%.3f essDb=%.3f\n",fs,level,bodyDb,essDb);
+        check(std::abs(bodyDb)<.25,"Silk concurrent vowel preservation");
+        check(essDb<-.7&&essDb>-8.,"Silk mixed ess meaningful bounded attenuation");
+    }
+    std::puts("PASS Silk mixed vowel/ess: 6 cases, body and recovery");
+}
+static void speechFirstFactoryQualification() {
+    using P=arverb::Parameter;
+    using namespace armix::builtin_fx;
+    const auto& mc=reverbSisFactoryPrograms[12];
+    const ReverbSisFactoryProgram previous{2,{{.14f,27.f,.78f,.8f,.78f,8300.f,215.f,12800.f,.045f,.22f,1.02f,.4f,.42f}},4};
+    constexpr double pi=3.14159265358979323846;
+    check(mc.voicing==7&&mc.values[0]<=.12f&&mc.values[2]<.5f,"MC close speech factory");
+    for(int fs:{44100,48000,96000}) {
+        // Compare actual factory insert with the previous MC on a
+        // deterministic voiced phrase with consonant bursts, then silence.
+        // The dry gain is known analytically; remove it to measure wet only.
+        auto current=mc;
+        current.values[0]=.10f;current.values[11]=.18f;
+        double total[3]{},gap[3]{},direct[3]{},side[3]{};
+        for(int version=0;version<3;++version) {
+            const auto& program=version==0?previous:version==1?mc:current;
+            arverb::Engine engine;
+            for(std::size_t i=0;i<program.values.size();++i)
+                engine.setParameter(static_cast<P>(i),program.values[i]);
+            engine.setAlgorithm(static_cast<arverb::Algorithm>(program.algorithm));
+            engine.setVoicing(static_cast<unsigned>(program.voicing));
+            engine.prepare(fs,true);
+            const float mix=program.values[0],dry=1.f-mix*mix*mix;
+            std::array<float,128> in{},l{},r{};
+            for(int pos=0;pos<2*fs;pos+=128) {
+                const int n=std::min(128,2*fs-pos);
+                for(int j=0;j<n;++j) {
+                    const int k=pos+j;const double t=double(k)/fs;
+                    const double env=k<fs?std::min(1.,std::min(t*100.,(1.-t)*100.)):0.;
+                    const double ess=(k>fs/3&&k<fs/2)?.045*std::sin(2*pi*7300*t):0.;
+                    in[j]=float(env*(.13*std::cos(2*pi*150*t)+.075*std::sin(2*pi*300*t)+
+                          .04*std::sin(2*pi*750*t)+.025*std::sin(2*pi*2450*t)+ess));
+                }
+                engine.process(in.data(),in.data(),l.data(),r.data(),n);
+                for(int j=0;j<n;++j) {
+                    check(std::isfinite(l[j])&&std::isfinite(r[j]),"MC finite");
+                    check(std::abs(l[j])<1.f&&std::abs(r[j])<1.f,"MC nominal phrase headroom");
+                    const double mid=.5*(double(l[j])+r[j]),wet=mid-dry*in[j];
+                    total[version]+=wet*wet;
+                    direct[version]+=double(dry*in[j])*dry*in[j];
+                    const double s=.5*(double(l[j])-r[j]);side[version]+=s*s;
+                    if(pos+j>fs+fs/5)gap[version]+=wet*wet;
+                }
+            }
+            check(total[version]>1.e-8&&direct[version]>1.e-8,"MC non-silent ambience and direct");
+        }
+        const double wetDelta=10.*std::log10(total[1]/total[0]);
+        const double gapDelta=10.*std::log10(std::max(1.e-30,gap[1])/std::max(1.e-30,gap[0]));
+        const double wetDirect=10.*std::log10(total[1]/direct[1]);
+        std::printf("MC speech fs=%d wetDeltaDb=%.3f gapDeltaDb=%.3f wetDirectDb=%.3f sideDeltaDb=%.3f\n",
+                    fs,wetDelta,gapDelta,wetDirect,10.*std::log10(side[1]/side[0]));
+        check(wetDelta<-3.,"MC lower ambience energy than previous factory");
+        check(gapDelta<-6.,"MC reduced phrase-gap ringing");
+        check(wetDirect<-15.,"MC direct speech dominance");
+        const double lift=10.*std::log10(total[1]/total[2]);
+        const double gapLift=10.*std::log10(std::max(1.e-30,gap[1])/std::max(1.e-30,gap[2]));
+        std::printf("MC AMBIENCE LIFT fs=%d wetDb=%.3f gapDb=%.3f\n",fs,lift,gapLift);
+        check(lift>.5&&lift<4.&&gapLift<4.,"MC modest ambience lift, not a new long tail");
+    }
+    std::puts("PASS MC speech-first: 3 rates, actual previous/current factory A/B");
+}
+
+// Isolate the coherent near return using 200ms predelay: the first 50ms
+// contains only existing near taps, not the FDN or delayed early bank.
+// Duck=0 makes all wet processing linear. Compare exact old/new profiles
+// at identical controls, not two differently loud factory presets.
+static void coherentEarlyQualification() {
+    using P=arverb::Parameter;
+    const auto& preset=armix::builtin_fx::reverbSisFactoryPrograms.back();
+    for(int fs:{44100,48000,96000}) {
+        arverb::Engine old,now,off;
+        for(auto* e:{&old,&now,&off}) {
+            for(std::size_t i=0;i<preset.values.size();++i)
+                e->setParameter(static_cast<P>(i),preset.values[i]);
+            e->setAlgorithm(static_cast<arverb::Algorithm>(preset.algorithm));
+            e->setVoicing(e==&old?6u:7u);
+            e->setParameter(P::Mix,1.f);
+            e->setParameter(P::PreDelayMs,200.f);
+            e->setParameter(P::DuckAmount,0.f);
+            e->setParameter(P::ModDepthMs,0.f);
+            if(e==&off)e->setParameter(P::EarlyLevel,0.f);
+            e->prepareWetReturn(fs,true);
+        }
+        std::array<float,128> in{},a{},b{},c{},d{},u{},v{};
+        double midOld=0.,midNew=0.,sideRef=0.,sideError=0.,lateRef=0.,lateError=0.;
+        for(int pos=0;pos<2*fs;pos+=128) {
+            const int n=std::min(128,2*fs-pos);
+            in.fill(0.f);if(pos==0)in[0]=.5f;
+            old.process(in.data(),in.data(),a.data(),b.data(),n);
+            now.process(in.data(),in.data(),c.data(),d.data(),n);
+            off.process(in.data(),in.data(),u.data(),v.data(),n);
+            for(int j=0;j<n;++j) {
+                const double m0=.5*(double(a[j])+b[j]),m1=.5*(double(c[j])+d[j]);
+                const double s0=.5*(double(a[j])-b[j]),s1=.5*(double(c[j])-d[j]);
+                check(std::isfinite(m1)&&std::isfinite(s1),"Coherent finite");
+                if(pos+j<fs/20) {
+                    midOld+=m0*m0;midNew+=m1*m1;
+                    sideRef+=s0*s0;sideError+=(s1-s0)*(s1-s0);
+                    check(u[j]==0.f&&v[j]==0.f,"Early zero no near leakage");
+                }
+                if(pos+j>fs*3/5) {
+                    lateRef+=m0*m0+s0*s0;
+                    lateError+=(m1-m0)*(m1-m0)+(s1-s0)*(s1-s0);
+                }
+            }
+        }
+        check(midOld>1e-10&&midNew>1e-10&&sideRef>1e-10&&lateRef>1e-10,"Coherent probe non-silent");
+        const double midDb=10.*std::log10(midNew/midOld);
+        std::printf("COHERENT fs=%d earlyMidDb=%.4f sideErrorRatio=%.9g lateErrorRatio=%.9g\n",
+                    fs,midDb,sideError/sideRef,lateError/lateRef);
+        check(midDb<-.15&&midDb>-6.1,"Coherent reduced near center, bounded");
+        check(sideError/sideRef<1.e-8,"Coherent early side preservation");
+        check(lateError/lateRef<1.e-8,"Coherent late diffuse tank unchanged");
+    }
+    std::puts("PASS Coherent Silk: 3 rates, isolated early center and preserved side/late");
+}
+
+// Compare at identical controls, not louder Mix settings. Disable Early to
+// isolate late return and Duck/modulation for steady spectral evidence.
+// Additional active wet sibilance and near support probes retain real paths.
+static void freshAirQualification() {
+    using P=arverb::Parameter;
+    const auto& p=armix::builtin_fx::reverbSisFactoryPrograms.back();
+    constexpr double pi=3.14159265358979323846;
+    for(int fs:{44100,48000,96000}) {
+        auto energy=[&](unsigned profile,int hz,float duck,float highCut) {
+            arverb::Engine e;
+            for(std::size_t i=0;i<p.values.size();++i)e.setParameter(static_cast<P>(i),p.values[i]);
+            e.setVoicing(profile);e.setAlgorithm(static_cast<arverb::Algorithm>(p.algorithm));
+            e.setParameter(P::Mix,1.f);e.setParameter(P::EarlyLevel,0.f);
+            e.setParameter(P::ModDepthMs,0.f);e.setParameter(P::DuckAmount,duck);
+            e.setParameter(P::HighCutHz,highCut);e.prepareWetReturn(fs,true);
+            std::array<float,128> in{},l{},r{};double power=0.;
+            for(int pos=0;pos<4*fs;pos+=128) {
+                const int n=std::min(128,4*fs-pos);
+                for(int i=0;i<n;++i)in[i]=float(.18*std::sin(2*pi*hz*(pos+i)/fs));
+                e.process(in.data(),in.data(),l.data(),r.data(),n);
+                for(int i=0;i<n;++i) {
+                    check(std::isfinite(l[i])&&std::isfinite(r[i]),"Fresh finite");
+                    if(pos+i>=3*fs)power+=double(l[i])*l[i]+double(r[i])*r[i];
+                }
+            }
+            check(power>1.e-12,"Fresh measurable tone");
+            return power;
+        };
+        double body=0.,air=0.;
+        for(int hz:{250,1000,3500,7300,10000,12500}) {
+            const double gain=10.*std::log10(energy(8,hz,0.f,15500.f)/energy(7,hz,0.f,15500.f));
+            std::printf("FRESH TONE fs=%d hz=%d gainDb=%.3f\n",fs,hz,gain);
+            if(hz==250)body=gain;
+            if(hz==10000)air=gain;
+            check(gain>1.8&&gain<9.,"Fresh useful bounded late gain");
+        }
+        check(air-body>2.,"Fresh audible air relative to body");
+        const double dark=10.*std::log10(energy(8,10000,0.f,4500.f)/energy(7,10000,0.f,4500.f));
+        check(std::abs(dark-20.*std::log10(1.35))<.02,"Fresh dark shelf remains closed");
+        const double ess=10.*std::log10(energy(8,7300,.65f,15500.f)/energy(8,7300,0.f,15500.f));
+        std::printf("FRESH BALANCE fs=%d airMinusBodyDb=%.3f darkGainDb=%.3f activeEssDb=%.3f\n",fs,air-body,dark,ess);
+        check(ess<-2.,"Fresh wet self-keyed ess protection");
+        // Near support (200ms predelay isolates near reflections).
+        double near[2]{};
+        for(unsigned profile:{7u,8u}) {
+            arverb::Engine e;
+            for(std::size_t i=0;i<p.values.size();++i)e.setParameter(static_cast<P>(i),p.values[i]);
+            e.setAlgorithm(static_cast<arverb::Algorithm>(p.algorithm));e.setVoicing(profile);
+            e.setParameter(P::Mix,1.f);e.setParameter(P::PreDelayMs,200.f);
+            e.setParameter(P::ModDepthMs,0.f);e.setParameter(P::DuckAmount,0.f);
+            e.prepareWetReturn(fs,true);
+            std::array<float,128> in{},l{},r{};
+            for(int pos=0;pos<fs/20;pos+=128) {
+                const int n=std::min(128,fs/20-pos);
+                in.fill(0.f);if(pos==0)in[0]=.5f;
+                e.process(in.data(),in.data(),l.data(),r.data(),n);
+                for(int i=0;i<n;++i)near[profile-7]+=double(l[i])*l[i]+double(r[i])*r[i];
+            }
+        }
+        const double support=10.*std::log10(near[1]/near[0]);
+        std::printf("FRESH SUPPORT fs=%d nearEnergyDb=%.3f\n",fs,support);
+        check(support>5.&&support<15.,"Fresh meaningful near support");
+    }
+    std::puts("PASS Fresh Air: three-rate matched wet spectral, dark, ess and near support A/B");
+}
+
+// Actual Krenyess: mixed vowel/ess, upper air, dry onset, final sum and unchanged tank excitation.
+static void postSumSilkQualification() {
+    using P=arverb::Parameter;
+    using arverb::detail::PostSumSilkGuard;
+    constexpr double pi=3.14159265358979323846;
+    const auto& preset=armix::builtin_fx::reverbSisFactoryPrograms[0];
+    check(preset.voicing==9,"Krenyess Post-Sum Silk identity");
+    const float duck=preset.values[static_cast<unsigned>(P::DuckAmount)];
+    for(int fs:{44100,48000,96000}) {
+        for(int hz:{5500,7300,9000,12500}) {
+            PostSumSilkGuard guard;guard.prepare(float(fs));
+            double bodyBefore=0.,bodyAfter=0.,essBefore=0.,essAfter=0.,quadrature=0.;
+            for(int i=0;i<2*fs;++i) {
+                const float body=float(.12*std::sin(2*pi*250*i/fs));
+                const float ess=i>=fs/2&&i<fs?float(.12*std::sin(2*pi*hz*i/fs)):0.f;
+                float l=body+ess,r=-.5f*l;
+                guard.process(l,r,duck,1.f);
+                check(std::isfinite(l)&&std::abs(r+.5f*l)<1.e-6f,"Post-Sum Silk stereo link");
+                if(i>=3*fs/4&&i<fs) {
+                    bodyBefore+=double(body)*body;bodyAfter+=double(l)*body;
+                    essBefore+=double(ess)*ess;essAfter+=double(l)*ess;
+                    quadrature+=double(l)*.12*std::cos(2*pi*hz*i/fs);
+                }
+                if(i>fs*19/10)check(std::abs(l-body)<1.e-5f,"Post-Sum Silk vowel recovery");
+            }
+            const double bodyDb=20.*std::log10(std::abs(bodyAfter/bodyBefore));
+            const double essDb=20.*std::log10(std::hypot(essAfter,quadrature)/essBefore);
+            std::printf("POST-SUM SILK fs=%d hz=%d bodyDb=%.3f essDb=%.3f\n",fs,hz,bodyDb,essDb);
+            check(std::abs(bodyDb)<.15,"Post-Sum Silk concurrent body");
+            if(hz==12500)check(std::abs(essDb)<.35,"Post-Sum Silk upper air remains open");
+            else check(essDb<-1.&&essDb>-7.,"Post-Sum Silk meaningful light ess control");
+        }
+        arverb::Engine old,now,bypass,off,offOld;
+        for(auto* e:{&old,&now,&bypass,&off,&offOld}) {
+            for(std::size_t i=0;i<preset.values.size();++i)
+                e->setParameter(static_cast<P>(i),preset.values[i]);
+            e->setAlgorithm(static_cast<arverb::Algorithm>(preset.algorithm));
+            e->setVoicing(e==&old||e==&offOld?8u:9u);
+            if(e==&old||e==&now) {
+                e->setParameter(P::EarlyLevel,0.f);e->setParameter(P::PreDelayMs,200.f);
+            }
+            if(e==&bypass)e->setParameter(P::Mix,0.f);
+            if(e==&off||e==&offOld)e->setParameter(P::DuckAmount,0.f);
+            e->prepare(fs,true);
+        }
+        std::array<float,128> in{},a{},b{},c{},d{},x{},y{},u{},v{},w{},z{};
+        PostSumSilkGuard reference;reference.prepare(float(fs));
+        double oldEss=0.,newEss=0.,newQuadrature=0.,oldBody=0.,newBody=0.;
+        for(int pos=0;pos<fs/5;pos+=128) {
+            const int n=std::min(128,fs/5-pos);
+            for(int i=0;i<n;++i)in[i]=float(.12*std::sin(2*pi*250*(pos+i)/fs)+.12*std::sin(2*pi*7300*(pos+i)/fs));
+            old.process(in.data(),in.data(),a.data(),b.data(),n);
+            now.process(in.data(),in.data(),c.data(),d.data(),n);
+            bypass.process(in.data(),in.data(),x.data(),y.data(),n);
+            off.process(in.data(),in.data(),u.data(),v.data(),n);
+            offOld.process(in.data(),in.data(),w.data(),z.data(),n);
+            for(int i=0;i<n;++i) {
+                check(x[i]==in[i]&&y[i]==in[i],"Post-Sum Silk exact Mix zero");
+                check(u[i]==w[i]&&v[i]==z[i],"Post-Sum Silk exact Duck zero legacy PCM");
+                // Before delayed wet arrival, the final-sum guard must
+                // match an independent guard on the actual gain-scaled PCM.
+                float expectedL=a[i],expectedR=b[i];
+                reference.process(expectedL,expectedR,duck,1.f);
+                check(std::abs(c[i]-expectedL)<2.e-6f&&std::abs(d[i]-expectedR)<2.e-6f,
+                      "Post-Sum Silk follows audible output, not input");
+                // 80ms window, 20 cycles of body and 584 of ess, before wet.
+                if(pos+i>=fs*6/100&&pos+i<fs*14/100) {
+                    const double t=double(pos+i)/fs,h=std::sin(2*pi*7300*t),low=std::sin(2*pi*250*t);
+                    oldEss+=a[i]*h;newEss+=c[i]*h;newQuadrature+=c[i]*std::cos(2*pi*7300*t);
+                    oldBody+=a[i]*low;newBody+=c[i]*low;
+                }
+            }
+        }
+        const double dryDb=20.*std::log10(std::hypot(newEss,newQuadrature)/std::abs(oldEss));
+        const double dryBody=20.*std::log10(std::abs(newBody/oldBody));
+        std::printf("POST-SUM SILK INSERT fs=%d dryEssDb=%.3f bodyDb=%.3f\n",fs,dryDb,dryBody);
+        check(dryDb<-3.&&dryDb>-7.&&std::abs(dryBody)<.15,"Krenyess direct ess and body");
+        // A wet-only return has no external dry signal in this engine.
+        // It must match an insert at 100% Mix and control delayed esses
+        // even after the source has stopped. Compare active vs Duck=0.
+        arverb::Engine wetOn,wetOff,fullInsert;
+        for(auto* e:{&wetOn,&wetOff,&fullInsert}) {
+            for(std::size_t i=0;i<preset.values.size();++i)
+                e->setParameter(static_cast<P>(i),preset.values[i]);
+            e->setAlgorithm(static_cast<arverb::Algorithm>(preset.algorithm));
+            e->setVoicing(9u);
+            e->setParameter(P::Mix,1.f);
+            if(e==&wetOff)e->setParameter(P::DuckAmount,0.f);
+            if(e==&fullInsert)e->prepare(fs,true);else e->prepareWetReturn(fs,true);
+        }
+        double wetEnergy[2]{};
+        for(int pos=0;pos<3*fs;pos+=128) {
+            const int n=std::min(128,3*fs-pos);
+            for(int i=0;i<n;++i)in[i]=float(.12*std::sin(2*pi*7300*(pos+i)/fs));
+            wetOn.process(in.data(),in.data(),a.data(),b.data(),n);
+            wetOff.process(in.data(),in.data(),c.data(),d.data(),n);
+            fullInsert.process(in.data(),in.data(),x.data(),y.data(),n);
+            for(int i=0;i<n;++i) {
+                check(a[i]==x[i]&&b[i]==y[i],"Post-Sum Silk pure wet identity");
+                if(pos+i>=2*fs) {
+                    wetEnergy[0]+=double(c[i])*c[i]+double(d[i])*d[i];
+                    wetEnergy[1]+=double(a[i])*a[i]+double(b[i])*b[i];
+                }
+            }
+        }
+        const double wetDb=10.*std::log10(wetEnergy[1]/wetEnergy[0]);
+        std::printf("POST-SUM SILK WET fs=%d activeEssDb=%.3f\n",fs,wetDb);
+        check(std::isfinite(wetDb)&&wetDb<-2.,"Post-Sum Silk delayed wet ess protection");
+
+        // Strong topology regression: excite both identical FDNs with a
+        // sibilant burst, while only one uses post-sum de-essing. Switch
+        // back to profile 8 before any audible reflection arrives.
+        // After the morph the delayed tails must match: a source-side
+        // de-esser would have permanently changed the stored excitation.
+        arverb::Engine legacyTank,postTank;
+        for(auto* e:{&legacyTank,&postTank}) {
+            for(std::size_t i=0;i<preset.values.size();++i)
+                e->setParameter(static_cast<P>(i),preset.values[i]);
+            e->setAlgorithm(static_cast<arverb::Algorithm>(preset.algorithm));
+            e->setVoicing(e==&legacyTank?8u:9u);
+            e->setParameter(P::EarlyLevel,0.f);
+            e->setParameter(P::PreDelayMs,200.f);
+            e->prepare(fs,true);
+        }
+        const int burstEnd=fs*6/100;
+        double tailEnergy=0.,difference=0.;
+        for(int pos=0;pos<fs; ) {
+            if(pos==burstEnd)postTank.setVoicing(8u);
+            const int n=std::min(128,(pos<burstEnd?burstEnd:fs)-pos);
+            for(int i=0;i<n;++i)in[i]=pos+i<burstEnd?
+                float(.12*std::sin(2*pi*7300*(pos+i)/fs)):0.f;
+            legacyTank.process(in.data(),in.data(),a.data(),b.data(),n);
+            postTank.process(in.data(),in.data(),c.data(),d.data(),n);
+            for(int i=0;i<n;++i)if(pos+i>=fs/5) {
+                tailEnergy+=double(a[i])*a[i]+double(b[i])*b[i];
+                const double dl=double(a[i])-c[i],dr=double(b[i])-d[i];
+                difference+=dl*dl+dr*dr;
+            }
+            pos+=n;
+        }
+        std::printf("POST-SUM SILK TANK fs=%d energy=%.9g difference=%.9g\n",fs,tailEnergy,difference);
+        check(tailEnergy>1.e-12&&difference<=tailEnergy*1.e-8,
+              "Post-Sum Silk never alters reverb excitation");
+    }
+    for(int fs:{8000,16000}) {
+        PostSumSilkGuard guard;guard.prepare(float(fs));
+        float l=.12f,r=-.13f;guard.process(l,r,1.f,1.f);
+        check(l==.12f&&r==-.13f,"Post-Sum Silk unavailable band bypass");
+    }
+    std::puts("PASS Post-Sum Silk: mixed ess, air/body, actual dry onset, pure wet and unchanged excitation, Mix/Duck endpoints");
+}
+
+// FIELD regression: actual previous/current factory PCM, stationary mono
+// impulse response at nominal Mix (Duck/ModDepth=0). Two-second observation,
+// not a guarantee of phase-free reverb or external monitoring alignment.
+static void factoryDirectFocusQualification() {
+    using P=arverb::Parameter;
+    using namespace armix::builtin_fx;
+    constexpr double pi=3.14159265358979323846;
+    constexpr std::array<std::array<float,2>,20> previous{{{{0.24f,0.4f}},{{0.26f,0.42f}},{{0.2f,0.39f}},{{0.27f,0.31f}},{{0.2f,0.52f}},{{0.25f,0.31f}},{{0.23f,0.38f}},{{0.28f,0.3f}},{{0.2f,0.48f}},{{0.25f,0.38f}},{{0.19f,0.66f}},{{0.27f,0.28f}},{{0.10f,0.18f}},{{0.22f,0.38f}},{{0.25f,0.31f}},{{0.24f,0.4f}},{{.18f,.48f}},{{.23f,.44f}},{{.26f,.37f}},{{.28f,.32f}}}};
+    constexpr int bins=64;
+    int improved=0,cases=0;
+    for(int fs:{44100,48000,96000}) {
+        for(std::size_t id=0;id<reverbSisFactoryPrograms.size();++id) {
+            if(id>=8&&id<=12)continue;
+            const auto& preset=reverbSisFactoryPrograms[id];
+            check(preset.values[0]<previous[id][0]&&preset.values[11]<previous[id][1],
+                  "Direct Focus factory reduces Mix and early only");
+            std::array<double,2> p05{},worst{},coloration{},near{},late{};
+            for(int v=0;v<2;++v) {
+                arverb::Engine engine;
+                for(std::size_t p=0;p<preset.values.size();++p)
+                    engine.setParameter(static_cast<P>(p),preset.values[p]);
+                engine.setAlgorithm(static_cast<arverb::Algorithm>(preset.algorithm));
+                engine.setVoicing(static_cast<unsigned>(preset.voicing));
+                const double mix=v?preset.values[0]:previous[id][0];
+                engine.setParameter(P::Mix,float(mix));
+                engine.setParameter(P::EarlyLevel,v?preset.values[11]:previous[id][1]);
+                engine.setParameter(P::DuckAmount,0.f);
+                engine.setParameter(P::ModDepthMs,0.f);
+                engine.prepare(fs,true);
+                const double dry=1.-mix*mix*mix;
+                std::array<float,128> in{},l{},r{};
+                std::vector<double> h(2*fs);
+                for(int pos=0;pos<2*fs;pos+=128) {
+                    const int n=std::min(128,2*fs-pos);
+                    in.fill(0.f);if(pos==0)in[0]=.5f;
+                    engine.process(in.data(),in.data(),l.data(),r.data(),n);
+                    for(int j=0;j<n;++j) {
+                        const int k=pos+j;
+                        h[k]=(double(l[j])+r[j])/dry;
+                        check(std::isfinite(h[k]),"Direct Focus finite mono impulse");
+                        if(k==0)check(std::abs(h[k]-1.)<2.e-6,"Direct Focus dry frame zero");
+                        if(k>0&&k<fs/40)near[v]+=h[k]*h[k];
+                        if(k>=fs/2)late[v]+=h[k]*h[k];
+                    }
+                }
+                std::array<double,bins> db{};
+                for(int k=0;k<bins;++k) {
+                    const double hz=100.*std::pow(80.,double(k)/(bins-1));
+                    const double w=2.*pi*hz/fs,co=std::cos(w),si=std::sin(w);
+                    double s1=0.,s2=0.;
+                    for(double x:h){const double s0=x+2.*co*s1-s2;s2=s1;s1=s0;}
+                    db[k]=20.*std::log10(std::max(1.e-12,std::hypot(s1-co*s2,si*s2)));
+                    check(std::isfinite(db[k]),"Direct Focus finite transfer");
+                    coloration[v]+=db[k]*db[k]/bins;
+                }
+                std::sort(db.begin(),db.end());
+                p05[v]=db[3];worst[v]=db.front();coloration[v]=std::sqrt(coloration[v]);
+            }
+            check(near[0]>0.&&near[1]>0.&&late[0]>0.&&late[1]>0.,"Direct Focus measurable near/late");
+            const double nearDb=10.*std::log10(near[1]/near[0]);
+            const double lateDb=10.*std::log10(late[1]/late[0]);
+            std::printf("DIRECT FOCUS id=%zu fs=%d p05 %.3f->%.3f worst %.3f->%.3f rmsColor %.3f->%.3f nearDb=%.3f lateDb=%.3f\n",
+                        id,fs,p05[0],p05[1],worst[0],worst[1],coloration[0],coloration[1],nearDb,lateDb);
+            check(nearDb<-1.5&&lateDb>-3.0&&lateDb<.1,
+                  "Direct Focus reduces near more than retained late space");
+            check(coloration[1]<=coloration[0]+.15,"Direct Focus no material RMS color regression");
+            if(coloration[1]<coloration[0])++improved;
+            ++cases;
+        }
+    }
+    check(cases==45&&improved>=40,"Direct Focus broad factory mono color improvement");
+    std::puts("PASS Direct Focus: 45 actual factory/rate mono transfer A/Bs");
+}
+
 int main() {
+    factoryDirectFocusQualification();
+    postSumSilkQualification();
+    freshAirQualification();
+    coherentEarlyQualification();
+    speechFirstFactoryQualification();
+    silkDeEsserQualification();
+    angelicPhaseDensityQualification();
+    angelicInsertQualification();
     singerPerformanceQualification();
     singerFeelQualification();
     studioFinishQualification();

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {parseMilestoneCommand,isTrustedOwnerComment,validateMilestone,
   hadEarlierIdenticalRequest,hasPriorDispatch,quickResult,performMilestone,
-  focusedImmerSIBFileScope,parseImmerSIBFocusedRun,
+  focusedImmerSIBFileScope,parseImmerSIBFocusedRun,focusedRappSonFieldScope,performRappSonField,
   parseWindowsMilestoneRun,guardWindowsMilestone,
   planSmartMilestone,verifySmartFast,performSmartMilestone,recentScopedMilestones}
   from '../scripts/chat_ci_dispatch.mjs';
@@ -21,7 +21,7 @@ const pr=(head=sha)=>({
 });
 
 test('owner command parser requires a single bounded command and lowercase SHA',()=>{
-  for(const lane of ['check','fast','full','resume','qualify','ui','native','fat','field','feature','immersib','stop'])
+  for(const lane of ['check','fast','full','resume','qualify','ui','native','fat','field','feature','immersib','rappson','stop'])
     assert.deepEqual(parseMilestoneCommand('/arsonmix-ci '+lane+' '+sha),{lane,sha});
   for(const bad of ['/arsonmix-ci all '+sha,'/arsonmix-ci fat main',
     '/arsonmix-ci fat '+sha+'; rm -rf .','/arsonmix-ci fat '+sha+'\necho unsafe',
@@ -332,10 +332,10 @@ test('smart CI respects trusted merge-gate scope and never marks FAST as FULL',(
   const cases=[
     {files:['docs/README.md'],fast:[],full:[]},
     {files:['web/mixer-layout.js'],fast:[],full:['ui']},
-    {files:['engine/builtin_fx/ImerSipP92VisualSkin.h'],fast:['field'],full:['native']},
-    {files:['src/LiveAudioEngine.h','web/mixer-layout.js'],fast:['field'],
+    {files:['engine/builtin_fx/ImerSipP92VisualSkin.h'],fast:[],full:['native']},
+    {files:['src/LiveAudioEngine.h','web/mixer-layout.js'],fast:[],
      full:['ui','native']},
-    {files:['installer/ArSonMix.iss'],fast:['field'],full:['native']},
+    {files:['installer/ArSonMix.iss'],fast:[],full:['native']},
     {files:['scripts/chat_ci_dispatch.mjs','tests/chat_ci_dispatch_contract.test.mjs'],
      fast:[],full:[]}
   ];
@@ -379,8 +379,8 @@ test('smart CHECK verifies exact-SHA fast jobs, never requests paid workflows',a
   assert.equal(calls.some(c=>c.method==='POST'),false);
 });
 
-test('smart FAST uses existing FIELD portable and FULL selects independent native + GUI',async()=>{
-  for(const [mode,expected] of [['fast',['field']],['full',['ui','native']]]){
+test('smart FAST allocates no paid runner and FULL selects independent native + GUI',async()=>{
+  for(const [mode,expected] of [['fast',[]],['full',['ui','native']]]){
     const calls=[];
     const request=event('/arsonmix-ci '+mode+' '+sha);
     const api=async(path,method,data)=>{
@@ -404,16 +404,11 @@ test('smart FAST uses existing FIELD portable and FULL selects independent nativ
       throw Error('UNEXPECTED_API '+path);
     };
     const out=await performSmartMilestone({event:request,repo,api});
-    assert.equal(out.kind,'selected');
-    assert.deepEqual(out.results.map(r=>r.lane),expected);
+    assert.equal(out.kind,mode==='fast'?'checked':'selected');
+    assert.deepEqual((out.results||[]).map(r=>r.lane),expected);
     const writes=calls.filter(c=>c.method==='POST');
     assert.equal(writes.length,expected.length);
-    if(mode==='fast'){
-      assert.deepEqual(writes[0].data,{ref:'main',inputs:{
-        expected_sha:sha,package_fat:false,request_pr_number:'418',
-        field_preview:true
-      }});
-    }else{
+    if(mode==='full'){
       assert.deepEqual(writes.map(x=>x.path),[
         '/actions/workflows/ui-smoke.yml/dispatches',
         '/actions/workflows/p1-windows.yml/dispatches'
@@ -577,10 +572,10 @@ test('QUALIFY chooses one FAT package lane in place of NATIVE and keeps GUI qual
   assert.deepEqual(planSmartMilestone(['src/Main.cpp','web/mixer.js'],'qualify').targets,['ui','fat']);
   assert.deepEqual(planSmartMilestone(['docs/readme.md'],'qualify').targets,[]);
   assert.deepEqual(planSmartMilestone(['web/mixer.js'],'qualify').targets,['ui']);
-  assert.deepEqual(planSmartMilestone(['src/Main.cpp'],'resume').targets,['native']);
+  assert.deepEqual(planSmartMilestone(['src/Main.cpp'],'resume').targets,[]);
 });
 
-test('RESUME fills missing lane despite prior comment, never duplicates active or red UI',async()=>{
+test('RESUME rechecks fast source without dispatching any expensive lane',async()=>{
   for(const uiState of ['missing','active','red','green']){
     const calls=[];
     const req=event('/arsonmix-ci resume '+sha);
@@ -602,8 +597,8 @@ test('RESUME fills missing lane despite prior comment, never duplicates active o
       throw Error('UNEXPECTED_API '+path);
     };
     const out=await performSmartMilestone({event:req,repo,api});
-    assert.equal(out.results[0].kind,uiState==='missing'?'dispatched':'skipped');
-    assert.equal(calls.filter(c=>c.method==='POST').length,uiState==='missing'?1:0);
+    assert.equal(out.kind,'checked');
+    assert.equal(calls.filter(c=>c.method==='POST').length,0);
   }
 });
 
@@ -727,4 +722,48 @@ test('recoverable fast timeout is one shared budget; stale head and red checks s
     await assert.rejects(verifySmartFast({target,scope:{nativeFast:true,uiFast:true},api,waitForRegistration:true,waitForQuick:async()=>{waits++;}}),mode==='pending'?/CI_SMART_FAST_PENDING: uiFast/:mode==='stale'?/CI_STALE_SHA/:/CI_SMART_FAST_FAILED: uiFast failure/);
     assert.equal(waits,mode==='pending'?36:mode==='stale'?15:20);
   }
+});
+
+test('vendored DSP uses fast source checks and explicit full only',()=>{
+  const files=['third_party/arsonverb/src/Reverb.cpp'];
+  assert.deepEqual(planSmartMilestone(files,'fast').targets,[]);
+  assert.deepEqual(planSmartMilestone(files,'resume').targets,[]);
+  assert.deepEqual(planSmartMilestone(files,'full').targets,['native']);
+  assert.equal(planSmartMilestone(files,'fast').scope.nativeFast,true);
+});
+
+test('RappSon FIELD is one owner-authorized, merged, selected-engine exact-tree build',async()=>{
+  const merged='b'.repeat(40),tree='c'.repeat(40);
+  const request=event('/arsonmix-ci rappson '+sha);
+  const closed={...pr(),state:'closed',merged:true,merge_commit_sha:merged};
+  const allowed=['tools/rappson/OpticalEditor.h','engine/builtin_fx/HarmonyPitchSynchronous.h',
+    '.github/workflows/rappson-smart-windows.yml','scripts/chat_ci_dispatch.mjs'];
+  assert.ok(focusedRappSonFieldScope(allowed));
+  assert.equal(focusedRappSonFieldScope([...allowed,'src/Main.cpp']),false);
+  const chrome=['tools/rappson/HostChrome.h','tools/rappson/OpticalEditor.h','src/RuntimeVst3Process.h','src/ArSonWindowChrome.h'];
+  assert.ok(focusedRappSonFieldScope(chrome));
+  assert.equal(focusedRappSonFieldScope(['tools/rappson/OpticalEditor.h','src/RuntimeVst3Process.h']),false);
+  assert.equal(focusedRappSonFieldScope([...chrome,'src/Main.cpp']),false);
+  const writes=[];
+  const makeApi=(fault='')=>async(path,method,data)=>{
+    if(method==='POST'){writes.push({path,data});return null;}
+    if(path.startsWith('/pulls/418/files'))return (fault==='scope'?[...allowed,'src/Main.cpp']:allowed).map(filename=>({filename}));
+    if(path==='/pulls/418')return fault==='open'?pr():closed;
+    if(path.startsWith('/git/commits/'))return {tree:{sha:fault==='tree'&&path.endsWith(merged)?sha:tree}};
+    if(path.startsWith('/compare/'))return {behind_by:fault==='ancestor'?1:0};
+    if(path.endsWith('/status'))return {statuses:[{context:'ArSonMix / Required CI Merge Gate',state:fault==='gate'?'failure':'success'}]};
+    if(path.includes('head_sha='))return {workflow_runs:[{id:7,head_sha:sha,event:path.includes('event=push')?'push':'pull_request',status:'completed',conclusion:fault==='pcm'?'failure':'success'}]};
+    if(path.includes('event=workflow_dispatch'))return {workflow_runs:fault==='duplicate'?[{id:8,event:'workflow_dispatch',display_title:'ArSonMix RAPPSON PR418 '+merged,status:'in_progress'}]:[]};
+    throw Error('unexpected '+path);
+  };
+  for(const [fault,reason] of [['open','MERGED_PR'],['scope','FIELD_SCOPE'],['tree','TREE_MISMATCH'],['ancestor','NOT_ON_MAIN'],['gate','PROTECTED_GATE'],['pcm','FAST_NOT_ADMITTED']])
+    await assert.rejects(performRappSonField({event:request,repo,api:makeApi(fault)}),new RegExp(reason));
+  const impostor={...request,comment:{...request.comment,user:{login:'intruder'}}};
+  await assert.rejects(performRappSonField({event:impostor,repo,api:makeApi()}),/CI_OWNER_ONLY/);
+  assert.equal(writes.length,0);
+  assert.equal((await performRappSonField({event:request,repo,api:makeApi('duplicate')})).kind,'skipped');
+  assert.equal(writes.length,0);
+  assert.equal((await performRappSonField({event:request,repo,api:makeApi()})).kind,'dispatched');
+  assert.deepEqual(writes,[{path:'/actions/workflows/rappson-smart-windows.yml/dispatches',
+    data:{ref:'main',inputs:{expected_sha:merged,admitted_sha:sha,request_pr_number:'418',request_comment_id:'48'}}}]);
 });

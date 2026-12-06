@@ -383,15 +383,16 @@ public:
     // starts only after the current ramp completes, avoiding a click.
     bool canSwitchPhysicalSource(ChannelId id,int inputL,int inputR,
                                  bool stereo) const noexcept {
+        const bool detach=inputL==-1&&inputR==-1&&!stereo;
         if(!id.value ||
-           !validPhysicalPatch(physicalInputs_,inputL,inputR,stereo))
+           (!detach&&!validPhysicalPatch(physicalInputs_,inputL,inputR,stereo)))
             return false;
         const auto it=controlIndex_.find(id.value);
         if(it==controlIndex_.end())return false;
         const auto& lane=lanes_[it->second];
         return lane.role==ChannelRole::input && lane.inputL>=0 &&
-           !lane.playerDeckId && lane.inputStereo==stereo &&
-           canRetargetSource(it->second,inputL,inputR);
+           !lane.playerDeckId &&
+           (detach||(lane.inputStereo==stereo&&canRetargetSource(it->second,inputL,inputR)));
     }
     // One lock-free word binds the pin pair to its request generation.
     // A -> B -> A cannot settle on a receipt from the original A.
@@ -844,7 +845,9 @@ public:
     }
 
     struct ContinuityPlan final {
-        std::vector<std::pair<std::size_t,std::size_t>> lanes,edges; // new, old
+        struct LaneCarry final { std::size_t next,prior; bool freshSourcePath=false; };
+        std::vector<LaneCarry> lanes;
+        std::vector<std::pair<std::size_t,std::size_t>> edges; // new, old
         std::vector<std::size_t> retiringEdges; // old indices, CONTROL only
         int retimeWarmup=0,retimeFrames=0;
         std::size_t retainedDelayBytes=0;
@@ -862,15 +865,31 @@ public:
                            ContinuityPlan& plan,bool dormantRosterEdit=false,bool wireAddition=false,bool wireRemoval=false,
                            bool runtimeLatencyRetime=false,ChannelId sourceEdit={}) {
         const bool wireEdit=wireAddition||wireRemoval;
+        std::vector<unsigned char> sourceActivation; // CONTROL only
         if(sourceEdit.value){
             if(removed.value||dormantRosterEdit||wireEdit||runtimeLatencyRetime||
-               !controlIndex_.contains(sourceEdit.value)||!old.controlIndex_.contains(sourceEdit.value)||
-               renderOrder_.size()!=old.renderOrder_.size())return false;
-            for(std::size_t k=0;k<renderOrder_.size();++k)
-                if(lanes_[renderOrder_[k]].id!=old.lanes_[old.renderOrder_[k]].id)return false;
-            // A re-patch that changes source grouping/delay isn't a local
-            // edit. Keep the old graph until that retime can be proven.
-            if(sourceTimelines_!=old.sourceTimelines_)return false;
+               !controlIndex_.contains(sourceEdit.value)||!old.controlIndex_.contains(sourceEdit.value))
+                return false;
+            const auto sourceIndex=controlIndex_.at(sourceEdit.value);
+            const bool wakingSource=!old.channelScheduled(sourceEdit)&&channelScheduled(sourceEdit);
+            sourceActivation.resize(lanes_.size());
+            // The only new scheduled lanes may be the selected Input and
+            // its previously silent downstream audio dependencies. Keep
+            // the complete old order as a subsequence, to preserve sums.
+            if(wakingSource)sourceActivation[sourceIndex]=1;
+            std::size_t k=0;
+            for(const auto i:renderOrder_){
+                if(sourceActivation[i]&&!old.channelScheduled(lanes_[i].id)){
+                    for(auto e=lanes_[i].first;e<lanes_[i].last;++e)
+                        if(lanes_[edges_[e].destination].enabled)
+                            sourceActivation[edges_[e].destination]=1;
+                    continue;
+                }
+                sourceActivation[i]=0; // reached a previously active lane
+                if(k>=old.renderOrder_.size()||lanes_[i].id!=old.lanes_[old.renderOrder_[k++]].id)
+                    return false;
+            }
+            if(k!=old.renderOrder_.size()||sourceTimelines_!=old.sourceTimelines_)return false;
             plan.sourceJoin=sourceEdit;
         }
         const bool localRetime=runtimeLatencyRetime&&latencyPlan_.pathLocal&&old.latencyPlan_.pathLocal;
@@ -947,12 +966,39 @@ public:
                 plan.rackJoin=n.id;
             }
             const bool changingSource=sourceEdit.value&&sourceEdit==n.id;
-            if(changingSource&&(n.role!=ChannelRole::input||n.playerDeckId||o.playerDeckId||
-               wasScheduled!=nowScheduled))return false;
+            const bool waking=sourceEdit.value&&sourceActivation[i];
+            // A single strip may replace a prepared deck source with capture
+            // (or vice versa). Both already supply device-rate stereo blocks;
+            // permit the handoff only under the same order/PDC/ring proof.
+            if(changingSource&&(n.role!=ChannelRole::input||
+               (!waking&&wasScheduled!=nowScheduled)))return false;
             if(n.role!=o.role||n.format!=o.format||
                (!changingSource&&(n.monoPan!=o.monoPan||n.inputStereo!=o.inputStereo||n.playerDeckId!=o.playerDeckId||
                    (n.inputL>=0)!=(o.inputL>=0)))||
                ((wireEdit||runtimeLatencyRetime||sourceEdit.value)&&n.enabled!=o.enabled))return false;
+            if(waking){
+                // A fresh dependency has no prior PCM, insert or independent
+                // source. Do not activate sidechain dependencies here.
+                const auto nextWord=channelTargets_[i].state.load();
+                const auto oldWord=old.channelTargets_[j].state.load();
+                const auto newMix=Word::decode(nextWord),oldMix=Word::decode(oldWord);
+                if(wasScheduled||!nowScheduled||o.inputL>=0||o.playerDeckId||
+                   (changingSource?(n.inputL<0&&!n.playerDeckId):(n.inputL>=0||n.playerDeckId||
+                    (n.role!=ChannelRole::group&&n.role!=ChannelRole::fxReturn)))||
+                   !n.enabled||o.first!=o.last||insertLatencies_[i]||old.insertLatencies_[j]||
+                   n.keyFirst!=n.keyLast||o.keyFirst!=o.keyLast||
+                   !postKeyPublish_[i].empty()||!old.postKeyPublish_[j].empty()||
+                   newMix.mute!=oldMix.mute||newMix.solo!=oldMix.solo||
+                   (!changingSource&&nextWord!=oldWord)||
+                   channelTargets_[i].inputGain.load()!=old.channelTargets_[j].inputGain.load()||
+                   channelTargets_[i].wireSumGain.load()!=old.channelTargets_[j].wireSumGain.load())return false;
+                plan.lanes.push_back({i,j,true});
+                externalTargets_[i].store(old.externalTargets_[j].load(std::memory_order_acquire));
+                continue;
+            }
+            if(sourceEdit.value&&wasScheduled&&initialAudible_[i]!=old.initialAudible_[j])
+                return false; // a newly reachable SOLO closure must not change a healthy lane
+
             // A fresh zero-latency Compressor may activate an unpatched
             // dormant lane. It has no physical/player input or prior history.
             // A downstream lane which becomes dormant has no physical/player
@@ -996,7 +1042,7 @@ public:
             if(wireAddition?n.last-n.first<survivingEdges:
                wireRemoval?n.last-n.first>survivingEdges:n.last-n.first!=survivingEdges)return false;
             std::size_t matchedEdges=0;
-            plan.lanes.emplace_back(i,j);
+            plan.lanes.push_back({i,j});
             externalTargets_[i].store(old.externalTargets_[j].load(std::memory_order_acquire));
             for(std::size_t e=n.first;e<n.last;++e){
                 const auto& edge=edges_[e];
@@ -1082,7 +1128,7 @@ public:
     // AUDIO only, once, under the existing render permit. Transfer ring
     // ownership by swap (no sample copies, allocations or destruction).
     void adoptContinuity(DynamicPreparedMixerBlock& old,const ContinuityPlan& plan) noexcept {
-        for(const auto& [i,j]:plan.lanes){
+        for(const auto& [i,j,freshSourcePath]:plan.lanes){
             auto& n=channelTargets_[i];auto& o=old.channelTargets_[j];
             n.appliedL=o.appliedL;n.appliedR=o.appliedR;n.gate=o.gate;
             n.inputApplied=o.inputApplied;n.wireSumApplied=o.wireSumApplied;
@@ -1108,9 +1154,11 @@ public:
             externalBlockTargets_[i]=old.externalBlockTargets_[j];
             externalAppliedTargets_[i].store(old.externalAppliedTargets_[j].load(std::memory_order_acquire),
                                              std::memory_order_release);
-            physicalDelays_[i].adoptHistory(old.physicalDelays_[j],plan.retimeWarmup);
-            sinkDelays_[i].adoptHistory(old.sinkDelays_[j],plan.retimeWarmup);
-            externalDelays_[i].adoptHistory(old.externalDelays_[j],plan.retimeWarmup);
+            if(!freshSourcePath){
+                physicalDelays_[i].adoptHistory(old.physicalDelays_[j],plan.retimeWarmup);
+                sinkDelays_[i].adoptHistory(old.sinkDelays_[j],plan.retimeWarmup);
+                externalDelays_[i].adoptHistory(old.externalDelays_[j],plan.retimeWarmup);
+            }
         }
         for(const auto& [i,j]:plan.edges){
             sendTargets_[i].applied=old.sendTargets_[j].applied;
@@ -1969,8 +2017,8 @@ public:
         // A completion receipt follows successful delivery, including PDC
         // drain and physical taps. A cancelled request never authorizes removal.
         for(const auto i:renderOrder_){
-            // Receipt for a completed physical crossfade, never a null
-            // capture pair or an unrendered request. Same loop as retirement.
+            // Receipt for a completed physical crossfade. An explicit
+            // detach is intentional silence, not a failed/missing pin. Same loop as retirement.
             const auto& lane=lanes_[i];
             if(programme&&programme->requested==lane.id&&
                DynamicProgrammeTap::eligible(lane.role)){
@@ -1982,9 +2030,11 @@ public:
                 const auto pair=static_cast<std::uint32_t>(target);
                 const auto& fade=sourceFades_[i];
                 const int a=physicalLeft(pair),b=physicalRight(pair);
-                if(physical&&a>=0&&a<physicalCount&&physical[a]&&
-                   (!lane.inputStereo||(b>=0&&b<physicalCount&&physical[b]))&&
-                   !fade.remaining&&!fade.returnRemaining&&fade.current==pair)
+                const bool detached=pair==packPhysical(-1,-1);
+                const bool hasCapture=physical&&a>=0&&a<physicalCount&&physical[a]&&
+                    (!lane.inputStereo||(b>=0&&b<physicalCount&&physical[b]));
+                if((detached||(hasCapture&&!fade.returnRemaining))&&
+                   !fade.remaining&&fade.current==pair)
                     sourceAppliedTargets_[i].store(target,std::memory_order_release);
                 else
                     sourceAppliedTargets_[i].store(0,std::memory_order_release);
@@ -2099,7 +2149,7 @@ private:
         if(previous==next)return true;
         const auto overlaps=[](std::uint32_t a,std::uint32_t b){
             const int l=physicalLeft(a),r=physicalRight(a);
-            return l==physicalLeft(b)||l==physicalRight(b)||
+            return (l>=0&&(l==physicalLeft(b)||l==physicalRight(b)))||
                 (r>=0&&(r==physicalLeft(b)||r==physicalRight(b)));
         };
         for(const auto& timeline:sourceTimelines_){

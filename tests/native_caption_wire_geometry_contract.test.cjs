@@ -39,7 +39,13 @@ assert.match(windowChrome,/setFullScreen\(!isFullScreen\(\)\)/);
 assert.match(windowChrome,/safe->closeButtonPressed\(\)/);
 assert.match(windowChrome,/arMixRibbonWindowState/);
 assert.doesNotMatch(windowChrome,/engine_|quit\(\)/);
-assert.match(main,/setTitleBarHeight\(ribbonChromeActive_ \? 0 : 31\)/);
+if (main.includes('integratedCaption')) {
+ const fullscreen=main.slice(main.indexOf('bool integratedCaption=ribbonChromeActive_;'));
+ assert.match(fullscreen,/integratedCaption=integratedCaption\|\|\(nativeMixerHost_&&nativeMixerHost_->nativeActive\(\)\);/);
+ assert.match(fullscreen,/setTitleBarHeight\(integratedCaption \? 0 : 31\)/);
+} else {
+ assert.match(main,/setTitleBarHeight\(ribbonChromeActive_ \? 0 : 31\)/);
+}
 const ribbon=read('site/preview-v2/assets/clean-ribbon-v6.js');
 assert.match(ribbon,/windowSend\('READY'\)/);
 assert.match(ribbon,/windowAdmitted\)windowSend\(operation\)/);
@@ -141,7 +147,7 @@ assert.match(page, /if\(drawn&&\(required!==drawn\|\|oldDock!==geometry\.dock\)\
 assert.match(page, /if\(wireGesture\)\{/);
 assert.match(page, /wireGesture=null;wireSuppressClick=true/);
 assert.match(page, /if\(faderGesture\)\{/);
-assert.match(page, /render\(\); \/\/ structural bank change only/);
+assert.match(page, /render\(Math\.floor\(oldPage\*drawn\/required\)\); \/\/ structural bank change only/);
 assert.match(page, /renderWireRouting\(\); \/\/ geometry-only/);
 assert.match(page, /document\.addEventListener\('visibilitychange'/);
 assert.doesNotMatch(page, /resizeQueued=false;render\(\)/);
@@ -247,6 +253,7 @@ const end=page.indexOf('restorePluginPreferences();init();',begin);
 assert.ok(begin>=0&&end>begin,'geometry scheduler source must exist');
 let drawn=9, required=9, width=800, hidden=false;
 let renderCount=0, wireCount=0;
+const bankSelect={value:'2'},renderedPages=[];
 const raf=[], events=new Map(), docEvents=new Map();
 const node={clientWidth:width,clientHeight:600};
 const geometryRoot={style:{getPropertyValue:()=>String(drawn)},addEventListener:(name,handler)=>docEvents.set(name,handler)};
@@ -254,7 +261,7 @@ const oldConnector={},newConnector={};let geometryTargets=[oldConnector];
 const observed=new Set(),observeCalls=[],unobserveCalls=[];
 const dom={
  get hidden(){return hidden;},
- getElementById:()=>{node.clientWidth=width;return node;},
+ getElementById:id=>{if(id==='bankSelect')return bankSelect;node.clientWidth=width;return node;},
  querySelector:()=>geometryRoot,
  querySelectorAll:()=>geometryTargets,
  addEventListener:(name,handler)=>docEvents.set(name,handler)
@@ -274,7 +281,7 @@ const sandbox={
  setWireSnapTarget:()=>changed.cancelled++,
  wireMotion:motion,wireMotionGeometry:liveGeometry,wireFragmentGeometryDirty:false,
  requestAnimationFrame:fn=>{raf.push(fn);return raf.length;},
- bankGeometry:()=>({capacity:required,dock:"none"}),applyBankGeometry:()=>{},render:()=>{renderCount++},
+ bankGeometry:()=>({capacity:required,dock:"none"}),applyBankGeometry:()=>{},render:page=>{renderCount++;renderedPages.push(page)},
  renderWireRouting:()=>{wireCount++;assert.equal(sandbox.wireFragmentGeometryDirty,true);sandbox.wireFragmentGeometryDirty=false;}
 };
 const springGuard=page.slice(page.indexOf('function sameWireSpringGeometry('),page.indexOf('function wireCableKey('));
@@ -311,8 +318,10 @@ dom.querySelector=()=>({
  querySelector:()=>({hasPointerCapture:()=>true,releasePointerCapture:()=>changed.captureReleased++})
 });
 sandbox.wireGesture={pointerId:88,sourceId:5,originDestId:null,active:true};
+bankSelect.value='4';
 required=7;events.get('resize')();frame();
 assert.equal(renderCount,2,'second bank change must still redraw');
+assert.deepEqual(renderedPages,[2,5],'retain the first previously visible channel across capacity changes');
 assert.equal(sandbox.wireGesture,null,'detached WIRE drag must be cancelled');
 assert.equal(sandbox.wireSuppressClick,true,'late click must not create a route');
 assert.equal(changed.cancelled,1,'snap outline must be cleared once');
@@ -332,12 +341,19 @@ console.log('Coalesced runtime WIRE resize / restore scheduler PASS');
 // The actual bank budget preserves pre-dock channel and MAIN geometry.
 const budgetStart=page.indexOf('const DENSITY_WIDTH=');
 const budgetEnd=page.indexOf('function render(pageOverride)',budgetStart);
-let panelWidth=1080, docked=false, density="comfort";
+let panelWidth=1080, docked=false, density="comfort", native=false;
 const bankRoot={get clientWidth(){return panelWidth},dataset:{get density(){return density}},querySelector:()=>docked?{}:null};
-const bankCtx={document:{querySelector:s=>s===".console-body"?bankRoot:s===".section-rail"?{clientWidth:28}:null}};
+const bankCtx={document:{documentElement:{classList:{contains:()=>native}},querySelector:s=>s===".console-body"?bankRoot:s===".section-rail"?{clientWidth:28}:null}};
 vm.runInNewContext(page.slice(budgetStart,budgetEnd),bankCtx);
 for(const mode of ["comfort","standard","compact"]){density=mode;for(const w of [390,620,900,1080,1366,1920,3840]){panelWidth=w;docked=false;const before=bankCtx.bankGeometry();docked=true;const after=bankCtx.bankGeometry();assert.equal(after.unit,before.unit);assert.equal(after.capacity,before.capacity>1?before.capacity-1:before.capacity);assert.equal(after.dock,before.capacity>1?"docked":"overlay");assert.ok(Math.abs(after.usable-(after.capacity+1)*after.unit)<.00001);}}
-console.log('Dock reserves one complete channel cell; narrow overlay preserves geometry PASS');
+native=true; panelWidth=568;
+for(const mode of ["comfort","standard","compact"]){
+ density=mode; docked=false;
+ const compact=bankCtx.bankGeometry();
+ assert.equal(compact.capacity,3,'native minimum fits three channels plus MAIN');
+ assert.ok(compact.unit>=130,'strip width never falls below approved Compact');
+}
+console.log('Dock reserves one complete channel cell; native floor fits three + MAIN PASS');
 
 // Source-bound matrix and viewBox contract: actual SVG projection, not rect origin.
 const mapStart=page.indexOf('function wireClientMapper('),mapEnd=page.indexOf('/* One pair of short MAIN-colored stubs',mapStart);

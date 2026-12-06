@@ -1,0 +1,198 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#include "CanonicalMixerProjection.h"
+#include <cstdlib>
+#include <iostream>
+using namespace armix::native_mixer;
+namespace {
+void check(bool condition,const char* description){
+    if(!condition){std::cerr<<description<<'\n';std::exit(1);}
+}
+juce::var ack(juce::var request,bool admitted=false){
+    juce::var result(new juce::DynamicObject());
+    auto* obj=result.getDynamicObject();
+    obj->setProperty("requestId",request.getProperty("requestId",{}));
+    obj->setProperty("status","ACCEPTED");
+    obj->setProperty("revision","6");
+    obj->setProperty("physicalOutputAdmitted",admitted);
+    return result;
+}
+}
+int main(){
+    MixerProjection saved;
+    saved.logicalOnly=true;
+    saved.logicalToken="c782ba3a-a064-43fb-87eb-3cfc96113874";
+    saved.workspace=2;saved.roster=3;saved.revision=5;saved.main=15;
+    for(const auto* operation:{"ADD_FX_REFERENCE","REMOVE_FX_REFERENCE","SET_FX_RACK_BYPASS","SET_FX_SLOT_BYPASS"})
+        saved.ops.add(operation);
+    ChannelView input; input.id=13; input.known=true; input.role="INPUT"; input.rackBypassed=false;
+    input.effects.push_back({"EQ","logical-13-0",false,"eq"});
+    input.effects.push_back({"Compressor","logical-13-1",false,"comp"});
+    ChannelView main=input;main.id=15;main.role="MAIN";main.effects.clear();
+    ChannelView monitor=main;monitor.id=16;monitor.role="MONITOR";
+    saved.channels={input,main,monitor};
+    MixerIntentGate gate;
+    check(!gate.begin(saved,16,"LOAD_INSERT","new",0).isObject(),"MONITOR is not an FX rack");
+    check(!gate.begin(saved,13,"REMOVE_INSERT","old-slot",0,0).isObject(),"captured instance required before removal");
+    check(!gate.begin(saved,13,"LOAD_INSERT","new",0,1).isObject(),"do not overwrite occupied slot");
+    check(!gate.begin(saved,13,"LOAD_INSERT","untrusted\nidentifier",0,2).isObject(),"disallow malformed catalog");
+    auto absent=saved;absent.logicalToken.clear();
+    check(!gate.begin(absent,13,"LOAD_INSERT","new",0,2).isObject(),"no editable authority, no command");
+    auto request=gate.begin(saved,13,"LOAD_INSERT","new",0,2);
+    check(request.getProperty("operation",{})==juce::var("ADD_FX_REFERENCE")&&
+          request.getProperty("workspaceToken",{})==juce::var(saved.logicalToken)&&
+          request.getProperty("baseRevision",{})==juce::var("5")&&
+          request.getProperty("payload",{}).getProperty("catalogId",{})==juce::var("new")&&
+          request.getProperty("deviceEpoch",{}).isVoid(),"same offline envelope as WebView, no PCM authority");
+    check(gate.acceptAck(ack(request,true))&&!gate.pending,"reject any ACK claiming physical outputs");
+    request=gate.begin(saved,13,"LOAD_INSERT","new",1,2);
+    check(gate.acceptAck(ack(request)),"matching add ACK");
+    gate.observe(saved,2);check(gate.pending.has_value(),"old readback never completes");
+    auto next=saved;next.revision=6;
+    next.channels[0].effects.push_back({"Wrong","logical-13-2",false,"wrong"});
+    gate.observe(next,3);check(gate.pending.has_value(),"wrong catalog never completes");
+    next.channels[0].effects.back().catalog="new";
+    gate.observe(next,4);check(!gate.pending&&gate.status=="Accepted","matching ordered rack commits");
+    request=gate.begin(saved,13,"REMOVE_INSERT","logical-13-0",5,0);
+    check(request.getProperty("operation",{})==juce::var("REMOVE_FX_REFERENCE")&&
+          request.getProperty("payload",{}).getProperty("slot",{})==juce::var(0),"remove points at exact reviewed ordinal");
+    check(gate.acceptAck(ack(request)),"matching remove ACK");
+    next=saved;next.revision=6;next.channels[0].effects.erase(next.channels[0].effects.begin());
+    next.channels[0].effects.front().instance="logical-13-0";
+    gate.observe(next,7);check(!gate.pending&&gate.status=="Accepted","remaining catalog survives logical slot rekey");
+    request=gate.begin(saved,13,"FX_SLOT_POWER",true,8,1);
+    check(request.getProperty("operation",{})==juce::var("SET_FX_SLOT_BYPASS")&&
+          request.getProperty("payload",{}).getProperty("enabled",{})==juce::var(true),"slot bypass preserves stored intent");
+    check(gate.acceptAck(ack(request)),"matching slot ACK");
+    next=saved;next.revision=6;next.channels[0].effects[1].bypassed=true;
+    gate.observe(next,9);check(!gate.pending&&gate.status=="Accepted","slot face follows committed readback");
+    request=gate.begin(saved,15,"FX_RACK_POWER",true,10);
+    check(request.getProperty("operation",{})==juce::var("SET_FX_RACK_BYPASS")&&
+          request.getProperty("value",{})==juce::var(true),"MAIN rack takes document-only bypass");
+    check(gate.acceptAck(ack(request)),"matching rack ACK");
+    next=saved;next.revision=6;next.channels[1].rackBypassed=true;
+    next.logicalToken="a-new-workspace";
+    gate.observe(next,12);check(!gate.pending&&gate.status!="Accepted","late ACK cannot settle a different session");
+    check(!gate.beginLogicalTrack(saved,13).isObject(),"create requires canonical operation capability");
+    saved.ops.add("CREATE_CHANNEL");
+    request=gate.beginLogicalTrack(saved,13);
+    check(request.getProperty("operation",{})==juce::var("CREATE_CHANNEL")&&
+          request.getProperty("channelId",{}).isVoid()&&
+          request.getProperty("deviceEpoch",{}).isVoid(),"offline +Audio uses roster authority only");
+    auto created=ack(request);
+    created.getDynamicObject()->setProperty("createdId","24");
+    check(gate.acceptAck(created),"create ACK accepted");
+    next=saved;next.revision=6;
+    gate.observe(next,14);check(gate.pending.has_value(),"creation requires actual accepted readback");
+    auto added=input;added.id=24;added.stereo=true;added.out=saved.main;next.channels.push_back(added);
+    gate.observe(next,15);check(!gate.pending&&gate.status=="Accepted","new stereo track reaches MAIN without PCM");
+    // The same operator command uses live topology, never a logical edit
+    // or an invented device epoch, when the admitted PCM roster is current.
+    auto live=saved;live.admitted=true;live.logicalOnly=false;live.logicalToken.clear();
+    live.epoch=77;
+    check(!gate.beginTrack(live,16).isObject(),"live create requires independently verified roster");
+    live.liveRosterVerified=true;
+    request=gate.beginTrack(live,16);
+    check(request.getProperty("action",{})==juce::var("routingNativeTrackCreate")&&
+          request.getProperty("deviceEpoch",{})==juce::var("77")&&
+          request.getProperty("graphRevision",{})==juce::var("5")&&
+          request.getProperty("rosterRevision",{})==juce::var("3")&&
+          request.getProperty("workspaceToken",{}).isVoid(),"live +Audio uses existing topology owner");
+    auto result=juce::var(new juce::DynamicObject());
+    auto* reply=result.getDynamicObject();
+    reply->setProperty("requestId","other");
+    reply->setProperty("ok",true);
+    reply->setProperty("graphRevision","6");
+    reply->setProperty("createdId","13");
+    check(!gate.acceptAck(result)&&!gate.pending->ack,"ignore other in-flight commands");
+    reply->setProperty("requestId",request.getProperty("requestId",{}));
+    check(gate.acceptAck(result)&&!gate.pending,"do not accept an existing ID as a created track");
+    request=gate.beginTrack(live,18);
+    reply->setProperty("requestId",request.getProperty("requestId",{}));
+    reply->setProperty("createdId","24");
+    next=live;next.revision=6;next.roster=4;next.channels.push_back(added);
+    gate.observe(next,19);check(gate.pending&&!gate.pending->ack,"readback may precede the ACK but cannot settle alone");
+    check(gate.acceptAck(result)&&gate.pending->ack,"matching live ACK arms readback");
+    next.roster=3;
+    gate.observe(next,20);check(gate.pending.has_value(),"live roster must advance");
+    next.roster=4;next.channels.back().out=0;
+    gate.observe(next,21);check(gate.pending.has_value(),"created track must route to MAIN");
+    next.channels.back().out=next.main;
+    gate.observe(next,22);check(!gate.pending&&gate.status=="Accepted","live creation confirmed by accepted stereo MAIN route");
+    request=gate.beginTrack(live,23);
+    next.epoch=78;
+    gate.observe(next,24);check(!gate.pending&&gate.status!="Accepted","device change drops pending request");
+
+    FxEditorIntent editor;
+    check(!editor.begin(absent,13,0,"logical-13-0",15).isObject(),"no FX editor without workspace authority");
+    check(!editor.begin(saved,13,0,"stale",15).isObject(),"stale offline slot cannot open");
+    auto edit=editor.begin(saved,13,0,"logical-13-0",15);
+    check(edit.getProperty("action",{})==juce::var("logicalVendorFxEditor")&&
+          edit.getProperty("workspaceToken",{})==juce::var(saved.logicalToken)&&
+          edit.getProperty("graphRevision",{})==juce::var("5")&&
+          edit.getProperty("deviceEpoch",{})==juce::var("0"),"offline editor uses canonical logical FX envelope");
+    next=saved;next.revision=6;
+    next.channels[0].effects[0].instance="rekeyed";
+    editor.observe(next,16);
+    check(editor.pending.has_value(),"ordinary document revision rekeys logical token without replacing plugin");
+    next.channels[0].effects[0].catalog="different";
+    editor.observe(next,17);check(!editor.pending,"replacement invalidates pending editor display");
+    auto liveEdit=editor.begin(live,13,0,"logical-13-0",18);
+    check(liveEdit.getProperty("action",{})==juce::var("routingFxEditor")&&
+          liveEdit.getProperty("revision",{})==juce::var("5")&&
+          liveEdit.getProperty("workspaceToken",{}).isVoid(),"live editor keeps the existing PCM envelope");
+    saved.ops.add("SET_PROCESSING_FORMAT");saved.channels[0].out=saved.main;
+    check(!gate.begin(saved,15,"SET_PROCESSING_FORMAT","STEREO",25).isObject(),"no M/ST operation on MAIN");
+    check(!gate.begin(saved,13,"SET_PROCESSING_FORMAT","MONO",25).isObject(),"no unchanged format command");
+    request=gate.begin(saved,13,"SET_PROCESSING_FORMAT","STEREO",25);
+    check(request.getProperty("payload",{}).getProperty("format",{})==juce::var("STEREO")&&
+          request.getProperty("workspaceToken",{})==juce::var(saved.logicalToken)&&
+          request.getProperty("deviceEpoch",{}).isVoid(),"offline M/ST edits format only, no PCM");
+    check(gate.acceptAck(ack(request))&&gate.pending.has_value(),"offline ACK alone never changes the face");
+    next=saved;next.revision=6;next.channels[0].stereo=true;
+    next.channels[0].out=0;gate.observe(next,26);check(gate.pending.has_value(),"do not settle M/ST against a different route");
+    next.channels[0].out=saved.main;gate.observe(next,27);
+    check(!gate.pending&&gate.status=="Accepted","offline accepts exact document format and unchanged route");
+
+    live.ops.add("SET_PROCESSING_FORMAT");live.channels[0].out=live.main;
+    request=gate.begin(live,13,"SET_PROCESSING_FORMAT","STEREO",28);
+    const auto patch=request.getProperty("payload",{});
+    check(request.getProperty("operation",{})==juce::var("SET_PROCESSING_FORMAT")&&
+          request.getProperty("deviceEpoch",{})==juce::var("77")&&
+          request.getProperty("baseGraphRevision",{})==juce::var("5")&&
+          patch.getProperty("format",{})==juce::var("STEREO")&&patch.getDynamicObject()->getProperties().size()==1,
+          "live format changes no source, pins, or route payload");
+    reply->setProperty("requestId",request.getProperty("requestId",{}));
+    reply->setProperty("status","ACCEPTED");reply->setProperty("deviceEpoch","77");
+    reply->setProperty("graphRevision","5");reply->setProperty("rosterRevision","3");
+    check(gate.acceptAck(result)&&!gate.pending&&gate.status!="Accepted","stale graph ACK cannot assert a new processing format");
+    request=gate.begin(live,13,"SET_PROCESSING_FORMAT","STEREO",29);
+    reply->setProperty("requestId",request.getProperty("requestId",{}));
+    reply->setProperty("graphRevision","6");reply->setProperty("rosterRevision","4");
+    check(gate.acceptAck(result)&&gate.pending&&gate.pending->ack,"live format ACK arms accepted readback");
+    next=live;next.revision=6;next.roster=4;
+    gate.observe(next,30);check(gate.pending.has_value(),"old M face stays until ST installed");
+    next.channels[0].stereo=true;gate.observe(next,31);
+    check(!gate.pending&&gate.status=="Accepted","format is confirmed by matching live graph");
+    GlobalFxIntent allFx;
+    live.globalFxBypassed=false;
+    check(!allFx.begin(saved,32).isObject(),"global FX is not a logical edit");
+    auto ab=allFx.begin(live,32);
+    check(ab.getProperty("action",{})==juce::var("routingGlobalFxBypass")&&
+          ab.getProperty("deviceEpoch",{})==juce::var("77")&&
+          ab.getProperty("revision",{})==juce::var("5")&&ab.getProperty("value",{})==juce::var(true)&&
+          ab.getProperty("channelId",{}).isVoid(),"A/B command uses the exact admitted graph, no individual FX target");
+    check(!allFx.begin(live,33).isObject(),"duplicate pending A/B is coalesced at the control");
+    reply->setProperty("requestId","another");
+    reply->setProperty("ok",true);reply->setProperty("bypassed",true);
+    check(!allFx.acceptAck(result),"ignore a different A/B request");
+    reply->setProperty("requestId",ab.getProperty("requestId",{}));
+    check(allFx.acceptAck(result)&&allFx.pending&&allFx.pending->acked,"correlated A/B ACK arms accepted readback");
+    allFx.observe(live,34);check(allFx.pending.has_value(),"A/B ACK does not invent installed gate");
+    auto observed=live;observed.globalFxBypassed=true;
+    allFx.observe(observed,35);check(!allFx.pending,"live A/B settles after matching graph readback");
+    ab=allFx.begin(observed,36);
+    check(ab.getProperty("value",{})==juce::var(false),"restore reads actual gate; no slot settings changed");
+    observed.epoch++;
+    allFx.observe(observed,37);check(!allFx.pending,"A/B is invalidated on hardware epoch change");
+    std::cout<<"Native offline FX document intent/readback pass\n";
+}

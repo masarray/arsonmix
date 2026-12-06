@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
+#include "../../src/ArSonFloatingCloseButton.h"
 #include "VocalReverbProcessor.h"
 #include "ReverbSisGraphiteSkin.h"
 #if defined(ARMIX_REVERB_INTER_EMBEDDED)
@@ -228,17 +229,13 @@ public:
                 g.setColour(juce::Colour(0xff9cdbe7));
                 g.drawRoundedRectangle(r.reduced(1.f),3.f,1.f);
             }
-        } else if(id=="armix.reverb.power"||id=="armix.reverb.close") {
+        } else if(id=="armix.reverb.power") {
             // Match the authoritative /preview/ mixer-contextual-buttons.css
             // .armix-builtin-fx-power / -close, not a Reverb-specific theme.
             const auto r=rect.reduced(.6f);
             const auto state=b.getProperties().getWithDefault("armixFxState","unknown").toString();
             juce::uint32 top=0xff3a4751,bottom=0xff2b3941,border=0xff4b5d66;
-            if(id.endsWith("close")) {
-                top=down?0xffef3e50: hover?0xff633840:0xff3e5866;
-                bottom=down?0xffc52d40: hover?0xff48292f:0xff293e4b;
-                border=down?0xffee8b93: hover?0xffb27078:0xff607d8c;
-            } else if(state=="on") {
+            if(state=="on") {
                 top=0xff335c51;bottom=0xff204539;border=0xff428969;
             } else if(state=="off") {
                 top=0xff533b42;bottom=0xff3a3039;border=0xff83525a;
@@ -311,21 +308,6 @@ public:
                 juce::PathStrokeType::curved,juce::PathStrokeType::rounded),
                 juce::AffineTransform::scale(20.f/24.f)
                     .translated((b.getWidth()-20.f)*.5f,(b.getHeight()-20.f)*.5f));
-            return;
-        }
-        if(id=="armix.reverb.close") {
-            // Exact CSS / GEQ31 Close SVG, rendered at the approved 22px.
-            juce::Path x;
-            x.startNewSubPath(6.4f,19.f);
-            x.lineTo(5.f,17.6f);x.lineTo(10.6f,12.f);
-            x.lineTo(5.f,6.4f);x.lineTo(6.4f,5.f);
-            x.lineTo(12.f,10.6f);x.lineTo(17.6f,5.f);
-            x.lineTo(19.f,6.4f);x.lineTo(13.4f,12.f);
-            x.lineTo(19.f,17.6f);x.lineTo(17.6f,19.f);
-            x.lineTo(12.f,13.4f);x.closeSubPath();
-            g.setColour(juce::Colour(0xfff4f8fa));
-            g.fillPath(x,juce::AffineTransform::scale(22.f/24.f)
-                .translated((b.getWidth()-22.f)*.5f,(b.getHeight()-22.f)*.5f));
             return;
         }
         if(id=="armix.reverb.power") {
@@ -457,9 +439,6 @@ public:
         };
         addAndMakeVisible(power_);
         close_.setComponentID("armix.reverb.close");
-        close_.setButtonText({});
-        close_.setTitle("Close Reverb-Sis");
-        close_.setLookAndFeel(&dial_);
         close_.setTooltip("Close Reverb-Sis");
         close_.onClick=[this] {
             if(auto* window=findParentComponentOfClass<juce::DocumentWindow>())
@@ -638,7 +617,6 @@ public:
         preset_.setLookAndFeel(nullptr);
         algorithm_.setLookAndFeel(nullptr);
         power_.setLookAndFeel(nullptr);
-        close_.setLookAndFeel(nullptr);
         save_.setLookAndFeel(nullptr);
     }
 
@@ -745,8 +723,9 @@ public:
         using F=reverb_ui::FaceplateLayout;
         title_.setBounds(47,57,247,25);
         const int top=F::chromeCentreY-F::chromeSize/2;
-        close_.setBounds(getWidth()-F::chromeRight-F::chromeSize,top,F::chromeSize,F::chromeSize);
-        power_.setBounds(close_.getX()-F::chromeGap-F::chromeSize,top,F::chromeSize,F::chromeSize);
+        constexpr auto closeSize=armix::ui::FloatingCloseButton::extent;
+        close_.setBounds(getWidth()-F::chromeRight-closeSize,F::chromeCentreY-closeSize/2,closeSize,closeSize);
+        power_.setBounds(getWidth()-F::chromeRight-2*F::chromeSize-F::chromeGap,top,F::chromeSize,F::chromeSize);
         save_.setBounds(power_.getX()-F::chromeGap-F::chromeSize,top,F::chromeSize,F::chromeSize);
         preset_.setBounds(424,13,272,32);
         prev_.setBounds(383,15,28,28);
@@ -965,7 +944,8 @@ private:
     reverb_ui::DialLook dial_;
     juce::Label title_;
     juce::ComboBox preset_,algorithm_;
-    juce::TextButton prev_,next_,power_,close_,save_;
+    juce::TextButton prev_,next_,power_,save_;
+    armix::ui::FloatingCloseButton close_{"Close Reverb-Sis"};
     std::vector<UserPresetEntry> userPresets_;
     juce::String selectedUserId_;
     std::function<std::vector<UserPresetEntry>()> listUserPresets_;

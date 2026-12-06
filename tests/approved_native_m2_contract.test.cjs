@@ -1673,7 +1673,11 @@ test("native G0 preserves verified first-sound M4 route without claiming Channel
   const nativeMain=read("src/Main.cpp");
   // The MIDI observer consumes the same accepted status, never a second
   // engine status call. The existing late native snapshot remains mandatory.
-  assert.match(nativeMain,/if \(consoleSubscribed_\)[\s\S]*?const auto snapshot=approvedNativeSnapshot\(state\);\s*if\(midi_\.active\(\)\)midi_\.observe\(snapshot,engine_,midiActionOptions\(\)\);\s*browser_\.emitEventIfBrowserIsVisible\("arMixConsoleSnapshot",snapshot\);/);
+  assert.match(nativeMain,/if \(consoleSubscribed_\)[\s\S]*?const auto snapshot=approvedNativeSnapshot\(state\);[\s\S]*?if\(midi_\.active\(\)\)midi_\.observe\(snapshot,engine_,midiActionOptions\(\)\);\s*browser_\.emitEventIfBrowserIsVisible\("arMixConsoleSnapshot",snapshot\);/);
+  const statusPublisher=nativeMain.slice(nativeMain.lastIndexOf("if (consoleSubscribed_)"),nativeMain.lastIndexOf("if (consoleSubscribed_)")+1800);
+  assert.equal((statusPublisher.match(/approvedNativeSnapshot\(state\)/g)||[]).length,1);
+  assert.ok(statusPublisher.indexOf("sonkuPassiveSnapshot_=snapshot;")>=0 && statusPublisher.indexOf("sonkuPassiveSnapshot_=snapshot;")<statusPublisher.indexOf("midi_.observe(snapshot"));
+  assert.equal((statusPublisher.match(/"arMixConsoleSnapshot"/g)||[]).length,1);
   const nativeBridge=read("web/approved-native-bridge.js");
   assert.match(nativeBridge,/const legacy=\(\)=>hardware\?\.raw\?\.legacyM4/);
   assert.match(read("src/ApprovedConsoleNativeTransportV6.h"),
@@ -4185,7 +4189,11 @@ test("O2 independent per-track external ASIO transactions and clear rejected ACK
 test("O2 SOURCE ONLY confirmed ASIO EXTERNAL OUT auto-arms without a second Monitor click",()=>{
  const native=read("src/Main.cpp"),engine=read("src/LiveAudioEngine.h");
  const routing=read("src/LiveDryRoutingLab.h");
- const start=native.indexOf('if(action=="routingExternalOutput")');
+ // Anchor the actual mutating handler, not the earlier BUSY receipt router.
+ const start=native.indexOf('if(action=="routingExternalOutput") {');
+ assert.equal(native.indexOf('if(action=="routingExternalOutput") {',start+1),-1,"one mutating EXT handler");
+ const busyReceipt=native.indexOf('if(action=="routingExternalOutput")publishPhysicalPatchAck(receipt.event,receipt.payload);');
+ if(busyReceipt>=0)assert.ok(busyReceipt<start,"busy receipt remains separate from physical mutation");
  const end=native.indexOf('if(action=="routingChannelPatch")',start);
  assert.ok(start>=0&&end>start,"real native external-output action is present");
  const control=native.slice(start,end);
@@ -7796,19 +7804,32 @@ test("RTR closes affected inline FX editors before rack mutation",()=>{
 });
 
 
-test("RTR live New Project requires verified archive before native replacement",()=>{
+test("RTR live New Project keeps audio active and requires verified archive before replacement",()=>{
  const m=read("src/Main.cpp"),w=read("src/NativeMixerSessionSaveWorker.h"),b=read("web/approved-native-bridge.js");
  const reset=m.slice(m.indexOf("void createLiveSession("),m.indexOf("void createOfflineSession("));
+ const preflight=m.slice(m.indexOf("void awaitLiveNewSessionFx("),m.indexOf("void createLiveSession("));
+ assert.match(preflight,/RUNTIME_VST3_STATE_PENDING[\s\S]*?Timer::callAfterDelay/);
+ assert.match(preflight,/workspaceGeneration_!=workspace/);
+ assert.match(preflight,/monotonicMilliseconds\(\)>=deadline/);
+ assert.doesNotMatch(preflight,/setMonitorEnabled|setOutputHoldReason|disconnectSecondaryOutput|playerStop/);
+ assert.match(reset,/awaitLiveNewSessionFx\(args,workspace,[^;]*[\s\S]*?archiveLiveNewSession/);
+ assert.match(reset,/save\([\s\S]*?awaitLiveNewSessionFx\(args,workspace,[\s\S]*?captureNativeMixerSession\(current,currentStates,false,true,true\)/);
+ const swap=reset.indexOf("startBlankWorkspaceWithVerifiedMain(");
+ assert.ok(swap>0&&swap<reset.indexOf("closeAllPluginEditors()")&&swap<reset.indexOf("engine_.playerStop("));
+ const lease=m.slice(m.indexOf("bool liveNewSessionLeaseMatches("),m.indexOf("void rejectLiveNewSession("));
+ assert.match(lease,/engine_\.nativeTopologyMatches\(epoch,graph,roster\)/);
+ assert.doesNotMatch(lease,/approvedNativeSnapshot|getCurrentAudioDevice|Thread::sleep/);
  assert.match(reset,/liveNewSessionLeaseMatches\(args\)/);
- assert.ok(reset.indexOf("mixerSessionWorker_.save(")<reset.indexOf("restoreNativeMixerSession("));
+ assert.ok(reset.indexOf("mixerSessionWorker_.save(")<swap);
  assert.match(reset,/Codec::encode\(current\)!=expected/);
- assert.match(reset,/setMonitorEnabled\(false\)/);
- assert.doesNotMatch(reset,/setMonitorEnabled\(true\)/);
+ assert.doesNotMatch(reset,/setMonitorEnabled|setOutputHoldReason|disconnectSecondaryOutput/);
+ assert.match(read("src/LiveAudioEngine.h"),/monitoring&&!keepVerifiedMain\)setOutputMuted\(true\)/);
+ assert.match(read("src/LiveDryRoutingLab.h"),/matchesNativeMixerOutputs\(document.outputs\)[\s\S]*?commitSilentWorkspace/);
  assert.match(w,/verifyExportArchive_/);
  assert.match(w,/Session archive readback mismatch/);
  assert.match(b,/action:"nativeMixerNewLive",confirmed:true/);
+ assert.match(b,/New mixer ready · previous project archived/);
 });
-
 
 test("M3 MONITOR timing requires admitted physical pairs, disarm and observed revision",()=>{
   const raw=gmv20AcceptedGraph();
@@ -8520,16 +8541,30 @@ test("no stock JUCE device selector survives in the production host",()=>{
 
 test("startup recovery and update use branded non-modal native notice, not stock JUCE",()=>{
  const host=read("src/Main.cpp");
+ const floatingChrome=read("src/ArSonFloatingCloseButton.h");
+ const mixerChrome=read("src/ArSonWindowChrome.h");
+ assert.match(host,/#include "ArSonFloatingCloseButton\.h"/);
+ assert.match(host,/#include "ArSonWindowChrome\.h"/);
+ assert.match(floatingChrome,/class FloatingCaptionLookAndFeel : public juce::LookAndFeel_V4[\s\S]*?createDocumentWindowButton\(int kind\) override[\s\S]*?if\(kind==juce::DocumentWindow::closeButton\)return new FloatingCloseButton;/);
+ assert.match(mixerChrome,/class MixerCaptionLookAndFeel final[\s\S]*?createDocumentWindowButton \(int kind\) override[\s\S]*?return new MixerCaptionButton \(kind\);/);
+ assert.match(host,/armix::ui::MixerCaptionLookAndFeel mixerCaption_;/);
+ assert.match(host,/setLookAndFeel\s*\(&mixerCaption_\);/);
+ const assertNoticeCaption=(notice)=>{
+  assert.match(notice,/armix::ui::FloatingCaptionLookAndFeel caption_;/);
+  assert.match(notice,/setLookAndFeel\(&caption_\);/);
+  assert.match(notice,/setLookAndFeel\(nullptr\);/);
+  assert.match(notice,/ArSonNoticeButton/);
+ };
  assert.doesNotMatch(host,/juce::NativeMessageBox::showAsync|juce::AlertWindow/);
  const recovery=host.slice(host.indexOf("class ArSonRecoveryNotice"),host.indexOf("class Browser final"));
- assert.match(recovery,/MixerCaptionLookAndFeel/);assert.match(recovery,/ArSonNoticeButton/);
+ assertNoticeCaption(recovery);
  assert.match(recovery,/clearContentComponent\(\)/);assert.match(recovery,/MessageManager::callAsync/);
  assert.match(recovery,/if\(accepted\)juce::URL/);
  const archive=host.slice(host.indexOf('if(commandLine.trim()=="--archive-mixer-session"'),host.indexOf("// Paint the approved dark native splash"));
  assert.match(archive,/if\(!accepted\)\{systemRequestedQuit\(\);return;\}/);
  assert.match(archive,/quarantineForStartupRecovery/);
  const update=host.slice(host.indexOf("class ArSonMixUpdateNotice"),host.indexOf("class ConsoleApp"));
- assert.match(update,/MixerCaptionLookAndFeel/);assert.match(update,/ArSonNoticeButton/);
+ assertNoticeCaption(update);
  assert.match(update,/onAccept_ && onAccept_\(\)/);
 });
 
@@ -8978,7 +9013,7 @@ test("Catalog transaction rejection is terminal, retryable and preserves real sc
  assert.match(helper,/emitFxAddResult\(static_cast<int>\(args\.getProperty\("requestId",0\)\)/);
  assert.match(helper,/if\(!catalog_\.busy\(\)\)\{[\s\S]*?setProperty\("rejected",true\)/);
  assert.match(helper,/emitEventIfBrowserIsVisible\("arMixScanProgress",progress\)/);
- assert.match(helper,/action=="removeScanFolder"\|\|action=="setSystemScanFolderEnabled"\|\|\s*action=="restoreScanFolders"\|\|action=="setPluginFavorite"[\s\S]*?emitCatalog\(\)/);
+ assert.match(helper,/action=="removeScanFolder"\|\|action=="setSystemScanFolderEnabled"\|\|\s*action=="restoreScanFolders"\|\|action=="setPluginFavorite"\|\|action=="setPluginListed"[\s\S]*?emitCatalog\(\)/);
  assert.doesNotMatch(helper,/scanDefaults\(|tryBegin\(|setFavorite\(|removeDirectory\(|chooseImport\(/);
  const busy=native.slice(native.indexOf('if(deviceApply_.busy() && action!="audioDeviceApply" && !outputIntent)'),native.indexOf('// Graph/epoch checks also reject stale deferred recovery.'));
  assert.match(busy,/else if\(rejectPluginCatalogAction\(action,args,/);
@@ -9154,6 +9189,30 @@ test("live same-revision physical source ACK needs exact callback ticket and pin
  assert.equal(stripVM.sourceAckResult({...p,choice:{mode:"PLAYER"}},ack,"CHANNEL_ID"),"REJECTED");
 });
 
+
+test("live Unassign uses exact same-revision NONE receipt without a retained pin",()=>{
+ const p={requestId:"source-native-100",id:"9",epoch:"8",beforeRevision:"7",
+  choice:{label:"None",mode:"NONE",left:-1,right:-1},acked:false};
+ const ack={requestId:p.requestId,channelId:p.id,ok:true,graphRevision:"7",sourceSwitchTicket:"4"};
+ const step=stripVM.sourceQueueAckTransition({authority:"CHANNEL_ID",pending:p,ack});
+ assert.equal(step.kind,"ACKED");
+ const source={sourceFormat:"NONE",requestedSwitchTicket:"4"};
+ const channel={id:"9",role:"INPUT",source};
+ const view={admitted:true,device:{epoch:"8"},graph:{revision:"7",channels:[channel]}};
+ const settle=()=>stripVM.sourceReadbackSettlement(step.pending,view);
+ assert.equal(settle(),"ASSIGNED","control settlement must not block once exact detach is accepted");
+ source.appliedSwitchTicket="3";
+ assert.equal(settle(),"ASSIGNED");
+ source.appliedSwitchTicket="4";
+ assert.equal(settle(),"CONFIRMED");
+ source.portId="in:1";
+ assert.equal(settle(),"PENDING","a pin still assigned cannot settle Unassign");
+ delete source.portId;
+ source.requestedSwitchTicket="5";
+ assert.equal(settle(),"PENDING","old callback ticket cannot confirm a different request");
+ delete channel.source;
+ assert.equal(settle(),"PENDING","old unticketed NONE is not a receipt");
+});
 
 test("LIVE-OPS scalar ACK may settle across unrelated graph publication only with exact entity proof",()=>{
  const base=acceptedFixture();base.workspaceGeneration="19";
@@ -9504,8 +9563,13 @@ test("Show confirmations are correlated and bounded; worker completion waits for
    assert.ok(end>start);
    const block=native.slice(start,end);
    assert.match(block,/const auto requestId=args.getProperty\("requestId",\{\}\)/);
-   assert.equal((block.match(/setProperty\("requestId",requestId\)/g)||[]).length,2);
+   assert.match(block,new RegExp('rejectNativeShowReceipt\\("arMixNativeShow'+action+'Ack",requestId,'));
+   assert.match(block,/setProperty\("requestId",requestId\)/);
  }
+ const receipt=native.slice(native.indexOf('void publishNativeShowReceipt'),native.indexOf('// ChannelId Show uses'));
+ assert.match(receipt,/nativeMixerHost_->showReceipt\(event,ack\)[\s\S]*?if\(browser_\.loaded\)/,
+   'native Show receipts do not depend on allocating WebView first');
+ assert.match(receipt,/rejectNativeShowReceipt[\s\S]*?setProperty\("requestId",id\)/);
  assert.match(worker,/if\(isThreadRunning\(\)\) \{\s*juce::Timer::callAfterDelay\(1,/);
  assert.match(worker,/if\(done\)done\(std::move\(\*delivered\)\)/);
  assert.match(bridge,/showPending!==null\|\|hardware\?\.raw\?\.nativeShowBusy===true/);
@@ -9577,11 +9641,23 @@ test("SonKu preset stays stable through live speaker SET/ACK readback, but fails
  assert.equal(writes,0);assert.equal(picker.value,"music");assert.equal(picker.disabled,false);
  state.drag=null;state.renderPresetPicker({renderMode:9});
  assert.equal(picker.value,"CUSTOM");assert.equal(writes,1);
- const beforeTransport=writes;
  state.pending={holdOrbitPhase:true};state.renderPresetPicker({renderMode:9});
- assert.equal(picker.disabled,false);assert.equal(writes,beforeTransport);
- // Ordinary transport holds the command admission fence, not the visual
- // availability. Only timeout recovery actually disables the selector.
+ assert.equal(picker.disabled,false,"transport hold must not flicker the preset control");assert.equal(writes,1);
+ const listeners={};state.root={addEventListener:(type,fn,opts)=>{assert.equal(opts.capture,true);listeners[type]=fn;}};
+ const fenceStart=source.indexOf('for(const type of ["pointerdown","pointermove","pointerup","click","dblclick","keydown","keyup","wheel","input"])');
+ const fenceEnd=source.indexOf('$("skPreset").addEventListener("change"',fenceStart);
+ assert.ok(fenceStart>=0&&fenceEnd>fenceStart,"capture admission fence present");
+ vm.runInNewContext(source.slice(fenceStart,fenceEnd),state);
+ function attempt(type,key="",inside=true){
+  let blocked=false,prevented=false;
+  listeners[type]({type,key,target:{closest:()=>inside},cancelable:true,preventDefault:()=>{prevented=true;},stopImmediatePropagation:()=>{blocked=true;}});
+  return blocked&&prevented;
+ }
+ for(const type of Object.keys(listeners))assert.equal(attempt(type),true,"hold blocks "+type);
+ assert.equal(Object.keys(listeners).length,9);
+ assert.equal(attempt("keydown","Tab"),false);assert.equal(attempt("click","",false),false);
+ state.pending=null;assert.equal(attempt("click"),false);
+ assert.match(source,/!presetAvailable\(draft\)\|\|!preset\|\|pending\?\.holdOrbitPhase/);
  state.pending={timedOut:true};state.renderPresetPicker({renderMode:9});
  assert.equal(picker.disabled,true);
  state.pending=null;state.renderPresetPicker({renderMode:9});

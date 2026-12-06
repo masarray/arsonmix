@@ -248,6 +248,81 @@ int main() {
     }
 #endif
 
+    {
+        auto second=slot;second.id="second-slot";second.slot=1;second.insertId="another";
+        auto mixed=rack;mixed.vk=slot.vk;
+        assert(armix::hotkey::canShareChord(slot,second));
+        assert(!armix::hotkey::canShareChord(slot,mixed)); // same rack includes the insert
+        auto d=second;d.insertId=slot.insertId;assert(!armix::hotkey::canShareChord(slot,d));
+        d=second;d.operation="SET_MUTE";assert(!armix::hotkey::canShareChord(slot,d));
+        const std::vector<Mapping> shared{slot,second};
+        const auto rows=Registry::encodeRows(shared);
+        assert(rows.primary.size()==1&&rows.shared.size()==1);
+        std::vector<Mapping> read;
+        assert(Registry::decodeRows(juce::var(rows.primary),{},128,read)&&read.size()==1);
+        assert(Registry::decodeRows(juce::var(rows.primary),juce::var(rows.shared),128,read)&&
+               read.size()==2&&read.back().insertId==second.insertId);
+        const auto home=temp.getChildFile("shared");
+        {
+            Registry grouped(home);
+            assert(grouped.activateSession(session,&shared).isEmpty());
+            const std::vector<Mapping> rejected{slot,mixed};
+            assert(grouped.activateSession(session,&rejected)=="DUPLICATE_IMPORTED_HOTKEY");
+            assert(grouped.sessionEntries().size()==2);
+        }
+#if defined(_WIN32)
+        // Exercise the actual Save/upsert path (not just imported .smix).
+        const auto savedHome=temp.getChildFile("shared-through-save");
+        {
+            Registry saving(savedHome);
+            assert(saving.activateSession(session).isEmpty());
+            assert(saving.upsert(slot).isEmpty());
+            assert(saving.upsert(second).isEmpty());
+            assert(saving.upsert(mixed)=="HOTKEY_ALREADY_MAPPED");
+        }
+        {
+            Registry reopened(savedHome);
+            assert(reopened.activateSession(session).isEmpty());
+            assert(reopened.sessionEntries().size()==2);
+        }
+#endif
+        Registry grouped(home);
+        assert(grouped.activateSession(session).isEmpty());
+        assert(grouped.sessionEntries().size()==2);
+#if defined(_WIN32)
+        const auto window=::CreateWindowExW(0,L"STATIC",L"ArSonMixHotkeyGroup",
+            WS_POPUP,0,0,1,1,nullptr,nullptr,::GetModuleHandleW(nullptr),nullptr);
+        assert(window!=nullptr);
+        grouped.attach(window);
+        int singles=0,transitions=0,reads=0;
+        grouped.setHandler([&](const Mapping&){++singles;});
+        grouped.setGroupHandler([&](std::span<const Mapping> members){
+            assert(members.size()==2&&members.front().id==slot.id&&members.back().id==second.id);
+            ++transitions;
+        });
+        bool down=false;
+        const auto readKey=[&](int key){assert(key==slot.vk);++reads;return down;};
+        grouped.pollKeys(slot.modifiers,readKey);
+        down=true;grouped.pollKeys(slot.modifiers,readKey);
+        grouped.pollKeys(slot.modifiers,readKey);
+        assert(singles==0&&transitions==1&&reads==3);
+        grouped.setCaptureMode(true);
+        grouped.pollKeys(slot.modifiers,readKey);
+        grouped.setCaptureMode(false);
+        grouped.pollKeys(slot.modifiers,readKey); // held when resumed
+        assert(transitions==1&&reads==4);
+        down=false;grouped.pollKeys(slot.modifiers,readKey);
+        down=true;grouped.pollKeys(slot.modifiers,readKey);
+        assert(transitions==2);
+        assert(grouped.remove(second.id).isEmpty());
+        grouped.pollKeys(slot.modifiers,readKey); // no trigger after a rebind
+        down=false;grouped.pollKeys(slot.modifiers,readKey);
+        down=true;grouped.pollKeys(slot.modifiers,readKey);
+        assert(transitions==2&&singles==1);
+        grouped.detach();::DestroyWindow(window);
+#endif
+    }
+
     // MV-13: native command construction is independent of ConsoleWindow,
     // registered chords and any extra audio/graph owner.
     using Planner=armix::hotkey::NativeHotkeyCommandPlan;
@@ -345,6 +420,24 @@ int main() {
     assert(power.request.getProperty("slot",-1)==juce::var(2));
     assert(power.request.getProperty("insertId","").toString()=="original-instance");
     assert(!static_cast<bool>(power.request.getProperty("value",{})));
+    {
+        Mapping second=largeSlot;second.id="paired";second.slot=7;second.insertId="other-0";
+        std::vector<Mapping> group{largeSlot,second};
+        auto groupPlan=Planner::dispatchFxGroup(group,accepted,session);
+        assert(groupPlan&&groupPlan.bypass&&groupPlan.targets.size()==2);
+        assert(groupPlan.epoch==18446744073709551610ULL&&groupPlan.revision==9007199254740995ULL);
+        assert(groupPlan.targets[0].channel.value==18446744073709551615ULL);
+        assert(groupPlan.targets[1].slot==0); // stale positional hint cannot retarget
+        inserts.getReference(0).getDynamicObject()->setProperty("bypassed",true);
+        groupPlan=Planner::dispatchFxGroup(group,accepted,session);
+        assert(groupPlan&&!groupPlan.bypass);
+        inserts.getReference(0).getDynamicObject()->setProperty("bypassed",false);
+        assert(!Planner::dispatchFxGroup(group,accepted,"prior-session"));
+        group[1].insertId="replaced";
+        assert(!Planner::dispatchFxGroup(group,accepted,session));
+        group[1]=largeRack;group[1].vk=largeSlot.vk;
+        assert(!Planner::dispatchFxGroup(group,accepted,session));
+    }
     Mapping staleSlot=largeSlot;staleSlot.insertId="reordered-different-instance";
     assert(Planner::registrationError(Registry::encode(staleSlot),accepted)==
            "HOTKEY_FX_INSTANCE_NOT_ADMITTED");

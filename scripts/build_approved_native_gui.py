@@ -288,7 +288,7 @@ NATIVE_EVENT_HOOKS = (
      "  pluginCatalog=rows.filter(x=>x&&typeof x.id==='string'&&typeof x.name==='string').map(x=>({\n"
      "   id:x.id,name:x.name,vendor:x.vendor||'Unknown',category:x.category||'Utility',\n"
      "   format:x.format==='Native'?'Native':'VST3',status:'ready',latencySamples:null,\n"
-     "   favorite:!!x.favorite,hidden:false}));\n"
+     "   favorite:!!x.favorite,hidden:x.format!=='Native'&&x.hidden===true}));\n"
      "  const label=document.querySelector('.plugin-disclaimer');\n"
      "  if(label)label.textContent='Native EQ/Compressor/Harmony ready · external VST3 require verified scan';\n"
      "  renderPluginCatalog();renderFastPicker();return pluginCatalog.length;\n"
@@ -340,6 +340,12 @@ NATIVE_EVENT_HOOKS += (
 
 
 
+# Native catalogue wording is an exact reversible edit, never a Pages patch.
+NATIVE_EVENT_HOOKS += (
+    ('<option value="hidden">Hidden</option>', '<option value="hidden">Removed VST3</option>'),
+    ("(p.hidden?'Show':'Hide')", "(p.hidden?'Restore to list':'Remove from list')"),
+)
+
 def native_html(approved: str | None = None) -> str:
     original = accepted_pages_html() if approved is None else approved
     newline = "\r\n" if "\r\n" in original else "\n"
@@ -387,8 +393,8 @@ def floating_fx_html() -> str:
 html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;
  background:#101921;color:#e5f6fc}
 #fxWindowStatus{position:fixed;left:20px;top:20px;font:12px sans-serif;color:#8fcfe1}
-#fxWindowAbort{position:fixed;right:10px;top:7px;border:0;border-radius:3px;
- background:#273d49;color:#dcf2fc;cursor:pointer;font:16px sans-serif}
+#fxWindowBody #fxWindowAbort{position:fixed!important;right:10px;top:7px}
+#fxWindowBody #fxWindowAbort[hidden]{display:none!important}
 /* Popup HWND itself moves beyond the mixer; DO NOT drag a second fake
    window inside the child WebView's clipped compositing rectangle. */
 body :is(#mxNativePeq,#mxNativeComp,#mxNativeDucker,#mxNativeGeq31,#mxNativeHarmony,
@@ -399,8 +405,8 @@ body :is(#mxNativePeq,#mxNativeComp,#mxNativeDucker,#mxNativeGeq31,#mxNativeHarm
 <script defer src="assets/mixer-builtin-fx-preset-bar.js"></script>
 <script defer src="assets/approved-floating-fx-bridge.js"></script>
 </head><body id="fxWindowBody"><output id="fxWindowStatus" role="status">Loading owned FX editor…</output>
-<button id="fxWindowAbort" type="button" aria-label="Close unavailable FX editor"
- aria-description="Close FX editor">×</button></body></html>
+<button id="fxWindowAbort" class="armix-floating-close" type="button"
+ aria-label="Close unavailable FX editor"></button></body></html>
 """
 
 

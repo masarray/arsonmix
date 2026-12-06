@@ -187,7 +187,8 @@
       if(input?ch.role!=="INPUT":!["INPUT","GROUP","FX_RETURN"].includes(ch.role))continue;
       if(input){
         const src=ch.source;
-        const choice=!src?choices[0]:src.bindingState==="NEEDS_REMAP"?null:
+        const clear=src?.sourceFormat==="NONE"&&src.portId===undefined&&src.portIdRight===undefined;
+        const choice=!src||clear?choices[0]:src.bindingState==="NEEDS_REMAP"?null:
           choices.find(x=>x.mode===src.sourceFormat&&src.portId==="in:"+x.left&&
             (x.mode==="MONO"?src.portIdRight===undefined:src.portIdRight==="in:"+x.right));
         const logical=snapshot.raw?.logicalInputRegistry;

@@ -1,0 +1,291 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#pragma once
+#include "MixerHardwareArtwork.h"
+#include "MixerLayoutModel.h"
+#include <array>
+#include <functional>
+
+namespace armix::native_mixer {
+// Message-thread presentation of a single *accepted* channel or EdgeId context.
+// Host validates identity/epoch and ACK + snapshot before invoking setAccepted.
+// No session mutation or audio thread access in this component.
+struct FaderProjection {
+    std::uint64_t channel=0, edge=0;
+    float db=-60, meterLeft=-60, meterRight=-60;
+    bool stereo=false, main=false, available=false, clip=false, readable=false;
+    juce::Colour accent{0xff72bbcc};
+    std::uint64_t meterEpoch=0,meterWorkspace=0;
+};
+struct FaderIntent {
+    std::uint64_t channel,edge;
+    float db;
+    bool final;
+};
+class NativeFaderPanel final : public juce::Component {
+public:
+    explicit NativeFaderPanel(const HardwareArtwork& resources):art(resources) {
+        setWantsKeyboardFocus(true);
+        setTitle("Channel fader");
+        setOpaque(true);
+    }
+    // Rebinding cancels the previous gesture. Meter-only updates do not cancel it.
+    void setAccepted(FaderProjection next,double now=juce::Time::getMillisecondCounterHiRes()) {
+        const bool wasDragging=dragging;
+        if(next.channel==0)next.available=false;
+        if(!std::isfinite(next.meterLeft))next.meterLeft=-60;
+        if(!std::isfinite(next.meterRight))next.meterRight=-60;
+        next.meterLeft=std::clamp(next.meterLeft,-60.0f,0.0f);
+        next.meterRight=std::clamp(next.meterRight,-60.0f,0.0f);
+        if(next.channel!=state.channel||next.edge!=state.edge||next.main!=state.main||!next.available)
+            cancelGesture();
+        if(!std::isfinite(next.db)) {next.db=-60;next.available=false;cancelGesture();}
+        next.db=std::clamp(next.db,-60.0f,next.edge?6.0f:12.0f);
+        const auto old=state;
+        const bool resetMeter=old.channel!=next.channel||old.stereo!=next.stereo||old.main!=next.main||
+            old.meterEpoch!=next.meterEpoch||old.meterWorkspace!=next.meterWorkspace;
+        const bool staticChange=old.main!=next.main||old.stereo!=next.stereo||old.accent!=next.accent||old.edge!=next.edge;
+        state=next;
+        const bool meterChanged=updateMeters(now,resetMeter);
+        if(staticChange){invalidateDeck();repaint();}
+        else {
+            if(old.db!=state.db||old.available!=state.available||old.readable!=state.readable||(wasDragging&&!dragging)){repaint(faderDirty());repaint(0,0,getWidth(),43);}
+            if(meterChanged)repaint(meterDirty());
+            if(old.clip!=state.clip) repaint(getWidth()-30,12,24,21);
+        }
+    }
+    std::function<void(FaderIntent)> onIntent;
+    // Called from the existing message-thread refresh. With settled LEDs
+    // there is no work; no reprojection, state reads or repaint at idle.
+    void advanceMeterHold(){
+        if(meters[0].held==meters[0].live&&meters[1].held==meters[1].live)return;
+        if(updateMeters(juce::Time::getMillisecondCounterHiRes(),false))repaint(meterDirty());
+    }
+    void resized() override {
+        cancelGesture();invalidateDeck();
+        if(rowsForMeter()!=meterRows){updateMeters(juce::Time::getMillisecondCounterHiRes(),true);repaint(meterDirty());}
+    }
+    void focusLost(FocusChangeType) override {cancelGesture();repaint(faderDirty());repaint(0,0,getWidth(),43);}
+    void visibilityChanged() override {if(!isShowing())cancelGesture();}
+    void paint(juce::Graphics& g) override {
+        // Rebuild only on geometry/material/context changes, never on telemetry.
+        if(!deck.isValid()) buildDeck();
+        g.setOpacity(1.0f);
+        if(deck.isValid())g.drawImageAt(deck,0,0);
+        else g.fillAll(juce::Colour(0xff282b2e));
+        const auto b=travel();
+        if(b.getHeight()<=0||getWidth()<100||getHeight()<130)return;
+        const float shown=dragging?draft:state.db;
+        const float y=b.getY()+b.getHeight()*(1-faderPercent(shown,state.edge!=0)/100);
+        g.setColour(state.accent.withAlpha(0.47f));
+        g.fillRect(juce::Rectangle<float>(b.getCentreX()-1.5f,y,3,b.getBottom()-y));
+        g.setOpacity(1.0f);
+        art.drawImage(g,art.cap(state.main),{b.getCentreX()-13.5f,y-27,27,54});
+        g.setColour(state.available?(state.main?juce::Colour(0xffddc1a1):juce::Colour(0xff79d3e3)):juce::Colour(0xff7c8589));
+        g.setFont(juce::FontOptions(15.f));
+        g.drawText((state.available||state.readable)?juce::String(shown,1)+" dB":"-- dB",5,6,getWidth()-35,31,juce::Justification::centred);
+        g.setColour(state.clip?juce::Colour(0xffd54b42):juce::Colour(0xff57332e));
+        g.drawRect(getWidth()-30,12,24,21,1);
+        g.setFont(juce::FontOptions(9.0f));
+        g.drawText("CLIP",getWidth()-30,12,24,21,juce::Justification::centred);
+        drawMeter(g,0);
+        if(state.stereo)drawMeter(g,1);
+        if(hasKeyboardFocus(true)){g.setColour(juce::Colour(0xff9eddec));g.drawRect(getLocalBounds().reduced(1),1);}
+    }
+    void mouseDown(const juce::MouseEvent& e) override {
+        if(!state.available||!state.channel||!e.mods.isLeftButtonDown()||!travel().expanded(8,27).contains(e.position))return;
+        dragging=true;latched=false;draft=state.db;grabKeyboardFocus();
+        updateDraft(e,false);
+    }
+    void mouseDrag(const juce::MouseEvent& e) override {if(dragging)updateDraft(e,false);}
+    void mouseUp(const juce::MouseEvent& e) override {
+        if(!dragging)return;
+        juce::Component::SafePointer<NativeFaderPanel> safe(this);
+        updateDraft(e,true);
+        if(safe==nullptr)return;
+        cancelGesture();repaint(faderDirty());repaint(0,0,getWidth(),43);
+    }
+    bool keyPressed(const juce::KeyPress& key) override {
+        if(key==juce::KeyPress::escapeKey){cancelGesture();repaint(faderDirty());repaint(0,0,getWidth(),43);return true;}
+        if(!state.available||!state.channel)return false;
+        if(key==juce::KeyPress::upKey||key==juce::KeyPress::downKey){
+            auto callback=onIntent;
+            if(callback)callback({state.channel,state.edge,std::clamp(state.db+(key==juce::KeyPress::upKey?0.1f:-0.1f),-60.0f,state.edge?6.0f:10.0f),true});
+            return true;
+        }
+        return false;
+    }
+    juce::Rectangle<float> travel() const noexcept {
+        const auto columns=levelFaderColumns(getWidth());
+        return {float(columns.faderX),70,float(columns.faderWidth),float(std::max(0,getHeight()-103))};
+    }
+    // Accessible host can use this for cancellation on scene/context switch.
+    void cancelGesture() noexcept {dragging=false;latched=false;}
+private:
+    const HardwareArtwork& art;
+    FaderProjection state;
+    juce::Image deck,meterRamp,meterGrille;
+    // Approved /preview/ V51, mixer-meter-display.css + paintMeter. All
+    // positions are logical pixels; the overlay never moves with the signal.
+    static constexpr int meterPitch=14,meterCell=12,meterWidth=6,laneWidth=10;
+    static constexpr int boxY=43,opticalShift=1,meterTop=boxY+19+opticalShift;
+    struct MeterFace {
+        int live=0,held=0;
+        double until=0,lastRelease=0;
+    };
+    std::array<MeterFace,2> meters{};
+    int meterRows=0;
+    bool updateMeters(double now,bool reset) noexcept {
+        meterRows=rowsForMeter();
+        bool changed=false;
+        for(std::size_t i=0;i<meters.size();++i){
+            auto& face=meters[i];
+            const auto old=face;
+            const int level=state.channel&&(i==0||state.stereo)
+                ?meterSteps(i==0?state.meterLeft:state.meterRight,meterRows):0;
+            if(reset)face={};
+            face.live=level;
+            if(level>face.held){
+                face.held=level;face.until=now+850;face.lastRelease=now;
+            }else if(face.held>level&&now>face.until){
+                const auto elapsed=(now-std::max(face.until,face.lastRelease))/120;
+                const auto released=static_cast<int>(std::min(double(face.held-level),elapsed));
+                if(released>0){face.held-=released;face.lastRelease=now;}
+            }
+            changed=changed||face.live!=old.live||face.held!=old.held;
+        }
+        return changed;
+    }
+    float draft=-60;
+    bool dragging=false,latched=false;
+    void invalidateDeck(){deck={};meterRamp={};meterGrille={};}
+    juce::Rectangle<int> faderDirty() const {
+        const int x=levelFaderColumns(getWidth()).faderX-5;
+        return {x,0,std::max(0,getWidth()-x),getHeight()};
+    }
+    juce::Rectangle<int> meterDirty() const {
+        const auto columns=levelFaderColumns(getWidth());
+        return {columns.meterX,boxY,columns.meterWidth,std::max(0,getHeight()-boxY-2)};
+    }
+    void updateDraft(const juce::MouseEvent& e,bool final) {
+        const auto b=travel();
+        if(b.isEmpty())return;
+        const float next=dragFader(e.position.y-b.getY(),b.getHeight(),state.edge!=0,e.mods.isAltDown(),latched);
+        if(next!=draft||final){
+            draft=next;
+            // Interactive movement is local presentation. Final command is never
+            // discarded; host may coalesce non-final commands by identity.
+            repaint(faderDirty());repaint(0,0,getWidth(),43);
+            auto callback=onIntent;
+            if(callback)callback({state.channel,state.edge,draft,final});
+        }
+    }
+    void buildDeck() {
+        const int w=getWidth(),h=getHeight();
+        // Bounded one image per *visible* panel. A very large unqualified host size
+        // falls back to solid fill, rather than allocating unbounded memory.
+        if(w<100||h<130||w>512||h>2048)return;
+        deck=juce::Image(juce::Image::RGB,w,h,true);
+        juce::Graphics g(deck);
+        art.drawFaderMetal(g,getLocalBounds());
+        const auto b=travel();
+        auto pocket=b.expanded(0,27);
+        art.drawFaderPocket(g,pocket);
+        g.setColour(juce::Colour(0xff080e12));g.fillRect(b.withSizeKeepingCentre(5,b.getHeight()));
+        g.setColour(juce::Colour(0xff090c0e));g.fillRoundedRectangle(juce::Rectangle<float>(3,6,float(w-6),31),2);
+        buildMeterArtwork(g);
+        const auto columns=levelFaderColumns(w);
+        g.setFont(juce::FontOptions(columns.labelWidth>=16?9.0f:8.0f));
+        for(float db:faderDb){
+            if(state.edge&&db==10)continue;
+            const float y=b.getY()+b.getHeight()*(1-faderPercent(db,state.edge!=0)/100);
+            g.setColour(juce::Colour(0xffa6c0cc));
+            const int rowY=int(std::round(y));
+            const bool compact=columns.labelX-b.getRight()<8;
+            const bool frame06=w>=171;
+            const float tickLeft=frame06?float(columns.labelX):b.getRight()+(compact?1.f:5.f);
+            const float tickRight=frame06?tickLeft+(db==0?8.f:5.f):
+                std::min(b.getRight()+(db==0?14.f:10.f),float(compact?columns.labelX-1:w-1));
+            g.drawHorizontalLine(rowY,tickLeft,tickRight);
+            if(db!=-6&&(db!=6||state.edge))g.drawText((db>0?juce::String("+"):juce::String())+juce::String(int(db)),
+                columns.labelX,rowY-6,columns.labelWidth,12,juce::Justification::centredRight);
+        }
+    }
+    // A fill whose bottom edge touches a one-pixel tick would end on
+    // the prior raster row. Lower the full stack while keeping the ruler fixed.
+    int meterBottom() const noexcept{return getHeight()-16+opticalShift;}
+    int meterHeight() const noexcept{return std::max(0,meterBottom()-meterTop);}
+    int rowsForMeter() const noexcept{return meterHeight()/meterPitch;}
+    int meterX(int lane) const noexcept {
+        // Center the mono lane or the 10 + 3 + 10 stereo bank in the well.
+        const auto columns=levelFaderColumns(getWidth());
+        const int center=state.stereo?(columns.wellWidth-2*laneWidth-3+1)/2+lane*(laneWidth+3)
+                                     :(columns.wellWidth-laneWidth)/2;
+        return columns.meterX+1+center;
+    }
+    void buildMeterArtwork(juce::Graphics& g) {
+        const int height=meterHeight(),bottom=meterBottom();
+        const auto columns=levelFaderColumns(getWidth());
+        const juce::Rectangle<float> lens(float(columns.meterX),float(boxY),float(columns.meterWidth),float(getHeight()-boxY-2));
+        g.setColour(juce::Colour(0xff061219));g.fillRoundedRectangle(lens,5);
+        g.setColour(juce::Colour(0xff314b57));g.drawRoundedRectangle(lens.reduced(.5f),4.5f,1);
+        auto well=lens.withWidth(float(columns.wellWidth)).reduced(1,1);
+        g.setColour(juce::Colour(0xff06121a));g.fillRoundedRectangle(well,4);
+        for(int lane=0;lane<(state.stereo?2:1);++lane){
+            const int x=meterX(lane);
+            g.setColour(juce::Colour(0xff030b11));g.fillRect(x,meterTop,laneWidth,height);
+            g.setColour(juce::Colour(0xff20303a));g.fillRect(x,meterTop,1,height);
+            g.setColour(juce::Colours::black);g.fillRect(x+laneWidth-1,meterTop,1,height);
+            g.setColour(juce::Colour(0xff26343b));g.fillRect(x+2,meterTop,meterWidth,height);
+        }
+        // Paint the continuously colored bed and stationary etched mask once
+        // per deck geometry, not per level telemetry or for each L/R lane.
+        meterRamp=juce::Image(juce::Image::RGB,meterWidth,height,true);
+        juce::Graphics ramp(meterRamp);
+        juce::ColourGradient spectrum(juce::Colour(0xff139b3d),0,float(height),
+            juce::Colour(0xffe83e2e),0,0,false);
+        spectrum.addColour(.24,juce::Colour(0xff37d443));spectrum.addColour(.43,juce::Colour(0xff68ed35));
+        spectrum.addColour(.62,juce::Colour(0xffcce732));spectrum.addColour(.74,juce::Colour(0xfff1d82d));
+        spectrum.addColour(.85,juce::Colour(0xffffab22));spectrum.addColour(.94,juce::Colour(0xfff87824));
+        ramp.setGradientFill(spectrum);ramp.fillAll();
+        meterGrille=juce::Image(juce::Image::ARGB,meterWidth,height,true);
+        juce::Graphics grille(meterGrille);
+        juce::ColourGradient edge(juce::Colour(0x16ffffff),0,0,juce::Colour(0x88000000),float(meterWidth),0,false);
+        edge.addColour(.44,juce::Colours::transparentBlack);
+        grille.setGradientFill(edge);grille.fillAll();
+        grille.setColour(juce::Colour(0xff02070b));
+        for(int y=height-meterPitch;y+meterPitch-meterCell>0;y-=meterPitch)
+            grille.fillRect(0,y,meterWidth,meterPitch-meterCell);
+        g.setFont(juce::FontOptions(8.5f));
+        const int scaleX=columns.meterX+columns.wellWidth+2;
+        for(int db:{0,-6,-12,-18,-24,-36,-48,-60}){
+            const int y=int(std::round((bottom-opticalShift)-(1.0f+float(db)/60)*height));
+            const bool major=db%12==0;
+            g.setColour(juce::Colour(db==0?0xffcdebf3:major?0xffa5c0cc:0xff72929f));
+            g.fillRect(scaleX,y,db==0?5:major?4:2,1);
+            if(major){
+                g.setColour(juce::Colour(db==0?0xfff0fbff:0xffbdd0d9));
+                const int labelLeft=scaleX+(columns.meterWidth>=60?7:5);
+                g.drawText(juce::String(db),labelLeft,y-5,columns.meterX+columns.meterWidth-labelLeft-2,11,juce::Justification::centredRight);
+            }
+        }
+    }
+    void drawMeter(juce::Graphics& g,std::size_t lane) const {
+        if(!meterRamp.isValid()||!meterGrille.isValid()||meterRows<=0)return;
+        const int bottom=meterBottom(),x=meterX(int(lane))+2;
+        const auto& face=meters[lane];
+        g.setOpacity(1.f);
+        const auto reveal=[&](int top,int height){
+            juce::Graphics::ScopedSaveState stateGuard(g);
+            if(g.reduceClipRegion(x,top,meterWidth,height))g.drawImageAt(meterRamp,x,meterTop);
+        };
+        if(face.live>0)reveal(bottom-face.live*meterPitch,face.live*meterPitch);
+        g.drawImageAt(meterGrille,x,meterTop);
+        // A single full portrait cell from the identical fixed-height ramp,
+        // separate from the existing CLIP lamp and above the live mask.
+        if(face.held>0){
+            const int row=std::min(meterRows-1,face.held);
+            reveal(bottom-row*meterPitch-meterCell,meterCell);
+        }
+    }
+};
+}

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Independent FAT-only GUI installer build AND real per-user install/uninstall.
-param([string]$OutputDir="dist",[string]$InstallerOutput="installer-output",[switch]$IncludePortableUpdater)
+param([string]$OutputDir="dist",[string]$InstallerOutput="installer-output",[switch]$IncludePortableUpdater,[switch]$PrivateM9Rc)
 Set-StrictMode -Version Latest
 $ErrorActionPreference="Stop"
 $dist=(Resolve-Path -LiteralPath $OutputDir).Path
@@ -29,6 +29,47 @@ if($cmake -notmatch '(?m)^project\(ARMixConsole VERSION ([0-9]+\.[0-9]+\.[0-9]+)
     throw "Installer version does not match the native CMake project"
 }
 $appVersion=$Matches[1]
+if($PrivateM9Rc){
+    if($env:GITHUB_ACTIONS -cne 'true' -or $env:GITHUB_REPOSITORY -cne 'masarray/arsonmix' -or
+       $env:GITHUB_REF_NAME -cne 'qualification/m9-beta-windows-rc' -or
+       $env:GITHUB_SHA -cne $sha -or $env:ARMIX_RELEASE_TAG){
+        throw "Private M9 RC installer requires exact untagged qualification source"
+    }
+    $rcCache=Get-Content -LiteralPath (Join-Path $root 'build/CMakeCache.txt') -Raw -Encoding UTF8
+    if($rcCache -cnotmatch '(?m)^ARMIX_M9_RC_APP_VERSION:INTERNAL=(0\.5\.0-beta\.0)\r?$'){
+        throw "Private M9 RC installer requires the compiled Beta.0 identity"
+    }
+    $appVersion=$Matches[1]
+}
+$publicBeta=$env:ARMIX_RELEASE_TAG -ceq 'v0.5.0-beta.1'
+$publicWebView=$env:ARMIX_RELEASE_TAG -ceq 'v0.5.0-beta.2'
+if($publicWebView){
+    if($PrivateM9Rc -or $env:GITHUB_ACTIONS -cne 'true' -or
+       $env:GITHUB_REPOSITORY -cne 'masarray/arsonmix' -or
+       $env:GITHUB_REF -cne 'refs/heads/releases/alpha/v0.5.0-beta.2' -or
+       $env:GITHUB_SHA -cne $sha -or $manifest.mixerPresentation -cne 'WEBVIEW_DESKTOP_PRIMARY' -or
+       $manifest.webViewStartupSmoke -cne 'EXACT_PACKAGED_EXE_GUI_READY_NO_AUDIO'){
+        throw 'WebView installer requires the launched official exact Beta.2 image'
+    }
+    $betaCache=Get-Content -LiteralPath (Join-Path $root 'build/CMakeCache.txt') -Raw -Encoding UTF8
+    if($betaCache -cnotmatch '(?m)^ARMIX_WEBVIEW_PUBLIC_APP_VERSION:INTERNAL=(0\.5\.0-beta\.2)\r?$'){
+        throw 'WebView installer requires the native Beta.2 application identity'
+    }
+    $appVersion=$Matches[1]
+}
+if($publicBeta){
+    if($PrivateM9Rc -or $env:GITHUB_ACTIONS -cne 'true' -or
+       $env:GITHUB_REPOSITORY -cne 'masarray/arsonmix' -or
+       $env:GITHUB_REF -cne 'refs/heads/releases/alpha/v0.5.0-beta.1' -or
+       $env:GITHUB_SHA -cne $sha){
+        throw 'Public M9 installer requires official exact Beta.1 source'
+    }
+    $betaCache=Get-Content -LiteralPath (Join-Path $root 'build/CMakeCache.txt') -Raw -Encoding UTF8
+    if($betaCache -cnotmatch '(?m)^ARMIX_M9_PUBLIC_APP_VERSION:INTERNAL=(0\.5\.0-beta\.1)\r?$'){
+        throw 'Public M9 installer requires the native Beta.1 application identity'
+    }
+    $appVersion=$Matches[1]
+}
 $out=Join-Path $root $InstallerOutput
 New-Item -ItemType Directory -Force -Path $out | Out-Null
 $stage=Join-Path $env:RUNNER_TEMP ("arsonmix-install-stage-"+[guid]::NewGuid().ToString("N"))
@@ -155,7 +196,20 @@ try {
     & ./scripts/prepare_vbcable_package.ps1 -StageDirectory $stage
     & ./scripts/prepare_update_verifier.ps1 -StageDirectory $stage
     $vendor=Get-Content -LiteralPath "config/vbcable-official-package.json" -Raw -Encoding UTF8 | ConvertFrom-Json
-    & $iscc "/Qp" "/DSourceRoot=$stage" "/DOutputRoot=$out" "/DSourceAppVersion=$appVersion" "/DVBCableSha256=$($vendor.sha256)" "installer/ArSonMix.iss"
+    $betaInno=@()
+    if($publicBeta -or $publicWebView){
+        $betaInno=@('/DM9PublicBeta=1')
+        $source=Get-Content -LiteralPath (Join-Path $dist 'CORRESPONDING_SOURCE.json') -Raw | ConvertFrom-Json
+        if($source.sourceCommit -cne $sha -or $source.tag -cne $env:ARMIX_RELEASE_TAG -or
+           (Get-FileHash -LiteralPath (Join-Path $dist 'AntiVals-LICENSE.txt') -Algorithm SHA256).Hash -cne
+           (Get-FileHash -LiteralPath 'av-source/LICENSE' -Algorithm SHA256).Hash){
+            throw 'M9 source and AntiVals license must be the declared distribution bytes'
+        }
+        foreach($name in @('CORRESPONDING_SOURCE.json','AntiVals-LICENSE.txt')){
+            Copy-Item -LiteralPath (Join-Path $dist $name) -Destination $stage
+        }
+    }
+    & $iscc "/Qp" "/DSourceRoot=$stage" "/DOutputRoot=$out" "/DSourceAppVersion=$appVersion" "/DVBCableSha256=$($vendor.sha256)" @betaInno "installer/ArSonMix.iss"
     $setup=Join-Path $out "ArSonMix-Windows-x64-Setup-Preview.exe"
     if($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $setup -PathType Leaf) -or
        (Get-Item -LiteralPath $setup).Length -lt 2MB){throw "ISCC failed to build installer RC"}
@@ -216,6 +270,15 @@ try {
         "OFL-LICENSE-Inter.txt","THIRD_PARTY_8D_SONKU_HRTF.md")){
         if(Test-Path -LiteralPath (Join-Path $install $name)){
             throw "Installer left a redundant top-level legal document: $name"
+        }
+    }
+    if($publicBeta){
+        foreach($name in @('CORRESPONDING_SOURCE.json','AntiVals-LICENSE.txt')){
+            $installed=Join-Path (Join-Path $install 'ThirdParty/M9Source') $name
+            if((Get-FileHash -LiteralPath $installed -Algorithm SHA256).Hash -cne
+               (Get-FileHash -LiteralPath (Join-Path $dist $name) -Algorithm SHA256).Hash){
+                throw "Installed M9 source document differs: $name"
+            }
         }
     }
     # REAL Windows in-place UPDATE test: replace the *test-installed* PE
@@ -312,6 +375,7 @@ try {
         Copy-Item -LiteralPath (Join-Path $stage 'UpdateVerifier') -Destination $portableVerifier -Recurse
         Copy-Item -LiteralPath 'installer/ArSonMixAutoUpdate.ps1' -Destination $dist
         'ARSONMIX_PORTABLE_LAUNCHER_V2' | Set-Content -LiteralPath (Join-Path $dist 'portable_launcher_v2.txt') -Encoding utf8
+        'ARSONMIX_PORTABLE_UNIFIED_LAUNCHER_V1' | Set-Content -LiteralPath (Join-Path $dist 'portable_unified_launcher_v1.txt') -Encoding utf8
         Write-Host 'PORTABLE_RELEASE_UPDATE_DOWNLOADER_STAGED'
     }
     Write-Host "INSTALLER_RC_VERIFIED: first install, graceful running-app graceful update, SHA-matched PE, uninstall, private Studio intact"

@@ -1,0 +1,231 @@
+name: OPTIC isolated candidate
+on:
+  pull_request:
+    paths:
+      - 'engine/builtin_fx/optic/**'
+      - 'engine/builtin_fx/OpticProcessor.h'
+      - 'tests/optic_native_core_test.cpp'
+      - 'tests/optic_field_packaging_test.py'
+      - 'scripts/verify_windows_spatial_fx_packaging.py'
+      - 'tests/optic_native/**'
+      - 'tests/optic_candidate_test.cpp'
+      - 'tests/optic_wave_test.cpp'
+      - 'tests/optic_transient_test.cpp'
+      - 'tests/optic_rt_alloc_test.cpp'
+      - 'tests/optic_formant_test.cpp'
+      - 'scripts/optic_transient_compare.py'
+      - 'tools/optic/**'
+      - 'scripts/optic_m2_corpus.py'
+      - 'scripts/optic_m2_speakers.py'
+      - 'scripts/optic_m2_expression.py'
+      - 'scripts/optic_source_clock_trace.py'
+      - 'scripts/optic_m2_speaker_manifest.csv'
+      - 'scripts/harmony_vocalset_qualification.py'
+      - '.github/workflows/optic-candidate.yml'
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: g++ -std=c++17 -O2 -Wall -Wextra tests/optic_candidate_test.cpp -o /tmp/optic-test
+      - run: /tmp/optic-test
+      - run: python3 tests/optic_field_packaging_test.py
+      - run: g++ -std=c++17 -O2 -Wall -Wextra -Werror tests/optic_formant_test.cpp -o /tmp/optic-formant && /tmp/optic-formant
+      - run: g++ -std=c++17 -O2 -Wall -Wextra -Werror tests/optic_wave_test.cpp -o /tmp/optic-wave
+      - run: /tmp/optic-wave
+      - run: g++ -std=c++17 -O2 -Wall -Wextra -Werror tests/optic_native_core_test.cpp -o /tmp/optic-native-core && /tmp/optic-native-core
+      - run: g++ -std=c++17 -O2 -Wall -Wextra -Werror tests/optic_rt_alloc_test.cpp -o /tmp/optic-alloc && /tmp/optic-alloc
+      - run: g++ -std=c++17 -O2 -Wall -Wextra -Werror tools/optic/analyze_m2_pcm.cpp -o /tmp/optic-pcm && /tmp/optic-pcm --self-test
+
+  windows-smoke:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Native MSVC waveform and allocation gates
+        shell: pwsh
+        run: |
+          $pf86 = [Environment]::GetFolderPath('ProgramFilesX86')
+          $vswhere = Join-Path $pf86 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $vsroot = (& $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1)
+          if (-not $vsroot) { throw 'MSVC_CPP_TOOLCHAIN_MISSING' }
+          $vcvars = Join-Path $vsroot 'VC\Auxiliary\Build\vcvars64.bat'
+          $cmdline = 'call "' + $vcvars + '" >nul && cl /nologo /std:c++17 /EHsc /O2 /W4 tests\optic_wave_test.cpp /Fe:optic-wave.exe && optic-wave.exe && cl /nologo /std:c++17 /EHsc /O2 /W4 tests\optic_formant_test.cpp /Fe:optic-formant.exe && optic-formant.exe && cl /nologo /std:c++17 /EHsc /O2 /W4 tests\optic_rt_alloc_test.cpp /Fe:optic-alloc.exe && optic-alloc.exe'
+          & cmd.exe /D /C $cmdline
+          if ($LASTEXITCODE -ne 0) { throw 'OPTIC_WINDOWS_GATE_FAILED' }
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: juce-framework/JUCE
+          ref: 91ad83ae34a81e0833b1a2b0866f54846370ae53
+          path: third_party/JUCE
+          persist-credentials: false
+      - name: Focused native OPTIC processor and editor (not a full app build)
+        shell: pwsh
+        run: |
+          cmake -S tests/optic_native -B build-optic-native -G "Visual Studio 17 2022" -A x64 "-DJUCE_ROOT=$env:GITHUB_WORKSPACE/third_party/JUCE"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build-optic-native --config Release --parallel 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ctest --test-dir build-optic-native -C Release --output-on-failure
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+  recorded-corpus:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: g++ -std=c++17 -O2 -Wall -Wextra -Werror tools/optic/render_m2.cpp -o /tmp/optic-render
+      - name: Provide offline corpus decoder (not a runtime dependency)
+        run: |
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+          ffmpeg -version
+      - name: Check out pinned M2i historical baseline
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 9caa815b877f9ae980a268be9c5243f6257b4ebb
+          path: optic-m2i-baseline
+          persist-credentials: false
+      - run: g++ -std=c++17 -O2 -Wall -Wextra -Werror optic-m2i-baseline/tools/optic/render_m2.cpp -o /tmp/optic-m2i
+      - run: g++ -std=c++17 -O2 -Wall -Wextra -Werror tools/optic/analyze_m2_pcm.cpp -o /tmp/optic-pcm
+      - run: python3 scripts/optic_m2_corpus.py /tmp/optic-render "$RUNNER_TEMP/optic-m2" "$(git rev-parse HEAD)" /tmp/optic-m2i /tmp/optic-pcm
+      - name: Paired transient fixture (same source, two renderer revisions)
+        if: always()
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -Iengine/builtin_fx/optic tests/optic_transient_test.cpp -o /tmp/optic-transient
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -Ioptic-m2i-baseline/engine/builtin_fx/optic tests/optic_transient_test.cpp -o /tmp/optic-transient-base
+          python3 scripts/optic_transient_compare.py /tmp/optic-transient-base /tmp/optic-transient "$RUNNER_TEMP/optic-m2/evidence/transient-pairs.csv"
+      - name: Check out M2w expressive baseline
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: e87e0cc938c01b003fc7cb7b2f3c5afef6ea3393
+          path: optic-m2w-baseline
+          persist-credentials: false
+      - name: Check out qualified M2x reference
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: b6d44158f96220c5517a6578c85c48105b888f97
+          path: optic-m2x-baseline
+          persist-credentials: false
+      - name: Paired expressive performance
+        id: expression
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror optic-m2w-baseline/tools/optic/render_m2.cpp -o /tmp/optic-m2w
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror optic-m2x-baseline/tools/optic/render_m2.cpp -o /tmp/optic-m2x
+          python3 scripts/optic_m2_expression.py /tmp/optic-render /tmp/optic-m2w /tmp/optic-pcm "$RUNNER_TEMP/optic-m2" "$RUNNER_TEMP/optic-expression" "$(git rev-parse HEAD)" /tmp/optic-m2x
+      - name: Offline source-clock trace (same fixtures, raw PCM identity)
+        if: always() && !cancelled() && steps.expression.outcome != 'skipped'
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -DOPTIC_OFFLINE_TRACE tools/optic/render_m2.cpp -o /tmp/optic-trace
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -DOPTIC_OFFLINE_TRACE -DOPTIC_OFFLINE_DISABLE_SPECTRAL tools/optic/render_m2.cpp -o /tmp/optic-spectral-disabled
+          python3 scripts/optic_source_clock_trace.py /tmp/optic-render /tmp/optic-trace /tmp/optic-spectral-disabled /tmp/optic-m2x "$RUNNER_TEMP/optic-expression" "$RUNNER_TEMP/optic-m2"
+      - name: Package original expression fixtures for exact local replay
+        if: success()
+        run: |
+          mkdir -p "$RUNNER_TEMP/optic-replay-expression/corpus" "$RUNNER_TEMP/optic-replay-expression/expression"
+          cp "$RUNNER_TEMP/optic-m2/"*.ogg "$RUNNER_TEMP/optic-m2/"*.wav "$RUNNER_TEMP/optic-replay-expression/corpus/"
+          cp "$RUNNER_TEMP/optic-expression/"*.ogg "$RUNNER_TEMP/optic-expression/"*.mp3 "$RUNNER_TEMP/optic-expression/"*.wav "$RUNNER_TEMP/optic-replay-expression/expression/"
+          cp "$RUNNER_TEMP/optic-expression/evidence/attribution.txt" "$RUNNER_TEMP/optic-replay-expression/"
+          (cd "$RUNNER_TEMP/optic-replay-expression" && find corpus expression -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+      - name: Publish original expression replay bundle
+        if: success()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: optic-replay-expression-${{ github.event.pull_request.head.sha }}
+          path: ${{ runner.temp }}/optic-replay-expression/
+          if-no-files-found: error
+          retention-days: 30
+      - name: Publish expression evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: optic-m2x-expression-${{ github.event.pull_request.head.sha }}
+          path: ${{ runner.temp }}/optic-expression/evidence/
+          if-no-files-found: warn
+          retention-days: 30
+      - name: Publish measured corpus evidence and level-matched audition files
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: optic-m2-corpus-${{ github.event.pull_request.head.sha }}
+          path: ${{ runner.temp }}/optic-m2/evidence/
+          if-no-files-found: error
+          retention-days: 30
+  expanded-speakers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 7bb3bce4694f9e9d7f558119efdeedd723c189b9
+          path: optic-m2r-baseline
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 72fafa1856bd2f55b7b521bcd847d59104313eea
+          path: optic-m2u-baseline
+          persist-credentials: false
+      - name: Build paired offline renderers
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror tools/optic/render_m2.cpp -o /tmp/optic-render
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror optic-m2r-baseline/tools/optic/render_m2.cpp -o /tmp/optic-m2r
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror optic-m2u-baseline/tools/optic/render_m2.cpp -o /tmp/optic-m2u
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror tools/optic/analyze_m2_pcm.cpp -o /tmp/optic-pcm
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+      - name: Restore hash-verified public speaker fixtures
+        id: speaker-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: ${{ runner.temp }}/optic-speakers/fixtures
+          key: optic-speakers-v1-${{ hashFiles('scripts/optic_m2_speaker_manifest.csv') }}
+      - run: python3 scripts/optic_m2_speakers.py /tmp/optic-render /tmp/optic-m2r /tmp/optic-pcm "$RUNNER_TEMP/optic-speakers" "$(git rev-parse HEAD)" /tmp/optic-m2u
+      - name: Cache verified public speaker fixtures
+        if: steps.speaker-cache.outputs.cache-hit != 'true' && success()
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: ${{ runner.temp }}/optic-speakers/fixtures
+          key: optic-speakers-v1-${{ hashFiles('scripts/optic_m2_speaker_manifest.csv') }}
+      - name: Package bounded exact-source replay (no executables)
+        if: success()
+        run: |
+          out="$RUNNER_TEMP/optic-replay-speakers"
+          mkdir -p "$out/fixtures" "$out/source" "$out/reference"
+          cp "$RUNNER_TEMP/optic-speakers/fixtures/"*.flac "$out/fixtures/"
+          cp "$RUNNER_TEMP/optic-speakers/evidence/attribution.txt" "$out/"
+          git archive HEAD engine/builtin_fx/optic tools/optic scripts/optic_m2_corpus.py scripts/optic_m2_speakers.py scripts/optic_m2_expression.py scripts/optic_m2_speaker_manifest.csv scripts/harmony_vocalset_qualification.py tests/optic_wave_test.cpp tests/optic_rt_alloc_test.cpp tests/optic_transient_test.cpp tests/optic_formant_test.cpp | tar -x -C "$out/source"
+          git -C optic-m2u-baseline archive HEAD engine/builtin_fx/optic tools/optic | tar -x -C "$out/reference"
+          git rev-parse HEAD > "$out/source-head.txt"
+          git -C optic-m2u-baseline rev-parse HEAD > "$out/reference-head.txt"
+          (cd "$out" && find fixtures source reference -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+      - name: Publish exact-source speaker replay bundle
+        if: success()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: optic-replay-speakers-${{ github.event.pull_request.head.sha }}
+          path: ${{ runner.temp }}/optic-replay-speakers/
+          if-no-files-found: error
+          retention-days: 30
+      - name: Publish expanded paired evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: optic-m2s-speakers-${{ github.event.pull_request.head.sha }}
+          path: ${{ runner.temp }}/optic-speakers/evidence/
+          if-no-files-found: error
+          retention-days: 30

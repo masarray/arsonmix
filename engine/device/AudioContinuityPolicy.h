@@ -154,6 +154,34 @@ private:
     std::atomic<Ticket> generation_{1},authorized_{0};
 };
 
+// A saved CONNECT-only preference is distinct from a previously playing
+// output. A temporary MAIN hold must not downgrade the latter to CONNECT.
+enum class ColdMonitorAction { wait, prepare, resume };
+constexpr ColdMonitorAction coldMonitorAction(bool autoResume, bool outputHeld,
+        bool mainEnabled, bool mainObserved) noexcept {
+    if(!autoResume)return ColdMonitorAction::prepare;
+    return !outputHeld&&mainEnabled&&mainObserved?
+        ColdMonitorAction::resume:ColdMonitorAction::wait;
+}
+
+// Counts from the exact sink generation, not "device open" or raw callbacks.
+// A block of legitimate input silence counts; ASRC priming/starvation do not.
+constexpr bool secondaryOutputRenderedPcm(std::uint64_t pushed,std::uint64_t rendered,
+        std::uint64_t priming,std::uint64_t underflow) noexcept {
+    return pushed>0&&rendered>priming&&rendered-priming>underflow;
+}
+enum class ColdMonitorReceipt { waiting, playing, retry, superseded };
+struct ColdMonitorAttempt {
+    std::uint64_t ticket,epoch,deadline;
+    constexpr ColdMonitorReceipt poll(std::uint64_t currentTicket,std::uint64_t currentEpoch,
+                                      std::uint64_t now,bool rendered) const noexcept {
+        if(currentTicket&&currentTicket!=ticket)return ColdMonitorReceipt::superseded;
+        if(currentEpoch!=epoch||!currentTicket)return ColdMonitorReceipt::retry;
+        if(rendered)return ColdMonitorReceipt::playing;
+        return now>=deadline?ColdMonitorReceipt::retry:ColdMonitorReceipt::waiting;
+    }
+};
+
 // Presentation only: one recovery offer per sustained endpoint-loss episode.
  // No hardware calls, PCM gate or mutation of operator intent. A busy control
  // transaction suspends presentation rather than starting another episode.

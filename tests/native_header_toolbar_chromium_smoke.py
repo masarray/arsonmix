@@ -403,6 +403,78 @@ def verify_bank_navigation(page, width):
     print("PASS bank arrow visual contrast, single/multi bank, pointer, keyboard and wrap",width,flush=True)
 
 
+
+def assert_native_side_by_side(browser, bundle_path):
+    """Actual approved WebView DOM at the window floor (584 minus 2 x 8)."""
+    page = browser.new_page(viewport={"width": 1084, "height": 720},
+                            device_scale_factor=1.25)
+    errors = []
+    page.on("pageerror", lambda err: errors.append(str(err)))
+    page.add_init_script(NATIVE_EVENTS + """window.__events=[];
+        window.__JUCE__={backend:{emitEvent(name,payload){
+            window.__events.push({name,payload});},...window.__nativeListenerMethods}};""")
+    page.goto((bundle_path / "index.html").as_uri())
+    strips = page.locator("#tracks > .strip")
+    page.wait_for_function("document.querySelectorAll('#tracks > .strip').length === 6")
+    master = page.locator("#master > .strip")
+    bank = page.locator("#bankSelect")
+    bank.select_option("1")
+    anchor = strips.first.get_attribute("data-id")
+    page.evaluate("window.__events.length=0")
+    page.set_viewport_size({"width": 568, "height": 610})
+    page.wait_for_function("""(id)=>document.querySelectorAll('#tracks > .strip').length===3 &&
+        !!document.querySelector('#tracks > .strip[data-id="'+id+'"]')""", arg=anchor)
+    assert master.count() == 1
+    # Exercise fader hit-testing at short height through the existing
+    # shared vertical scroll surface; these aren't duplicate controls.
+    for fader in (strips.first.locator("input.fader"), master.locator("input.fader")):
+        fader.scroll_into_view_if_needed()
+        assert fader.evaluate("""e=>{
+            const r=e.getBoundingClientRect(), hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
+            return hit===e || e.parentElement.contains(hit);
+        }"""), "compact fader clipped or covered"
+    for item in [strips.nth(i) for i in range(3)] + [master]:
+        r = item.bounding_box()
+        assert r and r["x"] >= 0 and r["x"] + r["width"] <= 569, r
+    # Existing bank arrows, not a second mixer view.
+    page.locator("#bankPrev").click()
+    assert bank.input_value() == "1"
+    page.locator("#bankNext").click()
+    assert bank.input_value() == "2"
+    assert strips.first.get_attribute("data-id") == anchor
+
+    bar = page.locator("#armix-ribbon-commands")
+    assert bar.evaluate("e=>getComputedStyle(e).overflowX==='auto' && e.scrollWidth>e.clientWidth")
+    bar.evaluate("e=>e.scrollLeft=e.scrollWidth")
+    summary = page.locator("#moreTools > summary")
+    summary.click()
+    panel = page.locator("#moreTools > .more-tools-panel")
+    assert panel.is_visible()
+    emergency = panel.locator("[data-native-emergency-output]")
+    assert emergency.is_visible()
+    assert emergency.evaluate("""e=>{
+        const r=e.getBoundingClientRect(), hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
+        return hit===e || e.contains(hit);
+    }"""), "emergency action clipped by command scroller"
+    summary.click()
+
+    # Layout/bank actions must not send any native mixer, device, transport,
+    # or FX mutation. Only read-only UI readiness telemetry is expected.
+    events = page.evaluate("window.__events.map(e=>e.name)")
+    assert not [e for e in events if e not in {
+        "arMixGuiPerformance", "arMixRibbonWindow", "arMixGuiPerf"
+    }], events
+    page.locator(".console-pane").evaluate("e=>e.scrollTop=0")
+    bar.evaluate("e=>e.scrollLeft=0")
+    page.screenshot(path="operator-ux-side-by-side-568.png")
+    page.set_viewport_size({"width": 1084, "height": 720})
+    page.wait_for_function("""(id)=>document.querySelectorAll('#tracks > .strip').length>=4 &&
+        !!document.querySelector('#tracks > .strip[data-id="'+id+'"]')""", arg=anchor)
+    assert not errors, errors
+    page.close()
+    print("PASS native side-by-side: 3 channels + MAIN, bank, faders, overflow and resize", flush=True)
+
+
 def main():
     spec = importlib.util.spec_from_file_location(
         "native_bundle", ROOT / "scripts/build_approved_native_gui.py")
@@ -412,6 +484,7 @@ def main():
         dst = Path(folder)
         bundle.stage(dst)
         browser = pw.chromium.launch(headless=True)
+        assert_native_side_by_side(browser, dst)
         for width, height in ((1680, 900), (1366, 768), (1200, 740), (1100, 650), (1084, 634)):
             page = browser.new_page(viewport={"width": width, "height": height})
             errors = []

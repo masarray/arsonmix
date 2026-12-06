@@ -46,7 +46,7 @@ public:
         void (*sidechains)(void*,std::vector<DynamicSidechainDependency>&)=nullptr;
         void (*renderForRole)(void*,ChannelId,float*,float*,int,ChannelRole) noexcept=nullptr;
         ChannelId rackJoin{}; // archive replacement only
-        ChannelId sourceJoin{}; // local physical input changes on same timeline
+        ChannelId sourceJoin{}; // one strip source handoff on an unchanged timeline
         bool valid() const noexcept {
             return (!owner&&!rackJoin.value&&!sourceJoin.value&&!context&&!render&&!deviceEpoch&&!graphRevision&&!latency&&!sidechains&&!renderForRole) ||
                    (owner&&context==owner.get()&&(bool(render)!=bool(renderForRole))&&
@@ -120,6 +120,16 @@ public:
     DynamicNativeSessionPublisher(const DynamicNativeSessionPublisher&)=delete;
     DynamicNativeSessionPublisher& operator=(const DynamicNativeSessionPublisher&)=delete;
 
+    // Deliberate workspace switch to a silent graph. The caller proves the
+    // existing physical pins/epoch and output authorization are unchanged.
+    CommitResult commitSilentWorkspace(const DynamicChannelRoster& roster,
+            const DynamicGraphRequest& request,std::uint64_t revision,std::uint64_t epoch,
+            FxPlan fx,const InitialExternalPlan& outputs,const std::function<bool()>& stillValid) {
+        return commit(roster,request,revision,epoch,epoch,false,std::move(fx),false,false,
+            nullptr,&outputs,false,{},0,stillValid,false,false,false,
+            RetirementCommitMode::synchronous,{},0,{},true);
+    }
+
     // CONTROL ONLY: caller already verified the real hardware capture mask
     // and independently disarmed MAIN, MONITOR and secondary outputs.
     // A rejected compile/publish never changes the previous accepted PCM.
@@ -138,9 +148,20 @@ public:
                         RetirementCommitMode retirementMode=RetirementCommitMode::synchronous,
                         const std::function<bool()>& beforePublish={},
                         int sameEpochExternalCount=0,
-                        const std::function<void(int)>& prepareRuntimeRetime={}) {
+                        const std::function<void(int)>& prepareRuntimeRetime={},
+                        bool silentWorkspace=false) {
         CommitResult report;report.revision=publisher_.lastRevision();
         const bool runtimeRetime=static_cast<bool>(prepareRuntimeRetime);
+        if(silentWorkspace&&(allOutputsDisarmed||!stillValid||!fx.owner||
+           !initialExternal||initialExternal->reserved.size()!=2||!initialExternal->targets.empty()||qualifiedInputMap||
+           !request.sources.empty()||!request.postFaderSidechains.empty()||
+           verifiedInternalFxOnly||verifiedInternalWireOnly||continuousFx||retiring.value||
+           fadeFrames||dormantRosterEdit||wireAddition||wireRemoval||runtimeRetime||
+           beforePublish||sameEpochExternalCount||retirementMode!=RetirementCommitMode::synchronous||
+           std::any_of(roster.channels().begin(),roster.channels().end(),[](const auto& row){
+               return row.role==ChannelRole::monitor||!row.insertCatalogIds.empty();}))){
+            report.fault=Fault::invalidCandidate;return report;
+        }
         const auto localJoin=fx.rackJoin.value?fx.rackJoin:fx.sourceJoin;
         if(localJoin.value&&(allOutputsDisarmed||!fx.owner||!continuousFx||
             !verifiedInternalFxOnly||verifiedInternalWireOnly||initialExternal||qualifiedInputMap||
@@ -221,7 +242,7 @@ public:
         }
         const bool verifiedRetirement=retiring.value!=0&&fadeFrames>0&&
             !continuousFx&&!verifiedInternalWireOnly&&!verifiedInternalFxOnly;
-        if(!allOutputsDisarmed && !dormantRosterEdit &&
+        if(!allOutputsDisarmed && !dormantRosterEdit && !silentWorkspace &&
            ((!runtimeRetime&&!localJoin.value&&!verifiedRetirement&&!wireAddition&&!wireRemoval&&(independentMonitorPublished_ ||
              request.monitorLatencyPolicy!=MonitorLatencyPolicy::aligned)) ||
             (!verifiedInternalWireOnly && !verifiedInternalFxOnly && !verifiedRetirement))) {
@@ -234,6 +255,10 @@ public:
         // Explicit remapping requires a separately verified map and cannot
         // borrow continuity/history from a different capture identity.
         const auto* current=publisher_.controlPrepared(proposedDeviceEpoch,expectedRevision);
+        if(silentWorkspace&&(!current||current->inputMap||pendingRetirement_||
+           current->physicalInputs!=request.physicalInputs)){
+            report.fault=Fault::invalidCandidate;return report;
+        }
         const bool carriedInputMap=!qualifiedInputMap&&current&&current->inputMap;
         if(carriedInputMap)qualifiedInputMap=current->inputMap.get();
         // CONTROL: validate every physical source against ONE actual
@@ -298,7 +323,7 @@ public:
         // locks, buffers or generation reads; the existing publisher is
         // the only atomic publication boundary.
         if(initialExternal){
-            if(!allOutputsDisarmed||initialExternal->outputCount<2||
+            if((!allOutputsDisarmed&&!silentWorkspace)||initialExternal->outputCount<2||
                initialExternal->outputCount>256||
                initialExternal->targets.size()>512){
                 report.fault=Fault::invalidCandidate;return report;

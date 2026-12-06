@@ -229,7 +229,15 @@ test('Windows FAT actually repeats the installer while a graceful WM_CLOSE test 
   assert.match(ps, /RM_ENDSESSION_SAVED/);
   assert.match(ps, /INSTALLER_HANDSHAKE_SAVED/);
   assert.match(iss, /PrepareToInstall/);
-  assert.match(iss, /OpenEventW/);
+  assert.match(legacyShutdown, /EventWaitHandle\]::OpenExisting/);
+  assert.match(legacyShutdown, /\$targets\[0\]\.SessionId -eq \$session/);
+  const mixerPattern=legacyShutdown.match(/-imatch '([^']+)'/)?.[1];
+  assert.ok(mixerPattern, 'installer handshake needs a mixer image filter');
+  const mixerImage=new RegExp(mixerPattern,'i');
+  assert.equal(mixerImage.test('ArSonMix'),true);
+  assert.equal(mixerImage.test('ArSonMix-GUI10CH-P012-Windows-x64'),true);
+  assert.equal(mixerImage.test('ArSonMix-Windows-x64-Setup-Preview'),false);
+  assert.equal(mixerImage.test('ArSonMix-Windows-x64-Setup-Preview.tmp'),false);
   assert.match(iss, /CheckForMutexes/);
   assert.match(fixture, /ArSonMix\.InstallShutdown/);
   assert.match(fixture, /ArSonMix\.MixerRunning/);
@@ -239,7 +247,7 @@ test('Windows FAT actually repeats the installer while a graceful WM_CLOSE test 
 });
 
 test('Legacy pre-handshake mixer process is shut down before Inno touches its EXE', () => {
-  // No taskkill/force; close only an exact path-matched ArSonMix process.
+  // Never close by name. Match the exact image and avoid a broadcast.
   assert.match(iss, /^Source: "ArSonMixUpdateShutdown\.ps1"; Flags: dontcopy$/m);
   assert.match(iss, /ExtractTemporaryFile\('ArSonMixUpdateShutdown\.ps1'\)/);
   assert.match(iss, /PrepareToInstall/);
@@ -247,7 +255,7 @@ test('Legacy pre-handshake mixer process is shut down before Inno touches its EX
   assert.match(iss, /InstalledExeReplaceable\(Target\)/);
   assert.match(iss, /if ExitCode <> 0 then/);
   assert.match(legacyShutdown, /GetProcessesByName\('ArSonMix'\)/);
-  assert.match(legacyShutdown, /\.MainModule\.FileName/);
+  assert.match(legacyShutdown, /QueryFullProcessImageName/);
   assert.match(legacyShutdown, /OrdinalIgnoreCase/);
   assert.match(legacyShutdown, /CloseMainWindow/);
   assert.match(legacyShutdown, /EnumWindows/);
@@ -837,4 +845,64 @@ test('FactoryFX installation proves native discovery using the same verified ins
   assert.match(scan,/production-four.*\$count -ne 4/);
   assert.match(build,/Assert-InstalledFactoryFx "fresh-install"\s+\$factoryFxScanCount=Test-InstalledFactoryFxScanner \$installedExe/);
   assert.match(build,/factoryFxInstalledScanCount=\$factoryFxScanCount/);
+});
+
+test('M9 installer FAT pins the authentic Alpha .34 bridge before either installer runs', () => {
+  const real = read('scripts/test_two_genuine_inno_releases_windows.ps1');
+  assert.match(real, /\$candidateTag=if\(\$M9Beta\)\{'v0\.5\.0-beta\.1'\}/);
+  assert.match(real, /\$candidateRef="releases\/alpha\/\$candidateTag"/);
+  assert.match(real, /\$env:GITHUB_REF_NAME -cne \$candidateRef/);
+  assert.match(real, /if\(\$QualificationOnly\)\{\s*if\(-not \$M9Beta -or \$env:ARMIX_RELEASE_TAG\)/);
+  assert.match(real, /\$candidateRef='qualification\/m9-beta-windows-rc'/);
+  assert.match(real, /\$env:GITHUB_REPOSITORY -cne \$repo/);
+  assert.match(real, /tag='v0\.5\.0-alpha\.34';sha='58188e19ea63894cc78ead0b3be1539c59be418f'/);
+  assert.match(real, /\$candidateReceipt\.sourceCommit -cne \$CandidateSource/);
+  assert.match(real, /\$candidateReceipt\.installerSha256 -cne \(Get-FileHash/);
+  assert.match(real, /--source-ref "refs\/heads\/releases\/alpha\/\$tag" --source-digest \$item\.sha --signer-digest \$item\.sha --deny-self-hosted-runners/);
+  const attested = real.indexOf('& gh attestation verify');
+  const initial = real.indexOf('Run-Silent $downloaded[0].installer "$baselineTag initial"');
+  const upgrade = real.indexOf('Verify-Installed $CandidateSource "$candidateLabel upgrade"');
+  const policy = real.indexOf('ARSONMIX_UNIFIED_UPDATE_POLICY_PASS');
+  const rollback = real.indexOf('Verify-Installed $downloaded[0].sha "$baselineTag rollback"');
+  assert.ok(attested >= 0 && attested < initial && initial < upgrade && upgrade < policy && policy < rollback);
+  assert.match(real, /if\(\$bridge\)\{Join-Path \$env:APPDATA 'AR-MIX-Studio'\}/);
+  assert.match(real, /M9_GENUINE_34_UPGRADE_PASS/);
+  assert.match(real, /M9_GENUINE_34_ROLLBACK_PASS/);
+});
+
+test('owner RC uses Beta.0 privately, without enabling publishing or weakening gates', () => {
+  const cmake = read('CMakeLists.txt');
+  const installer = read('scripts/build_verify_windows_installer.ps1');
+  const workflow = read('.github/workflows/m9-integrated-release-readiness.yml');
+  const job = workflow.split('  beta-windows-preflight:')[1];
+  const sealer = read('scripts/seal_m9_owner_rc.ps1');
+  assert.match(cmake, /if\(ARMIX_M9_PRIVATE_RC\)\s*if\(NOT ARMIX_M9_BETA_QUALIFICATION OR ARMIX_RELEASE_TAG/);
+  assert.match(cmake, /set\(ARMIX_APP_VERSION "\${PROJECT_VERSION}-beta\.0"\)/);
+  assert.match(installer, /ARMIX_M9_RC_APP_VERSION:INTERNAL=\(0\\\.5\\\.0-beta\\\.0\)/);
+  assert.match(installer, /\$env:GITHUB_SHA -cne \$sha -or \$env:ARMIX_RELEASE_TAG/);
+  assert.match(job, /-DBUILD_TESTING=ON -DARMIX_M9_PRIVATE_RC=ON/);
+  assert.match(job, /ctest --test-dir build -C Release --output-on-failure --no-tests=error/);
+  assert.match(job, /M9-Owner-RC\.cms/);
+  assert.doesNotMatch(job.split('actions/upload-artifact')[1], /(?:\.exe|\.zip|dist\/\*)/);
+  assert.doesNotMatch(job, /(?:gh release|contents: write|attestations: write)/);
+  assert.match(sealer, /m9-owner-field-recipient\.cer\.b64/);
+  assert.match(sealer, /\$sealed\.Encrypt/);
+});
+
+test('interactive upgrade may force only the confirmed original image; silent update cannot', () => {
+  const preflight=iss.slice(iss.indexOf('function PrepareToInstall'));
+  assert.ok(preflight.indexOf('-ProbeOnly') < preflight.indexOf('-OfferForceClose'));
+  assert.match(preflight, /if not WizardSilent then\s+Params := Params \+ ' -OfferForceClose'/);
+  assert.match(legacyShutdown, /if\(-not \$OfferForceClose[^\n]+exit 21[^]*?ConfirmForceClose\(\)\)\{exit 23\}/);
+  assert.match(legacyShutdown, /created != expectedCreated[^]*?QueryFullProcessImageName\(handle[^]*?return TerminateProcess\(handle/);
+  assert.match(legacyShutdown, /0x50134/); // foreground, topmost, default No
+  assert.match(isolatedSmoke, /INNO_FORCE_EXACT_IMAGE_PRIMITIVE_PASS/);
+});
+
+test('installer retries only bounded transient EXE locks and logs actual Windows error', () => {
+  assert.match(iss, /Result := DLLGetLastError/);
+  assert.match(iss, /for Attempt := 0 to 32 do[^]*?Sleep\(125\)/);
+  assert.match(iss, /WinError := WaitForInstalledExe\(Target\)/);
+  assert.match(iss, /WinError = 5[^]*?Windows denied access/);
+  assert.match(isolatedSmoke, /INNO_TRANSIENT_EXE_LOCK_RETRY_PASS/);
 });

@@ -45,7 +45,8 @@ struct Harness {
     armix::dsp::FxMoveChannelRamp* voiceMove=nullptr;
     std::uint64_t epoch=9157,revision=1;
 
-    Harness(bool sourceOnly=false,bool withSources=true,bool withMonitor=false) {
+    Harness(bool sourceOnly=false,bool withSources=true,bool withMonitor=false,
+            MainLatencyPolicy timing=MainLatencyPolicy::aligned):publisher(timing) {
         const std::array<ChannelEdit,5> create{
             add(0,ChannelRole::input,"VOICE"),
             add(1,ChannelRole::input,"MUSIC"),
@@ -85,7 +86,8 @@ struct Harness {
         const auto report=publisher.commit(roster,request,0,epoch,epoch,true);
         assert(report.ok()&&report.revision==1);
     }
-    bool render(int activePorts=8,DynamicProgrammeTap* programme=nullptr,int quantum=frames,bool missingMonitor=false) {
+    bool render(int activePorts=8,DynamicProgrammeTap* programme=nullptr,int quantum=frames,bool missingMonitor=false,
+                std::span<const DynamicPlayerPcmBlock> decks={}) {
         auto fx=[this](ChannelId id,float* l,float* r,int n) noexcept {
             // Native insert once per BLOCK, even with MAIN+EXTERNAL fan-out.
             if(id==voice&&voiceMove)voiceMove->apply(l,r,n);
@@ -101,7 +103,7 @@ struct Harness {
         return publisher.render(epoch,inputPointers.data(),4,
             output[0].data(),output[1].data(),quantum,false,fx,
             monitor.value&&!missingMonitor?output[6].data():nullptr,
-            monitor.value&&!missingMonitor?output[7].data():nullptr,{},{},{},
+            monitor.value&&!missingMonitor?output[7].data():nullptr,{},{},decks,
             outputPointers.data(),activePorts,{},0,nullptr,nullptr,missingMonitor,nullptr,0,programme);
     }
 };
@@ -178,6 +180,49 @@ static void verifyAtomicExternalTargetBatch(){
     assert(h.publisher.setExternalOutputs(h.epoch,1,none,8));
     assert(h.render()&&near(h.output[4].back(),0.f)&&near(h.output[0].back(),.71f));
     std::puts("COHERENT_EXTERNAL_TARGET_BATCH_PCM_PASS");
+}
+static void verifyLiveUnassignKeepsOtherTracksSampleExact() {
+    for(const auto timing:{MainLatencyPolicy::aligned,MainLatencyPolicy::independentChannels}) {
+        Harness h(false,true,true,timing);
+        // Shared capture with another strip: removing one subscriber must
+        // neither retire the sibling nor regroup its live latency timeline.
+        assert(h.publisher.setPhysicalSource(h.epoch,1,h.music,0,1,true));
+        assert(h.publisher.setExternalOutput(h.epoch,1,h.busA,2,3,8));
+        assert(h.publisher.setExternalOutput(h.epoch,1,h.busB,4,5,8));
+        assert(h.render()&&h.render());
+        const auto baseline=h.output;
+        const auto* routing=h.publisher.acceptedRouting(h.epoch,1);
+        const auto latency=h.publisher.latencySamples(h.epoch,1);
+        assert(routing);
+        assert(!h.publisher.setPhysicalSource(h.epoch-1,1,h.voice,-1,-1,false));
+        assert(!h.publisher.setPhysicalSource(h.epoch,1,h.voice,-1,0,false));
+        assert(!h.publisher.setPhysicalSource(h.epoch,1,h.voice,-1,-1,true));
+        assert(!h.publisher.setPhysicalSource(h.epoch,1,h.busA,-1,-1,false));
+        std::uint64_t detached=0,again=0;
+        assert(h.publisher.setPhysicalSource(h.epoch,1,h.voice,-1,-1,false,&detached));
+        assert(detached&&h.publisher.appliedPhysicalSourceTicket(h.epoch,1,h.voice)==0);
+        assert(h.render(8,nullptr,32));
+        assert(h.publisher.appliedPhysicalSourceTicket(h.epoch,1,h.voice)==0);
+        for(int frame=0;frame<32;++frame){
+            assert(near(h.output[2][frame],baseline[2][frame]*(1.f-(frame+1)/64.f)));
+            for(int bus:{4,5,6,7})assert(h.output[bus][frame]==baseline[bus][frame]);
+        }
+        assert(h.render(8,nullptr,32));
+        assert(h.publisher.appliedPhysicalSourceTicket(h.epoch,1,h.voice)==detached);
+        assert(h.render());
+        for(int frame=0;frame<64;++frame){
+            assert(h.output[2][frame]==0.f&&h.output[3][frame]==0.f);
+            for(int bus:{4,5,6,7})assert(h.output[bus][frame]==baseline[bus][frame]);
+            assert(near(h.output[0][frame],baseline[4][frame]));
+        }
+        assert(h.publisher.setPhysicalSource(h.epoch,1,h.voice,0,1,true,&again));
+        assert(again>detached&&h.publisher.appliedPhysicalSourceTicket(h.epoch,1,h.voice)==0);
+        assert(h.render()&&h.render());
+        assert(h.publisher.appliedPhysicalSourceTicket(h.epoch,1,h.voice)==again);
+        assert(h.output==baseline);
+        assert(h.publisher.acceptedRouting(h.epoch,1)==routing&&h.publisher.latencySamples(h.epoch,1)==latency);
+    }
+    std::puts("LIVE_PHYSICAL_UNASSIGN_REASSIGN_PRESERVES_TRACK_MIX_PDC_PASS");
 }
 static void verifyCoherentPhysicalSourceBatch() {
     Harness h;
@@ -1086,7 +1131,175 @@ static void verifySafePhysicalInputEditPreservesTheOtherPath() {
     std::puts("LIVE_INPUT_WIDTH_REPATCH_STABLE_OTHER_PCM_PASS");
 }
 
+static void verifyDormantMusicWakesWhileMicKeepsItsLatencyAndOutput(int busCount) {
+    Harness h(true,false,false,MainLatencyPolicy::independentChannels);
+    const auto added=h.roster.edit(h.roster.revision(),std::array{
+        add(5,ChannelRole::input,"UNRELATED INPUT")});
+    assert(added.ok()&&added.createdIds.size()==1);
+    const auto unrelated=added.createdIds[0];
+    assert(h.roster.edit(h.roster.revision(),std::array{
+        out(h.voice,h.main),out(h.music,busCount?h.busA:h.main),
+        out(h.busA,busCount==2?h.busB:h.main),out(h.busB,h.main)}).ok());
+    h.request.sources={{h.voice,0,1,true}};
+    auto owner=std::make_shared<ChannelId>(h.voice);
+    const auto plan=[&](std::uint64_t revision){
+        DynamicNativeSessionPublisher::FxPlan fx;
+        fx.deviceEpoch=h.epoch;fx.graphRevision=revision;
+        fx.owner=owner;fx.context=owner.get();
+        fx.render=+[](void*,ChannelId,float*,float*,int) noexcept {};
+        fx.latency=+[](void* p,ChannelId id) noexcept {
+            return id==*static_cast<ChannelId*>(p)?256:0; // existing MIC insert/PDC contract
+        };
+        return fx;
+    };
+    const auto installed=h.publisher.commit(h.roster,h.request,1,h.epoch,h.epoch,true,plan(2));
+    assert(installed.ok()&&installed.revision==2);
+    assert(h.publisher.setExternalOutput(h.epoch,2,h.voice,2,3,8));
+    DynamicProgrammeTap stream;
+    stream.requested=h.voice;
+    for(int i=0;i<12;++i)assert(h.render(8,&stream));
+    assert(stream.state()==DynamicProgrammeTap::State::rendered);
+    const std::vector<float> streamLeft(stream.left().begin(),stream.left().end());
+    const std::vector<float> streamRight(stream.right().begin(),stream.right().end());
+    const auto before=h.output;
+    assert(before[0].back()>0.f&&before[2].back()>0.f);
+    auto repair=h.request;repair.sources.push_back({h.music,2,3,true});
+    auto join=plan(3);join.sourceJoin=h.music;
+    // Wrong/stale device lease must lose without disturbing the existing MIC.
+    const auto apply=[&](const DynamicGraphRequest& request,bool current){
+        return h.publisher.commit(h.roster,request,2,h.epoch,h.epoch,false,join,
+            false,true,nullptr,nullptr,true,{},0,[&]{return current;},
+            false,false,false,RetirementCommitMode::synchronous,{},8);
+    };
+    auto bad=repair;bad.sources.push_back({unrelated,0,1,true});
+    assert(!apply(bad,true).ok()); // only the selected source can join
+    assert(!apply(repair,false).ok()); // reject stale hardware lease
+    assert(h.render()&&h.output==before);
+    const auto changed=apply(repair,true);
+    assert(changed.ok()&&changed.revision==3);
+    assert(h.render(8,&stream));
+    assert(stream.captured()==h.voice&&std::ranges::equal(streamLeft,stream.left())&&
+           std::ranges::equal(streamRight,stream.right()));
+    assert(h.output[2]==before[2]&&h.output[3]==before[3]);
+    assert(h.output[0][0]>=before[0][0]&&h.output[0][0]<h.output[0].back());
+    assert(near(h.output[0].back(),before[0].back()+h.input[2].back()));
+    assert(near(h.output[1].back(),before[1].back()+h.input[3].back()));
+    assert(h.publisher.latencySamples(h.epoch,3)==256);
+    std::printf("LIVE_DORMANT_VC12_JOIN_THROUGH_%d_BUSES_MIC_EXTERNAL_AND_PDC_PRESERVED_PASS\n",busCount);
+}
+// Regression: a live stereo strip already playing Deck A can be repatched
+// to an authorized capture pair without muting the rest of the mixer.
+static void verifyLiveDeckAndCaptureUseOneSelectedStrip() {
+    Harness h(false,false,true,MainLatencyPolicy::independentChannels);
+    const auto addFx=[&](ChannelId id) {
+        ChannelEdit fx; fx.kind=ChannelEdit::Kind::addInsertReference;
+        fx.id=id;fx.text="fixture-retained";return fx;
+    };
+    assert(h.roster.edit(h.roster.revision(),std::array{addFx(h.voice),addFx(h.music)}).ok());
+    auto request=h.request;
+    const DynamicSourcePatch deck{h.music,-1,-1,true,DynamicSourceKind::playerDeck,1};
+    request.sources={{h.voice,0,1,true},deck};
+    struct RackState {ChannelId voice,music;int voiceCalls=0,musicCalls=0;};
+    auto bank=std::make_shared<RackState>(RackState{h.voice,h.music});
+    const auto plan=[&](std::uint64_t rev,bool sourceEdit) {
+        DynamicNativeSessionPublisher::FxPlan fx;
+        fx.deviceEpoch=h.epoch;fx.graphRevision=rev;fx.sourceJoin=sourceEdit?h.music:ChannelId{};
+        fx.owner=bank;fx.context=bank.get();
+        fx.latency=+[](void* p,ChannelId id) noexcept {
+            const auto& x=*static_cast<RackState*>(p);
+            return id==x.voice?5253:id==x.music?256:0;
+        };
+        fx.render=+[](void* ptr,ChannelId id,float*,float*,int) noexcept {
+            auto& x=*static_cast<RackState*>(ptr);
+            if(id==x.voice)++x.voiceCalls;
+            if(id==x.music)++x.musicCalls;
+        };
+        return fx;
+    };
+    assert(h.publisher.commit(h.roster,request,1,h.epoch,h.epoch,true,plan(2,false)).ok());
+    assert(h.publisher.setExternalOutput(h.epoch,2,h.voice,2,3,8));
+    std::array<float,Harness::frames> left,right;
+    left.fill(.32f);right.fill(-.24f);
+    const std::array blocks{DynamicPlayerPcmBlock{1,left.data(),right.data()}};
+    DynamicProgrammeTap stream;stream.requested=h.voice;
+    const auto render=[&]{return h.render(8,&stream,Harness::frames,false,blocks);};
+    assert(render()&&render());
+    const auto before=h.output;
+    const std::vector<float> streamL(stream.left().begin(),stream.left().end());
+    const std::vector<float> streamR(stream.right().begin(),stream.right().end());
+    const auto stable=[&]{
+        assert(h.output[2]==before[2]&&h.output[3]==before[3]);
+        assert(stream.captured()==h.voice&&std::ranges::equal(streamL,stream.left())&&
+               std::ranges::equal(streamR,stream.right()));
+    };
+    const auto apply=[&](std::uint64_t rev,bool valid) {
+        return h.publisher.commit(h.roster,request,rev,h.epoch,h.epoch,false,
+            plan(rev+1,true),false,true,nullptr,nullptr,true,{},0,[&]{return valid;},
+            false,false,false,RetirementCommitMode::synchronous,{},8);
+    };
+    // Same physical stereo pair as the unrelated strip (e.g. two input
+    // pins exposed by ASIO), but no cross-lane PDC in independent mode.
+    request.sources[1]={h.music,0,1,true};
+    assert(!apply(2,false).ok());
+    assert(render()&&h.output==before);
+    assert(apply(2,true).ok());
+    const int oldVoiceCalls=bank->voiceCalls, oldMusicCalls=bank->musicCalls;
+    assert(render());stable();
+    assert(bank->voiceCalls==oldVoiceCalls+1&&bank->musicCalls==oldMusicCalls+1);
+    for(int c:{0,1,6,7})assert(h.output[c].front()==before[c].front());
+    assert(near(h.output[6].back(),h.input[0].back()));
+    assert(near(h.output[7].back(),h.input[1].back()));
+    assert(h.publisher.latencySamples(h.epoch,3)==5253);
+
+    // Unpatch a running insert strip without losing its FX or another path.
+    request.sources.pop_back();
+    assert(apply(3,true).ok());
+    assert(render());stable();
+    assert(near(h.output[6].back(),0.f)&&near(h.output[7].back(),0.f));
+    request.sources.push_back(deck);
+    // A source transaction must never mutate an unrelated capture.
+    request.sources[0].inputL=2;
+    assert(!apply(4,true).ok());
+    assert(render());stable();
+    request.sources[0].inputL=0;
+    assert(apply(4,true).ok());
+    assert(render());stable();
+    assert(near(h.output[6].back(),left.back())&&near(h.output[7].back(),right.back()));
+    std::puts("LIVE_DECK_CAPTURE_NONE_ON_SAME_STRIP_WITH_OTHER_PCM_AND_FX_PRESERVED_PASS");
+}
+
+static void verifyNewWorkspaceCommitsSilenceWithoutDisarmingTheCallback() {
+    Harness h;
+    assert(h.render()&&h.render());
+    const auto before=h.output;
+    auto blank=h.request;blank.sources.clear();
+    assert(h.roster.edit(h.roster.revision(),std::array{out(h.music,h.main)}).ok());
+    DynamicNativeSessionPublisher::FxPlan fresh;
+    auto owner=std::make_shared<int>(0);
+    fresh.owner=owner;fresh.context=owner.get();fresh.deviceEpoch=h.epoch;fresh.graphRevision=2;
+    fresh.render=+[](void*,ChannelId,float*,float*,int) noexcept {};
+    const std::array mainPins{0,1};
+    const DynamicNativeSessionPublisher::InitialExternalPlan sameMain{8,mainPins,{}};
+    assert(!h.publisher.commitSilentWorkspace(h.roster,h.request,1,h.epoch,fresh,sameMain,[]{return true;}).ok());
+    assert(!h.publisher.commitSilentWorkspace(h.roster,blank,1,h.epoch,fresh,sameMain,[]{return false;}).ok());
+    assert(h.render()&&h.output==before); // cancelled New has no effect at all
+    assert(h.publisher.commitSilentWorkspace(h.roster,blank,1,h.epoch,fresh,sameMain,[]{return true;}).ok());
+    assert(h.render()); // same callback, valid silent mixer
+    for(int c:{0,1})for(float sample:h.output[c])assert(sample==0.f);
+    // The empty project remains armed and can take the first verified input.
+    blank.sources={{h.music,2,3,true}};
+    fresh.graphRevision=3;fresh.sourceJoin=h.music;
+    assert(h.publisher.commit(h.roster,blank,2,h.epoch,h.epoch,false,fresh,false,true,
+        nullptr,nullptr,true,{},0,[]{return true;},false,false,false,
+        RetirementCommitMode::synchronous,{},8).ok());
+    assert(h.render()&&h.render()&&h.output[0].back()>0.f&&h.output[1].back()>0.f);
+    std::puts("SILENT_NEW_WORKSPACE_SAME_CALLBACK_REJECT_ROLLBACK_AND_FIRST_INPUT_PASS");
+}
+
 int main() {
+    verifyLiveDeckAndCaptureUseOneSelectedStrip();
+    for(int n=0;n<=2;++n)verifyDormantMusicWakesWhileMicKeepsItsLatencyAndOutput(n);
+    verifyNewWorkspaceCommitsSilenceWithoutDisarmingTheCallback();
     verifyMainRemapKeepsTheProgramTap();
     verifySafePhysicalInputEditPreservesTheOtherPath();
     verifyMonitorRemapNeverFadesIndependentSinks();
@@ -1100,6 +1313,7 @@ int main() {
     verifyAtomicInitialExternalPlan();
     verifyIndependentBusPcmAndOncePerFx();
     verifyAtomicExternalTargetBatch();
+    verifyLiveUnassignKeepsOtherTracksSampleExact();
     verifyCoherentPhysicalSourceBatch();
     verifyDisconnectedZeroDelayTapThenWake();
     verifyEightPinIsolationAndAppliedReadback();

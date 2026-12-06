@@ -1847,6 +1847,61 @@ void verifyLiveWireAdditionContinuity(){
     auto rejected=p.commit(removed,req,2,epoch,epoch,false,{},true,false,nullptr,nullptr,false,{},0,{},false,true);
     assert(rejected.fault==DynamicNativeSessionPublisher::Fault::continuityUnavailable&&p.acceptedRevision()==2);
     render(64);assert(near(out[2][63],.09f)&&near(out[4][63],.1f));
+    // A genuine parallel removal uses the live ticket path, in contrast to
+    // SOURCE ONLY (an exclusive topology change). Keep every unaffected
+    // sink sample-identical across the pending fade and final publication.
+    const auto unaffected=out;
+    const auto removeLive=[&](RetirementCommitMode phase) {
+        return p.commit(removed,req,2,epoch,epoch,false,{},true,false,nullptr,nullptr,
+                        false,{},0,{},false,false,true,phase);
+    };
+    using Fault=DynamicNativeSessionPublisher::Fault;
+    assert(removeLive(RetirementCommitMode::begin).fault==Fault::retirementPending);
+    assert(p.acceptedRevision()==2 && p.pollDeferredRetirement().fault==Fault::retirementPending);
+    const auto checkHealthy=[&](int frames){
+        for(int f=0;f<frames;++f){
+            for(int sink:{0,1,4,5})assert(out[sink][f]==unaffected[sink][f]);
+            assert(tap.captured()==keep&&tap.left()[f]==unaffected[4][f]&&
+                   tap.right()[f]==unaffected[5][f]);
+        }
+    };
+    render(64);
+    checkHealthy(64);
+    for(int f=0;f<64;++f){
+        const float cue=.05f+.04f*(63-f)/64.f;
+        assert(near(out[2][f],cue)&&near(out[3][f],cue*.5f));
+    }
+    auto receipt=p.pollDeferredRetirement();
+    for(int block=0;block<4&&receipt.fault==Fault::retirementPending;++block){
+        render(64);
+        checkHealthy(64);
+        for(int f=0;f<64;++f)
+            assert(near(out[2][f],.05f)&&near(out[3][f],.025f));
+        receipt=p.pollDeferredRetirement();
+    }
+    assert(receipt.ok());
+    assert(removeLive(RetirementCommitMode::resume).ok() && p.acceptedRevision()==3);
+    render(64);
+    checkHealthy(64);
+    for(int f=0;f<64;++f)
+        assert(near(out[2][f],.05f)&&near(out[3][f],.025f));
+    auto exclusive=removed;
+    const auto* selected=removed.find(src);
+    assert(selected&&selected->sends.size()==1&&selected->sends.front().primaryOutput);
+    const std::array<WireChange,1> unplugPrimary{{
+        {WireChange::Kind::remove,src,main,selected->sends.front().edgeId}
+    }};
+    assert(exclusive.wireTransaction(removed.revision(),unplugPrimary).ok());
+    const auto denied=p.commit(exclusive,req,3,epoch,epoch,false,{},true,false,nullptr,nullptr,
+                              false,{},0,{},false,false,true,RetirementCommitMode::begin);
+    assert(denied.fault==Fault::continuityUnavailable && p.acceptedRevision()==3);
+    assert(p.pollDeferredRetirement().fault==Fault::retirementCancelled);
+    render(64);
+    checkHealthy(64);
+    for(int f=0;f<64;++f)
+        assert(near(out[2][f],.05f)&&near(out[3][f],.025f));
+    std::puts("LIVE_WIRE_PRIMARY_OUT_VETO_HEALTHY_SINKS_PCM_PASS");
+    std::puts("LIVE_WIRE_PARALLEL_RETIREMENT_HEALTHY_SINKS_PCM_PASS");
     std::puts("LIVE_WIRE_ADDITION_CONTINUITY_PCM_PASS");
 }
 

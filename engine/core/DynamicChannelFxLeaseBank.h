@@ -1,10 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "DynamicChannelRoster.h"
+#include "NativeFxBypassTarget.h"
 #include "DynamicPreparedMixerBlock.h"
 #include "../builtin_fx/AutoDuckerProcessor.h"
 #include "LiveChannelFxGraph.h"
 #include "../builtin_fx/ChannelHarmonyProcessor.h"
+#if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
+#include "../builtin_fx/RappSonProcessor.h"
+#endif
+#if defined(ARMIX_NATIVE_ANTIVALS_CANDIDATE)
+#include "../builtin_fx/AntiValsProcessor.h"
+#endif
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -152,6 +159,14 @@ public:
                 if(auto* harmony=dynamic_cast<armix::builtin_fx::ChannelHarmonyProcessor*>(
                         owner->processor.get()))
                     candidate.musicGuides_.push_back({b.id,harmony});
+#if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
+                if(auto* rapp=dynamic_cast<armix::builtin_fx::RappSonProcessor*>(owner->processor.get()))
+                    candidate.rappSonGuides_.push_back({b.id,rapp});
+#endif
+#if defined(ARMIX_NATIVE_ANTIVALS_CANDIDATE)
+                if(auto* av=dynamic_cast<armix::builtin_fx::AntiValsProcessor*>(owner->processor.get()))
+                    candidate.antiValsGuides_.push_back({b.id,av});
+#endif
             }
             candidate.rows_.push_back(std::move(row));
         }
@@ -160,6 +175,16 @@ public:
         for(std::size_t i=1;i<candidate.rows_.size();++i)
             if(candidate.rows_[i-1].id==candidate.rows_[i].id)
                 return Fault::duplicateChannel;
+#if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
+        if(!candidate.rappSonGuides_.empty()){
+            const auto rate=candidate.rappSonGuides_.front().processor->getSampleRate();
+            for(const auto& guide:candidate.rappSonGuides_)
+                if(guide.processor->getSampleRate()!=rate)return Fault::invalidBusLayout;
+            candidate.rappSonSources_.resize(candidate.rows_.size());
+            for(auto& source:candidate.rappSonSources_)
+                if(!source.analyzer.prepare(rate))return Fault::invalidBusLayout;
+        }
+#endif
         if(external.populated()) {
             const auto* row=candidate.find(external.id);
             // Identical to M4: no native rack may double-render the CH1 FX.
@@ -240,6 +265,39 @@ public:
         const auto* row=find(id);
         if(!row||!row->rackBypassed)return false;
         row->rackBypassed->store(bypass,std::memory_order_release);
+        return true;
+    }
+    bool setPowerGroup(std::uint64_t expectedEpoch,std::uint64_t expectedRevision,
+                       std::span<const NativeFxBypassTarget> group,bool bypass) const noexcept {
+        if(expectedEpoch!=epoch_||expectedRevision!=revision_||
+           group.size()<2||group.size()>maxNativeFxBypassGroup)return false;
+        std::array<std::atomic<bool>*,maxNativeFxBypassGroup> validated{};
+        for(std::size_t i=0;i<group.size();++i) {
+            const auto& target=group[i];
+            const auto* row=find(target.channel);
+            if(!target.channel.value||!row)return false;
+            const bool rack=target.slot==-1;
+            if(rack) {
+                if(target.instanceId.isNotEmpty()||!row->rackBypassed)return false;
+                validated[i]=row->rackBypassed.get();
+            } else {
+                if(target.slot<0||target.instanceId.isEmpty())return false;
+                const auto* owner=ownerForControl(target.channel,
+                    static_cast<std::size_t>(target.slot));
+                if(!owner||!*owner||!(*owner)->processor||
+                   (*owner)->instanceId!=target.instanceId)return false;
+                validated[i]=&(*owner)->bypassRequested;
+            }
+            for(std::size_t j=0;j<i;++j)
+                if(validated[i]==validated[j]||
+                   (target.channel==group[j].channel&&(rack||group[j].slot==-1)))
+                    return false;
+        }
+        // CONTROL preflight is all-or-none. The existing per-target wet/dry
+        // envelopes consume requests without waiting; this is not a
+        // sample-synchronous crossfade guarantee across channels.
+        for(std::size_t i=0;i<group.size();++i)
+            validated[i]->store(bypass,std::memory_order_release);
         return true;
     }
     // CONTROL once before publishing the bank. Shared control owner's
@@ -544,6 +602,9 @@ public:
         DynamicChannelFxLeaseBank candidate;
         candidate.epoch_=prior.epoch_;candidate.revision_=nextRevision;
         candidate.rows_=prior.rows_;candidate.musicGuides_=prior.musicGuides_;
+#if defined(ARMIX_NATIVE_ANTIVALS_CANDIDATE)
+        candidate.antiValsGuides_=prior.antiValsGuides_;
+#endif
         candidate.external_=prior.external_;candidate.globalRackOverride_=prior.globalRackOverride_;
         for(auto& row:candidate.rows_)if(row.id==target)
             for(auto& route:row.duckerRoutes)if(route.slot==slot){
@@ -587,6 +648,30 @@ public:
             if(guide.target!=id && guide.processor &&
                guide.processor->musicSourceChannel()==id.value)
                 guide.processor->observeMusicTrack(left,right,frames);
+#if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
+        // Source analyzers are allocated only during graph preparation;
+        // no FFT, allocation, dynamic cast or refcount in this shared tap.
+        if(row&&!rappSonSources_.empty()){
+            auto& analyzer=rappSonSources_[static_cast<std::size_t>(row-rows_.data())].analyzer;
+            bool requested=false,anyFresh=false;
+            for(const auto& guide:rappSonGuides_)
+                if(guide.target!=id&&guide.processor->musicSourceChannel()==id.value){
+                    requested=true;anyFresh|=guide.processor->freshMusicGuide(id.value);
+                }
+            if(requested){
+                analyzer.observe(left,right,frames,anyFresh);
+                const auto key=analyzer.key();const auto chord=analyzer.chord();
+                for(const auto& guide:rappSonGuides_)
+                    if(guide.target!=id&&guide.processor->musicSourceChannel()==id.value)
+                        guide.processor->observeMusicEstimate(id.value,key,chord);
+            }else analyzer.idle();
+        }
+#endif
+#if defined(ARMIX_NATIVE_ANTIVALS_CANDIDATE)
+        for(const auto& guide:antiValsGuides_)
+            if(guide.target!=id&&guide.processor&&guide.processor->musicSourceChannel()==id.value)
+                guide.processor->observeMusicTrack(id.value,left,right,frames);
+#endif
     }
 
 private:
@@ -597,6 +682,10 @@ private:
         ChannelId target{};
         armix::builtin_fx::ChannelHarmonyProcessor* processor=nullptr;
     };
+#if defined(ARMIX_NATIVE_ANTIVALS_CANDIDATE)
+    struct AntiValsGuideTarget final {ChannelId target{};armix::builtin_fx::AntiValsProcessor* processor=nullptr;};
+    std::vector<AntiValsGuideTarget> antiValsGuides_{};
+#endif
     struct DuckerRoute final {std::size_t slot=0;armix::builtin_fx::AutoDuckerProcessor::Settings settings{};};
     struct Row final {
         ChannelId id{};
@@ -614,6 +703,12 @@ private:
     }
     std::vector<Row> rows_{};
     std::vector<MusicGuideTarget> musicGuides_{}; // prepared OFF RT
+#if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
+    struct RappSonGuideTarget {ChannelId target{};armix::builtin_fx::RappSonProcessor* processor=nullptr;};
+    std::vector<RappSonGuideTarget> rappSonGuides_{};
+    struct RappSonGuideSource {mutable rappson::NativeMusicSourceAnalyzer analyzer{};};
+    std::vector<RappSonGuideSource> rappSonSources_{};
+#endif
     ExternalLease external_{}; // PCM snapshot retirement occurs off RT
     std::uint64_t epoch_=0,revision_=0;
 };

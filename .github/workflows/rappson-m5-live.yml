@@ -1,0 +1,110 @@
+name: RappSon M5 live DSP qualification
+on:
+  push:
+    branches: [rappson/m5-live-latency]
+permissions:
+  contents: read
+concurrency:
+  group: rappson-m5-live
+  cancel-in-progress: true
+jobs:
+  model:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: |
+          cmake -S tools/rappson -B build-rappson -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-rappson --parallel 2
+          ctest --test-dir build-rappson --output-on-failure --no-tests=error
+          clang++ -pthread -std=c++20 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tools/rappson/dsp_test.cpp -o /tmp/rappson-dsp
+          /tmp/rappson-dsp
+          clang++ -std=c++20 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tools/rappson/quality_test.cpp -o /tmp/rappson-quality
+          /tmp/rappson-quality
+          clang++ -std=c++20 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tools/rappson/continuity_test.cpp -o /tmp/rappson-continuity
+          /tmp/rappson-continuity
+  corpus:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [balanced32, live20, fast12]
+        quality: [legacy, advanced]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        if: matrix.profile == 'balanced32'
+        with:
+          ref: 03cb1cb0078b8f614d71a68a137b0a4af5a88010
+          path: p0-vocal-baseline
+          persist-credentials: false
+      - run: |
+          cmake -S tools/rappson -B build-rappson -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-rappson --target rappson_render --parallel 2
+          baseline=()
+          if [ "${{ matrix.profile }}" = balanced32 ]; then
+            c++ -std=c++20 -O3 -DNDEBUG -Wall -Wextra -Werror p0-vocal-baseline/tools/rappson/render.cpp -o /tmp/rappson-p0-render
+            baseline=(/tmp/rappson-p0-render)
+          fi
+          python3 tools/rappson/qualify_vocals.py build-rappson/rappson_render qa ${{ matrix.profile }} ${{ matrix.quality }} "${baseline[@]}"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: rappson-m5-${{ matrix.profile }}-${{ matrix.quality }}
+          path: qa/
+          if-no-files-found: error
+  speech-reference:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 03cb1cb0078b8f614d71a68a137b0a4af5a88010
+          path: p0-baseline
+          persist-credentials: false
+      - run: |
+          cmake -S tools/rappson -B build-rappson -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-rappson --target rappson_pitch_trace --parallel 2
+          c++ -std=c++20 -O3 -Wall -Wextra -Werror p0-baseline/tools/rappson/pitch_trace.cpp -o /tmp/rappson-p0-trace
+          python3 tools/rappson/qualify_speech.py build-rappson/rappson_pitch_trace speech-qa /tmp/rappson-p0-trace
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: rappson-m5-ptdb-tug-reference
+          path: speech-qa/
+          if-no-files-found: ignore
+  performance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 03cb1cb0078b8f614d71a68a137b0a4af5a88010
+          path: m5b-baseline
+          persist-credentials: false
+      - run: |
+          mkdir -p perf-qa
+          cp tools/rappson/performance_test.cpp m5b-baseline/tools/rappson/
+          c++ -std=c++20 -O3 -DNDEBUG -Wall -Wextra -Werror m5b-baseline/tools/rappson/performance_test.cpp -o /tmp/rappson-baseline
+          c++ -std=c++20 -O3 -DNDEBUG -Wall -Wextra -Werror tools/rappson/performance_test.cpp -o /tmp/rappson-optimized
+          /tmp/rappson-baseline > perf-qa/baseline.csv
+          /tmp/rappson-optimized > perf-qa/optimized.csv
+          python3 tools/rappson/compare_performance.py perf-qa/baseline.csv perf-qa/optimized.csv --continuity-change | tee perf-qa/summary.txt
+        shell: bash
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: rappson-m5c-performance
+          path: perf-qa/
+          if-no-files-found: error

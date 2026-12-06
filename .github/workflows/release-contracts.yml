@@ -21,6 +21,13 @@ on:
       - 'src/Main.cpp'
       - 'scripts/build_approved_native_gui.py'
       - 'CMakeLists.txt'
+      - 'cmake/M9BetaQualification*.cmake'
+      - 'cmake/WebViewFullFxQualificationCache.cmake'
+      - 'tests/webview_full_fx_candidate_test.py'
+      - 'src/NativeBuiltInFx.h'
+      - 'tests/test_m9_beta_qualification.py'
+      - 'scripts/verify_m9_mixer_gui.py'
+      - 'config/m9-approved-mixer-gui.json'
       - 'site/index.html'
       - 'site/downloads.js'
       - 'scripts/build_release_catalog.py'
@@ -66,6 +73,13 @@ on:
       - 'src/Main.cpp'
       - 'scripts/build_approved_native_gui.py'
       - 'CMakeLists.txt'
+      - 'cmake/M9BetaQualification*.cmake'
+      - 'cmake/WebViewFullFxQualificationCache.cmake'
+      - 'tests/webview_full_fx_candidate_test.py'
+      - 'src/NativeBuiltInFx.h'
+      - 'tests/test_m9_beta_qualification.py'
+      - 'scripts/verify_m9_mixer_gui.py'
+      - 'config/m9-approved-mixer-gui.json'
       - 'scripts/build_release_catalog.py'
       - 'scripts/build_cloudflare_pages.py'
       - 'tests/test_cloudflare_pages_build.py'
@@ -104,6 +118,7 @@ jobs:
           node --test tests/license_distribution_contract.test.mjs
           python scripts/verify_embedded_legal.py --self-test
           python -m unittest discover -s scripts/tests -p test_windows_spatial_fx_packaging.py -v
+          python tests/webview_full_fx_candidate_test.py -v
           python -m unittest discover -s scripts/tests -p test_immersib_approved_pcm_sources.py -v
           python scripts/verify_immersib_approved_pcm_sources.py
           node --check web/approved-native-legal.js
@@ -111,6 +126,14 @@ jobs:
           node --check scripts/release_ci_dispatch.mjs
           node --test tests/release_ci_dispatch_contract.test.mjs
           python -m unittest discover -s tests -p test_release_trust_manifest.py -v
+          cmake --version
+          python tests/test_m9_beta_qualification.py -v
+          python scripts/build_approved_native_gui.py --out "$RUNNER_TEMP/current-approved-gui"
+          python - "$RUNNER_TEMP/current-approved-gui" <<'PY'
+          import sys
+          from scripts.verify_m9_mixer_gui import gui_resource_checks
+          print("CURRENT_APPROVED_GUI_INVENTORY_OK", len(gui_resource_checks(sys.argv[1])))
+          PY
           python tests/test_release_catalog.py
           python tests/test_cloudflare_pages_build.py
           python tests/test_release_setup_zip.py
@@ -118,3 +141,36 @@ jobs:
           python tests/test_platform_portability.py
           bash -n scripts/package_native_linux.sh scripts/package_native_macos.sh
           ruby -e 'require "yaml"; ARGV.each { |p| YAML.load_file(p) }' .github/workflows/alpha-preview-publish.yml .github/workflows/release-control.yml .github/workflows/crossplatform-native-qualification.yml .github/workflows/pages-publish.yml
+
+      - name: Scope historical M9 parity to changes in its release policy
+        id: m9_archive_scope
+        shell: bash
+        env:
+          CHANGE_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event_name == 'push' && github.event.before || '' }}
+        run: |
+          set -euo pipefail
+          needed=true
+          if [[ "$CHANGE_BASE" =~ ^[0-9a-f]{40}$ ]] &&
+             git fetch --no-tags --depth=1 origin "$CHANGE_BASE" >/dev/null 2>&1 &&
+             git diff --quiet "$CHANGE_BASE" HEAD -- scripts/verify_m9_mixer_gui.py \
+               config/m9-approved-mixer-gui.json ':(glob)cmake/M9BetaQualification*.cmake' \
+               tests/test_m9_beta_qualification.py .github/workflows/alpha-preview-publish.yml \
+               .github/workflows/release-contracts.yml; then
+            needed=false
+          fi
+          echo "needed=$needed" >> "$GITHUB_OUTPUT"
+      - name: Checkout immutable Windows Beta.1 source for historical GUI parity
+        if: steps.m9_archive_scope.outputs.needed == 'true'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: 403ec857ebc080299a4d43a591425f0b36fa28bd
+          path: .m9-beta1-history
+          persist-credentials: false
+      - name: Keep first-Beta GUI parity regression separate from current development
+        if: steps.m9_archive_scope.outputs.needed == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C .m9-beta1-history rev-parse HEAD)" = 403ec857ebc080299a4d43a591425f0b36fa28bd
+          python .m9-beta1-history/scripts/build_approved_native_gui.py --out "$RUNNER_TEMP/m9-historical-gui"
+          python scripts/verify_m9_mixer_gui.py "$RUNNER_TEMP/m9-historical-gui"
