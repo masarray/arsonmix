@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "OpticV22Art.h"
+#include "OpticLiquidLightRenderer.h"
 #include "OpticV22ModulePopup.h"
 #include "../../../src/ArSonWindowChrome.h"
 #include <functional>
@@ -63,7 +64,10 @@ class OpticV22Editor final:public juce::AudioProcessorEditor,private juce::Timer
  std::array<bool,3> locked_{true,false,false};
  std::uint32_t rng_=0x91e10da5u;
  std::uint64_t seen_=0,meterSeen_=0;
- double meterTime_=0;
+ double meterTime_=0,visualTime_=0,visualTick_=0;
+ arsonmix::optic::visual::Motion liquid_;
+ arsonmix::optic::visual::Frame visualFrame_;
+ std::uint64_t visualEpoch_=0;
  float in_=0,out_=0;
  bool meterLive_=false,ack_=false,hostVisible_=false,meterActive_=false;
  Dial* editing_=nullptr;
@@ -115,6 +119,20 @@ class OpticV22Editor final:public juce::AudioProcessorEditor,private juce::Timer
   auto ack=p_.stateSnapshotQuiescent();
   const float ni=live?m.input:0.f,no=live?m.output:0.f;
   if(live!=meterLive_||ni!=in_||no!=out_||ack!=ack_){meterLive_=live;in_=ni;out_=no;ack_=ack;repaint(26,74,848,113);}
+  const auto epoch=p_.visualToken();
+  const bool wasActive=liquid_.active();
+  if(epoch!=visualEpoch_){visualEpoch_=epoch;visualFrame_={};visualTime_=0;liquid_.reset();}
+  arsonmix::optic::visual::Frame next;
+  if(p_.readVisualFrame(next)&&next.epoch==epoch&&next.serial!=visualFrame_.serial){visualFrame_=next;visualTime_=now;}
+  const bool bypass=powerState_==1||powerState_==2;
+  const bool fresh=visualFrame_.serial&&visualTime_>0&&now-visualTime_<250&&(epoch&1u);
+  const float dt=visualTick_>0?float((now-visualTick_)*.001):1.f/60.f;
+  visualTick_=now;
+  if(bypass||!(epoch&1u)){liquid_.reset();visualTime_=0;}
+  else liquid_.advance(fresh?&visualFrame_:nullptr,dt);
+  if(wasActive||liquid_.active())repaint(250,78,490,108);
+  const int hz=liquid_.active()&&!bypass?60:30;
+  if(meterActive_&&getTimerInterval()!=1000/hz)startTimerHz(hz);
  }
  void button(juce::Component& parent,Button& b,const String& name,R bounds,std::function<void()> fn,bool bare=false){
   b.setButtonText(name);b.setBounds(bounds);b.getProperties().set("optic.static",bare);b.onClick=std::move(fn);parent.addAndMakeVisible(b);
@@ -250,7 +268,7 @@ public:
   if(visible==hostVisible_)return;
   hostVisible_=visible;
   if(visible){meterActive_=isShowing();p_.setMetering(meterActive_);startTimerHz(meterActive_?30:4);timerCallback();}
-  else{stopTimer();meterActive_=false;p_.setMetering(false);closeLayers();meterLive_=false;in_=out_=0;repaint(26,74,848,113);}
+  else{stopTimer();meterActive_=false;p_.setMetering(false);closeLayers();meterLive_=false;in_=out_=0;liquid_.reset();visualFrame_={};visualTime_=visualTick_=0;repaint(26,74,848,113);}
  }
  void visibilityChanged()override{if(isShowing())setHostVisible(true);else if(hostVisible_)setHostVisible(false);}
  void refreshDisplay(){timerCallback();}
@@ -265,9 +283,8 @@ public:
   if(powerState_==0)art.put(g,Art::power_led,827,29);
   if(live)art.put(g,Art::signal_led,806,87);
   label(g,bypass?"BYPASS":!p_.stateSnapshotQuiescent()?"EDIT":live?"LIVE":"IDLE",{823,86,46,18},11,live?0x91f7ff:0x9baec8);
-  // Original illustrative Living Voice art, emission driven by real PCM peak,
-  // never a claimed waveform or invented signal during silence.
-  if(live){float a=juce::jlimit(0.f,1.f,std::sqrt(std::max(in_,out_))*2);if(a>.001f){art.put(g,Art::signal_ambient,250,78,.8f*a);art.put(g,Art::signal_bloom,250,78,a);art.put(g,Art::signal_core,250,78,a);}}
+  // Figma V2.3 Liquid Light: dynamic native vector paths from actual PCM features.
+  if(!bypass)optic_v22::paintLiquidLight(g,liquid_);
   label(g,db(in_),{754,142,56,19},13,0xd9f0ff);label(g,bypass?"--":db(out_),{815,142,56,19},13,0xd9f0ff);
   auto& v=characters[size_t(s.character)];float a=s.characterOn?s.characterAmount:0;
   label(g,"Pitch "+String(v.pitch*a,1)+" st / Formant "+String(v.formant*a,2),{42,480,260,17},11,0xa0acbe,juce::Justification::centred);

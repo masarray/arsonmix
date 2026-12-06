@@ -309,3 +309,24 @@ https://speechprocessingbook.aalto.fi/representations/pitch-synchoronous-overlap
 and https://www.waves.com/plugins/vocal-bender.
 
 Audition WAV decode and polyphase resampling use scipy directly; no FFmpeg runtime needed. The earlier a37c8fe baseline retains the pre-continuity version for a useful third comparison, rather than rendering the same core twice.
+
+
+## M3c/M3d natural reconstruction candidate — 2026-12-07
+
+M3c exact baseline comparison: run 47716248914 artifact 16014769883, 52
+renders, two real speech excerpts. Existing causal FLUX versus offline
+TD-PSOLA: +/-7 target hits 356/548 versus 333/548; +12 217/274 versus
+183/274; -12 117/274 versus 3/274. The restricted oracle range and
+unvoiced/dry fallback mean these are proxies, not absolute pitch scores.
+PSOLA envelope correlation is higher, but octave-down pitch integrity and
+future support are not acceptable for wholesale realtime replacement.
+Retain causal synthesis. Address the mismatched source-energy reference
+during a cycle transition and one-sided amplitude limiting: crossfade
+source-energy references with the waveform and allow bounded +2.6 dB
+correction only under current periodicity evidence. Preserve fast
+downward limiting and smooth upward gain. No new audio buffers, no
+extra detector, no dry voice injection, no state/GUI change. Re-run exact
+previous-core versus candidate on the same fixtures, report active dropout
+fraction and connected vowel dynamics. This is a candidate, not proof of
+Waves perceptual parity. Licensed same-input reference and human
+listening remain absent.

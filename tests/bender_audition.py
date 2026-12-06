@@ -15,7 +15,7 @@ from scipy.io import wavfile
 from bender_m1c_diagnostics import PROBE, FS, pitch_oracle, envelope_correlation
 from bender_psola_lab import render as psola_render, self_test as psola_self_test
 
-BASE = "a37c8fe721e22491585e22de187c77ef3d1cd88b"
+BASE = "559b19b8d18fa76a9e8d95bcba93b241124d78a3"
 CORPUS = "9388a431e40ecb121018997686bff570967d84b0"
 CLIPS = {
     "1089-134691-0001.wav": "cf4e5fa075c2d58b2babe8c8f9c6972772a734ee",
@@ -45,8 +45,15 @@ def metrics(x, y, pitch):
                 rms=float(np.sqrt(np.mean(y*y))), peak=float(np.max(abs(y))),
                 envelope_corr=[float(v) if np.isfinite(v) else None for v in envelope_correlation(x,y)],
                 active_rms_ratio=active_rms_ratio(x,y),
+                active_dropout_fraction=active_dropout_fraction(x,y),
                 band_energy_db=band_energy(y),
                 derivative_p99=float(np.percentile(abs(np.diff(y)),99)))
+
+def active_dropout_fraction(x,y):
+    n=len(x)//480*480
+    a,b=[np.sqrt(np.mean(z[:n].reshape(-1,480)**2,axis=1)) for z in (x,y)]
+    active=a>max(.001,.05*float(a.max()))
+    return float(np.mean(b[active]<.25*a[active])) if active.any() else None
 
 def active_rms_ratio(x,y):
     n=len(x)//480*480

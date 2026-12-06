@@ -15,7 +15,7 @@ using Param=multiband::Param;
 using R=juce::Rectangle<int>;
 using C=juce::Colour;
 inline C colour(unsigned rgb){return C(0xff000000u|rgb);}
-inline const std::array<C,4> colours{colour(0xe5bb88),colour(0x8fbce5),colour(0xe8a7c6),colour(0x8bdac5)};
+inline const std::array<C,4> bandColours{colour(0xe5bb88),colour(0x8fbce5),colour(0xe8a7c6),colour(0x8bdac5)};
 inline const std::array<const char*,4> names{"LOW","LOW MID","HIGH MID","HIGH"};
 inline juce::String db(double x){return juce::String(x,1);}
 inline juce::String hz(double x){return x>=1000.?juce::String(x/1000.,2)+" kHz":juce::String(int(std::lround(x)))+" Hz";}
@@ -39,7 +39,7 @@ public:
         const bool active=b.getToggleState();
         const int band=int(b.getProperties().getWithDefault("bandIndex",-1));
         if(band>=0&&band<4){
-            if(hover||down){g.setColour(colours[std::size_t(band)].withAlpha(down?.14f:.07f));g.fillRoundedRectangle(b.getLocalBounds().toFloat().reduced(1),3);}
+            if(hover||down){g.setColour(bandColours[std::size_t(band)].withAlpha(down?.14f:.07f));g.fillRoundedRectangle(b.getLocalBounds().toFloat().reduced(1),3);}
         }else{
             const auto face=b.getLocalBounds().toFloat().reduced(.5f,1.f);
             const auto top=colour(active?0x3d6469:0x39434b).brighter(hover?.08f:0.f);
@@ -52,7 +52,7 @@ public:
     void drawButtonText(juce::Graphics& g,juce::TextButton& b,bool hover,bool down) override {
         const int band=int(b.getProperties().getWithDefault("bandIndex",-1));
         if(band>=0&&band<4){
-            const auto tint=colours[std::size_t(band)];
+            const auto tint=bandColours[std::size_t(band)];
             text(g,juce::String(band+1).paddedLeft('0',2)+" "+names[std::size_t(band)],{10,1,b.getWidth()-12,13},11,tint);
             text(g,b.getProperties().getWithDefault("bandRange","").toString(),{10,14,b.getWidth()-12,12},10,colour(0xb4c2c7));
             return;
@@ -332,8 +332,8 @@ private:
         toggle(peak_,b.detector==multiband::Detector::peak);toggle(rms_,b.detector==multiband::Detector::rms);toggle(adaptive_,b.adaptive);
         exDetector_.setButtonText(b.detector==multiband::Detector::peak?"Peak":"RMS");exRelease_.setButtonText(b.adaptive?"Adaptive":"Manual");toggle(exRelease_,b.adaptive);
         number(knee_,format(b.compressor.knee,Param::knee));number(stereoLink_,format(b.stereoLink,Param::stereoLink));
-        threshold_.getProperties().set("tint",int(colours[vm_.selected()].getARGB()));if(!threshold_.isMouseButtonDown())threshold_.setValue(multiband::toNormalized(st.threshold,multiband::descriptor(Param::threshold)),juce::dontSendNotification);number(thresholdValue_,juce::String(st.threshold,1));
-        for(std::size_t i=0;i<6;++i){auto q=controlParam(i);auto v=value(b,q,lim);sliders_[i].getProperties().set("tint",int(colours[vm_.selected()].getARGB()));if(!sliders_[i].isMouseButtonDown())sliders_[i].setValue(multiband::toNormalized(v,multiband::descriptor(q)),juce::dontSendNotification);number(values_[i],format(v,q));}
+        threshold_.getProperties().set("tint",int(bandColours[vm_.selected()].getARGB()));if(!threshold_.isMouseButtonDown())threshold_.setValue(multiband::toNormalized(st.threshold,multiband::descriptor(Param::threshold)),juce::dontSendNotification);number(thresholdValue_,juce::String(st.threshold,1));
+        for(std::size_t i=0;i<6;++i){auto q=controlParam(i);auto v=value(b,q,lim);sliders_[i].getProperties().set("tint",int(bandColours[vm_.selected()].getARGB()));if(!sliders_[i].isMouseButtonDown())sliders_[i].setValue(multiband::toNormalized(v,multiband::descriptor(q)),juce::dontSendNotification);number(values_[i],format(v,q));}
         for(std::size_t i=0;i<2;++i){const double v=i?settings_.outputDb:settings_.inputDb;if(!trim_[i].isMouseButtonDown())trim_[i].setValue((v+24.)/48.,juce::dontSendNotification);number(trimValue_[i],db(v));}
         for(std::size_t i=0;i<3;++i)number(cross_[i],hz(settings_.crossover[i]));
         number(mixValue_,format(settings_.mix,Param::mix));powerState_=readPower_?readPower_():-1;power_.setEnabled(powerState_==0||powerState_==1);bypass_.setEnabled(power_.isEnabled());
@@ -412,7 +412,7 @@ private:
         if(hist){
             for(std::size_t b=0;b<4;++b){juce::Path p;bool started=false;for(std::size_t i=0;i<historySize_;++i){const auto& h=history_[(historyPos_+history_.size()-historySize_+i)%history_.size()];const auto& latest=history_[(historyPos_+history_.size()-1)%history_.size()];if(h.sample>latest.sample)continue;const double age=double(latest.sample-h.sample)/std::max(32000.,p_.getSampleRate());if(age>5.)continue;
                 const float x=590.f-float(age/5.*552.),y=113.f+float(std::clamp(-h.gr[b]/12.,0.,1.)*106.);if(!started){p.startNewSubPath(x,y);started=true;}else p.lineTo(x,y);}
-                if(meterValid_){g.setColour(colours[b]);g.strokePath(p,juce::PathStrokeType(1.3f));}}
+                if(meterValid_){g.setColour(bandColours[b]);g.strokePath(p,juce::PathStrokeType(1.3f));}}
             text(g,"5 s",{38,221,60,12},9);text(g,"Now",{530,221,60,12},9,colour(0xa7b4b9),juce::Justification::centredRight);text(g,"GAIN REDUCTION HISTORY / dB",{38,231,552,12},9);return;
         }
         for(double f:{20.,50.,100.,200.,500.,1000.,5000.,20000.}){const float x=frequencyX(f);g.setColour(colour(0x637987).withAlpha(.14f));g.drawVerticalLine(int(x),113,219);text(g,f>=1000.?juce::String(f/1000.,0)+"k":juce::String(f,0),{int(x)-15,220,30,12},9,colour(0x8c9da4),juce::Justification::centred);}
@@ -421,7 +421,7 @@ private:
             if(gr&&meterValid_){juce::Path p;for(int i=0;i<=552;i+=3){const double f=20.*std::pow(1000.,i/552.);const auto a=weights(f);double amp=0.;for(std::size_t b=0;b<4;++b)amp+=a[b]*multiband::dbGain(std::min(meter_.meter.compressorGr[b][0],meter_.meter.compressorGr[b][1]));const float y=113.f+106.f*float(std::clamp(-multiband::levelDb(amp)/12.,0.,1.));if(i==0)p.startNewSubPath(38,y);else p.lineTo(38.f+i,y);}g.setColour(colour(0xe8a7c6));g.strokePath(p,juce::PathStrokeType(1.6f));}
             else if(!gr){
                 for(std::size_t b=0;b<4;++b){juce::Path p;for(int i=0;i<=552;i+=3){const auto a=weights(20.*std::pow(1000.,i/552.));const float y=113.f+106.f*float(std::clamp(-multiband::levelDb(a[b])/48.,0.,1.));if(i==0)p.startNewSubPath(38,y);else p.lineTo(38.f+i,y);}
-                    if(b==vm_.selected()){auto fill=p;fill.lineTo(590,219);fill.lineTo(38,219);fill.closeSubPath();g.setColour(colours[b].withAlpha(.15f));g.fillPath(fill);}g.setColour(colours[b]);g.strokePath(p,juce::PathStrokeType(b==vm_.selected()?1.8f:1.1f));}
+                    if(b==vm_.selected()){auto fill=p;fill.lineTo(590,219);fill.lineTo(38,219);fill.closeSubPath();g.setColour(bandColours[b].withAlpha(.15f));g.fillPath(fill);}g.setColour(bandColours[b]);g.strokePath(p,juce::PathStrokeType(b==vm_.selected()?1.8f:1.1f));}
                 if(specValid_){auto trace=[&](const auto& a,C c){juce::Path p;bool started=false;for(int x=0;x<=552;x+=2){const double f=20.*std::pow(1000.,x/552.);if(f>spectra_.rate*.5)break;const double bin=f/spectra_.rate*multiband::fftSize;const auto lo=std::min(std::size_t(bin),a.size()-1);const auto hi=std::min(lo+1,a.size()-1);const double v=double(a[lo])+(double(a[hi])-double(a[lo]))*(bin-double(lo));const float y=113.f+106.f*float(std::clamp(-v/96.,0.,1.));if(!started){p.startNewSubPath(38.f+x,y);started=true;}else p.lineTo(38.f+x,y);}g.setColour(c);g.strokePath(p,juce::PathStrokeType(1.f));};
                     if(vm_.display()!=Display::post)trace(spectra_.pre,colour(0x93a8b3).withAlpha(.72f));if(vm_.display()!=Display::pre)trace(spectra_.post,colour(0xe8a7c6).withAlpha(.85f));}
             }
@@ -433,16 +433,16 @@ private:
     }
     void transfer(juce::Graphics& g){
         using namespace multiband_v41;const auto& b=settings_.band[vm_.selected()];const auto& st=limiter()?b.limiter:b.compressor;
-        const auto tint=colours[vm_.selected()];text(g,juce::String(int(vm_.selected()+1)).paddedLeft('0',2)+(limiter()?" / LIMITER TRANSFER":" / COMP TRANSFER"),{624,68,205,12},10,tint);
+        const auto tint=bandColours[vm_.selected()];text(g,juce::String(int(vm_.selected()+1)).paddedLeft('0',2)+(limiter()?" / LIMITER TRANSFER":" / COMP TRANSFER"),{624,68,205,12},10,tint);
         for(int i=0;i<3;++i){const int x=651+i*85,y=96+i*52;g.setColour(colour(0x536b7a).withAlpha(.28f));g.drawVerticalLine(x,96,201);g.drawHorizontalLine(y,651,822);text(g,juce::String(-30*i),{624,y-5,22,11},8,colour(0x9caeb6),juce::Justification::centredRight);text(g,juce::String(-60+30*i),{x-12,204,24,11},8,colour(0x9caeb6),juce::Justification::centred);}
         g.setColour(colour(0x697d88));g.drawLine(651,201,822,96,.7f);juce::Path p;for(int i=0;i<=171;++i){const double in=-60.+60.*i/171.;const double out=in+multiband::gainLaw(in,st);const float y=201.f-float((out+60.)/60.*105.);if(i==0)p.startNewSubPath(651,y);else p.lineTo(651.f+i,y);}
         {juce::Graphics::ScopedSaveState save(g);g.reduceClipRegion(651,96,172,106);auto fill=p;fill.lineTo(822,201);fill.lineTo(651,201);fill.closeSubPath();g.setColour(tint.withAlpha(.17f));g.fillPath(fill);g.setColour(tint);g.strokePath(p,juce::PathStrokeType(1.7f));}
         text(g,"IN / OUT / dBFS",{651,225,171,12},9,colour(0x9caeb6),juce::Justification::centred);
     }
     void bandReadouts(juce::Graphics& g){using namespace multiband_v41;
-        for(std::size_t i=0;i<4;++i){const int x=24+178*int(i);const bool selected=i==vm_.selected();g.setColour(colour(0x202d35).interpolatedWith(colours[i],selected?.19f:.045f));g.fillRoundedRectangle(float(x),float(241),174,43,4);g.setColour(colours[i].withAlpha(selected?1.f:.65f));g.fillRect(x+3,245,2,33);
+        for(std::size_t i=0;i<4;++i){const int x=24+178*int(i);const bool selected=i==vm_.selected();g.setColour(colour(0x202d35).interpolatedWith(bandColours[i],selected?.19f:.045f));g.fillRoundedRectangle(float(x),float(241),174,43,4);g.setColour(bandColours[i].withAlpha(selected?1.f:.65f));g.fillRect(x+3,245,2,33);
             const auto gr=meterValid_?std::min(meter_.meter.compressorGr[i][0],meter_.meter.compressorGr[i][1]):0.;
-            text(g,meterValid_?db(gr)+" dB":"--",{x+104,269,65,12},9,colours[i],juce::Justification::centredRight);g.setColour(colour(0x121b21));g.fillRoundedRectangle(float(x+10),273,92,4,2);if(meterValid_){g.setColour(colours[i]);g.fillRoundedRectangle(float(x+10),273,92.f*float(std::clamp(-gr/12.,0.,1.)),4,2);}
+            text(g,meterValid_?db(gr)+" dB":"--",{x+104,269,65,12},9,bandColours[i],juce::Justification::centredRight);g.setColour(colour(0x121b21));g.fillRoundedRectangle(float(x+10),273,92,4,2);if(meterValid_){g.setColour(bandColours[i]);g.fillRoundedRectangle(float(x+10),273,92.f*float(std::clamp(-gr/12.,0.,1.)),4,2);}
         }}
     static void lane(juce::Graphics& g,int x,int y,int h,double dbValue,bool gr,bool valid,double floor=-60.){
         using namespace multiband_v41;const int cells=(h+13)/14;g.setColour(colour(0x0a1217));g.fillRoundedRectangle(float(x-2),float(y-2),10.f,float(h+4),2.f);
@@ -467,8 +467,8 @@ private:
             text(g,"L    R",{x-3,449,26,11},8,colour(0xb5c2c6),juce::Justification::centred);}
         for(int d:{0,-3,-6,-10,-15,-20,-30,-40,-50,-60})text(g,juce::String(d),{926,108+int(-d/60.*333),38,11},9,colour(0x9eabb0),juce::Justification::centred);
     }
-    void deck(juce::Graphics& g){using namespace multiband_v41;const bool all=vm_.editor()==Editor::allBands,ex=vm_.editor()==Editor::expert,lim=limiter();const auto i=vm_.selected();const auto tint=colours[i];const auto& m=meter_.meter;
-        if(all){for(std::size_t b=0;b<4;++b){const int x=19+206*int(b);panel(g,{x,303,202,169},colour(0x304049),colour(0x1c292f),6);text(g,names[b],{x+10,309,182,16},12,colours[b]);for(std::size_t j=0;j<3;++j)text(g,paramName(quickParams_[j]),{x+10,333+32*int(j),64,23},10);text(g,meterValid_?db(std::min(m.compressorGr[b][0],m.compressorGr[b][1]))+" dB GR":"--",{x+10,425,182,15},11,colours[b]);}text(g,"ALL BANDS / QUICK EDIT",{28,489,246,13},11);text(g,"Drag / double-click values / Details opens band editor",{291,489,510,13},10);return;}
+    void deck(juce::Graphics& g){using namespace multiband_v41;const bool all=vm_.editor()==Editor::allBands,ex=vm_.editor()==Editor::expert,lim=limiter();const auto i=vm_.selected();const auto tint=bandColours[i];const auto& m=meter_.meter;
+        if(all){for(std::size_t b=0;b<4;++b){const int x=19+206*int(b);panel(g,{x,303,202,169},colour(0x304049),colour(0x1c292f),6);text(g,names[b],{x+10,309,182,16},12,bandColours[b]);for(std::size_t j=0;j<3;++j)text(g,paramName(quickParams_[j]),{x+10,333+32*int(j),64,23},10);text(g,meterValid_?db(std::min(m.compressorGr[b][0],m.compressorGr[b][1]))+" dB GR":"--",{x+10,425,182,15},11,bandColours[b]);}text(g,"ALL BANDS / QUICK EDIT",{28,489,246,13},11);text(g,"Drag / double-click values / Details opens band editor",{291,489,510,13},10);return;}
         panel(g,{19,303,235,169},colour(0x26353c),colour(0x16242b),7);panel(g,{19,477,820,38},colour(0x2d3a42),colour(0x17242b),6);
         text(g,juce::String("BAND ")+juce::String(int(i+1)).paddedLeft('0',2)+" / "+names[i],{29,311,112,13},9,tint);
         text(g,"THRESHOLD",{29,333,102,12},10);text(g,"dBFS",{29,375,76,10},8);

@@ -145,5 +145,29 @@ int main(int argc,char** argv){constexpr int rate=48000;int failures=0;Core core
     failures+=reentryFailures+(allocs!=0);
     std::printf("reentry %d/%d cases, mean %.2f ms worst %.2f ms, late wrong samples %d, allocations %u\n",reentryCases-reentryFailures,reentryCases,reentrySum/reentryCases,reentryWorst,reentryWrong,allocs);
     if(argc==3||argc==5){std::FILE* in=std::fopen(argv[1],"rb"),*out=std::fopen(argv[2],"wb");if(!in||!out)return 3;core.prepare(rate);core.setParameters(Parameters{argc==5?float(std::atof(argv[3])):7.f,argc==5?float(std::atof(argv[4])):4.f,1,50,false});float buf[64];std::size_t n;while((n=std::fread(buf,sizeof(float),64,in))!=0){core.process(buf,int(n));std::fwrite(buf,sizeof(float),n,out);}std::fclose(in);std::fclose(out);}
+    // Natural source dynamics: connected vowel with a 12 dB modulation
+    // depth. Track both low and high level, not only a stationary pitch.
+    for(int st:{-7,7}){
+        constexpr int sr=48000;std::vector<float> dry(sr*2),wet;
+        for(int i=0;i<int(dry.size());++i){
+            const double sec=double(i)/sr,p=2*pi*180*sec;
+            const double envelope=.125+.075*std::sin(2*pi*5*sec);
+            dry[i]=float(envelope*(std::sin(p)+.3*std::sin(2*p)+.15*std::sin(3*p)));
+        }
+        wet=dry;core.prepare(sr);core.setParameters(Parameters{float(st),0,1,50,false});
+        for(int i=0;i<int(wet.size());i+=64){rt=true;core.process(wet.data()+i,std::min(64,int(wet.size())-i));rt=false;}
+        double xx=0,yy=0,xy=0,mx=0,my=0;int n=0;
+        for(int i=sr/5;i+480<int(dry.size())-sr/10;i+=480){
+            double a=0,b=0;
+            for(int k=i;k<i+480;k++){a+=dry[k]*dry[k];b+=wet[k]*wet[k];}
+            a=std::sqrt(a/480);b=std::sqrt(b/480);
+            xx+=a*a;yy+=b*b;xy+=a*b;mx+=a;my+=b;++n;
+        }
+        const double corr=(xy-mx*my/n)/std::sqrt((xx-mx*mx/n)*(yy-my*my/n)+1e-20);
+        const double gain=std::sqrt(yy/xx);
+        const bool pass=corr>.90&&gain>.65&&gain<1.35&&allocs==0;
+        failures+=!pass;
+        std::printf("connected vowel dynamics %+d: corr %.5f gain %.5f allocations %u %s\n",st,corr,gain,allocs,pass?"PASS":"FAIL");
+    }
     std::printf("pitch/contract failures %d\n",failures);return failures?1:0;
 }

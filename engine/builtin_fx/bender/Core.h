@@ -31,7 +31,8 @@ class Core final {
     Parameters params_{};
     float rate_=0, dr_=0, invRate_=0, f0_=0, confidence_=0, sourcePhase_=0, phase_=0;
     float pitchRatio_=1,formantRatio_=1,pitchTarget_=1,formantTarget_=1,flatHz_=0;
-    float mix_=1,transform_=0,voiced_=0,cycleFade_=1,energy_=0,cycleEnergy_=0;
+    float mix_=1,transform_=0,voiced_=0,cycleFade_=1,energy_=0,cycleEnergy_=0,previousCycleEnergy_=0;
+    float level_=1;
     float alpha_=0,voiceAttack_=0,voiceRelease_=0,cycleStep_=0,loA_=0,envA_=0;
     float decSum_=0,decLP_=0;
     // Source-preserving aperiodic path. The old six-band stochastic
@@ -251,7 +252,6 @@ class Core final {
             const int base=offset;for(int j=base-7;j<=base+7;++j){float q=score(j);if(q>best){best=q;offset=j;}}
         }
         for(int i=0;i<N;++i){sourceCycle_[i]=capture_[(i+offset)&(N-1)];spectrum_[i]=C(sourceCycle_[i],0);}
-        cycleEnergy_=sourceEnergy/N;
         fft(false);
         const float sourceHz=rate_/period;
         const int sourceMax=std::min(N/2-1,int(.46f*period));
@@ -279,6 +279,8 @@ class Core final {
         const float gainLimit=std::clamp(std::sqrt(sourceEnergy/(synthesizedEnergy+1e-12f)),.5f,2.f);
         const float fade=fadeWeight(cycleFade_);
         for(int i=0;i<N;++i){const float x=gainLimit*spectrum_[i].real()/N;previous_[i]=haveCycle_?step(previous_[i],cycle_[i],fade):x;cycle_[i]=x;}
+        previousCycleEnergy_=haveCycle_?step(previousCycleEnergy_,cycleEnergy_,fade):sourceEnergy/N;
+        cycleEnergy_=sourceEnergy/N;
         cycleFade_=haveCycle_?0.f:1.f;
         if(!haveCycle_)firstCycleSample_=seen_;
         haveCycle_=true;age_=unsigned(period);
@@ -375,9 +377,20 @@ public:
             const float v=modelVoicingTarget();voiced_=step(voiced_,v,v>voiced_?voiceAttack_:voiceRelease_);
             if(firstSettledSample_==0&&voiced_>=.9f)firstSettledSample_=seen_;
             phase_+=targetHz*invRate_;if(phase_>=1)phase_-=1;cycleFade_=std::min(1.f,cycleFade_+cycleStep_);
-            const float level=std::min(1.f,std::sqrt(energy_/(cycleEnergy_+1e-12f)));
             const float f=fadeWeight(cycleFade_);
-            const float periodic=level*step(interpolate(previous_,phase_),interpolate(cycle_,phase_),f);
+            // The previous implementation used the *new* cycle's energy
+            // even while playing the previous waveform, and never allowed
+            // upward correction. Match the energy reference to the audible
+            // transition. Compensate rising source dynamics only under fresh
+            // independent periodicity evidence; never amplify a stale model.
+            const float modelEnergy=step(previousCycleEnergy_,cycleEnergy_,f);
+            const float headroom=confidence_>.78f?1.f+.35f*std::clamp((periodEvidence_-.78f)/.16f,0.f,1.f):1.f;
+            const float desired=std::min(headroom,std::sqrt(energy_/(modelEnergy+1e-12f)));
+            // Smooth upward correction (existing 3 ms coefficient), retain
+            // immediate downward limiting so silence and plosives do not
+            // extend a previously captured voiced waveform.
+            level_=desired<level_?desired:step(level_,desired,alpha_);
+            const float periodic=level_*step(interpolate(previous_,phase_),interpolate(cycle_,phase_),f);
             // Full wet: transformed periodic voice + source aperiodic residual.
             // Dry voiced overlay is not used as a fallback.
             const float wet=finite(voiced_*periodic+residual);
