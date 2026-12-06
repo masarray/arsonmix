@@ -29,13 +29,17 @@ jobs:
         run: /tmp/bender_m1
       - name: Canonical native state and render contracts
         run: /tmp/bender_native
+      - name: Select supported Python runtime
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
       - name: Real speech A/B and offline TD-PSOLA (no licensed reference)
         id: audition
         env:
           OPENBLAS_NUM_THREADS: '1'
           OMP_NUM_THREADS: '1'
         run: |
-          python3.12 -m venv /tmp/flux-venv
+          python -m venv /tmp/flux-venv
           /tmp/flux-venv/bin/python -m pip install --disable-pip-version-check --only-binary=:all: numpy==2.2.6 scipy==1.15.3
           /tmp/flux-venv/bin/python tests/bender_audition.py --out /tmp/flux-audition
       - name: Upload exact-source listening pack
