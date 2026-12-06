@@ -1,4 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+// Match the Windows desktop host include context: GDI exports ::Rectangle.
+#include <juce_gui_basics/juce_gui_basics.h>
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 #include "../../engine/builtin_fx/OpticProcessor.h"
 #include "../../engine/core/LiveChannelFxGraph.h"
 #include <iostream>
