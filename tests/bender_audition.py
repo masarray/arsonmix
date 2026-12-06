@@ -31,8 +31,8 @@ def download(url, limit):
         raise ValueError("Oversized download: " + url)
     return data
 
-def metrics(x, y, pitch):
-    a, b = pitch_oracle(x), pitch_oracle(y)
+def metrics(x, y, pitch, oracle):
+    a, b = oracle, pitch_oracle(y)
     active = a > 0
     resolved = active & (b > 0)
     err = 1200 * np.log2(b[resolved] / a[resolved]) - 100 * pitch
@@ -46,16 +46,15 @@ def metrics(x, y, pitch):
                 envelope_corr=[float(v) if np.isfinite(v) else None for v in envelope_correlation(x,y)],
                 active_rms_ratio=active_rms_ratio(x,y),
                 active_dropout_fraction=active_dropout_fraction(x,y),
-                **continuity_metrics(x,y),
+                **continuity_metrics(x,y,oracle),
                 band_energy_db=band_energy(y),
                 derivative_p99=float(np.percentile(abs(np.diff(y)),99)))
 
-def continuity_metrics(x,y):
+def continuity_metrics(x,y,hz):
     # 10 ms frames; independently mark dry voiced support using the oracle.
     # No assumption that every active consonant is a voiced vowel.
     n=len(x)//480*480
     a,b=[np.sqrt(np.mean(z[:n].reshape(-1,480)**2,axis=1)) for z in (x,y)]
-    hz=pitch_oracle(x)
     voiced=np.zeros(len(a),dtype=bool)
     for i,h in enumerate(hz):
         if h>0: voiced[2*i+1:2*i+3]=True
@@ -153,6 +152,7 @@ def main():
             stem = "%02d-%s" % (index, path.stem)
             wavfile.write(args.out / (stem + "-dry.wav"), FS, x)
             trace=None
+            oracle=pitch_oracle(x)
             report.setdefault("inputs",[]).append(dict(clip=stem,sha256=hashlib.sha256(x.tobytes()).hexdigest(),band_energy_db=band_energy(x)))
             for pitch, formant in SETTINGS:
                 for label, exe in exes.items():
@@ -167,7 +167,6 @@ def main():
                     if pitch == formant == 0 and not np.array_equal(x, y):
                         raise ValueError("Neutral not exact")
                     wavfile.write(args.out / ("%s-%s-P%+d-F%+d.wav" % (stem, label, pitch, formant)), FS, y)
-                    oracle=pitch_oracle(x)
                     centers=np.arange(len(oracle))*960+960
                     valid=oracle>0
                     tracked=rows[centers,1]
@@ -175,7 +174,7 @@ def main():
                     errors=1200*np.log2(tracked[resolved]/oracle[resolved])
                     row = dict(clip=stem, pitch=pitch, formant=formant, version=label,
                                tracker_resolved=int(resolved.sum()),tracker_correct=int((abs(errors)<=100).sum()),
-                               **metrics(x, y, pitch))
+                               **metrics(x, y, pitch, oracle))
                     report["rows"].append(row)
                     print(json.dumps(row, allow_nan=False), flush=True)
                 if formant==0 and pitch!=0:
@@ -183,7 +182,7 @@ def main():
                         raise RuntimeError("Neutral detector trace unavailable")
                     y,coverage=psola_render(x,trace,pitch,FS)
                     wavfile.write(args.out/("%s-psola-P%+d-F%+d.wav"%(stem,pitch,formant)),FS,y)
-                    row=dict(clip=stem,pitch=pitch,formant=formant,version="psola",**coverage,**metrics(x,y,pitch))
+                    row=dict(clip=stem,pitch=pitch,formant=formant,version="psola",**coverage,**metrics(x,y,pitch,oracle))
                     report["rows"].append(row)
                     print(json.dumps(row,allow_nan=False),flush=True)
                 if args.waves_dir:
@@ -201,7 +200,7 @@ def main():
                         raise ValueError("Unsupported reference PCM")
                     if not np.isfinite(y).all():
                         raise ValueError("Invalid reference")
-                    row=dict(clip=stem,pitch=pitch,formant=formant,version="waves",file_sha256=hashlib.sha256(ref.read_bytes()).hexdigest(),**metrics(x,y,pitch))
+                    row=dict(clip=stem,pitch=pitch,formant=formant,version="waves",file_sha256=hashlib.sha256(ref.read_bytes()).hexdigest(),**metrics(x,y,pitch,oracle))
                     report["rows"].append(row)
                     print(json.dumps(row,allow_nan=False),flush=True)
     (args.out / "metrics.json").write_text(json.dumps(report, indent=2, allow_nan=False), encoding="utf-8")

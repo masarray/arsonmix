@@ -139,7 +139,7 @@ class Core final {
             if(b<.70f||b<a||b<=c)continue;
             const float off=std::clamp(.5f*(a-c)/(a-2*b+c),-.5f,.5f);
             const float peak=std::min(1.f,b-.25f*(a-c)*off);
-            if(peak<best*.91f||peak<(confidence_>.78f?.82f:warm?.82f:.93f))continue;
+            if(peak<best*.91f||peak<(confidence_>.78f?.82f:warm?.82f:.965f))continue;
             float hz=dr_/(i+off);
             if(hz<63.f||hz>960.f)continue;
             // At short periods decimated parabolic interpolation is biased
@@ -191,10 +191,10 @@ class Core final {
                         const float v=d+(e-d)*fraction;ab+=u*v;aa+=u*u;bb+=v*v;ma+=u;mb+=v;
                     }
                     ab-=ma*mb/n;aa-=ma*ma/n;bb-=mb*mb/n;
-                    return periodicSimilarity(ab,aa,bb);
+                    return warm?periodicSimilarity(ab,aa,bb):aa>1e-7f&&bb>1e-7f?2*ab/(aa+bb):0.f;
                 };
                 const float verified=overlap(period);
-                if(verified<(warm?.82f:.87f)||verified<std::max(overlap(period*.5f),overlap(period*.75f))+.04f)continue;
+                if(verified<(warm?.82f:.90f)||verified<std::max(overlap(period*.5f),overlap(period*.75f))+.04f)continue;
             }
             candidate=std::clamp(hz,65.f,900.f);q=peak;break;
         }

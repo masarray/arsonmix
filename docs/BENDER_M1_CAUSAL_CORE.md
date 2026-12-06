@@ -367,3 +367,5 @@ No new storage buffers or UI/state change. Add connected dynamic phoneme
 test and report dry-voiced attenuation/gap lengths and tracker-correct
 frames separately from total active RMS. Compare directly to ea3ede1.
 Physical listening remains required.
+
+Initial c4d780c regression: 83/84 onset, false startup lock 70 Hz @44.1 kHz phase 1.6 (335.89 cents); 36/36 reentry, mean 17.85 ms, worst 29.07 ms; all six new connected phoneme cases 100% correct lock and zero heavily attenuated frames. Restore original strict cold peak and equal-energy overlap verification; preserve normalized warm verification and evidence bridge. Cache the independent dry pitch oracle once per clip. Do not waive the onset gate.
