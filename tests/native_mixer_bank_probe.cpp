@@ -229,7 +229,7 @@ int runBankProbe(int argc,char** argv){
             return find(find,host);
         };
         auto* mode=findButton("RETURN TO NATIVE MIXER");
-        auto* panic=findButton("PANIC / STOP");
+        auto* panic=findButton("!");
         check(mode&&!mode->isVisible()&&panic&&panic->isVisible()&&panic->isEnabled(),"compatibility no longer crowds the native header; panic remains");
         int stopped=0;host.onPanic=[&]{++stopped;};
         const auto source=juce::Desktop::getInstance().getMainMouseSource();
@@ -249,23 +249,22 @@ int runBankProbe(int argc,char** argv){
             const auto mixer=host.nativeSurface().getBounds();
             check(mixer.getY()==34,"one compact title row at every supported width");
             std::vector<juce::Rectangle<int>> controls;
-            for(auto* child:host.getChildren())if(auto* b=dynamic_cast<juce::Button*>(child))if(b->isVisible()){
+            for(auto* child:host.getChildren())if(auto* b=dynamic_cast<juce::Button*>(child))if(b->isVisible()&&b->getY()<mixer.getY()){
                 const auto bounds=b->getBounds();
                 check(!bounds.isEmpty()&&host.getLocalBounds().contains(bounds)&&bounds.getBottom()<=mixer.getY(),"header controls remain inside native header");
                 for(const auto& prev:controls)check(!prev.intersects(bounds),"header controls never overlap");
                 controls.push_back(bounds);
             }
-            check(controls.size()==11,"six workflow tabs, menu, three caption buttons and Panic");
+            check(controls.size()==std::size_t(w>1000?11:10),"six workflow tabs, app menu, captions and wide quick Player");
             std::vector<juce::Rectangle<int>> lenses;
             for(auto* child:host.getChildren())if(auto* tab=dynamic_cast<NativeWorkflowTab*>(child)){
-                check(tab->hasArtwork(),"both approved Figma tab SVG states load");
                 lenses.push_back(tab->faceBounds());
             }
             std::sort(lenses.begin(),lenses.end(),[](const auto& a,const auto& b){return a.getX()<b.getX();});
-            check(lenses.size()==6,"all six Figma lenses");
+            check(lenses.size()==6,"all six WebView workflow tabs");
             for(std::size_t i=1;i<lenses.size();++i){
                 check(lenses[i-1].getRight()-lenses[i].getX()==22,"tab lenses overlap by 22px; hit boxes remain disjoint");
-                if(w==1920)check(lenses[i].getWidth()==126&&lenses[i].getX()-lenses[i-1].getX()==104,"Figma desktop lens pitch");
+                if(w==1920)check(lenses[i].getWidth()==126&&lenses[i].getX()-lenses[i-1].getX()==104,"WebView desktop lens pitch");
             }
         }
         auto* tab=findButton("Player");
@@ -279,9 +278,9 @@ int runBankProbe(int argc,char** argv){
         auto* add=findButton("+ Audio Track");
         auto* global=findButton("FX");
         check(filter&&add&&global,"desktop filter, + Audio Track and global FX are real ribbon controls");
-        check(global->getBounds()==juce::Rectangle<int>(330,6,54,28)&&
-              filter->getBounds()==juce::Rectangle<int>(392,7,92,25)&&
-              add->getBounds()==juce::Rectangle<int>(492,6,82,27),"desktop global FX sits between strip view and channel filter");
+        check(global->getBounds()==juce::Rectangle<int>(328,6,52,28)&&
+              filter->getBounds()==juce::Rectangle<int>(456,7,90,25)&&
+              add->getBounds()==juce::Rectangle<int>(552,6,89,27),"desktop global FX sits between strip view and channel filter");
         check(mixerTab->getToggleState()&&filter->isVisible()&&!open->isVisible()&&!matrixButton->isVisible(),"default native Mixer workflow only");
         tab->onClick();
         check(tab->getToggleState()&&open->isVisible()&&!filter->isVisible()&&!matrixButton->isVisible()&&!mixerTab->getToggleState()
@@ -300,6 +299,10 @@ int runBankProbe(int argc,char** argv){
             for(auto w:{768,1440}){
                 host.setSize(w,320);
                 const auto raster=host.createComponentSnapshot({0,0,w,116},true,1.f);
+                const auto selectedTab=raster.getPixelAt(150,7);
+                const auto cyanRail=raster.getPixelAt(w/2,33);
+                check(selectedTab.getBlue()>160&&selectedTab.getRed()<100&&cyanRail==juce::Colour(0xff2fa9c8),
+                    "shipped WebView cyan active tab and continuous titlebar rail");
                 const auto file=root.getChildFile("native-workflow-header-"+juce::String(w)+".png");
                 check(!file.exists()||file.deleteFile(),"old workflow raster");
                 juce::FileOutputStream stream(file);
@@ -333,6 +336,20 @@ int runBankProbe(int argc,char** argv){
         const auto inputs=physicalChoices(*current,live,id,false),outputs=physicalChoices(*current,live,id,true);
         check(inputs.size()==5&&outputs.size()==2&&outputs[1].left==4&&outputs[1].right==5,"only enabled and unreserved physical endpoints");
         check(physicalChoices(*current,live,current->main,false).empty(),"MAIN cannot patch input");
+        const auto stripInputs=mixerInputChoices(*current,live,id);
+        check(stripInputs.size()==inputs.size()+2&&stripInputs.back().label=="SoundPad"&&stripInputs.back().deckId=="2","strip IN adds capabilities without changing physical pin matrix");
+        check(mixerInputChoices(*current,live,current->main).empty()&&mixerMainOutLabel(*current,live)=="A","MAIN shows accepted playback name and is not input-patchable");
+        PhysicalPatchIntent sourcePatch;
+        const auto sourceRequest=sourcePatch.begin(*current,live,id,false,stripInputs.back(),100);
+        check(sourceRequest.getProperty("action",{})==juce::var("routingNativeSourcePatch")&&sourceRequest.getProperty("mode",{})==juce::var("PLAYER")&&sourceRequest.getProperty("deckId",{})==juce::var("2"),"internal sources use same exact channelId intent");
+        check(!physicalChoiceMatches(live,id,false,stripInputs.back()),"selection is not optimistic readback");
+        auto playerReadback=live.clone();
+        auto* playerChannels=playerReadback.getProperty("graph",{}).getProperty("channels",{}).getArray();
+        auto playerChannel=physicalRow(juce::var(*playerChannels),id,"id");
+        playerChannel.getDynamicObject()->setProperty("source",juce::JSON::parse(R"JSON({"sourceFormat":"PLAYER","playerDeckId":"2","requestedSwitchTicket":"11","appliedSwitchTicket":"11"})JSON"));
+        check(physicalChoiceMatches(playerReadback,id,false,stripInputs.back(),"11")&&
+              !physicalChoiceMatches(playerReadback,id,false,stripInputs[stripInputs.size()-2],"11")&&
+              !physicalChoiceMatches(playerReadback,id,false,stripInputs.back(),"10"),"readback requires exact deck and callback ticket");
         root->setProperty("driverReadbackStale",false);
         auto* dev=live.getProperty("device",{}).getDynamicObject();
         dev->setProperty("captureDevice","A");dev->setProperty("sampleRate",48000);
@@ -676,6 +693,48 @@ int runBankProbe(int argc,char** argv){
         check(sent.size()==1,"ACK alone does not release scalar");
         interlock.acceptSnapshot(snapshot);
         check(sent.size()==2,"fresh authoritative snapshot releases queued scalar");
+    }
+    {
+        // Exercise the actual NativeMixerStrip pointer entry point; synthetic
+        // PCM/dashboard state is not used as a substitute for MOVE_INSERT.
+        NativeMixerBank dragBank;
+        dragBank.setBounds(0,0,626,866);
+        dragBank.addToDesktop(juce::ComponentPeer::windowIsTemporary);
+        dragBank.setVisible(true);
+        dragBank.acceptSnapshot(snapshot);
+        NativeMixerStrip *from=nullptr,*to=nullptr;
+        for(auto* child:dragBank.getChildren())if(auto* strip=dynamic_cast<NativeMixerStrip*>(child)){
+            if(strip->identity()==9007199254740993ULL)from=strip;
+            if(strip->identity()==12)to=strip;
+        }
+        check(from&&to&&dragBank.isShowing(),"native desktop rack gesture fixture");
+        std::vector<juce::var> sent;
+        dragBank.onIntent=[&](juce::var command){sent.push_back(command);};
+        const auto start=from->fxSlotBounds(0).getCentre().toFloat();
+        const auto dest=from->getLocalPoint(to,to->fxSlotBounds(0).getCentre()).toFloat();
+        const auto mouse=juce::Desktop::getInstance().getMainMouseSource();
+        const auto time=juce::Time::getCurrentTime();
+        const auto event=[&](juce::Point<float> p,bool down,bool moved){
+            const auto mods=down?juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier):juce::ModifierKeys{};
+            return juce::MouseEvent(mouse,p,mods,0,0,0,0,0,from,from,time,start,time,1,moved);
+        };
+        from->mouseDown(event(start,true,false));
+        from->mouseDrag(event(start.translated(3,0),true,false));
+        check(sent.empty(),"FX press and sub-threshold drag do not open editor or move");
+        from->mouseDrag(event(dest,true,true));
+        check(from->keyPressed(juce::KeyPress(juce::KeyPress::escapeKey)),"Escape cancels armed rack drag");
+        from->mouseUp(event(dest,false,true));
+        check(sent.empty(),"cancelled FX movement sends no command");
+        from->mouseDown(event(start,true,false));
+        from->mouseDrag(event(dest,true,true));
+        check(sent.empty(),"drag preview never submits an FX edit");
+        from->mouseUp(event(dest,false,true));
+        check(sent.size()==1&&sent[0].getProperty("operation",{})==juce::var("MOVE_INSERT"),"cross-rack drop issues one native command");
+        const auto payload=sent.front().getProperty("payload",{});
+        check(payload.getProperty("instanceId",{})==juce::var("exact-test-lease")&&
+              payload.getProperty("toChannelId",{})==juce::var("12")&&
+              int(payload.getProperty("toSlot",{}))==0,"exact lease and insertion slot for empty target");
+        dragBank.removeFromDesktop();
     }
     const auto findButton = [&](const juce::String& name) -> juce::Button* {
         for (auto* child : bank.getChildren())

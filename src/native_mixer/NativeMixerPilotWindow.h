@@ -63,7 +63,11 @@ public:
     void openLogical(){if(isShowing()){matrix.hide();logicalPanel.open();}}
     void closeRouting(){matrix.hide();logicalPanel.hide();}
     void setMixerRibbonVisible(bool enabled){bank.setMixerRibbonVisible(enabled);}
+    void setOpenAudioIo(std::function<void()> fn){bank.onOpenAudioIo=std::move(fn);}
     void showFxPicker(){bank.openSelectedFxPicker();}
+    void setAuxRibbon(std::function<void()> midi,std::function<void()> soundPad){
+        bank.onMidiTool=std::move(midi);bank.onSoundPadTool=std::move(soundPad);
+    }
     void setHostStatus(juce::String status){bank.setHostStatus(std::move(status));}
     void showWire(){bank.showWireRibbon(true);}
     void toggleSof(){bank.toggleSendsOnFaders();}
@@ -116,7 +120,7 @@ public:
         legacy(compatibility),native(dispatch,std::move(preferences)),dispatchFile(std::move(dispatch)){
         setOpaque(true);
         addChildComponent(legacy);legacy.setVisible(false);addChildComponent(native);
-        for(auto* button:{&file,&mode,&stop}){
+        for(auto* button:std::array<juce::TextButton*,4>{&file,&mode,&stop,&quickPlayer}){
             addChildComponent(*button);button->setLookAndFeel(&panelLook);panelRibbonGlass(*button);
         }
         for(auto* tab:workflowTabs())addChildComponent(*tab);
@@ -129,11 +133,14 @@ public:
         for(auto* b:ribbonButtons()){
             ribbon.addChildComponent(*b);b->setLookAndFeel(&panelLook);panelRibbonGlass(*b);
         }
-        panelDanger(stop);stop.setTitle("PANIC - stop every output");
+        panelDanger(stop);stop.setTitle("Emergency stop audio");
+        quickPlayer.setTitle("Open Player");quickPlayer.setTooltip("Open Player");
+        quickPlayer.onClick=[this]{dispatchAudioIo("nativeAuxPlayer");};
         mode.setTitle("Return to the native mixer");
         mode.onClick=[this]{switchRenderer();};
         addChildComponent(audioPanel);audioPanel.setArtwork(&native.artwork());
         audioIo.onClick=[this]{openAudioIo();};
+        native.setOpenAudioIo([this]{openAudioIo();});
         routing.onClick=[this]{if(nativeActive()&&!audioPanel.busy()){audioPanel.setVisible(false);native.openRouting();}};
         logical.onClick=[this]{if(nativeActive()&&!audioPanel.busy()){audioPanel.setVisible(false);native.openLogical();}};
         routes.onClick=[this]{if(nativeActive())native.showWire();};
@@ -141,6 +148,7 @@ public:
         plugins.onClick=[this]{if(nativeActive())native.showFxPicker();};
         player.onClick=[this]{dispatchAudioIo("nativeAuxPlayer");};
         pads.onClick=[this]{dispatchAudioIo("nativeAuxSoundPad");};
+        native.setAuxRibbon([this]{dispatchAudioIo("nativeAuxMidi");},[this]{dispatchAudioIo("nativeAuxSoundPad");});
         scenesCompatibility.onClick=[this]{switchRenderer();};
         const auto tabs=workflowTabs();
         for(std::size_t i=0;i<tabs.size();++i)tabs[i]->onClick=[this,i]{selectWorkflow(i);};
@@ -172,8 +180,14 @@ public:
         };
     }
     ~NativeMixerHostSurface()override{
-        for(auto* b:{&file,&mode,&stop})b->setLookAndFeel(nullptr);
+        for(auto* b:std::array<juce::TextButton*,4>{&file,&mode,&stop,&quickPlayer})b->setLookAndFeel(nullptr);
         for(auto* b:ribbonButtons())b->setLookAndFeel(nullptr);
+    }
+    bool keyPressed(const juce::KeyPress& key)override{
+        if(nativeActive()&&key.getKeyCode()==juce::KeyPress::F8Key&&!key.getModifiers().isAnyModifierKeyDown()){
+            native.showFxPicker();return true;
+        }
+        return juce::Component::keyPressed(key);
     }
     enum class WindowCommand {minimise,maximise,close,beginMove};
     std::function<void(WindowCommand)> onWindow;
@@ -193,7 +207,7 @@ public:
         // Hide the HWND-backed browser BEFORE exposing JUCE components.
         // KeepPageLoadedWhenBrowserIsHidden preserves the sole host session.
         legacy.setVisible(!next);native.setVisible(next);
-        file.setVisible(next);mode.setVisible(!next);stop.setVisible(true);
+        file.setVisible(next);mode.setVisible(!next);quickPlayer.setVisible(next);stop.setVisible(true);
         for(auto* tab:workflowTabs())tab->setVisible(next);
         for(auto* c:captionButtons())c->setVisible(next);
         if(!next){audioPanel.setVisible(false);native.closeRouting();hideSoundPad();}
@@ -231,17 +245,28 @@ public:
     void resized()override{
         auto area=getLocalBounds();
         if(initialized){
-            auto bar=area.removeFromTop(headerHeight).reduced(5,0);
+            auto bar=area.removeFromTop(headerHeight);
             if(nativeSelected){
                 const auto caps=captionButtons();
-                for(auto it=caps.rbegin();it!=caps.rend();++it)(*it)->setBounds(bar.removeFromRight(34).withHeight(32));
+                for(auto it=caps.rbegin();it!=caps.rend();++it)(*it)->setBounds(bar.removeFromRight(getWidth()<=1000?30:34).withHeight(32));
             }
-            stop.setBounds(bar.removeFromRight(nativeSelected?88:112).reduced(2,4));
             if(nativeSelected){
-                file.setBounds(bar.removeFromLeft(124).reduced(2,3));
+                auto right=bar.removeFromRight(getWidth()>1100?78:36);
+                quickPlayer.setVisible(getWidth()>1000);
+                if(quickPlayer.isVisible())quickPlayer.setBounds(right.removeFromRight(34).reduced(3,4));
+                else bar.setRight(right.getRight());
+                // This is the exact same stop callback, not a second command.
+                stop.setBounds(getWidth()-36,headerHeight+8,26,25);
+                stop.toFront(false);
+            }else{
+                stop.setBounds(bar.removeFromRight(112).reduced(2,4));
+            }
+            if(nativeSelected){
+                file.setBounds(bar.removeFromLeft(129).withHeight(32));
                 const auto tabs=workflowTabs();
                 const int available=std::max(0,bar.getWidth()-NativeWorkflowTab::overlap);
-                const int advance=std::min(available/static_cast<int>(tabs.size()),NativeWorkflowTab::designAdvance);
+                const auto preferred=getWidth()<=760?80:getWidth()<=1200?90:NativeWorkflowTab::designAdvance;
+                const int advance=std::min(available/static_cast<int>(tabs.size()),preferred);
                 for(auto* tab:tabs)tab->setBounds(bar.removeFromLeft(advance).withHeight(NativeWorkflowTab::svgHeight));
                 bar.removeFromLeft(NativeWorkflowTab::overlap);
             }else mode.setBounds(bar.removeFromRight(190).reduced(2,4));
@@ -279,12 +304,19 @@ public:
     void paint(juce::Graphics& g)override{
         g.fillAll(juce::Colour(0xff171e22));
         if(!initialized)return;
-        armix::ribbon_glass::drawBand(g,getLocalBounds().removeFromTop(headerHeight),true);
+        auto title=getLocalBounds().removeFromTop(headerHeight);
+        if(nativeSelected){
+            g.setColour(juce::Colour(0xff101519));g.fillRect(title);
+            g.setColour(juce::Colour(0xff2fa9c8));
+            g.drawHorizontalLine(title.getBottom()-1,0,float(getWidth()));
+        }else armix::ribbon_glass::drawBand(g,title,true);
         if(nativeSelected){
             const auto tabs=workflowTabs();
             for(auto it=tabs.rbegin();it!=tabs.rend();++it)(*it)->paintFace(g);
+            NativeWorkflowTab::paintWebFace(g,file.getBounds().withWidth(151).toFloat(),juce::Colour(0xff654b38),
+                juce::Colour(0xff473428),juce::Colour(0xff2e241e),juce::Colour(0xff88705c));
         }
-        if(statusBounds.getWidth()>=125){
+        if(!nativeSelected&&statusBounds.getWidth()>=125){
             g.setFont(juce::FontOptions(10.f,juce::Font::bold));
             g.setColour(juce::Colour(outputState=="OUTPUT DISARMED"?0xffd6b77b:0xff95d8ab));
             g.drawText(outputState,statusBounds,juce::Justification::centredRight,true);
@@ -297,7 +329,7 @@ private:
         juce::Rectangle<int> statusBounds;
         juce::String status;bool warning=false;
         void paint(juce::Graphics& g)override{
-            armix::ribbon_glass::drawBand(g,getLocalBounds());
+            armix::ribbon_glass::drawDesktopRibbon(g,getLocalBounds());
             g.setFont(juce::FontOptions(11.f));
             g.setColour(juce::Colour(warning?0xffefb692:0xffafc3cc));
             g.drawFittedText(status,statusBounds,juce::Justification::centredLeft,1,.8f);
@@ -350,7 +382,15 @@ private:
         routingTab{"Routing",Workflow::routing},scenesTab{"Scenes",Workflow::scenes},ioTab{"Audio I/O",Workflow::audioIo};
     armix::ui::MixerCaptionButton minimise{juce::DocumentWindow::minimiseButton},maximise{juce::DocumentWindow::maximiseButton},close{juce::DocumentWindow::closeButton};
     WorkflowRibbon ribbon;
-    juce::TextButton file{"ArSonMix"},mode{"RETURN TO NATIVE MIXER"},stop{"PANIC / STOP"};
+    class MenuCap final:public juce::TextButton{
+    public: MenuCap():juce::TextButton("ArSonMix"){}
+    private: void paintButton(juce::Graphics& g,bool over,bool)override{
+        g.setColour(juce::Colour(over?0xfffff0db:0xffe0edf3));
+        for(float y:{12.f,16.f,20.f})g.drawHorizontalLine(int(y),15.f,25.f);
+        g.setFont(juce::FontOptions(12.f));
+        g.drawText(getButtonText(),36,0,getWidth()-36,getHeight(),juce::Justification::centredLeft);
+    }} file;
+    juce::TextButton mode{"RETURN TO NATIVE MIXER"},stop{"!"},quickPlayer{juce::String::fromUTF8("\xe2\x99\xab")};
     juce::TextButton player{"Open Player"},pads{"SoundPad"},plugins{"Add FX for channel"},routes{"WIRE Routes"},
         routing{"WIRE Matrix"},logical{"Logical I/O"},sof{"SOF"},scenesCompatibility{"Scenes in Compatibility Tools"},audioIo{"Audio I/O"};
     juce::Rectangle<int> statusBounds;

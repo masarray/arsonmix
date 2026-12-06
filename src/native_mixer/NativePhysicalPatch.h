@@ -8,6 +8,7 @@ namespace armix::native_mixer {
 struct PhysicalChoice {
     juce::String label,mode;
     int left=-1,right=-1;
+    juce::String deckId{};
     bool operator==(const PhysicalChoice&)const=default;
 };
 inline juce::var physicalRow(const juce::var& rows,std::uint64_t id,const char* key){
@@ -67,6 +68,20 @@ inline std::vector<PhysicalChoice> physicalChoices(const MixerProjection& p,cons
     }
     return choices;
 }
+// Strip IN shares the desktop source picker, not the physical pin matrix.
+inline std::vector<PhysicalChoice> mixerInputChoices(const MixerProjection& p,const juce::var& s,std::uint64_t id){
+    const auto* row=p.find(id);
+    if(!row||!row->known||row->role!="INPUT"||!physicalPatchAdmitted(p,s))return {};
+    auto choices=physicalChoices(p,s,id,false);
+    if(choices.empty())choices.push_back({"None","NONE",-1,-1});
+    choices.push_back({"Music Player","PLAYER",-1,-1,"1"});
+    choices.push_back({"SoundPad","PLAYER",-1,-1,"2"});
+    return choices;
+}
+inline juce::String mixerMainOutLabel(const MixerProjection& p,const juce::var& s){
+    const auto name=s.getProperty("device",{}).getProperty("playbackDevice",{}).toString();
+    return physicalPatchAdmitted(p,s)&&name.isNotEmpty()?name:juce::String("Configure audio output…");
+}
 inline bool physicalChoiceMatches(const juce::var& s,std::uint64_t id,bool ext,const PhysicalChoice& c,
                                   const juce::String& ticket={}){
     if(ext){
@@ -83,9 +98,13 @@ inline bool physicalChoiceMatches(const juce::var& s,std::uint64_t id,bool ext,c
     const auto source=row.getProperty("source",{});
     if(c.mode=="NONE")return !source.isObject()||source.getProperty("sourceFormat",{})==juce::var("NONE");
     if(source.getProperty("bindingState",{})==juce::var("NEEDS_REMAP")||
-       source.getProperty("sourceFormat",{})!=c.mode||
-       source.getProperty("portId",{})!="in:"+juce::String(c.left))return false;
-    if(c.mode=="STEREO"&&source.getProperty("portIdRight",{})!="in:"+juce::String(c.right))return false;
+       source.getProperty("sourceFormat",{})!=c.mode)return false;
+    if(c.mode=="PLAYER"){
+        if((c.deckId!="1"&&c.deckId!="2")||source.getProperty("playerDeckId",{})!=juce::var(c.deckId))return false;
+    }else{
+        if(source.getProperty("portId",{})!="in:"+juce::String(c.left))return false;
+        if(c.mode=="STEREO"&&source.getProperty("portIdRight",{})!="in:"+juce::String(c.right))return false;
+    }
     const auto requested=source.getProperty("requestedSwitchTicket",{}).toString();
     const auto applied=source.getProperty("appliedSwitchTicket",{}).toString();
     return (requested.isEmpty()||requested==applied)&&(ticket.isEmpty()||ticket==applied);
@@ -274,7 +293,7 @@ public:
     juce::var begin(const MixerProjection& p,const juce::var& s,std::uint64_t id,bool ext,
                     const PhysicalChoice& c,double now){
         if(pending)return {};
-        const auto choices=physicalChoices(p,s,id,ext);
+        const auto choices=ext?physicalChoices(p,s,id,true):mixerInputChoices(p,s,id);
         if(std::find(choices.begin(),choices.end(),c)==choices.end())return {};
         const auto req=juce::String(ext?"out-o-":"source-native-")+juce::Uuid().toDashedString();
         auto obj=std::make_unique<juce::DynamicObject>();
@@ -284,7 +303,11 @@ public:
         obj->setProperty(ext?"revision":"graphRevision",decimalText(p.revision));
         obj->setProperty("rosterRevision",decimalText(p.roster));
         obj->setProperty("left",c.left);obj->setProperty("right",c.right);
-        if(ext)obj->setProperty("confirmed",true);else obj->setProperty("mode",c.mode);
+        if(ext)obj->setProperty("confirmed",true);
+        else{
+            obj->setProperty("mode",c.mode);
+            if(c.mode=="PLAYER")obj->setProperty("deckId",c.deckId);
+        }
         pending=Pending{p.epoch,p.workspace,id,ext,c,req,{},now,false};status="Physical patch pending";
         return juce::var(obj.release());
     }

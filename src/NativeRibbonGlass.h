@@ -22,6 +22,32 @@ inline void drawBand (juce::Graphics& g, juce::Rectangle<int> bounds, bool title
     g.drawHorizontalLine(bounds.getBottom() - 1, left, right);
 }
 
+// Shipped Clean Ribbon V6 material, from compose_operator_ux.py. Keep this
+// separate from the experimental glass used by other native panels.
+inline void drawDesktopRibbon(juce::Graphics& g, juce::Rectangle<int> bounds)
+{
+    if(bounds.isEmpty())return;
+    const float y=float(bounds.getY()), bottom=float(bounds.getBottom());
+    juce::ColourGradient fill(juce::Colour(0xff101519),0,y,juce::Colour(0xff0c0f11),0,bottom,false);
+    fill.addColour(.75,juce::Colour(0xff090c0e));
+    g.setGradientFill(fill);g.fillRect(bounds);
+    g.setColour(juce::Colour(0x14e0edff));g.drawHorizontalLine(bounds.getY(),float(bounds.getX()),float(bounds.getRight()));
+    g.setColour(juce::Colour(0xff41474b));g.drawHorizontalLine(bounds.getBottom()-1,float(bounds.getX()),float(bounds.getRight()));
+}
+
+inline void drawDesktopPill(juce::Graphics& g,juce::Rectangle<float> b,juce::Colour accent,
+                            bool selected,bool enabled,bool hover,bool down)
+{
+    if(b.isEmpty())return;
+    const auto radius=b.getHeight()*.5f;
+    const auto upper=juce::Colour(0xff1b2c36).interpolatedWith(accent,enabled?(down?.45f:hover?.25f:selected?.16f:0.f):0.f);
+    const auto lower=juce::Colour(0xff14222a).interpolatedWith(accent,enabled&&selected?.12f:0.f);
+    g.setGradientFill(juce::ColourGradient(upper,0,b.getY(),lower,0,b.getBottom(),false));
+    g.fillRoundedRectangle(b,radius);
+    g.setColour(juce::Colour(0xff405661).interpolatedWith(accent,enabled?(hover||down?.55f:selected?.30f:.08f):0.f));
+    g.drawRoundedRectangle(b.reduced(.45f),radius-.45f,1.f);
+}
+
 inline void drawKey (juce::Graphics& g, juce::Rectangle<float> face,
                      bool enabled, bool selected, bool hover, bool pressed, bool focused,
                      juce::Colour accent = juce::Colour(0xff55d9f3), bool pill = false)

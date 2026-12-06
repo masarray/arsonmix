@@ -69,6 +69,12 @@ public:
         const bool enabled=b.isEnabled();
         if(ribbonFace(b)){
             const bool pill=bool(b.getProperties().getWithDefault("armixGlassPill",false));
+            if(pill&&bool(b.getProperties().getWithDefault("armixDesktopV6",false))){
+                const auto tint=bool(b.getProperties().getWithDefault("armixV6Green",false))?0xff41d58f:0xff70c7dc;
+                armix::ribbon_glass::drawDesktopPill(g,b.getLocalBounds().toFloat().reduced(.5f),juce::Colour(tint),
+                    accent(b),enabled,hover||b.hasKeyboardFocus(false),down);
+                return;
+            }
             armix::ribbon_glass::drawKey(g,pill?b.getLocalBounds().toFloat().reduced(.5f):area,
                 enabled,accent(b),hover,down,b.hasKeyboardFocus(false),
                 juce::Colour(danger(b)?0xfff06978:0xff55d9f3),pill);
