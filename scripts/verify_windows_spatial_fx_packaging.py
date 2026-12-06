@@ -140,7 +140,7 @@ def require_rappson_product(cache: bytes, executable: bytes, fonts: tuple[bytes,
 
 OPTIC_FLAG = "ARMIX_NATIVE_OPTIC_CANDIDATE"
 OPTIC_MARKERS = (b"armix.builtin.optic.v1", b"NATIVE_OPTIC_PREPARE_EXCEPTION",
-                 b"Saved OPTIC state rejected; graph unchanged")
+                 b"Saved Voice Changer state rejected; graph unchanged")
 
 
 def require_optic_field(cache: bytes, executable: bytes, required: bool) -> bool:
