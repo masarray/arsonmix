@@ -98,7 +98,7 @@ static void dynamicsQualification(){
     const double ripple=maxDb-minDb;
     const double harmonic=20.*std::log10(std::hypot(thirdRe,thirdIm)/std::hypot(fundRe,fundIm));
     std::printf("M2 40 Hz fast dynamics: ripple %.4f dB, H3 %.2f dBc\n",ripple,harmonic);
-    CHECK(ripple<.8);CHECK(harmonic< -30.);
+    CHECK(ripple<.20);CHECK(harmonic< -44.);
     // Step external detector independently of program PCM: gain reaches
     // its signed range and recovers with the selected release, not a gate.
     CHECK(c.prepare(48000.));b.frequency=1000.;b.detector=Detector::external;
@@ -268,7 +268,7 @@ static double referenceBell(double rate,double centre,double gain,double q,doubl
 static void independentBellQualification(){
     Core c;double worst=0.;
     for(double rate:{44100.,48000.,96000.,192000.})
-        for(double centre:{200.,2000.,14000.})
+        for(double centre:{200.,2000.})
             for(double gain:{-12.,12.})
                 for(double q:{.5,4.}){
                     CHECK(c.prepare(rate));Band b;b.enabled=true;b.frequency=centre;b.gain=gain;b.q=q;apply(c,0,b);
@@ -278,6 +278,73 @@ static void independentBellQualification(){
                     }
                 }
     std::printf("M5 independent digital bell PCM max error: %.4f dB\n",worst);
+}
+// Independent analog prototype (no SVF / fitted coefficient helper).
+static double analogBell(double centre,double gain,double q,double hz){
+    const double a=std::pow(10.,gain/40.),r=hz/centre,v=1.-r*r;
+    return 10.*std::log10((v*v+std::pow(r*a/q,2))/(v*v+std::pow(r/(a*q),2)));
+}
+static void matchedBellQualification(){
+    Core c;double old2=0.,new2=0.,worstCentre=0.,worstGraph=0.;
+    for(double rate:{44100.,48000.,96000.})
+        for(double ratio:{.16,.29,.42}){
+            const double centre=std::min(rate*ratio,24000.);
+            for(double gain:{-12.,12.})for(double q:{.5,1.,4.}){
+                CHECK(c.prepare(rate));Band b;b.enabled=true;b.frequency=centre;b.gain=gain;b.q=q;apply(c,0,b);
+                for(double hz:{centre*.55,centre,std::min(centre*1.3,rate*.44),rate*.46}){
+                    const double target=analogBell(centre,gain,q,hz);
+                    const double pcm=tone(c,hz),old=referenceBell(rate,centre,gain,q,hz);
+                    old2+=(old-target)*(old-target);new2+=(pcm-target)*(pcm-target);
+                    const double graph=std::abs(pcm-responseDb(c.snapshot(),hz));
+                    worstGraph=std::max(worstGraph,graph);CHECK(graph<.10);
+                    if(hz==centre){worstCentre=std::max(worstCentre,std::abs(pcm-gain));CHECK(std::abs(pcm-gain)<.08);}
+                }
+            }
+        }
+    CHECK(new2<old2*.20);
+    // Verify bounded design, centre precision and boost/cut reciprocity
+    // including the low-frequency blend interval and extreme supported Q.
+    double worstReciprocal=0.;
+    for(double ratio:{.0625,.07,.09,.12,.16,.29,.42,.45})
+        for(double q:{.2,.5,1.,4.,20.})for(double gain:{.001,6.,18.,36.}){
+            Band b;b.enabled=true;b.frequency=48000.*ratio;b.q=q;
+            b.gain=gain;auto plus=nominalBand(b,48000.);
+            b.gain=-gain;auto minus=nominalBand(b,48000.);
+            for(double hz:{100.,b.frequency*.7,b.frequency,std::min(b.frequency*1.25,23999.),24000.}){
+                const double up=20.*std::log10(std::abs(bandResponse(plus,48000.,hz)));
+                const double down=20.*std::log10(std::abs(bandResponse(minus,48000.,hz)));
+                CHECK(std::isfinite(up)&&std::isfinite(down));
+                worstReciprocal=std::max(worstReciprocal,std::abs(up+down));CHECK(std::abs(up+down)<.001);
+                if(hz==b.frequency)CHECK(std::abs(up-gain)<.001);
+            }
+        }
+    std::printf("M5 matched bell analog RMS error ratio %.4f; centre %.4f dB; graph %.4f dB; reciprocal %.6f dB\n",
+                std::sqrt(new2/old2),worstCentre,worstGraph,worstReciprocal);
+    // HF dynamic modulation: sign crossing and block-invariant PCM,
+    // bounded finite output, same stereo coherence and zero allocations.
+    Core a,b;CHECK(a.prepare(48000.)&&b.prepare(48000.));
+    Band settings;settings.enabled=settings.dynamicsEnabled=true;
+    settings.frequency=14000.;settings.q=1.;settings.gain=6.;settings.range=-12.;
+    settings.threshold=-30.;settings.attackMs=2.;settings.releaseMs=35.;
+    apply(a,0,settings);apply(b,0,settings);
+    std::array<float,256> l{},r{},ll{},rr{};
+    double phase=0.;double minGain=100.,maxGain=-100.;
+    for(unsigned block=0;block<600;++block){
+        const double amp=(block/60)%2?.35:.002;
+        for(std::size_t i=0;i<l.size();++i){
+            phase+=2.*pi*14000./48000.;
+            l[i]=float(amp*std::sin(phase));r[i]=-l[i];
+        }
+        ll=l;rr=r;audit=true;
+        a.processStereo(l.data(),r.data(),l.size());
+        for(std::size_t i=0;i<ll.size();i+=37)b.processStereo(ll.data()+i,rr.data()+i,std::min<std::size_t>(37,ll.size()-i));
+        audit=false;CHECK(l==ll&&r==rr);
+        for(std::size_t i=0;i<l.size();++i)CHECK(std::isfinite(l[i])&&std::abs(l[i])<2.f&&l[i]==-r[i]);
+        const auto dyn=a.snapshot().bands[0].dynamicDb;
+        minGain=std::min(minGain,dyn);maxGain=std::max(maxGain,dyn);
+    }
+    CHECK(minGain<-11.&&maxGain>-.2&&allocations==0);
+    std::puts("M5 matched HF dynamics: sign-crossing, stereo coherence, block invariance, bounded PCM and no allocation PASS");
 }
 static void spectrumDisplayQualification(){
     Spectrum s;s.rate=44100.;s.pre.fill(-60.f);s.post.fill(-30.f);
@@ -411,7 +478,7 @@ int main(){
     Session::Readback rd;CHECK(s.readLatest(rd));
     CHECK(rd.accepted[0]==100&&std::abs(rd.state.bands[0].settings.gain-3.99)<1.e-10);
     CHECK(allocations==0);
-    responseQualification();dynamicsQualification();cpuQualification();editorQualification();monitorQualification();closeAuditionQualification();stateQualification();fullStreamMeterQualification();independentBellQualification();spectrumDisplayQualification();
+    responseQualification();dynamicsQualification();cpuQualification();editorQualification();monitorQualification();closeAuditionQualification();stateQualification();fullStreamMeterQualification();independentBellQualification();matchedBellQualification();spectrumDisplayQualification();
     std::puts("Dynamic EQ M2: frozen response, LF ripple/H3, step ballistics, silence, stereo link, CPU evidence PASS");
     std::puts("Dynamic EQ M1: response, selectivity, sidechain, bypass, block invariance, rate/edit stress, coalescing and allocation audit PASS");
 }

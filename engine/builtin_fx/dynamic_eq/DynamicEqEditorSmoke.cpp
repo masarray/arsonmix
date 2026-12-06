@@ -35,7 +35,7 @@ struct EditorQualification {
                 }
                 s.processStereo(l.data(),r.data(),l.size());e.timerCallback();
             }
-            if(e.combined_.isEmpty()||e.staticCurve_.isEmpty())return false;
+            if(e.combined_.isEmpty()||e.staticCurve_.isEmpty()||e.pre_.isEmpty()||e.post_.isEmpty()||e.displaySpectrum_.count<300)return false;
             return true;
         };
         // At first open, point coordinates must use prepared sample rate,
@@ -47,6 +47,11 @@ struct EditorQualification {
         click(240,393);click(565,392);if(!settle())return false;
         if(!s.desired().bands[0].enabled||!s.desired().bands[0].dynamicsEnabled||e.bandPaths_[0].isEmpty()||e.rangePaths_[0].isEmpty())return false;
         if(!capture(e,"band-active.png")||!capture(e,"band-active-125.png",1.25f))return false;
+        // Analyzer OFF retains EQ/PCM and must discard the visual envelope.
+        for(int i=0;i<3;++i)click(485,535);
+        if(e.analyzerMode_!=3||!e.pre_.isEmpty()||!e.post_.isEmpty()||e.displaySpectrum_.count!=0)return false;
+        if(!capture(e,"analyzer-off.png"))return false;
+        click(485,535);if(!settle()||e.analyzerMode_!=0)return false;
         click(700,433);if(!e.model_.details()||!capture(e,"dynamics-details.png"))return false;
         // Frequency knob drag through the same hit route used by mouseDown.
         e.pointerDown({341,406},juce::ModifierKeys{},1);
