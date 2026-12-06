@@ -73,7 +73,7 @@ inline constexpr std::array<const char*,10> approvedStripColours{
 
 struct MixerProjection {
     std::uint64_t epoch=0,revision=0,roster=0,workspace=0,main=0;
-    bool admitted=false,logicalOnly=false,mainAvailable=false,pflAvailable=false,pflSettled=false;
+    bool admitted=false,logicalOnly=false,liveRosterVerified=false,mainAvailable=false,pflAvailable=false,pflSettled=false;
     juce::String logicalToken;
     std::optional<bool> globalFxBypassed;
     std::uint64_t legacyRevision=0,pflRequested=0,pflApplied=0;
@@ -197,6 +197,11 @@ struct MixerProjection {
         // MAIN is the physical post-mixer host scalar, NOT a generic
         // ChannelId setter. Preserve the same admitted legacy route tokens.
         const auto session=s.getProperty("mixerSession",{}),legacy=s.getProperty("legacyM4",{});
+        p.liveRosterVerified=p.admitted&&
+            session.getProperty("authority",{})==juce::var("CHANNEL_ID")&&
+            session.getProperty("deviceEpoch",{})==decimalText(p.epoch)&&
+            session.getProperty("routeRevision",{})==decimalText(p.revision)&&
+            session.getProperty("rosterRevision",{})==decimalText(p.roster);
         const auto lr=decimalId(legacy.getProperty("routingRevision",{}));
         const auto sm=session.getProperty("main",{});
         const auto mainDb=finiteNumber(sm.getProperty("db",{}));
@@ -246,7 +251,7 @@ struct MixerProjection {
 // retries, session mutation, or stale context replay. Message-thread only.
 class MixerIntentGate {
 public:
-    struct Pending {std::uint64_t epoch,workspace,roster,channel,edge,revision;juce::String id,op;juce::var value;bool ack=false;double started=0;std::uint64_t legacyRevision=0;juce::String fxInstance;std::vector<juce::String> expectedRack;std::uint64_t destination=0;std::vector<juce::String> expectedDestination;juce::String catalog;juce::String logicalToken;};
+    struct Pending {std::uint64_t epoch,workspace,roster,channel,edge,revision;juce::String id,op;juce::var value;bool ack=false;double started=0;std::uint64_t legacyRevision=0;juce::String fxInstance;std::vector<juce::String> expectedRack;std::uint64_t destination=0;std::vector<juce::String> expectedDestination;juce::String catalog;juce::String logicalToken;std::vector<std::uint64_t> previousIds;};
     std::optional<Pending> pending;
     static bool fxPower(const juce::String& op) {
         return op == "FX_RACK_POWER" || op == "FX_SLOT_POWER";
@@ -456,6 +461,26 @@ public:
         pending=Pending{p.epoch,p.workspace,p.roster,channel,edge,p.revision,id,op,value,false,now};status="Pending";
         return juce::var(request.release());
     }
+    static bool canCreateTrack(const MixerProjection& p){
+        return p.find(p.main)&&p.ops.contains("CREATE_CHANNEL")&&
+            (p.logicalOnly?p.logicalToken.isNotEmpty():p.liveRosterVerified);
+    }
+    juce::var beginTrack(const MixerProjection& p,double now){
+        if(pending||!canCreateTrack(p))return {};
+        if(p.logicalOnly)return beginLogicalTrack(p,now);
+        auto request=std::make_unique<juce::DynamicObject>();
+        const auto id="track-"+juce::Uuid().toDashedString();
+        request->setProperty("action","routingNativeTrackCreate");
+        request->setProperty("requestId",id);
+        request->setProperty("deviceEpoch",decimalText(p.epoch));
+        request->setProperty("graphRevision",decimalText(p.revision));
+        request->setProperty("rosterRevision",decimalText(p.roster));
+        pending=Pending{p.epoch,p.workspace,p.roster,p.main,0,p.revision,id,"CREATE_CHANNEL",{},false,now};
+        pending->previousIds.reserve(p.channels.size());
+        for(const auto& row:p.channels)pending->previousIds.push_back(row.id);
+        status="Adding Audio Track";
+        return juce::var(request.release());
+    }
     juce::var beginLogicalTrack(const MixerProjection& p,double now){
         if(pending||!p.logicalOnly||p.logicalToken.isEmpty()||!p.find(p.main)||
            !p.ops.contains("CREATE_CHANNEL"))return {};
@@ -487,6 +512,17 @@ public:
             }
             pending->revision=*r;pending->ack=true;status="Awaiting readback";return true;
         }
+        if(pending->op=="CREATE_CHANNEL"){
+            if(pending->ack)return true;
+            const auto rev=decimalId(a.getProperty("graphRevision",{}));
+            const auto id=decimalId(a.getProperty("createdId",{}));
+            if(a.getProperty("ok",{})!=juce::var(true)||!rev||*rev<=pending->revision||!id||
+               std::find(pending->previousIds.begin(),pending->previousIds.end(),*id)!=pending->previousIds.end()){
+                status="Audio track not created";pending.reset();return true;
+            }
+            pending->revision=*rev;pending->destination=*id;pending->ack=true;
+            status="Awaiting track readback";return true;
+        }
         if(pending->legacyRevision||pending->op=="SET_PFL"||fxPower(pending->op)){
             bool accepted=a.getProperty("ok",{})==juce::var(true);
             if(pending->legacyRevision)accepted=accepted&&a.getProperty("channel",{})==juce::var(-1)&&
@@ -513,6 +549,12 @@ public:
                !p.find(q.channel)||now-q.started>15000||(q.ack&&p.revision>q.revision)){
                 pending.reset();status="Logical authority changed or timed out";return;
             }
+        }else if(q.op=="CREATE_CHANNEL"){
+            if(!p.liveRosterVerified||p.epoch!=q.epoch||p.workspace!=q.workspace||
+               p.main!=q.channel||p.roster<q.roster||now-q.started>8000){
+                pending.reset();status="Audio track context changed or timed out";return;
+            }
+            if(p.roster==q.roster)return;
         }else{
             if(!p.admitted||p.epoch!=q.epoch||p.workspace!=q.workspace||(p.roster!=q.roster&&(!structural(q.op)||q.ack))||!p.find(q.channel)||now-q.started>(q.op=="LOAD_INSERT"?15000:2500)){
                 pending.reset();status="Control changed or timed out";return;
@@ -560,7 +602,7 @@ public:
         }
         else if(q.op=="CREATE_CHANNEL"){
             const auto* added=p.find(q.destination);
-            ok=added&&added->role=="INPUT"&&added->stereo&&added->out==p.main;
+            ok=added&&added->known&&added->role=="INPUT"&&added->stereo&&added->out==p.main;
         }
         else if(q.op=="SET_FADER")ok=matchesValue(c.db);
         else if(q.op=="SET_PAN"){auto n=finiteNumber(q.value);ok=n&&std::abs(c.pan-*n)<=.002;}
@@ -647,27 +689,38 @@ public:
 };
 class FxEditorIntent {
 public:
-    struct Pending {std::uint64_t epoch,workspace,channel;std::size_t slot;juce::String request,instance;double started;};
+    struct Pending {std::uint64_t epoch,workspace,channel;std::size_t slot;juce::String request,instance,logicalToken,catalog;double started;};
     std::optional<Pending> pending;
     juce::String status;
+    static bool hasAuthority(const MixerProjection& p){
+        return p.logicalOnly?p.logicalToken.isNotEmpty():p.admitted;
+    }
     juce::var begin(const MixerProjection& p,std::uint64_t id,std::size_t slot,const juce::String& instance,double now){
         const auto* c=p.find(id);
-        if(pending||!p.admitted||!c||!c->known||c->role=="MONITOR"||slot>=c->effects.size()||
+        if(pending||!hasAuthority(p)||!c||!c->known||c->role=="MONITOR"||slot>=c->effects.size()||
            instance.isEmpty()||c->effects[slot].instance!=instance)return {};
         auto r=std::make_unique<juce::DynamicObject>();
         auto request="native-mixer-editor-"+juce::Uuid().toDashedString();
-        r->setProperty("action","routingFxEditor");r->setProperty("requestId",request);
+        r->setProperty("action",p.logicalOnly?"logicalVendorFxEditor":"routingFxEditor");
+        r->setProperty("requestId",request);
         r->setProperty("channelId",decimalText(id));r->setProperty("slot",int(slot));
-        r->setProperty("deviceEpoch",decimalText(p.epoch));r->setProperty("revision",decimalText(p.revision));
+        r->setProperty("deviceEpoch",decimalText(p.epoch));
+        r->setProperty(p.logicalOnly?"graphRevision":"revision",decimalText(p.revision));
+        if(p.logicalOnly)r->setProperty("workspaceToken",p.logicalToken);
         r->setProperty("instanceId",instance);
-        pending=Pending{p.epoch,p.workspace,id,slot,request,instance,now};status="Opening FX editor";
+        pending=Pending{p.epoch,p.workspace,id,slot,request,instance,p.logicalToken,c->effects[slot].catalog,now};
+        status="Opening FX editor";
         return juce::var(r.release());
     }
     void observe(const MixerProjection& p,double now){
         if(!pending)return;
         const auto* c=p.find(pending->channel);
-        if(!p.admitted||p.epoch!=pending->epoch||p.workspace!=pending->workspace||!c||
-           pending->slot>=c->effects.size()||c->effects[pending->slot].instance!=pending->instance||
+        const bool logical=pending->logicalToken.isNotEmpty();
+        if(!hasAuthority(p)||p.logicalOnly!=logical||p.epoch!=pending->epoch||p.workspace!=pending->workspace||
+           (logical&&p.logicalToken!=pending->logicalToken)||!c||
+           pending->slot>=c->effects.size()||
+           (logical?c->effects[pending->slot].catalog!=pending->catalog:
+                    c->effects[pending->slot].instance!=pending->instance)||
            now-pending->started>15000){pending.reset();status="FX editor target changed or timed out";}
     }
     bool acceptAck(const juce::var& a){

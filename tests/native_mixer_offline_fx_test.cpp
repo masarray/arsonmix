@@ -85,5 +85,60 @@ int main(){
     gate.observe(next,14);check(gate.pending.has_value(),"creation requires actual accepted readback");
     auto added=input;added.id=24;added.stereo=true;added.out=saved.main;next.channels.push_back(added);
     gate.observe(next,15);check(!gate.pending&&gate.status=="Accepted","new stereo track reaches MAIN without PCM");
+    // The same operator command uses live topology, never a logical edit
+    // or an invented device epoch, when the admitted PCM roster is current.
+    auto live=saved;live.admitted=true;live.logicalOnly=false;live.logicalToken.clear();
+    live.epoch=77;
+    check(!gate.beginTrack(live,16).isObject(),"live create requires independently verified roster");
+    live.liveRosterVerified=true;
+    request=gate.beginTrack(live,16);
+    check(request.getProperty("action",{})==juce::var("routingNativeTrackCreate")&&
+          request.getProperty("deviceEpoch",{})==juce::var("77")&&
+          request.getProperty("graphRevision",{})==juce::var("5")&&
+          request.getProperty("rosterRevision",{})==juce::var("3")&&
+          request.getProperty("workspaceToken",{}).isVoid(),"live +Audio uses existing topology owner");
+    auto result=juce::var(new juce::DynamicObject());
+    auto* reply=result.getDynamicObject();
+    reply->setProperty("requestId","other");
+    reply->setProperty("ok",true);
+    reply->setProperty("graphRevision","6");
+    reply->setProperty("createdId","13");
+    check(!gate.acceptAck(result)&&!gate.pending->ack,"ignore other in-flight commands");
+    reply->setProperty("requestId",request.getProperty("requestId",{}));
+    check(gate.acceptAck(result)&&!gate.pending,"do not accept an existing ID as a created track");
+    request=gate.beginTrack(live,18);
+    reply->setProperty("requestId",request.getProperty("requestId",{}));
+    reply->setProperty("createdId","24");
+    next=live;next.revision=6;next.roster=4;next.channels.push_back(added);
+    gate.observe(next,19);check(gate.pending&&!gate.pending->ack,"readback may precede the ACK but cannot settle alone");
+    check(gate.acceptAck(result)&&gate.pending->ack,"matching live ACK arms readback");
+    next.roster=3;
+    gate.observe(next,20);check(gate.pending.has_value(),"live roster must advance");
+    next.roster=4;next.channels.back().out=0;
+    gate.observe(next,21);check(gate.pending.has_value(),"created track must route to MAIN");
+    next.channels.back().out=next.main;
+    gate.observe(next,22);check(!gate.pending&&gate.status=="Accepted","live creation confirmed by accepted stereo MAIN route");
+    request=gate.beginTrack(live,23);
+    next.epoch=78;
+    gate.observe(next,24);check(!gate.pending&&gate.status!="Accepted","device change drops pending request");
+
+    FxEditorIntent editor;
+    check(!editor.begin(absent,13,0,"logical-13-0",15).isObject(),"no FX editor without workspace authority");
+    check(!editor.begin(saved,13,0,"stale",15).isObject(),"stale offline slot cannot open");
+    auto edit=editor.begin(saved,13,0,"logical-13-0",15);
+    check(edit.getProperty("action",{})==juce::var("logicalVendorFxEditor")&&
+          edit.getProperty("workspaceToken",{})==juce::var(saved.logicalToken)&&
+          edit.getProperty("graphRevision",{})==juce::var("5")&&
+          edit.getProperty("deviceEpoch",{})==juce::var("0"),"offline editor uses canonical logical FX envelope");
+    next=saved;next.revision=6;
+    next.channels[0].effects[0].instance="rekeyed";
+    editor.observe(next,16);
+    check(editor.pending.has_value(),"ordinary document revision rekeys logical token without replacing plugin");
+    next.channels[0].effects[0].catalog="different";
+    editor.observe(next,17);check(!editor.pending,"replacement invalidates pending editor display");
+    auto liveEdit=editor.begin(live,13,0,"logical-13-0",18);
+    check(liveEdit.getProperty("action",{})==juce::var("routingFxEditor")&&
+          liveEdit.getProperty("revision",{})==juce::var("5")&&
+          liveEdit.getProperty("workspaceToken",{}).isVoid(),"live editor keeps the existing PCM envelope");
     std::cout<<"Native offline FX document intent/readback pass\n";
 }

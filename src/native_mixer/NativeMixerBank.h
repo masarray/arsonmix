@@ -497,10 +497,10 @@ public:
         prev.onClick=[this]{selectBank(stepBank(page,bankCount(normalCount(),capacity()),-1));};
         next.onClick=[this]{selectBank(stepBank(page,bankCount(normalCount(),capacity()),1));};
         bankSelect.onClick=[this]{showBankMenu();};
-        addAudio.setTitle("Add audio track");addAudio.setTooltip("Add an audio track to the saved offline mixer");
+        addAudio.setTitle("Add audio track");addAudio.setTooltip("Add an unpatched stereo audio track routed to MAIN");
         addAudio.onClick=[this]{
-            if(!logicalTrackReady()||!rackReady())return;
-            auto request=gate.beginLogicalTrack(projection,now());
+            if(!trackReady()||!rackReady())return;
+            auto request=gate.beginTrack(projection,now());
             if(request.isObject()){rebind();auto callback=onIntent;callback(request);}
         };
         io.onClick=[this]{auto s=fold;s.route=!s.route;setFold(s);};
@@ -719,7 +719,7 @@ public:
             g.drawText("No admitted channels. Open Compatibility Tools for Audio I/O or session recovery.",message.removeFromTop(24),juce::Justification::centredLeft,true);
         }
         g.setColour(juce::Colour(0xffc5d5df));g.setFont(juce::FontOptions(12.f));
-        if(mixerRibbonVisible)g.drawText(projection.admitted?"Mixer - "+(physical.status.isNotEmpty()?physical.status+" | ":juce::String{})+(rackGate.pending?"FX "+rackGate.status:editor.pending?editor.status:gate.status.isNotEmpty()?gate.status:rackGate.status)+(rackGate.status.isNotEmpty()&&!rackGate.pending?" | FX "+rackGate.status:juce::String{})+(editor.status.isNotEmpty()&&!editor.pending?" | "+editor.status:juce::String{}):projection.logicalOnly?(projection.logicalToken.isNotEmpty()?"Offline workspace - "+(gate.status.isNotEmpty()&&gate.status!="Unavailable"?gate.status:juce::String("editable"))+" / no PCM":juce::String("Offline workspace - read-only / no PCM")):"No admitted ChannelId graph - read-only",getLocalBounds().removeFromTop(commandHeight).withTrimmedLeft(600),juce::Justification::centredLeft,true);
+        if(mixerRibbonVisible)g.drawText(projection.admitted?"Mixer - "+(physical.status.isNotEmpty()?physical.status+" | ":juce::String{})+(rackGate.pending?"FX "+rackGate.status:editor.pending?editor.status:gate.status.isNotEmpty()?gate.status:rackGate.status)+(rackGate.status.isNotEmpty()&&!rackGate.pending?" | FX "+rackGate.status:juce::String{})+(editor.status.isNotEmpty()&&!editor.pending?" | "+editor.status:juce::String{}):projection.logicalOnly?(projection.logicalToken.isNotEmpty()?"Offline workspace - "+(editor.status.isNotEmpty()?editor.status:gate.status.isNotEmpty()&&gate.status!="Unavailable"?gate.status:juce::String("editable"))+" / no PCM":juce::String("Offline workspace - read-only / no PCM")):"No admitted ChannelId graph - read-only",getLocalBounds().removeFromTop(commandHeight).withTrimmedLeft(600),juce::Justification::centredLeft,true);
         g.drawText(fileGate.status.isNotEmpty()?fileGate.status:hostStatus.isNotEmpty()?hostStatus:juce::String("ArSonMix  |  Native JUCE"),getLocalBounds().removeFromBottom(statusHeight).reduced(4,1),juce::Justification::centredLeft,true);
     }
     void visibilityChanged()override{if(!isShowing()){dismissFxPicker();cancelWireDraft();stopTimer();gate.invalidate();rackGate.invalidate();fileGate.invalidate();editor.invalidate();queue.clear();freshReceipt=rackFreshReceipt=false;}}
@@ -846,14 +846,14 @@ private:
             c.workspace==projection.workspace&&c.revision==projection.revision&&c.roster==projection.roster;
     }
     void openFxEditor(std::uint64_t id,std::size_t slot,const juce::String& instance){
-        if(!onIntent||!projection.admitted||now()-lastSnapshot>2500||
+        if(!onIntent||!FxEditorIntent::hasAuthority(projection)||now()-lastSnapshot>2500||
            (gate.pending&&MixerIntentGate::structural(gate.pending->op))||rackGate.pending||rackFreshReceipt)return;
         auto request=editor.begin(projection,id,slot,instance,now());
         if(request.isObject()){repaint(0,0,getWidth(),commandHeight);auto callback=onIntent;callback(request);}
     }
-    bool logicalTrackReady()const{
-        return onIntent&&projection.logicalOnly&&projection.logicalToken.isNotEmpty()&&
-            projection.ops.contains("CREATE_CHANNEL")&&!physical.pending&&now()-lastSnapshot<=2500;
+    bool trackReady()const{
+        return onIntent&&MixerIntentGate::canCreateTrack(projection)&&
+            !physical.pending&&now()-lastSnapshot<=2500;
     }
     bool rackReady()const{return !busPatch.pending&&!logicalIo.pending&&!gate.pending&&!freshReceipt&&!rackGate.pending&&!rackFreshReceipt&&!queue.size()&&!editor.pending&&!fileGate.pending;}
     void showFxAdd(std::uint64_t id){
@@ -892,7 +892,7 @@ private:
             actions.push_back({op,insert.instance,c.id,slot,std::move(value)});
             target.addItem(int(actions.size()),label,enabled&&insert.instance.isNotEmpty());
         };
-        add(menu,"Open editor","OPEN_EDITOR",{},projection.admitted&&!editor.pending&&!rackGate.pending);
+        add(menu,"Open editor","OPEN_EDITOR",{},FxEditorIntent::hasAuthority(projection)&&!editor.pending&&!rackGate.pending);
         if(insert.bypassed)add(menu,*insert.bypassed?"Enable FX":"Bypass FX","FX_SLOT_POWER",!*insert.bypassed,rackReady()&&projection.allows(c,"FX_SLOT_POWER"));
         if(projection.admitted&&editFxShortcut&&insert.bypassed)add(menu,"Assign or edit FX shortcut…","HOTKEY_SLOT",{},true);
         const bool moving=projection.allows(c,"MOVE_INSERT")&&rackReady();
@@ -1147,7 +1147,7 @@ private:
         const auto label=bankLabel(bankRange(page,count,cap))+"  "+juce::String::charToString(0x25be);
         if(bankSelect.getButtonText()!=label)bankSelect.setButtonText(label);
         bankSelect.setEnabled(several);
-        addAudio.setEnabled(logicalTrackReady()&&rackReady());
+        addAudio.setEnabled(trackReady()&&rackReady());
         sofButton.setEnabled(selectedEdge!=0);sofButton.setButtonText(sof?"SOF ON":"SOF");
         panelTab(io,fold.route);panelTab(fx,fold.effects&&fold.view==ProcessingView::effects);panelTab(gain,fold.effects&&fold.view==ProcessingView::gain);panelTab(wire,fold.wire);panelTab(sofButton,sof!=0);
         applyLayout(motion.at(now()));

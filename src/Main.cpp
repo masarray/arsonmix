@@ -1812,7 +1812,7 @@ private:
             if(action=="nativeAuxPlayer"){openNativePlayer();return;}
             if(action=="nativeAuxMidi"){openNativeMidi();return;}
 #endif
-            if(action!="routingFxEditor"&&action!="audioNamedPatchRead"&&
+            if(action!="routingFxEditor"&&action!="logicalVendorFxEditor"&&action!="audioNamedPatchRead"&&
                action!="audioNamedPatchEdit"&&action!="audioNamedProfileFile")cancelPhysicalLoopback();
             onAction(request);
         }else{
@@ -1873,6 +1873,7 @@ private:
         RuntimePhase phase=RuntimePhase::starting;
         std::unique_ptr<armix::vst::RuntimeVst3Process> runtime;
         bool openedOnce=false;
+        juce::var editorRequest; // Native correlated open, consumed by the worker receipt.
 #endif
     };
     std::optional<LogicalVendorEditor> logicalVendorEditor_;
@@ -3537,6 +3538,7 @@ private:
             const auto rate=workspace.document().binding.rate>0.?workspace.document().binding.rate:48000.;
             prepared.workspaceToken=workspace.workspaceToken();
             prepared.instanceId=request.getProperty("instanceId",{}).toString();
+            if(request.getProperty("requestId",{}).isString())prepared.editorRequest=request;
             const auto bytes=state?state->bytes:juce::MemoryBlock{};
             if(description){
                 if(startIsolatedLogicalEditor(prepared,*description,rate,bytes))return true;
@@ -3570,12 +3572,12 @@ private:
                         if(safe->startIsolatedLogicalEditor(*job,**discovered,rate,bytes))return;
                         failure="Isolated VST3 worker launch failed";
                     }
-                    safe->emitNotice("FX editor unavailable: "+failure,true);
+                    safe->emitLogicalEditorResult(request,false,"FX editor unavailable: "+failure);
                 }))return true;
                 error="Mixer session IO worker unavailable";
             }
         }
-        emitNotice("FX editor unavailable: "+error,true);return true;
+        emitLogicalEditorResult(request,false,"FX editor unavailable: "+error);return true;
     }
     void serviceIsolatedLogicalEditor(bool shutdown) {
         if(!logicalVendorEditor_||!logicalVendorEditor_->runtime)return;
@@ -3585,8 +3587,10 @@ private:
         using Result=Process::ControlResult;
         auto& fx=*logicalVendorEditor_;
         auto& worker=*fx.runtime;
-        const auto reject=[this](const juce::String& error){
-            logicalVendorEditor_.reset();emitNotice("Offline VST3: "+error+"; previous saved state retained.",true);
+        const auto reject=[this,&fx](const juce::String& error){
+            const auto request=fx.editorRequest;
+            logicalVendorEditor_.reset();
+            emitLogicalEditorResult(request,false,"Offline VST3: "+error+"; previous saved state retained.");
         };
         if(fx.phase==Phase::saving)return;
         if(fx.workspaceToken!=logicalMixer_.workspace().workspaceToken()||!logicalVendorSourceCurrent(fx)){
@@ -3614,6 +3618,10 @@ private:
             if(fx.phase==Phase::opening){
                 if(!worker.shared()->editorOpen.load(std::memory_order_acquire)){reject("editor did not open");return;}
                 fx.openedOnce=true;fx.phase=Phase::editing;
+                if(!fx.editorRequest.isVoid()){
+                    const auto request=std::exchange(fx.editorRequest,juce::var{});
+                    emitLogicalEditorResult(request,true,{});
+                }
             }else if(fx.phase==Phase::closing){
                 fx.phase=Phase::editing;
             }else{
@@ -3684,11 +3692,16 @@ private:
             });
     }
 
+    void emitLogicalEditorResult(const juce::var& request,bool opened,const juce::String& error){
+        if(request.getProperty("requestId",{}).isString())
+            emitRoutingFxEditorReceipt(request,opened,false,error);
+        else if(!opened)emitNotice(error,true);
+    }
     void openLogicalVendorEditor(const juce::var& request) {
         std::uint64_t channel=0;
         std::size_t slot=0;
         if(!logicalFxTarget(request,channel,slot)) {
-            emitNotice("FX editor unavailable: the selected FX slot changed",true);
+            emitLogicalEditorResult(request,false,"FX editor unavailable: the selected FX slot changed");
             return;
         }
         const auto requestedInstance=request.getProperty("instanceId",{}).toString();
@@ -3702,9 +3715,15 @@ private:
                 existing.instanceId=requestedInstance;
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
                 if(existing.runtime){
-                    if(existing.phase==LogicalVendorEditor::RuntimePhase::editing&&
+                    using Phase=LogicalVendorEditor::RuntimePhase;
+                    if(existing.phase==Phase::editing&&
                        existing.runtime->beginControl(armix::vst::RuntimeVst3Shared::openEditor))
-                        existing.phase=LogicalVendorEditor::RuntimePhase::opening;
+                        existing.phase=Phase::opening;
+                    if(request.getProperty("requestId",{}).isString()){
+                        if((existing.phase==Phase::starting||existing.phase==Phase::opening)&&
+                           existing.editorRequest.isVoid())existing.editorRequest=request;
+                        else emitLogicalEditorResult(request,false,"FX editor is already handling a command");
+                    }
                     return;
                 }
 #endif
@@ -3712,16 +3731,16 @@ private:
                     if(static_cast<bool>(request.getProperty("recenter",false)))
                         existing.window->present(true);
                     else existing.window->present();
-                    if(!existing.window->presentationConfirmed())
-                        emitNotice("FX editor window could not be presented",true);
+                    const bool visible=existing.window->presentationConfirmed();
+                    emitLogicalEditorResult(request,visible,visible?juce::String{}:"FX editor window could not be presented");
                 }
                 return; // Exact same logical FX: refocus without losing state.
             }
-            emitNotice("Finish the currently open FX editor first",true);
+            emitLogicalEditorResult(request,false,"Finish the currently open FX editor first");
             return;
         }
         if(mixerSessionWorker_.busy() || logicalMixer_.readOnly()) {
-            emitNotice("Finish the current mixer save before opening FX",true);
+            emitLogicalEditorResult(request,false,"Finish the current mixer save before opening FX");
             return;
         }
         LogicalVendorEditor prepared;
@@ -3780,7 +3799,7 @@ private:
                             return dynamic_cast<armix::builtin_fx::VocalReverbProcessor*>(identity);
                         },true);
                     }
-                    if(!visible)emitNotice("FX editor window could not be presented",true);
+                    emitLogicalEditorResult(request,visible,visible?juce::String{}:"FX editor window could not be presented");
                     return;
                 }
                 error="This FX does not provide a vendor editor";
@@ -3788,7 +3807,7 @@ private:
                 error="Vendor editor could not be opened";
             }
         }
-        emitNotice("FX editor unavailable: "+error,true);
+        emitLogicalEditorResult(request,false,"FX editor unavailable: "+error);
     }
 
     void saveClosedLogicalVendorEditor(bool shutdown=false) {
@@ -12741,7 +12760,7 @@ private:
         if(deviceApply_.busy() && action!="audioDeviceApply" && !outputIntent){
             // Never silently swallow an operator's correlated editor click.
             // Admission remains closed while hardware Apply owns the graph.
-            if(action=="routingFxEditor")
+            if(action=="routingFxEditor"||action=="logicalVendorFxEditor")
                 emitRoutingFxEditorReceipt(args,false,true,"FX editor unavailable: Audio I/O is applying");
             else if(action=="retainedFxOfflineOpen")
                 emitRetainedFxOfflineAck(args.getProperty("requestId",{}),
@@ -12787,8 +12806,8 @@ private:
                 ack->setProperty("channelId",args.getProperty("channelId",{}));
                 ack->setProperty("ok",false);
                 ack->setProperty("error","Audio configuration is finishing");
-                if(browser_.loaded)browser_.emitEventIfBrowserIsVisible(
-                    create?"arMixNativeBusAck":"arMixNativeTrackDeleteAck",juce::var(ack.release()));
+                publishPhysicalPatchAck(create?"arMixNativeBusAck":"arMixNativeTrackDeleteAck",
+                    juce::var(ack.release()));
             }
             else if(action=="secondaryOutputEnable"||action=="secondaryOutputConnect"||
                     action=="secondaryOutputArm"||action=="secondaryOutputStop"||
@@ -15337,9 +15356,7 @@ private:
                 juce::String(std::to_string(result.created.value)):juce::String());
             ack->setProperty("graphRevision",
                 juce::String(std::to_string(result.pcmRevision)));
-            if(browser_.loaded)
-                browser_.emitEventIfBrowserIsVisible(
-                    "arMixNativeBusAck",juce::var(ack.release()));
+            publishPhysicalPatchAck("arMixNativeBusAck",juce::var(ack.release()));
             if(valid&&result.accepted)
                 diagnostics_.record(track?"NATIVE_DAW_TRACK":"NATIVE_DAW_BUS",
                     track?"Created unpatched stereo input with MAIN output":
