@@ -1789,6 +1789,7 @@ private:
 #endif
             const auto action=request.getProperty("action",{}).toString();
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+            if(action=="nativeAudioPinsApply"){applyCustomAudioDevice(request,true);return;}
             if(action=="nativeAuxPerformance"){openPerformanceWindow(juce::var(new juce::DynamicObject()));return;}
             if(action=="nativeChannelIdentityOpen"){openNativeChannelIdentity(request.getProperty("channelId","").toString());return;}
             if(action=="nativeAuxSoundPad"){openNativeSoundPad();return;}
@@ -7225,7 +7226,7 @@ private:
 #endif
         if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixAudioDeviceApplyAck",ack);
     }
-    void applyCustomAudioDevice(const juce::var& args)
+    void applyCustomAudioDevice(const juce::var& args,bool preserveOutputIntent=false)
     {
         // JUCE device lifecycle runs on the message thread, including ASIO's
         // modal callbacks. Serialize transactions across nested dispatch.
@@ -7286,6 +7287,23 @@ private:
         using Apply=armix::device::NativeDeviceApplyCoordinator;
         const auto prepared=Apply::prepare(engine_.devices(),args.getProperty("config",{}));
         if(prepared.error.isNotEmpty())return send(false,"REJECTED",prepared.error);
+        if(preserveOutputIntent){
+            // Hardware Pins owns only masks of the currently verified device.
+            // Neither endpoint changes, format changes nor a MAIN remap can
+            // enter through this native-only intent.
+            if(retainedOfflineFxActive_||mixerSessionRecoveryPending_||!engine_.hasBoundMixerRoute())
+                return send(false,"NEEDS_REMAP","Verify the mixer in Audio Device before changing its hardware pin mask.");
+            const auto active=currentDeviceSnapshot();
+            const auto& req=prepared.requested;
+            if(active.getProperty("driverReadbackStale",{})!=juce::var(false)||
+               active.getProperty("open",{})!=juce::var(true)||
+               req.assignMain||req.confirmRetainedPinMapping||req.backend!=active.getProperty("backend",{}).toString()||
+               req.capture!=active.getProperty("captureDevice",{}).toString()||
+               req.playback!=active.getProperty("playbackDevice",{}).toString()||
+               req.rate<=0.||req.block<=0.||req.rate!=double(active.getProperty("rate",{}))||
+               req.block!=double(active.getProperty("buffer",{})))
+                return send(false,"REJECTED","Hardware changed. Refresh Audio I/O before applying pins.");
+        }
 
         const auto& typeName=prepared.requested.backend;
         if(prepared.requested.confirmRetainedPinMapping) {
@@ -7349,7 +7367,7 @@ private:
         const auto start=monotonicMilliseconds();
         const bool journaled=!Apply::isMappingOnly(prepared);
         const bool priorDeviceQuarantine=startupDeviceQuarantined_;
-        const auto finishApply=[this,send,typeName,start,previousMonitor,resumeStream,
+        const auto finishApply=[this,send,typeName,start,previousMonitor,resumeStream,preserveOutputIntent,
                                 journaled,priorDeviceQuarantine]
                 (const Apply::ApplyResult& result,bool readDevice=true) {
             if(journaled&&result.state!=Apply::Outcome::deferred)
@@ -7388,7 +7406,8 @@ private:
                 wasapiRecovery_.cancel();
                 diagnostics_.record("CUSTOM_AUDIO_APPLY_OK",
                     typeName+" | "+juce::String(static_cast<int>(monotonicMilliseconds()-start))+" ms");
-                requestAutomaticMain(!previousMonitor);
+                if(!preserveOutputIntent||previousMonitor)requestAutomaticMain(!previousMonitor);
+                else autoMainEpoch_=0; // pin-only Apply is not first-sound consent
                 resumeStream(false);
                 send(true,engine_.isMonitorEnabled()?"ACCEPTED_LIVE":"ACCEPTED_MUTED",{});
                 break;

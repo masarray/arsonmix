@@ -76,6 +76,46 @@ int runBankProbe(int argc,char** argv){
         check(panel.acceptAck(ack)&&!panel.busy()&&panel.verifiedDeviceLabel()=="Last verified: ASIO / A","Rejected stale readback cannot replace verified device");
         panel.open();
         check(panel.createComponentSnapshot(panel.getLocalBounds(),true,1.f).isValid(),"Native Audio I/O paints after reopening");
+        auto pins=juce::JSON::parse(R"({"driverReadbackStale":false,"active":{"driverReadbackStale":false,"open":true,"authorized":true,"deviceGeneration":4,"backend":"ASIO","captureDevice":"A","playbackDevice":"A","rate":48000,"buffer":128,"inputNames":["Mic 1","Mic 1"],"outputNames":["Out","Out","Out","Out"],"enabledInputs":[0],"enabledOutputs":[0,1]},"types":[{"name":"ASIO","separate":false,"inputs":["A"],"outputs":["A"]}]})");
+        const auto find=[&](auto&& self,juce::Component& target,const juce::String& name)->juce::Button*{
+            if(auto* b=dynamic_cast<juce::Button*>(&target);b&&(b->getButtonText()==name||b->getComponentID()==name))return b;
+            for(auto* c:target.getChildren())if(auto* b=self(self,*c,name))return b;
+            return nullptr;
+        };
+        panel.acceptInventory(pins);auto* pinTab=find(find,panel,"Hardware Pins");check(pinTab,"Hardware Pins tab exists");
+        pinTab->onClick();auto* out0=find(find,panel,"audio.pin.out.0"),*out2=find(find,panel,"audio.pin.out.2");
+        check(out0&&out2&&!out2->getBounds().isEmpty()&&out0->getToggleState()&&!out2->getToggleState()&&!applyButton->isEnabled(),
+              "duplicate labels preserve distinct physical indices and unchanged mask cannot apply");
+        save("native-audio-io-pins-744.png");
+        sent=juce::var{};
+        out0->setToggleState(false,juce::dontSendNotification);out0->onClick();
+        check(!applyButton->isEnabled()&&!sent.isObject(),"insufficient playback pins cannot apply and checkboxes never dispatch");
+        out2->setToggleState(true,juce::dontSendNotification);out2->onClick();
+        check(applyButton->isEnabled()&&!sent.isObject(),"valid changed mask awaits explicit Apply");
+        applyButton->onClick();
+        const auto cfg=sent.getProperty("config",{});
+        const auto id=sent.getProperty("requestId",{});
+        check(panel.busy()&&closeButton->isEnabled()&&sent.getProperty("action",{})==juce::var("nativeAudioPinsApply")&&
+            sent.getProperty("expectedDeviceGeneration",{})==juce::var(4)&&
+            cfg.getProperty("enabledInputs",{})==juce::JSON::parse("[0]")&&
+            cfg.getProperty("enabledOutputs",{})==juce::JSON::parse("[1,2]")&&
+            !cfg.hasProperty("assignSelectedPlaybackPinsToMain"),"pin Apply sends explicit masks and cannot auto-patch MAIN");
+        auto pinAck=juce::JSON::parse(R"({"requestId":"foreign","ok":true,"state":"ACCEPTED_MUTED","active":{"driverReadbackStale":false,"open":true,"authorized":true,"deviceGeneration":5,"backend":"ASIO","captureDevice":"A","playbackDevice":"A","rate":48000,"buffer":128,"enabledInputs":[0],"enabledOutputs":[2,1]}})");
+        check(!panel.acceptAck(pinAck)&&panel.busy(),"foreign pin ACK cannot settle transaction");
+        pinAck.getDynamicObject()->setProperty("requestId",id);
+        check(panel.acceptAck(pinAck)&&panel.busy(),"exact ACK awaits independent canonical snapshot");
+        auto pinSnapshot=juce::JSON::parse(R"({"schemaVersion":6,"driverReadbackStale":false,"device":{"epoch":"4","backend":"ASIO","captureDevice":"A","playbackDevice":"A","sampleRate":48000,"bufferFrames":128,"enabledInputs":[0],"enabledOutputs":[1,2]}})");
+        panel.observeDeviceSnapshot(pinSnapshot);check(panel.busy(),"old epoch cannot verify installed pins");
+        auto* device=pinSnapshot.getProperty("device",{}).getDynamicObject();device->setProperty("epoch","5");
+        device->setProperty("enabledOutputs",juce::JSON::parse("[0,1]"));
+        panel.observeDeviceSnapshot(pinSnapshot);check(panel.busy(),"different installed mask cannot verify");
+        device->setProperty("enabledOutputs",juce::JSON::parse("[1,2]"));
+        panel.observeDeviceSnapshot(pinSnapshot);
+        check(!panel.busy()&&!applyButton->isEnabled()&&out2->getToggleState()&&!out2->isEnabled(),
+            "matching readback verifies while requiring fresh inventory before re-Apply");
+        pins.getProperty("active",{}).getDynamicObject()->setProperty("enabledInputs",juce::JSON::parse("[0,0]"));
+        check(!AudioPinDraft::read(pins),"duplicate enabled pins do not authorize a new draft");
+
         return 0;
     }
     if(argc>2 && juce::String::fromUTF8(argv[1])=="--player-ribbon"){
