@@ -821,9 +821,11 @@ int runBankProbe(int argc,char** argv){
         check(image.isValid()&&image.getWidth()>=248,"SVG menu actual peer snapshot");
         const int x=image.getWidth()-44;
         int shell=0,selected=0,normal=0;
-        for(int y=3;y<image.getHeight()-3;++y){
+        juce::Image metal(juce::Image::RGB,image.getWidth(),image.getHeight(),true);
+        juce::Graphics chassis(metal);HardwareArtwork::drawPopupChassis(chassis,metal.getBounds());
+        for(int y=5;y<image.getHeight()-5;++y){
             const auto pixel=image.getPixelAt(x,y).getARGB();
-            shell+=pixel==NativeSvgMenuLook::body;
+            shell+=image.getPixelAt(x,y)==metal.getPixelAt(x,y);
             selected+=pixel==NativeSvgMenuLook::lit;
             normal+=pixel==NativeSvgMenuLook::row;
         }

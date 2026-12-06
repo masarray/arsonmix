@@ -19,7 +19,11 @@ public:
     }
     int getCallOutBoxBorderSize(const juce::CallOutBox&)override{return 5;}
     void drawCallOutBoxBackground(juce::CallOutBox&,juce::Graphics& g,const juce::Path& frame,juce::Image&)override{
-        g.setColour(juce::Colour(0xff172126));g.fillPath(frame);
+        {
+            juce::Graphics::ScopedSaveState clip(g);
+            g.reduceClipRegion(frame);
+            HardwareArtwork::drawPopupChassis(g,frame.getBounds().getSmallestIntegerContainer());
+        }
         g.setColour(juce::Colour(0xff3b4f5c));g.strokePath(frame,juce::PathStrokeType(1.f));
     }
     // BTN-180 semantic roles: raised steel action pads versus recessed
@@ -128,7 +132,10 @@ public:
             cellFace(b)?b.findColour(juce::TextButton::textColourOffId):juce::Colour(!b.isEnabled()?0xffa2aaae:danger(b)?0xff32151e:accent(b)?0xff09252a:0xff172229);
         g.setColour(cellFace(b)&&!b.isEnabled()?ink.withMultipliedAlpha(.65f):ink);
         auto a=b.getLocalBounds().reduced(5,2);if(down&&b.isEnabled()&&!cellFace(b)&&!ribbonFace(b))a.translate(0,1);
-        if(bool(b.getProperties().getWithDefault("armixDropdown",false))){
+        if(bool(b.getProperties().getWithDefault("armixOwnedDisclosureSvg",false))){
+            // RibbonCommand owns the only chevron, anchored at a fixed right inset.
+            a=b.getLocalBounds().withTrimmedLeft(8).withTrimmedRight(26);
+        }else if(bool(b.getProperties().getWithDefault("armixDropdown",false))){
             if(pill){
                 a=a.reduced(12,0); // equal insets keep the caption optically centred
             }else{

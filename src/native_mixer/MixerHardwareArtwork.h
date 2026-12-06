@@ -21,7 +21,7 @@ public:
           rose(load(NativeMixerArtworkBinary::rose_png,NativeMixerArtworkBinary::rose_pngSize)),
           pan(load(NativeMixerArtworkBinary::pan_png,NativeMixerArtworkBinary::pan_pngSize)),
           gain(load(NativeMixerArtworkBinary::gain_png,NativeMixerArtworkBinary::gain_pngSize)),
-          grain(load(NativeMixerArtworkBinary::grain_png,NativeMixerArtworkBinary::grain_pngSize)),
+          grain(sharedConsoleGrain()),
           route(svg(NativeMixerArtworkBinary::route_svg,NativeMixerArtworkBinary::route_svgSize)),
           fx(svg(NativeMixerArtworkBinary::fx_svg,NativeMixerArtworkBinary::fx_svgSize)),
           phase(svg(NativeMixerArtworkBinary::phase_svg,NativeMixerArtworkBinary::phase_svgSize)) {
@@ -104,18 +104,34 @@ public:
             rackEdges(g,b,0xff42484b,0xff393e41,0xff24282a,0xff080a0b);
         }
     }
+    // Shared console metal for first-party utility cards and SVG menu shells.
+    // juce::Image shares the decoded pixels; no per-window decode or blur.
+    static const juce::Image& sharedConsoleGrain(){
+        static const auto grainImage=load(NativeMixerArtworkBinary::grain_png,NativeMixerArtworkBinary::grain_pngSize);
+        return grainImage;
+    }
+    static void drawPopupChassis(juce::Graphics& g,juce::Rectangle<int> b){
+        if(b.isEmpty())return;
+        juce::Graphics::ScopedSaveState state(g);
+        g.setColour(juce::Colour(0xff282b2e));g.fillRect(b);
+        g.setTiledImageFill(sharedConsoleGrain(),b.getX(),b.getY(),1.f);g.fillRect(b);
+        juce::ColourGradient tint(juce::Colour(0xe0232629),0,float(b.getY()),juce::Colour(0xdd26292c),0,float(b.getBottom()),false);
+        tint.addColour(.14,juce::Colour(0xd9292c2f));tint.addColour(.90,juce::Colour(0xd9292c2f));
+        g.setGradientFill(tint);g.fillRect(b);
+    }
     // Same approved grain tile, elevated chassis and recessed utility well.
     // Uses the already-decoded artwork; no secondary image cache/blur surfaces.
     void drawUtilityMetal(juce::Graphics& g,juce::Rectangle<int> b,bool inset=false)const{
         if(b.isEmpty())return;
         juce::Graphics::ScopedSaveState state(g);
-        juce::ColourGradient tint(juce::Colour(inset?0xff22272b:0xff45494d),0,float(b.getY()),
-            juce::Colour(inset?0xff303539:0xff292e32),0,float(b.getBottom()),false);
-        tint.addColour(.19,juce::Colour(inset?0xff2b3034:0xff373c40));
+        if(!inset){drawPopupChassis(g,b);return;}
+        juce::ColourGradient tint(juce::Colour(0xff22272b),0,float(b.getY()),
+            juce::Colour(0xff303539),0,float(b.getBottom()),false);
+        tint.addColour(.19,juce::Colour(0xff2b3034));
         g.setGradientFill(tint);g.fillRect(b);
-        g.setTiledImageFill(grain,b.getX(),b.getY(),inset?.24f:.42f);g.fillRect(b);
-        g.setColour(juce::Colour(inset?0xff151a1d:0xff797f83));g.drawRoundedRectangle(b.toFloat().reduced(.5f),4.f,1.f);
-        g.setColour(juce::Colour(inset?0x55000000:0x30ffffff));g.drawHorizontalLine(b.getY()+1,float(b.getX()+4),float(b.getRight()-4));
+        g.setTiledImageFill(grain,b.getX(),b.getY(),.24f);g.fillRect(b);
+        g.setColour(juce::Colour(0xff151a1d));g.drawRoundedRectangle(b.toFloat().reduced(.5f),4.f,1.f);
+        g.setColour(juce::Colour(0x55000000));g.drawHorizontalLine(b.getY()+1,float(b.getX()+4),float(b.getRight()-4));
     }
     void drawFaderPocket(juce::Graphics& g,juce::Rectangle<float> bounds) const {
         juce::Graphics::ScopedSaveState saved(g);

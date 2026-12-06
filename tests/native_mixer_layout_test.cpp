@@ -1,11 +1,26 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "MixerLayoutModel.h"
+#include "MixerRibbonGeometry.h"
 #include <iostream>
 #include <cstdlib>
 #include <limits>
 using namespace armix::native_mixer;
 void check(bool v,const char* msg){if(!v){std::cerr<<msg<<"\n";std::exit(1);}}
 int main(){
+    static_assert(mixerRibbonControlHeight==28&&panCapOffsetY==-2);
+    const auto desktop=mixerRibbonSlots(1920);
+    check(desktop[1].x==49&&desktop[1].width==114&&desktop[7].width==96&&desktop[9].width==124,
+          "Figma ribbon dropdown and action spacing");
+    for(int w=600;w<=1920;++w){
+        const auto six=mixerRibbonSlots(w);
+        int last=0;
+        for(const auto& c:six)if(c.width){
+            check(c.x>=last&&c.x+c.width<=w,"Ribbon controls must not collide or clip");
+            last=c.x+c.width;
+        }
+        check(six[1].width>=80&&six[7].width>=75&&six[8].width>=85,"Compact caption space");
+        check((six[12].width>0)==(w<1050),"Compact Tools keeps hidden commands reachable");
+    }
     // Exact qualification oracle, both GAIN and FX (same rack geometry).
     for(auto view:{ProcessingView::effects,ProcessingView::gain}){
         check(solveLayout(804,{false,false,false,view}).heights==std::array<float,8>{25,23,23,27,37,40,585,44},"000 geometry");

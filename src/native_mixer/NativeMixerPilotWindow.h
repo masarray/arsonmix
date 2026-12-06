@@ -298,10 +298,13 @@ public:
             std::optional<std::size_t>{geometry.mainBank}:std::nullopt);
         audioPanel.setBounds(area.withSizeKeepingCentre(juce::jmin(600,area.getWidth()),juce::jmin(410,area.getHeight())));
         ribbon.setBounds(area.withHeight(NativeMixerBank::workflowRibbonHeight));
-        auto tools=ribbon.getLocalBounds().reduced(7,6);
+        auto tools=ribbon.getLocalBounds().withTrimmedLeft(13).withTrimmedRight(12)
+            .withY(mixerRibbonControlY).withHeight(mixerRibbonControlHeight);
         for(auto* button:ribbonButtons())if(button->isVisible()){
-            const int w=button==&scenesCompatibility?200:button==&plugins?124:110;
-            button->setBounds(tools.removeFromLeft(w).reduced(2,1));
+            const auto size=panelLook.getTextButtonFont(*button,mixerRibbonControlHeight);
+            const int width=juce::jmax(64,juce::roundToInt(juce::TextLayout::getStringWidth(size,button->getButtonText()))+32);
+            button->setBounds(tools.removeFromLeft(width));
+            tools.removeFromLeft(8);
         }
         ribbon.statusBounds=tools.reduced(9,0);
     }

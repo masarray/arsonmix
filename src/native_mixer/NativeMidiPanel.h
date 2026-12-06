@@ -18,7 +18,7 @@ public:
     explicit NativeMidiPanel(const HardwareArtwork& a):art(a){
         setLookAndFeel(&look);setOpaque(true);
         for(auto* c:{&device,&target,&mode,&surface,&output,&protocol,&feedbackChannel,&profile})addAndMakeVisible(*c);
-        for(auto* b:{&refresh,&enable,&learn,&cancel,&replace,&relearn,&remove,&configure,&pinChannel,&bankPrev,&bankNext,&bankOff,&feedbackOn,&feedbackOff,&profileSave,&profileLoad,&browseFx,&browseShow})addAndMakeVisible(*b);
+        for(auto* b:{&refresh,&enable,&learn,&cancel,&replace,&relearn,&remove,&configure,&pinChannel,&bankPrev,&bankNext,&bankOff,&feedbackOn,&feedbackOff,&profileSave,&profileLoad,&browseFx,&browseShow}){panelSilicone(*b);addAndMakeVisible(*b);}
         panelPrimary(learn);panelDanger(cancel);
         addAndMakeVisible(low);addAndMakeVisible(high);addAndMakeVisible(inverted);addAndMakeVisible(profileName);
         profileName.setInputRestrictions(64);

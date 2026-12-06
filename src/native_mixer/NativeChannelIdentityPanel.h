@@ -166,7 +166,7 @@ public:
     void focusName(){if(draft.writable){name.grabKeyboardFocus();name.selectAll();}}
     void reject(juce::String error){status=std::move(error);repaint();}
     void paint(juce::Graphics& g)override{
-        g.fillAll(juce::Colour(0xff15242b));
+        HardwareArtwork::drawPopupChassis(g,getLocalBounds());
         g.setColour(juce::Colour(0xff3e5864));g.drawRect(getLocalBounds());
         g.setFont(juce::FontOptions(10.f,juce::Font::bold));g.setColour(juce::Colour(0xff97b7c6));
         for(const auto& [label,y]:std::array<std::pair<const char*,int>,3>{{{"NAME",8},{"ICON",62},{"CHANNEL COLOR",157}}})

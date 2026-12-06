@@ -24,7 +24,7 @@ class NativePerformancePanel final:public juce::Component,private juce::TableLis
 public:
     explicit NativePerformancePanel(const HardwareArtwork& a):art(a){
         setLookAndFeel(&look);setOpaque(true);
-        for(auto* b:{&record,&finish,&benchmark,&cancel,&copy,&all})addAndMakeVisible(*b);
+        for(auto* b:{&record,&finish,&benchmark,&cancel,&copy,&all}){panelSilicone(*b);addAndMakeVisible(*b);}
         panelPrimary(record);panelPrimary(benchmark);
         record.onClick=[this]{start(false);};benchmark.onClick=[this]{start(true);};
         finish.onClick=[this]{if(busy()&&!bench&&!finishing){finishing=true;sync();send("performanceFinish",pending);}};
@@ -144,7 +144,7 @@ public:
             b.setName("SoundPad "+juce::String(i+1));b.onClick=[this,i]{hit(i);};
             chooser.addItem("Pad "+juce::String(i+1),i+1);
         }
-        for(auto* b:{&stopAll,&load,&stop,&clear,&loop,&rename,&colour,&iconApply,&gainApply,&mute,&solo,&pfl})addAndMakeVisible(*b);
+        for(auto* b:{&stopAll,&load,&stop,&clear,&loop,&rename,&colour,&iconApply,&gainApply,&mute,&solo,&pfl}){panelSilicone(*b);addAndMakeVisible(*b);}
         panelDanger(stopAll);panelPrimary(load);
         addAndMakeVisible(chooser);addAndMakeVisible(name);addAndMakeVisible(colorText);addAndMakeVisible(icon);addAndMakeVisible(gain);addAndMakeVisible(fader);
         name.setInputRestrictions(64);colorText.setInputRestrictions(7);

@@ -8545,7 +8545,7 @@ test("startup recovery and update use branded non-modal native notice, not stock
  const mixerChrome=read("src/ArSonWindowChrome.h");
  assert.match(host,/#include "ArSonFloatingCloseButton\.h"/);
  assert.match(host,/#include "ArSonWindowChrome\.h"/);
- assert.match(floatingChrome,/class FloatingCaptionLookAndFeel final[\s\S]*?createDocumentWindowButton\(int kind\) override[\s\S]*?if\(kind==juce::DocumentWindow::closeButton\)return new FloatingCloseButton;/);
+ assert.match(floatingChrome,/class FloatingCaptionLookAndFeel : public juce::LookAndFeel_V4[\s\S]*?createDocumentWindowButton\(int kind\) override[\s\S]*?if\(kind==juce::DocumentWindow::closeButton\)return new FloatingCloseButton;/);
  assert.match(mixerChrome,/class MixerCaptionLookAndFeel final[\s\S]*?createDocumentWindowButton \(int kind\) override[\s\S]*?return new MixerCaptionButton \(kind\);/);
  assert.match(host,/armix::ui::MixerCaptionLookAndFeel mixerCaption_;/);
  assert.match(host,/setLookAndFeel\s*\(&mixerCaption_\);/);

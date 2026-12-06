@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
+#include "MixerRibbonGeometry.h"
 #include "CanonicalMixerProjection.h"
 #include "NativePhysicalPatch.h"
 #include "NativeLogicalIoIntent.h"
@@ -339,7 +340,7 @@ public:
         for(bool outJack:{false,true}){auto pt=jack(outJack);g.setColour(juce::Colour(0xff0a2029));g.fillEllipse(pt.x-5,pt.y-5,10,10);g.setColour(accent());g.drawEllipse(pt.x-5,pt.y-5,10,10,1);}
         auto pan=row(Row::pan);auto pb=panBounds();g.setColour(juce::Colour(0xff09161c));g.fillRoundedRectangle(pb.toFloat().withSizeKeepingCentre(float(pb.getWidth()),5),2);
         float value=drag==Drag::pan?draft:channel.pan;float x=pb.getX()+(value+1)*.5f*pb.getWidth();
-        g.setOpacity(1);art.drawImage(g,art.panCap(),{x-9,float(pan.getCentreY()-18),18,36});
+        g.setOpacity(1);art.drawImage(g,art.panCap(),{x-9,float(pan.getCentreY()-18+panCapOffsetY),18,36});
         g.setColour(juce::Colour(0xffc7d4d9));g.drawText("PAN",pan.removeFromLeft(29),juce::Justification::centred);
         g.setFont(juce::FontOptions(9.f));g.setColour(juce::Colour(0xffa6cfda));
         const auto percent=juce::roundToInt(value*100.f);
@@ -631,7 +632,7 @@ public:
             b->setLookAndFeel(&panelLook);panelRibbonGlass(*b);
             b->getProperties().set("armixGlassPill",true);b->getProperties().set("armixDesktopV6",true);addAndMakeVisible(*b);
         }
-        for(auto* b:{&bankSelect,&filter})b->getProperties().set("armixDropdown",true);
+        for(auto* b:{&bankSelect,&filter})b->getProperties().set("armixOwnedDisclosureSvg",true);
         filter.setTitle("Filter channel types");filter.onClick=[this]{showFilterMenu();};
         globalPower.getProperties().set("armixV6Green",true);
         globalPower.setTitle("Global FX A/B");
@@ -910,7 +911,7 @@ public:
             g.drawText("No admitted channels. Open Compatibility Tools for Audio I/O or session recovery.",message.removeFromTop(24),juce::Justification::centredLeft,true);
         }
         g.setColour(juce::Colour(0xffc5d5df));g.setFont(juce::FontOptions(11.f));
-        if(mixerRibbonVisible&&getWidth()>=990){
+        if(mixerRibbonVisible&&getWidth()>=1200){
             auto badge=bar.removeFromRight(132).withTrimmedRight(38).reduced(4,0);
             g.setColour(juce::Colour(sof?0xffd8b981:0xffa8c3d0));
             auto icon=badge.removeFromLeft(14).withSizeKeepingCentre(12,12);
@@ -984,7 +985,7 @@ private:
                     static const auto icon=readIcon(bank_next_svg,bank_next_svgSize);draw(icon,{5,5,18,18});break;
                 }
                 case Glyph::disclosure: {
-                    static const auto icon=readIcon(disclosure_svg,disclosure_svgSize);draw(icon,{float(getWidth()-14),9,8,6});break;
+                    static const auto icon=readIcon(disclosure_svg,disclosure_svgSize);draw(icon,{float(getWidth()-20),float(getHeight()-6)*.5f,8,6});break;
                 }
             }
         }
@@ -998,28 +999,13 @@ private:
         return {&prev,&bankSelect,&next,&gain,&fx,&globalPower,&sofRibbon,&filter,&addAudio,&pluginRibbon,&midiRibbon,&padRibbon,&toolsRibbon};
     }
     void layoutMixerCommands(){
-        const bool compact=getWidth()<910;
-        for(auto* button:mixerCommands())button->setVisible(mixerRibbonVisible&&(button==&toolsRibbon?compact:
-            !compact||(button!=&pluginRibbon&&button!=&midiRibbon&&button!=&padRibbon)));
-        prev.setBounds(13,6,28,28);bankSelect.setBounds(49,7,107,25);next.setBounds(164,6,28,28);
-        gain.setBounds(203,8,49,24);fx.setBounds(253,8,65,24);
-        globalPower.setBounds(328,6,52,28);sofRibbon.setBounds(388,6,61,28);
-        filter.setBounds(456,7,compact?75:90,25);
-        addAudio.setBounds(compact?536:552,6,compact?82:89,27);
-        toolsRibbon.setBounds(624,6,48,27);
-        if(getWidth()<710){
-            filter.setBounds(447,7,66,25);addAudio.setBounds(517,6,73,27);
-            toolsRibbon.setBounds(594,6,std::max(0,std::min(48,getWidth()-632)),27);
+        const auto slots=mixerRibbonSlots(getWidth());
+        const auto buttons=mixerCommands();
+        for(std::size_t i=0;i<buttons.size();++i){
+            const auto& b=slots[i];
+            buttons[i]->setBounds(b.x,mixerRibbonControlY,b.width,mixerRibbonControlHeight);
+            buttons[i]->setVisible(mixerRibbonVisible&&b.width>0);
         }
-        if(getWidth()<670){
-            filter.setBounds(442,7,61,25);addAudio.setBounds(506,6,76,27);
-            toolsRibbon.setBounds(584,6,std::max(28,std::min(44,getWidth()-618)),27);
-            if(getWidth()<640){
-                filter.setBounds(420,7,62,25);addAudio.setBounds(485,6,73,27);
-                sofRibbon.setBounds(380,6,38,28);toolsRibbon.setBounds(562,6,30,27);
-            }
-        }
-        pluginRibbon.setBounds(649,6,99,27);midiRibbon.setBounds(756,6,55,27);padRibbon.setBounds(819,6,71,27);
     }
     void syncGlobalFx(){
         globalPower.setEnabled(bool(onIntent)&&GlobalFxIntent::supports(projection)&&!globalFxIntent.pending);

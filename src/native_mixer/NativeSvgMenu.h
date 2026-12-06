@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
-#include <juce_gui_basics/juce_gui_basics.h>
+#include "MixerHardwareArtwork.h"
 
 namespace armix::native_mixer {
 // App-owned overlay skin: Figma 118:1261 / 125:1269. At every width keep
@@ -25,7 +25,11 @@ public:
     void drawPopupMenuBackground(juce::Graphics& g,int w,int h) override{
         const juce::Rectangle<float> shell(.5f,.5f,float(w)-1.f,float(h)-1.f);
         g.fillAll(juce::Colour(0xff101519));
-        g.setColour(juce::Colour(body));g.fillRoundedRectangle(shell,4.f);
+        {
+            juce::Graphics::ScopedSaveState clip(g);
+            juce::Path edge;edge.addRoundedRectangle(shell,4.f);g.reduceClipRegion(edge);
+            HardwareArtwork::drawPopupChassis(g,{0,0,w,h});
+        }
         g.setColour(juce::Colour(0xff3b4f5c));g.drawRoundedRectangle(shell,4.f,1.f);
     }
     void drawPopupMenuSectionHeader(juce::Graphics& g,const juce::Rectangle<int>& a,const juce::String& section) override{
