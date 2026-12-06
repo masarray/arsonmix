@@ -21,6 +21,17 @@ public:
         setUsingNativeTitleBar(false);setLookAndFeel(&caption);setTitleBarButtonsRequired(closeButton,false);
         setTitleBarHeight(titleHeight);setResizable(true,false);setContentNonOwned(&panel,false);
         setResizeLimits(width,minimumHeight,width*2,height*2);centreWithSize(width,height);
+        if constexpr(requires {Panel::opticalCompactHeight;}) {
+            panel.onCompactChanged=[this,width,height,minimumHeight](bool compact){
+                if(compact)expandedHeight=getHeight();
+                const int limit=compact?Panel::opticalCompactHeight:minimumHeight;
+                // Same owned desktop peer and same panel; no hide/reset, and
+                // no independent player or audio subscription for Mini.
+                setResizeLimits(width,limit,width*2,compact?limit:height*2);
+                setSize(getWidth(),compact?limit:juce::jmax(limit,expandedHeight));
+                if(isVisible())armix::ui::placeFloatingEditor(*this,mixer,false);
+            };
+        }
     }
     ~NativeAuxiliaryWindow()override{clearContentComponent();setLookAndFeel(nullptr);}
     std::function<void()> beforeHide,onHidden;
@@ -65,6 +76,6 @@ private:
             }else armix::ui::FloatingCaptionLookAndFeel::drawDocumentWindowTitleBar(window,g,w,h,titleX,titleW,icon,left);
         }
     } caption;
-    juce::Component& mixer;bool presented=false;
+    juce::Component& mixer;bool presented=false;int expandedHeight=0;
 };
 }

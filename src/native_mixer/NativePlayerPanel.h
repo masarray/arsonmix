@@ -96,6 +96,7 @@ class NativePlayerPanel final:public juce::Component,private juce::ListBoxModel{
 
 public:
     static constexpr int opticalWindowWidth=452,opticalWindowHeight=804,opticalTitleHeight=44;
+    static constexpr int opticalCompactHeight=390; // window, including the shared caption
     static void paintPrismWindowEdge(juce::Graphics& g,juce::Rectangle<int> r){prism::bezel(g,r.toFloat());}
     static void paintPrismCaption(juce::Graphics& g,const juce::String& title,int w,int h){
         prism::surface(g,juce::Rectangle<float>(0,0,float(w),float(h)));
@@ -110,6 +111,8 @@ public:
         const std::array<juce::Button*,19> controls{&pause,&add,&folder,&output,&tracksTab,&queueTab,&catalogueTab,&edit,&setApply,&keyMinus,&keyPlus,&tempoMinus,&tempoPlus,&pitchReset,&cueIn,&cueOut,&cueGo,&cueClear,&autoNext};
         for(auto* b:controls)addAndMakeVisible(*b);
         addAndMakeVisible(options);
+        addAndMakeVisible(compactKey);compactKey.setTitle("Compact Player");
+        compactKey.onClick=[this]{setCompact(!compact);};
         for(auto* b:{&previous,&stop,&play,&next,&loop})addAndMakeVisible(*b);
         pause.setVisible(false);
         panelTab(tracksTab,true);
@@ -151,6 +154,19 @@ public:
     }
     ~NativePlayerPanel()override{list.setModel(nullptr);setLookAndFeel(nullptr);}
     std::function<void(const juce::var&)> dispatch;
+    std::function<void(bool)> onCompactChanged;
+    bool isCompact() const noexcept{return compact;}
+    void setCompact(bool nextMode){
+        if(compact==nextMode)return;
+        // Layout only. Keep the accepted transport, list selection, search,
+        // seek gestures and subscription on the same live Player panel.
+        compact=nextMode;
+        compactKey.setButtonText(compact?"Show library":"Compact");
+        compactKey.setTitle(compact?"Show library":"Compact Player");
+        resized();repaint();
+        if(onCompactChanged)onCompactChanged(compact);
+        if(isShowing())compactKey.grabKeyboardFocus();
+    }
     void receive(const juce::String& event,const juce::var& v){
         if(event=="arMixPlayerCatalogue"){catalogue=v.getProperty("rows",{});if(mode==2)refreshList();return;}
         if(event=="arMixPlayerActivity"){activity=v;repaint();return;}
@@ -187,6 +203,9 @@ public:
         };
         step(left,keyMinus,keyPlus);right.removeFromRight(25);step(right,tempoMinus,tempoPlus);
         pitchReset.setBounds(key.getRight()-24,y(303),24,23);
+        for(auto* c:std::array<juce::Component*,9>{&tracksTab,&catalogueTab,&queueTab,&add,&folder,&edit,&sets,&list,&setApply})
+            c->setVisible(!compact);
+        compactKey.setBounds(13,y(353),88,23);
         const auto collection=y(459);
         options.setBounds(getWidth()-38,y(353),25,23);
         autoNext.setBounds(getWidth()-159,y(353),116,23);
@@ -196,8 +215,9 @@ public:
         sets.setBounds(13,collection+41,getWidth()-66,25);
         const auto cue=band(383,435);
         for(auto* b:{&cueIn,&cueOut,&cueGo,&cueClear,&output})b->setVisible(more);
-        for(auto* v:std::array<juce::Component*,4>{&volume,&fade,&setName,&setApply})v->setVisible(more);
-        search.setVisible(!more);search.setBounds(13,collection+75,getWidth()-26,34);
+        for(auto* v:std::array<juce::Component*,2>{&volume,&fade})v->setVisible(more);
+        setName.setVisible(more&&!compact);setApply.setVisible(more&&!compact);
+        search.setVisible(!more&&!compact);search.setBounds(13,collection+75,getWidth()-26,34);
         if(more){
             split(cue.withHeight(24),{&cueIn,&cueOut,&cueGo,&cueClear,&output});
             auto row=cue.withTrimmedTop(25).withHeight(22);volume.setBounds(row.removeFromLeft(row.getWidth()-95));fade.setBounds(row);
@@ -246,21 +266,22 @@ public:
         write("TEMPO",key.withTrimmedLeft(key.getWidth()/2+10).withHeight(23),10,sub);
         write(t.getProperty("keySemitones",0).toString()+" st",key.withWidth(key.getWidth()/2).withTrimmedTop(18),14,juce::Colour(0xffaee5db),juce::Justification::centred);
         write(t.getProperty("tempoPercent",100).toString()+"%",key.withTrimmedLeft(key.getWidth()/2).withTrimmedRight(24).withTrimmedTop(18),14,juce::Colour(0xffaee5db),juce::Justification::centred);
-        write(title.isEmpty()?"Add music to begin":phase,band(353,378).withTrimmedRight(156),11,sub);
+        write(title.isEmpty()?"Add music to begin":phase,band(353,378).withTrimmedLeft(96).withTrimmedRight(156),11,sub);
+        write(state.getProperty("error",t.getProperty("error","")).toString(),getLocalBounds().removeFromBottom(20).reduced(13,0),
+              10,juce::Colour(0xffefd09b));
         if(!more){
             const auto nextBand=band(383,435);well(g,nextBand);
             write("UP NEXT",nextBand.withHeight(19).reduced(8,0),10,sub);
             const auto queued=queue.isArray()&&queue.size()?queue[0]:juce::var{};
             write(queued.getProperty("title","End of setlist").toString(),nextBand.withTrimmedTop(19).reduced(8,0),11,light);
         }
+        if(compact)return;
         const auto header=band(459,459).withHeight(1);g.setColour(juce::Colour(0x3b9eb6be));g.fillRect(header);
         auto columns=list.getBounds().translated(0,-21).withHeight(21);
         g.setColour(juce::Colour(0xff263b44));g.fillRoundedRectangle(columns.toFloat(),3.f);
         const auto time=columns.removeFromRight(52),keyColumn=columns.removeFromRight(52),number=columns.removeFromLeft(30);
         write("#",number.reduced(6,0),10,sub);write("Title",columns,10,sub);
         write("Key",keyColumn,10,sub);write("Time",time.reduced(4,0),10,sub,juce::Justification::centredRight);
-        write(state.getProperty("error",t.getProperty("error","")).toString(),getLocalBounds().removeFromBottom(20).reduced(13,0),
-              10,juce::Colour(0xffefd09b));
     }
 private:
     PrismLook look;juce::ListBox list;
@@ -275,8 +296,8 @@ private:
         tracksTab{"Setlist"},queueTab{"Queue"},catalogueTab{"Library"},
         edit{"Setlist options",GlassKey::Ink::dots},keyMinus{"Key down",GlassKey::Ink::minus},keyPlus{"Key up",GlassKey::Ink::plus},
         tempoMinus{"Tempo down",GlassKey::Ink::minus},tempoPlus{"Tempo up",GlassKey::Ink::plus},pitchReset{"Reset key and tempo",GlassKey::Ink::reset},
-        autoNext{"Stop after song"},options{"Playback controls",GlassKey::Ink::dots};
-    bool more=false;
+        autoNext{"Stop after song"},options{"Playback controls",GlassKey::Ink::dots},compactKey{"Compact"};
+    bool more=false,compact=false;
     int y(int design)const{
         if(getHeight()>=opticalWindowHeight-opticalTitleHeight)return design;
         if(design<=110)return design;

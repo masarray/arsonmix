@@ -165,6 +165,24 @@ int runBankProbe(int argc,char** argv){
         auto request=juce::var{};player.dispatch=[&](const auto& v){request=v;};
         filter->setText("second",false);filter->onTextChange();
         check(collection->getModel()->getNumRows()==1,"search only shows matching track");
+        int compactTransitions=0;
+        player.onCompactChanged=[&](bool compact){
+            ++compactTransitions;
+            player.setSize(410,compact?NativePlayerPanel::opticalCompactHeight-NativePlayerPanel::opticalTitleHeight:760);
+        };
+        check(button("Compact Player")!=nullptr,"compact action is visible");
+        button("Compact Player")->onClick();
+        check(player.isCompact()&&button("Show library")&&!collection->isVisible()&&!filter->isVisible()&&
+                  button("Play")==playButton,"compact keeps the same live transport, without the library");
+        check(request.isVoid(),"changing Player presentation sends no engine command");
+        for(auto* n:player.getChildren())if(n->isVisible())
+            check(player.getLocalBounds().contains(n->getBounds())&&!n->getBounds().isEmpty(),"compact Player control inside viewport");
+        check(player.createComponentSnapshot(player.getLocalBounds()).isValid(),"compact Player raster");
+        button("Show library")->onClick();
+        check(!player.isCompact()&&compactTransitions==2&&collection->isVisible()&&filter->isVisible()&&
+                  filter->getText()=="second"&&collection->getModel()->getNumRows()==1,
+              "restore shows the same library view, retaining filter and list");
+
         {
             const auto time=juce::Time::getCurrentTime();const juce::Point<float> pt{1,1};
             const juce::MouseEvent event(juce::Desktop::getInstance().getMainMouseSource(),pt,{},0,0,0,0,0,collection,collection,time,pt,time,2,false);
