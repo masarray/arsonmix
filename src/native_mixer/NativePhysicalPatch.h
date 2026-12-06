@@ -190,6 +190,19 @@ inline std::map<int,juce::String> verifiedPhysicalPins(const juce::var& s,bool o
     }
     return pins;
 }
+// Construct only the chosen L/R mapping; do not expand N*(N-1)
+// combinations or reuse indices across an unverified device inventory.
+inline std::optional<PhysicalChoice> customStereoInputChoice(const MixerProjection& p,const juce::var& s,
+                                                            std::uint64_t id,int left,int right){
+    const auto* c=p.find(id);
+    if(!c||!c->known||c->role!="INPUT"||left==right||!physicalPatchAdmitted(p,s)||
+       s.getProperty("driverReadbackStale",false)!=juce::var(false))return {};
+    const auto pins=verifiedPhysicalPins(s,false);
+    const auto l=pins.find(left),r=pins.find(right);
+    if(l==pins.end()||r==pins.end())return {};
+    const auto label="Stereo - IN "+juce::String(left+1)+"/"+juce::String(right+1)+" - "+l->second+" / "+r->second;
+    return PhysicalChoice{label,"STEREO",left,right};
+}
 // Build a read-only NamedPatchStore input from the already published physical
 // endpoint projection. No device manager calls or extra snapshot polling.
 inline juce::var namedRecallActive(const juce::var& s,bool authorized){
@@ -307,7 +320,10 @@ public:
                     const PhysicalChoice& c,double now){
         if(pending)return {};
         const auto choices=ext?physicalChoices(p,s,id,true):mixerInputChoices(p,s,id);
-        if(std::find(choices.begin(),choices.end(),c)==choices.end())return {};
+        if(std::find(choices.begin(),choices.end(),c)==choices.end()){
+            const auto custom=ext?std::optional<PhysicalChoice>{}:customStereoInputChoice(p,s,id,c.left,c.right);
+            if(!custom||*custom!=c)return {};
+        }
         const auto req=juce::String(ext?"out-o-":"source-native-")+juce::Uuid().toDashedString();
         auto obj=std::make_unique<juce::DynamicObject>();
         obj->setProperty("action",ext?"routingExternalOutput":"routingNativeSourcePatch");

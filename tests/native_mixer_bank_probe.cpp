@@ -230,6 +230,23 @@ int runBankProbe(int argc,char** argv){
 
 
         constexpr std::uint64_t ch=9007199254740993ull;
+        auto sparse=state.clone();
+        auto* sparseDevice=sparse.getProperty("device",{}).getDynamicObject();
+        sparseDevice->setProperty("enabledInputs",juce::JSON::parse("[0,6,15]"));
+        sparseDevice->setProperty("inputEndpoints",juce::JSON::parse(R"([{"port":0,"label":"Mic","active":true},{"port":6,"label":"Line A","active":true},{"port":15,"label":"Line B","active":true}])"));
+        const auto& view=bank.routingProjection();
+        const auto custom=customStereoInputChoice(view,sparse,ch,15,6);
+        check(custom&&custom->left==15&&custom->right==6&&!customStereoInputChoice(view,sparse,ch,6,6)&&
+            !customStereoInputChoice(view,sparse,ch,0,1),"custom stereo honors exact ordered enabled pins, rejects same or missing pins");
+        PhysicalPatchIntent customIntent;
+        auto forged=*custom;forged.label="Changed physical name";
+        check(customIntent.begin(view,sparse,ch,false,forged,1.).isVoid(),"custom stereo cannot bypass verified pin metadata");
+        auto stereo=customIntent.begin(view,sparse,ch,false,*custom,2.);
+        check(stereo.getProperty("action",{})==juce::var("routingNativeSourcePatch")&&
+            stereo.getProperty("mode",{})==juce::var("STEREO")&&stereo.getProperty("left",{})==juce::var(15)&&
+            stereo.getProperty("right",{})==juce::var(6)&&
+            !customIntent.begin(view,sparse,ch,false,*custom,3.).isObject(),"custom pair uses the same single physical patch owner");
+
         check(!bank.commitMatrixInput(ch,0,90,4,25,9)&&!bank.commitMatrixInput(ch,12,91,4,25,9)&&inputRequest.isVoid(),
             "stale replay and non-enabled physical pin rejected");
         check(bank.commitMatrixInput(ch,0,91,4,25,9)&&bank.inputMatrixPending(ch)&&!bank.inputMatrixPending(12),

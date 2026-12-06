@@ -164,6 +164,7 @@ private:
         panelLcd(*b,source);
         b->setButtonText(source?r.source:selected?(r.right<0?"M":pin==r.left?"L":"R"):"");
         b->setTitle(r.name+(source?" source / pair":" pin "+juce::String(pin+1)));
+        b->setComponentID(juce::String(output?"audio.out.":"audio.in.")+decimalText(r.id)+(source?".source":".pin."+juce::String(pin)));
         b->setColour(juce::TextButton::buttonColourId,juce::Colour(selected?0xff316680:0xff152832));
         b->setEnabled(r.editable);
         b->onClick=[safe=juce::Component::SafePointer<NativeAudioInputMatrix>(this),id=r.id,bus=r.bus,stamp,pin,b]{

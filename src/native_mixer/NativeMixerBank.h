@@ -1817,6 +1817,35 @@ private:
         auto menu=buildFxSlotMenu(*c,slot,actions);
         showFxActions(std::move(menu),std::move(actions),menuContext());
     }
+    void showCustomStereoMenu(std::uint64_t channel,juce::Component::SafePointer<juce::Component> anchor,
+                              const MenuContext& context,std::optional<int> left={}){
+        if(!anchor||!anchor->isShowing()||!matches(context)||!routingReady()||
+           physicalSnapshot.getProperty("driverReadbackStale",false)!=juce::var(false))return;
+        const auto* strip=dynamic_cast<NativeMixerStrip*>(anchor.getComponent());
+        if(strip&&strip->identity()!=channel)return;
+        const auto pins=verifiedPhysicalPins(physicalSnapshot,false);
+        if(pins.size()<2||(left&&!pins.contains(*left)))return;
+        auto menu=makeMixerSvgMenu();
+        menu.addSectionHeader(left?"Select right input to apply stereo pair":"Custom stereo: select left input");
+        for(const auto& [n,label]:pins)if(!left||*left!=n)
+            menu.addItem(n+1,juce::String(left?"Apply R ":"L ")+juce::String(n+1)+" - "+label);
+        auto options=juce::PopupMenu::Options().withTargetComponent(anchor.getComponent());
+        if(strip)options=options.withTargetScreenArea(strip->routeMenuBounds(0));
+        const auto anchorId=anchor->getComponentID();
+        menu.showMenuAsync(options,[safe=juce::Component::SafePointer<NativeMixerBank>(this),anchor,context,channel,left,pins,anchorId](int n){
+            if(n<=0||!safe||!anchor||!anchor->isShowing()||anchor->getComponentID()!=anchorId||!safe->matches(context)||!safe->routingReady()||
+               pinnedInputChanged(safe->physicalSnapshot,pins))return;
+            if(auto* strip=dynamic_cast<NativeMixerStrip*>(anchor.getComponent());strip&&strip->identity()!=channel)return;
+            if(!left){safe->showCustomStereoMenu(channel,anchor,context,n-1);return;}
+            const auto choice=customStereoInputChoice(safe->projection,safe->physicalSnapshot,channel,*left,n-1);
+            if(!choice||physicalChoiceMatches(safe->physicalSnapshot,channel,false,*choice))return;
+            auto q=safe->physical.begin(safe->projection,safe->physicalSnapshot,channel,false,*choice,now());
+            if(q.isObject()){safe->busPatch.status.clear();auto send=safe->onIntent;send(std::move(q));}
+        });
+    }
+    static bool pinnedInputChanged(const juce::var& s,const std::map<int,juce::String>& opened){
+        return s.getProperty("driverReadbackStale",false)!=juce::var(false)||verifiedPhysicalPins(s,false)!=opened;
+    }
     void showPhysicalMenu(std::uint64_t id,bool ext,juce::Component* anchor=nullptr,int pin=-1,bool includeInternal=false){
         if(!onIntent||busPatch.pending||logicalIo.pending||physical.pending||gate.pending||freshReceipt||rackGate.pending||rackFreshReceipt||queue.size()||editor.pending||fileGate.pending||now()-lastSnapshot>2500)return;
         if(ext&&hasLogicalOutputReference(physicalSnapshot,id))return;
@@ -1850,16 +1879,21 @@ private:
         if(internal.getNumItems()>0)menu.addSubMenu("Internal sources",internal);
         if(mono.getNumItems()>0)menu.addSubMenu("Mono inputs",mono);
         if(stereo.getNumItems()>0)menu.addSubMenu(ext?"Stereo outputs":"Stereo inputs",stereo);
+        constexpr int customStereoId=45000;
+        if(!ext&&pin<0&&verifiedPhysicalPins(physicalSnapshot,false).size()>1)
+            menu.addItem(customStereoId,"Custom stereo L/R...");
         const auto context=menuContext();
         auto target=juce::Component::SafePointer<juce::Component>(anchor?anchor:this);
         auto options=juce::PopupMenu::Options().withTargetComponent(target.getComponent());
         if(auto* strip=dynamic_cast<NativeMixerStrip*>(target.getComponent()))
             options=options.withTargetScreenArea(strip->routeMenuBounds(ext?2:0));
+        const auto targetId=target->getComponentID();
         menu.showMenuAsync(options,
-            [safe=juce::Component::SafePointer<NativeMixerBank>(this),target,context,id,ext,choices=std::move(choices),named](int n){
-                if(!safe||!target||!target->isShowing()||!safe->matches(context)||n<=0||!safe->routingReady())return;
+            [safe=juce::Component::SafePointer<NativeMixerBank>(this),target,context,id,ext,targetId,choices=std::move(choices),named](int n){
+                if(!safe||!target||!target->isShowing()||target->getComponentID()!=targetId||!safe->matches(context)||n<=0||!safe->routingReady())return;
                 if(auto* strip=dynamic_cast<NativeMixerStrip*>(target.getComponent());strip&&strip->identity()!=id)return;
                 if(ext&&hasLogicalOutputReference(safe->physicalSnapshot,id))return;
+                if(!ext&&n==customStereoId){safe->showCustomStereoMenu(id,target,context);return;}
                 PhysicalChoice choice;
                 const auto index=std::size_t(n-1);
                 if(index<choices.size())choice=choices[index];
