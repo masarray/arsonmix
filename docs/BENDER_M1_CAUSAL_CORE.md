@@ -338,3 +338,14 @@ target hits 1797 -> 1788, envelope correlation .85537 -> .86042.
 Remove that redundant follower; source energy and model fade are already
 continuous. The revised candidate is compared against the same 559b19b
 baseline, not the rejected intermediate variant.
+
+Second M3d A/B (097badf, run 47717674207) passed all synthetic/native
+checks and restored mean RMS ratio .82131 -> .85088 with dropout
+.19123 -> .19094, but target hits declined 1797 -> 1742 and mean
+envelope correlation .85537 -> .85378. Do not admit based on level alone.
+The independently shifted carrier must not be multiplied by source-period
+energy ripple. Test a symmetric gain correction using existing coefficient
+(no rectification into attenuation) with a downward limit only on lost
+voicing or near silence. Added targeted stationary-carrier sideband
+regression. Retain same 559b19b real-source baseline. No new audio delay
+or buffers.

@@ -32,6 +32,7 @@ class Core final {
     float rate_=0, dr_=0, invRate_=0, f0_=0, confidence_=0, sourcePhase_=0, phase_=0;
     float pitchRatio_=1,formantRatio_=1,pitchTarget_=1,formantTarget_=1,flatHz_=0;
     float mix_=1,transform_=0,voiced_=0,cycleFade_=1,energy_=0,cycleEnergy_=0,previousCycleEnergy_=0;
+    float level_=1;
     float alpha_=0,voiceAttack_=0,voiceRelease_=0,cycleStep_=0,loA_=0,envA_=0;
     float decSum_=0,decLP_=0;
     // Source-preserving aperiodic path. The old six-band stochastic
@@ -385,10 +386,14 @@ public:
             const float modelEnergy=step(previousCycleEnergy_,cycleEnergy_,f);
             const float headroom=confidence_>.78f?1.f+.35f*std::clamp((periodEvidence_-.78f)/.16f,0.f,1.f):1.f;
             const float desired=std::min(headroom,std::sqrt(energy_/(modelEnergy+1e-12f)));
-            // energy_ and cycleFade_ already provide continuous envelopes.
-            // Do not cascade an asymmetric gain follower: it rectifies the
-            // period-scale ripple into attenuation on connected speech.
-            const float periodic=desired*step(interpolate(previous_,phase_),interpolate(cycle_,phase_),f);
+            // Symmetric correction suppresses source-period ripple before
+            // multiplying the independently shifted carrier. Unlike the
+            // rejected asymmetric follower, it cannot rectify that ripple
+            // into systematic attenuation. Limit only on loss of periodicity
+            // or near silence; never sustain a stale high-energy model.
+            level_=step(level_,desired,alpha_);
+            if(v<.5f||energy_<1e-8f)level_=std::min(level_,desired);
+            const float periodic=level_*step(interpolate(previous_,phase_),interpolate(cycle_,phase_),f);
             // Full wet: transformed periodic voice + source aperiodic residual.
             // Dry voiced overlay is not used as a fallback.
             const float wet=finite(voiced_*periodic+residual);

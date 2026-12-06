@@ -169,5 +169,21 @@ int main(int argc,char** argv){constexpr int rate=48000;int failures=0;Core core
         failures+=!pass;
         std::printf("connected vowel dynamics %+d: corr %.5f gain %.5f allocations %u %s\n",st,corr,gain,allocs,pass?"PASS":"FAIL");
     }
+    // Carrier integrity: source-frequency envelope ripple must not create
+    // strong sidebands on a separately transposed stationary carrier.
+    for(int hz:{110,220}){
+        core.prepare(rate);core.setParameters(Parameters{7,0,1,50,false});
+        std::vector<float> x(rate);
+        for(int i=0;i<rate;++i)x[i]=float(.2*std::sin(2*pi*hz*i/rate));
+        for(int i=0;i<rate;i+=64){rt=true;core.process(x.data()+i,64);rt=false;}
+        const double target=hz*std::exp2(7/12.);
+        const double fundamental=amplitude(x,target,rate/2,rate,rate);
+        const double side=std::max(amplitude(x,std::abs(target-2*hz),rate/2,rate,rate),
+                                   amplitude(x,target+2*hz,rate/2,rate,rate));
+        const double ratio=side/std::max(fundamental,1e-12);
+        const bool pass=fundamental>.01&&ratio<.12&&allocs==0;
+        failures+=!pass;
+        std::printf("carrier modulation %d Hz +7: side/target %.6f %s\n",hz,ratio,pass?"PASS":"FAIL");
+    }
     std::printf("pitch/contract failures %d\n",failures);return failures?1:0;
 }
