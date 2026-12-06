@@ -1,10 +1,39 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "../engine/builtin_fx/optic/OpticNativeCore.h"
+#include "../engine/builtin_fx/optic/OpticLiquidLight.h"
+#include <limits>
 #include <cassert>
 #include <iostream>
 #include <vector>
 using namespace arsonmix::optic;
+static void testLiquidLight(){
+ namespace v=arsonmix::optic::visual;
+ v::Capture c;c.prepare(48000);c.enable(true);
+ std::array<float,960> a{},b{},anti{},zero{};
+ for(std::size_t i=0;i<a.size();++i){a[i]=i<480?.25f:0.f;b[i]=i>=480?.25f:0.f;anti[i]=-a[i];}
+ auto capture=[&](const auto& l,const auto& r,int block){
+  const auto token=c.token();for(int at=0;at<960;at+=block){const auto n=std::min(block,960-at);c.begin(token,l.data()+at,r.data()+at,n);c.end(token,l.data()+at,r.data()+at,n);}
+  v::Frame f;assert(c.read(f));return f;
+ };
+ const auto first=capture(a,anti,127),second=capture(b,b,251);
+ assert(first.input.level==second.input.level&&first.input.level>.2f);
+ assert(first.input.shape[0]>first.input.shape[7]&&second.input.shape[7]>second.input.shape[0]);
+ v::Motion x,y;for(int i=0;i<12;++i){x.advance(&first,1.f/60);y.advance(&second,1.f/60);}
+ const auto gx=x.geometry(),gy=y.geometry();assert(gx.y!=gy.y&&x.active());
+ for(const auto& line:gx.y)for(float q:line)assert(std::isfinite(q)&&q>=12&&q<=96);
+ const auto before=x.geometry();x.advance(&first,1.f/60);assert(before.y!=x.geometry().y);
+ const auto silence=capture(zero,zero,128);assert(silence.input.level==0&&silence.output.level==0);
+ for(int i=0;i<180;++i)x.advance(&silence,1.f/60);
+ assert(!x.active());
+ c.enable(false);v::Frame hidden;assert(!c.read(hidden));c.enable(true);assert(!c.read(hidden));
+ const auto reopened=capture(a,anti,193);assert(reopened.epoch!=first.epoch&&reopened.serial>first.serial);
+ a[0]=std::numeric_limits<float>::infinity();a[1]=std::numeric_limits<float>::quiet_NaN();
+ const auto finite=capture(a,anti,960);assert(std::isfinite(finite.input.level)&&std::isfinite(finite.input.roughness));
+ c.invalidate();assert(!c.read(hidden));
+ std::cout<<"LIQUID_LIGHT sample clock, equal-RMS geometry, stereo energy, finite, motion, silence and epoch PASS\n";
+}
 int main(){
+ testLiquidLight();
  NativePort port;
  for(std::size_t i=0;i<presets.size();++i){assert(port.recall(i));auto state=port.encode();NativePort other;assert(other.decode(state.data(),state.size()));assert(encodeWords(other.requested())==encodeWords(fieldPreset(i)));}
  auto state=port.encode();auto bad=state;bad[3]=2;assert(!port.decode(bad.data(),bad.size()));assert(port.encode()==state);
