@@ -2,7 +2,7 @@ name: Windows WebView Full FX Fast Portable
 run-name: "ArSonMix WEBVIEW FULL FX FIELD ${{ github.sha }}"
 on:
   push:
-    branches: [qualification/webview-full-fx-field]
+    branches: [qualification/webview-full-fx-field, qualification/webview-full-fx-field-voice-changer]
 
 permissions:
   contents: read
@@ -13,7 +13,7 @@ concurrency:
 
 jobs:
   portable:
-    if: github.repository == 'masarray/arsonmix' && github.ref == 'refs/heads/qualification/webview-full-fx-field' && contains(github.event.head_commit.message, '[webview-full-fx-field]')
+    if: github.repository == 'masarray/arsonmix' && (github.ref == 'refs/heads/qualification/webview-full-fx-field' || github.ref == 'refs/heads/qualification/webview-full-fx-field-voice-changer') && contains(github.event.head_commit.message, '[webview-full-fx-field]')
     runs-on: windows-2022
     timeout-minutes: 35
     steps:
@@ -58,13 +58,13 @@ jobs:
       - name: Build the WebView mixer with the complete FX profile (application only)
         shell: pwsh
         run: |
-          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -C cmake/WebViewFullFxQualificationCache.cmake -DBUILD_TESTING=OFF "-DJUCE_ROOT=$env:GITHUB_WORKSPACE/third_party/JUCE" "-DJUCE_WEBVIEW2_PACKAGE_LOCATION=$env:GITHUB_WORKSPACE/.deps" "-DANTIVALS_ROOT=$PWD/av-source" "-DANTIVALS_UI_DIR=$PWD/av-ui"
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -C cmake/WebViewFullFxQualificationCache.cmake -DARMIX_NATIVE_OPTIC_CANDIDATE=ON -DBUILD_TESTING=OFF "-DJUCE_ROOT=$env:GITHUB_WORKSPACE/third_party/JUCE" "-DJUCE_WEBVIEW2_PACKAGE_LOCATION=$env:GITHUB_WORKSPACE/.deps" "-DANTIVALS_ROOT=$PWD/av-source" "-DANTIVALS_UI_DIR=$PWD/av-ui"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node scripts/check_approved_native_gui_release.mjs --source-only --bundle build/approved_gui
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build build --config Release --target ARMixConsole --parallel 2
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Package, check actual Win64 image and verify 21 compiled FX entries
+      - name: Package, check actual Win64 image and verify 22 compiled FX entries
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -77,10 +77,10 @@ jobs:
           $manifestPath='dist/BUILD_PROVENANCE.json'
           $manifest=Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
           if ($manifest.sourceCommit -cne $env:GITHUB_SHA) { throw 'WEBVIEW_FIELD_MANIFEST_MISMATCH' }
-          python scripts/verify_windows_spatial_fx_packaging.py --build-dir build --exe "dist/$($manifest.executable)" --require-rappson --webview-full-fx-receipt dist/webview-full-fx-inventory.json
+          python scripts/verify_windows_spatial_fx_packaging.py --build-dir build --exe "dist/$($manifest.executable)" --require-rappson --webview-private-field --webview-full-fx-receipt dist/webview-full-fx-inventory.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $inventory=Get-Content -LiteralPath dist/webview-full-fx-inventory.json -Raw | ConvertFrom-Json
-          if ($inventory.exeSha256 -cne $manifest.exeSha256 -or $inventory.nativeFx.Count -ne 21) { throw 'WEBVIEW_FIELD_INVENTORY_MISMATCH' }
+          if ($inventory.exeSha256 -cne $manifest.exeSha256 -or $inventory.nativeFx.Count -ne 22 -or 'Voice Changer' -cnotin $inventory.nativeFx) { throw 'WEBVIEW_FIELD_INVENTORY_MISMATCH' }
           $av=(git -C av-source rev-parse HEAD).Trim()
           if ($LASTEXITCODE -ne 0 -or $av -cne '91fc3db70b5ba1d628a1979965f3864937f241d0') { throw 'WEBVIEW_FIELD_ANTIVALS_SOURCE_MISMATCH' }
           Copy-Item -LiteralPath av-source/LICENSE -Destination dist/AntiVals-LICENSE.txt
