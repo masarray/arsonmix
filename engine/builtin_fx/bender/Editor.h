@@ -28,7 +28,7 @@ class SpriteButton final:public juce::Button {
 public:
     explicit SpriteButton(const juce::String& n):Button(n){setWantsKeyboardFocus(true);}
     void sprite(const juce::Image& im,juce::Rectangle<int> s){image_=&im;source_=s;}
-    void readback(const juce::String& text,int state=0){if(text!=live_||state!=state_){live_=text;state_=state;repaint();}}
+    void readback(const juce::String& caption,int state=0){if(caption!=live_||state!=state_){live_=caption;state_=state;repaint();}}
     void focus(bool selected){if(focused_!=selected){focused_=selected;repaint();}}
     void paintButton(juce::Graphics& g,bool hover,bool down)override{
         auto r=getLocalBounds();if(image_)blit(g,*image_,r,source_);
@@ -123,7 +123,18 @@ public:
         previous_.onClick=[this]{recall(vm_.presetIndex()-1);};next_.onClick=[this]{recall(vm_.presetIndex()+1);};preset_.onClick=[this]{juce::StringArray a;for(auto n:arsonmix::bender::presetNames)a.add(n);choose(preset_,a,vm_.presetIndex(),[](auto& e,int i){e.recall(i);});};
         ab_.onClick=[this]{if(!readPower_||readPower_()>=0){vm_.swapAB();refresh();}};power_.onClick=[this]{const int v=readPower_?readPower_():-1;if((v==0||v==1)&&writePower_)writePower_(v==0);refresh();};
         link_.onClick=[this]{edit([](auto& s){s.link=!s.link;});};flatten_.onClick=[this]{edit([](auto& s){s.voice.flatten=!s.voice.flatten;});};note_.onClick=[this]{juce::StringArray a;for(int n=36;n<=59;++n)a.add(bender_ui::note(n));choose(note_,a,vm_.state().voice.flattenNote-36,[](auto& e,int i){e.edit([i](auto& s){s.voice.flattenNote=36+i;});});};
-        settings_.onClick=[this]{juce::StringArray a;for(int bpm:{60,80,90,100,110,120,128,140,160,180})a.add("Manual tempo "+juce::String(bpm)+" BPM");choose(settings_,a,-1,[](auto& e,int i){constexpr int bpm[]{60,80,90,100,110,120,128,140,160,180};e.edit([i](auto& s){s.tempo=float(bpm[i]);});});};
+        settings_.onClick=[this]{
+            juce::StringArray items;int selected=-1;const float current=vm_.state().tempo;
+            for(std::size_t i=0;i<VM::manualTempos.size();++i){
+                const int bpm=VM::manualTempos[i];
+                items.add("Manual tempo "+juce::String(bpm)+" BPM");
+                if(current==float(bpm))selected=int(i);
+            }
+            choose(settings_,items,selected,[](BenderNativeEditor& editor,int index){
+                if(editor.readPower_&&editor.readPower_()<0)return;
+                if(editor.vm_.setManualTempo(index))editor.refresh();
+            });
+        };
         expand_.onClick=[this]{setExpanded(!vm_.expanded);};for(unsigned i=0;i<4;++i)tabs_[i].onClick=[this,i]{const bool toggle=vm_.motionFocus==i&&vm_.expanded;vm_.motionFocus=i;if(toggle)edit([i](auto& s){if(i<2)s.motion[i].enabled=!s.motion[i].enabled;else if(i==2)s.amEnabled=!s.amEnabled;else s.ptEnabled=!s.ptEnabled;});setExpanded(true);};
         lfo_.onClick=[this]{if(isLfo())edit([this](auto& s){s.motion[vm_.motionFocus].sequence=false;});};seq_.onClick=[this]{if(isLfo())edit([this](auto& s){s.motion[vm_.motionFocus].sequence=true;});};
         wave_.onClick=[this]{if(!isLfo())return;const auto m=vm_.state().motion[vm_.motionFocus];juce::StringArray a;if(m.sequence){for(int i=2;i<=16;++i)a.add(juce::String(i)+" steps");choose(wave_,a,int(m.count)-2,[](auto& e,int i){if(e.isLfo())e.edit([&](auto& s){s.motion[e.vm_.motionFocus].count=unsigned(i+2);});});}else choose(wave_,{"Sine","Triangle","Saw","Square"},int(m.shape),[](auto& e,int i){if(e.isLfo())e.edit([&](auto& s){s.motion[e.vm_.motionFocus].shape=unsigned(i);});});};

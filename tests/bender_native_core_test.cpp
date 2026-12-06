@@ -18,6 +18,13 @@ int main(){
     auto l=in,r=right;CHECK(render(c,l,&r,64));CHECK(l==in&&r==right);
     EditorViewModel vm(c);auto s=vm.state();s.link=true;s.voice.pitch=3;s.voice.formant=1;CHECK(vm.submit(s));CHECK(vm.pending());vm.setVoice(0,12);CHECK(vm.state().voice.pitch==12&&vm.state().voice.formant==10);vm.setVoice(1,-12);CHECK(vm.state().voice.pitch==-10&&vm.state().voice.formant==-12);vm.beginFine();vm.fine(50);CHECK(vm.state().voice.formant==-11.5f&&vm.state().voice.pitch==-9.5f);vm.fine(80);CHECK(std::abs(vm.state().voice.formant+11.2f)<1e-5f);vm.endFine();
     CHECK(vm.recall(1));CHECK(vm.presetIndex()==1);CHECK(vm.swapAB()&&vm.presetIndex()==0);CHECK(vm.swapAB()&&vm.presetIndex()==1);
+    // Manual tempo uses one menu table and one checked CONTROL transaction.
+    for(int i=0;i<int(EditorViewModel::manualTempos.size());++i){
+        const auto before=vm.state();CHECK(vm.setManualTempo(i));
+        auto expected=before;expected.tempo=float(EditorViewModel::manualTempos[std::size_t(i)]);
+        CHECK(encodeWords(vm.state())==encodeWords(expected));c.consume();CHECK(c.quiescent());
+    }
+    const auto tempoRevision=c.port.revision();CHECK(!vm.setManualTempo(-1));CHECK(!vm.setManualTempo(int(EditorViewModel::manualTempos.size())));CHECK(c.port.revision()==tempoRevision);
     s=preset(0);s.voice.pitch=7;CHECK(vm.submit(s));CHECK(!c.quiescent());c.consume();CHECK(c.quiescent());
     CHECK(c.prepare(fs,512));l=in;r=right;CHECK(render(c,l,&r,64));CHECK(l==r);const double shifted=amplitude(l,200*std::exp2(7./12),24000,48000),original=amplitude(l,200,24000,48000),side=amplitude(l,317,24000,48000);CHECK(shifted>.03&&original<.03*shifted&&side<.03*shifted);
     std::printf("Stereo fully wet coherent, original/target %.6f side/target %.6f\n",original/shifted,side/shifted);

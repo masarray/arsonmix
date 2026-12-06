@@ -24,6 +24,12 @@ int main(){
   if(auto* b=dynamic_cast<juce::Button*>(c)){if(b->getName()=="Edit Motion")expand=b;if(b->getName()=="FX power")power=b;}
  }
  check(pitch&&expand&&power,"native controls");
+ // The real editor includes the settings button; menu action uses the same
+ // bounded ViewModel transaction tested headlessly.
+ bool settingsFound=false;
+ for(int i=0;i<editor->getNumChildComponents();++i)
+  if(auto* b=dynamic_cast<juce::Button*>(editor->getChildComponent(i));b&&b->getName()=="Settings")settingsFound=true;
+ check(settingsFound,"manual tempo menu control");
  expand->onClick();check(editor->getHeight()==661,"expanded");
  check(editor->createComponentSnapshot(editor->getLocalBounds()).isValid(),"expanded render");
  expand->onClick();check(editor->getHeight()==416,"collapse");

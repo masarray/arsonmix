@@ -10,6 +10,13 @@ class EditorViewModel final {
     bool b_=false,fineGesture_=false;
     float fineAnchor_=0;
 public:
+    // Shared by the popup labels and selection handler. Static storage avoids
+    // nested-lambda captures of a local array (MSVC C3493).
+    inline static constexpr std::array<int,10> manualTempos{60,80,90,100,110,120,128,140,160,180};
+    bool setManualTempo(int index)noexcept {
+        if(index<0||std::size_t(index)>=manualTempos.size())return false;
+        auto s=state();s.tempo=float(manualTempos[std::size_t(index)]);return submit(s);
+    }
     bool expanded=false;
     unsigned motionFocus=0,destination=1,voiceFocus=0;
     explicit EditorViewModel(NativeCore& c):core_(c),alternate_(c.port.requested()){}
