@@ -909,12 +909,43 @@ public:
         }
         return links;
     }
-    RoutingNavigatorView navigatorView(bool withRoutes=false,std::uint64_t from=0)const{
+    // Destination-first projection. Walk from the chosen Bus once; a
+    // proposed source downstream of that Bus would close a cycle.
+    std::unordered_map<std::uint64_t,NavigatorLink> navigatorBusSources(std::uint64_t bus)const{
+        std::unordered_map<std::uint64_t,NavigatorLink> links;
+        const auto* dest=projection.find(bus);
+        if(!dest||!dest->known||dest->role!="GROUP")return links;
+        std::unordered_map<std::uint64_t,std::vector<std::uint64_t>> successors;
+        std::unordered_set<std::uint64_t> linked;
+        for(const auto& row:projection.channels)if(row.out){
+            successors[row.id].push_back(row.out);
+            if(row.out==bus)linked.insert(row.id);
+        }
+        for(const auto& edge:projection.edges){
+            if(edge.to==bus)linked.insert(edge.from);
+            if(edge.enabled)successors[edge.from].push_back(edge.to);
+        }
+        std::unordered_set<std::uint64_t> feedback{bus};
+        std::vector<std::uint64_t> visit{bus};
+        while(!visit.empty()){
+            const auto id=visit.back();visit.pop_back();
+            const auto next=successors.find(id);
+            if(next!=successors.end())for(const auto to:next->second)if(feedback.insert(to).second)visit.push_back(to);
+        }
+        for(const auto& row:projection.channels){
+            if(row.id==bus||!row.known||(row.role!="INPUT"&&row.role!="GROUP"&&row.role!="FX_RETURN"))continue;
+            links.emplace(row.id,linked.contains(row.id)?NavigatorLink::linked:
+                feedback.contains(row.id)?NavigatorLink::feedback:
+                projection.allows(row,"APPLY_WIRE_TRANSACTION")?NavigatorLink::choice:NavigatorLink::unavailable);
+        }
+        return links;
+    }
+    RoutingNavigatorView navigatorView(bool withRoutes=false,std::uint64_t from=0,std::uint64_t bus=0)const{
         RoutingNavigatorView result;
         result.scope={projection.epoch,projection.workspace,projection.logicalToken};
-        if(withRoutes||from){result.revision=projection.revision;result.roster=projection.roster;result.ready=routingReady();}
-        result.connectionSource=from;
-        const auto links=navigatorLinks(from);
+        if(withRoutes||from||bus){result.revision=projection.revision;result.roster=projection.roster;result.ready=routingReady();}
+        result.connectionSource=bus?0:from;result.connectionBus=bus;
+        const auto links=bus?navigatorBusSources(bus):navigatorLinks(from);
         if(!projection.admitted&&!projection.logicalOnly)return result;
         std::size_t ordinal=0,visible=0;
         const auto cap=capacity();
@@ -930,14 +961,14 @@ public:
                     projection.allows(row,"APPLY_WIRE_TRANSACTION"),link==links.end()?NavigatorLink::unavailable:link->second});
             }
         }
-        if(withRoutes){
+        if(withRoutes||bus){
             std::unordered_map<std::uint64_t,const ChannelView*> byId;
             byId.reserve(projection.channels.size());
             for(const auto& row:projection.channels)if(row.known)byId.emplace(row.id,&row);
             result.routes.reserve(projection.edges.size());
             for(const auto& edge:projection.edges){
                 const auto from=byId.find(edge.from),to=byId.find(edge.to);
-                if(!edge.enabled||from==byId.end()||to==byId.end())continue;
+                if(!edge.enabled||(bus&&edge.to!=bus)||from==byId.end()||to==byId.end())continue;
                 const auto& owner=*from->second;
                 constexpr auto tapOp="APPLY_WIRE_TRANSACTION";
                 result.routes.push_back({edge.id,edge.from,edge.to,owner.name,to->second->name,edge.tap,

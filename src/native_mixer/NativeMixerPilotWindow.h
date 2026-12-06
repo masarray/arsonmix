@@ -138,7 +138,7 @@ private:
     NativeRoutingMatrix matrix{bank};
     NativeLogicalIoPanel logicalPanel{bank};
     std::unique_ptr<NativeAuxiliaryWindow<NativeRoutingNavigator>> navigator;
-    void refreshNavigator(){if(navigator&&navigator->ready())navigator->panel.accept(bank.navigatorView(navigator->panel.showingRoutes(),navigator->panel.fromChannel()));}
+    void refreshNavigator(){if(navigator&&navigator->ready())navigator->panel.accept(bank.navigatorView(navigator->panel.showingRoutes(),navigator->panel.fromChannel(),navigator->panel.toBus()));}
     void closeNavigator(){if(navigator)navigator->hide();}
     const juce::File layoutPreferences;
 };

@@ -361,7 +361,7 @@ int runBankProbe(int argc,char** argv){
             back.getDynamicObject()->setProperty("to","9007199254740993");edges->add(back);
             owner.acceptSnapshot(native);
             HardwareArtwork art;NativeRoutingNavigator panel(art);panel.setVisible(true);panel.setSize(470,280);
-            auto sync=[&]{panel.accept(owner.navigatorView(panel.showingRoutes(),panel.fromChannel()));};
+            auto sync=[&]{panel.accept(owner.navigatorView(panel.showingRoutes(),panel.fromChannel(),panel.toBus()));};
             panel.onModeChange=sync;panel.onConnect=[&](const auto& scope,auto rev,auto roster,auto from,auto to,bool primary){
                 const auto ok=owner.connectNavigatorRoute(scope,rev,roster,from,to,primary);sync();return ok;
             };
@@ -377,16 +377,37 @@ int runBankProbe(int argc,char** argv){
             check(parallel&&via&&cancel&&!parallel->isVisible(),"bus decision initially closed");
             check(panel.chooseConnectTarget(scope,26)&&parallel->isVisible()&&sent==0,"opening Bus choice changes no route");
             cancel->onClick();check(!parallel->isVisible()&&sent==0,"Cancel never submits or retargets");
-            check(panel.chooseConnectTarget(scope,26),"same valid target can be proposed again");
+            auto* toBus=dynamic_cast<juce::TextButton*>(panel.findChildWithID("routes.toBus"));
+            auto* find=dynamic_cast<juce::TextButton*>(panel.findChildWithID("routes.find"));
+            check(toBus&&find&&panel.chooseSource(scope,12),"keep a different FROM selected");
+            toBus->onClick();
+            check(!panel.chooseBusSource(scope,source)&&!panel.chooseBus(scope,12)&&panel.chooseBus(scope,25)
+                  &&!panel.chooseBusSource(scope,source)&&sent==0,"TO BUS requires a valid receiving Group and excludes downstream feedback");
+            check(panel.chooseBus(scope,26)&&panel.chooseBusSource(scope,source)&&parallel->isVisible()&&sent==0,
+                  "TO BUS proposes the clicked source, not the selected FROM, without touching audio");
+            cancel->onClick();
+            const auto* fromCaption=dynamic_cast<juce::TextButton*>(panel.findChildWithID("routes.from"));
+            check(panel.fromChannel()==12&&panel.toBus()==26&&sent==0&&fromCaption&&
+                  fromCaption->getButtonText()==juce::String::fromUTF8("FROM · Music"),
+                  "cancel preserves both navigator selections and the FROM caption");
+            const auto face=panel.createComponentSnapshot(panel.getLocalBounds(),true,1.f);
+            const auto facePath=juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(argv[2])).getChildFile("routing-tobus-before-choice.png");
+            if(facePath.existsAsFile())facePath.deleteFile();
+            {juce::FileOutputStream out(facePath);
+             check(face.isValid()&&out.openedOk()&&juce::PNGImageFormat().writeImageToStream(face,out),"TO BUS destination and source list render before confirmation");}
+
+            check(panel.chooseBusSource(scope,source),"the TO BUS source can be proposed again");
             graph.getDynamicObject()->setProperty("revision","26");
             native.getProperty("mixerSession",{}).getDynamicObject()->setProperty("routeRevision","26");
             owner.acceptSnapshot(native);sync();
-            parallel->onClick();check(sent==0&&!parallel->isVisible(),"graph revision invalidates the old choice");
-            check(panel.chooseConnectTarget(scope,26),"refreshed graph permits a new explicit choice");
+            parallel->onClick();check(sent==0&&!parallel->isVisible(),"graph revision invalidates the old TO BUS choice");
+            check(panel.chooseBusSource(scope,source),"refreshed graph permits a new explicit TO BUS choice");
             parallel->onClick();auto changes=last.getProperty("payload",{}).getProperty("changes",{});
             check(sent==1&&changes[0].getProperty("op",{})==juce::var("CONNECT")&&
-                  changes[0].getProperty("to",{})==juce::var("26")&&!panel.chooseConnectTarget(scope,27),
-                  "parallel dispatch is exact once while owner is pending");
+                  changes[0].getProperty("from",{})==juce::var("9007199254740993")&&
+                  changes[0].getProperty("to",{})==juce::var("26")&&
+                  panel.fromChannel()==12&&!panel.chooseBusSource(scope,source),
+                  "TO BUS dispatch is exact once, independent of FROM and blocked from duplicate sends while pending");
             auto ack=juce::JSON::parse(R"({"status":"ACCEPTED","deviceEpoch":"91","graphRevision":"27","rosterRevision":"9"})");
             ack.getDynamicObject()->setProperty("requestId",last.getProperty("requestId",{}));check(owner.acceptAck(ack),"parallel receipt correlated");
             auto send=juce::JSON::parse(juce::JSON::toString(edges->getReference(0),true));
@@ -395,14 +416,22 @@ int runBankProbe(int argc,char** argv){
             edges->add(send);graph.getDynamicObject()->setProperty("revision","27");
             native.getProperty("mixerSession",{}).getDynamicObject()->setProperty("routeRevision","27");
             owner.acceptSnapshot(native);sync();
-            check(!panel.chooseConnectTarget(scope,26)&&owner.routingProjection().find(source)->out==owner.routingProjection().main,
-                  "parallel readback is linked without changing current OUT");
-            check(panel.chooseConnectTarget(scope,27),"second occupied-free BUS allows primary choice");
+            check(!panel.chooseBusSource(scope,source)&&panel.inspectBusSource(scope,source)&&sent==1&&
+                  owner.routingProjection().find(source)->out==owner.routingProjection().main,
+                  "accepted parallel link exposes the existing inspector, not another Send or OUT change");
+            const auto raster=panel.createComponentSnapshot(panel.getLocalBounds(),true,1.f);
+            const auto picture=juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(argv[2])).getChildFile("routing-tobus-headless.png");
+            if(picture.existsAsFile())picture.deleteFile();
+            juce::FileOutputStream stream(picture);
+            check(raster.isValid()&&stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(raster,stream),"TO BUS renders with accepted route inspector");
+            check(panel.chooseBus(scope,27)&&panel.chooseBusSource(scope,source),"second bus opens a fresh proposal");
             via->onClick();changes=last.getProperty("payload",{}).getProperty("changes",{});
             check(sent==2&&changes[0].getProperty("op",{})==juce::var("ROUTE_ONLY")&&changes[0].getProperty("to",{})==juce::var("27"),
-                  "Via Bus Only uses primary routing, never a parallel send");
+                  "Via Bus Only uses the canonical primary routing command");
             auto stale=scope;++stale.workspace;
-            check(!panel.chooseSource(stale,26)&&!panel.chooseConnectTarget(stale,27),"stale workspace never reuses a target");
+            check(!panel.chooseBus(stale,26)&&!panel.chooseBusSource(stale,source),"old workspace cannot retarget TO BUS");
+            find->onClick();
+            check(panel.toBus()==0&&panel.fromChannel()==12,"returning to Find keeps the previous FROM");
         }
         {
             NativeMixerBank group;group.setViewportSize(555,1032,0,3);group.setVisible(true);

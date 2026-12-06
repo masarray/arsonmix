@@ -38,7 +38,7 @@ struct RoutingNavigatorView {
     RoutingNavigatorScope scope;
     std::vector<RoutingNavigatorRow> rows;
     std::vector<NavigatorRouteRow> routes;
-    std::uint64_t revision{},roster{},connectionSource{};
+    std::uint64_t revision{},roster{},connectionSource{},connectionBus{};
     bool ready=false;
     bool operator==(const RoutingNavigatorView&)const=default;
 };
@@ -61,11 +61,17 @@ inline std::vector<std::size_t> filterRoutingNavigator(const RoutingNavigatorVie
 class NativeRoutingNavigator final:public juce::Component,private juce::TableListBoxModel {
 public:
     static constexpr int auxiliaryTitleHeight=46;
-    static constexpr const char* auxiliaryCaptionSubtitle="Find and jump · routing stays unchanged";
+    static constexpr const char* auxiliaryCaptionSubtitle="Find channels, inspect routes, or mix to a Bus";
     explicit NativeRoutingNavigator(const HardwareArtwork& a):art(a){
         setOpaque(true);setLookAndFeel(&look);
         addAndMakeVisible(search);addAndMakeVisible(matrix);addAndMakeVisible(mode);addAndMakeVisible(table);
         addAndMakeVisible(from);panelSilicone(from);
+        for(auto* b:{&find,&busModeButton,&busPick}){panelSilicone(*b);addAndMakeVisible(*b);}
+        find.setComponentID("routes.find");find.onClick=[this]{selectMode(false,false);};
+        busModeButton.setComponentID("routes.toBus");busModeButton.onClick=[this]{selectMode(false,true);};
+        busPick.setComponentID("routes.busPick");busPick.onClick=[this]{showBuses();};
+        busPick.setTitle("Choose destination Bus without changing mixer selection");
+        syncTabs();
         from.setComponentID("routes.from");from.onClick=[this]{showSources();};
         for(auto* b:{&via,&parallel,&cancelLink}){panelSilicone(*b);addChildComponent(*b);}
         via.setComponentID("routes.via");parallel.setComponentID("routes.parallel");cancelLink.setComponentID("routes.cancelLink");
@@ -96,11 +102,7 @@ public:
             else{confirmEdge=r->edge;syncInspector();}
         };
         mode.setComponentID("routes.mode");panelSilicone(mode);
-        mode.onClick=[this]{
-            routesMode=!routesMode;inspected=confirmEdge=0;draft.reset();feedback.clear();
-            mode.setButtonText(routesMode?"Find":"Routes");search.setText({},false);refilter();syncInspector();
-            if(onModeChange)onModeChange();search.grabKeyboardFocus();
-        };
+        mode.onClick=[this]{selectMode(true,false);};
         search.setComponentID("routes.search");search.setTitle("Search mixer channels");
         search.setInputRestrictions(96);
         search.setTextToShowWhenEmpty("Search CH, name, BUS, FX...",juce::Colour(0xffabc0cb));
@@ -123,15 +125,42 @@ public:
     std::function<void()> onClose,onMatrix,onModeChange;
     std::function<bool(const RoutingNavigatorScope&,std::uint64_t,std::uint64_t,std::uint64_t,std::uint64_t,bool)> onConnect;
     std::uint64_t fromChannel()const noexcept{return sourceId;}
+    std::uint64_t toBus()const noexcept{return busMode?busId:0;}
+    bool chooseBus(const RoutingNavigatorScope& scope,std::uint64_t id){
+        if(scope!=view.scope||!busMode)return false;
+        if(id){const auto* r=channel(id);if(!r||r->role!="GROUP")return false;}
+        if(id==busId)return true;
+        busId=id;draft.reset();inspected=confirmEdge=0;feedback.clear();
+        updateSource();refilter();syncInspector();
+        if(onModeChange)onModeChange();
+        return true;
+    }
+    bool chooseBusSource(const RoutingNavigatorScope& scope,std::uint64_t id){
+        if(scope!=view.scope||!busMode||!busId||busId!=view.connectionBus||!view.ready)return false;
+        const auto* r=channel(id);
+        if(!r||r->link!=NavigatorLink::choice)return false;
+        inspected=confirmEdge=0;feedback.clear();
+        draft=ConnectDraft{view.scope,view.revision,view.roster,id,busId};
+        refilter(id);syncInspector();
+        return true;
+    }
+    bool inspectBusSource(const RoutingNavigatorScope& scope,std::uint64_t id){
+        if(scope!=view.scope||!busMode||!busId||busId!=view.connectionBus)return false;
+        const auto it=std::find_if(view.routes.begin(),view.routes.end(),[&](const auto& r){return r.source==id&&r.destination==busId;});
+        if(it==view.routes.end())return false;
+        const auto edge=it->edge;
+        draft.reset();refilter(id);inspect(scope,edge);
+        return true;
+    }
     bool chooseSource(const RoutingNavigatorScope& scope,std::uint64_t id){
-        if(scope!=view.scope||routesMode)return false;
+        if(scope!=view.scope||routesMode||busMode)return false;
         if(id){const auto* row=channel(id);if(!row||!row->sourceAllowed)return false;}
         sourceId=id;draft.reset();feedback.clear();updateSource();
         if(onModeChange)onModeChange();
         return true;
     }
     bool chooseConnectTarget(const RoutingNavigatorScope& scope,std::uint64_t id){
-        if(scope!=view.scope||routesMode||!sourceId||view.connectionSource!=sourceId||!view.ready)return false;
+        if(scope!=view.scope||routesMode||busMode||!sourceId||view.connectionSource!=sourceId||!view.ready)return false;
         const auto* row=channel(id);if(!row)return false;
         if(row->link!=NavigatorLink::send&&row->link!=NavigatorLink::choice)return false;
         draft=ConnectDraft{view.scope,view.revision,view.roster,sourceId,id};
@@ -148,7 +177,7 @@ public:
         const auto selectedEdge=routeAt(table.getSelectedRow());
         const auto keep=next.scope==view.scope?(selectedEdge?selectedEdge->edge:selected?selected->id:0):0;
         const auto old=selectedRoute();
-        if(next.scope!=view.scope){inspected=0;sourceId=0;draft.reset();feedback.clear();}
+        if(next.scope!=view.scope){inspected=0;sourceId=busId=0;draft.reset();feedback.clear();}
         else if(inspected&&old){
             const auto current=std::find_if(next.routes.begin(),next.routes.end(),[&](const auto& r){return r.sameRoute(*old);});
             if(current==next.routes.end()){inspected=0;feedback="Route no longer available";}
@@ -158,12 +187,14 @@ public:
             draft.reset();feedback="Routing changed · choose the destination again";
         }
         view=std::move(next);
+        if(view.ready&&feedback==routingRequestPending)feedback.clear();
         if(sourceId){const auto* row=channel(sourceId);if(!row||!row->sourceAllowed){sourceId=0;draft.reset();}}
+        if(busId){const auto* r=channel(busId);if(!r||r->role!="GROUP"){busId=0;draft.reset();inspected=0;}}
         updateSource();refilter(keep);syncInspector();
     }
     void focusSearch(){search.grabKeyboardFocus();}
     void reset(){
-        feedback.clear();inspected=confirmEdge=sourceId=0;draft.reset();routesMode=false;mode.setButtonText("Routes");
+        feedback.clear();inspected=confirmEdge=sourceId=busId=0;draft.reset();routesMode=busMode=false;syncTabs();
         search.setText({},false);table.deselectAllRows();view={};updateSource();refilter();syncInspector();
     }
     bool keyPressed(const juce::KeyPress& key)override{
@@ -175,12 +206,21 @@ public:
     }
     void resized()override{
         auto r=getLocalBounds().reduced(13,8);
-        auto commands=r.removeFromTop(28);matrix.setBounds(commands.removeFromRight(108));
-        commands.removeFromRight(8);mode.setBounds(commands.removeFromRight(90));
-        commands.removeFromRight(8);search.setBounds(commands);
-        r.removeFromTop(8);r.removeFromBottom(28);
-        from.setVisible(!routesMode);
-        if(!routesMode){from.setBounds(r.removeFromTop(27));r.removeFromTop(7);}
+        auto commands=r.removeFromTop(26);
+        find.setBounds(commands.removeFromLeft(46));commands.removeFromLeft(4);
+        mode.setBounds(commands.removeFromLeft(62));commands.removeFromLeft(4);
+        busModeButton.setBounds(commands.removeFromLeft(62));commands.removeFromLeft(4);
+        matrix.setBounds(commands.removeFromLeft(64));
+        r.removeFromTop(7);r.removeFromBottom(28);
+        auto pickers=r.removeFromTop(28);
+        from.setVisible(!routesMode);busPick.setVisible(busMode);
+        if(!routesMode){
+            from.setBounds(pickers.removeFromLeft(145));
+            pickers.removeFromLeft(6);
+            if(busMode){busPick.setBounds(pickers.removeFromRight(140));pickers.removeFromRight(6);}
+        }
+        search.setBounds(pickers);
+        r.removeFromTop(7);
         const bool choosing=!routesMode&&draft.has_value();
         for(auto* b:{&via,&parallel,&cancelLink})b->setVisible(choosing);
         if(choosing){
@@ -189,7 +229,7 @@ public:
             via.setBounds(keys.removeFromLeft(132));keys.removeFromLeft(6);
             parallel.setBounds(keys.removeFromLeft(143));keys.removeFromLeft(6);cancelLink.setBounds(keys);
         }
-        if(routesMode){
+        if(routesMode||(busMode&&inspected&&!draft)){
             auto bottom=r.removeFromBottom(98);inspectorArea=bottom;
             bottom.removeFromTop(27);level.setBounds(bottom.removeFromTop(29));
             auto keys=bottom.removeFromTop(28);
@@ -207,9 +247,10 @@ public:
         NativePanelLook::lcd(g,table.getBounds().expanded(2).toFloat(),juce::Colour(0xff0d171d),
             juce::Colour(0xff1c272f),juce::Colour(0xff33434d));
         g.setColour(juce::Colour(0xffb8ccd5));g.setFont(juce::FontOptions(11.f));
-        if(visible.empty())g.drawFittedText(routesMode?"No matching accepted routes":search.isEmpty()?"No channels available":"No channels match",
+        if(visible.empty())g.drawFittedText(routesMode?"No matching accepted routes":busMode&&!busId?
+            "Choose a destination Bus to build its send mix.":search.isEmpty()?"No channels available":"No channels match",
             table.getBounds().reduced(8),juce::Justification::centred,1);
-        if(routesMode){
+        if(routesMode||(busMode&&inspected&&!draft)){
             const auto* r=selectedRoute();
             const auto title=r?r->from+" → "+r->to+(r->primary?" · PRIMARY":" · WIRE"):juce::String("Select an accepted route to inspect");
             g.drawFittedText(title,inspectorArea.withHeight(27).reduced(2,0),juce::Justification::centredLeft,1);
@@ -222,7 +263,8 @@ public:
             g.drawFittedText("Via Bus replaces OUT. Parallel keeps it.",
                 chooserArea.withTrimmedTop(20).withHeight(17),juce::Justification::centredLeft,1);
         }
-        const auto text=feedback.isNotEmpty()?feedback:routesMode?
+        const auto* bus=busMode?channel(busId):nullptr;
+        const auto text=feedback.isNotEmpty()?feedback:bus? "MIX TO "+bus->name+" · choose sources across banks":routesMode?
             juce::String(visible.size())+" accepted routes"+(view.ready?"":" · read-only or awaiting readback"):
             juce::String(visible.size())+" matching channels · Enter jumps to bank";
         g.drawFittedText(text,getLocalBounds().removeFromBottom(31).reduced(13,0),juce::Justification::centredLeft,1);
@@ -246,21 +288,53 @@ private:
     std::optional<LevelAnchor> levelDrag;
     juce::TextEditor search;
     juce::TextButton matrix{"Matrix"},mode{"Routes"},tap{"POST"},power{"Send ON"},remove{"Disconnect"},
-        from{"FROM · Select OUT…"},via{"Via Bus Only"},parallel{"Parallel Send"},cancelLink{"Cancel"};
+        from{"FROM · Select OUT…"},via{"Via Bus Only"},parallel{"Parallel Send"},cancelLink{"Cancel"},
+        find{"Find"},busModeButton{"TO BUS"},busPick{"Choose BUS…"};
     juce::Slider level;
     juce::TableListBox table;
     juce::Rectangle<int> inspectorArea,chooserArea;
     struct ConnectDraft {RoutingNavigatorScope scope;std::uint64_t revision{},roster{},from{},to{};};
     std::optional<ConnectDraft> draft;
-    std::uint64_t sourceId=0;
+    std::uint64_t sourceId=0,busId=0;
     const RoutingNavigatorRow* channel(std::uint64_t id)const{
         const auto it=std::find_if(view.rows.begin(),view.rows.end(),[&](const auto& r){return r.id==id;});
         return it==view.rows.end()?nullptr:&*it;
     }
     void updateSource(){
         const auto* r=channel(sourceId);
-        from.setButtonText(r?"FROM · "+r->name:"FROM · Select OUT…");
+        from.setButtonText(r?juce::String::fromUTF8("FROM · ")+r->name:juce::String::fromUTF8("FROM · Select OUT…"));
         from.setTitle("Choose WIRE source without changing mixer selection");
+        from.setEnabled(!busMode);
+        const auto* dest=channel(busId);
+        busPick.setButtonText(dest?dest->ordinal+" · "+dest->name:"Choose BUS…");
+        busPick.setEnabled(std::any_of(view.rows.begin(),view.rows.end(),[](const auto& r){return r.role=="GROUP";}));
+    }
+    void syncTabs(){
+        find.setToggleState(!routesMode&&!busMode,juce::dontSendNotification);
+        mode.setToggleState(routesMode,juce::dontSendNotification);
+        busModeButton.setToggleState(busMode,juce::dontSendNotification);
+    }
+    void selectMode(bool routes,bool buses){
+        if(routes==routesMode&&buses==busMode)return;
+        routesMode=routes;busMode=buses;inspected=confirmEdge=0;draft.reset();feedback.clear();
+        syncTabs();search.setText({},false);
+        if(onModeChange)onModeChange();
+        updateSource();refilter();syncInspector();
+        if(search.getPeer())search.grabKeyboardFocus();
+    }
+    void showBuses(){
+        if(!busMode)return;
+        auto menu=makeMixerSvgMenu();
+        std::vector<std::uint64_t> ids;
+        for(const auto& r:view.rows)if(r.role=="GROUP"){
+            ids.push_back(r.id);
+            menu.addItem(int(ids.size()),r.ordinal+" · "+r.name,true,r.id==busId);
+        }
+        if(ids.empty())return;
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&busPick),
+            [safe=juce::Component::SafePointer<NativeRoutingNavigator>(this),scope=view.scope,ids=std::move(ids)](int n){
+                if(safe&&safe->isShowing()&&n>0&&std::size_t(n)<=ids.size())safe->chooseBus(scope,ids[std::size_t(n-1)]);
+            });
     }
     void showSources(){
         auto menu=makeMixerSvgMenu();
@@ -280,19 +354,21 @@ private:
         const auto choice=std::exchange(draft,std::nullopt);
         if(!choice)return;
         const bool ok=onConnect&&onConnect(choice->scope,choice->revision,choice->roster,choice->from,choice->to,primary);
-        feedback=ok?"Routing request sent · waiting for accepted mixer":"Cannot connect this route · verify current routing";
-        refilter(choice->to);
+        feedback=ok?(view.ready?juce::String{}:juce::String(routingRequestPending)):
+            juce::String("Cannot connect this route · verify current routing");
+        refilter(busMode?choice->from:choice->to);
     }
+    static constexpr const char* routingRequestPending="Routing request sent · waiting for accepted mixer";
     RoutingNavigatorView view;
     std::vector<std::size_t> visible;
     juce::String feedback;
-    bool routesMode=false;
+    bool routesMode=false,busMode=false;
     std::uint64_t inspected=0,confirmEdge=0;
     const NavigatorRouteRow* routeAt(int n)const{
         return routesMode&&n>=0&&std::size_t(n)<visible.size()?&view.routes[visible[std::size_t(n)]]:nullptr;
     }
     const NavigatorRouteRow* selectedRoute()const{
-        if(!routesMode||!inspected)return nullptr;
+        if((!routesMode&&!busMode)||!inspected)return nullptr;
         const auto it=std::find_if(view.routes.begin(),view.routes.end(),[&](const auto& row){return row.edge==inspected;});
         return it==view.routes.end()?nullptr:&*it;
     }
@@ -306,7 +382,14 @@ private:
                 const auto& r=view.routes[i];
                 if(q.isEmpty()||(r.from+" "+r.to+(r.primary?" PRIMARY":" WIRE")+" "+juce::String(std::to_string(r.edge))).containsIgnoreCase(q))visible.push_back(i);
             }
-        }else visible=filterRoutingNavigator(view,search.getText());
+        }else{
+            visible=filterRoutingNavigator(view,search.getText());
+            if(busMode){
+                if(!busId||busId!=view.connectionBus)visible.clear();
+                else std::erase_if(visible,[this](auto i){const auto& r=view.rows[i];return r.id==busId||
+                    (r.role!="INPUT"&&r.role!="GROUP"&&r.role!="FX_RETURN");});
+            }
+        }
         table.updateContent();table.deselectAllRows();
         if(keep)for(std::size_t i=0;i<visible.size();++i){
             if((routesMode?view.routes[visible[i]].edge:view.rows[visible[i]].id)==keep){table.selectRow(int(i));break;}
@@ -318,8 +401,8 @@ private:
         if(const auto* r=routeAt(n))inspect(view.scope,r->edge);
     }
     void inspect(const RoutingNavigatorScope& scope,std::uint64_t edge){
-        if(scope!=view.scope||!routesMode)return;
-        inspected=edge;confirmEdge=0;feedback.clear();syncInspector();
+        if(scope!=view.scope||(!routesMode&&!busMode))return;
+        inspected=edge;confirmEdge=0;feedback.clear();resized();syncInspector();
     }
     void syncInspector(){
         const auto* r=selectedRoute();
@@ -375,11 +458,20 @@ private:
         if(!button){button=new juce::TextButton();panelSilicone(*button);}
         if(connectCell){
             const bool offered=row->link==NavigatorLink::send||row->link==NavigatorLink::choice;
-            button->setButtonText(row->link==NavigatorLink::linked?"Linked":row->link==NavigatorLink::feedback?"Feedback":"Connect");
-            button->setTitle("Connect selected OUT to "+row->name);
-            button->setEnabled(offered&&view.ready&&sourceId&&sourceId==view.connectionSource);
-            button->onClick=[safe=juce::Component::SafePointer<NativeRoutingNavigator>(this),scope=view.scope,id=row->id]{
-                if(safe)safe->chooseConnectTarget(scope,id);
+            const auto linked=row->link==NavigatorLink::linked;
+            const bool inspectable=busMode&&linked&&std::any_of(view.routes.begin(),view.routes.end(),
+                [id=row->id,to=busId](const auto& r){return r.source==id&&r.destination==to;});
+            button->setButtonText(linked?(inspectable?"Inspect":"Linked"):row->link==NavigatorLink::feedback?"Feedback":busMode?"Send":"Connect");
+            button->setTitle(busMode?(inspectable?"Inspect route from ":"Route from ")+row->name:"Connect selected OUT to "+row->name);
+            button->setEnabled(busMode?(busId&&view.connectionBus==busId&&(inspectable||(offered&&view.ready))):
+                (offered&&view.ready&&sourceId&&sourceId==view.connectionSource));
+            button->onClick=[safe=juce::Component::SafePointer<NativeRoutingNavigator>(this),scope=view.scope,id=row->id,
+                             to=busMode?busId:0,rev=view.revision,roster=view.roster,inspectable]{
+                if(!safe)return;
+                if(!to){safe->chooseConnectTarget(scope,id);return;}
+                if(safe->toBus()!=to||safe->view.revision!=rev||safe->view.roster!=roster)return;
+                if(inspectable)safe->inspectBusSource(scope,id);
+                else safe->chooseBusSource(scope,id);
             };
             return button;
         }
