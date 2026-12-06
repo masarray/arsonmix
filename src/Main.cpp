@@ -1844,6 +1844,8 @@ private:
             if(action=="nativeChannelIdentityOpen"){openNativeChannelIdentity(request.getProperty("channelId","").toString());return;}
             if(action=="nativeAuxSoundPad"){openNativeSoundPad();return;}
             if(action=="nativeAuxPlayer"){openNativePlayer();return;}
+            if(action=="nativeAuxPlayerQueue"){openNativePlayer(true);return;}
+            if(action=="nativePlayerRibbonSubscribe"){emitPlayerState();return;}
             if(action=="nativeAuxMidi"){openNativeMidi();return;}
 #endif
             if(action!="routingFxEditor"&&action!="logicalVendorFxEditor"&&action!="audioNamedPatchRead"&&
@@ -11772,7 +11774,7 @@ private:
         return browser_.loaded;
     }
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
-    void openNativePlayer(){
+    void openNativePlayer(bool showQueue=false){
         if(updaterProbeMode_||sessionLifecycleShuttingDown_||!nativeMixerHost_||!nativeMixerHost_->nativeActive())return;
         if(playerWindow_&&playerWindow_->isVisible())playerWindow_->hide();
         if(!nativePlayerWindow_){
@@ -11782,6 +11784,7 @@ private:
             nativePlayerWindow_->onHidden=[this]{publishPlayerWindowState();};
         }
         if(!nativePlayerWindow_->present()){emitNotice("Unable to open native Player",true);return;}
+        if(showQueue)nativePlayerWindow_->panel.showQueue();
         subscribePlayerPresentation();emitPlayerCatalogue();
     }
 #endif
@@ -11994,7 +11997,13 @@ private:
     }
     void emitPlayerState(bool includeLibrary=false,
                          bool includeTracks=true) {
-        if(!playerPresentationAvailable())return;
+        const bool deckPresentation=playerPresentationAvailable();
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        const bool ribbonPresentation=nativeMixerHost_&&nativeMixerHost_->playerRibbonActive();
+#else
+        constexpr bool ribbonPresentation=false;
+#endif
+        if(!deckPresentation&&!ribbonPresentation)return;
         using Projection=armix::player::PlayerStateProjection;
         const auto snapshot=Projection::build({
             playerLibrary_,playerTrackSettings_,playerSets_,playerQueue_,
@@ -12004,13 +12013,18 @@ private:
             playerUndoRemove_.set,playerUndoRemove_.index,
             playerAutoNext_,playerLoopCurrent_,playerFolderBusy_,&playerCatalogueIds_,
             playerMediaRefreshRequested_
-        },includeLibrary,includeTracks);
+        },includeLibrary&&deckPresentation,includeTracks);
         if(!snapshot.isObject()) {
             playerError_="Player library state is inconsistent; no snapshot published";
             return;
         }
-        browser_.emitEventIfBrowserIsVisible("arMixPlayerState",snapshot);
-        emitPlayerActivity();pumpPlayerMedia();
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        if(ribbonPresentation)nativeMixerHost_->receivePlayerRibbonState(snapshot);
+#endif
+        if(deckPresentation){
+            browser_.emitEventIfBrowserIsVisible("arMixPlayerState",snapshot);
+            emitPlayerActivity();pumpPlayerMedia();
+        }
     }
     void choosePlayerFiles() {
         if(playerFileChooser_)return; // one native dialog only
@@ -19243,7 +19257,8 @@ private:
             }
             if(browser_.loaded && timerTicks_%3==0)emitPlayerState();
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
-            else if(nativePlayerWindow_&&nativePlayerWindow_->ready()&&timerTicks_%3==0)emitPlayerState();
+            else if(timerTicks_%3==0&&((nativePlayerWindow_&&nativePlayerWindow_->ready())||
+                    (nativeMixerHost_&&nativeMixerHost_->playerRibbonActive())))emitPlayerState();
 #endif
         }
         // Only UI/status publication depends on a ready presentation.

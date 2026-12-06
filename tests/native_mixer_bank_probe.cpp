@@ -19,6 +19,84 @@ static void check(bool ok,const char* message){if(!ok){std::cerr<<message<<"\n";
 int runBankProbe(int argc,char** argv){
     juce::ScopedJuceInitialiser_GUI gui;
     const auto snapshot=juce::JSON::parse(R"JSON({"schemaVersion":6,"workspaceGeneration":"4","globalFxBypassed":false,"device":{"epoch":"91"},"graph":{"revision":"25","rosterRevision":"9","mainChannelId":"18446744073709551615","capabilities":{"callbackOwnsChannelIds":true,"supportedOps":["SET_FADER","SET_MUTE","SET_SOLO","SET_PAN","SET_INPUT_GAIN","SET_WIRE_GAIN","APPLY_WIRE_TRANSACTION","SET_SEND_ENABLED","LOAD_INSERT","MOVE_INSERT","REMOVE_INSERT"]},"channels":[{"id":"9007199254740993","name":"Host","role":"INPUT","processingFormat":"MONO","primaryOutId":"18446744073709551615","source":{"label":"Input 1"},"controls":{"faderDb":0,"pan":0,"mute":false,"solo":false,"inputGainDb":0},"fxRackBypassed":false,"inserts":[{"name":"Parametric EQ","id":"exact-test-lease","catalogId":"armix.eq","bypassed":false}]},{"id":"12","name":"Music","role":"INPUT","processingFormat":"STEREO","primaryOutId":"18446744073709551615","controls":{"faderDb":-6,"pan":0,"mute":false,"solo":false},"fxRackBypassed":false,"inserts":[]},{"id":"18446744073709551615","name":"Master","role":"MAIN","processingFormat":"STEREO","controls":{"faderDb":0,"pan":0,"mute":false,"solo":false},"fxRackBypassed":false,"inserts":[]}],"edges":[{"edgeId":"9223372036854775808","from":"9007199254740993","to":"12","gainLinear":1,"enabled":true,"sendEnabled":true,"tap":"POST_FADER","primaryOutput":false}]},"telemetry":{"channelMeterGraphRevision":"25","channelMeterRmsPeak":{"9007199254740993":{"peakL":0.5,"peakR":0.5}}}})JSON");
+    if(argc>2 && juce::String::fromUTF8(argv[1])=="--player-ribbon"){
+        NativePlayerRibbon ribbon;
+        ribbon.setSize(728,42);ribbon.setActive(true);
+        std::vector<juce::var> messages;
+        ribbon.dispatch=[&](juce::var q){messages.push_back(std::move(q));};
+        auto* viewport=dynamic_cast<juce::Viewport*>(ribbon.getChildComponent(0));
+        check(viewport&&viewport->getViewedComponent(),"player has a real ribbon viewport");
+        auto* content=viewport->getViewedComponent();
+        const auto find=[&](const char* n)->juce::Button*{
+            for(auto* c:content->getChildren())
+                if(auto* b=dynamic_cast<juce::Button*>(c);b&&b->getButtonText()==juce::String::fromUTF8(n))return b;
+            return nullptr;
+        };
+        auto* play=find("Play"),*previous=find("Previous song"),*next=find("Next song"),
+            *stop=find("Stop Player"),*loop=find("Loop A–B"),*mode=find("Playback mode"),*queue=find("Queue"),
+            *add=find("Open audio files"),*open=find("Open Player"),*pad=find("SoundPad");
+        for(auto* n:{"Play","Previous song","Next song","Stop Player","Loop A–B","Playback mode",
+                     "Queue","Open audio files","Open Player","SoundPad"}){
+            if(!find(n)){std::cerr<<"Missing Player command: "<<n<<"\n";return 1;}
+        }
+        check(!play->isEnabled()&&!stop->isEnabled()&&open->isEnabled(),"no fake transport before accepted readback");
+        auto fixture=juce::JSON::parse(R"json({"schema":"arsonmix.player.v1","trackCount":3,"current":1,"selected":1,"pending":-1,
+           "transport":{"state":"PLAYING","title":"Track 1","currentSeconds":102,"durationSeconds":240,"generation":"11","volumePercent":50}})json");
+        const auto t=fixture.getProperty("transport",{}).getDynamicObject();
+        ribbon.receive(fixture);
+        check(play->isEnabled()&&play->getTitle()=="Pause","Play state is accepted, not optimistic");
+        const auto click=[&](juce::Button& b,const char* expected){
+            const auto before=messages.size();
+            check(b.isEnabled(),"control must be currently allowed");
+            b.onClick();
+            check(messages.size()==before+1&&messages.back().getProperty("action",{})==juce::var(expected),"one canonical player action per click");
+        };
+        click(*previous,"playerPlayNow");
+        check(int(messages.back().getProperty("value",-1))==0,"previous keeps actual track index");
+        click(*play,"playerPause");check(play->getTitle()=="Pause","wait for playback readback");
+        t->setProperty("state","PAUSED");ribbon.receive(fixture);
+        check(play->getTitle()=="Play","accepted pause clears playing presentation");click(*play,"playerPlay");
+        click(*next,"playerNext");click(*stop,"playerStop");click(*loop,"playerLoopToggle");click(*mode,"playerPlaybackMode");
+        check(!loop->getToggleState(),"loop reflects accepted readback only");
+        fixture.getDynamicObject()->setProperty("loopAB",true);ribbon.receive(fixture);
+        check(loop->getToggleState(),"accepted A/B state visible");
+        click(*loop,"playerLoopToggle");check(messages.back().getProperty("value",{})==juce::var(false),"loop request asks inverse of accepted state");
+        juce::Slider* seek=nullptr;juce::Slider* volume=nullptr;
+        for(auto* c:content->getChildren())if(auto* slider=dynamic_cast<juce::Slider*>(c)){
+            if(slider->getTitle()=="Seek through song")seek=slider;
+            if(slider->getTitle()=="Player level before channel effects")volume=slider;
+        }
+        check(seek&&volume&&seek->isVisible()&&!volume->isVisible(),"compact seek visible; extra controls kept in Player window");
+        const auto before=messages.size();seek->onDragStart();seek->setValue(130,juce::dontSendNotification);
+        t->setProperty("generation","12");ribbon.receive(fixture);seek->onDragEnd();
+        check(messages.size()==before&&seek->getValue()==102,"stale seek does not touch a replacement track");
+        seek->onDragStart();seek->setValue(110,juce::dontSendNotification);seek->onDragEnd();
+        check(messages.size()==before+1&&messages.back().getProperty("action",{})==juce::var("playerSeek")
+               &&double(messages.back().getProperty("value",0.))==110.,"one seek after same-track release");
+        t->setProperty("crossfading",true);ribbon.receive(fixture);
+        check(!previous->isEnabled()&&!next->isEnabled()&&!seek->isEnabled()&&stop->isEnabled(),"crossfade cannot admit stale seek but leaves Stop available");
+        t->setProperty("crossfading",false);t->setProperty("state","PLAYING");ribbon.receive(fixture);
+        const auto save=[&](const char* n){
+            const auto image=ribbon.createComponentSnapshot(ribbon.getLocalBounds(),true,1.f);
+            const auto dest=juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(argv[2])).getChildFile(n);
+            check(!dest.exists()||dest.deleteFile(),"discard stale Player capture");
+            juce::FileOutputStream stream(dest);
+            check(image.isValid()&&stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(image,stream),"raster actual Player ribbon");
+        };
+        save("native-player-ribbon-728.png");
+        ribbon.setSize(515,42);
+        auto previousX=viewport->getViewPositionX();
+        static_cast<juce::Component&>(*pad).focusGained(juce::Component::focusChangedByTabKey);
+        check(viewport->getViewPositionX()>previousX&&viewport->getViewArea().contains(pad->getBounds()),"narrow Player focus reveals SoundPad");
+        click(*open,"nativeAuxPlayer");click(*pad,"nativeAuxSoundPad");
+        ribbon.setSize(1880,42);check(queue->isVisible()&&add->isVisible()&&volume->isVisible(),"desktop exposes full ribbon controls");
+        click(*queue,"nativeAuxPlayerQueue");click(*add,"playerAdd");volume->setValue(65,juce::sendNotificationSync);
+        check(messages.back().getProperty("action",{})==juce::var("playerVolume"),"volume uses canonical pre-FX command");
+        save("native-player-ribbon-1880.png");
+        const auto sent=messages.size();seek->onDragStart();ribbon.setActive(false);seek->onDragEnd();
+        check(sent==messages.size(),"leaving Player cancels seek and dispatches nothing");
+        return 0;
+    }
     if(argc>2 && juce::String::fromUTF8(argv[1])=="--compact-host"){
         juce::Component compatibility;
         int dispatched=0,stops=0;

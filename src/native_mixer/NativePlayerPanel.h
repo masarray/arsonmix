@@ -167,6 +167,7 @@ public:
         if(onCompactChanged)onCompactChanged(compact);
         if(isShowing())compactKey.grabKeyboardFocus();
     }
+    void showQueue(){view(1);}
     void receive(const juce::String& event,const juce::var& v){
         if(event=="arMixPlayerCatalogue"){catalogue=v.getProperty("rows",{});if(mode==2)refreshList();return;}
         if(event=="arMixPlayerActivity"){activity=v;repaint();return;}

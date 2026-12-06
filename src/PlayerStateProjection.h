@@ -41,6 +41,7 @@ public:
         auto obj=std::make_unique<juce::DynamicObject>();
         obj->setProperty("schema","arsonmix.player.v1");
         obj->setProperty("transport",s.transport);
+        obj->setProperty("trackCount",static_cast<int>(s.files.size()));
         obj->setProperty("selected",s.selected);
         obj->setProperty("current",s.current);
         obj->setProperty("autoNext",s.autoNext);

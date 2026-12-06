@@ -6,6 +6,7 @@
 #include "NativeLogicalIoPanel.h"
 #include "NativePanelLook.h"
 #include "NativeProjectPanel.h"
+#include "NativePlayerRibbon.h"
 #include "NativeShowPanel.h"
 #include "NativeSoundPadStrip.h"
 #include "NativeWorkflowTab.h"
@@ -141,6 +142,8 @@ public:
         maximise.onClick=[this]{if(onWindow)onWindow(WindowCommand::maximise);};
         close.onClick=[this]{if(onWindow)onWindow(WindowCommand::close);};
         addChildComponent(ribbon);
+        ribbon.addChildComponent(playerRibbon);
+        playerRibbon.dispatch=[this](juce::var q){if(nativeActive()&&dispatchFile)dispatchFile(std::move(q));};
         for(auto* b:ribbonButtons()){
             ribbon.addChildComponent(*b);b->setLookAndFeel(&panelLook);panelRibbonGlass(*b);
         }
@@ -157,8 +160,7 @@ public:
         routes.onClick=[this]{if(nativeActive())native.showWire();};
         sof.onClick=[this]{if(nativeActive())native.toggleSof();};
         plugins.onClick=[this]{if(nativeActive())native.showFxManager();};
-        player.onClick=[this]{dispatchAudioIo("nativeAuxPlayer");};
-        pads.onClick=[this]{dispatchAudioIo("nativeAuxSoundPad");};
+
         native.setAuxRibbon([this]{dispatchAudioIo("nativeAuxMidi");},[this]{dispatchAudioIo("nativeAuxSoundPad");});
         showBrowse.onClick=[this]{if(nativeActive())showLibrary.open();};
         addChildComponent(showLibrary);
@@ -254,6 +256,8 @@ public:
     }
     bool nativeActive()const{return initialized&&nativeSelected&&native.isShowing()&&native.bankShowing()&&!legacy.isShowing();}
     NativeMixerSurface& nativeSurface(){return native;}
+    bool playerRibbonActive()const{return nativeActive()&&playerRibbon.active();}
+    void receivePlayerRibbonState(const juce::var& state){playerRibbon.receive(state);}
     NativeSoundPadStrip& showSoundPad(){
         if(!soundPad){
             soundPad=std::make_unique<NativeSoundPadStrip>(native.artwork());addChildComponent(*soundPad);
@@ -341,6 +345,7 @@ public:
         project.setBounds(area.withSizeKeepingCentre(juce::jmin(420,area.getWidth()),juce::jmin(176,area.getHeight())));
         showLibrary.setBounds(area.withSizeKeepingCentre(juce::jmin(540,area.getWidth()),juce::jmin(228,area.getHeight())));
         ribbon.setBounds(area.withTrimmedRight(ribbonInset).withHeight(NativeMixerBank::workflowRibbonHeight));
+        playerRibbon.setBounds(ribbon.getLocalBounds());
         auto tools=ribbon.getLocalBounds().withTrimmedLeft(13).withTrimmedRight(12)
             .withY(mixerRibbonControlY).withHeight(mixerRibbonControlHeight);
         for(auto* button:ribbonButtons())if(button->isVisible()){
@@ -390,7 +395,8 @@ private:
         const auto tabs=workflowTabs();
         for(std::size_t n=0;n<tabs.size();++n)tabs[n]->setToggleState(n==i,juce::dontSendNotification);
         const bool show=nativeSelected;
-        player.setVisible(show&&i==1);pads.setVisible(show&&i==1);
+        const bool enteredPlayer=show&&i==1&&!playerRibbon.active();
+        playerRibbon.setActive(show&&i==1);
         plugins.setVisible(show&&i==2);
         routes.setVisible(show&&i==3);routing.setVisible(show&&i==3);
         logical.setVisible(show&&i==3);sof.setVisible(show&&i==3);
@@ -402,6 +408,7 @@ private:
         if(i!=3)native.closeRouting();
         if(i!=5)audioPanel.setVisible(false);
         refreshStatus();resized();repaint();
+        if(enteredPlayer)dispatchAudioIo("nativePlayerRibbonSubscribe");
     }
     void refreshStatus(){
         ribbon.status=noticeError&&noticeText.isNotEmpty()?noticeText:
@@ -416,7 +423,7 @@ private:
         showNative(!nativeSelected);if(onModeChanged)onModeChanged(nativeSelected);
     }
     std::array<NativeWorkflowTab*,6> workflowTabs(){return {&mixerTab,&playerTab,&fxTab,&routingTab,&scenesTab,&ioTab};}
-    std::array<juce::TextButton*,9> ribbonButtons(){return {&player,&pads,&plugins,&routes,&routing,&logical,&sof,&showBrowse,&audioIo};}
+    std::array<juce::TextButton*,7> ribbonButtons(){return {&plugins,&routes,&routing,&logical,&sof,&showBrowse,&audioIo};}
     std::array<armix::ui::MixerCaptionButton*,3> captionButtons(){return {&minimise,&maximise,&close};}
     NativePanelLook panelLook;
     juce::Component& legacy;
@@ -436,6 +443,7 @@ private:
         routingTab{"Routing",Workflow::routing},scenesTab{"Scenes",Workflow::scenes},ioTab{"Audio I/O",Workflow::audioIo};
     armix::ui::MixerCaptionButton minimise{juce::DocumentWindow::minimiseButton},maximise{juce::DocumentWindow::maximiseButton},close{juce::DocumentWindow::closeButton};
     WorkflowRibbon ribbon;
+    NativePlayerRibbon playerRibbon;
     class MenuCap final:public juce::TextButton{
     public: MenuCap():juce::TextButton("ArSonMix"){}
     private: void paintButton(juce::Graphics& g,bool over,bool)override{
@@ -445,7 +453,7 @@ private:
         g.drawText(getButtonText(),36,0,getWidth()-36,getHeight(),juce::Justification::centredLeft);
     }} file;
     juce::TextButton mode{"RETURN TO NATIVE MIXER"},stop{"!"},quickPlayer{juce::String::fromUTF8("\xe2\x99\xab")};
-    juce::TextButton player{"Open Player"},pads{"SoundPad"},plugins{"Plugin Manager"},routes{"WIRE Routes"},
+    juce::TextButton plugins{"Plugin Manager"},routes{"WIRE Routes"},
         routing{"WIRE Matrix"},logical{"Logical I/O"},sof{"SOF"},showBrowse{"Show Library"},audioIo{"Audio I/O"};
     juce::Rectangle<int> statusBounds;
     std::size_t currentWorkflow=0;
