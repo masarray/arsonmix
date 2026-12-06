@@ -11,7 +11,7 @@
 
 namespace armix::builtin_fx {
 namespace multiband_v41 {
-using namespace multiband;
+using Param=multiband::Param;
 using R=juce::Rectangle<int>;
 using C=juce::Colour;
 inline C colour(unsigned rgb){return C(0xff000000u|rgb);}
@@ -40,17 +40,22 @@ public:
               colour(active?0x253a43:0x20292e).darker(down?.20f:0.f),4.f);
         if(b.hasKeyboardFocus(false)){g.setColour(colour(0xa6b7c0));g.drawRoundedRectangle(b.getLocalBounds().toFloat().reduced(1),4,1);}
     }
-    void drawLinearSlider(juce::Graphics& g,int x,int y,int w,int h,float,float,float,
+    juce::Slider::SliderLayout getSliderLayout(juce::Slider& slider) override {
+        // Canonical travel for JUCE mouse/value mapping and the rendered cap.
+        const int mode=int(slider.getProperties().getWithDefault("mode",0));
+        juce::Slider::SliderLayout result{};
+        result.sliderBounds=slider.getLocalBounds().reduced(0,mode==1?19:mode==2?6:13);
+        return result;
+    }
+    void drawLinearSlider(juce::Graphics& g,int x,int y,int w,int h,float pos,float,float,
                           juce::Slider::SliderStyle,juce::Slider& slider) override {
         const int mode=int(slider.getProperties().getWithDefault("mode",0));
         const float mid=float(x)+float(w)*.5f;
-        const float pad=mode==1?19.f:mode==2?0.f:13.f;
-        const float pos=float(y)+pad+(1.f-float(slider.getValue()))*std::max(1.f,float(h)-2.f*pad);
         const auto tint= C(static_cast<juce::uint32>(int(slider.getProperties().getWithDefault("tint",int(0xffe8a7c6u)))));
         if(mode==2){
             g.setColour(tint);g.fillRect(mid-2,pos-.75f,23.f,1.5f);g.fillEllipse(mid-6,pos-5.5f,11.f,11.f);
         }else{
-            const juce::Rectangle<float> r(mid-5,float(y)+1,10,float(h)-2);
+            const juce::Rectangle<float> r(mid-5,float(y)-3,10,float(h)+6);
             g.setGradientFill(juce::ColourGradient(colour(0x20282b),r.getX(),r.getY(),colour(0x919b9d),r.getRight(),r.getY(),false));
             g.fillRoundedRectangle(r,4.f);
             g.setColour(colour(0x080e11));g.fillRoundedRectangle(r.reduced(2,2),3.f);
@@ -77,8 +82,8 @@ public:
     void mouseUp(const juce::MouseEvent& e) override {if(moving_){moving_=false;if(end)end();}else juce::Label::mouseUp(e);}
 private:int dy_=0;bool moving_=false;
 };
-inline double value(const Band& b,Param p,bool limiter){
-    const auto& s=limiter?b.limiter:b.compressor;
+inline double value(const multiband::Band& b,Param p,bool useLimiter){
+    const auto& s=useLimiter?b.limiter:b.compressor;
     switch(p){
         case Param::threshold:return s.threshold;case Param::ratio:return s.ratio;case Param::range:return s.range;
         case Param::attack:return s.attackMs;case Param::release:return s.releaseMs;case Param::knee:return s.knee;
@@ -172,7 +177,11 @@ public:
         for(std::size_t i=0;i<5;++i)display_[i].setComponentID("multiband.display."+juce::String(int(i)));
         for(std::size_t i=0;i<4;++i)bandBypass_[i].setComponentID("multiband.bandBypass."+juce::String(int(i)));
         for(std::size_t i=0;i<4;++i){band_[i].setComponentID("multiband.band."+juce::String(int(i)));solo_[i].setComponentID("multiband.solo."+juce::String(int(i)));}
-        for(std::size_t i=0;i<6;++i)sliders_[i].setComponentID("multiband.slider."+juce::String(int(i)));
+        for(std::size_t i=0;i<6;++i){sliders_[i].setComponentID("multiband.slider."+juce::String(int(i)));values_[i].setComponentID("multiband.value."+juce::String(int(i)));}
+        for(std::size_t i=0;i<2;++i)trim_[i].setComponentID("multiband.trim."+juce::String(int(i)));
+        for(std::size_t i=0;i<3;++i)cross_[i].setComponentID("multiband.cross."+juce::String(int(i)));
+        mixValue_.setComponentID("multiband.mix");knee_.setComponentID("multiband.knee");stereoLink_.setComponentID("multiband.stereoLink");
+        next_.setComponentID("multiband.preset.next");prev_.setComponentID("multiband.preset.prev");
         layout();refresh();startTimerHz(10);
     }
     ~MultibandV41Editor() override {stopTimer();p_.setAnalyzerVisible(false);auto s=p_.requested();if(s.soloMask){s.soloMask=0;p_.submit(s);}setLookAndFeel(nullptr);}
@@ -245,7 +254,7 @@ private:
     void init(Button& b,juce::String label,std::function<void()> fn){addAndMakeVisible(b);b.setButtonText(label);b.setColour(Button::textColourOffId,multiband_v41::colour(0xb7c3c8));b.setColour(Button::textColourOnId,multiband_v41::colour(0xa7e1d4));b.onClick=std::move(fn);}
     static void unavailable(Button& b,const char* why){b.setEnabled(false);b.setTooltip(why);}
     void initNumber(Number& n){addAndMakeVisible(n);n.setFont(juce::Font(juce::FontOptions(14.f)));n.setJustificationType(juce::Justification::centred);n.setColour(juce::Label::textColourId,multiband_v41::colour(0xe8eded));n.setEditable(false,true,false);n.start=[this]{beginGesture();};n.end=[this]{endGesture();};}
-    void initSlider(juce::Slider& s,int mode){addAndMakeVisible(s);s.setSliderStyle(juce::Slider::LinearVertical);s.setTextBoxStyle(juce::Slider::NoTextBox,false,0,0);s.setRange(0.,1.,.0001);s.setSliderSnapsToMousePosition(false);s.setScrollWheelEnabled(false);s.setMouseDragSensitivity(150);s.getProperties().set("mode",mode);s.setWantsKeyboardFocus(true);s.onDragStart=[this]{beginGesture();};s.onDragEnd=[this]{endGesture();};}
+    void initSlider(juce::Slider& s,int mode){s.getProperties().set("mode",mode);addAndMakeVisible(s);s.setSliderStyle(juce::Slider::LinearVertical);s.setTextBoxStyle(juce::Slider::NoTextBox,false,0,0);s.setRange(0.,1.,.0001);s.setSliderSnapsToMousePosition(false);s.setScrollWheelEnabled(false);s.setMouseDragSensitivity(150);s.setWantsKeyboardFocus(true);s.onDragStart=[this]{beginGesture();};s.onDragEnd=[this]{endGesture();};}
     void place(juce::Component& c,R r,bool visible=true){c.setBounds(r);c.setVisible(visible);}
     void layout(){
         const bool all=vm_.editor()==Editor::allBands,ex=vm_.editor()==Editor::expert,lim=limiter(),normal=!all&&!ex;
@@ -258,7 +267,7 @@ private:
             for(std::size_t j=0;j<3;++j)place(quick_[i*3+j],{qx+74,332+32*int(j),116,25},all);}
         place(all_,{740,241,94,19});place(link_,{740,264,94,20});place(clearSolo_,{818,12,94,24},settings_.soloMask!=0);
         place(stage_,{lim?458:390,307,lim?75:69,23},normal);place(back_,{713,307,116,23},ex||lim);
-        place(threshold_,{143,329,30,137},!all);place(thresholdValue_,{29,345,102,30},!all);place(reset_,{29,451,100,15},!all);
+        place(threshold_,{136,323,44,149},!all);place(thresholdValue_,{29,345,102,30},!all);place(reset_,{29,451,100,15},!all);
         for(std::size_t i=0;i<6;++i){const int center=lim?317+116*int(i):310+94*int(i);const bool show=normal&&(!lim||i<5);
             place(sliders_[i],{center-13,334,26,94},show);place(values_[i],{center-44,441,88,21},show);}
         place(knee_,{270,360,132,28},ex);place(exDetector_,{412,360,132,28},ex);place(stereoLink_,{554,360,132,28},ex);place(exRelease_,{696,421,132,28},ex);

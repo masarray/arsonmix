@@ -98,6 +98,7 @@ jobs:
               $hashes[$name]=(Get-FileHash -LiteralPath "$($evidence.FullName)/$name" -Algorithm SHA256).Hash.ToLowerInvariant()
             }
             Copy-Item -LiteralPath "$proof/report.txt" -Destination $evidence.FullName
+            foreach ($name in @('audition-dry.wav','audition-wet.wav','audition.txt')) { Copy-Item -LiteralPath "$proof/$name" -Destination $evidence.FullName }
             $manifest | Add-Member -NotePropertyName multibandNativeSmoke -NotePropertyValue ([ordered]@{source=$env:GITHUB_SHA;status='OFFLINE_NATIVE_SMOKE_PASS';snapshots=$hashes}) -Force
           }
           $av=(git -C av-source rev-parse HEAD).Trim()
@@ -140,6 +141,7 @@ jobs:
           $info.EnvironmentVariables['ARSONMIX_PORTABLE_SUPERVISED']='1'
           $info.EnvironmentVariables['APPDATA']=$roaming
           $info.EnvironmentVariables['LOCALAPPDATA']=$local
+          if ($env:FIELD_PREVIEW -ceq 'true') { $info.EnvironmentVariables['ARSONMIX_MULTIBAND_PICKER_PROBE']='1' }
           $child=[Diagnostics.Process]::Start($info)
           if ($null -eq $child) { throw 'WEBVIEW_FIELD_GUI_NOT_STARTED' }
           try {
@@ -147,6 +149,13 @@ jobs:
             if ($child.ExitCode -ne 0 -or !(Test-Path -LiteralPath $receipt -PathType Leaf) -or
                 (Get-Content -LiteralPath $receipt -Raw).Trim() -cne 'GUI_READY_NO_AUDIO') {
               throw "WEBVIEW_FIELD_GUI_HANDSHAKE_MISSING exit=$($child.ExitCode)"
+            }
+            if ($env:FIELD_PREVIEW -ceq 'true') {
+              $picker=Join-Path $local "ArSonMix/Updates/health/$probe.multiband-picker"
+              if (!(Test-Path -LiteralPath $picker -PathType Leaf) -or (Get-Content -LiteralPath $picker -Raw).Trim() -cne "MULTIBAND_PICKER_PASS $env:GITHUB_SHA") { throw 'MULTIBAND_PACKAGED_PICKER_MISSING' }
+              Copy-Item -LiteralPath $picker -Destination dist/MultibandQualification/picker-receipt.txt
+              $manifest | Add-Member -NotePropertyName multibandPickerSmoke -NotePropertyValue 'EXACT_PACKAGED_WEBVIEW_NATIVE_CATALOG_SEARCH_PASS' -Force
+              Write-Host "MULTIBAND_PACKAGED_PICKER_PASS source=$env:GITHUB_SHA query=mult"
             }
             $manifest | Add-Member -NotePropertyName webViewStartupSmoke -NotePropertyValue 'EXACT_PACKAGED_EXE_GUI_READY_NO_AUDIO' -Force
             $manifest.nativeFxInventory.launchVerified=$true

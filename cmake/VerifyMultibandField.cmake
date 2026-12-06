@@ -23,6 +23,13 @@ foreach(state selected all-bands limiter expert history spectral-gr learn solo b
   message(STATUS "MULTIBAND_V41_NATIVE_SNAPSHOT ${state} ${digest}")
 endforeach()
 
+foreach(name audition-dry.wav audition-wet.wav audition.txt)
+  if(NOT EXISTS "${EVIDENCE}/${name}")
+    message(FATAL_ERROR "Missing Multiband audition evidence: ${name}")
+  endif()
+endforeach()
+file(READ "${EVIDENCE}/audition.txt" audition)
+message(STATUS "${audition}")
 # Compact actual native raster in the existing CI log; no extra upload lane.
 find_program(PYTHON_EXECUTABLE NAMES python python3 REQUIRED)
 execute_process(COMMAND "${PYTHON_EXECUTABLE}" -c "import base64,sys; s=base64.b64encode(open(sys.argv[1],'rb').read()).decode(); print('\\n'.join('MULTIBAND_V41_REVIEW '+s[i:i+1000] for i in range(0,len(s),1000)))" "${EVIDENCE}/selected-review.jpg" RESULT_VARIABLE reviewRc)
