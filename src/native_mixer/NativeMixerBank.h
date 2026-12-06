@@ -142,6 +142,17 @@ public:
         const bool changed=channel.id!=c.id||channel.name!=c.name||channel.source!=c.source||channel.effects!=c.effects||
             channel.pan!=c.pan||channel.inputGain!=c.inputGain||channel.wireGain!=c.wireGain||channel.role!=c.role||channel.color!=c.color||channel.icon!=c.icon||
             channel.stereo!=c.stereo||channel.rackBypassed!=c.rackBypassed||outName!=nextOut||extName!=extLabel||monitorName!=mainMonitor||chosen!=selected;
+        // Show only accepted custom wire connections; ordinary direct MAIN
+        // assignments stay in I/O and do not light the source OUT jack.
+        const auto connected=[](const EdgeView& e){return e.enabled&&(e.primary||e.sendEnabled);};
+        const bool nextWireOut=c.role!="MAIN"&&std::any_of(p.edges.begin(),p.edges.end(),[&](const auto& e){
+            return e.from==c.id&&e.to!=p.main&&connected(e);
+        });
+        const bool nextWireIn=std::any_of(p.edges.begin(),p.edges.end(),[&](const auto& e){
+            return e.to==c.id&&connected(e)&&c.role!="MAIN";
+        });
+        const bool wireFaceChanged=nextWireOut!=wireOutConnected||nextWireIn!=wireInConnected;
+        wireOutConnected=nextWireOut;wireInConnected=nextWireIn;
         const bool mainChanged=channel.role!=c.role;
         const bool rackChanged=channel.id!=c.id||channel.effects.size()!=c.effects.size();
         if(channel.id!=c.id){fxFirst=0;cancelFxPointer();}
@@ -191,6 +202,7 @@ public:
         rackPower.setFace(fxPowerFace(globalBypass,false,c.rackBypassed));
         rackPower.setToggleState(c.rackBypassed == false, juce::dontSendNotification);
         if(changed||availabilityChanged)repaint();
+        else if(wireFaceChanged)repaint(row(Row::wire));
     }
     std::function<void(std::uint64_t)> onWireMenu,onOutMenu,onInMenu,onExtMenu;
     std::function<void(std::uint64_t,std::size_t,juce::String,bool)> onFxSlot;
@@ -261,9 +273,9 @@ public:
         formatKey.setBounds(row(Row::route).withTrimmedRight(5).removeFromRight(20).withTrimmedTop(3).withHeight(20));
         fader.setBounds(row(Row::fader).withTrimmedRight(1));
         const auto effects = row(Row::effects);
-        rackPower.setVisible(fold.effects && fold.view == ProcessingView::effects && effects.getHeight() >= 30);
+        rackPower.setVisible(fold.effects && processingView() == ProcessingView::effects && effects.getHeight() >= 30);
         rackPower.setBounds(effects.reduced(7, 4).removeFromTop(24).removeFromRight(24));
-        rackAccess.setVisible(fold.effects&&fold.view==ProcessingView::effects&&effects.getHeight()>=30);
+        rackAccess.setVisible(fold.effects&&processingView()==ProcessingView::effects&&effects.getHeight()>=30);
         rackAccess.setBounds(effects.reduced(4,3).removeFromTop(27).withTrimmedRight(29).removeFromRight(30));
         syncRackScroll();
     }
@@ -292,12 +304,21 @@ public:
         }else g.drawText("I/O",route,juce::Justification::centredLeft);
         auto fx=row(Row::effects).reduced(4,3);
         auto fxHeader=fx.removeFromTop(fold.effects?27:20);
-        if(fold.view==ProcessingView::effects)art.drawRackPlate(g,fxHeader);
+        art.drawRackPlate(g,fxHeader);
         g.setColour(juce::Colour(0xffdfe3e5));
-        g.setFont(juce::FontOptions(fold.view==ProcessingView::gain?11.f:10.f,juce::Font::bold));
-        g.drawText(fold.view==ProcessingView::gain?"GAIN":"FX RACK",
-                   fxHeader.withTrimmedLeft(fold.view==ProcessingView::gain?0:3),juce::Justification::centredLeft);
-        if(fold.effects&&fold.view==ProcessingView::effects){
+        g.setFont(juce::FontOptions(processingView()==ProcessingView::gain?11.f:10.f,juce::Font::bold));
+        auto processingTitle=fxHeader.withTrimmedLeft(3);
+        if(processingView()==ProcessingView::gain&&channel.role=="INPUT"){
+            const auto badge=processingTitle.removeFromLeft(15).toFloat().withSizeKeepingCentre(10,10);
+            g.setColour(juce::Colour(0xff92aeb9));g.drawEllipse(badge,.65f);
+            g.setFont(juce::FontOptions(7.f,juce::Font::bold));g.drawText("G",badge,juce::Justification::centred);
+            g.setFont(juce::FontOptions(10.f,juce::Font::bold));
+        }
+        g.setColour(juce::Colour(0xffdfe3e5));
+        g.drawFittedText(processingView()==ProcessingView::gain?
+            (channel.role=="INPUT"?"INPUT GAIN":"WIRE GAIN"):"FX RACK",
+            processingTitle,juce::Justification::centredLeft,1,.8f);
+        if(fold.effects&&processingView()==ProcessingView::effects){
             g.setFont(juce::FontOptions(10.f));g.setColour(juce::Colour(0xffa1b2bd));
             g.drawText(juce::String(channel.effects.size())+"/8",fxHeader.withTrimmedRight(29).removeFromRight(30),juce::Justification::centredRight);
         }
@@ -305,7 +326,7 @@ public:
         if(fold.effects&&fx.getHeight()>0){
             juce::Graphics::ScopedSaveState clipped(g);
             g.reduceClipRegion(fx);
-            if(fold.view==ProcessingView::effects){
+            if(processingView()==ProcessingView::effects){
                 art.drawRackWell(g,fx);
                 auto slots=fxSlotArea();
                 for (std::size_t i=std::size_t(fxFirst);i<channel.effects.size();++i) {
@@ -335,11 +356,12 @@ public:
                     g.drawText("+ Add FX",r.withTrimmedLeft(27).withTrimmedRight(2),juce::Justification::centredLeft,true);
                 }
             }else{
+                g.setColour(juce::Colour(0x150a1015));g.fillRect(fx);
+                g.setColour(juce::Colour(0x554f565c));g.drawRect(fx,1);
                 paintGainDial(g);
             }
         }
-        auto wire=row(Row::wire);
-        for(bool outJack:{false,true}){auto pt=jack(outJack);g.setColour(juce::Colour(0xff0a2029));g.fillEllipse(pt.x-5,pt.y-5,10,10);g.setColour(accent());g.drawEllipse(pt.x-5,pt.y-5,10,10,1);}
+        paintWireTray(g);
         auto pan=row(Row::pan);auto pb=panBounds();g.setColour(juce::Colour(0xff09161c));g.fillRoundedRectangle(pb.toFloat().withSizeKeepingCentre(float(pb.getWidth()),5),2);
         float value=drag==Drag::pan?draft:channel.pan;float x=pb.getX()+(value+1)*.5f*pb.getWidth();
         g.setOpacity(1);art.drawImage(g,art.panCap(),{x-9,float(pan.getCentreY()-18+panCapOffsetY),18,36});
@@ -353,7 +375,8 @@ public:
     }
     juce::Point<float> jack(bool out)const {
         const auto b=row(Row::wire);
-        return {fold.wire?(out?21.f:float(getWidth())*.5f-6.f):float(getWidth()/2+(out?9:-9)),float(b.getY()+(fold.wire?18:15))};
+        const float x=fold.wire?float(getWidth())*(out?.135f:.46f):float(getWidth()/2+(out?9:-9));
+        return {x,float(b.getY()+(fold.wire?18:b.getHeight()/2))};
     }
     std::function<void(std::uint64_t)> onIdentity;
     void mouseDoubleClick(const juce::MouseEvent& e) override {
@@ -364,7 +387,7 @@ public:
         if(e.mods.isPopupMenu()&&fold.wire&&row(Row::wire).contains(e.getPosition())){
             if(onWireMenu)onWireMenu(channel.id);return;
         }
-        if (fold.effects && fold.view == ProcessingView::effects &&
+        if (fold.effects && processingView() == ProcessingView::effects &&
             (e.mods.isLeftButtonDown()||e.mods.isPopupMenu())) {
             auto slots = fxSlotArea();
             const auto point = e.getPosition();
@@ -403,7 +426,7 @@ public:
             drag=Drag::wire;onWireGesture(channel.id,WireGesturePhase::begin,bankPoint(e.position));return;
         }
         if(panEnabled&&row(Row::pan).contains(e.getPosition())){drag=Drag::pan;draft=channel.pan;}
-        else if(fold.effects&&fold.view==ProcessingView::gain&&(gainEnabled||wireGainEnabled)&&gainBounds().contains(e.getPosition())){
+        else if(fold.effects&&processingView()==ProcessingView::gain&&(gainEnabled||wireGainEnabled)&&gainBounds().contains(e.getPosition())){
             drag=Drag::gain;draft=float(gainEnabled?channel.inputGain.value_or(0):channel.wireGain.value_or(0));
         }
         start=draft;origin=e.position;latched=false;armed=false;
@@ -489,7 +512,46 @@ private:
     bool fxPowerAvailable = false, fxAddAvailable = false, fxRemoveAvailable = false;
     std::optional<bool> globalBypass;
     ChannelView channel;juce::String outName,extName,monitorName;Layout layout;FoldState fold;
-    bool pflRequested=false;
+    bool pflRequested=false,wireOutConnected=false,wireInConnected=false;
+    ProcessingView processingView()const noexcept{
+        // WebView switches input strips to GAIN but keeps MAIN FX accessible.
+        return channel.role=="MAIN"?ProcessingView::effects:fold.view;
+    }
+    void paintWireTray(juce::Graphics& g)const{
+        const auto rowBounds=row(Row::wire).withTrimmedRight(1);
+        const auto tray=rowBounds.withHeight(std::min(37,rowBounds.getHeight())).toFloat();
+        if(tray.isEmpty())return;
+        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff3c4043),tray.getTopLeft(),
+            juce::Colour(0xff282d30),tray.getBottomLeft(),false));
+        g.fillRect(tray);
+        g.setColour(juce::Colour(0xff171c20));
+        g.drawHorizontalLine(int(tray.getBottom())-1,tray.getX(),tray.getRight());
+        const auto drawLabel=[&g](juce::Point<float> p,const char* text){
+            g.setColour(juce::Colour(0xffa2b3bc));g.setFont(juce::FontOptions(8.f,juce::Font::bold));
+            g.drawText(text,juce::Rectangle<float>(p.x,p.y-6.f,21.f,12.f),juce::Justification::centredLeft,true);
+        };
+        const auto out=jack(true),in=jack(false);
+        auto disk=[&g](juce::Point<float> centre,float radius,juce::Colour tint){
+            const auto b=juce::Rectangle<float>(radius*2,radius*2).withCentre(centre);
+            g.setColour(juce::Colour(0x70080d11));g.fillEllipse(b.translated(0,1.f));
+            g.setColour(juce::Colour(0xff15252d));g.fillEllipse(b);
+            g.setColour(tint);g.drawEllipse(b.reduced(.4f),1.f);
+            g.setColour(tint.withAlpha(.54f));g.fillEllipse(b.reduced(radius*.68f));
+        };
+        if(!fold.wire){
+            disk(out,3.f,juce::Colour(0xff546973));disk(in,4.5f,juce::Colour(0xff4a6877));return;
+        }
+        disk(out,5.f,juce::Colour(wireOutConnected?0xff45b8dc:0xff59727e));
+        disk(in,12.f,wireInConnected?accent():juce::Colour(0xff4a6877));
+        const juce::Point<float> level(float(getWidth())*.76f,in.y);
+        const auto tint=wireInConnected?accent():juce::Colour(0xff52606a);
+        g.setColour(tint);g.fillEllipse(juce::Rectangle<float>(17.f,17.f).withCentre(level));
+        g.setColour(juce::Colour(0xff242b30));g.drawLine(level.x,level.y,level.x+4.f,level.y-4.f,1.5f);
+        if(getWidth()>=116){
+            drawLabel(out.translated(8,0),"OUT");drawLabel(in.translated(14,0),"IN");
+            drawLabel(level.translated(11,0),"LVL");
+        }
+    }
     bool chosen=false,panEnabled=false,gainEnabled=false,wireGainEnabled=false,armed=false,latched=false;
     juce::Point<float> origin;float start=0,draft=0;
     static constexpr int rackScrollLane=12;
@@ -497,7 +559,7 @@ private:
     int rackRowCount()const{return int(channel.effects.size())+(channel.effects.size()<8?1:0);}
     int rackCapacity()const{return std::max(0,(fxContentArea().getHeight()+fxRowGap)/fxPitch);}
     int rackScrollMax()const{return std::max(0,rackRowCount()-std::max(1,rackCapacity()));}
-    bool rackOverflow()const{return fold.effects&&fold.view==ProcessingView::effects&&rackCapacity()>0&&rackScrollMax()>0;}
+    bool rackOverflow()const{return fold.effects&&processingView()==ProcessingView::effects&&rackCapacity()>0&&rackScrollMax()>0;}
     juce::Rectangle<int> fxSlotArea()const{
         return fxContentArea().withTrimmedRight(rackOverflow()?rackScrollLane+2:0);
     }
@@ -519,8 +581,12 @@ private:
         if(next!=fxFirst){fxFirst=next;repaint(row(Row::effects));}
     }
     juce::Rectangle<int> panBounds()const{return row(Row::pan).reduced(32,5);}
-    juce::Rectangle<int> gainBounds()const{return row(Row::effects).withTrimmedTop(25).withSizeKeepingCentre(58,58);}
-    juce::Rectangle<int> gainLcd()const{auto b=gainBounds();return {getWidth()/2-42,b.getBottom()+5,84,25};}
+    juce::Rectangle<int> gainBounds()const{
+        const auto body=row(Row::effects).withTrimmedTop(29);
+        const int centre=body.getY()+juce::roundToInt(body.getHeight()*.39f);
+        return {getWidth()/2-29,centre-29,58,58};
+    }
+    juce::Rectangle<int> gainLcd()const{auto b=gainBounds();return {getWidth()/2-42,b.getBottom()+6,84,24};}
     void paintGainDial(juce::Graphics& g) const {
         const auto accepted = channel.inputGain ? channel.inputGain : channel.wireGain;
         const auto dial = gainBounds().toFloat();
