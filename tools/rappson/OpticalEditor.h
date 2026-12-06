@@ -8,13 +8,9 @@
 #include "MeterMailbox.h"
 #include "PitchDisplay.h"
 #include "HostChrome.h"
+#include "../../src/ArSonFloatingCloseButton.h"
 #if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
-#include "../../src/ArSonWindowChrome.h"
 #include "NativeSmartCore.h"
-#else
-#define ARMIX_CAPTION_BUTTON_ONLY
-#include "../../src/ArSonWindowChrome.h"
-#undef ARMIX_CAPTION_BUTTON_ONLY
 #endif
 #include "dsp/NoteDecision.h"
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -444,9 +440,8 @@ public:
         if(nativePower_)nativePower_->setEnabled(false);
 #endif
         if(smart_){
-            auto close=std::make_unique<armix::ui::MixerCaptionButton>(DocumentWindow::closeButton);
+            auto close=std::make_unique<armix::ui::FloatingCloseButton>("Close RappSon Smart editor");
             closeButton_=close.get();closeButton_->setComponentID("smart.window.close");
-            closeButton_->setTitle("Close RappSon Smart editor");
             closeButton_->onClick=[this]{
                 if(native_){
                     if(auto* window=findParentComponentOfClass<DocumentWindow>()){
@@ -455,7 +450,9 @@ public:
                     }
                 }else hostChrome::requestClose(*this);
             };
-            canvas.addChildComponent(*closeButton_);placements.push_back({closeButton_,{818,5,34,32}});
+            constexpr int closeSize=armix::ui::FloatingCloseButton::extent;
+            canvas.addChildComponent(*closeButton_);
+            placements.push_back({closeButton_,{835-closeSize/2,21-closeSize/2,closeSize,closeSize}});
             owned.push_back(std::move(close));
         }
         label("RETUNE SPEED",16,90,168,true);label("HUMANIZE",676,90,168,true);

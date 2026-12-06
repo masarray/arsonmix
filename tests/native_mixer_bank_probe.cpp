@@ -49,6 +49,10 @@ int runBankProbe(int argc,char** argv){
                     check(vk==0x76&&modifiers==6&&!remove,"Save submits the same Ctrl+Shift+F7 chord for each FX");
                     ++saves;return juce::String{};
                 });
+            auto* shortcutX=dynamic_cast<armix::ui::FloatingCloseButton*>(editor.findChildWithID("fx.shortcut.close"));
+            check(shortcutX&&shortcutX->getWidth()==24&&shortcutX->getHeight()==24&&shortcutX->getWantsKeyboardFocus(),
+                  "FX shortcut popup uses the shared keyboard-reachable 24px Close");
+            shortcutX->onClick();check(saves==insert,"shortcut Close submits no setting");
             juce::TextButton* save=nullptr;
             for(auto* child:editor.getChildren())
                 if(auto* button=dynamic_cast<juce::TextButton*>(child);button&&button->getButtonText()=="Save")save=button;

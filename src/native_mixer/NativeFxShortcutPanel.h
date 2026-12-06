@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "NativePanelLook.h"
+#include "../ArSonFloatingCloseButton.h"
 
 namespace armix::native_mixer {
 // A selector (not a global key capture) cannot accidentally invoke an
@@ -36,19 +37,23 @@ public:
         modifiers={&alt,&ctrl,&shift,&win};
         for(std::size_t i=0;i<modifiers.size();++i)
             modifiers[i]->setToggleState((currentModifiers&(1<<i))!=0,juce::dontSendNotification);
-        for(auto* c:std::initializer_list<juce::Component*>{&heading,&key,&alt,&ctrl,&shift,&win,&feedback,&save,&remove,&cancel})
+        for(auto* c:std::initializer_list<juce::Component*>{&heading,&key,&alt,&ctrl,&shift,&win,&feedback,&save,&remove,&cancel,&close})
             addAndMakeVisible(*c);
         save.setEnabled(key.getSelectedId()!=0);remove.setVisible(currentKey!=0);
         key.onChange=[this]{save.setEnabled(key.getSelectedId()!=0);};
         save.onClick=[this]{submit(false);};
         remove.onClick=[this]{submit(true);};
-        cancel.onClick=[this]{dismiss();};
+        cancel.onClick=close.onClick=[this]{dismiss();};
+        close.setComponentID("fx.shortcut.close");
         setSize(434,164);
     }
     ~NativeFxShortcutPanel()override{setLookAndFeel(nullptr);}
     void resized()override{
         auto area=getLocalBounds().reduced(12,8);
-        heading.setBounds(area.removeFromTop(25));key.setBounds(area.removeFromTop(26));
+        auto header=area.removeFromTop(25);
+        constexpr int size=armix::ui::FloatingCloseButton::extent;
+        close.setBounds(header.removeFromRight(size).withSizeKeepingCentre(size,size));
+        heading.setBounds(header.withTrimmedRight(6));key.setBounds(area.removeFromTop(26));
         auto row=area.removeFromTop(28);
         for(auto* button:modifiers)button->setBounds(row.removeFromLeft(79));
         feedback.setBounds(area.removeFromTop(29));
@@ -75,6 +80,7 @@ private:
     juce::ToggleButton alt{"Alt"},ctrl{"Ctrl"},shift{"Shift"},win{"Win"};
     std::array<juce::ToggleButton*,4> modifiers{};
     juce::TextButton save{"Save"},remove{"Remove"},cancel{"Cancel"};
+    armix::ui::FloatingCloseButton close{"Close FX shortcut"};
     Commit apply;
 };
 }

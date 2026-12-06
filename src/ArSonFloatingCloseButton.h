@@ -34,10 +34,13 @@ public:
         g.drawRoundedRectangle(face.reduced(.5f),3.5f,1.f);
         g.setColour(juce::Colour(pressed?0x904c0c17u:0x22ffffffu));
         g.drawHorizontalLine(1,4.f,face.getRight()-4.f);
-        // Insets keep native focus visible even in clipped faceplates.
+        // A diffuse local light keeps keyboard focus visible even when a
+        // faceplate clips the control, without outlining or moving the X.
         if(enabled&&hasKeyboardFocus(false)){
-            g.setColour(juce::Colour(0xffa2dce9u));
-            g.drawRoundedRectangle(face.reduced(2.f),2.f,1.f);
+            const auto c=face.getCentre();
+            g.setGradientFill(juce::ColourGradient(juce::Colour(0xd0a2dce9u),c.x,c.y,
+                juce::Colour(0x00a2dce9u),c.x+face.getWidth()*.49f,c.y,true));
+            g.fillRoundedRectangle(face.reduced(1.f),3.f);
         }
         g.setColour(juce::Colour(0xfff4f8fau));
         g.fillPath(icon_,juce::AffineTransform::scale(iconExtent/24.f)
