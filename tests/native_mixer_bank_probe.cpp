@@ -848,6 +848,10 @@ int runBankProbe(int argc,char** argv){
         check(scan->isEnabled()&&manager.ready(),"accepted completion leaves manager available");
         if(argc>1){
             const auto raster=manager.createComponentSnapshot(manager.getLocalBounds());
+            check(raster.isValid()&&raster.getPixelAt(600,8).getBlue()>raster.getPixelAt(600,37).getBlue()+12,
+                  "Plugin Manager caption has Figma optical relief, not stock titlebar");
+            check(manager.getCloseButton()&&manager.getCloseButton()->getBounds().getCentreX()>1000,
+                  "Plugin Manager keeps shared reachable Close button");
             const auto file=juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(argv[1])).getSiblingFile("native-plugin-manager.png");
             check(!file.exists()||file.deleteFile(),"remove stale Plugin Manager raster");
             juce::FileOutputStream stream(file);

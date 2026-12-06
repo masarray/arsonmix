@@ -53,7 +53,7 @@ private:
 namespace armix::ui {
 // Use a JUCE-owned caption button, not an overlay on an OS close button.
 // JUCE still owns window-drag, keyboard shortcuts and Close dispatch.
-class FloatingCaptionLookAndFeel final : public juce::LookAndFeel_V4 {
+class FloatingCaptionLookAndFeel : public juce::LookAndFeel_V4 {
 public:
     juce::Button* createDocumentWindowButton(int kind) override {
         if(kind==juce::DocumentWindow::closeButton)return new FloatingCloseButton;

@@ -108,7 +108,7 @@ private:
     juce::TextEditor search;juce::ComboBox kind;juce::ListBox list;
     armix::ui::FloatingCloseButton captionClose{"Close FX catalog"};
     NativePanelLook actionLook;
-    juce::TextButton add{"Add"},cancel{"Cancel"},managerButton{"Manage VST3…"};
+    juce::TextButton add{"Add"},cancel{"Cancel"},managerButton{"Manage VST3..."};
     bool scanningNow=false,submitted=false;
     int getNumRows() override{return int(filtered.size());}
     void paintListBoxItem(int row,juce::Graphics& g,int width,int height,bool selected) override{

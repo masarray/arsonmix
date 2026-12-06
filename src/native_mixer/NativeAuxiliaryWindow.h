@@ -35,7 +35,25 @@ public:
 protected:
     int getDesktopWindowStyleFlags()const override{return juce::DocumentWindow::getDesktopWindowStyleFlags()&~juce::ComponentPeer::windowAppearsOnTaskbar;}
 private:
-    armix::ui::FloatingCaptionLookAndFeel caption;
+    class CaptionLook final:public armix::ui::FloatingCaptionLookAndFeel{
+        void drawDocumentWindowTitleBar(juce::DocumentWindow& window,juce::Graphics& g,int w,int h,
+            int titleX,int titleW,const juce::Image* icon,bool left)override{
+            if constexpr(requires {Panel::auxiliaryCaptionSubtitle;}){
+                juce::ColourGradient face(juce::Colour(0xff404a52),0,0,
+                    juce::Colour(0xff151c22),0,float(h),false);
+                face.addColour(.27,juce::Colour(0xff303941));
+                face.addColour(.68,juce::Colour(0xff20282f));
+                g.setGradientFill(face);g.fillRect(0,0,w,h);
+                g.setColour(juce::Colour(0x38adc4cf));g.drawHorizontalLine(0,0,float(w));
+                g.setColour(juce::Colour(0x98080e12));g.drawHorizontalLine(h-1,0,float(w));
+                const int x=juce::jmax(12,titleX),span=juce::jmax(0,juce::jmin(w-44-x,titleW));
+                g.setFont(juce::FontOptions(14.f,juce::Font::bold));g.setColour(juce::Colour(0xffe1ebef));
+                g.drawFittedText(window.getName(),{x,5,span,20},juce::Justification::centredLeft,1,.8f);
+                g.setFont(juce::FontOptions(11.f));g.setColour(juce::Colour(0xffa5bfcc));
+                g.drawFittedText(Panel::auxiliaryCaptionSubtitle,{x,24,span,15},juce::Justification::centredLeft,1,.8f);
+            }else armix::ui::FloatingCaptionLookAndFeel::drawDocumentWindowTitleBar(window,g,w,h,titleX,titleW,icon,left);
+        }
+    } caption;
     juce::Component& mixer;bool presented=false;
 };
 }

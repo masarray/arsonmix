@@ -9,6 +9,7 @@ namespace armix::native_mixer {
 class NativeFxManager final:public juce::Component,private juce::ListBoxModel,private juce::Timer,private juce::FocusChangeListener {
 public:
     static constexpr int auxiliaryTitleHeight=46;
+    static constexpr const char* auxiliaryCaptionSubtitle="VST3 catalog / Built-in effects";
     explicit NativeFxManager(const HardwareArtwork& artwork):art(artwork){
         setLookAndFeel(&look);setOpaque(true);
         for(auto* b:{&importFx,&scan,&addFolder,&updateFolder,&favorite,&reload}){
@@ -20,7 +21,7 @@ public:
         scan.setComponentID("fx.manager.scan");
         favorite.setComponentID("fx.manager.favorite");
         search.setName("Find effects");search.setInputRestrictions(120);
-        search.setTextToShowWhenEmpty("Search effects or vendor…",juce::Colour(0xffa6bcc5));
+        search.setTextToShowWhenEmpty("Search effects or vendor...   F8",juce::Colour(0xffa6bcc5));
         search.onTextChange=[this]{filter();};
         view.addItem("Available",1);view.addItem("Favorites",2);view.addItem("Built-in",3);view.addItem("VST3",4);
         view.setSelectedId(1,juce::dontSendNotification);
@@ -31,8 +32,8 @@ public:
         list.setName("Effect inventory");list.setRowHeight(28);list.setModel(this);
         list.setColour(juce::ListBox::backgroundColourId,juce::Colours::transparentBlack);
         importFx.onClick=[this]{
-            auto menu=makeMixerSvgMenu();menu.addItem(1,"Copy VST3 file into Studio…");menu.addItem(2,"Copy VST3 bundle into Studio…");
-            menu.addItem(3,"Reference VST3 file in place…");menu.addItem(4,"Reference VST3 bundle in place…");
+            auto menu=makeMixerSvgMenu();menu.addItem(1,"Copy VST3 file into Studio...");menu.addItem(2,"Copy VST3 bundle into Studio...");
+            menu.addItem(3,"Reference VST3 file in place...");menu.addItem(4,"Reference VST3 bundle in place...");
             menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&importFx),[safe=juce::Component::SafePointer<NativeFxManager>(this)](int choice){
                 if(!safe||!safe->isShowing()||choice<1||choice>4)return;
                 static constexpr const char* actions[]{"importVst3","importVst3Bundle","importVst3InPlace","importVst3BundleInPlace"};
@@ -97,7 +98,7 @@ public:
             paths.setSelectedId(selectedId,juce::dontSendNotification);
         }
         busy=nextBusy;message=snapshot.getProperty("message",{}).toString();
-        status.setText(busy?"Scanning VST3…  "+message:message,juce::dontSendNotification);
+        status.setText(busy?"Scanning VST3...  "+message:message,juce::dontSendNotification);
         if(busy&&isShowing()){if(!isTimerRunning())startTimer(1250);}else stopTimer();
         syncButtons();
     }
@@ -139,7 +140,7 @@ public:
 private:
     struct Folder{juce::String path;bool custom,enabled,available;bool operator==(const Folder&)const=default;};
     const HardwareArtwork& art;NativePanelLook look;
-    juce::TextButton importFx{"Import…"},scan{"Scan VST3"},addFolder{"Add folder…"},updateFolder{"Folder state"},favorite{"Favorite"},reload{"Refresh"};
+    juce::TextButton importFx{"Import..."},scan{"Scan VST3"},addFolder{"Add folder..."},updateFolder{"Folder state"},favorite{"Favorite"},reload{"Refresh"};
     juce::TextEditor search;juce::ComboBox category,view,paths;juce::Label status;juce::ListBox list;
     juce::Rectangle<int> library,inventory,heading;
     std::vector<FxCatalogChoice> rows;std::vector<Folder> folders;std::vector<std::size_t> visible;
@@ -207,7 +208,10 @@ private:
     void paintListBoxItem(int i,juce::Graphics& g,int w,int h,bool selectedRow)override{
         const auto* fx=item(i);if(!fx)return;
         const auto cell=juce::Rectangle<int>{0,1,w,h-3};
-        g.setColour(juce::Colour(selectedRow?0xff2c4853:0xff25343b));g.fillRoundedRectangle(cell.toFloat(),4.f);
+        const auto plate=cell.toFloat();
+        juce::ColourGradient face(juce::Colour(selectedRow?0xff355561:0xff28323a),0,plate.getY(),
+            juce::Colour(selectedRow?0xff263f48:0xff1f282e),0,plate.getBottom(),false);
+        g.setGradientFill(face);g.fillRoundedRectangle(plate,4.f);
         g.setFont(juce::FontOptions(11.f));g.setColour(juce::Colour(0xffd7e7ec));
         const std::array<juce::String,5> values{fx->name,fx->vendor.isNotEmpty()?fx->vendor:fx->builtin?"ArSonMix":"-",
             fx->category,fx->builtin?"Built-in":"VST3",fx->favorite?"Favorite":busy&&!fx->builtin?"Updating":"Listed"};
