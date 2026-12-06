@@ -111,6 +111,54 @@ int runBankProbe(int argc,char** argv){
             "reset requires explicit offline reset eligibility");
     }
     {
+        HardwareArtwork art;NativeShowPanel panel(art);panel.setSize(540,228);
+        juce::var dispatched;
+        int sends=0;
+        panel.dispatch=[&](juce::var req){dispatched=std::move(req);++sends;};
+        panel.observe(juce::JSON::parse(R"({"nativeShowBusy":false,"nativeShowOutputsDisarmed":false})"));
+        panel.open();
+        check(sends==1&&dispatched.getProperty("action",{})==juce::var("routingDryShowList"),"native Show open reads real library");
+        const auto click=[&](const char* id){
+            auto* b=dynamic_cast<juce::Button*>(panel.findChildWithID(id));
+            check(b&&panel.getLocalBounds().contains(b->getBounds()),"native Show action inside panel");
+            b->onClick();return b;
+        };
+        auto list=juce::JSON::parse(R"({"ok":true,"requestId":"foreign","items":[
+            {"id":"11223344-1234-4abc-8123-010203040506","name":"Ready"},
+            {"id":"22334455-1234-4abc-8123-010203040506","name":"Recovery","needsRecovery":true,"hasPrevious":true},
+            {"id":"bogus","name":"Invalid"}]})");
+        check(!panel.receive("arMixNativeShowListAck",list),"foreign Show receipt ignored");
+        const auto ack=[&](const char* event,juce::var data){
+            data.getDynamicObject()->setProperty("requestId",dispatched.getProperty("requestId",{}));
+            return panel.receive(event,data);
+        };
+        check(ack("arMixNativeShowListAck",list),"correlated list accepted");
+        auto* rows=dynamic_cast<juce::ComboBox*>(panel.findChildWithID("show.choices"));
+        check(rows&&rows->getNumItems()==2,"Show rows are bounded and require valid UUID");
+        rows->setSelectedId(1,juce::dontSendNotification);rows->onChange();
+        click("show.recall");click("show.save");
+        check(sends==1,"armed physical outputs prevent native save or recall");
+        panel.observe(juce::JSON::parse(R"({"nativeShowBusy":false,"nativeShowOutputsDisarmed":true})"));
+        click("show.version");
+        check(sends==2&&dispatched.getProperty("action",{})==juce::var("routingDryShowSave")&&
+            dispatched.getProperty("value",{})==juce::var("11223344-1234-4abc-8123-010203040506"),
+            "new version uses the canonical UUID and existing dispatcher");
+        click("show.close");check(sends==2&&!panel.isVisible(),"close neither cancels nor repeats the worker");
+        check(!ack("arMixNativeShowRecallAck",juce::JSON::parse(R"({"ok":true})"))&&
+            ack("arMixNativeShowSaveAck",juce::JSON::parse(R"({"ok":true})")),"hidden pane accepts only the matching worker receipt");
+        panel.open();click("show.recall");check(sends==2,"after save, refresh before using old inventory");
+        click("show.browse");check(ack("arMixNativeShowListAck",list),"refresh lists current versions");
+        rows->setSelectedId(2,juce::dontSendNotification);rows->onChange();
+        click("show.recall");check(sends==3,"damaged Show cannot recall");
+        click("show.recover");check(sends==4&&dispatched.getProperty("action",{})==juce::var("routingDryShowRecover"),"Recover requests disk repair only");
+        check(ack("arMixNativeShowRecoverAck",juce::JSON::parse(R"({"ok":true})"))&&sends==4,"recovery ACK never recalls or arms output");
+        click("show.browse");check(ack("arMixNativeShowListAck",list),"explicit refresh after recovery");
+        rows->setSelectedId(1,juce::dontSendNotification);rows->onChange();click("show.recall");
+        check(sends==6&&dispatched.getProperty("action",{})==juce::var("routingDryShowRecall")&&
+            ack("arMixNativeShowRecallAck",juce::JSON::parse(R"({"ok":true})"))&&sends==6,"only explicit recall dispatches recall");
+        check(panel.createComponentSnapshot(panel.getLocalBounds()).isValid(),"native Show panel raster");
+    }
+    {
         using armix::ui::FloatingCloseButton;
         class CaptionProbe final : public juce::DocumentWindow {
         public:

@@ -6,6 +6,7 @@
 #include "NativeLogicalIoPanel.h"
 #include "NativePanelLook.h"
 #include "NativeProjectPanel.h"
+#include "NativeShowPanel.h"
 #include "NativeSoundPadStrip.h"
 #include "NativeWorkflowTab.h"
 // The isolated raster target has no application version/titlebar.
@@ -59,7 +60,8 @@ public:
         viewportBankCapacity=capacity;
         if(bounds==getBounds())layoutViewport();else setBounds(bounds);
     }
-    void snapshot(const juce::var& s){if(isShowing()){bank.acceptSnapshot(s);}}
+    std::function<void(const juce::var&)> onSnapshot;
+    void snapshot(const juce::var& s){if(isShowing()){bank.acceptSnapshot(s);if(onSnapshot)onSnapshot(s);}}
     void openRouting(){if(isShowing()){logicalPanel.hide();matrix.open();}}
     void openLogical(){if(isShowing()){matrix.hide();logicalPanel.open();}}
     void closeRouting(){matrix.hide();logicalPanel.hide();}
@@ -121,7 +123,7 @@ class NativeMixerHostSurface final:public juce::Component {
 public:
     NativeMixerHostSurface(juce::Component& compatibility,std::function<void(juce::var)> dispatch,
                            juce::File preferences={}):
-        legacy(compatibility),native(dispatch,std::move(preferences)),dispatchFile(std::move(dispatch)),project(native.artwork()){
+        legacy(compatibility),native(dispatch,std::move(preferences)),dispatchFile(std::move(dispatch)),project(native.artwork()),showLibrary(native.artwork()){
         setOpaque(true);
         addChildComponent(legacy);legacy.setVisible(false);addChildComponent(native);
         for(auto* button:std::array<juce::TextButton*,4>{&file,&mode,&stop,&quickPlayer}){
@@ -154,6 +156,10 @@ public:
         pads.onClick=[this]{dispatchAudioIo("nativeAuxSoundPad");};
         native.setAuxRibbon([this]{dispatchAudioIo("nativeAuxMidi");},[this]{dispatchAudioIo("nativeAuxSoundPad");});
         scenesCompatibility.onClick=[this]{switchRenderer();};
+        showBrowse.onClick=[this]{if(nativeActive())showLibrary.open();};
+        addChildComponent(showLibrary);
+        showLibrary.dispatch=[this](juce::var request){if(nativeActive()&&dispatchFile)dispatchFile(std::move(request));};
+        native.onSnapshot=[this](const juce::var& s){showLibrary.observe(s);};
         const auto tabs=workflowTabs();
         for(std::size_t i=0;i<tabs.size();++i)tabs[i]->onClick=[this,i]{selectWorkflow(i);};
         audioPanel.onInventory=[this]{dispatchAudioIo("nativeAudioIoInventory");};
@@ -239,7 +245,7 @@ public:
         file.setVisible(next);mode.setVisible(!next);quickPlayer.setVisible(next);stop.setVisible(true);
         for(auto* tab:workflowTabs())tab->setVisible(next);
         for(auto* c:captionButtons())c->setVisible(next);
-        if(!next){project.dismiss();audioPanel.setVisible(false);native.closeRouting();native.closeFxManager();hideSoundPad();}
+        if(!next){project.dismiss();showLibrary.hide();showLibrary.observe({});audioPanel.setVisible(false);native.closeRouting();native.closeFxManager();hideSoundPad();}
         selectWorkflow(next?0:currentWorkflow);
     }
     bool nativeActive()const{return initialized&&nativeSelected&&native.isShowing()&&native.bankShowing()&&!legacy.isShowing();}
@@ -259,6 +265,7 @@ public:
     NativeSoundPadStrip* soundPadStrip()const noexcept{return soundPad.get();}
     void openAudioIo(){if(nativeActive()){selectWorkflow(5);native.closeRouting();audioPanel.open();}}
     void deviceInventory(const juce::var& v){audioPanel.acceptInventory(v);}
+    void showReceipt(const juce::String& event,const juce::var& receipt){showLibrary.receive(event,receipt);}
     void deviceInventoryRejected(const juce::String& reason){audioPanel.rejectInventory(reason);}
     void deviceApplyAck(const juce::var& v){audioPanel.acceptAck(v);}
     void namedPresetReceipt(const char* event,const juce::var& v){audioPanel.namedReceipt(event,v);}
@@ -323,6 +330,7 @@ public:
             std::optional<std::size_t>{geometry.mainBank}:std::nullopt);
         audioPanel.setBounds(area.withSizeKeepingCentre(juce::jmin(600,area.getWidth()),juce::jmin(410,area.getHeight())));
         project.setBounds(area.withSizeKeepingCentre(juce::jmin(420,area.getWidth()),juce::jmin(176,area.getHeight())));
+        showLibrary.setBounds(area.withSizeKeepingCentre(juce::jmin(540,area.getWidth()),juce::jmin(228,area.getHeight())));
         ribbon.setBounds(area.withHeight(NativeMixerBank::workflowRibbonHeight));
         auto tools=ribbon.getLocalBounds().withTrimmedLeft(13).withTrimmedRight(12)
             .withY(mixerRibbonControlY).withHeight(mixerRibbonControlHeight);
@@ -377,7 +385,9 @@ private:
         plugins.setVisible(show&&i==2);
         routes.setVisible(show&&i==3);routing.setVisible(show&&i==3);
         logical.setVisible(show&&i==3);sof.setVisible(show&&i==3);
+        showBrowse.setVisible(show&&i==4);
         scenesCompatibility.setVisible(show&&i==4);
+        if(i!=4)showLibrary.hide();
         audioIo.setVisible(show&&i==5);
         native.setMixerRibbonVisible(i==0);
         ribbon.setVisible(show&&i!=0);
@@ -397,7 +407,7 @@ private:
         showNative(!nativeSelected);if(onModeChanged)onModeChanged(nativeSelected);
     }
     std::array<NativeWorkflowTab*,6> workflowTabs(){return {&mixerTab,&playerTab,&fxTab,&routingTab,&scenesTab,&ioTab};}
-    std::array<juce::TextButton*,9> ribbonButtons(){return {&player,&pads,&plugins,&routes,&routing,&logical,&sof,&scenesCompatibility,&audioIo};}
+    std::array<juce::TextButton*,10> ribbonButtons(){return {&player,&pads,&plugins,&routes,&routing,&logical,&sof,&showBrowse,&scenesCompatibility,&audioIo};}
     std::array<armix::ui::MixerCaptionButton*,3> captionButtons(){return {&minimise,&maximise,&close};}
     NativePanelLook panelLook;
     juce::Component& legacy;
@@ -411,6 +421,7 @@ private:
     }
     NativeAudioIoPanel audioPanel;
     NativeProjectPanel project;
+    NativeShowPanel showLibrary;
     using Workflow=NativeWorkflowTab::Workflow;
     NativeWorkflowTab mixerTab{"Mixer",Workflow::mixer},playerTab{"Player",Workflow::player},fxTab{"FX Rack",Workflow::fx},
         routingTab{"Routing",Workflow::routing},scenesTab{"Scenes",Workflow::scenes},ioTab{"Audio I/O",Workflow::audioIo};
@@ -426,7 +437,7 @@ private:
     }} file;
     juce::TextButton mode{"RETURN TO NATIVE MIXER"},stop{"!"},quickPlayer{juce::String::fromUTF8("\xe2\x99\xab")};
     juce::TextButton player{"Open Player"},pads{"SoundPad"},plugins{"Plugin Manager"},routes{"WIRE Routes"},
-        routing{"WIRE Matrix"},logical{"Logical I/O"},sof{"SOF"},scenesCompatibility{"Scenes in Compatibility Tools"},audioIo{"Audio I/O"};
+        routing{"WIRE Matrix"},logical{"Logical I/O"},sof{"SOF"},showBrowse{"Show Library"},scenesCompatibility{"Snapshots · Compatibility"},audioIo{"Audio I/O"};
     juce::Rectangle<int> statusBounds;
     std::size_t currentWorkflow=0;
     bool chromeDragArmed=false;

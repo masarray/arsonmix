@@ -4988,6 +4988,7 @@ private:
             obj->setProperty("outputHoldReason",outputHoldReason_);
             obj->setProperty("outputArmRevision",juce::String(std::to_string(engine_.outputArmRevision())));
             obj->setProperty("nativeShowBusy",nativeShowBusy_);
+            obj->setProperty("nativeShowOutputsDisarmed",engine_.allOutputsDisarmed());
             obj->setProperty("channelAppearance",channelAppearance_.snapshot(accepted.getProperty("graph",{})));
             obj->setProperty("waitingAsioInputs",live.getProperty("waitingAsioInputs",0));
             obj->setProperty("externalOutputs",
@@ -10601,6 +10602,22 @@ private:
 
     }
 
+    void publishNativeShowReceipt(const juce::String& event,juce::var ack){
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        // The native renderer may never have created a WebView. A worker
+        // receipt must still reach the originating Show library.
+        if(nativeMixerHost_)nativeMixerHost_->showReceipt(event,ack);
+#endif
+        if(browser_.loaded)browser_.emitEventIfBrowserIsVisible(event,std::move(ack));
+    }
+    void rejectNativeShowReceipt(const char* event,const juce::var& id,const juce::String& error){
+        auto ack=std::make_unique<juce::DynamicObject>();
+        ack->setProperty("requestId",id);
+        ack->setProperty("ok",false);
+        ack->setProperty("error",error);
+        publishNativeShowReceipt(event,juce::var(ack.release()));
+    }
+
     // ChannelId Show uses the exact accepted .smix graph + binary FX
     // authority. Legacy fixed-lane Shows remain readable on their old path.
     void finishChannelShow(const char* event,const juce::var& requestId,
@@ -10614,7 +10631,7 @@ private:
         ack->setProperty("error",error);
         ack->setProperty("showId",showId);
         ack->setProperty("snapshotId",snapshotId);
-        if(browser_.loaded)browser_.emitEventIfBrowserIsVisible(event,juce::var(ack.release()));
+        publishNativeShowReceipt(event,juce::var(ack.release()));
         emitNotice(error.isEmpty()?"Verified ChannelId Show operation complete · OUTPUT remains MUTED":
                                   "ChannelId Show unchanged: "+error,error.isNotEmpty());
     }
@@ -12598,7 +12615,7 @@ private:
         // device configuration, must not stop an admitted SFX voice.
         // Actual device lifecycle callbacks invalidate its PCM generation.
         if(action=="nativeMixerNewLive"||action=="nativeMixerNewOffline"||action=="nativeMixerFileOpen"||
-           action=="nativeMixerOpenArchive"||action=="routingDryShowRecall"||action=="routingDryShowRecover")
+           action=="nativeMixerOpenArchive"||action=="routingDryShowRecall")
             engine_.soundPadStopAll();
 #if defined(ARMIX_NATIVE_LIMITER_CANDIDATE)
         if(action=="nativeLimiterSnapshot"||action=="nativeLimiterCommand"||action=="nativeLimiterClose")return handleLimiterWeb(action,args);
@@ -12608,7 +12625,7 @@ private:
            args.getProperty("requestId",{})==pendingRetirementControl_->request.getProperty("requestId",{}))return;
         if(pendingRetirementControl_&&(action=="secondaryOutputStop"||action=="audioDeviceApply"||
            action=="audioSetup"||action=="audioDriverPanel"||action=="routingDryStop"||
-           action=="routingDryApply"||action=="routingDryShowRecall"||action=="routingDryShowRecover"||
+           action=="routingDryApply"||action=="routingDryShowRecall"||
            action=="nativeMixerNewLive"||action=="nativeMixerNewOffline"||action=="nativeMixerFileOpen"||
            action=="nativeMixerOpenArchive"||
            ((action=="monitor"||action=="secondaryOutputArm")&&args.getProperty("value",{}).isBool()&&!bool(args.getProperty("value",{})))))
@@ -12741,7 +12758,7 @@ private:
         if(action=="nativeMixerNewLive"||action=="nativeMixerNewOffline"||
            action=="nativeMixerFileOpen"||action=="nativeMixerOpenArchive"||
            action=="routingDryStop"||action=="routingDryApply"||
-           action=="routingDryShowRecall"||action=="routingDryShowRecover") {
+           action=="routingDryShowRecall") {
             pendingVendorStream_.reset();
             cancelSecondaryContinuity();
             cancelStartupSecondaryPreparation();
@@ -12775,6 +12792,13 @@ private:
                     "Audio configuration is finishing. Retry when ready.");
             else if(editorNavigation)
                 emitNotice("FX editor unavailable: Audio I/O is applying",true);
+            else if(action=="routingDryShowSave"||action=="routingDryShowList"||
+                    action=="routingDryShowRecall"||action=="routingDryShowRecover"){
+                const char* event=action=="routingDryShowSave"?"arMixNativeShowSaveAck":
+                    action=="routingDryShowList"?"arMixNativeShowListAck":
+                    action=="routingDryShowRecall"?"arMixNativeShowRecallAck":"arMixNativeShowRecoverAck";
+                rejectNativeShowReceipt(event,args.getProperty("requestId",{}),"Audio configuration is finishing. Retry when ready.");
+            }
             else if(action=="nativeMixerFileSave"||action=="nativeMixerFileOpen"||
                     action=="nativeMixerNewLive"||action=="nativeMixerNewOffline"||
                     action=="nativeMixerOpenArchive"){
@@ -12832,7 +12856,7 @@ private:
         // discard it merely because the operator moved an unrelated fader.
         if(pendingVendorStream_ && (action.startsWith("nativeMixer")||
            action=="routingDryStop"||action=="routingDryApply"||
-           action=="routingDryShowRecall"||action=="routingDryShowRecover"||
+           action=="routingDryShowRecall"||
            action=="playerChooseOutput"))
             pendingVendorStream_.reset();
         const auto value = args.getProperty ("value", {});
@@ -16250,14 +16274,7 @@ private:
             const auto requestId=args.getProperty("requestId",{});
             const auto updateShowId=value.isString()?value.toString():juce::String();
             const auto reject=[this,requestId](const juce::String& reason) {
-                if(browser_.loaded) {
-                    auto ack=std::make_unique<juce::DynamicObject>();
-                    ack->setProperty("requestId",requestId);
-                    ack->setProperty("ok",false);
-                    ack->setProperty("error",reason);
-                    browser_.emitEventIfBrowserIsVisible("arMixNativeShowSaveAck",
-                        juce::var(ack.release()));
-                }
+                rejectNativeShowReceipt("arMixNativeShowSaveAck",requestId,reason);
                 emitNotice("Show not saved: "+reason,true);
             };
             if(updateShowId.isNotEmpty()&&!armix::shows::detail::uuid(updateShowId))
@@ -16360,16 +16377,14 @@ private:
                         safe->emitNotice("Verified Show saved with routed VST3 state: "+
                             result.name+". Use BROWSE SHOWS and RECALL while OUTPUT is muted.");
                     }
-                    if(safe->browser_.loaded) {
-                        auto ack=std::make_unique<juce::DynamicObject>();
-                        ack->setProperty("requestId",requestId);
-                        ack->setProperty("ok",result.ok());
-                        ack->setProperty("error",result.error);
-                        ack->setProperty("showId",result.ok()?result.showId:juce::String());
-                        ack->setProperty("snapshotId",result.ok()?result.snapshotId:juce::String());
-                        safe->browser_.emitEventIfBrowserIsVisible("arMixNativeShowSaveAck",
-                            juce::var(ack.release()));
-                    }
+                    auto ack=std::make_unique<juce::DynamicObject>();
+                    ack->setProperty("requestId",requestId);
+                    ack->setProperty("ok",result.ok());
+                    ack->setProperty("error",result.error);
+                    ack->setProperty("showId",result.ok()?result.showId:juce::String());
+                    ack->setProperty("snapshotId",result.ok()?result.snapshotId:juce::String());
+                    safe->publishNativeShowReceipt("arMixNativeShowSaveAck",
+                        juce::var(ack.release()));
                 },updateShowId);
             if(!started)return reject("Native Show worker is busy. No session was modified.");
             nativeShowBusy_=true;
@@ -16379,14 +16394,7 @@ private:
         {
             const auto requestId=args.getProperty("requestId",{});
             auto rejectList=[this,requestId](const juce::String& error) {
-                if(browser_.loaded) {
-                    auto ack=std::make_unique<juce::DynamicObject>();
-                    ack->setProperty("requestId",requestId);
-                    ack->setProperty("ok",false);
-                    ack->setProperty("error",error);
-                    browser_.emitEventIfBrowserIsVisible(
-                        "arMixNativeShowListAck",juce::var(ack.release()));
-                }
+                rejectNativeShowReceipt("arMixNativeShowListAck",requestId,error);
                 emitNotice("Native Show browse rejected: "+error,true);
             };
             if(nativeShowBusy_ || studioBackupBusy_)
@@ -16412,8 +16420,7 @@ private:
                         items.add(juce::var(row.release()));
                     }
                     ack->setProperty("items",juce::var(items));
-                    if(safe->browser_.loaded)
-                        safe->browser_.emitEventIfBrowserIsVisible(
+                    safe->publishNativeShowReceipt(
                             "arMixNativeShowListAck",juce::var(ack.release()));
                     if(result.error.isNotEmpty())
                         safe->emitNotice("Native Show browsing failed: "+result.error,true);
@@ -16430,14 +16437,7 @@ private:
             const auto requestId=args.getProperty("requestId",{});
             const auto id=value.toString();
             const auto reject=[this,requestId](const juce::String& error) {
-                if(browser_.loaded) {
-                    auto ack=std::make_unique<juce::DynamicObject>();
-                    ack->setProperty("requestId",requestId);
-                    ack->setProperty("ok",false);
-                    ack->setProperty("error",error);
-                    browser_.emitEventIfBrowserIsVisible(
-                        "arMixNativeShowRecoverAck",juce::var(ack.release()));
-                }
+                rejectNativeShowReceipt("arMixNativeShowRecoverAck",requestId,error);
                 emitNotice("Show recovery unchanged: "+error,true);
             };
             if(!armix::shows::detail::uuid(id))
@@ -16454,15 +16454,13 @@ private:
                     if(result.ok())
                         safe->diagnostics_.record("NATIVE_SHOW_LKG_RECOVERED",result.showId);
                     else safe->diagnostics_.record("NATIVE_SHOW_LKG_REJECTED",result.error);
-                    if(safe->browser_.loaded) {
-                        auto ack=std::make_unique<juce::DynamicObject>();
-                        ack->setProperty("requestId",requestId);
-                        ack->setProperty("ok",result.ok());
-                        ack->setProperty("error",result.error);
-                        ack->setProperty("showId",result.showId);
-                        safe->browser_.emitEventIfBrowserIsVisible(
-                            "arMixNativeShowRecoverAck",juce::var(ack.release()));
-                    }
+                    auto ack=std::make_unique<juce::DynamicObject>();
+                    ack->setProperty("requestId",requestId);
+                    ack->setProperty("ok",result.ok());
+                    ack->setProperty("error",result.error);
+                    ack->setProperty("showId",result.showId);
+                    safe->publishNativeShowReceipt(
+                        "arMixNativeShowRecoverAck",juce::var(ack.release()));
                     if(result.ok())
                         safe->emitNotice("Last verified Show restored on disk. OUTPUT stays MUTED; review and RECALL explicitly.");
                     else
@@ -16477,14 +16475,7 @@ private:
             const auto requestId=args.getProperty("requestId",{});
             const auto id=value.toString();
             auto reject=[this,requestId](const juce::String& error) {
-                if(browser_.loaded) {
-                    auto ack=std::make_unique<juce::DynamicObject>();
-                    ack->setProperty("requestId",requestId);
-                    ack->setProperty("ok",false);
-                    ack->setProperty("error",error);
-                    browser_.emitEventIfBrowserIsVisible(
-                        "arMixNativeShowRecallAck",juce::var(ack.release()));
-                }
+                rejectNativeShowReceipt("arMixNativeShowRecallAck",requestId,error);
                 emitNotice("Native DRY Show unchanged: "+error,true);
             };
             if(!armix::shows::detail::uuid(id))
@@ -16641,8 +16632,7 @@ private:
                     ack->setProperty("showId",result.showId);
                     ack->setProperty("state",safe->engine_.status().getProperty(
                         "dryRoutingLab",{}));
-                    if(safe->browser_.loaded)
-                        safe->browser_.emitEventIfBrowserIsVisible(
+                    safe->publishNativeShowReceipt(
                             "arMixNativeShowRecallAck",juce::var(ack.release()));
                     if(error.isNotEmpty())
                         safe->emitNotice("Native Show recall rejected: "+error,true);

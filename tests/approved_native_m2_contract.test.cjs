@@ -9563,8 +9563,13 @@ test("Show confirmations are correlated and bounded; worker completion waits for
    assert.ok(end>start);
    const block=native.slice(start,end);
    assert.match(block,/const auto requestId=args.getProperty\("requestId",\{\}\)/);
-   assert.equal((block.match(/setProperty\("requestId",requestId\)/g)||[]).length,2);
+   assert.match(block,new RegExp('rejectNativeShowReceipt\\("arMixNativeShow'+action+'Ack",requestId,'));
+   assert.match(block,/setProperty\("requestId",requestId\)/);
  }
+ const receipt=native.slice(native.indexOf('void publishNativeShowReceipt'),native.indexOf('// ChannelId Show uses'));
+ assert.match(receipt,/nativeMixerHost_->showReceipt\(event,ack\)[\s\S]*?if\(browser_\.loaded\)/,
+   'native Show receipts do not depend on allocating WebView first');
+ assert.match(receipt,/rejectNativeShowReceipt[\s\S]*?setProperty\("requestId",id\)/);
  assert.match(worker,/if\(isThreadRunning\(\)\) \{\s*juce::Timer::callAfterDelay\(1,/);
  assert.match(worker,/if\(done\)done\(std::move\(\*delivered\)\)/);
  assert.match(bridge,/showPending!==null\|\|hardware\?\.raw\?\.nativeShowBusy===true/);

@@ -61,3 +61,7 @@ Use the live desktop WebView at both user-provided widths, not a scaled 1920px m
 ### Native Project menu
 
 The [Figma Project menu and confirmation](https://www.figma.com/design/fI4OYD8s0Tj91TmIZKQpcW?node-id=209-5480) reuse the mixer metal, silicone actions and shared X. Live New Project, offline New, New from I/O defaults, Reset I/O and Open session archive call existing session dispatchers. Cancellation and stale accepted state never submit; the engine retains archive-before-swap and output authority. Scenes/Snapshot and Show workflows are separate; this does not remove Compatibility Tools or claim Windows field qualification.
+
+### Native Studio Show Library
+
+The [Figma Show Library](https://www.figma.com/design/fI4OYD8s0Tj91TmIZKQpcW?node-id=211-5579) uses the same brushed chassis, recessed readback and Close as other SVG tools. Browse remains available with output armed; mutating commands require fresh disarmed readback and verified inventory. Save, New Version, Recall and Recover use the existing native Show worker and correlated receipts even when no WebView exists. Recovery repairs disk only; it neither recalls nor arms. Snapshot Safe and browser-local Scene Save/Recall are separate and remain in labeled Compatibility Tools; do not substitute a native Show for them.
