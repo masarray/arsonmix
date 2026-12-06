@@ -388,7 +388,13 @@ public:
 #else
             false;
 #endif
-        if(reverbFaceplate||rappSonFaceplate||opticFaceplate) {
+        const bool multibandFaceplate=
+#if defined(ARMIX_NATIVE_MULTIBAND_CANDIDATE)
+            dynamic_cast<armix::builtin_fx::MultibandV41Editor*>(editor)!=nullptr;
+#else
+            false;
+#endif
+        if(reverbFaceplate||rappSonFaceplate||opticFaceplate||multibandFaceplate) {
             setUsingNativeTitleBar(false);
             setTitleBarButtonsRequired(0,false);
             setTitleBarHeight(0);
@@ -427,6 +433,10 @@ public:
         if(auto* optic=dynamic_cast<armix::builtin_fx::OpticV22Editor*>(ownedEditor_.get()))
             optic->setHostVisible(isShowing());
 #endif
+#if defined(ARMIX_NATIVE_MULTIBAND_CANDIDATE)
+        if(auto* multiband=dynamic_cast<armix::builtin_fx::MultibandV41Editor*>(ownedEditor_.get()))
+            multiband->setHostVisible(isShowing());
+#endif
         // Reopen after native style/peer changes with the current mixer
         // HWND, not the owner captured by the first constructor call.
         (void)armix::ui::attachOwnedFloatingWindow(*this,mixer_);
@@ -457,6 +467,10 @@ public:
 #if defined(ARMIX_NATIVE_OPTIC_CANDIDATE)
         if(auto* optic=dynamic_cast<armix::builtin_fx::OpticV22Editor*>(ownedEditor_.get()))
             optic->setHostVisible(isShowing());
+#endif
+#if defined(ARMIX_NATIVE_MULTIBAND_CANDIDATE)
+        if(auto* multiband=dynamic_cast<armix::builtin_fx::MultibandV41Editor*>(ownedEditor_.get()))
+            multiband->setHostVisible(isShowing());
 #endif
     }
     void closeButtonPressed() override { setVisible (false); }
@@ -15208,6 +15222,21 @@ private:
                                     return !p.valid?-1:p.globalBypassed||p.rackBypassed?2:p.slotBypassed?1:0;
                                 };
                                 optic->bindHostPower([this,held,nativeTarget,nativeChannel,lane,slot,token](bool bypass){
+                                    const bool ok=nativeTarget?engine_.bypassRetainedNativeFx(held,armix::mixer::ChannelId{nativeChannel},std::size_t(slot),token,bypass):
+                                        engine_.bypassRetainedRoutedFx(held,lane,slot,token,bypass);
+                                    if(ok)emitApprovedNativeSnapshot();return ok;
+                                },readPower);
+                            }
+#endif
+#if defined(ARMIX_NATIVE_MULTIBAND_CANDIDATE)
+                            if(auto* multiband=dynamic_cast<armix::builtin_fx::MultibandV41Editor*>(editor)){
+                                auto held=owner;
+                                const auto readPower=[this,held,nativeTarget,nativeChannel,lane,slot,token] {
+                                    const auto p=nativeTarget?engine_.retainedNativeFxPower(held,armix::mixer::ChannelId{nativeChannel},std::size_t(slot),token):
+                                        engine_.retainedRoutedFxPower(held,lane,slot,token);
+                                    return !p.valid?-1:p.globalBypassed||p.rackBypassed?2:p.slotBypassed?1:0;
+                                };
+                                multiband->bindHostPower([this,held,nativeTarget,nativeChannel,lane,slot,token](bool bypass){
                                     const bool ok=nativeTarget?engine_.bypassRetainedNativeFx(held,armix::mixer::ChannelId{nativeChannel},std::size_t(slot),token,bypass):
                                         engine_.bypassRetainedRoutedFx(held,lane,slot,token,bypass);
                                     if(ok)emitApprovedNativeSnapshot();return ok;
