@@ -1,0 +1,122 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#include "../engine/builtin_fx/dynamic_eq/DynamicEqViewModel.h"
+#include <array>
+#include <atomic>
+#include <cstdio>
+#include <cstdlib>
+#include <limits>
+#include <new>
+using namespace armix::builtin_fx::dynamic_eq;
+#define CHECK(c) do{if(!(c)){std::fprintf(stderr,"FAIL %s:%d: %s\n",__FILE__,__LINE__,#c);std::abort();}}while(false)
+static std::atomic<bool> audit{false};
+static std::atomic<unsigned> allocations{0};
+void* operator new(std::size_t n) {
+    if(audit.load(std::memory_order_relaxed))++allocations;
+    if(void* p=std::malloc(n?n:1))return p;
+    throw std::bad_alloc();
+}
+void* operator new[](std::size_t n){return ::operator new(n);}
+void operator delete(void* p) noexcept {std::free(p);}
+void operator delete[](void* p) noexcept {std::free(p);}
+void operator delete(void* p,std::size_t) noexcept {std::free(p);}
+void operator delete[](void* p,std::size_t) noexcept {std::free(p);}
+static void apply(Core& c,std::size_t n,const Band& b) {
+    PreparedBand p;CHECK(Core::prepareBand(n,b,c.sampleRate(),p));CHECK(c.apply(p));
+}
+static constexpr std::size_t N=48000;
+static double tone(Core& c,double freq,double amp=0.1,double scFreq=0.) {
+    constexpr std::size_t block=127;
+    std::array<float,block> l{},r{},sl{},sr{};
+    double dry=0.,wet=0.;
+    for(std::size_t start=0;start<N;start+=block){
+        const auto n=std::min(block,N-start);
+        for(std::size_t j=0;j<n;++j){
+            const double t=static_cast<double>(start+j)/c.sampleRate();
+            l[j]=static_cast<float>(amp*std::sin(2.*pi*freq*t));r[j]=0.;
+            sl[j]=sr[j]=static_cast<float>(.3*std::sin(2.*pi*scFreq*t));
+            if(start+j>N/2)dry+=double(l[j])*l[j];
+        }
+        c.processStereo(l.data(),r.data(),n,sl.data(),sr.data());
+        for(std::size_t j=0;j<n;++j){
+            CHECK(std::isfinite(l[j]));CHECK(r[j]==0.f);
+            if(start+j>N/2)wet+=double(l[j])*l[j];
+        }
+    }
+    return 10.*std::log10(wet/dry);
+}
+int main(){
+    static_assert(Core::addedLatencySamples==0);
+    Core c;CHECK(!c.prepare(0.));CHECK(c.prepare(48000.));
+    std::array<float,256> l{},r{};l[0]=.25f;r[1]=-.5f;
+    auto dl=l,dr=r;c.processStereo(l.data(),r.data(),l.size());CHECK(l==dl&&r==dr);
+    Band b;b.enabled=true;b.frequency=1000.;b.gain=6.;
+    PreparedBand invalid;auto bad=b;bad.q=std::numeric_limits<double>::quiet_NaN();
+    CHECK(!Core::prepareBand(0,bad,48000.,invalid));CHECK(!c.apply(invalid));
+    apply(c,0,b);CHECK(std::abs(tone(c,1000.)-6.)<.08);
+    CHECK(std::abs(tone(c,100.) )<.3);
+    b.gain=0.;b.dynamicsEnabled=true;b.range=-9.;b.threshold=-30.;
+    apply(c,0,b);CHECK(tone(c,1000.,.3)<-8.5);CHECK(c.snapshot().bands[0].dynamicDb<-8.5);
+    CHECK(std::abs(tone(c,1000.,.005))<.15);
+    CHECK(std::abs(tone(c,100.,.1))<.3);
+    b.detector=Detector::external;apply(c,0,b);
+    CHECK(tone(c,1000.,.01,1000.)<-8.5);
+    CHECK(std::abs(tone(c,1000.,.01,20.))<.2);
+    b.gain=4.;b.dynamicsEnabled=false;apply(c,0,b);
+    CHECK(std::abs(tone(c,1000.)-4.)<.08);
+    b.dynamicsEnabled=true;b.enabled=false;apply(c,0,b);
+    CHECK(std::abs(tone(c,1000.))<.001);
+    CHECK(c.snapshot().bands[0].settings.dynamicsEnabled);
+    l=dl;r=dr;c.processStereo(l.data(),r.data(),l.size());CHECK(l==dl&&r==dr);
+    // Shelf asymptotes and center; cut/notch response.
+    for(auto shape:{Shape::lowShelf,Shape::highShelf,Shape::highPass,Shape::lowPass,Shape::notch}){
+        CHECK(c.prepare(48000.));b={};b.enabled=true;b.shape=shape;b.frequency=1000.;b.q=.70710678;b.gain=6.;
+        apply(c,0,b);
+        if(shape==Shape::lowShelf){CHECK(tone(c,30.)>5.9);CHECK(std::abs(tone(c,12000.))<.1);}
+        if(shape==Shape::highShelf){CHECK(tone(c,12000.)>5.9);CHECK(std::abs(tone(c,30.))<.1);}
+        if(shape==Shape::highPass)CHECK(tone(c,100.)<-35.);
+        if(shape==Shape::lowPass)CHECK(tone(c,10000.)<-35.);
+        if(shape==Shape::notch)CHECK(tone(c,1000.)<-50.);
+    }
+    // Zero delay: impulse has nonzero first sample after the wet fade.
+    CHECK(c.prepare(48000.));b={};b.enabled=true;b.gain=6.;apply(c,0,b);
+    l.fill(0);r.fill(0);c.processStereo(l.data(),r.data(),l.size());
+    l[0]=.25f;c.processStereo(l.data(),r.data(),l.size());CHECK(std::abs(l[0])>.1f);
+    c.setFxEnabled(false);l.fill(0);r.fill(0);c.processStereo(l.data(),r.data(),l.size());
+    l=dl;r=dr;c.processStereo(l.data(),r.data(),l.size());CHECK(l==dl&&r==dr);
+    // Fixed scheduler is independent of caller block size.
+    Core x,y;CHECK(x.prepare(48000.)&&y.prepare(48000.));b.dynamicsEnabled=true;b.range=-5.;
+    apply(x,0,b);apply(y,0,b);
+    std::array<float,1024> xl{},xr{},yl{},yr{};
+    for(std::size_t i=0;i<xl.size();++i)xl[i]=xr[i]=yl[i]=yr[i]=static_cast<float>(.2*std::sin(i*.13));
+    x.processStereo(xl.data(),xr.data(),xl.size());
+    for(std::size_t i=0;i<yl.size();i+=37)y.processStereo(yl.data()+i,yr.data()+i,std::min<std::size_t>(37,yl.size()-i));
+    CHECK(xl==yl&&xr==yr);
+    // Bounded extreme edits, sample-rate sweep and no callback allocations.
+    for(double rate:{8000.,44100.,48000.,96000.,192000.,384000.}){
+        CHECK(c.prepare(rate));
+        for(unsigned iter=0;iter<64;++iter){
+            for(std::size_t j=0;j<bandCount;++j){
+                b={};b.enabled=(iter%7!=0);b.dynamicsEnabled=true;
+                b.frequency=iter%2?10.+j*13.:24000.-j*50.;
+                b.q=iter%2?.2:20.;b.gain=iter%2?18.:-18.;b.range=iter%2?-18.:18.;
+                b.shape=static_cast<Shape>(j%6);
+                PreparedBand p;CHECK(Core::prepareBand(j,b,rate,p));
+                audit=true;const bool ok=c.apply(p);audit=false;CHECK(ok);
+            }
+            l.fill(.001f);r.fill(-.001f);
+            audit=true;c.processStereo(l.data(),r.data(),1+iter%l.size());audit=false;
+            for(float v:l)CHECK(std::isfinite(v));
+            for(float v:r)CHECK(std::isfinite(v));
+        }
+    }
+    Session s;CHECK(s.prepare(48000.));s.setTelemetryEnabled(true);
+    b={};b.enabled=true;b.gain=3.;
+    for(unsigned j=0;j<100;++j){b.gain=3.+j*.01;CHECK(s.submitBand(0,b));}
+    s.flush();
+    l.fill(0);r.fill(0);
+    for(unsigned j=0;j<8;++j){audit=true;s.processStereo(l.data(),r.data(),l.size());audit=false;}
+    Session::Readback rd;CHECK(s.readLatest(rd));
+    CHECK(rd.accepted[0]==100&&std::abs(rd.state.bands[0].settings.gain-3.99)<1.e-10);
+    CHECK(allocations==0);
+    std::puts("Dynamic EQ M1: response, selectivity, sidechain, bypass, block invariance, rate/edit stress, coalescing and allocation audit PASS");
+}
