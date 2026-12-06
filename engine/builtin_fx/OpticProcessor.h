@@ -30,7 +30,7 @@ public:
   if(core_.prepare(rate,frames)){setRateAndBufferSizeDetails(rate,frames);setLatencySamples(core_.latency());}
   else{core_.release();setLatencySamples(0);}
  }
- void releaseResources()override{core_.release();sealed_=false;input_.store(0);output_.store(0);}
+ void releaseResources()override{core_.release();sealed_=false;peaks_.store(0);}
  bool isReady()const noexcept{return core_.ready();}
  void consumeRealtimeEdits()noexcept override{core_.consume();}
  bool requiresContinuousBypassProcessing()const noexcept override{return true;}
@@ -45,7 +45,7 @@ public:
   auto peak=[&]{float v=0;for(int c=0;c<ch;++c)v=std::max(v,pcm.getMagnitude(c,0,n));return std::isfinite(v)?v:0.f;};
   const float input=meter?peak():0.f;
   if(!isReady()||(ch!=1&&ch!=2)||!core_.render(pcm.getWritePointer(0),ch==2?pcm.getWritePointer(1):nullptr,n))pcm.clear();
-  if(meter){input_.store(arsonmix::optic::bits(input),std::memory_order_relaxed);output_.store(arsonmix::optic::bits(peak()),std::memory_order_relaxed);serial_.store(serial_.load(std::memory_order_relaxed)+1,std::memory_order_release);}
+  if(meter){peaks_.store((std::uint64_t(arsonmix::optic::bits(input))<<32)|arsonmix::optic::bits(peak()),std::memory_order_relaxed);serial_.store(serial_.load(std::memory_order_relaxed)+1,std::memory_order_release);}
  }
  void getStateInformation(juce::MemoryBlock& out)override{
   out.setSize(0);if(!stateSnapshotQuiescent())return;
@@ -59,11 +59,10 @@ public:
  arsonmix::optic::NativePort& port()noexcept{return core_.port;}
  struct Meter {float input,output;std::uint64_t serial;};
  void setMetering(bool b)noexcept{metering_.store(b,std::memory_order_relaxed);}
- Meter meters()const noexcept{auto s=serial_.load(std::memory_order_acquire);return {arsonmix::optic::value(input_.load(std::memory_order_relaxed)),arsonmix::optic::value(output_.load(std::memory_order_relaxed)),s};}
+ Meter meters()const noexcept{const auto s=serial_.load(std::memory_order_acquire);const auto v=peaks_.load(std::memory_order_relaxed);return {arsonmix::optic::value(std::uint32_t(v>>32)),arsonmix::optic::value(std::uint32_t(v)),s};}
 private:
  std::atomic<bool> metering_{false};
- std::atomic<std::uint32_t> input_{0},output_{0};
- std::atomic<std::uint64_t> serial_{0};
+ std::atomic<std::uint64_t> peaks_{0},serial_{0};
  arsonmix::optic::NativeCore core_;
  bool sealed_=false;
 };

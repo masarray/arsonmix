@@ -62,7 +62,7 @@ class OpticV22Editor final:public juce::AudioProcessorEditor,private juce::Timer
  std::uint64_t seen_=0,meterSeen_=0;
  double meterTime_=0;
  float in_=0,out_=0;
- bool meterLive_=false,ack_=false;
+ bool meterLive_=false,ack_=false,hostVisible_=false,meterActive_=false;
  Dial* editing_=nullptr;
  std::function<bool(bool)> setPower_;
  std::function<int()> readPower_;
@@ -102,6 +102,10 @@ class OpticV22Editor final:public juce::AudioProcessorEditor,private juce::Timer
   if(seen_!=p_.port().revision())refresh();
   const int ps=readPower_?readPower_():-1;
   if(ps!=powerState_){powerState_=ps;power_.setEnabled(ps==0||ps==1);power_.setButtonText(ps==0?"ON":ps==1?"OFF":"--");power_.setToggleState(ps==0,juce::dontSendNotification);repaint(819,20,58,44);repaint(26,74,848,113);}
+  const bool visible=isShowing();
+  // The owning window also explicitly suspends us on hide. A minimised
+  // native peer can become non-showing without changing this child's flag.
+  if(hostVisible_&&visible!=meterActive_){meterActive_=visible;p_.setMetering(visible);startTimerHz(visible?30:4);}
   auto m=p_.meters();auto now=juce::Time::getMillisecondCounterHiRes();
   if(m.serial!=meterSeen_){meterSeen_=m.serial;meterTime_=now;}
   auto live=m.serial!=0&&now-meterTime_<250;
@@ -114,7 +118,8 @@ class OpticV22Editor final:public juce::AudioProcessorEditor,private juce::Timer
  }
  void dial(juce::Component& parent,Dial& d,R bounds,int kind,double min,double max,double step,std::function<void()> fn,bool linear=false){
   d.setSliderStyle(linear?juce::Slider::LinearHorizontal:juce::Slider::RotaryHorizontalVerticalDrag);d.setTextBoxStyle(juce::Slider::NoTextBox,false,0,0);
-  d.setRange(min,max,step);d.setBounds(bounds);d.getProperties().set("optic.dial",kind);d.getProperties().set("optic.module",kind);
+  d.setRange(min,max,step);d.setBounds(bounds);d.setMouseDragSensitivity(200);
+  d.setVelocityModeParameters(.25,1,0.0,true,juce::ModifierKeys::shiftModifier);d.getProperties().set("optic.dial",kind);d.getProperties().set("optic.module",kind);
   d.onValueChange=std::move(fn);d.onDragStart=[this]{gestureStart_=current();gesturing_=true;};
   d.onDragEnd=[this]{gesturing_=false;if(!same(gestureStart_,current())){remember(gestureStart_);refresh();}};
   d.edit=[this,&d]{editing_=&d;entry_.setText(String(d.getValue(),1),false);auto r=getLocalArea(d.getParentComponent(),d.getBounds());entry_.setBounds(r.getCentreX()-48,r.getCentreY()-14,96,28);entry_.setVisible(true);entry_.toFront(true);entry_.grabKeyboardFocus();entry_.selectAll();};
@@ -159,7 +164,7 @@ public:
   for(size_t i=0;i<presets.size();++i)preset_.addItem(String(presets[i].category)+"  /  "+presets[i].name,int(i)+1);
   preset_.onChange=[this]{int i=preset_.getSelectedId()-1;if(i>=0)recall(i);};preset_.open=[this]{openLibrary();};
   auto arrow=[this](int n,int x,int y,int h,int d,std::function<void()> fn){button(*this,arrows_[n],d<0?"Previous":"Next",{x,y,30,h},std::move(fn),true);arrows_[n].getProperties().set("optic.arrow",d);};
-  for(int d:{-1,1})arrow(d<0?0:1,d<0?274:556,22,34,d,[this,d]{int f=factory(current());recall(f<0?(d>0?0:17):(f+18+d)%18);});
+  for(int d:{-1,1})arrow(d<0?0:1,d<0?274:556,22,34,d,[this,d]{closeLayers();int f=factory(current());recall(f<0?(d>0?0:17):(f+18+d)%18);});
   for(size_t i=0;i<characters.size();++i)choice_[0].addItem(characters[i].name,int(i)+1);
   for(size_t i=0;i<effects_.size();++i)choice_[1].addItem(effects_[i],int(i)+1);
   for(size_t i=0;i<spaces_.size();++i)choice_[2].addItem(spaces_[i],int(i)+1);
@@ -169,8 +174,8 @@ public:
    dial(*this,amount_[i],{59+x,224,226,226},i,0,100,.1,[this,i]{changeAmount(i,amount_[i].getValue());});amount_[i].setComponentID("optic.module."+String(i)+".amount");amount_[i].setName(String(modules_[i])+" amount");
    enabled_[i].setBounds(248+x,201,21,21);enabled_[i].setName(String(modules_[i])+" enabled");enabled_[i].setComponentID("optic.module."+String(i)+".enable");enabled_[i].getProperties().set("optic.module",i);enabled_[i].setClickingTogglesState(true);enabled_[i].onClick=[this,i]{auto s=current();bool v=enabled_[i].getToggleState();if(i==0)s.characterOn=v;else if(i==1)s.effectOn=v;else s.spaceOn=v;apply(s);};addAndMakeVisible(enabled_[i]);
   }
-  button(*this,ab_,"A / B",{600,22,48,34},[this]{auto old=current();apply(alternate_);alternate_=old;bActive_=!bActive_;refresh();},true);ab_.setComponentID("optic.ab");
-  button(*this,undo_,"Undo",{652,22,48,34},[this]{if(count_){auto s=history_[size_t(--count_)];apply(s,false);refresh();}},true);undo_.setComponentID("optic.undo");
+  button(*this,ab_,"A / B",{600,22,48,34},[this]{closeLayers();auto old=current();apply(alternate_);alternate_=old;bActive_=!bActive_;refresh();},true);ab_.setComponentID("optic.ab");
+  button(*this,undo_,"Undo",{652,22,48,34},[this]{closeLayers();if(count_){auto s=history_[size_t(--count_)];apply(s,false);refresh();}},true);undo_.setComponentID("optic.undo");
   button(*this,surprise_,"Surprise",{712,22,100,34},[this]{closeLayers();randomBase_=current();surprisePanel_.setVisible(true);surprisePanel_.toFront(false);nextSurprise();},true);surprise_.setComponentID("optic.surprise");
   button(*this,power_,"--",{843,22,29,34},[this]{if(setPower_&&(powerState_==0||powerState_==1)){setPower_(powerState_==0);timerCallback();}},true);power_.setComponentID("optic.power");power_.setEnabled(false);
   close_.setBounds(872,6,24,24);close_.onClick=[this]{closeLayers();if(auto* w=findParentComponentOfClass<juce::DocumentWindow>())w->closeButtonPressed();};addAndMakeVisible(close_);
@@ -218,11 +223,19 @@ public:
   for(int i=0;i<3;++i){button(surprisePanel_,locks_[i],String(modules_[i])+(locked_[i]?" / Locked":" / Free"),lockBounds[i],[this,i]{locked_[i]=!locked_[i];locks_[i].setButtonText(String(modules_[i])+(locked_[i]?" / Locked":" / Free"));locks_[i].setToggleState(locked_[i],juce::dontSendNotification);});locks_[i].setToggleState(locked_[i],juce::dontSendNotification);}
   button(surprisePanel_,try_,"Try another",{549,65,112,35},[this]{nextSurprise();});button(surprisePanel_,keep_,"Keep",{670,65,76,35},[this]{finishSurprise(true);});keep_.setToggleState(true,juce::dontSendNotification);button(surprisePanel_,discard_,"Discard",{754,65,84,35},[this]{finishSurprise(false);});discard_.setComponentID("optic.surprise.discard");
   entry_.setFont(font(18,true));entry_.setInputRestrictions(8,"0123456789.-");entry_.onReturnKey=[this]{finishEntry(true);};entry_.onEscapeKey=[this]{finishEntry(false);};entry_.onFocusLost=[this]{if(editing_)finishEntry(true);};addChildComponent(entry_);
-  setSize(900,590);refresh();if(isShowing()){p_.setMetering(true);startTimerHz(30);}
+  setSize(900,590);refresh();
  }
  ~OpticV22Editor()override{stopTimer();closeLayers();p_.setMetering(false);setLookAndFeel(nullptr);}
- void visibilityChanged()override{if(!isShowing()){closeLayers();stopTimer();p_.setMetering(false);}else{p_.setMetering(true);startTimerHz(30);}}
- void parentHierarchyChanged()override{if(isShowing()){p_.setMetering(true);startTimerHz(30);}}
+ // The host owns the real HWND, so hiding that parent must explicitly
+ // settle temporary auditions/hold pads and stop metering even when JUCE
+ // does not emit a visibility event for the editor child.
+ void setHostVisible(bool visible){
+  if(visible==hostVisible_)return;
+  hostVisible_=visible;
+  if(visible){meterActive_=isShowing();p_.setMetering(meterActive_);startTimerHz(meterActive_?30:4);timerCallback();}
+  else{stopTimer();meterActive_=false;p_.setMetering(false);closeLayers();meterLive_=false;in_=out_=0;repaint(26,74,848,113);}
+ }
+ void visibilityChanged()override{if(isShowing())setHostVisible(true);else if(hostVisible_)setHostVisible(false);}
  void refreshDisplay(){timerCallback();}
  bool keyPressed(const juce::KeyPress& k)override{if(k==juce::KeyPress::escapeKey&&(editing_||preview_||randomBase_||advancedPanel_.isVisible()||performancePanel_.isVisible())){closeLayers();return true;}return false;}
  void mouseDown(const juce::MouseEvent& e)override{if(e.y<60&&e.mods.isLeftButtonDown())if(auto* w=findParentComponentOfClass<juce::DocumentWindow>())dragger_.startDraggingComponent(w,e);}

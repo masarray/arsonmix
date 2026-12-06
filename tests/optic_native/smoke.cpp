@@ -98,6 +98,10 @@ int main(){
  click("optic.advanced");screenshot("optic-v22-advanced.png");click("optic.advanced");
  click("optic.power");check(slot.bypassRequested.load(),"host slot bypass");block(false,false);click("optic.power");check(!slot.bypassRequested.load(),"host slot enable");
  check(p.meters().serial!=0,"real PCM metering");
+ // An owned host closes by hiding; settle audition before the next PCM block.
+ optical->setHostVisible(true);browser->showPopup();click("optic.voice.0");
+ optical->setHostVisible(false);check(encodeWords(p.port().requested())==encodeWords(original),"host hide cancels preview");
+ const auto meterSerial=p.meters().serial;block(false,false);check(p.meters().serial==meterSerial,"hidden editor does not meter");
  p.editorBeingDeleted(editor);delete editor;check(!p.getActiveEditor(),"close");
  editor=p.createEditorAndMakeActive();check(editor!=nullptr,"reopen");p.editorBeingDeleted(editor);delete editor;
  std::cout<<"OPTIC GUI -> retained FxInstance -> normal PCM/ACK, latest intent, silent block, rack bypass and editor reopen PASS\n";

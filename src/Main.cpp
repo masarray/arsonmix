@@ -423,6 +423,10 @@ public:
                                         centreOnMixer && !everPresented_);
         everPresented_=true;
         if (!isVisible()) setVisible (true);
+#if defined(ARMIX_NATIVE_OPTIC_CANDIDATE)
+        if(auto* optic=dynamic_cast<armix::builtin_fx::OpticV22Editor*>(ownedEditor_.get()))
+            optic->setHostVisible(isShowing());
+#endif
         // Reopen after native style/peer changes with the current mixer
         // HWND, not the owner captured by the first constructor call.
         (void)armix::ui::attachOwnedFloatingWindow(*this,mixer_);
@@ -447,6 +451,13 @@ public:
     }
     bool presentationConfirmed() {
         return armix::ui::verifyOwnedFloatingPresentation(*this,mixer_);
+    }
+    void visibilityChanged() override {
+        juce::DocumentWindow::visibilityChanged();
+#if defined(ARMIX_NATIVE_OPTIC_CANDIDATE)
+        if(auto* optic=dynamic_cast<armix::builtin_fx::OpticV22Editor*>(ownedEditor_.get()))
+            optic->setHostVisible(isShowing());
+#endif
     }
     void closeButtonPressed() override { setVisible (false); }
 private:
