@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "NativeMixerPilotWindow.h"
+#include "../src/NativeBuiltInFxBypassOverlay.h"
 #include "NativeAuxiliaryPanels.h"
 #include "NativeAuxiliaryWindow.h"
 #include "NativeChannelIdentityPanel.h"
@@ -16,6 +17,30 @@ using namespace armix::native_mixer;
 static void check(bool ok,const char* message){if(!ok){std::cerr<<message<<"\n";std::exit(1);}}
 int runBankProbe(int argc,char** argv){
     juce::ScopedJuceInitialiser_GUI gui;
+    {
+        using namespace armix::ui;
+        using State=BuiltInFxBypass;
+        static_assert(builtInFxBypass(false,true,true,true)==State::none);
+        static_assert(builtInFxBypass(true,true,false,false)==State::insert);
+        static_assert(builtInFxBypass(true,true,true,false)==State::rack);
+        static_assert(builtInFxBypass(true,true,true,true)==State::global);
+        for(const int w:{260,540}){
+            juce::Image probe(juce::Image::RGB,w,240,true);
+            juce::Graphics g(probe);g.fillAll(juce::Colour(0xff62676b));
+            const auto original=probe.getPixelAt(5,160);
+            paintBuiltInFxBypass(g,probe.getBounds(),43,State::none);
+            check(probe.getPixelAt(5,160)==original,"inactive FX overlay paints nothing");
+            paintBuiltInFxBypass(g,probe.getBounds(),43,State::insert);
+            check(probe.getPixelAt(5,10)==original,"bypass does not dim titlebar or power");
+            check(probe.getPixelAt(5,160).getRed()<35,"bypass veil dims lower face");
+            int labelPixels=0;
+            for(int y=60;y<200;++y)for(int x=16;x<w-16;++x){
+                const auto c=probe.getPixelAt(x,y);
+                labelPixels+=c.getRed()>200&&c.getGreen()>100&&c.getBlue()<100;
+            }
+            check(labelPixels>100,"large amber BYPASSED label survives compact layout");
+        }
+    }
     {
         int saves=0;
         for(int insert=0;insert<2;++insert){

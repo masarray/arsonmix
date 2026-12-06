@@ -12,6 +12,7 @@
 #include <optional>
 #include <deque>
 #include "NativeOwnedFloatingWindow.h"
+#include "NativeBuiltInFxBypassOverlay.h"
 #include "ArSonFloatingCloseButton.h"
 
 namespace armix::ui {
@@ -562,7 +563,13 @@ public:
     }
     void deactivate(){
         stopTimer();queued_.clear();pending_.clear();drag_=-1;stage_.cancelGesture();
-        running_=false;lastTick_=0;lastRead_=0;observedAt_=0;state_={};resetPresentation();
+        const auto previousBypass=bypassVisual();
+        running_=false;lastTick_=0;lastRead_=0;observedAt_=0;state_={};resetPresentation();repaintBypassChange(previousBypass);
+    }
+    BuiltInFxBypass bypassVisual()const noexcept {
+        // SonKu's accepted rackOff combines channel rack and global gates.
+        // Do not claim which gate won; both use the same prominent BYPASSED label.
+        return builtInFxBypass(state_.valid,state_.bypassed||state_.rackOff,false,false);
     }
     void resized() override {
         if(sonkuFlagshipV2Enabled()){layoutFlagship();return;}
@@ -592,7 +599,14 @@ public:
         if(sonkuFlagshipV2Enabled())g.fillEllipse(444.f,56.f,6.f,6.f);
         else g.fillEllipse(440.f,54.f,6.f,6.f);
     }
+    void paintOverChildren(juce::Graphics& g)override{
+        paintBuiltInFxBypass(g,getLocalBounds(),captionHeight(),bypassVisual());
+    }
 private:
+    int captionHeight()const noexcept{return sonkuFlagshipV2Enabled()?43:37;}
+    void repaintBypassChange(BuiltInFxBypass previous){
+        if(previous!=bypassVisual())repaint(getLocalBounds().withTrimmedTop(captionHeight()));
+    }
     void label(juce::Label& l,const juce::String& text,juce::Justification align,float size,bool gold) {
         l.setText(text,juce::dontSendNotification);l.setJustificationType(align);l.setFont(juce::FontOptions(size));
         l.setColour(juce::Label::textColourId,sonkuColour(gold?0xe4c298:0xc8cfca));
@@ -849,11 +863,12 @@ private:
         updateTimerCadence();
     }
     void refresh(){
+        const auto previousBypass=bypassVisual();
         auto next=read_?read_():SonKuNativeViewState{};
         const auto now=juce::Time::getMillisecondCounterHiRes();
         if(!next.valid){
             const bool changed=state_.valid||forceProjection_||status_.getText()!="TARGET UNAVAILABLE";
-            state_=std::move(next);queued_.clear();pending_.clear();running_=false;drag_=-1;
+            state_=std::move(next);repaintBypassChange(previousBypass);queued_.clear();pending_.clear();running_=false;drag_=-1;
             if(changed){
                 resetPresentation();stage_.cancelGesture();
                 status_.setText("TARGET UNAVAILABLE",juce::dontSendNotification);updateControls();
@@ -872,7 +887,7 @@ private:
             next.rackOff!=state_.rackOff||next.bypassed!=state_.bypassed||next.channel!=state_.channel||
             next.applied!=state_.applied||next.inFlight!=state_.inFlight||
             !sonkuSettingsEqual(next.settings,state_.settings);
-        observedAt_=now;state_=std::move(next);
+        observedAt_=now;state_=std::move(next);repaintBypassChange(previousBypass);
         if(powerPollUntil_>0&&(now>=powerPollUntil_||state_.bypassed==powerExpectedBypass_||state_.rackOff))
             powerPollUntil_=0;
         const bool finished=pending_.isNotEmpty()&&state_.inFlight!=pending_;
