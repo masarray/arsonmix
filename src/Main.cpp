@@ -382,7 +382,13 @@ public:
 #else
             false;
 #endif
-        if(reverbFaceplate||rappSonFaceplate) {
+        const bool opticFaceplate=
+#if defined(ARMIX_NATIVE_OPTIC_CANDIDATE)
+            dynamic_cast<armix::builtin_fx::OpticV22Editor*>(editor)!=nullptr;
+#else
+            false;
+#endif
+        if(reverbFaceplate||rappSonFaceplate||opticFaceplate) {
             setUsingNativeTitleBar(false);
             setTitleBarButtonsRequired(0,false);
             setTitleBarHeight(0);
@@ -417,6 +423,10 @@ public:
                                         centreOnMixer && !everPresented_);
         everPresented_=true;
         if (!isVisible()) setVisible (true);
+#if defined(ARMIX_NATIVE_OPTIC_CANDIDATE)
+        if(auto* optic=dynamic_cast<armix::builtin_fx::OpticV22Editor*>(ownedEditor_.get()))
+            optic->setHostVisible(isShowing());
+#endif
         // Reopen after native style/peer changes with the current mixer
         // HWND, not the owner captured by the first constructor call.
         (void)armix::ui::attachOwnedFloatingWindow(*this,mixer_);
@@ -441,6 +451,13 @@ public:
     }
     bool presentationConfirmed() {
         return armix::ui::verifyOwnedFloatingPresentation(*this,mixer_);
+    }
+    void visibilityChanged() override {
+        juce::DocumentWindow::visibilityChanged();
+#if defined(ARMIX_NATIVE_OPTIC_CANDIDATE)
+        if(auto* optic=dynamic_cast<armix::builtin_fx::OpticV22Editor*>(ownedEditor_.get()))
+            optic->setHostVisible(isShowing());
+#endif
     }
     void closeButtonPressed() override { setVisible (false); }
 private:
@@ -15180,6 +15197,21 @@ private:
                                 },[power]{const auto p=power();return !p.valid?-1:p.globalBypassed||p.rackBypassed?2:p.slotBypassed?1:0;});
                                 if(nativeTarget)if(auto* proc=dynamic_cast<armix::builtin_fx::RappSonProcessor*>(held->processor.get()))
                                     bindRappSonMusicSources(*rapp,proc,[power]{return power().valid;});
+                            }
+#endif
+#if defined(ARMIX_NATIVE_OPTIC_CANDIDATE)
+                            if(auto* optic=dynamic_cast<armix::builtin_fx::OpticV22Editor*>(editor)){
+                                auto held=owner;
+                                const auto readPower=[this,held,nativeTarget,nativeChannel,lane,slot,token] {
+                                    const auto p=nativeTarget?engine_.retainedNativeFxPower(held,armix::mixer::ChannelId{nativeChannel},std::size_t(slot),token):
+                                        engine_.retainedRoutedFxPower(held,lane,slot,token);
+                                    return !p.valid?-1:p.globalBypassed||p.rackBypassed?2:p.slotBypassed?1:0;
+                                };
+                                optic->bindHostPower([this,held,nativeTarget,nativeChannel,lane,slot,token](bool bypass){
+                                    const bool ok=nativeTarget?engine_.bypassRetainedNativeFx(held,armix::mixer::ChannelId{nativeChannel},std::size_t(slot),token,bypass):
+                                        engine_.bypassRetainedRoutedFx(held,lane,slot,token,bypass);
+                                    if(ok)emitApprovedNativeSnapshot();return ok;
+                                },readPower);
                             }
 #endif
 #if defined(ARMIX_NATIVE_ANTIVALS_CANDIDATE)
