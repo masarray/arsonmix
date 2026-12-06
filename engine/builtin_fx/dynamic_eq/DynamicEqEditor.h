@@ -82,7 +82,7 @@ private:
             if(model_.selected()>=0){
                 const auto b=selectedBand();const auto q=point(b);
                 const float y=dbY(b.gain+b.range);
-                if(b.present&&b.dynamicsEnabled&&gainShape(b.shape)&&std::abs(y-q.y)>7.f
+                if(b.present&&b.enabled&&b.dynamicsEnabled&&gainShape(b.shape)&&std::abs(y-q.y)>7.f
                     &&std::abs(p.x-q.x)<9.f&&std::abs(p.y-y)<9.f){
                     drag_=Drag::range;model_.beginGesture();repaint();return;
                 }
@@ -356,7 +356,7 @@ private:
             art(g,a,rect(p.x-18,p.y-18,36,36),b.enabled?1.f:.36f);
             if(int(i)==model_.selected()){
                 g.setColour(accent());g.drawEllipse(rect(p.x-11,p.y-11,22,22),1.2f);
-                if(b.dynamicsEnabled&&gainShape(b.shape)){
+                if(b.enabled&&b.dynamicsEnabled&&gainShape(b.shape)){
                     const float y=dbY(b.gain+b.range);
                     g.setColour(bandColour(i).withAlpha(.8f));g.drawLine(p.x,p.y,p.x,y,1.3f);
                     g.fillEllipse(rect(p.x-3,y-3,6,6));
@@ -396,20 +396,20 @@ private:
             art(g,Art::meterShade,rect(x,63,10,420));
         }
         const float peak=std::max(holdDb_[0],holdDb_[1]);
-        label(g,peak>-120.f?number(peak):"-∞",rect(912,47,34,16),9.5f,ink());
+        label(g,peak>-120.f?number(peak):juce::String::fromUTF8("-\xe2\x88\x9e"),rect(912,47,34,16),9.5f,ink());
     }
     void drawHeader(juce::Graphics& g){
-        label(g,"↶",rect(252,16,32,22),17.f);label(g,"↷",rect(282,16,32,22),17.f);
+        label(g,juce::String::fromUTF8("\xe2\x86\xb6"),rect(252,16,32,22),17.f);label(g,juce::String::fromUTF8("\xe2\x86\xb7"),rect(282,16,32,22),17.f);
         label(g,model_.abIndex()==0?"A/B":"B/A",rect(321,17,36,22),11.f);
         label(g,"Copy",rect(358,17,40,22),11.f);
-        label(g,"‹",rect(405,16,33,22),17.f);label(g,"›",rect(571,16,32,22),17.f);
+        label(g,juce::String::fromUTF8("\xe2\x80\xb9"),rect(405,16,33,22),17.f);label(g,juce::String::fromUTF8("\xe2\x80\xba"),rect(571,16,32,22),17.f);
         label(g,presetNames_[std::size_t(preset_)],rect(441,16,123,24),12.f);
         g.setColour(model_.fxEnabled()?col(0xffb4dc8f):muted().withAlpha(.5f));g.fillEllipse(rect(633,24,6,6));
         label(g,model_.fxEnabled()?"FX ON":"FX OFF",rect(640,17,48,22),9.5f);
         label(g,"Delta",rect(690,17,40,22),11.f,model_.monitor().delta?accent():muted());
         label(g,"Help",rect(745,17,40,22),11.f,muted());
         label(g,number(100.*zoom_,0)+"%",rect(801,17,50,22),11.f);
-        label(g,"⛶",rect(904,16,28,22),15.f,toggleFullscreen?ink():muted().withAlpha(.5f));
+        label(g,juce::String::fromUTF8("\xe2\x9b\xb6"),rect(904,16,28,22),15.f,toggleFullscreen?ink():muted().withAlpha(.5f));
         label(g,analyzerMode_==0?"PRE / POST":analyzerMode_==1?"PRE":analyzerMode_==2?"POST":"ANALYZER OFF",rect(49,48,105,17),8.5f,muted(),juce::Justification::centredLeft);
     }
     double value(int i) const {
@@ -458,7 +458,7 @@ private:
         art(g,Art::selector,rect(207,412,90,27));
         if(b.shape==Shape::bell)art(g,Art::bell,rect(215,419,24,13));
         label(g,shapeNames_[std::size_t(b.shape)],rect(240,414,49,22),10.f);
-        label(g,"⌄",rect(282,415,13,20),11.f,muted());
+        label(g,juce::String::fromUTF8("\xe2\x8c\x84"),rect(282,415,13,20),11.f,muted());
         label(g,"Stereo",rect(204,446,45,21),10.5f,muted());
         label(g,"Solo",rect(257,446,42,21),10.5f,model_.monitor().solo==int(i)?accent():muted());
         for(int k=0;k<5;++k)drawKnob(g,k);
@@ -468,7 +468,7 @@ private:
         g.setColour(col(0xff10202a));g.fillRoundedRectangle(rect(677,401,50,4),2);
         g.setColour(accent());g.fillRoundedRectangle(rect(677,401,50.f*float(std::min(1.,std::abs(reduction)/std::max(.1,std::abs(b.range)))),4),2);
         art(g,Art::detail,rect(673,417,60,38));
-        label(g,model_.details()?"Details ⌄":"Details ⌃",rect(677,419,52,30),9.5f,ink());
+        label(g,model_.details()?juce::String::fromUTF8("Details \xe2\x8c\x84"):juce::String::fromUTF8("Details \xe2\x8c\x83"),rect(677,419,52,30),9.5f,ink());
     }
     void drawAdvanced(juce::Graphics& g){
         art(g,Art::advanced,rect(493,243,250,104));
@@ -479,7 +479,7 @@ private:
         const auto b=selectedBand();
         const bool external=b.detector==Detector::external;
         label(g,external?"External":"Internal",rect(649,291,64,22),10.5f);
-        label(g,"⌄",rect(715,291,13,22),11.f,muted());
+        label(g,juce::String::fromUTF8("\xe2\x8c\x84"),rect(715,291,13,22),11.f,muted());
         label(g,external&&!model_.snapshot().externalAvailable?"SC missing":"Timing: manual",rect(642,320,93,18),9.5f,external&&!model_.snapshot().externalAvailable?col(0xffefb878):muted());
     }
     R quickBounds() const {
@@ -496,14 +496,14 @@ private:
         label(g,"Q "+number(b.q,2),rect(q.getX()+71,q.getY()+31,47,20),10.f,muted());
         if(b.enabled)art(g,Art::quick,rect(q.getX()+117,q.getY()+5,71,33));
         else art(g,Art::bandOff,rect(q.getX()+121,q.getY()+7,63,25));
-        label(g,b.dynamicsEnabled?"DYNAMIC":"STATIC",rect(q.getX()+121,q.getY()+34,63,15),8.f,accent());
+        label(g,!b.enabled?"BYPASSED":b.dynamicsEnabled?"DYNAMIC":"STATIC",rect(q.getX()+121,q.getY()+34,63,15),8.f,accent());
     }
     void drawFooter(juce::Graphics& g){
         label(g,"MIDI Learn",rect(106,523,86,24),10.5f,requestMidiLearn?ink():muted().withAlpha(.55f));
         label(g,"Minimum Phase",rect(252,523,113,24),10.5f,ink());
         const char* modes[]={"Pre + Post","Pre","Post","Off"};
         label(g,juce::String("Analyzer:  ")+modes[analyzerMode_],rect(400,523,166,24),10.5f,ink());
-        label(g,model_.ready()?number(model_.snapshot().sampleRate/1000.,1)+" kHz":"— kHz",rect(590,523,62,24),10.f,muted());
+        label(g,model_.ready()?number(model_.snapshot().sampleRate/1000.,1)+" kHz":juce::String::fromUTF8("\xe2\x80\x94 kHz"),rect(590,523,62,24),10.f,muted());
         label(g,"EQ "+number(100.*model_.monitor().amount,0)+"%",rect(684,523,80,24),10.f,ink());
         label(g,"Output  "+signedDb(model_.monitor().outputDb),rect(783,523,111,24),10.5f,ink());
     }

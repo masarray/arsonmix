@@ -25,27 +25,37 @@ struct EditorQualification {
         };
         auto settle=[&](){
             std::array<float,128> l{},r{};
-            for(int i=0;i<16;++i){e.model_.refresh();s.processStereo(l.data(),r.data(),l.size());}
-            e.timerCallback();
+            // Let production timer be the sole telemetry consumer. Feed real
+            // deterministic PCM; never substitute fabricated render curves.
+            unsigned phase=0;
+            for(int i=0;i<32;++i){
+                for(std::size_t j=0;j<l.size();++j) {
+                    const double t=double(phase++)/48000.;
+                    l[j]=r[j]=float(.04*std::sin(2.*pi*770.*t)+.01*std::sin(2.*pi*3500.*t));
+                }
+                s.processStereo(l.data(),r.data(),l.size());e.timerCallback();
+            }
+            if(e.combined_.isEmpty()||e.staticCurve_.isEmpty())return false;
+            return true;
         };
         // At first open, point coordinates must use prepared sample rate,
         // not an empty telemetry snapshot. Select restored 770 Hz band.
         const auto point=e.point(s.desired().bands[0]);
         if(point.x<400.f||point.x>550.f)return false;
         click(point.x,point.y);if(e.model_.selected()!=0)return false;
-        click(240,393);settle();if(s.desired().bands[0].enabled||!capture(e,"band-bypassed.png"))return false;
-        click(240,393);click(565,392);settle();
-        if(!s.desired().bands[0].enabled||!s.desired().bands[0].dynamicsEnabled)return false;
+        click(240,393);if(!settle())return false;if(s.desired().bands[0].enabled||!capture(e,"band-bypassed.png"))return false;
+        click(240,393);click(565,392);if(!settle())return false;
+        if(!s.desired().bands[0].enabled||!s.desired().bands[0].dynamicsEnabled||e.bandPaths_[0].isEmpty()||e.rangePaths_[0].isEmpty())return false;
         if(!capture(e,"band-active.png")||!capture(e,"band-active-125.png",1.25f))return false;
         click(700,433);if(!e.model_.details()||!capture(e,"dynamics-details.png"))return false;
         // Frequency knob drag through the same hit route used by mouseDown.
         e.pointerDown({341,406},juce::ModifierKeys{},1);
-        e.pointerDrag({341,386});e.pointerUp();settle();
+        e.pointerDrag({341,386});e.pointerUp();if(!settle())return false;
         if(s.desired().bands[0].frequency<=770.)return false;
-        e.model_.undo();settle();if(s.desired().bands[0].frequency!=770.)return false;
-        click(276,456);click(708,28);settle();
+        e.model_.undo();if(!settle())return false;if(s.desired().bands[0].frequency!=770.)return false;
+        click(276,456);click(708,28);if(!settle())return false;
         if(s.desired().monitor.solo!=0||!s.desired().monitor.delta)return false;
-        e.model_.close();settle();
+        e.model_.close();if(!settle())return false;
         return s.quiescent()&&s.desired().monitor.solo==-1&&!s.desired().monitor.delta;
     }
 };
