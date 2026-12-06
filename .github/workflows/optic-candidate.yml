@@ -29,7 +29,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - run: g++ -std=c++17 -O2 -Wall -Wextra tests/optic_candidate_test.cpp -o /tmp/optic-test
@@ -46,7 +46,7 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - name: Native MSVC waveform and allocation gates
@@ -60,7 +60,7 @@ jobs:
           $cmdline = 'call "' + $vcvars + '" >nul && cl /nologo /std:c++17 /EHsc /O2 /W4 tests\optic_wave_test.cpp /Fe:optic-wave.exe && optic-wave.exe && cl /nologo /std:c++17 /EHsc /O2 /W4 tests\optic_formant_test.cpp /Fe:optic-formant.exe && optic-formant.exe && cl /nologo /std:c++17 /EHsc /O2 /W4 tests\optic_rt_alloc_test.cpp /Fe:optic-alloc.exe && optic-alloc.exe'
           & cmd.exe /D /C $cmdline
           if ($LASTEXITCODE -ne 0) { throw 'OPTIC_WINDOWS_GATE_FAILED' }
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: juce-framework/JUCE
           ref: 91ad83ae34a81e0833b1a2b0866f54846370ae53
@@ -79,7 +79,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - run: g++ -std=c++17 -O2 -Wall -Wextra -Werror tools/optic/render_m2.cpp -o /tmp/optic-render
@@ -91,7 +91,7 @@ jobs:
           fi
           ffmpeg -version
       - name: Check out pinned M2i historical baseline
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: 9caa815b877f9ae980a268be9c5243f6257b4ebb
           path: optic-m2i-baseline
@@ -106,13 +106,13 @@ jobs:
           g++ -std=c++17 -O2 -Wall -Wextra -Werror -Ioptic-m2i-baseline/engine/builtin_fx/optic tests/optic_transient_test.cpp -o /tmp/optic-transient-base
           python3 scripts/optic_transient_compare.py /tmp/optic-transient-base /tmp/optic-transient "$RUNNER_TEMP/optic-m2/evidence/transient-pairs.csv"
       - name: Check out M2w expressive baseline
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: e87e0cc938c01b003fc7cb7b2f3c5afef6ea3393
           path: optic-m2w-baseline
           persist-credentials: false
       - name: Check out qualified M2x reference
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: b6d44158f96220c5517a6578c85c48105b888f97
           path: optic-m2x-baseline
@@ -139,7 +139,7 @@ jobs:
           (cd "$RUNNER_TEMP/optic-replay-expression" && find corpus expression -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
       - name: Publish original expression replay bundle
         if: success()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: optic-replay-expression-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/optic-replay-expression/
@@ -147,7 +147,7 @@ jobs:
           retention-days: 30
       - name: Publish expression evidence
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: optic-m2x-expression-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/optic-expression/evidence/
@@ -155,7 +155,7 @@ jobs:
           retention-days: 30
       - name: Publish measured corpus evidence and level-matched audition files
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: optic-m2-corpus-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/optic-m2/evidence/
@@ -165,15 +165,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: 7bb3bce4694f9e9d7f558119efdeedd723c189b9
           path: optic-m2r-baseline
           persist-credentials: false
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: 72fafa1856bd2f55b7b521bcd847d59104313eea
           path: optic-m2u-baseline
@@ -190,14 +190,14 @@ jobs:
           fi
       - name: Restore hash-verified public speaker fixtures
         id: speaker-cache
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ${{ runner.temp }}/optic-speakers/fixtures
           key: optic-speakers-v1-${{ hashFiles('scripts/optic_m2_speaker_manifest.csv') }}
       - run: python3 scripts/optic_m2_speakers.py /tmp/optic-render /tmp/optic-m2r /tmp/optic-pcm "$RUNNER_TEMP/optic-speakers" "$(git rev-parse HEAD)" /tmp/optic-m2u
       - name: Cache verified public speaker fixtures
         if: steps.speaker-cache.outputs.cache-hit != 'true' && success()
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ${{ runner.temp }}/optic-speakers/fixtures
           key: optic-speakers-v1-${{ hashFiles('scripts/optic_m2_speaker_manifest.csv') }}
@@ -215,7 +215,7 @@ jobs:
           (cd "$out" && find fixtures source reference -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
       - name: Publish exact-source speaker replay bundle
         if: success()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: optic-replay-speakers-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/optic-replay-speakers/
@@ -223,7 +223,7 @@ jobs:
           retention-days: 30
       - name: Publish expanded paired evidence
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: optic-m2s-speakers-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/optic-speakers/evidence/
