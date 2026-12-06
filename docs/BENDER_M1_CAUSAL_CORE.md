@@ -208,3 +208,51 @@ Retain existing pitch/flatten/formant/reentry/dry/leakage/allocation/state
 regressions. Keep PR draft until a usable corrected candidate is verified;
 no GUI redesign or unrelated FX changes. FIELD source admission remains
 separate from perceptual qualification.
+
+
+### Scoped acoustic correction evidence (2026-12-07)
+
+Actual compiled C++20 result: [run 47700856857](https://github.com/masarray/arsonmix/actions/runs/47700856857),
+head `57e80d42455863e103b58afb0317a98f7d44ce62`, tested merge
+`83112dd94201d0aea2f22d30cc18f316c9f8d354`. The first source-residual
+revision passed nine isolated articulation cases but failed the existing
+native stereo original/side rejection. Corrected with a complementary
+two-stage high-pass split and sample-smoothed period projection; no
+threshold was weakened.
+
+- Aperiodic source waveform correlation 0.99999–1.00000, gain 0.92388–1.00000,
+  zero displayed post-burst tail RMS; nine of nine (three sample rates,
+  three pitch shifts).
+- Mixed voiced + injected articulation: high-band increment correlation
+  0.77246, gain 0.97536. This is a controlled synthetic test, not a human
+  vocal similarity score.
+- Existing pitch/formant/flatten/neutral/dry/partition/onset/reentry and
+  four-source native PCM contracts pass, including 84/84 onsets, 36/36
+  reentries, original/target 0.007971 and side/target 0.019406 in the
+  native stereo test (both below 0.03), zero instrumented allocations.
+- NativeCore fixed storage 46,824 -> 30,024 bytes (35.9% smaller);
+  Core 28,972 bytes, no new imposed transport delay or thread.
+- Source aperiodic preservation is intentional; the periodic source
+  rejection contract remains. No general proof of zero source leakage.
+  The single-cycle periodic reconstruction is still a potential source
+  of audible artifacts with rapidly changing or noisy real speech.
+
+Reconciled the existing branch with the exact current main
+`2e6956a1915e92a522a3a4e0f5e26be06acb98fe` via GitHub's tested merge tree, preserving concurrent
+OPTIC / Dynamic EQ changes. The correction does not change any shared
+audio-device or mixer behavior, other FX, approved GUI, preset state
+or user parameter semantics. Real vocal listening, native runtime and
+direct Waves reference render remain open. No bit-exact equivalence
+claim, no production admission.
+
+For reference admission, render identical dry monophonic male/female
+speech and singing (breathy, consonant-heavy, low F0, slides, vibrato)
+at identical gain/rate and settings through the licensed Waves
+Vocal Bender and FLUX, including pitch-only and formant-only
+0/±3/±7/±12 st, combined shifts, Flatten, wet/dry, modulation.
+Capture isolated renders and live-host XRUN/PCM diagnostics separately;
+inspect waveform discontinuities, leakage, spectral envelope, pitch
+coverage, consonant transients and level-matched blind listening.
+A full wet pitch-only output must not add independent synthetic noise.
+Reference comparison is perceptual/functional, not a claim about
+Waves' proprietary implementation.

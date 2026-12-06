@@ -1,4 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+// Match the Windows desktop host include context: GDI exports ::Rectangle.
+#include <juce_audio_processors/juce_audio_processors.h>
+#include <juce_gui_extra/juce_gui_extra.h>
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 #include "../../engine/builtin_fx/OpticProcessor.h"
 #include "../../engine/core/LiveChannelFxGraph.h"
 #include <iostream>
@@ -10,15 +19,35 @@ static void check(bool ok,const char* message){if(!ok){std::cerr<<"FAIL: "<<mess
 int main(){
  juce::ScopedJuceInitialiser_GUI init;
  auto owner=std::make_unique<OpticProcessor>();auto& p=*owner;
+ check(p.getName()=="Voice Changer"&&juce::String(OpticProcessor::catalogIdentity)=="armix.builtin.optic.v1","product name and stable preset identity");
  p.setRateAndBufferSizeDetails(48000,128);p.prepareToPlay(48000,128);
  check(p.isReady()&&p.getLatencySamples()==1536&&p.hasEditor(),"prepare");
  // The same real retained insert class used by native and legacy mixer.
  // Do NOT call consumeRealtimeEdits manually; that was the old false PASS.
- LiveChannelFxGraph::FxInstance slot(std::move(owner),OpticProcessor::catalogIdentity,"OPTIC",128);
+ LiveChannelFxGraph::FxInstance slot(std::move(owner),OpticProcessor::catalogIdentity,"Voice Changer",128);
  check(slot.nativeControl&&slot.continuousBypassProcessing,"native graph lease");
  auto ref=std::make_unique<Core>();check(ref->prepare(48000)&&ref->setSettings(fieldPreset(0)),"reference");
  auto stale=std::make_unique<Core>();check(stale->prepare(48000)&&stale->setSettings(fieldPreset(0)),"stale reference");
- auto* editor=p.createEditorAndMakeActive();check(editor&&editor->getWidth()==684&&editor->getHeight()==354,"editor");
+ check(armix::builtin_fx::OpticV22Editor::assetsValid(),"original V2.2 asset dimensions and fonts");
+ auto* editor=p.createEditorAndMakeActive();check(editor&&editor->getWidth()==900&&editor->getHeight()==590,"approved V2.2 editor");
+ auto* optical=dynamic_cast<armix::builtin_fx::OpticV22Editor*>(editor);check(optical!=nullptr,"not temporary FIELD editor");
+ optical->bindHostPower([&](bool b){slot.bypassRequested.store(b);return true;},[&]{return slot.bypassRequested.load()?1:0;});
+ p.setMetering(true);
+ auto find=[&](const char* id)->juce::Component*{
+  const auto search=[&](auto&& self,juce::Component& parent)->juce::Component*{
+   for(int i=0;i<parent.getNumChildComponents();++i){auto* child=parent.getChildComponent(i);if(child->getComponentID()==id)return child;if(auto* found=self(self,*child))return found;}return nullptr;
+  };return search(search,*editor);
+ };
+ auto click=[&](const char* id){auto* b=dynamic_cast<juce::Button*>(find(id));check(b&&b->isEnabled()&&bool(b->onClick),"working control");b->onClick();};
+ auto screenshot=[&](const char* name){
+  optical->refreshDisplay();
+  const auto image=editor->createComponentSnapshot(editor->getLocalBounds(),true,1.0f);
+  check(image.isValid()&&image.getWidth()==900&&image.getHeight()==590,"assembled native editor raster");
+  auto file=juce::File::getCurrentWorkingDirectory().getChildFile(name);file.deleteFile();
+  juce::FileOutputStream output(file);juce::PNGImageFormat png;
+  check(output.openedOk()&&png.writeImageToStream(image,output),"native screenshot");
+ };
+ screenshot("optic-v22-initial.png");
  juce::ComboBox* presetsBox=nullptr;
  for(int i=0;i<editor->getNumChildComponents();++i){
   if(auto* c=dynamic_cast<juce::ComboBox*>(editor->getChildComponent(i));c&&c->getNumItems()==int(presets.size()))presetsBox=c;
@@ -51,6 +80,7 @@ int main(){
   different=false;
   for(int k=0;k<48;++k)block(false,true);
   check(different,"preset audibly changes PCM relative to unchanged Banana engine");
+  if(i==12)screenshot("optic-v22-demon.png");
   juce::MemoryBlock saved;p.getStateInformation(saved);check(saved.getSize()==44,"state capture after real block");
   check(!p.restoreUnpublishedState(saved.getData(),int(saved.getSize())),"sealed state restore prohibited");
  }
@@ -64,6 +94,28 @@ int main(){
  block(true,false,true);
  for(int k=0;k<32;++k)block(false,false);
  block(false,true);
+ auto* dial=dynamic_cast<juce::Slider*>(find("optic.module.0.amount"));check(dial!=nullptr,"optical amount hitbox");
+ dial->setValue(63.5,juce::sendNotificationSync);auto changed=p.port().requested();
+ check(std::abs(changed.characterAmount-.635f)<.0001f,"dial writes canonical amount");check(ref->setSettings(changed),"direct dial reference");block(false,true);
+ auto* mix=dynamic_cast<juce::Slider*>(find("optic.mix"));check(mix!=nullptr,"mix control");
+ mix->setValue(80,juce::sendNotificationSync);changed=p.port().requested();
+ check(std::abs(changed.mix-.8f)<.0001f,"mix write");check(ref->setSettings(changed),"direct mix reference");block(false,true);
+ const auto original=p.port().requested();
+ auto* browser=dynamic_cast<armix::builtin_fx::optic_v22::PresetBox*>(presetsBox);check(browser!=nullptr,"factory browser");
+ browser->showPopup();check(find("optic.library.scrim")->isVisible(),"factory modal scrim");click("optic.voice.0");click("optic.favorite.0");screenshot("optic-v22-library.png");check(encodeWords(p.port().requested())==encodeWords(fieldPreset(0)),"library live audition");click("optic.library.cancel");check(!find("optic.library.scrim")->isVisible(),"factory modal released");check(encodeWords(p.port().requested())==encodeWords(original),"cancel restores complete snapshot");
+ browser->showPopup();click("optic.voice.12");click("optic.library.apply");check(encodeWords(p.port().requested())==encodeWords(fieldPreset(12)),"apply factory voice");click("optic.undo");check(encodeWords(p.port().requested())==encodeWords(original),"undo factory recall");
+ click("optic.surprise");check(p.port().requested().character==original.character&&p.port().requested().mix==original.mix&&p.port().requested().outputDb==original.outputDb,"surprise locks and master trim");screenshot("optic-v22-surprise.png");click("optic.surprise.discard");check(encodeWords(p.port().requested())==encodeWords(original),"surprise discard");
+ click("optic.advanced");screenshot("optic-v22-advanced.png");click("optic.advanced");
+ for(int i=0;i<3;++i){auto* c=dynamic_cast<armix::builtin_fx::optic_v22::PresetBox*>(find(("optic.module."+juce::String(i)+".choice").toRawUTF8()));check(c!=nullptr,"optical module selector");c->showPopup();
+  auto* panel=find("optic.module.library");check(panel&&panel->isVisible()&&panel->getBounds()==juce::Rectangle<int>(49+278*i,174,246,274),"approved selector overlay");
+  const auto file="optic-v22-module-"+juce::String(i)+".png";screenshot(file.toRawUTF8());check(editor->keyPressed(juce::KeyPress(juce::KeyPress::escapeKey)),"selector escape");check(!panel->isVisible(),"selector dismissed");}
+ check(encodeWords(p.port().requested())==encodeWords(original),"selector open/cancel leaves sound unchanged");
+ click("optic.power");check(slot.bypassRequested.load(),"host slot bypass");block(false,false);click("optic.power");check(!slot.bypassRequested.load(),"host slot enable");
+ check(p.meters().serial!=0,"real PCM metering");
+ // An owned host closes by hiding; settle audition before the next PCM block.
+ optical->setHostVisible(true);browser->showPopup();click("optic.voice.0");
+ optical->setHostVisible(false);check(encodeWords(p.port().requested())==encodeWords(original),"host hide cancels preview");
+ const auto meterSerial=p.meters().serial;block(false,false);check(p.meters().serial==meterSerial,"hidden editor does not meter");
  p.editorBeingDeleted(editor);delete editor;check(!p.getActiveEditor(),"close");
  editor=p.createEditorAndMakeActive();check(editor!=nullptr,"reopen");p.editorBeingDeleted(editor);delete editor;
  std::cout<<"OPTIC GUI -> retained FxInstance -> normal PCM/ACK, latest intent, silent block, rack bypass and editor reopen PASS\n";

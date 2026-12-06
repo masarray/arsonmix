@@ -200,10 +200,10 @@ inline constexpr std::array nativeBuiltInFx{
         prepareNativeBuiltInFx<BenderProcessor>},
 #endif
 #if defined(ARMIX_NATIVE_OPTIC_CANDIDATE)
-    NativeBuiltInFx{OpticProcessor::catalogIdentity,"OPTIC Voice Changer","Utility",true,32000.,192000.,
+    NativeBuiltInFx{OpticProcessor::catalogIdentity,"Voice Changer","Utility",true,32000.,192000.,
         "NATIVE_OPTIC_HOST_UNAVAILABLE","NATIVE_OPTIC_DEVICE_CHANGED",
         "NATIVE_OPTIC_UNSUPPORTED_AUDIO_FORMAT","NATIVE_OPTIC_PREPARE_OR_PDC_REJECTED",
-        "NATIVE_OPTIC_PREPARE_EXCEPTION","Saved OPTIC state rejected; graph unchanged",
+        "NATIVE_OPTIC_PREPARE_EXCEPTION","Saved Voice Changer state rejected; graph unchanged",
         prepareNativeBuiltInFx<OpticProcessor>},
 #endif
     NativeBuiltInFx{ChannelHarmonyProcessor::catalogIdentity,"Harmonice","Utility",true,32000.,192000.,
