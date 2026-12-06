@@ -7,6 +7,17 @@ using namespace armix::builtin_fx;
 using namespace armix::builtin_fx::dynamic_eq;
 namespace armix::builtin_fx::dynamic_eq {
 struct EditorQualification {
+    static bool capture(Editor& e,const char* name,float scale=1.f){
+        const auto dir=juce::File::getCurrentWorkingDirectory().getChildFile("dynamic-eq-evidence");
+        if(!dir.createDirectory().wasOk())return false;
+        const auto path=dir.getChildFile(name);
+        if(path.existsAsFile()&&!path.deleteFile())return false;
+        juce::FileOutputStream stream(path);
+        if(!stream.openedOk())return false;
+        const auto image=e.createComponentSnapshot(e.getLocalBounds(),true,scale);
+        juce::PNGImageFormat png;
+        return !image.isNull()&&png.writeImageToStream(image,stream)&&stream.getStatus().wasOk();
+    }
     static bool run(Editor& e,Session& s){
         e.model_.open();
         auto click=[&](float x,float y,int count=1){
@@ -22,10 +33,11 @@ struct EditorQualification {
         const auto point=e.point(s.desired().bands[0]);
         if(point.x<400.f||point.x>550.f)return false;
         click(point.x,point.y);if(e.model_.selected()!=0)return false;
-        click(240,393);settle();if(s.desired().bands[0].enabled)return false;
+        click(240,393);settle();if(s.desired().bands[0].enabled||!capture(e,"band-bypassed.png"))return false;
         click(240,393);click(565,392);settle();
         if(!s.desired().bands[0].enabled||!s.desired().bands[0].dynamicsEnabled)return false;
-        click(700,433);if(!e.model_.details())return false;
+        if(!capture(e,"band-active.png")||!capture(e,"band-active-125.png",1.25f))return false;
+        click(700,433);if(!e.model_.details()||!capture(e,"dynamics-details.png"))return false;
         // Frequency knob drag through the same hit route used by mouseDown.
         e.pointerDown({341,406},juce::ModifierKeys{},1);
         e.pointerDrag({341,386});e.pointerUp();settle();

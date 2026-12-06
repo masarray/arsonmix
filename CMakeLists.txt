@@ -810,7 +810,12 @@ target_link_libraries(ARMixConsole PRIVATE
     juce::juce_recommended_warning_flags)
 
 include(CTest)
-if(BUILD_TESTING AND ARMIX_NATIVE_DYNAMIC_EQ_CANDIDATE)
+option(ARMIX_DYNAMIC_EQ_FIELD_TEST "Explicit targeted native DEQ qualification alongside the FIELD app" OFF)
+if(ARMIX_DYNAMIC_EQ_FIELD_TEST AND NOT ARMIX_NATIVE_DYNAMIC_EQ_CANDIDATE)
+  message(FATAL_ERROR "Dynamic EQ FIELD test requires the native candidate")
+endif()
+if((BUILD_TESTING OR ARMIX_DYNAMIC_EQ_FIELD_TEST) AND ARMIX_NATIVE_DYNAMIC_EQ_CANDIDATE)
+  enable_testing()
   add_executable(ARMixDynamicEqNativeTests engine/builtin_fx/dynamic_eq/DynamicEqEditorSmoke.cpp)
   target_compile_features(ARMixDynamicEqNativeTests PRIVATE cxx_std_20)
   target_compile_definitions(ARMixDynamicEqNativeTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)

@@ -21,6 +21,20 @@ class WebViewFullFxQualification(unittest.TestCase):
         self.assertEqual(require_webview_full_fx(self.cache, self.exe), list(FULL_FX_CATALOG))
         self.assertEqual(len(FULL_FX_CATALOG), 21)
 
+    def test_private_dynamic_eq_field_is_additive_and_fail_closed(self):
+        cache = self.cache + b"\r\nARMIX_NATIVE_DYNAMIC_EQ_CANDIDATE:BOOL=ON"
+        markers = (b"armix.builtin.dynamic-eq.v1", b"NATIVE_DEQ_PREPARE_EXCEPTION",
+                   b"Saved Dynamic EQ state rejected; graph unchanged")
+        exe = self.exe + b" " + b" ".join(markers)
+        self.assertEqual(len(require_webview_full_fx(cache, exe)), 21)
+        self.assertEqual(require_webview_full_fx(cache, exe, dynamic_eq=True),
+                         list(FULL_FX_CATALOG) + ["Dynamic EQ"])
+        with self.assertRaisesRegex(ValueError, "ARMIX_NATIVE_DYNAMIC_EQ_CANDIDATE"):
+            require_webview_full_fx(self.cache, exe, dynamic_eq=True)
+        for marker in markers:
+            with self.subTest(marker=marker), self.assertRaisesRegex(ValueError, "NOT_COMPILED:Dynamic EQ"):
+                require_webview_full_fx(cache, exe.replace(marker, b""), dynamic_eq=True)
+
     def test_cache_init_matches_binary_admission(self):
         profile = pathlib.Path(__file__).resolve().parents[1] / "cmake/WebViewFullFxQualificationCache.cmake"
         with tempfile.TemporaryDirectory() as temporary:
