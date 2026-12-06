@@ -46,7 +46,7 @@ class OpticV22Editor final:public juce::AudioProcessorEditor,private juce::Timer
  Button ab_,undo_,surprise_,power_,advanced_,performance_;
  armix::ui::MixerCaptionButton close_{juce::DocumentWindow::closeButton};
  juce::ComponentDragger dragger_;
- Layer library_,advancedPanel_,surprisePanel_,performancePanel_;
+ Layer libraryScrim_,library_,advancedPanel_,surprisePanel_,performancePanel_;
  juce::TextEditor search_,entry_;
  std::array<Button,7> categories_;
  std::array<Button,18> rows_,stars_;
@@ -144,8 +144,8 @@ class OpticV22Editor final:public juce::AudioProcessorEditor,private juce::Timer
   modulePopup_.open(i,std::move(names),std::move(details),choice_[i].getSelectedId()-1,[this,i](int index){closeModule();changeChoice(i,index);},[this]{closeModule();});
   popupDismiss_.setVisible(true);popupDismiss_.toFront(false);modulePopup_.setVisible(true);modulePopup_.toFront(false);modulePopup_.focusList();
  }
- void closeLayers(){closeModule();if(preview_){auto s=*preview_;preview_.reset();apply(s,false);}if(randomBase_){auto s=*randomBase_;randomBase_.reset();apply(s,false);}releasePad();library_.setVisible(false);advancedPanel_.setVisible(false);surprisePanel_.setVisible(false);performancePanel_.setVisible(false);finishEntry(false);}
- void openLibrary(){closeLayers();preview_=current();selected_=factory(*preview_);category_=0;search_.setText("",false);library_.setVisible(true);library_.toFront(false);refreshLibrary();}
+ void closeLayers(){closeModule();if(preview_){auto s=*preview_;preview_.reset();apply(s,false);}if(randomBase_){auto s=*randomBase_;randomBase_.reset();apply(s,false);}releasePad();library_.setVisible(false);libraryScrim_.setVisible(false);advancedPanel_.setVisible(false);surprisePanel_.setVisible(false);performancePanel_.setVisible(false);finishEntry(false);}
+ void openLibrary(){closeLayers();preview_=current();selected_=factory(*preview_);category_=0;search_.setText("",false);libraryScrim_.setVisible(true);libraryScrim_.toFront(false);library_.setVisible(true);library_.toFront(false);refreshLibrary();}
  void refreshLibrary(){
   using namespace arsonmix::optic;
   int n=0;auto query=search_.getText().trim();
@@ -155,7 +155,7 @@ class OpticV22Editor final:public juce::AudioProcessorEditor,private juce::Timer
   for(int i=0;i<7;++i)categories_[i].setToggleState(i==category_,juce::dontSendNotification);
   apply_.setEnabled(selected_>=0);library_.repaint();
  }
- void finishLibrary(bool keep){if(!preview_)return;auto old=*preview_;preview_.reset();library_.setVisible(false);if(keep){if(!same(old,current()))remember(old);}else apply(old,false);refresh();}
+ void finishLibrary(bool keep){if(!preview_)return;auto old=*preview_;preview_.reset();library_.setVisible(false);libraryScrim_.setVisible(false);if(keep){if(!same(old,current()))remember(old);}else apply(old,false);refresh();}
  void nextSurprise(){
   if(!randomBase_)return;using namespace arsonmix::optic;
   rng_^=rng_<<13;rng_^=rng_>>17;rng_^=rng_<<5;auto s=fieldPreset(size_t(rng_%presets.size()));auto o=*randomBase_;
@@ -195,12 +195,13 @@ public:
   button(*this,power_,"--",{843,22,29,34},[this]{if(setPower_&&(powerState_==0||powerState_==1)){setPower_(powerState_==0);timerCallback();}},true);power_.setComponentID("optic.power");power_.setEnabled(false);
   close_.setBounds(872,6,24,24);close_.onClick=[this]{closeLayers();if(auto* w=findParentComponentOfClass<juce::DocumentWindow>())w->closeButtonPressed();};addAndMakeVisible(close_);
   dial(*this,mix_,{464,513,54,54},3,0,100,.1,[this]{auto s=current();s.mix=float(mix_.getValue()*.01);apply(s);});mix_.setComponentID("optic.mix");mix_.setName("Mix");
-  dial(*this,output_,{579,513,54,54},4,-24,6,.1,[this]{auto s=current();s.outputDb=float(output_.getValue());apply(s);});output_.setComponentID("optic.output");output_.setName("Output dB");
+  dial(*this,output_,{579,513,54,54},4,-24,6,.1,[this]{auto s=current();s.outputDb=float(output_.getValue());apply(s);});output_.setComponentID("optic.output");output_.setName("Output dB");output_.setSkewFactorFromMidPoint(0.0);
   const char* qs[]{"Human","Monster","Robot","Alien","Cartoon","Ghost"};
   for(int i=0;i<6;++i)button(*this,quick_[i],qs[i],{36+68*i,530,62,28},[this,i]{closeLayers();recall(quickIds_[i]);},true);
-  button(*this,performance_,"QUICK CHARACTERS",{36,505,126,24},[this]{openPanel(performancePanel_);},true);
+  button(*this,performance_,"QUICK CHARACTERS",{33,505,126,24},[this]{openPanel(performancePanel_);},true);performance_.getProperties().set("optic.left",true);performance_.getProperties().set("optic.font",10.0);
   button(*this,advanced_,"Advanced >",{755,519,100,34},[this]{openPanel(advancedPanel_);},true);advanced_.setComponentID("optic.advanced");
   auto layer=[this](Layer& l,R r,std::function<void(juce::Graphics&)> draw){l.setBounds(r);l.draw=std::move(draw);addChildComponent(l);};
+  layer(libraryScrim_,{8,8,884,574},[](juce::Graphics& g){g.setColour(juce::Colours::black.withAlpha(.57f));g.fillRoundedRectangle(0,0,884,574,15);});libraryScrim_.setComponentID("optic.library.scrim");
   layer(library_,{38,60,824,470},[this](juce::Graphics& g){
    panel(g,library_.getLocalBounds().toFloat());label(g,"VOICE LIBRARY",{19,11,500,25},20,0xeef7ff);label(g,"18 original factory voices  /  choose a character, then audition",{19,35,680,19},12,0x9aaec5);
    g.setColour(rgb(0x0b121b));g.fillRoundedRectangle(525,60,281,376,10);
@@ -214,7 +215,7 @@ public:
   search_.setBounds(17,60,494,29);search_.setFont(font(13));search_.setTextToShowWhenEmpty("Search voices...",rgb(0x7d91a8));search_.onTextChange=[this]{refreshLibrary();};library_.addAndMakeVisible(search_);
   button(library_,libClose_,"Close",{726,13,78,29},[this]{finishLibrary(false);});
   for(int i=0;i<7;++i)button(library_,categories_[i],cats_[i],{17+70*i,97,66,26},[this,i]{category_=i;refreshLibrary();});
-  for(int i=0;i<18;++i){button(library_,rows_[i],String(presets[size_t(i)].name)+"\n"+presets[size_t(i)].category,{0,0,211,32},[this,i]{selected_=i;recall(i,false);refreshLibrary();});rows_[i].setComponentID("optic.voice."+String(i));rows_[i].getProperties().set("optic.row",true);button(library_,stars_[i],"Add favorite",{0,0,32,32},[this,i]{favorites_[i]=!favorites_[i];refreshLibrary();},true);stars_[i].getProperties().set("optic.favorite",true);}
+  for(int i=0;i<18;++i){button(library_,rows_[i],String(presets[size_t(i)].name)+"\n"+presets[size_t(i)].category,{0,0,211,32},[this,i]{selected_=i;recall(i,false);refreshLibrary();});rows_[i].setComponentID("optic.voice."+String(i));rows_[i].getProperties().set("optic.row",true);button(library_,stars_[i],"Add favorite",{0,0,32,32},[this,i]{favorites_[i]=!favorites_[i];refreshLibrary();},true);stars_[i].getProperties().set("optic.favorite",true);stars_[i].setComponentID("optic.favorite."+String(i));}
   button(library_,cancel_,"Cancel",{541,376,109,34},[this]{finishLibrary(false);});cancel_.setComponentID("optic.library.cancel");
   button(library_,apply_,"Apply voice",{659,376,130,34},[this]{finishLibrary(true);});apply_.setComponentID("optic.library.apply");apply_.setToggleState(true,juce::dontSendNotification);
   layer(advancedPanel_,{22,199,856,296},[this](juce::Graphics& g){
@@ -226,7 +227,7 @@ public:
    label(g,effects_[size_t(s.effect)],{297,132,252,23},14,digits[1]);label(g,spaces_[size_t(s.space)],{577,132,252,23},14,digits[2]);
    label(g,"Additional controls are defined by the active engine preset.",{297,165,530,36},12,0x9aaec5);
   });
-  button(advancedPanel_,advBack_,"Back to Play",{716,8,122,30},[this]{closeLayers();});
+  button(advancedPanel_,advBack_,"Back to Play",{716,8,122,30},[this]{closeLayers();});advBack_.setToggleState(true,juce::dontSendNotification);
   for(int i=0;i<3;++i){dial(advancedPanel_,advAmount_[i],{17+280*i,90,252,23},i,0,100,.1,[this,i]{changeAmount(i,advAmount_[i].getValue());},true);button(advancedPanel_,resets_[i],"Reset module",{17+280*i,264,116,24},[this,i]{auto s=current();if(i==0){s.character=Character::natural;s.characterAmount=1;s.voicing=0;s.characterOn=true;}else if(i==1){s.effect=Effect::clean;s.effectAmount=0;s.effectOn=true;}else{s.space=Space::dry;s.spaceAmount=0;s.spaceOn=true;}apply(s);});}
   dial(advancedPanel_,tone_,{17,210,252,23},0,0,100,.1,[this]{auto s=current();s.voicing=float(tone_.getValue()*.01);apply(s);},true);tone_.setComponentID("optic.tone");
   layer(performancePanel_,{22,199,856,296},[this](juce::Graphics& g){panel(g,performancePanel_.getLocalBounds().toFloat());label(g,"PERFORMANCE",{18,9,125,24},14,0xeaf3fc);label(g,"Instant voices / press and hold for temporary effect",{145,9,540,24},12,0x9aaec5);label(g,hold_?"Hold releases to the previous sound.":"Latch retains the selected voice.",{18,259,650,24},12,0x9aaec5);});
@@ -263,15 +264,15 @@ public:
   const bool bypass=powerState_==1||powerState_==2;const bool live=meterLive_&&!bypass;
   if(powerState_==0)art.put(g,Art::power_led,827,29);
   if(live)art.put(g,Art::signal_led,806,87);
-  label(g,bypass?"BYPASS":!p_.stateSnapshotQuiescent()?"EDIT":live?"LIVE":"IDLE",{817,86,51,18},10,live?0x91f7ff:0x9baec8);
+  label(g,bypass?"BYPASS":!p_.stateSnapshotQuiescent()?"EDIT":live?"LIVE":"IDLE",{823,86,46,18},11,live?0x91f7ff:0x9baec8);
   // Original illustrative Living Voice art, emission driven by real PCM peak,
   // never a claimed waveform or invented signal during silence.
   if(live){float a=juce::jlimit(0.f,1.f,std::sqrt(std::max(in_,out_))*2);if(a>.001f){art.put(g,Art::signal_ambient,250,78,.8f*a);art.put(g,Art::signal_bloom,250,78,a);art.put(g,Art::signal_core,250,78,a);}}
-  label(g,db(in_),{750,142,62,19},13,0xd9f0ff);label(g,bypass?"--":db(out_),{812,142,62,19},13,0xd9f0ff);
+  label(g,db(in_),{754,142,56,19},13,0xd9f0ff);label(g,bypass?"--":db(out_),{815,142,56,19},13,0xd9f0ff);
   auto& v=characters[size_t(s.character)];float a=s.characterOn?s.characterAmount:0;
   label(g,"Pitch "+String(v.pitch*a,1)+" st / Formant "+String(v.formant*a,2),{42,480,260,17},11,0xa0acbe,juce::Justification::centred);
   label(g,"Amount "+String(s.effectAmount*100,1)+"%",{320,480,260,17},11,0xa0acbe,juce::Justification::centred);label(g,"Amount "+String(s.spaceAmount*100,1)+"%",{598,480,260,17},11,0xa0acbe,juce::Justification::centred);
-  label(g,String(s.mix*100,0)+"%",{523,533,58,23},16,0xe3edf8);label(g,String(s.outputDb,1)+" dB",{638,533,110,23},16,0xe3edf8);
+  label(g,String(juce::roundToInt(s.mix*100))+"%",{523,533,58,23},16,0xe3edf8);label(g,String(s.outputDb,1)+" dB",{638,533,110,23},16,0xe3edf8);
   if(!art.valid)label(g,"OPTIC V2.2 ASSET ERROR",{43,156,400,20},12,0xffbf7d);
  }
 };

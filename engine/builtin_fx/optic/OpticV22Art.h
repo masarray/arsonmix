@@ -85,7 +85,7 @@ public:
   for(int i=0;i<6;++i)put(g,quick_key,33+68*i,529);
   key(g,712,22);key(g,755,519);
   label(g,"A R S O N M I X",{28,18,200,15},11,0xb9c6d7);
-  label(g,"VOICE CHANGER",{28,32,220,25},21,0xf1f5fb);
+  label(g,"VOICE CHANGER",{28,32,220,25},23,0xf1f5fb);
   label(g,"VOICE DNA",{43,86,190,15},11,0x9baec8);
   label(g,"Character synthesis",{43,130,195,17},12,0x788eac);
   label(g,"IN",{754,128,55,15},10,0x8fa2ba);label(g,"OUT",{815,128,55,15},10,0x8fa2ba);
@@ -123,7 +123,7 @@ public:
  void drawButtonBackground(Graphics& g,Button& b,const Colour&,bool over,bool down)override{
   auto rect=b.getLocalBounds().toFloat().reduced(.5f);
   const bool bare=bool(b.getProperties().getWithDefault("optic.static",false));
-  if(!bare)surface(g,rect,6,b.getToggleState()?0x345963:0x394655,b.getToggleState()?0x142d35:0x17212d);
+  if(!bare){const bool selected=bool(b.getProperties().getWithDefault("optic.row",false))&&b.getToggleState();surface(g,rect,6,selected?0x62543a:b.getToggleState()?0x345963:0x394655,selected?0x352f25:b.getToggleState()?0x142d35:0x17212d);}
   if(over||down||(b.getToggleState()&&!bare)){g.setColour((b.getToggleState()?rgb(0x91f7ff):Colours::white).withAlpha(down?.15f:b.getToggleState()?.10f:.055f));g.fillRoundedRectangle(rect,6);}
   if(b.hasKeyboardFocus(true)){g.setColour(rgb(0x91f7ff).withAlpha(.75f));g.drawRoundedRectangle(rect,6,1);}
  }
@@ -144,7 +144,7 @@ public:
   }
   const auto size=float(double(b.getProperties().getWithDefault("optic.font",12.0)));
   g.setFont(font(size));g.setColour((b.getToggleState()?rgb(0x91f7ff):rgb(0xcfdae8)).withMultipliedAlpha(b.isEnabled()?1.f:.42f));
-  g.drawFittedText(b.getButtonText(),b.getLocalBounds().reduced(3,0),Justification::centred,2,.8f);
+  g.drawFittedText(b.getButtonText(),b.getLocalBounds().reduced(3,0),bool(b.getProperties().getWithDefault("optic.left",false))?Justification::centredLeft:Justification::centred,2,.8f);
  }
  void drawToggleButton(Graphics& g,ToggleButton& b,bool over,bool)override{
   const int i=jlimit(0,2,int(b.getProperties().getWithDefault("optic.module",0)));
@@ -177,9 +177,10 @@ public:
   }
   a.put(g,Art::lens,15,22);
   const auto value=String(roundToInt(slider.getValue()));const auto ink=rgb(digits[i]).withAlpha(on?1.f:.48f);
-  g.setFont(font(value.length()==3?45.f:54.f,true));g.setColour(rgb(accent[i]).withAlpha(on?.23f:.06f));g.drawText(value,32,71,156,64,Justification::centred,false);
+  g.setFont(font(value.length()==3?49.f:60.f,true));g.setColour(rgb(accent[i]).withAlpha(on?.23f:.06f));g.drawText(value,32,71,156,64,Justification::centred,false);
   g.setColour(ink);g.drawText(value,32,70,156,64,Justification::centred,false);
-  label(g,"%",value.length()==3?Rectangle<int>(151,94,20,19):Rectangle<int>(149,94,24,19),15,digits[i],Justification::centred,true);
+  const int px=jlimit(130,184,roundToInt(110.f+GlyphArrangement::getStringWidthFloat(g.getCurrentFont(),value)*.5f+7.f));
+  label(g,"%",{px,94,15,19},17,digits[i],Justification::centred,true);
   label(g,"AMOUNT",{35,130,156,17},10,accent[i],Justification::centred);
   if(slider.isMouseOverOrDragging()||slider.hasKeyboardFocus(true)){g.setColour(rgb(accent[i]).withAlpha(slider.isMouseButtonDown()?.28f:.12f));g.drawEllipse(23,22,180,180,1);}
  }
