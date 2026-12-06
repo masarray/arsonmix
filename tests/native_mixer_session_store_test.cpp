@@ -6,6 +6,7 @@
 #include <iostream>
 #include <string_view>
 #include "../src/NativeMixerSessionStore.h"
+#include "../src/NativeMixerSessionFxIdentity.h"
 #include "../src/NativeSoundPadStreamReader.h"
 #include "../src/NativeMixerSessionRecovery.h"
 #include "../src/SessionCheckpointCadence.h"
@@ -3549,7 +3550,37 @@ static void checkSoundPadDiskReader(){
     assert(received&&sample.l==.25f&&sample.r==-.25f);
     cache->deactivate();
 }
+static void checkFxIdentityPreflight() {
+    using Issue=FxIdentityIssue;
+    const juce::String missing="armix.builtin.bender.v1";
+    const juce::String present="armix.builtin.antivals.v1";
+    struct Vendor {
+        juce::String path="C:/FX/XComp.vst3";
+        int uid=19;
+        juce::String key() const {return path+"|19|0";}
+    } vendor;
+    unsigned lookups=0;
+    const auto available=[&](const juce::String& key){return key==present;};
+    const auto find=[&](const juce::String& key) -> const Vendor* {
+        ++lookups;
+        return key==vendor.key()?&vendor:nullptr;
+    };
+    assert(inspectFxIdentity(missing,{},0,true,available,find)==Issue::builtinUnavailable);
+    assert(describeFxIdentityIssue(Issue::builtinUnavailable,missing).contains(missing));
+    assert(describeFxIdentityIssue(Issue::builtinUnavailable,missing).contains("saved session is unchanged"));
+    assert(inspectFxIdentity(present,{},0,true,available,find)==Issue::none);
+    assert(inspectFxIdentity(present,vendor.path,vendor.uid,false,available,find)==Issue::builtinModified);
+    assert(lookups==0); // Neither built-in nor unavailable built-in enters the vendor catalog.
+    assert(inspectFxIdentity(vendor.key(),vendor.path,vendor.uid,true,available,find)==Issue::none);
+    assert(inspectFxIdentity(vendor.key(),vendor.path,12,true,available,find)==Issue::externalMismatch);
+    assert(inspectFxIdentity(vendor.key(),"C:/Other/XComp.vst3",vendor.uid,true,available,find)==Issue::externalMismatch);
+    assert(inspectFxIdentity(vendor.key(),{},0,false,available,find)==Issue::none);
+    assert(inspectFxIdentity("C:/FX/Missing.vst3|1|0",{},0,true,available,find)==Issue::externalMismatch);
+    assert(lookups==5);
+}
+
 int main(){
+    checkFxIdentityPreflight();
     checkSoundPadSessionBank();
     checkSoundPadDiskReader();
     verifySharedRestoreBlobPreflight();

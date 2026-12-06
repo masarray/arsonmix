@@ -47,6 +47,7 @@
 #endif
 #endif
 #include "PluginCatalog.h"
+#include "NativeMixerSessionFxIdentity.h"
 #include "StartupVst3RecoveryGuard.h"
 #include "RuntimeVendorCrashJournal.h"
 #include "RuntimeVst3Process.h"
@@ -3225,21 +3226,17 @@ private:
         insert.channel=channel;
         insert.slot=slot;
         insert.catalogId=juce::String(row->insertCatalogIds[slot]);
-        const bool builtin=armix::builtin_fx::findNativeBuiltInFx(insert.catalogId)!=nullptr;
-        if(!builtin) {
-            const auto* registered=catalog_.find(insert.catalogId);
-            if(!registered || (saved && (saved->uid!=registered->uid || saved->path!=registered->path)))
-                return "Installed VST3 identity unavailable: "+insert.catalogId;
-            insert.path=registered->path;
-            insert.uid=registered->uid;
-            insert.name=registered->name;
+        if(const auto error=resolveStoredFxIdentity(insert,saved==nullptr);error.isNotEmpty())
+            return error;
+        state=nullptr;
+        if(saved) {
+            const auto& states=workspace.states();
+            const auto found=std::find_if(states.begin(),states.end(),[&](const auto& entry){
+                return entry.sha256==insert.sha256;
+            });
+            if(found==states.end())return "Saved FX state unavailable";
+            state=&*found;
         }
-        const auto& states=workspace.states();
-        const auto found=std::find_if(states.begin(),states.end(),[&](const auto& state){
-            return state.sha256==insert.sha256;
-        });
-        if(saved && found==states.end())return "Saved FX state unavailable";
-        state=found==states.end()?nullptr:&*found;
         return {};
     }
 
@@ -9829,24 +9826,28 @@ private:
             });
     }
 
+    juce::String resolveStoredFxIdentity(armix::session::StoredInsert& insert,bool captureIdentity) {
+        const auto* builtin=armix::builtin_fx::findNativeBuiltInFx(insert.catalogId);
+        using External=decltype(catalog_.find(insert.catalogId));
+        External registered=nullptr;
+        const auto issue=armix::session::inspectFxIdentity(insert.catalogId,insert.path,insert.uid,
+            !captureIdentity,[builtin](const auto&){return builtin!=nullptr;},
+            [&](const auto& id){return registered=catalog_.find(id);});
+        if(issue!=armix::session::FxIdentityIssue::none)
+            return armix::session::describeFxIdentityIssue(issue,insert.catalogId);
+        if(captureIdentity && registered) {
+            insert.path=registered->path;
+            insert.uid=registered->uid;
+            insert.name=registered->name;
+        }
+        return {};
+    }
+
     juce::String resolveMixerSessionCatalog(armix::session::MixerSessionDocument& doc,
                                            bool captureIdentity) {
-        for(auto& insert:doc.inserts) {
-            if(armix::builtin_fx::findNativeBuiltInFx(insert.catalogId)) {
-                if(insert.path.isNotEmpty() || insert.uid!=0)
-                    return "Saved built-in FX identity was modified";
-                continue;
-            }
-            const auto* registered=catalog_.find(insert.catalogId);
-            if(!registered || registered->key()!=insert.catalogId ||
-               (!captureIdentity && (registered->uid!=insert.uid || registered->path!=insert.path)))
-                return "Saved external VST3 identity unavailable: "+insert.catalogId;
-            if(captureIdentity) {
-                insert.path=registered->path;
-                insert.uid=registered->uid;
-                insert.name=registered->name;
-            }
-        }
+        for(auto& insert:doc.inserts)
+            if(const auto error=resolveStoredFxIdentity(insert,captureIdentity);error.isNotEmpty())
+                return error;
         return {};
     }
 
@@ -9857,6 +9858,14 @@ private:
         if(!doc.logicalOnly)return {};
         armix::session::NativeLogicalMixerWorkspace workspace;
         if(!workspace.load(doc,states))return "Saved mixer graph is invalid";
+        for(const auto& row:doc.roster.channels())
+            for(std::size_t slot=0;slot<row.insertCatalogIds.size();++slot) {
+                if(workspace.storedFx(row.id,slot))continue;
+                armix::session::StoredInsert insert;
+                const armix::shows::BinaryState* state=nullptr;
+                if(const auto error=resolveLogicalFx(workspace,row.id,slot,insert,state);error.isNotEmpty())
+                    return error;
+            }
         for(const auto& row:doc.roster.channels()) {
             for(std::size_t slot=0;slot<row.insertCatalogIds.size();++slot) {
                 if(workspace.storedFx(row.id,slot))continue;
@@ -9982,20 +9991,17 @@ private:
             mixerSessionStatus_="LOGICAL_SESSION_SAVED_UNBOUND";
             return "Saved mixer is offline and awaiting verified device binding";
         }
-        std::vector<armix::session::StoredInsert> missingDefaults;
-        auto error=materializeLogicalFxForBinding(doc,states,missingDefaults);
-        if(error.isNotEmpty())return error;
-        // A disk SHA is NOT permission to instantiate executable code.
-        // Every external VST3 must still match today's verified catalog
-        // identity, exact UID and registered path. A moved or tampered
-        // binary needs an explicit catalog remap, never a blind load.
-        error=resolveMixerSessionCatalog(doc,false);
+        // Reject an incompatible stored identity before preparing any FX.
+        auto error=resolveMixerSessionCatalog(doc,false);
         if(error.isNotEmpty()) {
-            mixerSessionStatus_="NEEDS_VST3_REMAP";
+            mixerSessionStatus_="NEEDS_FX_COMPATIBILITY";
             mixerSessionError_=error;
-            diagnostics_.record("DYNAMIC_MIXER_VST3_REMAP_REQUIRED",error);
+            diagnostics_.record("DYNAMIC_MIXER_FX_COMPATIBILITY_REQUIRED",error);
             return error;
         }
+        std::vector<armix::session::StoredInsert> missingDefaults;
+        error=materializeLogicalFxForBinding(doc,states,missingDefaults);
+        if(error.isNotEmpty())return error;
         // Query current admission after FX preparation, immediately before
         // the engine is asked to publish a physical graph.
         const bool nativeAlreadyActive=isNativeMixerActive();
@@ -10499,6 +10505,7 @@ private:
                 },archived,archived?safe->soundPad_.captureBank():juce::var{}))safe->emitMixerSessionAck(archived?"ARCHIVE":"OPEN","Mixer session IO worker unavailable");
                 return;
             }
+            if(error.isEmpty())error=safe->resolveMixerSessionCatalog(doc,false);
             // Physical Open may construct vendor DLLs inside the logical FX
             // materialization step. Arm the marker BEFORE any preparation,
             // not merely before the final native graph restore.
@@ -10515,7 +10522,6 @@ private:
             }
             std::vector<armix::session::StoredInsert> missingDefaults;
             if(error.isEmpty())error=safe->materializeLogicalFxForBinding(doc,states,missingDefaults);
-            if(error.isEmpty())error=safe->resolveMixerSessionCatalog(doc,false);
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
             if(error.isEmpty()&&LiveAudioEngine::runtimeVst3IsolationRequired()&&
                (!missingDefaults.empty()||std::any_of(doc.inserts.begin(),doc.inserts.end(),[](const auto& i){
