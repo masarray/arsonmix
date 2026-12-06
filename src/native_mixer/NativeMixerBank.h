@@ -718,6 +718,12 @@ private:
 class NativeMixerBank final:public juce::Component,private juce::Timer {
 public:
     NativeMixerBank():motion(solveLayout(798,fold)){
+        recoveryIo.setComponentID("mixer.workspace.audioIo");
+        recoveryIo.setTitle("Open native Audio I/O setup");
+        recoveryIo.setLookAndFeel(&panelLook);
+        panelSilicone(recoveryIo);
+        recoveryIo.onClick=[this]{if(isShowing()&&strips.empty()&&onOpenAudioIo)onOpenAudioIo();};
+        addChildComponent(recoveryIo);
         ribbonViewport.setName("Mixer ribbon horizontal scroll");
         ribbonViewport.setComponentID("mixer-ribbon");
         ribbonViewport.setViewedComponent(&ribbonContent,false);
@@ -766,7 +772,7 @@ public:
         addAndMakeVisible(layer);layer.setAlwaysOnTop(true);
         setOpaque(true);
     }
-    ~NativeMixerBank()override{for(auto* b:mixerCommands())b->setLookAndFeel(nullptr);dismissFxPicker();fxManager.reset();for(auto& strip:strips){strip->onWireGesture={};strip->onFxDrag={};}stopTimer();}
+    ~NativeMixerBank()override{recoveryIo.setLookAndFeel(nullptr);for(auto* b:mixerCommands())b->setLookAndFeel(nullptr);dismissFxPicker();fxManager.reset();for(auto& strip:strips){strip->onWireGesture={};strip->onFxDrag={};}stopTimer();}
     std::function<void(juce::var)> onIntent;
     std::function<juce::var()> readFxCatalog;
     using FxShortcutEditor = std::function<std::unique_ptr<juce::Component>(
@@ -1167,6 +1173,8 @@ public:
     void resized()override{
         cancelFxDrag();
         cancelWireDraft();layoutDirty=true;
+        const auto message=workspaceMessageBounds();
+        recoveryIo.setBounds(message.getX(),message.getY()+100,std::min(116,message.getWidth()),28);
         layoutMixerCommands();
         motion.retarget(targetLayout(),now(),false);stopTimer();rebind();
     }
@@ -1193,12 +1201,15 @@ public:
         // not admitted a workspace. Keep the user oriented, including on
         // an audio-free startup probe or first-run device recovery.
         if(strips.empty()){
-            auto message=getLocalBounds().withTrimmedTop(commandHeight+44).withTrimmedLeft(28).reduced(20,0);
+            auto message=workspaceMessageBounds();
             auto title=message.removeFromTop(28);
             g.setColour(juce::Colour(0xffc5d5df));g.setFont(juce::FontOptions(16.f,juce::Font::bold));
-            g.drawText("Waiting for mixer workspace",title,juce::Justification::centredLeft,true);
-            g.setFont(juce::FontOptions(12.f));g.setColour(juce::Colour(0xff93a9b4));
-            g.drawText("No admitted channels. Open Compatibility Tools for Audio I/O or session recovery.",message.removeFromTop(24),juce::Justification::centredLeft,true);
+            g.drawFittedText("Waiting for mixer workspace",title,juce::Justification::centredLeft,1);
+            g.setFont(juce::FontOptions(12.f));g.setColour(juce::Colour(0xffa5b9c3));
+            if(onOpenAudioIo){
+                g.drawFittedText("Open Audio I/O to check the device.",message.removeFromTop(25),juce::Justification::centredLeft,1);
+                g.drawFittedText("To restore a saved mixer, use Open mixer in the menu.",message.removeFromTop(25),juce::Justification::centredLeft,2);
+            }
         }
         g.setColour(juce::Colour(0xffc5d5df));g.setFont(juce::FontOptions(11.f));
         if(mixerRibbonVisible&&getWidth()>=1200){
@@ -1225,6 +1236,10 @@ public:
     void visibilityChanged()override{if(!isShowing()){dismissFxPicker();closeFxManager();cancelWireDraft();stopTimer();gate.invalidate();rackGate.invalidate();fileGate.invalidate();editor.invalidate();globalFxIntent.invalidate();queue.clear();freshReceipt=rackFreshReceipt=false;}}
 private:
     NativePanelLook panelLook;
+    juce::TextButton recoveryIo{"Audio I/O"};
+    juce::Rectangle<int> workspaceMessageBounds()const{
+        return getLocalBounds().withTrimmedTop(commandHeight+44).withTrimmedLeft(28).reduced(20,0);
+    }
     HardwareArtwork art;MixerProjection projection;juce::var physicalSnapshot;PhysicalPatchIntent physical;PhysicalBusIntent busPatch;GlobalFxIntent globalFxIntent;LogicalIoIntent logicalIo;MixerIntentGate gate,rackGate;FxRackFileIntent fileGate;FxEditorIntent editor;
     juce::Component::SafePointer<juce::CallOutBox> fxPicker;
     std::unique_ptr<NativeAuxiliaryWindow<NativeFxManager>> fxManager;
@@ -1962,6 +1977,8 @@ private:
         const auto statusKey=juce::String(projection.admitted?"admitted":projection.logicalOnly?"offline":"unadmitted")+"|"+gate.status+"|"+rackGate.status+"|"+editor.status+"|"+fileGate.status+"|"+physical.status;
         if(paintedStatus!=statusKey){paintedStatus=statusKey;repaint(0,0,getWidth(),commandHeight);repaintStatus();}
         const bool empty=strips.empty();
+        const bool offerRecovery=empty&&bool(onOpenAudioIo);
+        if(offerRecovery!=recoveryIo.isVisible())recoveryIo.setVisible(offerRecovery);
         if(empty!=paintedEmpty){paintedEmpty=empty;repaint();}
     }
     void applyLayout(Layout l){

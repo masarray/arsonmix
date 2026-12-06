@@ -116,6 +116,24 @@ int runBankProbe(int argc,char** argv){
         };
         auto* bank=locateBank(locateBank,host.nativeSurface());
         check(bank!=nullptr,"mounted native mixer owns the shared command latch");
+        auto* recovery=dynamic_cast<juce::TextButton*>(bank->findChildWithID("mixer.workspace.audioIo"));
+        check(recovery&&recovery->isVisible()&&recovery->getButtonText()=="Audio I/O"&&dispatched==0,
+              "blank startup offers native recovery without starting an operation");
+        for(const int width:{555,1920}){
+            host.setSize(width,900);
+            const auto bounds=bank->getLocalArea(recovery,recovery->getLocalBounds());
+            const auto viewportArea=host.getLocalArea(recovery,recovery->getLocalBounds());
+            check(!bounds.isEmpty()&&bank->getLocalBounds().contains(bounds)&&host.getLocalBounds().contains(viewportArea),
+                  "recovery is reachable without scrolling at compact and wide sizes");
+        }
+        const auto recoveryRaster=bank->createComponentSnapshot(juce::Rectangle<int>(0,0,555,238),true,1.f);
+        const auto path=juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(argv[2])).getChildFile("native-workspace-recovery.png");
+        if(path.existsAsFile())path.deleteFile();
+        {juce::FileOutputStream out(path);
+         check(recoveryRaster.isValid()&&out.openedOk()&&juce::PNGImageFormat().writeImageToStream(recoveryRaster,out),"blank recovery native raster");}
+        recovery->onClick();
+        check(dispatched==0&&!compatibility.isVisible(),"recovery cannot dispatch from a host without any desktop peer");
+        host.setSize(768,1032);
         auto* routeOps=admitted.getProperty("graph",{}).getProperty("capabilities",{}).getProperty("supportedOps",{}).getArray();
         routeOps->add("CREATE_CHANNEL");routeOps->add("CREATE_GROUP");
         {
@@ -153,6 +171,8 @@ int runBankProbe(int argc,char** argv){
             check(!create.beginCreateStrip(offline,MixerStripKind::group,106).isObject(),"no workspace authority never creates a strip");
         }
         bank->acceptSnapshot(admitted);
+        check(!recovery->isVisible(),"accepted mixer hides the blank recovery action");
+        recovery->onClick();check(dispatched==0,"stale recovery gesture does not reopen Audio I/O");
         {
             const auto p=MixerProjection::read(admitted);
             check(p&&p->liveRosterVerified,"plugin manager requires accepted channel identities");
@@ -1772,6 +1792,30 @@ int runBankProbe(int argc,char** argv){
         }
         juce::PopupMenu::dismissAllActiveMenus();
         anchor.removeFromDesktop();
+    }
+    {
+        // Exercise the real owned desktop surface under the CI window manager,
+        // not a fake readback or a headless callback that bypasses its guards.
+        juce::Component compatibility;
+        juce::var recoveryRequest;
+        int submitted=0;
+        NativeMixerHostSurface shell(compatibility,[&](juce::var q){recoveryRequest=std::move(q);++submitted;});
+        shell.setBounds(40,40,555,780);
+        shell.addToDesktop(juce::ComponentPeer::windowIsTemporary);
+        shell.setVisible(true);shell.showNative(true);
+        const auto locate=[](auto&& self,juce::Component& c)->juce::TextButton*{
+            if(c.getComponentID()=="mixer.workspace.audioIo")return dynamic_cast<juce::TextButton*>(&c);
+            for(auto* child:c.getChildren())if(auto* found=self(self,*child))return found;
+            return nullptr;
+        };
+        auto* recovery=locate(locate,shell);
+        check(recovery&&recovery->isShowing()&&submitted==0&&shell.nativeActive(),
+              "real desktop shows native recovery without an automatic transaction");
+        recovery->onClick();
+        check(submitted==1&&recoveryRequest.getProperty("action",{})==juce::var("nativeAudioIoInventory")&&
+                  shell.nativeActive()&&!compatibility.isVisible(),
+              "recovery opens only the canonical native inventory and leaves WebView hidden");
+        shell.removeFromDesktop();
     }
     {
         // Catalog management has its own owned modeless window and survives
