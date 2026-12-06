@@ -978,6 +978,12 @@ int runBankProbe(int argc,char** argv){
         check(surfaceBank,"actual full-host mixer viewport");
         surfaceBank->acceptSnapshot(full); // offscreen probe has no native top-level window peer
         check(host.nativeSurface().visibleStrips()==11,"Figma 06 full host: 10 channels plus pinned MAIN");
+        NativeMixerStrip* first=nullptr;
+        for(auto* child:surfaceBank->getChildren())
+            if(auto* strip=dynamic_cast<NativeMixerStrip*>(child)){first=strip;break;}
+        check(first&&first->getX()==28&&first->row(Row::effects).getHeight()==296&&
+              first->row(Row::fader).getHeight()==359&&first->row(Row::footer).getHeight()==32,
+              "actual JUCE strip follows Figma 06 body boundaries");
         const auto raster=host.createComponentSnapshot(host.getLocalBounds(),true,1.f);
         check(raster.getWidth()==1920&&raster.getHeight()==1020,"Figma 06 full host capture dimensions");
         check(raster.getPixelAt(700,1005)==juce::Colour(0xff292b2c),"20px footer is pinned below the viewport");

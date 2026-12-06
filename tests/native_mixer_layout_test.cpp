@@ -12,6 +12,12 @@ int main(){
         check(solveLayout(804,{true,true,false,view}).heights==std::array<float,8>{25,108,230,27,37,40,293,44},"110 geometry");
         check(solveLayout(804,{true,true,true,view}).heights==std::array<float,8>{25,108,164,112,37,40,288,44},"111 geometry");
     }
+    const auto frame06=solveLayout(924,{true,true,false});
+    check(frame06.heights==std::array<float,8>{25,108,296,27,37,40,359,32},"Figma 06 924px body");
+    check(frame06.extent()==924&&frame06.top(Row::footer)==892,"Frame 06 fader and nameplate boundary");
+    const auto glass=levelFaderColumns(171);
+    check(glass.meterX==5&&glass.meterWidth==70&&glass.faderX==88&&glass.faderWidth==32&&
+          glass.labelX==125&&glass.labelWidth==26,"Frame 06 measured meter / pocket / ruler");
     for(int h=240;h<=1600;h+=17)for(int mask=0;mask<8;++mask){
         auto l=solveLayout(h,{bool(mask&4),bool(mask&2),bool(mask&1)});
         check(l.height(Row::fader)>=130&&l.extent()>=610,"minimum geometry");
@@ -47,5 +53,5 @@ int main(){
     check(dragFader(50,190,false,true,latch)!=0&&!latch,"alt bypass");
     check(meterSteps(-60,15)==0&&meterSteps(0,15)==15&&meterSteps(-30,15)==8,"meter mapping");
     check(meterSteps(std::numeric_limits<float>::quiet_NaN(),15)==0,"nonfinite meter");
-    std::cout<<"PASS: 6 exact geometry fixtures; 8 folds x 81 heights; reversible motion; 1362 taper roundtrips; detent; meter bounds\n";
+    std::cout<<"PASS: 7 exact geometry fixtures; 8 folds x 81 heights; reversible motion; 1362 taper roundtrips; detent; meter bounds\n";
 }

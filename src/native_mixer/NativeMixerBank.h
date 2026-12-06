@@ -253,7 +253,11 @@ public:
         float value=drag==Drag::pan?draft:channel.pan;float x=pb.getX()+(value+1)*.5f*pb.getWidth();
         g.setOpacity(1);art.drawImage(g,art.panCap(),{x-9,float(pan.getCentreY()-18),18,36});
         g.setColour(juce::Colour(0xffc7d4d9));g.drawText("PAN",pan.removeFromLeft(29),juce::Justification::centred);
-        paintChannelIdentityFooter(g,row(Row::footer),face);
+        g.setFont(juce::FontOptions(9.f));g.setColour(juce::Colour(0xffa6cfda));
+        const auto percent=juce::roundToInt(value*100.f);
+        g.drawFittedText(percent==0?juce::String("CEN"):(percent<0?"L ":"R ")+juce::String(std::abs(percent)),
+            pan.removeFromRight(30).withTrimmedRight(4),juce::Justification::centredRight,1,.8f);
+        paintChannelIdentityFooter(g,row(Row::footer),face,true);
         if(chosen){g.setColour(accent().withAlpha(.9f));g.drawRect(getLocalBounds(),1);}
     }
     juce::Point<float> jack(bool out)const {

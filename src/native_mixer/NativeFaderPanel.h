@@ -201,8 +201,10 @@ private:
             g.setColour(juce::Colour(0xffa6c0cc));
             const int rowY=int(std::round(y));
             const bool compact=columns.labelX-b.getRight()<8;
-            const float tickLeft=b.getRight()+(compact?1.f:5.f);
-            const float tickRight=std::min(b.getRight()+(db==0?14.f:10.f),float(compact?columns.labelX-1:w-1));
+            const bool frame06=w>=171;
+            const float tickLeft=frame06?float(columns.labelX):b.getRight()+(compact?1.f:5.f);
+            const float tickRight=frame06?tickLeft+(db==0?8.f:5.f):
+                std::min(b.getRight()+(db==0?14.f:10.f),float(compact?columns.labelX-1:w-1));
             g.drawHorizontalLine(rowY,tickLeft,tickRight);
             if(db!=-6&&(db!=6||state.edge))g.drawText((db>0?juce::String("+"):juce::String())+juce::String(int(db)),
                 columns.labelX,rowY-6,columns.labelWidth,12,juce::Justification::centredRight);

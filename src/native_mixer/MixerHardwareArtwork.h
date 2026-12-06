@@ -219,11 +219,20 @@ inline void paintChannelIdentityHeader(juce::Graphics& g,juce::Rectangle<int> r,
     if(face.icon.isNotEmpty()){auto icon=label.removeFromRight(18);if(!paintInstrumentIcon(g,face.icon,icon))g.drawFittedText(face.icon,icon,juce::Justification::centred,1);}
     g.drawFittedText(face.name,label.withTrimmedLeft(face.icon.isNotEmpty()?27:0),juce::Justification::centred,1);
 }
-inline void paintChannelIdentityFooter(juce::Graphics& g,juce::Rectangle<int> r,const ChannelIdentityFace& face){
-    auto plate=r.withTrimmedTop(12).withTrimmedBottom(2).reduced(2,0);
+inline void paintChannelIdentityFooter(juce::Graphics& g,juce::Rectangle<int> r,const ChannelIdentityFace& face,
+                                       bool frame06=false){
+    auto plate=r.withTrimmedBottom(2).reduced(2,0);
+    plate=plate.withTrimmedTop(frame06?std::max(0,plate.getHeight()-30):12);
     paintChannelIdentityPlate(g,plate,face.accent);
     g.setColour(juce::Colour(0xffdce9ed));g.setFont(juce::FontOptions(11.f,juce::Font::bold));
-    g.drawText(face.name,plate.reduced(4),juce::Justification::centred,true);
+    auto caption=plate.reduced(5,0);
+    if(frame06&&face.icon.isNotEmpty()){
+        const auto icon=caption.removeFromRight(18);
+        if(!paintInstrumentIcon(g,face.icon,icon,13.f))
+            g.drawFittedText(face.icon,icon,juce::Justification::centred,1);
+        caption.removeFromLeft(18);
+    }
+    g.drawFittedText(face.name,caption,juce::Justification::centred,1);
 }
 
 class HardwareKey final : public juce::Button {

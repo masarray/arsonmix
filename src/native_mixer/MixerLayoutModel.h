@@ -29,12 +29,16 @@ inline Layout solveLayout(int availableHeight, FoldState s, bool shortViewport=f
     // Same balanced split allocator as scripts/compose_operator_ux.py.
     // The minimum content extent can exceed the viewport: clip/scroll, never crush controls.
     const int identity=25, route=s.route?108:23, send=s.wire?(shortViewport?102:112):27;
-    const int pan=37,keys=40,footer=44,reserve=164;
+    // Frame 06 Host 37:3993: at 924 body pixels the row split is
+    // 25/108/296/27/37/40/359/32. Blend in the 32px nameplate
+    // reservation without changing already-qualified compact layouts.
+    const int compactFooterTrim=std::clamp((availableHeight-804)/10,0,12);
+    const int pan=37,keys=40,footer=44-compactFooterTrim,reserve=164;
     const int minExpanded=s.effects?std::max(s.wire?680:610,2*(identity+route+send+reserve)):610;
     const int total=std::max(availableHeight,minExpanded);
     const int half=(total+1)/2;
     const int fxBase=std::max(reserve,half-identity-route-send);
-    const int boost=std::min(12,fxBase-reserve);
+    const int boost=std::min(12-compactFooterTrim/2,fxBase-reserve);
     const int fx=s.effects?fxBase-boost:23;
     const int fader=s.effects?std::max(130,half-pan-keys-footer+boost)
         :std::max(130,total-identity-route-fx-send-pan-keys-footer);
@@ -82,7 +86,16 @@ inline constexpr LevelFaderColumns levelFaderColumns(int width) noexcept {
     const int meterWidth=std::min(70,faderX-meterX-3);
     const int wellWidth=std::min(38,meterWidth-21);
     const int labelX=w-rightGutter+(rightGutter>=24?10:4);
-    return {meterX,meterWidth,wellWidth,faderX,faderWidth,labelX,w-labelX-1};
+    const LevelFaderColumns compact{meterX,meterWidth,wellWidth,faderX,faderWidth,labelX,w-labelX-1};
+    // Match the approved 171px inner strip with the optical ruler near
+    // the fader. Narrow cells retain the existing proven clearances.
+    if(w<=150)return compact;
+    const int p=std::min(21,w-150), centre=std::max(0,(w-171)/2);
+    const auto blend=[p](int from,int to){return (from*(21-p)+to*p+10)/21;};
+    return {blend(compact.meterX,5+centre),blend(compact.meterWidth,70),
+        blend(compact.wellWidth,38),blend(compact.faderX,88+centre),
+        blend(compact.faderWidth,32),blend(compact.labelX,125+centre),
+        blend(compact.labelWidth,26)};
 }
 // Approved mixer taper (NOT audio gain computation).
 inline constexpr std::array<float,9> faderDb{-60,-48,-36,-24,-12,-6,0,6,10};
