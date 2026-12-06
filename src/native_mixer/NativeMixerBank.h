@@ -721,11 +721,7 @@ public:
         next.onClick=[this]{selectBank(stepBank(page,bankCount(normalCount(),capacity()),1));};
         bankSelect.onClick=[this]{showBankMenu();};
         addAudio.setTitle("Add audio track");addAudio.setTooltip("Add an unpatched stereo audio track routed to MAIN");
-        addAudio.onClick=[this]{
-            if(!trackReady()||!rackReady())return;
-            auto request=gate.beginTrack(projection,now());
-            if(request.isObject()){rebind();auto callback=onIntent;callback(request);}
-        };
+        addAudio.onClick=[this]{createWorkflowStrip(MixerStripKind::audio);};
         fx.onClick=[this]{auto s=fold;s.view=ProcessingView::effects;s.effects=true;setFold(s);};
         gain.onClick=[this]{auto s=fold;s.view=ProcessingView::gain;s.effects=true;setFold(s);};
         railRoute.onClick=[this]{auto s=fold;s.route=!s.route;setFold(s);};
@@ -735,7 +731,7 @@ public:
             addAndMakeVisible(*button);
         sofRibbon.setTitle("Sends on faders");
         sofRibbon.onClick=[this]{toggleSendsOnFaders();};
-        pluginRibbon.setTitle("FX picker for the selected channel");
+        pluginRibbon.setTitle("Open Plugin Manager (F8)");
         pluginRibbon.onClick=[this]{toggleFxManager();};
         midiRibbon.setTitle("Open MIDI Manager");
         midiRibbon.onClick=[this]{if(onMidiTool)onMidiTool();};
@@ -912,6 +908,13 @@ public:
     void toggleFxManager(){
         if(fxManager&&fxManager->ready())closeFxManager();
         else openFxManager();
+    }
+    std::function<void(bool,bool,bool)> onRoutingState;
+    void createWorkflowStrip(MixerStripKind kind){
+        const auto t=now();
+        if(!stripCreationReady(kind,t))return;
+        auto request=gate.beginCreateStrip(projection,kind,t);
+        if(request.isObject()){rebind();auto callback=onIntent;callback(request);}
     }
     void setWorkflowGlobalFxFace(juce::Button& face){
         workflowGlobalFx=&face;
@@ -1370,9 +1373,8 @@ private:
         auto request=editor.begin(projection,id,slot,instance,now());
         if(request.isObject()){repaint(0,0,getWidth(),commandHeight);auto callback=onIntent;callback(request);}
     }
-    bool trackReady()const{
-        return onIntent&&MixerIntentGate::canCreateTrack(projection)&&
-            !physical.pending&&now()-lastSnapshot<=2500;
+    bool stripCreationReady(MixerStripKind kind,double t)const{
+        return onIntent&&rackReady()&&MixerIntentGate::canCreateStrip(projection,kind)&&t-lastSnapshot<=2500;
     }
     bool rackReady()const{return !busPatch.pending&&!logicalIo.pending&&!gate.pending&&!freshReceipt&&!rackGate.pending&&!rackFreshReceipt&&!queue.size()&&!editor.pending&&!fileGate.pending;}
     std::optional<FxManagerTarget> managerTarget;
@@ -1741,7 +1743,10 @@ private:
         const auto label=bankLabel(bankRange(page,count,cap));
         if(bankSelect.getButtonText()!=label)bankSelect.setButtonText(label);
         bankSelect.setEnabled(several);
-        addAudio.setEnabled(trackReady()&&rackReady());syncGlobalFx();
+        const auto t=now();
+        const bool trackAvailable=stripCreationReady(MixerStripKind::audio,t);
+        addAudio.setEnabled(trackAvailable);syncGlobalFx();
+        if(onRoutingState)onRoutingState(trackAvailable,stripCreationReady(MixerStripKind::aux,t),selectedEdge!=0);
         panelTab(fx,fold.view==ProcessingView::effects);panelTab(gain,fold.view==ProcessingView::gain);
         applyLayout(motion.at(now()));
         const auto statusKey=juce::String(projection.admitted?"admitted":projection.logicalOnly?"offline":"unadmitted")+"|"+gate.status+"|"+rackGate.status+"|"+editor.status+"|"+fileGate.status+"|"+physical.status;

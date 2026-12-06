@@ -115,7 +115,43 @@ int runBankProbe(int argc,char** argv){
             return nullptr;
         };
         auto* bank=locateBank(locateBank,host.nativeSurface());
-        check(bank!=nullptr,"mounted native mixer owns the shared FX latch");
+        check(bank!=nullptr,"mounted native mixer owns the shared command latch");
+        auto* routeOps=admitted.getProperty("graph",{}).getProperty("capabilities",{}).getProperty("supportedOps",{}).getArray();
+        routeOps->add("CREATE_CHANNEL");routeOps->add("CREATE_GROUP");
+        {
+            const auto projection=MixerProjection::read(admitted);
+            MixerIntentGate create;
+            check(projection&&projection->liveRosterVerified,"routing workflow uses admitted roster");
+            const auto q=create.beginCreateStrip(*projection,MixerStripKind::aux,100);
+            check(q.getProperty("action",{})==juce::var("routingNativeBusCreate")&&
+                  q.getProperty("purpose",{})==juce::var("AUX")&&q.getProperty("selection",{}).isVoid(),"AUX uses its existing owner without grouping");
+            check(!create.beginCreateStrip(*projection,MixerStripKind::group,101).isObject(),"cross-button create cannot overlap");
+            auto ack=juce::JSON::parse(R"({"ok":true,"createdId":"27","graphRevision":"26"})");
+            ack.getDynamicObject()->setProperty("requestId",q.getProperty("requestId",{}));
+            check(create.acceptAck(ack)&&create.pending,"creation requires accepted roster, not ACK alone");
+            auto next=*projection;next.revision=26;++next.roster;
+            ChannelView auxiliary;auxiliary.id=27;auxiliary.known=true;auxiliary.role="GROUP";auxiliary.out=next.main;
+            next.channels.push_back(auxiliary);
+            create.observe(next,102);
+            check(create.pending.has_value(),"AUX must not settle as routed to MAIN");
+            next.channels.back().out=0;
+            create.observe(next,103);
+            check(!create.pending&&create.status=="Accepted","AUX settles only disconnected");
+            auto offline=*projection;offline.logicalOnly=true;offline.liveRosterVerified=false;offline.logicalToken="logical-test";
+            const auto logical=create.beginCreateStrip(offline,MixerStripKind::aux,104);
+            auto payload=logical.getProperty("payload",{});
+            check(logical.getProperty("operation",{})==juce::var("CREATE_GROUP")&&
+                  payload.getProperty("purpose",{})==juce::var("AUX")&&payload.getProperty("connectMain",{})==juce::var(false),
+                  "logical AUX stays unconnected without any physical command");
+            create.invalidate();
+            const auto fx=create.beginCreateStrip(offline,MixerStripKind::fxReturn,105);
+            payload=fx.getProperty("payload",{});
+            check(payload.getProperty("purpose",{})==juce::var("FX")&&payload.getProperty("connectMain",{})==juce::var(true),
+                  "FX Return uses the existing special return route");
+            create.invalidate();
+            offline.logicalToken.clear();
+            check(!create.beginCreateStrip(offline,MixerStripKind::group,106).isObject(),"no workspace authority never creates a strip");
+        }
         bank->acceptSnapshot(admitted);
         {
             const auto p=MixerProjection::read(admitted);
@@ -219,6 +255,18 @@ int runBankProbe(int argc,char** argv){
                       "emergency STOP independently reachable");
                 if(width==768||width==1920)
                     raster("native-host-"+juce::String(width)+"-"+juce::String(label).replaceCharacter('/','-')+".png");
+                if(juce::String(label)=="Routing"){
+                    auto* pad=find(find,host,"SoundPad");
+                    auto* lane=pad?pad->findParentComponentOfClass<juce::Viewport>():nullptr;
+                    check(lane&&find(find,host,"+ AUX")&&find(find,host,"+ FX Return")&&find(find,host,"+ Group BUS"),"actual routing commands share an overflow lane");
+                    const auto clip=host.getLocalArea(lane,lane->getLocalBounds());
+                    lane->setViewPosition(10000,0);
+                    const auto box=host.getLocalArea(pad,pad->getLocalBounds());
+                    check(clip.contains(box)&&host.getComponentAt(box.getCentre())==pad&&
+                          clip.getRight()+4<=host.getLocalArea(stop,stop->getLocalBounds()).getX(),
+                          "compact Routing SoundPad is reachable after scrolling and cannot overlap fixed STOP");
+                    lane->setViewPosition(0,0);
+                }
                 if(juce::String(label)=="FX Rack"){
                     for(const auto& caption:juce::StringArray{"mixer.workflow.fx.power","mixer.workflow.fx.plugins","SoundPad"}){
                         auto* button=find(find,host,caption);
@@ -288,6 +336,14 @@ int runBankProbe(int argc,char** argv){
         check(dispatched==3,"headless SoundPad cannot dispatch without a native peer");
         bank->acceptSnapshot(snapshot);
         check(!ribbonPower->isEnabled()&&!mixerPower->isEnabled(),"no verified physical session means no global command");
+        selectTab("Routing");
+        auto* aux=find(find,host,"+ AUX");auto* group=find(find,host,"+ Group BUS");
+        check(aux&&group&&!aux->isEnabled(),"unadmitted Routing cannot add AUX");
+        aux->onClick();check(dispatched==3,"unadmitted request does not dispatch");
+        bank->acceptSnapshot(admitted);check(aux->isEnabled()&&group->isEnabled(),"accepted roster enables creation");
+        aux->onClick();group->onClick();
+        check(dispatched==4&&!aux->isEnabled()&&!group->isEnabled()&&lastRequest.getProperty("purpose",{})==juce::var("AUX"),
+              "Routing sends exactly one canonical create and awaits readback");
         std::cout<<"PASS: whole native host workflow hit targets, fixed STOP clearance and rasters\n";
         return 0;
     }
@@ -881,7 +937,7 @@ int runBankProbe(int argc,char** argv){
         }
         auto* tab=findButton("Player");
         auto* open=findButton("Open Player");
-        auto* matrixButton=findButton("WIRE Matrix");
+        auto* matrixButton=findButton("Matrix");
         auto* mixerTab=findButton("Mixer");
         auto* rackTab=findButton("FX Rack");
         auto* fxManagerRibbon=findButton("mixer.workflow.fx.plugins");
@@ -899,23 +955,23 @@ int runBankProbe(int argc,char** argv){
             for(;c&&c!=&host;c=c->getParentComponent())if(!c->isVisible())return false;
             return c==&host;
         };
-        check(mixerTab->getToggleState()&&filter->isVisible()&&!shownInHost(open)&&!matrixButton->isVisible(),"default native Mixer workflow only");
+        check(mixerTab->getToggleState()&&filter->isVisible()&&!shownInHost(open)&&!shownInHost(matrixButton),"default native Mixer workflow only");
         tab->onClick();
-        check(tab->getToggleState()&&shownInHost(open)&&!filter->isVisible()&&!matrixButton->isVisible()&&!mixerTab->getToggleState()
+        check(tab->getToggleState()&&shownInHost(open)&&!filter->isVisible()&&!shownInHost(matrixButton)&&!mixerTab->getToggleState()
             &&!compatibility.isVisible()&&host.nativeSurface().isVisible(),"Player changes its ribbon without switching renderer");
         rackTab->onClick();
         check(rackTab->getToggleState()&&!shownInHost(open)&&fxManagerRibbon->isVisible(),
             "FX tools replace Player tools");
         findButton("Routing")->onClick();
-        check(matrixButton->isVisible()&&!fxManagerRibbon->isVisible(),"Routing only shows routing tools");
+        check(shownInHost(matrixButton)&&!fxManagerRibbon->isVisible(),"Routing only shows routing tools");
         auto* scenes=findButton("Scenes");
         auto* showLibrary=findButton("Show Library");
         check(scenes&&showLibrary&&!showLibrary->isVisible(),"native Show Library has a dedicated Scenes command");
         scenes->onClick();
-        check(showLibrary->isVisible()&&!compatibility.isVisible()&&!matrixButton->isVisible(),
+        check(showLibrary->isVisible()&&!compatibility.isVisible()&&!shownInHost(matrixButton),
             "Scenes exposes the native Show Library and no Compatibility WebView");
         mixerTab->onClick();
-        check(mixerTab->getToggleState()&&!matrixButton->isVisible(),"Mixer ribbon restored");
+        check(mixerTab->getToggleState()&&!shownInHost(matrixButton),"Mixer ribbon restored");
         if(argc>1){
             const auto root=juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(argv[1])).getParentDirectory();
             for(auto w:{768,1440}){

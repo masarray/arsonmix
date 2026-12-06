@@ -252,6 +252,7 @@ struct MixerProjection {
 };
 // Single terminal command and one later producer readback. No fake ACK,
 // retries, session mutation, or stale context replay. Message-thread only.
+enum class MixerStripKind { audio,aux,fxReturn,group };
 class MixerIntentGate {
 public:
     struct Pending {std::uint64_t epoch,workspace,roster,channel,edge,revision;juce::String id,op;juce::var value;bool ack=false;double started=0;std::uint64_t legacyRevision=0;juce::String fxInstance;std::vector<juce::String> expectedRack;std::uint64_t destination=0;std::vector<juce::String> expectedDestination;juce::String catalog;juce::String logicalToken;std::vector<std::uint64_t> previousIds;};
@@ -473,38 +474,52 @@ public:
         if(formatEdit)pending->destination=c->out;
         status="Pending";return juce::var(request.release());
     }
-    static bool canCreateTrack(const MixerProjection& p){
-        return p.find(p.main)&&p.ops.contains("CREATE_CHANNEL")&&
+    static bool isStripCreation(const juce::String& op){return op=="CREATE_CHANNEL"||op=="CREATE_GROUP";}
+    static bool canCreateStrip(const MixerProjection& p,MixerStripKind kind){
+        return p.find(p.main)&&p.ops.contains(kind==MixerStripKind::audio?"CREATE_CHANNEL":"CREATE_GROUP")&&
             (p.logicalOnly?p.logicalToken.isNotEmpty():p.liveRosterVerified);
     }
-    juce::var beginTrack(const MixerProjection& p,double now){
-        if(pending||!canCreateTrack(p))return {};
-        if(p.logicalOnly)return beginLogicalTrack(p,now);
+    static bool canCreateTrack(const MixerProjection& p){return canCreateStrip(p,MixerStripKind::audio);}
+    juce::var beginTrack(const MixerProjection& p,double now){return beginCreateStrip(p,MixerStripKind::audio,now);}
+    juce::var beginLogicalTrack(const MixerProjection& p,double now){
+        return p.logicalOnly?beginTrack(p,now):juce::var{};
+    }
+    juce::var beginCreateStrip(const MixerProjection& p,MixerStripKind kind,double now){
+        if(pending||!canCreateStrip(p,kind))return {};
+        const bool track=kind==MixerStripKind::audio;
+        const char* purpose=kind==MixerStripKind::aux?"AUX":kind==MixerStripKind::fxReturn?"FX":"GROUP";
+        const auto op=juce::String(track?"CREATE_CHANNEL":"CREATE_GROUP");
         auto request=std::make_unique<juce::DynamicObject>();
-        const auto id="track-"+juce::Uuid().toDashedString();
-        request->setProperty("action","routingNativeTrackCreate");
+        const auto id=juce::String(p.logicalOnly?"logical-":track?"track-":"bus-")+juce::Uuid().toDashedString();
         request->setProperty("requestId",id);
-        request->setProperty("deviceEpoch",decimalText(p.epoch));
-        request->setProperty("graphRevision",decimalText(p.revision));
-        request->setProperty("rosterRevision",decimalText(p.roster));
-        pending=Pending{p.epoch,p.workspace,p.roster,p.main,0,p.revision,id,"CREATE_CHANNEL",{},false,now};
+        if(p.logicalOnly){
+            request->setProperty("workspaceToken",p.logicalToken);
+            request->setProperty("baseRevision",decimalText(p.revision));
+            request->setProperty("operation",op);
+            auto payload=std::make_unique<juce::DynamicObject>();
+            if(!track){
+                const juce::String prefix=kind==MixerStripKind::aux?"Aux Bus ":kind==MixerStripKind::fxReturn?"FX Return ":"Group Bus ";
+                int ordinal=int(p.channels.size());
+                juce::String name;
+                do{name=prefix+juce::String(++ordinal);}while(std::any_of(p.channels.begin(),p.channels.end(),
+                    [&](const auto& row){return row.name.equalsIgnoreCase(name);}));
+                payload->setProperty("name",name);
+                payload->setProperty("purpose",purpose);
+                payload->setProperty("connectMain",kind!=MixerStripKind::aux);
+            }
+            request->setProperty("payload",juce::var(payload.release()));
+        }else{
+            request->setProperty("action",track?"routingNativeTrackCreate":"routingNativeBusCreate");
+            request->setProperty("deviceEpoch",decimalText(p.epoch));
+            request->setProperty("graphRevision",decimalText(p.revision));
+            request->setProperty("rosterRevision",decimalText(p.roster));
+            if(!track)request->setProperty("purpose",purpose);
+        }
+        pending=Pending{p.epoch,p.workspace,p.roster,p.main,0,p.revision,id,op,track?juce::var{}:juce::var(purpose),false,now};
+        pending->logicalToken=p.logicalToken;
         pending->previousIds.reserve(p.channels.size());
         for(const auto& row:p.channels)pending->previousIds.push_back(row.id);
-        status="Adding Audio Track";
-        return juce::var(request.release());
-    }
-    juce::var beginLogicalTrack(const MixerProjection& p,double now){
-        if(pending||!p.logicalOnly||p.logicalToken.isEmpty()||!p.find(p.main)||
-           !p.ops.contains("CREATE_CHANNEL"))return {};
-        auto request=std::make_unique<juce::DynamicObject>();
-        const auto id="logical-"+juce::Uuid().toDashedString();
-        request->setProperty("requestId",id);
-        request->setProperty("workspaceToken",p.logicalToken);
-        request->setProperty("baseRevision",decimalText(p.revision));
-        request->setProperty("operation","CREATE_CHANNEL");
-        request->setProperty("payload",juce::var(new juce::DynamicObject()));
-        pending=Pending{p.epoch,p.workspace,p.roster,p.main,0,p.revision,id,"CREATE_CHANNEL",{},false,now};
-        pending->logicalToken=p.logicalToken;status="Pending";
+        status=track?"Adding Audio Track":"Adding "+juce::String(purpose);
         return juce::var(request.release());
     }
     bool acceptAck(const juce::var& a){
@@ -515,25 +530,25 @@ public:
                a.getProperty("physicalOutputAdmitted",{})!=juce::var(false)){
                 status="Rejected logical edit";pending.reset();return true;
             }
-            if(pending->op=="CREATE_CHANNEL"){
+            if(isStripCreation(pending->op)){
                 const auto created=decimalId(a.getProperty("createdId",{}));
-                if(!created||*created==pending->channel){
+                if(!created||std::find(pending->previousIds.begin(),pending->previousIds.end(),*created)!=pending->previousIds.end()){
                     status="Invalid created channel";pending.reset();return true;
                 }
                 pending->destination=*created;
             }
             pending->revision=*r;pending->ack=true;status="Awaiting readback";return true;
         }
-        if(pending->op=="CREATE_CHANNEL"){
+        if(isStripCreation(pending->op)){
             if(pending->ack)return true;
             const auto rev=decimalId(a.getProperty("graphRevision",{}));
             const auto id=decimalId(a.getProperty("createdId",{}));
             if(a.getProperty("ok",{})!=juce::var(true)||!rev||*rev<=pending->revision||!id||
                std::find(pending->previousIds.begin(),pending->previousIds.end(),*id)!=pending->previousIds.end()){
-                status="Audio track not created";pending.reset();return true;
+                status="Strip not created";pending.reset();return true;
             }
             pending->revision=*rev;pending->destination=*id;pending->ack=true;
-            status="Awaiting track readback";return true;
+            status="Awaiting strip readback";return true;
         }
         if(pending->legacyRevision||pending->op=="SET_PFL"||fxPower(pending->op)){
             bool accepted=a.getProperty("ok",{})==juce::var(true);
@@ -562,10 +577,10 @@ public:
                !p.find(q.channel)||now-q.started>15000||(q.ack&&p.revision>q.revision)){
                 pending.reset();status="Logical authority changed or timed out";return;
             }
-        }else if(q.op=="CREATE_CHANNEL"){
+        }else if(isStripCreation(q.op)){
             if(!p.liveRosterVerified||p.epoch!=q.epoch||p.workspace!=q.workspace||
                p.main!=q.channel||p.roster<q.roster||now-q.started>8000){
-                pending.reset();status="Audio track context changed or timed out";return;
+                pending.reset();status="Strip creation context changed or timed out";return;
             }
             if(p.roster==q.roster)return;
         }else{
@@ -613,9 +628,11 @@ public:
                 ok=target&&matchesRack(*target,q.expectedDestination);
             }
         }
-        else if(q.op=="CREATE_CHANNEL"){
+        else if(isStripCreation(q.op)){
             const auto* added=p.find(q.destination);
-            ok=added&&added->known&&added->role=="INPUT"&&added->stereo&&added->out==p.main;
+            const bool track=q.op=="CREATE_CHANNEL",aux=q.value==juce::var("AUX");
+            const char* role=track?"INPUT":q.value==juce::var("FX")?"FX_RETURN":"GROUP";
+            ok=added&&added->known&&added->role==role&&(!track||added->stereo)&&added->out==(aux?0:p.main);
         }
         else if(q.op=="SET_PROCESSING_FORMAT")
             ok=c.role=="INPUT"&&c.out==q.destination&&c.stereo==(q.value==juce::var("STEREO"));

@@ -79,6 +79,8 @@ public:
     void setMidiIndicatorReady(bool ready){bank.setMidiIndicatorReady(ready);}
     void setHostStatus(juce::String status){bank.setHostStatus(std::move(status));}
     void showWire(){bank.showWireRibbon(true);}
+    void createWorkflowStrip(MixerStripKind kind){bank.createWorkflowStrip(kind);}
+    void setRoutingStateListener(std::function<void(bool,bool,bool)> fn){bank.onRoutingState=std::move(fn);}
     void toggleSof(){bank.toggleSendsOnFaders();}
     bool ack(const juce::var& a){return bank.acceptAck(a);}
     void setFxCatalogReader(std::function<juce::var()> reader){bank.readFxCatalog=std::move(reader);}
@@ -148,6 +150,29 @@ public:
         for(auto* b:ribbonButtons()){
             ribbon.addChildComponent(*b);b->setLookAndFeel(&panelLook);panelRibbonGlass(*b);
         }
+        ribbon.addChildComponent(routingViewport);
+        routingViewport.setViewedComponent(&routingCommands,false);
+        routingViewport.setScrollBarsShown(false,true,false,true);
+        routingViewport.setScrollBarThickness(5);
+        for(auto* button:routingButtons()){
+            button->setLookAndFeel(&panelLook);panelRibbonGlass(*button);
+            button->getProperties().set("armixGlassPill",true);button->getProperties().set("armixDesktopV6",true);
+            routingCommands.addAndMakeVisible(*button);
+        }
+        native.setRoutingStateListener([this](bool track,bool bus,bool hasSof){
+            routeTrack.setEnabled(track);routeAux.setEnabled(bus);routeFx.setEnabled(bus);routeGroup.setEnabled(bus);
+            sof.setEnabled(hasSof);
+        });
+        routeTrack.setEnabled(false);routeAux.setEnabled(false);routeFx.setEnabled(false);routeGroup.setEnabled(false);
+        sof.setEnabled(false);
+        routeTrack.onClick=[this]{createRouteStrip(MixerStripKind::audio);};
+        routeAux.onClick=[this]{createRouteStrip(MixerStripKind::aux);};
+        routeFx.onClick=[this]{createRouteStrip(MixerStripKind::fxReturn);};
+        routeGroup.onClick=[this]{createRouteStrip(MixerStripKind::group);};
+        routeSoundPad.onClick=[this]{dispatchAudioIo("nativeAuxSoundPad");};
+        routeAux.setTitle("Add AUX without a MAIN route");
+        routeFx.setTitle("Add FX Return");
+        routeGroup.setTitle("Add an empty Group BUS");
         panelDanger(stop);stop.setTitle("Emergency stop audio");
         quickPlayer.setTitle("Open Player");quickPlayer.setTooltip("Open Player");
         quickPlayer.onClick=[this]{dispatchAudioIo("nativeAuxPlayer");};
@@ -232,6 +257,8 @@ public:
     ~NativeMixerHostSurface()override{
         for(auto* b:std::array<juce::TextButton*,4>{&file,&mode,&stop,&quickPlayer})b->setLookAndFeel(nullptr);
         for(auto* b:ribbonButtons())b->setLookAndFeel(nullptr);
+        for(auto* b:routingButtons())b->setLookAndFeel(nullptr);
+        routingViewport.setViewedComponent(nullptr);
     }
     bool keyPressed(const juce::KeyPress& key)override{
         if(nativeActive()&&key.getKeyCode()==juce::KeyPress::F8Key&&!key.getModifiers().isAnyModifierKeyDown()){
@@ -356,6 +383,7 @@ public:
         showLibrary.setBounds(area.withSizeKeepingCentre(juce::jmin(540,area.getWidth()),juce::jmin(228,area.getHeight())));
         ribbon.setBounds(area.withTrimmedRight(ribbonInset).withHeight(NativeMixerBank::workflowRibbonHeight));
         playerRibbon.setBounds(ribbon.getLocalBounds());
+        if(currentWorkflow==3)layoutRoutingRibbon();
         auto tools=ribbon.getLocalBounds().withTrimmedLeft(13).withTrimmedRight(12)
             .withY(mixerRibbonControlY).withHeight(mixerRibbonControlHeight);
         for(auto* button:ribbonButtons())if(currentWorkflow!=2&&button->isVisible()){
@@ -373,7 +401,7 @@ public:
             tools=ribbon.getLocalBounds().withTrimmedLeft(fxSoundPad.getRight()+8)
                 .withTrimmedRight(12).withY(6).withHeight(27);
         }
-        ribbon.statusBounds=tools.reduced(9,0);
+        ribbon.statusBounds=currentWorkflow==3?juce::Rectangle<int>{}:tools.reduced(9,0);
     }
     void paint(juce::Graphics& g)override{
         g.fillAll(juce::Colour(0xff171e22));
@@ -417,8 +445,8 @@ private:
         const bool enteredPlayer=show&&i==1&&!playerRibbon.active();
         playerRibbon.setActive(show&&i==1);
         workflowFxPower.setVisible(show&&i==2);plugins.setVisible(show&&i==2);fxSoundPad.setVisible(show&&i==2);
-        routes.setVisible(show&&i==3);routing.setVisible(show&&i==3);
-        logical.setVisible(show&&i==3);sof.setVisible(show&&i==3);
+        routingViewport.setVisible(show&&i==3);
+        if(i!=3)routingViewport.setViewPosition(0,0);
         showBrowse.setVisible(show&&i==4);
         if(i!=4)showLibrary.hide();
         audioIo.setVisible(show&&i==5);
@@ -442,7 +470,22 @@ private:
         showNative(!nativeSelected);if(onModeChanged)onModeChanged(nativeSelected);
     }
     std::array<NativeWorkflowTab*,6> workflowTabs(){return {&mixerTab,&playerTab,&fxTab,&routingTab,&scenesTab,&ioTab};}
-    std::array<juce::TextButton*,9> ribbonButtons(){return {&workflowFxPower,&plugins,&fxSoundPad,&routes,&routing,&logical,&sof,&showBrowse,&audioIo};}
+    std::array<juce::TextButton*,5> ribbonButtons(){return {&workflowFxPower,&plugins,&fxSoundPad,&showBrowse,&audioIo};}
+    std::array<juce::TextButton*,9> routingButtons(){return {&routes,&routing,&sof,&routeTrack,&routeAux,&routeFx,&routeGroup,&routeSoundPad,&logical};}
+    void createRouteStrip(MixerStripKind kind){if(nativeSelected)native.createWorkflowStrip(kind);}
+    void layoutRoutingRibbon(){
+        routingViewport.setBounds(ribbon.getLocalBounds());
+        constexpr std::array<int,9> widths{70,65,58,83,48,76,82,67,81};
+        const bool narrow=getWidth()<=1000;
+        int x=13;
+        const auto buttons=routingButtons();
+        for(std::size_t i=0;i<buttons.size();++i){
+            const auto w=widths[i]+(narrow?0:6);
+            buttons[i]->setBounds(x,6,w,27);
+            x+=w+(narrow?5:8);
+        }
+        routingCommands.setSize(std::max(x,routingViewport.getWidth()),36);
+    }
     std::array<armix::ui::MixerCaptionButton*,3> captionButtons(){return {&minimise,&maximise,&close};}
     NativePanelLook panelLook;
     juce::Component& legacy;
@@ -475,8 +518,13 @@ private:
     using RibbonCommand=NativeMixerBank::RibbonCommand;
     RibbonCommand workflowFxPower{"FX",RibbonCommand::Glyph::power},
         plugins{juce::String::fromUTF8("Plugins \xc2\xb7 F8"),RibbonCommand::Glyph::plugins};
-    juce::TextButton fxSoundPad{"SoundPad"},routes{"WIRE Routes"},
-        routing{"WIRE Matrix"},logical{"Logical I/O"},sof{"SOF"},showBrowse{"Show Library"},audioIo{"Audio I/O"};
+    juce::TextButton fxSoundPad{"SoundPad"},showBrowse{"Show Library"},audioIo{"Audio I/O"};
+    juce::Component routingCommands;
+    juce::Viewport routingViewport;
+    using RoutingButton=NativeMixerBank::ScrollRibbonButton;
+    RoutingButton routes{"Routes"},routing{"Matrix"},logical{"Logical I/O"},routeTrack{"+ Audio Track"},
+        routeAux{"+ AUX"},routeFx{"+ FX Return"},routeGroup{"+ Group BUS"},routeSoundPad{"SoundPad"};
+    RibbonCommand sof{"SOF",RibbonCommand::Glyph::sof};
     juce::Rectangle<int> statusBounds;
     std::size_t currentWorkflow=0;
     bool chromeDragArmed=false;
