@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 from verify_windows_spatial_fx_packaging import (  # noqa: E402
     FLAGS, NATIVE_CATALOG_MARKERS, PNG_MAGIC, SCENES, main,
-    require_spatial_products, require_rappson_product, RAPPSON_FLAG, RAPPSON_MARKERS,
+    require_spatial_products, require_rappson_product, rappson_configured, RAPPSON_FLAG, RAPPSON_MARKERS,
     ALL_NATIVE_FLAGS, ALL_NATIVE_CATALOG, SONKU_NATIVE_EDITOR_MARKERS, require_all_native_fx,
 )
 
@@ -111,6 +111,45 @@ class WindowsSpatialFxArtifactGate(unittest.TestCase):
         for font in fonts:
             with self.assertRaisesRegex(ValueError, "FONT_MISSING"):
                 require_rappson_product(cache, exe.replace(font, b""), fonts)
+
+    def test_configured_rappson_is_attested_without_field_environment(self):
+        self.assertFalse(rappson_configured(self.cache))
+        self.assertFalse(rappson_configured(self.cache + f"{RAPPSON_FLAG}:BOOL=OFF\n".encode()))
+        enabled = self.cache + f"{RAPPSON_FLAG}:BOOL=ON\n".encode()
+        self.assertTrue(rappson_configured(enabled))
+        with self.assertRaisesRegex(ValueError, "CONFIG_AMBIGUOUS"):
+            rappson_configured(enabled + f"{RAPPSON_FLAG}:BOOL=OFF\n".encode())
+        with tempfile.TemporaryDirectory() as folder, patch.dict("os.environ", {"FIELD_PREVIEW": ""}):
+            root = Path(folder)
+            (root / "build").mkdir()
+            (root / "scenes").mkdir()
+            cache = root / "build" / "CMakeCache.txt"
+            exe = root / "app.exe"
+            fonts = (root / "Inter.ttf", root / "Doto.ttf")
+            for name, data in self.scenes.items():
+                (root / "scenes" / (name + ".png")).write_bytes(data)
+            for f in fonts:
+                f.write_bytes(b"OTTO" + f.name.encode() * 300)
+            args = ["--build-dir", str(root / "build"), "--exe", str(exe),
+                    "--scene-dir", str(root / "scenes")]
+            compiled = self.valid_exe + b"".join(RAPPSON_MARKERS) + b"".join(f.read_bytes() for f in fonts)
+            with patch("verify_windows_spatial_fx_packaging.RAPPSON_FONTS", fonts):
+                cache.write_bytes(enabled)
+                exe.write_bytes(compiled)
+                stdout = io.StringIO()
+                with redirect_stdout(stdout):
+                    self.assertEqual(main(args), 0)
+                self.assertIn("RAPPSON_NATIVE_BINARY_PASS", stdout.getvalue())
+                exe.write_bytes(compiled.replace(fonts[1].read_bytes(), b""))
+                with redirect_stderr(io.StringIO()):
+                    self.assertEqual(main(args), 1)
+                cache.write_bytes(self.cache + f"{RAPPSON_FLAG}:BOOL=OFF\n".encode())
+                exe.write_bytes(compiled)
+                with redirect_stderr(io.StringIO()):
+                    self.assertEqual(main(args), 1)
+                exe.write_bytes(self.valid_exe)
+                with redirect_stderr(io.StringIO()):
+                    self.assertEqual(main(args + ["--require-rappson"]), 1)
 
     @patch.dict(os.environ, {"FIELD_PREVIEW": "false"})
     def test_cli_error_is_nonzero_and_success_reports_approved_identity(self):

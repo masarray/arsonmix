@@ -22,6 +22,7 @@
 #include "ArSonFloatingCloseButton.h"
 #include "ArSonWindowResizeGeometry.h"
 #include "ArSonWindowPlacement.h"
+#include "MixerZoomPolicy.h"
 #include "NativeOwnedFloatingWindow.h"
 #include "VstOrbitController.h"
 #include "VstOrbitState.h"
@@ -167,7 +168,8 @@ juce::File webViewProfile()
 
 // Materialize browser cache BEFORE WebView2 construction (USB portable mode).
 // This single options factory also drives the startup preflight below.
-juce::WebBrowserComponent::Options webViewOptions()
+juce::WebBrowserComponent::Options webViewOptions(
+    double initialMixerZoom=1.0, std::function<double(unsigned,unsigned)> mixerZoomAccelerator={})
 {
     const auto folder = webViewProfile();
     folder.createDirectory();
@@ -177,9 +179,11 @@ juce::WebBrowserComponent::Options webViewOptions()
         .withBackend (juce::WebBrowserComponent::Options::Backend::webview2)
         .withWinWebView2Options (
             juce::WebBrowserComponent::Options::WinWebView2{}.withUserDataFolder (folder)
-            .withBackgroundColour (juce::Colour (0xff101921)))
+            .withBackgroundColour (juce::Colour (0xff101921))
+            .withArSonMixZoom(initialMixerZoom,std::move(mixerZoomAccelerator)))
         .withKeepPageLoadedWhenBrowserIsHidden();
 #else
+    juce::ignoreUnused(initialMixerZoom,mixerZoomAccelerator);
     // Same compiled /preview/ resource provider + JUCE native JS ACK/readback.
     // JUCE 8 uses WKWebView on macOS and WebKitGTK on Linux; no WebView2 fallback.
     return juce::WebBrowserComponent::Options{}
@@ -953,10 +957,18 @@ public:
           onStartupStage_ (std::move (onStartupStage)),
           onUpdateCenter_ (std::move (onUpdateCenter)),
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
-          browser_ ([this]{return webViewOptions()
+          browser_ ([this]{return
 #else
-          browser_ (webViewOptions()
+          browser_ (
 #endif
+              webViewOptions(mixerZoom_.factor(),[this](unsigned key,unsigned modifiers) {
+                  using namespace armix::ui::mixer_zoom;
+                  if(sessionLifecycleShuttingDown_||!browser_.isShowing()||hotkeys_.captureMode())return 0.0;
+                  const auto cmd=command(key,modifiers);
+                  if(cmd==Command::none)return 0.0;
+                  if(hotkeys_.ownsChord(key,modifiers))return -1.0; // preserve assigned FX/SoundPad/PANIC
+                  return mixerZoom_.apply(cmd);
+              })
               .withNativeIntegrationEnabled()
               // Host-owned renderer policy, injected before resource loading.
               .withInitialisationData("arMixSonKuRenderer",juce::var(juce::String(
@@ -987,8 +999,8 @@ public:
                   // once after the native peer is visible: NO audio work.
                   const int cssWidth = static_cast<int> (ready.getProperty ("viewportWidth", 0));
                   const int cssHeight = static_cast<int> (ready.getProperty ("viewportHeight", 0));
-                  if ((cssWidth > 0 && std::abs (cssWidth - browser_.getWidth()) > 2) ||
-                      (cssHeight > 0 && std::abs (cssHeight - browser_.getHeight()) > 2))
+                  if ((cssWidth > 0 && std::abs (juce::roundToInt(cssWidth * mixerZoom_.factor()) - browser_.getWidth()) > 2) ||
+                      (cssHeight > 0 && std::abs (juce::roundToInt(cssHeight * mixerZoom_.factor()) - browser_.getHeight()) > 2))
                       diagnostics_.record ("WEBVIEW2_INITIAL_BOUNDS",
                           juce::String (cssWidth) + "x" + juce::String (cssHeight) +
                           " host=" + juce::String (browser_.getWidth()) + "x" +
@@ -1646,6 +1658,32 @@ private:
     armix::storage::BuiltInFxUserPresetStore builtinFxUserPresets_{settingsDirectory()};
     std::function<void(int)> onStartupStage_;
     std::function<juce::var(const juce::var&)> onUpdateCenter_;
+    // UI preference is machine-user scoped, not a .smix field or browser
+    // profile setting. It survives switching to the safe WebView2 profile.
+    struct MixerZoomPreference final : private juce::Timer {
+        explicit MixerZoomPreference(juce::File file) : file_(std::move(file)) {
+            if(file_.getSize()>0 && file_.getSize()<=16)
+                pct_=armix::ui::mixer_zoom::parse(file_.loadFileAsString().trim().toStdString());
+        }
+        ~MixerZoomPreference() override {stopTimer();flush();}
+        double factor() const noexcept {return pct_/100.0;}
+        double apply(armix::ui::mixer_zoom::Command cmd) {
+            const auto next=armix::ui::mixer_zoom::next(pct_,cmd);
+            if(next!=pct_){pct_=next;dirty_=true;startTimer(300);}
+            return factor();
+        }
+    private:
+        void timerCallback() override {stopTimer();flush();}
+        void flush() {
+            if(!dirty_||file_.getParentDirectory().createDirectory().failed())return;
+            juce::TemporaryFile temp(file_);
+            if(temp.getFile().replaceWithText(juce::String(pct_)) && temp.overwriteTargetFileWithTemporary())
+                dirty_=false;
+        }
+        juce::File file_;
+        int pct_=100;
+        bool dirty_=false;
+    } mixerZoom_{machineSettingsDirectory().getChildFile("mixer-ui-zoom.v1")};
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
     LazyMixerBrowser browser_;
 #else

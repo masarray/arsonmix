@@ -132,7 +132,7 @@ public:
         pfl.setIntentAvailable(!busy&&p.allows(c,"SET_PFL"));
         const bool nextAdd=p.allows(c,"LOAD_INSERT")&&c.effects.size()<8;
         const bool nextRemove=p.allows(c,"REMOVE_INSERT")&&!busy;
-        const bool access=p.admitted&&c.known&&c.role!="MONITOR"&&(!c.effects.empty()||nextAdd);
+        const bool access=(p.admitted||p.logicalToken.isNotEmpty())&&c.known&&c.role!="MONITOR"&&(!c.effects.empty()||nextAdd);
         const bool availabilityChanged=fxAddAvailable!=nextAdd||fxRemoveAvailable!=nextRemove||rackAccess.isEnabled()!=access||globalBypass!=p.globalFxBypassed;
         fxAddAvailable=nextAdd;fxRemoveAvailable=nextRemove;globalBypass=p.globalFxBypassed;rackAccess.setEnabled(access);
         if(changed||availabilityChanged){
@@ -706,7 +706,7 @@ public:
             g.drawText("No admitted channels. Open Compatibility Tools for Audio I/O or session recovery.",message.removeFromTop(24),juce::Justification::centredLeft,true);
         }
         g.setColour(juce::Colour(0xffc5d5df));g.setFont(juce::FontOptions(12.f));
-        if(mixerRibbonVisible)g.drawText(projection.admitted?"Mixer - "+(physical.status.isNotEmpty()?physical.status+" | ":juce::String{})+(rackGate.pending?"FX "+rackGate.status:editor.pending?editor.status:gate.status.isNotEmpty()?gate.status:rackGate.status)+(rackGate.status.isNotEmpty()&&!rackGate.pending?" | FX "+rackGate.status:juce::String{})+(editor.status.isNotEmpty()&&!editor.pending?" | "+editor.status:juce::String{}):projection.logicalOnly?(projection.logicalToken.isNotEmpty()?"Offline workspace - "+(gate.status.isNotEmpty()?gate.status:juce::String("editable"))+" / no PCM":juce::String("Offline workspace - read-only / no PCM")):"No admitted ChannelId graph - read-only",getLocalBounds().removeFromTop(commandHeight).withTrimmedLeft(420),juce::Justification::centredLeft,true);
+        if(mixerRibbonVisible)g.drawText(projection.admitted?"Mixer - "+(physical.status.isNotEmpty()?physical.status+" | ":juce::String{})+(rackGate.pending?"FX "+rackGate.status:editor.pending?editor.status:gate.status.isNotEmpty()?gate.status:rackGate.status)+(rackGate.status.isNotEmpty()&&!rackGate.pending?" | FX "+rackGate.status:juce::String{})+(editor.status.isNotEmpty()&&!editor.pending?" | "+editor.status:juce::String{}):projection.logicalOnly?(projection.logicalToken.isNotEmpty()?"Offline workspace - "+(gate.status.isNotEmpty()&&gate.status!="Unavailable"?gate.status:juce::String("editable"))+" / no PCM":juce::String("Offline workspace - read-only / no PCM")):"No admitted ChannelId graph - read-only",getLocalBounds().removeFromTop(commandHeight).withTrimmedLeft(420),juce::Justification::centredLeft,true);
         g.drawText(fileGate.status.isNotEmpty()?fileGate.status:hostStatus.isNotEmpty()?hostStatus:juce::String("ArSonMix  |  Native JUCE"),getLocalBounds().removeFromBottom(statusHeight).reduced(4,1),juce::Justification::centredLeft,true);
     }
     void visibilityChanged()override{if(!isShowing()){dismissFxPicker();cancelWireDraft();stopTimer();gate.invalidate();rackGate.invalidate();fileGate.invalidate();editor.invalidate();queue.clear();freshReceipt=rackFreshReceipt=false;}}
@@ -793,7 +793,7 @@ private:
         }
         dispatch(id,op,std::move(value),edge);
     }
-    struct MenuContext {std::uint64_t epoch,revision,roster,workspace;};
+    struct MenuContext {std::uint64_t epoch,revision,roster,workspace;juce::String logicalToken;};
     struct ActiveWire {MenuContext context;std::uint64_t source;WirePoint anchor;juce::Colour colour;};
     std::optional<ActiveWire> activeWire;
     void cancelWireDraft(){activeWire.reset();layer.clearDraft();}
@@ -824,8 +824,14 @@ private:
         cancelWireDraft();
         if(target)send(id,target==projection.main?"WIRE_ROUTE_ONLY":"WIRE_CONNECT",decimalText(target),0);
     }
-    MenuContext menuContext()const{return {projection.epoch,projection.revision,projection.roster,projection.workspace};}
+    MenuContext menuContext()const{return {projection.epoch,projection.revision,projection.roster,projection.workspace,projection.logicalToken};}
     bool matches(MenuContext c)const{return isShowing()&&projection.admitted&&!busPatch.pending&&!logicalIo.pending&&!physical.pending&&!gate.pending&&c.epoch==projection.epoch&&c.revision==projection.revision&&c.roster==projection.roster&&c.workspace==projection.workspace;}
+    bool matchesFxContext(const MenuContext& c)const{
+        if(!projection.logicalOnly)return c.logicalToken.isEmpty()&&matches(c);
+        return isShowing()&&rackReady()&&!physical.pending&&
+            c.logicalToken.isNotEmpty()&&c.logicalToken==projection.logicalToken&&
+            c.workspace==projection.workspace&&c.revision==projection.revision&&c.roster==projection.roster;
+    }
     void openFxEditor(std::uint64_t id,std::size_t slot,const juce::String& instance){
         if(!onIntent||!projection.admitted||now()-lastSnapshot>2500||
            (gate.pending&&MixerIntentGate::structural(gate.pending->op))||rackGate.pending||rackFreshReceipt)return;
@@ -842,7 +848,7 @@ private:
         juce::Component::SafePointer<NativeMixerBank> safe(this);
         auto picker=std::make_unique<NativeFxCatalogPicker>("Add FX · "+c->name,readFxChoices(catalog),
             catalog.getProperty("scanning",{})==juce::var(true),[safe,context,id,slot](juce::String key){
-                if(!safe||!safe->matches(context)||!safe->rackReady())return;
+                if(!safe||!safe->matchesFxContext(context)||!safe->rackReady())return;
                 const auto* current=safe->projection.find(id);
                 if(current&&current->effects.size()==slot)safe->send(id,"LOAD_INSERT",std::move(key),slot);
             });
@@ -869,9 +875,9 @@ private:
             actions.push_back({op,insert.instance,c.id,slot,std::move(value)});
             target.addItem(int(actions.size()),label,enabled&&insert.instance.isNotEmpty());
         };
-        add(menu,"Open editor","OPEN_EDITOR",{},!editor.pending&&!rackGate.pending);
+        add(menu,"Open editor","OPEN_EDITOR",{},projection.admitted&&!editor.pending&&!rackGate.pending);
         if(insert.bypassed)add(menu,*insert.bypassed?"Enable FX":"Bypass FX","FX_SLOT_POWER",!*insert.bypassed,rackReady()&&projection.allows(c,"FX_SLOT_POWER"));
-        if(editFxShortcut&&insert.bypassed)add(menu,"Assign or edit FX shortcut…","HOTKEY_SLOT",{},true);
+        if(projection.admitted&&editFxShortcut&&insert.bypassed)add(menu,"Assign or edit FX shortcut…","HOTKEY_SLOT",{},true);
         const bool moving=projection.allows(c,"MOVE_INSERT")&&rackReady();
         add(menu,"Move up","MOVE_INSERT",fxMoveValue(insert.instance,c.id,int(slot)-1),moving&&slot>0);
         add(menu,"Move down","MOVE_INSERT",fxMoveValue(insert.instance,c.id,int(slot)+1),moving&&slot+1<c.effects.size());
@@ -890,7 +896,7 @@ private:
     void showFxActions(juce::PopupMenu menu,std::vector<FxMenuAction> actions,MenuContext context){
         juce::Component::SafePointer<NativeMixerBank> safe(this);
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this),[safe,context,actions=std::move(actions)](int n){
-            if(!safe||!safe->matches(context)||n<=0||std::size_t(n)>actions.size())return;
+            if(!safe||!safe->matchesFxContext(context)||n<=0||std::size_t(n)>actions.size())return;
             const auto& action=actions[std::size_t(n-1)];
             const auto* c=safe->projection.find(action.channel);
             if(!c)return;
@@ -922,13 +928,13 @@ private:
     }
     void showFxRack(std::uint64_t id){
         const auto* c=projection.find(id);
-        if(!c||!projection.admitted||!c->known||c->role=="MONITOR")return;
+        if(!c||(!projection.admitted&&projection.logicalToken.isEmpty())||!c->known||c->role=="MONITOR")return;
         juce::PopupMenu menu;std::vector<FxMenuAction> actions;
         for(std::size_t slot=0;slot<c->effects.size();++slot){
             auto submenu=buildFxSlotMenu(*c,slot,actions);
             menu.addSubMenu(juce::String(slot+1)+" · "+c->effects[slot].name,submenu,c->effects[slot].instance.isNotEmpty());
         }
-        if(editFxShortcut&&c->rackBypassed.has_value()){
+        if(projection.admitted&&editFxShortcut&&c->rackBypassed.has_value()){
             actions.push_back({"HOTKEY_RACK",{},id,0,{}});
             menu.addItem(int(actions.size()),"Assign or edit rack shortcut…",true);
         }
@@ -948,7 +954,7 @@ private:
         const auto* c=projection.find(id);
         if(!c||slot>=c->effects.size()||c->effects[slot].instance!=instance)return;
         if(!popup){openFxEditor(id,slot,instance);return;}
-        if(!projection.admitted)return;
+        if(!projection.admitted&&projection.logicalToken.isEmpty())return;
         std::vector<FxMenuAction> actions;
         auto menu=buildFxSlotMenu(*c,slot,actions);
         showFxActions(std::move(menu),std::move(actions),menuContext());

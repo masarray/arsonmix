@@ -243,7 +243,9 @@ assert 'Doto_ttf' not in skin
 assert 'source.rescaled(132,132,juce::Graphics::highResamplingQuality)' in skin
 assert 'makeWell(82,24)' in skin and 'makeWell(70,20)' in skin
 assert 'stroke(7.f)' in skin and 'stroke(3.2f)' in skin
-assert "flagship-v2/Doto.ttf" not in cm
+# SonKu uses Inter. The optional RappSon target legitimately embeds Doto.
+sonku_artwork = cm.split("set(ARMIX_SONKU_NATIVE_ARTWORK", 1)[1].split("endif()", 1)[0]
+assert "flagship-v2/Doto.ttf" not in sonku_artwork
 assert "flagship-v2/Inter-SemiBold.otf" in cm and "flagship-v2/Inter-Italic.otf" in cm
 assert (art/"flagship-v2/Doto.ttf").read_bytes()[:4] == b"\x00\x01\x00\x00"
 print("V2.1 native PAN, rotary and LCD source guard PASS (not render proof)")

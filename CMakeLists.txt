@@ -249,6 +249,18 @@ if(NOT ARMIX_WAVESHELL_PATCH_RESULT EQUAL 0)
   message(FATAL_ERROR "JUCE WaveShell VST3 host fix not verified: ${ARMIX_WAVESHELL_PATCH_ERROR}")
 endif()
 message(STATUS "${ARMIX_WAVESHELL_PATCH_MESSAGE}")
+if(WIN32)
+  execute_process(
+      COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/patch_juce_webview_mixer_zoom.py"
+              --juce-root "${JUCE_ROOT}"
+      RESULT_VARIABLE ARMIX_MIXER_ZOOM_PATCH_RESULT
+      OUTPUT_VARIABLE ARMIX_MIXER_ZOOM_PATCH_MESSAGE
+      ERROR_VARIABLE ARMIX_MIXER_ZOOM_PATCH_ERROR)
+  if(NOT ARMIX_MIXER_ZOOM_PATCH_RESULT EQUAL 0)
+    message(FATAL_ERROR "JUCE WebView2 mixer zoom bridge not verified: ${ARMIX_MIXER_ZOOM_PATCH_ERROR}")
+  endif()
+  message(STATUS "${ARMIX_MIXER_ZOOM_PATCH_MESSAGE}")
+endif()
 add_subdirectory("${JUCE_ROOT}" "${CMAKE_BINARY_DIR}/juce")
 # The independent exact-byte verifier must use the SAME Python interpreter
 # selected by CMake to generate compressed favicon/PNG resources (Windows
@@ -572,6 +584,7 @@ set(ARMIX_APP_VERSION "${PROJECT_VERSION}-dev")
 option(ARMIX_M9_PRIVATE_RC "Version the private M9 Windows release candidate" OFF)
 unset(ARMIX_M9_RC_APP_VERSION CACHE)
 unset(ARMIX_M9_PUBLIC_APP_VERSION CACHE)
+unset(ARMIX_WEBVIEW_PUBLIC_APP_VERSION CACHE)
 if(ARMIX_M9_PRIVATE_RC)
   if(NOT ARMIX_M9_BETA_QUALIFICATION OR ARMIX_RELEASE_TAG OR
      NOT PROJECT_VERSION STREQUAL "0.5.0")
@@ -588,6 +601,36 @@ elseif(ARMIX_RELEASE_TAG STREQUAL "v0.5.0-beta.1")
   armix_check_m9_public_context()
   set(ARMIX_APP_VERSION "0.5.0-beta.1")
   set(ARMIX_M9_PUBLIC_APP_VERSION "${ARMIX_APP_VERSION}" CACHE INTERNAL "Public M9 application identity")
+elseif(ARMIX_RELEASE_TAG STREQUAL "v0.5.0-beta.2")
+  if(NOT PROJECT_VERSION STREQUAL "0.5.0" OR NOT WIN32 OR
+     NOT CMAKE_SIZEOF_VOID_P EQUAL 8 OR NOT CMAKE_GENERATOR_PLATFORM STREQUAL "x64" OR NOT BUILD_TESTING OR
+     NOT "$ENV{GITHUB_ACTIONS}" STREQUAL "true" OR
+     NOT "$ENV{GITHUB_EVENT_NAME}" STREQUAL "workflow_dispatch" OR
+     NOT "$ENV{GITHUB_REPOSITORY}" STREQUAL "masarray/arsonmix" OR
+     NOT "$ENV{GITHUB_REF}" STREQUAL "refs/heads/releases/alpha/v0.5.0-beta.2" OR
+     NOT "$ENV{GITHUB_WORKFLOW_REF}" STREQUAL "masarray/arsonmix/.github/workflows/alpha-preview-publish.yml@refs/heads/releases/alpha/v0.5.0-beta.2" OR
+     NOT "$ENV{GITHUB_SHA}" STREQUAL "${ARMIX_BUILD_SOURCE_SHA}" OR
+     NOT "$ENV{FIELD_PREVIEW}" STREQUAL "" OR ARMIX_M9_BETA_QUALIFICATION OR
+     ARMIX_NATIVE_MIXER_PILOT OR ARMIX_NATIVE_MIXER_PRIMARY OR
+     ARMIX_IMMERSIB_NATURAL_BALANCE_FIELD)
+    message(FATAL_ERROR "Beta.2 requires exact Windows WebView publisher context with testing")
+  endif()
+  foreach(feature IN ITEMS ARMIX_NATIVE_ANTIVALS_CANDIDATE ARMIX_NATIVE_RAPPSON_CANDIDATE
+    ARMIX_NATIVE_HARMONY_V2_CANDIDATE ARMIX_NATIVE_ENHANCER_CANDIDATE
+    ARMIX_NATIVE_LIMITER_CANDIDATE ARMIX_NATIVE_KEYCONTROL_CANDIDATE ARMIX_SONKU_NATIVE_GUI_PILOT
+    ARMIX_SONKU_APPROVED_P99_MAIN ARMIX_IMMERSIB_RELEASE_CANDIDATE)
+    if(NOT ${feature})
+      message(FATAL_ERROR "Beta.2 requires ${feature}")
+    endif()
+  endforeach()
+  get_cmake_property(browser_public_flags CACHE_VARIABLES)
+  foreach(flag IN LISTS browser_public_flags)
+    if(flag MATCHES "^ARMIX_SONKU_EXPERIMENTAL_" AND ${flag})
+      message(FATAL_ERROR "Beta.2 excludes research option ${flag}")
+    endif()
+  endforeach()
+  set(ARMIX_APP_VERSION "0.5.0-beta.2")
+  set(ARMIX_WEBVIEW_PUBLIC_APP_VERSION "${ARMIX_APP_VERSION}" CACHE INTERNAL "WebView public application identity")
 elseif(ARMIX_RELEASE_TAG)
   # M9 qualification is not permission to ship new combined binaries.
   if(ARMIX_NATIVE_RAPPSON_CANDIDATE OR ARMIX_NATIVE_ANTIVALS_CANDIDATE OR ARMIX_NATIVE_HARMONY_V2_CANDIDATE OR ARMIX_SONKU_NATIVE_GUI_PILOT)
@@ -785,6 +828,9 @@ if(ARMIX_IMMERSIB_NATURAL_BALANCE_FIELD)
 endif()
 unset(_armix_immersib_balance_default)
 if(BUILD_TESTING)
+  add_executable(ARMixMixerZoomPolicyTest tests/mixer_zoom_policy_test.cpp)
+  target_compile_features(ARMixMixerZoomPolicyTest PRIVATE cxx_std_20)
+  add_test(NAME MixerZoomPolicy COMMAND ARMixMixerZoomPolicyTest)
   add_test(NAME SonKuNativeGuiPilotSourceAndAssetContract
       COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/sonku_native_gui_pilot_contract.py")
   if(WIN32)

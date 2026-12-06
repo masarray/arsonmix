@@ -3,6 +3,7 @@
 #include "../NativeChannelAppearanceStore.h"
 #include <juce_core/juce_core.h>
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <cmath>
 #include <cstdint>
@@ -54,6 +55,22 @@ struct ChannelView {
     std::vector<InsertView> effects;
 };
 struct EdgeView {std::uint64_t id=0,from=0,to=0;double gain=0;bool primary=false,enabled=false,sendEnabled=true;juce::String tap;bool operator==(const EdgeView&)const=default;};
+// Map UI action names to the same durable, device-independent operations
+// that the approved WebView submits. Never route these through live PCM.
+inline juce::String logicalRackOperation(const juce::String& op){
+    if(op=="LOAD_INSERT")return "ADD_FX_REFERENCE";
+    if(op=="REMOVE_INSERT")return "REMOVE_FX_REFERENCE";
+    if(op=="FX_SLOT_POWER")return "SET_FX_SLOT_BYPASS";
+    if(op=="FX_RACK_POWER")return "SET_FX_RACK_BYPASS";
+    return {};
+}
+
+// The assembled WebView strip order uses this exact fallback sequence.
+// Only presentation uses this; an explicitly saved color always wins below.
+inline constexpr std::array<const char*,10> approvedStripColours{
+    "#1699cd","#b92e41","#cf6b1e","#b28c27","#34a544","#168762",
+    "#0e95c9","#066fa9","#7140b5","#b52893"};
+
 struct MixerProjection {
     std::uint64_t epoch=0,revision=0,roster=0,workspace=0,main=0;
     bool admitted=false,logicalOnly=false,mainAvailable=false,pflAvailable=false,pflSettled=false;
@@ -71,7 +88,11 @@ struct MixerProjection {
     bool allows(const ChannelView& c,const juce::String& op)const {
         if(!c.known)return false;
         if(logicalOnly){
-            if(logicalToken.isEmpty()||!ops.contains(op))return false;
+            if(logicalToken.isEmpty())return false;
+            const auto rackOp=logicalRackOperation(op);
+            if(rackOp.isNotEmpty())
+                return ops.contains(rackOp)&&(c.role=="INPUT"||c.role=="GROUP"||c.role=="FX_RETURN"||c.role=="MAIN");
+            if(!ops.contains(op))return false;
             if(c.role=="MAIN")return op=="SET_FADER"||op=="SET_MUTE";
             return (c.role=="INPUT"||c.role=="GROUP"||c.role=="FX_RETURN")&&
                 (op=="SET_FADER"||op=="SET_PAN"||op=="SET_MUTE"||op=="SET_SOLO"||op=="SET_INPUT_GAIN"||op=="SET_WIRE_SUM_GAIN");
@@ -150,6 +171,8 @@ struct MixerProjection {
             }
             const auto meter=meters.getProperty(juce::Identifier(decimalText(c.id)),{});
             c.peakL=amplitudeDb(meter.getProperty("peakL",{}));c.peakR=amplitudeDb(meter.getProperty("peakR",{}));
+            if(c.role!="MAIN"&&c.role!="MONITOR")
+                c.color=approvedStripColours[p.channels.size()%approvedStripColours.size()];
             p.channels.push_back(std::move(c));
         }
         const auto appearance=s.getProperty("channelAppearance",{}).getProperty("entries",{});
@@ -240,6 +263,49 @@ public:
     juce::var begin(const MixerProjection& p,std::uint64_t channel,const juce::String& op,juce::var value,double now,std::uint64_t edge=0){
         if(pending)return {};
         auto* c=p.find(channel);if(!c||!p.allows(*c,canonicalOp(op)))return {};
+        if(p.logicalOnly&&logicalRackOperation(op).isNotEmpty()){
+            auto payload=std::make_unique<juce::DynamicObject>();
+            auto request=std::make_unique<juce::DynamicObject>();
+            const auto id="logical-"+juce::Uuid().toDashedString();
+            Pending edit{p.epoch,p.workspace,p.roster,channel,edge,p.revision,id,op,value,false,now};
+            edit.logicalToken=p.logicalToken;
+            if(op=="LOAD_INSERT"||op=="REMOVE_INSERT"){
+                for(const auto& item:c->effects){
+                    if(item.catalog.isEmpty())return {};
+                    edit.expectedRack.push_back(item.catalog);
+                }
+                if(op=="LOAD_INSERT"){
+                    const auto catalog=value.isString()?value.toString():juce::String{};
+                    if(catalog.isEmpty()||catalog.getNumBytesAsUTF8()>256||
+                       catalog.containsChar('\n')||catalog.containsChar('\r')||
+                       edge!=c->effects.size()||edge>=8)return {};
+                    edit.expectedRack.push_back(catalog);
+                    payload->setProperty("catalogId",catalog);
+                }else{
+                    if(edge>=c->effects.size()||!value.isString()||c->effects[edge].instance.isEmpty()||
+                       c->effects[edge].instance!=value.toString())return {};
+                    edit.expectedRack.erase(edit.expectedRack.begin()+std::ptrdiff_t(edge));
+                    payload->setProperty("slot",int(edge));
+                }
+            }else if(op=="FX_SLOT_POWER"){
+                if(!value.isBool()||edge>=c->effects.size())return {};
+                const auto& slot=c->effects[edge];
+                if(!slot.bypassed||*slot.bypassed==bool(value)||slot.instance.isEmpty())return {};
+                edit.fxInstance=slot.instance;
+                payload->setProperty("slot",int(edge));
+                payload->setProperty("enabled",value);
+            }else{
+                if(!value.isBool()||!c->rackBypassed||*c->rackBypassed==bool(value))return {};
+                request->setProperty("value",value);
+            }
+            request->setProperty("requestId",id);
+            request->setProperty("workspaceToken",p.logicalToken);
+            request->setProperty("baseRevision",decimalText(p.revision));
+            request->setProperty("channelId",decimalText(channel));
+            request->setProperty("operation",logicalRackOperation(op));
+            request->setProperty("payload",juce::var(payload.release()));
+            pending=std::move(edit);status="Pending";return juce::var(request.release());
+        }
         if (fxPower(op)) {
             if (!value.isBool()) return {};
             const bool rack = op == "FX_RACK_POWER";
@@ -445,6 +511,13 @@ public:
             }
             const auto state = c.effects[std::size_t(q.edge)].bypassed;
             ok = state && *state == bool(q.value);
+        }
+        else if(rackEdit(q.op)&&q.logicalToken.isNotEmpty()){
+            // Offline slot IDs are derived from position and rekey after a
+            // removal; verify the full ordered catalog against committed readback.
+            ok=c.effects.size()==q.expectedRack.size()&&
+                std::equal(c.effects.begin(),c.effects.end(),q.expectedRack.begin(),
+                           [](const auto& entry,const auto& expected){return entry.catalog==expected;});
         }
         else if(rackEdit(q.op)){
             const auto matchesRack=[](const ChannelView& row,const std::vector<juce::String>& expected,bool appended=false){

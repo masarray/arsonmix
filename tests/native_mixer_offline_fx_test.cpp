@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#include "CanonicalMixerProjection.h"
+#include <cstdlib>
+#include <iostream>
+using namespace armix::native_mixer;
+namespace {
+void check(bool condition,const char* description){
+    if(!condition){std::cerr<<description<<'\n';std::exit(1);}
+}
+juce::var ack(juce::var request,bool admitted=false){
+    juce::var result(new juce::DynamicObject());
+    auto* obj=result.getDynamicObject();
+    obj->setProperty("requestId",request.getProperty("requestId",{}));
+    obj->setProperty("status","ACCEPTED");
+    obj->setProperty("revision","6");
+    obj->setProperty("physicalOutputAdmitted",admitted);
+    return result;
+}
+}
+int main(){
+    MixerProjection saved;
+    saved.logicalOnly=true;
+    saved.logicalToken="c782ba3a-a064-43fb-87eb-3cfc96113874";
+    saved.workspace=2;saved.roster=3;saved.revision=5;saved.main=15;
+    for(const auto* operation:{"ADD_FX_REFERENCE","REMOVE_FX_REFERENCE","SET_FX_RACK_BYPASS","SET_FX_SLOT_BYPASS"})
+        saved.ops.add(operation);
+    ChannelView input; input.id=13; input.known=true; input.role="INPUT"; input.rackBypassed=false;
+    input.effects.push_back({"EQ","logical-13-0",false,"eq"});
+    input.effects.push_back({"Compressor","logical-13-1",false,"comp"});
+    ChannelView main=input;main.id=15;main.role="MAIN";main.effects.clear();
+    ChannelView monitor=main;monitor.id=16;monitor.role="MONITOR";
+    saved.channels={input,main,monitor};
+    MixerIntentGate gate;
+    check(!gate.begin(saved,16,"LOAD_INSERT","new",0).isObject(),"MONITOR is not an FX rack");
+    check(!gate.begin(saved,13,"REMOVE_INSERT","old-slot",0,0).isObject(),"captured instance required before removal");
+    check(!gate.begin(saved,13,"LOAD_INSERT","new",0,1).isObject(),"do not overwrite occupied slot");
+    check(!gate.begin(saved,13,"LOAD_INSERT","untrusted\nidentifier",0,2).isObject(),"disallow malformed catalog");
+    auto absent=saved;absent.logicalToken.clear();
+    check(!gate.begin(absent,13,"LOAD_INSERT","new",0,2).isObject(),"no editable authority, no command");
+    auto request=gate.begin(saved,13,"LOAD_INSERT","new",0,2);
+    check(request.getProperty("operation",{})==juce::var("ADD_FX_REFERENCE")&&
+          request.getProperty("workspaceToken",{})==juce::var(saved.logicalToken)&&
+          request.getProperty("baseRevision",{})==juce::var("5")&&
+          request.getProperty("payload",{}).getProperty("catalogId",{})==juce::var("new")&&
+          request.getProperty("deviceEpoch",{}).isVoid(),"same offline envelope as WebView, no PCM authority");
+    check(gate.acceptAck(ack(request,true))&&!gate.pending,"reject any ACK claiming physical outputs");
+    request=gate.begin(saved,13,"LOAD_INSERT","new",1,2);
+    check(gate.acceptAck(ack(request)),"matching add ACK");
+    gate.observe(saved,2);check(gate.pending.has_value(),"old readback never completes");
+    auto next=saved;next.revision=6;
+    next.channels[0].effects.push_back({"Wrong","logical-13-2",false,"wrong"});
+    gate.observe(next,3);check(gate.pending.has_value(),"wrong catalog never completes");
+    next.channels[0].effects.back().catalog="new";
+    gate.observe(next,4);check(!gate.pending&&gate.status=="Accepted","matching ordered rack commits");
+    request=gate.begin(saved,13,"REMOVE_INSERT","logical-13-0",5,0);
+    check(request.getProperty("operation",{})==juce::var("REMOVE_FX_REFERENCE")&&
+          request.getProperty("payload",{}).getProperty("slot",{})==juce::var(0),"remove points at exact reviewed ordinal");
+    check(gate.acceptAck(ack(request)),"matching remove ACK");
+    next=saved;next.revision=6;next.channels[0].effects.erase(next.channels[0].effects.begin());
+    next.channels[0].effects.front().instance="logical-13-0";
+    gate.observe(next,7);check(!gate.pending&&gate.status=="Accepted","remaining catalog survives logical slot rekey");
+    request=gate.begin(saved,13,"FX_SLOT_POWER",true,8,1);
+    check(request.getProperty("operation",{})==juce::var("SET_FX_SLOT_BYPASS")&&
+          request.getProperty("payload",{}).getProperty("enabled",{})==juce::var(true),"slot bypass preserves stored intent");
+    check(gate.acceptAck(ack(request)),"matching slot ACK");
+    next=saved;next.revision=6;next.channels[0].effects[1].bypassed=true;
+    gate.observe(next,9);check(!gate.pending&&gate.status=="Accepted","slot face follows committed readback");
+    request=gate.begin(saved,15,"FX_RACK_POWER",true,10);
+    check(request.getProperty("operation",{})==juce::var("SET_FX_RACK_BYPASS")&&
+          request.getProperty("value",{})==juce::var(true),"MAIN rack takes document-only bypass");
+    check(gate.acceptAck(ack(request)),"matching rack ACK");
+    next=saved;next.revision=6;next.channels[1].rackBypassed=true;
+    next.logicalToken="a-new-workspace";
+    gate.observe(next,12);check(!gate.pending&&gate.status!="Accepted","late ACK cannot settle a different session");
+    std::cout<<"Native offline FX document intent/readback pass\n";
+}

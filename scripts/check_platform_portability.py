@@ -4,6 +4,7 @@ This gate is intentionally conservative: actual OS compilation + tests are still
 required after it passes. It cannot certify ASIO/CoreAudio/PipeWire field audio.
 """
 import argparse
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -15,9 +16,14 @@ def blockers(platform, root=ROOT):
     engine = (root / "src/LiveAudioEngine.h").read_text("utf-8")
     found = []
 
-    begin = main.find("juce::WebBrowserComponent::Options webViewOptions()")
-    end = main.find("void showWebViewStartupError", begin)
-    webview = main[begin:end] if begin >= 0 and end >= 0 else ""
+    # Find the adapter by its declaration, independent of optional arguments.
+    # The Windows zoom path added default parameters without removing the
+    # platform-native fallback or changing the Windows preprocessor guard.
+    declaration = re.search(r"^juce::WebBrowserComponent::Options\s+webViewOptions\s*\(",
+                            main, re.MULTILINE)
+    begin = declaration.start() if declaration else -1
+    end = main.find("\n}", begin) if begin >= 0 else -1
+    webview = main[begin:end] if end >= 0 else ""
     if not webview or ("withWinWebView2Options" in webview and
                        "#if JUCE_WINDOWS" not in webview and
                        "#if defined(_WIN32)" not in webview):

@@ -825,14 +825,16 @@ static void speechFirstFactoryQualification() {
     const auto& mc=reverbSisFactoryPrograms[12];
     const ReverbSisFactoryProgram previous{2,{{.14f,27.f,.78f,.8f,.78f,8300.f,215.f,12800.f,.045f,.22f,1.02f,.4f,.42f}},4};
     constexpr double pi=3.14159265358979323846;
-    check(mc.voicing==7&&mc.values[0]<=.1f&&mc.values[2]<.5f,"MC close speech factory");
+    check(mc.voicing==7&&mc.values[0]<=.12f&&mc.values[2]<.5f,"MC close speech factory");
     for(int fs:{44100,48000,96000}) {
         // Compare actual factory insert with the previous MC on a
         // deterministic voiced phrase with consonant bursts, then silence.
         // The dry gain is known analytically; remove it to measure wet only.
-        double total[2]{},gap[2]{},direct[2]{},side[2]{};
-        for(int version=0;version<2;++version) {
-            const auto& program=version?mc:previous;
+        auto current=mc;
+        current.values[0]=.10f;current.values[11]=.18f;
+        double total[3]{},gap[3]{},direct[3]{},side[3]{};
+        for(int version=0;version<3;++version) {
+            const auto& program=version==0?previous:version==1?mc:current;
             arverb::Engine engine;
             for(std::size_t i=0;i<program.values.size();++i)
                 engine.setParameter(static_cast<P>(i),program.values[i]);
@@ -871,6 +873,10 @@ static void speechFirstFactoryQualification() {
         check(wetDelta<-3.,"MC lower ambience energy than previous factory");
         check(gapDelta<-6.,"MC reduced phrase-gap ringing");
         check(wetDirect<-15.,"MC direct speech dominance");
+        const double lift=10.*std::log10(total[1]/total[2]);
+        const double gapLift=10.*std::log10(std::max(1.e-30,gap[1])/std::max(1.e-30,gap[2]));
+        std::printf("MC AMBIENCE LIFT fs=%d wetDb=%.3f gapDb=%.3f\n",fs,lift,gapLift);
+        check(lift>.5&&lift<4.&&gapLift<4.,"MC modest ambience lift, not a new long tail");
     }
     std::puts("PASS MC speech-first: 3 rates, actual previous/current factory A/B");
 }
@@ -1147,7 +1153,83 @@ static void postSumSilkQualification() {
     }
     std::puts("PASS Post-Sum Silk: mixed ess, air/body, actual dry onset, pure wet and unchanged excitation, Mix/Duck endpoints");
 }
+
+// FIELD regression: actual previous/current factory PCM, stationary mono
+// impulse response at nominal Mix (Duck/ModDepth=0). Two-second observation,
+// not a guarantee of phase-free reverb or external monitoring alignment.
+static void factoryDirectFocusQualification() {
+    using P=arverb::Parameter;
+    using namespace armix::builtin_fx;
+    constexpr double pi=3.14159265358979323846;
+    constexpr std::array<std::array<float,2>,20> previous{{{{0.24f,0.4f}},{{0.26f,0.42f}},{{0.2f,0.39f}},{{0.27f,0.31f}},{{0.2f,0.52f}},{{0.25f,0.31f}},{{0.23f,0.38f}},{{0.28f,0.3f}},{{0.2f,0.48f}},{{0.25f,0.38f}},{{0.19f,0.66f}},{{0.27f,0.28f}},{{0.10f,0.18f}},{{0.22f,0.38f}},{{0.25f,0.31f}},{{0.24f,0.4f}},{{.18f,.48f}},{{.23f,.44f}},{{.26f,.37f}},{{.28f,.32f}}}};
+    constexpr int bins=64;
+    int improved=0,cases=0;
+    for(int fs:{44100,48000,96000}) {
+        for(std::size_t id=0;id<reverbSisFactoryPrograms.size();++id) {
+            if(id>=8&&id<=12)continue;
+            const auto& preset=reverbSisFactoryPrograms[id];
+            check(preset.values[0]<previous[id][0]&&preset.values[11]<previous[id][1],
+                  "Direct Focus factory reduces Mix and early only");
+            std::array<double,2> p05{},worst{},coloration{},near{},late{};
+            for(int v=0;v<2;++v) {
+                arverb::Engine engine;
+                for(std::size_t p=0;p<preset.values.size();++p)
+                    engine.setParameter(static_cast<P>(p),preset.values[p]);
+                engine.setAlgorithm(static_cast<arverb::Algorithm>(preset.algorithm));
+                engine.setVoicing(static_cast<unsigned>(preset.voicing));
+                const double mix=v?preset.values[0]:previous[id][0];
+                engine.setParameter(P::Mix,float(mix));
+                engine.setParameter(P::EarlyLevel,v?preset.values[11]:previous[id][1]);
+                engine.setParameter(P::DuckAmount,0.f);
+                engine.setParameter(P::ModDepthMs,0.f);
+                engine.prepare(fs,true);
+                const double dry=1.-mix*mix*mix;
+                std::array<float,128> in{},l{},r{};
+                std::vector<double> h(2*fs);
+                for(int pos=0;pos<2*fs;pos+=128) {
+                    const int n=std::min(128,2*fs-pos);
+                    in.fill(0.f);if(pos==0)in[0]=.5f;
+                    engine.process(in.data(),in.data(),l.data(),r.data(),n);
+                    for(int j=0;j<n;++j) {
+                        const int k=pos+j;
+                        h[k]=(double(l[j])+r[j])/dry;
+                        check(std::isfinite(h[k]),"Direct Focus finite mono impulse");
+                        if(k==0)check(std::abs(h[k]-1.)<2.e-6,"Direct Focus dry frame zero");
+                        if(k>0&&k<fs/40)near[v]+=h[k]*h[k];
+                        if(k>=fs/2)late[v]+=h[k]*h[k];
+                    }
+                }
+                std::array<double,bins> db{};
+                for(int k=0;k<bins;++k) {
+                    const double hz=100.*std::pow(80.,double(k)/(bins-1));
+                    const double w=2.*pi*hz/fs,co=std::cos(w),si=std::sin(w);
+                    double s1=0.,s2=0.;
+                    for(double x:h){const double s0=x+2.*co*s1-s2;s2=s1;s1=s0;}
+                    db[k]=20.*std::log10(std::max(1.e-12,std::hypot(s1-co*s2,si*s2)));
+                    check(std::isfinite(db[k]),"Direct Focus finite transfer");
+                    coloration[v]+=db[k]*db[k]/bins;
+                }
+                std::sort(db.begin(),db.end());
+                p05[v]=db[3];worst[v]=db.front();coloration[v]=std::sqrt(coloration[v]);
+            }
+            check(near[0]>0.&&near[1]>0.&&late[0]>0.&&late[1]>0.,"Direct Focus measurable near/late");
+            const double nearDb=10.*std::log10(near[1]/near[0]);
+            const double lateDb=10.*std::log10(late[1]/late[0]);
+            std::printf("DIRECT FOCUS id=%zu fs=%d p05 %.3f->%.3f worst %.3f->%.3f rmsColor %.3f->%.3f nearDb=%.3f lateDb=%.3f\n",
+                        id,fs,p05[0],p05[1],worst[0],worst[1],coloration[0],coloration[1],nearDb,lateDb);
+            check(nearDb<-1.5&&lateDb>-3.0&&lateDb<.1,
+                  "Direct Focus reduces near more than retained late space");
+            check(coloration[1]<=coloration[0]+.15,"Direct Focus no material RMS color regression");
+            if(coloration[1]<coloration[0])++improved;
+            ++cases;
+        }
+    }
+    check(cases==45&&improved>=40,"Direct Focus broad factory mono color improvement");
+    std::puts("PASS Direct Focus: 45 actual factory/rate mono transfer A/Bs");
+}
+
 int main() {
+    factoryDirectFocusQualification();
     postSumSilkQualification();
     freshAirQualification();
     coherentEarlyQualification();
