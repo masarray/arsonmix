@@ -42,6 +42,21 @@ if($PrivateM9Rc){
     $appVersion=$Matches[1]
 }
 $publicBeta=$env:ARMIX_RELEASE_TAG -ceq 'v0.5.0-beta.1'
+$publicWebView=$env:ARMIX_RELEASE_TAG -ceq 'v0.5.0-beta.2'
+if($publicWebView){
+    if($PrivateM9Rc -or $env:GITHUB_ACTIONS -cne 'true' -or
+       $env:GITHUB_REPOSITORY -cne 'masarray/arsonmix' -or
+       $env:GITHUB_REF -cne 'refs/heads/releases/alpha/v0.5.0-beta.2' -or
+       $env:GITHUB_SHA -cne $sha -or $manifest.mixerPresentation -cne 'WEBVIEW_DESKTOP_PRIMARY' -or
+       $manifest.webViewStartupSmoke -cne 'EXACT_PACKAGED_EXE_GUI_READY_NO_AUDIO'){
+        throw 'WebView installer requires the launched official exact Beta.2 image'
+    }
+    $betaCache=Get-Content -LiteralPath (Join-Path $root 'build/CMakeCache.txt') -Raw -Encoding UTF8
+    if($betaCache -cnotmatch '(?m)^ARMIX_WEBVIEW_PUBLIC_APP_VERSION:INTERNAL=(0\.5\.0-beta\.2)\r?$'){
+        throw 'WebView installer requires the native Beta.2 application identity'
+    }
+    $appVersion=$Matches[1]
+}
 if($publicBeta){
     if($PrivateM9Rc -or $env:GITHUB_ACTIONS -cne 'true' -or
        $env:GITHUB_REPOSITORY -cne 'masarray/arsonmix' -or
@@ -182,10 +197,10 @@ try {
     & ./scripts/prepare_update_verifier.ps1 -StageDirectory $stage
     $vendor=Get-Content -LiteralPath "config/vbcable-official-package.json" -Raw -Encoding UTF8 | ConvertFrom-Json
     $betaInno=@()
-    if($publicBeta){
+    if($publicBeta -or $publicWebView){
         $betaInno=@('/DM9PublicBeta=1')
         $source=Get-Content -LiteralPath (Join-Path $dist 'CORRESPONDING_SOURCE.json') -Raw | ConvertFrom-Json
-        if($source.sourceCommit -cne $sha -or $source.tag -cne 'v0.5.0-beta.1' -or
+        if($source.sourceCommit -cne $sha -or $source.tag -cne $env:ARMIX_RELEASE_TAG -or
            (Get-FileHash -LiteralPath (Join-Path $dist 'AntiVals-LICENSE.txt') -Algorithm SHA256).Hash -cne
            (Get-FileHash -LiteralPath 'av-source/LICENSE' -Algorithm SHA256).Hash){
             throw 'M9 source and AntiVals license must be the declared distribution bytes'
