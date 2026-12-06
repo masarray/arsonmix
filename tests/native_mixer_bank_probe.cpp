@@ -219,7 +219,7 @@ int runBankProbe(int argc,char** argv){
         host.showNative(true);
         check(!compatibility.isVisible()&&host.nativeSurface().isVisible(),"return to native");
         check(stopped==1,"panic callback independent of renderer");
-        for(int w:{680,720,960,1049,1050,1440,1680}){
+        for(int w:{680,720,960,1049,1050,1440,1680,1920}){
             host.setSize(w,900);
             const auto mixer=host.nativeSurface().getBounds();
             check(mixer.getY()==34,"one compact title row at every supported width");
@@ -239,9 +239,14 @@ int runBankProbe(int argc,char** argv){
         auto* rackTab=findButton("FX Rack");
         auto* fxPickerRibbon=findButton("Add FX for channel");
         check(tab&&open&&matrixButton&&mixerTab&&rackTab&&fxPickerRibbon,"canonical workflow labels");
-        check(mixerTab->getToggleState()&&!open->isVisible()&&!matrixButton->isVisible(),"default native Mixer workflow only");
+        auto* filter=findButton("All");
+        auto* add=findButton("+ Audio");
+        check(filter&&add,"frame 06 filter and + Audio supplied by the real ribbon");
+        check(filter->getBounds()==juce::Rectangle<int>(334,7,92,25)&&
+              add->getBounds()==juce::Rectangle<int>(434,6,62,27),"frame 06 compact control geometry");
+        check(mixerTab->getToggleState()&&filter->isVisible()&&!open->isVisible()&&!matrixButton->isVisible(),"default native Mixer workflow only");
         tab->onClick();
-        check(tab->getToggleState()&&open->isVisible()&&!matrixButton->isVisible()&&!mixerTab->getToggleState()
+        check(tab->getToggleState()&&open->isVisible()&&!filter->isVisible()&&!matrixButton->isVisible()&&!mixerTab->getToggleState()
             &&!compatibility.isVisible()&&host.nativeSurface().isVisible(),"Player changes its ribbon without switching renderer");
         rackTab->onClick();
         check(rackTab->getToggleState()&&!open->isVisible()&&fxPickerRibbon->isVisible(),
@@ -964,7 +969,23 @@ int runBankProbe(int argc,char** argv){
         check(!file.exists()||file.deleteFile(),"stale full render");
         juce::FileOutputStream stream(file);check(stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(image,stream),"full bank render");
     };
-    writeFrame("native-mixer-full-fx.png");
+    if(argc>1){
+        juce::Component compatibility;
+        NativeMixerHostSurface host(compatibility,{});
+        host.setSize(1920,1020);host.setVisible(true);host.showNative(true);
+        auto* viewport=dynamic_cast<juce::Viewport*>(host.nativeSurface().getChildComponent(0));
+        auto* surfaceBank=viewport?dynamic_cast<NativeMixerBank*>(viewport->getViewedComponent()):nullptr;
+        check(surfaceBank,"actual full-host mixer viewport");
+        surfaceBank->acceptSnapshot(full); // offscreen probe has no native top-level window peer
+        check(host.nativeSurface().visibleStrips()==11,"Figma 06 full host: 10 channels plus pinned MAIN");
+        const auto raster=host.createComponentSnapshot(host.getLocalBounds(),true,1.f);
+        check(raster.getWidth()==1920&&raster.getHeight()==1020,"Figma 06 full host capture dimensions");
+        check(raster.getPixelAt(700,1005)==juce::Colour(0xff292b2c),"20px footer is pinned below the viewport");
+        const auto file=juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(argv[1])).getSiblingFile("native-mixer-full-fx.png");
+        check(!file.exists()||file.deleteFile(),"stale frame 06 raster");
+        juce::FileOutputStream stream(file);
+        check(stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(raster,stream),"Figma 06 real JUCE host capture");
+    }
     bank.setFold({true,true,true,ProcessingView::gain},false);
     bank.setViewportSize(1680, 860, 14);
     writeFrame("native-mixer-full-gain.png");

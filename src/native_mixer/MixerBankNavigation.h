@@ -4,6 +4,13 @@
 #include <cstddef>
 
 namespace armix::native_mixer {
+// Approved /preview/ comfort bank geometry; Figma 06 at 1920px
+// contains ten equal-width input cells plus a separately pinned MAIN.
+constexpr std::size_t comfortBankCapacity(int width){
+    const int full=std::max(0,width-28);
+    const int minimum=width<=760?std::clamp(full/4,130,150):150;
+    return static_cast<std::size_t>(std::clamp((full+2)/minimum-1,1,10));
+}
 struct BankRange {
     std::size_t first{},last{};
     bool operator==(const BankRange&) const = default;

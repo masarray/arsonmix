@@ -68,8 +68,10 @@ public:
         if(area.isEmpty())return;
         const bool enabled=b.isEnabled();
         if(ribbonFace(b)){
-            armix::ribbon_glass::drawKey(g,area,enabled,accent(b),hover,down,b.hasKeyboardFocus(false),
-                juce::Colour(danger(b)?0xfff06978:0xff55d9f3));
+            const bool pill=bool(b.getProperties().getWithDefault("armixGlassPill",false));
+            armix::ribbon_glass::drawKey(g,pill?b.getLocalBounds().toFloat().reduced(.5f):area,
+                enabled,accent(b),hover,down,b.hasKeyboardFocus(false),
+                juce::Colour(danger(b)?0xfff06978:0xff55d9f3),pill);
             return;
         }
         if(cellFace(b)){
@@ -105,7 +107,9 @@ public:
         return juce::Font(juce::FontOptions(juce::jlimit(10.f,12.f,float(height)*.42f),cellFace(b)?juce::Font::plain:juce::Font::bold));
     }
     void drawButtonText(juce::Graphics& g,juce::TextButton& b,bool,bool down)override{
-        g.setFont(getTextButtonFont(b,b.getHeight()));
+        if(bool(b.getProperties().getWithDefault("armixIconOnly",false)))return;
+        const bool pill=bool(b.getProperties().getWithDefault("armixGlassPill",false));
+        g.setFont(pill?juce::Font(juce::FontOptions(11.f)):getTextButtonFont(b,b.getHeight()));
         if(siliconeFace(b)&&!cellFace(b)&&!ribbonFace(b)){
             const auto p=siliconePaint(b.isEnabled(),b.getToggleState(),false,down);
             g.setColour(juce::Colour(p.ink));
@@ -118,7 +122,11 @@ public:
         g.setColour(cellFace(b)&&!b.isEnabled()?ink.withMultipliedAlpha(.65f):ink);
         auto a=b.getLocalBounds().reduced(5,2);if(down&&b.isEnabled()&&!cellFace(b)&&!ribbonFace(b))a.translate(0,1);
         if(bool(b.getProperties().getWithDefault("armixDropdown",false))){
-            auto arrow=a.removeFromRight(13).toFloat();chevron(g,arrow.getCentre(),ink);
+            if(pill){
+                a=a.reduced(12,0); // equal insets keep the caption optically centred
+            }else{
+                auto arrow=a.removeFromRight(13).toFloat();chevron(g,arrow.getCentre(),ink);
+            }
         }
         g.drawFittedText(b.getButtonText(),a,juce::Justification::centred,1,.75f);
     }

@@ -14,7 +14,9 @@ function(armix_stage_native_mixer_artwork REPO ART)
     "${REPO}/site/preview-buttons/assets/mixer-keys-thin-flat-v9-approved-off-shadow-57x30.png"
     "${REPO}/site/preview-buttons/assets/mixer-keys-thin-flat-v9-pfl-font-matched-57x30.png"
     "${REPO}/site/preview-v2/index.html")
+  set(GLASS_06 "${REPO}/design-references/native-svg-mixer/black-glass-06")
   juce_add_binary_data(NativeMixerArtwork NAMESPACE NativeMixerArtworkBinary HEADER_NAME NativeMixerArtworkBinary.h SOURCES
     "${ART}/keys.png" "${ART}/pfl.png" "${ART}/silver.png" "${ART}/rose.png"
-    "${ART}/pan.png" "${ART}/gain.png" "${ART}/grain.png" "${ART}/route.svg" "${ART}/fx.svg")
+    "${ART}/pan.png" "${ART}/gain.png" "${ART}/grain.png" "${ART}/route.svg" "${ART}/fx.svg"
+    "${GLASS_06}/bank_prev.svg" "${GLASS_06}/bank_next.svg" "${GLASS_06}/disclosure.svg")
 endfunction()

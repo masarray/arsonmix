@@ -10,4 +10,9 @@ static_assert(stepBank(0,4,-1)==3);
 static_assert(reflowBank(2,3,5,10)==1);
 static_assert(reflowBank(1,5,3,10)==1);
 static_assert(reflowBank(0,5,3,0)==0);
+static_assert(comfortBankCapacity(1920)==10);
+static_assert(comfortBankCapacity(1000)==5);
+static_assert(comfortBankCapacity(760)==3);
+static_assert(comfortBankCapacity(628)==3);
+static_assert(comfortBankCapacity(0)==1);
 int main(){}

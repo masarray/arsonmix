@@ -491,7 +491,12 @@ private:
 class NativeMixerBank final:public juce::Component,private juce::Timer {
 public:
     NativeMixerBank():motion(solveLayout(798,fold)){
-        for(auto* b:std::array<juce::TextButton*,9>{&prev,&bankSelect,&next,&io,&fx,&gain,&wire,&sofButton,&addAudio}){b->setLookAndFeel(&panelLook);panelRibbonGlass(*b);addAndMakeVisible(*b);}
+        for(auto* b:mixerCommands()){
+            b->setLookAndFeel(&panelLook);panelRibbonGlass(*b);
+            b->getProperties().set("armixGlassPill",true);addAndMakeVisible(*b);
+        }
+        for(auto* b:{&bankSelect,&filter})b->getProperties().set("armixDropdown",true);
+        filter.setTitle("Filter channel types");filter.onClick=[this]{showFilterMenu();};
         prev.setTitle("Previous channel bank");next.setTitle("Next channel bank");
         bankSelect.setTitle("Mixer bank");
         prev.onClick=[this]{selectBank(stepBank(page,bankCount(normalCount(),capacity()),-1));};
@@ -503,16 +508,15 @@ public:
             auto request=gate.beginTrack(projection,now());
             if(request.isObject()){rebind();auto callback=onIntent;callback(request);}
         };
-        io.onClick=[this]{auto s=fold;s.route=!s.route;setFold(s);};
-        fx.onClick=[this]{auto s=fold;if(s.view==ProcessingView::effects)s.effects=!s.effects;else{s.view=ProcessingView::effects;s.effects=true;}setFold(s);};
-        gain.onClick=[this]{auto s=fold;if(s.view==ProcessingView::gain)s.effects=!s.effects;else{s.view=ProcessingView::gain;s.effects=true;}setFold(s);};
-        wire.onClick=[this]{auto s=fold;s.wire=!s.wire;setFold(s);};
-        railRoute.onClick=io.onClick;
+        fx.onClick=[this]{auto s=fold;s.view=ProcessingView::effects;s.effects=true;setFold(s);};
+        gain.onClick=[this]{auto s=fold;s.view=ProcessingView::gain;s.effects=true;setFold(s);};
+        railRoute.onClick=[this]{auto s=fold;s.route=!s.route;setFold(s);};
         railEffects.onClick=[this]{auto s=fold;s.effects=!s.effects;setFold(s);};
-        railWire.onClick=wire.onClick;
+        railWire.onClick=[this]{auto s=fold;s.wire=!s.wire;setFold(s);};
         for (auto* button : {&railRoute, &railEffects, &railWire})
             addAndMakeVisible(*button);
-        sofButton.onClick=[this]{if(selectedEdge){sof=sof?0:selectedEdge;rebind();}};
+        // SOF is exposed by the Routing workflow; the Mixer ribbon contains
+        // only the controls visible in the approved Black Glass Mixer state.
         layer.onSelect=[this](std::uint64_t id){
             for(const auto& e:projection.edges)if(e.id==id&&!e.primary){
                 queue.dropUnfinished();selection=e.from;selectedEdge=id;sof=0;layoutDirty=true;rebind();return;
@@ -522,7 +526,7 @@ public:
         addAndMakeVisible(layer);layer.setAlwaysOnTop(true);
         setOpaque(true);
     }
-    ~NativeMixerBank()override{for(auto* b:{&prev,&bankSelect,&next,&io,&fx,&gain,&wire,&sofButton,&addAudio})b->setLookAndFeel(nullptr);dismissFxPicker();for(auto& strip:strips)strip->onWireGesture={};stopTimer();}
+    ~NativeMixerBank()override{for(auto* b:mixerCommands())b->setLookAndFeel(nullptr);dismissFxPicker();for(auto& strip:strips)strip->onWireGesture={};stopTimer();}
     std::function<void(juce::var)> onIntent;
     std::function<juce::var()> readFxCatalog;
     using FxShortcutEditor = std::function<std::unique_ptr<juce::Component>(
@@ -557,9 +561,9 @@ public:
         if(busPatch.acceptAck(a)){repaint(0,0,getWidth(),commandHeight);return true;}
         if(logicalIo.acceptAck(a)){repaint(0,0,getWidth(),commandHeight);return true;}
         if(physical.acceptAck(a)){repaint(0,0,getWidth(),commandHeight);return true;}
-        if(fileGate.acceptAck(a)){repaint();return true;}
+        if(fileGate.acceptAck(a)){repaint();repaintStatus();return true;}
         if(rackGate.acceptAck(a)){rackFreshReceipt=true;repaint(0,0,getWidth(),commandHeight);return true;}
-        if(editor.acceptAck(a)){repaint(0,0,getWidth(),commandHeight);return true;}
+        if(editor.acceptAck(a)){repaintStatus();return true;}
         if(!gate.acceptAck(a))return false;
         freshReceipt=true;return true;
     }
@@ -636,7 +640,7 @@ public:
     void setViewportSize(int width, int height, int scrollbarWidth) {
         const auto previousViewportHeight = viewportHeight;
         viewportHeight = height;
-        const int contentHeight = std::max(height, int(std::ceil(targetLayout().extent())) + chromeHeight);
+        const int contentHeight = std::max(height, int(std::ceil(targetLayout().extent())) + chromeHeight());
         const int contentWidth = std::max(0, width - (contentHeight > height ? scrollbarWidth : 0));
         if (contentWidth != getWidth() || contentHeight != getHeight())
             setSize(contentWidth, contentHeight);
@@ -645,10 +649,13 @@ public:
     }
     std::function<void(FoldState)> onFoldChanged;
     static constexpr int workflowRibbonHeight=42;
+    static constexpr int statusHeight=20;
+    std::function<void()> onStatusChanged;
+    void useExternalFooter(){externalFooter=true;}
     void setMixerRibbonVisible(bool visible){
         if(mixerRibbonVisible==visible)return;
         mixerRibbonVisible=visible;
-        for(auto* b:{&prev,&bankSelect,&next,&io,&fx,&gain,&wire,&sofButton,&addAudio})b->setVisible(visible);
+        for(auto* b:mixerCommands())b->setVisible(visible);
         repaint(0,0,getWidth(),commandHeight);
     }
     void openSelectedFxPicker(){
@@ -657,9 +664,9 @@ public:
         repaint();
     }
     void showWireRibbon(bool enable){auto s=fold;s.wire=enable;setFold(s);}
-    void toggleSendsOnFaders(){if(selectedEdge){sof=sof?0:selectedEdge;rebind();}}
+    void toggleSendsOnFaders(){if(selectedEdge){sof=sof?0:selectedEdge;rebind();repaint(0,0,getWidth(),commandHeight);}}
     void setHostStatus(juce::String status){
-        if(status!=hostStatus){hostStatus=std::move(status);repaint(0,getHeight()-statusHeight,getWidth(),statusHeight);}
+        if(status!=hostStatus){hostStatus=std::move(status);repaintStatus();}
     }
 
     void setFold(FoldState s,bool animate=true){
@@ -677,21 +684,24 @@ public:
     }
     void resized()override{
         cancelWireDraft();layoutDirty=true;
-        auto bar=getLocalBounds().removeFromTop(commandHeight).reduced(5,7);
-        // Keep the bank and GAIN / FX selectors grouped on the Mixer workflow.
-        prev.setBounds(bar.removeFromLeft(34).reduced(2));
-        bankSelect.setBounds(bar.removeFromLeft(120).reduced(2));
-        next.setBounds(bar.removeFromLeft(34).reduced(2));
-        for(auto* b:{&gain,&fx})b->setBounds(bar.removeFromLeft(b==&fx?82:62).reduced(2));
-        addAudio.setBounds(bar.removeFromLeft(77).reduced(2));
-        bar.removeFromLeft(8);
-        for(auto* b:{&io,&wire,&sofButton})b->setBounds(bar.removeFromLeft(58).reduced(2));
+        // Frame 06 / graphite glass command row (Figma 47:4054).
+        prev.setBounds(13,6,28,28);
+        bankSelect.setBounds(49,7,107,25);
+        next.setBounds(164,6,28,28);
+        gain.setBounds(203,8,49,24);fx.setBounds(254,8,68,24);
+        filter.setBounds(334,7,92,25);addAudio.setBounds(434,6,62,27);
         motion.retarget(targetLayout(),now(),false);stopTimer();rebind();
     }
     void paint(juce::Graphics& g)override{
         g.fillAll(juce::Colour(0xff171e22));
-        const auto bar=getLocalBounds().removeFromTop(commandHeight);
+        auto bar=getLocalBounds().removeFromTop(commandHeight);
         armix::ribbon_glass::drawBand(g,bar);
+        if(mixerRibbonVisible){
+            g.setColour(juce::Colour(0x4f607886));
+            g.drawRoundedRectangle(200.f,5.f,126.f,30.f,15.f,0.8f);
+            g.setColour(juce::Colour(0x4c7f9ba7));
+            g.fillRect(195,9,1,20);
+        }
         const auto& l=paintedLayout;
         for(auto r:{Row::identity,Row::pan,Row::keys,Row::fader,Row::footer}){
             const int y=commandHeight+int(std::round(l.top(r))),h=int(std::round(l.top(static_cast<Row>(std::size_t(r)+1))))-int(std::round(l.top(r)));
@@ -718,9 +728,26 @@ public:
             g.setFont(juce::FontOptions(12.f));g.setColour(juce::Colour(0xff93a9b4));
             g.drawText("No admitted channels. Open Compatibility Tools for Audio I/O or session recovery.",message.removeFromTop(24),juce::Justification::centredLeft,true);
         }
-        g.setColour(juce::Colour(0xffc5d5df));g.setFont(juce::FontOptions(12.f));
-        if(mixerRibbonVisible)g.drawText(projection.admitted?"Mixer - "+(physical.status.isNotEmpty()?physical.status+" | ":juce::String{})+(rackGate.pending?"FX "+rackGate.status:editor.pending?editor.status:gate.status.isNotEmpty()?gate.status:rackGate.status)+(rackGate.status.isNotEmpty()&&!rackGate.pending?" | FX "+rackGate.status:juce::String{})+(editor.status.isNotEmpty()&&!editor.pending?" | "+editor.status:juce::String{}):projection.logicalOnly?(projection.logicalToken.isNotEmpty()?"Offline workspace - "+(editor.status.isNotEmpty()?editor.status:gate.status.isNotEmpty()&&gate.status!="Unavailable"?gate.status:juce::String("editable"))+" / no PCM":juce::String("Offline workspace - read-only / no PCM")):"No admitted ChannelId graph - read-only",getLocalBounds().removeFromTop(commandHeight).withTrimmedLeft(600),juce::Justification::centredLeft,true);
-        g.drawText(fileGate.status.isNotEmpty()?fileGate.status:hostStatus.isNotEmpty()?hostStatus:juce::String("ArSonMix  |  Native JUCE"),getLocalBounds().removeFromBottom(statusHeight).reduced(4,1),juce::Justification::centredLeft,true);
+        g.setColour(juce::Colour(0xffc5d5df));g.setFont(juce::FontOptions(11.f));
+        if(mixerRibbonVisible&&getWidth()>=596){
+            auto badge=bar.removeFromRight(100).reduced(10,0);
+            g.setColour(juce::Colour(sof?0xffd8b981:0xffa8c3d0));
+            g.fillRect(badge.removeFromLeft(13).withSizeKeepingCentre(13,13));
+            g.drawFittedText(sof?"SOF":"MAIN MIX",badge.withTrimmedLeft(6),juce::Justification::centredLeft,1,.85f);
+        }
+        if(!externalFooter)drawStatusFooter(g,getLocalBounds().removeFromBottom(statusHeight));
+    }
+    void drawStatusFooter(juce::Graphics& g,juce::Rectangle<int> footer)const{
+        const auto detail=(projection.admitted?"Mixer - "+(physical.status.isNotEmpty()?physical.status+" | ":juce::String{})+(rackGate.pending?"FX "+rackGate.status:editor.pending?editor.status:gate.status.isNotEmpty()?gate.status:rackGate.status)+(rackGate.status.isNotEmpty()&&!rackGate.pending?" | FX "+rackGate.status:juce::String{})+(editor.status.isNotEmpty()&&!editor.pending?" | "+editor.status:juce::String{}):projection.logicalOnly?(projection.logicalToken.isNotEmpty()?"Offline workspace - "+(editor.status.isNotEmpty()?editor.status:gate.status.isNotEmpty()&&gate.status!="Unavailable"?gate.status:juce::String("editable"))+" / no PCM":juce::String("Offline workspace - read-only / no PCM")):juce::String("No admitted ChannelId graph - read-only"));
+        g.setColour(juce::Colour(0xff292b2c));g.fillRect(footer);
+        g.setColour(juce::Colour(0xff111111));g.drawHorizontalLine(footer.getY(),float(footer.getX()),float(footer.getRight()));
+        footer=footer.reduced(11,0);g.setFont(juce::FontOptions(10.f));
+        auto guard=footer.removeFromRight(136);
+        g.setColour(juce::Colour(projection.admitted?0xff9ec8d0:0xffd8b981));
+        g.drawText(projection.admitted?"LIVE MIXER":"NO LIVE AUDIO",guard,juce::Justification::centredRight,true);
+        g.setColour(juce::Colour(0xff9aa0a2));
+        g.drawFittedText(fileGate.status.isNotEmpty()?fileGate.status:hostStatus.isNotEmpty()?hostStatus+"  |  "+detail:detail,
+            footer.withTrimmedRight(13),juce::Justification::centredLeft,1,.85f);
     }
     void visibilityChanged()override{if(!isShowing()){dismissFxPicker();cancelWireDraft();stopTimer();gate.invalidate();rackGate.invalidate();fileGate.invalidate();editor.invalidate();queue.clear();freshReceipt=rackFreshReceipt=false;}}
 private:
@@ -730,12 +757,16 @@ private:
     void dismissFxPicker(){if(fxPicker)fxPicker->dismiss();fxPicker=nullptr;}ScalarGestureQueue queue;
     static constexpr int commandHeight=workflowRibbonHeight;
     bool mixerRibbonVisible=true;
-    static constexpr int statusHeight=20;
-    static constexpr int chromeHeight=commandHeight+statusHeight;
+    bool externalFooter=false;
+    int chromeHeight()const{return commandHeight+(externalFooter?0:statusHeight);}
+    void repaintStatus(){
+        if(externalFooter){if(onStatusChanged)onStatusChanged();}
+        else repaint(0,getHeight()-statusHeight,getWidth(),statusHeight);
+    }
     std::optional<int> viewportHeight;
     Layout targetLayout() const noexcept {
         const auto height = viewportHeight.value_or(getHeight());
-        return solveLayout(std::max(0, height - chromeHeight), fold, height < 800);
+        return solveLayout(std::max(0, height - chromeHeight()), fold, height+(externalFooter?statusHeight:0) < 800);
     }
     bool freshReceipt=false,rackFreshReceipt=false,layoutDirty=true;
     double lastDispatch=-1000,lastSnapshot=-1000;
@@ -743,14 +774,58 @@ private:
     juce::String paintedStatus,hostStatus;
     bool paintedEmpty=true;
     std::vector<std::unique_ptr<NativeMixerStrip>> strips;NativeWireLayer layer;
-    juce::TextButton prev{"<"},bankSelect{"CH"},next{">"},io{"I/O"},fx{"FX RACK"},gain{"GAIN"},wire{"WIRE"},sofButton{"SOF"},addAudio{"+ Audio"};
+    class RibbonCommand final : public juce::TextButton {
+    public:
+        enum class Glyph { back,forward,disclosure };
+        RibbonCommand(const char* caption,Glyph icon):juce::TextButton(caption),glyph(icon){
+            if(glyph!=Glyph::disclosure)getProperties().set("armixIconOnly",true);
+        }
+    private:
+        const Glyph glyph;
+        static std::unique_ptr<juce::Drawable> readIcon(const char* bytes,int size){
+            auto xml=juce::parseXML(juce::String::fromUTF8(bytes,size));
+            return xml?juce::Drawable::createFromSVG(*xml):nullptr;
+        }
+        void paintButton(juce::Graphics& g,bool hover,bool down)override{
+            juce::TextButton::paintButton(g,hover,down);
+            const auto draw=[&](const std::unique_ptr<juce::Drawable>& icon,juce::Rectangle<float> bounds){
+                if(icon)icon->drawWithin(g,bounds,juce::RectanglePlacement::centred,isEnabled()?1.f:.42f);
+            };
+            using namespace NativeMixerArtworkBinary;
+            switch(glyph){
+                case Glyph::back: {
+                    static const auto icon=readIcon(bank_prev_svg,bank_prev_svgSize);draw(icon,{5,5,18,18});break;
+                }
+                case Glyph::forward: {
+                    static const auto icon=readIcon(bank_next_svg,bank_next_svgSize);draw(icon,{5,5,18,18});break;
+                }
+                case Glyph::disclosure: {
+                    static const auto icon=readIcon(disclosure_svg,disclosure_svgSize);draw(icon,{float(getWidth()-14),9,8,6});break;
+                }
+            }
+        }
+    };
+    RibbonCommand prev{"<",RibbonCommand::Glyph::back},bankSelect{"CH",RibbonCommand::Glyph::disclosure},
+        next{">",RibbonCommand::Glyph::forward},filter{"All",RibbonCommand::Glyph::disclosure};
+    juce::TextButton fx{"FX RACK"},gain{"GAIN"},addAudio{"+ Audio"};
+    std::array<juce::TextButton*,7> mixerCommands(){return {&prev,&bankSelect,&next,&gain,&fx,&filter,&addAudio};}
+    enum class ChannelFilter { all=0,audio,bus,fx,solo };
+    ChannelFilter channelFilter=ChannelFilter::all;
+    static constexpr std::array<const char*,5> filterLabels{"All","Audio","Buses","FX Returns","Solo"};
+    bool includedInBank(const ChannelView& row)const{
+        return row.role!="MAIN"&&(channelFilter==ChannelFilter::all||
+             (channelFilter==ChannelFilter::audio&&row.role!="GROUP"&&row.role!="FX_RETURN")||
+             (channelFilter==ChannelFilter::bus&&row.role=="GROUP")||
+             (channelFilter==ChannelFilter::fx&&row.role=="FX_RETURN")||
+             (channelFilter==ChannelFilter::solo&&row.solo));
+    }
     SectionRailButton railRoute{art, Row::route, "Input/output section"};
     SectionRailButton railEffects{art, Row::effects, "FX rack or gain section"};
     SectionRailButton railWire{art, Row::wire, "Wire section"};
     FoldState fold;FoldMotion motion;std::size_t page=0,paintedCapacity=0;std::uint64_t selection=0,sof=0,selectedEdge=0;
     static double now(){return juce::Time::getMillisecondCounterHiRes();}
-    std::size_t capacity()const{return std::size_t(std::clamp((getWidth()-28)/149-1,1,24));}
-    std::size_t normalCount()const{return std::count_if(projection.channels.begin(),projection.channels.end(),[](const auto& c){return c.role!="MAIN";});}
+    std::size_t capacity()const{return comfortBankCapacity(getWidth());}
+    std::size_t normalCount()const{return std::count_if(projection.channels.begin(),projection.channels.end(),[this](const auto& c){return includedInBank(c);});}
     static constexpr std::array<const char*,7> scalarNames{"SET_FADER","SET_PAN","SET_INPUT_GAIN","SET_WIRE_SUM_GAIN","SET_WIRE_GAIN","SET_MUTE","SET_SOLO"};
     static std::optional<ScalarOp> scalarOp(const juce::String& name){
         for(std::size_t i=0;i<scalarNames.size();++i)if(name==scalarNames[i])return static_cast<ScalarOp>(i);
@@ -1092,19 +1167,36 @@ private:
         if(candidate>=bankCount(normalCount(),capacity())||candidate==page)return;
         cancelWireDraft();queue.dropUnfinished();page=candidate;layoutDirty=true;rebind();
     }
+    void showFilterMenu(){
+        juce::PopupMenu menu;
+        for(std::size_t i=0;i<filterLabels.size();++i)
+            menu.addItem(int(i+1),filterLabels[i],true,int(channelFilter)==int(i));
+        juce::Component::SafePointer<NativeMixerBank> safe(this);
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&filter),
+            [safe](int choice){
+                if(!safe||!safe->isShowing()||!safe->mixerRibbonVisible||choice<1||
+                   choice>int(filterLabels.size())||int(safe->channelFilter)==choice-1)return;
+                safe->cancelWireDraft();safe->queue.dropUnfinished();
+                safe->channelFilter=static_cast<ChannelFilter>(choice-1);
+                safe->filter.setButtonText(filterLabels[std::size_t(choice-1)]);
+                safe->layoutDirty=true;safe->rebind();
+            });
+    }
     void showBankMenu(){
         const auto cap=capacity(),count=normalCount(),pages=bankCount(count,cap);
         if(pages<=1)return;
         const auto epoch=projection.epoch,roster=projection.roster,workspace=projection.workspace;
+        const auto visibleFilter=channelFilter;
         juce::PopupMenu menu;
         for(std::size_t i=0;i<pages;++i)
             menu.addItem(static_cast<int>(i+1),bankLabel(bankRange(i,count,cap)),true,i==page);
         juce::Component::SafePointer<NativeMixerBank> safe(this);
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&bankSelect),
-            [safe,cap,epoch,roster,workspace](int chosen){
+            [safe,cap,count,epoch,roster,workspace,visibleFilter](int chosen){
                 if(!safe||!safe->isShowing()||!safe->mixerRibbonVisible||chosen<=0||
                    cap!=safe->capacity()||epoch!=safe->projection.epoch||
-                   roster!=safe->projection.roster||workspace!=safe->projection.workspace)return;
+                   roster!=safe->projection.roster||workspace!=safe->projection.workspace||
+                   count!=safe->normalCount()||visibleFilter!=safe->channelFilter)return;
                 safe->selectBank(static_cast<std::size_t>(chosen-1));
             });
     }
@@ -1116,7 +1208,7 @@ private:
         std::array<const ChannelView*, 25> visible{};
         std::size_t size = 0, i = 0;
         for (const auto& c : projection.channels)
-            if (c.role != "MAIN") {
+            if (includedInBank(c)) {
                 if (i >= page * cap && i < (page + 1) * cap) visible[size++] = &c;
                 ++i;
             }
@@ -1144,15 +1236,14 @@ private:
         for(i=0;i<strips.size();++i)strips[i]->bind(projection,*visible[i],gate.pending&&(projection.logicalOnly||MixerIntentGate::structural(gate.pending->op)),selection==visible[i]->id,sof,projection.admitted?physicalExtLabel(physicalSnapshot,visible[i]->id):juce::String("Unavailable"));
         const bool several=bankCount(count,cap)>1;
         prev.setEnabled(several);next.setEnabled(several);
-        const auto label=bankLabel(bankRange(page,count,cap))+"  "+juce::String::charToString(0x25be);
+        const auto label=bankLabel(bankRange(page,count,cap));
         if(bankSelect.getButtonText()!=label)bankSelect.setButtonText(label);
         bankSelect.setEnabled(several);
         addAudio.setEnabled(trackReady()&&rackReady());
-        sofButton.setEnabled(selectedEdge!=0);sofButton.setButtonText(sof?"SOF ON":"SOF");
-        panelTab(io,fold.route);panelTab(fx,fold.effects&&fold.view==ProcessingView::effects);panelTab(gain,fold.effects&&fold.view==ProcessingView::gain);panelTab(wire,fold.wire);panelTab(sofButton,sof!=0);
+        panelTab(fx,fold.view==ProcessingView::effects);panelTab(gain,fold.view==ProcessingView::gain);
         applyLayout(motion.at(now()));
         const auto statusKey=juce::String(projection.admitted?"admitted":projection.logicalOnly?"offline":"unadmitted")+"|"+gate.status+"|"+rackGate.status+"|"+editor.status+"|"+fileGate.status+"|"+physical.status;
-        if(paintedStatus!=statusKey){paintedStatus=statusKey;repaint(0,0,getWidth(),commandHeight);repaint(0,getHeight()-statusHeight,getWidth(),statusHeight);}
+        if(paintedStatus!=statusKey){paintedStatus=statusKey;repaint(0,0,getWidth(),commandHeight);repaintStatus();}
         const bool empty=strips.empty();
         if(empty!=paintedEmpty){paintedEmpty=empty;repaint();}
     }
@@ -1163,7 +1254,7 @@ private:
         const auto boundary=[&](std::size_t n){return 28+int(std::round(double(n)*slot));};
         for(std::size_t i=0;i<strips.size();++i){
             const bool main=projection.main==strips[i]->identity();
-            const int x=main?boundary(capacity())+2:boundary(i);
+            const int x=main?boundary(capacity()):boundary(i);
             const int w=std::max(0,(main?getWidth():boundary(i+1))-x);
             strips[i]->setBounds(x,commandHeight,w,int(std::ceil(l.extent())));
             strips[i]->setLayout(l,fold);

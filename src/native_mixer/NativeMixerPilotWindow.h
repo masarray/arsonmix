@@ -25,6 +25,8 @@ public:
     explicit NativeMixerSurface(std::function<void(juce::var)> dispatch={},juce::File preferences={}):
         layoutPreferences(std::move(preferences)){
         bank.onIntent=std::move(dispatch);
+        bank.useExternalFooter();
+        bank.onStatusChanged=[this]{repaint(getLocalBounds().removeFromBottom(NativeMixerBank::statusHeight));};
         viewport.setScrollBarsShown(true,false);
         viewport.setViewedComponent(&bank,false);
         addAndMakeVisible(viewport);
@@ -46,7 +48,10 @@ public:
         };
     }
     ~NativeMixerSurface()override{viewport.setViewedComponent(nullptr);}
-    void resized()override{viewport.setBounds(getLocalBounds());layoutViewport();matrix.setBounds(getLocalBounds().withSizeKeepingCentre(juce::jmax(0,juce::jmin(960,getWidth()-16)),juce::jmax(0,juce::jmin(460,getHeight()-16))));logicalPanel.setBounds(matrix.getBounds());}
+    void paint(juce::Graphics& g)override{
+        bank.drawStatusFooter(g,getLocalBounds().removeFromBottom(NativeMixerBank::statusHeight));
+    }
+    void resized()override{viewport.setBounds(getLocalBounds().withTrimmedBottom(NativeMixerBank::statusHeight));layoutViewport();matrix.setBounds(getLocalBounds().withSizeKeepingCentre(juce::jmax(0,juce::jmin(960,getWidth()-16)),juce::jmax(0,juce::jmin(460,getHeight()-16))));logicalPanel.setBounds(matrix.getBounds());}
     void snapshot(const juce::var& s){if(isShowing()){bank.acceptSnapshot(s);}}
     void openRouting(){if(isShowing()){logicalPanel.hide();matrix.open();}}
     void openLogical(){if(isShowing()){matrix.hide();logicalPanel.open();}}
@@ -221,14 +226,14 @@ public:
             auto bar=area.removeFromTop(headerHeight).reduced(5,0);
             if(nativeSelected){
                 const auto caps=captionButtons();
-                for(auto it=caps.rbegin();it!=caps.rend();++it)(*it)->setBounds(bar.removeFromRight(33));
+                for(auto it=caps.rbegin();it!=caps.rend();++it)(*it)->setBounds(bar.removeFromRight(34).withHeight(32));
             }
             stop.setBounds(bar.removeFromRight(nativeSelected?88:112).reduced(2,4));
             if(nativeSelected){
-                file.setBounds(bar.removeFromLeft(110).reduced(2,4));
+                file.setBounds(bar.removeFromLeft(124).reduced(2,3));
                 const auto tabs=workflowTabs();
-                const auto width=std::clamp((bar.getWidth()-6)/static_cast<int>(tabs.size()),62,118);
-                for(auto* tab:tabs)tab->setBounds(bar.removeFromLeft(width));
+                const auto width=std::clamp((bar.getWidth()-6)/static_cast<int>(tabs.size()),62,104);
+                for(auto* tab:tabs)tab->setBounds(bar.removeFromLeft(width).withHeight(32));
             }else mode.setBounds(bar.removeFromRight(190).reduced(2,4));
             statusBounds=bar.reduced(4,0);
         }
@@ -251,7 +256,7 @@ public:
     void paint(juce::Graphics& g)override{
         g.fillAll(juce::Colour(0xff171e22));
         if(!initialized)return;
-        armix::ribbon_glass::drawBand(g,getLocalBounds().removeFromTop(headerHeight));
+        armix::ribbon_glass::drawBand(g,getLocalBounds().removeFromTop(headerHeight),true);
         if(statusBounds.getWidth()>=125){
             g.setFont(juce::FontOptions(10.f,juce::Font::bold));
             g.setColour(juce::Colour(outputState=="OUTPUT DISARMED"?0xffd6b77b:0xff95d8ab));

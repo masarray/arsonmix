@@ -6,14 +6,14 @@ namespace armix::ribbon_glass
 {
 // Native title and command chrome only. Paint the material in local JUCE
 // coordinates with no cached image, filter, timer or extra compositing layer.
-inline void drawBand (juce::Graphics& g, juce::Rectangle<int> bounds)
+inline void drawBand (juce::Graphics& g, juce::Rectangle<int> bounds, bool title = false)
 {
     if (bounds.isEmpty()) return;
     const float top = float(bounds.getY()), bottom = float(bounds.getBottom());
     const auto left = float(bounds.getX()), right = float(bounds.getRight());
-    juce::ColourGradient glass(juce::Colour(0xff10171b), 0.0f, top,
-                                juce::Colour(0xff030608), 0.0f, bottom, false);
-    glass.addColour(0.35, juce::Colour(0xff0b1115));
+    juce::ColourGradient glass(juce::Colour(title ? 0xff11191e : 0xff0e171c), 0.0f, top,
+                                juce::Colour(title ? 0xff0b1216 : 0xff04090c), 0.0f, bottom, false);
+    glass.addColour(title ? 0.48 : 0.28, juce::Colour(title ? 0xff070c10 : 0xff0a1115));
     g.setGradientFill(glass);
     g.fillRect(bounds);
     g.setColour(juce::Colour(0x2496b8c5));
@@ -24,15 +24,23 @@ inline void drawBand (juce::Graphics& g, juce::Rectangle<int> bounds)
 
 inline void drawKey (juce::Graphics& g, juce::Rectangle<float> face,
                      bool enabled, bool selected, bool hover, bool pressed, bool focused,
-                     juce::Colour accent = juce::Colour(0xff55d9f3))
+                     juce::Colour accent = juce::Colour(0xff55d9f3), bool pill = false)
 {
     if (face.getWidth() < 8.0f || face.getHeight() < 8.0f) return;
     hover &= enabled; pressed &= enabled; focused &= enabled;
     const bool focusLight = focused && !pressed;
-    constexpr float radius = 3.0f;
+    const float radius = pill ? face.getHeight()*0.5f : 3.0f;
     const auto rim = juce::Colour(0xffc9ecf8);
     const float topInk = !enabled ? 0.018f : pressed ? 0.04f : hover ? 0.09f : selected ? 0.06f : 0.045f;
     const auto base = selected && enabled ? accent : rim;
+    if (pill)
+    {
+        juce::ColourGradient depth(juce::Colour(0x041fecff), 0.0f, face.getY(),
+                                   juce::Colour(0x7d010305), 0.0f, face.getBottom(), false);
+        depth.addColour(.34,juce::Colour(0x66010305));
+        depth.addColour(.78,juce::Colour(0xa3010305));
+        g.setGradientFill(depth);g.fillRoundedRectangle(face,radius);
+    }
     g.setGradientFill(juce::ColourGradient(base.withAlpha(topInk), 0.0f, face.getY(),
                                            rim.withAlpha(0.0f), 0.0f, face.getBottom(), false));
     g.fillRoundedRectangle(face, radius);
@@ -79,7 +87,7 @@ inline void drawKey (juce::Graphics& g, juce::Rectangle<float> face,
                                               rim.withAlpha(0.0f), glint.getTopRight(), false));
         g.fillRect(glint);
     }
-    if (selected)
+    if (selected && !pill)
     {
         const auto rail = face.reduced(5.0f, 0.0f).withBottom(face.getBottom() - 2.0f);
         if (rail.getWidth() > 0.0f)
