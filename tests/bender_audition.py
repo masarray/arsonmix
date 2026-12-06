@@ -15,7 +15,7 @@ from scipy.io import wavfile
 from bender_m1c_diagnostics import PROBE, FS, pitch_oracle, envelope_correlation
 from bender_psola_lab import render as psola_render, self_test as psola_self_test
 
-BASE = "559b19b8d18fa76a9e8d95bcba93b241124d78a3"
+BASE = "ea3ede1f21f6896eb5411805cbd8413180d8b389"
 CORPUS = "9388a431e40ecb121018997686bff570967d84b0"
 CLIPS = {
     "1089-134691-0001.wav": "cf4e5fa075c2d58b2babe8c8f9c6972772a734ee",
@@ -46,8 +46,26 @@ def metrics(x, y, pitch):
                 envelope_corr=[float(v) if np.isfinite(v) else None for v in envelope_correlation(x,y)],
                 active_rms_ratio=active_rms_ratio(x,y),
                 active_dropout_fraction=active_dropout_fraction(x,y),
+                **continuity_metrics(x,y),
                 band_energy_db=band_energy(y),
                 derivative_p99=float(np.percentile(abs(np.diff(y)),99)))
+
+def continuity_metrics(x,y):
+    # 10 ms frames; independently mark dry voiced support using the oracle.
+    # No assumption that every active consonant is a voiced vowel.
+    n=len(x)//480*480
+    a,b=[np.sqrt(np.mean(z[:n].reshape(-1,480)**2,axis=1)) for z in (x,y)]
+    hz=pitch_oracle(x)
+    voiced=np.zeros(len(a),dtype=bool)
+    for i,h in enumerate(hz):
+        if h>0: voiced[2*i+1:2*i+3]=True
+    active=voiced&(a>max(.001,.05*float(a.max())))
+    lost=active&(b<.25*a)
+    edges=np.flatnonzero(np.diff(np.r_[False,lost,False]))
+    lengths=edges[1::2]-edges[::2]
+    return dict(voiced_attenuation_fraction=float(lost.sum()/max(1,active.sum())),
+                voiced_gap_max_ms=int(10*max(lengths,default=0)),
+                voiced_gaps_ge20ms=int((lengths>=2).sum()))
 
 def active_dropout_fraction(x,y):
     n=len(x)//480*480
@@ -149,7 +167,15 @@ def main():
                     if pitch == formant == 0 and not np.array_equal(x, y):
                         raise ValueError("Neutral not exact")
                     wavfile.write(args.out / ("%s-%s-P%+d-F%+d.wav" % (stem, label, pitch, formant)), FS, y)
-                    row = dict(clip=stem, pitch=pitch, formant=formant, version=label, **metrics(x, y, pitch))
+                    oracle=pitch_oracle(x)
+                    centers=np.arange(len(oracle))*960+960
+                    valid=oracle>0
+                    tracked=rows[centers,1]
+                    resolved=valid&(tracked>0)
+                    errors=1200*np.log2(tracked[resolved]/oracle[resolved])
+                    row = dict(clip=stem, pitch=pitch, formant=formant, version=label,
+                               tracker_resolved=int(resolved.sum()),tracker_correct=int((abs(errors)<=100).sum()),
+                               **metrics(x, y, pitch))
                     report["rows"].append(row)
                     print(json.dumps(row, allow_nan=False), flush=True)
                 if formant==0 and pitch!=0:

@@ -70,6 +70,13 @@ class Core final {
             spectrum_[i+j]=a+b;spectrum_[i+j+len/2]=a-b;
         }
     }
+    // Correlation is independent of gain, but a vanishing or unrelated
+    // comparison window cannot count as evidence. Restrict the compared
+    // RMS ratio to [1/4,4] before accepting normalized similarity.
+    static float periodicSimilarity(float ab,float aa,float bb) noexcept {
+        if(aa<=1e-7f||bb<=1e-7f||aa>16.f*bb||bb>16.f*aa)return 0.f;
+        return std::clamp(ab/std::sqrt(aa*bb),-1.f,1.f);
+    }
     // Independent recent periodicity evidence, computed at detector rate.
     // It may support a short synthesis bridge; it never grants a pitch lock.
     void observePeriodEvidence() noexcept {
@@ -81,13 +88,13 @@ class Core final {
         periodCross_=step(periodCross_,u*v,evidenceA_);
         periodCurrent_=step(periodCurrent_,u*u,evidenceA_);
         periodPrevious_=step(periodPrevious_,v*v,evidenceA_);
-        periodEvidence_=std::clamp(2*periodCross_/(periodCurrent_+periodPrevious_+1e-12f),0.f,1.f);
+        periodEvidence_=std::max(0.f,periodicSimilarity(periodCross_,periodCurrent_,periodPrevious_));
     }
     float modelVoicingTarget() const noexcept {
         if(!haveCycle_||energy_<=1e-8f)return 0;
         if(confidence_>.78f)return 1;
-        if(pos_-acceptedSample_>=unsigned(rate_*.025f))return 0;
-        return std::clamp((periodEvidence_-.68f)/.22f,0.f,1.f);
+        if(pos_-acceptedSample_>=unsigned(rate_*.040f))return 0;
+        return std::clamp((periodEvidence_-.60f)/.27f,0.f,1.f);
     }
     void detect(float x) noexcept {
         decLP_=step(decLP_,x,loA_);decSum_+=decLP_;
@@ -132,7 +139,7 @@ class Core final {
             if(b<.70f||b<a||b<=c)continue;
             const float off=std::clamp(.5f*(a-c)/(a-2*b+c),-.5f,.5f);
             const float peak=std::min(1.f,b-.25f*(a-c)*off);
-            if(peak<best*.91f||peak<(confidence_>.78f?.82f:warm?.86f:.965f))continue;
+            if(peak<best*.91f||peak<(confidence_>.78f?.82f:warm?.82f:.93f))continue;
             float hz=dr_/(i+off);
             if(hz<63.f||hz>960.f)continue;
             // At short periods decimated parabolic interpolation is biased
@@ -184,10 +191,10 @@ class Core final {
                         const float v=d+(e-d)*fraction;ab+=u*v;aa+=u*u;bb+=v*v;ma+=u;mb+=v;
                     }
                     ab-=ma*mb/n;aa-=ma*ma/n;bb-=mb*mb/n;
-                    return aa>1e-7f&&bb>1e-7f?2*ab/(aa+bb):0.f;
+                    return periodicSimilarity(ab,aa,bb);
                 };
                 const float verified=overlap(period);
-                if(verified<(warm?.88f:.90f)||verified<std::max(overlap(period*.5f),overlap(period*.75f))+.04f)continue;
+                if(verified<(warm?.82f:.87f)||verified<std::max(overlap(period*.5f),overlap(period*.75f))+.04f)continue;
             }
             candidate=std::clamp(hz,65.f,900.f);q=peak;break;
         }
@@ -297,7 +304,7 @@ class Core final {
         residualHistory_[(pos_-1)&(H-1)]=high;
         const float period=f0_>0?rate_/f0_:0.f;
         const bool supported=haveCycle_&&period>1&&seen_>unsigned(period+4);
-        const bool recent=supported&&pos_-acceptedSample_<unsigned(rate_*.035f);
+        const bool recent=supported&&(confidence_>.78f||(pos_-acceptedSample_<unsigned(rate_*.040f)&&periodEvidence_>.60f));
         float delayed=0;
         if(supported){
             const auto whole=unsigned(period);const float f=period-float(whole);
@@ -373,7 +380,7 @@ public:
             pitchRatio_=parameterStep(pitchRatio_,pitchTarget_,alpha_);formantRatio_=parameterStep(formantRatio_,formantTarget_,alpha_);mix_=parameterStep(mix_,params_.mix,alpha_);
             transform_=parameterStep(transform_,(params_.pitch!=0||params_.formant!=0||params_.flatten)?1.f:0.f,alpha_);
             const float targetHz=std::clamp((params_.flatten?flatHz_:f0_)*pitchRatio_,25.f,1800.f);
-            if(f0_>0){sourcePhase_+=f0_*invRate_;if(sourcePhase_>=1||refreshCycle_){sourcePhase_=sourcePhase_>=1?sourcePhase_-1:0; if(confidence_>.78f)rebuild(rate_/std::max(65.f,f0_-slope_*rate_/(2*f0_)),targetHz);refreshCycle_=false;}}
+            if(f0_>0){sourcePhase_+=f0_*invRate_;if(sourcePhase_>=1||refreshCycle_){sourcePhase_=sourcePhase_>=1?sourcePhase_-1:0; if(confidence_>.78f||(haveCycle_&&pos_-acceptedSample_<unsigned(rate_*.040f)&&periodEvidence_>.87f))rebuild(rate_/std::max(65.f,f0_-slope_*rate_/(2*f0_)),targetHz);refreshCycle_=false;}}
             const float v=modelVoicingTarget();voiced_=step(voiced_,v,v>voiced_?voiceAttack_:voiceRelease_);
             if(firstSettledSample_==0&&voiced_>=.9f)firstSettledSample_=seen_;
             phase_+=targetHz*invRate_;if(phase_>=1)phase_-=1;cycleFade_=std::min(1.f,cycleFade_+cycleStep_);

@@ -349,3 +349,21 @@ energy ripple. Test a symmetric gain correction using existing coefficient
 voicing or near silence. Added targeted stationary-carrier sideband
 regression. Retain same 559b19b real-source baseline. No new audio delay
 or buffers.
+
+
+## Physical rejection — connected vocal continuity (2026-12-07)
+
+Owner reports poor, interrupted voice. Exact tested binary not confirmed;
+ea3ede1 FIELD was still building when the report was received. The prior
+synthetic green and modest A/B improvement do not establish listening
+admission. Reject M3d acoustic parity. Focus on tracker dropout rather than
+another output gain tweak: prior verification used 2ab/(aa+bb), which
+rejects otherwise periodic cycles when vocal amplitude changes. Use
+gain-normalized periodic similarity with bounded 4:1 RMS support, retain
+partial-lag rejection and stricter cold versus warm acquisition. Extend
+the evidence-backed bridge only to 40 ms, refresh its model only with
+strong current period evidence, and never inject raw voiced PCM.
+No new storage buffers or UI/state change. Add connected dynamic phoneme
+test and report dry-voiced attenuation/gap lengths and tracker-correct
+frames separately from total active RMS. Compare directly to ea3ede1.
+Physical listening remains required.

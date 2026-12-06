@@ -185,5 +185,29 @@ int main(int argc,char** argv){constexpr int rate=48000;int failures=0;Core core
         failures+=!pass;
         std::printf("carrier modulation %d Hz +7: side/target %.6f %s\n",hz,ratio,pass?"PASS":"FAIL");
     }
+    // Continuous source with changing spectral envelope and amplitude.
+    // No actual silence between vowels: do not confuse gain changes with
+    // loss of periodicity. Measure attenuated frames independently of F0.
+    for(int sr:{44100,48000,96000})for(int st:{-7,7}){
+        core.prepare(sr);core.setParameters(Parameters{float(st),0,1,50,false});
+        const int n=sr*2,frame=sr/100;double ph=0,xx=0,yy=0;int low=0,frames=0,locked=0,total=0;
+        for(int i=0;i<n;++i){
+            const double sec=double(i)/sr;
+            const double hz=140+28*std::sin(2*pi*1.1*sec);
+            ph+=2*pi*hz/sr;
+            const double a=.115+.085*std::sin(2*pi*4.7*sec);
+            const double colour=.5+.45*std::sin(2*pi*3.3*sec);
+            const float x=float(a*(std::sin(ph)+colour*.65*std::sin(2*ph)+(.9-colour)*.5*std::sin(3*ph)));
+            float y=x;rt=true;core.process(&y,1);rt=false;
+            if(i>=sr/10){
+                xx+=x*x;yy+=y*y;++total;const float f=core.detectedHz();
+                if(f>0&&std::abs(1200*std::log2(f/hz))<100)++locked;
+                if(total%frame==0){++frames;if(yy<.0625*xx)++low;xx=yy=0;}
+            }
+        }
+        const bool pass=locked>.94*total&&low<=1&&allocs==0;
+        failures+=!pass;
+        std::printf("connected phoneme continuity %d %+d: correct lock %.3f%% low frames %d/%d %s\n",sr,st,100.*locked/total,low,frames,pass?"PASS":"FAIL");
+    }
     std::printf("pitch/contract failures %d\n",failures);return failures?1:0;
 }
