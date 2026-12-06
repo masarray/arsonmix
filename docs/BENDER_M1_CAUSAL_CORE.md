@@ -323,10 +323,18 @@ future support are not acceptable for wholesale realtime replacement.
 Retain causal synthesis. Address the mismatched source-energy reference
 during a cycle transition and one-sided amplitude limiting: crossfade
 source-energy references with the waveform and allow bounded +2.6 dB
-correction only under current periodicity evidence. Preserve fast
-downward limiting and smooth upward gain. No new audio buffers, no
+correction only under current periodicity evidence. Use the existing smoothed source-energy envelope and coherent cycle fade
+without cascading an asymmetric gain follower. No new audio buffers, no
 extra detector, no dry voice injection, no state/GUI change. Re-run exact
 previous-core versus candidate on the same fixtures, report active dropout
 fraction and connected vowel dynamics. This is a candidate, not proof of
 Waves perceptual parity. Licensed same-input reference and human
 listening remain absent.
+
+First M3d A/B (3859174, run 47717510239) passed synthetic/native
+contracts, but the additional asymmetric follower was rejected:
+mean active RMS ratio .82131 -> .76095, dropout .19123 -> .19343,
+target hits 1797 -> 1788, envelope correlation .85537 -> .86042.
+Remove that redundant follower; source energy and model fade are already
+continuous. The revised candidate is compared against the same 559b19b
+baseline, not the rejected intermediate variant.
