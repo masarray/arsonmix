@@ -7,7 +7,7 @@ namespace armix::builtin_fx::dynamic_eq {
 // Only one serialized editor/control owner may write to Session. Accepted
 // readback owns the actual curve; pending values are visibly draft gestures.
 class EditorModel final {
-    struct Draft {Band value{};std::uint64_t revision=0;};
+    struct Draft {std::uint64_t revision=0;};
 public:
     enum class Param {frequency,gain,q,range,threshold,attack,release};
     using Program=std::array<Band,bandCount>;
@@ -37,7 +37,7 @@ public:
         return changed;
     }
     const Snapshot& snapshot() const noexcept {return view_.accepted.state;}
-    bool ready() const noexcept {return Core::validRate(snapshot().sampleRate);}
+    bool ready() const noexcept {return Core::validRate(session_.rate());}
     Band band(std::size_t i) const noexcept {
         if(i>=bandCount)return {};
         return session_.desired().bands[i];
@@ -91,12 +91,12 @@ public:
     bool fxEnabled() const noexcept {return session_.desired().enabled;}
     void toggleFx() noexcept {
         if(!ready())return;
-        fxDraft_=!fxEnabled();session_.submitFxEnabled(fxDraft_,&fxTicket_);
+        session_.submitFxEnabled(!fxEnabled(),&fxTicket_);
     }
     MonitorSettings monitor() const noexcept {return session_.desired().monitor;}
     bool setMonitor(const MonitorSettings& v) noexcept {
         if(!ready()||!session_.submitMonitor(v,&monitorTicket_))return false;
-        monitorDraft_=v;return true;
+        return true;
     }
     void toggleDelta() noexcept {auto v=monitor();v.delta=!v.delta;setMonitor(v);}
     void toggleSolo() noexcept {
@@ -126,6 +126,8 @@ public:
     }
     int abIndex() const noexcept {return abIndex_;}
     bool readSpectrum(SpectrumFrame& f) noexcept {return session_.readSpectrum(f);}
+    void setSpectrumEnabled(bool v) noexcept {session_.setSpectrumEnabled(v);}
+    bool readMeter(MeterFrame& f) noexcept {return session_.readMeter(f);}
     static double clamp(Param p,double v) noexcept {
         switch(p){case Param::frequency:return std::clamp(v,10.,24000.);
         case Param::gain:case Param::range:return std::clamp(v,-18.,18.);
@@ -144,7 +146,7 @@ private:
         const auto previous=program();std::uint64_t rev=0;
         if(!session_.submitBand(i,b,&rev))return false;
         if(!inGesture_)pushUndo(previous);
-        drafts_[i]={b,rev};return true;
+        drafts_[i]={rev};return true;
     }
     static void push(std::array<Program,32>& a,std::size_t& n,const Program& p) noexcept {
         if(n==a.size()){std::move(a.begin()+1,a.end(),a.begin());--n;}
@@ -153,7 +155,7 @@ private:
     void pushUndo(const Program& p) noexcept {push(undo_,undoCount_,p);redoCount_=0;}
     void restore(const Program& p) noexcept {
         for(std::size_t i=0;i<bandCount;++i){
-            std::uint64_t rev=0;if(session_.submitBand(i,p[i],&rev))drafts_[i]={p[i],rev};
+            std::uint64_t rev=0;if(session_.submitBand(i,p[i],&rev))drafts_[i]={rev};
         }
         auto v=monitor();if(v.solo>=0&&!p[static_cast<std::size_t>(v.solo)].present){v.solo=-1;setMonitor(v);}
         if(selected()>=0&&!band(index()).present)select(-1);
@@ -164,8 +166,7 @@ private:
     ViewModel view_{};
     std::array<Draft,bandCount> drafts_{};
     std::uint64_t fxTicket_=0,monitorTicket_=0;
-    MonitorSettings monitorDraft_{};
-    bool fxDraft_=true,open_=false,inGesture_=false;
+    bool open_=false,inGesture_=false;
     std::array<Program,32> undo_{},redo_{};
     std::size_t undoCount_=0,redoCount_=0;
     std::array<Program,2> ab_{};

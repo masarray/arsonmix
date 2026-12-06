@@ -89,6 +89,8 @@ public:
     }
     void setAnalyzerEnabled(bool v) noexcept {analyzer_.enable(v);}
     bool readSpectrum(SpectrumFrame& f) noexcept {return analyzer_.latest(f);}
+    void setSpectrumEnabled(bool v) noexcept {analyzer_.spectrumEnabled(v);}
+    bool readMeter(MeterFrame& f) noexcept {return analyzer_.latestMeter(f);}
     bool readLatest(Readback& r) noexcept {
         bool changed=false;Readback next;
         for(unsigned n=0;n<4&&readbacks_.pop(next);++n){r=next;changed=true;}

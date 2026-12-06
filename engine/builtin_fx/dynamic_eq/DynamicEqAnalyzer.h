@@ -12,6 +12,10 @@ struct SpectrumFrame {
     std::uint32_t generation=0;
     double rate=0.;
 };
+struct MeterFrame {
+    std::array<float,2> peak{};
+    std::uint32_t generation=0;
+};
 // AUDIO producer / one CONTROL consumer. Captures only a contiguous window;
 // overload drops visualization frames, never buffers or delays program PCM.
 class AnalyzerTap final {
@@ -20,15 +24,20 @@ public:
         const auto old=request_.load(std::memory_order_relaxed);
         if(bool(old&1u)!=enabled)request_.store((old+1u),std::memory_order_release);
     }
+    void spectrumEnabled(bool v) noexcept {spectrumEnabled_.store(v,std::memory_order_relaxed);}
     void reset() noexcept { // stopped and unpublished only
         request_.store(0,std::memory_order_relaxed);generation_=0;used_=count_=0;
         SpectrumFrame f;while(queue_.pop(f)){}
+        MeterFrame m;while(meters_.pop(m)){}
+        pendingPeak_={};meterCount_=0;spectrumEnabled_.store(true,std::memory_order_relaxed);
     }
     void before(const float* l,const float* r,std::size_t n,double rate) noexcept {
-        count_=0;
+        count_=meterCount_=0;
         const auto g=request_.load(std::memory_order_acquire);
-        if(g!=generation_){generation_=g;used_=0;}
+        if(g!=generation_){generation_=g;used_=0;pendingPeak_={};}
         if(!(g&1u)||!l||!r||l==r||!n)return;
+        meterCount_=n;
+        if(!spectrumEnabled_.load(std::memory_order_relaxed)){used_=0;return;}
         if(used_==0&&!queue_.canPush())return;
         frame_.generation=g;frame_.rate=rate;
         count_=std::min(n,spectrumSize-used_);
@@ -38,6 +47,16 @@ public:
         }
     }
     void after(const float* l,const float* r) noexcept {
+        // All output samples, not just the FFT prefix. Accumulate maxima
+        // across queue backpressure, independent of spectrum visibility.
+        if(meterCount_){
+            for(std::size_t j=0;j<meterCount_;++j){
+                pendingPeak_[0]=std::max(pendingPeak_[0],float(std::abs(detail::clean(l[j]))));
+                pendingPeak_[1]=std::max(pendingPeak_[1],float(std::abs(detail::clean(r[j]))));
+            }
+            if(meters_.push(MeterFrame{pendingPeak_,generation_}))pendingPeak_={};
+            meterCount_=0;
+        }
         if(!count_)return;
         for(std::size_t j=0;j<count_;++j){
             frame_.postL[used_+j]=static_cast<float>(detail::clean(l[j]));
@@ -53,7 +72,20 @@ public:
             if((g&1u)&&f.generation==g){out=f;valid=true;}
         return valid;
     }
+    bool latestMeter(MeterFrame& out) noexcept {
+        bool valid=false;MeterFrame f;out={};
+        const auto g=request_.load(std::memory_order_acquire);
+        for(unsigned j=0;j<4&&meters_.pop(f);++j)if((g&1u)&&f.generation==g){
+            out.generation=g;valid=true;
+            for(std::size_t k=0;k<2;++k)out.peak[k]=std::max(out.peak[k],f.peak[k]);
+        }
+        return valid;
+    }
 private:
+    std::atomic<bool> spectrumEnabled_{true};
+    std::array<float,2> pendingPeak_{};
+    std::size_t meterCount_=0;
+    armix::builtin_fx::FxSpsc<MeterFrame,4> meters_{};
     std::atomic<std::uint32_t> request_{0};
     std::uint32_t generation_=0;
     std::size_t used_=0,count_=0;
