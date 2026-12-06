@@ -339,6 +339,7 @@ private:
     static void spectrumCurve(juce::Graphics& g,const juce::Path& p,bool post){
         if(p.isEmpty())return;
         auto fill=p;const auto bounds=p.getBounds();
+        if(bounds.getY()>=482.99f)return;
         fill.lineTo(bounds.getRight(),483.f);fill.lineTo(bounds.getX(),483.f);fill.closeSubPath();
         const auto c=post?col(0xffa8c6db):col(0xff758da3);
         juce::ColourGradient fade(c.withAlpha(post?.24f:.13f),0.f,bounds.getY(),

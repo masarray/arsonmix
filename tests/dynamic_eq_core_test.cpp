@@ -293,6 +293,9 @@ static void spectrumDisplayQualification(){
     s.pre.fill(-100.f);s.pre[64]=-12.f;d.reset();d.update(s,1./30.);
     const auto peak=*std::max_element(d.pre.begin(),d.pre.begin()+d.count);
     CHECK(peak<=-11.99f&&peak>-45.f);CHECK(s.pre[64]==-12.f);
+    s.pre.fill(-100.f);s.pre[900]=-12.f;d.reset();d.update(s,1./30.);
+    const auto hf=*std::max_element(d.pre.begin(),d.pre.begin()+d.count);
+    CHECK(hf>-23.f&&hf<=-11.99f);CHECK(s.pre[900]==-12.f);
     s.rate=8000.;d.update(s,1./30.);CHECK(d.count<300);CHECK(d.count>100);
     std::puts("M5 analyzer display: calibrated raw trace, bounded log-power smoothing, attack/release, Nyquist/reset PASS");
 }

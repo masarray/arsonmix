@@ -167,7 +167,14 @@ public:
                 // Do not interpolate the DC bin into the audible bass.
                 const double bin=std::clamp(hz*spectrumSize/rate_,1.,double(spectrumSize/2));
                 bins_[i]=std::min(std::size_t(bin),spectrumSize/2-1);
-                fractions_[i]=float(bin-double(bins_[i]));++count;
+                fractions_[i]=float(bin-double(bins_[i]));
+                // Every real FFT bin must be represented on the log axis.
+                // At HF one display cell spans several bins: retain its
+                // measured peak instead of skipping narrow harmonics.
+                const double halfStep=std::pow(2400.,.5/(points-1));
+                first_[i]=std::max(std::size_t{1},std::size_t(std::ceil(hz*spectrumSize/(rate_*halfStep))));
+                last_[i]=std::min(spectrumSize/2,std::size_t(std::floor(hz*halfStep*spectrumSize/rate_)));
+                ++count;
             }
         }
         seconds=std::isfinite(seconds)?std::clamp(seconds,1./120.,.25):1./30.;
@@ -184,6 +191,12 @@ private:
             const auto bin=bins_[i];const float t=fractions_[i];
             const auto power=[](float db){return std::pow(10.f,.1f*std::clamp(std::isfinite(db)?db:-120.f,-120.f,12.f));};
             p[i]=(1.f-t)*power(input[bin])+t*power(input[bin+1]);
+            if(first_[i]<=last_[i]){
+                float peak=-120.f;
+                for(std::size_t j=first_[i];j<=last_[i];++j)
+                    if(std::isfinite(input[j]))peak=std::max(peak,input[j]);
+                p[i]=std::max(p[i],power(peak));
+            }
         }
         constexpr float weights[]={1.f,2.f,3.f,2.f,1.f};
         for(std::size_t i=0;i<count;++i){
@@ -198,7 +211,7 @@ private:
             output[i]=initial?target:output[i]+alpha*(target-output[i]);
         }
     }
-    std::array<std::size_t,points> bins_{};
+    std::array<std::size_t,points> bins_{},first_{},last_{};
     Trace fractions_{};
     double rate_=0.;
 };
