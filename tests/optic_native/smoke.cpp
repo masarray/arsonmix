@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Match the Windows desktop host include context: GDI exports ::Rectangle.
-#include <juce_gui_basics/juce_gui_basics.h>
+#include <juce_audio_processors/juce_audio_processors.h>
+#include <juce_gui_extra/juce_gui_extra.h>
 #if defined(_WIN32)
 #ifndef NOMINMAX
 #define NOMINMAX
