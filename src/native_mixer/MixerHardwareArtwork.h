@@ -44,6 +44,15 @@ public:
     const juce::Image& cap(bool main) const noexcept {return main?rose:silver;}
     const juce::Image& panCap() const noexcept {return pan;}
     const juce::Image& gainKnob() const noexcept {return gain;}
+    // Shipped WebView --armix-chassis: one unbroken grain/tint on each
+    // strip. Individual controls seat into the plate; they do not repaint
+    // the entire plate with a new dark gradient on every row.
+    void drawConsoleChassis(juce::Graphics& g,juce::Rectangle<int> b)const{
+        if(b.isEmpty())return;
+        paintRackMaterial(g,b,0xff303336,0xc735383b,0xd9282b2e,juce::Colour(0xcf2e3134));
+        g.setColour(juce::Colour(0xff1d2023));
+        g.drawVerticalLine(b.getRight()-1,float(b.getY()),float(b.getBottom()));
+    }
     // Same original tile, base and translucent tint stops as approved satin fader deck.
     // Reuse its decoded grain for the cached fader deck and strip control plates.
     void drawFaderMetal(juce::Graphics& g,juce::Rectangle<int> bounds,bool continuousControls=false) const {

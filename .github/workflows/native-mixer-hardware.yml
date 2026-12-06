@@ -56,7 +56,7 @@ jobs:
       - name: Install JUCE graphics build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libasound2-dev libfreetype6-dev libfontconfig1-dev libx11-dev libxcomposite-dev libxcursor-dev libxext-dev libxinerama-dev libxrandr-dev libxrender-dev libgl1-mesa-dev libglu1-mesa-dev xvfb gdb
+          sudo apt-get install -y libasound2-dev libfreetype6-dev libfontconfig1-dev libx11-dev libxcomposite-dev libxcursor-dev libxext-dev libxinerama-dev libxrandr-dev libxrender-dev libgl1-mesa-dev libglu1-mesa-dev xvfb openbox x11-utils gdb
       - name: Configure only native hardware probe
         run: cmake -S tools/native_mixer_hardware -B build-native-hardware -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE="-O3 -DNDEBUG -g1" -DJUCE_ROOT="$PWD/third_party/JUCE"
       - name: Compile native hardware probe
@@ -65,7 +65,22 @@ jobs:
         shell: bash
         run: |
           set +e
-          xvfb-run -a ctest --test-dir build-native-hardware --verbose --output-on-failure
+          # Rack drag and floating windows need a real JUCE native peer.
+          # Bare Xvfb has no WM_PROTOCOLS: JUCE's XChangeProperty sees atom 0.
+          xvfb-run -a bash -ec '
+            openbox --sm-disable >build-native-hardware/window-manager.log 2>&1 &
+            wm=$!
+            trap "kill $wm 2>/dev/null || true" EXIT
+            for i in {1..50}; do
+              if xprop -root _NET_SUPPORTING_WM_CHECK | grep -q "window id"; then
+                ctest --test-dir build-native-hardware --verbose --output-on-failure
+                exit $?
+              fi
+              sleep 0.1
+            done
+            echo "Native renderer probe requires a ready X11 window manager" >&2
+            exit 1
+          '
           status=$?
           if [ "$status" -ne 0 ]; then
             xvfb-run -a gdb --batch -ex 'set pagination off' -ex run -ex 'thread apply all bt' --args "$PWD/build-native-hardware/ARMixNativeMixerHardwareProbe_artefacts/Release/ARMixNativeMixerHardwareProbe" --fader "$PWD/build-native-hardware/native-fader-debug.png" 2>&1 | tee build-native-hardware/native-fader-backtrace.txt

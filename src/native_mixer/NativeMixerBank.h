@@ -263,11 +263,16 @@ public:
         syncRackScroll();
     }
     void paint(juce::Graphics& g)override{
-        g.fillAll(juce::Colour(0xff272a2d));g.setFont(juce::FontOptions(11.f));
-        for(auto r:{Row::identity,Row::route,Row::effects,Row::wire,Row::pan,Row::keys,Row::footer}){
-            auto b=row(r);if(b.isEmpty())continue;
-            const bool controlPlate=r==Row::wire||r==Row::pan||r==Row::keys;
-            art.drawFaderMetal(g,b,controlPlate);g.setColour(juce::Colour(0xff101719));g.drawRect(b,1);
+        art.drawConsoleChassis(g,getLocalBounds());g.setFont(juce::FontOptions(11.f));
+        // The original WebView has a continuous plate with a small contact
+        // seam, not stacked nearly-black slabs around each control row.
+        for(auto r:{Row::route,Row::wire,Row::pan,Row::keys}){
+            const auto b=row(r).withTrimmedRight(1);
+            if(b.isEmpty())continue;
+            g.setColour(juce::Colour(0x12ffffff));
+            g.drawHorizontalLine(b.getY(),float(b.getX()),float(b.getRight()));
+            g.setColour(juce::Colour(0xff101214));
+            g.drawHorizontalLine(b.getBottom()-1,float(b.getX()),float(b.getRight()));
         }
         const auto face=identityFace();
         paintChannelIdentityHeader(g,row(Row::identity).withTrimmedRight(1),face);
