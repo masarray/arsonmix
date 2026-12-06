@@ -96,7 +96,10 @@ int runBankProbe(int argc,char** argv){
         midi.receive(projection);check(midi.createComponentSnapshot(midi.getLocalBounds()).isValid(),"native MIDI raster");
         NativePlayerPanel player(artwork);player.setSize(410,760);
         player.receive("arMixPlayerState",juce::JSON::parse(R"JSON({"schema":"arsonmix.player.v1","selected":0,"activeSetlist":0,"tracks":[{"id":0,"title":"Fixture"}],"transport":{"state":"STOPPED","durationSeconds":120,"currentSeconds":2,"volumePercent":50}})JSON"));
-        check(player.createComponentSnapshot(player.getLocalBounds()).isValid(),"native Player raster");
+        const auto playerFace=player.createComponentSnapshot(player.getLocalBounds());
+        check(playerFace.isValid(),"native Player raster");
+        check(playerFace.getPixelAt(4,70).getBlue()>playerFace.getPixelAt(4,600).getBlue()+10,
+              "Player optics retain a lit upper plane and darker collection, not utility metal");
         const auto button=[&](const char* title)->juce::Button*{
             for(auto* n:player.getChildren())if(auto* b=dynamic_cast<juce::Button*>(n);b&&b->isVisible()&&(b->getTitle()==title||b->getButtonText()==title))return b;
             return nullptr;
@@ -106,6 +109,7 @@ int runBankProbe(int argc,char** argv){
               "Figma optical play button placement");
         std::vector<juce::String> playerRequests;player.dispatch=[&](const auto& v){playerRequests.push_back(v.getProperty("action",{}).toString());};
         playButton->onClick();
+        check(button("Key down")&&button("Reset key and tempo"),"optical symbols retain named keyboard actions");
         player.receive("arMixPlayerState",juce::JSON::parse(R"JSON({"schema":"arsonmix.player.v1","activeSetlist":0,"transport":{"state":"PLAYING","durationSeconds":120,"currentSeconds":2}})JSON"));
         check(playButton==button("Pause")&&playButton->isEnabled(),"accepted playback swaps Play face and accessible action");
         playButton->onClick();

@@ -42,14 +42,59 @@ class NativePlayerPanel final:public juce::Component,private juce::ListBoxModel{
             }else if(glyph)glyph->drawWithin(g,target,juce::RectanglePlacement::centred,opacity);
         }
     };
+    // Player's small controls are optical glass, not the mixer's metal keys.
+    // Keep them as real Buttons for pointer, focus, keyboard and accessibility.
+    class GlassKey final:public juce::TextButton{
+    public:
+        enum class Ink { label, minus, plus, reset, folder, dots };
+        GlassKey(const char* label,Ink ink=Ink::label):juce::TextButton(label),mark(ink){}
+    private:
+        Ink mark;
+        void paintButton(juce::Graphics& g,bool hover,bool down) override{
+            const auto b=getLocalBounds().toFloat().reduced(1.f);
+            const bool selected=getToggleState(),focus=hasKeyboardFocus(false);
+            if(selected||hover||down||focus){
+                const auto top=juce::Colour(down?0xff3d666d:selected?0xff31535b:0xff29444b);
+                g.setGradientFill(juce::ColourGradient(top,0,b.getY(),
+                    juce::Colour(0xff243740),0,b.getBottom(),false));
+                g.fillRoundedRectangle(b,5.f);
+            }
+            g.setColour(juce::Colour(selected?0xffd1f4ed:0xffb6cbd2).withAlpha(isEnabled()?1.f:.58f));
+            const auto x=b.getCentreX(),y=b.getCentreY();
+            switch(mark){
+                case Ink::label:
+                    g.setFont(juce::FontOptions(11.f,selected?juce::Font::bold:juce::Font::plain));
+                    g.drawFittedText(getButtonText(),getLocalBounds().reduced(3,0),juce::Justification::centred,1);
+                    break;
+                case Ink::minus: case Ink::plus:
+                    g.drawLine(x-4,y,x+4,y,1.f);
+                    if(mark==Ink::plus)g.drawLine(x,y-4,x,y+4,1.f);
+                    break;
+                case Ink::reset:{
+                    juce::Path p;p.addCentredArc(x,y,4.f,4.f,0,-1.1f,4.8f,true);
+                    p.startNewSubPath(x-4,y-4);p.lineTo(x-4,y-.5f);p.lineTo(x-.5f,y-.5f);
+                    g.strokePath(p,juce::PathStrokeType(1.f));break;
+                }
+                case Ink::folder:{
+                    juce::Path p;p.startNewSubPath(x-6,y+4);p.lineTo(x-6,y-5);
+                    p.lineTo(x-1,y-5);p.lineTo(x+1,y-3);p.lineTo(x+6,y-3);
+                    p.lineTo(x+6,y+4);p.closeSubPath();p.startNewSubPath(x-6,y-.5f);p.lineTo(x+6,y-.5f);
+                    g.strokePath(p,juce::PathStrokeType(1.f));break;
+                }
+                case Ink::dots:
+                    for(float dx:{-3.f,0.f,3.f})g.fillEllipse(x+dx-.65f,y-.65f,1.3f,1.3f);
+                    break;
+            }
+        }
+    };
+
 public:
     static constexpr int opticalWindowWidth=410,opticalWindowHeight=804,opticalTitleHeight=44;
-    explicit NativePlayerPanel(const HardwareArtwork& a):art(a){
+    explicit NativePlayerPanel(const HardwareArtwork&){
         setLookAndFeel(&look);setOpaque(true);
-        for(auto* b:{&pause,&add,&folder,&output,&tracksTab,&queueTab,&catalogueTab,&edit,&setApply,&keyMinus,&keyPlus,&tempoMinus,&tempoPlus,&pitchReset,&cueIn,&cueOut,&cueGo,&cueClear,&autoNext,&options}){
-            b->setColour(juce::TextButton::buttonColourId,juce::Colour(0xff29404a));
-            b->setColour(juce::TextButton::buttonOnColourId,juce::Colour(0xff3a606b));addAndMakeVisible(*b);
-        }
+        const std::array<juce::Button*,19> controls{&pause,&add,&folder,&output,&tracksTab,&queueTab,&catalogueTab,&edit,&setApply,&keyMinus,&keyPlus,&tempoMinus,&tempoPlus,&pitchReset,&cueIn,&cueOut,&cueGo,&cueClear,&autoNext};
+        for(auto* b:controls)addAndMakeVisible(*b);
+        addAndMakeVisible(options);
         for(auto* b:{&previous,&stop,&play,&next,&loop})addAndMakeVisible(*b);
         pause.setVisible(false);
         panelTab(tracksTab,true);
@@ -57,9 +102,9 @@ public:
         addAndMakeVisible(sets);addAndMakeVisible(setName);addAndMakeVisible(volume);addAndMakeVisible(seek);addAndMakeVisible(fade);
         addAndMakeVisible(search);search.setTitle("Search music");
         search.setInputRestrictions(120);
-        search.setTextToShowWhenEmpty("Search music",juce::Colour(0xffa8bbc4));
+        search.setTextToShowWhenEmpty("Search songs...",juce::Colour(0xffa8bbc4));
         search.setColour(juce::TextEditor::textColourId,juce::Colour(0xffe9f1f3));
-        search.setColour(juce::TextEditor::backgroundColourId,juce::Colour(0xff18262c));
+        search.setColour(juce::TextEditor::backgroundColourId,juce::Colour(0xff132127));
         search.setColour(juce::TextEditor::outlineColourId,juce::Colour(0xff567477));
         search.onTextChange=[this]{refreshList();};
         search.onEscapeKey=[this]{if(search.getText().isNotEmpty())search.clear();};
@@ -78,6 +123,8 @@ public:
         previous.onClick=[this]{const auto i=int(state.getProperty("current",-1))-1;if(i>=0)send("playerPlayNow",i);};
         add.setTitle("Add music");folder.setTitle("Add folder");edit.setTitle("Setlist options");options.setTitle("Playback controls");
         add.onClick=[this]{send("playerAdd");};folder.onClick=[this]{send("playerAddFolder");};output.onClick=[this]{send("playerChooseOutput");};
+        keyMinus.setTitle("Key down");keyPlus.setTitle("Key up");
+        tempoMinus.setTitle("Tempo down");tempoPlus.setTitle("Tempo up");pitchReset.setTitle("Reset key and tempo");
         keyMinus.onClick=[this]{send("playerKeyStep",-1);};keyPlus.onClick=[this]{send("playerKeyStep",1);};tempoMinus.onClick=[this]{send("playerTempoStep",-1);};tempoPlus.onClick=[this]{send("playerTempoStep",1);};pitchReset.onClick=[this]{send("playerPitchTempoReset");};
         cueIn.onClick=[this]{send("playerCueIn");};cueOut.onClick=[this]{send("playerCueOut");};cueGo.onClick=[this]{send("playerCueGoIn");};cueClear.onClick=[this]{send("playerCueClear");};loop.onClick=[this]{send("playerLoopToggle",!bool(state.getProperty("loopAB",false)));};
         autoNext.onClick=[this]{send("playerPlaybackMode",!bool(state.getProperty("autoNext",false)));};
@@ -85,7 +132,7 @@ public:
         setApply.onClick=[this]{if(setName.getText().trim().isNotEmpty())send("playerRenameSetlist",setName.getText().trim());};
         tracksTab.onClick=[this]{view(0);};queueTab.onClick=[this]{view(1);};catalogueTab.onClick=[this]{view(2);send("playerCatalogue");};
         edit.onClick=[this]{showActions();};
-        list.setModel(this);list.setRowHeight(28);list.setColour(juce::ListBox::backgroundColourId,juce::Colour(0xff172025));addAndMakeVisible(list);sync();
+        list.setModel(this);list.setRowHeight(28);list.setColour(juce::ListBox::backgroundColourId,juce::Colour(0xff1a272d));addAndMakeVisible(list);sync();
     }
     ~NativePlayerPanel()override{list.setModel(nullptr);setLookAndFeel(nullptr);}
     std::function<void(const juce::var&)> dispatch;
@@ -138,10 +185,16 @@ public:
             auto row=cue.withTrimmedTop(25).withHeight(22);volume.setBounds(row.removeFromLeft(row.getWidth()-95));fade.setBounds(row);
             auto name=juce::Rectangle<int>{13,collection+75,getWidth()-26,26};setApply.setBounds(name.removeFromRight(74));setName.setBounds(name.withTrimmedRight(6));
         }
-        list.setBounds(13,collection+112,getWidth()-26,std::max(0,getHeight()-collection-134));
+        list.setBounds(13,collection+134,getWidth()-26,std::max(0,getHeight()-collection-151));
     }
     void paint(juce::Graphics& g)override{
-        art.drawUtilityMetal(g,getLocalBounds());const auto t=transport();
+        const auto bounds=getLocalBounds().toFloat();
+        juce::ColourGradient glass(juce::Colour(0xff34424b),0,0,
+            juce::Colour(0xff1a252a),0,bounds.getBottom(),false);
+        glass.addColour(.36,juce::Colour(0xff2b383f));
+        glass.addColour(.63,juce::Colour(0xff1f2f37));
+        g.setGradientFill(glass);g.fillAll();
+        const auto t=transport();
         const auto duration=double(t.getProperty("durationSeconds",0)),position=double(t.getProperty("currentSeconds",0));
         const int coverY=y(22);
         const juce::Rectangle<float> coverBox(13.f,float(coverY),70.f,70.f);
@@ -156,7 +209,8 @@ public:
         };
         const juce::Colour light(0xffe9f1f3),sub(0xff9bb0ba);
         const auto title=t.getProperty("title","").toString(),phase=t.getProperty("state","EMPTY").toString();
-        write(title.isEmpty()?"NO TRACK":phase,{97,coverY,std::max(50,getWidth()-223),16},11,juce::Colour(0xff9ed8cb));
+        g.setColour(juce::Colour(0xff9ed8cb));g.fillEllipse(97.f,float(coverY+6),7.f,7.f);
+        write(title.isEmpty()?"NO TRACK":phase,{111,coverY,std::max(50,getWidth()-223),16},11,juce::Colour(0xff9ed8cb));
         write(title.isEmpty()?"No music loaded":title,{97,coverY+21,std::max(50,getWidth()-223),22},15,light);
         write("Music player",{97,coverY+46,150,16},11,sub);
         write("-"+timeLabel(std::max(0.,duration-position)),{getWidth()-120,coverY+8,107,25},18,light,juce::Justification::centredRight);
@@ -175,36 +229,46 @@ public:
         write(timeLabel(duration),{getWidth()-56,y(194),43,20},10,sub,juce::Justification::centredRight);
         auto key=band(280,344);well(g,key);
         g.setColour(juce::Colour(0x4988a2ae));g.drawVerticalLine(key.getCentreX(),float(key.getY()+8),float(key.getBottom()-8));
-        write("KEY",key.withHeight(23).reduced(10,0),10,sub);
+        write(title.isEmpty()?"KEY - NO TRACK":"KEY",key.withHeight(23).reduced(10,0),10,sub);
         write("TEMPO",key.withTrimmedLeft(key.getWidth()/2+10).withHeight(23),10,sub);
-        write(t.getProperty("keySemitones",0).toString()+" st",key.withWidth(key.getWidth()/2).withTrimmedTop(18),13,light,juce::Justification::centred);
-        write(t.getProperty("tempoPercent",100).toString()+"%",key.withTrimmedLeft(key.getWidth()/2).withTrimmedRight(24).withTrimmedTop(18),13,light,juce::Justification::centred);
+        write(t.getProperty("keySemitones",0).toString()+" st",key.withWidth(key.getWidth()/2).withTrimmedTop(18),14,juce::Colour(0xffaee5db),juce::Justification::centred);
+        write(t.getProperty("tempoPercent",100).toString()+"%",key.withTrimmedLeft(key.getWidth()/2).withTrimmedRight(24).withTrimmedTop(18),14,juce::Colour(0xffaee5db),juce::Justification::centred);
         write(title.isEmpty()?"Add music to begin":phase,band(353,378).withTrimmedRight(156),11,sub);
         if(!more){
             const auto nextBand=band(383,435);well(g,nextBand);
             write("UP NEXT",nextBand.withHeight(19).reduced(8,0),10,sub);
             const auto queued=queue.isArray()&&queue.size()?queue[0]:juce::var{};
-            write(queued.getProperty("title","Queue empty").toString(),nextBand.withTrimmedTop(19).reduced(8,0),11,light);
+            write(queued.getProperty("title","End of setlist").toString(),nextBand.withTrimmedTop(19).reduced(8,0),11,light);
         }
         const auto header=band(459,459).withHeight(1);g.setColour(juce::Colour(0x3b9eb6be));g.fillRect(header);
+        auto columns=list.getBounds().translated(0,-21).withHeight(21);
+        g.setColour(juce::Colour(0xff263b44));g.fillRoundedRectangle(columns.toFloat(),3.f);
+        const auto time=columns.removeFromRight(52),keyColumn=columns.removeFromRight(52),number=columns.removeFromLeft(30);
+        write("#",number.reduced(6,0),10,sub);write("Title",columns,10,sub);
+        write("Key",keyColumn,10,sub);write("Time",time.reduced(4,0),10,sub,juce::Justification::centredRight);
         write(state.getProperty("error",t.getProperty("error","")).toString(),getLocalBounds().removeFromBottom(20).reduced(13,0),
               10,juce::Colour(0xffefd09b));
     }
 private:
-    const HardwareArtwork& art;NativePanelLook look;juce::ListBox list;
+    NativePanelLook look;juce::ListBox list;
     OpticalKey previous{"Previous",NativeMixerArtworkBinary::player_optical_prev_svg,NativeMixerArtworkBinary::player_optical_prev_svgSize,15},
         stop{"Stop",NativeMixerArtworkBinary::player_optical_stop_svg,NativeMixerArtworkBinary::player_optical_stop_svgSize,12},
         play{"Play",NativeMixerArtworkBinary::player_optical_play_svg,NativeMixerArtworkBinary::player_optical_play_svgSize,19},
         next{"Next",NativeMixerArtworkBinary::player_optical_next_svg,NativeMixerArtworkBinary::player_optical_next_svgSize,15},
         loop{"Loop A/B",NativeMixerArtworkBinary::player_optical_loop_svg,NativeMixerArtworkBinary::player_optical_loop_svgSize,15};
     const juce::Image cover=juce::ImageCache::getFromMemory(NativeMixerArtworkBinary::player_optical_cover_png,NativeMixerArtworkBinary::player_optical_cover_pngSize);
-    juce::TextButton pause{"Pause"},add{"+"},folder{"DIR"},output{"OUT"},tracksTab{"Setlist"},queueTab{"Queue"},catalogueTab{"Library"},edit{"..."},setApply{"Rename"},keyMinus{"−"},keyPlus{"+"},tempoMinus{"−"},tempoPlus{"+"},pitchReset{"↺"},cueIn{"Set IN"},cueOut{"Set OUT"},cueGo{"Go IN"},cueClear{"Clear"},autoNext{"Auto next"},options{"..."};
+    juce::TextButton pause{"Pause"},output{"OUT"},setApply{"Rename"},cueIn{"Set IN"},cueOut{"Set OUT"},cueGo{"Go IN"},cueClear{"Clear"};
+    GlassKey add{"Add music",GlassKey::Ink::plus},folder{"Add folder",GlassKey::Ink::folder},
+        tracksTab{"Setlist"},queueTab{"Queue"},catalogueTab{"Library"},
+        edit{"Setlist options",GlassKey::Ink::dots},keyMinus{"Key down",GlassKey::Ink::minus},keyPlus{"Key up",GlassKey::Ink::plus},
+        tempoMinus{"Tempo down",GlassKey::Ink::minus},tempoPlus{"Tempo up",GlassKey::Ink::plus},pitchReset{"Reset key and tempo",GlassKey::Ink::reset},
+        autoNext{"Stop after song"},options{"Playback controls",GlassKey::Ink::dots};
     bool more=false;
     int y(int design)const{
         if(getHeight()>=opticalWindowHeight-opticalTitleHeight)return design;
         if(design<=110)return design;
         // Keep the cover at true size; only compress vertical whitespace/raster.
-        const float compression=juce::jlimit(.63f,1.f,float(getHeight()-238)/410.f);
+        const float compression=juce::jlimit(.60f,1.f,float(getHeight()-260)/410.f);
         return 110+juce::roundToInt(float(design-110)*compression);
     }
     juce::Rectangle<int> band(int a,int b)const{return {13,y(a),std::max(0,getWidth()-26),std::max(0,y(b)-y(a))};}
@@ -258,8 +322,8 @@ private:
         const auto phase=t.getProperty("state","EMPTY").toString();
         play.showPause(phase=="PLAYING");play.setEnabled(ready&&((has&&!pending)||phase=="PLAYING"));pause.setEnabled(ready&&phase=="PLAYING");stop.setEnabled(ready);next.setEnabled(has&&!pending);previous.setEnabled(!pending&&int(state.getProperty("current",-1))>0);
         add.setEnabled(ready&&!bool(state.getProperty("libraryBusy",false)));folder.setEnabled(add.isEnabled());sets.setEnabled(ready&&!pending);setApply.setEnabled(ready);
-        output.setEnabled(bool(state.getProperty("chooseOutput",false)));for(auto* b:{&keyMinus,&keyPlus,&tempoMinus,&tempoPlus,&pitchReset,&cueIn,&cueOut,&cueGo,&cueClear})b->setEnabled(has&&!pending);loop.setEnabled(has&&!pending);
-        loop.setToggleState(bool(state.getProperty("loopAB",false)),juce::dontSendNotification);panelTab(autoNext,bool(state.getProperty("autoNext",false)));autoNext.setEnabled(ready&&!pending);
+        output.setEnabled(bool(state.getProperty("chooseOutput",false)));for(auto* b:std::array<juce::TextButton*,9>{&keyMinus,&keyPlus,&tempoMinus,&tempoPlus,&pitchReset,&cueIn,&cueOut,&cueGo,&cueClear})b->setEnabled(has&&!pending);loop.setEnabled(has&&!pending);
+        loop.setToggleState(bool(state.getProperty("loopAB",false)),juce::dontSendNotification);panelTab(autoNext,bool(state.getProperty("autoNext",false)));autoNext.setButtonText(bool(state.getProperty("autoNext",false))?"Continue setlist":"Stop after song");autoNext.setEnabled(ready&&!pending);
         fade.setSelectedId(int(state.getProperty("crossfadeMs",180))+1,juce::dontSendNotification);fade.setEnabled(ready&&!pending);
         const auto duration=double(t.getProperty("durationSeconds",0));seek.setEnabled(duration>0&&!pending);
         if(seekGeneration.isEmpty()&&!seek.isMouseButtonDown()){seek.setRange(0.,juce::jmax(.01,duration),.01);seek.setValue(double(t.getProperty("currentSeconds",0)),juce::dontSendNotification);}
@@ -269,10 +333,14 @@ private:
     void paintListBoxItem(int shown,juce::Graphics& g,int w,int h,bool selected)override{
         const int row=sourceRow(shown);const auto v=item(row);if(!v.isObject())return;
         const bool current=mode==0&&row==int(state.getProperty("current",-1));
-        g.fillAll(juce::Colour(current?0xff254750:selected?0xff35454d:row%2?0xff222b30:0xff293237));g.setColour(juce::Colour(current?0xff9de1e8:0xffdce7eb));g.setFont(juce::FontOptions(11.f));
+        g.fillAll(juce::Colour(current?0xff29464f:selected?0xff30454e:row%2?0xff1b292f:0xff202f36));g.setColour(juce::Colour(current?0xff9de1e8:0xffdce7eb));g.setFont(juce::FontOptions(11.f));
         auto title=searchableTitle(v);
         if(bool(v.getProperty("missing",false)))title+=" · MISSING";
-        g.drawText(juce::String(row+1),6,0,25,h,juce::Justification::centredLeft,true);g.drawText(title,33,0,juce::jmax(0,w-39),h,juce::Justification::centredLeft,true);
+        g.drawText(juce::String(row+1),6,0,25,h,juce::Justification::centredLeft,true);g.drawText(title,33,0,juce::jmax(0,w-143),h,juce::Justification::centredLeft,true);
+        const auto meta=media.find(int(v.getProperty("catalogId",-1)));
+        const auto seconds=(meta==media.end()?v:meta->second).getProperty("durationSeconds",{});
+        g.drawText("-",w-104,0,52,h,juce::Justification::centredLeft,true); // no key estimate in the accepted catalogue model
+        if(!seconds.isVoid())g.drawText(timeLabel(double(seconds)),w-52,0,48,h,juce::Justification::centredRight,true);
     }
     void listBoxItemClicked(int visible,const juce::MouseEvent&)override{
         const int row=sourceRow(visible);if(mode==0&&item(row).isObject())send("playerSelect",row);
