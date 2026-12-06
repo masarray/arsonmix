@@ -61,13 +61,48 @@ public:
         controls.setViewedComponent(&body,false);
         controls.setScrollBarsShown(true,false);
         controls.setScrollBarThickness(9);
-        for(auto* tab:{&deviceTab,&pinsTab,&inputsTab,&performanceTab,&presetTab}){
+        for(auto* tab:{&deviceTab,&pinsTab,&inputsTab,&outputsTab,&performanceTab,&diagnosticsTab,&presetTab}){
             tab->setWantsKeyboardFocus(true);addAndMakeVisible(*tab);
         }
         deviceTab.onClick=[this]{setPage(Page::device);};
         pinsTab.onClick=[this]{setPage(Page::pins);};
         inputsTab.onClick=[this]{if(inputsMatrix)setPage(Page::inputs);};
         inputsTab.setVisible(false);
+        outputsTab.setVisible(false);
+        outputsTab.onClick=[this]{if(outputsMatrix)setPage(Page::outputs);};
+        diagnosticsTab.onClick=[this]{setPage(Page::diagnostics);};
+        for(auto* b:{&refreshHealth,&inspectRouting,&testMain,&markCrackle,&copyAudioReport}){
+            panelRibbonGlass(*b);body.addChildComponent(*b);
+        }
+        refreshHealth.setComponentID("audio.io.diagnostics.refresh");
+        testMain.setComponentID("audio.io.diagnostics.main");
+        markCrackle.setComponentID("audio.io.diagnostics.mark");
+        copyAudioReport.setComponentID("audio.io.diagnostics.copy");
+        refreshHealth.onClick=[this]{if(onInventory)onInventory();};
+        inspectRouting.onClick=[this]{if(onInspect)onInspect();};
+        markCrackle.onClick=[this]{if(onCrackle)onCrackle();};
+        copyAudioReport.onClick=[this]{if(onReport)onReport();};
+        testMain.onClick=[this]{
+            if(!onApply||!toneCapable)return;
+            if(!toneActive&&toneConfirmEpoch!=diagnosticEpoch){
+                toneConfirmEpoch=diagnosticEpoch;
+                testMain.setButtonText("Confirm: replace MAIN audio with a brief test tone · lower volume first");
+                const auto safe=juce::Component::SafePointer<NativeAudioIoPanel>(this);
+                juce::Timer::callAfterDelay(6000,[safe,token=++toneConfirmSerial]{
+                    if(safe&&safe->toneConfirmSerial==token&&!safe->toneActive){
+                        safe->toneConfirmEpoch.clear();safe->testMain.setButtonText("Test MAIN output");
+                    }
+                });
+                return;
+            }
+            toneConfirmEpoch.clear();
+            auto request=std::make_unique<juce::DynamicObject>();
+            request->setProperty("action","nativeAudioMainTone");
+            request->setProperty("deviceEpoch",diagnosticEpoch);
+            request->setProperty("start",!toneActive);
+            testMain.setButtonText(toneActive?"Stop MAIN test tone":"Test MAIN output");
+            onApply(juce::var(request.release()));
+        };
         performanceTab.onClick=[this]{setPage(Page::performance);};
         presetTab.onClick=[this]{if(!busy())setPage(Page::presets);};
         named.dispatch=[this](juce::var q){if(onApply)onApply(std::move(q));};
@@ -99,7 +134,7 @@ public:
         capture.onChange=[this]{if(!separate)select(playback,capture.getText());formats();};
         playback.onChange=[this]{if(!separate)select(capture,playback.getText());formats();};
         refresh.onClick=[this]{if(!busy()&&onInventory)onInventory();};
-        close.onClick=[this]{setVisible(false);};
+        close.onClick=[this]{hide();};
         apply.onClick=[this]{
             if(busy()||!onApply)return;
             const auto id="native-io-"+juce::Uuid().toDashedString();
@@ -124,17 +159,20 @@ public:
     void bindInputs(NativeMixerBank& bank){
         if(inputsMatrix)return;
         inputsMatrix=std::make_unique<NativeAudioInputMatrix>(bank);
-        addChildComponent(*inputsMatrix);inputsTab.setVisible(true);resized();
+        addChildComponent(*inputsMatrix);inputsTab.setVisible(true);
+        outputsMatrix=std::make_unique<NativeAudioInputMatrix>(bank,true);
+        addChildComponent(*outputsMatrix);outputsTab.setVisible(true);resized();
     }
-    std::function<void()> onInventory,onReport,onPerformance;
+    std::function<void()> onInventory,onReport,onPerformance,onInspect,onCrackle;
     std::function<void(juce::var)> onApply;
     bool busy()const{return pending.isNotEmpty()||named.busy();}
     bool namedReceipt(const char* event,const juce::var& v){return named.receive(event,v);}
-    void open(){setVisible(true);toFront(false);if(page==Page::inputs&&inputsMatrix)inputsMatrix->refresh();if(!busy()){if(page==Page::presets)named.read();else if((page==Page::device||page==Page::pins)&&onInventory)onInventory();}}
-    void rejectInventory(const juce::String& reason){if(!busy()){inventory=juce::var{};pinDraft.reset();rebuildPins();named.acceptInventory(inventory);message=reason;sync();body.repaint();repaint();}}
+    void open(){setVisible(true);toFront(false);refreshMatrices();if(!busy()){if(page==Page::presets)named.read();else if((hasApplyFooter()||page==Page::diagnostics)&&onInventory)onInventory();}}
+    void hide(){toneConfirmEpoch.clear();testMain.setButtonText(toneActive?"Stop MAIN test tone":"Test MAIN output");setVisible(false);}
+    void rejectInventory(const juce::String& reason){if(!busy()){inventory=juce::var{};pinDraft.reset();diagnosticDevice=juce::var{};rebuildPins();named.acceptInventory(inventory);message=reason;sync();body.repaint();repaint();}}
     void acceptInventory(const juce::var& value){
         if(busy())return;
-        named.acceptInventory(value);inventory=value;rejected=false;
+        named.acceptInventory(value);inventory=value;diagnosticDevice=value.getProperty("active",{});rejected=false;
         pinDraft=AudioPinDraft::read(value);rebuildPins();const auto active=value.getProperty("active",{}),types=value.getProperty("types",{});
         if(value.getProperty("driverReadbackStale",{})==juce::var(false))updateAcceptedDevice(active);
         juce::StringArray names;
@@ -171,7 +209,16 @@ public:
         inventory=juce::var{};pinDraft.reset();rebuildPins();sync();body.repaint();repaint();return true;
     }
     void observeDeviceSnapshot(const juce::var& state){
-        if(inputsMatrix&&page==Page::inputs&&isVisible()){inputsMatrix->setSuspended(busy());inputsMatrix->refresh();}
+        if(isVisible())refreshMatrices();
+        const auto epochText=state.getProperty("device",{}).getProperty("epoch",{}).toString();
+        const bool active=state.getProperty("nativeAudioMainToneActive",{})==juce::var(true);
+        const bool capable=active||(state.getProperty("nativeAudioMainToneAvailable",{})==juce::var(true)&&epochText.isNotEmpty()&&!busy());
+        if(diagnosticEpoch!=epochText||toneActive!=active||toneCapable!=capable){
+            diagnosticEpoch=epochText;toneActive=active;toneCapable=capable;toneConfirmEpoch.clear();
+            testMain.setButtonText(active?"Stop MAIN test tone":"Test MAIN output");
+            testMain.setEnabled(toneCapable);
+            if(page==Page::diagnostics)body.repaint();
+        }
         const auto device=state.getProperty("device",{});
         const auto epoch=device.getProperty("epoch",{}).toString();
         if(state.getProperty("schemaVersion",{})!=juce::var(6)||
@@ -187,18 +234,27 @@ public:
     void resized()override{
         const int w=getWidth(),h=getHeight();
         close.setBounds(w-43,14,24,24);
-        deviceTab.setBounds(15,52,110,35);
-        pinsTab.setBounds(127,52,117,35);
-        inputsTab.setBounds(246,52,66,35);
-        const int px=w>=632?393:inputsMatrix?314:246;
-        performanceTab.setBounds(px,52,std::max(0,std::min(109,w-131-px)),35);
-        presetTab.setBounds(w-129,52,114,35);
+        if(w>=744){
+            deviceTab.setBounds(15,52,110,35);pinsTab.setBounds(127,52,117,35);
+            inputsTab.setBounds(246,52,66,35);outputsTab.setBounds(314,52,77,35);
+            performanceTab.setBounds(393,52,109,35);
+            presetTab.setBounds(505,52,114,35);diagnosticsTab.setBounds(w-115,52,100,35);
+        }else{
+            constexpr std::array<int,7> weight{110,117,66,77,109,114,100};
+            const std::array<juce::Button*,7> tabs{&deviceTab,&pinsTab,&inputsTab,&outputsTab,&performanceTab,&presetTab,&diagnosticsTab};
+            int earlier=0;
+            const int span=std::max(0,w-20);
+            for(size_t i=0;i<tabs.size();++i){
+                const int x=span*earlier/693;earlier+=weight[i];
+                tabs[i]->setBounds(10+x,52,span*earlier/693-x,35);
+            }
+        }
         const int footer=hasApplyFooter()?56:0;
         auto inner=juce::Rectangle<int>(1,88,std::max(0,w-2),std::max(0,h-89-footer));
         controls.setBounds(inner);
         named.setBounds(inner.reduced(12,6));
-        if(inputsMatrix)inputsMatrix->setBounds(inner.reduced(20,12));
-        const int contentHeight=page==Page::device?470:page==Page::pins?pinBodyHeight():94;
+        for(auto* m:{inputsMatrix.get(),outputsMatrix.get()})if(m)m->setBounds(inner.reduced(20,12));
+        const int contentHeight=page==Page::device?470:page==Page::pins?pinBodyHeight():page==Page::diagnostics?274:94;
         const int gutter=controls.getScrollBarThickness();
         body.setSize(std::max(0,inner.getWidth()-gutter),contentHeight);
         layoutBody(body.getWidth()); // same-size inventory can replace every pin child
@@ -226,7 +282,7 @@ public:
         return juce::Component::keyPressed(key);
     }
 private:
-    enum class Page{device,pins,inputs,performance,presets};
+    enum class Page{device,pins,inputs,outputs,performance,diagnostics,presets};
     class Tab final:public juce::Button{
     public:
         explicit Tab(const juce::String& name):juce::Button(name){setTitle(name);}
@@ -266,9 +322,19 @@ private:
     AudioIoLook look;
     const HardwareArtwork* artwork=nullptr;
     NativeNamedPresetPanel named;
-    Tab deviceTab{"Audio Device"},pinsTab{"Hardware Pins"},inputsTab{"Inputs"},performanceTab{"Performance"},presetTab{"Named Presets"};
+    Tab deviceTab{"Audio Device"},pinsTab{"Hardware Pins"},inputsTab{"Inputs"},outputsTab{"Outputs"},performanceTab{"Performance"},diagnosticsTab{"Diagnostics"},presetTab{"Named Presets"};
     Page page=Page::device;
-    std::unique_ptr<NativeAudioInputMatrix> inputsMatrix;
+    std::unique_ptr<NativeAudioInputMatrix> inputsMatrix,outputsMatrix;
+    juce::TextButton refreshHealth{"Refresh audio status"},inspectRouting{"Inspect selected routing"},testMain{"Test MAIN output"},markCrackle{"Mark Crackle"},copyAudioReport{"Copy Audio Report"};
+    juce::String diagnosticEpoch,toneConfirmEpoch;
+    juce::var diagnosticDevice;
+    bool toneActive=false,toneCapable=false;
+    unsigned toneConfirmSerial=0;
+    void refreshMatrices(){
+        if(auto* matrix=page==Page::inputs?inputsMatrix.get():page==Page::outputs?outputsMatrix.get():nullptr){
+            matrix->setSuspended(busy());matrix->refresh();
+        }
+    }
     Body body;
     juce::Viewport controls;
     std::optional<AudioPinDraft> pinDraft,requestedPins;
@@ -328,17 +394,22 @@ private:
     static constexpr int rows[]={18,61,104,323,366};
     void setPage(Page next){
         if(page==next)return;
-        page=next;
-        deviceTab.selected=page==Page::device;pinsTab.selected=page==Page::pins;inputsTab.selected=page==Page::inputs;performanceTab.selected=page==Page::performance;presetTab.selected=page==Page::presets;
-        named.setVisible(page==Page::presets);controls.setVisible(page!=Page::presets&&page!=Page::inputs);
-        if(inputsMatrix){inputsMatrix->setVisible(page==Page::inputs);if(page==Page::inputs){inputsMatrix->setSuspended(busy());inputsMatrix->refresh();}}
+        page=next;toneConfirmEpoch.clear();testMain.setButtonText(toneActive?"Stop MAIN test tone":"Test MAIN output");testMain.setEnabled(toneCapable);
+        deviceTab.selected=page==Page::device;pinsTab.selected=page==Page::pins;inputsTab.selected=page==Page::inputs;
+        outputsTab.selected=page==Page::outputs;performanceTab.selected=page==Page::performance;
+        diagnosticsTab.selected=page==Page::diagnostics;presetTab.selected=page==Page::presets;
+        named.setVisible(page==Page::presets);controls.setVisible(page!=Page::presets&&page!=Page::inputs&&page!=Page::outputs);
+        if(inputsMatrix)inputsMatrix->setVisible(page==Page::inputs);
+        if(outputsMatrix)outputsMatrix->setVisible(page==Page::outputs);
+        refreshMatrices();
+        for(auto* b:{&refreshHealth,&inspectRouting,&testMain,&markCrackle,&copyAudioReport})b->setVisible(page==Page::diagnostics);
         for(auto* c:{&backend,&capture,&playback,&rate,&buffer})c->setVisible(page==Page::device);
         apply.setVisible(hasApplyFooter());refresh.setVisible(hasApplyFooter());report.setVisible(page==Page::device);
         apply.setButtonText(page==Page::pins?"Apply pins":"Apply device");sync();
         openPerformance.setVisible(page==Page::performance);controls.setViewPosition(0,0);
-        resized();body.repaint();deviceTab.repaint();pinsTab.repaint();inputsTab.repaint();performanceTab.repaint();presetTab.repaint();repaint();
+        resized();body.repaint();for(auto* t:{&deviceTab,&pinsTab,&inputsTab,&outputsTab,&performanceTab,&presetTab,&diagnosticsTab})t->repaint();repaint();
         if(page==Page::presets)named.read();
-        else if((page==Page::device||page==Page::pins)&&!busy()&&onInventory)onInventory();
+        else if((hasApplyFooter()||page==Page::diagnostics)&&!busy()&&onInventory)onInventory();
     }
     void layoutBody(int w){
         const int x=w<485?140:187;int i=0;
@@ -346,6 +417,11 @@ private:
             c->setBounds(x,rows[i++],std::max(0,w-x-20),33);
         report.setBounds(w-178,226,138,30);
         openPerformance.setBounds(w-216,42,176,30);
+        refreshHealth.setBounds(20,62,148,30);
+        int y=123;
+        for(auto* b:{&inspectRouting,&testMain,&markCrackle,&copyAudioReport}){
+            b->setBounds(20,y,std::max(0,w-40),30);y+=36;
+        }
         const int half=w/2;
         for(size_t side=0;side<2;++side){
             const int x=20+static_cast<int>(side)*(half-12);
@@ -357,6 +433,25 @@ private:
     void paintBody(juce::Graphics& g,int w){
         g.setFont(juce::FontOptions(12.f));
         g.setColour(juce::Colour(0xffa4c4d0));
+        if(page==Page::diagnostics){
+            const auto count=[&](const char* key){
+                const auto v=diagnosticDevice.getProperty(key,{});
+                return diagnosticDevice.getProperty("driverReadbackStale",{})==juce::var(false)&&(v.isInt()||v.isInt64()||v.isDouble())&&double(v)>=0.?v.toString():juce::String("N/A");
+            };
+            const auto rate=double(diagnosticDevice.getProperty("rate",0));
+            const auto samples=int(diagnosticDevice.getProperty("buffer",0));
+            const auto period=rate>0.&&samples>0?juce::String(1000.*samples/rate,2)+" ms":juce::String("N/A");
+            const auto verified=diagnosticDevice.getProperty("driverReadbackStale",{})==juce::var(false)&&
+                diagnosticDevice.getProperty("open",{})==juce::var(true);
+            g.drawText("Requested callback period "+period+" · not round-trip latency",20,10,w-40,22,juce::Justification::centredLeft);
+            g.drawFittedText("Cumulative timing snapshot · P99 budget "+count("callbackP99BudgetUpperPct")+
+                " · deadline misses "+count("overBudgetCount")+" · callback gaps "+count("callbackGapCount")+
+                " · driver XRUN "+count("backendXrunCount")+" · not a crackle-free guarantee",20,31,w-40,30,juce::Justification::centredLeft,2);
+            g.drawText(toneActive?"MAIN test tone active · press Stop to return to normal audio.":
+                verified?"Driver status read. Actual listening is not verified.":"No fresh driver readback. Refresh audio status.",
+                20,98,w-40,22,juce::Justification::centredLeft,true);
+            return;
+        }
         if(page==Page::performance){
             g.drawFittedText("Open the independent monitor to inspect live FX and callback performance.",20,8,w-40,25,juce::Justification::centredLeft,2);
             return;

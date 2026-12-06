@@ -900,7 +900,7 @@ public:
         const bool monitor=bus=="MONITOR";
         const auto previous=busPairReadback(physicalSnapshot,monitor).clone();
         auto choices=busPairs(projection,physicalSnapshot,monitor);
-        choices.erase(std::remove_if(choices.begin(),choices.end(),[pin](const auto& c){return c.left!=pin&&c.right!=pin;}),choices.end());
+        if(pin>=0)choices.erase(std::remove_if(choices.begin(),choices.end(),[pin](const auto& c){return c.left!=pin&&c.right!=pin;}),choices.end());
         if(choices.empty())return;
         auto menu=makeMixerSvgMenu();menu.addSectionHeader("Remap "+bus+" · audio may pause briefly");
         for(std::size_t i=0;i<choices.size();++i)menu.addItem(int(i)+1,"Confirm "+choices[i].label());

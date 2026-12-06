@@ -1776,6 +1776,9 @@ private:
         auto active=armix::native_mixer::namedRecallActive(s,true);
         return active.isObject()?namedPatches_.snapshot(active):juce::var{};
     }
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+    unsigned nativeMainToneSerial_=0;
+#endif
     void dispatchNativeMixerIntent(juce::var request){
         if(!nativeMixerTarget()||sessionLifecycleShuttingDown_||updaterProbeMode_)return;
         if(request.getProperty("action",{}).isString()){
@@ -1790,6 +1793,42 @@ private:
             const auto action=request.getProperty("action",{}).toString();
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
             if(action=="nativeAudioPinsApply"){applyCustomAudioDevice(request,true);return;}
+            if(action=="nativeAudioMainTone"){
+                using Route=armix::diagnostics::Route;
+                const auto start=request.getProperty("start",{});
+                if(!start.isBool()||request.getProperty("deviceEpoch",{})!=
+                    juce::var(juce::String(std::to_string(engine_.dryRoutingLabEpoch()))))
+                    return emitNotice("Audio device changed · review the MAIN test again.",true);
+                // Never auto-stop an independent clock or substitute another
+                // diagnostic mode. Start with verified and explicitly armed MAIN only.
+                const auto route=engine_.diagnosticRoute();
+                if(!bool(start)){
+                    if(route!=Route::mainOutputTone)return;
+                    const auto error=engine_.setDiagnosticRoute(Route::normal);
+                    if(error.isNotEmpty())return emitNotice(error,true);
+                    ++nativeMainToneSerial_;deviceSettingsDirty_=true;
+                    emitApprovedNativeSnapshot();emitNotice("MAIN test tone stopped.");return;
+                }
+                auto lease=deviceApply_.tryBegin(armix::device::NativeDeviceApplyCoordinator::Purpose::explicitApply);
+                if(!lease||route!=Route::normal||engine_.independentClockActive()||engine_.hasPendingDirectRestore()||
+                    automaticDriverLifecycleBlocked()||!engine_.directRouteAuthorized()||!engine_.isMonitorEnabled()||engine_.isOutputMuted()||
+                    engine_.secondaryArmed()||
+                    nativeShowBusy_||studioBackupBusy_||mixerSessionWorker_.busy())
+                    return emitNotice("MAIN test unavailable · existing audio route retained.",true);
+                const auto error=engine_.setDiagnosticRoute(Route::mainOutputTone);
+                if(error.isNotEmpty())return emitNotice(error,true);
+                const auto serial=++nativeMainToneSerial_;
+                auto safe=juce::Component::SafePointer<ConsoleWindow>(this);
+                juce::Timer::callAfterDelay(8000,[safe,serial]{
+                    if(!safe||safe->sessionLifecycleShuttingDown_||safe->nativeMainToneSerial_!=serial||
+                       safe->engine_.diagnosticRoute()!=Route::mainOutputTone)return;
+                    const auto result=safe->engine_.setDiagnosticRoute(Route::normal);
+                    if(result.isNotEmpty())return safe->emitNotice(result,true);
+                    safe->deviceSettingsDirty_=true;safe->emitApprovedNativeSnapshot();safe->emitNotice("MAIN test tone stopped.");
+                });
+                diagnostics_.record("AUDIO_TEST_MODE","MAIN_OUTPUT_TONE · native Audio I/O");
+                emitApprovedNativeSnapshot();emitNotice("MAIN test tone active. Use low speaker volume.");return;
+            }
             if(action=="nativeAuxPerformance"){openPerformanceWindow(juce::var(new juce::DynamicObject()));return;}
             if(action=="nativeChannelIdentityOpen"){openNativeChannelIdentity(request.getProperty("channelId","").toString());return;}
             if(action=="nativeAuxSoundPad"){openNativeSoundPad();return;}
@@ -1800,7 +1839,7 @@ private:
 #endif
             if(action!="routingFxEditor"&&action!="logicalVendorFxEditor"&&action!="audioNamedPatchRead"&&
                action!="audioNamedPatchEdit"&&action!="audioNamedProfileFile"&&
-               action!="copyDiagnosticReport")cancelPhysicalLoopback();
+               action!="copyDiagnosticReport"&&action!="diagnosticMark")cancelPhysicalLoopback();
             onAction(request);
         }else{
             cancelPhysicalLoopback();
@@ -5011,6 +5050,14 @@ private:
             obj->setProperty("physicalBusPatchPending",
                 live.getProperty("dryRoutingLab",{}).getProperty("busPatchPending",false));
             obj->setProperty("physicalBusSecondaryArmed",engine_.secondaryArmed());
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+            const auto diagnosticRoute=engine_.diagnosticRoute();
+            obj->setProperty("nativeAudioMainToneActive",diagnosticRoute==armix::diagnostics::Route::mainOutputTone);
+            obj->setProperty("nativeAudioMainToneAvailable",diagnosticRoute==armix::diagnostics::Route::normal&&
+                engine_.directRouteAuthorized()&&engine_.isMonitorEnabled()&&!engine_.isOutputMuted()&&
+                !engine_.secondaryArmed()&&!deviceApply_.busy()&&
+                !engine_.independentClockActive()&&!engine_.hasPendingDirectRestore()&&!automaticDriverLifecycleBlocked());
+#endif
             // Transient cue is never saved into a .smix or restored after an
             // epoch/graph change. The button uses the callback receipt only.
             if(authority=="CHANNEL_ID"&&!retainedOfflineFxActive_)
@@ -12769,7 +12816,7 @@ private:
             return cancelPhysicalLoopback();
         const bool editorNavigation=action=="routingFxEditor"||
             action=="logicalVendorFxEditor"||action=="retainedFxOfflineOpen"||action=="fxEditor";
-        if (!editorNavigation && action!="audioDeviceInventory" && action!="secondaryOutputInventory" && action!="copyDiagnosticReport")
+        if (!editorNavigation && action!="audioDeviceInventory" && action!="secondaryOutputInventory" && action!="copyDiagnosticReport" && action!="diagnosticMark")
             cancelPhysicalLoopback();
         // An explicit destination command cancels stale recovery even when a
         // device transaction is busy. Ordinary mixer controls do not.

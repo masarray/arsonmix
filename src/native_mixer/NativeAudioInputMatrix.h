@@ -8,7 +8,7 @@ namespace armix::native_mixer {
 // one independent device epoch, one accepted source lease and one dispatcher.
 class NativeAudioInputMatrix final : public juce::Component,private juce::TableListBoxModel{
 public:
-    explicit NativeAudioInputMatrix(NativeMixerBank& b):bank(b){
+    explicit NativeAudioInputMatrix(NativeMixerBank& b,bool playback=false):bank(b),output(playback){
         setLookAndFeel(&look);
         addAndMakeVisible(table);table.setModel(this);
         table.setRowHeight(35);table.setHeaderHeight(34);
@@ -22,13 +22,14 @@ public:
     void setSuspended(bool state){suspended=state;}
     void refresh(){
         const auto& p=bank.routingProjection();const auto& snapshot=bank.routingSnapshot();
-        const auto installed=verifiedPhysicalPins(snapshot,false);
+        const auto installed=verifiedPhysicalPins(snapshot,output);
         total=installed.size();if(page*perPage>=total)page=0;
         std::vector<std::pair<int,juce::String>> visible;
         auto it=installed.begin();std::advance(it,std::min(total,page*perPage));
         for(;it!=installed.end()&&visible.size()<perPage;++it)visible.emplace_back(it->first,it->second);
         const bool columns=pins!=visible||!initialized;
-        const bool ready=!suspended&&bank.routingReady()&&snapshot.getProperty("driverReadbackStale",false)!=juce::var(true)&&physicalPatchAdmitted(p,snapshot);
+        const bool admitted=physicalPatchAdmitted(p,snapshot);
+        const bool ready=!suspended&&bank.routingReady()&&snapshot.getProperty("driverReadbackStale",false)!=juce::var(true)&&admitted;
         const Context stamp{p.epoch,p.workspace,p.revision,p.roster,ready};
         std::vector<Row> fresh;fresh.reserve(p.channels.size());
         const auto acceptedRows=snapshot.getProperty("graph",{}).getProperty("channels",{});
@@ -38,7 +39,33 @@ public:
             for(const auto& row:*accepted)if(const auto id=decimalId(row.getProperty("id",{})))
                 sources.try_emplace(*id,row.getProperty("source",{}));
         }
-        for(const auto& c:p.channels){
+        if(output){
+            const auto playbackRows=snapshot.getProperty("externalOutputs",{});
+            for(const auto& c:p.channels){
+                if(!c.known)continue;
+                const bool main=c.role=="MAIN",monitor=c.role=="MONITOR";
+                const bool bus=main||monitor;
+                if(!bus&&c.role!="INPUT"&&c.role!="GROUP"&&c.role!="FX_RETURN")continue;
+                const auto ext=physicalRow(playbackRows,c.id,"channelId");
+                const auto pair=bus?busPairReadback(snapshot,monitor):juce::var{};
+                const auto left=bus?(pair.isArray()&&pair.size()==2?pair[0]:juce::var{}):ext.getProperty("physicalLeft",{});
+                const auto right=bus?(pair.isArray()&&pair.size()==2?pair[1]:juce::var{}):ext.getProperty("physicalRight",{});
+                const auto pin=[&](const juce::var& v){return admitted&&v.isInt()&&installed.contains(int(v))?int(v):-1;};
+                const int l=pin(left),r=pin(right);
+                const bool bound=l>=0&&r>=0&&l!=r;
+                const auto external=ext.getProperty("status",{}).toString();
+                const bool resolved=bus?bound:bound&&(external=="LIVE"||external=="ASSIGNED_SILENT");
+                const auto active=snapshot.getProperty("device",{}).getProperty("outputArmed",{})==juce::var(true);
+                const bool canEdit=ready&&(bus?!busPairs(p,snapshot,monitor).empty():
+                    !physicalChoices(p,snapshot,c.id,true).empty()&&!hasLogicalOutputReference(snapshot,c.id));
+                const auto source=resolved?juce::String(l+1)+"/"+juce::String(r+1)+" · "+installed.at(l)+" + "+installed.at(r):
+                    !admitted?juce::String("Unavailable"):bus||ext.isObject()?juce::String("Needs remap"):juce::String("None");
+                fresh.push_back({c.id,c.name,source,resolved?(active&&(bus||external=="LIVE")?"Assigned":"Muted / silent"):
+                    ext.isObject()?"Review":juce::String{},resolved?l:-1,resolved?r:-1,canEdit,
+                    main?juce::String("MAIN"):monitor?juce::String("MONITOR"):juce::String{}});
+            }
+            std::stable_partition(fresh.begin(),fresh.end(),[](const auto& row){return row.bus.isNotEmpty();});
+        }else for(const auto& c:p.channels){
             if(c.role!="INPUT"||!c.known)continue;
             const auto hit=sources.find(c.id);
             const auto source=hit==sources.end()?juce::var{}:hit->second;
@@ -53,11 +80,11 @@ public:
             const bool remap=source.getProperty("bindingState",{})==juce::var("NEEDS_REMAP");
             fresh.push_back({c.id,c.name,c.source.isNotEmpty()?c.source:juce::String("None"),
                 pending?"Pending":p.logicalOnly?"Offline":remap?"Review":juce::String{},
-                remap?-1:mark("portId"),remap?-1:mark("portIdRight"),ready&&!pending});
+                remap?-1:mark("portId"),remap?-1:mark("portIdRight"),ready&&!pending,{}});
         }
         if(columns){
             initialized=true;pins=std::move(visible);
-            auto& h=table.getHeader();h.removeAllColumns();h.addColumn("Mixer input",1,150);
+            auto& h=table.getHeader();h.removeAllColumns();h.addColumn(output?"Mixer output":"Mixer input",1,150);
             for(size_t n=0;n<pins.size();++n){
                 const auto& [pin,name]=pins[n];
                 h.addColumn(juce::String(pin+1)+" / "+name,int(n)+2,85);
@@ -87,9 +114,9 @@ public:
     }
     void paint(juce::Graphics& g)override{
         g.setFont(juce::FontOptions(12.f));g.setColour(juce::Colour(0xffd0e0e6));
-        g.drawText("Input patch matrix",0,0,getWidth(),21,juce::Justification::centredLeft);
+        g.drawText(output?"Output patch matrix":"Input patch matrix",0,0,getWidth(),21,juce::Justification::centredLeft);
         g.setColour(juce::Colour(0xffa4c4d0));
-        const auto hint=context.ready?"Click a pin or open Source / pair.":"Waiting for verified routing or a pending change.";
+        const auto hint=context.ready?(output?"Select a compatible pair. ENGINE readback does not confirm audible playback.":"Click a pin or open Source / pair."):"Waiting for verified routing or a pending change.";
         g.drawText(hint,0,21,std::max(0,getWidth()-70),22,juce::Justification::centredLeft);
     }
 private:
@@ -98,10 +125,11 @@ private:
         bool operator==(const Context&)const=default;
     };
     struct Row{
-        std::uint64_t id;juce::String name,source,status;int left,right;bool editable;
+        std::uint64_t id;juce::String name,source,status;int left,right;bool editable;juce::String bus;
         bool operator==(const Row&)const=default;
     };
     NativeMixerBank& bank;
+    const bool output;
     NativePanelLook look;
     juce::TableListBox table;
     juce::TextButton previous{"<"},next{">"};
@@ -135,9 +163,10 @@ private:
         b->setTitle(r.name+(source?" source / pair":" pin "+juce::String(pin+1)));
         b->setColour(juce::TextButton::buttonColourId,juce::Colour(selected?0xff316680:0xff152832));
         b->setEnabled(r.editable);
-        b->onClick=[safe=juce::Component::SafePointer<NativeAudioInputMatrix>(this),id=r.id,stamp,pin,b]{
+        b->onClick=[safe=juce::Component::SafePointer<NativeAudioInputMatrix>(this),id=r.id,bus=r.bus,stamp,pin,b]{
             if(!safe||!safe->isShowing())return;
-            if(pin<0)safe->bank.openMatrixInputChoices(id,*b,stamp.epoch,stamp.workspace,stamp.revision,stamp.roster);
+            if(safe->output)safe->bank.openPinCrosspoint(id,true,pin,bus,*b,stamp.epoch,stamp.workspace,stamp.revision,stamp.roster);
+            else if(pin<0)safe->bank.openMatrixInputChoices(id,*b,stamp.epoch,stamp.workspace,stamp.revision,stamp.roster);
             else if(safe->bank.commitMatrixInput(id,pin,stamp.epoch,stamp.workspace,stamp.revision,stamp.roster))safe->refresh();
         };
         return b;

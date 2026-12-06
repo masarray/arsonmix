@@ -39,7 +39,7 @@ int runBankProbe(int argc,char** argv){
             if(auto* vp=dynamic_cast<juce::Viewport*>(child))for(auto* d:vp->getViewedComponent()->getChildren())
                 if(auto* b=dynamic_cast<juce::Button*>(d)){
                     if(b->getComponentID()=="audio.io.performance.open")perfOpen=b;
-                    if(b->getButtonText()=="Copy Audio Report")report=b;
+                    if(b->getButtonText()=="Copy Audio Report"&&b->isVisible())report=b;
                 }
         }
         check(perfTab&&perfOpen&&report,"real Audio I/O actions present");
@@ -63,7 +63,13 @@ int runBankProbe(int argc,char** argv){
         save("native-audio-io-1050.png");
         check(closeButton->getBounds()==juce::Rectangle<int>{1007,14,24,24},"Beta.2 wide header close geometry");
         panel.setSize(531,530);
-        check(!perfTab->getBounds().intersects(juce::Rectangle<int>{402,52,114,35}),"compact tab rail does not overlap");
+        std::vector<std::pair<int,int>> compactTabs;
+        for(auto* child:panel.getChildren())if(auto* b=dynamic_cast<juce::Button*>(child);b&&b->getY()==52)
+            compactTabs.emplace_back(b->getX(),b->getRight());
+        std::sort(compactTabs.begin(),compactTabs.end());
+        check(compactTabs.size()==7,"compact rail reserves room for all Audio I/O tabs");
+        for(size_t i=1;i<compactTabs.size();++i)
+            check(compactTabs[i].first>=compactTabs[i-1].second,"compact tab rail does not overlap");
         panel.setSize(744,740);
         juce::var sent;panel.onApply=[&](auto v){sent=std::move(v);};
         applyButton->onClick();
@@ -82,6 +88,32 @@ int runBankProbe(int argc,char** argv){
             for(auto* c:target.getChildren())if(auto* b=self(self,*c,name))return b;
             return nullptr;
         };
+        auto* diagnostics=find(find,panel,"Diagnostics");check(diagnostics,"Diagnostics tab exists");
+        diagnostics->onClick();
+        auto* testMain=find(find,panel,"audio.io.diagnostics.main");
+        auto* refreshHealth=find(find,panel,"audio.io.diagnostics.refresh");
+        auto* mark=find(find,panel,"audio.io.diagnostics.mark");
+        check(testMain&&refreshHealth&&mark&&!testMain->isEnabled()&&!applyButton->isVisible(),
+            "Diagnostics does not inherit device Apply, and tone requires verified readiness");
+        int refreshCalls=0,markCalls=0;
+        panel.onInventory=[&]{++refreshCalls;};panel.onCrackle=[&]{++markCalls;};
+        refreshHealth->onClick();mark->onClick();
+        check(refreshCalls==1&&markCalls==1,"Diagnostics separates readback from explicit crackle marker");
+        auto diagnostic=juce::JSON::parse(R"({"schemaVersion":6,"device":{"epoch":"91"},"nativeAudioMainToneAvailable":true,"nativeAudioMainToneActive":false})");
+        panel.observeDeviceSnapshot(diagnostic);sent=juce::var{};
+        check(testMain->isEnabled(),"verified device can show the actionable MAIN test");
+        testMain->onClick();check(sent.isVoid(),"first test action only shows local confirmation");
+        diagnostic.getProperty("device",{}).getDynamicObject()->setProperty("epoch","92");
+        panel.observeDeviceSnapshot(diagnostic);
+        testMain->onClick();check(sent.isVoid(),"device change cancels the previous tone confirmation");
+        testMain->onClick();check(sent.getProperty("action",{})==juce::var("nativeAudioMainTone")&&
+            sent.getProperty("deviceEpoch",{})==juce::var("92")&&sent.getProperty("start",{})==juce::var(true),
+            "explicit confirmation is bound to the new device");
+        diagnostic.getDynamicObject()->setProperty("nativeAudioMainToneActive",true);
+        panel.observeDeviceSnapshot(diagnostic);
+        testMain->onClick();check(sent.getProperty("start",{})==juce::var(false),"stopping the tone does not require another confirmation");
+        diagnostic.getDynamicObject()->setProperty("nativeAudioMainToneActive",false);
+        panel.observeDeviceSnapshot(diagnostic);save("native-audio-io-diagnostics-744.png");
         panel.acceptInventory(pins);auto* pinTab=find(find,panel,"Hardware Pins");check(pinTab,"Hardware Pins tab exists");
         pinTab->onClick();auto* out0=find(find,panel,"audio.pin.out.0"),*out2=find(find,panel,"audio.pin.out.2");
         check(out0&&out2&&!out2->getBounds().isEmpty()&&out0->getToggleState()&&!out2->getToggleState()&&!applyButton->isEnabled(),
@@ -136,6 +168,22 @@ int runBankProbe(int argc,char** argv){
             check(img.isValid()&&stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(img,stream),"Inputs raster saved");
         };
         saveMatrix();
+        panel.bindInputs(bank);
+        auto* outputs=find(find,panel,"Outputs");check(outputs&&outputs->isVisible(),"verified Audio I/O exposes Outputs beside Inputs");
+        outputs->onClick();
+        check(inputRequest.isVoid()&&!applyButton->isVisible(),"entering Outputs without endpoint readback neither arms nor routes audio");
+        auto* d=state.getProperty("device",{}).getDynamicObject();
+        d->setProperty("enabledOutputs",juce::JSON::parse("[0,1,2,3]"));
+        d->setProperty("outputEndpoints",juce::JSON::parse(
+            R"([{"port":0,"label":"Playback 1","active":true},{"port":1,"label":"Playback 2","active":true},{"port":2,"label":"Playback 3","active":true},{"port":3,"label":"Playback 4","active":true}])"));
+        d->setProperty("outputArmed",false);
+        state.getDynamicObject()->setProperty("physicalMainOutputs",juce::JSON::parse("[0,1]"));
+        state.getDynamicObject()->setProperty("physicalMonitorOutputs",juce::JSON::parse("[]"));
+        state.getDynamicObject()->setProperty("externalOutputs",juce::JSON::parse("[]"));
+        bank.acceptSnapshot(state);panel.observeDeviceSnapshot(state);
+        save("native-audio-io-outputs-744.png");
+        check(inputRequest.isVoid(),"painting assigned MAIN while disarmed does not arm or send a patch");
+
         constexpr std::uint64_t ch=9007199254740993ull;
         check(!bank.commitMatrixInput(ch,0,90,4,25,9)&&!bank.commitMatrixInput(ch,12,91,4,25,9)&&inputRequest.isVoid(),
             "stale replay and non-enabled physical pin rejected");

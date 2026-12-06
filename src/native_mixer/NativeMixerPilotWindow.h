@@ -72,9 +72,9 @@ public:
     }
     void openRouting(){if(isShowing()){closeNavigator();logicalPanel.hide();matrix.open();}}
     void openLogical(){if(isShowing()){closeNavigator();matrix.hide();logicalPanel.open();}}
-    void toggleRoutesNavigator(){
+    void toggleRoutesNavigator(bool keepOpen=false){
         if(!isShowing())return;
-        if(navigator&&navigator->ready()){closeNavigator();return;}
+        if(navigator&&navigator->ready()){if(!keepOpen)closeNavigator();return;}
         auto* owner=getTopLevelComponent();
         if(!owner||!owner->getPeer())return;
         if(!navigator){
@@ -286,6 +286,8 @@ private:
         audioPanel.onInventory=[this]{dispatchAudioIo("nativeAudioIoInventory");};
         audioPanel.onReport=[this]{dispatchAudioIo("copyDiagnosticReport");};
         audioPanel.onPerformance=[this]{dispatchAudioIo("nativeAuxPerformance");};
+        audioPanel.onCrackle=[this]{dispatchAudioIo("diagnosticMark");};
+        audioPanel.onInspect=[this]{audioPanel.hide();selectWorkflow(3);native.toggleRoutesNavigator(true);};
         audioPanel.onApply=[this](juce::var request){if(dispatchFile)dispatchFile(std::move(request));};
         addChildComponent(project);
         project.onChoice=[this](std::optional<ProjectIntent> expected){
@@ -557,7 +559,7 @@ private:
         native.setMixerRibbonVisible(i==0);
         ribbon.setVisible(show&&i!=0);
         if(i!=3){groupConfirm.dismiss();native.closeRouting();}
-        if(i!=5)audioPanel.setVisible(false);
+        if(i!=5)audioPanel.hide();
         refreshStatus();resized();repaint();
         if(enteredPlayer)dispatchAudioIo("nativePlayerRibbonSubscribe");
     }
