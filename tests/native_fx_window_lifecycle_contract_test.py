@@ -36,8 +36,12 @@ class NativeFxWindowLifecycle(unittest.TestCase):
     def test_vendor_editor_initial_size_is_content_owned(self):
         ctor=HOST.split("PluginEditorWindow (const juce::String& title",1)[1].split(
             "void present (bool centreOnMixer",1)[0]
-        self.assertLess(ctor.index("setResizable (editor->isResizable(), false);"),
+        self.assertLess(ctor.index("setResizable (!geq&&editor->isResizable(), false);"),
                         ctor.index("setContentNonOwned (editor, true);"))
+        self.assertIn("auto* geq=svgFaceSizing?dynamic_cast<armix::builtin_fx::GraphicEq31Editor*>(editor):nullptr;",ctor)
+        self.assertIn("}else setContentNonOwned (editor, true);",ctor)
+        self.assertLess(ctor.index("if(!editor->isResizable())"),
+                        ctor.index("setTitleBarButtonsRequired(closeButton|minimiseButton,false);"))
         self.assertIn("centreWithSize(getWidth(),getHeight());",ctor)
         self.assertNotIn("juce::jmax (380",ctor)
         self.assertNotIn("juce::jmax (300",ctor)
@@ -423,8 +427,8 @@ class NativeFxWindowLifecycle(unittest.TestCase):
 
     def test_all_editor_paths_use_one_host(self):
         self.assertEqual(HOST.count("std::make_unique<PluginEditorWindow>"),4)
-        self.assertIn("prepared.processor->getName(),std::move(editor),*this)",HOST)
-        self.assertIn("owner->processor->getName(),std::move(ownedEditor),*this)",HOST)
+        self.assertIn("prepared.processor->getName(),std::move(editor),*this,useNativeFxFaceSizing())",HOST)
+        self.assertEqual(HOST.count("owner->processor->getName(),std::move(ownedEditor),*this,useNativeFxFaceSizing())"),2)
         self.assertIn("processor->getName(), std::move(editor), *this",HOST)
         self.assertNotIn("std::make_unique<AudioSetupWindow>",HOST)
         self.assertNotIn("AudioDeviceSelectorComponent",HOST)

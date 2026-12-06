@@ -3577,6 +3577,35 @@ static void checkFxIdentityPreflight() {
     assert(inspectFxIdentity(vendor.key(),{},0,false,available,find)==Issue::none);
     assert(inspectFxIdentity("C:/FX/Missing.vst3|1|0",{},0,true,available,find)==Issue::externalMismatch);
     assert(lookups==5);
+
+    // Round-trip the real portable codec, not just an in-memory FX name.
+    // A missing FLUX build must retain the rack identity, bypass, graph and
+    // opaque state so the same archive is usable in an available build.
+    auto doc=makeSession();
+    auto rows=doc.roster.channels();
+    for(auto& row:rows)if(row.id.value==1)row.insertCatalogIds.push_back(missing.toStdString());
+    assert(doc.roster.restoreExact(doc.acceptedRevision,rows));
+    BinaryState blob;
+    const unsigned char opaque[]={0x00,0xff,0x45,0x00,0x5a};
+    blob.bytes.append(opaque,sizeof(opaque));
+    blob.sha256=juce::SHA256(blob.bytes).toHexString();
+    doc.inserts.push_back({{1},0,missing,{},blob.sha256,"ArSon Bender FLUX",0,true,"g5c-99003"});
+    juce::TemporaryFile archive(juce::String(".smix"));
+    const auto& file=archive.getFile();
+    assert(NativeMixerSessionStore::writeFile(file,doc,{blob}).isEmpty());
+    const auto original=juce::SHA256(file);
+    MixerSessionDocument opened;
+    std::vector<BinaryState> states;
+    assert(NativeMixerSessionStore::readFile(file,opened,states).isEmpty());
+    assert(opened.inserts.size()==1&&states.size()==1);
+    const auto& fx=opened.inserts.front();
+    assert(fx.channel.value==1&&fx.slot==0&&fx.bypass&&fx.instanceId=="g5c-99003");
+    assert(fx.sha256==blob.sha256&&states.front().bytes==blob.bytes);
+    const auto before=Codec::encode(opened);
+    assert(inspectFxIdentity(fx.catalogId,fx.path,fx.uid,true,available,find)==Issue::builtinUnavailable);
+    assert(inspectFxIdentity(fx.catalogId,fx.path,fx.uid,true,
+                             [&](const auto& id){return id==missing;},find)==Issue::none);
+    assert(lookups==5&&Codec::encode(opened)==before&&juce::SHA256(file)==original);
 }
 
 int main(){
