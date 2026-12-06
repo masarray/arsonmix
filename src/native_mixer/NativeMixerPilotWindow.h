@@ -67,7 +67,7 @@ public:
     void snapshot(const juce::var& s){
         if(!isShowing())return;
         bank.acceptSnapshot(s);
-        if(navigator&&navigator->ready())navigator->panel.accept(bank.navigatorView());
+        refreshNavigator();
         if(onSnapshot)onSnapshot(s);
     }
     void openRouting(){if(isShowing()){closeNavigator();logicalPanel.hide();matrix.open();}}
@@ -78,13 +78,19 @@ public:
         auto* owner=getTopLevelComponent();
         if(!owner||!owner->getPeer())return;
         if(!navigator){
-            navigator=std::make_unique<NativeAuxiliaryWindow<NativeRoutingNavigator>>(*owner,"WIRE Navigator",bank.routingArtwork(),470,266);
+            navigator=std::make_unique<NativeAuxiliaryWindow<NativeRoutingNavigator>>(*owner,"WIRE Navigator",bank.routingArtwork(),470,326);
             navigator->panel.onClose=[this]{closeNavigator();};
             navigator->panel.onMatrix=[this]{openRouting();};
+            navigator->panel.onModeChange=[this]{refreshNavigator();};
+            navigator->panel.onEdit=[this](const auto& scope,auto rev,auto roster,const auto& edge,auto action,auto db){
+                if(!isShowing())return false;
+                const bool accepted=bank.editNavigatorRoute(scope,rev,roster,edge,action,db);
+                refreshNavigator();return accepted;
+            };
             navigator->panel.onJump=[this](const auto& scope,auto id){return isShowing()&&bank.jumpNavigator(scope,id);};
         }
         matrix.hide();logicalPanel.hide();
-        if(navigator->present()){navigator->panel.accept(bank.navigatorView());navigator->panel.focusSearch();}
+        if(navigator->present()){refreshNavigator();navigator->panel.focusSearch();}
     }
     void closeRouting(){closeNavigator();matrix.hide();logicalPanel.hide();}
     void setMixerRibbonVisible(bool enabled){bank.setMixerRibbonVisible(enabled);}
@@ -124,6 +130,7 @@ private:
     NativeRoutingMatrix matrix{bank};
     NativeLogicalIoPanel logicalPanel{bank};
     std::unique_ptr<NativeAuxiliaryWindow<NativeRoutingNavigator>> navigator;
+    void refreshNavigator(){if(navigator&&navigator->ready())navigator->panel.accept(bank.navigatorView(navigator->panel.showingRoutes()));}
     void closeNavigator(){if(navigator)navigator->hide();}
     const juce::File layoutPreferences;
 };

@@ -3,6 +3,10 @@
 #include "MixerHardwareArtwork.h"
 #include "NativePanelLook.h"
 #include <utility>
+#include <cmath>
+#include <optional>
+#include <vector>
+#include <algorithm>
 
 namespace armix::native_mixer {
 struct RoutingNavigatorScope {
@@ -15,9 +19,24 @@ struct RoutingNavigatorRow {
     juce::String name,role,ordinal,bank;
     bool operator==(const RoutingNavigatorRow&)const=default;
 };
+enum class NavigatorRouteEdit { level,tap,power,remove };
+struct NavigatorRouteRow {
+    std::uint64_t edge{},source{},destination{};
+    juce::String from,to,tap;
+    double gain{};
+    bool primary=false,on=false,levelEditable=false,tapEditable=false,powerEditable=false;
+    bool operator==(const NavigatorRouteRow&)const=default;
+    bool sameRoute(const NavigatorRouteRow& r)const{
+        return edge==r.edge&&source==r.source&&destination==r.destination&&primary==r.primary;
+    }
+    double levelDb()const{return gain>0?juce::jlimit(-60.,6.,20.*std::log10(gain)):-60.;}
+};
 struct RoutingNavigatorView {
     RoutingNavigatorScope scope;
     std::vector<RoutingNavigatorRow> rows;
+    std::vector<NavigatorRouteRow> routes;
+    std::uint64_t revision{},roster{};
+    bool ready=false;
     bool operator==(const RoutingNavigatorView&)const=default;
 };
 inline std::vector<std::size_t> filterRoutingNavigator(const RoutingNavigatorView& view,const juce::String& query){
@@ -34,20 +53,50 @@ inline std::vector<std::size_t> filterRoutingNavigator(const RoutingNavigatorVie
     return shown;
 }
 
-// Read-only Find mode in the existing owned-window chrome. Actions are
-// view navigation or open Matrix; no route/PCM command exists in this panel.
+// Find is read-only. In Routes mode the inspector sends explicit requests
+// back to the mixer owner and always paints its accepted readback.
 class NativeRoutingNavigator final:public juce::Component,private juce::TableListBoxModel {
 public:
     static constexpr int auxiliaryTitleHeight=46;
     static constexpr const char* auxiliaryCaptionSubtitle="Find and jump · routing stays unchanged";
     explicit NativeRoutingNavigator(const HardwareArtwork& a):art(a){
         setOpaque(true);setLookAndFeel(&look);
-        addAndMakeVisible(search);addAndMakeVisible(matrix);addAndMakeVisible(table);
+        addAndMakeVisible(search);addAndMakeVisible(matrix);addAndMakeVisible(mode);addAndMakeVisible(table);
+        for(auto* b:{&tap,&power,&remove}){panelSilicone(*b);addChildComponent(*b);}
+        addChildComponent(level);
+        level.setSliderStyle(juce::Slider::LinearHorizontal);
+        level.setRange(-60.,6.,1.);level.setTextBoxStyle(juce::Slider::TextBoxRight,false,70,23);
+        level.setTextValueSuffix(" dB");level.setLookAndFeel(&levelLook);
+        level.setComponentID("routes.level");level.setTitle("Accepted WIRE send level");
+        level.onDragStart=[this]{if(const auto* r=selectedRoute())levelDrag=LevelAnchor{view.scope,view.revision,view.roster,*r};};
+        level.onValueChange=[this]{if(!levelDrag)request(NavigatorRouteEdit::level,level.getValue());};
+        level.onDragEnd=[this]{
+            const auto anchored=std::exchange(levelDrag,std::nullopt);
+            const double db=level.getValue();
+            const auto* r=selectedRoute();
+            if(anchored&&r&&r->sameRoute(anchored->route)&&std::abs(anchored->route.levelDb()-db)>=.01)
+                offer(*anchored,NavigatorRouteEdit::level,db);
+            if(const auto* current=selectedRoute())level.setValue(current->levelDb(),juce::dontSendNotification);
+        };
+        tap.setComponentID("routes.tap");power.setComponentID("routes.power");remove.setComponentID("routes.remove");
+        tap.onClick=[this]{request(NavigatorRouteEdit::tap);};
+        power.onClick=[this]{request(NavigatorRouteEdit::power);};
+        remove.onClick=[this]{
+            const auto* r=selectedRoute();if(!r||!view.ready||!r->tapEditable)return;
+            if(confirmEdge==r->edge){confirmEdge=0;request(NavigatorRouteEdit::remove);}
+            else{confirmEdge=r->edge;syncInspector();}
+        };
+        mode.setComponentID("routes.mode");panelSilicone(mode);
+        mode.onClick=[this]{
+            routesMode=!routesMode;inspected=confirmEdge=0;feedback.clear();
+            mode.setButtonText(routesMode?"Find":"Routes");search.setText({},false);refilter();syncInspector();
+            if(onModeChange)onModeChange();search.grabKeyboardFocus();
+        };
         search.setComponentID("routes.search");search.setTitle("Search mixer channels");
         search.setInputRestrictions(96);
         search.setTextToShowWhenEmpty("Search CH, name, BUS, FX...",juce::Colour(0xffabc0cb));
         search.onTextChange=[this]{feedback.clear();refilter();};
-        search.onReturnKey=[this]{jump(table.getSelectedRow()<0?0:table.getSelectedRow());};
+        search.onReturnKey=[this]{activate(table.getSelectedRow()<0?0:table.getSelectedRow());};
         search.onEscapeKey=[this]{if(onClose)onClose();};
         matrix.setComponentID("routes.matrix");panelSilicone(matrix);
         matrix.onClick=[this]{if(onMatrix)onMatrix();};
@@ -60,17 +109,30 @@ public:
         header.addColumn("Jump",3,65,10,2048);
         setSize(470,220);
     }
-    ~NativeRoutingNavigator()override{table.setModel(nullptr);setLookAndFeel(nullptr);}
+    ~NativeRoutingNavigator()override{table.setModel(nullptr);level.setLookAndFeel(nullptr);setLookAndFeel(nullptr);}
     std::function<bool(const RoutingNavigatorScope&,std::uint64_t)> onJump;
-    std::function<void()> onClose,onMatrix;
+    std::function<void()> onClose,onMatrix,onModeChange;
+    std::function<bool(const RoutingNavigatorScope&,std::uint64_t,std::uint64_t,const NavigatorRouteRow&,NavigatorRouteEdit,double)> onEdit;
+    bool showingRoutes()const noexcept{return routesMode;}
     void accept(RoutingNavigatorView next){
         if(next==view)return;
         const auto selected=rowAt(table.getSelectedRow());
-        const auto keep=selected&&next.scope==view.scope?selected->id:0;
-        view=std::move(next);refilter(keep);
+        const auto selectedEdge=routeAt(table.getSelectedRow());
+        const auto keep=next.scope==view.scope?(selectedEdge?selectedEdge->edge:selected?selected->id:0):0;
+        const auto old=selectedRoute();
+        if(next.scope!=view.scope){inspected=0;feedback.clear();}
+        else if(inspected&&old){
+            const auto current=std::find_if(next.routes.begin(),next.routes.end(),[&](const auto& r){return r.sameRoute(*old);});
+            if(current==next.routes.end()){inspected=0;feedback="Route no longer available";}
+        }
+        if(next.scope!=view.scope||next.revision!=view.revision||next.roster!=view.roster||!next.ready)confirmEdge=0;
+        view=std::move(next);refilter(keep);syncInspector();
     }
     void focusSearch(){search.grabKeyboardFocus();}
-    void reset(){feedback.clear();search.setText({},false);table.deselectAllRows();view={};refilter();}
+    void reset(){
+        feedback.clear();inspected=confirmEdge=0;routesMode=false;mode.setButtonText("Routes");
+        search.setText({},false);table.deselectAllRows();view={};refilter();syncInspector();
+    }
     bool keyPressed(const juce::KeyPress& key)override{
         if(key.getKeyCode()==juce::KeyPress::escapeKey&&onClose){onClose();return true;}
         return false;
@@ -78,8 +140,17 @@ public:
     void resized()override{
         auto r=getLocalBounds().reduced(13,8);
         auto commands=r.removeFromTop(28);matrix.setBounds(commands.removeFromRight(108));
+        commands.removeFromRight(8);mode.setBounds(commands.removeFromRight(90));
         commands.removeFromRight(8);search.setBounds(commands);
-        r.removeFromTop(8);r.removeFromBottom(31);table.setBounds(r);
+        r.removeFromTop(8);r.removeFromBottom(28);
+        if(routesMode){
+            auto bottom=r.removeFromBottom(98);inspectorArea=bottom;
+            bottom.removeFromTop(27);level.setBounds(bottom.removeFromTop(29));
+            auto keys=bottom.removeFromTop(28);
+            tap.setBounds(keys.removeFromLeft(117));keys.removeFromLeft(6);
+            power.setBounds(keys.removeFromLeft(96));keys.removeFromLeft(6);remove.setBounds(keys);
+        }
+        table.setBounds(r);
         auto& h=table.getHeader();h.setColumnWidth(3,68);h.setColumnWidth(2,84);
         h.setColumnWidth(1,std::max(30,table.getWidth()-169));
     }
@@ -88,30 +159,104 @@ public:
         NativePanelLook::lcd(g,table.getBounds().expanded(2).toFloat(),juce::Colour(0xff0d171d),
             juce::Colour(0xff1c272f),juce::Colour(0xff33434d));
         g.setColour(juce::Colour(0xffb8ccd5));g.setFont(juce::FontOptions(11.f));
-        if(visible.empty())g.drawFittedText(search.isEmpty()?"No channels available":"No channels match",
+        if(visible.empty())g.drawFittedText(routesMode?"No matching accepted routes":search.isEmpty()?"No channels available":"No channels match",
             table.getBounds().reduced(8),juce::Justification::centred,1);
-        const auto text=feedback.isNotEmpty()?feedback:juce::String(visible.size())+" matching channels · Enter jumps to bank";
+        if(routesMode){
+            const auto* r=selectedRoute();
+            const auto title=r?r->from+" → "+r->to+(r->primary?" · PRIMARY":" · WIRE"):juce::String("Select an accepted route to inspect");
+            g.drawFittedText(title,inspectorArea.withHeight(27).reduced(2,0),juce::Justification::centredLeft,1);
+            if(r&&r->primary)g.drawFittedText("Primary routing is managed by channel OUT.",
+                inspectorArea.withTrimmedTop(29).withHeight(28),juce::Justification::centredLeft,1);
+        }
+        const auto text=feedback.isNotEmpty()?feedback:routesMode?
+            juce::String(visible.size())+" accepted routes"+(view.ready?"":" · read-only or awaiting readback"):
+            juce::String(visible.size())+" matching channels · Enter jumps to bank";
         g.drawFittedText(text,getLocalBounds().removeFromBottom(31).reduced(13,0),juce::Justification::centredLeft,1);
     }
 private:
     const HardwareArtwork& art;
     NativePanelLook look;
+    class LevelLook final:public NativePanelLook {
+        int getSliderThumbRadius(juce::Slider&)override{return 6;}
+        void drawLinearSlider(juce::Graphics& g,int x,int y,int w,int h,float pos,float,float,
+                              juce::Slider::SliderStyle,juce::Slider& s)override{
+            const float cy=y+h*.5f, left=float(x),right=std::max(left,float(x+w));
+            const float thumb=juce::jlimit(left,right,pos);
+            g.setColour(juce::Colour(0xff435a65));g.fillRoundedRectangle({left,cy-2.f,right-left,4.f},2.f);
+            g.setColour(juce::Colour(s.isEnabled()?0xff83c8d4:0xff5b7782));
+            g.fillRoundedRectangle({left,cy-2.f,thumb-left,4.f},2.f);
+            g.fillEllipse(thumb-5.5f,cy-5.5f,11.f,11.f);
+        }
+    } levelLook;
+    struct LevelAnchor {RoutingNavigatorScope scope;std::uint64_t revision{},roster{};NavigatorRouteRow route;};
+    std::optional<LevelAnchor> levelDrag;
     juce::TextEditor search;
-    juce::TextButton matrix{"Matrix"};
+    juce::TextButton matrix{"Matrix"},mode{"Routes"},tap{"POST"},power{"Send ON"},remove{"Disconnect"};
+    juce::Slider level;
     juce::TableListBox table;
+    juce::Rectangle<int> inspectorArea;
     RoutingNavigatorView view;
     std::vector<std::size_t> visible;
     juce::String feedback;
+    bool routesMode=false;
+    std::uint64_t inspected=0,confirmEdge=0;
+    const NavigatorRouteRow* routeAt(int n)const{
+        return routesMode&&n>=0&&std::size_t(n)<visible.size()?&view.routes[visible[std::size_t(n)]]:nullptr;
+    }
+    const NavigatorRouteRow* selectedRoute()const{
+        if(!routesMode||!inspected)return nullptr;
+        const auto it=std::find_if(view.routes.begin(),view.routes.end(),[&](const auto& row){return row.edge==inspected;});
+        return it==view.routes.end()?nullptr:&*it;
+    }
     const RoutingNavigatorRow* rowAt(int n)const{
-        return n>=0&&std::size_t(n)<visible.size()?&view.rows[visible[std::size_t(n)]]:nullptr;
+        return !routesMode&&n>=0&&std::size_t(n)<visible.size()?&view.rows[visible[std::size_t(n)]]:nullptr;
     }
     void refilter(std::uint64_t keep=0){
-        visible=filterRoutingNavigator(view,search.getText());
+        if(routesMode){
+            const auto q=search.getText().trim();visible.clear();
+            for(std::size_t i=0;i<view.routes.size();++i){
+                const auto& r=view.routes[i];
+                if(q.isEmpty()||(r.from+" "+r.to+(r.primary?" PRIMARY":" WIRE")+" "+juce::String(std::to_string(r.edge))).containsIgnoreCase(q))visible.push_back(i);
+            }
+        }else visible=filterRoutingNavigator(view,search.getText());
         table.updateContent();table.deselectAllRows();
-        if(keep)for(std::size_t i=0;i<visible.size();++i)if(view.rows[visible[i]].id==keep){table.selectRow(int(i));break;}
-        table.repaint();repaint();
+        if(keep)for(std::size_t i=0;i<visible.size();++i){
+            if((routesMode?view.routes[visible[i]].edge:view.rows[visible[i]].id)==keep){table.selectRow(int(i));break;}
+        }
+        resized();table.repaint();repaint();
     }
-    void jump(int n){if(const auto* row=rowAt(n))jumpTarget(view.scope,row->id);}
+    void activate(int n){
+        if(const auto* row=rowAt(n)){jumpTarget(view.scope,row->id);return;}
+        if(const auto* r=routeAt(n))inspect(view.scope,r->edge);
+    }
+    void inspect(const RoutingNavigatorScope& scope,std::uint64_t edge){
+        if(scope!=view.scope||!routesMode)return;
+        inspected=edge;confirmEdge=0;feedback.clear();syncInspector();
+    }
+    void syncInspector(){
+        const auto* r=selectedRoute();
+        const bool send=r&&!r->primary;
+        level.setVisible(send);tap.setVisible(send);power.setVisible(send);remove.setVisible(send);
+        if(send){
+            level.setEnabled(view.ready&&r->levelEditable);
+            if(!level.isMouseButtonDown())level.setValue(r->levelDb(),juce::dontSendNotification);
+            tap.setButtonText(r->tap=="PRE_FADER"?"PRE":"POST");tap.setEnabled(view.ready&&r->tapEditable);
+            power.setButtonText(r->on?"Send ON":"Send OFF");power.setEnabled(view.ready&&r->powerEditable);
+            remove.setButtonText(confirmEdge==r->edge?"Confirm remove":"Disconnect");remove.setEnabled(view.ready&&r->tapEditable);
+        }
+        repaint();
+    }
+    void request(NavigatorRouteEdit action,double db=0.){
+        const auto* r=selectedRoute();
+        if(!r||r->primary||!view.ready||!onEdit)return;
+        if(action==NavigatorRouteEdit::level&&std::abs(r->levelDb()-db)<.01)return;
+        offer(LevelAnchor{view.scope,view.revision,view.roster,*r},action,db);
+    }
+    void offer(const LevelAnchor& a,NavigatorRouteEdit action,double db){
+        if(!onEdit||!onEdit(a.scope,a.revision,a.roster,a.route,action,db))feedback="Route changed or not available · verify readback";
+        else feedback.clear();
+        syncInspector();
+    }
     void jumpTarget(const RoutingNavigatorScope& scope,std::uint64_t target){
         if(!onJump||scope!=view.scope)return;
         const auto it=std::find_if(view.rows.begin(),view.rows.end(),[&](const auto& row){return row.id==target;});
@@ -120,26 +265,29 @@ private:
         feedback=onJump(scope,target)?"Showing "+name+" · routing unchanged":"Channel changed · find it again";
         repaint();
     }
-    void returnKeyPressed(int n)override{jump(n);}
-    void cellDoubleClicked(int n,int column,const juce::MouseEvent&)override{if(column!=3)jump(n);}
+    void returnKeyPressed(int n)override{activate(n);}
+    void cellDoubleClicked(int n,int column,const juce::MouseEvent&)override{if(column!=3)activate(n);}
     int getNumRows()override{return int(visible.size());}
     void paintRowBackground(juce::Graphics& g,int row,int w,int h,bool selected)override{
         g.setColour(juce::Colour(selected?0xff244552:row%2?0xff19262d:0xff122027));g.fillRoundedRectangle(0.f,1.f,float(w),float(h-2),3.f);
     }
     void paintCell(juce::Graphics& g,int n,int column,int w,int h,bool)override{
-        const auto* row=rowAt(n);if(!row||column==3)return;
+        const auto* row=rowAt(n);const auto* route=routeAt(n);if((!row&&!route)||column==3)return;
         g.setColour(juce::Colour(column==1?0xffdce7ed:0xffafc5ce));g.setFont(juce::FontOptions(11.f));
-        g.drawFittedText(column==1?row->ordinal+" · "+row->name+" · "+row->role:row->bank,
+        const auto label=route?(column==1?route->from+" → "+route->to:juce::String(route->primary?"PRIMARY":"WIRE")):
+            column==1?row->ordinal+" · "+row->name+" · "+row->role:row->bank;
+        g.drawFittedText(label,
             {7,0,std::max(0,w-10),h},juce::Justification::centredLeft,1);
     }
     juce::Component* refreshComponentForCell(int n,int column,bool,juce::Component* previous)override{
-        const auto* row=rowAt(n);
-        if(column!=3||!row){delete previous;return nullptr;}
+        const auto* row=rowAt(n);const auto* route=routeAt(n);
+        if(column!=3||(!row&&!route)){delete previous;return nullptr;}
         auto* button=static_cast<juce::TextButton*>(previous);
-        if(!button){button=new juce::TextButton("Jump");panelSilicone(*button);}
-        button->setTitle("Jump to "+row->name);
-        button->onClick=[safe=juce::Component::SafePointer<NativeRoutingNavigator>(this),scope=view.scope,id=row->id]{
-            if(safe)safe->jumpTarget(scope,id);
+        if(!button){button=new juce::TextButton();panelSilicone(*button);}
+        button->setButtonText(route?"Inspect":"Jump");
+        button->setTitle(route?"Inspect "+route->from+" to "+route->to:"Jump to "+row->name);
+        button->onClick=[safe=juce::Component::SafePointer<NativeRoutingNavigator>(this),scope=view.scope,id=route?route->edge:row->id,isRoute=bool(route)]{
+            if(safe&&safe->routesMode==isRoute){if(isRoute)safe->inspect(scope,id);else safe->jumpTarget(scope,id);}
         };
         return button;
     }

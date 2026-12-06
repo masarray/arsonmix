@@ -18,6 +18,7 @@
 #include "MixerBankNavigation.h"
 #include <memory>
 #include <utility>
+#include <unordered_map>
 
 namespace armix::native_mixer {
 enum class WireGesturePhase {begin,move,end,cancel};
@@ -860,9 +861,10 @@ public:
     std::vector<RoutingMatrixRow> routingRows()const{
         return routingMatrixRows(projection,physicalSnapshot,routingReady());
     }
-    RoutingNavigatorView navigatorView()const{
+    RoutingNavigatorView navigatorView(bool withRoutes=false)const{
         RoutingNavigatorView result;
         result.scope={projection.epoch,projection.workspace,projection.logicalToken};
+        if(withRoutes){result.revision=projection.revision;result.roster=projection.roster;result.ready=routingReady();}
         if(!projection.admitted&&!projection.logicalOnly)return result;
         std::size_t ordinal=0,visible=0;
         const auto cap=capacity();
@@ -875,7 +877,46 @@ public:
             if(row.known)
                 result.rows.push_back({row.id,row.name,row.role,"CH"+juce::String(int(ordinal)).paddedLeft('0',2),bank});
         }
+        if(withRoutes){
+            std::unordered_map<std::uint64_t,const ChannelView*> byId;
+            byId.reserve(projection.channels.size());
+            for(const auto& row:projection.channels)if(row.known)byId.emplace(row.id,&row);
+            result.routes.reserve(projection.edges.size());
+            for(const auto& edge:projection.edges){
+                const auto from=byId.find(edge.from),to=byId.find(edge.to);
+                if(!edge.enabled||from==byId.end()||to==byId.end())continue;
+                const auto& owner=*from->second;
+                constexpr auto tapOp="APPLY_WIRE_TRANSACTION";
+                result.routes.push_back({edge.id,edge.from,edge.to,owner.name,to->second->name,edge.tap,
+                    edge.gain,edge.primary,edge.sendEnabled,!edge.primary&&edge.to!=projection.main&&projection.allows(owner,"SET_WIRE_GAIN"),
+                    !edge.primary&&projection.allows(owner,tapOp),!edge.primary&&projection.allows(owner,"SET_SEND_ENABLED")});
+            }
+        }
         return result;
+    }
+    bool editNavigatorRoute(const RoutingNavigatorScope& scope,std::uint64_t revision,std::uint64_t roster,
+                            const NavigatorRouteRow& expected,NavigatorRouteEdit edit,double db){
+        if(!routingReady()||revision!=projection.revision||roster!=projection.roster||
+           scope!=RoutingNavigatorScope{projection.epoch,projection.workspace,projection.logicalToken})return false;
+        const auto e=std::find_if(projection.edges.begin(),projection.edges.end(),[&](const auto& x){
+            return x.enabled&&!x.primary&&x.id==expected.edge&&x.from==expected.source&&x.to==expected.destination;
+        });
+        if(e==projection.edges.end()||expected.primary||e->tap!=expected.tap||
+           e->sendEnabled!=expected.on||std::abs(e->gain-expected.gain)>1.e-7)return false;
+        const auto* owner=projection.find(e->from);if(!owner)return false;
+        if(edit==NavigatorRouteEdit::level){
+            if(!projection.allows(*owner,"SET_WIRE_GAIN")||e->to==projection.main||
+               !std::isfinite(db)||db< -60.||db>6.||std::abs(expected.levelDb()-db)<.01)return false;
+            send(e->from,"SET_WIRE_GAIN",db,e->id);
+        }else if(edit==NavigatorRouteEdit::power){
+            if(!projection.allows(*owner,"SET_SEND_ENABLED"))return false;
+            send(e->from,"SET_SEND_ENABLED",!e->sendEnabled,e->id);
+        }else{
+            if(!projection.allows(*owner,"APPLY_WIRE_TRANSACTION"))return false;
+            if(edit==NavigatorRouteEdit::tap)send(e->from,"WIRE_TAP",e->tap=="PRE_FADER"?"POST_FADER":"PRE_FADER",e->id);
+            else send(e->from,"WIRE_REMOVE",{},e->id);
+        }
+        return true;
     }
     bool jumpNavigator(const RoutingNavigatorScope& expected,std::uint64_t id){
         if(expected!=RoutingNavigatorScope{projection.epoch,projection.workspace,projection.logicalToken}||

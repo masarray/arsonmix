@@ -222,8 +222,8 @@ int runBankProbe(int argc,char** argv){
             NativeMixerBank navBank;
             navBank.setViewportSize(555,1032,0,3);
             navBank.setVisible(true);
-            int edits=0;bool hasSof=false;
-            navBank.onIntent=[&](juce::var){++edits;};
+            int edits=0;bool hasSof=false;juce::var wireRequest;
+            navBank.onIntent=[&](juce::var q){wireRequest=std::move(q);++edits;};
             navBank.onRoutingState=[&](bool,bool,bool sof){hasSof=sof;};
             auto view=juce::JSON::parse(juce::JSON::toString(admitted,true));
             auto* rows=view.getProperty("graph",{}).getProperty("channels",{}).getArray();
@@ -234,6 +234,13 @@ int runBankProbe(int argc,char** argv){
                 if(id==26)extra.getDynamicObject()->setProperty("role","GROUP");
                 rows->add(std::move(extra));
             }
+            auto* ops=view.getProperty("graph",{}).getProperty("capabilities",{}).getProperty("supportedOps",{}).getArray();
+            ops->add("SET_SEND_ENABLED");
+            auto* edges=view.getProperty("graph",{}).getProperty("edges",{}).getArray();
+            auto primary=juce::JSON::parse(juce::JSON::toString(edges->getReference(0),true));
+            primary.getDynamicObject()->setProperty("edgeId","9223372036854775809");
+            primary.getDynamicObject()->setProperty("to","18446744073709551615");
+            primary.getDynamicObject()->setProperty("primaryOutput",true);edges->add(primary);
             navBank.acceptSnapshot(view);
             auto model=navBank.navigatorView();
             check(model.rows.size()==9&&model.rows.back().id==26&&model.rows.back().bank=="Bank 3",
@@ -266,6 +273,72 @@ int runBankProbe(int argc,char** argv){
             if(file.existsAsFile())file.deleteFile();
             juce::FileOutputStream stream(file);
             check(art.isValid()&&stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(art,stream),"native Routes panel renders");
+            routes.setSize(470,280);
+            routes.onModeChange=[&]{routes.accept(navBank.navigatorView(routes.showingRoutes()));};
+            routes.onEdit=[&](const auto& scope,auto rev,auto roster,const auto& row,auto action,auto db){
+                const auto ok=navBank.editNavigatorRoute(scope,rev,roster,row,action,db);
+                routes.accept(navBank.navigatorView(true));return ok;
+            };
+            auto* mode=dynamic_cast<juce::TextButton*>(routes.findChildWithID("routes.mode"));
+            auto* gain=dynamic_cast<juce::Slider*>(routes.findChildWithID("routes.level"));
+            auto* power=dynamic_cast<juce::TextButton*>(routes.findChildWithID("routes.power"));
+            auto* tap=dynamic_cast<juce::TextButton*>(routes.findChildWithID("routes.tap"));
+            auto* disconnect=dynamic_cast<juce::TextButton*>(routes.findChildWithID("routes.remove"));
+            check(mode&&gain&&power&&tap&&disconnect,"native inspector has concrete widgets");
+            mode->onClick();
+            auto accepted=navBank.navigatorView(true);
+            check(accepted.routes.size()==2&&accepted.routes.front().edge==9223372036854775808ull&&accepted.routes.back().primary,
+                  "accepted send and primary remain distinct by EdgeId");
+            search->setText("PRIMARY",false);search->onTextChange();search->onReturnKey();
+            check(!gain->isVisible()&&!power->isVisible()&&!disconnect->isVisible()&&edits==0,"PRIMARY inspector is read-only");
+            search->setText("WIRE",false);search->onTextChange();search->onReturnKey();
+            check(gain->isVisible()&&power->isEnabled()&&power->getButtonText()=="Send ON","WIRE shows accepted state");
+            gain->onDragStart();gain->setValue(-11.,juce::sendNotificationSync);
+            check(edits==0,"gain drag does not dispatch before release");
+            view.getProperty("graph",{}).getDynamicObject()->setProperty("revision","26");
+            view.getProperty("mixerSession",{}).getDynamicObject()->setProperty("routeRevision","26");
+            navBank.acceptSnapshot(view);routes.accept(navBank.navigatorView(true));gain->onDragEnd();
+            check(edits==0,"drag cannot retarget after its observed revision changes");
+            power->onClick();tap->onClick();
+            check(edits==1&&wireRequest.getProperty("operation",{})==juce::var("SET_SEND_ENABLED")&&
+                  wireRequest.getProperty("payload",{}).getProperty("edgeId",{})==juce::var("9223372036854775808")&&
+                  !power->isEnabled()&&power->getButtonText()=="Send ON","one pending edit holds accepted ON face");
+            auto ack=juce::JSON::parse(R"({"status":"ACCEPTED","deviceEpoch":"91","graphRevision":"26","rosterRevision":"9"})");
+            ack.getDynamicObject()->setProperty("requestId",wireRequest.getProperty("requestId",{}));
+            check(navBank.acceptAck(ack),"edge ACK is correlated");
+            edges->getReference(0).getDynamicObject()->setProperty("sendEnabled",false);
+            navBank.acceptSnapshot(view);routes.accept(navBank.navigatorView(true));
+            check(power->isEnabled()&&power->getButtonText()=="Send OFF","accepted send state is painted only after readback");
+            tap->onClick();
+            check(edits==2&&wireRequest.getProperty("payload",{}).getProperty("changes",{})[0].getProperty("tap",{})==juce::var("PRE_FADER")&&
+                tap->getButtonText()=="POST","tap sends its canonical value while retaining accepted POST face");
+            ack.getDynamicObject()->setProperty("requestId",wireRequest.getProperty("requestId",{}));
+            ack.getDynamicObject()->setProperty("graphRevision","27");
+            check(navBank.acceptAck(ack),"tap receipt belongs to the pending edge");
+            view.getProperty("graph",{}).getDynamicObject()->setProperty("revision","27");
+            view.getProperty("mixerSession",{}).getDynamicObject()->setProperty("routeRevision","27");
+            edges->getReference(0).getDynamicObject()->setProperty("tap","PRE_FADER");
+            navBank.acceptSnapshot(view);routes.accept(navBank.navigatorView(true));
+            check(tap->isEnabled()&&tap->getButtonText()=="PRE","only readback moves the tap face");
+            gain->onDragStart();gain->setValue(-11.,juce::sendNotificationSync);gain->onDragEnd();
+            check(edits==3&&wireRequest.getProperty("operation",{})==juce::var("SET_WIRE_GAIN")&&
+                std::abs(double(wireRequest.getProperty("payload",{}).getProperty("gainLinear",{}))-std::pow(10.,-11./20.))<.0001,
+                "level release submits canonical linear gain exactly once");
+            ack.getDynamicObject()->setProperty("requestId",wireRequest.getProperty("requestId",{}));
+            check(navBank.acceptAck(ack),"level receipt correlated");
+            edges->getReference(0).getDynamicObject()->setProperty("gainLinear",std::pow(10.,-11./20.));
+            navBank.acceptSnapshot(view);routes.accept(navBank.navigatorView(true));
+            check(std::abs(gain->getValue()+11.)<.01,"accepted gain updates the level");
+            disconnect->onClick();check(edits==3&&disconnect->getButtonText()=="Confirm remove","first Disconnect is confirmation only");
+            disconnect->onClick();
+            check(edits==4&&wireRequest.getProperty("payload",{}).getProperty("changes",{})[0].getProperty("op",{})==juce::var("REMOVE"),
+                  "confirmed removal uses canonical WIRE topology operation");
+            const auto inspector=routes.createComponentSnapshot(routes.getLocalBounds(),true,1.f);
+            const auto imageFile=file.getSiblingFile("routing-navigator-inspector-accepted-fixture.png");
+            if(imageFile.existsAsFile())imageFile.deleteFile();
+            juce::FileOutputStream inspectorStream(imageFile);
+            check(inspector.isValid()&&inspectorStream.openedOk()&&juce::PNGImageFormat().writeImageToStream(inspector,inspectorStream),"native inspector renders its pending state");
+
         }
         const auto selectTab=[&](const juce::String& label){
             for(auto* c:host.getChildren())
