@@ -95,8 +95,9 @@ public:
         if(!isBeingEdited()&&drag&&(key.getKeyCode()==juce::KeyPress::upKey||key.getKeyCode()==juce::KeyPress::downKey)){
             if(start)start();drag(key.getKeyCode()==juce::KeyPress::upKey?1.:-1.,key.getModifiers().isShiftDown());if(end)end();return true;
         }
-        return juce::Label::keyPressed(key);
+        return juce::Component::keyPressed(key);
     }
+    void paint(juce::Graphics& g) override {juce::Label::paint(g);if(hasKeyboardFocus(false)&&!isBeingEdited()){g.setColour(colour(0x9caeb6));g.drawRoundedRectangle(getLocalBounds().toFloat().reduced(1),3.f,1.f);}}
     void mouseDown(const juce::MouseEvent& e) override {dy_=0;moving_=false;juce::Label::mouseDown(e);}
     void mouseDrag(const juce::MouseEvent& e) override {
         if(!drag||isBeingEdited())return;
@@ -410,11 +411,13 @@ private:
             finishMatch("No signal","Insufficient program signal; output trim unchanged");return;
         }
         if(matchPeak_>=1.){finishMatch("Check clip","Output already clipped; correct gain before matching");return;}
-        const double delta=std::clamp(std::min(10.*std::log10(matchIn_/matchOut_),-1.-multiband::levelDb(matchPeak_)),-12.,6.);
-        auto s=p_.requested();s.outputDb=std::clamp(s.outputDb+delta,-24.,24.);
+        const double wanted=10.*std::log10(matchIn_/matchOut_);
+        const double delta=std::clamp(std::min(wanted,-1.-multiband::levelDb(matchPeak_)),-12.,6.);
+        auto s=p_.requested();const double previous=s.outputDb;s.outputDb=std::clamp(previous+delta,-24.,24.);
+        const bool limited=std::abs((s.outputDb-previous)-wanted)>.25;
         // One explicit, undoable trim transaction; no continuous gain chasing and no DSP state duplication.
         matchActive_=false;
-        if(apply(s))finishMatch("Matched","Output trim updated from measured RMS with bounded correction and measured peak headroom; click to measure again");
+        if(apply(s))finishMatch(limited?"Limited":"Matched",limited?"Output trim adjusted within correction/headroom limits; full RMS match was not possible":"Output trim updated from measured RMS; click to measure again");
         else finishMatch("Gain Match","Output trim request rejected; unchanged");
     }
     void trimEdit(std::size_t i,double v){auto s=p_.requested();(i?s.outputDb:s.inputDb)=std::clamp(v,-24.,24.);apply(s);}
