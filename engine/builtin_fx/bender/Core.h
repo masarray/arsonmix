@@ -214,8 +214,23 @@ class Core final {
     void rebuild(float period,float targetHz) noexcept {
         // Capture the most recent complete source cycle, phase-aligned at the wrap.
         if(seen_<unsigned(period+3))return;
+        // A raw one-period cut is not generally periodic: the end of a
+        // moving vowel can differ from its beginning. Match the seam to
+        // the adjacent real source period over the last quarter cycle.
+        // Both endpoints converge to the same source-time position with
+        // zero window slope. No output delay, extra ring, or random signal.
+        const bool overlap=seen_>=unsigned(1.25f*period+4)
+            &&1.25f*period+4<float(H);
         float sourceEnergy=0;
-        for(int i=0;i<N;++i){const float x=past(period*(1-float(i)/N));capture_[i]=x;sourceEnergy+=x*x;}
+        for(int i=0;i<N;++i){
+            const float p=float(i)/N, delay=period*(1-p);
+            float x=past(delay);
+            if(overlap&&p>.75f){
+                const float w=fadeWeight((p-.75f)*4.f);
+                x=step(x,past(delay+period),w);
+            }
+            capture_[i]=x;sourceEnergy+=x*x;
+        }
         // Bounded cyclic phase alignment before envelope transformation. This
         // prevents two adjacent models with different origins from cancelling.
         int offset=0;
@@ -223,7 +238,17 @@ class Core final {
             auto score=[this](int shift){float sum=0;for(int i=0;i<N;i+=4)sum+=sourceCycle_[i]*capture_[(i+shift)&(N-1)];return sum;};
             float best=score(0);
             for(int j=-32;j<=32;j+=4){float q=score(j);if(q>best){best=q;offset=j;}}
-            const int base=offset;for(int j=base-3;j<=base+3;++j){float q=score(j);if(q>best){best=q;offset=j;}}
+            // The local +/-1/8-cycle search is cheap for normal tracking.
+            // Reacquisition and rapid F0 motion can move the waveform
+            // origin farther. Only then search the full bounded cycle.
+            float aa=0,bb=0;
+            for(int i=0;i<N;i+=4){aa+=sourceCycle_[i]*sourceCycle_[i];bb+=capture_[i]*capture_[i];}
+            if(best<.85f*std::sqrt(aa*bb+1e-20f)){
+                for(int j=-N/2;j<N/2;j+=8){
+                    const float q=score(j);if(q>best){best=q;offset=j;}
+                }
+            }
+            const int base=offset;for(int j=base-7;j<=base+7;++j){float q=score(j);if(q>best){best=q;offset=j;}}
         }
         for(int i=0;i<N;++i){sourceCycle_[i]=capture_[(i+offset)&(N-1)];spectrum_[i]=C(sourceCycle_[i],0);}
         cycleEnergy_=sourceEnergy/N;

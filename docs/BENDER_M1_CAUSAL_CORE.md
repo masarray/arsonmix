@@ -256,3 +256,31 @@ coverage, consonant transients and level-matched blind listening.
 A full wet pitch-only output must not add independent synthetic noise.
 Reference comparison is perceptual/functional, not a claim about
 Waves' proprietary implementation.
+
+
+## Waveform continuity and repeatable perceptual comparison
+
+The single-period waveform cut previously could join mismatched endpoints;
+the existing local +/-1/8 period alignment also had no recovery for larger
+phase-origin changes. Candidate: smooth quarter-cycle overlap with the
+adjacent real source period when bounded history supports it, plus a
+confidence-triggered bounded full-cycle alignment fallback. Preserve source
+residual, pitch/formant controls and state; no added ring, worker or FIFO.
+The public reference remains Waves Vocal Bender's monophonic pitch/formant
+processing (https://www.waves.com/plugins/vocal-bender) and the published
+pitch-synchronous waveform literature
+(https://www.fon.hum.uva.nl/praat/manual/overlap-add.html,
+https://doi.org/10.3390/app6110368). This does not claim their proprietary
+implementation is known.
+
+The scoped lane now exports a listening pack for two pinned, hash-verified
+LibriSpeech-derived clips (CC BY 4.0) with dry, prior FLUX and candidate
+renders for pitch-only, formant-only, moderate and octave combined shifts,
+and neutral. Metrics include voiced coverage, target hits, pitch error,
+peak/RMS and envelope correlation. Missing input pitch remains visible;
+these proxies are not a listening score. Run locally with
+`python tests/bender_audition.py --out audition --input my-vocal.wav`
+(g++, numpy, scipy, ffmpeg). The corpus step is advisory to core CI;
+an unavailable corpus is not an acoustic PASS. Listen to the actual WAVs
+and render the same dry source through licensed Waves before asserting
+perceptual parity. Preserve approved Figma V3.4 and WebView mixer.

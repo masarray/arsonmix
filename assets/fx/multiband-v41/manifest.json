@@ -1,0 +1,48 @@
+{
+  "design": "https://www.figma.com/design/XpndIYUiNu8O58r7e5i4PQ?node-id=41-1213",
+  "logical": [
+    1040,
+    560
+  ],
+  "assets": [
+    {
+      "file": "chassis.png",
+      "figmaImageHash": "dea0a9ba1603bbdb180f5666886d28f9d87cd266",
+      "dimensions": [
+        256,
+        128
+      ],
+      "source": "original image fill",
+      "blob": "e797347bb34825a33226fc257ac65e4e92893bce"
+    },
+    {
+      "file": "fader.png",
+      "figmaImageHash": "f0070ed6719cffbb838b496cfc8385f6c332c4b7",
+      "dimensions": [
+        36,
+        77
+      ],
+      "logical": [
+        18,
+        38
+      ],
+      "source": "original image fill",
+      "blob": "69f1d35097a8c438ee9fcc705fc06955d0027307"
+    },
+    {
+      "file": "thumb.png",
+      "figmaNode": "18:531",
+      "figmaImageHash": "37bda458768708940d6cd4a8c8e96d9554b728bd",
+      "dimensions": [
+        78,
+        78
+      ],
+      "logicalRender": [
+        26,
+        26
+      ],
+      "source": "isolated Figma component PNG export at 3x, original exceeded transfer limit",
+      "blob": "076a3c013b58074ea2560ab8588f1786e9558a9a"
+    }
+  ]
+}

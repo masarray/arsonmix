@@ -5,6 +5,8 @@ on:
       - 'engine/builtin_fx/bender/**'
       - 'tests/bender_m1_test.cpp'
       - 'tests/bender_native_core_test.cpp'
+      - 'tests/bender_audition.py'
+      - 'tests/bender_m1c_diagnostics.py'
       - '.github/workflows/bender-acoustic.yml'
   workflow_dispatch:
 permissions:
@@ -12,7 +14,7 @@ permissions:
 jobs:
   acoustic:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -26,3 +28,17 @@ jobs:
         run: /tmp/bender_m1
       - name: Canonical native state and render contracts
         run: /tmp/bender_native
+      - name: Real speech A/B render (advisory; no licensed reference)
+        id: audition
+        continue-on-error: true
+        run: |
+          python -c "import numpy, scipy" || python -m pip install --disable-pip-version-check numpy==2.2.6 scipy==1.15.3
+          python tests/bender_audition.py --out /tmp/flux-audition
+      - name: Upload exact-source listening pack
+        if: steps.audition.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: FLUX-Acoustic-AB-${{ github.event.pull_request.head.sha || github.sha }}
+          path: /tmp/flux-audition/
+          retention-days: 14
+          if-no-files-found: error
