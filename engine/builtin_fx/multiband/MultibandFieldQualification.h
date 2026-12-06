@@ -8,13 +8,14 @@ namespace armix::builtin_fx::multiband::qualification {
 inline void require(bool ok,const char* msg){if(!ok)throw std::runtime_error(msg);}
 // Message thread, private offline FIELD qualification. Same compiled processor,
 // editor and retained graph as the product; no device, WebView or Show startup.
-inline int run(const juce::File& output,const juce::String& source) {
+inline int run(const juce::File& output,const juce::String& source,std::unique_ptr<juce::AudioProcessor> owner) {
     if(!output.createDirectory().wasOk())return 2;
     const auto report=output.getChildFile("report.txt");
     if(!report.replaceWithText("RUNNING "+source+"\n"))return 2;
     try {
-        auto owner=std::make_unique<MultibandProcessor>();auto& p=*owner;
-        p.prepareToPlay(48000,128);require(p.isReady()&&p.getLatencySamples()==0,"prepare");
+        auto* prepared=dynamic_cast<MultibandProcessor*>(owner.get());
+        require(prepared&&prepared->isReady()&&prepared->getLatencySamples()==0,"actual native registry factory prepare");
+        auto& p=*prepared;
         armix::mixer::LiveChannelFxGraph::FxInstance slot(std::move(owner),MultibandProcessor::catalogIdentity,"Multiband Dynamics",128);
         require(slot.nativeControl&&slot.continuousBypassProcessing,"retained graph");
         auto destroy=[&](juce::AudioProcessorEditor* ptr){if(ptr){p.editorBeingDeleted(ptr);delete ptr;}};
@@ -28,6 +29,7 @@ inline int run(const juce::File& output,const juce::String& source) {
         };
         auto click=[&](const juce::String& id){auto* b=dynamic_cast<juce::Button*>(find(id));require(b&&b->isVisible()&&b->isEnabled()&&bool(b->onClick),"visible button");b->onClick();};
         auto slider=[&](const juce::String& id,double v){auto* s=dynamic_cast<juce::Slider*>(find(id));require(s&&s->isVisible(),"visible slider");s->setValue(v,juce::sendNotificationSync);};
+        auto number=[&](const juce::String& id,const juce::String& value){auto* n=dynamic_cast<juce::Label*>(find(id));require(n&&n->isVisible()&&bool(n->onTextChange),"visible numeric edit");n->setText(value,juce::dontSendNotification);n->onTextChange();};
         auto screenshot=[&](const char* name){
             editor->refreshForQualification();
             const auto image=editor->createComponentSnapshot(editor->getLocalBounds(),true,1.f);
@@ -82,6 +84,60 @@ inline int run(const juce::File& output,const juce::String& source) {
         juce::MemoryBlock saved;p.getStateInformation(saved);require(saved.getSize()==StateCodec::bytes,"accepted state serialization");
         Settings restored;require(StateCodec::decode(saved.getData(),saved.getSize(),48000.,restored)&&restored==p.accepted(),"state roundtrip");
         require(!p.restoreUnpublishedState(saved.getData(),int(saved.getSize())),"sealed state restore guard");
+        // Exercise all six real selected-band sliders plus input/output and
+        // typed crossover, mix, expert values and A/B (no synthetic click ACK).
+        for(int i=0;i<6;++i)slider("multiband.slider."+juce::String(i),.42);
+        slider("multiband.trim.0",.55);slider("multiband.trim.1",.45);
+        number("multiband.cross.0","150");number("multiband.mix","85%");
+        settle();require(std::abs(p.accepted().mix-.85)<.0001&&p.accepted().crossover[0]==150.,"numeric mapping");
+        const auto numeric=p.accepted();number("multiband.mix","invalid");settle();require(p.accepted()==numeric,"invalid numeric input unchanged");
+        click("multiband.expert");number("multiband.knee","9 dB");number("multiband.stereoLink","75%");settle();
+        require(p.accepted().band[2].compressor.knee==9.&&p.accepted().band[2].stereoLink==.75,"expert controls");
+        click("multiband.expert");const auto beforeAB=p.accepted();click("multiband.ab");settle();click("multiband.ab");settle();
+        require(p.accepted()==beforeAB,"A/B roundtrip");
+        click("multiband.preset.next");settle();require(p.accepted().band[0].compressor.ratio>1.,"preset next");
+        click("multiband.preset.prev");settle();require(p.accepted().band[0].compressor.ratio==1.,"preset previous");
+        click("multiband.reset");settle();
+        // Audition files are generated exclusively OFFLINE by this smoke command.
+        // Original four-second musical surrogate, same input and sample timeline;
+        // never presented as a recorded-music listening result.
+        Settings program;for(auto& b:program.band){b.compressor.threshold=-30.;b.compressor.ratio=3.;b.compressor.range=-12.;b.compressor.attackMs=15.;b.compressor.releaseMs=120.;}
+        require(p.submit(program),"program settings");settle();
+        constexpr int count=192000;
+        auto makeWave=[&](const char* name){
+            const auto file=output.getChildFile(name);file.deleteFile();
+            auto out=std::make_unique<juce::FileOutputStream>(file);
+            require(out->openedOk(),"audition WAV open");
+            require(out->write("RIFF",4)&&out->writeInt(36+count*4)&&out->write("WAVEfmt ",8)&&out->writeInt(16)&&out->writeShort(1)&&out->writeShort(2)&&out->writeInt(48000)&&out->writeInt(192000)&&out->writeShort(4)&&out->writeShort(16)&&out->write("data",4)&&out->writeInt(count*4),"audition WAV header");
+            return out;
+        };
+        auto dry=makeWave("audition-dry.wav"),wet=makeWave("audition-wet.wav");
+        auto pcm16=[](float x){return static_cast<short>(std::lround(std::clamp(x,-1.f,1.f)*32767.f));};
+        double inEnergy=0.,outEnergy=0.,peak=0.;
+        for(int base=0;base<count;base+=128){
+            for(int i=0;i<128;++i){
+                const double time=double(base+i)/48000.,beat=std::fmod(time,.5),step=std::floor(time*2.);
+                const double env=std::min({1.,time*20.,(4.-time)*20.});
+                const double bass=.27*std::sin(2.*pi*55.*time)*(.35+.65*std::exp(-beat*5.));
+                const double chord=.095*(std::sin(2.*pi*220.*time)+std::sin(2.*pi*277.183*time)+std::sin(2.*pi*329.628*time))*(.45+.55*std::exp(-beat*4.));
+                const double note=step<4?440.:523.251;
+                const double melody=.11*(std::sin(2.*pi*note*time)+.22*std::sin(4.*pi*note*time))*std::min(1.,beat*80.)*std::exp(-beat*3.);
+                const double transient=.08*std::sin(2.*pi*3100.*time)*std::min(1.,beat*600.)*std::exp(-beat*36.);
+                l[i]=float(env*(bass+chord+melody+transient));r[i]=float(env*(bass+.75*chord+.84*melody-transient*.65));
+                inEnergy+=double(l[i])*l[i]+double(r[i])*r[i];
+                require(dry->writeShort(pcm16(l[i]))&&dry->writeShort(pcm16(r[i])),"write dry audition");
+            }
+            slot.render(l.data(),r.data(),128,false);
+            require(!slot.processFaulted(),"audition graph");
+            for(int i=0;i<128;++i){require(std::isfinite(l[i])&&std::isfinite(r[i]),"audition finite");
+                peak=std::max({peak,std::abs(double(l[i])),std::abs(double(r[i]))});
+                outEnergy+=double(l[i])*l[i]+double(r[i])*r[i];
+                require(wet->writeShort(pcm16(l[i]))&&wet->writeShort(pcm16(r[i])),"write wet audition");}
+            p.serviceControl();
+        }
+        dry.reset();wet.reset();require(peak<1.&&outEnergy>0.&&outEnergy<inEnergy,"musical surrogate bounded active compression");
+        const auto audition=juce::String("Synthetic program 4 s; RMS delta ")+juce::String(10.*std::log10(outEnergy/inEnergy),2)+" dB; wet peak "+juce::String(20.*std::log10(peak),2)+" dBFS. Subjective listening not performed.\n";
+        require(output.getChildFile("audition.txt").replaceWithText(audition),"audition receipt");
         owned.reset();require(!p.getActiveEditor(),"editor deletion");
         owned.reset(p.createEditorAndMakeActive());editor=dynamic_cast<MultibandV41Editor*>(owned.get());
         require(editor&&editor->assetsValid(),"editor reopen");
