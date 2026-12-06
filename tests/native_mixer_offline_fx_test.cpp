@@ -173,5 +173,26 @@ int main(){
     gate.observe(next,30);check(gate.pending.has_value(),"old M face stays until ST installed");
     next.channels[0].stereo=true;gate.observe(next,31);
     check(!gate.pending&&gate.status=="Accepted","format is confirmed by matching live graph");
+    GlobalFxIntent allFx;
+    live.globalFxBypassed=false;
+    check(!allFx.begin(saved,32).isObject(),"global FX is not a logical edit");
+    auto ab=allFx.begin(live,32);
+    check(ab.getProperty("action",{})==juce::var("routingGlobalFxBypass")&&
+          ab.getProperty("deviceEpoch",{})==juce::var("77")&&
+          ab.getProperty("revision",{})==juce::var("5")&&ab.getProperty("value",{})==juce::var(true)&&
+          ab.getProperty("channelId",{}).isVoid(),"A/B command uses the exact admitted graph, no individual FX target");
+    check(!allFx.begin(live,33).isObject(),"duplicate pending A/B is coalesced at the control");
+    reply->setProperty("requestId","another");
+    reply->setProperty("ok",true);reply->setProperty("bypassed",true);
+    check(!allFx.acceptAck(result),"ignore a different A/B request");
+    reply->setProperty("requestId",ab.getProperty("requestId",{}));
+    check(allFx.acceptAck(result)&&allFx.pending&&allFx.pending->acked,"correlated A/B ACK arms accepted readback");
+    allFx.observe(live,34);check(allFx.pending.has_value(),"A/B ACK does not invent installed gate");
+    auto observed=live;observed.globalFxBypassed=true;
+    allFx.observe(observed,35);check(!allFx.pending,"live A/B settles after matching graph readback");
+    ab=allFx.begin(observed,36);
+    check(ab.getProperty("value",{})==juce::var(false),"restore reads actual gate; no slot settings changed");
+    observed.epoch++;
+    allFx.observe(observed,37);check(!allFx.pending,"A/B is invalidated on hardware epoch change");
     std::cout<<"Native offline FX document intent/readback pass\n";
 }

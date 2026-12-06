@@ -12762,6 +12762,14 @@ private:
             // Admission remains closed while hardware Apply owns the graph.
             if(action=="routingFxEditor"||action=="logicalVendorFxEditor")
                 emitRoutingFxEditorReceipt(args,false,true,"FX editor unavailable: Audio I/O is applying");
+            else if(action=="routingGlobalFxBypass"){
+                juce::var ack(new juce::DynamicObject());
+                auto* reply=ack.getDynamicObject();
+                reply->setProperty("requestId",args.getProperty("requestId",{}));
+                reply->setProperty("ok",false);
+                reply->setProperty("error","Audio configuration is finishing");
+                publishPhysicalPatchAck("arMixGlobalFxAck",ack);
+            }
             else if(action=="retainedFxOfflineOpen")
                 emitRetainedFxOfflineAck(args.getProperty("requestId",{}),
                     "Audio configuration is finishing. Retry when ready.");
@@ -13176,13 +13184,12 @@ private:
                 browser_.emitEventIfBrowserIsVisible(
                     "arMixRoutingFxRackAck",juce::var(ack.release()));
             }
-            if(action=="routingGlobalFxBypass" && browser_.loaded) {
+            if(action=="routingGlobalFxBypass") {
                 auto ack=std::make_unique<juce::DynamicObject>();
                 ack->setProperty("requestId",args.getProperty("requestId",{}));
                 ack->setProperty("ok",false);
                 ack->setProperty("error",reason);
-                browser_.emitEventIfBrowserIsVisible(
-                    "arMixGlobalFxAck",juce::var(ack.release()));
+                publishPhysicalPatchAck("arMixGlobalFxAck",juce::var(ack.release()));
             }
             if(action=="routingNativeFxRackBypass" ||
                action=="routingNativeFxInsertBypass") {
@@ -14916,8 +14923,7 @@ private:
             ack->setProperty("bypassed",engine_.globalFxBypassed());
             ack->setProperty("error",applied?juce::String():
                 "Global FX requires a current accepted physical PCM epoch/revision");
-            if(browser_.loaded)browser_.emitEventIfBrowserIsVisible(
-                "arMixGlobalFxAck",juce::var(ack.release()));
+            publishPhysicalPatchAck("arMixGlobalFxAck",juce::var(ack.release()));
             if(applied) {
                 synchronizeOpenImmerSIBPower();
                 diagnostics_.record("GLOBAL_FX_AB",

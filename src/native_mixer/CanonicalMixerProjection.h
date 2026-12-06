@@ -702,6 +702,39 @@ public:
     }
     void invalidate(){pending.reset();status.clear();}
 };
+// A/B is one additive hardware gate; no per-insert write or synthetic PCM.
+class GlobalFxIntent {
+public:
+    struct Pending {std::uint64_t epoch,workspace,revision;juce::String id;bool bypassed,acked;double started;};
+    std::optional<Pending> pending;
+    static bool supports(const MixerProjection& p){return p.liveRosterVerified&&p.globalFxBypassed.has_value();}
+    juce::var begin(const MixerProjection& p,double now){
+        if(pending||!supports(p))return {};
+        const auto id="global-fx-"+juce::Uuid().toDashedString();
+        const bool bypassed=!*p.globalFxBypassed;
+        juce::var request(new juce::DynamicObject());
+        auto* obj=request.getDynamicObject();
+        obj->setProperty("action","routingGlobalFxBypass");obj->setProperty("requestId",id);
+        obj->setProperty("deviceEpoch",decimalText(p.epoch));obj->setProperty("revision",decimalText(p.revision));
+        obj->setProperty("value",bypassed);
+        pending=Pending{p.epoch,p.workspace,p.revision,id,bypassed,false,now};return request;
+    }
+    bool acceptAck(const juce::var& result){
+        if(!pending||result.getProperty("requestId",{})!=juce::var(pending->id))return false;
+        if(pending->acked)return true;
+        if(result.getProperty("ok",{})!=juce::var(true)||result.getProperty("bypassed",{})!=juce::var(pending->bypassed))
+            pending.reset();
+        else pending->acked=true;
+        return true;
+    }
+    void observe(const MixerProjection& p,double now){
+        if(!pending)return;
+        if(!supports(p)||p.epoch!=pending->epoch||p.workspace!=pending->workspace||
+           p.revision!=pending->revision||now-pending->started>8000||
+           (pending->acked&&p.globalFxBypassed==pending->bypassed))pending.reset();
+    }
+    void invalidate(){pending.reset();}
+};
 class FxEditorIntent {
 public:
     struct Pending {std::uint64_t epoch,workspace,channel;std::size_t slot;juce::String request,instance,logicalToken,catalog;double started;};

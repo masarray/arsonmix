@@ -276,10 +276,12 @@ int runBankProbe(int argc,char** argv){
         auto* fxPickerRibbon=findButton("Add FX for channel");
         check(tab&&open&&matrixButton&&mixerTab&&rackTab&&fxPickerRibbon,"canonical workflow labels");
         auto* filter=findButton("All");
-        auto* add=findButton("+ Audio");
-        check(filter&&add,"frame 06 filter and + Audio supplied by the real ribbon");
-        check(filter->getBounds()==juce::Rectangle<int>(334,7,92,25)&&
-              add->getBounds()==juce::Rectangle<int>(434,6,62,27),"frame 06 compact control geometry");
+        auto* add=findButton("+ Audio Track");
+        auto* global=findButton("FX");
+        check(filter&&add&&global,"desktop filter, + Audio Track and global FX are real ribbon controls");
+        check(global->getBounds()==juce::Rectangle<int>(330,6,54,28)&&
+              filter->getBounds()==juce::Rectangle<int>(392,7,92,25)&&
+              add->getBounds()==juce::Rectangle<int>(492,6,82,27),"desktop global FX sits between strip view and channel filter");
         check(mixerTab->getToggleState()&&filter->isVisible()&&!open->isVisible()&&!matrixButton->isVisible(),"default native Mixer workflow only");
         tab->onClick();
         check(tab->getToggleState()&&open->isVisible()&&!filter->isVisible()&&!matrixButton->isVisible()&&!mixerTab->getToggleState()

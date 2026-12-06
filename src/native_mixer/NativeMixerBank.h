@@ -510,6 +510,14 @@ public:
         }
         for(auto* b:{&bankSelect,&filter})b->getProperties().set("armixDropdown",true);
         filter.setTitle("Filter channel types");filter.onClick=[this]{showFilterMenu();};
+        globalPower.setTitle("Global FX A/B");
+        globalPower.setTooltip("Bypass or restore all effects without changing individual FX switches");
+        globalPower.setToggleable(true);globalPower.setClickingTogglesState(false);
+        globalPower.onClick=[this]{
+            if(!onIntent||now()-lastSnapshot>2500)return;
+            const auto request=globalFxIntent.begin(projection,now());
+            if(request.isObject()){syncGlobalFx();auto callback=onIntent;callback(request);}
+        };
         prev.setTitle("Previous channel bank");next.setTitle("Next channel bank");
         bankSelect.setTitle("Mixer bank");
         prev.onClick=[this]{selectBank(stepBank(page,bankCount(normalCount(),capacity()),-1));};
@@ -548,7 +556,7 @@ public:
     std::function<juce::var(const juce::var&)> readNamedPresets;
     void acceptSnapshot(const juce::var& s){
         auto p=MixerProjection::read(s);
-        if(!p){busPatch.invalidate();logicalIo.invalidate();physical.invalidate();physicalSnapshot=juce::var{};cancelWireDraft();projection={};dismissFxPicker();gate.invalidate();rackGate.invalidate();fileGate.invalidate();editor.invalidate();queue.clear();freshReceipt=rackFreshReceipt=false;selection=sof=selectedEdge=0;layoutDirty=true;rebind();return;}
+        if(!p){busPatch.invalidate();logicalIo.invalidate();physical.invalidate();physicalSnapshot=juce::var{};cancelWireDraft();projection={};dismissFxPicker();gate.invalidate();rackGate.invalidate();fileGate.invalidate();editor.invalidate();globalFxIntent.invalidate();queue.clear();freshReceipt=rackFreshReceipt=false;selection=sof=selectedEdge=0;layoutDirty=true;rebind();return;}
         freshReceipt=rackFreshReceipt=false;lastSnapshot=now();
         physicalSnapshot=s;physical.observe(*p,s,lastSnapshot);busPatch.observe(*p,s,lastSnapshot);logicalIo.observe(*p,s,lastSnapshot);
         if(activeWire&&(activeWire->context.epoch!=p->epoch||activeWire->context.workspace!=p->workspace||activeWire->context.roster!=p->roster||activeWire->context.revision!=p->revision||!p->admitted))cancelWireDraft();
@@ -559,7 +567,7 @@ public:
         const auto pending=gate.pending;
         const auto removed=pending&&pending->op=="WIRE_REMOVE"?layer.visualFor(pending->edge):std::nullopt;
         if(projection.epoch!=p->epoch||projection.workspace!=p->workspace||(selection&&!p->find(selection))){selection=0;page=0;sof=0;selectedEdge=0;layoutDirty=true;queue.clear();}
-        gate.observe(*p,now());rackGate.observe(*p,now());fileGate.observe(*p);editor.observe(*p,now());
+        gate.observe(*p,now());rackGate.observe(*p,now());fileGate.observe(*p);editor.observe(*p,now());globalFxIntent.observe(*p,now());
         const bool completed=pending&&!gate.pending&&gate.status=="Accepted";
         projection=std::move(*p);
         if(selectedEdge&&!std::any_of(projection.edges.begin(),projection.edges.end(),[&](const auto& e){return e.id==selectedEdge&&!e.primary;})){selectedEdge=0;sof=0;}
@@ -571,6 +579,7 @@ public:
         drainScalar();
     }
     bool acceptAck(const juce::var& a){
+        if(globalFxIntent.acceptAck(a)){syncGlobalFx();return true;}
         if(busPatch.acceptAck(a)){repaint(0,0,getWidth(),commandHeight);return true;}
         if(logicalIo.acceptAck(a)){repaint(0,0,getWidth(),commandHeight);return true;}
         if(physical.acceptAck(a)){repaint(0,0,getWidth(),commandHeight);return true;}
@@ -702,7 +711,10 @@ public:
         bankSelect.setBounds(49,7,107,25);
         next.setBounds(164,6,28,28);
         gain.setBounds(203,8,49,24);fx.setBounds(254,8,68,24);
-        filter.setBounds(334,7,92,25);addAudio.setBounds(434,6,62,27);
+        // Native Desktop includes the real global A/B action between
+        // strip view and channel filter; common command groups stay in place.
+        globalPower.setBounds(330,6,54,28);
+        filter.setBounds(392,7,92,25);addAudio.setBounds(492,6,82,27);
         motion.retarget(targetLayout(),now(),false);stopTimer();rebind();
     }
     void paint(juce::Graphics& g)override{
@@ -742,7 +754,7 @@ public:
             g.drawText("No admitted channels. Open Compatibility Tools for Audio I/O or session recovery.",message.removeFromTop(24),juce::Justification::centredLeft,true);
         }
         g.setColour(juce::Colour(0xffc5d5df));g.setFont(juce::FontOptions(11.f));
-        if(mixerRibbonVisible&&getWidth()>=596){
+        if(mixerRibbonVisible&&getWidth()>=674){
             auto badge=bar.removeFromRight(100).reduced(10,0);
             g.setColour(juce::Colour(sof?0xffd8b981:0xffa8c3d0));
             g.fillRect(badge.removeFromLeft(13).withSizeKeepingCentre(13,13));
@@ -762,10 +774,10 @@ public:
         g.drawFittedText(fileGate.status.isNotEmpty()?fileGate.status:hostStatus.isNotEmpty()?hostStatus+"  |  "+detail:detail,
             footer.withTrimmedRight(13),juce::Justification::centredLeft,1,.85f);
     }
-    void visibilityChanged()override{if(!isShowing()){dismissFxPicker();cancelWireDraft();stopTimer();gate.invalidate();rackGate.invalidate();fileGate.invalidate();editor.invalidate();queue.clear();freshReceipt=rackFreshReceipt=false;}}
+    void visibilityChanged()override{if(!isShowing()){dismissFxPicker();cancelWireDraft();stopTimer();gate.invalidate();rackGate.invalidate();fileGate.invalidate();editor.invalidate();globalFxIntent.invalidate();queue.clear();freshReceipt=rackFreshReceipt=false;}}
 private:
     NativePanelLook panelLook;
-    HardwareArtwork art;MixerProjection projection;juce::var physicalSnapshot;PhysicalPatchIntent physical;PhysicalBusIntent busPatch;LogicalIoIntent logicalIo;MixerIntentGate gate,rackGate;FxRackFileIntent fileGate;FxEditorIntent editor;
+    HardwareArtwork art;MixerProjection projection;juce::var physicalSnapshot;PhysicalPatchIntent physical;PhysicalBusIntent busPatch;GlobalFxIntent globalFxIntent;LogicalIoIntent logicalIo;MixerIntentGate gate,rackGate;FxRackFileIntent fileGate;FxEditorIntent editor;
     juce::Component::SafePointer<juce::CallOutBox> fxPicker;
     void dismissFxPicker(){if(fxPicker)fxPicker->dismiss();fxPicker=nullptr;}ScalarGestureQueue queue;
     static constexpr int commandHeight=workflowRibbonHeight;
@@ -820,8 +832,13 @@ private:
     };
     RibbonCommand prev{"<",RibbonCommand::Glyph::back},bankSelect{"CH",RibbonCommand::Glyph::disclosure},
         next{">",RibbonCommand::Glyph::forward},filter{"All",RibbonCommand::Glyph::disclosure};
-    juce::TextButton fx{"FX RACK"},gain{"GAIN"},addAudio{"+ Audio"};
-    std::array<juce::TextButton*,7> mixerCommands(){return {&prev,&bankSelect,&next,&gain,&fx,&filter,&addAudio};}
+    juce::TextButton fx{"FX RACK"},gain{"GAIN"},globalPower{"FX"},addAudio{"+ Audio Track"};
+    std::array<juce::TextButton*,8> mixerCommands(){return {&prev,&bankSelect,&next,&gain,&fx,&globalPower,&filter,&addAudio};}
+    void syncGlobalFx(){
+        globalPower.setEnabled(bool(onIntent)&&GlobalFxIntent::supports(projection)&&!globalFxIntent.pending);
+        if(!globalFxIntent.pending)
+            globalPower.setToggleState(projection.globalFxBypassed==false,juce::dontSendNotification);
+    }
     enum class ChannelFilter { all=0,audio,bus,fx,solo };
     ChannelFilter channelFilter=ChannelFilter::all;
     static constexpr std::array<const char*,5> filterLabels{"All","Audio","Buses","FX Returns","Solo"};
@@ -1254,7 +1271,7 @@ private:
         const auto label=bankLabel(bankRange(page,count,cap));
         if(bankSelect.getButtonText()!=label)bankSelect.setButtonText(label);
         bankSelect.setEnabled(several);
-        addAudio.setEnabled(trackReady()&&rackReady());
+        addAudio.setEnabled(trackReady()&&rackReady());syncGlobalFx();
         panelTab(fx,fold.view==ProcessingView::effects);panelTab(gain,fold.view==ProcessingView::gain);
         applyLayout(motion.at(now()));
         const auto statusKey=juce::String(projection.admitted?"admitted":projection.logicalOnly?"offline":"unadmitted")+"|"+gate.status+"|"+rackGate.status+"|"+editor.status+"|"+fileGate.status+"|"+physical.status;
