@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-#include "../engine/builtin_fx/multiband/MultibandCore.h"
+#include "../engine/builtin_fx/multiband/MultibandBinding.h"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -79,5 +79,21 @@ int main(){
         moving.process(l.data(),r.data(),256);
         for(std::size_t i=0;i<256;++i)check(std::isfinite(l[i])&&std::abs(l[i])<3.,"bounded crossover transition");
     }
-    std::cout<<"multiband core PASS\n";
+    Binding bind;auto settings=neutral(rate);
+    check(bind.prepare(settings,rate,17),"binding prepare");
+    settings.band[0].makeupDb=3.;
+    check(!bind.submit(settings,16,2),"wrong generation");
+    check(bind.submit(settings,17,2),"queue validated transaction");
+    check(bind.acceptedRevision()==1&&bind.acceptedSettings().band[0].makeupDb==0.,"no optimistic accepted state");
+    std::fill(l.begin(),l.end(),.125f);r=l;bind.process(l.data(),r.data(),2048);
+    Binding::Ack ack;check(bind.pollAck(ack)&&ack.applied&&ack.revision==2,"audio ACK");
+    check(bind.acceptedRevision()==2&&bind.acceptedSettings().band[0].makeupDb==3.,"actual accepted readback");
+    Binding::Snapshot snap;check(bind.pollMeter(snap)&&snap.generation==17&&snap.meter.revision==2&&snap.meter.samplePosition==2048,"coherent generation/revision/PCM snapshot");
+    check(!bind.submit(settings,17,2),"stale control revision");
+    for(std::uint64_t j=3;j<11;++j)check(bind.submit(settings,17,j),"bounded queue capacity");
+    check(!bind.submit(settings,17,11),"bounded backpressure");
+    for(unsigned i=0;i<8;++i)bind.process(l.data(),r.data(),256);
+    for(std::uint64_t j=3;j<11;++j)check(bind.pollAck(ack)&&ack.applied&&ack.revision==j,"ordered completions");
+    check(bind.quiescent(),"drained controls");
+    std::cout<<"multiband core and binding PASS\n";
 }

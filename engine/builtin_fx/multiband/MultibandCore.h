@@ -31,7 +31,8 @@ struct Meter {
     std::array<std::array<double,2>,bands> detectorPeak{},compressorGr{},limiterGr{},maxCompressorGr{};
     std::array<bool,2> inputClip{},outputClip{};
     std::uint64_t revision=0,samplePosition=0;
-    double rate=0.;
+    double rate=0.,fxWet=1.,fxMix=1.;
+    std::array<double,bands> bandWet{};
     bool bypass=false;
 };
 inline double dbGain(double db) noexcept {return std::pow(10.,db*.05);}
@@ -114,7 +115,7 @@ struct Dynamics {
         const double slow=std::clamp(-gr/12.,0.,1.);
         const double p=wanted<gr?t.attack:(adaptive?t.release+slow*(t.slowRelease-t.release):t.release);
         gr=zap(wanted+p*(gr-wanted));
-        gain.aim(dbGain(gr),q);
+        gain.aim(gr==0.?1.:dbGain(gr),q);
         peak=0.;
     }
 };
@@ -244,6 +245,8 @@ public:
             meter_.maxCompressorGr[b][c]=std::min(meter_.maxCompressorGr[b][c],levelDb(minimumGain[b][c]));
         }
         meter_.revision=p_.revision_;meter_.samplePosition+=n;meter_.bypass=p_.settings_.bypass;
+        meter_.fxWet=bypassWet_.v;meter_.fxMix=mix_.v;
+        for(std::size_t b=0;b<bands;++b)meter_.bandWet[b]=bandWet_[b].v;
     }
     const Meter& meter() const noexcept {return meter_;}
     const Settings& settings() const noexcept {return p_.settings_;}
@@ -251,6 +254,10 @@ private:
     using StereoDynamics=std::array<std::array<detail::Dynamics,2>,2>;
     void updateStage(StereoDynamics& d,std::size_t j,const Stage& s,Detector detector,
                      double link,bool adaptive,const detail::Timing& timing) noexcept {
+        if(!s.enabled){
+            for(auto& ch:d)ch[j].update(-240.,s,timing,adaptive,p_.quantum_);
+            return;
+        }
         const double a=levelDb(d[0][j].detect(detector)),b=levelDb(d[1][j].detect(detector));
         const double mx=std::max(a,b);
         d[0][j].update(a+link*(mx-a),s,timing,adaptive,p_.quantum_);
