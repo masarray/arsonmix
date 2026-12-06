@@ -340,15 +340,16 @@ NATIVE_EVENT_HOOKS += (
 
 
 
+# Native catalogue wording is an exact reversible edit, never a Pages patch.
+NATIVE_EVENT_HOOKS += (
+    ('<option value="hidden">Hidden</option>', '<option value="hidden">Removed VST3</option>'),
+    ("(p.hidden?'Show':'Hide')", "(p.hidden?'Restore to list':'Remove from list')"),
+)
+
 def native_html(approved: str | None = None) -> str:
     original = accepted_pages_html() if approved is None else approved
     newline = "\r\n" if "\r\n" in original else "\n"
     html = original.replace("\r\n", "\n")
-    # Label the native catalogue action by its saved effect, not a DOM-only hide.
-    html = html.replace('<option value="hidden">Hidden</option>',
-                        '<option value="hidden">Removed VST3</option>', 1)
-    html = html.replace('(p.hidden?\'Show\':\'Hide\')', '(p.hidden?\'Restore to list\':\'Remove from list\')', 1)
-    html = html.replace('title="Hide or show effect"', 'title="Remove or restore VST3 listing"')
     if html.count("</body>") != 1 or ADAPTER_MARKER in html:
         raise ValueError("Approved Pages must have exactly one body and no prior native injection")
     for raw_before, raw_after in NATIVE_EVENT_HOOKS:

@@ -32,13 +32,24 @@ public:
     bool ready()const noexcept{return isVisible();}
     void hide(){if(!isVisible())return;if(beforeHide)beforeHide();setVisible(false);panel.reset();if(onHidden)onHidden();}
     void closeButtonPressed()override{hide();}
+    void paintOverChildren(juce::Graphics& g) override {
+        juce::DocumentWindow::paintOverChildren(g);
+        if constexpr(requires { Panel::paintPrismWindowEdge(g,getLocalBounds()); })
+            Panel::paintPrismWindowEdge(g,getLocalBounds());
+    }
 protected:
     int getDesktopWindowStyleFlags()const override{return juce::DocumentWindow::getDesktopWindowStyleFlags()&~juce::ComponentPeer::windowAppearsOnTaskbar;}
 private:
     class CaptionLook final:public armix::ui::FloatingCaptionLookAndFeel{
+        void drawResizableFrame(juce::Graphics& g,int w,int h,const juce::BorderSize<int>& border) override{
+            if constexpr(!requires {Panel::paintPrismWindowEdge(g,juce::Rectangle<int>{});})
+                armix::ui::FloatingCaptionLookAndFeel::drawResizableFrame(g,w,h,border);
+        }
         void drawDocumentWindowTitleBar(juce::DocumentWindow& window,juce::Graphics& g,int w,int h,
             int titleX,int titleW,const juce::Image* icon,bool left)override{
-            if constexpr(requires {Panel::auxiliaryCaptionSubtitle;}){
+            if constexpr(requires {Panel::paintPrismCaption(g,window.getName(),w,h);}){
+                Panel::paintPrismCaption(g,window.getName(),w,h);
+            }else if constexpr(requires {Panel::auxiliaryCaptionSubtitle;}){
                 juce::ColourGradient face(juce::Colour(0xff404a52),0,0,
                     juce::Colour(0xff151c22),0,float(h),false);
                 face.addColour(.27,juce::Colour(0xff303941));

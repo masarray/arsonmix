@@ -1,11 +1,27 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "NativeAuxiliaryPanels.h"
+#include "PlayerPrismArtwork.h"
 #include <map>
 namespace armix::native_mixer {
 // Accepted PlayerStateProjection is the sole library/transport model.
 // Large track collections use a virtualized list, not per-song components.
 class NativePlayerPanel final:public juce::Component,private juce::ListBoxModel{
+    class PrismLook final:public NativePanelLook {
+        void drawLinearSlider(juce::Graphics& g,int x,int y,int w,int h,float sliderPos,
+            float,float,juce::Slider::SliderStyle style,juce::Slider& slider) override {
+            if(style!=juce::Slider::LinearHorizontal)return;
+            const float centre=float(y)+float(h)*.5f;
+            const float start=float(x)+4.f,end=juce::jmax(start,float(x+w)-4.f);
+            const float knob=juce::jlimit(start,end,sliderPos);
+            g.setColour(juce::Colour(0xff55656b));
+            g.fillRoundedRectangle({start,centre-1.f,end-start,2.f},1.f);
+            g.setColour(juce::Colour(slider.isEnabled()?0xff8acdb9:0xff718a85));
+            g.fillRoundedRectangle({start,centre-1.f,knob-start,2.f},1.f);
+            prism::disc(g,{knob-5.f,centre-5.f,10.f,10.f},slider.isEnabled(),
+                slider.isMouseOver()||slider.hasKeyboardFocus(false),slider.isMouseButtonDown(),false);
+        }
+    };
     class OpticalKey final:public juce::TextButton{
     public:
         OpticalKey(const char* label,const char* svg,int length,int designSize):
@@ -21,20 +37,10 @@ class NativePlayerPanel final:public juce::Component,private juce::ListBoxModel{
         void paintButton(juce::Graphics& g,bool hover,bool down)override{
             const auto b=getLocalBounds().toFloat().reduced(1.f);
             if(b.isEmpty())return;
-            auto opacity=isEnabled()?1.f:.70f;
-            const bool hot=getToggleState()||hover||hasKeyboardFocus(false);
-            auto upper=juce::Colour(hot?0xff437379:0xff344f58);
-            auto lower=juce::Colour(hot?0xff21444c:0xff182a33);
-            if(down)lower=juce::Colour(0xff336871);
-            juce::ColourGradient face(upper,0,b.getY(),lower,0,b.getBottom(),false);
-            face.addColour(.38,juce::Colour(hot?0xff28454d:0xff223640));
-            g.setGradientFill(face);g.fillEllipse(b);
-            g.setColour(juce::Colour(0xff8eb7c0).withAlpha(hot?.7f:.36f));g.drawEllipse(b,.8f);
-            const auto gloss=b.withSizeKeepingCentre(b.getWidth()*.7f,b.getHeight()*.27f).translated(0,-b.getHeight()*.22f);
-            g.setGradientFill(juce::ColourGradient(juce::Colour(0x45d0e5eb),0,gloss.getY(),
-                juce::Colour(0x00d0e5eb),0,gloss.getBottom(),false));
-            g.fillEllipse(gloss);
-            const auto target=b.withSizeKeepingCentre(float(size),float(size));
+            const auto opacity=isEnabled()?1.f:.56f;
+            const auto d=prism::disc(g,b,isEnabled(),hover||hasKeyboardFocus(false),down,pausedFace||getToggleState());
+            const float glyphSize=juce::jmin(d.getWidth()*.53f,float(size)*1.38f);
+            const auto target=d.withSizeKeepingCentre(glyphSize,glyphSize);
             if(pausedFace){
                 g.setColour(juce::Colour(0xffe5f7f7).withAlpha(opacity));
                 g.fillRoundedRectangle(target.withSizeKeepingCentre(3,14).translated(-3,0),1);
@@ -89,7 +95,16 @@ class NativePlayerPanel final:public juce::Component,private juce::ListBoxModel{
     };
 
 public:
-    static constexpr int opticalWindowWidth=410,opticalWindowHeight=804,opticalTitleHeight=44;
+    static constexpr int opticalWindowWidth=452,opticalWindowHeight=804,opticalTitleHeight=44;
+    static void paintPrismWindowEdge(juce::Graphics& g,juce::Rectangle<int> r){prism::bezel(g,r.toFloat());}
+    static void paintPrismCaption(juce::Graphics& g,const juce::String& title,int w,int h){
+        prism::surface(g,juce::Rectangle<float>(0,0,float(w),float(h)));
+        const auto face=prism::disc(g,{16.f,13.f,20.f,20.f},true,false,false,false);
+        juce::Path glyph;glyph.addTriangle(face.getCentreX()-1.8f,face.getCentreY()-3.6f,
+            face.getCentreX()+4.f,face.getCentreY(),face.getCentreX()-1.8f,face.getCentreY()+3.6f);
+        g.setColour(juce::Colour(0xffdcefeb));g.fillPath(glyph);g.setFont(juce::FontOptions(14.f,juce::Font::bold));
+        g.drawFittedText(title,{44,0,juce::jmax(0,w-108),h},juce::Justification::centredLeft,1,.85f);
+    }
     explicit NativePlayerPanel(const HardwareArtwork&){
         setLookAndFeel(&look);setOpaque(true);
         const std::array<juce::Button*,19> controls{&pause,&add,&folder,&output,&tracksTab,&queueTab,&catalogueTab,&edit,&setApply,&keyMinus,&keyPlus,&tempoMinus,&tempoPlus,&pitchReset,&cueIn,&cueOut,&cueGo,&cueClear,&autoNext};
@@ -158,9 +173,12 @@ public:
     void resized()override{
         const int center=getWidth()/2;
         const int transportY=y(245);
-        previous.setBounds(center-111,transportY-15,30,30);stop.setBounds(center-63,transportY-15,30,30);
-        play.setBounds(center-21,transportY-21,42,42);next.setBounds(center+33,transportY-15,30,30);
-        loop.setBounds(center+81,transportY-15,30,30);
+        const int diameter=juce::jlimit(32,54,getHeight()/13);
+        const int pitch=juce::jlimit(40,78,(getWidth()-diameter-52)/4);
+        const std::array<juce::Button*,5> lenses{&previous,&stop,&play,&next,&loop};
+        for(int i=0;i<int(lenses.size());++i)
+            lenses[std::size_t(i)]->setBounds(center+(i-2)*pitch-diameter/2,
+                transportY-diameter/2,diameter,diameter);
         seek.setBounds(59,y(194),std::max(0,getWidth()-118),getHeight()<700?12:20);
         auto key=band(280,344).reduced(8,6);
         auto left=key.removeFromLeft(key.getWidth()/2),right=key;
@@ -188,12 +206,7 @@ public:
         list.setBounds(13,collection+134,getWidth()-26,std::max(0,getHeight()-collection-151));
     }
     void paint(juce::Graphics& g)override{
-        const auto bounds=getLocalBounds().toFloat();
-        juce::ColourGradient glass(juce::Colour(0xff34424b),0,0,
-            juce::Colour(0xff1a252a),0,bounds.getBottom(),false);
-        glass.addColour(.36,juce::Colour(0xff2b383f));
-        glass.addColour(.63,juce::Colour(0xff1f2f37));
-        g.setGradientFill(glass);g.fillAll();
+        prism::surface(g,getLocalBounds().toFloat());
         const auto t=transport();
         const auto duration=double(t.getProperty("durationSeconds",0)),position=double(t.getProperty("currentSeconds",0));
         const int coverY=y(22);
@@ -250,7 +263,7 @@ public:
               10,juce::Colour(0xffefd09b));
     }
 private:
-    NativePanelLook look;juce::ListBox list;
+    PrismLook look;juce::ListBox list;
     OpticalKey previous{"Previous",NativeMixerArtworkBinary::player_optical_prev_svg,NativeMixerArtworkBinary::player_optical_prev_svgSize,15},
         stop{"Stop",NativeMixerArtworkBinary::player_optical_stop_svg,NativeMixerArtworkBinary::player_optical_stop_svgSize,12},
         play{"Play",NativeMixerArtworkBinary::player_optical_play_svg,NativeMixerArtworkBinary::player_optical_play_svgSize,19},

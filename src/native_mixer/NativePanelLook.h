@@ -6,7 +6,7 @@
 namespace armix::native_mixer {
 // Compact panel chrome. Original hardware-key and fader PNGs remain
 // owned by HardwareArtwork; this look only styles ordinary utility controls.
-class NativePanelLook final:public NativeSvgMenuLook {
+class NativePanelLook:public NativeSvgMenuLook {
 public:
     NativePanelLook(){
         setColour(juce::TextButton::buttonColourId,juce::Colour(0xff303c41));

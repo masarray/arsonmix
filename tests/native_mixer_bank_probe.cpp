@@ -122,6 +122,12 @@ int runBankProbe(int argc,char** argv){
         NativePlayerPanel player(artwork);player.setSize(410,760);
         player.receive("arMixPlayerState",juce::JSON::parse(R"JSON({"schema":"arsonmix.player.v1","selected":0,"activeSetlist":0,"tracks":[{"id":0,"title":"Fixture"}],"transport":{"state":"STOPPED","durationSeconds":120,"currentSeconds":2,"volumePercent":50}})JSON"));
         const auto playerFace=player.createComponentSnapshot(player.getLocalBounds());
+        juce::Image bezel(juce::Image::ARGB,452,684,true);
+        juce::Graphics prismGlass(bezel);NativePlayerPanel::paintPrismWindowEdge(prismGlass,bezel.getBounds());
+        check(bezel.getPixelAt(226,340).getAlpha()==0,"Player crystal edge does not shade the controls or content");
+        check(bezel.getPixelAt(226,680).getAlpha()>bezel.getPixelAt(226,661).getAlpha(),
+              "Player lower lip has visible directional refraction");
+
         check(playerFace.isValid(),"native Player raster");
         check(playerFace.getPixelAt(4,70).getBlue()>playerFace.getPixelAt(4,600).getBlue()+10,
               "Player optics retain a lit upper plane and darker collection, not utility metal");
@@ -130,7 +136,7 @@ int runBankProbe(int argc,char** argv){
             return nullptr;
         };
         auto* playButton=button("Play");auto* controls=button("Playback controls");
-        check(playButton&&controls&&playButton->getBounds()==juce::Rectangle<int>(184,224,42,42),
+        check(playButton&&controls&&playButton->getBounds()==juce::Rectangle<int>(178,218,54,54),
               "Figma optical play button placement");
         std::vector<juce::String> playerRequests;player.dispatch=[&](const auto& v){playerRequests.push_back(v.getProperty("action",{}).toString());};
         playButton->onClick();
@@ -371,9 +377,9 @@ int runBankProbe(int argc,char** argv){
         auto* add=findButton("+ Audio Track");
         auto* global=findButton("FX");
         check(filter&&add&&global,"desktop filter, + Audio Track and global FX are real ribbon controls");
-        check(global->getBounds()==juce::Rectangle<int>(328,6,52,28)&&
-              filter->getBounds()==juce::Rectangle<int>(456,7,90,25)&&
-              add->getBounds()==juce::Rectangle<int>(552,6,89,27),"desktop global FX sits between strip view and channel filter");
+        check(global->getBounds()==juce::Rectangle<int>(359,5,62,28)&&
+              filter->getBounds()==juce::Rectangle<int>(513,5,96,28)&&
+              add->getBounds()==juce::Rectangle<int>(617,5,110,28),"desktop global FX sits between strip view and channel filter");
         check(mixerTab->getToggleState()&&filter->isVisible()&&!open->isVisible()&&!matrixButton->isVisible(),"default native Mixer workflow only");
         tab->onClick();
         check(tab->getToggleState()&&open->isVisible()&&!filter->isVisible()&&!matrixButton->isVisible()&&!mixerTab->getToggleState()
