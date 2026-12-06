@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "../engine/builtin_fx/dynamic_eq/DynamicEqViewModel.h"
+#include "../engine/builtin_fx/dynamic_eq/DynamicEqResponse.h"
+#include <chrono>
 #include <array>
 #include <atomic>
 #include <cstdio>
@@ -43,6 +45,127 @@ static double tone(Core& c,double freq,double amp=0.1,double scFreq=0.) {
         }
     }
     return 10.*std::log10(wet/dry);
+}
+// M2: compare frozen-time complex graph response with actual PCM, and
+// verify center gain against an independent analog bell reference.
+static void responseQualification(){
+    Core c;
+    double worst=0.;
+    for(double rate:{44100.,48000.,96000.,192000.}){
+        for(auto shape:{Shape::bell,Shape::lowShelf,Shape::highShelf,Shape::highPass,Shape::lowPass,Shape::notch}){
+            CHECK(c.prepare(rate));
+            Band b;b.enabled=true;b.shape=shape;b.frequency=2000.;b.gain=6.;b.q=.70710678;
+            apply(c,0,b);
+            for(double f:{500.,1000.,3000.,6000.,12000.}){
+                const double pcm=tone(c,f);
+                const double err=std::abs(pcm-responseDb(c.snapshot(),f));
+                worst=std::max(worst,err);CHECK(err<.12);
+            }
+            if(shape==Shape::bell)CHECK(std::abs(tone(c,2000.)-6.)<.08);
+            if(shape==Shape::lowShelf||shape==Shape::highShelf)
+                CHECK(std::abs(tone(c,2000.)-3.)<.08);
+        }
+    }
+    // Two opposite gain bands at the same center cancel at center.
+    CHECK(c.prepare(48000.));Band b;b.enabled=true;b.gain=12.;apply(c,0,b);
+    b.gain=-12.;apply(c,1,b);CHECK(std::abs(tone(c,1000.))<.03);
+    CHECK(std::abs(responseDb(c.snapshot(),1000.))<.03);
+    std::printf("M2 frozen-response max PCM error: %.4f dB\n",worst);
+}
+static void dynamicsQualification(){
+    Core c;CHECK(c.prepare(48000.));
+    Band b;b.enabled=b.dynamicsEnabled=true;b.frequency=40.;b.q=1.;
+    b.range=-12.;b.threshold=-18.;b.attackMs=.1;b.releaseMs=5.;apply(c,0,b);
+    std::array<float,16> l{},r{};
+    double minDb=100.,maxDb=-100.,fundRe=0.,fundIm=0.,thirdRe=0.,thirdIm=0.;
+    for(unsigned block=0;block<3000;++block){
+        for(unsigned j=0;j<l.size();++j){
+            const double t=2.*pi*40.*(block*l.size()+j)/48000.;
+            l[j]=static_cast<float>(.2*std::sin(t));r[j]=-l[j];
+        }
+        c.processStereo(l.data(),r.data(),l.size());
+        if(block>=1500){
+            const auto db=c.snapshot().bands[0].dynamicDb;
+            minDb=std::min(minDb,db);maxDb=std::max(maxDb,db);
+            for(unsigned j=0;j<l.size();++j){
+                const double t=2.*pi*40.*(block*l.size()+j)/48000.;
+                CHECK(std::abs(l[j]+r[j])<1.e-6f);
+                fundRe+=l[j]*std::cos(t);fundIm+=l[j]*std::sin(t);
+                thirdRe+=l[j]*std::cos(3.*t);thirdIm+=l[j]*std::sin(3.*t);
+            }
+        }
+    }
+    const double ripple=maxDb-minDb;
+    const double harmonic=20.*std::log10(std::hypot(thirdRe,thirdIm)/std::hypot(fundRe,fundIm));
+    std::printf("M2 40 Hz fast dynamics: ripple %.4f dB, H3 %.2f dBc\n",ripple,harmonic);
+    CHECK(ripple<.8);CHECK(harmonic< -30.);
+    // Step external detector independently of program PCM: gain reaches
+    // its signed range and recovers with the selected release, not a gate.
+    CHECK(c.prepare(48000.));b.frequency=1000.;b.detector=Detector::external;
+    b.threshold=-30.;b.attackMs=12.;b.releaseMs=140.;apply(c,0,b);
+    std::array<float,48> a{},z{},sc{};
+    double after20=0.,after100=0.,release140=0.;
+    for(unsigned ms=0;ms<500;++ms){
+        for(unsigned j=0;j<a.size();++j){
+            a[j]=static_cast<float>(.05*std::sin(2.*pi*1000.*j/48000.));z[j]=0.;
+            sc[j]=static_cast<float>(.5*std::sin(2.*pi*1000.*j/48000.));
+        }
+        if(ms<100)c.processStereo(a.data(),z.data(),a.size(),sc.data(),sc.data());
+        else c.processStereo(a.data(),z.data(),a.size());
+        const auto s=c.snapshot();
+        if(ms==19)after20=s.bands[0].dynamicDb;
+        if(ms==99)after100=s.bands[0].dynamicDb;
+        if(ms==239)release140=s.bands[0].dynamicDb;
+        if(ms>=100)CHECK(!s.externalAvailable);
+    }
+    std::printf("M2 step ballistics: 20ms %.3f dB, 100ms %.3f dB, release140ms %.3f dB\n",after20,after100,release140);
+    CHECK(after20<-7.&&after20>-12.);CHECK(after100<-11.9);
+    CHECK(release140<-3.5&&release140>-5.5);
+    // Silence and re-acquisition never create DC, NaN or stereo bleed.
+    CHECK(c.prepare(48000.));b.detector=Detector::internal;apply(c,0,b);
+    for(unsigned i=0;i<10000;++i){a.fill(0.f);z.fill(0.f);
+        c.processStereo(a.data(),z.data(),a.size());
+        for(float v:a)CHECK(v==0.f);
+        for(float v:z)CHECK(v==0.f);
+    }
+    CHECK(c.snapshot().bands[0].dynamicDb==0.);
+}
+static void cpuQualification(){
+    using clock=std::chrono::steady_clock;
+    constexpr std::size_t n=128, blocks=800;
+    std::array<float,n> inL{},inR{},l{},r{};
+    std::array<double,blocks> timing{};
+    for(double rate:{48000.,96000.}){
+        for(unsigned count:{0u,6u,24u}){
+            for(bool dynamic:{false,true}){
+                if(!count&&dynamic)continue;
+                Core c;CHECK(c.prepare(rate));
+                for(unsigned i=0;i<count;++i){
+                    Band b;b.enabled=true;b.dynamicsEnabled=dynamic;
+                    b.frequency=60.*std::pow(200.,static_cast<double>(i)/std::max(1u,count-1));
+                    b.gain=i%2?2.:-2.;b.range=-6.;b.threshold=-30.;apply(c,i,b);
+                }
+                for(unsigned j=0;j<n;++j){
+                    inL[j]=static_cast<float>(.16*std::sin(j*.17)+.06*std::sin(j*.63));
+                    inR[j]=static_cast<float>(.13*std::sin(j*.11)+.08*std::sin(j*.81));
+                }
+                for(unsigned i=0;i<64;++i){l=inL;r=inR;c.processStereo(l.data(),r.data(),n);}
+                double sum=0.,checksum=0.;
+                for(std::size_t i=0;i<blocks;++i){
+                    l=inL;r=inR;const auto t=clock::now();
+                    c.processStereo(l.data(),r.data(),n);
+                    timing[i]=std::chrono::duration<double,std::micro>(clock::now()-t).count();
+                    sum+=timing[i];checksum+=l[i%n]+r[i%n];
+                }
+                std::sort(timing.begin(),timing.end());
+                const double budget=1.e6*n/rate;
+                CHECK(std::isfinite(checksum));
+                // Shared CI timing is evidence, not a hardware admission gate.
+                std::printf("M2 CPU %.0fHz %2u bands %-7s mean %.3fus p99 %.3fus max %.3fus budget %.1fus mean_load %.3f%% p99_load %.3f%% checksum %.6f\n",
+                    rate,count,dynamic?"dynamic":"static",sum/blocks,timing[blocks*99/100],timing.back(),budget,100.*sum/blocks/budget,100.*timing[blocks*99/100]/budget,checksum);
+            }
+        }
+    }
 }
 int main(){
     static_assert(Core::addedLatencySamples==0);
@@ -139,5 +262,7 @@ int main(){
     Session::Readback rd;CHECK(s.readLatest(rd));
     CHECK(rd.accepted[0]==100&&std::abs(rd.state.bands[0].settings.gain-3.99)<1.e-10);
     CHECK(allocations==0);
+    responseQualification();dynamicsQualification();cpuQualification();
+    std::puts("Dynamic EQ M2: frozen response, LF ripple/H3, step ballistics, silence, stereo link, CPU evidence PASS");
     std::puts("Dynamic EQ M1: response, selectivity, sidechain, bypass, block invariance, rate/edit stress, coalescing and allocation audit PASS");
 }
