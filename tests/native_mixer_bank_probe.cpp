@@ -98,12 +98,15 @@ int runBankProbe(int argc,char** argv){
         return 0;
     }
     if(argc>2 && juce::String::fromUTF8(argv[1])=="--compact-host"){
-        juce::Component compatibility;
         int dispatched=0,stops=0;
         juce::var lastRequest;
-        NativeMixerHostSurface host(compatibility,[&](juce::var q){++dispatched;lastRequest=std::move(q);});
+        NativeMixerHostSurface host([&](juce::var q){++dispatched;lastRequest=std::move(q);});
         host.onPanic=[&]{++stops;};
-        host.setVisible(true);host.setSize(768,1032);host.showNative(true);
+        int changes=0;host.onModeChanged=[&](bool){++changes;};
+        host.setVisible(true);host.setSize(768,1032);
+        check(host.nativeSurface().isVisible(),"native-only host starts without even a compatibility Component");
+        host.showNative(false);
+        check(host.nativeSurface().isVisible()&&changes==0,"native-only host cannot enter an absent browser adapter");
         auto admitted=juce::JSON::parse(juce::JSON::toString(snapshot,true));
         admitted.getDynamicObject()->setProperty("mixerSession",juce::JSON::parse(
             R"({"authority":"CHANNEL_ID","deviceEpoch":"91","routeRevision":"25","rosterRevision":"9"})"));
@@ -132,7 +135,7 @@ int runBankProbe(int argc,char** argv){
         {juce::FileOutputStream out(path);
          check(recoveryRaster.isValid()&&out.openedOk()&&juce::PNGImageFormat().writeImageToStream(recoveryRaster,out),"blank recovery native raster");}
         recovery->onClick();
-        check(dispatched==0&&!compatibility.isVisible(),"recovery cannot dispatch from a host without any desktop peer");
+        check(dispatched==0,"recovery cannot dispatch from a host without any desktop peer");
         host.setSize(768,1032);
         auto* routeOps=admitted.getProperty("graph",{}).getProperty("capabilities",{}).getProperty("supportedOps",{}).getArray();
         routeOps->add("CREATE_CHANNEL");routeOps->add("CREATE_GROUP");
@@ -568,7 +571,7 @@ int runBankProbe(int argc,char** argv){
                 const auto point=host.getLocalPoint(tab,tab->getLocalBounds().getCentre());
                 check(host.getComponentAt(point)==tab,"host workflow tab centre receives hit");
                 tab->onClick();
-                check(tab->getToggleState()&&!compatibility.isVisible()&&host.nativeSurface().isVisible(),"workflow selects context without WebView");
+                check(tab->getToggleState()&&changes==0&&host.nativeSurface().isVisible(),"native commands do not switch the renderer");
                 auto* stop=find(find,host,"!");
                 check(stop!=nullptr,"emergency STOP retained in every workflow");
                 check(host.getComponentAt(host.getLocalPoint(stop,stop->getLocalBounds().getCentre()))==stop,
@@ -1796,10 +1799,9 @@ int runBankProbe(int argc,char** argv){
     {
         // Exercise the real owned desktop surface under the CI window manager,
         // not a fake readback or a headless callback that bypasses its guards.
-        juce::Component compatibility;
         juce::var recoveryRequest;
         int submitted=0;
-        NativeMixerHostSurface shell(compatibility,[&](juce::var q){recoveryRequest=std::move(q);++submitted;});
+        NativeMixerHostSurface shell([&](juce::var q){recoveryRequest=std::move(q);++submitted;});
         shell.setBounds(40,40,555,780);
         shell.addToDesktop(juce::ComponentPeer::windowIsTemporary);
         shell.setVisible(true);shell.showNative(true);
@@ -1813,8 +1815,8 @@ int runBankProbe(int argc,char** argv){
               "real desktop shows native recovery without an automatic transaction");
         recovery->onClick();
         check(submitted==1&&recoveryRequest.getProperty("action",{})==juce::var("nativeAudioIoInventory")&&
-                  shell.nativeActive()&&!compatibility.isVisible(),
-              "recovery opens only the canonical native inventory and leaves WebView hidden");
+                  shell.nativeActive(),
+              "recovery opens only the canonical native inventory with no WebView adapter");
         shell.removeFromDesktop();
     }
     {

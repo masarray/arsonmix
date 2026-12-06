@@ -167,11 +167,19 @@ private:
 // is created lazily by the host only on an explicit operator request.
 class NativeMixerHostSurface final:public juce::Component {
 public:
-    NativeMixerHostSurface(juce::Component& compatibility,std::function<void(juce::var)> dispatch,
-                           juce::File preferences={}):
+    // The View/ViewModel shell owns no browser. Wire only the C++ port in
+    // native-only development; the shipping compatibility adapter is explicit.
+    explicit NativeMixerHostSurface(std::function<void(juce::var)> dispatch,juce::File preferences={}):
+        NativeMixerHostSurface(nullptr,std::move(dispatch),std::move(preferences)){}
+    NativeMixerHostSurface(juce::Component& compatibility,std::function<void(juce::var)> dispatch,juce::File preferences={}):
+        NativeMixerHostSurface(&compatibility,std::move(dispatch),std::move(preferences)){}
+private:
+    NativeMixerHostSurface(juce::Component* compatibility,std::function<void(juce::var)> dispatch,
+                          juce::File preferences):
         legacy(compatibility),native(dispatch,std::move(preferences)),dispatchFile(std::move(dispatch)),project(native.artwork()),groupConfirm(native.artwork()),showLibrary(native.artwork()){
         setOpaque(true);
-        addChildComponent(legacy);legacy.setVisible(false);addChildComponent(native);
+        if(legacy){addChildComponent(*legacy);legacy->setVisible(false);}
+        addChildComponent(native);
         for(auto* button:std::array<juce::TextButton*,4>{&file,&mode,&stop,&quickPlayer}){
             addChildComponent(*button);button->setLookAndFeel(&panelLook);panelRibbonGlass(*button);
         }
@@ -301,7 +309,7 @@ public:
             menu.addSeparator();menu.addSectionHeader("Native auxiliary tools");
             menu.addItem(3,"Performance Monitor");menu.addItem(4,"ArSon SoundPad");menu.addItem(5,"ArSon Player");menu.addItem(6,"MIDI & Control Surfaces");
             menu.addItem(8,"Plugin Manager");
-            menu.addSeparator();menu.addItem(7,"Compatibility Tools");
+            if(legacy){menu.addSeparator();menu.addItem(7,"Compatibility Tools");}
             menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&file),
                 [safe=juce::Component::SafePointer<NativeMixerHostSurface>(this)](int result){
                     if(!safe||!safe->nativeActive()||!safe->dispatchFile||result<1||result>12)return;
@@ -325,7 +333,9 @@ public:
                     safe->dispatchAudioIo(tools[result-3]);
                 });
         };
+        if(!legacy)showNative(true);
     }
+public:
     ~NativeMixerHostSurface()override{
         for(auto* b:std::array<juce::TextButton*,4>{&file,&mode,&stop,&quickPlayer})b->setLookAndFeel(nullptr);
         for(auto* b:ribbonButtons())b->setLookAndFeel(nullptr);
@@ -355,18 +365,19 @@ public:
         if(e.eventComponent==this&&nativeSelected&&e.y<headerHeight&&e.mods.isLeftButtonDown()&&onWindow)onWindow(WindowCommand::maximise);
     }
     void showNative(bool next){
-        if(initialized&&nativeSelected==next)return;
+        if((!legacy&&!next)||(initialized&&nativeSelected==next))return;
         initialized=true;nativeSelected=next;
         // Hide the HWND-backed browser BEFORE exposing JUCE components.
         // KeepPageLoadedWhenBrowserIsHidden preserves the sole host session.
-        legacy.setVisible(!next);native.setVisible(next);
+        if(legacy)legacy->setVisible(!next);
+        native.setVisible(next);
         file.setVisible(next);mode.setVisible(!next);quickPlayer.setVisible(next);stop.setVisible(true);
         for(auto* tab:workflowTabs())tab->setVisible(next);
         for(auto* c:captionButtons())c->setVisible(next);
         if(!next){project.dismiss();groupConfirm.dismiss();showLibrary.hide();showLibrary.observe({});ioReadback.accept({});audioPanel.setVisible(false);native.closeRouting();native.closeFxManager();hideSoundPad();}
         selectWorkflow(next?0:currentWorkflow);
     }
-    bool nativeActive()const{return initialized&&nativeSelected&&native.isShowing()&&native.bankShowing()&&!legacy.isShowing();}
+    bool nativeActive()const{return initialized&&nativeSelected&&native.isShowing()&&native.bankShowing()&&(!legacy||!legacy->isShowing());}
     NativeMixerSurface& nativeSurface(){return native;}
     bool playerRibbonActive()const{return nativeActive()&&playerRibbon.active();}
     void receivePlayerRibbonState(const juce::var& state){playerRibbon.receive(state);}
@@ -428,7 +439,7 @@ public:
             }else mode.setBounds(bar.removeFromRight(190).reduced(2,4));
             statusBounds=bar.reduced(4,0);
         }
-        legacy.setBounds(area);
+        if(legacy)legacy->setBounds(area);
         const bool padOpen=nativeSelected&&soundPad&&soundPad->isVisible()&&area.getHeight()>0;
         const auto geometry=responsiveBankGeometry(area.getWidth(),padOpen);
         if(padOpen){
@@ -555,7 +566,7 @@ private:
         ribbon.repaint();repaint(0,0,getWidth(),headerHeight);
     }
     void switchRenderer(){
-        if(audioPanel.busy())return;
+        if(!legacy||audioPanel.busy())return;
         showNative(!nativeSelected);if(onModeChanged)onModeChanged(nativeSelected);
     }
     std::array<NativeWorkflowTab*,6> workflowTabs(){return {&mixerTab,&playerTab,&fxTab,&routingTab,&scenesTab,&ioTab};}
@@ -577,7 +588,7 @@ private:
     }
     std::array<armix::ui::MixerCaptionButton*,3> captionButtons(){return {&minimise,&maximise,&close};}
     NativePanelLook panelLook;
-    juce::Component& legacy;
+    juce::Component* const legacy;
     NativeMixerSurface native;
     std::unique_ptr<NativeSoundPadStrip> soundPad;
     std::function<void(juce::var)> dispatchFile;
