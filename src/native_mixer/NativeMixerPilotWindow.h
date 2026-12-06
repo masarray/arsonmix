@@ -232,8 +232,10 @@ public:
             if(nativeSelected){
                 file.setBounds(bar.removeFromLeft(124).reduced(2,3));
                 const auto tabs=workflowTabs();
-                const auto width=std::clamp((bar.getWidth()-6)/static_cast<int>(tabs.size()),62,104);
-                for(auto* tab:tabs)tab->setBounds(bar.removeFromLeft(width).withHeight(32));
+                const int available=std::max(0,bar.getWidth()-NativeWorkflowTab::overlap);
+                const int advance=std::min(available/static_cast<int>(tabs.size()),NativeWorkflowTab::designAdvance);
+                for(auto* tab:tabs)tab->setBounds(bar.removeFromLeft(advance).withHeight(NativeWorkflowTab::svgHeight));
+                bar.removeFromLeft(NativeWorkflowTab::overlap);
             }else mode.setBounds(bar.removeFromRight(190).reduced(2,4));
             statusBounds=bar.reduced(4,0);
         }
@@ -257,6 +259,10 @@ public:
         g.fillAll(juce::Colour(0xff171e22));
         if(!initialized)return;
         armix::ribbon_glass::drawBand(g,getLocalBounds().removeFromTop(headerHeight),true);
+        if(nativeSelected){
+            const auto tabs=workflowTabs();
+            for(auto it=tabs.rbegin();it!=tabs.rend();++it)(*it)->paintFace(g);
+        }
         if(statusBounds.getWidth()>=125){
             g.setFont(juce::FontOptions(10.f,juce::Font::bold));
             g.setColour(juce::Colour(outputState=="OUTPUT DISARMED"?0xffd6b77b:0xff95d8ab));
@@ -318,8 +324,9 @@ private:
         dispatchFile(juce::var(request.release()));
     }
     NativeAudioIoPanel audioPanel;
-    NativeWorkflowTab mixerTab{"Mixer",0xff42b5d8},playerTab{"Player",0xffa88459},fxTab{"FX Rack",0xffa784c9},
-        routingTab{"Routing",0xff63a5c6},scenesTab{"Scenes",0xffc883a7},ioTab{"Audio I/O",0xff65b8ab};
+    using Workflow=NativeWorkflowTab::Workflow;
+    NativeWorkflowTab mixerTab{"Mixer",Workflow::mixer},playerTab{"Player",Workflow::player},fxTab{"FX Rack",Workflow::fx},
+        routingTab{"Routing",Workflow::routing},scenesTab{"Scenes",Workflow::scenes},ioTab{"Audio I/O",Workflow::audioIo};
     armix::ui::MixerCaptionButton minimise{juce::DocumentWindow::minimiseButton},maximise{juce::DocumentWindow::maximiseButton},close{juce::DocumentWindow::closeButton};
     WorkflowRibbon ribbon;
     juce::TextButton file{"ArSonMix"},mode{"RETURN TO NATIVE MIXER"},stop{"PANIC / STOP"};

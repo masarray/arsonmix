@@ -1,35 +1,59 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include <juce_gui_basics/juce_gui_basics.h>
+#include "NativeMixerArtworkBinary.h"
+#include <array>
+
 namespace armix::native_mixer {
 class NativeWorkflowTab final : public juce::Button {
 public:
-    NativeWorkflowTab(const char* title,juce::uint32 colour):juce::Button(title),tone(colour){setTitle(title);setWantsKeyboardFocus(true);}
+    enum class Workflow : std::size_t { mixer, player, fx, routing, scenes, audioIo };
+    static constexpr int svgWidth=126,svgHeight=32,overlap=22,designAdvance=svgWidth-overlap;
+    NativeWorkflowTab(const char* title,Workflow workflow)
+        :juce::Button(title),workflow_(workflow){setTitle(title);setWantsKeyboardFocus(true);setToggleable(true);}
+
+    // The host composes the SVG layers in Figma's stacking order. Hit
+    // targets remain disjoint, so an overhanging bevel is never a second control.
+    juce::Rectangle<int> faceBounds()const{return getBounds().withWidth(getWidth()+overlap);}
+    bool hasArtwork()const{return face(false)!=nullptr&&face(true)!=nullptr;}
+    void paintFace(juce::Graphics& g)const{
+        const auto bounds=faceBounds();
+        if(auto* art=face(getToggleState());art&&bounds.getWidth()>overlap)
+            art->draw(g,1.f,juce::AffineTransform::scale(float(bounds.getWidth())/svgWidth,
+                float(bounds.getHeight())/svgHeight).translated(float(bounds.getX()),float(bounds.getY())));
+    }
 private:
-    const juce::Colour tone;
-    void paintButton(juce::Graphics& g,bool hover,bool down) override {
-        const auto w=float(getWidth()),h=float(getHeight());
-        if(w<20.f||h<10.f)return;
+    const Workflow workflow_;
+    const juce::Drawable* face(bool active)const{
+        static const auto artwork=[]{
+            constexpr std::array<const char*,12> names{"mixer_idle_svg","mixer_active_svg",
+                "player_idle_svg","player_active_svg","fx_idle_svg","fx_active_svg",
+                "routing_idle_svg","routing_active_svg","scenes_idle_svg","scenes_active_svg",
+                "audio_io_idle_svg","audio_io_active_svg"};
+            std::array<std::unique_ptr<juce::Drawable>,names.size()> layers;
+            for(std::size_t i=0;i<names.size();++i){
+                int size=0;
+                if(const auto* bytes=NativeMixerArtworkBinary::getNamedResource(names[i],size);bytes&&size>0)
+                    if(auto xml=juce::parseXML(juce::String::fromUTF8(bytes,size)))
+                        layers[i]=juce::Drawable::createFromSVG(*xml);
+            }
+            return layers;
+        }();
+        return artwork[2*static_cast<std::size_t>(workflow_)+(active?1:0)].get();
+    }
+    void paintButton(juce::Graphics& g,bool hover,bool down)override{
         const bool selected=getToggleState();
-        juce::Path face;face.startNewSubPath(1.f,h-1.f);face.lineTo(1.f,6.f);
-        face.quadraticTo(1.f,2.f,6.f,2.f);face.lineTo(w-15.f,2.f);
-        face.quadraticTo(w-10.f,2.f,w-7.f,9.f);face.lineTo(w-1.f,h-1.f);face.closeSubPath();
-        const auto low=juce::Colour(0xff101a20).interpolatedWith(tone,selected?.17f:.12f);
-        const auto hi=juce::Colour(0xff27313b).interpolatedWith(tone,down?.63f:selected?.42f:hover?.37f:.25f);
-        juce::ColourGradient fill(hi,0,2,low.darker(.35f),0,h,false);
-        fill.addColour(.54,low);
-        g.setGradientFill(fill);g.fillPath(face);
-        g.setColour(juce::Colour(0xff080d10));g.strokePath(face,juce::PathStrokeType(1.f));
-        g.setColour(hi.brighter(.25f).withAlpha(.55f));g.drawHorizontalLine(3,7.f,w-16.f);
-        if(selected||hasKeyboardFocus(false)){
-            const auto center=w*.47f;
-            const auto ink=selected?tone.brighter(.35f):juce::Colour(0xffd3ecf5);
-            g.setGradientFill(juce::ColourGradient(ink,center,h-3.f,ink.withAlpha(0.f),center+28.f,h-3.f,true));
-            g.fillRoundedRectangle(center-27.f,h-4.f,54.f,2.f,1.f);
+        const auto bounds=getLocalBounds();
+        if(hasKeyboardFocus(false)){
+            const auto centre=bounds.toFloat().getCentre();
+            const auto light=juce::Colour(0x326ee6fc);
+            g.setGradientFill(juce::ColourGradient(light,centre,light.withAlpha(0.f),
+                centre.translated(27.f,0.f),true));
+            g.fillEllipse(bounds.toFloat().reduced(5.f,3.f));
         }
-        g.setFont(juce::FontOptions(11.f,selected?juce::Font::bold:juce::Font::plain));
-        g.setColour(juce::Colour(selected?0xffeefaff:0xffd2e1e8));
-        g.drawFittedText(getButtonText(),getLocalBounds().withTrimmedRight(7).withTrimmedTop(1),juce::Justification::centred,1,.85f);
+        g.setFont(juce::FontOptions(12.f));
+        g.setColour(juce::Colour(selected||hover||down?0xffeefaff:0xffe0ecf2));
+        g.drawFittedText(getButtonText(),bounds.reduced(4,0),juce::Justification::centred,1,.83f);
     }
 };
 }

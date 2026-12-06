@@ -256,6 +256,17 @@ int runBankProbe(int argc,char** argv){
                 controls.push_back(bounds);
             }
             check(controls.size()==11,"six workflow tabs, menu, three caption buttons and Panic");
+            std::vector<juce::Rectangle<int>> lenses;
+            for(auto* child:host.getChildren())if(auto* tab=dynamic_cast<NativeWorkflowTab*>(child)){
+                check(tab->hasArtwork(),"both approved Figma tab SVG states load");
+                lenses.push_back(tab->faceBounds());
+            }
+            std::sort(lenses.begin(),lenses.end(),[](const auto& a,const auto& b){return a.getX()<b.getX();});
+            check(lenses.size()==6,"all six Figma lenses");
+            for(std::size_t i=1;i<lenses.size();++i){
+                check(lenses[i-1].getRight()-lenses[i].getX()==22,"tab lenses overlap by 22px; hit boxes remain disjoint");
+                if(w==1920)check(lenses[i].getWidth()==126&&lenses[i].getX()-lenses[i-1].getX()==104,"Figma desktop lens pitch");
+            }
         }
         auto* tab=findButton("Player");
         auto* open=findButton("Open Player");
