@@ -5213,6 +5213,9 @@ private:
         // Existing mixer checkpoint owns the persistent UUID. Do not mint
         // a competing session id in the MIDI lane or force a vendor save.
         midi_.tick(engine_,mixerSessionId_,workspaceGeneration_,permitted,now,operatorOutputMuted_);
+#if defined(ARMIX_NATIVE_MIXER_PILOT)
+        if(auto* surface=nativeMixerTarget())surface->setMidiIndicatorReady(midi_.hasReadyInput());
+#endif
         engine_.serviceNativeMidiBuiltinFx();
         // Dispatch outside MIDI iteration: the authoritative action handlers
         // may publish a new snapshot or invalidate the entire graph.

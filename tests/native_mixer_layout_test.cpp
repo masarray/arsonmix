@@ -11,16 +11,19 @@ int main(){
     const auto desktop=mixerRibbonSlots(1920);
     check(desktop[1].x==49&&desktop[1].width==114&&desktop[7].width==96&&desktop[9].width==124,
           "Figma ribbon dropdown and action spacing");
-    for(int w=600;w<=1920;++w){
-        const auto six=mixerRibbonSlots(w);
+    for(int w=555;w<=1920;++w){
+        const auto slots=mixerRibbonSlots(w);
+        const std::array<std::size_t,12> narrowOrder{0,1,2,3,4,5,6,7,9,10,11,8};
         int last=0;
-        for(const auto& c:six)if(c.width){
-            check(c.x>=last&&c.x+c.width<=w,"Ribbon controls must not collide or clip");
+        for(std::size_t i=0;i<narrowOrder.size();++i){
+            const auto c=slots[w<1050?narrowOrder[i]:i];
+            check(c.x>=last&&c.x+c.width<=mixerRibbonContentWidth(w),"Ribbon commands fit accessible scrolling content");
+            check(c.width>=28,"No compressed or missing compact hit targets");
             last=c.x+c.width;
         }
-        check(six[1].width>=80&&six[7].width>=75&&six[8].width>=85,"Compact caption space");
-        check((six[12].width>0)==(w<1050),"Compact Tools keeps hidden commands reachable");
+        check(slots[9].width>=93&&slots[10].width>=49&&slots[11].width>=65,"Plugins, MIDI and SoundPad stay direct");
     }
+    check(mixerRibbonContentWidth(768)==866&&mixerRibbonContentWidth(1920)==1920,"Only overflow scrolls");
     // Exact qualification oracle, both GAIN and FX (same rack geometry).
     for(auto view:{ProcessingView::effects,ProcessingView::gain}){
         check(solveLayout(804,{false,false,false,view}).heights==std::array<float,8>{25,23,23,27,37,40,585,44},"000 geometry");

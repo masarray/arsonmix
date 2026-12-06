@@ -73,6 +73,7 @@ public:
     void setAuxRibbon(std::function<void()> midi,std::function<void()> soundPad){
         bank.onMidiTool=std::move(midi);bank.onSoundPadTool=std::move(soundPad);
     }
+    void setMidiIndicatorReady(bool ready){bank.setMidiIndicatorReady(ready);}
     void setHostStatus(juce::String status){bank.setHostStatus(std::move(status));}
     void showWire(){bank.showWireRibbon(true);}
     void toggleSof(){bank.toggleSendsOnFaders();}

@@ -39,6 +39,7 @@ elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
 endif()
 
 add_test(NAME NativeMixerBankCanonicalProjection COMMAND ARMixNativeMixerHardwareProbe --bank "${CMAKE_CURRENT_BINARY_DIR}/native-mixer-bank.png")
+add_test(NAME NativeMixerCompactRibbon COMMAND ARMixNativeMixerHardwareProbe --bank --compact-ribbon "${CMAKE_CURRENT_BINARY_DIR}")
 if(MSVC)
   set_source_files_properties("${REPO}/tests/native_mixer_bank_probe.cpp" PROPERTIES COMPILE_OPTIONS "/we4715")
 elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")

@@ -125,8 +125,11 @@ private:
     bool trusted(const DeviceRow& d)const{
         const auto it=identities_.find(d.id);return it==identities_.end()||sameDevice(it->second,d.info);
     }
+    bool acceptedEndpointReady(const DeviceRow& d)const{
+        return d.inbox&&d.inbox->ready()&&trusted(d);
+    }
     bool deviceReady(uint64_t id)const{
-        return std::any_of(devices_.begin(),devices_.end(),[&](const DeviceRow& d){return d.id==id&&d.inbox&&d.inbox->ready()&&trusted(d);});
+        return std::any_of(devices_.begin(),devices_.end(),[&](const DeviceRow& d){return d.id==id&&acceptedEndpointReady(d);});
     }
     bool submitScan(DeviceJob j={}){
         if(scanBusy_||!device_.submit(std::move(j)))return false;
@@ -336,6 +339,9 @@ public:
     bool actionCurrent(const PendingAction& a){const auto* d=descriptor(a.target);return allowed_&&loaded_&&d&&d->admitted&&a.context==context_&&a.epoch==epoch_&&a.graph==graph_&&a.roster==roster_;}
     bool requested()const noexcept{return requested_;}
     bool active()const noexcept{return requested_&&!shutdown_;}
+    bool hasReadyInput()const{
+        return active()&&std::any_of(devices_.begin(),devices_.end(),[&](const DeviceRow& d){return acceptedEndpointReady(d);});
+    }
     bool hasShowMappings()const noexcept{
         return loaded_&&std::any_of(coordinator_.accepted().entries().begin(),coordinator_.accepted().entries().end(),[](const auto& m){return m.target.param==Param::showRecall;});
     }
@@ -758,7 +764,7 @@ public:
             (void)ensure(m.target,"Unavailable · "+token(m.target.channel)+" · "+suffix(m.target.param));
         juce::Array<juce::var> ds,ts,ms;
         for(const auto& d:devices_)if(trusted(d)){
-            auto x=object();put(x,"id",token(d.id));put(x,"label",d.info.name.substring(0,128));put(x,"connected",true);put(x,"enabled",deviceReady(d.id));ds.add(x);
+            auto x=object();put(x,"id",token(d.id));put(x,"label",d.info.name.substring(0,128));put(x,"connected",true);put(x,"enabled",acceptedEndpointReady(d));ds.add(x);
         }
         if(loaded_)for(const auto& [id,info]:identities_){
             if(ds.size()>=16)break;

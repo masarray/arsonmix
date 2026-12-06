@@ -18,6 +18,76 @@ using namespace armix::native_mixer;
 static void check(bool ok,const char* message){if(!ok){std::cerr<<message<<"\n";std::exit(1);}}
 int runBankProbe(int argc,char** argv){
     juce::ScopedJuceInitialiser_GUI gui;
+    const auto snapshot=juce::JSON::parse(R"JSON({"schemaVersion":6,"workspaceGeneration":"4","globalFxBypassed":false,"device":{"epoch":"91"},"graph":{"revision":"25","rosterRevision":"9","mainChannelId":"18446744073709551615","capabilities":{"callbackOwnsChannelIds":true,"supportedOps":["SET_FADER","SET_MUTE","SET_SOLO","SET_PAN","SET_INPUT_GAIN","SET_WIRE_GAIN","APPLY_WIRE_TRANSACTION","SET_SEND_ENABLED","LOAD_INSERT","MOVE_INSERT","REMOVE_INSERT"]},"channels":[{"id":"9007199254740993","name":"Host","role":"INPUT","processingFormat":"MONO","primaryOutId":"18446744073709551615","source":{"label":"Input 1"},"controls":{"faderDb":0,"pan":0,"mute":false,"solo":false,"inputGainDb":0},"fxRackBypassed":false,"inserts":[{"name":"Parametric EQ","id":"exact-test-lease","catalogId":"armix.eq","bypassed":false}]},{"id":"12","name":"Music","role":"INPUT","processingFormat":"STEREO","primaryOutId":"18446744073709551615","controls":{"faderDb":-6,"pan":0,"mute":false,"solo":false},"fxRackBypassed":false,"inserts":[]},{"id":"18446744073709551615","name":"Master","role":"MAIN","processingFormat":"STEREO","controls":{"faderDb":0,"pan":0,"mute":false,"solo":false},"fxRackBypassed":false,"inserts":[]}],"edges":[{"edgeId":"9223372036854775808","from":"9007199254740993","to":"12","gainLinear":1,"enabled":true,"sendEnabled":true,"tap":"POST_FADER","primaryOutput":false}]},"telemetry":{"channelMeterGraphRevision":"25","channelMeterRmsPeak":{"9007199254740993":{"peakL":0.5,"peakR":0.5}}}})JSON");
+    if(argc>2 && juce::String::fromUTF8(argv[1])=="--compact-ribbon"){
+        NativeMixerBank bank;
+        bank.setSize(768,1032);
+        bank.setVisible(true);
+        int submitted=0;
+        bank.onIntent=[&](juce::var){++submitted;};
+        auto compact=juce::JSON::parse(juce::JSON::toString(snapshot,true));
+        compact.getDynamicObject()->setProperty("mixerSession",juce::JSON::parse(
+            R"({"authority":"CHANNEL_ID","deviceEpoch":"91","routeRevision":"25","rosterRevision":"9"})"));
+        auto* operations=compact.getProperty("graph",{}).getProperty("capabilities",{}).getProperty("supportedOps",{}).getArray();
+        check(operations!=nullptr,"compact test projection action roster");
+        operations->add("CREATE_CHANNEL");
+        bank.acceptSnapshot(compact);
+        const auto initialStrips=bank.visibleStrips();
+        auto* v=dynamic_cast<juce::Viewport*>(bank.findChildWithID("mixer-ribbon"));
+        check(v&&v->getViewedComponent(),"real ribbon viewport");
+        auto* content=v->getViewedComponent();
+        auto button=[&](const juce::String& text)->juce::Button* {
+            for(auto* child:content->getChildren())
+                if(auto* b=dynamic_cast<juce::Button*>(child);b&&b->getButtonText()==text)return b;
+            return nullptr;
+        };
+        auto* add=button("+ Audio Track");
+        auto* midi=button("MIDI");
+        check(add&&midi&&add->isEnabled()&&add->getWantsKeyboardFocus(),"trailing real actions are retained and focusable");
+        auto& bar=v->getHorizontalScrollBar();
+        check(bar.isVisible()&&v->getViewPositionX()==0&&v->getViewArea().getRight()<add->getRight(),
+              "compact ribbon overflows into its scrollbar");
+        auto raster=[&](const char* name){
+            const auto image=bank.createComponentSnapshot(bank.getLocalBounds(),true,1.f);
+            const auto file=juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(argv[2])).getChildFile(name);
+            check(image.isValid()&&image.getWidth()==bank.getWidth()&&image.getHeight()==bank.getHeight(),
+                  "actual ribbon component rendered");
+            check(!file.exists()||file.deleteFile(),"stale ribbon raster");
+            juce::FileOutputStream stream(file);
+            check(stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(image,stream),"ribbon evidence saved");
+        };
+        raster("native-ribbon-768-start.png");
+        const auto midiLed=[&]{
+            return midi->createComponentSnapshot(midi->getLocalBounds(),true,1.f).getPixelAt(8,midi->getHeight()/2);
+        };
+        check(midiLed()==juce::Colour(0xff74848c),"MIDI indicator is neutral without a ready endpoint");
+        bank.setMidiIndicatorReady(true);
+        check(midiLed()==juce::Colour(0xff70c99a),"only accepted ready input lights MIDI");
+        bank.setMidiIndicatorReady(false);
+        check(midiLed()==juce::Colour(0xff74848c),"device removal restores neutral MIDI without user action");
+        const auto t=juce::Time::getCurrentTime();
+        const auto m=juce::Desktop::getInstance().getMainMouseSource();
+        const auto p=midi->getLocalBounds().getCentre().toFloat();
+        juce::MouseWheelDetails wheel{};
+        wheel.deltaY=-1.0f;
+        midi->mouseWheelMove(juce::MouseEvent(m,p,{},0,0,0,0,0,midi,midi,t,p,t,0,false),wheel);
+        check(v->getViewPositionX()>0&&v->getViewPositionY()==0,"wheel bubbles from button and scrolls ribbon alone");
+        v->setViewPosition(0,0);
+        static_cast<juce::Component&>(*add).focusGained(juce::Component::focusChangedByTabKey);
+        check(v->getViewArea().contains(add->getBounds()),"Tab focus callback fully reveals trailing control");
+        const auto visiblePoint=v->getLocalPoint(add,add->getLocalBounds().getCentre());
+        check(v->getComponentAt(visiblePoint)==add,"revealed trailing control receives real JUCE hit test");
+        raster("native-ribbon-768-end.png");
+        v->setViewPosition(0,0);
+        bar.setCurrentRangeStart(bar.getRangeLimit().getEnd(),juce::sendNotificationSync);
+        check(v->getViewArea().contains(add->getBounds()),"scrollbar notification reveals trailing control");
+        bank.setSize(1920,1032);
+        check(!bar.isVisible()&&v->getViewPositionX()==0,"desktop hides scrollbar and restores leading edge");
+        raster("native-ribbon-1920.png");
+        check(submitted==0&&bank.visibleStrips()==initialStrips,"ribbon navigation sends no command or bank change");
+        std::cout<<"PASS: compact native ribbon wheel, Tab focus callback, scrollbar, hit-testing and raster\n";
+        return 0;
+    }
     {
         using namespace armix::ui;
         using State=BuiltInFxBypass;
@@ -424,7 +494,6 @@ int runBankProbe(int argc,char** argv){
         panel.open();
         check(panel.createComponentSnapshot(panel.getLocalBounds(),true,1.f).isValid(),"Native Audio I/O paints after reopening");
     }
-    const auto snapshot=juce::JSON::parse(R"JSON({"schemaVersion":6,"workspaceGeneration":"4","globalFxBypassed":false,"device":{"epoch":"91"},"graph":{"revision":"25","rosterRevision":"9","mainChannelId":"18446744073709551615","capabilities":{"callbackOwnsChannelIds":true,"supportedOps":["SET_FADER","SET_MUTE","SET_SOLO","SET_PAN","SET_INPUT_GAIN","SET_WIRE_GAIN","APPLY_WIRE_TRANSACTION","SET_SEND_ENABLED","LOAD_INSERT","MOVE_INSERT","REMOVE_INSERT"]},"channels":[{"id":"9007199254740993","name":"Host","role":"INPUT","processingFormat":"MONO","primaryOutId":"18446744073709551615","source":{"label":"Input 1"},"controls":{"faderDb":0,"pan":0,"mute":false,"solo":false,"inputGainDb":0},"fxRackBypassed":false,"inserts":[{"name":"Parametric EQ","id":"exact-test-lease","catalogId":"armix.eq","bypassed":false}]},{"id":"12","name":"Music","role":"INPUT","processingFormat":"STEREO","primaryOutId":"18446744073709551615","controls":{"faderDb":-6,"pan":0,"mute":false,"solo":false},"fxRackBypassed":false,"inserts":[]},{"id":"18446744073709551615","name":"Master","role":"MAIN","processingFormat":"STEREO","controls":{"faderDb":0,"pan":0,"mute":false,"solo":false},"fxRackBypassed":false,"inserts":[]}],"edges":[{"edgeId":"9223372036854775808","from":"9007199254740993","to":"12","gainLinear":1,"enabled":true,"sendEnabled":true,"tap":"POST_FADER","primaryOutput":false}]},"telemetry":{"channelMeterGraphRevision":"25","channelMeterRmsPeak":{"9007199254740993":{"peakL":0.5,"peakR":0.5}}}})JSON");
     auto p=MixerProjection::read(snapshot);check(p.has_value(),"canonical fixture");
     {
         auto offline=juce::JSON::parse(R"JSON({"schemaVersion":6,"workspaceGeneration":"4","graph":{"capabilities":{"callbackOwnsChannelIds":false}},"logicalMixer":{"schema":"arsonmix.native.logical-mixer.v1","authority":"LOGICAL_ONLY","physicalOutputAdmitted":false,"outputArmed":false,"readOnly":false,"graph":{"revision":"2","rosterRevision":"2","mainChannelId":"15","capabilities":{"callbackOwnsChannelIds":false,"supportedOps":["SET_FADER"]},"channels":[{"id":"1","name":"Saved Vocal","role":"INPUT","processingFormat":"MONO","primaryOutId":"15","controls":{"faderDb":-3,"pan":0,"mute":false,"solo":false},"inserts":[]},{"id":"15","name":"Main","role":"MAIN","processingFormat":"STEREO","controls":{"faderDb":0,"pan":0,"mute":true,"solo":false},"inserts":[]}],"edges":[{"edgeId":"1","from":"1","to":"15","gainLinear":1,"enabled":true,"sendEnabled":true,"primaryOutput":true,"tap":"SPLIT_PRE","tapStage":"PRE_FADER"}]}}})JSON");
@@ -1133,10 +1202,14 @@ int runBankProbe(int argc,char** argv){
         dragBank.removeFromDesktop();
     }
     const auto findButton = [&](const juce::String& name) -> juce::Button* {
-        for (auto* child : bank.getChildren())
-            if (child->getName() == name)
-                return dynamic_cast<juce::Button*>(child);
-        return nullptr;
+        auto descend=[&](auto&& self, juce::Component& parent)->juce::Button* {
+            for(auto* child:parent.getChildren()){
+                if(child->getName()==name)if(auto* b=dynamic_cast<juce::Button*>(child))return b;
+                if(auto* found=self(self,*child))return found;
+            }
+            return nullptr;
+        };
+        return descend(descend,bank);
     };
     auto* routeRail = findButton("Input/output section");
     auto* effectsRail = findButton("FX rack or gain section");

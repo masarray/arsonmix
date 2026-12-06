@@ -696,12 +696,22 @@ private:
 class NativeMixerBank final:public juce::Component,private juce::Timer {
 public:
     NativeMixerBank():motion(solveLayout(798,fold)){
+        ribbonViewport.setName("Mixer ribbon horizontal scroll");
+        ribbonViewport.setComponentID("mixer-ribbon");
+        ribbonViewport.setViewedComponent(&ribbonContent,false);
+        ribbonViewport.setScrollBarsShown(false,true,false,true);
+        ribbonViewport.setScrollBarThickness(6);
+        ribbonViewport.getHorizontalScrollBar().setColour(juce::ScrollBar::thumbColourId,juce::Colour(0xff76868e));
+        ribbonViewport.getHorizontalScrollBar().setWantsKeyboardFocus(true);
+        addAndMakeVisible(ribbonViewport);
         for(auto* b:mixerCommands()){
             b->setLookAndFeel(&panelLook);panelRibbonGlass(*b);
-            b->getProperties().set("armixGlassPill",true);b->getProperties().set("armixDesktopV6",true);addAndMakeVisible(*b);
+            b->getProperties().set("armixGlassPill",true);b->getProperties().set("armixDesktopV6",true);ribbonContent.addAndMakeVisible(*b);
         }
         for(auto* b:{&bankSelect,&filter})b->getProperties().set("armixOwnedDisclosureSvg",true);
         filter.setTitle("Filter channel types");filter.onClick=[this]{showFilterMenu();};
+        for(auto* b:{&gain,&fx})b->getProperties().set("armixRibbonSegment",true);
+        addAudio.getProperties().set("armixRibbonAdd",true);
         globalPower.getProperties().set("armixV6Green",true);
         globalPower.setTitle("Global FX A/B");
         globalPower.setTooltip("Bypass or restore all effects without changing individual FX switches");
@@ -733,21 +743,9 @@ public:
         sofRibbon.onClick=[this]{toggleSendsOnFaders();};
         pluginRibbon.setTitle("FX picker for the selected channel");
         pluginRibbon.onClick=[this]{openSelectedFxPicker();};
+        midiRibbon.setTitle("Open MIDI Manager");
         midiRibbon.onClick=[this]{if(onMidiTool)onMidiTool();};
         padRibbon.onClick=[this]{if(onSoundPadTool)onSoundPadTool();};
-        toolsRibbon.onClick=[this]{
-            auto menu=makeMixerSvgMenu();
-            menu.addItem(1,"Plugins · F8");
-            menu.addItem(2,"MIDI",bool(onMidiTool));
-            menu.addItem(3,"SoundPad",bool(onSoundPadTool));
-            menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&toolsRibbon),
-                [safe=juce::Component::SafePointer<NativeMixerBank>(this)](int i){
-                    if(!safe||!safe->mixerRibbonVisible)return;
-                    if(i==1)safe->openSelectedFxPicker();
-                    if(i==2&&safe->onMidiTool)safe->onMidiTool();
-                    if(i==3&&safe->onSoundPadTool)safe->onSoundPadTool();
-                });
-        };
         layer.onSelect=[this](std::uint64_t id){
             for(const auto& e:projection.edges)if(e.id==id&&!e.primary){
                 queue.dropUnfinished();selection=e.from;selectedEdge=id;sof=0;layoutDirty=true;rebind();return;
@@ -897,6 +895,13 @@ public:
     std::function<void()> onStatusChanged,onOpenAudioIo;
     void useExternalFooter(){externalFooter=true;}
     std::function<void()> onMidiTool,onSoundPadTool;
+    void setMidiIndicatorReady(bool ready){
+        auto& state=midiRibbon.getProperties();
+        if(bool(state.getWithDefault("armixMidiReady",false))==ready)return;
+        state.set("armixMidiReady",ready);
+        midiRibbon.setTitle(ready?"Open MIDI Manager · input ready":"Open MIDI Manager");
+        midiRibbon.repaint();
+    }
     void setMixerRibbonVisible(bool visible){
         if(mixerRibbonVisible==visible)return;
         mixerRibbonVisible=visible;
@@ -954,12 +959,6 @@ public:
         g.fillAll(juce::Colour(0xff171e22));
         auto bar=getLocalBounds().removeFromTop(commandHeight);
         armix::ribbon_glass::drawDesktopRibbon(g,bar);
-        if(mixerRibbonVisible){
-            g.setColour(juce::Colour(0x4f607886));
-            g.drawRoundedRectangle(200.f,5.f,119.f,30.f,15.f,0.8f);
-            g.setColour(juce::Colour(0x4c7f9ba7));
-            g.fillRect(195,9,1,20);
-        }
         const auto& l=paintedLayout;
         for(auto r:{Row::identity,Row::pan,Row::keys,Row::fader,Row::footer}){
             const int y=commandHeight+int(std::round(l.top(r))),h=int(std::round(l.top(static_cast<Row>(std::size_t(r)+1))))-int(std::round(l.top(r)));
@@ -1035,11 +1034,28 @@ private:
     juce::String paintedStatus,hostStatus;
     bool paintedEmpty=true;
     std::vector<std::unique_ptr<NativeMixerStrip>> strips;NativeWireLayer layer;
-    class RibbonCommand final : public juce::TextButton {
+    class ScrollRibbonButton : public juce::TextButton {
     public:
-        enum class Glyph { back,forward,disclosure };
-        RibbonCommand(const char* caption,Glyph icon):juce::TextButton(caption),glyph(icon){
-            if(glyph!=Glyph::disclosure)getProperties().set("armixIconOnly",true);
+        using juce::TextButton::TextButton;
+        void focusGained(FocusChangeType cause) override {
+            juce::TextButton::focusGained(cause);
+            auto* v=findParentComponentOfClass<juce::Viewport>();
+            if(!v||v->getViewedComponent()!=getParentComponent())return;
+            const auto visible=v->getViewArea();
+            const auto b=getBounds();
+            if(b.getX()<visible.getX())v->setViewPosition(b.getX(),0);
+            else if(b.getRight()>visible.getRight())v->setViewPosition(b.getRight()-visible.getWidth(),0);
+        }
+    };
+    class RibbonCommand final : public ScrollRibbonButton {
+    public:
+        enum class Glyph { back,forward,disclosure,sof,plugins,power,midi };
+        RibbonCommand(const juce::String& caption,Glyph icon):ScrollRibbonButton(caption),glyph(icon){
+            auto& props=getProperties();
+            if(glyph==Glyph::back||glyph==Glyph::forward)props.set("armixIconOnly",true);
+            if(glyph==Glyph::sof||glyph==Glyph::plugins)props.set("armixRibbonIconLeading",true);
+            if(glyph==Glyph::power)props.set("armixRibbonIconTrailing",true);
+            if(glyph==Glyph::midi)props.set("armixMidiIndicator",true);
         }
     private:
         const Glyph glyph;
@@ -1049,39 +1065,80 @@ private:
         }
         void paintButton(juce::Graphics& g,bool hover,bool down)override{
             juce::TextButton::paintButton(g,hover,down);
-            const auto draw=[&](const std::unique_ptr<juce::Drawable>& icon,juce::Rectangle<float> bounds){
-                if(icon)icon->drawWithin(g,bounds,juce::RectanglePlacement::centred,isEnabled()?1.f:.42f);
+            const auto travel=float(armix::ribbon_glass::desktopKeyTravel(NativePanelLook::desktopKind(*this),isEnabled(),down));
+            // Leave the authored SVG viewport intact. drawWithin fits the ink
+            // bounds and enlarges chevrons/strokes beyond the WebView geometry.
+            const auto draw=[&](const std::unique_ptr<juce::Drawable>& icon,float x,float y,float opacity=1.f){
+                if(icon)icon->drawAt(g,x,y+travel,opacity*(isEnabled()?1.f:.42f));
             };
             using namespace NativeMixerArtworkBinary;
             switch(glyph){
                 case Glyph::back: {
-                    static const auto icon=readIcon(bank_prev_svg,bank_prev_svgSize);draw(icon,{5,5,18,18});break;
+                    static const auto icon=readIcon(bank_prev_svg,bank_prev_svgSize);draw(icon,5.f,5.f);break;
                 }
                 case Glyph::forward: {
-                    static const auto icon=readIcon(bank_next_svg,bank_next_svgSize);draw(icon,{5,5,18,18});break;
+                    static const auto icon=readIcon(bank_next_svg,bank_next_svgSize);draw(icon,5.f,5.f);break;
                 }
                 case Glyph::disclosure: {
-                    static const auto icon=readIcon(disclosure_svg,disclosure_svgSize);draw(icon,{float(getWidth()-20),float(getHeight()-6)*.5f,8,6});break;
+                    static const auto icon=readIcon(disclosure_svg,disclosure_svgSize);draw(icon,float(getWidth()-18),float(getHeight()-6)*.5f);break;
+                }
+                // These paths are the actual WebView/Figma glyphs, loaded once.
+                case Glyph::sof: {
+                    static const auto icon=readIcon(ribbon_sof_svg,ribbon_sof_svgSize);draw(icon,8.f,(getHeight()-14.f)*.5f,.9f);break;
+                }
+                case Glyph::plugins: {
+                    static const auto icon=readIcon(ribbon_plugins_svg,ribbon_plugins_svgSize);draw(icon,9.f,(getHeight()-16.f)*.5f);break;
+                }
+                case Glyph::midi: {
+                    const bool ready=bool(getProperties().getWithDefault("armixMidiReady",false));
+                    g.setColour(juce::Colour(ready?0xff70c99a:0xff74848c));
+                    g.fillEllipse(6.f,(getHeight()-5.f)*.5f+travel,5.f,5.f);
+                    break;
+                }
+                case Glyph::power: {
+                    static const auto icon=readIcon(ribbon_power_svg,ribbon_power_svgSize);
+                    draw(icon,getWidth()-19.f,(getHeight()-14.f)*.5f,getToggleState()?1.f:.72f);
+                    break;
                 }
             }
         }
     };
     RibbonCommand prev{"<",RibbonCommand::Glyph::back},bankSelect{"CH",RibbonCommand::Glyph::disclosure},
         next{">",RibbonCommand::Glyph::forward},filter{"All",RibbonCommand::Glyph::disclosure};
-    juce::TextButton fx{"FX RACK"},gain{"GAIN"},globalPower{"FX"},addAudio{"+ Audio Track"};
-    juce::TextButton sofRibbon{"SOF"},pluginRibbon{juce::String::fromUTF8("Plugins \xc2\xb7 F8")},
-        midiRibbon{"MIDI"},padRibbon{"SoundPad"},toolsRibbon{"Tools"};
-    std::array<juce::TextButton*,13> mixerCommands(){
-        return {&prev,&bankSelect,&next,&gain,&fx,&globalPower,&sofRibbon,&filter,&addAudio,&pluginRibbon,&midiRibbon,&padRibbon,&toolsRibbon};
+    ScrollRibbonButton fx{"FX RACK"},gain{"GAIN"},addAudio{"+ Audio Track"};
+    RibbonCommand globalPower{"FX",RibbonCommand::Glyph::power};
+    struct RibbonContent final : juce::Component {
+        juce::Rectangle<float> segment;
+        void paint(juce::Graphics& g) override {
+            g.setColour(juce::Colour(0x4f607886));
+            g.drawRoundedRectangle(segment,15.f,.8f);
+        }
+    } ribbonContent;
+    juce::Viewport ribbonViewport;
+    RibbonCommand sofRibbon{"SOF",RibbonCommand::Glyph::sof},
+        pluginRibbon{juce::String::fromUTF8("Plugins \xc2\xb7 F8"),RibbonCommand::Glyph::plugins},
+        midiRibbon{"MIDI",RibbonCommand::Glyph::midi};
+    ScrollRibbonButton padRibbon{"SoundPad"};
+    std::array<juce::TextButton*,12> mixerCommands(){
+        return {&prev,&bankSelect,&next,&gain,&fx,&globalPower,&sofRibbon,&filter,&addAudio,&pluginRibbon,&midiRibbon,&padRibbon};
     }
     void layoutMixerCommands(){
-        const auto slots=mixerRibbonSlots(getWidth());
+        const auto width=getWidth();
+        const auto slots=mixerRibbonSlots(width);
+        const bool overflow=mixerRibbonContentWidth(width)>width;
+        ribbonViewport.setBounds(0,0,width,commandHeight);
+        ribbonViewport.setVisible(mixerRibbonVisible);
+        ribbonContent.setSize(mixerRibbonContentWidth(width),commandHeight-(overflow?6:0));
         const auto buttons=mixerCommands();
         for(std::size_t i=0;i<buttons.size();++i){
             const auto& b=slots[i];
-            buttons[i]->setBounds(b.x,mixerRibbonControlY,b.width,mixerRibbonControlHeight);
-            buttons[i]->setVisible(mixerRibbonVisible&&b.width>0);
+            buttons[i]->setBounds(b.x,width>=1050?5:mixerRibbonControlY,b.width,mixerRibbonControlHeight);
+            buttons[i]->setVisible(mixerRibbonVisible);
         }
+        ribbonContent.segment={float(slots[3].x-2),float(width>=1050?4:mixerRibbonControlY-1),
+            float(slots[4].x+slots[4].width-slots[3].x+4),30.f};
+        ribbonContent.repaint();
+        if(!overflow)ribbonViewport.setViewPosition(0,0);
     }
     void syncGlobalFx(){
         globalPower.setEnabled(bool(onIntent)&&GlobalFxIntent::supports(projection)&&!globalFxIntent.pending);

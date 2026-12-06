@@ -68,6 +68,16 @@ public:
         g.setColour(edge);g.drawRoundedRectangle(a,4.f,1.f);
         g.setColour(juce::Colour(0x25ffffff));g.drawHorizontalLine(int(a.getBottom()),a.getX()+4,a.getRight()-4);
     }
+    static armix::ribbon_glass::DesktopKey desktopKind(const juce::Button& b){
+        using Key=armix::ribbon_glass::DesktopKey;
+        const auto& p=b.getProperties();
+        if(bool(p.getWithDefault("armixIconOnly",false)))return Key::bank;
+        if(bool(p.getWithDefault("armixOwnedDisclosureSvg",false)))return Key::dropdown;
+        if(bool(p.getWithDefault("armixRibbonSegment",false)))return Key::segment;
+        if(bool(p.getWithDefault("armixV6Green",false)))return Key::power;
+        if(bool(p.getWithDefault("armixRibbonAdd",false)))return Key::add;
+        return Key::command;
+    }
     void drawButtonBackground(juce::Graphics& g,juce::Button& b,const juce::Colour& base,bool hover,bool down)override{
         auto area=b.getLocalBounds().toFloat().reduced(2.f);
         if(area.isEmpty())return;
@@ -75,9 +85,8 @@ public:
         if(ribbonFace(b)){
             const bool pill=bool(b.getProperties().getWithDefault("armixGlassPill",false));
             if(pill&&bool(b.getProperties().getWithDefault("armixDesktopV6",false))){
-                const auto tint=bool(b.getProperties().getWithDefault("armixV6Green",false))?0xff41d58f:0xff70c7dc;
-                armix::ribbon_glass::drawDesktopPill(g,b.getLocalBounds().toFloat().reduced(.5f),juce::Colour(tint),
-                    accent(b),enabled,hover||b.hasKeyboardFocus(false),down);
+                armix::ribbon_glass::drawDesktopPill(g,b.getLocalBounds().toFloat(),desktopKind(b),
+                    accent(b),enabled,hover,down,b.hasKeyboardFocus(false));
                 return;
             }
             armix::ribbon_glass::drawKey(g,pill?b.getLocalBounds().toFloat().reduced(.5f):area,
@@ -135,6 +144,12 @@ public:
         if(bool(b.getProperties().getWithDefault("armixOwnedDisclosureSvg",false))){
             // RibbonCommand owns the only chevron, anchored at a fixed right inset.
             a=b.getLocalBounds().withTrimmedLeft(8).withTrimmedRight(26);
+        }else if(bool(b.getProperties().getWithDefault("armixRibbonIconLeading",false))){
+            a=b.getLocalBounds().withTrimmedLeft(26).withTrimmedRight(5);
+        }else if(bool(b.getProperties().getWithDefault("armixMidiIndicator",false))){
+            a=b.getLocalBounds().withTrimmedLeft(15).withTrimmedRight(5);
+        }else if(bool(b.getProperties().getWithDefault("armixRibbonIconTrailing",false))){
+            a=b.getLocalBounds().withTrimmedLeft(5).withTrimmedRight(21);
         }else if(bool(b.getProperties().getWithDefault("armixDropdown",false))){
             if(pill){
                 a=a.reduced(12,0); // equal insets keep the caption optically centred
@@ -142,6 +157,8 @@ public:
                 auto arrow=a.removeFromRight(13).toFloat();chevron(g,arrow.getCentre(),ink);
             }
         }
+        if(bool(b.getProperties().getWithDefault("armixDesktopV6",false)))
+            a.translate(0,armix::ribbon_glass::desktopKeyTravel(desktopKind(b),b.isEnabled(),down));
         g.drawFittedText(b.getButtonText(),a,juce::Justification::centred,1,.75f);
     }
     static void chevron(juce::Graphics& g,juce::Point<float> c,juce::Colour ink){
