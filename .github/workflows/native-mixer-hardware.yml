@@ -119,6 +119,7 @@ jobs:
             build-native-hardware/native-aux-performance.png
             build-native-hardware/native-aux-soundpad.png
             build-native-hardware/native-aux-player.png
+            build-native-hardware/native-aux-player-compact.png
             build-native-hardware/native-aux-midi.png
             build-native-hardware/native-channel-identity.png
             build-native-hardware/native-soundpad-strip.png

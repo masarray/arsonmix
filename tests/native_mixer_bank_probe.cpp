@@ -94,9 +94,31 @@ int runBankProbe(int argc,char** argv){
         auto lease=midiAuxRequest(projection,"learn","12");check(lease.getProperty("expectedSessionId",{})==juce::var("9007199254740993")&&lease.getProperty("expectedMappingRevision",{})==juce::var("7"),"native MIDI exact lease");
         check(!midiAuxRequest(juce::var{},"learn","12").isObject()&&midiAuxRequest(juce::var{},"list","13").isObject(),"MIDI commands require accepted projection");
         midi.receive(projection);check(midi.createComponentSnapshot(midi.getLocalBounds()).isValid(),"native MIDI raster");
-        NativePlayerPanel player(artwork);player.setSize(480,610);
+        NativePlayerPanel player(artwork);player.setSize(410,760);
         player.receive("arMixPlayerState",juce::JSON::parse(R"JSON({"schema":"arsonmix.player.v1","selected":0,"activeSetlist":0,"tracks":[{"id":0,"title":"Fixture"}],"transport":{"state":"STOPPED","durationSeconds":120,"currentSeconds":2,"volumePercent":50}})JSON"));
         check(player.createComponentSnapshot(player.getLocalBounds()).isValid(),"native Player raster");
+        const auto button=[&](const char* title)->juce::Button*{
+            for(auto* n:player.getChildren())if(auto* b=dynamic_cast<juce::Button*>(n);b&&b->isVisible()&&(b->getTitle()==title||b->getButtonText()==title))return b;
+            return nullptr;
+        };
+        auto* playButton=button("Play");auto* controls=button("Playback controls");
+        check(playButton&&controls&&playButton->getBounds()==juce::Rectangle<int>(184,224,42,42),
+              "Figma optical play button placement");
+        std::vector<juce::String> playerRequests;player.dispatch=[&](const auto& v){playerRequests.push_back(v.getProperty("action",{}).toString());};
+        playButton->onClick();
+        player.receive("arMixPlayerState",juce::JSON::parse(R"JSON({"schema":"arsonmix.player.v1","activeSetlist":0,"transport":{"state":"PLAYING","durationSeconds":120,"currentSeconds":2}})JSON"));
+        check(playButton==button("Pause")&&playButton->isEnabled(),"accepted playback swaps Play face and accessible action");
+        playButton->onClick();
+        check(playerRequests==std::vector<juce::String>{"playerPlay","playerPause"},"one canonical command per transport action");
+        for(int h:{760,516}){
+            player.setSize(410,h);
+            controls->onClick();
+            check(button("Set IN")&&button("Set IN")->isVisible(),"advanced cue remains reachable");
+            for(auto* n:player.getChildren())if(n->isVisible())
+                check(player.getLocalBounds().contains(n->getBounds())&&!n->getBounds().isEmpty(),"Player advanced control inside portrait viewport");
+            controls->onClick();
+        }
+        player.setSize(410,760);
         NativeSoundPadPanel pad(artwork);pad.setSize(460,450);
         auto state=juce::JSON::parse(R"JSON({"epoch":"9007199254740993","pads":[{"id":0,"generation":"9007199254740995","ready":true,"loaded":true}]})JSON");
         const auto trigger=soundPadTriggerRequest(state,0);
@@ -121,11 +143,11 @@ int runBankProbe(int argc,char** argv){
         }
         perf.start(false);receipt.getDynamicObject()->setProperty("requestId",perf.requestId());receipt.getDynamicObject()->setProperty("state","COMPLETE");check(perf.receive(receipt),"performance raster receipt");
         const auto capture=[&](juce::Component& c,const char* name){
-            for(auto* child:c.getChildren())check(!child->getBounds().isEmpty()&&c.getLocalBounds().contains(child->getBounds()),"auxiliary control bounds");
+            for(auto* child:c.getChildren())if(child->isVisible())check(!child->getBounds().isEmpty()&&c.getLocalBounds().contains(child->getBounds()),"visible auxiliary control bounds");
             auto raster=c.createComponentSnapshot(c.getLocalBounds(),true,1.f);check(raster.isValid(),"auxiliary native raster");
             if(argc>1){auto file=juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(argv[1])).getSiblingFile(name);check(!file.exists()||file.deleteFile(),"stale auxiliary raster");juce::FileOutputStream stream(file);check(stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(raster,stream),"auxiliary raster saved");}
         };
-        capture(perf,"native-aux-performance.png");capture(pad,"native-aux-soundpad.png");capture(player,"native-aux-player.png");capture(midi,"native-aux-midi.png");
+        capture(perf,"native-aux-performance.png");capture(pad,"native-aux-soundpad.png");capture(player,"native-aux-player.png");player.setSize(410,516);capture(player,"native-aux-player-compact.png");capture(midi,"native-aux-midi.png");
     }
     {
         auto active=juce::JSON::parse(R"JSON({"driverReadbackStale":false,"open":true,"authorized":true,"deviceGeneration":42,"backend":"ASIO","captureDevice":"A","playbackDevice":"A"})JSON");
@@ -842,7 +864,9 @@ int runBankProbe(int argc,char** argv){
         check(scroll->getCurrentRangeStart()==8-capacity,"wheel synchronizes thumb to bottom");
         const juce::Point<float> last{float(area.getX()+45),float(area.getY()+(capacity-1)*NativeMixerStrip::fxPitch+NativeMixerStrip::fxRowHeight/2)};
         strip.mouseDown(event(last,juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier)));
-        check(clicked==7,"eighth FX reachable by local scroll");
+        check(clicked==99,"insert editor does not open on press");
+        strip.mouseUp(event(last,{}));
+        check(clicked==7,"eighth FX reachable on release after local scroll");
         strip.mouseDown(event({float(lane.getX()-12),last.y},juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier)));
         check(operation=="REMOVE_INSERT"&&identity==row.effects[7].instance&&actionSlot==7,"remove hit exact eighth insert");
         strip.mouseDown(event({float(area.getX()+10),last.y},juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier)));
@@ -851,7 +875,9 @@ int runBankProbe(int argc,char** argv){
         strip.mouseDown(event(lane.getCentre().toFloat(),juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier)));
         check(operation.isEmpty()&&clicked==99,"scrollbar lane cannot invoke insert commands");
         scroll->setCurrentRangeStart(0.0,juce::sendNotificationSync);
-        strip.mouseDown(event({last.x,float(area.getY()+NativeMixerStrip::fxRowHeight/2)},juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier)));
+        const juce::Point<float> first{last.x,float(area.getY()+NativeMixerStrip::fxRowHeight/2)};
+        strip.mouseDown(event(first,juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier)));
+        strip.mouseUp(event(first,{}));
         check(clicked==0,"thumb navigation synchronizes insert hit testing");
         for(int i=0;i<12;++i)strip.mouseWheelMove(event(area.getCentre().toFloat(),{}),wheel);
         if(argc>1){

@@ -6,11 +6,54 @@ namespace armix::native_mixer {
 // Accepted PlayerStateProjection is the sole library/transport model.
 // Large track collections use a virtualized list, not per-song components.
 class NativePlayerPanel final:public juce::Component,private juce::ListBoxModel{
+    class OpticalKey final:public juce::TextButton{
+    public:
+        OpticalKey(const char* label,const char* svg,int length,int designSize):
+            juce::TextButton(label),size(designSize){
+            if(auto xml=juce::parseXML(juce::String::fromUTF8(svg,length)))glyph=juce::Drawable::createFromSVG(*xml);
+            setTitle(label);setTooltip(label);
+        }
+        void showPause(bool on){if(pausedFace!=on){pausedFace=on;setTitle(on?"Pause":"Play");repaint();}}
+    private:
+        const int size;
+        std::unique_ptr<juce::Drawable> glyph;
+        bool pausedFace=false;
+        void paintButton(juce::Graphics& g,bool hover,bool down)override{
+            const auto b=getLocalBounds().toFloat().reduced(1.f);
+            if(b.isEmpty())return;
+            auto opacity=isEnabled()?1.f:.70f;
+            const bool hot=getToggleState()||hover||hasKeyboardFocus(false);
+            auto upper=juce::Colour(hot?0xff437379:0xff344f58);
+            auto lower=juce::Colour(hot?0xff21444c:0xff182a33);
+            if(down)lower=juce::Colour(0xff336871);
+            juce::ColourGradient face(upper,0,b.getY(),lower,0,b.getBottom(),false);
+            face.addColour(.38,juce::Colour(hot?0xff28454d:0xff223640));
+            g.setGradientFill(face);g.fillEllipse(b);
+            g.setColour(juce::Colour(0xff8eb7c0).withAlpha(hot?.7f:.36f));g.drawEllipse(b,.8f);
+            const auto gloss=b.withSizeKeepingCentre(b.getWidth()*.7f,b.getHeight()*.27f).translated(0,-b.getHeight()*.22f);
+            g.setGradientFill(juce::ColourGradient(juce::Colour(0x45d0e5eb),0,gloss.getY(),
+                juce::Colour(0x00d0e5eb),0,gloss.getBottom(),false));
+            g.fillEllipse(gloss);
+            const auto target=b.withSizeKeepingCentre(float(size),float(size));
+            if(pausedFace){
+                g.setColour(juce::Colour(0xffe5f7f7).withAlpha(opacity));
+                g.fillRoundedRectangle(target.withSizeKeepingCentre(3,14).translated(-3,0),1);
+                g.fillRoundedRectangle(target.withSizeKeepingCentre(3,14).translated(3,0),1);
+            }else if(glyph)glyph->drawWithin(g,target,juce::RectanglePlacement::centred,opacity);
+        }
+    };
 public:
+    static constexpr int opticalWindowWidth=410,opticalWindowHeight=804,opticalTitleHeight=44;
     explicit NativePlayerPanel(const HardwareArtwork& a):art(a){
         setLookAndFeel(&look);setOpaque(true);
-        for(auto* b:{&play,&pause,&stop,&next,&previous,&add,&folder,&output,&tracksTab,&queueTab,&catalogueTab,&edit,&setApply,&keyMinus,&keyPlus,&tempoMinus,&tempoPlus,&pitchReset,&cueIn,&cueOut,&cueGo,&cueClear,&loop,&autoNext})addAndMakeVisible(*b);
-        panelPrimary(play);panelDanger(stop);panelTab(tracksTab,true);
+        for(auto* b:{&pause,&add,&folder,&output,&tracksTab,&queueTab,&catalogueTab,&edit,&setApply,&keyMinus,&keyPlus,&tempoMinus,&tempoPlus,&pitchReset,&cueIn,&cueOut,&cueGo,&cueClear,&autoNext,&options}){
+            b->setColour(juce::TextButton::buttonColourId,juce::Colour(0xff29404a));
+            b->setColour(juce::TextButton::buttonOnColourId,juce::Colour(0xff3a606b));addAndMakeVisible(*b);
+        }
+        for(auto* b:{&previous,&stop,&play,&next,&loop})addAndMakeVisible(*b);
+        pause.setVisible(false);
+        panelTab(tracksTab,true);
+        options.onClick=[this]{more=!more;resized();repaint();};
         addAndMakeVisible(sets);addAndMakeVisible(setName);addAndMakeVisible(volume);addAndMakeVisible(seek);addAndMakeVisible(fade);
         setName.setInputRestrictions(64);setName.setColour(juce::TextEditor::backgroundColourId,juce::Colour(0xff11191d));setName.setColour(juce::TextEditor::textColourId,juce::Colour(0xffdce7eb));
         for(auto* s:{&volume,&seek}){s->setSliderStyle(juce::Slider::LinearHorizontal);s->setTextBoxStyle(juce::Slider::NoTextBox,false,0,0);}
@@ -23,8 +66,9 @@ public:
         seek.onValueChange=[this]{if(!updatingControls&&!seek.isMouseButtonDown()&&seekGeneration.isEmpty())send("playerSeek",seek.getValue());};
         for(int v:{0,180,500,1500})fade.addItem(juce::String(v)+" ms",v+1);
         fade.onChange=[this]{if(fade.getSelectedId()>0)send("playerFadeMs",fade.getSelectedId()-1);};
-        play.onClick=[this]{send("playerPlay");};pause.onClick=[this]{send("playerPause");};stop.onClick=[this]{send("playerStop");};next.onClick=[this]{send("playerNext");};
+        play.onClick=[this]{send(transport().getProperty("state",{}).toString()=="PLAYING"?"playerPause":"playerPlay");};pause.onClick=[this]{send("playerPause");};stop.onClick=[this]{send("playerStop");};next.onClick=[this]{send("playerNext");};
         previous.onClick=[this]{const auto i=int(state.getProperty("current",-1))-1;if(i>=0)send("playerPlayNow",i);};
+        add.setTitle("Add music");folder.setTitle("Add folder");edit.setTitle("Setlist options");options.setTitle("Playback controls");
         add.onClick=[this]{send("playerAdd");};folder.onClick=[this]{send("playerAddFolder");};output.onClick=[this]{send("playerChooseOutput");};
         keyMinus.onClick=[this]{send("playerKeyStep",-1);};keyPlus.onClick=[this]{send("playerKeyStep",1);};tempoMinus.onClick=[this]{send("playerTempoStep",-1);};tempoPlus.onClick=[this]{send("playerTempoStep",1);};pitchReset.onClick=[this]{send("playerPitchTempoReset");};
         cueIn.onClick=[this]{send("playerCueIn");};cueOut.onClick=[this]{send("playerCueOut");};cueGo.onClick=[this]{send("playerCueGoIn");};cueClear.onClick=[this]{send("playerCueClear");};loop.onClick=[this]{send("playerLoopToggle",!bool(state.getProperty("loopAB",false)));};
@@ -57,32 +101,115 @@ public:
     }
     void reset(){state=tracks=queue=catalogue=activity=setRows=juce::var{};seekGeneration.clear();media.clear();volumeDragging=false;sets.clear(juce::dontSendNotification);setName.clear();refreshList();sync();}
     void resized()override{
-        auto a=getLocalBounds().reduced(10);a.removeFromTop(108);auto row=a.removeFromTop(24);seek.setBounds(row);
-        row=a.removeFromTop(30);split(row,{&previous,&play,&pause,&stop,&next});
-        row=a.removeFromTop(28);volume.setBounds(row.removeFromLeft(row.getWidth()*2/3));output.setBounds(row.reduced(2));
-        row=a.removeFromTop(28);split(row,{&keyMinus,&keyPlus,&tempoMinus,&tempoPlus,&pitchReset});
-        row=a.removeFromTop(28);split(row,{&cueIn,&cueOut,&cueGo,&cueClear,&loop});
-        row=a.removeFromTop(28);autoNext.setBounds(row.removeFromLeft(row.getWidth()/2).reduced(2));fade.setBounds(row.reduced(2));
-        row=a.removeFromTop(28);split(row,{&add,&folder});
-        row=a.removeFromTop(28);sets.setBounds(row.removeFromLeft(row.getWidth()/2).reduced(2));setApply.setBounds(row.removeFromRight(65).reduced(2));setName.setBounds(row.reduced(2));
-        row=a.removeFromTop(29);split(row,{&tracksTab,&queueTab,&catalogueTab,&edit});
-        a.removeFromBottom(38);list.setBounds(a);
+        const int center=getWidth()/2;
+        const int transportY=y(245);
+        previous.setBounds(center-111,transportY-15,30,30);stop.setBounds(center-63,transportY-15,30,30);
+        play.setBounds(center-21,transportY-21,42,42);next.setBounds(center+33,transportY-15,30,30);
+        loop.setBounds(center+81,transportY-15,30,30);
+        seek.setBounds(59,y(194),std::max(0,getWidth()-118),getHeight()<700?12:20);
+        auto key=band(280,344).reduced(8,6);
+        auto left=key.removeFromLeft(key.getWidth()/2),right=key;
+        auto step=[&](juce::Rectangle<int> r,juce::TextButton& minus,juce::TextButton& plus){
+            r=r.withSizeKeepingCentre(r.getWidth(),23).translated(0,8);minus.setBounds(r.removeFromLeft(26));plus.setBounds(r.removeFromRight(26));
+        };
+        step(left,keyMinus,keyPlus);right.removeFromRight(25);step(right,tempoMinus,tempoPlus);
+        pitchReset.setBounds(key.getRight()-24,y(303),24,23);
+        const auto collection=y(459);
+        options.setBounds(getWidth()-38,y(353),25,23);
+        autoNext.setBounds(getWidth()-159,y(353),116,23);
+        tracksTab.setBounds(13,collection+7,54,27);catalogueTab.setBounds(71,collection+7,62,27);queueTab.setBounds(140,collection+7,62,27);
+        add.setBounds(getWidth()-42,collection+7,29,27);folder.setBounds(getWidth()-74,collection+7,29,27);
+        edit.setBounds(getWidth()-45,collection+40,32,27);
+        sets.setBounds(13,collection+41,getWidth()-66,25);
+        const auto cue=band(383,435);
+        for(auto* b:{&cueIn,&cueOut,&cueGo,&cueClear,&output})b->setVisible(more);
+        for(auto* v:std::array<juce::Component*,4>{&volume,&fade,&setName,&setApply})v->setVisible(more);
+        if(more){
+            split(cue.withHeight(24),{&cueIn,&cueOut,&cueGo,&cueClear,&output});
+            auto row=cue.withTrimmedTop(25).withHeight(22);volume.setBounds(row.removeFromLeft(row.getWidth()-95));fade.setBounds(row);
+            auto name=juce::Rectangle<int>{13,collection+75,getWidth()-26,26};setApply.setBounds(name.removeFromRight(74));setName.setBounds(name.withTrimmedRight(6));
+        }
+        list.setBounds(13,collection+112,getWidth()-26,std::max(0,getHeight()-collection-134));
     }
     void paint(juce::Graphics& g)override{
-        art.drawUtilityMetal(g,getLocalBounds());auto a=getLocalBounds().reduced(10);auto t=transport();
-        g.setColour(juce::Colour(0xffe2e9eb));g.setFont(juce::FontOptions(14.f,juce::Font::bold));g.drawText("ARSON PLAYER",a.removeFromTop(23),juce::Justification::centredLeft,true);
-        auto display=a.removeFromTop(82);art.drawUtilityMetal(g,display,true);display.reduce(7,3);
-        g.setColour(juce::Colour(0xffdce7eb));g.setFont(juce::FontOptions(12.f));g.drawText(t.getProperty("title","No music selected").toString(),display.removeFromTop(19),juce::Justification::centredLeft,true);
-        auto wave=display.removeFromTop(29);const auto samples=t.getProperty("waveform",{});
+        art.drawUtilityMetal(g,getLocalBounds());const auto t=transport();
         const auto duration=double(t.getProperty("durationSeconds",0)),position=double(t.getProperty("currentSeconds",0));
-        if(auto* data=samples.getArray();data&&!data->isEmpty()){for(int i=0;i<data->size();++i){const auto x=wave.getX()+i*wave.getWidth()/data->size();const auto v=juce::jlimit(0.,1.,double((*data)[i])/65535.);const auto height=float(v*wave.getHeight());g.setColour(juce::Colour(duration>0&&double(i)/data->size()<=position/duration?0xff77d3dc:0xff596f78));g.drawVerticalLine(x,float(wave.getCentreY())-height*.5f,float(wave.getCentreY())+height*.5f);}}
-        g.setFont(juce::FontOptions(10.f));g.setColour(juce::Colour(0xffb9cbd1));
-        g.drawText(t.getProperty("state","EMPTY").toString()+" · "+auxMetric(t.getProperty("currentSeconds",{}),1," s")+" / "+auxMetric(t.getProperty("durationSeconds",{}),1," s")+" · KEY "+t.getProperty("keySemitones",0).toString()+" · TEMPO "+t.getProperty("tempoPercent",100).toString()+"%",display,juce::Justification::centredLeft,true);
-        g.setColour(juce::Colour(0xffd6b77b));g.drawFittedText(state.getProperty("error",t.getProperty("error","")).toString(),getLocalBounds().reduced(12).removeFromBottom(35),juce::Justification::centredLeft,2);
+        const int coverY=y(22);
+        const juce::Rectangle<float> coverBox(13.f,float(coverY),70.f,70.f);
+        if(cover.isValid()){
+            juce::Graphics::ScopedSaveState state(g);
+            juce::Path mask;mask.addRoundedRectangle(coverBox,13.f);g.reduceClipRegion(mask);
+            g.drawImage(cover,coverBox,juce::RectanglePlacement::fillDestination);
+        }
+        g.setColour(juce::Colour(0x42d5ebf1));g.drawRoundedRectangle(coverBox,13.f,.8f);
+        auto write=[&](const juce::String& v,juce::Rectangle<int> r,float size,juce::Colour c,juce::Justification j=juce::Justification::centredLeft){
+            g.setColour(c);g.setFont(juce::FontOptions(size));g.drawFittedText(v,r,j,1,.83f);
+        };
+        const juce::Colour light(0xffe9f1f3),sub(0xff9bb0ba);
+        const auto title=t.getProperty("title","").toString(),phase=t.getProperty("state","EMPTY").toString();
+        write(title.isEmpty()?"NO TRACK":phase,{97,coverY,std::max(50,getWidth()-223),16},11,juce::Colour(0xff9ed8cb));
+        write(title.isEmpty()?"No music loaded":title,{97,coverY+21,std::max(50,getWidth()-223),22},15,light);
+        write("Music player",{97,coverY+46,150,16},11,sub);
+        write("-"+timeLabel(std::max(0.,duration-position)),{getWidth()-120,coverY+8,107,25},18,light,juce::Justification::centredRight);
+        write("Remaining",{getWidth()-120,coverY+37,107,18},10,sub,juce::Justification::centredRight);
+        auto waveform=band(110,180);well(g,waveform);
+        const auto samples=t.getProperty("waveform",{});
+        waveform=waveform.reduced(5,4);
+        if(auto* data=samples.getArray();data&&!data->isEmpty())for(int i=0;i<data->size();++i){
+            const auto x=waveform.getX()+i*waveform.getWidth()/data->size();
+            const auto v=juce::jlimit(0.,1.,double((*data)[i])/65535.0);
+            const float height=float(v*waveform.getHeight());
+            g.setColour(juce::Colour(duration>0&&double(i)/data->size()<=position/duration?0xff77d3dc:0xff596f78));
+            g.drawVerticalLine(x,float(waveform.getCentreY())-height*.5f,float(waveform.getCentreY())+height*.5f);
+        }
+        write(timeLabel(position),{13,y(194),43,20},10,sub);
+        write(timeLabel(duration),{getWidth()-56,y(194),43,20},10,sub,juce::Justification::centredRight);
+        auto key=band(280,344);well(g,key);
+        g.setColour(juce::Colour(0x4988a2ae));g.drawVerticalLine(key.getCentreX(),float(key.getY()+8),float(key.getBottom()-8));
+        write("KEY",key.withHeight(23).reduced(10,0),10,sub);
+        write("TEMPO",key.withTrimmedLeft(key.getWidth()/2+10).withHeight(23),10,sub);
+        write(t.getProperty("keySemitones",0).toString()+" st",key.withWidth(key.getWidth()/2).withTrimmedTop(18),13,light,juce::Justification::centred);
+        write(t.getProperty("tempoPercent",100).toString()+"%",key.withTrimmedLeft(key.getWidth()/2).withTrimmedRight(24).withTrimmedTop(18),13,light,juce::Justification::centred);
+        write(title.isEmpty()?"Add music to begin":phase,band(353,378).withTrimmedRight(156),11,sub);
+        if(!more){
+            const auto nextBand=band(383,435);well(g,nextBand);
+            write("UP NEXT",nextBand.withHeight(19).reduced(8,0),10,sub);
+            const auto queued=queue.isArray()&&queue.size()?queue[0]:juce::var{};
+            write(queued.getProperty("title","Queue empty").toString(),nextBand.withTrimmedTop(19).reduced(8,0),11,light);
+        }
+        const auto header=band(459,459).withHeight(1);g.setColour(juce::Colour(0x3b9eb6be));g.fillRect(header);
+        write(state.getProperty("error",t.getProperty("error","")).toString(),getLocalBounds().removeFromBottom(20).reduced(13,0),
+              10,juce::Colour(0xffefd09b));
     }
 private:
     const HardwareArtwork& art;NativePanelLook look;juce::ListBox list;
-    juce::TextButton play{"PLAY"},pause{"PAUSE"},stop{"STOP"},next{"NEXT"},previous{"PREV"},add{"ADD MUSIC"},folder{"ADD FOLDER"},output{"CHOOSE OUTPUT"},tracksTab{"SETLIST"},queueTab{"QUEUE"},catalogueTab{"LIBRARY"},edit{"ACTIONS"},setApply{"RENAME"},keyMinus{"KEY −"},keyPlus{"KEY +"},tempoMinus{"TEMPO −"},tempoPlus{"TEMPO +"},pitchReset{"RESET"},cueIn{"SET IN"},cueOut{"SET OUT"},cueGo{"GO IN"},cueClear{"CLEAR"},loop{"LOOP A/B"},autoNext{"AUTO NEXT"};
+    OpticalKey previous{"Previous",NativeMixerArtworkBinary::player_optical_prev_svg,NativeMixerArtworkBinary::player_optical_prev_svgSize,15},
+        stop{"Stop",NativeMixerArtworkBinary::player_optical_stop_svg,NativeMixerArtworkBinary::player_optical_stop_svgSize,12},
+        play{"Play",NativeMixerArtworkBinary::player_optical_play_svg,NativeMixerArtworkBinary::player_optical_play_svgSize,19},
+        next{"Next",NativeMixerArtworkBinary::player_optical_next_svg,NativeMixerArtworkBinary::player_optical_next_svgSize,15},
+        loop{"Loop A/B",NativeMixerArtworkBinary::player_optical_loop_svg,NativeMixerArtworkBinary::player_optical_loop_svgSize,15};
+    const juce::Image cover=juce::ImageCache::getFromMemory(NativeMixerArtworkBinary::player_optical_cover_png,NativeMixerArtworkBinary::player_optical_cover_pngSize);
+    juce::TextButton pause{"Pause"},add{"+"},folder{"DIR"},output{"OUT"},tracksTab{"Setlist"},queueTab{"Queue"},catalogueTab{"Library"},edit{"..."},setApply{"Rename"},keyMinus{"−"},keyPlus{"+"},tempoMinus{"−"},tempoPlus{"+"},pitchReset{"↺"},cueIn{"Set IN"},cueOut{"Set OUT"},cueGo{"Go IN"},cueClear{"Clear"},autoNext{"Auto next"},options{"..."};
+    bool more=false;
+    int y(int design)const{
+        if(getHeight()>=opticalWindowHeight-opticalTitleHeight)return design;
+        if(design<=110)return design;
+        // Keep the cover at true size; only compress vertical whitespace/raster.
+        const float compression=juce::jlimit(.63f,1.f,float(getHeight()-238)/410.f);
+        return 110+juce::roundToInt(float(design-110)*compression);
+    }
+    juce::Rectangle<int> band(int a,int b)const{return {13,y(a),std::max(0,getWidth()-26),std::max(0,y(b)-y(a))};}
+    static void well(juce::Graphics& g,juce::Rectangle<int> b){
+        if(b.isEmpty())return;
+        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff152229),0,float(b.getY()),
+            juce::Colour(0xff10191e),0,float(b.getBottom()),false));
+        g.fillRoundedRectangle(b.toFloat(),5);g.setColour(juce::Colour(0x3fa9c5ca));g.drawRoundedRectangle(b.toFloat().reduced(.5f),5,1);
+    }
+    static juce::String timeLabel(double seconds){
+        if(!std::isfinite(seconds)||seconds<0)return "00:00";
+        const auto t=int(std::min(seconds,359999.));
+        return juce::String(t/60).paddedLeft('0',2)+":"+juce::String(t%60).paddedLeft('0',2);
+    }
     juce::ComboBox sets,fade;juce::TextEditor setName;juce::Slider volume,seek;juce::var state,tracks,queue,catalogue,activity,setRows;int mode=0;juce::String seekGeneration;std::map<int,juce::var> media;bool volumeDragging=false,updatingControls=false;juce::uint32 lastVolumeDispatch=0;
     static void split(juce::Rectangle<int> a,std::initializer_list<juce::Component*> controls){int n=int(controls.size());for(auto* c:controls)c->setBounds(a.removeFromLeft(a.getWidth()/n--).reduced(2));}
     juce::var transport()const{return state.getProperty("transport",{});}
@@ -93,10 +220,10 @@ private:
     void refreshList(){list.updateContent();list.repaint();if(mode==0)list.selectRow(int(state.getProperty("selected",-1)),false,true);}
     void sync(){juce::ScopedValueSetter<bool> guard(updatingControls,true);const auto t=transport();const bool ready=state.isObject(),has=tracks.isArray()&&tracks.size()>0,pending=int(state.getProperty("pending",-1))>=0;
         const auto phase=t.getProperty("state","EMPTY").toString();
-        play.setEnabled(ready&&has&&!pending);pause.setEnabled(ready&&phase=="PLAYING");stop.setEnabled(ready);next.setEnabled(has&&!pending);previous.setEnabled(!pending&&int(state.getProperty("current",-1))>0);
+        play.showPause(phase=="PLAYING");play.setEnabled(ready&&((has&&!pending)||phase=="PLAYING"));pause.setEnabled(ready&&phase=="PLAYING");stop.setEnabled(ready);next.setEnabled(has&&!pending);previous.setEnabled(!pending&&int(state.getProperty("current",-1))>0);
         add.setEnabled(ready&&!bool(state.getProperty("libraryBusy",false)));folder.setEnabled(add.isEnabled());sets.setEnabled(ready&&!pending);setApply.setEnabled(ready);
-        output.setEnabled(bool(state.getProperty("chooseOutput",false)));for(auto* b:{&keyMinus,&keyPlus,&tempoMinus,&tempoPlus,&pitchReset,&cueIn,&cueOut,&cueGo,&cueClear,&loop})b->setEnabled(has&&!pending);
-        panelTab(loop,bool(state.getProperty("loopAB",false)));panelTab(autoNext,bool(state.getProperty("autoNext",false)));autoNext.setEnabled(ready&&!pending);
+        output.setEnabled(bool(state.getProperty("chooseOutput",false)));for(auto* b:{&keyMinus,&keyPlus,&tempoMinus,&tempoPlus,&pitchReset,&cueIn,&cueOut,&cueGo,&cueClear})b->setEnabled(has&&!pending);loop.setEnabled(has&&!pending);
+        loop.setToggleState(bool(state.getProperty("loopAB",false)),juce::dontSendNotification);panelTab(autoNext,bool(state.getProperty("autoNext",false)));autoNext.setEnabled(ready&&!pending);
         fade.setSelectedId(int(state.getProperty("crossfadeMs",180))+1,juce::dontSendNotification);fade.setEnabled(ready&&!pending);
         const auto duration=double(t.getProperty("durationSeconds",0));seek.setEnabled(duration>0&&!pending);
         if(seekGeneration.isEmpty()&&!seek.isMouseButtonDown()){seek.setRange(0.,juce::jmax(.01,duration),.01);seek.setValue(double(t.getProperty("currentSeconds",0)),juce::dontSendNotification);}

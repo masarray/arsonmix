@@ -10,8 +10,16 @@ template<class Panel> class NativeAuxiliaryWindow final:public juce::DocumentWin
 public:
     NativeAuxiliaryWindow(juce::Component& owner,const juce::String& title,const HardwareArtwork& art,int width,int height):
         juce::DocumentWindow(title,juce::Colour(0xff303539),closeButton,true),mixer(owner),panel(art){
-        setUsingNativeTitleBar(false);setLookAndFeel(&caption);setTitleBarButtonsRequired(closeButton,false);setTitleBarHeight(32);setResizable(true,false);setContentNonOwned(&panel,false);
-        setResizeLimits(width,height,width*2,height*2);centreWithSize(width,height);
+        int titleHeight=32,minimumHeight=height;
+        if constexpr(requires {Panel::opticalWindowWidth;Panel::opticalWindowHeight;Panel::opticalTitleHeight;}){
+            width=Panel::opticalWindowWidth;height=Panel::opticalWindowHeight;titleHeight=Panel::opticalTitleHeight;
+            if(const auto* display=juce::Desktop::getInstance().getDisplays().getDisplayForRect(owner.getScreenBounds()))
+                height=juce::jmin(height,juce::jmax(560,display->userArea.getHeight()-24));
+            minimumHeight=560;
+        }
+        setUsingNativeTitleBar(false);setLookAndFeel(&caption);setTitleBarButtonsRequired(closeButton,false);
+        setTitleBarHeight(titleHeight);setResizable(true,false);setContentNonOwned(&panel,false);
+        setResizeLimits(width,minimumHeight,width*2,height*2);centreWithSize(width,height);
     }
     ~NativeAuxiliaryWindow()override{clearContentComponent();setLookAndFeel(nullptr);}
     std::function<void()> beforeHide,onHidden;
