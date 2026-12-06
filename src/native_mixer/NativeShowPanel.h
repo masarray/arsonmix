@@ -64,6 +64,12 @@ public:
         setVisible(true);toFront(false);updateButtons();
         if(!listed)begin(ShowAction::browse);
     }
+    void setRibbonSaveFace(juce::Button& face){ribbonSave=&face;updateButtons();}
+    void saveFromRibbon(){
+        if(!can(ShowAction::save)){updateButtons();return;}
+        // Show feedback without starting a separate browse or a second writer.
+        setVisible(true);toFront(false);begin(ShowAction::save);
+    }
     void hide(){setVisible(false);} // Does not cancel or replay a worker task.
     bool receive(const juce::String& event,const juce::var& ack){
         if(!pending||event!=showReceipt(pending->action)||
@@ -129,6 +135,7 @@ private:
     std::vector<Entry> entries;
     std::optional<Request> pending;
     std::optional<double> lastSnapshot;
+    juce::Component::SafePointer<juce::Button> ribbonSave;
     bool workerBusy=false,outputsDisarmed=false,wasKnown=false,listed=false,verifiedList=false;
     juce::String status{"Browse saved Shows"};
     std::array<juce::TextButton*,5> actions(){return {&browse,&save,&version,&recall,&recover};}
@@ -140,13 +147,16 @@ private:
     bool can(ShowAction action)const{
         if(!dispatch||pending||workerBusy)return false;
         if(action==ShowAction::browse)return true;
-        if(!lastSnapshot||now()-*lastSnapshot>2500||!outputsDisarmed||!verifiedList)return false;
-        if(action==ShowAction::save)return true;
+        if(!lastSnapshot||now()-*lastSnapshot>2500||!outputsDisarmed)return false;
+        if(action==ShowAction::save)return true; // New Show has no existing row to verify.
+        if(!verifiedList)return false;
         const auto* row=selected();
         return row&&(action==ShowAction::recover?row->previous:!row->recovery);
     }
     void updateButtons(){
-        browse.setEnabled(can(ShowAction::browse));save.setEnabled(can(ShowAction::save));
+        const bool canSave=can(ShowAction::save);
+        browse.setEnabled(can(ShowAction::browse));save.setEnabled(canSave);
+        if(ribbonSave)ribbonSave->setEnabled(canSave);
         version.setEnabled(can(ShowAction::version));recall.setEnabled(can(ShowAction::recall));
         recover.setEnabled(can(ShowAction::recover));choices.setEnabled(!pending);
     }

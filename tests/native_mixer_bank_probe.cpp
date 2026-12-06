@@ -255,6 +255,26 @@ int runBankProbe(int argc,char** argv){
                       "emergency STOP independently reachable");
                 if(width==768||width==1920)
                     raster("native-host-"+juce::String(width)+"-"+juce::String(label).replaceCharacter('/','-')+".png");
+                if(juce::String(label)=="Scenes"){
+                    auto* save=find(find,host,"Save Show");
+                    auto* browse=find(find,host,"Browse Shows");
+                    auto* pad=find(find,host,"SoundPad");
+                    check(save&&browse&&pad&&!save->isEnabled()&&
+                          host.getComponentAt(host.getLocalPoint(browse,browse->getLocalBounds().getCentre()))==browse,
+                          "Scenes commands visible with fresh output policy and no native prompt on tab switch");
+                }
+                if(juce::String(label)=="Audio I/O"){
+                    auto* pad=find(find,host,"SoundPad");
+                    auto* lane=pad?pad->findParentComponentOfClass<juce::Viewport>():nullptr;
+                    check(lane&&find(find,host,"Audio I/O"),"Audio I/O actions belong to bounded ribbon viewport");
+                    lane->setViewPosition(10000,0);
+                    const auto clip=host.getLocalArea(lane,lane->getLocalBounds());
+                    const auto rect=host.getLocalArea(pad,pad->getLocalBounds());
+                    check(clip.contains(rect)&&host.getComponentAt(rect.getCentre())==pad&&
+                          clip.getRight()+4<=host.getLocalArea(stop,stop->getLocalBounds()).getX(),
+                          "Audio I/O SoundPad reachable after scrolling and does not collide with STOP");
+                    lane->setViewPosition(0,0);
+                }
                 if(juce::String(label)=="Routing"){
                     auto* pad=find(find,host,"SoundPad");
                     auto* lane=pad?pad->findParentComponentOfClass<juce::Viewport>():nullptr;
@@ -294,6 +314,35 @@ int runBankProbe(int argc,char** argv){
                     }
                 }
             }
+        }
+        {
+            auto input=juce::JSON::parse(R"({"schemaVersion":6,"driverReadbackStale":false,"device":{"backend":"ASIO","playbackDevice":"Studio output","sampleRate":44100,"bufferFrames":128,"enabledOutputs":["out:1","out:2"]}})");
+            const auto expected=NativeAudioRibbonReadback::Values{"ASIO","Studio output","44.1 kHz","128 samples"};
+            check(NativeAudioRibbonReadback::read(input)==expected,"Audio I/O face projects verified snapshot without querying hardware");
+            input.getDynamicObject()->setProperty("driverReadbackStale",true);
+            check(NativeAudioRibbonReadback::read(input)[0]=="No device","stale device does not read as current");
+            input.getDynamicObject()->setProperty("driverReadbackStale",false);
+            input.getProperty("device",{}).getDynamicObject()->setProperty("bufferFrames",0);
+            check(NativeAudioRibbonReadback::read(input)[3]!=expected[3],"missing buffer never guesses last known value");
+            HardwareArtwork art;
+            juce::TextButton saveFace("Save Show");NativeShowPanel panel(art);
+            juce::var request;int sent=0;
+            panel.dispatch=[&](juce::var q){request=std::move(q);++sent;};
+            panel.setRibbonSaveFace(saveFace);
+            panel.saveFromRibbon();
+            check(sent==0&&!saveFace.isEnabled(),"unknown output does not permit Show capture");
+            panel.observe(juce::JSON::parse(R"({"nativeShowBusy":false,"nativeShowOutputsDisarmed":false})"));
+            panel.saveFromRibbon();check(sent==0&&!saveFace.isEnabled(),"live output remains unaffected by Save Show");
+            panel.observe(juce::JSON::parse(R"({"nativeShowBusy":false,"nativeShowOutputsDisarmed":true})"));
+            check(saveFace.isEnabled(),"new Show needs only fresh disarmed state, not a pre-existing archive row");
+            panel.setSize(540,228);panel.saveFromRibbon();panel.saveFromRibbon();
+            check(sent==1&&!saveFace.isEnabled()&&request.getProperty("action",{})==juce::var("routingDryShowSave")&&
+                  request.getProperty("value",{}).isVoid(),"ribbon drives one new Show capture, not browsing, restoring or arming");
+            panel.hide();
+            juce::var ack(new juce::DynamicObject());
+            ack.getDynamicObject()->setProperty("ok",true);
+            ack.getDynamicObject()->setProperty("requestId",request.getProperty("requestId",{}));
+            check(panel.receive("arMixNativeShowSaveAck",ack)&&sent==1,"closing never cancels, replays or refuses the correlated receipt");
         }
         check(stops==0,"workflow navigation must not submit emergency output");
         check(dispatched==0,"switching workflow never dispatches an audio or file action");
@@ -965,7 +1014,7 @@ int runBankProbe(int argc,char** argv){
         findButton("Routing")->onClick();
         check(shownInHost(matrixButton)&&!fxManagerRibbon->isVisible(),"Routing only shows routing tools");
         auto* scenes=findButton("Scenes");
-        auto* showLibrary=findButton("Show Library");
+        auto* showLibrary=findButton("Browse Shows");
         check(scenes&&showLibrary&&!showLibrary->isVisible(),"native Show Library has a dedicated Scenes command");
         scenes->onClick();
         check(showLibrary->isVisible()&&!compatibility.isVisible()&&!shownInHost(matrixButton),
