@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "DynamicEqCore.h"
+#include "DynamicEqAnalyzer.h"
 #include "../FxSpsc.h"
 #include <atomic>
 
@@ -25,20 +26,23 @@ public:
         if(!core_.prepare(rate))return false;
         rate_=rate;pending_={};dirty_={};globalDirty_=false;
         revision_=0;accepted_={};fxRevision_=0;elapsed_=0;cursor_=0;
+        analyzer_.reset();telemetry_.store(false,std::memory_order_relaxed);
         Command c;while(commands_.pop(c)){}
         Readback r;while(readbacks_.pop(r)){}
         return true;
     }
     // CONTROL. A valid new intent replaces a not-yet-enqueued one for the
     // same slot. A full queue is not a rejection or a blocking spin.
-    bool submitBand(std::size_t slot,const Band& value) noexcept {
+    bool submitBand(std::size_t slot,const Band& value,std::uint64_t* ticket=nullptr) noexcept {
         PreparedBand p;
         if(!Core::prepareBand(slot,value,rate_,p))return false;
         pending_[slot]={p,++revision_,false,true};dirty_[slot]=true;
+        if(ticket)*ticket=revision_;
         return true;
     }
-    void submitFxEnabled(bool enabled) noexcept {
+    void submitFxEnabled(bool enabled,std::uint64_t* ticket=nullptr) noexcept {
         global_={PreparedBand{},++revision_,true,enabled};globalDirty_=true;
+        if(ticket)*ticket=revision_;
     }
     // CONTROL scheduler / gesture completion. Retry pending at next tick.
     // Round robin prevents a continuously edited low slot starving others.
@@ -55,6 +59,8 @@ public:
     void setTelemetryEnabled(bool v) noexcept {
         telemetry_.store(v,std::memory_order_relaxed);
     }
+    void setAnalyzerEnabled(bool v) noexcept {analyzer_.enable(v);}
+    bool readSpectrum(SpectrumFrame& f) noexcept {return analyzer_.latest(f);}
     bool readLatest(Readback& r) noexcept {
         bool changed=false;Readback next;
         for(unsigned n=0;n<4&&readbacks_.pop(next);++n){r=next;changed=true;}
@@ -74,7 +80,9 @@ public:
                 if(slot<bandCount&&core_.apply(c.band))accepted_[slot]=c.revision;
             }
         }
+        analyzer_.before(l,r,frames,rate_);
         core_.processStereo(l,r,frames,scL,scR);
+        analyzer_.after(l,r);
         if(!telemetry_.load(std::memory_order_relaxed)){elapsed_=0;return;}
         const auto interval=static_cast<std::size_t>(std::max(1.,rate_/30.));
         elapsed_=std::min(interval,elapsed_+std::min(interval,frames));
@@ -87,6 +95,7 @@ private:
     static std::size_t slotOf(const Command& c) noexcept {return c.band.index();}
     static_assert(std::atomic<bool>::is_always_lock_free);
     Core core_{};
+    AnalyzerTap analyzer_{};
     double rate_=0.;
     std::uint64_t revision_=0,fxRevision_=0;
     std::array<std::uint64_t,bandCount> accepted_{};

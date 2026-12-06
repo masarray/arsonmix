@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-#include "../engine/builtin_fx/dynamic_eq/DynamicEqViewModel.h"
+#include "../engine/builtin_fx/dynamic_eq/DynamicEqEditorModel.h"
 #include "../engine/builtin_fx/dynamic_eq/DynamicEqResponse.h"
 #include <chrono>
 #include <array>
@@ -167,6 +167,44 @@ static void cpuQualification(){
         }
     }
 }
+
+static void editorQualification(){
+    Session s;CHECK(s.prepare(48000.));EditorModel vm(s);vm.open();
+    std::array<float,128> l{},r{};std::size_t cursor=0;
+    auto advance=[&](int blocks){
+        for(int b=0;b<blocks;++b){
+            vm.refresh();
+            for(std::size_t j=0;j<l.size();++j){l[j]=float(.25*std::sin(2.*pi*32.*(cursor++)/spectrumSize));r[j]=-l[j];}
+            audit=true;s.processStereo(l.data(),r.data(),l.size());audit=false;
+        }
+        vm.refresh();
+    };
+    advance(16);CHECK(vm.ready());
+    CHECK(vm.add(750.,6.)==0);CHECK(vm.pending(0));advance(16);
+    CHECK(!vm.pending(0)&&vm.snapshot().bands[0].settings.present);
+    CHECK(std::abs(responseDb(vm.snapshot(),750.)-6.)<.1);
+    vm.beginGesture();CHECK(vm.move(1000.,3.));CHECK(vm.set(EditorModel::Param::q,2.));vm.endGesture();
+    advance(16);CHECK(vm.band(0).frequency==1000.&&vm.band(0).q==2.);
+    vm.undo();advance(16);CHECK(vm.band(0).frequency==750.&&vm.band(0).gain==6.);
+    vm.redo();advance(16);CHECK(vm.band(0).frequency==1000.);
+    CHECK(vm.toggleDynamics());advance(16);CHECK(vm.band(0).dynamicsEnabled);
+    CHECK(vm.toggleBand());advance(16);CHECK(!vm.band(0).enabled&&vm.band(0).present&&vm.band(0).dynamicsEnabled);
+    CHECK(vm.toggleBand());CHECK(vm.toggleDynamics());advance(16);
+    CHECK(vm.band(0).enabled&&!vm.band(0).dynamicsEnabled);
+    vm.copyToOther();vm.swapAB();advance(16);CHECK(vm.band(0).gain==3.);
+    vm.toggleFx();advance(16);CHECK(!vm.snapshot().fxEnabled);
+    CHECK(vm.remove());advance(16);CHECK(!vm.band(0).present);
+    SpectrumFrame f;CHECK(vm.readSpectrum(f));
+    SpectrumComputer computer;Spectrum sp;computer.compute(f,sp);
+    const auto bin=std::max_element(sp.pre.begin(),sp.pre.end())-sp.pre.begin();
+    CHECK(bin==32);CHECK(std::abs(sp.pre[32]-20.*std::log10(.25))<.1);
+    CHECK(sp.peak[0]>.24f&&sp.peak[1]>.24f);
+    vm.close();advance(20);CHECK(!vm.readSpectrum(f));
+    vm.open();CHECK(!vm.readSpectrum(f));advance(20);CHECK(vm.readSpectrum(f));
+    CHECK(allocations==0);
+    std::puts("Dynamic EQ M3: accepted/pending gesture, bypass, undo/redo, A/B, lifecycle, stereo spectrum, no callback allocation PASS");
+}
+
 int main(){
     static_assert(Core::addedLatencySamples==0);
     Core c;CHECK(!c.prepare(0.));CHECK(c.prepare(48000.));
@@ -262,7 +300,7 @@ int main(){
     Session::Readback rd;CHECK(s.readLatest(rd));
     CHECK(rd.accepted[0]==100&&std::abs(rd.state.bands[0].settings.gain-3.99)<1.e-10);
     CHECK(allocations==0);
-    responseQualification();dynamicsQualification();cpuQualification();
+    responseQualification();dynamicsQualification();cpuQualification();editorQualification();
     std::puts("Dynamic EQ M2: frozen response, LF ripple/H3, step ballistics, silence, stereo link, CPU evidence PASS");
     std::puts("Dynamic EQ M1: response, selectivity, sidechain, bypass, block invariance, rate/edit stress, coalescing and allocation audit PASS");
 }

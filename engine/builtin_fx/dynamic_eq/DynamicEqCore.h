@@ -23,6 +23,8 @@ struct Band {
     Detector detector=Detector::internal;
     double frequency=1000., gain=0., q=1., range=-6., threshold=-24.;
     double attackMs=12., releaseMs=140.;
+    // Distinguish an empty slot from a bypassed, editable band.
+    bool present=false;
 };
 inline bool gainShape(Shape s) noexcept {
     return s==Shape::bell||s==Shape::lowShelf||s==Shape::highShelf;
@@ -151,7 +153,7 @@ public:
            !valid(b.threshold,-80.,0.)||!valid(b.attackMs,.1,200.)||
            !valid(b.releaseMs,5.,2000.))return false;
         PreparedBand p;
-        p.settings_=b;p.index_=index;p.rate_=rate;
+        p.settings_=b;p.settings_.present=b.present||b.enabled;p.index_=index;p.rate_=rate;
         // Preserve requested frequency in canonical state. Effective response
         // is clamped below Nyquist (also keeps prewarp well conditioned).
         p.g_=std::tan(pi*std::min(b.frequency,rate*.45)/rate);
