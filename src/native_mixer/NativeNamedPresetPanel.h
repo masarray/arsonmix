@@ -43,7 +43,7 @@ public:
         save.onClick=[this]{auto q=editRequest("SAVE");if(q.isObject())send(q);};
         remove.onClick=[this]{
             auto q=editRequest("REMOVE");if(!q.isObject())return;
-            juce::PopupMenu menu;menu.addItem(1,"Confirm remove "+name.getText().trim());
+            auto menu=makeMixerSvgMenu();menu.addItem(1,"Confirm remove "+name.getText().trim());
             menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&remove),
                 [safe=juce::Component::SafePointer<NativeNamedPresetPanel>(this),q](int n){
                     if(safe&&n==1&&safe->isShowing()&&!safe->busy()&&safe->sameLease(q))safe->send(q);

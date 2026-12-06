@@ -158,7 +158,7 @@ public:
         file.setTitle("ArSonMix — session and tools menu");
         file.onClick=[this]{
             if(!nativeActive()||!dispatchFile)return;
-            juce::PopupMenu menu;
+            auto menu=makeMixerSvgMenu();
             menu.addItem(1,"Open mixer (.smix)…");
             menu.addItem(2,"Save mixer (.smix)…");
             menu.addSeparator();menu.addSectionHeader("Native auxiliary tools");

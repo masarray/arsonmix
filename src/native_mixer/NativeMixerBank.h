@@ -665,7 +665,7 @@ public:
         midiRibbon.onClick=[this]{if(onMidiTool)onMidiTool();};
         padRibbon.onClick=[this]{if(onSoundPadTool)onSoundPadTool();};
         toolsRibbon.onClick=[this]{
-            juce::PopupMenu menu;
+            auto menu=makeMixerSvgMenu();
             menu.addItem(1,"Plugins · F8");
             menu.addItem(2,"MIDI",bool(onMidiTool));
             menu.addItem(3,"SoundPad",bool(onSoundPadTool));
@@ -752,7 +752,7 @@ public:
         auto choices=busPairs(projection,physicalSnapshot,monitor);
         choices.erase(std::remove_if(choices.begin(),choices.end(),[pin](const auto& c){return c.left!=pin&&c.right!=pin;}),choices.end());
         if(choices.empty())return;
-        juce::PopupMenu menu;menu.addSectionHeader("Remap "+bus+" · audio may pause briefly");
+        auto menu=makeMixerSvgMenu();menu.addSectionHeader("Remap "+bus+" · audio may pause briefly");
         for(std::size_t i=0;i<choices.size();++i)menu.addItem(int(i)+1,"Confirm "+choices[i].label());
         const auto context=menuContext();
         auto target=juce::Component::SafePointer<juce::Component>(&anchor);
@@ -1231,7 +1231,7 @@ private:
     }
     struct FxMenuAction {juce::String op,instance;std::uint64_t channel;std::size_t slot;juce::var value;};
     juce::PopupMenu buildFxSlotMenu(const ChannelView& c,std::size_t slot,std::vector<FxMenuAction>& actions){
-        juce::PopupMenu menu,destinations;
+        auto menu=makeMixerSvgMenu();juce::PopupMenu destinations;
         const auto& insert=c.effects[slot];
         const auto add=[&](juce::PopupMenu& target,const juce::String& label,const juce::String& op,juce::var value,bool enabled){
             actions.push_back({op,insert.instance,c.id,slot,std::move(value)});
@@ -1291,7 +1291,7 @@ private:
     void showFxRack(std::uint64_t id){
         const auto* c=projection.find(id);
         if(!c||(!projection.admitted&&projection.logicalToken.isEmpty())||!c->known||c->role=="MONITOR")return;
-        juce::PopupMenu menu;std::vector<FxMenuAction> actions;
+        auto menu=makeMixerSvgMenu();std::vector<FxMenuAction> actions;
         for(std::size_t slot=0;slot<c->effects.size();++slot){
             auto submenu=buildFxSlotMenu(*c,slot,actions);
             menu.addSubMenu(juce::String(slot+1)+" · "+c->effects[slot].name,submenu,c->effects[slot].instance.isNotEmpty());
@@ -1328,7 +1328,7 @@ private:
         auto choices=!ext&&stripAnchor&&pin<0?mixerInputChoices(projection,physicalSnapshot,id):physicalChoices(projection,physicalSnapshot,id,ext);
         if(pin>=0)choices.erase(std::remove_if(choices.begin(),choices.end(),[pin](const auto& c){return c.mode!="NONE"&&c.left!=pin&&c.right!=pin;}),choices.end());
         if(choices.empty())return;
-        juce::PopupMenu menu;
+        auto menu=makeMixerSvgMenu();
         menu.addSectionHeader(ext?"EXT · Physical output":"IN · Physical input");
         // Presets are aliases for the exact same admitted physical choices.
         // Pin matrix clicks deliberately remain pin-specific.
@@ -1389,7 +1389,7 @@ private:
             return;
         }
         if(gate.pending||queue.size()||!projection.allows(*source,"APPLY_WIRE_TRANSACTION"))return;
-        juce::PopupMenu menu;std::vector<std::uint64_t> targets;
+        auto menu=makeMixerSvgMenu();std::vector<std::uint64_t> targets;
         std::uint64_t primary=0;
         for(const auto& e:projection.edges)if(e.from==id&&e.to==source->out&&e.primary&&e.enabled){if(primary){primary=0;break;}primary=e.id;}
         menu.addItem(1,"None (source only)",primary!=0,source->out==0);
@@ -1410,7 +1410,7 @@ private:
     }
     void showConnectMenu(std::uint64_t id){
         auto* source=projection.find(id);if(!source||gate.pending||!projection.allows(*source,"APPLY_WIRE_TRANSACTION"))return;
-        select(id);juce::PopupMenu menu;std::vector<std::uint64_t> targets;
+        select(id);auto menu=makeMixerSvgMenu();std::vector<std::uint64_t> targets;
         for(const auto& c:projection.channels){
             if(c.id==id||(c.role!="INPUT"&&c.role!="GROUP"&&c.role!="FX_RETURN"))continue;
             if(std::any_of(projection.edges.begin(),projection.edges.end(),[&](const auto& e){return e.from==id&&e.to==c.id;}))continue;
@@ -1427,7 +1427,7 @@ private:
         if(it==projection.edges.end()||gate.pending)return;
         auto edge=*it;auto* owner=projection.find(edge.from);if(!owner)return;
         queue.dropUnfinished();selection=edge.from;selectedEdge=id;sof=0;layoutDirty=true;rebind();
-        juce::PopupMenu menu;const bool topology=projection.allows(*owner,"APPLY_WIRE_TRANSACTION");
+        auto menu=makeMixerSvgMenu();const bool topology=projection.allows(*owner,"APPLY_WIRE_TRANSACTION");
         menu.addItem(1,"Remove WIRE",topology);menu.addItem(2,edge.tap=="PRE_FADER"?"Set POST":"Set PRE",topology);
         menu.addItem(3,edge.sendEnabled?"Send OFF":"Send ON",projection.allows(*owner,"SET_SEND_ENABLED"));
         auto context=menuContext();juce::Component::SafePointer<NativeMixerBank> safe(this);
@@ -1449,7 +1449,7 @@ private:
         cancelWireDraft();queue.dropUnfinished();page=candidate;layoutDirty=true;rebind();
     }
     void showFilterMenu(){
-        juce::PopupMenu menu;
+        auto menu=makeMixerSvgMenu();
         for(std::size_t i=0;i<filterLabels.size();++i)
             menu.addItem(int(i+1),filterLabels[i],true,int(channelFilter)==int(i));
         juce::Component::SafePointer<NativeMixerBank> safe(this);
@@ -1468,7 +1468,7 @@ private:
         if(pages<=1)return;
         const auto epoch=projection.epoch,roster=projection.roster,workspace=projection.workspace;
         const auto visibleFilter=channelFilter;
-        juce::PopupMenu menu;
+        auto menu=makeMixerSvgMenu();
         for(std::size_t i=0;i<pages;++i)
             menu.addItem(static_cast<int>(i+1),bankLabel(bankRange(i,count,cap)),true,i==page);
         juce::Component::SafePointer<NativeMixerBank> safe(this);

@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
-#include <juce_gui_basics/juce_gui_basics.h>
+#include "NativeSvgMenu.h"
 #include "../NativeRibbonGlass.h"
 
 namespace armix::native_mixer {
 // Compact panel chrome. Original hardware-key and fader PNGs remain
 // owned by HardwareArtwork; this look only styles ordinary utility controls.
-class NativePanelLook final:public juce::LookAndFeel_V4 {
+class NativePanelLook final:public NativeSvgMenuLook {
 public:
     NativePanelLook(){
         setColour(juce::TextButton::buttonColourId,juce::Colour(0xff303c41));
@@ -16,10 +16,6 @@ public:
         setColour(juce::TableHeaderComponent::backgroundColourId,juce::Colour(0xff28363c));
         setColour(juce::TableHeaderComponent::textColourId,juce::Colour(0xffc3d4da));
         setColour(juce::TableHeaderComponent::outlineColourId,juce::Colour(0xff405058));
-        setColour(juce::PopupMenu::backgroundColourId,juce::Colour(0xff192328));
-        setColour(juce::PopupMenu::textColourId,juce::Colour(0xffdce7eb));
-        setColour(juce::PopupMenu::highlightedBackgroundColourId,juce::Colour(0xff254750));
-        setColour(juce::PopupMenu::highlightedTextColourId,juce::Colour(0xffb7f5f8));
     }
     // BTN-180 semantic roles: raised steel action pads versus recessed
     // LCD assignments. Latching changes colour, not geometry or depth.

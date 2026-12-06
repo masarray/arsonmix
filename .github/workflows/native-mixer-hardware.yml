@@ -118,6 +118,7 @@ jobs:
             build-native-hardware/native-mixer-named-presets.png
             build-native-hardware/native-aux-performance.png
             build-native-hardware/native-aux-soundpad.png
+            build-native-hardware/native-menu-svg.png
             build-native-hardware/native-aux-player.png
             build-native-hardware/native-aux-player-compact.png
             build-native-hardware/native-aux-midi.png

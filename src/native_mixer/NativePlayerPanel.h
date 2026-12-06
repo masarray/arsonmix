@@ -350,7 +350,7 @@ private:
     }
     void showActions(){
         const int row=sourceRow(list.getSelectedRow()),set=int(state.getProperty("activeSetlist",-1)),revision=int(state.getProperty("queueRevision",-1)),v=mode;
-        const auto chosen=item(row),previous=items();juce::PopupMenu menu;
+        const auto chosen=item(row),previous=items();auto menu=makeMixerSvgMenu();
         menu.addItem(1,"New setlist");menu.addItem(2,"Delete current setlist (confirm)",setRows.size()>1);menu.addItem(3,"Undo remove",bool(state.getProperty("canUndoRemove",false)));
         menu.addSeparator();if(v==0){menu.addItem(4,"Play now",chosen.isObject()&&!bool(chosen.getProperty("missing",false)));menu.addItem(5,"Play next",chosen.isObject());menu.addItem(6,"Add to queue",chosen.isObject());menu.addItem(7,"Move earlier",row>0);menu.addItem(8,"Move later",row>=0&&row+1<items().size());menu.addItem(9,"Remove song (confirm)",chosen.isObject());menu.addItem(10,"Locate missing file",chosen.isObject()&&bool(chosen.getProperty("missing",false)));menu.addItem(11,"Toggle favorite",chosen.getProperty("catalogId",{}).isInt());}
         if(v==1){menu.addItem(12,"Remove queue entry",chosen.isObject());menu.addItem(13,"Move earlier",row>0);menu.addItem(14,"Move later",row>=0&&row+1<items().size());}

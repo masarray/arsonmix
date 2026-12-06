@@ -14,3 +14,14 @@ Brightness isn't a global post-processing step. Use the published WebView deskto
 Capture both sides for each matching state, compare side by side, and check bounds plus hit targets at native resolution. Store only user-authorized design references, never customer hardware or session screenshots in the repository. Windows artifacts from this draft are not public release candidates. Do not send a portable as the parity build until the whole matching window set is checked.
 
 In a matching desktop-width screenshot, sampled route-plate metal measured RGB 51/54/57 in WebView versus 41/43/47 in the older JUCE capture; WIRE was 46/49/52 versus 40/43/46. The FX well was already close (17/20/22 versus 17/19/21). The correction therefore uses one continuous chassis in both Figma and JUCE and preserves the darker FX well. This is not a claim of final pixel equality.
+
+
+## No stock JUCE surfaces in mixer workflows
+
+JUCE remains the native host and accessibility/keyboard implementation; all app-owned visible states must use the Figma/SVG visual language. A themed ribbon with a stock second-level menu or dialog is not parity. Verify the actual overlay in its open state, including hover/focus, selection, disabled state, nesting, Escape, and restoring focus. Closing a menu must not dispatch an audio command. Keep engine readback and current session routing authoritative.
+
+| Surface | Design / implementation boundary |
+|---|---|
+| Context menus, cascading choices, IN/OUT/EXT, File/Tools, Player/SoundPad/MIDI and named presets | Shared vector menu skin from mixer Figma 118:1261 and 125:1269. The renderer must not fall back to a global default LookAndFeel. |
+| Plugin Manager | Figma 72:4526; 125:1269 adds both opened filter states. A Figma state or a styled Add FX picker does not implement the actual manager or native scanning. |
+| File/folder pickers, confirmation and error dialogs, built-in FX chrome, utility rows | Inventory and migrate every entrypoint; not covered by the popup menu skin. Do not modify third-party plugin content or pretend OS permission UI is owned by the mixer. |

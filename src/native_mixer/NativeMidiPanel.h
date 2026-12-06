@@ -34,7 +34,7 @@ public:
         learn.onClick=[this]{auto p=response();p.getDynamicObject()->setProperty("target",selected(target,targets));p.getDynamicObject()->setProperty("device",selected(device,devices));command("learn",p);};
         cancel.onClick=[this]{command("cancel");};replace.onClick=[this]{command("replace");};
         relearn.onClick=[this]{auto p=object("mapping",mappingId());p.getDynamicObject()->setProperty("device",selected(device,devices));command("relearn",p);};
-        remove.onClick=[this]{const auto id=mappingId(),lease=model;juce::PopupMenu menu;menu.addItem(1,"Confirm remove mapping");menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&remove),[safe=juce::Component::SafePointer<NativeMidiPanel>(this),id,lease](int n){if(safe&&safe->isShowing()&&n==1&&safe->mappingId()==id&&safe->sameLease(lease))safe->command("remove",object("mapping",id));});};
+        remove.onClick=[this]{const auto id=mappingId(),lease=model;auto menu=makeMixerSvgMenu();menu.addItem(1,"Confirm remove mapping");menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&remove),[safe=juce::Component::SafePointer<NativeMidiPanel>(this),id,lease](int n){if(safe&&safe->isShowing()&&n==1&&safe->mappingId()==id&&safe->sameLease(lease))safe->command("remove",object("mapping",id));});};
         configure.onClick=[this]{auto p=response();p.getDynamicObject()->setProperty("mapping",mappingId());command("configure",p);};
         pinChannel.onClick=[this]{command("selectChannel",object("channel",selected(surface,surfaces)));};
         bankPrev.onClick=[this]{bank(juce::jmax(0,int(model.getProperty("bankPage",0))-1),true);};

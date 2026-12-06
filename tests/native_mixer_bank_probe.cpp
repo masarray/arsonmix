@@ -752,6 +752,44 @@ int runBankProbe(int argc,char** argv){
         check(sent.size()==2,"fresh authoritative snapshot releases queued scalar");
     }
     {
+        // Open a real anchored menu peer. Inspect its actual pixels to catch
+        // a silent fallback to the default JUCE LookAndFeel.
+        juce::TextButton anchor("IN");
+        anchor.setBounds(40,40,120,26);
+        anchor.addToDesktop(juce::ComponentPeer::windowIsTemporary);
+        anchor.setVisible(true);
+        auto menu=makeMixerSvgMenu();
+        menu.addSectionHeader("IN - Input source");
+        menu.addItem(1,"None",true,true);
+        menu.addItem(2,"Music Player");
+        menu.addItem(3,"Unavailable",false);
+        juce::PopupMenu child;child.addItem(4,"Stereo pair");
+        menu.addSubMenu("Available inputs",child);
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&anchor)
+            .withMinimumWidth(248).withStandardItemHeight(27));
+        auto* live=juce::Component::getCurrentlyModalComponent();
+        check(live&&live!=&anchor&&live->isShowing(),"SVG menu uses live anchored popup");
+        const auto image=live->createComponentSnapshot(live->getLocalBounds());
+        check(image.isValid()&&image.getWidth()>=248,"SVG menu actual peer snapshot");
+        const int x=image.getWidth()-44;
+        int shell=0,selected=0,normal=0;
+        for(int y=3;y<image.getHeight()-3;++y){
+            const auto pixel=image.getPixelAt(x,y).getARGB();
+            shell+=pixel==NativeSvgMenuLook::body;
+            selected+=pixel==NativeSvgMenuLook::lit;
+            normal+=pixel==NativeSvgMenuLook::row;
+        }
+        check(shell>4&&selected>=18&&normal>=36,"Figma popup renders distinct shell, selected and idle rows");
+        if(argc>1){
+            const auto file=juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(argv[1])).getSiblingFile("native-menu-svg.png");
+            check(!file.exists()||file.deleteFile(),"stale menu raster");
+            juce::FileOutputStream stream(file);
+            check(stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(image,stream),"SVG menu raster saved");
+        }
+        juce::PopupMenu::dismissAllActiveMenus();
+        anchor.removeFromDesktop();
+    }
+    {
         // Exercise the actual NativeMixerStrip pointer entry point; synthetic
         // PCM/dashboard state is not used as a substitute for MOVE_INSERT.
         NativeMixerBank dragBank;

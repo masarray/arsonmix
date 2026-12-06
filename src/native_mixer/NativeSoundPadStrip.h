@@ -206,7 +206,7 @@ private:
         const auto p=row(id);if(!p.isObject())return;
         const auto epoch=state.getProperty("epoch",{}),gen=p.getProperty("generation",{});
         const auto view=presentation;const bool loaded=bool(p.getProperty("loaded",false));
-        juce::PopupMenu menu;menu.addItem(1,loaded?"Replace sample…":"Load sample…");
+        auto menu=makeMixerSvgMenu();menu.addItem(1,loaded?"Replace sample…":"Load sample…");
         menu.addItem(2,"Stop pad",loaded);menu.addItem(3,"Loop",loaded,bool(p.getProperty("loop",false)));
         menu.addItem(4,"Pad settings…",bool(onSetup));
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(anchor),
