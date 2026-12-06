@@ -444,7 +444,10 @@ private:
     juce::Rectangle<int> stompBounds() const {
         const auto a=artBounds();
         const int x=juce::roundToInt(a.getX()+a.getWidth()*.5f);
-        const int y=juce::roundToInt(a.getY()+a.getHeight()*.82f);
+        // Optical centres of the independent 300 x 420 body artwork wells.
+        // The generated fallback uses the same anchors; never anchor to the bottom edge.
+        const float wellY=focus_==0?322.f/420.f:316.f/420.f;
+        const int y=juce::roundToInt(a.getY()+a.getHeight()*wellY);
         return {x-29,y-29,58,58};
     }
     std::size_t activeControlCount() const noexcept {

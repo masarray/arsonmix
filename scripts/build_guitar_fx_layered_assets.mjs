@@ -146,7 +146,8 @@ const pixel=(spec,x,y)=>{
       }
     }
     // Empty footswitch mounting well, no baked stomp switch or LED.
-    const foot=Math.hypot((X-.5)*w,(Y-.82)*h);
+    const wellY=(kind==="gate"?322:316)/420;
+    const foot=Math.hypot((X-.5)*w,(Y-wellY)*h);
     if(foot<45){
       if(foot>39)return metal(82,70);
       if(foot>33)return metal(33,12);
