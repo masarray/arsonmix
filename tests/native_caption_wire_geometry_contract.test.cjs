@@ -39,7 +39,13 @@ assert.match(windowChrome,/setFullScreen\(!isFullScreen\(\)\)/);
 assert.match(windowChrome,/safe->closeButtonPressed\(\)/);
 assert.match(windowChrome,/arMixRibbonWindowState/);
 assert.doesNotMatch(windowChrome,/engine_|quit\(\)/);
-assert.match(main,/setTitleBarHeight\(ribbonChromeActive_ \? 0 : 31\)/);
+if (main.includes('integratedCaption')) {
+ const fullscreen=main.slice(main.indexOf('bool integratedCaption=ribbonChromeActive_;'));
+ assert.match(fullscreen,/integratedCaption=integratedCaption\|\|\(nativeMixerHost_&&nativeMixerHost_->nativeActive\(\)\);/);
+ assert.match(fullscreen,/setTitleBarHeight\(integratedCaption \? 0 : 31\)/);
+} else {
+ assert.match(main,/setTitleBarHeight\(ribbonChromeActive_ \? 0 : 31\)/);
+}
 const ribbon=read('site/preview-v2/assets/clean-ribbon-v6.js');
 assert.match(ribbon,/windowSend\('READY'\)/);
 assert.match(ribbon,/windowAdmitted\)windowSend\(operation\)/);

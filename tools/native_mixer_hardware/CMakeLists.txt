@@ -59,3 +59,8 @@ target_compile_features(ARMixNativeMixerOfflineFxTest PRIVATE cxx_std_20)
 target_compile_definitions(ARMixNativeMixerOfflineFxTest PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0)
 target_link_libraries(ARMixNativeMixerOfflineFxTest PRIVATE juce::juce_core juce::juce_recommended_config_flags)
 add_test(NAME NativeMixerOfflineFxDocumentTransactions COMMAND ARMixNativeMixerOfflineFxTest)
+
+add_executable(ARMixNativeMixerBankNavigationTest "${REPO}/tests/native_mixer_bank_navigation_test.cpp")
+target_include_directories(ARMixNativeMixerBankNavigationTest PRIVATE "${REPO}/src/native_mixer")
+target_compile_features(ARMixNativeMixerBankNavigationTest PRIVATE cxx_std_20)
+add_test(NAME NativeMixerBankNavigation COMMAND ARMixNativeMixerBankNavigationTest)

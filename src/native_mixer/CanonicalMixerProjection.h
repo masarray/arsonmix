@@ -456,6 +456,20 @@ public:
         pending=Pending{p.epoch,p.workspace,p.roster,channel,edge,p.revision,id,op,value,false,now};status="Pending";
         return juce::var(request.release());
     }
+    juce::var beginLogicalTrack(const MixerProjection& p,double now){
+        if(pending||!p.logicalOnly||p.logicalToken.isEmpty()||!p.find(p.main)||
+           !p.ops.contains("CREATE_CHANNEL"))return {};
+        auto request=std::make_unique<juce::DynamicObject>();
+        const auto id="logical-"+juce::Uuid().toDashedString();
+        request->setProperty("requestId",id);
+        request->setProperty("workspaceToken",p.logicalToken);
+        request->setProperty("baseRevision",decimalText(p.revision));
+        request->setProperty("operation","CREATE_CHANNEL");
+        request->setProperty("payload",juce::var(new juce::DynamicObject()));
+        pending=Pending{p.epoch,p.workspace,p.roster,p.main,0,p.revision,id,"CREATE_CHANNEL",{},false,now};
+        pending->logicalToken=p.logicalToken;status="Pending";
+        return juce::var(request.release());
+    }
     bool acceptAck(const juce::var& a){
         if(!pending||a.getProperty("requestId",{}).toString()!=pending->id)return false;
         if(pending->logicalToken.isNotEmpty()){
@@ -463,6 +477,13 @@ public:
             if(a.getProperty("status",{}).toString()!="ACCEPTED"||!r||*r<=pending->revision||
                a.getProperty("physicalOutputAdmitted",{})!=juce::var(false)){
                 status="Rejected logical edit";pending.reset();return true;
+            }
+            if(pending->op=="CREATE_CHANNEL"){
+                const auto created=decimalId(a.getProperty("createdId",{}));
+                if(!created||*created==pending->channel){
+                    status="Invalid created channel";pending.reset();return true;
+                }
+                pending->destination=*created;
             }
             pending->revision=*r;pending->ack=true;status="Awaiting readback";return true;
         }
@@ -536,6 +557,10 @@ public:
                 const auto* target=p.find(q.destination);
                 ok=target&&matchesRack(*target,q.expectedDestination);
             }
+        }
+        else if(q.op=="CREATE_CHANNEL"){
+            const auto* added=p.find(q.destination);
+            ok=added&&added->role=="INPUT"&&added->stereo&&added->out==p.main;
         }
         else if(q.op=="SET_FADER")ok=matchesValue(c.db);
         else if(q.op=="SET_PAN"){auto n=finiteNumber(q.value);ok=n&&std::abs(c.pan-*n)<=.002;}

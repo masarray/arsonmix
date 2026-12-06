@@ -72,5 +72,18 @@ int main(){
     next=saved;next.revision=6;next.channels[1].rackBypassed=true;
     next.logicalToken="a-new-workspace";
     gate.observe(next,12);check(!gate.pending&&gate.status!="Accepted","late ACK cannot settle a different session");
+    check(!gate.beginLogicalTrack(saved,13).isObject(),"create requires canonical operation capability");
+    saved.ops.add("CREATE_CHANNEL");
+    request=gate.beginLogicalTrack(saved,13);
+    check(request.getProperty("operation",{})==juce::var("CREATE_CHANNEL")&&
+          request.getProperty("channelId",{}).isVoid()&&
+          request.getProperty("deviceEpoch",{}).isVoid(),"offline +Audio uses roster authority only");
+    auto created=ack(request);
+    created.getDynamicObject()->setProperty("createdId","24");
+    check(gate.acceptAck(created),"create ACK accepted");
+    next=saved;next.revision=6;
+    gate.observe(next,14);check(gate.pending.has_value(),"creation requires actual accepted readback");
+    auto added=input;added.id=24;added.stereo=true;added.out=saved.main;next.channels.push_back(added);
+    gate.observe(next,15);check(!gate.pending&&gate.status=="Accepted","new stereo track reaches MAIN without PCM");
     std::cout<<"Native offline FX document intent/readback pass\n";
 }

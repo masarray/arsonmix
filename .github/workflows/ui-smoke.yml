@@ -106,7 +106,7 @@ jobs:
           path: migration
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: 403ec857ebc080299a4d43a591425f0b36fa28bd
+          ref: b3cbfb933b8225bc44f6a6e46942835381ac6d20
           persist-credentials: false
           path: published-source
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -131,7 +131,7 @@ jobs:
             python migration/scripts/capture_native_svg_mixer_reference.py "$source/dist-pages/preview" --expected-sha "$SHA" --out "native-reference/$source"
           done
       - name: Capture actual public preview and compare assembled resource bytes
-        run: python migration/scripts/capture_native_svg_mixer_reference.py published-source/dist-pages/preview --expected-sha 403ec857ebc080299a4d43a591425f0b36fa28bd --public --out native-reference/public-live
+        run: python migration/scripts/capture_native_svg_mixer_reference.py published-source/dist-pages/preview --expected-sha b3cbfb933b8225bc44f6a6e46942835381ac6d20 --public --out native-reference/public-live
       - name: Retain reference evidence (not native parity)
         if: ${{ always() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
