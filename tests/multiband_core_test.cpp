@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-#include "../engine/builtin_fx/multiband/MultibandBinding.h"
+#include "../engine/builtin_fx/multiband/MultibandViewModel.h"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -84,6 +84,7 @@ int main(){
     settings.band[0].makeupDb=3.;
     check(!bind.submit(settings,16,2),"wrong generation");
     check(bind.submit(settings,17,2),"queue validated transaction");
+    check(!bind.quiescent(),"pending control is not quiescent");
     check(bind.acceptedRevision()==1&&bind.acceptedSettings().band[0].makeupDb==0.,"no optimistic accepted state");
     std::fill(l.begin(),l.end(),.125f);r=l;bind.process(l.data(),r.data(),2048);
     Binding::Ack ack;check(bind.pollAck(ack)&&ack.applied&&ack.revision==2,"audio ACK");
@@ -95,5 +96,22 @@ int main(){
     for(unsigned i=0;i<8;++i)bind.process(l.data(),r.data(),256);
     for(std::uint64_t j=3;j<11;++j)check(bind.pollAck(ack)&&ack.applied&&ack.revision==j,"ordered completions");
     check(bind.quiescent(),"drained controls");
-    std::cout<<"multiband core and binding PASS\n";
+    ViewModel vm;vm.select(2);vm.editor(Editor::limiter);vm.display(Display::overlay);
+    check(bind.acceptedRevision()==10&&bind.quiescent(),"view navigation audio neutral");
+    auto base=neutral(rate);base.band[0].compressor.threshold=-20.;base.band[1].compressor.threshold=-30.;
+    Settings linked;
+    check(ViewModel::edit(base,linked,0,Param::threshold,-25.,false,3),"relative linked edit");
+    check(linked.band[0].compressor.threshold==-25.&&linked.band[1].compressor.threshold==-35.&&linked.band[2].compressor.threshold==-24.,"preserve relative offsets");
+    check(ViewModel::edit(base,linked,0,Param::attack,40.,false,3)&&std::abs(linked.band[1].compressor.attackMs-40.)<1.e-10,"linked log time");
+    check(!ViewModel::edit(base,linked,0,Param::makeup,2.,true,0),"stage scope rejection");
+    const auto desc=descriptor(Param::attack);check(std::abs(fromNormalized(toNormalized(15.,desc),desc)-15.)<1.e-10,"log mapping inverse");
+    // A DC step in low band isolates the gain-time law from sinusoidal detector ripple.
+    auto dyn=neutral(rate);dyn.band[0].compressor=Stage{-20.,4.,0.,-18.,20.,100.,true};
+    auto envelope=make(dyn,rate);std::fill(l.begin(),l.end(),.5f);r=l;
+    envelope.process(l.data(),r.data(),n);
+    const double target=gainLaw(levelDb(.5),dyn.band[0].compressor);
+    check(std::abs(envelope.meter().compressorGr[0][0]-target)<.05,"steady feedforward gain law");
+    std::fill(l.begin(),l.end(),.005f);r=l;envelope.process(l.data(),r.data(),n);
+    check(std::abs(envelope.meter().compressorGr[0][0])<.01,"settled release");
+    std::cout<<"multiband core, binding and view model PASS\n";
 }

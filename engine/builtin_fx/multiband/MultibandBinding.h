@@ -20,7 +20,7 @@ public:
         Meter meter{};
     };
     bool prepare(const Settings& settings,double rate,std::uint64_t generation) noexcept {
-        if(!generation||!edits_.empty()||!acks_.empty()||!telemetry_.empty())return false;
+        if(!generation||!quiescent()||!telemetry_.empty())return false;
         Prepared packet;
         if(!Core::prepareSettings(settings,rate,1,packet)||!core_.prepare(packet))return false;
         rate_=rate;generation_=generation;accepted_=settings;acceptedRevision_=submittedRevision_=1;
@@ -33,10 +33,11 @@ public:
         if(!generation_||generation!=generation_||revision<=submittedRevision_)return false;
         Edit e;e.generation=generation;e.revision=revision;e.settings=settings;
         if(!Core::prepareSettings(settings,rate_,revision,e.prepared)||!edits_.push(e))return false;
-        submittedRevision_=revision;return true;
+        submittedRevision_=revision;++outstanding_;return true;
     }
     bool pollAck(Ack& ack) noexcept {
         if(!acks_.pop(ack))return false;
+        --outstanding_;
         if(ack.applied&&ack.generation==generation_&&ack.revision>acceptedRevision_){
             accepted_=ack.settings;acceptedRevision_=ack.revision;
         }
@@ -70,7 +71,7 @@ public:
     std::uint64_t acceptedRevision() const noexcept {return acceptedRevision_;}
     // CONTROL only, after AUDIO retirement. Readback can be persisted only
     // after pending edits have completed; this is not an RT queue fence.
-    bool quiescent() const noexcept {return edits_.empty()&&acks_.empty();}
+    bool quiescent() const noexcept {return outstanding_==0&&edits_.empty()&&acks_.empty();}
 private:
     struct Edit {std::uint64_t generation=0,revision=0;Settings settings{};Prepared prepared{};};
     Core core_{};
@@ -78,6 +79,7 @@ private:
     FxSpsc<Ack,8> acks_{};
     FxSpsc<Snapshot,8> telemetry_{};
     Settings accepted_{};
+    unsigned outstanding_=0;
     double rate_=0.;
     std::uint64_t generation_=0,acceptedRevision_=0,submittedRevision_=0,interval_=1,nextTelemetry_=0;
 };
