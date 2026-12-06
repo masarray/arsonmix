@@ -78,7 +78,7 @@ test('interactive Setup cannot be held by optional signed VB-CABLE, which remain
   assert.doesNotMatch(iss, /^\[Tasks\]$/m);
   assert.match(iss, /VBCABLE_Driver_Pack45\.zip/);
   const run = iss.slice(iss.indexOf('[Run]'), iss.indexOf('[Code]'));
-  const entries = run.split('\n').filter(line => line.startsWith('Filename:'));
+  const entries = run.split(/\r?\n/).filter(line => line.startsWith('Filename:'));
   assert.equal(entries.length, 3);
   assert.match(entries[0], /ArSonMixWebView2Prerequisite\.ps1/);
   assert.match(entries[0], /Flags: runasoriginaluser skipifsilent waituntilterminated runhidden/);
