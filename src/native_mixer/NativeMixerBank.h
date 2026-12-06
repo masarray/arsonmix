@@ -902,6 +902,12 @@ public:
         midiRibbon.setTitle(ready?"Open MIDI Manager · input ready":"Open MIDI Manager");
         midiRibbon.repaint();
     }
+    void setMixerRibbonTrailingInset(int pixels){
+        const int next=std::max(0,pixels);
+        if(next==mixerRibbonTrailingInset)return;
+        mixerRibbonTrailingInset=next;
+        layoutMixerCommands();
+    }
     void setMixerRibbonVisible(bool visible){
         if(mixerRibbonVisible==visible)return;
         mixerRibbonVisible=visible;
@@ -1016,6 +1022,7 @@ private:
     void dismissFxPicker(){if(fxPicker)fxPicker->dismiss();fxPicker=nullptr;}ScalarGestureQueue queue;
     static constexpr int commandHeight=workflowRibbonHeight;
     bool mixerRibbonVisible=true;
+    int mixerRibbonTrailingInset=0;
     bool externalFooter=false;
     int chromeHeight()const{return commandHeight+(externalFooter?0:statusHeight);}
     void repaintStatus(){
@@ -1125,10 +1132,12 @@ private:
     void layoutMixerCommands(){
         const auto width=getWidth();
         const auto slots=mixerRibbonSlots(width);
-        const bool overflow=mixerRibbonContentWidth(width)>width;
-        ribbonViewport.setBounds(0,0,width,commandHeight);
+        const auto viewportWidth=std::max(0,width-mixerRibbonTrailingInset);
+        const auto contentWidth=mixerRibbonContentWidth(viewportWidth,width);
+        const bool overflow=contentWidth>viewportWidth;
+        ribbonViewport.setBounds(0,0,viewportWidth,commandHeight);
         ribbonViewport.setVisible(mixerRibbonVisible);
-        ribbonContent.setSize(mixerRibbonContentWidth(width),commandHeight-(overflow?6:0));
+        ribbonContent.setSize(contentWidth,commandHeight-(overflow?6:0));
         const auto buttons=mixerCommands();
         for(std::size_t i=0;i<buttons.size();++i){
             const auto& b=slots[i];

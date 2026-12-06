@@ -13,9 +13,9 @@ constexpr std::array<MixerRibbonSlot,13> mixerRibbonSlots(int width) noexcept {
     return {{{13,28},{46,104},{155,28},{190,48},{240,65},{312,52},{369,55},
         {430,88},{748,110},{523,93},{621,49},{675,65},{}}};
 }
-constexpr int mixerRibbonContentWidth(int viewportWidth) noexcept {
+constexpr int mixerRibbonContentWidth(int viewportWidth,int geometryWidth=0) noexcept {
     int right=viewportWidth;
-    for(const auto& s:mixerRibbonSlots(viewportWidth))
+    for(const auto& s:mixerRibbonSlots(geometryWidth>0?geometryWidth:viewportWidth))
         if(s.width>0&&s.x+s.width+8>right)right=s.x+s.width+8;
     return right;
 }

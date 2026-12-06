@@ -66,6 +66,7 @@ public:
     void openLogical(){if(isShowing()){matrix.hide();logicalPanel.open();}}
     void closeRouting(){matrix.hide();logicalPanel.hide();}
     void setMixerRibbonVisible(bool enabled){bank.setMixerRibbonVisible(enabled);}
+    void setMixerRibbonTrailingInset(int pixels){bank.setMixerRibbonTrailingInset(pixels);}
     void setOpenAudioIo(std::function<void()> fn){bank.onOpenAudioIo=std::move(fn);}
     void showFxPicker(){bank.openSelectedFxPicker();}
     void showFxManager(){bank.openFxManager();}
@@ -329,12 +330,17 @@ public:
                 soundPad->placeScaled(scale,origin);
             }
         }
+        // Preserve an unobstructed fixed STOP target. Limit only the command
+        // lanes; the strip bank, MAIN and footer still own the complete area.
+        const int ribbonInset=nativeSelected&&stop.isVisible()
+            ? std::clamp(area.getRight()-stop.getX()+4,0,area.getWidth()) : 0;
+        native.setMixerRibbonTrailingInset(ribbonInset);
         native.setResponsiveBounds(area,geometry.dockWidth>0?
             std::optional<std::size_t>{geometry.mainBank}:std::nullopt);
         audioPanel.setBounds(area.withSizeKeepingCentre(juce::jmin(600,area.getWidth()),juce::jmin(410,area.getHeight())));
         project.setBounds(area.withSizeKeepingCentre(juce::jmin(420,area.getWidth()),juce::jmin(176,area.getHeight())));
         showLibrary.setBounds(area.withSizeKeepingCentre(juce::jmin(540,area.getWidth()),juce::jmin(228,area.getHeight())));
-        ribbon.setBounds(area.withHeight(NativeMixerBank::workflowRibbonHeight));
+        ribbon.setBounds(area.withTrimmedRight(ribbonInset).withHeight(NativeMixerBank::workflowRibbonHeight));
         auto tools=ribbon.getLocalBounds().withTrimmedLeft(13).withTrimmedRight(12)
             .withY(mixerRibbonControlY).withHeight(mixerRibbonControlHeight);
         for(auto* button:ribbonButtons())if(button->isVisible()){

@@ -19,6 +19,72 @@ static void check(bool ok,const char* message){if(!ok){std::cerr<<message<<"\n";
 int runBankProbe(int argc,char** argv){
     juce::ScopedJuceInitialiser_GUI gui;
     const auto snapshot=juce::JSON::parse(R"JSON({"schemaVersion":6,"workspaceGeneration":"4","globalFxBypassed":false,"device":{"epoch":"91"},"graph":{"revision":"25","rosterRevision":"9","mainChannelId":"18446744073709551615","capabilities":{"callbackOwnsChannelIds":true,"supportedOps":["SET_FADER","SET_MUTE","SET_SOLO","SET_PAN","SET_INPUT_GAIN","SET_WIRE_GAIN","APPLY_WIRE_TRANSACTION","SET_SEND_ENABLED","LOAD_INSERT","MOVE_INSERT","REMOVE_INSERT"]},"channels":[{"id":"9007199254740993","name":"Host","role":"INPUT","processingFormat":"MONO","primaryOutId":"18446744073709551615","source":{"label":"Input 1"},"controls":{"faderDb":0,"pan":0,"mute":false,"solo":false,"inputGainDb":0},"fxRackBypassed":false,"inserts":[{"name":"Parametric EQ","id":"exact-test-lease","catalogId":"armix.eq","bypassed":false}]},{"id":"12","name":"Music","role":"INPUT","processingFormat":"STEREO","primaryOutId":"18446744073709551615","controls":{"faderDb":-6,"pan":0,"mute":false,"solo":false},"fxRackBypassed":false,"inserts":[]},{"id":"18446744073709551615","name":"Master","role":"MAIN","processingFormat":"STEREO","controls":{"faderDb":0,"pan":0,"mute":false,"solo":false},"fxRackBypassed":false,"inserts":[]}],"edges":[{"edgeId":"9223372036854775808","from":"9007199254740993","to":"12","gainLinear":1,"enabled":true,"sendEnabled":true,"tap":"POST_FADER","primaryOutput":false}]},"telemetry":{"channelMeterGraphRevision":"25","channelMeterRmsPeak":{"9007199254740993":{"peakL":0.5,"peakR":0.5}}}})JSON");
+    if(argc>2 && juce::String::fromUTF8(argv[1])=="--compact-host"){
+        juce::Component compatibility;
+        int dispatched=0,stops=0;
+        NativeMixerHostSurface host(compatibility,[&](juce::var){++dispatched;});
+        host.onPanic=[&]{++stops;};
+        host.setVisible(true);host.setSize(768,1032);host.showNative(true);
+        host.nativeSurface().snapshot(snapshot);
+        const auto find=[&](auto&& self,juce::Component& parent,const juce::String& name)->juce::Button*{
+            for(auto* c:parent.getChildren()){
+                if(!c->isVisible())continue;
+                if(auto* b=dynamic_cast<juce::Button*>(c);b&&b->getButtonText()==name&&b->isVisible())return b;
+                if(auto* b=self(self,*c,name))return b;
+            }
+            return nullptr;
+        };
+        auto raster=[&](const juce::String& name){
+            const auto image=host.createComponentSnapshot(host.getLocalBounds(),true,1.f);
+            const auto file=juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(argv[2])).getChildFile(name);
+            check(image.isValid()&&image.getWidth()==host.getWidth()&&image.getHeight()==host.getHeight(),"real host capture dimensions");
+            check(!file.exists()||file.deleteFile(),"stale actual host raster");
+            juce::FileOutputStream stream(file);
+            check(stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(image,stream),"whole-window raster");
+        };
+        for(const int width:{555,768,1050,1920}){
+            host.setSize(width,1032);
+            for(const char* label:{"Mixer","Player","FX Rack","Routing","Scenes","Audio I/O"}){
+                juce::Button* tab=nullptr;
+                for(auto* c:host.getChildren())
+                    if(auto* t=dynamic_cast<NativeWorkflowTab*>(c);t&&t->getButtonText()==label)tab=t;
+                check(tab&&tab->isVisible(),"all workflow tabs have a real target");
+                const auto point=host.getLocalPoint(tab,tab->getLocalBounds().getCentre());
+                check(host.getComponentAt(point)==tab,"host workflow tab centre receives hit");
+                tab->onClick();
+                check(tab->getToggleState()&&!compatibility.isVisible()&&host.nativeSurface().isVisible(),"workflow selects context without WebView");
+                auto* stop=find(find,host,"!");
+                check(stop!=nullptr,"emergency STOP retained in every workflow");
+                check(host.getComponentAt(host.getLocalPoint(stop,stop->getLocalBounds().getCentre()))==stop,
+                      "emergency STOP independently reachable");
+                if(width==768||width==1920)
+                    raster("native-host-"+juce::String(width)+"-"+juce::String(label).replaceCharacter('/','-')+".png");
+                if(juce::String(label)=="Mixer"){
+                    if(auto* pad=find(find,host,"SoundPad")){
+                        auto* viewport=pad->findParentComponentOfClass<juce::Viewport>();
+                        check(viewport!=nullptr,"SoundPad belongs to the actual ribbon scroll lane");
+                        const auto clip=host.getLocalArea(viewport,viewport->getLocalBounds());
+                        const auto visible=host.getLocalArea(pad,pad->getLocalBounds()).getIntersection(clip);
+                        const auto stopBox=host.getLocalArea(stop,stop->getLocalBounds());
+                        check(clip.getRight()+4<=stopBox.getX(),"ribbon lane leaves a reserved gap before fixed STOP");
+                        if(!visible.isEmpty())
+                            check(host.getComponentAt(visible.getCentre())==pad,"visible SoundPad region receives only SoundPad");
+                        const auto previous=viewport->getViewPosition();
+                        viewport->setViewPosition(10000,0);
+                        const auto revealed=host.getLocalArea(pad,pad->getLocalBounds());
+                        check(clip.contains(revealed)&&!revealed.intersects(stopBox)
+                              &&host.getComponentAt(revealed.getCentre())==pad,
+                              "last part of compact SoundPad remains fully reachable after scroll");
+                        viewport->setViewPosition(previous);
+                    }
+                }
+            }
+        }
+        check(stops==0,"workflow navigation must not submit emergency output");
+        check(dispatched==0,"switching workflow never dispatches an audio or file action");
+        std::cout<<"PASS: whole native host workflow hit targets, fixed STOP clearance and rasters\n";
+        return 0;
+    }
     if(argc>2 && juce::String::fromUTF8(argv[1])=="--compact-ribbon"){
         NativeMixerBank bank;
         bank.setSize(768,1032);
