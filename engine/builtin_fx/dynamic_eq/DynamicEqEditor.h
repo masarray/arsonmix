@@ -534,7 +534,8 @@ private:
     void numericEdit(int i){
         auto* w=new juce::AlertWindow(names_[std::size_t(i)],"Enter value",juce::MessageBoxIconType::NoIcon);
         w->addTextEditor("value",number(value(i),3));
-        w->addButton("Apply",1,juce::KeyPress::returnKey);w->addButton("Cancel",0,juce::KeyPress::escapeKey);
+        w->addButton("Apply",1,juce::KeyPress(juce::KeyPress::returnKey));
+        w->addButton("Cancel",0,juce::KeyPress(juce::KeyPress::escapeKey));
         const int slot=model_.selected();
         w->enterModalState(true,juce::ModalCallbackFunction::create([safe=juce::Component::SafePointer<Editor>(this),w,i,slot](int result){
             if(safe&&result==1&&safe->model_.selected()==slot){
