@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "../engine/builtin_fx/multiband/MultibandViewModel.h"
+#include "../engine/builtin_fx/multiband/MultibandStateCodec.h"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -113,5 +114,56 @@ int main(){
     check(std::abs(envelope.meter().compressorGr[0][0]-target)<.05,"steady feedforward gain law");
     std::fill(l.begin(),l.end(),.005f);r=l;envelope.process(l.data(),r.data(),n);
     check(std::abs(envelope.meter().compressorGr[0][0])<.01,"settled release");
-    std::cout<<"multiband core, binding and view model PASS\n";
+    // Actual fast-release bass harmonic distortion, not a curve fixture.
+    auto bass=neutral(rate);bass.band[0].compressor=Stage{-24.,4.,0.,-24.,.1,5.,true};
+    auto bassCore=make(bass,rate);
+    for(std::size_t i=0;i<n;++i)l[i]=r[i]=static_cast<float>(.5*std::sin(2.*pi*50.*i/rate));
+    bassCore.process(l.data(),r.data(),n);
+    const auto harmonic=[&](unsigned h){
+        double re=0.,im=0.;for(std::size_t i=n/2;i<n;++i){
+            const double theta=2.*pi*50.*h*i/rate;
+            re+=l[i]*std::cos(theta);im+=l[i]*std::sin(theta);
+        }return std::hypot(re,im);
+    };
+    const double fundamental=harmonic(1);double distortion=0.;
+    for(unsigned h=2;h<=10;++h){const auto v=harmonic(h);distortion+=v*v;}
+    const double thd=std::sqrt(distortion)/fundamental;
+    std::cout<<"50 Hz fast release settled THD ratio "<<thd<<'\n';
+    check(fundamental>1.&&thd<.012,"bass detector ripple / THD");
+    // Stage enable transition is independent of the stored release.
+    auto stageOff=neutral(rate);stageOff.band[0].compressor=Stage{-24.,4.,0.,-24.,1.,3000.,true};
+    auto stageCore=make(stageOff,rate);
+    std::fill(l.begin(),l.end(),.5f);r=l;stageCore.process(l.data(),r.data(),n);
+    check(stageCore.meter().compressorGr[0][0]<-8.,"stage compressed");
+    stageOff.band[0].compressor.enabled=false;
+    check(Core::prepareSettings(stageOff,rate,2,p)&&stageCore.apply(p),"stage disable");
+    std::fill(l.begin(),l.end(),.5f);r=l;stageCore.process(l.data(),r.data(),960);
+    check(std::abs(l[959]-.5f)<.001&&stageCore.meter().compressorGr[0][0]==0.,"stage off within 20 ms");
+    auto impulse=make(neutral(rate),rate);std::fill(l.begin(),l.end(),0.f);r=l;l[0]=r[0]=.5f;
+    impulse.process(l.data(),r.data(),n);
+    double energy=0.;for(float x:l)energy+=double(x)*x;
+    check(std::abs(energy-.25)<1.e-6&&std::abs(l[0])>1.e-6,"impulse reconstruction energy and causal arrival");
+    auto aud=neutral(rate);aud.soloMask=1;auto solo=make(aud,rate);
+    for(std::size_t i=0;i<n;++i)l[i]=r[i]=static_cast<float>(.5*std::sin(2.*pi*5000.*i/rate));
+    solo.process(l.data(),r.data(),n);double soloPower=0.;
+    for(std::size_t i=n/2;i<n;++i)soloPower+=l[i]*l[i];
+    check(soloPower<.001,"low band audition rejects high signal");
+    // Real stereo PCM FFT (anti-phase L/R must not cancel).
+    Binding analyzer;auto cleanSettings=neutral(rate);cleanSettings.bypass=true;
+    check(analyzer.prepare(cleanSettings,rate,91),"analyzer prepare");
+    analyzer.setSpectrumEnabled(true);
+    constexpr unsigned bin=64;
+    for(std::size_t i=0;i<fftSize;++i){l[i]=static_cast<float>(.5*std::sin(2.*pi*bin*i/fftSize));r[i]=-l[i];}
+    analyzer.process(l.data(),r.data(),fftSize);
+    SpectrumFrame frame;check(analyzer.pollSpectrum(frame)&&frame.revision==1&&frame.generation==91&&frame.firstSample==0&&frame.dry,"actual coherent spectrum frame");
+    SpectrumAnalysis fft;const auto spec=fft.analyze(frame);
+    check(std::abs(spec.pre[bin]-levelDb(.5))<.03&&spec.pre==spec.post,"FFT calibration and stereo antiphase bypass");
+    Binding::Snapshot rms;check(analyzer.pollMeter(rms)&&rms.meter.frames==fftSize&&std::abs(std::sqrt(rms.meter.outputPower[0]/rms.meter.frames)-.5/std::sqrt(2.))<.001,"actual RMS telemetry");
+    analyzer.setSpectrumEnabled(false);analyzer.process(l.data(),r.data(),fftSize);
+    check(!analyzer.pollSpectrum(frame),"hidden analyzer does not capture");
+    cleanSettings.soloMask=4;cleanSettings.band[2].makeupDb=2.5;
+    auto payload=StateCodec::encode(cleanSettings);Settings restored;
+    check(StateCodec::decode(payload.data(),payload.size(),rate,restored)&&restored.band[2].makeupDb==2.5&&!restored.bypass&&!restored.soloMask,"state codec clears audition and host bypass");
+    payload[4]=99;check(!StateCodec::decode(payload.data(),payload.size(),rate,restored),"reject unknown state version");
+    std::cout<<"multiband core, binding, spectrum, state and acoustic regression PASS\n";
 }
