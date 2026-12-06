@@ -7,7 +7,8 @@ import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts"))
 from verify_windows_spatial_fx_packaging import (
-    FULL_FX_CATALOG, FULL_FX_FLAGS, WEBVIEW_EXCLUDED_FLAGS, require_webview_full_fx)
+    FULL_FX_CATALOG, FULL_FX_FLAGS, WEBVIEW_EXCLUDED_FLAGS, OPTIC_FLAG, OPTIC_MARKERS,
+    require_webview_full_fx)
 
 
 class WebViewFullFxQualification(unittest.TestCase):
@@ -33,6 +34,22 @@ class WebViewFullFxQualification(unittest.TestCase):
             cache = (root / "build/CMakeCache.txt").read_bytes()
             self.assertIn(b"BUILD_TESTING:BOOL=ON", cache)
             self.assertEqual(len(require_webview_full_fx(cache, self.exe)), 21)
+
+    def test_private_field_requires_voice_changer_and_keeps_public_inventory(self):
+        cache = self.cache + f"\r\n{OPTIC_FLAG}:BOOL=ON".encode()
+        exe = b"MZ" + self.exe + b" ".join(OPTIC_MARKERS) + b"\x00" * (4 * 1024 * 1024)
+        self.assertEqual(require_webview_full_fx(cache, exe, private_field=True),
+                         list(FULL_FX_CATALOG) + ["Voice Changer"])
+        with self.assertRaisesRegex(ValueError, "PUBLIC_PRIVATE_FX_FORBIDDEN"):
+            require_webview_full_fx(cache, exe)
+        with self.assertRaisesRegex(ValueError, "OPTIC_FIELD_FEATURE_DISABLED"):
+            require_webview_full_fx(self.cache, exe, private_field=True)
+        for marker in OPTIC_MARKERS:
+            with self.subTest(marker=marker), self.assertRaisesRegex(ValueError, "OPTIC_FIELD_CATALOG_MISSING"):
+                require_webview_full_fx(cache, exe.replace(marker, b""), private_field=True)
+        with self.assertRaisesRegex(ValueError, "OPTIC_CONFIG_AMBIGUOUS"):
+            require_webview_full_fx(cache + f"\r\n{OPTIC_FLAG}:BOOL=OFF".encode(),
+                                   exe, private_field=True)
 
     def test_every_missing_descriptor_fails(self):
         for name, token in FULL_FX_CATALOG.items():
