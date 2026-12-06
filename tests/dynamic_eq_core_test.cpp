@@ -1,0 +1,324 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#include "../engine/builtin_fx/dynamic_eq/DynamicEqEditorModel.h"
+#include "../engine/builtin_fx/dynamic_eq/DynamicEqResponse.h"
+#include <chrono>
+#include <array>
+#include <atomic>
+#include <cstdio>
+#include <cstdlib>
+#include <limits>
+#include <new>
+using namespace armix::builtin_fx::dynamic_eq;
+#define CHECK(c) do{if(!(c)){std::fprintf(stderr,"FAIL %s:%d: %s\n",__FILE__,__LINE__,#c);std::abort();}}while(false)
+static std::atomic<bool> audit{false};
+static std::atomic<unsigned> allocations{0};
+void* operator new(std::size_t n) {
+    if(audit.load(std::memory_order_relaxed))++allocations;
+    if(void* p=std::malloc(n?n:1))return p;
+    throw std::bad_alloc();
+}
+void* operator new[](std::size_t n){return ::operator new(n);}
+void operator delete(void* p) noexcept {std::free(p);}
+void operator delete[](void* p) noexcept {std::free(p);}
+void operator delete(void* p,std::size_t) noexcept {std::free(p);}
+void operator delete[](void* p,std::size_t) noexcept {std::free(p);}
+static void apply(Core& c,std::size_t n,const Band& b) {
+    PreparedBand p;CHECK(Core::prepareBand(n,b,c.sampleRate(),p));CHECK(c.apply(p));
+}
+static constexpr std::size_t N=48000;
+static double tone(Core& c,double freq,double amp=0.1,double scFreq=0.) {
+    constexpr std::size_t block=127;
+    std::array<float,block> l{},r{},sl{},sr{};
+    double dry=0.,wet=0.;
+    for(std::size_t start=0;start<N;start+=block){
+        const auto n=std::min(block,N-start);
+        for(std::size_t j=0;j<n;++j){
+            const double t=static_cast<double>(start+j)/c.sampleRate();
+            l[j]=static_cast<float>(amp*std::sin(2.*pi*freq*t));r[j]=0.;
+            sl[j]=sr[j]=static_cast<float>(.3*std::sin(2.*pi*scFreq*t));
+            if(start+j>N/2)dry+=double(l[j])*l[j];
+        }
+        c.processStereo(l.data(),r.data(),n,sl.data(),sr.data());
+        for(std::size_t j=0;j<n;++j){
+            CHECK(std::isfinite(l[j]));CHECK(r[j]==0.f);
+            if(start+j>N/2)wet+=double(l[j])*l[j];
+        }
+    }
+    return 10.*std::log10(wet/dry);
+}
+// M2: compare frozen-time complex graph response with actual PCM, and
+// verify center gain against an independent analog bell reference.
+static void responseQualification(){
+    Core c;
+    double worst=0.;
+    for(double rate:{44100.,48000.,96000.,192000.}){
+        for(auto shape:{Shape::bell,Shape::lowShelf,Shape::highShelf,Shape::highPass,Shape::lowPass,Shape::notch}){
+            CHECK(c.prepare(rate));
+            Band b;b.enabled=true;b.shape=shape;b.frequency=2000.;b.gain=6.;b.q=.70710678;
+            apply(c,0,b);
+            for(double f:{500.,1000.,3000.,6000.,12000.}){
+                const double pcm=tone(c,f);
+                const double err=std::abs(pcm-responseDb(c.snapshot(),f));
+                worst=std::max(worst,err);CHECK(err<.12);
+            }
+            if(shape==Shape::bell)CHECK(std::abs(tone(c,2000.)-6.)<.08);
+            if(shape==Shape::lowShelf||shape==Shape::highShelf)
+                CHECK(std::abs(tone(c,2000.)-3.)<.08);
+        }
+    }
+    // Two opposite gain bands at the same center cancel at center.
+    CHECK(c.prepare(48000.));Band b;b.enabled=true;b.gain=12.;apply(c,0,b);
+    b.gain=-12.;apply(c,1,b);CHECK(std::abs(tone(c,1000.))<.03);
+    CHECK(std::abs(responseDb(c.snapshot(),1000.))<.03);
+    std::printf("M2 frozen-response max PCM error: %.4f dB\n",worst);
+}
+static void dynamicsQualification(){
+    Core c;CHECK(c.prepare(48000.));
+    Band b;b.enabled=b.dynamicsEnabled=true;b.frequency=40.;b.q=1.;
+    b.range=-12.;b.threshold=-18.;b.attackMs=.1;b.releaseMs=5.;apply(c,0,b);
+    std::array<float,16> l{},r{};
+    double minDb=100.,maxDb=-100.,fundRe=0.,fundIm=0.,thirdRe=0.,thirdIm=0.;
+    for(unsigned block=0;block<3000;++block){
+        for(unsigned j=0;j<l.size();++j){
+            const double t=2.*pi*40.*(block*l.size()+j)/48000.;
+            l[j]=static_cast<float>(.2*std::sin(t));r[j]=-l[j];
+        }
+        c.processStereo(l.data(),r.data(),l.size());
+        if(block>=1500){
+            const auto db=c.snapshot().bands[0].dynamicDb;
+            minDb=std::min(minDb,db);maxDb=std::max(maxDb,db);
+            for(unsigned j=0;j<l.size();++j){
+                const double t=2.*pi*40.*(block*l.size()+j)/48000.;
+                CHECK(std::abs(l[j]+r[j])<1.e-6f);
+                fundRe+=l[j]*std::cos(t);fundIm+=l[j]*std::sin(t);
+                thirdRe+=l[j]*std::cos(3.*t);thirdIm+=l[j]*std::sin(3.*t);
+            }
+        }
+    }
+    const double ripple=maxDb-minDb;
+    const double harmonic=20.*std::log10(std::hypot(thirdRe,thirdIm)/std::hypot(fundRe,fundIm));
+    std::printf("M2 40 Hz fast dynamics: ripple %.4f dB, H3 %.2f dBc\n",ripple,harmonic);
+    CHECK(ripple<.8);CHECK(harmonic< -30.);
+    // Step external detector independently of program PCM: gain reaches
+    // its signed range and recovers with the selected release, not a gate.
+    CHECK(c.prepare(48000.));b.frequency=1000.;b.detector=Detector::external;
+    b.threshold=-30.;b.attackMs=12.;b.releaseMs=140.;apply(c,0,b);
+    std::array<float,48> a{},z{},sc{};
+    double after20=0.,after100=0.,release140=0.;
+    for(unsigned ms=0;ms<500;++ms){
+        for(unsigned j=0;j<a.size();++j){
+            a[j]=static_cast<float>(.05*std::sin(2.*pi*1000.*j/48000.));z[j]=0.;
+            sc[j]=static_cast<float>(.5*std::sin(2.*pi*1000.*j/48000.));
+        }
+        if(ms<100)c.processStereo(a.data(),z.data(),a.size(),sc.data(),sc.data());
+        else c.processStereo(a.data(),z.data(),a.size());
+        const auto s=c.snapshot();
+        if(ms==19)after20=s.bands[0].dynamicDb;
+        if(ms==99)after100=s.bands[0].dynamicDb;
+        if(ms==239)release140=s.bands[0].dynamicDb;
+        if(ms>=100)CHECK(!s.externalAvailable);
+    }
+    std::printf("M2 step ballistics: 20ms %.3f dB, 100ms %.3f dB, release140ms %.3f dB\n",after20,after100,release140);
+    CHECK(after20<-7.&&after20>-12.);CHECK(after100<-11.9);
+    CHECK(release140<-3.5&&release140>-5.5);
+    // Silence and re-acquisition never create DC, NaN or stereo bleed.
+    CHECK(c.prepare(48000.));b.detector=Detector::internal;apply(c,0,b);
+    for(unsigned i=0;i<10000;++i){a.fill(0.f);z.fill(0.f);
+        c.processStereo(a.data(),z.data(),a.size());
+        for(float v:a)CHECK(v==0.f);
+        for(float v:z)CHECK(v==0.f);
+    }
+    CHECK(c.snapshot().bands[0].dynamicDb==0.);
+}
+static void cpuQualification(){
+    using clock=std::chrono::steady_clock;
+    constexpr std::size_t n=128, blocks=800;
+    std::array<float,n> inL{},inR{},l{},r{};
+    std::array<double,blocks> timing{};
+    for(double rate:{48000.,96000.}){
+        for(unsigned count:{0u,6u,24u}){
+            for(bool dynamic:{false,true}){
+                if(!count&&dynamic)continue;
+                Core c;CHECK(c.prepare(rate));
+                for(unsigned i=0;i<count;++i){
+                    Band b;b.enabled=true;b.dynamicsEnabled=dynamic;
+                    b.frequency=60.*std::pow(200.,static_cast<double>(i)/std::max(1u,count-1));
+                    b.gain=i%2?2.:-2.;b.range=-6.;b.threshold=-30.;apply(c,i,b);
+                }
+                for(unsigned j=0;j<n;++j){
+                    inL[j]=static_cast<float>(.16*std::sin(j*.17)+.06*std::sin(j*.63));
+                    inR[j]=static_cast<float>(.13*std::sin(j*.11)+.08*std::sin(j*.81));
+                }
+                for(unsigned i=0;i<64;++i){l=inL;r=inR;c.processStereo(l.data(),r.data(),n);}
+                double sum=0.,checksum=0.;
+                for(std::size_t i=0;i<blocks;++i){
+                    l=inL;r=inR;const auto t=clock::now();
+                    c.processStereo(l.data(),r.data(),n);
+                    timing[i]=std::chrono::duration<double,std::micro>(clock::now()-t).count();
+                    sum+=timing[i];checksum+=l[i%n]+r[i%n];
+                }
+                std::sort(timing.begin(),timing.end());
+                const double budget=1.e6*n/rate;
+                CHECK(std::isfinite(checksum));
+                // Shared CI timing is evidence, not a hardware admission gate.
+                std::printf("M2 CPU %.0fHz %2u bands %-7s mean %.3fus p99 %.3fus max %.3fus budget %.1fus mean_load %.3f%% p99_load %.3f%% checksum %.6f\n",
+                    rate,count,dynamic?"dynamic":"static",sum/blocks,timing[blocks*99/100],timing.back(),budget,100.*sum/blocks/budget,100.*timing[blocks*99/100]/budget,checksum);
+            }
+        }
+    }
+}
+
+static void editorQualification(){
+    Session s;CHECK(s.prepare(48000.));EditorModel vm(s);vm.open();
+    std::array<float,128> l{},r{};std::size_t cursor=0;
+    auto advance=[&](int blocks){
+        for(int b=0;b<blocks;++b){
+            vm.refresh();
+            for(std::size_t j=0;j<l.size();++j){l[j]=float(.25*std::sin(2.*pi*32.*(cursor++)/spectrumSize));r[j]=-l[j];}
+            audit=true;s.processStereo(l.data(),r.data(),l.size());audit=false;
+        }
+        vm.refresh();
+    };
+    advance(16);CHECK(vm.ready());
+    CHECK(vm.add(750.,6.)==0);CHECK(vm.pending(0));advance(16);
+    CHECK(!vm.pending(0)&&vm.snapshot().bands[0].settings.present);
+    CHECK(std::abs(responseDb(vm.snapshot(),750.)-6.)<.1);
+    vm.beginGesture();CHECK(vm.move(1000.,3.));CHECK(vm.set(EditorModel::Param::q,2.));vm.endGesture();
+    advance(16);CHECK(vm.band(0).frequency==1000.&&vm.band(0).q==2.);
+    vm.undo();advance(16);CHECK(vm.band(0).frequency==750.&&vm.band(0).gain==6.);
+    vm.redo();advance(16);CHECK(vm.band(0).frequency==1000.);
+    CHECK(vm.toggleDynamics());advance(16);CHECK(vm.band(0).dynamicsEnabled);
+    CHECK(vm.toggleBand());advance(16);CHECK(!vm.band(0).enabled&&vm.band(0).present&&vm.band(0).dynamicsEnabled);
+    CHECK(vm.toggleBand());CHECK(vm.toggleDynamics());advance(16);
+    CHECK(vm.band(0).enabled&&!vm.band(0).dynamicsEnabled);
+    vm.copyToOther();vm.swapAB();advance(16);CHECK(vm.band(0).gain==3.);
+    vm.toggleFx();advance(16);CHECK(!vm.snapshot().fxEnabled);
+    CHECK(vm.remove());advance(16);CHECK(!vm.band(0).present);
+    SpectrumFrame f;CHECK(vm.readSpectrum(f));
+    SpectrumComputer computer;Spectrum sp;computer.compute(f,sp);
+    const auto bin=std::max_element(sp.pre.begin(),sp.pre.end())-sp.pre.begin();
+    CHECK(bin==32);CHECK(std::abs(sp.pre[32]-20.*std::log10(.25))<.1);
+    CHECK(sp.peak[0]>.24f&&sp.peak[1]>.24f);
+    vm.close();advance(20);CHECK(!vm.readSpectrum(f));
+    vm.open();CHECK(!vm.readSpectrum(f));advance(20);CHECK(vm.readSpectrum(f));
+    CHECK(allocations==0);
+    std::puts("Dynamic EQ M3: accepted/pending gesture, bypass, undo/redo, A/B, lifecycle, stereo spectrum, no callback allocation PASS");
+}
+
+static void monitorQualification(){
+    Core c;CHECK(c.prepare(48000.));PreparedMonitor p;
+    MonitorSettings m;m.outputDb=6.;
+    CHECK(Core::prepareMonitor(m,p));c.applyMonitor(p);
+    CHECK(std::abs(tone(c,1000.)-6.)<.08);
+    Band b;b.enabled=true;b.frequency=1000.;b.gain=6.;apply(c,0,b);
+    m={};m.amount=.5;CHECK(Core::prepareMonitor(m,p));c.applyMonitor(p);
+    const double expected=20.*std::log10(.5+.5*std::pow(10.,.3));
+    CHECK(std::abs(tone(c,1000.)-expected)<.08);
+    CHECK(std::abs(responseDb(c.snapshot(),1000.)-expected)<.08);
+    m.amount=1.;m.delta=true;CHECK(Core::prepareMonitor(m,p));c.applyMonitor(p);
+    CHECK(std::abs(tone(c,1000.)-20.*std::log10(std::pow(10.,.3)-1.))<.08);
+    m.delta=false;m.solo=0;CHECK(Core::prepareMonitor(m,p));c.applyMonitor(p);
+    CHECK(std::abs(tone(c,1000.))<.08);CHECK(tone(c,100.)< -15.);
+    CHECK(std::abs(responseDb(c.snapshot(),100.)-tone(c,100.))<.08);
+    c.setFxEnabled(false);CHECK(std::abs(tone(c,1000.))<.01);
+    std::puts("Dynamic EQ M3: monitor PCM amount, trim, delta, solo, bypass and response PASS");
+}
+int main(){
+    static_assert(Core::addedLatencySamples==0);
+    Core c;CHECK(!c.prepare(0.));CHECK(c.prepare(48000.));
+    std::array<float,256> l{},r{};l[0]=.25f;r[1]=-.5f;
+    auto dl=l,dr=r;c.processStereo(l.data(),r.data(),l.size());CHECK(l==dl&&r==dr);
+    Band b;b.enabled=true;b.frequency=1000.;b.gain=6.;
+    PreparedBand invalid;auto bad=b;bad.q=std::numeric_limits<double>::quiet_NaN();
+    CHECK(!Core::prepareBand(0,bad,48000.,invalid));CHECK(!c.apply(invalid));
+    apply(c,0,b);CHECK(std::abs(tone(c,1000.)-6.)<.08);
+    CHECK(std::abs(tone(c,100.) )<.3);
+    b.gain=0.;b.dynamicsEnabled=true;b.range=-9.;b.threshold=-30.;
+    apply(c,0,b);CHECK(tone(c,1000.,.3)<-8.5);CHECK(c.snapshot().bands[0].dynamicDb<-8.5);
+    CHECK(std::abs(tone(c,1000.,.005))<.15);
+    CHECK(std::abs(tone(c,100.,.1))<.3);
+    b.detector=Detector::external;apply(c,0,b);
+    CHECK(tone(c,1000.,.01,1000.)<-8.5);
+    CHECK(std::abs(tone(c,1000.,.01,20.))<.2);
+    b.gain=4.;b.dynamicsEnabled=false;apply(c,0,b);
+    CHECK(std::abs(tone(c,1000.)-4.)<.08);
+    b.dynamicsEnabled=true;b.enabled=false;apply(c,0,b);
+    CHECK(std::abs(tone(c,1000.))<.001);
+    CHECK(c.snapshot().bands[0].settings.dynamicsEnabled);
+    l=dl;r=dr;c.processStereo(l.data(),r.data(),l.size());CHECK(l==dl&&r==dr);
+    // Positive range is expansion/boost, not a sign-inverted cut.
+    CHECK(c.prepare(48000.));b={};b.enabled=true;b.dynamicsEnabled=true;
+    b.range=9.;b.threshold=-30.;
+    apply(c,0,b);CHECK(tone(c,1000.,.3)>8.5);
+    // Shelf asymptotes and center; cut/notch response.
+    for(auto shape:{Shape::lowShelf,Shape::highShelf,Shape::highPass,Shape::lowPass,Shape::notch}){
+        CHECK(c.prepare(48000.));b={};b.enabled=true;b.shape=shape;b.frequency=1000.;b.q=.70710678;b.gain=6.;
+        apply(c,0,b);
+        if(shape==Shape::lowShelf){CHECK(tone(c,30.)>5.9);CHECK(std::abs(tone(c,12000.))<.1);}
+        if(shape==Shape::highShelf){CHECK(tone(c,12000.)>5.9);CHECK(std::abs(tone(c,30.))<.1);}
+        if(shape==Shape::highPass)CHECK(tone(c,100.)<-35.);
+        if(shape==Shape::lowPass)CHECK(tone(c,10000.)<-35.);
+        if(shape==Shape::notch)CHECK(tone(c,1000.)<-50.);
+    }
+    // Zero delay: impulse has nonzero first sample after the wet fade.
+    CHECK(c.prepare(48000.));b={};b.enabled=true;b.gain=6.;apply(c,0,b);
+    l.fill(0);r.fill(0);c.processStereo(l.data(),r.data(),l.size());
+    l[0]=.25f;c.processStereo(l.data(),r.data(),l.size());CHECK(std::abs(l[0])>.1f);
+    c.setFxEnabled(false);l.fill(0);r.fill(0);c.processStereo(l.data(),r.data(),l.size());
+    l=dl;r=dr;c.processStereo(l.data(),r.data(),l.size());CHECK(l==dl&&r==dr);
+    // Fixed scheduler is independent of caller block size.
+    Core x,y;CHECK(x.prepare(48000.)&&y.prepare(48000.));b.dynamicsEnabled=true;b.range=-5.;
+    apply(x,0,b);apply(y,0,b);
+    std::array<float,1024> xl{},xr{},yl{},yr{};
+    for(std::size_t i=0;i<xl.size();++i)xl[i]=xr[i]=yl[i]=yr[i]=static_cast<float>(.2*std::sin(i*.13));
+    x.processStereo(xl.data(),xr.data(),xl.size());
+    for(std::size_t i=0;i<yl.size();i+=37)y.processStereo(yl.data()+i,yr.data()+i,std::min<std::size_t>(37,yl.size()-i));
+    CHECK(xl==yl&&xr==yr);
+    // Bounded extreme edits, sample-rate sweep and no callback allocations.
+    for(double rate:{8000.,44100.,48000.,96000.,192000.,384000.}){
+        CHECK(c.prepare(rate));
+        for(unsigned iter=0;iter<64;++iter){
+            for(std::size_t j=0;j<bandCount;++j){
+                b={};b.enabled=(iter%7!=0);b.dynamicsEnabled=true;
+                b.frequency=iter%2?10.+j*13.:24000.-j*50.;
+                b.q=iter%2?.2:20.;b.gain=iter%2?18.:-18.;b.range=iter%2?-18.:18.;
+                b.shape=static_cast<Shape>(j%6);
+                PreparedBand p;CHECK(Core::prepareBand(j,b,rate,p));
+                audit=true;const bool ok=c.apply(p);audit=false;CHECK(ok);
+            }
+            l.fill(.001f);r.fill(-.001f);
+            audit=true;c.processStereo(l.data(),r.data(),1+iter%l.size());audit=false;
+            for(float v:l)CHECK(std::isfinite(v));
+            for(float v:r)CHECK(std::isfinite(v));
+        }
+    }
+    // Deliberately pathological coincident 24-band boost, up to +864 dB
+    // theoretical center gain. No nonfinite PCM or cross-channel contamination.
+    CHECK(c.prepare(48000.));b={};b.enabled=true;b.dynamicsEnabled=true;
+    b.gain=18.;b.range=18.;b.threshold=-60.;b.attackMs=1.;
+    for(std::size_t j=0;j<bandCount;++j)apply(c,j,b);
+    for(unsigned block=0;block<192;++block){
+        for(std::size_t j=0;j<l.size();++j){
+            l[j]=static_cast<float>(.3*std::sin(2.*pi*1000.*(block*l.size()+j)/48000.));
+            r[j]=0.;
+        }
+        audit=true;c.processStereo(l.data(),r.data(),l.size());audit=false;
+        for(float v:l)CHECK(std::isfinite(v)&&std::abs(v)<=1.e6f);
+        for(float v:r)CHECK(v==0.f);
+    }
+    c.setFxEnabled(false);
+    l.fill(0);r.fill(0);c.processStereo(l.data(),r.data(),l.size());
+    l=dl;r=dr;c.processStereo(l.data(),r.data(),l.size());CHECK(l==dl&&r==dr);
+    Session s;CHECK(s.prepare(48000.));s.setTelemetryEnabled(true);
+    b={};b.enabled=true;b.gain=3.;
+    for(unsigned j=0;j<100;++j){b.gain=3.+j*.01;CHECK(s.submitBand(0,b));}
+    s.flush();
+    l.fill(0);r.fill(0);
+    for(unsigned j=0;j<8;++j){audit=true;s.processStereo(l.data(),r.data(),l.size());audit=false;}
+    Session::Readback rd;CHECK(s.readLatest(rd));
+    CHECK(rd.accepted[0]==100&&std::abs(rd.state.bands[0].settings.gain-3.99)<1.e-10);
+    CHECK(allocations==0);
+    responseQualification();dynamicsQualification();cpuQualification();editorQualification();monitorQualification();
+    std::puts("Dynamic EQ M2: frozen response, LF ripple/H3, step ballistics, silence, stereo link, CPU evidence PASS");
+    std::puts("Dynamic EQ M1: response, selectivity, sidechain, bypass, block invariance, rate/edit stress, coalescing and allocation audit PASS");
+}
