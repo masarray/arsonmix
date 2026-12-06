@@ -62,6 +62,28 @@ int main(int argc,char** argv){constexpr int rate=48000;int failures=0;Core core
         const bool pass=corr>.90&&gain>.65&&gain<1.15&&tailRms<.002;
         failures+=!pass;std::printf("aperiodic source fidelity %d %+d: corr %.5f gain %.5f tail %.6f %s\n",sr,shift,corr,gain,tailRms,pass?"PASS":"FAIL");
     }
+    // Mixed voiced frication: compare the high-frequency *increment* with
+    // the injected articulation instead of counting envelope energy alone.
+    // Pitch-only processing must not turn a real consonant into unrelated noise.
+    {
+        Core reference;reference.prepare(rate);reference.setParameters(Parameters{7,0,1,50,false});
+        core.prepare(rate);core.setParameters(Parameters{7,0,1,50,false});
+        unsigned seed=0x47c9512bu;float last=0,sourceLP=0,differenceLP=0;
+        const float alpha=float(-std::expm1(-2*pi*4000/rate));double xx=0,xy=0,yy=0;
+        for(int i=0;i<rate/2;++i){
+            const double phase=2*pi*200*i/rate;
+            float clean=float(.12*std::sin(phase)+.04*std::sin(2*phase)+.02*std::sin(3*phase));
+            seed^=seed<<13;seed^=seed>>17;seed^=seed<<5;const float n=float(seed>>8)/8388608.f-1.f;
+            const float injected=i>rate/5&&i<rate*2/5?.035f*(n-last):0.f;last=n;
+            float mixed=clean+injected;
+            rt=true;reference.process(&clean,1);core.process(&mixed,1);rt=false;
+            const float diff=mixed-clean;sourceLP+=alpha*(injected-sourceLP);differenceLP+=alpha*(diff-differenceLP);
+            if(i>rate/4&&i<rate*7/20){const double x=injected-sourceLP,y=diff-differenceLP;xx+=x*x;xy+=x*y;yy+=y*y;}
+        }
+        const double corr=xy/std::sqrt(xx*yy+1e-24),gain=std::sqrt(yy/xx);
+        const bool pass=corr>.60&&gain>.45&&gain<1.6;failures+=!pass;
+        std::printf("voiced articulation increment corr %.5f gain %.5f %s\n",corr,gain,pass?"PASS":"FAIL");
+    }
     core.prepare(rate);core.setParameters(Parameters{7,0,1,50,false});std::vector<float> sine(rate);for(int i=0;i<rate;++i)sine[i]=.15f*std::sin(float(2*pi*200*i/rate));
     core.process(sine.data(),rate/2);const double shifted=amplitude(sine,200*std::exp2(7/12.),12000,24000,rate),original=amplitude(sine,200,12000,24000,rate);
     core.setParameters(Parameters{7,0,0,50,false});core.process(sine.data()+rate/2,rate/2);

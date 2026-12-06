@@ -26,8 +26,8 @@ int main(){
     }
     const auto tempoRevision=c.port.revision();CHECK(!vm.setManualTempo(-1));CHECK(!vm.setManualTempo(int(EditorViewModel::manualTempos.size())));CHECK(c.port.revision()==tempoRevision);
     s=preset(0);s.voice.pitch=7;CHECK(vm.submit(s));CHECK(!c.quiescent());c.consume();CHECK(c.quiescent());
-    CHECK(c.prepare(fs,512));l=in;r=right;CHECK(render(c,l,&r,64));CHECK(l==r);const double shifted=amplitude(l,200*std::exp2(7./12),24000,48000),original=amplitude(l,200,24000,48000),side=amplitude(l,317,24000,48000);CHECK(shifted>.03&&original<.03*shifted&&side<.03*shifted);
-    std::printf("Stereo fully wet coherent, original/target %.6f side/target %.6f\n",original/shifted,side/shifted);
+    CHECK(c.prepare(fs,512));l=in;r=right;CHECK(render(c,l,&r,64));CHECK(l==r);const double shifted=amplitude(l,200*std::exp2(7./12),24000,48000),original=amplitude(l,200,24000,48000),side=amplitude(l,317,24000,48000);std::printf("Stereo fully wet coherent, original/target %.6f side/target %.6f\n",original/shifted,side/shifted);
+    CHECK(shifted>.03&&original<.03*shifted&&side<.03*shifted);
     s=preset(0);s.voice.pitch=7;s.voice.mix=0;CHECK(vm.submit(s));CHECK(c.prepare(fs,512));l=in;r=right;CHECK(render(c,l,&r,64));CHECK(l==in&&r==right);
     // All four sources and all three destinations are wired through one snapshot.
     s=preset(7);s.voice.pitch=3;s.motion[0].rate=4;s.motion[0].smooth=.05f;s.motion[1].enabled=true;s.motion[1].sequence=true;s.motion[1].sync=true;s.motion[1].beats=.5f;s.motion[1].count=4;s.motion[1].steps={-.5f,1.f,-1.f,.25f};s.amEnabled=s.ptEnabled=true;s.routes[0]={2,1,0};s.routes[1]={3,-2,.1f};s.routes[2]={.5f,1,-.2f};s.routes[3]={1,2,.1f};CHECK(vm.submit(s));

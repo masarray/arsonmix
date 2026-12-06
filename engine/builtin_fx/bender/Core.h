@@ -39,8 +39,8 @@ class Core final {
     // Keep a complementary low/high split and cancel the periodic component
     // in the upper branch using a causal fractional-period predictor.
     std::array<float,H> residualHistory_{};
-    float residualLow_=0, residualEnergy_=0, residualDelayedEnergy_=0,residualCross_=0;
-    float residualPrediction_=0,residualOpen_=0,residualLowGain_=0;
+    float residualLow_=0,residualHighLow_=0,residualEnergy_=0,residualDelayedEnergy_=0,residualCross_=0;
+    float residualPrediction_=0,residualPredictionTarget_=0,residualOpen_=0,residualLowGain_=0;
     float residualSplitAlpha_=0,residualAlpha_=0;
     unsigned pos_=0,seen_=0,dp_=0,ds_=0,lockSample_=0,age_=0,firstCycleSample_=0,firstSettledSample_=0;
     int dec_=1,dc_=0,minLag_=0,maxLag_=0,lag_=0,window_=0,wait_=0;
@@ -260,16 +260,19 @@ class Core final {
     }
     static float interpolate(const std::array<float,N>& a,float p) noexcept {float x=p*N;int i=int(x);return a[i&(N-1)]+(a[(i+1)&(N-1)]-a[i&(N-1)])*(x-i);}
     float aperiodicSample(float x) noexcept {
-        // Complementary split: low + high is exactly the source (apart from
-        // float rounding). No independent RNG, spectral noise gate or output FIFO.
+        // Cascaded high-pass stages isolate actual articulation from the
+        // low harmonics of a voiced source. The low complement is x-high,
+        // so an unvoiced broadband source still reconstructs without EQ.
         residualLow_=step(residualLow_,x,residualSplitAlpha_);
-        const float high=x-residualLow_;
+        const float first=x-residualLow_;
+        residualHighLow_=step(residualHighLow_,first,residualSplitAlpha_);
+        const float high=first-residualHighLow_,low=x-high;
         residualHistory_[(pos_-1)&(H-1)]=high;
         const float period=f0_>0?rate_/f0_:0.f;
-        const bool recent=haveCycle_&&period>1&&seen_>unsigned(period+4)
-            &&pos_-acceptedSample_<unsigned(rate_*.035f);
+        const bool supported=haveCycle_&&period>1&&seen_>unsigned(period+4);
+        const bool recent=supported&&pos_-acceptedSample_<unsigned(rate_*.035f);
         float delayed=0;
-        if(recent){
+        if(supported){
             const auto whole=unsigned(period);const float f=period-float(whole);
             // Four-point interpolation reduces fractional-delay harmonic
             // leakage at higher frequencies without increasing history size.
@@ -292,12 +295,13 @@ class Core final {
         if((pos_&15u)==0){
             const float corr=recent?std::clamp(residualCross_/std::sqrt(residualEnergy_*residualDelayedEnergy_+1e-12f),0.f,1.f):0.f;
             const float coherent=std::clamp((corr-.2f)/.6f,0.f,1.f);
-            residualPrediction_=recent?coherent*std::clamp(residualCross_/(residualDelayedEnergy_+1e-12f),0.f,1.f):0.f;
+            residualPredictionTarget_=recent?coherent*std::clamp(residualCross_/(residualDelayedEnergy_+1e-12f),0.f,1.f):0.f;
         }
+        residualPrediction_=step(residualPrediction_,residualPredictionTarget_,residualAlpha_);
         // Projection removes periodic source energy rather than adding dry
         // voiced PCM. If the upper band is aperiodic it retains actual
         // source timing and microstructure. Low voice fades independently.
-        return residualOpen_*(high-residualPrediction_*delayed)+residualLowGain_*residualLow_;
+        return residualOpen_*(high-residualPrediction_*delayed)+residualLowGain_*low;
     }
 
 public:
