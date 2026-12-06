@@ -18,4 +18,11 @@ for a in M["assets"]:
         assert png[:8] == b"\x89PNG\r\n\x1a\n" and len(png) == a["bytes"], a["name"]
         assert blob(png) == a["pngBlob"], a["name"]
         assert struct.unpack(">II", png[16:24]) == (a["width"], a["height"]), a["name"]
-print("OPTIC approved Figma SVG and lossless layer cache identity PASS")
+root = D.parents[2]
+registry = (root / "src/NativeBuiltInFx.h").read_text()
+processor = (root / "engine/builtin_fx/OpticProcessor.h").read_text()
+assert 'OpticProcessor::catalogIdentity,"Voice Changer","Utility",true' in registry
+assert 'catalogIdentity="armix.builtin.optic.v1"' in processor
+assert 'return "Voice Changer";' in processor
+assert "OPTIC Voice Changer" not in registry + processor
+print("Voice Changer catalog naming, stable identity and Figma assets PASS")

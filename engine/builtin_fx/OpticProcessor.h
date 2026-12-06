@@ -10,7 +10,7 @@ class OpticProcessor final:public juce::AudioProcessor,public armix::mixer::Real
 public:
  static constexpr const char* catalogIdentity="armix.builtin.optic.v1";
  OpticProcessor():AudioProcessor(BusesProperties().withInput("Input",juce::AudioChannelSet::stereo(),true).withOutput("Output",juce::AudioChannelSet::stereo(),true)){}
- const juce::String getName()const override{return "OPTIC Voice Changer";}
+ const juce::String getName()const override{return "Voice Changer";}
  bool acceptsMidi()const override{return false;}
  bool producesMidi()const override{return false;}
  bool isMidiEffect()const override{return false;}

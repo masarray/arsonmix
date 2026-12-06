@@ -10,11 +10,12 @@ static void check(bool ok,const char* message){if(!ok){std::cerr<<"FAIL: "<<mess
 int main(){
  juce::ScopedJuceInitialiser_GUI init;
  auto owner=std::make_unique<OpticProcessor>();auto& p=*owner;
+ check(p.getName()=="Voice Changer"&&juce::String(OpticProcessor::catalogIdentity)=="armix.builtin.optic.v1","product name and stable preset identity");
  p.setRateAndBufferSizeDetails(48000,128);p.prepareToPlay(48000,128);
  check(p.isReady()&&p.getLatencySamples()==1536&&p.hasEditor(),"prepare");
  // The same real retained insert class used by native and legacy mixer.
  // Do NOT call consumeRealtimeEdits manually; that was the old false PASS.
- LiveChannelFxGraph::FxInstance slot(std::move(owner),OpticProcessor::catalogIdentity,"OPTIC",128);
+ LiveChannelFxGraph::FxInstance slot(std::move(owner),OpticProcessor::catalogIdentity,"Voice Changer",128);
  check(slot.nativeControl&&slot.continuousBypassProcessing,"native graph lease");
  auto ref=std::make_unique<Core>();check(ref->prepare(48000)&&ref->setSettings(fieldPreset(0)),"reference");
  auto stale=std::make_unique<Core>();check(stale->prepare(48000)&&stale->setSettings(fieldPreset(0)),"stale reference");

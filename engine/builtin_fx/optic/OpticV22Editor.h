@@ -210,7 +210,7 @@ public:
     const char* names[]{characters[size_t(s.character)].name,effects_[size_t(s.effect)],spaces_[size_t(s.space)]};float a[]{s.characterAmount,s.effectAmount,s.spaceAmount};
     for(int i=0;i<3;++i){label(g,modules_[i],{541,178+i*48,230,16},10,accent[i]);label(g,names[i],{541,194+i*48,190,22},14,0xe4effb);label(g,String(juce::roundToInt(a[i]*100)),{733,180+i*48,58,28},22,digits[i],juce::Justification::centredRight,true);}
    }else label(g,"Select a factory voice",{541,96,250,32},17,0xe4effb);
-   label(g,"Preview / cancel restores previous voice.",{541,335,250,24},11,0x9aaec5);label(g,"OPTIC / native factory presets",{19,446,500,17},11,0x9aaec5);
+   label(g,"Preview / cancel restores previous voice.",{541,335,250,24},11,0x9aaec5);label(g,"Voice Changer / native factory presets",{19,446,500,17},11,0x9aaec5);
   });
   search_.setBounds(17,60,494,29);search_.setFont(font(13));search_.setTextToShowWhenEmpty("Search voices...",rgb(0x7d91a8));search_.onTextChange=[this]{refreshLibrary();};library_.addAndMakeVisible(search_);
   button(library_,libClose_,"Close",{726,13,78,29},[this]{finishLibrary(false);});
@@ -273,7 +273,7 @@ public:
   label(g,"Pitch "+String(v.pitch*a,1)+" st / Formant "+String(v.formant*a,2),{42,480,260,17},11,0xa0acbe,juce::Justification::centred);
   label(g,"Amount "+String(s.effectAmount*100,1)+"%",{320,480,260,17},11,0xa0acbe,juce::Justification::centred);label(g,"Amount "+String(s.spaceAmount*100,1)+"%",{598,480,260,17},11,0xa0acbe,juce::Justification::centred);
   label(g,String(juce::roundToInt(s.mix*100))+"%",{523,533,58,23},16,0xe3edf8);label(g,String(s.outputDb,1)+" dB",{638,533,110,23},16,0xe3edf8);
-  if(!art.valid)label(g,"OPTIC V2.2 ASSET ERROR",{43,156,400,20},12,0xffbf7d);
+  if(!art.valid)label(g,"VOICE CHANGER V2.2 ASSET ERROR",{43,156,400,20},12,0xffbf7d);
  }
 };
 inline juce::AudioProcessorEditor* OpticProcessor::createEditor(){return new OpticV22Editor(*this);}

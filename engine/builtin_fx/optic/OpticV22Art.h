@@ -179,7 +179,7 @@ public:
   const auto value=String(roundToInt(slider.getValue()));const auto ink=rgb(digits[i]).withAlpha(on?1.f:.48f);
   g.setFont(font(value.length()==3?49.f:60.f,true));g.setColour(rgb(accent[i]).withAlpha(on?.23f:.06f));g.drawText(value,32,71,156,64,Justification::centred,false);
   g.setColour(ink);g.drawText(value,32,70,156,64,Justification::centred,false);
-  const int px=jlimit(130,184,roundToInt(110.f+GlyphArrangement::getStringWidthFloat(g.getCurrentFont(),value)*.5f+7.f));
+  const int px=jlimit(130,184,roundToInt(110.f+GlyphArrangement::getStringWidth(g.getCurrentFont(),value)*.5f+7.f));
   label(g,"%",{px,94,15,19},17,digits[i],Justification::centred,true);
   label(g,"AMOUNT",{35,130,156,17},10,accent[i],Justification::centred);
   if(slider.isMouseOverOrDragging()||slider.hasKeyboardFocus(true)){g.setColour(rgb(accent[i]).withAlpha(slider.isMouseButtonDown()?.28f:.12f));g.drawEllipse(23,22,180,180,1);}

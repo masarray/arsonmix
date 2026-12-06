@@ -1,4 +1,4 @@
-# OPTIC — approved Figma V2.2 migration (#1110)
+# Voice Changer — approved Figma V2.2 migration (#1110)
 
 Canonical [Figma 3:210](https://www.figma.com/design/qL58SRI8xLHzdL5TS42giJ?node-id=3-210), 900×590; V3 not used. No canvas edits. Original 34 SVG exports and 31 PNG render caches (614517 bytes), immutable blob/geometry manifest. Exact source assets used at native positions; original filter effects retained by lossless per-layer cache, no flattened screen screenshot. Dynamic amount rings follow original 270°/94px geometry, existing embedded Inter/Doto. One UI-thread shared static cache, no WebView. Actual PCM drives LCD signal emission; it is the approved illustrative Living Voice asset, not a fake scope. Meters only when showing, atomic block peaks, no additional audio owner or DSP state.
 
@@ -8,3 +8,6 @@ Scoped native test captures actual editor pixels and exercises the existing real
 
 ## Assembled Windows comparison and reconciliation
 Exact c9e905369bc881d7a028e0c3e0a45bc2ecea8d8a MSVC/CTest PASS (run 47646747801, artifact 15986886171). Inspected actual Demon, Library, Advanced and Surprise PNGs against canonical Figma 3:210, 20:734, 16:897, 20:1170. Retained concurrent original module-selector assets and native overlay implementation at 8635eabb6668a450baecfec12061a1858c5dfc5a. Remaining differences addressed: optical digits/percent spacing, LCD LED/readout alignment, factory modal dimming and selected-row warmth, quick caption alignment, Advanced back key, output zero centered. Native test now captures selected/favorited row and modal lifecycle. No DSP changes, no Figma mutations, no fake unsupported Advanced/MIDI controls. Revised screenshots and CI pending; not a claim of exact parity or physical DPI/ASIO qualification.
+
+## Owner naming and native compile correction
+Product display name is **Voice Changer** in the FX picker, processor and library. Keep `armix.builtin.optic.v1`, internal identifiers and serialization unchanged. Exact previous HEAD 70faf86 failed MSVC at `GlyphArrangement::getStringWidthFloat`; use the pinned JUCE API `getStringWidth`. New native screenshot/PCM verification remains pending. No DSP change.
