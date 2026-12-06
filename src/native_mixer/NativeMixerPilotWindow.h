@@ -155,7 +155,6 @@ public:
         player.onClick=[this]{dispatchAudioIo("nativeAuxPlayer");};
         pads.onClick=[this]{dispatchAudioIo("nativeAuxSoundPad");};
         native.setAuxRibbon([this]{dispatchAudioIo("nativeAuxMidi");},[this]{dispatchAudioIo("nativeAuxSoundPad");});
-        scenesCompatibility.onClick=[this]{switchRenderer();};
         showBrowse.onClick=[this]{if(nativeActive())showLibrary.open();};
         addChildComponent(showLibrary);
         showLibrary.dispatch=[this](juce::var request){if(nativeActive()&&dispatchFile)dispatchFile(std::move(request));};
@@ -386,7 +385,6 @@ private:
         routes.setVisible(show&&i==3);routing.setVisible(show&&i==3);
         logical.setVisible(show&&i==3);sof.setVisible(show&&i==3);
         showBrowse.setVisible(show&&i==4);
-        scenesCompatibility.setVisible(show&&i==4);
         if(i!=4)showLibrary.hide();
         audioIo.setVisible(show&&i==5);
         native.setMixerRibbonVisible(i==0);
@@ -396,7 +394,8 @@ private:
         refreshStatus();resized();repaint();
     }
     void refreshStatus(){
-        ribbon.status=noticeError&&noticeText.isNotEmpty()?noticeText:outputState;
+        ribbon.status=noticeError&&noticeText.isNotEmpty()?noticeText:
+            currentWorkflow==4?outputState+" · Scene snapshots are preview-only":outputState;
         ribbon.warning=noticeError||outputState=="OUTPUT DISARMED";
         const auto status=noticeText.isEmpty()?outputState:outputState+" | "+noticeText;
         file.setTooltip(status);native.setHostStatus(status);
@@ -407,7 +406,7 @@ private:
         showNative(!nativeSelected);if(onModeChanged)onModeChanged(nativeSelected);
     }
     std::array<NativeWorkflowTab*,6> workflowTabs(){return {&mixerTab,&playerTab,&fxTab,&routingTab,&scenesTab,&ioTab};}
-    std::array<juce::TextButton*,10> ribbonButtons(){return {&player,&pads,&plugins,&routes,&routing,&logical,&sof,&showBrowse,&scenesCompatibility,&audioIo};}
+    std::array<juce::TextButton*,9> ribbonButtons(){return {&player,&pads,&plugins,&routes,&routing,&logical,&sof,&showBrowse,&audioIo};}
     std::array<armix::ui::MixerCaptionButton*,3> captionButtons(){return {&minimise,&maximise,&close};}
     NativePanelLook panelLook;
     juce::Component& legacy;
@@ -437,7 +436,7 @@ private:
     }} file;
     juce::TextButton mode{"RETURN TO NATIVE MIXER"},stop{"!"},quickPlayer{juce::String::fromUTF8("\xe2\x99\xab")};
     juce::TextButton player{"Open Player"},pads{"SoundPad"},plugins{"Plugin Manager"},routes{"WIRE Routes"},
-        routing{"WIRE Matrix"},logical{"Logical I/O"},sof{"SOF"},showBrowse{"Show Library"},scenesCompatibility{"Snapshots · Compatibility"},audioIo{"Audio I/O"};
+        routing{"WIRE Matrix"},logical{"Logical I/O"},sof{"SOF"},showBrowse{"Show Library"},audioIo{"Audio I/O"};
     juce::Rectangle<int> statusBounds;
     std::size_t currentWorkflow=0;
     bool chromeDragArmed=false;
