@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "MixerRibbonGeometry.h"
+#include "NativeRoutingNavigator.h"
 #include "../../engine/core/WetReturnCatalog.h"
 #include "CanonicalMixerProjection.h"
 #include "NativePhysicalPatch.h"
@@ -858,6 +859,43 @@ public:
     }
     std::vector<RoutingMatrixRow> routingRows()const{
         return routingMatrixRows(projection,physicalSnapshot,routingReady());
+    }
+    RoutingNavigatorView navigatorView()const{
+        RoutingNavigatorView result;
+        result.scope={projection.epoch,projection.workspace,projection.logicalToken};
+        if(!projection.admitted&&!projection.logicalOnly)return result;
+        std::size_t ordinal=0,visible=0;
+        const auto cap=capacity();
+        for(const auto& row:projection.channels){
+            if(row.id==projection.main)continue;
+            ++ordinal;
+            const bool included=includedInBank(row);
+            const auto bank=included?juce::String("Bank ")+juce::String(int(visible/cap+1)):juce::String("Hidden");
+            if(included)++visible;
+            if(row.known)
+                result.rows.push_back({row.id,row.name,row.role,"CH"+juce::String(int(ordinal)).paddedLeft('0',2),bank});
+        }
+        return result;
+    }
+    bool jumpNavigator(const RoutingNavigatorScope& expected,std::uint64_t id){
+        if(expected!=RoutingNavigatorScope{projection.epoch,projection.workspace,projection.logicalToken}||
+           (!projection.admitted&&!projection.logicalOnly))return false;
+        const auto* room=projection.find(id);
+        if(!room||!room->known||id==projection.main)return false;
+        const bool reveal=!includedInBank(*room);
+        if(reveal){channelFilter=ChannelFilter::all;filter.setButtonText(filterLabels[0]);}
+        std::size_t ordinal=0;
+        for(const auto& row:projection.channels){
+            if(row.id==id)break;
+            if(includedInBank(row))++ordinal;
+        }
+        const auto destination=ordinal/capacity();
+        if(destination!=page||reveal){
+            // Unlike an OUT click, Jump leaves the source, selected EdgeId,
+            // SOF, in-flight scalar intentions and the audio graph intact.
+            page=destination;layoutDirty=true;rebind();
+        }
+        return true;
     }
     void openRoutingCell(std::uint64_t id,int column,juce::Component& anchor){
         if(!routingReady()||!isShowing()||!anchor.isShowing()||!projection.find(id))return;

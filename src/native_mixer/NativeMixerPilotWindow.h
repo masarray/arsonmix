@@ -4,6 +4,7 @@
 #include "NativeAudioIoPanel.h"
 #include "NativeAudioRibbonReadback.h"
 #include "NativeRoutingMatrix.h"
+#include "NativeAuxiliaryWindow.h"
 #include "NativeLogicalIoPanel.h"
 #include "NativePanelLook.h"
 #include "NativeProjectPanel.h"
@@ -63,10 +64,29 @@ public:
         if(bounds==getBounds())layoutViewport();else setBounds(bounds);
     }
     std::function<void(const juce::var&)> onSnapshot;
-    void snapshot(const juce::var& s){if(isShowing()){bank.acceptSnapshot(s);if(onSnapshot)onSnapshot(s);}}
-    void openRouting(){if(isShowing()){logicalPanel.hide();matrix.open();}}
-    void openLogical(){if(isShowing()){matrix.hide();logicalPanel.open();}}
-    void closeRouting(){matrix.hide();logicalPanel.hide();}
+    void snapshot(const juce::var& s){
+        if(!isShowing())return;
+        bank.acceptSnapshot(s);
+        if(navigator&&navigator->ready())navigator->panel.accept(bank.navigatorView());
+        if(onSnapshot)onSnapshot(s);
+    }
+    void openRouting(){if(isShowing()){closeNavigator();logicalPanel.hide();matrix.open();}}
+    void openLogical(){if(isShowing()){closeNavigator();matrix.hide();logicalPanel.open();}}
+    void toggleRoutesNavigator(){
+        if(!isShowing())return;
+        if(navigator&&navigator->ready()){closeNavigator();return;}
+        auto* owner=getTopLevelComponent();
+        if(!owner||!owner->getPeer())return;
+        if(!navigator){
+            navigator=std::make_unique<NativeAuxiliaryWindow<NativeRoutingNavigator>>(*owner,"WIRE Navigator",bank.routingArtwork(),470,266);
+            navigator->panel.onClose=[this]{closeNavigator();};
+            navigator->panel.onMatrix=[this]{openRouting();};
+            navigator->panel.onJump=[this](const auto& scope,auto id){return isShowing()&&bank.jumpNavigator(scope,id);};
+        }
+        matrix.hide();logicalPanel.hide();
+        if(navigator->present()){navigator->panel.accept(bank.navigatorView());navigator->panel.focusSearch();}
+    }
+    void closeRouting(){closeNavigator();matrix.hide();logicalPanel.hide();}
     void setMixerRibbonVisible(bool enabled){bank.setMixerRibbonVisible(enabled);}
     void setMixerRibbonTrailingInset(int pixels){bank.setMixerRibbonTrailingInset(pixels);}
     void setOpenAudioIo(std::function<void()> fn){bank.onOpenAudioIo=std::move(fn);}
@@ -79,7 +99,6 @@ public:
     }
     void setMidiIndicatorReady(bool ready){bank.setMidiIndicatorReady(ready);}
     void setHostStatus(juce::String status){bank.setHostStatus(std::move(status));}
-    void showWire(){bank.showWireRibbon(true);}
     void createWorkflowStrip(MixerStripKind kind){bank.createWorkflowStrip(kind);}
     void setRoutingStateListener(std::function<void(bool,bool,bool)> fn){bank.onRoutingState=std::move(fn);}
     void toggleSof(){bank.toggleSendsOnFaders();}
@@ -104,6 +123,8 @@ private:
     juce::Viewport viewport;
     NativeRoutingMatrix matrix{bank};
     NativeLogicalIoPanel logicalPanel{bank};
+    std::unique_ptr<NativeAuxiliaryWindow<NativeRoutingNavigator>> navigator;
+    void closeNavigator(){if(navigator)navigator->hide();}
     const juce::File layoutPreferences;
 };
 // Historical opt-in development window, not used by primary FIELD builds.
@@ -202,7 +223,7 @@ public:
         native.setOpenAudioIo([this]{openAudioIo();});
         routing.onClick=[this]{if(nativeActive()){audioPanel.setVisible(false);native.openRouting();}};
         logical.onClick=[this]{if(nativeActive()){audioPanel.setVisible(false);native.openLogical();}};
-        routes.onClick=[this]{if(nativeActive())native.showWire();};
+        routes.onClick=[this]{if(nativeActive()){audioPanel.setVisible(false);native.toggleRoutesNavigator();}};
         sof.onClick=[this]{if(nativeActive())native.toggleSof();};
         for(auto* button:{static_cast<juce::TextButton*>(&workflowFxPower),static_cast<juce::TextButton*>(&plugins),&fxSoundPad}){
             button->getProperties().set("armixGlassPill",true);button->getProperties().set("armixDesktopV6",true);

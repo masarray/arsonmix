@@ -218,6 +218,55 @@ int runBankProbe(int argc,char** argv){
             juce::FileOutputStream stream(file);
             check(image.isValid()&&stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(image,stream),"visible JUCE manager load raster");
         }
+        {
+            NativeMixerBank navBank;
+            navBank.setViewportSize(555,1032,0,3);
+            navBank.setVisible(true);
+            int edits=0;bool hasSof=false;
+            navBank.onIntent=[&](juce::var){++edits;};
+            navBank.onRoutingState=[&](bool,bool,bool sof){hasSof=sof;};
+            auto view=juce::JSON::parse(juce::JSON::toString(admitted,true));
+            auto* rows=view.getProperty("graph",{}).getProperty("channels",{}).getArray();
+            for(int id=20;id<27;++id){
+                auto extra=juce::JSON::parse(juce::JSON::toString(rows->getReference(1),true));
+                extra.getDynamicObject()->setProperty("id",juce::String(id));
+                extra.getDynamicObject()->setProperty("name","Bus discovery "+juce::String(id));
+                if(id==26)extra.getDynamicObject()->setProperty("role","GROUP");
+                rows->add(std::move(extra));
+            }
+            navBank.acceptSnapshot(view);
+            auto model=navBank.navigatorView();
+            check(model.rows.size()==9&&model.rows.back().id==26&&model.rows.back().bank=="Bank 3",
+                  "Find sees stable accepted IDs across real banks");
+            check(filterRoutingNavigator(model,"CH02").size()==1&&filterRoutingNavigator(model,"BUS 26").size()==1&&
+                  filterRoutingNavigator(model,"not a channel").empty(),"Find filters ordinal, name, role and id");
+            for(auto* child:navBank.getChildren())if(auto* wire=dynamic_cast<NativeWireLayer*>(child))
+                if(wire->onSelect)wire->onSelect(9223372036854775808ull);
+            check(hasSof,"existing accepted edge is selected before navigation");
+            HardwareArtwork artwork;NativeRoutingNavigator routes(artwork);
+            routes.setVisible(true);routes.accept(model);
+            routes.onJump=[&](const auto& scope,auto id){return navBank.jumpNavigator(scope,id);};
+            auto* search=dynamic_cast<juce::TextEditor*>(routes.findChildWithID("routes.search"));
+            auto* table=dynamic_cast<juce::TableListBox*>(routes.findChildWithID("routes.results"));
+            check(search&&table,"native Routes panel uses a real search and virtual result view");
+            search->setText("Bus 26",false);search->onTextChange();search->onReturnKey();
+            bool visible=false;
+            for(auto* child:navBank.getChildren())if(auto* strip=dynamic_cast<NativeMixerStrip*>(child))
+                visible|=strip->identity()==26;
+            check(visible&&hasSof&&edits==0,"Enter jumps bank without touching selected edge or dispatching audio");
+            auto stale=model.scope;++stale.workspace;
+            check(!navBank.jumpNavigator(stale,20)&&!navBank.jumpNavigator(model.scope,799),
+                  "old workspace and removed channel do not retarget the view");
+            search->setText("missing",false);search->onTextChange();search->onReturnKey();
+            check(edits==0,"zero matches never becomes a route action");
+            bool dismissed=false;routes.onClose=[&]{dismissed=true;};search->onEscapeKey();
+            check(dismissed,"Escape goes to the same modeless close owner");
+            const auto art=routes.createComponentSnapshot(routes.getLocalBounds(),true,1.f);
+            const auto file=juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(argv[2])).getChildFile("routing-navigator-headless.png");
+            if(file.existsAsFile())file.deleteFile();
+            juce::FileOutputStream stream(file);
+            check(art.isValid()&&stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(art,stream),"native Routes panel renders");
+        }
         const auto selectTab=[&](const juce::String& label){
             for(auto* c:host.getChildren())
                 if(auto* t=dynamic_cast<NativeWorkflowTab*>(c);t&&t->getButtonText()==label){t->onClick();return;}
