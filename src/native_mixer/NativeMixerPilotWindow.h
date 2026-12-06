@@ -283,6 +283,8 @@ private:
         const auto tabs=workflowTabs();
         for(std::size_t i=0;i<tabs.size();++i)tabs[i]->onClick=[this,i]{selectWorkflow(i);};
         audioPanel.onInventory=[this]{dispatchAudioIo("nativeAudioIoInventory");};
+        audioPanel.onReport=[this]{dispatchAudioIo("copyDiagnosticReport");};
+        audioPanel.onPerformance=[this]{dispatchAudioIo("nativeAuxPerformance");};
         audioPanel.onApply=[this](juce::var request){if(dispatchFile)dispatchFile(std::move(request));};
         addChildComponent(project);
         project.onChoice=[this](std::optional<ProjectIntent> expected){
@@ -464,7 +466,8 @@ public:
         native.setMixerRibbonTrailingInset(ribbonInset);
         native.setResponsiveBounds(area,geometry.dockWidth>0?
             std::optional<std::size_t>{geometry.mainBank}:std::nullopt);
-        audioPanel.setBounds(area.withSizeKeepingCentre(juce::jmin(600,area.getWidth()),juce::jmin(410,area.getHeight())));
+        const auto ioArea=getLocalBounds().reduced(12);
+        audioPanel.setBounds(ioArea.withSizeKeepingCentre(juce::jmin(1050,ioArea.getWidth()),juce::jmin(740,ioArea.getHeight())));
         groupConfirm.setBounds(area.withSizeKeepingCentre(juce::jmin(470,area.getWidth()),juce::jmin(244,area.getHeight())));
         project.setBounds(area.withSizeKeepingCentre(juce::jmin(420,area.getWidth()),juce::jmin(176,area.getHeight())));
         showLibrary.setBounds(area.withSizeKeepingCentre(juce::jmin(540,area.getWidth()),juce::jmin(228,area.getHeight())));

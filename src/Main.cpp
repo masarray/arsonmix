@@ -1798,7 +1798,8 @@ private:
             if(action=="nativeAuxMidi"){openNativeMidi();return;}
 #endif
             if(action!="routingFxEditor"&&action!="logicalVendorFxEditor"&&action!="audioNamedPatchRead"&&
-               action!="audioNamedPatchEdit"&&action!="audioNamedProfileFile")cancelPhysicalLoopback();
+               action!="audioNamedPatchEdit"&&action!="audioNamedProfileFile"&&
+               action!="copyDiagnosticReport")cancelPhysicalLoopback();
             onAction(request);
         }else{
             cancelPhysicalLoopback();
