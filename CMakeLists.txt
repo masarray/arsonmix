@@ -1,6 +1,14 @@
 cmake_minimum_required(VERSION 3.22)
 project(ARMixConsole VERSION 0.5.0 LANGUAGES C CXX)
-option(ARMIX_NATIVE_BENDER_CANDIDATE "Opt-in private FLUX V3.4 native candidate; not public distribution" OFF)
+# Private owner audition only; ordinary and release builds stay OFF.
+if("$ENV{FIELD_PREVIEW}" STREQUAL "true")
+  option(ARMIX_NATIVE_BENDER_CANDIDATE "Enable FLUX V3.4 in private FIELD" ON)
+  if(NOT ARMIX_NATIVE_BENDER_CANDIDATE)
+    message(FATAL_ERROR "FIELD requires FLUX native candidate; reconfigure with ARMIX_NATIVE_BENDER_CANDIDATE=ON")
+  endif()
+else()
+  option(ARMIX_NATIVE_BENDER_CANDIDATE "Opt-in private FLUX V3.4 native candidate; not public distribution" OFF)
+endif()
 option(ARMIX_NATIVE_ANTIVALS_CANDIDATE "Opt-in AntiVals M8 native owner audition; not public distribution" OFF)
 # The authenticated FIELD lane is the explicit private audition opt-in.
 # Fixed-inventory and public profiles have no FIELD_PREVIEW and stay unchanged.
@@ -814,6 +822,10 @@ target_link_libraries(ARMixConsole PRIVATE
 
 include(CTest)
 if(BUILD_TESTING)
+  # Explicit private profile only; no extra target in ordinary/public builds or FIELD.
+  if(ARMIX_NATIVE_BENDER_CANDIDATE)
+    add_subdirectory(tests/bender_native)
+  endif()
   add_executable(ARMixMixerZoomPolicyTest tests/mixer_zoom_policy_test.cpp)
   target_compile_features(ARMixMixerZoomPolicyTest PRIVATE cxx_std_20)
   add_test(NAME MixerZoomPolicy COMMAND ARMixMixerZoomPolicyTest)
