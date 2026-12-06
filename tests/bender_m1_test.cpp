@@ -47,6 +47,21 @@ int main(int argc,char** argv){constexpr int rate=48000;int failures=0;Core core
     for(int i=0;i<int(burst.size());++i){if(onset<0&&std::abs(burst[i])>.001f)onset=i;if(i>=4320)tail+=burst[i]*burst[i];}
     bool burstPass=onset>=480&&onset<720&&std::sqrt(tail/480)<.002;failures+=!burstPass;
     std::printf("aperiodic onset %.3f ms after input, tail RMS %.6f %s\n",(onset-480)/48.,std::sqrt(tail/480),burstPass?"PASS":"FAIL");
+    // An unpitched consonant is not a new random excitation. Use independent
+    // deterministic high-frequency source bursts and compare source/output
+    // waveforms in the settled part of each burst, not only their RMS envelope.
+    for(int sr:{44100,48000,96000})for(int shift:{-12,7,12}){
+        core.prepare(sr);core.setParameters(Parameters{float(shift),0,1,50,false});
+        std::vector<float> source(sr/5),output;unsigned seed=0x9ae72db1u;float prev=0;
+        for(int i=sr/50;i<sr*3/20;++i){seed^=seed<<13;seed^=seed>>17;seed^=seed<<5;
+            const float n=float(seed>>8)/8388608.f-1.f;source[i]=.08f*(n-prev);prev=n;}
+        output=source;for(int i=0;i<int(output.size());i+=64){rt=true;core.process(output.data()+i,std::min(64,int(output.size())-i));rt=false;}
+        double xx=0,yy=0,xy=0,tailEnergy=0;for(int i=sr/25;i<sr*7/50;++i){xx+=source[i]*source[i];yy+=output[i]*output[i];xy+=source[i]*output[i];}
+        for(int i=sr*19/100;i<int(output.size());++i)tailEnergy+=output[i]*output[i];
+        const double corr=xy/std::sqrt(xx*yy+1e-24),gain=std::sqrt(yy/xx),tailRms=std::sqrt(tailEnergy/(output.size()-sr*19/100));
+        const bool pass=corr>.90&&gain>.65&&gain<1.15&&tailRms<.002;
+        failures+=!pass;std::printf("aperiodic source fidelity %d %+d: corr %.5f gain %.5f tail %.6f %s\n",sr,shift,corr,gain,tailRms,pass?"PASS":"FAIL");
+    }
     core.prepare(rate);core.setParameters(Parameters{7,0,1,50,false});std::vector<float> sine(rate);for(int i=0;i<rate;++i)sine[i]=.15f*std::sin(float(2*pi*200*i/rate));
     core.process(sine.data(),rate/2);const double shifted=amplitude(sine,200*std::exp2(7/12.),12000,24000,rate),original=amplitude(sine,200,12000,24000,rate);
     core.setParameters(Parameters{7,0,0,50,false});core.process(sine.data()+rate/2,rate/2);

@@ -1,0 +1,27 @@
+name: FLUX acoustic source fidelity (scoped)
+on:
+  pull_request:
+    paths:
+      - 'engine/builtin_fx/bender/**'
+      - 'tests/bender_m1_test.cpp'
+      - 'tests/bender_native_core_test.cpp'
+      - '.github/workflows/bender-acoustic.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  acoustic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Compile isolated C++20 audio cores
+        run: |
+          g++ -std=c++20 -O3 tests/bender_m1_test.cpp -o /tmp/bender_m1
+          g++ -std=c++20 -O3 tests/bender_native_core_test.cpp -o /tmp/bender_native
+      - name: Pitch, source fidelity, continuity and no-allocation regression
+        run: /tmp/bender_m1
+      - name: Canonical native state and render contracts
+        run: /tmp/bender_native

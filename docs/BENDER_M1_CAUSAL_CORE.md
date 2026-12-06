@@ -168,3 +168,43 @@ cmake --build build/bender-native --config Release
 ctest --test-dir build/bender-native -C Release --output-on-failure
 ```
 Then validate actual native editor screenshot/interaction, host integration, exact-head FAST checks and private audition before admission. No Windows/FIELD/installer or physical qualification produced in this milestone. Keep draft and keep production/default inventory unchanged; no further acoustic research loop should block independent native source validation. 
+
+
+## P0 field-reported crackle — source-fidelity correction (2026-12-07)
+
+Owner reports audible noise/crackle in the Windows FIELD build. Prior fast
+and pitch/contract PASS cannot establish audible fidelity. On exact tested
+candidate b16316e, Core::noiseSample synthesizes six independently filtered
+pseudo-random excitation streams, driven by source band energies. This is
+a confirmed structural source of synthetic noise; it is not proof that all
+field crackle originates there (host XRUNs and cycle reconstruction still
+require exclusion). The reported issue is a release blocker for FLUX.
+
+Public reference: [Waves Vocal Bender](https://www.waves.com/plugins/vocal-bender)
+is realtime monophonic pitch/formant manipulation, not intended to replace
+all unpitched articulation with artificial excitation. [Computer Music review](https://www.musicradar.com/reviews/waves-vocal-bender)
+describes smooth, creative manipulation; [Sound On Sound](https://www.soundonsound.com/reviews/waves-vocal-bender)
+notes extreme effects can be cartoon-like. [Charpentier and Moulines, 1989](https://www.isca-archive.org/eurospeech_1989/charpentier89_eurospeech.html)
+describes pitch-synchronous waveform modification for speech. These sources
+do not establish Waves' proprietary algorithm or bit-exact equivalence.
+
+Replace stochastic excitation with causal source-derived aperiodic residual:
+complementary split, fractional-period projection of upper source harmonics,
+smooth low-frequency articulation admission and no independent RNG. Keep
+the existing pitch/formant cycle model and canonical FLX1 state, no extra
+delay, thread or heap. Reduce residual history from three rings to one.
+This is a candidate correction, not an accepted sound or guaranteed no
+voiced source leakage; measure steady and transition leakage, compare
+real connected speech, plosives, breath, singing, vibrato, extremes and
+formant-only with an actual licensed Waves reference, using the same input,
+gain, sample rate, settings and host. Confirm isolated render vs live host
+and measure XRUNs. Do not mask the defect with noise reduction or lowpass.
+
+New scoped CI compiles actual Core and NativeCore tests, including source
+waveform correlation (>0.90), gain (0.65–1.15) and post-burst tail (<0.002)
+for high-frequency aperiodic inputs at 44.1/48/96 kHz and -12/+7/+12 st.
+These are explicit engineering guardrails, not a Waves equivalence score.
+Retain existing pitch/flatten/formant/reentry/dry/leakage/allocation/state
+regressions. Keep PR draft until a usable corrected candidate is verified;
+no GUI redesign or unrelated FX changes. FIELD source admission remains
+separate from perceptual qualification.

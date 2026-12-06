@@ -34,28 +34,15 @@ class Core final {
     float mix_=1,transform_=0,voiced_=0,cycleFade_=1,energy_=0,cycleEnergy_=0;
     float alpha_=0,voiceAttack_=0,voiceRelease_=0,cycleStep_=0,loA_=0,envA_=0;
     float decSum_=0,decLP_=0;
-    // Separate per-band periodicity analysis from excitation synthesis. The
-    // delayed band signal is used only as an energy/correlation observation.
-    static constexpr int Bands=6;
-    struct Filter {
-        float b0=0,b1=0,b2=0,a1=0,a2=0,z1=0,z2=0;
-        float tick(float x) noexcept {const float y=b0*x+z1;z1=b1*x-a1*y+z2;z2=b2*x-a2*y;return y;}
-        void prepare(float rate,float hz,int kind) noexcept {
-            const float w=2*pi*hz/rate,c=std::cos(w),a=std::sin(w)*.70710678f,inv=1/(1+a);
-            a1=-2*c*inv;a2=(1-a)*inv;
-            if(kind==0){b0=(1-c)*.5f*inv;b1=2*b0;b2=b0;}
-            else if(kind==1){b0=a*inv;b1=0;b2=-b0;}
-            else {b0=(1+c)*.5f*inv;b1=-2*b0;b2=b0;}
-        }
-    };
-    struct NoiseBand {
-        Filter input,output;
-        float energy=0,delayedEnergy=0,cross=0,noiseEnergy=0,gain=0;
-    };
-    std::array<NoiseBand,Bands> bands_{};
-    // Only upper bands need period history; the three lowest are governed by voicing.
-    std::array<std::array<float,H>,Bands-3> bandHistory_{};
-    unsigned pos_=0,seen_=0,dp_=0,ds_=0,noise_=0x92d68ca2u,lockSample_=0,age_=0,firstCycleSample_=0,firstSettledSample_=0;
+    // Source-preserving aperiodic path. The old six-band stochastic
+    // excitation replaced actual consonants with unrelated white noise.
+    // Keep a complementary low/high split and cancel the periodic component
+    // in the upper branch using a causal fractional-period predictor.
+    std::array<float,H> residualHistory_{};
+    float residualLow_=0, residualEnergy_=0, residualDelayedEnergy_=0,residualCross_=0;
+    float residualPrediction_=0,residualOpen_=0,residualLowGain_=0;
+    float residualSplitAlpha_=0,residualAlpha_=0;
+    unsigned pos_=0,seen_=0,dp_=0,ds_=0,lockSample_=0,age_=0,firstCycleSample_=0,firstSettledSample_=0;
     int dec_=1,dc_=0,minLag_=0,maxLag_=0,lag_=0,window_=0,wait_=0;
     int scanFirst_=0, scanLast_=0, misses_=0;
     unsigned scans_=0;
@@ -272,39 +259,45 @@ class Core final {
         haveCycle_=true;age_=unsigned(period);
     }
     static float interpolate(const std::array<float,N>& a,float p) noexcept {float x=p*N;int i=int(x);return a[i&(N-1)]+(a[(i+1)&(N-1)]-a[i&(N-1)])*(x-i);}
-    float noiseSample(float x) noexcept {
-        const float period=f0_>0?rate_/f0_:0;
-        const bool validPeriod=period>1&&seen_>unsigned(period+3);
-        const unsigned delay=unsigned(period);const float frac=period-delay;
-        float y=0;
-        for(int k=0;k<Bands;++k){
-            auto& band=bands_[k];
-            const float in=band.input.tick(x);
-            band.energy=step(band.energy,in*in,envA_);
-            if(k>=3){
-                auto& history=bandHistory_[k-3];history[(pos_-1)&(H-1)]=in;
-                const float a=history[(pos_-1-delay)&(H-1)],b=history[(pos_-2-delay)&(H-1)];
-                const float delayed=validPeriod?a+(b-a)*frac:0;
-                band.delayedEnergy=step(band.delayedEnergy,delayed*delayed,envA_);
-                band.cross=step(band.cross,in*delayed,envA_);
-            }
-            noise_^=noise_<<13;noise_^=noise_>>17;noise_^=noise_<<5;
-            const float n=float(noise_>>8)*(2.f/16777216.f)-1.f;
-            const float excitation=band.output.tick(n);
-            band.noiseEnergy=step(band.noiseEnergy,excitation*excitation,envA_);
-            if((pos_&15u)==0){
-                const float corr=validPeriod&&k>=3?std::clamp(band.cross/std::sqrt(band.energy*band.delayedEnergy+1e-12f),0.f,1.f):0;
-                const float coherent=std::max(std::clamp((corr-.12f)/.88f,0.f,1.f),k<3?1.f:k==3?.75f:0.f);
-                const float residual=1-voiced_*coherent;
-                // Avoid boosting tiny upper-band residuals of nearly periodic tones.
-                // Substantial fricative energy keeps its independent excitation.
-                const float salience=k<3?residual:std::clamp(band.energy/(.002f*energy_+1e-12f),.05f,1.f);
-                const float target=band.energy*residual*salience;
-                band.gain=std::min(4.f,std::sqrt(target/(band.noiseEnergy+1e-7f)));
-            }
-            y+=excitation*band.gain;
+    float aperiodicSample(float x) noexcept {
+        // Complementary split: low + high is exactly the source (apart from
+        // float rounding). No independent RNG, spectral noise gate or output FIFO.
+        residualLow_=step(residualLow_,x,residualSplitAlpha_);
+        const float high=x-residualLow_;
+        residualHistory_[(pos_-1)&(H-1)]=high;
+        const float period=f0_>0?rate_/f0_:0.f;
+        const bool recent=haveCycle_&&period>1&&seen_>unsigned(period+4)
+            &&pos_-acceptedSample_<unsigned(rate_*.035f);
+        float delayed=0;
+        if(recent){
+            const auto whole=unsigned(period);const float f=period-float(whole);
+            // Four-point interpolation reduces fractional-delay harmonic
+            // leakage at higher frequencies without increasing history size.
+            const auto at=pos_-1-whole;
+            const float a=residualHistory_[(at+1)&(H-1)],b=residualHistory_[at&(H-1)];
+            const float c=residualHistory_[(at-1)&(H-1)],d=residualHistory_[(at-2)&(H-1)];
+            delayed=b+.5f*f*(c-a+f*(2*a-5*b+4*c-d+f*(3*(b-c)+d-a)));
         }
-        return y*.8f;
+        residualEnergy_=step(residualEnergy_,high*high,envA_);
+        residualDelayedEnergy_=step(residualDelayedEnergy_,delayed*delayed,envA_);
+        residualCross_=step(residualCross_,high*delayed,envA_);
+        const float broadband=std::clamp((residualEnergy_/(energy_+1e-12f)-.15f)/.45f,0.f,1.f);
+        // Before any periodic model exists, admit source articulation only
+        // when there is broadband evidence. Do not output an unshifted
+        // low-frequency vowel while the causal detector is acquiring.
+        const float voice=std::max(voiced_,modelVoicingTarget());
+        const float unvoiced=1-voice;
+        residualOpen_=step(residualOpen_,recent?1.f:broadband,residualAlpha_);
+        residualLowGain_=step(residualLowGain_,broadband*unvoiced*unvoiced,residualAlpha_);
+        if((pos_&15u)==0){
+            const float corr=recent?std::clamp(residualCross_/std::sqrt(residualEnergy_*residualDelayedEnergy_+1e-12f),0.f,1.f):0.f;
+            const float coherent=std::clamp((corr-.2f)/.6f,0.f,1.f);
+            residualPrediction_=recent?coherent*std::clamp(residualCross_/(residualDelayedEnergy_+1e-12f),0.f,1.f):0.f;
+        }
+        // Projection removes periodic source energy rather than adding dry
+        // voiced PCM. If the upper band is aperiodic it retains actual
+        // source timing and microstructure. Low voice fades independently.
+        return residualOpen_*(high-residualPrediction_*delayed)+residualLowGain_*residualLow_;
     }
 
 public:
@@ -316,8 +309,8 @@ public:
         alpha_=a(.003);voiceAttack_=a(.0018);voiceRelease_=a(.009);envA_=a(.002);cycleStep_=1/(rate_*.0015f);
         evidenceA_=float(-std::expm1(-1/(dr_*.004f)));
         loA_=float(-std::expm1(-2*pi*700/rate));
-        constexpr std::array<float,Bands> centers{250,550,1300,3000,6500,11500};
-        for(int i=0;i<Bands;++i){bands_[i].input.prepare(rate_,centers[i],i==0?0:i==Bands-1?2:1);bands_[i].output=bands_[i].input;}
+        residualSplitAlpha_=float(-std::expm1(-2*pi*1800/rate));
+        residualAlpha_=a(.001);
         for(int i=0;i<N;++i)roots_[i]=C(std::cos(-2*pi*i/N),std::sin(-2*pi*i/N));
         ready_=true;return setParameters(params_);
     }
@@ -344,7 +337,8 @@ public:
                 const float horizon=std::min(float(pos_-observationSample_),rate_*.012f);
                 f0_=std::clamp(observationHz_+slope_*horizon,65.f,900.f);
             }
-            const float noise=noiseSample(x);energy_=step(energy_,x*x,envA_);
+            energy_=step(energy_,x*x,envA_);
+            const float residual=aperiodicSample(x);
             pitchRatio_=parameterStep(pitchRatio_,pitchTarget_,alpha_);formantRatio_=parameterStep(formantRatio_,formantTarget_,alpha_);mix_=parameterStep(mix_,params_.mix,alpha_);
             transform_=parameterStep(transform_,(params_.pitch!=0||params_.formant!=0||params_.flatten)?1.f:0.f,alpha_);
             const float targetHz=std::clamp((params_.flatten?flatHz_:f0_)*pitchRatio_,25.f,1800.f);
@@ -355,8 +349,9 @@ public:
             const float level=std::min(1.f,std::sqrt(energy_/(cycleEnergy_+1e-12f)));
             const float f=fadeWeight(cycleFade_);
             const float periodic=level*step(interpolate(previous_,phase_),interpolate(cycle_,phase_),f);
-            // Full wet is one synthesized stream. Dry is only the explicit mix/neutral transition.
-            const float wet=finite(voiced_*periodic+noise);
+            // Full wet: transformed periodic voice + source aperiodic residual.
+            // Dry voiced overlay is not used as a fallback.
+            const float wet=finite(voiced_*periodic+residual);
             const float amount=mix_*transform_;
             data[i]=amount==1.f?wet:amount==0.f?x:finite(x+amount*(wet-x));
         }return true;
