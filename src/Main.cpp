@@ -15166,6 +15166,20 @@ private:
                             if(!keepOtherVendorWindow)closePluginEditor();
                         if(auto ownedEditor=armix::ui::createHostedAudioEditor(*owner->processor)) {
                             auto* editor=ownedEditor.get();
+#if defined(ARMIX_NATIVE_BENDER_CANDIDATE)
+                            if(auto* bender=dynamic_cast<armix::builtin_fx::BenderNativeEditor*>(editor)){
+                                auto held=owner;
+                                const auto power=[this,held,nativeTarget,nativeChannel,lane,slot,token] {
+                                    return nativeTarget?engine_.retainedNativeFxPower(held,armix::mixer::ChannelId{nativeChannel},std::size_t(slot),token):
+                                        engine_.retainedRoutedFxPower(held,lane,slot,token);
+                                };
+                                bender->bindHostPower([this,held,nativeTarget,nativeChannel,lane,slot,token](bool bypass){
+                                    const bool ok=nativeTarget?engine_.bypassRetainedNativeFx(held,armix::mixer::ChannelId{nativeChannel},std::size_t(slot),token,bypass):
+                                        engine_.bypassRetainedRoutedFx(held,lane,slot,token,bypass);
+                                    if(ok)emitApprovedNativeSnapshot();return ok;
+                                },[power]{const auto p=power();return !p.valid?-1:p.globalBypassed||p.rackBypassed?2:p.slotBypassed?1:0;});
+                            }
+#endif
 #if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
                             if(auto* rapp=dynamic_cast<armix::builtin_fx::RappSonNativeEditor*>(editor)){
                                 auto held=owner;

@@ -231,6 +231,28 @@ class PagesPublicOriginTest(unittest.TestCase):
                               re.findall(r"NativeBuiltInFx\{([\w:]+),", block)], [optic])
             self.assertNotIn(optic, NATIVE_FX_GUIDES)
             identities.remove(optic)
+        # FLUX private FIELD: a public default ON or unguarded entry must
+        # fail catalogue parity, not acquire a blanket documentation exemption.
+        bender = "BenderProcessor::catalogIdentity"
+        bender_flag = "ARMIX_NATIVE_BENDER_CANDIDATE"
+        if bender in identities and re.search(
+                r'option\(' + bender_flag + r'\s+"[^"]+"\s+OFF\)', cmake):
+            field_config = re.search(
+                r'if\("\$ENV\{FIELD_PREVIEW\}" STREQUAL "true"\)\s*\n'
+                r'\s*option\(ARMIX_NATIVE_BENDER_CANDIDATE\s+"[^"]+"\s+ON\)'
+                r'.*?else\(\)\s*\n'
+                r'\s*option\(ARMIX_NATIVE_BENDER_CANDIDATE\s+"[^"]+"\s+OFF\)\s*\nendif\(\)',
+                cmake, re.S)
+            self.assertIsNotNone(field_config)
+            self.assertIn("FIELD requires FLUX native candidate", field_config.group(0))
+            self.assertRegex(cmake, r'if\(ARMIX_NATIVE_BENDER_CANDIDATE AND \(ARMIX_RELEASE_TAG OR ARMIX_M9_BETA_QUALIFICATION OR ARMIX_M9_PRIVATE_RC\)\)\s*\n\s*message\(FATAL_ERROR')
+            guarded = re.findall(r"#if defined\(ARMIX_NATIVE_BENDER_CANDIDATE\)\s*\n(.*?)\n#endif", registry, re.S)
+            entries = [identity for block in guarded for identity in
+                       re.findall(r"NativeBuiltInFx\{([\w:]+),", block)]
+            self.assertEqual(entries, [bender])
+            self.assertEqual(len(re.findall(r"NativeBuiltInFx\{BenderProcessor::catalogIdentity,", registry)), 1)
+            self.assertNotIn(bender, NATIVE_FX_GUIDES)
+            identities.remove(bender)
         self.assertEqual(identities, set(NATIVE_FX_GUIDES))
         self.assertEqual(len(FX_GUIDE_SLUGS), 14)
         for slug in FX_GUIDE_SLUGS:
