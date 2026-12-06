@@ -32,11 +32,37 @@ class Core final {
     float rate_=0, dr_=0, invRate_=0, f0_=0, confidence_=0, sourcePhase_=0, phase_=0;
     float pitchRatio_=1,formantRatio_=1,pitchTarget_=1,formantTarget_=1,flatHz_=0;
     float mix_=1,transform_=0,voiced_=0,cycleFade_=1,energy_=0,cycleEnergy_=0;
-    float alpha_=0,voiceAttack_=0,voiceRelease_=0,cycleStep_=0,loA_=0,hiA_=0,envA_=0;
-    float decSum_=0,decLP_=0,inLo_=0,inHi_=0,outLo_=0,outHi_=0;
-    std::array<float,3> bandEnergy_{},noiseEnergy_{},noiseGain_{};
-    unsigned pos_=0,seen_=0,dp_=0,ds_=0,noise_=0x92d68ca2u,lockSample_=0,age_=0;
+    float alpha_=0,voiceAttack_=0,voiceRelease_=0,cycleStep_=0,loA_=0,envA_=0;
+    float decSum_=0,decLP_=0;
+    // Separate per-band periodicity analysis from excitation synthesis. The
+    // delayed band signal is used only as an energy/correlation observation.
+    static constexpr int Bands=6;
+    struct Filter {
+        float b0=0,b1=0,b2=0,a1=0,a2=0,z1=0,z2=0;
+        float tick(float x) noexcept {const float y=b0*x+z1;z1=b1*x-a1*y+z2;z2=b2*x-a2*y;return y;}
+        void prepare(float rate,float hz,int kind) noexcept {
+            const float w=2*pi*hz/rate,c=std::cos(w),a=std::sin(w)*.70710678f,inv=1/(1+a);
+            a1=-2*c*inv;a2=(1-a)*inv;
+            if(kind==0){b0=(1-c)*.5f*inv;b1=2*b0;b2=b0;}
+            else if(kind==1){b0=a*inv;b1=0;b2=-b0;}
+            else {b0=(1+c)*.5f*inv;b1=-2*b0;b2=b0;}
+        }
+    };
+    struct NoiseBand {
+        Filter input,output;
+        float energy=0,delayedEnergy=0,cross=0,noiseEnergy=0,gain=0;
+    };
+    std::array<NoiseBand,Bands> bands_{};
+    // Only upper bands need period history; the three lowest are governed by voicing.
+    std::array<std::array<float,H>,Bands-3> bandHistory_{};
+    unsigned pos_=0,seen_=0,dp_=0,ds_=0,noise_=0x92d68ca2u,lockSample_=0,age_=0,firstCycleSample_=0,firstSettledSample_=0;
     int dec_=1,dc_=0,minLag_=0,maxLag_=0,lag_=0,window_=0,wait_=0;
+    int scanFirst_=0, scanLast_=0, misses_=0;
+    unsigned scans_=0;
+    bool forceGlobal_=false;
+    bool localScan_=false, refreshCycle_=false;
+    unsigned snapshotSample_=0, observationSample_=0;
+    float observationHz_=0, slope_=0;
     bool ready_=false,haveCycle_=false;
     static float step(float v,float t,float a) noexcept {return v+(t-v)*a;}
     static float parameterStep(float v,float t,float a) noexcept {return std::abs(v-t)<1e-6f?t:step(v,t,a);}
@@ -60,34 +86,100 @@ class Core final {
         detector_[dp_++&(D-1)]=decSum_/float(dec_);dc_=0;decSum_=0;ds_=std::min(ds_+1,unsigned(D));
         if(wait_>0){--wait_;return;}
         if(lag_==0){
-            // Freeze one causal snapshot. Short high-note acquisition, then longer low-note search.
-            const int available=int(ds_);window_=std::min(84,available/2);
-            maxLag_=std::min(int(std::ceil(dr_/65.f))+1,available-window_-1);
-            if(window_<16||maxLag_<minLag_+3)return;
-            for(int i=0;i<window_+maxLag_;++i)frame_[i]=detector_[(dp_-unsigned(window_+maxLag_)+unsigned(i))&(D-1)];
-            lag_=minLag_;
+            // A short causal window follows the period; longer lags become
+            // available as history fills. Local scans reduce tracking age.
+            const int available=int(ds_);
+            maxLag_=std::min(int(std::ceil(dr_/65.f))+1,available-24);
+            if(maxLag_<minLag_+3)return;
+            localScan_=!forceGlobal_ && confidence_>.78f && (++scans_%5)!=0;
+            forceGlobal_=false;
+            const int center=f0_>0?int(dr_/f0_+.5f):0;
+            const int radius=std::max(3,center/8);
+            scanFirst_=localScan_?std::max(minLag_,center-radius):minLag_;
+            scanLast_=localScan_?std::min(maxLag_,center+radius):maxLag_;
+            if(scanLast_-scanFirst_<3){localScan_=false;scanFirst_=minLag_;scanLast_=maxLag_;}
+            window_=std::min(localScan_?std::clamp(center,40,64):84,available-scanLast_);
+            const int end=window_+scanLast_;
+            for(int i=0;i<end;++i)frame_[i]=detector_[(dp_-unsigned(end)+unsigned(i))&(D-1)];
+            snapshotSample_=pos_;lag_=scanFirst_;
         }
-        const int end=window_+maxLag_;
-        // Six lag correlations per decimated tick, bounded independent of callback size.
-        for(int work=0;work<6&&lag_<=maxLag_;++work,++lag_){
+        const int end=window_+scanLast_;
+        for(int work=0;work<8&&lag_<=scanLast_;++work,++lag_){
+            // Compare enough of each cycle to reject partial-wave coincidences.
+            const int n=window_;
             float ab=0,aa=0,bb=0;
-            for(int i=maxLag_;i<end;i+=2){const float a=frame_[i],b=frame_[i-lag_];ab+=a*b;aa+=a*a;bb+=b*b;}
+            for(int i=end-n;i<end;i+=2){const float a=frame_[i],b=frame_[i-lag_];ab+=a*b;aa+=a*a;bb+=b*b;}
             scores_[lag_]=aa>1e-7f&&bb>1e-7f?ab/std::sqrt(aa*bb):0.f;
         }
-        if(lag_<=maxLag_)return;
-        const auto best=*std::max_element(scores_.begin()+minLag_,scores_.begin()+maxLag_+1);
+        if(lag_<=scanLast_)return;
+        const float best=*std::max_element(scores_.begin()+scanFirst_,scores_.begin()+scanLast_+1);
         float candidate=0,q=0;
-        for(int i=minLag_+1;i<maxLag_;++i){const float a=scores_[i-1],b=scores_[i],c=scores_[i+1];
-            if(b<.78f||b<a||b<=c||b<best*.91f)continue;
+        for(int i=scanFirst_+1;i<scanLast_;++i){const float a=scores_[i-1],b=scores_[i],c=scores_[i+1];
+            if(b<.70f||b<a||b<=c)continue;
             const float off=std::clamp(.5f*(a-c)/(a-2*b+c),-.5f,.5f);
-            const float hz=dr_/(i+off);if(hz>=65&&hz<=900){candidate=hz;q=b;break;}
+            const float peak=std::min(1.f,b-.25f*(a-c)*off);
+            if(peak<best*.91f||peak<(confidence_>.78f?.82f:.965f))continue;
+            float hz=dr_/(i+off);
+            if(hz<63.f||hz>960.f)continue;
+            // At short periods decimated parabolic interpolation is biased
+            // by upper harmonics. Refine near the candidate in source samples.
+            if(hz>500.f){
+                const float guess=rate_/hz, increment=float(dec_)*.5f;
+                const int count=std::min(48,int(guess));
+                if(seen_>=unsigned(2*guess+2*dec_+4)){
+                    auto correlation=[&](float period){
+                        float ab=0,aa=0,bb=0;
+                        for(int j=0;j<count;++j){const float t=float(j)*guess/count,u=past(t),v=past(t+period);ab+=u*v;aa+=u*u;bb+=v*v;}
+                        return 2*ab/(aa+bb+1e-12f);
+                    };
+                    std::array<float,5> value{};int bestIndex=0;
+                    for(int j=0;j<5;++j){value[j]=correlation(guess+(j-2)*increment);if(value[j]>value[bestIndex])bestIndex=j;}
+                    float correction=0;
+                    if(bestIndex>0&&bestIndex<4){const float a=value[bestIndex-1],b=value[bestIndex],c=value[bestIndex+1];if(b>a||b>c)correction=std::clamp(.5f*(a-c)/(a-2*b+c),-.5f,.5f);}
+                    hz=rate_/(guess+(bestIndex-2+correction)*increment);
+                }
+            }
+            if(hz<64.f||hz>915.f)continue;
+            if(confidence_<=.78f){
+                // Verify a short-window onset peak against all available
+                // independent overlap (bounded to 2 periods or 48 ticks).
+                const float period=dr_/hz;
+                const int n=std::min(int(ds_)-int(period)-2,std::max(48,2*int(period)));
+                if(n<24)continue;
+                auto overlap=[&](float delay){
+                    const unsigned whole=unsigned(delay);const float fraction=delay-whole;
+                    float ab=0,aa=0,bb=0,ma=0,mb=0;
+                    for(int j=0;j<n;++j){
+                        const unsigned at=dp_-1-unsigned(j);const float u=detector_[at&(D-1)];
+                        const float d=detector_[(at-whole)&(D-1)],e=detector_[(at-whole-1)&(D-1)];
+                        const float v=d+(e-d)*fraction;ab+=u*v;aa+=u*u;bb+=v*v;ma+=u;mb+=v;
+                    }
+                    ab-=ma*mb/n;aa-=ma*ma/n;bb-=mb*mb/n;
+                    return aa>1e-7f&&bb>1e-7f?2*ab/(aa+bb):0.f;
+                };
+                const float verified=overlap(period);
+                if(verified<.90f||verified<std::max(overlap(period*.5f),overlap(period*.75f))+.04f)continue;
+            }
+            candidate=std::clamp(hz,65.f,900.f);q=peak;break;
         }
         if(candidate>0){
-            if(f0_==0||std::abs(candidate-f0_)>.15f*f0_)f0_=candidate;else f0_=step(f0_,candidate,.65f);
-            confidence_=q;if(lockSample_==0)lockSample_=seen_;
-        }else confidence_=0;
-        lag_=0;wait_=std::max(1,int(dr_*.0015f));
+            // Timestamp the midpoint of the two compared source windows.
+            const unsigned stamp=snapshotSample_-unsigned((window_+dr_/candidate)*.5f*dec_);
+            const unsigned delta=stamp-observationSample_;
+            if(observationHz_>0&&delta>0&&delta<unsigned(rate_*.04f)&&std::abs(candidate-observationHz_)<.12f*observationHz_){
+                const float limit=candidate/(rate_*.06f);
+                const float velocity=std::clamp((candidate-observationHz_)/float(delta),-limit,limit);
+                slope_=step(slope_,velocity,.45f);
+            }else slope_=0;
+            observationHz_=candidate;observationSample_=stamp;
+            f0_=candidate;
+            if(confidence_<=.78f||!haveCycle_)refreshCycle_=true;
+            confidence_=q;misses_=0;if(lockSample_==0)lockSample_=seen_;
+        }else if(localScan_){forceGlobal_=true;}
+        else {misses_=std::min(2,misses_+1);if(misses_==2)confidence_=0;}
+        lag_=0;wait_=forceGlobal_?0:localScan_?std::max(1,int(dr_*.0005f)):std::max(1,int(dr_*.00075f));
     }
+
     float env(float i) const noexcept {
         i=std::clamp(i,1.f,float(N/2-1));const int k=int(i);return envelope_[k]+(envelope_[k+1]-envelope_[k])*(i-k);
     }
@@ -108,10 +200,11 @@ class Core final {
         for(int i=0;i<N;++i){sourceCycle_[i]=capture_[(i+offset)&(N-1)];spectrum_[i]=C(sourceCycle_[i],0);}
         cycleEnergy_=sourceEnergy/N;
         fft(false);
-        const int sourceMax=std::min(N/2-1,int(.46f*rate_/f0_));
+        const float sourceHz=rate_/period;
+        const int sourceMax=std::min(N/2-1,int(.46f*period));
         float peak=1e-9f;for(int k=1;k<=sourceMax;++k)peak=std::max(peak,std::abs(spectrum_[k]));
         // Log-envelope smoothing across nearby harmonics; no post-EQ or source PCM overlay.
-        const int width=std::clamp(int(280.f/f0_),1,4);
+        const int width=std::clamp(int(280.f/sourceHz),1,4);
         const float floor=std::log(peak*.001f);
         for(int k=1;k<=sourceMax;++k)logMagnitude_[k]=std::log(std::max(std::abs(spectrum_[k]),peak*.001f));
         for(int k=1;k<N/2;++k){float sum=0,weight=0;
@@ -119,7 +212,7 @@ class Core final {
             envelope_[k]=weight>0?sum/weight:floor;
         }
         envelope_[0]=envelope_[1];envelope_[N/2]=envelope_[N/2-1];
-        const float mapping=targetHz/(f0_*formantRatio_);
+        const float mapping=targetHz/(sourceHz*formantRatio_);
         spectrum_[0]=spectrum_[N/2]=C{};
         for(int k=1;k<N/2;++k){
             const float mapped=k*mapping;
@@ -130,32 +223,55 @@ class Core final {
         fft(true);
         // Collapse the in-flight interpolation before replacing the next cycle.
         float synthesizedEnergy=0;for(int i=0;i<N;++i){float x=spectrum_[i].real()/N;synthesizedEnergy+=x*x;}
-        const float gainLimit=std::min(1.f,2.f*std::sqrt(sourceEnergy/(synthesizedEnergy+1e-12f)));
+        const float gainLimit=std::clamp(std::sqrt(sourceEnergy/(synthesizedEnergy+1e-12f)),.5f,2.f);
         for(int i=0;i<N;++i){const float x=gainLimit*spectrum_[i].real()/N;previous_[i]=haveCycle_?step(previous_[i],cycle_[i],cycleFade_):x;cycle_[i]=x;}
-        cycleFade_=haveCycle_?0.f:1.f;haveCycle_=true;age_=unsigned(period);
+        cycleFade_=haveCycle_?0.f:1.f;
+        if(!haveCycle_)firstCycleSample_=seen_;
+        haveCycle_=true;age_=unsigned(period);
     }
     static float interpolate(const std::array<float,N>& a,float p) noexcept {float x=p*N;int i=int(x);return a[i&(N-1)]+(a[(i+1)&(N-1)]-a[i&(N-1)])*(x-i);}
     float noiseSample(float x) noexcept {
-        inLo_=step(inLo_,x,loA_);inHi_=step(inHi_,x,hiA_);
-        const std::array<float,3> in{inLo_,inHi_-inLo_,x-inHi_};
-        noise_^=noise_<<13;noise_^=noise_>>17;noise_^=noise_<<5;
-        const float n=float(noise_>>8)*(2.f/16777216.f)-1.f;
-        outLo_=step(outLo_,n,loA_);outHi_=step(outHi_,n,hiA_);
-        const std::array<float,3> out{outLo_,outHi_-outLo_,n-outHi_};float y=0;
-        // Envelope-derived stochastic excitation, never a parallel copy of the source waveform.
-        for(int k=0;k<3;++k){bandEnergy_[k]=step(bandEnergy_[k],in[k]*in[k],envA_);noiseEnergy_[k]=step(noiseEnergy_[k],out[k]*out[k],envA_);}
-        if((pos_&15u)==0)for(int k=0;k<3;++k)noiseGain_[k]=std::min(4.f,std::sqrt(bandEnergy_[k]/(noiseEnergy_[k]+1e-7f)));
-        for(int k=0;k<3;++k)y+=out[k]*noiseGain_[k];
-        return y;
+        const float period=f0_>0?rate_/f0_:0;
+        const bool validPeriod=period>1&&seen_>unsigned(period+3);
+        const unsigned delay=unsigned(period);const float frac=period-delay;
+        float y=0;
+        for(int k=0;k<Bands;++k){
+            auto& band=bands_[k];
+            const float in=band.input.tick(x);
+            band.energy=step(band.energy,in*in,envA_);
+            if(k>=3){
+                auto& history=bandHistory_[k-3];history[(pos_-1)&(H-1)]=in;
+                const float a=history[(pos_-1-delay)&(H-1)],b=history[(pos_-2-delay)&(H-1)];
+                const float delayed=validPeriod?a+(b-a)*frac:0;
+                band.delayedEnergy=step(band.delayedEnergy,delayed*delayed,envA_);
+                band.cross=step(band.cross,in*delayed,envA_);
+            }
+            noise_^=noise_<<13;noise_^=noise_>>17;noise_^=noise_<<5;
+            const float n=float(noise_>>8)*(2.f/16777216.f)-1.f;
+            const float excitation=band.output.tick(n);
+            band.noiseEnergy=step(band.noiseEnergy,excitation*excitation,envA_);
+            if((pos_&15u)==0){
+                const float corr=validPeriod&&k>=3?std::clamp(band.cross/std::sqrt(band.energy*band.delayedEnergy+1e-12f),0.f,1.f):0;
+                const float coherent=std::max(std::clamp((corr-.12f)/.88f,0.f,1.f),k<3?1.f:k==3?.85f:0.f);
+                const float residual=1-voiced_*coherent;
+                const float target=band.energy*residual*(k<3?residual:1.f);
+                band.gain=std::min(4.f,std::sqrt(target/(band.noiseEnergy+1e-7f)));
+            }
+            y+=excitation*band.gain;
+        }
+        return y*.8f;
     }
+
 public:
     bool prepare(double rate) noexcept {
         if(!std::isfinite(rate)||rate<44100||rate>96000)return false;
         *this=Core{};rate_=float(rate);invRate_=1/rate_;dec_=std::max(1,int(std::lround(rate/8000.)));dr_=rate_/dec_;
         minLag_=std::max(2,int(dr_/900.f)-1);
         auto a=[rate](double seconds){return float(-std::expm1(-1/(rate*seconds)));};
-        alpha_=a(.003);voiceAttack_=a(.004);voiceRelease_=a(.007);envA_=a(.002);cycleStep_=1/(rate_*.003f);
-        loA_=float(-std::expm1(-2*pi*700/rate));hiA_=float(-std::expm1(-2*pi*3000/rate));
+        alpha_=a(.003);voiceAttack_=a(.0018);voiceRelease_=a(.009);envA_=a(.002);cycleStep_=1/(rate_*.003f);
+        loA_=float(-std::expm1(-2*pi*700/rate));
+        constexpr std::array<float,Bands> centers{250,550,1300,3000,6500,11500};
+        for(int i=0;i<Bands;++i){bands_[i].input.prepare(rate_,centers[i],i==0?0:i==Bands-1?2:1);bands_[i].output=bands_[i].input;}
         for(int i=0;i<N;++i)roots_[i]=C(std::cos(-2*pi*i/N),std::sin(-2*pi*i/N));
         ready_=true;return setParameters(params_);
     }
@@ -168,22 +284,31 @@ public:
     int latencySamples() const noexcept {return 0;} // no imposed transport offset; not a perceptual latency claim
     unsigned firstLockSamples() const noexcept {return lockSample_;}
     unsigned capturedPeriodSamples() const noexcept {return age_;}
+    // Acquisition telemetry measured from prepare, not host latency compensation.
+    unsigned firstCycleSamples() const noexcept {return firstCycleSample_;}
+    unsigned firstSettledVoicingSamples() const noexcept {return firstSettledSample_;}
     float detectedHz() const noexcept {return confidence_>.78f?f0_:0;}
     std::size_t storageBytes() const noexcept {return sizeof(*this);}
     bool process(float* data,int count) noexcept {
         if(!ready_||!data||count<0)return false;
         for(int i=0;i<count;++i){const float x=finite(data[i]);history_[pos_++&(H-1)]=x;if(seen_<0x7fffffffu)++seen_;
-            detect(x);const float noise=noiseSample(x);energy_=step(energy_,x*x,envA_);
+            detect(x);
+            if(observationHz_>0&&confidence_>.78f){
+                const float horizon=std::min(float(pos_-observationSample_),rate_*.012f);
+                f0_=std::clamp(observationHz_+slope_*horizon,65.f,900.f);
+            }
+            const float noise=noiseSample(x);energy_=step(energy_,x*x,envA_);
             pitchRatio_=parameterStep(pitchRatio_,pitchTarget_,alpha_);formantRatio_=parameterStep(formantRatio_,formantTarget_,alpha_);mix_=parameterStep(mix_,params_.mix,alpha_);
             transform_=parameterStep(transform_,(params_.pitch!=0||params_.formant!=0||params_.flatten)?1.f:0.f,alpha_);
             const float targetHz=std::clamp((params_.flatten?flatHz_:f0_)*pitchRatio_,25.f,1800.f);
-            if(f0_>0){sourcePhase_+=f0_*invRate_;if(sourcePhase_>=1){sourcePhase_-=1; if(confidence_>.78f)rebuild(rate_/f0_,targetHz);}}
+            if(f0_>0){sourcePhase_+=f0_*invRate_;if(sourcePhase_>=1||refreshCycle_){sourcePhase_=sourcePhase_>=1?sourcePhase_-1:0; if(confidence_>.78f)rebuild(rate_/std::max(65.f,f0_-slope_*rate_/(2*f0_)),targetHz);refreshCycle_=false;}}
             const float v=haveCycle_&&confidence_>.78f&&energy_>1e-8f?1.f:0.f;voiced_=step(voiced_,v,v>voiced_?voiceAttack_:voiceRelease_);
+            if(firstSettledSample_==0&&voiced_>=.9f)firstSettledSample_=seen_;
             phase_+=targetHz*invRate_;if(phase_>=1)phase_-=1;cycleFade_=std::min(1.f,cycleFade_+cycleStep_);
             const float level=std::min(1.f,std::sqrt(energy_/(cycleEnergy_+1e-12f)));
             const float periodic=level*step(interpolate(previous_,phase_),interpolate(cycle_,phase_),cycleFade_);
             // Full wet is one synthesized stream. Dry is only the explicit mix/neutral transition.
-            const float wet=finite(voiced_*periodic+(1-voiced_)*noise);
+            const float wet=finite(voiced_*periodic+noise);
             const float amount=mix_*transform_;
             data[i]=amount==1.f?wet:amount==0.f?x:finite(x+amount*(wet-x));
         }return true;

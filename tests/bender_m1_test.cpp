@@ -53,6 +53,33 @@ int main(int argc,char** argv){constexpr int rate=48000;int failures=0;Core core
     bool dry=true;for(int i=rate*3/4;i<rate;++i)dry&=sine[i]==.15f*std::sin(float(2*pi*200*i/rate));
     bool leak=shifted>.01&&original/shifted<.03;failures+=!dry+!leak+(allocs!=0);
     std::printf("original/target %.5f, settled dry exact %d, allocations %u %s\n",original/shifted,dry,allocs,leak&&dry?"PASS":"FAIL");
+    // Onset acceptance across source phase and supported-rate boundaries.
+    // A fast but wrong octave lock is NOT counted as low-latency success.
+    int onsetCases=0,onsetFailures=0;double worstStartup=0,worstSteady=0;
+    for(int sr:{44100,48000,96000})for(int f:{65,70,80,110,220,440,900})for(float start:{0.f,.8f,1.6f,2.4f}){
+        core.prepare(sr);core.setParameters(Parameters{7,0,1,50,false});
+        float firstError=0,steadyError=0;int hits=0;
+        for(int i=0;i<sr/3;++i){const float t=float(2*pi)*f*i/sr+start;float x=.15f*std::sin(t)+.07f*std::sin(2*t)+.03f*std::sin(3*t);
+            rt=true;core.process(&x,1);rt=false;
+            const float hz=core.detectedHz();if(hz>0){const float e=std::abs(1200*std::log2(hz/f));if(i<sr/10)firstError=std::max(firstError,e);else{steadyError=std::max(steadyError,e);++hits;}}
+        }
+        const bool pass=core.firstLockSamples()>0&&core.firstCycleSamples()>=core.firstLockSamples()&&core.firstSettledVoicingSamples()>=core.firstCycleSamples()&&core.firstCycleSamples()<unsigned(sr*.035)&&firstError<100&&steadyError<50&&hits>=sr/5;
+        ++onsetCases;onsetFailures+=!pass;worstStartup=std::max(worstStartup,double(firstError));worstSteady=std::max(worstSteady,double(steadyError));
+        if(!pass)std::printf("onset FAIL %d Hz @%d phase %.2f: error %.2f / %.2f cents coverage %d\n",f,sr,start,firstError,steadyError,hits);
+    }
+    failures+=onsetFailures;
+    std::printf("onset %d/%d cases, worst startup %.2f / steady %.2f cents\n",onsetCases-onsetFailures,onsetCases,worstStartup,worstSteady);
+    // Ground-truth continuously moving F0; no offline pitch tracker is needed
+    // for this readback regression. Independent output PCM oracle is optional.
+    core.prepare(rate);core.setParameters(Parameters{7,0,1,50,false});
+    std::vector<double> errors;errors.reserve(rate*3);double phase=0;int valid=0,total=0;
+    for(int i=0;i<rate*3;++i){const double t=double(i)/rate,hz=105*std::exp2((6*std::sin(2*pi*.33*t)+.65*std::sin(2*pi*5.2*t))/12);phase+=2*pi*hz/rate;
+        float x=float(.13*std::sin(phase)+.06*std::sin(2*phase)+.035*std::sin(3*phase));rt=true;core.process(&x,1);rt=false;
+        if(i>rate/10){++total;const float h=core.detectedHz();if(h>0){++valid;errors.push_back(std::abs(1200*std::log2(h/hz)));}}
+    }
+    std::sort(errors.begin(),errors.end());const double median=errors.empty()?1e9:errors[errors.size()/2],p95=errors.empty()?1e9:errors[errors.size()*95/100];
+    const bool glidePass=valid>=.99*total&&median<10&&p95<35;failures+=!glidePass+(allocs!=0);
+    std::printf("glide tracker median %.2f / p95 %.2f cents coverage %.3f%% allocations %u %s\n",median,p95,100.*valid/total,allocs,glidePass?"PASS":"FAIL");
     if(argc==3||argc==5){std::FILE* in=std::fopen(argv[1],"rb"),*out=std::fopen(argv[2],"wb");if(!in||!out)return 3;core.prepare(rate);core.setParameters(Parameters{argc==5?float(std::atof(argv[3])):7.f,argc==5?float(std::atof(argv[4])):4.f,1,50,false});float buf[64];std::size_t n;while((n=std::fread(buf,sizeof(float),64,in))!=0){core.process(buf,int(n));std::fwrite(buf,sizeof(float),n,out);}std::fclose(in);std::fclose(out);}
     std::printf("pitch/contract failures %d\n",failures);return failures?1:0;
 }

@@ -42,3 +42,54 @@ No nonfinite PCM; output peaks .116/.190, RMS .0141/.0253 (inputs .0191/.0264). 
 ## Admission decision
 
 M1 implementation and first objective candidate proof delivered, **M1 acoustic admission NOT complete**. Steady-state pitch and simple formant proxy promising; connected speech median errors exceed the issue's 5-cent target, unresolved frames remain; low-note first-lock and settling are not near-zero effective vocal latency. Need targeted improvement of F0 continuity, voiced/aperiodic articulation and independent formant response, controlled multi-formant/alias/glide tests and practical listening, without raw speech overlay or replacing the canonical architecture. No fake zero-latency claim; no catalog, native host adapter, state/ACK/MVVM editor or FIELD delivery yet. Keep #1107 open. Do not start repeated specialist CI or owner questionnaires, do not reopen other FX. Next meaningful step: address measured low-note lock and mixed-phoneme quality on this isolated branch, then validate against actual PCM and reference when available. Shared source fast gates remain independent of acoustic admission.
+
+
+## M1c continuation — source-time tracking and mixed excitation (2026-12-06)
+
+Exact base: main 08ac14bba9efed3276a72853eaeb98173c73e586; previous candidate 4c8df662151ca3d4d5be20259d02d6e2f45ad34d. Same PR #1108, no new product branch, no native catalog or changes to shared FX/UI/graph. Preserve FLUX V3.4. The original M1 data above is historical, not current performance.
+
+### Implemented changes
+- Adaptive causal short-history acquisition with bounded local lag searches and periodic global reacquisition. Validate new onset peaks against a longer, mean-removed overlap and competing fractional lags; reject misleading partial-cycle correlations. Refine short high-F0 periods in full-rate history. Bound failure counters and use unsigned wrapping sample-clock timestamps.
+- Timestamp the source observation midpoint, estimate bounded frequency slope, extrapolate over at most 12 ms of elapsed source time. This is causal prediction, not extra lookahead. Capture the first complete source cycle immediately on lock or refresh on reacquisition, use capture-period frequency for the spectral envelope and use current predicted F0 for excitation phase. Preserve existing phase continuity and bounded envelope normalization.
+- Six-band stochastic excitation. Retain low-band voiced/aperiodic amplitude partition and estimate upper-band coherent power using three dedicated short histories. Do not globally mute sibilant/noisy energy during voiced frames. Delayed source is analysis only; noise waveform is newly synthesized. No original PCM overlay, confidence-driven dry fallback, external libraries, heap state or added output delay line. Three lower bands require no period history. Preserve exact neutral/dry and deterministic sample-clock processing. The harmonic-envelope model remains an approximation, and independently synthesized noise is not proof of natural articulation.
+
+### Exact local verification
+Core blob 9a9fb92af0fbb4f4db31c254181f64b7166c37ba; C++ test blob 427ba07902828cc1ffb5df65feac0effc888e3a4; optional offline diagnostic c06269f758a86f98ddf83ff4d06bce42e1028546. All byte-matched with locally tested files.
+- Same GCC release command as above, exit 0. ASan/UBSan with leak detection, exit 0. No new allocation detected by instrumented scalar operator new during measured render loops; not general allocator interception.
+- Stationary pitch 16/16, observed 0–2 cents; formant centroid at -12/0/+12 st: 409.3/797.7/1498.7 Hz, F0 errors 0/-5/0 cents. All 4 sample-rate flatten cases, neutral, partition, settled dry, silence, synthetic transient and leak threshold passed. Fully wet +7 st sine original/target amplitude 0.00391 (~-48.2 dB). The +12 formant proxy is slightly worse than M1 (1524.4 Hz), within the existing 12% test tolerance; no claim of full pole accuracy.
+- 84/84 onset cases (65,70,80,110,220,440,900 Hz × four initial phases × 44.1,48,96 kHz). First cycle <35 ms; max startup readback error 92.85 cents; max steady error 23.50 cents over this deliberately adversarial matrix, no octave-scale error. This gate does not mean all cases meet the tighter acoustic target.
+- Ground-truth glide and vibrato C++ readback median 8.90 cents, p95 32.07 cents, coverage 100%; existing test plus targeted onset/continuous-state regression, not a broad corpus.
+- sizeof(Core) = 45,748 bytes (44.68 KiB) fixed mono state, no owned heap; old 20.24 KiB, budget <=128 KiB. Added analysis histories cost memory but only retain three upper bands, not all six. On measured release pitch loop 48 kHz/64, per-case p99 15.4–27.3 us (1.16–2.05% of deadline), max 1043.8 us. Shared container timings are advisory, previous exploratory runs had scheduler outliers above deadline, not a hard RT proof. Physical Windows ASIO headroom remains unmeasured.
+- No imposed output transport delay, still 0 samples; separate model acquisition and 90% voicing readiness are now exposed in Core telemetry. First-cycle measurements below use equal-phase harmonic onset at 48 kHz; the first cycle is not acoustic settling. Candidate 90% voicing readiness for 65/80/110/220/440/900 Hz = 25.875/23.250/18.500/13.125/10.500/8.375 ms.
+
+| Input F0 | Old lock (ms) | New lock (ms) | Old first cycle (ms) | New first cycle (ms) |
+|---|---:|---:|---:|---:|
+| 65 |36.625|21.750|98.146|21.750|
+| 80 |28.625|19.125|41.125|19.125|
+| 110|21.125|14.375|30.208|14.375|
+| 220|10.250|9.000|14.792|9.000|
+| 440|6.000|6.375|8.271|6.375|
+| 900|4.125|4.250|5.229|4.250|
+
+### Same-input A/B diagnostics
+Run optional `python tests/bender_m1c_diagnostics.py BASELINE_CORE_DIR engine/builtin_fx/bender --speech1 /path/to/excerpt1.raw --speech2 /path/to/excerpt2.raw` with numpy/scipy/GCC locally. The script builds a small probe for each source directory and generates the same deterministic glide, mixed voiced/sibilant and harmonic-onset inputs. Raw optional speech fixtures and hash/extraction provenance are documented in M1 above; no source/derivative audio redistributed. Independent oracle now uses fractional lag interpolation (rather than M1's integer-lag oracle), so compare both versions within THIS rerun, not across different oracles. Speech coverage includes unresolved frames; median/p95 only resolved frames. Glide PCM oracle uses bandpass and analytic phase on known synthesized fundamental, same fixed sample time, not core readback.
+
+| Measurement | Old | M1c |
+|---|---:|---:|
+| Glide readback median/p95, cents |21.51/51.98|8.90/32.06|
+| Glide output median/p95, cents |15.80/42.02|5.17/15.25|
+| Mixed 5–8 kHz noise pulse output RMS |0.01315|0.01719|
+| Mixed 5–8 kHz off-pulse RMS |0.0000374|0.0001328|
+| Mixed HF pulse/off contrast |50.92 dB|42.24 dB|
+
+The noise pulse is +2.33 dB stronger but off-pulse noise is also higher (~11 dB); not an unconditional fidelity win. Contrast remains 42 dB on this controlled input. No human phoneme/intelligibility listening verified.
+
+| Speech | Old resolved/input | New resolved/input | Old ±100c hits | New ±100c hits | Old median/p95 cents | New median/p95 cents |
+|---|---:|---:|---:|---:|---:|---:|
+| +7/+4 |98/113|93/113|93|91|10.72/59.75|5.30/25.67|
+| -7/-4 |105/121|98/121|103|98|8.94/49.60|3.11/13.15|
+
+Original-frequency ±100c hits 0 in both versions on both excerpts. This does not prove no leakage at every instant. Three-band 10ms envelope correlation (300–1000 / 1000–3000 / 3000–6500 Hz): upshift .939/.863/.839 -> .944/.903/.892; downshift .956/.906/.118 -> .960/.824/.328. Upper band downshift improved, middle band and resolved coverage regressed. Correlation is not an intelligibility score and cannot determine whether the requested formant shift sounds good.
+
+### Admission
+M1c measured implementation and targeted regressions delivered. **Full acoustic admission remains open.** Glide PCM nearly reaches 5/15 cents but not quite, upshift connected speech p95 and coverage miss target, high-band reconstruction remains approximate, low-register initial settling exceeds 10 ms and there are no Waves comparative captures or listening. Do not use the 0 transport result as effective zero latency. Do not silently relax thresholds, conceal coverage regression, or reintroduce raw-voice leakage. No new native processor/GUI/host, FIELD build, physical FAT or full qualification. Keep draft PR #1108 and #1107 workstream; further changes should be targeted to actual connected-phoneme quality and acquisition rather than another architecture restart. No new expensive Windows/Chromium dispatch. Source integration and product admission remain separate. 
