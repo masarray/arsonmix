@@ -259,7 +259,6 @@ static void stateQualification(){
 }
 // Independent cookbook biquad, not the engine's SVF or response helper.
 static double referenceBell(double rate,double centre,double gain,double q,double hz){
-    using C=std::complex<double>;
     const double w=2.*pi*centre/rate,A=std::pow(10.,gain/40.);
     const double alpha=std::sin(w)/(2.*q),b1=-2.*std::cos(w);
     const auto z=std::polar(1.,-2.*pi*hz/rate);
