@@ -10,7 +10,7 @@ class NativePlayerPanel final:public juce::Component,private juce::ListBoxModel{
     public:
         OpticalKey(const char* label,const char* svg,int length,int designSize):
             juce::TextButton(label),size(designSize){
-            if(auto xml=juce::parseXML(juce::String::fromUTF8(svg,length).replace("#D6E8ED","#192B31").replace("#E4FFF7","#192B31")))glyph=juce::Drawable::createFromSVG(*xml);
+            if(auto xml=juce::parseXML(juce::String::fromUTF8(svg,length)))glyph=juce::Drawable::createFromSVG(*xml);
             setTitle(label);setTooltip(label);
         }
         void showPause(bool on){if(pausedFace!=on){pausedFace=on;setTitle(on?"Pause":"Play");repaint();}}
@@ -21,18 +21,29 @@ class NativePlayerPanel final:public juce::Component,private juce::ListBoxModel{
         void paintButton(juce::Graphics& g,bool hover,bool down)override{
             const auto b=getLocalBounds().toFloat().reduced(1.f);
             if(b.isEmpty())return;
-            const auto optics=NativePanelLook::siliconePaint(isEnabled(),getToggleState(),hover,down);
-            NativePanelLook::paintSilicone(g,b,optics,isEnabled()&&hasKeyboardFocus(false));
-            const auto opacity=isEnabled()?1.f:.58f;
+            auto opacity=isEnabled()?1.f:.70f;
+            const bool hot=getToggleState()||hover||hasKeyboardFocus(false);
+            auto upper=juce::Colour(hot?0xff437379:0xff344f58);
+            auto lower=juce::Colour(hot?0xff21444c:0xff182a33);
+            if(down)lower=juce::Colour(0xff336871);
+            juce::ColourGradient face(upper,0,b.getY(),lower,0,b.getBottom(),false);
+            face.addColour(.38,juce::Colour(hot?0xff28454d:0xff223640));
+            g.setGradientFill(face);g.fillEllipse(b);
+            g.setColour(juce::Colour(0xff8eb7c0).withAlpha(hot?.7f:.36f));g.drawEllipse(b,.8f);
+            const auto gloss=b.withSizeKeepingCentre(b.getWidth()*.7f,b.getHeight()*.27f).translated(0,-b.getHeight()*.22f);
+            g.setGradientFill(juce::ColourGradient(juce::Colour(0x45d0e5eb),0,gloss.getY(),
+                juce::Colour(0x00d0e5eb),0,gloss.getBottom(),false));
+            g.fillEllipse(gloss);
             const auto target=b.withSizeKeepingCentre(float(size),float(size));
             if(pausedFace){
-                g.setColour(juce::Colour(optics.ink).withAlpha(opacity));
+                g.setColour(juce::Colour(0xffe5f7f7).withAlpha(opacity));
                 g.fillRoundedRectangle(target.withSizeKeepingCentre(3,14).translated(-3,0),1);
                 g.fillRoundedRectangle(target.withSizeKeepingCentre(3,14).translated(3,0),1);
             }else if(glyph)glyph->drawWithin(g,target,juce::RectanglePlacement::centred,opacity);
         }
     };
-    // Shared molded pad face, with the original operator glyph and binding.
+    // Player's small controls are optical glass, not the mixer's metal keys.
+    // Keep them as real Buttons for pointer, focus, keyboard and accessibility.
     class GlassKey final:public juce::TextButton{
     public:
         enum class Ink { label, minus, plus, reset, folder, dots };
@@ -42,9 +53,13 @@ class NativePlayerPanel final:public juce::Component,private juce::ListBoxModel{
         void paintButton(juce::Graphics& g,bool hover,bool down) override{
             const auto b=getLocalBounds().toFloat().reduced(1.f);
             const bool selected=getToggleState(),focus=hasKeyboardFocus(false);
-            const auto optics=NativePanelLook::siliconePaint(isEnabled(),selected,hover,down);
-            NativePanelLook::paintSilicone(g,b,optics,isEnabled()&&focus);
-            g.setColour(juce::Colour(optics.ink));
+            if(selected||hover||down||focus){
+                const auto top=juce::Colour(down?0xff3d666d:selected?0xff31535b:0xff29444b);
+                g.setGradientFill(juce::ColourGradient(top,0,b.getY(),
+                    juce::Colour(0xff243740),0,b.getBottom(),false));
+                g.fillRoundedRectangle(b,5.f);
+            }
+            g.setColour(juce::Colour(selected?0xffd1f4ed:0xffb6cbd2).withAlpha(isEnabled()?1.f:.58f));
             const auto x=b.getCentreX(),y=b.getCentreY();
             switch(mark){
                 case Ink::label:
@@ -78,7 +93,7 @@ public:
     explicit NativePlayerPanel(const HardwareArtwork&){
         setLookAndFeel(&look);setOpaque(true);
         const std::array<juce::Button*,19> controls{&pause,&add,&folder,&output,&tracksTab,&queueTab,&catalogueTab,&edit,&setApply,&keyMinus,&keyPlus,&tempoMinus,&tempoPlus,&pitchReset,&cueIn,&cueOut,&cueGo,&cueClear,&autoNext};
-        for(auto* b:controls){panelSilicone(*b);addAndMakeVisible(*b);}
+        for(auto* b:controls)addAndMakeVisible(*b);
         addAndMakeVisible(options);
         for(auto* b:{&previous,&stop,&play,&next,&loop})addAndMakeVisible(*b);
         pause.setVisible(false);
@@ -173,7 +188,12 @@ public:
         list.setBounds(13,collection+134,getWidth()-26,std::max(0,getHeight()-collection-151));
     }
     void paint(juce::Graphics& g)override{
-        HardwareArtwork::drawPopupChassis(g,getLocalBounds());
+        const auto bounds=getLocalBounds().toFloat();
+        juce::ColourGradient glass(juce::Colour(0xff34424b),0,0,
+            juce::Colour(0xff1a252a),0,bounds.getBottom(),false);
+        glass.addColour(.36,juce::Colour(0xff2b383f));
+        glass.addColour(.63,juce::Colour(0xff1f2f37));
+        g.setGradientFill(glass);g.fillAll();
         const auto t=transport();
         const auto duration=double(t.getProperty("durationSeconds",0)),position=double(t.getProperty("currentSeconds",0));
         const int coverY=y(22);
