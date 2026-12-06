@@ -11,6 +11,7 @@ public:
     NativeAuxiliaryWindow(juce::Component& owner,const juce::String& title,const HardwareArtwork& art,int width,int height):
         juce::DocumentWindow(title,juce::Colour(0xff303539),closeButton,true),mixer(owner),panel(art){
         int titleHeight=32,minimumHeight=height;
+        if constexpr(requires {Panel::auxiliaryTitleHeight;})titleHeight=Panel::auxiliaryTitleHeight;
         if constexpr(requires {Panel::opticalWindowWidth;Panel::opticalWindowHeight;Panel::opticalTitleHeight;}){
             width=Panel::opticalWindowWidth;height=Panel::opticalWindowHeight;titleHeight=Panel::opticalTitleHeight;
             if(const auto* display=juce::Desktop::getInstance().getDisplays().getDisplayForRect(owner.getScreenBounds()))

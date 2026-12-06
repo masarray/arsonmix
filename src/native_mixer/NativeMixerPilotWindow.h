@@ -65,6 +65,8 @@ public:
     void setMixerRibbonVisible(bool enabled){bank.setMixerRibbonVisible(enabled);}
     void setOpenAudioIo(std::function<void()> fn){bank.onOpenAudioIo=std::move(fn);}
     void showFxPicker(){bank.openSelectedFxPicker();}
+    void showFxManager(){bank.openFxManager();}
+    void closeFxManager(){bank.closeFxManager();}
     void setAuxRibbon(std::function<void()> midi,std::function<void()> soundPad){
         bank.onMidiTool=std::move(midi);bank.onSoundPadTool=std::move(soundPad);
     }
@@ -145,7 +147,7 @@ public:
         logical.onClick=[this]{if(nativeActive()&&!audioPanel.busy()){audioPanel.setVisible(false);native.openLogical();}};
         routes.onClick=[this]{if(nativeActive())native.showWire();};
         sof.onClick=[this]{if(nativeActive())native.toggleSof();};
-        plugins.onClick=[this]{if(nativeActive())native.showFxPicker();};
+        plugins.onClick=[this]{if(nativeActive())native.showFxManager();};
         player.onClick=[this]{dispatchAudioIo("nativeAuxPlayer");};
         pads.onClick=[this]{dispatchAudioIo("nativeAuxSoundPad");};
         native.setAuxRibbon([this]{dispatchAudioIo("nativeAuxMidi");},[this]{dispatchAudioIo("nativeAuxSoundPad");});
@@ -163,10 +165,12 @@ public:
             menu.addItem(2,"Save mixer (.smix)…");
             menu.addSeparator();menu.addSectionHeader("Native auxiliary tools");
             menu.addItem(3,"Performance Monitor");menu.addItem(4,"ArSon SoundPad");menu.addItem(5,"ArSon Player");menu.addItem(6,"MIDI & Control Surfaces");
+            menu.addItem(8,"Plugin Manager");
             menu.addSeparator();menu.addItem(7,"Compatibility Tools");
             menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&file),
                 [safe=juce::Component::SafePointer<NativeMixerHostSurface>(this)](int result){
-                    if(!safe||!safe->nativeActive()||!safe->dispatchFile||result<1||result>7)return;
+                    if(!safe||!safe->nativeActive()||!safe->dispatchFile||result<1||result>8)return;
+                    if(result==8){safe->native.showFxManager();return;}
                     if(result==7){safe->switchRenderer();return;}
                     if(result<=2){
                         auto action=std::make_unique<juce::DynamicObject>();
@@ -210,7 +214,7 @@ public:
         file.setVisible(next);mode.setVisible(!next);quickPlayer.setVisible(next);stop.setVisible(true);
         for(auto* tab:workflowTabs())tab->setVisible(next);
         for(auto* c:captionButtons())c->setVisible(next);
-        if(!next){audioPanel.setVisible(false);native.closeRouting();hideSoundPad();}
+        if(!next){audioPanel.setVisible(false);native.closeRouting();native.closeFxManager();hideSoundPad();}
         selectWorkflow(next?0:currentWorkflow);
     }
     bool nativeActive()const{return initialized&&nativeSelected&&native.isShowing()&&native.bankShowing()&&!legacy.isShowing();}
@@ -391,7 +395,7 @@ private:
         g.drawText(getButtonText(),36,0,getWidth()-36,getHeight(),juce::Justification::centredLeft);
     }} file;
     juce::TextButton mode{"RETURN TO NATIVE MIXER"},stop{"!"},quickPlayer{juce::String::fromUTF8("\xe2\x99\xab")};
-    juce::TextButton player{"Open Player"},pads{"SoundPad"},plugins{"Add FX for channel"},routes{"WIRE Routes"},
+    juce::TextButton player{"Open Player"},pads{"SoundPad"},plugins{"Plugin Manager"},routes{"WIRE Routes"},
         routing{"WIRE Matrix"},logical{"Logical I/O"},sof{"SOF"},scenesCompatibility{"Scenes in Compatibility Tools"},audioIo{"Audio I/O"};
     juce::Rectangle<int> statusBounds;
     std::size_t currentWorkflow=0;

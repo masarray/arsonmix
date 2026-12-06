@@ -13,8 +13,9 @@ namespace armix::native_mixer {
 struct FxCatalogChoice {
     juce::String id,name,vendor,category;
     bool builtin=false,favorite=false;
+    bool operator==(const FxCatalogChoice&)const=default;
 };
-inline std::vector<FxCatalogChoice> readFxChoices(const juce::var& catalog){
+inline std::vector<FxCatalogChoice> readFxChoices(const juce::var& catalog,bool selectionOnly=true){
     std::vector<FxCatalogChoice> result;
     std::unordered_set<std::string> ids;
     const auto add=[&](const juce::var& rows,bool builtin){
@@ -30,7 +31,7 @@ inline std::vector<FxCatalogChoice> readFxChoices(const juce::var& catalog){
         }
     };
     add(catalog.getProperty("builtIns",{}),true);
-    if(catalog.getProperty("scanning",{})!=juce::var(true))add(catalog.getProperty("items",{}),false);
+    if(!selectionOnly||catalog.getProperty("scanning",{})!=juce::var(true))add(catalog.getProperty("items",{}),false);
     std::stable_sort(result.begin(),result.end(),[](const auto& a,const auto& b){
         if(a.favorite!=b.favorite)return a.favorite>b.favorite;
         if(a.builtin!=b.builtin)return a.builtin>b.builtin;
@@ -56,7 +57,7 @@ inline std::vector<std::size_t> filterFxChoices(const std::vector<FxCatalogChoic
 class NativeFxCatalogPicker final:public juce::Component,private juce::ListBoxModel {
 public:
     NativeFxCatalogPicker(juce::String title,std::vector<FxCatalogChoice> rows,
-                          bool scanning,std::function<void(juce::String)> choose)
+                          bool scanning,std::function<void(juce::String)> choose,std::function<void()> manage={})
         : choices(std::move(rows)),onChoose(std::move(choose)),list("FX catalog",this){
         heading.setText(std::move(title),juce::dontSendNotification);
         heading.setFont(juce::FontOptions(12.f,juce::Font::bold));
@@ -69,6 +70,9 @@ public:
         search.setFont(juce::FontOptions(12.f));search.setMultiLine(false);
         kind.addItem("All FX",1);kind.addItem("Built-in",2);kind.addItem("VST3",3);kind.addItem("Favorites",4);
         kind.setSelectedId(1,juce::dontSendNotification);
+        setLookAndFeel(&actionLook);
+        managerButton.setVisible(bool(manage));addChildComponent(managerButton);
+        managerButton.onClick=[this,go=std::move(manage)]{if(go){close();juce::MessageManager::callAsync(go);}};
         list.setRowHeight(26);list.setColour(juce::ListBox::backgroundColourId,juce::Colour(0xff101e25));
         list.setColour(juce::ListBox::outlineColourId,juce::Colour(0xff3b4c54));list.setOutlineThickness(1);
         list.setMultipleSelectionEnabled(false);
@@ -83,7 +87,7 @@ public:
         cancel.onClick=[this]{close();};
         setSize(390,340);refresh();
     }
-    ~NativeFxCatalogPicker() override {list.setModel(nullptr);add.setLookAndFeel(nullptr);cancel.setLookAndFeel(nullptr);}
+    ~NativeFxCatalogPicker() override {list.setModel(nullptr);add.setLookAndFeel(nullptr);cancel.setLookAndFeel(nullptr);setLookAndFeel(nullptr);}
     void resized() override {
         auto area=getLocalBounds().reduced(8);
         auto title=area.removeFromTop(24);captionClose.setBounds(title.removeFromRight(24));
@@ -91,6 +95,7 @@ public:
         auto filters=area.removeFromTop(26);kind.setBounds(filters.removeFromRight(104));filters.removeFromRight(5);search.setBounds(filters);
         area.removeFromTop(5);auto bottom=area.removeFromBottom(27);area.removeFromBottom(4);
         cancel.setBounds(bottom.removeFromRight(64));bottom.removeFromRight(4);add.setBounds(bottom.removeFromRight(64));
+        if(managerButton.isVisible()){bottom.removeFromRight(4);managerButton.setBounds(bottom.removeFromRight(99));}
         status.setBounds(bottom);list.setBounds(area);
     }
     void paint(juce::Graphics& g) override {g.fillAll(juce::Colour(0xff222d33));}
@@ -103,7 +108,7 @@ private:
     juce::TextEditor search;juce::ComboBox kind;juce::ListBox list;
     armix::ui::FloatingCloseButton captionClose{"Close FX catalog"};
     NativePanelLook actionLook;
-    juce::TextButton add{"Add"},cancel{"Cancel"};
+    juce::TextButton add{"Add"},cancel{"Cancel"},managerButton{"Manage VST3…"};
     bool scanningNow=false,submitted=false;
     int getNumRows() override{return int(filtered.size());}
     void paintListBoxItem(int row,juce::Graphics& g,int width,int height,bool selected) override{

@@ -17,6 +17,11 @@ public:
         setColour(juce::TableHeaderComponent::textColourId,juce::Colour(0xffc3d4da));
         setColour(juce::TableHeaderComponent::outlineColourId,juce::Colour(0xff405058));
     }
+    int getCallOutBoxBorderSize(const juce::CallOutBox&)override{return 5;}
+    void drawCallOutBoxBackground(juce::CallOutBox&,juce::Graphics& g,const juce::Path& frame,juce::Image&)override{
+        g.setColour(juce::Colour(0xff172126));g.fillPath(frame);
+        g.setColour(juce::Colour(0xff3b4f5c));g.strokePath(frame,juce::PathStrokeType(1.f));
+    }
     // BTN-180 semantic roles: raised steel action pads versus recessed
     // LCD assignments. Latching changes colour, not geometry or depth.
     static bool ribbonFace(juce::Button& b){return bool(b.getProperties().getWithDefault("armixRibbonGlass",false));}

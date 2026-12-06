@@ -815,6 +815,48 @@ int runBankProbe(int argc,char** argv){
         anchor.removeFromDesktop();
     }
     {
+        // Catalog management has its own owned modeless window and survives
+        // changing mixer focus. It never reuses the insert picker or loads FX.
+        juce::Component owner;owner.setBounds(15,15,768,680);
+        owner.addToDesktop(juce::ComponentPeer::windowIsTemporary);owner.setVisible(true);
+        HardwareArtwork art;
+        NativeAuxiliaryWindow<NativeFxManager> manager(owner,"Plugin Manager",art,1108,356);
+        auto data=juce::JSON::parse(R"JSON({"scanning":false,"message":"Ready - 2 VST3 effects","items":[{"id":"c","name":"Compressor","vendor":"Vendor A","category":"Dynamics","favorite":true},{"id":"d","name":"Delay","vendor":"Vendor B","category":"Delay"}],"builtIns":[{"id":"eq","name":"Parametric EQ","category":"EQ","showInPicker":true}],"scanPaths":[{"path":"C:/Shared/VST3","enabled":true,"available":true,"custom":false}]})JSON");
+        manager.panel.read=[&]{return data;};
+        std::vector<juce::var> commands;
+        manager.panel.dispatch=[&](juce::var action){
+            commands.push_back(std::move(action));
+            if(commands.back().getProperty("action",{})==juce::var("scanVst3"))data.getDynamicObject()->setProperty("scanning",true);
+        };
+        check(manager.present(),"Plugin Manager owns a real modeless native peer");
+        manager.panel.refresh();
+        auto* search=dynamic_cast<juce::TextEditor*>(manager.panel.findChildWithID("fx.manager.search"));
+        auto* list=dynamic_cast<juce::ListBox*>(manager.panel.findChildWithID("fx.manager.inventory"));
+        auto* scan=dynamic_cast<juce::TextButton*>(manager.panel.findChildWithID("fx.manager.scan"));
+        auto* favorite=dynamic_cast<juce::TextButton*>(manager.panel.findChildWithID("fx.manager.favorite"));
+        check(search&&list&&scan&&favorite&&list->getModel()->getNumRows()==3,"manager presents real accepted catalogue and actions");
+        search->setText("vendor b",false);search->onTextChange();
+        check(list->getModel()->getNumRows()==1,"manager searches by verified vendor");
+        list->selectRow(0);check(favorite->isEnabled(),"selected VST3 supports favorite");
+        favorite->onClick();
+        check(commands.size()==1&&commands.back().getProperty("action",{})==juce::var("setPluginFavorite")&&
+            commands.back().getProperty("id",{})==juce::var("d"),"filtered action keeps canonical catalogue identity");
+        search->setText({},false);search->onTextChange();
+        scan->onClick();check(commands.size()==2&&!scan->isEnabled()&&list->getModel()->getNumRows()==3,
+            "scan uses native dispatcher and keeps inventory visible while busy");
+        data.getDynamicObject()->setProperty("scanning",false);manager.panel.refresh();
+        check(scan->isEnabled()&&manager.ready(),"accepted completion leaves manager available");
+        if(argc>1){
+            const auto raster=manager.createComponentSnapshot(manager.getLocalBounds());
+            const auto file=juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(argv[1])).getSiblingFile("native-plugin-manager.png");
+            check(!file.exists()||file.deleteFile(),"remove stale Plugin Manager raster");
+            juce::FileOutputStream stream(file);
+            check(raster.isValid()&&stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(raster,stream),"save live Plugin Manager raster");
+        }
+        manager.hide();check(!manager.ready()&&commands.size()==2,"closing manager does not touch mixer commands");
+        owner.removeFromDesktop();
+    }
+    {
         // Exercise the actual NativeMixerStrip pointer entry point; synthetic
         // PCM/dashboard state is not used as a substitute for MOVE_INSERT.
         NativeMixerBank dragBank;

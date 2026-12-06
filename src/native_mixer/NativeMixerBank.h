@@ -4,6 +4,8 @@
 #include "NativePhysicalPatch.h"
 #include "NativeLogicalIoIntent.h"
 #include "NativeFxCatalogPicker.h"
+#include "NativeFxManager.h"
+#include "NativeAuxiliaryWindow.h"
 #include "NativeFaderPanel.h"
 #include "NativeWireLayer.h"
 #include "NativePanelLook.h"
@@ -686,7 +688,7 @@ public:
         addAndMakeVisible(layer);layer.setAlwaysOnTop(true);
         setOpaque(true);
     }
-    ~NativeMixerBank()override{for(auto* b:mixerCommands())b->setLookAndFeel(nullptr);dismissFxPicker();for(auto& strip:strips){strip->onWireGesture={};strip->onFxDrag={};}stopTimer();}
+    ~NativeMixerBank()override{for(auto* b:mixerCommands())b->setLookAndFeel(nullptr);dismissFxPicker();fxManager.reset();for(auto& strip:strips){strip->onWireGesture={};strip->onFxDrag={};}stopTimer();}
     std::function<void(juce::var)> onIntent;
     std::function<juce::var()> readFxCatalog;
     using FxShortcutEditor = std::function<std::unique_ptr<juce::Component>(
@@ -824,6 +826,22 @@ public:
         layoutMixerCommands();
         repaint(0,0,getWidth(),commandHeight);
     }
+    void closeFxManager(){if(fxManager)fxManager->hide();}
+    void openFxManager(){
+        if(!isShowing()||!readFxCatalog||!onIntent)return;
+        if(!fxManager){
+            auto* top=getTopLevelComponent();
+            if(!top||!top->getPeer())return;
+            int width=1108;
+            if(const auto* display=juce::Desktop::getInstance().getDisplays().getDisplayForRect(top->getScreenBounds()))
+                width=juce::jlimit(650,1108,display->userArea.getWidth()-24);
+            fxManager=std::make_unique<NativeAuxiliaryWindow<NativeFxManager>>(*top,"Plugin Manager",art,width,356);
+            fxManager->panel.read=[this]{return readFxCatalog?readFxCatalog():juce::var{};};
+            fxManager->panel.dispatch=[this](juce::var command){if(onIntent&&isShowing())onIntent(std::move(command));};
+        }
+        dismissFxPicker();
+        if(fxManager->present()){fxManager->panel.refresh();fxManager->panel.focusSearch();}
+    }
     void openSelectedFxPicker(){
         if(selection&&projection.find(selection)){showFxAdd(selection);return;}
         rackGate.status="Select a mixer channel before opening the FX picker.";
@@ -913,11 +931,12 @@ public:
         g.drawFittedText(fileGate.status.isNotEmpty()?fileGate.status:hostStatus.isNotEmpty()?hostStatus+"  |  "+detail:detail,
             footer.withTrimmedRight(13),juce::Justification::centredLeft,1,.85f);
     }
-    void visibilityChanged()override{if(!isShowing()){dismissFxPicker();cancelWireDraft();stopTimer();gate.invalidate();rackGate.invalidate();fileGate.invalidate();editor.invalidate();globalFxIntent.invalidate();queue.clear();freshReceipt=rackFreshReceipt=false;}}
+    void visibilityChanged()override{if(!isShowing()){dismissFxPicker();closeFxManager();cancelWireDraft();stopTimer();gate.invalidate();rackGate.invalidate();fileGate.invalidate();editor.invalidate();globalFxIntent.invalidate();queue.clear();freshReceipt=rackFreshReceipt=false;}}
 private:
     NativePanelLook panelLook;
     HardwareArtwork art;MixerProjection projection;juce::var physicalSnapshot;PhysicalPatchIntent physical;PhysicalBusIntent busPatch;GlobalFxIntent globalFxIntent;LogicalIoIntent logicalIo;MixerIntentGate gate,rackGate;FxRackFileIntent fileGate;FxEditorIntent editor;
     juce::Component::SafePointer<juce::CallOutBox> fxPicker;
+    std::unique_ptr<NativeAuxiliaryWindow<NativeFxManager>> fxManager;
     void dismissFxPicker(){if(fxPicker)fxPicker->dismiss();fxPicker=nullptr;}ScalarGestureQueue queue;
     static constexpr int commandHeight=workflowRibbonHeight;
     bool mixerRibbonVisible=true;
@@ -1213,13 +1232,15 @@ private:
                 if(!safe||!safe->matchesFxContext(context)||!safe->rackReady())return;
                 const auto* current=safe->projection.find(id);
                 if(current&&current->effects.size()==slot)safe->send(id,"LOAD_INSERT",std::move(key),slot);
-            });
+            },[safe]{if(safe)safe->openFxManager();});
         auto* content=picker.get();
         auto anchor=getScreenBounds().withHeight(commandHeight);
         for(const auto& strip:strips)if(strip->identity()==id){
             anchor=strip->localAreaToGlobal(strip->row(Row::effects).withHeight(27));break;
         }
         auto& box=juce::CallOutBox::launchAsynchronously(std::move(picker),anchor,nullptr);
+        static NativePanelLook popupLook;
+        box.setLookAndFeel(&popupLook);box.setArrowSize(0.f);
         fxPicker=&box;box.setDismissalMouseClicksAreAlwaysConsumed(false);
         juce::Component::SafePointer<NativeFxCatalogPicker> safeContent(content);
         juce::MessageManager::callAsync([safeContent]{if(safeContent)safeContent->focusSearch();});
@@ -1286,6 +1307,8 @@ private:
             anchor=strip->localAreaToGlobal(strip->row(Row::effects).withHeight(27));break;
         }
         auto& box=juce::CallOutBox::launchAsynchronously(std::move(panel),anchor,nullptr);
+        static NativePanelLook popupLook;
+        box.setLookAndFeel(&popupLook);box.setArrowSize(0.f);
         fxPicker=&box;box.setDismissalMouseClicksAreAlwaysConsumed(false);
     }
     void showFxRack(std::uint64_t id){

@@ -110,6 +110,7 @@ jobs:
             build-native-hardware/native-mixer-rack-detail.png
             build-native-hardware/native-floating-close-states.png
             build-native-hardware/native-mixer-catalog-picker.png
+            build-native-hardware/native-plugin-manager.png
             build-native-hardware/native-mixer-routing-overview.png
             build-native-hardware/native-mixer-crosspoints.png
             build-native-hardware/native-mixer-pin-matrix.png
