@@ -165,5 +165,25 @@ int main(){
     auto payload=StateCodec::encode(cleanSettings);Settings restored;
     check(StateCodec::decode(payload.data(),payload.size(),rate,restored)&&restored.band[2].makeupDb==2.5&&!restored.bypass&&!restored.soloMask,"state codec clears audition and host bypass");
     payload[4]=99;check(!StateCodec::decode(payload.data(),payload.size(),rate,restored),"reject unknown state version");
+    // Connected transient program surrogate: low bass + decaying mid/high
+    // percussion, alternate wet/bypass and dynamics automation on real PCM.
+    // Explicitly not a subjective music listening test.
+    auto program=neutral(rate);for(auto& band:program.band){band.compressor.enabled=true;band.compressor.ratio=3.;band.compressor.threshold=-26.;}
+    auto burst=make(program,rate);double previous=0.,maxJump=0.,maxAbs=0.;std::uint64_t pos=0;
+    for(unsigned j=0;j<180;++j){
+        if(j%30==0){program.bypass=(j/30)%2!=0;program.band[1].compressor.enabled=(j/30)%3!=0;
+            program.band[2].makeupDb=(j/30)%2?3.:0.;
+            check(Core::prepareSettings(program,rate,j+2,p)&&burst.apply(p),"transient automation");}
+        for(std::size_t i=0;i<256;++i,++pos){
+            const double t=double(pos)/rate,env=std::exp(-double(pos%6000)/1200.);
+            const double x=.16*std::sin(2.*pi*72.*t)+env*(.10*std::sin(2.*pi*430.*t)+.07*std::sin(2.*pi*3600.*t));
+            l[i]=static_cast<float>(x);r[i]=static_cast<float>(.75*x);a[i]=l[i];b[i]=r[i];}
+        burst.process(l.data(),r.data(),256);
+        for(std::size_t i=0;i<256;++i){check(std::isfinite(l[i])&&std::isfinite(r[i]),"transient finite");
+            maxJump=std::max(maxJump,std::abs(double(l[i])-previous));maxAbs=std::max(maxAbs,std::abs(double(l[i])));previous=l[i];}
+        if(program.bypass&&j%30>=4)for(std::size_t i=0;i<256;++i)check(l[i]==a[i]&&r[i]==b[i],"automated settled bypass exact PCM");
+    }
+    check(maxJump<.4&&maxAbs<.8,"transient automation bounded");
+    std::cout<<"transient surrogate max sample delta "<<maxJump<<" max amplitude "<<maxAbs<<'\n';
     std::cout<<"multiband core, binding, spectrum, state and acoustic regression PASS\n";
 }

@@ -18,13 +18,13 @@ inline Typeface::Ptr doto(){
  return face;
 }
 inline Font font(float size,bool digital=false){return Font(FontOptions(digital?doto():inter()).withHeight(size));}
-inline void label(Graphics& g,const String& text,Rectangle<int> r,float size,uint32_t color,Justification align=Justification::centredLeft,bool digital=false){
+inline void label(Graphics& g,const String& text,juce::Rectangle<int> r,float size,uint32_t color,Justification align=Justification::centredLeft,bool digital=false){
  g.setColour(rgb(color));g.setFont(font(size,digital));g.drawFittedText(text,r,align,1,.8f);
 }
-inline void surface(Graphics& g,Rectangle<float> r,float rad,uint32_t top,uint32_t bottom){
+inline void surface(Graphics& g,juce::Rectangle<float> r,float rad,uint32_t top,uint32_t bottom){
  g.setGradientFill(ColourGradient(rgb(top),r.getX(),r.getY(),rgb(bottom),r.getX(),r.getBottom(),false));g.fillRoundedRectangle(r,rad);
 }
-inline void panel(Graphics& g,Rectangle<float> r){surface(g,r,14,0x788595,0x161f29);surface(g,r.reduced(3),11,0x223044,0x0b121b);}
+inline void panel(Graphics& g,juce::Rectangle<float> r){surface(g,r,14,0x788595,0x161f29);surface(g,r.reduced(3),11,0x223044,0x0b121b);}
 inline constexpr std::array<uint32_t,3> accent{0x91f7ff,0xffd19a,0xdcadff};
 inline constexpr std::array<uint32_t,3> arcStart{0x24a8f2,0xe98a44,0x885dda};
 inline constexpr std::array<uint32_t,3> digits{0xb7faff,0xffe2b5,0xecd0ff};

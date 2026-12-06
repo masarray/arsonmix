@@ -10,6 +10,9 @@
 #include "../integration/ApprovedNativeRuntimeSnapshot.h"
 #include "../integration/ApprovedNativeControlIntent.h"
 #include "LiveAudioEngine.h"
+#if defined(ARMIX_MULTIBAND_FIELD_SMOKE)
+#include "../engine/builtin_fx/multiband/MultibandFieldQualification.h"
+#endif
 #include "midi/NativeMidiHost.h"
 #include "NativeSoundPadController.h"
 #include "../engine/builtin_fx/GuitarRigEditor.h"
@@ -18755,6 +18758,15 @@ public:
     }
     void initialise (const juce::String& commandLine) override
     {
+#if defined(ARMIX_MULTIBAND_FIELD_SMOKE)
+        // Exact private FIELD build only; no device, workspace or launcher.
+        if(commandLine.trim()=="--multiband-v41-smoke" &&
+           juce::SystemStats::getEnvironmentVariable("FIELD_PREVIEW",{})=="true"){
+            const auto output=juce::File::getCurrentWorkingDirectory().getChildFile("multiband-qualification");
+            setApplicationReturnValue(armix::builtin_fx::multiband::qualification::run(output,ARMIX_BUILD_SOURCE_SHA));
+            quit();return;
+        }
+#endif
         const auto args=getCommandLineParameterArray();
         const auto appFolder=armix::storage::PortableWorkspace::executableDirectory();
         if(armix::storage::PortableWorkspace::hasManagedPayloadShape(appFolder) &&

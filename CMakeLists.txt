@@ -555,11 +555,20 @@ if(ARMIX_NATIVE_RAPPSON_CANDIDATE)
   target_compile_definitions(ARMixConsole PRIVATE ARMIX_RAPPSON_SHARED_INTER=1)
   target_compile_definitions(ARMixConsole PRIVATE ARMIX_NATIVE_RAPPSON_CANDIDATE=1 RAPPSON_EMBED_DIGITAL_FONT=1)
 endif()
-option(ARMIX_NATIVE_MULTIBAND_CANDIDATE "Enable isolated native Multiband V4.1 WebView candidate" OFF)
+# The trusted portable FIELD lane must include this private WebView FX.
+if("$ENV{FIELD_PREVIEW}" STREQUAL "true")
+  option(ARMIX_NATIVE_MULTIBAND_CANDIDATE "Enable Multiband V4.1 in private FIELD" ON)
+  if(NOT ARMIX_NATIVE_MULTIBAND_CANDIDATE)
+    message(FATAL_ERROR "FIELD requires Multiband V4.1 native candidate")
+  endif()
+else()
+  option(ARMIX_NATIVE_MULTIBAND_CANDIDATE "Enable isolated native Multiband V4.1 WebView candidate" OFF)
+endif()
 if(ARMIX_NATIVE_MULTIBAND_CANDIDATE)
   include(cmake/MultibandV41Assets.cmake)
   armix_enable_multiband_v41_assets(ARMixConsole)
   target_compile_definitions(ARMixConsole PRIVATE ARMIX_NATIVE_MULTIBAND_CANDIDATE=1)
+
 endif()
 if(ARMIX_NATIVE_OPTIC_CANDIDATE)
   include(cmake/OpticV22Assets.cmake)
@@ -580,6 +589,17 @@ execute_process(COMMAND git rev-parse --verify HEAD
     RESULT_VARIABLE ARMIX_BUILD_SOURCE_STATUS ERROR_QUIET)
 if(NOT ARMIX_BUILD_SOURCE_STATUS EQUAL 0 OR NOT ARMIX_BUILD_SOURCE_SHA MATCHES "^[0-9a-f]+$")
   set(ARMIX_BUILD_SOURCE_SHA "unavailable")
+endif()
+if(ARMIX_NATIVE_MULTIBAND_CANDIDATE)
+  if(WIN32 AND "$ENV{FIELD_PREVIEW}" STREQUAL "true")
+    target_compile_definitions(ARMixConsole PRIVATE ARMIX_MULTIBAND_FIELD_SMOKE=1)
+    add_custom_command(TARGET ARMixConsole POST_BUILD
+      COMMAND "${CMAKE_COMMAND}" "-DAPP=$<TARGET_FILE:ARMixConsole>"
+              "-DEVIDENCE=${CMAKE_BINARY_DIR}/multiband-qualification"
+              "-DSOURCE=${ARMIX_BUILD_SOURCE_SHA}"
+              -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/VerifyMultibandField.cmake"
+      VERBATIM)
+  endif()
 endif()
 # Keep the native caption / About version aligned with the exact release
 # artifact. The release controller validates and passes ARMIX_RELEASE_TAG

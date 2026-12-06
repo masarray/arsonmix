@@ -26,7 +26,7 @@ public:
         if(!Core::prepareSettings(settings,rate,1,packet)||!core_.prepare(packet))return false;
         rate_=rate;generation_=generation;accepted_=settings;acceptedRevision_=submittedRevision_=appliedRevision_=1;
         interval_=static_cast<std::uint64_t>(std::max(1.,rate/30.));
-        nextTelemetry_=0;window_={};return true;
+        nextTelemetry_=0;window_={};resetHolds_.store(false,std::memory_order_relaxed);return true;
     }
     // Entire desired setting set (e.g. linked transaction) is prevalidated.
     // On full queue, caller may coalesce latest intent and retry off RT.

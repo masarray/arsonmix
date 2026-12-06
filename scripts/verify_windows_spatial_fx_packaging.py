@@ -68,7 +68,7 @@ WEBVIEW_EXCLUDED_FLAGS = (
 )
 
 
-def require_webview_full_fx(cache: bytes, exe: bytes) -> list[str]:
+def require_webview_full_fx(cache: bytes, exe: bytes, *, private_field: bool = False) -> list[str]:
     lines = cache.decode("utf-8-sig", errors="strict").splitlines()
     for name, state in ([(flag, "ON") for flag in FULL_FX_FLAGS]
                         + [(flag, "OFF") for flag in WEBVIEW_EXCLUDED_FLAGS]):
@@ -81,7 +81,14 @@ def require_webview_full_fx(cache: bytes, exe: bytes) -> list[str]:
     for name, token in FULL_FX_CATALOG.items():
         if f"NATIVE_{token}_PREPARE_EXCEPTION".encode("ascii") not in exe:
             raise ValueError(f"WEBVIEW_FULL_FX_NOT_COMPILED:{name}")
-    return list(FULL_FX_CATALOG)
+    effects = list(FULL_FX_CATALOG)
+    # Private audition is not a change to the public beta.2 inventory.
+    if private_field:
+        require_optic_field(cache, exe, required=True)
+        effects.append("Voice Changer")
+    elif require_optic_field(cache, exe, required=False):
+        raise ValueError("WEBVIEW_PUBLIC_PRIVATE_FX_FORBIDDEN")
+    return effects
 
 
 def require_spatial_products(cache: bytes, executable: bytes, scenes: dict[str, bytes]) -> dict[str, str]:
@@ -169,7 +176,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--scene-dir", type=Path, default=Path("assets/imersip/scenes"))
     parser.add_argument("--require-rappson", action="store_true", default=os.environ.get("FIELD_PREVIEW") == "true")
     parser.add_argument("--webview-full-fx-receipt", type=Path)
+    parser.add_argument("--webview-private-field", action="store_true")
     args = parser.parse_args(argv)
+    if args.webview_private_field and not args.webview_full_fx_receipt:
+        parser.error("--webview-private-field requires --webview-full-fx-receipt")
     try:
         scenes = {name: (args.scene_dir / (name + ".png")).read_bytes() for name in SCENES}
         cache = (args.build_dir / "CMakeCache.txt").read_bytes()
@@ -186,7 +196,7 @@ def main(argv: list[str] | None = None) -> int:
         if require_optic_field(cache, executable, os.environ.get("FIELD_PREVIEW") == "true"):
             print("OPTIC_NATIVE_BINARY_PASS catalog=armix.builtin.optic.v1")
         if args.webview_full_fx_receipt:
-            effects = require_webview_full_fx(cache, executable)
+            effects = require_webview_full_fx(cache, executable, private_field=args.webview_private_field)
             args.webview_full_fx_receipt.write_text(json.dumps({
                 "evidence": "CONFIGURED_CACHE_AND_COMPILED_PE",
                 "mixerPresentation": "WEBVIEW_DESKTOP_PROFILE",
