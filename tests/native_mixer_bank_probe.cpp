@@ -311,6 +311,18 @@ int runBankProbe(int argc,char** argv){
         }
     }
     {
+        MixerProjection projection;
+        const auto monitor=juce::JSON::parse(R"JSON({"secondaryMainReady":true,"secondaryMainEndpoint":"Test MON","physicalBusSecondaryArmed":true})JSON");
+        check(mixerMainMonitorLabel(projection,monitor)=="None","unadmitted workspace cannot show active MON");
+        projection.admitted=true;
+        check(mixerMainMonitorLabel(projection,monitor)=="Test MON","MON label reads admitted endpoint");
+        monitor.getDynamicObject()->setProperty("physicalBusSecondaryArmed",false);
+        check(mixerMainMonitorLabel(projection,monitor).startsWith("Test MON")&&
+              mixerMainMonitorLabel(projection,monitor).endsWith("muted"),"prepared MON never paints active");
+        monitor.getDynamicObject()->setProperty("secondaryOutputFault",true);
+        check(mixerMainMonitorLabel(projection,monitor)=="Needs attention","verified MON failure is local to its field");
+    }
+    {
         const auto inventory=juce::JSON::parse(R"JSON({"driverReadbackStale":false,"active":{"driverReadbackStale":false,"deviceGeneration":42,"open":true,"backend":"ASIO","captureDevice":"A","playbackDevice":"A","enabledInputs":[0,3],"enabledOutputs":[2,3]},"types":[{"name":"ASIO","separate":false,"inputs":["A","B"],"outputs":["A","B"]}]})JSON");
         const auto same=nativeDeviceRequest(inventory,"ASIO","A","A",48000,256,"native-io-test");
         check(same.isObject()&&same.getProperty("expectedDeviceGeneration",{})==juce::var(42),"native I/O exact generation");

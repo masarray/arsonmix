@@ -23,7 +23,8 @@ public:
           gain(load(NativeMixerArtworkBinary::gain_png,NativeMixerArtworkBinary::gain_pngSize)),
           grain(load(NativeMixerArtworkBinary::grain_png,NativeMixerArtworkBinary::grain_pngSize)),
           route(svg(NativeMixerArtworkBinary::route_svg,NativeMixerArtworkBinary::route_svgSize)),
-          fx(svg(NativeMixerArtworkBinary::fx_svg,NativeMixerArtworkBinary::fx_svgSize)) {
+          fx(svg(NativeMixerArtworkBinary::fx_svg,NativeMixerArtworkBinary::fx_svgSize)),
+          phase(svg(NativeMixerArtworkBinary::phase_svg,NativeMixerArtworkBinary::phase_svgSize)) {
         if (keys.getWidth()!=228 || keys.getHeight()!=90 || pfl.getWidth()!=114 || pfl.getHeight()!=30)
             throw std::runtime_error("Invalid hardware atlas dimensions");
         for (int row=0;row<3;++row)
@@ -61,6 +62,14 @@ public:
     // Assembled /preview/ FX rack v2: original 256x128 grain under the
     // same translucent material stops. Paint surfaces only; hitboxes stay
     // with the strip, and no SVG/PNG decode or surface allocation happens here.
+    // Figma 37:4005, 14x14 original polarity glyph. This is an unavailable
+    // utility face only; do not invent a polarity command in the native UI.
+    void drawUnavailablePhase(juce::Graphics& g,juce::Rectangle<int> r)const{
+        if(r.isEmpty()||!phase)return;
+        g.setColour(juce::Colour(0xff2f363a));g.fillRoundedRectangle(r.toFloat(),2.f);
+        g.setColour(juce::Colour(0xff444c50));g.drawRoundedRectangle(r.toFloat().reduced(.5f),2.f,1.f);
+        phase->drawWithin(g,r.toFloat().withSizeKeepingCentre(14.f,14.f),juce::RectanglePlacement::centred,.37f);
+    }
     void drawRackPlate(juce::Graphics& g,juce::Rectangle<int> b)const{
         if(b.isEmpty())return;
         paintRackMaterial(g,b,0xff292c2f,0xc7303336,0xd9272a2d);
@@ -166,7 +175,7 @@ private:
     const juce::Image keys,pfl,silver,rose,pan,gain,grain;
     std::array<juce::Image,12> keyCells;
     std::array<juce::Image,2> pflCells;
-    const std::unique_ptr<juce::Drawable> route,fx;
+    const std::unique_ptr<juce::Drawable> route,fx,phase;
 };
 
 // Native button emits intent only. Accepted projection is the only setter

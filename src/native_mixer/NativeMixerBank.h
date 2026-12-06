@@ -127,7 +127,7 @@ public:
         setOpaque(true);
     }
     ~NativeMixerStrip()override{rackScroll.removeListener(this);rackScroll.setLookAndFeel(nullptr);formatKey.setLookAndFeel(nullptr);}
-    void bind(const MixerProjection& p,const ChannelView& c,bool busy,bool selected,std::uint64_t sof,const juce::String& extLabel="Unavailable",bool formatBusy=false,const juce::String& mainOutput="Configure audio output…"){
+    void bind(const MixerProjection& p,const ChannelView& c,bool busy,bool selected,std::uint64_t sof,const juce::String& extLabel="Unavailable",bool formatBusy=false,const juce::String& mainOutput="Configure audio output…",const juce::String& mainMonitor="None"){
         const auto* out=p.find(c.out);
         juce::String nextOut=c.role=="MAIN"?mainOutput:out?out->name:juce::String("None");
         const bool nextPan=!busy&&p.allows(c,"SET_PAN");
@@ -136,14 +136,14 @@ public:
         if(channel.id!=c.id||panEnabled!=nextPan||gainEnabled!=nextGain||wireGainEnabled!=nextWireGain)drag=Drag::none;
         const bool changed=channel.id!=c.id||channel.name!=c.name||channel.source!=c.source||channel.effects!=c.effects||
             channel.pan!=c.pan||channel.inputGain!=c.inputGain||channel.wireGain!=c.wireGain||channel.role!=c.role||channel.color!=c.color||channel.icon!=c.icon||
-            channel.stereo!=c.stereo||channel.rackBypassed!=c.rackBypassed||outName!=nextOut||extName!=extLabel||chosen!=selected;
+            channel.stereo!=c.stereo||channel.rackBypassed!=c.rackBypassed||outName!=nextOut||extName!=extLabel||monitorName!=mainMonitor||chosen!=selected;
         const bool mainChanged=channel.role!=c.role;
         const bool rackChanged=channel.id!=c.id||channel.effects.size()!=c.effects.size();
         if(channel.id!=c.id){fxFirst=0;cancelFxPointer();}
         // Telemetry is consumed directly by the fader. Do not allocate a
         // second rack/string-array copy for an unchanged meter-only frame.
         if(changed||channel.mute!=c.mute||channel.solo!=c.solo||channel.known!=c.known||channel.db!=c.db)channel=c;
-        outName=nextOut;extName=extLabel;chosen=selected;panEnabled=nextPan;gainEnabled=nextGain;wireGainEnabled=nextWireGain;
+        outName=nextOut;extName=extLabel;monitorName=mainMonitor;chosen=selected;panEnabled=nextPan;gainEnabled=nextGain;wireGainEnabled=nextWireGain;
         const auto acceptedFormat=c.stereo?juce::String("ST"):juce::String("M");
         if(formatKey.getButtonText()!=acceptedFormat)formatKey.setButtonText(acceptedFormat);
         formatKey.setToggleState(c.stereo,juce::dontSendNotification);
@@ -274,10 +274,11 @@ public:
         g.setFont(juce::FontOptions(11.f));
         auto route=row(Row::route).reduced(4,3);
         if(fold.route){
-            route.removeFromTop(21);
-            textField(g,route.removeFromTop(26),"IN",inputLabel());
+            art.drawUnavailablePhase(g,route.removeFromTop(21).withWidth(20).withHeight(20));
+            textField(g,route.removeFromTop(26),"IN",inputLabel(),channel.role=="MAIN");
             textField(g,route.removeFromTop(26),"OUT",outName);
-            if(channel.role!="MAIN")textField(g,route.removeFromTop(26),"EXT",extName);
+            textField(g,route.removeFromTop(26),channel.role=="MAIN"?"MON":"EXT",
+                      channel.role=="MAIN"?monitorName:extName);
         }else g.drawText("I/O",route,juce::Justification::centredLeft);
         auto fx=row(Row::effects).reduced(4,3);
         auto fxHeader=fx.removeFromTop(fold.effects?27:20);
@@ -320,7 +321,8 @@ public:
                     juce::Path outline;outline.addRoundedRectangle(border,2.f);juce::Path dashed;
                     juce::PathStrokeType(1.f).createDashedStroke(dashed,outline,dash,2);
                     g.fillPath(dashed);
-                    g.setColour(juce::Colour(fxAddAvailable?0xffa5b7bf:0xff8b979f));g.drawText(fxAddAvailable?"+ Add FX":"FX unavailable",r.reduced(2),juce::Justification::centred,true);
+                    g.setColour(juce::Colour(fxAddAvailable?0xff9aaeb6:0xff6f8087));
+                    g.drawText("+ Add FX",r.withTrimmedLeft(27).withTrimmedRight(2),juce::Justification::centredLeft,true);
                 }
             }else{
                 paintGainDial(g);
@@ -476,7 +478,7 @@ private:
     int fxFirst=0;
     bool fxPowerAvailable = false, fxAddAvailable = false, fxRemoveAvailable = false;
     std::optional<bool> globalBypass;
-    ChannelView channel;juce::String outName,extName;Layout layout;FoldState fold;
+    ChannelView channel;juce::String outName,extName,monitorName;Layout layout;FoldState fold;
     bool pflRequested=false;
     bool chosen=false,panEnabled=false,gainEnabled=false,wireGainEnabled=false,armed=false,latched=false;
     juce::Point<float> origin;float start=0,draft=0;
@@ -543,11 +545,15 @@ private:
         g.setColour(accepted ? juce::Colour(0xffa5dae4) : juce::Colour(0xff6d8791));
         g.drawText(accepted ? juce::String(value, 1) + " dB" : "-- dB", gainLcd(), juce::Justification::centred);
     }
-    static void textField(juce::Graphics& g,juce::Rectangle<int> b,const juce::String& label,const juce::String& value){
-        g.setColour(juce::Colour(0xffb4c3ca));g.drawText(label,b.removeFromLeft(24),juce::Justification::centredLeft);
-        b=b.reduced(0,1);g.setColour(juce::Colour(0xff171a1c));g.fillRoundedRectangle(b.toFloat(),2);
-        g.setColour(juce::Colour(0xff494e51));g.drawRoundedRectangle(b.toFloat().reduced(.5f),2,1);
-        g.setColour(juce::Colour(0xffe0eff4));g.drawText(value,b.reduced(4),juce::Justification::centredLeft,true);
+    static void textField(juce::Graphics& g,juce::Rectangle<int> b,const juce::String& label,const juce::String& value,bool readOnly=false){
+        g.setFont(juce::FontOptions(10.f));g.setColour(juce::Colour(0xffe0e3e5));
+        g.drawText(label,b.removeFromLeft(24),juce::Justification::centredLeft);
+        b=b.reduced(0,readOnly?2:1);g.setColour(juce::Colour(readOnly?0xff1c2529:0xff171a1c));
+        g.fillRoundedRectangle(b.toFloat(),2);
+        g.setColour(juce::Colour(readOnly?0xff3e494e:0xff494e51));g.drawRoundedRectangle(b.toFloat().reduced(.5f),2,1);
+        g.setFont(juce::FontOptions(readOnly?10.f:11.f));
+        g.setColour(juce::Colour(readOnly?0xffbccad0:0xffe0eff4));
+        g.drawText(value,b.reduced(4),juce::Justification::centredLeft,true);
     }
 };
 
@@ -1505,7 +1511,8 @@ private:
             addAndMakeVisible(*s);strips.push_back(std::move(s));
         }
         for(i=0;i<strips.size();++i)strips[i]->bind(projection,*visible[i],gate.pending&&gate.pending->op!="SET_PROCESSING_FORMAT"&&(projection.logicalOnly||MixerIntentGate::structural(gate.pending->op)),selection==visible[i]->id,sof,projection.admitted?physicalExtLabel(physicalSnapshot,visible[i]->id):juce::String("Unavailable"),
-            !rackReady()||physical.pending.has_value(),visible[i]->role=="MAIN"?mixerMainOutLabel(projection,physicalSnapshot):juce::String{});
+            !rackReady()||physical.pending.has_value(),visible[i]->role=="MAIN"?mixerMainOutLabel(projection,physicalSnapshot):juce::String{},
+            visible[i]->role=="MAIN"?mixerMainMonitorLabel(projection,physicalSnapshot):juce::String{});
         const bool several=bankCount(count,cap)>1;
         prev.setEnabled(several);next.setEnabled(several);
         const auto label=bankLabel(bankRange(page,count,cap));

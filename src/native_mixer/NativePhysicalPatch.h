@@ -109,6 +109,19 @@ inline bool physicalChoiceMatches(const juce::var& s,std::uint64_t id,bool ext,c
     const auto applied=source.getProperty("appliedSwitchTicket",{}).toString();
     return (requested.isEmpty()||requested==applied)&&(ticket.isEmpty()||ticket==applied);
 }
+// Readback only, from the same owner as WebView's MAIN MON field.
+inline juce::String mixerMainMonitorLabel(const MixerProjection& p,const juce::var& s){
+    if(!p.admitted)return "None";
+    if(s.getProperty("secondaryOutputRecovering",{})==juce::var(true)){
+        const auto name=s.getProperty("secondaryOutputRecoveryName",{}).toString();
+        return name.isEmpty()?juce::String("Reconnecting"):name+juce::String::fromUTF8(" · reconnecting");
+    }
+    if(s.getProperty("secondaryOutputFault",{})==juce::var(true))return "Needs attention";
+    if(s.getProperty("secondaryMainReady",{})!=juce::var(true))return "None";
+    const auto name=s.getProperty("secondaryMainEndpoint",{}).toString();
+    if(name.isEmpty())return "None";
+    return s.getProperty("physicalBusSecondaryArmed",{})==juce::var(true)?name:name+juce::String::fromUTF8(" · muted");
+}
 inline juce::String physicalExtLabel(const juce::var& s,std::uint64_t id){
     const auto rows=s.getProperty("externalOutputs",{});
     if(!rows.isArray())return "Unavailable";
