@@ -2,7 +2,7 @@
 # Opt-in FAT ONLY: two genuine historical ArSonMix releases, update,
 # rollback, user-data retention. Not used by the low-cost PR smoke path.
 # This requires a disposable GitHub Windows runner, NEVER a user PC.
-param([string]$CandidateInstaller="",[string]$CandidateSource="",[switch]$M9Beta,[switch]$QualificationOnly)
+param([string]$CandidateInstaller="",[string]$CandidateSource="",[switch]$M9Beta,[switch]$QualificationOnly,[switch]$WebViewBeta)
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 if($env:GITHUB_ACTIONS -cne 'true' -or
@@ -30,6 +30,14 @@ $bridge=[bool]$CandidateInstaller
 $candidateTag=if($M9Beta){'v0.5.0-beta.1'}else{'v0.5.0-alpha.34'}
 $candidateRef="releases/alpha/$candidateTag"
 $candidateLabel=$candidateTag
+if($WebViewBeta){
+    if($M9Beta -or $QualificationOnly -or $env:ARMIX_RELEASE_TAG -cne 'v0.5.0-beta.2'){
+        throw 'WebView Beta migration requires the exact official profile'
+    }
+    $candidateTag='v0.5.0-beta.2'
+    $candidateRef="releases/alpha/$candidateTag"
+    $candidateLabel=$candidateTag
+}
 if($QualificationOnly){
     if(-not $M9Beta -or $env:ARMIX_RELEASE_TAG){
         throw 'Qualification-only mode requires an untagged M9 candidate'
@@ -37,7 +45,7 @@ if($QualificationOnly){
     $candidateRef='qualification/m9-beta-windows-rc'
     $candidateLabel='untagged M9 Windows qualification'
 }
-if($bridge -or $CandidateSource -or $M9Beta){
+if($bridge -or $CandidateSource -or $M9Beta -or $WebViewBeta){
     if(-not $bridge -or $CandidateSource -cnotmatch '^[a-f0-9]{40}$' -or
        $CandidateSource -cne $env:GITHUB_SHA -or
        $env:GITHUB_REF_NAME -cne $candidateRef -or
@@ -55,7 +63,10 @@ $matrix=@(
     @{tag='v0.5.0-alpha.4';sha='7447d82e84a52e583c7e4c30b9a7bbcded1abd11'},
     @{tag='v0.5.0-alpha.5';sha='d7cf109ad1d45f0666431ce748d72572dd49facc'}
 )
-if($M9Beta){
+if($WebViewBeta){
+    if($candidateReceipt.appVersion -cne '0.5.0-beta.2'){throw 'WebView installer version mismatch'}
+    $matrix=@(@{tag='v0.5.0-beta.1';sha='403ec857ebc080299a4d43a591425f0b36fa28bd'})
+}elseif($M9Beta){
     # The bridge that actually recognizes Betas. Keep the verified source
     # digest pinned even when a newer release appears in the public feed.
     $matrix=@(@{tag='v0.5.0-alpha.34';sha='58188e19ea63894cc78ead0b3be1539c59be418f'})
@@ -165,11 +176,13 @@ try {
         if($LASTEXITCODE -ne 0 -or $policy -notcontains 'ARSONMIX_UNIFIED_UPDATE_POLICY_PASS'){
             throw 'Installed candidate updater policy failed'
         }
-        if($M9Beta){Write-Host 'M9_GENUINE_34_UPGRADE_PASS'}
+        if($WebViewBeta){Write-Host 'WEBVIEW_GENUINE_BETA1_UPGRADE_PASS'}
+        elseif($M9Beta){Write-Host 'M9_GENUINE_34_UPGRADE_PASS'}
         else{Write-Host 'ALPHA_BRIDGE_GENUINE_33_UPGRADE_PASS'}
         Run-Silent $downloaded[0].installer "$baselineTag rollback"
         Verify-Installed $downloaded[0].sha "$baselineTag rollback"
-        if($M9Beta){Write-Host 'M9_GENUINE_34_ROLLBACK_PASS'}
+        if($WebViewBeta){Write-Host 'WEBVIEW_GENUINE_BETA1_ROLLBACK_PASS'}
+        elseif($M9Beta){Write-Host 'M9_GENUINE_34_ROLLBACK_PASS'}
         else{Write-Host 'ALPHA_BRIDGE_GENUINE_33_ROLLBACK_PASS'}
         return
     }
