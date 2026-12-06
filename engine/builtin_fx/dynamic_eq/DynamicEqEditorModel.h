@@ -40,7 +40,7 @@ public:
     bool ready() const noexcept {return Core::validRate(snapshot().sampleRate);}
     Band band(std::size_t i) const noexcept {
         if(i>=bandCount)return {};
-        return drafts_[i].revision?drafts_[i].value:snapshot().bands[i].settings;
+        return session_.desired().bands[i];
     }
     bool pending(std::size_t i) const noexcept {return i<bandCount&&drafts_[i].revision;}
     int selected() const noexcept {return view_.selected;}
@@ -88,12 +88,12 @@ public:
         if(!b.settings.enabled||!b.settings.dynamicsEnabled||b.detectorPower<1.e-8)return false;
         return set(Param::threshold,10.*std::log10(b.detectorPower)-6.);
     }
-    bool fxEnabled() const noexcept {return fxTicket_?fxDraft_:snapshot().fxEnabled;}
+    bool fxEnabled() const noexcept {return session_.desired().enabled;}
     void toggleFx() noexcept {
         if(!ready())return;
         fxDraft_=!fxEnabled();session_.submitFxEnabled(fxDraft_,&fxTicket_);
     }
-    MonitorSettings monitor() const noexcept {return monitorTicket_?monitorDraft_:snapshot().monitor;}
+    MonitorSettings monitor() const noexcept {return session_.desired().monitor;}
     bool setMonitor(const MonitorSettings& v) noexcept {
         if(!ready()||!session_.submitMonitor(v,&monitorTicket_))return false;
         monitorDraft_=v;return true;

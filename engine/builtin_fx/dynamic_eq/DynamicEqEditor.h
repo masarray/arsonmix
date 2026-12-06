@@ -18,7 +18,9 @@ public:
         setOpaque(true);setWantsKeyboardFocus(true);
         loadArtwork();buildBase();setSize(960,560);
     }
-    ~Editor() override {stopTimer();model_.close();}
+    ~Editor() override {stopTimer();model_.close();if(onClosed)onClosed();}
+    std::function<void()> onClosed;
+    std::function<void(int,int)> requestSize;
     std::function<void()> toggleFullscreen; // supplied by owned host window
     std::function<void(int)> requestMidiLearn; // supplied by host mapping service
     bool artworkReady() const noexcept {return artworkReady_;}
@@ -232,7 +234,7 @@ private:
     }
     void updateLifecycle(){
         if(isShowing()){model_.open();if(!isTimerRunning())startTimerHz(30);}
-        else{stopTimer();model_.close();spectrum_={};pre_.clear();post_.clear();}
+        else{stopTimer();model_.close();if(onClosed)onClosed();spectrum_={};pre_.clear();post_.clear();}
     }
     void timerCallback() override {
         const bool changed=model_.refresh();
@@ -501,7 +503,7 @@ private:
         else if(rect(626,9,62,36).contains(p))model_.toggleFx();
         else if(rect(690,9,40,36).contains(p))model_.toggleDelta();
         else if(rect(745,9,40,36).contains(p))juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon,"Dynamic EQ","Double-click graph: add band. Drag point: frequency/gain. Alt-click: bypass. Wheel: Q. Right-click: band menu. Double-click knob: numeric entry. Delete: remove band. Auto: one-shot threshold calibration.");
-        else if(rect(801,9,50,36).contains(p)){juce::PopupMenu m;for(int i=0;i<4;++i)m.addItem(i+1,number((i+2)*25,0)+"%");menu(m,[](Editor& e,int id){e.zoom_=(id+1)*.25;e.setSize(juce::roundToInt(960*e.zoom_),juce::roundToInt(560*e.zoom_));});}
+        else if(rect(801,9,50,36).contains(p)){juce::PopupMenu m;for(int i=0;i<4;++i)m.addItem(i+1,number((i+2)*25,0)+"%");menu(m,[](Editor& e,int id){e.zoom_=(id+1)*.25;const int w=juce::roundToInt(960*e.zoom_),h=juce::roundToInt(560*e.zoom_);if(e.requestSize)e.requestSize(w,h);else e.setSize(w,h);});}
         else if(rect(904,9,28,36).contains(p)){if(toggleFullscreen)toggleFullscreen();}
         else return false;
         repaint();return true;

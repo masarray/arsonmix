@@ -1,6 +1,8 @@
 cmake_minimum_required(VERSION 3.22)
 project(ARMixConsole VERSION 0.5.0 LANGUAGES C CXX)
 option(ARMIX_NATIVE_ANTIVALS_CANDIDATE "Opt-in AntiVals M8 native owner audition; not public distribution" OFF)
+# Dynamic EQ private candidate on the approved WebView mixer.
+option(ARMIX_NATIVE_DYNAMIC_EQ_CANDIDATE "Enable private native Dynamic EQ candidate" OFF)
 # RappSon is an internal FIELD FX, not a bundled VST3. Keep public admission separate.
 if("$ENV{FIELD_PREVIEW}" STREQUAL "true")
   option(ARMIX_NATIVE_RAPPSON_CANDIDATE "Enable RappSon Smart in integrated FIELD" ON)
@@ -533,6 +535,12 @@ target_compile_definitions(ARMixConsole PRIVATE ARMIX_GEQ31_VECTOR_ASSET=1 ARMIX
 
 target_link_libraries(ARMixConsole PRIVATE ARMixArVerbCore)
 target_link_libraries(ARMixConsole PRIVATE ARMixReverbInterFont)
+if(ARMIX_NATIVE_DYNAMIC_EQ_CANDIDATE)
+  file(GLOB DYNAMIC_EQ_ASSETS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/engine/builtin_fx/dynamic_eq/assets/*.svg")
+  juce_add_binary_data(ARMixDynamicEqArtwork HEADER_NAME DynamicEqArtworkData.h NAMESPACE DynamicEqArtworkData SOURCES ${DYNAMIC_EQ_ASSETS})
+  target_link_libraries(ARMixConsole PRIVATE ARMixDynamicEqArtwork)
+  target_compile_definitions(ARMixConsole PRIVATE ARMIX_NATIVE_DYNAMIC_EQ_CANDIDATE=1)
+endif()
 if(ARMIX_NATIVE_RAPPSON_CANDIDATE)
   # Both fonts already ship as checked-in static OFL assets. Doto weight 900.
   # Target-specific opt-in: no resource dependencies for unrelated FX tests.
@@ -567,6 +575,12 @@ string(REPLACE "." "\\." ARMIX_ESCAPED_PROJECT_VERSION "${PROJECT_VERSION}")
 set(ARMIX_RELEASE_TAG_PATTERN "^v${ARMIX_ESCAPED_PROJECT_VERSION}-alpha\\.[0-9]+$")
 set(ARMIX_APP_VERSION "${PROJECT_VERSION}-dev")
 option(ARMIX_M9_PRIVATE_RC "Version the private M9 Windows release candidate" OFF)
+if(ARMIX_NATIVE_DYNAMIC_EQ_CANDIDATE AND (ARMIX_RELEASE_TAG OR ARMIX_M9_BETA_QUALIFICATION OR ARMIX_M9_PRIVATE_RC))
+  message(FATAL_ERROR "Dynamic EQ is private candidate, not public-release admitted")
+endif()
+if(ARMIX_NATIVE_DYNAMIC_EQ_CANDIDATE AND (ARMIX_NATIVE_MIXER_PILOT OR ARMIX_NATIVE_MIXER_PRIMARY))
+  message(FATAL_ERROR "Dynamic EQ candidate requires the approved WebView mixer")
+endif()
 unset(ARMIX_M9_RC_APP_VERSION CACHE)
 unset(ARMIX_M9_PUBLIC_APP_VERSION CACHE)
 unset(ARMIX_WEBVIEW_PUBLIC_APP_VERSION CACHE)

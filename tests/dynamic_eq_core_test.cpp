@@ -223,6 +223,28 @@ static void monitorQualification(){
     c.setFxEnabled(false);CHECK(std::abs(tone(c,1000.))<.01);
     std::puts("Dynamic EQ M3: monitor PCM amount, trim, delta, solo, bypass and response PASS");
 }
+static void stateQualification(){
+    Session s;CHECK(s.prepare(48000.));ProgramState p;
+    p.bands[0].present=true;p.bands[0].gain=3.;
+    p.bands[1].present=p.bands[1].enabled=true;p.bands[1].dynamicsEnabled=true;
+    p.bands[1].frequency=770.;p.monitor.amount=.75;p.monitor.outputDb=-2.;
+    p.monitor.delta=true;p.monitor.solo=1;
+    const auto wire=StateCodec::encode(p);ProgramState restored;
+    CHECK(StateCodec::decode(wire.data(),wire.size(),48000.,restored));
+    CHECK(restored.bands[0].present&&!restored.bands[0].enabled);
+    CHECK(!restored.monitor.delta&&restored.monitor.solo==-1);
+    CHECK(s.restoreUnpublished(restored));CHECK(s.quiescent());
+    auto bad=wire;bad[8]=7;CHECK(!StateCodec::decode(bad.data(),bad.size(),48000.,restored));
+    CHECK(!StateCodec::decode(wire.data(),wire.size()-1,48000.,restored));
+    auto b=s.desired().bands[1];
+    for(int i=0;i<80;++i){b.gain=double(i%18);CHECK(s.submitBand(1,b));s.flush();}
+    CHECK(!s.quiescent());CHECK(s.hasUnqueued());
+    s.consume();CHECK(!s.quiescent());s.flush();s.consume();CHECK(s.quiescent());
+    CHECK(s.desired().bands[1].gain==7.);
+    const auto saved=StateCodec::encode(s.desired());CHECK(StateCodec::decode(saved.data(),saved.size(),96000.,restored));
+    CHECK(restored.bands[1].frequency==770.&&restored.monitor.amount==.75);
+    std::puts("Dynamic EQ: DEQ1 state, invalid recall, saturated close/drain, ACK and rate migration PASS");
+}
 int main(){
     static_assert(Core::addedLatencySamples==0);
     Core c;CHECK(!c.prepare(0.));CHECK(c.prepare(48000.));
@@ -318,7 +340,7 @@ int main(){
     Session::Readback rd;CHECK(s.readLatest(rd));
     CHECK(rd.accepted[0]==100&&std::abs(rd.state.bands[0].settings.gain-3.99)<1.e-10);
     CHECK(allocations==0);
-    responseQualification();dynamicsQualification();cpuQualification();editorQualification();monitorQualification();
+    responseQualification();dynamicsQualification();cpuQualification();editorQualification();monitorQualification();stateQualification();
     std::puts("Dynamic EQ M2: frozen response, LF ripple/H3, step ballistics, silence, stereo link, CPU evidence PASS");
     std::puts("Dynamic EQ M1: response, selectivity, sidechain, bypass, block invariance, rate/edit stress, coalescing and allocation audit PASS");
 }

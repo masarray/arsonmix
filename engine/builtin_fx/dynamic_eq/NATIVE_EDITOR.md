@@ -18,3 +18,6 @@ ctest --test-dir build/deq -C Release --output-on-failure
 ```
 
 No device open in smoke. Native compile, screenshots, DPI/gesture proof and listening are separate from portable model regression. M4 integrates host registration/owned window, session/preset/MIDI, native PCM route and one FIELD portable build. Keep all accepted FX untouched.
+
+## WebView beta.2 integration (2026-12-07)
+Baseline: exact release tag v0.5.0-beta.2 (b3cbfb933b8225bc44f6a6e46942835381ac6d20). Preserve approved mixer WebView files and all other FX. Enable private candidate with ARMIX_NATIVE_DYNAMIC_EQ_CANDIDATE=ON; public release and native-mixer migration flags excluded. Stable registry identity armix.builtin.dynamic-eq.v1. DEQ1 state stores validated band parameters, bypass, output and EQ amount; audition solo/delta not recalled. Audio ACK count proves serialized state settled; editor close drains pending through a temporary control timer. Native smoke target checks actual PCM, state, artwork decode and render; not proof of host pixel parity. Host sidechain, MIDI and fullscreen require separate binding. No released binary modified.

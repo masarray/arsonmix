@@ -255,6 +255,12 @@ jobs:
               "$RUNNER_TEMP/harmony-v2-$test"
             done
           fi
+      - name: Dynamic EQ isolated portable core (no JUCE)
+        shell: bash
+        run: |
+          set -euo pipefail
+          g++ -std=c++20 -O2 -Wall -Wextra -Werror -fno-fast-math tests/dynamic_eq_core_test.cpp -o "$RUNNER_TEMP/dynamic-eq-core"
+          "$RUNNER_TEMP/dynamic-eq-core"
       # Portable ChannelId PCM routing MUST be checked in under a minute,
       # before allocating a Windows JUCE/MSVC runner (93-CTest suite).
       - name: Native ChannelId pre/post and fader PCM golden (Linux no JUCE)
