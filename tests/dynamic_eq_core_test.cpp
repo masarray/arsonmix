@@ -67,6 +67,10 @@ int main(){
     CHECK(std::abs(tone(c,1000.))<.001);
     CHECK(c.snapshot().bands[0].settings.dynamicsEnabled);
     l=dl;r=dr;c.processStereo(l.data(),r.data(),l.size());CHECK(l==dl&&r==dr);
+    // Positive range is expansion/boost, not a sign-inverted cut.
+    CHECK(c.prepare(48000.));b={};b.enabled=true;b.dynamicsEnabled=true;
+    b.range=9.;b.threshold=-30.;
+    apply(c,0,b);CHECK(tone(c,1000.,.3)>8.5);
     // Shelf asymptotes and center; cut/notch response.
     for(auto shape:{Shape::lowShelf,Shape::highShelf,Shape::highPass,Shape::lowPass,Shape::notch}){
         CHECK(c.prepare(48000.));b={};b.enabled=true;b.shape=shape;b.frequency=1000.;b.q=.70710678;b.gain=6.;
@@ -109,6 +113,23 @@ int main(){
             for(float v:r)CHECK(std::isfinite(v));
         }
     }
+    // Deliberately pathological coincident 24-band boost, up to +864 dB
+    // theoretical center gain. No nonfinite PCM or cross-channel contamination.
+    CHECK(c.prepare(48000.));b={};b.enabled=true;b.dynamicsEnabled=true;
+    b.gain=18.;b.range=18.;b.threshold=-60.;b.attackMs=1.;
+    for(std::size_t j=0;j<bandCount;++j)apply(c,j,b);
+    for(unsigned block=0;block<192;++block){
+        for(std::size_t j=0;j<l.size();++j){
+            l[j]=static_cast<float>(.3*std::sin(2.*pi*1000.*(block*l.size()+j)/48000.));
+            r[j]=0.;
+        }
+        audit=true;c.processStereo(l.data(),r.data(),l.size());audit=false;
+        for(float v:l)CHECK(std::isfinite(v)&&std::abs(v)<=1.e6f);
+        for(float v:r)CHECK(v==0.f);
+    }
+    c.setFxEnabled(false);
+    l.fill(0);r.fill(0);c.processStereo(l.data(),r.data(),l.size());
+    l=dl;r=dr;c.processStereo(l.data(),r.data(),l.size());CHECK(l==dl&&r==dr);
     Session s;CHECK(s.prepare(48000.));s.setTelemetryEnabled(true);
     b={};b.enabled=true;b.gain=3.;
     for(unsigned j=0;j<100;++j){b.gain=3.+j*.01;CHECK(s.submitBand(0,b));}

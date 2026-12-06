@@ -24,7 +24,7 @@ public:
         // Stopped/unpublished lifecycle only.
         if(!core_.prepare(rate))return false;
         rate_=rate;pending_={};dirty_={};globalDirty_=false;
-        revision_=0;accepted_={};fxRevision_=0;elapsed_=0;
+        revision_=0;accepted_={};fxRevision_=0;elapsed_=0;cursor_=0;
         Command c;while(commands_.pop(c)){}
         Readback r;while(readbacks_.pop(r)){}
         return true;

@@ -93,16 +93,27 @@ struct WetRamp {
         if(v==target)return;
         target=v;left=n;step=(target-value)/n;
     }
-    void advance() noexcept {
-        if(left){if(--left)value+=step;else value=target;}
+    void advanceBy(std::size_t n) noexcept {
+        if(!left)return;
+        if(n>=left){left=0;value=target;return;}
+        left-=static_cast<unsigned>(n);
+        value=target-step*left;
     }
+    void advance() noexcept {advanceBy(1);}
 };
 inline double follow(double current,double target,double factor) noexcept {
     const double next=target+factor*(current-target);
     return std::abs(next-target)<1.e-8?target:next;
 }
+// Numerical containment, not an audio limiter: +/-120 dBFS is far
+// beyond valid operational headroom. Prevent adversarial cascades from
+// overflowing PCM float or contaminating downstream processors.
+inline constexpr double numericalCeiling=1.e6;
 inline double clean(float v) noexcept {
-    return std::isfinite(v)?std::clamp(static_cast<double>(v),-1.e6,1.e6):0.;
+    return std::isfinite(v)?std::clamp(static_cast<double>(v),-numericalCeiling,numericalCeiling):0.;
+}
+inline float output(double v) noexcept {
+    return std::isfinite(v)?static_cast<float>(std::clamp(v,-numericalCeiling,numericalCeiling)):0.f;
 }
 } // namespace detail
 
@@ -156,7 +167,9 @@ public:
         const auto bit=std::uint32_t{1}<<p.index_;
         auto& s=slots_[p.index_];
         const bool dormant=(active_&bit)==0;
+        const bool detectorChanged=s.settings.detector!=p.settings_.detector;
         s.settings=p.settings_;s.targetG=p.g_;s.targetK=p.k_;
+        if(detectorChanged){s.detL={};s.detR={};s.powerL=s.powerR=0.;}
         s.attack=p.attack_;s.release=p.release_;
         if(dormant&&s.settings.enabled) {
             s.g=s.targetG;s.k=s.targetK;s.base=s.settings.gain;s.dyn=0.;
@@ -184,20 +197,21 @@ public:
         if(!left||!right||left==right||rate_==0.)return;
         externalAvailable_=sideL&&sideR;
         if(!active_){
-            for(std::size_t i=0;i<frames&&fx_.left;++i)fx_.advance();
-            phase_=static_cast<unsigned>((phase_+frames%quantum)%quantum);
+            fx_.advanceBy(frames);
+            advancePhase(frames);
+            return;
+        }
+        if(fx_.value==0.&&fx_.target==0.){
+            advanceBypassed(frames);
             return;
         }
         for(std::size_t i=0;i<frames;++i) {
             fx_.advance();
             if(fx_.value==0.&&fx_.target==0.) {
-                // Still finish individual bypass transitions while global off.
-                auto mask=active_;
-                while(mask){const auto j=std::countr_zero(mask);mask&=mask-1;
-                    auto& s=slots_[j];s.wet.advance();
-                    if(s.wet.value==0.&&s.wet.target==0.)active_&=~(std::uint32_t{1}<<j);
-                }
-                phase_=(phase_+1)%quantum;continue;
+                // The remaining dry samples stay bit-exact. Finish bypass
+                // transitions once for the remainder, not once per sample.
+                advanceBypassed(frames-i);
+                return;
             }
             const double dryL=detail::clean(left[i]),dryR=detail::clean(right[i]);
             const double extL=externalAvailable_?detail::clean(sideL[i]):0.;
@@ -225,8 +239,21 @@ public:
                     s.dyn=s.powerL=s.powerR=0.;
                 }
             }
-            left[i]=static_cast<float>(dryL+fx_.value*(l-dryL));
-            right[i]=static_cast<float>(dryR+fx_.value*(r-dryR));
+            // A nonfinite internal state is exceptional. Recover only the
+            // affected channel, outside the ordinary filter inner loop.
+            if(!std::isfinite(l)||!std::isfinite(r)){
+                const bool badL=!std::isfinite(l),badR=!std::isfinite(r);
+                auto recover=active_;
+                while(recover){const auto j=std::countr_zero(recover);recover&=recover-1;
+                    auto& s=slots_[j];
+                    if(badL){s.audioL={};s.detL={};s.powerL=0.;}
+                    if(badR){s.audioR={};s.detR={};s.powerR=0.;}
+                }
+                if(badL)l=dryL;
+                if(badR)r=dryR;
+            }
+            left[i]=detail::output(dryL+fx_.value*(l-dryL));
+            right[i]=detail::output(dryR+fx_.value*(r-dryR));
             phase_=(phase_+1)%quantum;
         }
     }
@@ -248,6 +275,19 @@ private:
         detail::Kernel audio{},det{};
         detail::History audioL{},audioR{},detL{},detR{};
     };
+    void advancePhase(std::size_t frames) noexcept {
+        phase_=static_cast<unsigned>((phase_+frames%quantum)%quantum);
+    }
+    void advanceBypassed(std::size_t frames) noexcept {
+        auto mask=active_;
+        while(mask){const auto j=std::countr_zero(mask);mask&=mask-1;
+            auto& s=slots_[j];s.wet.advanceBy(frames);
+            if(s.wet.value==0.&&s.wet.target==0.){
+                active_&=~(std::uint32_t{1}<<j);s.dyn=s.powerL=s.powerR=0.;
+            }
+        }
+        advancePhase(frames);
+    }
     // A=10^(gain/40). Bounded table shared by all bands in the instance.
     double factor(double db) const noexcept {
         const double x=(std::clamp(db,-36.,36.)+36.)*20.;
