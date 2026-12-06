@@ -284,3 +284,26 @@ these proxies are not a listening score. Run locally with
 an unavailable corpus is not an acoustic PASS. Listen to the actual WAVs
 and render the same dry source through licensed Waves before asserting
 perceptual parity. Preserve approved Figma V3.4 and WebView mixer.
+
+
+## Natural reconstruction comparison (2026-12-07)
+
+Do not replace the realtime core on unverified spectral intuition. Compare the
+same dry source, gain, pitch setting and causal detector trajectory with a
+centered, adaptive source-epoch TD-PSOLA reference (pitch-only). The offline
+comparator is not the proprietary Waves algorithm, has future-sample support
+and may preserve dry voice during tracker misses. Coverage is reported, not
+hidden. No runtime DSP, editor, state, memory or callback change.
+
+The previous audition failed because Python selected an unsupported SciPy
+source build; its advisory step obscured the failure. Use Python 3.12 and
+binary wheels only, with a non-advisory scoped audition. Measure active
+RMS ratio, five-band energy, derivative p99 and pitch coverage/errors.
+The pitch oracle's limited range makes octave extremes descriptive only.
+The dry fixture hash is recorded; local licensed Waves renders can be
+imported with --waves-dir (same stem, pitch/formant, mono 48 kHz, exact
+sample count, no post-normalization). Direct perceptual admission still
+requires same-input listening and realtime validation. References:
+https://praat.org/manual/overlap-add.html and
+https://speechprocessingbook.aalto.fi/representations/pitch-synchoronous-overlap-add-psola/
+and https://www.waves.com/plugins/vocal-bender.

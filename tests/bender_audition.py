@@ -12,14 +12,15 @@ import numpy as np
 from scipy import signal
 from scipy.io import wavfile
 from bender_m1c_diagnostics import PROBE, FS, pitch_oracle, envelope_correlation
+from bender_psola_lab import render as psola_render, self_test as psola_self_test
 
-BASE = "a37c8fe721e22491585e22de187c77ef3d1cd88b"
+BASE = "91c827f4940fd372d30ad38c306b19999add8ccb"
 CORPUS = "9388a431e40ecb121018997686bff570967d84b0"
 CLIPS = {
     "1089-134691-0001.wav": "cf4e5fa075c2d58b2babe8c8f9c6972772a734ee",
     "121-121726-0010.wav": "00ea5a5e45c2f295a29692df5b9b054f011e0eaf",
 }
-SETTINGS = [(0, 0), (7, 0), (-7, 0), (0, 7), (0, -7), (7, 4), (-7, -4), (12, 12), (-12, -12)]
+SETTINGS = [(0, 0), (7, 0), (-7, 0), (12, 0), (-12, 0), (0, 7), (0, -7), (7, 4), (-7, -4), (12, 12), (-12, -12)]
 ROOT = Path(__file__).resolve().parents[1]
 
 def download(url, limit):
@@ -41,14 +42,31 @@ def metrics(x, y, pitch):
                 median_cents=float(np.median(abs(err))) if err.size else None,
                 p95_cents=float(np.percentile(abs(err), 95)) if err.size else None,
                 rms=float(np.sqrt(np.mean(y*y))), peak=float(np.max(abs(y))),
-                envelope_corr=envelope_correlation(x, y))
+                envelope_corr=[float(v) if np.isfinite(v) else None for v in envelope_correlation(x,y)],
+                active_rms_ratio=active_rms_ratio(x,y),
+                band_energy_db=band_energy(y),
+                derivative_p99=float(np.percentile(abs(np.diff(y)),99)))
+
+def active_rms_ratio(x,y):
+    n=len(x)//480*480
+    a,b=[np.sqrt(np.mean(z[:n].reshape(-1,480)**2,axis=1)) for z in (x,y)]
+    active=a>max(.001,.05*float(a.max()))
+    return float(np.median(b[active]/a[active])) if active.any() else None
+
+def band_energy(y):
+    f,p=signal.welch(y,FS,nperseg=2048)
+    total=max(float(p.sum()),1e-20)
+    return [float(10*np.log10(max(float(p[(f>=lo)&(f<hi)].sum())/total,1e-12)))
+            for lo,hi in [(0,300),(300,1000),(1000,3000),(3000,8000),(8000,24000)]]
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--baseline-dir", type=Path, help="Local exact baseline Core.h directory; default pinned GitHub source")
     parser.add_argument("--input", type=Path, action="append", help="Local mono WAV(s), e.g. own singing or speech; default public speech fixtures")
+    parser.add_argument("--waves-dir", type=Path, help="Optional local licensed reference WAVs: <stem>-waves-P+7-F+0.wav etc, exact dry input, 48 kHz mono; no normalization")
     args = parser.parse_args()
+    psola_self_test(FS)
     args.out.mkdir(parents=True, exist_ok=True)
     sha = subprocess.check_output(["git", "-C", str(ROOT), "rev-parse", "HEAD"], text=True).strip()
     report = {"source_commit": sha, "baseline_commit": BASE if not args.baseline_dir else None, "rows": []}
@@ -89,12 +107,16 @@ def main():
             x.tofile(raw)
             stem = "%02d-%s" % (index, path.stem)
             wavfile.write(args.out / (stem + "-dry.wav"), FS, x)
+            trace=None
+            report.setdefault("inputs",[]).append(dict(clip=stem,sha256=hashlib.sha256(x.tobytes()).hexdigest(),band_energy_db=band_energy(x)))
             for pitch, formant in SETTINGS:
                 for label, exe in exes.items():
                     result = work / "out.raw"
                     subprocess.run([str(exe), str(raw), str(result), str(pitch), str(formant)], check=True, stdout=subprocess.DEVNULL)
                     rows = np.fromfile(result, dtype="<f4").reshape(-1, 2)
                     y = rows[:, 0]
+                    if label=="after" and pitch==formant==0:
+                        trace=rows[:,1].copy()
                     if len(y) != len(x) or not np.isfinite(y).all():
                         raise ValueError("Invalid render")
                     if pitch == formant == 0 and not np.array_equal(x, y):
@@ -103,13 +125,41 @@ def main():
                     row = dict(clip=stem, pitch=pitch, formant=formant, version=label, **metrics(x, y, pitch))
                     report["rows"].append(row)
                     print(json.dumps(row, allow_nan=False), flush=True)
+                if formant==0 and pitch!=0:
+                    if trace is None:
+                        raise RuntimeError("Neutral detector trace unavailable")
+                    y,coverage=psola_render(x,trace,pitch,FS)
+                    wavfile.write(args.out/("%s-psola-P%+d-F%+d.wav"%(stem,pitch,formant)),FS,y)
+                    row=dict(clip=stem,pitch=pitch,formant=formant,version="psola",**coverage,**metrics(x,y,pitch))
+                    report["rows"].append(row)
+                    print(json.dumps(row,allow_nan=False),flush=True)
+                if args.waves_dir:
+                    ref=args.waves_dir/("%s-waves-P%+d-F%+d.wav"%(stem,pitch,formant))
+                    if not ref.is_file():
+                        raise FileNotFoundError(ref)
+                    sr,y=wavfile.read(ref)
+                    if sr!=FS or y.ndim!=1 or len(y)!=len(x):
+                        raise ValueError("Reference must be exact-length mono 48 kHz: "+str(ref))
+                    if y.dtype.kind=="i":
+                        y=y.astype(np.float64)/max(abs(np.iinfo(y.dtype).min),np.iinfo(y.dtype).max)
+                    elif y.dtype.kind=="u":
+                        y=(y.astype(np.float64)-128)/128
+                    elif y.dtype.kind!="f":
+                        raise ValueError("Unsupported reference PCM")
+                    if not np.isfinite(y).all():
+                        raise ValueError("Invalid reference")
+                    row=dict(clip=stem,pitch=pitch,formant=formant,version="waves",file_sha256=hashlib.sha256(ref.read_bytes()).hexdigest(),**metrics(x,y,pitch))
+                    report["rows"].append(row)
+                    print(json.dumps(row,allow_nan=False),flush=True)
     (args.out / "metrics.json").write_text(json.dumps(report, indent=2, allow_nan=False), encoding="utf-8")
     (args.out / "README.txt").write_text(
         "FLUX isolated source A/B, 48 kHz mono float WAV. Same input gain for all renders.\n"
         "Before = pinned prior FLUX, after = exact source_commit in metrics.json.\n"
         "Public fixtures: LibriSpeech, Vassil Panayotov et al., https://www.openslr.org/12/ (CC BY 4.0, https://creativecommons.org/licenses/by/4.0/).\n"
         "Retrieved ground-truth excerpts from Stability-AI/stable-codec-demo at " + CORPUS + ". Resampled, gain adjusted and transformed for comparison.\n"
-        "No Waves render supplied. These are not perceptual parity or live-host evidence.\n"
+        "PSOLA is offline, pitch-only, and uses the same causal detector trace; no zero-latency claim.\n"
+        "Pitch oracle is limited to about 60-667 Hz; octave extremes are descriptive, not admission gates.\n"
+        "Licensed Waves renders are optional local inputs; see metrics.json. These metrics are not perceptual parity or live-host evidence.\n"
         "For a direct reference audition, process the dry WAV in licensed Waves Vocal Bender at the named pitch/formant, Mix 100%, modulation/Flatten off; render without normalization.\n",
         encoding="utf-8")
 

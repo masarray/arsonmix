@@ -6,6 +6,7 @@ on:
       - 'tests/bender_m1_test.cpp'
       - 'tests/bender_native_core_test.cpp'
       - 'tests/bender_audition.py'
+      - 'tests/bender_psola_lab.py'
       - 'tests/bender_m1c_diagnostics.py'
       - '.github/workflows/bender-acoustic.yml'
   workflow_dispatch:
@@ -28,12 +29,15 @@ jobs:
         run: /tmp/bender_m1
       - name: Canonical native state and render contracts
         run: /tmp/bender_native
-      - name: Real speech A/B render (advisory; no licensed reference)
+      - name: Real speech A/B and offline TD-PSOLA (no licensed reference)
         id: audition
-        continue-on-error: true
+        env:
+          OPENBLAS_NUM_THREADS: '1'
+          OMP_NUM_THREADS: '1'
         run: |
-          python -c "import numpy, scipy" || python -m pip install --disable-pip-version-check numpy==2.2.6 scipy==1.15.3
-          python tests/bender_audition.py --out /tmp/flux-audition
+          python3.12 -m venv /tmp/flux-venv
+          /tmp/flux-venv/bin/python -m pip install --disable-pip-version-check --only-binary=:all: numpy==2.2.6 scipy==1.15.3
+          /tmp/flux-venv/bin/python tests/bender_audition.py --out /tmp/flux-audition
       - name: Upload exact-source listening pack
         if: steps.audition.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

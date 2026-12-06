@@ -1,5 +1,5 @@
 {
-  "design": "https://www.figma.com/design/XpndIYUiNu8O58r7e5i4PQ?node-id=41-1213",
+  "design": "https://www.figma.com/design/XpndIYUiNu8O58r7e5i4PQ?node-id=58-2290",
   "logical": [
     1040,
     560
@@ -44,5 +44,6 @@
       "source": "isolated Figma component PNG export at 3x, original exceeded transfer limit",
       "blob": "076a3c013b58074ea2560ab8588f1786e9558a9a"
     }
-  ]
+  ],
+  "previousDesign": "https://www.figma.com/design/XpndIYUiNu8O58r7e5i4PQ?node-id=41-1213"
 }

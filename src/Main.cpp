@@ -18119,6 +18119,56 @@ private:
             if (updaterProbeMode_)
             {
                 diagnostics_.record ("UPDATER_GUI_PROBE", "Native bridge ready; device and session intentionally untouched");
+#if defined(ARMIX_MULTIBAND_FIELD_SMOKE)
+                // Private CI probe only: exercise the exact embedded WebView
+                // picker after the REAL native arMixCatalog publication. No
+                // hard-coded fallback entry, no device/session or insert.
+                if(juce::SystemStats::getEnvironmentVariable("ARSONMIX_MULTIBAND_PICKER_PROBE",{})=="1"){
+                    emitCatalog();
+                    const auto script=R"ARMIX_PICKER_JS(
+                        (() => {
+                            const scope=window.__ARMIX_NATIVE_SCOPE__;
+                            const t=scope?.tracks?.find(row=>row.fx?.includes('None'));
+                            if(!t||!scope.openFastPicker)return 'MULTIBAND_PICKER_NO_EMPTY_TRACK';
+                            scope.openFastPicker(t,t.fx.indexOf('None'));
+                            try {
+                                const picker=document.getElementById('fastPicker');
+                                const root=document.getElementById('fastResults');
+                                const search=document.getElementById('fastSearch');
+                                if(!picker||picker.hidden||!root||!search)return 'MULTIBAND_PICKER_NOT_OPEN';
+                                for(const query of ['mult','multiband dynamics','dynamics']){
+                                    search.value=query;
+                                    search.dispatchEvent(new Event('input',{bubbles:true}));
+                                    const matches=root.querySelectorAll('[data-fast-id="armix.builtin.multiband-dynamics.v1"]');
+                                    const headings=[...root.querySelectorAll('.fast-fx-category')];
+                                    const item=matches[0];
+                                    if(matches.length!==1||!item||!item.textContent.includes('Multiband Dynamics')||
+                                       !item.textContent.includes('Native')||item.getBoundingClientRect().width<=0||
+                                       headings[0]?.textContent.trim()!=='BUILT-IN FX'||
+                                       headings[1]?.textContent.trim()!=='VST3 PLUGINS'||
+                                       !(headings[0].compareDocumentPosition(item)&Node.DOCUMENT_POSITION_FOLLOWING)||
+                                       !(item.compareDocumentPosition(headings[1])&Node.DOCUMENT_POSITION_FOLLOWING))
+                                        return 'MULTIBAND_PICKER_MISSING:'+query;
+                                }
+                                return 'MULTIBAND_PICKER_PASS';
+                            } finally {scope.closeNativePicker();}
+                        })()
+                    )ARMIX_PICKER_JS";
+                    browser_.evaluateJavascript(script,[safe=juce::Component::SafePointer<ConsoleWindow>(this)](juce::WebBrowserComponent::EvaluationResult result){
+                        if(!safe)return;
+                        const auto* value=result.getResult();
+                        const auto receipt=value?value->toString():juce::String("MULTIBAND_PICKER_JS_ERROR");
+                        const auto probe=juce::SystemStats::getEnvironmentVariable("ARSONMIX_UPDATE_PROBE",{});
+                        const auto local=juce::SystemStats::getEnvironmentVariable("LOCALAPPDATA",{});
+                        const auto dir=juce::File(local).getChildFile("ArSonMix").getChildFile("Updates").getChildFile("health");
+                        const bool ok=receipt=="MULTIBAND_PICKER_PASS"&&local.isNotEmpty()&&dir.createDirectory().wasOk()&&
+                            dir.getChildFile(probe+".multiband-picker").replaceWithText(receipt+" "+ARMIX_BUILD_SOURCE_SHA);
+                        safe->diagnostics_.record("MULTIBAND_PICKER_PROBE",receipt);
+                        if(safe->onStartupStage_)safe->onStartupStage_(ok?2:3);
+                    });
+                    return;
+                }
+#endif
                 if (onStartupStage_) onStartupStage_ (2);
                 return;
             }
@@ -18777,7 +18827,10 @@ public:
         if(commandLine.trim()=="--multiband-v41-smoke" &&
            juce::SystemStats::getEnvironmentVariable("FIELD_PREVIEW",{})=="true"){
             const auto output=juce::File::getCurrentWorkingDirectory().getChildFile("multiband-qualification");
-            setApplicationReturnValue(armix::builtin_fx::multiband::qualification::run(output,ARMIX_BUILD_SOURCE_SHA));
+            const auto* entry=armix::builtin_fx::findNativeBuiltInFx(armix::builtin_fx::MultibandProcessor::catalogIdentity);
+            auto owner=entry&&entry->showInPicker&&juce::String(entry->name)=="Multiband Dynamics"&&juce::String(entry->category)=="Dynamics"
+                ?entry->prepare(48000.,128,nullptr,0):nullptr;
+            setApplicationReturnValue(armix::builtin_fx::multiband::qualification::run(output,ARMIX_BUILD_SOURCE_SHA,std::move(owner)));
             quit();return;
         }
 #endif
