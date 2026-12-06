@@ -223,6 +223,29 @@ int runBankProbe(int argc,char** argv){
             juce::FileOutputStream stream(file);check(stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(raster,stream),"named preset raster saved");
         }
     }
+    {
+        NativeAudioIoPanel panel;panel.setSize(600,380);panel.setVisible(true);
+        const auto inventory=juce::JSON::parse(R"JSON({"driverReadbackStale":false,"active":{"driverReadbackStale":false,"open":true,"deviceGeneration":4,"backend":"ASIO","captureDevice":"A","playbackDevice":"A","rate":48000,"buffer":128,"enabledInputs":[0],"enabledOutputs":[0,1]},"types":[{"name":"ASIO","separate":false,"inputs":["A"],"outputs":["A"]}]})JSON");
+        panel.acceptInventory(inventory);
+        check(panel.verifiedDeviceLabel()=="Last verified: ASIO / A","Audio I/O shows only accepted driver readback");
+        juce::Button* applyButton=nullptr;juce::Button* closeButton=nullptr;
+        for(auto* child:panel.getChildren())if(auto* b=dynamic_cast<juce::Button*>(child)){
+            if(b->getButtonText()=="Apply")applyButton=b;
+            if(dynamic_cast<armix::ui::FloatingCloseButton*>(b)!=nullptr)closeButton=b;
+        }
+        check(applyButton&&closeButton,"Audio I/O actions present");
+        juce::var sent;panel.onApply=[&](auto v){sent=std::move(v);};
+        applyButton->onClick();
+        check(panel.busy()&&sent.getProperty("expectedDeviceGeneration",{})==juce::var(4),"Audio I/O keeps canonical request lease");
+        check(!applyButton->isEnabled()&&closeButton->isEnabled(),"Pending apply is single-flight but never traps operator");
+        closeButton->onClick();check(!panel.isVisible()&&panel.busy(),"Closing panel does not cancel device request");
+        auto ack=juce::JSON::parse(R"JSON({"requestId":"foreign","ok":false,"state":"REJECTED","error":"Invalid endpoint","active":{"driverReadbackStale":true,"open":true,"backend":"OTHER","playbackDevice":"Unverified"}})JSON");
+        check(!panel.acceptAck(ack)&&panel.busy(),"Foreign device reply cannot update hidden panel");
+        ack.getDynamicObject()->setProperty("requestId",sent.getProperty("requestId",{}));
+        check(panel.acceptAck(ack)&&!panel.busy()&&panel.verifiedDeviceLabel()=="Last verified: ASIO / A","Rejected stale readback cannot replace verified device");
+        panel.open();
+        check(panel.createComponentSnapshot(panel.getLocalBounds(),true,1.f).isValid(),"Native Audio I/O paints after reopening");
+    }
     const auto snapshot=juce::JSON::parse(R"JSON({"schemaVersion":6,"workspaceGeneration":"4","globalFxBypassed":false,"device":{"epoch":"91"},"graph":{"revision":"25","rosterRevision":"9","mainChannelId":"18446744073709551615","capabilities":{"callbackOwnsChannelIds":true,"supportedOps":["SET_FADER","SET_MUTE","SET_SOLO","SET_PAN","SET_INPUT_GAIN","SET_WIRE_GAIN","APPLY_WIRE_TRANSACTION","SET_SEND_ENABLED","LOAD_INSERT","MOVE_INSERT","REMOVE_INSERT"]},"channels":[{"id":"9007199254740993","name":"Host","role":"INPUT","processingFormat":"MONO","primaryOutId":"18446744073709551615","source":{"label":"Input 1"},"controls":{"faderDb":0,"pan":0,"mute":false,"solo":false,"inputGainDb":0},"fxRackBypassed":false,"inserts":[{"name":"Parametric EQ","id":"exact-test-lease","catalogId":"armix.eq","bypassed":false}]},{"id":"12","name":"Music","role":"INPUT","processingFormat":"STEREO","primaryOutId":"18446744073709551615","controls":{"faderDb":-6,"pan":0,"mute":false,"solo":false},"fxRackBypassed":false,"inserts":[]},{"id":"18446744073709551615","name":"Master","role":"MAIN","processingFormat":"STEREO","controls":{"faderDb":0,"pan":0,"mute":false,"solo":false},"fxRackBypassed":false,"inserts":[]}],"edges":[{"edgeId":"9223372036854775808","from":"9007199254740993","to":"12","gainLinear":1,"enabled":true,"sendEnabled":true,"tap":"POST_FADER","primaryOutput":false}]},"telemetry":{"channelMeterGraphRevision":"25","channelMeterRmsPeak":{"9007199254740993":{"peakL":0.5,"peakR":0.5}}}})JSON");
     auto p=MixerProjection::read(snapshot);check(p.has_value(),"canonical fixture");
     {

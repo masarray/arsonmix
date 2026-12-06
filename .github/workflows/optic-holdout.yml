@@ -1,0 +1,62 @@
+name: OPTIC M2y.4 independent holdout
+on:
+  pull_request:
+    paths:
+      - 'scripts/optic_m2y4_holdout.py'
+      - 'scripts/optic_holdout_listening.html'
+      - '.github/workflows/optic-holdout.yml'
+permissions:
+  contents: read
+jobs:
+  frozen-holdout:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 7d5c0ef6344a108f17bec65628755b33328e887a
+          path: optic-frozen
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: b6d44158f96220c5517a6578c85c48105b888f97
+          path: optic-m2x-reference
+          persist-credentials: false
+      - name: Build frozen renderers only
+        run: |
+          test "$(git -C optic-frozen rev-parse HEAD)" = "7d5c0ef6344a108f17bec65628755b33328e887a"
+          test "$(git -C optic-m2x-reference rev-parse HEAD)" = "b6d44158f96220c5517a6578c85c48105b888f97"
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror optic-frozen/tools/optic/render_m2.cpp -o /tmp/optic-candidate
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror optic-m2x-reference/tools/optic/render_m2.cpp -o /tmp/optic-reference
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror optic-frozen/tools/optic/analyze_m2_pcm.cpp -o /tmp/optic-pcm
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+          ffmpeg -version
+      - name: Independent source-paired admission
+        run: python3 scripts/optic_m2y4_holdout.py /tmp/optic-candidate /tmp/optic-reference /tmp/optic-pcm "$RUNNER_TEMP/optic-holdout" "7d5c0ef6344a108f17bec65628755b33328e887a"
+      - name: Check completed listening package
+        id: listening
+        if: always() && !cancelled()
+        run: |
+          if test -f "$RUNNER_TEMP/optic-holdout/listening/index.html"; then echo 'complete=true' >> "$GITHUB_OUTPUT"; fi
+      - name: Publish blinded listening stimuli (no key)
+        if: always() && steps.listening.outputs.complete == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: optic-m2y4-blind-listening
+          path: ${{ runner.temp }}/optic-holdout/listening/
+          if-no-files-found: error
+          retention-days: 30
+      - name: Publish separate evaluator evidence and key
+        if: always() && !cancelled()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: optic-m2y4-evidence
+          path: ${{ runner.temp }}/optic-holdout/evidence/
+          if-no-files-found: warn
+          retention-days: 30

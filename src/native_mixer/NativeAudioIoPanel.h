@@ -46,13 +46,16 @@ inline juce::var nativeDeviceRequest(const juce::var& inventory,const juce::Stri
     request->setProperty("expectedDeviceGeneration",gen);request->setProperty("config",juce::var(config.release()));
     return juce::var(request.release());
 }
+// Device inventory can become stale independently of the accepted route.
+// Figma 72:4739 keeps the last verified device, pending request and
+// transaction outcome visually separate. No state here admits PCM.
 class NativeAudioIoPanel final:public juce::Component{
 public:
     NativeAudioIoPanel(){
         setOpaque(true);setLookAndFeel(&look);
         addChildComponent(named);panelSilicone(presetTab);addAndMakeVisible(presetTab);presetTab.setColour(juce::TextButton::buttonColourId,juce::Colour(0xff334249));presetTab.onClick=[this]{if(!busy())setPresetMode(!presetMode);};
         named.dispatch=[this](juce::var q){if(onApply)onApply(std::move(q));};
-        named.onBusyChanged=[this]{presetTab.setEnabled(!busy());if(presetMode)close.setEnabled(!busy());};
+        named.onBusyChanged=[this]{presetTab.setEnabled(!busy());};
         for(auto* c:{&backend,&capture,&playback,&rate,&buffer}){
             addAndMakeVisible(*c);
             c->setColour(juce::ComboBox::backgroundColourId,juce::Colour(0xff182329));
@@ -68,14 +71,14 @@ public:
         capture.onChange=[this]{if(!separate)select(playback,capture.getText());formats();};
         playback.onChange=[this]{if(!separate)select(capture,playback.getText());formats();};
         refresh.onClick=[this]{if(!busy()&&onInventory)onInventory();};
-        close.onClick=[this]{if(!busy())setVisible(false);};
+        close.onClick=[this]{setVisible(false);};
         apply.onClick=[this]{
             if(busy()||!onApply)return;
             const auto id="native-io-"+juce::Uuid().toDashedString();
             const auto request=nativeDeviceRequest(inventory,backend.getText(),captureName(),playback.getText(),
                 rate.getText().getDoubleValue(),buffer.getText().getIntValue(),id);
             if(!request.isObject()){message="Refresh inventory and select an available endpoint.";repaint();return;}
-            pending=id;message="Applying device configuration...";sync();repaint();onApply(request);
+            pending=id;message="Applying device configuration. You can keep using the mixer.";sync();repaint();onApply(request);
         };
     }
     ~NativeAudioIoPanel()override{setLookAndFeel(nullptr);}
@@ -89,6 +92,7 @@ public:
     void acceptInventory(const juce::var& value){
         if(busy())return;
         named.acceptInventory(value);inventory=value;const auto active=value.getProperty("active",{}),types=value.getProperty("types",{});
+        if(value.getProperty("driverReadbackStale",{})==juce::var(false))updateAcceptedDevice(active);
         juce::StringArray names;
         if(auto* rows=types.getArray())for(const auto& row:*rows)names.addIfNotAlreadyThere(row.getProperty("name",{}).toString());
         fill(backend,names,active.getProperty("backend",{}).toString());endpoints(true);
@@ -101,21 +105,23 @@ public:
         pending.clear();
         const auto active=ack.getProperty("active",{});const auto error=ack.getProperty("error",{}).toString();
         message=ack.getProperty("state",{}).toString()+(error.isNotEmpty()?" - "+error:juce::String{});
-        if(active.isObject())installed=active.getProperty("backend",{}).toString()+" / "+
-            active.getProperty("playbackDevice",{}).toString()+" / "+active.getProperty("rate",{}).toString()+" Hz / "+
-            active.getProperty("buffer",{}).toString()+" samples";
+        updateAcceptedDevice(active);
+        rejected=ack.getProperty("ok",{})!=juce::var(true);
+        completed=true;
         inventory=juce::var{};sync();repaint();return true;
     }
     void resized()override{
         auto a=getLocalBounds().reduced(14);auto header=a.removeFromTop(35);
         close.setBounds(header.removeFromRight(24).withSizeKeepingCentre(24,24));header.removeFromRight(8);presetTab.setBounds(header.removeFromRight(150).reduced(2,3));
         if(presetMode){a.removeFromBottom(34);named.setBounds(a);return;}
-        for(auto* c:{&backend,&capture,&playback,&rate,&buffer}){
-            auto row=a.removeFromTop(34);row.removeFromLeft(110);c->setBounds(row.reduced(0,3));
-        }
         auto b=a.removeFromBottom(34);
         apply.setBounds(b.removeFromRight(108).reduced(2));
         refresh.setBounds(b.removeFromRight(100).reduced(2));
+        a.removeFromTop(28);
+        const auto rowHeight=juce::jlimit(22,34,(a.getHeight()-42)/5);
+        for(auto* c:{&backend,&capture,&playback,&rate,&buffer}){
+            auto row=a.removeFromTop(rowHeight);row.removeFromLeft(110);c->setBounds(row.reduced(0,3));
+        }
     }
     void paint(juce::Graphics& g)override{
         g.fillAll(juce::Colour(0xff303539));
@@ -124,12 +130,19 @@ public:
         g.setColour(juce::Colour(0xffe2e9eb));g.setFont(juce::FontOptions(15.f,juce::Font::bold));
         g.drawText(presetMode?"AUDIO I/O / NAMED PRESETS":"AUDIO I/O / DEVICE SETUP",a.removeFromTop(35).withTrimmedRight(182),juce::Justification::centredLeft,true);
         if(presetMode)return;
+        a.removeFromBottom(34);
+        auto status=a.removeFromTop(28);
+        const auto applyStatus=pending.isNotEmpty()?juce::String("Applying device..."):
+            completed?(rejected?juce::String("Not applied"):juce::String("Apply accepted")):juce::String("No change requested");
+        drawStatus(g,status.removeFromLeft(status.getWidth()*3/5),acceptedDevice,0xffafcfd0);
+        drawStatus(g,status,applyStatus,pending.isNotEmpty()||rejected?0xffe0bc84:0xffc9d8d9);
         g.setFont(juce::FontOptions(12.f));g.setColour(juce::Colour(0xffb5c2c9));
+        const auto rowHeight=juce::jlimit(22,34,(a.getHeight()-42)/5);
         for(const auto* label:{"Backend","Capture","Playback","Sample rate","Buffer"})
-            g.drawText(label,a.removeFromTop(34).removeFromLeft(106),juce::Justification::centredLeft);
-        g.setColour(juce::Colour(0xff9fd5db));g.drawFittedText(installed,a.removeFromTop(28),juce::Justification::centredLeft,2);
-        g.setColour(juce::Colour(0xffd7c39c));g.drawFittedText(message,a.removeFromTop(54),juce::Justification::centredLeft,3);
+            g.drawText(label,a.removeFromTop(rowHeight).removeFromLeft(106),juce::Justification::centredLeft);
+        g.setColour(juce::Colour(0xffd7c39c));g.drawFittedText(message,a.reduced(0,4),juce::Justification::centredLeft,3);
     }
+    const juce::String& verifiedDeviceLabel()const noexcept{return acceptedDevice;}
 private:
     NativePanelLook look;
     const HardwareArtwork* artwork=nullptr;
@@ -143,7 +156,25 @@ private:
     juce::ComboBox backend,capture,playback,rate,buffer;
     juce::TextButton refresh{"Refresh"},apply{"Apply"};
     armix::ui::FloatingCloseButton close{"Close Audio I/O"};
-    juce::var inventory;juce::String pending,message,installed;bool separate=false;
+    juce::var inventory;
+    juce::String pending,message,acceptedDevice{"Device not yet verified"};
+    bool separate=false,completed=false,rejected=false;
+    void updateAcceptedDevice(const juce::var& active){
+        if(!active.isObject()||active.getProperty("driverReadbackStale",{})!=juce::var(false))return;
+        const auto open=active.getProperty("open",{});
+        if(!open.isBool())return;
+        if(open==juce::var(false)){acceptedDevice="No open device (verified)";return;}
+        const auto backendName=active.getProperty("backend",{}).toString();
+        const auto playbackName=active.getProperty("playbackDevice",{}).toString();
+        if(backendName.isNotEmpty()&&playbackName.isNotEmpty())
+            acceptedDevice="Last verified: "+backendName+" / "+playbackName;
+    }
+    static void drawStatus(juce::Graphics& g,juce::Rectangle<int> bounds,const juce::String& label,juce::uint32 ink){
+        const auto slab=bounds.reduced(2,3);
+        NativePanelLook::lcd(g,slab.toFloat(),juce::Colour(0xff222d33),juce::Colour(0xff192127),juce::Colour(0xff495962));
+        g.setColour(juce::Colour(ink));g.setFont(juce::FontOptions(11.f));
+        g.drawFittedText(label,slab.reduced(8,0),juce::Justification::centredLeft,1,.80f);
+    }
     static void select(juce::ComboBox& box,const juce::String& name){
         for(int i=0;i<box.getNumItems();++i)if(box.getItemText(i)==name){box.setSelectedItemIndex(i,juce::dontSendNotification);return;}
         box.setSelectedItemIndex(box.getNumItems()?0:-1,juce::dontSendNotification);
@@ -183,14 +214,12 @@ private:
         }
         fill(rate,rs,same?active.getProperty("rate",{}).toString():"Auto");
         fill(buffer,bs,same?active.getProperty("buffer",{}).toString():"Auto");
-        installed=active.getProperty("open",{})==juce::var(true)?
-            "Installed: "+active.getProperty("backend",{}).toString()+" / "+active.getProperty("playbackDevice",{}).toString():"No open device";
         sync();
     }
     void sync(){
         const bool ready=!busy()&&inventory.isObject()&&inventory.getProperty("driverReadbackStale",true)==juce::var(false);
         for(auto* c:{&backend,&capture,&playback,&rate,&buffer})c->setEnabled(ready);
-        apply.setEnabled(ready&&playback.getText().isNotEmpty());refresh.setEnabled(!busy());close.setEnabled(!busy());
+        apply.setEnabled(ready&&playback.getText().isNotEmpty());refresh.setEnabled(!busy());presetTab.setEnabled(!busy());
     }
 };
 }

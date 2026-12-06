@@ -210,6 +210,27 @@ class PagesPublicOriginTest(unittest.TestCase):
             self.assertNotIn(rappson_flag, m9_on.group(1).split())
             self.assertNotIn(rappson, NATIVE_FX_GUIDES)
             identities.remove(rappson)
+        # OPTIC is private FIELD only. Exclusion is legal only when the
+        # actual guarded descriptor and release exclusion remain intact.
+        optic = "OpticProcessor::catalogIdentity"
+        optic_flag = "ARMIX_NATIVE_OPTIC_CANDIDATE"
+        if optic in identities and re.search(
+                r'option\(' + optic_flag + r'\s+"[^"]+"\s+OFF\)', cmake):
+            field_config = re.search(
+                r'if\("\$ENV\{FIELD_PREVIEW\}" STREQUAL "true"\)\s*\n'
+                r'\s*option\(ARMIX_NATIVE_OPTIC_CANDIDATE\s+"[^"]+"\s+ON\)'
+                r'.*?else\(\)\s*\n'
+                r'\s*option\(ARMIX_NATIVE_OPTIC_CANDIDATE\s+"[^"]+"\s+OFF\)\s*\nendif\(\)',
+                cmake, re.S)
+            self.assertIsNotNone(field_config)
+            self.assertIn("FIELD requires OPTIC native candidate", field_config.group(0))
+            self.assertIn("add_compile_definitions(ARMIX_NATIVE_OPTIC_CANDIDATE=1)", cmake)
+            self.assertRegex(cmake, r'if\(ARMIX_NATIVE_OPTIC_CANDIDATE AND \(ARMIX_RELEASE_TAG OR ARMIX_M9_BETA_QUALIFICATION OR ARMIX_M9_PRIVATE_RC\)\)\s*\n\s*message\(FATAL_ERROR')
+            entries = re.findall(r"#if defined\(ARMIX_NATIVE_OPTIC_CANDIDATE\)\s*\n(.*?)\n#endif", registry, re.S)
+            self.assertEqual([identity for block in entries for identity in
+                              re.findall(r"NativeBuiltInFx\{([\w:]+),", block)], [optic])
+            self.assertNotIn(optic, NATIVE_FX_GUIDES)
+            identities.remove(optic)
         self.assertEqual(identities, set(NATIVE_FX_GUIDES))
         self.assertEqual(len(FX_GUIDE_SLUGS), 14)
         for slug in FX_GUIDE_SLUGS:

@@ -143,8 +143,8 @@ public:
         addChildComponent(audioPanel);audioPanel.setArtwork(&native.artwork());
         audioIo.onClick=[this]{openAudioIo();};
         native.setOpenAudioIo([this]{openAudioIo();});
-        routing.onClick=[this]{if(nativeActive()&&!audioPanel.busy()){audioPanel.setVisible(false);native.openRouting();}};
-        logical.onClick=[this]{if(nativeActive()&&!audioPanel.busy()){audioPanel.setVisible(false);native.openLogical();}};
+        routing.onClick=[this]{if(nativeActive()){audioPanel.setVisible(false);native.openRouting();}};
+        logical.onClick=[this]{if(nativeActive()){audioPanel.setVisible(false);native.openLogical();}};
         routes.onClick=[this]{if(nativeActive())native.showWire();};
         sof.onClick=[this]{if(nativeActive())native.toggleSof();};
         plugins.onClick=[this]{if(nativeActive())native.showFxManager();};
@@ -353,7 +353,7 @@ private:
         native.setMixerRibbonVisible(i==0);
         ribbon.setVisible(show&&i!=0);
         if(i!=3)native.closeRouting();
-        if(i!=5&&!audioPanel.busy())audioPanel.setVisible(false);
+        if(i!=5)audioPanel.setVisible(false);
         refreshStatus();resized();repaint();
     }
     void refreshStatus(){
