@@ -14,18 +14,20 @@ class Session final {
         PreparedBand band{};
         std::uint64_t revision=0;
         bool global=false,enabled=true;
+        bool monitorCommand=false;
+        PreparedMonitor monitor{};
     };
 public:
     struct Readback {
         Snapshot state{};
         std::array<std::uint64_t,bandCount> accepted{};
-        std::uint64_t fxRevision=0;
+        std::uint64_t fxRevision=0,monitorRevision=0;
     };
     bool prepare(double rate) noexcept {
         // Stopped/unpublished lifecycle only.
         if(!core_.prepare(rate))return false;
         rate_=rate;pending_={};dirty_={};globalDirty_=false;
-        revision_=0;accepted_={};fxRevision_=0;elapsed_=0;cursor_=0;
+        revision_=0;accepted_={};fxRevision_=monitorRevision_=0;elapsed_=0;cursor_=0;monitorDirty_=false;
         analyzer_.reset();telemetry_.store(false,std::memory_order_relaxed);
         Command c;while(commands_.pop(c)){}
         Readback r;while(readbacks_.pop(r)){}
@@ -44,10 +46,18 @@ public:
         global_={PreparedBand{},++revision_,true,enabled};globalDirty_=true;
         if(ticket)*ticket=revision_;
     }
+    bool submitMonitor(const MonitorSettings& value,std::uint64_t* ticket=nullptr) noexcept {
+        PreparedMonitor p;if(!Core::validRate(rate_)||!Core::prepareMonitor(value,p))return false;
+        monitorPending_={};monitorPending_.revision=++revision_;
+        monitorPending_.monitorCommand=true;monitorPending_.monitor=p;monitorDirty_=true;
+        if(ticket)*ticket=revision_;
+        return true;
+    }
     // CONTROL scheduler / gesture completion. Retry pending at next tick.
     // Round robin prevents a continuously edited low slot starving others.
     void flush() noexcept {
         if(globalDirty_&&commands_.push(global_))globalDirty_=false;
+        if(monitorDirty_&&commands_.push(monitorPending_))monitorDirty_=false;
         for(std::size_t n=0;n<bandCount;++n) {
             const auto i=(cursor_+n)%bandCount;
             if(!dirty_[i])continue;
@@ -71,7 +81,8 @@ public:
                        const float* scL=nullptr,const float* scR=nullptr) noexcept {
         Command c;
         for(unsigned n=0;n<32&&commands_.pop(c);++n) {
-            if(c.global){core_.setFxEnabled(c.enabled);fxRevision_=c.revision;}
+            if(c.monitorCommand){core_.applyMonitor(c.monitor);monitorRevision_=c.revision;}
+            else if(c.global){core_.setFxEnabled(c.enabled);fxRevision_=c.revision;}
             else {
                 // Prepared edit contains its slot privately; retain explicit
                 // slot in the command via a separately transported index.
@@ -87,7 +98,7 @@ public:
         const auto interval=static_cast<std::size_t>(std::max(1.,rate_/30.));
         elapsed_=std::min(interval,elapsed_+std::min(interval,frames));
         if(elapsed_>=interval&&readbacks_.canPush()){
-            const Readback v{core_.snapshot(),accepted_,fxRevision_};
+            const Readback v{core_.snapshot(),accepted_,fxRevision_,monitorRevision_};
             if(readbacks_.push(v))elapsed_=0;
         }
     }
@@ -97,12 +108,12 @@ private:
     Core core_{};
     AnalyzerTap analyzer_{};
     double rate_=0.;
-    std::uint64_t revision_=0,fxRevision_=0;
+    std::uint64_t revision_=0,fxRevision_=0,monitorRevision_=0;
     std::array<std::uint64_t,bandCount> accepted_{};
     std::array<Command,bandCount> pending_{};
     std::array<bool,bandCount> dirty_{};
-    Command global_{};
-    bool globalDirty_=false;
+    Command global_{},monitorPending_{};
+    bool globalDirty_=false,monitorDirty_=false;
     std::size_t cursor_=0,elapsed_=0;
     std::atomic<bool> telemetry_{false};
     armix::builtin_fx::FxSpsc<Command,32> commands_{};

@@ -205,6 +205,24 @@ static void editorQualification(){
     std::puts("Dynamic EQ M3: accepted/pending gesture, bypass, undo/redo, A/B, lifecycle, stereo spectrum, no callback allocation PASS");
 }
 
+static void monitorQualification(){
+    Core c;CHECK(c.prepare(48000.));PreparedMonitor p;
+    MonitorSettings m;m.outputDb=6.;
+    CHECK(Core::prepareMonitor(m,p));c.applyMonitor(p);
+    CHECK(std::abs(tone(c,1000.)-6.)<.08);
+    Band b;b.enabled=true;b.frequency=1000.;b.gain=6.;apply(c,0,b);
+    m={};m.amount=.5;CHECK(Core::prepareMonitor(m,p));c.applyMonitor(p);
+    const double expected=20.*std::log10(.5+.5*std::pow(10.,.3));
+    CHECK(std::abs(tone(c,1000.)-expected)<.08);
+    CHECK(std::abs(responseDb(c.snapshot(),1000.)-expected)<.08);
+    m.amount=1.;m.delta=true;CHECK(Core::prepareMonitor(m,p));c.applyMonitor(p);
+    CHECK(std::abs(tone(c,1000.)-20.*std::log10(std::pow(10.,.3)-1.))<.08);
+    m.delta=false;m.solo=0;CHECK(Core::prepareMonitor(m,p));c.applyMonitor(p);
+    CHECK(std::abs(tone(c,1000.))<.08);CHECK(tone(c,100.)< -15.);
+    CHECK(std::abs(responseDb(c.snapshot(),100.)-tone(c,100.))<.08);
+    c.setFxEnabled(false);CHECK(std::abs(tone(c,1000.))<.01);
+    std::puts("Dynamic EQ M3: monitor PCM amount, trim, delta, solo, bypass and response PASS");
+}
 int main(){
     static_assert(Core::addedLatencySamples==0);
     Core c;CHECK(!c.prepare(0.));CHECK(c.prepare(48000.));
@@ -300,7 +318,7 @@ int main(){
     Session::Readback rd;CHECK(s.readLatest(rd));
     CHECK(rd.accepted[0]==100&&std::abs(rd.state.bands[0].settings.gain-3.99)<1.e-10);
     CHECK(allocations==0);
-    responseQualification();dynamicsQualification();cpuQualification();editorQualification();
+    responseQualification();dynamicsQualification();cpuQualification();editorQualification();monitorQualification();
     std::puts("Dynamic EQ M2: frozen response, LF ripple/H3, step ballistics, silence, stereo link, CPU evidence PASS");
     std::puts("Dynamic EQ M1: response, selectivity, sidechain, bypass, block invariance, rate/edit stress, coalescing and allocation audit PASS");
 }

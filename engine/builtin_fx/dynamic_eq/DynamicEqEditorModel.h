@@ -32,6 +32,7 @@ public:
             for(std::size_t i=0;i<bandCount;++i)
                 if(drafts_[i].revision&&view_.accepted.accepted[i]>=drafts_[i].revision)drafts_[i].revision=0;
             if(fxTicket_&&view_.accepted.fxRevision>=fxTicket_)fxTicket_=0;
+            if(monitorTicket_&&view_.accepted.monitorRevision>=monitorTicket_)monitorTicket_=0;
         }
         return changed;
     }
@@ -57,7 +58,7 @@ public:
     }
     bool remove() noexcept {
         if(selected()<0)return false;
-        const bool ok=write(index(),Band{});if(ok)select(-1);return ok;
+        const bool ok=write(index(),Band{});if(ok){auto v=monitor();if(v.solo==selected()){v.solo=-1;setMonitor(v);}select(-1);}return ok;
     }
     bool toggleBand() noexcept {
         return edit([](Band& b){b.enabled=!b.enabled;});
@@ -92,6 +93,19 @@ public:
         if(!ready())return;
         fxDraft_=!fxEnabled();session_.submitFxEnabled(fxDraft_,&fxTicket_);
     }
+    MonitorSettings monitor() const noexcept {return monitorTicket_?monitorDraft_:snapshot().monitor;}
+    bool setMonitor(const MonitorSettings& v) noexcept {
+        if(!ready()||!session_.submitMonitor(v,&monitorTicket_))return false;
+        monitorDraft_=v;return true;
+    }
+    void toggleDelta() noexcept {auto v=monitor();v.delta=!v.delta;setMonitor(v);}
+    void toggleSolo() noexcept {
+        if(selected()<0||!band(index()).present)return;
+        auto v=monitor();v.solo=v.solo==selected()?-1:selected();setMonitor(v);
+    }
+    void setAmount(double v) noexcept {auto a=monitor();a.amount=std::clamp(v,0.,2.);setMonitor(a);}
+    void setOutput(double v) noexcept {auto a=monitor();a.outputDb=std::clamp(v,-18.,18.);setMonitor(a);}
+    void loadProgram(const Program& p) noexcept {if(ready()){pushUndo(program());restore(p);}}
     Program program() const noexcept {
         Program p;for(std::size_t i=0;i<bandCount;++i)p[i]=band(i);return p;
     }
@@ -141,6 +155,7 @@ private:
         for(std::size_t i=0;i<bandCount;++i){
             std::uint64_t rev=0;if(session_.submitBand(i,p[i],&rev))drafts_[i]={p[i],rev};
         }
+        auto v=monitor();if(v.solo>=0&&!p[static_cast<std::size_t>(v.solo)].present){v.solo=-1;setMonitor(v);}
         if(selected()>=0&&!band(index()).present)select(-1);
         session_.flush();
     }
@@ -148,7 +163,8 @@ private:
     Session& session_;
     ViewModel view_{};
     std::array<Draft,bandCount> drafts_{};
-    std::uint64_t fxTicket_=0;
+    std::uint64_t fxTicket_=0,monitorTicket_=0;
+    MonitorSettings monitorDraft_{};
     bool fxDraft_=true,open_=false,inGesture_=false;
     std::array<Program,32> undo_{},redo_{};
     std::size_t undoCount_=0,redoCount_=0;
