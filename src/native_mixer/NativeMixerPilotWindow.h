@@ -82,6 +82,11 @@ public:
             navigator->panel.onClose=[this]{closeNavigator();};
             navigator->panel.onMatrix=[this]{openRouting();};
             navigator->panel.onModeChange=[this]{refreshNavigator();};
+            navigator->panel.onConnect=[this](const auto& scope,auto rev,auto roster,auto from,auto to,bool primary){
+                if(!isShowing())return false;
+                const auto ok=bank.connectNavigatorRoute(scope,rev,roster,from,to,primary);
+                refreshNavigator();return ok;
+            };
             navigator->panel.onEdit=[this](const auto& scope,auto rev,auto roster,const auto& edge,auto action,auto db){
                 if(!isShowing())return false;
                 const bool accepted=bank.editNavigatorRoute(scope,rev,roster,edge,action,db);
@@ -130,7 +135,7 @@ private:
     NativeRoutingMatrix matrix{bank};
     NativeLogicalIoPanel logicalPanel{bank};
     std::unique_ptr<NativeAuxiliaryWindow<NativeRoutingNavigator>> navigator;
-    void refreshNavigator(){if(navigator&&navigator->ready())navigator->panel.accept(bank.navigatorView(navigator->panel.showingRoutes()));}
+    void refreshNavigator(){if(navigator&&navigator->ready())navigator->panel.accept(bank.navigatorView(navigator->panel.showingRoutes(),navigator->panel.fromChannel()));}
     void closeNavigator(){if(navigator)navigator->hide();}
     const juce::File layoutPreferences;
 };

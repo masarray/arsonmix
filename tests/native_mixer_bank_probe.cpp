@@ -340,6 +340,70 @@ int runBankProbe(int argc,char** argv){
             check(inspector.isValid()&&inspectorStream.openedOk()&&juce::PNGImageFormat().writeImageToStream(inspector,inspectorStream),"native inspector renders its pending state");
 
         }
+        {
+            NativeMixerBank owner;owner.setViewportSize(555,1032,0,3);owner.setVisible(true);
+            constexpr std::uint64_t source=9007199254740993ull;
+            juce::var last;int sent=0;
+            owner.onIntent=[&](juce::var q){last=std::move(q);++sent;};
+            auto native=juce::JSON::parse(juce::JSON::toString(admitted,true));
+            auto graph=native.getProperty("graph",{});
+            auto* rows=graph.getProperty("channels",{}).getArray();
+            for(int id:{25,26,27}){
+                auto clone=juce::JSON::parse(juce::JSON::toString(rows->getReference(1),true));
+                clone.getDynamicObject()->setProperty("id",juce::String(id));
+                clone.getDynamicObject()->setProperty("name","Music BUS "+juce::String(id));
+                clone.getDynamicObject()->setProperty("role","GROUP");rows->add(clone);
+            }
+            auto* edges=graph.getProperty("edges",{}).getArray();
+            auto back=juce::JSON::parse(juce::JSON::toString(edges->getReference(0),true));
+            back.getDynamicObject()->setProperty("edgeId","9223372036854775809");
+            back.getDynamicObject()->setProperty("from","25");
+            back.getDynamicObject()->setProperty("to","9007199254740993");edges->add(back);
+            owner.acceptSnapshot(native);
+            HardwareArtwork art;NativeRoutingNavigator panel(art);panel.setVisible(true);panel.setSize(470,280);
+            auto sync=[&]{panel.accept(owner.navigatorView(panel.showingRoutes(),panel.fromChannel()));};
+            panel.onModeChange=sync;panel.onConnect=[&](const auto& scope,auto rev,auto roster,auto from,auto to,bool primary){
+                const auto ok=owner.connectNavigatorRoute(scope,rev,roster,from,to,primary);sync();return ok;
+            };
+            sync();const auto scope=owner.navigatorView().scope;
+            check(!panel.chooseConnectTarget(scope,26)&&sent==0,"no Connect without explicit source");
+            check(panel.chooseSource(scope,source)&&sent==0,"choosing FROM never patches audio");
+            check(!panel.chooseConnectTarget(scope,source)&&!panel.chooseConnectTarget(scope,12)&&
+                  !panel.chooseConnectTarget(scope,25)&&!panel.chooseConnectTarget(scope,999)&&sent==0,
+                  "self, existing, feedback, and missing destinations are not offered");
+            auto* parallel=dynamic_cast<juce::TextButton*>(panel.findChildWithID("routes.parallel"));
+            auto* via=dynamic_cast<juce::TextButton*>(panel.findChildWithID("routes.via"));
+            auto* cancel=dynamic_cast<juce::TextButton*>(panel.findChildWithID("routes.cancelLink"));
+            check(parallel&&via&&cancel&&!parallel->isVisible(),"bus decision initially closed");
+            check(panel.chooseConnectTarget(scope,26)&&parallel->isVisible()&&sent==0,"opening Bus choice changes no route");
+            cancel->onClick();check(!parallel->isVisible()&&sent==0,"Cancel never submits or retargets");
+            check(panel.chooseConnectTarget(scope,26),"same valid target can be proposed again");
+            graph.getDynamicObject()->setProperty("revision","26");
+            native.getProperty("mixerSession",{}).getDynamicObject()->setProperty("routeRevision","26");
+            owner.acceptSnapshot(native);sync();
+            parallel->onClick();check(sent==0&&!parallel->isVisible(),"graph revision invalidates the old choice");
+            check(panel.chooseConnectTarget(scope,26),"refreshed graph permits a new explicit choice");
+            parallel->onClick();auto changes=last.getProperty("payload",{}).getProperty("changes",{});
+            check(sent==1&&changes[0].getProperty("op",{})==juce::var("CONNECT")&&
+                  changes[0].getProperty("to",{})==juce::var("26")&&!panel.chooseConnectTarget(scope,27),
+                  "parallel dispatch is exact once while owner is pending");
+            auto ack=juce::JSON::parse(R"({"status":"ACCEPTED","deviceEpoch":"91","graphRevision":"27","rosterRevision":"9"})");
+            ack.getDynamicObject()->setProperty("requestId",last.getProperty("requestId",{}));check(owner.acceptAck(ack),"parallel receipt correlated");
+            auto send=juce::JSON::parse(juce::JSON::toString(edges->getReference(0),true));
+            send.getDynamicObject()->setProperty("edgeId","9223372036854775810");
+            send.getDynamicObject()->setProperty("to","26");send.getDynamicObject()->setProperty("gainLinear",1.);
+            edges->add(send);graph.getDynamicObject()->setProperty("revision","27");
+            native.getProperty("mixerSession",{}).getDynamicObject()->setProperty("routeRevision","27");
+            owner.acceptSnapshot(native);sync();
+            check(!panel.chooseConnectTarget(scope,26)&&owner.routingProjection().find(source)->out==owner.routingProjection().main,
+                  "parallel readback is linked without changing current OUT");
+            check(panel.chooseConnectTarget(scope,27),"second occupied-free BUS allows primary choice");
+            via->onClick();changes=last.getProperty("payload",{}).getProperty("changes",{});
+            check(sent==2&&changes[0].getProperty("op",{})==juce::var("ROUTE_ONLY")&&changes[0].getProperty("to",{})==juce::var("27"),
+                  "Via Bus Only uses primary routing, never a parallel send");
+            auto stale=scope;++stale.workspace;
+            check(!panel.chooseSource(stale,26)&&!panel.chooseConnectTarget(stale,27),"stale workspace never reuses a target");
+        }
         const auto selectTab=[&](const juce::String& label){
             for(auto* c:host.getChildren())
                 if(auto* t=dynamic_cast<NativeWorkflowTab*>(c);t&&t->getButtonText()==label){t->onClick();return;}

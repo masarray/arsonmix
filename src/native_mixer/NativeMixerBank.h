@@ -19,6 +19,7 @@
 #include <memory>
 #include <utility>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace armix::native_mixer {
 enum class WireGesturePhase {begin,move,end,cancel};
@@ -861,10 +862,38 @@ public:
     std::vector<RoutingMatrixRow> routingRows()const{
         return routingMatrixRows(projection,physicalSnapshot,routingReady());
     }
-    RoutingNavigatorView navigatorView(bool withRoutes=false)const{
+    std::unordered_map<std::uint64_t,NavigatorLink> navigatorLinks(std::uint64_t from)const{
+        std::unordered_map<std::uint64_t,NavigatorLink> links;
+        const auto* source=projection.find(from);
+        if(!source||!source->known||!projection.allows(*source,"APPLY_WIRE_TRANSACTION"))return links;
+        std::unordered_map<std::uint64_t,std::vector<std::uint64_t>> predecessors;
+        std::unordered_set<std::uint64_t> linked;
+        if(source->out)linked.insert(source->out);
+        for(const auto& row:projection.channels)if(row.out)predecessors[row.out].push_back(row.id);
+        for(const auto& edge:projection.edges){
+            if(edge.from==from)linked.insert(edge.to);
+            if(edge.enabled)predecessors[edge.to].push_back(edge.from);
+        }
+        std::unordered_set<std::uint64_t> feedback{from};
+        std::vector<std::uint64_t> visit{from};
+        while(!visit.empty()){
+            const auto id=visit.back();visit.pop_back();
+            if(const auto i=predecessors.find(id);i!=predecessors.end())
+                for(const auto prev:i->second)if(feedback.insert(prev).second)visit.push_back(prev);
+        }
+        for(const auto& row:projection.channels){
+            if(!row.known||row.id==from||(row.role!="INPUT"&&row.role!="GROUP"&&row.role!="FX_RETURN"))continue;
+            links.emplace(row.id,linked.contains(row.id)?NavigatorLink::linked:feedback.contains(row.id)?NavigatorLink::feedback:
+                row.role=="GROUP"?NavigatorLink::choice:NavigatorLink::send);
+        }
+        return links;
+    }
+    RoutingNavigatorView navigatorView(bool withRoutes=false,std::uint64_t from=0)const{
         RoutingNavigatorView result;
         result.scope={projection.epoch,projection.workspace,projection.logicalToken};
-        if(withRoutes){result.revision=projection.revision;result.roster=projection.roster;result.ready=routingReady();}
+        if(withRoutes||from){result.revision=projection.revision;result.roster=projection.roster;result.ready=routingReady();}
+        result.connectionSource=from;
+        const auto links=navigatorLinks(from);
         if(!projection.admitted&&!projection.logicalOnly)return result;
         std::size_t ordinal=0,visible=0;
         const auto cap=capacity();
@@ -874,8 +903,11 @@ public:
             const bool included=includedInBank(row);
             const auto bank=included?juce::String("Bank ")+juce::String(int(visible/cap+1)):juce::String("Hidden");
             if(included)++visible;
-            if(row.known)
-                result.rows.push_back({row.id,row.name,row.role,"CH"+juce::String(int(ordinal)).paddedLeft('0',2),bank});
+            if(row.known){
+                const auto link=links.find(row.id);
+                result.rows.push_back({row.id,row.name,row.role,"CH"+juce::String(int(ordinal)).paddedLeft('0',2),bank,
+                    projection.allows(row,"APPLY_WIRE_TRANSACTION"),link==links.end()?NavigatorLink::unavailable:link->second});
+            }
         }
         if(withRoutes){
             std::unordered_map<std::uint64_t,const ChannelView*> byId;
@@ -893,6 +925,16 @@ public:
             }
         }
         return result;
+    }
+    bool connectNavigatorRoute(const RoutingNavigatorScope& scope,std::uint64_t revision,std::uint64_t roster,
+                               std::uint64_t from,std::uint64_t to,bool primary){
+        if(!routingReady()||revision!=projection.revision||roster!=projection.roster||
+           scope!=RoutingNavigatorScope{projection.epoch,projection.workspace,projection.logicalToken})return false;
+        const auto links=navigatorLinks(from);
+        const auto target=links.find(to);
+        if(target==links.end()||(target->second!=NavigatorLink::choice&&(primary||target->second!=NavigatorLink::send)))return false;
+        send(from,primary?"WIRE_ROUTE_ONLY":"WIRE_CONNECT",decimalText(to),0);
+        return true;
     }
     bool editNavigatorRoute(const RoutingNavigatorScope& scope,std::uint64_t revision,std::uint64_t roster,
                             const NavigatorRouteRow& expected,NavigatorRouteEdit edit,double db){
