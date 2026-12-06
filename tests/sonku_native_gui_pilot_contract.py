@@ -243,7 +243,9 @@ assert 'Doto_ttf' not in skin
 assert 'source.rescaled(132,132,juce::Graphics::highResamplingQuality)' in skin
 assert 'makeWell(82,24)' in skin and 'makeWell(70,20)' in skin
 assert 'stroke(7.f)' in skin and 'stroke(3.2f)' in skin
-assert "flagship-v2/Doto.ttf" not in cm
+# SonKu uses Inter. The optional RappSon target legitimately embeds Doto.
+sonku_artwork = cm.split("set(ARMIX_SONKU_NATIVE_ARTWORK", 1)[1].split("endif()", 1)[0]
+assert "flagship-v2/Doto.ttf" not in sonku_artwork
 assert "flagship-v2/Inter-SemiBold.otf" in cm and "flagship-v2/Inter-Italic.otf" in cm
 assert (art/"flagship-v2/Doto.ttf").read_bytes()[:4] == b"\x00\x01\x00\x00"
 print("V2.1 native PAN, rotary and LCD source guard PASS (not render proof)")
@@ -311,3 +313,16 @@ assert 'juce::Colour(0xd1181c18)' in h and 'sonkuColour(0x101412)' in h
 assert 'semiBoldFont(i<4?13.f:12.f)' in h and 'g.setFont(label.getFont())' in skin
 assert 'semiBoldFont(keyRow(b)==0?11.f:9.f)' in skin
 print("V2.7 Figma material and Inter typography source contract PASS (not runtime render)")
+
+# Native title chrome follows the logical faceplate width; control bounds (not
+# an x cutoff or a renderer-specific coordinate list) own interaction first.
+title_hit=h.split("bool isWindowDragPoint(",1)[1].split("void setSmallMode(",1)[0]
+assert "getLocalBounds().toFloat().withHeight" in title_hit
+for control in ("preset_", "small_", "large_", "powerButton_", "closeButton_"):
+    assert "!"+control+".getBounds().toFloat().contains(point)" in title_hit
+window=h.split("class SonKuNativeWindow final",1)[1]
+assert "e.getEventRelativeTo(editor_).position" in window
+assert "dragWindow_=editor_->isWindowDragPoint(p)" in window
+assert "if(!editor_||!e.mods.isLeftButtonDown())return" in window
+assert "if(dragWindow_&&e.mods.isLeftButtonDown())dragger_.dragComponent" in window
+print("SonKu native title drag routing and control exclusions PASS (source guard)")

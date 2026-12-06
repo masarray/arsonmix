@@ -34,8 +34,11 @@ if ($LASTEXITCODE -ne 0) {
     throw "WINDOWS_FAT_IMMERSIB_SONKU_APPROVED_PCM_SOURCE_MISMATCH"
 }
 $spatialVerifier = Join-Path $PSScriptRoot "verify_windows_spatial_fx_packaging.py"
-& python $spatialVerifier --build-dir $BuildDir --exe $app
-if ($LASTEXITCODE -ne 0) {
+$spatialEvidence = @(& python $spatialVerifier --build-dir $BuildDir --exe $app)
+$spatialExit = $LASTEXITCODE
+$spatialEvidence | Write-Output
+$rappsonNative = @($spatialEvidence | Where-Object { $_ -clike "RAPPSON_NATIVE_BINARY_PASS *" }).Count -eq 1
+if ($spatialExit -ne 0) {
     throw "WINDOWS_FAT_INCOMPLETE_SPATIAL_FX: ImmerSIB and 8D-SonKu P9.9 must be compiled into the actual GUI"
 }
 
@@ -164,6 +167,8 @@ $manifest = [ordered]@{
     guiCalibration = "APPROVED_PAGES_VISUAL_PROVENANCE_ONLY__M1_NOT_PRODUCT_READY"
     spatialFxBuild = "SONKU_P99_AND_IMMERSIB_NATIVE_CATALOG_PLUS_SIX_EMBEDDED_SCENES_VERIFIED"
     spatialFxCatalogId = "armix.builtin.imersip.v1"
+    rappsonNative = $rappsonNative
+    rappsonNativeField = ($env:FIELD_PREVIEW -ceq "true")
     fatStatus = "SOFTWARE_VERIFIED_PREVIEW_CANDIDATE"
     note = "No assertion of clean 0-FX sound, measured round-trip latency or native render-hardware XRUN."
 }

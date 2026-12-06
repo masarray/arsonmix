@@ -5,13 +5,14 @@ import { readFileSync } from 'node:fs';
 const REPO='masarray/arsonmix';
 const CONTROL_ISSUE=450;
 const M9_BETA='v0.5.0-beta.1';
+const WEBVIEW_BETA='v0.5.0-beta.2';
 const M9_RC_SHA='1da5c586e05a8efad5913b85e76fbaecf50b8dba';
 const M9_RC_RUN=47472682079;
 const M9_RC_JOB=145524749521;
 const M9_RC_ARTIFACT=15913824733;
 const M9_RC_ARTIFACT_DIGEST='sha256:ffdcec56f98dde73b6db6dced1c725fb415a42ce659cf5b57b3658e7231b6cc4';
 export function parseReleaseCommand(body) {
-  const m=/^\/arsonmix-release (v\d+\.\d+\.\d+-alpha\.\d+|v0\.5\.0-beta\.1) ([0-9a-f]{40})$/.exec(
+  const m=/^\/arsonmix-release (v\d+\.\d+\.\d+-alpha\.\d+|v0\.5\.0-beta\.[12]) ([0-9a-f]{40})$/.exec(
     typeof body==='string'?body.trim():'');
   return m?{tag:m[1],sha:m[2],branch:'releases/alpha/'+m[1]}:null;
 }
@@ -123,6 +124,16 @@ export async function releaseDispatch({event,api}) {
         .includes('project(ARMixConsole VERSION '+version+' LANGUAGES'))
     throw Error('RELEASE_CMAKE_VERSION_PRECHECK');
   if(cmd.tag===M9_BETA)await verifyM9Admission(api,cmd.sha);
+  if(cmd.tag===WEBVIEW_BETA){
+    // The owner approved this exact Windows FIELD build, not another GUI.
+    const acceptedSha='30d588fc03f8e4fe86281c7fe5b8b7df8bb3bda6';
+    const proof=await api('/actions/artifacts/15962078976');
+    if(proof?.id!==15962078976 || proof.expired!==false ||
+       proof.digest!=='sha256:117b54bdcb01fdfdc2d6a4148ca83bebe46a98d80154596e086421c10bbe10a8' ||
+       proof.name!=='ArSonMix-WebView-FullFX-Portable-'+acceptedSha ||
+       proof.workflow_run?.id!==47590238965 || proof.workflow_run?.head_sha!==acceptedSha)
+      throw Error('WEBVIEW_OWNER_FIELD_EVIDENCE_MISMATCH');
+  }
   await api('/actions/workflows/alpha-preview-publish.yml/dispatches','POST',
     {ref:cmd.branch, inputs:{release_tag:cmd.tag, expected_sha:cmd.sha}});
   return {kind:'dispatched',...cmd};

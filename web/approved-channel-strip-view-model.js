@@ -535,7 +535,13 @@
     if(!choice||!["NONE","MONO","STEREO","PLAYER"].includes(choice.mode))
       return false;
     if(authority==="CHANNEL_ID"){
-      if(choice.mode==="NONE")return !source;
+      if(choice.mode==="NONE"){
+        if(!source)return true;
+        return source.sourceFormat==="NONE"&&source.portId===undefined&&
+          source.portIdRight===undefined&&source.playerDeckId===undefined&&
+          positiveCounter(source.requestedSwitchTicket)&&
+          (!requireReceipt||source.requestedSwitchTicket===source.appliedSwitchTicket);
+      }
       if(choice.mode==="PLAYER")
         return source?.bindingState!=="NEEDS_REMAP"&&
           source?.sourceFormat==="PLAYER"&&["1","2"].includes(choice.deckId)&&source?.playerDeckId===choice.deckId;
@@ -674,7 +680,7 @@
         return decimalId(ack.sourceSwitchTicket)&&ack.sourceSwitchTicket!=="0"&&
           BigInt(ack.sourceSwitchTicket)<=0xffffffffn&&
           ack.graphRevision===pending.beforeRevision&&
-          ["MONO","STEREO"].includes(pending.choice?.mode)?"ACKED":"REJECTED";
+          ["NONE","MONO","STEREO"].includes(pending.choice?.mode)?"ACKED":"REJECTED";
       return BigInt(ack.graphRevision)>BigInt(pending.beforeRevision)?
         "ACKED":"REJECTED";
     }

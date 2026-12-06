@@ -171,6 +171,14 @@ class PagesPublicOriginTest(unittest.TestCase):
             self.assertEqual(re.findall(r"NativeBuiltInFx\{([\w:]+),", guarded.group(1)), [harmony_v2])
             self.assertNotIn(harmony_v2, NATIVE_FX_GUIDES)
             identities.remove(harmony_v2)
+        guard = re.search(
+            r'^elseif\(ARMIX_RELEASE_TAG\)\s*\n(?:\s*#[^\n]*\n)*'
+            r'\s*if\(([A-Z0-9_]+(?:\s+OR\s+[A-Z0-9_]+)*)\)\s*\n'
+            r'\s*message\(FATAL_ERROR\s+"[^"]+"\)', cmake, re.M)
+        self.assertIsNotNone(guard, "tagged non-M9 builds need a fail-closed FX admission guard")
+        self.assertTrue({"ARMIX_NATIVE_ANTIVALS_CANDIDATE", "ARMIX_NATIVE_RAPPSON_CANDIDATE",
+                         "ARMIX_NATIVE_HARMONY_V2_CANDIDATE", "ARMIX_SONKU_NATIVE_GUI_PILOT"}
+                        .issubset(set(re.split(r"\s+OR\s+", guard.group(1)))))
         # AntiVals is an explicit owner-qualification candidate. Keep exact
         # public guide parity once admitted; a guarded, default-OFF entry is
         # excluded only while tagged builds still reject the candidate.
@@ -186,13 +194,22 @@ class PagesPublicOriginTest(unittest.TestCase):
                        re.findall(r"NativeBuiltInFx\{([\w:]+),", block)]
             self.assertEqual(entries, [antival])
             self.assertEqual(len(re.findall(r"NativeBuiltInFx\{AntiValsProcessor::catalogIdentity,", registry)), 1)
-            self.assertRegex(
-                cmake,
-                r'if\(ARMIX_RELEASE_TAG\)\s*\n(?:\s*#[^\n]*\n)*'
-                r'\s*if\(ARMIX_NATIVE_ANTIVALS_CANDIDATE(?:\s+OR\s+[^)\n]+)?\)\s*\n'
-                r'\s*message\(FATAL_ERROR\s+"[^"]+"\)')
             self.assertNotIn(antival, NATIVE_FX_GUIDES)
             identities.remove(antival)
+        rappson = "RappSonProcessor::catalogIdentity"
+        rappson_flag = "ARMIX_NATIVE_RAPPSON_CANDIDATE"
+        if rappson in identities and re.search(
+                r'option\(' + rappson_flag + r'\s+"[^"]+"\s+OFF\)', cmake):
+            rappson_entries = re.findall(
+                r"#if defined\(" + rappson_flag + r"\)\s*\n(.*?)\n#endif", registry, re.S)
+            self.assertEqual([identity for block in rappson_entries for identity in
+                              re.findall(r"NativeBuiltInFx\{([\w:]+),", block)], [rappson])
+            m9 = (ROOT / "cmake/M9BetaQualification.cmake").read_text("utf-8")
+            m9_on = re.search(r"set\(ARMIX_M9_BETA_REQUIRED_ON([^)]*)\)", m9)
+            self.assertIsNotNone(m9_on)
+            self.assertNotIn(rappson_flag, m9_on.group(1).split())
+            self.assertNotIn(rappson, NATIVE_FX_GUIDES)
+            identities.remove(rappson)
         self.assertEqual(identities, set(NATIVE_FX_GUIDES))
         self.assertEqual(len(FX_GUIDE_SLUGS), 14)
         for slug in FX_GUIDE_SLUGS:

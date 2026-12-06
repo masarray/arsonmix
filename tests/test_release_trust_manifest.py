@@ -28,14 +28,25 @@ class TrustTests(unittest.TestCase):
             with zipfile.ZipFile(self.root / binaries[1], "w") as z:
                 z.write(self.root / binaries[0], binaries[0])
             gui = b"synthetic gui"
-            if tag == trust.M9_BETA:
-                self.write(trust.M9_SOURCE, trust.m9_source_inventory(SHA))
+            if tag in trust.WINDOWS_BETAS:
+                self.write(trust.M9_SOURCE, trust.m9_source_inventory(SHA, tag))
+            h = hashlib.sha256(gui).hexdigest()
+            build = {"sourceCommit": SHA, "exeSha256": h, "executable": "ArSonMix.exe"}
+            if tag == trust.WEBVIEW_BETA:
+                evidence = {"mixerPresentation": "WEBVIEW_DESKTOP_PROFILE",
+                            "exeSha256": h, "launchVerified": True, "nativeFx": list(trust.WEBVIEW_FX)}
+                build.update(mixerPresentation="WEBVIEW_DESKTOP_PRIMARY",
+                             webViewStartupSmoke="EXACT_PACKAGED_EXE_GUI_READY_NO_AUDIO",
+                             fatStatus="SOFTWARE_VERIFIED_PREVIEW_CANDIDATE",
+                             ownerAcceptedRuntimeBaseline=trust.WEBVIEW_PHYSICAL_BASELINE,
+                             nativeFxInventory=evidence)
             with zipfile.ZipFile(self.root / binaries[2], "w") as z:
                 z.writestr("ArSonMix.exe", gui)
-                if tag == trust.M9_BETA:
+                if tag == trust.WEBVIEW_BETA:
+                    z.writestr(trust.WEBVIEW_INVENTORY, json.dumps(evidence))
+                if tag in trust.WINDOWS_BETAS:
                     z.write(self.root / trust.M9_SOURCE, trust.M9_SOURCE)
-            h = hashlib.sha256(gui).hexdigest()
-            self.write(meta[0], {"sourceCommit": SHA, "exeSha256": h, "executable": "ArSonMix.exe"})
+            self.write(meta[0], build)
             self.write(meta[1], {"sourceCommit": SHA, "guiSha256": h, "appVersion": tag[1:],
                                  "installerSha256": trust.file_hash(self.root / binaries[0])})
             self.write(meta[2], {"test": True})
@@ -192,13 +203,30 @@ class TrustTests(unittest.TestCase):
     def test_unapproved_beta_tags_and_other_platforms_remain_invalid(self):
         for platform, tag in (("linux", "v0.5.0-beta.1"),
                               ("macos", "v0.5.0-beta.1"),
-                              ("windows", "v0.5.0-beta.2"),
+                              ("linux", "v0.5.0-beta.2"),
+                              ("macos", "v0.5.0-beta.2"),
+                              ("windows", "v0.5.0-beta.3"),
                               ("windows", "v0.5.0-beta.01"),
                               ("windows", "v0.6.0-beta.1"),
                               ("windows", "v0.5.0-rc.1"),
                               ("windows", "v0.5.0")):
             with self.subTest(platform=platform, tag=tag), self.assertRaisesRegex(ValueError, "Invalid release"):
                 trust.calculate(self.root, platform, tag, SHA)
+
+    def test_public_webview_requires_full_fx_and_verified_windows_startup(self):
+        tag = trust.WEBVIEW_BETA
+        _, meta, _ = self.fixture("windows", tag)
+        self.assertEqual(trust.calculate(self.root, "windows", tag, SHA)["tag"], tag)
+        proof = json.loads((self.root / meta[0]).read_text())
+        for k, value in (("mixerPresentation", "NATIVE_SVG_PRIMARY"),
+                         ("webViewStartupSmoke", None),
+                         ("fatStatus", "FIELD_PREVIEW_FULL_CTEST_NOT_RUN"),
+                         ("ownerAcceptedRuntimeBaseline", "b" * 40),
+                         ("nativeFxInventory", {"nativeFx": ["Enhancer"]})):
+            with self.subTest(field=k):
+                self.write(meta[0], dict(proof, **{k: value}))
+                with self.assertRaisesRegex(ValueError, "full-FX evidence"):
+                    trust.calculate(self.root, "windows", tag, SHA)
 
     def test_manifest_changes_when_metadata_changes(self):
         _, meta, _ = self.fixture("linux")

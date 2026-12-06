@@ -3513,6 +3513,17 @@ public:
     bool globalFxBypassed() const noexcept {
         return dryRoutingLab_.globalFxBypassed();
     }
+    bool bypassNativePowerGroup(std::uint64_t epoch,std::uint64_t revision,
+            std::span<const armix::mixer::NativeFxBypassTarget> targets,bool bypass) noexcept {
+        if(independent_.active()||routeReconfiguring_.load(std::memory_order_acquire)||
+           diagnosticRoute_.load(std::memory_order_acquire)!=
+               armix::diagnostics::Route::normal||isGraphSwitchPending())return false;
+        if(!dryRoutingLab_.bypassNativePowerGroup(epoch,revision,targets,bypass))return false;
+        for(const auto& target:targets)
+            if(target.slot==-1&&graphOwned_&&dryRoutingLab_.nativeChannelIsOriginalCh1(target.channel))
+                graphOwned_->rackBypassed.store(bypass,std::memory_order_release);
+        return true;
+    }
     bool bypassNativeFxRack(std::uint64_t epoch,std::uint64_t revision,
             armix::mixer::ChannelId id,bool bypass) noexcept {
         if(routeReconfiguring_.load(std::memory_order_acquire)||
@@ -3693,6 +3704,11 @@ public:
             std::uint64_t rosterRevision,armix::mixer::ChannelId channel,
             int left,int right,bool stereo,std::uint64_t virtualDeckId=0,
             const std::function<bool()>& lateSecondaryGate={}) {
+        // Explicit NONE for a prepared physical feeder uses the callback's
+        // existing source slew. Do not retire the strip/FX or rebuild PDC.
+        if(!lateSecondaryGate&&!virtualDeckId&&left==-1&&right==-1&&!stereo&&
+           canSwitchNativePhysicalSource(epoch,pcmRevision,rosterRevision,channel,-1,-1,false))
+            return switchNativePhysicalSource(epoch,pcmRevision,rosterRevision,channel,-1,-1,false);
         if(!lateSecondaryGate&&!allOutputsDisarmed()){
             const auto ticket=secondaryOutput_.captureProducerTicket();
             const auto valid=[this,epoch,pcmRevision,ticket]{

@@ -13,11 +13,15 @@
 #include "midi/NativeMidiHost.h"
 #include "NativeSoundPadController.h"
 #include "../engine/builtin_fx/GuitarRigEditor.h"
+#if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
+#include "../engine/builtin_fx/RappSonProcessor.h"
+#endif
 #include "NativeSessionToken.h"
 #include "ArSonMixStartupSplash.h"
 #include "ArSonWindowChrome.h"
 #include "ArSonWindowResizeGeometry.h"
 #include "ArSonWindowPlacement.h"
+#include "MixerZoomPolicy.h"
 #include "NativeOwnedFloatingWindow.h"
 #include "VstOrbitController.h"
 #include "VstOrbitState.h"
@@ -153,7 +157,8 @@ juce::File webViewProfile()
 
 // Materialize browser cache BEFORE WebView2 construction (USB portable mode).
 // This single options factory also drives the startup preflight below.
-juce::WebBrowserComponent::Options webViewOptions()
+juce::WebBrowserComponent::Options webViewOptions(
+    double initialMixerZoom=1.0, std::function<double(unsigned,unsigned)> mixerZoomAccelerator={})
 {
     const auto folder = webViewProfile();
     folder.createDirectory();
@@ -163,9 +168,11 @@ juce::WebBrowserComponent::Options webViewOptions()
         .withBackend (juce::WebBrowserComponent::Options::Backend::webview2)
         .withWinWebView2Options (
             juce::WebBrowserComponent::Options::WinWebView2{}.withUserDataFolder (folder)
-            .withBackgroundColour (juce::Colour (0xff101921)))
+            .withBackgroundColour (juce::Colour (0xff101921))
+            .withArSonMixZoom(initialMixerZoom,std::move(mixerZoomAccelerator)))
         .withKeepPageLoadedWhenBrowserIsHidden();
 #else
+    juce::ignoreUnused(initialMixerZoom,mixerZoomAccelerator);
     // Same compiled /preview/ resource provider + JUCE native JS ACK/readback.
     // JUCE 8 uses WKWebView on macOS and WebKitGTK on Linux; no WebView2 fallback.
     return juce::WebBrowserComponent::Options{}
@@ -369,7 +376,13 @@ public:
         // Reverb-Sis retains its existing native editor/lease but owns
         // its own compact faceplate chrome, like other built-in FX.
         const bool reverbFaceplate=dynamic_cast<armix::builtin_fx::VocalReverbEditor*>(editor)!=nullptr;
-        if(reverbFaceplate) {
+        const bool rappSonFaceplate=
+#if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
+            dynamic_cast<armix::builtin_fx::RappSonNativeEditor*>(editor)!=nullptr;
+#else
+            false;
+#endif
+        if(reverbFaceplate||rappSonFaceplate) {
             setUsingNativeTitleBar(false);
             setTitleBarButtonsRequired(0,false);
             setTitleBarHeight(0);
@@ -874,7 +887,14 @@ public:
           presets_ (settingsDirectory().getChildFile ("presets"), settingsDirectory()),
           onStartupStage_ (std::move (onStartupStage)),
           onUpdateCenter_ (std::move (onUpdateCenter)),
-          browser_ (webViewOptions()
+          browser_ (webViewOptions(mixerZoom_.factor(),[this](unsigned key,unsigned modifiers) {
+                  using namespace armix::ui::mixer_zoom;
+                  if(sessionLifecycleShuttingDown_||!browser_.isShowing()||hotkeys_.captureMode())return 0.0;
+                  const auto cmd=command(key,modifiers);
+                  if(cmd==Command::none)return 0.0;
+                  if(hotkeys_.ownsChord(key,modifiers))return -1.0; // preserve assigned FX/SoundPad/PANIC
+                  return mixerZoom_.apply(cmd);
+              })
               .withNativeIntegrationEnabled()
               // Host-owned renderer policy, injected before resource loading.
               .withInitialisationData("arMixSonKuRenderer",juce::var(juce::String(
@@ -905,8 +925,8 @@ public:
                   // once after the native peer is visible: NO audio work.
                   const int cssWidth = static_cast<int> (ready.getProperty ("viewportWidth", 0));
                   const int cssHeight = static_cast<int> (ready.getProperty ("viewportHeight", 0));
-                  if ((cssWidth > 0 && std::abs (cssWidth - browser_.getWidth()) > 2) ||
-                      (cssHeight > 0 && std::abs (cssHeight - browser_.getHeight()) > 2))
+                  if ((cssWidth > 0 && std::abs (juce::roundToInt(cssWidth * mixerZoom_.factor()) - browser_.getWidth()) > 2) ||
+                      (cssHeight > 0 && std::abs (juce::roundToInt(cssHeight * mixerZoom_.factor()) - browser_.getHeight()) > 2))
                       diagnostics_.record ("WEBVIEW2_INITIAL_BOUNDS",
                           juce::String (cssWidth) + "x" + juce::String (cssHeight) +
                           " host=" + juce::String (browser_.getWidth()) + "x" +
@@ -1039,6 +1059,9 @@ public:
         };
         hotkeys_.setHandler([this](const armix::hotkey::Mapping& mapping) {
             fireNativeHotkey(mapping);
+        });
+        hotkeys_.setGroupHandler([this](std::span<const armix::hotkey::Mapping> group) {
+            fireNativeHotkeyFxGroup(group);
         });
         if(!updaterProbeMode_)soundPad_.restore(); // local pad bank, never autoplay
         restorePlayerLibrary(); // portable, local song paths only; NEVER autoplay on launch
@@ -1477,6 +1500,32 @@ private:
     armix::storage::BuiltInFxUserPresetStore builtinFxUserPresets_{settingsDirectory()};
     std::function<void(int)> onStartupStage_;
     std::function<juce::var(const juce::var&)> onUpdateCenter_;
+    // UI preference is machine-user scoped, not a .smix field or browser
+    // profile setting. It survives switching to the safe WebView2 profile.
+    struct MixerZoomPreference final : private juce::Timer {
+        explicit MixerZoomPreference(juce::File file) : file_(std::move(file)) {
+            if(file_.getSize()>0 && file_.getSize()<=16)
+                pct_=armix::ui::mixer_zoom::parse(file_.loadFileAsString().trim().toStdString());
+        }
+        ~MixerZoomPreference() override {stopTimer();flush();}
+        double factor() const noexcept {return pct_/100.0;}
+        double apply(armix::ui::mixer_zoom::Command cmd) {
+            const auto next=armix::ui::mixer_zoom::next(pct_,cmd);
+            if(next!=pct_){pct_=next;dirty_=true;startTimer(300);}
+            return factor();
+        }
+    private:
+        void timerCallback() override {stopTimer();flush();}
+        void flush() {
+            if(!dirty_||file_.getParentDirectory().createDirectory().failed())return;
+            juce::TemporaryFile temp(file_);
+            if(temp.getFile().replaceWithText(juce::String(pct_)) && temp.overwriteTargetFileWithTemporary())
+                dirty_=false;
+        }
+        juce::File file_;
+        int pct_=100;
+        bool dirty_=false;
+    } mixerZoom_{machineSettingsDirectory().getChildFile("mixer-ui-zoom.v1")};
     Browser browser_;
     armix::hotkey::Registry hotkeys_{settingsDirectory()};
     // One control-only timer, active only while mappings exist. Independent
@@ -3039,6 +3088,51 @@ private:
         });
     }
 #endif
+#if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
+    void bindRappSonMusicSources(armix::builtin_fx::RappSonNativeEditor& editor,
+                                 armix::builtin_fx::RappSonProcessor* target,std::function<bool()> access) {
+        using Source=armix::builtin_fx::RappSonNativeEditor::MusicSource;
+        editor.bindMusicSources([this,target,access]{
+            std::vector<Source> result;
+            if(!access()||deviceApply_.busy())return result;
+            const auto own=currentDelayChannel(target);
+            if(!own)return result;
+            const auto snap=approvedNativeSnapshot();const auto graph=snap.getProperty("graph",{});
+            std::uint64_t ep=0,rev=0;
+            if(!armix::console::approvedNativeId(snap.getProperty("device",{}).getProperty("epoch",{}),ep)||
+               !armix::console::approvedNativeId(graph.getProperty("revision",{}),rev))return result;
+            result.push_back({0,ep,rev,"Manual"});
+            const auto rows=graph.getProperty("channels",{});
+            if(const auto* items=rows.getArray())for(const auto& row:*items){
+                std::uint64_t id=0;const auto role=row.getProperty("role","").toString();
+                if(!armix::console::approvedNativeId(row.getProperty("id",{}),id)||id==own||
+                   (role!="INPUT"&&role!="GROUP"))continue;
+                auto name=row.getProperty("name","").toString();
+                if(name.isEmpty())name="Channel "+juce::String(std::to_string(id));
+                result.push_back({id,ep,rev,name});
+            }
+            return result;
+        },[this,target,access](const Source& source){
+            if(!access()||deviceApply_.busy())return false;
+            const auto own=currentDelayChannel(target);
+            if(!own||source.id==own)return false;
+            const auto snap=approvedNativeSnapshot();const auto graph=snap.getProperty("graph",{});
+            std::uint64_t ep=0,rev=0;
+            if(!armix::console::approvedNativeId(snap.getProperty("device",{}).getProperty("epoch",{}),ep)||
+               !armix::console::approvedNativeId(graph.getProperty("revision",{}),rev)||
+               ep!=source.epoch||rev!=source.revision)return false;
+            bool valid=source.id==0;
+            const auto rows=graph.getProperty("channels",{});
+            if(const auto* items=rows.getArray())for(const auto& row:*items){
+                std::uint64_t id=0;const auto role=row.getProperty("role","").toString();
+                if(armix::console::approvedNativeId(row.getProperty("id",{}),id)&&id==source.id&&
+                   (role=="INPUT"||role=="GROUP"))valid=true;
+            }
+            if(!valid)return false;
+            target->setMusicSourceChannel(source.id);return true;
+        });
+    }
+#endif
     void bindDelayMusicSources(armix::builtin_fx::vocal_delay::SingerEditor& editor,
         std::function<bool()> access,juce::AudioProcessor* target) {
         using Source=armix::builtin_fx::vocal_delay::SingerEditor::MusicSource;
@@ -3768,6 +3862,36 @@ private:
         }
         hotkeyPollTimer_.sync();
         sendHotkeyRegistry(requestId,error);
+    }
+
+    void fireNativeHotkeyFxGroup(std::span<const armix::hotkey::Mapping> group) {
+        if(deviceApply_.busy()||nativeShowBusy_||studioBackupBusy_||
+           engine_.independentClockActive()||engine_.isGraphSwitchPending())return;
+        const auto plan=armix::hotkey::NativeHotkeyCommandPlan::dispatchFxGroup(
+            group,approvedNativeSnapshot(),mixerSessionId_);
+        const bool applied=plan&&engine_.bypassNativePowerGroup(
+            plan.epoch,plan.revision,plan.targets,plan.bypass);
+        // One CONTROL receipt; accepted-state snapshot still owns the display.
+        if(browser_.loaded) {
+            auto ack=std::make_unique<juce::DynamicObject>();
+            ack->setProperty("requestId","hotkey-fx-group-"+
+                juce::String(static_cast<juce::int64>(++firedHotkeySerial_)));
+            ack->setProperty("ok",applied);
+            ack->setProperty("targetCount",static_cast<int>(group.size()));
+            if(applied)ack->setProperty("bypassed",plan.bypass);
+            browser_.emitEventIfBrowserIsVisible("arMixHotkeyFxGroupAck",juce::var(ack.release()));
+        }
+        if(!applied) {
+            diagnostics_.record("NATIVE_FX_POWER_REJECTED",
+                "Shared shortcut: accepted session or at least one FX target changed");
+            return;
+        }
+        // Only a single accepted snapshot for the coordinated CONTROL edit.
+        synchronizeOpenImmerSIBPower();
+        diagnostics_.record("NATIVE_FX_POWER",
+            "Shared shortcut "+juce::String(static_cast<int>(plan.targets.size()))+
+            (plan.bypass?" FX BYPASS":" FX ENABLE"));
+        emitApprovedNativeSnapshot();
     }
 
     void fireNativeHotkey(const armix::hotkey::Mapping& mapping) {
@@ -15042,6 +15166,22 @@ private:
                             if(!keepOtherVendorWindow)closePluginEditor();
                         if(auto ownedEditor=armix::ui::createHostedAudioEditor(*owner->processor)) {
                             auto* editor=ownedEditor.get();
+#if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
+                            if(auto* rapp=dynamic_cast<armix::builtin_fx::RappSonNativeEditor*>(editor)){
+                                auto held=owner;
+                                const auto power=[this,held,nativeTarget,nativeChannel,lane,slot,token] {
+                                    return nativeTarget?engine_.retainedNativeFxPower(held,armix::mixer::ChannelId{nativeChannel},std::size_t(slot),token):
+                                        engine_.retainedRoutedFxPower(held,lane,slot,token);
+                                };
+                                rapp->bindHostPower([this,held,nativeTarget,nativeChannel,lane,slot,token](bool bypass){
+                                    const bool ok=nativeTarget?engine_.bypassRetainedNativeFx(held,armix::mixer::ChannelId{nativeChannel},std::size_t(slot),token,bypass):
+                                        engine_.bypassRetainedRoutedFx(held,lane,slot,token,bypass);
+                                    if(ok)emitApprovedNativeSnapshot();return ok;
+                                },[power]{const auto p=power();return !p.valid?-1:p.globalBypassed||p.rackBypassed?2:p.slotBypassed?1:0;});
+                                if(nativeTarget)if(auto* proc=dynamic_cast<armix::builtin_fx::RappSonProcessor*>(held->processor.get()))
+                                    bindRappSonMusicSources(*rapp,proc,[power]{return power().valid;});
+                            }
+#endif
 #if defined(ARMIX_NATIVE_ANTIVALS_CANDIDATE)
                             if(nativeTarget)if(auto* av=dynamic_cast<armix::builtin_fx::AntiValsNativeEditor*>(editor))
                                 if(auto* processor=dynamic_cast<armix::builtin_fx::AntiValsProcessor*>(owner->processor.get()))

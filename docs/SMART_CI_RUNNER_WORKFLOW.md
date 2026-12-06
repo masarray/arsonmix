@@ -1,5 +1,9 @@
 # Smart CI: fast feedback, deliberate expensive qualification
 
+## Binding 2026-12-05 policy: fast source integration, separate release qualification
+
+Routine source PRs require exact-head scoped native/UI/release/security **fast** checks only. `check`, `fast`, and `resume` verify source gates and never dispatch paid native/Chromium jobs. `full`, `qualify`, `native`, `field`, `fat`, and `ui` remain explicit owner-authorized product/binary qualification commands. Source green is not binary/release green: public release, installer and physical FAT remain separately qualified. No automatic native/FAT request just to merge source. This supersedes contradictory historic instructions below. Incident PR1066: passing portable DSP and PCM qualification was blocked by a cancelled ~50-minute Windows job; source integration must not depend on that optional run. Required fast jobs still fail closed on missing, duplicate, failed, cancelled or stale evidence. Main release producer is unchanged in this initial policy change.
+
 **Binding fast-delivery update (2026-11-09):** [Autonomous Fast Delivery Contract](AUTONOMOUS_FAST_DELIVERY_CONTRACT_20261109.md) is the operative agent behavior. Develop independently while quick CI runs; do not convert the M0 source audit into a separate PR/reviewer gate; one product PR and meaningful revisions; first working ArSon Player MVP gets one exact-SHA `ui + fat` (fat already includes native) for an early testable installer. No repeated Windows/Chromium on each push. Preserve current secure owner-only dispatcher, exact SHA/required tests, release and physical FAT safety. **No changes to Actions workflow code are necessary unless a measured bottleneck is found.**
 
 
@@ -253,3 +257,27 @@ The trusted main-branch status publisher remains event-driven for normal PR chan
 When immediate status-only recovery is needed, the repository owner may run **ArSonMix Required Merge Gate** on main via Actions with the PR number. No compiler, browser, installer, release or merge is dispatched. Both recovery paths use the same trusted main code and existing read/write permissions. Never set success manually or use an untrusted PR checkout with a status-writing token. An absent, stale, cancelled or failed required run remains non-green.
 
 Incident evidence: #1015 UI run 46154045740 and #1016 UI run 46158220696 passed, but their required status remained `uiFull: not dispatched` until a publisher-only rerun. Both dispatched runs originated from github-actions[bot]; a completion run around #1016's finish (46159222691) processed PR #1017 instead. This establishes a missing effective refresh, not a definitive explanation of GitHub's delivery internals. The independent reconciliation also covers empty commit-to-PR association responses. No personal access token or new secret is required.
+
+## Windows-first development lanes
+
+- **Quick source check:** routine PR and Main use the exact-source fast gates.
+  Independent Reverb-Sis PCM runs on its own changed inputs (or on unknown
+  input scope), not on an unrelated edit. Framework-free Linux console tests
+  can validate Windows-bound source cheaply; they are not Linux product builds.
+- **Windows Fast Portable:** explicitly use `/arsonmix-ci field <exact HEAD>`.
+  Before Windows, reuse the previous successful PR quick check only if the
+  repository, open PR, exact SHA, trusted workflow content and actual completed
+  job attempt match. Incomplete evidence runs ordinary quick again. Windows
+  still compiles the actual app and verifies its portable ZIP.
+- **Windows qualification / release:** explicit commands retain full CTest and
+  installer/package validation. No automatic MSVC compile/CTest merely because
+  a commit reached Main. The Windows publisher and Pages/catalog sync are
+  unchanged. The full Chromium qualification on mixer GUI changes still
+  protects the public preview. Linux/macOS native product builds are parked:
+  their workflows are kept for later owner-authorized runs, not development.
+
+For comparison, integrated #1081's previous PR quick took 91 seconds, and
+FIELD repeated 106 seconds of Linux preflight before Windows. Its unchanged
+Reverb inputs nevertheless triggered a 30–36 second PCM step. Exact
+read-only replay selected its real prior green quick run. New hosted
+end-to-end duration remains to be measured.

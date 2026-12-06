@@ -8,7 +8,7 @@ import {selectWindowsFeatureScope} from './windows_feature_scope.mjs';
 
 export function parseMilestoneCommand(body) {
   if(typeof body!=='string')return null;
-  const m=/^\/arsonmix-ci (check|fast|full|resume|qualify|ui|native|fat|field|feature|immersib|stop) ([0-9a-f]{40})$/.exec(body.trim());
+  const m=/^\/arsonmix-ci (check|fast|full|resume|qualify|ui|native|fat|field|feature|immersib|rappson|stop) ([0-9a-f]{40})$/.exec(body.trim());
   return m?{lane:m[1],sha:m[2]}:null;
 }
 export function isTrustedOwnerComment(event,repo) {
@@ -171,7 +171,69 @@ export function quickResult(jobs,lane) {
     'Fast native contracts (no Windows / JUCE checkout)';
   return jobs.find(j=>j.name===name)?.conclusion??null;
 }
+export function focusedRappSonFieldScope(files) {
+  const owned=/^tools\/rappson\//;
+  const chrome=Array.isArray(files)&&files.includes("tools/rappson/HostChrome.h")&&files.includes("tools/rappson/OpticalEditor.h");
+  const permitted=f=>owned.test(f)||(chrome&&["src/RuntimeVst3Process.h","src/ArSonWindowChrome.h"].includes(f))||/^\.github\/workflows\/rappson-[a-z0-9-]+\.yml$/.test(f)||
+    /^scripts\/rappson_m7b9_(?:diagnose\.py|trace\.cpp)$/.test(f)||
+    ["engine/builtin_fx/HarmonyPitchSynchronous.h","tests/factory_fx_host_probe.cpp",
+      "tests/rappson_smart_graph/CMakeLists.txt","scripts/chat_ci_dispatch.mjs",
+      "tests/chat_ci_dispatch_contract.test.mjs",".github/workflows/chat-ci-milestone.yml"].includes(f);
+  return Array.isArray(files)&&files.some(f=>typeof f==='string'&&owned.test(f))&&
+    files.every(f=>typeof f==='string'&&!f.includes('..')&&permitted(f));
+}
+export async function performRappSonField({event,repo,api}) {
+  if(!isTrustedOwnerComment(event,repo))throw Error('CI_OWNER_ONLY');
+  const command=parseMilestoneCommand(event.comment.body);
+  if(command?.lane!=='rappson')throw Error('CI_COMMAND_INVALID');
+  const number=event.issue.number;
+  const validate=pr=>{
+    if(pr?.number!==number||pr.state!=='closed'||pr.merged!==true||
+       pr.head?.repo?.full_name!==repo||pr.base?.repo?.full_name!==repo||
+       pr.base?.ref!=='main'||pr.head.sha!==command.sha||
+       !/^[0-9a-f]{40}$/.test(pr.merge_commit_sha||''))
+      throw Error('CI_RAPPSON_MERGED_PR_REQUIRED');
+    return pr.merge_commit_sha;
+  };
+  const pr=await api('/pulls/'+number);
+  const merged=validate(pr);
+  const target={...command,number,branch:pr.head.ref,createdAt:pr.created_at,
+    workflow:'rappson-smart-windows.yml',merged};
+  if(!focusedRappSonFieldScope(await readChangedFiles(api,number)))
+    throw Error('CI_RAPPSON_FIELD_SCOPE');
+  const head=await api('/git/commits/'+command.sha),merge=await api('/git/commits/'+merged);
+  if(!head?.tree?.sha||head.tree.sha!==merge?.tree?.sha)
+    throw Error('CI_RAPPSON_TREE_MISMATCH');
+  if((await api('/compare/'+merged+'...main'))?.behind_by!==0)
+    throw Error('CI_RAPPSON_NOT_ON_MAIN');
+  const statuses=(await api('/commits/'+command.sha+'/status'))?.statuses;
+  const gate=Array.isArray(statuses)?statuses.filter(s=>s.context==='ArSonMix / Required CI Merge Gate'):[];
+  if(gate.length!==1||gate[0].state!=='success')throw Error('CI_RAPPSON_PROTECTED_GATE');
+  const proof=[];
+  for(const [workflow,eventName] of [['rappson-m7b-fast.yml','push'],['rappson-isolated.yml','pull_request']]){
+    const body=await api('/actions/workflows/'+workflow+'/runs?head_sha='+command.sha+'&event='+eventName+'&per_page=100');
+    const run=body?.workflow_runs?.filter(r=>r.head_sha===command.sha&&r.event===eventName)
+      .sort((a,b)=>b.id-a.id)[0];
+    if(run?.status!=='completed'||run.conclusion!=='success')throw Error('CI_RAPPSON_FAST_NOT_ADMITTED '+workflow);
+    proof.push({workflow,run:run.id});
+  }
+  const title='ArSonMix RAPPSON PR'+number+' '+merged;
+  const runs=await recentScopedMilestones(api,target.workflow,target.createdAt);
+  const prior=runs.find(r=>r.event==='workflow_dispatch'&&r.display_title===title);
+  if(prior){
+    if(isActiveWindowsRun(prior)||prior.conclusion==='success')
+      return {kind:'skipped',reason:'rappson-field-already-scheduled-or-qualified',target,proof};
+    throw Error('CI_RAPPSON_FIELD_FAILED_FIX_SOURCE_OR_RETRY_FAILED_JOB');
+  }
+  if(validate(await api('/pulls/'+number))!==merged)throw Error('CI_STALE_SHA');
+  await api('/actions/workflows/'+target.workflow+'/dispatches','POST',
+    {ref:'main',inputs:{expected_sha:merged,admitted_sha:command.sha,
+      request_pr_number:String(number),request_comment_id:String(event.comment.id)}});
+  return {kind:'dispatched',target,proof};
+}
 export async function performMilestone({event,repo,api,waitForQuick=()=>sleep(5000),resumeMissing=false}) {
+  if(parseMilestoneCommand(event?.comment?.body)?.lane==='rappson')
+    return performRappSonField({event,repo,api});
   if(!isTrustedOwnerComment(event,repo))throw Error('CI_OWNER_ONLY');
   const target=validateMilestone(event,repo,await api('/pulls/'+event.issue.number));
   const older=[];
@@ -313,21 +375,20 @@ export async function performMilestone({event,repo,api,waitForQuick=()=>sleep(50
 // rewrites branch protection or silently upgrades a FIELD preview to a FAT.
 export function planSmartMilestone(files,mode) {
   if(!['check','fast','full','resume','qualify'].includes(mode))throw Error('CI_SMART_MODE_INVALID');
-  const scope=requiredLanes(files); // same reviewed file policy as merge gate
-  // The status publisher requests nativeFull only for actual C++/graph
-  // changes. Package, native bridge, and installer changes need a Windows
-  // binary as well, even when full status does not require it.
+  const scope=requiredLanes(files); // source-integration policy
+  const qualification=requiredLanes(files,{fullQualification:true});
+  // A full binary is requested ONLY by explicit full/qualify (or direct
+  // native/field/fat commands). Fast/resume never allocate a paid runner.
   const nativeBinary=files.some(f=>
-    /^src\/|^engine\/|^CMakeLists\.txt$/.test(f) ||
+    /^src\/|^engine\/|^third_party\/arsonverb\/|^CMakeLists\.txt$/.test(f) ||
     /^integration\/.*\.(?:h|hpp|cpp)$/.test(f) ||
     /^tests\/.*\.cpp$/.test(f) ||
     /^installer\//.test(f) ||
     /^web\/(?:approved-native-bridge|approved-native-contract|bridge|monitor)\.js$/.test(f) ||
     /^scripts\/(?:package_native_windows|build_verify_windows_installer|verify_native_windows_artifact|verify_windows_spatial_fx_packaging|verify_immersib_approved_pcm_sources)\./.test(f) ||
     /^config\/immersib_approved_pcm_sources\.json$/.test(f));
-  const targets=mode==='check'?[]:
-    mode==='fast'?(nativeBinary?['field']:[]):
-    [...(scope.uiFull?['ui']:[]),...(nativeBinary?[mode==='qualify'?'fat':'native']:[])];
+  const targets=['check','fast','resume'].includes(mode)?[]:
+    [...(qualification.uiFull?['ui']:[]),...(nativeBinary?[mode==='qualify'?'fat':'native']:[])];
   return {scope,nativeBinary,targets};
 }
 
@@ -342,7 +403,7 @@ const fastJobs=[
 // on a mixed PR and burn 30+ minutes of CI unnecessarily.
 export async function verifySmartFast({target,scope,api,waitForQuick=(ms=5000)=>sleep(ms),waitForRegistration=false}) {
   const proof=[];
-  // QUALIFY/RESUME can arrive while the exact-head fast job is still
+  // Explicit QUALIFY or source-only RESUME can arrive while the exact-head fast job is still
   // compiling portable C++ tests. Share one six-minute wait budget across
   // all lanes, rather than multiplying timeouts or redispatching builds.
   let remainingRecoveryWaits=36;

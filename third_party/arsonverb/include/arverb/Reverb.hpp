@@ -42,6 +42,7 @@ constexpr std::size_t parameterCount = static_cast<std::size_t>(Parameter::Count
 // Independent from the 13 original scalar parameter IDs and C ABI.
 enum class Algorithm : std::uint32_t { Classic=0, Plate=1, Chamber=2, Hall=3 };
 constexpr unsigned algorithmCount = 4;
+constexpr unsigned maxVoicingProfile = 9; // append-only native voicing identity
 const char* algorithmName (Algorithm) noexcept;
 const ParameterInfo& parameterInfo(Parameter param) noexcept;
 
@@ -123,7 +124,7 @@ public:
     Algorithm getAlgorithm() const noexcept;
     // Native opt-in voicing; independent of the stable 13 parameter IDs.
     void setAlbumReady(bool enabled) noexcept;
-    // 0 original, 1 historical Album, 2 Signature, 3 Vocal Anchor, 4 Studio Finish, 5 Singer Feel.
+    // 0 original, 1 historical Album, 2 Signature, 3 Vocal Anchor, 4 Studio Finish, 5 Singer Feel, 6 Angelic Silk, 7 Coherent Silk, 8 Fresh Air, 9 Post-Sum Silk.
     void setVoicing(unsigned profile) noexcept;
 
     // Planar stereo f32. In-place per channel supported. Avoid cross-channel buffer aliases.

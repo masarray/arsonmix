@@ -4,7 +4,7 @@
 
 namespace armix::ui
 {
-// Only the main JUCE mixer window uses this caption. No WebView2 command
+// Shared native caption control (mixer and opted-in RappSon). No WebView2 command
 // round trips for minimise, maximise, close, drag or OS window resizing.
 class MixerCaptionButton final : public juce::Button
 {
@@ -103,6 +103,7 @@ private:
     std::unique_ptr<juce::Drawable> icon_, restoreIcon_, pressedIcon_, pressedRestoreIcon_;
 };
 
+#ifndef ARMIX_CAPTION_BUTTON_ONLY
 class MixerCaptionLookAndFeel final : public juce::LookAndFeel_V4
 {
 public:
@@ -208,4 +209,5 @@ public:
         }
     }
 };
+#endif
 } // namespace armix::ui

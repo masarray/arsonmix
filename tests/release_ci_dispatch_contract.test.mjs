@@ -329,7 +329,7 @@ test('Windows alpha builds only the pinned application and validates release ass
     ?.split('      - name: Build release application only')[0]||'';
   assert.match(alphaConfigure,/if: env.ARMIX_M9_PUBLIC_BETA != '1'/);
   assert.doesNotMatch(alphaConfigure,/ctest --test-dir|Fast GUI, FactoryFX and Windows packaging contracts/);
-  const betaSuite=workflow.split('      - name: Verify public M9 native test suite')[1]
+  const betaSuite=workflow.split('      - name: Verify public Windows Beta native test suite')[1]
     ?.split('      - name: Package exact-SHA portable native mixer')[0]||'';
   assert.match(betaSuite,/if: env.ARMIX_M9_PUBLIC_BETA == '1'/);
   assert.match(betaSuite,/ctest --test-dir build -C Release --output-on-failure --no-tests=error/);
@@ -349,7 +349,7 @@ test('Windows public release ZIP is a verifiable wrapper of the same exact Inno 
   assert.match(publish,/python scripts\/verify_release_setup_zip\.py --exe \$releasedExe --zip \$releasedZip/);
   assert.match(publish,/Installer ZIP failed byte-for-byte verification/);
   assert.match(publish,/if \(\$assets.Count -ne 3\)/);
-  assert.match(publish,/\$expectedCount = if \(\$isM9Beta\) \{ 9 \} else \{ 8 \}/);
+  assert.match(publish,/\$expectedCount = if \(\$isM9Beta -or \$tag -ceq 'v0\.5\.0-beta\.2'\) \{ 9 \} else \{ 8 \}/);
   assert.match(publish,/if \(\$assets.Count -ne \$expectedCount\)/);
   assert.match(publish,/SHA256SUMS\.txt/);
 });
@@ -384,7 +384,7 @@ test("Alpha.33 Windows public release requires the exact three FactoryFX",()=>{
 
 test('first Windows Beta requires current main, pinned RC evidence and real owner command',async()=>{
   const beta='v0.5.0-beta.1', event=ev('/arsonmix-release '+beta+' '+SHA);
-  for(const tag of ['v0.5.0-beta.0','v0.5.0-beta.2','v0.5.0-rc.1'])
+  for(const tag of ['v0.5.0-beta.0','v0.5.0-beta.3','v0.5.0-rc.1'])
     assert.equal(parseReleaseCommand('/arsonmix-release '+tag+' '+SHA),null);
   const valid=fakeApi({releaseTag:beta,m9:true});
   assert.equal((await releaseDispatch({event,api:valid.api})).kind,'dispatched');
@@ -396,4 +396,37 @@ test('first Windows Beta requires current main, pinned RC evidence and real owne
     await assert.rejects(releaseDispatch({event,api:check.api}),/M9_/);
     assert.equal(check.calls.some(c=>c.method==='POST'),false);
   }
+});
+
+test('current GUI and immutable first Windows Beta GUI are qualified on separate scopes',()=>{
+  const quick=readFileSync('.github/workflows/release-contracts.yml','utf8');
+  const publisher=readFileSync('.github/workflows/alpha-preview-publish.yml','utf8');
+  assert.match(quick,/build_approved_native_gui\.py --out "\$RUNNER_TEMP\/current-approved-gui"/);
+  assert.match(quick,/CURRENT_APPROVED_GUI_INVENTORY_OK.*gui_resource_checks/);
+  assert.doesNotMatch(quick,/verify_m9_mixer_gui\.py "\$RUNNER_TEMP\/current-approved-gui"/);
+  assert.match(quick,/git diff --quiet "\$CHANGE_BASE" HEAD -- scripts\/verify_m9_mixer_gui\.py/);
+  assert.match(quick,/needed=true/);
+  assert.match(quick,/ref: 403ec857ebc080299a4d43a591425f0b36fa28bd/);
+  assert.match(quick,/verify_m9_mixer_gui\.py "\$RUNNER_TEMP\/m9-historical-gui"/);
+  assert.match(publisher,/ref: d25ac4856387c819454c7d83ec05dd455aae9821/);
+  assert.match(publisher,/ARMIX_M9_GUI_REFERENCE_SOURCE=\$PWD\/m9-field-gui-reference/);
+});
+
+test('Windows WebView Beta.2 requires exact accepted artifact before owner dispatch',async()=>{
+  const tag='v0.5.0-beta.2', event=ev('/arsonmix-release '+tag+' '+SHA);
+  const mock=fakeApi({releaseTag:tag});
+  const accepted='30d588fc03f8e4fe86281c7fe5b8b7df8bb3bda6';
+  const artifact={
+    id:15962078976, expired:false, name:'ArSonMix-WebView-FullFX-Portable-'+accepted,
+    digest:'sha256:117b54bdcb01fdfdc2d6a4148ca83bebe46a98d80154596e086421c10bbe10a8',
+    workflow_run:{id:47590238965, head_sha:accepted},
+  };
+  const api=(proof)=>(path,...args)=>path==='/actions/artifacts/15962078976'
+    ?Promise.resolve(proof):mock.api(path,...args);
+  await assert.rejects(releaseDispatch({event,api:api({...artifact,expired:true})}),/WEBVIEW_OWNER_FIELD/);
+  await assert.rejects(releaseDispatch({event,api:api({...artifact,digest:'sha256:'+'0'.repeat(64)})}),/WEBVIEW_OWNER_FIELD/);
+  assert.equal(mock.calls.some(c=>c.method==='POST'),false);
+  assert.equal((await releaseDispatch({event,api:api(artifact)})).kind,'dispatched');
+  assert.deepEqual(mock.calls.find(c=>c.method==='POST').data,
+    {ref:'releases/alpha/'+tag,inputs:{release_tag:tag,expected_sha:SHA}});
 });

@@ -445,13 +445,19 @@ def verify_input_matrix_direct_patch(page,out):
     clear=page.evaluate("()=>window.__actions.filter(x=>x.action==='routingNativeSourcePatch').at(-1)")
     assert clear["requestId"]!=switch["requestId"] and clear["mode"]=="NONE",clear
     assert target.get_attribute("data-mark") in ("L","R","M")
-    emit(page,"arMixNativeSourceAck",{"requestId":clear["requestId"],"channelId":SOURCE,"ok":True,"graphRevision":"4"})
-    state["graph"]["revision"]="4"
-    state["graph"]["channels"][0].pop("source",None)
-    state["mixerSession"].update(routeRevision="4",channels=copy.deepcopy(state["graph"]["channels"]))
+    emit(page,"arMixNativeSourceAck",{"requestId":clear["requestId"],"channelId":SOURCE,"ok":True,
+        "graphRevision":"3","sourceSwitchTicket":"3"})
+    assert target.get_attribute("data-mark") in ("L","R","M"),"ACK alone must not clear an installed pin"
+    state["graph"]["channels"][0]["source"]={"sourceFormat":"NONE","requestedSwitchTicket":"3"}
+    state["mixerSession"].update(routeRevision="3",channels=copy.deepcopy(state["graph"]["channels"]))
     emit(page,"arMixConsoleSnapshot",state)
     assert cell.get_attribute("data-mark")==""
     assert target.get_attribute("data-mark")==""
+    assert row.get_by_label("CH03 assignment",exact=True).locator("option:checked").inner_text()=="None"
+    assert target.is_enabled(),"an accepted detach must release the row before the callback"
+    target.click()
+    again=page.evaluate("()=>window.__actions.filter(x=>x.action==='routingNativeSourcePatch').at(-1)")
+    assert again["requestId"]!=clear["requestId"] and again["mode"]==switch["mode"],again
 
 def verify_audio_io_shell(page, out, pin_count):
     page.add_init_script(NATIVE_EVENTS + """window.__JUCE__={backend:{

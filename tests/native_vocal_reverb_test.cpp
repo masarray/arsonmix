@@ -86,7 +86,7 @@ int main() {
     // DMX native production registry -> real lease -> bypass and state.
     {
         const auto* ret=findNativeBuiltInFx(VocalReverbProcessor::wetReturnIdentity);
-        assert(ret&&ret->showInPicker);
+        assert(ret&&!ret->showInPicker); // legacy restore remains supported
         auto p=ret->prepare(48000.,128,nullptr,0);
         auto* typed=dynamic_cast<VocalReverbProcessor*>(p.get());
         assert(typed&&typed->wetReturnMode()&&typed->bypassToSilence());
@@ -242,13 +242,13 @@ int main() {
         }
     }
     for(int i=0;i<reverbSisPresetCount;++i)assert(validVocalReverbSettings(vocalReverbFactoryPreset(i)));
-    static_assert(reverbSisPresetCount==19 && reverbSisCustomItem==20);
-    for(int i=0;i<reverbSisPresetCount;++i)assert(vocalReverbFactoryPreset(i).voicing==(i>=8&&i<=12?4:5));
+    static_assert(reverbSisPresetCount==20 && reverbSisCustomItem==21);
+    for(int i=0;i<reverbSisPresetCount;++i)assert(vocalReverbFactoryPreset(i).voicing==(i==0?9:((i==1||i==2||i==13||i==15||i==19)?8:(i==12?7:(i>=8&&i<=11?4:5)))));
     const auto mc=vocalReverbFactoryPreset(12);
     assert(juce::String(vocalReverbPresetNames[12])=="Master Ceremony");
     assert(mc.preset==12&&mc.algorithm==static_cast<int>(arverb::Algorithm::Chamber));
-    assert(mc.values[static_cast<unsigned>(arverb::Parameter::Mix)]==.14f);
-    assert(mc.values[static_cast<unsigned>(arverb::Parameter::DecaySeconds)]==.78f);
+    assert(mc.values[static_cast<unsigned>(arverb::Parameter::Mix)]==.115f);
+    assert(mc.values[static_cast<unsigned>(arverb::Parameter::DecaySeconds)]==.38f);
     const auto* entry=findNativeBuiltInFx(VocalReverbProcessor::catalogIdentity);
     assert(entry&&entry->showInPicker);
     assert(juce::String(entry->category)=="Reverb");
@@ -387,15 +387,15 @@ int main() {
         assert(owner->settingsPending()&&owner->desiredSettings().values==custom.values);
         owner->consumeRealtimeEdits();
         VocalReverbSettings accepted{};
-        assert(owner->acceptedSettings(accepted)&&accepted.values==custom.values&&accepted.voicing==5);
+        assert(owner->acceptedSettings(accepted)&&accepted.values==custom.values&&accepted.voicing==custom.voicing);
         assert(view->findChildWithID("armix.reverb.album-ready")==nullptr);
         juce::MemoryBlock albumBytes;assert(owner->captureDetachedState(albumBytes));
         assert(albumBytes.getSize()==VocalReverbProcessor::albumStateBytes);
         auto restored=entry->prepare(48000.,128,albumBytes.getData(),static_cast<int>(albumBytes.getSize()));
         auto* restoredOwner=dynamic_cast<VocalReverbProcessor*>(restored.get());
         VocalReverbSettings decoded{};
-        assert(restoredOwner&&restoredOwner->acceptedSettings(decoded)&&decoded.voicing==5&&decoded.values==custom.values);
-        for(int profile:{0,1,2,3,4}) {
+        assert(restoredOwner&&restoredOwner->acceptedSettings(decoded)&&decoded.voicing==custom.voicing&&decoded.values==custom.values);
+        for(int profile:{0,1,2,3,4,5,6,7,8,9}) {
             auto legacy=custom;legacy.voicing=profile;
             assert(owner->queueSettings(legacy)>0);
             assert(owner->captureDetachedState(albumBytes));
@@ -404,11 +404,11 @@ int main() {
             auto* legacyOwner=dynamic_cast<VocalReverbProcessor*>(copy.get());
             assert(legacyOwner&&legacyOwner->acceptedSettings(decoded)&&decoded.voicing==profile&&decoded.values==legacy.values);
         }
-        auto invalidProfile=custom;invalidProfile.voicing=6;
+        auto invalidProfile=custom;invalidProfile.voicing=10;
         assert(owner->queueSettings(invalidProfile)==0);
         list->setSelectedId(1,juce::sendNotificationSync);
         assert(owner->captureDetachedState(albumBytes));
-        assert(owner->acceptedSettings(decoded)&&decoded.voicing==5);
+        assert(owner->acceptedSettings(decoded)&&decoded.voicing==vocalReverbFactoryPreset(0).voicing);
         editor->bindHostBypassReadback([]{return VocalReverbEditor::HostBypassState{};});
         assert(!save->isEnabled());
     }
