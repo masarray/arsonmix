@@ -68,7 +68,7 @@ WEBVIEW_EXCLUDED_FLAGS = (
 )
 
 
-def require_webview_full_fx(cache: bytes, exe: bytes) -> list[str]:
+def require_webview_full_fx(cache: bytes, exe: bytes, *, dynamic_eq: bool = False) -> list[str]:
     lines = cache.decode("utf-8-sig", errors="strict").splitlines()
     for name, state in ([(flag, "ON") for flag in FULL_FX_FLAGS]
                         + [(flag, "OFF") for flag in WEBVIEW_EXCLUDED_FLAGS]):
@@ -81,7 +81,15 @@ def require_webview_full_fx(cache: bytes, exe: bytes) -> list[str]:
     for name, token in FULL_FX_CATALOG.items():
         if f"NATIVE_{token}_PREPARE_EXCEPTION".encode("ascii") not in exe:
             raise ValueError(f"WEBVIEW_FULL_FX_NOT_COMPILED:{name}")
-    return list(FULL_FX_CATALOG)
+    names = list(FULL_FX_CATALOG)
+    if dynamic_eq:
+        flag = 'ARMIX_NATIVE_DYNAMIC_EQ_CANDIDATE'
+        if [line for line in lines if line.startswith(flag + ':')] != [f'{flag}:BOOL=ON']:
+            raise ValueError(f'WEBVIEW_FULL_FX_CONFIG_MISMATCH:{flag}')
+        if not all(marker in exe for marker in (b'armix.builtin.dynamic-eq.v1', b'NATIVE_DEQ_PREPARE_EXCEPTION', b'Saved Dynamic EQ state rejected; graph unchanged')):
+            raise ValueError('WEBVIEW_FULL_FX_NOT_COMPILED:Dynamic EQ')
+        names.append('Dynamic EQ')
+    return names
 
 
 def require_spatial_products(cache: bytes, executable: bytes, scenes: dict[str, bytes]) -> dict[str, str]:
@@ -145,7 +153,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--scene-dir", type=Path, default=Path("assets/imersip/scenes"))
     parser.add_argument("--require-rappson", action="store_true", default=os.environ.get("FIELD_PREVIEW") == "true")
     parser.add_argument("--webview-full-fx-receipt", type=Path)
+    parser.add_argument("--require-dynamic-eq", action="store_true", help="Private Dynamic EQ FIELD only; public beta retains its original inventory")
     args = parser.parse_args(argv)
+    if args.require_dynamic_eq and not args.webview_full_fx_receipt:
+        parser.error('--require-dynamic-eq requires --webview-full-fx-receipt')
     try:
         scenes = {name: (args.scene_dir / (name + ".png")).read_bytes() for name in SCENES}
         cache = (args.build_dir / "CMakeCache.txt").read_bytes()
@@ -160,7 +171,7 @@ def main(argv: list[str] | None = None) -> int:
         elif any(marker in executable for marker in RAPPSON_MARKERS[1:]):
             raise ValueError("RAPPSON_NATIVE_CATALOG_WITHOUT_CONFIGURED_FEATURE")
         if args.webview_full_fx_receipt:
-            effects = require_webview_full_fx(cache, executable)
+            effects = require_webview_full_fx(cache, executable, dynamic_eq=args.require_dynamic_eq)
             args.webview_full_fx_receipt.write_text(json.dumps({
                 "evidence": "CONFIGURED_CACHE_AND_COMPILED_PE",
                 "mixerPresentation": "WEBVIEW_DESKTOP_PROFILE",

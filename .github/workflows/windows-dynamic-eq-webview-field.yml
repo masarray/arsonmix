@@ -1,0 +1,179 @@
+name: Windows Dynamic EQ WebView FIELD
+run-name: "ArSonMix DYNAMIC EQ WEBVIEW FIELD ${{ github.sha }}"
+on:
+  push:
+    branches: [qualification/dynamic-eq-webview-field]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-dynamic-eq-webview-field
+  cancel-in-progress: true
+
+jobs:
+  portable:
+    if: github.repository == 'masarray/arsonmix' && github.actor == 'masarray' && github.ref == 'refs/heads/qualification/dynamic-eq-webview-field' && contains(github.event.head_commit.message, '[dynamic-eq-webview-field]')
+    runs-on: windows-2022
+    timeout-minutes: 50
+    env:
+      FIELD_PREVIEW: 'true'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 32
+          persist-credentials: false
+      - name: Verify exact source and fast integration checks
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          if ((git rev-parse HEAD).Trim() -cne $env:GITHUB_SHA) { throw 'WEBVIEW_FIELD_HEAD_MISMATCH' }
+          git merge-base --is-ancestor b3cbfb933b8225bc44f6a6e46942835381ac6d20 HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'DEQ_WEBVIEW_RELEASE_BASE_MISMATCH' }
+          $paths = @(git diff --name-only b3cbfb933b8225bc44f6a6e46942835381ac6d20 HEAD)
+          if ($LASTEXITCODE -ne 0 -or $paths.Count -eq 0) { throw 'DEQ_WEBVIEW_DIFF_MISSING' }
+          foreach ($path in $paths) {
+            if ($path -cnotmatch '^(engine/builtin_fx/dynamic_eq/.*|engine/builtin_fx/DynamicEqProcessor\.h|src/NativeBuiltInFx\.h|CMakeLists\.txt|tests/dynamic_eq_core_test\.cpp|tests/test_pages_public_origin\.py|tests/webview_full_fx_candidate_test\.py|scripts/verify_windows_spatial_fx_packaging\.py|docs/architecture/DYNAMIC_EQ_ENGINECORE\.md|\.github/workflows/(p1-windows|windows-dynamic-eq-webview-field)\.yml)$') {
+              throw "DEQ_WEBVIEW_OUT_OF_SCOPE: $path"
+            }
+          }
+          node --test tests/approved_native_m2_contract.test.cjs tests/live_graph_contract_test.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tests/webview_full_fx_candidate_test.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/verify_immersib_approved_pcm_sources.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: juce-framework/JUCE
+          ref: 91ad83ae34a81e0833b1a2b0866f54846370ae53
+          path: third_party/JUCE
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: masarray/antivals
+          ref: 91fc3db70b5ba1d628a1979965f3864937f241d0
+          path: av-source
+          persist-credentials: false
+      - name: Stage pinned AntiVals assets and WebView2
+        shell: pwsh
+        run: |
+          npm install --prefix av-assets --no-save --ignore-scripts @resvg/resvg-js@2.6.2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python av-source/tools/build_ui_assets.py av-source/assets/ui/AntiVals-ui.svg av-ui
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node av-source/tools/rasterize_ui.cjs av-ui av-assets
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          nuget install Microsoft.Web.WebView2 -Version 1.0.3485.44 -OutputDirectory .deps -NonInteractive
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Configure exact WebView profile and qualify native Dynamic EQ before application build
+        shell: pwsh
+        run: |
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -C cmake/WebViewFullFxQualificationCache.cmake -DBUILD_TESTING=OFF -DARMIX_NATIVE_DYNAMIC_EQ_CANDIDATE=ON -DARMIX_DYNAMIC_EQ_FIELD_TEST=ON "-DJUCE_ROOT=$env:GITHUB_WORKSPACE/third_party/JUCE" "-DJUCE_WEBVIEW2_PACKAGE_LOCATION=$env:GITHUB_WORKSPACE/.deps" "-DANTIVALS_ROOT=$PWD/av-source" "-DANTIVALS_UI_DIR=$PWD/av-ui"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/check_approved_native_gui_release.mjs --source-only --bundle build/approved_gui
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build --config Release --target ARMixDynamicEqNativeTests --parallel 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ctest --test-dir build -C Release -R '^DynamicEqNativeEditorInteractionStateAndPCM$' --no-tests=error --output-on-failure
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($file in @('band-active.png','band-active-125.png','band-bypassed.png','dynamics-details.png')) {
+            if (!(Test-Path -LiteralPath "build/dynamic-eq-evidence/$file" -PathType Leaf)) { throw "DEQ_NATIVE_SCREENSHOT_MISSING:$file" }
+          }
+      - name: Build actual WebView mixer portable application
+        shell: pwsh
+        run: |
+          cmake --build build --config Release --target ARMixConsole --parallel 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Package, check actual Win64 image and verify 22 compiled FX entries
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          & ./scripts/package_native_windows.ps1 -BuildDir build -OutputDir dist
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/factoryfx_release_bundle.py stage --lock config/factoryfx-approved-releases.json --output dist --best-effort
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & ./scripts/verify_native_windows_artifact.ps1 -OutputDir dist
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $manifestPath='dist/BUILD_PROVENANCE.json'
+          $manifest=Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
+          if ($manifest.sourceCommit -cne $env:GITHUB_SHA) { throw 'WEBVIEW_FIELD_MANIFEST_MISMATCH' }
+          python scripts/verify_windows_spatial_fx_packaging.py --build-dir build --exe "dist/$($manifest.executable)" --require-rappson --require-dynamic-eq --webview-full-fx-receipt dist/webview-full-fx-inventory.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $inventory=Get-Content -LiteralPath dist/webview-full-fx-inventory.json -Raw | ConvertFrom-Json
+          if ($inventory.exeSha256 -cne $manifest.exeSha256 -or $inventory.nativeFx.Count -ne 22 -or $inventory.nativeFx -cnotcontains 'Dynamic EQ') { throw 'WEBVIEW_FIELD_INVENTORY_MISMATCH' }
+          $av=(git -C av-source rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $av -cne '91fc3db70b5ba1d628a1979965f3864937f241d0') { throw 'WEBVIEW_FIELD_ANTIVALS_SOURCE_MISMATCH' }
+          Copy-Item -LiteralPath av-source/LICENSE -Destination dist/AntiVals-LICENSE.txt
+          $noticeHash=(Get-FileHash -LiteralPath dist/AntiVals-LICENSE.txt -Algorithm SHA256).Hash.ToLowerInvariant()
+          $originalHash=(Get-FileHash -LiteralPath av-source/LICENSE -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($noticeHash -cne $originalHash) { throw 'WEBVIEW_FIELD_ANTIVALS_LICENSE_MISMATCH' }
+          @(
+            'Windows WebView FIELD for testing; no installer, public release or physical certification.',
+            "ArSonMix exact source: https://github.com/masarray/arsonmix/tree/$env:GITHUB_SHA",
+            "AntiVals exact source: https://github.com/masarray/antivals/tree/$av"
+          ) | Set-Content -LiteralPath dist/AntiVals-SOURCE-NOTICE.txt -Encoding utf8
+          $manifest | Add-Member -NotePropertyName antiValsSourceCommit -NotePropertyValue $av -Force
+          $manifest | Add-Member -NotePropertyName antiValsLicenseSha256 -NotePropertyValue $noticeHash -Force
+          $manifest | Add-Member -NotePropertyName mixerPresentation -NotePropertyValue 'WEBVIEW_DESKTOP_PRIMARY' -Force
+          $manifest | Add-Member -NotePropertyName nativeFxInventory -NotePropertyValue $inventory -Force
+          $manifest | Add-Member -NotePropertyName dynamicEqNativeSmoke -NotePropertyValue 'TARGETED_JUCE_INTERACTION_STATE_PCM_PASS' -Force
+          $manifest.fatStatus='FIELD_PREVIEW_FULL_CTEST_NOT_RUN'
+          $manifest | ConvertTo-Json -Depth 15 | Set-Content -LiteralPath $manifestPath -Encoding utf8
+      - name: Exercise exact packaged WebView GUI startup without audio
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $p='dist/BUILD_PROVENANCE.json'
+          $manifest=Get-Content -LiteralPath $p -Raw | ConvertFrom-Json
+          $root=Join-Path $env:RUNNER_TEMP ('webview-launch-'+[guid]::NewGuid().ToString('N'))
+          $local=Join-Path $root 'Local'
+          $roaming=Join-Path $root 'Roaming'
+          $image=Join-Path $root 'Image'
+          New-Item -ItemType Directory -Force -Path $local,$roaming | Out-Null
+          Copy-Item -LiteralPath dist -Destination $image -Recurse
+          $probe=[guid]::NewGuid().ToString('D')
+          $receipt=Join-Path $local "ArSonMix/Updates/health/$probe.ready"
+          $info=[Diagnostics.ProcessStartInfo]::new()
+          $info.FileName=Join-Path $image $manifest.executable
+          $info.WorkingDirectory=$image
+          if ((Get-FileHash -LiteralPath $info.FileName -Algorithm SHA256).Hash.ToLowerInvariant() -cne $manifest.exeSha256) { throw 'WEBVIEW_FIELD_LAUNCH_IMAGE_MISMATCH' }
+          $info.UseShellExecute=$false
+          $info.EnvironmentVariables['ARSONMIX_UPDATE_PROBE']=$probe
+          $info.EnvironmentVariables['ARSONMIX_PORTABLE_SUPERVISED']='1'
+          $info.EnvironmentVariables['APPDATA']=$roaming
+          $info.EnvironmentVariables['LOCALAPPDATA']=$local
+          $child=[Diagnostics.Process]::Start($info)
+          if ($null -eq $child) { throw 'WEBVIEW_FIELD_GUI_NOT_STARTED' }
+          try {
+            if (!$child.WaitForExit(75000)) { throw 'WEBVIEW_FIELD_GUI_TIMEOUT' }
+            if ($child.ExitCode -ne 0 -or !(Test-Path -LiteralPath $receipt -PathType Leaf) -or
+                (Get-Content -LiteralPath $receipt -Raw).Trim() -cne 'GUI_READY_NO_AUDIO') {
+              throw "WEBVIEW_FIELD_GUI_HANDSHAKE_MISSING exit=$($child.ExitCode)"
+            }
+            $manifest | Add-Member -NotePropertyName webViewStartupSmoke -NotePropertyValue 'EXACT_PACKAGED_EXE_GUI_READY_NO_AUDIO' -Force
+            $manifest.nativeFxInventory.launchVerified=$true
+            $manifest.nativeFxInventory | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath dist/webview-full-fx-inventory.json -Encoding utf8
+            $manifest | ConvertTo-Json -Depth 15 | Set-Content -LiteralPath $p -Encoding utf8
+            Write-Host "WEBVIEW_PORTABLE_GUI_READY source=$env:GITHUB_SHA exe=$($manifest.exeSha256) nativeFx=$($manifest.nativeFxInventory.nativeFx.Count)"
+          } finally {
+            if (!$child.HasExited) { $child.Kill() }
+            $child.Dispose()
+          }
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: ArSonMix-DynamicEQ-WebView-Portable-${{ github.sha }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+      - name: Upload native Dynamic EQ visual evidence (separate from app)
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: DynamicEQ-Native-Visual-${{ github.sha }}
+          path: build/dynamic-eq-evidence/
+          if-no-files-found: ignore
+          retention-days: 14
+          compression-level: 0

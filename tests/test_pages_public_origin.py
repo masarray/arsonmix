@@ -210,6 +210,14 @@ class PagesPublicOriginTest(unittest.TestCase):
             self.assertNotIn(rappson_flag, m9_on.group(1).split())
             self.assertNotIn(rappson, NATIVE_FX_GUIDES)
             identities.remove(rappson)
+        deq = "DynamicEqProcessor::catalogIdentity"
+        if deq in identities:
+            self.assertRegex(cmake, r'option\(ARMIX_NATIVE_DYNAMIC_EQ_CANDIDATE\s+"[^"]+"\s+OFF\)')
+            self.assertRegex(cmake, r'if\(ARMIX_NATIVE_DYNAMIC_EQ_CANDIDATE AND \(ARMIX_RELEASE_TAG OR ARMIX_M9_BETA_QUALIFICATION OR ARMIX_M9_PRIVATE_RC\)\)\s*\n\s*message\(FATAL_ERROR')
+            entries = re.findall(r"#if defined\(ARMIX_NATIVE_DYNAMIC_EQ_CANDIDATE\)\s*\n(.*?)\n#endif", registry, re.S)
+            self.assertEqual([identity for block in entries for identity in re.findall(r"NativeBuiltInFx\{([\w:]+),", block)], [deq])
+            self.assertNotIn(deq, NATIVE_FX_GUIDES)
+            identities.remove(deq)
         self.assertEqual(identities, set(NATIVE_FX_GUIDES))
         self.assertEqual(len(FX_GUIDE_SLUGS), 14)
         for slug in FX_GUIDE_SLUGS:
