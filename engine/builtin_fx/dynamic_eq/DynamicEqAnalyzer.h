@@ -145,4 +145,62 @@ private:
     std::array<C,spectrumSize/2> roots_{};
     std::array<C,spectrumSize> work_{};
 };
+
+// CONTROL-only display envelope. The raw calibrated FFT remains available
+// independently. Smooth power on the log axis, then apply asymmetric dB
+// ballistics. No PCM edits, lookahead, allocation or callback FFT.
+class SpectrumDisplay final {
+public:
+    static constexpr std::size_t points=321;
+    using Trace=std::array<float,points>;
+    Trace pre{},post{};
+    std::size_t count=0;
+    void reset() noexcept {rate_=0.;count=0;pre.fill(-100.f);post.fill(-100.f);}
+    void update(const Spectrum& spectrum,double seconds) noexcept {
+        if(!Core::validRate(spectrum.rate)){reset();return;}
+        const bool initial=rate_!=spectrum.rate;
+        if(initial){
+            reset();rate_=spectrum.rate;
+            for(std::size_t i=0;i<points;++i){
+                const double hz=10.*std::pow(2400.,double(i)/(points-1));
+                if(hz>rate_*.5)break;
+                // Do not interpolate the DC bin into the audible bass.
+                const double bin=std::clamp(hz*spectrumSize/rate_,1.,double(spectrumSize/2));
+                bins_[i]=std::min(std::size_t(bin),spectrumSize/2-1);
+                fractions_[i]=float(bin-double(bins_[i]));++count;
+            }
+        }
+        seconds=std::isfinite(seconds)?std::clamp(seconds,1./120.,.25):1./30.;
+        const float attack=float(1.-std::exp(-seconds/.035));
+        const float release=float(1.-std::exp(-seconds/.18));
+        smooth(spectrum.pre,pre,initial,attack,release);
+        smooth(spectrum.post,post,initial,attack,release);
+    }
+private:
+    void smooth(const std::array<float,spectrumSize/2+1>& input,Trace& output,
+                bool initial,float attack,float release) noexcept {
+        Trace p{};
+        for(std::size_t i=0;i<count;++i){
+            const auto bin=bins_[i];const float t=fractions_[i];
+            const auto power=[](float db){return std::pow(10.f,.1f*std::clamp(std::isfinite(db)?db:-120.f,-120.f,12.f));};
+            p[i]=(1.f-t)*power(input[bin])+t*power(input[bin+1]);
+        }
+        constexpr float weights[]={1.f,2.f,3.f,2.f,1.f};
+        for(std::size_t i=0;i<count;++i){
+            float sum=0.f,weight=0.f;
+            for(int k=-2;k<=2;++k){
+                const int j=int(i)+k;
+                if(j<0||j>=int(count))continue;
+                sum+=weights[k+2]*p[std::size_t(j)];weight+=weights[k+2];
+            }
+            const float target=std::clamp(10.f*std::log10(std::max(1.e-12f,sum/weight)),-100.f,0.f);
+            const float alpha=target>output[i]?attack:release;
+            output[i]=initial?target:output[i]+alpha*(target-output[i]);
+        }
+    }
+    std::array<std::size_t,points> bins_{};
+    Trace fractions_{};
+    double rate_=0.;
+};
+
 } // namespace armix::builtin_fx::dynamic_eq

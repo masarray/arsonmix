@@ -257,6 +257,46 @@ static void stateQualification(){
     CHECK(restored.bands[1].frequency==770.&&restored.monitor.amount==.75);
     std::puts("Dynamic EQ: DEQ1 state, invalid recall, saturated close/drain, ACK and rate migration PASS");
 }
+// Independent cookbook biquad, not the engine's SVF or response helper.
+static double referenceBell(double rate,double centre,double gain,double q,double hz){
+    using C=std::complex<double>;
+    const double w=2.*pi*centre/rate,A=std::pow(10.,gain/40.);
+    const double alpha=std::sin(w)/(2.*q),b1=-2.*std::cos(w);
+    const auto z=std::polar(1.,-2.*pi*hz/rate);
+    return 20.*std::log10(std::abs(((1.+alpha*A)+b1*z+(1.-alpha*A)*z*z)/
+                                   ((1.+alpha/A)+b1*z+(1.-alpha/A)*z*z)));
+}
+static void independentBellQualification(){
+    Core c;double worst=0.;
+    for(double rate:{44100.,48000.,96000.,192000.})
+        for(double centre:{200.,2000.,14000.})
+            for(double gain:{-12.,12.})
+                for(double q:{.5,4.}){
+                    CHECK(c.prepare(rate));Band b;b.enabled=true;b.frequency=centre;b.gain=gain;b.q=q;apply(c,0,b);
+                    for(double f:{centre*.5,centre,std::min(centre*1.3,rate*.44)}){
+                        const double error=std::abs(tone(c,f)-referenceBell(rate,centre,gain,q,f));
+                        worst=std::max(worst,error);CHECK(error<.08);
+                    }
+                }
+    std::printf("M5 independent digital bell PCM max error: %.4f dB\n",worst);
+}
+static void spectrumDisplayQualification(){
+    Spectrum s;s.rate=44100.;s.pre.fill(-60.f);s.post.fill(-30.f);
+    SpectrumDisplay d;d.update(s,1./30.);
+    CHECK(d.count>300&&d.count<=SpectrumDisplay::points);
+    for(std::size_t i=0;i<d.count;++i){CHECK(std::abs(d.pre[i]+60.f)<.01f);CHECK(std::abs(d.post[i]+30.f)<.01f);}
+    s.pre.fill(-20.f);s.post.fill(-80.f);d.update(s,1./30.);
+    CHECK(d.pre[100]>-60.f&&d.pre[100]<-20.f);CHECK(d.post[100]<-30.f&&d.post[100]>-80.f);
+    const auto rise=d.pre[100],fall=d.post[100];d.update(s,1./30.);
+    CHECK(d.pre[100]>rise&&d.post[100]<fall);
+    d.reset();d.update(s,1./30.);CHECK(std::abs(d.pre[100]+20.f)<.01f);
+    // Isolated peak: bounded power interpolation/smoothing, no invented overshoot.
+    s.pre.fill(-100.f);s.pre[64]=-12.f;d.reset();d.update(s,1./30.);
+    const auto peak=*std::max_element(d.pre.begin(),d.pre.begin()+d.count);
+    CHECK(peak<=-11.99f&&peak>-45.f);CHECK(s.pre[64]==-12.f);
+    s.rate=8000.;d.update(s,1./30.);CHECK(d.count<300);CHECK(d.count>100);
+    std::puts("M5 analyzer display: calibrated raw trace, bounded log-power smoothing, attack/release, Nyquist/reset PASS");
+}
 static void fullStreamMeterQualification(){
     AnalyzerTap tap;tap.enable(true);tap.spectrumEnabled(false);
     std::array<float,4096> l{},r{};l[4095]=.83f;r[3500]=-.72f;
@@ -369,7 +409,7 @@ int main(){
     Session::Readback rd;CHECK(s.readLatest(rd));
     CHECK(rd.accepted[0]==100&&std::abs(rd.state.bands[0].settings.gain-3.99)<1.e-10);
     CHECK(allocations==0);
-    responseQualification();dynamicsQualification();cpuQualification();editorQualification();monitorQualification();closeAuditionQualification();stateQualification();fullStreamMeterQualification();
+    responseQualification();dynamicsQualification();cpuQualification();editorQualification();monitorQualification();closeAuditionQualification();stateQualification();fullStreamMeterQualification();independentBellQualification();spectrumDisplayQualification();
     std::puts("Dynamic EQ M2: frozen response, LF ripple/H3, step ballistics, silence, stereo link, CPU evidence PASS");
     std::puts("Dynamic EQ M1: response, selectivity, sidechain, bypass, block invariance, rate/edit stress, coalescing and allocation audit PASS");
 }
