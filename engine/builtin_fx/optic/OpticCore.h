@@ -23,7 +23,32 @@ class Core {
  static constexpr std::size_t MaxDry=8192,MaxRoom=32768;
  std::array<std::unique_ptr<float[]>,2> dry_{},room_{};
  std::size_t drySize_=0,roomSize_=0;
- struct Channel {float lo=0,hi=0,water=0,held=0;};
+ // Character voicing applies only to the fully transformed wet signal.
+ struct Tone {float b0=1,b1=0,b2=0,a1=0,a2=0;};
+ struct ToneState {float z1=0,z2=0;};
+ struct Channel {float lo=0,hi=0,water=0,held=0;std::array<ToneState,2> tone{};};
+ std::array<Tone,2> tone_{};
+ std::array<float,2> toneAmount_{},toneTarget_{};
+ static Tone voicing(double rate,double hz,double db,bool shelf)noexcept{
+  const double w=6.283185307179586*hz/rate,c=std::cos(w),v=std::sin(w),a=std::pow(10.,db/40.);
+  double b0,b1,b2,a0,a1,a2;
+  if(shelf){const double k=std::sqrt(2.*a)*v;
+   b0=a*((a+1)+(a-1)*c+k);b1=-2*a*((a-1)+(a+1)*c);b2=a*((a+1)+(a-1)*c-k);
+   a0=(a+1)-(a-1)*c+k;a1=2*((a-1)-(a+1)*c);a2=(a+1)-(a-1)*c-k;
+  }else{const double k=v/(2*.85);b0=1+k*a;b1=-2*c;b2=1-k*a;a0=1+k/a;a1=-2*c;a2=1-k/a;}
+  return {float(b0/a0),float(b1/a0),float(b2/a0),float(a1/a0),float(a2/a0)};
+ }
+ float toneSample(float x,Channel& s)const noexcept{
+  for(size_t i=0;i<tone_.size();++i){auto& z=s.tone[i];
+   if(toneAmount_[i]==0.f){z={};continue;}
+   const auto& f=tone_[i];const float y=f.b0*x+z.z1;
+   z.z1=f.b1*x-f.a1*y+z.z2;z.z2=f.b2*x-f.a2*y;
+   if(std::abs(z.z1)<1.e-20f)z.z1=0.f;
+   if(std::abs(z.z2)<1.e-20f)z.z2=0.f;
+   x+=toneAmount_[i]*(y-x);
+  }
+  return x;
+ }
  std::array<Channel,2> ch_{};
  std::unique_ptr<WaveVoice> wave_;
  FormantShape formant_;
@@ -59,6 +84,7 @@ public:
   rate_=rate;position_=holdClock_=0;phase_=slow_=0;current_={};ch_={};roomWeights_={1,0,0,0,0};roomTargets_=roomWeights_;
   const auto coefficient=[rate](double hz){return float(-std::expm1(-6.283185307179586*hz/rate));};
   alpha_=coefficient(18);loA_=coefficient(380);hiA_=coefficient(3600);waterA_=coefficient(650);
+  tone_[0]=voicing(rate,900.,2.5,false);tone_[1]=voicing(rate,4000.,6.,true);toneAmount_={};toneTarget_={};
   holdPeriod_=std::max<std::size_t>(1,std::size_t(rate/2400));
   ringStep_=float(83./rate);slowStep_=float(6./rate);
   constexpr float taps[5][2]={{.011f,.017f},{.016f,.023f},{.039f,.053f},{.083f,.117f},{.061f,.097f}};
@@ -75,6 +101,12 @@ public:
   const float a=s.characterOn?s.characterAmount:0.f;
   const float semitones=v.pitch*a;
   wave_->set(semitones);
+  #ifndef OPTIC_OFFLINE_DISABLE_SPECTRAL
+  toneTarget_={s.character==Character::banana?a:0.f,s.character==Character::demon?a:0.f};
+  #else
+  toneTarget_={};
+  #endif
+  if(position_==0)toneAmount_=toneTarget_;
   // Normalized preset formant values express up to +/-6 semitones.
   formant_.set(semitones,6.f*v.formant*a,true,s.character,a);
   if(position_==0)characterBlend_=semitones!=0.f?1.f:0.f;
@@ -115,6 +147,7 @@ public:
     approach(current_.low,desired.low);approach(current_.hold,desired.hold);approach(current_.flutter,desired.flutter);
     approach(space_,sa);approach(feedback_,sa*.48f);approach(mix_,target_.mix);approach(gain_,gainTarget_);
     for(std::size_t k=0;k<5;++k)approach(roomWeights_[k],roomTargets_[k]);
+    for(size_t k=0;k<tone_.size();++k)approach(toneAmount_[k],toneTarget_[k]);
     phase_+=ringStep_;if(phase_>=1)phase_-=1;slow_+=slowStep_;if(slow_>=1)slow_-=1;
     // Triangle oscillators avoid transcendental per sample. Ring modulation, not a vocoder.
     const float ring=1.f-4.f*std::abs(phase_-.5f),flutter=1.f-4.f*std::abs(slow_-.5f);
@@ -139,6 +172,7 @@ public:
      }
      room_[c][pos]=soft(x+feedback_*echo,.12f);
      x+=space_*.55f*echo;
+     x=toneSample(x,s);
      *sample[c]=finite((mix_==1.f?x:mix_==0.f?dry[c]:dry[c]+mix_*(x-dry[c]))*gain_);
     }
    }

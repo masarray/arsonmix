@@ -142,8 +142,8 @@ def main():
                 prev_pcm=floats(wet)
                 if len(prev_pcm)!=len(dry) or not all(math.isfinite(v) for v in prev_pcm):raise RuntimeError("M2x PCM")
                 prev_c=contour(dry,prev_pcm)
-                if i in (0,2) and prev_pcm!=b[0]:fail.append(label+"/"+preset+"/M2x unchanged")
-                if i in (3,11,12):
+                if i==2 and prev_pcm!=b[0]:fail.append(label+"/"+preset+"/M2x unchanged")
+                if i in (0,3,11,12):
                     prev_p=signature_pitch(diagnostic,raw,wet,shift) if label.startswith(("speech","sing")) else (0,0,0,0,0)
                     n0,t0,d0,u0,r0=prev_p
                     nn,tt,dd,uu,rr=b[1]

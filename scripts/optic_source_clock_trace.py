@@ -45,10 +45,10 @@ def main():
             if len(base_rows)!=len(rows) or any(a["canonical_hash"]!=b["canonical_hash"] or a["source_sample"]!=b["source_sample"] for a,b in zip(rows,base_rows)):
                 raise RuntimeError(f"canonical phase trajectory changed: {label}/{preset}")
             if any(int(r["burst_samples"]) for r in base_rows):raise RuntimeError("disabled residual leaked")
-            if preset==12:
+            if preset in (0,12):
                 ref_pcm=work/"trace-reference.f32"
                 subprocess.run([reference,*args,str(ref_pcm)],check=True,timeout=30,stdout=subprocess.DEVNULL)
-                if ref_pcm.read_bytes()!=base_pcm.read_bytes():raise RuntimeError("disabled Demon not exact M2x")
+                if ref_pcm.read_bytes()!=base_pcm.read_bytes():raise RuntimeError("disabled character voicing/spectral path not exact M2x")
             elif base_pcm.read_bytes()!=normal.read_bytes():
                 raise RuntimeError("unmodified character PCM changed")
             correction_hops=sum(int(r["burst_samples"])>0 for r in rows)
