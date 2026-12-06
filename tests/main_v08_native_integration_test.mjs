@@ -253,9 +253,13 @@ test('splash phase profiling reuses the existing diagnostic without polling or n
 
 test("dedicated native FIELD starts without constructing or negotiating a WebView",()=>{
  const source=readFileSync('src/Main.cpp','utf8');
- const lazy=source.slice(source.indexOf('class LazyMixerBrowser'),source.indexOf('class PluginEditorWindow'));
- assert.match(lazy,/explicit LazyMixerBrowser[\s\S]*?: factory\(std::move\(options\)\) \{\}/);
- assert.match(lazy,/bool openCompatibility\(\)[\s\S]*?const auto options=factory\(\);[\s\S]*?std::make_unique<Browser>/);
+ const relay=source.slice(source.indexOf('class NativeMixerEventRelay'),source.indexOf('class PluginEditorWindow'));
+ assert.match(relay,/static constexpr bool created\(\) noexcept \{ return false; \}/);
+ assert.match(relay,/if\(onNativeEvent\)onNativeEvent\(event,payload\)/);
+ assert.doesNotMatch(relay,/WebBrowserComponent|make_unique<Browser>|goToURL|openCompatibility/);
+ assert.doesNotMatch(source,/browser_\.openCompatibility\(/);
+ assert.match(source,/make_unique<armix::native_mixer::NativeMixerHostSurface>\(\s*\[this\]\(juce::var request\)\{dispatchNativeMixerIntent/);
+ assert.match(source,/#if !defined\(ARMIX_NATIVE_MIXER_PRIMARY\)\s*, browser_ \(\s*webViewOptions/);
  assert.match(source,/#if !defined\(ARMIX_NATIVE_MIXER_PRIMARY\)\s*browser_\.goToURL/);
  assert.match(source,/nativeMixerHost_->showNative\(true\);\s*setContentNonOwned/);
  assert.match(source,/#if defined\(ARMIX_NATIVE_MIXER_PRIMARY\)\s*writeStartupDiagnostic\("NATIVE_JUCE_STARTUP"\);\s*#else\s*writeStartupDiagnostic\("WEBVIEW_PROFILE_PREFLIGHT"\)/);

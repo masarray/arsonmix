@@ -378,38 +378,16 @@ public:
 };
 
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
-// The native mixer must not allocate a browser or touch its profile on cold
-// launch. Compatibility is an explicit legacy tool, not a startup dependency.
-class LazyMixerBrowser final : public juce::Component {
+// Legacy event call sites still feed the same C++ child-window receipt
+// fanout. The SVG mixer does not own, construct or mount a browser.
+class NativeMixerEventRelay final : public juce::Component {
 public:
-    explicit LazyMixerBrowser(std::function<juce::WebBrowserComponent::Options()> options)
-        : factory(std::move(options)) {}
     bool loaded=false;
     std::function<void(const juce::String&,const juce::var&)> onNativeEvent;
-    bool created() const noexcept { return inner!=nullptr; }
-    bool openCompatibility(){
-        if(inner)return true;
-        try {
-            const auto options=factory();
-            if(!juce::WebBrowserComponent::areOptionsSupported(options))return false;
-            inner=std::make_unique<Browser>(options);
-            addAndMakeVisible(*inner);
-            resized();
-            inner->goToURL(juce::WebBrowserComponent::getResourceProviderRoot());
-            return true;
-        } catch(...) { inner.reset();loaded=false;return false; }
-    }
-    void resized() override {
-        if(inner){inner->loaded=loaded;inner->setBounds(getLocalBounds());inner->resized();}
-    }
-    void paint(juce::Graphics& g) override {g.fillAll(juce::Colour(0xff101921));}
+    static constexpr bool created() noexcept { return false; }
     void emitEventIfBrowserIsVisible(const juce::String& event,const juce::var& payload){
-        if(inner&&loaded)inner->emitEventIfBrowserIsVisible(event,payload);
         if(onNativeEvent)onNativeEvent(event,payload);
     }
-private:
-    std::function<juce::WebBrowserComponent::Options()> factory;
-    std::unique_ptr<Browser> inner;
 };
 #endif
 
@@ -990,12 +968,9 @@ public:
           diagnostics_ (settingsDirectory().getChildFile ("diagnostics")),
           presets_ (settingsDirectory().getChildFile ("presets"), settingsDirectory()),
           onStartupStage_ (std::move (onStartupStage)),
-          onUpdateCenter_ (std::move (onUpdateCenter)),
-#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
-          browser_ ([this]{return
-#else
-          browser_ (
-#endif
+          onUpdateCenter_ (std::move (onUpdateCenter))
+#if !defined(ARMIX_NATIVE_MIXER_PRIMARY)
+          , browser_ (
               webViewOptions(mixerZoom_.factor(),[this](unsigned key,unsigned modifiers) {
                   using namespace armix::ui::mixer_zoom;
                   if(sessionLifecycleShuttingDown_||!browser_.isShowing()||hotkeys_.captureMode())return 0.0;
@@ -1148,9 +1123,6 @@ public:
                   juce::URL (source).launchInDefaultBrowser();
               })
               .withResourceProvider (assetFor)
-#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
-              ;})
-#else
               )
 #endif
     {
@@ -1220,7 +1192,7 @@ public:
                          armix::windowchrome::maximumMixerWidth, armix::windowchrome::maximumMixerHeight);
         setWantsKeyboardFocus(true);
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
-        nativeMixerHost_=std::make_unique<armix::native_mixer::NativeMixerHostSurface>(browser_,
+        nativeMixerHost_=std::make_unique<armix::native_mixer::NativeMixerHostSurface>(
             [this](juce::var request){dispatchNativeMixerIntent(std::move(request));},
             settingsDirectory().getChildFile("native-mixer-layout-v1.json"));
         nativeMixerHost_->nativeSurface().setFxCatalogReader([this]{return canonicalFxCatalog();});
@@ -1235,7 +1207,6 @@ public:
             if(updaterProbeMode_||sessionLifecycleShuttingDown_)return;
             armix::hotkey::Mapping mapping;mapping.operation="PANIC_MUTE";fireNativeHotkey(mapping);
         };
-        nativeMixerHost_->onModeChanged=[this](bool native){nativeMixerPresentationChanged(native);};
 #if defined(_WIN32)
         nativeMixerHost_->onWindow=[this](auto command){
             using Command=armix::native_mixer::NativeMixerHostSurface::WindowCommand;
@@ -1720,7 +1691,7 @@ private:
         bool dirty_=false;
     } mixerZoom_{machineSettingsDirectory().getChildFile("mixer-ui-zoom.v1")};
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
-    LazyMixerBrowser browser_;
+    NativeMixerEventRelay browser_;
 #else
     Browser browser_;
 #endif
@@ -1731,40 +1702,17 @@ private:
     std::unique_ptr<armix::native_mixer::NativeMixerHostSurface> nativeMixerHost_;
     bool nativeGuiReady_=false, nativePrimaryStartupRecorded_=false, nativeSetupNoticeShown_=false;
     std::uint64_t nativeRecoveryEpisodeShown_=0;
-    void nativeMixerPresentationChanged(bool native){
-        if(native){
-            ribbonChromeActive_=false;lastRibbonWindowState_=-1;
-            if(!operatorFullscreen_)setTitleBarHeight(0);
-            consoleSubscribed_=true; // native subscriber, not a browser dependency
-        }else{
-            if(nativeMidiWindow_&&nativeMidiWindow_->ready())nativeMidiWindow_->hide();
-            if(nativeChannelIdentityWindow_&&nativeChannelIdentityWindow_->ready())nativeChannelIdentityWindow_->hide();
-            if(nativeSoundPadDetached_&&nativeSoundPadDetached_->ready())nativeSoundPadDetached_->hide();
-            if(nativeSoundPadWindow_&&nativeSoundPadWindow_->ready())nativeSoundPadWindow_->hide();
-#if defined(_WIN32)
-            if(!operatorFullscreen_)setTitleBarHeight(31);
-#endif
-            if(!browser_.openCompatibility()){
-#if defined(_WIN32)
-                setTitleBarHeight(0);
-#endif
-                nativeMixerHost_->showNative(true);
-                nativeMixerHost_->notice("Compatibility browser unavailable - native mixer remains active",true);
-                return;
-            }
-            ribbonChromeActive_=false;lastRibbonWindowState_=-1;
-            playerWindowCapabilityPublished_=false;
-            if(browser_.isShowing())browser_.resized();
-            publishRibbonWindowState();
-            emitCatalog();emitChain(); // hidden WebView missed events; restore canonical data
-        }
+    void nativeMixerPresentationChanged(){
+        ribbonChromeActive_=false;lastRibbonWindowState_=-1;
+        if(!operatorFullscreen_)setTitleBarHeight(0);
+        consoleSubscribed_=true; // native subscriber, not a browser dependency
         emitApprovedNativeSnapshot();
     }
     bool presentNativeMixerPrimary(){
         if(!nativeMixerHost_)return false;
         if(!nativeMixerHost_->nativeActive()){
             nativeMixerHost_->showNative(true);
-            nativeMixerPresentationChanged(true);
+            nativeMixerPresentationChanged();
         }
         return nativeMixerHost_->nativeActive();
     }
