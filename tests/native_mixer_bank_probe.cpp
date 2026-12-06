@@ -342,8 +342,8 @@ int runBankProbe(int argc,char** argv){
         auto* matrixButton=findButton("WIRE Matrix");
         auto* mixerTab=findButton("Mixer");
         auto* rackTab=findButton("FX Rack");
-        auto* fxPickerRibbon=findButton("Add FX for channel");
-        check(tab&&open&&matrixButton&&mixerTab&&rackTab&&fxPickerRibbon,"canonical workflow labels");
+        auto* fxManagerRibbon=findButton("Plugin Manager");
+        check(tab&&open&&matrixButton&&mixerTab&&rackTab&&fxManagerRibbon,"canonical workflow labels");
         auto* filter=findButton("All");
         auto* add=findButton("+ Audio Track");
         auto* global=findButton("FX");
@@ -356,10 +356,10 @@ int runBankProbe(int argc,char** argv){
         check(tab->getToggleState()&&open->isVisible()&&!filter->isVisible()&&!matrixButton->isVisible()&&!mixerTab->getToggleState()
             &&!compatibility.isVisible()&&host.nativeSurface().isVisible(),"Player changes its ribbon without switching renderer");
         rackTab->onClick();
-        check(rackTab->getToggleState()&&!open->isVisible()&&fxPickerRibbon->isVisible(),
+        check(rackTab->getToggleState()&&!open->isVisible()&&fxManagerRibbon->isVisible(),
             "FX tools replace Player tools");
         findButton("Routing")->onClick();
-        check(matrixButton->isVisible()&&!fxPickerRibbon->isVisible(),"Routing only shows routing tools");
+        check(matrixButton->isVisible()&&!fxManagerRibbon->isVisible(),"Routing only shows routing tools");
         findButton("Scenes")->onClick();
         check(findButton("Scenes in Compatibility Tools")->isVisible()&&!compatibility.isVisible(),"Scenes never silently creates a WebView");
         mixerTab->onClick();
