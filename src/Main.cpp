@@ -1793,6 +1793,26 @@ private:
             const auto action=request.getProperty("action",{}).toString();
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
             if(action=="nativeAudioPinsApply"){applyCustomAudioDevice(request,true);return;}
+            if(action=="secondaryOutputEnable"||action=="secondaryOutputArm"){
+                const auto scope=juce::String(std::to_string(engine_.dryRoutingLabEpoch()))+
+                    "/"+juce::String(std::to_string(workspaceGeneration_));
+                const auto isArm=action=="secondaryOutputArm";
+                const auto current=isArm?engine_.status():juce::var{};
+                const auto expected=request.getProperty("expectedEndpoint",{}).toString();
+                const auto validTarget=isArm?(request.getProperty("value",{})==juce::var(true)&&expected.isNotEmpty()&&
+                    current.getProperty("secondaryOutputReady",{})==juce::var(true)&&
+                    current.getProperty("secondaryOutputFault",{})==juce::var(false)&&
+                    current.getProperty("secondaryOutputName",{})==juce::var(expected)&&!engine_.secondaryArmed()):
+                    request.getProperty("inventoryId",{}).toString().isNotEmpty();
+                if(request.getProperty("expectedScope",{})!=juce::var(scope)||!validTarget||
+                   !engine_.directRouteAuthorized()||engine_.independentClockActive()||
+                   engine_.hasPendingDirectRestore()||engine_.diagnosticRoute()!=armix::diagnostics::Route::normal){
+                    auto ack=std::make_unique<juce::DynamicObject>();
+                    ack->setProperty("requestId",request.getProperty("requestId",{}));ack->setProperty("action",action);
+                    ack->setProperty("ok",false);ack->setProperty("error","Device or session changed. Refresh and review playback output.");
+                    deliverSecondaryOutput("arMixSecondaryOutputAck",juce::var(ack.release()));return;
+                }
+            }
             if(action=="nativeAudioMainTone"){
                 using Route=armix::diagnostics::Route;
                 const auto start=request.getProperty("start",{});
@@ -1839,7 +1859,7 @@ private:
 #endif
             if(action!="routingFxEditor"&&action!="logicalVendorFxEditor"&&action!="audioNamedPatchRead"&&
                action!="audioNamedPatchEdit"&&action!="audioNamedProfileFile"&&
-               action!="copyDiagnosticReport"&&action!="diagnosticMark")cancelPhysicalLoopback();
+               action!="copyDiagnosticReport"&&action!="diagnosticMark"&&action!="secondaryOutputInventory")cancelPhysicalLoopback();
             onAction(request);
         }else{
             cancelPhysicalLoopback();
@@ -5068,6 +5088,12 @@ private:
             obj->setProperty("secondaryOutputName",live.getProperty("secondaryOutputName",""));
             obj->setProperty("secondaryOutputRecovering",secondaryRecoveryPending()||startupMonitorRetryVisible());
             obj->setProperty("secondaryOutputRecoveryName",secondaryRecoveryName());
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+            obj->setProperty("nativeSecondaryAvailable",engine_.directRouteAuthorized()&&
+                !engine_.independentClockActive()&&!engine_.hasPendingDirectRestore()&&
+                !automaticDriverLifecycleBlocked()&&!directCallbackStalled_&&
+                engine_.diagnosticRoute()==armix::diagnostics::Route::normal);
+#endif
             obj->setProperty("secondaryMainReady",streamReady);
             obj->setProperty("secondaryMainEndpoint",streamReady?
                 live.getProperty("secondaryOutputName",{}):juce::var(""));
@@ -7759,6 +7785,15 @@ private:
     std::map<juce::String,std::wstring> secondaryPublishedIds_;
     std::optional<juce::var> pendingSecondaryStop_;
     std::uint64_t secondaryInventoryAt_=0;
+    void deliverSecondaryOutput(const juce::String& event,const juce::var& payload){
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        if(nativeMixerHost_&&nativeMixerHost_->nativeActive()){
+            if(event=="arMixSecondaryOutputInventory")nativeMixerHost_->secondaryOutputInventory(payload);
+            else nativeMixerHost_->secondaryOutputAck(payload);
+        }
+#endif
+        if(browser_.loaded)browser_.emitEventIfBrowserIsVisible(event,payload);
+    }
     void emitSecondaryInventory() {
         if(secondaryInventoryRequest_.isEmpty()||!secondaryInventoryCache_)return;
         const auto request=std::exchange(secondaryInventoryRequest_,juce::String{});
@@ -7788,7 +7823,7 @@ private:
         result->setProperty("preferredOutput",preferred);
         result->setProperty("hasSavedOutput",secondaryPreference_&&secondaryPreference_->prepare);
         result->setProperty("error",inventory.error);
-        if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixSecondaryOutputInventory",juce::var(result.release()));
+        deliverSecondaryOutput("arMixSecondaryOutputInventory",juce::var(result.release()));
     }
     void requestSecondaryInventory(const juce::var& args) {
         const auto id=args.getProperty("requestId",{}).toString();
@@ -12765,7 +12800,7 @@ private:
             auto ack=std::make_unique<juce::DynamicObject>();
             ack->setProperty("requestId",request);ack->setProperty("action",action);
             ack->setProperty("ok",error.isEmpty());ack->setProperty("error",error);
-            if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixSecondaryOutputAck",juce::var(ack.release()));
+            deliverSecondaryOutput("arMixSecondaryOutputAck",juce::var(ack.release()));
             return emitNotice(error.isEmpty()?"Programme source selected · waiting for audio readback":error,error.isNotEmpty());
         }
         if(action=="routingNativePfl"){
@@ -12928,7 +12963,7 @@ private:
                 ack->setProperty("requestId",args.getProperty("requestId",{}));
                 ack->setProperty("action",action);ack->setProperty("ok",false);
                 ack->setProperty("error","Audio device is busy · try again");
-                if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixSecondaryOutputAck",juce::var(ack.release()));
+                deliverSecondaryOutput("arMixSecondaryOutputAck",juce::var(ack.release()));
             }
             return;
         }
@@ -16753,7 +16788,7 @@ private:
             ack->setProperty("ok",result.accepted);
             ack->setProperty("error",result.accepted?juce::String{}:juce::String(result.error));
             ack->setProperty("graphRevision",juce::String(std::to_string(result.pcmRevision)));
-            if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixSecondaryOutputAck",juce::var(ack.release()));
+            deliverSecondaryOutput("arMixSecondaryOutputAck",juce::var(ack.release()));
             if(result.accepted)emitApprovedNativeSnapshot();
             return emitNotice(result.accepted?"Headphone starter mix created · adjust MONITOR sends to taste":result.error,!result.accepted);
         }
@@ -16822,8 +16857,7 @@ private:
             // The ACK names the exact installed PCM revision, not controlRevision.
             // The GUI separately verifies the observed physical mapping and endpoint.
             ack->setProperty("graphRevision",route.getProperty("nativeBus",{}).getProperty("graphRevision",{}));
-            if(browser_.loaded)browser_.emitEventIfBrowserIsVisible(
-                "arMixSecondaryOutputAck",juce::var(ack.release()));
+            deliverSecondaryOutput("arMixSecondaryOutputAck",juce::var(ack.release()));
             return emitNotice(error.isNotEmpty()?error:
                 (bool(enable)?"Separate headphone mix selected · edit MONITOR sends in the mixer":
                 "Same mix selected · restoring verified outputs"),error.isNotEmpty());
@@ -16901,8 +16935,7 @@ private:
             ack->setProperty("ready",latest.getProperty("secondaryOutputReady",false));
             ack->setProperty("armed",latest.getProperty("secondaryOutputArmed",false));
             ack->setProperty("endpoint",latest.getProperty("secondaryOutputName",""));
-            if(browser_.loaded)browser_.emitEventIfBrowserIsVisible(
-                "arMixSecondaryOutputAck",juce::var(ack.release()));
+            deliverSecondaryOutput("arMixSecondaryOutputAck",juce::var(ack.release()));
             diagnostics_.record(error.isEmpty()?"SECONDARY_OUTPUT_CHANGED":"SECONDARY_OUTPUT_REJECTED",
                 error.isNotEmpty()?error:action);
             return emitNotice(error.isNotEmpty()?error:

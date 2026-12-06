@@ -183,6 +183,51 @@ int runBankProbe(int argc,char** argv){
         bank.acceptSnapshot(state);panel.observeDeviceSnapshot(state);
         save("native-audio-io-outputs-744.png");
         check(inputRequest.isVoid(),"painting assigned MAIN while disarmed does not arm or send a patch");
+        NativeSecondaryOutputPanel secondary;
+        auto stream=juce::JSON::parse(R"({"device":{"epoch":"91"},"workspaceGeneration":"4","nativeSecondaryAvailable":true})");
+        secondary.observe(stream);
+        std::vector<juce::var> streamRequests;secondary.dispatch=[&](auto q){streamRequests.push_back(std::move(q));};
+        auto* enable=find(find,secondary,"audio.io.secondary.enable");
+        juce::ComboBox* endpoint=nullptr;
+        for(auto* c:secondary.getChildren())if(c->getComponentID()=="audio.io.secondary.endpoint")endpoint=dynamic_cast<juce::ComboBox*>(c);
+        check(endpoint&&enable&&!enable->isEnabled(),"secondary output requires canonical inventory and explicit selection");
+        secondary.read();
+        check(streamRequests.size()==1&&streamRequests[0].getProperty("action",{})==juce::var("secondaryOutputInventory"),"output inventory is read-only");
+        auto reply=juce::JSON::parse(R"({"requestId":"old","outputs":["Cable Input","Cable Input","Studio Headphones"]})");
+        secondary.inventory(reply);check(endpoint->getNumItems()==0,"unmatched endpoint inventory ignored");
+        reply.getDynamicObject()->setProperty("requestId",streamRequests[0].getProperty("requestId",{}));
+        secondary.inventory(reply);check(endpoint->getNumItems()==2&&!enable->isEnabled(),"deduplicated verified endpoints never auto-activate");
+        endpoint->setSelectedId(1,juce::dontSendNotification);endpoint->onChange();
+        check(enable->isEnabled()&&streamRequests.size()==1,"local selection does not touch MAIN or MON engine");
+        enable->onClick();
+        const auto q=streamRequests.back();
+        check(streamRequests.size()==2&&q.getProperty("expectedScope",{})==juce::var("91/4")&&
+            q.getProperty("inventoryId",{})==streamRequests[0].getProperty("requestId",{})&&q.getProperty("value",{})==juce::var("Cable Input")&&
+            !enable->isEnabled(),"correct Windows output is explicitly enabled with unique native token");
+        auto streamAck=juce::JSON::parse(R"({"requestId":"old","action":"secondaryOutputEnable","ok":true})");
+        streamAck.getDynamicObject()->setProperty("requestId",q.getProperty("requestId",{}));
+        secondary.ack(streamAck);
+        auto* disconnect=find(find,secondary,"Disconnect");
+        check(disconnect&&!disconnect->isEnabled(),"an ACK is insufficient to paint an active endpoint");
+        auto* accepted=stream.getDynamicObject();accepted->setProperty("secondaryMainReady",true);
+        accepted->setProperty("physicalBusSecondaryArmed",true);accepted->setProperty("secondaryOutputName","Cable Input");
+        secondary.observe(stream);
+        check(disconnect->isEnabled()&&!enable->isEnabled(),"only accepted engine snapshot settles MON selection");
+        disconnect->onClick();
+        check(streamRequests.size()==3&&streamRequests.back().getProperty("action",{})==juce::var("secondaryOutputStop"),"explicit Disconnect uses the canonical secondary action");
+        NativeSecondaryOutputPanel prepared;
+        prepared.dispatch=[&](auto q){streamRequests.push_back(std::move(q));};
+        accepted->setProperty("physicalBusSecondaryArmed",false);
+        prepared.observe(stream);
+        auto* rearm=find(find,prepared,"audio.io.secondary.enable");
+        check(rearm&&rearm->isEnabled()&&streamRequests.size()==3,"prepared saved output is muted until explicit rearm");
+        rearm->onClick();
+        check(streamRequests.back().getProperty("action",{})==juce::var("secondaryOutputArm")&&
+            streamRequests.back().getProperty("value",{})==juce::var(true)&&
+            streamRequests.back().getProperty("expectedEndpoint",{})==juce::var("Cable Input"),
+            "rearm sends only exact installed endpoint, never a silent reassignment");
+
+
 
         constexpr std::uint64_t ch=9007199254740993ull;
         check(!bank.commitMatrixInput(ch,0,90,4,25,9)&&!bank.commitMatrixInput(ch,12,91,4,25,9)&&inputRequest.isVoid(),

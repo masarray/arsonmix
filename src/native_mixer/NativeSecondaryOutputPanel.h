@@ -1,0 +1,149 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#pragma once
+#include "NativePanelLook.h"
+#include <functional>
+#include <utility>
+
+namespace armix::native_mixer {
+// One presentation of the existing WASAPI secondary owner. Endpoint choice
+// is an edit, never an audio operation; the accepted snapshot owns status.
+class NativeSecondaryOutputPanel final:public juce::Component{
+public:
+    std::function<void(juce::var)> dispatch;
+    NativeSecondaryOutputPanel(){
+        addAndMakeVisible(endpoints);
+        endpoints.setTextWhenNothingSelected("Select Windows playback device...");
+        endpoints.setComponentID("audio.io.secondary.endpoint");
+        for(auto* b:{&enable,&disconnect,&refresh}){panelRibbonGlass(*b);addAndMakeVisible(*b);}
+        endpoints.onChange=[this]{sync();};
+        enable.setComponentID("audio.io.secondary.enable");
+        enable.onClick=[this]{if(canEnable())send(ready?"secondaryOutputArm":"secondaryOutputEnable",ready?accepted:endpoints.getText());};
+        disconnect.onClick=[this]{if(canDisconnect())send("secondaryOutputStop",{});};
+        refresh.onClick=[this]{read(true);};
+        sync();
+    }
+    void observe(const juce::var& s){
+        auto newScope=s.getProperty("device",{}).getProperty("epoch",{}).toString()+"/"+s.getProperty("workspaceGeneration",{}).toString();
+        const bool changed=scope!=newScope;
+        if(changed){
+            scope=std::move(newScope);token.clear();readId.clear();pending={};endpoints.clear(juce::dontSendNotification);
+            message.clear();
+        }
+        accepted=s.getProperty("secondaryOutputName",{}).toString();
+        ready=s.getProperty("secondaryMainReady",{})==juce::var(true);
+        armed=s.getProperty("physicalBusSecondaryArmed",{})==juce::var(true);
+        recovering=s.getProperty("secondaryOutputRecovering",{})==juce::var(true);
+        fault=s.getProperty("secondaryOutputFault",{})==juce::var(true);
+        offered=s.getProperty("nativeSecondaryAvailable",{})==juce::var(true);
+        settle();
+        const auto label=recovering?juce::String("Reconnecting"):fault?juce::String("Needs attention"):
+            ready?(armed?juce::String("Enabled"):juce::String("Muted")):juce::String("Disconnected");
+        const auto text="STREAM / MAIN MON  |  "+label+(accepted.isNotEmpty()?"  |  "+accepted:juce::String{});
+        if(text!=status){status=text;repaint();}
+        sync();
+        if(changed&&isShowing())read();
+    }
+    void read(bool force=false){
+        if(!dispatch||readId.isNotEmpty()||pending.id.isNotEmpty())return;
+        const auto id="svg-mon-i-"+juce::Uuid().toDashedString();readId=id;token.clear();message.clear();sync();repaint();
+        auto q=std::make_unique<juce::DynamicObject>();
+        q->setProperty("action","secondaryOutputInventory");q->setProperty("requestId",id);q->setProperty("force",force);
+        auto safe=juce::Component::SafePointer<NativeSecondaryOutputPanel>(this);
+        juce::Timer::callAfterDelay(8000,[safe,id]{if(safe&&safe->readId==id){
+            safe->readId.clear();safe->message="Playback inventory unavailable. Refresh to try again.";safe->sync();safe->repaint();
+        }});
+        dispatch(juce::var(q.release()));
+    }
+    void inventory(const juce::var& value){
+        if(readId.isEmpty()||value.getProperty("requestId",{})!=juce::var(readId))return;
+        const auto id=std::exchange(readId,juce::String{});
+        auto selected=endpoints.getText();
+        endpoints.clear(juce::dontSendNotification);
+        message=value.getProperty("error",{}).toString();
+        saved=value.getProperty("hasSavedOutput",{})==juce::var(true);
+        if(message.isEmpty()){
+            const auto outputs=value.getProperty("outputs",{});
+            if(const auto* list=outputs.getArray()){
+                juce::StringArray names;
+                for(const auto& item:*list)if(item.isString()&&item.toString().isNotEmpty()&&item.toString().length()<=240)
+                    names.addIfNotAlreadyThere(item.toString());
+                endpoints.addItemList(names,1);
+                if(names.contains(selected))endpoints.setSelectedId(names.indexOf(selected)+1,juce::dontSendNotification);
+                token=id;
+            }
+        }
+        sync();repaint();
+    }
+    void ack(const juce::var& value){
+        if(pending.id.isEmpty()||value.getProperty("requestId",{})!=juce::var(pending.id)||
+           value.getProperty("action",{})!=juce::var(pending.action))return;
+        if(value.getProperty("ok",{})!=juce::var(true)){
+            message=value.getProperty("error",{}).toString();pending={};
+        }else {
+            pending.acked=true;
+            if(value.getProperty("preferenceSaved",{})==juce::var(false))message="Output changed, but the startup preference was not saved.";
+            settle();
+        }
+        sync();repaint();
+    }
+    void setSuspended(bool b){if(b!=suspended){suspended=b;sync();}}
+    void resized()override{
+        auto a=getLocalBounds();a.removeFromTop(24);
+        endpoints.setBounds(a.removeFromTop(30));a.removeFromTop(7);
+        auto row=a.removeFromTop(30);
+        enable.setBounds(row.removeFromLeft(106));row.removeFromLeft(6);
+        disconnect.setBounds(row.removeFromLeft(86));row.removeFromLeft(6);
+        refresh.setBounds(row.removeFromLeft(67));
+    }
+    void paint(juce::Graphics& g)override{
+        g.setColour(juce::Colour(0xffa4c4d0));g.setFont(juce::FontOptions(12.f));
+        g.drawText(status,0,0,getWidth(),23,juce::Justification::centredLeft,true);
+        auto text=message;
+        if(text.isEmpty())text=pending.id.isNotEmpty()?"Waiting for engine readback.":
+            readId.isNotEmpty()?"Reading Windows playback devices...":"Engine status only. Listening in the receiving app is not verified.";
+        g.drawText(text,0,96,getWidth(),19,juce::Justification::centredLeft,true);
+    }
+private:
+    juce::ComboBox endpoints;
+    juce::TextButton enable{"Enable output"},disconnect{"Disconnect"},refresh{"Refresh"};
+    juce::String scope,readId,token,status{"STREAM / MAIN MON"},accepted,message;
+    bool ready=false,armed=false,recovering=false,fault=false,offered=false,saved=false,suspended=false;
+    struct Pending{juce::String id,action,name;bool acked=false;};
+    Pending pending;
+    bool canEnable()const{return offered&&!suspended&&!armed&&!recovering&&!fault&&pending.id.isEmpty()&&
+        (ready?accepted.isNotEmpty():token.isNotEmpty()&&endpoints.getSelectedId()>0);}
+    bool canDisconnect()const{return !suspended&&pending.id.isEmpty()&&(ready||recovering||fault||accepted.isNotEmpty()||saved);}
+    void sync(){
+        endpoints.setEnabled(!suspended&&!ready&&!recovering&&pending.id.isEmpty()&&token.isNotEmpty()&&endpoints.getNumItems()>0);
+        enable.setEnabled(canEnable());disconnect.setEnabled(canDisconnect());refresh.setEnabled(readId.isEmpty()&&pending.id.isEmpty());
+    }
+    void settle(){
+        if(!pending.acked)return;
+        if(pending.action=="secondaryOutputEnable"||pending.action=="secondaryOutputArm"){
+            if(!fault&&(!ready||!armed||accepted!=pending.name))return;
+            if(fault)message="Playback output needs attention. Disconnect before retrying.";
+            else saved=true;
+        }else{
+            if(ready||armed||recovering||fault||accepted.isNotEmpty())return;
+            saved=false;endpoints.setSelectedId(0,juce::dontSendNotification);
+        }
+        pending={};repaint();
+    }
+    void send(const char* action,const juce::String& name){
+        if(!dispatch)return;
+        const auto id="svg-mon-o-"+juce::Uuid().toDashedString();
+        pending={id,action,name,false};message.clear();sync();repaint();
+        auto q=std::make_unique<juce::DynamicObject>();q->setProperty("action",action);q->setProperty("requestId",id);
+        if(pending.action=="secondaryOutputArm"){
+            q->setProperty("value",true);q->setProperty("expectedEndpoint",name);q->setProperty("expectedScope",scope);
+        }else if(name.isNotEmpty()){
+            q->setProperty("value",name);q->setProperty("inventoryId",token);q->setProperty("expectedScope",scope);
+        }
+        auto safe=juce::Component::SafePointer<NativeSecondaryOutputPanel>(this);
+        juce::Timer::callAfterDelay(10000,[safe,id]{if(safe&&safe->pending.id==id){
+            safe->pending={};safe->token.clear();safe->message="Output confirmation timed out. Refresh before another change.";safe->sync();safe->repaint();
+        }});
+        dispatch(juce::var(q.release()));
+    }
+};
+}

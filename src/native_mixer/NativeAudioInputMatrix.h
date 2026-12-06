@@ -100,15 +100,18 @@ public:
         }
     }
     void resized()override{
-        auto a=getLocalBounds();auto info=a.removeFromTop(46);
+        auto a=getLocalBounds();auto info=a.removeFromTop(output?83:46);
         next.setBounds(info.removeFromRight(33).reduced(1,8));previous.setBounds(info.removeFromRight(33).reduced(1,8));
         table.setBounds(a.withHeight(std::min(a.getHeight(),38+35*static_cast<int>(rows.size()))));
         if(initialized){
             const int count=static_cast<int>(pins.size()),available=std::max(0,a.getWidth()-12);
-            const int pinWidth=juce::jlimit(48,105,(available-360)/std::max(1,count));
+            const int nameWidth=output?juce::jlimit(74,112,available/7):juce::jlimit(82,176,available/5);
+            const int statusWidth=output?120:80;
+            const int sourceWidth=juce::jlimit(127,190,available*27/100);
+            const int pinWidth=juce::jlimit(44,105,(available-nameWidth-statusWidth-sourceWidth)/std::max(1,count));
             auto& h=table.getHeader();
-            h.setColumnWidth(1,juce::jlimit(82,190,available/4));h.setColumnWidth(sourceColumn(),juce::jlimit(128,230,available/3));
-            h.setColumnWidth(statusColumn(),80);
+            h.setColumnWidth(1,nameWidth);h.setColumnWidth(sourceColumn(),sourceWidth);
+            h.setColumnWidth(statusColumn(),statusWidth);
             for(int i=0;i<count;++i)h.setColumnWidth(i+2,pinWidth);
         }
     }

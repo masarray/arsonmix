@@ -9,6 +9,7 @@
 #include "NativeNamedPresetPanel.h"
 #include "NativeAudioPinDraft.h"
 #include "NativeAudioInputMatrix.h"
+#include "NativeSecondaryOutputPanel.h"
 
 namespace armix::native_mixer {
 inline juce::StringArray deviceNames(const juce::var& v){
@@ -57,6 +58,8 @@ public:
     NativeAudioIoPanel():body(*this){
         setOpaque(true);setLookAndFeel(&look);
         addChildComponent(named);
+        addChildComponent(secondary);
+        secondary.dispatch=[this](juce::var q){if(onApply)onApply(std::move(q));};
         addAndMakeVisible(controls);
         controls.setViewedComponent(&body,false);
         controls.setScrollBarsShown(true,false);
@@ -167,7 +170,10 @@ public:
     std::function<void(juce::var)> onApply;
     bool busy()const{return pending.isNotEmpty()||named.busy();}
     bool namedReceipt(const char* event,const juce::var& v){return named.receive(event,v);}
-    void open(){setVisible(true);toFront(false);refreshMatrices();if(!busy()){if(page==Page::presets)named.read();else if((hasApplyFooter()||page==Page::diagnostics)&&onInventory)onInventory();}}
+    void open(){setVisible(true);toFront(false);refreshMatrices();if(page==Page::outputs)secondary.read();if(!busy()){if(page==Page::presets)named.read();else if((hasApplyFooter()||page==Page::diagnostics)&&onInventory)onInventory();}}
+    void openOutputs(){setPage(Page::outputs);open();}
+    void secondaryInventory(const juce::var& v){secondary.inventory(v);}
+    void secondaryAck(const juce::var& v){secondary.ack(v);}
     void hide(){toneConfirmEpoch.clear();testMain.setButtonText(toneActive?"Stop MAIN test tone":"Test MAIN output");setVisible(false);}
     void rejectInventory(const juce::String& reason){if(!busy()){inventory=juce::var{};pinDraft.reset();diagnosticDevice=juce::var{};rebuildPins();named.acceptInventory(inventory);message=reason;sync();body.repaint();repaint();}}
     void acceptInventory(const juce::var& value){
@@ -209,6 +215,8 @@ public:
         inventory=juce::var{};pinDraft.reset();rebuildPins();sync();body.repaint();repaint();return true;
     }
     void observeDeviceSnapshot(const juce::var& state){
+        secondary.observe(state);
+        secondary.setSuspended(busy());
         if(isVisible())refreshMatrices();
         const auto epochText=state.getProperty("device",{}).getProperty("epoch",{}).toString();
         const bool active=state.getProperty("nativeAudioMainToneActive",{})==juce::var(true);
@@ -253,7 +261,13 @@ public:
         auto inner=juce::Rectangle<int>(1,88,std::max(0,w-2),std::max(0,h-89-footer));
         controls.setBounds(inner);
         named.setBounds(inner.reduced(12,6));
-        for(auto* m:{inputsMatrix.get(),outputsMatrix.get()})if(m)m->setBounds(inner.reduced(20,12));
+        if(inputsMatrix)inputsMatrix->setBounds(inner.reduced(20,12));
+        if(outputsMatrix){
+            auto out=inner.reduced(20,12);
+            secondary.setBounds(out.removeFromBottom(std::min(out.getHeight(),118)));
+            if(out.getHeight()>14)out.removeFromBottom(12);
+            outputsMatrix->setBounds(out);
+        }
         const int contentHeight=page==Page::device?470:page==Page::pins?pinBodyHeight():page==Page::diagnostics?274:94;
         const int gutter=controls.getScrollBarThickness();
         body.setSize(std::max(0,inner.getWidth()-gutter),contentHeight);
@@ -322,6 +336,7 @@ private:
     AudioIoLook look;
     const HardwareArtwork* artwork=nullptr;
     NativeNamedPresetPanel named;
+    NativeSecondaryOutputPanel secondary;
     Tab deviceTab{"Audio Device"},pinsTab{"Hardware Pins"},inputsTab{"Inputs"},outputsTab{"Outputs"},performanceTab{"Performance"},diagnosticsTab{"Diagnostics"},presetTab{"Named Presets"};
     Page page=Page::device;
     std::unique_ptr<NativeAudioInputMatrix> inputsMatrix,outputsMatrix;
@@ -401,6 +416,7 @@ private:
         named.setVisible(page==Page::presets);controls.setVisible(page!=Page::presets&&page!=Page::inputs&&page!=Page::outputs);
         if(inputsMatrix)inputsMatrix->setVisible(page==Page::inputs);
         if(outputsMatrix)outputsMatrix->setVisible(page==Page::outputs);
+        secondary.setVisible(page==Page::outputs);
         refreshMatrices();
         for(auto* b:{&refreshHealth,&inspectRouting,&testMain,&markCrackle,&copyAudioReport})b->setVisible(page==Page::diagnostics);
         for(auto* c:{&backend,&capture,&playback,&rate,&buffer})c->setVisible(page==Page::device);
@@ -409,6 +425,7 @@ private:
         openPerformance.setVisible(page==Page::performance);controls.setViewPosition(0,0);
         resized();body.repaint();for(auto* t:{&deviceTab,&pinsTab,&inputsTab,&outputsTab,&performanceTab,&presetTab,&diagnosticsTab})t->repaint();repaint();
         if(page==Page::presets)named.read();
+        else if(page==Page::outputs&&isVisible())secondary.read();
         else if((hasApplyFooter()||page==Page::diagnostics)&&!busy()&&onInventory)onInventory();
     }
     void layoutBody(int w){
@@ -443,10 +460,10 @@ private:
             const auto period=rate>0.&&samples>0?juce::String(1000.*samples/rate,2)+" ms":juce::String("N/A");
             const auto verified=diagnosticDevice.getProperty("driverReadbackStale",{})==juce::var(false)&&
                 diagnosticDevice.getProperty("open",{})==juce::var(true);
-            g.drawText("Requested callback period "+period+" · not round-trip latency",20,10,w-40,22,juce::Justification::centredLeft);
-            g.drawFittedText("Cumulative timing snapshot · P99 budget "+count("callbackP99BudgetUpperPct")+
-                " · deadline misses "+count("overBudgetCount")+" · callback gaps "+count("callbackGapCount")+
-                " · driver XRUN "+count("backendXrunCount")+" · not a crackle-free guarantee",20,31,w-40,30,juce::Justification::centredLeft,2);
+            g.drawText("Requested callback period "+period+juce::String::fromUTF8(" · not round-trip latency"),20,10,w-40,22,juce::Justification::centredLeft);
+            g.drawFittedText(juce::String::fromUTF8("Cumulative timing snapshot · P99 budget ")+count("callbackP99BudgetUpperPct")+
+                juce::String::fromUTF8(" · deadline misses ")+count("overBudgetCount")+juce::String::fromUTF8(" · callback gaps ")+count("callbackGapCount")+
+                juce::String::fromUTF8(" · driver XRUN ")+count("backendXrunCount")+juce::String::fromUTF8(" · not a crackle-free guarantee"),20,31,w-40,30,juce::Justification::centredLeft,2);
             g.drawText(toneActive?"MAIN test tone active · press Stop to return to normal audio.":
                 verified?"Driver status read. Actual listening is not verified.":"No fresh driver readback. Refresh audio status.",
                 20,98,w-40,22,juce::Justification::centredLeft,true);

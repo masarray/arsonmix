@@ -262,6 +262,9 @@ private:
         addChildComponent(audioPanel);audioPanel.setArtwork(&native.artwork());audioPanel.bindInputs(native.routingBank());
         audioIo.onClick=[this]{openAudioIo();};
         native.setOpenAudioIo([this]{openAudioIo();});
+        native.routingBank().onOpenSecondaryOutputs=[this]{
+            if(nativeActive()){selectWorkflow(5);native.closeRouting();audioPanel.openOutputs();}
+        };
         routing.onClick=[this]{if(nativeActive()){audioPanel.setVisible(false);native.openRouting();}};
         logical.onClick=[this]{if(nativeActive()){audioPanel.setVisible(false);native.openLogical();}};
         routes.onClick=[this]{if(nativeActive()){audioPanel.setVisible(false);native.toggleRoutesNavigator();}};
@@ -401,6 +404,8 @@ public:
     NativeSoundPadStrip* soundPadStrip()const noexcept{return soundPad.get();}
     void openAudioIo(){if(nativeActive()){selectWorkflow(5);native.closeRouting();audioPanel.open();}}
     void deviceInventory(const juce::var& v){audioPanel.acceptInventory(v);}
+    void secondaryOutputInventory(const juce::var& v){audioPanel.secondaryInventory(v);}
+    void secondaryOutputAck(const juce::var& v){audioPanel.secondaryAck(v);}
     void showReceipt(const juce::String& event,const juce::var& receipt){showLibrary.receive(event,receipt);}
     void deviceInventoryRejected(const juce::String& reason){audioPanel.rejectInventory(reason);}
     void deviceApplyAck(const juce::var& v){audioPanel.acceptAck(v);}

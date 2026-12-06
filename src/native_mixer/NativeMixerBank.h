@@ -1114,7 +1114,7 @@ public:
     std::function<void(FoldState)> onFoldChanged;
     static constexpr int workflowRibbonHeight=42;
     static constexpr int statusHeight=20;
-    std::function<void()> onStatusChanged,onOpenAudioIo;
+    std::function<void()> onStatusChanged,onOpenAudioIo,onOpenSecondaryOutputs;
     void useExternalFooter(){externalFooter=true;}
     std::function<void()> onMidiTool,onSoundPadTool;
     void setMidiIndicatorReady(bool ready){
@@ -2020,7 +2020,13 @@ private:
             s->onWireMenu=[this](auto id){showConnectMenu(id);};
             s->onOutMenu=[this,strip=s.get()](auto id){showOutMenu(id,strip);};
             s->onInMenu=[this,strip=s.get()](auto id){showPhysicalMenu(id,false,strip);};
-            s->onExtMenu=[this,strip=s.get()](auto id){showPhysicalMenu(id,true,strip);};
+            s->onExtMenu=[this,strip=s.get()](auto id){
+                if(const auto* channel=projection.find(id);channel&&channel->role=="MAIN"){
+                    if(onOpenSecondaryOutputs)onOpenSecondaryOutputs();
+                    return;
+                }
+                showPhysicalMenu(id,true,strip);
+            };
             s->onFxSlot=[this](auto id,auto slot,auto instance,auto popup){showFxSlot(id,slot,instance,popup);};
             s->onFxDrag=[this](auto phase,auto id,auto slot,const auto& instance,auto point){fxDrag(phase,id,slot,instance,point);};
             s->onFxAdd=[this](auto id){showFxAdd(id);};
