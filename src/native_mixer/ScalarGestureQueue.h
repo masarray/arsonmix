@@ -39,6 +39,11 @@ public:
     }
     void clear() noexcept {count=0;}
     std::size_t size()const noexcept{return count;}
+    bool hasFinal(ScalarContext context,ScalarTarget target)const noexcept {
+        for(std::size_t i=0;i<count;++i)
+            if(items[i].context==context&&items[i].target==target&&items[i].final)return true;
+        return false;
+    }
     std::optional<ScalarGesture> take(double now,double previous) noexcept {
         if(!count||(!items[0].final&&now-previous<intervalMs))return {};
         const auto next=items[0];for(std::size_t i=1;i<count;++i)items[i-1]=items[i];--count;return next;

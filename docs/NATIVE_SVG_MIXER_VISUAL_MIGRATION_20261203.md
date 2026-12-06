@@ -76,3 +76,36 @@ The approved [GEQ31 Figma face](https://www.figma.com/design/fI4OYD8s0Tj91TmIZKQ
 The old `native-mixer-full-gain.png` was a 1666×880 strip-bank diagnostic: it excluded the application tabs/caption and showed an unrelated mock Host/Music session, disabled gain readback and an empty MAIN. The owner's FX/Gain reference images are 1920×1032 with the whole host. Compare only like-for-like: CI now captures both modes through `NativeMixerHostSurface` at 1920×1032, with the same fixture and WIRE expansion, ten strips plus MAIN, and no synthetic meter activity. These are JUCE renders with fixture state, not Windows hardware evidence.
 
 Mixer surface changes: INPUT GAIN has the engraved G header and recessed body; MAIN retains its FX Rack when the other strips enter Gain; the expanded WIRE tray shows recognizable OUT/IN/LVL instead of two unlabeled rings. OUT/IN activity is read from accepted routes, collapsed sockets are quiet, and visible jack positions and hit/cable anchors use the same geometry. LVL here is a connection indicator, not a new drag control. No changes to PCM, session format, saved names or public WebView. Remaining visual/interaction differences must be confirmed using fresh Windows captures of the same saved session, DPI and view; these improvements are not a parity or cutover sign-off.
+
+### Native-only development boundary and release gate · 6 Dec
+
+The rejected Windows FIELD `d4fd793` opened native, but could not admit an existing
+session containing `armix.builtin.bender.v1`. That shipping inventory did not
+contain FLUX. Startup without a browser is not session/FX/routing parity.
+Keep the approved public WebView artifact unchanged as the comparison oracle.
+
+- **One native process, one engine, one state authority.** View renders editable
+  Figma/approved artwork and handles input; the ViewModel distinguishes local
+  gestures from pending commands and accepted readback. The existing C++ action
+  owner admits the command and the engine provides ACK + snapshot. The native
+  host already calls `dispatchNativeMixerIntent` directly; JS is not a transport
+  for these commands. Keep ChannelId, EdgeId, revisions and the same readback.
+- **Isolate browser transport in development without forking DSP.** The current
+  native-primary target still compiles JUCE browser and packages approved HTML
+  for explicit Compatibility Tools. Next qualify an opt-in native-only app
+  build with no WebView2 requirement, browser process, browser payload or
+  hidden compatibility fallback; only the separate WebView product build
+  continues to carry that adapter. Browser-linked FX exceptions must fail
+  qualification explicitly, not quietly instantiate a second GUI.
+- **Do not accept fixture-only parity.** On the exact candidate, use a copy of
+  a representative saved workspace with required FX, validate package catalog
+  against that session, then exercise native Audio I/O including recovery and
+  cancellation, pointer drag under interleaved readback, each actual IN/OUT/EXT/MON
+  and WIRE operation, global/rack FX and real open/reopen. Compare native and
+  approved WebView with the same session, compact/wide viewport, DPI and states;
+  no cutover until physical Windows/device acceptance. Preserve missing FX data
+  losslessly; never fabricate a catalog identity or auto-arm hardware.
+- FX threads stay on canonical main or their chosen approved WebView release
+  baseline. Native-mixer work lands only on the dedicated migration draft until
+  reconciliation and real acceptance. No shared DSP/parameter/preset changes
+  merely to align graphics.

@@ -120,6 +120,9 @@ public:
         rackScroll.setSingleStepSize(1.0);rackScroll.setWantsKeyboardFocus(true);
         rackScroll.addListener(this);addChildComponent(rackScroll);
         fader.onIntent=[this](FaderIntent i){submit(i.channel,i.edge?"SET_WIRE_GAIN":"SET_FADER",double(i.db),i.edge,i.final);};
+        fader.onFocus=[this]{if(onVisualSelect)onVisualSelect(channel.id);};
+        visualMouse.notify=[this]{if(onVisualSelect)onVisualSelect(channel.id);};
+        addMouseListener(&visualMouse,true);
         mute.onClick=[this]{submit(channel.id,"SET_MUTE",!channel.mute,0,true);};
         solo.onClick=[this]{submit(channel.id,"SET_SOLO",!channel.solo,0,true);};
         pfl.onClick=[this]{submit(channel.id,"SET_PFL",!pflRequested,0,true);};
@@ -136,8 +139,8 @@ public:
         };
         setOpaque(true);
     }
-    ~NativeMixerStrip()override{rackScroll.removeListener(this);rackScroll.setLookAndFeel(nullptr);formatKey.setLookAndFeel(nullptr);}
-    void bind(const MixerProjection& p,const ChannelView& c,bool busy,bool selected,std::uint64_t sof,const juce::String& extLabel="Unavailable",bool formatBusy=false,const juce::String& mainOutput="Configure audio output…",const juce::String& mainMonitor="None"){
+    ~NativeMixerStrip()override{removeMouseListener(&visualMouse);rackScroll.removeListener(this);rackScroll.setLookAndFeel(nullptr);formatKey.setLookAndFeel(nullptr);}
+    void bind(const MixerProjection& p,const ChannelView& c,bool busy,bool selected,std::uint64_t sof,const juce::String& extLabel="Unavailable",bool formatBusy=false,const juce::String& mainOutput="Configure audio output…",const juce::String& mainMonitor="None",bool faderInFlight=false){
         const auto* out=p.find(c.out);
         juce::String nextOut=c.role=="MAIN"?mainOutput:out?out->name:juce::String("None");
         const bool nextPan=!busy&&p.allows(c,"SET_PAN");
@@ -176,14 +179,16 @@ public:
         }
         if(mainChanged)resized();
         FaderProjection v;v.channel=c.id;v.main=c.role=="MAIN";v.stereo=c.stereo;v.db=c.db;v.readable=c.known;
-        v.available=!busy&&p.allows(c,"SET_FADER")&&c.db<=10;v.meterLeft=c.peakL;v.meterRight=c.peakR;
-        v.meterEpoch=p.epoch;v.meterWorkspace=p.workspace;
+        v.authorized=p.allows(c,"SET_FADER")&&c.db<=10;v.available=!busy&&v.authorized;
+        v.meterLeft=c.peakL;v.meterRight=c.peakR;
+        v.meterEpoch=p.epoch;v.meterWorkspace=p.workspace;v.roster=p.roster;
+        v.logicalOnly=p.logicalOnly;v.inFlight=faderInFlight;
         v.accent=accent();
         if(sof&&!v.main){
-            v.available=false;v.readable=false;v.edge=0;
+            v.available=v.authorized=false;v.readable=false;v.edge=0;
             for(const auto& e:p.edges)if(e.id==sof&&e.from==c.id&&e.enabled&&!e.primary){
                 v.edge=e.id;v.db=e.gain>0?float(std::max(-60.,20*std::log10(e.gain))):-60.f;
-                v.available=!busy&&p.allows(c,"SET_WIRE_GAIN")&&v.db<=6;v.readable=true;
+                v.authorized=p.allows(c,"SET_WIRE_GAIN")&&v.db<=6;v.available=!busy&&v.authorized;v.readable=true;
             }
         }
         fader.setAccepted(v);
@@ -209,7 +214,11 @@ public:
         if(changed||availabilityChanged)repaint();
         else if(wireFaceChanged)repaint(row(Row::wire));
     }
-    std::function<void(std::uint64_t)> onWireMenu,onOutMenu,onInMenu,onExtMenu;
+    std::function<void(std::uint64_t)> onWireMenu,onOutMenu,onInMenu,onExtMenu,onVisualSelect;
+    void setVisualSelected(bool next){if(chosen!=next){chosen=next;repaint();}}
+    void paintOverChildren(juce::Graphics& g)override{
+        if(chosen){g.setColour(accent().withAlpha(.9f));g.drawRect(getLocalBounds(),1);}
+    }
     std::function<void(std::uint64_t,std::size_t,juce::String,bool)> onFxSlot;
     std::function<void(std::uint64_t)> onFxAdd,onFxRack;
     std::function<void(FxDragPhase,std::uint64_t,std::size_t,const juce::String&,juce::Point<float>)> onFxDrag;
@@ -376,7 +385,6 @@ public:
         g.drawFittedText(percent==0?juce::String("CEN"):(percent<0?"L ":"R ")+juce::String(std::abs(percent)),
             pan.removeFromRight(30).withTrimmedRight(4),juce::Justification::centredRight,1,.8f);
         paintChannelIdentityFooter(g,row(Row::footer),face,true);
-        if(chosen){g.setColour(accent().withAlpha(.9f));g.drawRect(getLocalBounds(),1);}
         if(groupMember){
             const auto box=row(Row::footer);
             g.setColour(juce::Colour(0x3c78d9ec));g.fillEllipse(float(box.getRight()-16),float(box.getCentreY()-6),12.f,12.f);
@@ -520,6 +528,12 @@ private:
     juce::Point<float> bankPoint(juce::Point<float> p)const{return p.translated(float(getX()),float(getY()));}
     enum class Drag{none,pan,gain,wire};Drag drag=Drag::none;
     const HardwareArtwork& art;Submit submit;std::function<void(std::uint64_t)> selectChannel;
+    struct VisualMouse final:juce::MouseListener{
+        std::function<void()> notify;
+        void mouseDown(const juce::MouseEvent& e)override{
+            if(e.mods.isLeftButtonDown()&&notify)notify();
+        }
+    } visualMouse;
     NativeFaderPanel fader;HardwareKey mute,solo,pfl;
     RackPowerKey rackPower;RackAccessKey rackAccess;juce::TextButton formatKey{"M"};
     StripRouteKey routeIn{"IN"},routeOut{"OUT"},routeExt{"EXT"};
@@ -793,7 +807,7 @@ public:
         else std::erase_if(groupMembers,[&](auto id){return !MixerIntentGate::canGroupMember(*p,id);});
         const auto pending=gate.pending;
         const auto removed=pending&&pending->op=="WIRE_REMOVE"?layer.visualFor(pending->edge):std::nullopt;
-        if(projection.epoch!=p->epoch||projection.workspace!=p->workspace||(selection&&!p->find(selection))){selection=0;page=0;sof=0;selectedEdge=0;layoutDirty=true;queue.clear();}
+        if(projection.epoch!=p->epoch||projection.workspace!=p->workspace||(selection&&!p->find(selection))){visualSelection=0;selection=0;page=0;sof=0;selectedEdge=0;layoutDirty=true;queue.clear();}
         gate.observe(*p,now());rackGate.observe(*p,now());fileGate.observe(*p);editor.observe(*p,now());globalFxIntent.observe(*p,now());
         const bool completed=pending&&!gate.pending&&gate.status=="Accepted";
         projection=std::move(*p);
@@ -1424,6 +1438,13 @@ private:
         return {};
     }
     ScalarContext scalarContext()const{return {projection.epoch,projection.workspace,projection.roster};}
+    bool faderPending(std::uint64_t channel)const{
+        const auto edge=channel==projection.main?0:sof;
+        if(queue.hasFinal(scalarContext(),{channel,edge,edge?ScalarOp::wireGain:ScalarOp::fader}))return true;
+        const auto& pending=gate.pending;
+        return pending&&pending->channel==channel&&pending->edge==edge&&
+            pending->op==(edge?"SET_WIRE_GAIN":"SET_FADER");
+    }
     void dispatch(std::uint64_t id,const juce::String& op,juce::var value,std::uint64_t edge){
         auto request=gate.begin(projection,id,op,std::move(value),now(),edge);
         if(request.isObject()){lastDispatch=now();rebind();auto callback=onIntent;callback(request);}
@@ -1924,8 +1945,15 @@ private:
         if(onGroupSelectionState)onGroupSelectionState(groupMembers.size(),
             groupMembers.size()>=2&&stripCreationReady(MixerStripKind::group,now()));
     }
+    std::uint64_t visualSelection=0;
+    void selectVisual(std::uint64_t id){
+        if(!id||id==visualSelection)return;
+        visualSelection=id;
+        for(auto& strip:strips)strip->setVisualSelected(strip->identity()==id);
+    }
     void rebind(){
         syncFxManagerInsert();
+        if(visualSelection&&!projection.find(visualSelection))visualSelection=0;
         const auto count=normalCount(),cap=capacity();
         if(paintedCapacity&&paintedCapacity!=cap)page=reflowBank(page,paintedCapacity,cap,count);
         paintedCapacity=cap;
@@ -1942,6 +1970,7 @@ private:
         while(strips.size()<size){
             auto s=std::make_unique<NativeMixerStrip>(art,[this](auto id,const auto& op,auto v,auto edge,bool final){send(id,op,v,edge,final);},[this](auto id){select(id);},panelLook);
             s->onGroupPick=[this](auto id,bool add){pickGroupMember(id,add);};
+            s->onVisualSelect=[this](auto id){selectVisual(id);};
             s->onIdentity=[this](auto id){
                 if(!onIntent||!projection.find(id))return;
                 auto request=std::make_unique<juce::DynamicObject>();
@@ -1960,9 +1989,9 @@ private:
             s->onWireGesture=[this](auto id,auto phase,auto point){wireGesture(id,phase,point);};
             addAndMakeVisible(*s);strips.push_back(std::move(s));
         }
-        for(i=0;i<strips.size();++i)strips[i]->bind(projection,*visible[i],gate.pending&&gate.pending->op!="SET_PROCESSING_FORMAT"&&(projection.logicalOnly||MixerIntentGate::structural(gate.pending->op)),selection==visible[i]->id,sof,projection.admitted?physicalExtLabel(physicalSnapshot,visible[i]->id):juce::String("Unavailable"),
+        for(i=0;i<strips.size();++i)strips[i]->bind(projection,*visible[i],gate.pending&&gate.pending->op!="SET_PROCESSING_FORMAT"&&(projection.logicalOnly||MixerIntentGate::structural(gate.pending->op)),(visualSelection?visualSelection:selection)==visible[i]->id,sof,projection.admitted?physicalExtLabel(physicalSnapshot,visible[i]->id):juce::String("Unavailable"),
             !rackReady()||physical.pending.has_value(),visible[i]->role=="MAIN"?mixerMainOutLabel(projection,physicalSnapshot):juce::String{},
-            visible[i]->role=="MAIN"?mixerMainMonitorLabel(projection,physicalSnapshot):juce::String{});
+            visible[i]->role=="MAIN"?mixerMainMonitorLabel(projection,physicalSnapshot):juce::String{},faderPending(visible[i]->id));
         const bool several=bankCount(count,cap)>1;
         prev.setEnabled(several);next.setEnabled(several);
         const auto label=bankLabel(bankRange(page,count,cap));

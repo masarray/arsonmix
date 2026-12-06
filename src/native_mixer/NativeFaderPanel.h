@@ -14,14 +14,15 @@ struct FaderProjection {
     float db=-60, meterLeft=-60, meterRight=-60;
     bool stereo=false, main=false, available=false, clip=false, readable=false;
     juce::Colour accent{0xff72bbcc};
-    std::uint64_t meterEpoch=0,meterWorkspace=0;
+    std::uint64_t meterEpoch=0,meterWorkspace=0,roster=0;
+    bool authorized=false,inFlight=false,logicalOnly=false;
 };
 struct FaderIntent {
     std::uint64_t channel,edge;
     float db;
     bool final;
 };
-class NativeFaderPanel final : public juce::Component {
+class NativeFaderPanel final : public juce::Component,private juce::Timer {
 public:
     explicit NativeFaderPanel(const HardwareArtwork& resources):art(resources) {
         setWantsKeyboardFocus(true);
@@ -30,14 +31,19 @@ public:
     }
     // Rebinding cancels the previous gesture. Meter-only updates do not cancel it.
     void setAccepted(FaderProjection next,double now=juce::Time::getMillisecondCounterHiRes()) {
-        const bool wasDragging=dragging;
+        const auto previousFace=displayedDb();
         if(next.channel==0)next.available=false;
         if(!std::isfinite(next.meterLeft))next.meterLeft=-60;
         if(!std::isfinite(next.meterRight))next.meterRight=-60;
         next.meterLeft=std::clamp(next.meterLeft,-60.0f,0.0f);
         next.meterRight=std::clamp(next.meterRight,-60.0f,0.0f);
-        if(next.channel!=state.channel||next.edge!=state.edge||next.main!=state.main||!next.available)
-            cancelGesture();
+        if(next.channel!=state.channel||next.edge!=state.edge||next.main!=state.main||
+           next.meterEpoch!=state.meterEpoch||next.meterWorkspace!=state.meterWorkspace||
+           next.roster!=state.roster||next.logicalOnly!=state.logicalOnly||
+           (!next.available&&!next.authorized))cancelGesture();
+        // The bank tracks this exact ChannelId/EdgeId in its queue and ACK
+        // gate. An unrelated FX/pan/route request cannot hold the fader face.
+        if(awaiting&&!next.inFlight)finishPreview();
         if(!std::isfinite(next.db)) {next.db=-60;next.available=false;cancelGesture();}
         next.db=std::clamp(next.db,-60.0f,next.edge?6.0f:12.0f);
         const auto old=state;
@@ -48,12 +54,15 @@ public:
         const bool meterChanged=updateMeters(now,resetMeter);
         if(staticChange){invalidateDeck();repaint();}
         else {
-            if(old.db!=state.db||old.available!=state.available||old.readable!=state.readable||(wasDragging&&!dragging)){repaint(faderDirty());repaint(0,0,getWidth(),43);}
+            if(previousFace!=displayedDb()||(old.available||old.authorized)!=(state.available||state.authorized)||
+               old.readable!=state.readable)repaintFace();
             if(meterChanged)repaint(meterDirty());
             if(old.clip!=state.clip) repaint(getWidth()-30,12,24,21);
         }
     }
     std::function<void(FaderIntent)> onIntent;
+    std::function<void()> onFocus;
+    float displayedDb()const noexcept{return dragging||awaiting?draft:state.db;}
     // Called from the existing message-thread refresh. With settled LEDs
     // there is no work; no reprojection, state reads or repaint at idle.
     void advanceMeterHold(){
@@ -64,7 +73,8 @@ public:
         cancelGesture();invalidateDeck();
         if(rowsForMeter()!=meterRows){updateMeters(juce::Time::getMillisecondCounterHiRes(),true);repaint(meterDirty());}
     }
-    void focusLost(FocusChangeType) override {cancelGesture();repaint(faderDirty());repaint(0,0,getWidth(),43);}
+    void focusGained(FocusChangeType) override {if(onFocus)onFocus();}
+    void focusLost(FocusChangeType) override {if(dragging){cancelGesture();repaintFace();}}
     void visibilityChanged() override {if(!isShowing())cancelGesture();}
     void paint(juce::Graphics& g) override {
         // Rebuild only on geometry/material/context changes, never on telemetry.
@@ -74,13 +84,13 @@ public:
         else g.fillAll(juce::Colour(0xff282b2e));
         const auto b=travel();
         if(b.getHeight()<=0||getWidth()<100||getHeight()<130)return;
-        const float shown=dragging?draft:state.db;
+        const float shown=displayedDb();
         const float y=b.getY()+b.getHeight()*(1-faderPercent(shown,state.edge!=0)/100);
         g.setColour(state.accent.withAlpha(0.47f));
         g.fillRect(juce::Rectangle<float>(b.getCentreX()-1.5f,y,3,b.getBottom()-y));
         g.setOpacity(1.0f);
         art.drawImage(g,art.cap(state.main),{b.getCentreX()-13.5f,y-27,27,54});
-        g.setColour(state.available?(state.main?juce::Colour(0xffddc1a1):juce::Colour(0xff79d3e3)):juce::Colour(0xff7c8589));
+        g.setColour((state.available||state.authorized)?(state.main?juce::Colour(0xffddc1a1):juce::Colour(0xff79d3e3)):juce::Colour(0xff7c8589));
         g.setFont(juce::FontOptions(15.f));
         g.drawText((state.available||state.readable)?juce::String(shown,1)+" dB":"-- dB",5,6,getWidth()-35,31,juce::Justification::centred);
         g.setColour(state.clip?juce::Colour(0xffd54b42):juce::Colour(0xff57332e));
@@ -89,20 +99,21 @@ public:
         g.drawText("CLIP",getWidth()-30,12,24,21,juce::Justification::centred);
         drawMeter(g,0);
         if(state.stereo)drawMeter(g,1);
-        if(hasKeyboardFocus(true)){g.setColour(juce::Colour(0xff9eddec));g.drawRect(getLocalBounds().reduced(1),1);}
     }
     void mouseDown(const juce::MouseEvent& e) override {
         if(!state.available||!state.channel||!e.mods.isLeftButtonDown()||!travel().expanded(8,27).contains(e.position))return;
-        dragging=true;latched=false;draft=state.db;grabKeyboardFocus();
+        const auto shown=displayedDb();finishPreview();dragging=true;latched=false;draft=shown;
+        if(isShowing())grabKeyboardFocus();
         updateDraft(e,false);
     }
     void mouseDrag(const juce::MouseEvent& e) override {if(dragging)updateDraft(e,false);}
     void mouseUp(const juce::MouseEvent& e) override {
         if(!dragging)return;
-        juce::Component::SafePointer<NativeFaderPanel> safe(this);
+        // Keep the last dragged position through the final correlated ACK
+        // and subsequent readback, rather than flashing the old accepted dB.
+        dragging=false;awaiting=bool(onIntent);
+        if(awaiting)startTimer(2500);
         updateDraft(e,true);
-        if(safe==nullptr)return;
-        cancelGesture();repaint(faderDirty());repaint(0,0,getWidth(),43);
     }
     bool keyPressed(const juce::KeyPress& key) override {
         if(key==juce::KeyPress::escapeKey){cancelGesture();repaint(faderDirty());repaint(0,0,getWidth(),43);return true;}
@@ -119,7 +130,7 @@ public:
         return {float(columns.faderX),70,float(columns.faderWidth),float(std::max(0,getHeight()-103))};
     }
     // Accessible host can use this for cancellation on scene/context switch.
-    void cancelGesture() noexcept {dragging=false;latched=false;}
+    void cancelGesture() noexcept {dragging=false;latched=false;finishPreview();}
 private:
     const HardwareArtwork& art;
     FaderProjection state;
@@ -156,7 +167,10 @@ private:
         return changed;
     }
     float draft=-60;
-    bool dragging=false,latched=false;
+    bool dragging=false,latched=false,awaiting=false;
+    void repaintFace(){repaint(faderDirty());repaint(0,0,getWidth(),43);}
+    void finishPreview()noexcept{if(awaiting){awaiting=false;stopTimer();}}
+    void timerCallback()override{finishPreview();repaintFace();}
     void invalidateDeck(){deck={};meterRamp={};meterGrille={};}
     juce::Rectangle<int> faderDirty() const {
         const int x=levelFaderColumns(getWidth()).faderX-5;
@@ -170,6 +184,7 @@ private:
         const auto b=travel();
         if(b.isEmpty())return;
         const float next=dragFader(e.position.y-b.getY(),b.getHeight(),state.edge!=0,e.mods.isAltDown(),latched);
+        if(final)latched=false;
         if(next!=draft||final){
             draft=next;
             // Interactive movement is local presentation. Final command is never

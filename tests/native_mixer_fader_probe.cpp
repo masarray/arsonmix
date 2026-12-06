@@ -37,6 +37,40 @@ int runFaderPanelProbe(int argc,char** argv){
     FaderProjection unavailable;unavailable.channel=1;
     ch.setAccepted(unavailable);check(!ch.keyPressed(juce::KeyPress(juce::KeyPress::upKey))&&commands==1,"unavailable command");
     s.channel=1;s.main=false;s.stereo=false;s.db=0;ch.setAccepted(s);
+    {
+        NativeFaderPanel feel(art);feel.setSize(149,293);
+        FaderProjection accepted;
+        accepted.channel=43;accepted.db=-20;accepted.available=accepted.authorized=accepted.readable=true;
+        accepted.meterEpoch=5;accepted.meterWorkspace=10;accepted.roster=9;
+        feel.setAccepted(accepted);
+        auto source=juce::Desktop::getInstance().getMainMouseSource();
+        const auto now=juce::Time::getCurrentTime();
+        const auto start=juce::Point<float>(101,200),target=juce::Point<float>(101,113);
+        const auto event=[&](juce::Point<float> p,bool pressed){
+            return juce::MouseEvent(source,p,juce::ModifierKeys(pressed?juce::ModifierKeys::leftButtonModifier:0),
+                0,0,0,0,0,&feel,&feel,now,start,now,1,p!=start);
+        };
+        int finals=0;float requested=-60;
+        feel.onIntent=[&](FaderIntent i){
+            if(i.final){++finals;requested=i.db;accepted.inFlight=true;feel.setAccepted(accepted);}
+        };
+        feel.mouseDown(event(start,true));feel.mouseDrag(event(target,true));
+        const auto draft=feel.displayedDb();
+        auto busy=accepted;busy.available=false;feel.setAccepted(busy);
+        check(draft!=accepted.db&&feel.displayedDb()==draft,"transient busy/readback cannot erase the active drag");
+        feel.mouseUp(event(target,false));
+        check(finals==1&&feel.displayedDb()==requested&&requested!=accepted.db,"pointer release keeps final draft while exact command is pending");
+        feel.setAccepted(accepted);
+        check(feel.displayedDb()==requested,"stale accepted position cannot flash back while pending");
+        accepted.inFlight=false;feel.setAccepted(accepted);
+        check(feel.displayedDb()==-20,"rejected command returns to accepted value");
+        feel.mouseDown(event(start,true));feel.mouseDrag(event(target,true));feel.mouseUp(event(target,false));
+        accepted.inFlight=false;accepted.db=requested;feel.setAccepted(accepted);
+        check(finals==2&&feel.displayedDb()==requested,"accepted final settles at engine value");
+        feel.mouseDown(event(start,true));feel.mouseDrag(event(target,true));feel.mouseUp(event(target,false));
+        ++accepted.meterWorkspace;accepted.db=-9;feel.setAccepted(accepted);
+        check(finals==3&&feel.displayedDb()==-9,"workspace change never inherits the previous drag");
+    }
     // Exercise actual JUCE pixels at one logical pixel per raster pixel.
     // The shifted 10px lane begins at x24; 2px each side leave six live pixels.
     constexpr int x=27,bottom=278,pitch=14;
