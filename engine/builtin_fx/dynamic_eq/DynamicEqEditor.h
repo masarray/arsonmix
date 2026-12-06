@@ -39,9 +39,18 @@ public:
         drawFooter(g);
     }
     void mouseDown(const juce::MouseEvent& e) override {
-        grabKeyboardFocus();const auto p=logical(e.position);
+        grabKeyboardFocus();pointerDown(logical(e.position),e.mods,e.getNumberOfClicks());
+    }
+    void mouseDrag(const juce::MouseEvent& e) override {pointerDrag(logical(e.position));}
+    void mouseUp(const juce::MouseEvent&) override {pointerUp();}
+private:
+    // The smoke fixture exercises the exact production pointer routing,
+    // not a second implementation or direct writes to DSP parameters.
+    friend struct EditorQualification;
+    void pointerDown(juce::Point<float> p,juce::ModifierKeys mods,int clicks) {
+        if(drag_!=Drag::none)model_.endGesture();
         drag_=Drag::none;repaint();
-        if(e.mods.isPopupMenu()){
+        if(mods.isPopupMenu()){
             const int h=hitBand(p);
             if(h>=0){model_.select(h);bandMenu();}
             return;
@@ -81,17 +90,17 @@ public:
             const int h=hitBand(p);
             if(h>=0){
                 model_.select(h);
-                if(e.mods.isAltDown())model_.toggleBand();
+                if(mods.isAltDown())model_.toggleBand();
                 else {drag_=Drag::band;model_.beginGesture();}
-            }else if(e.getNumberOfClicks()>1){
-                model_.add(xHz(p.x),yDb(p.y));
-                if(model_.selected()>=0){drag_=Drag::band;model_.beginGesture();}
+            }else if(clicks>1){
+                model_.beginGesture();
+                if(model_.add(xHz(p.x),yDb(p.y))>=0)drag_=Drag::band;
+                else model_.endGesture();
             }else model_.select(-1);
         }
         repaint();
     }
-    void mouseDrag(const juce::MouseEvent& e) override {
-        const auto p=logical(e.position);
+    void pointerDrag(juce::Point<float> p) {
         if(drag_==Drag::band)model_.move(xHz(p.x),yDb(p.y));
         else if(drag_==Drag::range)model_.set(Param::range,yDb(p.y)-selectedBand().gain);
         else if(drag_==Drag::knob){
@@ -101,10 +110,11 @@ public:
         else if(drag_==Drag::output)model_.setOutput(startValue_+(start_.y-p.y)*.12);
         repaint();
     }
-    void mouseUp(const juce::MouseEvent&) override {
+    void pointerUp() {
         if(drag_!=Drag::none)model_.endGesture();
         drag_=Drag::none;repaint();
     }
+public:
     void mouseDoubleClick(const juce::MouseEvent& e) override {
         const auto p=logical(e.position);
         if(model_.selected()>=0){
@@ -242,7 +252,7 @@ private:
     }
     void updateLifecycle(){
         if(isShowing()){model_.open();model_.setSpectrumEnabled(analyzerMode_!=3);if(!isTimerRunning())startTimerHz(30);}
-        else{stopTimer();model_.close();if(onClosed)onClosed();spectrum_={};pre_.clear();post_.clear();meterDb_.fill(-120.f);holdDb_.fill(-120.f);holdTicks_={};}
+        else{stopTimer();drag_=Drag::none;model_.close();if(onClosed)onClosed();spectrum_={};pre_.clear();post_.clear();meterDb_.fill(-120.f);holdDb_.fill(-120.f);holdTicks_={};}
     }
     void timerCallback() override {
         const bool changed=model_.refresh();
@@ -269,7 +279,7 @@ private:
         for(auto& p:bandPaths_)p.clear();
         for(auto& p:rangePaths_)p.clear();
         dashedStatic_.clear();
-        if(!model_.ready())return;
+        if(!model_.ready()||!Core::validRate(s.sampleRate))return;
         constexpr int steps=240;
         for(std::size_t j=0;j<bandCount;++j){
             const auto& b=s.bands[j].settings;
@@ -356,7 +366,7 @@ private:
         }
     }
     P point(const Band& b) const {
-        const double maxHz=model_.ready()?std::min(24000.,model_.snapshot().sampleRate*.45):24000.;
+        const double maxHz=model_.ready()?std::min(24000.,model_.rate()*.45):24000.;
         return {hzX(std::min(b.frequency,maxHz)),dbY(gainShape(b.shape)?b.gain:0.)};
     }
     int hitBand(P p) const {
@@ -505,18 +515,21 @@ private:
             [safe=juce::Component::SafePointer<Editor>(this),f](int id){if(safe&&id){f(*safe,id);safe->repaint();}});
     }
     void shapeMenu(){
+        const int slot=model_.selected();
         juce::PopupMenu m;for(int i=0;i<6;++i)m.addItem(i+1,shapeNames_[i],true,int(selectedBand().shape)==i);
-        menu(m,[](Editor& e,int id){e.model_.shape(Shape(id-1));});
+        menu(m,[slot](Editor& e,int id){if(e.model_.selected()==slot)e.model_.shape(Shape(id-1));});
     }
     void detectorMenu(){
+        const int slot=model_.selected();
         juce::PopupMenu m;m.addItem(1,"Internal",true,selectedBand().detector==Detector::internal);
         m.addItem(2,"External",true,selectedBand().detector==Detector::external);
-        menu(m,[](Editor& e,int id){e.model_.detector(id==1?Detector::internal:Detector::external);});
+        menu(m,[slot](Editor& e,int id){if(e.model_.selected()==slot)e.model_.detector(id==1?Detector::internal:Detector::external);});
     }
     void bandMenu(){
+        const int slot=model_.selected();
         juce::PopupMenu m;m.addItem(1,"Band bypass",true,!selectedBand().enabled);m.addItem(2,"Dynamics",gainShape(selectedBand().shape),selectedBand().dynamicsEnabled);
         m.addItem(3,"Solo",true,model_.monitor().solo==model_.selected());m.addItem(4,"Delete band");
-        menu(m,[](Editor& e,int id){if(id==1)e.model_.toggleBand();else if(id==2)e.model_.toggleDynamics();else if(id==3)e.model_.toggleSolo();else if(id==4)e.model_.remove();});
+        menu(m,[slot](Editor& e,int id){if(e.model_.selected()!=slot)return;if(id==1)e.model_.toggleBand();else if(id==2)e.model_.toggleDynamics();else if(id==3)e.model_.toggleSolo();else if(id==4)e.model_.remove();});
     }
     void numericEdit(int i){
         auto* w=new juce::AlertWindow(names_[std::size_t(i)],"Enter value",juce::MessageBoxIconType::NoIcon);

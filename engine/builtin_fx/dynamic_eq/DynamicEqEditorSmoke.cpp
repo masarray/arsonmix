@@ -1,9 +1,43 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "../DynamicEqProcessor.h"
+#include "../../../src/NativeOwnedFloatingWindow.h"
 #include <cstdio>
 #include <cstring>
 using namespace armix::builtin_fx;
 using namespace armix::builtin_fx::dynamic_eq;
+namespace armix::builtin_fx::dynamic_eq {
+struct EditorQualification {
+    static bool run(Editor& e,Session& s){
+        e.model_.open();
+        auto click=[&](float x,float y,int count=1){
+            e.pointerDown({x,y},juce::ModifierKeys{},count);e.pointerUp();
+        };
+        auto settle=[&](){
+            std::array<float,128> l{},r{};
+            for(int i=0;i<16;++i){e.model_.refresh();s.processStereo(l.data(),r.data(),l.size());}
+            e.timerCallback();
+        };
+        // At first open, point coordinates must use prepared sample rate,
+        // not an empty telemetry snapshot. Select restored 770 Hz band.
+        const auto point=e.point(s.desired().bands[0]);
+        if(point.x<400.f||point.x>550.f)return false;
+        click(point.x,point.y);if(e.model_.selected()!=0)return false;
+        click(240,393);settle();if(s.desired().bands[0].enabled)return false;
+        click(240,393);click(565,392);settle();
+        if(!s.desired().bands[0].enabled||!s.desired().bands[0].dynamicsEnabled)return false;
+        click(700,433);if(!e.model_.details())return false;
+        // Frequency knob drag through the same hit route used by mouseDown.
+        e.pointerDown({341,406},juce::ModifierKeys{},1);
+        e.pointerDrag({341,386});e.pointerUp();settle();
+        if(s.desired().bands[0].frequency<=770.)return false;
+        e.model_.undo();settle();if(s.desired().bands[0].frequency!=770.)return false;
+        click(276,456);click(708,28);settle();
+        if(s.desired().monitor.solo!=0||!s.desired().monitor.delta)return false;
+        e.model_.close();settle();
+        return s.quiescent()&&s.desired().monitor.solo==-1&&!s.desired().monitor.delta;
+    }
+};
+}
 int main(){
     juce::ScopedJuceInitialiser_GUI gui;
     DynamicEqProcessor p;p.prepareToPlay(48000.,128);
@@ -23,12 +57,14 @@ int main(){
     juce::MemoryBlock state;p.getStateInformation(state);
     if(state.getSize()!=wire.size()||std::memcmp(state.getData(),wire.data(),wire.size())!=0)return 4;
     for(int i=0;i<3;++i){
-        std::unique_ptr<juce::AudioProcessorEditor> editor(p.createEditor());
+        auto editor=armix::ui::createHostedAudioEditor(p);
         if(!editor||editor->getWidth()!=960||editor->getHeight()!=560)return 5;
-        const auto* panel=dynamic_cast<Editor*>(editor->getChildComponent(0));
+        auto* panel=dynamic_cast<Editor*>(editor->getChildComponent(0));
         if(!panel||!panel->artworkReady())return 6;
+        if(i==0&&!EditorQualification::run(*panel,p.session()))return 9;
         const auto image=editor->createComponentSnapshot(editor->getLocalBounds());
         if(image.isNull()||image.getWidth()!=960||image.getHeight()!=560)return 7;
+        editor.reset();if(p.getActiveEditor()!=nullptr)return 10;
     }
     DynamicEqProcessor restored;restored.prepareToPlay(96000.,128);
     if(!restored.restoreUnpublishedState(state.getData(),int(state.getSize())))return 8;

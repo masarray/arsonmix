@@ -19,6 +19,13 @@ public:
     }
     void close() noexcept {
         if(!open_)return;
+        // Audition is temporary. Closing the window must not leave the live
+        // channel isolated or in difference mode, even with a full queue.
+        inGesture_=false;
+        auto monitor=session_.desired().monitor;
+        if(monitor.solo>=0||monitor.delta){
+            monitor.solo=-1;monitor.delta=false;session_.submitMonitor(monitor,&monitorTicket_);
+        }
         session_.flush();session_.setAnalyzerEnabled(false);
         session_.setTelemetryEnabled(false);open_=false;
     }
@@ -38,6 +45,7 @@ public:
     }
     const Snapshot& snapshot() const noexcept {return view_.accepted.state;}
     bool ready() const noexcept {return Core::validRate(session_.rate());}
+    double rate() const noexcept {return session_.rate();}
     Band band(std::size_t i) const noexcept {
         if(i>=bandCount)return {};
         return session_.desired().bands[i];
@@ -143,7 +151,9 @@ private:
     }
     bool write(std::size_t i,const Band& b) noexcept {
         if(!ready()||i>=bandCount)return false;
-        const auto previous=program();std::uint64_t rev=0;
+        // Do not copy all 24 bands on every drag event; one history entry
+        // is captured at gesture start.
+        Program previous{};if(!inGesture_)previous=program();std::uint64_t rev=0;
         if(!session_.submitBand(i,b,&rev))return false;
         if(!inGesture_)pushUndo(previous);
         drafts_[i]={rev};return true;

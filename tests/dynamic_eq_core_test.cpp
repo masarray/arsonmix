@@ -205,6 +205,18 @@ static void editorQualification(){
     std::puts("Dynamic EQ M3: accepted/pending gesture, bypass, undo/redo, A/B, lifecycle, stereo spectrum, no callback allocation PASS");
 }
 
+static void closeAuditionQualification(){
+    Session s;CHECK(s.prepare(48000.));EditorModel vm(s);vm.open();
+    CHECK(vm.add(1000.,6.)==0);vm.toggleSolo();vm.toggleDelta();
+    CHECK(s.desired().monitor.solo==0&&s.desired().monitor.delta);
+    // Saturated queue must retain the final safe intent on close.
+    auto b=s.desired().bands[0];
+    for(int i=0;i<64;++i){b.gain=double(i%18);CHECK(s.submitBand(0,b));s.flush();}
+    vm.close();CHECK(s.desired().monitor.solo==-1&&!s.desired().monitor.delta);
+    CHECK(!s.quiescent());s.consume();s.flush();s.consume();CHECK(s.quiescent());
+    vm.open();CHECK(vm.band(0).gain==9.);CHECK(vm.rate()==48000.);vm.close();
+    std::puts("Dynamic EQ M4: close audition release, saturated drain, reopen intent PASS");
+}
 static void monitorQualification(){
     Core c;CHECK(c.prepare(48000.));PreparedMonitor p;
     MonitorSettings m;m.outputDb=6.;
@@ -357,7 +369,7 @@ int main(){
     Session::Readback rd;CHECK(s.readLatest(rd));
     CHECK(rd.accepted[0]==100&&std::abs(rd.state.bands[0].settings.gain-3.99)<1.e-10);
     CHECK(allocations==0);
-    responseQualification();dynamicsQualification();cpuQualification();editorQualification();monitorQualification();stateQualification();fullStreamMeterQualification();
+    responseQualification();dynamicsQualification();cpuQualification();editorQualification();monitorQualification();closeAuditionQualification();stateQualification();fullStreamMeterQualification();
     std::puts("Dynamic EQ M2: frozen response, LF ripple/H3, step ballistics, silence, stereo link, CPU evidence PASS");
     std::puts("Dynamic EQ M1: response, selectivity, sidechain, bypass, block invariance, rate/edit stress, coalescing and allocation audit PASS");
 }
