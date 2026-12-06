@@ -258,6 +258,60 @@
       "bytes": 0,
       "width": 210,
       "height": 210
+    },
+    {
+      "name": "popup_bezel",
+      "node": "16:571",
+      "svgBlob": "ba92942893418c9eb9b19665494980871e92b117",
+      "pngBlob": "6f63353008707780cbed686491776df8f527b7a0",
+      "bytes": 42637,
+      "width": 246,
+      "height": 274
+    },
+    {
+      "name": "popup_glass",
+      "node": "16:572",
+      "svgBlob": "01f40d191420230a39cba20542df71c40f15c5db",
+      "pngBlob": "6cb447dd08cdd4157b035b3cf758e90fd1e1123c",
+      "bytes": 38188,
+      "width": 240,
+      "height": 268
+    },
+    {
+      "name": "popup_lamp_off",
+      "node": "16:576",
+      "svgBlob": "5c9c9811a8b44ca1bce2e605bf5ee338639d099a",
+      "pngBlob": "63ca1f655049e7beb014c9f43ed8d4d612381268",
+      "bytes": 238,
+      "width": 6,
+      "height": 6
+    },
+    {
+      "name": "popup_lamp_character",
+      "node": "16:584",
+      "svgBlob": "2092d1d4608e914f92c08202974315a32f3ee8fd",
+      "pngBlob": "7b9a71ddbbe062eea0efd3e73c0aa745a5feb43e",
+      "bytes": 589,
+      "width": 14,
+      "height": 14
+    },
+    {
+      "name": "popup_lamp_effect",
+      "node": "16:728",
+      "svgBlob": "7333b4cf05dff75fafa4e870c154ec0859c70ae5",
+      "pngBlob": "0b926c18f6b5de07e05a148ac33cc5d0387b9c3e",
+      "bytes": 606,
+      "width": 14,
+      "height": 14
+    },
+    {
+      "name": "popup_lamp_space",
+      "node": "16:880",
+      "svgBlob": "68a42a0d9a9598e22177b2b2e894455a174660ce",
+      "pngBlob": "e35e9a5e61ade86f6f2c52e7a43f654092fe910c",
+      "bytes": 600,
+      "width": 14,
+      "height": 14
     }
   ]
 }

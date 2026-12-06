@@ -33,7 +33,7 @@ inline constexpr std::array<uint32_t,3> digits{0xb7faff,0xffe2b5,0xecd0ff};
 // is cached independently from real control values, signal and gestures.
 class Art final {
 public:
- enum Id {lens,well,trim_rim,trim_face,power_led,signal_led,led_character,led_effect,led_space,signal_ambient,signal_bloom,signal_core,shell,chassis,preset_glass,power_key,selector,display_glass,reflection,lower_deck,key_housing,key_top,quick_key,utility_key,display_bevel,count};
+ enum Id {lens,well,trim_rim,trim_face,power_led,signal_led,led_character,led_effect,led_space,signal_ambient,signal_bloom,signal_core,shell,chassis,preset_glass,power_key,selector,display_glass,reflection,lower_deck,key_housing,key_top,quick_key,utility_key,display_bevel,popup_bezel,popup_glass,popup_lamp_off,popup_lamp_character,popup_lamp_effect,popup_lamp_space,count};
  struct Spec{const char* name;int w,h;};
  static constexpr std::array<Spec,count> specs{{
   {"lens_png",196,201},
@@ -60,7 +60,13 @@ public:
   {"key_top_png",96,29},
   {"quick_key_png",68,34},
   {"utility_key_png",54,40},
-  {"display_bevel_png",872,137}
+  {"display_bevel_png",872,137},
+  {"popup_bezel_png",246,274},
+  {"popup_glass_png",240,268},
+  {"popup_lamp_off_png",6,6},
+  {"popup_lamp_character_png",14,14},
+  {"popup_lamp_effect_png",14,14},
+  {"popup_lamp_space_png",14,14}
  }};
  std::array<Image,count> images{};
  Image base{Image::ARGB,900,590,true};
@@ -118,15 +124,23 @@ public:
   auto rect=b.getLocalBounds().toFloat().reduced(.5f);
   const bool bare=bool(b.getProperties().getWithDefault("optic.static",false));
   if(!bare)surface(g,rect,6,b.getToggleState()?0x345963:0x394655,b.getToggleState()?0x142d35:0x17212d);
-  if(over||down||b.getToggleState()){g.setColour((b.getToggleState()?rgb(0x91f7ff):Colours::white).withAlpha(down?.15f:b.getToggleState()?.10f:.055f));g.fillRoundedRectangle(rect,6);}
+  if(over||down||(b.getToggleState()&&!bare)){g.setColour((b.getToggleState()?rgb(0x91f7ff):Colours::white).withAlpha(down?.15f:b.getToggleState()?.10f:.055f));g.fillRoundedRectangle(rect,6);}
   if(b.hasKeyboardFocus(true)){g.setColour(rgb(0x91f7ff).withAlpha(.75f));g.drawRoundedRectangle(rect,6,1);}
  }
  void drawButtonText(Graphics& g,TextButton& b,bool,bool)override{
   const int arrow=int(b.getProperties().getWithDefault("optic.arrow",0));
   if(arrow){Path p;const auto c=b.getLocalBounds().toFloat().getCentre();p.startNewSubPath(c.x-2.f*arrow,c.y-4);p.lineTo(c.x+2.f*arrow,c.y);p.lineTo(c.x-2.f*arrow,c.y+4);g.setColour(rgb(0xa6b2c2));g.strokePath(p,PathStrokeType(1.4f,PathStrokeType::curved,PathStrokeType::rounded));return;}
+  if(bool(b.getProperties().getWithDefault("optic.favorite",false))){
+   auto c=b.getLocalBounds().toFloat().getCentre();Path heart;
+   heart.startNewSubPath(c.x,c.y+4.5f);heart.cubicTo(c.x-2,c.y+2.5f,c.x-6,c.y,c.x-5.5f,c.y-2.5f);
+   heart.cubicTo(c.x-5,c.y-5.5f,c.x-1.5f,c.y-5,c.x,c.y-2.8f);
+   heart.cubicTo(c.x+1.5f,c.y-5,c.x+5,c.y-5.5f,c.x+5.5f,c.y-2.5f);
+   heart.cubicTo(c.x+6,c.y,c.x+2,c.y+2.5f,c.x,c.y+4.5f);heart.closeSubPath();
+   g.setColour(rgb(b.getToggleState()?0xffd19a:0x9aaec5));if(b.getToggleState())g.fillPath(heart);else g.strokePath(heart,PathStrokeType(1.1f));return;
+  }
   if(bool(b.getProperties().getWithDefault("optic.row",false))){
-   const auto t=b.getButtonText();label(g,t.upToFirstOccurrenceOf("\n",false,false),{11,2,b.getWidth()-18,16},13,b.getToggleState()?0xffd19a:0xe4effb);
-   label(g,t.fromFirstOccurrenceOf("\n",false,false),{11,17,b.getWidth()-18,12},10,0x9aaec5);return;
+   const auto t=b.getButtonText();label(g,t.upToFirstOccurrenceOf("\n",false,false),{11,2,b.getWidth()-47,16},13,b.getToggleState()?0xffd19a:0xe4effb);
+   label(g,t.fromFirstOccurrenceOf("\n",false,false),{11,17,b.getWidth()-47,12},10,0x9aaec5);return;
   }
   const auto size=float(double(b.getProperties().getWithDefault("optic.font",12.0)));
   g.setFont(font(size));g.setColour((b.getToggleState()?rgb(0x91f7ff):rgb(0xcfdae8)).withMultipliedAlpha(b.isEnabled()?1.f:.42f));
@@ -165,7 +179,7 @@ public:
   const auto value=String(roundToInt(slider.getValue()));const auto ink=rgb(digits[i]).withAlpha(on?1.f:.48f);
   g.setFont(font(value.length()==3?45.f:54.f,true));g.setColour(rgb(accent[i]).withAlpha(on?.23f:.06f));g.drawText(value,32,71,156,64,Justification::centred,false);
   g.setColour(ink);g.drawText(value,32,70,156,64,Justification::centred,false);
-  label(g,"%",value.length()==3?Rectangle<int>(177,94,16,19):Rectangle<int>(149,94,24,19),15,digits[i],Justification::centred,true);
+  label(g,"%",value.length()==3?Rectangle<int>(151,94,20,19):Rectangle<int>(149,94,24,19),15,digits[i],Justification::centred,true);
   label(g,"AMOUNT",{35,130,156,17},10,accent[i],Justification::centred);
   if(slider.isMouseOverOrDragging()||slider.hasKeyboardFocus(true)){g.setColour(rgb(accent[i]).withAlpha(slider.isMouseButtonDown()?.28f:.12f));g.drawEllipse(23,22,180,180,1);}
  }

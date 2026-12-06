@@ -29,7 +29,13 @@ function(armix_enable_optic_v22_assets target)
       "${d}/key_top.png"
       "${d}/quick_key.png"
       "${d}/utility_key.png"
-      "${d}/display_bevel.png")
+      "${d}/display_bevel.png"
+      "${d}/popup_bezel.png"
+      "${d}/popup_glass.png"
+      "${d}/popup_lamp_off.png"
+      "${d}/popup_lamp_character.png"
+      "${d}/popup_lamp_effect.png"
+      "${d}/popup_lamp_space.png")
   endif()
   if(NOT TARGET ARMixReverbInterFont)
     juce_add_binary_data(ARMixReverbInterFont NAMESPACE ARMixReverbInter

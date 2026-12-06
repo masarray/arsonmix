@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "OpticV22Art.h"
+#include "OpticV22ModulePopup.h"
 #include "../../../src/ArSonWindowChrome.h"
 #include <functional>
 #include <optional>
@@ -34,7 +35,9 @@ class OpticV22Editor final:public juce::AudioProcessorEditor,private juce::Timer
  OpticProcessor& p_;
  optic_v22::Look look_;
  optic_v22::PresetBox preset_;
- std::array<juce::ComboBox,3> choice_;
+ std::array<optic_v22::PresetBox,3> choice_;
+ optic_v22::ModulePopup modulePopup_;
+ optic_v22::PopupDismiss popupDismiss_;
  std::array<Dial,3> amount_;
  std::array<juce::ToggleButton,3> enabled_;
  Dial mix_,output_,tone_;
@@ -129,14 +132,26 @@ class OpticV22Editor final:public juce::AudioProcessorEditor,private juce::Timer
   auto* d=editing_;editing_=nullptr;auto text=entry_.getText().trim().toStdString();entry_.setVisible(false);
   if(accept&&d){char* end=nullptr;double v=std::strtod(text.c_str(),&end);if(end!=text.c_str()&&*end=='\0'&&std::isfinite(v))d->setValue(v,juce::sendNotificationSync);}
  }
- void closeLayers(){if(preview_){auto s=*preview_;preview_.reset();apply(s,false);}if(randomBase_){auto s=*randomBase_;randomBase_.reset();apply(s,false);}releasePad();library_.setVisible(false);advancedPanel_.setVisible(false);surprisePanel_.setVisible(false);performancePanel_.setVisible(false);finishEntry(false);}
+ void closeModule(){modulePopup_.setVisible(false);popupDismiss_.setVisible(false);}
+ void openModule(int i){
+  using namespace arsonmix::optic;
+  closeLayers();juce::StringArray names,details;
+  for(int j=0;j<choice_[i].getNumItems();++j){names.add(choice_[i].getItemText(j));
+   if(i==0){const auto& v=characters[size_t(j)];details.add("Pitch "+String(v.pitch,1)+" st / Formant "+String(v.formant,2));}
+   else if(i==1){static const char* d[]{"No added texture","Elastic texture","Grit / saturation","Ring modulation","Metallic texture","Band-limited radio","Megaphone","Underwater","Creative stutter","Breathy texture"};details.add(d[j]);}
+   else{static const char* d[]{"No environment","Small / intimate","Room ambience","Large / dark","Metallic / wide"};details.add(d[j]);}}
+  modulePopup_.setBounds(49+i*278,174,246,274);
+  modulePopup_.open(i,std::move(names),std::move(details),choice_[i].getSelectedId()-1,[this,i](int index){closeModule();changeChoice(i,index);},[this]{closeModule();});
+  popupDismiss_.setVisible(true);popupDismiss_.toFront(false);modulePopup_.setVisible(true);modulePopup_.toFront(false);modulePopup_.focusList();
+ }
+ void closeLayers(){closeModule();if(preview_){auto s=*preview_;preview_.reset();apply(s,false);}if(randomBase_){auto s=*randomBase_;randomBase_.reset();apply(s,false);}releasePad();library_.setVisible(false);advancedPanel_.setVisible(false);surprisePanel_.setVisible(false);performancePanel_.setVisible(false);finishEntry(false);}
  void openLibrary(){closeLayers();preview_=current();selected_=factory(*preview_);category_=0;search_.setText("",false);library_.setVisible(true);library_.toFront(false);refreshLibrary();}
  void refreshLibrary(){
   using namespace arsonmix::optic;
   int n=0;auto query=search_.getText().trim();
   for(int i=0;i<int(presets.size());++i){auto& p=presets[size_t(i)];bool visible=(category_==0||(category_==1?favorites_[i]:String(p.category)==cats_[category_]))&&(query.isEmpty()||String(p.name).containsIgnoreCase(query)||String(p.category).containsIgnoreCase(query));
-   rows_[i].setVisible(visible);stars_[i].setVisible(visible);if(visible){int x=17+(n/9)*251,y=132+(n%9)*34;rows_[i].setBounds(x,y,211,32);stars_[i].setBounds(x+212,y,32,32);++n;}
-   rows_[i].setToggleState(i==selected_,juce::dontSendNotification);stars_[i].setToggleState(favorites_[i],juce::dontSendNotification);stars_[i].setButtonText(favorites_[i]?"*":"+");}
+   rows_[i].setVisible(visible);stars_[i].setVisible(visible);if(visible){int x=17+(n/9)*251,y=132+(n%9)*34;rows_[i].setBounds(x,y,244,32);stars_[i].setBounds(x+212,y,32,32);++n;}
+   rows_[i].setToggleState(i==selected_,juce::dontSendNotification);stars_[i].setToggleState(favorites_[i],juce::dontSendNotification);stars_[i].setButtonText(favorites_[i]?"Remove favorite":"Add favorite");}
   for(int i=0;i<7;++i)categories_[i].setToggleState(i==category_,juce::dontSendNotification);
   apply_.setEnabled(selected_>=0);library_.repaint();
  }
@@ -152,7 +167,7 @@ class OpticV22Editor final:public juce::AudioProcessorEditor,private juce::Timer
  void finishSurprise(bool keep){if(!randomBase_)return;auto old=*randomBase_;randomBase_.reset();surprisePanel_.setVisible(false);if(keep){if(!same(old,current()))remember(old);}else apply(old,false);refresh();}
  void releasePad(){heldPad_=-1;if(held_){auto s=*held_;held_.reset();apply(s,false);}}
  void openPanel(Layer& panel){const bool was=panel.isVisible();closeLayers();if(!was){panel.setVisible(true);panel.toFront(false);}}
- static String db(float v){return v>0.0001f?String(juce::Decibels::gainToDecibels(v),0)+" dB":"-inf dB";}
+ static String db(float v){return v>0.0001f?String(juce::roundToInt(juce::Decibels::gainToDecibels(v)))+" dB":"-inf dB";}
 public:
  static bool assetsValid(){return optic_v22::Art::get().valid;}
  void bindHostPower(std::function<bool(bool)> set,std::function<int()> read){setPower_=std::move(set);readPower_=std::move(read);timerCallback();}
@@ -169,7 +184,7 @@ public:
   for(size_t i=0;i<effects_.size();++i)choice_[1].addItem(effects_[i],int(i)+1);
   for(size_t i=0;i<spaces_.size();++i)choice_[2].addItem(spaces_[i],int(i)+1);
   for(int i=0;i<3;++i){int x=278*i;
-   choice_[i].setComponentID("optic.module."+String(i)+".choice");choice_[i].setBounds(84+x,448,176,31);choice_[i].onChange=[this,i]{changeChoice(i,choice_[i].getSelectedId()-1);};addAndMakeVisible(choice_[i]);
+   choice_[i].setComponentID("optic.module."+String(i)+".choice");choice_[i].setBounds(84+x,448,176,31);choice_[i].onChange=[this,i]{changeChoice(i,choice_[i].getSelectedId()-1);};choice_[i].open=[this,i]{openModule(i);};addAndMakeVisible(choice_[i]);
    for(int d:{-1,1})arrow(2+2*i+(d>0),x+(d<0?54:260),448,31,d,[this,i,d]{auto& c=choice_[i];int n=c.getNumItems();changeChoice(i,(c.getSelectedId()-1+n+d)%n);});
    dial(*this,amount_[i],{59+x,224,226,226},i,0,100,.1,[this,i]{changeAmount(i,amount_[i].getValue());});amount_[i].setComponentID("optic.module."+String(i)+".amount");amount_[i].setName(String(modules_[i])+" amount");
    enabled_[i].setBounds(248+x,201,21,21);enabled_[i].setName(String(modules_[i])+" enabled");enabled_[i].setComponentID("optic.module."+String(i)+".enable");enabled_[i].getProperties().set("optic.module",i);enabled_[i].setClickingTogglesState(true);enabled_[i].onClick=[this,i]{auto s=current();bool v=enabled_[i].getToggleState();if(i==0)s.characterOn=v;else if(i==1)s.effectOn=v;else s.spaceOn=v;apply(s);};addAndMakeVisible(enabled_[i]);
@@ -199,7 +214,7 @@ public:
   search_.setBounds(17,60,494,29);search_.setFont(font(13));search_.setTextToShowWhenEmpty("Search voices...",rgb(0x7d91a8));search_.onTextChange=[this]{refreshLibrary();};library_.addAndMakeVisible(search_);
   button(library_,libClose_,"Close",{726,13,78,29},[this]{finishLibrary(false);});
   for(int i=0;i<7;++i)button(library_,categories_[i],cats_[i],{17+70*i,97,66,26},[this,i]{category_=i;refreshLibrary();});
-  for(int i=0;i<18;++i){button(library_,rows_[i],String(presets[size_t(i)].name)+"\n"+presets[size_t(i)].category,{0,0,211,32},[this,i]{selected_=i;recall(i,false);refreshLibrary();});rows_[i].setComponentID("optic.voice."+String(i));rows_[i].getProperties().set("optic.row",true);button(library_,stars_[i],"+",{0,0,32,32},[this,i]{favorites_[i]=!favorites_[i];refreshLibrary();});}
+  for(int i=0;i<18;++i){button(library_,rows_[i],String(presets[size_t(i)].name)+"\n"+presets[size_t(i)].category,{0,0,211,32},[this,i]{selected_=i;recall(i,false);refreshLibrary();});rows_[i].setComponentID("optic.voice."+String(i));rows_[i].getProperties().set("optic.row",true);button(library_,stars_[i],"Add favorite",{0,0,32,32},[this,i]{favorites_[i]=!favorites_[i];refreshLibrary();},true);stars_[i].getProperties().set("optic.favorite",true);}
   button(library_,cancel_,"Cancel",{541,376,109,34},[this]{finishLibrary(false);});cancel_.setComponentID("optic.library.cancel");
   button(library_,apply_,"Apply voice",{659,376,130,34},[this]{finishLibrary(true);});apply_.setComponentID("optic.library.apply");apply_.setToggleState(true,juce::dontSendNotification);
   layer(advancedPanel_,{22,199,856,296},[this](juce::Graphics& g){
@@ -222,6 +237,7 @@ public:
   const R lockBounds[]{{18,65,177,35},{204,65,160,35},{373,65,160,35}};
   for(int i=0;i<3;++i){button(surprisePanel_,locks_[i],String(modules_[i])+(locked_[i]?" / Locked":" / Free"),lockBounds[i],[this,i]{locked_[i]=!locked_[i];locks_[i].setButtonText(String(modules_[i])+(locked_[i]?" / Locked":" / Free"));locks_[i].setToggleState(locked_[i],juce::dontSendNotification);});locks_[i].setToggleState(locked_[i],juce::dontSendNotification);}
   button(surprisePanel_,try_,"Try another",{549,65,112,35},[this]{nextSurprise();});button(surprisePanel_,keep_,"Keep",{670,65,76,35},[this]{finishSurprise(true);});keep_.setToggleState(true,juce::dontSendNotification);button(surprisePanel_,discard_,"Discard",{754,65,84,35},[this]{finishSurprise(false);});discard_.setComponentID("optic.surprise.discard");
+  popupDismiss_.setBounds(0,0,900,590);popupDismiss_.dismiss=[this]{closeModule();};addChildComponent(popupDismiss_);addChildComponent(modulePopup_);modulePopup_.setComponentID("optic.module.library");
   entry_.setFont(font(18,true));entry_.setInputRestrictions(8,"0123456789.-");entry_.onReturnKey=[this]{finishEntry(true);};entry_.onEscapeKey=[this]{finishEntry(false);};entry_.onFocusLost=[this]{if(editing_)finishEntry(true);};addChildComponent(entry_);
   setSize(900,590);refresh();
  }
@@ -237,7 +253,7 @@ public:
  }
  void visibilityChanged()override{if(isShowing())setHostVisible(true);else if(hostVisible_)setHostVisible(false);}
  void refreshDisplay(){timerCallback();}
- bool keyPressed(const juce::KeyPress& k)override{if(k==juce::KeyPress::escapeKey&&(editing_||preview_||randomBase_||advancedPanel_.isVisible()||performancePanel_.isVisible())){closeLayers();return true;}return false;}
+ bool keyPressed(const juce::KeyPress& k)override{if(k==juce::KeyPress::escapeKey&&modulePopup_.isVisible()){closeModule();return true;}if(k==juce::KeyPress::escapeKey&&(editing_||preview_||randomBase_||advancedPanel_.isVisible()||performancePanel_.isVisible())){closeLayers();return true;}return false;}
  void mouseDown(const juce::MouseEvent& e)override{if(e.y<60&&e.mods.isLeftButtonDown())if(auto* w=findParentComponentOfClass<juce::DocumentWindow>())dragger_.startDraggingComponent(w,e);}
  void mouseDrag(const juce::MouseEvent& e)override{if(e.getMouseDownY()<60&&e.mods.isLeftButtonDown())if(auto* w=findParentComponentOfClass<juce::DocumentWindow>())dragger_.dragComponent(w,e,nullptr);}
  void paint(juce::Graphics& g)override{
