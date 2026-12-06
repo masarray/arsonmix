@@ -89,6 +89,13 @@ int main(){
         catalog.onChanged=nullptr;
         assert(catalog.setFavorite(original,true));
         assert(catalog.entries().front().favorite);
+        assert(catalog.setListed(original,false).isEmpty());
+        assert(catalog.find(original) && catalog.find(original)->favorite);
+        assert(catalog.findListed(original)==nullptr);
+        assert(catalog.snapshot().getProperty("items",{})[0].getProperty("hidden",{})==juce::var(true));
+        assert(catalog.addDirectory(folder).isEmpty());
+        waitForScan(catalog);
+        assert(!catalog.findListed(original));
         const auto system=systemPath(catalog);
         assert(system.isNotEmpty()&&systemEnabled(catalog,system));
         assert(catalog.setSystemDirectoryEnabled(system,false).isEmpty());
@@ -101,6 +108,7 @@ int main(){
         assert(system.isNotEmpty()&&!systemEnabled(catalog,system));
         assert(customPath(catalog,folder.getFullPathName()));
         assert(catalog.entries().size()==1&&catalog.entries().front().key()==cached.key());
+        assert(catalog.find(cached.key())&&!catalog.findListed(cached.key()));
         assert(catalog.removeDirectory(second.getFullPathName()).isNotEmpty());
         const auto moved=root.getChildFile("Temporarily moved VST");
         assert(folder.moveFileTo(moved));
@@ -114,6 +122,8 @@ int main(){
         // Favorite mutation must not ACK success or alter readback if disk fails.
         assert(catalog.entries().front().favorite);
         assert(!catalog.setFavorite(cached.key(),false));
+        assert(catalog.setListed(cached.key(),true).isNotEmpty());
+        assert(catalog.find(cached.key())&&!catalog.findListed(cached.key()));
         assert(catalog.entries().front().favorite);
         assert(catalog.removeDirectory(folder.getFullPathName()).isNotEmpty());
         assert(customPath(catalog,folder.getFullPathName()));
@@ -125,6 +135,8 @@ int main(){
         assert(customPath(catalog,folder.getFullPathName())&&!systemEnabled(catalog,system));
         assert(file.deleteRecursively());
         assert(backup.moveFileTo(file));
+        assert(catalog.setListed(cached.key(),true).isEmpty());
+        assert(catalog.findListed(cached.key())==catalog.find(cached.key()));
         assert(catalog.setFavorite(cached.key(),false));
         assert(!catalog.entries().front().favorite);
         assert(catalog.removeDirectory(folder.getFullPathName()).isEmpty());

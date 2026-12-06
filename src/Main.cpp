@@ -2726,7 +2726,7 @@ private:
                 browser_.emitEventIfBrowserIsVisible("arMixScanProgress",progress);
             }
         } else if(action=="removeScanFolder"||action=="setSystemScanFolderEnabled"||
-                   action=="restoreScanFolders"||action=="setPluginFavorite"){
+                   action=="restoreScanFolders"||action=="setPluginFavorite"||action=="setPluginListed"){
             emitCatalog(); // authoritative rollback of any optimistic presentation
         } else if(action!="addScanFolder"&&action!="importVst3"&&
                   action!="importVst3InPlace"&&action!="importVst3Bundle"&&
@@ -5380,7 +5380,7 @@ private:
                 const auto* builtIn=armix::builtin_fx::findNativeBuiltInFx(catalogId);
                 // Native FX do not depend on third-party catalog scans.
                 const bool externalCatalog=builtIn==nullptr;
-                const auto* plugin=externalCatalog?catalog_.find(catalogId):nullptr;
+                const auto* plugin=externalCatalog?catalog_.findListed(catalogId):nullptr;
                 std::uint64_t ep=0,rev=0,roster=0,target=0;
                 if((externalCatalog&&(!plugin||catalog_.busy()))||nativeShowBusy_||
                    studioBackupBusy_||engine_.isGraphSwitchPending()) {
@@ -13145,7 +13145,7 @@ private:
             action.startsWith ("import") || action.startsWith ("fx") ||
             action == "addCatalog" || action == "addScanFolder" || action == "removeScanFolder" ||
             action == "setSystemScanFolderEnabled" || action == "restoreScanFolders" ||
-            action == "scanVst3" || action == "routingDryApply" ||
+            action == "setPluginListed" || action == "scanVst3" || action == "routingDryApply" ||
             action == "routingFxBypass" ||
             action == "routingNativeFxRackBypass" ||
             action == "routingGlobalFxBypass" ||
@@ -14344,7 +14344,7 @@ private:
             const auto status=engine_.status().getProperty("dryRoutingLab",{});
             const auto actualEp=status.getProperty("epoch",{});
             const auto actualRev=status.getProperty("revision",{});
-            const auto* plugin=catalog_.find(id);
+            const auto* plugin=catalog_.findListed(id);
             juce::String error="FX INSERT: invalid/stale device, channel, slot or catalog";
             const bool tokens=
                 armix::console::nativeSessionTokenMatches(ep,actualEp) &&
@@ -17190,6 +17190,16 @@ private:
         {
             chooseImport (false, true); // Explicit external bundle reference.
         }
+        else if (action == "setPluginListed")
+        {
+            const auto id = args.getProperty ("id", {});
+            const auto listed = args.getProperty ("listed", {});
+            const auto error = id.isString() && id.toString().isNotEmpty() &&
+                id.toString().length() <= 4096 && listed.isBool()
+                ? catalog_.setListed (id.toString(), bool(listed))
+                : juce::String ("Invalid VST3 listing request.");
+            if (error.isNotEmpty()) (void)rejectPluginCatalogAction (action, args, error);
+        }
         else if (action == "setPluginFavorite")
         {
             // User-owned portable catalog preference, not a VST instance edit.
@@ -17210,7 +17220,7 @@ private:
                 return emitNotice (error, true);
             }
             const auto requestedId = args.getProperty ("id", {}).toString();
-            const auto* plugin = catalog_.find (requestedId);
+            const auto* plugin = catalog_.findListed (requestedId);
             const auto name = plugin != nullptr ? plugin->name : juce::String ("Unknown VST3");
             const auto started = juce::Time::getMillisecondCounter();
             juce::String error;

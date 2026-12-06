@@ -9013,7 +9013,7 @@ test("Catalog transaction rejection is terminal, retryable and preserves real sc
  assert.match(helper,/emitFxAddResult\(static_cast<int>\(args\.getProperty\("requestId",0\)\)/);
  assert.match(helper,/if\(!catalog_\.busy\(\)\)\{[\s\S]*?setProperty\("rejected",true\)/);
  assert.match(helper,/emitEventIfBrowserIsVisible\("arMixScanProgress",progress\)/);
- assert.match(helper,/action=="removeScanFolder"\|\|action=="setSystemScanFolderEnabled"\|\|\s*action=="restoreScanFolders"\|\|action=="setPluginFavorite"[\s\S]*?emitCatalog\(\)/);
+ assert.match(helper,/action=="removeScanFolder"\|\|action=="setSystemScanFolderEnabled"\|\|\s*action=="restoreScanFolders"\|\|action=="setPluginFavorite"\|\|action=="setPluginListed"[\s\S]*?emitCatalog\(\)/);
  assert.doesNotMatch(helper,/scanDefaults\(|tryBegin\(|setFavorite\(|removeDirectory\(|chooseImport\(/);
  const busy=native.slice(native.indexOf('if(deviceApply_.busy() && action!="audioDeviceApply" && !outputIntent)'),native.indexOf('// Graph/epoch checks also reject stale deferred recovery.'));
  assert.match(busy,/else if\(rejectPluginCatalogAction\(action,args,/);

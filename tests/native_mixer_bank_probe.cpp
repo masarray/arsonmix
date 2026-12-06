@@ -871,6 +871,27 @@ int runBankProbe(int argc,char** argv){
             "scan uses native dispatcher and keeps inventory visible while busy");
         data.getDynamicObject()->setProperty("scanning",false);manager.panel.refresh();
         check(scan->isEnabled()&&manager.ready(),"accepted completion leaves manager available");
+        auto* removeListing=dynamic_cast<juce::TextButton*>(manager.panel.findChildWithID("fx.manager.listing"));
+        auto* folderAction=dynamic_cast<juce::TextButton*>(manager.panel.findChildWithID("fx.manager.folderAction"));
+        auto* folders=dynamic_cast<juce::ComboBox*>(manager.panel.findChildWithID("fx.manager.folders"));
+        check(removeListing&&folderAction&&folders,"visible library removal actions");
+        search->setText("vendor b",false);search->onTextChange();list->selectRow(0);
+        check(removeListing->isEnabled(),"selected user VST3 can be removed");
+        removeListing->onClick();
+        check(commands.back().getProperty("action",{})==juce::var("setPluginListed")&&
+              commands.back().getProperty("id",{})==juce::var("d")&&commands.back().getProperty("listed",{})==juce::var(false),
+              "removal dispatches canonical selected row, not a path");
+        data.getProperty("items",{})[1].getDynamicObject()->setProperty("hidden",true);
+        manager.panel.refresh();
+        check(list->getModel()->getNumRows()==0&&readFxChoices(data,true).size()==2,"accepted removal updates manager and picker");
+        auto row=juce::var(new juce::DynamicObject());row.getDynamicObject()->setProperty("path","C:/User/VST3");
+        row.getDynamicObject()->setProperty("custom",true);row.getDynamicObject()->setProperty("enabled",true);
+        data.getDynamicObject()->setProperty("scanPaths",juce::var(juce::Array<juce::var>{row}));
+        manager.panel.refresh();folderAction->onClick();
+        check(commands.back().getProperty("action",{})==juce::var("removeScanFolder")&&
+              commands.back().getProperty("path",{})==juce::var("C:/User/VST3"),"folder action is direct and exact");
+        search->setText("",false);search->onTextChange();
+
         if(argc>1){
             const auto raster=manager.createComponentSnapshot(manager.getLocalBounds());
             check(raster.isValid()&&raster.getPixelAt(600,8).getBlue()>raster.getPixelAt(600,37).getBlue()+12,

@@ -12,7 +12,7 @@
 namespace armix::native_mixer {
 struct FxCatalogChoice {
     juce::String id,name,vendor,category;
-    bool builtin=false,favorite=false;
+    bool builtin=false,favorite=false,hidden=false,managed=false;
     bool operator==(const FxCatalogChoice&)const=default;
 };
 inline std::vector<FxCatalogChoice> readFxChoices(const juce::var& catalog,bool selectionOnly=true){
@@ -22,12 +22,15 @@ inline std::vector<FxCatalogChoice> readFxChoices(const juce::var& catalog,bool 
         if(!rows.isArray())return;
         for(const auto& row:*rows.getArray()){
             if(builtin&&row.getProperty("showInPicker",{})!=juce::var(true))continue;
+            const bool hidden=!builtin&&row.getProperty("hidden",{})==juce::var(true);
+            if(selectionOnly&&hidden)continue;
             const auto key=row.getProperty("id",{}).toString();
             const auto name=row.getProperty("name",{}).toString();
             if(key.isEmpty()||key.getNumBytesAsUTF8()>256||name.isEmpty()||result.size()>=4096||
                !ids.insert(key.toStdString()).second)continue;
             result.push_back({key,name,row.getProperty("vendor",{}).toString(),
-                row.getProperty("category",{}).toString(),builtin,row.getProperty("favorite",{})==juce::var(true)});
+                row.getProperty("category",{}).toString(),builtin,row.getProperty("favorite",{})==juce::var(true),hidden,
+                row.getProperty("source",{}).toString()=="factory"});
         }
     };
     add(catalog.getProperty("builtIns",{}),true);
@@ -47,6 +50,7 @@ inline std::vector<std::size_t> filterFxChoices(const std::vector<FxCatalogChoic
     std::vector<std::size_t> result;
     for(std::size_t i=0;i<rows.size();++i){
         const auto& row=rows[i];
+        if((mode==5)!=row.hidden)continue;
         if((mode==2&&!row.builtin)||(mode==3&&row.builtin)||(mode==4&&!row.favorite))continue;
         const auto hay=row.name+" "+row.vendor+" "+row.category;
         bool match=true;for(const auto& term:terms)if(!hay.containsIgnoreCase(term)){match=false;break;}

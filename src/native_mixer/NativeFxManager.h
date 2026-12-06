@@ -12,7 +12,7 @@ public:
     static constexpr const char* auxiliaryCaptionSubtitle="VST3 catalog / Built-in effects";
     explicit NativeFxManager(const HardwareArtwork& artwork):art(artwork){
         setLookAndFeel(&look);setOpaque(true);
-        for(auto* b:{&importFx,&scan,&addFolder,&updateFolder,&favorite,&reload}){
+        for(auto* b:{&importFx,&scan,&addFolder,&updateFolder,&listed,&favorite,&reload}){
             panelSilicone(*b);addAndMakeVisible(*b);
         }
         for(auto* c:std::array<juce::Component*,6>{&search,&category,&view,&paths,&status,&list})addAndMakeVisible(*c);
@@ -20,10 +20,13 @@ public:
         list.setComponentID("fx.manager.inventory");
         scan.setComponentID("fx.manager.scan");
         favorite.setComponentID("fx.manager.favorite");
+        listed.setComponentID("fx.manager.listing");
+        updateFolder.setComponentID("fx.manager.folderAction");
+        paths.setComponentID("fx.manager.folders");
         search.setName("Find effects");search.setInputRestrictions(120);
         search.setTextToShowWhenEmpty("Search effects or vendor...   F8",juce::Colour(0xffa6bcc5));
         search.onTextChange=[this]{filter();};
-        view.addItem("Available",1);view.addItem("Favorites",2);view.addItem("Built-in",3);view.addItem("VST3",4);
+        view.addItem("Available",1);view.addItem("Favorites",2);view.addItem("Built-in",3);view.addItem("VST3",4);view.addItem("Removed VST3",5);
         view.setSelectedId(1,juce::dontSendNotification);
         updateCategories();
         category.onChange=view.onChange=[this]{filter();};
@@ -44,16 +47,11 @@ public:
         addFolder.onClick=[this]{run("addScanFolder");};
         updateFolder.onClick=[this]{
             const auto* p=selectedFolder();if(!p)return;
-            if(p->custom){
-                auto menu=makeMixerSvgMenu();menu.addItem(1,"Remove this scan folder");
-                menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&updateFolder),
-                    [safe=juce::Component::SafePointer<NativeFxManager>(this),path=p->path](int choice){
-                        if(!safe||!safe->isShowing()||choice!=1)return;
-                        const auto* current=safe->selectedFolder();
-                        if(current&&current->custom&&current->path==path)safe->run("removeScanFolder","path",path);
-                    });
-            }else run("setSystemScanFolderEnabled","path",p->path,"enabled",!p->enabled);
+            if(p->custom)run("removeScanFolder","path",p->path);
+            else run("setSystemScanFolderEnabled","path",p->path,"enabled",!p->enabled);
         };
+        listed.onClick=[this]{const auto* row=selected();if(row&&!row->builtin&&!row->managed)
+            run("setPluginListed","id",row->id,"listed",row->hidden);};
         favorite.onClick=[this]{const auto* row=selected();if(row&&!row->builtin)run("setPluginFavorite","id",row->id,"value",!row->favorite);};
         reload.onClick=[this]{refresh();};
         setSize(1108,310);
@@ -118,7 +116,8 @@ public:
         filters.removeFromRight(10);search.setBounds(filters);
         area.removeFromTop(8);heading=area.removeFromTop(23);
         auto foot=area.removeFromBottom(33);
-        favorite.setBounds(foot.removeFromRight(133).reduced(1,4));reload.setBounds(foot.removeFromRight(70).reduced(1,4));
+        listed.setBounds(foot.removeFromRight(132).reduced(1,4));
+        favorite.setBounds(foot.removeFromRight(122).reduced(1,4));reload.setBounds(foot.removeFromRight(70).reduced(1,4));
         status.setBounds(foot.reduced(1,2));list.setBounds(area);
     }
     void paint(juce::Graphics& g) override{
@@ -140,7 +139,7 @@ public:
 private:
     struct Folder{juce::String path;bool custom,enabled,available;bool operator==(const Folder&)const=default;};
     const HardwareArtwork& art;NativePanelLook look;
-    juce::TextButton importFx{"Import..."},scan{"Scan VST3"},addFolder{"Add folder..."},updateFolder{"Folder state"},favorite{"Favorite"},reload{"Refresh"};
+    juce::TextButton importFx{"Import..."},scan{"Scan VST3"},addFolder{"Add folder..."},updateFolder{"Folder state"},listed{"Remove from list"},favorite{"Favorite"},reload{"Refresh"};
     juce::TextEditor search;juce::ComboBox category,view,paths;juce::Label status;juce::ListBox list;
     juce::Rectangle<int> library,inventory,heading;
     std::vector<FxCatalogChoice> rows;std::vector<Folder> folders;std::vector<std::size_t> visible;
@@ -179,8 +178,8 @@ private:
     void filter(juce::String keep={}){
         if(keep.isEmpty()&&selected())keep=selected()->id;
         const auto selectedCategory=category.getSelectedId()>1?category.getText():juce::String{};
-        static constexpr int modes[]{1,1,4,2,3};
-        const auto candidates=filterFxChoices(rows,search.getText(),modes[juce::jlimit(0,4,view.getSelectedId())]);
+        static constexpr int modes[]{1,1,4,2,3,5};
+        const auto candidates=filterFxChoices(rows,search.getText(),modes[juce::jlimit(0,5,view.getSelectedId())]);
         visible.clear();int preserve=-1;
         for(const auto i:candidates)if(selectedCategory.isEmpty()||rows[i].category==selectedCategory){
             if(rows[i].id==keep)preserve=int(visible.size());visible.push_back(i);
@@ -214,7 +213,7 @@ private:
         g.setGradientFill(face);g.fillRoundedRectangle(plate,4.f);
         g.setFont(juce::FontOptions(11.f));g.setColour(juce::Colour(0xffd7e7ec));
         const std::array<juce::String,5> values{fx->name,fx->vendor.isNotEmpty()?fx->vendor:fx->builtin?"ArSonMix":"-",
-            fx->category,fx->builtin?"Built-in":"VST3",fx->favorite?"Favorite":busy&&!fx->builtin?"Updating":"Listed"};
+            fx->category,fx->builtin?"Built-in":"VST3",fx->hidden?"Removed":fx->favorite?"Favorite":busy&&!fx->builtin?"Updating":"Listed"};
         columns(cell,[&](int col,juce::Rectangle<int> r){g.drawText(values[std::size_t(col)],r,juce::Justification::centredLeft,true);});
     }
     void syncButtons(){
@@ -222,7 +221,9 @@ private:
         for(auto* b:{&importFx,&scan,&addFolder})b->setEnabled(writable);
         updateFolder.setEnabled(writable&&p);
         updateFolder.setButtonText(!p?"Folder state":p->custom?"Remove folder":p->enabled?"Disable system folder":"Enable system folder");
-        favorite.setEnabled(writable&&row&&!row->builtin);
+        listed.setEnabled(writable&&row&&!row->builtin&&!row->managed);
+        listed.setButtonText(row&&row->hidden?"Restore to list":"Remove from list");
+        favorite.setEnabled(writable&&row&&!row->builtin&&!row->hidden);
         favorite.setButtonText(row&&row->favorite?"Remove favorite":"Favorite");
     }
     void timerCallback()override{if(isShowing())refresh();else stopTimer();}
