@@ -159,6 +159,28 @@ int runBankProbe(int argc,char** argv){
         check(panel.createComponentSnapshot(panel.getLocalBounds()).isValid(),"native Show panel raster");
     }
     {
+        MixerProjection accepted;
+        accepted.admitted=true;accepted.epoch=9;accepted.revision=11;
+        ChannelView c;c.id=9007199254740993ull;c.stereo=true;
+        c.effects.push_back({"Graphic EQ 31","geq-instance",false,"armix.builtin.graphic-eq31.v1"});
+        accepted.channels.push_back(c);
+        const auto view=juce::JSON::parse(R"JSON({"telemetry":{"channelMeterGraphRevision":"11",
+            "channelMeterRmsPeak":{"9007199254740993":{"peakL":0.8,"peakR":0.06}}}})JSON");
+        const auto read=[&](const juce::var& s){return nativeFxStereoMeter(accepted,s,9,c.id,0,"geq-instance");};
+        check(read(view)==std::array<int,2>{6,3},"GEQ31 stereo meter has independent PCM sides");
+        check(nativeFxStereoMeter(accepted,view,7,c.id,0,"geq-instance")==std::array<int,2>{},"wrong GEQ device cannot light meter");
+        check(nativeFxStereoMeter(accepted,view,9,c.id,0,"replaced-instance")==std::array<int,2>{},"replaced GEQ insert cannot light meter");
+        auto oneSide=juce::JSON::parse(R"JSON({"telemetry":{"channelMeterGraphRevision":"11",
+            "channelMeterRmsPeak":{"9007199254740993":{"peakL":0.8}}}})JSON");
+        check(read(oneSide)==std::array<int,2>{6,0},"absent stereo right stays dark");
+        accepted.channels[0].stereo=false;
+        check(read(oneSide)==std::array<int,2>{6,6},"explicit mono mirrors measured left");
+        ++accepted.revision;
+        check(read(view)==std::array<int,2>{},"stale graph snapshot does not light meter");
+        --accepted.revision;accepted.logicalOnly=true;
+        check(read(view)==std::array<int,2>{},"offline editor never simulates PCM meter");
+    }
+    {
         using armix::ui::FloatingCloseButton;
         class CaptionProbe final : public juce::DocumentWindow {
         public:

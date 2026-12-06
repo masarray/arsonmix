@@ -85,6 +85,9 @@ public:
     bool bankShowing()const{return bank.isShowing();}
     std::size_t visibleStrips()const{return bank.visibleStrips();}
     bool logicalOnly()const{return bank.logicalOnly();}
+    std::array<int,2> readFxStereoMeter(std::uint64_t epoch,std::uint64_t channel,std::size_t slot,const juce::String& token)const{
+        return bank.readFxStereoMeter(epoch,channel,slot,token);
+    }
     std::optional<ProjectIntent> readProjectIntent(ProjectAction action)const{return bank.readProjectIntent(action);}
 private:
     void layoutViewport(){bank.setViewportSize(viewport.getWidth(),viewport.getHeight(),

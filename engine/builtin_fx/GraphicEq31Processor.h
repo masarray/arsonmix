@@ -448,6 +448,10 @@ public:
         refreshHostPower();
     }
     void synchronizeHostPower() {refreshHostPower();}
+    using StereoMeterSteps=std::array<int,2>;
+    void bindHostStereoMeter(std::function<StereoMeterSteps()> readback){
+        readHostStereoMeter_=std::move(readback);refreshHostStereoMeter();
+    }
 
     struct UserPresetEntry {juce::String id,name;};
     // Host owns disk IO, exact graph lease and typed .armixfx validation.
@@ -646,7 +650,8 @@ public:
         }
         g.setColour(juce::Colour(0xff344047));
         g.setFont(inter(10.f).boldened());
-        g.drawText("OUTPUT",getWidth()-rightRailWidth-14,104,
+        paintHostStereoMeter(g);
+        g.drawText("OUTPUT",getWidth()-rightRailWidth-14,76,
                    rightRailWidth,17,juce::Justification::centred);
         g.setFont(inter(10.f));
         g.drawText(juce::String(level_.getValue(),1)+" dB",
@@ -755,8 +760,40 @@ private:
         }
         return 1;
     }
+    juce::Rectangle<int> hostStereoMeterBounds()const {
+        return {getWidth()-rightRailWidth-14,97,rightRailWidth,24};
+    }
+    void refreshHostStereoMeter(){
+        const auto next=readHostStereoMeter_?readHostStereoMeter_():StereoMeterSteps{};
+        if(next!=meterSteps_){meterSteps_=next;repaint(hostStereoMeterBounds());}
+    }
+    void paintHostStereoMeter(juce::Graphics& g){
+        const auto box=hostStereoMeterBounds();
+        g.setColour(juce::Colour(0xff172226));
+        g.fillRoundedRectangle(box.toFloat(),3.f);
+        const auto left=box.getX()+13,right=left+82;
+        for(int side=0;side<2;++side){
+            const int y=box.getY()+4+side*10;
+            const int lit=juce::jlimit(0,6,meterSteps_[std::size_t(side)]);
+            g.setColour(juce::Colour(0xff8ea3a8));g.setFont(inter(7.f));
+            g.drawText(side==0?"L":"R",box.getX()+3,y-1,8,8,juce::Justification::centred);
+            if(lit>0){
+                juce::ColourGradient ramp(juce::Colour(0xff2ccbb1),float(left),0.f,
+                    juce::Colour(0xfff1635d),float(right),0.f,false);
+                ramp.addColour(.65,juce::Colour(0xffa7d256));ramp.addColour(.83,juce::Colour(0xffedbd53));
+                g.setGradientFill(ramp);g.fillRect(left,y,14*lit-2,6);
+            }
+            for(int i=0;i<6;++i){
+                const auto cell=juce::Rectangle<int>(left+14*i,y,12,6);
+                if(i>=lit){g.setColour(juce::Colour(0xff253238));g.fillRect(cell);}
+                g.setColour(juce::Colour(0x7012181b));g.drawRect(cell,1);
+                if(i<5){g.setColour(juce::Colour(0xff10191d));g.fillRect(cell.getRight(),y,2,6);}
+            }
+        }
+    }
     void timerCallback() override {
-        refreshHostPower();
+        if(!isShowing())return;
+        refreshHostPower();refreshHostStereoMeter();
         int accepted=matchingFactoryPreset();
         if(selectedUserId_.isNotEmpty()) {
             const auto current=processor_.acceptedBands();
@@ -1197,6 +1234,8 @@ private:
     std::function<bool(const juce::String&)> recallUserPreset_;
     std::function<bool(bool)> requestBypass_;
     std::function<HostBypassState()> readHostPower_;
+    std::function<StereoMeterSteps()> readHostStereoMeter_;
+    StereoMeterSteps meterSteps_{};
     juce::ComponentDragger windowDragger_;
     juce::Component::SafePointer<juce::DocumentWindow> dragWindow_;
 };

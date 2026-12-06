@@ -166,6 +166,17 @@ class OwnerOriginalSvgLayersTests(unittest.TestCase):
         # The exact JPEG approved earlier remains embedded, without drift.
         self.assertEqual(hashlib.sha256(TEXTURE.read_bytes()).hexdigest(),TEXTURE_SHA256)
 
+    def test_stereo_v51_meter_fits_between_output_label_and_knob(self):
+        self.assertLess(76+17,97)
+        self.assertLess(97+24,127)
+        self.assertLessEqual(13+5*14+12,100)
+        self.assertIn('getWidth()-rightRailWidth-14,97,rightRailWidth,24',self.native)
+        self.assertIn('g.fillRect(left,y,14*lit-2,6)',self.native)
+        self.assertIn('left+14*i,y,12,6',self.native)
+        self.assertIn('if(next!=meterSteps_){meterSteps_=next;repaint(hostStereoMeterBounds());}',self.native)
+        self.assertIn('geq->bindHostStereoMeter',self.main)
+        self.assertIn('if(!nativeMixerHost_||!nativeMixerHost_->nativeActive()||!readPower().valid)',self.main)
+
     def test_close_matches_approved_shared_fx_24px_language(self):
         self.assertIn('armix::ui::FloatingCloseButton close_',self.native)
         self.assertIn('close_.setBounds(r-41,16,24,24)',self.native)
@@ -303,7 +314,7 @@ class OwnerOriginalSvgLayersTests(unittest.TestCase):
         # owners; no global CSS overrides or free-floating editor replacement.
         self.assertIn('setSize(1430,305)',self.native)
         self.assertIn('level_.setBounds(getWidth()-106,127,84,84)',self.native)
-        self.assertIn('getWidth()-rightRailWidth-14,104',self.native)
+        self.assertIn('getWidth()-rightRailWidth-14,76',self.native)
         self.assertIn('getWidth()-rightRailWidth-14,224',self.native)
 
     def test_white_index_hit_major_ticks_and_pixel_crisp(self):
@@ -366,7 +377,7 @@ class OwnerOriginalSvgLayersTests(unittest.TestCase):
         self.assertNotIn('const int segments=juce::jmax(1',self.native)
         self.assertIn('if(t>0.f)',self.native)
         self.assertIn('level_.setBounds(getWidth()-106,127,84,84)',self.native)
-        self.assertIn('getWidth()-rightRailWidth-14,104',self.native)
+        self.assertIn('getWidth()-rightRailWidth-14,76',self.native)
         self.assertIn('getWidth()-rightRailWidth-14,224',self.native)
         self.assertIn('g.setFont(inter(11.f).boldened())',self.native)
         self.assertIn('juce::Colour(0xff344047)',self.native)

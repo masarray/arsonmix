@@ -6,6 +6,7 @@
 #include "NativeLogicalIoIntent.h"
 #include "NativeFxCatalogPicker.h"
 #include "NativeProjectIntent.h"
+#include "NativeFxStereoMeter.h"
 #include "NativeFxManager.h"
 #include "NativeAuxiliaryWindow.h"
 #include "NativeFaderPanel.h"
@@ -735,6 +736,10 @@ public:
     }
     std::size_t visibleStrips()const noexcept{return strips.size();}
     bool logicalOnly()const noexcept{return projection.logicalOnly;}
+    std::array<int,2> readFxStereoMeter(std::uint64_t epoch,std::uint64_t channel,std::size_t slot,const juce::String& token)const{
+        if(now()-lastSnapshot>2500)return {};
+        return nativeFxStereoMeter(projection,physicalSnapshot,epoch,channel,slot,token);
+    }
     std::optional<ProjectIntent> readProjectIntent(ProjectAction action)const{
         if(now()-lastSnapshot>2500||!rackReady()||physical.pending||freshReceipt)return {};
         return ProjectIntent::read(action,projection,physicalSnapshot);

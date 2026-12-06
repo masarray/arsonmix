@@ -16079,6 +16079,16 @@ private:
                                             true);
                                         return ok;
                                     },readPower);
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+                                if(nativeTarget&&nativeMixerHost_&&nativeMixerHost_->nativeActive()){
+                                    geq->bindHostStereoMeter([this,readPower,retainedEpoch,nativeChannel,slot,token]{
+                                        if(!nativeMixerHost_||!nativeMixerHost_->nativeActive()||!readPower().valid)
+                                            return armix::builtin_fx::GraphicEq31Editor::StereoMeterSteps{};
+                                        return nativeMixerHost_->nativeSurface().readFxStereoMeter(
+                                            retainedEpoch,nativeChannel,static_cast<std::size_t>(slot),token);
+                                    });
+                                }
+#endif
 
                                 // Graphic EQ user presets use the SAME native
                                 // typed .armixfx store as PEQ/Compressor.
