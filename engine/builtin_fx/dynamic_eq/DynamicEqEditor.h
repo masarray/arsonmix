@@ -27,7 +27,7 @@ public:
     void visibilityChanged() override {updateLifecycle();}
     void parentHierarchyChanged() override {updateLifecycle();}
     void paint(juce::Graphics& g) override {
-        g.fillAll(col(0xff181e28));
+        g.fillAll(col(0xff192536));
         g.addTransform(juce::AffineTransform::scale(float(getWidth())/960.f,float(getHeight())/560.f));
         g.drawImage(base_,rect(0,0,960,560),juce::RectanglePlacement::stretchToFit);
         drawGraph(g);drawMeters(g);drawHeader(g);
@@ -220,11 +220,10 @@ private:
     void buildBase(){
         base_=juce::Image(juce::Image::RGB,1920,1120,true);
         juce::Graphics g(base_);g.addTransform(juce::AffineTransform::scale(2.f));
-        juce::ColourGradient chassis(col(0xff374552),0,0,col(0xff181e28),0,560,false);
-        chassis.addColour(.42,col(0xff222a34));g.setGradientFill(chassis);g.fillRoundedRectangle(rect(0,0,960,560),13);
+        g.fillAll(col(0xff192536));
         juce::ColourGradient display(col(0xff1d2937),0,9,col(0xff111923),0,551,false);
         display.addColour(.35,col(0xff101822));display.addColour(.69,col(0xff192536));
-        g.setGradientFill(display);g.fillRoundedRectangle(rect(9,9,942,542),8);
+        g.setGradientFill(display);g.fillRect(rect(9,9,942,542));
         art(g,Art::ambient,rect(9,9,942,542));art(g,Art::grid,plot());
         art(g,Art::header,rect(9,9,942,62.25f));art(g,Art::footer,rect(9,519,942,32));
         art(g,Art::recess,rect(915,63,28,420));
@@ -252,7 +251,7 @@ private:
     }
     void updateLifecycle(){
         if(isShowing()){model_.open();model_.setSpectrumEnabled(analyzerMode_!=3);if(!isTimerRunning())startTimerHz(30);}
-        else{stopTimer();drag_=Drag::none;model_.close();if(onClosed)onClosed();spectrum_={};pre_.clear();post_.clear();meterDb_.fill(-120.f);holdDb_.fill(-120.f);holdTicks_={};}
+        else{stopTimer();drag_=Drag::none;model_.close();if(onClosed)onClosed();spectrum_={};displaySpectrum_.reset();lastSpectrumMs_=0.;pre_.clear();post_.clear();meterDb_.fill(-120.f);holdDb_.fill(-120.f);holdTicks_={};}
     }
     void timerCallback() override {
         const bool changed=model_.refresh();
@@ -268,7 +267,12 @@ private:
             meterChanged|=old!=meterDb_[i]||held!=holdDb_[i];
         }
         bool fresh=model_.readSpectrum(frame_)&&analyzerMode_!=3;
-        if(fresh){computer_.compute(frame_,spectrum_);updateSpectrumPaths();}
+        if(fresh){
+            computer_.compute(frame_,spectrum_);
+            const double now=juce::Time::getMillisecondCounterHiRes();
+            displaySpectrum_.update(spectrum_,lastSpectrumMs_>0.?(now-lastSpectrumMs_)*.001:1./30.);
+            lastSpectrumMs_=now;updateSpectrumPaths();
+        }
         if(changed)updateEqPaths();
         if(changed||fresh||meterChanged||drag_!=Drag::none)repaint();
     }
@@ -316,17 +320,33 @@ private:
         juce::PathStrokeType(1.f).createDashedStroke(dashedStatic_,staticCurve_,dash,2);
     }
     void updateSpectrumPaths(){
-        pre_.clear();post_.clear();if(!Core::validRate(spectrum_.rate))return;
-        for(int i=0;i<=320;++i){
-            const float x=49.f+828.f*float(i)/320.f;const double hz=xHz(x);
-            if(hz>spectrum_.rate*.5)break;
-            const double pos=hz*spectrumSize/spectrum_.rate;
-            const auto bin=std::min(std::size_t(pos),spectrum_.pre.size()-2);
-            const float t=float(pos-double(bin));
-            const auto sy=[&](const auto& a){return 63.f-4.2f*std::clamp(a[bin]+t*(a[bin+1]-a[bin]),-100.f,0.f);};
-            if(i==0){pre_.startNewSubPath(x,sy(spectrum_.pre));post_.startNewSubPath(x,sy(spectrum_.post));}
-            else{pre_.lineTo(x,sy(spectrum_.pre));post_.lineTo(x,sy(spectrum_.post));}
-        }
+        pre_.clear();post_.clear();
+        if(displaySpectrum_.count<2)return;
+        const auto build=[&](juce::Path& path,const SpectrumDisplay::Trace& values){
+            const auto point=[&](std::size_t i){
+                return P{49.f+828.f*float(i)/float(SpectrumDisplay::points-1),63.f-4.2f*values[i]};
+            };
+            auto prev=point(0);path.startNewSubPath(prev.x,prev.y);
+            for(std::size_t i=1;i<displaySpectrum_.count;++i){
+                const auto next=point(i);
+                path.quadraticTo(prev.x,prev.y,(prev.x+next.x)*.5f,(prev.y+next.y)*.5f);
+                prev=next;
+            }
+            path.lineTo(prev.x,prev.y);
+        };
+        build(pre_,displaySpectrum_.pre);build(post_,displaySpectrum_.post);
+    }
+    static void spectrumCurve(juce::Graphics& g,const juce::Path& p,bool post){
+        if(p.isEmpty())return;
+        auto fill=p;const auto bounds=p.getBounds();
+        if(bounds.getY()>=482.99f)return;
+        fill.lineTo(bounds.getRight(),483.f);fill.lineTo(bounds.getX(),483.f);fill.closeSubPath();
+        const auto c=post?col(0xffa8c6db):col(0xff758da3);
+        juce::ColourGradient fade(c.withAlpha(post?.24f:.13f),0.f,bounds.getY(),
+                                  col(0xff273b4b).withAlpha(.015f),0.f,483.f,false);
+        g.setGradientFill(fade);g.fillPath(fill);
+        g.setColour((post?col(0xffb2cbdc):col(0xff7e97aa)).withAlpha(post?.55f:.33f));
+        g.strokePath(p,juce::PathStrokeType(post?1.f:.8f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
     }
     static void filledCurve(juce::Graphics& g,const juce::Path& p,float baseline,juce::Colour colour){
         if(p.isEmpty())return;
@@ -336,8 +356,8 @@ private:
     }
     void drawGraph(juce::Graphics& g){
         juce::Graphics::ScopedSaveState save(g);g.reduceClipRegion(plot().toNearestInt());
-        if(analyzerMode_==0||analyzerMode_==1)filledCurve(g,pre_,483,col(0xff8596a9));
-        if(analyzerMode_==0||analyzerMode_==2)filledCurve(g,post_,483,col(0xffaac4d2));
+        if(analyzerMode_==0||analyzerMode_==1)spectrumCurve(g,pre_,false);
+        if(analyzerMode_==0||analyzerMode_==2)spectrumCurve(g,post_,true);
         for(std::size_t i=0;i<bandCount;++i){
             filledCurve(g,bandPaths_[i],230.312f,bandColour(i));
             if(!rangePaths_[i].isEmpty()){
@@ -431,7 +451,7 @@ private:
     }
     juce::String valueText(int i) const {
         const auto v=value(i);
-        if(i==0)return v>=1000.?number(v/1000.,2)+" kHz":number(v,0)+" Hz";
+        if(i==0)return v>=1000.?number(v/1000.,2)+" kHz":number(v,1)+" Hz";
         if(i==2)return number(v,2);
         if(i>=5)return number(v,v<10.?1:0)+" ms";
         return signedDb(v);
@@ -462,7 +482,7 @@ private:
         label(g,"Stereo",rect(204,446,45,21),10.5f,muted());
         label(g,"Solo",rect(257,446,42,21),10.5f,model_.monitor().solo==int(i)?accent():muted());
         for(int k=0;k<5;++k)drawKnob(g,k);
-        label(g,"Auto",rect(611,380,39,24),10.f,muted());
+        label(g,"Manual",rect(611,380,49,24),10.f,muted());
         const auto reduction=model_.snapshot().bands[i].dynamicDb;
         label(g,signedDb(reduction),rect(670,376,62,23),10.5f,accent());
         g.setColour(col(0xff10202a));g.fillRoundedRectangle(rect(677,401,50,4),2);
@@ -580,7 +600,7 @@ private:
         else if(rect(400,519,166,32).contains(p)){
             analyzerMode_=(analyzerMode_+1)%4;
             model_.setSpectrumEnabled(analyzerMode_!=3);
-            if(analyzerMode_==3){pre_.clear();post_.clear();}
+            if(analyzerMode_==3){displaySpectrum_.reset();lastSpectrumMs_=0.;pre_.clear();post_.clear();}
         }else if(rect(684,519,80,32).contains(p)){drag_=Drag::amount;start_=p;startValue_=model_.monitor().amount;}
         else if(rect(783,519,111,32).contains(p)){drag_=Drag::output;start_=p;startValue_=model_.monitor().outputDb;}
         else return false;
@@ -588,6 +608,7 @@ private:
     }
     EditorModel model_;
     SpectrumComputer computer_;SpectrumFrame frame_{};Spectrum spectrum_{};
+    SpectrumDisplay displaySpectrum_{};double lastSpectrumMs_=0.;
     std::array<juce::Image,std::size_t(Art::count)> images_{};
     juce::Image base_;
     juce::Path combined_,staticCurve_,dashedStatic_,pre_,post_;
