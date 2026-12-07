@@ -27,7 +27,7 @@ panel.className="mx-vthrow";panel.id="mxNativeVocalThrow";panel.hidden=true;
 panel.setAttribute("role","dialog");panel.setAttribute("aria-modal","false");
 panel.setAttribute("aria-label","Vocal Throw");
 // One universal 260-degree rounded level arc for EVERY hardware encoder.
-// The face itself stays stationary; only the pointer and stroke advance.
+// The PNG cap and locator rotate together; only the cap and arc advance.
 const rotaryArc='<svg class="vt-knob-meter" viewBox="0 0 100 100" aria-hidden="true" focusable="false">'+
  '<path class="vt-meter-track" d="M16.295 78.284 A44 44 0 1 1 83.705 78.284" pathLength="100"/>'+
  '<path class="vt-meter-fill" d="M16.295 78.284 A44 44 0 1 1 83.705 78.284" pathLength="100"/>'+
@@ -35,21 +35,31 @@ const rotaryArc='<svg class="vt-knob-meter" viewBox="0 0 100 100" aria-hidden="t
 panel.innerHTML=[
  '<header class="vt-face-header"><div class="brand"><span class="brand-mark">ARSON</span><span class="brand-name">VOCAL THROW</span></div><span class="channel" id="vtChannel"></span>',
  '<label class="vt-preset"><select id="vtPreset" aria-label="Vocal Throw preset"><option value="Concert">Concert</option><option value="Fast">Fast Echo</option><option value="Ballad">Ballad</option><option value="Word">Last Word</option><option value="Custom" disabled>Custom</option></select></label>',
+ '<button id="vtDetails" class="vt-details-switch" type="button" aria-expanded="false" aria-controls="vtDetailBay">Details</button>',
  '<span class="armix-fx-caption-pair"><button class="vt-power armix-builtin-fx-power" id="vtPower" data-fx-state="unknown" aria-pressed="false" aria-label="Vocal Throw state unavailable" type="button" disabled>⏻</button><button class="vt-close armix-floating-close armix-builtin-fx-close" id="vtClose" aria-label="Close Vocal Throw" aria-description="Close Vocal Throw" type="button">×</button></span></header>',
  '<div class="body vt-hardware"><section class="vt-console" aria-label="Vocal Throw hardware controls">',
- '<div class="vt-instrument"><div class="vt-encoder-bank" id="vtEncodersLeft"></div>',
+ '<div class="vt-instrument">',
  '<div class="vt-center"><button id="vtThrow" class="vt-throw-button" type="button" aria-label="Throw captured vocal phrase" aria-description="THROW — send the captured phrase into the echo"><span class="vt-throw-aura" aria-hidden="true"></span></button><span class="vt-throw-engraving" aria-hidden="true">THROW</span></div>',
- '<div class="vt-encoder-bank" id="vtEncodersRight"></div></div>',
+ '</div>',
  '<div class="vt-performance"><div class="vt-wet-module vt-encoder" data-key="wet"><span class="vt-encoder-name">MIX</span><button class="vt-encoder-face" id="vtWetDial" role="slider" type="button" aria-label="Echo wet mix" aria-valuemin="0" aria-valuemax="100" aria-valuenow="42" tabindex="0">'+rotaryArc+'<span class="vt-encoder-needle" aria-hidden="true"></span></button><output class="vt-encoder-value" id="vtWetValue">42%</output></div>',
  '<div class="vt-trigger"><div class="vt-mode-buttons" role="group" aria-label="Vocal trigger mode"><button type="button" data-mode="0">MAN</button><button type="button" data-mode="1">AUTO</button><button type="button" data-mode="2">HYBRID</button></div><select id="vtMode" class="vt-virtual-input" tabindex="-1" aria-hidden="true"><option value="0">Manual</option><option value="1">Auto</option><option value="2">Hybrid</option></select></div>',
  '<div class="vt-clock-tap"><div class="vt-tempo"><div class="vt-clock-screen" aria-label="Music tempo display"><div class="vt-lcd-top"><span>TEMPO</span><span id="vtClockLabel">MAN</span></div><div class="vt-lcd-digits"><button type="button" id="vtDisplayBpm" aria-description="Click to set manual BPM" aria-label="Edit manual BPM">120</button><span>BPM</span></div><label class="vt-manual-bpm"><input id="vtBpm" type="number" min="60" max="200" step="1" aria-label="Manual BPM" aria-description="Manual BPM"></label></div></div><button id="vtTap" class="vt-tap-button" type="button"><span>TAP</span><small>BPM</small></button></div></div></section>',
- '<section class="vt-transport" aria-label="Tempo and music source">',
+ '<section id="vtTransport" class="vt-transport" aria-label="Rhythm and music source">',
  '<div class="vt-pulse"><span class="vt-small-label">RHYTHM</span><div class="vt-division-buttons" role="group" aria-label="Delay division"><button type="button" data-division="0">1/4</button><button type="button" data-division="1">1/8</button><button type="button" data-division="2">1/8 D</button><button type="button" data-division="3">1/2</button></div><select id="vtDivision" class="vt-virtual-input" tabindex="-1" aria-hidden="true"><option value="0">1/4</option><option value="1">1/8</option><option value="2">1/8 D</option><option value="3">1/2</option></select><input id="vtRepeats" class="vt-virtual-input" type="number" min="1" max="6" step="1" tabindex="-1" aria-hidden="true"><div id="vtBeatRail" class="vt-repeat-leds" aria-label="Echo repeat count"><i></i><i></i><i></i><i></i><i></i><i></i><span id="vtRhythm" class="vt-screen-reader">1/4 · HYBRID</span></div></div>',
  '<div class="vt-music-source"><label for="vtMusicSource" class="vt-small-label">MUSIC</label><select id="vtMusicSource" aria-label="Music tempo source"><option value="0">Manual / TAP</option></select><span id="vtMusicStatus" class="music-status">TAP</span></div></section>',
+ '<section id="vtDetailBay" class="vt-detail-bay" aria-label="Phrase detection and echo detail" hidden><div class="vt-encoder-bank" id="vtEncodersLeft" role="group" aria-label="Phrase detection"></div><div class="vt-encoder-bank" id="vtEncodersRight" role="group" aria-label="Echo tail"></div></section>',
  '<footer class="vt-status-rail"><span class="vt-device"><i class="dot" id="vtDot"></i><span id="vtStatus">LIVE</span></span><span class="vt-hint" id="vtHint" role="status"></span><span id="vtCount" aria-description="Completed throw cues">0</span></footer></div><div class="vt-bypass-veil" aria-hidden="true">BYPASSED</div>'
 ].join("");
 document.body.append(panel);
 const $=id=>panel.querySelector("#"+id);
+function showDetails(open){
+ $("vtDetails").setAttribute("aria-expanded",String(open));
+ $("vtDetailBay").hidden=!open;
+ $("vtTransport").hidden=open;
+}
+$("vtDetails").addEventListener("click",()=>{
+ showDetails($("vtDetailBay").hidden);
+});
 // Name the actual legacy controls. No continuous-delay/V2 parameters here.
 const guidance={
  captureMs:"Length of recent vocal audio captured by a throw.",
@@ -387,7 +397,7 @@ window.ArSonMixNativeVocalThrow=Object.freeze({
   else hint("Native FX instance unavailable");
   $("vtChannel").textContent=track.name||"CH";
   panel.dataset.fxTrackId=String(track.id);panel.dataset.fxSlot=String(slot);
-  panel.hidden=false;paint();refreshMusicChannels();requestSnapshot(true);
+  showDetails(false);panel.hidden=false;paint();refreshMusicChannels();requestSnapshot(true);
  },
  close(){panel.hidden=true;pending=null;readId="";presetBar.close();}
 });

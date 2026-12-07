@@ -169,6 +169,21 @@ def main():
                             # Native HWND resizes from original panel content.
                             page.wait_for_function("""()=>
                                 window.__fxOutbound.some(x=>x.name==='arMixFloatingSize')""")
+                            if "vocal-throw.v1" in catalog:
+                                size=page.evaluate("()=>window.__fxOutbound.filter(e=>e.name==='arMixFloatingSize').at(-1).payload")
+                                assert size=={"width":604,"height":282},size
+                                outer=page.viewport_size
+                                page.set_viewport_size(size)  # emulate the host applying the measurement
+                                before=page.evaluate("()=>window.__fxOutbound.filter(e=>e.name==='arMixFloatingSize').length")
+                                root.locator("#vtDetails").click()
+                                assert root.locator("#vtDetailBay").is_visible()
+                                assert root.locator("#vtTransport").is_hidden()
+                                assert root.locator("#vtThrow").is_visible()
+                                assert root.bounding_box()["height"]==282
+                                root.locator("#vtDetails").click()
+                                assert root.locator("#vtTransport").is_visible()
+                                assert page.evaluate("()=>window.__fxOutbound.filter(e=>e.name==='arMixFloatingSize').length")==before
+                                page.set_viewport_size(outer)
                             # Seven originals are painted edge-to-edge. The only
                             # visible Close is the original hardware editor,
                             # never a second JUCE caption or fallback key.

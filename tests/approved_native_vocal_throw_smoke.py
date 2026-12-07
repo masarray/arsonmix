@@ -61,7 +61,7 @@ def main():
         # Desktop, constrained desktop and portrait operator control panel.
         # Keep full studio hardware and native FX ACK here. Cropped overlay,
         # pointer pan and original fixed-width layouts are checked separately.
-        for width,height in [(1366,768), (390,900)]:
+        for width,height in [(1366,768), (390,570), (320,400)]:
             page=browser.new_page(viewport={"width":width,"height":height})
             errors=[]
             page.on("pageerror",lambda e:errors.append(str(e)))
@@ -83,10 +83,6 @@ def main():
             emit(page,"arMixConsoleSnapshot",state)
             if width<=500:
                 page.locator("#bankSelect").select_option("0")
-                # The embedded full mixer forces desktop-sized FX. The real
-                # floating WebView does not carry that root class; exercise
-                # its compact presenter in this projected component fixture.
-                page.evaluate("document.documentElement.classList.remove('armix-native-desktop')")
             strip=page.locator('#tracks .strip[data-id="1"]')
             strip.locator('.fx-pick.empty').first.click()
             picker=page.locator("#fastResults [data-fast-native-throw]")
@@ -162,7 +158,7 @@ def main():
             assert editor.locator("#vtStatus").inner_text()=="LIVE"
             assert editor.locator("#vtCount").inner_text()=="0"
             box=editor.bounding_box()
-            assert box and box["width"]<=778 and box["width"]<=width and \
+            assert box and box["width"]<=604 and box["width"]<=width and \
                 box["x"]>=0 and box["x"]+box["width"]<=width+1,(width,box)
             assert editor.evaluate("(el)=>el.scrollWidth<=el.clientWidth+1"),\
                 "premium FX editor overflows horizontal viewport"
@@ -192,7 +188,7 @@ def main():
             assert trigger.get_attribute("aria-label")=="Throw captured vocal phrase"
             assert trigger.inner_text().strip()=="","Singer cue has no noisy visible words"
             tb=trigger.bounding_box()
-            assert tb and tb["width"]>=160 and tb["height"]>=160
+            assert tb and 82<=tb["width"]<=104 and tb["width"]==tb["height"]
             assert editor.locator(".vt-throw-engraving").inner_text()=="THROW"
             assert editor.locator("#vtTap").is_visible()
             assert editor.locator("#vtMusicStatus").inner_text()=="TAP"
@@ -201,10 +197,21 @@ def main():
             assert "ZERO DRY LATENCY" not in editor.inner_text()
             assert editor.locator(".vt-mode-buttons button").count()==3
             assert editor.locator(".vt-division-buttons button").count()==4
-            # No browser form hiding of basic parameters: real accessible
-            # hardware rotary controls are displayed at desktop AND mobile.
+            # Live surface remains reachable. The detail tray swaps in place
+            # and does not send a setting, trigger, or audio restart.
             assert editor.locator("#vtWetDial").is_visible()
-            assert editor.locator('.vt-encoder[data-key="captureMs"] button').is_visible()
+            detail=editor.locator("#vtDetails")
+            capture=editor.locator('.vt-encoder[data-key="captureMs"] button')
+            assert detail.get_attribute("aria-expanded")=="false" and capture.is_hidden()
+            assert editor.locator("#vtMusicSource").is_visible()
+            before_switch=page.evaluate("()=>window.__actions.filter(a=>a.action==='nativeThrowSet'||a.action==='nativeThrowTrigger').length")
+            detail.press("Enter")
+            assert detail.get_attribute("aria-expanded")=="true" and capture.is_visible()
+            assert editor.locator("#vtMusicSource").is_hidden()
+            assert trigger.is_visible() and editor.locator("#vtTap").is_visible()
+            assert abs(editor.bounding_box()["height"]-box["height"])<1
+            assert page.evaluate("()=>window.__actions.filter(a=>a.action==='nativeThrowSet'||a.action==='nativeThrowTrigger').length")==before_switch
+            editor.screenshot(path=f"arsonmix-vocal-throw-details-{width}.png")
             # Every control, including MIX, has the exact SAME stationary
             # knob body, pointer and rounded level arc geometry.
             assert editor.locator(".vt-encoder-face").count()==7
@@ -220,32 +227,17 @@ def main():
                 css=editor.locator(selector).evaluate("el=>getComputedStyle(el).backgroundImage")
                 assert "vocal-throw-"+name+".png" in css,(selector,css)
                 assert (out/"assets"/("vocal-throw-"+name+".png")).is_file(),name
-            # Bounded physical layout QA, not just a screenshot. The large
-            # singer switch must be centered, the two encoder banks in
-            # alignment, and tempo LCD and TAP must be physically adjacent.
-            throw=editor.locator("#vtThrow").bounding_box()
+            # Lower banks must fit below the live deck and not resize the HWND.
+            throw=trigger.bounding_box()
             left=editor.locator("#vtEncodersLeft").bounding_box()
             right=editor.locator("#vtEncodersRight").bounding_box()
             lcd=editor.locator(".vt-clock-screen").bounding_box()
             tap=editor.locator("#vtTap").bounding_box()
             assert all([throw,left,right,lcd,tap])
-            assert abs((throw["x"]+throw["width"]/2)-(box["x"]+box["width"]/2))<4, \
-                ("THROW is off center",width,throw,box)
-            if width>600:
-                assert abs(left["y"]-right["y"])<3, ("uneven encoder rows",left,right)
-                assert left["x"]+left["width"]<=throw["x"]+1 and \
-                    throw["x"]+throw["width"]<=right["x"]+1, \
-                    ("encoders invade singer button",left,throw,right)
-            else:
-                assert throw["y"]+throw["height"]<left["y"] and \
-                    left["y"]+left["height"]<=right["y"]+1, \
-                    ("portrait controls not ordered cleanly",throw,left,right)
-            assert lcd["x"]+lcd["width"]<=tap["x"] and \
-                tap["x"]-(lcd["x"]+lcd["width"])<=17, \
-                ("LCD must sit beside TAP",lcd,tap)
-            assert abs((lcd["y"]+lcd["height"]/2)-(tap["y"]+tap["height"]/2))<=3, \
-                ("LCD/TAP must share a physical control centerline",lcd,tap)
-            assert lcd["width"]>=145 and lcd["height"]>=70
+            assert abs(left["y"]-right["y"])<1 and left["x"]+left["width"]<=right["x"]+1
+            assert throw["y"]+throw["height"]<=left["y"]
+            assert lcd["x"]+lcd["width"]<=tap["x"] and tap["x"]-(lcd["x"]+lcd["width"])<=10
+            assert abs(lcd["y"]-tap["y"])<=2 and lcd["width"]>=86 and lcd["height"]>=49
             # Text must have a real cell, not be squeezed against a knob.
             # Three columns in each bank share exact name/rotary/value
             # baselines; this caught the original tiny asymmetric 8px text.
@@ -274,15 +266,15 @@ def main():
                         el.scrollWidth<=el.clientWidth+1"""), \
                         ("encoder caption is too small or clipped",width,
                          name.inner_text())
-            wet=editor.locator("#vtWetDial").bounding_box()
-            mode=editor.locator(".vt-mode-buttons").bounding_box()
-            assert wet and mode
-            assert abs((wet["y"]+wet["height"]/2)-
-                       (mode["y"]+mode["height"]/2))<11, \
-                       ("MIX and trigger controls are vertically off-axis",width,wet,mode)
+            detail.click()
+            assert detail.get_attribute("aria-expanded")=="false" and capture.is_hidden()
+            assert editor.locator("#vtMusicSource").is_visible()
+            assert abs(editor.bounding_box()["height"]-box["height"])<1
+            assert box["height"]<=310,box
+            assert editor.locator(".vt-hardware").evaluate("el=>el.scrollHeight<=el.clientHeight+1")
             # Every song-source selector has a deliberate text space.
             song=editor.locator("#vtMusicSource").bounding_box()
-            assert song and song["width"]>=180,("MUSIC selector too narrow",width,song)
+            assert song and song["width"]>=136,("MUSIC selector too narrow",width,song)
             assert editor.locator("#vtMusicSource").evaluate("""el=>
                 el.scrollWidth<=el.clientWidth+1""")
             if width>600:
@@ -295,7 +287,7 @@ def main():
                 ("footer clipped beneath mobile controls",width,rail,box)
             # No control may draw past the horizontal plugin bounds.
             for control in ["#vtThrow","#vtTap","#vtWetDial",
-                            "#vtClockLabel","#vtDisplayBpm"]:
+                            "#vtClockLabel","#vtDisplayBpm","#vtClose","#vtDetails","#vtPreset"]:
                 rect=editor.locator(control).bounding_box()
                 assert rect and rect["x"]>=box["x"]-1 and \
                     rect["x"]+rect["width"]<=box["x"]+box["width"]+1,(control,rect,box)
@@ -486,7 +478,7 @@ def main():
             assert not errors,(width,errors)
             page.close()
         browser.close()
-    print("PASS: Vocal Throw native picker/ACK/manual cue/compact editor in 2 viewports")
+    print("PASS: Vocal Throw native picker/ACK/manual cue/compact editor in 3 viewports")
 
 if __name__=="__main__":
     main()

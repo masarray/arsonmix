@@ -842,24 +842,26 @@
    One spacing grid, one encoder body, one fixed 260deg rounded level arc.
    Close/Power remain the same approved EQ/Compressor shared controls. */
 .mx-vthrow{position:fixed;z-index:15001;top:clamp(7px,7vh,66px);left:clamp(7px,9vw,175px);
- width:min(778px,calc(100vw - 14px));max-height:calc(100dvh - 14px);display:flex;flex-direction:column;
+ width:min(604px,calc(100vw - 10px));max-height:calc(100dvh - 14px);display:flex;flex-direction:column;
  box-sizing:border-box;overflow:hidden;border:1px solid #505763;border-radius:9px;color:#d5dce5;
  background:#242a2d;
  box-shadow:inset 0 1px #ffffff21,inset 0 -1px #090c1199,0 18px 50px #000c;
  font:400 11px/1.35 Inter,'Segoe UI',sans-serif}
-.mx-vthrow[hidden]{display:none}.mx-vthrow *{box-sizing:border-box}
+/* The owned WebView measures this root; no viewport-minus-margin resize loop. */
+#fxWindowBody .mx-vthrow{width:min(604px,100vw);max-height:100dvh}
+.mx-vthrow[hidden],.mx-vthrow :is(.vt-detail-bay,.vt-transport)[hidden]{display:none}.mx-vthrow *{box-sizing:border-box}
 .mx-vthrow button{font:inherit;cursor:pointer}
 .mx-vthrow :is(button,select,input):focus-visible{
  outline:none;box-shadow:0 0 9px 2px #84dad288,inset 0 0 6px #84dad244
 }
 .mx-vthrow .vt-bypass-veil{
- position:absolute;inset:42px 0 0;z-index:2;display:none;place-items:center;pointer-events:none;
+ position:absolute;inset:38px 0 0;z-index:2;display:none;place-items:center;pointer-events:none;
  background:#090c10a6;color:#f2c48f;font-size:clamp(24px,6vw,40px);
  font-weight:800;letter-spacing:.11em;text-shadow:0 2px 8px #050608
 }
 .mx-vthrow:is([data-fx-state=off],[data-fx-state=rack-off]) .vt-bypass-veil{display:grid}
-@media(max-width:600px){.mx-vthrow .vt-bypass-veil{top:40px}}
-.mx-vthrow .vt-face-header{height:42px;flex:0 0 42px;display:flex;align-items:center;gap:8px;
+
+.mx-vthrow .vt-face-header{height:38px;flex:0 0 38px;display:flex;align-items:center;gap:8px;
  min-width:0;padding:0 11px 0 15px;cursor:move;touch-action:none;user-select:none;
  background:linear-gradient(#8091976b 0%,#26303599 44%,#10181cda 100%),
  url("vocal-throw-chassis.png") center 9%/100% auto no-repeat;
@@ -871,35 +873,36 @@
 .mx-vthrow .channel{min-width:0;max-width:136px;flex:1;overflow:hidden;text-overflow:ellipsis;
  white-space:nowrap;font-size:9px;color:#aeb1ba}
 .mx-vthrow .vt-preset{display:flex;align-items:center;gap:4px;margin-left:auto;min-width:0}
-.mx-vthrow .vt-preset select{width:112px;height:25px;min-width:0;max-width:112px;padding:0 7px;
+.mx-vthrow .vt-details-switch{flex:0 0 58px;height:24px;padding:0 4px;border:1px solid #556564;border-radius:4px;
+ color:#d9e8e5;background:#223033 url("vocal-throw-key-glass.png") center/100% 100%;
+ box-shadow:0 2px 3px #090d10a8}
+.mx-vthrow .vt-details-switch[aria-expanded=true]{color:#ffddb4;border-color:#aa8159;
+ box-shadow:inset 0 0 8px #be85465c,0 1px 3px #080b0e}
+.mx-vthrow .vt-details-switch:hover{color:#fff0dc;filter:brightness(1.18)}
+.mx-vthrow .vt-details-switch:active{filter:brightness(.9);transform:translateY(1px)}
+.mx-vthrow .vt-preset select{width:102px;height:24px;min-width:0;max-width:102px;padding:0 7px;
   border:1px solid #525c68;border-radius:4px;background:linear-gradient(#2a3039,#1f252e);
   color:#dce1e9;font:500 10px Inter,'Segoe UI',sans-serif;color-scheme:dark}
 .mx-vthrow .vt-preset :is(option,optgroup){background-color:#272b34;color:#e8eaf1;color-scheme:dark}
 .mx-vthrow .vt-preset optgroup{font-weight:550}
 .mx-vthrow .vt-hardware{min-height:0;overflow:auto;overscroll-behavior:contain;display:grid;
  padding:0;scrollbar-width:thin;scrollbar-color:#565563 #22272e}
-.mx-vthrow .vt-console{padding:13px 16px 12px;border-bottom:1px solid #515660;
- background:#343d40 url("vocal-throw-chassis.png") center/100% 100% no-repeat;
+.mx-vthrow .vt-console{height:128px;display:grid;grid-template-columns:114px minmax(0,1fr);
+ gap:12px;align-items:center;padding:5px 13px 6px;border-bottom:1px solid #161d21;
+ background:#343d40 url("vocal-throw-chassis.png") center 35%/100% auto no-repeat;
  box-shadow:inset 0 1px #ffffff24,inset 0 -4px 12px #0d131740}
-.mx-vthrow .vt-instrument{display:grid;grid-template-columns:minmax(0,1fr) 212px minmax(0,1fr);
- align-items:center;column-gap:12px;min-width:0}
-.mx-vthrow .vt-encoder-bank{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));
- justify-items:stretch;align-items:stretch;min-width:0;gap:5px}
-@media(min-width:601px){
- .mx-vthrow .vt-encoder-bank{position:relative}
- .mx-vthrow .vt-encoder-bank::before{
-  position:absolute;left:0;right:0;bottom:100%;margin-bottom:11px;
-  text-align:center;font-size:9px;font-weight:650;letter-spacing:.11em;color:#e7bc91
- }
- .mx-vthrow #vtEncodersLeft::before{content:"PHRASE DETECTION"}
- .mx-vthrow #vtEncodersRight::before{content:"ECHO TAIL"}
-}
-.mx-vthrow .vt-encoder{display:grid;grid-template-rows:16px 70px 18px;
- justify-items:center;align-items:center;align-content:center;row-gap:3px;
- min-width:0;width:100%;padding:2px 0}
+.mx-vthrow .vt-instrument{display:grid;place-items:center;min-width:0}
+.mx-vthrow .vt-detail-bay{height:88px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));
+ gap:14px;padding:3px 12px 4px;border-top:1px solid #56626370;background:
+ linear-gradient(#20282bb0,#172327df),url("vocal-throw-chassis.png") center 72%/100% auto;
+ box-shadow:inset 0 2px 5px #0a1115ad}
+.mx-vthrow .vt-encoder-bank{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));min-width:0;gap:3px}
+.mx-vthrow .vt-encoder-bank+.vt-encoder-bank{box-shadow:-1px 0 #9faea421}
+.mx-vthrow .vt-encoder{display:grid;grid-template-rows:13px 48px 14px;justify-items:center;
+ align-items:center;align-content:center;row-gap:1px;min-width:0;width:100%}
 .mx-vthrow .vt-encoder-name{height:auto;max-width:100%;line-height:15px;color:#b4beca;
- font-size:10px;font-weight:540;letter-spacing:.067em;text-align:center;white-space:nowrap}
-.mx-vthrow .vt-encoder-face{position:relative;display:block;flex:0 0 auto;width:70px;height:70px;
+ font-size:9px;font-weight:570;letter-spacing:.045em;text-align:center;white-space:nowrap}
+.mx-vthrow .vt-encoder-face{position:relative;display:block;flex:0 0 auto;width:48px;height:48px;
  padding:0;border:0;border-radius:50%;touch-action:none;cursor:ns-resize;
  background:transparent;
  filter:drop-shadow(0 4px 5px #060a10a8)}
@@ -913,11 +916,11 @@
  filter:drop-shadow(0 0 1.3px #e4ad7180)}
 .mx-vthrow .vt-encoder-needle{position:absolute;inset:0;transform:rotate(var(--turn,-130deg));
  pointer-events:none;background:url("vocal-throw-encoder-cap.png") center/76% 76% no-repeat}
-.mx-vthrow .vt-encoder-value{font:500 12px/17px Inter,'Segoe UI',sans-serif;
+.mx-vthrow .vt-encoder-value{font:500 11px/14px Inter,'Segoe UI',sans-serif;
  color:#e1e4eb;font-variant-numeric:tabular-nums;white-space:nowrap;text-align:center}
 .mx-vthrow .vt-center{min-width:0;display:flex;align-items:center;
  justify-content:center;flex-direction:column;gap:0}
-.mx-vthrow .vt-throw-button{position:relative;display:block;width:212px;height:212px;flex:0 0 auto;
+.mx-vthrow .vt-throw-button{position:relative;display:block;width:104px;height:104px;flex:0 0 auto;
  border:0;padding:0;border-radius:50%;overflow:visible;touch-action:manipulation;cursor:pointer;
  background:transparent url("vocal-throw-throw-switch.png") center/contain no-repeat;
  filter:drop-shadow(0 8px 9px #090d15af);transform:translateZ(0);
@@ -932,21 +935,20 @@
 .mx-vthrow .vt-throw-button[data-tail=true]:not(:disabled) .vt-throw-aura{
  box-shadow:0 0 29px #edb25c57,inset 0 0 0 1px #facd9591}
 .mx-vthrow .vt-throw-button:disabled{opacity:.53;filter:grayscale(.72) brightness(.8)}
-.mx-vthrow .vt-throw-engraving{margin-top:-3px;color:#f1d2af;
+.mx-vthrow .vt-throw-engraving{margin-top:0;color:#f1d2af;
  font-size:10px;letter-spacing:.24em;font-weight:700;user-select:none;
- transform:translateY(6px);pointer-events:none}
-.mx-vthrow .vt-performance{display:grid;grid-template-columns:88px minmax(0,1fr) 302px;
- align-items:center;column-gap:15px;margin-top:8px;min-height:110px}
-.mx-vthrow .vt-wet-module{padding:0;justify-self:center;width:88px}
-.mx-vthrow .vt-wet-module .vt-encoder-face{width:70px;height:70px}
-.mx-vthrow .vt-trigger{min-width:0;height:100%;display:flex;align-items:center;justify-content:center}
-.mx-vthrow .vt-mode-buttons{width:min(210px,100%);min-height:38px}
+ pointer-events:none}
+.mx-vthrow .vt-performance{display:grid;grid-template-columns:63px 155px minmax(0,1fr);
+ align-items:center;column-gap:10px;min-width:0}
+.mx-vthrow .vt-wet-module{width:100%;justify-self:center}
+.mx-vthrow .vt-trigger{min-width:0;display:flex;align-items:center;justify-content:center}
+.mx-vthrow .vt-mode-buttons{width:100%;min-height:32px}
 .mx-vthrow .vt-mode-buttons,.mx-vthrow .vt-division-buttons{display:flex;align-items:center;
  gap:2px;padding:3px;border:1px solid #171c23;border-radius:7px;
  background:linear-gradient(#131820,#242a32);
  box-shadow:inset 0 2px 4px #060b11b8,0 1px #56606a3d}
 .mx-vthrow :is(.vt-mode-buttons,.vt-division-buttons) button{flex:1;min-width:0;
- min-height:31px;padding:3px 7px;border:1px solid transparent;border-radius:4px;
+ min-height:24px;padding:2px 4px;border:1px solid transparent;border-radius:4px;
  background:#20292b url("vocal-throw-key-glass.png") center/100% 100% no-repeat;
  box-shadow:inset 0 1px #ffffff15;
  color:#b8c0cb;font-size:10.5px;font-weight:560;letter-spacing:.025em}
@@ -958,10 +960,10 @@
 .mx-vthrow .vt-virtual-input,.mx-vthrow .vt-screen-reader{position:absolute!important;
  width:1px!important;height:1px!important;padding:0!important;border:0!important;
  opacity:0!important;overflow:hidden!important;pointer-events:none!important}
-.mx-vthrow .vt-clock-tap{display:grid;grid-template-columns:minmax(145px,1fr) 83px;
- align-items:center;gap:10px;min-width:0}
+.mx-vthrow .vt-clock-tap{display:grid;grid-template-columns:minmax(0,1fr) 55px;
+ align-items:center;gap:7px;min-width:0}
 .mx-vthrow .vt-tempo{min-width:0;display:flex;flex-direction:column;align-items:center;gap:3px}
-.mx-vthrow .vt-clock-screen{position:relative;width:100%;height:79px;min-width:0;display:flex;flex-direction:column;
+.mx-vthrow .vt-clock-screen{position:relative;width:100%;height:62px;min-width:0;display:flex;flex-direction:column;
  justify-content:center;align-items:stretch;gap:1px;padding:7px 11px 5px;
  border:1px solid #42616a;border-radius:6px;color:#cbf8e9;
  background:#0a1718 url("vocal-throw-tempo-glass.png") center/100% 100% no-repeat;
@@ -971,24 +973,24 @@
 .mx-vthrow #vtClockLabel{color:#a9dec5;font-size:9px;font-weight:550;letter-spacing:.1em}
 .mx-vthrow .vt-lcd-digits{display:flex;align-items:baseline;gap:8px}
 .mx-vthrow #vtDisplayBpm{padding:0;margin:0;border:0;background:none;appearance:none;
- font:500 44px/1.04 'Segoe UI',Inter,sans-serif;
+ font:500 34px/1.04 'Segoe UI',Inter,sans-serif;
  color:#d8fff2;letter-spacing:-.05em;font-variant-numeric:tabular-nums;
  text-shadow:0 0 15px #61b7a533;cursor:text;text-align:left}
 .mx-vthrow #vtDisplayBpm:hover{color:#e8fff7}
 .mx-vthrow .vt-clock-screen[data-editing=true] #vtDisplayBpm{opacity:0;pointer-events:none}
 .mx-vthrow .vt-lcd-digits>span{font-size:10px;color:#7fbeb2;letter-spacing:.07em}
 .mx-vthrow .vt-manual-bpm{display:none;position:absolute;left:11px;right:10px;
- top:25px;height:49px;align-items:center;z-index:1}
+ top:20px;height:34px;align-items:center;z-index:1}
 .mx-vthrow .vt-clock-screen[data-editing=true] .vt-manual-bpm{display:flex}
-.mx-vthrow .vt-manual-bpm input{width:100%;max-width:148px;height:49px;margin:0;
+.mx-vthrow .vt-manual-bpm input{width:100%;max-width:148px;height:34px;margin:0;
  padding:0;border:0;border-bottom:1px solid #75d5c58f;border-radius:0;
  outline:0;background:#0b252d;color:#d8fff2;
- font:500 44px/1.04 'Segoe UI',sans-serif;text-align:left;
+ font:500 34px/1.04 'Segoe UI',sans-serif;text-align:left;
  letter-spacing:-.05em;font-variant-numeric:tabular-nums;
  appearance:textfield}
 .mx-vthrow .vt-manual-bpm input::-webkit-inner-spin-button,
 .mx-vthrow .vt-manual-bpm input::-webkit-outer-spin-button{appearance:none;margin:0}
-.mx-vthrow .vt-tap-button{height:79px;display:flex;flex-direction:column;
+.mx-vthrow .vt-tap-button{height:62px;display:flex;flex-direction:column;
  align-items:center;justify-content:center;gap:1px;color:#c8d0d9;
  background:#232c2e url("vocal-throw-key-glass.png") center/100% 100% no-repeat;
  border:1px solid #4c5661;border-radius:9px;
@@ -996,29 +998,29 @@
 .mx-vthrow .vt-tap-button span{font-size:15px;font-weight:640;letter-spacing:.12em}
 .mx-vthrow .vt-tap-button small{font-size:9px;letter-spacing:.12em;color:#a5b0bc}
 .mx-vthrow .vt-tap-button:active{filter:brightness(.83);box-shadow:inset 0 2px 5px #000a}
-.mx-vthrow .vt-transport{min-width:0;display:grid;
- grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:17px;
- padding:12px 17px 12px;background:linear-gradient(#253135bd,#172327eb),
+.mx-vthrow .vt-transport{height:88px;min-width:0;display:grid;
+ grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;
+ padding:7px 12px 7px;background:linear-gradient(#253135bd,#172327eb),
  url("vocal-throw-chassis.png") center 71%/100% auto no-repeat;
  border-top:1px solid #0f141b;border-bottom:1px solid #4b525c}
 .mx-vthrow .vt-pulse,.mx-vthrow .vt-music-source{min-width:0;
- display:flex;flex-direction:column;align-items:stretch;gap:6px}
+ display:flex;flex-direction:column;align-items:stretch;gap:3px}
 .mx-vthrow .vt-small-label{font-size:10px;line-height:14px;font-weight:540;letter-spacing:.09em;
  color:#b4bac5;white-space:nowrap}
-.mx-vthrow .vt-division-buttons{height:40px}
-.mx-vthrow .vt-division-buttons button{height:32px;padding:3px 5px;white-space:nowrap}
+.mx-vthrow .vt-division-buttons{height:30px}
+.mx-vthrow .vt-division-buttons button{height:24px;padding:2px 4px;white-space:nowrap}
 .mx-vthrow .vt-repeat-leds{display:flex;align-items:center;gap:5px;
  white-space:nowrap;height:14px}
 .mx-vthrow .vt-repeat-leds i{display:block;width:16px;height:3px;
  border-radius:3px;background:#3d4550}
 .mx-vthrow .vt-repeat-leds i[data-on=true]{background:#7bd4c7;box-shadow:0 0 4px #7bd4c755}
 .mx-vthrow .vt-repeat-leds[data-playing=true] i[data-on=true]{background:#ade6d4}
-.mx-vthrow .vt-music-source select{height:40px;width:100%;min-width:0;padding:0 11px;
+.mx-vthrow .vt-music-source select{height:30px;width:100%;min-width:0;padding:0 11px;
  border:1px solid #46515e;border-radius:5px;background:linear-gradient(#333a45,#252c36);
  color:#e1e7ee;font:500 11px Inter,'Segoe UI',sans-serif}
 .mx-vthrow .music-status{height:14px;line-height:14px;overflow:hidden;text-overflow:ellipsis;
  white-space:nowrap;font-size:10px;color:#a2cfc6}
-.mx-vthrow .vt-status-rail{height:30px;min-width:0;display:flex;align-items:center;
+.mx-vthrow .vt-status-rail{height:26px;min-width:0;display:flex;align-items:center;
  justify-content:space-between;gap:12px;padding:0 16px;
  border-top:1px solid #090d13;background:linear-gradient(#30383c,#242b2e);
  font-size:10px;letter-spacing:.02em;color:#a0adb9}
@@ -1032,66 +1034,36 @@
 .mx-vthrow[data-fx-state=off] :is(.vt-encoder-face,.vt-throw-button),
 .mx-vthrow[data-fx-state=rack-off] :is(.vt-encoder-face,.vt-throw-button){
  opacity:.55;filter:grayscale(.55) brightness(.77)}
-@media(max-width:740px){
- .mx-vthrow{top:7px;left:7px}
- .mx-vthrow .vt-console{padding:10px 12px 12px}
- .mx-vthrow .vt-instrument{grid-template-columns:minmax(0,1fr) 184px minmax(0,1fr);gap:8px}
- .mx-vthrow .vt-throw-button{width:184px;height:184px}
- .mx-vthrow .vt-encoder{grid-template-rows:15px 60px 18px;row-gap:2px}
- .mx-vthrow .vt-encoder-face{width:60px;height:60px}
- .mx-vthrow .vt-encoder-name{font-size:9px}
- .mx-vthrow .vt-performance{grid-template-columns:75px minmax(0,1fr) 284px;column-gap:9px}
- .mx-vthrow .vt-wet-module{width:75px}
- .mx-vthrow .vt-wet-module .vt-encoder-face{width:60px;height:60px}
- .mx-vthrow .vt-transport{gap:14px;padding:11px 12px}
-}
-@media(max-width:600px){
- .mx-vthrow{width:calc(100vw - 10px);max-height:calc(100dvh - 10px);left:5px;top:5px}
- .mx-vthrow .vt-face-header{height:40px;flex-basis:40px;gap:6px;padding:0 9px}
- .mx-vthrow .brand{gap:5px}.mx-vthrow .brand-mark{font-size:8px}
- .mx-vthrow .brand-name{font-size:10.5px}
- .mx-vthrow .channel{max-width:80px;font-size:9px}
- .mx-vthrow .vt-preset select{width:83px;max-width:83px;font-size:10px}
- .mx-vthrow .vt-console{padding:9px 11px 11px}
- .mx-vthrow .vt-instrument{display:flex;flex-direction:column;gap:0}
- .mx-vthrow .vt-center{order:0;margin-bottom:2px}
- .mx-vthrow #vtEncodersLeft{order:1}
- .mx-vthrow #vtEncodersRight{order:2}
- .mx-vthrow .vt-throw-button{width:160px;height:160px}
- .mx-vthrow .vt-throw-engraving{font-size:9px;margin-top:-4px}
- .mx-vthrow .vt-encoder-bank{width:100%;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
- .mx-vthrow .vt-encoder{grid-template-rows:14px 60px 16px;row-gap:2px;padding:1px 0}
- .mx-vthrow .vt-encoder-face{width:60px;height:60px}
- .mx-vthrow .vt-encoder-name{font-size:9.5px;line-height:14px}
- .mx-vthrow .vt-encoder-value{font-size:11px;line-height:16px}
- .mx-vthrow .vt-performance{grid-template-columns:minmax(78px,1fr) minmax(0,2fr);
-  column-gap:10px;row-gap:4px;min-height:0;margin-top:5px}
- .mx-vthrow .vt-wet-module{width:100%;grid-template-rows:14px 60px 16px;row-gap:2px}
- .mx-vthrow .vt-wet-module .vt-encoder-face{width:60px;height:60px}
- .mx-vthrow .vt-clock-tap{grid-column:1/-1;grid-template-columns:minmax(0,1fr) 86px;
-  align-items:center;gap:10px;margin-top:2px}
- .mx-vthrow .vt-clock-screen{height:83px}
- .mx-vthrow #vtDisplayBpm{font-size:47px}
- .mx-vthrow .vt-tap-button{height:83px}
- .mx-vthrow .vt-mode-buttons{width:min(212px,100%);max-width:100%}
- .mx-vthrow .vt-mode-buttons button{font-size:10px;min-height:31px;padding:3px 7px}
- .mx-vthrow .vt-transport{grid-template-columns:1fr;gap:8px;padding:9px 11px}
- .mx-vthrow .vt-division-buttons{height:38px}
- .mx-vthrow .vt-division-buttons button{font-size:10px;height:30px}
- .mx-vthrow .vt-music-source select{height:36px}
- .mx-vthrow .vt-status-rail{gap:8px;padding:0 10px}
-}
-@media(max-width:350px){
+@media(max-width:620px){
+ .mx-vthrow{top:5px;left:5px}
+ .mx-vthrow .vt-face-header{padding:0 7px;gap:5px}
  .mx-vthrow .channel{display:none}
- .mx-vthrow .brand-name{font-size:9.5px}
- .mx-vthrow .vt-preset select{width:74px}
- .mx-vthrow .vt-mode-buttons button{padding:3px 5px}
 }
-@media(max-height:590px) and (min-width:601px){
- .mx-vthrow{top:4px;max-height:calc(100dvh - 8px)}
- .mx-vthrow .vt-console{padding-top:6px;padding-bottom:7px}
- .mx-vthrow .vt-throw-button{height:172px;width:172px}
- .mx-vthrow .vt-instrument{grid-template-columns:minmax(0,1fr) 176px minmax(0,1fr)}
+@media(max-width:480px){
+ .mx-vthrow .vt-console{grid-template-columns:90px minmax(0,1fr);gap:7px;padding:7px}
+ .mx-vthrow .vt-throw-button{width:82px;height:82px}
+ .mx-vthrow .vt-performance{grid-template-columns:51px minmax(0,1fr);grid-template-rows:34px 52px;gap:5px}
+ .mx-vthrow .vt-wet-module{grid-row:1/3}
+ .mx-vthrow .vt-trigger{grid-column:2}.mx-vthrow .vt-clock-tap{grid-column:2;grid-template-columns:minmax(0,1fr) 40px;gap:5px}
+ .mx-vthrow :is(.vt-clock-screen,.vt-tap-button){height:49px}
+ .mx-vthrow .vt-clock-screen{padding:3px 7px}
+ .mx-vthrow #vtDisplayBpm,.mx-vthrow .vt-manual-bpm input{font-size:26px}
+ .mx-vthrow .vt-manual-bpm{top:15px;left:7px;height:29px}
+ .mx-vthrow .vt-manual-bpm input{height:29px}
+ .mx-vthrow .vt-tap-button span{font-size:11px}
+ .mx-vthrow .vt-transport{gap:7px;padding:7px}
+ .mx-vthrow .vt-detail-bay{gap:4px;padding:3px 4px}
+ .mx-vthrow .vt-encoder-bank{gap:0}
+ .mx-vthrow .vt-brand-mark{display:none}
+ .mx-vthrow .vt-preset select{width:78px}
+ .mx-vthrow .vt-encoder-name{letter-spacing:0}
+}
+@media(max-width:355px){
+ .mx-vthrow .vt-face-header{height:64px;flex-basis:64px;display:grid;
+  grid-template-columns:minmax(0,1fr) 58px 52px;grid-template-rows:29px 28px}
+ .mx-vthrow .vt-face-header .vt-preset{grid-row:2;grid-column:1/-1;margin:0}
+ .mx-vthrow .vt-bypass-veil{top:64px}
+ .mx-vthrow .vt-encoder-face{width:42px;height:42px}
 }
 @media(prefers-reduced-motion:reduce){
  .mx-vthrow .vt-throw-button,.mx-vthrow .vt-throw-aura{transition:none}
@@ -1139,7 +1111,7 @@
  .mx-fxp-button{padding:1px 3px;font-size:8px}
 }
 
-/* Preset toolbar: the compact Vocal Delay header must retain its owner
+/* Preset toolbar: the compact Vocal Throw header must retain its owner
    brand and the stage transport at narrow Chromium/WebView viewports. */
 @media(max-width:600px){
  .mx-vthrow .vt-face-header{gap:4px}

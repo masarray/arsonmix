@@ -600,7 +600,7 @@ public:
             catalog=="armix.builtin.channel-compressor.v1"?juce::Point<int>(760,530):
             catalog=="armix.builtin.auto-ducker.v1"?juce::Point<int>(720,450):
             catalog=="armix.builtin.arson-harmony.v1"?juce::Point<int>(1080,610):
-            catalog=="armix.builtin.vocal-throw.v1"?juce::Point<int>(1020,450):
+            catalog=="armix.builtin.vocal-throw.v1"?juce::Point<int>(604,282):
             juce::Point<int>(1080,640);
         const auto* display=juce::Desktop::getInstance().getDisplays()
                                  .getDisplayForRect(mixer.getScreenBounds());
