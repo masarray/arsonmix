@@ -9,7 +9,7 @@ namespace armix::native_mixer {
 template<class Panel> class NativeAuxiliaryWindow final:public juce::DocumentWindow{
 public:
     NativeAuxiliaryWindow(juce::Component& owner,const juce::String& title,const HardwareArtwork& art,int width,int height):
-        juce::DocumentWindow(title,juce::Colour(0xff303539),closeButton,true),mixer(owner),panel(art){
+        juce::DocumentWindow(title,juce::Colour(0xff303539),closeButton,!prismWindow),mixer(owner),panel(art){
         int titleHeight=32,minimumHeight=height;
         if constexpr(requires {Panel::auxiliaryTitleHeight;})titleHeight=Panel::auxiliaryTitleHeight;
         if constexpr(requires {Panel::opticalWindowWidth;Panel::opticalWindowHeight;Panel::opticalTitleHeight;}){
@@ -21,6 +21,14 @@ public:
         setUsingNativeTitleBar(false);setLookAndFeel(&caption);setTitleBarButtonsRequired(closeButton,false);
         setTitleBarHeight(titleHeight);setResizable(true,false);setContentNonOwned(&panel,false);
         setResizeLimits(width,minimumHeight,width*2,height*2);centreWithSize(width,height);
+        if constexpr(prismWindow){
+            // Select the JUCE frameless per-pixel layered peer during peer
+            // creation, never blanket window alpha (which also dims text).
+            usePrismAlpha=juce::Desktop::canUseSemiTransparentWindows();
+            if(usePrismAlpha)setBackgroundColour(juce::Colours::transparentBlack);
+            panel.setPrismWindowBacked();
+            addToDesktop();
+        }
         if constexpr(requires {Panel::opticalCompactHeight;}) {
             panel.onCompactChanged=[this,width,height,minimumHeight](bool compact){
                 if(compact)expandedHeight=getHeight();
@@ -43,6 +51,11 @@ public:
     bool ready()const noexcept{return isVisible();}
     void hide(){if(!isVisible())return;if(beforeHide)beforeHide();setVisible(false);panel.reset();if(onHidden)onHidden();}
     void closeButtonPressed()override{hide();}
+    void paint(juce::Graphics& g)override {
+        if constexpr(prismWindow)
+            Panel::paintPrismWindowSurface(g,getLocalBounds(),usePrismAlpha);
+        juce::DocumentWindow::paint(g);
+    }
     void paintOverChildren(juce::Graphics& g) override {
         juce::DocumentWindow::paintOverChildren(g);
         if constexpr(requires { Panel::paintPrismWindowEdge(g,getLocalBounds()); })
@@ -51,7 +64,17 @@ public:
 protected:
     int getDesktopWindowStyleFlags()const override{return juce::DocumentWindow::getDesktopWindowStyleFlags()&~juce::ComponentPeer::windowAppearsOnTaskbar;}
 private:
+    static constexpr bool prismWindow=requires(Panel& p,juce::Graphics& g,juce::Rectangle<int> b) {
+        p.setPrismWindowBacked();
+        Panel::paintPrismWindowSurface(g,b,true);
+    };
+    bool usePrismAlpha=false;
     class CaptionLook final:public armix::ui::FloatingCaptionLookAndFeel{
+        void fillResizableWindowBackground(juce::Graphics& g,int w,int h,const juce::BorderSize<int>& border,
+                                           juce::ResizableWindow& window)override{
+            if constexpr(!prismWindow)
+                armix::ui::FloatingCaptionLookAndFeel::fillResizableWindowBackground(g,w,h,border,window);
+        }
         void drawResizableFrame(juce::Graphics& g,int w,int h,const juce::BorderSize<int>& border) override{
             if constexpr(!requires {Panel::paintPrismWindowEdge(g,juce::Rectangle<int>{});})
                 armix::ui::FloatingCaptionLookAndFeel::drawResizableFrame(g,w,h,border);

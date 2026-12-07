@@ -17,7 +17,6 @@ struct WireVisual {
     WireGeometry geometry;
     juce::Colour colour{0xff87dbff};
 };
-inline bool validPoint(WirePoint p) noexcept {return std::isfinite(p.x)&&std::isfinite(p.y);}
 inline bool visibleWire(const WireVisual& w,std::uint64_t selected,bool outgoingOnly) noexcept {
     return selected&&w.edge&&w.source&&w.destination&&w.source!=w.destination&&!w.destinationIsMain
         &&validPoint(w.geometry.out)&&validPoint(w.geometry.in)&&std::isfinite(w.geometry.limit)
@@ -83,12 +82,13 @@ public:
     bool draftVisible()const noexcept{return draftActive;}
     // Temporary pointer preview only; it does NOT participate in accepted
     // edge hit testing, visibility count, graph mutation or accepted motion.
-    bool setDraft(WireGeometry geometry,juce::Colour colour){
+    bool setDraft(WireGeometry geometry,juce::Colour colour,bool snapped=false){
         if(!open||!validPoint(geometry.out)||!validPoint(geometry.in)||!std::isfinite(geometry.limit)){clearDraft();return false;}
         const auto previous=draftBounds();draftActive=true;draftColour=colour;
+        draftSocket=snapped?std::optional<WirePoint>(geometry.in):std::nullopt;
         setWirePath(draftPath,wireCubic(geometry));repaint(previous.getUnion(draftBounds()));return true;
     }
-    void clearDraft(){if(!draftActive)return;const auto previous=draftBounds();draftActive=false;draftPath.clear();repaint(previous);}
+    void clearDraft(){if(!draftActive)return;const auto previous=draftBounds();draftActive=false;draftSocket.reset();draftPath.clear();repaint(previous);}
     std::optional<WireVisual> visualFor(std::uint64_t id)const{
         auto it=find(id);return it!=wires.end()?std::optional<WireVisual>(it->visual):std::nullopt;
     }
@@ -145,7 +145,15 @@ public:
             if(clip.intersects(c.path.getBounds().expanded(8).getSmallestIntegerContainer()))
                 strokeWire(g,c.path,c.visual.colour,c.visual.source==selection);
         }
-        if(draftActive)strokeWire(g,draftPath,draftColour.withMultipliedAlpha(.7f),true);
+        if(draftActive){
+            strokeWire(g,draftPath,draftColour.withMultipliedAlpha(.7f),true);
+            if(draftSocket){
+                const juce::Point<float> centre{float(draftSocket->x),float(draftSocket->y)};
+                const auto ring=juce::Rectangle<float>(25.f,25.f).withCentre(centre);
+                g.setColour(draftColour.withAlpha(.21f));g.drawEllipse(ring.expanded(1.5f),3.f);
+                g.setColour(draftColour.brighter(.25f));g.drawEllipse(ring,1.5f);
+            }
+        }
         if(mode!=Mode::none){
             strokeWire(g,motionPath,active.colour,active.source==selection,mode==Mode::retract);
             if(mode==Mode::retract&&radius>0){
@@ -168,7 +176,14 @@ private:
     double radius=0,started=0;
     juce::Path motionPath,draftPath;
     bool draftActive=false;juce::Colour draftColour;
-    juce::Rectangle<int> draftBounds()const{return draftActive?draftPath.getBounds().expanded(9).getSmallestIntegerContainer():juce::Rectangle<int>{};}
+    std::optional<WirePoint> draftSocket;
+    juce::Rectangle<int> draftBounds()const{
+        if(!draftActive)return {};
+        auto rect=draftPath.getBounds().expanded(9).getSmallestIntegerContainer();
+        if(draftSocket)rect=rect.getUnion(juce::Rectangle<float>(32.f,32.f)
+            .withCentre({float(draftSocket->x),float(draftSocket->y)}).getSmallestIntegerContainer());
+        return rect;
+    }
     std::vector<Cached>::const_iterator find(std::uint64_t edge) const {
         return std::find_if(wires.begin(),wires.end(),[&](const auto& c){return c.visual.edge==edge;});
     }

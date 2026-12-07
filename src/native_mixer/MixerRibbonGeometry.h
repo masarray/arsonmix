@@ -19,5 +19,6 @@ constexpr int mixerRibbonContentWidth(int viewportWidth,int geometryWidth=0) noe
         if(s.width>0&&s.x+s.width+8>right)right=s.x+s.width+8;
     return right;
 }
-inline constexpr int panCapOffsetY=-2;
+// Figma 240:9018 compact: original cap at y=2, 32px tall; rail center y=20.5.
+inline constexpr float panCapHeight=32.f,panCapOffsetY=-2.5f;
 }

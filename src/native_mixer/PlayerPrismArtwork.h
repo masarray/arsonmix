@@ -1,48 +1,50 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include <juce_gui_basics/juce_gui_basics.h>
+#include "NativeMixerArtworkBinary.h"
 
 namespace armix::native_mixer::prism {
-// Figma 193:5255 / 198:5380. Solid backing is deliberate on platforms
-// where owned desktop peers do not prove per-pixel translucency.
-inline void surface(juce::Graphics& g,juce::Rectangle<float> b){
-    juce::ColourGradient face(juce::Colour(0xff465058),b.getX(),b.getY(),
-        juce::Colour(0xff1b262b),b.getRight(),b.getBottom(),false);
-    face.addColour(.28,juce::Colour(0xff343f45));
-    face.addColour(.66,juce::Colour(0xff283338));
-    g.setGradientFill(face);g.fillRect(b);
+// Figma 193:5255: graphite pane (196:5290) is translucent; the
+// shoulder/lower caustic (199:5423) is a separate original SVG.
+inline void surface(juce::Graphics& g,juce::Rectangle<float> b,bool translucent=false){
+    const auto ink=[translucent](juce::uint32 argb){
+        const juce::Colour c(argb);
+        return translucent?c:c.withAlpha(1.f);
+    };
+    // CSS gradient angle 120.8544 degrees; project full rectangular
+    // extent onto its direction so the Figma stops remain DPI independent.
+    constexpr float dx=.858479f,dy=.512850f;
+    const float half=.5f*(dx*b.getWidth()+dy*b.getHeight());
+    const auto center=b.getCentre(),axis=juce::Point<float>{dx*half,dy*half};
+    const auto first=ink(0x94555b60),last=ink(0x961a1f23);
+    juce::ColourGradient face(first,center-axis,last,center+axis,false);
+    face.addColour(.099291,first);
+    face.addColour(.304960,ink(0x80353b40));
+    face.addColour(.541840,ink(0x85242a2e));
+    face.addColour(.808510,last);
+    g.setGradientFill(face);
+    if(translucent)g.fillRoundedRectangle(b,22.f);
+    else g.fillRect(b);
 }
 
+inline std::unique_ptr<juce::Drawable> svg(const char* source,int bytes){
+    if(auto xml=juce::parseXML(juce::String::fromUTF8(source,bytes)))
+        return juce::Drawable::createFromSVG(*xml);
+    return {};
+}
 inline void bezel(juce::Graphics& g,juce::Rectangle<float> bounds){
     if(bounds.getWidth()<48.f||bounds.getHeight()<48.f)return;
-    juce::Graphics::ScopedSaveState guard(g);
-    const auto b=bounds;
-    juce::Path mask;mask.addRoundedRectangle(b,23.f);g.reduceClipRegion(mask);
-    // A filled shoulder, not doubled strokes. At the sides the tint is
-    // nearly clear, so the glass reads by transmitted light.
-    juce::Path shoulder;shoulder.setUsingNonZeroWinding(false);
-    shoulder.addRoundedRectangle(b,23.f);
-    shoulder.addRoundedRectangle(b.reduced(8.f,9.f),16.f);
-    juce::ColourGradient prism(juce::Colour(0x4deff9fb),0,b.getY(),
-        juce::Colour(0x40d7ecf0),0,b.getBottom(),false);
-    prism.addColour(.04,juce::Colour(0x24d6edf1));
-    prism.addColour(.18,juce::Colour(0x0ab4d0d6));
-    prism.addColour(.78,juce::Colour(0x0eb4cbd1));
-    g.setGradientFill(prism);g.fillPath(shoulder);
-    // One broad caustic hugging the convex lower lip. Geometry adapts to
-    // width without scaling the radius; no per-frame blur or filter.
-    juce::Path caustic;
-    const float x=b.getX(),r=b.getRight(),y=b.getBottom(),l=juce::jmin(24.f,b.getWidth()*.25f);
-    caustic.startNewSubPath(x,y-40.f);caustic.lineTo(x,y-l);
-    caustic.quadraticTo(x,y,x+l,y);caustic.lineTo(r-l,y);
-    caustic.quadraticTo(r,y,r,y-l);caustic.lineTo(r,y-40.f);
-    caustic.quadraticTo(r-1.f,y-14.f,r-l-5.f,y-14.f);
-    caustic.lineTo(x+l+5.f,y-14.f);caustic.quadraticTo(x+1.f,y-14.f,x,y-40.f);caustic.closeSubPath();
-    juce::ColourGradient lower(juce::Colour(0x00d8f4f9),0,y-31.f,
-        juce::Colour(0x70f3ffff),0,y,false);
-    lower.addColour(.47,juce::Colour(0x12cceaf1));
-    lower.addColour(.79,juce::Colour(0x3de1f7fb));
-    g.setGradientFill(lower);g.fillPath(caustic);
+    using namespace NativeMixerArtworkBinary;
+    static const auto edge=svg(player_prism_bezel_svg,player_prism_bezel_svgSize);
+    if(edge)edge->draw(g,1.f,juce::AffineTransform::scale(bounds.getWidth()/452.f,bounds.getHeight()/684.f)
+                                  .translated(bounds.getX(),bounds.getY()));
+}
+inline void brand(juce::Graphics& g,juce::Rectangle<float> lens){
+    using namespace NativeMixerArtworkBinary;
+    static const auto face=svg(player_prism_brand_svg,player_prism_brand_svgSize);
+    static const auto glyph=svg(player_prism_brand_glyph_svg,player_prism_brand_glyph_svgSize);
+    if(face)face->drawWithin(g,lens,juce::RectanglePlacement::centred,1.f);
+    if(glyph)glyph->drawWithin(g,lens.withSizeKeepingCentre(13.f,13.f),juce::RectanglePlacement::centred,1.f);
 }
 
 inline juce::Rectangle<float> disc(juce::Graphics& g,juce::Rectangle<float> b,

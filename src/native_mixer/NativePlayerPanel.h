@@ -97,14 +97,22 @@ class NativePlayerPanel final:public juce::Component,private juce::ListBoxModel{
 public:
     static constexpr int opticalWindowWidth=452,opticalWindowHeight=804,opticalTitleHeight=44;
     static constexpr int opticalCompactHeight=390; // window, including the shared caption
+    static void paintPrismWindowSurface(juce::Graphics& g,juce::Rectangle<int> r,bool translucent){
+        prism::surface(g,r.toFloat().reduced(translucent?1.f:0.f),translucent);
+    }
+    void setPrismWindowBacked(){
+        prismWindowBacked=true;
+        setOpaque(false); // The owned window paints the pane once behind us.
+    }
     static void paintPrismWindowEdge(juce::Graphics& g,juce::Rectangle<int> r){prism::bezel(g,r.toFloat());}
     static void paintPrismCaption(juce::Graphics& g,const juce::String& title,int w,int h){
-        prism::surface(g,juce::Rectangle<float>(0,0,float(w),float(h)));
-        const auto face=prism::disc(g,{16.f,13.f,20.f,20.f},true,false,false,false);
-        juce::Path glyph;glyph.addTriangle(face.getCentreX()-1.8f,face.getCentreY()-3.6f,
-            face.getCentreX()+4.f,face.getCentreY(),face.getCentreX()-1.8f,face.getCentreY()+3.6f);
-        g.setColour(juce::Colour(0xffdcefeb));g.fillPath(glyph);g.setFont(juce::FontOptions(14.f,juce::Font::bold));
-        g.drawFittedText(title,{44,0,juce::jmax(0,w-108),h},juce::Justification::centredLeft,1,.85f);
+        prism::brand(g,{19.f,14.f,24.f,24.f});
+        g.setColour(juce::Colour(0xfff2f5f3));g.setFont(juce::FontOptions(16.f,juce::Font::bold));
+        g.drawFittedText(title,{49,1,juce::jmax(0,juce::jmin(w-112,171)),h},juce::Justification::centredLeft,1,.85f);
+        if(w>=380){
+            g.setColour(juce::Colour(0xffc3d1d1));g.setFont(juce::FontOptions(9.f,juce::Font::bold));
+            g.drawFittedText("PRISM",{204,1,70,h},juce::Justification::centredLeft,1);
+        }
     }
     explicit NativePlayerPanel(const HardwareArtwork&){
         setLookAndFeel(&look);setOpaque(true);
@@ -128,7 +136,7 @@ public:
         search.onEscapeKey=[this]{if(search.getText().isNotEmpty())search.clear();};
         setName.setInputRestrictions(64);setName.setColour(juce::TextEditor::backgroundColourId,juce::Colour(0xff11191d));setName.setColour(juce::TextEditor::textColourId,juce::Colour(0xffdce7eb));
         for(auto* s:{&volume,&seek}){s->setSliderStyle(juce::Slider::LinearHorizontal);s->setTextBoxStyle(juce::Slider::NoTextBox,false,0,0);}
-        volume.setRange(0.,100.,1.);seek.setRange(0.,1.,.01);
+        volume.setRange(0.,100.,1.);volume.setDoubleClickReturnValue(true,50.);seek.setRange(0.,1.,.01);
         volume.onDragStart=[this]{volumeDragging=true;lastVolumeDispatch=0;};
         volume.onDragEnd=[this]{send("playerVolume",volume.getValue());volumeDragging=false;sync();};
         volume.onValueChange=[this]{if(updatingControls)return;const auto now=juce::Time::getMillisecondCounter();if(!volumeDragging||now-lastVolumeDispatch>=32){lastVolumeDispatch=now;send("playerVolume",volume.getValue());}};
@@ -170,7 +178,7 @@ public:
     void showQueue(){view(1);}
     void receive(const juce::String& event,const juce::var& v){
         if(event=="arMixPlayerCatalogue"){catalogue=v.getProperty("rows",{});if(mode==2)refreshList();return;}
-        if(event=="arMixPlayerActivity"){activity=v;repaint();return;}
+        if(event=="arMixPlayerActivity"){activity=v;return;}
         if(event=="arMixPlayerMediaReset"){media.clear();if(filtering)refreshList();else list.repaint();return;}
         if(event=="arMixPlayerMedia"){const auto rows=v.getProperty("rows",{});if(auto* a=rows.getArray())for(const auto& row:*a)if(row.getProperty("catalogId",{}).isInt())media[int(row.getProperty("catalogId",0))]=row;if(filtering)refreshList();else list.repaint();return;}
         if(event!="arMixPlayerState"||v.getProperty("schema",{})!=juce::var("arsonmix.player.v1"))return;
@@ -227,7 +235,7 @@ public:
         list.setBounds(13,collection+134,getWidth()-26,std::max(0,getHeight()-collection-151));
     }
     void paint(juce::Graphics& g)override{
-        prism::surface(g,getLocalBounds().toFloat());
+        if(!prismWindowBacked)prism::surface(g,getLocalBounds().toFloat());
         const auto t=transport();
         const auto duration=double(t.getProperty("durationSeconds",0)),position=double(t.getProperty("currentSeconds",0));
         const int coverY=y(22);
@@ -298,7 +306,7 @@ private:
         edit{"Setlist options",GlassKey::Ink::dots},keyMinus{"Key down",GlassKey::Ink::minus},keyPlus{"Key up",GlassKey::Ink::plus},
         tempoMinus{"Tempo down",GlassKey::Ink::minus},tempoPlus{"Tempo up",GlassKey::Ink::plus},pitchReset{"Reset key and tempo",GlassKey::Ink::reset},
         autoNext{"Stop after song"},options{"Playback controls",GlassKey::Ink::dots},compactKey{"Compact"};
-    bool more=false,compact=false;
+    bool more=false,compact=false,prismWindowBacked=false;
     int y(int design)const{
         if(getHeight()>=opticalWindowHeight-opticalTitleHeight)return design;
         if(design<=110)return design;
@@ -338,7 +346,7 @@ private:
         if(const auto it=media.find(int(v.getProperty("catalogId",-1)));it!=media.end()){
             title=it->second.getProperty("title",title).toString();
             const auto artist=it->second.getProperty("artist","").toString();
-            if(artist.isNotEmpty())title+=" · "+artist;
+            if(artist.isNotEmpty())title+=juce::String::fromUTF8(" \xC2\xB7 ")+artist;
         }
         return title;
     }
@@ -370,7 +378,7 @@ private:
         const bool current=mode==0&&row==int(state.getProperty("current",-1));
         g.fillAll(juce::Colour(current?0xff29464f:selected?0xff30454e:row%2?0xff1b292f:0xff202f36));g.setColour(juce::Colour(current?0xff9de1e8:0xffdce7eb));g.setFont(juce::FontOptions(11.f));
         auto title=searchableTitle(v);
-        if(bool(v.getProperty("missing",false)))title+=" · MISSING";
+        if(bool(v.getProperty("missing",false)))title+=juce::String::fromUTF8(" \xC2\xB7 MISSING");
         g.drawText(juce::String(row+1),6,0,25,h,juce::Justification::centredLeft,true);g.drawText(title,33,0,juce::jmax(0,w-143),h,juce::Justification::centredLeft,true);
         const auto meta=media.find(int(v.getProperty("catalogId",-1)));
         const auto seconds=(meta==media.end()?v:meta->second).getProperty("durationSeconds",{});

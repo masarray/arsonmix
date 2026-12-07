@@ -34,6 +34,8 @@ class NativeSoundPadStrip final : public juce::Component {
             return Button::keyPressed(k);
         }
         void paintButton(juce::Graphics& g,bool hover,bool down)override{
+            if(getWidth()<=0||getHeight()<=0)return;
+            // Fit the cap's face, not the entire mixer strip or meter deck.
             auto r=getLocalBounds().toFloat();
             g.setColour(juce::Colour(0xff101213));g.fillRoundedRectangle(r,5);
             g.setColour(juce::Colour(0xff24282a));g.drawRoundedRectangle(r.reduced(.5f),5,1);
@@ -57,10 +59,18 @@ class NativeSoundPadStrip final : public juce::Component {
                     juce::Colour(0x00fffff7),c.x+35,c.y,true));
                 g.fillRoundedRectangle(p.reduced(2.f),4);
             }
-            if(glyph)glyph->drawWithin(g,{29.f,down?20.4f:19.4f,20.f,20.f},juce::RectanglePlacement::centred,1.f);
-            if(loop)loop->drawWithin(g,{61,6,10,10},juce::RectanglePlacement::centred,.7f);
-            g.setColour(juce::Colour(0xff253033));g.setFont(juce::FontOptions(10.f,juce::Font::bold));
-            g.drawFittedText(loading?"Loading":label,{5,down?42:41,68,13},juce::Justification::centred,1,.72f);
+            const float capScale=std::min({1.f,r.getWidth()/78.f,r.getHeight()/76.f});
+            if(getHeight()<29){
+                g.setColour(juce::Colour(0xff253033));g.setFont(juce::FontOptions(8.f,juce::Font::bold));
+                g.drawFittedText(loading?"Loading":label,getLocalBounds().reduced(4,0),juce::Justification::centred,1,.72f);
+                return;
+            }
+            const float icon=20.f*capScale, centreY=r.getCentreY()+(down?1.f:0.f);
+            if(glyph)glyph->drawWithin(g,{r.getCentreX()-icon*.5f,centreY-18.6f*capScale,icon,icon},
+                                      juce::RectanglePlacement::centred,1.f);
+            if(loop)loop->drawWithin(g,{r.getRight()-17.f,6.f,10.f,10.f},juce::RectanglePlacement::centred,.7f);
+            g.setColour(juce::Colour(0xff253033));g.setFont(juce::FontOptions(std::max(8.f,10.f*capScale),juce::Font::bold));
+            g.drawFittedText(loading?"Loading":label,{5,static_cast<int>(centreY+3.f*capScale),std::max(0,getWidth()-10),13},juce::Justification::centred,1,.72f);
         }
     private:
         juce::String label;
@@ -106,7 +116,7 @@ public:
     std::function<void(int)> onSetup;
     std::function<std::optional<ChannelIdentityFace>(std::uint64_t)> readIdentity;
     int pageIndex()const noexcept{return page;}
-    void changePage(int value){const auto p=juce::jlimit(0,1,value);if(p==page)return;page=p;refreshPads();repaint(21,425,37,19);}
+    void changePage(int value){const auto p=juce::jlimit(0,1,value);if(p==page)return;page=p;refreshPads();repaint(pageLabelBounds());}
     void setDetached(bool detached){move.setTitle(detached?"Dock SoundPad":"Detach SoundPad");}
     void receive(const juce::var& nextState){
         const auto rows=nextState.getProperty("pads",{});
@@ -125,6 +135,18 @@ public:
     void placeScaled(float scale,juce::Point<int> parentOrigin){
         setTransform(juce::AffineTransform::scale(scale).translated(float(parentOrigin.x),float(parentOrigin.y)));
     }
+    // Docked presentation takes the exact shared bank row boundaries.
+    // Attached children do not get a scale transform, unlike the detached preview.
+    void placeInBank(juce::Rectangle<int> bounds,const Layout& rows){
+        const int nextKeys=static_cast<int>(std::round(rows.top(Row::keys)));
+        const int nextLevel=static_cast<int>(std::round(rows.top(Row::fader)));
+        const int nextFooter=static_cast<int>(std::round(rows.top(Row::footer)));
+        const bool changed=!inBank||keysY!=nextKeys||levelY!=nextLevel||footerY!=nextFooter;
+        inBank=true;keysY=nextKeys;levelY=nextLevel;footerY=nextFooter;
+        const bool resizedByBounds=getWidth()!=bounds.getWidth()||getHeight()!=bounds.getHeight();
+        setBounds(bounds);
+        if(changed&&!resizedByBounds){resized();repaint();}
+    }
     void reset(){state=juce::var{};acceptedChannel=0;refreshIdentity();faderLease=juce::var{};requests.fill(juce::String{});++presentation;level.cancelGesture();refreshLevel();refreshPads();}
     void ack(const juce::var& v){
         const auto id=v.getProperty("requestId",{}).toString();
@@ -136,6 +158,24 @@ public:
         }
     }
     void resized()override{
+        if(inBank){
+            const auto w=getWidth();
+            const int capWidth=std::max(0,std::min(78,(w-14)/2));
+            const int gridX=(w-(2*capWidth+4))/2;
+            const int available=std::max(0,keysY-28-21);
+            const int cellHeight=std::min(76,std::max(0,(available-16)/5));
+            for(int i=0;i<10;++i)
+                caps[std::size_t(i)].setBounds(gridX+(i%2)*(capWidth+4),28+(cellHeight+4)*(i/2),capWidth,cellHeight);
+            const int y=keysY-18;
+            prev.setBounds(4,y,15,15);next.setBounds(62,y,15,15);
+            stop.setBounds(w-71,y,15,15);move.setBounds(w-43,y,15,15);close.setBounds(w-21,y,15,15);
+            auto r=juce::Rectangle<int>(0,keysY,w,levelY-keysY).reduced(5,5);
+            const auto part=(r.getWidth()-8)/3;
+            mute.setBounds(r.removeFromLeft(part));r.removeFromLeft(4);
+            solo.setBounds(r.removeFromLeft(part));r.removeFromLeft(4);pfl.setBounds(r);
+            level.setBounds(0,levelY,w-1,footerY-levelY);
+            return;
+        }
         for(int i=0;i<10;++i)caps[std::size_t(i)].setBounds(i%2?87:5,28+80*(i/2),78,76);
         prev.setBounds(4,427,15,15);next.setBounds(64,427,15,15);stop.setBounds(93,427,15,15);move.setBounds(122,427,15,15);
         close.setBounds(151,427,15,15);
@@ -143,18 +183,20 @@ public:
         level.setBounds(0,levelTop,width-1,levelHeight);
     }
     void paint(juce::Graphics& g)override{
-        g.fillAll(juce::Colour(0xff25292a));
-        const juce::Rectangle<int> footer(0,height-footerHeight,width,footerHeight);
-        paintChannelIdentityHeader(g,{0,0,width-1,25},face);
-        artwork.drawFaderMetal(g,footer);
-        paintChannelIdentityFooter(g,footer,face);
-        artwork.drawFaderMetal(g,{0,445,width-1,40},true);
-        g.setColour(juce::Colour(0xff17191b));g.drawHorizontalLine(445,0,width-1);g.drawHorizontalLine(484,0,width-1);
+        artwork.drawConsoleChassis(g,getLocalBounds());
+        const juce::Rectangle<int> footer(0,footerY,getWidth(),getHeight()-footerY);
+        paintChannelIdentityHeader(g,{0,0,getWidth()-1,25},face);
+        if(!inBank)artwork.drawFaderMetal(g,footer);
+        paintChannelIdentityFooter(g,footer,face,inBank);
+        artwork.drawSwitchSocket(g,{0,keysY,getWidth()-1,levelY-keysY});
         g.setColour(juce::Colour(0xfffff3de));
         g.setFont(juce::FontOptions(8.f));
-        g.drawText(juce::String(page+1)+" / 2",22,427,35,15,juce::Justification::centred);
+        g.drawText(juce::String(page+1)+" / 2",pageLabelBounds(),juce::Justification::centred);
     }
 private:
+    juce::Rectangle<int> pageLabelBounds()const{return {22,inBank?keysY-18:427,35,15};}
+    bool inBank=false;
+    int keysY=445,levelY=levelTop,footerY=height-footerHeight;
     const HardwareArtwork& artwork;
     struct SiliconeGlyphAtlas final:SoundPadGlyphAtlas {
         SiliconeGlyphAtlas():SoundPadGlyphAtlas(juce::Colour(0xff253033)){}
@@ -175,7 +217,7 @@ private:
         auto next=canonical.value_or(channelIdentityFace("Sound FX",{},"INPUT",{}));
         if(next==face)return false;
         face=std::move(next);
-        repaint(0,0,width,25);repaint(0,height-footerHeight,width,footerHeight);
+        repaint(0,0,getWidth(),25);repaint(0,footerY,getWidth(),getHeight()-footerY);
         return true;
     }
     int page=0;std::uint64_t presentation=0;juce::uint32 lastFader=0;
@@ -206,9 +248,9 @@ private:
         const auto p=row(id);if(!p.isObject())return;
         const auto epoch=state.getProperty("epoch",{}),gen=p.getProperty("generation",{});
         const auto view=presentation;const bool loaded=bool(p.getProperty("loaded",false));
-        auto menu=makeMixerSvgMenu();menu.addItem(1,loaded?"Replace sample…":"Load sample…");
+        auto menu=makeMixerSvgMenu();menu.addItem(1,juce::String::fromUTF8(loaded?"Replace sample…":"Load sample…"));
         menu.addItem(2,"Stop pad",loaded);menu.addItem(3,"Loop",loaded,bool(p.getProperty("loop",false)));
-        menu.addItem(4,"Pad settings…",bool(onSetup));
+        menu.addItem(4,juce::String::fromUTF8("Pad settings…"),bool(onSetup));
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(anchor),
             [safe=juce::Component::SafePointer<NativeSoundPadStrip>(this),id,epoch,gen,view](int answer){
                 if(!safe||view!=safe->presentation||!safe->isShowing()||epoch!=safe->state.getProperty("epoch",{}))return;

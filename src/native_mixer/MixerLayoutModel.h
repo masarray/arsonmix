@@ -123,6 +123,14 @@ inline float dragFader(float y,float travel,bool send,bool bypass,bool& latched)
     latched=false;
     return std::round(faderFromPercent(100*(1-y/travel),send)*10)/10;
 }
+// Assembled WebView pointer detent. Values use normalized PAN, not pixels.
+inline float dragPan(float value,bool bypass,bool final,bool& latched) noexcept {
+    if(!std::isfinite(value))value=0.f;
+    value=std::clamp(value,-1.f,1.f);
+    const float radius=(final||latched)?.12f:.07f;
+    latched=!bypass&&std::abs(value)<=radius;
+    return latched?0.f:value;
+}
 inline int meterSteps(float db,int rows) noexcept {
     if(!std::isfinite(db)||rows<=0)return 0;
     return int(std::round(std::clamp((db+60)/60,0.0f,1.0f)*float(rows)));

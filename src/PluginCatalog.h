@@ -304,30 +304,33 @@ public:
         return nullptr;
     }
 
-    juce::var snapshot() const
+    juce::var snapshot(bool includeScanFolders=true) const
     {
         auto o = std::make_unique<juce::DynamicObject>();
         juce::Array<juce::var> list;
         for (const auto& entry : entries_)
             list.add (entry.toVar());
         o->setProperty ("items", juce::var (list));
-        juce::Array<juce::var> folders;
-        const auto addFolder = [&folders] (const juce::String& path, bool custom, bool enabled)
+        if(includeScanFolders)
         {
-            auto row = std::make_unique<juce::DynamicObject>();
-            row->setProperty ("path", path);
-            row->setProperty ("custom", custom);
-            row->setProperty ("enabled", enabled);
-            row->setProperty ("available", juce::File (path).isDirectory());
-            folders.add (juce::var (row.release()));
-        };
-        for (const auto& path : defaultFolders_)
-            addFolder (path, false, !disabledSystemFolders_.contains (
-                path, !juce::File::areFileNamesCaseSensitive()));
-        for (const auto& path : customFolders_)
-            if (! defaultFolders_.contains (path, !juce::File::areFileNamesCaseSensitive()))
-                addFolder (path, true, true);
-        o->setProperty ("scanPaths", juce::var (folders));
+            juce::Array<juce::var> folders;
+            const auto addFolder = [&folders] (const juce::String& path, bool custom, bool enabled)
+            {
+                auto row = std::make_unique<juce::DynamicObject>();
+                row->setProperty ("path", path);
+                row->setProperty ("custom", custom);
+                row->setProperty ("enabled", enabled);
+                row->setProperty ("available", juce::File (path).isDirectory());
+                folders.add (juce::var (row.release()));
+            };
+            for (const auto& path : defaultFolders_)
+                addFolder (path, false, !disabledSystemFolders_.contains (
+                    path, !juce::File::areFileNamesCaseSensitive()));
+            for (const auto& path : customFolders_)
+                if (! defaultFolders_.contains (path, !juce::File::areFileNamesCaseSensitive()))
+                    addFolder (path, true, true);
+            o->setProperty ("scanPaths", juce::var (folders));
+        }
         o->setProperty ("scanning", busy());
         o->setProperty ("message", scanMessage_);
         o->setProperty ("count", static_cast<int> (entries_.size()));

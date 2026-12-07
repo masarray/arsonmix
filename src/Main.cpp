@@ -1219,7 +1219,7 @@ public:
         nativeMixerHost_=std::make_unique<armix::native_mixer::NativeMixerHostSurface>(
             [this](juce::var request){dispatchNativeMixerIntent(std::move(request));},
             settingsDirectory().getChildFile("native-mixer-layout-v1.json"));
-        nativeMixerHost_->nativeSurface().setFxCatalogReader([this]{return canonicalFxCatalog();});
+        nativeMixerHost_->nativeSurface().setFxCatalogReader([this](bool includeScanFolders){return canonicalFxCatalog(includeScanFolders);});
 #if defined(_WIN32)
         nativeMixerHost_->nativeSurface().setFxShortcutEditor(
             [this](auto channel,int slot,const auto& instance,const auto& name) {
@@ -2740,9 +2740,9 @@ private:
             emitNotice(error,true);
     }
 
-    juce::var canonicalFxCatalog()
+    juce::var canonicalFxCatalog(bool includeScanFolders=true)
     {
-        auto catalog=catalog_.snapshot();
+        auto catalog=catalog_.snapshot(includeScanFolders);
         juce::Array<juce::var> builtIns;
         for(const auto& fx:armix::builtin_fx::nativeBuiltInFx) {
             auto entry=std::make_unique<juce::DynamicObject>();
@@ -19748,7 +19748,7 @@ private:
                     nativeMixerPilot_=std::make_unique<armix::native_mixer::NativeMixerPilotWindow>([this](juce::var request){
                         dispatchNativeMixerIntent(std::move(request));
                     }, settingsDirectory().getChildFile("native-mixer-layout-v1.json"));
-                    nativeMixerPilot_->setFxCatalogReader([this]{return canonicalFxCatalog();});
+                    nativeMixerPilot_->setFxCatalogReader([this](bool includeScanFolders){return canonicalFxCatalog(includeScanFolders);});
                     nativeMixerPilot_->nativeSurface().setNamedPresetReader([this](const juce::var& s){return nativeNamedRecallLibrary(s);});
                     nativeMixerPilot_->setVisible(true);
                 }catch(const std::exception& e){

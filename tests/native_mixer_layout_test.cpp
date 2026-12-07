@@ -7,7 +7,14 @@
 using namespace armix::native_mixer;
 void check(bool v,const char* msg){if(!v){std::cerr<<msg<<"\n";std::exit(1);}}
 int main(){
-    static_assert(mixerRibbonControlHeight==28&&panCapOffsetY==-2);
+    static_assert(mixerRibbonControlHeight==28&&panCapOffsetY==-2.5f&&panCapHeight==32.f);
+    bool panLatched=false;
+    check(dragPan(.08f,false,false,panLatched)==.08f&&!panLatched,"outside PAN capture radius");
+    check(dragPan(.065f,false,false,panLatched)==0&&panLatched,"PAN captures centre inside 7%");
+    check(dragPan(-.115f,false,false,panLatched)==0&&panLatched,"PAN holds across 12% release radius");
+    check(dragPan(-.125f,false,false,panLatched)==-.125f&&!panLatched,"PAN releases outside 12%");
+    check(dragPan(.1f,false,true,panLatched)==0&&panLatched,"PAN release snaps inside 12%");
+    check(dragPan(.04f,true,true,panLatched)==.04f&&!panLatched,"Alt bypass preserves fine PAN");
     const auto desktop=mixerRibbonSlots(1920);
     check(desktop[1].x==49&&desktop[1].width==114&&desktop[7].width==96&&desktop[9].width==124,
           "Figma ribbon dropdown and action spacing");

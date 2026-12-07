@@ -59,8 +59,11 @@ public:
     void resized()override{viewport.setBounds(getLocalBounds().withTrimmedBottom(NativeMixerBank::statusHeight));layoutViewport();matrix.setBounds(getLocalBounds().withSizeKeepingCentre(juce::jmax(0,juce::jmin(960,getWidth()-16)),juce::jmax(0,juce::jmin(460,getHeight()-16))));logicalPanel.setBounds(matrix.getBounds());}
     // Commit the rectangle and bank budget together. Applying an
     // intermediate width first would reflow channel selection twice.
-    void setResponsiveBounds(juce::Rectangle<int> bounds,std::optional<std::size_t> capacity){
+    void setResponsiveBounds(juce::Rectangle<int> bounds,std::optional<std::size_t> capacity,
+                             NativeSoundPadStrip* pad=nullptr,int dockWidth=0){
         viewportBankCapacity=capacity;
+        dockedSoundPad=pad;
+        dockedSoundPadWidth=dockWidth;
         if(bounds==getBounds())layoutViewport();else setBounds(bounds);
     }
     std::function<void(const juce::var&)> onSnapshot;
@@ -117,7 +120,7 @@ public:
     void setRoutingStateListener(std::function<void(bool,bool,bool)> fn){bank.onRoutingState=std::move(fn);}
     void toggleSof(){bank.toggleSendsOnFaders();}
     bool ack(const juce::var& a){return bank.acceptAck(a);}
-    void setFxCatalogReader(std::function<juce::var()> reader){bank.readFxCatalog=std::move(reader);}
+    void setFxCatalogReader(std::function<juce::var(bool)> reader){bank.readFxCatalog=std::move(reader);}
     void setFxShortcutEditor(NativeMixerBank::FxShortcutEditor editor){bank.editFxShortcut=std::move(editor);}
     void setNamedPresetReader(std::function<juce::var(const juce::var&)> reader){bank.readNamedPresets=std::move(reader);}
     std::optional<ChannelIdentityFace> acceptedIdentity(std::uint64_t id)const{return bank.acceptedIdentity(id);}
@@ -132,8 +135,10 @@ public:
     std::optional<ProjectIntent> readProjectIntent(ProjectAction action)const{return bank.readProjectIntent(action);}
 private:
     void layoutViewport(){bank.setViewportSize(viewport.getWidth(),viewport.getHeight(),
-        viewport.getScrollBarThickness(),viewportBankCapacity);}
+        viewport.getScrollBarThickness(),viewportBankCapacity,dockedSoundPad,dockedSoundPadWidth);}
     std::optional<std::size_t> viewportBankCapacity;
+    NativeSoundPadStrip* dockedSoundPad=nullptr;
+    int dockedSoundPadWidth=0;
     NativeMixerBank bank;
     juce::Viewport viewport;
     NativeRoutingMatrix matrix{bank};
@@ -156,7 +161,7 @@ public:
     void closeButtonPressed()override{setVisible(false);}
     void snapshot(const juce::var& s){surface.snapshot(s);}
     bool ack(const juce::var& a){return surface.ack(a);}
-    void setFxCatalogReader(std::function<juce::var()> reader){surface.setFxCatalogReader(std::move(reader));}
+    void setFxCatalogReader(std::function<juce::var(bool)> reader){surface.setFxCatalogReader(std::move(reader));}
     NativeMixerSurface& nativeSurface(){return surface;}
 private:
     NativeMixerSurface surface;
@@ -391,7 +396,7 @@ public:
     void receivePlayerRibbonState(const juce::var& state){playerRibbon.receive(state);}
     NativeSoundPadStrip& showSoundPad(){
         if(!soundPad){
-            soundPad=std::make_unique<NativeSoundPadStrip>(native.artwork());addChildComponent(*soundPad);
+            soundPad=std::make_unique<NativeSoundPadStrip>(native.artwork());
         }
         soundPad->setVisible(true);resized();
         return *soundPad;
@@ -452,28 +457,14 @@ public:
         if(legacy)legacy->setBounds(area);
         const bool padOpen=nativeSelected&&soundPad&&soundPad->isVisible()&&area.getHeight()>0;
         const auto geometry=responsiveBankGeometry(area.getWidth(),padOpen);
-        if(padOpen){
-            const auto dock=area.removeFromRight(geometry.dockWidth);
-            // While narrow, keep MAIN reachable and overlay one strip only
-            // until the user closes or detaches the existing SoundPad.
-            const auto overlayRight=std::max(area.getX(),area.getRight()-geometry.mainWidth-18);
-            const auto budget=geometry.overlay?std::min(NativeSoundPadStrip::width,overlayRight-area.getX()):dock.getWidth();
-            if(budget>0){
-                const auto scale=std::min({1.f,float(area.getHeight())/NativeSoundPadStrip::height,
-                    float(budget)/NativeSoundPadStrip::width});
-                const int padPixels=int(std::ceil(scale*NativeSoundPadStrip::width));
-                const auto origin=geometry.overlay?juce::Point<int>{overlayRight-padPixels,area.getY()}:
-                    juce::Point<int>{dock.getRight()-padPixels,dock.getY()};
-                soundPad->placeScaled(scale,origin);
-            }
-        }
         // Preserve an unobstructed fixed STOP target. Limit only the command
         // lanes; the strip bank, MAIN and footer still own the complete area.
         const int ribbonInset=nativeSelected&&stop.isVisible()
             ? std::clamp(area.getRight()-stop.getX()+4,0,area.getWidth()) : 0;
         native.setMixerRibbonTrailingInset(ribbonInset);
         native.setResponsiveBounds(area,geometry.dockWidth>0?
-            std::optional<std::size_t>{geometry.mainBank}:std::nullopt);
+            std::optional<std::size_t>{geometry.mainBank}:std::nullopt,
+            padOpen?soundPad.get():nullptr,geometry.dockWidth);
         const auto ioArea=getLocalBounds().reduced(12);
         audioPanel.setBounds(ioArea.withSizeKeepingCentre(juce::jmin(1050,ioArea.getWidth()),juce::jmin(740,ioArea.getHeight())));
         groupConfirm.setBounds(area.withSizeKeepingCentre(juce::jmin(470,area.getWidth()),juce::jmin(244,area.getHeight())));

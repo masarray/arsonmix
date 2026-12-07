@@ -46,9 +46,9 @@ int runFaderPanelProbe(int argc,char** argv){
         auto source=juce::Desktop::getInstance().getMainMouseSource();
         const auto now=juce::Time::getCurrentTime();
         const auto start=juce::Point<float>(101,200),target=juce::Point<float>(101,113);
-        const auto event=[&](juce::Point<float> p,bool pressed){
+        const auto event=[&](juce::Point<float> p,bool pressed,int clicks=1){
             return juce::MouseEvent(source,p,juce::ModifierKeys(pressed?juce::ModifierKeys::leftButtonModifier:0),
-                0,0,0,0,0,&feel,&feel,now,start,now,1,p!=start);
+                0,0,0,0,0,&feel,&feel,now,start,now,clicks,clicks==1&&p!=start);
         };
         int finals=0;float requested=-60;
         feel.onIntent=[&](FaderIntent i){
@@ -70,6 +70,12 @@ int runFaderPanelProbe(int argc,char** argv){
         feel.mouseDown(event(start,true));feel.mouseDrag(event(target,true));feel.mouseUp(event(target,false));
         ++accepted.meterWorkspace;accepted.db=-9;feel.setAccepted(accepted);
         check(finals==3&&feel.displayedDb()==-9,"workspace change never inherits the previous drag");
+        accepted.inFlight=false;feel.setAccepted(accepted);
+        feel.mouseDown(event(start,true,2));feel.mouseUp(event(start,false,2));
+        check(finals==3,"second fader press does not emit a competing jump");
+        feel.mouseDoubleClick(event(start,true,2));
+        check(finals==4&&requested==0.f&&feel.displayedDb()==0.f,"double-click sends one unity request through the ACK path");
+
     }
     // Exercise actual JUCE pixels at one logical pixel per raster pixel.
     // The shifted 10px lane begins at x24; 2px each side leave six live pixels.

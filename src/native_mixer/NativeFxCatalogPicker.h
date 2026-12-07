@@ -61,90 +61,141 @@ inline std::vector<std::size_t> filterFxChoices(const std::vector<FxCatalogChoic
 class NativeFxCatalogPicker final:public juce::Component,private juce::ListBoxModel {
 public:
     NativeFxCatalogPicker(juce::String title,std::vector<FxCatalogChoice> rows,
-                          bool scanning,std::function<void(juce::String)> choose,std::function<void()> manage={})
-        : choices(std::move(rows)),onChoose(std::move(choose)),list("FX catalog",this){
+                          bool scanning,std::function<void(juce::String)> choose,std::function<void()> manage={},
+                          std::function<juce::String()> unavailable={})
+        : choices(std::move(rows)),onChoose(std::move(choose)),unavailableReason(std::move(unavailable)),list("FX catalog",this){
+        // The approved Fast Picker sorts favorites, then names across formats.
+        std::stable_sort(choices.begin(),choices.end(),[](const auto& a,const auto& b){
+            return a.favorite!=b.favorite?a.favorite>b.favorite:a.name.compareIgnoreCase(b.name)<0;
+        });
         heading.setText(std::move(title),juce::dontSendNotification);
         heading.setFont(juce::FontOptions(12.f,juce::Font::bold));
-        heading.setColour(juce::Label::textColourId,juce::Colour(0xffd2e1e6));
-        search.setName("Search FX");search.setTextToShowWhenEmpty("Search name, vendor or category",juce::Colour(0xff889ca5));
-        search.setColour(juce::TextEditor::backgroundColourId,juce::Colour(0xff0d1b22));
+        heading.setColour(juce::Label::textColourId,juce::Colour(0xffd9edf1));
+        search.setName("Find effect");search.setComponentID("fx.picker.search");
+        search.setTextToShowWhenEmpty(juce::String::fromUTF8("Find effect\xE2\x80\xA6 type to filter"),juce::Colour(0xff91aab8));
+        search.setColour(juce::TextEditor::backgroundColourId,juce::Colour(0xff061820));
         search.setColour(juce::TextEditor::textColourId,juce::Colour(0xffe1ebee));
-        search.setColour(juce::TextEditor::outlineColourId,juce::Colour(0xff40535b));
-        search.setColour(juce::TextEditor::focusedOutlineColourId,juce::Colour(0xffcfbf92));
+        search.setColour(juce::TextEditor::outlineColourId,juce::Colour(0xff547486));
+        search.setColour(juce::TextEditor::focusedOutlineColourId,juce::Colour(0xff547486));
         search.setFont(juce::FontOptions(12.f));search.setMultiLine(false);
-        kind.addItem("All FX",1);kind.addItem("Built-in",2);kind.addItem("VST3",3);kind.addItem("Favorites",4);
-        kind.setSelectedId(1,juce::dontSendNotification);
         setLookAndFeel(&actionLook);
-        managerButton.setVisible(bool(manage));addChildComponent(managerButton);
-        managerButton.onClick=[this,go=std::move(manage)]{if(go){close();juce::MessageManager::callAsync(go);}};
-        list.setRowHeight(26);list.setColour(juce::ListBox::backgroundColourId,juce::Colour(0xff101e25));
-        list.setColour(juce::ListBox::outlineColourId,juce::Colour(0xff3b4c54));list.setOutlineThickness(1);
+        list.setComponentID("fx.picker.list");
+        list.setRowHeight(31);list.setColour(juce::ListBox::backgroundColourId,juce::Colours::transparentBlack);
         list.setMultipleSelectionEnabled(false);
-        status.setFont(juce::FontOptions(11.f));status.setColour(juce::Label::textColourId,juce::Colour(0xff9cabb2));
+        status.setComponentID("fx.picker.status");status.setFont(juce::FontOptions(10.f));
+        status.setColour(juce::Label::textColourId,juce::Colour(0xff9dbac8));
+        for(auto* c:std::array<juce::Component*,5>{&heading,&search,&list,&status,&captionClose})addAndMakeVisible(*c);
+        addChildComponent(managerButton);managerButton.setVisible(bool(manage));
+        managerButton.onClick=[this,go=std::move(manage)]{if(go){close();juce::MessageManager::callAsync(go);}};
+        captionClose.onClick=[this]{close();};
         scanningNow=scanning;
-        for(auto* c:std::array<juce::Component*,7>{&heading,&search,&kind,&list,&status,&add,&cancel})addAndMakeVisible(*c);
-        for(auto* b:{&add,&cancel}){panelSilicone(*b);b->setLookAndFeel(&actionLook);}
-        addAndMakeVisible(captionClose);captionClose.onClick=[this]{close();};
-        search.onTextChange=[this]{refresh();};kind.onChange=[this]{refresh();};
-        search.onReturnKey=[this]{commit(list.getSelectedRow());};
-        add.onClick=[this]{commit(list.getSelectedRow());};
-        cancel.onClick=[this]{close();};
-        setSize(390,340);refresh();
+        search.onTextChange=[this]{refresh();};search.onReturnKey=[this]{commit(list.getSelectedRow());};
+        setSize(302,334);refresh();
     }
-    ~NativeFxCatalogPicker() override {list.setModel(nullptr);add.setLookAndFeel(nullptr);cancel.setLookAndFeel(nullptr);setLookAndFeel(nullptr);}
+    ~NativeFxCatalogPicker() override {list.setModel(nullptr);setLookAndFeel(nullptr);}
     void resized() override {
-        auto area=getLocalBounds().reduced(8);
-        auto title=area.removeFromTop(24);captionClose.setBounds(title.removeFromRight(24));
-        heading.setBounds(title.withTrimmedRight(8));area.removeFromTop(1);
-        auto filters=area.removeFromTop(26);kind.setBounds(filters.removeFromRight(104));filters.removeFromRight(5);search.setBounds(filters);
-        area.removeFromTop(5);auto bottom=area.removeFromBottom(27);area.removeFromBottom(4);
-        cancel.setBounds(bottom.removeFromRight(64));bottom.removeFromRight(4);add.setBounds(bottom.removeFromRight(64));
-        if(managerButton.isVisible()){bottom.removeFromRight(4);managerButton.setBounds(bottom.removeFromRight(99));}
-        status.setBounds(bottom);list.setBounds(area);
+        auto area=getLocalBounds();
+        auto title=area.removeFromTop(34).reduced(8,4);
+        captionClose.setBounds(title.removeFromRight(25));heading.setBounds(title.withTrimmedRight(4));
+        auto filters=area.removeFromTop(43).reduced(7,6);search.setBounds(filters);
+        auto bottom=area.removeFromBottom(34).reduced(6,3);
+        if(managerButton.isVisible())managerButton.setBounds(bottom.removeFromRight(104));
+        status.setBounds(bottom);list.setBounds(area.reduced(5,1));
     }
-    void paint(juce::Graphics& g) override {g.fillAll(juce::Colour(0xff222d33));}
+    void paint(juce::Graphics& g) override {
+        g.fillAll(juce::Colour(0xff172a34));
+        g.setColour(juce::Colour(0xff203944));g.fillRect(getLocalBounds().withHeight(34));
+        g.setColour(juce::Colour(0xff395e6b));g.drawHorizontalLine(33,0.f,float(getWidth()));
+        g.setColour(juce::Colour(0xff355363));g.drawHorizontalLine(getHeight()-35,0.f,float(getWidth()));
+        if(filtered.empty()){
+            g.setFont(juce::FontOptions(11.f));g.setColour(juce::Colour(0xff9eafb7));
+            g.drawText("No matching effects",list.getBounds().withHeight(40).reduced(11,0),
+                juce::Justification::centredLeft);
+        }
+    }
     void focusSearch(){search.grabKeyboardFocus();}
+    bool keyPressed(const juce::KeyPress& key)override{
+        if(key.getKeyCode()==juce::KeyPress::escapeKey){close();return true;}
+        if(key.getKeyCode()==juce::KeyPress::downKey||key.getKeyCode()==juce::KeyPress::upKey){
+            const auto row=list.getSelectedRow()+(key.getKeyCode()==juce::KeyPress::downKey?1:-1);
+            if(!filtered.empty())list.selectRow(juce::jlimit(0,int(filtered.size())-1,row));
+            return true;
+        }
+        return false;
+    }
 private:
     std::vector<FxCatalogChoice> choices;
     std::vector<std::size_t> filtered;
     std::function<void(juce::String)> onChoose;
+    std::function<juce::String()> unavailableReason;
     juce::Label heading,status;
-    juce::TextEditor search;juce::ComboBox kind;juce::ListBox list;
+    juce::TextEditor search;juce::ListBox list;
     armix::ui::FloatingCloseButton captionClose{"Close FX catalog"};
     NativePanelLook actionLook;
-    juce::TextButton add{"Add"},cancel{"Cancel"},managerButton{"Manage VST3..."};
+    juce::TextButton managerButton{juce::String::fromUTF8("Manage VST3\xE2\x80\xA6")};
     bool scanningNow=false,submitted=false;
     int getNumRows() override{return int(filtered.size());}
-    void paintListBoxItem(int row,juce::Graphics& g,int width,int height,bool selected) override{
-        if(row<0||std::size_t(row)>=filtered.size())return;
-        const auto& choice=choices[filtered[std::size_t(row)]];
-        if(selected){g.setColour(juce::Colour(0xff344b53));g.fillAll();}
-        g.setColour(juce::Colour(0xff35464e));g.drawHorizontalLine(height-1,0,float(width));
-        auto r=juce::Rectangle<int>(5,0,std::max(0,width-10),height);
-        auto type=r.removeFromRight(54);
-        g.setFont(juce::FontOptions(10.f));g.setColour(juce::Colour(0xffa1b8bf));
-        g.drawText(choice.builtin?"BUILT-IN":"VST3",type,juce::Justification::centredRight,true);
-        if(choice.favorite){g.setColour(juce::Colour(0xffe5c980));g.drawText("*",r.removeFromLeft(10),juce::Justification::centred);}
-        g.setColour(juce::Colour(0xffd5e3e7));g.setFont(juce::FontOptions(12.f));
-        g.drawText(choice.name+(choice.vendor.isNotEmpty()?" / "+choice.vendor:juce::String{}),r,juce::Justification::centredLeft,true);
+    // A real native button spans each quick row (single click, accessible
+    // focus, accepted-state browse). The list virtualises the buttons.
+    class QuickRow final:public juce::Button {
+    public:
+        QuickRow():juce::Button("FX catalog row"){}
+        void assign(const FxCatalogChoice& next,bool selection){
+            choice=next;selected=selection;
+            setTitle(next.name);setDescription(next.category);repaint();
+        }
+        void paintButton(juce::Graphics& g,bool hover,bool down)override{
+            const auto r=getLocalBounds().withTrimmedBottom(2);
+            g.setColour(juce::Colour(down?0xff456f7c:hover||selected?0xff365d6b:0xff213844));
+            g.fillRect(r);g.setColour(juce::Colour(hover||hasKeyboardFocus(false)?0xff83c8d4:0xff305365));
+            g.drawRect(r);
+            auto labels=r.reduced(7,0);
+            if(choice.favorite){
+                const auto b=labels.removeFromRight(11).toFloat().withSizeKeepingCentre(9.f,9.f);
+                juce::Path star;star.addStar(b.getCentre(),5,2.f,4.5f);
+                g.setColour(juce::Colour(0xffe9c771));g.fillPath(star);
+            }
+            auto kind=labels.removeFromRight(68);
+            g.setFont(juce::FontOptions(9.f));g.setColour(juce::Colour(0xffa5bfc8));
+            g.drawText(choice.category,kind.withTrimmedRight(3),juce::Justification::centredRight,true);
+            g.setColour(juce::Colour(0xffa8eac5));g.setFont(juce::FontOptions(11.f));
+            g.drawFittedText(choice.name,labels,juce::Justification::centredLeft,1);
+        }
+    private:
+        FxCatalogChoice choice;bool selected=false;
+    };
+    void paintListBoxItem(int,juce::Graphics&,int,int,bool)override{}
+    juce::Component* refreshComponentForRow(int row,bool selected,juce::Component* existing)override{
+        if(row<0||std::size_t(row)>=filtered.size())return nullptr;
+        auto* action=static_cast<QuickRow*>(existing);
+        if(!action)action=new QuickRow;
+        action->assign(choices[filtered[std::size_t(row)]],selected);
+        action->setEnabled(!submitted);
+        action->onClick=[safe=juce::Component::SafePointer<NativeFxCatalogPicker>(this),row]{
+            if(safe)safe->commit(row);
+        };
+        return action;
     }
-    void selectedRowsChanged(int row) override {add.setEnabled(!submitted&&row>=0&&std::size_t(row)<filtered.size());}
-    void listBoxItemDoubleClicked(int row,const juce::MouseEvent&) override{commit(row);}
     void returnKeyPressed(int row) override{commit(row);}
     void refresh(){
-        filtered=filterFxChoices(choices,search.getText(),kind.getSelectedId());
+        filtered=filterFxChoices(choices,search.getText(),1);
         list.deselectAllRows();list.updateContent();
         if(!filtered.empty())list.selectRow(0);
-        add.setEnabled(!filtered.empty()&&!submitted);
-        status.setText(juce::String(filtered.size())+" FX"+(scanningNow?" · VST3 scanning":""),juce::dontSendNotification);
+        status.setText(scanningNow?juce::String::fromUTF8("VST3 scanning\xE2\x80\xA6"):
+            juce::String::fromUTF8("Enter to insert \xC2\xB7 Esc to close"),
+            juce::dontSendNotification);
+        repaint();
     }
     void close(){if(auto* box=findParentComponentOfClass<juce::CallOutBox>())box->dismiss();}
     void commit(int row){
         if(submitted||row<0||std::size_t(row)>=filtered.size()||!onChoose)return;
-        submitted=true;add.setEnabled(false);
+        if(unavailableReason)if(auto reason=unavailableReason();reason.isNotEmpty()){
+            status.setText(reason,juce::dontSendNotification);return;
+        }
+        submitted=true;
         auto choice=choices[filtered[std::size_t(row)]].id;
-        auto callback=std::move(onChoose);close();
-        juce::MessageManager::callAsync([callback=std::move(callback),choice=std::move(choice)]{callback(choice);});
+        auto callback=std::move(onChoose);
+        close();callback(std::move(choice));
     }
 };
 }

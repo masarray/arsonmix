@@ -68,6 +68,37 @@ public:
         g.setGradientFill(tint);g.fillRect(bounds);
         g.setColour(juce::Colour(0x99060708));g.drawHorizontalLine(bounds.getY(),float(bounds.getX()),float(bounds.getRight()));
     }
+    // WebView --armix-panel and --armix-inset. The switch strip shares
+    // the chassis grain, with a shallow seat instead of a solid white edge.
+    void drawSwitchSocket(juce::Graphics& g,juce::Rectangle<int> b) const {
+        if(b.isEmpty())return;
+        paintRackMaterial(g,b,0xff292c2f,0xc7303336,0xd9272a2d);
+        rackEdges(g,b,0xff17191b,0xd9050607,0x6662676b,0xff494e51);
+    }
+    // WebView --armix-wire-pocket / --armix-fader-seat measured from
+    // the approved console: a machined recess below a mounted metal lip.
+    void drawWireMount(juce::Graphics& g,juce::Rectangle<int> row,juce::Rectangle<int> tray) const {
+        if(row.isEmpty()||tray.isEmpty())return;
+        juce::Graphics::ScopedSaveState state(g);
+        g.reduceClipRegion(row);
+        if(auto pocket=row.withTop(tray.getBottom());!pocket.isEmpty()){
+            g.setColour(juce::Colour(0xff212426));g.fillRect(pocket);
+            g.setTiledImageFill(grain,pocket.getX(),pocket.getY(),1.f);g.fillRect(pocket);
+            juce::ColourGradient stain(juce::Colour(0xdf16191b),0,float(pocket.getY()),
+                                       juce::Colour(0xd9222528),0,float(pocket.getBottom()),false);
+            stain.addColour(.2,juce::Colour(0xcf222528));stain.addColour(.9,juce::Colour(0xcd24272a));
+            g.setGradientFill(stain);g.fillRect(pocket);
+            rackEdges(g,pocket,0xff17191b,0xff17191b,0xff17191b,0xff4c5053);
+            auto shadow=pocket.removeFromTop(std::min(5,pocket.getHeight())).toFloat();
+            g.setGradientFill(juce::ColourGradient(juce::Colour(0xbf060708),shadow.getTopLeft(),
+                 juce::Colour(0x00060708),shadow.getBottomLeft(),false));g.fillRect(shadow);
+            auto side=pocket.removeFromLeft(std::min(4,pocket.getWidth())).toFloat();
+            g.setGradientFill(juce::ColourGradient(juce::Colour(0xa6090b0c),side.getTopLeft(),
+                 juce::Colour(0x00090b0c),side.getTopRight(),false));g.fillRect(side);
+        }
+        paintRackMaterial(g,tray,0xff303336,0xc735383b,0xd9282b2e,juce::Colour(0xcf2e3134));
+        rackEdges(g,tray,0x55777c80,0xff53585c,0xff53585c,0xff0b0d0f);
+    }
     // Assembled /preview/ FX rack v2: original 256x128 grain under the
     // same translucent material stops. Paint surfaces only; hitboxes stay
     // with the strip, and no SVG/PNG decode or surface allocation happens here.
@@ -299,9 +330,12 @@ protected:
             g.setColour(pressed ? juce::Colour(0x30000000) : juce::Colour(0x12ffffff));
             g.fillRoundedRectangle(r.reduced(3.0f, 4.0f), 3.0f);
         }
-        if (hasKeyboardFocus(false)) {
-            g.setColour(juce::Colour(0xfff6ebc9));
-            g.fillRoundedRectangle(r.getCentreX() - 5.0f, r.getY() + 4.0f, 10.0f, 2.0f, 1.0f);
+        if (hasKeyboardFocus(false) && isEnabled()) {
+            // Optical keyboard focus inside the cap, no white rule above it.
+            juce::ColourGradient focus(juce::Colour(0x2787d1d9),r.getCentreX(),r.getCentreY(),
+                                       juce::Colour(0x0087d1d9),r.getRight()-3.f,r.getCentreY(),true);
+            g.setGradientFill(focus);
+            g.fillRoundedRectangle(r.reduced(4.f,5.f),3.f);
         }
     }
 private:

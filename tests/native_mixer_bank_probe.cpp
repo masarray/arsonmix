@@ -471,7 +471,7 @@ int runBankProbe(int argc,char** argv){
             manager.setVisible(true);
             juce::String requestedKey;
             manager.setLoadHandler([&](juce::String key){requestedKey=std::move(key);});
-            manager.setSize(1108,310);
+            manager.setSize(1000,574);
             manager.accept(juce::JSON::parse(R"({"builtIns":[{"id":"armix.comp","name":"Compressor","showInPicker":true}],"items":[]})"));
             auto* load=dynamic_cast<juce::TextButton*>(manager.findChildWithID("fx.manager.load"));
             auto* list=dynamic_cast<juce::ListBox*>(manager.findChildWithID("fx.manager.inventory"));
@@ -489,7 +489,7 @@ int runBankProbe(int argc,char** argv){
             load->onClick();
             check(!load->isEnabled()&&requestedKey.isEmpty(),"waiting refuses second panel dispatch");
             const auto image=manager.createComponentSnapshot(manager.getLocalBounds(),true,1.f);
-            const auto file=juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(argv[2])).getChildFile("native-manager-insert-1108.png");
+            const auto file=juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(argv[2])).getChildFile("native-manager-insert-1000.png");
             if(file.existsAsFile())file.deleteFile();
             juce::FileOutputStream stream(file);
             check(image.isValid()&&stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(image,stream),"visible JUCE manager load raster");
@@ -1305,6 +1305,27 @@ int runBankProbe(int argc,char** argv){
         check(bezel.getPixelAt(226,680).getAlpha()>bezel.getPixelAt(226,661).getAlpha(),
               "Player lower lip has visible directional refraction");
 
+        {
+            juce::Image pane(juce::Image::ARGB,452,684,true);
+            juce::Graphics glass(pane);
+            NativePlayerPanel::paintPrismWindowSurface(glass,pane.getBounds(),true);
+            const auto center=pane.getPixelAt(226,340);
+            check(pane.getPixelAt(0,0).getAlpha()==0&&center.getAlpha()>=127&&center.getAlpha()<=151,
+                  "Figma Player pane leaves rounded outside corners and true 50-59 percent interior alpha");
+            const auto renderAgainst=[&](juce::Colour backing) {
+                juce::Image image(juce::Image::RGB,452,684,true);
+                juce::Graphics g(image);g.fillAll(backing);g.drawImageAt(pane,0,0);
+                return image.getPixelAt(226,340);
+            };
+            check(renderAgainst(juce::Colours::white).getRed()>
+                  renderAgainst(juce::Colours::black).getRed()+100,
+                  "Player glass transmits backdrop instead of drawing a pre-flattened gray fill");
+            NativePlayerPanel windowContent(artwork);windowContent.setSize(452,640);
+            windowContent.setPrismWindowBacked();
+            const auto liveFace=windowContent.createComponentSnapshot(windowContent.getLocalBounds());
+            check(!windowContent.isOpaque()&&liveFace.getPixelAt(4,70).getAlpha()==0,
+                  "content and caption do not paint a second opaque glass pane");
+        }
         check(playerFace.isValid(),"native Player raster");
         check(playerFace.getPixelAt(4,70).getBlue()>playerFace.getPixelAt(4,600).getBlue()+10,
               "Player optics retain a lit upper plane and darker collection, not utility metal");
@@ -1860,8 +1881,25 @@ int runBankProbe(int argc,char** argv){
         auto scanning=juce::JSON::parse(juce::JSON::toString(catalog));
         scanning.getDynamicObject()->setProperty("scanning",true);
         check(readFxChoices(scanning).size()==1,"busy scanner does not admit VST3 picker rows");
+        {
+            bool busy=true;
+            juce::String chosen;
+            NativeFxCatalogPicker picker(juce::String::fromUTF8("Channel \xC2\xB7 Host"),choices,true,
+                [&](auto id){chosen=id;},{},[&] {return busy?juce::String("Mixer is updating"):juce::String{};});
+            auto* status=dynamic_cast<juce::Label*>(picker.findChildWithID("fx.picker.status"));
+            auto* list=dynamic_cast<juce::ListBox*>(picker.findChildWithID("fx.picker.list"));
+            check(status&&list&&list->getSelectedRow()==0,"picker selection after single open");
+            check(status->getText()==juce::String::fromUTF8("VST3 scanning\xE2\x80\xA6"),
+                  "scanner status uses Unicode text, not ANSI mojibake");
+            list->getListBoxModel()->returnKeyPressed(0);
+            check(chosen.isEmpty()&&list->getSelectedRow()==0&&status->getText()=="Mixer is updating",
+                  "pending audio receipt leaves picker and selected row actionable");
+            busy=false;list->getListBoxModel()->returnKeyPressed(0);
+            list->getListBoxModel()->returnKeyPressed(1);
+            check(chosen=="waves","accepted ready insert is sent exactly once");
+        }
         if(argc>1){
-            NativeFxCatalogPicker picker("Add FX · Host",choices,false,[](auto){});
+            NativeFxCatalogPicker picker(juce::String::fromUTF8("Host \xC2\xB7 Slot 1"),choices,false,[](auto){});
             auto image=picker.createComponentSnapshot(picker.getLocalBounds(),true,1.f);
             auto output=juce::File(argv[1]).getSiblingFile("native-mixer-catalog-picker.png");
             check(!output.exists()||output.deleteFile(),"stale picker capture");
@@ -2160,6 +2198,56 @@ int runBankProbe(int argc,char** argv){
               int(payload.getProperty("toSlot",{}))==0,"exact lease and insertion slot for empty target");
         dragBank.removeFromDesktop();
     }
+    {
+        NativeMixerBank wireBank;
+        wireBank.setBounds(0,0,626,866);
+        wireBank.addToDesktop(juce::ComponentPeer::windowIsTemporary);
+        wireBank.setVisible(true);
+        auto view=snapshot.clone();
+        auto* graph=view.getProperty("graph",{}).getDynamicObject();
+        // Remove the existing parallel send in this isolated fixture. The
+        // pointer test must create exactly one real canonical transaction.
+        graph->setProperty("edges",juce::var(juce::Array<juce::var>{}));
+        std::vector<juce::var> sent;
+        wireBank.onIntent=[&](juce::var command){sent.push_back(command);};
+        wireBank.acceptSnapshot(view);
+        for(auto* child:wireBank.getChildren())
+            if(auto* b=dynamic_cast<juce::Button*>(child);b&&b->getName()=="Wire section")b->onClick();
+        NativeMixerStrip *from=nullptr,*to=nullptr;
+        NativeWireLayer* layer=nullptr;
+        for(auto* child:wireBank.getChildren()){
+            if(auto* strip=dynamic_cast<NativeMixerStrip*>(child)){
+                if(strip->identity()==9007199254740993ULL)from=strip;
+                if(strip->identity()==12)to=strip;
+            }
+            if(auto* w=dynamic_cast<NativeWireLayer*>(child))layer=w;
+        }
+        check(from&&to&&layer&&wireBank.foldState().wire,"native desktop wire gesture fixture");
+        const auto start=from->jack(true),dest=from->getLocalPoint(to,to->jack(false));
+        const auto mouse=juce::Desktop::getInstance().getMainMouseSource();
+        const auto time=juce::Time::getCurrentTime();
+        const auto event=[&](juce::Point<float> p,bool down,bool moved){
+            const auto mods=down?juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier):juce::ModifierKeys{};
+            return juce::MouseEvent(mouse,p,mods,0,0,0,0,0,from,from,time,start,time,1,moved);
+        };
+        from->mouseDown(event(start,true,false));
+        from->mouseDrag(event(start.translated(3,0),true,true));
+        check(!layer->draftVisible()&&sent.empty(),"WIRE below 5px does not arm");
+        from->mouseDrag(event(dest.translated(21,0),true,true));
+        check(layer->draftVisible()&&sent.empty(),"in-range WIRE preview does not dispatch");
+        from->mouseDrag(event(dest.translated(25,0),true,true));
+        from->mouseUp(event(dest.translated(25,0),false,true));
+        check(!layer->draftVisible()&&sent.empty(),"off-socket release clears preview without patching");
+        from->mouseDown(event(start,true,false));
+        from->mouseDrag(event(dest.translated(21,0),true,true));
+        from->mouseUp(event(dest.translated(23,0),false,true));
+        check(sent.size()==1&&sent.front().getProperty("operation",{})==juce::var("APPLY_WIRE_TRANSACTION"),
+              "retained socket produces one canonical patch on release");
+        const auto q=sent.front().getProperty("payload",{}).getProperty("changes",{})[0];
+        check(q.getProperty("op",{})==juce::var("CONNECT")&&q.getProperty("to",{})==juce::var("12"),
+              "wire patch retains exact destination identity");
+        wireBank.removeFromDesktop();
+    }
     const auto findButton = [&](const juce::String& name) -> juce::Button* {
         auto descend=[&](auto&& self, juce::Component& parent)->juce::Button* {
             for(auto* child:parent.getChildren()){
@@ -2455,19 +2543,34 @@ int runBankProbe(int argc,char** argv){
         host.setVisible(true);host.showNative(true);
         auto& dock=host.showSoundPad();
         check(dock.isVisible()&&!legacy.isVisible(),"native SoundPad is visible without WebView");
-        for(const auto& size:std::array<juce::Point<int>,6>{{{628,704},{768,704},{800,480},{1024,576},{1680,960},{1920,1032}}}){
+        auto& bank=host.nativeSurface().routingBank();
+        bank.acceptSnapshot(snapshot);
+        bank.setFold({true,true,true,ProcessingView::gain},false);
+        for(const auto& size:std::array<juce::Point<int>,6>{{{628,704},{768,704},{800,480},{1024,576},{1650,930},{1920,1032}}}){
             host.setSize(size.x,size.y);
             const auto plan=responsiveBankGeometry(size.x,true);
             const auto dockBounds=dock.getBoundsInParent();
-            check(host.nativeSurface().getWidth()==size.x-plan.dockWidth,"reserve one original SoundPad cell without reflowing twice");
-            check(dockBounds.getY()==host.nativeSurface().getY()&&dockBounds.getX()>=0&&
-                  dockBounds.getBottom()<=size.y+1&&dockBounds.getWidth()<=NativeSoundPadStrip::width,
-                  "SoundPad stays anchored in real host at the approved asset scale");
-            if(plan.overlay)
-                check(dockBounds.getRight()<=size.x-plan.mainWidth,"compact overlay preserves MAIN at the right");
-            else check(dockBounds.getX()>=host.nativeSurface().getRight()-1&&
-                  dockBounds.getRight()>=size.x-1&&dockBounds.getRight()<=size.x+1,
-                  "SoundPad stays inside its desktop channel cell");
+            const NativeMixerStrip* main=nullptr;
+            for(auto* child:bank.getChildren())
+                if(auto* strip=dynamic_cast<NativeMixerStrip*>(child);strip&&(!main||strip->getX()>main->getX()))main=strip;
+            check(main&&dock.getParentComponent()==&bank&&host.nativeSurface().getWidth()==size.x,"dock shares the track viewport, ribbons and status use full width");
+            check(dockBounds.getY()==main->getY()&&dockBounds.getBottom()==main->getBottom()
+                  &&dock.getTransform().isIdentity(),"SoundPad header/footer align with MAIN without raster scaling");
+            if(plan.overlay)check(dockBounds.getRight()==main->getX(),"compact overlay preserves MAIN");
+            else check(dockBounds.getX()==main->getRight()&&dockBounds.getRight()==bank.getWidth()&&
+                       dockBounds.getWidth()==plan.dockWidth,"SoundPad occupies one aligned desktop channel cell");
+            const NativeFaderPanel *padFader=nullptr,*mainFader=nullptr;
+            for(auto* child:dock.getChildren())if(auto* panel=dynamic_cast<NativeFaderPanel*>(child))padFader=panel;
+            for(auto* child:main->getChildren())if(auto* panel=dynamic_cast<NativeFaderPanel*>(child))mainFader=panel;
+            check(padFader&&mainFader&&padFader->getY()==mainFader->getY()&&
+                  padFader->getHeight()==mainFader->getHeight(),"SoundPad shares the ordinary level deck row, even after folding/resizing");
+        }
+        if(argc>1){
+            auto image=host.createComponentSnapshot(host.getLocalBounds(),true,1.f);
+            auto file=juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(argv[1])).getSiblingFile("native-mixer-docked-soundpad.png");
+            check(!file.exists()||file.deleteFile(),"stale docked SoundPad render");
+            juce::FileOutputStream stream(file);
+            check(stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(image,stream),"native docked SoundPad raster");
         }
         host.hideSoundPad();
         check(!dock.isVisible()&&host.nativeSurface().getWidth()==host.getWidth(),"closing the dock restores the full mixer layout");

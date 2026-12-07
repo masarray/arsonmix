@@ -102,6 +102,7 @@ public:
     }
     void mouseDown(const juce::MouseEvent& e) override {
         if(!state.available||!state.channel||!e.mods.isLeftButtonDown()||!travel().expanded(8,27).contains(e.position))return;
+        if(e.getNumberOfClicks()>1)return; // Reset once on the double-click, not another rail jump.
         const auto shown=displayedDb();finishPreview();dragging=true;latched=false;draft=shown;
         if(isShowing())grabKeyboardFocus();
         updateDraft(e,false);
@@ -114,6 +115,16 @@ public:
         dragging=false;awaiting=bool(onIntent);
         if(awaiting)startTimer(2500);
         updateDraft(e,true);
+    }
+    void mouseDoubleClick(const juce::MouseEvent& e) override {
+        if(!state.available||!state.channel||!e.mods.isLeftButtonDown()||
+           e.mouseWasDraggedSinceMouseDown()||!travel().expanded(8,27).contains(e.position))return;
+        cancelGesture();
+        if(auto callback=onIntent){
+            draft=0.f;awaiting=true;startTimer(2500);
+            repaintFace();
+            callback({state.channel,state.edge,0.f,true});
+        }
     }
     bool keyPressed(const juce::KeyPress& key) override {
         if(key==juce::KeyPress::escapeKey){cancelGesture();repaint(faderDirty());repaint(0,0,getWidth(),43);return true;}

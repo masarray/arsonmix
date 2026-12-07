@@ -4,10 +4,33 @@
 #include <array>
 #include <cmath>
 #include <numbers>
+#include <cstdint>
+#include <limits>
 namespace armix::native_mixer {
 // Port of approved V31/V67 cable geometry and V66/V67 elastic reel.
 // Presentation only: host supplies accepted EdgeId geometry, no graph mutations.
-struct WirePoint {double x=0,y=0;};
+struct WirePoint {double x=0,y=0;friend bool operator==(const WirePoint&,const WirePoint&)=default;};
+inline bool validPoint(WirePoint p) noexcept {return std::isfinite(p.x)&&std::isfinite(p.y);}
+// Approved WebView Smart Wire (V23): nearest eligible visible input,
+// acquire within 22px and retain the lit target out to 24px. Shared by
+// preview and release; no inference of a target from the whole channel bay.
+struct WireMagnet {
+    std::uint64_t id=0;
+    WirePoint centre{};
+    double distance2=std::numeric_limits<double>::infinity();
+    void offer(std::uint64_t candidate,WirePoint socket,WirePoint pointer,std::uint64_t held) noexcept {
+        if(!candidate||!validPoint(socket)||!validPoint(pointer))return;
+        const double dx=socket.x-pointer.x,dy=socket.y-pointer.y;
+        const double d=dx*dx+dy*dy,limit=candidate==held?24.:22.;
+        if(d>limit*limit||d>=distance2)return;
+        id=candidate;centre=socket;distance2=d;
+    }
+};
+inline bool wireDragArmed(WirePoint start,WirePoint pointer) noexcept {
+    if(!validPoint(start)||!validPoint(pointer))return false;
+    const double dx=pointer.x-start.x,dy=pointer.y-start.y;
+    return dx*dx+dy*dy>=25.;
+}
 struct WireGeometry {WirePoint out,in;double limit=72;};
 struct WireCubic {WirePoint a,b,c,d;};
 using WireSamples=std::array<WirePoint,65>;
