@@ -1574,11 +1574,17 @@ int runBankProbe(int argc,char** argv){
                 if(auto* b=dynamic_cast<juce::Button*>(child);b&&b->getButtonText()==text)return b;
             return nullptr;
         };
-        auto* add=button("+ Audio Track");
+        auto* add=button("+ Audio Track");auto* pad=button("SoundPad");
         auto* midi=button("MIDI");
-        check(add&&midi&&add->isEnabled()&&add->getWantsKeyboardFocus(),"trailing real actions are retained and focusable");
+        auto* gainTab=button("GAIN");auto* fxTab=button("FX RACK");
+        check(gainTab&&fxTab&&!gainTab->getToggleState()&&fxTab->getToggleState(),"initial FX Rack face");
+        gainTab->onClick();
+        check(gainTab->getToggleState()&&!fxTab->getToggleState(),"Gain highlight changes without another audio snapshot");
+        fxTab->onClick();
+        check(!gainTab->getToggleState()&&fxTab->getToggleState(),"FX Rack highlight returns without another audio snapshot");
+        check(add&&midi&&pad&&add->isEnabled()&&pad->getWantsKeyboardFocus(),"trailing real actions are retained and focusable");
         auto& bar=v->getHorizontalScrollBar();
-        check(bar.isVisible()&&v->getViewPositionX()==0&&v->getViewArea().getRight()<add->getRight(),
+        check(bar.isVisible()&&v->getViewPositionX()==0&&v->getViewArea().contains(add->getBounds())&&v->getViewArea().getRight()<pad->getRight(),
               "compact ribbon overflows into its scrollbar");
         auto raster=[&](const char* name){
             const auto image=bank.createComponentSnapshot(bank.getLocalBounds(),true,1.f);
@@ -1606,14 +1612,14 @@ int runBankProbe(int argc,char** argv){
         midi->mouseWheelMove(juce::MouseEvent(m,p,{},0,0,0,0,0,midi,midi,t,p,t,0,false),wheel);
         check(v->getViewPositionX()>0&&v->getViewPositionY()==0,"wheel bubbles from button and scrolls ribbon alone");
         v->setViewPosition(0,0);
-        static_cast<juce::Component&>(*add).focusGained(juce::Component::focusChangedByTabKey);
-        check(v->getViewArea().contains(add->getBounds()),"Tab focus callback fully reveals trailing control");
-        const auto visiblePoint=v->getLocalPoint(add,add->getLocalBounds().getCentre());
-        check(v->getComponentAt(visiblePoint)==add,"revealed trailing control receives real JUCE hit test");
+        static_cast<juce::Component&>(*pad).focusGained(juce::Component::focusChangedByTabKey);
+        check(v->getViewArea().contains(pad->getBounds()),"Tab focus callback fully reveals trailing control");
+        const auto visiblePoint=v->getLocalPoint(pad,pad->getLocalBounds().getCentre());
+        check(v->getComponentAt(visiblePoint)==pad,"revealed trailing control receives real JUCE hit test");
         raster("native-ribbon-768-end.png");
         v->setViewPosition(0,0);
         bar.setCurrentRangeStart(bar.getRangeLimit().getEnd(),juce::sendNotificationSync);
-        check(v->getViewArea().contains(add->getBounds()),"scrollbar notification reveals trailing control");
+        check(v->getViewArea().contains(pad->getBounds()),"scrollbar notification reveals trailing control");
         bank.setSize(1920,1032);
         check(!bar.isVisible()&&v->getViewPositionX()==0,"desktop hides scrollbar and restores leading edge");
         raster("native-ribbon-1920.png");

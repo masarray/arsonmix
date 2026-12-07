@@ -20,17 +20,20 @@ int main(){
           "Figma ribbon dropdown and action spacing");
     for(int w=555;w<=1920;++w){
         const auto slots=mixerRibbonSlots(w);
-        const std::array<std::size_t,12> narrowOrder{0,1,2,3,4,5,6,7,9,10,11,8};
         int last=0;
-        for(std::size_t i=0;i<narrowOrder.size();++i){
-            const auto c=slots[w<1050?narrowOrder[i]:i];
+        for(std::size_t i=0;i<12;++i){
+            const auto c=slots[i];
             check(c.x>=last&&c.x+c.width<=mixerRibbonContentWidth(w),"Ribbon commands fit accessible scrolling content");
             check(c.width>=28,"No compressed or missing compact hit targets");
             last=c.x+c.width;
         }
         check(slots[9].width>=93&&slots[10].width>=49&&slots[11].width>=65,"Plugins, MIDI and SoundPad stay direct");
     }
-    check(mixerRibbonContentWidth(768)==866&&mixerRibbonContentWidth(1920)==1920,"Only overflow scrolls");
+    check(mixerRibbonContentWidth(768)==854&&mixerRibbonContentWidth(1920)==1920,"Only overflow scrolls");
+    const auto compact=mixerRibbonSlots(628);
+    check(compact[8].x==536&&compact[8].width==83&&compact[9].x==624&&
+          mixerRibbonButtonHeight(3)==24&&mixerRibbonButtonY(3)==7,
+          "Beta.2 compact Add Audio order and inset segment height");
     // Exact qualification oracle, both GAIN and FX (same rack geometry).
     for(auto view:{ProcessingView::effects,ProcessingView::gain}){
         check(solveLayout(804,{false,false,false,view}).heights==std::array<float,8>{25,23,23,27,37,40,585,44},"000 geometry");

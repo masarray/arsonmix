@@ -803,6 +803,7 @@ public:
         for(auto* b:{&bankSelect,&filter})b->getProperties().set("armixOwnedDisclosureSvg",true);
         filter.setTitle("Filter channel types");filter.onClick=[this]{showFilterMenu();};
         for(auto* b:{&gain,&fx})b->getProperties().set("armixRibbonSegment",true);
+        updateProcessingViewFace();
         addAudio.getProperties().set("armixRibbonAdd",true);
         globalPower.setComponentID("mixer.bank.fx.power");
         bindGlobalFxFace(globalPower);
@@ -1295,6 +1296,7 @@ public:
         queue.dropUnfinished();
         layoutDirty = true;
         fold = s;
+        updateProcessingViewFace();
         const auto time = now();
         motion.retarget(targetLayout(), time, animate && isShowing());
         applyLayout(motion.at(time));
@@ -1477,8 +1479,14 @@ private:
     struct RibbonContent final : juce::Component {
         juce::Rectangle<float> segment;
         void paint(juce::Graphics& g) override {
-            g.setColour(juce::Colour(0x4f607886));
-            g.drawRoundedRectangle(segment,15.f,.8f);
+            if(segment.isEmpty())return;
+            g.setColour(juce::Colour(0x80000000));
+            g.fillRoundedRectangle(segment.translated(0.f,1.f),15.f);
+            g.setGradientFill(juce::ColourGradient(juce::Colour(0xff1a2933),segment.getTopLeft(),
+                juce::Colour(0xff101c24),segment.getBottomLeft(),false));
+            g.fillRoundedRectangle(segment,15.f);
+            g.setColour(juce::Colour(0x706d8998));
+            g.drawRoundedRectangle(segment.reduced(.5f),14.5f,1.f);
         }
     } ribbonContent;
     juce::Viewport ribbonViewport;
@@ -1488,6 +1496,10 @@ private:
     ScrollRibbonButton padRibbon{"SoundPad"};
     std::array<juce::TextButton*,12> mixerCommands(){
         return {&prev,&bankSelect,&next,&gain,&fx,&globalPower,&sofRibbon,&filter,&addAudio,&pluginRibbon,&midiRibbon,&padRibbon};
+    }
+    void updateProcessingViewFace(){
+        panelTab(fx,fold.view==ProcessingView::effects);
+        panelTab(gain,fold.view==ProcessingView::gain);
     }
     void layoutMixerCommands(){
         const auto width=getWidth();
@@ -1501,11 +1513,11 @@ private:
         const auto buttons=mixerCommands();
         for(std::size_t i=0;i<buttons.size();++i){
             const auto& b=slots[i];
-            buttons[i]->setBounds(b.x,width>=1050?5:mixerRibbonControlY,b.width,mixerRibbonControlHeight);
+            buttons[i]->setBounds(b.x,mixerRibbonButtonY(i),b.width,mixerRibbonButtonHeight(i));
             buttons[i]->setVisible(mixerRibbonVisible);
         }
-        ribbonContent.segment={float(slots[3].x-2),float(width>=1050?4:mixerRibbonControlY-1),
-            float(slots[4].x+slots[4].width-slots[3].x+4),30.f};
+        ribbonContent.segment={float(slots[3].x-3),float(mixerRibbonButtonY(3)-3),
+            float(slots[4].x+slots[4].width-slots[3].x+6),30.f};
         ribbonContent.repaint();
         if(!overflow)ribbonViewport.setViewPosition(0,0);
     }
@@ -2245,7 +2257,6 @@ private:
         const bool trackAvailable=stripCreationReady(MixerStripKind::audio,t);
         addAudio.setEnabled(trackAvailable);syncGlobalFx();syncGroupSelection();
         if(onRoutingState)onRoutingState(trackAvailable,stripCreationReady(MixerStripKind::aux,t),selectedEdge!=0);
-        panelTab(fx,fold.view==ProcessingView::effects);panelTab(gain,fold.view==ProcessingView::gain);
         applyLayout(motion.at(now()));
         const auto statusKey=juce::String(projection.admitted?"admitted":projection.logicalOnly?"offline":"unadmitted")+"|"+gate.status+"|"+rackGate.status+"|"+editor.status+"|"+fileGate.status+"|"+physical.status;
         if(paintedStatus!=statusKey){paintedStatus=statusKey;repaint(0,0,getWidth(),commandHeight);repaintStatus();}

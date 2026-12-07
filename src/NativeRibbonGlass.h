@@ -49,6 +49,18 @@ inline void drawDesktopPill(juce::Graphics& g, juce::Rectangle<float> b, Desktop
 {
     if(b.getWidth()<12||b.getHeight()<12)return;
     hover&=enabled;down&=enabled;
+    // Gain and FX Rack share one recessed enclosure. Only the selected
+    // segment gets a cap; the unselected label is not a second raised key.
+    if(kind==DesktopKey::segment&&!selected){
+        if(hover||down||focus){
+            const auto area=b.reduced(1.f);
+            const auto c=area.getCentre();
+            g.setGradientFill(juce::ColourGradient(juce::Colour(focus?0x3d9de6f3:down?0x1b8fb4c4:0x298fb4c4),
+                c,juce::Colours::transparentBlack,c.translated(area.getWidth()*.55f,0),true));
+            g.fillRoundedRectangle(area,area.getHeight()*.5f);
+        }
+        return;
+    }
     auto plane=juce::Colour(0xff172a34);
     auto side=juce::Colour(0xff7899a9);
     auto rimStart=juce::Colour(0xfff0fbff);
@@ -70,9 +82,6 @@ inline void drawDesktopPill(juce::Graphics& g, juce::Rectangle<float> b, Desktop
         plane=juce::Colour(kind==DesktopKey::segment?0xff284957:0xff153c49);
         rimStart=juce::Colour(0xffc2f6ff);rimMiddle=juce::Colour(0xff307487);rimEnd=juce::Colour(0xff86d8e5);
         side=juce::Colour(0xff65adba);
-    }else if(kind==DesktopKey::segment){
-        plane=juce::Colour(0xff14232c);
-        rimStart=rimEnd=rimMiddle=juce::Colour(0xff435c69);
     }else if(kind==DesktopKey::add){
         plane=juce::Colour(0xff1d3340);
         rimStart=juce::Colour(0xffbedfe9);rimMiddle=juce::Colour(0xff345c6e);rimEnd=juce::Colour(0xff80b3c3);
