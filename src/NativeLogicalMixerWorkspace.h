@@ -102,6 +102,26 @@ public:
         juce::String createdId;
         std::uint64_t revision=0;
     };
+    // Finalize an explicit retained remove before committing the new .smix.
+    // Reuse the ordinary logical remove reducer: wet-return rules, slot
+    // compaction, bypass references and binary-state pruning remain identical.
+    static juce::String removeCapturedFx(MixerSessionDocument& document,
+            std::vector<armix::shows::BinaryState>& states,ChannelId channel,std::size_t slot) {
+        NativeLogicalMixerWorkspace workspace;
+        if(!workspace.load(std::move(document),std::move(states)))return "Invalid retained mixer graph";
+        auto request=object(),payload=object();
+        set(payload,"slot",static_cast<int>(slot));
+        set(request,"workspaceToken",workspace.workspaceToken());
+        set(request,"baseRevision",str(workspace.revision()));
+        set(request,"operation","REMOVE_FX_REFERENCE");
+        set(request,"channelId",str(channel.value));set(request,"payload",payload);
+        const auto ack=workspace.apply(request);
+        if(!ack.accepted)return ack.error;
+        document=std::move(workspace.document_);
+        states=std::move(workspace.states_);
+        return {};
+    }
+
     Ack apply(const juce::var& request) {
         Ack ack;ack.revision=revision();
         const auto value=request.getProperty("baseRevision",{});
