@@ -78,6 +78,7 @@ public:
         addAndMakeVisible(panel_);setSize(960,560);
     }
     void resized() override {panel_.setBounds(getLocalBounds());}
+    void bindHostPower(std::function<bool(bool)> set,std::function<int()> read){panel_.bindHostPower(std::move(set),std::move(read));}
 private:
     dynamic_eq::Editor panel_;
 };
