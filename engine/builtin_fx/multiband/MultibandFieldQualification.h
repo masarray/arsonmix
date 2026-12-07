@@ -157,6 +157,13 @@ inline int run(const juce::File& output,const juce::String& source,std::unique_p
         settle();require(p.accepted().outputDb>beforeMatch.outputDb+3.&&p.accepted().outputDb<=beforeMatch.outputDb+6.001,"measured bounded gain match");
         click("multiband.undo");settle();require(p.accepted()==beforeMatch,"gain match undo");
         click("multiband.gainMatch");click("multiband.gainMatch");settle();require(p.accepted()==beforeMatch,"gain match cancellation audio neutral");
+        click("multiband.env");click("multiband.autoGain");click("multiband.ms");settle();
+        require(p.accepted().band[2].detector==Detector::envelope&&p.accepted().band[2].autoMakeup&&p.accepted().midSide,"Env, auto makeup, M/S native ACK");
+        click("multiband.stereo");settle();require(!p.accepted().midSide,"Stereo mode native ACK");
+        click("multiband.trim.link.0");number("multiband.trim.value.0","-3 dB");settle();
+        click("multiband.trim.link.0");number("multiband.trim.value.0","-6 dB");settle();
+        require(!p.accepted().inputLinked&&p.accepted().inputDb==-3.&&p.accepted().inputRightDb==-6.,"independent LR trim ACK");
+        click("multiband.trim.link.0");settle();require(p.accepted().inputLinked&&p.accepted().inputDb==-4.5,"explicit relink");
         // Audition files are generated exclusively OFFLINE by this smoke command.
         // Original four-second musical surrogate, same input and sample timeline;
         // never presented as a recorded-music listening result.

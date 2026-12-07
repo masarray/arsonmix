@@ -165,6 +165,25 @@ int main(){
     auto payload=StateCodec::encode(cleanSettings);Settings restored;
     check(StateCodec::decode(payload.data(),payload.size(),rate,restored)&&restored.band[2].makeupDb==2.5&&!restored.bypass&&!restored.soloMask,"state codec clears audition and host bypass");
     payload[4]=99;check(!StateCodec::decode(payload.data(),payload.size(),rate,restored),"reject unknown state version");
+    // V2 extension preserves legacy bytes and defaults.
+    auto ext=neutral(rate);ext.band[1].detector=Detector::envelope;ext.band[1].autoMakeup=true;ext.midSide=true;ext.inputLinked=false;ext.outputLinked=false;ext.inputRightDb=-6.;ext.outputRightDb=3.;
+    auto exBytes=StateCodec::encode(ext);check(StateCodec::decode(exBytes.data(),exBytes.size(),rate,restored)&&restored==ext,"V2 extended state roundtrip");
+    auto legacy=StateCodec::encode(neutral(rate));legacy[4]=1;
+    check(StateCodec::decode(legacy.data(),StateCodec::legacyBytes,rate,restored)&&restored==neutral(rate),"V1 state migration");
+    auto unlinked=neutral(rate);unlinked.inputLinked=false;unlinked.inputRightDb=-6.;unlinked.outputLinked=false;unlinked.outputRightDb=-6.;
+    auto trims=make(unlinked,rate);std::fill(l.begin(),l.end(),.25f);r=l;trims.process(l.data(),r.data(),n);
+    check(std::abs(r.back()/l.back()-dbGain(-12.))<.001,"independent physical LR input/output trim");
+    auto ms=neutral(rate);ms.midSide=true;auto msCore=make(ms,rate);
+    auto lrCore=make(neutral(rate),rate);for(std::size_t i=0;i<n;++i){l[i]=float(.2*std::sin(i*.07));r[i]=float(.13*std::sin(i*.13));}
+    a=l;b=r;msCore.process(l.data(),r.data(),n);lrCore.process(a.data(),b.data(),n);
+    double err=0.;for(std::size_t i=0;i<n;++i)err=std::max({err,std::abs(double(l[i])-a[i]),std::abs(double(r[i])-b[i])});
+    check(err<1.e-6,"M/S neutral reconstruction");
+    ms.band[0].compressor=Stage{-30.,4.,0.,-18.,5.,100.,true};ms.band[0].stereoLink=0.;ms.band[0].detector=Detector::envelope;
+    auto mid=make(ms,rate);std::fill(l.begin(),l.end(),.25f);r=l;mid.process(l.data(),r.data(),n);
+    check(mid.meter().compressorGr[0][0]<-5.&&mid.meter().compressorGr[0][1]>-.01&&std::abs(l.back()-r.back())<1.e-6,"actual M/S envelope detection");
+    ms.band[0].autoMakeup=true;check(autoMakeupDb(ms.band[0])>0.&&autoMakeupDb(ms.band[0])<=6.,"bounded auto makeup law");
+    auto autoCore=make(ms,rate);std::fill(a.begin(),a.end(),.25f);b=a;autoCore.process(a.data(),b.data(),n);
+    check(std::abs(a.back())>std::abs(l.back())*1.1,"actual auto makeup PCM");
     // Connected transient program surrogate: low bass + decaying mid/high
     // percussion, alternate wet/bypass and dynamics automation on real PCM.
     // Explicitly not a subjective music listening test.
