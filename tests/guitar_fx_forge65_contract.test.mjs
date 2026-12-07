@@ -24,3 +24,15 @@ test("moving hardware has stable projected pointer and fixed independent press b
  assert(editor.includes("processor_.queueProgram(draft_,id,selectedBank_)"));
  for(let i=0;i<=100;i++){const v=i/100,theta=(-135+270*v)*Math.PI/180;assert(Math.hypot(.30*Math.sin(theta),-.045-.30*.98*Math.cos(theta))+.065/2<.5);}
 });
+
+test("FORGE idle redraws only when observed quantized meter, status or accepted power changes",()=>{
+ const e=readFileSync(new URL("../engine/builtin_fx/GuitarRigEditor.h",import.meta.url),"utf8");
+ const tick=e.slice(e.indexOf("void timerCallback() override"),e.indexOf("void loadArt()"));
+ assert(tick.includes("if(in!=meterIn_||out!=meterOut_)"));assert(tick.includes("if(live!=meterLive_)"));
+ assert(tick.includes("if(!forge_.ready()){repaint();return;}"));
+ assert(!tick.trimEnd().endsWith("repaint();\n    }"));
+ assert(e.includes("if(!forge_.ready())loadArt();"));
+ assert(e.includes("lastSerial_=processor_.observedBlockSerial();"));
+ assert(e.includes("hasObservedBlock_&&nowMs_-lastBlockMs_<900"));
+ assert(e.includes("repaintParameter(module);"));
+});
