@@ -35,7 +35,10 @@ assert.match(windowChrome,/!ribbonChromeRequested_ \|\| !browser_\.loaded \|\| !
 assert.match(windowChrome,/setTitleBarHeight\(0\)/);
 assert.doesNotMatch(windowChrome,/setTitleBarButtonsRequired\(0/); // preserve desktop style flags and Alt+F4
 assert.match(windowChrome,/setMinimised\(true\)/);
-assert.match(windowChrome,/setFullScreen\(!isFullScreen\(\)\)/);
+assert.match(windowChrome,/operation=="TOGGLE_MAXIMISE"\)\s*\{\s*toggleMixerMaximise\(\);/);
+const maximise=main.slice(main.indexOf('void toggleMixerMaximise()'),main.indexOf('void publishRibbonWindowState()'));
+assert.match(maximise,/if\(operatorFullscreen_\)\s*\{\s*toggleOperatorFullscreen\(\);[^\n]*\n\s*return;/);
+assert.match(maximise,/setFullScreen\(!isFullScreen\(\)\);\s*refreshVisibleFloatingOwners\(\);/);
 assert.match(windowChrome,/safe->closeButtonPressed\(\)/);
 assert.match(windowChrome,/arMixRibbonWindowState/);
 assert.doesNotMatch(windowChrome,/engine_|quit\(\)/);

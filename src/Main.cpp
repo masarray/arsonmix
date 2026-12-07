@@ -424,6 +424,12 @@ public:
 #if defined(ARMIX_NATIVE_TITANIUM_EQ)
             ||dynamic_cast<armix::builtin_fx::NativeTitaniumEqEditor*>(editor)!=nullptr
 #endif
+#if defined(ARMIX_NATIVE_OPTIC_CANDIDATE)
+            ||dynamic_cast<armix::builtin_fx::OpticV22Editor*>(editor)!=nullptr
+#endif
+#if defined(ARMIX_NATIVE_MULTIBAND_CANDIDATE)
+            ||dynamic_cast<armix::builtin_fx::MultibandV41Editor*>(editor)!=nullptr
+#endif
             ;
         const bool vendor=dynamic_cast<juce::AudioPluginInstance*>(editor->getAudioProcessor())!=nullptr;
         if(editorHasClose) {
@@ -504,6 +510,17 @@ public:
     }
     bool presentationConfirmed() {
         return armix::ui::verifyOwnedFloatingPresentation(*this,mixer_);
+    }
+    void visibilityChanged() override {
+        juce::DocumentWindow::visibilityChanged();
+#if defined(ARMIX_NATIVE_OPTIC_CANDIDATE)
+        if(auto* optic=dynamic_cast<armix::builtin_fx::OpticV22Editor*>(ownedEditor_.get()))
+            optic->setHostVisible(isShowing());
+#endif
+#if defined(ARMIX_NATIVE_MULTIBAND_CANDIDATE)
+        if(auto* multiband=dynamic_cast<armix::builtin_fx::MultibandV41Editor*>(ownedEditor_.get()))
+            multiband->setHostVisible(isShowing());
+#endif
     }
     void closeButtonPressed() override { setVisible (false); }
 private:
@@ -16516,6 +16533,37 @@ private:
                                             current.rackBypassed,current.globalBypassed};
                                     });
                             }
+#if defined(ARMIX_NATIVE_OPTIC_CANDIDATE) || defined(ARMIX_NATIVE_MULTIBAND_CANDIDATE)
+                            // Faceplate power shares the rack's accepted state and exact lease.
+                            const auto bindRackPower=[this,owner,nativeTarget,nativeChannel,lane,slot,token](auto& face) {
+                                face.bindHostPower(
+                                    [this,owner,nativeTarget,nativeChannel,lane,slot,token](bool bypass) {
+                                        const bool applied=nativeTarget?
+                                            engine_.bypassRetainedNativeFx(owner,armix::mixer::ChannelId{nativeChannel},
+                                                static_cast<std::size_t>(slot),token,bypass):
+                                            engine_.bypassRetainedRoutedFx(owner,lane,slot,token,bypass);
+                                        if(applied)emitApprovedNativeSnapshot();
+                                        return applied;
+                                    },
+                                    [this,owner,nativeTarget,nativeChannel,lane,slot,token] {
+                                        const auto power=nativeTarget?
+                                            engine_.retainedNativeFxPower(owner,armix::mixer::ChannelId{nativeChannel},
+                                                static_cast<std::size_t>(slot),token):
+                                            engine_.retainedRoutedFxPower(owner,lane,slot,token);
+                                        if(!power.valid)return -1;
+                                        if(power.globalBypassed||power.rackBypassed)return 2;
+                                        return power.slotBypassed?1:0;
+                                    });
+                            };
+#if defined(ARMIX_NATIVE_OPTIC_CANDIDATE)
+                            if(auto* optic=dynamic_cast<armix::builtin_fx::OpticV22Editor*>(editor))
+                                bindRackPower(*optic);
+#endif
+#if defined(ARMIX_NATIVE_MULTIBAND_CANDIDATE)
+                            if(auto* multiband=dynamic_cast<armix::builtin_fx::MultibandV41Editor*>(editor))
+                                bindRackPower(*multiband);
+#endif
+#endif
                             if(auto* guitar=dynamic_cast<armix::builtin_fx::GuitarRigEditor*>(editor)) {
                                 auto held=owner;
                                 guitar->bindHostBypassReadback([this,held,nativeTarget,nativeChannel,lane,slot,token] {

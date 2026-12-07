@@ -1,0 +1,317 @@
+{
+  "figma": "https://www.figma.com/design/qL58SRI8xLHzdL5TS42giJ?node-id=3-210",
+  "frame": {
+    "id": "3:210",
+    "width": 900,
+    "height": 590
+  },
+  "method": "Original layer SVG_STRING and lossless PNG exportAsync at SCALE=1; no full-frame screenshot; dynamic rings use original 94px radius and 270 degree geometry.",
+  "assets": [
+    {
+      "name": "lens",
+      "node": "3:197",
+      "svgBlob": "a024ce8d4e2b9342d8002216506a57052e9f8b56",
+      "pngBlob": "64ecc3f43e9370f709aa5e7854caa9e89018da63",
+      "bytes": 46219,
+      "width": 196,
+      "height": 201
+    },
+    {
+      "name": "well",
+      "node": "3:251",
+      "svgBlob": "4096950df7e1ba61d0abfe23ab9e9336611a2623",
+      "pngBlob": "ae6e0fa4d158565a16b941ea50ebe8649593d0ff",
+      "bytes": 38810,
+      "width": 226,
+      "height": 226
+    },
+    {
+      "name": "trim_rim",
+      "node": "3:356",
+      "svgBlob": "bb9f4fd8768a50365880bcf5008ee5fb37b72b1a",
+      "pngBlob": "9628ac1338f0fbf90cdd47078ced38a838e4823a",
+      "bytes": 4207,
+      "width": 54,
+      "height": 54
+    },
+    {
+      "name": "trim_face",
+      "node": "3:357",
+      "svgBlob": "b69ccc6e9af2f499290fffc7b2220203b520bfa9",
+      "pngBlob": "3e525a19184352d941c63dd545c7683691bcacf2",
+      "bytes": 2381,
+      "width": 38,
+      "height": 38
+    },
+    {
+      "name": "power_led",
+      "node": "3:228",
+      "svgBlob": "7a148b0b3b5f6419176c1eacc219deba4d30719a",
+      "pngBlob": "4d79a15a858ca7cb785b76944f8065faeb40f8d0",
+      "bytes": 966,
+      "width": 20,
+      "height": 20
+    },
+    {
+      "name": "signal_led",
+      "node": "3:244",
+      "svgBlob": "c76bd246f8dbe2ca6107cf98750227c4462ac6a9",
+      "pngBlob": "4d72966dfe5f777b0e9afe55b62982c675b0b2e7",
+      "bytes": 680,
+      "width": 16,
+      "height": 16
+    },
+    {
+      "name": "led_character",
+      "node": "3:250",
+      "svgBlob": "2cee2af2563d5363df81c6b423f00bf09f5765c8",
+      "pngBlob": "eebfe76461d345b4e21d2c5c0135ad194a5776bd",
+      "bytes": 963,
+      "width": 21,
+      "height": 21
+    },
+    {
+      "name": "led_effect",
+      "node": "3:271",
+      "svgBlob": "170ecf4b2b6f4fb5bddecc74b59c4cb01c1b6846",
+      "pngBlob": "893b29f155c25ec470a28303c377910fb8534ad1",
+      "bytes": 1010,
+      "width": 21,
+      "height": 21
+    },
+    {
+      "name": "led_space",
+      "node": "3:292",
+      "svgBlob": "967792fc987b9178d07b874ac5341233ca598bd7",
+      "pngBlob": "73b7bb9b49409e9fa8174553a8a5d52b0c0fb9c4",
+      "bytes": 979,
+      "width": 21,
+      "height": 21
+    },
+    {
+      "name": "signal_ambient",
+      "node": "11:244",
+      "svgBlob": "7fc10feba27ff821a44e3769ebcb38680b4187e7",
+      "pngBlob": "7255c3915826dbbc3dbcf256f56bec7c97018656",
+      "bytes": 48188,
+      "width": 490,
+      "height": 108
+    },
+    {
+      "name": "signal_bloom",
+      "node": "11:247",
+      "svgBlob": "05647187fed3a12693f39e730c20a13d0b2906d5",
+      "pngBlob": "94272af8d502d8ed670d09f528c96767fd064efe",
+      "bytes": 28630,
+      "width": 490,
+      "height": 108
+    },
+    {
+      "name": "signal_core",
+      "node": "11:250",
+      "svgBlob": "8118f3c73beb4f404abf15d510a9cc4aa6f89f3e",
+      "pngBlob": "4bc918107ce5e220f490b93f8448f15294d4fd26",
+      "bytes": 13879,
+      "width": 490,
+      "height": 108
+    },
+    {
+      "name": "shell",
+      "node": "3:211",
+      "svgBlob": "1fe4125aa41e5f8c0e90e5d7bae23eac3dec1a2d",
+      "pngBlob": "84c4c72932852256951e0194823d18db0ef9d885",
+      "bytes": 113434,
+      "width": 894,
+      "height": 584
+    },
+    {
+      "name": "chassis",
+      "node": "3:212",
+      "svgBlob": "9ea73e95ef63842b6c9284c8f829c6c452a07dcf",
+      "pngBlob": "25a7acdf5688d1d6bd01a0ad6f2800fce2d5d3a1",
+      "bytes": 113920,
+      "width": 888,
+      "height": 578
+    },
+    {
+      "name": "preset_glass",
+      "node": "3:215",
+      "svgBlob": "cb39162277dd0dde4474def4e81483089294c543",
+      "pngBlob": "57593dd3edd59c4a2b7d76fbbaa797743059b61b",
+      "bytes": 9032,
+      "width": 314,
+      "height": 36
+    },
+    {
+      "name": "power_key",
+      "node": "3:227",
+      "svgBlob": "6b2597e855b1553b16e05cdf22d0b7787fa42460",
+      "pngBlob": "7368018e25e6c61ee1b0f5f9b9716b878bb7ce77",
+      "bytes": 3448,
+      "width": 58,
+      "height": 44
+    },
+    {
+      "name": "selector",
+      "node": "3:312",
+      "svgBlob": "f7ec3daad76defd4eee46f8ca50650478caef8f2",
+      "pngBlob": "ab8298be222ba8310e8e17dd3902a2bfc61762b6",
+      "bytes": 7778,
+      "width": 238,
+      "height": 33
+    },
+    {
+      "name": "display_glass",
+      "node": "3:231",
+      "svgBlob": "af816a4b4852d34184bebaefdb68a6b2efbb1483",
+      "pngBlob": "9b9a8b7604017720e9de917d480de84e5cba5ef0",
+      "bytes": 21837,
+      "width": 848,
+      "height": 113
+    },
+    {
+      "name": "reflection",
+      "node": "3:232",
+      "svgBlob": "3a300296b8d9f843241918683899b36323e93528",
+      "pngBlob": "a0948e26939b11a28cf1832798758777b9217a73",
+      "bytes": 11581,
+      "width": 842,
+      "height": 47
+    },
+    {
+      "name": "lower_deck",
+      "node": "3:329",
+      "svgBlob": "ea43886f6cd4d81b1392d270969418ee94ab8363",
+      "pngBlob": "82edef6ebcfdd22b4c206ea4fa406777210acac6",
+      "bytes": 15925,
+      "width": 858,
+      "height": 66
+    },
+    {
+      "name": "key_housing",
+      "node": "3:207",
+      "svgBlob": "22961ba87631d92c8f19e2173d9685976bc8f041",
+      "pngBlob": "067188c33250e31cc33710a2300b54b1de65716c",
+      "bytes": 4604,
+      "width": 110,
+      "height": 44
+    },
+    {
+      "name": "key_top",
+      "node": "3:208",
+      "svgBlob": "4f0a9102fbddbf88ce66bc5a37056df8eb25a140",
+      "pngBlob": "bc821632daabf21d73efae1f7c4f2409915b63d1",
+      "bytes": 2923,
+      "width": 96,
+      "height": 29
+    },
+    {
+      "name": "quick_key",
+      "node": "4:249",
+      "svgBlob": "9d2501be037f45b57394f5bc7367ab83754605c4",
+      "pngBlob": "dd6b560d69acfa22ec2bd79c4f4647d384f617be",
+      "bytes": 2865,
+      "width": 68,
+      "height": 34
+    },
+    {
+      "name": "utility_key",
+      "node": "4:252",
+      "svgBlob": "2d4dca73a1900f95fcb400340fe1f2026801eca6",
+      "pngBlob": "adcf6db3335610172cc83c11791f912c2524a461",
+      "bytes": 2827,
+      "width": 54,
+      "height": 40
+    },
+    {
+      "name": "display_bevel",
+      "node": "3:230",
+      "svgBlob": "9dee1e6c7a9ff4ad7c02e23672e878efa65d14e5",
+      "pngBlob": "d7839f8fa3f1408fc1ab28633f642d05459b6866",
+      "bytes": 34573,
+      "width": 872,
+      "height": 137
+    },
+    {
+      "name": "ring_character",
+      "node": "3:252",
+      "svgBlob": "471d570d57ff33bcc7455aa27da2a33492254add",
+      "pngBlob": null,
+      "bytes": 0,
+      "width": 210,
+      "height": 210
+    },
+    {
+      "name": "ring_effect",
+      "node": "3:273",
+      "svgBlob": "16c2a3b762760fd4663e5d5a541f7ab9864397aa",
+      "pngBlob": null,
+      "bytes": 0,
+      "width": 210,
+      "height": 210
+    },
+    {
+      "name": "ring_space",
+      "node": "3:294",
+      "svgBlob": "90e30ec504c5af1e9e618b3936d58725423920cb",
+      "pngBlob": null,
+      "bytes": 0,
+      "width": 210,
+      "height": 210
+    },
+    {
+      "name": "popup_bezel",
+      "node": "16:571",
+      "svgBlob": "ba92942893418c9eb9b19665494980871e92b117",
+      "pngBlob": "6f63353008707780cbed686491776df8f527b7a0",
+      "bytes": 42637,
+      "width": 246,
+      "height": 274
+    },
+    {
+      "name": "popup_glass",
+      "node": "16:572",
+      "svgBlob": "01f40d191420230a39cba20542df71c40f15c5db",
+      "pngBlob": "6cb447dd08cdd4157b035b3cf758e90fd1e1123c",
+      "bytes": 38188,
+      "width": 240,
+      "height": 268
+    },
+    {
+      "name": "popup_lamp_off",
+      "node": "16:576",
+      "svgBlob": "5c9c9811a8b44ca1bce2e605bf5ee338639d099a",
+      "pngBlob": "63ca1f655049e7beb014c9f43ed8d4d612381268",
+      "bytes": 238,
+      "width": 6,
+      "height": 6
+    },
+    {
+      "name": "popup_lamp_character",
+      "node": "16:584",
+      "svgBlob": "2092d1d4608e914f92c08202974315a32f3ee8fd",
+      "pngBlob": "7b9a71ddbbe062eea0efd3e73c0aa745a5feb43e",
+      "bytes": 589,
+      "width": 14,
+      "height": 14
+    },
+    {
+      "name": "popup_lamp_effect",
+      "node": "16:728",
+      "svgBlob": "7333b4cf05dff75fafa4e870c154ec0859c70ae5",
+      "pngBlob": "0b926c18f6b5de07e05a148ac33cc5d0387b9c3e",
+      "bytes": 606,
+      "width": 14,
+      "height": 14
+    },
+    {
+      "name": "popup_lamp_space",
+      "node": "16:880",
+      "svgBlob": "68a42a0d9a9598e22177b2b2e894455a174660ce",
+      "pngBlob": "e35e9a5e61ade86f6f2c52e7a43f654092fe910c",
+      "bytes": 600,
+      "width": 14,
+      "height": 14
+    }
+  ]
+}

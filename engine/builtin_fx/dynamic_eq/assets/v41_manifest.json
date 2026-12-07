@@ -1,0 +1,376 @@
+{
+  "figma": "HtEE6Edep5cNWgLeH75et6",
+  "main": "78:247",
+  "details": "78:584",
+  "interaction": "95:11",
+  "references": "96:10",
+  "png": [
+    {
+      "name": "shell.png",
+      "id": "78:562",
+      "scale": 1
+    },
+    {
+      "name": "header.png",
+      "id": "78:565",
+      "scale": 1
+    },
+    {
+      "name": "footer.png",
+      "id": "78:571",
+      "scale": 1
+    },
+    {
+      "name": "advanced.png",
+      "id": "78:991",
+      "scale": 1
+    },
+    {
+      "name": "rotary_cap.png",
+      "id": "78:574",
+      "scale": 4
+    }
+  ],
+  "svg": [
+    {
+      "id": "95:16",
+      "name": "v41_rotary_idle.svg",
+      "bytes": 1172
+    },
+    {
+      "id": "95:22",
+      "name": "v41_rotary_hover.svg",
+      "bytes": 1645
+    },
+    {
+      "id": "95:29",
+      "name": "v41_rotary_drag.svg",
+      "bytes": 1643
+    },
+    {
+      "id": "95:36",
+      "name": "v41_rotary_disabled.svg",
+      "bytes": 1195
+    },
+    {
+      "id": "95:42",
+      "name": "v41_rotary_reset.svg",
+      "bytes": 1335
+    },
+    {
+      "id": "95:49",
+      "name": "v41_rotary_pointer.svg",
+      "bytes": 353
+    },
+    {
+      "id": "95:53",
+      "name": "v41_rotary_track.svg",
+      "bytes": 720
+    },
+    {
+      "id": "95:57",
+      "name": "v41_rotary_value_arc.svg",
+      "bytes": 543
+    },
+    {
+      "id": "95:63",
+      "name": "v41_band_idle.svg",
+      "bytes": 1436
+    },
+    {
+      "id": "95:69",
+      "name": "v41_band_hover.svg",
+      "bytes": 1436
+    },
+    {
+      "id": "95:75",
+      "name": "v41_band_selected.svg",
+      "bytes": 1422
+    },
+    {
+      "id": "95:81",
+      "name": "v41_band_drag.svg",
+      "bytes": 1408
+    },
+    {
+      "id": "95:87",
+      "name": "v41_band_bypassed.svg",
+      "bytes": 1467
+    },
+    {
+      "id": "95:93",
+      "name": "v41_band_solo.svg",
+      "bytes": 1422
+    },
+    {
+      "id": "95:99",
+      "name": "v41_band_keyboard.svg",
+      "bytes": 2806
+    },
+    {
+      "id": "95:108",
+      "name": "v41_button_idle.svg",
+      "bytes": 921
+    },
+    {
+      "id": "95:113",
+      "name": "v41_button_hover.svg",
+      "bytes": 921
+    },
+    {
+      "id": "95:118",
+      "name": "v41_button_pressed.svg",
+      "bytes": 794
+    },
+    {
+      "id": "95:122",
+      "name": "v41_button_active.svg",
+      "bytes": 921
+    },
+    {
+      "id": "95:127",
+      "name": "v41_button_bypassed.svg",
+      "bytes": 921
+    },
+    {
+      "id": "95:132",
+      "name": "v41_button_disabled.svg",
+      "bytes": 942
+    },
+    {
+      "id": "95:137",
+      "name": "v41_button_focus.svg",
+      "bytes": 921
+    },
+    {
+      "id": "95:142",
+      "name": "v41_button_learn.svg",
+      "bytes": 921
+    },
+    {
+      "id": "95:149",
+      "name": "v41_selector_idle.svg",
+      "bytes": 921
+    },
+    {
+      "id": "95:154",
+      "name": "v41_selector_hover.svg",
+      "bytes": 921
+    },
+    {
+      "id": "95:159",
+      "name": "v41_selector_open.svg",
+      "bytes": 921
+    },
+    {
+      "id": "95:164",
+      "name": "v41_selector_disabled.svg",
+      "bytes": 942
+    },
+    {
+      "id": "95:169",
+      "name": "v41_menu_surface.svg",
+      "bytes": 608
+    },
+    {
+      "id": "95:173",
+      "name": "v41_menu_row_hover.svg",
+      "bytes": 570
+    },
+    {
+      "id": "95:177",
+      "name": "v41_menu_row_selected.svg",
+      "bytes": 608
+    },
+    {
+      "id": "95:181",
+      "name": "v41_numeric_edit.svg",
+      "bytes": 598
+    },
+    {
+      "id": "95:185",
+      "name": "v41_numeric_invalid.svg",
+      "bytes": 577
+    },
+    {
+      "id": "95:191",
+      "name": "v41_range_handle_idle.svg",
+      "bytes": 398
+    },
+    {
+      "id": "95:196",
+      "name": "v41_range_handle_drag.svg",
+      "bytes": 548
+    },
+    {
+      "id": "95:202",
+      "name": "v41_reduction_track.svg",
+      "bytes": 539
+    },
+    {
+      "id": "95:206",
+      "name": "v41_reduction_fill.svg",
+      "bytes": 539
+    },
+    {
+      "id": "95:210",
+      "name": "v41_meter_green.svg",
+      "bytes": 558
+    },
+    {
+      "id": "95:214",
+      "name": "v41_meter_amber.svg",
+      "bytes": 558
+    },
+    {
+      "id": "95:218",
+      "name": "v41_meter_red.svg",
+      "bytes": 558
+    },
+    {
+      "id": "95:222",
+      "name": "v41_meter_peak_hold.svg",
+      "bytes": 531
+    },
+    {
+      "id": "95:226",
+      "name": "v41_meter_clip_latch.svg",
+      "bytes": 596
+    },
+    {
+      "id": "95:232",
+      "name": "v41_graph_crosshair.svg",
+      "bytes": 503
+    },
+    {
+      "id": "95:236",
+      "name": "v41_graph_add_preview.svg",
+      "bytes": 1646
+    },
+    {
+      "id": "95:241",
+      "name": "v41_graph_marquee.svg",
+      "bytes": 622
+    },
+    {
+      "id": "95:245",
+      "name": "v41_graph_solo_band.svg",
+      "bytes": 717
+    },
+    {
+      "id": "95:249",
+      "name": "v41_tooltip_surface.svg",
+      "bytes": 609
+    },
+    {
+      "id": "95:253",
+      "name": "v41_focus_outline.svg",
+      "bytes": 561
+    },
+    {
+      "id": "96:13",
+      "name": "v41_graph_grid_exact.svg",
+      "bytes": 1077
+    },
+    {
+      "id": "96:19",
+      "name": "v41_spectrum_pre_reference.svg",
+      "bytes": 13503
+    },
+    {
+      "id": "96:23",
+      "name": "v41_spectrum_post_reference.svg",
+      "bytes": 13663
+    },
+    {
+      "id": "96:27",
+      "name": "v41_eq_static_curve_reference.svg",
+      "bytes": 20088
+    },
+    {
+      "id": "96:30",
+      "name": "v41_eq_live_curve_reference.svg",
+      "bytes": 20648
+    },
+    {
+      "id": "96:35",
+      "name": "v41_band_color_01_exact.svg",
+      "bytes": 1368
+    },
+    {
+      "id": "96:40",
+      "name": "v41_band_color_02_exact.svg",
+      "bytes": 1368
+    },
+    {
+      "id": "96:45",
+      "name": "v41_band_color_03_exact.svg",
+      "bytes": 1368
+    },
+    {
+      "id": "96:50",
+      "name": "v41_band_color_04_selected_exact.svg",
+      "bytes": 1380
+    },
+    {
+      "id": "96:55",
+      "name": "v41_band_color_05_exact.svg",
+      "bytes": 1368
+    },
+    {
+      "id": "96:60",
+      "name": "v41_band_color_06_exact.svg",
+      "bytes": 1368
+    },
+    {
+      "id": "96:65",
+      "name": "v41_rotary_freq_reference.svg",
+      "bytes": 1338
+    },
+    {
+      "id": "96:69",
+      "name": "v41_rotary_gain_reference.svg",
+      "bytes": 1218
+    },
+    {
+      "id": "96:73",
+      "name": "v41_rotary_q_reference.svg",
+      "bytes": 1338
+    },
+    {
+      "id": "96:77",
+      "name": "v41_rotary_range_reference.svg",
+      "bytes": 1237
+    },
+    {
+      "id": "96:81",
+      "name": "v41_rotary_threshold_reference.svg",
+      "bytes": 1337
+    },
+    {
+      "id": "96:85",
+      "name": "v41_power_glyph_exact.svg",
+      "bytes": 607
+    },
+    {
+      "id": "96:88",
+      "name": "v41_bell_glyph_exact.svg",
+      "bytes": 326
+    },
+    {
+      "id": "96:91",
+      "name": "v41_details_chevron_exact.svg",
+      "bytes": 183
+    },
+    {
+      "id": "96:94",
+      "name": "v41_meter_lit_cells_reference.svg",
+      "bytes": 1163
+    },
+    {
+      "id": "96:97",
+      "name": "v41_meter_shading_reference.svg",
+      "bytes": 978
+    }
+  ]
+}
