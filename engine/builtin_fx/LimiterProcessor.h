@@ -155,6 +155,9 @@ public:
     bool timedOut() const noexcept{return timedOut_;}
     bool rejected() const noexcept{return rejected_;}
     bool published() const noexcept{return published_;}
+    void settleDetachedStateStep() override {
+        serviceControl();consumeRealtimeEdits();serviceControl();
+    }
     void serviceControl(){
         Receipt r;
         if(receipts_.pop(r)&&r.id==inFlight_){

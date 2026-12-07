@@ -177,6 +177,12 @@ public:
     }
     // CONTROL-only. Editor timers and Show capture share one reducer.
     // A pending GUI edit is not accepted until callback completion.
+    void settleDetachedStateStep() override {
+        // No PCM remains to crossfade. Preserve the admitted program, not a
+        // stale transition, and settle one queued program without rendering.
+        fadeLeft_=0;serviceCompletions();consumeRealtimeEdits();
+        fadeLeft_=0;serviceCompletions();
+    }
     void serviceCompletions() noexcept {
         Completion next{};
         for(int i=0;i<4&&completed_.pop(next);++i) {

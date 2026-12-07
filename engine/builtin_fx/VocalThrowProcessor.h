@@ -98,7 +98,12 @@ public:
         if(!requested)captureInvalidated_=false;
         bypassed_=requested;
     }
-    void consumeRealtimeEdits() noexcept override {
+    void consumeRealtimeEdits() noexcept override {consumeEdits(false);}
+    void settleDetachedStateStep() override {
+        Completion completion{};(void)pollCompletion(completion);
+        consumeEdits(true);(void)pollCompletion(completion);
+    }
+    void consumeEdits(bool detached) noexcept {
         if(!ready_)return;
         // One bounded attempt, never spin in ASIO. The native PCM callback
         // is the ONLY owner of a valid block sample clock. A stale epoch,
@@ -138,7 +143,7 @@ public:
         for(const auto& cancelled:cancelledIds_)
             expired=expired ||
                 cancelled.load(std::memory_order_acquire)==e.id;
-        const bool blockedTrigger=e.kind==CommandKind::trigger && bypassed_;
+        const bool blockedTrigger=e.kind==CommandKind::trigger && (bypassed_||detached);
         // Settings are remembered while OFF; performance cues are not
         // scheduled into a stopped capture clock or revived on rack ON.
         const bool applied=(!e.fence?!expired:e.fence->load(std::memory_order_acquire)==e.generation)&&!blockedTrigger &&
