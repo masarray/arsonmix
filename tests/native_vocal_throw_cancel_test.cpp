@@ -237,7 +237,17 @@ static void testHitNeverRestoresAnOpenSend() {
     check(!p.observedHitActive()&&!p.observedTailActive());
 }
 
+static void testDetachedSettingsNeverReplayHit(){
+    VocalThrowProcessor p;p.prepareToPlay(48000.,128);p.sealForRealtime();
+    auto settings=p.acceptedSettings();settings.bpm=151.f;
+    check(p.queueTrigger(701));check(p.queueSettings(settings,702));
+    for(int i=0;i<8&&!p.stateSnapshotQuiescent();++i)p.settleDetachedStateStep();
+    check(p.stateSnapshotQuiescent()&&p.acceptedSettings().bpm==151.f);
+    juce::AudioBuffer<float> b(2,128);juce::MidiBuffer midi;render(p,b,midi,.6f);
+    check(!p.observedHitActive()&&!p.observedTailActive());
+}
 int main(){
+    testDetachedSettingsNeverReplayHit();
     testHitNeverRestoresAnOpenSend();
     testBypassNeverReplaysOldVocalCue();
     testAudioAppliedStateSurvivesDeviceRestart();
