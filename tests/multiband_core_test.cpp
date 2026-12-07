@@ -184,6 +184,20 @@ int main(){
     ms.band[0].autoMakeup=true;check(autoMakeupDb(ms.band[0])>0.&&autoMakeupDb(ms.band[0])<=6.,"bounded auto makeup law");
     auto autoCore=make(ms,rate);std::fill(a.begin(),a.end(),.25f);b=a;autoCore.process(a.data(),b.data(),n);
     check(std::abs(a.back())>std::abs(l.back())*1.1,"actual auto makeup PCM");
+    auto grouped=neutral(rate);grouped.splitMask=0;auto merged=make(grouped,rate);auto separate=make(neutral(rate),rate);
+    for(std::size_t i=0;i<n;++i){l[i]=float(.2*std::sin(i*.07));r[i]=float(.13*std::sin(i*.13));}a=l;b=r;merged.process(l.data(),r.data(),n);separate.process(a.data(),b.data(),n);
+    check(l==a&&r==b,"single group phase-matched neutral reconstruction");
+    grouped.band[0].compressor=Stage{-30.,4.,0.,-18.,5.,100.,true};check(Core::prepareSettings(grouped,rate,2,p)&&merged.apply(p),"merged root compression");
+    for(std::size_t i=0;i<n;++i)l[i]=r[i]=float(.3*std::sin(2.*pi*5000.*i/rate));
+    merged.process(l.data(),r.data(),n);
+    check(merged.meter().compressorGr[0][0]<-5.&&merged.meter().compressorGr[3][0]==0.,"one detector acts on merged high-frequency slice");
+    grouped.splitMask=7;check(Core::prepareSettings(grouped,rate,3,p)&&merged.apply(p),"restore boundaries");
+    for(std::size_t i=0;i<n;++i)l[i]=r[i]=float(.3*std::sin(2.*pi*5000.*i/rate));
+    merged.process(l.data(),r.data(),n);
+    check(merged.meter().activeSplitMask==7&&merged.meter().topologyWet==1.&&merged.meter().compressorGr[0][0]>-.1,"settled split restores independent detector");
+    double jump=0.;for(std::size_t i=1;i<n;++i)jump=std::max(jump,std::abs(double(l[i])-l[i-1]));
+    check(jump<.4,"bounded topology transition");
+    grouped.splitMask=0;grouped.soloMask=2;check(!Core::prepareSettings(grouped,rate,4,p),"inactive solo identity rejected");
     // Connected transient program surrogate: low bass + decaying mid/high
     // percussion, alternate wet/bypass and dynamics automation on real PCM.
     // Explicitly not a subjective music listening test.

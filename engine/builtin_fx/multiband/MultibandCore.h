@@ -30,9 +30,15 @@ struct Settings {
     bool bypass=false;
     bool midSide=false,inputLinked=true,outputLinked=true;
     double inputRightDb=0.,outputRightDb=0.;
+    std::uint8_t splitMask=7; // adjacent boundary bits; four fixed phase-matched analysis slices
     std::uint8_t soloMask=0; // explicit transient program audition; never persisted
     bool operator==(const Settings&) const = default;
 };
+inline constexpr std::uint8_t rootMask(std::uint8_t mask) noexcept {return std::uint8_t(1u|(mask<<1));}
+inline constexpr bool activeBand(std::uint8_t mask,std::size_t i) noexcept {return i<bands&&(rootMask(mask)&(1u<<i));}
+inline constexpr std::size_t bandRoot(std::uint8_t mask,std::size_t i) noexcept {while(i&&!activeBand(mask,i))--i;return i;}
+inline constexpr std::size_t bandEnd(std::uint8_t mask,std::size_t i) noexcept {while(i+1<bands&&!activeBand(mask,i+1))++i;return i;}
+inline constexpr unsigned bandCount(std::uint8_t mask) noexcept {return 1u+unsigned((mask&1u)!=0)+unsigned((mask&2u)!=0)+unsigned((mask&4u)!=0);}
 struct Meter {
     std::array<double,2> inputPeak{},outputPeak{},inputPower{},outputPower{};
     std::uint64_t frames=0;
@@ -42,6 +48,8 @@ struct Meter {
     double rate=0.,fxWet=1.,fxMix=1.;
     std::array<double,bands> bandWet{};
     bool bypass=false;
+    std::uint8_t activeSplitMask=7;
+    double topologyWet=1.;
 };
 inline double dbGain(double db) noexcept {return std::pow(10.,db*.05);}
 inline double levelDb(double x) noexcept {return 20.*std::log10(std::max(x,1.e-12));}
@@ -160,7 +168,7 @@ public:
     static constexpr unsigned addedLatencySamples=0;
     static bool prepareSettings(const Settings& s,double rate,std::uint64_t revision,Prepared& out) noexcept {
         using detail::in;
-        if(!in(rate,8000.,384000.)||!in(s.inputDb,-24.,24.)||!in(s.outputDb,-24.,24.)||!in(s.inputRightDb,-24.,24.)||!in(s.outputRightDb,-24.,24.)||!in(s.mix,0.,1.)||s.soloMask>15u||!revision)return false;
+        if(!in(rate,8000.,384000.)||!in(s.inputDb,-24.,24.)||!in(s.outputDb,-24.,24.)||!in(s.inputRightDb,-24.,24.)||!in(s.outputRightDb,-24.,24.)||!in(s.mix,0.,1.)||s.splitMask>7u||(s.soloMask&~rootMask(s.splitMask))!=0||!revision)return false;
         Prepared p;p.settings_=s;p.rate_=rate;p.revision_=revision;
         p.quantum_=std::clamp(static_cast<unsigned>(rate/12000.),1u,16u);
         p.ramp_=std::max(1u,static_cast<unsigned>(rate*.015));
@@ -205,12 +213,13 @@ public:
         }
         input_.reset(p.input_);output_.reset(p.output_);inputRight_.reset(p.inputRight_);outputRight_.reset(p.outputRight_);mix_.reset(p.settings_.mix);
         basis_.reset(p.settings_.midSide?pi*.25:0.);
-        bypassWet_.reset(p.settings_.bypass?0.:1.);
+        bypassWet_.reset(p.settings_.bypass?0.:1.);activeMask_=p.settings_.splitMask;topologyWet_.reset(1.);meter_.activeSplitMask=activeMask_;
         return true;
     }
     bool apply(const Prepared& p) noexcept {
         if(!ready_||p.rate_!=p_.rate_||p.revision_<=p_.revision_)return false;
         p_=p;
+        topologyWet_.aim(activeMask_==p.settings_.splitMask?1.:0.,p.ramp_);
         for(std::size_t i=0;i<3;++i)freq_[i].aim(p.g_[i],2u*p.ramp_);
         for(std::size_t i=0;i<bands;++i){
             bandWet_[i].aim(p.settings_.band[i].bypass?0.:p.settings_.band[i].mix,p.ramp_);
@@ -237,17 +246,33 @@ public:
         for(std::size_t sample=0;sample<n;++sample){
             const std::array<double,2> raw{detail::clean(l[sample]),detail::clean(r[sample])};
             const double in=input_.next(),out=output_.next(),inR=inputRight_.next(),outR=outputRight_.next(),mix=mix_.next(),wet=detail::smooth(bypassWet_.next());
+            const double topology=detail::smooth(topologyWet_.next());
+            if(topologyWet_.v==0.&&activeMask_!=p_.settings_.splitMask){
+                const auto previous=activeMask_;activeMask_=p_.settings_.splitMask;
+                for(std::size_t b=0;b<bands;++b)if(activeBand(activeMask_,b)&&(!activeBand(previous,b)||bandEnd(previous,b)!=bandEnd(activeMask_,b))){
+                    for(auto& channel:dynamics_[b])for(auto& stage:channel)stage.reset();
+                    meter_.maxCompressorGr[b]={};
+                }
+                topologyWet_.aim(1.,p_.ramp_);
+            }
             const double angle=basis_.next();const bool rotated=angle!=0.;
             const double cs=angle==0.?1.:angle==pi*.25?1./k:std::cos(angle),sn=angle==0.?0.:angle==pi*.25?1./k:std::sin(angle);
             for(std::size_t i=0;i<3;++i)if(freq_[i].left)coeff_[i].set(freq_[i].next());
             std::array<std::array<double,bands>,2> x{};
-            std::array<double,2> phase{},sum{},pre{},postTap{};
+            std::array<double,2> phase{},sum{},pre{},postTap{},fullPhase{};
             for(std::size_t c=0;c<2;++c){
                 const double v=raw[c]*(c?inR:in);x[c]=trees_[c].run(v,coeff_);
                 pre[c]=(hostDry||wet==0.)?raw[c]:v;
                 meter_.inputPeak[c]=std::max(meter_.inputPeak[c],std::abs(pre[c]));
                 meter_.inputPower[c]+=pre[c]*pre[c];
                 meter_.inputClip[c]=meter_.inputClip[c]||std::abs(pre[c])>=1.;
+            }
+            // Merge neighboring LR4 slices before detection and processing, so
+            // a merged group has one genuine detector and gain law, not bypassed bands.
+            // Keep all filter histories warm and the exact phase reference available.
+            if(topology!=1.)for(std::size_t ch=0;ch<2;++ch)for(double sample:x[ch])fullPhase[ch]+=sample;
+            if(activeMask_!=7)for(std::size_t b=1;b<bands;++b)if(!activeBand(activeMask_,b)){
+                const auto root=bandRoot(activeMask_,b);for(auto& channel:x){channel[root]+=channel[b];channel[b]=0.;}
             }
             // Rotate phase-aligned band samples, not filter histories. Inverse
             // rotation after dynamics preserves the physical L/R output basis.
@@ -257,6 +282,7 @@ public:
                 const auto& s=p_.settings_.band[b];
                 const double bw=bandWet_[b].next(),mk=makeup_[b].next(),audition=detail::smooth(audition_[b].next());
                 const double cw=detail::smooth(stageWet_[b][0].next()),lw=detail::smooth(stageWet_[b][1].next());
+                if(!activeBand(activeMask_,b))continue;
                 auto& d=dynamics_[b];std::array<double,2> post{};
                 for(std::size_t c=0;c<2;++c){
                     phase[c]+=audition*x[c][b];
@@ -272,7 +298,7 @@ public:
                 for(std::size_t c=0;c<2;++c){
                     const double y=post[c]*(1.+lw*(d[c][1].gain.next()-1.));
                     sum[c]+=audition*(x[c][b]+bw*(y-x[c][b]));
-                    if(!hostDry&&wet>0.&&mix>0.&&bw>0.&&audition>0.)
+                    if(!hostDry&&wet>0.&&mix>0.&&topology>0.&&bw>0.&&audition>0.)
                         minimumGain[b][c]=std::min(minimumGain[b][c],1.+cw*(d[c][0].gain.v-1.));
                 }
             }
@@ -280,7 +306,8 @@ public:
             if(rotated){const auto ph=phase,su=sum;phase={cs*ph[0]-sn*ph[1],sn*ph[0]+cs*ph[1]};sum={cs*su[0]-sn*su[1],sn*su[0]+cs*su[1]};}
             for(std::size_t c=0;c<2;++c){
                 // FX mix is phase-matched; fully bypassed output is original PCM.
-                const double processed=(phase[c]+mix*(sum[c]-phase[c]))*(c?outR:out);
+                const double reference=topology==1.?phase[c]:fullPhase[c]+topology*(phase[c]-fullPhase[c]);
+                const double processed=(reference+mix*topology*(sum[c]-phase[c]))*(c?outR:out);
                 const double y=detail::clean(raw[c]+wet*(processed-raw[c]));
                 postTap[c]=hostDry?raw[c]:y;
                 meter_.outputPeak[c]=std::max(meter_.outputPeak[c],std::abs(postTap[c]));
@@ -291,14 +318,14 @@ public:
             if(spectrum)spectrum->observe(pre,postTap);
         }
         for(std::size_t b=0;b<bands;++b)for(std::size_t c=0;c<2;++c){
-            const bool audible=!hostDry&&bypassWet_.v>0.&&mix_.v>0.&&bandWet_[b].v>0.&&audition_[b].v>0.;
+            const bool audible=activeBand(activeMask_,b)&&!hostDry&&bypassWet_.v>0.&&mix_.v>0.&&topologyWet_.v>0.&&bandWet_[b].v>0.&&audition_[b].v>0.;
             meter_.compressorGr[b][c]=audible?levelDb(1.+detail::smooth(stageWet_[b][0].v)*(dynamics_[b][c][0].gain.v-1.)):0.;
             meter_.limiterGr[b][c]=audible?levelDb(1.+detail::smooth(stageWet_[b][1].v)*(dynamics_[b][c][1].gain.v-1.)):0.;
             meter_.maxCompressorGr[b][c]=std::min(meter_.maxCompressorGr[b][c],levelDb(minimumGain[b][c]));
         }
         meter_.revision=p_.revision_;meter_.samplePosition+=n;meter_.bypass=hostDry||fullyBypassed();
-        meter_.fxWet=hostDry?0.:detail::smooth(bypassWet_.v);meter_.fxMix=mix_.v;
-        for(std::size_t b=0;b<bands;++b)meter_.bandWet[b]=bandWet_[b].v;
+        meter_.fxWet=hostDry?0.:detail::smooth(bypassWet_.v);meter_.fxMix=mix_.v;meter_.activeSplitMask=activeMask_;meter_.topologyWet=detail::smooth(topologyWet_.v);
+        for(std::size_t b=0;b<bands;++b)meter_.bandWet[b]=activeBand(activeMask_,b)?bandWet_[b].v*meter_.topologyWet:0.;
     }
     const Meter& meter() const noexcept {return meter_;}
     const Settings& settings() const noexcept {return p_.settings_;}
@@ -323,6 +350,7 @@ private:
     std::array<StereoDynamics,bands> dynamics_{};
     std::array<detail::Ramp,bands> bandWet_{},makeup_{},audition_{};
     std::array<std::array<detail::Ramp,2>,bands> stageWet_{};
-    detail::Ramp input_{},output_{},inputRight_{},outputRight_{},basis_{},mix_{},bypassWet_{};
+    detail::Ramp input_{},output_{},inputRight_{},outputRight_{},basis_{},mix_{},bypassWet_{},topologyWet_{};
+    std::uint8_t activeMask_=7;
 };
 } // namespace armix::builtin_fx::multiband

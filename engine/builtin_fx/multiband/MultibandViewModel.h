@@ -40,7 +40,7 @@ public:
     Editor editor() const noexcept {return editor_;}
     static bool edit(const Settings& base,Settings& result,std::size_t band,Param param,double raw,
                      bool limiter,std::uint8_t linkMask=0) noexcept {
-        if(band>=bands||!std::isfinite(raw)||static_cast<unsigned>(param)>static_cast<unsigned>(Param::stereoLink))return false;
+        if(!activeBand(base.splitMask,band)||!std::isfinite(raw)||static_cast<unsigned>(param)>static_cast<unsigned>(Param::stereoLink))return false;
         if(limiter&&(param==Param::makeup||param==Param::mix||param==Param::stereoLink||param==Param::range))return false;
         auto get=[&](Band& b)->double&{
             auto& s=limiter?b.limiter:b.compressor;
@@ -63,7 +63,7 @@ public:
         if(!std::isfinite(delta))return false;
         get(next.band[band])=target;
         for(std::size_t i=0;i<bands;++i){
-            if(i==band||(linkMask&(1u<<i))==0)continue;
+            if(i==band||!activeBand(base.splitMask,i)||(linkMask&(1u<<i))==0)continue;
             auto& v=get(next.band[i]);
             v=std::clamp(d.logarithmic?v*std::exp(delta):v+delta,d.minimum,d.maximum);
         }

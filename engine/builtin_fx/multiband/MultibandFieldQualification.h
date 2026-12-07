@@ -164,6 +164,10 @@ inline int run(const juce::File& output,const juce::String& source,std::unique_p
         click("multiband.trim.link.0");number("multiband.trim.value.0","-6 dB");settle();
         require(!p.accepted().inputLinked&&p.accepted().inputDb==-3.&&p.accepted().inputRightDb==-6.,"independent LR trim ACK");
         click("multiband.trim.link.0");settle();require(p.accepted().inputLinked&&p.accepted().inputDb==-4.5,"explicit relink");
+        click("multiband.band.remove");settle();require(bandCount(p.accepted().splitMask)==3,"real group merge ACK");
+        click("multiband.band.remove");settle();require(bandCount(p.accepted().splitMask)==2,"real second merge ACK");
+        click("multiband.band.add");settle();require(bandCount(p.accepted().splitMask)==3,"real split ACK");
+        click("multiband.band.add");settle();require(p.accepted().splitMask==7,"four band restoration ACK");
         // Audition files are generated exclusively OFFLINE by this smoke command.
         // Original four-second musical surrogate, same input and sample timeline;
         // never presented as a recorded-music listening result.

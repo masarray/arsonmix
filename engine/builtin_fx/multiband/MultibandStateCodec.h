@@ -8,7 +8,7 @@ namespace armix::builtin_fx::multiband {
 // Fixed LE schema, independent of ABI. Host owns bypass; solo is transient.
 struct StateCodec {
     static constexpr std::size_t legacyBytes=8+6*8+bands*(2*(6*8+1)+3*8+3);
-    static constexpr std::size_t bytes=legacyBytes+bands+3+2*8;
+    static constexpr std::size_t bytes=legacyBytes+bands+4+2*8;
     using Payload=std::array<std::uint8_t,bytes>;
     static Payload encode(const Settings& s) noexcept {
         Payload a{};std::size_t i=0;
@@ -21,7 +21,7 @@ struct StateCodec {
         for(const auto& b:s.band){stage(b.compressor);stage(b.limiter);d(b.makeupDb);d(b.mix);d(b.stereoLink);
             u(static_cast<unsigned>(b.detector),1);u(b.bypass?1:0,1);u(b.adaptive?1:0,1);}
         for(const auto& b:s.band)u(b.autoMakeup?1:0,1);
-        u(s.midSide?1:0,1);u(s.inputLinked?1:0,1);u(s.outputLinked?1:0,1);d(s.inputRightDb);d(s.outputRightDb);
+        u(s.midSide?1:0,1);u(s.inputLinked?1:0,1);u(s.outputLinked?1:0,1);d(s.inputRightDb);d(s.outputRightDb);u(s.splitMask,1);
         return a;
     }
     static bool decode(const void* data,std::size_t size,double rate,Settings& out) noexcept {
@@ -36,7 +36,7 @@ struct StateCodec {
         Settings s;for(auto& f:s.crossover)f=d();s.inputDb=d();s.outputDb=d();s.mix=d();
         for(auto& v:s.band){stage(v.compressor);stage(v.limiter);v.makeupDb=d();v.mix=d();v.stereoLink=d();
             v.detector=static_cast<Detector>(u(1));v.bypass=b();v.adaptive=b();}
-        if(version==2){for(auto& v:s.band)v.autoMakeup=b();s.midSide=b();s.inputLinked=b();s.outputLinked=b();s.inputRightDb=d();s.outputRightDb=d();}
+        if(version==2){for(auto& v:s.band)v.autoMakeup=b();s.midSide=b();s.inputLinked=b();s.outputLinked=b();s.inputRightDb=d();s.outputRightDb=d();s.splitMask=static_cast<std::uint8_t>(u(1));}
         else {s.inputRightDb=s.inputDb;s.outputRightDb=s.outputDb;for(const auto& v:s.band)if(v.detector==Detector::envelope)return false;}
         Prepared p;if(!valid||i!=size||!Core::prepareSettings(s,rate,1,p))return false;
         out=s;return true;
