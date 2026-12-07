@@ -189,8 +189,8 @@ public:
         init(stereo_,"Stereo",[this]{auto s=p_.requested();s.midSide=false;apply(s);});
         init(ms_,"M/S",[this]{auto s=p_.requested();s.midSide=true;apply(s);});ms_.setTooltip("Mid/Side dynamics; use Expert link to vary independent M/S gain reduction");
         init(gainMatch_,"Gain Match",[this]{startMatch();});gainMatch_.setTooltip("Measure one second of program and match output trim; click again to cancel. Up to +6 dB, with measured peak headroom.");
-        init(inLink_,"Link",[this]{cycleTrim(0);});init(outLink_,"Link",[this]{cycleTrim(1);});
-        inLink_.setTooltip("Cycle linked stereo, left, right, then linked stereo");outLink_.setTooltip("Cycle linked stereo, left, right, then linked stereo");
+        init(inLink_,"Link",[this]{toggleTrimLink(0);});init(outLink_,"Link",[this]{toggleTrimLink(1);});
+        inLink_.setTooltip("Toggle stereo link; select L or R beneath the input meter when unlinked");outLink_.setTooltip("Toggle stereo link; select L or R beneath the output meter when unlinked");
         init(reset_,"Reset max / clip",[this]{p_.resetHolds();});
         init(clearSolo_,"Clear Solo",[this]{auto s=p_.requested();s.soloMask=0;apply(s);});
         for(std::size_t i=0;i<6;++i){initSlider(sliders_[i],0);initNumber(values_[i]);
@@ -258,6 +258,7 @@ public:
             }
             return;
         }
+        for(std::size_t i=0;i<2;++i){const int x=i?982:888;if(e.y>=446&&e.y<=462&&e.x>=x-4&&e.x<=x+24){selectTrimChannel(i,e.x>=x+8);return;}}
         const auto current=p_.requested();const auto& band=current.band[vm_.selected()];
         const auto& stage=limiter()?band.limiter:band.compressor;
         if(stage.threshold>=-60.&&e.getPosition().toFloat().getDistanceFrom(transferHandle(stage))<11.f){
@@ -369,7 +370,8 @@ private:
         threshold_.getProperties().set("tint",int(bandColours[vm_.selected()].getARGB()));if(!threshold_.isMouseButtonDown())threshold_.setValue(multiband::toNormalized(st.threshold,multiband::descriptor(Param::threshold)),juce::dontSendNotification);number(thresholdValue_,juce::String(st.threshold,1));
         for(std::size_t i=0;i<6;++i){auto q=controlParam(i);auto v=value(b,q,lim);sliders_[i].getProperties().set("tint",int(bandColours[vm_.selected()].getARGB()));if(!sliders_[i].isMouseButtonDown())sliders_[i].setValue(multiband::toNormalized(v,multiband::descriptor(q)),juce::dontSendNotification);number(values_[i],format(v,q));}
         for(std::size_t i=0;i<2;++i){const double v=trimRead(settings_,i);if(!trim_[i].isMouseButtonDown())trim_[i].setValue((v+24.)/48.,juce::dontSendNotification);number(trimValue_[i],db(v));
-            const bool linked=i?settings_.outputLinked:settings_.inputLinked;auto& button=i?outLink_:inLink_;toggle(button,linked);button.setButtonText(linked?"Link":trimRight_[i]?"R":"L");}
+            const bool linked=i?settings_.outputLinked:settings_.inputLinked;auto& button=i?outLink_:inLink_;toggle(button,linked);
+            trim_[i].setTooltip(linked?"Linked stereo trim":trimRight_[i]?"Right channel trim":"Left channel trim");}
         for(std::size_t i=0;i<3;++i)number(cross_[i],hz(settings_.crossover[i]));
         number(mixValue_,format(settings_.mix,Param::mix));powerState_=readPower_?readPower_():-1;power_.setEnabled(powerState_==0||powerState_==1);bypass_.setEnabled(power_.isEnabled());
         power_.setButtonText(powerState_==0?"FX ON":powerState_==1?"FX OFF":powerState_==2?"RACK OFF":"FX --");toggle(power_,powerState_==0);toggle(bypass_,powerState_==1||powerState_==2);
@@ -447,10 +449,11 @@ private:
     }
     void trimEdit(std::size_t i,double v){auto s=p_.requested();auto& left=i?s.outputDb:s.inputDb;auto& right=i?s.outputRightDb:s.inputRightDb;const bool linked=i?s.outputLinked:s.inputLinked;
         v=std::clamp(v,-24.,24.);if(linked)left=right=v;else (trimRight_[i]?right:left)=v;apply(s);}
-    void cycleTrim(std::size_t i){auto s=p_.requested();auto& linked=i?s.outputLinked:s.inputLinked;auto& left=i?s.outputDb:s.inputDb;auto& right=i?s.outputRightDb:s.inputRightDb;
-        if(linked){right=left;linked=false;trimRight_[i]=false;apply(s);}
-        else if(!trimRight_[i]){trimRight_[i]=true;refresh();}
-        else {linked=true;left=right=(left+right)*.5;trimRight_[i]=false;apply(s);}}
+    void toggleTrimLink(std::size_t i){auto s=p_.requested();auto& linked=i?s.outputLinked:s.inputLinked;auto& left=i?s.outputDb:s.inputDb;auto& right=i?s.outputRightDb:s.inputRightDb;
+        if(linked){right=left;linked=false;trimRight_[i]=false;}
+        else {linked=true;left=right=(left+right)*.5;trimRight_[i]=false;}
+        apply(s);}
+    void selectTrimChannel(std::size_t i,bool right){const auto s=p_.requested();if(i?s.outputLinked:s.inputLinked)return;trimRight_[i]=right;refresh();}
     void setDetector(multiband::Detector d){auto s=p_.requested();s.band[vm_.selected()].detector=d;apply(s);}
     static multiband::Band presetBand(int i){multiband::Band v;v.compressor.ratio=i==0?1.:i==1?1.6:2.5;v.compressor.threshold=i==1?-18.:-24.;v.compressor.knee=6.;v.compressor.attackMs=i==2?12.:25.;v.compressor.releaseMs=i==2?90.:150.;v.compressor.range=i==1?-4.:-8.;return v;}
     void refreshPreset(){for(int i=0;i<3;++i){const auto b=presetBand(i);if(std::all_of(settings_.band.begin(),settings_.band.end(),[&](const auto& value){return value==b;})){presetIndex_=i;preset_.setButtonText(i==0?"Neutral":i==1?"Mastering / Balanced":"Vocal Control");return;}}preset_.setButtonText("Manual");}
@@ -572,7 +575,10 @@ private:
             auto pair=[&](const auto& vals,bool rms){if(!meterValid_)return juce::String("--    --");return db(multiband::levelDb(rms?std::sqrt(vals[0]/std::max<std::uint64_t>(1,m.frames)):vals[0]))+"  "+db(multiband::levelDb(rms?std::sqrt(vals[1]/std::max<std::uint64_t>(1,m.frames)):vals[1]));};
             text(g,pair(peaks,false),{tx,77,62,12},9,colour(0xd1dddd),juce::Justification::centred);text(g,pair(powers,true),{tx,94,62,12},9,colour(0xb5c2c6),juce::Justification::centred);
             for(std::size_t c=0;c<2;++c){lane(g,x+12*int(c),113,333,multiband::levelDb(peaks[c]),false,meterValid_);if(meterValid_&&clip[c]){g.setColour(colour(0xe46d51));g.fillEllipse(float(x+12*int(c)),106,6,5);}}
-            text(g,"L    R",{x-3,449,26,11},8,colour(0xb5c2c6),juce::Justification::centred);}
+            const bool linked=i?settings_.outputLinked:settings_.inputLinked;
+            if(!linked){g.setColour(colour(0x3d6469));g.fillRoundedRectangle(float(x+(trimRight_[i]?8:-4)),447.f,16.f,15.f,3.f);}
+            text(g,"L",{x-4,449,12,11},8,linked||trimRight_[i]?colour(0xb5c2c6):colour(0xe8eded),juce::Justification::centred);
+            text(g,"R",{x+8,449,16,11},8,linked||!trimRight_[i]?colour(0xb5c2c6):colour(0xe8eded),juce::Justification::centred);}
         for(int d:{0,-3,-6,-10,-15,-20,-30,-40,-50,-60})text(g,juce::String(d),{926,108+int(-d/60.*333),38,11},9,colour(0x9eabb0),juce::Justification::centred);
     }
     void deck(juce::Graphics& g){using namespace multiband_v41;const bool all=vm_.editor()==Editor::allBands,ex=vm_.editor()==Editor::expert,lim=limiter();const auto i=vm_.selected();const auto tint=bandColours[i];const auto& m=meter_.meter;
