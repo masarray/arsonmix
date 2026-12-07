@@ -24,6 +24,14 @@ int main(){
   if(auto* b=dynamic_cast<juce::Button*>(c)){if(b->getName()=="Edit Motion")expand=b;if(b->getName()=="FX power")power=b;if(b->getComponentID()=="flux.close")close=b;}
  }
  check(pitch&&expand&&power&&close,"native controls and internal close");
+ // Exercise the exact Figma-export menu renderer without a desktop modal.
+ {using namespace armix::builtin_fx::bender_ui;juce::Image menu(juce::Image::ARGB,210,218,true);juce::Graphics g(menu);
+  auto& skin=hardwareMenuSkin();skin.drawPopupMenuBackground(g,210,218);
+  skin.drawPopupMenuItem(g,{5,5,200,26},false,true,false,true,false,"Warm Vocal",{},nullptr,nullptr);
+  skin.drawPopupMenuItem(g,{5,31,200,26},false,true,true,false,false,"Deep Voice",{},nullptr,nullptr);
+  check(menu.getPixelAt(12,18)!=menu.getPixelAt(12,44),"selected and hover artwork distinct");
+  check(menu.getPixelAt(105,100).getAlpha()>0,"menu shell filled");
+ }
  check(close->getBounds()==armix::builtin_fx::bender_ui::rect(1667,21,82,78),"close geometry");
  const auto compact=editor->createComponentSnapshot(editor->getLocalBounds());check(compact.isValid()&&compact.getWidth()==901&&compact.getHeight()==416,"compact plate snapshot");
  // The real editor includes the settings button; menu action uses the same

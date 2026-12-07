@@ -43,5 +43,7 @@ public:
     void fine(float cents)noexcept{const bool oneShot=!fineGesture_;if(oneShot)beginFine();setVoice(voiceFocus,fineAnchor_+std::clamp(cents,-100.f,100.f)*.01f);if(oneShot)endFine();}
     float hz()const noexcept{return core_.detectedHz();}
     float source(unsigned i)const noexcept{return core_.sourceValue(i);}
+    std::uint32_t telemetryRevision()const noexcept{return core_.telemetryRevision();}
+    float motionPhase(unsigned i)const noexcept{return core_.motionPhase(i);}
 };
 } // namespace arsonmix::bender

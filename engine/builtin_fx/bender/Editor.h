@@ -47,6 +47,12 @@ struct Artwork final {
     juce::Image dest_face=load(BenderArtwork::dest_face_png,BenderArtwork::dest_face_pngSize);
     juce::Image expand_face=load(BenderArtwork::expand_face_png,BenderArtwork::expand_face_pngSize);
     juce::Image route_face=load(BenderArtwork::route_face_png,BenderArtwork::route_face_pngSize);
+    // Isolated P1 Figma export masters: fixed glass/grid and blank menu faces.
+    juce::Image vocal_grid=load(BenderArtwork::vocal_grid_png,BenderArtwork::vocal_grid_pngSize);
+    juce::Image motion_grid=load(BenderArtwork::motion_grid_png,BenderArtwork::motion_grid_pngSize);
+    juce::Image menu_shell=load(BenderArtwork::menu_shell_png,BenderArtwork::menu_shell_pngSize);
+    juce::Image menu_hover=load(BenderArtwork::menu_hover_png,BenderArtwork::menu_hover_pngSize);
+    juce::Image menu_selected=load(BenderArtwork::menu_selected_png,BenderArtwork::menu_selected_pngSize);
     juce::Image neutral_cobalt_cap=load(BenderArtwork::neutral_cobalt_cap_png,BenderArtwork::neutral_cobalt_cap_pngSize);
     std::array<juce::Image,3> close{load(BenderArtwork::close_idle_png,BenderArtwork::close_idle_pngSize),load(BenderArtwork::close_hover_png,BenderArtwork::close_hover_pngSize),load(BenderArtwork::close_pressed_png,BenderArtwork::close_pressed_pngSize)};
     std::array<juce::Image,4> shadows{load(BenderArtwork::pitch_shadow_png,BenderArtwork::pitch_shadow_pngSize),load(BenderArtwork::formant_shadow_png,BenderArtwork::formant_shadow_pngSize),load(BenderArtwork::fine_shadow_png,BenderArtwork::fine_shadow_pngSize),load(BenderArtwork::mix_shadow_png,BenderArtwork::mix_shadow_pngSize)};
@@ -59,6 +65,9 @@ struct Artwork final {
     bool valid()const noexcept{
         if(body.getWidth()!=1802||body.getHeight()!=832||expanded.getWidth()!=1802||expanded.getHeight()!=1321)return false;
         for(const auto* im:{&header_idle,&header_on,&header_hover,&header_pressed,&preset_face,&prev,&next,&settings,&arrow_down,&flatten_selector,&pitch_glass,&formant_glass,&note_glass,&mix_glass,&motion_glass,&wave_face,&sync_face,&dest_face,&expand_face,&route_face,&neutral_cobalt_cap})if(!im->isValid())return false;
+        if(vocal_grid.getWidth()!=535||vocal_grid.getHeight()!=132||motion_grid.getWidth()!=662||motion_grid.getHeight()!=210
+           ||menu_shell.getWidth()!=420||menu_shell.getHeight()!=420||menu_hover.getWidth()!=400||menu_hover.getHeight()!=52
+           ||menu_selected.getWidth()!=400||menu_selected.getHeight()!=52)return false;
         for(const auto& im:close)if(im.getWidth()!=82||im.getHeight()!=78)return false;
         for(const auto& pair:switches)for(const auto& im:pair)if(!im.isValid())return false;
         for(const auto& im:shadows)if(!im.isValid())return false;
@@ -68,6 +77,45 @@ struct Artwork final {
 inline const Artwork& artwork(){static const Artwork a;return a;} // one UI-thread decoded, shared immutable pack
 inline void blit(juce::Graphics& g,const juce::Image& im,juce::Rectangle<int> d,juce::Rectangle<int> s){g.drawImage(im,d.getX(),d.getY(),d.getWidth(),d.getHeight(),s.getX(),s.getY(),s.getWidth(),s.getHeight());}
 inline void label(juce::Graphics& g,const juce::String& text,juce::Rectangle<int> r,float size=13.f,float alpha=1.f){g.setColour(juce::Colour(0xffeee5d4).withAlpha(alpha));g.setFont(juce::FontOptions(size));g.drawFittedText(text,r,juce::Justification::centred,1);}
+// Keep JUCE's modal menu navigation, scrolling, accessibility and dismissal;
+// only the appearance is replaced. Shared immutable artwork and a stable
+// LookAndFeel lifetime outlive asynchronous popups and editor close/reopen.
+class HardwareMenuSkin final:public juce::LookAndFeel_V4 {
+    const Artwork& art_=artwork();
+public:
+    void drawPopupMenuBackground(juce::Graphics& g,int w,int h)override{
+        // Nine-slice the exported frame: fixed metal edge/corners at any list height.
+        const int edge=std::min({7,w/2,h/2});const int src=14;
+        const int dx[]{0,edge,w-edge,w},dy[]{0,edge,h-edge,h};
+        const int sx[]{0,src,420-src,420},sy[]{0,src,420-src,420};
+        for(int y=0;y<3;++y)for(int x=0;x<3;++x)
+            if(dx[x+1]>dx[x]&&dy[y+1]>dy[y])
+                blit(g,art_.menu_shell,{dx[x],dy[y],dx[x+1]-dx[x],dy[y+1]-dy[y]},
+                     {sx[x],sy[y],sx[x+1]-sx[x],sy[y+1]-sy[y]});
+    }
+    int getPopupMenuBorderSize()override{return 5;}
+    void getIdealPopupMenuItemSize(const juce::String& text,bool separator,int,int& w,int& h)override{
+        w=std::max(170,int(text.length())*7+28);h=separator?8:26;
+    }
+    void drawPopupMenuItem(juce::Graphics& g,const juce::Rectangle<int>& area,bool separator,bool active,
+                           bool highlighted,bool selected,bool,const juce::String& text,const juce::String&,
+                           const juce::Drawable*,const juce::Colour*)override{
+        if(separator)return;
+        const auto r=area.reduced(1,1);
+        if(selected||highlighted){const auto& im=selected?art_.menu_selected:art_.menu_hover;blit(g,im,r,im.getBounds());}
+        // Keep selected mark and keyboard hover independent, even on one item.
+        if(selected&&highlighted){g.setColour(juce::Colour(0xffe3af83));g.drawHorizontalLine(r.getBottom()-2,float(r.getX()+12),float(r.getRight()-5));}
+        g.setColour(juce::Colour(0xffeee5d4).withAlpha(active?1.f:.43f));g.setFont(juce::FontOptions(12.f));
+        g.drawFittedText(text,r.withTrimmedLeft(15).withTrimmedRight(8),juce::Justification::centredLeft,1);
+    }
+    void drawPopupMenuUpDownArrow(juce::Graphics& g,int w,int h,bool up)override{
+        g.setColour(juce::Colour(0xff151b23));g.fillRect(0,0,w,h);
+        const int size=std::min({14,w,h});const juce::Rectangle<int> r((w-size)/2,(h-size)/2,size,size);
+        if(up)g.addTransform(juce::AffineTransform::rotation(juce::MathConstants<float>::pi,float(r.getCentreX()),float(r.getCentreY())));
+        blit(g,art_.arrow_down,r,art_.arrow_down.getBounds());
+    }
+};
+inline HardwareMenuSkin& hardwareMenuSkin(){static HardwareMenuSkin skin;return skin;}
 class SpriteButton final:public juce::Button {
     const juce::Image* face_=nullptr;const juce::Image* hover_=nullptr;const juce::Image* pressed_=nullptr;const juce::Image* arrow_=nullptr;
     const std::array<juce::Image,2>* pair_=nullptr;int family_=-1,arrows_=0;juce::String live_;int state_=0;bool focused_=false;
@@ -132,15 +180,35 @@ class BenderNativeEditor final:public juce::AudioProcessorEditor,private juce::T
     bender_ui::SpriteButton previous_{"Previous preset"},preset_{"Preset"},next_{"Next preset"},power_{"FX power"},ab_{"Compare A/B"},settings_{"Settings"},link_{"Link pitch and formant"},flatten_{"Flatten"},note_{"Flatten note"},expand_{"Edit Motion"};
     std::array<bender_ui::SpriteButton,4> tabs_{{bender_ui::SpriteButton("M1"),bender_ui::SpriteButton("M2"),bender_ui::SpriteButton("Amplitude"),bender_ui::SpriteButton("Pitch tracking")}};
     bender_ui::SpriteButton lfo_{"LFO"},seq_{"Sequencer"},wave_{"Waveform"},sync_{"Sync division"},dest_{"Destination"},tempo_{"Tempo sync"},bipolar_{"Bipolar"};
-    std::array<float,108> contour_{};unsigned contourAt_=0;
+    std::array<float,108> contour_{},amHistory_{},ptHistory_{};
+    std::array<float,2> phaseReadback_{};
+    unsigned contourAt_=0,historyCount_=0,idleTelemetryTicks_=0;
+    std::uint32_t lastTelemetry_=0;
+    bool telemetryFresh_=false;
     std::function<bool(bool)> writePower_;std::function<int()> readPower_;
     bool updating_=false,visibleTelemetry_=false;
     std::uint64_t shownRevision_=0,shownApplied_=0;int shownHost_=-2;
     static juce::String signedText(float v,int digits=2){return (v>0?juce::String("+"):juce::String())+juce::String(v,digits);}
     template<class Fn> void edit(Fn&& fn){if(readPower_&&readPower_()<0)return;auto s=vm_.state();fn(s);(void)vm_.submit(s);refresh();}
-    template<class Fn> void choose(bender_ui::SpriteButton& owner,const juce::StringArray& items,int selected,Fn fn){juce::PopupMenu m;for(int i=0;i<items.size();++i)m.addItem(i+1,items[i],true,selected==i);auto safe=juce::Component::SafePointer<BenderNativeEditor>(this);m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&owner),[safe,fn](int r){if(safe!=nullptr&&r>0)fn(*safe,r-1);});}
+    template<class Fn> void choose(bender_ui::SpriteButton& owner,const juce::StringArray& items,int selected,Fn fn){
+        juce::PopupMenu m;m.setLookAndFeel(&bender_ui::hardwareMenuSkin());
+        for(int i=0;i<items.size();++i)m.addItem(i+1,items[i],true,selected==i);
+        auto safe=juce::Component::SafePointer<BenderNativeEditor>(this);
+        auto target=juce::Component::SafePointer<bender_ui::SpriteButton>(&owner);
+        const int count=items.size();const unsigned focus=vm_.motionFocus;
+        m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&owner)
+            .withMinimumWidth(std::max(210,owner.getWidth())).withMaximumNumColumns(1)
+            .withStandardItemHeight(26).withInitiallySelectedItem(selected>=0?selected+1:0),
+            [safe,target,count,focus,fn](int result){
+                if(safe==nullptr||target==nullptr||result<1||result>count||!safe->isShowing()
+                   ||!target->isEnabled()||!target->isShowing())return;
+                // Motion menus must never commit to a different selected source.
+                if((target.getComponent()==&safe->wave_||target.getComponent()==&safe->sync_)&&safe->vm_.motionFocus!=focus)return;
+                fn(*safe,result-1);
+            });
+    }
     void recall(int i){if(!readPower_||readPower_()>=0){vm_.recall(unsigned((i+int(arsonmix::bender::presetNames.size()))%int(arsonmix::bender::presetNames.size())));refresh();}}
-    void setExpanded(bool x){vm_.expanded=x;setSize(bender_ui::width,x?bender_ui::expandedHeight:bender_ui::compactHeight);refresh();}
+    void setExpanded(bool x){if(x!=vm_.expanded)juce::PopupMenu::dismissAllActiveMenus();vm_.expanded=x;setSize(bender_ui::width,x?bender_ui::expandedHeight:bender_ui::compactHeight);refresh();}
     bool isLfo()const noexcept{return vm_.motionFocus<2;}
     void setMotion(unsigned index,float value){edit([&](auto& s){const auto i=vm_.motionFocus;auto& route=s.routes[i][vm_.destination];if(index==4){route=value;return;}if(i<2){auto& m=s.motion[i];switch(index){case 0:if(m.sync)m.beats=value;else m.rate=value;break;case 1:m.warp=value;break;case 2:m.phase=value/360;break;case 3:m.smooth=value;break;}}
         else if(i==2){if(index==0)s.attackMs=value;else if(index==1)s.releaseMs=value;else if(index==2)s.amLevel=value;}
@@ -164,25 +232,81 @@ class BenderNativeEditor final:public juce::AudioProcessorEditor,private juce::T
         updating_=false;repaint();
     }
     void timerCallback()override{
-        if(!isShowing()){if(visibleTelemetry_){visibleTelemetry_=false;p_.core().enableTelemetry(false);startTimerHz(5);}return;}
-        if(!visibleTelemetry_){visibleTelemetry_=true;p_.core().enableTelemetry(true);startTimerHz(30);}
-        contour_[contourAt_++%contour_.size()]=vm_.hz();
+        if(!isShowing()){if(visibleTelemetry_){visibleTelemetry_=false;telemetryFresh_=false;p_.core().enableTelemetry(false);startTimerHz(5);}return;}
+        if(!visibleTelemetry_){
+            visibleTelemetry_=true;contour_.fill(0);amHistory_.fill(0);ptHistory_.fill(0);contourAt_=historyCount_=idleTelemetryTicks_=0;
+            lastTelemetry_=vm_.telemetryRevision();telemetryFresh_=false;p_.core().enableTelemetry(true);startTimerHz(30);
+        }
+        const auto revision=vm_.telemetryRevision();const bool fresh=revision!=lastTelemetry_;
+        const bool wasFresh=telemetryFresh_;
+        if(fresh){
+            lastTelemetry_=revision;idleTelemetryTicks_=0;telemetryFresh_=true;
+            contour_[contourAt_]=vm_.hz();amHistory_[contourAt_]=vm_.source(2);ptHistory_[contourAt_]=vm_.source(3);
+            for(unsigned i=0;i<2;++i)phaseReadback_[i]=vm_.motionPhase(i);
+            contourAt_=unsigned((contourAt_+1)%contour_.size());historyCount_=std::min(historyCount_+1,unsigned(contour_.size()));
+        }else if(idleTelemetryTicks_<4){++idleTelemetryTicks_;if(idleTelemetryTicks_==4)telemetryFresh_=false;}
         const int host=readPower_?readPower_():-1;
         if(shownRevision_!=p_.core().port.revision()||shownApplied_!=p_.core().appliedRevision()||shownHost_!=host)refresh();
-        else {repaint(bender_ui::rect(1174,176,546,182));if(vm_.expanded&&vm_.motionFocus>=2)repaint(bender_ui::rect(166,bender_ui::motionY+133,662,210));}
+        else if(fresh||wasFresh!=telemetryFresh_){repaint(bender_ui::rect(1174,176,546,182));if(vm_.expanded)repaint(bender_ui::rect(166,bender_ui::motionY+133,662,210));}
     }
     void placeFace(bender_ui::SpriteButton& b,const juce::Image& im,int x,int y,int w,int h,bool motion=false,int arrows=0){b.face(im,arrows?&art_.arrow_down:nullptr,arrows);b.setBounds(bender_ui::rect(x,y+(motion?bender_ui::motionY:0),w,h));}
     void placeSwitch(bender_ui::SpriteButton& b,int family,int x,int y,int w,int h,bool motion=false){b.states(art_.switches[unsigned(family)],family,family==0?&art_.header_hover:nullptr,family==0?&art_.header_pressed:nullptr);b.setBounds(bender_ui::rect(x,y+(motion?bender_ui::motionY:0),w,h));}
-    void graph(juce::Graphics& g,juce::Rectangle<int> r,bool vocal){using namespace bender_ui;g.setColour(juce::Colour(0xff101923));g.fillRect(r);g.setColour(juce::Colour(0xff374758).withAlpha(.45f));for(int i=1;i<24;++i){const float x=r.getX()+i*r.getWidth()/24.f;g.drawVerticalLine(int(x),float(r.getY()),float(r.getBottom()));}for(int i=1;i<4;++i)g.drawHorizontalLine(r.getY()+i*r.getHeight()/4,float(r.getX()),float(r.getRight()));
-        juce::Path path;bool started=false;const auto s=vm_.state();const auto focus=vm_.motionFocus;const auto& m=s.motion[std::min(focus,1u)];for(unsigned i=0;i<contour_.size();++i){float v=0;if(vocal){const float hz=contour_[(contourAt_+i)%contour_.size()];if(hz<=0){started=false;continue;}v=std::clamp(std::log2(hz/65.f)/std::log2(900.f/65.f),0.f,1.f)*2-1;}else if(focus<2)v=arsonmix::bender::motionWave(m,float(i)/float(contour_.size()-1));else v=std::clamp(vm_.source(focus),-1.f,1.f);
-            const float x=r.getX()+float(i)*(r.getWidth()-1)/float(contour_.size()-1),y=r.getCentreY()-v*(r.getHeight()-4)*.5f;if(!started){path.startNewSubPath(x,y);started=true;}else path.lineTo(x,y);}
-        g.setColour(vocal?juce::Colour(0x55ff4d28):juce::Colour(0x5567e9fa));g.strokePath(path,juce::PathStrokeType(4.f));g.setColour(vocal?juce::Colour(0xffff7848):juce::Colour(0xff8df1ff));g.strokePath(path,juce::PathStrokeType(1.4f));
+    void graph(juce::Graphics& g,juce::Rectangle<int> r,bool vocal){
+        using namespace bender_ui;juce::Graphics::ScopedSaveState guard(g);g.reduceClipRegion(r);
+        const auto& grid=vocal?art_.vocal_grid:art_.motion_grid;blit(g,grid,r,grid.getBounds());
+        const auto s=vm_.state();const auto focus=vm_.motionFocus;const auto& m=s.motion[std::min(focus,1u)];
+        const auto ink=juce::Colour(vocal?0xffff7848:0xff8df1ff);
+        const auto xAt=[&](float u){return float(r.getX())+std::clamp(u,0.f,1.f)*float(r.getWidth()-1);};
+        const auto yAt=[&](float v){return float(r.getCentreY())-std::clamp(v,-1.f,1.f)*float(r.getHeight()-4)*.5f;};
+        const bool showPhase=!vocal&&focus<2&&m.enabled&&telemetryFresh_&&!vm_.pending();
+        const float rawPhase=focus<2?phaseReadback_[focus]:0.f;
+        const float cycle=rawPhase-std::floor(rawPhase);
+        const float shifted=cycle+m.phase;
+        const float stepPhase=std::pow(shifted-std::floor(shifted),m.warp);
+        if(!vocal&&focus<2&&m.sequence){
+            // Uniform editable cells represent programmed values, not warped time.
+            // The live cursor uses the same phase/warp mapping as motionWave().
+            const float cell=float(r.getWidth())/float(m.count);
+            for(unsigned i=0;i<m.count;++i){
+                const float l=float(r.getX())+i*cell+1.f,rr=float(r.getX())+(i+1)*cell-1.f;
+                const float y=yAt(m.steps[i]),zero=yAt(0);
+                const juce::Rectangle<float> fill(l,std::min(y,zero),std::max(1.f,rr-l),std::max(1.f,std::abs(y-zero)));
+                g.setGradientFill(juce::ColourGradient(ink.withAlpha(.28f),l,y,ink.withAlpha(.05f),l,zero,false));g.fillRect(fill);
+                g.setColour(ink.withAlpha(.72f));g.drawLine(l,y,rr,y,1.5f);
+                if(i>0){g.setColour(juce::Colour(0x774b6070));g.drawVerticalLine(int(l-1.f),float(r.getY()),float(r.getBottom()));}
+            }
+            if(showPhase){const float x=xAt(stepPhase);g.setColour(ink.withAlpha(.85f));g.drawVerticalLine(int(x),float(r.getY()),float(r.getBottom()));}
+            return;
+        }
+        juce::Path line,area;bool started=false;float lastX=0,lastY=0;const auto count=unsigned(contour_.size());
+        const auto finishArea=[&]{if(started&&vocal){area.lineTo(lastX,float(r.getBottom()));area.closeSubPath();}started=false;};
+        for(unsigned i=0;i<count;++i){
+            float v=0;
+            if(vocal||focus>=2){
+                if(i<count-historyCount_){finishArea();continue;}
+                const unsigned at=(contourAt_+i)%count;
+                if(vocal){const float hz=contour_[at];if(hz<=0){finishArea();continue;}v=std::clamp(std::log2(hz/65.f)/std::log2(900.f/65.f),0.f,1.f)*2-1;}
+                else v=std::clamp((focus==2?amHistory_[at]:ptHistory_[at])*.5f,-1.f,1.f);
+            }else v=arsonmix::bender::motionWave(m,float(i)/float(count-1));
+            const float x=xAt(float(i)/float(count-1)),y=yAt(v);
+            if(!started){line.startNewSubPath(x,y);if(vocal){area.startNewSubPath(x,float(r.getBottom()));area.lineTo(x,y);}started=true;}
+            else{line.lineTo(x,y);if(vocal)area.lineTo(x,y);}
+            lastX=x;lastY=y;
+        }
+        const bool endpoint=started;finishArea();
+        if(vocal){g.setGradientFill(juce::ColourGradient(ink.withAlpha(.22f),float(r.getX()),float(r.getY()),ink.withAlpha(.04f),float(r.getX()),float(r.getBottom()),false));g.fillPath(area);}
+        g.setColour(ink.withAlpha(.23f));g.strokePath(line,juce::PathStrokeType(3.5f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
+        g.setColour(ink);g.strokePath(line,juce::PathStrokeType(1.3f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
+        if(showPhase){lastX=xAt(cycle);lastY=yAt(arsonmix::bender::motionWave(m,cycle));g.setColour(ink.withAlpha(.65f));g.drawVerticalLine(int(lastX),float(r.getY()),float(r.getBottom()));}
+        if(showPhase||(vocal&&endpoint&&telemetryFresh_)||(!vocal&&focus>=2&&endpoint&&telemetryFresh_)){
+            g.setColour(ink.brighter(.35f));g.fillEllipse(lastX-2.4f,lastY-2.4f,4.8f,4.8f);
+        }
     }
 public:
     explicit BenderNativeEditor(BenderProcessor& p):AudioProcessorEditor(p),p_(p),vm_(p.core()),art_(bender_ui::artwork()){
         using namespace bender_ui;for(auto* b:std::initializer_list<SpriteButton*>{&previous_,&preset_,&next_,&power_,&ab_,&settings_,&link_,&flatten_,&note_,&expand_,&tabs_[0],&tabs_[1],&tabs_[2],&tabs_[3],&lfo_,&seq_,&wave_,&sync_,&dest_,&tempo_,&bipolar_})addAndMakeVisible(*b);
         addAndMakeVisible(close_);close_.setName("Close editor");close_.setTitle("Close FLUX editor");close_.setComponentID("flux.close");close_.setArtwork(art_.close[0],art_.close[1],art_.close[2]);
-        close_.onClick=[this]{if(auto* w=findParentComponentOfClass<juce::DocumentWindow>())w->closeButtonPressed();};
+        close_.onClick=[this]{juce::PopupMenu::dismissAllActiveMenus();if(auto* w=findParentComponentOfClass<juce::DocumentWindow>())w->closeButtonPressed();};
         for(unsigned i=0;i<4;++i){auto& d=voice_[i];addAndMakeVisible(d);d.use(art_.neutral_cobalt_cap);d.setName(i==0?"Pitch":i==1?"Formant":i==2?"Fine cents":"Mix");d.setRange(i<2?-12:i==2?-100:0,i<2?12:i==2?100:1,i==2?1:.01);d.onValueChange=[this,i]{if(updating_||(readPower_&&readPower_()<0))return;if(i==2)vm_.fine(float(voice_[i].getValue()));else vm_.setVoice(i==3?2:i,float(voice_[i].getValue()));repaint();};}
         voice_[2].onDragStart=[this]{vm_.beginFine();};voice_[2].onDragEnd=[this]{vm_.endFine();refresh();};
         for(unsigned i=0;i<5;++i){addAndMakeVisible(motion_[i]);motion_[i].use(art_.neutral_cobalt_cap);motion_[i].setName(i==0?"Rate / attack":i==1?"Warp / release":i==2?"Phase / level":i==3?"Smooth":"Route depth");motion_[i].onValueChange=[this,i]{if(!updating_)setMotion(i,float(motion_[i].getValue()));};}
@@ -204,7 +328,12 @@ public:
         expand_.onClick=[this]{setExpanded(!vm_.expanded);};for(unsigned i=0;i<4;++i)tabs_[i].onClick=[this,i]{const bool toggle=vm_.motionFocus==i&&vm_.expanded;vm_.motionFocus=i;if(toggle)edit([i](auto& s){if(i<2)s.motion[i].enabled=!s.motion[i].enabled;else if(i==2)s.amEnabled=!s.amEnabled;else s.ptEnabled=!s.ptEnabled;});setExpanded(true);};
         lfo_.onClick=[this]{if(isLfo())edit([this](auto& s){s.motion[vm_.motionFocus].sequence=false;});};seq_.onClick=[this]{if(isLfo())edit([this](auto& s){s.motion[vm_.motionFocus].sequence=true;});};
         wave_.onClick=[this]{if(!isLfo())return;const auto m=vm_.state().motion[vm_.motionFocus];juce::StringArray a;if(m.sequence){for(int i=2;i<=16;++i)a.add(juce::String(i)+" steps");choose(wave_,a,int(m.count)-2,[](auto& e,int i){if(e.isLfo())e.edit([&](auto& s){s.motion[e.vm_.motionFocus].count=unsigned(i+2);});});}else choose(wave_,{"Sine","Triangle","Saw","Square"},int(m.shape),[](auto& e,int i){if(e.isLfo())e.edit([&](auto& s){s.motion[e.vm_.motionFocus].shape=unsigned(i);});});};
-        sync_.onClick=[this]{if(isLfo())choose(sync_,{"1/64 bar","1/32 bar","1/16 bar","1/8 bar","1/4 bar","1/2 bar","1 bar","2 bars","4 bars","8 bars"},-1,[](auto& e,int i){if(e.isLfo())e.edit([&](auto& s){s.motion[e.vm_.motionFocus].beats=std::exp2(float(i-4));});});};
+        sync_.onClick=[this]{if(isLfo()){
+            const float beats=vm_.state().motion[vm_.motionFocus].beats;int selected=-1;
+            for(int i=0;i<10;++i)if(std::abs(beats-std::exp2(float(i-4)))<.0001f)selected=i;
+            choose(sync_,{"1/64 bar","1/32 bar","1/16 bar","1/8 bar","1/4 bar","1/2 bar","1 bar","2 bars","4 bars","8 bars"},selected,
+                [](auto& e,int i){if(e.isLfo())e.edit([&](auto& s){s.motion[e.vm_.motionFocus].beats=std::exp2(float(i-4));});});
+        }};
         dest_.onClick=[this]{choose(dest_,{"Pitch","Formant","Mix"},int(vm_.destination),[](auto& e,int i){e.vm_.destination=unsigned(i);e.refresh();});};tempo_.onClick=[this]{if(isLfo())edit([this](auto& s){auto& m=s.motion[vm_.motionFocus];m.sync=!m.sync;});};bipolar_.onClick=[this]{if(isLfo())edit([this](auto& s){auto& m=s.motion[vm_.motionFocus];m.bipolar=!m.bipolar;});};
         setSize(width,compactHeight);refresh();startTimerHz(5);
     }
@@ -217,14 +346,14 @@ public:
         blit(g,plate,getLocalBounds(),plate.getBounds());
         constexpr int shadow[4][4]={{173,247,306,306},{744,266,262,262},{555,463,104,104},{1452,451,142,142}};for(unsigned i=0;i<4;++i)blit(g,art_.shadows[i],rect(shadow[i][0],shadow[i][1],shadow[i][2],shadow[i][3]),art_.shadows[i].getBounds());
         const auto lcd=[&](const juce::Image& im,int x,int y,int w,int h,const juce::String& str,float font){auto b=rect(x,y,w,h);blit(g,im,b,im.getBounds());label(g,str,b.reduced(6,3),font);};
-        lcd(art_.pitch_glass,205,552,251,74,signedText(s.voice.pitch)+" st",18);lcd(art_.formant_glass,756,553,236,73,signedText(s.voice.formant)+" st",18);lcd(art_.mix_glass,1603,485,138,70,juce::String(s.voice.mix*100,0)+"%",13);lcd(art_.note_glass,1577,176,143,55,hzNote(vm_.hz()),13);graph(g,rect(1174,226,535,132),true);
+        lcd(art_.pitch_glass,205,552,251,74,signedText(s.voice.pitch)+" st",18);lcd(art_.formant_glass,756,553,236,73,signedText(s.voice.formant)+" st",18);lcd(art_.mix_glass,1603,485,138,70,juce::String(s.voice.mix*100,0)+"%",13);lcd(art_.note_glass,1577,176,143,55,hzNote(telemetryFresh_?vm_.hz():0.f),13);graph(g,rect(1174,226,535,132),true);
         static constexpr const char* sources[]{"M1","M2","AM","PT"};static constexpr const char* dests[]{"PITCH","FORMANT","MIX"};lcd(art_.route_face,1202,707,229,53,juce::String(sources[vm_.motionFocus])+" > "+dests[vm_.destination],11);
         if(vm_.pending())label(g,"PENDING",rect(1280,104,200,21),9);
         if(vm_.expanded){graph(g,rect(166,motionY+133,662,210),false);const auto i=vm_.motionFocus;const auto& m=s.motion[std::min(i,1u)];const char* names[5]={"RATE","WARP","PHASE","SMOOTH","DEPTH"};std::array<juce::String,5> val;
             if(i<2){val={m.sync?juce::String(m.beats,2)+" b":juce::String(m.rate,2)+" Hz",juce::String(m.warp,2),juce::String(m.phase*360,0)+" deg",juce::String(m.smooth*100,0)+"%",{}};}
             else if(i==2){names[0]="ATTACK";names[1]="RELEASE";names[2]="LEVEL";names[3]="--";val={juce::String(s.attackMs,1)+" ms",juce::String(s.releaseMs,1)+" ms",juce::String(s.amLevel,2),"--",{}};}
             else{names[0]="SMOOTH";names[1]="REF";names[2]="LEVEL";names[3]="--";val={juce::String(s.ptSmooth*100,0)+"%",signedText(s.ptReference),juce::String(s.ptLevel,2),"--",{}};}
-            val[4]=signedText(s.routes[i][vm_.destination]*(vm_.destination==2?100:1))+(vm_.destination==2?"%":" st");constexpr int xs[]{881,1056,1230,1403,1577};for(int j=0;j<5;++j){label(g,names[j],rect(xs[j],motionY+111,143,39),11);lcd(art_.motion_glass,xs[j],motionY+294,143,58,val[j],12);}label(g,val[4],rect(1507,motionY+394,163,54),12);label(g,i==0?"M1   MOTION GENERATOR":i==1?"M2   MOTION GENERATOR":i==2?"AM ENVELOPE":"PT TRACKING",rect(82,motionY+34,465,40),12);
+            val[4]=signedText(s.routes[i][vm_.destination]*(vm_.destination==2?100:1))+(vm_.destination==2?"%":" st");constexpr int xs[]{881,1056,1230,1403,1577};for(int j=0;j<5;++j){label(g,names[j],rect(xs[j],motionY+111,143,39),11);lcd(art_.motion_glass,xs[j],motionY+294,143,58,val[j],12);}label(g,val[4],rect(1507,motionY+394,163,54),12);label(g,i==0?(m.sequence?"M1   STEP SEQUENCER":"M1   MOTION GENERATOR"):i==1?(m.sequence?"M2   STEP SEQUENCER":"M2   MOTION GENERATOR"):i==2?"AM ENVELOPE / NORM":"PT TRACKING / NORM",rect(82,motionY+34,465,40),12);
         }
     }
     void resized()override{
@@ -239,7 +368,7 @@ public:
     }
     void mouseDown(const juce::MouseEvent& e)override{draggingWindow_=false;if(bender_ui::rect(18,12,655,91).contains(e.getPosition()))if(auto* w=findParentComponentOfClass<juce::DocumentWindow>()){windowDrag_.startDraggingComponent(w,e);draggingWindow_=true;return;}mouseDrag(e);}
     void mouseUp(const juce::MouseEvent&)override{draggingWindow_=false;}
-    void mouseDrag(const juce::MouseEvent& e)override{if(draggingWindow_){if(auto* w=findParentComponentOfClass<juce::DocumentWindow>())windowDrag_.dragComponent(w,e,nullptr);return;}using namespace bender_ui;if(!vm_.expanded||!isLfo())return;const auto r=rect(166,motionY+133,662,210);if(!r.contains(e.getPosition()))return;edit([&](auto& s){auto& m=s.motion[vm_.motionFocus];if(!m.sequence)return;const float u=float(e.x-r.getX())/r.getWidth();const unsigned i=std::min(m.count-1,unsigned(std::max(0.f,u)*m.count));m.steps[i]=std::clamp(2.f*float(r.getBottom()-e.y)/r.getHeight()-1.f,-1.f,1.f);});}
+    void mouseDrag(const juce::MouseEvent& e)override{if(draggingWindow_){if(auto* w=findParentComponentOfClass<juce::DocumentWindow>())windowDrag_.dragComponent(w,e,nullptr);return;}using namespace bender_ui;if(!vm_.expanded||!isLfo())return;const auto r=rect(166,motionY+133,662,210);if(!r.contains(e.getPosition()))return;edit([&](auto& s){auto& m=s.motion[vm_.motionFocus];if(!m.sequence)return;const float u=float(e.x-r.getX())/r.getWidth();const unsigned i=std::min(m.count-1,unsigned(std::max(0.f,u)*m.count));m.steps[i]=std::clamp(2.f*float(r.getCentreY()-e.y)/float(r.getHeight()-4),-1.f,1.f);});}
 };
 inline juce::AudioProcessorEditor* BenderProcessor::createEditor(){return new BenderNativeEditor(*this);}
 } // namespace armix::builtin_fx

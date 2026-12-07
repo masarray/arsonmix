@@ -15,6 +15,8 @@ class NativeCore final {
     std::atomic<bool> meterEnabled_{false};
     std::atomic<std::uint32_t> hz_{0};
     std::array<std::atomic<std::uint32_t>,4> meters_{};
+    std::array<std::atomic<std::uint32_t>,2> phaseMeters_{};
+    std::atomic<std::uint32_t> telemetryRevision_{0};
     std::array<float,2> phase_{},inc_{},motionValue_{},motionAlpha_{};
     std::array<float,4> source_{};
     float envelope_=0,pt_=0,attack_=0,release_=0,ptAlpha_=0,rate_=0;
@@ -44,7 +46,7 @@ public:
     bool prepare(double rate,int frames)noexcept {
         ready_=false;seen_=0;applied_.store(0);
         if(frames<1||!core_.prepare(rate))return false;
-        rate_=float(rate);phase_={};motionValue_={};source_={};envelope_=pt_=0;tick_=telemetryTick_=0;telemetryInterval_=std::max(1u,unsigned(rate/30));hz_.store(0);for(auto& m:meters_)m.store(0);
+        rate_=float(rate);phase_={};motionValue_={};source_={};envelope_=pt_=0;tick_=telemetryTick_=0;telemetryInterval_=std::max(1u,unsigned(rate/30));hz_.store(0);for(auto& m:meters_)m.store(0);for(auto& p:phaseMeters_)p.store(0,std::memory_order_relaxed);
         effective_=Parameters{};ready_=true;consume();return quiescent();
     }
     void release()noexcept{ready_=false;applied_.store(0);}
@@ -55,6 +57,8 @@ public:
     void enableTelemetry(bool enable)noexcept{meterEnabled_.store(enable,std::memory_order_relaxed);}
     float detectedHz()const noexcept{return number(hz_.load(std::memory_order_relaxed));}
     float sourceValue(unsigned i)const noexcept{return i<4?number(meters_[i].load(std::memory_order_relaxed)):0.f;}
+    float motionPhase(unsigned i)const noexcept{return i<2?number(phaseMeters_[i].load(std::memory_order_relaxed)):0.f;}
+    std::uint32_t telemetryRevision()const noexcept{return telemetryRevision_.load(std::memory_order_acquire);}
     void consume()noexcept {
         if(!ready_)return;
         Settings next;auto revision=seen_;
@@ -75,7 +79,7 @@ public:
             --tick_;
             core_.process(&mid,1);const float wet=core_.wetAmount();
             if(r){if(wet==0.f){l[i]=a;r[i]=b;}else{const float side=.5f*(a-b)*(1-wet);l[i]=safe(mid+side);r[i]=safe(mid-side);}}else l[i]=mid;
-            if(telemetry&&++telemetryTick_>=telemetryInterval_){telemetryTick_=0;hz_.store(bits(core_.detectedHz()),std::memory_order_relaxed);for(unsigned j=0;j<4;++j)meters_[j].store(bits(source_[j]),std::memory_order_relaxed);}
+            if(telemetry&&++telemetryTick_>=telemetryInterval_){telemetryTick_=0;hz_.store(bits(core_.detectedHz()),std::memory_order_relaxed);for(unsigned j=0;j<4;++j)meters_[j].store(bits(source_[j]),std::memory_order_relaxed);for(unsigned j=0;j<2;++j)phaseMeters_[j].store(bits(phase_[j]-inc_[j]),std::memory_order_relaxed);telemetryRevision_.fetch_add(1,std::memory_order_release);}
         }return true;
     }
     std::size_t storageBytes()const noexcept{return sizeof(*this);}
