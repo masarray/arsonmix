@@ -54,14 +54,15 @@ struct Forge65RuntimeProbe {
   click(ui.navButtons_[3]);require(ui.tab_==4&&!ui.sliders_[0].isVisible()&&!ui.driveSlider_.isVisible(),"empty category no fake controls");
   click(ui.studio_);
   require(ui.shell_.ready()&&!ui.preset_.isVisible()&&ui.presetHit_.isVisible(),"custom shell and no native dropdown");
+  require(ui.shell_.header.getWidth()==2592&&ui.shell_.header.getHeight()==136,"exact V7 faceplate geometry");
   const auto distinct=[](const juce::Image& a,const juce::Image& b){
    if(a.getWidth()!=b.getWidth()||a.getHeight()!=b.getHeight())return false;
-   unsigned difference=0;
+   unsigned different=0;
    for(int y=0;y<a.getHeight();++y)for(int x=0;x<a.getWidth();++x)
-    if(a.getPixelAt(x,y)!=b.getPixelAt(x,y))++difference;
-   return difference>unsigned(a.getWidth()*a.getHeight()/10);
+    if(a.getPixelAt(x,y)!=b.getPixelAt(x,y))++different;
+   return different>unsigned(a.getWidth()*a.getHeight()/10);
   };
-  require(distinct(ui.shell_.keyOff,ui.shell_.keyOn)&&distinct(ui.shell_.rigOff,ui.shell_.rigOn)&&distinct(ui.shell_.moduleOff,ui.shell_.moduleOn),"registered photographic ON/OFF sprites differ");
+  require(distinct(ui.shell_.keyOff,ui.shell_.keyOn)&&distinct(ui.shell_.rigOff,ui.shell_.rigOn)&&distinct(ui.shell_.moduleOff,ui.shell_.moduleOn),"V7 distinct physical PNG state pairs");
   click(ui.presetHit_);require(ui.presetMenu_.isVisible(),"anchored preset popup");save("00-preset-menu.png");
   click(ui.presetMenu_.rows_[2]);require(!ui.presetMenu_.isVisible()&&ui.selectedPreset_==3,"custom preset selection");settle();
   click(ui.scale_);require(ui.getWidth()==1122&&ui.getHeight()==748,"aspect scale 85 percent");
@@ -98,7 +99,7 @@ struct Forge65RuntimeProbe {
   owner.reset(p.createEditorAndMakeActive());auto& reopened=dynamic_cast<GuitarRigEditor&>(*owner);
   reopened.stopTimer();reopened.timerCallback();
   require(!reopened.observedLive()&&armix::guitarfx::sameTone(reopened.draft_,bankA),"reopen retains tone without stale PCM");
-  require(out.getChildFile("report.txt").replaceWithText("FORGE_V68_NATIVE_SMOKE_PASS "+source+" | actual embedded editor; custom preset, resize, canonical close callback, hit targets, seven scalar controls, four module toggles, A/B, PCM ACK, timeout and reopen. No physical device or listening FAT.\n"),"report");
+  require(out.getChildFile("report.txt").replaceWithText("FORGE_V68_NATIVE_SMOKE_PASS "+source+" | V7 continuous titanium, physical state artwork; actual embedded editor; custom preset, resize, canonical close callback, hit targets, seven scalar controls, four module toggles, A/B, PCM ACK, timeout and reopen. No physical device or listening FAT.\n"),"report");
  }
 };
 }

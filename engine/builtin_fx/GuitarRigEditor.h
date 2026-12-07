@@ -138,10 +138,10 @@ class GuitarRigEditor final : public juce::AudioProcessorEditor,
         }
         void focusLost(FocusChangeType) override {owner_.dismissPresetMenu();}
         GuitarRigEditor& owner_;
-        // Flat hover, not a raised row or a second hardware plate.
+        // One planar metal drawer: hover does not create a raised button.
         struct RowHitLook final : juce::LookAndFeel_V4 {
-            void drawButtonBackground(juce::Graphics& g,juce::Button& b,const juce::Colour&,bool hover,bool down) override {
-                if(hover||down){g.setColour(juce::Colour(0xffe3c18f).withAlpha(down?.16f:.08f));g.fillRect(b.getLocalBounds());}
+            void drawButtonBackground(juce::Graphics& g,juce::Button& b,const juce::Colour&,bool over,bool down) override {
+                if(over||down){g.setColour(juce::Colour(0xffe3c18f).withAlpha(down?.16f:.08f));g.fillRect(b.getLocalBounds());}
             }
             void drawButtonText(juce::Graphics&,juce::TextButton&,bool,bool) override {}
         } look_{};
@@ -913,10 +913,10 @@ private:
             g.setColour(c);g.fillRoundedRectangle(b,4.f);g.setColour(border);g.drawRoundedRectangle(b,4.f,1.f);
         };
         image(g,forge_.chassis,{0,0,1320,880});
-        panel({16,13,1288,59},juce::Colour(0xff111414));
+        image(g,shell_.header,{12,9,1296,68});
         image(g,shell_.logo,{28,20,175,40});
         text("BLACK LABEL",{207,24,140,14},10,juce::Colour(0xffb6c6ce));
-        text("Guitar studio · V6.9",{207,41,140,15},10,muted);
+        text("Guitar studio · V7",{207,41,140,15},10,muted);
         if(shell_.ready()){
             image(g,shell_.preset,{366,21,330,43});
             const auto name=selectedPreset_>0?juce::String(armix::guitarfx::factoryToneNames[std::size_t(selectedPreset_-1)]):juce::String("Custom / saved state");
@@ -925,8 +925,9 @@ private:
         }
         const bool rigOn=hostOverlay_==HostOverlay::none;
         image(g,rigOn?shell_.rigOn:shell_.rigOff,{1105,24,100,34});
-        text(rigOn?"RIG ON":hostOverlay_==HostOverlay::slot?"BYPASS":hostOverlay_==HostOverlay::global?"GLOBAL OFF":hostOverlay_==HostOverlay::rack?"RACK OFF":"UNAVAILABLE",{1114,26,82,30},10,rigOn?gold:muted,juce::Justification::centred);
+        text(rigOn?"RIG ON":hostOverlay_==HostOverlay::slot?"BYPASS":hostOverlay_==HostOverlay::global?"GLOBAL OFF":hostOverlay_==HostOverlay::rack?"RACK OFF":"UNAVAILABLE",{1105,24,100,34},10,rigOn?gold:muted,juce::Justification::centred);
         image(g,shell_.scale,{1214,24,32,34});
+        image(g,shell_.captionBezel,{1258,24,32,34});
         for(unsigned i=0;i<2;++i){const bool on=i==selectedBank_;const float x=707.f+37.f*i;
             image(g,on?shell_.keyOn:shell_.keyOff,{x,26,32,32});
             text(i==0?"A":"B",{x,26,32,32},12,on?gold:ink,juce::Justification::centred);
@@ -1000,7 +1001,7 @@ private:
         text("4 live modules / 28 expansion concepts",{966,796,322,12},10,muted);
         panel({16,838,1288,28},juce::Colour(0xff111414));
         text(live?"PCM callback observed":"PCM not observed  ·  Meters inactive",{41,846,430,12},10,muted);
-        text("NATIVE GUITAR FX / FORGE V6.9",{850,846,440,12},10,muted,juce::Justification::centredRight);
+        text("NATIVE GUITAR FX / FORGE V7",{850,846,440,12},10,muted,juce::Justification::centredRight);
     }
     const forge65::Art& forge_=forge65::Art::shared();
     const forge65::ShellArt& shell_=forge65::ShellArt::shared();

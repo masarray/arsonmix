@@ -81,21 +81,22 @@ struct Art {
         return a;
     }
 };
-// V6.9 Figma AI photographic registered @2x shell atlas. Slices share one immutable
+// V7: Bender-derived registered @2x control atlas and continuous titanium faceplate. Slices share one immutable
 // decoded image; no per-editor decode, generated raster or UI/audio coupling.
 struct ShellArt {
-    juce::Image atlas,preset,keyOff,keyOn,rigOff,rigOn,scale,menu,row,moduleOff,moduleOn,logo;
-    bool ready() const noexcept { return atlas.isValid()&&preset.isValid()&&logo.isValid()&&moduleOff.isValid()&&moduleOn.isValid(); }
+    juce::Image atlas,header,preset,keyOff,keyOn,rigOff,rigOn,captionBezel,scale,menu,row,moduleOff,moduleOn,logo;
+    bool ready() const noexcept { return atlas.isValid()&&header.isValid()&&preset.isValid()&&keyOff.isValid()&&keyOn.isValid()&&rigOff.isValid()&&rigOn.isValid()&&captionBezel.isValid()&&scale.isValid()&&menu.isValid()&&row.isValid()&&logo.isValid()&&moduleOff.isValid()&&moduleOn.isValid(); }
     static const ShellArt& shared(){
         static const ShellArt a=[]{
             ShellArt o;
 #if defined(ARMIX_GFX_EMBED_PNG_SKINS)
-            o.atlas=juce::ImageFileFormat::loadFrom(BinaryData::gfxv69shell_png,static_cast<std::size_t>(BinaryData::gfxv69shell_pngSize));
-            if(o.atlas.getWidth()!=680||o.atlas.getHeight()!=860){o.atlas={};return o;}
+            o.atlas=juce::ImageFileFormat::loadFrom(BinaryData::gfxv7shell_png,static_cast<std::size_t>(BinaryData::gfxv7shell_pngSize));
+            o.header=juce::ImageFileFormat::loadFrom(BinaryData::gfxv7header_png,static_cast<std::size_t>(BinaryData::gfxv7header_pngSize));
+            if(o.atlas.getWidth()!=680||o.atlas.getHeight()!=860||o.header.getWidth()!=2592||o.header.getHeight()!=136){o.atlas={};o.header={};return o;}
             auto cut=[&](int x,int y,int w,int h){return o.atlas.getClippedImage({2*x,2*y,2*w,2*h});};
             o.preset=cut(0,0,330,43);o.keyOff=cut(0,50,32,32);o.keyOn=cut(36,50,32,32);
             o.rigOff=cut(0,86,100,34);o.rigOn=cut(104,86,100,34);
-            o.scale=cut(244,86,32,34);
+            o.captionBezel=cut(208,86,32,34);o.scale=cut(244,86,32,34);
             o.menu=cut(0,124,330,190);o.row=cut(0,320,310,32);
             o.moduleOff=cut(0,360,38,18);o.moduleOn=cut(42,360,38,18);o.logo=cut(0,384,175,40);
 #endif
