@@ -16,6 +16,9 @@
 #include "midi/NativeMidiHost.h"
 #include "NativeSoundPadController.h"
 #include "../engine/builtin_fx/GuitarRigEditor.h"
+#if defined(ARMIX_FORGE_FIELD_SMOKE)
+#include "../engine/builtin_fx/GuitarRigFieldQualification.h"
+#endif
 #if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
 #include "../engine/builtin_fx/RappSonProcessor.h"
 #endif
@@ -398,9 +401,18 @@ public:
 #else
             false;
 #endif
+        const bool dynamicEqFaceplate=
+#if defined(ARMIX_NATIVE_DYNAMIC_EQ_CANDIDATE)
+            dynamic_cast<armix::builtin_fx::DynamicEqNativeEditor*>(editor)!=nullptr;
+#else
+            false;
+#endif
+        auto* guitar=dynamic_cast<armix::builtin_fx::GuitarRigEditor*>(editor);
+        const bool guitarFaceplate=guitar&&guitar->usesHardwareChrome();
+        if(guitarFaceplate)guitar->bindHostWindow([this]{closeButtonPressed();},mixer.getScreenBounds());
         // Only Voice Changer V2.4 has the new full-bleed opaque chassis.
         setContentOwnsChrome(opticFaceplate);
-        if(reverbFaceplate||rappSonFaceplate||opticFaceplate||multibandFaceplate) {
+        if(reverbFaceplate||rappSonFaceplate||opticFaceplate||multibandFaceplate||dynamicEqFaceplate||guitarFaceplate) {
             setUsingNativeTitleBar(false);
             setTitleBarButtonsRequired(0,false);
             setTitleBarHeight(0);
@@ -479,7 +491,10 @@ public:
             multiband->setHostVisible(isShowing());
 #endif
     }
-    void closeButtonPressed() override { setVisible (false); }
+    void closeButtonPressed() override {
+        if(auto* guitar=dynamic_cast<armix::builtin_fx::GuitarRigEditor*>(ownedEditor_.get()))guitar->dismissPresetMenu();
+        setVisible (false);
+    }
 private:
     juce::Component& mixer_; // ConsoleWindow outlives all editor windows.
     armix::ui::HostedAudioEditor ownedEditor_;
@@ -15249,6 +15264,22 @@ private:
                                 },readPower);
                             }
 #endif
+#if defined(ARMIX_NATIVE_DYNAMIC_EQ_CANDIDATE)
+                            if(auto* deq=dynamic_cast<armix::builtin_fx::DynamicEqNativeEditor*>(editor)){
+                                auto held=owner;
+                                const auto readPower=[this,held,nativeTarget,nativeChannel,lane,slot,token] {
+                                    const auto p=nativeTarget?engine_.retainedNativeFxPower(held,armix::mixer::ChannelId{nativeChannel},std::size_t(slot),token):
+                                        engine_.retainedRoutedFxPower(held,lane,slot,token);
+                                    return !p.valid?-1:p.globalBypassed||p.rackBypassed?2:p.slotBypassed?1:0;
+                                };
+                                deq->bindHostPower([this,held,nativeTarget,nativeChannel,lane,slot,token](bool bypass){
+                                    const bool ok=nativeTarget?engine_.bypassRetainedNativeFx(held,armix::mixer::ChannelId{nativeChannel},std::size_t(slot),token,bypass):
+                                        engine_.bypassRetainedRoutedFx(held,lane,slot,token,bypass);
+                                    if(ok)emitApprovedNativeSnapshot();
+                                    return ok;
+                                },readPower);
+                            }
+#endif
 #if defined(ARMIX_NATIVE_ANTIVALS_CANDIDATE)
                             if(nativeTarget)if(auto* av=dynamic_cast<armix::builtin_fx::AntiValsNativeEditor*>(editor))
                                 if(auto* processor=dynamic_cast<armix::builtin_fx::AntiValsProcessor*>(owner->processor.get()))
@@ -15375,7 +15406,13 @@ private:
                             }
                             if(auto* guitar=dynamic_cast<armix::builtin_fx::GuitarRigEditor*>(editor)) {
                                 auto held=owner;
-                                guitar->bindHostBypassReadback([this,held,nativeTarget,nativeChannel,lane,slot,token] {
+                                guitar->bindHostPower([this,held,nativeTarget,nativeChannel,lane,slot,token](bool bypass){
+                                    const bool ok=nativeTarget?engine_.bypassRetainedNativeFx(held,armix::mixer::ChannelId{nativeChannel},std::size_t(slot),token,bypass):
+                                        engine_.bypassRetainedRoutedFx(held,lane,slot,token,bypass);
+                                    if(ok)emitApprovedNativeSnapshot();
+                                    else emitNotice("Guitar FX bypass rejected: FX lease changed",true);
+                                    return ok;
+                                },[this,held,nativeTarget,nativeChannel,lane,slot,token] {
                                     const auto current=nativeTarget?
                                         engine_.retainedNativeFxPower(held,armix::mixer::ChannelId{nativeChannel},
                                             static_cast<std::size_t>(slot),token):
@@ -18811,6 +18848,14 @@ public:
     }
     void initialise (const juce::String& commandLine) override
     {
+#if defined(ARMIX_FORGE_FIELD_SMOKE)
+        if(commandLine.trim()=="--forge-v68-smoke" && juce::SystemStats::getEnvironmentVariable("FIELD_PREVIEW",{})=="true"){
+            const auto output=juce::File::getCurrentWorkingDirectory().getChildFile("forge-qualification");
+            try{armix::builtin_fx::Forge65RuntimeProbe::run(output,ARMIX_BUILD_SOURCE_SHA);setApplicationReturnValue(0);}
+            catch(const std::exception& ex){output.getChildFile("report.txt").replaceWithText("FORGE_V68_NATIVE_SMOKE_FAIL "+juce::String(ex.what()));setApplicationReturnValue(1);}
+            quit();return;
+        }
+#endif
 #if defined(ARMIX_MULTIBAND_FIELD_SMOKE)
         // Exact private FIELD build only; no device, workspace or launcher.
         if(commandLine.trim()=="--multiband-v41-smoke" &&

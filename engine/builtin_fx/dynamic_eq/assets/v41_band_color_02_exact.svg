@@ -1,0 +1,21 @@
+<svg width="36" height="36" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g clip-path="url(#clip0_96_40)">
+<path d="M18 36C27.9411 36 36 27.9411 36 18C36 8.05887 27.9411 0 18 0C8.05887 0 0 8.05887 0 18C0 27.9411 8.05887 36 18 36Z" fill="url(#paint0_radial_96_40)"/>
+<path d="M18 26C22.4183 26 26 22.4183 26 18C26 13.5817 22.4183 10 18 10C13.5817 10 10 13.5817 10 18C10 22.4183 13.5817 26 18 26Z" fill="#152431" stroke="#F78DA9"/>
+<path d="M17.9999 23.6C21.0927 23.6 23.5999 21.0928 23.5999 18C23.5999 14.9072 21.0927 12.4 17.9999 12.4C14.9071 12.4 12.3999 14.9072 12.3999 18C12.3999 21.0928 14.9071 23.6 17.9999 23.6Z" fill="url(#paint1_radial_96_40)"/>
+</g>
+<defs>
+<radialGradient id="paint0_radial_96_40" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(18 18) scale(18)">
+<stop stop-color="#F78DA9" stop-opacity="0.42"/>
+<stop offset="1" stop-color="#F78DA9" stop-opacity="0"/>
+</radialGradient>
+<radialGradient id="paint1_radial_96_40" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(16.2079 15.2) scale(8.96)">
+<stop stop-color="white" stop-opacity="0.98"/>
+<stop offset="0.3" stop-color="#F78DA9"/>
+<stop offset="1" stop-color="#EE668B" stop-opacity="0.92"/>
+</radialGradient>
+<clipPath id="clip0_96_40">
+<rect width="36" height="36" fill="white"/>
+</clipPath>
+</defs>
+</svg>

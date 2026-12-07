@@ -44,6 +44,15 @@ public:
         }
         return true;
     }
+    // CONTROL-only ordered consumption for measurements that cannot discard
+    // intermediate RMS/peak windows. A full producer queue may drop a window;
+    // measurement consumers must detect sample-timeline discontinuity.
+    bool pollMeterWindow(Snapshot& next) noexcept {
+        return telemetry_.pop(next)&&next.generation==generation_;
+    }
+    static bool contiguousMeterWindow(std::uint64_t previousEnd,const Meter& meter) noexcept {
+        return meter.frames>0&&meter.samplePosition>=meter.frames&&meter.samplePosition-meter.frames==previousEnd;
+    }
     bool pollMeter(Snapshot& latest) noexcept {
         Snapshot next;bool found=false;
         // bounded drain (capacity), even if the producer is still running

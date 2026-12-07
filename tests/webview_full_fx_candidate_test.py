@@ -82,6 +82,16 @@ class WebViewFullFxQualification(unittest.TestCase):
             with self.subTest(marker=marker), self.assertRaisesRegex(ValueError, "DYNAMIC_EQ_FIELD_CATALOG_MISSING"):
                 require_dynamic_eq_field(cache, exe.replace(marker, b""), required=True)
 
+    def test_integrated_field_has_both_new_native_fx(self):
+        cache = self.cache + f"\r\n{OPTIC_FLAG}:BOOL=ON\r\n{MULTIBAND_FLAG}:BOOL=ON\r\n{DYNAMIC_EQ_FLAG}:BOOL=ON".encode()
+        exe = b"MZ" + self.exe + b" ".join(OPTIC_MARKERS + MULTIBAND_MARKERS + DYNAMIC_EQ_MARKERS) + b"\x00" * (4 * 1024 * 1024)
+        effects = require_webview_full_fx(cache, exe, private_field=True)
+        self.assertEqual(effects, list(FULL_FX_CATALOG) + ["Voice Changer", "Multiband Dynamics", "Dynamic EQ"])
+        self.assertEqual(len(effects), 24)
+        workflow = (pathlib.Path(__file__).resolve().parents[1] / ".github/workflows/windows-webview-full-fx-field.yml").read_text(encoding="utf-8")
+        self.assertIn("$expectedCount=if ($env:FIELD_PREVIEW -ceq 'true') { 24 } else { 22 }", workflow)
+        self.assertIn("DYNAMIC_EQ_FIELD_INVENTORY_MISSING", workflow)
+
     def test_every_missing_descriptor_fails(self):
         for name, token in FULL_FX_CATALOG.items():
             with self.subTest(name=name), self.assertRaisesRegex(ValueError, "NOT_COMPILED"):

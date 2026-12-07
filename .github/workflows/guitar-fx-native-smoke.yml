@@ -1,0 +1,64 @@
+name: FORGE V6.5 isolated native qualification
+# Explicit owner-authorized qualification; ordinary PR changes never start a Windows probe.
+on:
+  workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: 'Exact FAST-qualified PR head SHA'
+        required: true
+        type: string
+permissions:
+  contents: read
+  statuses: read
+concurrency:
+  group: forge-native-${{ inputs.expected_sha }}
+  cancel-in-progress: false
+jobs:
+  authorize:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Require owner, exact head and accepted FAST gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          ACTOR: ${{ github.actor }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+          [[ "$ACTOR" == "$OWNER" ]]
+          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ && "$EXPECTED_SHA" == "$GITHUB_SHA" ]]
+          gh api "repos/$GITHUB_REPOSITORY/commits/$EXPECTED_SHA/status" --jq '.statuses[] | select(.context == "ArSonMix / Required CI Merge Gate") | .state' | grep -x success
+  forge-native:
+    needs: authorize
+    runs-on: windows-2022
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ inputs.expected_sha }}
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: juce-framework/JUCE
+          ref: 91ad83ae34a81e0833b1a2b0866f54846370ae53
+          path: third_party/JUCE
+          persist-credentials: false
+      - name: Configure and compile only FORGE JUCE probe
+        shell: pwsh
+        run: |
+          cmake -S tests/guitar_fx_native -B build-forge -G "Visual Studio 17 2022" -A x64 "-DJUCE_ROOT=$env:GITHUB_WORKSPACE/third_party/JUCE"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build-forge --config Release --parallel 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Native interaction, PCM ACK and snapshots
+        shell: pwsh
+        run: ctest --test-dir build-forge -C Release --output-on-failure
+      - name: Upload real JUCE screenshots and report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: FORGE-native-${{ inputs.expected_sha }}
+          path: build-forge/forge65-evidence/
+          if-no-files-found: warn
+          retention-days: 14

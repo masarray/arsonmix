@@ -556,7 +556,7 @@ target_compile_definitions(ARMixConsole PRIVATE ARMIX_GEQ31_VECTOR_ASSET=1 ARMIX
 target_link_libraries(ARMixConsole PRIVATE ARMixArVerbCore)
 target_link_libraries(ARMixConsole PRIVATE ARMixReverbInterFont)
 if(ARMIX_NATIVE_DYNAMIC_EQ_CANDIDATE)
-  file(GLOB DYNAMIC_EQ_ASSETS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/engine/builtin_fx/dynamic_eq/assets/*.svg")
+  file(GLOB DYNAMIC_EQ_ASSETS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/engine/builtin_fx/dynamic_eq/assets/*.svg" "${CMAKE_CURRENT_SOURCE_DIR}/engine/builtin_fx/dynamic_eq/assets/*.png")
   juce_add_binary_data(ARMixDynamicEqArtwork HEADER_NAME DynamicEqArtworkData.h NAMESPACE DynamicEqArtworkData SOURCES ${DYNAMIC_EQ_ASSETS})
   target_link_libraries(ARMixConsole PRIVATE ARMixDynamicEqArtwork)
   target_compile_definitions(ARMixConsole PRIVATE ARMIX_NATIVE_DYNAMIC_EQ_CANDIDATE=1)
@@ -615,6 +615,15 @@ if(ARMIX_NATIVE_MULTIBAND_CANDIDATE)
               -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/VerifyMultibandField.cmake"
       VERBATIM)
   endif()
+endif()
+if(WIN32 AND "$ENV{FIELD_PREVIEW}" STREQUAL "true")
+  target_compile_definitions(ARMixConsole PRIVATE ARMIX_FORGE_FIELD_SMOKE=1)
+  add_custom_command(TARGET ARMixConsole POST_BUILD
+    COMMAND "${CMAKE_COMMAND}" "-DAPP=$<TARGET_FILE:ARMixConsole>"
+            "-DEVIDENCE=${CMAKE_BINARY_DIR}/forge-qualification"
+            "-DSOURCE=${ARMIX_BUILD_SOURCE_SHA}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/VerifyForgeField.cmake"
+    VERBATIM)
 endif()
 # Keep the native caption / About version aligned with the exact release
 # artifact. The release controller validates and passes ARMIX_RELEASE_TAG
@@ -867,7 +876,8 @@ if((BUILD_TESTING OR ARMIX_DYNAMIC_EQ_FIELD_TEST) AND ARMIX_NATIVE_DYNAMIC_EQ_CA
   enable_testing()
   add_executable(ARMixDynamicEqNativeTests engine/builtin_fx/dynamic_eq/DynamicEqEditorSmoke.cpp)
   target_compile_features(ARMixDynamicEqNativeTests PRIVATE cxx_std_20)
-  target_compile_definitions(ARMixDynamicEqNativeTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+  # Standalone fixture needs only the shared caption button, not the app title/version chrome.
+  target_compile_definitions(ARMixDynamicEqNativeTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 ARMIX_CAPTION_BUTTON_ONLY=1)
   if(MSVC)
     target_compile_options(ARMixDynamicEqNativeTests PRIVATE /utf-8)
   endif()
