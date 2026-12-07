@@ -194,8 +194,9 @@ public:
             driveSlider_.onValueChange=[this]{if(!refreshing_&&draft_.count>1){draft_.blocks[1].values[0]=float(driveSlider_.getValue());markCustom();dirty_=true;repaintParameter(1);}};
             addAndMakeVisible(driveSlider_);
             for(std::size_t i=0;i<4;++i){
-                focusButtons_[i].setLookAndFeel(&hitLook_);library_[i].setLookAndFeel(&hitLook_);
-                power_[i].setLookAndFeel(&hitLook_);power_[i].setTitle(juce::String("Toggle ")+names_[i]);
+                focusButtons_[i].setLookAndFeel(&chainHitLook_);library_[i].setLookAndFeel(&hitLook_);
+                focusButtons_[i].onStateChange=[this,i]{repaint(scaled({78.f+210.f*float(i),666,184,148}));};
+                power_[i].setLookAndFeel(&chainHitLook_);power_[i].setTitle(juce::String("Toggle ")+names_[i]);
                 rigButtons_[i].setButtonText(names_[i]);rigButtons_[i].setLookAndFeel(&hitLook_);
                 rigButtons_[i].onClick=[this,i]{focus_=i;refreshWidgets();repaint();};addAndMakeVisible(rigButtons_[i]);
             }
@@ -609,7 +610,7 @@ private:
         for(unsigned i=0;i<4;++i){
             rigButtons_[i].setBounds(scaled({966,188.f+70.f*i,326,64}));
             library_[i].setBounds(scaled({966,516.f+38.f*i,322,34}));
-            focusButtons_[i].setBounds(scaled({78.f+210.f*i,666,184,121}));
+            focusButtons_[i].setBounds(scaled({78.f+210.f*i,666,184,148}));
             power_[i].setBounds(scaled({195.f+210.f*i,787,62,26}));
         }
         const unsigned module=focus_<2?0u:2u;
@@ -724,11 +725,11 @@ private:
             paintForgeGear(g,i,i<2?Rect{996,y+3,45,60}:Rect{977,y+12,95,40.66f},false);
             text(title[i],{1070,y+11,196,18},12,selected?gold:ink);text(desc[i],{1070,y+30,196,15},10,muted);
             g.setColour(accepted_.blocks[i].enabled?juce::Colour(0xff87c7a2):juce::Colour(0xff5c6562));g.fillEllipse(1264,y+29,6,6);
-            if(selected){g.setColour(juce::Colour(0x80654d2d));g.fillRoundedRectangle({x,666,184,148},4.f);}
+            chainSelection(g,{x,666,184,148},selected,focusButtons_[i].isOver(),focusButtons_[i].isDown());
             paintForgeGear(g,i,i<2?Rect{x+51,666,82.5f,110}:Rect{x+10,684,164,70.2f},false);
-            text(names_[i],{x,781,184,18},11,selected?gold:ink,juce::Justification::centred);
-            g.setColour(accepted_.blocks[i].enabled?juce::Colour(0xff87c7a2):juce::Colour(0xff69706d));g.fillEllipse(x+148,788,6,6);
-            text(accepted_.blocks[i].enabled?"ON":"OFF",{x+132,795,42,13},9,muted,juce::Justification::centred);
+            text(names_[i],{x+24,783,136,13},11,selected?juce::Colour(0xffe6cfaa):juce::Colour(0xffd5dbdc),juce::Justification::centred);
+            g.setColour(accepted_.blocks[i].enabled?juce::Colour(0xff87c7a2):juce::Colour(0xff69706d));g.fillEllipse(x+155,787,5,5);
+            text(accepted_.blocks[i].enabled?"ON":"OFF",{x+143,796,30,10},9,muted,juce::Justification::centred);
         }
         text("FACTORY TONES",{966,492,298,12},10,gold);
         for(unsigned i=0;i<4;++i){const float y=516.f+38.f*i;
@@ -750,6 +751,7 @@ private:
     forge65::StompLook forgeStompLook_{};
     forge65::RockerLook forgeRockerLook_{};
     forge65::HitLook hitLook_{};
+    forge65::ChainHitLook chainHitLook_{};
     juce::Slider driveSlider_{};
     juce::TextButton driveStomp_{},ampRocker_{},studio_{};
     std::array<juce::TextButton,4> rigButtons_{};

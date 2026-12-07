@@ -109,6 +109,42 @@ struct RockerLook final : juce::LookAndFeel_V4 {
         if(art)image(g,b.getToggleState()?art->rockeron:art->rockeroff,b.getLocalBounds().toFloat());
     }
 };
+// Figma V6.5 optical signal-path highlight: no rectangular amber overlay.
+// All gradients are bounded to the affected tile and drawn behind its artwork.
+inline void opticalWell(juce::Graphics& g,Rect b,float strength,bool rail){
+    if(strength<=0.f||!g.clipRegionIntersects(b.getSmallestIntegerContainer()))return;
+    const juce::Graphics::ScopedSaveState saved(g);
+    g.addTransform(juce::AffineTransform::scale(b.getWidth(),b.getHeight()).translated(b.getX(),b.getY()));
+    const auto tint=[strength](juce::uint32 c,float alpha){return juce::Colour(c).withAlpha(alpha*strength);};
+    juce::ColourGradient light(tint(rail?0xffdfad6a:0xffc99a58,rail?.25f:.24f),.5f,.5f,
+                               tint(rail?0xffc99a58:0xff795733,0.f),1.f,.5f,true);
+    if(rail)light.addColour(.45,tint(0xffc99a58,.10f));
+    else{light.addColour(.43,tint(0xffa17942,.14f));light.addColour(.76,tint(0xff795733,.045f));}
+    g.setGradientFill(light);g.fillRect(Rect{0,0,1,1});
+}
+inline void chainSelection(juce::Graphics& g,Rect tile,bool selected,bool hover,bool down){
+    const float intensity=selected?(down?.80f:1.f):(down?.56f:hover?.38f:0.f);
+    if(intensity<=0.f||!g.clipRegionIntersects(tile.getSmallestIntegerContainer()))return;
+    const float x=tile.getX(),y=tile.getY();
+    opticalWell(g,{x+6,y,172,136},intensity,false);
+    opticalWell(g,{x+20,y+138,144,10},intensity,true);
+    const auto gold=juce::Colour(0xffc99a58),shine=juce::Colour(0xffffe4b0);
+    juce::ColourGradient rail(gold.withAlpha(0.f),x+20,y+143,gold.withAlpha(0.f),x+164,y+143,false);
+    rail.addColour(.23,gold.withAlpha(.65f*intensity));rail.addColour(.5,shine.withAlpha(intensity));
+    rail.addColour(.77,gold.withAlpha(.65f*intensity));
+    g.setGradientFill(rail);g.fillRoundedRectangle({x+20,y+143,144,1.5f},.75f);
+}
+struct ChainHitLook final : juce::LookAndFeel_V4 {
+    void drawButtonBackground(juce::Graphics& g,juce::Button& b,const juce::Colour&,bool,bool) override {
+        // Hover and press are painted behind the hardware by the parent.
+        // Keyboard focus remains a discrete, non-colour-only affordance.
+        if(b.hasKeyboardFocus(true)){
+            g.setColour(juce::Colour(0xffe6cfaa).withAlpha(.45f));
+            g.drawRoundedRectangle(b.getLocalBounds().toFloat().reduced(2.f),4.f,1.f);
+        }
+    }
+    void drawButtonText(juce::Graphics&,juce::TextButton&,bool,bool) override {}
+};
 struct HitLook final : juce::LookAndFeel_V4 {
     void drawButtonBackground(juce::Graphics& g,juce::Button& b,const juce::Colour&,bool hover,bool down) override {
         if(hover||down||b.hasKeyboardFocus(true)){
