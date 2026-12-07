@@ -65,8 +65,13 @@ public:
     void setCurrentProgram(int) override {}
     const juce::String getProgramName(int) override {return "Current";}
     void changeProgramName(int,const juce::String&) override {}
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+    bool hasEditor() const override {return true;}
+    juce::AudioProcessorEditor* createEditor() override;
+#else
     bool hasEditor() const override {return false;}
     juce::AudioProcessorEditor* createEditor() override {return nullptr;}
+#endif
     bool isBusesLayoutSupported(const BusesLayout& layout) const override {
         return layout.getMainInputChannelSet()==juce::AudioChannelSet::stereo() &&
                layout.getMainOutputChannelSet()==juce::AudioChannelSet::stereo();
@@ -285,3 +290,7 @@ private:
     bool ready_=false,published_=false;
 };
 } // namespace armix::builtin_fx
+
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+#include "AutoDuckerNativeEditor.h"
+#endif

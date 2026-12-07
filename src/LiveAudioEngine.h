@@ -3553,6 +3553,12 @@ public:
     std::uint64_t deEzzerCueRoute(std::uint64_t ep,std::uint64_t rev,armix::mixer::ChannelId channel) const noexcept {
         return privateDeEzzerCueAllowed()?dryRoutingLab_.deEzzerCueRoute(ep,rev,channel):0;
     }
+    armix::mixer::FxCueKey retainedDeEzzerCueKey(
+            const armix::mixer::LiveChannelFxGraph::InstanceLease& held,const juce::String& token,
+            std::uint64_t instance,std::uint64_t instanceEpoch) const noexcept {
+        return privateDeEzzerCueAllowed()?dryRoutingLab_.retainedDeEzzerCueKey(held,token,instance,instanceEpoch):
+            armix::mixer::FxCueKey{};
+    }
     armix::mixer::NativeFxCueBus& deEzzerCueControl() noexcept {return dryRoutingLab_.deEzzerCueControl();}
     bool selectPfl(std::uint64_t ep,std::uint64_t rev,armix::mixer::ChannelId id,bool enabled) noexcept {
         return privateDeEzzerCueAllowed()&&dryRoutingLab_.selectPfl(ep,rev,id,enabled);

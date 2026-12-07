@@ -213,6 +213,13 @@ class NativeFxWindowLifecycle(unittest.TestCase):
         self.assertIn('browser_.resized();',HOST)
         self.assertNotIn('requestFullscreen(',bridge)
 
+    def test_native_kiosk_exit_after_windows_focus_loss_uses_normal_restore(self):
+        toggle = HOST.split("void toggleOperatorFullscreen()", 1)[1].split("void ", 1)[0]
+        self.assertRegex(toggle, r"if\(desktop\.getKioskModeComponent\(\)==this\)\s+"
+                                r"desktop\.setKioskModeComponent\(nullptr,false\);")
+        self.assertRegex(HOST, r"if\(operatorFullscreen_&&juce::Desktop::getInstance\(\)"
+                              r"\.getKioskModeComponent\(\)!=this\)\s+toggleOperatorFullscreen\(\);")
+
     def test_multiple_exact_native_vendor_windows_and_retired_lease_cleanup(self):
         self.assertIn("struct AdditionalFxEditor final",HOST)
         self.assertIn("maxSimultaneousVendorEditors=16",HOST)

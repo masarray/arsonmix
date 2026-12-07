@@ -2111,6 +2111,14 @@ public:
         return ml>=0&&mr>=0&&l>=0&&r>=0&&ml!=mr&&ml!=l&&ml!=r&&mr!=l&&mr!=r&&
             nativeFrames(p)<=armix::mixer::NativeFxCueBus::capacity?privateMonitorKey(p):0;
     }
+    armix::mixer::FxCueKey retainedDeEzzerCueKey(const FxGraph::InstanceLease& held,
+            const juce::String& token,std::uint64_t instance,std::uint64_t instanceEpoch) const noexcept {
+        if(!nativeAccepted_.fxOwners||!held||held->bypassRequested.load(std::memory_order_acquire))return {};
+        const auto current=nativeAccepted_.fxOwners->findEditorLocation(held,token);
+        if(!current)return {};
+        const auto ep=epoch(),revision=nativeAccepted_.pcmRevision;
+        return {ep,revision,deEzzerCueRoute(ep,revision,current.channel),instance,instanceEpoch};
+    }
     armix::mixer::NativeFxCueBus& deEzzerCueControl() noexcept {return nativePublisher_.cueControl();}
     // PFL owns neither a WIRE nor a second render. Both a four-pin physical
     // MAIN/MONITOR pair and a two-pin split (logical MAIN to Windows) have

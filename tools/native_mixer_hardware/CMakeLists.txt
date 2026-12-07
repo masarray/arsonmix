@@ -74,3 +74,11 @@ file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/mixer-visual")
 add_test(NAME NativeMixerVisualFullAndCompact COMMAND ARMixNativeMixerHardwareProbe --bank --mixer-visual "${CMAKE_CURRENT_BINARY_DIR}/mixer-visual")
 
 add_test(NAME NativePlayerPrismParity COMMAND ARMixNativeMixerHardwareProbe --bank --player-prism "${CMAKE_CURRENT_BINARY_DIR}")
+
+juce_add_console_app(ARMixNativeLegacyFxRackTest PRODUCT_NAME "ArSonMix Native Legacy FX Rack Test")
+target_sources(ARMixNativeLegacyFxRackTest PRIVATE "${REPO}/tests/native_de_ezzer_editor_test.cpp")
+target_compile_features(ARMixNativeLegacyFxRackTest PRIVATE cxx_std_20)
+target_compile_definitions(ARMixNativeLegacyFxRackTest PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 ARMIX_NATIVE_MIXER_PRIMARY=1)
+target_link_libraries(ARMixNativeLegacyFxRackTest PRIVATE NativeMixerArtwork juce::juce_audio_processors juce::juce_recommended_config_flags)
+add_test(NAME NativeDeEzzerRackEditor COMMAND ARMixNativeLegacyFxRackTest "${CMAKE_CURRENT_BINARY_DIR}/de-ezzer-native.png")
+add_test(NAME NativeAutoDuckerRackEditor COMMAND ARMixNativeLegacyFxRackTest --ducker "${CMAKE_CURRENT_BINARY_DIR}/auto-ducker-native.png")

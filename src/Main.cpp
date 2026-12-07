@@ -415,6 +415,10 @@ public:
         // Editors with their own shared faceplate Close get no second caption.
         const bool editorHasClose=dynamic_cast<armix::builtin_fx::VocalReverbEditor*>(editor)!=nullptr||
             dynamic_cast<armix::builtin_fx::GraphicEq31Editor*>(editor)!=nullptr
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+            ||dynamic_cast<armix::builtin_fx::de_ezzer::NativeEditor*>(editor)!=nullptr
+            ||dynamic_cast<armix::builtin_fx::AutoDuckerNativeEditor*>(editor)!=nullptr
+#endif
 #if defined(ARMIX_NATIVE_TITANIUM_COMP)
             ||dynamic_cast<armix::builtin_fx::NativeTitaniumCompressorEditor*>(editor)!=nullptr
 #endif
@@ -513,6 +517,12 @@ public:
     }
     void visibilityChanged() override {
         juce::DocumentWindow::visibilityChanged();
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        if(auto* dez=dynamic_cast<armix::builtin_fx::de_ezzer::NativeEditor*>(ownedEditor_.get()))
+            dez->setHostVisible(isShowing());
+        if(auto* ducker=dynamic_cast<armix::builtin_fx::AutoDuckerNativeEditor*>(ownedEditor_.get()))
+            ducker->setHostVisible(isShowing());
+#endif
 #if defined(ARMIX_NATIVE_OPTIC_CANDIDATE)
         if(auto* optic=dynamic_cast<armix::builtin_fx::OpticV22Editor*>(ownedEditor_.get()))
             optic->setHostVisible(isShowing());
@@ -1432,7 +1442,9 @@ public:
             // can obscure non-topmost editors and steal the desktop.
             setAlwaysOnTop(false);
         } else {
-            juce::Desktop::getInstance().setKioskModeComponent(nullptr,false);
+            auto& desktop=juce::Desktop::getInstance();
+            if(desktop.getKioskModeComponent()==this)
+                desktop.setKioskModeComponent(nullptr,false);
             setAlwaysOnTop(topmostBeforeOperatorFullscreen_);
             if(!maximisedBeforeOperatorFullscreen_)setFullScreen(false);
             else setFullScreen(true);
@@ -9320,11 +9332,13 @@ private:
         if(!completed&&proc&&proc->identity()==p.id) {
             // Retain a live outstanding lease rather than pretending a timeout
             // cancelled audio. A removed graph may abandon the old lease.
-            if(juce::Time::getMillisecondCounter()-p.started<3000u||deEzzerLease(p.request)==p.owner)return;
+            const bool retained=p.request.valid?deEzzerLease(p.request)==p.owner:
+                engine_.retainsRoutedFxEditor(p.request.epoch,p.owner);
+            if(juce::Time::getMillisecondCounter()-p.started<3000u||retained)return;
         }
         const bool matched=completed&&ack.requested==p.id&&ack.sequence==p.sequence&&
             deEzzerLease(p.request)==p.owner;
-        emitDeEzzerReply("arMixBuiltinDeEzzerAck",p.request,matched,
+        if(p.request.valid)emitDeEzzerReply("arMixBuiltinDeEzzerAck",p.request,matched,
             matched?"ack":nullptr,matched?armix::builtin_fx::de_ezzer::bridge::encode(ack):juce::var{});
         p={};
     }
@@ -9570,18 +9584,18 @@ private:
             D::Completion c{};
             if(d&&d->pollCompletion(c)){
                 const bool accepted=c.applied&&c.requestId==i->sequence;
-                emitDuckerReply(i->identity,"arMixBuiltinDuckerAck",
+                if(i->identity.hasProperty("requestId"))emitDuckerReply(i->identity,"arMixBuiltinDuckerAck",
                     accepted?"APPLIED":"REJECTED",accepted?"":"DSP_EDIT_REJECTED");
                 i=pendingNativeDuckers_.erase(i);continue;
             }
             if(!d||!engine_.retainsRoutedFxEditor(
                     static_cast<std::uint64_t>(i->identity.getProperty("deviceEpoch",{}).toString().getLargeIntValue()),i->owner)){
-                emitDuckerReply(i->identity,"arMixBuiltinDuckerAck","REJECTED","INSTANCE_RETIRED");
+                if(i->identity.hasProperty("requestId"))emitDuckerReply(i->identity,"arMixBuiltinDuckerAck","REJECTED","INSTANCE_RETIRED");
                 i=pendingNativeDuckers_.erase(i);continue;
             }
             if(!i->timeoutNotified&&juce::Time::getMillisecondCounter()-i->started>3000u){
                 i->timeoutNotified=true; // not a false rollback; still drain late completion
-                emitDuckerReply(i->identity,"arMixBuiltinDuckerAck","PENDING","WAITING_FOR_AUDIO");
+                if(i->identity.hasProperty("requestId"))emitDuckerReply(i->identity,"arMixBuiltinDuckerAck","PENDING","WAITING_FOR_AUDIO");
             }
             ++i;
         }
@@ -16385,6 +16399,166 @@ private:
                             if(!keepOtherVendorWindow)closePluginEditor();
                         if(auto ownedEditor=armix::ui::createHostedAudioEditor(*owner->processor)) {
                             auto* editor=ownedEditor.get();
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+                            if(auto* face=dynamic_cast<armix::builtin_fx::AutoDuckerNativeEditor*>(editor)) {
+                                using Face=armix::builtin_fx::AutoDuckerNativeEditor;
+                                using D=armix::builtin_fx::AutoDuckerProcessor;
+                                const auto channel=armix::mixer::ChannelId{nativeChannel};
+                                const auto power=[this,owner,nativeTarget,channel,lane,slot,token]{
+                                    return nativeTarget?engine_.retainedNativeFxPower(owner,channel,
+                                        static_cast<std::size_t>(slot),token):engine_.retainedRoutedFxPower(owner,lane,slot,token);
+                                };
+                                const auto access=[this,power,owner,retainedEpoch]{
+                                    return !nativeShowBusy_&&!studioBackupBusy_&&!deviceApply_.busy()&&
+                                        !mixerSessionWorker_.busy()&&!engine_.independentClockActive()&&
+                                        !engine_.isGraphSwitchPending()&&engine_.retainsRoutedFxEditor(retainedEpoch,owner)&&power().valid;
+                                };
+                                auto* proc=static_cast<D*>(owner->processor.get());
+                                const auto list=[this,access,nativeTarget,channel]{
+                                    std::vector<Face::Source> result;
+                                    if(!nativeTarget||!access())return result;
+                                    const auto rows=approvedNativeSnapshot().getProperty("graph",{}).getProperty("channels",{});
+                                    if(const auto* items=rows.getArray())for(const auto& row:*items){
+                                        const auto role=row.getProperty("role",{}).toString();
+                                        std::uint64_t id=0;
+                                        if((role=="INPUT"||role=="GROUP"||role=="FX_RETURN")&&
+                                           armix::console::approvedNativeId(row.getProperty("id",{}),id)&&id!=channel.value)
+                                            result.push_back({id,row.getProperty("name",{}).toString()});
+                                    }
+                                    return result;
+                                };
+                                juce::String name;
+                                const auto rows=approvedNativeSnapshot().getProperty("graph",{}).getProperty("channels",{});
+                                if(const auto* items=rows.getArray())for(const auto& row:*items)
+                                    if(row.getProperty("id",{}).toString()==juce::String(std::to_string(nativeChannel)))
+                                        name=row.getProperty("name",{}).toString();
+                                auto sequence=std::make_shared<std::uint64_t>();
+                                face->bind(access,[this,access,proc,owner,retainedEpoch,sequence](D::Settings next){
+                                    if(!access()||pendingNativeDuckers_.size()>=32||!proc->stateSnapshotQuiescent()||
+                                       *sequence==std::numeric_limits<std::uint64_t>::max()||
+                                       std::any_of(pendingNativeDuckers_.begin(),pendingNativeDuckers_.end(),
+                                                   [&](const auto& item){return item.owner==owner;}))return false;
+                                    auto identity=std::make_unique<juce::DynamicObject>();
+                                    identity->setProperty("deviceEpoch",juce::String(std::to_string(retainedEpoch)));
+                                    // Reserve before queueing so allocation cannot strand a live completion.
+                                    if(pendingNativeDuckers_.capacity()<32)pendingNativeDuckers_.reserve(32);
+                                    if(!proc->queueSettings(next,++*sequence))return false;
+                                    pendingNativeDuckers_.push_back({owner,juce::var(identity.release()),*sequence,
+                                        juce::Time::getMillisecondCounter(),false});
+                                    return true;
+                                },[access,power]{
+                                    if(!access())return Face::Power{};
+                                    const auto p=power();
+                                    return Face::Power{p.valid,p.slotBypassed,p.rackBypassed,p.globalBypassed};
+                                },[this,access,owner,nativeTarget,channel,lane,slot,token](bool bypass){
+                                    if(!access())return;
+                                    const bool ok=nativeTarget?engine_.bypassRetainedNativeFx(owner,channel,
+                                        static_cast<std::size_t>(slot),token,bypass):
+                                        engine_.bypassRetainedRoutedFx(owner,lane,slot,token,bypass);
+                                    if(ok)emitApprovedNativeSnapshot();
+                                },list,[this,access,owner,nativeTarget,channel,slot,token,proc](D::Settings next){
+                                    if(!nativeTarget||!access()||!proc->stateSnapshotQuiescent())
+                                        return juce::String("Auto Ducker is busy");
+                                    const auto error=engine_.setNativeDuckerSources(owner,channel,
+                                        static_cast<std::size_t>(slot),token,next);
+                                    if(error.isEmpty())emitApprovedNativeSnapshot();
+                                    return error;
+                                },name);
+                            }
+                            if(auto* face=dynamic_cast<armix::builtin_fx::de_ezzer::NativeEditor*>(editor)) {
+                                using Power=armix::builtin_fx::de_ezzer::NativeEditor::Power;
+                                const auto power=[this,owner,nativeTarget,nativeChannel,lane,slot,token] {
+                                    return nativeTarget?engine_.retainedNativeFxPower(owner,armix::mixer::ChannelId{nativeChannel},
+                                        static_cast<std::size_t>(slot),token):engine_.retainedRoutedFxPower(owner,lane,slot,token);
+                                };
+                                const auto access=[this,power,owner,retainedEpoch]{
+                                    return !nativeShowBusy_&&!studioBackupBusy_&&!deviceApply_.busy()&&
+                                        !engine_.independentClockActive()&&!engine_.isGraphSwitchPending()&&
+                                        engine_.retainsRoutedFxEditor(retainedEpoch,owner)&&power().valid;
+                                };
+                                auto* proc=static_cast<armix::builtin_fx::DeEzzerProcessor*>(owner->processor.get());
+                                face->bind(access,[this,proc,owner,retainedEpoch,access](auto settings)->std::uint64_t {
+                                    if(!access()||pendingNativeDeEzzer_.owner)return 0;
+                                    const auto sequence=proc->queueNativeEditor(settings);
+                                    if(sequence){
+                                        armix::builtin_fx::NativeFxControlRequest nativeRequest;
+                                        nativeRequest.epoch=retainedEpoch;
+                                        pendingNativeDeEzzer_={owner,nativeRequest,proc->identity(),sequence,
+                                            juce::Time::getMillisecondCounter()};
+                                    }
+                                    return sequence;
+                                },[access,power]{
+                                    if(!access())return Power{};
+                                    const auto state=power();
+                                    return Power{state.valid,state.slotBypassed,state.rackBypassed,state.globalBypassed};
+                                });
+                                using DeEzzer=armix::builtin_fx::DeEzzerProcessor;
+                                using Entry=armix::builtin_fx::de_ezzer::NativeEditor::UserPreset;
+                                using Settings=armix::builtin_fx::de_ezzer::Settings;
+                                face->bindPresets([this,access]{
+                                    std::vector<Entry> items;
+                                    if(access())for(const auto& row:builtinFxUserPresets_.enumerate(DeEzzer::catalogIdentity))
+                                        items.push_back({row.id,row.name});
+                                    return items;
+                                },[this,access](juce::String name,Settings settings){
+                                    if(!access())return false;
+                                    auto payload=armix::builtin_fx::de_ezzer::bridge::encode(settings);
+                                    payload.getDynamicObject()->removeProperty("enabled");
+                                    armix::storage::BuiltInFxUserPreset entry;
+                                    entry.catalogId=DeEzzer::catalogIdentity;
+                                    entry.name=std::move(name);
+                                    entry.category="My Presets";
+                                    entry.settings=std::move(payload);
+                                    const auto error=builtinFxUserPresets_.saveNew(entry);
+                                    if(error.isNotEmpty())emitNotice("de-Ezzer preset not saved: "+error,true);
+                                    return error.isEmpty();
+                                },[this,access](juce::String id)->std::optional<Settings> {
+                                    if(!access())return std::nullopt;
+                                    armix::storage::BuiltInFxUserPreset entry;
+                                    const auto error=builtinFxUserPresets_.read(DeEzzer::catalogIdentity,id,entry);
+                                    if(error.isNotEmpty()) {
+                                        emitNotice("de-Ezzer preset rejected: "+error,true);
+                                        return std::nullopt;
+                                    }
+                                    const auto& s=entry.settings;
+                                    namespace dez=armix::builtin_fx::de_ezzer;
+                                    return Settings{
+                                        static_cast<float>(s.getProperty("amount",{})),
+                                        static_cast<float>(s.getProperty("sensitivity",{})),
+                                        static_cast<float>(s.getProperty("rangeDb",{})),true,
+                                        s.getProperty("mode",{})==juce::var("Voice")?dez::Mode::Voice:dez::Mode::Auto,
+                                        s.getProperty("shape",{})==juce::var("Focused")?dez::Shape::Focused:dez::Shape::Shelf};
+                                });
+                                using CueMode=armix::builtin_fx::de_ezzer::CueMode;
+                                using BusMode=armix::mixer::FxCueMode;
+                                using CueState=armix::builtin_fx::de_ezzer::NativeEditor::Cue;
+                                const auto cueKey=[this,access,nativeTarget,proc,owner,token]{
+                                    if(!nativeTarget||!access()||!proc->readback().settings.enabled)
+                                        return armix::mixer::FxCueKey{};
+                                    const auto id=proc->identity();
+                                    return engine_.retainedDeEzzerCueKey(owner,token,id.instance,id.epoch);
+                                };
+                                auto lastCue=std::make_shared<armix::mixer::FxCueKey>();
+                                face->bindCue([this,cueKey,lastCue]{
+                                    auto& cue=engine_.deEzzerCueControl();
+                                    const auto key=cueKey();
+                                    if(*lastCue!=key&&cue.state(*lastCue).requested!=BusMode::Mix)
+                                        cue.cancel(false);
+                                    if(!key.valid())return CueState{};
+                                    if(*lastCue==key)(void)cue.renew(key,juce::Time::getMillisecondCounter());
+                                    return CueState{true,static_cast<CueMode>(cue.state(key).applied)};
+                                },[this,cueKey,lastCue,proc](CueMode mode){
+                                    auto& cue=engine_.deEzzerCueControl();
+                                    const auto key=cueKey();
+                                    if(mode==CueMode::Mix) {
+                                        if(cue.state(*lastCue).requested!=BusMode::Mix)cue.cancel(*lastCue==key);
+                                        *lastCue={};
+                                    } else if(key.valid()&&cue.start(key,static_cast<BusMode>(mode),
+                                               proc->getSampleRate(),juce::Time::getMillisecondCounter()))
+                                        *lastCue=key;
+                                });
+                            }
+#endif
 #if defined(ARMIX_NATIVE_TITANIUM_EQ)
                             if(auto* eq=dynamic_cast<TitaniumEq*>(editor);eq&&nativeTarget)
                                 bindTitaniumEqLive(*eq,owner,nativeChannel,static_cast<std::size_t>(slot),token);
@@ -19171,6 +19345,11 @@ private:
     void timerCallback() override
     {
 #if defined(_WIN32)
+        // JUCE can exit kiosk mode on WM_ACTIVATEAPP before F11 arrives.
+        // Restore the saved window mode and publish the same state as an explicit exit.
+        if(operatorFullscreen_&&juce::Desktop::getInstance().getKioskModeComponent()!=this)
+            toggleOperatorFullscreen();
+
         // A startup splash can delay HWND creation; attach once the real JUCE
         // peer exists. Never install a low-level keyboard hook.
         if (!updaterProbeMode_) {
