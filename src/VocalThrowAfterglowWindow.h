@@ -20,6 +20,7 @@ public:
         enum class Tempo { manual, listening, locked } tempo=Tempo::manual;
         float musicBpm=0.f;
         std::uint64_t musicSource=0;
+        bool sending=false;
     };
     struct Entry {juce::String id,name;};
     struct Source {std::uint64_t id=0,epoch=0,revision=0;juce::String name;};
@@ -78,10 +79,9 @@ public:
         for(int i=0;i<4;++i)
             rhythm_[std::size_t(i)].bind(*this,divisions[std::size_t(i)],{xs[std::size_t(i)],245,widths[std::size_t(i)],27},
                 [this,i]{edit([i](Settings& s){s.division=i;});});
-        const std::array<const char*,3> modes{{"MAN","AUTO","HYBRID"}};
-        for(int i=0;i<3;++i)
-            modes_[std::size_t(i)].bind(*this,modes[std::size_t(i)],{380+i*54,245,49,27},
-                [this,i]{edit([i](Settings& s){s.mode=i;});});
+        hitMode_.bind(*this,"HIT",{380,245,90,27},[this]{
+            edit([](Settings& s){s.mode=Settings::hitMode;});
+        });
         for(int i=0;i<6;++i) {
             const auto y=109+(i/3)*24;const auto x=237+(i%3)*80;
             minus_[std::size_t(i)].bind(*this,"−",{x,y,17,20},[this,i]{editDetail(i,-1);});
@@ -186,11 +186,12 @@ public:
         auto cap=juce::Rectangle<float>{63,88,114,114};
         if(trigger_.isDown())cap=cap.reduced(2.9f).translated(0,2.3f);
         const bool tail=state_&&state_->tail;
-        const bool lit=tail||trigger_.isDown();
+        const bool sending=state_&&state_->sending;
+        const bool lit=sending||tail||trigger_.isDown();
         layer(g,4,cap);layer(g,lit?6:5,cap);
         if(lit)layer(g,7,{67,92,106,106});
-        label(g,tail?"THROW ACTIVE":"READY",{55,204,130,18},9,
-              tail?amber:0xffb7aca0);
+        label(g,sending?"SENDING":tail?"ECHO TAIL":"READY",{55,204,130,18},9,
+              lit?amber:0xffb7aca0);
         layer(g,9,{223,79,269,128});
         if(state_){
             if(menu_==Menu::closed)paintLcd(g,*state_);
@@ -287,19 +288,20 @@ private:
         label(g,juce::String(juce::roundToInt(mix*100.f))+"%",{543,196,104,25},17,0xffffdfac);
     }
     void paintLcd(juce::Graphics& g,const Snapshot& s) {
-        label(g,detailsVisible_?"CAPTURE SETTINGS":"PHRASE TAIL",{239,93,110,15},9,
+        const bool hit=s.settings.mode==Settings::hitMode;
+        label(g,detailsVisible_?(hit?"ECHO SETTINGS":"CAPTURE SETTINGS"):(hit?"HIT ECHO":"PHRASE TAIL"),{239,93,110,15},9,
               0xffb9a99c,juce::Justification::centredLeft);
-        label(g,warning_.isNotEmpty()?warning_:s.tail?"ECHO ACTIVE":s.canThrow?"STANDBY":"OFFLINE",
+        label(g,warning_.isNotEmpty()?warning_:s.sending?"SEND ON":s.tail?"ECHO TAIL":s.canThrow?"STANDBY":"OFFLINE",
               {318,93,156,15},9,amber,juce::Justification::centredRight);
         if(detailsVisible_){
             const auto& v=s.settings;
             const std::array<juce::String,6> vals{{
-                juce::String(v.repeats)+" RPT",juce::String(juce::roundToInt(v.captureMs))+" CAP",
+                juce::String(v.repeats)+(hit?" TAIL":" RPT"),juce::String(juce::roundToInt(v.captureMs))+" CAP",
                 juce::String(juce::roundToInt(v.silenceMs))+" HOLD",
                 juce::String(juce::roundToInt(v.thresholdDb))+" dB",
                 juce::String(juce::roundToInt(v.decay*100.f))+" DEC",
                 juce::String(juce::roundToInt(v.ducking*100.f))+" DUK"}};
-            for(int i=0;i<6;++i)label(g,vals[std::size_t(i)],
+            for(int i=0;i<6;++i)if(!hit||(i!=1&&i!=2))label(g,vals[std::size_t(i)],
                 {254+(i%3)*80,109+(i/3)*24,42,20},9,amber);
         }else for(int side=0;side<2;++side){
             label(g,side?"R":"L",{239,112+20*side,14,15},9);
@@ -340,14 +342,15 @@ private:
             rhythm_[std::size_t(i)].setEnabled(s.canSet);
             rhythm_[std::size_t(i)].setToggleState(s.settings.division==i,juce::dontSendNotification);
         }
-        for(int i=0;i<3;++i){
-            modes_[std::size_t(i)].setEnabled(s.canSet);
-            modes_[std::size_t(i)].setToggleState(s.settings.mode==i,juce::dontSendNotification);
-        }
+        const bool hit=s.settings.mode==Settings::hitMode;
+        hitMode_.setButtonText(hit?"HIT":"USE HIT");
+        hitMode_.setEnabled(!hit&&s.canSet&&!s.blocked);
+        hitMode_.setToggleState(hit,juce::dontSendNotification);
+        trigger_.setButtonText(hit?"HIT":"THROW");
         for(int i=0;i<6;++i){
             auto& minus=minus_[std::size_t(i)];auto& plus=plus_[std::size_t(i)];
-            minus.setVisible(detailsVisible_&&menu_==Menu::closed);
-            plus.setVisible(detailsVisible_&&menu_==Menu::closed);
+            const bool shown=detailsVisible_&&menu_==Menu::closed&&(!hit||(i!=1&&i!=2));
+            minus.setVisible(shown);plus.setVisible(shown);
             minus.setEnabled(s.canSet);plus.setEnabled(s.canSet);
         }
         refreshMenu();
@@ -387,10 +390,10 @@ private:
     }
     enum class Menu { closed, presets, music, edit };
     static Settings factory(int index){
-        Settings s{};
-        if(index==1){s.division=1;s.repeats=4;s.captureMs=330.f;s.decay=.6f;}
-        else if(index==2){s.bpm=72.f;s.captureMs=650.f;s.wet=.48f;}
-        else if(index==3){s.mode=0;s.captureMs=280.f;s.silenceMs=180.f;}
+        Settings s{};s.mode=Settings::hitMode;
+        if(index==1){s.division=1;s.repeats=4;s.decay=.6f;}
+        else if(index==2){s.bpm=72.f;s.wet=.48f;}
+        else if(index==3){s.repeats=1;s.wet=.35f;}
         return s;
     }
     void refreshMenu(){
@@ -479,7 +482,7 @@ private:
     std::unique_ptr<juce::Drawable> closeGlyph_;
     Key close_,trigger_,tap_,bypass_,details_;
     std::array<Key,4> rhythm_{};
-    std::array<Key,3> modes_{};
+    Key hitMode_;
     std::array<Key,6> minus_{},plus_{};
     Key presets_,music_,previous_,next_,chosen_,confirm_,return_;
     std::array<Key,4> libraryOps_{};

@@ -61,7 +61,7 @@ static void validation() {
     check(packet.intervalSamples==36000);
     settings.thresholdDb=std::numeric_limits<float>::quiet_NaN();
     check(!VocalThrow::prepareEdit(settings,48000,packet));
-    settings=VocalThrowSettings{};settings.mode=3;
+    settings=VocalThrowSettings{};settings.mode=4;
     check(!VocalThrow::prepareEdit(settings,48000,packet));
     settings=VocalThrowSettings{};settings.repeats=7;
     check(!VocalThrow::prepareEdit(settings,48000,packet));
@@ -335,7 +335,46 @@ static void nativeMusicBeatGridQuantization(int quantum) {
     check(fallback>=23980&&fallback<25000); // manual 120 BPM / quarter
     check(quantized+5000<fallback);
 }
+// Vocal before the first HIT and after the second HIT must not enter
+// the delay. The dry signal remains bit-identical; tests also exercise the
+// 192 kHz bounded RT path and enable/re-enable invalidation.
+static void performanceHit(double rate) {
+    VocalThrow fx;
+    check(fx.prepare(rate));
+    auto s=fx.settingsForTests();
+    s.mode=VocalThrowSettings::hitMode;s.bpm=120.f;s.division=1;
+    s.repeats=2;s.wet=.5f;s.ducking=0.f;
+    check(fx.resetUnpublished(s));
+    const int interval=int(rate/4);
+    const int start=int(rate*.020),stop=start+int(rate*.060);
+    const int first=start+int(rate*.012),after=stop+int(rate*.008);
+    const int end=stop+interval*3;
+    std::vector<float> left(std::size_t(end),0.f),right=left;
+    left[2]=.41f;right[2]=.31f; // before HIT
+    left[first]=.70f;right[first]=.16f;
+    left[after]=.39f;right[after]=.29f; // after send closure
+    noHeap.store(true);
+    fx.processStereo(left.data(),right.data(),std::size_t(start));
+    check(left[2]==.41f&&right[2]==.31f);
+    check(fx.throwNow()&&fx.hitSending()&&!fx.echoActive());
+    fx.processStereo(left.data()+start,right.data()+start,std::size_t(stop-start));
+    check(left[first]==.70f&&right[first]==.16f);
+    check(fx.throwNow()&&!fx.hitSending()&&fx.echoActive());
+    fx.processStereo(left.data()+stop,right.data()+stop,std::size_t(end-stop));
+    noHeap.store(false);
+    check(left[after]==.39f&&right[after]==.29f);
+    check(left[2+interval]==0.f&&right[2+interval]==0.f);
+    check(left[after+interval]==0.f&&right[after+interval]==0.f);
+    check(std::abs(left[first+interval]-.35f)<.0001f);
+    check(std::abs(right[first+interval]-.08f)<.0001f);
+    check(std::abs(left[first+2*interval]-.35f*s.decay)<.0001f);
+    check(left[first+3*interval]==0.f&&!fx.echoActive());
+    check(fx.throwNow()&&fx.hitSending());
+    fx.invalidateCaptureHistory();
+    check(!fx.hitSending()&&!fx.echoActive());
+}
 int main() {
+    for(double rate:{44100.,48000.,96000.,192000.})performanceHit(rate);
     validation();
     manualAndDry(8000);
     manualAndDry(44100);

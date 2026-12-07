@@ -96,3 +96,15 @@ test('Afterglow owns a single full-opacity faceplate and the frame is a drag sur
   assert.match(ui,/void mouseUp\(const juce::MouseEvent&\) override \{movingWindow_=false;\}/);
   assert.doesNotMatch(ui,/e\.y<55|mouseDownPosition\.y<55/);
 });
+
+test('Afterglow HIT indicators follow audio-owner readback and keep echo tail distinct',()=>{
+  const host=read('src/Main.cpp');
+  const ui=read('src/VocalThrowAfterglowWindow.h');
+  const fx=read('engine/builtin_fx/VocalThrowProcessor.h');
+  assert.match(host,/state.sending=fx->observedHitActive\(\)/);
+  assert.match(ui,/const bool lit=sending\|\|tail\|\|trigger_.isDown\(\)/);
+  assert.match(ui,/sending\?"SENDING":tail\?"ECHO TAIL":"READY"/);
+  assert.match(ui,/Settings s\{\};s.mode=Settings::hitMode/);
+  assert.match(fx,/observedHit_\.store\(core_\.hitSending\(\)/);
+  assert.doesNotMatch(fx.split('void getStateInformation')[1].split('bool restoreUnpublishedState')[0],/observedHit|observedTail/);
+});

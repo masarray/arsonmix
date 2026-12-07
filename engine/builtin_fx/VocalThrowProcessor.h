@@ -30,6 +30,7 @@ public:
         : juce::AudioProcessor(BusesProperties()
             .withInput("Input",juce::AudioChannelSet::stereo(),true)
             .withOutput("Output",juce::AudioChannelSet::stereo(),true)) {
+        accepted_.mode=VocalThrowSettings::hitMode;
         setLatencySamples(VocalThrow::addedLatencySamples);
     }
     const juce::String getName() const override {return "Vocal Throw";}
@@ -61,6 +62,8 @@ public:
         lastTempoBpm_=0.f;lastTempoDivision_=-1;
         bypassed_=false;captureInvalidated_=false;
         musicInterval_.store(0,std::memory_order_release);
+        observedHit_.store(false,std::memory_order_relaxed);
+        observedTail_.store(false,std::memory_order_relaxed);
         ready_=core_.prepare(sampleRate)&&core_.resetUnpublished(latest);
         if(ready_)rate_=sampleRate;
     }
@@ -77,6 +80,7 @@ public:
                             static_cast<std::size_t>(pcm.getNumSamples()));
         observedThrows_.store(core_.throwCount(),std::memory_order_relaxed);
         observedTail_.store(core_.echoActive(),std::memory_order_relaxed);
+        observedHit_.store(core_.hitSending(),std::memory_order_relaxed);
     }
     void processBlock(juce::AudioBuffer<double>&,juce::MidiBuffer&) override{}
     void onRealtimeBypass(bool requested,bool fully) noexcept override {
@@ -88,6 +92,7 @@ public:
         if(clear&&ready_) {
             core_.invalidateCaptureHistory();
             observedTail_.store(false,std::memory_order_relaxed);
+            observedHit_.store(false,std::memory_order_relaxed);
         }
         if(requested&&fully)captureInvalidated_=true;
         if(!requested)captureInvalidated_=false;
@@ -212,6 +217,7 @@ public:
             {"capture","Capture",80,1500,true,0},{"silence","Silence",80,900,true,0},
             {"threshold","Threshold",-65,-15,false,0},{"mode","Mode",0,2,false,3}
         }};
+        if(i==9&&accepted_.mode==VocalThrowSettings::hitMode)return std::nullopt;
         return i<specs.size()?std::optional<MidiScalarSpec>{specs[i]}:std::nullopt;
     }
     double midiRaw(size_t i)const noexcept override{
@@ -237,6 +243,7 @@ public:
     unsigned observedThrowCount() const noexcept {
         return observedThrows_.load(std::memory_order_relaxed);
     }
+    bool observedHitActive() const noexcept{return observedHit_.load(std::memory_order_relaxed);}
     bool observedTailActive() const noexcept {
         return observedTail_.load(std::memory_order_relaxed);
     }
@@ -302,7 +309,7 @@ private:
     std::array<std::atomic<std::uint64_t>,32> cancelledIds_{};
     std::uint32_t cancelWrite_=0; // CONTROL only
     bool bypassed_=false,captureInvalidated_=false; // AUDIO only
-    std::atomic<bool> observedTail_{false};
+    std::atomic<bool> observedTail_{false},observedHit_{false};
     double rate_=0.;
     float lastTempoBpm_=0.f; // CONTROL only
     int lastTempoDivision_=-1; // CONTROL only

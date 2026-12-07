@@ -26,7 +26,7 @@ public:
         auto f=[&](float v){std::uint32_t bits;std::memcpy(&bits,&v,4);u(bits);};
         u(0x41565448);
         if(s.kind==State::Kind::legacyThrow){
-            const auto& p=s.legacy;if(!VocalThrow::validSettings(p))return false;
+            const auto& p=s.legacy;if(p.mode==VocalThrowSettings::hitMode||!VocalThrow::validSettings(p))return false;
             u(1);u(std::uint32_t(p.mode));f(p.bpm);u(std::uint32_t(p.division));
             u(std::uint32_t(p.repeats));f(p.captureMs);f(p.silenceMs);f(p.thresholdDb);
             f(p.wet);f(p.decay);f(p.ducking);
