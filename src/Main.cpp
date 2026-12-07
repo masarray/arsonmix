@@ -9642,7 +9642,7 @@ private:
         ctx->setProperty("slot",slot);state.context=juce::var(ctx.release());
         return state;
     }
-    void openNativeSonKuPilot(const juce::var& args) {
+    void openNativeSonKuPilot(const juce::var& args,bool rackReceipt=false) {
         const auto req=armix::builtin_fx::NativeFxControlRequest::parse(args,LiveDryRoutingLab::maxFxPerLane);
         const auto channel=req.rawChannel.toString(),instance=req.rawInstance.toString(),epoch=req.rawEpoch.toString();
         const auto receipt=[&](bool ok,const char* reason=""){
@@ -9655,7 +9655,8 @@ private:
             ack->setProperty("skin",skin);
             diagnostics_.record(ok?"SONKU_NATIVE_EDITOR_PRESENTED":"SONKU_NATIVE_EDITOR_REJECTED",
                 juce::String("renderer=JUCE_SVG_PNG skin=")+skin+" instance="+instance+" request="+req.request+" reason="+juce::String(reason));
-            if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixSonKuNativeOpen",juce::var(ack.release()));
+            if(rackReceipt)emitRoutingFxEditorReceipt(args,ok,false,juce::String(reason));
+            else if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixSonKuNativeOpen",juce::var(ack.release()));
         };
         if(!sonkuNativeGuiEnabled())return receipt(false,"NATIVE_DISABLED");
         if(!req.valid||req.unbound)return receipt(false,"LIVE_IDENTITY_REQUIRED");
@@ -16225,6 +16226,22 @@ private:
                             "FX ERROR: this insert is quarantined; remove or replace it");
                         return;
                     }
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY) && defined(ARMIX_SONKU_NATIVE_GUI_PILOT)
+                    // The installed SonKu processor does not vend a generic
+                    // AudioProcessorEditor. The native rack must go through
+                    // the same owned SVG presenter and exact live lease as
+                    // its prior bridge, with a correlated rack receipt.
+                    if(nativeTarget&&nativeMixerHost_&&nativeMixerHost_->nativeActive()&&
+                       dynamic_cast<armix::builtin_fx::SonKuSpatialProcessor*>(owner->processor.get())
+#if defined(ARMIX_IMMERSIB_RELEASE_CANDIDATE) && ARMIX_IMMERSIB_RELEASE_CANDIDATE
+                       &&!dynamic_cast<armix::builtin_fx::ImerSipP92Processor*>(owner->processor.get())
+#endif
+                    ){
+                        auto q=args.clone();
+                        q.getDynamicObject()->setProperty("graphRevision",args.getProperty("revision",{}));
+                        return openNativeSonKuPilot(q,true);
+                    }
+#endif
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
                     if(auto* isolated=dynamic_cast<armix::vst::RuntimeVst3GraphProcessor*>(owner->processor.get())){
                         if(isolated->beginEditorOpen()){
