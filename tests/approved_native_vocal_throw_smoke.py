@@ -47,8 +47,8 @@ def main():
     # Raster layers are bounded and local. Independent HTML/SVG retains real hit areas,
     # values, feedback arcs and backend bindings at both densities.
     art=ROOT/"site/preview-v2/assets"
-    expected={"chassis":(540,305),"encoder-cap":(128,128),"key-glass":(210,68),
-              "tempo-glass":(380,122),"throw-switch":(360,360)}
+    expected={"chassis":(540,305),"encoder-cap":(160,160),"encoder-seat":(120,120),"key-glass":(210,68),
+              "tempo-glass":(360,95),"throw-switch":(300,300)}
     total=0
     for name,size in expected.items():
         content=(art/("vocal-throw-"+name+".png")).read_bytes()
@@ -220,6 +220,10 @@ def main():
             for dial in editor.locator(".vt-encoder-face").all():
                 bg=dial.locator(".vt-encoder-needle").evaluate("el=>getComputedStyle(el).backgroundImage")
                 assert "vocal-throw-encoder-cap.png" in bg,bg
+                seat=dial.evaluate("""el=>{const s=getComputedStyle(el,'::before');
+                    return [s.backgroundImage,s.boxShadow,s.transform,s.pointerEvents];}""")
+                assert "vocal-throw-encoder-seat.png" in seat[0] and seat[1]!="none"
+                assert seat[2:]==["none","none"],seat
                 assert dial.locator(".vt-meter-fill").get_attribute("pathLength")=="100"
             # Confirm the shipped WebView has all PNGs, not just URLs in styles.
             for selector,name in [(".vt-console","chassis"),("#vtThrow","throw-switch"),
