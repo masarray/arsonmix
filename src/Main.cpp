@@ -16,6 +16,9 @@
 #include "midi/NativeMidiHost.h"
 #include "NativeSoundPadController.h"
 #include "../engine/builtin_fx/GuitarRigEditor.h"
+#if defined(ARMIX_FORGE_FIELD_SMOKE)
+#include "../engine/builtin_fx/GuitarRigFieldQualification.h"
+#endif
 #if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
 #include "../engine/builtin_fx/RappSonProcessor.h"
 #endif
@@ -403,7 +406,10 @@ public:
 #else
             false;
 #endif
-        if(reverbFaceplate||rappSonFaceplate||opticFaceplate||multibandFaceplate||dynamicEqFaceplate) {
+        auto* guitar=dynamic_cast<armix::builtin_fx::GuitarRigEditor*>(editor);
+        const bool guitarFaceplate=guitar&&guitar->usesHardwareChrome();
+        if(guitarFaceplate)guitar->bindHostWindow([this]{closeButtonPressed();},mixer.getScreenBounds());
+        if(reverbFaceplate||rappSonFaceplate||opticFaceplate||multibandFaceplate||dynamicEqFaceplate||guitarFaceplate) {
             setUsingNativeTitleBar(false);
             setTitleBarButtonsRequired(0,false);
             setTitleBarHeight(0);
@@ -482,7 +488,10 @@ public:
             multiband->setHostVisible(isShowing());
 #endif
     }
-    void closeButtonPressed() override { setVisible (false); }
+    void closeButtonPressed() override {
+        if(auto* guitar=dynamic_cast<armix::builtin_fx::GuitarRigEditor*>(ownedEditor_.get()))guitar->dismissPresetMenu();
+        setVisible (false);
+    }
 private:
     juce::Component& mixer_; // ConsoleWindow outlives all editor windows.
     armix::ui::HostedAudioEditor ownedEditor_;
@@ -18836,6 +18845,14 @@ public:
     }
     void initialise (const juce::String& commandLine) override
     {
+#if defined(ARMIX_FORGE_FIELD_SMOKE)
+        if(commandLine.trim()=="--forge-v68-smoke" && juce::SystemStats::getEnvironmentVariable("FIELD_PREVIEW",{})=="true"){
+            const auto output=juce::File::getCurrentWorkingDirectory().getChildFile("forge-qualification");
+            try{armix::builtin_fx::Forge65RuntimeProbe::run(output,ARMIX_BUILD_SOURCE_SHA);setApplicationReturnValue(0);}
+            catch(const std::exception& ex){output.getChildFile("report.txt").replaceWithText("FORGE_V68_NATIVE_SMOKE_FAIL "+juce::String(ex.what()));setApplicationReturnValue(1);}
+            quit();return;
+        }
+#endif
 #if defined(ARMIX_MULTIBAND_FIELD_SMOKE)
         // Exact private FIELD build only; no device, workspace or launcher.
         if(commandLine.trim()=="--multiband-v41-smoke" &&

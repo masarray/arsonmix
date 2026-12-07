@@ -117,7 +117,7 @@ private:
                 return;
             }
             if(rect(183,357,560,120).contains(p)){
-                if(rect(207,381,68,24).contains(p))model_.toggleBand();
+                if(bandPowerBounds().contains(p))model_.toggleBand();
                 else if(rect(531,381,77,23).contains(p))model_.toggleDynamics();
                 else if(rect(207,412,90,27).contains(p))shapeMenu();
                 else if(detailsButtonBounds().contains(p))model_.toggleDetails();
@@ -249,7 +249,8 @@ private:
     static R plot() noexcept {return rect(49,63,828,420);}
     // Figma V4.5 inspector geometry: one owner for drawing, hover and hit-testing.
     static R detailsButtonBounds() noexcept {return rect(681,419,48,26);}
-    static R soloButtonBounds() noexcept {return rect(707,449,22,22);}
+    static R bandPowerBounds() noexcept {return rect(207,382,22,22);}
+    static R soloButtonBounds() noexcept {return bandPowerBounds().translated(28.f,0.f);}
     static juce::Colour col(std::uint32_t v){return juce::Colour(v);}
     static juce::Colour ink(){return col(0xffd8e5ed);}
     static juce::Colour muted(){return col(0xff8fa5b5);}
@@ -326,7 +327,7 @@ private:
             }
             if(model_.details()&&rect(643,289,88,27).contains(p))return 201;
             int k=202;
-            for(auto b:{rect(207,381,68,24),rect(531,381,77,23),rect(207,412,90,27),detailsButtonBounds(),rect(610,380,50,24),soloButtonBounds()}){
+            for(auto b:{bandPowerBounds(),rect(531,381,77,23),rect(207,412,90,27),detailsButtonBounds(),rect(610,380,50,24),soloButtonBounds()}){
                 if(b.contains(p))return k;++k;
             }
         }
@@ -700,9 +701,8 @@ private:
         label(g,valueText(i),rect(x-34,b.getBottom()+14,68,14),10.5f);
     }
     void drawBandPower(juce::Graphics& g,bool enabled){
-        const auto b=rect(207,381,68,24);buttonSurface(g,b,enabled);
-        art(g,Art::powerGlyph,rect(214,386,14,14),enabled?1.f:.55f);
-        label(g,enabled?"BAND":"OFF",rect(233,382,38,22),10.f,enabled?accent():muted(),juce::Justification::centredLeft);
+        const auto b=bandPowerBounds();buttonSurface(g,b,enabled);
+        art(g,Art::powerGlyph,b.reduced(3.f),enabled?1.f:.55f);
     }
     void drawInspector(juce::Graphics& g){
         const auto b=selectedBand();const auto i=std::size_t(model_.selected());
@@ -710,6 +710,9 @@ private:
         art(g,Art::shell,rect(183,357,560,120));
         const auto dynButton=rect(531,381,77,23);
         drawBandPower(g,b.enabled);
+        const auto soloButton=soloButtonBounds();
+        buttonSurface(g,soloButton,model_.monitor().solo==int(i));
+        art(g,Art::headphones,soloButton.reduced(3.f));
         buttonSurface(g,dynButton,b.enabled&&b.dynamicsEnabled,gainShape(b.shape));
         art(g,Art::powerGlyph,rect(538,385.5f,14,14),b.enabled&&b.dynamicsEnabled?1.f:.45f);
         label(g,"DYN",rect(557,382,43,21),10.f,b.enabled&&b.dynamicsEnabled?accent():muted(),juce::Justification::centredLeft);
@@ -731,9 +734,6 @@ private:
         buttonSurface(g,detailsButtonBounds(),model_.details());
         label(g,"Details",rect(683,420,33,24),9.5f,ink());
         {juce::Graphics::ScopedSaveState save(g);if(!model_.details())g.addTransform(juce::AffineTransform::rotation(juce::MathConstants<float>::pi,722.f,432.f));art(g,Art::chevron,rect(718,429,8,6));}
-        const auto soloButton=soloButtonBounds();
-        buttonSurface(g,soloButton,model_.monitor().solo==int(i));
-        art(g,Art::headphones,rect(soloButton.getX()+3,soloButton.getY()+3,16,16));
         if(!b.enabled){g.setColour(col(0xff080e15).withAlpha(.54f));g.fillRoundedRectangle(rect(186,361,554,114),12.f);drawBandPower(g,false);}
     }
     void drawAdvanced(juce::Graphics& g){
