@@ -1,6 +1,6 @@
 {
   "figma": "HtEE6Edep5cNWgLeH75et6",
-  "master": "59:235",
+  "master": "78:247",
   "assets": [
     {
       "name": "ambient",
@@ -239,8 +239,75 @@
       "w": 28,
       "h": 420,
       "bytes": 895
+    },
+    {
+      "name": "v44_metal_idle",
+      "id": "125:249",
+      "w": 100,
+      "h": 26,
+      "bytes": 2089,
+      "sha": "0aba210fdd143a09c0081a1b3827f434ba54167f"
+    },
+    {
+      "name": "v44_metal_hover",
+      "id": "127:18",
+      "w": 100,
+      "h": 26,
+      "bytes": 2085,
+      "sha": "25778be391ba63d1126c6a05df6b5b4a5bed2e24"
+    },
+    {
+      "name": "v44_metal_active",
+      "id": "125:281",
+      "w": 100,
+      "h": 26,
+      "bytes": 2089,
+      "sha": "d68293ef00970a4a4049e114c5e1c0e072e48237"
+    },
+    {
+      "name": "v44_metal_pressed",
+      "id": "125:297",
+      "w": 100,
+      "h": 26,
+      "bytes": 2089,
+      "sha": "26303c40456df9af4082e7e953b27e6133b7fc94"
+    },
+    {
+      "name": "v44_metal_disabled",
+      "id": "127:32",
+      "w": 100,
+      "h": 26,
+      "bytes": 2085,
+      "sha": "1a53b364ff3fe54d94638e9d2638fb80435e40cf"
+    },
+    {
+      "name": "v44_headphones",
+      "id": "125:10",
+      "w": 24,
+      "h": 24,
+      "bytes": 794,
+      "sha": "c0564241b2a1b3125a4bc417fc0627965c40f62c"
+    },
+    {
+      "name": "v44_quick_idle",
+      "id": "125:329",
+      "w": 22,
+      "h": 22,
+      "bytes": 1860,
+      "sha": "3b1763d5a5af68d6ac02f82783ddb8cdeb26b71e"
+    },
+    {
+      "name": "v44_quick_active",
+      "id": "125:347",
+      "w": 22,
+      "h": 22,
+      "bytes": 1860,
+      "sha": "8dcd92ea261d547efffa0b14e87a45c119f4d3bc"
     }
   ],
-  "details": "61:638",
-  "previousMaster": "27:168"
+  "details": "78:584",
+  "previousMaster": "27:168",
+  "interactionAtlas": "125:246",
+  "detectorOpen": "126:10",
+  "presetOpen": "126:529"
 }
