@@ -930,6 +930,54 @@ int runBankProbe(int argc,char** argv){
         check(sent==messages.size(),"leaving Player cancels seek and dispatches nothing");
         return 0;
     }
+    if(argc>2&&juce::String::fromUTF8(argv[1])=="--monitor-strip"){
+        std::vector<juce::var> requests;
+        MixerProbeWindow window;window.setSize(628,1032);
+        NativeMixerHostSurface host([&](juce::var q){requests.push_back(std::move(q));});
+        window.addAndMakeVisible(host);host.setBounds(window.getLocalBounds());
+        window.addToDesktop(0);window.setVisible(true);host.showNative(true);
+        check(host.nativeActive(),"test peer admits presentation without Windows hardware");
+        auto* viewport=dynamic_cast<juce::Viewport*>(host.nativeSurface().getChildComponent(0));
+        auto* bank=viewport?dynamic_cast<NativeMixerBank*>(viewport->getViewedComponent()):nullptr;
+        check(bank,"native host contains actual mixer bank");
+        auto live=snapshot.clone();
+        auto* lv=live.getDynamicObject();
+        lv->setProperty("secondaryMainEndpoint","Studio Headphones");
+        lv->setProperty("secondaryOutputName","Studio Headphones");
+        lv->setProperty("secondaryMainReady",true);
+        lv->setProperty("physicalBusSecondaryArmed",true);
+        bank->acceptSnapshot(live);
+        const auto p=MixerProjection::read(live);
+        check(p&&p->admitted,"accepted routing fixture");
+        const auto strip=[&](std::uint64_t id){
+            for(auto* c:bank->getChildren())
+                if(auto* q=dynamic_cast<NativeMixerStrip*>(c);q&&q->identity()==id)return q;
+            return static_cast<NativeMixerStrip*>(nullptr);
+        };
+        auto* input=strip(p->channels.front().id);auto* main=strip(p->main);
+        check(input&&main,"both input and pinned MAIN visible at minimum bank");
+        const auto hit=[&](NativeMixerStrip& lane,const char* id)->juce::Button*{
+            auto* b=dynamic_cast<juce::Button*>(lane.findChildWithID(id));
+            check(b&&b->isVisible()&&b->getWantsKeyboardFocus(),"visible keyboard-accessible routing field");
+            check(host.getComponentAt(host.getLocalPoint(b,b->getLocalBounds().getCentre()))==b,"actual routing hit target");
+            return b;
+        };
+        hit(*input,"strip-route-in");hit(*input,"strip-route-out");hit(*input,"strip-route-ext");
+        hit(*main,"strip-route-out");
+        auto* mon=hit(*main,"strip-route-mon");
+        check(!main->findChildWithID("strip-route-ext")&&mon->getTitle().contains("Studio Headphones"),
+              "MAIN identifies accepted MON endpoint, never EXT");
+        bank->setFold({false,true,false},false);check(!mon->isVisible(),"fold hides MON with its I/O row");
+        bank->setFold({true,true,false},false);check(hit(*main,"strip-route-mon")==mon,"stays reachable after reopening I/O");
+        check(requests.empty(),"opening or folding a route section dispatches no mutations");
+        mon->onClick();
+        check(requests.size()==1&&requests.front().getProperty("action",{})==juce::var("secondaryOutputInventory")&&
+              requests.front().getProperty("value",{}).isVoid(),"MAIN MON opens inventory only; no driver apply or audio stop");
+        check(host.nativeSurface().isVisible()&&bank->routingProjection().main==p->main&&
+              bank->routingProjection().revision==p->revision,"MON opens over same accepted mixer route");
+        std::cout<<"PASS: native strip IN/OUT/EXT hit targets and MAIN MON settings with read-only inventory\n";
+        return 0;
+    }
     if(argc>2 && juce::String::fromUTF8(argv[1])=="--compact-host"){
         int dispatched=0,stops=0;
         juce::var lastRequest;

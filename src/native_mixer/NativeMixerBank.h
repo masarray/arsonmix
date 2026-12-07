@@ -178,7 +178,11 @@ public:
         if(changed){
             routeIn.setTitle(juce::String::fromUTF8("IN · ")+c.name+juce::String::fromUTF8(" · ")+inputLabel());
             routeOut.setTitle(juce::String::fromUTF8("OUT · ")+c.name+juce::String::fromUTF8(" · ")+outName);
-            routeExt.setTitle(juce::String::fromUTF8("EXT · ")+c.name+juce::String::fromUTF8(" · ")+extName);
+            const bool main=c.role=="MAIN";
+            routeExt.setComponentID(main?"strip-route-mon":"strip-route-ext");
+            routeExt.setButtonText(main?"MON":"EXT");
+            routeExt.setTitle(routeExt.getButtonText()+juce::String::fromUTF8(" · ")+c.name+
+                              juce::String::fromUTF8(" · ")+(main?monitorName:extName));
         }
         if(mainChanged)resized();
         FaderProjection v;v.channel=c.id;v.main=c.role=="MAIN";v.stereo=c.stereo;v.db=c.db;v.readable=c.known;
@@ -284,7 +288,9 @@ public:
         }
         routeIn.setVisible(fold.route&&channel.role=="INPUT");
         routeOut.setVisible(fold.route);
-        routeExt.setVisible(fold.route&&channel.role!="MAIN");
+        // The third row on MAIN is MON, not an EXT patch. It opens the
+        // existing secondary-output controls without changing audio.
+        routeExt.setVisible(fold.route);
         routeIn.setBounds(routeFieldBounds(0));routeOut.setBounds(routeFieldBounds(1));routeExt.setBounds(routeFieldBounds(2));
         formatKey.setVisible(fold.route&&channel.role=="INPUT");
         formatKey.setBounds(row(Row::route).withTrimmedRight(5).removeFromRight(20).withTrimmedTop(3).withHeight(20));

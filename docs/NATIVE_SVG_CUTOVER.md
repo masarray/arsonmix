@@ -26,7 +26,27 @@ Example: `python scripts/compare_native_svg_parity.py --webview web.png --native
 | Mixer surfaces and control | Verify PAN, fader and gain reset/detents, selected strip, responsive layout, WIRE snap/abort/ACK, IN/OUT/EXT/MON, FX reorder/power, accepted readback, UTF-8. Use actual native pointer/render fixtures, not source-string presence alone. |
 | Pop-ups and routing | Exercise Audio I/O, Plugin Manager, quick picker, Matrix, Scenes/Show, SoundPad, MIDI/Performance, identity and save/open; use one existing control/engine owner. Validate already-open/close/reopen and no fallback to browser. |
 | Player | Compare Figma 193:5255 with actual responsive renderer, audio transport/deck controls, queue and persisted state. Local ARGB alpha is not proof of Windows window compositing. |
-| Shipped FX inventory and old sessions | Verify each eligible product-catalog ID from actual build profile has an admitted, usable editor path where WebView did, including Rack open/close, bypass, controls, preset and reopen. Built-in processor or registry presence is not editor parity. At b9a1c66, legacy Harmonice, Anti Noiz, Auto Ducker, Limiter, KeyControl and Enhancer have no native factory on their processor paths; certify an actual alternate native path or port the approved editor before marking them complete. Preserve unknown/missing plug-in state rather than stripping it from a session. Reconcile independently merged effects by catalog ID and profile, not by feature-branch names or a fixed count. |
+| Shipped FX inventory and old sessions | Verify each eligible product-catalog ID from actual build profile has an admitted, usable editor path where WebView did, including Rack open/close, bypass, controls, preset and reopen. Built-in processor or registry presence is not editor parity. See the exact-source inventory below; neither a browser fallback nor an unstyled generic editor qualifies. Preserve unknown/missing plug-in state rather than stripping it from a session. Reconcile independently merged effects by catalog ID and profile, not by feature-branch names or a fixed count. |
 | Windows package and physical test | After integrated source/local acceptance, verify actual app and ZIP SHA, startup without WebView, FX/editor inventory and Windows render/interaction evidence from that candidate. Hardware, session recall and physical audio continuity remain separate acceptance evidence. Do not publish or replace Beta.2 on source or CI evidence alone. |
+
+### Browser-free editor blockers (source audit, 7 Dec 2026)
+
+The five catalog factories below do not vend an editor on draft
+`103bbec` or main `6a29ebc`. The browser-free profile excludes their
+WebView path; loading the DSP is not proof of a working rack editor.
+
+| Catalog ID | Scope |
+| --- | --- |
+| `armix.builtin.anti-noiz.v1` | Registered without a feature flag; port the approved editor only, not its frozen DSP. |
+| `armix.builtin.arson-harmony.v1` | Legacy Harmonice, distinct from Harmony V2. Validate old sessions by original ID; do not substitute a different processor. |
+| `armix.builtin.limiter.v1` | Registered when `ARMIX_NATIVE_LIMITER_CANDIDATE` is enabled. |
+| `armix.builtin.enhancer.v1` | Registered when `ARMIX_NATIVE_ENHANCER_CANDIDATE` is enabled. |
+| `armix.builtin.key-control.v1` | Registered when `ARMIX_NATIVE_KEYCONTROL_CANDIDATE` is enabled. |
+
+Auto Ducker and de-Ezzer now have native live rack presenters on the draft;
+the earlier missing-editor list does not apply to those live paths. Retained
+offline access and Windows ownership/bypass/readback still need verification.
+Keep the existing profile and saved state; do not hide products or delete
+old insert references to make editor inventory pass.
 
 A verified build can be reused for distribution only when the exact approved binary, flags and provenance are unchanged. A failing check must be diagnosed; a green compile never substitutes for visual and functional parity.

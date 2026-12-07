@@ -44,6 +44,7 @@ add_test(NAME NativeMixerBankCanonicalProjection COMMAND ARMixNativeMixerHardwar
 add_test(NAME NativeMixerSoundPadDock COMMAND ARMixNativeMixerHardwareProbe --bank --soundpad "${CMAKE_CURRENT_BINARY_DIR}/native-dock.png")
 add_test(NAME NativeMixerCompactRibbon COMMAND ARMixNativeMixerHardwareProbe --bank --compact-ribbon "${CMAKE_CURRENT_BINARY_DIR}")
 add_test(NAME NativeMixerCompactHost COMMAND ARMixNativeMixerHardwareProbe --bank --compact-host "${CMAKE_CURRENT_BINARY_DIR}")
+add_test(NAME NativeMixerStripMonitor COMMAND ARMixNativeMixerHardwareProbe --bank --monitor-strip "${CMAKE_CURRENT_BINARY_DIR}")
 add_test(NAME NativeMixerAudioIoMeasuredLayout COMMAND ARMixNativeMixerHardwareProbe --bank --audio-io "${CMAKE_CURRENT_BINARY_DIR}")
 add_test(NAME NativeMixerPlayerRibbon COMMAND ARMixNativeMixerHardwareProbe --bank --player-ribbon "${CMAKE_CURRENT_BINARY_DIR}")
 if(MSVC)
