@@ -33,15 +33,19 @@ public:
         if(ramp_.isNull()||frame_.isNull())return;
         const int h=rows_*pitch;
         const juce::Rectangle<float> area(x+inset,y,float(cellWidth),float(h));
-        auto blit=[&](juce::Rectangle<float> clip){
-            juce::Graphics::ScopedSaveState save(g);
-            if(g.reduceClipRegion(clip.toNearestInt()))g.drawImage(ramp_,area,juce::RectanglePlacement::stretchToFit);
+        // Crop the ORIGINAL 2x ramp by integer texels. Source and destination
+        // cover the same logical height; no clip backend or scaled ramp.
+        auto blit=[&](int top,int height){
+            if(height<=0)return;
+            g.drawImage(ramp_,juce::roundToInt(area.getX()),juce::roundToInt(y)+top,
+                        cellWidth,height,0,top*2,cellWidth*2,height*2);
         };
         const int extent=std::clamp(state.lit,0,rows_)*pitch;
-        if(extent>0)blit(area.withTop(area.getBottom()-float(extent)));
-        g.drawImage(frame_,area,juce::RectanglePlacement::stretchToFit);
+        if(extent>0)blit(h-extent,extent);
+        // Held LED is the complete physical aperture, not a peak line.
         const int row=state.markerRow(rows_);
-        if(row>=0)blit({area.getX(),area.getBottom()-float(row*pitch+cellHeight),area.getWidth(),float(cellHeight)});
+        if(row>=0)blit(h-row*pitch-cellHeight,cellHeight);
+        g.drawImage(frame_,area,juce::RectanglePlacement::stretchToFit);
     }
 private:
     int rows_=0;

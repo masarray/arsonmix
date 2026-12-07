@@ -32,7 +32,22 @@ int main(){
     // All four sources and all three destinations are wired through one snapshot.
     s=preset(7);s.voice.pitch=3;s.motion[0].rate=4;s.motion[0].smooth=.05f;s.motion[1].enabled=true;s.motion[1].sequence=true;s.motion[1].sync=true;s.motion[1].beats=.5f;s.motion[1].count=4;s.motion[1].steps={-.5f,1.f,-1.f,.25f};s.amEnabled=s.ptEnabled=true;s.routes[0]={2,1,0};s.routes[1]={3,-2,.1f};s.routes[2]={.5f,1,-.2f};s.routes[3]={1,2,.1f};CHECK(vm.submit(s));
     const auto encoded=c.port.encode();NativeCore d;CHECK(d.port.decode(encoded.data(),encoded.size()));CHECK(encodeWords(s)==encodeWords(d.port.requested()));auto bad=encoded;bad[0]='X';CHECK(!d.port.decode(bad.data(),bad.size()));bad=encoded;bad[4]=0;bad[5]=0;bad[6]=0xc0;bad[7]=0x7f;CHECK(!d.port.decode(bad.data(),bad.size()));CHECK(encodeWords(s)==encodeWords(d.port.requested()));
-    CHECK(c.prepare(fs,512)&&d.prepare(fs,512));c.enableTelemetry(true);d.enableTelemetry(false);l=in;r=right;auto l2=l,r2=r;CHECK(render(c,l,&r,64));CHECK(render(d,l2,&r2,127));CHECK(l==l2&&r==r2);CHECK(l!=in);CHECK(c.detectedHz()>0&&std::isfinite(c.sourceValue(0)));CHECK(d.detectedHz()==0);
+    CHECK(c.prepare(fs,512)&&d.prepare(fs,512));c.enableTelemetry(true);d.enableTelemetry(false);const auto revC=c.telemetryRevision(),revD=d.telemetryRevision();l=in;r=right;auto l2=l,r2=r;CHECK(render(c,l,&r,64));CHECK(render(d,l2,&r2,127));CHECK(l==l2&&r==r2);CHECK(l!=in);CHECK(c.detectedHz()>0&&std::isfinite(c.sourceValue(0)));CHECK(d.detectedHz()==0);
+    // Real phase publication follows the audio quantum and existing 30 Hz
+    // cadence, does not run when disabled and cannot change PCM.
+    constexpr unsigned telemetryPeriod=fs/30;
+    CHECK(c.telemetryRevision()-revC==in.size()/telemetryPeriod);
+    CHECK(d.telemetryRevision()==revD);
+    const auto lastSample=(in.size()/telemetryPeriod)*telemetryPeriod-1;
+    for(unsigned i=0;i<2;++i){
+        const auto& m=s.motion[i];const float rate=m.sync?s.tempo/(60.f*m.beats):m.rate;
+        const float expectedRaw=float(lastSample/32)*rate*32.f/fs;
+        const float raw=vm.motionPhase(i);CHECK(std::isfinite(raw));
+        const float expected=expectedRaw-std::floor(expectedRaw),actual=raw-std::floor(raw);
+        const float delta=std::abs(expected-actual);
+        CHECK(std::min(delta,1.f-delta)<.005f);
+    }
+    std::printf("FLUX phase telemetry cadence and real phase readback PASS\n");
     // Modulation is not just a moving display: each source changes rendered PCM.
     for(unsigned source=0;source<4;++source){auto only=s;for(unsigned j=0;j<4;++j)if(j!=source)only.routes[j]={};CHECK(c.port.submit(only));CHECK(c.prepare(fs,512));l=in;CHECK(render(c,l,nullptr,64));auto off=only;off.routes[source]={};CHECK(d.port.submit(off));CHECK(d.prepare(fs,512));l2=in;CHECK(render(d,l2,nullptr,64));CHECK(l!=l2);}
     // Warm Vocal, host callback larger/smaller than the prepare hint.

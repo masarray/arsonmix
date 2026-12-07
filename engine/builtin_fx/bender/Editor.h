@@ -65,7 +65,7 @@ struct Artwork final {
     bool valid()const noexcept{
         if(body.getWidth()!=1802||body.getHeight()!=832||expanded.getWidth()!=1802||expanded.getHeight()!=1321)return false;
         for(const auto* im:{&header_idle,&header_on,&header_hover,&header_pressed,&preset_face,&prev,&next,&settings,&arrow_down,&flatten_selector,&pitch_glass,&formant_glass,&note_glass,&mix_glass,&motion_glass,&wave_face,&sync_face,&dest_face,&expand_face,&route_face,&neutral_cobalt_cap})if(!im->isValid())return false;
-        if(vocal_grid.getWidth()!=535||vocal_grid.getHeight()!=132||motion_grid.getWidth()!=662||motion_grid.getHeight()!=210
+        if(vocal_grid.getWidth()!=543||vocal_grid.getHeight()!=132||motion_grid.getWidth()!=662||motion_grid.getHeight()!=210
            ||menu_shell.getWidth()!=420||menu_shell.getHeight()!=420||menu_hover.getWidth()!=400||menu_hover.getHeight()!=52
            ||menu_selected.getWidth()!=400||menu_selected.getHeight()!=52)return false;
         for(const auto& im:close)if(im.getWidth()!=82||im.getHeight()!=78)return false;
@@ -176,7 +176,7 @@ class BenderNativeEditor final:public juce::AudioProcessorEditor,private juce::T
     std::array<bender_ui::Dial,4> voice_;
     std::array<bender_ui::Dial,5> motion_;
     armix::ui::MixerCaptionButton close_{juce::DocumentWindow::closeButton,18.f};
-    juce::ComponentDragger windowDrag_;bool draggingWindow_=false;
+    juce::ComponentDragger windowDrag_;bool draggingWindow_=false,draggingSequence_=false;unsigned sequenceGestureSource_=0;
     bender_ui::SpriteButton previous_{"Previous preset"},preset_{"Preset"},next_{"Next preset"},power_{"FX power"},ab_{"Compare A/B"},settings_{"Settings"},link_{"Link pitch and formant"},flatten_{"Flatten"},note_{"Flatten note"},expand_{"Edit Motion"};
     std::array<bender_ui::SpriteButton,4> tabs_{{bender_ui::SpriteButton("M1"),bender_ui::SpriteButton("M2"),bender_ui::SpriteButton("Amplitude"),bender_ui::SpriteButton("Pitch tracking")}};
     bender_ui::SpriteButton lfo_{"LFO"},seq_{"Sequencer"},wave_{"Waveform"},sync_{"Sync division"},dest_{"Destination"},tempo_{"Tempo sync"},bipolar_{"Bipolar"};
@@ -196,14 +196,16 @@ class BenderNativeEditor final:public juce::AudioProcessorEditor,private juce::T
         auto safe=juce::Component::SafePointer<BenderNativeEditor>(this);
         auto target=juce::Component::SafePointer<bender_ui::SpriteButton>(&owner);
         const int count=items.size();const unsigned focus=vm_.motionFocus;
+        const bool sequence=vm_.state().motion[std::min(focus,1u)].sequence;
         m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&owner)
             .withMinimumWidth(std::max(210,owner.getWidth())).withMaximumNumColumns(1)
             .withStandardItemHeight(26).withInitiallySelectedItem(selected>=0?selected+1:0),
-            [safe,target,count,focus,fn](int result){
+            [safe,target,count,focus,sequence,fn](int result){
                 if(safe==nullptr||target==nullptr||result<1||result>count||!safe->isShowing()
                    ||!target->isEnabled()||!target->isShowing())return;
                 // Motion menus must never commit to a different selected source.
                 if((target.getComponent()==&safe->wave_||target.getComponent()==&safe->sync_)&&safe->vm_.motionFocus!=focus)return;
+                if(target.getComponent()==&safe->wave_&&safe->vm_.state().motion[std::min(focus,1u)].sequence!=sequence)return;
                 fn(*safe,result-1);
             });
     }
@@ -247,13 +249,16 @@ class BenderNativeEditor final:public juce::AudioProcessorEditor,private juce::T
         }else if(idleTelemetryTicks_<4){++idleTelemetryTicks_;if(idleTelemetryTicks_==4)telemetryFresh_=false;}
         const int host=readPower_?readPower_():-1;
         if(shownRevision_!=p_.core().port.revision()||shownApplied_!=p_.core().appliedRevision()||shownHost_!=host)refresh();
-        else if(fresh||wasFresh!=telemetryFresh_){repaint(bender_ui::rect(1174,176,546,182));if(vm_.expanded)repaint(bender_ui::rect(166,bender_ui::motionY+133,662,210));}
+        else if(fresh||wasFresh!=telemetryFresh_){repaint(bender_ui::rect(1166,176,554,182));if(vm_.expanded)repaint(bender_ui::rect(166,bender_ui::motionY+133,662,210));}
     }
     void placeFace(bender_ui::SpriteButton& b,const juce::Image& im,int x,int y,int w,int h,bool motion=false,int arrows=0){b.face(im,arrows?&art_.arrow_down:nullptr,arrows);b.setBounds(bender_ui::rect(x,y+(motion?bender_ui::motionY:0),w,h));}
     void placeSwitch(bender_ui::SpriteButton& b,int family,int x,int y,int w,int h,bool motion=false){b.states(art_.switches[unsigned(family)],family,family==0?&art_.header_hover:nullptr,family==0?&art_.header_pressed:nullptr);b.setBounds(bender_ui::rect(x,y+(motion?bender_ui::motionY:0),w,h));}
     void graph(juce::Graphics& g,juce::Rectangle<int> r,bool vocal){
-        using namespace bender_ui;juce::Graphics::ScopedSaveState guard(g);g.reduceClipRegion(r);
-        const auto& grid=vocal?art_.vocal_grid:art_.motion_grid;blit(g,grid,r,grid.getBounds());
+        using namespace bender_ui;juce::Graphics::ScopedSaveState guard(g);
+        const auto& grid=vocal?art_.vocal_grid:art_.motion_grid;
+        // Eight source pixels of blank glass at left cover the old chassis's
+        // residual glow; the graph's coordinate system itself is unchanged.
+        blit(g,grid,vocal?rect(1166,226,543,132):r,grid.getBounds());g.reduceClipRegion(r);
         const auto s=vm_.state();const auto focus=vm_.motionFocus;const auto& m=s.motion[std::min(focus,1u)];
         const auto ink=juce::Colour(vocal?0xffff7848:0xff8df1ff);
         const auto xAt=[&](float u){return float(r.getX())+std::clamp(u,0.f,1.f)*float(r.getWidth()-1);};
@@ -271,7 +276,7 @@ class BenderNativeEditor final:public juce::AudioProcessorEditor,private juce::T
                 const float l=float(r.getX())+i*cell+1.f,rr=float(r.getX())+(i+1)*cell-1.f;
                 const float y=yAt(m.steps[i]),zero=yAt(0);
                 const juce::Rectangle<float> fill(l,std::min(y,zero),std::max(1.f,rr-l),std::max(1.f,std::abs(y-zero)));
-                g.setGradientFill(juce::ColourGradient(ink.withAlpha(.28f),l,y,ink.withAlpha(.05f),l,zero,false));g.fillRect(fill);
+                if(std::abs(y-zero)>.01f){g.setGradientFill(juce::ColourGradient(ink.withAlpha(.28f),l,y,ink.withAlpha(.05f),l,zero,false));g.fillRect(fill);}
                 g.setColour(ink.withAlpha(.72f));g.drawLine(l,y,rr,y,1.5f);
                 if(i>0){g.setColour(juce::Colour(0x774b6070));g.drawVerticalLine(int(l-1.f),float(r.getY()),float(r.getBottom()));}
             }
@@ -366,9 +371,27 @@ public:
         placeSwitch(lfo_,4,604,15,158,79,true);placeSwitch(seq_,4,761,15,130,79,true);placeFace(wave_,art_.wave_face,1138,20,240,72,true,1);placeFace(sync_,art_.sync_face,1529,21,188,72,true,1);placeFace(dest_,art_.dest_face,364,387,295,72,true,1);placeSwitch(tempo_,5,753,392,56,56,true);placeSwitch(bipolar_,5,1069,392,56,56,true);
         constexpr int x[]{895,1070,1244,1417,1591};for(int i=0;i<5;++i)motion_[i].setBounds(rect(x[i],motionY+175,115,115));
     }
-    void mouseDown(const juce::MouseEvent& e)override{draggingWindow_=false;if(bender_ui::rect(18,12,655,91).contains(e.getPosition()))if(auto* w=findParentComponentOfClass<juce::DocumentWindow>()){windowDrag_.startDraggingComponent(w,e);draggingWindow_=true;return;}mouseDrag(e);}
-    void mouseUp(const juce::MouseEvent&)override{draggingWindow_=false;}
-    void mouseDrag(const juce::MouseEvent& e)override{if(draggingWindow_){if(auto* w=findParentComponentOfClass<juce::DocumentWindow>())windowDrag_.dragComponent(w,e,nullptr);return;}using namespace bender_ui;if(!vm_.expanded||!isLfo())return;const auto r=rect(166,motionY+133,662,210);if(!r.contains(e.getPosition()))return;edit([&](auto& s){auto& m=s.motion[vm_.motionFocus];if(!m.sequence)return;const float u=float(e.x-r.getX())/r.getWidth();const unsigned i=std::min(m.count-1,unsigned(std::max(0.f,u)*m.count));m.steps[i]=std::clamp(2.f*float(r.getCentreY()-e.y)/float(r.getHeight()-4),-1.f,1.f);});}
+    void mouseDown(const juce::MouseEvent& e)override{
+        using namespace bender_ui;draggingWindow_=draggingSequence_=false;
+        if(rect(18,12,655,91).contains(e.getPosition()))if(auto* w=findParentComponentOfClass<juce::DocumentWindow>()){
+            windowDrag_.startDraggingComponent(w,e);draggingWindow_=true;return;
+        }
+        if(e.mods.isLeftButtonDown()&&vm_.expanded&&isLfo()&&vm_.state().motion[vm_.motionFocus].sequence
+            &&rect(166,motionY+133,662,210).contains(e.getPosition())){
+            sequenceGestureSource_=vm_.motionFocus;draggingSequence_=true;mouseDrag(e);
+        }
+    }
+    void mouseUp(const juce::MouseEvent&)override{draggingWindow_=draggingSequence_=false;}
+    void mouseDrag(const juce::MouseEvent& e)override{
+        if(draggingWindow_){if(auto* w=findParentComponentOfClass<juce::DocumentWindow>())windowDrag_.dragComponent(w,e,nullptr);return;}
+        using namespace bender_ui;if(!draggingSequence_||!vm_.expanded||!isLfo()||vm_.motionFocus!=sequenceGestureSource_)return;
+        const auto r=rect(166,motionY+133,662,210);if(!r.contains(e.getPosition()))return;
+        if(!vm_.state().motion[sequenceGestureSource_].sequence){draggingSequence_=false;return;}
+        edit([&](auto& s){auto& m=s.motion[sequenceGestureSource_];if(!m.sequence)return;
+            const float u=float(e.x-r.getX())/r.getWidth();const unsigned i=std::min(m.count-1,unsigned(std::max(0.f,u)*m.count));
+            m.steps[i]=std::clamp(2.f*float(r.getCentreY()-e.y)/float(r.getHeight()-4),-1.f,1.f);
+        });
+    }
 };
 inline juce::AudioProcessorEditor* BenderProcessor::createEditor(){return new BenderNativeEditor(*this);}
 } // namespace armix::builtin_fx
