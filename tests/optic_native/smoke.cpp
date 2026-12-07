@@ -9,6 +9,7 @@
 #include <windows.h>
 #endif
 #include "../../engine/builtin_fx/OpticProcessor.h"
+#include "../../src/NativeFxFaceplateWindow.h"
 #include "../../engine/core/LiveChannelFxGraph.h"
 #include <iostream>
 #include <cstdlib>
@@ -49,6 +50,14 @@ int main(){
   juce::FileOutputStream output(file);juce::PNGImageFormat png;
   check(output.openedOk()&&png.writeImageToStream(image,output),"native screenshot");
  };
+ // Scope: real assembled editor pixels and JUCE window client geometry.
+ auto* close=find("optic.close");auto* power=find("optic.power");
+ check(close&&power&&close->getBounds()==juce::Rectangle<int>(864,27,24,24),"close has a dedicated 24px header slot");
+ check(close->getBounds().getCentreY()==power->getBounds().getCentreY()&&!close->getBounds().intersects(power->getBounds()),"close aligned with power, no overlap");
+ const auto frame=editor->createComponentSnapshot(editor->getLocalBounds(),true,1.f);
+ for(int x=0;x<900;++x)check(frame.getPixelAt(x,0).getAlpha()==255&&frame.getPixelAt(x,589).getAlpha()==255,"opaque full-bleed chassis edge");
+ for(int y=0;y<590;++y)check(frame.getPixelAt(0,y).getAlpha()==255&&frame.getPixelAt(899,y).getAlpha()==255,"opaque side edge");
+ check(frame.getPixelAt(0,0).getRed()>100&&frame.getPixelAt(0,589).getRed()>40,"metal gradient reaches the corners");
  screenshot("optic-v22-initial.png");
  juce::ComboBox* presetsBox=nullptr;
  for(int i=0;i<editor->getNumChildComponents();++i){
@@ -130,6 +139,20 @@ int main(){
  optical->setHostVisible(false);check(encodeWords(p.port().requested())==encodeWords(original),"host hide cancels preview");
  const auto meterSerial=p.meters().serial;block(false,false);check(p.meters().serial==meterSerial,"hidden editor does not meter");
  check(!p.readVisualFrame(wave),"hidden editor invalidates Liquid Light snapshot");
+ // Same chrome policy class as PluginEditorWindow; no OS peer required
+ // to assert client bounds and the actual close callback.
+ struct TestWindow final:armix::ui::NativeFxFaceplateWindow{
+  TestWindow():NativeFxFaceplateWindow("Voice Changer smoke",juce::Colours::black,0,false){}
+  void closeButtonPressed()override{setVisible(false);}
+ };
+ {
+  TestWindow w;w.setContentOwnsChrome(true);w.setUsingNativeTitleBar(false);w.setTitleBarHeight(0);w.setResizable(false,false);
+  w.setContentNonOwned(editor,true);w.setVisible(true);
+  check(w.getLocalBounds()==editor->getBounds()&&w.getWidth()==900&&w.getHeight()==590,"single chassis owns entire client rectangle");
+  click("optic.close");check(!w.isVisible(),"header close hides host");
+  check(p.getActiveEditor()==editor,"close retains editor registration and processor");
+  w.clearContentComponent();
+ }
  p.editorBeingDeleted(editor);delete editor;check(!p.getActiveEditor(),"close");
  editor=p.createEditorAndMakeActive();check(editor!=nullptr,"reopen");p.editorBeingDeleted(editor);delete editor;
  std::cout<<"OPTIC GUI -> retained FxInstance -> normal PCM/ACK, latest intent, silent block, rack bypass and editor reopen PASS\n";

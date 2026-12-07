@@ -108,7 +108,7 @@ class OpticV22Editor final:public juce::AudioProcessorEditor,private juce::Timer
  void timerCallback()override{
   if(seen_!=p_.port().revision())refresh();
   const int ps=readPower_?readPower_():-1;
-  if(ps!=powerState_){powerState_=ps;power_.setEnabled(ps==0||ps==1);power_.setButtonText(ps==0?"ON":ps==1?"OFF":"--");power_.setToggleState(ps==0,juce::dontSendNotification);repaint(819,20,58,44);repaint(26,74,848,113);}
+  if(ps!=powerState_){powerState_=ps;power_.setEnabled(ps==0||ps==1);power_.setButtonText(ps==0?"ON":ps==1?"OFF":"--");power_.setToggleState(ps==0,juce::dontSendNotification);repaint(793,20,58,44);repaint(26,74,848,113);}
   const bool visible=isShowing();
   // The owning window also explicitly suspends us on hide. A minimised
   // native peer can become non-showing without changing this child's flag.
@@ -193,11 +193,11 @@ public:
   using namespace arsonmix::optic;using namespace optic_v22;
   setLookAndFeel(&look_);setOpaque(true);setWantsKeyboardFocus(true);
   (void)Art::get();alternate_=current();
-  preset_.setComponentID("optic.preset");preset_.setTextWhenNothingSelected("Custom");preset_.setBounds(307,22,246,34);addAndMakeVisible(preset_);
+  preset_.setComponentID("optic.preset");preset_.setTextWhenNothingSelected("Custom");preset_.setBounds(281,22,246,34);addAndMakeVisible(preset_);
   for(size_t i=0;i<presets.size();++i)preset_.addItem(String(presets[i].category)+"  /  "+presets[i].name,int(i)+1);
   preset_.onChange=[this]{int i=preset_.getSelectedId()-1;if(i>=0)recall(i);};preset_.open=[this]{openLibrary();};
   auto arrow=[this](int n,int x,int y,int h,int d,std::function<void()> fn){button(*this,arrows_[n],d<0?"Previous":"Next",{x,y,30,h},std::move(fn),true);arrows_[n].getProperties().set("optic.arrow",d);};
-  for(int d:{-1,1})arrow(d<0?0:1,d<0?274:556,22,34,d,[this,d]{closeLayers();int f=factory(current());recall(f<0?(d>0?0:17):(f+18+d)%18);});
+  for(int d:{-1,1})arrow(d<0?0:1,d<0?248:530,22,34,d,[this,d]{closeLayers();int f=factory(current());recall(f<0?(d>0?0:17):(f+18+d)%18);});
   for(size_t i=0;i<characters.size();++i)choice_[0].addItem(characters[i].name,int(i)+1);
   for(size_t i=0;i<effects_.size();++i)choice_[1].addItem(effects_[i],int(i)+1);
   for(size_t i=0;i<spaces_.size();++i)choice_[2].addItem(spaces_[i],int(i)+1);
@@ -207,11 +207,11 @@ public:
    dial(*this,amount_[i],{59+x,224,226,226},i,0,100,.1,[this,i]{changeAmount(i,amount_[i].getValue());});amount_[i].setComponentID("optic.module."+String(i)+".amount");amount_[i].setName(String(modules_[i])+" amount");
    enabled_[i].setBounds(248+x,201,21,21);enabled_[i].setName(String(modules_[i])+" enabled");enabled_[i].setComponentID("optic.module."+String(i)+".enable");enabled_[i].getProperties().set("optic.module",i);enabled_[i].setClickingTogglesState(true);enabled_[i].onClick=[this,i]{auto s=current();bool v=enabled_[i].getToggleState();if(i==0)s.characterOn=v;else if(i==1)s.effectOn=v;else s.spaceOn=v;apply(s);};addAndMakeVisible(enabled_[i]);
   }
-  button(*this,ab_,"A / B",{600,22,48,34},[this]{closeLayers();auto old=current();apply(alternate_);alternate_=old;bActive_=!bActive_;refresh();},true);ab_.setComponentID("optic.ab");
-  button(*this,undo_,"Undo",{652,22,48,34},[this]{closeLayers();if(count_){auto s=history_[size_t(--count_)];apply(s,false);refresh();}},true);undo_.setComponentID("optic.undo");
-  button(*this,surprise_,"Surprise",{712,22,100,34},[this]{closeLayers();randomBase_=current();surprisePanel_.setVisible(true);surprisePanel_.toFront(false);nextSurprise();},true);surprise_.setComponentID("optic.surprise");
-  button(*this,power_,"--",{843,22,29,34},[this]{if(setPower_&&(powerState_==0||powerState_==1)){setPower_(powerState_==0);timerCallback();}},true);power_.setComponentID("optic.power");power_.setEnabled(false);
-  close_.setBounds(872,6,24,24);close_.onClick=[this]{closeLayers();if(auto* w=findParentComponentOfClass<juce::DocumentWindow>())w->closeButtonPressed();};addAndMakeVisible(close_);
+  button(*this,ab_,"A / B",{574,22,48,34},[this]{closeLayers();auto old=current();apply(alternate_);alternate_=old;bActive_=!bActive_;refresh();},true);ab_.setComponentID("optic.ab");
+  button(*this,undo_,"Undo",{626,22,48,34},[this]{closeLayers();if(count_){auto s=history_[size_t(--count_)];apply(s,false);refresh();}},true);undo_.setComponentID("optic.undo");
+  button(*this,surprise_,"Surprise",{686,22,100,34},[this]{closeLayers();randomBase_=current();surprisePanel_.setVisible(true);surprisePanel_.toFront(false);nextSurprise();},true);surprise_.setComponentID("optic.surprise");
+  button(*this,power_,"--",{817,22,29,34},[this]{if(setPower_&&(powerState_==0||powerState_==1)){setPower_(powerState_==0);timerCallback();}},true);power_.setComponentID("optic.power");power_.setEnabled(false);
+  close_.setBounds(864,27,24,24);close_.setComponentID("optic.close");close_.setTitle("Close Voice Changer");close_.setDescription("Hide the editor without removing the effect");close_.onClick=[this]{closeLayers();if(auto* w=findParentComponentOfClass<juce::DocumentWindow>())w->closeButtonPressed();};addAndMakeVisible(close_);
   dial(*this,mix_,{464,513,54,54},3,0,100,.1,[this]{auto s=current();s.mix=float(mix_.getValue()*.01);apply(s);});mix_.setComponentID("optic.mix");mix_.setName("Mix");
   dial(*this,output_,{579,513,54,54},4,-24,6,.1,[this]{auto s=current();s.outputDb=float(output_.getValue());apply(s);});output_.setComponentID("optic.output");output_.setName("Output dB");output_.setSkewFactorFromMidPoint(0.0);
   const char* qs[]{"Human","Monster","Robot","Alien","Cartoon","Ghost"};
@@ -280,7 +280,7 @@ public:
   const auto& art=Art::get();g.fillAll(rgb(0x202630));g.drawImageAt(art.base,0,0);auto s=current();int f=factory(s);
   label(g,(f>=0?String(presets[size_t(f)].name):String(characters[size_t(s.character)].name)).toUpperCase(),{43,102,205,28},20,0xeaf3ff);
   const bool bypass=powerState_==1||powerState_==2;const bool live=meterLive_&&!bypass;
-  if(powerState_==0)art.put(g,Art::power_led,827,29);
+  if(powerState_==0)art.put(g,Art::power_led,801,29);
   if(live)art.put(g,Art::signal_led,806,87);
   label(g,bypass?"BYPASS":!p_.stateSnapshotQuiescent()?"EDIT":live?"LIVE":"IDLE",{823,86,46,18},11,live?0x91f7ff:0x9baec8);
   // Figma V2.3 Liquid Light: dynamic native vector paths from actual PCM features.
