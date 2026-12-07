@@ -539,6 +539,10 @@ public:
         if(auto* lim=dynamic_cast<armix::builtin_fx::LimiterNativeEditor*>(ownedEditor_.get()))
             lim->setHostVisible(isShowing());
 #endif
+#if defined(ARMIX_NATIVE_LEGACY_HARMONY_EDITOR)
+        if(auto* harmony=dynamic_cast<armix::builtin_fx::LegacyHarmonyNativeEditor*>(ownedEditor_.get()))
+            harmony->setHostVisible(isShowing());
+#endif
 #if defined(ARMIX_NATIVE_ANTI_NOIZ_EDITOR)
         if(auto* an=dynamic_cast<armix::builtin_fx::AntiNoizNativeEditor*>(ownedEditor_.get()))
             an->setHostVisible(isShowing());
@@ -10118,6 +10122,111 @@ private:
             "arMixBuiltinHarmonySnapshot",juce::var(reply.release()));
     }
 
+#if defined(ARMIX_NATIVE_LEGACY_HARMONY_EDITOR)
+    struct LegacyHarmonyReceipt {
+        armix::mixer::LiveChannelFxGraph::InstanceLease owner;
+        std::uint64_t epoch;
+    };
+    std::vector<LegacyHarmonyReceipt> legacyHarmonyReceipts_;
+    std::uint64_t legacyHarmonySequence_=0;
+    void serviceLegacyHarmonyReceipts(){
+        std::erase_if(legacyHarmonyReceipts_,[this](const auto& item){
+            auto& proc=static_cast<armix::builtin_fx::ChannelHarmonyProcessor&>(*item.owner->processor);
+            armix::builtin_fx::ChannelHarmonyProcessor::Completion ack{};
+            if(proc.pollCompletion(ack))return true;
+            return !engine_.isGraphSwitchPending()&&!engine_.retainsRoutedFxEditor(item.epoch,item.owner);
+        });
+    }
+    void bindLegacyHarmony(armix::builtin_fx::LegacyHarmonyNativeEditor& face,
+                           const armix::mixer::LiveChannelFxGraph::InstanceLease& owner,
+                           std::uint64_t epoch, std::uint64_t channelId,std::size_t slot,juce::String token){
+        using P=armix::builtin_fx::ChannelHarmonyProcessor;
+        using Face=armix::builtin_fx::LegacyHarmonyNativeEditor;
+        const armix::mixer::ChannelId channel{channelId};
+        const auto power=[this,owner,channel,slot,token]{return engine_.retainedNativeFxPower(owner,channel,slot,token);};
+        const auto retained=[this,owner,epoch,power]{return engine_.retainsRoutedFxEditor(epoch,owner)&&power().valid;};
+        const auto access=[this]{
+            return !sessionLifecycleShuttingDown_&&!nativeShowBusy_&&!studioBackupBusy_&&
+                   !deviceApply_.busy()&&!mixerSessionWorker_.busy()&&
+                   !engine_.independentClockActive()&&!engine_.isGraphSwitchPending();
+        };
+        const auto sources=[this,retained,channel]{
+            std::vector<Face::Source> result;
+            if(!retained())return result;
+            const auto rows=approvedNativeSnapshot().getProperty("graph",{}).getProperty("channels",{});
+            if(const auto* items=rows.getArray())for(const auto& row:*items){
+                const auto role=row.getProperty("role",{}).toString();
+                std::uint64_t id=0;
+                if((role=="INPUT"||role=="GROUP")&&armix::console::approvedNativeId(row.getProperty("id",{}),id)&&
+                   id!=channel.value&&id<=std::uint64_t(std::numeric_limits<std::int64_t>::max()))
+                    result.push_back({id,row.getProperty("name",{}).toString()});
+            }
+            return result;
+        };
+        const auto rows=approvedNativeSnapshot().getProperty("graph",{}).getProperty("channels",{});
+        juce::String label;
+        if(const auto* items=rows.getArray())for(const auto& row:*items)
+            if(row.getProperty("id",{}).toString()==juce::String(std::to_string(channelId))){
+                label=row.getProperty("name",{}).toString();break;
+            }
+        face.bindHost({label+"  /  FX "+juce::String(int(slot)+1),retained,access,
+            [this,owner,epoch,retained,access,sources](armix::harmony::Settings next){
+                auto& proc=static_cast<P&>(*owner->processor);
+                if(!retained()||!access()||!proc.stateSnapshotQuiescent()||
+                   legacyHarmonyReceipts_.size()>=64||std::any_of(legacyHarmonyReceipts_.begin(),
+                       legacyHarmonyReceipts_.end(),[&owner](const auto& q){return q.owner==owner;}))return false;
+                // A new binding must target today's INPUT / GROUP. A dormant
+                // existing ID may stay saved while adjusting another field.
+                const auto current=proc.acceptedSettings();
+                if(next.guideMode==1&&(current.guideMode!=1||next.guideChannelId!=current.guideChannelId)){
+                    const auto list=sources();
+                    if(std::none_of(list.begin(),list.end(),[&next](const auto& s){return s.id==next.guideChannelId;}))return false;
+                }
+                if(legacyHarmonyReceipts_.capacity()<64)legacyHarmonyReceipts_.reserve(64);
+                if(!proc.queueAccepted(next,++legacyHarmonySequence_))return false;
+                legacyHarmonyReceipts_.push_back({owner,epoch});return true;
+            },[power]{const auto p=power();return armix::ui::builtInFxBypass(p.valid,p.slotBypassed,p.rackBypassed,p.globalBypassed);},
+            [this,owner,channel,slot,token,power,retained,access]{
+                if(!retained()||!access())return;
+                const auto p=power();
+                if(p.valid&&!p.rackBypassed&&!p.globalBypassed&&
+                   engine_.bypassRetainedNativeFx(owner,channel,slot,token,!p.slotBypassed))emitApprovedNativeSnapshot();
+            },sources,[this,retained]{
+                std::vector<Face::Preset> result;
+                if(retained())for(const auto& item:builtinFxUserPresets_.enumerate(P::catalogIdentity))
+                    result.push_back({item.id,item.name});
+                return result;
+            },[this,retained](const juce::String& id)->std::optional<armix::harmony::Settings>{
+                armix::storage::BuiltInFxUserPreset p;
+                if(!retained()||builtinFxUserPresets_.read(P::catalogIdentity,id,p).isNotEmpty())return {};
+                const auto& v=p.settings;
+                armix::harmony::Settings s;
+                s.key=int(v.getProperty("key",0));s.scale=int(v.getProperty("scale",0));s.voices=int(v.getProperty("voices",3));
+                s.voiceMode=int(v.getProperty("voiceMode",0));s.correction=bool(v.getProperty("correction",false));
+                s.wet=float(v.getProperty("wet",.45));s.space=float(v.getProperty("space",.6));
+                s.color=float(v.getProperty("color",.5));s.gainDb=float(v.getProperty("gainDb",0.));
+                if(!armix::harmony::valid(s))return {};
+                return s;
+            },[this,owner,retained,access](int op,juce::String& id,const juce::String& name)->juce::String{
+                auto& proc=static_cast<P&>(*owner->processor);
+                if(!retained()||!access()||!proc.stateSnapshotQuiescent())return "Harmonice instance changed";
+                if(op==2)return builtinFxUserPresets_.rename(P::catalogIdentity,id,name);
+                if(op==3)return builtinFxUserPresets_.remove(P::catalogIdentity,id);
+                armix::storage::BuiltInFxUserPreset item;
+                if(op==1){
+                    if(const auto error=builtinFxUserPresets_.read(P::catalogIdentity,id,item);error.isNotEmpty())return error;
+                }else if(op==0){
+                    item.catalogId=P::catalogIdentity;item.name=name;item.category="My Presets";
+                }else return "Invalid preset action";
+                item.settings=armix::storage::BuiltInFxAcceptedSnapshot::acceptedSettings(&proc,P::catalogIdentity);
+                if(op==1)return builtinFxUserPresets_.overwrite(item);
+                const auto error=builtinFxUserPresets_.saveNew(item);
+                if(error.isEmpty())id=item.id;
+                return error;
+            }});
+    }
+#endif
+
     void servicePendingNativeHarmony() {
         if(!pendingNativeHarmony_.owner)return;
         auto* processor=dynamic_cast<armix::builtin_fx::ChannelHarmonyProcessor*>(
@@ -16758,6 +16867,10 @@ private:
                                     return access()?dynamic_cast<arsonmix::harmony_v2::HarmonyV2Processor*>(held->processor.get()):nullptr;
                                 });
                             }
+#if defined(ARMIX_NATIVE_LEGACY_HARMONY_EDITOR)
+                            if(nativeTarget)if(auto* harmony=dynamic_cast<armix::builtin_fx::LegacyHarmonyNativeEditor*>(editor))
+                                bindLegacyHarmony(*harmony,owner,retainedEpoch,nativeChannel,std::size_t(slot),token);
+#endif
 #if defined(ARMIX_NATIVE_ANTI_NOIZ_EDITOR)
                             if(nativeTarget)if(auto* face=dynamic_cast<armix::builtin_fx::AntiNoizNativeEditor*>(editor)){
                                 using P=armix::builtin_fx::AntiNoizProcessor;
@@ -19681,6 +19794,9 @@ private:
         servicePendingNativeAntiNoiz();
         servicePendingNativeSonKu();
         servicePendingNativeHarmony();
+#if defined(ARMIX_NATIVE_LEGACY_HARMONY_EDITOR)
+        serviceLegacyHarmonyReceipts();
+#endif
         servicePendingNativeThrow();
         saveClosedLogicalVendorEditor();
         // A hidden JUCE/WebView2 peer may defer first navigation. Expose the
