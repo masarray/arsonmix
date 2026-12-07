@@ -209,5 +209,28 @@ int main(int argc,char** argv){constexpr int rate=48000;int failures=0;Core core
         failures+=!pass;
         std::printf("connected phoneme continuity %d %+d: correct lock %.3f%% low frames %d/%d %s\n",sr,st,100.*locked/total,low,frames,pass?"PASS":"FAIL");
     }
+    // Actual Warm Vocal path, continuous changing vowel plus breath/noise.
+    // Retain existing +/-12 centroid gate above; don't change its threshold.
+    for(int sr:{44100,48000,88200,96000})for(float st:{-7.f,-1.5f,1.5f,7.f}){
+        const int n=sr*2,frame=sr/100;
+        std::vector<float> dry(n),out;double ph=0;
+        unsigned noise=12345;
+        for(int i=0;i<n;++i){
+            const double sec=double(i)/sr,hz=160+30*std::sin(2*pi*1.3*sec);
+            ph+=2*pi*hz/sr;noise=1664525u*noise+1013904223u;
+            const float breath=float((noise>>8)/16777216.0-.5)*.016f;
+            dry[i]=float((.12+.06*std::sin(2*pi*4*sec))*(std::sin(ph)+.35*std::sin(2*ph)+.2*std::sin(3*ph)))+breath;
+        }
+        out=dry;core.prepare(sr);core.setParameters(Parameters{0,st,1,50,false});
+        for(int i=0;i<n;i+=127){rt=true;core.process(out.data()+i,std::min(127,n-i));rt=false;}
+        int lost=0;double dryPower=0,wetPower=0;
+        for(int i=0;i+frame<=n;i+=frame){
+            double a=0,b=0;for(int k=i;k<i+frame;++k){a+=dry[k]*dry[k];b+=out[k]*out[k];}
+            dryPower+=a;wetPower+=b;lost+=b<.0625*a;
+        }
+        const double gain=std::sqrt(wetPower/dryPower);
+        const bool pass=lost==0&&gain>.4&&gain<2.5&&out!=dry&&allocs==0&&std::all_of(out.begin(),out.end(),[](float v){return std::isfinite(v);});
+        failures+=!pass;std::printf("source formant continuity %d %+.1f: low frames %d gain %.5f %s\n",sr,st,lost,gain,pass?"PASS":"FAIL");
+    }
     std::printf("pitch/contract failures %d\n",failures);return failures?1:0;
 }

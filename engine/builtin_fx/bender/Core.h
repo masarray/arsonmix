@@ -6,6 +6,7 @@
 #include <complex>
 #include <cstdint>
 #include <cstddef>
+#include "SourceFormant.h"
 
 namespace arsonmix::bender {
 struct Parameters {
@@ -29,6 +30,8 @@ class Core final {
     std::array<C,N> spectrum_{},roots_{};
     std::array<float,N/2+1> envelope_{}, logMagnitude_{};
     Parameters params_{};
+    SourceFormant sourceFormant_{};
+    float sourceBlend_=0;
     float rate_=0, dr_=0, invRate_=0, f0_=0, confidence_=0, sourcePhase_=0, phase_=0;
     float pitchRatio_=1,formantRatio_=1,pitchTarget_=1,formantTarget_=1,flatHz_=0;
     float mix_=1,transform_=0,voiced_=0,cycleFade_=1,energy_=0,cycleEnergy_=0,previousCycleEnergy_=0;
@@ -350,12 +353,13 @@ public:
         residualSplitAlpha_=float(-std::expm1(-2*pi*1800/rate));
         residualAlpha_=a(.001);
         for(int i=0;i<N;++i)roots_[i]=C(std::cos(-2*pi*i/N),std::sin(-2*pi*i/N));
+        sourceFormant_.prepare(rate_);
         ready_=true;return setParameters(params_);
     }
     bool setParameters(const Parameters& p) noexcept {
         if(!ready_||!p.valid())return false;
         params_=p;pitchTarget_=std::exp2(p.pitch/12);formantTarget_=std::exp2(p.formant/12);flatHz_=440*std::exp2((p.flattenNote-69)/12.f);
-        if(seen_==0){pitchRatio_=pitchTarget_;formantRatio_=formantTarget_;mix_=p.mix;transform_=(p.pitch!=0||p.formant!=0||p.flatten)?1:0;}
+        if(seen_==0){sourceBlend_=(!p.flatten&&p.pitch==0)?1.f:0.f;pitchRatio_=pitchTarget_;formantRatio_=formantTarget_;mix_=p.mix;transform_=(p.pitch!=0||p.formant!=0||p.flatten)?1:0;}
         return true;
     }
     int latencySamples() const noexcept {return 0;} // no imposed transport offset; not a perceptual latency claim
@@ -403,7 +407,21 @@ public:
             const float periodic=level_*step(interpolate(previous_,phase_),interpolate(cycle_,phase_),f);
             // Full wet: transformed periodic voice + source aperiodic residual.
             // Dry voiced overlay is not used as a fallback.
-            const float wet=finite(voiced_*periodic+residual);
+            const float shifted=finite(voiced_*periodic+residual);
+            // Source excitation is authoritative for pitch-neutral formant
+            // processing. Large formant moves still use the previously
+            // qualified spectral synthesis under sustained strong evidence;
+            // the source filter carries uncertain/unvoiced portions instead
+            // of muting them. Never introduce an unshifted voice fallback
+            // for nonzero pitch or flatten. Crossfade bounded transitions.
+            const bool sourceMode=!params_.flatten&&params_.pitch==0.f;
+            const float extreme=std::clamp((std::abs(params_.formant)-7.f)/5.f,0.f,1.f);
+            const float targetBlend=sourceMode?1.f-extreme*(confidence_>.78f&&periodEvidence_>.97f?1.f:0.f):0.f;
+            sourceBlend_=parameterStep(sourceBlend_,targetBlend,alpha_);
+            const auto sourcePast=[this](unsigned k) noexcept {return history_[(pos_-1-k)&(H-1)];};
+            const float shaped=sourceFormant_.process(sourcePast,seen_,formantRatio_,
+                sourceBlend_>0.f&&(formantRatio_!=1.f||transform_!=0.f));
+            const float wet=sourceBlend_==1.f?finite(shaped):sourceBlend_==0.f?shifted:finite(step(shifted,shaped,sourceBlend_));
             const float amount=mix_*transform_;
             data[i]=amount==1.f?wet:amount==0.f?x:finite(x+amount*(wet-x));
         }return true;

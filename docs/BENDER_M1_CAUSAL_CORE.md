@@ -416,3 +416,24 @@ https://speechprocessingbook.aalto.fi/representations/linear-prediction/ ;
 https://www.dsprelated.com/freebooks/sasp/Minimum_Phase_Filter_Design.html ;
 https://doi.org/10.3390/app6110368 ;
 https://www.itu.int/rec/R-REC-BS.1534/en .
+
+
+## M4d private FIELD candidate — source-preserving formant path
+
+Promote the measured LPC/minimum-phase FIR comparator into a single
+SourceFormant.h implementation. It uses the Core history ring directly;
+no second audio buffer, no allocation, no lock or imposed transport delay.
+Warm Vocal and pitch-neutral formant moves through +/-7 use filtered
+original excitation, independent of pitch confidence. For larger moves
+retain the previous qualified spectral synthesis only under strong
+periodicity evidence and crossfade to continuous source-filtered PCM
+otherwise. This is deliberately a transitional hybrid, NOT completed
+full-range source-only fidelity; the isolated filter still under-shifts
+extreme vowels. Keep the original +/-12 synthetic gate unchanged, and
+benchmark both endpoints on real speech. No change to nonzero-pitch,
+flatten, state, assets or controls. Coefficient transition is continuous,
+including silence; neutral is bit-exact via existing mix. Warm Vocal
+real-speech gate requires zero >=20 ms voiced gaps, <=1% active attenuation
+and >=95% aggregate pitch target hits on the pinned corpus. Added 16
+connected-phoneme cases at all supported sample rates. Physical and
+licensed Waves listening still required. No redundant FIELD build.

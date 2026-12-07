@@ -15,13 +15,13 @@ from scipy.io import wavfile
 from bender_m1c_diagnostics import PROBE, FS, pitch_oracle, envelope_correlation
 from bender_psola_lab import render as psola_render, self_test as psola_self_test
 
-BASE = "37c8f1b17cf7eba7d1262b810542421c18c7fa90"
+BASE = "6a10942d30a61023a47147d54ee3d85ad0a61fa6"
 CORPUS = "9388a431e40ecb121018997686bff570967d84b0"
 CLIPS = {
     "1089-134691-0001.wav": "cf4e5fa075c2d58b2babe8c8f9c6972772a734ee",
     "121-121726-0010.wav": "00ea5a5e45c2f295a29692df5b9b054f011e0eaf",
 }
-SETTINGS = [(0, 0), (7, 0), (-7, 0), (12, 0), (-12, 0), (0, -1.5), (0, 7), (0, -7), (7, 4), (-7, -4), (12, 12), (-12, -12)]
+SETTINGS = [(0, 0), (7, 0), (-7, 0), (12, 0), (-12, 0), (0, -1.5), (0, 7), (0, -7), (0, 12), (0, -12), (7, 4), (-7, -4), (12, 12), (-12, -12)]
 ROOT = Path(__file__).resolve().parents[1]
 
 def download(url, limit):
@@ -138,7 +138,7 @@ def main():
         tt=np.arange(FS*2)/FS
         synth=sum(.08*np.exp(-.5*((k*100-800)/240)**2)*np.sin(2*np.pi*k*100*tt) for k in range(1,41)).astype("<f4")
         synth.tofile(work/"synthetic.raw")
-        for st in (-1.5,-7,7):
+        for st in (-12,-7,-1.5,1.5,7,12):
             out=work/"synthetic.out"
             subprocess.run([str(formant_exe),str(work/"synthetic.raw"),str(out),str(st)],check=True)
             yy=np.fromfile(out,dtype="<f4")
@@ -229,6 +229,10 @@ def main():
                     row=dict(clip=stem,pitch=pitch,formant=formant,version="waves",file_sha256=hashlib.sha256(ref.read_bytes()).hexdigest(),**metrics(x,y,pitch,oracle))
                     report["rows"].append(row)
                     print(json.dumps(row,allow_nan=False),flush=True)
+    if not args.input:
+        warm=[r for r in report["rows"] if r["version"]=="after" and r["pitch"]==0 and r["formant"]==-1.5]
+        if len(warm)!=2 or any(r["voiced_gaps_ge20ms"]!=0 or r["active_dropout_fraction"]>.01 for r in warm) or sum(r["target_hits"] for r in warm)<.95*sum(r["voiced"] for r in warm):
+            raise RuntimeError("Warm Vocal source-preserving real speech admission failed")
     (args.out / "metrics.json").write_text(json.dumps(report, indent=2, allow_nan=False), encoding="utf-8")
     (args.out / "README.txt").write_text(
         "FLUX isolated source A/B, 48 kHz mono float WAV. Same input gain for all renders.\n"
