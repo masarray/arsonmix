@@ -18461,7 +18461,17 @@ private:
                 // hard-coded fallback entry, no device/session or insert.
                 if(juce::SystemStats::getEnvironmentVariable("ARSONMIX_MULTIBAND_PICKER_PROBE",{})=="1"){
                     emitCatalog();
-                    const auto script=R"ARMIX_PICKER_JS(
+                    // Exercise each picker-visible native registry entry, not
+                    // just the most recently integrated compressor. The registry
+                    // supplies expected IDs/names; no browser fixture is injected.
+                    juce::Array<juce::var> expectedPicker;
+                    for(const auto& fx:armix::builtin_fx::nativeBuiltInFx){
+                        if(!fx.showInPicker)continue;
+                        juce::Array<juce::var> row;
+                        row.add(juce::String(fx.id));row.add(juce::String(fx.name));
+                        expectedPicker.add(juce::var(row));
+                    }
+                    const auto script=juce::String(R"ARMIX_PICKER_JS(
                         (() => {
                             const scope=window.__ARMIX_NATIVE_SCOPE__;
                             const t=scope?.tracks?.find(row=>row.fx?.includes('None'));
@@ -18486,10 +18496,38 @@ private:
                                        !(item.compareDocumentPosition(headings[1])&Node.DOCUMENT_POSITION_FOLLOWING))
                                         return 'MULTIBAND_PICKER_MISSING:'+query;
                                 }
+                                const expected=ARMIX_EXPECTED_PICKER_JSON;
+                                const specialized={
+                                    'armix.builtin.channel-eq.v1':'data-fast-native-eq',
+                                    'armix.builtin.graphic-eq31.v1':'data-fast-native-geq',
+                                    'armix.builtin.channel-compressor.v1':'data-fast-native-comp',
+                                    'armix.builtin.arson-harmony.v1':'data-fast-native-harmony',
+                                    'armix.builtin.8d-sonku.v1':'data-fast-native-sonku',
+                                    'armix.builtin.vocal-throw.v1':'data-fast-native-throw'
+                                };
+                                search.value='';
+                                search.dispatchEvent(new Event('input',{bubbles:true}));
+                                const visibleNative=[...root.querySelectorAll('.fast-effect')].filter(row=>row.textContent.includes('Native'));
+                                if(visibleNative.length!==expected.length)
+                                    return 'FULL_FX_PICKER_COUNT_MISMATCH:'+visibleNative.length+'/'+expected.length;
+                                for(const [id,name] of expected){
+                                    search.value=name;
+                                    search.dispatchEvent(new Event('input',{bubbles:true}));
+                                    const selector='[data-fast-id="'+id+'"]'+(specialized[id]?',['+specialized[id]+']':'');
+                                    const rows=root.querySelectorAll(selector);
+                                    const row=rows[0];
+                                    const headings=[...root.querySelectorAll('.fast-fx-category')];
+                                    if(rows.length!==1||!row||row.querySelector('.fast-effect-title')?.textContent.trim()!==name||
+                                       !row.textContent.includes('Native')||row.getBoundingClientRect().width<=0||
+                                       headings[0]?.textContent.trim()!=='BUILT-IN FX'||headings[1]?.textContent.trim()!=='VST3 PLUGINS'||
+                                       !(headings[0].compareDocumentPosition(row)&Node.DOCUMENT_POSITION_FOLLOWING)||
+                                       !(row.compareDocumentPosition(headings[1])&Node.DOCUMENT_POSITION_FOLLOWING))
+                                        return 'FULL_FX_PICKER_MISSING:'+id;
+                                }
                                 return 'MULTIBAND_PICKER_PASS';
                             } finally {scope.closeNativePicker();}
                         })()
-                    )ARMIX_PICKER_JS";
+                    )ARMIX_PICKER_JS").replace("ARMIX_EXPECTED_PICKER_JSON",juce::JSON::toString(juce::var(expectedPicker),true));
                     browser_.evaluateJavascript(script,[safe=juce::Component::SafePointer<ConsoleWindow>(this)](juce::WebBrowserComponent::EvaluationResult result){
                         if(!safe)return;
                         const auto* value=result.getResult();
@@ -18498,7 +18536,8 @@ private:
                         const auto local=juce::SystemStats::getEnvironmentVariable("LOCALAPPDATA",{});
                         const auto dir=juce::File(local).getChildFile("ArSonMix").getChildFile("Updates").getChildFile("health");
                         const bool ok=receipt=="MULTIBAND_PICKER_PASS"&&local.isNotEmpty()&&dir.createDirectory().wasOk()&&
-                            dir.getChildFile(probe+".multiband-picker").replaceWithText(receipt+" "+ARMIX_BUILD_SOURCE_SHA);
+                            dir.getChildFile(probe+".multiband-picker").replaceWithText(receipt+" "+ARMIX_BUILD_SOURCE_SHA)&&
+                            dir.getChildFile(probe+".full-fx-picker").replaceWithText(juce::String("FULL_FX_PICKER_PASS ")+ARMIX_BUILD_SOURCE_SHA);
                         safe->diagnostics_.record("MULTIBAND_PICKER_PROBE",receipt);
                         if(safe->onStartupStage_)safe->onStartupStage_(ok?2:3);
                     });

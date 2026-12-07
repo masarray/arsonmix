@@ -84,6 +84,8 @@ def require_webview_full_fx(cache: bytes, exe: bytes, *, private_field: bool = F
     effects = list(FULL_FX_CATALOG)
     # Private audition is not a change to the public beta.2 inventory.
     if private_field:
+        # The restored v1 native editor is independently insertable again.
+        effects[effects.index("Vocal Delay (legacy recall)")] = "Vocal Throw"
         require_optic_field(cache, exe, required=True)
         effects.append("Voice Changer")
     elif require_optic_field(cache, exe, required=False):
@@ -96,6 +98,10 @@ def require_webview_full_fx(cache: bytes, exe: bytes, *, private_field: bool = F
         if not private_field:
             raise ValueError("WEBVIEW_PUBLIC_PRIVATE_FX_FORBIDDEN")
         effects.append("Dynamic EQ")
+    if require_bender_field(cache, exe, required=False):
+        if not private_field:
+            raise ValueError("WEBVIEW_PUBLIC_PRIVATE_FX_FORBIDDEN")
+        effects.append("ArSon Bender FLUX")
     return effects
 
 
@@ -227,6 +233,30 @@ def require_dynamic_eq_field(cache: bytes, executable: bytes, required: bool) ->
     return enabled
 
 
+BENDER_FLAG = "ARMIX_NATIVE_BENDER_CANDIDATE"
+BENDER_MARKERS = (b"armix.builtin.bender.v1", b"NATIVE_BENDER_PREPARE_EXCEPTION",
+                  b"Saved FLUX state rejected; graph unchanged")
+
+
+def require_bender_field(cache: bytes, executable: bytes, required: bool) -> bool:
+    lines = cache.decode("utf-8-sig", errors="strict").splitlines()
+    matches = [line for line in lines if line.startswith(BENDER_FLAG + ":")]
+    enabled = matches == [f"{BENDER_FLAG}:BOOL=ON"]
+    if not enabled and matches not in ([], [f"{BENDER_FLAG}:BOOL=OFF"]):
+        raise ValueError("BENDER_CONFIG_AMBIGUOUS")
+    if required and not enabled:
+        raise ValueError("BENDER_FIELD_FEATURE_DISABLED")
+    if enabled:
+        if len(executable) < 4 * 1024 * 1024 or not executable.startswith(b"MZ"):
+            raise ValueError("BENDER_FIELD_NOT_GUI_EXE")
+        for marker in BENDER_MARKERS:
+            if marker not in executable:
+                raise ValueError(f"BENDER_FIELD_CATALOG_MISSING:{marker.decode()}")
+    elif any(marker in executable for marker in BENDER_MARKERS):
+        raise ValueError("BENDER_NATIVE_CATALOG_WITHOUT_CONFIGURED_FEATURE")
+    return enabled
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build-dir", type=Path, required=True)
@@ -259,6 +289,8 @@ def main(argv: list[str] | None = None) -> int:
             print("MULTIBAND_NATIVE_BINARY_PASS catalog=armix.builtin.multiband-dynamics.v1")
         if require_dynamic_eq_field(cache, executable, os.environ.get("FIELD_PREVIEW") == "true"):
             print("DYNAMIC_EQ_NATIVE_BINARY_PASS catalog=armix.builtin.dynamic-eq.v1")
+        if require_bender_field(cache, executable, os.environ.get("FIELD_PREVIEW") == "true"):
+            print("BENDER_NATIVE_BINARY_PASS catalog=armix.builtin.bender.v1")
         if args.webview_full_fx_receipt:
             effects = require_webview_full_fx(cache, executable, private_field=args.webview_private_field)
             args.webview_full_fx_receipt.write_text(json.dumps({

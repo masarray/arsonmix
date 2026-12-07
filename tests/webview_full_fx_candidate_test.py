@@ -9,7 +9,8 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts"))
 from verify_windows_spatial_fx_packaging import (
     FULL_FX_CATALOG, FULL_FX_FLAGS, WEBVIEW_EXCLUDED_FLAGS, OPTIC_FLAG, OPTIC_MARKERS,
     MULTIBAND_FLAG, MULTIBAND_MARKERS, require_multiband_field, require_webview_full_fx,
-    DYNAMIC_EQ_FLAG, DYNAMIC_EQ_MARKERS, require_dynamic_eq_field)
+    DYNAMIC_EQ_FLAG, DYNAMIC_EQ_MARKERS, require_dynamic_eq_field,
+    BENDER_FLAG, BENDER_MARKERS, require_bender_field)
 
 
 class WebViewFullFxQualification(unittest.TestCase):
@@ -18,6 +19,9 @@ class WebViewFullFxQualification(unittest.TestCase):
                                  [f"{x}:BOOL=OFF" for x in WEBVIEW_EXCLUDED_FLAGS])).encode()
         self.exe = b"WEBVIEW_AWAITING_GUI_READY SONKU_NATIVE_EDITOR_PRESENTED JUCE_SVG_PNG " + b" ".join(
             f"NATIVE_{token}_PREPARE_EXCEPTION".encode() for token in FULL_FX_CATALOG.values())
+
+    def private_inventory(self):
+        return ["Vocal Throw" if name == "Vocal Delay (legacy recall)" else name for name in FULL_FX_CATALOG]
 
     def test_verified_fx_list(self):
         self.assertEqual(require_webview_full_fx(self.cache, self.exe), list(FULL_FX_CATALOG))
@@ -40,7 +44,7 @@ class WebViewFullFxQualification(unittest.TestCase):
         cache = self.cache + f"\r\n{OPTIC_FLAG}:BOOL=ON".encode()
         exe = b"MZ" + self.exe + b" ".join(OPTIC_MARKERS) + b"\x00" * (4 * 1024 * 1024)
         self.assertEqual(require_webview_full_fx(cache, exe, private_field=True),
-                         list(FULL_FX_CATALOG) + ["Voice Changer"])
+                         self.private_inventory() + ["Voice Changer"])
         with self.assertRaisesRegex(ValueError, "PUBLIC_PRIVATE_FX_FORBIDDEN"):
             require_webview_full_fx(cache, exe)
         with self.assertRaisesRegex(ValueError, "OPTIC_FIELD_FEATURE_DISABLED"):
@@ -56,7 +60,7 @@ class WebViewFullFxQualification(unittest.TestCase):
         cache = self.cache + f"\r\n{OPTIC_FLAG}:BOOL=ON\r\n{MULTIBAND_FLAG}:BOOL=ON".encode()
         exe = b"MZ" + self.exe + b" ".join(OPTIC_MARKERS + MULTIBAND_MARKERS) + b"\x00" * (4 * 1024 * 1024)
         self.assertEqual(require_webview_full_fx(cache, exe, private_field=True),
-                         list(FULL_FX_CATALOG) + ["Voice Changer", "Multiband Dynamics"])
+                         self.private_inventory() + ["Voice Changer", "Multiband Dynamics"])
         with self.assertRaisesRegex(ValueError, "PUBLIC_PRIVATE_FX_FORBIDDEN"):
             require_webview_full_fx(cache, exe)
         with self.assertRaisesRegex(ValueError, "MULTIBAND_FIELD_FEATURE_DISABLED"):
@@ -71,7 +75,7 @@ class WebViewFullFxQualification(unittest.TestCase):
         cache = self.cache + f"\r\n{OPTIC_FLAG}:BOOL=ON\r\n{DYNAMIC_EQ_FLAG}:BOOL=ON".encode()
         exe = b"MZ" + self.exe + b" ".join(OPTIC_MARKERS + DYNAMIC_EQ_MARKERS) + b"\x00" * (4 * 1024 * 1024)
         self.assertEqual(require_webview_full_fx(cache, exe, private_field=True),
-                         list(FULL_FX_CATALOG) + ["Voice Changer", "Dynamic EQ"])
+                         self.private_inventory() + ["Voice Changer", "Dynamic EQ"])
         with self.assertRaisesRegex(ValueError, "PUBLIC_PRIVATE_FX_FORBIDDEN"):
             require_webview_full_fx(cache, exe)
         with self.assertRaisesRegex(ValueError, "DYNAMIC_EQ_FIELD_FEATURE_DISABLED"):
@@ -82,15 +86,33 @@ class WebViewFullFxQualification(unittest.TestCase):
             with self.subTest(marker=marker), self.assertRaisesRegex(ValueError, "DYNAMIC_EQ_FIELD_CATALOG_MISSING"):
                 require_dynamic_eq_field(cache, exe.replace(marker, b""), required=True)
 
-    def test_integrated_field_has_both_new_native_fx(self):
-        cache = self.cache + f"\r\n{OPTIC_FLAG}:BOOL=ON\r\n{MULTIBAND_FLAG}:BOOL=ON\r\n{DYNAMIC_EQ_FLAG}:BOOL=ON".encode()
-        exe = b"MZ" + self.exe + b" ".join(OPTIC_MARKERS + MULTIBAND_MARKERS + DYNAMIC_EQ_MARKERS) + b"\x00" * (4 * 1024 * 1024)
+    def test_integrated_field_has_all_new_native_fx(self):
+        cache = self.cache + f"\r\n{OPTIC_FLAG}:BOOL=ON\r\n{MULTIBAND_FLAG}:BOOL=ON\r\n{DYNAMIC_EQ_FLAG}:BOOL=ON\r\n{BENDER_FLAG}:BOOL=ON".encode()
+        exe = b"MZ" + self.exe + b" ".join(OPTIC_MARKERS + MULTIBAND_MARKERS + DYNAMIC_EQ_MARKERS + BENDER_MARKERS) + b"\x00" * (4 * 1024 * 1024)
         effects = require_webview_full_fx(cache, exe, private_field=True)
-        self.assertEqual(effects, list(FULL_FX_CATALOG) + ["Voice Changer", "Multiband Dynamics", "Dynamic EQ"])
-        self.assertEqual(len(effects), 24)
+        self.assertEqual(effects, self.private_inventory() + ["Voice Changer", "Multiband Dynamics", "Dynamic EQ", "ArSon Bender FLUX"])
+        self.assertEqual(len(effects), 25)
         workflow = (pathlib.Path(__file__).resolve().parents[1] / ".github/workflows/windows-webview-full-fx-field.yml").read_text(encoding="utf-8")
-        self.assertIn("$expectedCount=if ($env:FIELD_PREVIEW -ceq 'true') { 24 } else { 22 }", workflow)
+        self.assertIn("$expectedCount=if ($env:FIELD_PREVIEW -ceq 'true') { 25 } else { 22 }", workflow)
         self.assertIn("DYNAMIC_EQ_FIELD_INVENTORY_MISSING", workflow)
+        self.assertIn("BENDER_FIELD_INVENTORY_MISSING", workflow)
+        self.assertIn("FULL_FX_PACKAGED_PICKER_MISSING", workflow)
+
+    def test_bender_cannot_be_silently_omitted_or_leak_into_public_beta2(self):
+        cache = self.cache + f"\r\n{BENDER_FLAG}:BOOL=ON".encode()
+        exe = b"MZ" + self.exe + b" ".join(BENDER_MARKERS) + b"\x00" * (4 * 1024 * 1024)
+        self.assertTrue(require_bender_field(cache, exe, required=True))
+        with self.assertRaisesRegex(ValueError, "PUBLIC_PRIVATE_FX_FORBIDDEN"):
+            require_webview_full_fx(cache, exe)
+        with self.assertRaisesRegex(ValueError, "BENDER_FIELD_FEATURE_DISABLED"):
+            require_bender_field(self.cache, exe, required=True)
+        with self.assertRaisesRegex(ValueError, "BENDER_CONFIG_AMBIGUOUS"):
+            require_bender_field(cache + f"\r\n{BENDER_FLAG}:BOOL=OFF".encode(), exe, required=True)
+        for marker in BENDER_MARKERS:
+            with self.subTest(marker=marker), self.assertRaisesRegex(ValueError, "BENDER_FIELD_CATALOG_MISSING"):
+                require_bender_field(cache, exe.replace(marker, b""), required=True)
+        with self.assertRaisesRegex(ValueError, "WITHOUT_CONFIGURED_FEATURE"):
+            require_bender_field(self.cache, exe, required=False)
 
     def test_every_missing_descriptor_fails(self):
         for name, token in FULL_FX_CATALOG.items():
