@@ -20,6 +20,14 @@ struct LaneState {
     int lit=0, peak=0;
     double holdUntil=0., lastRelease=0.;
     float peakDb=-120.f;
+    // A missing mailbox frame is not a zero-amplitude measurement. Bound
+    // the last valid sample to 100ms, then quench instead of freezing.
+    float lastDb=-120.f;
+    double lastFrame=-1.;
+    bool observe(bool fresh,float db,double now,int rows) noexcept {
+        if(fresh){lastDb=std::isfinite(db)?db:-120.f;lastFrame=now;}
+        return update(lastFrame>=0.&&now-lastFrame<=100.?lastDb:-120.f,now,rows);
+    }
     bool update(float db,double now,int rows) noexcept {
         const int prevLit=lit,prevPeak=peak;
         const float prevDb=peakDb;

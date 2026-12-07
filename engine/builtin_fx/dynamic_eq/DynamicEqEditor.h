@@ -420,7 +420,7 @@ private:
         const double meterNow=motionNow();
         for(std::size_t i=0;i<2;++i){
             const float db=meter?float(20.*std::log10(std::max(1.e-6,double(mf.peak[i])))):-120.f;
-            meterChanged|=meterState_[i].update(db,meterNow,30);
+            meterChanged|=meterState_[i].observe(meter,db,meterNow,30);
         }
         bool fresh=model_.readSpectrum(frame_)&&analyzerMode_!=3;
         if(fresh){

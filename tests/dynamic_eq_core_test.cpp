@@ -398,6 +398,10 @@ static void mixerMeterVisualPolicy(){
     CHECK(lane.update(-60,1210,30)&&lane.peak==12);
     CHECK(lane.update(0,1220,30)&&lane.lit==30&&lane.markerRow(30)==29);
     CHECK(lane.update(-60,10000,30)&&lane.peak==0&&lane.markerRow(30)==-1);
+    LaneState mailbox;CHECK(mailbox.observe(true,-20,10,30)&&mailbox.lit==20);
+    CHECK(!mailbox.observe(false,-120,43,30)&&mailbox.lit==20);
+    CHECK(mailbox.observe(false,-120,111,30)&&mailbox.lit==0&&mailbox.peak==20);
+    CHECK(!mailbox.observe(true,-120,120,30)&&mailbox.lit==0);
 }
 int main(){
     mixerMeterVisualPolicy();

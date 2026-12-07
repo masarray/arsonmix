@@ -49,7 +49,14 @@ assert.match(chrome, /M6\.4,19L5,17\.6L10\.6,12/);
 assert.match(chrome, /M6,21V19H18v2H6Z/);
 assert.match(chrome, /M3,21V3H21V21H3Z/);
 assert.match(chrome, /constexpr int buttonWidth = 34/);
-assert.match(chrome, /12\.0f, 12\.0f/);
+// Preserve the existing 12px caption default while permitting the approved
+// Dynamic EQ 16px glyph in the same 24px hit target.
+assert.match(chrome, /MixerCaptionButton \(int kind, float glyphSize = 12\.0f\)/);
+assert.match(chrome, /b\.getCentreX\(\) - size\*\.5f, b\.getCentreY\(\) - size\*\.5f, size, size/);
+assert.match(chrome, /juce::jmin\(b\.getWidth\(\),b\.getHeight\(\)\)-4\.0f/);
+const deq=read('engine/builtin_fx/dynamic_eq/DynamicEqEditor.h');
+assert.match(deq,/MixerCaptionButton close_\{juce::DocumentWindow::closeButton,16\.f\}/);
+assert.match(deq,/close_\.setBounds\(rect\(922,15,24,24\)/);
 // Exact semantic hover/pressed palette of the REAL JUCE caption, not WebView.
 const palette = chrome.slice(chrome.indexOf('static CaptionPalette paletteFor'),
                              chrome.indexOf('static std::unique_ptr<juce::Drawable> load'));
