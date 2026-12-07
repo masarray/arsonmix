@@ -78,7 +78,8 @@ def main():
     manifest_path=args.out/"capture-manifest.json"
     def save_manifest(): manifest_path.write_text(json.dumps(manifest,indent=2),encoding="utf-8")
     save_manifest()
-    widths=[(1366,768),(1680,900),(1920,1080)] if args.all else [(1680,900)]
+    # Owner-reported compact Windows size and approved Figma full master.
+    widths=[(768,1032),(815,1032),(1366,768),(1680,900),(1920,1032),(1920,1080)] if args.all else [(815,1032),(1920,1032)]
     densities=["comfort"]  # Current operator composer intentionally locks Comfort.
     public_url="https://masarray.github.io/arsonmix/preview/"
     manifest["captureMode"]="PUBLIC" if args.public else "ASSEMBLED_LOCAL"

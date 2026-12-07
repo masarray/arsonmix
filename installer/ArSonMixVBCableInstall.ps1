@@ -39,6 +39,16 @@ $driverAttemptUncertain=$false
 $unreadablePreviousStatus=$false
 $vendorHandoffAttempted=$false
 $vendorStillRunning=$false
+# Setup and the Start Menu use the same prospective transaction. Acquire
+# the per-user lease before reading PnP or the attempt record. Never unlink
+# the lock file: the exclusive OS handle is released even on process exit.
+try {
+  $lease=[IO.File]::Open((Join-Path $state "VB-CABLE-INSTALL.lock"),
+    [IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
+} catch {
+  Write-Warning "ArSonMix could not start another VB-CABLE check. An installation may already be in progress."
+  exit 4
+}
 try {
   # A driver already queued for reboot must NOT be run again: the VB-Audio
   # setup utility can switch into REMOVE mode on a second invocation.
@@ -136,7 +146,7 @@ try {
   $vendorHandoffAttempted=$true
   # Official reference manual requires the vendor GUI, admin and reboot.
   # No undocumented silent switches and no TrustedPublisher modification.
-  # An explicit Start Menu action owns this vendor GUI, never Inno [Run].
+  # An explicit Setup Finish or Start Menu action owns this vendor GUI.
   # Wait for the vendor process only, with a bounded limit: its Install Driver
   # button and any spawned descendants cannot freeze the ArSonMix setup.
   # Do not terminate a pending driver transaction or delete files it uses.
@@ -160,5 +170,6 @@ try {
   Write-Warning ("Optional VB-Audio driver step incomplete: "+$_.Exception.Message)
   exit 2
 } finally {
+  $lease.Dispose()
   if(-not $vendorStillRunning -and (Test-Path -LiteralPath $dir)){Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue}
 }

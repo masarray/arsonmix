@@ -1850,7 +1850,11 @@ test("Native FX GUI routes through ChannelId PCM with no operator MONITOR ritual
  assert.match(main,/engine_\.installNativeVst3\(/);
  assert.match(contract,/if \(operation === "LOAD_INSERT"\)/);
  assert.match(contract,/ch\.inserts\[payload\.slot\]\?\.catalogId===payload\.catalogId/);
- assert.match(lab,/epoch\(\),false,std::move\(fx\),false,true,nullptr,nullptr,false,\{\},0,\{\},false,false,false,\s*RetirementCommitMode::synchronous,\{\},sameEpochExternalCount\(ep\)\)/);
+ const attach=lab.slice(lab.indexOf("NativeBusResult attachNativeInsert("),lab.indexOf("NativeBusResult editNativeFxRack("));
+ assert.match(attach,/expectedEpoch,epoch\(\),explicitlyDisarmed,std::move\(fx\),false,true,nullptr,nullptr,\s*zeroLatencyDynamics&&!explicitlyDisarmed,\{\},0,\{\},false,false,false,\s*RetirementCommitMode::synchronous,\{\},sameEpochExternalCount\(expectedEpoch\)\)/);
+ const move=lab.slice(lab.indexOf("NativeBusResult editNativeFxRack("),lab.indexOf("// Exact current owner + revision"));
+ assert.match(move,/const bool continuousMove=target\.value&&!outputsDisarmed;[\s\S]*?fx\.rackJoin=source;[\s\S]*?if\(target!=source\)fx\.rackMoveDestination=target;/);
+ assert.match(move,/sameEpochExternalCount\(ep\)\);[\s\S]*?if\(!committed\.ok\(\)\)[\s\S]*?return reply;/);
  assert.match(pub,/verifiedInternalFxOnly/);
  for(const [start,end] of [
    ["installNativeBuiltInFx(","bool selectNativeMusicTempoSource("],

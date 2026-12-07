@@ -22,6 +22,11 @@ public:
           pan(load(NativeMixerArtworkBinary::pan_png,NativeMixerArtworkBinary::pan_pngSize)),
           gain(load(NativeMixerArtworkBinary::gain_png,NativeMixerArtworkBinary::gain_pngSize)),
           grain(sharedConsoleGrain()),
+          rackHeader(load(NativeMixerArtworkBinary::rack_header_png,NativeMixerArtworkBinary::rack_header_pngSize)),
+          rackWell(load(NativeMixerArtworkBinary::rack_well_png,NativeMixerArtworkBinary::rack_well_pngSize)),
+          rackRowOn(load(NativeMixerArtworkBinary::rack_row_on_png,NativeMixerArtworkBinary::rack_row_on_pngSize)),
+          rackRowOff(load(NativeMixerArtworkBinary::rack_row_off_png,NativeMixerArtworkBinary::rack_row_off_pngSize)),
+          rackAdd(load(NativeMixerArtworkBinary::rack_add_png,NativeMixerArtworkBinary::rack_add_pngSize)),
           route(svg(NativeMixerArtworkBinary::route_svg,NativeMixerArtworkBinary::route_svgSize)),
           fx(svg(NativeMixerArtworkBinary::fx_svg,NativeMixerArtworkBinary::fx_svgSize)),
           phase(svg(NativeMixerArtworkBinary::phase_svg,NativeMixerArtworkBinary::phase_svgSize)) {
@@ -120,42 +125,16 @@ public:
         phase->drawWithin(g,r.toFloat().withSizeKeepingCentre(14.f,14.f),juce::RectanglePlacement::centred,.37f);
     }
     void drawRackPlate(juce::Graphics& g,juce::Rectangle<int> b)const{
-        if(b.isEmpty())return;
-        paintRackMaterial(g,b,0xff292c2f,0xc7303336,0xd9272a2d);
-        rackEdges(g,b,0xff141719,0xff202326,0xff505558,0xff080a0b);
+        drawRackSurface(g,rackHeader,b);
     }
     void drawRackWell(juce::Graphics& g,juce::Rectangle<int> b)const{
-        if(b.isEmpty())return;
-        constexpr float radius=3.f;
-        const auto face=b.toFloat().reduced(.5f);
-        juce::Graphics::ScopedSaveState saved(g);
-        juce::Path clip;clip.addRoundedRectangle(b.toFloat(),radius);
-        g.reduceClipRegion(clip);
-        paintRackMaterial(g,b,0xff101416,0xe6141a1d,0xeb101315);
-        g.setColour(juce::Colour(0xff3b4346));g.drawRoundedRectangle(face,radius,1.f);
-        g.setColour(juce::Colour(0xc0080b0d));g.drawRoundedRectangle(face.reduced(1.f),2.f,1.f);
-        // Optical well: small occlusion against the faceplate rather than
-        // a bright square outline or a gradient on individual hit areas.
-        auto shadow=b.toFloat().reduced(2.f,0.f).withTrimmedTop(2.f).withHeight(8.f);
-        g.setGradientFill(juce::ColourGradient(juce::Colour(0x92030608),shadow.getTopLeft(),
-            juce::Colour(0x00030608),shadow.getBottomLeft(),false));g.fillRect(shadow);
+        drawRackSurface(g,rackWell,b);
     }
     void drawRackSlot(juce::Graphics& g,juce::Rectangle<int> b,bool effective)const{
-        if(b.isEmpty())return;
-        constexpr float radius=3.f;
-        const auto face=b.toFloat().reduced(.5f);
-        juce::Graphics::ScopedSaveState saved(g);
-        juce::Path clip;clip.addRoundedRectangle(b.toFloat(),radius);
-        g.reduceClipRegion(clip);
-        if(effective)
-            paintRackMaterial(g,b,0xff292f33,0xc7333a3e,0xd9202629,juce::Colour(0xcf2b3134));
-        else
-            paintRackMaterial(g,b,0xff202529,0xe0272d30,0xe21a2023);
-        g.setGradientFill(juce::ColourGradient(juce::Colour(effective?0xff555d60:0xff454b4e),
-            face.getTopLeft(),juce::Colour(0xff080a0b),face.getBottomLeft(),false));
-        g.drawRoundedRectangle(face,radius,1.f);
-        g.setColour(juce::Colour(effective?0x19ffffff:0x0dffffff));
-        g.drawHorizontalLine(b.getY()+1,float(b.getX()+4),float(b.getRight()-4));
+        drawRackSurface(g,effective?rackRowOn:rackRowOff,b);
+    }
+    void drawRackAdd(juce::Graphics& g,juce::Rectangle<int> b)const{
+        drawRackSurface(g,rackAdd,b);
     }
     // Shared console metal for first-party utility cards and SVG menu shells.
     // juce::Image shares the decoded pixels; no per-window decode or blur.
@@ -239,6 +218,21 @@ private:
         g.setColour(juce::Colour(bottom));
         g.drawHorizontalLine(b.getBottom()-1,float(b.getX()),float(b.getRight()));
     }
+    // Original Figma layers are exported without labels or controls.
+    // Scale only the interior; maintain the original bevel/shadow at each DPI.
+    static void drawRackSurface(juce::Graphics& g,const juce::Image& im,juce::Rectangle<int> b){
+        if(b.isEmpty())return;
+        const int sw=im.getWidth(),sh=im.getHeight();
+        const int x=juce::jmin(5,sw/3,b.getWidth()/3),y=juce::jmin(5,sh/3,b.getHeight()/3);
+        const std::array sx{0,x,sw-x,sw},sy{0,y,sh-y,sh};
+        const std::array dx{b.getX(),b.getX()+x,b.getRight()-x,b.getRight()},
+                         dy{b.getY(),b.getY()+y,b.getBottom()-y,b.getBottom()};
+        for(std::size_t i=0;i<3;++i)for(std::size_t j=0;j<3;++j){
+            if(dx[i+1]==dx[i]||dy[j+1]==dy[j])continue;
+            g.drawImage(im,dx[i],dy[j],dx[i+1]-dx[i],dy[j+1]-dy[j],
+                sx[i],sy[j],sx[i+1]-sx[i],sy[j+1]-sy[j]);
+        }
+    }
     static juce::Image load(const void* bytes,int size) {
         auto image=juce::ImageFileFormat::loadFrom(bytes,static_cast<size_t>(size));
         if(!image.isValid()) throw std::runtime_error("Invalid original hardware PNG");
@@ -250,7 +244,7 @@ private:
         if(!drawable) throw std::runtime_error("Invalid source rail SVG");
         return drawable;
     }
-    const juce::Image keys,pfl,silver,rose,pan,gain,grain;
+    const juce::Image keys,pfl,silver,rose,pan,gain,grain,rackHeader,rackWell,rackRowOn,rackRowOff,rackAdd;
     std::array<juce::Image,12> keyCells;
     std::array<juce::Image,2> pflCells;
     const std::unique_ptr<juce::Drawable> route,fx,phase;

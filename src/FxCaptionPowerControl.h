@@ -3,9 +3,9 @@
 #include "FxCaptionPower.h"
 
 namespace armix::ui {
-class FxCaptionPowerControl final : public juce::Button {
+class FxCaptionPowerControl final : public juce::TextButton {
 public:
-    explicit FxCaptionPowerControl(const juce::String& name):Button(name) {
+    explicit FxCaptionPowerControl(const juce::String& name):juce::TextButton(name) {
         setTitle(name);
         setWantsKeyboardFocus(true);
     }

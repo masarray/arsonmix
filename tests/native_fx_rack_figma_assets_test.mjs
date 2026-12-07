@@ -1,0 +1,29 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {createHash} from 'node:crypto';
+const dir='design-references/native-svg-mixer/fx-rack/';
+const read=f=>readFileSync(f,'utf8');
+const hash=b=>createHash('sha256').update(b).digest('hex');
+test('FX Rack paints the actual Figma glyphs and the released optical caps',()=>{
+ const m=JSON.parse(read(dir+'provenance.json'));
+ assert.equal(m.sourceNodes['rack_power_on.svg'],'37:4054');
+ assert.equal(m.sourceNodes['rack_power_off.svg'],'236:9939');
+ assert.equal(m.sourceNodes['rack_remove.svg'],'37:4062');
+ assert.equal(hash(readFileSync(m.materialSource)),m.materialSourceSha256);
+ const cmake=read('cmake/NativeMixerArtwork.cmake');
+ for(const [name,digest] of Object.entries(m.assets)){
+   assert.equal(hash(readFileSync(dir+name)),digest);
+   assert.ok(cmake.includes('/fx-rack/'+name));
+ }
+ const off=read(dir+'rack_power_off.svg'),on=read(dir+'rack_power_on.svg');
+ assert.match(off,/#8997A0/);
+ assert.match(on,/#38F568/);
+ assert.equal(off.match(/ d="([^"]+)"/)[1],on.match(/ d="([^"]+)"/)[1]);
+ assert.doesNotMatch(off,/#ee6b69|#e83c48/i);
+ const rack=read('src/native_mixer/NativeMixerBank.h');
+ assert.match(rack,/face==FxPowerFace::on[\s\S]*?art.litCap:art.idleCap/);
+ assert.match(rack,/bounds.getWidth\(\)\/sourceSide/);
+ assert.match(rack,/pressed\?art.deletePress:art.deleteCap/);
+ assert.match(rack,/pressedRemoveFx==insert.instance/);
+});

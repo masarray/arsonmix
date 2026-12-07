@@ -82,6 +82,8 @@ jobs:
           path: ${{ runner.temp }}/arsonmix-native-mixer-ccache
           key: native-mixer-ccache-v1-${{ runner.os }}-${{ runner.arch }}-91ad83ae-${{ github.event.pull_request.head.sha }}
           restore-keys: native-mixer-ccache-v1-${{ runner.os }}-${{ runner.arch }}-91ad83ae-
+      - name: Verify original Figma FX Rack assets and render-layer contract
+        run: node --test tests/native_fx_rack_figma_assets_test.mjs
       - name: Configure only native hardware probe
         run: cmake -G Ninja -S tools/native_mixer_hardware -B build-native-hardware -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE="-O3 -DNDEBUG -g1" -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DJUCE_ROOT="$PWD/third_party/JUCE"
       - name: Compile native hardware probe
