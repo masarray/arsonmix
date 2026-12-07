@@ -29,9 +29,9 @@ test("FORGE idle redraws only when observed quantized meter, status or accepted 
  const e=readFileSync(new URL("../engine/builtin_fx/GuitarRigEditor.h",import.meta.url),"utf8");
  const tick=e.slice(e.indexOf("void timerCallback() override"),e.indexOf("void loadArt()"));
  assert(tick.includes("if(in!=meterIn_||out!=meterOut_)"));assert(tick.includes("if(live!=meterLive_)"));
- assert(tick.includes("if(!forge_.ready()){repaint();return;}"));
+ assert(tick.includes("if(!usesHardwareChrome()){repaint();return;}"));
  assert(!tick.trimEnd().endsWith("repaint();\n    }"));
- assert(e.includes("if(!forge_.ready())loadArt();"));
+ assert(e.includes("if(!usesHardwareChrome())loadArt();"));
  assert(e.includes("lastSerial_=processor_.observedBlockSerial();"));
  assert(e.includes("hasObservedBlock_&&nowMs_-lastBlockMs_<900"));
  assert(e.includes("repaintParameter(module);"));
@@ -71,4 +71,12 @@ test("V6.8 independent Figma PNG atlas has registered physical states and native
  assert(art.includes("const bool down=pressed||b.getToggleState()"));
  assert(e.includes("accepted_.blocks[i].enabled?shell_.moduleOn:shell_.moduleOff"));
  assert(e.includes("hostClose_")&&e.includes("displayFit(anchor)"));
+});
+
+test("V6.8 uses shared caption and one exact FIELD native probe",()=>{
+ const e=readFileSync(new URL("../engine/builtin_fx/GuitarRigEditor.h",import.meta.url),"utf8");
+ assert(e.includes("armix::ui::MixerCaptionButton close_")&&e.includes("close_.setBounds(scaled({1262,29,24,24}))"));
+ assert(!e.includes("shell_.close"));
+ const cm=readFileSync(new URL("../CMakeLists.txt",import.meta.url),"utf8");
+ assert(cm.includes("ARMIX_FORGE_FIELD_SMOKE=1")&&cm.includes("VerifyForgeField.cmake"));
 });

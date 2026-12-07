@@ -744,22 +744,41 @@ private:
         label(g,external&&!model_.snapshot().externalAvailable?"SC missing":"Timing: manual",rect(642,320,93,18),9.5f,external&&!model_.snapshot().externalAvailable?col(0xffefb878):muted());
         if(!b.enabled){g.setColour(col(0xff080e15).withAlpha(.54f));g.fillRoundedRectangle(rect(493,243,250,104),7.f);}
     }
-    R quickBounds() const {
-        if(model_.selected()<0||!selectedBand().present||drag_==Drag::band||drag_==Drag::range)return {};
-        const auto p=point(selectedBand());
-        const std::array<P,8> offsets{{{20,-32},{-172,-32},{20,20},{-172,20},{-76,-58},{-76,22},{20,-54},{-172,-54}}};
+    // One geometry owner for paint and hit testing. The footprint includes
+    // 3 px optical clearance and the full 19 px lens exclusion radius.
+    // Clamp against the plot BEFORE testing obstacles, not after.
+    static R placeQuick(P p,const std::array<R,bandCount>& occupied,bool details){
+        constexpr float w=152.f,h=36.f,gap=24.f;
+        const auto bounds=plot().reduced(3.f);
+        const std::array<P,16> offsets{{
+            {gap,-32.f},{-w-gap,-32.f},{gap,20.f},{-w-gap,20.f},
+            {-w*.5f,-h-gap},{-w*.5f,gap},
+            {gap,-h-gap},{-w-gap,-h-gap},
+            {gap,gap},{-w-gap,gap},{-w,-h-gap},{0.f,-h-gap},
+            {-w*.5f,317.f-p.y},{-w*.5f,203.f-p.y},
+            {gap,317.f-p.y},{-w-gap,317.f-p.y}
+        }};
         for(const auto off:offsets){
-            const auto candidate=rect(p.x+off.x,p.y+off.y,152,36);const auto safe=candidate.expanded(3.f);
+            const auto candidate=rect(std::clamp(p.x+off.x,bounds.getX(),bounds.getRight()-w),
+                                      std::clamp(p.y+off.y,bounds.getY(),bounds.getBottom()-h),w,h);
+            const auto safe=candidate.expanded(3.f);
             if(!plot().contains(safe)||safe.intersects(rect(183,357,560,120))||
-                (model_.details()&&safe.intersects(rect(493,243,250,104))))continue;
+               (details&&safe.intersects(rect(493,243,250,104))))continue;
             bool collision=false;
-            for(std::size_t i=0;i<bandCount;++i){
-                const auto b=model_.band(i);if(!b.present)continue;const auto dot=point(b);
-                if(safe.intersects(rect(dot.x-19,dot.y-19,38,38))){collision=true;break;}
-            }
+            for(const auto& obstacle:occupied)
+                if(!obstacle.isEmpty()&&safe.intersects(obstacle)){collision=true;break;}
             if(!collision)return candidate;
         }
         return {};
+    }
+    R quickBounds() const {
+        if(model_.selected()<0||!selectedBand().present||drag_==Drag::band||drag_==Drag::range)return {};
+        std::array<R,bandCount> occupied{};
+        for(std::size_t i=0;i<bandCount;++i){
+            const auto b=model_.band(i);if(!b.present)continue;
+            const auto dot=point(b);occupied[i]=rect(dot.x-19,dot.y-19,38,38);
+        }
+        return placeQuick(point(selectedBand()),occupied,model_.details());
     }
     R quickPowerBounds() const {
         const auto q=quickBounds();return q.isEmpty()?R{}:rect(q.getX()+100,q.getY()+7,22,22);

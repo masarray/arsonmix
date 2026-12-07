@@ -84,7 +84,7 @@ struct Art {
 // V6.8 Figma-exported registered @2x shell atlas. Slices share one immutable
 // decoded image; no per-editor decode, generated raster or UI/audio coupling.
 struct ShellArt {
-    juce::Image atlas,preset,keyOff,keyOn,rigOff,rigOn,close,scale,menu,row,moduleOff,moduleOn,logo;
+    juce::Image atlas,preset,keyOff,keyOn,rigOff,rigOn,scale,menu,row,moduleOff,moduleOn,logo;
     bool ready() const noexcept { return atlas.isValid()&&preset.isValid()&&logo.isValid()&&moduleOff.isValid()&&moduleOn.isValid(); }
     static const ShellArt& shared(){
         static const ShellArt a=[]{
@@ -95,7 +95,7 @@ struct ShellArt {
             auto cut=[&](int x,int y,int w,int h){return o.atlas.getClippedImage({2*x,2*y,2*w,2*h});};
             o.preset=cut(0,0,330,43);o.keyOff=cut(0,50,32,32);o.keyOn=cut(36,50,32,32);
             o.rigOff=cut(0,86,100,34);o.rigOn=cut(104,86,100,34);
-            o.close=cut(208,86,32,34);o.scale=cut(244,86,32,34);
+            o.scale=cut(244,86,32,34);
             o.menu=cut(0,124,330,190);o.row=cut(0,320,310,32);
             o.moduleOff=cut(0,360,38,18);o.moduleOn=cut(42,360,38,18);o.logo=cut(0,384,175,40);
 #endif
