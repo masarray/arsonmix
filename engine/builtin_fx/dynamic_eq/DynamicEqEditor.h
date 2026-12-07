@@ -750,11 +750,13 @@ private:
     static R placeQuick(P p,const std::array<R,bandCount>& occupied,bool details){
         constexpr float w=152.f,h=36.f,gap=24.f;
         const auto bounds=plot().reduced(3.f);
-        const std::array<P,12> offsets{{
+        const std::array<P,16> offsets{{
             {gap,-32.f},{-w-gap,-32.f},{gap,20.f},{-w-gap,20.f},
             {-w*.5f,-h-gap},{-w*.5f,gap},
             {gap,-h-gap},{-w-gap,-h-gap},
-            {gap,gap},{-w-gap,gap},{-w,-h-gap},{0.f,-h-gap}
+            {gap,gap},{-w-gap,gap},{-w,-h-gap},{0.f,-h-gap},
+            {-w*.5f,317.f-p.y},{-w*.5f,203.f-p.y},
+            {gap,317.f-p.y},{-w-gap,317.f-p.y}
         }};
         for(const auto off:offsets){
             const auto candidate=rect(std::clamp(p.x+off.x,bounds.getX(),bounds.getRight()-w),
