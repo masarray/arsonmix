@@ -114,6 +114,14 @@ class WebViewFullFxQualification(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "WITHOUT_CONFIGURED_FEATURE"):
             require_bender_field(self.cache, exe, required=False)
 
+    def test_dynamic_eq_windows_sdk_macro_collision(self):
+        # rpcndr.h defines small as char in Windows SDK include chains.
+        # The integrated Main.cpp includes Win32 before the native FX editor.
+        header = (pathlib.Path(__file__).resolve().parents[1] /
+                  "engine/builtin_fx/dynamic_eq/DynamicEqEditor.h").read_text(encoding="utf-8")
+        self.assertNotRegex(header, r"\b(?:const\s+)?bool\s+small\b")
+        self.assertIn("const bool compactKey=b.getWidth()<=24.f;", header)
+
     def test_every_missing_descriptor_fails(self):
         for name, token in FULL_FX_CATALOG.items():
             with self.subTest(name=name), self.assertRaisesRegex(ValueError, "NOT_COMPILED"):
