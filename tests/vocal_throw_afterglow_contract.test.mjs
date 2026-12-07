@@ -60,3 +60,26 @@ test('Afterglow alpha asset is never an opaque rectangle; all planes are embedde
   }
   assert.deepEqual(corners,[0,0,0,0]);
 });
+
+test('native Afterglow keeps factory/user presets and source selection inside the faceplate',()=>{
+  const ui=read('src/VocalThrowAfterglowWindow.h'), host=read('src/Main.cpp');
+  const section=host.split('    Afterglow::Services makeAfterglowServices')[1]
+    .split('    void openLogicalVendorEditor')[0];
+  const store=section.split('    bool presentLiveAfterglow')[0];
+  for(const op of ['enumerate','read','overwrite','saveNew','rename','remove'])
+    assert.match(store,new RegExp('builtinFxUserPresets_\\.'+op+'\\('));
+  assert.match(store,/if\(!now\|\|!now->canSet\|\|now->blocked\)/);
+  assert.match(store,/Store::validateSettings\(catalog,item.settings\)/);
+  assert.match(store,/reverb_ui::uiFont/); // carries embedded Inter from the existing app font
+  for(const notPreset of ['musicSource','beatAnchor','captureBuffer','graphRevision'])
+    assert.doesNotMatch(store,new RegExp('setProperty\\("'+notPreset+'"'));
+  assert.match(section,/rows.push_back\(\{0,ep,rev,"Manual \/ TAP"\}\)/);
+  assert.match(section,/role!="INPUT"&&role!="GROUP"&&role!="FX_RETURN"/);
+  assert.match(section,/id==own/);
+  assert.match(section,/source.id==wanted.id&&source.epoch==wanted.epoch&&source.revision==wanted.revision/);
+  assert.match(section,/engine_\.selectNativeMusicTempoSource\(wanted.epoch,wanted.revision,\{wanted.id\}\)/);
+  assert.match(ui,/entries_=\{\{"","Concert"\},\{"","Fast Echo"\},\{"","Ballad"\},\{"","Last Word"\}\}/);
+  assert.match(ui,/if\(!s\|\|!submit_\(s\)\)/);
+  assert.match(ui,/name_\.setPopupMenuEnabled\(false\)/);
+  assert.doesNotMatch(ui,/juce::PopupMenu|juce::DialogWindow|juce::AlertWindow/);
+});

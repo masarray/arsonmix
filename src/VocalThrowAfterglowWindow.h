@@ -6,6 +6,7 @@
 #include <array>
 #include <functional>
 #include <optional>
+#include <vector>
 
 namespace armix::ui {
 // Native sprite/paint surface, never a DocumentWindow, WebView, or PCM owner.
@@ -13,12 +14,30 @@ namespace armix::ui {
 class VocalThrowAfterglowWindow final : public juce::Component, private juce::Timer {
 public:
     using Settings = builtin_fx::VocalThrowSettings;
-    struct Snapshot { Settings settings; bool tail=false, blocked=false, canThrow=false, canSet=true, bypass=false; };
+    struct Snapshot {
+        Settings settings;
+        bool tail=false, blocked=false, canThrow=false, canSet=true, bypass=false;
+        enum class Tempo { manual, listening, locked } tempo=Tempo::manual;
+        float musicBpm=0.f;
+        std::uint64_t musicSource=0;
+    };
+    struct Entry {juce::String id,name;};
+    struct Source {std::uint64_t id=0,epoch=0,revision=0;juce::String name;};
+    enum class PresetEdit { saveAs, overwrite, rename, remove };
+    struct Services {
+        std::function<juce::Font(float)> inter;
+        std::function<std::vector<Entry>()> presets;
+        std::function<std::optional<Settings>(const juce::String&)> load;
+        std::function<juce::String(PresetEdit,const juce::String&,const juce::String&)> edit;
+        std::function<std::vector<Source>()> music;
+        std::function<bool(const Source&)> selectMusic;
+    };
     using Read = std::function<std::optional<Snapshot>()>;
     using Submit = std::function<bool(std::optional<Settings>)>;
     using Power = std::function<bool(bool)>;
-    VocalThrowAfterglowWindow(juce::Component& mixer,Read read,Submit submit,Power power)
-        : mixer_(mixer),read_(std::move(read)),submit_(std::move(submit)),power_(std::move(power)) {
+    VocalThrowAfterglowWindow(juce::Component& mixer,Read read,Submit submit,Power power,Services services)
+        : mixer_(mixer),read_(std::move(read)),submit_(std::move(submit)),power_(std::move(power)),
+          services_(std::move(services)) {
         setOpaque(false);
         setName("Vocal Throw");
         setWantsKeyboardFocus(true);
@@ -52,6 +71,28 @@ public:
             plus_[std::size_t(i)].bind(*this,"+",{x+59,y,17,20},[this,i]{editDetail(i,1);});
             minus_[std::size_t(i)].setVisible(false);plus_[std::size_t(i)].setVisible(false);
         }
+        presets_.bind(*this,"PRESET",{319,164,54,26},[this]{openLibrary();});
+        music_.bind(*this,"MUSIC",{377,164,58,26},[this]{openMusic();});
+        previous_.bind(*this,"<",{240,114,25,24},[this]{advance(-1);});
+        next_.bind(*this,">",{449,114,25,24},[this]{advance(1);});
+        chosen_.bind(*this,"Select",{269,114,176,24},[this]{choose();});
+        const std::array<const char*,4> actions{{"SAVE AS","OVERWRITE","RENAME","DELETE"}};
+        for(int i=0;i<4;++i) libraryOps_[std::size_t(i)].bind(*this,actions[std::size_t(i)],
+            {238+i*59,143,55,22},[this,i]{beginLibraryEdit(static_cast<PresetEdit>(i));});
+        confirm_.bind(*this,"CONFIRM",{348,144,62,22},[this]{commitLibraryEdit();});
+        return_.bind(*this,"BACK",{424,168,50,21},[this]{leaveMenu();});
+        addChildComponent(name_);
+        name_.setBounds(241,115,230,24);
+        name_.setInputRestrictions(80);
+        name_.setMultiLine(false);
+        name_.setPopupMenuEnabled(false);
+        name_.setFont(services_.inter?services_.inter(11.f):juce::Font(juce::FontOptions(11.f)));
+        name_.setColour(juce::TextEditor::backgroundColourId,juce::Colour(0xff181b21));
+        name_.setColour(juce::TextEditor::textColourId,juce::Colour(0xffffe3c2));
+        name_.setColour(juce::TextEditor::outlineColourId,juce::Colour(0xffa7724f));
+        name_.onReturnKey=[this]{commitLibraryEdit();};
+        name_.onEscapeKey=[this]{leaveMenu();};
+        refreshMenu();
         range_.setRange(0.,100.,1.);
         range_.setSliderStyle(juce::Slider::RotaryVerticalDrag);
         range_.setTextBoxStyle(juce::Slider::NoTextBox,true,0,0);
@@ -89,7 +130,7 @@ public:
         if(!shown)hide();
         return shown;
     }
-    void hide() {stopTimer();dragging_=false;preview_.reset();setVisible(false);}
+    void hide() {stopTimer();dragging_=false;preview_.reset();menu_=Menu::closed;setVisible(false);}
     void mouseDown(const juce::MouseEvent& e) override {
         if(e.mods.isLeftButtonDown()&&e.y<55){drag_.startDraggingComponent(this,e);}
     }
@@ -97,7 +138,7 @@ public:
         if(e.mouseDownPosition.y<55)drag_.dragComponent(this,e,nullptr);
     }
     bool keyPressed(const juce::KeyPress& k) override {
-        if(k==juce::KeyPress::escapeKey){hide();return true;}
+        if(k==juce::KeyPress::escapeKey){if(menu_==Menu::closed)hide();else leaveMenu();return true;}
         return false;
     }
     bool hitTest(int x,int y) override {
@@ -120,7 +161,10 @@ public:
         label(g,tail?"THROW ACTIVE":"READY",{55,204,130,18},9,
               tail?amber:0xffb7aca0);
         layer(g,9,{223,79,269,128});
-        if(state_)paintLcd(g,*state_);
+        if(state_){
+            if(menu_==Menu::closed)paintLcd(g,*state_);
+            else paintMenu(g);
+        }
         layer(g,8,{531,75,128,128});paintMix(g);
         label(g,"RHYTHM",{28,245,53,27},9,0xff322721);
         label(g,"MODE",{329,245,49,27},9,0xff322721);
@@ -160,7 +204,7 @@ private:
             g.fillRoundedRectangle(r,5.f);
             g.setColour(edge.withMultipliedAlpha(isEnabled()?1.f:.5f));g.drawRoundedRectangle(r,5.f,1.f);
             if(close&&view_->closeGlyph_)view_->closeGlyph_->drawWithin(g,r.reduced(5),juce::RectanglePlacement::centred,1.f);
-            else label(g,getButtonText(),r.toNearestInt(),10,isEnabled()?0xfffae2cb:0xff978574);
+            else view_->label(g,getButtonText(),r.toNearestInt(),10,isEnabled()?0xfffae2cb:0xff978574);
             if(hasKeyboardFocus(false)){g.setColour(edge.brighter());g.drawRoundedRectangle(r.reduced(1.4f),4,1);}
         }
     private:
@@ -175,10 +219,11 @@ private:
         int size=0;const auto* bytes=BinaryData::getNamedResource(id,size);
         return bytes?juce::ImageCache::getFromMemory(bytes,size):juce::Image{};
     }
-    static void label(juce::Graphics& g,const juce::String& text,R r,float points,
+    void label(juce::Graphics& g,const juce::String& text,R r,float points,
                       juce::uint32 colour=0xffded3c5,
                       juce::Justification align=juce::Justification::centred) {
-        g.setColour(juce::Colour(colour));g.setFont(juce::FontOptions(points,juce::Font::bold));
+        g.setColour(juce::Colour(colour));
+        g.setFont(services_.inter?services_.inter(points):juce::Font(juce::FontOptions(points,juce::Font::bold)));
         g.drawFittedText(text,r,align,1);
     }
     void layer(juce::Graphics& g,int i,juce::Rectangle<float> r) {
@@ -235,8 +280,9 @@ private:
                 g.fillRoundedRectangle(r,2);
             }
         }
-        label(g,juce::String(juce::roundToInt(s.settings.bpm)),{239,157,55,31},26,0xffffe7d6);
-        label(g,"BPM",{292,162,28,27},9);
+        const bool musicLocked=s.tempo==Snapshot::Tempo::locked;
+        label(g,juce::String(juce::roundToInt(musicLocked?s.musicBpm:s.settings.bpm)),{239,157,55,31},26,0xffffe7d6);
+        label(g,musicLocked?"SYNC":s.tempo==Snapshot::Tempo::listening?"TAP*":"BPM",{292,162,28,27},8);
     }
     void timerCallback() override {
         if(!isShowing()){stopTimer();return;}
@@ -266,9 +312,11 @@ private:
         }
         for(int i=0;i<6;++i){
             auto& minus=minus_[std::size_t(i)];auto& plus=plus_[std::size_t(i)];
-            minus.setVisible(detailsVisible_);plus.setVisible(detailsVisible_);
+            minus.setVisible(detailsVisible_&&menu_==Menu::closed);
+            plus.setVisible(detailsVisible_&&menu_==Menu::closed);
             minus.setEnabled(s.canSet);plus.setEnabled(s.canSet);
         }
+        refreshMenu();
         if(!preview_&&!dragging_)range_.setValue(double(s.settings.wet)*100.,juce::dontSendNotification);
         repaint({50,79,616,143});
     }
@@ -303,10 +351,95 @@ private:
         const auto gap=now-lastTap_;lastTap_=now;
         if(gap>=300&&gap<=1000)edit([gap](Settings& s){s.bpm=60000.f/float(gap);});
     }
+    enum class Menu { closed, presets, music, edit };
+    static Settings factory(int index){
+        Settings s{};
+        if(index==1){s.division=1;s.repeats=4;s.captureMs=330.f;s.decay=.6f;}
+        else if(index==2){s.bpm=72.f;s.captureMs=650.f;s.wet=.48f;}
+        else if(index==3){s.mode=0;s.captureMs=280.f;s.silenceMs=180.f;}
+        return s;
+    }
+    void refreshMenu(){
+        const bool closed=menu_==Menu::closed;
+        const bool browsing=menu_==Menu::presets||menu_==Menu::music;
+        const bool canEdit=state_&&state_->canSet&&!state_->blocked;
+        tap_.setVisible(closed);
+        presets_.setVisible(closed);music_.setVisible(closed);
+        presets_.setEnabled(canEdit);
+        music_.setEnabled(state_&&state_->canThrow&&bool(services_.music));
+        previous_.setVisible(browsing);next_.setVisible(browsing);chosen_.setVisible(browsing);
+        chosen_.setEnabled(menu_==Menu::music?!sources_.empty():canEdit&&!entries_.empty());
+        return_.setVisible(!closed);confirm_.setVisible(menu_==Menu::edit);
+        name_.setVisible(menu_==Menu::edit&&(operation_==PresetEdit::saveAs||operation_==PresetEdit::rename));
+        for(std::size_t i=0;i<libraryOps_.size();++i){
+            auto& key=libraryOps_[i];key.setVisible(menu_==Menu::presets);
+            key.setEnabled(canEdit&&(i==0||index_>=4));
+        }
+        if(browsing){
+            const auto n=menu_==Menu::music?sources_.size():entries_.size();
+            if(index_<n)chosen_.setButtonText(menu_==Menu::music?sources_[index_].name:entries_[index_].name);
+            previous_.setEnabled(n>1);next_.setEnabled(n>1);
+        }
+        repaint({223,79,269,128});
+    }
+    void paintMenu(juce::Graphics& g){
+        const char* title=menu_==Menu::music?"SHARED TEMPO SOURCE":menu_==Menu::presets?"VOCAL THROW PRESETS":
+            operation_==PresetEdit::remove?"DELETE PRESET?":operation_==PresetEdit::overwrite?"OVERWRITE SELECTED PRESET?":
+            operation_==PresetEdit::rename?"RENAME PRESET":"SAVE ACCEPTED SETTINGS AS";
+        label(g,title,{239,92,235,18},10,amber);
+        if(menu_==Menu::edit&&!name_.isVisible()&&index_<entries_.size())
+            label(g,entries_[index_].name,{239,115,235,21},10);
+        if(warning_.isNotEmpty())label(g,warning_,{240,168,178,21},9,amber);
+    }
+    void openLibrary(){
+        entries_={{"","Concert"},{"","Fast Echo"},{"","Ballad"},{"","Last Word"}};
+        if(services_.presets){auto user=services_.presets();entries_.insert(entries_.end(),user.begin(),user.end());}
+        index_=0;warning_.clear();menu_=Menu::presets;sync();
+    }
+    void openMusic(){
+        sources_=services_.music?services_.music():std::vector<Source>{};
+        if(sources_.empty()){warn("SOURCE UNAVAILABLE");return;}
+        index_=0;
+        if(state_)for(std::size_t i=0;i<sources_.size();++i)if(sources_[i].id==state_->musicSource)index_=i;
+        warning_.clear();menu_=Menu::music;sync();
+    }
+    void leaveMenu(){
+        menu_=Menu::closed;sync();grabKeyboardFocus();
+    }
+    void advance(int step){
+        const auto n=menu_==Menu::music?sources_.size():entries_.size();
+        if(n)index_=std::size_t((int(index_)+int(n)+step)%int(n));
+        refreshMenu();
+    }
+    void choose(){
+        if(menu_==Menu::music){
+            if(index_>=sources_.size()||!services_.selectMusic||!services_.selectMusic(sources_[index_]))
+                {warn("SOURCE CHANGED — REOPEN");return;}
+        }else if(menu_==Menu::presets&&index_<entries_.size()){
+            const auto s=index_<4?std::optional<Settings>{factory(int(index_))}:
+                services_.load?services_.load(entries_[index_].id):std::nullopt;
+            if(!s||!submit_(s)){warn("PRESET NOT APPLIED");return;}
+        }else return;
+        leaveMenu();
+    }
+    void beginLibraryEdit(PresetEdit op){
+        if(index_>=entries_.size()||(op!=PresetEdit::saveAs&&index_<4))return;
+        operation_=op;menu_=Menu::edit;
+        name_.setText(op==PresetEdit::rename?entries_[index_].name:juce::String{},false);
+        refreshMenu();
+        if(name_.isVisible()){name_.grabKeyboardFocus();name_.selectAll();}
+    }
+    void commitLibraryEdit(){
+        if(menu_!=Menu::edit||index_>=entries_.size()||!services_.edit)return;
+        const auto error=services_.edit(operation_,entries_[index_].id,name_.getText().trim());
+        if(error.isNotEmpty()){warn(error);return;}
+        openLibrary();
+    }
     juce::Component& mixer_;
     Read read_;
     Submit submit_;
     Power power_;
+    Services services_;
     std::optional<Snapshot> state_;
     std::array<juce::Image,10> art_{};
     std::unique_ptr<juce::Drawable> closeGlyph_;
@@ -314,6 +447,14 @@ private:
     std::array<Key,4> rhythm_{};
     std::array<Key,3> modes_{};
     std::array<Key,6> minus_{},plus_{};
+    Key presets_,music_,previous_,next_,chosen_,confirm_,return_;
+    std::array<Key,4> libraryOps_{};
+    juce::TextEditor name_;
+    std::vector<Entry> entries_;
+    std::vector<Source> sources_;
+    Menu menu_=Menu::closed;
+    PresetEdit operation_=PresetEdit::saveAs;
+    std::size_t index_=0;
     DialLook dialLook_;
     juce::Slider range_;
     juce::ComponentDragger drag_;

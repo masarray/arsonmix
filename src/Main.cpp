@@ -3485,6 +3485,61 @@ private:
     using ThrowProcessor = armix::builtin_fx::VocalThrowProcessor;
     using ThrowLease = armix::mixer::LiveChannelFxGraph::InstanceLease;
 
+    Afterglow::Services makeAfterglowServices(const Afterglow::Read& read) {
+        using Store=armix::storage::BuiltInFxUserPresetStore;
+        static constexpr auto catalog=ThrowProcessor::catalogIdentity;
+        Afterglow::Services out;
+        out.inter=armix::builtin_fx::reverb_ui::uiFont;
+        out.presets=[this,read] {
+            std::vector<Afterglow::Entry> rows;
+            if(read())for(const auto& row:builtinFxUserPresets_.enumerate(catalog))
+                rows.push_back({row.id,row.name});
+            return rows;
+        };
+        out.load=[this,read](const juce::String& id)->std::optional<Afterglow::Settings> {
+            if(!read()||!Store::safeId(id))return {};
+            armix::storage::BuiltInFxUserPreset item;
+            if(builtinFxUserPresets_.read(catalog,id,item).isNotEmpty()||
+               !Store::validateSettings(catalog,item.settings))return {};
+            const auto& p=item.settings;
+            Afterglow::Settings s{};
+            s.mode=int(p.getProperty("mode",{}));s.bpm=float(p.getProperty("bpm",{}));
+            s.division=int(p.getProperty("division",{}));s.repeats=int(p.getProperty("repeats",{}));
+            s.captureMs=float(p.getProperty("captureMs",{}));s.silenceMs=float(p.getProperty("silenceMs",{}));
+            s.thresholdDb=float(p.getProperty("thresholdDb",{}));s.wet=float(p.getProperty("wet",{}));
+            s.decay=float(p.getProperty("decay",{}));s.ducking=float(p.getProperty("ducking",{}));
+            return armix::builtin_fx::VocalThrow::validSettings(s)?std::optional{s}:std::nullopt;
+        };
+        out.edit=[this,read](Afterglow::PresetEdit operation,const juce::String& id,const juce::String& name)->juce::String {
+            using Op=Afterglow::PresetEdit;
+            const auto now=read();
+            if(!now||!now->canSet||now->blocked)return "WAIT FOR ACCEPTED SETTINGS";
+            if((operation==Op::rename||operation==Op::saveAs)&&!Store::safeText(name,80))
+                return "ENTER A VALID PRESET NAME";
+            if(operation!=Op::saveAs&&!Store::safeId(id))return "SELECT A SAVED PRESET";
+            if(operation==Op::remove)return builtinFxUserPresets_.remove(catalog,id);
+            if(operation==Op::rename)return builtinFxUserPresets_.rename(catalog,id,name);
+            armix::storage::BuiltInFxUserPreset item;
+            if(operation==Op::overwrite) {
+                if(auto error=builtinFxUserPresets_.read(catalog,id,item);error.isNotEmpty())return error;
+            }else{
+                item.catalogId=catalog;item.name=name;item.category="My Presets";
+            }
+            const auto& s=now->settings;
+            auto obj=std::make_unique<juce::DynamicObject>();
+            obj->setProperty("mode",s.mode);obj->setProperty("bpm",s.bpm);
+            obj->setProperty("division",s.division);obj->setProperty("repeats",s.repeats);
+            obj->setProperty("captureMs",s.captureMs);obj->setProperty("silenceMs",s.silenceMs);
+            obj->setProperty("thresholdDb",s.thresholdDb);obj->setProperty("wet",s.wet);
+            obj->setProperty("decay",s.decay);obj->setProperty("ducking",s.ducking);
+            item.settings=juce::var(obj.release());
+            // Only accepted portable parameters. Never serialize tap/beat
+            // observation, capture buffers, configured source, or graph IDs.
+            return operation==Op::overwrite?builtinFxUserPresets_.overwrite(item):
+                builtinFxUserPresets_.saveNew(item);
+        };
+        return out;
+    }
     bool afterglowControlAvailable() const noexcept {
         return !deviceApply_.busy()&&!nativeShowBusy_&&!studioBackupBusy_&&
                !engine_.independentClockActive()&&!engine_.isGraphSwitchPending();
@@ -3504,14 +3559,22 @@ private:
             return channel?engine_.retainedNativeFxPower(held,{channel},std::size_t(slot),token):
                 engine_.retainedRoutedFxPower(held,lane,slot,token);
         };
-        const auto read=[this,held,power]() -> std::optional<Afterglow::Snapshot> {
+        const auto read=[this,held,power,epoch,channel]() -> std::optional<Afterglow::Snapshot> {
             auto* fx=dynamic_cast<ThrowProcessor*>(held->processor.get());
             const auto gates=power();
             if(!fx||!gates.valid)return {};
             const bool allowed=afterglowControlAvailable();
-            return Afterglow::Snapshot{fx->acceptedSettings(),fx->observedTailActive(),
+            Afterglow::Snapshot state{fx->acceptedSettings(),fx->observedTailActive(),
                 bool(pendingNativeThrow_.owner)||!fx->stateSnapshotQuiescent(),
                 allowed,allowed,gates.effectiveBypassed()};
+            if(const auto& tempo=lastMusicTempo_;tempo.source.value&&tempo.source.value!=channel&&tempo.epoch==epoch) {
+                state.musicSource=tempo.source.value;
+                state.tempo=tempo.active&&tempo.tempo.locked&&engine_.nativeTopologyMatches(tempo.epoch,tempo.revision)?
+                    Afterglow::Snapshot::Tempo::locked:
+                    Afterglow::Snapshot::Tempo::listening;
+                state.musicBpm=tempo.tempo.bpm;
+            }
+            return state;
         };
         const auto submit=[this,held,epoch,token,channel,power](std::optional<Afterglow::Settings> settings) {
             const auto gates=power();
@@ -3544,7 +3607,41 @@ private:
             if(result)emitApprovedNativeSnapshot();
             return result;
         };
-        auto next=std::make_unique<Afterglow>(*this,read,submit,setPower);
+        auto services=makeAfterglowServices(read);
+        if(channel) {
+            const auto sources=[this,held,power,epoch]{
+                std::vector<Afterglow::Source> rows;
+                if(!power().valid||!afterglowControlAvailable())return rows;
+                const auto own=currentDelayChannel(held->processor.get());
+                if(!own)return rows;
+                const auto snap=approvedNativeSnapshot();const auto graph=snap.getProperty("graph",{});
+                std::uint64_t ep=0,rev=0;
+                if(!armix::console::approvedNativeId(snap.getProperty("device",{}).getProperty("epoch",{}),ep)||ep!=epoch||
+                   !armix::console::approvedNativeId(graph.getProperty("revision",{}),rev))return rows;
+                rows.push_back({0,ep,rev,"Manual / TAP"});
+                const auto channels=graph.getProperty("channels",{});
+                if(const auto* items=channels.getArray())for(const auto& row:*items) {
+                    std::uint64_t id=0;const auto role=row.getProperty("role","").toString();
+                    if(!armix::console::approvedNativeId(row.getProperty("id",{}),id)||id==own||
+                       (role!="INPUT"&&role!="GROUP"&&role!="FX_RETURN"))continue;
+                    auto label=row.getProperty("name","").toString().substring(0,45);
+                    if(label.isEmpty())label="Channel "+juce::String(std::to_string(id));
+                    rows.push_back({id,ep,rev,label});
+                }
+                return rows;
+            };
+            services.music=sources;
+            services.selectMusic=[this,sources](const Afterglow::Source& wanted){
+                const auto current=sources();
+                if(std::none_of(current.begin(),current.end(),[&wanted](const auto& source){
+                    return source.id==wanted.id&&source.epoch==wanted.epoch&&source.revision==wanted.revision;
+                }))return false;
+                const bool selected=engine_.selectNativeMusicTempoSource(wanted.epoch,wanted.revision,{wanted.id});
+                if(selected)serviceNativeMusicTempo();
+                return selected;
+            };
+        }
+        auto next=std::make_unique<Afterglow>(*this,read,submit,setPower,std::move(services));
         if(!next->present(recenter))return false;
         afterglowWindow_=std::move(next);afterglowOwner_=held;afterglowEpoch_=epoch;
         return true;
@@ -3609,7 +3706,7 @@ private:
             }))return true;
             state->saving=false;return false;
         };
-        auto next=std::make_unique<Afterglow>(*this,read,submit,Afterglow::Power{});
+        auto next=std::make_unique<Afterglow>(*this,read,submit,Afterglow::Power{},makeAfterglowServices(read));
         if(!next->present(static_cast<bool>(request.getProperty("recenter",false))))return false;
         afterglowWindow_=std::move(next);afterglowOwner_.reset();afterglowOfflineToken_=target;
         return true;
