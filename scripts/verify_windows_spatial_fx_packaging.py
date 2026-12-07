@@ -92,6 +92,10 @@ def require_webview_full_fx(cache: bytes, exe: bytes, *, private_field: bool = F
         if not private_field:
             raise ValueError("WEBVIEW_PUBLIC_PRIVATE_FX_FORBIDDEN")
         effects.append("Multiband Dynamics")
+    if require_dynamic_eq_field(cache, exe, required=False):
+        if not private_field:
+            raise ValueError("WEBVIEW_PUBLIC_PRIVATE_FX_FORBIDDEN")
+        effects.append("Dynamic EQ")
     return effects
 
 
@@ -198,6 +202,31 @@ def require_multiband_field(cache: bytes, executable: bytes, required: bool) -> 
     return enabled
 
 
+DYNAMIC_EQ_FLAG = "ARMIX_NATIVE_DYNAMIC_EQ_CANDIDATE"
+DYNAMIC_EQ_MARKERS = (b"armix.builtin.dynamic-eq.v1",
+                     b"NATIVE_DEQ_PREPARE_EXCEPTION",
+                     b"Saved Dynamic EQ state rejected; graph unchanged")
+
+
+def require_dynamic_eq_field(cache: bytes, executable: bytes, required: bool) -> bool:
+    lines = cache.decode("utf-8-sig", errors="strict").splitlines()
+    matches = [line for line in lines if line.startswith(DYNAMIC_EQ_FLAG + ":")]
+    enabled = matches == [f"{DYNAMIC_EQ_FLAG}:BOOL=ON"]
+    if not enabled and matches not in ([], [f"{DYNAMIC_EQ_FLAG}:BOOL=OFF"]):
+        raise ValueError("DYNAMIC_EQ_CONFIG_AMBIGUOUS")
+    if required and not enabled:
+        raise ValueError("DYNAMIC_EQ_FIELD_FEATURE_DISABLED")
+    if enabled:
+        if len(executable) < 4 * 1024 * 1024 or not executable.startswith(b"MZ"):
+            raise ValueError("DYNAMIC_EQ_FIELD_NOT_GUI_EXE")
+        for marker in DYNAMIC_EQ_MARKERS:
+            if marker not in executable:
+                raise ValueError(f"DYNAMIC_EQ_FIELD_CATALOG_MISSING:{marker.decode()}")
+    elif any(marker in executable for marker in DYNAMIC_EQ_MARKERS):
+        raise ValueError("DYNAMIC_EQ_NATIVE_CATALOG_WITHOUT_CONFIGURED_FEATURE")
+    return enabled
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build-dir", type=Path, required=True)
@@ -228,6 +257,8 @@ def main(argv: list[str] | None = None) -> int:
         # Multiband profile explicitly requires its compiled native entry.
         if require_multiband_field(cache, executable, os.environ.get("FIELD_PREVIEW") == "true" and args.webview_private_field):
             print("MULTIBAND_NATIVE_BINARY_PASS catalog=armix.builtin.multiband-dynamics.v1")
+        if require_dynamic_eq_field(cache, executable, os.environ.get("FIELD_PREVIEW") == "true"):
+            print("DYNAMIC_EQ_NATIVE_BINARY_PASS catalog=armix.builtin.dynamic-eq.v1")
         if args.webview_full_fx_receipt:
             effects = require_webview_full_fx(cache, executable, private_field=args.webview_private_field)
             args.webview_full_fx_receipt.write_text(json.dumps({
