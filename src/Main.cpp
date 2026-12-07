@@ -20371,8 +20371,14 @@ private:
                                     'armix.builtin.graphic-eq31.v1':'data-fast-native-geq',
                                     'armix.builtin.channel-compressor.v1':'data-fast-native-comp',
                                     'armix.builtin.arson-harmony.v1':'data-fast-native-harmony',
-                                    'armix.builtin.8d-sonku.v1':'data-fast-native-sonku'
+                                    'armix.builtin.8d-sonku.v1':'data-fast-native-sonku',
+                                    'armix.builtin.vocal-throw.v1':'data-fast-native-throw'
                                 };
+                                search.value='';
+                                search.dispatchEvent(new Event('input',{bubbles:true}));
+                                const visibleNative=[...root.querySelectorAll('.fast-effect')].filter(row=>row.textContent.includes('Native'));
+                                if(visibleNative.length!==expected.length)
+                                    return 'FULL_FX_PICKER_COUNT_MISMATCH:'+visibleNative.length+'/'+expected.length;
                                 for(const [id,name] of expected){
                                     search.value=name;
                                     search.dispatchEvent(new Event('input',{bubbles:true}));

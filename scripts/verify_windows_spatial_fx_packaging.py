@@ -104,6 +104,8 @@ def require_webview_full_fx(cache: bytes, exe: bytes, *, private_field: bool = F
     effects = list(FULL_FX_CATALOG)
     # Private audition is not a change to the public beta.2 inventory.
     if private_field:
+        # The restored v1 native editor is independently insertable again.
+        effects[effects.index("Vocal Delay (legacy recall)")] = "Vocal Throw"
         require_optic_field(cache, exe, required=True)
         effects.append("Voice Changer")
     elif require_optic_field(cache, exe, required=False):

@@ -245,7 +245,7 @@ inline constexpr std::array nativeBuiltInFx{
         "NATIVE_HARMONY_V2_PREPARE_EXCEPTION","Saved Harmony V2 state rejected; graph unchanged",
         prepareNativeBuiltInFx<arsonmix::harmony_v2::HarmonyV2Processor>},
 #endif
-    NativeBuiltInFx{VocalThrowProcessor::catalogIdentity,"Vocal Throw","Utility",false,8000.,192000.,
+    NativeBuiltInFx{VocalThrowProcessor::catalogIdentity,"Vocal Throw","Utility",true,8000.,192000.,
         "NATIVE_THROW_HOST_UNAVAILABLE","NATIVE_THROW_DEVICE_CHANGED",
         "NATIVE_THROW_UNSUPPORTED_AUDIO_FORMAT","NATIVE_THROW_PREPARE_REJECTED",
         "NATIVE_THROW_PREPARE_EXCEPTION","Saved native Vocal Throw state rejected; graph unchanged",

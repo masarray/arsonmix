@@ -84,7 +84,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $inventory=Get-Content -LiteralPath dist/webview-full-fx-inventory.json -Raw | ConvertFrom-Json
           $expectedCount=if ($env:FIELD_PREVIEW -ceq 'true') { 25 } else { 22 }
-          if ($inventory.exeSha256 -cne $manifest.exeSha256 -or $inventory.nativeFx.Count -ne $expectedCount -or 'Voice Changer' -cnotin $inventory.nativeFx) { throw 'WEBVIEW_FIELD_INVENTORY_MISMATCH' }
+          if ($inventory.exeSha256 -cne $manifest.exeSha256 -or $inventory.nativeFx.Count -ne $expectedCount -or 'Voice Changer' -cnotin $inventory.nativeFx -or 'Vocal Throw' -cnotin $inventory.nativeFx) { throw 'WEBVIEW_FIELD_INVENTORY_MISMATCH' }
           if ($env:FIELD_PREVIEW -ceq 'true') {
             if ('Multiband Dynamics' -cnotin $inventory.nativeFx) { throw 'MULTIBAND_FIELD_INVENTORY_MISSING' }
             if ('Dynamic EQ' -cnotin $inventory.nativeFx) { throw 'DYNAMIC_EQ_FIELD_INVENTORY_MISSING' }

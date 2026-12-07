@@ -667,7 +667,7 @@ static void verifyVocalDelayNativeInsert() {
     using armix::builtin_fx::findNativeBuiltInFx;
     const auto* descriptor=findNativeBuiltInFx(vd::JuceVocalDelayProcessor::catalogIdentity);
     const auto* legacy=findNativeBuiltInFx(armix::builtin_fx::VocalThrowProcessor::catalogIdentity);
-    assert(descriptor&&descriptor->showInPicker&&legacy&&!legacy->showInPicker);
+    assert(descriptor&&descriptor->showInPicker&&legacy&&legacy->showInPicker);
     assert(!descriptor->prepare(384000.,128,nullptr,0));
     assert(!descriptor->prepare(48000.,15,nullptr,0));
     vd::State old{};old.kind=vd::State::Kind::legacyThrow;
