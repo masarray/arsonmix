@@ -56,6 +56,9 @@
 #include "PortableWorkspace.h"
 #include "BuiltInFxUserPresetStore.h"
 #include "BuiltInFxAcceptedSnapshot.h"
+#if defined(ARMIX_NATIVE_TITANIUM_COMP)
+#include "NativeTitaniumCompressorEditor.h"
+#endif
 #include "StudioBackup.h"
 #include "NativeLiveShowCapture.h"
 #include "NativeDryShowRecall.h"
@@ -409,6 +412,9 @@ public:
         // Editors with their own shared faceplate Close get no second caption.
         const bool editorHasClose=dynamic_cast<armix::builtin_fx::VocalReverbEditor*>(editor)!=nullptr||
             dynamic_cast<armix::builtin_fx::GraphicEq31Editor*>(editor)!=nullptr
+#if defined(ARMIX_NATIVE_TITANIUM_COMP)
+            ||dynamic_cast<armix::builtin_fx::NativeTitaniumCompressorEditor*>(editor)!=nullptr
+#endif
 #if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
             ||dynamic_cast<armix::builtin_fx::RappSonNativeEditor*>(editor)!=nullptr
 #endif
@@ -3765,6 +3771,105 @@ private:
             });
     }
 
+#if defined(ARMIX_NATIVE_TITANIUM_COMP)
+    std::uint64_t titaniumCompSequence_=0;
+    using TitaniumComp=armix::builtin_fx::NativeTitaniumCompressorEditor;
+    using CompProcessor=armix::builtin_fx::ChannelCompressorProcessor;
+    static juce::var titaniumCompSettings(const armix::builtin_fx::CompressorSettings& s) {
+        auto o=std::make_unique<juce::DynamicObject>();
+        o->setProperty("thresholdDb",s.thresholdDb);o->setProperty("ratio",s.ratio);
+        o->setProperty("attackMs",s.attackMs);o->setProperty("releaseMs",s.releaseMs);
+        o->setProperty("kneeDb",s.kneeDb);o->setProperty("makeupDb",s.makeupDb);o->setProperty("mix",s.mix);
+        return juce::var(o.release());
+    }
+    void bindTitaniumCompPresets(TitaniumComp::Host& h,std::function<CompProcessor*()> get) {
+        constexpr auto catalog=CompProcessor::catalogIdentity;
+        h.list=[this,get,catalog]{
+            std::vector<TitaniumComp::Preset> out;
+            if(get())for(const auto& p:builtinFxUserPresets_.enumerate(catalog))out.push_back({p.id,p.name});
+            return out;
+        };
+        h.save=[this,get,catalog](const juce::String& name){
+            auto* p=get();if(!p||!p->stateSnapshotQuiescent())return false;
+            armix::storage::BuiltInFxUserPreset entry;
+            entry.catalogId=catalog;entry.category="My Presets";entry.name=name;
+            entry.settings=armix::storage::BuiltInFxAcceptedSnapshot::acceptedSettings(p,catalog);
+            const auto error=builtinFxUserPresets_.saveNew(entry);
+            if(error.isNotEmpty())emitNotice("Compressor preset not saved: "+error,true);
+            return error.isEmpty();
+        };
+        h.load=[this,get,catalog](const juce::String& id)->std::optional<armix::builtin_fx::CompressorSettings>{
+            if(!get())return {};
+            armix::storage::BuiltInFxUserPreset entry;
+            const auto error=builtinFxUserPresets_.read(catalog,id,entry);
+            if(error.isNotEmpty()){emitNotice("Compressor preset not loaded: "+error,true);return {};}
+            const auto& o=entry.settings;
+            const auto number=[&o](const char* key){return float(o.getProperty(key,{}));};
+            armix::builtin_fx::CompressorSettings values{number("thresholdDb"),number("ratio"),number("attackMs"),
+                number("releaseMs"),number("kneeDb"),number("makeupDb"),number("mix")};
+            if(!armix::builtin_fx::ChannelCompressor::validSettings(values))return {};
+            return values;
+        };
+    }
+    void bindTitaniumCompLive(TitaniumComp& editor,armix::mixer::LiveChannelFxGraph::InstanceLease held,
+        std::uint64_t channel,std::size_t slot,juce::String token){
+        const auto id=armix::mixer::ChannelId{channel};
+        const auto power=[this,held,id,slot,token]{return engine_.retainedNativeFxPower(held,id,slot,token);};
+        const auto get=[held,power]() -> CompProcessor* {
+            return power().valid?dynamic_cast<CompProcessor*>(held->processor.get()):nullptr;
+        };
+        const auto canEdit=[this]{
+            return !sessionLifecycleShuttingDown_&&!nativeShowBusy_&&!studioBackupBusy_&&!deviceApply_.busy()&&
+                !engine_.independentClockActive()&&!engine_.isGraphSwitchPending();
+        };
+        TitaniumComp::Host h;
+        h.read=[this,get,power,canEdit]() -> std::optional<TitaniumComp::State> {
+            auto* p=get();if(!p)return {};
+            const auto b=power();if(!b.valid)return {};
+            return TitaniumComp::State{p->acceptedSettings(),
+                armix::ui::builtInFxBypass(b.valid,b.slotBypassed,b.rackBypassed,b.globalBypassed),
+                canEdit(),b.slotBypassed,static_cast<bool>(pendingNativeComp_.owner)||!p->stateSnapshotQuiescent(),
+                canEdit(),p->observedInputPeakDbfs(),p->observedOutputPeakDbfs(),p->observedGainReductionDb(),
+                p->observedBlockSerial()};
+        };
+        h.edit=[this,get,canEdit,held,id,slot,token,channel](const auto& s){
+            auto* p=get();if(!p||!canEdit()||pendingNativeComp_.owner||!p->stateSnapshotQuiescent())return false;
+            const auto state=approvedNativeSnapshot();
+            const auto epoch=state.getProperty("device",{}).getProperty("epoch",{}),rev=state.getProperty("graph",{}).getProperty("revision",{});
+            auto q=std::make_unique<juce::DynamicObject>();
+            const auto request="comp-"+juce::String(std::to_string(++titaniumCompSequence_));
+            q->setProperty("action","nativeCompSet");q->setProperty("requestId",request);
+            q->setProperty("channelId",juce::String(std::to_string(channel)));q->setProperty("slot",int(slot));
+            q->setProperty("deviceEpoch",epoch);q->setProperty("graphRevision",rev);q->setProperty("instanceId",token);
+            q->setProperty("settings",titaniumCompSettings(s));
+            onAction(juce::var(q.release()));
+            return pendingNativeComp_.owner==held&&pendingNativeComp_.request==request;
+        };
+        h.power=[this,held,id,slot,token,canEdit](bool bypass){
+            if(!canEdit()||!engine_.bypassRetainedNativeFx(held,id,slot,token,bypass))return false;
+            emitApprovedNativeSnapshot();return true;
+        };
+        bindTitaniumCompPresets(h,get);editor.bindHost(std::move(h));
+    }
+    void bindTitaniumCompOffline(TitaniumComp& editor,juce::AudioProcessor* owner){
+        const auto get=[this,owner]() -> CompProcessor* {
+            if(!logicalVendorEditor_||logicalVendorEditor_->processor.get()!=owner||
+               mixerSessionWorker_.busy()||logicalMixer_.readOnly()||studioBackupBusy_||nativeShowBusy_||
+               !logicalVendorSourceCurrent(*logicalVendorEditor_))return nullptr;
+            return dynamic_cast<CompProcessor*>(owner);
+        };
+        TitaniumComp::Host h;
+        h.read=[this,get]() -> std::optional<TitaniumComp::State> {
+            auto* p=get();if(!p)return {};
+            const bool bypass=logicalVendorEditor_->insert.bypass;
+            return TitaniumComp::State{p->acceptedSettings(),
+                armix::ui::builtInFxBypass(true,bypass,false,false),false,bypass,false,true};
+        };
+        h.edit=[get](const auto& s){auto* p=get();return p&&p->applyUnpublishedSettings(s);};
+        bindTitaniumCompPresets(h,get);editor.bindHost(std::move(h));
+    }
+#endif
+
     bool useNativeFxFaceSizing() const {
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
         return nativeMixerHost_&&nativeMixerHost_->nativeActive();
@@ -3838,6 +3943,10 @@ private:
                         dynamic_cast<armix::builtin_fx::VocalReverbEditor*>(editor.get()));
                     const juce::Component::SafePointer<arsonmix::harmony_v2::HarmonyV2Editor> preparedHarmonyV2(
                         dynamic_cast<arsonmix::harmony_v2::HarmonyV2Editor*>(editor.get()));
+#if defined(ARMIX_NATIVE_TITANIUM_COMP)
+                    const juce::Component::SafePointer<TitaniumComp> preparedComp(
+                        dynamic_cast<TitaniumComp*>(editor.get()));
+#endif
                     prepared.window=std::make_unique<PluginEditorWindow>(
                         prepared.processor->getName(),std::move(editor),*this,useNativeFxFaceSizing());
                     if(static_cast<bool>(request.getProperty("recenter",false)))
@@ -3846,6 +3955,10 @@ private:
                     prepared.instanceId=requestedInstance;
                     const bool visible=prepared.window->presentationConfirmed();
                     logicalVendorEditor_=std::move(prepared);
+#if defined(ARMIX_NATIVE_TITANIUM_COMP)
+                    if(auto* comp=preparedComp.getComponent())
+                        bindTitaniumCompOffline(*comp,logicalVendorEditor_->processor.get());
+#endif
                     if(auto* harmony=preparedHarmonyV2.getComponent()){
                         auto* identity=logicalVendorEditor_->processor.get();
                         const auto access=[this,identity]{return logicalVendorEditor_&&
@@ -16054,6 +16167,10 @@ private:
                             if(!keepOtherVendorWindow)closePluginEditor();
                         if(auto ownedEditor=armix::ui::createHostedAudioEditor(*owner->processor)) {
                             auto* editor=ownedEditor.get();
+#if defined(ARMIX_NATIVE_TITANIUM_COMP)
+                            if(auto* comp=dynamic_cast<TitaniumComp*>(editor);comp&&nativeTarget)
+                                bindTitaniumCompLive(*comp,owner,nativeChannel,static_cast<std::size_t>(slot),token);
+#endif
 #if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
                             if(auto* rapp=dynamic_cast<armix::builtin_fx::RappSonNativeEditor*>(editor)){
                                 auto held=owner;

@@ -571,6 +571,14 @@ if(ARMIX_NATIVE_MIXER_PILOT)
   target_compile_definitions(ARMixConsole PRIVATE ARMIX_NATIVE_MIXER_PILOT=1)
   if(ARMIX_NATIVE_MIXER_PRIMARY)
     target_compile_definitions(ARMixConsole PRIVATE ARMIX_NATIVE_MIXER_PRIMARY=1)
+    target_compile_definitions(ARMixConsole PRIVATE ARMIX_NATIVE_TITANIUM_COMP=1)
+    target_sources(ARMixConsole PRIVATE src/NativeTitaniumCompressorEditor.cpp)
+    juce_add_binary_data(ARMixTitaniumCompArtwork HEADER_NAME NativeTitaniumCompressorAssets.h
+      NAMESPACE NativeTitaniumCompressorAssets SOURCES
+      assets/fx/titanium-compressor/compressor_knob.png
+      assets/fx/titanium-compressor/compressor_brushed.jpg
+      assets/fx/titanium-compressor/compressor_power.svg)
+    target_link_libraries(ARMixConsole PRIVATE ARMixTitaniumCompArtwork)
   endif()
 endif()
 # Only the production GUI embeds the owner's complete grouped EQ31 SVG; isolated native
@@ -837,6 +845,20 @@ target_link_libraries(ARMixConsole PRIVATE
     juce::juce_recommended_warning_flags)
 
 include(CTest)
+option(ARMIX_TITANIUM_COMP_TEST "Build the standalone native Titanium Compressor factory and render probe" OFF)
+if(ARMIX_TITANIUM_COMP_TEST)
+  if(NOT ARMIX_NATIVE_MIXER_PRIMARY)
+    message(FATAL_ERROR "Titanium Compressor probe requires the native primary profile")
+  endif()
+  enable_testing()
+  add_executable(ARMixTitaniumCompressorProbe tests/native_titanium_compressor_probe.cpp
+    src/NativeTitaniumCompressorEditor.cpp)
+  target_compile_features(ARMixTitaniumCompressorProbe PRIVATE cxx_std_20)
+  target_compile_definitions(ARMixTitaniumCompressorProbe PRIVATE ARMIX_NATIVE_TITANIUM_COMP=1 JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+  target_link_libraries(ARMixTitaniumCompressorProbe PRIVATE ARMixTitaniumCompArtwork NativeMixerArtwork
+    juce::juce_gui_basics juce::juce_audio_processors)
+  add_test(NAME TitaniumCompressorNativeFactoryAndAcceptedState COMMAND ARMixTitaniumCompressorProbe)
+endif()
 # Owner audition only: the existing official FIELD lane exports ENV and
 # explicitly configures BUILD_TESTING=OFF. A recycled cache may not leak
 # this sonic profile into a tagged, qualification, or normal test build.

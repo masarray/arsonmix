@@ -38,8 +38,13 @@ public:
     void setCurrentProgram(int) override {}
     const juce::String getProgramName(int) override {return "Current";}
     void changeProgramName(int,const juce::String&) override {}
+#if defined(ARMIX_NATIVE_TITANIUM_COMP)
+    bool hasEditor() const override {return true;}
+    juce::AudioProcessorEditor* createEditor() override;
+#else
     bool hasEditor() const override {return false;}
     juce::AudioProcessorEditor* createEditor() override {return nullptr;}
+#endif
     bool isBusesLayoutSupported(const BusesLayout& layout) const override {
         return layout.getMainInputChannelSet()==juce::AudioChannelSet::stereo() &&
                layout.getMainOutputChannelSet()==juce::AudioChannelSet::stereo();
@@ -204,10 +209,13 @@ public:
         s.kneeDb=input.readFloat();
         s.makeupDb=input.readFloat();
         s.mix=input.readFloat();
-        if(!input.isExhausted()||!ChannelCompressor::validSettings(s))return false;
-        // Stage even before the first prepareToPlay (Show loading), and
-        // re-seed a quiescent previously prepared instance after release.
-        if(!core_.stageUnpublished(s))return false;
+        return input.isExhausted()&&applyUnpublishedSettings(s);
+    }
+    bool applyUnpublishedSettings(const CompressorSettings& s) {
+        // Offline editor and restore share the same staging path. Never
+        // modify audio-owned state on a published processor.
+        if(published_||!queued_.empty()||!completion_.empty()||
+           !ChannelCompressor::validSettings(s)||!core_.stageUnpublished(s))return false;
         accepted_=s;
         return true;
     }

@@ -1,0 +1,94 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#pragma once
+#include "../engine/builtin_fx/ChannelCompressorProcessor.h"
+#include "ArSonFloatingCloseButton.h"
+#include "NativeBuiltInFxBypassOverlay.h"
+#include "native_mixer/NativePanelLook.h"
+#include <array>
+#include <functional>
+#include <optional>
+
+namespace armix::builtin_fx {
+// Views only. The app supplies exact, retained instance operations; this
+// editor owns no DSP renderer, persistence, device, or control FIFO.
+class NativeTitaniumCompressorEditor final : public juce::AudioProcessorEditor,private juce::Timer {
+public:
+    struct State {
+        CompressorSettings accepted;
+        armix::ui::BuiltInFxBypass bypass=armix::ui::BuiltInFxBypass::none;
+        bool canPower=false,slotBypassed=false,pending=false,canEdit=false;
+        float inputDb=-96.f,outputDb=-96.f,reduction=0.f;
+        std::uint64_t meterSerial=0;
+    };
+    struct Preset{juce::String id,name;};
+    struct Host {
+        std::function<std::optional<State>()> read;
+        std::function<bool(const CompressorSettings&)> edit;
+        std::function<bool(bool)> power;
+        std::function<std::vector<Preset>()> list;
+        std::function<bool(const juce::String&)> save;
+        std::function<std::optional<CompressorSettings>(const juce::String&)> load;
+    };
+    explicit NativeTitaniumCompressorEditor(ChannelCompressorProcessor&);
+    ~NativeTitaniumCompressorEditor() override;
+    void bindHost(Host value){host=std::move(value);sync(true);}
+    void paint(juce::Graphics&)override;
+    void paintOverChildren(juce::Graphics&)override;
+    void resized()override;
+    void mouseDown(const juce::MouseEvent&)override;
+    void mouseDrag(const juce::MouseEvent&)override;
+    void mouseUp(const juce::MouseEvent&)override{draggingThreshold=false;draggingTitle=false;}
+private:
+    using Settings=CompressorSettings;
+    using Rect=juce::Rectangle<int>;
+    struct Control {const char* label;float Settings::* member;float low,high,step;int x,y;bool log;};
+    static constexpr std::array<Control,7> controls{{
+        {"RATIO",&Settings::ratio,1,20,.1f,12,62,true},
+        {"THRESHOLD",&Settings::thresholdDb,-60,0,.1f,12,167,false},
+        {"KNEE",&Settings::kneeDb,0,24,.1f,12,271,false},
+        {"GAIN",&Settings::makeupDb,-12,24,.1f,562,86,false},
+        {"MIX",&Settings::mix,0,1,.01f,676,86,false},
+        {"ATTACK",&Settings::attackMs,.1f,100,.1f,562,182,true},
+        {"RELEASE",&Settings::releaseMs,10,2000,1,676,182,true}
+    }};
+    struct KnobLook final:armix::native_mixer::NativePanelLook{
+        juce::Image cap;
+        void drawRotarySlider(juce::Graphics&,int,int,int,int,float,float,float,juce::Slider&)override;
+    };
+    class PowerButton final:public juce::Button{
+    public:
+        PowerButton();
+        void paintButton(juce::Graphics&,bool,bool)override;
+        bool powered=false;
+        std::unique_ptr<juce::Drawable> glyph;
+    };
+    static inline const Rect plot{176,107,230,222};
+    void timerCallback()override;
+    void sync(bool initial);
+    void markEdit(std::size_t,float);
+    void choosePreset();
+    void askSave();
+    void finishSave(bool);
+    void addDraft(Settings);
+    void paintGraph(juce::Graphics&);
+    void paintMeters(juce::Graphics&);
+    void paintScale(juce::Graphics&);
+    static float transfer(float,const Settings&)noexcept;
+    static juce::String valueText(std::size_t,float);
+    KnobLook look;
+    std::array<juce::Slider,7> knobs;
+    juce::TextButton preset{"Presets..."},save{"+ Save As"};
+    juce::TextEditor presetName;
+    PowerButton power;
+    armix::ui::FloatingCloseButton close{"Close Compressor"};
+    juce::Image metal;
+    Host host;
+    std::optional<State> state;
+    std::optional<Settings> draft,submitted;
+    std::optional<std::pair<juce::String,Settings>> chosenPreset;
+    double lastMeterMs=0.;
+    std::uint64_t lastMeterSerial=0;
+    bool draggingTitle=false,draggingThreshold=false;
+    juce::ComponentDragger dragger;
+};
+}
