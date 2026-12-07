@@ -236,7 +236,7 @@ public:
     std::function<void(std::uint64_t)> onFxAdd,onFxRack;
     std::function<void(FxDragPhase,std::uint64_t,std::size_t,const juce::String&,juce::Point<float>)> onFxDrag;
     juce::Rectangle<int> fxSlotBounds(std::size_t slot)const{
-        if(!fold.effects||fold.view!=ProcessingView::effects||slot<std::size_t(fxFirst))return {};
+        if(!fold.effects||processingView()!=ProcessingView::effects||slot<std::size_t(fxFirst))return {};
         const auto area=fxSlotArea();
         const auto y=int(slot-std::size_t(fxFirst))*fxPitch;
         return y+fxRowHeight<=area.getHeight()?area.withTrimmedTop(y).withHeight(fxRowHeight):juce::Rectangle<int>{};
@@ -244,7 +244,7 @@ public:
     // Pointer hit and marker use the same snapped rows as painting, including
     // scrolled racks. Dropping on the rack header appends, as on WebView.
     std::optional<std::pair<int,juce::Rectangle<int>>> fxDropBoundary(juce::Point<int> p)const{
-        if(!isVisible()||!fold.effects||fold.view!=ProcessingView::effects||
+        if(!isVisible()||!fold.effects||processingView()!=ProcessingView::effects||
            !row(Row::effects).contains(p)||rackCapacity()==0)return std::nullopt;
         const auto area=fxSlotArea();
         int pos=int(channel.effects.size());
@@ -384,13 +384,14 @@ public:
                 if(channel.effects.size()<8&&slots.getHeight()>=fxRowHeight){
                     auto r=slots.removeFromTop(fxRowHeight);
                     const bool hover=fxAddAvailable&&r==fxHoverRow;
-                    g.setColour(juce::Colour(hover?0xff233138:0xff1b1e20));g.fillRect(r);
-                    g.setColour(juce::Colour(0xff555a5d));
-                    const auto border=r.toFloat().reduced(.5f);const float dash[]={3.f,2.f};
-                    juce::Path outline;outline.addRoundedRectangle(border,2.f);juce::Path dashed;
+                    g.setColour(juce::Colour(hover?0xff213239:0xff171d20));g.fillRoundedRectangle(r.toFloat(),3.f);
+                    g.setColour(juce::Colour(hover?0xff627981:0xff42494c));
+                    const auto border=r.toFloat().reduced(.5f);const float dash[]={2.f,2.f};
+                    juce::Path outline;outline.addRoundedRectangle(border,3.f);juce::Path dashed;
                     juce::PathStrokeType(1.f).createDashedStroke(dashed,outline,dash,2);
                     g.fillPath(dashed);
                     g.setColour(juce::Colour(fxAddAvailable?0xff9aaeb6:0xff6f8087));
+                    g.setFont(juce::FontOptions(11.f));
                     g.drawText("+ Add FX",r.withTrimmedLeft(27).withTrimmedRight(2),juce::Justification::centredLeft,true);
                 }
             }else{
@@ -1710,7 +1711,7 @@ private:
         if(phase==FxDragPhase::begin){
             cancelFxDrag();
             const auto* source=projection.find(id);
-            if(!source||slot>=source->effects.size()||!fold.effects||fold.view!=ProcessingView::effects)return;
+            if(!source||slot>=source->effects.size()||!fold.effects)return;
             for(const auto& strip:strips)if(strip->identity()==id){
                 const auto bounds=strip->fxSlotBounds(slot).translated(strip->getX(),strip->getY());
                 if(bounds.isEmpty())return;

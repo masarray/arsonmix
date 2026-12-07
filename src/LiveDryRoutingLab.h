@@ -1601,7 +1601,7 @@ public:
     }
     NativeBusResult editNativeFxRack(std::uint64_t ep,std::uint64_t revision,
             std::uint64_t rosterRevision,armix::mixer::ChannelId source,std::size_t slot,
-            const juce::String& token,armix::mixer::ChannelId target,std::size_t position) {
+            const juce::String& token,armix::mixer::ChannelId target,std::size_t position,bool outputsDisarmed=false) {
         using namespace armix::mixer;
         NativeBusResult reply;reply.error="STALE_NATIVE_FX_RACK";
         if(!channelIdPhysicalPcmActive()||!ready()||ep!=epoch()||
@@ -1625,10 +1625,19 @@ public:
             fx.sidechains=+[](void* p,std::vector<DynamicSidechainDependency>& routes){
                 static_cast<DynamicChannelFxLeaseBank*>(p)->collectPostFaderSidechains(routes);
             };
+            const bool continuousMove=target.value&&!outputsDisarmed;
+            if(continuousMove){
+                fx.rackJoin=source;
+                if(target!=source)fx.rackMoveDestination=target;
+            }
             const auto committed=nativePublisher_.commit(roster,nativeAccepted_.graph.request,
-                revision,ep,epoch(),false,std::move(fx),false,true,nullptr,nullptr,false,{},0,{},false,false,false,
+                revision,ep,epoch(),outputsDisarmed,std::move(fx),false,true,nullptr,nullptr,continuousMove,{},0,{},false,false,false,
                 RetirementCommitMode::synchronous,{},sameEpochExternalCount(ep));
-            if(!committed.ok()){reply.error="NATIVE_FX_RACK_PCM_COMMIT_REJECTED";return reply;}
+            if(!committed.ok()){
+                reply.error=continuousMove?"FX move would change live latency or routing; current racks retained. Stop outputs to move."
+                                          :"NATIVE_FX_RACK_PCM_COMMIT_REJECTED";
+                return reply;
+            }
             nativeAccepted_.graph.roster=std::move(roster);nativeAccepted_.fxOwners=std::move(owner);
             nativeAccepted_.pcmRevision=committed.revision;
             reapplyExternalOutputsSameEpoch();nativeStructureLive_=true;

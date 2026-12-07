@@ -2670,6 +2670,40 @@ int runBankProbe(int argc,char** argv){
         ++rack.workspace;editor.observe(rack,9);check(!editor.pending,"editor workspace fence");
     }
     {
+        auto offline=*p;offline.logicalOnly=true;offline.admitted=false;offline.logicalToken="exact-workspace";
+        offline.ops.add("MOVE_FX_REFERENCE");
+        auto& source=offline.channels.front();
+        auto& target=offline.channels[1];
+        source.effects={{"Original EQ","offline-preset-id",true,"armix.eq"}};
+        target.effects={{"Original Dynamics","offline-dynamics",false,"armix.comp"}};
+        MixerIntentGate edit;
+        check(!edit.begin(offline,source.id,"MOVE_INSERT",fxMoveValue("stale",target.id,1),10,0).isObject(),
+              "offline drag rejects a stale slot");
+        const auto move=edit.begin(offline,source.id,"MOVE_INSERT",fxMoveValue("offline-preset-id",target.id,1),10,0);
+        const auto payload=move.getProperty("payload",{});
+        check(move.getProperty("operation",{})==juce::var("MOVE_FX_REFERENCE")&&
+              move.getProperty("workspaceToken",{})==juce::var("exact-workspace")&&
+              payload.getProperty("instanceId",{})==juce::var("offline-preset-id")&&
+              payload.getProperty("toChannelId",{})==juce::var(decimalText(target.id)),
+              "offline cross-rack drop is one durable exact-workspace command");
+        auto receipt=std::make_unique<juce::DynamicObject>();
+        receipt->setProperty("requestId",move.getProperty("requestId",{}));
+        receipt->setProperty("status","ACCEPTED");receipt->setProperty("physicalOutputAdmitted",false);
+        receipt->setProperty("revision",decimalText(offline.revision+1));
+        check(edit.acceptAck(juce::var(receipt.release())),"offline move durably acknowledged");
+        edit.observe(offline,11);
+        check(edit.pending&&source.effects.size()==1&&target.effects.size()==1,
+              "ACK alone cannot move painted rows");
+        ++offline.revision;
+        const auto moved=source.effects.front();
+        source.effects.clear();
+        edit.observe(offline,12);
+        check(edit.pending.has_value(),"partial destination readback cannot settle");
+        target.effects.push_back(moved);
+        edit.observe(offline,13);
+        check(!edit.pending&&edit.status=="Accepted","ordered source and destination readback settles move");
+    }
+    {
         const auto catalog=juce::JSON::parse(R"JSON({"builtIns":[{"id":"eq","name":"Parametric EQ","category":"EQ","showInPicker":true},{"id":"hidden","name":"Old FX","showInPicker":false}],"items":[{"id":"waves","name":"R Vox","vendor":"Waves","category":"Dynamics","favorite":true},{"id":"waves","name":"Duplicate"}],"scanning":false})JSON");
         const auto choices=readFxChoices(catalog);
         check(choices.size()==2&&choices.front().id=="waves","catalog exact ID dedup and favorite ordering");

@@ -61,6 +61,7 @@ struct EdgeView {std::uint64_t id=0,from=0,to=0;double gain=0;bool primary=false
 inline juce::String logicalRackOperation(const juce::String& op){
     if(op=="LOAD_INSERT")return "ADD_FX_REFERENCE";
     if(op=="REMOVE_INSERT")return "REMOVE_FX_REFERENCE";
+    if(op=="MOVE_INSERT")return "MOVE_FX_REFERENCE";
     if(op=="FX_SLOT_POWER")return "SET_FX_SLOT_BYPASS";
     if(op=="FX_RACK_POWER")return "SET_FX_RACK_BYPASS";
     return {};
@@ -315,6 +316,38 @@ public:
                     edit.expectedRack.erase(edit.expectedRack.begin()+std::ptrdiff_t(edge));
                     payload->setProperty("slot",int(edge));
                 }
+            }else if(op=="MOVE_INSERT"){
+                const auto dest=decimalId(value.getProperty("toChannelId",{}));
+                const auto pos=value.getProperty("toSlot",{}),instance=value.getProperty("instanceId",{});
+                if(!dest||!pos.isInt()||int(pos)<0||!instance.isString()||edge>=c->effects.size()||
+                   instance.toString().isEmpty()||c->effects[edge].instance!=instance.toString())return {};
+                const auto* target=p.find(*dest);
+                if(!target||!p.allows(*target,op))return {};
+                const auto slot=std::size_t(int(pos));
+                if((*dest==channel&&slot==edge)||slot>target->effects.size()-(*dest==channel?1u:0u)||
+                   (*dest!=channel&&target->effects.size()>=8))return {};
+                const auto catalogOrder=[](const ChannelView& row,std::vector<juce::String>& order){
+                    for(const auto& item:row.effects){
+                        if(item.catalog.isEmpty())return false;
+                        order.push_back(item.catalog);
+                    }
+                    return true;
+                };
+                if(!catalogOrder(*c,edit.expectedRack))return {};
+                const auto catalog=edit.expectedRack[edge];
+                edit.expectedRack.erase(edit.expectedRack.begin()+std::ptrdiff_t(edge));
+                auto* expected=&edit.expectedRack;
+                if(*dest!=channel){
+                    if(!catalogOrder(*target,edit.expectedDestination))return {};
+                    expected=&edit.expectedDestination;
+                }
+                expected->insert(expected->begin()+std::ptrdiff_t(slot),catalog);
+                edit.destination=*dest;
+                edit.fxInstance=instance.toString();
+                payload->setProperty("slot",int(edge));
+                payload->setProperty("instanceId",instance);
+                payload->setProperty("toChannelId",decimalText(*dest));
+                payload->setProperty("toSlot",pos);
             }else if(op=="FX_SLOT_POWER"){
                 if(!value.isBool()||edge>=c->effects.size())return {};
                 const auto& slot=c->effects[edge];
@@ -658,9 +691,16 @@ public:
         else if(rackEdit(q.op)&&q.logicalToken.isNotEmpty()){
             // Offline slot IDs are derived from position and rekey after a
             // removal; verify the full ordered catalog against committed readback.
-            ok=c.effects.size()==q.expectedRack.size()&&
-                std::equal(c.effects.begin(),c.effects.end(),q.expectedRack.begin(),
-                           [](const auto& entry,const auto& expected){return entry.catalog==expected;});
+            const auto matches=[](const ChannelView& row,const std::vector<juce::String>& order){
+                return row.effects.size()==order.size()&&
+                    std::equal(row.effects.begin(),row.effects.end(),order.begin(),
+                               [](const auto& entry,const auto& expected){return entry.catalog==expected;});
+            };
+            ok=matches(c,q.expectedRack);
+            if(ok&&q.destination&&q.destination!=q.channel){
+                const auto* target=p.find(q.destination);
+                ok=target&&matches(*target,q.expectedDestination);
+            }
         }
         else if(rackEdit(q.op)){
             const auto matchesRack=[](const ChannelView& row,const std::vector<juce::String>& expected,bool appended=false){
