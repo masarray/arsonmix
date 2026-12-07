@@ -257,3 +257,30 @@ test("native bitmap control bounds preserve switch and button proportions",()=>{
 
 // Run the owner-approved V6.5 art/geometry contract in the existing scoped lane.
 import "./guitar_fx_forge65_contract.test.mjs";
+
+test("FORGE V8.2 landscape optical frame has 30 truly transparent 2:1 apertures",()=>{
+ const b=readFileSync(resolve(assetDir,"gfx-v82-optical-meter.png"));
+ assert.equal(b.subarray(0,8).toString("hex"),"89504e470d0a1a0a");
+ const w=b.readUInt32BE(16),h=b.readUInt32BE(20);
+ assert.equal(w,1264);assert.equal(h,116);assert.equal(b[24],8);assert.equal(b[25],6);assert.equal(b[28],0);
+ let p=8,dat=[];while(p+12<=b.length){const n=b.readUInt32BE(p),tag=b.toString("ascii",p+4,p+8);
+  assert(p+12+n<=b.length);if(tag==="IDAT")dat.push(b.subarray(p+8,p+8+n));p+=n+12;if(tag==="IEND")break;
+ }
+ const raw=inflateSync(Buffer.concat(dat)),stride=w*4;assert.equal(raw.length,(stride+1)*h);
+ const pixels=Buffer.alloc(stride*h);
+ const paeth=(a,b,c)=>{const p=a+b-c,pa=Math.abs(p-a),pb=Math.abs(p-b),pc=Math.abs(p-c);return pa<=pb&&pa<=pc?a:pb<=pc?b:c;};
+ for(let y=0;y<h;y++){const f=raw[y*(stride+1)];assert(f<=4);
+  for(let x=0;x<stride;x++){const k=y*stride+x,l=x>=4?pixels[k-4]:0,u=y?pixels[k-stride]:0,ul=y&&x>=4?pixels[k-stride-4]:0;
+   pixels[k]=(raw[y*(stride+1)+1+x]+[0,l,u,Math.floor((l+u)/2),paeth(l,u,ul)][f])&255;
+  }
+ }
+ const alpha=(x,y)=>pixels[(y*w+x)*4+3];
+ for(let i=0;i<30;i++){const x=(8+10*i)*4;assert(alpha(x+16,58)<128,"lens centre must transmit underlying light");
+  assert(alpha(x+36,58)>240,"separator must be opaque");
+  assert(alpha(x+16,43)>240&&alpha(x+16,73)>240,"top and bottom frame opaque");
+ }
+ const e=readFileSync(resolve(root,"engine/builtin_fx/GuitarRigEditor.h"),"utf8");
+ const psrc=readFileSync(resolve(root,"engine/builtin_fx/GuitarRigOpticalMeter.h"),"utf8");
+ assert(e.includes("forge82::OpticalMeter::shared().paint(g")&&e.includes("meterIn_.observe(input,fresh,live,meterNow)"));
+ assert(psrc.includes("g.fillRect(firstX,apertureY,float(extent),apertureHeight)")&&psrc.includes("g.drawImage(frame_"));
+});
