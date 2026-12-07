@@ -3370,6 +3370,19 @@ private:
               current->uid==fx.insert.uid && current->path==fx.insert.path));
     }
 
+    // This readback is advisory in a detached editor. POWER remains unique
+    // to the canonical rack/document route; never toggle the private processor.
+    armix::builtin_fx::GraphicEq31Editor::HostBypassState logicalEditorFxPower(
+            const juce::AudioProcessor* identity) const {
+        const auto& workspace=logicalMixer_.workspace();
+        if(!logicalVendorEditor_||logicalVendorEditor_->processor.get()!=identity||
+           logicalVendorEditor_->workspaceToken!=workspace.workspaceToken()||
+           !logicalVendorSourceCurrent(*logicalVendorEditor_))return {};
+        const auto& fx=logicalVendorEditor_->insert;
+        return {true,workspace.slotFxBypassed(fx.channel,fx.slot,workspace.storedFx(fx.channel,fx.slot)),
+                workspace.rackFxBypassed(fx.channel),false};
+    }
+
     // Shared host-owned library, for both exact retained live inserts and
     // CONTROL-owned logical editors. No disk/JSON inside audio callbacks.
     void bindReverbUserPresets(armix::builtin_fx::VocalReverbEditor& editor,
@@ -3889,9 +3902,10 @@ private:
         TitaniumComp::Host h;
         h.read=[this,get]() -> std::optional<TitaniumComp::State> {
             auto* p=get();if(!p)return {};
-            const bool bypass=logicalVendorEditor_->insert.bypass;
+            const auto power=logicalEditorFxPower(p);
             return TitaniumComp::State{p->acceptedSettings(),
-                armix::ui::builtInFxBypass(true,bypass,false,false),false,bypass,false,true};
+                armix::ui::builtInFxBypass(power.valid,power.slotBypassed,power.rackBypassed,power.globalBypassed),
+                false,power.slotBypassed,false,true};
         };
         h.edit=[get](const auto& s){auto* p=get();return p&&p->applyUnpublishedSettings(s);};
         bindTitaniumCompPresets(h,get);editor.bindHost(std::move(h));
@@ -4012,9 +4026,9 @@ private:
         TitaniumEq::Host h;
         h.read=[this,get]() -> std::optional<TitaniumEq::State>{
             auto* p=get();if(!p)return {};
-            const bool bypass=logicalVendorEditor_->insert.bypass;
-            return TitaniumEq::State{p->acceptedBands(),p->acceptedSampleRate(),true,false,false,bypass,
-                armix::ui::builtInFxBypass(true,bypass,false,false)};
+            const auto power=logicalEditorFxPower(p);
+            return TitaniumEq::State{p->acceptedBands(),p->acceptedSampleRate(),true,false,false,power.slotBypassed,
+                armix::ui::builtInFxBypass(power.valid,power.slotBypassed,power.rackBypassed,power.globalBypassed)};
         };
         h.edit=[get](std::size_t i,const EqBand& b){
             auto* p=get();if(!p||i>=armix::builtin_fx::ChannelEq::bandCount)return false;
@@ -4094,6 +4108,8 @@ private:
         if(error.isEmpty()) {
             try {
                 if(auto editor=armix::ui::createHostedAudioEditor(*prepared.processor)) {
+                    const juce::Component::SafePointer<armix::builtin_fx::GraphicEq31Editor> preparedGeq(
+                        dynamic_cast<armix::builtin_fx::GraphicEq31Editor*>(editor.get()));
                     const juce::Component::SafePointer<armix::builtin_fx::vocal_delay::SingerEditor> preparedDelay(
                         dynamic_cast<armix::builtin_fx::vocal_delay::SingerEditor*>(editor.get()));
                     const juce::Component::SafePointer<armix::builtin_fx::VocalReverbEditor> preparedReverb(
@@ -4123,6 +4139,10 @@ private:
                     if(auto* eq=preparedEq.getComponent())
                         bindTitaniumEqOffline(*eq,logicalVendorEditor_->processor.get());
 #endif
+                    if(auto* geq=preparedGeq.getComponent()){
+                        auto* identity=logicalVendorEditor_->processor.get();
+                        geq->bindHostPower({},[this,identity]{return logicalEditorFxPower(identity);});
+                    }
                     if(auto* harmony=preparedHarmonyV2.getComponent()){
                         auto* identity=logicalVendorEditor_->processor.get();
                         const auto access=[this,identity]{return logicalVendorEditor_&&

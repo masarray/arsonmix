@@ -29,6 +29,17 @@ class OwnerOriginalSvgLayersTests(unittest.TestCase):
         cls.main = MAIN.read_text(encoding='utf-8')
         cls.cmake = CMAKE.read_text(encoding='utf-8')
 
+    def test_existing_native_factory_and_detached_bypass_readback(self):
+        self.assertIn('bool hasEditor() const override {return true;}', self.native)
+        self.assertIn('return new GraphicEq31Editor(*this);', self.native)
+        self.assertIn('geq->bindHostPower({},[this,identity]{return logicalEditorFxPower(identity);});', self.main)
+        end=self.main.index('// Shared host-owned library')
+        readback=self.main[self.main.index('logicalEditorFxPower('):end]
+        self.assertIn('!logicalVendorSourceCurrent(*logicalVendorEditor_)',readback)
+        self.assertIn('workspace.slotFxBypassed(',readback)
+        self.assertIn('workspace.rackFxBypassed(',readback)
+        self.assertNotIn('bypassRetained',readback)
+
     def test_exact_owner_artwork_and_named_groups(self):
         self.assertEqual(hashlib.sha256(self.raw).hexdigest(), EXPECTED_SHA256)
         self.assertEqual(self.svg.attrib['viewBox'], '0 0 469 2042')

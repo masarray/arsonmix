@@ -55,7 +55,7 @@ public:
     // Product GUI now renders ONLY in the approved /preview/ WebView2.
     // Keep the old JUCE Editor class compiled for source-state regression,
     // but prevent any native HWND route from opening a second renderer.
-    bool hasEditor() const override {return false;}
+    bool hasEditor() const override {return true;} // Existing native GEQ31 SVG factory.
     juce::AudioProcessorEditor* createEditor() override;
     bool isBusesLayoutSupported(const BusesLayout& layout) const override {
         return layout.getMainInputChannelSet()==juce::AudioChannelSet::stereo() &&

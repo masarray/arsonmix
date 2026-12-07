@@ -69,6 +69,17 @@ public:
         return it==inserts.end()?nullptr:&*it;
     }
 
+    // Same accepted state for the rack projection and detached FX views.
+    bool slotFxBypassed(ChannelId id,std::size_t slot,const StoredInsert* stored) const {
+        return (stored&&stored->bypass)||std::any_of(document_.plannedSlotBypassed.begin(),
+            document_.plannedSlotBypassed.end(),
+            [&](const auto& planned){return planned.channel==id&&planned.slot==slot;});
+    }
+    bool rackFxBypassed(ChannelId id) const {
+        return std::find(document_.rackBypassed.begin(),document_.rackBypassed.end(),id)
+                !=document_.rackBypassed.end();
+    }
+
     bool saveFx(StoredInsert insert,juce::MemoryBlock bytes) {
         const auto* row=document_.roster.find(insert.channel);
         if(!row || insert.slot>=row->insertCatalogIds.size() ||
@@ -487,10 +498,8 @@ public:
                     id=="armix.builtin.auto-ducker.v1"?"Auto Ducker":
                     id=="armix.builtin.channel-eq.v1"?"Parametric EQ":id;
                 set(fx,"name",label);
-                set(fx,"bypassed",(stored!=document_.inserts.end() && stored->bypass) ||
-                    std::any_of(document_.plannedSlotBypassed.begin(),
-                    document_.plannedSlotBypassed.end(),
-                    [&](const auto& p){return p.channel==row.id&&p.slot==slot;}));
+                set(fx,"bypassed",slotFxBypassed(row.id,slot,
+                    stored==document_.inserts.end()?nullptr:&*stored));
                 inserts.add(fx);
             }
             for(const auto& send:row.sends) {
@@ -512,8 +521,7 @@ public:
             }
             set(channel,"sends",juce::var(sends));
             set(channel,"inserts",juce::var(inserts));
-            set(channel,"fxRackBypassed",std::find(document_.rackBypassed.begin(),
-                document_.rackBypassed.end(),row.id)!=document_.rackBypassed.end());
+            set(channel,"fxRackBypassed",rackFxBypassed(row.id));
             rows.add(channel);
         }
         set(graph,"channels",juce::var(rows));set(graph,"edges",juce::var(edges));
