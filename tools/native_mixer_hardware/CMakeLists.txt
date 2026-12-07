@@ -84,3 +84,4 @@ target_compile_definitions(ARMixNativeLegacyFxRackTest PRIVATE JUCE_WEB_BROWSER=
 target_link_libraries(ARMixNativeLegacyFxRackTest PRIVATE NativeMixerArtwork juce::juce_audio_processors juce::juce_recommended_config_flags)
 add_test(NAME NativeDeEzzerRackEditor COMMAND ARMixNativeLegacyFxRackTest "${CMAKE_CURRENT_BINARY_DIR}/de-ezzer-native.png")
 add_test(NAME NativeAutoDuckerRackEditor COMMAND ARMixNativeLegacyFxRackTest --ducker "${CMAKE_CURRENT_BINARY_DIR}/auto-ducker-native.png")
+add_test(NAME NativeMixerOfflineWireDocument COMMAND ARMixNativeLegacyFxRackTest --offline-wire-document)

@@ -3,7 +3,8 @@
 #include "../engine/builtin_fx/AutoDuckerProcessor.h"
 #include "../engine/core/LiveChannelFxGraph.h"
 #include "../src/NativeOwnedFloatingWindow.h"
-#include "../src/native_mixer/CanonicalMixerProjection.h"
+#include "../src/native_mixer/NativeMixerBank.h"
+#include "../src/NativeLogicalMixerWorkspace.h"
 #include <iostream>
 #include <stdexcept>
 
@@ -213,12 +214,102 @@ void exerciseDucker(const char* capture) {
     check(left.back()==.125f&&right.back()==-.25f,"Ducker bypass preserves stereo dry PCM");
     window.clearContentComponent();reopened.reset();
 }
+static void probeOfflineWireDocument(){
+    armix::session::NativeLogicalMixerWorkspace document;
+    const auto object=[] {return juce::var(new juce::DynamicObject());};
+    auto create=object(),payload=object();
+    payload.getDynamicObject()->setProperty("name","Saved BUS");
+    create.getDynamicObject()->setProperty("operation","CREATE_GROUP");
+    create.getDynamicObject()->setProperty("baseRevision",decimalText(document.revision()));
+    create.getDynamicObject()->setProperty("workspaceToken",document.workspaceToken());
+    create.getDynamicObject()->setProperty("payload",payload);
+    const auto created=document.apply(create);
+    const auto bus=decimalId(juce::var(created.createdId));
+    check(created.accepted&&bus.has_value(),"actual saved workspace creates a BUS");
+    const auto snapshot=[&]{
+        auto root=juce::JSON::parse(R"({"schemaVersion":6,"workspaceGeneration":"41","graph":{"capabilities":{"callbackOwnsChannelIds":false}}})");
+        auto logical=document.snapshot();logical.getDynamicObject()->setProperty("readOnly",false);
+        root.getDynamicObject()->setProperty("logicalMixer",logical);
+        return root;
+    };
+    NativeMixerBank bank;bank.setSize(626,866);bank.setVisible(true);
+    juce::var request;unsigned intents=0;
+    bank.onIntent=[&](auto q){request=std::move(q);++intents;};
+    bank.acceptSnapshot(snapshot());
+    const auto native=bank.navigatorView(false,1);
+    check(native.ready&&!bank.routingReady()&&bank.routingProjection().logicalOnly,
+          "document WIRE is available but physical I/O remains unavailable");
+    const auto main=bank.routingProjection().main;
+    check(bank.routingProjection().find(1)->out==main,"saved workspace starts with its existing OUT");
+    auto foreign=native.scope;++foreign.workspace;
+    check(!bank.connectNavigatorRoute(foreign,native.revision,native.roster,1,*bus,false)&&intents==0,
+          "wrong workspace never stages a saved route");
+    const auto commit=[&](const juce::String& operation){
+        check(request.getProperty("operation",{})==juce::var(operation)&&
+              request.getProperty("workspaceToken",{})==juce::var(document.workspaceToken())&&
+              request.getProperty("deviceEpoch",{}).isVoid()&&request.getProperty("channelId",{})==juce::var("1"),
+              "exact logical owner, no native audio command");
+        const auto done=document.apply(request);
+        check(done.accepted,"actual logical document accepts native WIRE edit");
+        auto ack=object();
+        ack.getDynamicObject()->setProperty("requestId",request.getProperty("requestId",{}));
+        ack.getDynamicObject()->setProperty("revision",decimalText(done.revision));
+        ack.getDynamicObject()->setProperty("status","ACCEPTED");
+        ack.getDynamicObject()->setProperty("physicalOutputAdmitted",false);
+        check(bank.acceptAck(ack)&&!bank.navigatorView(true,1).ready,"document ACK awaits accepted readback");
+        bank.acceptSnapshot(snapshot());
+        check(bank.navigatorView(true,1).ready&&!bank.routingReady(),"saved edit settles without physical admission");
+    };
+    check(bank.connectNavigatorRoute(native.scope,native.revision,native.roster,1,*bus,false)&&intents==1,
+          "native navigator emits one logical connect");
+    check(request.getProperty("payload",{}).getProperty("changes",{})[0].getProperty("op",{})==juce::var("CONNECT"),
+          "Parallel Send does not reroute the primary");
+    commit("WIRE_TRANSACTION");
+    check(bank.routingProjection().find(1)->out==main,"parallel send keeps primary OUT");
+    const auto edit=[&](NavigatorRouteEdit op,const juce::String& name,double db=0.0){
+        const auto current=bank.navigatorView(true,1);
+        auto edge=std::find_if(current.routes.begin(),current.routes.end(),[&](const auto& x){
+            return x.source==1&&x.destination==*bus&&!x.primary;
+        });
+        check(edge!=current.routes.end()&&bank.editNavigatorRoute(current.scope,current.revision,current.roster,*edge,op,db),
+              "native navigator edits the exact saved send");
+        commit(name);
+    };
+    edit(NavigatorRouteEdit::tap,"SET_SEND_TAP");
+    edit(NavigatorRouteEdit::power,"SET_SEND_ENABLED");
+    edit(NavigatorRouteEdit::level,"SET_WIRE_GAIN",-9.0);
+    edit(NavigatorRouteEdit::remove,"WIRE_TRANSACTION");
+    const auto current=bank.navigatorView(false,1);
+    check(bank.connectNavigatorRoute(current.scope,current.revision,current.roster,1,*bus,true),
+          "after removal, native selector can choose the primary route");
+    check(request.getProperty("payload",{}).getProperty("changes",{})[0].getProperty("op",{})==juce::var("ROUTE_ONLY"),
+          "Via Bus Only is saved as a primary route");
+    commit("WIRE_TRANSACTION");
+    check(bank.routingProjection().find(1)->out==*bus,"saved primary route exactly matches the BUS");
+    const auto projected=bank.routingProjection();
+    const auto edge=std::find_if(projected.edges.begin(),projected.edges.end(),[&](const auto& x){
+        return x.from==1&&x.to==*bus&&x.primary;
+    });
+    check(edge!=projected.edges.end(),"native projection sees accepted primary edge");
+    MixerIntentGate clear;
+    auto disconnect=clear.begin(projected,1,"WIRE_CLEAR_PRIMARY",{},100.,edge->id);
+    check(disconnect.getProperty("payload",{}).getProperty("changes",{})[0].getProperty("op",{})==juce::var("DISCONNECT")&&
+          document.apply(disconnect).accepted,"None clears the saved primary through the document contract");
+    bank.acceptSnapshot(snapshot());check(bank.routingProjection().find(1)->out==0,"no primary is saved and no hardware is armed");
+}
+
+
 }
 
 int main(int argc,char** argv) {
     if(argc!=2&&argc!=3)return 2;
     juce::ScopedJuceInitialiser_GUI gui;
     try {
+        if(argc==2&&juce::String(argv[1])=="--offline-wire-document"){
+            probeOfflineWireDocument();
+            std::cout<<"PASS: native logical WIRE uses the real document backend without physical admission\n";
+            return 0;
+        }
         if(argc==3&&juce::String(argv[1])=="--ducker")exerciseDucker(argv[2]);
         else if(argc==2)exercise(argv[1]);
         else return 2;

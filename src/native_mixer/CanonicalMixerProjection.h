@@ -95,6 +95,11 @@ struct MixerProjection {
             const auto rackOp=logicalRackOperation(op);
             if(rackOp.isNotEmpty())
                 return ops.contains(rackOp)&&(c.role=="INPUT"||c.role=="GROUP"||c.role=="FX_RETURN"||c.role=="MAIN");
+            if(op=="APPLY_WIRE_TRANSACTION"||op=="WIRE_TRANSACTION"||op=="SET_SEND_TAP"||
+               op=="SET_SEND_ENABLED"||op=="SET_WIRE_GAIN"){
+                const auto tag=op=="APPLY_WIRE_TRANSACTION"?juce::String("WIRE_TRANSACTION"):op;
+                return c.id!=main&&(c.role=="INPUT"||c.role=="GROUP"||c.role=="FX_RETURN")&&ops.contains(tag);
+            }
             if(!ops.contains(op))return false;
             if(c.role=="MAIN")return op=="SET_FADER"||op=="SET_MUTE";
             return (c.role=="INPUT"||c.role=="GROUP"||c.role=="FX_RETURN")&&
@@ -264,6 +269,11 @@ public:
     static bool structural(const juce::String& op){return topology(op)||rackEdit(op)||op=="SET_PROCESSING_FORMAT";}
     static bool topology(const juce::String& op){return op=="WIRE_CONNECT"||op=="WIRE_REMOVE"||op=="WIRE_TAP"||op=="WIRE_ROUTE_ONLY"||op=="WIRE_CLEAR_PRIMARY";}
     static juce::String canonicalOp(const juce::String& op){return topology(op)?"APPLY_WIRE_TRANSACTION":op;}
+    static juce::String projectedOp(const MixerProjection& p,const juce::String& op){
+        if(!p.logicalOnly)return canonicalOp(op);
+        if(op=="WIRE_TAP")return "SET_SEND_TAP";
+        return topology(op)?"WIRE_TRANSACTION":op;
+    }
     static const EdgeView* findSend(const MixerProjection& p,std::uint64_t channel,std::uint64_t edge){
         for(const auto& e:p.edges)if(e.id==edge&&e.from==channel&&e.enabled&&!e.primary)return &e;
         return nullptr;
@@ -271,7 +281,7 @@ public:
     juce::String status;
     juce::var begin(const MixerProjection& p,std::uint64_t channel,const juce::String& op,juce::var value,double now,std::uint64_t edge=0){
         if(pending)return {};
-        auto* c=p.find(channel);if(!c||!p.allows(*c,canonicalOp(op)))return {};
+        auto* c=p.find(channel);if(!c||!p.allows(*c,projectedOp(p,op)))return {};
         if(p.logicalOnly&&logicalRackOperation(op).isNotEmpty()){
             auto payload=std::make_unique<juce::DynamicObject>();
             auto request=std::make_unique<juce::DynamicObject>();
@@ -429,10 +439,29 @@ public:
             request->setProperty("requestId",id);request->setProperty("workspaceToken",p.logicalToken);
             request->setProperty("baseRevision",decimalText(p.revision));
             request->setProperty("channelId",decimalText(channel));
-            request->setProperty("operation",op);
-            if(formatEdit){
+            request->setProperty("operation",projectedOp(p,op));
+            if(topology(op)||op=="SET_SEND_ENABLED"||op=="SET_WIRE_GAIN"||formatEdit){
                 juce::var payload(new juce::DynamicObject());
-                payload.getDynamicObject()->setProperty("format",value);request->setProperty("payload",payload);
+                auto& out=*payload.getDynamicObject();
+                if(op=="WIRE_TAP"||op=="SET_SEND_ENABLED"||op=="SET_WIRE_GAIN"){
+                    out.setProperty("edgeId",decimalText(edge));
+                    if(op=="WIRE_TAP")out.setProperty("tap",value);
+                    else if(op=="SET_SEND_ENABLED")out.setProperty("enabled",value);
+                    else out.setProperty("gainLinear",*n<=-60?0.:std::pow(10.,*n/20.));
+                }else if(topology(op)){
+                    juce::var change(new juce::DynamicObject());
+                    auto& step=*change.getDynamicObject();
+                    step.setProperty("from",decimalText(channel));
+                    if(connect||routeOnly){
+                        step.setProperty("op",routeOnly?"ROUTE_ONLY":"CONNECT");
+                        step.setProperty("to",value);
+                        step.setProperty("gainLinear",1.);
+                        if(connect)step.setProperty("tap","POST_FADER");
+                    }else if(clearPrimary)step.setProperty("op","DISCONNECT");
+                    else{step.setProperty("op","REMOVE");step.setProperty("edgeId",decimalText(edge));}
+                    out.setProperty("changes",juce::var(juce::Array<juce::var>{change}));
+                }else out.setProperty("format",value);
+                request->setProperty("payload",payload);
             }else request->setProperty("value",value);
             pending=Pending{p.epoch,p.workspace,p.roster,channel,edge,p.revision,id,op,value,false,now};
             if(formatEdit)pending->destination=c->out;
