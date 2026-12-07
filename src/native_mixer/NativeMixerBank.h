@@ -15,6 +15,7 @@
 #include "NativeAuxiliaryWindow.h"
 #include "NativeFaderPanel.h"
 #include "NativeWireLayer.h"
+#include "NativeWireBusChoice.h"
 #include "NativePanelLook.h"
 #include "ScalarGestureQueue.h"
 #include "MixerBankNavigation.h"
@@ -833,6 +834,15 @@ public:
         };
         layer.onMenu=[this](auto edge){showEdgeMenu(edge);};
         addAndMakeVisible(layer);layer.setAlwaysOnTop(true);
+        addChildComponent(wireBusChoice);
+        wireBusChoice.onChoice=[this](std::optional<bool> primary){
+            const auto proposal=busProposal;
+            dismissWireBusChoice();
+            if(!primary||!proposal||!matches(proposal->context))return;
+            const auto& c=proposal->context;
+            connectNavigatorRoute({c.epoch,c.workspace,c.logicalToken},c.revision,c.roster,
+                                  proposal->source,proposal->target,*primary);
+        };
         setOpaque(true);
     }
     ~NativeMixerBank()override{recoveryIo.setLookAndFeel(nullptr);for(auto* b:mixerCommands())b->setLookAndFeel(nullptr);dismissFxPicker();fxManager.reset();for(auto& strip:strips){strip->onWireGesture={};strip->onFxDrag={};}stopTimer();}
@@ -844,7 +854,7 @@ public:
     std::function<juce::var(const juce::var&)> readNamedPresets;
     void acceptSnapshot(const juce::var& s){
         auto p=MixerProjection::read(s);
-        if(!p){busPatch.invalidate();logicalIo.invalidate();physical.invalidate();physicalSnapshot=juce::var{};cancelWireDraft();projection={};dismissFxPicker();gate.invalidate();rackGate.invalidate();fileGate.invalidate();editor.invalidate();globalFxIntent.invalidate();queue.clear();groupMembers.clear();freshReceipt=rackFreshReceipt=false;selection=sof=selectedEdge=0;layoutDirty=true;rebind();return;}
+        if(!p){busPatch.invalidate();logicalIo.invalidate();physical.invalidate();physicalSnapshot=juce::var{};cancelWireDraft();dismissWireBusChoice();projection={};dismissFxPicker();gate.invalidate();rackGate.invalidate();fileGate.invalidate();editor.invalidate();globalFxIntent.invalidate();queue.clear();groupMembers.clear();freshReceipt=rackFreshReceipt=false;selection=sof=selectedEdge=0;layoutDirty=true;rebind();return;}
         freshReceipt=rackFreshReceipt=false;lastSnapshot=now();
         physicalSnapshot=s;physical.observe(*p,s,lastSnapshot);busPatch.observe(*p,s,lastSnapshot);logicalIo.observe(*p,s,lastSnapshot);
         if(activeWire&&(activeWire->context.epoch!=p->epoch||activeWire->context.workspace!=p->workspace||activeWire->context.roster!=p->roster||activeWire->context.revision!=p->revision||!p->admitted))cancelWireDraft();
@@ -860,6 +870,7 @@ public:
         gate.observe(*p,now());rackGate.observe(*p,now());fileGate.observe(*p);editor.observe(*p,now());globalFxIntent.observe(*p,now());
         const bool completed=pending&&!gate.pending&&gate.status=="Accepted";
         projection=std::move(*p);
+        if(busProposal&&!matches(busProposal->context))dismissWireBusChoice();
         if(completed&&!pending->groupMembers.empty()&&pending->groupMembers==groupMembers)groupMembers.clear();
         if(activeFx&&!fxSourceFresh())cancelFxDrag();
         if(selectedEdge&&!std::any_of(projection.edges.begin(),projection.edges.end(),[&](const auto& e){return e.id==selectedEdge&&!e.primary;})){selectedEdge=0;sof=0;}
@@ -1279,7 +1290,7 @@ public:
     void setFold(FoldState s,bool animate=true){
         if (s == fold) return;
         cancelFxDrag();
-        cancelWireDraft();
+        cancelWireDraft();dismissWireBusChoice();
         queue.dropUnfinished();
         layoutDirty = true;
         fold = s;
@@ -1292,7 +1303,7 @@ public:
     }
     void resized()override{
         cancelFxDrag();
-        cancelWireDraft();layoutDirty=true;
+        cancelWireDraft();dismissWireBusChoice();layoutDirty=true;
         const auto message=workspaceMessageBounds();
         recoveryIo.setBounds(message.getX(),message.getY()+100,std::min(116,message.getWidth()),28);
         layoutMixerCommands();
@@ -1353,7 +1364,7 @@ public:
         g.drawFittedText(fileGate.status.isNotEmpty()?fileGate.status:hostStatus.isNotEmpty()?hostStatus+"  |  "+detail:detail,
             footer.withTrimmedRight(13),juce::Justification::centredLeft,1,.85f);
     }
-    void visibilityChanged()override{if(!isShowing()){dismissFxPicker();closeFxManager();cancelWireDraft();stopTimer();gate.invalidate();rackGate.invalidate();fileGate.invalidate();editor.invalidate();globalFxIntent.invalidate();queue.clear();freshReceipt=rackFreshReceipt=false;}}
+    void visibilityChanged()override{if(!isShowing()){dismissFxPicker();closeFxManager();cancelWireDraft();dismissWireBusChoice();stopTimer();gate.invalidate();rackGate.invalidate();fileGate.invalidate();editor.invalidate();globalFxIntent.invalidate();queue.clear();freshReceipt=rackFreshReceipt=false;}}
 private:
     NativePanelLook panelLook;
     juce::TextButton recoveryIo{"Audio I/O"};
@@ -1604,6 +1615,19 @@ private:
         dispatch(id,op,std::move(value),edge);
     }
     struct MenuContext {std::uint64_t epoch,revision,roster,workspace;juce::String logicalToken;};
+    struct BusProposal {MenuContext context;std::uint64_t source,target;};
+    std::optional<BusProposal> busProposal;
+    NativeWireBusChoice wireBusChoice{art};
+    void dismissWireBusChoice(){busProposal.reset();wireBusChoice.setVisible(false);}
+    void proposeWireBus(std::uint64_t source,std::uint64_t target,juce::Point<int> anchor){
+        const auto* from=projection.find(source);
+        const auto* to=projection.find(target);
+        if(!from||!to||to->role!="GROUP"||!routingReady())return;
+        busProposal=BusProposal{menuContext(),source,target};
+        wireBusChoice.present("ROUTE "+from->name+juce::String::fromUTF8(" → ")+to->name,
+            {anchor.x,anchor.y,1,1},getLocalBounds().reduced(8));
+        if(!wireBusChoice.isVisible())dismissWireBusChoice();
+    }
     struct ActiveWire {
         MenuContext context;
         std::uint64_t source;
@@ -1688,7 +1712,7 @@ private:
     void wireGesture(std::uint64_t id,WireGesturePhase phase,juce::Point<float> at){
         if(phase==WireGesturePhase::cancel){cancelWireDraft();return;}
         if(phase==WireGesturePhase::begin){
-            cancelWireDraft();
+            cancelWireDraft();dismissWireBusChoice();
             const auto* owner=projection.find(id);
             if(!owner||!fold.wire||!routingReady()||!projection.allows(*owner,"APPLY_WIRE_TRANSACTION"))return;
             // Calculate topology eligibility once at pointer-down. A changed
@@ -1698,7 +1722,7 @@ private:
                 if(link==NavigatorLink::send||link==NavigatorLink::choice)
                     gesture.targets.insert(destination);
             if(const auto* main=projection.find(projection.main);
-               main&&main->known&&owner->out!=main->id)
+               main&&main->known&&owner->out==0)
                 gesture.targets.insert(main->id);
             activeWire=std::move(gesture);
             return;
@@ -1727,8 +1751,12 @@ private:
         if(!source||!validPoint(pointer)){cancelWireDraft();return;}
         if(phase==WireGesturePhase::end){
             const auto target=candidate.id;
+            const auto* destination=projection.find(target);
             cancelWireDraft();
-            if(target)send(id,target==projection.main?"WIRE_ROUTE_ONLY":"WIRE_CONNECT",decimalText(target),0);
+            if(destination&&destination->role=="GROUP")
+                proposeWireBus(id,target,{juce::roundToInt(candidate.centre.x),juce::roundToInt(candidate.centre.y)});
+            else if(destination)
+                send(id,target==projection.main?"WIRE_ROUTE_ONLY":"WIRE_CONNECT",decimalText(target),0);
             return;
         }
         draft.held=candidate.id;
@@ -1741,7 +1769,7 @@ private:
                        candidate.id?colour:source->accent(),candidate.id!=0);
     }
     MenuContext menuContext()const{return {projection.epoch,projection.revision,projection.roster,projection.workspace,projection.logicalToken};}
-    bool matches(MenuContext c)const{return isShowing()&&projection.admitted&&!busPatch.pending&&!logicalIo.pending&&!physical.pending&&!gate.pending&&c.epoch==projection.epoch&&c.revision==projection.revision&&c.roster==projection.roster&&c.workspace==projection.workspace;}
+    bool matches(MenuContext c)const{return isShowing()&&projection.admitted&&!busPatch.pending&&!logicalIo.pending&&!physical.pending&&!gate.pending&&c.epoch==projection.epoch&&c.revision==projection.revision&&c.roster==projection.roster&&c.workspace==projection.workspace&&c.logicalToken==projection.logicalToken;}
     bool matchesFxContext(const MenuContext& c)const{
         if(!projection.logicalOnly)return c.logicalToken.isEmpty()&&matches(c);
         return isShowing()&&rackReady()&&!physical.pending&&
@@ -2061,17 +2089,23 @@ private:
         });
     }
     void showConnectMenu(std::uint64_t id){
-        auto* source=projection.find(id);if(!source||gate.pending||!projection.allows(*source,"APPLY_WIRE_TRANSACTION"))return;
-        select(id);auto menu=makeMixerSvgMenu();std::vector<std::uint64_t> targets;
+        if(!routingReady())return;
+        const auto links=navigatorLinks(id);
+        select(id);dismissWireBusChoice();
+        auto menu=makeMixerSvgMenu();std::vector<std::pair<std::uint64_t,NavigatorLink>> targets;
         for(const auto& c:projection.channels){
-            if(c.id==id||(c.role!="INPUT"&&c.role!="GROUP"&&c.role!="FX_RETURN"))continue;
-            if(std::any_of(projection.edges.begin(),projection.edges.end(),[&](const auto& e){return e.from==id&&e.to==c.id;}))continue;
-            targets.push_back(c.id);menu.addItem(int(targets.size()),"Connect to "+c.name);
+            const auto row=links.find(c.id);
+            if(row==links.end()||(row->second!=NavigatorLink::send&&row->second!=NavigatorLink::choice))continue;
+            targets.emplace_back(c.id,row->second);menu.addItem(int(targets.size()),"Connect to "+c.name);
         }
         if(targets.empty())return;
-        auto context=menuContext();juce::Component::SafePointer<NativeMixerBank> safe(this);
-        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this),[safe,context,id,targets=std::move(targets)](int n){
-            if(safe&&safe->matches(context)&&n>0&&std::size_t(n)<=targets.size())safe->send(id,"WIRE_CONNECT",decimalText(targets[std::size_t(n-1)]),0);
+        const auto context=menuContext();juce::Component::SafePointer<NativeMixerBank> safe(this);
+        const auto anchor=getLocalPoint(nullptr,juce::Desktop::getMousePosition());
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this),[safe,context,id,anchor,targets=std::move(targets)](int n){
+            if(!safe||!safe->matches(context)||!safe->routingReady()||n<=0||std::size_t(n)>targets.size())return;
+            const auto [target,link]=targets[std::size_t(n-1)];
+            if(link==NavigatorLink::choice)safe->proposeWireBus(id,target,anchor);
+            else safe->send(id,"WIRE_CONNECT",decimalText(target),0);
         });
     }
     void showEdgeMenu(std::uint64_t id){
@@ -2090,7 +2124,7 @@ private:
             else if(n==3)safe->send(edge.from,"SET_SEND_ENABLED",!edge.sendEnabled,edge.id);
         });
     }
-    void select(std::uint64_t id){if(selection!=id){cancelWireDraft();queue.dropUnfinished();selection=id;sof=0;selectedEdge=0;layoutDirty=true;rebind();}}
+    void select(std::uint64_t id){if(selection!=id){cancelWireDraft();dismissWireBusChoice();queue.dropUnfinished();selection=id;sof=0;selectedEdge=0;layoutDirty=true;rebind();}}
     static juce::String bankLabel(BankRange range){
         if(!range.first)return "CH";
         return "CH "+juce::String(static_cast<int>(range.first)).paddedLeft('0',2)+
@@ -2098,7 +2132,7 @@ private:
     }
     void selectBank(std::size_t candidate){
         if(candidate>=bankCount(normalCount(),capacity())||candidate==page)return;
-        cancelWireDraft();queue.dropUnfinished();page=candidate;layoutDirty=true;rebind();
+        cancelWireDraft();dismissWireBusChoice();queue.dropUnfinished();page=candidate;layoutDirty=true;rebind();
     }
     void showFilterMenu(){
         auto menu=makeMixerSvgMenu();

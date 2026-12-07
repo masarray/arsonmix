@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+#include "native_mixer_probe_peer.h"
 #include "NativeMixerPilotWindow.h"
 #include "../src/ArSonFixedFxFace.h"
 #include "../src/NativeBuiltInFxBypassOverlay.h"
@@ -386,6 +387,97 @@ int runBankProbe(int argc,char** argv){
     }
     if(argc>2 && juce::String::fromUTF8(argv[1])=="--soundpad"){
         probeNativeSoundPad(snapshot,argv[2]);
+        return 0;
+    }
+    if(argc>2 && juce::String::fromUTF8(argv[1])=="--wire-bus-gesture"){
+        MixerProbeWindow window;window.setSize(626,866);
+        NativeMixerBank bank;bank.setBounds(window.getLocalBounds());window.addAndMakeVisible(bank);
+        window.addToDesktop(juce::ComponentPeer::windowIsTemporary);window.setVisible(true);
+        auto fold=bank.foldState();fold.wire=true;bank.setFold(fold,false);
+        auto view=snapshot.clone();
+        const auto graph=view.getProperty("graph",{});
+        graph.getDynamicObject()->setProperty("edges",juce::var(juce::Array<juce::var>{}));
+        const auto rows=graph.getProperty("channels",{});
+        rows[1].getDynamicObject()->setProperty("role","GROUP");
+        rows[1].getDynamicObject()->setProperty("name","Music BUS");
+        std::vector<juce::var> commands;
+        bank.onIntent=[&](juce::var command){commands.push_back(command);};
+        bank.acceptSnapshot(view);
+        NativeMixerStrip *from=nullptr,*bus=nullptr,*main=nullptr;
+        NativeWireBusChoice* panel=nullptr;
+        for(auto* child:bank.getChildren()){
+            if(auto* strip=dynamic_cast<NativeMixerStrip*>(child)){
+                if(strip->identity()==9007199254740993ULL)from=strip;
+                if(strip->identity()==12)bus=strip;
+                if(strip->identity()==bank.routingProjection().main)main=strip;
+            }
+            if(auto* choice=dynamic_cast<NativeWireBusChoice*>(child))panel=choice;
+        }
+        check(from&&bus&&main&&panel,"native WIRE BUS gesture fixture");
+        check(bank.routingReady(),"BUS gesture needs current admitted graph");
+        const auto links=bank.navigatorLinks(from->identity());
+        check(links.contains(12)&&links.at(12)==NavigatorLink::choice,"BUS is eligible for choice");
+        check(bank.foldState().wire&&from->isShowing()&&bus->isShowing(),"WIRE sockets visible");
+        juce::Button *via=nullptr,*parallel=nullptr;
+        for(auto* c:panel->getChildren()){
+            if(c->getComponentID()=="wire.bus.via")via=dynamic_cast<juce::Button*>(c);
+            if(c->getComponentID()=="wire.bus.parallel")parallel=dynamic_cast<juce::Button*>(c);
+        }
+        check(via&&parallel,"explicit BUS route choices");
+        const auto drag=[&](NativeMixerStrip* target){
+            const auto start=from->jack(true),dest=from->getLocalPoint(target,target->jack(false));
+            const auto mouse=juce::Desktop::getInstance().getMainMouseSource();
+            const auto time=juce::Time::getCurrentTime();
+            const auto event=[&](juce::Point<float> p,bool down,bool moved){
+                const auto mods=down?juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier):juce::ModifierKeys{};
+                return juce::MouseEvent(mouse,p,mods,0,0,0,0,0,from,from,time,start,time,1,moved);
+            };
+            from->mouseDown(event(start,true,false));from->mouseDrag(event(dest,true,true));
+            if(target==bus){
+                NativeWireLayer* layer=nullptr;
+                for(auto* c:bank.getChildren())if(auto* w=dynamic_cast<NativeWireLayer*>(c))layer=w;
+                check(layer&&layer->draftVisible(),"physical pointer reaches WIRE layer before drop");
+            }
+            from->mouseUp(event(dest,false,true));
+        };
+        drag(bus);check(panel->isVisible()&&commands.empty(),"snapped BUS drop is only a proposal");
+        const auto picture=juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(argv[2])).getChildFile("native-wire-bus-choice.png");
+        check(!picture.existsAsFile()||picture.deleteFile(),"replace native BUS choice image");
+        {
+            const auto frame=panel->createComponentSnapshot(panel->getLocalBounds(),true,1.f);
+            juce::FileOutputStream stream(picture);
+            check(frame.isValid()&&stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(frame,stream),"capture native BUS choice");
+        }
+        check(panel->keyPressed(juce::KeyPress(juce::KeyPress::escapeKey))&&!panel->isVisible()&&commands.empty(),"Escape sends no route change");
+        drag(bus);check(panel->isVisible(),"BUS can be proposed again");
+        graph.getDynamicObject()->setProperty("revision","26");
+        bank.acceptSnapshot(view);
+        check(!panel->isVisible()&&commands.empty(),"canonical revision closes stale BUS decision");
+        parallel->onClick();check(commands.empty(),"stale button cannot dispatch");
+        drag(bus);check(panel->isVisible(),"fresh BUS choice after revision");
+        via->onClick();
+        auto q=commands.empty()?juce::var{}:commands.back().getProperty("payload",{}).getProperty("changes",{})[0];
+        check(commands.size()==1&&!panel->isVisible()&&q.getProperty("op",{})==juce::var("ROUTE_ONLY")&&
+            q.getProperty("to",{})==juce::var("12"),"Via Bus Only dispatches one exact primary route command");
+        auto ack=juce::JSON::parse(R"({"status":"ACCEPTED","deviceEpoch":"91","graphRevision":"27","rosterRevision":"9"})");
+        ack.getDynamicObject()->setProperty("requestId",commands.front().getProperty("requestId",{}));
+        check(bank.acceptAck(ack),"BUS route completes only on matching ACK and readback");
+        rows[0].getDynamicObject()->setProperty("primaryOutId","12");
+        graph.getDynamicObject()->setProperty("edges",juce::JSON::parse(
+            R"([{"edgeId":"9223372036854775809","from":"9007199254740993","to":"12","gainLinear":1,"enabled":true,"sendEnabled":true,"tap":"POST_FADER","primaryOutput":true}])"));
+        graph.getDynamicObject()->setProperty("revision","27");
+        bank.acceptSnapshot(view);
+        drag(main);check(commands.size()==1&&!panel->isVisible(),"dropping on MAIN never replaces an existing BUS output");
+        graph.getDynamicObject()->setProperty("revision","28");
+        rows[0].getDynamicObject()->setProperty("primaryOutId","18446744073709551615");
+        graph.getDynamicObject()->setProperty("edges",juce::var(juce::Array<juce::var>{}));
+        bank.acceptSnapshot(view);
+        drag(bus);check(panel->isVisible(),"restored MAIN route permits new BUS choice");
+        parallel->onClick();
+        q=commands.back().getProperty("payload",{}).getProperty("changes",{})[0];
+        check(commands.size()==2&&q.getProperty("op",{})==juce::var("CONNECT")&&
+            q.getProperty("to",{})==juce::var("12"),"Parallel Send dispatches one exact send, not a primary reroute");
+        window.removeFromDesktop();
         return 0;
     }
     if(argc>2 && juce::String::fromUTF8(argv[1])=="--audio-io"){

@@ -30,6 +30,7 @@ target_include_directories(ARMixNativeMixerWireMotionTest PRIVATE "${REPO}/src/n
 target_compile_features(ARMixNativeMixerWireMotionTest PRIVATE cxx_std_20)
 add_test(NAME NativeMixerWireMotion COMMAND ARMixNativeMixerWireMotionTest)
 add_test(NAME NativeMixerWirePanel COMMAND ARMixNativeMixerHardwareProbe --wire "${CMAKE_CURRENT_BINARY_DIR}/native-wire-panels.png")
+add_test(NAME NativeMixerWireBusGesture COMMAND ARMixNativeMixerHardwareProbe --bank --wire-bus-gesture "${CMAKE_CURRENT_BINARY_DIR}")
 # Catch falling off a non-void probe at compile time, without changing JUCE flags.
 set(PROBE_SOURCES "${REPO}/tests/native_mixer_hardware_probe.cpp" "${REPO}/tests/native_mixer_fader_probe.cpp" "${REPO}/tests/native_mixer_wire_probe.cpp" "${REPO}/tests/native_mixer_layout_test.cpp" "${REPO}/tests/native_mixer_wire_motion_test.cpp")
 if(MSVC)
