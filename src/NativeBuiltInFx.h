@@ -9,9 +9,15 @@
 #include "../engine/builtin_fx/AutoDuckerProcessor.h"
 #include "../engine/builtin_fx/AntiNoizProcessor.h"
 #include "../engine/builtin_fx/GraphicEq31Processor.h"
+#if defined(ARMIX_NATIVE_DYNAMIC_EQ_CANDIDATE)
+#include "../engine/builtin_fx/DynamicEqProcessor.h"
+#endif
 #include "../engine/builtin_fx/ChannelHarmonyProcessor.h"
 #if defined(ARMIX_NATIVE_OPTIC_CANDIDATE)
 #include "../engine/builtin_fx/OpticProcessor.h"
+#endif
+#if defined(ARMIX_NATIVE_MULTIBAND_CANDIDATE)
+#include "../engine/builtin_fx/MultibandProcessor.h"
 #endif
 #if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
 #include "../engine/builtin_fx/RappSonProcessor.h"
@@ -148,6 +154,13 @@ inline constexpr std::array nativeBuiltInFx{
         "NATIVE_EQ_UNSUPPORTED_AUDIO_FORMAT","NATIVE_EQ_PREPARE_REJECTED",
         "NATIVE_EQ_PREPARE_EXCEPTION","Saved native EQ state rejected; graph unchanged",
         prepareNativeBuiltInFx<ChannelEqProcessor>},
+#if defined(ARMIX_NATIVE_DYNAMIC_EQ_CANDIDATE)
+    NativeBuiltInFx{DynamicEqProcessor::catalogIdentity,"Dynamic EQ","EQ",true,8000.,384000.,
+        "NATIVE_DEQ_HOST_UNAVAILABLE","NATIVE_DEQ_DEVICE_CHANGED",
+        "NATIVE_DEQ_UNSUPPORTED_AUDIO_FORMAT","NATIVE_DEQ_PREPARE_REJECTED",
+        "NATIVE_DEQ_PREPARE_EXCEPTION","Saved Dynamic EQ state rejected; graph unchanged",
+        prepareNativeBuiltInFx<DynamicEqProcessor>},
+#endif
     NativeBuiltInFx{GraphicEq31Processor::catalogIdentity,"Graphic EQ 31","EQ",true,8000.,384000.,
         "NATIVE_GEQ31_HOST_UNAVAILABLE","NATIVE_GEQ31_DEVICE_CHANGED",
         "NATIVE_GEQ31_UNSUPPORTED_AUDIO_FORMAT","NATIVE_GEQ31_PREPARE_REJECTED",
@@ -195,6 +208,13 @@ inline constexpr std::array nativeBuiltInFx{
         "NATIVE_OPTIC_UNSUPPORTED_AUDIO_FORMAT","NATIVE_OPTIC_PREPARE_OR_PDC_REJECTED",
         "NATIVE_OPTIC_PREPARE_EXCEPTION","Saved Voice Changer state rejected; graph unchanged",
         prepareNativeBuiltInFx<OpticProcessor>},
+#endif
+#if defined(ARMIX_NATIVE_MULTIBAND_CANDIDATE)
+    NativeBuiltInFx{MultibandProcessor::catalogIdentity,"Multiband Dynamics","Dynamics",true,32000.,192000.,
+        "NATIVE_MULTIBAND_HOST_UNAVAILABLE","NATIVE_MULTIBAND_DEVICE_CHANGED",
+        "NATIVE_MULTIBAND_UNSUPPORTED_AUDIO_FORMAT","NATIVE_MULTIBAND_PREPARE_OR_PDC_REJECTED",
+        "NATIVE_MULTIBAND_PREPARE_EXCEPTION","Saved Multiband Dynamics state rejected; graph unchanged",
+        prepareNativeBuiltInFx<MultibandProcessor>},
 #endif
     NativeBuiltInFx{ChannelHarmonyProcessor::catalogIdentity,"Harmonice","Utility",true,32000.,192000.,
         "NATIVE_HARMONY_HOST_UNAVAILABLE","NATIVE_HARMONY_DEVICE_CHANGED",

@@ -16,16 +16,18 @@ class Editor final : public juce::Component, private juce::Timer {
 public:
     explicit Editor(Session& s):model_(s){
         setOpaque(true);setWantsKeyboardFocus(true);
-        loadArtwork();buildBase();setSize(960,560);
+        loadArtwork();buildBase();releaseBakedArtwork();setSize(960,560);
     }
-    ~Editor() override {stopTimer();model_.close();}
+    ~Editor() override {stopTimer();model_.close();if(onClosed)onClosed();}
+    std::function<void()> onClosed;
+    std::function<void(int,int)> requestSize;
     std::function<void()> toggleFullscreen; // supplied by owned host window
     std::function<void(int)> requestMidiLearn; // supplied by host mapping service
     bool artworkReady() const noexcept {return artworkReady_;}
     void visibilityChanged() override {updateLifecycle();}
     void parentHierarchyChanged() override {updateLifecycle();}
     void paint(juce::Graphics& g) override {
-        g.fillAll(col(0xff181e28));
+        g.fillAll(col(0xff192536));
         g.addTransform(juce::AffineTransform::scale(float(getWidth())/960.f,float(getHeight())/560.f));
         g.drawImage(base_,rect(0,0,960,560),juce::RectanglePlacement::stretchToFit);
         drawGraph(g);drawMeters(g);drawHeader(g);
@@ -37,9 +39,18 @@ public:
         drawFooter(g);
     }
     void mouseDown(const juce::MouseEvent& e) override {
-        grabKeyboardFocus();const auto p=logical(e.position);
+        grabKeyboardFocus();pointerDown(logical(e.position),e.mods,e.getNumberOfClicks());
+    }
+    void mouseDrag(const juce::MouseEvent& e) override {pointerDrag(logical(e.position));}
+    void mouseUp(const juce::MouseEvent&) override {pointerUp();}
+private:
+    // The smoke fixture exercises the exact production pointer routing,
+    // not a second implementation or direct writes to DSP parameters.
+    friend struct EditorQualification;
+    void pointerDown(juce::Point<float> p,juce::ModifierKeys mods,int clicks) {
+        if(drag_!=Drag::none)model_.endGesture();
         drag_=Drag::none;repaint();
-        if(e.mods.isPopupMenu()){
+        if(mods.isPopupMenu()){
             const int h=hitBand(p);
             if(h>=0){model_.select(h);bandMenu();}
             return;
@@ -71,7 +82,7 @@ public:
             if(model_.selected()>=0){
                 const auto b=selectedBand();const auto q=point(b);
                 const float y=dbY(b.gain+b.range);
-                if(b.present&&b.dynamicsEnabled&&gainShape(b.shape)&&std::abs(y-q.y)>7.f
+                if(b.present&&b.enabled&&b.dynamicsEnabled&&gainShape(b.shape)&&std::abs(y-q.y)>7.f
                     &&std::abs(p.x-q.x)<9.f&&std::abs(p.y-y)<9.f){
                     drag_=Drag::range;model_.beginGesture();repaint();return;
                 }
@@ -79,17 +90,17 @@ public:
             const int h=hitBand(p);
             if(h>=0){
                 model_.select(h);
-                if(e.mods.isAltDown())model_.toggleBand();
+                if(mods.isAltDown())model_.toggleBand();
                 else {drag_=Drag::band;model_.beginGesture();}
-            }else if(e.getNumberOfClicks()>1){
-                model_.add(xHz(p.x),yDb(p.y));
-                if(model_.selected()>=0){drag_=Drag::band;model_.beginGesture();}
+            }else if(clicks>1){
+                model_.beginGesture();
+                if(model_.add(xHz(p.x),yDb(p.y))>=0)drag_=Drag::band;
+                else model_.endGesture();
             }else model_.select(-1);
         }
         repaint();
     }
-    void mouseDrag(const juce::MouseEvent& e) override {
-        const auto p=logical(e.position);
+    void pointerDrag(juce::Point<float> p) {
         if(drag_==Drag::band)model_.move(xHz(p.x),yDb(p.y));
         else if(drag_==Drag::range)model_.set(Param::range,yDb(p.y)-selectedBand().gain);
         else if(drag_==Drag::knob){
@@ -99,10 +110,11 @@ public:
         else if(drag_==Drag::output)model_.setOutput(startValue_+(start_.y-p.y)*.12);
         repaint();
     }
-    void mouseUp(const juce::MouseEvent&) override {
+    void pointerUp() {
         if(drag_!=Drag::none)model_.endGesture();
         drag_=Drag::none;repaint();
     }
+public:
     void mouseDoubleClick(const juce::MouseEvent& e) override {
         const auto p=logical(e.position);
         if(model_.selected()>=0){
@@ -117,7 +129,7 @@ public:
         if(rect(785,521,105,28).contains(p))model_.setOutput(0.);
     }
     void mouseWheelMove(const juce::MouseEvent& e,const juce::MouseWheelDetails& wheel) override {
-        const auto p=logical(e.position);
+        const auto p=logical(e.position);repaint();
         if(model_.selected()>=0&&selectedBand().present){
             for(int i=0;i<7;++i){
                 if(i>=5&&!model_.details())continue;
@@ -130,6 +142,7 @@ public:
         if(h>=0){model_.select(h);model_.set(EditorModel::Param::q,selectedBand().q*std::exp(wheel.deltaY*.4));}
     }
     bool keyPressed(const juce::KeyPress& k) override {
+        repaint();
         if(k==juce::KeyPress::deleteKey||k==juce::KeyPress::backspaceKey){model_.remove();return true;}
         if(k==juce::KeyPress::escapeKey){model_.select(-1);return true;}
         if(k.getModifiers().isCommandDown()&&k.getKeyCode()=='Z'){
@@ -207,11 +220,10 @@ private:
     void buildBase(){
         base_=juce::Image(juce::Image::RGB,1920,1120,true);
         juce::Graphics g(base_);g.addTransform(juce::AffineTransform::scale(2.f));
-        juce::ColourGradient chassis(col(0xff374552),0,0,col(0xff181e28),0,560,false);
-        chassis.addColour(.42,col(0xff222a34));g.setGradientFill(chassis);g.fillRoundedRectangle(rect(0,0,960,560),13);
+        g.fillAll(col(0xff192536));
         juce::ColourGradient display(col(0xff1d2937),0,9,col(0xff111923),0,551,false);
         display.addColour(.35,col(0xff101822));display.addColour(.69,col(0xff192536));
-        g.setGradientFill(display);g.fillRoundedRectangle(rect(9,9,942,542),8);
+        g.setGradientFill(display);g.fillRect(rect(9,9,942,542));
         art(g,Art::ambient,rect(9,9,942,542));art(g,Art::grid,plot());
         art(g,Art::header,rect(9,9,942,62.25f));art(g,Art::footer,rect(9,519,942,32));
         art(g,Art::recess,rect(915,63,28,420));
@@ -230,24 +242,66 @@ private:
         art(g,Art::legendPost,rect(700,57,19,5));label(g,"Live",rect(720,49,30,17),9.5f,muted());
         art(g,Art::legendLive,rect(764,55,13,7));label(g,"Dynamic",rect(779,49,48,17),9.5f,muted());
     }
+    void releaseBakedArtwork(){
+        // These layers are already in base_. Do not keep a second full-size
+        // raster of the chassis/grid after composing the immutable surface.
+        for(auto a:{Art::ambient,Art::grid,Art::header,Art::footer,Art::recess,
+                    Art::meterIdle,Art::legendPre,Art::legendPost,Art::legendLive})
+            images_[std::size_t(a)]={};
+    }
     void updateLifecycle(){
-        if(isShowing()){model_.open();if(!isTimerRunning())startTimerHz(30);}
-        else{stopTimer();model_.close();spectrum_={};pre_.clear();post_.clear();}
+        if(isShowing()){model_.open();model_.setSpectrumEnabled(analyzerMode_!=3);if(!isTimerRunning())startTimerHz(30);}
+        else{stopTimer();drag_=Drag::none;model_.close();if(onClosed)onClosed();spectrum_={};displaySpectrum_.reset();lastSpectrumMs_=0.;pre_.clear();post_.clear();meterDb_.fill(-120.f);holdDb_.fill(-120.f);holdTicks_={};}
     }
     void timerCallback() override {
         const bool changed=model_.refresh();
-        bool fresh=model_.readSpectrum(frame_);
-        if(fresh){computer_.compute(frame_,spectrum_);updateSpectrumPaths();}
+        MeterFrame mf;const bool meter=model_.readMeter(mf);
+        bool meterChanged=false;
+        for(std::size_t i=0;i<2;++i){
+            const float old=meterDb_[i],held=holdDb_[i];
+            const float db=meter?float(20.*std::log10(std::max(1.e-6,double(mf.peak[i])))):-120.f;
+            meterDb_[i]=std::max(db,std::max(-120.f,old-.8f));
+            if(db>=held&&db>-120.f){holdDb_[i]=db;holdTicks_[i]=30;}
+            else if(holdTicks_[i])--holdTicks_[i];
+            else holdDb_[i]=std::max(meterDb_[i],std::max(-120.f,held-.8f));
+            meterChanged|=old!=meterDb_[i]||held!=holdDb_[i];
+        }
+        bool fresh=model_.readSpectrum(frame_)&&analyzerMode_!=3;
+        if(fresh){
+            computer_.compute(frame_,spectrum_);
+            const double now=juce::Time::getMillisecondCounterHiRes();
+            displaySpectrum_.update(spectrum_,lastSpectrumMs_>0.?(now-lastSpectrumMs_)*.001:1./30.);
+            lastSpectrumMs_=now;updateSpectrumPaths();
+        }
         if(changed)updateEqPaths();
-        if(changed||fresh||drag_!=Drag::none)repaint();
+        if(changed||fresh||meterChanged||drag_!=Drag::none)repaint();
     }
     void updateEqPaths(){
         const auto& s=model_.snapshot();combined_.clear();staticCurve_.clear();
         auto nominal=s;
         for(auto& b:nominal.bands)b=nominalBand(b.settings,s.sampleRate);
         for(auto& p:bandPaths_)p.clear();
-        if(!model_.ready())return;
+        for(auto& p:rangePaths_)p.clear();
+        dashedStatic_.clear();
+        if(!model_.ready()||!Core::validRate(s.sampleRate))return;
         constexpr int steps=240;
+        for(std::size_t j=0;j<bandCount;++j){
+            const auto& b=s.bands[j].settings;
+            if(!b.present||!b.enabled||!b.dynamicsEnabled||!gainShape(b.shape)||b.range==0.)continue;
+            const auto limit=nominalBand(b,s.sampleRate,b.range);
+            const auto base=nominalBand(b,s.sampleRate);
+            std::array<P,steps+1> other{};int count=0;
+            auto& path=rangePaths_[j];
+            for(int i=0;i<=steps;++i){
+                const float x=49.f+828.f*float(i)/steps;const double f=xHz(x);
+                if(f>=s.sampleRate*.5)break;
+                const auto y=[&](const BandReadback& v){return dbY(20.*std::log10(std::max(1.e-12,std::abs(bandResponse(v,s.sampleRate,f)))));};
+                if(i==0)path.startNewSubPath(x,y(base));else path.lineTo(x,y(base));
+                other[std::size_t(count++)]={x,y(limit)};
+            }
+            for(int i=count-1;i>=0;--i)path.lineTo(other[std::size_t(i)]);
+            if(count)path.closeSubPath();
+        }
         for(int i=0;i<=steps;++i){
             const float x=49.f+828.f*float(i)/steps;
             const double f=xHz(x);
@@ -262,19 +316,37 @@ private:
                 if(i==0)bandPaths_[j].startNewSubPath(x,dbY(bd));else bandPaths_[j].lineTo(x,dbY(bd));
             }
         }
+        const float dash[]={4.f,4.f};
+        juce::PathStrokeType(1.f).createDashedStroke(dashedStatic_,staticCurve_,dash,2);
     }
     void updateSpectrumPaths(){
-        pre_.clear();post_.clear();if(!Core::validRate(spectrum_.rate))return;
-        for(int i=0;i<=320;++i){
-            const float x=49.f+828.f*float(i)/320.f;const double hz=xHz(x);
-            if(hz>spectrum_.rate*.5)break;
-            const double pos=hz*spectrumSize/spectrum_.rate;
-            const auto bin=std::min(std::size_t(pos),spectrum_.pre.size()-2);
-            const float t=float(pos-double(bin));
-            const auto sy=[&](const auto& a){return 63.f-4.2f*std::clamp(a[bin]+t*(a[bin+1]-a[bin]),-100.f,0.f);};
-            if(i==0){pre_.startNewSubPath(x,sy(spectrum_.pre));post_.startNewSubPath(x,sy(spectrum_.post));}
-            else{pre_.lineTo(x,sy(spectrum_.pre));post_.lineTo(x,sy(spectrum_.post));}
-        }
+        pre_.clear();post_.clear();
+        if(displaySpectrum_.count<2)return;
+        const auto build=[&](juce::Path& path,const SpectrumDisplay::Trace& values){
+            const auto point=[&](std::size_t i){
+                return P{49.f+828.f*float(i)/float(SpectrumDisplay::points-1),63.f-4.2f*values[i]};
+            };
+            auto prev=point(0);path.startNewSubPath(prev.x,prev.y);
+            for(std::size_t i=1;i<displaySpectrum_.count;++i){
+                const auto next=point(i);
+                path.quadraticTo(prev.x,prev.y,(prev.x+next.x)*.5f,(prev.y+next.y)*.5f);
+                prev=next;
+            }
+            path.lineTo(prev.x,prev.y);
+        };
+        build(pre_,displaySpectrum_.pre);build(post_,displaySpectrum_.post);
+    }
+    static void spectrumCurve(juce::Graphics& g,const juce::Path& p,bool post){
+        if(p.isEmpty())return;
+        auto fill=p;const auto bounds=p.getBounds();
+        if(bounds.getY()>=482.99f)return;
+        fill.lineTo(bounds.getRight(),483.f);fill.lineTo(bounds.getX(),483.f);fill.closeSubPath();
+        const auto c=post?col(0xffa8c6db):col(0xff758da3);
+        juce::ColourGradient fade(c.withAlpha(post?.24f:.13f),0.f,bounds.getY(),
+                                  col(0xff273b4b).withAlpha(.015f),0.f,483.f,false);
+        g.setGradientFill(fade);g.fillPath(fill);
+        g.setColour((post?col(0xffb2cbdc):col(0xff7e97aa)).withAlpha(post?.55f:.33f));
+        g.strokePath(p,juce::PathStrokeType(post?1.f:.8f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
     }
     static void filledCurve(juce::Graphics& g,const juce::Path& p,float baseline,juce::Colour colour){
         if(p.isEmpty())return;
@@ -284,13 +356,17 @@ private:
     }
     void drawGraph(juce::Graphics& g){
         juce::Graphics::ScopedSaveState save(g);g.reduceClipRegion(plot().toNearestInt());
-        if(analyzerMode_==0||analyzerMode_==1)filledCurve(g,pre_,483,col(0xff8596a9));
-        if(analyzerMode_==0||analyzerMode_==2)filledCurve(g,post_,483,col(0xffaac4d2));
-        for(std::size_t i=0;i<bandCount;++i)filledCurve(g,bandPaths_[i],230.312f,bandColour(i));
+        if(analyzerMode_==0||analyzerMode_==1)spectrumCurve(g,pre_,false);
+        if(analyzerMode_==0||analyzerMode_==2)spectrumCurve(g,post_,true);
+        for(std::size_t i=0;i<bandCount;++i){
+            filledCurve(g,bandPaths_[i],230.312f,bandColour(i));
+            if(!rangePaths_[i].isEmpty()){
+                g.setColour(bandColour(i).withAlpha(.18f));g.fillPath(rangePaths_[i]);
+                g.setColour(bandColour(i).withAlpha(.4f));g.strokePath(rangePaths_[i],juce::PathStrokeType(.6f));
+            }
+        }
         g.setColour(col(0xff9fb8c7).withAlpha(.55f));
-        juce::Path dashed;const float dash[]={4.f,4.f};
-        juce::PathStrokeType(1.f).createDashedStroke(dashed,staticCurve_,dash,2);
-        g.fillPath(dashed);
+        g.fillPath(dashedStatic_);
         g.setColour(col(0xffcceaf5).withAlpha(.14f));g.strokePath(combined_,juce::PathStrokeType(6.f));
         g.setColour(col(0xffd8f4ff));g.strokePath(combined_,juce::PathStrokeType(2.1f));
         for(std::size_t i=0;i<bandCount;++i){
@@ -300,7 +376,7 @@ private:
             art(g,a,rect(p.x-18,p.y-18,36,36),b.enabled?1.f:.36f);
             if(int(i)==model_.selected()){
                 g.setColour(accent());g.drawEllipse(rect(p.x-11,p.y-11,22,22),1.2f);
-                if(b.dynamicsEnabled&&gainShape(b.shape)){
+                if(b.enabled&&b.dynamicsEnabled&&gainShape(b.shape)){
                     const float y=dbY(b.gain+b.range);
                     g.setColour(bandColour(i).withAlpha(.8f));g.drawLine(p.x,p.y,p.x,y,1.3f);
                     g.fillEllipse(rect(p.x-3,y-3,6,6));
@@ -310,7 +386,7 @@ private:
         }
     }
     P point(const Band& b) const {
-        const double maxHz=model_.ready()?std::min(24000.,model_.snapshot().sampleRate*.45):24000.;
+        const double maxHz=model_.ready()?std::min(24000.,model_.rate()*.45):24000.;
         return {hzX(std::min(b.frequency,maxHz)),dbY(gainShape(b.shape)?b.gain:0.)};
     }
     int hitBand(P p) const {
@@ -319,33 +395,41 @@ private:
             const float d=p.getDistanceFrom(point(b));if(d<distance){distance=d;hit=int(i);}}
         return hit;
     }
+    static juce::Colour meterColour(int i){
+        static constexpr std::array<float,8> pos{0.f,.24f,.43f,.62f,.74f,.85f,.94f,1.f};
+        static constexpr std::array<std::uint32_t,8> rgb{0xff139b3d,0xff37d443,0xff68ed35,0xffcce732,0xfff1d82d,0xffffab22,0xfff87824,0xffe83e2e};
+        const float v=float(i)/29.f;
+        for(std::size_t j=1;j<pos.size();++j)if(v<=pos[j])return col(rgb[j-1]).interpolatedWith(col(rgb[j]),(v-pos[j-1])/(pos[j]-pos[j-1]));
+        return col(rgb.back());
+    }
     void drawMeters(juce::Graphics& g){
         for(int ch=0;ch<2;++ch){
-            const auto peak=spectrum_.peak[std::size_t(ch)];
-            const double db=20.*std::log10(std::max(1.e-8,double(peak)));
+            const float db=meterDb_[std::size_t(ch)];
             const int cells=std::clamp(int(std::ceil((db+60.)/2.)),0,30);
             const float x=919.f+10.f*ch;
             for(int i=0;i<cells;++i){
-                g.setColour(i<19?col(0xff46e76b):i<27?col(0xffe5ef43):i<29?col(0xffffac39):col(0xfff16b42));
+                g.setColour(meterColour(i));
                 g.fillRect(rect(x+2,471.f-14.f*i,6,12));
             }
+            const int held=std::clamp(int(std::ceil((holdDb_[std::size_t(ch)]+60.f)/2.f)),0,30);
+            if(held>cells){g.setColour(meterColour(held-1));g.fillRect(rect(x+2,471.f-14.f*(held-1),6,12));}
             art(g,Art::meterShade,rect(x,63,10,420));
         }
-        const float peak=std::max(spectrum_.peak[0],spectrum_.peak[1]);
-        label(g,peak>1.e-6f?number(20.*std::log10(peak)):"-∞",rect(912,47,34,16),9.5f,ink());
+        const float peak=std::max(holdDb_[0],holdDb_[1]);
+        label(g,peak>-120.f?number(peak):juce::String::fromUTF8("-\xe2\x88\x9e"),rect(912,47,34,16),9.5f,ink());
     }
     void drawHeader(juce::Graphics& g){
-        label(g,"↶",rect(252,16,32,22),17.f);label(g,"↷",rect(282,16,32,22),17.f);
+        label(g,juce::String::fromUTF8("\xe2\x86\xb6"),rect(252,16,32,22),17.f);label(g,juce::String::fromUTF8("\xe2\x86\xb7"),rect(282,16,32,22),17.f);
         label(g,model_.abIndex()==0?"A/B":"B/A",rect(321,17,36,22),11.f);
         label(g,"Copy",rect(358,17,40,22),11.f);
-        label(g,"‹",rect(405,16,33,22),17.f);label(g,"›",rect(571,16,32,22),17.f);
+        label(g,juce::String::fromUTF8("\xe2\x80\xb9"),rect(405,16,33,22),17.f);label(g,juce::String::fromUTF8("\xe2\x80\xba"),rect(571,16,32,22),17.f);
         label(g,presetNames_[std::size_t(preset_)],rect(441,16,123,24),12.f);
         g.setColour(model_.fxEnabled()?col(0xffb4dc8f):muted().withAlpha(.5f));g.fillEllipse(rect(633,24,6,6));
         label(g,model_.fxEnabled()?"FX ON":"FX OFF",rect(640,17,48,22),9.5f);
         label(g,"Delta",rect(690,17,40,22),11.f,model_.monitor().delta?accent():muted());
         label(g,"Help",rect(745,17,40,22),11.f,muted());
         label(g,number(100.*zoom_,0)+"%",rect(801,17,50,22),11.f);
-        label(g,"⛶",rect(904,16,28,22),15.f,toggleFullscreen?ink():muted().withAlpha(.5f));
+        label(g,juce::String::fromUTF8("\xe2\x9b\xb6"),rect(904,16,28,22),15.f,toggleFullscreen?ink():muted().withAlpha(.5f));
         label(g,analyzerMode_==0?"PRE / POST":analyzerMode_==1?"PRE":analyzerMode_==2?"POST":"ANALYZER OFF",rect(49,48,105,17),8.5f,muted(),juce::Justification::centredLeft);
     }
     double value(int i) const {
@@ -367,7 +451,7 @@ private:
     }
     juce::String valueText(int i) const {
         const auto v=value(i);
-        if(i==0)return v>=1000.?number(v/1000.,2)+" kHz":number(v,0)+" Hz";
+        if(i==0)return v>=1000.?number(v/1000.,2)+" kHz":number(v,1)+" Hz";
         if(i==2)return number(v,2);
         if(i>=5)return number(v,v<10.?1:0)+" ms";
         return signedDb(v);
@@ -394,17 +478,17 @@ private:
         art(g,Art::selector,rect(207,412,90,27));
         if(b.shape==Shape::bell)art(g,Art::bell,rect(215,419,24,13));
         label(g,shapeNames_[std::size_t(b.shape)],rect(240,414,49,22),10.f);
-        label(g,"⌄",rect(282,415,13,20),11.f,muted());
+        label(g,juce::String::fromUTF8("\xe2\x8c\x84"),rect(282,415,13,20),11.f,muted());
         label(g,"Stereo",rect(204,446,45,21),10.5f,muted());
         label(g,"Solo",rect(257,446,42,21),10.5f,model_.monitor().solo==int(i)?accent():muted());
         for(int k=0;k<5;++k)drawKnob(g,k);
-        label(g,"Auto",rect(611,380,39,24),10.f,muted());
+        label(g,"Manual",rect(611,380,49,24),10.f,muted());
         const auto reduction=model_.snapshot().bands[i].dynamicDb;
         label(g,signedDb(reduction),rect(670,376,62,23),10.5f,accent());
         g.setColour(col(0xff10202a));g.fillRoundedRectangle(rect(677,401,50,4),2);
         g.setColour(accent());g.fillRoundedRectangle(rect(677,401,50.f*float(std::min(1.,std::abs(reduction)/std::max(.1,std::abs(b.range)))),4),2);
         art(g,Art::detail,rect(673,417,60,38));
-        label(g,model_.details()?"Details ⌄":"Details ⌃",rect(677,419,52,30),9.5f,ink());
+        label(g,model_.details()?juce::String::fromUTF8("Details \xe2\x8c\x84"):juce::String::fromUTF8("Details \xe2\x8c\x83"),rect(677,419,52,30),9.5f,ink());
     }
     void drawAdvanced(juce::Graphics& g){
         art(g,Art::advanced,rect(493,243,250,104));
@@ -415,7 +499,7 @@ private:
         const auto b=selectedBand();
         const bool external=b.detector==Detector::external;
         label(g,external?"External":"Internal",rect(649,291,64,22),10.5f);
-        label(g,"⌄",rect(715,291,13,22),11.f,muted());
+        label(g,juce::String::fromUTF8("\xe2\x8c\x84"),rect(715,291,13,22),11.f,muted());
         label(g,external&&!model_.snapshot().externalAvailable?"SC missing":"Timing: manual",rect(642,320,93,18),9.5f,external&&!model_.snapshot().externalAvailable?col(0xffefb878):muted());
     }
     R quickBounds() const {
@@ -432,14 +516,14 @@ private:
         label(g,"Q "+number(b.q,2),rect(q.getX()+71,q.getY()+31,47,20),10.f,muted());
         if(b.enabled)art(g,Art::quick,rect(q.getX()+117,q.getY()+5,71,33));
         else art(g,Art::bandOff,rect(q.getX()+121,q.getY()+7,63,25));
-        label(g,b.dynamicsEnabled?"DYNAMIC":"STATIC",rect(q.getX()+121,q.getY()+34,63,15),8.f,accent());
+        label(g,!b.enabled?"BYPASSED":b.dynamicsEnabled?"DYNAMIC":"STATIC",rect(q.getX()+121,q.getY()+34,63,15),8.f,accent());
     }
     void drawFooter(juce::Graphics& g){
         label(g,"MIDI Learn",rect(106,523,86,24),10.5f,requestMidiLearn?ink():muted().withAlpha(.55f));
         label(g,"Minimum Phase",rect(252,523,113,24),10.5f,ink());
         const char* modes[]={"Pre + Post","Pre","Post","Off"};
         label(g,juce::String("Analyzer:  ")+modes[analyzerMode_],rect(400,523,166,24),10.5f,ink());
-        label(g,model_.ready()?number(model_.snapshot().sampleRate/1000.,1)+" kHz":"— kHz",rect(590,523,62,24),10.f,muted());
+        label(g,model_.ready()?number(model_.snapshot().sampleRate/1000.,1)+" kHz":juce::String::fromUTF8("\xe2\x80\x94 kHz"),rect(590,523,62,24),10.f,muted());
         label(g,"EQ "+number(100.*model_.monitor().amount,0)+"%",rect(684,523,80,24),10.f,ink());
         label(g,"Output  "+signedDb(model_.monitor().outputDb),rect(783,523,111,24),10.5f,ink());
     }
@@ -448,26 +532,30 @@ private:
     }
     template<class Fn>void menu(juce::PopupMenu& m,Fn f){
         m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this),
-            [safe=juce::Component::SafePointer<Editor>(this),f](int id){if(safe&&id)f(*safe,id);});
+            [safe=juce::Component::SafePointer<Editor>(this),f](int id){if(safe&&id){f(*safe,id);safe->repaint();}});
     }
     void shapeMenu(){
+        const int slot=model_.selected();
         juce::PopupMenu m;for(int i=0;i<6;++i)m.addItem(i+1,shapeNames_[i],true,int(selectedBand().shape)==i);
-        menu(m,[](Editor& e,int id){e.model_.shape(Shape(id-1));});
+        menu(m,[slot](Editor& e,int id){if(e.model_.selected()==slot)e.model_.shape(Shape(id-1));});
     }
     void detectorMenu(){
+        const int slot=model_.selected();
         juce::PopupMenu m;m.addItem(1,"Internal",true,selectedBand().detector==Detector::internal);
         m.addItem(2,"External",true,selectedBand().detector==Detector::external);
-        menu(m,[](Editor& e,int id){e.model_.detector(id==1?Detector::internal:Detector::external);});
+        menu(m,[slot](Editor& e,int id){if(e.model_.selected()==slot)e.model_.detector(id==1?Detector::internal:Detector::external);});
     }
     void bandMenu(){
+        const int slot=model_.selected();
         juce::PopupMenu m;m.addItem(1,"Band bypass",true,!selectedBand().enabled);m.addItem(2,"Dynamics",gainShape(selectedBand().shape),selectedBand().dynamicsEnabled);
         m.addItem(3,"Solo",true,model_.monitor().solo==model_.selected());m.addItem(4,"Delete band");
-        menu(m,[](Editor& e,int id){if(id==1)e.model_.toggleBand();else if(id==2)e.model_.toggleDynamics();else if(id==3)e.model_.toggleSolo();else if(id==4)e.model_.remove();});
+        menu(m,[slot](Editor& e,int id){if(e.model_.selected()!=slot)return;if(id==1)e.model_.toggleBand();else if(id==2)e.model_.toggleDynamics();else if(id==3)e.model_.toggleSolo();else if(id==4)e.model_.remove();});
     }
     void numericEdit(int i){
         auto* w=new juce::AlertWindow(names_[std::size_t(i)],"Enter value",juce::MessageBoxIconType::NoIcon);
         w->addTextEditor("value",number(value(i),3));
-        w->addButton("Apply",1,juce::KeyPress::returnKey);w->addButton("Cancel",0,juce::KeyPress::escapeKey);
+        w->addButton("Apply",1,juce::KeyPress(juce::KeyPress::returnKey));
+        w->addButton("Cancel",0,juce::KeyPress(juce::KeyPress::escapeKey));
         const int slot=model_.selected();
         w->enterModalState(true,juce::ModalCallbackFunction::create([safe=juce::Component::SafePointer<Editor>(this),w,i,slot](int result){
             if(safe&&result==1&&safe->model_.selected()==slot){
@@ -501,7 +589,7 @@ private:
         else if(rect(626,9,62,36).contains(p))model_.toggleFx();
         else if(rect(690,9,40,36).contains(p))model_.toggleDelta();
         else if(rect(745,9,40,36).contains(p))juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon,"Dynamic EQ","Double-click graph: add band. Drag point: frequency/gain. Alt-click: bypass. Wheel: Q. Right-click: band menu. Double-click knob: numeric entry. Delete: remove band. Auto: one-shot threshold calibration.");
-        else if(rect(801,9,50,36).contains(p)){juce::PopupMenu m;for(int i=0;i<4;++i)m.addItem(i+1,number((i+2)*25,0)+"%");menu(m,[](Editor& e,int id){e.zoom_=(id+1)*.25;e.setSize(juce::roundToInt(960*e.zoom_),juce::roundToInt(560*e.zoom_));});}
+        else if(rect(801,9,50,36).contains(p)){juce::PopupMenu m;for(int i=0;i<4;++i)m.addItem(i+1,number((i+2)*25,0)+"%");menu(m,[](Editor& e,int id){e.zoom_=(id+1)*.25;const int w=juce::roundToInt(960*e.zoom_),h=juce::roundToInt(560*e.zoom_);if(e.requestSize)e.requestSize(w,h);else e.setSize(w,h);});}
         else if(rect(904,9,28,36).contains(p)){if(toggleFullscreen)toggleFullscreen();}
         else return false;
         repaint();return true;
@@ -511,7 +599,8 @@ private:
         if(rect(106,519,86,32).contains(p)){if(requestMidiLearn&&model_.selected()>=0)requestMidiLearn(model_.selected());}
         else if(rect(400,519,166,32).contains(p)){
             analyzerMode_=(analyzerMode_+1)%4;
-            // Off is a presentation choice; capture still supplies stereo meter.
+            model_.setSpectrumEnabled(analyzerMode_!=3);
+            if(analyzerMode_==3){displaySpectrum_.reset();lastSpectrumMs_=0.;pre_.clear();post_.clear();}
         }else if(rect(684,519,80,32).contains(p)){drag_=Drag::amount;start_=p;startValue_=model_.monitor().amount;}
         else if(rect(783,519,111,32).contains(p)){drag_=Drag::output;start_=p;startValue_=model_.monitor().outputDb;}
         else return false;
@@ -519,10 +608,13 @@ private:
     }
     EditorModel model_;
     SpectrumComputer computer_;SpectrumFrame frame_{};Spectrum spectrum_{};
+    SpectrumDisplay displaySpectrum_{};double lastSpectrumMs_=0.;
     std::array<juce::Image,std::size_t(Art::count)> images_{};
     juce::Image base_;
-    juce::Path combined_,staticCurve_,pre_,post_;
-    std::array<juce::Path,bandCount> bandPaths_{};
+    juce::Path combined_,staticCurve_,dashedStatic_,pre_,post_;
+    std::array<juce::Path,bandCount> bandPaths_{},rangePaths_{};
+    std::array<float,2> meterDb_{-120.f,-120.f},holdDb_{-120.f,-120.f};
+    std::array<unsigned,2> holdTicks_{};
     bool artworkReady_=false;
     int analyzerMode_=0,preset_=0,knob_=0;
     double zoom_=1.,startValue_=0.;

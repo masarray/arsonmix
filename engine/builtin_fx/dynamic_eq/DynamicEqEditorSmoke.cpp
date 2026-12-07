@@ -1,16 +1,99 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-#include "DynamicEqEditor.h"
-#include <juce_gui_basics/juce_gui_basics.h>
+#include "../DynamicEqProcessor.h"
+#include "../../../src/NativeOwnedFloatingWindow.h"
 #include <cstdio>
+#include <cstring>
+using namespace armix::builtin_fx;
 using namespace armix::builtin_fx::dynamic_eq;
-// Isolated native compile and offscreen-render fixture; does not open devices.
+namespace armix::builtin_fx::dynamic_eq {
+struct EditorQualification {
+    static bool capture(Editor& e,const char* name,float scale=1.f){
+        const auto dir=juce::File::getCurrentWorkingDirectory().getChildFile("dynamic-eq-evidence");
+        if(!dir.createDirectory().wasOk())return false;
+        const auto path=dir.getChildFile(name);
+        if(path.existsAsFile()&&!path.deleteFile())return false;
+        juce::FileOutputStream stream(path);
+        if(!stream.openedOk())return false;
+        const auto image=e.createComponentSnapshot(e.getLocalBounds(),true,scale);
+        juce::PNGImageFormat png;
+        return !image.isNull()&&png.writeImageToStream(image,stream)&&stream.getStatus().wasOk();
+    }
+    static bool run(Editor& e,Session& s){
+        e.model_.open();
+        auto click=[&](float x,float y,int count=1){
+            e.pointerDown({x,y},juce::ModifierKeys{},count);e.pointerUp();
+        };
+        auto settle=[&](){
+            std::array<float,128> l{},r{};
+            // Let production timer be the sole telemetry consumer. Feed real
+            // deterministic PCM; never substitute fabricated render curves.
+            unsigned phase=0;
+            for(int i=0;i<32;++i){
+                for(std::size_t j=0;j<l.size();++j) {
+                    const double t=double(phase++)/48000.;
+                    l[j]=r[j]=float(.04*std::sin(2.*pi*770.*t)+.01*std::sin(2.*pi*3500.*t));
+                }
+                s.processStereo(l.data(),r.data(),l.size());e.timerCallback();
+            }
+            if(e.combined_.isEmpty()||e.staticCurve_.isEmpty()||e.pre_.isEmpty()||e.post_.isEmpty()||e.displaySpectrum_.count<300)return false;
+            return true;
+        };
+        // At first open, point coordinates must use prepared sample rate,
+        // not an empty telemetry snapshot. Select restored 770 Hz band.
+        const auto point=e.point(s.desired().bands[0]);
+        if(point.x<400.f||point.x>550.f)return false;
+        click(point.x,point.y);if(e.model_.selected()!=0)return false;
+        click(240,393);if(!settle())return false;if(s.desired().bands[0].enabled||!capture(e,"band-bypassed.png"))return false;
+        click(240,393);click(565,392);if(!settle())return false;
+        if(!s.desired().bands[0].enabled||!s.desired().bands[0].dynamicsEnabled||e.bandPaths_[0].isEmpty()||e.rangePaths_[0].isEmpty())return false;
+        if(!capture(e,"band-active.png")||!capture(e,"band-active-125.png",1.25f))return false;
+        // Analyzer OFF retains EQ/PCM and must discard the visual envelope.
+        for(int i=0;i<3;++i)click(485,535);
+        if(e.analyzerMode_!=3||!e.pre_.isEmpty()||!e.post_.isEmpty()||e.displaySpectrum_.count!=0)return false;
+        if(!capture(e,"analyzer-off.png"))return false;
+        click(485,535);if(!settle()||e.analyzerMode_!=0)return false;
+        click(700,433);if(!e.model_.details()||!capture(e,"dynamics-details.png"))return false;
+        // Frequency knob drag through the same hit route used by mouseDown.
+        e.pointerDown({341,406},juce::ModifierKeys{},1);
+        e.pointerDrag({341,386});e.pointerUp();if(!settle())return false;
+        if(s.desired().bands[0].frequency<=770.)return false;
+        e.model_.undo();if(!settle())return false;if(s.desired().bands[0].frequency!=770.)return false;
+        click(276,456);click(708,28);if(!settle())return false;
+        if(s.desired().monitor.solo!=0||!s.desired().monitor.delta)return false;
+        e.model_.close();if(!settle())return false;
+        return s.quiescent()&&s.desired().monitor.solo==-1&&!s.desired().monitor.delta;
+    }
+};
+}
 int main(){
     juce::ScopedJuceInitialiser_GUI gui;
-    Session s;if(!s.prepare(48000.))return 1;
-    Editor editor(s);
-    if(!editor.artworkReady()||editor.getWidth()!=960||editor.getHeight()!=560)return 2;
-    const auto image=editor.createComponentSnapshot(editor.getLocalBounds());
-    if(image.isNull()||image.getWidth()!=960||image.getHeight()!=560)return 3;
-    std::puts("Dynamic EQ M3 native artwork decode and 960x560 render PASS");
-    return 0;
+    DynamicEqProcessor p;p.prepareToPlay(48000.,128);
+    if(!p.isReady()||p.getLatencySamples()!=0)return 1;
+    ProgramState v;v.bands[0].present=v.bands[0].enabled=true;v.bands[0].frequency=770.;v.bands[0].gain=6.;
+    const auto wire=StateCodec::encode(v);if(!p.restoreUnpublishedState(wire.data(),int(wire.size())))return 2;
+    p.sealForRealtime();
+    juce::AudioBuffer<float> pcm(2,128);juce::MidiBuffer midi;
+    double in=0.,out=0.;unsigned index=0;
+    for(int block=0;block<300;++block){
+        for(int j=0;j<128;++j){const float x=float(.05*std::sin(2.*pi*770.*index++/48000.));
+            pcm.setSample(0,j,x);pcm.setSample(1,j,x);if(block>=250)in+=double(x)*x;}
+        p.processBlock(pcm,midi);
+        if(block>=250)for(int j=0;j<128;++j){const double x=pcm.getSample(0,j);out+=x*x;}
+    }
+    if(std::abs(10.*std::log10(out/in)-6.)>.15)return 3;
+    juce::MemoryBlock state;p.getStateInformation(state);
+    if(state.getSize()!=wire.size()||std::memcmp(state.getData(),wire.data(),wire.size())!=0)return 4;
+    for(int i=0;i<3;++i){
+        auto editor=armix::ui::createHostedAudioEditor(p);
+        if(!editor||editor->getWidth()!=960||editor->getHeight()!=560)return 5;
+        auto* panel=dynamic_cast<Editor*>(editor->getChildComponent(0));
+        if(!panel||!panel->artworkReady())return 6;
+        if(i==0&&!EditorQualification::run(*panel,p.session()))return 9;
+        const auto image=editor->createComponentSnapshot(editor->getLocalBounds());
+        if(image.isNull()||image.getWidth()!=960||image.getHeight()!=560)return 7;
+        editor.reset();if(p.getActiveEditor()!=nullptr)return 10;
+    }
+    DynamicEqProcessor restored;restored.prepareToPlay(96000.,128);
+    if(!restored.restoreUnpublishedState(state.getData(),int(state.getSize())))return 8;
+    std::puts("Dynamic EQ native adapter: PCM, zero PDC, state, resource decode, offscreen render, reopen PASS");
 }

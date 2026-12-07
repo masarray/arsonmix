@@ -139,6 +139,53 @@ inline double clean(float v) noexcept {
 inline float output(double v) noexcept {
     return std::isfinite(v)?static_cast<float>(std::clamp(v,-numericalCeiling,numericalCeiling)):0.f;
 }
+// M5: matched-pole bell magnitude fit, expressed in the SAME TPT SVF
+// coordinates. Based on the analog pole mapping and magnitude conditions
+// in Vicanek, Matched Second Order Digital Filters (2016), section 4.4.
+// Fit positive boost, invert for cut: reciprocal response and positive
+// stable denominator parameters even for deep cuts and broad Q.
+// No new audio stage or state. Only design at the existing control quantum.
+inline Mix bellMix(double g,double k,double a) noexcept {
+    const double kb=k/a;
+    const Mix conventional{g,kb,1.,kb*(a*a-1.),0.};
+    // Preserve existing low-frequency PCM; blend POLES, not transfer
+    // function coefficients, then refit the exact gain at the centre.
+    constexpr double lo=.198912367379658,hi=.414213562373095;
+    if(g<=lo)return conventional;
+    const double w=2.*std::atan(g),x=g*g/(1.+g*g);
+    const double boost=a<1.?1./a:a;
+    const double q=.5*k/boost,G2=boost*boost*boost*boost;
+    const double rho=std::exp(-q*w);
+    const double matched1=-2.*rho*(q<=1.?std::cos(w*std::sqrt(1.-q*q)):
+                                      std::cosh(w*std::sqrt(q*q-1.)));
+    const double matched2=rho*rho;
+    const double alpha=q*2.*g/(1.+g*g);
+    const double blt1=-2.*(1.-g*g)/((1.+g*g)*(1.+alpha));
+    const double blt2=(1.-alpha)/(1.+alpha);
+    const double u=std::clamp((g-lo)/(hi-lo),0.,1.),blend=u*u*(3.-2.*u);
+    const double a1=blt1+blend*(matched1-blt1),a2=blt2+blend*(matched2-blt2);
+    double d0=1.+a1+a2,d1=2.*(1.-a2),d2=1.-a1+a2;
+    // With x=sin^2(w/2), squared magnitude is a quadratic. Unity at
+    // DC, exact peak and zero derivative at centre uniquely fix N:
+    // N(x)=G^2 D(x)+(1-G^2) D(0) (1-x/x0)^2.
+    double n0=d0;
+    const double z=1.-1./x;
+    const double hf=G2*d2*d2+(1.-G2)*d0*d0*z*z;
+    if(!(hf>0.))return conventional;
+    double n2=std::sqrt(hf);
+    const double slope=G2*(d1*d1-2.*d0*(d0+d2))
+                        -2.*(1.-G2)*d0*d0/x+2.*n0*(n0+n2);
+    if(!(slope>0.))return conventional;
+    double n1=std::sqrt(slope);
+    if(a<1.){std::swap(d0,n0);std::swap(d1,n1);std::swap(d2,n2);}
+    if(!(d0>0.&&d1>0.&&d2>0.))return conventional;
+    const double cg=std::sqrt(d0/d2),ck=d1/(d2*cg),m0=n2/d2;
+    const Mix fitted{cg,ck,m0,n1/(d2*cg)-m0*ck,n0/d0-m0};
+    // At exactly zero gain retain the matched pole geometry but make
+    // the output bit-transparent; avoid a gain-sign denominator jump.
+    if(a==1.)return {cg,ck,1.,0.,0.};
+    return fitted;
+}
 template<class Factor>
 inline Mix audioMix(Shape shape,double g,double k,double db,Factor factor) noexcept {
         if(!gainShape(shape)) {
@@ -147,7 +194,7 @@ inline Mix audioMix(Shape shape,double g,double k,double db,Factor factor) noexc
             return {g,k,1.,-k,0.};
         }
         const double a=db==0.?1.:factor(db),a2=a*a;
-        if(shape==Shape::bell){const double kb=k/a;return {g,kb,1.,kb*(a2-1.),0.};}
+        if(shape==Shape::bell)return bellMix(g,k,a);
         const double root=db==0.?1.:factor(db*.5);
         if(shape==Shape::lowShelf)return {g/root,k,1.,k*(a-1.),a2-1.};
         return {g*root,k,a2,k*(1.-a)*a,1.-a2};
@@ -189,7 +236,10 @@ public:
         // Two cascaded RMS power poles suppress 2*f ripple without an
         // audio delay. LF needs longer averaging; HF remains responsive.
         const double f=std::min(b.frequency,rate*.45);
-        const double rmsMs=std::clamp(400./f,2.,40.);
+        // LF-only extension reduces rectification ripple and modulation
+        // harmonics. Blend out by 200 Hz; keep existing upper-band timing.
+        const double cycles=400.+200.*std::clamp((200.-f)/100.,0.,1.);
+        const double rmsMs=std::clamp(cycles/f,2.,40.);
         p.detectorPole_=std::exp(-1000./(rate*rmsMs));
         p.onsetPower_=std::pow(10.,(b.threshold-3.)/10.);
         p.inverseOnset_=1./p.onsetPower_;

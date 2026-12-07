@@ -231,6 +231,46 @@ class PagesPublicOriginTest(unittest.TestCase):
                               re.findall(r"NativeBuiltInFx\{([\w:]+),", block)], [optic])
             self.assertNotIn(optic, NATIVE_FX_GUIDES)
             identities.remove(optic)
+        # Multiband is a private WebView FIELD candidate, not a public guide.
+        # Keep the exception conditional on real build/registry/release guards.
+        multiband = "MultibandProcessor::catalogIdentity"
+        multiband_flag = "ARMIX_NATIVE_MULTIBAND_CANDIDATE"
+        if multiband in identities and re.search(
+                r'option\(' + multiband_flag + r'\s+"[^"]+"\s+OFF\)', cmake):
+            field_config = re.search(
+                r'if\("\$ENV\{FIELD_PREVIEW\}" STREQUAL "true"\)\s*\n'
+                r'\s*option\(ARMIX_NATIVE_MULTIBAND_CANDIDATE\s+"[^"]+"\s+ON\)'
+                r'.*?else\(\)\s*\n'
+                r'\s*option\(ARMIX_NATIVE_MULTIBAND_CANDIDATE\s+"[^"]+"\s+OFF\)\s*\nendif\(\)',
+                cmake, re.S)
+            self.assertIsNotNone(field_config)
+            self.assertIn("FIELD requires Multiband V4.1 native candidate", field_config.group(0))
+            self.assertIn("target_compile_definitions(ARMixConsole PRIVATE ARMIX_NATIVE_MULTIBAND_CANDIDATE=1)", cmake)
+            self.assertRegex(cmake, r'if\(ARMIX_NATIVE_MULTIBAND_CANDIDATE AND \(ARMIX_RELEASE_TAG OR ARMIX_M9_BETA_QUALIFICATION OR ARMIX_M9_PRIVATE_RC OR ARMIX_NATIVE_MIXER_PILOT OR ARMIX_NATIVE_MIXER_PRIMARY\)\)\s*\n\s*message\(FATAL_ERROR')
+            entries = re.findall(r"#if defined\(ARMIX_NATIVE_MULTIBAND_CANDIDATE\)\s*\n(.*?)\n#endif", registry, re.S)
+            self.assertEqual([identity for block in entries for identity in
+                              re.findall(r"NativeBuiltInFx\{([\w:]+),", block)], [multiband])
+            self.assertNotIn(multiband, NATIVE_FX_GUIDES)
+            identities.remove(multiband)
+        dynamic_eq = "DynamicEqProcessor::catalogIdentity"
+        dynamic_eq_flag = "ARMIX_NATIVE_DYNAMIC_EQ_CANDIDATE"
+        if dynamic_eq in identities and re.search(
+                r'option\(' + dynamic_eq_flag + r'\s+"[^"]+"\s+OFF\)', cmake):
+            field_config = re.search(
+                r'if\("\$ENV\{FIELD_PREVIEW\}" STREQUAL "true"\)\s*\n'
+                r'\s*option\(ARMIX_NATIVE_DYNAMIC_EQ_CANDIDATE\s+"[^"]+"\s+ON\)'
+                r'.*?else\(\)\s*\n'
+                r'\s*option\(ARMIX_NATIVE_DYNAMIC_EQ_CANDIDATE\s+"[^"]+"\s+OFF\)\s*\nendif\(\)',
+                cmake, re.S)
+            self.assertIsNotNone(field_config)
+            self.assertIn("WebView FIELD requires native Dynamic EQ", field_config.group(0))
+            self.assertIn("target_compile_definitions(ARMixConsole PRIVATE ARMIX_NATIVE_DYNAMIC_EQ_CANDIDATE=1)", cmake)
+            self.assertRegex(cmake, r'if\(ARMIX_NATIVE_DYNAMIC_EQ_CANDIDATE AND \(ARMIX_RELEASE_TAG OR ARMIX_M9_BETA_QUALIFICATION OR ARMIX_M9_PRIVATE_RC\)\)\s*\n\s*message\(FATAL_ERROR')
+            entries = re.findall(r"#if defined\(ARMIX_NATIVE_DYNAMIC_EQ_CANDIDATE\)\s*\n(.*?)\n#endif", registry, re.S)
+            self.assertEqual([identity for block in entries for identity in
+                              re.findall(r"NativeBuiltInFx\{([\w:]+),", block)], [dynamic_eq])
+            self.assertNotIn(dynamic_eq, NATIVE_FX_GUIDES)
+            identities.remove(dynamic_eq)
         self.assertEqual(identities, set(NATIVE_FX_GUIDES))
         self.assertEqual(len(FX_GUIDE_SLUGS), 14)
         for slug in FX_GUIDE_SLUGS:

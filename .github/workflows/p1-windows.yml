@@ -263,6 +263,14 @@ jobs:
             g++ -std=c++20 -O2 -Wall -Wextra -Werror -fno-fast-math tests/dynamic_eq_core_test.cpp -o "$RUNNER_TEMP/dynamic-eq-core"
             "$RUNNER_TEMP/dynamic-eq-core"
           fi
+      - name: Multiband Dynamics isolated core and control binding (no JUCE)
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -f engine/builtin_fx/multiband/MultibandCore.h ]]; then
+            g++ -std=c++20 -O2 -Wall -Wextra -Werror -fno-fast-math tests/multiband_core_test.cpp -o "$RUNNER_TEMP/multiband-core"
+            "$RUNNER_TEMP/multiband-core"
+          fi
       # Portable ChannelId PCM routing MUST be checked in under a minute,
       # before allocating a Windows JUCE/MSVC runner (93-CTest suite).
       - name: Native ChannelId pre/post and fader PCM golden (Linux no JUCE)

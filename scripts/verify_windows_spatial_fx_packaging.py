@@ -68,7 +68,7 @@ WEBVIEW_EXCLUDED_FLAGS = (
 )
 
 
-def require_webview_full_fx(cache: bytes, exe: bytes) -> list[str]:
+def require_webview_full_fx(cache: bytes, exe: bytes, *, private_field: bool = False) -> list[str]:
     lines = cache.decode("utf-8-sig", errors="strict").splitlines()
     for name, state in ([(flag, "ON") for flag in FULL_FX_FLAGS]
                         + [(flag, "OFF") for flag in WEBVIEW_EXCLUDED_FLAGS]):
@@ -81,7 +81,22 @@ def require_webview_full_fx(cache: bytes, exe: bytes) -> list[str]:
     for name, token in FULL_FX_CATALOG.items():
         if f"NATIVE_{token}_PREPARE_EXCEPTION".encode("ascii") not in exe:
             raise ValueError(f"WEBVIEW_FULL_FX_NOT_COMPILED:{name}")
-    return list(FULL_FX_CATALOG)
+    effects = list(FULL_FX_CATALOG)
+    # Private audition is not a change to the public beta.2 inventory.
+    if private_field:
+        require_optic_field(cache, exe, required=True)
+        effects.append("Voice Changer")
+    elif require_optic_field(cache, exe, required=False):
+        raise ValueError("WEBVIEW_PUBLIC_PRIVATE_FX_FORBIDDEN")
+    if require_multiband_field(cache, exe, required=False):
+        if not private_field:
+            raise ValueError("WEBVIEW_PUBLIC_PRIVATE_FX_FORBIDDEN")
+        effects.append("Multiband Dynamics")
+    if require_dynamic_eq_field(cache, exe, required=False):
+        if not private_field:
+            raise ValueError("WEBVIEW_PUBLIC_PRIVATE_FX_FORBIDDEN")
+        effects.append("Dynamic EQ")
+    return effects
 
 
 def require_spatial_products(cache: bytes, executable: bytes, scenes: dict[str, bytes]) -> dict[str, str]:
@@ -162,6 +177,56 @@ def require_optic_field(cache: bytes, executable: bytes, required: bool) -> bool
     return enabled
 
 
+MULTIBAND_FLAG = "ARMIX_NATIVE_MULTIBAND_CANDIDATE"
+MULTIBAND_MARKERS = (b"armix.builtin.multiband-dynamics.v1",
+                     b"NATIVE_MULTIBAND_PREPARE_EXCEPTION",
+                     b"Saved Multiband Dynamics state rejected; graph unchanged")
+
+
+def require_multiband_field(cache: bytes, executable: bytes, required: bool) -> bool:
+    lines = cache.decode("utf-8-sig", errors="strict").splitlines()
+    matches = [line for line in lines if line.startswith(MULTIBAND_FLAG + ":")]
+    enabled = matches == [f"{MULTIBAND_FLAG}:BOOL=ON"]
+    if not enabled and matches not in ([], [f"{MULTIBAND_FLAG}:BOOL=OFF"]):
+        raise ValueError("MULTIBAND_CONFIG_AMBIGUOUS")
+    if required and not enabled:
+        raise ValueError("MULTIBAND_FIELD_FEATURE_DISABLED")
+    if enabled:
+        if len(executable) < 4 * 1024 * 1024 or not executable.startswith(b"MZ"):
+            raise ValueError("MULTIBAND_FIELD_NOT_GUI_EXE")
+        for marker in MULTIBAND_MARKERS:
+            if marker not in executable:
+                raise ValueError(f"MULTIBAND_FIELD_CATALOG_MISSING:{marker.decode()}")
+    elif any(marker in executable for marker in MULTIBAND_MARKERS):
+        raise ValueError("MULTIBAND_NATIVE_CATALOG_WITHOUT_CONFIGURED_FEATURE")
+    return enabled
+
+
+DYNAMIC_EQ_FLAG = "ARMIX_NATIVE_DYNAMIC_EQ_CANDIDATE"
+DYNAMIC_EQ_MARKERS = (b"armix.builtin.dynamic-eq.v1",
+                     b"NATIVE_DEQ_PREPARE_EXCEPTION",
+                     b"Saved Dynamic EQ state rejected; graph unchanged")
+
+
+def require_dynamic_eq_field(cache: bytes, executable: bytes, required: bool) -> bool:
+    lines = cache.decode("utf-8-sig", errors="strict").splitlines()
+    matches = [line for line in lines if line.startswith(DYNAMIC_EQ_FLAG + ":")]
+    enabled = matches == [f"{DYNAMIC_EQ_FLAG}:BOOL=ON"]
+    if not enabled and matches not in ([], [f"{DYNAMIC_EQ_FLAG}:BOOL=OFF"]):
+        raise ValueError("DYNAMIC_EQ_CONFIG_AMBIGUOUS")
+    if required and not enabled:
+        raise ValueError("DYNAMIC_EQ_FIELD_FEATURE_DISABLED")
+    if enabled:
+        if len(executable) < 4 * 1024 * 1024 or not executable.startswith(b"MZ"):
+            raise ValueError("DYNAMIC_EQ_FIELD_NOT_GUI_EXE")
+        for marker in DYNAMIC_EQ_MARKERS:
+            if marker not in executable:
+                raise ValueError(f"DYNAMIC_EQ_FIELD_CATALOG_MISSING:{marker.decode()}")
+    elif any(marker in executable for marker in DYNAMIC_EQ_MARKERS):
+        raise ValueError("DYNAMIC_EQ_NATIVE_CATALOG_WITHOUT_CONFIGURED_FEATURE")
+    return enabled
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build-dir", type=Path, required=True)
@@ -169,7 +234,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--scene-dir", type=Path, default=Path("assets/imersip/scenes"))
     parser.add_argument("--require-rappson", action="store_true", default=os.environ.get("FIELD_PREVIEW") == "true")
     parser.add_argument("--webview-full-fx-receipt", type=Path)
+    parser.add_argument("--webview-private-field", action="store_true")
     args = parser.parse_args(argv)
+    if args.webview_private_field and not args.webview_full_fx_receipt:
+        parser.error("--webview-private-field requires --webview-full-fx-receipt")
     try:
         scenes = {name: (args.scene_dir / (name + ".png")).read_bytes() for name in SCENES}
         cache = (args.build_dir / "CMakeCache.txt").read_bytes()
@@ -185,8 +253,14 @@ def main(argv: list[str] | None = None) -> int:
             raise ValueError("RAPPSON_NATIVE_CATALOG_WITHOUT_CONFIGURED_FEATURE")
         if require_optic_field(cache, executable, os.environ.get("FIELD_PREVIEW") == "true"):
             print("OPTIC_NATIVE_BINARY_PASS catalog=armix.builtin.optic.v1")
+        # Legacy full-FX lanes retain their inventory; the new private
+        # Multiband profile explicitly requires its compiled native entry.
+        if require_multiband_field(cache, executable, os.environ.get("FIELD_PREVIEW") == "true" and args.webview_private_field):
+            print("MULTIBAND_NATIVE_BINARY_PASS catalog=armix.builtin.multiband-dynamics.v1")
+        if require_dynamic_eq_field(cache, executable, os.environ.get("FIELD_PREVIEW") == "true"):
+            print("DYNAMIC_EQ_NATIVE_BINARY_PASS catalog=armix.builtin.dynamic-eq.v1")
         if args.webview_full_fx_receipt:
-            effects = require_webview_full_fx(cache, executable)
+            effects = require_webview_full_fx(cache, executable, private_field=args.webview_private_field)
             args.webview_full_fx_receipt.write_text(json.dumps({
                 "evidence": "CONFIGURED_CACHE_AND_COMPILED_PE",
                 "mixerPresentation": "WEBVIEW_DESKTOP_PROFILE",
