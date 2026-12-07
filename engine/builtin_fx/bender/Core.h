@@ -359,7 +359,7 @@ public:
     bool setParameters(const Parameters& p) noexcept {
         if(!ready_||!p.valid())return false;
         params_=p;pitchTarget_=std::exp2(p.pitch/12);formantTarget_=std::exp2(p.formant/12);flatHz_=440*std::exp2((p.flattenNote-69)/12.f);
-        if(seen_==0){sourceBlend_=(!p.flatten&&p.pitch==0)?1.f:0.f;pitchRatio_=pitchTarget_;formantRatio_=formantTarget_;mix_=p.mix;transform_=(p.pitch!=0||p.formant!=0||p.flatten)?1:0;}
+        if(seen_==0){sourceBlend_=(!p.flatten&&p.pitch==0)?std::clamp((12.f-std::abs(p.formant))/5.f,0.f,1.f):0.f;pitchRatio_=pitchTarget_;formantRatio_=formantTarget_;mix_=p.mix;transform_=(p.pitch!=0||p.formant!=0||p.flatten)?1:0;}
         return true;
     }
     int latencySamples() const noexcept {return 0;} // no imposed transport offset; not a perceptual latency claim
@@ -409,14 +409,13 @@ public:
             // Dry voiced overlay is not used as a fallback.
             const float shifted=finite(voiced_*periodic+residual);
             // Source excitation is authoritative for pitch-neutral formant
-            // processing. Large formant moves still use the previously
-            // qualified spectral synthesis under sustained strong evidence;
-            // the source filter carries uncertain/unvoiced portions instead
-            // of muting them. Never introduce an unshifted voice fallback
-            // for nonzero pitch or flatten. Crossfade bounded transitions.
+            // processing up to seven semitones. Extreme moves retain the
+            // previous synthesis path until full-range formant fidelity is
+            // solved; do not switch modes on detector confidence. No raw
+            // source fallback for nonzero pitch or flatten.
             const bool sourceMode=!params_.flatten&&params_.pitch==0.f;
             const float extreme=std::clamp((std::abs(params_.formant)-7.f)/5.f,0.f,1.f);
-            const float targetBlend=sourceMode?1.f-extreme*(confidence_>.78f&&periodEvidence_>.97f?1.f:0.f):0.f;
+            const float targetBlend=sourceMode?1.f-extreme:0.f;
             sourceBlend_=parameterStep(sourceBlend_,targetBlend,alpha_);
             const auto sourcePast=[this](unsigned k) noexcept {return history_[(pos_-1-k)&(H-1)];};
             const float shaped=sourceFormant_.process(sourcePast,seen_,formantRatio_,

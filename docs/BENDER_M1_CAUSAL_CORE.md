@@ -437,3 +437,5 @@ real-speech gate requires zero >=20 ms voiced gaps, <=1% active attenuation
 and >=95% aggregate pitch target hits on the pinned corpus. Added 16
 connected-phoneme cases at all supported sample rates. Physical and
 licensed Waves listening still required. No redundant FIELD build.
+
+M4d ab41ae0 scoped regression 47747068348: all 16 new source-filter continuity cases passed, zero heavy attenuation frames; +/-12 legacy centroid regression failed (552.7/1220.9 Hz versus 400/1600 Hz) because confidence-driven mode selection kept mixing in source-filter output. Reject confidence-dependent switching. Use deterministic formant-depth transition: source-filter through +/-7, legacy at +/-12, smoothly interpolated between. This is a deliberately partial range FIELD candidate, not completion of M4c. The old extreme gate remains unmodified. No claims of continuity at extreme settings. Native and real speech must pass before FIELD.
