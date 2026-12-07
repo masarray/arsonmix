@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "GuitarRigProcessor.h"
+#include "GuitarRigForge65Art.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <array>
 #include <cmath>
@@ -22,6 +23,11 @@ class GuitarRigEditor final : public juce::AudioProcessorEditor,
     using Module=armix::guitarfx::Module;
     struct HardwareKnobs final : juce::LookAndFeel_V4 {
         juce::Image image;
+        bool projected=false, pedal=true;
+        juce::Slider::SliderLayout getSliderLayout(juce::Slider& s) override {
+            if(!projected)return juce::LookAndFeel_V4::getSliderLayout(s);
+            juce::Slider::SliderLayout layout;layout.sliderBounds=s.getLocalBounds();return layout;
+        }
         void drawRotarySlider(juce::Graphics& g,int x,int y,int w,int h,
                               float pos,float start,float end,
                               juce::Slider& slider) override {
@@ -29,6 +35,7 @@ class GuitarRigEditor final : public juce::AudioProcessorEditor,
                 juce::LookAndFeel_V4::drawRotarySlider(g,x,y,w,h,pos,start,end,slider);
                 return;
             }
+            if(projected){forge65::rotary(g,image,{float(x),float(y),float(w),float(h)},pos,pedal);return;}
             juce::Graphics::ScopedSaveState saved(g);
             const float cx=static_cast<float>(x+w/2),cy=static_cast<float>(y+h/2);
             const float radians=start+pos*(end-start);
@@ -78,12 +85,19 @@ public:
         draft_=bankDrafts_[selectedBank_];
         accepted_=draft_;
         lastMidiRevision_=processor_.midiProgramRevision();
-        loadArt();
+        // Decode the old skin only when the approved production art is unavailable.
+        if(!forge_.ready())loadArt();
+        lastSerial_=processor_.observedBlockSerial();
+        nowMs_=juce::Time::getMillisecondCounter();
+        lastBlockMs_=nowMs_;
         knobsLook_.image=knob_;
         buttonLook_.off=buttonOff_;buttonLook_.on=buttonOn_;
         switchLook_.off=switchOff_;switchLook_.on=switchOn_;
         stompLook_.off=stompOff_;stompLook_.on=stompOn_;
-        setSize(1060,640);
+        const bool v65=forge_.ready();
+        if(v65){focus_=0;knobsLook_.projected=true;driveLook_.projected=true;driveLook_.image=forge_.goldcap;
+            forgeStompLook_.art=&forge_;forgeRockerLook_.art=&forge_;}
+        setSize(v65?1320:1060,v65?880:640);
         for(std::size_t i=0;i<armix::guitarfx::factoryToneNames.size();++i)
             preset_.addItem(armix::guitarfx::factoryToneNames[i],
                             static_cast<int>(i)+1);
@@ -128,8 +142,7 @@ public:
             power_[i].setClickingTogglesState(false);
             power_[i].onClick=[this,i]{
                 if(draft_.count<=i)return;
-                draft_.blocks[i].enabled=!draft_.blocks[i].enabled;
-                markCustom();dirty_=true;refreshWidgets();repaint();
+                toggleBlock(i);
             };
             addAndMakeVisible(power_[i]);
         }
@@ -138,13 +151,16 @@ public:
             sliders_[i].setTextBoxStyle(juce::Slider::NoTextBox,false,0,0);
             sliders_[i].setRange(0.,1.,0.005);
             sliders_[i].setScrollWheelEnabled(true);
+            sliders_[i].setMouseDragSensitivity(180);
+            sliders_[i].setRotaryParameters(juce::degreesToRadians(225.f),juce::degreesToRadians(495.f),true);
             sliders_[i].setChangeNotificationOnlyOnRelease(false);
             sliders_[i].setLookAndFeel(&knobsLook_);
             sliders_[i].onValueChange=[this,i] {
-                if(refreshing_ || focus_>=draft_.count)return;
-                draft_.blocks[focus_].values[i]=static_cast<float>(
+                const auto module=forge_.ready()&&focus_<2?0u:focus_;
+                if(refreshing_ || module>=draft_.count)return;
+                draft_.blocks[module].values[i]=static_cast<float>(
                     sliders_[i].getValue());
-                markCustom();dirty_=true;repaint();
+                markCustom();dirty_=true;repaintParameter(module);
             };
             addAndMakeVisible(sliders_[i]);
         }
@@ -153,10 +169,40 @@ public:
         stomp_.setButtonText("");
         stomp_.setLookAndFeel(&stompLook_);
         stomp_.onClick=[this]{
-            if(focus_<2 && draft_.count>focus_)power_[focus_].triggerClick();
+            if(focus_<2)toggleBlock(forge_.ready()?0u:focus_);
         };
         addAndMakeVisible(stomp_);
-        status_.setJustificationType(juce::Justification::centredRight);
+        if(v65){
+            preset_.setColour(juce::ComboBox::backgroundColourId,juce::Colour(0xff080c0d));
+            preset_.setColour(juce::ComboBox::outlineColourId,juce::Colour(0xff464845));
+            preset_.setColour(juce::ComboBox::textColourId,juce::Colour(0xffe7d4b8));
+            preset_.setColour(juce::ComboBox::arrowColourId,juce::Colour(0xffdfbd8c));
+            status_.setFont(juce::Font(juce::FontOptions(11.f)));status_.setJustificationType(juce::Justification::centred);
+            for(auto& b:bankButtons_)b.setLookAndFeel(&hitLook_);
+            stomp_.setLookAndFeel(&forgeStompLook_);
+            stomp_.setTitle("Silent Gate bypass");
+            driveStomp_.setLookAndFeel(&forgeStompLook_);driveStomp_.setTitle("Copper Drive bypass");
+            driveStomp_.onClick=[this]{toggleBlock(1);};addAndMakeVisible(driveStomp_);
+            ampRocker_.setLookAndFeel(&forgeRockerLook_);ampRocker_.setTitle("Amplifier power");
+            ampRocker_.onClick=[this]{toggleBlock(2);};addAndMakeVisible(ampRocker_);
+            driveSlider_.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
+            driveSlider_.setTextBoxStyle(juce::Slider::NoTextBox,false,0,0);
+            driveSlider_.setRange(0.,1.,0.005);driveSlider_.setMouseDragSensitivity(180);
+            driveSlider_.setRotaryParameters(juce::degreesToRadians(225.f),juce::degreesToRadians(495.f),true);
+            driveSlider_.setScrollWheelEnabled(true);driveSlider_.setLookAndFeel(&driveLook_);
+            driveSlider_.setTitle("Drive");driveSlider_.setDoubleClickReturnValue(true,armix::guitarfx::factoryTone(0).blocks[1].values[0]);
+            driveSlider_.onValueChange=[this]{if(!refreshing_&&draft_.count>1){draft_.blocks[1].values[0]=float(driveSlider_.getValue());markCustom();dirty_=true;repaintParameter(1);}};
+            addAndMakeVisible(driveSlider_);
+            for(std::size_t i=0;i<4;++i){
+                focusButtons_[i].setLookAndFeel(&hitLook_);library_[i].setLookAndFeel(&hitLook_);
+                power_[i].setLookAndFeel(&hitLook_);power_[i].setTitle(juce::String("Toggle ")+names_[i]);
+                rigButtons_[i].setButtonText(names_[i]);rigButtons_[i].setLookAndFeel(&hitLook_);
+                rigButtons_[i].onClick=[this,i]{focus_=i;refreshWidgets();repaint();};addAndMakeVisible(rigButtons_[i]);
+            }
+            studio_.setButtonText("Studio");studio_.setLookAndFeel(&hitLook_);studio_.onClick=[this]{focus_=0;refreshWidgets();repaint();};addAndMakeVisible(studio_);
+        }
+        status_.setJustificationType(v65?juce::Justification::centred:juce::Justification::centredRight);
+        status_.setText("DSP OFFLINE",juce::dontSendNotification);
         status_.setColour(juce::Label::textColourId,
                           juce::Colour::fromRGB(213,170,112));
         addAndMakeVisible(status_);
@@ -187,8 +233,11 @@ public:
         for(auto& b:library_)b.setLookAndFeel(nullptr);
         for(auto& b:bankButtons_)b.setLookAndFeel(nullptr);
         stomp_.setLookAndFeel(nullptr);
+        driveStomp_.setLookAndFeel(nullptr);ampRocker_.setLookAndFeel(nullptr);driveSlider_.setLookAndFeel(nullptr);
+        studio_.setLookAndFeel(nullptr);for(auto& b:rigButtons_)b.setLookAndFeel(nullptr);
     }
     void paint(juce::Graphics& g) override {
+        if(forge_.ready()){paintForge(g);return;}
         g.fillAll(juce::Colour::fromRGB(18,21,26));
         const auto gold=juce::Colour::fromRGB(211,159,94);
         const auto muted=juce::Colour::fromRGB(155,166,179);
@@ -271,18 +320,7 @@ public:
         g.setColour(juce::Colour::fromRGB(51,57,65));
         g.fillRect(205,getHeight()-37,getWidth()-205,37);
         g.setColour(muted);
-        const auto midiRevision=processor_.midiProgramRevision();
-        if(midiRevision!=lastMidiRevision_&&!dirty_&&!waitingId_&&requestedBank_<0&&!processor_.midiPending()){
-            lastMidiRevision_=midiRevision;
-            selectedBank_=processor_.activeBank();
-            bankDrafts_[0]=processor_.acceptedBankProgram(0);bankDrafts_[1]=processor_.acceptedBankProgram(1);
-            accepted_=draft_=bankDrafts_[selectedBank_];
-            selectedPreset_=armix::guitarfx::identifyFactoryTone(draft_);
-            preset_.setSelectedId(selectedPreset_?selectedPreset_:5,juce::dontSendNotification);
-            refreshWidgets();
-        }
-        const auto serial=processor_.observedBlockSerial();
-        const bool live=serial>0 && nowMs_-lastBlockMs_<900;
+        const bool live=observedLive();
         g.drawText(live?"PCM CALLBACK OBSERVED":"PCM OFFLINE  ·  NO FAKE METER",
                    225,getHeight()-34,240,30,juce::Justification::centredLeft);
         const int peakX=getWidth()-363,peakW=125;
@@ -311,11 +349,12 @@ public:
     enum class HostOverlay { none, slot, rack, global, unavailable };
     void bindHostBypassReadback(std::function<HostOverlay()> readback) {
         hostBypassReadback_=std::move(readback);
+        hostOverlay_=hostBypassReadback_?hostBypassReadback_():HostOverlay::none;
         repaint();
     }
     void paintOverChildren(juce::Graphics& g) override {
         if(!hostBypassReadback_)return;
-        const auto state=hostBypassReadback_();
+        const auto state=hostOverlay_;
         if(state==HostOverlay::none)return;
         const auto bounds=getLocalBounds().withTrimmedTop(64);
         g.setColour(juce::Colour(0xb803060a));g.fillRect(bounds);
@@ -327,6 +366,7 @@ public:
         g.drawFittedText(label,bounds.reduced(12),juce::Justification::centred,1);
     }
     void resized() override {
+        if(forge_.ready()){layoutForge();return;}
         preset_.setBounds(getWidth()-280,16,258,33);
         bankButtons_[0].setBounds(getWidth()-445,22,77,22);
         bankButtons_[1].setBounds(getWidth()-360,22,77,22);
@@ -344,20 +384,52 @@ public:
             sliders_[i].setBounds(knobBounds(i));
     }
 private:
+    friend struct Forge65RuntimeProbe;
+    static int meterSegments(float peak,bool live) noexcept {
+        return live&&std::isfinite(peak)?juce::roundToInt(16.f*juce::jlimit(0.f,1.f,peak)):0;
+    }
+    void repaintParameter(std::size_t module){
+        if(!forge_.ready()){repaint();return;}
+        // The slider itself invalidates its cap. Only the live readout and
+        // two thumbnails need parent invalidation; do not repaint the stage.
+        repaint(scaled({23,558,908,47}));
+        repaint(scaled({966,188.f+70.f*float(module),326,64}));
+        repaint(scaled({78.f+210.f*float(module),666,184,148}));
+        repaint(scaled({966,516,322,238}));
+    }
     void timerCallback() override {
         processor_.serviceCompletions();
         const auto receipt=processor_.lastCompletion();
         if(waitingId_ && receipt.requestId==waitingId_){
             if(receipt.applied){
+                const auto previous=accepted_;
                 accepted_=receipt.program;
+                if(forge_.ready()){
+                    refreshForgeStates();
+                    for(unsigned i=0;i<4;++i)if(previous.blocks[i].enabled!=accepted_.blocks[i].enabled){
+                        repaint(scaled({966,188.f+70.f*i,326,64}));
+                        repaint(scaled({78.f+210.f*i,666,184,148}));
+                        if(i<2&&focus_<2)repaint(scaled(forge65::stomp(i,forge65::hero(i)).expanded(2.f)));
+                    }
+                }
             }else{
                 dirty_=true; // retain unsent draft after failed/cancelled command
             }
             waitingId_=0;
         }
+        const auto midiRevision=processor_.midiProgramRevision();
+        if(midiRevision!=lastMidiRevision_&&!dirty_&&!waitingId_&&requestedBank_<0&&!processor_.midiPending()){
+            lastMidiRevision_=midiRevision;
+            selectedBank_=processor_.activeBank();
+            bankDrafts_[0]=processor_.acceptedBankProgram(0);bankDrafts_[1]=processor_.acceptedBankProgram(1);
+            accepted_=draft_=bankDrafts_[selectedBank_];
+            selectedPreset_=armix::guitarfx::identifyFactoryTone(draft_);
+            preset_.setSelectedId(selectedPreset_?selectedPreset_:5,juce::dontSendNotification);
+            refreshWidgets();repaint();
+        }
         const auto serial=processor_.observedBlockSerial();
         nowMs_=juce::Time::getMillisecondCounter();
-        if(serial!=lastSerial_){lastSerial_=serial;lastBlockMs_=nowMs_;}
+        if(serial!=lastSerial_){lastSerial_=serial;lastBlockMs_=nowMs_;hasObservedBlock_=true;}
         if(requestedBank_>=0&&!dirty_&&!waitingId_) {
             const auto next=static_cast<std::uint8_t>(requestedBank_);
             requestedBank_=-1;
@@ -375,12 +447,19 @@ private:
             }
         }
         juce::String message;
-        if(waitingId_)message="APPLYING  ·  awaiting PCM ACK";
-        else if(dirty_)message="PENDING  ·  tone not yet accepted";
-        else message=(nowMs_-lastBlockMs_<900)?"DSP ACCEPTED":"DSP OFFLINE";
+        if(waitingId_)message=forge_.ready()?"APPLYING / ACK":"APPLYING  ·  awaiting PCM ACK";
+        else if(dirty_)message=forge_.ready()?"TONE PENDING":"PENDING  ·  tone not yet accepted";
+        else message=observedLive()?"DSP ACCEPTED":"DSP OFFLINE";
         if(requestedBank_>=0)message="A/B SWITCH QUEUED";
-        status_.setText(message,juce::dontSendNotification);
-        repaint();
+        if(status_.getText()!=message)status_.setText(message,juce::dontSendNotification);
+        const auto overlay=hostBypassReadback_?hostBypassReadback_():HostOverlay::none;
+        if(overlay!=hostOverlay_){hostOverlay_=overlay;repaint();}
+        if(!forge_.ready()){repaint();return;}
+        const bool live=observedLive();
+        const int in=meterSegments(processor_.observedInputPeak(),live),out=meterSegments(processor_.observedOutputPeak(),live);
+        if(in!=meterIn_||out!=meterOut_){meterIn_=in;meterOut_=out;repaint(scaled({796,21,291,43}));}
+        if(live!=meterLive_){meterLive_=live;repaint(scaled({16,838,1288,28}));}
+        // Idle, unchanged meters and status: no parent repaint.
     }
     void loadArt() {
 #if defined(ARMIX_GFX_EMBED_PNG_SKINS)
@@ -444,7 +523,8 @@ private:
     juce::Rectangle<int> stompBounds() const {
         const auto a=artBounds();
         const int x=juce::roundToInt(a.getX()+a.getWidth()*.5f);
-        const int y=juce::roundToInt(a.getY()+a.getHeight()*.82f);
+        const float wellY=focus_==0?322.f/420.f:316.f/420.f;
+        const int y=juce::roundToInt(a.getY()+a.getHeight()*wellY);
         return {x-29,y-29,58,58};
     }
     std::size_t activeControlCount() const noexcept {
@@ -463,6 +543,7 @@ private:
             focusButtons_[i].setToggleState(i==focus_,
                                             juce::dontSendNotification);
         }
+        if(forge_.ready()){refreshForgeWidgets();refreshing_=false;return;}
         stomp_.setVisible(focus_<2);
         stomp_.setToggleState(draft_.blocks[focus_].enabled,
                               juce::dontSendNotification);
@@ -511,7 +592,171 @@ private:
         dirty_=true;
         refreshWidgets();repaint();
     }
+    void toggleBlock(std::size_t i){
+        if(i>=draft_.count)return;
+        draft_.blocks[i].enabled=!draft_.blocks[i].enabled;
+        markCustom();dirty_=true;refreshWidgets();repaint();
+    }
+    bool observedLive() const noexcept {return hasObservedBlock_&&nowMs_-lastBlockMs_<900;}
+    juce::Rectangle<int> scaled(forge65::Rect b) const noexcept {
+        return b.transformedBy(juce::AffineTransform::scale(float(getWidth())/1320.f,float(getHeight())/880.f)).getSmallestIntegerContainer();
+    }
+    void layoutForge(){
+        using forge65::hero;using forge65::knob;using forge65::stomp;using forge65::stompFace;
+        preset_.setBounds(scaled({366,21,330,43}));
+        bankButtons_[0].setBounds(scaled({707,26,32,32}));bankButtons_[1].setBounds(scaled({744,26,32,32}));
+        status_.setBounds(scaled({1089,22,147,41}));studio_.setBounds(scaled({25,84,120,32}));
+        for(unsigned i=0;i<4;++i){
+            rigButtons_[i].setBounds(scaled({966,188.f+70.f*i,326,64}));
+            library_[i].setBounds(scaled({966,516.f+38.f*i,322,34}));
+            focusButtons_[i].setBounds(scaled({78.f+210.f*i,666,184,121}));
+            power_[i].setBounds(scaled({195.f+210.f*i,787,62,26}));
+        }
+        const unsigned module=focus_<2?0u:2u;
+        for(unsigned i=0;i<3;++i)sliders_[i].setBounds(scaled(knob(module,i,hero(module))));
+        driveSlider_.setBounds(scaled(knob(1,0,hero(1))));
+        stomp_.setBounds(scaled(stompFace(stomp(0,hero(0)))));
+        driveStomp_.setBounds(scaled(stompFace(stomp(1,hero(1)))));
+        ampRocker_.setBounds(scaled(forge65::rocker(hero(2))));
+    }
+    void refreshForgeStates(){
+        for(unsigned i=0;i<4;++i)power_[i].setToggleState(accepted_.blocks[i].enabled,juce::dontSendNotification);
+        ampRocker_.setToggleState(accepted_.blocks[2].enabled,juce::dontSendNotification);
+    }
+    void refreshForgeWidgets(){
+        const bool pedals=focus_<2,amp=focus_==2;
+        const unsigned m=pedals?0u:2u;
+        knobsLook_.image=pedals?forge_.goldcap:forge_.ampcap;
+        knobsLook_.pedal=pedals;
+        for(unsigned i=0;i<3;++i){
+            sliders_[i].setVisible(pedals||amp);
+            sliders_[i].setValue(draft_.blocks[m].values[i],juce::dontSendNotification);
+            sliders_[i].setTitle(controlNames_[m][i]);
+            sliders_[i].setDoubleClickReturnValue(true,armix::guitarfx::factoryTone(0).blocks[m].values[i]);
+            sliders_[i].repaint();
+        }
+        driveSlider_.setVisible(pedals);driveSlider_.setValue(draft_.blocks[1].values[0],juce::dontSendNotification);
+        stomp_.setVisible(pedals);driveStomp_.setVisible(pedals);ampRocker_.setVisible(amp);
+        refreshForgeStates();layoutForge();
+    }
+    void paintForgeGear(juce::Graphics& g,unsigned m,forge65::Rect r,bool heroView){
+        using namespace forge65;
+        image(g,forge_.body(m),r);
+        if(m<2){
+            const auto b=stomp(m,r);
+            centreState(g,forge_.ledoff,forge_.ledon,led(b),accepted_.blocks[m].enabled,.68f);
+            // Stable shadow beneath the mechanical sprite, independent of its press state.
+            auto sh=stompFace(b).translated(.8f,1.8f);
+            g.setColour(juce::Colours::black.withAlpha(.35f));g.fillEllipse(sh);
+            if(!heroView)image(g,forge_.rest,stompFace(b));
+        }else if(m==2&&!heroView)image(g,accepted_.blocks[m].enabled?forge_.rockeron:forge_.rockeroff,rocker(r));
+        if(!heroView&&m<3){
+            for(unsigned i=0;i<(m==1?1u:3u);++i)
+                rotary(g,m<2?forge_.goldcap:forge_.ampcap,knob(m,i,r),draft_.blocks[m].values[i],m<2);
+        }
+    }
+    void paintForge(juce::Graphics& g){
+        using namespace forge65;
+        const juce::Graphics::ScopedSaveState saved(g);
+        g.addTransform(juce::AffineTransform::scale(float(getWidth())/1320.f,float(getHeight())/880.f));
+        const auto ink=juce::Colour(0xffe7e2d8),muted=juce::Colour(0xff989b98),gold=juce::Colour(0xffd8bb8e);
+        auto text=[&](juce::String s,Rect b,float z,juce::Colour c,juce::Justification j=juce::Justification::centredLeft){
+            if(!g.clipRegionIntersects(b.getSmallestIntegerContainer()))return;
+            g.setColour(c);g.setFont(juce::Font(juce::FontOptions(z)));g.drawFittedText(s,b.getSmallestIntegerContainer(),j,1);
+        };
+        auto panel=[&](Rect b,juce::Colour c,juce::Colour border=juce::Colour(0xff3b403e)){
+            g.setColour(c);g.fillRoundedRectangle(b,4.f);g.setColour(border);g.drawRoundedRectangle(b,4.f,1.f);
+        };
+        image(g,forge_.chassis,{0,0,1320,880});
+        panel({16,13,1288,59},juce::Colour(0xff111414));
+        text("A R S O N M I X",{29,20,145,10},8,muted);
+        text("F O R G E",{28,32,175,30},25,ink);text("BLACK LABEL",{207,27,135,12},10,juce::Colour(0xffb6c6ce));
+        text("Guitar studio",{207,42,130,12},10,muted);text("V6.5",{1246,32,42,13},11,muted);
+        for(unsigned i=0;i<2;++i){const bool on=i==selectedBank_;const float x=707.f+37.f*i;
+            panel({x,26,32,32},on?juce::Colour(0xff3b3025):juce::Colour(0xff212627),on?juce::Colour(0xff8f7552):juce::Colour(0xff4a4b49));
+            text(i==0?"A":"B",{x,26,32,32},11,on?gold:ink,juce::Justification::centred);
+        }
+        panel({796,21,291,43},juce::Colour(0xff0b0e0e));
+        const bool live=observedLive();
+        auto meter=[&](float x,int segments,juce::String label){
+            text(label,{x,26,35,11},9,muted);
+            for(int i=0;i<16;++i){g.setColour(i<segments?juce::Colour(0xff76bd92):juce::Colour(0xff252b28));g.fillRect(x+6.f*i,42.f,4.f,10.f);}
+        };
+        meter(808,meterIn_,"IN");meter(945,meterOut_,"OUT");
+        if(!g.clipRegionIntersects(juce::Rectangle<int>(0,76,1320,804)))return;
+        panel({16,81,1288,38},juce::Colour(0xff161b1c));panel({25,84,120,32},juce::Colour(0xff263036));
+        text("Studio",{37,84,106,32},12,ink);
+        // Expansion concepts are not clickable effects: the DSP currently owns only four modules.
+        text("Pedals    14",{160,84,134,32},12,muted);text("Amplifiers    5",{310,84,145,32},12,muted);
+        text("Cabinets    4",{471,84,140,32},12,muted);text("Speakers    3",{626,84,139,32},12,muted);
+        text("Microphones    3",{780,84,159,32},12,muted);text("Rack FX    3",{954,84,139,32},12,muted);
+        panel({16,128,922,484},juce::Colour(0xff0d1010));image(g,forge_.stage,{22,134,910,423});
+        text(focus_<2?"PEDALBOARD":focus_==2?"AMPLIFIER":"CABINET",{32,145,410,12},10,gold);
+        text(focus_<2?"Analog essentials":focus_==2?"Forge Boutique":"Forge Dual Cabinet",{32,160,590,23},18,ink);
+        panel({23,558,908,47},juce::Colour(0xff141819));
+        if(focus_<2){
+            image(g,forge_.patch,{372,328,206,115});image(g,forge_.input,{106,333,92,18});image(g,forge_.output,{760,333,92,18});
+            paintForgeGear(g,0,hero(0),true);paintForgeGear(g,1,hero(1),true);
+            text("SILENT GATE",{93,568,380,12},10,muted,juce::Justification::centred);
+            const auto& v=draft_.blocks[0].values;
+            text(juce::String(-80.f+50.f*v[0],0)+" dB  ·  "+juce::String(120.f*v[1],0)+" ms  ·  "+juce::String(12.f+228.f*v[2],0)+" ms",{93,582,380,16},13,gold,juce::Justification::centred);
+            text("COPPER DRIVE",{494,568,380,12},10,muted,juce::Justification::centred);
+            text(juce::String(draft_.blocks[1].values[0]*100.f,0)+"%",{494,582,380,16},13,gold,juce::Justification::centred);
+        }else{
+            paintForgeGear(g,unsigned(focus_),hero(unsigned(focus_)),true);
+            if(focus_==2){for(unsigned i=0;i<3;++i){
+                const float x=knob(2,i,hero(2)).getCentreX()-65.f;
+                text(controlNames_[2][i],{x,568,130,12},10,muted,juce::Justification::centred);
+                text(juce::String(draft_.blocks[2].values[i]*100.f,0)+"%",{x,582,130,16},13,gold,juce::Justification::centred);
+            }}else{text("CABINET FIR",{47,568,230,12},10,muted);text("65 taps",{47,582,230,16},13,gold);text("No adjustable cabinet parameters",{600,573,315,21},11,muted,juce::Justification::centredRight);}
+        }
+        panel({950,128,354,696},juce::Colour(0xff181d1d));
+        text("RIG LIBRARY",{966,142,250,12},10,gold);text("04 / Current rig",{966,158,310,19},16,ink);
+        const std::array<const char*,4> title{{"Silent Gate","Copper Drive","Forge Boutique","Forge Dual Cabinet"}};
+        const std::array<const char*,4> desc{{"Noise gate","Analog drive","Boutique amplifier","Cabinet FIR"}};
+        panel({16,624,922,200},juce::Colour(0xff141819));text("SIGNAL PATH",{30,638,300,12},10,gold);
+        text("SERIAL / 4 MODULES",{710,638,211,12},10,muted,juce::Justification::centredRight);
+        image(g,forge_.deck,{27,659,900,144});g.setColour(juce::Colour(0xffb08a58));g.fillRect(53,732,851,2);
+        text("IN",{31,726,27,12},10,muted);text("OUT",{898,726,29,12},10,muted);
+        for(unsigned i=0;i<4;++i){
+            const bool selected=focus_<2?i<2:i==focus_;const float y=188.f+70.f*i,x=78.f+210.f*i;
+            panel({966,y,326,64},selected?juce::Colour(0xff302b22):juce::Colour(0xff141818),selected?juce::Colour(0xff786343):juce::Colour(0xff232928));
+            paintForgeGear(g,i,i<2?Rect{996,y+3,45,60}:Rect{977,y+12,95,40.66f},false);
+            text(title[i],{1070,y+11,196,18},12,selected?gold:ink);text(desc[i],{1070,y+30,196,15},10,muted);
+            g.setColour(accepted_.blocks[i].enabled?juce::Colour(0xff87c7a2):juce::Colour(0xff5c6562));g.fillEllipse(1264,y+29,6,6);
+            if(selected){g.setColour(juce::Colour(0x80654d2d));g.fillRoundedRectangle({x,666,184,148},4.f);}
+            paintForgeGear(g,i,i<2?Rect{x+51,666,82.5f,110}:Rect{x+10,684,164,70.2f},false);
+            text(names_[i],{x,781,184,18},11,selected?gold:ink,juce::Justification::centred);
+            g.setColour(accepted_.blocks[i].enabled?juce::Colour(0xff87c7a2):juce::Colour(0xff69706d));g.fillEllipse(x+148,788,6,6);
+            text(accepted_.blocks[i].enabled?"ON":"OFF",{x+132,795,42,13},9,muted,juce::Justification::centred);
+        }
+        text("FACTORY TONES",{966,492,298,12},10,gold);
+        for(unsigned i=0;i<4;++i){const float y=516.f+38.f*i;
+            if(selectedPreset_==int(i)+1)panel({966,y,322,34},juce::Colour(0xff383124),juce::Colour(0xff776545));
+            text(juce::String(i+1).paddedLeft('0',2),{975,y,29,34},10,muted);
+            text(armix::guitarfx::factoryToneNames[i],{1004,y,268,34},12,selectedPreset_==int(i)+1?gold:ink);
+        }
+        text("COMPARISON BANK",{966,692,298,12},10,gold);
+        for(unsigned i=0;i<2;++i){const auto p=armix::guitarfx::identifyFactoryTone(bankDrafts_[i]);
+            text(i==0?"A":"B",{966,714.f+24.f*i,18,13},11,i==selectedBank_?gold:muted);
+            text(p>0?juce::String(armix::guitarfx::factoryToneNames[std::size_t(p-1)]):juce::String("Custom / saved state"),{989,713.f+24.f*i,289,15},11,ink);}
+        text("4 live modules / 28 expansion concepts",{966,796,322,12},10,muted);
+        panel({16,838,1288,28},juce::Colour(0xff111414));
+        text(live?"PCM callback observed":"PCM not observed  ·  Meters inactive",{41,846,430,12},10,muted);
+        text("NATIVE GUITAR FX / FORGE",{850,846,440,12},10,muted,juce::Justification::centredRight);
+    }
+    const forge65::Art& forge_=forge65::Art::shared();
+    HardwareKnobs driveLook_{};
+    forge65::StompLook forgeStompLook_{};
+    forge65::RockerLook forgeRockerLook_{};
+    forge65::HitLook hitLook_{};
+    juce::Slider driveSlider_{};
+    juce::TextButton driveStomp_{},ampRocker_{},studio_{};
+    std::array<juce::TextButton,4> rigButtons_{};
     std::function<HostOverlay()> hostBypassReadback_;
+    HostOverlay hostOverlay_=HostOverlay::none;
+    bool hasObservedBlock_=false,meterLive_=false;
+    int meterIn_=0,meterOut_=0;
     GuitarRigProcessor& processor_;
     HardwareKnobs knobsLook_{};
     SkinButtons buttonLook_{},switchLook_{},stompLook_{};

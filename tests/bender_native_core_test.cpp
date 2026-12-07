@@ -35,6 +35,14 @@ int main(){
     CHECK(c.prepare(fs,512)&&d.prepare(fs,512));c.enableTelemetry(true);d.enableTelemetry(false);l=in;r=right;auto l2=l,r2=r;CHECK(render(c,l,&r,64));CHECK(render(d,l2,&r2,127));CHECK(l==l2&&r==r2);CHECK(l!=in);CHECK(c.detectedHz()>0&&std::isfinite(c.sourceValue(0)));CHECK(d.detectedHz()==0);
     // Modulation is not just a moving display: each source changes rendered PCM.
     for(unsigned source=0;source<4;++source){auto only=s;for(unsigned j=0;j<4;++j)if(j!=source)only.routes[j]={};CHECK(c.port.submit(only));CHECK(c.prepare(fs,512));l=in;CHECK(render(c,l,nullptr,64));auto off=only;off.routes[source]={};CHECK(d.port.submit(off));CHECK(d.prepare(fs,512));l2=in;CHECK(render(d,l2,nullptr,64));CHECK(l!=l2);}
+    // Warm Vocal, host callback larger/smaller than the prepare hint.
+    // Before this fix, valid oversized blocks were rejected and the JUCE
+    // wrapper cleared the complete block. No buffer needs resizing here.
+    s=preset(1);CHECK(c.port.submit(s)&&d.port.submit(s));
+    CHECK(c.prepare(fs,64)&&d.prepare(fs,1));
+    l=in;l2=in;CHECK(render(c,l,nullptr,1024));CHECK(render(d,l2,nullptr,7));
+    CHECK(l==l2);CHECK(l!=in);
+    std::printf("Warm Vocal variable/oversized block partition PASS\n");
     CHECK(allocations==0);CHECK(c.storageBytes()<128*1024);CHECK(c.latency()==0);std::printf("Native core state/ACK, stereo identity, coherent wet, A/B/link/fine, four source PCM and partition/telemetry invariance PASS; storage %zu B, allocations %u\n",c.storageBytes(),allocations);
     return 0;
 }

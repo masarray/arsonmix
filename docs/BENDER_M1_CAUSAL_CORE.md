@@ -369,3 +369,50 @@ frames separately from total active RMS. Compare directly to ea3ede1.
 Physical listening remains required.
 
 Initial c4d780c regression: 83/84 onset, false startup lock 70 Hz @44.1 kHz phase 1.6 (335.89 cents); 36/36 reentry, mean 17.85 ms, worst 29.07 ms; all six new connected phoneme cases 100% correct lock and zero heavily attenuated frames. Restore original strict cold peak and equal-energy overlap verification; preserve normalized warm verification and evidence bridge. Cache the independent dry pitch oracle once per clip. Do not waive the onset gate.
+
+
+## Physical re-rejection / Warm Vocal architecture audit — 2026-12-07
+
+Screenshot: Warm Vocal, base pitch 0, formant -1.5, mix 100%, broken
+pitch contour. Factory Warm Vocal has M1 disabled and zero routes; lit
+artwork is not proof of modulation. Exact tested build not encoded in
+screenshot. Prior FIELD 37c8f1b was successfully produced (47718903741,
+artifact 16015804482). Owner rejects sound continuity.
+
+Confirmed source defects:
+- Core transforms on any nonzero formant, including pitch=0, resynthesizes
+  periodic waveform and gates it by F0 confidence. Cold or uncertain voiced
+  sections are attenuated even though no pitch change is requested.
+- NativeCore rejected valid callbacks larger than prepare hint, and
+  BenderProcessor clears rejected buffers. JUCE explicitly permits actual
+  block size to exceed this hint. Sample-wise core does not allocate by
+  block size: remove artificial upper render guard and hint minimum/maximum.
+  Preserve valid-state, pointer and format checks. Test exact Warm Vocal
+  with prepare hints 1 and 64, render sizes 7 and 1024, bit-exact partition.
+- Prior A/B omitted 0/-1.5. At 0/-7, 37c8f1b real speech hit counts
+  56/79 and 170/195, despite neutral exact identity. This is not acceptable
+  evidence of formant-only pitch preservation. Add exact preset.
+
+Architecture direction: no additional voiced gating compensation. For
+pitch=0, transform original excitation with a bounded time-varying
+spectral-envelope ratio; F0 estimation is telemetry/analysis, not audio
+admission. An isolated causal LPC/minimum-phase FIR comparator is included
+in tests/bender_formant_lab.cpp (not linked to product). It retains the
+original waveform, bounded filter coefficients, fixed history, no future
+samples and no input lock dependency. Compare actual pitch continuity,
+voiced attenuation, RMS, envelope and synthetic resonance displacement;
+identity or continuity alone cannot admit an ineffective formant filter.
+If successful, integrate using existing history/scratch and quantify
+transition between neutral/formant-only/shifted modes, sample-rate
+behavior and callback timing. For nonzero pitch, replace the single-cycle
+model only after source-preserving streaming excitation/epoch overlap
+comparison; allow a measured small latency if necessary. No extra product
+features or GUI changes. Perceptual parity remains same-input licensed
+Waves reference plus blind listening, not inferred from vendor claims.
+
+References: https://www.waves.com/plugins/vocal-bender ;
+https://docs.juce.com/master/classjuce_1_1AudioProcessor.html ;
+https://speechprocessingbook.aalto.fi/representations/linear-prediction/ ;
+https://www.dsprelated.com/freebooks/sasp/Minimum_Phase_Filter_Design.html ;
+https://doi.org/10.3390/app6110368 ;
+https://www.itu.int/rec/R-REC-BS.1534/en .

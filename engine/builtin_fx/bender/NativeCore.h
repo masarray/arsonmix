@@ -19,7 +19,6 @@ class NativeCore final {
     std::array<float,4> source_{};
     float envelope_=0,pt_=0,attack_=0,release_=0,ptAlpha_=0,rate_=0;
     unsigned tick_=0,telemetryTick_=0,telemetryInterval_=1600;
-    int maxFrames_=0;
     bool ready_=false;
     static float safe(float x)noexcept{return std::isfinite(x)?std::clamp(x,-8.f,8.f):0.f;}
     static float alpha(float rate,float seconds)noexcept{return -std::expm1(-1.f/(rate*seconds));}
@@ -43,12 +42,12 @@ class NativeCore final {
 public:
     ControlPort port;
     bool prepare(double rate,int frames)noexcept {
-        ready_=false;seen_=0;applied_.store(0);maxFrames_=0;
-        if(frames<16||frames>8192||!core_.prepare(rate))return false;
-        rate_=float(rate);maxFrames_=frames;phase_={};motionValue_={};source_={};envelope_=pt_=0;tick_=telemetryTick_=0;telemetryInterval_=std::max(1u,unsigned(rate/30));hz_.store(0);for(auto& m:meters_)m.store(0);
+        ready_=false;seen_=0;applied_.store(0);
+        if(frames<1||!core_.prepare(rate))return false;
+        rate_=float(rate);phase_={};motionValue_={};source_={};envelope_=pt_=0;tick_=telemetryTick_=0;telemetryInterval_=std::max(1u,unsigned(rate/30));hz_.store(0);for(auto& m:meters_)m.store(0);
         effective_=Parameters{};ready_=true;consume();return quiescent();
     }
-    void release()noexcept{ready_=false;maxFrames_=0;applied_.store(0);}
+    void release()noexcept{ready_=false;applied_.store(0);}
     bool ready()const noexcept{return ready_;}
     int latency()const noexcept{return ready_?core_.latencySamples():0;}
     std::uint64_t appliedRevision()const noexcept{return applied_.load();}
@@ -65,7 +64,9 @@ public:
         }
     }
     bool render(float* l,float* r,int n)noexcept {
-        if(!ready_||!l||n<1||n>maxFrames_||r==l)return false;
+        // Host prepare block size is a hint, not a processing limit.
+        // This core owns only fixed sample-wise state, no block-sized scratch.
+        if(!ready_||!l||n<1||r==l)return false;
         consume();const bool telemetry=meterEnabled_.load(std::memory_order_relaxed);
         for(int i=0;i<n;++i){
             const float a=safe(l[i]),b=r?safe(r[i]):a;float mid=.5f*(a+b);

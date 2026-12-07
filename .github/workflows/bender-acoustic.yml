@@ -7,6 +7,7 @@ on:
       - 'tests/bender_native_core_test.cpp'
       - 'tests/bender_audition.py'
       - 'tests/bender_psola_lab.py'
+      - 'tests/bender_formant_lab.cpp'
       - 'tests/bender_m1c_diagnostics.py'
       - '.github/workflows/bender-acoustic.yml'
   workflow_dispatch:

@@ -15,13 +15,13 @@ from scipy.io import wavfile
 from bender_m1c_diagnostics import PROBE, FS, pitch_oracle, envelope_correlation
 from bender_psola_lab import render as psola_render, self_test as psola_self_test
 
-BASE = "ea3ede1f21f6896eb5411805cbd8413180d8b389"
+BASE = "37c8f1b17cf7eba7d1262b810542421c18c7fa90"
 CORPUS = "9388a431e40ecb121018997686bff570967d84b0"
 CLIPS = {
     "1089-134691-0001.wav": "cf4e5fa075c2d58b2babe8c8f9c6972772a734ee",
     "121-121726-0010.wav": "00ea5a5e45c2f295a29692df5b9b054f011e0eaf",
 }
-SETTINGS = [(0, 0), (7, 0), (-7, 0), (12, 0), (-12, 0), (0, 7), (0, -7), (7, 4), (-7, -4), (12, 12), (-12, -12)]
+SETTINGS = [(0, 0), (7, 0), (-7, 0), (12, 0), (-12, 0), (0, -1.5), (0, 7), (0, -7), (7, 4), (-7, -4), (12, 12), (-12, -12)]
 ROOT = Path(__file__).resolve().parents[1]
 
 def download(url, limit):
@@ -130,6 +130,22 @@ def main():
             exe = work / label
             subprocess.run(["g++", "-std=c++20", "-O3", "-I" + str(src.resolve()), str(probe), "-o", str(exe)], check=True)
             exes[label] = exe
+        formant_exe=work/"source_filter_lab"
+        subprocess.run(["g++","-std=c++20","-O3",str(ROOT/"tests/bender_formant_lab.cpp"),"-o",str(formant_exe)],check=True)
+        # Same harmonic excitation, known resonance. Compare spectral
+        # centroid on the settled section; the experimental filter is not
+        # admitted merely because it has no voicing gate.
+        tt=np.arange(FS*2)/FS
+        synth=sum(.08*np.exp(-.5*((k*100-800)/240)**2)*np.sin(2*np.pi*k*100*tt) for k in range(1,41)).astype("<f4")
+        synth.tofile(work/"synthetic.raw")
+        for st in (-1.5,-7,7):
+            out=work/"synthetic.out"
+            subprocess.run([str(formant_exe),str(work/"synthetic.raw"),str(out),str(st)],check=True)
+            yy=np.fromfile(out,dtype="<f4")
+            ff=np.fft.rfftfreq(FS,1/FS)
+            power=abs(np.fft.rfft(yy[-FS:]*np.hanning(FS)))**2
+            center=float((ff*power).sum()/power.sum())
+            print(json.dumps(dict(formant_lab_synthetic=st,centroid_hz=center,target_centroid_hz=800*2**(st/12),finite=bool(np.isfinite(yy).all()))),flush=True)
         inputs = args.input or []
         if not inputs:
             for name, blob in CLIPS.items():
@@ -166,7 +182,7 @@ def main():
                         raise ValueError("Invalid render")
                     if pitch == formant == 0 and not np.array_equal(x, y):
                         raise ValueError("Neutral not exact")
-                    wavfile.write(args.out / ("%s-%s-P%+d-F%+d.wav" % (stem, label, pitch, formant)), FS, y)
+                    wavfile.write(args.out / ("%s-%s-P%+g-F%+g.wav" % (stem, label, pitch, formant)), FS, y)
                     centers=np.arange(len(oracle))*960+960
                     valid=oracle>0
                     tracked=rows[centers,1]
@@ -177,16 +193,26 @@ def main():
                                **metrics(x, y, pitch, oracle))
                     report["rows"].append(row)
                     print(json.dumps(row, allow_nan=False), flush=True)
+                if pitch==0 and formant!=0:
+                    result=work/"lab.raw"
+                    subprocess.run([str(formant_exe),str(raw),str(result),str(formant)],check=True)
+                    y=np.fromfile(result,dtype="<f4")
+                    if len(y)!=len(x) or not np.isfinite(y).all():
+                        raise ValueError("Invalid source filter render")
+                    wavfile.write(args.out/("%s-source-filter-lab-P%+g-F%+g.wav"%(stem,pitch,formant)),FS,y)
+                    row=dict(clip=stem,pitch=pitch,formant=formant,version="source_filter_lab",**metrics(x,y,pitch,oracle))
+                    report["rows"].append(row)
+                    print(json.dumps(row,allow_nan=False),flush=True)
                 if formant==0 and pitch!=0:
                     if trace is None:
                         raise RuntimeError("Neutral detector trace unavailable")
                     y,coverage=psola_render(x,trace,pitch,FS)
-                    wavfile.write(args.out/("%s-psola-P%+d-F%+d.wav"%(stem,pitch,formant)),FS,y)
+                    wavfile.write(args.out/("%s-psola-P%+g-F%+g.wav"%(stem,pitch,formant)),FS,y)
                     row=dict(clip=stem,pitch=pitch,formant=formant,version="psola",**coverage,**metrics(x,y,pitch,oracle))
                     report["rows"].append(row)
                     print(json.dumps(row,allow_nan=False),flush=True)
                 if args.waves_dir:
-                    ref=args.waves_dir/("%s-waves-P%+d-F%+d.wav"%(stem,pitch,formant))
+                    ref=args.waves_dir/("%s-waves-P%+g-F%+g.wav"%(stem,pitch,formant))
                     if not ref.is_file():
                         raise FileNotFoundError(ref)
                     sr,y=wavfile.read(ref)
@@ -209,6 +235,7 @@ def main():
         "Before = pinned prior FLUX, after = exact source_commit in metrics.json.\n"
         "Public fixtures: LibriSpeech, Vassil Panayotov et al., https://www.openslr.org/12/ (CC BY 4.0, https://creativecommons.org/licenses/by/4.0/).\n"
         "Retrieved ground-truth excerpts from Stability-AI/stable-codec-demo at " + CORPUS + ". Resampled, gain adjusted and transformed for comparison.\n"
+        "Source-filter lab: causal LPC/minimum-phase FIR comparator for pitch=0 only; not linked to product or admitted. Includes Warm Vocal 0/-1.5.\n"
         "PSOLA is offline, pitch-only, and uses the same causal detector trace; no zero-latency claim.\n"
         "Pitch oracle is limited to about 60-667 Hz; octave extremes are descriptive, not admission gates.\n"
         "Licensed Waves renders are optional local inputs; see metrics.json. These metrics are not perceptual parity or live-host evidence.\n"
