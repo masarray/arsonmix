@@ -1,5 +1,14 @@
 cmake_minimum_required(VERSION 3.22)
 project(ARMixConsole VERSION 0.5.0 LANGUAGES C CXX)
+# Private owner audition only; ordinary and release builds stay OFF.
+if("$ENV{FIELD_PREVIEW}" STREQUAL "true")
+  option(ARMIX_NATIVE_BENDER_CANDIDATE "Enable FLUX V3.4 in private FIELD" ON)
+  if(NOT ARMIX_NATIVE_BENDER_CANDIDATE)
+    message(FATAL_ERROR "FIELD requires FLUX native candidate; reconfigure with ARMIX_NATIVE_BENDER_CANDIDATE=ON")
+  endif()
+else()
+  option(ARMIX_NATIVE_BENDER_CANDIDATE "Opt-in private FLUX V3.4 native candidate; not public distribution" OFF)
+endif()
 option(ARMIX_NATIVE_ANTIVALS_CANDIDATE "Opt-in AntiVals M8 native owner audition; not public distribution" OFF)
 # Dynamic EQ private candidate on the approved WebView mixer.
 if("$ENV{FIELD_PREVIEW}" STREQUAL "true")
@@ -544,6 +553,10 @@ juce_add_binary_data(ARMixAssets SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/harmony-v2/hv2_knob_pitch.png"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/harmony-v2/hv2_knob_small.png"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/harmony-v2/hv4_machined_cap.png")
+if(ARMIX_NATIVE_BENDER_CANDIDATE)
+  include(cmake/BenderArtwork.cmake)
+  armix_enable_native_bender(ARMixConsole)
+endif()
 if(ARMIX_NATIVE_ANTIVALS_CANDIDATE)
   include(cmake/AntiValsNative.cmake)
   armix_enable_native_antivals(ARMixConsole)
@@ -625,6 +638,15 @@ if(WIN32 AND "$ENV{FIELD_PREVIEW}" STREQUAL "true")
             -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/VerifyForgeField.cmake"
     VERBATIM)
 endif()
+if(WIN32 AND ARMIX_NATIVE_BENDER_CANDIDATE AND "$ENV{FIELD_PREVIEW}" STREQUAL "true")
+  target_compile_definitions(ARMixConsole PRIVATE ARMIX_BENDER_FIELD_SMOKE=1)
+  add_custom_command(TARGET ARMixConsole POST_BUILD
+    COMMAND "${CMAKE_COMMAND}" "-DAPP=$<TARGET_FILE:ARMixConsole>"
+            "-DEVIDENCE=${CMAKE_BINARY_DIR}/flux-qualification"
+            "-DSOURCE=${ARMIX_BUILD_SOURCE_SHA}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/VerifyFluxField.cmake"
+    VERBATIM)
+endif()
 # Keep the native caption / About version aligned with the exact release
 # artifact. The release controller validates and passes ARMIX_RELEASE_TAG
 # BEFORE the tag is published; an existing checkout of a release tag is also
@@ -632,6 +654,9 @@ endif()
 set(ARMIX_RELEASE_TAG "" CACHE STRING "Verified official release tag")
 if(ARMIX_NATIVE_MULTIBAND_CANDIDATE AND (ARMIX_RELEASE_TAG OR ARMIX_M9_BETA_QUALIFICATION OR ARMIX_M9_PRIVATE_RC OR ARMIX_NATIVE_MIXER_PILOT OR ARMIX_NATIVE_MIXER_PRIMARY))
   message(FATAL_ERROR "Multiband V4.1 is a private WebView candidate; not admitted to release or SVG mixer")
+endif()
+if(ARMIX_NATIVE_BENDER_CANDIDATE AND (ARMIX_RELEASE_TAG OR ARMIX_M9_BETA_QUALIFICATION OR ARMIX_M9_PRIVATE_RC))
+  message(FATAL_ERROR "FLUX is a private native candidate, not public-release admitted")
 endif()
 if(ARMIX_NATIVE_OPTIC_CANDIDATE AND (ARMIX_RELEASE_TAG OR ARMIX_M9_BETA_QUALIFICATION OR ARMIX_M9_PRIVATE_RC))
   message(FATAL_ERROR "OPTIC is a private FIELD candidate, not public-release admitted")
@@ -885,6 +910,10 @@ if((BUILD_TESTING OR ARMIX_DYNAMIC_EQ_FIELD_TEST) AND ARMIX_NATIVE_DYNAMIC_EQ_CA
   add_test(NAME DynamicEqNativeEditorInteractionStateAndPCM COMMAND ARMixDynamicEqNativeTests)
 endif()
 if(BUILD_TESTING)
+  # Explicit private profile only; no extra target in ordinary/public builds or FIELD.
+  if(ARMIX_NATIVE_BENDER_CANDIDATE)
+    add_subdirectory(tests/bender_native)
+  endif()
   add_executable(ARMixMixerZoomPolicyTest tests/mixer_zoom_policy_test.cpp)
   target_compile_features(ARMixMixerZoomPolicyTest PRIVATE cxx_std_20)
   add_test(NAME MixerZoomPolicy COMMAND ARMixMixerZoomPolicyTest)

@@ -371,7 +371,7 @@ public:
     void pageFinishedLoading (const juce::String&) override {}
 };
 
-class PluginEditorWindow final : public armix::ui::NativeFxFaceplateWindow
+class PluginEditorWindow final : public armix::ui::NativeFxFaceplateWindow, private juce::AsyncUpdater
 {
 public:
     PluginEditorWindow (const juce::String& title, armix::ui::HostedAudioEditor editorOwner,
@@ -407,12 +407,19 @@ public:
 #else
             false;
 #endif
+        benderFaceplate_=
+#if defined(ARMIX_NATIVE_BENDER_CANDIDATE)
+            dynamic_cast<armix::builtin_fx::BenderNativeEditor*>(editor)!=nullptr;
+#else
+            false;
+#endif
         auto* guitar=dynamic_cast<armix::builtin_fx::GuitarRigEditor*>(editor);
         const bool guitarFaceplate=guitar&&guitar->usesHardwareChrome();
         if(guitarFaceplate)guitar->bindHostWindow([this]{closeButtonPressed();},mixer.getScreenBounds());
-        // Only Voice Changer V2.4 has the new full-bleed opaque chassis.
-        setContentOwnsChrome(opticFaceplate);
-        if(reverbFaceplate||rappSonFaceplate||opticFaceplate||multibandFaceplate||dynamicEqFaceplate||guitarFaceplate) {
+        // Both full-bleed hardware faceplates use the same border policy.
+        setContentOwnsChrome(opticFaceplate||benderFaceplate_);
+        if(benderFaceplate_)benderScale_=std::make_unique<juce::NativeScaleFactorNotifier>(this,[this](float){triggerAsyncUpdate();});
+        if(reverbFaceplate||rappSonFaceplate||opticFaceplate||multibandFaceplate||dynamicEqFaceplate||benderFaceplate_||guitarFaceplate) {
             setUsingNativeTitleBar(false);
             setTitleBarButtonsRequired(0,false);
             setTitleBarHeight(0);
@@ -459,6 +466,10 @@ public:
         // HWND, not the owner captured by the first constructor call.
         (void)armix::ui::attachOwnedFloatingWindow(*this,mixer_);
         toFront (true);
+        if(benderFaceplate_)triggerAsyncUpdate();
+#if defined(ARMIX_NATIVE_BENDER_CANDIDATE)
+        if(auto* b=dynamic_cast<armix::builtin_fx::BenderNativeEditor*>(ownedEditor_.get()))b->setHostVisible(isShowing());
+#endif
     }
     void mouseDown(const juce::MouseEvent& event) override {
         if(event.eventComponent==this)juce::DocumentWindow::mouseDown(event);
@@ -473,6 +484,7 @@ public:
         return juce::DocumentWindow::keyPressed(key);
     }
     ~PluginEditorWindow() override {
+        benderScale_.reset();cancelPendingUpdate();
         if(auto* editor=ownedEditor_.get())editor->removeMouseListener(this);
         clearContentComponent();
         ownedEditor_.reset(); // unregister active editor before the lease is released
@@ -490,16 +502,42 @@ public:
         if(auto* multiband=dynamic_cast<armix::builtin_fx::MultibandV41Editor*>(ownedEditor_.get()))
             multiband->setHostVisible(isShowing());
 #endif
+#if defined(ARMIX_NATIVE_BENDER_CANDIDATE)
+        if(auto* b=dynamic_cast<armix::builtin_fx::BenderNativeEditor*>(ownedEditor_.get()))b->setHostVisible(isShowing());
+#endif
+        if(benderFaceplate_&&isShowing())triggerAsyncUpdate();
     }
+#if defined(ARMIX_BENDER_FIELD_SMOKE)
+    bool fieldRegionMatches(){
+        handleUpdateNowIfNeeded();
+        auto* peer=getPeer();
+        return peer&&armix::ui::win32::hardwareWindowRegionMatches(peer->getNativeHandle(),armix::builtin_fx::bender_ui::width,armix::builtin_fx::bender_ui::cornerRadius);
+    }
+#endif
+    void moved() override {juce::DocumentWindow::moved();if(benderFaceplate_)triggerAsyncUpdate();}
+    void resized() override {juce::DocumentWindow::resized();if(benderFaceplate_)triggerAsyncUpdate();}
     void closeButtonPressed() override {
         if(auto* guitar=dynamic_cast<armix::builtin_fx::GuitarRigEditor*>(ownedEditor_.get()))guitar->dismissPresetMenu();
+        if(benderFaceplate_)juce::PopupMenu::dismissAllActiveMenus();
         setVisible (false);
     }
 private:
+    void handleAsyncUpdate() override {
+#if defined(_WIN32) && defined(ARMIX_NATIVE_BENDER_CANDIDATE)
+        if(benderFaceplate_&&isShowing())if(auto* peer=getPeer())
+            (void)armix::ui::win32::clipHardwareWindow(peer->getNativeHandle(),armix::builtin_fx::bender_ui::width,armix::builtin_fx::bender_ui::cornerRadius);
+#endif
+    }
+    bool benderFaceplate_=false;
+    std::unique_ptr<juce::NativeScaleFactorNotifier> benderScale_;
     juce::Component& mixer_; // ConsoleWindow outlives all editor windows.
     armix::ui::HostedAudioEditor ownedEditor_;
     bool everPresented_=false;
 };
+
+#if defined(ARMIX_BENDER_FIELD_SMOKE)
+#include "../engine/builtin_fx/bender/FieldQualification.h"
+#endif
 
 // A real Windows/macOS owned desktop window. The sole /preview/ asset pack
 // supplies the built-in FX drawing and JS controls; ONLY this tiny WebView
@@ -15218,6 +15256,20 @@ private:
                             if(!keepOtherVendorWindow)closePluginEditor();
                         if(auto ownedEditor=armix::ui::createHostedAudioEditor(*owner->processor)) {
                             auto* editor=ownedEditor.get();
+#if defined(ARMIX_NATIVE_BENDER_CANDIDATE)
+                            if(auto* bender=dynamic_cast<armix::builtin_fx::BenderNativeEditor*>(editor)){
+                                auto held=owner;
+                                const auto power=[this,held,nativeTarget,nativeChannel,lane,slot,token] {
+                                    return nativeTarget?engine_.retainedNativeFxPower(held,armix::mixer::ChannelId{nativeChannel},std::size_t(slot),token):
+                                        engine_.retainedRoutedFxPower(held,lane,slot,token);
+                                };
+                                bender->bindHostPower([this,held,nativeTarget,nativeChannel,lane,slot,token](bool bypass){
+                                    const bool ok=nativeTarget?engine_.bypassRetainedNativeFx(held,armix::mixer::ChannelId{nativeChannel},std::size_t(slot),token,bypass):
+                                        engine_.bypassRetainedRoutedFx(held,lane,slot,token,bypass);
+                                    if(ok)emitApprovedNativeSnapshot();return ok;
+                                },[power]{const auto p=power();return !p.valid?-1:p.globalBypassed||p.rackBypassed?2:p.slotBypassed?1:0;});
+                            }
+#endif
 #if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
                             if(auto* rapp=dynamic_cast<armix::builtin_fx::RappSonNativeEditor*>(editor)){
                                 auto held=owner;
@@ -18848,6 +18900,14 @@ public:
     }
     void initialise (const juce::String& commandLine) override
     {
+#if defined(ARMIX_BENDER_FIELD_SMOKE)
+        if(commandLine.trim()=="--flux-v36-smoke" && juce::SystemStats::getEnvironmentVariable("FIELD_PREVIEW",{})=="true"){
+            const auto output=juce::File::getCurrentWorkingDirectory().getChildFile("flux-qualification");
+            try{runFluxFieldQualification(output,ARMIX_BUILD_SOURCE_SHA);setApplicationReturnValue(0);}
+            catch(const std::exception& ex){output.getChildFile("report.txt").replaceWithText("FLUX_V36_NATIVE_SMOKE_FAIL "+juce::String(ex.what()));setApplicationReturnValue(1);}
+            quit();return;
+        }
+#endif
 #if defined(ARMIX_FORGE_FIELD_SMOKE)
         if(commandLine.trim()=="--forge-v68-smoke" && juce::SystemStats::getEnvironmentVariable("FIELD_PREVIEW",{})=="true"){
             const auto output=juce::File::getCurrentWorkingDirectory().getChildFile("forge-qualification");
