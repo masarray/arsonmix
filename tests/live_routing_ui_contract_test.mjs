@@ -301,10 +301,10 @@ test("G5E native Shows browse and hash-verified FX recall are worker-backed and 
   // Both the generic VST3 editor and the dedicated ImmerSIB editor must
   // retire before a restored native Show replaces its processor lease.
   assert.match(main,/safe->closeAllPluginEditors\(\)/);
-  // Native Limiter analysis/editor lease must retire before generic editor cleanup.
-  // Keep the original ordered generic/ImmerSIB invariant and explicitly require
-  // the new candidate-only cleanup rather than accepting arbitrary statements.
-  assert.match(main,/void closeAllPluginEditors\(\) noexcept \{\s*#if defined\(ARMIX_NATIVE_LIMITER_CANDIDATE\)\s*closeLimiterWeb\(true\);\s*#endif\s*closePluginEditor\(\);\s*closeImmerSIBEditor\(\);/);
+  // The transparent Afterglow peer must retire before its DSP lease; the
+  // native Limiter candidate and generic/ImmerSIB ownership order stay intact.
+  assert.match(main,/void closeAfterglow\(\) noexcept \{\s*afterglowWindow_\.reset\(\);[^\n]*\n\s*afterglowOwner_\.reset\(\);/);
+  assert.match(main,/void closeAllPluginEditors\(\) noexcept \{\s*closeAfterglow\(\);\s*#if defined\(ARMIX_NATIVE_LIMITER_CANDIDATE\)\s*closeLimiterWeb\(true\);\s*#endif\s*closePluginEditor\(\);\s*closeImmerSIBEditor\(\);/);
   assert.match(main,/setMasterGainLinear\(/);
   assert.match(main,/if \(arm && \(nativeShowBusy_ \|\| studioBackupBusy_\)\)/);
   assert.match(main,/engine_\.liveOutputArmFault\(\)/);
