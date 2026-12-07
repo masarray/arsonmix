@@ -131,3 +131,21 @@ target_sources(ARMixLegacyHarmonyNativeEditorTest PRIVATE "${REPO}/tests/legacy_
 target_compile_definitions(ARMixLegacyHarmonyNativeEditorTest PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 ARMIX_NATIVE_LEGACY_HARMONY_EDITOR=1)
 target_link_libraries(ARMixLegacyHarmonyNativeEditorTest PRIVATE NativeLegacyHarmonyAssets NativeMixerArtwork juce::juce_audio_processors juce::juce_recommended_config_flags)
 add_test(NAME LegacyHarmonyNativeEditor COMMAND ARMixLegacyHarmonyNativeEditorTest "${CMAKE_CURRENT_BINARY_DIR}/harmonice-native.png")
+
+# The canonical registry also links unrelated registered FX (Reverb-Sis).
+add_library(ARMixDetachedFxArVerb STATIC "${REPO}/third_party/arsonverb/src/Reverb.cpp"
+  "${REPO}/third_party/arsonverb/src/Presets.cpp" "${REPO}/third_party/arsonverb/src/arverb_c.cpp")
+target_include_directories(ARMixDetachedFxArVerb PRIVATE "${REPO}/third_party/arsonverb/include")
+target_compile_features(ARMixDetachedFxArVerb PRIVATE cxx_std_17)
+target_compile_definitions(ARMixDetachedFxArVerb PRIVATE ARVERB_BUILD_VERSION="1.0.1")
+juce_add_console_app(ARMixDetachedBuiltInFxTest PRODUCT_NAME "Offline built-in FX .smix")
+target_compile_features(ARMixDetachedBuiltInFxTest PRIVATE cxx_std_20)
+target_sources(ARMixDetachedBuiltInFxTest PRIVATE "${REPO}/tests/native_detached_builtin_fx_test.cpp")
+target_compile_definitions(ARMixDetachedBuiltInFxTest PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0
+  ARMIX_NATIVE_LEGACY_HARMONY_EDITOR=1 ARMIX_NATIVE_KEYCONTROL_EDITOR=1 ARMIX_NATIVE_LIMITER_EDITOR=1
+  ARMIX_NATIVE_ENHANCER_EDITOR=1 ARMIX_NATIVE_ANTI_NOIZ_EDITOR=1 ARMIX_NATIVE_KEYCONTROL_CANDIDATE=1
+  ARMIX_NATIVE_LIMITER_CANDIDATE=1 ARMIX_NATIVE_ENHANCER_CANDIDATE=1 ARMIX_CAPTION_BUTTON_ONLY=1)
+target_link_libraries(ARMixDetachedBuiltInFxTest PRIVATE NativeLegacyHarmonyAssets NativeKeyControlAssets
+  NativeLimiterAssets NativeEnhancerAssets NativeAntiNoizAssets NativeMixerArtwork ARMixDetachedFxArVerb
+  juce::juce_audio_processors juce::juce_cryptography juce::juce_recommended_config_flags)
+add_test(NAME NativeDetachedBuiltInFxSmix COMMAND ARMixDetachedBuiltInFxTest)

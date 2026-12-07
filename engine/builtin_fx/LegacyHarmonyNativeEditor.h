@@ -25,6 +25,7 @@ public:
         std::function<std::vector<Preset>()> presets;
         std::function<std::optional<S>(const juce::String&)> read;
         std::function<juce::String(int,juce::String&,const juce::String&)> write;
+        bool detached=false;
     };
     explicit LegacyHarmonyNativeEditor(P& p):AudioProcessorEditor(p),proc(p) {
         setOpaque(true);
@@ -128,16 +129,16 @@ public:
         manage.setEnabled(steady&&manage.isVisible());
         confirm.setEnabled(steady);
         const auto actual=live?proc.effectiveKeyCode():-1;
-        const auto note=live?proc.observedNote():-1;
-        const auto observed=live&&music?proc.observedMusicKey():-1;
-        const auto scaleHint=live&&music?proc.observedMusicScale():-1;
+        const auto note=live&&!host.detached?proc.observedNote():-1;
+        const auto observed=live&&music&&!host.detached?proc.observedMusicKey():-1;
+        const auto scaleHint=live&&music&&!host.detached?proc.observedMusicScale():-1;
         const auto headline=!live?juce::String("-"):!harmony?"UNI":key(actual<0?-1:actual%12);
         const juce::String caption=!harmony?"UNISON":actual<0?"KEY":actual/12==0?"MAJOR":"MINOR";
         const juce::String guideText=!harmony?"VOCAL DOUBLER":!music?"MANUAL ROOT SELECT":"MUSIC REFERENCE";
-        const auto tracking=music?(observed>=0&&scaleHint>=0?
+        const auto tracking=music?(host.detached?juce::String("NO AUDIO DEVICE"):observed>=0&&scaleHint>=0?
             "DETECTED "+key(observed)+(scaleHint==0?" MAJ":" MIN"):"LISTENING") :
-            note<0?juce::String("VOICE WAITING"):"TRACKING "+key(note%12)+juce::String(note/12-1);
-        const juce::String status=!live?"UNAVAILABLE":!proc.stateSnapshotQuiescent()?"APPLYING":b==B::none?"ACTIVE":"BYPASSED";
+            host.detached?juce::String("NO AUDIO DEVICE"):note<0?juce::String("VOICE WAITING"):"TRACKING "+key(note%12)+juce::String(note/12-1);
+        const juce::String status=!live?"UNAVAILABLE":!proc.stateSnapshotQuiescent()?"APPLYING":b!=B::none?"BYPASSED":host.detached?"OFFLINE":"ACTIVE";
         const auto latency=live?juce::String(proc.getLatencySamples())+" SAMPLES":juce::String{};
         if(headline!=readout||caption!=keyMode||guideText!=guideStatus||tracking!=trackStatus||
            status!=liveStatus||latency!=latencyText||b!=lastGate||doubler==harmony){

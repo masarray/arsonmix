@@ -22,6 +22,7 @@ public:
         std::function<bool(Parameters,std::uint64_t,Reply)> submit;
         std::function<armix::ui::BuiltInFxBypass()> bypass;
         std::function<void()> toggle;
+        bool detached=false;
     };
     explicit EnhancerNativeEditor(EnhancerProcessor& p):AudioProcessorEditor(p),processor(p),accepted(p.accepted()){
         setOpaque(true);setResizable(true,false);setResizeLimits(590,292,1080,490);
@@ -249,7 +250,11 @@ private:
             if(!draft)draftBase=flight?flightRevision:processor.revision();
             draft=p;
         }
-        message.clear();update();repaint();return true;
+        // Detached edits have a synchronous CONTROL receipt. Do not lose
+        // the final knob turn when the user closes before the next UI tick.
+        message.clear();
+        if(host.detached)drain();
+        update();repaint();return !host.detached||message.isEmpty();
     }
     void drain(){
         if(!draft||flight||!host.submit)return;
@@ -341,7 +346,7 @@ private:
         if(processor.pollObservation(o)&&o.epoch==processor.epoch()){
             peak=o.bypassed?std::array<float,2>{}:std::array<float,2>{o.peakL,o.peakR};silentTicks=0;
         }else if(++silentTicks>=5){peak={};silentTicks=5;}
-        if(host.canEdit&&host.canEdit())processor.requestObservation();
+        if(!host.detached&&host.canEdit&&host.canEdit())processor.requestObservation();
         if(peak!=before)repaint(col(6,7));
         update();drain();
     }

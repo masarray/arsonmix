@@ -87,7 +87,10 @@ public:
         active=showing;
         if(active){
             clearHistory();
-            if(retained()){processor.bindAnalysis(host.analysis);processor.openAnalysis();processor.beginMeterHistory();}
+            if(retained()){
+                processor.bindAnalysis(host.analysis);
+                if(host.analysis){processor.openAnalysis();processor.beginMeterHistory();}
+            }
             sync();startTimerHz(25);
         }else{stopTimer();processor.endMeterHistory();processor.closeAnalysis();}
     }
@@ -394,9 +397,10 @@ private:
         customLufs.setVisible(custom);customTp.setVisible(custom);customLufs.setEnabled(discrete);customTp.setEnabled(discrete);
         if(!customLufs.isMouseButtonDown())customLufs.setValue(d.customLufs,juce::dontSendNotification);
         if(!customTp.isMouseButtonDown())customTp.setValue(d.customDbtp,juce::dontSendNotification);
-        for(auto* b:{&preset,&natural,&punch,&smooth,&automatic,&delivery,&pin,&lock,&morePresets})b->setEnabled(discrete);
+        for(auto* b:{&preset,&natural,&punch,&smooth,&automatic,&delivery,&lock,&morePresets})b->setEnabled(discrete);
+        pin.setEnabled(discrete&&bool(host.analysis));
         saveAs.setEnabled(discrete&&bool(host.save));
-        reset.setEnabled(editable);
+        reset.setEnabled(editable&&bool(host.analysis));
         const auto next=host.bypass?host.bypass():Bypass::none;
         if(next!=bypass){bypass=next;repaint();}
         power.setEnabled(editable&&bool(host.toggle)&&bypass!=Bypass::global&&bypass!=Bypass::rack);
@@ -415,7 +419,7 @@ private:
         }
         if(updated)idleFrames=0;else if(++idleFrames==7){presented={};idleFrames=7;}
         if(idleFrames>7)idleFrames=7;
-        (void)processor.openAnalysis();
+        if(host.analysis)(void)processor.openAnalysis();
         analysis=processor.analysisReading();sync();
         const auto pane=panels();repaint(pane.right);repaint(pane.status);
         if(updated)repaint(plotBounds());

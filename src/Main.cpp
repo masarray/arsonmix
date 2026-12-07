@@ -91,6 +91,9 @@
 #include "NativeFxControlRequest.h"
 #if defined(ARMIX_NATIVE_LIMITER_CANDIDATE)
 #include "NativeLimiterWebControl.h"
+#if defined(ARMIX_NATIVE_LEGACY_HARMONY_EDITOR)
+#include "NativeDetachedBuiltInFx.h"
+#endif
 #endif
 #include "AntiNoizNativeBinding.h"
 #include "SonKuNativeBridgeContract.h"
@@ -2055,6 +2058,7 @@ private:
         juce::String workspaceToken,instanceId;
         std::unique_ptr<juce::AudioProcessor> processor;
         std::unique_ptr<PluginEditorWindow> window;
+        std::optional<juce::MemoryBlock> builtInOpenState;
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
         enum class RuntimePhase {starting,opening,editing,closing,capturing,saving};
         RuntimePhase phase=RuntimePhase::starting;
@@ -4170,6 +4174,65 @@ private:
             emitRoutingFxEditorReceipt(request,opened,false,error);
         else if(!opened)emitNotice(error,true);
     }
+#if defined(ARMIX_NATIVE_LEGACY_HARMONY_EDITOR)
+    std::uint64_t detachedFxSequence_=0;
+    bool bindDetachedBuiltInFx(juce::AudioProcessorEditor& editor,LogicalVendorEditor& fx){
+        using namespace armix::ui;
+        if(!detached_fx::supports(fx.insert.catalogId))return false;
+        auto* identity=fx.processor.get();
+        const auto power=[this,identity]{return logicalEditorFxPower(identity);};
+        const auto retained=[power]{return power().valid;};
+        const auto access=[this,retained]{
+            return retained()&&!sessionLifecycleShuttingDown_&&!logicalMixer_.readOnly()&&
+                !mixerSessionWorker_.busy()&&!deviceApply_.busy()&&!nativeShowBusy_&&
+                !studioBackupBusy_&&!engine_.independentClockActive()&&!engine_.isGraphSwitchPending();
+        };
+        const auto id=fx.insert.channel;
+        const auto slot=fx.insert.slot;
+        const auto* row=logicalMixer_.workspace().document().roster.find(id);
+        juce::MemoryBlock opening;
+        identity->getStateInformation(opening);
+        if(opening.isEmpty())return false;
+        const bool bound=detached_fx::bind(editor,*identity,builtinFxUserPresets_,{
+            retained,access,[power]{const auto p=power();
+                return builtInFxBypass(p.valid,p.slotBypassed,p.rackBypassed,p.globalBypassed);},
+            [this,access,power,id,slot]{
+                if(!access())return;
+                const auto p=power();
+                if(!p.valid||p.rackBypassed||p.globalBypassed)return;
+                const auto& workspace=logicalMixer_.workspace();
+                // The rack and popup commit the same canonical logical
+                // intent. Never flip a detached processor's fake rack flag.
+                auto body=std::make_unique<juce::DynamicObject>();
+                body->setProperty("slot",static_cast<int>(slot));
+                body->setProperty("enabled",!p.slotBypassed);
+                auto q=std::make_unique<juce::DynamicObject>();
+                q->setProperty("action","nativeLogicalMixerIntent");
+                q->setProperty("requestId","logical-offline-power-"+juce::Uuid().toDashedString());
+                q->setProperty("operation","SET_FX_SLOT_BYPASS");
+                q->setProperty("baseRevision",juce::String(std::to_string(workspace.revision())));
+                q->setProperty("channelId",juce::String(std::to_string(id.value)));
+                q->setProperty("workspaceToken",workspace.workspaceToken());
+                q->setProperty("insertId",workspace.fxToken(id,slot));
+                q->setProperty("payload",juce::var(body.release()));
+                handleLogicalMixerIntent(juce::var(q.release()));
+            },[this,retained,id]{
+                std::vector<detached_fx::Context::Source> channels;
+                if(!retained())return channels;
+                for(const auto& row:logicalMixer_.workspace().document().roster.channels()){
+                    using Role=armix::mixer::ChannelRole;
+                    if(row.id!=id&&(row.role==Role::input||row.role==Role::group)&&
+                       row.id.value<=std::uint64_t(std::numeric_limits<std::int64_t>::max()))
+                        channels.push_back({row.id.value,juce::String::fromUTF8(row.name.c_str())});
+                }
+                return channels;
+            },(row?juce::String::fromUTF8(row->name.c_str())+" / ":juce::String{})+"OFFLINE"
+        },detachedFxSequence_);
+        if(bound)fx.builtInOpenState=std::move(opening);
+        return bound;
+    }
+#endif
+
     void openLogicalVendorEditor(const juce::var& request) {
         std::uint64_t channel=0;
         std::size_t slot=0;
@@ -4224,6 +4287,9 @@ private:
         if(error.isEmpty()) {
             try {
                 if(auto editor=armix::ui::createHostedAudioEditor(*prepared.processor)) {
+#if defined(ARMIX_NATIVE_LEGACY_HARMONY_EDITOR)
+                    auto* preparedView=editor.get();
+#endif
                     const juce::Component::SafePointer<armix::builtin_fx::GraphicEq31Editor> preparedGeq(
                         dynamic_cast<armix::builtin_fx::GraphicEq31Editor*>(editor.get()));
                     const juce::Component::SafePointer<armix::builtin_fx::vocal_delay::SingerEditor> preparedDelay(
@@ -4247,6 +4313,9 @@ private:
                     prepared.instanceId=requestedInstance;
                     const bool visible=prepared.window->presentationConfirmed();
                     logicalVendorEditor_=std::move(prepared);
+#if defined(ARMIX_NATIVE_LEGACY_HARMONY_EDITOR)
+                    bindDetachedBuiltInFx(*preparedView,*logicalVendorEditor_);
+#endif
 #if defined(ARMIX_NATIVE_TITANIUM_COMP)
                     if(auto* comp=preparedComp.getComponent())
                         bindTitaniumCompOffline(*comp,logicalVendorEditor_->processor.get());
@@ -4359,6 +4428,14 @@ private:
             emitNotice("Vendor FX could not provide its settings",true);
             if(!shutdown)fx.window->setVisible(true);
             return;
+        }
+        if(fx.builtInOpenState){
+            if(bytes==*fx.builtInOpenState){logicalVendorEditor_.reset();return;}
+            if(bytes.isEmpty()){
+                emitNotice("FX settings unavailable; previous mixer state retained",true);
+                if(!shutdown)fx.window->setVisible(true);
+                return;
+            }
         }
         if(!logicalMixer_.saveFx(fx.insert,std::move(bytes),[this](juce::String error){
                 if(error.isEmpty())logicalVendorEditor_.reset();

@@ -70,3 +70,8 @@ Keep the existing profile and saved state; do not hide products or delete
 old insert references to make editor inventory pass.
 
 A verified build can be reused for distribution only when the exact approved binary, flags and provenance are unchanged. A failing check must be diagnosed; a green compile never substitutes for visual and functional parity.
+
+
+### Detached built-in editors
+
+The logical rack uses the existing approved faceplates for legacy Harmonice KeyDeck, KeyControl, Anti Noiz, Enhancer and Limiter. While no device is admitted, those faces bind to prepared, unpublished processors through NativeDetachedBuiltInFx: editing drains only the detached settings mailbox and does not run an audio callback. An unchanged popup does not rewrite the session. Changed settings are saved through the existing exact insert/workspace fence and durable .smix transaction on close. Offline power uses the same slot metadata command as the rack, while live-only features such as noise learning, audition and audio analysis are unavailable. Harmonice retains exact source ChannelIds in the session, not in portable presets. Run NativeDetachedBuiltInFxSmix together with NativeMixerOfflineFxDocumentTransactions; Windows window/device behaviour still requires exact FIELD evidence.
