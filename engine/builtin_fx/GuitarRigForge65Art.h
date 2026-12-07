@@ -81,7 +81,7 @@ struct Art {
         return a;
     }
 };
-// V6.8 Figma-exported registered @2x shell atlas. Slices share one immutable
+// V6.9 Figma AI photographic registered @2x shell atlas. Slices share one immutable
 // decoded image; no per-editor decode, generated raster or UI/audio coupling.
 struct ShellArt {
     juce::Image atlas,preset,keyOff,keyOn,rigOff,rigOn,scale,menu,row,moduleOff,moduleOn,logo;
@@ -90,7 +90,7 @@ struct ShellArt {
         static const ShellArt a=[]{
             ShellArt o;
 #if defined(ARMIX_GFX_EMBED_PNG_SKINS)
-            o.atlas=juce::ImageFileFormat::loadFrom(BinaryData::gfxv68shell_png,static_cast<std::size_t>(BinaryData::gfxv68shell_pngSize));
+            o.atlas=juce::ImageFileFormat::loadFrom(BinaryData::gfxv69shell_png,static_cast<std::size_t>(BinaryData::gfxv69shell_pngSize));
             if(o.atlas.getWidth()!=680||o.atlas.getHeight()!=860){o.atlas={};return o;}
             auto cut=[&](int x,int y,int w,int h){return o.atlas.getClippedImage({2*x,2*y,2*w,2*h});};
             o.preset=cut(0,0,330,43);o.keyOff=cut(0,50,32,32);o.keyOn=cut(36,50,32,32);

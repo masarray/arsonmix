@@ -138,7 +138,13 @@ class GuitarRigEditor final : public juce::AudioProcessorEditor,
         }
         void focusLost(FocusChangeType) override {owner_.dismissPresetMenu();}
         GuitarRigEditor& owner_;
-        forge65::HitLook look_{};
+        // Flat hover, not a raised row or a second hardware plate.
+        struct RowHitLook final : juce::LookAndFeel_V4 {
+            void drawButtonBackground(juce::Graphics& g,juce::Button& b,const juce::Colour&,bool hover,bool down) override {
+                if(hover||down){g.setColour(juce::Colour(0xffe3c18f).withAlpha(down?.16f:.08f));g.fillRect(b.getLocalBounds());}
+            }
+            void drawButtonText(juce::Graphics&,juce::TextButton&,bool,bool) override {}
+        } look_{};
         std::array<juce::TextButton,4> rows_{};
         int highlighted_=0;
     };
@@ -298,7 +304,7 @@ public:
                 b.onClick=[this,i]{selectTab(i);};addAndMakeVisible(b);
             }
             rigPower_.setButtonText("Rig bypass");rigPower_.setTitle("Bypass entire Guitar FX insert");
-            rigPower_.setLookAndFeel(&chainHitLook_);
+            rigPower_.setLookAndFeel(&hitLook_);
             rigPower_.onClick=[this]{
                 if(hostBypassRequest_&&(hostOverlay_==HostOverlay::none||hostOverlay_==HostOverlay::slot)){
                     (void)hostBypassRequest_(hostOverlay_==HostOverlay::none);
@@ -910,7 +916,7 @@ private:
         panel({16,13,1288,59},juce::Colour(0xff111414));
         image(g,shell_.logo,{28,20,175,40});
         text("BLACK LABEL",{207,24,140,14},10,juce::Colour(0xffb6c6ce));
-        text("Guitar studio · V6.8",{207,41,140,15},10,muted);
+        text("Guitar studio · V6.9",{207,41,140,15},10,muted);
         if(shell_.ready()){
             image(g,shell_.preset,{366,21,330,43});
             const auto name=selectedPreset_>0?juce::String(armix::guitarfx::factoryToneNames[std::size_t(selectedPreset_-1)]):juce::String("Custom / saved state");
@@ -919,8 +925,7 @@ private:
         }
         const bool rigOn=hostOverlay_==HostOverlay::none;
         image(g,rigOn?shell_.rigOn:shell_.rigOff,{1105,24,100,34});
-        image(g,rigOn?forge_.rockeron:forge_.rockeroff,{1110,28,17,24});
-        text(rigOn?"RIG ON":hostOverlay_==HostOverlay::slot?"BYPASS":hostOverlay_==HostOverlay::global?"GLOBAL OFF":hostOverlay_==HostOverlay::rack?"RACK OFF":"UNAVAILABLE",{1129,24,70,34},10,rigOn?gold:muted,juce::Justification::centred);
+        text(rigOn?"RIG ON":hostOverlay_==HostOverlay::slot?"BYPASS":hostOverlay_==HostOverlay::global?"GLOBAL OFF":hostOverlay_==HostOverlay::rack?"RACK OFF":"UNAVAILABLE",{1114,26,82,30},10,rigOn?gold:muted,juce::Justification::centred);
         image(g,shell_.scale,{1214,24,32,34});
         for(unsigned i=0;i<2;++i){const bool on=i==selectedBank_;const float x=707.f+37.f*i;
             image(g,on?shell_.keyOn:shell_.keyOff,{x,26,32,32});
@@ -995,7 +1000,7 @@ private:
         text("4 live modules / 28 expansion concepts",{966,796,322,12},10,muted);
         panel({16,838,1288,28},juce::Colour(0xff111414));
         text(live?"PCM callback observed":"PCM not observed  ·  Meters inactive",{41,846,430,12},10,muted);
-        text("NATIVE GUITAR FX / FORGE V6.8",{850,846,440,12},10,muted,juce::Justification::centredRight);
+        text("NATIVE GUITAR FX / FORGE V6.9",{850,846,440,12},10,muted,juce::Justification::centredRight);
     }
     const forge65::Art& forge_=forge65::Art::shared();
     const forge65::ShellArt& shell_=forge65::ShellArt::shared();
