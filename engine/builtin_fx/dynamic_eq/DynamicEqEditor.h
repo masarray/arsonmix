@@ -13,13 +13,13 @@
 
 namespace armix::builtin_fx::dynamic_eq {
 // Native content only: the host owns window chrome, lifetime and audio.
-// Coordinates follow APPROVED Figma V4.1 78:247 / 78:584 (960x560 logical px).
+// Coordinates follow Figma V4.4 78:247 / 78:584 (960x560 logical px).
 // No WebView, no standard JUCE knob widgets and no new audio device.
 class Editor final : public juce::Component, private juce::Timer {
 public:
     explicit Editor(Session& s):model_(s){
         setOpaque(true);setWantsKeyboardFocus(true);
-        loadArtwork();buildBase();releaseBakedArtwork();meterPainter_.prepare(30);
+        loadArtwork();prepareDepth();buildBase();releaseBakedArtwork();meterPainter_.prepare(30);
         addAndMakeVisible(close_);close_.setTitle("Close Dynamic EQ");close_.setComponentID("dynamic-eq.close");
         close_.onClick=[this]{if(auto* w=findParentComponentOfClass<juce::DocumentWindow>())w->closeButtonPressed();};
         setSize(960,560);
@@ -40,6 +40,7 @@ public:
     bool powerAvailable() const noexcept {return !readHostPower_||hostPower_==0||hostPower_==1;}
     void visibilityChanged() override {updateLifecycle();}
     void parentHierarchyChanged() override {updateLifecycle();}
+    void focusLost(juce::Component::FocusChangeType) override {releaseAudition();detectorMenuOpen_=false;repaint();}
     void paint(juce::Graphics& g) override {
         g.fillAll(col(0xff192536));
         g.addTransform(juce::AffineTransform::scale(float(getWidth())/960.f,float(getHeight())/560.f));
@@ -58,10 +59,11 @@ public:
             drawPower(g);
         }
         if(presetMenuOpen_)drawPresetMenu(g);
+        if(detectorMenuOpen_)drawDetectorMenu(g);
     }
     void mouseDown(const juce::MouseEvent& e) override {
         grabKeyboardFocus();draggingWindow_=false;
-        if(e.mods.isLeftButtonDown()&&!presetMenuOpen_&&rect(9,9,236,36).contains(logical(e.position))){
+        if(e.mods.isLeftButtonDown()&&!presetMenuOpen_&&!detectorMenuOpen_&&rect(9,9,236,36).contains(logical(e.position))){
             if(auto* w=findParentComponentOfClass<juce::DocumentWindow>()){windowDrag_.startDraggingComponent(w,e);draggingWindow_=true;return;}
         }
         pointerDown(logical(e.position),e.mods,e.getNumberOfClicks());
@@ -82,8 +84,10 @@ private:
         routePointerDown(p,mods,clicks);syncSelectionMotion();wakeMotion();
     }
     void routePointerDown(juce::Point<float> p,juce::ModifierKeys mods,int clicks) {
+        releaseAudition();
         if(drag_!=Drag::none)model_.endGesture();
         drag_=Drag::none;hover_=p;held_=true;repaint();
+        if(detectorMenuOpen_){const int row=detectorRowAt(p);detectorMenuOpen_=false;applyDetector(row);return;}
         if(presetMenuOpen_){
             const int row=presetRowAt(p);presetMenuOpen_=false;
             if(row>=0)selectPreset(row);
@@ -99,6 +103,7 @@ private:
         if(model_.selected()>=0&&selectedBand().present){
             // Passive readout never intercepts graph input.
             if(hitBand(p)<0&&quickPowerBounds().contains(p)){model_.toggleBand();return;}
+            if(hitBand(p)<0&&quickAuditionBounds().contains(p)){beginAudition(p);return;}
             for(int i=0;i<7;++i){
                 if(i>=5&&!model_.details())continue;
                 if(knobRect(i).expanded(4,2).contains(p)){
@@ -145,6 +150,13 @@ private:
     }
     void pointerDrag(juce::Point<float> p,bool fine=false) {
         hover_=p;
+        if(auditionSlot_>=0){
+            if(model_.selected()!=auditionSlot_){releaseAudition();return;}
+            const float dx=p.x-auditionStart_.x;
+            if(!auditionSweeping_&&std::abs(dx)>2.f){model_.beginGesture();auditionSweeping_=true;}
+            if(auditionSweeping_)model_.set(Param::frequency,xHz(auditionHzX_+dx));
+            repaint();return;
+        }
         if(drag_==Drag::band)model_.move(xHz(p.x),yDb(p.y));
         else if(drag_==Drag::range)model_.set(Param::range,yDb(p.y)-selectedBand().gain);
         else if(drag_==Drag::knob){
@@ -156,6 +168,7 @@ private:
         repaint();
     }
     void pointerUp() {
+        releaseAudition();
         if(drag_!=Drag::none)model_.endGesture();
         drag_=Drag::none;held_=false;pressMotion_.retarget(0.f,motionNow(),100.);wakeMotion();repaint();
     }
@@ -168,7 +181,7 @@ public:
     }
     void mouseWheelMove(const juce::MouseEvent& e,const juce::MouseWheelDetails& wheel) override {
         const auto p=logical(e.position);repaint();
-        if(presetMenuOpen_)return;
+        if(presetMenuOpen_||detectorMenuOpen_)return;
         if(model_.selected()>=0&&selectedBand().present){
             for(int i=0;i<7;++i){
                 if(i>=5&&!model_.details())continue;
@@ -184,6 +197,13 @@ public:
     }
     bool keyPressed(const juce::KeyPress& k) override {
         repaint();
+        if(detectorMenuOpen_){
+            if(k==juce::KeyPress::escapeKey){detectorMenuOpen_=false;return true;}
+            if(k==juce::KeyPress::upKey||k==juce::KeyPress::downKey){detectorFocus_=1-detectorFocus_;return true;}
+            if(k==juce::KeyPress::returnKey){detectorMenuOpen_=false;applyDetector(detectorFocus_);return true;}
+            return true;
+        }
+        if(k==juce::KeyPress::escapeKey&&auditionSlot_>=0){releaseAudition();return true;}
         if(presetMenuOpen_){
             if(k==juce::KeyPress::escapeKey){presetMenuOpen_=false;return true;}
             if(k==juce::KeyPress::downKey){presetFocus_=(presetFocus_+1)%4;return true;}
@@ -209,7 +229,7 @@ private:
         lens1,lens2,lens3,lens4,lens5,lens6,meterIdle,legendPre,legendPost,legendLive,recess,
         rotaryTrack,rotaryPointer,buttonIdle,buttonHover,buttonPressed,buttonActive,buttonBypassed,buttonDisabled,
         selectorIdle,selectorHover,selectorOpen,selectorDisabled,bandIdle,bandBypassed,bandSolo,bandKeyboard,
-        powerGlyph,chevron,tooltipSurface,reductionTrack,reductionFill,focusOutline,menuRowHover,menuRowSelected,count};
+        powerGlyph,chevron,tooltipSurface,reductionTrack,reductionFill,focusOutline,menuRowHover,menuRowSelected,metalIdle,metalHover,metalActive,metalPressed,metalDisabled,headphones,quickIdle,quickActive,count};
     static constexpr const char* resources_[]={
         "ambient_svg","v41_graph_grid_exact_svg","header_png","footer_png","shell_png","selector_svg","v41_bell_glyph_exact_svg","detail_svg","advanced_png",
         "rotary_cap_png","band_on_svg","band_off_svg","dyn_on_svg","dyn_off_svg","dyn_paused_svg","quick_svg",
@@ -217,7 +237,8 @@ private:
         "meter_idle_svg","legend_pre_svg","legend_post_svg","legend_live_svg","recess_svg",
         "v41_rotary_track_svg","v41_rotary_pointer_svg","v41_button_idle_svg","v41_button_hover_svg","v41_button_pressed_svg","v41_button_active_svg","v41_button_bypassed_svg","v41_button_disabled_svg",
         "v41_selector_idle_svg","v41_selector_hover_svg","v41_selector_open_svg","v41_selector_disabled_svg","v41_band_idle_svg","v41_band_bypassed_svg","v41_band_solo_svg","v41_band_keyboard_svg",
-        "v41_power_glyph_exact_svg","v41_details_chevron_exact_svg","v41_tooltip_surface_svg","v41_reduction_track_svg","v41_reduction_fill_svg","v41_focus_outline_svg","v41_menu_row_hover_svg","v41_menu_row_selected_svg"};
+        "v41_power_glyph_exact_svg","v41_details_chevron_exact_svg","v41_tooltip_surface_svg","v41_reduction_track_svg","v41_reduction_fill_svg","v41_focus_outline_svg","v41_menu_row_hover_svg","v41_menu_row_selected_svg",
+        "v44_metal_idle_svg","v44_metal_hover_svg","v44_metal_active_svg","v44_metal_pressed_svg","v44_metal_disabled_svg","v44_headphones_svg","v44_quick_idle_svg","v44_quick_active_svg"};
     static_assert(std::size(resources_)==std::size_t(Art::count));
     static constexpr std::array<Param,7> params_{Param::frequency,Param::gain,Param::q,Param::range,Param::threshold,Param::attack,Param::release};
     static constexpr std::array<const char*,7> names_{"FREQ","GAIN","Q","RANGE","THR","ATT","REL"};
@@ -252,6 +273,7 @@ private:
         if(model_.selected()>=0&&selectedBand().present){
             for(int i=0;i<7;++i)if((i<5||model_.details())&&(knobRect(i).expanded(4,2).contains(p)||knobValueRect(i).contains(p)))return 100+i;
             if(quickPowerBounds().contains(p))return 200;
+            if(quickAuditionBounds().contains(p))return 210;
             if(model_.details()&&rect(493,243,250,104).contains(p))return 201;
             if(rect(183,357,560,120).contains(p))return 202;
         }
@@ -293,6 +315,7 @@ private:
     int motionTarget(P p) const {
         if(model_.selected()>=0&&selectedBand().present){
             if(quickPowerBounds().contains(p))return 200;
+            if(quickAuditionBounds().contains(p))return 210;
             for(int i=0;i<7;++i)if(i<5||model_.details()){
                 if(knobRect(i).expanded(4,2).contains(p))return 100+i;
                 if(knobValueRect(i).contains(p))return 110+i;
@@ -312,6 +335,7 @@ private:
         return -1;
     }
     void setHover(P p){
+        if(detectorMenuOpen_){hover_=p;const int row=detectorRowAt(p);if(row>=0)detectorFocus_=row;repaint();return;}
         if(presetMenuOpen_){hover_=p;const int row=presetRowAt(p);if(row>=0)presetFocus_=row;repaint();return;}
         const int prev=motionTarget(hover_),next=motionTarget(p);hover_=p;
         if(next>=0)hoverPaint_=p;
@@ -358,24 +382,47 @@ private:
         const auto& im=images_[std::size_t(a)];if(im.isNull())return;
         g.setOpacity(alpha);g.drawImage(im,b,juce::RectanglePlacement::stretchToFit);g.setOpacity(1.f);
     }
+    // Depth is raster-cached once from the actual metal silhouette; Figma
+    // shadow radii/offsets at 2x. No blur in the repaint path.
+    static juce::Image depthCache(const juce::Image& face,int padding,int radius,int offset,float alpha){
+        if(face.isNull())return {};
+        juce::Image mask(juce::Image::ARGB,face.getWidth()+2*padding,face.getHeight()+2*padding,true);
+        {juce::Graphics g(mask);g.drawImageAt(face,padding,padding);}
+        juce::Image result(juce::Image::ARGB,mask.getWidth(),mask.getHeight(),true);
+        {juce::Graphics g(result);
+         juce::DropShadow(juce::Colours::black.withAlpha(alpha),radius,{0,offset}).drawForImage(g,mask);
+         juce::DropShadow(juce::Colours::black.withAlpha(.40f),std::max(1,radius/4),{0,std::max(1,offset/4)}).drawForImage(g,mask);}
+        return result;
+    }
+    void prepareDepth(){
+        shellDepth_=depthCache(images_[std::size_t(Art::shell)],48,32,16,.66f);
+        advancedDepth_=depthCache(images_[std::size_t(Art::advanced)],48,32,16,.66f);
+        keyDepth_=depthCache(images_[std::size_t(Art::metalIdle)],16,8,4,.55f);
+        quickDepth_=depthCache(images_[std::size_t(Art::quickIdle)],16,8,4,.55f);
+    }
+    static void shadowArt(juce::Graphics& g,const juce::Image& im,R b,int padding,float opacity=1.f){
+        if(im.isNull()||opacity<=0.f)return;
+        const float x=b.getWidth()*float(padding)/float(im.getWidth()-2*padding);
+        const float y=b.getHeight()*float(padding)/float(im.getHeight()-2*padding);
+        g.setOpacity(opacity);g.drawImage(im,b.expanded(x,y),juce::RectanglePlacement::stretchToFit);g.setOpacity(1.f);
+    }
     void buttonSurface(juce::Graphics& g,R b,bool active=false,bool enabled=true,float opacity=1.f) const {
-        art(g,!enabled?Art::buttonDisabled:active?Art::buttonActive:Art::buttonIdle,b,opacity);
-        if(!enabled)return;
-        const float h=hoverAlpha(b)*opacity,p=pressAlpha(b)*opacity;
-        if(h>0.f)art(g,Art::buttonHover,b,h);
-        if(p>0.f)art(g,Art::buttonPressed,b,p);
+        const bool small=b.getWidth()<=24.f;
+        const float h=enabled?hoverAlpha(b)*opacity:0.f,p=enabled?pressAlpha(b)*opacity:0.f;
+        shadowArt(g,small?quickDepth_:keyDepth_,b,16,opacity*(1.f-p));
+        art(g,!enabled?Art::metalDisabled:small?(active?Art::quickActive:Art::quickIdle):active?Art::metalActive:Art::metalIdle,b,opacity);
+        if(h>0.f)art(g,Art::metalHover,b,h);
+        if(p>0.f)art(g,Art::metalPressed,b,p);
     }
     void selectorSurface(juce::Graphics& g,R b,bool enabled=true) const {
-        const bool opened=menuOpen_&&b.contains(menuPoint_);
-        art(g,!enabled?Art::selectorDisabled:opened?Art::selectorOpen:Art::selectorIdle,b);
-        const float h=hoverAlpha(b);
-        if(enabled&&!opened&&h>0.f)art(g,Art::selectorHover,b,h);
+        const bool opened=(menuOpen_&&b.contains(menuPoint_))||(detectorMenuOpen_&&b==rect(643,289,88,27));
+        buttonSurface(g,b,opened,enabled);
     }
     void commandFeedback(juce::Graphics& g,R b,bool enabled=true) const {
         if(!enabled)return;
         const float h=hoverAlpha(b),p=pressAlpha(b);
-        if(h>0.f)art(g,Art::buttonHover,b,.8f*h);
-        if(p>0.f)art(g,Art::buttonPressed,b,.8f*p);
+        if(h>0.f){shadowArt(g,keyDepth_,b,16,.8f*h*(1.f-p));art(g,Art::metalHover,b,.8f*h);}
+        if(p>0.f)art(g,Art::metalPressed,b,.8f*p);
     }
     void buildBase(){
         base_=juce::Image(juce::Image::RGB,1920,1120,true);
@@ -398,7 +445,7 @@ private:
         label(g,"L",rect(918,486,10,16),9.f,muted());label(g,"R",rect(928,486,10,16),9.f,muted());
         label(g,"Dynamic EQ",rect(9,9,163.469f,47.31f),16.f,ink());
         label(g,"12 dB",rect(856,47,47,17),10.f,ink());
-        art(g,Art::legendPre,rect(634,57,19,5));label(g,"Static",rect(653,49,36,17),9.5f,muted());
+        g.setColour(col(0xffd7aa72).withAlpha(.8f));g.drawLine(634.f,59.5f,653.f,59.5f,1.2f);label(g,"Static",rect(653,49,36,17),9.5f,muted());
         art(g,Art::legendPost,rect(700,57,19,5));label(g,"Live",rect(720,49,30,17),9.5f,muted());
         art(g,Art::legendLive,rect(764,55,13,7));label(g,"Dynamic",rect(779,49,48,17),9.5f,muted());
     }
@@ -411,10 +458,12 @@ private:
     }
     void updateLifecycle(){
         if(isShowing()){model_.open();refreshHostPower();model_.setSpectrumEnabled(analyzerMode_!=3);if(!isTimerRunning())startTimerHz(30);}
-        else{stopTimer();drag_=Drag::none;held_=false;draggingWindow_=false;presetMenuOpen_=false;hover_={-1000.f,-1000.f};resetMotion();model_.close();if(onClosed)onClosed();spectrum_={};displaySpectrum_.reset();lastSpectrumMs_=0.;pre_.clear();post_.clear();meterState_={};}
+        else{stopTimer();drag_=Drag::none;held_=false;draggingWindow_=false;presetMenuOpen_=false;detectorMenuOpen_=false;releaseAudition();hover_={-1000.f,-1000.f};resetMotion();model_.close();if(onClosed)onClosed();spectrum_={};displaySpectrum_.reset();lastSpectrumMs_=0.;pre_.clear();post_.clear();meterState_={};}
     }
     void timerCallback() override {
         const bool changed=model_.refresh();const bool powerChanged=refreshHostPower();syncSelectionMotion();
+        if(auditionSlot_>=0&&(bypassed()||model_.selected()!=auditionSlot_))releaseAudition();
+        if(detectorMenuOpen_&&(model_.selected()!=detectorSlot_||!model_.details()||bypassed()))detectorMenuOpen_=false;
         MeterFrame mf;const bool meter=model_.readMeter(mf);
         bool meterChanged=false;
         const double meterNow=motionNow();
@@ -453,7 +502,6 @@ private:
         for(auto& b:nominal.bands)b=nominalBand(b.settings,s.sampleRate);
         for(auto& p:bandPaths_)p.clear();
         for(auto& p:rangePaths_)p.clear();
-        dashedStatic_.clear();
         if(!model_.ready()||!Core::validRate(s.sampleRate))return;
         constexpr int steps=240;
         for(std::size_t j=0;j<bandCount;++j){
@@ -487,8 +535,6 @@ private:
                 if(i==0)bandPaths_[j].startNewSubPath(x,dbY(bd));else bandPaths_[j].lineTo(x,dbY(bd));
             }
         }
-        const float dash[]={4.f,4.f};
-        juce::PathStrokeType(1.f).createDashedStroke(dashedStatic_,staticCurve_,dash,2);
     }
     void updateSpectrumPaths(){
         pre_.clear();post_.clear();
@@ -537,8 +583,8 @@ private:
                 g.setColour(bandColour(i).withAlpha(.4f));g.strokePath(rangePaths_[i],juce::PathStrokeType(.6f));
             }
         }
-        g.setColour(col(0xff9fb8c7).withAlpha(.55f));
-        g.fillPath(dashedStatic_);
+        g.setColour(col(0xffd7aa72).withAlpha(.80f));
+        g.strokePath(staticCurve_,juce::PathStrokeType(1.2f));
         g.setColour(col(0xffcceaf5).withAlpha(.14f));g.strokePath(combined_,juce::PathStrokeType(6.f));
         g.setColour(col(0xffd8f4ff));g.strokePath(combined_,juce::PathStrokeType(2.1f));
         for(std::size_t i=0;i<bandCount;++i){
@@ -654,6 +700,7 @@ private:
     }
     void drawInspector(juce::Graphics& g){
         const auto b=selectedBand();const auto i=std::size_t(model_.selected());
+        shadowArt(g,shellDepth_,rect(183,357,560,120),48);
         art(g,Art::shell,rect(183,357,560,120));
         const auto dynButton=rect(531,381,77,23);
         drawBandPower(g,b.enabled);
@@ -666,8 +713,10 @@ private:
         label(g,shapeNames_[std::size_t(b.shape)],rect(240,414,49,22),10.f);
         {juce::Graphics::ScopedSaveState save(g);g.addTransform(juce::AffineTransform::rotation(juce::MathConstants<float>::pi,289.f,425.5f));art(g,Art::chevron,rect(285,422.5f,8,6));}
         label(g,"Stereo",rect(204,446,45,21),10.5f,muted());
-        commandFeedback(g,rect(254,447,52,22));
-        label(g,"Solo",rect(257,446,42,21),10.5f,model_.monitor().solo==int(i)?accent():muted());
+        const auto soloButton=rect(254,447,52,22);
+        buttonSurface(g,soloButton,model_.monitor().solo==int(i));
+        art(g,Art::headphones,rect(259,451,14,14));
+        label(g,"Solo",rect(274,447,30,22),10.5f,model_.monitor().solo==int(i)?accent():ink());
         for(int k=0;k<5;++k)drawKnob(g,k);
         commandFeedback(g,rect(610,380,50,24),b.enabled&&b.dynamicsEnabled);
         label(g,rect(610,380,50,24).contains(hover_)?"Auto":"Manual",rect(611,380,49,24),10.f,muted());
@@ -682,6 +731,7 @@ private:
         if(!b.enabled){g.setColour(col(0xff080e15).withAlpha(.54f));g.fillRoundedRectangle(rect(186,361,554,114),12.f);drawBandPower(g,false);}
     }
     void drawAdvanced(juce::Graphics& g){
+        shadowArt(g,advancedDepth_,rect(493,243,250,104),48);
         art(g,Art::advanced,rect(493,243,250,104));
         label(g,"DYNAMICS DETAILS",rect(507,247,170,18),10.5f,ink(),juce::Justification::centredLeft);
         drawKnob(g,5);drawKnob(g,6);
@@ -690,16 +740,16 @@ private:
         const auto b=selectedBand();
         const bool external=b.detector==Detector::external;
         label(g,external?"External":"Internal",rect(649,291,64,22),10.5f);
-        {juce::Graphics::ScopedSaveState save(g);g.addTransform(juce::AffineTransform::rotation(juce::MathConstants<float>::pi,723.f,302.5f));art(g,Art::chevron,rect(719,299.5f,8,6));}
+        {juce::Graphics::ScopedSaveState save(g);if(!detectorMenuOpen_)g.addTransform(juce::AffineTransform::rotation(juce::MathConstants<float>::pi,723.f,302.5f));art(g,Art::chevron,rect(719,299.5f,8,6));}
         label(g,external&&!model_.snapshot().externalAvailable?"SC missing":"Timing: manual",rect(642,320,93,18),9.5f,external&&!model_.snapshot().externalAvailable?col(0xffefb878):muted());
         if(!b.enabled){g.setColour(col(0xff080e15).withAlpha(.54f));g.fillRoundedRectangle(rect(493,243,250,104),7.f);}
     }
     R quickBounds() const {
         if(model_.selected()<0||!selectedBand().present||drag_==Drag::band||drag_==Drag::range)return {};
         const auto p=point(selectedBand());
-        const std::array<P,8> offsets{{{20,-32},{-146,-32},{20,20},{-146,20},{-63,-58},{-63,22},{20,-54},{-146,-54}}};
+        const std::array<P,8> offsets{{{20,-32},{-172,-32},{20,20},{-172,20},{-76,-58},{-76,22},{20,-54},{-172,-54}}};
         for(const auto off:offsets){
-            const auto candidate=rect(p.x+off.x,p.y+off.y,126,36);const auto safe=candidate.expanded(3.f);
+            const auto candidate=rect(p.x+off.x,p.y+off.y,152,36);const auto safe=candidate.expanded(3.f);
             if(!plot().contains(safe)||safe.intersects(rect(183,357,560,120))||
                 (model_.details()&&safe.intersects(rect(493,243,250,104))))continue;
             bool collision=false;
@@ -714,6 +764,25 @@ private:
     R quickPowerBounds() const {
         const auto q=quickBounds();return q.isEmpty()?R{}:rect(q.getX()+100,q.getY()+7,22,22);
     }
+    R quickAuditionBounds() const {
+        const auto q=quickBounds();return q.isEmpty()?R{}:rect(q.getX()+126,q.getY()+7,22,22);
+    }
+    void beginAudition(P p){
+        if(bypassed()||model_.selected()<0||!selectedBand().present)return;
+        auto monitor=model_.monitor();previousSolo_=monitor.solo;
+        monitor.solo=model_.selected();
+        if(model_.setMonitor(monitor)){auditionSlot_=monitor.solo;auditionStart_=p;auditionHzX_=hzX(selectedBand().frequency);auditionSweeping_=false;}
+    }
+    void releaseAudition(){
+        if(auditionSlot_<0)return;
+        if(auditionSweeping_)model_.endGesture();
+        auto monitor=model_.monitor();
+        if(monitor.solo==auditionSlot_){
+            monitor.solo=previousSolo_>=0&&model_.band(std::size_t(previousSolo_)).present?previousSolo_:-1;
+            model_.setMonitor(monitor);
+        }
+        auditionSlot_=previousSolo_=-1;auditionSweeping_=false;
+    }
     void drawQuick(juce::Graphics& g){
         const auto b=selectedBand();const auto q=quickBounds();if(q.isEmpty())return;
         const float opacity=quickMotion_.value,dim=b.enabled?1.f:.55f;
@@ -725,19 +794,19 @@ private:
         label(g,"Q "+number(b.q,2),rect(q.getX()+54,q.getY()+19,44,13),9.f,muted().withAlpha(opacity*dim));
         const auto power=quickPowerBounds();
         buttonSurface(g,power,b.enabled,true,opacity);art(g,Art::powerGlyph,rect(power.getX()+4,power.getY()+4,14,14),opacity*dim);
+        const auto audition=quickAuditionBounds();
+        buttonSurface(g,audition,model_.monitor().solo==model_.selected(),!bypassed(),opacity);
+        art(g,Art::headphones,rect(audition.getX()+4,audition.getY()+4,14,14),opacity);
     }
     static R presetBounds() noexcept {return rect(441,45,144,104);}
     static R presetRow(int row) noexcept {return rect(449,49+24.f*row,128,24);}
     static int presetRowAt(P p) noexcept {for(int i=0;i<4;++i)if(presetRow(i).contains(p))return i;return -1;}
     void drawPresetMenu(juce::Graphics& g){
-        const auto b=presetBounds();g.setColour(col(0xff080e15).withAlpha(.65f));g.fillRoundedRectangle(b.translated(0,3),5.f);
-        g.setColour(col(0xff243541));g.fillRoundedRectangle(b,5.f);
-        g.setColour(col(0xff526b78).withAlpha(.8f));g.drawRoundedRectangle(b.reduced(.5f),5.f,1.f);
+        const auto b=presetBounds();drawMenuShell(g,b);
         const int current=currentPreset();
         for(int i=0;i<4;++i){
             const auto row=presetRow(i);
-            if(i==current)art(g,Art::menuRowSelected,row);
-            else if(i==presetFocus_)art(g,Art::menuRowHover,row);
+            drawMenuKey(g,row,i==current,i==presetFocus_);
             label(g,presetNames_[std::size_t(i)],row.withTrimmedLeft(8).withTrimmedRight(6),11.f,i==current?accent():ink(),juce::Justification::centredLeft);
         }
     }
@@ -765,11 +834,36 @@ private:
         juce::PopupMenu m;for(int i=0;i<6;++i)m.addItem(i+1,shapeNames_[i],true,int(selectedBand().shape)==i);
         menu(m,[slot](Editor& e,int id){if(e.model_.selected()==slot)e.model_.shape(Shape(id-1));});
     }
+    // In-editor overlay: Figma 125:215, exact anchor below detector.
+    static R detectorBounds() noexcept {return rect(643,316,116,56);}
+    static R detectorRow(int row) noexcept {return rect(647,320+24.f*row,108,24);}
+    static int detectorRowAt(P p) noexcept {for(int i=0;i<2;++i)if(detectorRow(i).contains(p))return i;return -1;}
     void detectorMenu(){
-        const int slot=model_.selected();
-        juce::PopupMenu m;m.addItem(1,"Internal",true,selectedBand().detector==Detector::internal);
-        m.addItem(2,"External",true,selectedBand().detector==Detector::external);
-        menu(m,[slot](Editor& e,int id){if(e.model_.selected()==slot)e.model_.detector(id==1?Detector::internal:Detector::external);});
+        detectorSlot_=model_.selected();detectorFocus_=selectedBand().detector==Detector::external?1:0;
+        detectorMenuOpen_=true;repaint();
+    }
+    void applyDetector(int row){
+        if(row>=0&&row<2&&model_.selected()==detectorSlot_&&selectedBand().present)
+            model_.detector(row==0?Detector::internal:Detector::external);
+    }
+    void drawMenuShell(juce::Graphics& g,R b){
+        // Cached key alpha shadow reused for the compact metal popup surface.
+        shadowArt(g,keyDepth_,b,16);
+        g.setColour(col(0xff2f383e));g.fillRoundedRectangle(b,5.f);
+        g.setColour(col(0xff636e73).withAlpha(.8f));g.drawRoundedRectangle(b.reduced(.5f),5.f,1.f);
+    }
+    void drawMenuKey(juce::Graphics& g,R row,bool selected,bool focused){
+        shadowArt(g,keyDepth_,row,16);
+        art(g,selected?Art::metalActive:focused?Art::metalHover:Art::metalIdle,row);
+    }
+    void drawDetectorMenu(juce::Graphics& g){
+        if(model_.selected()!=detectorSlot_||!model_.details())return;
+        drawMenuShell(g,detectorBounds());
+        const int current=selectedBand().detector==Detector::external?1:0;
+        for(int i=0;i<2;++i){
+            const auto row=detectorRow(i);drawMenuKey(g,row,i==current,i==detectorFocus_);
+            label(g,i==0?"Internal":"External",row,10.5f,i==current?accent():ink());
+        }
     }
     void bandMenu(){
         const int slot=model_.selected();
@@ -854,8 +948,8 @@ private:
     SpectrumComputer computer_;SpectrumFrame frame_{};Spectrum spectrum_{};
     SpectrumDisplay displaySpectrum_{};double lastSpectrumMs_=0.;
     std::array<juce::Image,std::size_t(Art::count)> images_{};
-    juce::Image base_;
-    juce::Path combined_,staticCurve_,dashedStatic_,pre_,post_;
+    juce::Image base_,shellDepth_,advancedDepth_,keyDepth_,quickDepth_;
+    juce::Path combined_,staticCurve_,pre_,post_;
     std::array<juce::Path,bandCount> bandPaths_{},rangePaths_{};
     std::array<armix::ui::meter::LaneState,2> meterState_{};
     armix::ui::meter::PortraitLedPainter meterPainter_;
@@ -865,7 +959,10 @@ private:
     P start_{},hover_{-1000.f,-1000.f},hoverPaint_{-1000.f,-1000.f},pressPoint_{-1000.f,-1000.f},menuPoint_{-1000.f,-1000.f};
     VisualTween hoverMotion_{},pressMotion_{},selectionMotion_{1.f},quickMotion_{1.f};
     int motionSelected_=-1;
-    bool held_=false,menuOpen_=false,presetMenuOpen_=false,draggingWindow_=false;
+    bool held_=false,menuOpen_=false,presetMenuOpen_=false,detectorMenuOpen_=false,draggingWindow_=false;
+    int detectorSlot_=-1,detectorFocus_=0,auditionSlot_=-1,previousSolo_=-1;
+    bool auditionSweeping_=false;
+    P auditionStart_{};float auditionHzX_=0.f;
     std::function<bool(bool)> setHostPower_;
     std::function<int()> readHostPower_;
     armix::ui::MixerCaptionButton close_{juce::DocumentWindow::closeButton,16.f};

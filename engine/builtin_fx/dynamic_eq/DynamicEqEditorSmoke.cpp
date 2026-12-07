@@ -26,13 +26,36 @@ struct EditorQualification {
         {
             using namespace armix::ui::meter;
             PortraitLedPainter painter;painter.prepare(30);
-            LaneState state;state.update(-30,0,30);
-            juce::Image im(juce::Image::RGB,10,420,true);
-            juce::Graphics g(im);g.fillAll(juce::Colour(0xff030b11));painter.paint(g,0,0,state);
-            if(im.getPixelAt(5,210)!=juce::Colour(0xff02070b)||
-               im.getPixelAt(5,219)==im.getPixelAt(5,410)||
-               im.getPixelAt(5,205)==im.getPixelAt(5,190))return fail(__LINE__);
-            if(im.getPixelAt(0,100)!=juce::Colour(0xff030b11))return fail(__LINE__);
+            LaneState state;state.update(-12,0,30);state.update(-30,10,30);
+            LaneState full;full.update(0,0,30);
+            LaneState idle;
+            const auto render=[&](const LaneState& v){
+                juce::Image im(juce::Image::RGB,10,420,true);
+                {juce::Graphics g(im);g.fillAll(juce::Colour(0xff030b11));painter.paint(g,0,0,v);}
+                return im;
+            };
+            const auto held=render(state),all=render(full),off=render(idle);
+            const int top=420-state.markerRow(30)*pitch-cellHeight;
+            const auto distance=[](juce::Colour a,juce::Colour b){
+                return std::abs(int(a.getRed())-int(b.getRed()))+std::abs(int(a.getGreen())-int(b.getGreen()))+std::abs(int(a.getBlue())-int(b.getBlue()));
+            };
+            // Test every interior pixel row, including both ends of the LED.
+            for(int y=top+1;y<top+cellHeight-1;++y){
+                if(distance(held.getPixelAt(5,y),all.getPixelAt(5,y))>12||
+                   distance(held.getPixelAt(5,y),off.getPixelAt(5,y))<60){
+                    std::fprintf(stderr,"V51 hold pixel mismatch y=%d held=%08x full=%08x idle=%08x\n",y,
+                        unsigned(held.getPixelAt(5,y).getARGB()),unsigned(all.getPixelAt(5,y).getARGB()),unsigned(off.getPixelAt(5,y).getARGB()));
+                    return fail(__LINE__);
+                }
+            }
+            if(distance(held.getPixelAt(5,top-2),off.getPixelAt(5,top-2))>12||
+               distance(held.getPixelAt(5,top+cellHeight),off.getPixelAt(5,top+cellHeight))>12||
+               distance(held.getPixelAt(5,410),all.getPixelAt(5,410))>12||
+               held.getPixelAt(0,100)!=off.getPixelAt(0,100))return fail(__LINE__);
+            const auto file=juce::File::getCurrentWorkingDirectory().getChildFile("dynamic-eq-evidence").getChildFile("v44-full-cell-peak.png");
+            file.getParentDirectory().createDirectory();file.deleteFile();
+            juce::FileOutputStream stream(file);juce::PNGImageFormat png;
+            if(!stream.openedOk()||!png.writeImageToStream(held,stream))return fail(__LINE__);
         }
         // Pure, deterministic timing regression; no sleeps or fake telemetry.
         VisualTween motion;motion.retarget(1.f,100.,120.);
@@ -76,6 +99,13 @@ struct EditorQualification {
         if(!capture(e,"analyzer-off.png"))return fail(__LINE__);
         click(485,535);if(!settle()||e.analyzerMode_!=0)return fail(__LINE__);
         click(700,433);if(!e.model_.details()||!capture(e,"dynamics-details.png"))return fail(__LINE__);
+        click(687,302);if(!e.detectorMenuOpen_||!capture(e,"v44-detector-open.png"))return fail(__LINE__);
+        click(800,200);if(e.detectorMenuOpen_||e.model_.selected()!=0)return fail(__LINE__);
+        click(687,302);e.keyPressed(juce::KeyPress(juce::KeyPress::downKey));
+        e.keyPressed(juce::KeyPress(juce::KeyPress::returnKey));
+        if(e.detectorMenuOpen_||!settle()||s.desired().bands[0].detector!=Detector::external)return fail(__LINE__);
+        click(687,302);click(700,331);if(!settle()||s.desired().bands[0].detector!=Detector::internal)return fail(__LINE__);
+        click(687,302);e.keyPressed(juce::KeyPress(juce::KeyPress::escapeKey));if(e.detectorMenuOpen_)return fail(__LINE__);
         // Frequency knob drag through the same hit route used by mouseDown.
         e.pointerDown({341,406},juce::ModifierKeys{},1);
         e.pointerDrag({341,386});e.pointerUp();if(!settle())return fail(__LINE__);
@@ -103,6 +133,14 @@ struct EditorQualification {
         if(!settle()||s.desired().bands[std::size_t(high)].enabled)return fail(__LINE__);
         click(power.x,power.y);if(!settle()||!s.desired().bands[std::size_t(high)].enabled)return fail(__LINE__);
         if(!capture(e,"v42-high-band-readout.png"))return fail(__LINE__);
+        const auto audition=e.quickAuditionBounds().getCentre();
+        if(e.quickAuditionBounds().isEmpty())return fail(__LINE__);
+        e.pointerDown(audition,juce::ModifierKeys{},1);
+        if(s.desired().monitor.solo!=high||!settle()||!capture(e,"v44-point-audition.png"))return fail(__LINE__);
+        e.pointerUp();if(!settle()||s.desired().monitor.solo!=-1)return fail(__LINE__);
+        e.pointerDown(audition,juce::ModifierKeys{},1);
+        e.focusLost(juce::Component::focusChangedDirectly);
+        if(!settle()||s.desired().monitor.solo!=-1)return fail(__LINE__);
         e.model_.remove();if(!settle())return fail(__LINE__);e.model_.select(0);
         click(655,28);if(!settle()||s.desired().enabled||!e.bypassed()||!capture(e,"v42-global-bypass.png"))return fail(__LINE__);
         std::array<float,128> l{},r{};l.fill(.125f);r.fill(-.125f);s.processStereo(l.data(),r.data(),l.size());

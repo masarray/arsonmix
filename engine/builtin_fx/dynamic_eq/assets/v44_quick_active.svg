@@ -1,0 +1,35 @@
+<svg width="22" height="22" viewBox="0 0 22 22" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g clip-path="url(#clip0_125_347)">
+<path d="M17.5 0.5H4.5C2.29086 0.5 0.5 2.29086 0.5 4.5V17.5C0.5 19.7091 2.29086 21.5 4.5 21.5H17.5C19.7091 21.5 21.5 19.7091 21.5 17.5V4.5C21.5 2.29086 19.7091 0.5 17.5 0.5Z" fill="url(#paint0_linear_125_347)" stroke-width="0.7" stroke="#6BB8B6"/>
+<path d="M3 3H19Z" fill="black"/>
+<path d="M3 3H19" stroke-width="0.5" stroke="white" stroke-opacity="0.026"/>
+<path d="M3 5H19Z" fill="black"/>
+<path d="M3 5H19" stroke-width="0.5" stroke="white" stroke-opacity="0.026"/>
+<path d="M3 7H19Z" fill="black"/>
+<path d="M3 7H19" stroke-width="0.5" stroke="white" stroke-opacity="0.026"/>
+<path d="M3 9H19Z" fill="black"/>
+<path d="M3 9H19" stroke-width="0.5" stroke="white" stroke-opacity="0.026"/>
+<path d="M3 11H19Z" fill="black"/>
+<path d="M3 11H19" stroke-width="0.5" stroke="white" stroke-opacity="0.026"/>
+<path d="M3 13H19Z" fill="black"/>
+<path d="M3 13H19" stroke-width="0.5" stroke="white" stroke-opacity="0.026"/>
+<path d="M3 15H19Z" fill="black"/>
+<path d="M3 15H19" stroke-width="0.5" stroke="white" stroke-opacity="0.026"/>
+<path d="M3 17H19Z" fill="black"/>
+<path d="M3 17H19" stroke-width="0.5" stroke="white" stroke-opacity="0.026"/>
+<path d="M3 19H19Z" fill="black"/>
+<path d="M3 19H19" stroke-width="0.5" stroke="white" stroke-opacity="0.026"/>
+<path d="M4 1.5H18Z" fill="black"/>
+<path d="M4 1.5H18" stroke-width="0.7" stroke="#D3E3E6" stroke-opacity="0.23"/>
+</g>
+<defs>
+<linearGradient id="paint0_linear_125_347" x1="0.5" y1="0.5" x2="0.5" y2="21.5" gradientUnits="userSpaceOnUse">
+<stop stop-color="#526B70"/>
+<stop offset="0.48" stop-color="#384F56"/>
+<stop offset="1" stop-color="#242C31"/>
+</linearGradient>
+<clipPath id="clip0_125_347">
+<rect width="22" height="22" fill="white"/>
+</clipPath>
+</defs>
+</svg>
