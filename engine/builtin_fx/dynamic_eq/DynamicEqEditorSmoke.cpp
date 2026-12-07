@@ -21,6 +21,19 @@ struct EditorQualification {
     static bool run(Editor& e,Session& s){
         const auto fail=[](int line){std::fprintf(stderr,"Dynamic EQ editor regression failed at line %d\n",line);return false;};
         e.model_.open();
+        // Validate actual shared painter pixels with explicit fixture levels.
+        // These are visual test specimens only, never fabricated live telemetry.
+        {
+            using namespace armix::ui::meter;
+            PortraitLedPainter painter;painter.prepare(30);
+            LaneState state;state.update(-30,0,30);
+            juce::Image im(juce::Image::RGB,10,420,true);
+            juce::Graphics g(im);g.fillAll(juce::Colour(0xff030b11));painter.paint(g,0,0,state);
+            if(im.getPixelAt(5,210)!=juce::Colour(0xff02070b)||
+               im.getPixelAt(5,219)==im.getPixelAt(5,410)||
+               im.getPixelAt(5,205)==im.getPixelAt(5,190))return fail(__LINE__);
+            if(im.getPixelAt(0,100)!=juce::Colour(0xff030b11))return fail(__LINE__);
+        }
         // Pure, deterministic timing regression; no sleeps or fake telemetry.
         VisualTween motion;motion.retarget(1.f,100.,120.);
         if(!motion.advance(160.)||motion.value<=.5f||motion.value>=1.f)return fail(__LINE__);

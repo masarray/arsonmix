@@ -2,6 +2,7 @@
 #pragma once
 #include "DynamicEqEditorModel.h"
 #include "DynamicEqVisualMotion.h"
+#include "../../../src/MixerLedMeter.h"
 #include "../../../src/ArSonWindowChrome.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <DynamicEqArtworkData.h>
@@ -18,7 +19,7 @@ class Editor final : public juce::Component, private juce::Timer {
 public:
     explicit Editor(Session& s):model_(s){
         setOpaque(true);setWantsKeyboardFocus(true);
-        loadArtwork();buildBase();releaseBakedArtwork();
+        loadArtwork();buildBase();releaseBakedArtwork();meterPainter_.prepare(30);
         addAndMakeVisible(close_);close_.setTitle("Close Dynamic EQ");close_.setComponentID("dynamic-eq.close");
         close_.onClick=[this]{if(auto* w=findParentComponentOfClass<juce::DocumentWindow>())w->closeButtonPressed();};
         setSize(960,560);
@@ -205,18 +206,18 @@ private:
     enum class Drag {none,band,range,knob,amount,output};
     enum class Art {ambient,grid,header,footer,shell,selector,bell,detail,advanced,
         rotaryCap,bandOn,bandOff,dynOn,dynOff,dynPaused,quick,
-        lens1,lens2,lens3,lens4,lens5,lens6,meterIdle,meterShade,legendPre,legendPost,legendLive,recess,
+        lens1,lens2,lens3,lens4,lens5,lens6,meterIdle,legendPre,legendPost,legendLive,recess,
         rotaryTrack,rotaryPointer,buttonIdle,buttonHover,buttonPressed,buttonActive,buttonBypassed,buttonDisabled,
         selectorIdle,selectorHover,selectorOpen,selectorDisabled,bandIdle,bandBypassed,bandSolo,bandKeyboard,
-        powerGlyph,chevron,tooltipSurface,reductionTrack,reductionFill,peakHold,focusOutline,menuRowHover,menuRowSelected,count};
+        powerGlyph,chevron,tooltipSurface,reductionTrack,reductionFill,focusOutline,menuRowHover,menuRowSelected,count};
     static constexpr const char* resources_[]={
         "ambient_svg","v41_graph_grid_exact_svg","header_png","footer_png","shell_png","selector_svg","v41_bell_glyph_exact_svg","detail_svg","advanced_png",
         "rotary_cap_png","band_on_svg","band_off_svg","dyn_on_svg","dyn_off_svg","dyn_paused_svg","quick_svg",
         "v41_band_color_01_exact_svg","v41_band_color_02_exact_svg","v41_band_color_03_exact_svg","v41_band_color_04_selected_exact_svg","v41_band_color_05_exact_svg","v41_band_color_06_exact_svg",
-        "meter_idle_svg","v41_meter_shading_reference_svg","legend_pre_svg","legend_post_svg","legend_live_svg","recess_svg",
+        "meter_idle_svg","legend_pre_svg","legend_post_svg","legend_live_svg","recess_svg",
         "v41_rotary_track_svg","v41_rotary_pointer_svg","v41_button_idle_svg","v41_button_hover_svg","v41_button_pressed_svg","v41_button_active_svg","v41_button_bypassed_svg","v41_button_disabled_svg",
         "v41_selector_idle_svg","v41_selector_hover_svg","v41_selector_open_svg","v41_selector_disabled_svg","v41_band_idle_svg","v41_band_bypassed_svg","v41_band_solo_svg","v41_band_keyboard_svg",
-        "v41_power_glyph_exact_svg","v41_details_chevron_exact_svg","v41_tooltip_surface_svg","v41_reduction_track_svg","v41_reduction_fill_svg","v41_meter_peak_hold_svg","v41_focus_outline_svg","v41_menu_row_hover_svg","v41_menu_row_selected_svg"};
+        "v41_power_glyph_exact_svg","v41_details_chevron_exact_svg","v41_tooltip_surface_svg","v41_reduction_track_svg","v41_reduction_fill_svg","v41_focus_outline_svg","v41_menu_row_hover_svg","v41_menu_row_selected_svg"};
     static_assert(std::size(resources_)==std::size_t(Art::count));
     static constexpr std::array<Param,7> params_{Param::frequency,Param::gain,Param::q,Param::range,Param::threshold,Param::attack,Param::release};
     static constexpr std::array<const char*,7> names_{"FREQ","GAIN","Q","RANGE","THR","ATT","REL"};
@@ -410,20 +411,16 @@ private:
     }
     void updateLifecycle(){
         if(isShowing()){model_.open();refreshHostPower();model_.setSpectrumEnabled(analyzerMode_!=3);if(!isTimerRunning())startTimerHz(30);}
-        else{stopTimer();drag_=Drag::none;held_=false;draggingWindow_=false;presetMenuOpen_=false;hover_={-1000.f,-1000.f};resetMotion();model_.close();if(onClosed)onClosed();spectrum_={};displaySpectrum_.reset();lastSpectrumMs_=0.;pre_.clear();post_.clear();meterDb_.fill(-120.f);holdDb_.fill(-120.f);holdTicks_={};}
+        else{stopTimer();drag_=Drag::none;held_=false;draggingWindow_=false;presetMenuOpen_=false;hover_={-1000.f,-1000.f};resetMotion();model_.close();if(onClosed)onClosed();spectrum_={};displaySpectrum_.reset();lastSpectrumMs_=0.;pre_.clear();post_.clear();meterState_={};}
     }
     void timerCallback() override {
         const bool changed=model_.refresh();const bool powerChanged=refreshHostPower();syncSelectionMotion();
         MeterFrame mf;const bool meter=model_.readMeter(mf);
         bool meterChanged=false;
+        const double meterNow=motionNow();
         for(std::size_t i=0;i<2;++i){
-            const float old=meterDb_[i],held=holdDb_[i];
             const float db=meter?float(20.*std::log10(std::max(1.e-6,double(mf.peak[i])))):-120.f;
-            meterDb_[i]=std::max(db,std::max(-120.f,old-.8f));
-            if(db>=held&&db>-120.f){holdDb_[i]=db;holdTicks_[i]=30;}
-            else if(holdTicks_[i])--holdTicks_[i];
-            else holdDb_[i]=std::max(meterDb_[i],std::max(-120.f,held-.8f));
-            meterChanged|=old!=meterDb_[i]||held!=holdDb_[i];
+            meterChanged|=meterState_[i].update(db,meterNow,30);
         }
         bool fresh=model_.readSpectrum(frame_)&&analyzerMode_!=3;
         if(fresh){
@@ -577,27 +574,9 @@ private:
             const float d=p.getDistanceFrom(point(b));if(d<distance){distance=d;hit=int(i);}}
         return hit;
     }
-    static juce::Colour meterColour(int i){
-        static constexpr std::array<float,8> pos{0.f,.24f,.43f,.62f,.74f,.85f,.94f,1.f};
-        static constexpr std::array<std::uint32_t,8> rgb{0xff139b3d,0xff37d443,0xff68ed35,0xffcce732,0xfff1d82d,0xffffab22,0xfff87824,0xffe83e2e};
-        const float v=float(i)/29.f;
-        for(std::size_t j=1;j<pos.size();++j)if(v<=pos[j])return col(rgb[j-1]).interpolatedWith(col(rgb[j]),(v-pos[j-1])/(pos[j]-pos[j-1]));
-        return col(rgb.back());
-    }
     void drawMeters(juce::Graphics& g){
-        for(int ch=0;ch<2;++ch){
-            const float db=meterDb_[std::size_t(ch)];
-            const int cells=std::clamp(int(std::ceil((db+60.)/2.)),0,30);
-            const float x=919.f+10.f*ch;
-            for(int i=0;i<cells;++i){
-                g.setColour(meterColour(i));
-                g.fillRect(rect(x+2,471.f-14.f*i,6,12));
-            }
-            const int held=std::clamp(int(std::ceil((holdDb_[std::size_t(ch)]+60.f)/2.f)),0,30);
-            if(held>cells)art(g,Art::peakHold,rect(x+2,471.f-14.f*(held-1),6,3));
-            art(g,Art::meterShade,rect(x,63,10,420));
-        }
-        const float peak=std::max(holdDb_[0],holdDb_[1]);
+        for(int ch=0;ch<2;++ch)meterPainter_.paint(g,919.f+10.f*ch,63.f,meterState_[std::size_t(ch)]);
+        const float peak=std::max(meterState_[0].peakDb,meterState_[1].peakDb);
         label(g,peak>-120.f?number(peak):juce::String::fromUTF8("-\xe2\x88\x9e"),rect(912,47,34,16),9.5f,ink());
     }
     void drawPower(juce::Graphics& g){
@@ -878,8 +857,8 @@ private:
     juce::Image base_;
     juce::Path combined_,staticCurve_,dashedStatic_,pre_,post_;
     std::array<juce::Path,bandCount> bandPaths_{},rangePaths_{};
-    std::array<float,2> meterDb_{-120.f,-120.f},holdDb_{-120.f,-120.f};
-    std::array<unsigned,2> holdTicks_{};
+    std::array<armix::ui::meter::LaneState,2> meterState_{};
+    armix::ui::meter::PortraitLedPainter meterPainter_;
     bool artworkReady_=false;
     int analyzerMode_=0,knob_=0,presetFocus_=0,hostPower_=0;
     double zoom_=1.,startValue_=0.;
@@ -889,7 +868,7 @@ private:
     bool held_=false,menuOpen_=false,presetMenuOpen_=false,draggingWindow_=false;
     std::function<bool(bool)> setHostPower_;
     std::function<int()> readHostPower_;
-    armix::ui::MixerCaptionButton close_{juce::DocumentWindow::closeButton};
+    armix::ui::MixerCaptionButton close_{juce::DocumentWindow::closeButton,16.f};
     juce::ComponentDragger windowDrag_;
     MotionTimer motionTimer_{*this};
     Drag drag_=Drag::none;
