@@ -4,7 +4,9 @@
 #include <juce_gui_extra/juce_gui_extra.h>
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <BinaryData.h>
+#if JUCE_WEB_BROWSER
 #include "ApprovedGuiResources.h"
+#endif
 #include "EmbeddedLegalResources.h"
 #include "ApprovedConsoleNativeTransportV6.h"
 #include "../integration/ApprovedNativeRuntimeSnapshot.h"
@@ -140,6 +142,7 @@ juce::File machineSettingsDirectory()
     return armix::storage::PortableWorkspace::machineDataRoot();
 }
 
+#if JUCE_WEB_BROWSER
 std::optional<juce::WebBrowserComponent::Resource> assetFor (const juce::String& path)
 {
     const char* data = nullptr;
@@ -194,6 +197,7 @@ juce::WebBrowserComponent::Options webViewOptions(
 #endif
 }
 
+#endif
 void writeStartupDiagnostic(const juce::String& phase,const juce::String& detail={})
 {
 #if defined(_WIN32)
@@ -337,6 +341,7 @@ void showWebViewStartupError (const juce::String& detail)
 #endif
 }
 
+#if JUCE_WEB_BROWSER
 class Browser final : public juce::WebBrowserComponent
 {
 public:
@@ -377,6 +382,7 @@ public:
     void pageFinishedLoading (const juce::String&) override {}
 };
 
+#endif
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
 // Legacy event call sites still feed the same C++ child-window receipt
 // fanout. The SVG mixer does not own, construct or mount a browser.
@@ -515,6 +521,7 @@ private:
     bool everPresented_=false;
 };
 
+#if JUCE_WEB_BROWSER
 // A real Windows/macOS owned desktop window. The sole /preview/ asset pack
 // supplies the built-in FX drawing and JS controls; ONLY this tiny WebView
 // draws the editor, not another mixer or any second DSP/PCM callback.
@@ -928,6 +935,7 @@ private:
     juce::Component& mixer_;Relay relay_;Browser browser_;bool everPresented_=false;
 };
 
+#endif
 // A post-install GUI probe must not open the owner's last audio interface,
 // restore or overwrite the last .smix, or automatically resume live output.
 // Only the supervisor creates the canonical 36-character GUID env token.
@@ -1135,12 +1143,15 @@ public:
             if(event=="arMixPlayerState"||event=="arMixPlayerActivity"||
                event=="arMixPlayerCatalogue"||event=="arMixPlayerMedia"||
                event=="arMixPlayerMediaReset"||event=="arMixPlayerCover") {
+#if JUCE_WEB_BROWSER
                 if(playerWindow_)playerWindow_->emit(event,payload);
+#endif
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
                 if(nativePlayerWindow_&&nativePlayerWindow_->ready())nativePlayerWindow_->panel.receive(event,payload);
 #endif
                 return;
             }
+#if JUCE_WEB_BROWSER
             const bool response=event.startsWith("arMixBuiltin") ||
                 event=="arMixNativeFxPowerAck" || event=="arMixGlobalFxAck" ||
                 event=="arMixLogicalAck";
@@ -1150,6 +1161,7 @@ public:
             for(const auto& owned:floatingBuiltinFx_)
                 if(owned && owned->window && owned->window->isVisible())
                     owned->window->emit(event,payload);
+#endif
         };
         hotkeys_.setHandler([this](const armix::hotkey::Mapping& mapping) {
             fireNativeHotkey(mapping);
@@ -1536,14 +1548,19 @@ public:
 #endif
         catalog_.onChanged = nullptr;
         soundPadChooser_.reset();
-        stopPerformance("STOPPED");performanceCompletedJob_.reset();performanceWindow_.reset();
+        stopPerformance("STOPPED");performanceCompletedJob_.reset();
+#if JUCE_WEB_BROWSER
+        performanceWindow_.reset();
         midiWindow_.reset();
         soundPadWindow_.reset();
+#endif
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
         nativePerformanceWindow_.reset();nativeSoundPadWindow_.reset();nativeSoundPadDetached_.reset();nativePlayerWindow_.reset();nativeMidiWindow_.reset();nativeChannelIdentityWindow_.reset();
 #endif
         soundPad_.finish();
+#if JUCE_WEB_BROWSER
         playerWindow_.reset(); // GUI only, before engine/relay teardown
+#endif
         closeAllPluginEditors();
         // Shutdown is the ONE place where the mixer event relay is detached.
         // Ordinary .smix Open, FX replace, preset recall and device changes
@@ -1616,9 +1633,11 @@ private:
     LiveAudioEngine engine_;
     armix::soundpad::NativeSoundPadController soundPad_{engine_,settingsDirectory().getChildFile("soundpad-bank-v1.json")};
     std::unique_ptr<juce::FileChooser> soundPadChooser_;
+#if JUCE_WEB_BROWSER
     std::unique_ptr<SoundPadDesktopWindow> soundPadWindow_;
     std::unique_ptr<MidiDesktopWindow> midiWindow_;
     std::unique_ptr<PerformanceDesktopWindow> performanceWindow_;
+#endif
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
     std::unique_ptr<armix::native_mixer::NativeAuxiliaryWindow<armix::native_mixer::NativePerformancePanel>> nativePerformanceWindow_;
     std::unique_ptr<armix::native_mixer::NativeAuxiliaryWindow<armix::native_mixer::NativeSoundPadPanel>> nativeSoundPadWindow_;
@@ -1974,7 +1993,9 @@ private:
     bool nativeShowBusy_ = false;
     bool studioBackupBusy_ = false;
     std::unique_ptr<juce::FileChooser> chooser_, pluginScanFolderChooser_;
+#if JUCE_WEB_BROWSER
     std::unique_ptr<PlayerDesktopWindow> playerWindow_;
+#endif
     bool playerWindowCapabilityPublished_=false;
     std::unique_ptr<juce::FileChooser> playerFileChooser_;
     // PlayerShow v3: one active setlist projects into the existing native
@@ -2150,6 +2171,7 @@ private:
     // LAST-declared window before its FIRST-declared owner.
     std::vector<std::unique_ptr<AdditionalFxEditor>> additionalFxEditors_;
     static constexpr std::size_t maxSimultaneousVendorEditors=16;
+#if JUCE_WEB_BROWSER
     struct FloatingBuiltinOwner final {
         juce::String channelId,instanceId,catalogId,workspaceToken;
         // Native ACK-authorized one-step logical revision migration.
@@ -2161,6 +2183,7 @@ private:
     std::vector<std::unique_ptr<FloatingBuiltinOwner>> floatingBuiltinFx_;
     std::uint64_t floatingFxRelayTick_=0;
     static constexpr std::size_t maxSimultaneousBuiltinWindows=16;
+#endif
     juce::String startupError_, lastAudioXml_;
     bool initialStateSent_ = false;
     bool consoleSubscribed_ = false; // Real snapshot subscription; not FAT certification
@@ -2812,9 +2835,11 @@ private:
         if(logicalVendorEditor_)repair(logicalVendorEditor_->window.get());
         for(const auto& item:additionalFxEditors_)
             if(item)repair(item->window.get());
+#if JUCE_WEB_BROWSER
         for(const auto& item:floatingBuiltinFx_)
             if(item)repair(item->window.get());
         repair(playerWindow_.get());
+#endif
     }
 
     void closePluginEditor() noexcept {
@@ -2867,7 +2892,9 @@ private:
         sonkuNativeWindow_.reset(); // native SonKu UI before PCM engine cleanup
         sonkuPassiveSnapshot_=juce::var{};sonkuPassiveSnapshotAt_=0;
 #endif
+#if JUCE_WEB_BROWSER
         floatingBuiltinFx_.clear(); // owned WebViews before PCM engine cleanup
+#endif
         // DO NOT disable browser_.onNativeEvent here: this is a session-reset
         // helper used throughout the application's lifetime, not a destructor.
         // Each additional window's own destructor releases JUCE UI before
@@ -2890,10 +2917,12 @@ private:
         if(sonkuNativeWindow_&&(sonkuNativeChannel_==from||
            (to.isNotEmpty()&&sonkuNativeChannel_==to)))sonkuNativeWindow_.reset();
 #endif
+#if JUCE_WEB_BROWSER
         std::erase_if(floatingBuiltinFx_,[&](const auto& item){
             return item && (item->channelId==from ||
                 (to.isNotEmpty()&&item->channelId==to));
         });
+#endif
         if(routedEditorOwner_ && routedEditorOwner_->instanceId==token)
             closePluginEditor();
 #if defined(ARMIX_IMMERSIB_RELEASE_CANDIDATE) && ARMIX_IMMERSIB_RELEASE_CANDIDATE
@@ -2905,6 +2934,7 @@ private:
         });
     }
 
+#if JUCE_WEB_BROWSER
     // FUX-1: only exact native published ChannelId/slot/instance can create
     // a separate WEBVIEW editor HWND. The six FX asset modules are the same
     // original /preview/ modules, not a second mixer or a JS DSP implementation.
@@ -3134,6 +3164,7 @@ private:
         emitFloatingBuiltinOpen(*floatingBuiltinFx_.back());
     }
 
+#endif
     void emitChain()
     {
         if (browser_.loaded)
@@ -4649,6 +4680,7 @@ private:
     // the revision-scoped logical instance ID changes. Rebind ONLY that same
     // owner from a successful correlated ACK; a same-catalog replacement,
     // browser guess, stale revision or unrelated mixer edit cannot steal it.
+#if JUCE_WEB_BROWSER
     void rekeyFloatingLogicalPower(const juce::var& request,const juce::var& ack) {
         const auto requestId=request.getProperty("requestId","").toString();
         if(request.getProperty("operation","").toString()!="SET_FX_SLOT_BYPASS" ||
@@ -4698,6 +4730,7 @@ private:
         }
     }
 
+#endif
     void handleLogicalMixerIntent(const juce::var& request) {
         if(retainedOfflineFxActive_)retainedOfflineLastActivityMs_=monotonicMilliseconds();
         // Durable logical workspace edits never grant PCM admission.
@@ -4712,12 +4745,17 @@ private:
                 (!catalog_.busy() && catalog_.find(key));
         },[this](const auto& workspace,auto channel,auto slot,auto& insert,auto& processor) {
             return prepareLogicalFx(workspace,channel,slot,insert,processor);
-        },[safe=juce::Component::SafePointer<ConsoleWindow>(this),
-           origin=request](juce::var ack) {
+        },[safe=juce::Component::SafePointer<ConsoleWindow>(this)
+#if JUCE_WEB_BROWSER
+           ,origin=request
+#endif
+           ](juce::var ack) {
             if(safe==nullptr)return;
             // Commit callback runs on CONTROL after durable .smix replacement.
             // ACK is required before changing any owned popup identity.
+#if JUCE_WEB_BROWSER
             safe->rekeyFloatingLogicalPower(origin,ack);
+#endif
 #if defined(ARMIX_NATIVE_MIXER_PILOT)
             safe->deliverMixerPilotAck(ack);
 #endif
@@ -4901,7 +4939,7 @@ private:
                         // Retire it only now: the verified blank graph is active.
                         self.engine_.playerStop();
                         self.playerCurrent_=-1;self.playerPendingIndex_=-1;self.playerOutputPendingIndex_=-1;
-                        self.playerPendingQueueFile_={};self.playerAutoAdvanceGate_.rearm();
+                        self.playerPendingQueueFile_= juce::File{};self.playerAutoAdvanceGate_.rearm();
                         self.emitPlayerState();
                         ++self.workspaceGeneration_; // graph committed even if checkpoint fails
                         self.mixerSessionId_=newId;
@@ -5208,7 +5246,9 @@ private:
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
     void openNativeMidi(){
         if(!armix::midi::PlatformMidiInputEndpoint::supported||updaterProbeMode_||sessionLifecycleShuttingDown_||!nativeMixerHost_||!nativeMixerHost_->nativeActive())return;
+#if JUCE_WEB_BROWSER
         if(midiWindow_&&midiWindow_->isVisible())midiWindow_->hide();
+#endif
         if(!nativeMidiWindow_){
             using Window=armix::native_mixer::NativeAuxiliaryWindow<armix::native_mixer::NativeMidiPanel>;
             nativeMidiWindow_=std::make_unique<Window>(*this,"MIDI & Control Surfaces",nativeMixerHost_->nativeSurface().artwork(),760,510);
@@ -6252,7 +6292,9 @@ private:
         performanceWindowScope_=scope;
         auto relay=[this](const juce::String& name,const juce::var& payload){
             if(name=="arMixPerformanceWindowReady"){
+#if JUCE_WEB_BROWSER
                 if(performanceWindow_)performanceWindow_->emit("arMixPerformanceWindowScope",performanceWindowScope_);
+#endif
             }else if(name=="arMixPerformanceWindowVisibility"){
                 if(!bool(payload.getProperty("visible",false))){
                     stopPerformance("STOPPED");performanceCompletedJob_.reset();performanceCompletedData_=juce::var{};
@@ -6281,7 +6323,9 @@ private:
           };
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
         if(nativeMixerHost_&&nativeMixerHost_->nativeActive()){
+#if JUCE_WEB_BROWSER
             if(performanceWindow_&&performanceWindow_->isVisible())performanceWindow_->hide();
+#endif
             if(!nativePerformanceWindow_){
                 using Window=armix::native_mixer::NativeAuxiliaryWindow<armix::native_mixer::NativePerformancePanel>;
                 nativePerformanceWindow_=std::make_unique<Window>(*this,"Performance Monitor",nativeMixerHost_->nativeSurface().artwork(),850,440);
@@ -6294,8 +6338,10 @@ private:
         }
         if(nativePerformanceWindow_&&nativePerformanceWindow_->ready())nativePerformanceWindow_->hide();
 #endif
+#if JUCE_WEB_BROWSER
         if(!performanceWindow_)performanceWindow_=std::make_unique<PerformanceDesktopWindow>(*this,std::move(relay));
         if(!performanceWindow_->present()){performanceWindow_->hide();emitNotice("Unable to open Performance Monitor",true);}
+#endif
 #else
         juce::ignoreUnused(scope);
 #endif
@@ -6307,8 +6353,10 @@ private:
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
         if(nativePerformanceWindow_&&nativePerformanceWindow_->ready()){nativePerformanceWindow_->panel.receive(message);return;}
 #endif
-        if(performanceWindow_&&performanceWindow_->ready())performanceWindow_->emit("arMixPerformanceCheck",message);
-        else if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixPerformanceCheck",message);
+#if JUCE_WEB_BROWSER
+        if(performanceWindow_&&performanceWindow_->ready()){performanceWindow_->emit("arMixPerformanceCheck",message);return;}
+#endif
+        if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixPerformanceCheck",message);
     }
     void stopPerformance(const juce::String& reason) {
         if(!performanceJob_)return;
@@ -6320,7 +6368,10 @@ private:
     }
     const char* performanceInterruption(const PerformanceJob& job) const noexcept {
         armix::diagnostics::PerformanceCaptureScope scope;
-        scope.windowAvailable=browser_.loaded||(performanceWindow_&&performanceWindow_->ready());
+        scope.windowAvailable=browser_.loaded;
+#if JUCE_WEB_BROWSER
+        scope.windowAvailable=scope.windowAvailable||(performanceWindow_&&performanceWindow_->ready());
+#endif
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
         scope.windowAvailable=scope.windowAvailable||(nativePerformanceWindow_&&nativePerformanceWindow_->ready());
 #endif
@@ -11527,7 +11578,7 @@ private:
         playerAutoAdvanceGate_.rearm();
         playerLoopCurrent_=false;
         playerPendingIndex_=-1;
-        playerPendingQueueFile_={};
+        playerPendingQueueFile_= juce::File{};
         playerSelected_=playerLibrary_.empty()?-1:0;
         playerQueue_.clear();
         playerQueueEpoch_.changed(); // setlist switch invalidates drag token
@@ -11594,7 +11645,7 @@ private:
         engine_.playerStop();
         playerCurrent_=-1;
         playerPendingIndex_=-1;
-        playerPendingQueueFile_={};
+        playerPendingQueueFile_= juce::File{};
         playerOutputPendingIndex_=-1;
         playerLoopCurrent_=false;
         playerAutoAdvanceGate_.rearm();
@@ -11812,7 +11863,7 @@ private:
         if(playerCatalogueRequested_)emitPlayerCatalogue();
     }
     void publishPlayerWindowState(){
-#if JUCE_WINDOWS
+#if JUCE_WINDOWS && JUCE_WEB_BROWSER
         if(!browser_.loaded||!browser_.isShowing())return;
         playerWindowCapabilityPublished_=true;
         auto state=std::make_unique<juce::DynamicObject>();
@@ -11832,7 +11883,9 @@ private:
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
     void openNativePlayer(bool showQueue=false){
         if(updaterProbeMode_||sessionLifecycleShuttingDown_||!nativeMixerHost_||!nativeMixerHost_->nativeActive())return;
+#if JUCE_WEB_BROWSER
         if(playerWindow_&&playerWindow_->isVisible())playerWindow_->hide();
+#endif
         if(!nativePlayerWindow_){
             using Window=armix::native_mixer::NativeAuxiliaryWindow<armix::native_mixer::NativePlayerPanel>;
             nativePlayerWindow_=std::make_unique<Window>(*this,"ArSon Player",nativeMixerHost_->nativeSurface().artwork(),480,640);
@@ -11855,7 +11908,7 @@ private:
         emitPlayerCover();
     }
     void handlePlayerWindow(const juce::var& args){
-#if JUCE_WINDOWS
+#if JUCE_WINDOWS && JUCE_WEB_BROWSER
         const auto operation=args.getProperty("operation","").toString();
         if(operation=="QUERY"){publishPlayerWindowState();return;}
         if(operation!="OPEN"||!browser_.loaded||sessionLifecycleShuttingDown_)return;
@@ -12247,7 +12300,7 @@ private:
     void playSelectedMusic() {
         if(playerPendingIndex_<0){
             playerAutomaticPending_=false;
-            playerPendingQueueFile_={};
+            playerPendingQueueFile_= juce::File{};
         }
         if(playerLibrary_.empty()) {
             playerError_="Add Music to begin";emitPlayerState();return;
@@ -12325,7 +12378,7 @@ private:
             Transition::nextIndex(playerCurrent_,playerSelected_,
             static_cast<int>(playerLibrary_.size()),queued);
         if(next<0) {
-            playerPendingQueueFile_={};
+            playerPendingQueueFile_= juce::File{};
             engine_.playerStop();emitPlayerState();return;
         }
         const auto file=playerLibrary_[static_cast<std::size_t>(next)];
@@ -12493,7 +12546,9 @@ private:
     }
     void openNativeSoundPad(){
         if(!canPresentNativeSoundPad())return;
+#if JUCE_WEB_BROWSER
         if(soundPadWindow_&&soundPadWindow_->isVisible())soundPadWindow_->hide();
+#endif
         auto& dock=nativeMixerHost_->showSoundPad();
         if(nativeSoundPadDetached_&&nativeSoundPadDetached_->ready()){
             dock.changePage(nativeSoundPadDetached_->panel.strip.pageIndex());
@@ -12541,8 +12596,11 @@ private:
     }
 #endif
     void publishSoundPad(bool force=false){
+        bool detached=false;
+#if JUCE_WEB_BROWSER
         const bool legacyDetached=soundPadWindow_&&soundPadWindow_->isVisible();
-        bool detached=legacyDetached;
+        detached=legacyDetached;
+#endif
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
         const bool nativeDetached=nativeSoundPadDetached_&&nativeSoundPadDetached_->ready();
         const bool nativeSetup=nativeSoundPadWindow_&&nativeSoundPadWindow_->ready();
@@ -12556,7 +12614,9 @@ private:
             soundPadPublished_=soundPad_.revision();
             const auto state=soundPad_.snapshot(detached);
             if(soundPadSubscribed_&&browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixSoundPadState",state);
+#if JUCE_WEB_BROWSER
             if(legacyDetached)soundPadWindow_->emit("arMixSoundPadState",state);
+#endif
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
             if(nativeDetached)nativeSoundPadDetached_->panel.strip.receive(state);
             if(nativeSetup)nativeSoundPadWindow_->panel.receive(state);
@@ -12589,7 +12649,7 @@ private:
             if(canPresentNativeSoundPad()){openNativeSoundPadDetached();return;}
             if(nativeSoundPadWindow_&&nativeSoundPadWindow_->ready())nativeSoundPadWindow_->hide();
 #endif
-#if JUCE_WINDOWS
+#if JUCE_WINDOWS && JUCE_WEB_BROWSER
             if(!soundPadWindow_)soundPadWindow_=std::make_unique<SoundPadDesktopWindow>(*this,
                 [this](const juce::var& request){onAction(request);},
                 [this]{publishSoundPad(true);},[this]{soundPadSubscribed_=true;publishSoundPad(true);});
@@ -12603,7 +12663,10 @@ private:
             if(canPresentNativeSoundPad()){openNativeSoundPad();return;}
             if(nativeSoundPadWindow_)nativeSoundPadWindow_->hide();
 #endif
-            if(soundPadWindow_)soundPadWindow_->hide();return;}
+#if JUCE_WEB_BROWSER
+            if(soundPadWindow_)soundPadWindow_->hide();
+#endif
+            return;}
         if(action=="soundPadAssignHotkey"){
             const auto pad=args.getProperty("pad",{});
             if(!pad.isInt()||static_cast<int>(pad)<0||
@@ -12665,7 +12728,9 @@ private:
             ack->setProperty("ok",ok);ack->setProperty("sequence",juce::String(std::to_string(ok?soundPad_.lastAdmittedSequence():0)));
             const juce::var receipt(ack.release());
             if(soundPadSubscribed_&&browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixSoundPadAck",receipt);
+#if JUCE_WEB_BROWSER
             if(soundPadWindow_)soundPadWindow_->emit("arMixSoundPadAck",receipt);
+#endif
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
             if(nativeSoundPadWindow_&&nativeSoundPadWindow_->ready())nativeSoundPadWindow_->panel.ack(receipt);
             if(nativeSoundPadDetached_&&nativeSoundPadDetached_->ready())nativeSoundPadDetached_->panel.strip.ack(receipt);
@@ -13098,7 +13163,7 @@ private:
                    playerPendingIndex_==playerCurrent_ &&
                    engine_.cancelPlayerPendingTransition()) {
                     playerPendingIndex_=-1;
-                    playerPendingQueueFile_={};
+                    playerPendingQueueFile_= juce::File{};
                     playerAutomaticPending_=false;
                 }
                 playerLoopCurrent_=false;
@@ -13206,7 +13271,7 @@ private:
         if(action=="playerPause") {
             playerAutomaticPending_=false;
             playerAutoAdvanceGate_.rearm();
-            playerPendingQueueFile_={};
+            playerPendingQueueFile_= juce::File{};
             playerPendingIndex_=-1;
             engine_.playerPause();emitPlayerState();return;
         }
@@ -13215,7 +13280,7 @@ private:
             playerAutoAdvanceGate_.rearm();
             playerLoopCurrent_=false;
             playerOutputPendingIndex_=-1;
-            playerPendingQueueFile_={};
+            playerPendingQueueFile_= juce::File{};
             playerPendingIndex_=-1;
             playerError_.clear();
             engine_.playerStop();emitPlayerState();return;
@@ -17856,9 +17921,11 @@ private:
            engine_.isGraphSwitchPending() || engine_.independentClockActive() ||
            engine_.hasPendingDirectRestore() ||
            engine_.diagnosticRoute()!=armix::diagnostics::Route::normal)return;
+#if JUCE_WEB_BROWSER
         if(std::any_of(floatingBuiltinFx_.begin(),floatingBuiltinFx_.end(),[](const auto& held){
             return held && held->window && held->window->isVisible();
         }))return; // no interruption of an active offline editor
+#endif
         // Keep ordinary VST editor recovery protection in every build.
         if(editorWindow_&&editorWindow_->isVisible())return;
 #if defined(ARMIX_IMMERSIB_RELEASE_CANDIDATE) && ARMIX_IMMERSIB_RELEASE_CANDIDATE
@@ -19175,7 +19242,7 @@ private:
                                              playerPendingQueueFile_))
                         playerQueueEpoch_.changed();
                 }
-                playerPendingQueueFile_={};
+                playerPendingQueueFile_= juce::File{};
                 playerPendingIndex_=-1;playerAutomaticPending_=false;
                 playerError_.clear();
                 emitPlayerState(true,false);
@@ -19186,7 +19253,7 @@ private:
                 // decode error. Always release the UI pending latch, retain
                 // the queue and require explicit Play/Next after recovery.
                 const bool decodeFailed=engine_.playerTransitionFailed();
-                playerPendingQueueFile_={};
+                playerPendingQueueFile_= juce::File{};
                 playerPendingIndex_=-1;playerAutomaticPending_=false;
                 playerLoopCurrent_=false;
                 (void)playerAutoAdvanceGate_.claim();
@@ -19210,14 +19277,14 @@ private:
                 if(!activeCurrent ||
                    playerLibrary_[static_cast<std::size_t>(playerCurrent_)]!=playerPendingQueueFile_ ||
                    phase=="ERROR") {
-                    playerPendingQueueFile_={};
+                    playerPendingQueueFile_= juce::File{};
                 } else if(phase=="PLAYING" || phase=="ENDED") {
                     if(armix::player::PlayerShowTransitionPolicy::commitQueuedFront(
                            playerQueue_,playerPendingQueueFile_)) {
                         playerQueueEpoch_.changed();
                         emitPlayerState(true,false);
                     }
-                    playerPendingQueueFile_={};
+                    playerPendingQueueFile_= juce::File{};
                 }
             }
             int queued=-1;
@@ -19262,7 +19329,7 @@ private:
                         if(engine_.queuePlayerTransition(currentFile,
                            loop.key,loop.tempo,fade,loop.cueIn,loop.cueOut)) {
                             playerPendingIndex_=playerCurrent_;
-                            playerPendingQueueFile_={};
+                            playerPendingQueueFile_= juce::File{};
                             playerError_.clear();
                         } else {
                             playerError_="Loop standby failed; press Play or Next to retry";
@@ -20234,6 +20301,7 @@ private:
         return false;
     }
 #endif
+    juce::uint32 updateProbeCompleteTick_ = 0; // native health receipt can be compiled on any desktop
     bool startupAttempted_ = false;
 #if defined(_WIN32)
     HANDLE updateRunningMutex_ = nullptr;
@@ -20241,7 +20309,6 @@ private:
     int updatePromptTicks_ = 0;
     juce::uint32 lastSmartUpdateCheckTick_=0;
     std::unique_ptr<ArSonMixUpdateNotice> updateNotice_;
-    juce::uint32 updateProbeCompleteTick_ = 0;
     juce::String lastUpdatePromptedSha_;
 #endif
     std::unique_ptr<ArSonMixStartupSplash> splash_;

@@ -2583,7 +2583,7 @@ public:
         }
         playerChannelId_=result.created;
         playerFile_=file;
-        playerPendingFile_={};
+        playerPendingFile_= juce::File{};
         playerBoundEpoch_=dryRoutingLab_.epoch();
         if(!playerDeck_.setCueRange(cueIn,cueOut))
             return "Invalid song IN/OUT markers";
@@ -2649,7 +2649,7 @@ public:
     }
     bool cancelPlayerPendingTransition() noexcept {
         if(!playerDeck_.cancelPendingTransition())return false;
-        playerPendingFile_={};
+        playerPendingFile_= juce::File{};
         return true;
     }
     bool playerTransitionFailed() const noexcept {
@@ -2660,7 +2660,7 @@ public:
             if(playerDeck_.transitionFailed() ||
                (!playerDeck_.transitionPending() &&
                 !playerDeck_.transitionActive()))
-                playerPendingFile_={};
+                playerPendingFile_= juce::File{};
             return false;
         }
         if(playerPendingFile_!=juce::File{}) {
@@ -2668,7 +2668,7 @@ public:
             playerCueIn_=playerPendingCueIn_;
             playerCueOut_=playerPendingCueOut_;
         }
-        playerPendingFile_={};
+        playerPendingFile_= juce::File{};
         return true;
     }
     bool setPlayerCueRange(double in,double out) noexcept {
@@ -2678,7 +2678,7 @@ public:
     }
     void playerPause() noexcept {playerDeck_.pause();}
     void playerStop() noexcept {
-        playerPendingFile_={};
+        playerPendingFile_= juce::File{};
         playerDeck_.stop();
     }
     bool playerSeekSeconds(double seconds) noexcept {

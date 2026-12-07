@@ -246,6 +246,24 @@ if (MSVC AND WIN32 AND NOT DEFINED CMAKE_MSVC_RUNTIME_LIBRARY)
   set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 endif()
 
+# Compiled qualification surface, never opened by default.
+option(ARMIX_NATIVE_MIXER_PILOT "Compile native mixer qualification surface" ON)
+option(ARMIX_NATIVE_MIXER_PRIMARY "Launch native mixer as primary surface in dedicated development FIELD" OFF)
+if(ARMIX_NATIVE_MIXER_PRIMARY AND NOT ARMIX_NATIVE_MIXER_PILOT)
+  message(FATAL_ERROR "Native primary requires native mixer components")
+endif()
+# An explicit engineering profile, not a change to public WebView packaging.
+option(ARMIX_NATIVE_WEBVIEW_FREE "Exclude legacy WebView code and UI resources from the native FIELD executable" OFF)
+if(ARMIX_NATIVE_WEBVIEW_FREE AND (NOT ARMIX_NATIVE_MIXER_PRIMARY OR ARMIX_M9_BETA_QUALIFICATION OR
+                                  ARMIX_M9_PRIVATE_RC OR ARMIX_RELEASE_TAG))
+  message(FATAL_ERROR "Browser-free profile requires the dedicated native mixer and cannot qualify a public WebView build")
+endif()
+set(ARMIX_HAS_WEB_BROWSER 1)
+set(ARMIX_NEEDS_WEBVIEW2 ${WIN32})
+if(ARMIX_NATIVE_WEBVIEW_FREE)
+  set(ARMIX_HAS_WEB_BROWSER 0)
+  set(ARMIX_NEEDS_WEBVIEW2 FALSE)
+endif()
 if (NOT DEFINED JUCE_ROOT)
   message(FATAL_ERROR "Pass -DJUCE_ROOT=C:/path/to/JUCE (8.0.15+ required)")
 endif()
@@ -262,7 +280,7 @@ if(NOT ARMIX_WAVESHELL_PATCH_RESULT EQUAL 0)
   message(FATAL_ERROR "JUCE WaveShell VST3 host fix not verified: ${ARMIX_WAVESHELL_PATCH_ERROR}")
 endif()
 message(STATUS "${ARMIX_WAVESHELL_PATCH_MESSAGE}")
-if(WIN32)
+if(WIN32 AND ARMIX_HAS_WEB_BROWSER)
   execute_process(
       COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/patch_juce_webview_mixer_zoom.py"
               --juce-root "${JUCE_ROOT}"
@@ -329,13 +347,14 @@ juce_add_gui_app(ARMixConsole
     # This is a FREE Info.plist attribute, not a paid Apple signing entitlement.
     MICROPHONE_PERMISSION_ENABLED TRUE
     MICROPHONE_PERMISSION_TEXT "Allow ArSonMix to receive audio from microphone and connected audio interfaces."
-    NEEDS_WEB_BROWSER TRUE
-    NEEDS_WEBVIEW2 ${WIN32}
+    NEEDS_WEB_BROWSER ${ARMIX_HAS_WEB_BROWSER}
+    NEEDS_WEBVIEW2 ${ARMIX_NEEDS_WEBVIEW2}
     NEEDS_CURL FALSE)
 
 # The approved operator GUI is generated from the EXACT Pages sources at
 # configure time. Never compile legacy web/index.html or console-native.html.
 # User-approved /preview/ iframe uses preview-v2 DOM + PNG-button variant.
+if(ARMIX_HAS_WEB_BROWSER)
 set(ARMIX_APPROVED_GUI_DIR "${CMAKE_CURRENT_BINARY_DIR}/approved_gui")
 file(GLOB_RECURSE ARMIX_APPROVED_GUI_SOURCE_INPUTS CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/site/preview-v2/*"
@@ -375,6 +394,11 @@ message(STATUS "${ARMIX_GUI_BUNDLE_LOG}")
 file(GLOB_RECURSE ARMIX_APPROVED_GUI_BINARIES CONFIGURE_DEPENDS
     "${ARMIX_APPROVED_GUI_DIR}/assets/*")
 list(SORT ARMIX_APPROVED_GUI_BINARIES)
+set(ARMIX_WEB_UI_RESOURCES
+    "${ARMIX_APPROVED_GUI_DIR}/index.html"
+    "${ARMIX_APPROVED_GUI_DIR}/fx-window.html"
+    "${ARMIX_APPROVED_GUI_DIR}/player-window.html" ${ARMIX_APPROVED_GUI_BINARIES})
+endif()
 # Generate only the active, independent Guitar FX hardware layers before
 # globs are evaluated. Never embed deprecated prototype pictures or pictures
 # of non-playable modules (no chorus/reverb/etc in this native rig).
@@ -519,9 +543,7 @@ if(ARMIX_SONKU_NATIVE_GUI_PILOT)
 endif()
 juce_add_binary_data(ARMixAssets SOURCES
     ${ARMIX_SONKU_NATIVE_ARTWORK}
-    "${ARMIX_APPROVED_GUI_DIR}/index.html"
-    "${ARMIX_APPROVED_GUI_DIR}/fx-window.html"
-    "${ARMIX_APPROVED_GUI_DIR}/player-window.html" ${ARMIX_APPROVED_GUI_BINARIES}
+    ${ARMIX_WEB_UI_RESOURCES}
     ${ARMIX_GUITAR_SKIN_PNGS}
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/graphic-eq31/slider_eq_grp.svg"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/graphic-eq31/geq31_knob_black.png"
@@ -539,12 +561,8 @@ if(ARMIX_NATIVE_ANTIVALS_CANDIDATE)
   include(cmake/AntiValsNative.cmake)
   armix_enable_native_antivals(ARMixConsole)
 endif()
-target_include_directories(ARMixConsole PRIVATE "${ARMIX_APPROVED_GUI_DIR}")
-# Compiled qualification surface, never opened by default.
-option(ARMIX_NATIVE_MIXER_PILOT "Compile native mixer qualification surface" ON)
-option(ARMIX_NATIVE_MIXER_PRIMARY "Launch native mixer as primary surface in dedicated development FIELD" OFF)
-if(ARMIX_NATIVE_MIXER_PRIMARY AND NOT ARMIX_NATIVE_MIXER_PILOT)
-  message(FATAL_ERROR "Native primary requires native mixer components")
+if(ARMIX_HAS_WEB_BROWSER)
+  target_include_directories(ARMixConsole PRIVATE "${ARMIX_APPROVED_GUI_DIR}")
 endif()
 if(ARMIX_NATIVE_MIXER_PILOT)
   include(cmake/NativeMixerArtwork.cmake)
@@ -663,7 +681,7 @@ else()
     OUTPUT_VARIABLE ARMIX_EXACT_SOURCE_TAG
     OUTPUT_STRIP_TRAILING_WHITESPACE
     RESULT_VARIABLE ARMIX_EXACT_TAG_STATUS ERROR_QUIET)
-  if(ARMIX_EXACT_TAG_STATUS EQUAL 0 AND
+  if(NOT ARMIX_NATIVE_WEBVIEW_FREE AND ARMIX_EXACT_TAG_STATUS EQUAL 0 AND
      ARMIX_EXACT_SOURCE_TAG MATCHES "${ARMIX_RELEASE_TAG_PATTERN}")
     string(SUBSTRING "${ARMIX_EXACT_SOURCE_TAG}" 1 -1 ARMIX_APP_VERSION)
   elseif(ARMIX_BUILD_SOURCE_SHA MATCHES "^[0-9a-f]+$")
@@ -674,7 +692,7 @@ endif()
 message(STATUS "ArSonMix executable version: ${ARMIX_APP_VERSION}")
 # One JUCE mixer/PCM host on all three desktops. Device backends are OS owned.
 target_compile_definitions(ARMixConsole PRIVATE
-    JUCE_WEB_BROWSER=1
+    JUCE_WEB_BROWSER=${ARMIX_HAS_WEB_BROWSER}
     JUCE_USE_CURL=0
     JUCE_PLUGINHOST_VST3=1
     JUCE_APPLICATION_NAME_STRING="AR MIX Studio"
@@ -796,11 +814,10 @@ if(ARMIX_IMMERSIB_RELEASE_CANDIDATE)
 endif()
 
 if(WIN32)
-  # Windows retains its proven ASIO-first / WASAPI / static WebView2 distribution.
-  # Never link Windows loader or sound APIs into macOS/Linux builds.
+  # ASIO/WASAPI remain independent of the optional Windows browser loader.
   target_compile_definitions(ARMixConsole PRIVATE
-      JUCE_USE_WIN_WEBVIEW2=1
-      JUCE_USE_WIN_WEBVIEW2_WITH_STATIC_LINKING=1
+      JUCE_USE_WIN_WEBVIEW2=${ARMIX_HAS_WEB_BROWSER}
+      JUCE_USE_WIN_WEBVIEW2_WITH_STATIC_LINKING=${ARMIX_HAS_WEB_BROWSER}
       JUCE_ASIO=1 JUCE_WASAPI=1 JUCE_DIRECTSOUND=1)
   # Dedicated INITGUID TU supplies PKEY_AudioEndpoint_FormFactor and
   # PKEY_AudioEngine_DeviceFormat to the Windows MMDevice discovery path.
