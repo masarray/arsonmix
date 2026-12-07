@@ -13,6 +13,9 @@
 #include "../engine/builtin_fx/DynamicEqProcessor.h"
 #endif
 #include "../engine/builtin_fx/ChannelHarmonyProcessor.h"
+#if defined(ARMIX_NATIVE_BENDER_CANDIDATE)
+#include "../engine/builtin_fx/BenderProcessor.h"
+#endif
 #if defined(ARMIX_NATIVE_OPTIC_CANDIDATE)
 #include "../engine/builtin_fx/OpticProcessor.h"
 #endif
@@ -201,6 +204,13 @@ inline constexpr std::array nativeBuiltInFx{
         "NATIVE_RAPPSON_UNSUPPORTED_AUDIO_FORMAT","NATIVE_RAPPSON_PREPARE_OR_PDC_REJECTED",
         "NATIVE_RAPPSON_PREPARE_EXCEPTION","Saved RappSon state rejected; graph unchanged",
         prepareNativeBuiltInFx<RappSonProcessor>},
+#endif
+#if defined(ARMIX_NATIVE_BENDER_CANDIDATE)
+    NativeBuiltInFx{BenderProcessor::catalogIdentity,"ArSon Bender FLUX","Utility",true,44100.,96000.,
+        "NATIVE_BENDER_HOST_UNAVAILABLE","NATIVE_BENDER_DEVICE_CHANGED",
+        "NATIVE_BENDER_UNSUPPORTED_AUDIO_FORMAT","NATIVE_BENDER_PREPARE_OR_PDC_REJECTED",
+        "NATIVE_BENDER_PREPARE_EXCEPTION","Saved FLUX state rejected; graph unchanged",
+        prepareNativeBuiltInFx<BenderProcessor>},
 #endif
 #if defined(ARMIX_NATIVE_OPTIC_CANDIDATE)
     NativeBuiltInFx{OpticProcessor::catalogIdentity,"Voice Changer","Utility",true,32000.,192000.,
