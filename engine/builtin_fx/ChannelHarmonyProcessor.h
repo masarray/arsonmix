@@ -119,6 +119,12 @@ public:
         if(!armix::harmony::Engine::prepareSettings(settings,prepared))return false;
         return trackControlEdit(queued_.push({requestId,prepared,fence,generation}));
     }
+    void settleDetachedStateStep() override {
+        Completion completion{};
+        (void)pollCompletion(completion);
+        consumeRealtimeEdits();
+        (void)pollCompletion(completion);
+    }
     bool pollCompletion(Completion& completion) noexcept {
         if(!completion_.pop(completion))return false;
         if(completion.requestId==pendingId_) {

@@ -9,6 +9,12 @@ namespace armix::mixer {
 struct RealtimeNativeFxControl {
     virtual ~RealtimeNativeFxControl() = default;
     virtual void consumeRealtimeEdits() noexcept = 0;
+    // CONTROL only under detached graph and processor render permits.
+    // Advance one bounded settings mailbox step, without rendering PCM.
+    // Latest-intent ports need no receipt adapter; FIFO processors override
+    // to drain their own completion and transition bookkeeping.
+    // This is not a live ACK or permission to run vendor code.
+    virtual void settleDetachedStateStep() {consumeRealtimeEdits();}
     // Explicit opt-in for native processors ONLY. The callback hook is an
     // exact state/PCM shortcut, not a generic silence detector or VST suspend.
     // On true, normal processBlock would be equivalent and all required

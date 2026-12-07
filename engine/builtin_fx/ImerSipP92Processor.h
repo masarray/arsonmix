@@ -45,6 +45,12 @@ public:
         if(requestId>issued_)issued_=requestId;
         return SonKuSpatialProcessor::queueSettings(scene,requestId);
     }
+    void settleDetachedStateStep() override {
+        SonKuSpatialProcessor::Completion completion{};
+        (void)pollCompletion(completion);
+        consumeRealtimeEdits();
+        (void)pollCompletion(completion);
+    }
     bool pollCompletion(SonKuSpatialProcessor::Completion& completed) noexcept {
         if(!SonKuSpatialProcessor::pollCompletion(completed))return false;
         lastCompletedRequest_=completed.requestId;

@@ -3957,36 +3957,17 @@ public:
             return {};
         } catch(...) {return "Retained mixer capture initialization failed";}
     }
-    // The prior PCM epoch is no longer admitted. Its queued scalar edits
-    // may never get another callback. Only known, bounded native mailboxes
-    // can be settled here, under BOTH the graph render permit and processor
-    // gate. No processBlock, fake clock, arbitrary VST call or live ACK.
-    // Old-epoch completions are drained into the processor's accepted state;
-    // the new logical workspace readback is the only new authority.
-    template<class Processor>
-    static bool settleDetachedMailbox(FxGraph::FxInstance& fx) noexcept {
-        auto* p=dynamic_cast<Processor*>(fx.processor.get());
-        if(!p)return false;
-        typename Processor::Completion completion{};
-        (void)p->pollCompletion(completion);
-        p->consumeRealtimeEdits();
-        (void)p->pollCompletion(completion);
-        return true;
-    }
+    // The detached graph still owns its exact processor leases. Under both
+    // exclusive render permits each native processor settles its OWN bounded
+    // mailbox; no central catalog whitelist, fake audio block or live ACK.
     enum class DetachedMailbox { ready,retry,unsupported };
-    static DetachedMailbox settleDetachedNativeFx(FxGraph::FxInstance& fx) noexcept {
+    static DetachedMailbox settleDetachedNativeFx(FxGraph::FxInstance& fx) {
         armix::rt::RealtimeRenderPermit processorPermit(fx.processing);
         if(!processorPermit)return DetachedMailbox::retry;
         if(fx.processFaulted())return DetachedMailbox::unsupported;
         if(!fx.nativeControl||fx.nativeControl->stateSnapshotQuiescent())
             return DetachedMailbox::ready;
-        using namespace armix::builtin_fx;
-        const bool supported=settleDetachedMailbox<ChannelEqProcessor>(fx) ||
-            settleDetachedMailbox<GraphicEq31Processor>(fx) ||
-            settleDetachedMailbox<ChannelCompressorProcessor>(fx) ||
-            settleDetachedMailbox<AutoDuckerProcessor>(fx) ||
-            settleDetachedMailbox<ChannelHarmonyProcessor>(fx);
-        if(!supported)return DetachedMailbox::unsupported;
+        fx.nativeControl->settleDetachedStateStep();
         return fx.nativeControl->stateSnapshotQuiescent()?
             DetachedMailbox::ready:DetachedMailbox::retry;
     }

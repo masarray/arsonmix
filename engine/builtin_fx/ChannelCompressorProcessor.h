@@ -105,6 +105,12 @@ private:
         return trackControlEdit(queued_.push(edit));
     }
 public:
+    void settleDetachedStateStep() override {
+        Completion completion{};
+        (void)pollCompletion(completion);
+        consumeRealtimeEdits();
+        (void)pollCompletion(completion);
+    }
     bool pollCompletion(Completion& c) noexcept {
         if(!completion_.pop(c))return false;
         if(c.applied)accepted_=c.settings;
