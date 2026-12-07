@@ -225,8 +225,13 @@ public:
                 g.drawText (label, x, 0, width, h, juce::Justification::centredLeft, true);
                 x += width;
             };
+            // Only the application target carries the verified version stamp.
+            // Native FX test executables share caption controls but do not
+            // have an application release identity; do not invent one.
+#if defined(JUCE_APPLICATION_VERSION_STRING)
             paintSubtitle (juce::String ("v") + JUCE_APPLICATION_VERSION_STRING,
                            juce::Colour (0xffe8f6fc));
+#endif
             // Explicit Unicode code points prevent mojibake in MSVC builds.
             const auto separator = juce::String ("  ") +
                 juce::String::charToString ((juce::juce_wchar) 0x00b7) + "  ";
