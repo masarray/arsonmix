@@ -422,6 +422,9 @@ public:
 #if defined(ARMIX_NATIVE_LIMITER_EDITOR)
             ||dynamic_cast<armix::builtin_fx::LimiterNativeEditor*>(editor)!=nullptr
 #endif
+#if defined(ARMIX_NATIVE_KEYCONTROL_EDITOR)
+            ||dynamic_cast<armix::builtin_fx::KeyControlNativeEditor*>(editor)!=nullptr
+#endif
 #if defined(ARMIX_NATIVE_ENHANCER_EDITOR)
             ||dynamic_cast<armix::builtin_fx::EnhancerNativeEditor*>(editor)!=nullptr
 #endif
@@ -532,6 +535,10 @@ public:
 #if defined(ARMIX_NATIVE_LIMITER_EDITOR)
         if(auto* lim=dynamic_cast<armix::builtin_fx::LimiterNativeEditor*>(ownedEditor_.get()))
             lim->setHostVisible(isShowing());
+#endif
+#if defined(ARMIX_NATIVE_KEYCONTROL_EDITOR)
+        if(auto* key=dynamic_cast<armix::builtin_fx::KeyControlNativeEditor*>(ownedEditor_.get()))
+            key->setHostVisible(isShowing());
 #endif
 #if defined(ARMIX_NATIVE_ENHANCER_EDITOR)
         if(auto* enh=dynamic_cast<armix::builtin_fx::EnhancerNativeEditor*>(ownedEditor_.get()))
@@ -2182,8 +2189,14 @@ private:
         std::uint64_t sequence=0;
         juce::uint32 started=0;
         bool timeoutNotified=false;
+        // A retained desktop editor and WebView share this single receipt owner.
+        // A desktop receipt is not a WebView event.
+        std::function<bool()> desktopLease{};
     };
     std::vector<PendingNativeKeyControl> pendingNativeKeyControls_;
+#if defined(ARMIX_NATIVE_KEYCONTROL_EDITOR)
+    std::uint64_t nativeDesktopKeySequence_=0;
+#endif
     struct PendingNativeHarmony {
         armix::mixer::LiveChannelFxGraph::InstanceLease owner;
         juce::String request,channelId,deviceEpoch,revision,instanceId;
@@ -9468,7 +9481,8 @@ private:
             auto* proc=dynamic_cast<armix::builtin_fx::KeyControlProcessor*>(p.owner->processor.get());
             armix::builtin_fx::KeyControlProcessor::Completion ack{};
             const bool completed=proc&&proc->pollCompletion(ack);
-            const bool current=proc&&keyControlLease(p.request)==p.owner;
+            const bool current=proc&&(p.desktopLease?p.desktopLease():keyControlLease(p.request)==p.owner);
+            if(p.desktopLease)return completed||!current;
             if(!completed&&current){
                 if(!p.timeoutNotified&&juce::Time::getMillisecondCounter()-p.started>=3000u){
                     p.timeoutNotified=true;
@@ -16715,6 +16729,50 @@ private:
                                     return access()?dynamic_cast<arsonmix::harmony_v2::HarmonyV2Processor*>(held->processor.get()):nullptr;
                                 });
                             }
+#if defined(ARMIX_NATIVE_KEYCONTROL_EDITOR)
+                            if(nativeTarget)if(auto* face=dynamic_cast<armix::builtin_fx::KeyControlNativeEditor*>(editor)){
+                                using P=armix::builtin_fx::KeyControlProcessor;
+                                const armix::mixer::ChannelId channel{nativeChannel};
+                                const auto index=std::size_t(slot);
+                                const auto power=[this,owner,channel,index,token]{
+                                    return engine_.retainedNativeFxPower(owner,channel,index,token);
+                                };
+                                const auto retained=[this,owner,retainedEpoch,power]{
+                                    return engine_.retainsRoutedFxEditor(retainedEpoch,owner)&&power().valid;
+                                };
+                                const auto access=[this]{
+                                    return !sessionLifecycleShuttingDown_&&!nativeShowBusy_&&!studioBackupBusy_&&
+                                        !deviceApply_.busy()&&!mixerSessionWorker_.busy()&&
+                                        !engine_.independentClockActive()&&!engine_.isGraphSwitchPending();
+                                };
+                                face->bindHost({retained,access,[this,owner,retained,retainedEpoch,access](int value,std::uint64_t base){
+                                    if(!retained()||!access()||pendingNativeKeyControls_.size()>=64||
+                                       std::any_of(pendingNativeKeyControls_.begin(),pendingNativeKeyControls_.end(),
+                                           [&owner](const auto& p){return p.owner==owner;}))return false;
+                                    auto* proc=dynamic_cast<P*>(owner->processor.get());
+                                    if(!proc||proc->acceptedRevision()!=base||!proc->stateSnapshotQuiescent())return false;
+                                    // Prepare the retained job before queuing; after queue success the
+                                    // receipt can always be consumed even if the popup is gone.
+                                    PendingNativeKeyControl job{owner,{},++nativeDesktopKeySequence_,
+                                        juce::Time::getMillisecondCounter(),false,[this,owner,retainedEpoch]{
+                                            // Power/binding can be temporarily unavailable during graph
+                                            // publication; do not abandon a still-live PCM receipt.
+                                            return engine_.isGraphSwitchPending()||
+                                                engine_.retainsRoutedFxEditor(retainedEpoch,owner);
+                                        }};
+                                    if(pendingNativeKeyControls_.capacity()<64)pendingNativeKeyControls_.reserve(64);
+                                    if(!proc->queueKey(value,job.sequence))return false;
+                                    pendingNativeKeyControls_.push_back(std::move(job));return true;
+                                },[power]{const auto p=power();return armix::ui::builtInFxBypass(
+                                    p.valid,p.slotBypassed,p.rackBypassed,p.globalBypassed);
+                                },[this,owner,channel,index,token,power,retained,access]{
+                                    if(!retained()||!access())return;
+                                    const auto p=power();
+                                    if(p.valid&&!p.globalBypassed&&!p.rackBypassed&&
+                                       engine_.bypassRetainedNativeFx(owner,channel,index,token,!p.slotBypassed))emitApprovedNativeSnapshot();
+                                }});
+                            }
+#endif
 #if defined(ARMIX_NATIVE_LIMITER_EDITOR)
                             if(nativeTarget)if(auto* face=dynamic_cast<armix::builtin_fx::LimiterNativeEditor*>(editor)){
                                 using armix::ui::builtInFxBypass;

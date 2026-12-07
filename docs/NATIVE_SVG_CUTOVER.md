@@ -33,8 +33,8 @@ Example: `python scripts/compare_native_svg_parity.py --webview web.png --native
 
 These catalog entries originally depended on the WebView editor
 (draft `103bbec` and main `6a29ebc`). Loading the DSP is not proof of a
-working rack editor. The browser-free draft adds live Enhancer and
-Limiter presenters. Exact visual, retained workspace and Windows cases
+working rack editor. The browser-free draft adds live Enhancer, Limiter
+and KeyControl presenters. Exact visual, retained workspace and Windows cases
 still need separate verification.
 
 | Catalog ID | Scope |
@@ -43,7 +43,7 @@ still need separate verification.
 | `armix.builtin.arson-harmony.v1` | Legacy Harmonice, distinct from Harmony V2. Validate old sessions by original ID; do not substitute a different processor. |
 | `armix.builtin.limiter.v1` | Native live presenter uses the existing CONTROL mailbox, sample peak ceiling, advisory delivery targets, analysis slot and accepted preset store. Legacy retained/offline use and Windows presentation are not yet qualified. |
 | `armix.builtin.enhancer.v1` | Live rack presenter implemented under the browser-free profile; test uses the unchanged processor, factory presets, native command receipts and bypass art. Retained/offline and Windows presentation are not qualified. |
-| `armix.builtin.key-control.v1` | Registered when `ARMIX_NATIVE_KEYCONTROL_CANDIDATE` is enabled. |
+| `armix.builtin.key-control.v1` | Native V6.1 live presenter is enabled under the browser-free profile and uses the existing semitone PCM mailbox and retained insert lease. The material is from approved V6.1; real Windows presentation, exact motion and offline edits are not yet qualified. |
 
 Auto Ducker and de-Ezzer now have native live rack presenters on the draft;
 the earlier missing-editor list does not apply to those live paths. Retained

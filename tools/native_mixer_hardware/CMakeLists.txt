@@ -104,3 +104,12 @@ target_sources(ARMixNativeLimiterEditorTest PRIVATE "${REPO}/tests/native_limite
 target_compile_definitions(ARMixNativeLimiterEditorTest PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 ARMIX_NATIVE_LIMITER_EDITOR=1)
 target_link_libraries(ARMixNativeLimiterEditorTest PRIVATE NativeLimiterAssets NativeMixerArtwork juce::juce_audio_processors juce::juce_recommended_config_flags)
 add_test(NAME NativeLimiterEditor COMMAND ARMixNativeLimiterEditorTest "${CMAKE_CURRENT_BINARY_DIR}/limiter-native.png")
+
+include("${REPO}/cmake/NativeKeyControlArtwork.cmake")
+armix_enable_native_key_control_editor("${REPO}")
+juce_add_console_app(ARMixNativeKeyControlEditorTest PRODUCT_NAME "Native KeyControl Editor")
+target_compile_features(ARMixNativeKeyControlEditorTest PRIVATE cxx_std_20)
+target_sources(ARMixNativeKeyControlEditorTest PRIVATE "${REPO}/tests/native_key_control_editor_test.cpp")
+target_compile_definitions(ARMixNativeKeyControlEditorTest PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 ARMIX_NATIVE_KEYCONTROL_EDITOR=1)
+target_link_libraries(ARMixNativeKeyControlEditorTest PRIVATE NativeKeyControlAssets juce::juce_audio_processors juce::juce_recommended_config_flags)
+add_test(NAME NativeKeyControlEditor COMMAND ARMixNativeKeyControlEditorTest "${CMAKE_CURRENT_BINARY_DIR}/key-control-native.png")
