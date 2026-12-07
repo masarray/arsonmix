@@ -259,9 +259,127 @@ static void probeFullMixerVisual(const juce::var& full,const char* outputDir){
     check(host.nativeSurface().visibleStrips()==11,"restore width and close pad restores ten channels plus MAIN");
 }
 
+static void probePrismPlayer(const char* outputDir=nullptr){
+    HardwareArtwork artwork;
+        NativePlayerPanel player(artwork);player.setSize(410,760);
+        player.receive("arMixPlayerState",juce::JSON::parse(R"JSON({"schema":"arsonmix.player.v1","selected":0,"activeSetlist":0,"tracks":[{"id":0,"title":"Fixture"}],"transport":{"state":"STOPPED","durationSeconds":120,"currentSeconds":2,"volumePercent":50}})JSON"));
+        const auto playerFace=player.createComponentSnapshot(player.getLocalBounds());
+        juce::Image bezel(juce::Image::ARGB,452,684,true);
+        juce::Graphics prismGlass(bezel);NativePlayerPanel::paintPrismWindowEdge(prismGlass,bezel.getBounds());
+        check(bezel.getPixelAt(226,340).getAlpha()==0,"Player crystal edge does not shade the controls or content");
+        check(bezel.getPixelAt(226,680).getAlpha()>bezel.getPixelAt(226,661).getAlpha(),
+              "Player lower lip has visible directional refraction");
+
+        {
+            juce::Image pane(juce::Image::ARGB,452,684,true);
+            juce::Graphics glass(pane);
+            NativePlayerPanel::paintPrismWindowSurface(glass,pane.getBounds(),true);
+            const auto center=pane.getPixelAt(226,340);
+            check(pane.getPixelAt(0,0).getAlpha()==0&&center.getAlpha()>=127&&center.getAlpha()<=151,
+                  "Figma Player pane leaves rounded outside corners and true 50-59 percent interior alpha");
+            const auto renderAgainst=[&](juce::Colour backing) {
+                juce::Image image(juce::Image::RGB,452,684,true);
+                juce::Graphics g(image);g.fillAll(backing);g.drawImageAt(pane,0,0);
+                return image.getPixelAt(226,340);
+            };
+            check(renderAgainst(juce::Colours::white).getRed()>
+                  renderAgainst(juce::Colours::black).getRed()+100,
+                  "Player glass transmits backdrop instead of drawing a pre-flattened gray fill");
+            NativePlayerPanel windowContent(artwork);windowContent.setSize(452,640);
+            windowContent.setPrismWindowBacked();
+            const auto liveFace=windowContent.createComponentSnapshot(windowContent.getLocalBounds());
+            check(!windowContent.isOpaque()&&liveFace.getPixelAt(4,70).getAlpha()==0,
+                  "content and caption do not paint a second opaque glass pane");
+        }
+        check(playerFace.isValid(),"native Player raster");
+        check(playerFace.getPixelAt(4,70).getBlue()>playerFace.getPixelAt(4,600).getBlue()+10,
+              "Player optics retain a lit upper plane and darker collection, not utility metal");
+        const auto button=[&](const char* title)->juce::Button*{
+            for(auto* n:player.getChildren())if(auto* b=dynamic_cast<juce::Button*>(n);b&&b->isVisible()&&(b->getTitle()==title||b->getButtonText()==title))return b;
+            return nullptr;
+        };
+        auto* playButton=button("Play");auto* controls=button("Playback controls");
+        check(playButton&&controls&&playButton->getBounds()==juce::Rectangle<int>(178,218,54,54),
+              "Figma optical play button placement");
+        std::vector<juce::String> playerRequests;player.dispatch=[&](const auto& v){playerRequests.push_back(v.getProperty("action",{}).toString());};
+        playButton->onClick();
+        check(button("Key down")&&button("Reset key and tempo"),"optical symbols retain named keyboard actions");
+        player.receive("arMixPlayerState",juce::JSON::parse(R"JSON({"schema":"arsonmix.player.v1","activeSetlist":0,"transport":{"state":"PLAYING","durationSeconds":120,"currentSeconds":2}})JSON"));
+        check(playButton==button("Pause")&&playButton->isEnabled(),"accepted playback swaps Play face and accessible action");
+        playButton->onClick();
+        check(playerRequests==std::vector<juce::String>{"playerPlay","playerPause"},"one canonical command per transport action");
+        for(int h:{760,516}){
+            player.setSize(410,h);
+            controls->onClick();
+            check(button("Set IN")&&button("Set IN")->isVisible(),"advanced cue remains reachable");
+            for(auto* n:player.getChildren())if(n->isVisible())
+                check(player.getLocalBounds().contains(n->getBounds())&&!n->getBounds().isEmpty(),"Player advanced control inside portrait viewport");
+            controls->onClick();
+        }
+        player.setSize(410,760);
+        player.receive("arMixPlayerState",juce::JSON::parse(R"JSON({"schema":"arsonmix.player.v1","activeSetlist":0,"selected":1,"tracks":[{"id":11,"title":"First"},{"id":12,"title":"Second"}],"transport":{"state":"STOPPED"}})JSON"));
+        auto* filter=static_cast<juce::TextEditor*>(nullptr);
+        auto* collection=static_cast<juce::ListBox*>(nullptr);
+        for(auto* n:player.getChildren()){
+            if(n->getTitle()=="Search music")filter=dynamic_cast<juce::TextEditor*>(n);
+            if(auto* list=dynamic_cast<juce::ListBox*>(n))collection=list;
+        }
+        check(filter&&collection&&collection->getModel(),"real Player search and collection controls");
+        auto request=juce::var{};player.dispatch=[&](const auto& v){request=v;};
+        filter->setText("second",false);filter->onTextChange();
+        check(collection->getModel()->getNumRows()==1,"search only shows matching track");
+        int compactTransitions=0;
+        player.onCompactChanged=[&](bool compact){
+            ++compactTransitions;
+            player.setSize(410,compact?NativePlayerPanel::opticalCompactHeight-NativePlayerPanel::opticalTitleHeight:760);
+        };
+        check(button("Compact Player")!=nullptr,"compact action is visible");
+        button("Compact Player")->onClick();
+        check(player.isCompact()&&button("Show library")&&!collection->isVisible()&&!filter->isVisible()&&
+                  button("Play")==playButton,"compact keeps the same live transport, without the library");
+        check(request.isVoid(),"changing Player presentation sends no engine command");
+        for(auto* n:player.getChildren())if(n->isVisible())
+            check(player.getLocalBounds().contains(n->getBounds())&&!n->getBounds().isEmpty(),"compact Player control inside viewport");
+        check(player.createComponentSnapshot(player.getLocalBounds()).isValid(),"compact Player raster");
+        button("Show library")->onClick();
+        check(!player.isCompact()&&compactTransitions==2&&collection->isVisible()&&filter->isVisible()&&
+                  filter->getText()=="second"&&collection->getModel()->getNumRows()==1,
+              "restore shows the same library view, retaining filter and list");
+
+        {
+            const auto time=juce::Time::getCurrentTime();const juce::Point<float> pt{1,1};
+            const juce::MouseEvent event(juce::Desktop::getInstance().getMainMouseSource(),pt,{},0,0,0,0,0,collection,collection,time,pt,time,2,false);
+            collection->getModel()->listBoxItemDoubleClicked(0,event);
+        }
+        check(request.getProperty("action",{})==juce::var("playerPlayNow")&&int(request.getProperty("value",{}))==1,
+              "first filtered row still plays exact canonical track");
+        player.setSize(NativePlayerPanel::opticalWindowWidth,
+                       NativePlayerPanel::opticalWindowHeight-NativePlayerPanel::opticalTitleHeight);
+        check(playButton->getBounds()==juce::Rectangle<int>(199,243,54,54),"expanded live Play uses exact Figma position");
+        check(button("Setlist")->getBounds()==juce::Rectangle<int>(33,444,81,30),"expanded shelf keeps Figma tab");
+        check(collection->getHeight()>=84&&player.getLocalBounds().contains(collection->getBounds()),"compact window retains scrollable three-row library");
+        controls->onClick();
+        check(button("Set IN")&&button("Set IN")->isVisible(),"expanded approved geometry keeps cue");
+        for(auto* c:player.getChildren())if(c->isVisible())
+            check(player.getLocalBounds().contains(c->getBounds())&&!c->getBounds().isEmpty(),"expanded controls stay inside approved bounds");
+        controls->onClick();
+        filter->setText("",false);filter->onTextChange();
+        if(outputDir){
+            const auto image=player.createComponentSnapshot(player.getLocalBounds(),true,1.f);
+            auto file=juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(outputDir)).getChildFile("native-player-prism-content.png");
+            check(!file.exists()||file.deleteFile(),"stale Prism content frame");
+            juce::FileOutputStream stream(file);
+            check(image.isValid()&&stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(image,stream),"render actual Prism panel");
+        }
+}
+
 int runBankProbe(int argc,char** argv){
     juce::ScopedJuceInitialiser_GUI gui;
     const auto snapshot=juce::JSON::parse(R"JSON({"schemaVersion":6,"workspaceGeneration":"4","globalFxBypassed":false,"device":{"epoch":"91"},"graph":{"revision":"25","rosterRevision":"9","mainChannelId":"18446744073709551615","capabilities":{"callbackOwnsChannelIds":true,"supportedOps":["SET_FADER","SET_MUTE","SET_SOLO","SET_PAN","SET_INPUT_GAIN","SET_WIRE_GAIN","APPLY_WIRE_TRANSACTION","SET_SEND_ENABLED","LOAD_INSERT","MOVE_INSERT","REMOVE_INSERT"]},"channels":[{"id":"9007199254740993","name":"Host","role":"INPUT","processingFormat":"MONO","primaryOutId":"18446744073709551615","source":{"label":"Input 1"},"controls":{"faderDb":0,"pan":0,"mute":false,"solo":false,"inputGainDb":0},"fxRackBypassed":false,"inserts":[{"name":"Parametric EQ","id":"exact-test-lease","catalogId":"armix.eq","bypassed":false}]},{"id":"12","name":"Music","role":"INPUT","processingFormat":"STEREO","primaryOutId":"18446744073709551615","controls":{"faderDb":-6,"pan":0,"mute":false,"solo":false},"fxRackBypassed":false,"inserts":[]},{"id":"18446744073709551615","name":"Master","role":"MAIN","processingFormat":"STEREO","controls":{"faderDb":0,"pan":0,"mute":false,"solo":false},"fxRackBypassed":false,"inserts":[]}],"edges":[{"edgeId":"9223372036854775808","from":"9007199254740993","to":"12","gainLinear":1,"enabled":true,"sendEnabled":true,"tap":"POST_FADER","primaryOutput":false}]},"telemetry":{"channelMeterGraphRevision":"25","channelMeterRmsPeak":{"9007199254740993":{"peakL":0.5,"peakR":0.5}}}})JSON");
+    if(argc>2 && juce::String::fromUTF8(argv[1])=="--player-prism"){
+        probePrismPlayer(argv[2]);
+        return 0;
+    }
     if(argc>2 && juce::String::fromUTF8(argv[1])=="--mixer-visual"){
         probeFullMixerVisual(fullMixerFixture(snapshot),argv[2]);
         return 0;
@@ -1547,99 +1665,7 @@ int runBankProbe(int argc,char** argv){
         auto lease=midiAuxRequest(projection,"learn","12");check(lease.getProperty("expectedSessionId",{})==juce::var("9007199254740993")&&lease.getProperty("expectedMappingRevision",{})==juce::var("7"),"native MIDI exact lease");
         check(!midiAuxRequest(juce::var{},"learn","12").isObject()&&midiAuxRequest(juce::var{},"list","13").isObject(),"MIDI commands require accepted projection");
         midi.receive(projection);check(midi.createComponentSnapshot(midi.getLocalBounds()).isValid(),"native MIDI raster");
-        NativePlayerPanel player(artwork);player.setSize(410,760);
-        player.receive("arMixPlayerState",juce::JSON::parse(R"JSON({"schema":"arsonmix.player.v1","selected":0,"activeSetlist":0,"tracks":[{"id":0,"title":"Fixture"}],"transport":{"state":"STOPPED","durationSeconds":120,"currentSeconds":2,"volumePercent":50}})JSON"));
-        const auto playerFace=player.createComponentSnapshot(player.getLocalBounds());
-        juce::Image bezel(juce::Image::ARGB,452,684,true);
-        juce::Graphics prismGlass(bezel);NativePlayerPanel::paintPrismWindowEdge(prismGlass,bezel.getBounds());
-        check(bezel.getPixelAt(226,340).getAlpha()==0,"Player crystal edge does not shade the controls or content");
-        check(bezel.getPixelAt(226,680).getAlpha()>bezel.getPixelAt(226,661).getAlpha(),
-              "Player lower lip has visible directional refraction");
-
-        {
-            juce::Image pane(juce::Image::ARGB,452,684,true);
-            juce::Graphics glass(pane);
-            NativePlayerPanel::paintPrismWindowSurface(glass,pane.getBounds(),true);
-            const auto center=pane.getPixelAt(226,340);
-            check(pane.getPixelAt(0,0).getAlpha()==0&&center.getAlpha()>=127&&center.getAlpha()<=151,
-                  "Figma Player pane leaves rounded outside corners and true 50-59 percent interior alpha");
-            const auto renderAgainst=[&](juce::Colour backing) {
-                juce::Image image(juce::Image::RGB,452,684,true);
-                juce::Graphics g(image);g.fillAll(backing);g.drawImageAt(pane,0,0);
-                return image.getPixelAt(226,340);
-            };
-            check(renderAgainst(juce::Colours::white).getRed()>
-                  renderAgainst(juce::Colours::black).getRed()+100,
-                  "Player glass transmits backdrop instead of drawing a pre-flattened gray fill");
-            NativePlayerPanel windowContent(artwork);windowContent.setSize(452,640);
-            windowContent.setPrismWindowBacked();
-            const auto liveFace=windowContent.createComponentSnapshot(windowContent.getLocalBounds());
-            check(!windowContent.isOpaque()&&liveFace.getPixelAt(4,70).getAlpha()==0,
-                  "content and caption do not paint a second opaque glass pane");
-        }
-        check(playerFace.isValid(),"native Player raster");
-        check(playerFace.getPixelAt(4,70).getBlue()>playerFace.getPixelAt(4,600).getBlue()+10,
-              "Player optics retain a lit upper plane and darker collection, not utility metal");
-        const auto button=[&](const char* title)->juce::Button*{
-            for(auto* n:player.getChildren())if(auto* b=dynamic_cast<juce::Button*>(n);b&&b->isVisible()&&(b->getTitle()==title||b->getButtonText()==title))return b;
-            return nullptr;
-        };
-        auto* playButton=button("Play");auto* controls=button("Playback controls");
-        check(playButton&&controls&&playButton->getBounds()==juce::Rectangle<int>(178,218,54,54),
-              "Figma optical play button placement");
-        std::vector<juce::String> playerRequests;player.dispatch=[&](const auto& v){playerRequests.push_back(v.getProperty("action",{}).toString());};
-        playButton->onClick();
-        check(button("Key down")&&button("Reset key and tempo"),"optical symbols retain named keyboard actions");
-        player.receive("arMixPlayerState",juce::JSON::parse(R"JSON({"schema":"arsonmix.player.v1","activeSetlist":0,"transport":{"state":"PLAYING","durationSeconds":120,"currentSeconds":2}})JSON"));
-        check(playButton==button("Pause")&&playButton->isEnabled(),"accepted playback swaps Play face and accessible action");
-        playButton->onClick();
-        check(playerRequests==std::vector<juce::String>{"playerPlay","playerPause"},"one canonical command per transport action");
-        for(int h:{760,516}){
-            player.setSize(410,h);
-            controls->onClick();
-            check(button("Set IN")&&button("Set IN")->isVisible(),"advanced cue remains reachable");
-            for(auto* n:player.getChildren())if(n->isVisible())
-                check(player.getLocalBounds().contains(n->getBounds())&&!n->getBounds().isEmpty(),"Player advanced control inside portrait viewport");
-            controls->onClick();
-        }
-        player.setSize(410,760);
-        player.receive("arMixPlayerState",juce::JSON::parse(R"JSON({"schema":"arsonmix.player.v1","activeSetlist":0,"selected":1,"tracks":[{"id":11,"title":"First"},{"id":12,"title":"Second"}],"transport":{"state":"STOPPED"}})JSON"));
-        auto* filter=static_cast<juce::TextEditor*>(nullptr);
-        auto* collection=static_cast<juce::ListBox*>(nullptr);
-        for(auto* n:player.getChildren()){
-            if(n->getTitle()=="Search music")filter=dynamic_cast<juce::TextEditor*>(n);
-            if(auto* list=dynamic_cast<juce::ListBox*>(n))collection=list;
-        }
-        check(filter&&collection&&collection->getModel(),"real Player search and collection controls");
-        auto request=juce::var{};player.dispatch=[&](const auto& v){request=v;};
-        filter->setText("second",false);filter->onTextChange();
-        check(collection->getModel()->getNumRows()==1,"search only shows matching track");
-        int compactTransitions=0;
-        player.onCompactChanged=[&](bool compact){
-            ++compactTransitions;
-            player.setSize(410,compact?NativePlayerPanel::opticalCompactHeight-NativePlayerPanel::opticalTitleHeight:760);
-        };
-        check(button("Compact Player")!=nullptr,"compact action is visible");
-        button("Compact Player")->onClick();
-        check(player.isCompact()&&button("Show library")&&!collection->isVisible()&&!filter->isVisible()&&
-                  button("Play")==playButton,"compact keeps the same live transport, without the library");
-        check(request.isVoid(),"changing Player presentation sends no engine command");
-        for(auto* n:player.getChildren())if(n->isVisible())
-            check(player.getLocalBounds().contains(n->getBounds())&&!n->getBounds().isEmpty(),"compact Player control inside viewport");
-        check(player.createComponentSnapshot(player.getLocalBounds()).isValid(),"compact Player raster");
-        button("Show library")->onClick();
-        check(!player.isCompact()&&compactTransitions==2&&collection->isVisible()&&filter->isVisible()&&
-                  filter->getText()=="second"&&collection->getModel()->getNumRows()==1,
-              "restore shows the same library view, retaining filter and list");
-
-        {
-            const auto time=juce::Time::getCurrentTime();const juce::Point<float> pt{1,1};
-            const juce::MouseEvent event(juce::Desktop::getInstance().getMainMouseSource(),pt,{},0,0,0,0,0,collection,collection,time,pt,time,2,false);
-            collection->getModel()->listBoxItemDoubleClicked(0,event);
-        }
-        check(request.getProperty("action",{})==juce::var("playerPlayNow")&&int(request.getProperty("value",{}))==1,
-              "first filtered row still plays exact canonical track");
-        filter->setText("",false);filter->onTextChange();
+        probePrismPlayer();
         NativeSoundPadPanel pad(artwork);pad.setSize(460,450);
         auto state=juce::JSON::parse(R"JSON({"epoch":"9007199254740993","pads":[{"id":0,"generation":"9007199254740995","ready":true,"loaded":true}]})JSON");
         const auto trigger=soundPadTriggerRequest(state,0);
@@ -1668,6 +1694,7 @@ int runBankProbe(int argc,char** argv){
             auto raster=c.createComponentSnapshot(c.getLocalBounds(),true,1.f);check(raster.isValid(),"auxiliary native raster");
             if(argc>1){auto file=juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(argv[1])).getSiblingFile(name);check(!file.exists()||file.deleteFile(),"stale auxiliary raster");juce::FileOutputStream stream(file);check(stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(raster,stream),"auxiliary raster saved");}
         };
+        NativePlayerPanel player(artwork);player.setSize(452,640);
         capture(perf,"native-aux-performance.png");capture(pad,"native-aux-soundpad.png");capture(player,"native-aux-player.png");player.setSize(410,516);capture(player,"native-aux-player-compact.png");capture(midi,"native-aux-midi.png");
     }
     {

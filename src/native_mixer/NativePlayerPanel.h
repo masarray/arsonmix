@@ -95,7 +95,7 @@ class NativePlayerPanel final:public juce::Component,private juce::ListBoxModel{
     };
 
 public:
-    static constexpr int opticalWindowWidth=452,opticalWindowHeight=804,opticalTitleHeight=44;
+    static constexpr int opticalWindowWidth=452,opticalWindowHeight=684,opticalTitleHeight=44;
     static constexpr int opticalCompactHeight=390; // window, including the shared caption
     static void paintPrismWindowSurface(juce::Graphics& g,juce::Rectangle<int> r,bool translucent){
         prism::surface(g,r.toFloat().reduced(translucent?1.f:0.f),translucent);
@@ -106,9 +106,9 @@ public:
     }
     static void paintPrismWindowEdge(juce::Graphics& g,juce::Rectangle<int> r){prism::bezel(g,r.toFloat());}
     static void paintPrismCaption(juce::Graphics& g,const juce::String& title,int w,int h){
-        prism::brand(g,{19.f,14.f,24.f,24.f});
+        prism::brand(g,{22.f,19.f,21.f,21.f});
         g.setColour(juce::Colour(0xfff2f5f3));g.setFont(juce::FontOptions(16.f,juce::Font::bold));
-        g.drawFittedText(title,{49,1,juce::jmax(0,juce::jmin(w-112,171)),h},juce::Justification::centredLeft,1,.85f);
+        g.drawFittedText(title,{51,6,juce::jmax(0,juce::jmin(w-112,171)),h},juce::Justification::centredLeft,1,.85f);
         if(w>=380){
             g.setColour(juce::Colour(0xffc3d1d1));g.setFont(juce::FontOptions(9.f,juce::Font::bold));
             g.drawFittedText("PRISM",{204,1,70,h},juce::Justification::centredLeft,1);
@@ -197,14 +197,16 @@ public:
     void reset(){state=tracks=queue=catalogue=activity=setRows=juce::var{};seekGeneration.clear();media.clear();volumeDragging=false;sets.clear(juce::dontSendNotification);setName.clear();search.setText({},false);more=false;resized();refreshList();sync();}
     void resized()override{
         const int center=getWidth()/2;
-        const int transportY=y(245);
-        const int diameter=juce::jlimit(32,54,getHeight()/13);
+        const bool optical=usesApprovedLayout();
+        const int transportY=optical?270:y(245);
+        const int diameter=optical?54:juce::jlimit(32,54,getHeight()/13);
         const int pitch=juce::jlimit(40,78,(getWidth()-diameter-52)/4);
         const std::array<juce::Button*,5> lenses{&previous,&stop,&play,&next,&loop};
         for(int i=0;i<int(lenses.size());++i)
             lenses[std::size_t(i)]->setBounds(center+(i-2)*pitch-diameter/2,
                 transportY-diameter/2,diameter,diameter);
-        seek.setBounds(59,y(194),std::max(0,getWidth()-118),getHeight()<700?12:20);
+        if(optical) seek.setBounds(24,194,getWidth()-48,22);
+        else seek.setBounds(59,y(194),std::max(0,getWidth()-118),getHeight()<700?12:20);
         auto key=band(280,344).reduced(8,6);
         auto left=key.removeFromLeft(key.getWidth()/2),right=key;
         auto step=[&](juce::Rectangle<int> r,juce::TextButton& minus,juce::TextButton& plus){
@@ -233,13 +235,49 @@ public:
             auto name=juce::Rectangle<int>{13,collection+75,getWidth()-26,26};setApply.setBounds(name.removeFromRight(74));setName.setBounds(name.withTrimmedRight(6));
         }
         list.setBounds(13,collection+134,getWidth()-26,std::max(0,getHeight()-collection-151));
+        if(optical){
+            // Exact Prism face positions relative to the shared 44px caption.
+            // Keep existing library actions, search and cue settings on the
+            // same live panel; opening the latter changes layout only.
+            volume.setVisible(true);volume.setBounds(85,331,132,22);
+            const auto pitchBox=approvedBox(22,426,408,36);
+            keyMinus.setBounds(pitchBox.getX()+136,pitchBox.getY()+5,22,24);
+            keyPlus.setBounds(pitchBox.getX()+164,pitchBox.getY()+5,22,24);
+            tempoMinus.setBounds(pitchBox.getRight()-61,pitchBox.getY()+5,22,24);
+            tempoPlus.setBounds(pitchBox.getRight()-33,pitchBox.getY()+5,22,24);
+            pitchReset.setBounds(pitchBox.getX()+288,pitchBox.getY()+5,22,24);
+            autoNext.setBounds(pitchBox.getRight()-124,329,111,25);
+            options.setBounds(pitchBox.getRight()-39,19,24,24);
+            compactKey.setBounds(pitchBox.getRight()-112,19,70,24);
+            const auto shelf=approvedBox(22,479,408,180);
+            tracksTab.setBounds(shelf.getX()+11,shelf.getY()+9,81,30);
+            catalogueTab.setBounds(shelf.getX()+97,shelf.getY()+9,81,30);
+            queueTab.setBounds(shelf.getX()+183,shelf.getY()+9,81,30);
+            add.setBounds(shelf.getRight()-40,shelf.getY()+9,30,30);
+            folder.setBounds(shelf.getRight()-73,shelf.getY()+9,30,30);
+            edit.setBounds(shelf.getRight()-106,shelf.getY()+9,30,30);
+            auto filters=shelf.withTrimmedTop(44).withHeight(23).reduced(11,0);
+            sets.setBounds(filters.removeFromLeft(123).withTrimmedRight(5));
+            search.setBounds(filters);
+            auto rows=shelf.withTrimmedTop(73).withTrimmedBottom(9).reduced(11,0);
+            if(more){
+                auto cueRow=rows.removeFromTop(24);auto fadeCell=cueRow.removeFromRight(71);
+                fade.setBounds(fadeCell);split(cueRow,{&cueIn,&cueOut,&cueGo,&cueClear,&output});
+                auto rename=filters;
+                setApply.setBounds(rename.removeFromRight(66));
+                setName.setBounds(rename.withTrimmedRight(5));
+            }
+            list.setBounds(rows);
+        }
     }
     void paint(juce::Graphics& g)override{
         if(!prismWindowBacked)prism::surface(g,getLocalBounds().toFloat());
         const auto t=transport();
         const auto duration=double(t.getProperty("durationSeconds",0)),position=double(t.getProperty("currentSeconds",0));
-        const int coverY=y(22);
-        const juce::Rectangle<float> coverBox(13.f,float(coverY),70.f,70.f);
+        const bool optical=usesApprovedLayout();
+        const int coverY=optical?17:y(22),textX=optical?114:97,
+                  rightInset=optical?24:13;
+        const juce::Rectangle<float> coverBox(optical?24.f:13.f,float(coverY),optical?75.f:70.f,optical?75.f:70.f);
         if(cover.isValid()){
             juce::Graphics::ScopedSaveState state(g);
             juce::Path mask;mask.addRoundedRectangle(coverBox,13.f);g.reduceClipRegion(mask);
@@ -251,13 +289,17 @@ public:
         };
         const juce::Colour light(0xffe9f1f3),sub(0xff9bb0ba);
         const auto title=t.getProperty("title","").toString(),phase=t.getProperty("state","EMPTY").toString();
-        g.setColour(juce::Colour(0xff9ed8cb));g.fillEllipse(97.f,float(coverY+6),7.f,7.f);
-        write(title.isEmpty()?"NO TRACK":phase,{111,coverY,std::max(50,getWidth()-223),16},11,juce::Colour(0xff9ed8cb));
-        write(title.isEmpty()?"No music loaded":title,{97,coverY+21,std::max(50,getWidth()-223),22},15,light);
-        write("Music player",{97,coverY+46,150,16},11,sub);
-        write("-"+timeLabel(std::max(0.,duration-position)),{getWidth()-120,coverY+8,107,25},18,light,juce::Justification::centredRight);
-        write("Remaining",{getWidth()-120,coverY+37,107,18},10,sub,juce::Justification::centredRight);
-        auto waveform=band(110,180);well(g,waveform);
+        g.setColour(juce::Colour(0xff9ed8cb));if(!optical)g.fillEllipse(float(textX),float(coverY+6),7.f,7.f);
+        write(title.isEmpty()?"NO TRACK":phase,{textX+(optical?0:14),coverY,std::max(50,getWidth()-223),16},11,juce::Colour(0xff9ed8cb));
+        write(title.isEmpty()?"No music loaded":title,{textX,coverY+21,std::max(50,getWidth()-223),optical?30:22},optical?23.f:15.f,light);
+        write("Music player",{textX,coverY+(optical?53:46),150,16},11,sub);
+        write("-"+timeLabel(std::max(0.,duration-position)),{getWidth()-107-rightInset,coverY+(optical?31:8),107,25},18,light,juce::Justification::centredRight);
+        write("Remaining",{getWidth()-107-rightInset,coverY+(optical?56:37),107,18},10,sub,juce::Justification::centredRight);
+        auto waveform=optical?approvedBox(23,153,406,78):band(110,180);well(g,waveform);
+        if(optical){
+            write("PLAYHEAD",waveform.withHeight(23).reduced(12,0),9,sub);
+            waveform=waveform.withTrimmedTop(22);
+        }
         const auto samples=t.getProperty("waveform",{});
         waveform=waveform.reduced(5,4);
         if(auto* data=samples.getArray();data&&!data->isEmpty())for(int i=0;i<data->size();++i){
@@ -267,8 +309,22 @@ public:
             g.setColour(juce::Colour(duration>0&&double(i)/data->size()<=position/duration?0xff77d3dc:0xff596f78));
             g.drawVerticalLine(x,float(waveform.getCentreY())-height*.5f,float(waveform.getCentreY())+height*.5f);
         }
-        write(timeLabel(position),{13,y(194),43,20},10,sub);
-        write(timeLabel(duration),{getWidth()-56,y(194),43,20},10,sub,juce::Justification::centredRight);
+        const int timeY=optical?210:y(194);
+        write(timeLabel(position),{rightInset,timeY,43,20},10,sub);
+        write(timeLabel(duration),{getWidth()-43-rightInset,timeY,43,20},10,sub,juce::Justification::centredRight);
+        if(optical){
+            const auto settings=approvedBox(22,359,408,54);well(g,settings);
+            const auto vol=transport().getProperty("volumePercent",50).toString()+"%";
+            write("VOL",{settings.getX()+11,settings.getY()+17,43,20},10,sub);
+            write(vol,{settings.getX()+200,settings.getY()+17,43,20},10,light);
+            const auto pitch=approvedBox(22,426,408,36);well(g,pitch);
+            write("KEY  "+t.getProperty("keySemitones",0).toString()+" st",pitch.withWidth(130).reduced(10,0),10,light);
+            write("TEMPO  "+t.getProperty("tempoPercent",100).toString()+"%",pitch.withTrimmedLeft(196).withWidth(100).reduced(3,0),10,light);
+            well(g,approvedBox(22,479,408,180));
+            write(state.getProperty("error",t.getProperty("error","")).toString(),
+                getLocalBounds().removeFromBottom(18).reduced(24,0),10,juce::Colour(0xffefd09b));
+            return;
+        }
         auto key=band(280,344);well(g,key);
         g.setColour(juce::Colour(0x4988a2ae));g.drawVerticalLine(key.getCentreX(),float(key.getY()+8),float(key.getBottom()-8));
         write(title.isEmpty()?"KEY - NO TRACK":"KEY",key.withHeight(23).reduced(10,0),10,sub);
@@ -308,13 +364,17 @@ private:
         autoNext{"Stop after song"},options{"Playback controls",GlassKey::Ink::dots},compactKey{"Compact"};
     bool more=false,compact=false,prismWindowBacked=false;
     int y(int design)const{
-        if(getHeight()>=opticalWindowHeight-opticalTitleHeight)return design;
+        if(getHeight()>=670)return design;
         if(design<=110)return design;
         // Keep the cover at true size; only compress vertical whitespace/raster.
         const float compression=juce::jlimit(.60f,1.f,float(getHeight()-260)/410.f);
         return 110+juce::roundToInt(float(design-110)*compression);
     }
     juce::Rectangle<int> band(int a,int b)const{return {13,y(a),std::max(0,getWidth()-26),std::max(0,y(b)-y(a))};}
+    bool usesApprovedLayout()const noexcept{return !compact&&getWidth()>=440&&getHeight()>=620;}
+    juce::Rectangle<int> approvedBox(int left,int top,int width,int height)const noexcept{
+        return {left,top-opticalTitleHeight,std::max(0,getWidth()-(opticalWindowWidth-width)),height};
+    }
     static void well(juce::Graphics& g,juce::Rectangle<int> b){
         if(b.isEmpty())return;
         g.setGradientFill(juce::ColourGradient(juce::Colour(0xff152229),0,float(b.getY()),

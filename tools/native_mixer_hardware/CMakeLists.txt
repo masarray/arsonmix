@@ -72,3 +72,5 @@ add_test(NAME NativeMixerBankNavigation COMMAND ARMixNativeMixerBankNavigationTe
 
 file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/mixer-visual")
 add_test(NAME NativeMixerVisualFullAndCompact COMMAND ARMixNativeMixerHardwareProbe --bank --mixer-visual "${CMAKE_CURRENT_BINARY_DIR}/mixer-visual")
+
+add_test(NAME NativePlayerPrismParity COMMAND ARMixNativeMixerHardwareProbe --bank --player-prism "${CMAKE_CURRENT_BINARY_DIR}")
