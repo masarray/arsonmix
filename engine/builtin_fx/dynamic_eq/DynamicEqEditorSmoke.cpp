@@ -58,6 +58,14 @@ struct EditorQualification {
         e.pointerDrag({341,386});e.pointerUp();if(!settle())return false;
         if(s.desired().bands[0].frequency<=770.)return false;
         e.model_.undo();if(!settle())return false;if(s.desired().bands[0].frequency!=770.)return false;
+        // Premium feedback must not alter PCM or canonical values merely on hover.
+        e.setHover({341,406});if(s.desired().bands[0].frequency!=770.||!capture(e,"v41-rotary-hover.png"))return false;
+        e.pointerDown({341,406},juce::ModifierKeys{},1);
+        e.pointerDrag({341,386},true);e.pointerUp();if(!settle())return false;
+        const auto fine=s.desired().bands[0].frequency;
+        if(fine<=770.||fine>=850.)return false;
+        click(341,406,2);if(!settle()||s.desired().bands[0].frequency!=Band{}.frequency||!capture(e,"v41-rotary-reset.png"))return false;
+        e.model_.undo();if(!settle()||s.desired().bands[0].frequency!=fine)return false;
         click(276,456);click(708,28);if(!settle())return false;
         if(s.desired().monitor.solo!=0||!s.desired().monitor.delta)return false;
         e.model_.close();if(!settle())return false;
