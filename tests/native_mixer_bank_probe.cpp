@@ -16,9 +16,153 @@
 #include <cstdlib>
 using namespace armix::native_mixer;
 static void check(bool ok,const char* message){if(!ok){std::cerr<<message<<"\n";std::exit(1);}}
+static void probeNativeSoundPad(const juce::var& snapshot,const char* evidencePath){
+    const auto click = [](juce::Component& button) {
+        const auto source = juce::Desktop::getInstance().getMainMouseSource();
+        const auto position = button.getLocalBounds().getCentre().toFloat();
+        const auto time = juce::Time::getCurrentTime();
+        const auto event = [&](juce::ModifierKeys mods) {
+            return juce::MouseEvent(source, position, mods, 0, 0, 0, 0, 0, &button, &button,
+                                    time, position, time, 1, false);
+        };
+        button.mouseDown(event(juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier)));
+        button.mouseUp(event({}));
+    };
+    {
+        HardwareArtwork assets;
+        juce::Image panel(juce::Image::RGB,171,112,true);
+        {
+            juce::Graphics g(panel);
+            assets.drawWireMount(g,panel.getBounds(),panel.getBounds().withHeight(36));
+        }
+        check(panel.getPixelAt(85,27).getRed()>panel.getPixelAt(85,39).getRed()+10,
+              "Figma lip lights the top of the wire recess");
+        check(panel.getPixelAt(85,39).getRed()<panel.getPixelAt(85,54).getRed(),
+              "Figma contact shadow fades into the cable well, not a flat slab");
+        NativeSoundPadStrip strip(assets);
+        strip.setVisible(true);
+        constexpr auto bigId="9007199254740993";
+        juce::Array<juce::var> pads;
+        for(int id=0;id<20;++id){
+            auto* pad=new juce::DynamicObject;
+            pad->setProperty("id",id);pad->setProperty("label","Pad "+juce::String(id+1));
+            pad->setProperty("generation",juce::String(id+50));
+            pad->setProperty("ready",id==10);pad->setProperty("loaded",id==10);
+            pads.add(juce::var(pad));
+        }
+        auto fixture=juce::JSON::parse(R"({"epoch":"7","fader":{"channel":"9007199254740993","deviceEpoch":"8","graphRevision":"9","db":0,"meterValid":true,"peakL":0,"peakR":0,"pflAvailable":true,"pflSettled":true}})");
+        fixture.getDynamicObject()->setProperty("pads",juce::var(pads));
+        strip.receive(fixture);
+        check(strip.getWidth()==172&&strip.getHeight()==876,"approved SoundPad dimensions");
+        auto* first=dynamic_cast<juce::Button*>(strip.getChildComponent(0));
+        check(first&&first->getTitle()=="Pad 1"&&first->getBounds()==juce::Rectangle<int>(5,28,78,76),"approved two-column mechanical cap geometry");
+        juce::var last;
+        strip.dispatch=[&](const juce::var& q){last=q;};
+        click(*first);
+        check(last.getProperty("action",{}).toString()=="soundPadLoad"&&last.getProperty("pad",{})==juce::var(0),"empty cap loads bank sample without firing");
+        strip.changePage(1);check(first->getTitle()=="Pad 11","SoundPad two pages use the same controls");
+        click(*first);
+        check(last.getProperty("action",{}).toString()=="soundPadTrigger"&&last.getProperty("pad",{})==juce::var(10)&&
+              last.getProperty("epoch",{}).toString()=="7"&&last.getProperty("generation",{}).toString()=="60","occupied cap uses canonical prepared generation, not a router");
+        NativeFaderPanel* fader=nullptr;
+        for(auto* child:strip.getChildren())if(auto* f=dynamic_cast<NativeFaderPanel*>(child))fader=f;
+        check(fader&&fader->keyPressed(juce::KeyPress(juce::KeyPress::upKey)),"SoundPad fader keyboard uses native taper");
+        check(last.getProperty("action",{}).toString()=="soundPadFader"&&last.getProperty("channel",{}).toString()==bigId&&
+              last.getProperty("graphRevision",{}).toString()=="9","SoundPad fader preserves exact 64-bit ChannelId and current graph lease");
+        // Compare the actual level-deck pixels against a regular stereo
+        // channel at equal bounds, level and telemetry, not an approximation.
+        NativeFaderPanel regular(assets);
+        regular.setSize(171,359);
+        FaderProjection standard;
+        standard.channel=9007199254740993ULL;standard.meterEpoch=8;standard.meterWorkspace=9;
+        standard.stereo=true;standard.available=true;standard.db=0;standard.accent=juce::Colour(0xff50a7bb);
+        regular.setAccepted(standard);
+        check(fader->getBounds()==juce::Rectangle<int>(0,485,171,359),"SoundPad uses the full ordinary meter and fader deck");
+        const auto expect=regular.createComponentSnapshot(regular.getLocalBounds(),true,1.f);
+        const auto actual=fader->createComponentSnapshot(fader->getLocalBounds(),true,1.f);
+        bool equivalent=true;
+        for(int y=0;y<expect.getHeight()&&equivalent;++y)for(int x=0;x<expect.getWidth();++x)
+            if(expect.getPixelAt(x,y)!=actual.getPixelAt(x,y)){equivalent=false;break;}
+        check(equivalent,"SoundPad meter, scale, fader and display are pixel-identical to ordinary stereo channel");
+        strip.changePage(0);
+        if(evidencePath){
+            auto raster=strip.createComponentSnapshot(strip.getLocalBounds(),true,1.f);
+            check(raster.getPixelAt(25,65).getRed()>raster.getPixelAt(25,65).getGreen()+20&&
+                  raster.getPixelAt(101,224).getBlue()>raster.getPixelAt(101,224).getRed()+16,
+                  "differentiated translucent silicone faces in the real native painter");
+            auto file=juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(evidencePath)).getSiblingFile("native-soundpad-strip.png");
+            check(!file.exists()||file.deleteFile(),"stale SoundPad render");
+            juce::FileOutputStream stream(file);
+            check(stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(raster,stream),"SoundPad silicone strip raster");
+        }
+        strip.reset();last=juce::var{};click(*first);
+        check(last.isVoid(),"closed SoundPad has no stale playback commands");
+        juce::Component legacy;
+        NativeMixerHostSurface host(legacy,{});
+        host.setSize(1024,576);
+        // Verify logical visibility and transformed layout without requiring X11 window-manager atoms.
+        host.setVisible(true);host.showNative(true);
+        auto& dock=host.showSoundPad();
+        check(dock.isVisible()&&!legacy.isVisible(),"native SoundPad is visible without WebView");
+        auto& bank=host.nativeSurface().routingBank();
+        bank.acceptSnapshot(snapshot);
+        bank.setFold({true,true,true,ProcessingView::gain},false);
+        for(const auto& size:std::array<juce::Point<int>,6>{{{628,704},{768,704},{800,480},{1024,576},{1650,930},{1920,1032}}}){
+            host.setSize(size.x,size.y);
+            const auto plan=responsiveBankGeometry(size.x,true);
+            const auto dockBounds=dock.getBoundsInParent();
+            const NativeMixerStrip* main=nullptr;
+            for(auto* child:bank.getChildren())
+                if(auto* strip=dynamic_cast<NativeMixerStrip*>(child);strip&&(!main||strip->getX()>main->getX()))main=strip;
+            check(main&&dock.getParentComponent()==&bank&&host.nativeSurface().getWidth()==size.x,"dock shares the track viewport, ribbons and status use full width");
+            check(dockBounds.getY()==main->getY()&&dockBounds.getBottom()==main->getBottom()
+                  &&dock.getTransform().isIdentity(),"SoundPad header/footer align with MAIN without raster scaling");
+            if(plan.overlay)check(dockBounds.getRight()==main->getX(),"compact overlay preserves MAIN");
+            else check(dockBounds.getX()==main->getRight()&&dockBounds.getRight()==bank.getWidth()&&
+                       dockBounds.getWidth()==plan.dockWidth,"SoundPad occupies one aligned desktop channel cell");
+            const NativeFaderPanel *padFader=nullptr,*mainFader=nullptr;
+            for(auto* child:dock.getChildren())if(auto* panel=dynamic_cast<NativeFaderPanel*>(child))padFader=panel;
+            for(auto* child:main->getChildren())if(auto* panel=dynamic_cast<NativeFaderPanel*>(child))mainFader=panel;
+            check(padFader&&mainFader&&padFader->getY()==mainFader->getY()&&
+                  padFader->getHeight()==mainFader->getHeight(),"SoundPad shares the ordinary level deck row, even after folding/resizing");
+            const std::array<const char*,5> pagerNames{"Previous SoundPad page","Next SoundPad page",
+                "Stop all SoundPad samples","Detach SoundPad","Close SoundPad"};
+            juce::Rectangle<int> prior;
+            for(auto name:pagerNames){
+                auto items=dock.getChildren();
+                const auto item=std::find_if(items.begin(),items.end(),[name](auto* o){return o->getTitle()==name;});
+                check(item!=items.end(),"SoundPad pager action is present");
+                const auto b=(*item)->getBounds();
+                check(b.getX()>=prior.getRight()&&dock.getLocalBounds().contains(b),
+                      "SoundPad pager hit targets never overlap at real responsive widths");
+                if(juce::String(name)=="Close SoundPad")
+                    check(b.getWidth()==24&&b.getHeight()==24&&
+                         b.getY()-dock.getChildComponent(9)->getBottom()==2,
+                         "SoundPad grid fills to its 24 px shared Close and pager");
+                prior=b;
+            }
+        }
+        if(evidencePath){
+            auto image=host.createComponentSnapshot(host.getLocalBounds(),true,1.f);
+            auto file=juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(evidencePath)).getSiblingFile("native-mixer-docked-soundpad.png");
+            check(!file.exists()||file.deleteFile(),"stale docked SoundPad render");
+            juce::FileOutputStream stream(file);
+            check(stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(image,stream),"native docked SoundPad raster");
+        }
+        host.hideSoundPad();
+        check(!dock.isVisible()&&host.nativeSurface().getWidth()==host.getWidth(),"closing the dock restores the full mixer layout");
+        host.setVisible(false);
+
+    }
+    std::cout << "PASS: SoundPad dock, optical lip, aligned level deck and disjoint pager\n";
+}
 int runBankProbe(int argc,char** argv){
     juce::ScopedJuceInitialiser_GUI gui;
     const auto snapshot=juce::JSON::parse(R"JSON({"schemaVersion":6,"workspaceGeneration":"4","globalFxBypassed":false,"device":{"epoch":"91"},"graph":{"revision":"25","rosterRevision":"9","mainChannelId":"18446744073709551615","capabilities":{"callbackOwnsChannelIds":true,"supportedOps":["SET_FADER","SET_MUTE","SET_SOLO","SET_PAN","SET_INPUT_GAIN","SET_WIRE_GAIN","APPLY_WIRE_TRANSACTION","SET_SEND_ENABLED","LOAD_INSERT","MOVE_INSERT","REMOVE_INSERT"]},"channels":[{"id":"9007199254740993","name":"Host","role":"INPUT","processingFormat":"MONO","primaryOutId":"18446744073709551615","source":{"label":"Input 1"},"controls":{"faderDb":0,"pan":0,"mute":false,"solo":false,"inputGainDb":0},"fxRackBypassed":false,"inserts":[{"name":"Parametric EQ","id":"exact-test-lease","catalogId":"armix.eq","bypassed":false}]},{"id":"12","name":"Music","role":"INPUT","processingFormat":"STEREO","primaryOutId":"18446744073709551615","controls":{"faderDb":-6,"pan":0,"mute":false,"solo":false},"fxRackBypassed":false,"inserts":[]},{"id":"18446744073709551615","name":"Master","role":"MAIN","processingFormat":"STEREO","controls":{"faderDb":0,"pan":0,"mute":false,"solo":false},"fxRackBypassed":false,"inserts":[]}],"edges":[{"edgeId":"9223372036854775808","from":"9007199254740993","to":"12","gainLinear":1,"enabled":true,"sendEnabled":true,"tap":"POST_FADER","primaryOutput":false}]},"telemetry":{"channelMeterGraphRevision":"25","channelMeterRmsPeak":{"9007199254740993":{"peakL":0.5,"peakR":0.5}}}})JSON");
+    if(argc>2 && juce::String::fromUTF8(argv[1])=="--soundpad"){
+        probeNativeSoundPad(snapshot,argv[2]);
+        return 0;
+    }
     if(argc>2 && juce::String::fromUTF8(argv[1])=="--audio-io"){
         HardwareArtwork artwork;
         NativeAudioIoPanel panel;panel.setArtwork(&artwork);panel.setSize(744,740);panel.setVisible(true);
@@ -2476,107 +2620,7 @@ int runBankProbe(int argc,char** argv){
         panel.reset();
         check(dir.deleteRecursively(),"identity fixture cleanup");
     }
-    {
-        HardwareArtwork assets;
-        NativeSoundPadStrip strip(assets);
-        strip.setVisible(true);
-        constexpr auto bigId="9007199254740993";
-        juce::Array<juce::var> pads;
-        for(int id=0;id<20;++id){
-            auto* pad=new juce::DynamicObject;
-            pad->setProperty("id",id);pad->setProperty("label","Pad "+juce::String(id+1));
-            pad->setProperty("generation",juce::String(id+50));
-            pad->setProperty("ready",id==10);pad->setProperty("loaded",id==10);
-            pads.add(juce::var(pad));
-        }
-        auto fixture=juce::JSON::parse(R"({"epoch":"7","fader":{"channel":"9007199254740993","deviceEpoch":"8","graphRevision":"9","db":0,"meterValid":true,"peakL":0,"peakR":0,"pflAvailable":true,"pflSettled":true}})");
-        fixture.getDynamicObject()->setProperty("pads",juce::var(pads));
-        strip.receive(fixture);
-        check(strip.getWidth()==172&&strip.getHeight()==876,"approved SoundPad dimensions");
-        auto* first=dynamic_cast<juce::Button*>(strip.getChildComponent(0));
-        check(first&&first->getTitle()=="Pad 1"&&first->getBounds()==juce::Rectangle<int>(5,28,78,76),"approved two-column mechanical cap geometry");
-        juce::var last;
-        strip.dispatch=[&](const juce::var& q){last=q;};
-        click(*first);
-        check(last.getProperty("action",{}).toString()=="soundPadLoad"&&last.getProperty("pad",{})==juce::var(0),"empty cap loads bank sample without firing");
-        strip.changePage(1);check(first->getTitle()=="Pad 11","SoundPad two pages use the same controls");
-        click(*first);
-        check(last.getProperty("action",{}).toString()=="soundPadTrigger"&&last.getProperty("pad",{})==juce::var(10)&&
-              last.getProperty("epoch",{}).toString()=="7"&&last.getProperty("generation",{}).toString()=="60","occupied cap uses canonical prepared generation, not a router");
-        NativeFaderPanel* fader=nullptr;
-        for(auto* child:strip.getChildren())if(auto* f=dynamic_cast<NativeFaderPanel*>(child))fader=f;
-        check(fader&&fader->keyPressed(juce::KeyPress(juce::KeyPress::upKey)),"SoundPad fader keyboard uses native taper");
-        check(last.getProperty("action",{}).toString()=="soundPadFader"&&last.getProperty("channel",{}).toString()==bigId&&
-              last.getProperty("graphRevision",{}).toString()=="9","SoundPad fader preserves exact 64-bit ChannelId and current graph lease");
-        // Compare the actual level-deck pixels against a regular stereo
-        // channel at equal bounds, level and telemetry, not an approximation.
-        NativeFaderPanel regular(assets);
-        regular.setSize(171,359);
-        FaderProjection standard;
-        standard.channel=9007199254740993ULL;standard.meterEpoch=8;standard.meterWorkspace=9;
-        standard.stereo=true;standard.available=true;standard.db=0;standard.accent=juce::Colour(0xff50a7bb);
-        regular.setAccepted(standard);
-        check(fader->getBounds()==juce::Rectangle<int>(0,485,171,359),"SoundPad uses the full ordinary meter and fader deck");
-        const auto expect=regular.createComponentSnapshot(regular.getLocalBounds(),true,1.f);
-        const auto actual=fader->createComponentSnapshot(fader->getLocalBounds(),true,1.f);
-        bool equivalent=true;
-        for(int y=0;y<expect.getHeight()&&equivalent;++y)for(int x=0;x<expect.getWidth();++x)
-            if(expect.getPixelAt(x,y)!=actual.getPixelAt(x,y)){equivalent=false;break;}
-        check(equivalent,"SoundPad meter, scale, fader and display are pixel-identical to ordinary stereo channel");
-        strip.changePage(0);
-        if(argc>1){
-            auto raster=strip.createComponentSnapshot(strip.getLocalBounds(),true,1.f);
-            check(raster.getPixelAt(25,65).getRed()>raster.getPixelAt(25,65).getGreen()+20&&
-                  raster.getPixelAt(101,224).getBlue()>raster.getPixelAt(101,224).getRed()+16,
-                  "differentiated translucent silicone faces in the real native painter");
-            auto file=juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(argv[1])).getSiblingFile("native-soundpad-strip.png");
-            check(!file.exists()||file.deleteFile(),"stale SoundPad render");
-            juce::FileOutputStream stream(file);
-            check(stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(raster,stream),"SoundPad silicone strip raster");
-        }
-        strip.reset();last=juce::var{};click(*first);
-        check(last.isVoid(),"closed SoundPad has no stale playback commands");
-        juce::Component legacy;
-        NativeMixerHostSurface host(legacy,{});
-        host.setSize(1024,576);
-        // Verify logical visibility and transformed layout without requiring X11 window-manager atoms.
-        host.setVisible(true);host.showNative(true);
-        auto& dock=host.showSoundPad();
-        check(dock.isVisible()&&!legacy.isVisible(),"native SoundPad is visible without WebView");
-        auto& bank=host.nativeSurface().routingBank();
-        bank.acceptSnapshot(snapshot);
-        bank.setFold({true,true,true,ProcessingView::gain},false);
-        for(const auto& size:std::array<juce::Point<int>,6>{{{628,704},{768,704},{800,480},{1024,576},{1650,930},{1920,1032}}}){
-            host.setSize(size.x,size.y);
-            const auto plan=responsiveBankGeometry(size.x,true);
-            const auto dockBounds=dock.getBoundsInParent();
-            const NativeMixerStrip* main=nullptr;
-            for(auto* child:bank.getChildren())
-                if(auto* strip=dynamic_cast<NativeMixerStrip*>(child);strip&&(!main||strip->getX()>main->getX()))main=strip;
-            check(main&&dock.getParentComponent()==&bank&&host.nativeSurface().getWidth()==size.x,"dock shares the track viewport, ribbons and status use full width");
-            check(dockBounds.getY()==main->getY()&&dockBounds.getBottom()==main->getBottom()
-                  &&dock.getTransform().isIdentity(),"SoundPad header/footer align with MAIN without raster scaling");
-            if(plan.overlay)check(dockBounds.getRight()==main->getX(),"compact overlay preserves MAIN");
-            else check(dockBounds.getX()==main->getRight()&&dockBounds.getRight()==bank.getWidth()&&
-                       dockBounds.getWidth()==plan.dockWidth,"SoundPad occupies one aligned desktop channel cell");
-            const NativeFaderPanel *padFader=nullptr,*mainFader=nullptr;
-            for(auto* child:dock.getChildren())if(auto* panel=dynamic_cast<NativeFaderPanel*>(child))padFader=panel;
-            for(auto* child:main->getChildren())if(auto* panel=dynamic_cast<NativeFaderPanel*>(child))mainFader=panel;
-            check(padFader&&mainFader&&padFader->getY()==mainFader->getY()&&
-                  padFader->getHeight()==mainFader->getHeight(),"SoundPad shares the ordinary level deck row, even after folding/resizing");
-        }
-        if(argc>1){
-            auto image=host.createComponentSnapshot(host.getLocalBounds(),true,1.f);
-            auto file=juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(argv[1])).getSiblingFile("native-mixer-docked-soundpad.png");
-            check(!file.exists()||file.deleteFile(),"stale docked SoundPad render");
-            juce::FileOutputStream stream(file);
-            check(stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(image,stream),"native docked SoundPad raster");
-        }
-        host.hideSoundPad();
-        check(!dock.isVisible()&&host.nativeSurface().getWidth()==host.getWidth(),"closing the dock restores the full mixer layout");
-        host.setVisible(false);
-
-    }
+    probeNativeSoundPad(snapshot,argc>1?argv[1]:nullptr);
     // Ten-channel fixture for offscreen workload and geometry; NOT field PCM.
     auto full=juce::JSON::parse(juce::JSON::toString(snapshot,false));
     auto rows=full.getProperty("graph",{}).getProperty("channels",{});

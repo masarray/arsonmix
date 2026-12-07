@@ -39,6 +39,7 @@ elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
 endif()
 
 add_test(NAME NativeMixerBankCanonicalProjection COMMAND ARMixNativeMixerHardwareProbe --bank "${CMAKE_CURRENT_BINARY_DIR}/native-mixer-bank.png")
+add_test(NAME NativeMixerSoundPadDock COMMAND ARMixNativeMixerHardwareProbe --bank --soundpad "${CMAKE_CURRENT_BINARY_DIR}/native-dock.png")
 add_test(NAME NativeMixerCompactRibbon COMMAND ARMixNativeMixerHardwareProbe --bank --compact-ribbon "${CMAKE_CURRENT_BINARY_DIR}")
 add_test(NAME NativeMixerCompactHost COMMAND ARMixNativeMixerHardwareProbe --bank --compact-host "${CMAKE_CURRENT_BINARY_DIR}")
 add_test(NAME NativeMixerAudioIoMeasuredLayout COMMAND ARMixNativeMixerHardwareProbe --bank --audio-io "${CMAKE_CURRENT_BINARY_DIR}")

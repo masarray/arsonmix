@@ -89,6 +89,15 @@ public:
             stain.addColour(.2,juce::Colour(0xcf222528));stain.addColour(.9,juce::Colour(0xcd24272a));
             g.setGradientFill(stain);g.fillRect(pocket);
             rackEdges(g,pocket,0xff17191b,0xff17191b,0xff17191b,0xff4c5053);
+            // Figma WIRE tray 217:9601 / contact penumbra 225:7245.
+            // A short optical lip and inset seat are independent of cable painting.
+            const auto contact=pocket.withHeight(std::min(11,pocket.getHeight())).toFloat();
+            juce::ColourGradient penumbra(juce::Colour(0x45000000),contact.getTopLeft(),
+                                          juce::Colour(0x00000000),contact.getBottomLeft(),false);
+            penumbra.addColour(.23,juce::Colour(0x47000000));
+            penumbra.addColour(.52,juce::Colour(0x2b000000));
+            penumbra.addColour(.8,juce::Colour(0x0f000000));
+            g.setGradientFill(penumbra);g.fillRect(contact);
             auto shadow=pocket.removeFromTop(std::min(5,pocket.getHeight())).toFloat();
             g.setGradientFill(juce::ColourGradient(juce::Colour(0xbf060708),shadow.getTopLeft(),
                  juce::Colour(0x00060708),shadow.getBottomLeft(),false));g.fillRect(shadow);

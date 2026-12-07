@@ -160,15 +160,19 @@ public:
     void resized()override{
         if(inBank){
             const auto w=getWidth();
-            const int capWidth=std::max(0,std::min(78,(w-14)/2));
-            const int gridX=(w-(2*capWidth+4))/2;
-            const int available=std::max(0,keysY-28-21);
-            const int cellHeight=std::min(76,std::max(0,(available-16)/5));
-            for(int i=0;i<10;++i)
-                caps[std::size_t(i)].setBounds(gridX+(i%2)*(capWidth+4),28+(cellHeight+4)*(i/2),capWidth,cellHeight);
-            const int y=keysY-18;
-            prev.setBounds(4,y,15,15);next.setBounds(62,y,15,15);
-            stop.setBounds(w-71,y,15,15);move.setBounds(w-43,y,15,15);close.setBounds(w-21,y,15,15);
+            // Same authored two-column × five-row CSS grid: distribute every
+            // extra body pixel among the rows, not between pad 10 and the pager.
+            const int gridWidth=std::max(0,w-12-4);
+            const int gridTop=28;
+            const int pagerTop=keysY-24;
+            const int gridHeight=std::max(0,pagerTop-gridTop-2-16);
+            for(int i=0;i<10;++i){
+                const int col=i%2,row=i/2;
+                const int x1=gridWidth*col/2,x2=gridWidth*(col+1)/2;
+                const int y1=gridHeight*row/5,y2=gridHeight*(row+1)/5;
+                caps[std::size_t(i)].setBounds(5+x1+4*col,gridTop+y1+4*row,x2-x1,y2-y1);
+            }
+            layoutPager(pagerTop);
             auto r=juce::Rectangle<int>(0,keysY,w,levelY-keysY).reduced(5,5);
             const auto part=(r.getWidth()-8)/3;
             mute.setBounds(r.removeFromLeft(part));r.removeFromLeft(4);
@@ -177,8 +181,7 @@ public:
             return;
         }
         for(int i=0;i<10;++i)caps[std::size_t(i)].setBounds(i%2?87:5,28+80*(i/2),78,76);
-        prev.setBounds(4,427,15,15);next.setBounds(64,427,15,15);stop.setBounds(93,427,15,15);move.setBounds(122,427,15,15);
-        close.setBounds(151,427,15,15);
+        layoutPager(422);
         mute.setBounds(5,450,50,29);solo.setBounds(59,450,50,29);pfl.setBounds(113,450,50,29);
         level.setBounds(0,levelTop,width-1,levelHeight);
     }
@@ -194,7 +197,20 @@ public:
         g.drawText(juce::String(page+1)+" / 2",pageLabelBounds(),juce::Justification::centred);
     }
 private:
-    juce::Rectangle<int> pageLabelBounds()const{return {22,inBank?keysY-18:427,35,15};}
+    void layoutPager(int top){
+        const int extra=std::max(0,getWidth()-108);
+        const int gap=extra/5;
+        const int x=4,y=top+4;
+        prev.setBounds(x,y,15,15);
+        const int textX=prev.getRight()+gap;
+        pageText={textX,y,20,15};
+        next.setBounds(pageText.getRight()+gap,y,15,15);
+        stop.setBounds(next.getRight()+gap,y,15,15);
+        move.setBounds(stop.getRight()+gap,y,15,15);
+        close.setBounds(getWidth()-24,top,24,24);
+    }
+    juce::Rectangle<int> pageLabelBounds()const{return pageText;}
+    juce::Rectangle<int> pageText;
     bool inBank=false;
     int keysY=445,levelY=levelTop,footerY=height-footerHeight;
     const HardwareArtwork& artwork;

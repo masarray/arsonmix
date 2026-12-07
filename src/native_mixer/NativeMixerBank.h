@@ -595,7 +595,7 @@ private:
     }
     void paintWireTray(juce::Graphics& g)const{
         const auto rowBounds=row(Row::wire).withTrimmedRight(1);
-        const auto tray=rowBounds.withHeight(std::min(37,rowBounds.getHeight())).toFloat();
+        const auto tray=rowBounds.withHeight(std::min(36,rowBounds.getHeight())).toFloat();
         if(tray.isEmpty())return;
         if(fold.wire)art.drawWireMount(g,rowBounds,tray.getSmallestIntegerContainer());
         const auto drawLabel=[&g](juce::Point<float> p,const char* text){
@@ -1156,7 +1156,12 @@ public:
         if(requestedPad!=soundPad){
             if(soundPad)removeChildComponent(soundPad);
             soundPad=requestedPad;
-            if(soundPad)addChildComponent(*soundPad);
+            if(soundPad){
+                // The dock must cover cable art in the compact overlay. This
+                // is component-local ordering, not desktop always-on-top.
+                addChildComponent(*soundPad);
+                soundPad->setAlwaysOnTop(true);
+            }
         }
         viewportHeight = height;
         viewportBankCapacity=requestedCapacity;
@@ -2226,7 +2231,6 @@ private:
             const int w=soundPadReserve>0?soundPadReserve:
                 std::min(NativeSoundPadStrip::width,end-boundary(capacity()-1));
             soundPad->placeInBank({end-w,commandHeight,w,int(std::ceil(l.extent()))},l);
-            soundPad->toFront(false);
         }
         const auto placeRail = [&](SectionRailButton& button, Row row, bool expanded) {
             const auto top = int(std::round(l.top(row)));
