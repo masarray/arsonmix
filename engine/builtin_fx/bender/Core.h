@@ -265,11 +265,11 @@ class Core final {
         fft(false);
         const float sourceHz=rate_/period;
         const int sourceMax=std::min(N/2-1,int(.46f*period));
-        float peak=1e-9f;for(int k=1;k<=sourceMax;++k){const float magnitude=std::abs(spectrum_[k]);logMagnitude_[k]=magnitude;peak=std::max(peak,magnitude);}
+        float peak=1e-9f;for(int k=1;k<=sourceMax;++k)peak=std::max(peak,std::abs(spectrum_[k]));
         // Log-envelope smoothing across nearby harmonics; no post-EQ or source PCM overlay.
         const int width=std::clamp(int(280.f/sourceHz),1,4);
         const float floor=std::log(peak*.001f);
-        for(int k=1;k<=sourceMax;++k)logMagnitude_[k]=std::log(std::max(logMagnitude_[k],peak*.001f));
+        for(int k=1;k<=sourceMax;++k)logMagnitude_[k]=std::log(std::max(std::abs(spectrum_[k]),peak*.001f));
         for(int k=1;k<N/2;++k){float sum=0,weight=0;
             for(int j=std::max(1,k-width);j<=std::min(sourceMax,k+width);++j){float w=float(width+1-std::abs(j-k));sum+=w*logMagnitude_[j];weight+=w;}
             envelope_[k]=weight>0?sum/weight:floor;
@@ -278,15 +278,10 @@ class Core final {
         const float mapping=targetHz/(sourceHz*formantRatio_);
         spectrum_[0]=spectrum_[N/2]=C{};
         for(int k=1;k<N/2;++k){
-            // Discarded harmonics never contribute to the IFFT. Keep the
-            // original complex multiply-by-zero (including signed zeros).
-            if(k<=sourceMax){
-                const float mapped=k*mapping;
-                const float taper=std::clamp((.47f*rate_-k*targetHz)/std::max(targetHz,.04f*rate_),0.f,1.f);
-                const float gain=std::exp(std::clamp(env(mapped)-env(float(k)),-6.9f,6.9f));
-                spectrum_[k]*=taper*gain;
-            }else spectrum_[k]*=0.f;
-            spectrum_[N-k]=std::conj(spectrum_[k]);
+            const float mapped=k*mapping;
+            const float taper=std::clamp((.47f*rate_-k*targetHz)/std::max(targetHz,.04f*rate_),0.f,1.f);
+            const float gain=std::exp(std::clamp(env(mapped)-env(float(k)),-6.9f,6.9f));
+            spectrum_[k]*=(k<=sourceMax?taper*gain:0.f);spectrum_[N-k]=std::conj(spectrum_[k]);
         }
         fft(true);
         // Collapse the in-flight interpolation before replacing the next cycle.
@@ -363,12 +358,7 @@ public:
     }
     bool setParameters(const Parameters& p) noexcept {
         if(!ready_||!p.valid())return false;
-        // Control quantum may change only mix or one modulation destination.
-        // Recompute each expensive target only when its own input changes.
-        if(seen_==0||p.pitch!=params_.pitch)pitchTarget_=std::exp2(p.pitch/12);
-        if(seen_==0||p.formant!=params_.formant)formantTarget_=std::exp2(p.formant/12);
-        if(seen_==0||p.flattenNote!=params_.flattenNote)flatHz_=440*std::exp2((p.flattenNote-69)/12.f);
-        params_=p;
+        params_=p;pitchTarget_=std::exp2(p.pitch/12);formantTarget_=std::exp2(p.formant/12);flatHz_=440*std::exp2((p.flattenNote-69)/12.f);
         if(seen_==0){sourceBlend_=(!p.flatten&&p.pitch==0)?std::clamp((12.f-std::abs(p.formant))/5.f,0.f,1.f):0.f;pitchRatio_=pitchTarget_;formantRatio_=formantTarget_;mix_=p.mix;transform_=(p.pitch!=0||p.formant!=0||p.flatten)?1:0;}
         return true;
     }

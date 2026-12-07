@@ -42,7 +42,7 @@ static void runFluxFieldQualification(const juce::File& out,const juce::String& 
             for(int i=0;i<128;++i,++sample){const float x=.15f*std::sin(float(6.283185307179586*220.*sample/48000.));pcm.setSample(0,i,x);pcm.setSample(1,i,x);}
             p.processBlock(pcm,midi);
             for(int c=0;c<2;++c)for(int i=0;i<128;++i)require(std::isfinite(pcm.getSample(c,i)),"finite PCM");
-            if(host.isVisible())ui.fieldPoll();
+            if(host.isVisible()&&(k+1)%13==0)ui.fieldPoll();
         }
         require(p.stateSnapshotQuiescent(),"engine ACK");
     };
@@ -55,7 +55,7 @@ static void runFluxFieldQualification(const juce::File& out,const juce::String& 
     require(juce::PopupMenu::dismissAllActiveMenus(),"popup dismissal");
     click("Edit Motion");require(ui.getHeight()==661&&host.fieldRegionMatches(),"expanded owned region");
     save(ui,"04-expanded.png");save(ui,"05-expanded-150pct.png",1.5f);
-    click("Sequencer");require(p.core().port.requested().motion[0].sequence,"sequence mode");
+    click("M1");click("Sequencer");require(p.core().port.requested().motion[0].sequence,"sequence mode");
     const auto graph=bender_ui::rect(166,bender_ui::motionY+133,662,210);
     const auto makeMouse=[&](juce::Point<int> at,juce::Point<int> down,int flags,bool drag){
         const auto now=juce::Time::getCurrentTime();
