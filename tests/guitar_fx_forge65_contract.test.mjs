@@ -51,7 +51,9 @@ test("signal path focus uses bounded Figma optical layers independently from DSP
  assert(a.includes("opticalWell(g,{x+6,y,172,136},intensity,false)"));
  assert(a.includes("opticalWell(g,{x+20,y+138,144,10},intensity,true)"));
  assert(a.includes("x+20,y+143,144,1.5f"));
- assert(e.includes("chainSelection(g,{x,666,184,148},selected,focusButtons_[i].isOver(),focusButtons_[i].isDown())"));
- assert(e.includes("focusButtons_[i].onStateChange=[this,i]{repaint(scaled({78.f+210.f*float(i),666,184,148}));}"));
+ assert(e.includes("chainSelection(g,{x,666,184,148},opticalPaint_[i])"));
+ assert(e.includes("focusButtons_[i].onStateChange=[this]{updateOpticalTargets();}"));
  assert(e.includes("accepted_.blocks[i].enabled?\"ON\":\"OFF\""));
 });
+
+import "./guitar_fx_forge66_motion.test.mjs";

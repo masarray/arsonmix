@@ -3,6 +3,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <array>
 #include <cmath>
+#include "GuitarRigForge66Motion.h"
 #if defined(ARMIX_GFX_EMBED_PNG_SKINS)
 #include "BinaryData.h"
 #endif
@@ -122,8 +123,7 @@ inline void opticalWell(juce::Graphics& g,Rect b,float strength,bool rail){
     else{light.addColour(.43,tint(0xffa17942,.14f));light.addColour(.76,tint(0xff795733,.045f));}
     g.setGradientFill(light);g.fillRect(Rect{0,0,1,1});
 }
-inline void chainSelection(juce::Graphics& g,Rect tile,bool selected,bool hover,bool down){
-    const float intensity=selected?(down?.80f:1.f):(down?.56f:hover?.38f:0.f);
+inline void chainSelection(juce::Graphics& g,Rect tile,float intensity){
     if(intensity<=0.f||!g.clipRegionIntersects(tile.getSmallestIntegerContainer()))return;
     const float x=tile.getX(),y=tile.getY();
     opticalWell(g,{x+6,y,172,136},intensity,false);
@@ -133,6 +133,22 @@ inline void chainSelection(juce::Graphics& g,Rect tile,bool selected,bool hover,
     rail.addColour(.23,gold.withAlpha(.65f*intensity));rail.addColour(.5,shine.withAlpha(intensity));
     rail.addColour(.77,gold.withAlpha(.65f*intensity));
     g.setGradientFill(rail);g.fillRoundedRectangle({x+20,y+143,144,1.5f},.75f);
+}
+// Endpoint illumination is a real input/output peak readback, not a claim
+// about intermediate module activity or cable routing.
+inline void signalEndpoint(juce::Graphics& g,Rect b,int segments,bool input){
+    if(segments<=0||!g.clipRegionIntersects(b.getSmallestIntegerContainer()))return;
+    const float level=float(segments)/16.f;
+    const auto c=juce::Colour(0xfff0d09a);
+    const float start=input?b.getX():b.getRight(),end=input?b.getRight():b.getX();
+    juce::ColourGradient grad(c.withAlpha(.25f+.55f*level),start,b.getCentreY(),
+                              c.withAlpha(0.f),end,b.getCentreY(),false);
+    g.setGradientFill(grad);g.fillRoundedRectangle(b,1.f);
+}
+inline void rotaryInteraction(juce::Graphics& g,Rect b,bool hover,bool down,bool focused){
+    if(!hover&&!down&&!focused)return;
+    g.setColour(juce::Colour(0xffffe4b0).withAlpha(down?.65f:hover?.30f:.38f));
+    g.drawEllipse(b.reduced(1.f),down?1.2f:.85f);
 }
 struct ChainHitLook final : juce::LookAndFeel_V4 {
     void drawButtonBackground(juce::Graphics& g,juce::Button& b,const juce::Colour&,bool,bool) override {
