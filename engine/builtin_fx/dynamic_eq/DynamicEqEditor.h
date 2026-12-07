@@ -120,9 +120,9 @@ private:
                 if(rect(207,381,68,24).contains(p))model_.toggleBand();
                 else if(rect(531,381,77,23).contains(p))model_.toggleDynamics();
                 else if(rect(207,412,90,27).contains(p))shapeMenu();
-                else if(rect(674,417,57,34).contains(p))model_.toggleDetails();
+                else if(detailsButtonBounds().contains(p))model_.toggleDetails();
                 else if(rect(610,380,50,24).contains(p))model_.calibrate();
-                else if(rect(254,447,52,22).contains(p))model_.toggleSolo();
+                else if(soloButtonBounds().contains(p))model_.toggleSolo();
                 return;
             }
         }
@@ -229,7 +229,7 @@ private:
         lens1,lens2,lens3,lens4,lens5,lens6,meterIdle,legendPre,legendPost,legendLive,recess,
         rotaryTrack,rotaryPointer,buttonIdle,buttonHover,buttonPressed,buttonActive,buttonBypassed,buttonDisabled,
         selectorIdle,selectorHover,selectorOpen,selectorDisabled,bandIdle,bandBypassed,bandSolo,bandKeyboard,
-        powerGlyph,chevron,tooltipSurface,reductionTrack,reductionFill,focusOutline,menuRowHover,menuRowSelected,metalIdle,metalHover,metalActive,metalPressed,metalDisabled,headphones,quickIdle,quickActive,count};
+        powerGlyph,chevron,tooltipSurface,reductionTrack,reductionFill,focusOutline,menuRowHover,menuRowSelected,metalIdle,metalHover,metalActive,metalPressed,metalDisabled,headphones,quickIdle,quickActive,presetChassis,detectorChassis,count};
     static constexpr const char* resources_[]={
         "ambient_svg","v41_graph_grid_exact_svg","header_png","footer_png","shell_png","selector_svg","v41_bell_glyph_exact_svg","detail_svg","advanced_png",
         "rotary_cap_png","band_on_svg","band_off_svg","dyn_on_svg","dyn_off_svg","dyn_paused_svg","quick_svg",
@@ -238,7 +238,8 @@ private:
         "v41_rotary_track_svg","v41_rotary_pointer_svg","v41_button_idle_svg","v41_button_hover_svg","v41_button_pressed_svg","v41_button_active_svg","v41_button_bypassed_svg","v41_button_disabled_svg",
         "v41_selector_idle_svg","v41_selector_hover_svg","v41_selector_open_svg","v41_selector_disabled_svg","v41_band_idle_svg","v41_band_bypassed_svg","v41_band_solo_svg","v41_band_keyboard_svg",
         "v41_power_glyph_exact_svg","v41_details_chevron_exact_svg","v41_tooltip_surface_svg","v41_reduction_track_svg","v41_reduction_fill_svg","v41_focus_outline_svg","v41_menu_row_hover_svg","v41_menu_row_selected_svg",
-        "v44_metal_idle_svg","v44_metal_hover_svg","v44_metal_active_svg","v44_metal_pressed_svg","v44_metal_disabled_svg","v44_headphones_svg","v44_quick_idle_svg","v44_quick_active_svg"};
+        "v44_metal_idle_svg","v44_metal_hover_svg","v44_metal_active_svg","v44_metal_pressed_svg","v44_metal_disabled_svg","v44_headphones_svg","v44_quick_idle_svg","v44_quick_active_svg",
+        "v45_preset_chassis_svg","v45_detector_chassis_svg"};
     static_assert(std::size(resources_)==std::size_t(Art::count));
     static constexpr std::array<Param,7> params_{Param::frequency,Param::gain,Param::q,Param::range,Param::threshold,Param::attack,Param::release};
     static constexpr std::array<const char*,7> names_{"FREQ","GAIN","Q","RANGE","THR","ATT","REL"};
@@ -246,6 +247,9 @@ private:
     static constexpr const char* shapeNames_[]={"Bell","Low Shelf","High Shelf","High Pass","Low Pass","Notch"};
     static R rect(float x,float y,float w,float h) noexcept {return {x,y,w,h};}
     static R plot() noexcept {return rect(49,63,828,420);}
+    // Figma V4.5 inspector geometry: one owner for drawing, hover and hit-testing.
+    static R detailsButtonBounds() noexcept {return rect(681,419,48,26);}
+    static R soloButtonBounds() noexcept {return rect(707,449,22,22);}
     static juce::Colour col(std::uint32_t v){return juce::Colour(v);}
     static juce::Colour ink(){return col(0xffd8e5ed);}
     static juce::Colour muted(){return col(0xff8fa5b5);}
@@ -322,7 +326,7 @@ private:
             }
             if(model_.details()&&rect(643,289,88,27).contains(p))return 201;
             int k=202;
-            for(auto b:{rect(207,381,68,24),rect(531,381,77,23),rect(207,412,90,27),rect(677,419,52,30),rect(610,380,50,24),rect(254,447,52,22)}){
+            for(auto b:{rect(207,381,68,24),rect(531,381,77,23),rect(207,412,90,27),detailsButtonBounds(),rect(610,380,50,24),soloButtonBounds()}){
                 if(b.contains(p))return k;++k;
             }
         }
@@ -399,6 +403,8 @@ private:
         advancedDepth_=depthCache(images_[std::size_t(Art::advanced)],48,32,16,.66f);
         keyDepth_=depthCache(images_[std::size_t(Art::metalIdle)],16,8,4,.55f);
         quickDepth_=depthCache(images_[std::size_t(Art::quickIdle)],16,8,4,.55f);
+        presetDepth_=depthCache(images_[std::size_t(Art::presetChassis)],24,16,8,.65f);
+        detectorDepth_=depthCache(images_[std::size_t(Art::detectorChassis)],24,16,8,.65f);
     }
     static void shadowArt(juce::Graphics& g,const juce::Image& im,R b,int padding,float opacity=1.f){
         if(im.isNull()||opacity<=0.f)return;
@@ -713,10 +719,7 @@ private:
         label(g,shapeNames_[std::size_t(b.shape)],rect(240,414,49,22),10.f);
         {juce::Graphics::ScopedSaveState save(g);g.addTransform(juce::AffineTransform::rotation(juce::MathConstants<float>::pi,289.f,425.5f));art(g,Art::chevron,rect(285,422.5f,8,6));}
         label(g,"Stereo",rect(204,446,45,21),10.5f,muted());
-        const auto soloButton=rect(254,447,52,22);
-        buttonSurface(g,soloButton,model_.monitor().solo==int(i));
-        art(g,Art::headphones,rect(259,451,14,14));
-        label(g,"Solo",rect(274,447,30,22),10.5f,model_.monitor().solo==int(i)?accent():ink());
+
         for(int k=0;k<5;++k)drawKnob(g,k);
         commandFeedback(g,rect(610,380,50,24),b.enabled&&b.dynamicsEnabled);
         label(g,rect(610,380,50,24).contains(hover_)?"Auto":"Manual",rect(611,380,49,24),10.f,muted());
@@ -725,9 +728,12 @@ private:
         art(g,Art::reductionTrack,rect(677,401,50,4));
         const float amount=50.f*float(std::min(1.,std::abs(reduction)/std::max(.1,std::abs(b.range))));
         if(amount>0.f){juce::Graphics::ScopedSaveState save(g);g.reduceClipRegion(rect(677,401,amount,4).getSmallestIntegerContainer());art(g,Art::reductionFill,rect(677,401,50,4));}
-        buttonSurface(g,rect(677,419,52,30),model_.details());
-        label(g,"Details",rect(681,420,36,28),9.5f,ink());
-        {juce::Graphics::ScopedSaveState save(g);if(!model_.details())g.addTransform(juce::AffineTransform::rotation(juce::MathConstants<float>::pi,723.f,434.f));art(g,Art::chevron,rect(719,431,8,6));}
+        buttonSurface(g,detailsButtonBounds(),model_.details());
+        label(g,"Details",rect(683,420,33,24),9.5f,ink());
+        {juce::Graphics::ScopedSaveState save(g);if(!model_.details())g.addTransform(juce::AffineTransform::rotation(juce::MathConstants<float>::pi,722.f,432.f));art(g,Art::chevron,rect(718,429,8,6));}
+        const auto soloButton=soloButtonBounds();
+        buttonSurface(g,soloButton,model_.monitor().solo==int(i));
+        art(g,Art::headphones,rect(soloButton.getX()+3,soloButton.getY()+3,16,16));
         if(!b.enabled){g.setColour(col(0xff080e15).withAlpha(.54f));g.fillRoundedRectangle(rect(186,361,554,114),12.f);drawBandPower(g,false);}
     }
     void drawAdvanced(juce::Graphics& g){
@@ -821,12 +827,12 @@ private:
     static R presetRow(int row) noexcept {return rect(449,49+24.f*row,128,24);}
     static int presetRowAt(P p) noexcept {for(int i=0;i<4;++i)if(presetRow(i).contains(p))return i;return -1;}
     void drawPresetMenu(juce::Graphics& g){
-        const auto b=presetBounds();drawMenuShell(g,b);
+        const auto b=presetBounds();drawMenuShell(g,b,Art::presetChassis,presetDepth_);
         const int current=currentPreset();
         for(int i=0;i<4;++i){
             const auto row=presetRow(i);
             drawMenuKey(g,row,i==current,i==presetFocus_);
-            label(g,presetNames_[std::size_t(i)],row.withTrimmedLeft(8).withTrimmedRight(6),11.f,i==current?accent():ink(),juce::Justification::centredLeft);
+            label(g,presetNames_[std::size_t(i)],row.withTrimmedLeft(8).withTrimmedRight(6),11.f,i==current?col(0xffa9e3dc):ink(),juce::Justification::centredLeft);
         }
     }
     void drawFooter(juce::Graphics& g){
@@ -865,23 +871,27 @@ private:
         if(row>=0&&row<2&&model_.selected()==detectorSlot_&&selectedBand().present)
             model_.detector(row==0?Detector::internal:Detector::external);
     }
-    void drawMenuShell(juce::Graphics& g,R b){
-        // Cached key alpha shadow reused for the compact metal popup surface.
-        shadowArt(g,keyDepth_,b,16);
-        g.setColour(col(0xff2f383e));g.fillRoundedRectangle(b,5.f);
-        g.setColour(col(0xff636e73).withAlpha(.8f));g.drawRoundedRectangle(b.reduced(.5f),5.f,1.f);
+    // Figma V4.5: one machined chassis and one shadow per menu. Rows
+    // are flush overlays; no per-row bevel, gradient, border or shadow.
+    void drawMenuShell(juce::Graphics& g,R b,Art chassis,const juce::Image& depth){
+        shadowArt(g,depth,b,24);
+        art(g,chassis,b);
     }
-    void drawMenuKey(juce::Graphics& g,R row,bool selected,bool focused){
-        shadowArt(g,keyDepth_,row,16);
-        art(g,selected?Art::metalActive:focused?Art::metalHover:Art::metalIdle,row);
+    static void drawMenuKey(juce::Graphics& g,R row,bool selected,bool focused){
+        if(selected){
+            g.setColour(col(0xff47666a).withAlpha(.73f));g.fillRect(row);
+            g.setColour(col(0xff78d4c8));g.fillRect(rect(row.getX(),row.getY()+3,2,18));
+        }else if(focused){
+            g.setColour(col(0xff69777c).withAlpha(.24f));g.fillRect(row);
+        }
     }
     void drawDetectorMenu(juce::Graphics& g){
         if(model_.selected()!=detectorSlot_||!model_.details())return;
-        drawMenuShell(g,detectorBounds());
+        drawMenuShell(g,detectorBounds(),Art::detectorChassis,detectorDepth_);
         const int current=selectedBand().detector==Detector::external?1:0;
         for(int i=0;i<2;++i){
             const auto row=detectorRow(i);drawMenuKey(g,row,i==current,i==detectorFocus_);
-            label(g,i==0?"Internal":"External",row,10.5f,i==current?accent():ink());
+            label(g,i==0?"Internal":"External",row.withTrimmedLeft(8).withTrimmedRight(6),10.5f,i==current?col(0xffa9e3dc):ink(),juce::Justification::centredLeft);
         }
     }
     void bandMenu(){
@@ -967,7 +977,7 @@ private:
     SpectrumComputer computer_;SpectrumFrame frame_{};Spectrum spectrum_{};
     SpectrumDisplay displaySpectrum_{};double lastSpectrumMs_=0.;
     std::array<juce::Image,std::size_t(Art::count)> images_{};
-    juce::Image base_,shellDepth_,advancedDepth_,keyDepth_,quickDepth_;
+    juce::Image base_,shellDepth_,advancedDepth_,keyDepth_,quickDepth_,presetDepth_,detectorDepth_;
     juce::Path combined_,staticCurve_,pre_,post_;
     std::array<juce::Path,bandCount> bandPaths_{},rangePaths_{};
     std::array<armix::ui::meter::LaneState,2> meterState_{};
