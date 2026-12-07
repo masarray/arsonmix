@@ -3107,8 +3107,20 @@
   let logicalIoPort="",logicalIoChannel="";
   let logicalOutPort="",logicalOutChannel="",logicalOutEditorOpen=false;
   let ioDefaultsPending=null,ioDefaultsSerial=0;
-  const matrixBusy=(ignoreExternal=false)=>Boolean(ioDefaultsPending||logicalIoPending||busOutputPending||monitorTimingPending||deviceBusy()||activeNativeSource||pendingNativeSources.size||
-    nativeUiSourcePending||pendingSourceQueue.size||(!ignoreExternal&&pendingExternal.size));
+  // Input rows share the strip's bounded per-channel queue. Only source
+  // work is exempted; other device/routing mutations remain exclusive.
+  const matrixBusy=(ignoreExternal=false,allowSourceQueue=false)=>Boolean(
+    ioDefaultsPending||logicalIoPending||busOutputPending||monitorTimingPending||deviceBusy()||
+    (!allowSourceQueue&&(activeNativeSource||pendingNativeSources.size||nativeUiSourcePending||pendingSourceQueue.size))||
+    (!ignoreExternal&&pendingExternal.size));
+  function matrixSourceWork(authority,id){
+    if(authority==="CHANNEL_ID")return {queued:pendingNativeSources.get(id),active:activeNativeSource?.id===id?activeNativeSource:null};
+    if(authority==="M4"){
+      const channel=Number(id.slice(3));
+      return {queued:pendingSourceQueue.get(channel),active:nativeUiSourcePending?.channel===channel?nativeUiSourcePending:null};
+    }
+    return {queued:null,active:null};
+  }
   function matrixReady(snapshot){
     return deviceVM.setupRoutingReady(deviceInventory,deviceChoice,deviceState)&&
       deviceVM.setupPinsApplied(deviceInventory,deviceChoice)&&
@@ -3119,7 +3131,7 @@
     const view=deviceVM.patchMatrix(hardware,side);
     const row=view.rows.find(x=>x.id===id&&x.editable);
     const external=side==="output"&&row&&!row.bus;
-    if(!row||!view.live||!deviceReady()||!matrixReady(hardware)||matrixBusy(external)||
+    if(!row||!view.live||!deviceReady()||!matrixReady(hardware)||matrixBusy(external,side==="input")||
        (external&&pendingExternal.has(id))||namedPatchPending||
        !lease||lease.config!==hardware.hardwareConfiguration||
        lease.epoch!==hardware.device.epoch||
@@ -3134,18 +3146,19 @@
         nativeOwner?sourceChoicesFor():inputChoicesFor(),requested,hardware);
       const choice=choices.find(x=>x.label===label);
       if(!choice||choice.mode==="PLAYER")return;
+      const work=matrixSourceWork(view.authority,id);
       const decision=stripVM.sourceQueueSelection({choice,choices,
         epoch:hardware.device.epoch,acceptedLabel:row.selected,
-        hardwareConfiguration:hardware.hardwareConfiguration});
-      if(decision.kind!=="QUEUE")return;
+        hardwareConfiguration:hardware.hardwareConfiguration,activeSameChannel:!!work.active});
+      if(decision.kind==="UNAVAILABLE")return;
       if(nativeOwner){
-        pendingNativeSources.set(id,decision.entry);
-        dispatchNativeSource();
+        if(decision.kind==="CANCEL")pendingNativeSources.delete(id);
+        else {pendingNativeSources.set(id,decision.entry);dispatchNativeSource();}
       }else{
         const channel=Number(id.slice(3));
         if(!Number.isInteger(channel)||channel<0||channel>=10)return;
-        pendingSourceQueue.set(channel,decision.entry);
-        dispatchQueuedSource();
+        if(decision.kind==="CANCEL")pendingSourceQueue.delete(channel);
+        else {pendingSourceQueue.set(channel,decision.entry);dispatchQueuedSource();}
       }
     }else if(row.bus){
       if(!requested||JSON.stringify(row.pair)!==lease.busPairs?.[id])return;
@@ -3725,7 +3738,10 @@
     if(!host)return;
     const model=deviceVM.patchMatrix(next,side);
     const ready=matrixReady(next),busy=matrixBusy()||Boolean(namedPatchPending);
-    const signature=JSON.stringify([model,busy,matrixBusy(true),
+    const inputBusy=matrixBusy(false,true)||Boolean(namedPatchPending);
+    const sourceWork=side==="input"?new Map(model.rows.map(row=>[row.id,matrixSourceWork(model.authority,row.id)])):null;
+    const signature=JSON.stringify([model,busy,matrixBusy(true),inputBusy,
+      sourceWork?[...sourceWork].map(([id,w])=>[id,w.queued?.choice,w.active?.requestId,w.active?.choice,w.active?.acked]):null,
       side==="output"?[...pendingExternal.keys()]:null,ready,next?.hardwareConfiguration,next?.device?.epoch,
       deviceInventory?.namedPatches,namedPatchPending,side==="input"?next?.raw?.logicalInputRegistry:next?.raw?.logicalOutputRegistry,
       next?.raw?.operatorOutputMuted,next?.device?.outputArmed,next?.raw?.physicalBusSecondaryArmed,
@@ -3768,11 +3784,12 @@
       label.textContent=pin.label;
       cell.append(number,label);
     }
-    th("Source / pair");th(busy?"Pending":"Status");
+    th("Source / pair");th(side==="input"?"Status":busy?"Pending":"Status");
     const body=table.createTBody();
     for(const row of model.rows){
-      const rowBusy=side==="output"&&!row.bus?
+      const rowBusy=side==="input"?inputBusy:!row.bus?
         matrixBusy(true)||!!namedPatchPending||pendingExternal.has(row.id):busy;
+      const work=sourceWork?.get(row.id);
       const tr=body.insertRow();const name=tr.insertCell();
       name.textContent=row.name;name.ariaDescription=row.state||row.name;
       const controls=[];
@@ -3859,7 +3876,7 @@
         // commit for the two-field custom stereo editor, not every row.
         const commitChoice=()=>{
           const choice=selectedChoice();
-          if(!choice||choice.label===row.selected){select.value=row.selected??"";update();return;}
+          if(!choice||(choice.label===row.selected&&!(work?.queued||work?.active))){select.value=row.selected??"";update();return;}
           select.value=row.selected??"";update();
           void applyMatrixRow(side,row.id,choice.label,lease,choice,true);
         };
@@ -3874,6 +3891,25 @@
           action.append(apply);
         }
       }else pick.textContent=row.state||"Read-only";
+      if(side==="input"&&row.editable){
+        const pending=work?.queued||work?.active;
+        if(pending){
+          const state=document.createElement("span");
+          state.dataset.ioSourceWork=work.queued?"queued":"active";
+          state.textContent=(work.queued?"Queued":"Pending ACK")+" · "+pending.choice.label;
+          state.title="Installed crosspoints remain authoritative until native readback.";
+          action.append(state);
+          const installed=candidates.find(c=>c.label===row.selected);
+          if(installed&&installed.mode!=="PLAYER"){
+            const keep=document.createElement("button");keep.type="button";
+            keep.textContent="Keep installed";keep.disabled=rowBusy;
+            keep.onclick=()=>void applyMatrixRow(side,row.id,installed.label,lease,installed,true);
+            action.append(keep);
+          }
+        }else if(row.pending){
+          const state=document.createElement("span");state.textContent="Awaiting audio callback";action.append(state);
+        }
+      }
       update();
     }
     if(side==="output"){
