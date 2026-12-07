@@ -1,0 +1,21 @@
+# Vocal Throw v1 — photographic WebView faceplate
+
+Scope: existing phrase-capture effect `armix.builtin.vocal-throw.v1` only. Vocal Delay V2 and Vocal Delay Return are separate products and are unchanged. The v1 identity, state schema, presets, MIDI/session references, audio implementation, and native request/response contract do not change. A legacy name is only a preview fallback when no catalog identity is present. The public Windows release is not republished by this change.
+
+[Figma · legacy WebView master, active and accepted bypass](https://www.figma.com/design/fI4OYD8s0Tj91TmIZKQpcW?node-id=293-9002) · [ArSon Bender hardware reference](https://www.figma.com/design/6QaLgLmQtMwZcwmbKP4G3L?node-id=86-636).
+
+## Performance controls
+
+| Area | Real legacy behavior |
+| --- | --- |
+| THROW + MAN / AUTO / HYBRID | Deliberate cue, phrase-end detection, or both; a manual trigger waits for the existing native acknowledgement, not for a painted animation. |
+| CAPTURE / END / GATE | Captured vocal length, silence duration for phrase-end detection, and vocal activity threshold. GATE selects vocal activity; it does not gate the dry channel. |
+| REPEATS / DECAY / MIX / DUCK | Cap the tail, shape how quickly repeats fade, set wet contribution, and tuck the echo behind the singer. |
+| RHYTHM / TAP / MUSIC | Quarter, eighth, dotted eighth, or half note; manual editable BPM or verified backing-track tempo via the existing source selector. |
+| BYPASSED | Passive veil only on accepted slot/rack/global bypass; header remains visible. An unavailable or pending insert is not presented as bypassed. |
+
+The primary interaction is targeted word/phrase echo ([iZotope](https://izotope.com/community/blog/text-based-vocal-effects)), not a conventional continuously fed delay. [ValhallaDelay](https://valhalladsp.com/2019/11/26/valhalladelay-update-three-new-modes-and-ducking/) provides a helpful ducking reference. [EchoBoy](https://www.soundtoys.com/wp-content/uploads/EchoBoy-Manual.pdf) and [FabFilter Timeless](https://www.fabfilter.com/help/timeless/using/filters) illustrate wet/feedback tone shaping. The highest-value optional extension is wet-only Low Cut / High Cut, followed by a separate stereo width audition. Neither is exposed as a non-functional control or silently imported from V2. Test with sung consonants, breaths, changing room noise and music leakage before changing the phrase detector.
+
+## Artwork and packaging
+
+Five original PNG pieces: cast chassis, rotating brushed cap, glazed throw switch, smoked LCD, and inset glass key. They are cropped from one custom raster sheet and shared across control instances; the budget is 400,000 encoded bytes combined. Labels, values, indication arc, keyboard focus, trigger, dropdowns and shared close stay live; the CSS additions do not add a timer, redraw loop, or any callback work. The former owner-supplied purple artwork remains unmodified in the source tree.

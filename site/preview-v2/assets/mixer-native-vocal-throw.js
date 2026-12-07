@@ -1,4 +1,4 @@
-/* Vocal Delay: controls ONLY, on the single approved /preview/ mixer.
+/* Vocal Throw: controls ONLY, on the single approved /preview/ mixer.
    No browser DSP or optimistic FX ACK: all state comes from JUCE PCM graph. */
 (() => {
 "use strict";
@@ -25,7 +25,7 @@ const snapshot=()=>window.__ARMIX_NATIVE_M2__?.fxEditorState?.()||window.__ARMIX
 const panel=document.createElement("section");
 panel.className="mx-vthrow";panel.id="mxNativeVocalThrow";panel.hidden=true;
 panel.setAttribute("role","dialog");panel.setAttribute("aria-modal","false");
-panel.setAttribute("aria-label","Vocal Delay");
+panel.setAttribute("aria-label","Vocal Throw");
 // One universal 260-degree rounded level arc for EVERY hardware encoder.
 // The face itself stays stationary; only the pointer and stroke advance.
 const rotaryArc='<svg class="vt-knob-meter" viewBox="0 0 100 100" aria-hidden="true" focusable="false">'+
@@ -33,10 +33,10 @@ const rotaryArc='<svg class="vt-knob-meter" viewBox="0 0 100 100" aria-hidden="t
  '<path class="vt-meter-fill" d="M16.295 78.284 A44 44 0 1 1 83.705 78.284" pathLength="100"/>'+
  '</svg>';
 panel.innerHTML=[
- '<header class="vt-face-header"><div class="brand"><span class="brand-mark">ARSON</span><span class="brand-name">VOCAL DELAY</span></div><span class="channel" id="vtChannel"></span>',
- '<label class="vt-preset"><select id="vtPreset" aria-label="Vocal Delay preset"><option value="Concert">Concert</option><option value="Fast">Fast Echo</option><option value="Ballad">Ballad</option><option value="Word">Last Word</option><option value="Custom" disabled>Custom</option></select></label>',
- '<span class="armix-fx-caption-pair"><button class="vt-power armix-builtin-fx-power" id="vtPower" data-fx-state="unknown" aria-pressed="false" aria-label="Vocal Delay state unavailable" type="button" disabled>⏻</button><button class="vt-close armix-floating-close armix-builtin-fx-close" id="vtClose" aria-label="Close Vocal Delay" aria-description="Close Vocal Delay" type="button">×</button></span></header>',
- '<div class="body vt-hardware"><section class="vt-console" aria-label="Vocal Delay hardware controls">',
+ '<header class="vt-face-header"><div class="brand"><span class="brand-mark">ARSON</span><span class="brand-name">VOCAL THROW</span></div><span class="channel" id="vtChannel"></span>',
+ '<label class="vt-preset"><select id="vtPreset" aria-label="Vocal Throw preset"><option value="Concert">Concert</option><option value="Fast">Fast Echo</option><option value="Ballad">Ballad</option><option value="Word">Last Word</option><option value="Custom" disabled>Custom</option></select></label>',
+ '<span class="armix-fx-caption-pair"><button class="vt-power armix-builtin-fx-power" id="vtPower" data-fx-state="unknown" aria-pressed="false" aria-label="Vocal Throw state unavailable" type="button" disabled>⏻</button><button class="vt-close armix-floating-close armix-builtin-fx-close" id="vtClose" aria-label="Close Vocal Throw" aria-description="Close Vocal Throw" type="button">×</button></span></header>',
+ '<div class="body vt-hardware"><section class="vt-console" aria-label="Vocal Throw hardware controls">',
  '<div class="vt-instrument"><div class="vt-encoder-bank" id="vtEncodersLeft"></div>',
  '<div class="vt-center"><button id="vtThrow" class="vt-throw-button" type="button" aria-label="Throw captured vocal phrase" aria-description="THROW — send the captured phrase into the echo"><span class="vt-throw-aura" aria-hidden="true"></span></button><span class="vt-throw-engraving" aria-hidden="true">THROW</span></div>',
  '<div class="vt-encoder-bank" id="vtEncodersRight"></div></div>',
@@ -46,10 +46,19 @@ panel.innerHTML=[
  '<section class="vt-transport" aria-label="Tempo and music source">',
  '<div class="vt-pulse"><span class="vt-small-label">RHYTHM</span><div class="vt-division-buttons" role="group" aria-label="Delay division"><button type="button" data-division="0">1/4</button><button type="button" data-division="1">1/8</button><button type="button" data-division="2">1/8 D</button><button type="button" data-division="3">1/2</button></div><select id="vtDivision" class="vt-virtual-input" tabindex="-1" aria-hidden="true"><option value="0">1/4</option><option value="1">1/8</option><option value="2">1/8 D</option><option value="3">1/2</option></select><input id="vtRepeats" class="vt-virtual-input" type="number" min="1" max="6" step="1" tabindex="-1" aria-hidden="true"><div id="vtBeatRail" class="vt-repeat-leds" aria-label="Echo repeat count"><i></i><i></i><i></i><i></i><i></i><i></i><span id="vtRhythm" class="vt-screen-reader">1/4 · HYBRID</span></div></div>',
  '<div class="vt-music-source"><label for="vtMusicSource" class="vt-small-label">MUSIC</label><select id="vtMusicSource" aria-label="Music tempo source"><option value="0">Manual / TAP</option></select><span id="vtMusicStatus" class="music-status">TAP</span></div></section>',
- '<footer class="vt-status-rail"><span class="vt-device"><i class="dot" id="vtDot"></i><span id="vtStatus">LIVE</span></span><span class="vt-hint" id="vtHint" role="status"></span><span id="vtCount" aria-description="Completed throw cues">0</span></footer></div>'
+ '<footer class="vt-status-rail"><span class="vt-device"><i class="dot" id="vtDot"></i><span id="vtStatus">LIVE</span></span><span class="vt-hint" id="vtHint" role="status"></span><span id="vtCount" aria-description="Completed throw cues">0</span></footer></div><div class="vt-bypass-veil" aria-hidden="true">BYPASSED</div>'
 ].join("");
 document.body.append(panel);
 const $=id=>panel.querySelector("#"+id);
+// Name the actual legacy controls. No continuous-delay/V2 parameters here.
+const guidance={
+ captureMs:"Length of recent vocal audio captured by a throw.",
+ silenceMs:"Silence needed to recognize a phrase ending in Auto or Hybrid.",
+ thresholdDb:"Level that distinguishes vocal activity from room noise.",
+ decay:"How much quieter each echo repeat becomes.",
+ ducking:"Reduce echo while the singer is still singing.",
+ repeats:"Maximum echo repeats per throw."
+};
 const encoderMeta={
  captureMs:["CAPTURE","ms",5,"vtEncodersLeft"],
  silenceMs:["END","ms",10,"vtEncodersLeft"],
@@ -65,6 +74,7 @@ for(const [key,[title,unit,,bank]] of Object.entries(encoderMeta)){
   '<button class="vt-encoder-face" type="button" role="slider" tabindex="0" aria-label="'+title+'">'+rotaryArc+'<span class="vt-encoder-needle" aria-hidden="true"></span></button>'+
   '<output class="vt-encoder-value"></output>';
  node.querySelector("output").dataset.unit=unit;
+ node.querySelector("button").setAttribute("aria-description",guidance[key]);
  $(bank).append(node);
 }
 let current=null,accepted=defaults(),draft=defaults(),pending=null,
@@ -80,7 +90,7 @@ const context=()=>{
 };
 const hint=text=>{$("vtHint").textContent=text;};
 const presetBar=window.ArSonMixBuiltinFxPresetBar?.create({
- host:panel,select:$("vtPreset"),label:"Vocal Delay",catalogId:ID,
+ host:panel,select:$("vtPreset"),label:"Vocal Throw",catalogId:ID,
  context,stable:()=>!pending&&!tempoPending&&!rotaryDirty,
  readAccepted:()=>({...accepted}),validate:valid,
  factoryValue:settings=>Object.entries(presets)

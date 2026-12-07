@@ -1,9 +1,8 @@
-"""Real approved /preview/ bundle: Vocal Delay picker, insert, native ACK.
+"""Real approved /preview/ bundle: Vocal Throw picker, insert, native ACK.
 The JUCE event transport is emulated, NOT the native DSP nor singing quality.
 DSP is independently tested in standalone CTest on Windows."""
-import base64
 import copy
-import xml.etree.ElementTree as ET
+import struct
 import importlib.util
 from pathlib import Path
 from approved_floating_fx_component_harness import project_approved_editor_for_component_smoke
@@ -45,29 +44,24 @@ def main():
     spec=importlib.util.spec_from_file_location(
         "bundle",ROOT/"scripts/build_approved_native_gui.py")
     bundle=importlib.util.module_from_spec(spec);spec.loader.exec_module(bundle)
-    # Owner-provided purple illuminated hardware button (tombol_ungu.svg).
-    # Fail closed on a missing/rasterized asset or an unsafe remote image href.
-    source_svg=(ROOT/"site/preview-v2/assets/arson-vocal-throw-performance.svg").read_text()
-    assert 'viewBox="0 0 327 327"' in source_svg
-    assert '<!DOCTYPE' not in source_svg and '<script' not in source_svg
-    root=ET.fromstring(source_svg)
-    assert root.tag.endswith('svg')
-    embedded=[v for el in root.iter() for k,v in el.attrib.items()
-              if k.endswith('href') and v.startswith('data:image/png;base64,')]
-    assert len(embedded)==1, "user-provided purple ring bitmap must remain embedded"
-    png=base64.b64decode(embedded[0].split(',',1)[1],validate=True)
-    assert png.startswith(bytes((137,80,78,71,13,10,26,10)))
-    assert len(png)>10000, "do not replace premium artwork with a low-detail icon"
-    assert not any(v.startswith(('http:', 'https:', 'file:'))
-        for el in root.iter() for k,v in el.attrib.items() if k.endswith('href'))
-    assert '_Linear6' in source_svg and '_Linear7' in source_svg
+    # Raster layers are bounded and local. Independent HTML/SVG retains real hit areas,
+    # values, feedback arcs and backend bindings at both densities.
+    art=ROOT/"site/preview-v2/assets"
+    expected={"chassis":(540,305),"encoder-cap":(128,128),"key-glass":(210,68),
+              "tempo-glass":(380,122),"throw-switch":(360,360)}
+    total=0
+    for name,size in expected.items():
+        content=(art/("vocal-throw-"+name+".png")).read_bytes()
+        assert content.startswith(b"\x89PNG\r\n\x1a\n") and struct.unpack_from(">II",content,16)==size
+        total+=len(content)
+    assert total<400_000
     with tempfile.TemporaryDirectory(prefix="armix-throw-") as directory,sync_playwright() as pw:
         out=Path(directory);bundle.stage(out)
         browser=pw.chromium.launch(headless=True)
         # Desktop, constrained desktop and portrait operator control panel.
         # Keep full studio hardware and native FX ACK here. Cropped overlay,
         # pointer pan and original fixed-width layouts are checked separately.
-        for width,height in [(1366,768)]:
+        for width,height in [(1366,768), (390,900)]:
             page=browser.new_page(viewport={"width":width,"height":height})
             errors=[]
             page.on("pageerror",lambda e:errors.append(str(e)))
@@ -87,13 +81,18 @@ def main():
             state=snapshot()
             state["graph"]["capabilities"]["supportedOps"]+=["LOAD_INSERT","REMOVE_INSERT","MOVE_INSERT"]
             emit(page,"arMixConsoleSnapshot",state)
-            if width<=500:page.locator("#bankSelect").select_option("0")
+            if width<=500:
+                page.locator("#bankSelect").select_option("0")
+                # The embedded full mixer forces desktop-sized FX. The real
+                # floating WebView does not carry that root class; exercise
+                # its compact presenter in this projected component fixture.
+                page.evaluate("document.documentElement.classList.remove('armix-native-desktop')")
             strip=page.locator('#tracks .strip[data-id="1"]')
             strip.locator('.fx-pick.empty').first.click()
             picker=page.locator("#fastResults [data-fast-native-throw]")
             picker.wait_for(state="visible")
-            assert picker.count()==1,"exactly one Vocal Delay built-in picker option"
-            assert picker.locator(".fast-effect-title").inner_text()=="Vocal Delay"
+            assert picker.count()==1,"exactly one Vocal Throw built-in picker option"
+            assert picker.locator(".fast-effect-title").inner_text()=="Vocal Throw"
             picker.click()
             intents=page.evaluate("""()=>window.__nativeIntents.filter(
                 x=>x.operation==='LOAD_INSERT')""")
@@ -103,18 +102,19 @@ def main():
             state["graph"].update(revision="3",rosterRevision="3")
             state["graph"]["channels"][0]["fxRackBypassed"]=False
             state["graph"]["channels"][0]["inserts"].append({
-                "id":INSTANCE,"catalogId":ID,"name":"Vocal Delay","bypassed":False})
+                "id":INSTANCE,"catalogId":ID,"name":"Vocal Throw","bypassed":False})
             state["mixerSession"].update(routeRevision="3",rosterRevision="3",
                 channels=copy.deepcopy(state["graph"]["channels"]))
             ack(page,state,intents[0]);emit(page,"arMixConsoleSnapshot",state)
             row=strip.locator('.fxslot-row[data-insert-id="'+INSTANCE+'"]')
             row.wait_for(state="visible")
-            # Picker closes and Vocal Delay opens only after verified graph
+            # Picker closes and Vocal Throw opens only after verified graph
             # readback. Test its real Close then reopen through the rack.
             editor=page.locator("#mxNativeVocalThrow")
             editor.wait_for(state="visible")
-            assert editor.locator(".brand-name").inner_text()=="VOCAL DELAY"
-            assert editor.get_attribute("aria-label")=="Vocal Delay"
+            assert editor.locator(".brand-name").inner_text()=="VOCAL THROW"
+            assert editor.get_attribute("aria-label")=="Vocal Throw"
+            assert editor.locator(".vt-bypass-veil").is_hidden()
             editor.locator("#vtClose").click()
             assert editor.is_hidden()
             row.locator('[data-action="openPlugin"]').click()
@@ -211,18 +211,15 @@ def main():
             assert editor.locator(".vt-meter-fill").count()==7
             assert editor.locator(".vt-knob-meter").count()==7
             for dial in editor.locator(".vt-encoder-face").all():
-                bg=dial.evaluate("(el)=>getComputedStyle(el).backgroundImage")
-                assert "arson-vocal-hardware-encoder.svg" in bg,bg
+                bg=dial.locator(".vt-encoder-needle").evaluate("el=>getComputedStyle(el).backgroundImage")
+                assert "vocal-throw-encoder-cap.png" in bg,bg
                 assert dial.locator(".vt-meter-fill").get_attribute("pathLength")=="100"
-            # Inspect the actual rendered SVG control backgrounds. WebView
-            # file:// disables fetch() for SVG files, not CSS backgrounds.
-            for selector,name in [("#vtWetDial","encoder"),
-                                  ('.vt-encoder-face',"encoder"),
-                                  ("#vtThrow","performance")]:
-                bg=editor.locator(selector).first.evaluate(
-                    "(el)=>getComputedStyle(el).backgroundImage")
-                assert ("arson-vocal-throw-performance.svg" if name=="performance"
-                        else "arson-vocal-hardware-"+name+".svg") in bg,(selector,bg)
+            # Confirm the shipped WebView has all PNGs, not just URLs in styles.
+            for selector,name in [(".vt-console","chassis"),("#vtThrow","throw-switch"),
+                                  (".vt-clock-screen","tempo-glass"),("#vtTap","key-glass")]:
+                css=editor.locator(selector).evaluate("el=>getComputedStyle(el).backgroundImage")
+                assert "vocal-throw-"+name+".png" in css,(selector,css)
+                assert (out/"assets"/("vocal-throw-"+name+".png")).is_file(),name
             # Bounded physical layout QA, not just a screenshot. The large
             # singer switch must be centered, the two encoder banks in
             # alignment, and tempo LCD and TAP must be physically adjacent.
@@ -475,12 +472,21 @@ def main():
                     channels=copy.deepcopy(state["graph"]["channels"]))
                 emit(page,"arMixConsoleSnapshot",state)
                 page.wait_for_function("""()=>document.querySelector('#vtThrow')?.disabled""",timeout=2000)
+            if width<=500:
+                state["graph"]["channels"][0]["fxRackBypassed"]=True
+                state["mixerSession"]["channels"]=copy.deepcopy(state["graph"]["channels"])
+                emit(page,"arMixConsoleSnapshot",state)
+                veil=editor.locator(".vt-bypass-veil")
+                veil.wait_for(state="visible")
+                assert veil.inner_text()=="BYPASSED" and editor.locator("#vtThrow").is_disabled()
+                assert veil.evaluate("(el)=>getComputedStyle(el).pointerEvents")=="none"
+                editor.screenshot(path="arsonmix-vocal-throw-bypassed-"+str(width)+".png")
             editor.locator("#vtClose").click()
             assert editor.is_hidden(),"standard close must dismiss editor"
             assert not errors,(width,errors)
             page.close()
         browser.close()
-    print("PASS: Vocal Delay native picker/ACK/manual cue/compact editor in 2 viewports")
+    print("PASS: Vocal Throw native picker/ACK/manual cue/compact editor in 2 viewports")
 
 if __name__=="__main__":
     main()

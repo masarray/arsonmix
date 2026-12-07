@@ -59,8 +59,8 @@ class NativeParametricEqIntegration(unittest.TestCase):
         self.assertEqual(self.assembled.count('data-fast-native-eq="1"'),1)
         self.assertEqual(self.assembled.count('data-fast-native-comp="1"'),1)
         self.assertIn("if(t.fx[index]==='Compressor')",self.assembled)
-        self.assertIn("if(t.fx[index]==='Vocal Delay'||t.fx[index]==='ArSon Vocal Throw')",self.assembled)
-        self.assertIn('class="fast-effect-title">Vocal Delay</span>',self.assembled)
+        self.assertIn("['Vocal Throw','Vocal Delay','ArSon Vocal Throw'].includes(t.fx[index])",self.assembled)
+        self.assertIn('class="fast-effect-title">Vocal Throw</span>',self.assembled)
         self.assertIn("'vocal delay','vocal throw'",self.assembled)
 
     def test_single_style_owner(self):
