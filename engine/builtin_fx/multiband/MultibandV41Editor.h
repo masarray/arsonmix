@@ -418,11 +418,14 @@ private:
     void collectMatch(const multiband::Binding::Snapshot& snap){
         if(!matchActive_)return;
         const auto& m=snap.meter;
-        if(m.revision!=matchRevision_||m.bypass||m.fxWet<.999||m.topologyWet<.999||m.activeSplitMask!=p_.requested().splitMask||m.rate<=0.||!m.frames||m.samplePosition<=matchSample_)return;
         if(matchGeneration_&&matchGeneration_!=snap.generation){finishMatch("Gain Match","Measurement cancelled: audio graph changed");return;}
+        if(m.revision!=matchRevision_||m.bypass||m.fxWet<.999||m.topologyWet<.999||m.activeSplitMask!=p_.requested().splitMask||m.rate<=0.||!m.frames||m.samplePosition<=matchSample_)return;
+        if(m.samplePosition<m.frames||(matchFrames_&&!multiband::Binding::contiguousMeterWindow(matchSample_,m))){
+            finishMatch("Retry match","Measurement cancelled: missing audio telemetry; no gain adjustment");return;
+        }
         matchGeneration_=snap.generation;matchSample_=m.samplePosition;
         if(!matchWarmUntil_){matchWarmUntil_=m.samplePosition+static_cast<std::uint64_t>(m.rate*.20);return;}
-        if(m.samplePosition<=matchWarmUntil_)return;
+        if(m.samplePosition-m.frames<matchWarmUntil_)return;
         matchFrames_+=m.frames;matchIn_+=m.inputPower[0]+m.inputPower[1];matchOut_+=m.outputPower[0]+m.outputPower[1];
         matchPeak_=std::max({matchPeak_,m.outputPeak[0],m.outputPeak[1]});
         if(matchFrames_<static_cast<std::uint64_t>(m.rate))return;
@@ -462,7 +465,7 @@ private:
         p_.serviceControl();if(!hostVisible_)return;
         const double now=juce::Time::getMillisecondCounterHiRes();const auto oldProposal=proposal_;const auto oldLearning=learnFrames_!=0;const auto oldMatch=matchActive_;
         if(matchActive_&&(!readPower_||readPower_()!=0||p_.revision()!=matchRevision_||!p_.stateSnapshotQuiescent()||p_.requested().soloMask))finishMatch("Gain Match","Measurement cancelled: processing state changed");
-        multiband::Binding::Snapshot m;if(p_.pollMeter(m)){if(m.generation!=meter_.generation||m.meter.samplePosition<meter_.meter.samplePosition)historySize_=historyPos_=0;meter_=m;meterValid_=true;meterTime_=now;collectMatch(m);
+        multiband::Binding::Snapshot m;for(unsigned i=0;i<8&&p_.pollMeterWindow(m);++i){if(m.generation!=meter_.generation||m.meter.samplePosition<meter_.meter.samplePosition)historySize_=historyPos_=0;meter_=m;meterValid_=true;meterTime_=now;collectMatch(m);
             History h;h.sample=m.meter.samplePosition;for(std::size_t i=0;i<4;++i)h.gr[i]=std::min(m.meter.compressorGr[i][0],m.meter.compressorGr[i][1]);history_[historyPos_]=h;historyPos_=(historyPos_+1)%history_.size();historySize_=std::min(historySize_+1,history_.size());}
         if(now-meterTime_>250.)meterValid_=false;
         multiband::SpectrumFrame f;if(p_.pollSpectrum(f)&&f.revision==p_.revision()){spectra_=analysis_.analyze(f);specTime_=now;specValid_=true;

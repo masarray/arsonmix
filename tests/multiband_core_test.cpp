@@ -207,6 +207,18 @@ int main(){
     check(Core::prepareSettings(basisSettings,rate,2,p)&&basisSwitch.apply(p),"M/S ramp");
     for(std::size_t i=0;i<n;++i){l[i]=float(.2*std::sin(i*.07));r[i]=float(.13*std::sin(i*.13));}a=l;b=r;basisSwitch.process(l.data(),r.data(),n);basisReference.process(a.data(),b.data(),n);
     err=0.;for(std::size_t i=0;i<n;++i)err=std::max({err,std::abs(double(l[i])-a[i]),std::abs(double(r[i])-b[i])});check(err<1.e-6,"neutral basis transition transparency");
+    // Measurement must see every intermediate peak and RMS window, not
+    // just the latest display snapshot; queue overflow is a detectable gap.
+    Binding measurement;auto dryMeasurement=neutral(rate);dryMeasurement.bypass=true;
+    check(measurement.prepare(dryMeasurement,rate,101),"measurement prepare");
+    for(int i=0;i<3;++i){std::fill_n(l.begin(),1600,i==1?.9f:.1f);std::fill_n(r.begin(),1600,i==1?.9f:.1f);measurement.process(l.data(),r.data(),1600);}
+    std::uint64_t end=0;double peak=0.,power=0.;
+    for(int i=0;i<3;++i){Binding::Snapshot window;check(measurement.pollMeterWindow(window)&&Binding::contiguousMeterWindow(end,window.meter),"ordered measurement windows");end=window.meter.samplePosition;peak=std::max(peak,window.meter.outputPeak[0]);power+=window.meter.outputPower[0];}
+    check(end==4800&&peak>.89&&power>1300.,"intermediate peak and RMS retained");
+    for(int i=0;i<10;++i){std::fill_n(l.begin(),1600,.1f);std::fill_n(r.begin(),1600,.1f);measurement.process(l.data(),r.data(),1600);}
+    Binding::Snapshot dropped;while(measurement.pollMeterWindow(dropped))end=dropped.meter.samplePosition;
+    std::fill_n(l.begin(),1600,.1f);std::fill_n(r.begin(),1600,.1f);measurement.process(l.data(),r.data(),1600);
+    check(measurement.pollMeterWindow(dropped)&&!Binding::contiguousMeterWindow(end,dropped.meter),"telemetry overflow gap detected");
     // Connected transient program surrogate: low bass + decaying mid/high
     // percussion, alternate wet/bypass and dynamics automation on real PCM.
     // Explicitly not a subjective music listening test.
