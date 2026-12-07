@@ -83,3 +83,28 @@ test('native Afterglow keeps factory/user presets and source selection inside th
   assert.match(ui,/name_\.setPopupMenuEnabled\(false\)/);
   assert.doesNotMatch(ui,/juce::PopupMenu|juce::DialogWindow|juce::AlertWindow/);
 });
+
+test('Afterglow owns a single full-opacity faceplate and the frame is a drag surface',()=>{
+  const ui=read('src/VocalThrowAfterglowWindow.h');
+  assert.match(ui,/faceplate_ = juce::Image\(juce::Image::ARGB,[\s\S]*?juce::SoftwareImageType/);
+  assert.match(ui,/pixels\(faceplate_,juce::Image::BitmapData::readOnly\)/);
+  assert.match(ui,/g\.setOpacity\(1\.f\);\s*g\.drawImageAt\(faceplate_,0,0\)/);
+  assert.match(ui,/indexOf\("Software Renderer"\);\s*if\(software>=0\)ownPeer->setCurrentRenderingEngine\(software\)/);
+  assert.match(ui,/faceplate_\.getBounds\(\)\.contains\(x,y\)/);
+  assert.match(ui,/movingWindow_=e\.mods\.isLeftButtonDown\(\)&&e\.eventComponent==this/);
+  assert.match(ui,/if\(movingWindow_\)drag_\.dragComponent\(this,e,nullptr\)/);
+  assert.match(ui,/void mouseUp\(const juce::MouseEvent&\) override \{movingWindow_=false;\}/);
+  assert.doesNotMatch(ui,/e\.y<55|mouseDownPosition\.y<55/);
+});
+
+test('Afterglow HIT indicators follow audio-owner readback and keep echo tail distinct',()=>{
+  const host=read('src/Main.cpp');
+  const ui=read('src/VocalThrowAfterglowWindow.h');
+  const fx=read('engine/builtin_fx/VocalThrowProcessor.h');
+  assert.match(host,/state.sending=fx->observedHitActive\(\)/);
+  assert.match(ui,/const bool lit=sending\|\|tail\|\|trigger_.isDown\(\)/);
+  assert.match(ui,/sending\?"SENDING":tail\?"ECHO TAIL":"READY"/);
+  assert.match(ui,/Settings s\{\};s.mode=Settings::hitMode/);
+  assert.match(fx,/observedHit_\.store\(core_\.hitSending\(\)/);
+  assert.doesNotMatch(fx.split('void getStateInformation')[1].split('bool restoreUnpublishedState')[0],/observedHit|observedTail/);
+});

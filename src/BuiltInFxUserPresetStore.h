@@ -169,7 +169,7 @@ public:
         if(catalog=="armix.builtin.vocal-throw.v1"){
             if(!containsOnly(settings,{"mode","bpm","division","repeats","captureMs",
                     "silenceMs","thresholdDb","wet","decay","ducking"}))return false;
-            return integer(settings,"mode",0,2)&&number(settings,"bpm",60,200)&&
+            return integer(settings,"mode",0,3)&&number(settings,"bpm",60,200)&&
                 integer(settings,"division",0,3)&&integer(settings,"repeats",1,6)&&
                 number(settings,"captureMs",80,1500)&&number(settings,"silenceMs",80,900)&&
                 number(settings,"thresholdDb",-65,-15)&&number(settings,"wet",0,1)&&
