@@ -59,9 +59,15 @@ class NativeParametricEqIntegration(unittest.TestCase):
         self.assertEqual(self.assembled.count('data-fast-native-eq="1"'),1)
         self.assertEqual(self.assembled.count('data-fast-native-comp="1"'),1)
         self.assertIn("if(t.fx[index]==='Compressor')",self.assembled)
-        self.assertIn("if(t.fx[index]==='Vocal Delay'||t.fx[index]==='ArSon Vocal Throw')",self.assembled)
-        self.assertIn('class="fast-effect-title">Vocal Delay</span>',self.assembled)
+        # The assembled preview keeps legacy spellings only as recovery
+        # aliases. The one v1 insert advertises Vocal Throw and the shipped
+        # desktop bridge dispatches it to the non-browser host.
+        self.assertIn("if(t.fx[index]==='Vocal Throw'||t.fx[index]==='Vocal Delay'||t.fx[index]==='ArSon Vocal Throw')",self.assembled)
+        self.assertEqual(self.assembled.count('data-fast-native-throw="1"'),1)
+        self.assertIn('data-fast-native-throw="1"><span class="fast-effect-title">Vocal Throw</span>',self.assembled)
         self.assertIn("'vocal delay','vocal throw'",self.assembled)
+        bridge=(ROOT/"web/approved-fx-rack-view-model.js").read_text("utf-8")
+        self.assertNotIn('"armix.builtin.vocal-throw.v1":"ArSonMixNativeVocalThrow"',bridge)
 
     def test_single_style_owner(self):
         # The approved CSS compiler requires exactly 18 component-owner links.
