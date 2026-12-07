@@ -37,13 +37,17 @@ struct Forge65RuntimeProbe {
     require(stream.openedOk()&&png.writeImageToStream(im,stream),"save real native screenshot");
   };
   ui.timerCallback();
+  require(ui.opticalPaint_[0]==1.f&&ui.opticalPaint_[1]==1.f&&!ui.opticalTimer_.isTimerRunning(),"initial selection idle");
   require(!ui.observedLive()&&ui.status_.getText()=="DSP OFFLINE"&&ui.meterIn_==0,"no fake startup PCM");
   click(ui.library_[2]);settle();save("01-pedalboard.png");save("02-pedalboard-150dpi.png",1.5f);
   set(ui.sliders_[0],.37);set(ui.sliders_[1],.25);set(ui.sliders_[2],.60);set(ui.driveSlider_,.70);
   settle();auto edited=p.acceptedProgram();
   require(std::abs(edited.blocks[0].values[0]-.37f)<.001f&&std::abs(edited.blocks[0].values[1]-.25f)<.001f&&std::abs(edited.blocks[0].values[2]-.60f)<.001f&&std::abs(edited.blocks[1].values[0]-.70f)<.001f,"four independent pedal values");
   click(ui.stomp_);click(ui.driveStomp_);settle();require(!p.acceptedProgram().blocks[0].enabled&&!p.acceptedProgram().blocks[1].enabled,"pedal bypass ACK");save("03-pedals-bypassed.png");
-  click(ui.rigButtons_[2]);set(ui.sliders_[0],.55);set(ui.sliders_[1],.30);set(ui.sliders_[2],.80);settle();
+  click(ui.rigButtons_[2]);
+  ui.advanceOptics(juce::Time::getMillisecondCounter()+forge66::transitionMs);
+  require(ui.opticalPaint_[0]==0.f&&ui.opticalPaint_[2]==1.f&&!ui.opticalTimer_.isTimerRunning(),"optical selection settles");
+  set(ui.sliders_[0],.55);set(ui.sliders_[1],.30);set(ui.sliders_[2],.80);settle();
   require(std::abs(p.acceptedProgram().blocks[2].values[0]-.55f)<.001f&&std::abs(p.acceptedProgram().blocks[2].values[1]-.30f)<.001f&&std::abs(p.acceptedProgram().blocks[2].values[2]-.80f)<.001f,"three amp parameters");save("04-amplifier.png");
   click(ui.ampRocker_);settle();require(!p.acceptedProgram().blocks[2].enabled,"amp power ACK");
   click(ui.rigButtons_[3]);require(!ui.sliders_[0].isVisible()&&!ui.driveSlider_.isVisible(),"no phantom cabinet controls");
@@ -53,7 +57,7 @@ struct Forge65RuntimeProbe {
   click(ui.studio_);save("06-return-studio.png");
   // Offline timeout and quantized unchanged state are tested without sleeping.
   ui.lastBlockMs_=juce::Time::getMillisecondCounter()-1000u;ui.timerCallback();
-  require(!ui.observedLive()&&ui.meterIn_==0&&ui.meterOut_==0,"stale meters clear");
+  require(!ui.observedLive()&&ui.meterIn_==0&&ui.meterOut_==0&&ui.linkIn_==0&&ui.linkOut_==0,"stale meters and endpoints clear");
   owner.reset();
   owner.reset(p.createEditorAndMakeActive());auto& reopened=dynamic_cast<GuitarRigEditor&>(*owner);
   reopened.stopTimer();reopened.timerCallback();

@@ -16,7 +16,19 @@ function(armix_enable_native_bender target)
       "${root}/pitch_shadow.png"
       "${root}/formant_shadow.png"
       "${root}/fine_shadow.png"
-      "${root}/mix_shadow.png")
+      "${root}/mix_shadow.png"
+      "${root}/active_off.svg"
+      "${root}/active_on.svg"
+      "${root}/link_off.svg"
+      "${root}/link_on.svg"
+      "${root}/flatten_off.svg"
+      "${root}/flatten_on.svg"
+      "${root}/tab_off.svg"
+      "${root}/tab_on.svg"
+      "${root}/mode_off.svg"
+      "${root}/mode_on.svg"
+      "${root}/indicator_off.svg"
+      "${root}/indicator_on.svg")
   endif()
   target_link_libraries(${target} PRIVATE ARMixBenderArtwork)
   target_compile_definitions(${target} PRIVATE ARMIX_NATIVE_BENDER_CANDIDATE=1)

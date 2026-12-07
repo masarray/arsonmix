@@ -4,6 +4,7 @@ on:
     paths:
       - 'engine/builtin_fx/bender/**'
       - 'tests/bender_m1_test.cpp'
+      - 'tests/bender_chorus.cpp'
       - 'tests/bender_native_core_test.cpp'
       - 'tests/bender_audition.py'
       - 'tests/bender_psola_lab.py'

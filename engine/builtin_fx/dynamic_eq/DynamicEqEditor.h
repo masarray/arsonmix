@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "DynamicEqEditorModel.h"
+#include "DynamicEqVisualMotion.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <DynamicEqArtworkData.h>
 #include <functional>
@@ -10,7 +11,7 @@
 
 namespace armix::builtin_fx::dynamic_eq {
 // Native content only: the host owns window chrome, lifetime and audio.
-// Coordinates follow approved Figma 27:168 / 27:401 (960x560 logical px).
+// Coordinates follow APPROVED Figma V4.1 78:247 / 78:584 (960x560 logical px).
 // No WebView, no standard JUCE knob widgets and no new audio device.
 class Editor final : public juce::Component, private juce::Timer {
 public:
@@ -18,7 +19,7 @@ public:
         setOpaque(true);setWantsKeyboardFocus(true);
         loadArtwork();buildBase();releaseBakedArtwork();setSize(960,560);
     }
-    ~Editor() override {stopTimer();model_.close();if(onClosed)onClosed();}
+    ~Editor() override {motionTimer_.stopTimer();stopTimer();model_.close();if(onClosed)onClosed();}
     std::function<void()> onClosed;
     std::function<void(int,int)> requestSize;
     std::function<void()> toggleFullscreen; // supplied by owned host window
@@ -41,15 +42,21 @@ public:
     void mouseDown(const juce::MouseEvent& e) override {
         grabKeyboardFocus();pointerDown(logical(e.position),e.mods,e.getNumberOfClicks());
     }
-    void mouseDrag(const juce::MouseEvent& e) override {pointerDrag(logical(e.position));}
+    void mouseMove(const juce::MouseEvent& e) override {setHover(logical(e.position));}
+    void mouseExit(const juce::MouseEvent&) override {setHover({-1000.f,-1000.f});}
+    void mouseDrag(const juce::MouseEvent& e) override {pointerDrag(logical(e.position),e.mods.isShiftDown());}
     void mouseUp(const juce::MouseEvent&) override {pointerUp();}
 private:
     // The smoke fixture exercises the exact production pointer routing,
     // not a second implementation or direct writes to DSP parameters.
     friend struct EditorQualification;
     void pointerDown(juce::Point<float> p,juce::ModifierKeys mods,int clicks) {
+        setHover(p);pressPoint_=p;pressMotion_.snap(.55f);pressMotion_.retarget(1.f,motionNow(),45.);
+        routePointerDown(p,mods,clicks);syncSelectionMotion();wakeMotion();
+    }
+    void routePointerDown(juce::Point<float> p,juce::ModifierKeys mods,int clicks) {
         if(drag_!=Drag::none)model_.endGesture();
-        drag_=Drag::none;repaint();
+        drag_=Drag::none;hover_=p;held_=true;repaint();
         if(mods.isPopupMenu()){
             const int h=hitBand(p);
             if(h>=0){model_.select(h);bandMenu();}
@@ -62,9 +69,16 @@ private:
                 auto q=quickBounds();if(rect(q.getX()+121,q.getY()+7,63,25).contains(p))model_.toggleBand();
                 return;
             }
+            for(int i=0;i<7;++i){
+                if(i>=5&&!model_.details())continue;
+                if(knobRect(i).expanded(4,2).contains(p)){
+                    if(clicks>1)resetKnob(i);else startKnob(i,p);
+                    return;
+                }
+                if(knobValueRect(i).contains(p)) {if(clicks==1)numericEdit(i);return;}
+            }
             if(model_.details()&&rect(493,243,250,104).contains(p)){
                 if(rect(643,289,88,27).contains(p)){detectorMenu();return;}
-                for(int i=5;i<7;++i)if(knobRect(i).expanded(4,12).contains(p)){startKnob(i,p);return;}
                 return;
             }
             if(rect(183,357,560,120).contains(p)){
@@ -74,7 +88,6 @@ private:
                 else if(rect(674,417,57,34).contains(p))model_.toggleDetails();
                 else if(rect(610,380,50,24).contains(p))model_.calibrate();
                 else if(rect(254,447,52,22).contains(p))model_.toggleSolo();
-                else for(int i=0;i<5;++i)if(knobRect(i).expanded(5,12).contains(p)){startKnob(i,p);break;}
                 return;
             }
         }
@@ -100,31 +113,26 @@ private:
         }
         repaint();
     }
-    void pointerDrag(juce::Point<float> p) {
+    void pointerDrag(juce::Point<float> p,bool fine=false) {
+        hover_=p;
         if(drag_==Drag::band)model_.move(xHz(p.x),yDb(p.y));
         else if(drag_==Drag::range)model_.set(Param::range,yDb(p.y)-selectedBand().gain);
         else if(drag_==Drag::knob){
-            const double d=(start_.y-p.y)*.006;
-            model_.set(params_[std::size_t(knob_)],fromNorm(knob_,startValue_+d));
+            const double d=(start_.y-p.y)*(fine?.0006:.006);
+            model_.set(params_[std::size_t(knob_)],fromNorm(knob_,norm(knob_)+d));
+            start_=p;
         }else if(drag_==Drag::amount)model_.setAmount(startValue_+(start_.y-p.y)*.01);
         else if(drag_==Drag::output)model_.setOutput(startValue_+(start_.y-p.y)*.12);
         repaint();
     }
     void pointerUp() {
         if(drag_!=Drag::none)model_.endGesture();
-        drag_=Drag::none;repaint();
+        drag_=Drag::none;held_=false;pressMotion_.retarget(0.f,motionNow(),100.);wakeMotion();repaint();
     }
 public:
     void mouseDoubleClick(const juce::MouseEvent& e) override {
         const auto p=logical(e.position);
-        if(model_.selected()>=0){
-            for(int i=0;i<7;++i){
-                if(i>=5&&!model_.details())continue;
-                if(knobRect(i).expanded(5,15).contains(p)){
-                    numericEdit(i);return;
-                }
-            }
-        }
+        // Knob double-click is routed by pointerDown (default reset).
         if(rect(690,521,80,28).contains(p))model_.setAmount(1.);
         if(rect(785,521,105,28).contains(p))model_.setOutput(0.);
     }
@@ -134,12 +142,14 @@ public:
             for(int i=0;i<7;++i){
                 if(i>=5&&!model_.details())continue;
                 if(knobRect(i).expanded(5,10).contains(p)){
-                    model_.set(params_[std::size_t(i)],fromNorm(i,norm(i)+wheel.deltaY*.08));return;
+                    model_.set(params_[std::size_t(i)],fromNorm(i,norm(i)+wheel.deltaY*(e.mods.isShiftDown()?.008:.08)));return;
                 }
             }
         }
         const int h=hitBand(p);
-        if(h>=0){model_.select(h);model_.set(EditorModel::Param::q,selectedBand().q*std::exp(wheel.deltaY*.4));}
+        if(h>=0){model_.select(h);
+            if(e.mods.isAltDown()&&gainShape(selectedBand().shape))model_.set(Param::range,selectedBand().range+wheel.deltaY*3.);
+            else model_.set(Param::q,selectedBand().q*std::exp(wheel.deltaY*(e.mods.isShiftDown()?.04:.4)));}
     }
     bool keyPressed(const juce::KeyPress& k) override {
         repaint();
@@ -157,18 +167,22 @@ private:
     using Param=EditorModel::Param;
     enum class Drag {none,band,range,knob,amount,output};
     enum class Art {ambient,grid,header,footer,shell,selector,bell,detail,advanced,
-        freq,gain,q,range,threshold,attack,release,bandOn,bandOff,dynOn,dynOff,dynPaused,quick,
-        lens1,lens2,lens3,lens4,lens5,lens6,meterIdle,meterShade,legendPre,legendPost,legendLive,recess,count};
+        rotaryCap,bandOn,bandOff,dynOn,dynOff,dynPaused,quick,
+        lens1,lens2,lens3,lens4,lens5,lens6,meterIdle,meterShade,legendPre,legendPost,legendLive,recess,
+        rotaryTrack,rotaryPointer,buttonIdle,buttonHover,buttonPressed,buttonActive,buttonBypassed,buttonDisabled,
+        selectorIdle,selectorHover,selectorOpen,selectorDisabled,bandIdle,bandBypassed,bandSolo,bandKeyboard,
+        powerGlyph,chevron,tooltipSurface,reductionTrack,reductionFill,peakHold,focusOutline,count};
     static constexpr const char* resources_[]={
-        "ambient_svg","grid_svg","header_svg","footer_svg","shell_svg","selector_svg","bell_svg","detail_svg","advanced_svg",
-        "freq_svg","gain_svg","q_svg","range_svg","threshold_svg","attack_svg","release_svg",
-        "band_on_svg","band_off_svg","dyn_on_svg","dyn_off_svg","dyn_paused_svg","quick_svg",
-        "lens1_svg","lens2_svg","lens3_svg","lens4_svg","lens5_svg","lens6_svg",
-        "meter_idle_svg","meter_shade_svg","legend_pre_svg","legend_post_svg","legend_live_svg","recess_svg"};
+        "ambient_svg","v41_graph_grid_exact_svg","header_png","footer_png","shell_png","selector_svg","v41_bell_glyph_exact_svg","detail_svg","advanced_png",
+        "rotary_cap_png","band_on_svg","band_off_svg","dyn_on_svg","dyn_off_svg","dyn_paused_svg","quick_svg",
+        "v41_band_color_01_exact_svg","v41_band_color_02_exact_svg","v41_band_color_03_exact_svg","v41_band_color_04_selected_exact_svg","v41_band_color_05_exact_svg","v41_band_color_06_exact_svg",
+        "meter_idle_svg","v41_meter_shading_reference_svg","legend_pre_svg","legend_post_svg","legend_live_svg","recess_svg",
+        "v41_rotary_track_svg","v41_rotary_pointer_svg","v41_button_idle_svg","v41_button_hover_svg","v41_button_pressed_svg","v41_button_active_svg","v41_button_bypassed_svg","v41_button_disabled_svg",
+        "v41_selector_idle_svg","v41_selector_hover_svg","v41_selector_open_svg","v41_selector_disabled_svg","v41_band_idle_svg","v41_band_bypassed_svg","v41_band_solo_svg","v41_band_keyboard_svg",
+        "v41_power_glyph_exact_svg","v41_details_chevron_exact_svg","v41_tooltip_surface_svg","v41_reduction_track_svg","v41_reduction_fill_svg","v41_meter_peak_hold_svg","v41_focus_outline_svg"};
     static_assert(std::size(resources_)==std::size_t(Art::count));
     static constexpr std::array<Param,7> params_{Param::frequency,Param::gain,Param::q,Param::range,Param::threshold,Param::attack,Param::release};
     static constexpr std::array<const char*,7> names_{"FREQ","GAIN","Q","RANGE","THR","ATT","REL"};
-    static constexpr std::array<Art,7> knobArts_{Art::freq,Art::gain,Art::q,Art::range,Art::threshold,Art::attack,Art::release};
     static constexpr std::array<std::uint32_t,6> colours_{0xffefb878,0xfff58bb0,0xff9aa8fa,0xff7ee7d9,0xffb993ef,0xff83ccf7};
     static constexpr const char* shapeNames_[]={"Bell","Low Shelf","High Shelf","High Pass","Low Pass","Notch"};
     static R rect(float x,float y,float w,float h) noexcept {return {x,y,w,h};}
@@ -188,6 +202,90 @@ private:
             case 4:return rect(619,407,32,32);case 5:return rect(517,272,34,34);
             default:return rect(585,272,34,34);}
     }
+    static R knobValueRect(int i){
+        const auto b=knobRect(i);return rect(b.getCentreX()-31,b.getBottom()+14,62,14);
+    }
+    void resetKnob(int i){
+        const Band defaults{};
+        const double values[]={defaults.frequency,defaults.gain,defaults.q,defaults.range,defaults.threshold,defaults.attackMs,defaults.releaseMs};
+        model_.set(params_[std::size_t(i)],values[i]);
+    }
+    int hoverTarget(P p) const {
+        if(model_.selected()>=0&&selectedBand().present){
+            for(int i=0;i<7;++i)if((i<5||model_.details())&&(knobRect(i).expanded(4,2).contains(p)||knobValueRect(i).contains(p)))return 100+i;
+            if(quickBounds().contains(p))return 200;
+            if(model_.details()&&rect(493,243,250,104).contains(p))return 201;
+            if(rect(183,357,560,120).contains(p))return 202;
+        }
+        const int h=hitBand(p);if(plot().contains(p)&&h>=0)return h;
+        if(p.y>=9.f&&p.y<=45.f)return 300+int(p.x/12.f);
+        if(p.y>=519.f)return 400+int(p.x/12.f);
+        return -1;
+    }
+    // Interaction-only animation: bounded scalar state, never audio parameter smoothing.
+    static double motionNow() noexcept {return juce::Time::getMillisecondCounterHiRes();}
+    struct MotionTimer final : juce::Timer {
+        explicit MotionTimer(Editor& e):owner(e){}
+        void timerCallback() override {owner.tickMotion(motionNow());}
+        Editor& owner;
+    };
+    void wakeMotion(){
+        if(isShowing()&&!motionTimer_.isTimerRunning())motionTimer_.startTimerHz(60);
+    }
+    void syncSelectionMotion(){
+        const int selected=model_.selected();
+        if(selected==motionSelected_)return;
+        motionSelected_=selected;
+        const double now=motionNow();
+        selectionMotion_.snap(.42f);quickMotion_.snap(0.f);
+        if(selected>=0){selectionMotion_.retarget(1.f,now,120.);quickMotion_.retarget(1.f,now,140.);wakeMotion();}
+    }
+    void tickMotion(double now){
+        const bool active=hoverMotion_.advance(now)|pressMotion_.advance(now)|selectionMotion_.advance(now)|quickMotion_.advance(now);
+        repaint();
+        if(!active)motionTimer_.stopTimer();
+    }
+    void resetMotion(){
+        motionTimer_.stopTimer();hoverMotion_.snap(0.f);pressMotion_.snap(0.f);
+        selectionMotion_.snap(1.f);quickMotion_.snap(1.f);motionSelected_=-1;
+        hoverPaint_={-1000.f,-1000.f};pressPoint_=hoverPaint_;menuPoint_=hoverPaint_;menuOpen_=false;
+    }
+    // Stable IDs distinguish controls sharing an inspector or header. This
+    // avoids re-starting a hover animation for every pointer pixel.
+    int motionTarget(P p) const {
+        if(model_.selected()>=0&&selectedBand().present){
+            const auto q=quickBounds();
+            if(rect(q.getX()+121,q.getY()+7,63,25).contains(p))return 200;
+            for(int i=0;i<7;++i)if(i<5||model_.details()){
+                if(knobRect(i).expanded(4,2).contains(p))return 100+i;
+                if(knobValueRect(i).contains(p))return 110+i;
+            }
+            if(model_.details()&&rect(643,289,88,27).contains(p))return 201;
+            int k=202;
+            for(auto b:{rect(207,381,68,24),rect(531,381,77,23),rect(207,412,90,27),rect(677,419,52,30),rect(610,380,50,24),rect(254,447,52,22)}){
+                if(b.contains(p))return k;++k;
+            }
+        }
+        const int h=hoverTarget(p);
+        if(h>=0&&h<100)return h;
+        int k=300;
+        for(auto b:{rect(252,9,31,36),rect(283,9,32,36),rect(321,9,36,36),rect(358,9,43,36),rect(405,9,33,36),rect(441,9,123,36),rect(571,9,32,36),rect(626,9,62,36),rect(690,9,40,36),rect(745,9,40,36),rect(801,9,50,36),rect(904,9,28,36),rect(106,519,86,32),rect(400,519,166,32),rect(684,519,80,32),rect(783,519,111,32)}){
+            if(b.contains(p))return k;++k;
+        }
+        return -1;
+    }
+    void setHover(P p){
+        const int prev=motionTarget(hover_),next=motionTarget(p);hover_=p;
+        if(next>=0)hoverPaint_=p;
+        if(prev!=next){
+            const double now=motionNow();
+            if(next>=0){hoverMotion_.snap(0.f);hoverMotion_.retarget(1.f,now,90.);}
+            else hoverMotion_.retarget(0.f,now,100.);
+            wakeMotion();repaint();
+        }else if(next>=0)repaint();
+    }
+    float hoverAlpha(R b) const noexcept {return b.contains(hoverPaint_)?hoverMotion_.value:0.f;}
+    float pressAlpha(R b) const noexcept {return b.contains(pressPoint_)&&(!held_||b.contains(hover_))?pressMotion_.value:0.f;}
     P logical(P p) const {return {p.x*960.f/float(std::max(1,getWidth())),p.y*560.f/float(std::max(1,getHeight()))};}
     Band selectedBand() const {return model_.selected()<0?Band{}:model_.band(static_cast<std::size_t>(model_.selected()));}
     static juce::String number(double v,int digits=1){return juce::String(v,digits);}
@@ -203,6 +301,11 @@ private:
         for(std::size_t i=0;i<images_.size();++i){
             int bytes=0;const auto* data=DynamicEqArtworkData::getNamedResource(resources_[i],bytes);
             if(!data||bytes<=0){artworkReady_=false;continue;}
+            if(juce::String(resources_[i]).endsWith("_png")){
+                images_[i]=juce::ImageFileFormat::loadFrom(data,std::size_t(bytes));
+                if(images_[i].isNull())artworkReady_=false;
+                continue;
+            }
             auto xml=juce::XmlDocument::parse(juce::String::fromUTF8(data,bytes));
             auto image=xml?juce::Drawable::createFromSVG(*xml):nullptr;
             if(!image){artworkReady_=false;continue;}
@@ -216,6 +319,25 @@ private:
     void art(juce::Graphics& g,Art a,R b,float alpha=1.f) const {
         const auto& im=images_[std::size_t(a)];if(im.isNull())return;
         g.setOpacity(alpha);g.drawImage(im,b,juce::RectanglePlacement::stretchToFit);g.setOpacity(1.f);
+    }
+    void buttonSurface(juce::Graphics& g,R b,bool active=false,bool enabled=true,float opacity=1.f) const {
+        art(g,!enabled?Art::buttonDisabled:active?Art::buttonActive:Art::buttonIdle,b,opacity);
+        if(!enabled)return;
+        const float h=hoverAlpha(b)*opacity,p=pressAlpha(b)*opacity;
+        if(h>0.f)art(g,Art::buttonHover,b,h);
+        if(p>0.f)art(g,Art::buttonPressed,b,p);
+    }
+    void selectorSurface(juce::Graphics& g,R b,bool enabled=true) const {
+        const bool opened=menuOpen_&&b.contains(menuPoint_);
+        art(g,!enabled?Art::selectorDisabled:opened?Art::selectorOpen:Art::selectorIdle,b);
+        const float h=hoverAlpha(b);
+        if(enabled&&!opened&&h>0.f)art(g,Art::selectorHover,b,h);
+    }
+    void commandFeedback(juce::Graphics& g,R b,bool enabled=true) const {
+        if(!enabled)return;
+        const float h=hoverAlpha(b),p=pressAlpha(b);
+        if(h>0.f)art(g,Art::buttonHover,b,.8f*h);
+        if(p>0.f)art(g,Art::buttonPressed,b,.8f*p);
     }
     void buildBase(){
         base_=juce::Image(juce::Image::RGB,1920,1120,true);
@@ -236,7 +358,7 @@ private:
         for(int db=-100;db<=-20;db+=20)label(g,number(db,0),rect(17,63.f-4.2f*float(db)-8,25,16),9.f,muted(),juce::Justification::centredRight);
         label(g,"dBFS",rect(16,68,27,17),8.5f,muted());
         label(g,"L",rect(918,486,10,16),9.f,muted());label(g,"R",rect(928,486,10,16),9.f,muted());
-        label(g,"Dynamic EQ",rect(32,19,174,27),18.f,ink(),juce::Justification::centredLeft);
+        label(g,"Dynamic EQ",rect(9,9,163.469f,47.31f),16.f,ink());
         label(g,"12 dB",rect(856,47,47,17),10.f,ink());
         art(g,Art::legendPre,rect(634,57,19,5));label(g,"Static",rect(653,49,36,17),9.5f,muted());
         art(g,Art::legendPost,rect(700,57,19,5));label(g,"Live",rect(720,49,30,17),9.5f,muted());
@@ -251,10 +373,10 @@ private:
     }
     void updateLifecycle(){
         if(isShowing()){model_.open();model_.setSpectrumEnabled(analyzerMode_!=3);if(!isTimerRunning())startTimerHz(30);}
-        else{stopTimer();drag_=Drag::none;model_.close();if(onClosed)onClosed();spectrum_={};displaySpectrum_.reset();lastSpectrumMs_=0.;pre_.clear();post_.clear();meterDb_.fill(-120.f);holdDb_.fill(-120.f);holdTicks_={};}
+        else{stopTimer();drag_=Drag::none;held_=false;hover_={-1000.f,-1000.f};resetMotion();model_.close();if(onClosed)onClosed();spectrum_={};displaySpectrum_.reset();lastSpectrumMs_=0.;pre_.clear();post_.clear();meterDb_.fill(-120.f);holdDb_.fill(-120.f);holdTicks_={};}
     }
     void timerCallback() override {
-        const bool changed=model_.refresh();
+        const bool changed=model_.refresh();syncSelectionMotion();
         MeterFrame mf;const bool meter=model_.readMeter(mf);
         bool meterChanged=false;
         for(std::size_t i=0;i<2;++i){
@@ -373,9 +495,16 @@ private:
             const auto b=model_.band(i);if(!b.present)continue;
             const auto p=point(b);
             const auto a=static_cast<Art>(std::size_t(Art::lens1)+i%6);
-            art(g,a,rect(p.x-18,p.y-18,36,36),b.enabled?1.f:.36f);
-            if(int(i)==model_.selected()){
-                g.setColour(accent());g.drawEllipse(rect(p.x-11,p.y-11,22,22),1.2f);
+            const auto box=rect(p.x-18,p.y-18,36,36);
+            const bool selected=int(i)==model_.selected();
+            const bool over=hitBand(hover_)==int(i)&&hoverTarget(hover_)==int(i);
+            art(g,!b.enabled?Art::bandBypassed:model_.monitor().solo==int(i)?Art::bandSolo:i%6==3&&!selected?Art::bandIdle:a,box);
+            const float hoverGlow=over?hoverMotion_.value:0.f;
+            if((hoverGlow>0.f||(selected&&drag_==Drag::band))&&b.enabled){
+                g.setColour(bandColour(i).withAlpha(selected&&drag_==Drag::band?.42f:.24f*hoverGlow));g.drawEllipse(rect(p.x-14,p.y-14,28,28),1.2f);
+            }
+            if(selected){
+                g.setColour(accent().withAlpha(selectionMotion_.value));g.drawEllipse(rect(p.x-11,p.y-11,22,22),1.2f);
                 if(b.enabled&&b.dynamicsEnabled&&gainShape(b.shape)){
                     const float y=dbY(b.gain+b.range);
                     g.setColour(bandColour(i).withAlpha(.8f));g.drawLine(p.x,p.y,p.x,y,1.3f);
@@ -412,13 +541,16 @@ private:
                 g.fillRect(rect(x+2,471.f-14.f*i,6,12));
             }
             const int held=std::clamp(int(std::ceil((holdDb_[std::size_t(ch)]+60.f)/2.f)),0,30);
-            if(held>cells){g.setColour(meterColour(held-1));g.fillRect(rect(x+2,471.f-14.f*(held-1),6,12));}
+            if(held>cells)art(g,Art::peakHold,rect(x+2,471.f-14.f*(held-1),6,3));
             art(g,Art::meterShade,rect(x,63,10,420));
         }
         const float peak=std::max(holdDb_[0],holdDb_[1]);
         label(g,peak>-120.f?number(peak):juce::String::fromUTF8("-\xe2\x88\x9e"),rect(912,47,34,16),9.5f,ink());
     }
     void drawHeader(juce::Graphics& g){
+        for(auto b:{rect(252,14,31,26),rect(283,14,32,26),rect(321,14,36,26),rect(358,14,43,26),rect(405,14,33,26),rect(441,14,123,26),rect(571,14,32,26),rect(626,14,62,26),rect(690,14,40,26),rect(745,14,40,26),rect(801,14,50,26)})
+            commandFeedback(g,b);
+        commandFeedback(g,rect(904,14,28,26),bool(toggleFullscreen));
         label(g,juce::String::fromUTF8("\xe2\x86\xb6"),rect(252,16,32,22),17.f);label(g,juce::String::fromUTF8("\xe2\x86\xb7"),rect(282,16,32,22),17.f);
         label(g,model_.abIndex()==0?"A/B":"B/A",rect(321,17,36,22),11.f);
         label(g,"Copy",rect(358,17,40,22),11.f);
@@ -430,7 +562,7 @@ private:
         label(g,"Help",rect(745,17,40,22),11.f,muted());
         label(g,number(100.*zoom_,0)+"%",rect(801,17,50,22),11.f);
         label(g,juce::String::fromUTF8("\xe2\x9b\xb6"),rect(904,16,28,22),15.f,toggleFullscreen?ink():muted().withAlpha(.5f));
-        label(g,analyzerMode_==0?"PRE / POST":analyzerMode_==1?"PRE":analyzerMode_==2?"POST":"ANALYZER OFF",rect(49,48,105,17),8.5f,muted(),juce::Justification::centredLeft);
+        label(g,analyzerMode_==0?"PRE / POST":analyzerMode_==1?"PRE":analyzerMode_==2?"POST":"ANALYZER OFF",rect(57,68,105,17),8.5f,muted(),juce::Justification::centredLeft);
     }
     double value(int i) const {
         const auto b=selectedBand();
@@ -457,49 +589,66 @@ private:
         return signedDb(v);
     }
     void drawKnob(juce::Graphics& g,int i){
-        const auto b=knobRect(i);art(g,knobArts_[std::size_t(i)],b);
-        const float x=b.getCentreX(),y=b.getCentreY(),r=b.getWidth()*.44f;
-        constexpr float start=-2.35f,end=2.35f;
+        const auto b=knobRect(i);
+        const float x=b.getCentreX(),y=b.getCentreY(),r=b.getWidth()*(19.3f/44.f);
+        const bool dragging=drag_==Drag::knob&&knob_==i;
+        const float glowAlpha=dragging?.46f:.24f*hoverAlpha(b.expanded(4,2));
+        g.setColour(juce::Colours::black.withAlpha(.36f));g.fillEllipse(b.reduced(b.getWidth()*.11f).translated(0,2));
+        art(g,Art::rotaryCap,b);
+        art(g,Art::rotaryTrack,b);
+        constexpr float start=-2.35619449f,end=2.35619449f;
         const float angle=start+float(std::clamp(norm(i),0.,1.))*(end-start);
-        juce::Path arc;arc.addCentredArc(x,y,r,r,0,start,angle,true);
-        g.setColour(accent());g.strokePath(arc,juce::PathStrokeType(1.1f));
-        g.setColour(ink());g.drawLine(x+std::sin(angle)*r*.52f,y-std::cos(angle)*r*.52f,
-                                       x+std::sin(angle)*r*.78f,y-std::cos(angle)*r*.78f,1.1f);
+        juce::Path arc;if(angle>start)arc.addCentredArc(x,y,r,r,0,start,angle,true);
+        if(glowAlpha>0.f){
+            juce::Path glow;glow.addCentredArc(x,y,r+1.5f,r+1.5f,0,start,end,true);
+            g.setColour(accent().withAlpha(glowAlpha));g.strokePath(glow,juce::PathStrokeType(1.f));
+        }
+        g.setColour(accent());g.strokePath(arc,juce::PathStrokeType(dragging?2.f:1.5f));
+        {juce::Graphics::ScopedSaveState save(g);g.addTransform(juce::AffineTransform::rotation(angle,x,y));art(g,Art::rotaryPointer,b);}
+        const float valueGlow=hoverAlpha(knobValueRect(i));if(valueGlow>0.f)art(g,Art::focusOutline,knobValueRect(i),.42f*valueGlow);
         label(g,names_[std::size_t(i)],rect(x-28,b.getBottom()+1,56,13),9.2f,muted());
         label(g,valueText(i),rect(x-34,b.getBottom()+14,68,14),10.5f);
     }
     void drawInspector(juce::Graphics& g){
         const auto b=selectedBand();const auto i=std::size_t(model_.selected());
         art(g,Art::shell,rect(183,357,560,120));
-        art(g,b.enabled?Art::bandOn:Art::bandOff,b.enabled?rect(204,379.5f,74,30):rect(207,381,68,24));
-        const Art dyn=!b.dynamicsEnabled?Art::dynOff:!b.enabled?Art::dynPaused:Art::dynOn;
-        art(g,dyn,dyn==Art::dynOn?rect(528,379.5f,83,29):rect(531,381,77,23));
+        const auto bandButton=rect(207,381,68,24),dynButton=rect(531,381,77,23);
+        buttonSurface(g,bandButton,b.enabled);
+        art(g,Art::powerGlyph,rect(214,386,14,14),b.enabled?1.f:.45f);
+        label(g,"BAND",rect(233,382,38,22),10.f,b.enabled?accent():muted(),juce::Justification::centredLeft);
+        buttonSurface(g,dynButton,b.enabled&&b.dynamicsEnabled,gainShape(b.shape));
+        art(g,Art::powerGlyph,rect(538,385.5f,14,14),b.enabled&&b.dynamicsEnabled?1.f:.45f);
+        label(g,"DYN",rect(557,382,43,21),10.f,b.enabled&&b.dynamicsEnabled?accent():muted(),juce::Justification::centredLeft);
         label(g,juce::String(int(i+1)).paddedLeft('0',2),rect(277,380,27,24),11.f,accent());
-        art(g,Art::selector,rect(207,412,90,27));
+        selectorSurface(g,rect(207,412,90,27));
         if(b.shape==Shape::bell)art(g,Art::bell,rect(215,419,24,13));
         label(g,shapeNames_[std::size_t(b.shape)],rect(240,414,49,22),10.f);
-        label(g,juce::String::fromUTF8("\xe2\x8c\x84"),rect(282,415,13,20),11.f,muted());
+        {juce::Graphics::ScopedSaveState save(g);g.addTransform(juce::AffineTransform::rotation(juce::MathConstants<float>::pi,289.f,425.5f));art(g,Art::chevron,rect(285,422.5f,8,6));}
         label(g,"Stereo",rect(204,446,45,21),10.5f,muted());
+        commandFeedback(g,rect(254,447,52,22));
         label(g,"Solo",rect(257,446,42,21),10.5f,model_.monitor().solo==int(i)?accent():muted());
         for(int k=0;k<5;++k)drawKnob(g,k);
-        label(g,"Manual",rect(611,380,49,24),10.f,muted());
+        commandFeedback(g,rect(610,380,50,24),b.enabled&&b.dynamicsEnabled);
+        label(g,rect(610,380,50,24).contains(hover_)?"Auto":"Manual",rect(611,380,49,24),10.f,muted());
         const auto reduction=model_.snapshot().bands[i].dynamicDb;
         label(g,signedDb(reduction),rect(670,376,62,23),10.5f,accent());
-        g.setColour(col(0xff10202a));g.fillRoundedRectangle(rect(677,401,50,4),2);
-        g.setColour(accent());g.fillRoundedRectangle(rect(677,401,50.f*float(std::min(1.,std::abs(reduction)/std::max(.1,std::abs(b.range)))),4),2);
-        art(g,Art::detail,rect(673,417,60,38));
-        label(g,model_.details()?juce::String::fromUTF8("Details \xe2\x8c\x84"):juce::String::fromUTF8("Details \xe2\x8c\x83"),rect(677,419,52,30),9.5f,ink());
+        art(g,Art::reductionTrack,rect(677,401,50,4));
+        const float amount=50.f*float(std::min(1.,std::abs(reduction)/std::max(.1,std::abs(b.range))));
+        if(amount>0.f){juce::Graphics::ScopedSaveState save(g);g.reduceClipRegion(rect(677,401,amount,4).getSmallestIntegerContainer());art(g,Art::reductionFill,rect(677,401,50,4));}
+        buttonSurface(g,rect(677,419,52,30),model_.details());
+        label(g,"Details",rect(681,420,36,28),9.5f,ink());
+        {juce::Graphics::ScopedSaveState save(g);if(!model_.details())g.addTransform(juce::AffineTransform::rotation(juce::MathConstants<float>::pi,723.f,434.f));art(g,Art::chevron,rect(719,431,8,6));}
     }
     void drawAdvanced(juce::Graphics& g){
         art(g,Art::advanced,rect(493,243,250,104));
         label(g,"DYNAMICS DETAILS",rect(507,247,170,18),10.5f,ink(),juce::Justification::centredLeft);
         drawKnob(g,5);drawKnob(g,6);
         label(g,"Detector",rect(643,268,88,16),10.f,muted(),juce::Justification::centredLeft);
-        art(g,Art::selector,rect(643,289,88,27));
+        selectorSurface(g,rect(643,289,88,27));
         const auto b=selectedBand();
         const bool external=b.detector==Detector::external;
         label(g,external?"External":"Internal",rect(649,291,64,22),10.5f);
-        label(g,juce::String::fromUTF8("\xe2\x8c\x84"),rect(715,291,13,22),11.f,muted());
+        {juce::Graphics::ScopedSaveState save(g);g.addTransform(juce::AffineTransform::rotation(juce::MathConstants<float>::pi,723.f,302.5f));art(g,Art::chevron,rect(719,299.5f,8,6));}
         label(g,external&&!model_.snapshot().externalAvailable?"SC missing":"Timing: manual",rect(642,320,93,18),9.5f,external&&!model_.snapshot().externalAvailable?col(0xffefb878):muted());
     }
     R quickBounds() const {
@@ -510,15 +659,21 @@ private:
     }
     void drawQuick(juce::Graphics& g){
         const auto b=selectedBand();const auto q=quickBounds();
-        g.setColour(col(0xff263a47));g.fillRoundedRectangle(q,5);
-        label(g,valueText(0),rect(q.getX()+11,q.getY()+6,96,21),13.f,ink(),juce::Justification::centredLeft);
-        label(g,valueText(1),rect(q.getX()+11,q.getY()+31,67,20),10.5f,accent(),juce::Justification::centredLeft);
-        label(g,"Q "+number(b.q,2),rect(q.getX()+71,q.getY()+31,47,20),10.f,muted());
-        if(b.enabled)art(g,Art::quick,rect(q.getX()+117,q.getY()+5,71,33));
-        else art(g,Art::bandOff,rect(q.getX()+121,q.getY()+7,63,25));
-        label(g,!b.enabled?"BYPASSED":b.dynamicsEnabled?"DYNAMIC":"STATIC",rect(q.getX()+121,q.getY()+34,63,15),8.f,accent());
+        // Keep hitboxes and live value text stationary during reveal; only
+        // the decorative surface travels the Figma specimen's 3 logical px.
+        const float opacity=quickMotion_.value;
+        art(g,Art::tooltipSurface,q.translated(0.f,3.f*(1.f-opacity)),opacity);
+        label(g,valueText(0),rect(q.getX()+11,q.getY()+6,96,21),13.f,ink().withAlpha(opacity),juce::Justification::centredLeft);
+        label(g,valueText(1),rect(q.getX()+11,q.getY()+31,67,20),10.5f,accent().withAlpha(opacity),juce::Justification::centredLeft);
+        label(g,"Q "+number(b.q,2),rect(q.getX()+71,q.getY()+31,47,20),10.f,muted().withAlpha(opacity));
+        const auto power=rect(q.getX()+121,q.getY()+7,63,25);
+        buttonSurface(g,power,b.enabled,true,opacity);art(g,Art::powerGlyph,rect(power.getX()+7,power.getY()+5.5f,14,14),opacity*(b.enabled?1.f:.45f));
+        label(g,b.enabled?"ON":"OFF",rect(power.getX()+26,power.getY()+1,31,23),10.f,(b.enabled?accent():muted()).withAlpha(opacity),juce::Justification::centredLeft);
+        label(g,!b.enabled?"BYPASSED":b.dynamicsEnabled?"DYNAMIC":"STATIC",rect(q.getX()+121,q.getY()+34,63,15),8.f,accent().withAlpha(opacity));
     }
     void drawFooter(juce::Graphics& g){
+        for(auto b:{rect(400,522,166,26),rect(684,522,80,26),rect(783,522,111,26)})commandFeedback(g,b);
+        commandFeedback(g,rect(106,522,86,26),bool(requestMidiLearn)&&model_.selected()>=0);
         label(g,"MIDI Learn",rect(106,523,86,24),10.5f,requestMidiLearn?ink():muted().withAlpha(.55f));
         label(g,"Minimum Phase",rect(252,523,113,24),10.5f,ink());
         const char* modes[]={"Pre + Post","Pre","Post","Off"};
@@ -531,8 +686,9 @@ private:
         model_.beginGesture();knob_=i;start_=p;startValue_=norm(i);drag_=Drag::knob;
     }
     template<class Fn>void menu(juce::PopupMenu& m,Fn f){
+        menuOpen_=true;menuPoint_=hover_;repaint();
         m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this),
-            [safe=juce::Component::SafePointer<Editor>(this),f](int id){if(safe&&id){f(*safe,id);safe->repaint();}});
+            [safe=juce::Component::SafePointer<Editor>(this),f](int id){if(safe){safe->menuOpen_=false;safe->held_=false;safe->pressMotion_.retarget(0.f,motionNow(),100.);if(id)f(*safe,id);safe->syncSelectionMotion();safe->wakeMotion();safe->repaint();}});
     }
     void shapeMenu(){
         const int slot=model_.selected();
@@ -588,7 +744,7 @@ private:
         else if(rect(441,9,123,36).contains(p)){juce::PopupMenu m;for(int i=0;i<4;++i)m.addItem(i+1,presetNames_[std::size_t(i)],true,i==preset_);menu(m,[](Editor& e,int id){e.selectPreset(id-1);});}
         else if(rect(626,9,62,36).contains(p))model_.toggleFx();
         else if(rect(690,9,40,36).contains(p))model_.toggleDelta();
-        else if(rect(745,9,40,36).contains(p))juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon,"Dynamic EQ","Double-click graph: add band. Drag point: frequency/gain. Alt-click: bypass. Wheel: Q. Right-click: band menu. Double-click knob: numeric entry. Delete: remove band. Auto: one-shot threshold calibration.");
+        else if(rect(745,9,40,36).contains(p))juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon,"Dynamic EQ","Double-click graph: add band. Drag point: frequency/gain. Alt-click: bypass. Wheel: Q. Right-click: band menu. Double-click knob: reset default. Click numeric value: direct entry. Shift: fine. Alt-wheel band: dynamic range. Delete: remove band. Auto: one-shot threshold calibration.");
         else if(rect(801,9,50,36).contains(p)){juce::PopupMenu m;for(int i=0;i<4;++i)m.addItem(i+1,number((i+2)*25,0)+"%");menu(m,[](Editor& e,int id){e.zoom_=(id+1)*.25;const int w=juce::roundToInt(960*e.zoom_),h=juce::roundToInt(560*e.zoom_);if(e.requestSize)e.requestSize(w,h);else e.setSize(w,h);});}
         else if(rect(904,9,28,36).contains(p)){if(toggleFullscreen)toggleFullscreen();}
         else return false;
@@ -618,7 +774,11 @@ private:
     bool artworkReady_=false;
     int analyzerMode_=0,preset_=0,knob_=0;
     double zoom_=1.,startValue_=0.;
-    P start_{};
+    P start_{},hover_{-1000.f,-1000.f},hoverPaint_{-1000.f,-1000.f},pressPoint_{-1000.f,-1000.f},menuPoint_{-1000.f,-1000.f};
+    VisualTween hoverMotion_{},pressMotion_{},selectionMotion_{1.f},quickMotion_{1.f};
+    int motionSelected_=-1;
+    bool held_=false,menuOpen_=false;
+    MotionTimer motionTimer_{*this};
     Drag drag_=Drag::none;
 };
 } // namespace armix::builtin_fx::dynamic_eq

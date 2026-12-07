@@ -12,32 +12,79 @@ inline constexpr int scale=2, width=901, compactHeight=416, expandedHeight=661;
 inline constexpr int motionY=802;
 inline juce::Rectangle<int> rect(int x,int y,int w,int h){return {x/scale,y/scale,(x+w)/scale-x/scale,(y+h)/scale-y/scale};}
 inline juce::Image load(const void* bytes,int size){return juce::ImageCache::getFromMemory(bytes,size);}
+// Transparent physical state assets are rendered once at artwork load, on the
+// message thread. No sprite generation, allocation or image processing in audio.
+inline juce::Image switchImage(const char* data,int bytes,int w,int h){
+    auto xml=juce::XmlDocument::parse(juce::String::fromUTF8(data,bytes));
+    if(!xml)return {};
+    auto drawable=juce::Drawable::createFromSVG(*xml);if(!drawable)return {};
+    juce::Image im(juce::Image::ARGB,w,h,true);juce::Graphics g(im);
+    drawable->drawWithin(g,im.getBounds().toFloat(),juce::RectanglePlacement::stretchToFit,1.f);
+    return im;
+}
+inline void cleanPocket(juce::Image& dst,juce::Rectangle<int> area){
+    if(!dst.isValid())return;
+    const auto bounds=dst.getBounds();area=area.getIntersection(bounds.reduced(2));if(area.isEmpty())return;
+    const int top=std::max(0,area.getY()-5),bottom=std::min(bounds.getBottom()-1,area.getBottom()+5);
+    for(int y=area.getY();y<area.getBottom();++y)for(int x=area.getX();x<area.getRight();++x){
+        const float t=float(y-top)/std::max(1,bottom-top);
+        const auto a=dst.getPixelAt(x,top),b=dst.getPixelAt(x,bottom);
+        const float edge=std::min({1.f,float(x-area.getX())/5.f,float(area.getRight()-1-x)/5.f,float(y-area.getY())/5.f,float(area.getBottom()-1-y)/5.f});
+        dst.setPixelAt(x,y,dst.getPixelAt(x,y).interpolatedWith(a.interpolatedWith(b,t),edge));
+    }
+}
 struct Artwork final {
     juce::Image body=load(BenderArtwork::compact_body_png,BenderArtwork::compact_body_pngSize),rail=load(BenderArtwork::expanded_rail_png,BenderArtwork::expanded_rail_pngSize),motion=load(BenderArtwork::motion_body_png,BenderArtwork::motion_body_pngSize);
     juce::Image controls=load(BenderArtwork::compact_controls_png,BenderArtwork::compact_controls_pngSize),motionControls=load(BenderArtwork::motion_controls_png,BenderArtwork::motion_controls_pngSize);
     std::array<juce::Image,4> caps{load(BenderArtwork::pitch_cap_png,BenderArtwork::pitch_cap_pngSize),load(BenderArtwork::formant_cap_png,BenderArtwork::formant_cap_pngSize),load(BenderArtwork::fine_cap_png,BenderArtwork::fine_cap_pngSize),load(BenderArtwork::mix_cap_png,BenderArtwork::mix_cap_pngSize)};
     std::array<juce::Image,4> shadows{load(BenderArtwork::pitch_shadow_png,BenderArtwork::pitch_shadow_pngSize),load(BenderArtwork::formant_shadow_png,BenderArtwork::formant_shadow_pngSize),load(BenderArtwork::fine_shadow_png,BenderArtwork::fine_shadow_pngSize),load(BenderArtwork::mix_shadow_png,BenderArtwork::mix_shadow_pngSize)};
-    bool valid()const noexcept{if(!body.isValid()||!rail.isValid()||!motion.isValid()||!controls.isValid()||!motionControls.isValid())return false;for(const auto& i:caps)if(!i.isValid())return false;for(const auto& i:shadows)if(!i.isValid())return false;return true;}
+    std::array<std::array<juce::Image,2>,6> switches{{{switchImage(BenderArtwork::active_off_svg,BenderArtwork::active_off_svgSize,179,83),switchImage(BenderArtwork::active_on_svg,BenderArtwork::active_on_svgSize,179,83)},
+        {switchImage(BenderArtwork::link_off_svg,BenderArtwork::link_off_svgSize,115,124),switchImage(BenderArtwork::link_on_svg,BenderArtwork::link_on_svgSize,115,124)},
+        {switchImage(BenderArtwork::flatten_off_svg,BenderArtwork::flatten_off_svgSize,104,108),switchImage(BenderArtwork::flatten_on_svg,BenderArtwork::flatten_on_svgSize,104,108)},
+        {switchImage(BenderArtwork::tab_off_svg,BenderArtwork::tab_off_svgSize,204,84),switchImage(BenderArtwork::tab_on_svg,BenderArtwork::tab_on_svgSize,204,84)},
+        {switchImage(BenderArtwork::mode_off_svg,BenderArtwork::mode_off_svgSize,158,79),switchImage(BenderArtwork::mode_on_svg,BenderArtwork::mode_on_svgSize,158,79)},
+        {switchImage(BenderArtwork::indicator_off_svg,BenderArtwork::indicator_off_svgSize,56,56),switchImage(BenderArtwork::indicator_on_svg,BenderArtwork::indicator_on_svgSize,56,56)}}};
+    Artwork(){
+        // Remove stale baked light from the underlying plates; keep the
+        // original brushed chassis, legends, panel rims and rotary art.
+        if(body.isValid())body=body.createCopy();
+        if(rail.isValid())rail=rail.createCopy();
+        if(motion.isValid())motion=motion.createCopy();
+        cleanPocket(body,{1292,17,190,90});
+        cleanPocket(body,{548,245,115,124});
+        cleanPocket(body,{1132,459,115,126});
+        cleanPocket(body,{282,684,875,108});
+        cleanPocket(rail,{282,12,875,108});
+        cleanPocket(motion,{596,8,303,94});
+        cleanPocket(motion,{746,382,70,73});
+        cleanPocket(motion,{1060,382,73,73});
+    }
+    bool valid()const noexcept{for(const auto& pair:switches)for(const auto& sprite:pair)if(!sprite.isValid())return false;if(!body.isValid()||!rail.isValid()||!motion.isValid()||!controls.isValid()||!motionControls.isValid())return false;for(const auto& i:caps)if(!i.isValid())return false;for(const auto& i:shadows)if(!i.isValid())return false;return true;}
 };
 inline const Artwork& artwork(){static const Artwork a;return a;} // one UI-thread decoded, shared immutable pack
 inline void blit(juce::Graphics& g,const juce::Image& im,juce::Rectangle<int> d,juce::Rectangle<int> s){g.drawImage(im,d.getX(),d.getY(),d.getWidth(),d.getHeight(),s.getX(),s.getY(),s.getWidth(),s.getHeight());}
 inline void label(juce::Graphics& g,const juce::String& text,juce::Rectangle<int> r,float size=13.f){g.setColour(juce::Colour(0xffeee5d4));g.setFont(juce::FontOptions(size));g.drawFittedText(text,r,juce::Justification::centred,1);}
 inline void display(juce::Graphics& g,const juce::String& text,juce::Rectangle<int> r,float size=14.f){g.setColour(juce::Colour(0xff131518));g.fillRoundedRectangle(r.toFloat(),3.f);label(g,text,r,size);}
 class SpriteButton final:public juce::Button {
-    const juce::Image* image_=nullptr;juce::Rectangle<int> source_;juce::String live_;int state_=0;bool focused_=false; // 0 original, 1 active, -1 inactive
+    const juce::Image* image_=nullptr;const std::array<juce::Image,2>* pair_=nullptr;int family_=-1;juce::Rectangle<int> source_;juce::String live_;int state_=0;bool focused_=false; // 0 original, 1 active, -1 inactive
 public:
     explicit SpriteButton(const juce::String& n):Button(n){setWantsKeyboardFocus(true);}
-    void sprite(const juce::Image& im,juce::Rectangle<int> s){image_=&im;source_=s;}
+    void sprite(const juce::Image& im,juce::Rectangle<int> s,const std::array<juce::Image,2>* pair=nullptr,int family=-1){image_=&im;source_=s;pair_=pair;family_=family;}
     void readback(const juce::String& caption,int state=0){if(caption!=live_||state!=state_){live_=caption;state_=state;repaint();}}
     void focus(bool selected){if(focused_!=selected){focused_=selected;repaint();}}
     void paintButton(juce::Graphics& g,bool hover,bool down)override{
-        auto r=getLocalBounds();if(image_)blit(g,*image_,r,source_);
+        auto r=getLocalBounds();
         auto inner=r.reduced(std::max(3,r.getWidth()/16),std::max(3,r.getHeight()/7));
-        if(state_<0){g.setColour(juce::Colours::black.withAlpha(.46f));g.fillRoundedRectangle(inner.toFloat(),4.f);}
-        if(live_.isNotEmpty()){display(g,live_,inner,std::min(13.f,float(r.getHeight())*.45f));}
-        if(state_>0){g.setColour(juce::Colour(0xfff46b3b).withAlpha(.9f));g.drawRoundedRectangle(inner.toFloat(),4.f,1.1f);}
-        if(focused_){g.setColour(juce::Colour(0xff9ce6ef));g.drawRoundedRectangle(inner.toFloat(),4.f,1.f);}
-        if(hover||down||hasKeyboardFocus(true)){g.setColour(juce::Colours::white.withAlpha(down?.15f:.08f));g.fillRoundedRectangle(inner.toFloat(),4.f);}
+        if(pair_){
+            const auto& asset=(*pair_)[state_>0?1:0];blit(g,asset,r,asset.getBounds());
+            if(live_.isNotEmpty()){auto text=family_==3?inner.withTrimmedLeft(24):inner;label(g,live_,text,family_==3?11.f:12.f);}
+        }else{
+            if(image_)blit(g,*image_,r,source_);
+            // LCD/selector readouts are not illuminated switch states.
+            if(live_.isNotEmpty())display(g,live_,inner,std::min(13.f,float(r.getHeight())*.45f));
+        }
+        if(focused_||hasKeyboardFocus(true)){g.setColour(juce::Colour(0xff9ce6ef).withAlpha(.75f));g.drawRoundedRectangle(r.toFloat().reduced(2.f),4.f,1.f);}
+        else if(hover||down){g.setColour(juce::Colours::white.withAlpha(down?.28f:.12f));g.drawRoundedRectangle(r.toFloat().reduced(3.f),4.f,.7f);}
     }
 };
 class DialSkin final:public juce::LookAndFeel_V4 {
@@ -90,7 +137,7 @@ class BenderNativeEditor final:public juce::AudioProcessorEditor,private juce::T
         const auto index=vm_.presetIndex();preset_.readback(index<0?"Custom":arsonmix::bender::presetNames[unsigned(index)]);ab_.readback(vm_.isB()?"B / A":"A / B");link_.readback({},s.link?1:-1);flatten_.readback({},s.voice.flatten?1:-1);note_.readback(bender_ui::note(s.voice.flattenNote));expand_.readback(vm_.expanded?"CLOSE MOTION":"EDIT MOTION");
         for(auto& d:voice_)d.setEnabled(access);
         voice_[0].setValue(s.voice.pitch,juce::dontSendNotification);voice_[1].setValue(s.voice.formant,juce::dontSendNotification);if(!voice_[2].isMouseButtonDown())voice_[2].setValue(vm_.fineValue(),juce::dontSendNotification);voice_[3].setValue(s.voice.mix,juce::dontSendNotification);
-        const bool enabled[]{s.motion[0].enabled,s.motion[1].enabled,s.amEnabled,s.ptEnabled};for(unsigned i=0;i<4;++i){tabs_[i].readback({},enabled[i]?1:-1);tabs_[i].setEnabled(access);tabs_[i].focus(vm_.motionFocus==i&&vm_.expanded);}
+        const bool enabled[]{s.motion[0].enabled,s.motion[1].enabled,s.amEnabled,s.ptEnabled};static constexpr const char* tabLabels[]{"M1 LFO","M2 LFO","AM ENV","PT F0"};for(unsigned i=0;i<4;++i){tabs_[i].readback(tabLabels[i],enabled[i]?1:-1);tabs_[i].setEnabled(access);tabs_[i].focus(vm_.motionFocus==i&&vm_.expanded);}
         const auto focus=vm_.motionFocus;const auto& m=s.motion[std::min(focus,1u)];lfo_.setEnabled(access&&isLfo());seq_.setEnabled(access&&isLfo());wave_.setEnabled(access&&isLfo());sync_.setEnabled(access&&isLfo()&&m.sync);tempo_.setEnabled(access&&isLfo());bipolar_.setEnabled(access&&isLfo());
         lfo_.readback("LFO",!m.sequence&&isLfo()?1:-1);seq_.readback("SEQ",m.sequence&&isLfo()?1:-1);static constexpr const char* shapes[]{"SINE","TRIANGLE","SAW","SQUARE"};wave_.readback(isLfo()?(m.sequence?juce::String(m.count)+" STEPS":juce::String(shapes[m.shape])):"--");sync_.readback(m.sync&&isLfo()?juce::String(m.beats,2)+" BEATS":"FREE");tempo_.readback({},m.sync&&isLfo()?1:-1);bipolar_.readback({},m.bipolar&&isLfo()?1:-1);static constexpr const char* destinations[]{"PITCH","FORMANT","MIX"};dest_.readback(destinations[vm_.destination]);
         for(auto& d:motion_)d.setEnabled(access);if(isLfo()){setDial(motion_[0],m.sync?.0625:.06,m.sync?32:30,.01,m.sync?m.beats:m.rate);setDial(motion_[1],.01,100,.01,m.warp);setDial(motion_[2],0,360,1,m.phase*360);setDial(motion_[3],0,1,.01,m.smooth);}
@@ -108,7 +155,7 @@ class BenderNativeEditor final:public juce::AudioProcessorEditor,private juce::T
         if(shownRevision_!=p_.core().port.revision()||shownApplied_!=p_.core().appliedRevision()||shownHost_!=host)refresh();
         else {repaint(bender_ui::rect(1174,176,546,182));if(vm_.expanded&&vm_.motionFocus>=2)repaint(bender_ui::rect(166,bender_ui::motionY+133,662,210));}
     }
-    void place(bender_ui::SpriteButton& button,int x,int y,int w,int h,bool motion=false){button.sprite(motion?art_.motionControls:art_.controls,{x,y,w,h});button.setBounds(bender_ui::rect(x,y+(motion?bender_ui::motionY:0),w,h));}
+    void place(bender_ui::SpriteButton& button,int x,int y,int w,int h,bool motion=false,int family=-1){button.sprite(motion?art_.motionControls:art_.controls,{x,y,w,h},family>=0?&art_.switches[unsigned(family)]:nullptr,family);button.setBounds(bender_ui::rect(x,y+(motion?bender_ui::motionY:0),w,h));}
     void graph(juce::Graphics& g,juce::Rectangle<int> r,bool vocal){using namespace bender_ui;g.setColour(juce::Colour(0xff101923));g.fillRect(r);g.setColour(juce::Colour(0xff374758).withAlpha(.45f));for(int i=1;i<24;++i){const float x=r.getX()+i*r.getWidth()/24.f;g.drawVerticalLine(int(x),float(r.getY()),float(r.getBottom()));}for(int i=1;i<4;++i)g.drawHorizontalLine(r.getY()+i*r.getHeight()/4,float(r.getX()),float(r.getRight()));
         juce::Path path;bool started=false;const auto s=vm_.state();const auto focus=vm_.motionFocus;const auto& m=s.motion[std::min(focus,1u)];for(unsigned i=0;i<contour_.size();++i){float v=0;if(vocal){const float hz=contour_[(contourAt_+i)%contour_.size()];if(hz<=0){started=false;continue;}v=std::clamp(std::log2(hz/65.f)/std::log2(900.f/65.f),0.f,1.f)*2-1;}else if(focus<2)v=arsonmix::bender::motionWave(m,float(i)/float(contour_.size()-1));else v=std::clamp(vm_.source(focus),-1.f,1.f);
             const float x=r.getX()+float(i)*(r.getWidth()-1)/float(contour_.size()-1),y=r.getCentreY()-v*(r.getHeight()-4)*.5f;if(!started){path.startNewSubPath(x,y);started=true;}else path.lineTo(x,y);}
@@ -162,9 +209,9 @@ public:
         }
     }
     void resized()override{
-        using namespace bender_ui;place(previous_,704,25,90,78);place(preset_,794,25,380,78);place(next_,1174,25,92,78);place(power_,1298,20,179,83);place(ab_,1502,24,147,78);place(settings_,1674,24,82,79);place(link_,548,245,115,124);place(flatten_,1139,468,104,108);place(note_,1246,483,153,75);place(expand_,1460,695,268,79);constexpr int tabX[]{294,510,723,936};for(int i=0;i<4;++i)place(tabs_[i],tabX[i],692,204,84);
+        using namespace bender_ui;place(previous_,704,25,90,78);place(preset_,794,25,380,78);place(next_,1174,25,92,78);place(power_,1298,20,179,83,false,0);place(ab_,1502,24,147,78);place(settings_,1674,24,82,79);place(link_,548,245,115,124,false,1);place(flatten_,1139,468,104,108,false,2);place(note_,1246,483,153,75);place(expand_,1460,695,268,79);constexpr int tabX[]{294,510,723,936};for(int i=0;i<4;++i)place(tabs_[i],tabX[i],692,204,84,false,3);
         voice_[0].setBounds(rect(183,255,287,287));voice_[1].setBounds(rect(751,274,249,249));voice_[2].setBounds(rect(559,467,95,95));voice_[3].setBounds(rect(1458,457,131,131));
-        place(lfo_,604,15,158,79,true);place(seq_,761,15,130,79,true);place(wave_,1138,20,241,71,true);place(sync_,1529,21,188,70,true);place(dest_,364,387,295,70,true);place(tempo_,753,392,56,56,true);place(bipolar_,1069,392,56,56,true);constexpr int x[]{895,1070,1244,1417,1591};for(int i=0;i<5;++i)motion_[i].setBounds(rect(x[i],motionY+175,115,115));
+        place(lfo_,604,15,158,79,true,4);place(seq_,761,15,130,79,true,4);place(wave_,1138,20,241,71,true);place(sync_,1529,21,188,70,true);place(dest_,364,387,295,70,true);place(tempo_,753,392,56,56,true,5);place(bipolar_,1069,392,56,56,true,5);constexpr int x[]{895,1070,1244,1417,1591};for(int i=0;i<5;++i)motion_[i].setBounds(rect(x[i],motionY+175,115,115));
     }
     void mouseDown(const juce::MouseEvent& e)override{mouseDrag(e);}
     void mouseDrag(const juce::MouseEvent& e)override{using namespace bender_ui;if(!vm_.expanded||!isLfo())return;const auto r=rect(166,motionY+133,662,210);if(!r.contains(e.getPosition()))return;edit([&](auto& s){auto& m=s.motion[vm_.motionFocus];if(!m.sequence)return;const float u=float(e.x-r.getX())/r.getWidth();const unsigned i=std::min(m.count-1,unsigned(std::max(0.f,u)*m.count));m.steps[i]=std::clamp(2.f*float(r.getBottom()-e.y)/r.getHeight()-1.f,-1.f,1.f);});}

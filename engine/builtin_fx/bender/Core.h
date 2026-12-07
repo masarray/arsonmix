@@ -52,7 +52,7 @@ class Core final {
     unsigned scans_=0;
     bool forceGlobal_=false;
     bool localScan_=false, refreshCycle_=false;
-    unsigned snapshotSample_=0, observationSample_=0, acceptedSample_=0;
+    unsigned snapshotSample_=0, observationSample_=0, acceptedSample_=0, lastModelSample_=0;
     float observationHz_=0, slope_=0;
     float periodCross_=0,periodCurrent_=0,periodPrevious_=0,periodEvidence_=0,evidenceA_=0;
     bool ready_=false,haveCycle_=false;
@@ -154,7 +154,7 @@ class Core final {
                     auto correlation=[&](float period){
                         float ab=0,aa=0,bb=0;
                         for(int j=0;j<count;++j){const float t=float(j)*guess/count,u=past(t),v=past(t+period);ab+=u*v;aa+=u*u;bb+=v*v;}
-                        return 2*ab/(aa+bb+1e-12f);
+                        return warm?periodicSimilarity(ab,aa,bb):2*ab/(aa+bb+1e-12f);
                     };
                     std::array<float,5> value{};int bestIndex=0;
                     for(int j=0;j<5;++j){value[j]=correlation(guess+(j-2)*increment);if(value[j]>value[bestIndex])bestIndex=j;}
@@ -293,7 +293,7 @@ class Core final {
         cycleEnergy_=sourceEnergy/N;
         cycleFade_=haveCycle_?0.f:1.f;
         if(!haveCycle_)firstCycleSample_=seen_;
-        haveCycle_=true;age_=unsigned(period);
+        haveCycle_=true;age_=unsigned(period);lastModelSample_=pos_;
     }
     static float interpolate(const std::array<float,N>& a,float p) noexcept {float x=p*N;int i=int(x);return a[i&(N-1)]+(a[(i+1)&(N-1)]-a[i&(N-1)])*(x-i);}
     float aperiodicSample(float x) noexcept {
@@ -384,7 +384,12 @@ public:
             pitchRatio_=parameterStep(pitchRatio_,pitchTarget_,alpha_);formantRatio_=parameterStep(formantRatio_,formantTarget_,alpha_);mix_=parameterStep(mix_,params_.mix,alpha_);
             transform_=parameterStep(transform_,(params_.pitch!=0||params_.formant!=0||params_.flatten)?1.f:0.f,alpha_);
             const float targetHz=std::clamp((params_.flatten?flatHz_:f0_)*pitchRatio_,25.f,1800.f);
-            if(f0_>0){sourcePhase_+=f0_*invRate_;if(sourcePhase_>=1||refreshCycle_){sourcePhase_=sourcePhase_>=1?sourcePhase_-1:0; if(confidence_>.78f||(haveCycle_&&pos_-acceptedSample_<unsigned(rate_*.040f)&&periodEvidence_>.87f))rebuild(rate_/std::max(65.f,f0_-slope_*rate_/(2*f0_)),targetHz);refreshCycle_=false;}}
+            if(f0_>0){sourcePhase_+=f0_*invRate_;if(sourcePhase_>=1||refreshCycle_){sourcePhase_=sourcePhase_>=1?sourcePhase_-1:0; // At upper-register F0, a period can be shorter than the model
+                    // crossfade. Do not repeatedly collapse an unfinished
+                    // transition or execute a full FFT every ~1 ms. Retain
+                    // immediate first acquisition and explicit reacquisition.
+                    const bool due=f0_<=500.f||refreshCycle_||!haveCycle_||pos_-lastModelSample_>=unsigned(rate_*.003f);
+                    if(due&&(confidence_>.78f||(haveCycle_&&pos_-acceptedSample_<unsigned(rate_*.040f)&&periodEvidence_>.87f)))rebuild(rate_/std::max(65.f,f0_-slope_*rate_/(2*f0_)),targetHz);refreshCycle_=false;}}
             const float v=modelVoicingTarget();voiced_=step(voiced_,v,v>voiced_?voiceAttack_:voiceRelease_);
             if(firstSettledSample_==0&&voiced_>=.9f)firstSettledSample_=seen_;
             phase_+=targetHz*invRate_;if(phase_>=1)phase_-=1;cycleFade_=std::min(1.f,cycleFade_+cycleStep_);

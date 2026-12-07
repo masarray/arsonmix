@@ -15,13 +15,13 @@ from scipy.io import wavfile
 from bender_m1c_diagnostics import PROBE, FS, pitch_oracle, envelope_correlation
 from bender_psola_lab import render as psola_render, self_test as psola_self_test
 
-BASE = "6a10942d30a61023a47147d54ee3d85ad0a61fa6"
+BASE = "d2f00356e25884e4e5ff3b89f7fc0d401db8fb7f"
 CORPUS = "9388a431e40ecb121018997686bff570967d84b0"
 CLIPS = {
     "1089-134691-0001.wav": "cf4e5fa075c2d58b2babe8c8f9c6972772a734ee",
     "121-121726-0010.wav": "00ea5a5e45c2f295a29692df5b9b054f011e0eaf",
 }
-SETTINGS = [(0, 0), (7, 0), (-7, 0), (12, 0), (-12, 0), (0, -1.5), (0, 7), (0, -7), (0, 12), (0, -12), (7, 4), (-7, -4), (12, 12), (-12, -12)]
+SETTINGS = [(0, 0), (7, 0), (-7, 0), (12, 0), (-12, 0), (0, -1.5), (0, 7), (0, -7), (0, 12), (0, -12), (2.77, 3.77), (7, 4), (-7, -4), (12, 12), (-12, -12)]
 ROOT = Path(__file__).resolve().parents[1]
 
 def download(url, limit):
@@ -125,11 +125,18 @@ def main():
             baseline.mkdir()
             (baseline / "Core.h").write_bytes(download(
                 "https://raw.githubusercontent.com/masarray/arsonmix/" + BASE + "/engine/builtin_fx/bender/Core.h", 100000))
+            (baseline / "SourceFormant.h").write_bytes(download(
+                "https://raw.githubusercontent.com/masarray/arsonmix/" + BASE + "/engine/builtin_fx/bender/SourceFormant.h", 100000))
         exes = {}
         for label, src in [("before", baseline), ("after", ROOT / "engine/builtin_fx/bender")]:
             exe = work / label
             subprocess.run(["g++", "-std=c++20", "-O3", "-I" + str(src.resolve()), str(probe), "-o", str(exe)], check=True)
             exes[label] = exe
+            chorus=work/("chorus-"+label)
+            subprocess.run(["g++","-std=c++20","-O3","-I"+str(src.resolve()),str(ROOT/"tests/bender_chorus.cpp"),"-o",str(chorus)],check=True)
+            result=subprocess.check_output([str(chorus)],text=True)
+            (args.out/("chorus-"+label+".txt")).write_text(result,encoding="utf-8")
+            print("CHORUS "+label+"\n"+result,flush=True)
         formant_exe=work/"source_filter_lab"
         subprocess.run(["g++","-std=c++20","-O3",str(ROOT/"tests/bender_formant_lab.cpp"),"-o",str(formant_exe)],check=True)
         # Same harmonic excitation, known resonance. Compare spectral

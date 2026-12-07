@@ -439,3 +439,31 @@ connected-phoneme cases at all supported sample rates. Physical and
 licensed Waves listening still required. No redundant FIELD build.
 
 M4d ab41ae0 scoped regression 47747068348: all 16 new source-filter continuity cases passed, zero heavy attenuation frames; +/-12 legacy centroid regression failed (552.7/1220.9 Hz versus 400/1600 Hz) because confidence-driven mode selection kept mixing in source-filter output. Reject confidence-dependent switching. Use deterministic formant-depth transition: source-filter through +/-7, legacy at +/-12, smoothly interpolated between. This is a deliberately partial range FIELD candidate, not completion of M4c. The old extreme gate remains unmodified. No claims of continuity at extreme settings. Native and real speech must pass before FIELD.
+
+
+## Upper-register chorus report / V3.5 physical button states (2026-12-07)
+
+Owner reports chorus breakup, verse normal, screenshot Custom P+2.77,
+F+3.77, MIX30%, D5 readout, LINK lit. D5 (587.33 Hz) is within the 65–900
+Hz detector range; expected shifted fundamental ~689 Hz. Do not infer
+actual F0 trajectory or exact binary from screenshot. Source-only formant
+path does not apply to nonzero pitch. At 8k detector rate D5 has only ~14
+samples per period; full-rate warm refinement now uses gain-invariant
+period similarity. Upper-register rebuilds (>500 Hz) are limited to a
+3 ms cadence except acquisition/refresh, because the 1.5 ms crossfade
+was repeatedly reset at high F0. No wider tracking-range claim or
+single-cycle parity claim. A/B known-F0 chorus diagnostic compares the
+exact previous FIELD source at three rates, 587 Hz vibrato, moving
+upper register and near-ceiling notes, exact screenshot controls at
+100% and 30% wet (extract wet contribution independently). This is a
+diagnostic, not proof of acoustic acceptance.
+
+V3.5 replaces black dimming / colored rounded rectangle state overlays
+with twelve complete transparent physical SVGs (six families x two
+states), placed at identical geometry with immutable rasterized UI
+cache. All eleven illuminated controls use shared pairs and canonical
+readback. Plate cleanup removes stale baked switch-light residues with
+localized texture interpolation. Original chassis, caps, geometry,
+state, nonilluminated LCD controls remain. Figma assembled V3.5 65:314,
+asset sheet 65:79; earlier recolor study is archived, V3.4 retained.
+Native screenshot and visual/physical acceptance still required.
