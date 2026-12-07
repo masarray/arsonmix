@@ -15394,7 +15394,13 @@ private:
                             }
                             if(auto* guitar=dynamic_cast<armix::builtin_fx::GuitarRigEditor*>(editor)) {
                                 auto held=owner;
-                                guitar->bindHostBypassReadback([this,held,nativeTarget,nativeChannel,lane,slot,token] {
+                                guitar->bindHostPower([this,held,nativeTarget,nativeChannel,lane,slot,token](bool bypass){
+                                    const bool ok=nativeTarget?engine_.bypassRetainedNativeFx(held,armix::mixer::ChannelId{nativeChannel},std::size_t(slot),token,bypass):
+                                        engine_.bypassRetainedRoutedFx(held,lane,slot,token,bypass);
+                                    if(ok)emitApprovedNativeSnapshot();
+                                    else emitNotice("Guitar FX bypass rejected: FX lease changed",true);
+                                    return ok;
+                                },[this,held,nativeTarget,nativeChannel,lane,slot,token] {
                                     const auto current=nativeTarget?
                                         engine_.retainedNativeFxPower(held,armix::mixer::ChannelId{nativeChannel},
                                             static_cast<std::size_t>(slot),token):

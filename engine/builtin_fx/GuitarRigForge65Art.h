@@ -54,7 +54,7 @@ inline void image(juce::Graphics& g,const juce::Image& i,Rect b){
 }
 struct Art {
     juce::Image gate,drive,amp,cab,chassis,stage,deck,patch,input,output;
-    juce::Image goldcap,ampcap,rest,pressed,ledon,ledoff,rockeron,rockeroff;
+    juce::Image goldcap,ampcap,rest,pressed,ledon,ledoff,rockeron,rockeroff,navthumb;
     bool ready() const noexcept {
         return gate.isValid()&&drive.isValid()&&amp.isValid()&&cab.isValid()&&
             chassis.isValid()&&stage.isValid()&&deck.isValid()&&patch.isValid()&&input.isValid()&&output.isValid()&&
@@ -73,7 +73,7 @@ struct Art {
             FORGE_LOAD(chassis);FORGE_LOAD(stage);FORGE_LOAD(deck);FORGE_LOAD(patch);
             FORGE_LOAD(input);FORGE_LOAD(output);FORGE_LOAD(goldcap);FORGE_LOAD(ampcap);
             FORGE_LOAD(rest);FORGE_LOAD(pressed);FORGE_LOAD(ledon);FORGE_LOAD(ledoff);
-            FORGE_LOAD(rockeron);FORGE_LOAD(rockeroff);
+            FORGE_LOAD(rockeron);FORGE_LOAD(rockeroff);FORGE_LOAD(navthumb);
 #undef FORGE_LOAD
 #endif
             return result;
@@ -126,7 +126,6 @@ inline void opticalWell(juce::Graphics& g,Rect b,float strength,bool rail){
 inline void chainSelection(juce::Graphics& g,Rect tile,float intensity){
     if(intensity<=0.f||!g.clipRegionIntersects(tile.getSmallestIntegerContainer()))return;
     const float x=tile.getX(),y=tile.getY();
-    opticalWell(g,{x+6,y,172,136},intensity,false);
     opticalWell(g,{x+20,y+138,144,10},intensity,true);
     const auto gold=juce::Colour(0xffc99a58),shine=juce::Colour(0xffffe4b0);
     juce::ColourGradient rail(gold.withAlpha(0.f),x+20,y+143,gold.withAlpha(0.f),x+164,y+143,false);
@@ -156,7 +155,8 @@ struct ChainHitLook final : juce::LookAndFeel_V4 {
         // Keyboard focus remains a discrete, non-colour-only affordance.
         if(b.hasKeyboardFocus(true)){
             g.setColour(juce::Colour(0xffe6cfaa).withAlpha(.45f));
-            g.drawRoundedRectangle(b.getLocalBounds().toFloat().reduced(2.f),4.f,1.f);
+            const auto r=b.getLocalBounds().toFloat();
+            g.fillRoundedRectangle({r.getCentreX()-8.f,r.getY()+1.f,16.f,1.f},.5f);
         }
     }
     void drawButtonText(juce::Graphics&,juce::TextButton&,bool,bool) override {}
