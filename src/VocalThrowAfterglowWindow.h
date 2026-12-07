@@ -20,6 +20,7 @@ public:
         enum class Tempo { manual, listening, locked } tempo=Tempo::manual;
         float musicBpm=0.f;
         std::uint64_t musicSource=0;
+        bool sending=false;
     };
     struct Entry {juce::String id,name;};
     struct Source {std::uint64_t id=0,epoch=0,revision=0;juce::String name;};
@@ -50,6 +51,23 @@ public:
               image("vt6throwchrome_png"),image("vt6throwplunger_png"),image("vt6throwlettering_png"),
               image("vt6throwletteringlit_png"),image("vt6throwringlit_png"),image("vt6mixrotor_png"),
               image("vt6lcdglass_png")};
+        // Snapshot the three static Figma planes on a CPU ARGB image once.
+        // Use the same cached alpha for painting and the window's hit map.
+        if (art_[0].isValid()) {
+            faceplate_ = juce::Image(juce::Image::ARGB,getWidth(),getHeight(),true,
+                                      juce::SoftwareImageType{});
+            juce::Graphics g(faceplate_);
+            g.setImageResamplingQuality(juce::Graphics::highResamplingQuality);
+            layer(g,0,{0,0,715,288.5f});
+            layer(g,1,{29,5,263,48});
+            layer(g,2,{547,19,110,30});
+            dragMask_.resize(std::size_t(getWidth())*std::size_t(getHeight()));
+            juce::Image::BitmapData pixels(faceplate_,juce::Image::BitmapData::readOnly);
+            for(int y=0;y<getHeight();++y)
+                for(int x=0;x<getWidth();++x)
+                    dragMask_[std::size_t(y*getWidth()+x)]=pixels.getPixelColour(x,y).getAlpha();
+        }
+        setMouseCursor(juce::MouseCursor::DraggingHandCursor);
         close_.bind(*this,"Close",closeBox,[this]{hide();});
         trigger_.bind(*this,"THROW",triggerBox,[this]{accept({});});
         tap_.bind(*this,"TAP",{440,164,34,26},[this]{tap();});
@@ -61,10 +79,9 @@ public:
         for(int i=0;i<4;++i)
             rhythm_[std::size_t(i)].bind(*this,divisions[std::size_t(i)],{xs[std::size_t(i)],245,widths[std::size_t(i)],27},
                 [this,i]{edit([i](Settings& s){s.division=i;});});
-        const std::array<const char*,3> modes{{"MAN","AUTO","HYBRID"}};
-        for(int i=0;i<3;++i)
-            modes_[std::size_t(i)].bind(*this,modes[std::size_t(i)],{380+i*54,245,49,27},
-                [this,i]{edit([i](Settings& s){s.mode=i;});});
+        hitMode_.bind(*this,"HIT",{380,245,90,27},[this]{
+            edit([](Settings& s){s.mode=Settings::hitMode;});
+        });
         for(int i=0;i<6;++i) {
             const auto y=109+(i/3)*24;const auto x=237+(i%3)*80;
             minus_[std::size_t(i)].bind(*this,"−",{x,y,17,20},[this,i]{editDetail(i,-1);});
@@ -110,11 +127,21 @@ public:
         stopTimer();range_.setLookAndFeel(nullptr);
     }
     bool present(bool recenter) {
-        if(!art_[0].isValid()||!read_()){hide();return false;}
+        if(!faceplate_.isValid()||!read_()){hide();return false;}
         const bool first=getPeer()==nullptr;
         placeFloatingEditor(*this,mixer_,first||recenter);
         if(first)addToDesktop(juce::ComponentPeer::windowIsSemiTransparent);
-        if(getPeer()==nullptr)return false;
+        auto* ownPeer=getPeer();
+        if(ownPeer==nullptr)return false;
+#if defined(_WIN32)
+        if(first) {
+            // Per-pixel alpha needs coherent pixels across partial LCD/knob
+            // repaints. Keep this small transparent peer on JUCE's software
+            // backend; do not change the mixer or other FX renderers.
+            const int software=ownPeer->getAvailableRenderingEngines().indexOf("Software Renderer");
+            if(software>=0)ownPeer->setCurrentRenderingEngine(software);
+        }
+#endif
         if(!attachOwnedFloatingWindow(*this,mixer_)){hide();return false;}
         setVisible(true);
         sync();
@@ -130,36 +157,41 @@ public:
         if(!shown)hide();
         return shown;
     }
-    void hide() {stopTimer();dragging_=false;preview_.reset();menu_=Menu::closed;setVisible(false);}
+    void hide() {stopTimer();dragging_=movingWindow_=false;preview_.reset();menu_=Menu::closed;setVisible(false);}
     void mouseDown(const juce::MouseEvent& e) override {
-        if(e.mods.isLeftButtonDown()&&e.y<55){drag_.startDraggingComponent(this,e);}
+        movingWindow_=e.mods.isLeftButtonDown()&&e.eventComponent==this;
+        if(movingWindow_)drag_.startDraggingComponent(this,e);
     }
     void mouseDrag(const juce::MouseEvent& e) override {
-        if(e.mouseDownPosition.y<55)drag_.dragComponent(this,e,nullptr);
+        if(movingWindow_)drag_.dragComponent(this,e,nullptr);
     }
+    void mouseUp(const juce::MouseEvent&) override {movingWindow_=false;}
     bool keyPressed(const juce::KeyPress& k) override {
         if(k==juce::KeyPress::escapeKey){if(menu_==Menu::closed)hide();else leaveMenu();return true;}
         return false;
     }
     bool hitTest(int x,int y) override {
-        return art_[0].isValid()&&art_[0].getPixelAt(
-            juce::jlimit(0,art_[0].getWidth()-1,x*art_[0].getWidth()/getWidth()),
-            juce::jlimit(0,art_[0].getHeight()-1,y*art_[0].getHeight()/getHeight())).getAlpha()>0;
+        if(!faceplate_.getBounds().contains(x,y)||dragMask_.empty())return false;
+        return dragMask_[std::size_t(y*faceplate_.getWidth()+x)]>=32;
     }
     void paint(juce::Graphics& g) override {
-        layer(g,0,{0,0,715,288.5f});
-        layer(g,1,{29,5,263,48});layer(g,2,{547,19,110,30});
+        {
+            juce::Graphics::ScopedSaveState state(g);
+            g.setOpacity(1.f);
+            g.drawImageAt(faceplate_,0,0);
+        }
         label(g,"PERFORMANCE",{56,67,128,17},10);
         label(g,"ECHO MIX",{531,67,128,17},10);
         layer(g,3,{56,81,128,128});
         auto cap=juce::Rectangle<float>{63,88,114,114};
         if(trigger_.isDown())cap=cap.reduced(2.9f).translated(0,2.3f);
         const bool tail=state_&&state_->tail;
-        const bool lit=tail||trigger_.isDown();
+        const bool sending=state_&&state_->sending;
+        const bool lit=sending||tail||trigger_.isDown();
         layer(g,4,cap);layer(g,lit?6:5,cap);
         if(lit)layer(g,7,{67,92,106,106});
-        label(g,tail?"THROW ACTIVE":"READY",{55,204,130,18},9,
-              tail?amber:0xffb7aca0);
+        label(g,sending?"SENDING":tail?"ECHO TAIL":"READY",{55,204,130,18},9,
+              lit?amber:0xffb7aca0);
         layer(g,9,{223,79,269,128});
         if(state_){
             if(menu_==Menu::closed)paintLcd(g,*state_);
@@ -227,8 +259,11 @@ private:
         g.drawFittedText(text,r,align,1);
     }
     void layer(juce::Graphics& g,int i,juce::Rectangle<float> r) {
-        if(const auto& im=art_[std::size_t(i)];im.isValid())
+        if(const auto& im=art_[std::size_t(i)];im.isValid()){
+            juce::Graphics::ScopedSaveState state(g);
+            g.setOpacity(1.f);
             g.drawImage(im,r,juce::RectanglePlacement::stretchToFit);
+        }
     }
     void paintMix(juce::Graphics& g) {
         const float mix=preview_.value_or(state_?state_->settings.wet:.42f);
@@ -253,19 +288,20 @@ private:
         label(g,juce::String(juce::roundToInt(mix*100.f))+"%",{543,196,104,25},17,0xffffdfac);
     }
     void paintLcd(juce::Graphics& g,const Snapshot& s) {
-        label(g,detailsVisible_?"CAPTURE SETTINGS":"PHRASE TAIL",{239,93,110,15},9,
+        const bool hit=s.settings.mode==Settings::hitMode;
+        label(g,detailsVisible_?(hit?"ECHO SETTINGS":"CAPTURE SETTINGS"):(hit?"HIT ECHO":"PHRASE TAIL"),{239,93,110,15},9,
               0xffb9a99c,juce::Justification::centredLeft);
-        label(g,warning_.isNotEmpty()?warning_:s.tail?"ECHO ACTIVE":s.canThrow?"STANDBY":"OFFLINE",
+        label(g,warning_.isNotEmpty()?warning_:s.sending?"SEND ON":s.tail?"ECHO TAIL":s.canThrow?"STANDBY":"OFFLINE",
               {318,93,156,15},9,amber,juce::Justification::centredRight);
         if(detailsVisible_){
             const auto& v=s.settings;
             const std::array<juce::String,6> vals{{
-                juce::String(v.repeats)+" RPT",juce::String(juce::roundToInt(v.captureMs))+" CAP",
+                juce::String(v.repeats)+(hit?" TAIL":" RPT"),juce::String(juce::roundToInt(v.captureMs))+" CAP",
                 juce::String(juce::roundToInt(v.silenceMs))+" HOLD",
                 juce::String(juce::roundToInt(v.thresholdDb))+" dB",
                 juce::String(juce::roundToInt(v.decay*100.f))+" DEC",
                 juce::String(juce::roundToInt(v.ducking*100.f))+" DUK"}};
-            for(int i=0;i<6;++i)label(g,vals[std::size_t(i)],
+            for(int i=0;i<6;++i)if(!hit||(i!=1&&i!=2))label(g,vals[std::size_t(i)],
                 {254+(i%3)*80,109+(i/3)*24,42,20},9,amber);
         }else for(int side=0;side<2;++side){
             label(g,side?"R":"L",{239,112+20*side,14,15},9);
@@ -306,14 +342,15 @@ private:
             rhythm_[std::size_t(i)].setEnabled(s.canSet);
             rhythm_[std::size_t(i)].setToggleState(s.settings.division==i,juce::dontSendNotification);
         }
-        for(int i=0;i<3;++i){
-            modes_[std::size_t(i)].setEnabled(s.canSet);
-            modes_[std::size_t(i)].setToggleState(s.settings.mode==i,juce::dontSendNotification);
-        }
+        const bool hit=s.settings.mode==Settings::hitMode;
+        hitMode_.setButtonText(hit?"HIT":"USE HIT");
+        hitMode_.setEnabled(!hit&&s.canSet&&!s.blocked);
+        hitMode_.setToggleState(hit,juce::dontSendNotification);
+        trigger_.setButtonText(hit?"HIT":"THROW");
         for(int i=0;i<6;++i){
             auto& minus=minus_[std::size_t(i)];auto& plus=plus_[std::size_t(i)];
-            minus.setVisible(detailsVisible_&&menu_==Menu::closed);
-            plus.setVisible(detailsVisible_&&menu_==Menu::closed);
+            const bool shown=detailsVisible_&&menu_==Menu::closed&&(!hit||(i!=1&&i!=2));
+            minus.setVisible(shown);plus.setVisible(shown);
             minus.setEnabled(s.canSet);plus.setEnabled(s.canSet);
         }
         refreshMenu();
@@ -353,10 +390,10 @@ private:
     }
     enum class Menu { closed, presets, music, edit };
     static Settings factory(int index){
-        Settings s{};
-        if(index==1){s.division=1;s.repeats=4;s.captureMs=330.f;s.decay=.6f;}
-        else if(index==2){s.bpm=72.f;s.captureMs=650.f;s.wet=.48f;}
-        else if(index==3){s.mode=0;s.captureMs=280.f;s.silenceMs=180.f;}
+        Settings s{};s.mode=Settings::hitMode;
+        if(index==1){s.division=1;s.repeats=4;s.decay=.6f;}
+        else if(index==2){s.bpm=72.f;s.wet=.48f;}
+        else if(index==3){s.repeats=1;s.wet=.35f;}
         return s;
     }
     void refreshMenu(){
@@ -445,7 +482,7 @@ private:
     std::unique_ptr<juce::Drawable> closeGlyph_;
     Key close_,trigger_,tap_,bypass_,details_;
     std::array<Key,4> rhythm_{};
-    std::array<Key,3> modes_{};
+    Key hitMode_;
     std::array<Key,6> minus_{},plus_{};
     Key presets_,music_,previous_,next_,chosen_,confirm_,return_;
     std::array<Key,4> libraryOps_{};
@@ -458,6 +495,9 @@ private:
     DialLook dialLook_;
     juce::Slider range_;
     juce::ComponentDragger drag_;
+    juce::Image faceplate_;
+    std::vector<juce::uint8> dragMask_;
+    bool movingWindow_=false;
     std::optional<float> preview_;
     juce::String warning_;
     juce::uint32 warningAt_=0,previewAt_=0,lastTap_=0,step_=0;

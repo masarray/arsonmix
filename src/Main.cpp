@@ -3567,6 +3567,7 @@ private:
             Afterglow::Snapshot state{fx->acceptedSettings(),fx->observedTailActive(),
                 bool(pendingNativeThrow_.owner)||!fx->stateSnapshotQuiescent(),
                 allowed,allowed,gates.effectiveBypassed()};
+            state.sending=fx->observedHitActive();
             if(const auto& tempo=lastMusicTempo_;tempo.source.value&&tempo.source.value!=channel&&tempo.epoch==epoch) {
                 state.musicSource=tempo.source.value;
                 state.tempo=tempo.active&&tempo.tempo.locked&&engine_.nativeTopologyMatches(tempo.epoch,tempo.revision)?

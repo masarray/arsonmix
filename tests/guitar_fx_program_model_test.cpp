@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "../engine/builtin_fx/guitar/GuitarFactoryTones.h"
+#include "../engine/builtin_fx/GuitarRigOpticalMeterPolicy.h"
 #include <cassert>
 #include <cstddef>
 #include <limits>
@@ -19,6 +20,28 @@ static_assert(sameTone(factoryTone(2),factoryTone(2)));
 static_assert(!sameTone(factoryTone(1),factoryTone(3)));
 
 int main() {
+    {
+        using namespace armix::builtin_fx::forge82;
+        MeterLane m;
+        assert(amplitudeDb(0.f)==-120.f);
+        assert(amplitudeDb(std::numeric_limits<float>::infinity())==-120.f);
+        assert(amplitudeDb(2.f)==0.f);
+        assert(m.observe(std::pow(10.f,-12.f/20.f),true,true,100.));
+        assert(m.state.lit==24&&m.markerCell()==-1&&m.db==-12);
+        assert(m.observe(std::pow(10.f,-36.f/20.f),true,true,200.));
+        assert(m.state.lit==12&&m.markerCell()==23);
+        assert(!m.observe(1.f,false,true,250.)); // unchanged serial cannot refresh level
+        assert(m.observe(1.f,false,true,301.));
+        assert(m.state.lit==0&&m.markerCell()==23&&m.db==-120);
+        assert(m.observe(0.f,false,true,1300.));
+        assert(m.state.peak==22&&m.markerCell()==21);
+        assert(m.observe(1.f,true,true,1400.));
+        assert(m.state.lit==30&&m.markerCell()==-1);
+        assert(m.observe(0.f,true,true,1450.));
+        assert(m.markerCell()==29);
+        assert(m.observe(0.f,false,false,1500.));
+        assert(m.state.lit==0&&m.markerCell()==-1&&m.db==-120);
+    }
     constexpr auto base=factoryCleanProgram();
     for(std::size_t i=0;i<factoryToneNames.size();++i) {
         const auto tone=factoryTone(i);

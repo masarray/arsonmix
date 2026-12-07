@@ -123,9 +123,33 @@ def exercise(browser,out,evidence,width,height):
     state["revision"]="3"
     page.evaluate("s=>window.__nativeListeners.get('arMixSoundPadState')(s)",state)
     assert float(page.locator(".sp-bank .meter-fill.left").evaluate("e=>e.style.getPropertyValue('--lit')").rstrip("%"))>float(page.locator(".sp-bank .meter-fill.right").evaluate("e=>e.style.getPropertyValue('--lit')").rstrip("%"))
+    # A short hit followed by one zero snapshot: no further native state
+    # notifications. Its stereo hold must continue down the V51 LED grid.
+    marker=page.locator(".sp-bank .meter-lane .meter-peak-hold").first
+    extent=lambda: float(marker.evaluate("e=>parseFloat(e.style.getPropertyValue('--peak-extent'))"))
+    high=extent()
+    state["fader"].update(peakL=0,peakR=0)
+    page.evaluate("s=>window.__nativeListeners.get('arMixSoundPadState')(s)",state)
+    assert marker.evaluate("e=>e.style.opacity")=="1"
+    assert extent()==high
+    page.wait_for_function("""high=>{const e=document.querySelector('.sp-bank .meter-peak-hold');
+      const x=parseFloat(e.style.getPropertyValue('--peak-extent'));
+      return e.style.opacity==='1'&&x<high&&x>14;}""",arg=high,timeout=2500)
+    page.wait_for_function("()=>[...document.querySelectorAll('.sp-bank .meter-peak-hold')].every(e=>e.style.opacity==='0')",timeout=7000)
+    # A measured hit after invalidation must repaint even at the same level.
+    state["fader"].update(peakL=.5,peakR=.25)
+    page.evaluate("s=>window.__nativeListeners.get('arMixSoundPadState')(s)",state)
+    assert marker.evaluate("e=>e.style.opacity")=="1"
     state["fader"].update(meterValid=False)
     page.evaluate("s=>window.__nativeListeners.get('arMixSoundPadState')(s)",state)
     assert page.locator(".sp-bank .meter-fill.left").evaluate("e=>e.style.getPropertyValue('--lit')")=="0%"
+    assert marker.evaluate("e=>e.style.opacity")=="0"
+    state["fader"].update(meterValid=True)
+    page.evaluate("s=>window.__nativeListeners.get('arMixSoundPadState')(s)",state)
+    assert float(page.locator(".sp-bank .meter-fill.left").evaluate("e=>e.style.getPropertyValue('--lit')").rstrip("%"))>0
+    assert marker.evaluate("e=>e.style.opacity")=="1"
+    state["fader"].update(meterValid=False)
+    page.evaluate("s=>window.__nativeListeners.get('arMixSoundPadState')(s)",state)
     # Repeated native meter snapshots must not mutate any pad DOM, including
     # hidden page two. A real metadata edit must still paint immediately.
     page.evaluate("""()=>{window.__padMutations=0;

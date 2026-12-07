@@ -28,7 +28,7 @@ test("moving hardware has stable projected pointer and fixed independent press b
 test("FORGE idle redraws only when observed quantized meter, status or accepted power changes",()=>{
  const e=readFileSync(new URL("../engine/builtin_fx/GuitarRigEditor.h",import.meta.url),"utf8");
  const tick=e.slice(e.indexOf("void timerCallback() override"),e.indexOf("void loadArt()"));
- assert(tick.includes("if(in!=meterIn_||out!=meterOut_)"));assert(tick.includes("if(live!=meterLive_)"));
+ assert(tick.includes("if(inputChanged||outputChanged)"));assert(tick.includes("meterIn_.observe(input,fresh,live,meterNow)"));assert(tick.includes("if(live!=meterLive_)"));
  assert(tick.includes("if(!usesHardwareChrome()){repaint();return;}"));
  assert(!tick.trimEnd().endsWith("repaint();\n    }"));
  assert(e.includes("if(!usesHardwareChrome())loadArt();"));
