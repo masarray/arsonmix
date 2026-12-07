@@ -122,9 +122,25 @@ struct EditorQualification {
         if(fine<=770.||fine>=850.)return fail(__LINE__);
         click(341,406,2);if(!settle()||s.desired().bands[0].frequency!=Band{}.frequency||!capture(e,"v41-rotary-reset.png"))return fail(__LINE__);
         e.model_.undo();if(!settle()||s.desired().bands[0].frequency!=fine)return fail(__LINE__);
-        // Far-right readout is collision-free; only power consumes clicks.
+        // Pure placement regression at plot corners and the original 12.55 kHz
+        // failure, with Details both open and closed. Actual pointer test follows.
+        for(bool details:{false,true}){
+            for(const auto pnt:{Editor::P{49.f,63.f},Editor::P{877.f,63.f},
+                                Editor::P{49.f,483.f},Editor::P{877.f,483.f},
+                                Editor::P{Editor::hzX(12550.),Editor::dbY(-.1)}}){
+                std::array<Editor::R,bandCount> occupied{};
+                occupied[0]=Editor::rect(pnt.x-19,pnt.y-19,38,38);
+                const auto q=Editor::placeQuick(pnt,occupied,details);
+                if(q.isEmpty()||!Editor::plot().contains(q.expanded(3.f))||
+                   q.expanded(3.f).intersects(occupied[0])||
+                   q.expanded(3.f).intersects(Editor::rect(183,357,560,120))||
+                   (details&&q.expanded(3.f).intersects(Editor::rect(493,243,250,104))))return fail(__LINE__);
+            }
+        }
+        // Far-right readout is collision-free; both quick controls are usable.
         click(Editor::hzX(12550.),Editor::dbY(-.1),2);if(!settle())return fail(__LINE__);
         const int high=e.model_.selected();if(high<0||high==0)return fail(__LINE__);
+        e.tickMotion(e.motionNow()+160.);
         const auto readout=e.quickBounds();if(readout.isEmpty())return fail(__LINE__);
         for(std::size_t i=0;i<bandCount;++i)if(s.desired().bands[i].present){
             const auto d=e.point(s.desired().bands[i]);if(readout.expanded(3.f).intersects(Editor::rect(d.x-19,d.y-19,38,38)))return fail(__LINE__);
@@ -139,6 +155,10 @@ struct EditorQualification {
         if(s.desired().monitor.solo!=high||!settle()||!capture(e,"v44-point-audition.png"))return fail(__LINE__);
         e.pointerUp();if(!settle()||s.desired().monitor.solo!=-1)return fail(__LINE__);
         e.pointerDown(audition,juce::ModifierKeys{},1);
+        const auto priorHz=s.desired().bands[std::size_t(high)].frequency;
+        e.pointerDrag({audition.x-12.f,audition.y});
+        if(!settle()||s.desired().bands[std::size_t(high)].frequency>=priorHz||
+           s.desired().monitor.solo!=high)return fail(__LINE__);
         e.focusLost(juce::Component::focusChangedDirectly);
         if(!settle()||s.desired().monitor.solo!=-1)return fail(__LINE__);
         e.model_.remove();if(!settle())return fail(__LINE__);e.model_.select(0);
