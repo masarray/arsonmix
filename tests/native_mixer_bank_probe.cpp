@@ -507,11 +507,94 @@ static void probeNativeFxRackGesture(const juce::var& snapshot){
     window.removeFromDesktop();
 }
 
+static void probeNativeWireSnap(const juce::var& snapshot,const char* output){
+    MixerProbeWindow window;
+    window.setBounds(0,0,626,866);
+    window.addToDesktop(juce::ComponentPeer::windowIsTemporary);
+    window.setVisible(true);
+    NativeMixerBank wireBank;
+    wireBank.setBounds(window.getLocalBounds());
+    window.addAndMakeVisible(wireBank);
+    auto view=snapshot.clone();
+    auto* graph=view.getProperty("graph",{}).getDynamicObject();
+    // Remove the existing parallel send in this isolated fixture. The
+    // pointer test must create exactly one real canonical transaction.
+    graph->setProperty("edges",juce::var(juce::Array<juce::var>{}));
+    std::vector<juce::var> sent;
+    wireBank.onIntent=[&](juce::var command){sent.push_back(command);};
+    wireBank.acceptSnapshot(view);
+    auto fold=wireBank.foldState();fold.wire=true;
+    // Capture the opened tray, not a transient frame of the folding rail.
+    wireBank.setFold(fold,false);
+    NativeMixerStrip *from=nullptr,*to=nullptr;
+    NativeWireLayer* layer=nullptr;
+    for(auto* child:wireBank.getChildren()){
+        if(auto* strip=dynamic_cast<NativeMixerStrip*>(child)){
+            if(strip->identity()==9007199254740993ULL)from=strip;
+            if(strip->identity()==12)to=strip;
+        }
+        if(auto* w=dynamic_cast<NativeWireLayer*>(child))layer=w;
+    }
+    check(from&&to&&layer&&wireBank.foldState().wire,"native desktop wire gesture fixture");
+    const auto start=from->jack(true),dest=from->getLocalPoint(to,to->jack(false));
+    const auto mouse=juce::Desktop::getInstance().getMainMouseSource();
+    const auto time=juce::Time::getCurrentTime();
+    const auto event=[&](juce::Point<float> p,bool down,bool moved){
+        const auto mods=down?juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier):juce::ModifierKeys{};
+        return juce::MouseEvent(mouse,p,mods,0,0,0,0,0,from,from,time,start,time,1,moved);
+    };
+    from->mouseDown(event(start,true,false));
+    from->mouseDrag(event(start.translated(3,0),true,true));
+    check(!layer->draftVisible()&&sent.empty(),"WIRE below 5px does not arm");
+    from->mouseDrag(event(dest.translated(21,0),true,true));
+    const auto socket=layer->getLocalPoint(to,to->jack(false));
+    const WirePoint socketPoint{socket.x,socket.y};
+    check(layer->draftDocked()&&layer->draftTip()==socketPoint&&sent.empty(),
+          "22px magnet seats the rendered head in the IN centre before release");
+    const auto outFile=output?juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(output)):juce::File{};
+    if(output){
+        const auto shot=wireBank.createComponentSnapshot(layer->getBounds(),true,1.f);
+        check(shot.getPixelAt(juce::roundToInt(socket.x),juce::roundToInt(socket.y)).getGreen()>110,
+              "real JUCE paint shows seated cable at IN");
+        const auto f=outFile.getChildFile("native-wire-snap-docked.png");
+        check(!f.exists()||f.deleteFile(),"stale WIRE dock raster");
+        juce::FileOutputStream out(f);
+        check(out.openedOk()&&juce::PNGImageFormat().writeImageToStream(shot,out),"save WIRE catch on hold");
+    }
+    from->mouseDrag(event(dest.translated(23,0),true,true));
+    check(layer->draftDocked()&&layer->draftTip()==socketPoint&&sent.empty(),"24px release hysteresis holds exact socket");
+    from->mouseDrag(event(dest.translated(25,0),true,true));
+    check(layer->draftVisible()&&!layer->draftDocked()&&layer->draftTip()!=socketPoint,
+          "outside 24px the visible connector follows the cursor again");
+    if(output){
+        const auto shot=wireBank.createComponentSnapshot(layer->getBounds(),true,1.f);
+        const auto f=outFile.getChildFile("native-wire-snap-free.png");
+        check(!f.exists()||f.deleteFile(),"stale WIRE free raster");
+        juce::FileOutputStream out(f);
+        check(out.openedOk()&&juce::PNGImageFormat().writeImageToStream(shot,out),"save free connector");
+    }
+    from->mouseUp(event(dest.translated(25,0),false,true));
+    check(!layer->draftVisible()&&sent.empty(),"off-socket release clears preview without patching");
+    from->mouseDown(event(start,true,false));
+    from->mouseDrag(event(dest.translated(21,0),true,true));
+    from->mouseUp(event(dest.translated(23,0),false,true));
+    check(sent.size()==1&&sent.front().getProperty("operation",{})==juce::var("APPLY_WIRE_TRANSACTION"),
+          "retained socket produces one canonical patch on release");
+    const auto q=sent.front().getProperty("payload",{}).getProperty("changes",{})[0];
+    check(q.getProperty("op",{})==juce::var("CONNECT")&&q.getProperty("to",{})==juce::var("12"),
+          "wire patch retains exact destination identity");
+    window.removeFromDesktop();
+}
+
 int runBankProbe(int argc,char** argv){
     juce::ScopedJuceInitialiser_GUI gui;
     const auto snapshot=juce::JSON::parse(R"JSON({"schemaVersion":6,"workspaceGeneration":"4","globalFxBypassed":false,"device":{"epoch":"91"},"graph":{"revision":"25","rosterRevision":"9","mainChannelId":"18446744073709551615","capabilities":{"callbackOwnsChannelIds":true,"supportedOps":["SET_FADER","SET_MUTE","SET_SOLO","SET_PAN","SET_INPUT_GAIN","SET_WIRE_GAIN","APPLY_WIRE_TRANSACTION","SET_SEND_ENABLED","LOAD_INSERT","MOVE_INSERT","REMOVE_INSERT"]},"channels":[{"id":"9007199254740993","name":"Host","role":"INPUT","processingFormat":"MONO","primaryOutId":"18446744073709551615","source":{"label":"Input 1"},"controls":{"faderDb":0,"pan":0,"mute":false,"solo":false,"inputGainDb":0},"fxRackBypassed":false,"inserts":[{"name":"Parametric EQ","id":"exact-test-lease","catalogId":"armix.eq","bypassed":false}]},{"id":"12","name":"Music","role":"INPUT","processingFormat":"STEREO","primaryOutId":"18446744073709551615","controls":{"faderDb":-6,"pan":0,"mute":false,"solo":false},"fxRackBypassed":false,"inserts":[]},{"id":"18446744073709551615","name":"Master","role":"MAIN","processingFormat":"STEREO","controls":{"faderDb":0,"pan":0,"mute":false,"solo":false},"fxRackBypassed":false,"inserts":[]}],"edges":[{"edgeId":"9223372036854775808","from":"9007199254740993","to":"12","gainLinear":1,"enabled":true,"sendEnabled":true,"tap":"POST_FADER","primaryOutput":false}]},"telemetry":{"channelMeterGraphRevision":"25","channelMeterRmsPeak":{"9007199254740993":{"peakL":0.5,"peakR":0.5}}}})JSON");
     if(argc>2 && juce::String::fromUTF8(argv[1])=="--player-prism"){
         probePrismPlayer(argv[2]);
+        return 0;
+    }
+    if(argc>2 && juce::String::fromUTF8(argv[1])=="--wire-snap"){
+        probeNativeWireSnap(snapshot,argv[2]);
         return 0;
     }
     if(argc>2 && juce::String::fromUTF8(argv[1])=="--mixer-visual"){
@@ -2744,56 +2827,7 @@ int runBankProbe(int argc,char** argv){
         owner.removeFromDesktop();
     }
     probeNativeFxRackGesture(snapshot);
-    {
-        NativeMixerBank wireBank;
-        wireBank.setBounds(0,0,626,866);
-        wireBank.addToDesktop(juce::ComponentPeer::windowIsTemporary);
-        wireBank.setVisible(true);
-        auto view=snapshot.clone();
-        auto* graph=view.getProperty("graph",{}).getDynamicObject();
-        // Remove the existing parallel send in this isolated fixture. The
-        // pointer test must create exactly one real canonical transaction.
-        graph->setProperty("edges",juce::var(juce::Array<juce::var>{}));
-        std::vector<juce::var> sent;
-        wireBank.onIntent=[&](juce::var command){sent.push_back(command);};
-        wireBank.acceptSnapshot(view);
-        for(auto* child:wireBank.getChildren())
-            if(auto* b=dynamic_cast<juce::Button*>(child);b&&b->getName()=="Wire section")b->onClick();
-        NativeMixerStrip *from=nullptr,*to=nullptr;
-        NativeWireLayer* layer=nullptr;
-        for(auto* child:wireBank.getChildren()){
-            if(auto* strip=dynamic_cast<NativeMixerStrip*>(child)){
-                if(strip->identity()==9007199254740993ULL)from=strip;
-                if(strip->identity()==12)to=strip;
-            }
-            if(auto* w=dynamic_cast<NativeWireLayer*>(child))layer=w;
-        }
-        check(from&&to&&layer&&wireBank.foldState().wire,"native desktop wire gesture fixture");
-        const auto start=from->jack(true),dest=from->getLocalPoint(to,to->jack(false));
-        const auto mouse=juce::Desktop::getInstance().getMainMouseSource();
-        const auto time=juce::Time::getCurrentTime();
-        const auto event=[&](juce::Point<float> p,bool down,bool moved){
-            const auto mods=down?juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier):juce::ModifierKeys{};
-            return juce::MouseEvent(mouse,p,mods,0,0,0,0,0,from,from,time,start,time,1,moved);
-        };
-        from->mouseDown(event(start,true,false));
-        from->mouseDrag(event(start.translated(3,0),true,true));
-        check(!layer->draftVisible()&&sent.empty(),"WIRE below 5px does not arm");
-        from->mouseDrag(event(dest.translated(21,0),true,true));
-        check(layer->draftVisible()&&sent.empty(),"in-range WIRE preview does not dispatch");
-        from->mouseDrag(event(dest.translated(25,0),true,true));
-        from->mouseUp(event(dest.translated(25,0),false,true));
-        check(!layer->draftVisible()&&sent.empty(),"off-socket release clears preview without patching");
-        from->mouseDown(event(start,true,false));
-        from->mouseDrag(event(dest.translated(21,0),true,true));
-        from->mouseUp(event(dest.translated(23,0),false,true));
-        check(sent.size()==1&&sent.front().getProperty("operation",{})==juce::var("APPLY_WIRE_TRANSACTION"),
-              "retained socket produces one canonical patch on release");
-        const auto q=sent.front().getProperty("payload",{}).getProperty("changes",{})[0];
-        check(q.getProperty("op",{})==juce::var("CONNECT")&&q.getProperty("to",{})==juce::var("12"),
-              "wire patch retains exact destination identity");
-        wireBank.removeFromDesktop();
-    }
+    probeNativeWireSnap(snapshot,nullptr);
     const auto findButton = [&](const juce::String& name) -> juce::Button* {
         auto descend=[&](auto&& self, juce::Component& parent)->juce::Button* {
             for(auto* child:parent.getChildren()){

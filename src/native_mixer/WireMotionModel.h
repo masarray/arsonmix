@@ -69,6 +69,27 @@ inline WireSamples wireImpact(WireGeometry g,double elapsed) noexcept {
     points.front()=g.out;points.back()=g.in;
     return points;
 }
+// An IN catch is visual feedback, not a connection. Start at the exact
+// jack, send one capped ripple up the jacket and settle while held.
+inline constexpr double snapRippleDurationMs=235;
+inline WireSamples wireSnapRipple(WireGeometry g,double elapsed) noexcept {
+    constexpr auto pi=std::numbers::pi_v<double>;
+    const auto c=wireCubic(g);
+    const double u=unit(elapsed/snapRippleDurationMs),front=1.2*u;
+    const double strength=std::min(7.,std::hypot(g.in.x-g.out.x,g.in.y-g.out.y)*.033);
+    WireSamples points{};
+    for(std::size_t i=0;i<points.size();++i){
+        const auto t=double(i)/64.;
+        points[i]=cubicAt(c,t);
+        const auto passed=front-(1-t);
+        if(passed>0&&passed<.42){
+            const auto tether=std::sin(pi*t);
+            points[i].y-=strength*(1-u)*(1-u)*tether*std::sin(2*pi*passed/.42);
+        }
+    }
+    points.front()=g.out;points.back()=g.in;
+    return points;
+}
 struct RetractFrame {WireSamples points{};double plugRadius=0;};
 inline RetractFrame wireRetract(WirePoint out,WirePoint release,double elapsed) noexcept {
     constexpr auto pi=std::numbers::pi_v<double>;

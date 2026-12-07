@@ -20,6 +20,19 @@ int main(){
  }
  for(double span:{0.,45.,150.,300.,650.,-150.}){
   WireGeometry g{{12,14},{12+span,20},72};auto c=wireCubic(g);
+  bool snapMoves=false;
+  for(int elapsed:{0,35,85,140,235}){
+   auto p=wireSnapRipple(g,elapsed);
+   check(p.front()==g.out&&p.back()==g.in,"snap ripple keeps both connectors seated");
+   for(std::size_t i=0;i<p.size();++i){
+    const auto q=cubicAt(c,double(i)/64);
+    check(std::isfinite(p[i].y),"snap ripple finite");
+    const auto d=std::abs(p[i].y-q.y);
+    if(elapsed==0||elapsed==235)check(d<1e-8,"snap ripple starts and settles at the reference curve");
+    else snapMoves=snapMoves||d>.01;
+   }
+  }
+  check(snapMoves,"snap ripple is visibly different while it travels");
   for(int elapsed=0;elapsed<=680;elapsed+=10){auto p=wireImpact(g,elapsed);check(p.front().x==g.out.x&&p.front().y==g.out.y&&p.back().x==g.in.x&&p.back().y==g.in.y,"plug moved");for(auto q:p)check(std::isfinite(q.x)&&std::isfinite(q.y),"impact finite");}
   for(double t:{0.,680.}){auto p=wireImpact(g,t);for(size_t i=0;i<p.size();++i){auto q=cubicAt(c,double(i)/64);check(std::hypot(p[i].x-q.x,p[i].y-q.y)<1e-8,"settled curve");}}
   for(int elapsed=0;elapsed<=330;elapsed+=10){auto p=wireRetract(g.out,g.in,elapsed);check(p.points.front().x==g.out.x&&p.points.front().y==g.out.y,"OUT moved");for(auto q:p.points)check(std::isfinite(q.x)&&std::isfinite(q.y),"reel finite");}

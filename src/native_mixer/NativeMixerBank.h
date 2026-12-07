@@ -1746,7 +1746,8 @@ private:
         if(phase==WireGesturePhase::begin){
             cancelWireDraft();dismissWireBusChoice();
             const auto* owner=projection.find(id);
-            if(!owner||!fold.wire||!wireReady()||!projection.allows(*owner,"APPLY_WIRE_TRANSACTION"))return;
+            if(!owner||!fold.wire||!wireTopologyCurrent(menuContext())||
+               !projection.allows(*owner,"APPLY_WIRE_TRANSACTION"))return;
             // Calculate topology eligibility once at pointer-down. A changed
             // context cancels the draft before a stale candidate can commit.
             ActiveWire gesture{menuContext(),id,{at.x,at.y},{}};
@@ -1759,8 +1760,8 @@ private:
             activeWire=std::move(gesture);
             return;
         }
-        if(!activeWire||activeWire->source!=id||!wireMatches(activeWire->context)||
-           !fold.wire||!wireReady()){cancelWireDraft();return;}
+        if(!activeWire||activeWire->source!=id||!fold.wire||
+           !wireTopologyCurrent(activeWire->context)){cancelWireDraft();return;}
         auto& draft=*activeWire;
         const WirePoint pointer{at.x,at.y};
         // Clicks do not change topology; only a 5px armed drag can land.
@@ -1769,22 +1770,22 @@ private:
         const auto bounds=layer.getBounds().toFloat();
         WireMagnet candidate;
         const NativeMixerStrip* source=nullptr;
-        juce::Colour colour;
         for(const auto& strip:strips){
             if(!strip->isShowing())continue;
             if(strip->identity()==id){source=strip.get();continue;}
             if(!draft.targets.contains(strip->identity()))continue;
             const auto socket=strip->jack(false).translated(float(strip->getX()),float(strip->getY()));
             if(!bounds.contains(socket))continue;
-            const auto previous=candidate.id;
             candidate.offer(strip->identity(),{socket.x,socket.y},pointer,draft.held);
-            if(candidate.id!=previous)colour=strip->accent();
         }
         if(!source||!validPoint(pointer)){cancelWireDraft();return;}
         if(phase==WireGesturePhase::end){
             const auto target=candidate.id;
             const auto* destination=projection.find(target);
             cancelWireDraft();
+            // A visual catch must never bypass the exact-graph commit gate.
+            // Unrelated pending operations do not erase the preview.
+            if(!wireReady())return;
             if(destination&&destination->role=="GROUP")
                 proposeWireBus(id,target,{juce::roundToInt(candidate.centre.x),juce::roundToInt(candidate.centre.y)});
             else if(destination)
@@ -1798,14 +1799,16 @@ private:
             std::clamp(pointer.y,double(bounds.getY()),double(bounds.getBottom()))};
         layer.setDraft({{jack.x,jack.y},{tip.x-layer.getX(),tip.y-layer.getY()},
                         double(std::max(18,layer.getHeight()-22))},
-                       candidate.id?colour:source->accent(),candidate.id!=0);
+                       source->accent(),candidate.id!=0);
     }
     MenuContext menuContext()const{return {projection.epoch,projection.revision,projection.roster,projection.workspace,projection.logicalToken};}
     bool matches(MenuContext c)const{return isShowing()&&projection.admitted&&!busPatch.pending&&!logicalIo.pending&&!physical.pending&&!gate.pending&&c.epoch==projection.epoch&&c.revision==projection.revision&&c.roster==projection.roster&&c.workspace==projection.workspace&&c.logicalToken==projection.logicalToken;}
-    bool wireMatches(const MenuContext& c)const{
-        return isShowing()&&wireReady()&&c.epoch==projection.epoch&&c.revision==projection.revision&&
-            c.roster==projection.roster&&c.workspace==projection.workspace&&c.logicalToken==projection.logicalToken;
+    bool wireTopologyCurrent(const MenuContext& c)const{
+        return isShowing()&&(projection.admitted||(projection.logicalOnly&&projection.logicalToken.isNotEmpty()))&&
+            c.epoch==projection.epoch&&c.revision==projection.revision&&c.roster==projection.roster&&
+            c.workspace==projection.workspace&&c.logicalToken==projection.logicalToken;
     }
+    bool wireMatches(const MenuContext& c)const{return wireReady()&&wireTopologyCurrent(c);}
     bool matchesFxContext(const MenuContext& c)const{
         if(!projection.logicalOnly)return c.logicalToken.isEmpty()&&matches(c);
         return isShowing()&&rackReady()&&!physical.pending&&

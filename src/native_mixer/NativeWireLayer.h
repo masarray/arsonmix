@@ -54,7 +54,7 @@ class NativeWireLayer final:public juce::Component,private juce::Timer {
 public:
     NativeWireLayer() {
         setInterceptsMouseClicks(true,false);
-        motionPath.preallocateSpace(256);draftPath.preallocateSpace(64);
+        motionPath.preallocateSpace(256);draftPath.preallocateSpace(256);
     }
     ~NativeWireLayer() override {stopTimer();}
     // Called by host on topology/selection/layout changes, not meter updates.
@@ -84,11 +84,28 @@ public:
     // edge hit testing, visibility count, graph mutation or accepted motion.
     bool setDraft(WireGeometry geometry,juce::Colour colour,bool snapped=false){
         if(!open||!validPoint(geometry.out)||!validPoint(geometry.in)||!std::isfinite(geometry.limit)){clearDraft();return false;}
-        const auto previous=draftBounds();draftActive=true;draftColour=colour;
-        draftSocket=snapped?std::optional<WirePoint>(geometry.in):std::nullopt;
-        setWirePath(draftPath,wireCubic(geometry));repaint(previous.getUnion(draftBounds()));return true;
+        const auto previous=draftBounds();
+        const auto socket=snapped?std::optional<WirePoint>(geometry.in):std::nullopt;
+        const bool caught=socket&&socket!=draftSocket;
+        draftActive=true;draftColour=colour;draftGeometry=geometry;draftSocket=socket;
+        if(!socket)draftRipple=false;
+        if(caught&&!reducedMotion){
+            draftRipple=true;draftStarted=juce::Time::getMillisecondCounterHiRes();
+            startTimerHz(60);
+        }
+        renderDraft(juce::Time::getMillisecondCounterHiRes());
+        repaint(previous.getUnion(draftBounds()));return true;
     }
-    void clearDraft(){if(!draftActive)return;const auto previous=draftBounds();draftActive=false;draftSocket.reset();draftPath.clear();repaint(previous);}
+    std::optional<WirePoint> draftTip()const noexcept{
+        return draftActive?std::optional<WirePoint>(draftGeometry.in):std::nullopt;
+    }
+    bool draftDocked()const noexcept{return draftActive&&draftSocket.has_value();}
+    void clearDraft(){
+        if(!draftActive)return;
+        const auto previous=draftBounds();draftActive=false;draftRipple=false;draftSocket.reset();
+        if(mode==Mode::none)stopTimer();
+        draftPath.clear();repaint(previous);
+    }
     std::optional<WireVisual> visualFor(std::uint64_t id)const{
         auto it=find(id);return it!=wires.end()?std::optional<WireVisual>(it->visual):std::nullopt;
     }
@@ -120,7 +137,16 @@ public:
     }
     std::size_t visibleCount() const noexcept {return wires.size();}
     bool animationActive() const noexcept {return mode!=Mode::none;}
-    void setReducedMotion(bool reduced) {reducedMotion=reduced;if(reduced)cancelMotion();}
+    void setReducedMotion(bool reduced) {
+        reducedMotion=reduced;
+        if(reduced){
+            if(draftRipple){
+                const auto before=draftBounds();draftRipple=false;
+                renderDraft(0);repaint(before.getUnion(draftBounds()));
+            }
+            cancelMotion();
+        }
+    }
     // Only call after actual accepted CONNECT readback. Static path already exists.
     bool beginAcceptedImpact(std::uint64_t edge) {
         const auto it=find(edge);
@@ -146,13 +172,25 @@ public:
                 strokeWire(g,c.path,c.visual.colour,c.visual.source==selection);
         }
         if(draftActive){
-            strokeWire(g,draftPath,draftColour.withMultipliedAlpha(.7f),true);
-            if(draftSocket){
-                const juce::Point<float> centre{float(draftSocket->x),float(draftSocket->y)};
-                const auto ring=juce::Rectangle<float>(25.f,25.f).withCentre(centre);
-                g.setColour(draftColour.withAlpha(.21f));g.drawEllipse(ring.expanded(1.5f),3.f);
-                g.setColour(draftColour.brighter(.25f));g.drawEllipse(ring,1.5f);
+            const auto end=draftGeometry.in;
+            const juce::Point<float> centre{float(end.x),float(end.y)};
+            if(draftDocked()){
+                const auto ring=juce::Rectangle<float>(23.f,23.f).withCentre(centre);
+                g.setColour(juce::Colour(0xff174433));g.fillEllipse(ring.reduced(1.f));
+                g.setColour(juce::Colour(0x6661c99e));g.drawEllipse(ring.expanded(1.5f),3.f);
+                g.setColour(juce::Colour(0xff90edbf));g.drawEllipse(ring,1.5f);
             }
+            const auto jacket=draftColour.interpolatedWith(juce::Colours::white,.22f);
+            g.setColour(juce::Colour(0x5206151b));
+            g.strokePath(draftPath,juce::PathStrokeType(6.f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
+            g.setColour(jacket.withAlpha(.98f));
+            g.strokePath(draftPath,juce::PathStrokeType(3.45f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
+            // A full-size free plug follows the mouse; the smaller seated
+            // core is painted at the actual IN centre, never at the cursor.
+            const float diameter=draftDocked()?9.f:15.f;
+            const auto plug=juce::Rectangle<float>(diameter,diameter).withCentre(centre);
+            g.setColour(jacket.withAlpha(.86f));g.fillEllipse(plug);
+            g.setColour(juce::Colour(draftDocked()?0xffe6fff3:0x85d8edf3));g.drawEllipse(plug.reduced(.5f),1.f);
         }
         if(mode!=Mode::none){
             strokeWire(g,motionPath,active.colour,active.source==selection,mode==Mode::retract);
@@ -175,8 +213,16 @@ private:
     WirePoint freeEnd,tip;
     double radius=0,started=0;
     juce::Path motionPath,draftPath;
-    bool draftActive=false;juce::Colour draftColour;
+    bool draftActive=false,draftRipple=false;double draftStarted=0;
+    juce::Colour draftColour;
+    WireGeometry draftGeometry;
     std::optional<WirePoint> draftSocket;
+    void renderDraft(double current){
+        const double elapsed=std::max(0.,current-draftStarted);
+        if(draftRipple&&elapsed>=snapRippleDurationMs)draftRipple=false;
+        if(draftRipple)setWirePath(draftPath,wireSnapRipple(draftGeometry,elapsed));
+        else setWirePath(draftPath,wireCubic(draftGeometry));
+    }
     juce::Rectangle<int> draftBounds()const{
         if(!draftActive)return {};
         auto rect=draftPath.getBounds().expanded(9).getSmallestIntegerContainer();
@@ -192,7 +238,7 @@ private:
         return motionPath.getBounds().expanded(9).getSmallestIntegerContainer();
     }
     void cancelMotion(){
-        stopTimer();
+        if(!draftRipple)stopTimer();
         if(mode==Mode::none)return;
         const auto before=motionBounds();mode=Mode::none;radius=0;motionPath.clear();
         repaint(before);
@@ -207,10 +253,17 @@ private:
         repaint(before.getUnion(motionBounds()));
     }
     void timerCallback() override {
-        if(!isShowing()||reducedMotion||mode==Mode::none){cancelMotion();return;}
-        const double elapsed=juce::Time::getMillisecondCounterHiRes()-started;
-        if(elapsed>=(mode==Mode::impact?impactDurationMs:retractDurationMs)){cancelMotion();return;}
-        updateMotion(std::max(0.0,elapsed));
+        if(!isShowing()||reducedMotion){cancelMotion();clearDraft();return;}
+        const auto current=juce::Time::getMillisecondCounterHiRes();
+        if(draftRipple){
+            const auto before=draftBounds();renderDraft(current);repaint(before.getUnion(draftBounds()));
+        }
+        if(mode!=Mode::none){
+            const double elapsed=current-started;
+            if(elapsed>=(mode==Mode::impact?impactDurationMs:retractDurationMs))cancelMotion();
+            else updateMotion(std::max(0.0,elapsed));
+        }
+        if(!draftRipple&&mode==Mode::none)stopTimer();
     }
 };
 }
