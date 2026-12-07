@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include <juce_gui_basics/juce_gui_basics.h>
+#include <cstdint>
 
 namespace armix::ribbon_glass
 {
@@ -35,20 +36,46 @@ inline void drawDesktopRibbon(juce::Graphics& g, juce::Rectangle<int> bounds)
     g.setColour(juce::Colour(0xff41474b));g.drawHorizontalLine(bounds.getBottom()-1,float(bounds.getX()),float(bounds.getRight()));
 }
 
-enum class DesktopKey { command, bank, dropdown, segment, power, add };
+enum class DesktopKey { command, bank, dropdown, figmaDropdown, segment, power, add };
 
 // Flat Crystal in scripts/clean_ribbon_v6.css: planar face, directional
 // one-pixel rim, inner seal and two hard sidewalls. Nothing extends the hitbox
 // or creates a blurred layer. Keep text and glyphs on the same press offset.
 inline int desktopKeyTravel(DesktopKey kind, bool enabled, bool down) noexcept
 {
-    return enabled&&down&&kind!=DesktopKey::dropdown&&kind!=DesktopKey::segment?1:0;
+    return enabled&&down&&kind!=DesktopKey::dropdown&&kind!=DesktopKey::figmaDropdown&&kind!=DesktopKey::segment?1:0;
 }
 inline void drawDesktopPill(juce::Graphics& g, juce::Rectangle<float> b, DesktopKey kind,
                             bool selected, bool enabled, bool hover, bool down, bool focus)
 {
     if(b.getWidth()<12||b.getHeight()<12)return;
     hover&=enabled;down&=enabled;
+    if(kind==DesktopKey::figmaDropdown){
+        // Figma 37:3911 / 37:3938: machined 5px corners and the same
+        // 28px slot as its neighbours. Compact keeps the Beta.2 pill.
+        const auto face=b.withTrimmedBottom(2.f).reduced(.5f);
+        constexpr float radius=5.f;
+        const auto ink=[&](std::uint32_t argb){
+            auto c=juce::Colour(argb);
+            if(!enabled)return juce::Colour(0xff101519).interpolatedWith(c,.64f);
+            if(down)return c.darker(.11f);
+            return hover?c.brighter(.09f):c;
+        };
+        g.setColour(ink(0xff344c5b));g.fillRoundedRectangle(face.translated(0,2.f),radius);
+        g.setColour(ink(0xff668492));g.fillRoundedRectangle(face.translated(0,1.f),radius);
+        juce::ColourGradient body(ink(0xff30383c),face.getTopLeft(),
+                                 ink(0xff151c20),face.getBottomLeft(),false);
+        body.addColour(.24,ink(0xff20292e));
+        g.setGradientFill(body);g.fillRoundedRectangle(face,radius);
+        g.setColour(ink(0xff597787));g.drawRoundedRectangle(face,radius,1.f);
+        if(focus&&enabled){
+            const auto c=face.getCentre();
+            g.setGradientFill(juce::ColourGradient(juce::Colour(0x3a9de6f3),c,
+                juce::Colours::transparentBlack,c.translated(face.getHeight(),0),true));
+            g.fillRoundedRectangle(face.reduced(1.f),radius-1.f);
+        }
+        return;
+    }
     // Gain and FX Rack share one recessed enclosure. Only the selected
     // segment gets a cap; the unselected label is not a second raised key.
     if(kind==DesktopKey::segment&&!selected){

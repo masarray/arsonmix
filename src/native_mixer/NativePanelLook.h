@@ -72,7 +72,8 @@ public:
         using Key=armix::ribbon_glass::DesktopKey;
         const auto& p=b.getProperties();
         if(bool(p.getWithDefault("armixIconOnly",false)))return Key::bank;
-        if(bool(p.getWithDefault("armixOwnedDisclosureSvg",false)))return Key::dropdown;
+        if(bool(p.getWithDefault("armixOwnedDisclosureSvg",false)))
+            return bool(p.getWithDefault("armixRibbonFigmaDropdown",false))?Key::figmaDropdown:Key::dropdown;
         if(bool(p.getWithDefault("armixRibbonSegment",false)))return Key::segment;
         if(bool(p.getWithDefault("armixV6Green",false)))return Key::power;
         if(bool(p.getWithDefault("armixRibbonAdd",false)))return Key::add;

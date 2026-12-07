@@ -263,6 +263,18 @@ static void probeFullMixerVisual(const juce::var& full,const char* outputDir){
         check(wireLayer&&wireLayer->visibleCount()==1&&
               wireLayer->visualFor(9223372036854775808ull).has_value(),
               "inspected channel displays the accepted cable without arming an output");
+        if(auto* ribbon=dynamic_cast<juce::Viewport*>(surfaceBank->findChildWithID("mixer-ribbon"))){
+            int disclosures=0;
+            for(auto* child:ribbon->getViewedComponent()->getChildren())
+                if(auto* b=dynamic_cast<juce::Button*>(child);
+                   b&&bool(b->getProperties().getWithDefault("armixOwnedDisclosureSvg",false))){
+                    ++disclosures;
+                    check(NativePanelLook::desktopKind(*b)==(width>=1050?armix::ribbon_glass::DesktopKey::figmaDropdown:
+                                                                                 armix::ribbon_glass::DesktopKey::dropdown),
+                          "actual ribbon dropdown follows Figma desktop or approved WebView compact");
+                }
+            check(disclosures==2,"bank and filter retain one shared disclosure each");
+        }else check(false,"production mixer ribbon available");
         int racks=0;
         for(auto* child:surfaceBank->getChildren())
             if(auto* strip=dynamic_cast<NativeMixerStrip*>(child))

@@ -1454,7 +1454,9 @@ public: // Shared ribbon hardware face for the host workflow lane.
                     static const auto icon=readIcon(bank_next_svg,bank_next_svgSize);draw(icon,5.f,5.f);break;
                 }
                 case Glyph::disclosure: {
-                    static const auto icon=readIcon(disclosure_svg,disclosure_svgSize);draw(icon,float(getWidth()-18),float(getHeight()-6)*.5f);break;
+                    static const auto icon=readIcon(disclosure_svg,disclosure_svgSize);
+                    const bool figma=NativePanelLook::desktopKind(*this)==armix::ribbon_glass::DesktopKey::figmaDropdown;
+                    draw(icon,float(getWidth()-(figma?21:18)),float(getHeight()-6)*.5f);break;
                 }
                 // These paths are the actual WebView/Figma glyphs, loaded once.
                 case Glyph::sof: {
@@ -1510,6 +1512,13 @@ private:
     void layoutMixerCommands(){
         const auto width=getWidth();
         const auto slots=mixerRibbonSlots(width);
+        for(auto* b:{&bankSelect,&filter}){
+            const auto desktop=mixerRibbonUsesFigmaDesktop(width);
+            if(bool(b->getProperties().getWithDefault("armixRibbonFigmaDropdown",false))!=desktop){
+                b->getProperties().set("armixRibbonFigmaDropdown",desktop);
+                b->repaint();
+            }
+        }
         const auto viewportWidth=std::max(0,width-mixerRibbonTrailingInset);
         const auto contentWidth=mixerRibbonContentWidth(viewportWidth,width);
         const bool overflow=contentWidth>viewportWidth;

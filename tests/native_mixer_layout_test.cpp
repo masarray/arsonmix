@@ -15,6 +15,8 @@ int main(){
     check(dragPan(-.125f,false,false,panLatched)==-.125f&&!panLatched,"PAN releases outside 12%");
     check(dragPan(.1f,false,true,panLatched)==0&&panLatched,"PAN release snaps inside 12%");
     check(dragPan(.04f,true,true,panLatched)==.04f&&!panLatched,"Alt bypass preserves fine PAN");
+    static_assert(!mixerRibbonUsesFigmaDesktop(628)&&!mixerRibbonUsesFigmaDesktop(1049)&&
+                  mixerRibbonUsesFigmaDesktop(1050)&&mixerRibbonUsesFigmaDesktop(1920));
     const auto desktop=mixerRibbonSlots(1920);
     check(desktop[1].x==49&&desktop[1].width==114&&desktop[7].width==96&&desktop[9].width==124,
           "Figma ribbon dropdown and action spacing");

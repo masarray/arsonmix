@@ -8,8 +8,9 @@ namespace armix::native_mixer {
 // STOP target is reserved separately by the host.
 struct MixerRibbonSlot { int x{},width{}; };
 inline constexpr int mixerRibbonControlHeight=28,mixerRibbonControlY=3;
+constexpr bool mixerRibbonUsesFigmaDesktop(int width) noexcept {return width>=1050;}
 constexpr std::array<MixerRibbonSlot,13> mixerRibbonSlots(int width) noexcept {
-    if(width>=1050)return {{{13,28},{49,114},{171,28},{210,62},{274,74},{359,62},{429,76},
+    if(mixerRibbonUsesFigmaDesktop(width))return {{{13,28},{49,114},{171,28},{210,62},{274,74},{359,62},{429,76},
         {513,96},{617,110},{735,124},{867,66},{941,94},{}}};
     return {{{13,28},{46,104},{155,28},{191,49},{242,70},{320,52},{377,57},
         {439,92},{536,83},{624,96},{725,49},{779,67},{}}};
