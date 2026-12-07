@@ -867,7 +867,8 @@ if((BUILD_TESTING OR ARMIX_DYNAMIC_EQ_FIELD_TEST) AND ARMIX_NATIVE_DYNAMIC_EQ_CA
   enable_testing()
   add_executable(ARMixDynamicEqNativeTests engine/builtin_fx/dynamic_eq/DynamicEqEditorSmoke.cpp)
   target_compile_features(ARMixDynamicEqNativeTests PRIVATE cxx_std_20)
-  target_compile_definitions(ARMixDynamicEqNativeTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+  # Standalone fixture needs only the shared caption button, not the app title/version chrome.
+  target_compile_definitions(ARMixDynamicEqNativeTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 ARMIX_CAPTION_BUTTON_ONLY=1)
   if(MSVC)
     target_compile_options(ARMixDynamicEqNativeTests PRIVATE /utf-8)
   endif()
