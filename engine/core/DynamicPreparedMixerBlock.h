@@ -853,6 +853,7 @@ public:
         std::size_t retainedDelayBytes=0;
         bool changedDelay=false;
         ChannelId rackJoin{}; // exact lane to de-click after continuity proof
+        ChannelId rackMoveDestination{}; // optional second exact lane
         ChannelId sourceJoin{}; // retain the prepared source of this lane
     };
     // CONTROL: ordinary live edits still require identical surviving PDC.
@@ -863,8 +864,22 @@ public:
     // Never inherit a half-adopted transition.
     bool prepareContinuity(const DynamicPreparedMixerBlock& old,ChannelId removed,
                            ContinuityPlan& plan,bool dormantRosterEdit=false,bool wireAddition=false,bool wireRemoval=false,
-                           bool runtimeLatencyRetime=false,ChannelId sourceEdit={}) {
+                           bool runtimeLatencyRetime=false,ChannelId sourceEdit={},
+                           ChannelId rackMoveSource={},ChannelId rackMoveDestination={}) {
         const bool wireEdit=wireAddition||wireRemoval;
+        const bool rackTransfer=rackMoveSource.value&&rackMoveDestination.value;
+        if(rackTransfer&&(removed.value||dormantRosterEdit||wireEdit||runtimeLatencyRetime||sourceEdit.value||
+           !controlIndex_.contains(rackMoveSource.value)||!controlIndex_.contains(rackMoveDestination.value)))
+            return false;
+        const auto movedRack=[&](ChannelId id){return id==rackMoveSource||id==rackMoveDestination;};
+        if(rackTransfer){
+            // Freeze the scheduling order of unrelated strips; a previously
+            // silent transfer endpoint may join/leave its old audible schedule.
+            std::vector<ChannelId> priorOrder,nextOrder;
+            for(auto i:old.renderOrder_)if(!movedRack(old.lanes_[i].id))priorOrder.push_back(old.lanes_[i].id);
+            for(auto i:renderOrder_)if(!movedRack(lanes_[i].id))nextOrder.push_back(lanes_[i].id);
+            if(priorOrder!=nextOrder)return false;
+        }
         std::vector<unsigned char> sourceActivation; // CONTROL only
         if(sourceEdit.value){
             if(removed.value||dormantRosterEdit||wireEdit||runtimeLatencyRetime||
@@ -999,6 +1014,19 @@ public:
             if(sourceEdit.value&&wasScheduled&&initialAudible_[i]!=old.initialAudible_[j])
                 return false; // a newly reachable SOLO closure must not change a healthy lane
 
+            if(rackTransfer){
+                if(insertLatencies_[i]!=old.insertLatencies_[j]||
+                   n.keyLast-n.keyFirst!=o.keyLast-o.keyFirst)return false;
+                for(std::size_t k=0;k<n.keyLast-n.keyFirst;++k)
+                    if(postKeys_[n.keyFirst+k].id!=old.postKeys_[o.keyFirst+k].id)return false;
+                if(wasScheduled!=nowScheduled){
+                    if(!movedRack(n.id)||n.inputL>=0||n.playerDeckId||insertLatencies_[i]||
+                       n.keyFirst!=n.keyLast||o.keyFirst!=o.keyLast||
+                       !postKeyPublish_[i].empty()||!old.postKeyPublish_[j].empty())return false;
+                    externalTargets_[i].store(old.externalTargets_[j].load(std::memory_order_acquire));
+                    continue;
+                }
+            }
             // A fresh zero-latency Compressor may activate an unpatched
             // dormant lane. It has no physical/player input or prior history.
             // A downstream lane which becomes dormant has no physical/player
@@ -1137,7 +1165,8 @@ public:
             n.postFxL=o.postFxL;n.postFxR=o.postFxR;
             n.joinL=o.joinL;n.joinR=o.joinR;n.joinRemaining=o.joinRemaining;
             const bool changingSource=plan.sourceJoin.value&&lanes_[i].id==plan.sourceJoin;
-            if(changingSource||(plan.rackJoin.value&&lanes_[i].id==plan.rackJoin)){
+            if(changingSource||(plan.rackJoin.value&&lanes_[i].id==plan.rackJoin)||
+               (plan.rackMoveDestination.value&&lanes_[i].id==plan.rackMoveDestination)){
                 n.joinL=o.postFxL;n.joinR=o.postFxR;
                 n.joinRemaining=armix::dsp::RealtimeSlew64::samples;
             }

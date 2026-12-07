@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "../../src/ArSonFloatingCloseButton.h"
+#include "../../src/FxCaptionPower.h"
 #include "NativeMidiScalarOwner.h"
 #include "GraphicEq31Core.h"
 #include "FxSpsc.h"
@@ -544,7 +545,8 @@ public:
         addAndMakeVisible(save_);
 
         power_.setComponentID("geq31.host-bypass");
-        power_.setButtonText(juce::String::fromUTF8("⏻"));
+        power_.setButtonText({});
+        power_.setTitle("Graphic EQ 31 Power");
         power_.setClickingTogglesState(false);
         power_.setEnabled(false); // no mixer lease: no fake power authority
         power_.setTooltip("FX state unavailable");
@@ -750,9 +752,14 @@ private:
             state.globalBypassed?"Global FX bypassed in mixer":
             state.rackBypassed?"FX Rack bypassed in mixer":
             state.slotBypassed?"Enable Graphic EQ 31":"Bypass Graphic EQ 31");
-        power_.setColour(juce::TextButton::textColourOffId,
-            active?juce::Colour::fromRGB(24,105,89):
-                   juce::Colour::fromRGB(87,91,92));
+        using Power=armix::ui::FxCaptionPower;
+        const auto visual=!state.valid?Power::unavailable:
+            state.globalBypassed||state.rackBypassed?Power::inheritedBypass:
+            state.slotBypassed?Power::bypassed:Power::active;
+        if(int(power_.getProperties().getWithDefault("fxCaptionPower",0))!=int(visual)) {
+            power_.getProperties().set("fxCaptionPower",int(visual));
+            power_.repaint();
+        }
         if(changed)repaint();
     }
     static float presetGain(int choice,float hz) noexcept {
@@ -946,7 +953,7 @@ private:
         }
         return result;
     }
-    static juce::Font inter(float size) {return juce::Font("Inter",size,juce::Font::plain);}
+    static juce::Font inter(float size) {return juce::Font(juce::FontOptions(size));}
     class EqSkin final : public juce::LookAndFeel_V4 {
     public:
         EqSkin() {
@@ -976,8 +983,14 @@ private:
         void drawButtonBackground(juce::Graphics& g,juce::Button& button,
                                   const juce::Colour&,bool highlighted,bool down) override {
             auto r=button.getLocalBounds().toFloat().reduced(.6f);
-            const bool active=(button.getComponentID()=="geq31.host-bypass"||
-                               button.getComponentID().startsWith("geq31.size."))&&button.getToggleState();
+            if(button.getComponentID()=="geq31.host-bypass") {
+                const auto state=static_cast<armix::ui::FxCaptionPower>(
+                    int(button.getProperties().getWithDefault("fxCaptionPower",0)));
+                armix::ui::paintFxCaptionPower(g,button.getLocalBounds().toFloat(),state,
+                    highlighted&&button.isEnabled(),down&&button.isEnabled(),button.hasKeyboardFocus(false));
+                return;
+            }
+            const bool active=button.getComponentID().startsWith("geq31.size.")&&button.getToggleState();
             const auto top=active?juce::Colour::fromRGB(209,235,228):
                       juce::Colour::fromRGB(226,232,233);
             const auto bottom=active?juce::Colour::fromRGB(166,200,189):

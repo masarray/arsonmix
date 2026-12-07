@@ -126,23 +126,36 @@ public:
     }
     void drawRackWell(juce::Graphics& g,juce::Rectangle<int> b)const{
         if(b.isEmpty())return;
-        paintRackMaterial(g,b,0xff111416,0xe0111416,0xe0111416);
-        rackEdges(g,b,0xff080a0b,0xff232729,0xff484d50,0xff484d50);
-        g.setColour(juce::Colour(0x66060708));
-        g.drawHorizontalLine(b.getY()+1,float(b.getX()+1),float(b.getRight()-1));
+        constexpr float radius=3.f;
+        const auto face=b.toFloat().reduced(.5f);
+        juce::Graphics::ScopedSaveState saved(g);
+        juce::Path clip;clip.addRoundedRectangle(b.toFloat(),radius);
+        g.reduceClipRegion(clip);
+        paintRackMaterial(g,b,0xff101416,0xe6141a1d,0xeb101315);
+        g.setColour(juce::Colour(0xff3b4346));g.drawRoundedRectangle(face,radius,1.f);
+        g.setColour(juce::Colour(0xc0080b0d));g.drawRoundedRectangle(face.reduced(1.f),2.f,1.f);
+        // Optical well: small occlusion against the faceplate rather than
+        // a bright square outline or a gradient on individual hit areas.
+        auto shadow=b.toFloat().reduced(2.f,0.f).withTrimmedTop(2.f).withHeight(8.f);
+        g.setGradientFill(juce::ColourGradient(juce::Colour(0x92030608),shadow.getTopLeft(),
+            juce::Colour(0x00030608),shadow.getBottomLeft(),false));g.fillRect(shadow);
     }
     void drawRackSlot(juce::Graphics& g,juce::Rectangle<int> b,bool effective)const{
         if(b.isEmpty())return;
-        if(effective){
-            paintRackMaterial(g,b,0xff303336,0xc735383b,0xd9282b2e,
-                              juce::Colour(0xcf2e3134));
-            rackEdges(g,b,0xff555a5d,0xff54595c,0xff24282a,0xff080a0b);
-            g.setColour(juce::Colour(0x12ffffff));
-            g.drawHorizontalLine(b.getY()+1,float(b.getX()+2),float(b.getRight()-2));
-        }else{
-            paintRackMaterial(g,b,0xff202426,0xd9202426,0xd9202426);
-            rackEdges(g,b,0xff42484b,0xff393e41,0xff24282a,0xff080a0b);
-        }
+        constexpr float radius=3.f;
+        const auto face=b.toFloat().reduced(.5f);
+        juce::Graphics::ScopedSaveState saved(g);
+        juce::Path clip;clip.addRoundedRectangle(b.toFloat(),radius);
+        g.reduceClipRegion(clip);
+        if(effective)
+            paintRackMaterial(g,b,0xff292f33,0xc7333a3e,0xd9202629,juce::Colour(0xcf2b3134));
+        else
+            paintRackMaterial(g,b,0xff202529,0xe0272d30,0xe21a2023);
+        g.setGradientFill(juce::ColourGradient(juce::Colour(effective?0xff555d60:0xff454b4e),
+            face.getTopLeft(),juce::Colour(0xff080a0b),face.getBottomLeft(),false));
+        g.drawRoundedRectangle(face,radius,1.f);
+        g.setColour(juce::Colour(effective?0x19ffffff:0x0dffffff));
+        g.drawHorizontalLine(b.getY()+1,float(b.getX()+4),float(b.getRight()-4));
     }
     // Shared console metal for first-party utility cards and SVG menu shells.
     // juce::Image shares the decoded pixels; no per-window decode or blur.

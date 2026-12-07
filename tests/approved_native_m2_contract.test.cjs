@@ -7109,7 +7109,6 @@ test("G-MV38 editor surface routing has one allowlisted browser owner; future FX
     ["armix.builtin.graphic-eq31.v1","ArSonMixGraphicEq31"],
     ["armix.builtin.channel-compressor.v1","ArSonMixNativeCompressor"],
     ["armix.builtin.arson-harmony.v1","ArSonMixNativeHarmony"],
-    ["armix.builtin.vocal-throw.v1","ArSonMixNativeVocalThrow"],
     ["armix.builtin.8d-sonku.v1","ArSonMixNativeSonKu"],
     ["armix.builtin.limiter.v1","ArSonMixNativeLimiter"],
     ["armix.builtin.auto-ducker.v1","ArSonMixNativeDucker"],
@@ -7127,6 +7126,20 @@ test("G-MV38 editor surface routing has one allowlisted browser owner; future FX
     assert.deepEqual(project(id).result,{kind:"NATIVE_HOST"},
       "non-allowlisted catalogs cannot choose an arbitrary browser host");
   }
+  // Afterglow belongs to the exact native instance, not the old inline
+  // browser window. The admitted lease must still dispatch and reject stale
+  // revisions just as before migration.
+  const throwId="armix.builtin.vocal-throw.v1";
+  const liveThrow=project(throwId);
+  assert.deepEqual(liveThrow.result,{kind:"NATIVE_HOST"});
+  assert.deepEqual(fxRackVM.nativeEditorDispatchPlan(view,liveThrow.lease,{hardwareConfiguration}),{
+    kind:"READY",action:"routingFxEditor",payload:{
+      channelId,slot:0,instanceId:"native-fx-instance",deviceEpoch:epoch,revision:"72"}
+  });
+  const staleThrow=clone(view);
+  staleThrow.graph.revision="73";
+  assert.deepEqual(fxRackVM.editorSurfacePlan(staleThrow,liveThrow.lease,{hardwareConfiguration}),
+    {kind:"UNAVAILABLE"});
   const {lease}=project("vendor.vst3");
   assert.deepEqual(fxRackVM.editorSurfacePlan(view,lease,{
     hardwareConfiguration:"wrong-hardware"}),{kind:"UNAVAILABLE"});
@@ -7151,6 +7164,11 @@ test("G-MV38 editor surface routing has one allowlisted browser owner; future FX
   assert.deepEqual(fxRackVM.editorSurfacePlan(offline,builtInLogical),
     {kind:"BROWSER",windowKey:"ArSonMixNativeHarmony"},
     "existing offline built-in editor remains available");
+  const offlineThrow=project(throwId,offline,undefined);
+  assert.deepEqual(offlineThrow.result,{kind:"LOGICAL_VENDOR"});
+  assert.equal(offlineThrow.lease.workspaceToken,"saved-workspace");
+  assert.equal(fxRackVM.nativeEditorDispatchPlan(offline,offlineThrow.lease,{offline:true}).kind,
+    "UNAVAILABLE","a saved Vocal Throw must not create a second live DSP owner");
   for(const [id,windowKey] of allowlisted){
     assert.deepEqual(project(id,offline,undefined).result,{kind:"BROWSER",windowKey});
   }

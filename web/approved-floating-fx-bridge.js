@@ -17,8 +17,6 @@
       ["mixer-native-geq31.js","ArSonMixGraphicEq31","#mxNativeGeq31"],
     "armix.builtin.arson-harmony.v1":
       ["mixer-native-harmony.js","ArSonMixNativeHarmony","#mxNativeHarmony"],
-    "armix.builtin.vocal-throw.v1":
-      ["mixer-native-vocal-throw.js","ArSonMixNativeVocalThrow","#mxNativeVocalThrow"],
     "armix.builtin.8d-sonku.v1":
       ["mixer-native-sonku.js","ArSonMixNativeSonKu","#mxNativeSonKu"]
   });

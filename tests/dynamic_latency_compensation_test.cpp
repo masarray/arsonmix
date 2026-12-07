@@ -1121,7 +1121,90 @@ static void verifyLatencyCheckObservation(){
     std::puts("LATENCY_CHECK_REAL_PCM_0_1_63_256_1408_5708_NO_ALLOC_CANCEL_PASS");
 }
 
+
+static void verifyArmedRackMovesPreserveIndependentSinks(){
+    constexpr std::uint64_t ep=941;
+    DynamicChannelRoster roster;
+    const auto add=[](std::size_t position,ChannelRole role){
+        ChannelEdit row;row.kind=ChannelEdit::Kind::add;row.position=position;
+        row.role=role;row.format=ProcessingFormat::stereo;row.text="rack lane";return row;
+    };
+    auto created=roster.edit(0,std::array{add(0,ChannelRole::input),add(1,ChannelRole::input),
+        add(2,ChannelRole::input),add(3,ChannelRole::main),add(4,ChannelRole::monitor)});
+    assert(created.ok());
+    const auto ids=created.createdIds;
+    const auto a=ids[0],b=ids[1],dry=ids[2],main=ids[3],mon=ids[4];
+    const auto wire=[](ChannelId from,ChannelId to,bool primary=true){
+        ChannelEdit verb;verb.kind=primary?ChannelEdit::Kind::setPrimaryOutput:ChannelEdit::Kind::addSendReference;
+        verb.id=from;verb.target=to;verb.value=1.f;return verb;
+    };
+    assert(roster.edit(1,std::array{wire(a,main),wire(b,main),wire(dry,main),wire(dry,mon,false)}).ok());
+    ChannelEdit insert;insert.kind=ChannelEdit::Kind::addInsertReference;insert.id=a;insert.text="Multiply";
+    auto addOffset=insert;addOffset.text="Offset";
+    assert(roster.edit(2,std::array{insert,addOffset}).ok());
+    DynamicGraphRequest request;request.physicalInputs=6;request.maxFrames=64;
+    request.sources={{a,0,1,true},{b,2,3,true},{dry,4,5,true}};
+    request.monitorLatencyPolicy=MonitorLatencyPolicy::independent;
+    struct Plan { ChannelId mul{},add{}; bool reverse=false; int samples=0; };
+    const auto plan=[&](std::uint64_t revision,ChannelId mul,ChannelId add,
+                        bool reverse=false,int samples=0){
+        auto owner=std::make_shared<Plan>(Plan{mul,add,reverse,samples});
+        DynamicNativeSessionPublisher::FxPlan fx;
+        fx.owner=owner;fx.context=owner.get();fx.deviceEpoch=ep;fx.graphRevision=revision;
+        fx.latency=+[](void* p,ChannelId id) noexcept {auto& f=*static_cast<Plan*>(p);return id==f.mul?f.samples:0;};
+        fx.render=+[](void* p,ChannelId id,float* l,float* r,int n) noexcept {
+            auto& f=*static_cast<Plan*>(p);
+            const bool m=id==f.mul,d=id==f.add;
+            for(int i=0;i<n;++i){
+                if(d&&f.reverse){l[i]+=.2f;r[i]+=.2f;}
+                if(m){l[i]*=.5f;r[i]*=.5f;}
+                if(d&&!f.reverse){l[i]+=.2f;r[i]+=.2f;}
+            }
+        };
+        return fx;
+    };
+    DynamicNativeSessionPublisher publisher{MainLatencyPolicy::independentChannels};
+    assert(publisher.commit(roster,request,0,ep,ep,true,plan(1,a,a)).ok());
+    assert(publisher.setExternalOutput(ep,1,dry,2,3,4));
+    std::array<std::array<float,64>,6> ins{},out{};
+    const float* pins[]{ins[0].data(),ins[1].data(),ins[2].data(),ins[3].data(),ins[4].data(),ins[5].data()};
+    float* hw[]{out[0].data(),out[1].data(),out[4].data(),out[5].data()};
+    for(auto& p:ins)p.fill(.1f);
+    const auto render=[&]{
+        const auto count=allocations;
+        assert(publisher.render(ep,pins,6,out[0].data(),out[1].data(),64,false,
+            [](ChannelId,float*,float*,int) noexcept{},out[2].data(),out[3].data(),{},{},{},hw,4));
+        assert(allocations==count);
+    };
+    render();render();
+    const auto witness=out;
+    assert(witness[2][63]>0.f&&witness[4][63]>0.f);
+    const auto checkHealthy=[&]{for(auto i:{2,3,4,5})assert(out[i]==witness[i]);};
+    ChannelEdit move;move.kind=ChannelEdit::Kind::moveInsertReference;move.id=a;move.target=a;move.position=0;move.insertPosition=1;
+    assert(roster.edit(3,std::array{move}).ok());
+    auto reordered=plan(2,a,a,true);reordered.rackJoin=a;
+    assert(publisher.commit(roster,request,1,ep,ep,false,reordered,false,true,nullptr,nullptr,true,
+        {},0,{},false,false,false,RetirementCommitMode::synchronous,{},4).ok());
+    render();checkHealthy();render();checkHealthy();
+    assert(std::abs(out[0][63]-witness[0][63])>.01f);
+    move.target=b;move.position=1;move.insertPosition=0;
+    auto target=roster;assert(target.edit(4,std::array{move}).ok());
+    auto incompatible=plan(3,b,a,false,1);incompatible.rackJoin=a;incompatible.rackMoveDestination=b;
+    const auto rejected=publisher.commit(target,request,2,ep,ep,false,incompatible,false,true,nullptr,nullptr,true,
+        {},0,{},false,false,false,RetirementCommitMode::synchronous,{},4);
+    assert(!rejected.ok()&&publisher.acceptedRevision()==2);
+    render();checkHealthy();
+    auto transferred=plan(3,b,a);transferred.rackJoin=a;transferred.rackMoveDestination=b;
+    assert(publisher.commit(target,request,2,ep,ep,false,transferred,false,true,nullptr,nullptr,true,
+        {},0,{},false,false,false,RetirementCommitMode::synchronous,{},4).ok());
+    render();checkHealthy();render();checkHealthy();
+    assert(publisher.acceptedRevision()==3&&
+           target.find(a)->insertCatalogIds==std::vector<std::string>{"Offset"}&&
+           target.find(b)->insertCatalogIds==std::vector<std::string>{"Multiply"});
+    std::puts("PASS armed FX reorder and transfer: live rack join, isolated MON+EXT sample equality and safe incompatible latency rejection");
+}
 int main(){
+    verifyArmedRackMovesPreserveIndependentSinks();
     verifyLatencyCheckObservation();
     verifyMultiSourceLiveFirstDownstream();
     verifyLiveFirstMainPhase();

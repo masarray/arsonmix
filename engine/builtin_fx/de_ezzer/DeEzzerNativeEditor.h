@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "../../../src/ArSonFloatingCloseButton.h"
+#include "../../../src/FxCaptionPowerControl.h"
 #include "NativeMixerArtworkBinary.h"
 #include <functional>
 
@@ -27,7 +28,6 @@ public:
             addAndMakeVisible(*component);
             component->setEnabled(false);
         }
-        power_.setTitle("de-Ezzer Power");
         preset_.setTitle("de-Ezzer preset");
         power_.onClick=[this]{
             auto settings=snapshot_.settings;
@@ -162,14 +162,13 @@ private:
                                   const juce::Colour&,bool highlight,bool down) override {
             auto box=button.getLocalBounds().toFloat().reduced(.5f);
             const bool active=button.getToggleState();
-            const bool power=button.getTitle()=="de-Ezzer Power";
-            auto top=juce::Colour(active?(power?0xff225540:0xff564b39):0xff465256);
-            const auto bottom=juce::Colour(active?(power?0xff143c2d:0xff302a22):0xff232c30);
+            auto top=juce::Colour(active?0xff564b39:0xff465256);
+            const auto bottom=juce::Colour(active?0xff302a22:0xff232c30);
             if(highlight&&button.isEnabled())top=top.brighter(.15f);
             if(!button.isEnabled())top=top.darker(.35f);
             g.setGradientFill(juce::ColourGradient(down?bottom:top,0,box.getY(),bottom,0,box.getBottom(),false));
             g.fillRoundedRectangle(box,3);
-            g.setColour(juce::Colour(active?(power?0xff428969:0xff8a734d):0xff11181c));
+            g.setColour(juce::Colour(active?0xff8a734d:0xff11181c));
             g.drawRoundedRectangle(box,3,1);
             if(button.hasKeyboardFocus(false)) {
                 g.setColour(juce::Colour(0xfff0ca90));
@@ -254,9 +253,10 @@ private:
             }
         }
         const auto p=readPower_?readPower_():Power{};
-        power_.setEnabled(live&&!pending_);
-        power_.setToggleState(p.valid&&!p.slot&&!p.rack&&!p.global&&snapshot_.settings.enabled,juce::dontSendNotification);
-        power_.setColour(juce::TextButton::textColourOnId,juce::Colour(0xff48ff7a));
+        using KeyState=armix::ui::FxCaptionPower;
+        power_.present(!p.valid||!live?KeyState::unavailable:p.rack||p.global?KeyState::inheritedBypass:
+            p.slot||!snapshot_.settings.enabled?KeyState::bypassed:KeyState::active,
+            live&&!pending_);
         cue_=readCue_&&isShowing()?readCue_():Cue{};
         const std::array<juce::TextButton*,4> cueButtons{&mix_,&ess_,&sidechain_,&delta_};
         for(std::size_t i=0;i<cueButtons.size();++i) {
@@ -352,7 +352,8 @@ private:
     static constexpr std::array<const char*,3> names_{"Amount","Sensitivity","Range"};
     std::array<juce::Slider,3> knobs_;
     juce::ComboBox preset_;
-    juce::TextButton power_{juce::String::fromUTF8("⏻")},auto_{"Auto"},voice_{"Voice"},shelf_{"Shelf"},focused_{"Focused"};
+    armix::ui::FxCaptionPowerControl power_{"de-Ezzer Power"};
+    juce::TextButton auto_{"Auto"},voice_{"Voice"},shelf_{"Shelf"},focused_{"Focused"};
     juce::TextButton mix_{"MIX"},ess_{"ESS"},sidechain_{"SC"},delta_{"DELTA"};
     armix::ui::FloatingCloseButton close_{"Close de-Ezzer"};
     std::function<bool()> access_;

@@ -142,6 +142,21 @@ test('interactive Setup cannot be held by optional signed VB-CABLE, which remain
   assert.match(iss, /Flags: runasoriginaluser skipifsilent waituntilterminated/);
 });
 
+test('Setup verifies the installed optional driver bytes on fresh install and upgrade', () => {
+  const payload = ps.slice(ps.indexOf('function Assert-InstalledVBCablePayload'), ps.indexOf('function Test-InstalledFactoryFxScanner'));
+  assert.match(payload, /ThirdParty\/VB-Audio/);
+  assert.match(payload, /Get-FileHash[\s\S]*?-cne \$vendor\.sha256/);
+  assert.match(payload, /VB-CABLE-NOTICE\.txt/);
+  assert.match(payload, /ArSonMixVBCableInstall\.ps1/);
+  assert.match(ps, /Assert-InstalledVBCablePayload "fresh-install"/);
+  assert.match(ps, /Assert-InstalledVBCablePayload "in-place-upgrade"/);
+  assert.match(ps, /vbCableArchiveSha256=\$vendor\.sha256/);
+  assert.doesNotMatch(payload, /Start-Process|RunAs/);
+  const landing=read('site/index.html');
+  assert.match(landing, /Start Menu → ArSonMix Support → Install optional VB-CABLE/);
+  assert.match(landing, /Portable does not include or install the driver/);
+});
+
 test('WebView2 GUI prerequisite runs only on interactive setup from Microsoft-signed bootstrapper', () => {
   const helper=read('installer/ArSonMixWebView2Prerequisite.ps1');
   assert.match(iss, /Source: "ArSonMixWebView2Prerequisite\.ps1"; DestDir: "\{app\}"/);

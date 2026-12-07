@@ -1274,6 +1274,35 @@ static void verifyOfflineLogicalSessionAndFile() {
     assert(reopenedEq.restoreUnpublishedState(headStates.front().bytes.getData(),
         static_cast<int>(headStates.front().bytes.getSize())));
     assert(reopenedEq.acceptedBands()[2].gainDb==5.f);
+    // A planned bypass and a concrete state travel with their FX, not
+    // the source slot index; stale drag leases cannot move either.
+    auto move=juce::var(new juce::DynamicObject());
+    move.getDynamicObject()->setProperty("slot",1);
+    move.getDynamicObject()->setProperty("instanceId","stale");
+    move.getDynamicObject()->setProperty("toChannelId",track);
+    move.getDynamicObject()->setProperty("toSlot",0);
+    const auto beforeMove=workspace.revision();
+    assert(!workspace.apply(command("MOVE_FX_REFERENCE",move,track)).accepted&&workspace.revision()==beforeMove);
+    const auto digest=workspace.storedFx(trackId,1)->sha256;
+    move.getDynamicObject()->setProperty("instanceId",workspace.fxToken(trackId,1));
+    assert(workspace.apply(command("MOVE_FX_REFERENCE",move,track)).accepted);
+    assert(workspace.storedFx(trackId,0)&&workspace.storedFx(trackId,0)->sha256==digest);
+    assert(workspace.states().size()==1);
+    const auto mainId=workspace.document().legacyIds.main;
+    const auto mainText=juce::String(std::to_string(mainId.value));
+    move.getDynamicObject()->setProperty("slot",0);
+    move.getDynamicObject()->setProperty("instanceId",workspace.fxToken(trackId,0));
+    move.getDynamicObject()->setProperty("toChannelId",mainText);
+    assert(workspace.apply(command("MOVE_FX_REFERENCE",move,track)).accepted);
+    assert(!workspace.storedFx(trackId,0)&&workspace.storedFx(mainId,0)&&
+        workspace.storedFx(mainId,0)->sha256==digest);
+    assert(liveStore.commit(workspace.document(),workspace.states()).isEmpty());
+    assert(liveStore.load(verifiedHead,headStates).isEmpty()&&headStates.size()==1&&
+           verifiedHead.inserts.front().channel==mainId&&verifiedHead.inserts.front().sha256==digest);
+    move.getDynamicObject()->setProperty("instanceId",workspace.fxToken(mainId,0));
+    move.getDynamicObject()->setProperty("toChannelId",track);
+    move.getDynamicObject()->setProperty("toSlot",1);
+    assert(workspace.apply(command("MOVE_FX_REFERENCE",move,mainText)).accepted);
     auto slot=juce::var(new juce::DynamicObject());
     slot.getDynamicObject()->setProperty("slot",0);
     assert(workspace.apply(command("REMOVE_FX_REFERENCE",slot,track)).accepted);

@@ -1,5 +1,14 @@
 cmake_minimum_required(VERSION 3.22)
 project(ARMixConsole VERSION 0.5.0 LANGUAGES C CXX)
+# Private owner audition only; ordinary and release builds stay OFF.
+if("$ENV{FIELD_PREVIEW}" STREQUAL "true")
+  option(ARMIX_NATIVE_BENDER_CANDIDATE "Enable FLUX V3.4 in private FIELD" ON)
+  if(NOT ARMIX_NATIVE_BENDER_CANDIDATE)
+    message(FATAL_ERROR "FIELD requires FLUX native candidate; reconfigure with ARMIX_NATIVE_BENDER_CANDIDATE=ON")
+  endif()
+else()
+  option(ARMIX_NATIVE_BENDER_CANDIDATE "Opt-in private FLUX V3.4 native candidate; not public distribution" OFF)
+endif()
 option(ARMIX_NATIVE_ANTIVALS_CANDIDATE "Opt-in AntiVals M8 native owner audition; not public distribution" OFF)
 # Dynamic EQ private FIELD candidate; never changes the public product profile.
 if("$ENV{FIELD_PREVIEW}" STREQUAL "true")
@@ -336,7 +345,9 @@ target_compile_definitions(ARMixArVerbCore PRIVATE ARVERB_BUILD_VERSION="1.0.1")
 juce_add_binary_data(ARMixReverbInterFont
     NAMESPACE ARMixReverbInter
     HEADER_NAME ARMixReverbInterBinary.h
-    SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/reverb/Inter-Regular.ttf")
+    SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/reverb/Inter-Regular.ttf"
+            "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/flagship-v2/Inter-SemiBold.otf"
+            "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/flagship-v2/Inter-Italic.otf")
 
 # Standalone, explicit-only p50/p95/p99 CPU profile across ASIO-like blocks.
 # Synthetic/offline results are informational, NEVER a device FAT gate.
@@ -551,6 +562,17 @@ if(ARMIX_SONKU_NATIVE_GUI_PILOT)
       "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/photo-v6/compact_disabled.png")
 endif()
 juce_add_binary_data(ARMixAssets SOURCES
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/vocal-throw-afterglow/vt6-chassis.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/vocal-throw-afterglow/vt6-close.svg"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/vocal-throw-afterglow/vt6-engraved-title.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/vocal-throw-afterglow/vt6-lcd-glass.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/vocal-throw-afterglow/vt6-mix-rotor.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/vocal-throw-afterglow/vt6-series-label.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/vocal-throw-afterglow/vt6-throw-chrome.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/vocal-throw-afterglow/vt6-throw-lettering-lit.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/vocal-throw-afterglow/vt6-throw-lettering.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/vocal-throw-afterglow/vt6-throw-plunger.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/vocal-throw-afterglow/vt6-throw-ring-lit.png"
     ${ARMIX_SONKU_NATIVE_ARTWORK}
     ${ARMIX_WEB_UI_RESOURCES}
     ${ARMIX_GUITAR_SKIN_PNGS}
@@ -566,6 +588,10 @@ juce_add_binary_data(ARMixAssets SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/harmony-v2/hv2_knob_pitch.png"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/harmony-v2/hv2_knob_small.png"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/harmony-v2/hv4_machined_cap.png")
+if(ARMIX_NATIVE_BENDER_CANDIDATE)
+  include(cmake/BenderArtwork.cmake)
+  armix_enable_native_bender(ARMixConsole)
+endif()
 if(ARMIX_NATIVE_ANTIVALS_CANDIDATE)
   include(cmake/AntiValsNative.cmake)
   armix_enable_native_antivals(ARMixConsole)
@@ -702,6 +728,15 @@ if(WIN32 AND "$ENV{FIELD_PREVIEW}" STREQUAL "true")
             -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/VerifyForgeField.cmake"
     VERBATIM)
 endif()
+if(WIN32 AND ARMIX_NATIVE_BENDER_CANDIDATE AND "$ENV{FIELD_PREVIEW}" STREQUAL "true")
+  target_compile_definitions(ARMixConsole PRIVATE ARMIX_BENDER_FIELD_SMOKE=1)
+  add_custom_command(TARGET ARMixConsole POST_BUILD
+    COMMAND "${CMAKE_COMMAND}" "-DAPP=$<TARGET_FILE:ARMixConsole>"
+            "-DEVIDENCE=${CMAKE_BINARY_DIR}/flux-qualification"
+            "-DSOURCE=${ARMIX_BUILD_SOURCE_SHA}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/VerifyFluxField.cmake"
+    VERBATIM)
+endif()
 # Keep the native caption / About version aligned with the exact release
 # artifact. The release controller validates and passes ARMIX_RELEASE_TAG
 # BEFORE the tag is published; an existing checkout of a release tag is also
@@ -712,6 +747,9 @@ if(ARMIX_NATIVE_MULTIBAND_CANDIDATE AND
     ((ARMIX_NATIVE_MIXER_PILOT OR ARMIX_NATIVE_MIXER_PRIMARY) AND
      NOT (ARMIX_NATIVE_WEBVIEW_FREE AND "$ENV{FIELD_PREVIEW}" STREQUAL "true"))))
   message(FATAL_ERROR "Multiband requires a private WebView or browser-free FIELD profile")
+endif()
+if(ARMIX_NATIVE_BENDER_CANDIDATE AND (ARMIX_RELEASE_TAG OR ARMIX_M9_BETA_QUALIFICATION OR ARMIX_M9_PRIVATE_RC))
+  message(FATAL_ERROR "FLUX is a private native candidate, not public-release admitted")
 endif()
 if(ARMIX_NATIVE_OPTIC_CANDIDATE AND (ARMIX_RELEASE_TAG OR ARMIX_M9_BETA_QUALIFICATION OR ARMIX_M9_PRIVATE_RC))
   message(FATAL_ERROR "OPTIC is a private FIELD candidate, not public-release admitted")
@@ -1016,6 +1054,10 @@ if((BUILD_TESTING OR ARMIX_DYNAMIC_EQ_FIELD_TEST) AND ARMIX_NATIVE_DYNAMIC_EQ_CA
   add_test(NAME DynamicEqNativeEditorInteractionStateAndPCM COMMAND ARMixDynamicEqNativeTests)
 endif()
 if(BUILD_TESTING)
+  # Explicit private profile only; no extra target in ordinary/public builds or FIELD.
+  if(ARMIX_NATIVE_BENDER_CANDIDATE)
+    add_subdirectory(tests/bender_native)
+  endif()
   add_executable(ARMixMixerZoomPolicyTest tests/mixer_zoom_policy_test.cpp)
   target_compile_features(ARMixMixerZoomPolicyTest PRIVATE cxx_std_20)
   add_test(NAME MixerZoomPolicy COMMAND ARMixMixerZoomPolicyTest)

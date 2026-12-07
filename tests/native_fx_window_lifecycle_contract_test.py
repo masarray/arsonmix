@@ -400,7 +400,7 @@ class NativeFxWindowLifecycle(unittest.TestCase):
         self.assertIn("placeFloatingEditor(*this,mixer_,firstPlacement)",HOST)
         for catalog in (
             "channel-eq","channel-compressor","graphic-eq31",
-            "arson-harmony","vocal-throw","8d-sonku"
+            "arson-harmony","auto-ducker","8d-sonku"
         ):
             self.assertIn("armix.builtin."+catalog+".v1",script)
             self.assertIn("armix.builtin."+catalog+".v1",HOST)
@@ -420,6 +420,29 @@ class NativeFxWindowLifecycle(unittest.TestCase):
         # The public Pages script never receives an alternate product GUI.
         public=(ROOT/"scripts/build_pages.py").read_text(encoding="utf-8")
         self.assertNotIn("fx-window.html",public)
+
+    def test_vocal_throw_routes_to_owned_alpha_peer_outside_browser_popup(self):
+        legacy_id="armix.builtin.vocal-throw.v1"
+        popup=(ROOT/"web/approved-floating-fx-bridge.js").read_text(encoding="utf-8")
+        view_model=(ROOT/"web/approved-fx-rack-view-model.js").read_text(encoding="utf-8")
+        surface=(ROOT/"src/VocalThrowAfterglowWindow.h").read_text(encoding="utf-8")
+        browser_allowlist=HOST.split("const juce::StringArray editors{",1)[1].split("};",1)[0]
+        for scope in [popup,view_model,browser_allowlist]:
+            self.assertNotIn(legacy_id,scope)
+        live=HOST.split('if (action == "routingFxEditor") {',1)[1]
+        throw_route=live.split("if(dynamic_cast<ThrowProcessor*>",1)[1].split("#if",1)[0]
+        self.assertIn("presentLiveAfterglow(",throw_route)
+        self.assertIn("emitRoutingFxEditorReceipt(args,opened",throw_route)
+        offline=HOST.split("void openLogicalVendorEditor",1)[1].split(
+            "const auto requestedInstance=",1)[0]
+        self.assertIn("logicalFxTarget(request,channel,slot)",offline)
+        self.assertIn("==ThrowProcessor::catalogIdentity",offline)
+        self.assertIn("presentLogicalAfterglow(request,channel,slot)",offline)
+        self.assertIn("addToDesktop(juce::ComponentPeer::windowIsSemiTransparent)",surface)
+        self.assertIn("attachOwnedFloatingWindow(*this,mixer_)",surface)
+        self.assertIn("if(!shown)hide();",surface)
+        self.assertNotIn("juce::DocumentWindow",surface)
+        self.assertNotIn("juce::WebBrowserComponent",surface)
 
     def test_inline_fx_clip_single_native_webview_and_exact_instance(self):
         bridge=(ROOT/"web/approved-native-bridge.js").read_text(encoding="utf-8")

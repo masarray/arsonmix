@@ -124,12 +124,28 @@ int main(){
  check(std::abs(changed.mix-.8f)<.0001f,"mix write");check(ref->setSettings(changed),"direct mix reference");block(false,true);
  const auto original=p.port().requested();
  auto* browser=dynamic_cast<armix::builtin_fx::optic_v22::PresetBox*>(presetsBox);check(browser!=nullptr,"factory browser");
- browser->showPopup();check(find("optic.library.scrim")->isVisible(),"factory modal scrim");click("optic.voice.0");click("optic.favorite.0");screenshot("optic-v22-library.png");check(encodeWords(p.port().requested())==encodeWords(fieldPreset(0)),"library live audition");click("optic.library.cancel");check(!find("optic.library.scrim")->isVisible(),"factory modal released");check(encodeWords(p.port().requested())==encodeWords(original),"cancel restores complete snapshot");
+ // Use actual native LookAndFeel and row bounds, not a mock renderer.
+ browser->showPopup();check(find("optic.library.scrim")->isVisible(),"factory modal scrim");
+ auto* row=dynamic_cast<juce::TextButton*>(find("optic.voice.0"));
+ auto* favorite=dynamic_cast<juce::TextButton*>(find("optic.favorite.0"));
+ check(row&&favorite&&bool(row->getProperties()["optic.library.flat"]),"planar native library row");
+ const auto nr=armix::builtin_fx::optic_v22::libraryNameBounds(row->getWidth(),row->getHeight());
+ const auto dr=armix::builtin_fx::optic_v22::libraryDescriptorBounds(row->getWidth(),row->getHeight());
+ check(nr.getCentreY()==dr.getCentreY()&&nr.getRight()<=dr.getX()&&dr.getRight()<=favorite->getX()-row->getX(),"preset columns aligned, no favorite overlap");
+ const auto beforeHover=encodeWords(p.port().requested());
+ juce::Image idle(juce::Image::ARGB,row->getWidth(),row->getHeight(),true),hover(idle.createCopy());
+ {juce::Graphics g(idle);row->getLookAndFeel().drawButtonBackground(g,*row,juce::Colours::black,false,false);}
+ {juce::Graphics g(hover);row->getLookAndFeel().drawButtonBackground(g,*row,juce::Colours::black,true,false);}
+ const auto normal=idle.getPixelAt(row->getWidth()/2,row->getHeight()-2),lit=hover.getPixelAt(row->getWidth()/2,row->getHeight()-2);
+ check(lit.getGreen()>normal.getGreen()&&lit.getBlue()>normal.getBlue(),"hover lights the lower shadow");
+ check(encodeWords(p.port().requested())==beforeHover,"hover never auditions or edits sound");
+ click("optic.voice.0");click("optic.favorite.0");screenshot("optic-v22-library.png");check(encodeWords(p.port().requested())==encodeWords(fieldPreset(0)),"library live audition");click("optic.library.cancel");check(!find("optic.library.scrim")->isVisible(),"factory modal released");check(encodeWords(p.port().requested())==encodeWords(original),"cancel restores complete snapshot");
  browser->showPopup();click("optic.voice.12");click("optic.library.apply");check(encodeWords(p.port().requested())==encodeWords(fieldPreset(12)),"apply factory voice");click("optic.undo");check(encodeWords(p.port().requested())==encodeWords(original),"undo factory recall");
  click("optic.surprise");check(p.port().requested().character==original.character&&p.port().requested().mix==original.mix&&p.port().requested().outputDb==original.outputDb,"surprise locks and master trim");screenshot("optic-v22-surprise.png");click("optic.surprise.discard");check(encodeWords(p.port().requested())==encodeWords(original),"surprise discard");
  click("optic.advanced");screenshot("optic-v22-advanced.png");click("optic.advanced");
  for(int i=0;i<3;++i){auto* c=dynamic_cast<armix::builtin_fx::optic_v22::PresetBox*>(find(("optic.module."+juce::String(i)+".choice").toRawUTF8()));check(c!=nullptr,"optical module selector");c->showPopup();
   auto* panel=find("optic.module.library");check(panel&&panel->isVisible()&&panel->getBounds()==juce::Rectangle<int>(49+278*i,174,246,274),"approved selector overlay");
+  check(panel->getNumChildComponents()==1&&panel->getChildComponent(0)->getName()=="Voice Changer module library","public module accessibility name");
   const auto file="optic-v22-module-"+juce::String(i)+".png";screenshot(file.toRawUTF8());check(editor->keyPressed(juce::KeyPress(juce::KeyPress::escapeKey)),"selector escape");check(!panel->isVisible(),"selector dismissed");}
  check(encodeWords(p.port().requested())==encodeWords(original),"selector open/cancel leaves sound unchanged");
  click("optic.power");check(slot.bypassRequested.load(),"host slot bypass");block(false,false);click("optic.power");check(!slot.bypassRequested.load(),"host slot enable");

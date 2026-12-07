@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "../../src/ArSonFloatingCloseButton.h"
+#include "../../src/FxCaptionPowerControl.h"
 #include "NativeMixerArtworkBinary.h"
 #include <functional>
 
@@ -41,8 +42,6 @@ public:
             next.dynamics=factory(choice);
             submit(next);
         };
-        power_.setTitle("Auto Ducker rack power");
-        power_.setColour(juce::TextButton::textColourOnId,juce::Colour(0xff48ff7a));
         power_.onClick=[this]{
             const auto power=readPower_?readPower_():Power{};
             if(power.valid&&!power.rack&&!power.global&&setPower_)setPower_(!power.slot);
@@ -192,8 +191,9 @@ private:
         preset_.setEnabled(ready);
         editSources_.setEnabled(ready&&bool(sources_)&&bool(setSources_));
         const auto p=readPower_?readPower_():Power{};
-        power_.setEnabled(p.valid&&!p.rack&&!p.global);
-        power_.setToggleState(p.valid&&!p.slot&&!p.rack&&!p.global,juce::dontSendNotification);
+        using KeyState=armix::ui::FxCaptionPower;
+        power_.present(!p.valid?KeyState::unavailable:p.rack||p.global?KeyState::inheritedBypass:
+            p.slot?KeyState::bypassed:KeyState::active,p.valid&&!p.rack&&!p.global);
         repaint();
     }
     static bool matches(const AutoDuckerSettings& lhs,const AutoDuckerSettings& rhs) {
@@ -249,7 +249,8 @@ private:
     KnobLook knobLook_;
     std::array<juce::Slider,8> knobs_;
     juce::ComboBox preset_;
-    juce::TextButton power_{juce::String::fromUTF8("⏻")}, editSources_{"Edit sources"}, advanced_{"Advanced detector"};
+    armix::ui::FxCaptionPowerControl power_{"Auto Ducker rack power"};
+    juce::TextButton editSources_{"Edit sources"}, advanced_{"Advanced detector"};
     armix::ui::FloatingCloseButton close_{"Close Auto Ducker"};
     std::function<bool()> access_;
     std::function<bool(Settings)> queue_;

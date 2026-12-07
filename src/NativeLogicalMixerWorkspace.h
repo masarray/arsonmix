@@ -270,6 +270,31 @@ public:
                 ChannelEdit::Kind::setMute:ChannelEdit::Kind::setSolo;
             edit.enabled=static_cast<bool>(number);
             result=editor_.edit(expected,std::span<const ChannelEdit>{&edit,1});
+        } else if(operation=="MOVE_FX_REFERENCE") {
+            const auto* from=editor_.roster().find(id);
+            const auto slot=payload.getProperty("slot",{}),position=payload.getProperty("toSlot",{});
+            std::uint64_t target=0;
+            if(!slot.isInt()||int(slot)<0||!position.isInt()||int(position)<0||
+               !armix::session::parseDecimal(payload.getProperty("toChannelId",{}),target)||!target)
+                return bad("INVALID_LOGICAL_FX_DESTINATION");
+            const auto* to=editor_.roster().find({target});
+            const auto sourceSlot=std::size_t(int(slot)),targetSlot=std::size_t(int(position));
+            if(!from||!to||from->role==Role::monitor||to->role==Role::monitor||
+                sourceSlot>=from->insertCatalogIds.size()||
+                payload.getProperty("instanceId",{})!=juce::var(fxToken(id,sourceSlot)))
+                return bad("STALE_LOGICAL_FX_INSTANCE");
+            const bool same=target==id.value;
+            if((same&&sourceSlot==targetSlot)||targetSlot>to->insertCatalogIds.size()-(same?1u:0u)||
+               (!same&&to->insertCatalogIds.size()>=8))
+                return bad("INVALID_LOGICAL_FX_DESTINATION");
+            const bool wet=armix::mixer::isWetReturnCatalog(from->insertCatalogIds[sourceSlot]);
+            if(wet&&!same&&(to->role!=Role::fxReturn||
+               std::count_if(from->insertCatalogIds.begin(),from->insertCatalogIds.end(),
+                             armix::mixer::isWetReturnCatalog)==1))
+                return bad("FX_RETURN_REQUIRES_WET_PROCESSOR");
+            edit.kind=ChannelEdit::Kind::moveInsertReference;
+            edit.position=sourceSlot;edit.target={target};edit.insertPosition=targetSlot;
+            result=editor_.edit(expected,std::span<const ChannelEdit>{&edit,1});
         } else if(operation=="REMOVE_FX_REFERENCE") {
             const auto* row=editor_.roster().find(id);
             const auto v=payload.getProperty("slot",{});
@@ -373,6 +398,23 @@ public:
             return ack;
         }
         sync();
+        if(operation=="MOVE_FX_REFERENCE") {
+            // Apply the same remove/insert ordinals to stored binary states
+            // and planned bypasses. A digest belongs to the FX, not its slot.
+            const auto remap=[&](auto& fx){
+                if(fx.channel==id&&fx.slot==edit.position){
+                    fx.channel=edit.target;fx.slot=edit.insertPosition;return;
+                }
+                if(fx.channel==id&&fx.slot>edit.position)--fx.slot;
+                if(fx.channel==edit.target&&fx.slot>=edit.insertPosition)++fx.slot;
+            };
+            for(auto& item:document_.inserts)remap(item);
+            for(auto& bypass:document_.plannedSlotBypassed)remap(bypass);
+            auto& inserts=document_.inserts;
+            std::sort(inserts.begin(),inserts.end(),[](const auto& a,const auto& b){
+                return std::tie(a.channel.value,a.slot)<std::tie(b.channel.value,b.slot);
+            });
+        }
         if(operation=="REMOVE_FX_REFERENCE") {
             const auto erased=static_cast<std::size_t>(static_cast<int>(
                 payload.getProperty("slot",0)));
@@ -451,7 +493,7 @@ public:
             "REMOVE_BUS","RENAME_CHANNEL","SET_FADER","SET_INPUT_GAIN","SET_WIRE_SUM_GAIN","SET_PAN","SET_MUTE",
             "SET_SOLO","SET_PROCESSING_FORMAT","WIRE_TRANSACTION",
             "SET_SEND_ENABLED","SET_SEND_TAP","SET_WIRE_GAIN",
-            "ADD_FX_REFERENCE","REMOVE_FX_REFERENCE",
+            "ADD_FX_REFERENCE","REMOVE_FX_REFERENCE","MOVE_FX_REFERENCE",
             "SET_FX_SLOT_BYPASS","SET_FX_RACK_BYPASS"})operations.add(juce::String(op));
         set(cap,"supportedOps",juce::var(operations));
         set(cap,"dynamicChannels",true);set(cap,"groups",true);

@@ -37,4 +37,7 @@ assert 'OpticProcessor::catalogIdentity,"Voice Changer","Utility",true' in regis
 assert 'catalogIdentity="armix.builtin.optic.v1"' in processor
 assert 'return "Voice Changer";' in processor
 assert "OPTIC Voice Changer" not in registry + processor
+popup = (root / "engine/builtin_fx/optic/OpticV22ModulePopup.h").read_text()
+assert 'list_{"Voice Changer module library",nullptr}' in popup
+assert '"OPTIC module library"' not in popup
 print("Voice Changer catalog naming, stable identity and Figma assets PASS")

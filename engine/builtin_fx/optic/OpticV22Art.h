@@ -25,6 +25,39 @@ inline void surface(Graphics& g,juce::Rectangle<float> r,float rad,uint32_t top,
  g.setGradientFill(ColourGradient(rgb(top),r.getX(),r.getY(),rgb(bottom),r.getX(),r.getBottom(),false));g.fillRoundedRectangle(r,rad);
 }
 inline void panel(Graphics& g,juce::Rectangle<float> r){surface(g,r,14,0x788595,0x161f29);surface(g,r.reduced(3),11,0x223044,0x0b121b);}
+// Voice Changer V2.5: shared Figma planar library treatment, deliberately
+// separate from the approved hardware knobs and mechanical faceplate keys.
+// Glow is a bounded reflected-light gradient in the row's own lower inset,
+// not an expensive blurred bitmap or an external overlapping shadow.
+inline constexpr std::array<uint32_t,3> libraryMood{0x53d9e7,0xffc483,0xc59aff};
+inline void libraryPanel(Graphics& g,juce::Rectangle<float> r){
+ surface(g,r,5,0x53616e,0x303b46);
+ surface(g,r.reduced(3),3,0x242e39,0x18232e);
+}
+inline juce::Rectangle<float> libraryFace(juce::Rectangle<int> bounds){
+ return bounds.toFloat().withTrimmedBottom(3.f).reduced(1.f,0.f);
+}
+inline void libraryRow(Graphics& g,juce::Rectangle<int> bounds,uint32_t mood,bool selected,bool hover,bool down=false,bool enabled=true){
+ const auto face=libraryFace(bounds);
+ if(face.isEmpty())return;
+ const auto ink=rgb(mood);
+ // Contact line and directional mood light occupy only the reserved inset.
+ g.setColour(Colours::black.withAlpha(.50f));
+ g.fillRect(face.getX(),face.getBottom(),face.getWidth(),2.f);
+ if(hover&&enabled){
+  const float bottom=face.getBottom();
+  ColourGradient light(ink.withAlpha(.45f),0,bottom-.5f,ink.withAlpha(0.f),0,bottom+3.f,false);
+  g.setGradientFill(light);g.fillRect(face.getX()+2.f,bottom-.5f,face.getWidth()-4.f,3.5f);
+ }
+ surface(g,face,1.5f,down?0x252f38:hover&&enabled?0x37434e:selected?0x303f48:0x29333d,
+                     down?0x232c35:hover&&enabled?0x303b46:selected?0x2b3741:0x27313b);
+ if(selected&&enabled){
+  g.setColour(ink.withAlpha(.9f));
+  g.fillEllipse(face.getX()+5.f,face.getCentreY()-2.f,4.f,4.f);
+ }
+}
+inline juce::Rectangle<int> libraryNameBounds(int w,int h){return {14,0,std::max(0,w-14-96),h-3};}
+inline juce::Rectangle<int> libraryDescriptorBounds(int w,int h){return {w-93,0,60,h-3};}
 inline constexpr std::array<uint32_t,3> accent{0x91f7ff,0xffd19a,0xdcadff};
 inline constexpr std::array<uint32_t,3> arcStart{0x24a8f2,0xe98a44,0x885dda};
 inline constexpr std::array<uint32_t,3> digits{0xb7faff,0xffe2b5,0xecd0ff};
@@ -129,6 +162,17 @@ public:
  void drawButtonBackground(Graphics& g,Button& b,const Colour&,bool over,bool down)override{
   auto rect=b.getLocalBounds().toFloat().reduced(.5f);
   const bool bare=bool(b.getProperties().getWithDefault("optic.static",false));
+  if(bool(b.getProperties().getWithDefault("optic.library.flat",false))){
+   if(bool(b.getProperties().getWithDefault("optic.favorite",false))){
+    // Favorite is an independent hit target on the same planar row.
+    if(b.hasKeyboardFocus(true)){g.setColour(rgb(libraryMood[0]).withAlpha(.65f));g.fillRect(8,b.getHeight()-5,b.getWidth()-16,1);}
+    return;
+   }
+   const bool hover=over||bool(b.getProperties().getWithDefault("optic.library.favoriteHover",false));
+   libraryRow(g,b.getLocalBounds(),libraryMood[0],b.getToggleState(),hover,down,b.isEnabled());
+   if(b.hasKeyboardFocus(true)){g.setColour(rgb(libraryMood[0]).withAlpha(.65f));g.fillRect(4,b.getHeight()-5,b.getWidth()-8,1);}
+   return;
+  }
   if(!bare){const bool selected=bool(b.getProperties().getWithDefault("optic.row",false))&&b.getToggleState();surface(g,rect,6,selected?0x62543a:b.getToggleState()?0x345963:0x394655,selected?0x352f25:b.getToggleState()?0x142d35:0x17212d);}
   if(over||down||(b.getToggleState()&&!bare)){g.setColour((b.getToggleState()?rgb(0x91f7ff):Colours::white).withAlpha(down?.15f:b.getToggleState()?.10f:.055f));g.fillRoundedRectangle(rect,6);}
   if(b.hasKeyboardFocus(true)){g.setColour(rgb(0x91f7ff).withAlpha(.75f));g.drawRoundedRectangle(rect,6,1);}
@@ -137,20 +181,28 @@ public:
   const int arrow=int(b.getProperties().getWithDefault("optic.arrow",0));
   if(arrow){Path p;const auto c=b.getLocalBounds().toFloat().getCentre();p.startNewSubPath(c.x-2.f*arrow,c.y-4);p.lineTo(c.x+2.f*arrow,c.y);p.lineTo(c.x-2.f*arrow,c.y+4);g.setColour(rgb(0xa6b2c2));g.strokePath(p,PathStrokeType(1.4f,PathStrokeType::curved,PathStrokeType::rounded));return;}
   if(bool(b.getProperties().getWithDefault("optic.favorite",false))){
-   auto c=b.getLocalBounds().toFloat().getCentre();Path heart;
+   auto c=b.getLocalBounds().toFloat().getCentre();if(bool(b.getProperties().getWithDefault("optic.library.flat",false)))c.y-=1.5f;Path heart;
    heart.startNewSubPath(c.x,c.y+4.5f);heart.cubicTo(c.x-2,c.y+2.5f,c.x-6,c.y,c.x-5.5f,c.y-2.5f);
    heart.cubicTo(c.x-5,c.y-5.5f,c.x-1.5f,c.y-5,c.x,c.y-2.8f);
    heart.cubicTo(c.x+1.5f,c.y-5,c.x+5,c.y-5.5f,c.x+5.5f,c.y-2.5f);
    heart.cubicTo(c.x+6,c.y,c.x+2,c.y+2.5f,c.x,c.y+4.5f);heart.closeSubPath();
-   g.setColour(rgb(b.getToggleState()?0xffd19a:0x9aaec5));if(b.getToggleState())g.fillPath(heart);else g.strokePath(heart,PathStrokeType(1.1f));return;
+   g.setColour(rgb(b.getToggleState()?0x91f7ff:0x9aaec5));if(b.getToggleState())g.fillPath(heart);else g.strokePath(heart,PathStrokeType(1.1f));return;
   }
   if(bool(b.getProperties().getWithDefault("optic.row",false))){
-   const auto t=b.getButtonText();label(g,t.upToFirstOccurrenceOf("\n",false,false),{11,2,b.getWidth()-47,16},13,b.getToggleState()?0xffd19a:0xe4effb);
-   label(g,t.fromFirstOccurrenceOf("\n",false,false),{11,17,b.getWidth()-47,12},10,0x9aaec5);return;
+   const auto t=b.getButtonText();
+   if(bool(b.getProperties().getWithDefault("optic.library.flat",false))){
+    label(g,t.upToFirstOccurrenceOf("\n",false,false),libraryNameBounds(b.getWidth(),b.getHeight()),13,b.getToggleState()?accent[0]:0xe4effb);
+    label(g,t.fromFirstOccurrenceOf("\n",false,false),libraryDescriptorBounds(b.getWidth(),b.getHeight()),10,0x9aaec5);
+   }else{
+    label(g,t.upToFirstOccurrenceOf("\n",false,false),{11,2,b.getWidth()-47,16},13,b.getToggleState()?0xffd19a:0xe4effb);
+    label(g,t.fromFirstOccurrenceOf("\n",false,false),{11,17,b.getWidth()-47,12},10,0x9aaec5);
+   }return;
   }
   const auto size=float(double(b.getProperties().getWithDefault("optic.font",12.0)));
   g.setFont(font(size));g.setColour((b.getToggleState()?rgb(0x91f7ff):rgb(0xcfdae8)).withMultipliedAlpha(b.isEnabled()?1.f:.42f));
-  g.drawFittedText(b.getButtonText(),b.getLocalBounds().reduced(3,0),bool(b.getProperties().getWithDefault("optic.left",false))?Justification::centredLeft:Justification::centred,2,.8f);
+  auto textBounds=b.getLocalBounds().reduced(3,0);
+  if(bool(b.getProperties().getWithDefault("optic.library.flat",false)))textBounds=textBounds.withTrimmedBottom(3);
+  g.drawFittedText(b.getButtonText(),textBounds,bool(b.getProperties().getWithDefault("optic.left",false))?Justification::centredLeft:Justification::centred,2,.8f);
  }
  void drawToggleButton(Graphics& g,ToggleButton& b,bool over,bool)override{
   const int i=jlimit(0,2,int(b.getProperties().getWithDefault("optic.module",0)));

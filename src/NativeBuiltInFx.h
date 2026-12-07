@@ -13,6 +13,9 @@
 #include "../engine/builtin_fx/DynamicEqProcessor.h"
 #endif
 #include "../engine/builtin_fx/ChannelHarmonyProcessor.h"
+#if defined(ARMIX_NATIVE_BENDER_CANDIDATE)
+#include "../engine/builtin_fx/BenderProcessor.h"
+#endif
 #if defined(ARMIX_NATIVE_OPTIC_CANDIDATE)
 #include "../engine/builtin_fx/OpticProcessor.h"
 #endif
@@ -202,6 +205,13 @@ inline constexpr std::array nativeBuiltInFx{
         "NATIVE_RAPPSON_PREPARE_EXCEPTION","Saved RappSon state rejected; graph unchanged",
         prepareNativeBuiltInFx<RappSonProcessor>},
 #endif
+#if defined(ARMIX_NATIVE_BENDER_CANDIDATE)
+    NativeBuiltInFx{BenderProcessor::catalogIdentity,"ArSon Bender FLUX","Utility",true,44100.,96000.,
+        "NATIVE_BENDER_HOST_UNAVAILABLE","NATIVE_BENDER_DEVICE_CHANGED",
+        "NATIVE_BENDER_UNSUPPORTED_AUDIO_FORMAT","NATIVE_BENDER_PREPARE_OR_PDC_REJECTED",
+        "NATIVE_BENDER_PREPARE_EXCEPTION","Saved FLUX state rejected; graph unchanged",
+        prepareNativeBuiltInFx<BenderProcessor>},
+#endif
 #if defined(ARMIX_NATIVE_OPTIC_CANDIDATE)
     NativeBuiltInFx{OpticProcessor::catalogIdentity,"Voice Changer","Utility",true,32000.,192000.,
         "NATIVE_OPTIC_HOST_UNAVAILABLE","NATIVE_OPTIC_DEVICE_CHANGED",
@@ -235,10 +245,10 @@ inline constexpr std::array nativeBuiltInFx{
         "NATIVE_HARMONY_V2_PREPARE_EXCEPTION","Saved Harmony V2 state rejected; graph unchanged",
         prepareNativeBuiltInFx<arsonmix::harmony_v2::HarmonyV2Processor>},
 #endif
-    NativeBuiltInFx{VocalThrowProcessor::catalogIdentity,"Vocal Delay","Utility",false,8000.,192000.,
+    NativeBuiltInFx{VocalThrowProcessor::catalogIdentity,"Vocal Throw","Utility",false,8000.,192000.,
         "NATIVE_THROW_HOST_UNAVAILABLE","NATIVE_THROW_DEVICE_CHANGED",
         "NATIVE_THROW_UNSUPPORTED_AUDIO_FORMAT","NATIVE_THROW_PREPARE_REJECTED",
-        "NATIVE_THROW_PREPARE_EXCEPTION","Saved native Vocal Delay state rejected; graph unchanged",
+        "NATIVE_THROW_PREPARE_EXCEPTION","Saved native Vocal Throw state rejected; graph unchanged",
         prepareNativeBuiltInFx<VocalThrowProcessor>},
     NativeBuiltInFx{vocal_delay::JuceVocalDelayProcessor::catalogIdentity,"Vocal Delay","Utility",true,8000.,192000.,
         "NATIVE_VD_HOST_UNAVAILABLE","NATIVE_VD_DEVICE_CHANGED",

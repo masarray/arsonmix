@@ -3439,7 +3439,8 @@ public:
            fxMovePhase_.load(std::memory_order_acquire)!=0||
            diagnosticRoute_.load(std::memory_order_acquire)!=armix::diagnostics::Route::normal)
             return fail;
-        return dryRoutingLab_.editNativeFxRack(ep,revision,roster,source,slot,token,target,position);
+        return dryRoutingLab_.editNativeFxRack(ep,revision,roster,source,slot,token,target,position,
+            allOutputsDisarmed()&&!wantsMainContinuation());
     }
     bool retainsRoutedFxEditor(std::uint64_t epoch,
             const armix::mixer::LiveChannelFxGraph::InstanceLease& owner) const noexcept {
