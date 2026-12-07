@@ -165,6 +165,60 @@ int main(){
     auto payload=StateCodec::encode(cleanSettings);Settings restored;
     check(StateCodec::decode(payload.data(),payload.size(),rate,restored)&&restored.band[2].makeupDb==2.5&&!restored.bypass&&!restored.soloMask,"state codec clears audition and host bypass");
     payload[4]=99;check(!StateCodec::decode(payload.data(),payload.size(),rate,restored),"reject unknown state version");
+    // V2 extension preserves legacy bytes and defaults.
+    auto ext=neutral(rate);ext.band[1].detector=Detector::envelope;ext.band[1].autoMakeup=true;ext.midSide=true;ext.inputLinked=false;ext.outputLinked=false;ext.inputRightDb=-6.;ext.outputRightDb=3.;
+    auto exBytes=StateCodec::encode(ext);check(StateCodec::decode(exBytes.data(),exBytes.size(),rate,restored)&&restored==ext,"V2 extended state roundtrip");
+    auto legacy=StateCodec::encode(neutral(rate));legacy[4]=1;
+    check(StateCodec::decode(legacy.data(),StateCodec::legacyBytes,rate,restored)&&restored==neutral(rate),"V1 state migration");
+    auto unlinked=neutral(rate);unlinked.inputLinked=false;unlinked.inputRightDb=-6.;unlinked.outputLinked=false;unlinked.outputRightDb=-6.;
+    auto trims=make(unlinked,rate);std::fill(l.begin(),l.end(),.25f);r=l;trims.process(l.data(),r.data(),n);
+    check(std::abs(r.back()/l.back()-dbGain(-12.))<.001,"independent physical LR input/output trim");
+    auto ms=neutral(rate);ms.midSide=true;auto msCore=make(ms,rate);
+    auto lrCore=make(neutral(rate),rate);for(std::size_t i=0;i<n;++i){l[i]=float(.2*std::sin(i*.07));r[i]=float(.13*std::sin(i*.13));}
+    a=l;b=r;msCore.process(l.data(),r.data(),n);lrCore.process(a.data(),b.data(),n);
+    double err=0.;for(std::size_t i=0;i<n;++i)err=std::max({err,std::abs(double(l[i])-a[i]),std::abs(double(r[i])-b[i])});
+    check(err<1.e-6,"M/S neutral reconstruction");
+    ms.band[0].compressor=Stage{-30.,4.,0.,-18.,5.,100.,true};ms.band[0].stereoLink=0.;ms.band[0].detector=Detector::envelope;
+    auto mid=make(ms,rate);std::fill(l.begin(),l.end(),.25f);r=l;mid.process(l.data(),r.data(),n);
+    check(mid.meter().compressorGr[0][0]<-5.&&mid.meter().compressorGr[0][1]>-.01&&std::abs(l.back()-r.back())<1.e-6,"actual M/S envelope detection");
+    ms.band[0].autoMakeup=true;check(autoMakeupDb(ms.band[0])>0.&&autoMakeupDb(ms.band[0])<=6.,"bounded auto makeup law");
+    auto autoCore=make(ms,rate);std::fill(a.begin(),a.end(),.25f);b=a;autoCore.process(a.data(),b.data(),n);
+    check(std::abs(a.back())>std::abs(l.back())*1.1,"actual auto makeup PCM");
+    auto grouped=neutral(rate);grouped.splitMask=0;auto merged=make(grouped,rate);auto separate=make(neutral(rate),rate);
+    for(std::size_t i=0;i<n;++i){l[i]=float(.2*std::sin(i*.07));r[i]=float(.13*std::sin(i*.13));}a=l;b=r;merged.process(l.data(),r.data(),n);separate.process(a.data(),b.data(),n);
+    check(l==a&&r==b,"single group phase-matched neutral reconstruction");
+    grouped.band[0].compressor=Stage{-30.,4.,0.,-18.,5.,100.,true};check(Core::prepareSettings(grouped,rate,2,p)&&merged.apply(p),"merged root compression");
+    for(std::size_t i=0;i<n;++i)l[i]=r[i]=float(.3*std::sin(2.*pi*5000.*i/rate));
+    merged.process(l.data(),r.data(),n);
+    check(merged.meter().compressorGr[0][0]<-5.&&merged.meter().compressorGr[3][0]==0.,"one detector acts on merged high-frequency slice");
+    grouped.splitMask=7;check(Core::prepareSettings(grouped,rate,3,p)&&merged.apply(p),"restore boundaries");
+    for(std::size_t i=0;i<n;++i)l[i]=r[i]=float(.3*std::sin(2.*pi*5000.*i/rate));
+    merged.process(l.data(),r.data(),n);
+    check(merged.meter().activeSplitMask==7&&merged.meter().topologyWet==1.&&merged.meter().compressorGr[0][0]>-.1,"settled split restores independent detector");
+    double jump=0.;for(std::size_t i=1;i<n;++i)jump=std::max(jump,std::abs(double(l[i])-l[i-1]));
+    check(jump<.4,"bounded topology transition");
+    grouped.splitMask=0;grouped.soloMask=2;check(!Core::prepareSettings(grouped,rate,4,p),"inactive solo identity rejected");
+    auto boundary=neutral(rate);boundary.splitMask=4;Settings shifted;
+    check(ViewModel::moveBoundary(boundary,shifted,2,300.,rate*.45)&&shifted.crossover[2]==300.&&shifted.crossover[1]<300./1.12&&Core::prepareSettings(shifted,rate,1,p),"active boundary crosses dormant cuts");
+    auto topologyBytes=StateCodec::encode(shifted);check(StateCodec::decode(topologyBytes.data(),topologyBytes.size(),rate,restored)&&restored==shifted,"group topology persisted");
+    check(!ViewModel::edit(shifted,linked,1,Param::ratio,3.,false,15),"inactive group cannot receive independent edit");
+    // Neutral real-time basis rotation must preserve the phase-reference PCM.
+    auto basisSwitch=make(neutral(rate),rate),basisReference=make(neutral(rate),rate);auto basisSettings=neutral(rate);basisSettings.midSide=true;
+    check(Core::prepareSettings(basisSettings,rate,2,p)&&basisSwitch.apply(p),"M/S ramp");
+    for(std::size_t i=0;i<n;++i){l[i]=float(.2*std::sin(i*.07));r[i]=float(.13*std::sin(i*.13));}a=l;b=r;basisSwitch.process(l.data(),r.data(),n);basisReference.process(a.data(),b.data(),n);
+    err=0.;for(std::size_t i=0;i<n;++i)err=std::max({err,std::abs(double(l[i])-a[i]),std::abs(double(r[i])-b[i])});check(err<1.e-6,"neutral basis transition transparency");
+    // Measurement must see every intermediate peak and RMS window, not
+    // just the latest display snapshot; queue overflow is a detectable gap.
+    Binding measurement;auto dryMeasurement=neutral(rate);dryMeasurement.bypass=true;
+    check(measurement.prepare(dryMeasurement,rate,101),"measurement prepare");
+    for(int i=0;i<3;++i){std::fill_n(l.begin(),1600,i==1?.9f:.1f);std::fill_n(r.begin(),1600,i==1?.9f:.1f);measurement.process(l.data(),r.data(),1600);}
+    std::uint64_t end=0;double peak=0.,power=0.;
+    for(int i=0;i<3;++i){Binding::Snapshot window;check(measurement.pollMeterWindow(window)&&Binding::contiguousMeterWindow(end,window.meter),"ordered measurement windows");end=window.meter.samplePosition;peak=std::max(peak,window.meter.outputPeak[0]);power+=window.meter.outputPower[0];}
+    check(end==4800&&peak>.89&&power>1300.,"intermediate peak and RMS retained");
+    for(int i=0;i<10;++i){std::fill_n(l.begin(),1600,.1f);std::fill_n(r.begin(),1600,.1f);measurement.process(l.data(),r.data(),1600);}
+    Binding::Snapshot dropped;while(measurement.pollMeterWindow(dropped))end=dropped.meter.samplePosition;
+    std::fill_n(l.begin(),1600,.1f);std::fill_n(r.begin(),1600,.1f);measurement.process(l.data(),r.data(),1600);
+    check(measurement.pollMeterWindow(dropped)&&!Binding::contiguousMeterWindow(end,dropped.meter),"telemetry overflow gap detected");
     // Connected transient program surrogate: low bass + decaying mid/high
     // percussion, alternate wet/bypass and dynamics automation on real PCM.
     // Explicitly not a subjective music listening test.

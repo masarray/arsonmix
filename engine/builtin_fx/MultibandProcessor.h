@@ -101,6 +101,7 @@ public:
     Settings accepted() const noexcept {serviceControl();return binding_.acceptedSettings();}
     std::uint64_t revision() const noexcept {serviceControl();return binding_.acceptedRevision();}
     bool pollMeter(multiband::Binding::Snapshot& m) noexcept {return binding_.pollMeter(m);}
+    bool pollMeterWindow(multiband::Binding::Snapshot& m) noexcept {return binding_.pollMeterWindow(m);}
     bool pollSpectrum(multiband::SpectrumFrame& f) noexcept {return binding_.pollSpectrum(f);}
     void setAnalyzerVisible(bool v) noexcept {binding_.setSpectrumEnabled(v);}
     void resetHolds() noexcept {binding_.requestResetHolds();}

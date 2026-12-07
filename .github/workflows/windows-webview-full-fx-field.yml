@@ -82,10 +82,11 @@ jobs:
           python scripts/verify_windows_spatial_fx_packaging.py --build-dir build --exe "dist/$($manifest.executable)" --require-rappson --webview-private-field --webview-full-fx-receipt dist/webview-full-fx-inventory.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $inventory=Get-Content -LiteralPath dist/webview-full-fx-inventory.json -Raw | ConvertFrom-Json
-          $expectedCount=if ($env:FIELD_PREVIEW -ceq 'true') { 23 } else { 22 }
+          $expectedCount=if ($env:FIELD_PREVIEW -ceq 'true') { 24 } else { 22 }
           if ($inventory.exeSha256 -cne $manifest.exeSha256 -or $inventory.nativeFx.Count -ne $expectedCount -or 'Voice Changer' -cnotin $inventory.nativeFx) { throw 'WEBVIEW_FIELD_INVENTORY_MISMATCH' }
           if ($env:FIELD_PREVIEW -ceq 'true') {
             if ('Multiband Dynamics' -cnotin $inventory.nativeFx) { throw 'MULTIBAND_FIELD_INVENTORY_MISSING' }
+            if ('Dynamic EQ' -cnotin $inventory.nativeFx) { throw 'DYNAMIC_EQ_FIELD_INVENTORY_MISSING' }
             $proof='build/multiband-qualification'
             $receipt=(Get-Content -LiteralPath "$proof/report.txt" -Raw)
             if (!$receipt.StartsWith("MULTIBAND_V41_NATIVE_SMOKE_PASS $env:GITHUB_SHA")) { throw 'MULTIBAND_FIELD_SMOKE_MISSING_OR_STALE' }

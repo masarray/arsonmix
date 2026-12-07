@@ -38,9 +38,25 @@ public:
     std::size_t selected() const noexcept {return selected_;}
     Display display() const noexcept {return display_;}
     Editor editor() const noexcept {return editor_;}
+    // A visible group boundary can move past dormant cuts. Reposition only
+    // the hidden cuts that would violate ordering; never move another active cut.
+    static bool moveBoundary(const Settings& base,Settings& result,std::size_t i,double raw,double maximum) noexcept {
+        if(i>=3||!(base.splitMask&(1u<<i))||!std::isfinite(raw)||!std::isfinite(maximum))return false;
+        constexpr double spacing=1.120001;
+        int left=int(i)-1,right=int(i)+1;
+        while(left>=0&&!(base.splitMask&(1u<<left)))--left;
+        while(right<3&&!(base.splitMask&(1u<<right)))++right;
+        const double lo=left>=0?base.crossover[std::size_t(left)]*std::pow(spacing,int(i)-left):20.*std::pow(spacing,int(i));
+        const double hi=right<3?base.crossover[std::size_t(right)]/std::pow(spacing,right-int(i)):maximum/std::pow(spacing,2-int(i));
+        if(lo>hi)return false;
+        result=base;result.crossover[i]=std::clamp(raw,lo,hi);
+        for(int j=int(i)-1;j>left;--j)result.crossover[std::size_t(j)]=std::min(result.crossover[std::size_t(j)],result.crossover[std::size_t(j+1)]/spacing);
+        for(int j=int(i)+1;j<right;++j)result.crossover[std::size_t(j)]=std::max(result.crossover[std::size_t(j)],result.crossover[std::size_t(j-1)]*spacing);
+        return true;
+    }
     static bool edit(const Settings& base,Settings& result,std::size_t band,Param param,double raw,
                      bool limiter,std::uint8_t linkMask=0) noexcept {
-        if(band>=bands||!std::isfinite(raw)||static_cast<unsigned>(param)>static_cast<unsigned>(Param::stereoLink))return false;
+        if(!activeBand(base.splitMask,band)||!std::isfinite(raw)||static_cast<unsigned>(param)>static_cast<unsigned>(Param::stereoLink))return false;
         if(limiter&&(param==Param::makeup||param==Param::mix||param==Param::stereoLink||param==Param::range))return false;
         auto get=[&](Band& b)->double&{
             auto& s=limiter?b.limiter:b.compressor;
@@ -63,7 +79,7 @@ public:
         if(!std::isfinite(delta))return false;
         get(next.band[band])=target;
         for(std::size_t i=0;i<bands;++i){
-            if(i==band||(linkMask&(1u<<i))==0)continue;
+            if(i==band||!activeBand(base.splitMask,i)||(linkMask&(1u<<i))==0)continue;
             auto& v=get(next.band[i]);
             v=std::clamp(d.logarithmic?v*std::exp(delta):v+delta,d.minimum,d.maximum);
         }
