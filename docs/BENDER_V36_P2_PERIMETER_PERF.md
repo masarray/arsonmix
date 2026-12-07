@@ -1,0 +1,7 @@
+# FLUX V3.6 P2 — clean perimeter and lean execution
+
+Owner screenshot (901×416) shows black corner wedges outside the rounded metal silhouette. Figma original P0 master is retained; clipped references https://www.figma.com/design/6QaLgLmQtMwZcwmbKP4G3L?node-id=86-248 and expanded node 86:636 use 56 source-pixel corner radius (28 logical). Windows FLUX-owned HWND now clips to the client-aligned region; only changed regions are installed, on the message thread after resize/move/present; other FX unaffected. Win32 ownership transfer is explicit. Optional DWM border suppression. No layered-window compositing or per-frame mask. Physical corner/monitor DPI qualification is still required.
+
+CPU work removed: reuse FFT magnitudes in existing scratch; skip exponential gain/taper calculation for bins already discarded; recompute pitch/formant/flatten targets only when their inputs change. No new audio buffer, no new allocation, worker or latency; no change to detector, model schedule, FFT, fade, or arithmetic of retained bins. UI skips graph and display work outside dirty region and static disabled Motion repaint. No blanket cache duplication. Actual speedup and listening parity are not claimed without benchmark and exact-source tests.
+
+Primary references: https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setwindowrgn and https://docs.juce.com/master/classjuce_1_1Component.html .

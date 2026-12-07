@@ -16,6 +16,9 @@
 #include "midi/NativeMidiHost.h"
 #include "NativeSoundPadController.h"
 #include "../engine/builtin_fx/GuitarRigEditor.h"
+#if defined(ARMIX_FORGE_FIELD_SMOKE)
+#include "../engine/builtin_fx/GuitarRigFieldQualification.h"
+#endif
 #if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
 #include "../engine/builtin_fx/RappSonProcessor.h"
 #endif
@@ -367,7 +370,7 @@ public:
     void pageFinishedLoading (const juce::String&) override {}
 };
 
-class PluginEditorWindow final : public juce::DocumentWindow
+class PluginEditorWindow final : public juce::DocumentWindow, private juce::AsyncUpdater
 {
 public:
     PluginEditorWindow (const juce::String& title, armix::ui::HostedAudioEditor editorOwner,
@@ -409,7 +412,10 @@ public:
 #else
             false;
 #endif
-        if(reverbFaceplate||rappSonFaceplate||opticFaceplate||multibandFaceplate||dynamicEqFaceplate||benderFaceplate_) {
+        auto* guitar=dynamic_cast<armix::builtin_fx::GuitarRigEditor*>(editor);
+        const bool guitarFaceplate=guitar&&guitar->usesHardwareChrome();
+        if(guitarFaceplate)guitar->bindHostWindow([this]{closeButtonPressed();},mixer.getScreenBounds());
+        if(reverbFaceplate||rappSonFaceplate||opticFaceplate||multibandFaceplate||dynamicEqFaceplate||benderFaceplate_||guitarFaceplate) {
             setUsingNativeTitleBar(false);
             setTitleBarButtonsRequired(0,false);
             setTitleBarHeight(0);
@@ -456,6 +462,7 @@ public:
         // HWND, not the owner captured by the first constructor call.
         (void)armix::ui::attachOwnedFloatingWindow(*this,mixer_);
         toFront (true);
+        if(benderFaceplate_)triggerAsyncUpdate();
     }
     void mouseDown(const juce::MouseEvent& event) override {
         if(event.eventComponent==this)juce::DocumentWindow::mouseDown(event);
@@ -470,6 +477,7 @@ public:
         return juce::DocumentWindow::keyPressed(key);
     }
     ~PluginEditorWindow() override {
+        cancelPendingUpdate();
         if(auto* editor=ownedEditor_.get())editor->removeMouseListener(this);
         clearContentComponent();
         ownedEditor_.reset(); // unregister active editor before the lease is released
@@ -489,8 +497,20 @@ public:
 #endif
     }
     juce::BorderSize<int> getBorderThickness() const override {if(benderFaceplate_)return juce::BorderSize<int>(0);return juce::DocumentWindow::getBorderThickness();}
-    void closeButtonPressed() override { setVisible (false); }
+    void moved() override {juce::DocumentWindow::moved();if(benderFaceplate_)triggerAsyncUpdate();}
+    void resized() override {juce::DocumentWindow::resized();if(benderFaceplate_)triggerAsyncUpdate();}
+    void closeButtonPressed() override {
+        if(auto* guitar=dynamic_cast<armix::builtin_fx::GuitarRigEditor*>(ownedEditor_.get()))guitar->dismissPresetMenu();
+        if(benderFaceplate_)juce::PopupMenu::dismissAllActiveMenus();
+        setVisible (false);
+    }
 private:
+    void handleAsyncUpdate() override {
+#if defined(_WIN32) && defined(ARMIX_NATIVE_BENDER_CANDIDATE)
+        if(benderFaceplate_&&isShowing())if(auto* peer=getPeer())
+            (void)armix::ui::win32::clipHardwareWindow(peer->getNativeHandle(),armix::builtin_fx::bender_ui::width,armix::builtin_fx::bender_ui::cornerRadius);
+#endif
+    }
     bool benderFaceplate_=false;
     juce::Component& mixer_; // ConsoleWindow outlives all editor windows.
     armix::ui::HostedAudioEditor ownedEditor_;
@@ -18858,6 +18878,14 @@ public:
     }
     void initialise (const juce::String& commandLine) override
     {
+#if defined(ARMIX_FORGE_FIELD_SMOKE)
+        if(commandLine.trim()=="--forge-v68-smoke" && juce::SystemStats::getEnvironmentVariable("FIELD_PREVIEW",{})=="true"){
+            const auto output=juce::File::getCurrentWorkingDirectory().getChildFile("forge-qualification");
+            try{armix::builtin_fx::Forge65RuntimeProbe::run(output,ARMIX_BUILD_SOURCE_SHA);setApplicationReturnValue(0);}
+            catch(const std::exception& ex){output.getChildFile("report.txt").replaceWithText("FORGE_V68_NATIVE_SMOKE_FAIL "+juce::String(ex.what()));setApplicationReturnValue(1);}
+            quit();return;
+        }
+#endif
 #if defined(ARMIX_MULTIBAND_FIELD_SMOKE)
         // Exact private FIELD build only; no device, workspace or launcher.
         if(commandLine.trim()=="--multiband-v41-smoke" &&

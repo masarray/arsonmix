@@ -629,6 +629,15 @@ if(ARMIX_NATIVE_MULTIBAND_CANDIDATE)
       VERBATIM)
   endif()
 endif()
+if(WIN32 AND "$ENV{FIELD_PREVIEW}" STREQUAL "true")
+  target_compile_definitions(ARMixConsole PRIVATE ARMIX_FORGE_FIELD_SMOKE=1)
+  add_custom_command(TARGET ARMixConsole POST_BUILD
+    COMMAND "${CMAKE_COMMAND}" "-DAPP=$<TARGET_FILE:ARMixConsole>"
+            "-DEVIDENCE=${CMAKE_BINARY_DIR}/forge-qualification"
+            "-DSOURCE=${ARMIX_BUILD_SOURCE_SHA}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/VerifyForgeField.cmake"
+    VERBATIM)
+endif()
 # Keep the native caption / About version aligned with the exact release
 # artifact. The release controller validates and passes ARMIX_RELEASE_TAG
 # BEFORE the tag is published; an existing checkout of a release tag is also

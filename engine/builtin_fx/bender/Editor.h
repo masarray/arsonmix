@@ -10,7 +10,7 @@ using arsonmix::bender::Motion;using arsonmix::bender::Settings;
 // Figma FLUX V3.6 P0 70:210 / 70:550; 1802-wide master coordinates.
 // Physical sprites and the chassis are independent; no full GUI screenshot.
 inline constexpr int scale=2, width=901, compactHeight=416, expandedHeight=661;
-inline constexpr int motionY=802;
+inline constexpr int motionY=802, cornerRadius=28; // Figma 56 source px at 2x
 inline juce::Rectangle<int> rect(int x,int y,int w,int h){return {x/scale,y/scale,(x+w)/scale-x/scale,(y+h)/scale-y/scale};}
 inline juce::Image load(const void* bytes,int size){return juce::ImageCache::getFromMemory(bytes,size);}
 // Transparent physical state assets are rendered once at artwork load, on the
@@ -249,16 +249,24 @@ class BenderNativeEditor final:public juce::AudioProcessorEditor,private juce::T
         }else if(idleTelemetryTicks_<4){++idleTelemetryTicks_;if(idleTelemetryTicks_==4)telemetryFresh_=false;}
         const int host=readPower_?readPower_():-1;
         if(shownRevision_!=p_.core().port.revision()||shownApplied_!=p_.core().appliedRevision()||shownHost_!=host)refresh();
-        else if(fresh||wasFresh!=telemetryFresh_){repaint(bender_ui::rect(1166,176,554,182));if(vm_.expanded)repaint(bender_ui::rect(166,bender_ui::motionY+133,662,210));}
+        else if(fresh||wasFresh!=telemetryFresh_){
+            repaint(bender_ui::rect(1166,176,554,182));
+            // Static disabled LFO/sequence has no playhead to animate.
+            if(vm_.expanded&&(vm_.motionFocus>=2||vm_.state().motion[vm_.motionFocus].enabled||wasFresh!=telemetryFresh_))
+                repaint(bender_ui::rect(166,bender_ui::motionY+133,662,210));
+        }
     }
     void placeFace(bender_ui::SpriteButton& b,const juce::Image& im,int x,int y,int w,int h,bool motion=false,int arrows=0){b.face(im,arrows?&art_.arrow_down:nullptr,arrows);b.setBounds(bender_ui::rect(x,y+(motion?bender_ui::motionY:0),w,h));}
     void placeSwitch(bender_ui::SpriteButton& b,int family,int x,int y,int w,int h,bool motion=false){b.states(art_.switches[unsigned(family)],family,family==0?&art_.header_hover:nullptr,family==0?&art_.header_pressed:nullptr);b.setBounds(bender_ui::rect(x,y+(motion?bender_ui::motionY:0),w,h));}
     void graph(juce::Graphics& g,juce::Rectangle<int> r,bool vocal){
-        using namespace bender_ui;juce::Graphics::ScopedSaveState guard(g);
+        using namespace bender_ui;
+        const auto glassBounds=vocal?rect(1166,226,543,132):r;
+        if(!g.clipRegionIntersects(glassBounds))return;
+        juce::Graphics::ScopedSaveState guard(g);
         const auto& grid=vocal?art_.vocal_grid:art_.motion_grid;
         // Eight source pixels of blank glass at left cover the old chassis's
         // residual glow; the graph's coordinate system itself is unchanged.
-        blit(g,grid,vocal?rect(1166,226,543,132):r,grid.getBounds());g.reduceClipRegion(r);
+        blit(g,grid,glassBounds,grid.getBounds());g.reduceClipRegion(r);
         const auto s=vm_.state();const auto focus=vm_.motionFocus;const auto& m=s.motion[std::min(focus,1u)];
         const auto ink=juce::Colour(vocal?0xffff7848:0xff8df1ff);
         const auto xAt=[&](float u){return float(r.getX())+std::clamp(u,0.f,1.f)*float(r.getWidth()-1);};
@@ -350,11 +358,11 @@ public:
         const auto& plate=vm_.expanded?art_.expanded:art_.body;
         blit(g,plate,getLocalBounds(),plate.getBounds());
         constexpr int shadow[4][4]={{173,247,306,306},{744,266,262,262},{555,463,104,104},{1452,451,142,142}};for(unsigned i=0;i<4;++i)blit(g,art_.shadows[i],rect(shadow[i][0],shadow[i][1],shadow[i][2],shadow[i][3]),art_.shadows[i].getBounds());
-        const auto lcd=[&](const juce::Image& im,int x,int y,int w,int h,const juce::String& str,float font){auto b=rect(x,y,w,h);blit(g,im,b,im.getBounds());label(g,str,b.reduced(6,3),font);};
+        const auto lcd=[&](const juce::Image& im,int x,int y,int w,int h,const juce::String& str,float font){auto b=rect(x,y,w,h);if(!g.clipRegionIntersects(b))return;blit(g,im,b,im.getBounds());label(g,str,b.reduced(6,3),font);};
         lcd(art_.pitch_glass,205,552,251,74,signedText(s.voice.pitch)+" st",18);lcd(art_.formant_glass,756,553,236,73,signedText(s.voice.formant)+" st",18);lcd(art_.mix_glass,1603,485,138,70,juce::String(s.voice.mix*100,0)+"%",13);lcd(art_.note_glass,1577,176,143,55,hzNote(telemetryFresh_?vm_.hz():0.f),13);graph(g,rect(1174,226,535,132),true);
         static constexpr const char* sources[]{"M1","M2","AM","PT"};static constexpr const char* dests[]{"PITCH","FORMANT","MIX"};lcd(art_.route_face,1202,707,229,53,juce::String(sources[vm_.motionFocus])+" > "+dests[vm_.destination],11);
         if(vm_.pending())label(g,"PENDING",rect(1280,104,200,21),9);
-        if(vm_.expanded){graph(g,rect(166,motionY+133,662,210),false);const auto i=vm_.motionFocus;const auto& m=s.motion[std::min(i,1u)];const char* names[5]={"RATE","WARP","PHASE","SMOOTH","DEPTH"};std::array<juce::String,5> val;
+        if(vm_.expanded&&g.clipRegionIntersects(rect(0,motionY,1802,519))){graph(g,rect(166,motionY+133,662,210),false);const auto i=vm_.motionFocus;const auto& m=s.motion[std::min(i,1u)];const char* names[5]={"RATE","WARP","PHASE","SMOOTH","DEPTH"};std::array<juce::String,5> val;
             if(i<2){val={m.sync?juce::String(m.beats,2)+" b":juce::String(m.rate,2)+" Hz",juce::String(m.warp,2),juce::String(m.phase*360,0)+" deg",juce::String(m.smooth*100,0)+"%",{}};}
             else if(i==2){names[0]="ATTACK";names[1]="RELEASE";names[2]="LEVEL";names[3]="--";val={juce::String(s.attackMs,1)+" ms",juce::String(s.releaseMs,1)+" ms",juce::String(s.amLevel,2),"--",{}};}
             else{names[0]="SMOOTH";names[1]="REF";names[2]="LEVEL";names[3]="--";val={juce::String(s.ptSmooth*100,0)+"%",signedText(s.ptReference),juce::String(s.ptLevel,2),"--",{}};}

@@ -24,6 +24,32 @@ void preferDarkTitleBar(void* nativeWindow) noexcept {
         (void)::DwmSetWindowAttribute(hwnd,olderAttribute,&dark,sizeof(dark));
     }
 }
+// Apply only to the explicitly opted-in FLUX host. The region is calculated
+// in HWND pixels after JUCE has applied size/DPI changes. Compare the existing
+// region to avoid repeated compositor invalidation during moves/reopen.
+bool clipHardwareWindow(void* nativeWindow,int logicalWidth,int logicalRadius) noexcept {
+    const auto hwnd=static_cast<HWND>(nativeWindow);
+    if(!hwnd||!::IsWindow(hwnd)||logicalWidth<=0||logicalRadius<=0)return false;
+    RECT wr{},cr{};POINT origin{};
+    if(!::GetWindowRect(hwnd,&wr)||!::GetClientRect(hwnd,&cr)||!::ClientToScreen(hwnd,&origin))return false;
+    const int w=cr.right-cr.left,h=cr.bottom-cr.top;
+    if(w<=0||h<=0)return false;
+    const int x=origin.x-wr.left,y=origin.y-wr.top;
+    const int diameter=::MulDiv(logicalRadius*2,w,logicalWidth);
+    if(diameter<=0||diameter>=w||diameter>=h)return false;
+    HRGN region=::CreateRoundRectRgn(x,y,x+w,y+h,diameter,diameter);
+    if(!region)return false;
+    HRGN previous=::CreateRectRgn(0,0,0,0);
+    const bool same=previous&&::GetWindowRgn(hwnd,previous)!=ERROR&&::EqualRgn(previous,region);
+    if(previous)::DeleteObject(previous);
+    if(same){::DeleteObject(region);return true;}
+    if(!::SetWindowRgn(hwnd,region,TRUE)){::DeleteObject(region);return false;}
+    // The successful SetWindowRgn transfers ownership of region to Windows.
+    constexpr DWORD borderColorAttribute=34;
+    const DWORD noBorder=0xfffffffeu;
+    (void)::DwmSetWindowAttribute(hwnd,borderColorAttribute,&noBorder,sizeof(noBorder));
+    return true;
+}
 // UI thread only. GWLP_HWNDPARENT means owner for top-level WS_POPUP/
 // WS_OVERLAPPED windows. Do NOT SetParent(), create WS_CHILD, or set TOPMOST.
 bool attachOwnedPopup(void* nativePopup, void* nativeOwner) noexcept {
