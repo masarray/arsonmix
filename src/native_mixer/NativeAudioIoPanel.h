@@ -50,6 +50,36 @@ inline juce::var nativeDeviceRequest(const juce::var& inventory,const juce::Stri
     request->setProperty("expectedDeviceGeneration",gen);request->setProperty("config",juce::var(config.release()));
     return juce::var(request.release());
 }
+// Read-only counterpart to WebView setupLatencyReadback. Unknown clock or
+// missing driver hints must never look like zero added delay.
+inline juce::String nativeDeviceLatencyLabel(const juce::var& active,bool same){
+    const auto rawRate=active.getProperty("rate",{});
+    const auto hz=double(rawRate);
+    if(!same||active.getProperty("driverReadbackStale",{})!=juce::var(false)||
+       active.getProperty("open",{})!=juce::var(true)||active.getProperty("authorized",{})!=juce::var(true)||
+       !(rawRate.isInt()||rawRate.isInt64()||rawRate.isDouble())||!std::isfinite(hz)||hz<=0.)
+        return juce::String::fromUTF8("MAIN round-trip latency — Apply device first");
+    const auto frames=[&](const char* key)->std::optional<double>{
+        const auto raw=active.getProperty(key,{});
+        if(!(raw.isInt()||raw.isInt64()||raw.isDouble()))return {};
+        const auto n=double(raw);
+        if(!std::isfinite(n)||n<0.||n>9007199254740991.||std::floor(n)!=n)return {};
+        return n;
+    };
+    const auto in=frames("driverInputLatencyFrames"),out=frames("driverOutputLatencyFrames"),
+        fx=frames("hostFxLatencyFrames"),latest=frames("hostFxLatestLatencyFrames");
+    const bool sameClock=active.getProperty("latencyClockScope",{})==juce::var("SINGLE_CLOCK_DRIVER_HINTS");
+    const auto driver=in&&out&&sameClock?std::optional<double>(*in+*out):std::nullopt;
+    const auto total=driver&&fx?std::optional<double>(*driver+*fx):std::nullopt;
+    const bool range=total&&latest&&*latest>*fx;
+    const auto ms=[hz](std::optional<double> amount){
+        return amount?juce::String(1000.* *amount/hz,2)+" ms":juce::String::fromUTF8("—");
+    };
+    const auto dash=juce::String::fromUTF8("–");
+    return "MAIN round-trip (estimated) "+ms(total)+(range?dash+ms(*driver+*latest):juce::String{})+
+        juce::String::fromUTF8(" · Device ")+ms(driver)+juce::String::fromUTF8(" · FX/PDC ")+ms(fx)+
+        (range?dash+ms(latest):juce::String{});
+}
 // Device inventory can become stale independently of the accepted route.
 // Beta.2 desktop geometry from Figma 271:8958 / 271:9279.
 // This view never creates a device or admits PCM.
@@ -130,6 +160,8 @@ public:
         addAndMakeVisible(close);
         report.onClick=[this]{if(onReport)onReport();};
         openPerformance.onClick=[this]{if(onPerformance)onPerformance();};
+        rate.setComponentID("audio.io.rate");
+        buffer.setComponentID("audio.io.buffer");
         close.setComponentID("audio.io.close");
         apply.setComponentID("audio.io.apply");
         openPerformance.setComponentID("audio.io.performance.open");
@@ -144,7 +176,7 @@ public:
             const bool applyingPins=page==Page::pins;
             const auto request=applyingPins?(pinDraft&&inventory.isObject()?pinDraft->request(id):juce::var{}):
                 nativeDeviceRequest(inventory,backend.getText(),captureName(),playback.getText(),
-                                    rate.getText().getDoubleValue(),buffer.getText().getIntValue(),id);
+                                    selectedFormat(rate,rateChoices),static_cast<int>(selectedFormat(buffer,bufferChoices)),id);
             if(applyingPins&&request.isObject()){
                 requestedPins=pinDraft;pinAckGeneration.reset();
                 const auto safe=juce::Component::SafePointer<NativeAudioIoPanel>(this);
@@ -175,7 +207,7 @@ public:
     void secondaryInventory(const juce::var& v){secondary.inventory(v);}
     void secondaryAck(const juce::var& v){secondary.ack(v);}
     void hide(){toneConfirmEpoch.clear();testMain.setButtonText(toneActive?"Stop MAIN test tone":"Test MAIN output");setVisible(false);}
-    void rejectInventory(const juce::String& reason){if(!busy()){inventory=juce::var{};pinDraft.reset();diagnosticDevice=juce::var{};rebuildPins();named.acceptInventory(inventory);message=reason;sync();body.repaint();repaint();}}
+    void rejectInventory(const juce::String& reason){if(!busy()){inventory=juce::var{};pinDraft.reset();diagnosticDevice=juce::var{};latencyLine=nativeDeviceLatencyLabel({},false);rebuildPins();named.acceptInventory(inventory);message=reason;sync();body.repaint();repaint();}}
     void acceptInventory(const juce::var& value){
         if(busy())return;
         named.acceptInventory(value);inventory=value;diagnosticDevice=value.getProperty("active",{});rejected=false;
@@ -211,6 +243,7 @@ public:
         const auto active=ack.getProperty("active",{});const auto error=ack.getProperty("error",{}).toString();
         message=ack.getProperty("state",{}).toString()+(error.isNotEmpty()?" - "+error:juce::String{});
         updateAcceptedDevice(active);
+        latencyLine=nativeDeviceLatencyLabel(active,ack.getProperty("ok",{})==juce::var(true));
         rejected=ack.getProperty("ok",{})!=juce::var(true);
         inventory=juce::var{};pinDraft.reset();rebuildPins();sync();body.repaint();repaint();return true;
     }
@@ -489,34 +522,79 @@ private:
             return;
         }
         if(page!=Page::device)return;
+        g.setColour(juce::Colour(0xff45494c));
+        g.drawHorizontalLine(213,20.f,float(w-20));
+        g.drawHorizontalLine(409,20.f,float(w-20));
         g.setColour(juce::Colour(0xffd0e0e6));
         int i=0;
         for(const auto* label:{"Audio driver","Recording / input","Playback / monitor","Sample rate","Buffer size"})
             g.drawText(label,20,rows[i++],120,33,juce::Justification::centredLeft);
         g.setColour(juce::Colour(0xffa4c4d0));
-        g.drawFittedText(acceptedDevice,20,147,w-40,23,juce::Justification::centredLeft,1);
+        g.drawFittedText(acceptedDeviceSummary,20,147,w-40,23,juce::Justification::centredLeft,1);
         g.drawFittedText("Device readback only; actual audio is not certified.",20,180,w-40,23,juce::Justification::centredLeft,1);
         g.setColour(juce::Colour(0xff344a52));g.drawHorizontalLine(278,20.f,float(w-20));
         g.setColour(juce::Colour(0xffa4c4d0));
-        g.drawText(juce::String::fromUTF8("MAIN round-trip (estimated) — · Device — · FX/PDC —"),20,279,w-40,34,juce::Justification::centredLeft);
+        g.drawFittedText(latencyLine,20,279,w-40,34,juce::Justification::centredLeft,2);
         g.setColour(juce::Colour(pending.isNotEmpty()||rejected?0xffe0bc84:0xffa4c4d0));
         g.drawFittedText(message,20,427,w-40,38,juce::Justification::centredLeft,2);
     }
     juce::ComboBox backend,capture,playback,rate,buffer;
+    std::vector<double> rateChoices,bufferChoices;
     juce::TextButton refresh{"Refresh"},apply{"Apply device"},report{"Copy Audio Report"},openPerformance{"Open Performance Monitor"};
     armix::ui::FloatingCloseButton close{"Close Audio I/O"};
     juce::var inventory;
     juce::String pending,message,acceptedDevice{"Device not yet verified"};
+    juce::String acceptedDeviceSummary=acceptedDevice,latencyLine=nativeDeviceLatencyLabel({},false);
     bool separate=false,rejected=false;
     void updateAcceptedDevice(const juce::var& active){
         if(!active.isObject()||active.getProperty("driverReadbackStale",{})!=juce::var(false))return;
         const auto open=active.getProperty("open",{});
         if(!open.isBool())return;
-        if(open==juce::var(false)){acceptedDevice="No open device (verified)";return;}
+        if(open==juce::var(false)){
+            acceptedDevice=acceptedDeviceSummary="No open device (verified)";
+            return;
+        }
         const auto backendName=active.getProperty("backend",{}).toString();
         const auto playbackName=active.getProperty("playbackDevice",{}).toString();
-        if(backendName.isNotEmpty()&&playbackName.isNotEmpty())
-            acceptedDevice="Last verified: "+backendName+" / "+playbackName;
+        if(backendName.isEmpty()||playbackName.isEmpty())return;
+        acceptedDevice="Last verified: "+backendName+" / "+playbackName;
+        const auto hz=formatValue(active.getProperty("rate",{}));
+        const auto frames=formatValue(active.getProperty("buffer",{}));
+        const auto dot=juce::String::fromUTF8(" · ");
+        acceptedDeviceSummary="Last verified"+dot+backendName+" / "+playbackName;
+        if(hz>0.&&frames>0.)
+            acceptedDeviceSummary+=dot+juce::String(hz,0)+" Hz / "+juce::String(static_cast<int>(frames))+" samples";
+    }
+    static double formatValue(const juce::var& raw){
+        if(!(raw.isInt()||raw.isInt64()||raw.isDouble()))return 0.;
+        const auto n=double(raw);
+        return std::isfinite(n)&&n>0.&&n<=10000000.?n:0.;
+    }
+    static double selectedFormat(const juce::ComboBox& box,const std::vector<double>& choices){
+        const int i=box.getSelectedItemIndex();
+        return i>=0&&size_t(i)<choices.size()?choices[size_t(i)]:0.;
+    }
+    static void fillFormats(juce::ComboBox& box,std::vector<double>& choices,
+                            const juce::var& available,double installed,bool isBuffer,double hz){
+        box.clear(juce::dontSendNotification);
+        choices.assign(1,0.);
+        box.addItem("Auto",1);
+        int current=1;
+        const auto dot=juce::String::fromUTF8(" · ");
+        const auto add=[&](double value){
+            if(value<=0.||(isBuffer&&std::floor(value)!=value)||
+               std::find(choices.begin(),choices.end(),value)!=choices.end())return;
+            juce::String label(value,std::floor(value)==value?0:2);
+            label+=isBuffer?" samples":" Hz";
+            if(isBuffer&&hz>0.)label+=dot+juce::String(1000.*value/hz,2)+" ms";
+            choices.push_back(value);
+            const auto id=static_cast<int>(choices.size());
+            if(value==installed){current=id;label+=dot+"current";}
+            box.addItem(label,id);
+        };
+        if(const auto* items=available.getArray())for(const auto& v:*items)add(formatValue(v));
+        add(installed);
+        box.setSelectedId(current,juce::dontSendNotification);
     }
     static void select(juce::ComboBox& box,const juce::String& name){
         for(int i=0;i<box.getNumItems();++i)if(box.getItemText(i)==name){box.setSelectedItemIndex(i,juce::dontSendNotification);return;}
@@ -547,17 +625,12 @@ private:
         const bool same=active.getProperty("open",{})==juce::var(true)&&
             active.getProperty("backend",{}).toString()==backend.getText()&&
             active.getProperty("captureDevice",{}).toString()==captureName()&&active.getProperty("playbackDevice",{}).toString()==playback.getText();
-        juce::StringArray rs{"Auto"},bs{"Auto"};
-        if(same){
-            const auto rates=active.getProperty("rates",{}),buffers=active.getProperty("buffers",{});
-            if(auto* v=rates.getArray())for(const auto& x:*v)rs.addIfNotAlreadyThere(x.toString());
-            if(auto* v=buffers.getArray())for(const auto& x:*v)bs.addIfNotAlreadyThere(x.toString());
-            rs.addIfNotAlreadyThere(active.getProperty("rate",{}).toString());
-            bs.addIfNotAlreadyThere(active.getProperty("buffer",{}).toString());
-        }
-        fill(rate,rs,same?active.getProperty("rate",{}).toString():"Auto");
-        fill(buffer,bs,same?active.getProperty("buffer",{}).toString():"Auto");
-        sync();
+        const auto hz=same?formatValue(active.getProperty("rate",{})):0.;
+        const auto frames=same?formatValue(active.getProperty("buffer",{})):0.;
+        fillFormats(rate,rateChoices,same?active.getProperty("rates",{}):juce::var{},hz,false,0.);
+        fillFormats(buffer,bufferChoices,same?active.getProperty("buffers",{}):juce::var{},frames,true,hz);
+        latencyLine=nativeDeviceLatencyLabel(active,same);
+        sync();body.repaint();
     }
     void sync(){
         const bool ready=!busy()&&inventory.isObject()&&inventory.getProperty("driverReadbackStale",true)==juce::var(false);

@@ -392,8 +392,30 @@ int runBankProbe(int argc,char** argv){
         HardwareArtwork artwork;
         NativeAudioIoPanel panel;panel.setArtwork(&artwork);panel.setSize(744,740);panel.setVisible(true);
         const auto inventory=juce::JSON::parse(R"JSON({"driverReadbackStale":false,"active":{"driverReadbackStale":false,"open":true,"deviceGeneration":4,"backend":"ASIO","captureDevice":"A","playbackDevice":"A","rate":48000,"buffer":128,"enabledInputs":[0],"enabledOutputs":[0,1]},"types":[{"name":"ASIO","separate":false,"inputs":["A"],"outputs":["A"]}]})JSON");
+        auto latency=juce::JSON::parse(R"({"driverReadbackStale":false,"open":true,"authorized":true,"rate":48000,"buffer":128,"latencyClockScope":"SINGLE_CLOCK_DRIVER_HINTS","driverInputLatencyFrames":96,"driverOutputLatencyFrames":48,"hostFxLatencyFrames":0,"hostFxLatestLatencyFrames":48})");
+        check(nativeDeviceLatencyLabel(latency,true)==juce::String::fromUTF8(
+            "MAIN round-trip (estimated) 3.00 ms–4.00 ms · Device 3.00 ms · FX/PDC 0.00 ms–1.00 ms"),
+            "Audio I/O estimates actual readback without adding callback buffer twice");
+        latency.getDynamicObject()->setProperty("latencyClockScope","INDEPENDENT_CLOCKS_NO_DIRECT_ROUNDTRIP_ESTIMATE");
+        check(nativeDeviceLatencyLabel(latency,true)==juce::String::fromUTF8(
+            "MAIN round-trip (estimated) — · Device — · FX/PDC 0.00 ms"),
+            "Independent clocks do not imply measurable round trip");
+        latency.getDynamicObject()->setProperty("driverReadbackStale",true);
+        check(nativeDeviceLatencyLabel(latency,true).contains("Apply device first"),"stale driver hints not shown as active");
         panel.acceptInventory(inventory);
         check(panel.verifiedDeviceLabel()=="Last verified: ASIO / A","Audio I/O shows only accepted driver readback");
+        const auto combo=[&](juce::StringRef id)->juce::ComboBox*{
+            for(auto* child:panel.getChildren())
+                if(auto* viewport=dynamic_cast<juce::Viewport*>(child))
+                    for(auto* field:viewport->getViewedComponent()->getChildren())
+                        if(field->getComponentID()==id)return dynamic_cast<juce::ComboBox*>(field);
+            return nullptr;
+        };
+        auto* rate=combo("audio.io.rate");
+        auto* buffer=combo("audio.io.buffer");
+        check(rate&&buffer&&rate->getText()==juce::String::fromUTF8("48000 Hz · current")&&
+            buffer->getText()==juce::String::fromUTF8("128 samples · 2.67 ms · current"),
+            "Audio Device presents the installed format with WebView units");
         juce::Button* applyButton=nullptr;juce::Button* closeButton=nullptr;
         for(auto* child:panel.getChildren())if(auto* b=dynamic_cast<juce::Button*>(child)){
             if(b->getComponentID()=="audio.io.apply")applyButton=b;
@@ -442,7 +464,11 @@ int runBankProbe(int argc,char** argv){
         panel.setSize(744,740);
         juce::var sent;panel.onApply=[&](auto v){sent=std::move(v);};
         applyButton->onClick();
-        check(panel.busy()&&sent.getProperty("expectedDeviceGeneration",{})==juce::var(4),"Audio I/O keeps canonical request lease");
+        const auto deviceConfig=sent.getProperty("config",{});
+        check(panel.busy()&&sent.getProperty("expectedDeviceGeneration",{})==juce::var(4)&&
+            double(deviceConfig.getProperty("sampleRate",{}))==48000.&&
+            int(deviceConfig.getProperty("bufferSize",{}))==128,
+            "Audio I/O submits canonical numeric values, independent of display labels");
         check(!applyButton->isEnabled()&&closeButton->isEnabled(),"Pending apply is single-flight but never traps operator");
         closeButton->onClick();check(!panel.isVisible()&&panel.busy(),"Closing panel does not cancel device request");
         auto ack=juce::JSON::parse(R"JSON({"requestId":"foreign","ok":false,"state":"REJECTED","error":"Invalid endpoint","active":{"driverReadbackStale":true,"open":true,"backend":"OTHER","playbackDevice":"Unverified"}})JSON");
