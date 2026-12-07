@@ -4296,11 +4296,12 @@ private:
     // Capture its exact quiescent binary state into the existing logical
     // document, then edit an isolated control-side processor. The user must
     // explicitly re-apply the saved .smix when hardware returns; no auto ARM.
-    void emitRetainedFxOfflineAck(const juce::var& requestId,const juce::String& error) {
+    void emitRetainedFxOfflineAck(const juce::var& requestId,const juce::String& error,bool removed=false) {
         auto ack=std::make_unique<juce::DynamicObject>();
         ack->setProperty("ok",error.isEmpty());
         ack->setProperty("error",error);
         ack->setProperty("requestId",requestId);
+        ack->setProperty("removedDuringCapture",removed&&error.isEmpty());
         if(browser_.loaded&&!requestId.isVoid())browser_.emitEventIfBrowserIsVisible(
             "arMixRetainedFxOfflineAck",juce::var(ack.release()));
         if(error.isEmpty())emitApprovedNativeSnapshot();
@@ -4341,7 +4342,11 @@ private:
             doc.savedMs=juce::Time::currentTimeMillis();
             if(hotkeys_.activeSession()==doc.id)doc.hotkeys=hotkeys_.sessionEntries();
             doc.soundPadBank=soundPad_.captureBank();
-            error=resolveMixerSessionCatalog(doc,true);
+            if(const auto& remove=pending.capture.removeTarget){
+                error=armix::session::NativeLogicalMixerWorkspace::removeCapturedFx(
+                    doc,pending.capture.states,remove->channel,remove->slot);
+            }
+            if(error.isEmpty())error=resolveMixerSessionCatalog(doc,true);
             if(error.isEmpty()) {
                 // Reuse the one durable .smix commit worker. Keep recovery
                 // fenced until the immutable generation and HEAD are verified.
@@ -4361,6 +4366,7 @@ private:
         if(!pendingRetainedFxCapture_)return;
         const auto& pending=*pendingRetainedFxCapture_;
         const auto requestId=pending.requestId;
+        const bool removed=pending.capture.removeTarget.has_value();
         const auto elapsed=monotonicMilliseconds()-pending.startedMs;
         auto parked=error.isEmpty()&&!pending.capture.usedRecoveryCheckpoint?
             retainedSecondaryContinuity():std::optional<SecondaryContinuity>{};
@@ -4401,7 +4407,7 @@ private:
         }
         pendingRetainedFxCapture_.reset();
         diagnostics_.record("OFFLINE_FX_CAPTURE_MS",juce::String(static_cast<juce::int64>(elapsed)));
-        if(!sessionLifecycleShuttingDown_)emitRetainedFxOfflineAck(requestId,error);
+        if(!sessionLifecycleShuttingDown_)emitRetainedFxOfflineAck(requestId,error,removed);
     }
 
     void openRetainedFxOffline(const juce::var& request) {
@@ -4418,12 +4424,15 @@ private:
         // It never bypasses retained identity, quiescence or recovery guards.
         const auto workspaceOnlyValue=request.getProperty("workspaceOnly",false);
         const bool workspaceOnly=workspaceOnlyValue.isBool()&&static_cast<bool>(workspaceOnlyValue);
+        const auto removeValue=request.getProperty("removeOnly",false);
+        const bool removeOnly=removeValue.isBool()&&static_cast<bool>(removeValue);
         const bool targetValid=workspaceOnly?
             request.getProperty("channelId",{}).isVoid()&&rawSlot.isVoid()&&
                 request.getProperty("instanceId",{}).isVoid():
             workspaceOnlyValue.isBool()&&armix::console::approvedNativeId(
                 request.getProperty("channelId",{}),channel)&&slot>=0&&slot<LiveDryRoutingLab::maxFxPerLane;
-        const bool identity=targetValid&&
+        const bool identity=targetValid&&removeValue.isBool()&&
+            (!removeOnly||(!workspaceOnly&&request.getProperty("instanceId",{}).toString().isNotEmpty()))&&
             armix::console::approvedNativeId(request.getProperty("deviceEpoch",{}),epoch)&&
             armix::console::approvedNativeId(request.getProperty("graphRevision",{}),revision)&&
             engine_.hasRetainedNativeSession()&&
@@ -4455,6 +4464,10 @@ private:
                 }
             }
         }
+        const auto selectRemoval=[&](PendingRetainedFxCapture& p){
+            if(removeOnly&&!p.committing)p.capture.removeTarget=LiveDryRoutingLab::RetainedMixerCapture::RemoveTarget{
+                {channel},static_cast<std::size_t>(slot),request.getProperty("instanceId",{}).toString()};
+        };
         if(!identity||!sameInsert)error=workspaceOnly?
             "Retained mixer changed; review and retry offline edit":
             "Retained FX instance changed; refresh the rack";
@@ -4467,12 +4480,16 @@ private:
             if(pending.requestId.isVoid() && pending.epoch==epoch &&
                pending.revision==revision && pending.ownerEpoch==engine_.retainedNativeEpoch()) {
                 pending.requestId=request.getProperty("requestId",{});
+                selectRemoval(pending);
                 return; // join the same capture; ACK after validated state
             }
             error="Offline mixer workspace is already preparing";
         } else if(!retainedOfflineFxActive_) {
             error=startRetainedWorkspaceCapture(epoch,revision,request.getProperty("requestId",{}));
-            if(error.isEmpty())return;
+            if(error.isEmpty()){
+                selectRemoval(*pendingRetainedFxCapture_);
+                return;
+            }
         }
         emitRetainedFxOfflineAck(request.getProperty("requestId",{}),error);
     }
@@ -4500,7 +4517,29 @@ private:
         pending.resumeMain=resumeMain;
         pending.startedMs=monotonicMilliseconds();
         auto error=engine_.beginRetainedMixerCapture(pending.capture);
-        if(error.isEmpty())pending.capture.allowRecoveryCheckpoint=true;
+        if(error.isEmpty()){
+            pending.capture.allowRecoveryCheckpoint=true;
+            // The workspace is CONTROL-owned and fenced by this capture.
+            // Only same-session, same-instance, hash-verified saved bytes
+            // can stand in for an unavailable fresh state; never defaults.
+            pending.capture.recoveryCheckpoint=[this](const juce::String& catalog,
+                    const juce::String& instance,juce::MemoryBlock& bytes){
+                const auto& w=logicalMixer_.workspace();
+                if(mixerSessionId_.isEmpty()||w.document().id!=mixerSessionId_||instance.isEmpty())return false;
+                const auto& inserts=w.document().inserts;
+                const auto fx=std::find_if(inserts.begin(),inserts.end(),[&](const auto& i){
+                    return i.instanceId==instance&&i.catalogId==catalog;
+                });
+                if(fx==inserts.end())return false;
+                const auto& states=w.states();
+                const auto state=std::find_if(states.begin(),states.end(),[&](const auto& b){
+                    return b.sha256==fx->sha256;
+                });
+                if(state==states.end()||state->bytes.isEmpty()||state->bytes.getSize()>8U*1024U*1024U||
+                   juce::SHA256(state->bytes).toHexString()!=state->sha256)return false;
+                bytes=state->bytes;return true;
+            };
+        }
         if(error.isEmpty() && (pending.capture.observedEpoch!=epoch ||
             pending.capture.ownerEpoch!=pending.ownerEpoch || pending.capture.revision!=revision))
             error="Audio connection changed; retry offline FX";

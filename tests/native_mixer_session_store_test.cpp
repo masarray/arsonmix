@@ -3139,6 +3139,76 @@ static void verifyDetachedPendingEqCapture(){
     std::cout<<"DETACHED_PENDING_EQ_CAPTURE_PASS\n";
 }
 
+#if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE) && ARMIX_NATIVE_RAPPSON_CANDIDATE
+// Reproduce the reported disconnect with pending RappSon settings and an
+// unrelated EQ in the same rack. No hardware callback after STOP.
+static void verifyDetachedPendingRappSonCapture(){
+    using Rapp=armix::builtin_fx::RappSonProcessor;
+    using Eq=armix::builtin_fx::ChannelEqProcessor;
+    FixtureDevice device(true);device.outputMask.clear();device.outputMask.setRange(0,2,true);
+    auto storage=std::make_unique<LiveDryRoutingLab>();auto& mixer=*storage;
+    mixer.prepareDevice(&device);
+    armix::device::JuceActivePortSnapshot pins;
+    armix::device::JuceActivePortSnapshot::Fault fault{};
+    assert(armix::device::JuceActivePortSnapshot::capture(&device,mixer.epoch(),pins,fault));
+    auto d=makeSession();
+    d.binding={"ASIO","Verified ASIO","Verified ASIO","3","3",48000.,480,
+        device.getInputChannelNames(),device.getOutputChannelNames()};
+    d.request.maxFrames=480;
+    auto rows=d.roster.channels();
+    for(auto& row:rows)if(row.id.value==5)row.insertCatalogIds={Rapp::catalogIdentity,Eq::catalogIdentity};
+    assert(d.roster.restoreExact(d.acceptedRevision,rows));
+    Rapp initial;initial.prepareToPlay(48000.,480);
+    Eq initialEq;initialEq.prepareToPlay(48000.,480);
+    std::vector<BinaryState> blobs;
+    for(auto* processor:{static_cast<juce::AudioProcessor*>(&initial),static_cast<juce::AudioProcessor*>(&initialEq)}){
+        BinaryState binary;processor->getStateInformation(binary.bytes);
+        assert(!binary.bytes.isEmpty());binary.sha256=juce::SHA256(binary.bytes).toHexString();
+        StoredInsert insert;insert.channel={5};insert.slot=blobs.size();
+        insert.catalogId=blobs.empty()?Rapp::catalogIdentity:Eq::catalogIdentity;
+        insert.name=processor->getName();insert.sha256=binary.sha256;
+        d.inserts.push_back(insert);blobs.push_back(std::move(binary));
+    }
+    juce::AudioPluginFormatManager formats;std::shared_ptr<DynamicChannelFxLeaseBank> bank;
+    assert(NativeMixerSessionFxRestore::prepare(d,blobs,formats,48000.,480,pins.epoch,
+        mixer.nativeGraphRevisionForRestore(),bank).isEmpty());
+    auto owner=*bank->ownerForControl({5},0);auto other=*bank->ownerForControl({5},1);
+    auto* rapp=dynamic_cast<Rapp*>(owner->processor.get());assert(rapp);
+    assert(mixer.restoreNativeMixerSession(d,std::move(bank),pins,true).isEmpty());
+    rapp->setMusicSourceChannel(6);
+    assert(!rapp->stateSnapshotQuiescent());
+    mixer.deviceStopped();
+    LiveDryRoutingLab::RetainedMixerCapture detached;
+    assert(mixer.beginRetainedMixerCapture(detached).isEmpty());
+    bool done=false;
+    for(unsigned i=0;i<64&&!done;++i)assert(mixer.stepRetainedMixerCapture(detached,done).isEmpty());
+    assert(done&&rapp->stateSnapshotQuiescent()&&!mixer.channelIdPhysicalPcmActive());
+    assert(detached.document.inserts.size()==2&&detached.states.size()==2);
+    assert(detached.document.inserts.front().instanceId==owner->instanceId);
+    Rapp reopened;reopened.prepareToPlay(48000.,480);
+    const auto& bytes=detached.states.front().bytes;
+    assert(reopened.restoreUnpublishedState(bytes.getData(),static_cast<int>(bytes.getSize())));
+    assert(reopened.musicSourceChannel()==6);
+    // Explicit delete must not query the removed owner's processor even
+    // when its processing gate is occupied; preserve the unrelated insert.
+    rapp->setMusicSourceChannel(7);assert(!rapp->stateSnapshotQuiescent());
+    LiveDryRoutingLab::RetainedMixerCapture removal;
+    assert(mixer.beginRetainedMixerCapture(removal).isEmpty());
+    removal.removeTarget=LiveDryRoutingLab::RetainedMixerCapture::RemoveTarget{{5},0,owner->instanceId};
+    done=false;
+    {
+        armix::rt::RealtimeRenderPermit held(owner->processing);assert(held);
+        for(unsigned i=0;i<64&&!done;++i)assert(mixer.stepRetainedMixerCapture(removal,done).isEmpty());
+    }
+    assert(done&&!rapp->stateSnapshotQuiescent());
+    assert(NativeLogicalMixerWorkspace::removeCapturedFx(removal.document,removal.states,{5},0).isEmpty());
+    assert(removal.document.inserts.size()==1&&removal.states.size()==1);
+    assert(removal.document.inserts.front().instanceId==other->instanceId&&removal.document.inserts.front().slot==0);
+    assert(removal.document.roster.find({5})->insertCatalogIds==std::vector<std::string>{Eq::catalogIdentity});
+    std::cout<<"DETACHED_PENDING_RAPPSON_CAPTURE_AND_REMOVE_PASS\n";
+}
+#endif
+
 // FIELD 7bbb3d6: ordinary inserts must work on an armed aligned MAIN
 // graph while its post-FX PCM is also exposed to the secondary sink.
 // No actual driver or WASAPI endpoint is opened by this fixture.
@@ -3557,6 +3627,9 @@ int main(){
     checkCheckpointCadenceAndRecoveredMute();
     verifyLiveInsertWithSecondaryMainTap();
     verifyDetachedPendingEqCapture();
+#if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE) && ARMIX_NATIVE_RAPPSON_CANDIDATE
+    verifyDetachedPendingRappSonCapture();
+#endif
     verifyCreatedWetReturnPcmAndRecovery();
     for(const auto& fx:armix::builtin_fx::nativeBuiltInFx)
         if(armix::mixer::isWetReturnCatalog(fx.id))verifyDmxWetReturnSession(fx);

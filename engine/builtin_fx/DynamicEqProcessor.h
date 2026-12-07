@@ -62,6 +62,9 @@ public:
     void setStateInformation(const void* data,int size) override {(void)restoreUnpublishedState(data,size);}
     dynamic_eq::Session& session() noexcept {return session_;}
     // Serialized message thread; no idle timer after outstanding edits drain.
+    void settleDetachedStateStep() override {
+        session_.flush();consumeRealtimeEdits();session_.flush();
+    }
     void finishEditorEdits() {
         session_.flush();if(session_.hasUnqueued())startTimerHz(30);else stopTimer();
     }

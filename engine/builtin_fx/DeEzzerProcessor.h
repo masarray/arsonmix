@@ -63,6 +63,9 @@ public:
     bool isReady() const noexcept {return ready_;}
     bool queue(const de_ezzer::Command& cmd) noexcept {if(midiPending()||!ready_||!insert_.submit(cmd))return false;
         submittedSequence_=std::max(submittedSequence_,cmd.sequence);return true;}
+    void settleDetachedStateStep() override {
+        de_ezzer::Ack ack{};(void)pollAck(ack);consumeRealtimeEdits();(void)pollAck(ack);
+    }
     bool pollAck(de_ezzer::Ack& ack) noexcept {if(!insert_.pollAck(ack))return false;
         if(midiSequence_&&ack.sequence==midiSequence_){const auto request=midiRequest_;midiSequence_=midiRequest_=0;(void)settleMidiScalar(request,ack.code==de_ezzer::AckCode::Applied);return false;}return true;}
     size_t midiCount()const noexcept override{return 4;}
