@@ -198,6 +198,15 @@ int main(){
     double jump=0.;for(std::size_t i=1;i<n;++i)jump=std::max(jump,std::abs(double(l[i])-l[i-1]));
     check(jump<.4,"bounded topology transition");
     grouped.splitMask=0;grouped.soloMask=2;check(!Core::prepareSettings(grouped,rate,4,p),"inactive solo identity rejected");
+    auto boundary=neutral(rate);boundary.splitMask=4;Settings shifted;
+    check(ViewModel::moveBoundary(boundary,shifted,2,300.,rate*.45)&&shifted.crossover[2]==300.&&shifted.crossover[1]<300./1.12&&Core::prepareSettings(shifted,rate,1,p),"active boundary crosses dormant cuts");
+    auto topologyBytes=StateCodec::encode(shifted);check(StateCodec::decode(topologyBytes.data(),topologyBytes.size(),rate,restored)&&restored==shifted,"group topology persisted");
+    check(!ViewModel::edit(shifted,linked,1,Param::ratio,3.,false,15),"inactive group cannot receive independent edit");
+    // Neutral real-time basis rotation must preserve the phase-reference PCM.
+    auto basisSwitch=make(neutral(rate),rate),basisReference=make(neutral(rate),rate);auto basisSettings=neutral(rate);basisSettings.midSide=true;
+    check(Core::prepareSettings(basisSettings,rate,2,p)&&basisSwitch.apply(p),"M/S ramp");
+    for(std::size_t i=0;i<n;++i){l[i]=float(.2*std::sin(i*.07));r[i]=float(.13*std::sin(i*.13));}a=l;b=r;basisSwitch.process(l.data(),r.data(),n);basisReference.process(a.data(),b.data(),n);
+    err=0.;for(std::size_t i=0;i<n;++i)err=std::max({err,std::abs(double(l[i])-a[i]),std::abs(double(r[i])-b[i])});check(err<1.e-6,"neutral basis transition transparency");
     // Connected transient program surrogate: low bass + decaying mid/high
     // percussion, alternate wet/bypass and dynamics automation on real PCM.
     // Explicitly not a subjective music listening test.

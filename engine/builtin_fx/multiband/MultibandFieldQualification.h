@@ -168,6 +168,25 @@ inline int run(const juce::File& output,const juce::String& source,std::unique_p
         click("multiband.band.remove");settle();require(bandCount(p.accepted().splitMask)==2,"real second merge ACK");
         click("multiband.band.add");settle();require(bandCount(p.accepted().splitMask)==3,"real split ACK");
         click("multiband.band.add");settle();require(p.accepted().splitMask==7,"four band restoration ACK");
+        // The rendered All Bands quick controls and Details must be reachable
+        // and alter the same canonical band settings without selecting solo.
+        click("multiband.all");number("multiband.quick.1.0","-28 dB");settle();
+        require(p.accepted().band[1].compressor.threshold==-28.,"all bands quick edit ACK");
+        const auto beforeDetails=p.accepted();click("multiband.details.1");require(p.requested()==beforeDetails,"Details navigation audio neutral");
+        // Real editor transfer handle mouse gesture on the currently rendered curve.
+        {
+            const auto st=p.accepted().band[1].compressor;
+            const auto x=651.f+float((st.threshold+60.)/60.*171.);
+            const auto y=201.f-float((st.threshold+gainLaw(st.threshold,st)+60.)/60.*105.);
+            const juce::Point<float> pos{x,y};require(editor->getComponentAt(pos.toInt())==editor,"transfer plot hit");
+            const auto time=juce::Time::getCurrentTime();const auto source=juce::Desktop::getInstance().getMainMouseSource();
+            const juce::ModifierKeys left(juce::ModifierKeys::leftButtonModifier);
+            auto event=[&](juce::Point<float> where,bool dragged,juce::ModifierKeys mods){return juce::MouseEvent(source,where,mods,1.f,0.f,0.f,0.f,0.f,editor,editor,time,pos,time,1,dragged);};
+            const auto end=pos+juce::Point<float>{17.f,0.f};
+            editor->mouseDown(event(pos,false,left));editor->mouseDrag(event(end,true,left));editor->mouseUp(event(end,true,juce::ModifierKeys{}));settle();
+            require(p.accepted().band[1].compressor.threshold>st.threshold+4.,"transfer point pointer drag native ACK");
+            click("multiband.undo");settle();require(p.accepted()==beforeDetails,"transfer gesture undo");
+        }
         // Audition files are generated exclusively OFFLINE by this smoke command.
         // Original four-second musical surrogate, same input and sample timeline;
         // never presented as a recorded-music listening result.

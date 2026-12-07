@@ -155,9 +155,9 @@ public:
         init(preset_,"Neutral / Manual",[this]{juce::PopupMenu m;m.addItem(1,"Neutral");m.addItem(2,"Mastering / Balanced");m.addItem(3,"Vocal Control");
             m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&preset_),[safe=juce::Component::SafePointer<MultibandV41Editor>(this)](int i){if(safe&&i>0)safe->preset(i-1);});});
         alternate_=p_.requested();alternate_.soloMask=0;
-        init(ab_,"A / B",[this]{auto old=p_.requested();old.soloMask=0;if(apply(alternate_))alternate_=old;});
-        init(undo_,"Undo",[this]{if(!undoStack_.empty()){const auto s=undoStack_.back();undoStack_.pop_back();remember(redoStack_,p_.requested());apply(s,false);}});
-        init(redo_,"Redo",[this]{if(!redoStack_.empty()){const auto s=redoStack_.back();redoStack_.pop_back();remember(undoStack_,p_.requested());apply(s,false);}});
+        init(ab_,"A / B",[this]{auto old=p_.requested();old.soloMask=0;if(apply(alternate_)){alternate_=old;alternateActive_=!alternateActive_;refresh();}});
+        init(undo_,"Undo",[this]{if(!undoStack_.empty()){const auto s=undoStack_.back(),old=p_.requested();if(apply(s,false)){undoStack_.pop_back();remember(redoStack_,old);refresh();}}});
+        init(redo_,"Redo",[this]{if(!redoStack_.empty()){const auto s=redoStack_.back(),old=p_.requested();if(apply(s,false)){redoStack_.pop_back();remember(undoStack_,old);refresh();}}});
         init(power_,"FX ON",[this]{powerClick();});init(bypass_,"Bypass",[this]{powerClick();});
         addAndMakeVisible(close_);close_.setTitle("Close Multiband Dynamics");close_.onClick=[this]{if(auto* w=findParentComponentOfClass<juce::DocumentWindow>())w->closeButtonPressed();};
         const std::array<const char*,5> displays{"Pre","Post","Both","GR","History"};
@@ -171,8 +171,8 @@ public:
             init(solo_[i],"S",[this,i]{auto s=p_.requested();const auto bit=std::uint8_t(1u<<i);s.soloMask=s.soloMask==bit?0:bit;apply(s);});
             solo_[i].setTooltip("Solo band in program output; click again to clear");
             init(bandBypass_[i],"B",[this,i]{auto s=p_.requested();s.band[i].bypass=!s.band[i].bypass;apply(s);});
-            init(details_[i],"Details",[this,i]{vm_.select(i);vm_.editor(Editor::compressor);layout();refresh();});
-            for(std::size_t j=0;j<3;++j){initNumber(quick_[i*3+j]);const auto q=quickParams_[j];
+            init(details_[i],"Details",[this,i]{vm_.select(i);vm_.editor(Editor::compressor);layout();refresh();});details_[i].setComponentID("multiband.details."+juce::String(int(i)));
+            for(std::size_t j=0;j<3;++j){initNumber(quick_[i*3+j]);quick_[i*3+j].setComponentID("multiband.quick."+juce::String(int(i))+"."+juce::String(int(j)));const auto q=quickParams_[j];
                 quick_[i*3+j].onTextChange=[this,i,j,q]{numberEdit(quick_[i*3+j],i,q,false);};
                 quick_[i*3+j].drag=[this,i,q](double d,bool fine){dragParam(i,q,false,d,fine);};}
         }
@@ -258,6 +258,11 @@ public:
             }
             return;
         }
+        const auto current=p_.requested();const auto& band=current.band[vm_.selected()];
+        const auto& stage=limiter()?band.limiter:band.compressor;
+        if(stage.threshold>=-60.&&e.getPosition().toFloat().getDistanceFrom(transferHandle(stage))<11.f){
+            draggingTransfer_=true;transferLastX_=e.x;beginGesture();return;
+        }
         if(vm_.display()!=Display::history&&e.y>=91&&e.y<=220&&e.x>=38&&e.x<=590){
             const auto s=p_.requested();double best=10.;dragCross_=-1;
             for(int i=0;i<3;++i){if(!(s.splitMask&(1u<<i)))continue;const double d=std::abs(e.x-frequencyX(s.crossover[std::size_t(i)]));if(d<best){best=d;dragCross_=i;}}
@@ -265,12 +270,12 @@ public:
         }
     }
     void mouseDrag(const juce::MouseEvent& e) override {
-        if(dragCross_>=0){auto s=p_.requested();const auto i=std::size_t(dragCross_);const double low=i?s.crossover[i-1]*1.12:20.;
-            const double hi=i<2?s.crossover[i+1]/1.12:p_.getSampleRate()*.45;
-            if(low<=hi)setCrossover(i,20.*std::pow(1000.,std::clamp((e.x-38.)/552.,0.,1.)));return;}
+        if(draggingTransfer_){const auto current=p_.requested();const auto& b=current.band[vm_.selected()];const double old=limiter()?b.limiter.threshold:b.compressor.threshold;
+            edit(vm_.selected(),Param::threshold,limiter(),old+double(e.x-transferLastX_)*60./171.*(e.mods.isShiftDown()?.1:1.));transferLastX_=e.x;return;}
+        if(dragCross_>=0){setCrossover(std::size_t(dragCross_),20.*std::pow(1000.,std::clamp((e.x-38.)/552.,0.,1.)));return;}
         if(draggingWindow_)if(auto* w=findParentComponentOfClass<juce::DocumentWindow>())windowDrag_.dragComponent(w,e,nullptr);
     }
-    void mouseUp(const juce::MouseEvent&) override {draggingWindow_=false;if(dragCross_>=0){dragCross_=-1;endGesture();}}
+    void mouseUp(const juce::MouseEvent&) override {draggingWindow_=false;if(dragCross_>=0||draggingTransfer_){dragCross_=-1;draggingTransfer_=false;endGesture();}}
     void paint(juce::Graphics& g) override {
         using namespace multiband_v41;
         g.drawImageAt(faceplate_,0,0);
@@ -308,7 +313,7 @@ private:
     bool linked_=false,refreshing_=false,gesture_=false,hostVisible_=false,meterValid_=false,specValid_=false,pendingReadback_=false;
     int presetIndex_=0,dragCross_=-1,powerState_=-1;
     double meterTime_=0,specTime_=0;
-    juce::ComponentDragger windowDrag_;bool draggingWindow_=false;
+    juce::ComponentDragger windowDrag_;bool draggingWindow_=false,draggingTransfer_=false,alternateActive_=false;int transferLastX_=0;
     static constexpr std::array<Param,6> compParams_{Param::ratio,Param::range,Param::attack,Param::release,Param::makeup,Param::mix};
     static constexpr std::array<Param,5> limitParams_{Param::threshold,Param::ratio,Param::attack,Param::release,Param::knee};
     static constexpr std::array<Param,3> quickParams_{Param::threshold,Param::ratio,Param::makeup};
@@ -358,7 +363,7 @@ private:
         toggle(all_,vm_.editor()==Editor::allBands);learn_.setEnabled(settings_.splitMask!=0);toggle(link_,linked_);link_.setButtonText(linked_?"Link: All":"Link: Off");
         toggle(stage_,st.enabled);stage_.setButtonText(st.enabled?"Enabled":"Disabled");toggle(limiter_,lim);toggle(expert_,vm_.editor()==Editor::expert);
         toggle(peak_,b.detector==multiband::Detector::peak);toggle(rms_,b.detector==multiband::Detector::rms);toggle(env_,b.detector==multiband::Detector::envelope);toggle(adaptive_,b.adaptive);toggle(autoGain_,b.autoMakeup);toggle(stereo_,!settings_.midSide);toggle(ms_,settings_.midSide);
-        autoGain_.setTooltip("Curve makeup "+db(multiband::autoMakeupDb(b))+" dB; manual offset "+db(b.makeupDb)+" dB");
+        autoGain_.setTooltip("Curve makeup "+db(multiband::autoMakeupDb(b))+" dB; manual offset "+db(b.makeupDb)+" dB; effective "+db(std::clamp(b.makeupDb+multiband::autoMakeupDb(b),-24.,24.))+" dB");
         exDetector_.setButtonText(b.detector==multiband::Detector::peak?"Peak":b.detector==multiband::Detector::rms?"RMS":"Env");exRelease_.setButtonText(b.adaptive?"Adaptive":"Manual");toggle(exRelease_,b.adaptive);
         number(knee_,format(b.compressor.knee,Param::knee));number(stereoLink_,format(b.stereoLink,Param::stereoLink));
         threshold_.getProperties().set("tint",int(bandColours[vm_.selected()].getARGB()));if(!threshold_.isMouseButtonDown())threshold_.setValue(multiband::toNormalized(st.threshold,multiband::descriptor(Param::threshold)),juce::dontSendNotification);number(thresholdValue_,juce::String(st.threshold,1));
@@ -369,7 +374,8 @@ private:
         number(mixValue_,format(settings_.mix,Param::mix));powerState_=readPower_?readPower_():-1;power_.setEnabled(powerState_==0||powerState_==1);bypass_.setEnabled(power_.isEnabled());
         power_.setButtonText(powerState_==0?"FX ON":powerState_==1?"FX OFF":powerState_==2?"RACK OFF":"FX --");toggle(power_,powerState_==0);toggle(bypass_,powerState_==1||powerState_==2);
         gainMatch_.setEnabled(powerState_==0&&settings_.soloMask==0);gainMatch_.setButtonText(matchCaption_);toggle(gainMatch_,matchActive_);
-        undo_.setEnabled(!undoStack_.empty());redo_.setEnabled(!redoStack_.empty());clearSolo_.setVisible(settings_.soloMask!=0);learn_.setButtonText(learnFrames_?"Cancel":"Learn");learn_.setVisible(!proposal_);learnApply_.setVisible(proposal_.has_value());if(proposal_)learn_.setVisible(true);
+        toggle(ab_,alternateActive_);ab_.setTooltip(alternateActive_?"Active B; click to swap to A":"Active A; click to swap to B");
+        refreshPreset();undo_.setEnabled(!undoStack_.empty());redo_.setEnabled(!redoStack_.empty());clearSolo_.setVisible(settings_.soloMask!=0);learn_.setButtonText(learnFrames_?"Cancel":"Learn");learn_.setVisible(!proposal_);learnApply_.setVisible(proposal_.has_value());if(proposal_)learn_.setVisible(true);
         if(proposal_){learn_.setButtonText("Cancel");learn_.setBounds(462,64,62,23);}else learn_.setBounds(528,64,65,23);
         minus_.setVisible(!proposal_);plus_.setVisible(!proposal_);minus_.setEnabled(settings_.splitMask!=0);plus_.setEnabled(settings_.splitMask!=7);
         refreshing_=false;repaint();
@@ -378,7 +384,8 @@ private:
     static void remember(std::vector<Settings>& h,Settings s){s.soloMask=0;if(h.size()==32)h.erase(h.begin());h.push_back(s);}
     void beginGesture(){if(!gesture_){gestureStart_=p_.requested();gesture_=true;}}
     void endGesture(){if(gestureStart_){auto old=*gestureStart_,now=p_.requested();old.soloMask=now.soloMask=0;if(old!=now){remember(undoStack_,old);redoStack_.clear();}}gestureStart_.reset();gesture_=false;refresh();}
-    bool apply(const Settings& s,bool record=true){const auto old=p_.requested();if(s==old)return true;if(s.splitMask!=old.splitMask){proposal_.reset();learnFrames_=0;}if(matchActive_)finishMatch("Gain Match","Measurement cancelled: settings changed");if(!p_.submit(s)){refresh();return false;}
+    bool apply(const Settings& s,bool record=true){const auto old=p_.requested();if(s==old)return true;if(!p_.submit(s)){refresh();return false;}
+        proposal_.reset();learnFrames_=0;if(matchActive_)finishMatch("Gain Match","Measurement cancelled: settings changed");
         auto oldPersistent=old,newPersistent=s;oldPersistent.soloMask=newPersistent.soloMask=0;
         if(record&&!gesture_&&oldPersistent!=newPersistent){remember(undoStack_,old);redoStack_.clear();}refresh();return true;}
     void edit(std::size_t i,Param q,bool lim,double v){Settings next;if(multiband::ViewModel::edit(p_.requested(),next,i,q,v,lim,linked_?multiband::rootMask(p_.requested().splitMask):0))apply(next);else refresh();}
@@ -392,11 +399,7 @@ private:
         s.splitMask=std::uint8_t(add?s.splitMask|bit:s.splitMask&~bit);s.soloMask=0;
         if(apply(s)){vm_.select(multiband::bandRoot(s.splitMask,root));refresh();}
     }
-    void setCrossover(std::size_t i,double f){
-        auto s=p_.requested();const double low=i?s.crossover[i-1]*1.12:20.;
-        const double high=i<2?s.crossover[i+1]/1.12:p_.getSampleRate()*.45;
-        if(std::isfinite(f)&&low<=high){s.crossover[i]=std::clamp(f,low,high);apply(s);}else refresh();
-    }
+    void setCrossover(std::size_t i,double f){Settings s;if(multiband::ViewModel::moveBoundary(p_.requested(),s,i,std::min(f,20000.),p_.getSampleRate()*.45))apply(s);else refresh();}
     void finishMatch(const char* caption,const char* reason){
         matchActive_=false;matchCaption_=caption;gainMatch_.setTooltip(reason);
     }
@@ -449,8 +452,9 @@ private:
         else if(!trimRight_[i]){trimRight_[i]=true;refresh();}
         else {linked=true;left=right=(left+right)*.5;trimRight_[i]=false;apply(s);}}
     void setDetector(multiband::Detector d){auto s=p_.requested();s.band[vm_.selected()].detector=d;apply(s);}
-    void preset(int i){Settings s=p_.requested();s.soloMask=0;for(std::size_t b=0;b<4;++b){s.band[b]={};auto& v=s.band[b];v.compressor.ratio=i==0?1.:i==1?1.6:2.5;v.compressor.threshold=i==1?-18.:-24.;v.compressor.knee=6.;v.compressor.attackMs=i==2?12.:25.;v.compressor.releaseMs=i==2?90.:150.;v.compressor.range=i==1?-4.:-8.;}
-        if(apply(s)){presetIndex_=i;preset_.setButtonText(i==0?"Neutral":i==1?"Mastering / Balanced":"Vocal Control");}}
+    static multiband::Band presetBand(int i){multiband::Band v;v.compressor.ratio=i==0?1.:i==1?1.6:2.5;v.compressor.threshold=i==1?-18.:-24.;v.compressor.knee=6.;v.compressor.attackMs=i==2?12.:25.;v.compressor.releaseMs=i==2?90.:150.;v.compressor.range=i==1?-4.:-8.;return v;}
+    void refreshPreset(){for(int i=0;i<3;++i){const auto b=presetBand(i);if(std::all_of(settings_.band.begin(),settings_.band.end(),[&](const auto& value){return value==b;})){presetIndex_=i;preset_.setButtonText(i==0?"Neutral":i==1?"Mastering / Balanced":"Vocal Control");return;}}preset_.setButtonText("Manual");}
+    void preset(int i){Settings s=p_.requested();s.soloMask=0;for(auto& b:s.band)b=presetBand(i);if(apply(s)){presetIndex_=i;refresh();}}
     void timerCallback() override {
         p_.serviceControl();if(!hostVisible_)return;
         const double now=juce::Time::getMillisecondCounterHiRes();const auto oldProposal=proposal_;const auto oldLearning=learnFrames_!=0;const auto oldMatch=matchActive_;
@@ -465,14 +469,18 @@ private:
         if(learnFrames_&&now-learnStart_>3000.)learnFrames_=0;
         if(matchActive_&&now-matchStart_>5000.)finishMatch("No signal","Measurement timed out; output trim unchanged");
         if(p_.requested()!=settings_||pendingReadback_!=!p_.stateSnapshotQuiescent()||(readPower_&&readPower_()!=powerState_)||oldProposal!=proposal_||oldLearning!=(learnFrames_!=0)||oldMatch!=matchActive_)refresh();
-        else {repaint(14,59,830,231);repaint(19,303,235,169);repaint(858,54,174,472);if(vm_.editor()==Editor::allBands)repaint(19,303,818,169);}
+        else {repaint(735,10,180,36);repaint(14,59,830,231);repaint(19,303,235,169);repaint(858,54,174,472);if(vm_.editor()==Editor::allBands)repaint(19,303,818,169);}
     }
     void makeProposal(){
         if(!specValid_||spectra_.rate<=0)return;double sum=0.;for(std::size_t i=1;i<learnPower_.size();++i)sum+=learnPower_[i];if(sum<.0001)return;
+        auto s=p_.requested();
+        if(s.splitMask!=7){const unsigned count=multiband::bandCount(s.splitMask);if(count<2)return;unsigned target=1;std::size_t boundary=0;double cumulative=0.;
+            for(std::size_t bin=1;bin<learnPower_.size()&&target<count;++bin){cumulative+=learnPower_[bin];while(target<count&&cumulative>=sum*double(target)/count){while(boundary<3&&!(s.splitMask&(1u<<boundary)))++boundary;if(boundary>=3)return;Settings next;const double hz=std::clamp(bin*spectra_.rate/multiband::fftSize,60.,std::min(14000.,spectra_.rate*.45));if(multiband::ViewModel::moveBoundary(s,next,boundary,hz,spectra_.rate*.45))s=next;++boundary;++target;}}
+            multiband::Prepared prepared;if(s.crossover!=p_.requested().crossover&&multiband::Core::prepareSettings(s,p_.getSampleRate(),1,prepared))proposal_=s.crossover;return;}
         std::array<double,3> c{};double a=0.;std::size_t j=0;
         for(std::size_t i=1;i<learnPower_.size()&&j<3;++i){a+=learnPower_[i];while(j<3&&a>=sum*(j+1)*.25){c[j]=i*spectra_.rate/multiband::fftSize;++j;}}
         c[0]=std::clamp(c[0],60.,600.);c[1]=std::clamp(c[1],std::max(400.,c[0]*1.12),4000.);c[2]=std::clamp(c[2],std::max(2500.,c[1]*1.12),std::min(14000.,spectra_.rate*.45));
-        auto s=p_.requested();s.crossover=c;multiband::Prepared prepared;if(multiband::Core::prepareSettings(s,p_.getSampleRate(),1,prepared))proposal_=c;
+        s.crossover=c;multiband::Prepared prepared;if(multiband::Core::prepareSettings(s,p_.getSampleRate(),1,prepared))proposal_=c;
     }
     void surface(juce::Graphics& g,R r,unsigned top,unsigned bottom,int radius){using namespace multiband_v41;
         panel(g,r,colour(top),colour(bottom),float(radius));
@@ -528,12 +536,14 @@ private:
         text(g,gr?"ESTIMATED COMP GR / dB":"FILTER RESPONSE / dB",{38,231,245,11},9);
         text(g,gr?(meterValid_?"Weighted estimate":"No telemetry"):specValid_?"FFT / -96..0 dBFS / FX taps":"FFT / awaiting audio",{300,231,294,11},9,colour(0x9caeb6),juce::Justification::centredRight);
     }
+    static juce::Point<float> transferHandle(const multiband::Stage& s){const double in=std::clamp(s.threshold,-60.,0.);const double out=std::clamp(in+multiband::gainLaw(in,s),-60.,0.);return {651.f+float((in+60.)/60.*171.),201.f-float((out+60.)/60.*105.)};}
     void transfer(juce::Graphics& g){
         using namespace multiband_v41;const auto& b=settings_.band[vm_.selected()];const auto& st=limiter()?b.limiter:b.compressor;
         const auto tint=bandColours[vm_.selected()];text(g,juce::String(int(vm_.selected()+1)).paddedLeft('0',2)+(limiter()?" / LIMITER TRANSFER":" / COMP TRANSFER"),{624,68,205,12},10,tint);
         for(int i=0;i<3;++i){const int x=651+i*85,y=96+i*52;g.setColour(colour(0x536b7a).withAlpha(.28f));g.drawVerticalLine(x,96,201);g.drawHorizontalLine(y,651,822);text(g,juce::String(-30*i),{624,y-5,22,11},8,colour(0x9caeb6),juce::Justification::centredRight);text(g,juce::String(-60+30*i),{x-12,204,24,11},8,colour(0x9caeb6),juce::Justification::centred);}
         g.setColour(colour(0x697d88));g.drawLine(651,201,822,96,.7f);juce::Path p;for(int i=0;i<=171;++i){const double in=-60.+60.*i/171.;const double out=in+multiband::gainLaw(in,st);const float y=201.f-float((out+60.)/60.*105.);if(i==0)p.startNewSubPath(651,y);else p.lineTo(651.f+i,y);}
         {juce::Graphics::ScopedSaveState save(g);g.reduceClipRegion(651,96,172,106);auto fill=p;fill.lineTo(822,201);fill.lineTo(651,201);fill.closeSubPath();g.setColour(tint.withAlpha(.17f));g.fillPath(fill);g.setColour(tint);g.strokePath(p,juce::PathStrokeType(1.7f));}
+        if(st.threshold>=-60.){const auto h=transferHandle(st);g.setColour(tint);g.fillEllipse(h.x-3.f,h.y-3.f,6.f,6.f);}
         text(g,"IN / OUT / dBFS",{651,225,171,12},9,colour(0x9caeb6),juce::Justification::centred);
     }
     void bandReadouts(juce::Graphics& g){using namespace multiband_v41;
@@ -573,7 +583,7 @@ private:
         const auto& gr=lim?m.limiterGr:m.compressorGr;text(g,lim?"LIMITER GR / dB":"COMP GR / dB",{29,397,102,12},10);text(g,meterValid_?db(std::min(gr[i][0],gr[i][1])):"--",{29,409,102,30},26,tint);
         if(!lim&&meterValid_)text(g,"Max "+db(std::min(m.maxCompressorGr[i][0],m.maxCompressorGr[i][1])),{29,437,102,10},9);
         for(std::size_t c=0;c<2;++c){lane(g,154+12*int(c),329,137,multiband::levelDb(m.detectorPeak[i][c]),false,meterValid_,-80.);lane(g,188+12*int(c),329,137,gr[i][c],true,meterValid_);}
-        text(g,settings_.midSide?"M / S":"dBFS",{119,307,31,10},8);text(g,"GR / dB",{182,307,55,11},9);for(int d:{0,-20,-40,-60,-80})text(g,juce::String(d),{124,324+int(-d/80.*137),23,10},8,colour(0xa5b4b9),juce::Justification::centredRight);for(int d:{0,-3,-6,-9,-12})text(g,juce::String(d),{212,324+int(-d/12.*137),31,10},8);
+        text(g,"dBFS",{119,307,31,10},8);text(g,settings_.midSide?"M S":"L R",{152,316,27,10},8,colour(0xa5b4b9),juce::Justification::centred);text(g,"GR / dB",{182,307,55,11},9);for(int d:{0,-20,-40,-60,-80})text(g,juce::String(d),{124,324+int(-d/80.*137),23,10},8,colour(0xa5b4b9),juce::Justification::centredRight);for(int d:{0,-3,-6,-9,-12})text(g,juce::String(d),{212,324+int(-d/12.*137),31,10},8);
         text(g,lim?"LIMITER / BAND "+juce::String(int(i+1)):ex?"EXPERT / BAND + GLOBAL":"COMPRESSOR",{268,311,180,15},12,colour(0xe2e9ea));
         if(ex){const char* row1[]{"Knee","Band detector","Band stereo link","Sidechain"},*row2[]{"Global crossover","Global phase","Global lookahead","Band release mode"};
             for(int j=0;j<4;++j){text(g,row1[j],{270+142*j,342,134,12},10);text(g,row2[j],{270+142*j,403,134,12},10);}
