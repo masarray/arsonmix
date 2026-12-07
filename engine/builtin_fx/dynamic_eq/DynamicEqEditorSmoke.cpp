@@ -78,6 +78,36 @@ struct EditorQualification {
         if(fine<=770.||fine>=850.)return false;
         click(341,406,2);if(!settle()||s.desired().bands[0].frequency!=Band{}.frequency||!capture(e,"v41-rotary-reset.png"))return false;
         e.model_.undo();if(!settle()||s.desired().bands[0].frequency!=fine)return false;
+        // Far-right readout is collision-free; only power consumes clicks.
+        click(Editor::hzX(12550.),Editor::dbY(-.1),2);if(!settle())return false;
+        const int high=e.model_.selected();if(high<0||high==0)return false;
+        const auto readout=e.quickBounds();if(readout.isEmpty())return false;
+        for(std::size_t i=0;i<bandCount;++i)if(s.desired().bands[i].present){
+            const auto d=e.point(s.desired().bands[i]);if(readout.expanded(3.f).intersects(Editor::rect(d.x-19,d.y-19,38,38)))return false;
+        }
+        const auto power=e.quickPowerBounds().getCentre();click(power.x,power.y);
+        if(!settle()||s.desired().bands[std::size_t(high)].enabled)return false;
+        click(power.x,power.y);if(!settle()||!s.desired().bands[std::size_t(high)].enabled)return false;
+        if(!capture(e,"v42-high-band-readout.png"))return false;
+        e.model_.remove();if(!settle())return false;e.model_.select(0);
+        click(655,28);if(!settle()||s.desired().enabled||!e.bypassed()||!capture(e,"v42-global-bypass.png"))return false;
+        std::array<float,128> l{},r{};l.fill(.125f);r.fill(-.125f);s.processStereo(l.data(),r.data(),l.size());
+        for(std::size_t i=0;i<l.size();++i)if(std::abs(l[i]-.125f)>1.e-6f||std::abs(r[i]+.125f)>1.e-6f)return false;
+        click(655,28);if(!settle()||!s.desired().enabled||e.bypassed())return false;
+        int host=0,calls=0;
+        e.bindHostPower([&](bool b){++calls;host=b?1:0;return true;},[&]{return host;});
+        click(655,28);if(!e.bypassed()||host!=1||!s.desired().enabled||calls!=1)return false;
+        click(655,28);if(e.bypassed()||host!=0||calls!=2)return false;
+        host=2;e.timerCallback();click(655,28);if(!e.bypassed()||calls!=2)return false;
+        e.bindHostPower({},{});if(e.bypassed())return false;
+        const auto before=e.model_.program();
+        click(500,28);if(!e.presetMenuOpen_||!capture(e,"v42-preset-open.png"))return false;
+        click(800,200);if(e.presetMenuOpen_||e.model_.selected()!=0)return false;
+        click(500,28);e.keyPressed(juce::KeyPress(juce::KeyPress::escapeKey));if(e.presetMenuOpen_)return false;
+        click(500,28);click(500,85);if(e.presetMenuOpen_||!settle()||e.currentPreset()!=1)return false;
+        e.model_.undo();if(!settle())return false;e.model_.select(0);
+        if(!Editor::sameBand(e.model_.program()[0],before[0])||e.currentPreset()!=-1)return false;
+        if(e.close_.getComponentID()!="dynamic-eq.close"||e.close_.getBounds()!=juce::Rectangle<int>(922,15,24,24))return false;
         click(276,456);click(708,28);if(!settle())return false;
         if(s.desired().monitor.solo!=0||!s.desired().monitor.delta)return false;
         e.model_.close();if(!settle())return false;
