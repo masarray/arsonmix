@@ -41,6 +41,9 @@ public:
         idleArt_=std::move(idle);hoverArt_=std::move(hover);pressedArt_=std::move(pressed);repaint();
     }
 
+    // Opt in per editor; keep existing caption focus rendering elsewhere.
+    void useHardwareFocusTone(bool enabled) {hardwareFocusTone_=enabled;repaint();}
+
     void paintButton (juce::Graphics& g, bool over, bool down) override
     {
         if(idleArt_.isValid())
@@ -48,7 +51,12 @@ public:
             const auto& im=down&&pressedArt_.isValid()?pressedArt_:over&&hoverArt_.isValid()?hoverArt_:idleArt_;
             juce::Graphics::ScopedSaveState guard(g);g.setOpacity(isEnabled()?1.f:.45f);
             g.drawImage(im,getLocalBounds().toFloat(),juce::RectanglePlacement::stretchToFit);
-            if(hasKeyboardFocus(true)){g.setColour(juce::Colour(0xff68d9f2));const auto b=getLocalBounds().toFloat();g.drawHorizontalLine(int(b.getBottom()-3),b.getCentreX()-8,b.getCentreX()+8);}
+            if(hasKeyboardFocus(true)){
+                const auto b=getLocalBounds().toFloat();
+                if(hardwareFocusTone_){
+                    if(isEnabled()&&!down){g.setColour(juce::Colour(0x18eee5d4));g.fillRoundedRectangle(b.reduced(5.f,4.f),3.f);}
+                }else{g.setColour(juce::Colour(0xff68d9f2));g.drawHorizontalLine(int(b.getBottom()-3),b.getCentreX()-8,b.getCentreX()+8);}
+            }
             return;
         }
         // Native window caption: semantic, low-glare hover followed by a
@@ -115,6 +123,7 @@ private:
             return juce::Drawable::createFromSVG (*xml);
         return {};
     }
+    bool hardwareFocusTone_=false;
     juce::Image idleArt_,hoverArt_,pressedArt_;
     int kind_;
     float glyphSize_;

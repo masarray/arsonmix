@@ -48,6 +48,14 @@ static void runFluxFieldQualification(const juce::File& out,const juce::String& 
     };
     click("Next preset");process(28);require(encodeWords(p.core().port.requested())==encodeWords(preset(1)),"preset button applies");
     save(ui,"01-compact.png");save(ui,"02-compact-150pct.png",1.5f);
+    // Exercise real native focus, not a simulated colour override. Snapshot
+    // each control with keyboard focus, preserve the approved amber locator.
+    auto& presetButton=button("Preset");auto& closeButton=button("flux.close");
+    require(presetButton.getWantsKeyboardFocus(),"preset keyboard navigation");
+    presetButton.grabKeyboardFocus();require(presetButton.hasKeyboardFocus(true),"preset keyboard focus");
+    save(ui,"09-focus-preset.png");
+    closeButton.grabKeyboardFocus();require(closeButton.hasKeyboardFocus(true),"close keyboard focus");
+    save(ui,"10-focus-close.png");
     click("Preset");
     if(auto* popup=juce::Component::getCurrentlyModalComponent()){
         require(popup!=&ui&&popup->isShowing(),"native preset popup");save(*popup,"03-preset-menu.png");
@@ -79,5 +87,5 @@ static void runFluxFieldQualification(const juce::File& out,const juce::String& 
     process(16);require(p.core().telemetryRevision()==telemetry,"hidden telemetry inactive");
     host.present();require(host.presentationConfirmed()&&host.fieldRegionMatches()&&ui.fieldTimerRunning(),"reopen owned region");
     require(encodeWords(p.core().port.requested())==state,"reopen retains state");save(ui,"08-reopened.png");
-    require(out.getChildFile("report.txt").replaceWithText("FLUX_V36_NATIVE_SMOKE_PASS "+source+" | exact embedded JUCE renderer; HWND region compact/expanded/collapsed/reopen; popup open/dismiss; preset button; sequence gesture ownership; real PCM ACK; hidden timer/telemetry stop; 150% raster (not physical multi-monitor DPI).\n"),"receipt");
+    require(out.getChildFile("report.txt").replaceWithText("FLUX_V36_NATIVE_SMOKE_PASS "+source+" | exact embedded JUCE renderer; HWND region compact/expanded/collapsed/reopen; popup open/dismiss; preset button; sequence gesture ownership; real PCM ACK; hidden timer/telemetry stop; actual preset/close focus screenshots; 150% raster (not physical multi-monitor DPI).\n"),"receipt");
 }

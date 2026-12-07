@@ -145,7 +145,14 @@ public:
         }
         // Selection and power are independent: only the selected motion source
         // has a narrow under-light. Never paint a state rectangle over artwork.
-        if(focused_||hasKeyboardFocus(true)){const float w=std::min(24.f,float(r.getWidth())*.35f),x=float(r.getCentreX())-w*.5f,y=float(r.getBottom())-2.f;g.setColour(juce::Colour(focused_?0x88ff8c4c:0x887edce8));g.drawLine(x,y,x+w,y,2.f);}
+        if(focused_){const float w=std::min(24.f,float(r.getWidth())*.35f),x=float(r.getCentreX())-w*.5f,y=float(r.getBottom())-2.f;g.setColour(juce::Colour(0x88ff8c4c));g.drawLine(x,y,x+w,y,2.f);}
+        // Keyboard focus uses a quiet warm face illumination, never a cyan
+        // underline or outline. Keep JUCE focus/navigation and the separate
+        // selected-motion amber locator intact.
+        if(isEnabled()&&hasKeyboardFocus(true)&&!down){
+            g.setColour(juce::Colour(0x18eee5d4));
+            g.fillRoundedRectangle(r.toFloat().reduced(5.f,4.f),3.f);
+        }
     }
 };
 class DialSkin final:public juce::LookAndFeel_V4 {
@@ -318,7 +325,7 @@ class BenderNativeEditor final:public juce::AudioProcessorEditor,private juce::T
 public:
     explicit BenderNativeEditor(BenderProcessor& p):AudioProcessorEditor(p),p_(p),vm_(p.core()),art_(bender_ui::artwork()){
         using namespace bender_ui;for(auto* b:std::initializer_list<SpriteButton*>{&previous_,&preset_,&next_,&power_,&ab_,&settings_,&link_,&flatten_,&note_,&expand_,&tabs_[0],&tabs_[1],&tabs_[2],&tabs_[3],&lfo_,&seq_,&wave_,&sync_,&dest_,&tempo_,&bipolar_})addAndMakeVisible(*b);
-        addAndMakeVisible(close_);close_.setName("Close editor");close_.setTitle("Close FLUX editor");close_.setComponentID("flux.close");close_.setArtwork(art_.close[0],art_.close[1],art_.close[2]);
+        addAndMakeVisible(close_);close_.setName("Close editor");close_.setTitle("Close FLUX editor");close_.setComponentID("flux.close");close_.setArtwork(art_.close[0],art_.close[1],art_.close[2]);close_.useHardwareFocusTone(true);
         close_.onClick=[this]{juce::PopupMenu::dismissAllActiveMenus();if(auto* w=findParentComponentOfClass<juce::DocumentWindow>())w->closeButtonPressed();};
         for(unsigned i=0;i<4;++i){auto& d=voice_[i];addAndMakeVisible(d);d.use(art_.neutral_cobalt_cap);d.setName(i==0?"Pitch":i==1?"Formant":i==2?"Fine cents":"Mix");d.setRange(i<2?-12:i==2?-100:0,i<2?12:i==2?100:1,i==2?1:.01);d.onValueChange=[this,i]{if(updating_||(readPower_&&readPower_()<0))return;if(i==2)vm_.fine(float(voice_[i].getValue()));else vm_.setVoice(i==3?2:i,float(voice_[i].getValue()));repaint();};}
         voice_[2].onDragStart=[this]{vm_.beginFine();};voice_[2].onDragEnd=[this]{vm_.endFine();refresh();};
