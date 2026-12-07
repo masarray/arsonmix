@@ -1,0 +1,106 @@
+name: Windows Dynamic EQ WebView FIELD
+run-name: "ArSonMix DYNAMIC EQ V4.2 OPERATOR FIELD ${{ github.sha }}"
+on:
+  push:
+    branches: [qualification/dynamic-eq-webview-field]
+permissions:
+  contents: read
+concurrency:
+  group: windows-dynamic-eq-webview-field
+  cancel-in-progress: true
+jobs:
+  portable:
+    if: github.repository == 'masarray/arsonmix' && github.actor == 'masarray' && github.ref == 'refs/heads/qualification/dynamic-eq-webview-field' && contains(github.event.head_commit.message, '[dynamic-eq-webview-field]')
+    runs-on: windows-2022
+    timeout-minutes: 40
+    env:
+      FIELD_PREVIEW: 'true'
+      PRODUCT_SOURCE_SHA: 'd569aa872c88a5450cd80b1d2b58da8cacde0930'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 8
+          persist-credentials: false
+      - name: Verify exact product tree and qualified fast source scope
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          if ((git rev-parse HEAD).Trim() -cne $env:GITHUB_SHA) { throw 'DEQ_FIELD_HEAD_MISMATCH' }
+          git merge-base --is-ancestor $env:PRODUCT_SOURCE_SHA HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'DEQ_FIELD_PRODUCT_ANCESTRY' }
+          $delta=@(git diff --name-only $env:PRODUCT_SOURCE_SHA HEAD)
+          if ($LASTEXITCODE -ne 0 -or $delta.Count -ne 1 -or $delta[0] -cne '.github/workflows/windows-dynamic-eq-webview-field.yml') { throw 'DEQ_FIELD_PRODUCT_TREE_MISMATCH' }
+          node scripts/check_console_puzzle.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node --test tests/approved_native_m2_contract.test.cjs tests/live_graph_contract_test.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Host "DEQ_PRODUCT_EXACT=$env:PRODUCT_SOURCE_SHA priorFastRun=47765259789"
+      - name: Checkout pinned JUCE
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: juce-framework/JUCE
+          ref: 91ad83ae34a81e0833b1a2b0866f54846370ae53
+          path: third_party/JUCE
+          persist-credentials: false
+      - name: Install pinned WebView SDK
+        shell: pwsh
+        run: nuget install Microsoft.Web.WebView2 -Version 1.0.3485.44 -OutputDirectory .deps -NonInteractive
+      - name: Configure canonical private FIELD plus targeted native DEQ
+        shell: pwsh
+        run: |
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DBUILD_TESTING=OFF -DARMIX_IMMERSIB_RELEASE_CANDIDATE=ON -DARMIX_SONKU_APPROVED_P99_MAIN=ON -DARMIX_NATIVE_DYNAMIC_EQ_CANDIDATE=ON -DARMIX_DYNAMIC_EQ_FIELD_TEST=ON "-DJUCE_ROOT=$env:GITHUB_WORKSPACE/third_party/JUCE" "-DJUCE_WEBVIEW2_PACKAGE_LOCATION=$env:GITHUB_WORKSPACE/.deps"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/check_approved_native_gui_release.mjs --source-only --bundle build/approved_gui
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Compile only native DEQ smoke and run interaction PCM snapshot fixture
+        shell: pwsh
+        run: |
+          cmake --build build --config Release --target ARMixDynamicEqNativeTests --parallel 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ctest --test-dir build -C Release -R '^DynamicEqNativeEditorInteractionStateAndPCM$' --no-tests=error --output-on-failure
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($file in @('band-active.png','band-active-125.png','band-bypassed.png','dynamics-details.png','analyzer-off.png','v41-selection-reveal-start.png','v41-selection-reveal-end.png','v41-rotary-hover.png','v41-rotary-drag.png','v41-rotary-reset.png','v42-high-band-readout.png','v42-global-bypass.png','v42-preset-open.png')) {
+            if (!(Test-Path -LiteralPath "build/dynamic-eq-evidence/$file" -PathType Leaf)) { throw "DEQ_NATIVE_SCREENSHOT_MISSING:$file" }
+          }
+      - name: Upload actual native screenshots
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: DynamicEQ-V42-Native-Visual-${{ github.sha }}
+          path: build/dynamic-eq-evidence/
+          if-no-files-found: ignore
+          retention-days: 14
+          compression-level: 0
+      - name: Build only portable Windows application
+        shell: pwsh
+        run: |
+          cmake --build build --config Release --target ARMixConsole --parallel 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Package exact native FIELD and verify source, PE and FX
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          & ./scripts/package_native_windows.ps1 -BuildDir build -OutputDir dist
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/factoryfx_release_bundle.py stage --lock config/factoryfx-approved-releases.json --output dist --best-effort
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $p='dist/BUILD_PROVENANCE.json'
+          $manifest=Get-Content -LiteralPath $p -Raw -Encoding UTF8 | ConvertFrom-Json
+          if ($manifest.sourceCommit -cne $env:GITHUB_SHA) { throw 'DEQ_FIELD_MANIFEST_MISMATCH' }
+          $manifest.fatStatus='FIELD_PREVIEW_FULL_CTEST_NOT_RUN'
+          $manifest | Add-Member -NotePropertyName productSourceCommit -NotePropertyValue $env:PRODUCT_SOURCE_SHA -Force
+          $manifest | Add-Member -NotePropertyName dynamicEqNativeSmoke -NotePropertyValue 'TARGETED_JUCE_INTERACTION_STATE_PCM_PASS' -Force
+          $manifest | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $p -Encoding utf8
+          python scripts/verify_windows_spatial_fx_packaging.py --build-dir build --exe "dist/$($manifest.executable)"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & ./scripts/verify_native_windows_artifact.ps1 -OutputDir dist
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Upload verified portable
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ArSonMix-DynamicEQ-V42-Runtime-Portable-${{ github.sha }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
