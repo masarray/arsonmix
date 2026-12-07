@@ -59,6 +59,9 @@
 #if defined(ARMIX_NATIVE_TITANIUM_COMP)
 #include "NativeTitaniumCompressorEditor.h"
 #endif
+#if defined(ARMIX_NATIVE_TITANIUM_EQ)
+#include "NativeTitaniumEqEditor.h"
+#endif
 #include "StudioBackup.h"
 #include "NativeLiveShowCapture.h"
 #include "NativeDryShowRecall.h"
@@ -417,6 +420,9 @@ public:
 #endif
 #if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
             ||dynamic_cast<armix::builtin_fx::RappSonNativeEditor*>(editor)!=nullptr
+#endif
+#if defined(ARMIX_NATIVE_TITANIUM_EQ)
+            ||dynamic_cast<armix::builtin_fx::NativeTitaniumEqEditor*>(editor)!=nullptr
 #endif
             ;
         const bool vendor=dynamic_cast<juce::AudioPluginInstance*>(editor->getAudioProcessor())!=nullptr;
@@ -3870,6 +3876,135 @@ private:
     }
 #endif
 
+#if defined(ARMIX_NATIVE_TITANIUM_EQ)
+    using TitaniumEq=armix::builtin_fx::NativeTitaniumEqEditor;
+    using EqProcessor=armix::builtin_fx::ChannelEqProcessor;
+    using EqBand=armix::builtin_fx::Band;
+    std::uint64_t titaniumEqSequence_=0;
+    static juce::var titaniumEqBand(const EqBand& b){
+        auto o=std::make_unique<juce::DynamicObject>();
+        o->setProperty("enabled",b.enabled);o->setProperty("frequencyHz",b.frequencyHz);
+        o->setProperty("gainDb",b.gainDb);o->setProperty("q",b.q);o->setProperty("slope",int(b.slope));
+        return juce::var(o.release());
+    }
+    void bindTitaniumEqPresets(TitaniumEq::Host& h,std::function<EqProcessor*()> get,
+        std::function<bool(const TitaniumEq::Bands&)> apply){
+        constexpr auto catalog=EqProcessor::catalogIdentity;
+        h.list=[this,get,catalog]{
+            std::vector<TitaniumEq::Preset> out;
+            if(get())for(const auto& p:builtinFxUserPresets_.enumerate(catalog))out.push_back({p.id,p.name});
+            return out;
+        };
+        h.save=[this,get,catalog](const juce::String& name){
+            auto* p=get();if(!p||!p->stateSnapshotQuiescent())return false;
+            armix::storage::BuiltInFxUserPreset entry;
+            entry.catalogId=catalog;entry.category="My Presets";entry.name=name;
+            entry.settings=armix::storage::BuiltInFxAcceptedSnapshot::acceptedSettings(p,catalog);
+            const auto error=builtinFxUserPresets_.saveNew(entry);
+            if(error.isNotEmpty())emitNotice("EQ preset not saved: "+error,true);
+            return error.isEmpty();
+        };
+        h.recall=[this,get,apply=std::move(apply),catalog](const juce::String& id){
+            auto* p=get();if(!p||!p->stateSnapshotQuiescent())return false;
+            armix::storage::BuiltInFxUserPreset entry;
+            const auto error=builtinFxUserPresets_.read(catalog,id,entry);
+            if(error.isNotEmpty()){emitNotice("EQ preset not loaded: "+error,true);return false;}
+            const auto bands=entry.settings.getProperty("bands",{});
+            const auto* rows=bands.getArray();
+            if(!rows||rows->size()!=int(armix::builtin_fx::ChannelEq::bandCount))return false;
+            TitaniumEq::Bands loaded{};
+            for(std::size_t i=0;i<loaded.size();++i){
+                const auto& x=(*rows)[int(i)];
+                loaded[i]={bool(x.getProperty("enabled",false)),float(x.getProperty("frequencyHz",0)),
+                    float(x.getProperty("gainDb",0)),float(x.getProperty("q",0)),
+                    int(x.getProperty("slope",12))==24?armix::builtin_fx::Slope::db24:armix::builtin_fx::Slope::db12};
+            }
+            if(!apply(loaded)){emitNotice("EQ preset not applied: changed insert, busy control, or incompatible sample rate",true);return false;}
+            return true;
+        };
+    }
+    void bindTitaniumEqLive(TitaniumEq& editor,armix::mixer::LiveChannelFxGraph::InstanceLease held,
+        std::uint64_t channel,std::size_t slot,juce::String token){
+        const auto id=armix::mixer::ChannelId{channel};
+        const auto power=[this,held,id,slot,token]{return engine_.retainedNativeFxPower(held,id,slot,token);};
+        const auto get=[held,power]() -> EqProcessor* {
+            return power().valid?dynamic_cast<EqProcessor*>(held->processor.get()):nullptr;
+        };
+        const auto canEdit=[this]{
+            return !sessionLifecycleShuttingDown_&&!nativeShowBusy_&&!studioBackupBusy_&&!deviceApply_.busy()&&
+                !engine_.independentClockActive()&&!engine_.isGraphSwitchPending()&&
+                engine_.diagnosticRoute()==armix::diagnostics::Route::normal;
+        };
+        TitaniumEq::Host h;
+        h.read=[this,get,power,canEdit]() -> std::optional<TitaniumEq::State>{
+            auto* p=get();if(!p)return {};
+            const auto b=power();if(!b.valid)return {};
+            const bool edit=canEdit();
+            return TitaniumEq::State{p->acceptedBands(),p->acceptedSampleRate(),edit,
+                static_cast<bool>(pendingNativeEq_.owner)||!p->stateSnapshotQuiescent(),edit,b.slotBypassed,
+                armix::ui::builtInFxBypass(b.valid,b.slotBypassed,b.rackBypassed,b.globalBypassed)};
+        };
+        h.edit=[this,get,canEdit,held,channel,slot,token](std::size_t i,const EqBand& band){
+            auto* p=get();if(!p||!canEdit()||pendingNativeEq_.owner||!p->stateSnapshotQuiescent())return false;
+            const auto s=approvedNativeSnapshot();
+            const auto epoch=s.getProperty("device",{}).getProperty("epoch",{}),rev=s.getProperty("graph",{}).getProperty("revision",{});
+            const auto request="eq-"+juce::String(std::to_string(++titaniumEqSequence_));
+            auto q=std::make_unique<juce::DynamicObject>();
+            q->setProperty("action","nativeEqSetBand");q->setProperty("requestId",request);
+            q->setProperty("channelId",juce::String(std::to_string(channel)));q->setProperty("slot",int(slot));
+            q->setProperty("deviceEpoch",epoch);q->setProperty("graphRevision",rev);q->setProperty("instanceId",token);
+            q->setProperty("bandIndex",int(i));q->setProperty("band",titaniumEqBand(band));
+            onAction(juce::var(q.release()));
+            return pendingNativeEq_.owner==held&&pendingNativeEq_.request==request;
+        };
+        h.power=[this,held,id,slot,token,canEdit](bool bypass){
+            if(!canEdit()||!engine_.bypassRetainedNativeFx(held,id,slot,token,bypass))return false;
+            emitApprovedNativeSnapshot();return true;
+        };
+        bindTitaniumEqPresets(h,get,[this,get,canEdit,held,id,channel,slot,token](const auto& bands){
+            auto* p=get();if(!p||!canEdit()||pendingNativeEq_.owner||!p->stateSnapshotQuiescent())return false;
+            const auto state=approvedNativeSnapshot();
+            const auto epoch=state.getProperty("device",{}).getProperty("epoch",{}),rev=state.getProperty("graph",{}).getProperty("revision",{});
+            std::uint64_t e=0,r=0;
+            if(!armix::console::approvedNativeId(epoch,e)||!armix::console::approvedNativeId(rev,r)||
+               engine_.leaseNativeVst3Editor(e,r,id,slot,token)!=held)return false;
+            const auto n=++titaniumEqSequence_;
+            if(!p->queuePresetBank(bands,n))return false;
+            pendingNativeEq_.owner=held;
+            pendingNativeEq_.request="eq-"+juce::String(std::to_string(n));
+            pendingNativeEq_.channelId=juce::String(std::to_string(channel));
+            pendingNativeEq_.deviceEpoch=epoch.toString();pendingNativeEq_.revision=rev.toString();
+            pendingNativeEq_.instanceId=token;pendingNativeEq_.slot=int(slot);
+            pendingNativeEq_.started=juce::Time::getMillisecondCounter();
+            return true;
+        });
+        editor.bindHost(std::move(h));
+    }
+    void bindTitaniumEqOffline(TitaniumEq& editor,juce::AudioProcessor* owner){
+        const auto get=[this,owner]() -> EqProcessor* {
+            if(!logicalVendorEditor_||logicalVendorEditor_->processor.get()!=owner||
+               mixerSessionWorker_.busy()||logicalMixer_.readOnly()||studioBackupBusy_||nativeShowBusy_||
+               !logicalVendorSourceCurrent(*logicalVendorEditor_))return nullptr;
+            return dynamic_cast<EqProcessor*>(owner);
+        };
+        TitaniumEq::Host h;
+        h.read=[this,get]() -> std::optional<TitaniumEq::State>{
+            auto* p=get();if(!p)return {};
+            const bool bypass=logicalVendorEditor_->insert.bypass;
+            return TitaniumEq::State{p->acceptedBands(),p->acceptedSampleRate(),true,false,false,bypass,
+                armix::ui::builtInFxBypass(true,bypass,false,false)};
+        };
+        h.edit=[get](std::size_t i,const EqBand& b){
+            auto* p=get();if(!p||i>=armix::builtin_fx::ChannelEq::bandCount)return false;
+            auto bank=p->acceptedBands();bank[i]=b;return p->applyUnpublishedBank(bank);
+        };
+        bindTitaniumEqPresets(h,get,[get](const auto& bands){
+            auto* p=get();return p&&p->applyUnpublishedBank(bands);
+        });
+        editor.bindHost(std::move(h));
+    }
+#endif
+
     bool useNativeFxFaceSizing() const {
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
         return nativeMixerHost_&&nativeMixerHost_->nativeActive();
@@ -3947,6 +4082,9 @@ private:
                     const juce::Component::SafePointer<TitaniumComp> preparedComp(
                         dynamic_cast<TitaniumComp*>(editor.get()));
 #endif
+#if defined(ARMIX_NATIVE_TITANIUM_EQ)
+                    const juce::Component::SafePointer<TitaniumEq> preparedEq(dynamic_cast<TitaniumEq*>(editor.get()));
+#endif
                     prepared.window=std::make_unique<PluginEditorWindow>(
                         prepared.processor->getName(),std::move(editor),*this,useNativeFxFaceSizing());
                     if(static_cast<bool>(request.getProperty("recenter",false)))
@@ -3958,6 +4096,10 @@ private:
 #if defined(ARMIX_NATIVE_TITANIUM_COMP)
                     if(auto* comp=preparedComp.getComponent())
                         bindTitaniumCompOffline(*comp,logicalVendorEditor_->processor.get());
+#endif
+#if defined(ARMIX_NATIVE_TITANIUM_EQ)
+                    if(auto* eq=preparedEq.getComponent())
+                        bindTitaniumEqOffline(*eq,logicalVendorEditor_->processor.get());
 #endif
                     if(auto* harmony=preparedHarmonyV2.getComponent()){
                         auto* identity=logicalVendorEditor_->processor.get();
@@ -8955,7 +9097,7 @@ private:
         auto* processor=dynamic_cast<armix::builtin_fx::ChannelEqProcessor*>(
             pendingNativeEq_.owner->processor.get());
         if(!processor){pendingNativeEq_={};return;}
-        armix::builtin_fx::ChannelEqProcessor::Completion completion;
+        armix::builtin_fx::ChannelEqProcessor::Completion completion{};
         if(!processor->pollCompletion(completion)){
             if(juce::Time::getMillisecondCounter()-pendingNativeEq_.started<3000u)
                 return;
@@ -16167,6 +16309,10 @@ private:
                             if(!keepOtherVendorWindow)closePluginEditor();
                         if(auto ownedEditor=armix::ui::createHostedAudioEditor(*owner->processor)) {
                             auto* editor=ownedEditor.get();
+#if defined(ARMIX_NATIVE_TITANIUM_EQ)
+                            if(auto* eq=dynamic_cast<TitaniumEq*>(editor);eq&&nativeTarget)
+                                bindTitaniumEqLive(*eq,owner,nativeChannel,static_cast<std::size_t>(slot),token);
+#endif
 #if defined(ARMIX_NATIVE_TITANIUM_COMP)
                             if(auto* comp=dynamic_cast<TitaniumComp*>(editor);comp&&nativeTarget)
                                 bindTitaniumCompLive(*comp,owner,nativeChannel,static_cast<std::size_t>(slot),token);

@@ -27,6 +27,7 @@ public:
         std::uint8_t bandIndex=0;
         Band band{};
         bool applied=false;
+        std::array<Band,ChannelEq::bandCount> bank{};
     };
 
     ChannelEqProcessor()
@@ -49,8 +50,13 @@ public:
     void setCurrentProgram(int) override {}
     const juce::String getProgramName(int) override {return "Current";}
     void changeProgramName(int,const juce::String&) override {}
+#if defined(ARMIX_NATIVE_TITANIUM_EQ)
+    bool hasEditor() const override {return true;}
+    juce::AudioProcessorEditor* createEditor() override;
+#else
     bool hasEditor() const override {return false;} // existing WebView2 modeless editor
     juce::AudioProcessorEditor* createEditor() override {return nullptr;}
+#endif
     bool isBusesLayoutSupported(const BusesLayout& layout) const override {
         return layout.getMainInputChannelSet()==juce::AudioChannelSet::stereo()
             &&layout.getMainOutputChannelSet()==juce::AudioChannelSet::stereo();
@@ -71,7 +77,7 @@ public:
     bool supportsExactIdle() const noexcept override {return true;}
     bool tryExactIdle(const float* l,const float* r,int n) noexcept override {
         return ready_ && l && r && n>0 && queued_.empty() &&
-            eq_.tryExactIdle(l,r,static_cast<std::size_t>(n));
+            bankQueue_.empty()&&eq_.tryExactIdle(l,r,static_cast<std::size_t>(n));
     }
     void processBlock(juce::AudioBuffer<float>& pcm,juce::MidiBuffer&) override {
         juce::ScopedNoDenormals noDenormals;
@@ -86,7 +92,18 @@ public:
     // this also when fully bypassed; there is no second callback or worker.
     void consumeRealtimeEdits() noexcept override {
         Edit next;
-        if(!ready_||!completion_.canPush()||!queued_.pop(next))return;
+        if(!ready_||!completion_.canPush())return;
+        if(!bankQueue_.empty()){
+            BankEdit bank;
+            if(!bankQueue_.pop(bank))return;
+            Completion receipt;
+            receipt.requestId=bank.requestId;
+            receipt.bandIndex=static_cast<std::uint8_t>(ChannelEq::bandCount);
+            receipt.applied=eq_.applyPreparedBank(bank.edits);
+            if(receipt.applied)for(std::size_t i=0;i<receipt.bank.size();++i)receipt.bank[i]=bank.edits[i].band;
+            (void)completion_.push(receipt);return;
+        }
+        if(!queued_.pop(next))return;
         const bool ok=(!next.fence||next.fence->load(std::memory_order_acquire)==next.generation)&&eq_.applyPreparedBand(next.prepared);
         completion_.push({next.requestId,
             static_cast<std::uint8_t>(next.prepared.index),next.prepared.band,ok});
@@ -95,12 +112,19 @@ public:
     // Control-thread only. Compiles coefficients off realtime, then publishes
     // one bounded block-boundary command. Queued is NOT DSP-applied.
     bool queueBand(std::size_t index,const Band& band,std::uint64_t id) noexcept {
-        if(midiPending())return false;
+        if(midiPending()||!bankQueue_.empty())return false;
         return submitBand(index,band,id,nullptr,0);
+    }
+    bool queuePresetBank(const std::array<Band,ChannelEq::bandCount>& values,std::uint64_t id) noexcept {
+        if(!ready_||!id||midiPending()||!stateSnapshotQuiescent())return false;
+        BankEdit b;b.requestId=id;
+        for(std::size_t i=0;i<values.size();++i)
+            if(!ChannelEq::prepareBandEdit(i,values[i],rate_,b.edits[i]))return false;
+        return trackControlEdit(bankQueue_.push(b));
     }
 private:
     bool submitBand(std::size_t index,const Band& band,std::uint64_t id,const std::atomic<uint64_t>* fence,uint64_t generation) noexcept {
-        if(!ready_||!id||index>=ChannelEq::bandCount)return false;
+        if(!ready_||!id||index>=ChannelEq::bandCount||!bankQueue_.empty())return false;
         Edit e;e.requestId=id;e.fence=fence;e.generation=generation;
         if(!ChannelEq::prepareBandEdit(index,band,rate_,e.prepared))
             return false;
@@ -111,8 +135,10 @@ private:
 public:
     bool pollCompletion(Completion& result) noexcept {
         if(!completion_.pop(result))return false;
-        if(result.applied&&result.bandIndex<accepted_.size())
-            accepted_[result.bandIndex]=result.band;
+        if(result.applied){
+            if(result.bandIndex<accepted_.size())accepted_[result.bandIndex]=result.band;
+            else if(result.bandIndex==accepted_.size())accepted_=result.bank;
+        }
         (void)settleControlEdit(true);
         if(settleMidiScalar(result.requestId,result.applied))return false;
         return true;
@@ -198,7 +224,7 @@ public:
     bool stateSnapshotQuiescent() const noexcept override {
         // CONTROL only; accepted_ is updated solely when the receipt is
         // consumed. A popped, not-yet-acknowledged edit is still pending.
-        return controlEditsSettled()&&queued_.empty()&&completion_.empty();
+        return controlEditsSettled()&&queued_.empty()&&bankQueue_.empty()&&completion_.empty();
     }
 
     // The native Show's vendor-state lease already serializes state on the
@@ -241,7 +267,10 @@ public:
             if(slope!=12&&slope!=24)return false;
             b.slope=slope==24?Slope::db24:Slope::db12;
         }
-        if(!input.isExhausted())return false;
+        return input.isExhausted()&&applyUnpublishedBank(next);
+    }
+    bool applyUnpublishedBank(std::array<Band,ChannelEq::bandCount> next) {
+        if(published_||!stateSnapshotQuiescent())return false;
         const double validationRate=ready_?rate_:48000.;
         const float maxHz=static_cast<float>(
             std::min(20000.0,validationRate*0.45));
@@ -272,6 +301,8 @@ public:
     }
 
 private:
+    struct BankEdit{std::uint64_t requestId=0;std::array<ChannelEq::PreparedBandEdit,ChannelEq::bandCount> edits{};};
+    EqSpsc<BankEdit,2> bankQueue_{};
     struct Edit {std::uint64_t requestId=0;ChannelEq::PreparedBandEdit prepared{};const std::atomic<uint64_t>* fence=nullptr;uint64_t generation=0;};
     ChannelEq eq_{};
     EqSpsc<Edit,32> queued_{};

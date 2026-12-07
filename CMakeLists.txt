@@ -579,6 +579,14 @@ if(ARMIX_NATIVE_MIXER_PILOT)
       assets/fx/titanium-compressor/compressor_brushed.jpg
       assets/fx/titanium-compressor/compressor_power.svg)
     target_link_libraries(ARMixConsole PRIVATE ARMixTitaniumCompArtwork)
+    target_compile_definitions(ARMixConsole PRIVATE ARMIX_NATIVE_TITANIUM_EQ=1)
+    target_sources(ARMixConsole PRIVATE src/NativeTitaniumEqEditor.cpp)
+    juce_add_binary_data(ARMixTitaniumEqArtwork HEADER_NAME NativeTitaniumEqAssets.h
+      NAMESPACE NativeTitaniumEqAssets SOURCES
+      assets/fx/titanium-eq/eq_knob.png
+      assets/fx/titanium-eq/eq_brushed.jpg
+      assets/fx/titanium-eq/eq_power.svg)
+    target_link_libraries(ARMixConsole PRIVATE ARMixTitaniumEqArtwork)
   endif()
 endif()
 # Only the production GUI embeds the owner's complete grouped EQ31 SVG; isolated native
@@ -858,6 +866,20 @@ if(ARMIX_TITANIUM_COMP_TEST)
   target_link_libraries(ARMixTitaniumCompressorProbe PRIVATE ARMixTitaniumCompArtwork NativeMixerArtwork
     juce::juce_gui_basics juce::juce_audio_processors)
   add_test(NAME TitaniumCompressorNativeFactoryAndAcceptedState COMMAND ARMixTitaniumCompressorProbe)
+endif()
+option(ARMIX_TITANIUM_EQ_TEST "Build the standalone native Titanium EQ factory and PCM-bank probe" OFF)
+if(ARMIX_TITANIUM_EQ_TEST)
+  if(NOT ARMIX_NATIVE_MIXER_PRIMARY)
+    message(FATAL_ERROR "Titanium EQ probe requires the native primary profile")
+  endif()
+  enable_testing()
+  add_executable(ARMixTitaniumEqProbe tests/native_titanium_eq_probe.cpp
+    src/NativeTitaniumEqEditor.cpp)
+  target_compile_features(ARMixTitaniumEqProbe PRIVATE cxx_std_20)
+  target_compile_definitions(ARMixTitaniumEqProbe PRIVATE ARMIX_NATIVE_TITANIUM_EQ=1 JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+  target_link_libraries(ARMixTitaniumEqProbe PRIVATE ARMixTitaniumEqArtwork NativeMixerArtwork
+    juce::juce_gui_basics juce::juce_audio_processors)
+  add_test(NAME TitaniumEqNativeFactoryAndAtomicBank COMMAND ARMixTitaniumEqProbe)
 endif()
 # Owner audition only: the existing official FIELD lane exports ENV and
 # explicitly configures BUILD_TESTING=OFF. A recycled cache may not leak
