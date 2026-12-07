@@ -32,7 +32,7 @@ public:
             .withOutput("Output",juce::AudioChannelSet::stereo(),true)) {
         setLatencySamples(VocalThrow::addedLatencySamples);
     }
-    const juce::String getName() const override {return "Vocal Delay";}
+    const juce::String getName() const override {return "Vocal Throw";}
     bool acceptsMidi() const override{return false;}
     bool producesMidi() const override{return false;}
     bool isMidiEffect() const override{return false;}

@@ -536,6 +536,17 @@ if(ARMIX_SONKU_NATIVE_GUI_PILOT)
       "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/photo-v6/compact_disabled.png")
 endif()
 juce_add_binary_data(ARMixAssets SOURCES
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/vocal-throw-afterglow/vt6-chassis.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/vocal-throw-afterglow/vt6-close.svg"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/vocal-throw-afterglow/vt6-engraved-title.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/vocal-throw-afterglow/vt6-lcd-glass.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/vocal-throw-afterglow/vt6-mix-rotor.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/vocal-throw-afterglow/vt6-series-label.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/vocal-throw-afterglow/vt6-throw-chrome.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/vocal-throw-afterglow/vt6-throw-lettering-lit.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/vocal-throw-afterglow/vt6-throw-lettering.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/vocal-throw-afterglow/vt6-throw-plunger.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/vocal-throw-afterglow/vt6-throw-ring-lit.png"
     ${ARMIX_SONKU_NATIVE_ARTWORK}
     "${ARMIX_APPROVED_GUI_DIR}/index.html"
     "${ARMIX_APPROVED_GUI_DIR}/fx-window.html"

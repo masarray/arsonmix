@@ -2347,7 +2347,7 @@
       vendor:"ArSonMix",category:"Guitar",format:"Native",source:"builtin"}),
     Object.freeze({id:"armix.builtin.vocal-delay.v2",name:"Vocal Delay",
       vendor:"ArSonMix",category:"Utility",format:"Native",source:"builtin"}),
-    Object.freeze({id:"armix.builtin.vocal-throw.v1",name:"Vocal Delay",
+    Object.freeze({id:"armix.builtin.vocal-throw.v1",name:"Vocal Throw",
       vendor:"ArSonMix",category:"Utility",format:"Native",source:"builtin",showInPicker:false}),
     Object.freeze({id:"armix.builtin.8d-sonku.v1",name:"8D-SonKu",
       vendor:"ArSonMix",category:"Spatial",format:"Native",source:"builtin",showInPicker:false})

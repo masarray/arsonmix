@@ -29,6 +29,7 @@
 #include "ArSonWindowPlacement.h"
 #include "MixerZoomPolicy.h"
 #include "NativeOwnedFloatingWindow.h"
+#include "VocalThrowAfterglowWindow.h"
 #include "NativeFxFaceplateWindow.h"
 #include "VstOrbitController.h"
 #include "VstOrbitState.h"
@@ -1871,6 +1872,10 @@ private:
         return juce::SystemStats::getEnvironmentVariable("ARSONMIX_SONKU_NATIVE_GUI","1")!="0";
     }
 #endif
+    std::uint64_t afterglowRequestSequence_=0,afterglowEpoch_=0;
+    juce::String afterglowOfflineToken_;
+    armix::mixer::LiveChannelFxGraph::InstanceLease afterglowOwner_;
+    std::unique_ptr<armix::ui::VocalThrowAfterglowWindow> afterglowWindow_;
     struct PendingNativeThrow {
         armix::mixer::LiveChannelFxGraph::InstanceLease owner;
         juce::String request,channelId,deviceEpoch,revision,instanceId;
@@ -2570,7 +2575,15 @@ private:
         immersibEditorEpoch_=0;
 #endif
     }
+    void closeAfterglow() noexcept {
+        afterglowWindow_.reset(); // destroy peer before releasing the DSP lease
+        afterglowOwner_.reset();
+        afterglowEpoch_=0;
+        afterglowOfflineToken_.clear();
+    }
     void retireStaleRoutedEditors() {
+        if(afterglowOwner_&&!engine_.retainsRoutedFxEditor(afterglowEpoch_,afterglowOwner_))
+            closeAfterglow();
         // Guard borrowed VST parameter pointers when a native graph edit,
         // device epoch change or Show recall retires the instance.
         if(nativeOrbitLease_ && orbit_.active() &&
@@ -2592,6 +2605,7 @@ private:
 #endif
     }
     void closeAllPluginEditors() noexcept {
+        closeAfterglow();
 #if defined(ARMIX_NATIVE_LIMITER_CANDIDATE)
         closeLimiterWeb(true);
 #endif
@@ -2676,7 +2690,6 @@ private:
             "armix.builtin.auto-ducker.v1",
             "armix.builtin.graphic-eq31.v1",
             "armix.builtin.arson-harmony.v1",
-            "armix.builtin.vocal-throw.v1",
             "armix.builtin.8d-sonku.v1"
         };
         const auto current=approvedNativeSnapshot();
@@ -3468,11 +3481,151 @@ private:
             });
     }
 
+    using Afterglow = armix::ui::VocalThrowAfterglowWindow;
+    using ThrowProcessor = armix::builtin_fx::VocalThrowProcessor;
+    using ThrowLease = armix::mixer::LiveChannelFxGraph::InstanceLease;
+
+    bool afterglowControlAvailable() const noexcept {
+        return !deviceApply_.busy()&&!nativeShowBusy_&&!studioBackupBusy_&&
+               !engine_.independentClockActive()&&!engine_.isGraphSwitchPending();
+    }
+    std::uint64_t nextAfterglowRequest() noexcept {
+        // Separate native sequence namespace, still valid under the canonical
+        // 19-digit wire ACK parser and below the signed 64-bit limit.
+        return 6000000000000000000ull+(++afterglowRequestSequence_);
+    }
+    bool presentLiveAfterglow(const ThrowLease& held,std::uint64_t epoch,
+                              std::uint64_t channel,int lane,int slot,
+                              juce::String token,bool recenter) {
+        if(afterglowWindow_&&afterglowOwner_==held&&afterglowEpoch_==epoch)
+            return afterglowWindow_->present(recenter);
+        const auto power=[this,held,epoch,channel,lane,slot,token] {
+            if(!engine_.retainsRoutedFxEditor(epoch,held))return LiveAudioEngine::RetainedFxPowerState{};
+            return channel?engine_.retainedNativeFxPower(held,{channel},std::size_t(slot),token):
+                engine_.retainedRoutedFxPower(held,lane,slot,token);
+        };
+        const auto read=[this,held,power]() -> std::optional<Afterglow::Snapshot> {
+            auto* fx=dynamic_cast<ThrowProcessor*>(held->processor.get());
+            const auto gates=power();
+            if(!fx||!gates.valid)return {};
+            const bool allowed=afterglowControlAvailable();
+            return Afterglow::Snapshot{fx->acceptedSettings(),fx->observedTailActive(),
+                bool(pendingNativeThrow_.owner)||!fx->stateSnapshotQuiescent(),
+                allowed,allowed,gates.effectiveBypassed()};
+        };
+        const auto submit=[this,held,epoch,token,channel,power](std::optional<Afterglow::Settings> settings) {
+            const auto gates=power();
+            if(!gates.valid||(!settings&&gates.effectiveBypassed())||!afterglowControlAvailable()||
+               pendingNativeThrow_.owner)return false;
+            auto* fx=dynamic_cast<ThrowProcessor*>(held->processor.get());
+            if(!fx||!fx->stateSnapshotQuiescent())return false;
+            const auto snapshot=approvedNativeSnapshot();
+            const auto graph=snapshot.getProperty("graph",{});
+            const auto currentEpoch=snapshot.getProperty("device",{}).getProperty("epoch",{}).toString();
+            if(currentEpoch!=juce::String(std::to_string(epoch)))return false;
+            const auto id=nextAfterglowRequest();
+            if(!(settings?fx->queueSettings(*settings,id):fx->queueTrigger(id)))return false;
+            pendingNativeThrow_.owner=held;
+            pendingNativeThrow_.request="throw-"+juce::String(std::to_string(id));
+            pendingNativeThrow_.channelId=juce::String(std::to_string(channel));
+            pendingNativeThrow_.instanceId=token;
+            pendingNativeThrow_.revision=graph.getProperty("revision",{}).toString();
+            pendingNativeThrow_.deviceEpoch=currentEpoch;
+            pendingNativeThrow_.started=juce::Time::getMillisecondCounter();
+            pendingNativeThrow_.trigger=!settings;
+            return true;
+        };
+        const auto setPower=[this,held,channel,lane,slot,token,power](bool bypass) {
+            const auto gates=power();
+            if(!gates.valid||!afterglowControlAvailable()||
+               gates.globalBypassed||gates.rackBypassed)return false;
+            const bool result=channel?engine_.bypassRetainedNativeFx(held,{channel},std::size_t(slot),token,bypass):
+                engine_.bypassRetainedRoutedFx(held,lane,slot,token,bypass);
+            if(result)emitApprovedNativeSnapshot();
+            return result;
+        };
+        auto next=std::make_unique<Afterglow>(*this,read,submit,setPower);
+        if(!next->present(recenter))return false;
+        afterglowWindow_=std::move(next);afterglowOwner_=held;afterglowEpoch_=epoch;
+        return true;
+    }
+    bool presentLogicalAfterglow(const juce::var& request,std::uint64_t channel,std::size_t slot) {
+        struct State final {
+            std::unique_ptr<juce::AudioProcessor> fx;
+            armix::session::StoredInsert insert;
+            juce::String workspace,digest;
+            bool saving=false;
+            Afterglow::Settings accepted{};
+        };
+        static constexpr auto catalog=ThrowProcessor::catalogIdentity;
+        const auto target=request.getProperty("instanceId",{}).toString();
+        if(afterglowWindow_&&!afterglowOwner_&&afterglowOfflineToken_==target)
+            return afterglowWindow_->present(static_cast<bool>(request.getProperty("recenter",false)));
+        auto state=std::make_shared<State>();
+        state->fx=openLogicalBuiltinFx(request,state->insert,catalog);
+        const auto* fx=dynamic_cast<ThrowProcessor*>(state->fx.get());
+        if(!fx)return false;
+        state->workspace=logicalMixer_.workspace().workspaceToken();
+        state->digest=state->insert.sha256;
+        state->accepted=fx->acceptedSettings();
+        const auto current=[this,state,channel,slot] {
+            const auto& w=logicalMixer_.workspace();
+            const auto* row=w.document().roster.find({channel});
+            const auto* stored=w.storedFx({channel},slot);
+            return w.isLogicalOnly()&&w.workspaceToken()==state->workspace&&row&&
+                slot<row->insertCatalogIds.size()&&row->insertCatalogIds[slot]==catalog&&
+                (stored?stored->sha256:juce::String{})==state->digest;
+        };
+        const auto read=[this,state,current]() -> std::optional<Afterglow::Snapshot> {
+            if(!current())return {};
+            return Afterglow::Snapshot{state->accepted,false,false,false,
+                !state->saving&&!logicalMixer_.readOnly()&&!mixerSessionWorker_.busy()&&
+                afterglowControlAvailable(),false};
+        };
+        const auto submit=[this,state,current,channel,slot](std::optional<Afterglow::Settings> settings) {
+            if(!settings||!current()||state->saving||logicalMixer_.readOnly()||
+               mixerSessionWorker_.busy()||!afterglowControlAvailable())return false;
+            auto* fx=static_cast<ThrowProcessor*>(state->fx.get());
+            const auto id=nextAfterglowRequest();
+            if(!fx->queueSettings(*settings,id))return false;
+            fx->consumeRealtimeEdits();
+            ThrowProcessor::Completion item{};
+            if(!fx->pollCompletion(item)||item.requestId!=id||!item.applied)return false;
+            juce::MemoryBlock bytes;fx->getStateInformation(bytes);
+            const auto safe=juce::Component::SafePointer<ConsoleWindow>(this);
+            const auto originalToken=afterglowOfflineToken_;
+            state->saving=true;
+            if(logicalMixer_.saveFx(state->insert,std::move(bytes),[safe,state,channel,slot,settings,originalToken](juce::String error) {
+                state->saving=false;
+                if(!safe)return;
+                if(error.isNotEmpty()){safe->emitNotice("Vocal Throw settings not saved: "+error,true);return;}
+                const auto& w=safe->logicalMixer_.workspace();
+                if(w.workspaceToken()!=state->workspace)return;
+                if(const auto* saved=w.storedFx({channel},slot)) {
+                    state->insert=*saved;state->digest=saved->sha256;state->accepted=*settings;
+                    if(!safe->afterglowOwner_&&safe->afterglowOfflineToken_==originalToken)
+                        safe->afterglowOfflineToken_=w.fxToken({channel},slot);
+                }
+            }))return true;
+            state->saving=false;return false;
+        };
+        auto next=std::make_unique<Afterglow>(*this,read,submit,Afterglow::Power{});
+        if(!next->present(static_cast<bool>(request.getProperty("recenter",false))))return false;
+        afterglowWindow_=std::move(next);afterglowOwner_.reset();afterglowOfflineToken_=target;
+        return true;
+    }
+
     void openLogicalVendorEditor(const juce::var& request) {
         std::uint64_t channel=0;
         std::size_t slot=0;
         if(!logicalFxTarget(request,channel,slot)) {
             emitNotice("FX editor unavailable: the selected FX slot changed",true);
+            return;
+        }
+        if(const auto* row=logicalMixer_.workspace().document().roster.find({channel});
+           row&&slot<row->insertCatalogIds.size()&&row->insertCatalogIds[slot]==ThrowProcessor::catalogIdentity) {
+            if(!presentLogicalAfterglow(request,channel,slot))
+                emitNotice("Vocal Throw editor unavailable for this saved insert",true);
             return;
         }
         const auto requestedInstance=request.getProperty("instanceId",{}).toString();
@@ -15169,6 +15322,14 @@ private:
                     if(owner->processFaulted()){
                         emitRoutingFxEditorReceipt(args,false,false,
                             "FX ERROR: this insert is quarantined; remove or replace it");
+                        return;
+                    }
+                    if(dynamic_cast<ThrowProcessor*>(owner->processor.get())) {
+                        const bool recenter=static_cast<bool>(args.getProperty("recenter",false));
+                        opened=afterglowControlAvailable()&&presentLiveAfterglow(
+                            owner,retainedEpoch,nativeChannel,lane,slot,token,recenter);
+                        emitRoutingFxEditorReceipt(args,opened,!afterglowControlAvailable(),
+                            opened?juce::String{}:"Vocal Throw editor unavailable");
                         return;
                     }
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
