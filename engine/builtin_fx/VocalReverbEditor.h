@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
+#include "../../src/FxCaptionPower.h"
 #include "VocalReverbProcessor.h"
 #include "ReverbSisGraphiteSkin.h"
 #if defined(ARMIX_REVERB_INTER_EMBEDDED)
@@ -228,23 +229,17 @@ public:
                 g.setColour(juce::Colour(0xff9cdbe7));
                 g.drawRoundedRectangle(r.reduced(1.f),3.f,1.f);
             }
-        } else if(id=="armix.reverb.power"||id=="armix.reverb.close") {
-            // Match the authoritative /preview/ mixer-contextual-buttons.css
-            // .armix-builtin-fx-power / -close, not a Reverb-specific theme.
-            const auto r=rect.reduced(.6f);
+        } else if(id=="armix.reverb.power") {
+            using P=armix::ui::FxCaptionPower;
             const auto state=b.getProperties().getWithDefault("armixFxState","unknown").toString();
-            juce::uint32 top=0xff3a4751,bottom=0xff2b3941,border=0xff4b5d66;
-            if(id.endsWith("close")) {
-                top=down?0xffef3e50: hover?0xff633840:0xff3e5866;
-                bottom=down?0xffc52d40: hover?0xff48292f:0xff293e4b;
-                border=down?0xffee8b93: hover?0xffb27078:0xff607d8c;
-            } else if(state=="on") {
-                top=0xff335c51;bottom=0xff204539;border=0xff428969;
-            } else if(state=="off") {
-                top=0xff533b42;bottom=0xff3a3039;border=0xff83525a;
-            } else if(state=="rack-off") {
-                top=0xff544737;bottom=0xff41382d;border=0xff846948;
-            }
+            armix::ui::paintFxCaptionPower(g,rect,state=="on"?P::active:
+                state=="off"?P::bypassed:state=="rack-off"?P::inheritedBypass:P::unavailable,
+                b.isEnabled()&&hover,b.isEnabled()&&down,b.hasKeyboardFocus(false));
+        } else if(id=="armix.reverb.close") {
+            const auto r=rect.reduced(.6f);
+            const juce::uint32 top=down?0xffef3e50: hover?0xff633840:0xff3e5866;
+            const juce::uint32 bottom=down?0xffc52d40: hover?0xff48292f:0xff293e4b;
+            const juce::uint32 border=down?0xffee8b93: hover?0xffb27078:0xff607d8c;
             g.setGradientFill(juce::ColourGradient(juce::Colour(top),0.f,r.getY(),
                 juce::Colour(bottom),0.f,r.getBottom(),false));
             g.fillRoundedRectangle(r,4.f);
@@ -328,28 +323,7 @@ public:
                 .translated((b.getWidth()-22.f)*.5f,(b.getHeight()-22.f)*.5f));
             return;
         }
-        if(id=="armix.reverb.power") {
-            // IEC power ring, same 18px visual scale as native PEQ/Compressor
-            // web chrome; vector avoids font-dependent U+23FB rendering.
-            const auto state=b.getProperties().getWithDefault("armixFxState","unknown").toString();
-            const auto ink=juce::Colour(state=="on"?0xff76f0b9:
-                state=="off"?0xffe99b9f:state=="rack-off"?0xfff0c483:0xff8498a4);
-            const float cx=b.getWidth()*.5f,cy=b.getHeight()*.5f+1.f,radius=6.f;
-            juce::Path ring;
-            ring.addCentredArc(cx,cy,radius,radius,0.f,.63f,
-                juce::MathConstants<float>::twoPi-.63f,true);
-            juce::Path stem;
-            stem.startNewSubPath(cx,cy-9.f);stem.lineTo(cx,cy-1.f);
-            const auto stroke=juce::PathStrokeType(1.65f,
-                juce::PathStrokeType::curved,juce::PathStrokeType::rounded);
-            if(state=="on") {
-                g.setColour(ink.withAlpha(.18f));
-                g.strokePath(ring,juce::PathStrokeType(3.6f));
-                g.strokePath(stem,juce::PathStrokeType(3.6f));
-            }
-            g.setColour(ink);g.strokePath(ring,stroke);g.strokePath(stem,stroke);
-            return;
-        }
+        if(id=="armix.reverb.power")return; // shared vector is drawn with the face
         const bool tab=id.startsWith("armix.reverb.tab.");
         const auto bright=(tab&&b.getToggleState())||
                           (!tab&&(hover||down));
