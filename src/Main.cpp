@@ -397,7 +397,13 @@ public:
 #else
             false;
 #endif
-        if(reverbFaceplate||rappSonFaceplate||opticFaceplate||multibandFaceplate) {
+        const bool dynamicEqFaceplate=
+#if defined(ARMIX_NATIVE_DYNAMIC_EQ_CANDIDATE)
+            dynamic_cast<armix::builtin_fx::DynamicEqNativeEditor*>(editor)!=nullptr;
+#else
+            false;
+#endif
+        if(reverbFaceplate||rappSonFaceplate||opticFaceplate||multibandFaceplate||dynamicEqFaceplate) {
             setUsingNativeTitleBar(false);
             setTitleBarButtonsRequired(0,false);
             setTitleBarHeight(0);
@@ -15243,6 +15249,22 @@ private:
                                     const bool ok=nativeTarget?engine_.bypassRetainedNativeFx(held,armix::mixer::ChannelId{nativeChannel},std::size_t(slot),token,bypass):
                                         engine_.bypassRetainedRoutedFx(held,lane,slot,token,bypass);
                                     if(ok)emitApprovedNativeSnapshot();return ok;
+                                },readPower);
+                            }
+#endif
+#if defined(ARMIX_NATIVE_DYNAMIC_EQ_CANDIDATE)
+                            if(auto* deq=dynamic_cast<armix::builtin_fx::DynamicEqNativeEditor*>(editor)){
+                                auto held=owner;
+                                const auto readPower=[this,held,nativeTarget,nativeChannel,lane,slot,token] {
+                                    const auto p=nativeTarget?engine_.retainedNativeFxPower(held,armix::mixer::ChannelId{nativeChannel},std::size_t(slot),token):
+                                        engine_.retainedRoutedFxPower(held,lane,slot,token);
+                                    return !p.valid?-1:p.globalBypassed||p.rackBypassed?2:p.slotBypassed?1:0;
+                                };
+                                deq->bindHostPower([this,held,nativeTarget,nativeChannel,lane,slot,token](bool bypass){
+                                    const bool ok=nativeTarget?engine_.bypassRetainedNativeFx(held,armix::mixer::ChannelId{nativeChannel},std::size_t(slot),token,bypass):
+                                        engine_.bypassRetainedRoutedFx(held,lane,slot,token,bypass);
+                                    if(ok)emitApprovedNativeSnapshot();
+                                    return ok;
                                 },readPower);
                             }
 #endif
