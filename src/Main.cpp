@@ -415,6 +415,7 @@ public:
         auto* guitar=dynamic_cast<armix::builtin_fx::GuitarRigEditor*>(editor);
         const bool guitarFaceplate=guitar&&guitar->usesHardwareChrome();
         if(guitarFaceplate)guitar->bindHostWindow([this]{closeButtonPressed();},mixer.getScreenBounds());
+        if(benderFaceplate_)benderScale_=std::make_unique<juce::NativeScaleFactorNotifier>(this,[this](float){triggerAsyncUpdate();});
         if(reverbFaceplate||rappSonFaceplate||opticFaceplate||multibandFaceplate||dynamicEqFaceplate||benderFaceplate_||guitarFaceplate) {
             setUsingNativeTitleBar(false);
             setTitleBarButtonsRequired(0,false);
@@ -463,6 +464,9 @@ public:
         (void)armix::ui::attachOwnedFloatingWindow(*this,mixer_);
         toFront (true);
         if(benderFaceplate_)triggerAsyncUpdate();
+#if defined(ARMIX_NATIVE_BENDER_CANDIDATE)
+        if(auto* b=dynamic_cast<armix::builtin_fx::BenderNativeEditor*>(ownedEditor_.get()))b->setHostVisible(isShowing());
+#endif
     }
     void mouseDown(const juce::MouseEvent& event) override {
         if(event.eventComponent==this)juce::DocumentWindow::mouseDown(event);
@@ -477,7 +481,7 @@ public:
         return juce::DocumentWindow::keyPressed(key);
     }
     ~PluginEditorWindow() override {
-        cancelPendingUpdate();
+        benderScale_.reset();cancelPendingUpdate();
         if(auto* editor=ownedEditor_.get())editor->removeMouseListener(this);
         clearContentComponent();
         ownedEditor_.reset(); // unregister active editor before the lease is released
@@ -495,7 +499,18 @@ public:
         if(auto* multiband=dynamic_cast<armix::builtin_fx::MultibandV41Editor*>(ownedEditor_.get()))
             multiband->setHostVisible(isShowing());
 #endif
+#if defined(ARMIX_NATIVE_BENDER_CANDIDATE)
+        if(auto* b=dynamic_cast<armix::builtin_fx::BenderNativeEditor*>(ownedEditor_.get()))b->setHostVisible(isShowing());
+#endif
+        if(benderFaceplate_&&isShowing())triggerAsyncUpdate();
     }
+#if defined(ARMIX_BENDER_FIELD_SMOKE)
+    bool fieldRegionMatches(){
+        handleUpdateNowIfNeeded();
+        auto* peer=getPeer();
+        return peer&&armix::ui::win32::hardwareWindowRegionMatches(peer->getNativeHandle(),armix::builtin_fx::bender_ui::width,armix::builtin_fx::bender_ui::cornerRadius);
+    }
+#endif
     juce::BorderSize<int> getBorderThickness() const override {if(benderFaceplate_)return juce::BorderSize<int>(0);return juce::DocumentWindow::getBorderThickness();}
     void moved() override {juce::DocumentWindow::moved();if(benderFaceplate_)triggerAsyncUpdate();}
     void resized() override {juce::DocumentWindow::resized();if(benderFaceplate_)triggerAsyncUpdate();}
@@ -512,10 +527,15 @@ private:
 #endif
     }
     bool benderFaceplate_=false;
+    std::unique_ptr<juce::NativeScaleFactorNotifier> benderScale_;
     juce::Component& mixer_; // ConsoleWindow outlives all editor windows.
     armix::ui::HostedAudioEditor ownedEditor_;
     bool everPresented_=false;
 };
+
+#if defined(ARMIX_BENDER_FIELD_SMOKE)
+#include "../engine/builtin_fx/bender/FieldQualification.h"
+#endif
 
 // A real Windows/macOS owned desktop window. The sole /preview/ asset pack
 // supplies the built-in FX drawing and JS controls; ONLY this tiny WebView
@@ -18878,6 +18898,14 @@ public:
     }
     void initialise (const juce::String& commandLine) override
     {
+#if defined(ARMIX_BENDER_FIELD_SMOKE)
+        if(commandLine.trim()=="--flux-v36-smoke" && juce::SystemStats::getEnvironmentVariable("FIELD_PREVIEW",{})=="true"){
+            const auto output=juce::File::getCurrentWorkingDirectory().getChildFile("flux-qualification");
+            try{runFluxFieldQualification(output,ARMIX_BUILD_SOURCE_SHA);setApplicationReturnValue(0);}
+            catch(const std::exception& ex){output.getChildFile("report.txt").replaceWithText("FLUX_V36_NATIVE_SMOKE_FAIL "+juce::String(ex.what()));setApplicationReturnValue(1);}
+            quit();return;
+        }
+#endif
 #if defined(ARMIX_FORGE_FIELD_SMOKE)
         if(commandLine.trim()=="--forge-v68-smoke" && juce::SystemStats::getEnvironmentVariable("FIELD_PREVIEW",{})=="true"){
             const auto output=juce::File::getCurrentWorkingDirectory().getChildFile("forge-qualification");

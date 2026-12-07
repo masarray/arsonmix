@@ -27,17 +27,34 @@ void preferDarkTitleBar(void* nativeWindow) noexcept {
 // Apply only to the explicitly opted-in FLUX host. The region is calculated
 // in HWND pixels after JUCE has applied size/DPI changes. Compare the existing
 // region to avoid repeated compositor invalidation during moves/reopen.
-bool clipHardwareWindow(void* nativeWindow,int logicalWidth,int logicalRadius) noexcept {
-    const auto hwnd=static_cast<HWND>(nativeWindow);
-    if(!hwnd||!::IsWindow(hwnd)||logicalWidth<=0||logicalRadius<=0)return false;
+static HRGN makeHardwareWindowRegion(HWND hwnd,int logicalWidth,int logicalRadius) noexcept {
+    if(!hwnd||!::IsWindow(hwnd)||logicalWidth<=0||logicalRadius<=0)return nullptr;
     RECT wr{},cr{};POINT origin{};
-    if(!::GetWindowRect(hwnd,&wr)||!::GetClientRect(hwnd,&cr)||!::ClientToScreen(hwnd,&origin))return false;
+    if(!::GetWindowRect(hwnd,&wr)||!::GetClientRect(hwnd,&cr)||!::ClientToScreen(hwnd,&origin))return nullptr;
     const int w=cr.right-cr.left,h=cr.bottom-cr.top;
-    if(w<=0||h<=0)return false;
+    if(w<=0||h<=0)return nullptr;
     const int x=origin.x-wr.left,y=origin.y-wr.top;
     const int diameter=::MulDiv(logicalRadius*2,w,logicalWidth);
-    if(diameter<=0||diameter>=w||diameter>=h)return false;
-    HRGN region=::CreateRoundRectRgn(x,y,x+w,y+h,diameter,diameter);
+    if(diameter<=0||diameter>=w||diameter>=h)return nullptr;
+    return ::CreateRoundRectRgn(x,y,x+w,y+h,diameter,diameter);
+}
+bool hardwareWindowRegionMatches(void* nativeWindow,int logicalWidth,int logicalRadius) noexcept {
+    const auto hwnd=static_cast<HWND>(nativeWindow);
+    HRGN expected=makeHardwareWindowRegion(hwnd,logicalWidth,logicalRadius);
+    if(!expected)return false;
+    HRGN actual=::CreateRectRgn(0,0,0,0);
+    RECT b{};
+    const bool ok=actual&&::GetWindowRgn(hwnd,actual)!=ERROR&&::EqualRgn(actual,expected)
+        &&::GetRgnBox(actual,&b)!=ERROR
+        &&!::PtInRegion(actual,b.left,b.top)&&!::PtInRegion(actual,b.right-1,b.top)
+        &&!::PtInRegion(actual,b.left,b.bottom-1)&&!::PtInRegion(actual,b.right-1,b.bottom-1)
+        &&::PtInRegion(actual,(b.left+b.right)/2,(b.top+b.bottom)/2);
+    if(actual)::DeleteObject(actual);
+    ::DeleteObject(expected);return ok;
+}
+bool clipHardwareWindow(void* nativeWindow,int logicalWidth,int logicalRadius) noexcept {
+    const auto hwnd=static_cast<HWND>(nativeWindow);
+    HRGN region=makeHardwareWindowRegion(hwnd,logicalWidth,logicalRadius);
     if(!region)return false;
     HRGN previous=::CreateRectRgn(0,0,0,0);
     const bool same=previous&&::GetWindowRgn(hwnd,previous)!=ERROR&&::EqualRgn(previous,region);

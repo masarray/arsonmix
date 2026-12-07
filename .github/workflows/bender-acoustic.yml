@@ -6,6 +6,7 @@ on:
       - 'tests/bender_m1_test.cpp'
       - 'tests/bender_chorus.cpp'
       - 'tests/bender_native_core_test.cpp'
+      - 'tests/bender_p2_benchmark.cpp'
       - 'tests/bender_audition.py'
       - 'tests/bender_psola_lab.py'
       - 'tests/bender_formant_lab.cpp'
@@ -31,6 +32,29 @@ jobs:
         run: /tmp/bender_m1
       - name: Canonical native state and render contracts
         run: /tmp/bender_native
+      - name: Checkout immutable P1 for scoped PCM and cost comparison
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: a382282421d4da39c01721c039f5a48a2a1af873
+          path: flux-p1-reference
+          sparse-checkout: engine/builtin_fx/bender
+          persist-credentials: false
+      - name: P2 exact P1 PCM parity and representative callback cost
+        run: |
+          g++ -std=c++20 -O3 -Iflux-p1-reference/engine/builtin_fx/bender tests/bender_p2_benchmark.cpp -o /tmp/flux-p1-cost
+          g++ -std=c++20 -O3 -Iengine/builtin_fx/bender tests/bender_p2_benchmark.cpp -o /tmp/flux-p2-cost
+          /tmp/flux-p1-cost > /tmp/flux-p1.csv
+          /tmp/flux-p2-cost > /tmp/flux-p2.csv
+          python3 - <<'PY'
+          import csv
+          a=list(csv.reader(open('/tmp/flux-p1.csv')))
+          b=list(csv.reader(open('/tmp/flux-p2.csv')))
+          assert len(a)==len(b)==8
+          for x,y in zip(a,b):
+              assert x[:3]==y[:3], (x,y)
+              print(f'FLUX_P2_PARITY rate={x[0]} preset={x[1]} hash={x[2]} mean_us={x[3]}->{y[3]} p99_us={x[5]}->{y[5]} max_us={x[6]}->{y[6]}')
+          print('FLUX_P2_BIT_IDENTICAL_PCM_PASS')
+          PY
       - name: Select supported Python runtime
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:

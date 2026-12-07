@@ -352,6 +352,17 @@ public:
     }
     ~BenderNativeEditor()override{stopTimer();p_.core().enableTelemetry(false);}
     bool artworkReady()const noexcept{return art_.valid();}
+    // Owned host visibility is authoritative: no hidden UI timer or telemetry.
+    // Standalone editor retains its existing visibility polling fallback.
+    void setHostVisible(bool visible){
+        if(!visible){stopTimer();visibleTelemetry_=false;telemetryFresh_=false;p_.core().enableTelemetry(false);return;}
+        if(!isTimerRunning())startTimerHz(5);
+        timerCallback();
+    }
+#if defined(ARMIX_BENDER_FIELD_SMOKE)
+    void fieldPoll(){timerCallback();}
+    bool fieldTimerRunning()const{return isTimerRunning();}
+#endif
     void bindHostPower(std::function<bool(bool)> write,std::function<int()> read){writePower_=std::move(write);readPower_=std::move(read);refresh();}
     void paint(juce::Graphics& g)override{
         using namespace bender_ui;const auto s=vm_.state();g.fillAll(juce::Colours::black);if(!art_.valid()){label(g,"FLUX artwork unavailable",getLocalBounds(),16);return;}

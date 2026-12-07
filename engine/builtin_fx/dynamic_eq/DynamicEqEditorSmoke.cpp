@@ -89,8 +89,8 @@ struct EditorQualification {
         if(!capture(e,"v41-selection-reveal-start.png"))return fail(__LINE__);
         e.tickMotion(e.motionNow()+150.);
         if(e.quickMotion_.value!=1.f||e.selectionMotion_.value!=1.f||!capture(e,"v41-selection-reveal-end.png"))return fail(__LINE__);
-        click(240,393);if(!settle())return fail(__LINE__);if(s.desired().bands[0].enabled||!capture(e,"band-bypassed.png"))return fail(__LINE__);
-        click(240,393);click(565,392);if(!settle())return fail(__LINE__);
+        click(218,393);if(!settle())return fail(__LINE__);if(s.desired().bands[0].enabled||!capture(e,"band-bypassed.png"))return fail(__LINE__);
+        click(218,393);click(565,392);if(!settle())return fail(__LINE__);
         if(!s.desired().bands[0].enabled||!s.desired().bands[0].dynamicsEnabled||e.bandPaths_[0].isEmpty()||e.rangePaths_[0].isEmpty())return fail(__LINE__);
         if(!capture(e,"band-active.png")||!capture(e,"band-active-125.png",1.25f))return fail(__LINE__);
         // Analyzer OFF retains EQ/PCM and must discard the visual envelope.
@@ -180,7 +180,27 @@ struct EditorQualification {
         e.model_.undo();if(!settle())return fail(__LINE__);e.model_.select(0);
         if(!Editor::sameBand(e.model_.program()[0],before[0])||e.currentPreset()!=-1)return fail(__LINE__);
         if(e.close_.getComponentID()!="dynamic-eq.close"||e.close_.getBounds()!=juce::Rectangle<int>(922,15,24,24))return fail(__LINE__);
-        click(276,456);click(708,28);if(!settle())return fail(__LINE__);
+        const auto solo=Editor::soloButtonBounds(),details=Editor::detailsButtonBounds();
+        const auto bandPower=Editor::bandPowerBounds();
+        if(bandPower!=Editor::rect(207,382,22,22)||solo!=Editor::rect(235,382,22,22)||
+           details!=Editor::rect(681,419,48,26)||solo.intersects(details)||
+           solo.getY()!=bandPower.getY()||solo.getWidth()!=bandPower.getWidth()||
+           solo.getHeight()!=bandPower.getHeight()||solo.getX()-bandPower.getRight()!=6.f||
+           !Editor::rect(183,357,560,120).contains(solo))return fail(__LINE__);
+        for(int k=0;k<5;++k)if(solo.intersects(Editor::knobValueRect(k))||
+            details.intersects(Editor::knobRect(k).expanded(4,2)))return fail(__LINE__);
+        const bool wasEnabled=s.desired().bands[0].enabled;
+        click(276,456);click(718,460);click(267,393);
+        if(!settle()||s.desired().monitor.solo!=-1||s.desired().bands[0].enabled!=wasEnabled)return fail(__LINE__);
+        click(bandPower.getCentreX(),bandPower.getCentreY());
+        if(!settle()||s.desired().bands[0].enabled==wasEnabled)return fail(__LINE__);
+        click(bandPower.getCentreX(),bandPower.getCentreY());
+        if(!settle()||s.desired().bands[0].enabled!=wasEnabled)return fail(__LINE__);
+        click(solo.getCentreX(),solo.getCentreY());
+        if(!settle()||s.desired().monitor.solo!=0||!capture(e,"v45-inspector-solo.png"))return fail(__LINE__);
+        click(solo.getCentreX(),solo.getCentreY());
+        if(!settle()||s.desired().monitor.solo!=-1)return fail(__LINE__);
+        click(solo.getCentreX(),solo.getCentreY());click(708,28);if(!settle())return fail(__LINE__);
         if(s.desired().monitor.solo!=0||!s.desired().monitor.delta)return fail(__LINE__);
         e.model_.close();if(!settle())return fail(__LINE__);
         return s.quiescent()&&s.desired().monitor.solo==-1&&!s.desired().monitor.delta;

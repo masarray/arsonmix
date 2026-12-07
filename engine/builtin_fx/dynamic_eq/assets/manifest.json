@@ -303,6 +303,22 @@
       "h": 22,
       "bytes": 1860,
       "sha": "8dcd92ea261d547efffa0b14e87a45c119f4d3bc"
+    },
+    {
+      "name": "v45_preset_chassis",
+      "id": "135:524",
+      "w": 144,
+      "h": 104,
+      "bytes": 13039,
+      "sha": "09c3c4495182b2c1d152bcb5abee66554a129b7d"
+    },
+    {
+      "name": "v45_detector_chassis",
+      "id": "135:448",
+      "w": 116,
+      "h": 56,
+      "bytes": 7172,
+      "sha": "aea2c434d45619f02c77691b76e98e4f422cde93"
     }
   ],
   "details": "78:584",
