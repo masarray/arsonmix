@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "DynamicEqEditorModel.h"
+#include "DynamicEqVisualMotion.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <DynamicEqArtworkData.h>
 #include <functional>
@@ -18,7 +19,7 @@ public:
         setOpaque(true);setWantsKeyboardFocus(true);
         loadArtwork();buildBase();releaseBakedArtwork();setSize(960,560);
     }
-    ~Editor() override {stopTimer();model_.close();if(onClosed)onClosed();}
+    ~Editor() override {motionTimer_.stopTimer();stopTimer();model_.close();if(onClosed)onClosed();}
     std::function<void()> onClosed;
     std::function<void(int,int)> requestSize;
     std::function<void()> toggleFullscreen; // supplied by owned host window
@@ -50,6 +51,10 @@ private:
     // not a second implementation or direct writes to DSP parameters.
     friend struct EditorQualification;
     void pointerDown(juce::Point<float> p,juce::ModifierKeys mods,int clicks) {
+        setHover(p);pressPoint_=p;pressMotion_.snap(.55f);pressMotion_.retarget(1.f,motionNow(),45.);
+        routePointerDown(p,mods,clicks);syncSelectionMotion();wakeMotion();
+    }
+    void routePointerDown(juce::Point<float> p,juce::ModifierKeys mods,int clicks) {
         if(drag_!=Drag::none)model_.endGesture();
         drag_=Drag::none;hover_=p;held_=true;repaint();
         if(mods.isPopupMenu()){
@@ -122,7 +127,7 @@ private:
     }
     void pointerUp() {
         if(drag_!=Drag::none)model_.endGesture();
-        drag_=Drag::none;held_=false;repaint();
+        drag_=Drag::none;held_=false;pressMotion_.retarget(0.f,motionNow(),100.);wakeMotion();repaint();
     }
 public:
     void mouseDoubleClick(const juce::MouseEvent& e) override {
@@ -217,12 +222,70 @@ private:
         if(p.y>=519.f)return 400+int(p.x/12.f);
         return -1;
     }
-    void setHover(P p){
-        // Inspector contains small controls sharing one panel: repaint on pointer
-        // movement there, but ignore empty graph-space movement.
-        const int prev=hoverTarget(hover_),next=hoverTarget(p);hover_=p;
-        if(prev!=next||next>=200)repaint();
+    // Interaction-only animation: bounded scalar state, never audio parameter smoothing.
+    static double motionNow() noexcept {return juce::Time::getMillisecondCounterHiRes();}
+    struct MotionTimer final : juce::Timer {
+        explicit MotionTimer(Editor& e):owner(e){}
+        void timerCallback() override {owner.tickMotion(motionNow());}
+        Editor& owner;
+    };
+    void wakeMotion(){
+        if(isShowing()&&!motionTimer_.isTimerRunning())motionTimer_.startTimerHz(60);
     }
+    void syncSelectionMotion(){
+        const int selected=model_.selected();
+        if(selected==motionSelected_)return;
+        motionSelected_=selected;
+        const double now=motionNow();
+        selectionMotion_.snap(.42f);quickMotion_.snap(0.f);
+        if(selected>=0){selectionMotion_.retarget(1.f,now,120.);quickMotion_.retarget(1.f,now,140.);wakeMotion();}
+    }
+    void tickMotion(double now){
+        const bool active=hoverMotion_.advance(now)|pressMotion_.advance(now)|selectionMotion_.advance(now)|quickMotion_.advance(now);
+        repaint();
+        if(!active)motionTimer_.stopTimer();
+    }
+    void resetMotion(){
+        motionTimer_.stopTimer();hoverMotion_.snap(0.f);pressMotion_.snap(0.f);
+        selectionMotion_.snap(1.f);quickMotion_.snap(1.f);motionSelected_=-1;
+        hoverPaint_={-1000.f,-1000.f};pressPoint_=hoverPaint_;menuPoint_=hoverPaint_;menuOpen_=false;
+    }
+    // Stable IDs distinguish controls sharing an inspector or header. This
+    // avoids re-starting a hover animation for every pointer pixel.
+    int motionTarget(P p) const {
+        if(model_.selected()>=0&&selectedBand().present){
+            const auto q=quickBounds();
+            if(rect(q.getX()+121,q.getY()+7,63,25).contains(p))return 200;
+            for(int i=0;i<7;++i)if(i<5||model_.details()){
+                if(knobRect(i).expanded(4,2).contains(p))return 100+i;
+                if(knobValueRect(i).contains(p))return 110+i;
+            }
+            if(model_.details()&&rect(643,289,88,27).contains(p))return 201;
+            int k=202;
+            for(auto b:{rect(207,381,68,24),rect(531,381,77,23),rect(207,412,90,27),rect(677,419,52,30),rect(610,380,50,24),rect(254,447,52,22)}){
+                if(b.contains(p))return k;++k;
+            }
+        }
+        const int h=hoverTarget(p);
+        if(h>=0&&h<100)return h;
+        int k=300;
+        for(auto b:{rect(252,9,31,36),rect(283,9,32,36),rect(321,9,36,36),rect(358,9,43,36),rect(405,9,33,36),rect(441,9,123,36),rect(571,9,32,36),rect(626,9,62,36),rect(690,9,40,36),rect(745,9,40,36),rect(801,9,50,36),rect(904,9,28,36),rect(106,519,86,32),rect(400,519,166,32),rect(684,519,80,32),rect(783,519,111,32)}){
+            if(b.contains(p))return k;++k;
+        }
+        return -1;
+    }
+    void setHover(P p){
+        const int prev=motionTarget(hover_),next=motionTarget(p);hover_=p;
+        if(next>=0)hoverPaint_=p;
+        if(prev!=next){
+            const double now=motionNow();
+            if(next>=0){hoverMotion_.snap(0.f);hoverMotion_.retarget(1.f,now,90.);}
+            else hoverMotion_.retarget(0.f,now,100.);
+            wakeMotion();repaint();
+        }else if(next>=0)repaint();
+    }
+    float hoverAlpha(R b) const noexcept {return b.contains(hoverPaint_)?hoverMotion_.value:0.f;}
+    float pressAlpha(R b) const noexcept {return b.contains(pressPoint_)&&(!held_||b.contains(hover_))?pressMotion_.value:0.f;}
     P logical(P p) const {return {p.x*960.f/float(std::max(1,getWidth())),p.y*560.f/float(std::max(1,getHeight()))};}
     Band selectedBand() const {return model_.selected()<0?Band{}:model_.band(static_cast<std::size_t>(model_.selected()));}
     static juce::String number(double v,int digits=1){return juce::String(v,digits);}
@@ -257,19 +320,24 @@ private:
         const auto& im=images_[std::size_t(a)];if(im.isNull())return;
         g.setOpacity(alpha);g.drawImage(im,b,juce::RectanglePlacement::stretchToFit);g.setOpacity(1.f);
     }
-    Art buttonState(R b,bool active=false,bool enabled=true) const {
-        if(!enabled)return Art::buttonDisabled;
-        if(b.contains(hover_))return held_?Art::buttonPressed:Art::buttonHover;
-        return active?Art::buttonActive:Art::buttonIdle;
-    }
-    void buttonSurface(juce::Graphics& g,R b,bool active=false,bool enabled=true) const {
-        art(g,buttonState(b,active,enabled),b);
+    void buttonSurface(juce::Graphics& g,R b,bool active=false,bool enabled=true,float opacity=1.f) const {
+        art(g,!enabled?Art::buttonDisabled:active?Art::buttonActive:Art::buttonIdle,b,opacity);
+        if(!enabled)return;
+        const float h=hoverAlpha(b)*opacity,p=pressAlpha(b)*opacity;
+        if(h>0.f)art(g,Art::buttonHover,b,h);
+        if(p>0.f)art(g,Art::buttonPressed,b,p);
     }
     void selectorSurface(juce::Graphics& g,R b,bool enabled=true) const {
-        art(g,!enabled?Art::selectorDisabled:b.contains(hover_)?(held_?Art::selectorOpen:Art::selectorHover):Art::selectorIdle,b);
+        const bool opened=menuOpen_&&b.contains(menuPoint_);
+        art(g,!enabled?Art::selectorDisabled:opened?Art::selectorOpen:Art::selectorIdle,b);
+        const float h=hoverAlpha(b);
+        if(enabled&&!opened&&h>0.f)art(g,Art::selectorHover,b,h);
     }
     void commandFeedback(juce::Graphics& g,R b,bool enabled=true) const {
-        if(enabled&&b.contains(hover_))art(g,held_?Art::buttonPressed:Art::buttonHover,b,.8f);
+        if(!enabled)return;
+        const float h=hoverAlpha(b),p=pressAlpha(b);
+        if(h>0.f)art(g,Art::buttonHover,b,.8f*h);
+        if(p>0.f)art(g,Art::buttonPressed,b,.8f*p);
     }
     void buildBase(){
         base_=juce::Image(juce::Image::RGB,1920,1120,true);
@@ -305,10 +373,10 @@ private:
     }
     void updateLifecycle(){
         if(isShowing()){model_.open();model_.setSpectrumEnabled(analyzerMode_!=3);if(!isTimerRunning())startTimerHz(30);}
-        else{stopTimer();drag_=Drag::none;held_=false;hover_={-1000.f,-1000.f};model_.close();if(onClosed)onClosed();spectrum_={};displaySpectrum_.reset();lastSpectrumMs_=0.;pre_.clear();post_.clear();meterDb_.fill(-120.f);holdDb_.fill(-120.f);holdTicks_={};}
+        else{stopTimer();drag_=Drag::none;held_=false;hover_={-1000.f,-1000.f};resetMotion();model_.close();if(onClosed)onClosed();spectrum_={};displaySpectrum_.reset();lastSpectrumMs_=0.;pre_.clear();post_.clear();meterDb_.fill(-120.f);holdDb_.fill(-120.f);holdTicks_={};}
     }
     void timerCallback() override {
-        const bool changed=model_.refresh();
+        const bool changed=model_.refresh();syncSelectionMotion();
         MeterFrame mf;const bool meter=model_.readMeter(mf);
         bool meterChanged=false;
         for(std::size_t i=0;i<2;++i){
@@ -431,11 +499,12 @@ private:
             const bool selected=int(i)==model_.selected();
             const bool over=hitBand(hover_)==int(i)&&hoverTarget(hover_)==int(i);
             art(g,!b.enabled?Art::bandBypassed:model_.monitor().solo==int(i)?Art::bandSolo:i%6==3&&!selected?Art::bandIdle:a,box);
-            if(over&&b.enabled){
-                g.setColour(bandColour(i).withAlpha(drag_==Drag::band?.42f:.24f));g.drawEllipse(rect(p.x-14,p.y-14,28,28),1.2f);
+            const float hoverGlow=over?hoverMotion_.value:0.f;
+            if((hoverGlow>0.f||(selected&&drag_==Drag::band))&&b.enabled){
+                g.setColour(bandColour(i).withAlpha(selected&&drag_==Drag::band?.42f:.24f*hoverGlow));g.drawEllipse(rect(p.x-14,p.y-14,28,28),1.2f);
             }
             if(selected){
-                g.setColour(accent());g.drawEllipse(rect(p.x-11,p.y-11,22,22),1.2f);
+                g.setColour(accent().withAlpha(selectionMotion_.value));g.drawEllipse(rect(p.x-11,p.y-11,22,22),1.2f);
                 if(b.enabled&&b.dynamicsEnabled&&gainShape(b.shape)){
                     const float y=dbY(b.gain+b.range);
                     g.setColour(bandColour(i).withAlpha(.8f));g.drawLine(p.x,p.y,p.x,y,1.3f);
@@ -522,20 +591,21 @@ private:
     void drawKnob(juce::Graphics& g,int i){
         const auto b=knobRect(i);
         const float x=b.getCentreX(),y=b.getCentreY(),r=b.getWidth()*(19.3f/44.f);
-        const bool dragging=drag_==Drag::knob&&knob_==i,over=b.expanded(4,2).contains(hover_);
+        const bool dragging=drag_==Drag::knob&&knob_==i;
+        const float glowAlpha=dragging?.46f:.24f*hoverAlpha(b.expanded(4,2));
         g.setColour(juce::Colours::black.withAlpha(.36f));g.fillEllipse(b.reduced(b.getWidth()*.11f).translated(0,2));
         art(g,Art::rotaryCap,b);
         art(g,Art::rotaryTrack,b);
         constexpr float start=-2.35619449f,end=2.35619449f;
         const float angle=start+float(std::clamp(norm(i),0.,1.))*(end-start);
         juce::Path arc;if(angle>start)arc.addCentredArc(x,y,r,r,0,start,angle,true);
-        if(over||dragging){
+        if(glowAlpha>0.f){
             juce::Path glow;glow.addCentredArc(x,y,r+1.5f,r+1.5f,0,start,end,true);
-            g.setColour(accent().withAlpha(dragging?.46f:.24f));g.strokePath(glow,juce::PathStrokeType(1.f));
+            g.setColour(accent().withAlpha(glowAlpha));g.strokePath(glow,juce::PathStrokeType(1.f));
         }
         g.setColour(accent());g.strokePath(arc,juce::PathStrokeType(dragging?2.f:1.5f));
         {juce::Graphics::ScopedSaveState save(g);g.addTransform(juce::AffineTransform::rotation(angle,x,y));art(g,Art::rotaryPointer,b);}
-        if(knobValueRect(i).contains(hover_))art(g,Art::focusOutline,knobValueRect(i),.42f);
+        const float valueGlow=hoverAlpha(knobValueRect(i));if(valueGlow>0.f)art(g,Art::focusOutline,knobValueRect(i),.42f*valueGlow);
         label(g,names_[std::size_t(i)],rect(x-28,b.getBottom()+1,56,13),9.2f,muted());
         label(g,valueText(i),rect(x-34,b.getBottom()+14,68,14),10.5f);
     }
@@ -589,14 +659,17 @@ private:
     }
     void drawQuick(juce::Graphics& g){
         const auto b=selectedBand();const auto q=quickBounds();
-        art(g,Art::tooltipSurface,q);
-        label(g,valueText(0),rect(q.getX()+11,q.getY()+6,96,21),13.f,ink(),juce::Justification::centredLeft);
-        label(g,valueText(1),rect(q.getX()+11,q.getY()+31,67,20),10.5f,accent(),juce::Justification::centredLeft);
-        label(g,"Q "+number(b.q,2),rect(q.getX()+71,q.getY()+31,47,20),10.f,muted());
+        // Keep hitboxes and live value text stationary during reveal; only
+        // the decorative surface travels the Figma specimen's 3 logical px.
+        const float opacity=quickMotion_.value;
+        art(g,Art::tooltipSurface,q.translated(0.f,3.f*(1.f-opacity)),opacity);
+        label(g,valueText(0),rect(q.getX()+11,q.getY()+6,96,21),13.f,ink().withAlpha(opacity),juce::Justification::centredLeft);
+        label(g,valueText(1),rect(q.getX()+11,q.getY()+31,67,20),10.5f,accent().withAlpha(opacity),juce::Justification::centredLeft);
+        label(g,"Q "+number(b.q,2),rect(q.getX()+71,q.getY()+31,47,20),10.f,muted().withAlpha(opacity));
         const auto power=rect(q.getX()+121,q.getY()+7,63,25);
-        buttonSurface(g,power,b.enabled);art(g,Art::powerGlyph,rect(power.getX()+7,power.getY()+5.5f,14,14),b.enabled?1.f:.45f);
-        label(g,b.enabled?"ON":"OFF",rect(power.getX()+26,power.getY()+1,31,23),10.f,b.enabled?accent():muted(),juce::Justification::centredLeft);
-        label(g,!b.enabled?"BYPASSED":b.dynamicsEnabled?"DYNAMIC":"STATIC",rect(q.getX()+121,q.getY()+34,63,15),8.f,accent());
+        buttonSurface(g,power,b.enabled,true,opacity);art(g,Art::powerGlyph,rect(power.getX()+7,power.getY()+5.5f,14,14),opacity*(b.enabled?1.f:.45f));
+        label(g,b.enabled?"ON":"OFF",rect(power.getX()+26,power.getY()+1,31,23),10.f,(b.enabled?accent():muted()).withAlpha(opacity),juce::Justification::centredLeft);
+        label(g,!b.enabled?"BYPASSED":b.dynamicsEnabled?"DYNAMIC":"STATIC",rect(q.getX()+121,q.getY()+34,63,15),8.f,accent().withAlpha(opacity));
     }
     void drawFooter(juce::Graphics& g){
         for(auto b:{rect(400,522,166,26),rect(684,522,80,26),rect(783,522,111,26)})commandFeedback(g,b);
@@ -613,8 +686,9 @@ private:
         model_.beginGesture();knob_=i;start_=p;startValue_=norm(i);drag_=Drag::knob;
     }
     template<class Fn>void menu(juce::PopupMenu& m,Fn f){
+        menuOpen_=true;menuPoint_=hover_;repaint();
         m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this),
-            [safe=juce::Component::SafePointer<Editor>(this),f](int id){if(safe&&id){f(*safe,id);safe->repaint();}});
+            [safe=juce::Component::SafePointer<Editor>(this),f](int id){if(safe){safe->menuOpen_=false;safe->held_=false;safe->pressMotion_.retarget(0.f,motionNow(),100.);if(id)f(*safe,id);safe->syncSelectionMotion();safe->wakeMotion();safe->repaint();}});
     }
     void shapeMenu(){
         const int slot=model_.selected();
@@ -700,8 +774,11 @@ private:
     bool artworkReady_=false;
     int analyzerMode_=0,preset_=0,knob_=0;
     double zoom_=1.,startValue_=0.;
-    P start_{},hover_{-1000.f,-1000.f};
-    bool held_=false;
+    P start_{},hover_{-1000.f,-1000.f},hoverPaint_{-1000.f,-1000.f},pressPoint_{-1000.f,-1000.f},menuPoint_{-1000.f,-1000.f};
+    VisualTween hoverMotion_{},pressMotion_{},selectionMotion_{1.f},quickMotion_{1.f};
+    int motionSelected_=-1;
+    bool held_=false,menuOpen_=false;
+    MotionTimer motionTimer_{*this};
     Drag drag_=Drag::none;
 };
 } // namespace armix::builtin_fx::dynamic_eq

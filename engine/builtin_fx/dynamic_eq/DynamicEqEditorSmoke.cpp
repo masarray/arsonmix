@@ -20,6 +20,12 @@ struct EditorQualification {
     }
     static bool run(Editor& e,Session& s){
         e.model_.open();
+        // Pure, deterministic timing regression; no sleeps or fake telemetry.
+        VisualTween motion;motion.retarget(1.f,100.,120.);
+        if(!motion.advance(160.)||motion.value<=.5f||motion.value>=1.f)return false;
+        if(motion.advance(220.)||motion.value!=1.f)return false;
+        motion.retarget(0.f,220.,100.);motion.advance(270.);const auto mid=motion.value;
+        motion.retarget(1.f,270.,90.);if(motion.value!=mid||motion.advance(360.)||motion.value!=1.f)return false;
         auto click=[&](float x,float y,int count=1){
             e.pointerDown({x,y},juce::ModifierKeys{},count);e.pointerUp();
         };
@@ -42,7 +48,10 @@ struct EditorQualification {
         // not an empty telemetry snapshot. Select restored 770 Hz band.
         const auto point=e.point(s.desired().bands[0]);
         if(point.x<400.f||point.x>550.f)return false;
-        click(point.x,point.y);if(e.model_.selected()!=0)return false;
+        click(point.x,point.y);if(e.model_.selected()!=0||e.motionSelected_!=0)return false;
+        if(!capture(e,"v41-selection-reveal-start.png"))return false;
+        e.tickMotion(e.motionNow()+150.);
+        if(e.quickMotion_.value!=1.f||e.selectionMotion_.value!=1.f||!capture(e,"v41-selection-reveal-end.png"))return false;
         click(240,393);if(!settle())return false;if(s.desired().bands[0].enabled||!capture(e,"band-bypassed.png"))return false;
         click(240,393);click(565,392);if(!settle())return false;
         if(!s.desired().bands[0].enabled||!s.desired().bands[0].dynamicsEnabled||e.bandPaths_[0].isEmpty()||e.rangePaths_[0].isEmpty())return false;
@@ -59,9 +68,12 @@ struct EditorQualification {
         if(s.desired().bands[0].frequency<=770.)return false;
         e.model_.undo();if(!settle())return false;if(s.desired().bands[0].frequency!=770.)return false;
         // Premium feedback must not alter PCM or canonical values merely on hover.
-        e.setHover({341,406});if(s.desired().bands[0].frequency!=770.||!capture(e,"v41-rotary-hover.png"))return false;
+        e.setHover({341,406});e.tickMotion(e.motionNow()+100.);
+        if(s.desired().bands[0].frequency!=770.||e.hoverMotion_.value!=1.f||!capture(e,"v41-rotary-hover.png"))return false;
         e.pointerDown({341,406},juce::ModifierKeys{},1);
-        e.pointerDrag({341,386},true);e.pointerUp();if(!settle())return false;
+        e.pointerDrag({341,386},true);
+        if(s.desired().bands[0].frequency<=770.||!capture(e,"v41-rotary-drag.png"))return false;
+        e.pointerUp();if(!settle())return false;
         const auto fine=s.desired().bands[0].frequency;
         if(fine<=770.||fine>=850.)return false;
         click(341,406,2);if(!settle()||s.desired().bands[0].frequency!=Band{}.frequency||!capture(e,"v41-rotary-reset.png"))return false;
