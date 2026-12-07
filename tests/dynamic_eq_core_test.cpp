@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "../engine/builtin_fx/dynamic_eq/DynamicEqEditorModel.h"
 #include "../engine/builtin_fx/dynamic_eq/DynamicEqResponse.h"
+#include "../src/MixerLedMeterPolicy.h"
 #include <chrono>
 #include <array>
 #include <atomic>
@@ -383,7 +384,27 @@ static void fullStreamMeterQualification(){
     CHECK(allocations==0);
     std::puts("Dynamic EQ FIELD meter: full-block peak, queue pressure, hidden generation, spectrum OFF PASS");
 }
+static void mixerMeterVisualPolicy(){
+    using namespace armix::ui::meter;
+    static_assert(cellHeight==2*cellWidth&&pitch==14&&laneWidth==10&&inset==2);
+    CHECK(steps(-120,30)==0&&steps(-60,30)==0&&steps(-59.1f,30)==0);
+    CHECK(steps(-59,30)==1&&steps(-30,30)==15&&steps(0,30)==30&&steps(6,30)==30);
+    CHECK(steps(std::numeric_limits<float>::quiet_NaN(),30)==0);
+    LaneState lane;CHECK(lane.update(-30,0,30)&&lane.lit==15&&lane.peak==15&&lane.markerRow(30)==15);
+    CHECK(lane.update(-60,100,30)&&lane.lit==0&&lane.peak==15);
+    CHECK(!lane.update(-60,850,30)&&lane.peak==15);
+    CHECK(!lane.update(-60,969,30)&&lane.peak==15);
+    CHECK(lane.update(-60,970,30)&&lane.peak==14);
+    CHECK(lane.update(-60,1210,30)&&lane.peak==12);
+    CHECK(lane.update(0,1220,30)&&lane.lit==30&&lane.markerRow(30)==29);
+    CHECK(lane.update(-60,10000,30)&&lane.peak==0&&lane.markerRow(30)==-1);
+    LaneState mailbox;CHECK(mailbox.observe(true,-20,10,30)&&mailbox.lit==20);
+    CHECK(!mailbox.observe(false,-120,43,30)&&mailbox.lit==20);
+    CHECK(mailbox.observe(false,-120,111,30)&&mailbox.lit==0&&mailbox.peak==20);
+    CHECK(!mailbox.observe(true,-120,120,30)&&mailbox.lit==0);
+}
 int main(){
+    mixerMeterVisualPolicy();
     static_assert(Core::addedLatencySamples==0);
     Core c;CHECK(!c.prepare(0.));CHECK(c.prepare(48000.));
     std::array<float,256> l{},r{};l[0]=.25f;r[1]=-.5f;

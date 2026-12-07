@@ -397,7 +397,19 @@ public:
 #else
             false;
 #endif
-        if(reverbFaceplate||rappSonFaceplate||opticFaceplate||multibandFaceplate) {
+        const bool dynamicEqFaceplate=
+#if defined(ARMIX_NATIVE_DYNAMIC_EQ_CANDIDATE)
+            dynamic_cast<armix::builtin_fx::DynamicEqNativeEditor*>(editor)!=nullptr;
+#else
+            false;
+#endif
+        benderFaceplate_=
+#if defined(ARMIX_NATIVE_BENDER_CANDIDATE)
+            dynamic_cast<armix::builtin_fx::BenderNativeEditor*>(editor)!=nullptr;
+#else
+            false;
+#endif
+        if(reverbFaceplate||rappSonFaceplate||opticFaceplate||multibandFaceplate||dynamicEqFaceplate||benderFaceplate_) {
             setUsingNativeTitleBar(false);
             setTitleBarButtonsRequired(0,false);
             setTitleBarHeight(0);
@@ -476,8 +488,10 @@ public:
             multiband->setHostVisible(isShowing());
 #endif
     }
+    juce::BorderSize<int> getBorderThickness() const override {if(benderFaceplate_)return juce::BorderSize<int>(0);return juce::DocumentWindow::getBorderThickness();}
     void closeButtonPressed() override { setVisible (false); }
 private:
+    bool benderFaceplate_=false;
     juce::Component& mixer_; // ConsoleWindow outlives all editor windows.
     armix::ui::HostedAudioEditor ownedEditor_;
     bool everPresented_=false;
@@ -15260,6 +15274,22 @@ private:
                                 },readPower);
                             }
 #endif
+#if defined(ARMIX_NATIVE_DYNAMIC_EQ_CANDIDATE)
+                            if(auto* deq=dynamic_cast<armix::builtin_fx::DynamicEqNativeEditor*>(editor)){
+                                auto held=owner;
+                                const auto readPower=[this,held,nativeTarget,nativeChannel,lane,slot,token] {
+                                    const auto p=nativeTarget?engine_.retainedNativeFxPower(held,armix::mixer::ChannelId{nativeChannel},std::size_t(slot),token):
+                                        engine_.retainedRoutedFxPower(held,lane,slot,token);
+                                    return !p.valid?-1:p.globalBypassed||p.rackBypassed?2:p.slotBypassed?1:0;
+                                };
+                                deq->bindHostPower([this,held,nativeTarget,nativeChannel,lane,slot,token](bool bypass){
+                                    const bool ok=nativeTarget?engine_.bypassRetainedNativeFx(held,armix::mixer::ChannelId{nativeChannel},std::size_t(slot),token,bypass):
+                                        engine_.bypassRetainedRoutedFx(held,lane,slot,token,bypass);
+                                    if(ok)emitApprovedNativeSnapshot();
+                                    return ok;
+                                },readPower);
+                            }
+#endif
 #if defined(ARMIX_NATIVE_ANTIVALS_CANDIDATE)
                             if(nativeTarget)if(auto* av=dynamic_cast<armix::builtin_fx::AntiValsNativeEditor*>(editor))
                                 if(auto* processor=dynamic_cast<armix::builtin_fx::AntiValsProcessor*>(owner->processor.get()))
@@ -15386,7 +15416,13 @@ private:
                             }
                             if(auto* guitar=dynamic_cast<armix::builtin_fx::GuitarRigEditor*>(editor)) {
                                 auto held=owner;
-                                guitar->bindHostBypassReadback([this,held,nativeTarget,nativeChannel,lane,slot,token] {
+                                guitar->bindHostPower([this,held,nativeTarget,nativeChannel,lane,slot,token](bool bypass){
+                                    const bool ok=nativeTarget?engine_.bypassRetainedNativeFx(held,armix::mixer::ChannelId{nativeChannel},std::size_t(slot),token,bypass):
+                                        engine_.bypassRetainedRoutedFx(held,lane,slot,token,bypass);
+                                    if(ok)emitApprovedNativeSnapshot();
+                                    else emitNotice("Guitar FX bypass rejected: FX lease changed",true);
+                                    return ok;
+                                },[this,held,nativeTarget,nativeChannel,lane,slot,token] {
                                     const auto current=nativeTarget?
                                         engine_.retainedNativeFxPower(held,armix::mixer::ChannelId{nativeChannel},
                                             static_cast<std::size_t>(slot),token):

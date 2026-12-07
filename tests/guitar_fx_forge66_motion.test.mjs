@@ -21,7 +21,9 @@ int main(){
  float mid=t.value(150);assert(t.retarget(.38f,150));assert(t.value(150)==mid);
  assert(t.value(290)==.38f&&!t.active(290));assert(!t.retarget(.38f,300));
  t.reset(0);t.retarget(1,0xfffffff0u);assert(t.active(8));assert(t.value(150)==1);
- assert(targetStrength(false,true,false)==.38f);assert(targetStrength(false,false,true)==.56f);
+ assert(targetStrength(false,true,false)==0);assert(targetStrength(false,false,true)==0);
+ for(unsigned f=0;f<4;++f){unsigned count=0;for(unsigned i=0;i<4;++i)count+=selectedDevice(i,f);assert(count==1);}
+ assert(navX(0)==25.f&&navX(6)==1111.f);
  assert(detent(.505,.5,true,false)==.5&&detent(.52,.5,true,false)==.52);
  assert(detent(.505,.5,true,true)==.505&&detent(.505,.5,false,false)==.505);
  assert(endpointLevel(10,true,true)==10&&endpointLevel(20,true,true)==16);

@@ -9,7 +9,7 @@ namespace armix::ui
 class MixerCaptionButton final : public juce::Button
 {
 public:
-    explicit MixerCaptionButton (int kind) : Button ("ArSonMiX window control"), kind_ (kind)
+    explicit MixerCaptionButton (int kind, float glyphSize = 12.0f) : Button ("ArSonMiX window control"), kind_ (kind), glyphSize_ (glyphSize)
     {
         // Exact operator-provided SVG path geometry, in its native 24x24 coordinates.
         const auto* iconPath = kind == juce::DocumentWindow::closeButton
@@ -34,8 +34,23 @@ public:
         setMouseCursor (juce::MouseCursor::PointingHandCursor);
     }
 
+    // Optional faceplate-specific complete state sprites. Default shared
+    // caption palette/geometry remain unchanged for all existing callers.
+    void setArtwork(juce::Image idle,juce::Image hover,juce::Image pressed)
+    {
+        idleArt_=std::move(idle);hoverArt_=std::move(hover);pressedArt_=std::move(pressed);repaint();
+    }
+
     void paintButton (juce::Graphics& g, bool over, bool down) override
     {
+        if(idleArt_.isValid())
+        {
+            const auto& im=down&&pressedArt_.isValid()?pressedArt_:over&&hoverArt_.isValid()?hoverArt_:idleArt_;
+            juce::Graphics::ScopedSaveState guard(g);g.setOpacity(isEnabled()?1.f:.45f);
+            g.drawImage(im,getLocalBounds().toFloat(),juce::RectanglePlacement::stretchToFit);
+            if(hasKeyboardFocus(true)){g.setColour(juce::Colour(0xff68d9f2));const auto b=getLocalBounds().toFloat();g.drawHorizontalLine(int(b.getBottom()-3),b.getCentreX()-8,b.getCentreX()+8);}
+            return;
+        }
         // Native window caption: semantic, low-glare hover followed by a
         // clearly lit pressed face. No animations, timers, CSS or WebView2.
         // Keep the existing 34 px click target and original SVG geometry.
@@ -62,7 +77,8 @@ public:
         if (image != nullptr)
         {
             const auto b = getLocalBounds().toFloat();
-            image->drawWithin (g, { b.getCentreX() - 6.0f, b.getCentreY() - 6.0f, 12.0f, 12.0f },
+            const auto size=juce::jlimit(1.0f,juce::jmax(1.0f,juce::jmin(b.getWidth(),b.getHeight())-4.0f),glyphSize_);
+            image->drawWithin (g, { b.getCentreX() - size*.5f, b.getCentreY() - size*.5f, size, size },
                                juce::RectanglePlacement::centred, isEnabled() ? 1.0f : 0.45f);
         }
     }
@@ -99,7 +115,9 @@ private:
             return juce::Drawable::createFromSVG (*xml);
         return {};
     }
+    juce::Image idleArt_,hoverArt_,pressedArt_;
     int kind_;
+    float glyphSize_;
     std::unique_ptr<juce::Drawable> icon_, restoreIcon_, pressedIcon_, pressedRestoreIcon_;
 };
 

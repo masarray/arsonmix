@@ -17,13 +17,15 @@ int main(){
  check(slot.nativeControl&&slot.continuousBypassProcessing,"native graph lease");
  NativeCore reference;check(reference.prepare(48000,128),"reference");
  auto* editor=dynamic_cast<BenderNativeEditor*>(p.createEditorAndMakeActive());
- check(editor&&editor->artworkReady()&&editor->getWidth()==901&&editor->getHeight()==416,"V3.4 compact artwork");
- juce::Slider* pitch=nullptr;juce::Button* expand=nullptr;juce::Button* power=nullptr;
+ check(editor&&editor->artworkReady()&&editor->getWidth()==901&&editor->getHeight()==416,"V3.6 compact artwork");
+ juce::Slider* pitch=nullptr;juce::Button* expand=nullptr;juce::Button* power=nullptr;juce::Button* close=nullptr;
  for(int i=0;i<editor->getNumChildComponents();++i){auto* c=editor->getChildComponent(i);
   if(auto* s=dynamic_cast<juce::Slider*>(c);s&&s->getName()=="Pitch")pitch=s;
-  if(auto* b=dynamic_cast<juce::Button*>(c)){if(b->getName()=="Edit Motion")expand=b;if(b->getName()=="FX power")power=b;}
+  if(auto* b=dynamic_cast<juce::Button*>(c)){if(b->getName()=="Edit Motion")expand=b;if(b->getName()=="FX power")power=b;if(b->getComponentID()=="flux.close")close=b;}
  }
- check(pitch&&expand&&power,"native controls");
+ check(pitch&&expand&&power&&close,"native controls and internal close");
+ check(close->getBounds()==armix::builtin_fx::bender_ui::rect(1667,21,82,78),"close geometry");
+ const auto compact=editor->createComponentSnapshot(editor->getLocalBounds());check(compact.isValid()&&compact.getWidth()==901&&compact.getHeight()==416,"compact plate snapshot");
  // The real editor includes the settings button; menu action uses the same
  // bounded ViewModel transaction tested headlessly.
  bool settingsFound=false;
@@ -33,6 +35,10 @@ int main(){
  expand->onClick();check(editor->getHeight()==661,"expanded");
  check(editor->createComponentSnapshot(editor->getLocalBounds()).isValid(),"expanded render");
  expand->onClick();check(editor->getHeight()==416,"collapse");
+ const auto collapsed=editor->createComponentSnapshot(editor->getLocalBounds());check(collapsed.isValid()&&collapsed.getBounds()==compact.getBounds(),"compact restored geometry");
+ for(int x=0;x<compact.getWidth();x+=7)for(int y=400;y<416;++y)check(compact.getPixelAt(x,y)==collapsed.getPixelAt(x,y),"compact lower chassis stable");
+ struct TestHost:juce::DocumentWindow{bool closed=false;TestHost():DocumentWindow("FLUX test",juce::Colours::black,0,false){}void closeButtonPressed()override{closed=true;setVisible(false);}} host;
+ host.setUsingNativeTitleBar(false);host.setTitleBarHeight(0);host.setContentNonOwned(editor,true);close->onClick();check(host.closed&&p.getActiveEditor()==editor,"internal close hides only editor");host.clearContentComponent();
  bool bypass=false;editor->bindHostPower([&](bool v){bypass=v;return true;},[&]{return bypass?1:0;});
  std::array<float,128> l{},r{},x{},y{};std::uint64_t sample=0;bool changed=false;
  auto block=[&](bool compare){
@@ -53,5 +59,5 @@ int main(){
  power->onClick();check(!bypass,"power wake");for(int k=0;k<32;++k)block(false);block(true);
  p.editorBeingDeleted(editor);delete editor;check(!p.getActiveEditor(),"close");
  editor=dynamic_cast<BenderNativeEditor*>(p.createEditorAndMakeActive());check(editor&&editor->artworkReady(),"reopen");p.editorBeingDeleted(editor);delete editor;
- std::cout<<"FLUX V3.4 real insert smoke PASS\n";return 0;
+ std::cout<<"FLUX V3.6 real insert smoke PASS\n";return 0;
 }
