@@ -58,12 +58,25 @@ class NativeFxWindowLifecycle(unittest.TestCase):
         repair=HOST.split("void refreshVisibleFloatingOwners() noexcept",1)[1].split(
             "void closePluginEditor()",1)[0]
         for owner in ("editorWindow_", "immersibEditorWindow_", "logicalVendorEditor_",
-                      "additionalFxEditors_", "floatingBuiltinFx_", "playerWindow_"):
+                      "additionalFxEditors_", "floatingBuiltinFx_", "playerWindow_",
+                      "sonkuNativeWindow_", "nativePlayerWindow_", "nativeMidiWindow_",
+                      "nativePerformanceWindow_", "nativeSoundPadWindow_", "nativeSoundPadDetached_",
+                      "nativeChannelIdentityWindow_", "midiWindow_", "performanceWindow_",
+                      "soundPadWindow_"):
             self.assertIn(owner,repair)
         self.assertIn("window&&window->isVisible()",repair)
         self.assertIn("attachOwnedFloatingWindow(*window,*this)",repair)
         for operation in ("setVisible(", "toFront(", "setSize(", "setBounds(", "present("):
             self.assertNotIn(operation,repair)
+
+    def test_both_ribbons_repair_owned_peers_after_maximise(self):
+        maximise=HOST.split("void toggleMixerMaximise()",1)[1].split("void ",1)[0]
+        self.assertLess(maximise.index("setFullScreen(!isFullScreen());"),
+                        maximise.index("refreshVisibleFloatingOwners();"))
+        native=HOST.split("case Command::maximise:",1)[1].split("case Command::close:",1)[0]
+        web=HOST.split('else if(operation=="TOGGLE_MAXIMISE")',1)[1].split("else if",1)[0]
+        self.assertIn("toggleMixerMaximise();",native)
+        self.assertIn("toggleMixerMaximise();",web)
 
     def test_mixer_owned_not_global_topmost(self):
         self.assertIn("attachOwnedFloatingWindow (*this, mixer)",HOST)

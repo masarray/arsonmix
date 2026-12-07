@@ -1240,9 +1240,7 @@ public:
                     if(operatorFullscreen_)toggleOperatorFullscreen();
                     setMinimised(true);break;
                 case Command::maximise:
-                    if(operatorFullscreen_)toggleOperatorFullscreen();
-                    else setFullScreen(!isFullScreen());
-                    refreshVisibleFloatingOwners();nativeMixerHost_->repaint();break;
+                    toggleMixerMaximise();nativeMixerHost_->repaint();break;
                 case Command::close:
                     juce::MessageManager::callAsync([safe=juce::Component::SafePointer<ConsoleWindow>(this)]{if(safe)safe->closeButtonPressed();});
                     break;
@@ -1441,6 +1439,16 @@ public:
 #endif
     }
 
+    // Both ribbons use the same ownership repair after the peer transition.
+    void toggleMixerMaximise() {
+        if(operatorFullscreen_) {
+            toggleOperatorFullscreen(); // Already repairs the owned peers.
+            return;
+        }
+        setFullScreen(!isFullScreen());
+        refreshVisibleFloatingOwners();
+    }
+
     // Main window only. Retain the real native caption until the embedded
     // ribbon has installed its controls and the existing GUI handshake succeeds.
     // The existing message-thread tick also observes external OS state changes.
@@ -1483,8 +1491,7 @@ public:
             if(operatorFullscreen_)toggleOperatorFullscreen();
             setMinimised(true);
         } else if(operation=="TOGGLE_MAXIMISE") {
-            if(operatorFullscreen_)toggleOperatorFullscreen();
-            else setFullScreen(!isFullScreen());
+            toggleMixerMaximise();
         } else if(operation=="CLOSE") {
             // Same application quit path as the native caption, Alt+F4 and
             // normal shutdown: session checkpoint, plug-in teardown, audio stop.
@@ -2848,10 +2855,24 @@ private:
         if(logicalVendorEditor_)repair(logicalVendorEditor_->window.get());
         for(const auto& item:additionalFxEditors_)
             if(item)repair(item->window.get());
+#if defined(ARMIX_SONKU_NATIVE_GUI_PILOT)
+        repair(sonkuNativeWindow_.get());
+#endif
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        repair(nativePlayerWindow_.get());
+        repair(nativeMidiWindow_.get());
+        repair(nativePerformanceWindow_.get());
+        repair(nativeSoundPadWindow_.get());
+        repair(nativeSoundPadDetached_.get());
+        repair(nativeChannelIdentityWindow_.get());
+#endif
 #if JUCE_WEB_BROWSER
         for(const auto& item:floatingBuiltinFx_)
             if(item)repair(item->window.get());
         repair(playerWindow_.get());
+        repair(midiWindow_.get());
+        repair(performanceWindow_.get());
+        repair(soundPadWindow_.get());
 #endif
     }
 

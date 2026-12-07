@@ -63,6 +63,17 @@ int main(){
         assert(::GetWindow(popup,GW_OWNER)==mixer);
         assert((::GetWindowLongPtrW(popup,GWL_EXSTYLE)&WS_EX_TOPMOST)==0);
     }
+    // Raising the mixer must not cover either an owned tool or an FX.
+    // SWP_NOACTIVATE makes this invariant independent of CI desktop focus.
+    const auto higher=[](HWND first,HWND second){
+        for(auto h=::GetWindow(first,GW_HWNDNEXT);h;h=::GetWindow(h,GW_HWNDNEXT))
+            if(h==second)return true;
+        return false;
+    };
+    assert(::SetWindowPos(mixer,HWND_TOP,0,0,0,0,
+                          SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE));
+    assert(higher(popup,mixer)&&higher(alternate,mixer));
+    assert((::GetWindowLongPtrW(alternate,GWL_EXSTYLE)&WS_EX_TOPMOST)==0);
     // Overlapping sibling HWNDs: activate alternately, preserving geometry,
     // keyboard focus, visibility and owner. The OS may deny foreground on
     // service runners; arrange our own active window and report explicitly.
@@ -72,11 +83,6 @@ int main(){
     RECT before{};assert(::GetWindowRect(popup,&before));
     const auto foreground=::GetForegroundWindow();
     if(!foreground||::GetAncestor(foreground,GA_ROOTOWNER)==mixer){
-        const auto higher=[](HWND first,HWND second){
-            for(auto h=::GetWindow(first,GW_HWNDNEXT);h;h=::GetWindow(h,GW_HWNDNEXT))
-                if(h==second)return true;
-            return false;
-        };
         for(int i=0;i<100;++i){
             assert(armix::ui::win32::raiseOwnedPopup(popup,mixer)&&higher(popup,alternate));
             assert(armix::ui::win32::raiseOwnedPopup(alternate,mixer)&&higher(alternate,popup));
