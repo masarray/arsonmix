@@ -104,6 +104,27 @@ function Assert-InstalledFactoryFx([string]$Phase) {
     }
 }
 
+# Validate the installed (not just staged/compiled) optional driver payload.
+# No UAC or driver execution: a successful silent install only copies bytes.
+function Assert-InstalledVBCablePayload([string]$Phase) {
+    $payload=Join-Path $install 'ThirdParty/VB-Audio'
+    $archive=Join-Path $payload $vendor.filename
+    if(-not (Test-Path -LiteralPath $archive -PathType Leaf) -or
+       (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant() -cne $vendor.sha256){
+        throw "Installed optional VB-CABLE archive missing or differs from the official pin: $Phase"
+    }
+    foreach($name in @('VB-CABLE-NOTICE.txt','ArSonMixVBCableInstall.ps1')){
+        $reference=Join-Path 'installer' $name
+        $actual=Join-Path $payload $name
+        if(-not (Test-Path -LiteralPath $actual -PathType Leaf) -or
+           (Get-FileHash -LiteralPath $actual -Algorithm SHA256).Hash -cne
+           (Get-FileHash -LiteralPath $reference -Algorithm SHA256).Hash){
+            throw "Installed optional VB-CABLE support file differs: $Phase / $name"
+        }
+    }
+    Write-Host "VBCABLE_INSTALLED_PAYLOAD_VERIFIED: $Phase ($($vendor.sha256))"
+}
+
 # GUI-only updater health deliberately suppresses vendor discovery. Exercise
 # the actual installed ArSonMix.exe's existing isolated VST3 scanner after
 # the independent installed-tree hash gate, never an external fake host.
@@ -223,6 +244,7 @@ try {
        (Test-Path -LiteralPath (Join-Path $install "portable_mode.txt"))){
         throw "Installed EXE hash or storage mode differs from source"
     }
+    Assert-InstalledVBCablePayload "fresh-install"
     Assert-InstalledFactoryFx "fresh-install"
     $factoryFxScanCount=Test-InstalledFactoryFxScanner $installedExe
     $installedManifest=Get-Content -LiteralPath (Join-Path $install "BUILD_PROVENANCE.json") -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -348,6 +370,7 @@ try {
             throw "Old loose legal file survived in-place update: $name"
         }
     }
+    Assert-InstalledVBCablePayload "in-place-upgrade"
     Assert-InstalledFactoryFx "in-place-upgrade"
     Write-Host "INNO_GRACEFUL_UPDATE_PASS: running app Windows session close, verified PE replacement, user files preserved"
     $uninstall=Join-Path $install "unins000.exe"
@@ -364,6 +387,8 @@ try {
         certification="PREVIEW__INSTALLER_INTEGRITY_AND_UPDATE_TESTED";mode="PER_USER_NO_AUTOARM"
         updaterTest="WM_CLOSE_IN_PLACE_SHA256_AND_USER_DATA_PRESERVED"
         factoryFxInstall="VERIFIED_LOCK_AND_RESOURCE_HASHES_FRESH_AND_UPGRADE"
+        vbCablePayload="OFFICIAL_STANDARD_ARCHIVE_VERIFIED_FRESH_AND_UPGRADE_OPT_IN_NO_DRIVER_EXECUTION"
+        vbCableArchiveSha256=$vendor.sha256
         factoryFxInstalledScanCount=$factoryFxScanCount
         factoryFxInstalledScan=if($factoryFxScanCount -gt 0){"NATIVE_INSTALLED_EXE_UID_VERSION_MATCH"}else{"NOT_APPLICABLE_CORE_ONLY"}
         guiStartup="NATIVE_WEBVIEW_READY_NO_AUDIO"
