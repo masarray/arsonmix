@@ -132,6 +132,9 @@ jobs:
             build-native-hardware/native-workflow-header-1440.png
             build-native-hardware/native-mixer-full-fx.png
             build-native-hardware/native-mixer-full-gain.png
+            build-native-hardware/mixer-visual/native-mixer-full-fx.png
+            build-native-hardware/mixer-visual/native-mixer-full-gain.png
+            build-native-hardware/mixer-visual/native-mixer-compact-fx.png
             build-native-hardware/native-mixer-rack-detail.png
             build-native-hardware/native-floating-close-states.png
             build-native-hardware/native-mixer-catalog-picker.png

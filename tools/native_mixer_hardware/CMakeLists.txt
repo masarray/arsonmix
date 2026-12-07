@@ -69,3 +69,6 @@ add_executable(ARMixNativeMixerBankNavigationTest "${REPO}/tests/native_mixer_ba
 target_include_directories(ARMixNativeMixerBankNavigationTest PRIVATE "${REPO}/src/native_mixer")
 target_compile_features(ARMixNativeMixerBankNavigationTest PRIVATE cxx_std_20)
 add_test(NAME NativeMixerBankNavigation COMMAND ARMixNativeMixerBankNavigationTest)
+
+file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/mixer-visual")
+add_test(NAME NativeMixerVisualFullAndCompact COMMAND ARMixNativeMixerHardwareProbe --bank --mixer-visual "${CMAKE_CURRENT_BINARY_DIR}/mixer-visual")

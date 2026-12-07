@@ -156,9 +156,116 @@ static void probeNativeSoundPad(const juce::var& snapshot,const char* evidencePa
     }
     std::cout << "PASS: SoundPad dock, optical lip, aligned level deck and disjoint pager\n";
 }
+static juce::var fullMixerFixture(const juce::var& snapshot){
+    // Ten-channel fixture for offscreen workload and geometry; NOT field PCM.
+    auto full=juce::JSON::parse(juce::JSON::toString(snapshot,false));
+    auto rows=full.getProperty("graph",{}).getProperty("channels",{});
+    auto* channels=rows.getArray();
+    const std::array<juce::String,8> names{"Sound FX","Music Bed","Vocal 1","Vocal 2","Guitar","Keyboard","Playback","Ambience"};
+    const std::array<const char*,10> colours{"#2386a8","#a34560","#bc6a26","#ad923c","#38955d","#1c8f80","#227b9d","#2459a8","#743f94","#8f367c"};
+    juce::Array<juce::var> styles;
+    for(std::size_t i=0;i<names.size();++i){
+        auto c=juce::JSON::parse(juce::JSON::toString((*channels)[1],false));
+        c.getDynamicObject()->setProperty("id",decimalText(30+i));
+        c.getDynamicObject()->setProperty("name",names[i]);
+        channels->insert(2+int(i),c);
+    }
+    for(int i=0;i<10;++i){
+        auto a=std::make_unique<juce::DynamicObject>();
+        a->setProperty("id",(*channels)[i].getProperty("id",{}));
+        a->setProperty("color",colours[std::size_t(i)]);
+        a->setProperty("name",(*channels)[i].getProperty("name",{}));styles.add(juce::var(a.release()));
+    }
+    auto appearance=std::make_unique<juce::DynamicObject>();appearance->setProperty("entries",juce::var(styles));
+    full.getDynamicObject()->setProperty("channelAppearance",juce::var(appearance.release()));
+    return full;
+}
+static void probeFullMixerVisual(const juce::var& full,const char* outputDir){
+    NativeMixerHostSurface host({});
+    host.setSize(1920,1020);host.setVisible(true);host.showNative(true);
+    auto* viewport=dynamic_cast<juce::Viewport*>(host.nativeSurface().getChildComponent(0));
+    auto* surfaceBank=viewport?dynamic_cast<NativeMixerBank*>(viewport->getViewedComponent()):nullptr;
+    check(surfaceBank,"actual full-host mixer viewport");
+    surfaceBank->acceptSnapshot(full); // offscreen probe has no native top-level window peer
+    check(host.nativeSurface().visibleStrips()==11,"Figma 06 full host: 10 channels plus pinned MAIN");
+    NativeMixerStrip* first=nullptr;
+    for(auto* child:surfaceBank->getChildren())
+        if(auto* strip=dynamic_cast<NativeMixerStrip*>(child)){first=strip;break;}
+    check(first&&first->getX()==28&&first->row(Row::effects).getHeight()==296&&
+          first->row(Row::fader).getHeight()==359&&first->row(Row::footer).getHeight()==32,
+          "actual JUCE strip follows Figma 06 body boundaries");
+    const auto raster=host.createComponentSnapshot(host.getLocalBounds(),true,1.f);
+    check(raster.getWidth()==1920&&raster.getHeight()==1020,"Figma 06 full host capture dimensions");
+    check(raster.getPixelAt(700,1005)==juce::Colour(0xff292b2c),"20px footer is pinned below the viewport");
+    // Both comparison files must use the production host, same state,
+    // same WIRE fold and same dimensions as the owner reference. Never
+    // publish a cropped bank-only diagnostic under the full-mixer name.
+    host.setSize(1920,1032);
+    auto visual=juce::JSON::parse(juce::JSON::toString(full,false));
+    auto* visualChannels=visual.getProperty("graph",{}).getProperty("channels",{}).getArray();
+    auto* faces=visual.getProperty("channelAppearance",{}).getProperty("entries",{}).getArray();
+    for(int i=0;i<visualChannels->size();++i){
+        auto& strip=visualChannels->getReference(i);
+        const bool main=i==visualChannels->size()-1;
+        const auto label=main?juce::String("MAIN"):juce::String("CH ")+juce::String(i+1).paddedLeft('0',2);
+        strip.getDynamicObject()->setProperty("name",label);
+        if(!main){
+            faces->getReference(i).getDynamicObject()->setProperty("name",label);
+            auto controls=strip.getProperty("controls",{});
+            controls.getDynamicObject()->setProperty("inputGainDb",i==0?-14.8:0.);
+            controls.getDynamicObject()->setProperty("faderDb",i==0?-13.8:i==1?-17.8:0.);
+            strip.getDynamicObject()->setProperty("source",juce::var{});
+        }else{
+            strip.getDynamicObject()->setProperty("inserts",juce::JSON::parse(R"JSON([
+                {"name":"Enhancer","id":"probe-main-enhancer","catalogId":"probe.enhancer","bypassed":false},
+                {"name":"Limiter","id":"probe-main-limiter","catalogId":"probe.limiter","bypassed":false},
+                {"name":"ImmerSIB","id":"probe-main-immersib","catalogId":"probe.immersib","bypassed":false}
+            ])JSON"));
+        }
+    }
+    // These insert labels and levels are fixture data, not hardware readback.
+    visual.getDynamicObject()->setProperty("telemetry",juce::var{});
+    surfaceBank->acceptSnapshot(visual);
+    host.nativeSurface().setHostStatus("CI VISUAL FIXTURE · NO AUDIO");
+    auto writeHostFrame=[&](ProcessingView view,const char* name,int width=1920){
+        host.setSize(width,1032);
+        surfaceBank->setFold({true,true,true,view},false);
+        int racks=0;
+        for(auto* child:surfaceBank->getChildren())
+            if(auto* strip=dynamic_cast<NativeMixerStrip*>(child))
+                for(auto* widget:strip->getChildren())
+                    if(dynamic_cast<RackPowerKey*>(widget)&&widget->isVisible())++racks;
+        check(racks==(view==ProcessingView::gain?1:host.nativeSurface().visibleStrips()),"MAIN retains its FX Rack in INPUT GAIN");
+        const auto rendered=host.createComponentSnapshot(host.getLocalBounds(),true,1.f);
+        check(rendered.getWidth()==width&&rendered.getHeight()==1032,"same full host dimensions as visual reference");
+        const auto file=juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(outputDir)).getChildFile(name);
+        check(!file.exists()||file.deleteFile(),"stale full host raster");
+        juce::FileOutputStream stream(file);
+        check(stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(rendered,stream),"production host parity capture");
+    };
+    writeHostFrame(ProcessingView::effects,"native-mixer-full-fx.png");
+    writeHostFrame(ProcessingView::gain,"native-mixer-full-gain.png");
+    writeHostFrame(ProcessingView::effects,"native-mixer-compact-fx.png",628);
+    check(host.nativeSurface().visibleStrips()==4,"compact capture shows three channels and pinned MAIN");
+    host.setSize(1920,1032);
+    surfaceBank->setFold({true,true,false,ProcessingView::effects},false);
+    host.showSoundPad();
+    check(host.nativeSurface().visibleStrips()==10,"wide dock reserves one of ten channels, keeps MAIN");
+    host.setSize(1067,1032);
+    check(host.nativeSurface().visibleStrips()==5,"narrow dock keeps four channels plus MAIN");
+    host.setSize(628,704);
+    check(host.nativeSurface().visibleStrips()==4,"minimum-width overlay retains three channels plus MAIN");
+    host.hideSoundPad();host.setSize(1920,1020);
+    check(host.nativeSurface().visibleStrips()==11,"restore width and close pad restores ten channels plus MAIN");
+}
+
 int runBankProbe(int argc,char** argv){
     juce::ScopedJuceInitialiser_GUI gui;
     const auto snapshot=juce::JSON::parse(R"JSON({"schemaVersion":6,"workspaceGeneration":"4","globalFxBypassed":false,"device":{"epoch":"91"},"graph":{"revision":"25","rosterRevision":"9","mainChannelId":"18446744073709551615","capabilities":{"callbackOwnsChannelIds":true,"supportedOps":["SET_FADER","SET_MUTE","SET_SOLO","SET_PAN","SET_INPUT_GAIN","SET_WIRE_GAIN","APPLY_WIRE_TRANSACTION","SET_SEND_ENABLED","LOAD_INSERT","MOVE_INSERT","REMOVE_INSERT"]},"channels":[{"id":"9007199254740993","name":"Host","role":"INPUT","processingFormat":"MONO","primaryOutId":"18446744073709551615","source":{"label":"Input 1"},"controls":{"faderDb":0,"pan":0,"mute":false,"solo":false,"inputGainDb":0},"fxRackBypassed":false,"inserts":[{"name":"Parametric EQ","id":"exact-test-lease","catalogId":"armix.eq","bypassed":false}]},{"id":"12","name":"Music","role":"INPUT","processingFormat":"STEREO","primaryOutId":"18446744073709551615","controls":{"faderDb":-6,"pan":0,"mute":false,"solo":false},"fxRackBypassed":false,"inserts":[]},{"id":"18446744073709551615","name":"Master","role":"MAIN","processingFormat":"STEREO","controls":{"faderDb":0,"pan":0,"mute":false,"solo":false},"fxRackBypassed":false,"inserts":[]}],"edges":[{"edgeId":"9223372036854775808","from":"9007199254740993","to":"12","gainLinear":1,"enabled":true,"sendEnabled":true,"tap":"POST_FADER","primaryOutput":false}]},"telemetry":{"channelMeterGraphRevision":"25","channelMeterRmsPeak":{"9007199254740993":{"peakL":0.5,"peakR":0.5}}}})JSON");
+    if(argc>2 && juce::String::fromUTF8(argv[1])=="--mixer-visual"){
+        probeFullMixerVisual(fullMixerFixture(snapshot),argv[2]);
+        return 0;
+    }
     if(argc>2 && juce::String::fromUTF8(argv[1])=="--soundpad"){
         probeNativeSoundPad(snapshot,argv[2]);
         return 0;
@@ -2621,102 +2728,13 @@ int runBankProbe(int argc,char** argv){
         check(dir.deleteRecursively(),"identity fixture cleanup");
     }
     probeNativeSoundPad(snapshot,argc>1?argv[1]:nullptr);
-    // Ten-channel fixture for offscreen workload and geometry; NOT field PCM.
-    auto full=juce::JSON::parse(juce::JSON::toString(snapshot,false));
-    auto rows=full.getProperty("graph",{}).getProperty("channels",{});
-    auto* channels=rows.getArray();
-    const std::array<juce::String,8> names{"Sound FX","Music Bed","Vocal 1","Vocal 2","Guitar","Keyboard","Playback","Ambience"};
-    const std::array<const char*,10> colours{"#2386a8","#a34560","#bc6a26","#ad923c","#38955d","#1c8f80","#227b9d","#2459a8","#743f94","#8f367c"};
-    juce::Array<juce::var> styles;
-    for(std::size_t i=0;i<names.size();++i){
-        auto c=juce::JSON::parse(juce::JSON::toString((*channels)[1],false));
-        c.getDynamicObject()->setProperty("id",decimalText(30+i));
-        c.getDynamicObject()->setProperty("name",names[i]);
-        channels->insert(2+int(i),c);
-    }
-    for(int i=0;i<10;++i){
-        auto a=std::make_unique<juce::DynamicObject>();
-        a->setProperty("id",(*channels)[i].getProperty("id",{}));
-        a->setProperty("color",colours[std::size_t(i)]);
-        a->setProperty("name",(*channels)[i].getProperty("name",{}));styles.add(juce::var(a.release()));
-    }
-    auto appearance=std::make_unique<juce::DynamicObject>();appearance->setProperty("entries",juce::var(styles));
-    full.getDynamicObject()->setProperty("channelAppearance",juce::var(appearance.release()));
-    bank.setBounds(0,0,1680,860);bank.acceptSnapshot(full);check(bank.visibleStrips()==11,"ten channels plus MAIN");
+    auto full=fullMixerFixture(snapshot);
+    bank.setBounds(0,0,1680,860);
+    bank.acceptSnapshot(full);
+    check(bank.visibleStrips()==11,"ten channels plus MAIN");
     if(argc>1){
-        juce::Component compatibility;
-        NativeMixerHostSurface host(compatibility,{});
-        host.setSize(1920,1020);host.setVisible(true);host.showNative(true);
-        auto* viewport=dynamic_cast<juce::Viewport*>(host.nativeSurface().getChildComponent(0));
-        auto* surfaceBank=viewport?dynamic_cast<NativeMixerBank*>(viewport->getViewedComponent()):nullptr;
-        check(surfaceBank,"actual full-host mixer viewport");
-        surfaceBank->acceptSnapshot(full); // offscreen probe has no native top-level window peer
-        check(host.nativeSurface().visibleStrips()==11,"Figma 06 full host: 10 channels plus pinned MAIN");
-        NativeMixerStrip* first=nullptr;
-        for(auto* child:surfaceBank->getChildren())
-            if(auto* strip=dynamic_cast<NativeMixerStrip*>(child)){first=strip;break;}
-        check(first&&first->getX()==28&&first->row(Row::effects).getHeight()==296&&
-              first->row(Row::fader).getHeight()==359&&first->row(Row::footer).getHeight()==32,
-              "actual JUCE strip follows Figma 06 body boundaries");
-        const auto raster=host.createComponentSnapshot(host.getLocalBounds(),true,1.f);
-        check(raster.getWidth()==1920&&raster.getHeight()==1020,"Figma 06 full host capture dimensions");
-        check(raster.getPixelAt(700,1005)==juce::Colour(0xff292b2c),"20px footer is pinned below the viewport");
-        // Both comparison files must use the production host, same state,
-        // same WIRE fold and same dimensions as the owner reference. Never
-        // publish a cropped bank-only diagnostic under the full-mixer name.
-        host.setSize(1920,1032);
-        auto visual=juce::JSON::parse(juce::JSON::toString(full,false));
-        auto* visualChannels=visual.getProperty("graph",{}).getProperty("channels",{}).getArray();
-        auto* faces=visual.getProperty("channelAppearance",{}).getProperty("entries",{}).getArray();
-        for(int i=0;i<visualChannels->size();++i){
-            auto& strip=visualChannels->getReference(i);
-            const bool main=i==visualChannels->size()-1;
-            const auto label=main?juce::String("MAIN"):juce::String("CH ")+juce::String(i+1).paddedLeft('0',2);
-            strip.getDynamicObject()->setProperty("name",label);
-            if(!main){
-                faces->getReference(i).getDynamicObject()->setProperty("name",label);
-                auto controls=strip.getProperty("controls",{});
-                controls.getDynamicObject()->setProperty("inputGainDb",i==0?-14.8:0.);
-                controls.getDynamicObject()->setProperty("faderDb",i==0?-13.8:i==1?-17.8:0.);
-                strip.getDynamicObject()->setProperty("source",juce::var{});
-            }else{
-                strip.getDynamicObject()->setProperty("inserts",juce::JSON::parse(R"JSON([
-                    {"name":"Enhancer","id":"probe-main-enhancer","catalogId":"probe.enhancer","bypassed":false},
-                    {"name":"Limiter","id":"probe-main-limiter","catalogId":"probe.limiter","bypassed":false},
-                    {"name":"ImmerSIB","id":"probe-main-immersib","catalogId":"probe.immersib","bypassed":false}
-                ])JSON"));
-            }
-        }
-        // These insert labels and levels are fixture data, not hardware readback.
-        visual.getDynamicObject()->setProperty("telemetry",juce::var{});
-        surfaceBank->acceptSnapshot(visual);
-        host.nativeSurface().setHostStatus("CI VISUAL FIXTURE · NO AUDIO");
-        auto writeHostFrame=[&](ProcessingView view,const char* name){
-            surfaceBank->setFold({true,true,true,view},false);
-            int racks=0;
-            for(auto* child:surfaceBank->getChildren())
-                if(auto* strip=dynamic_cast<NativeMixerStrip*>(child))
-                    for(auto* widget:strip->getChildren())
-                        if(dynamic_cast<RackPowerKey*>(widget)&&widget->isVisible())++racks;
-            check(racks==(view==ProcessingView::gain?1:11),"MAIN retains its FX Rack in INPUT GAIN");
-            const auto rendered=host.createComponentSnapshot(host.getLocalBounds(),true,1.f);
-            check(rendered.getWidth()==1920&&rendered.getHeight()==1032,"same full host dimensions as visual reference");
-            const auto file=juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(argv[1])).getSiblingFile(name);
-            check(!file.exists()||file.deleteFile(),"stale full host raster");
-            juce::FileOutputStream stream(file);
-            check(stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(rendered,stream),"production host parity capture");
-        };
-        writeHostFrame(ProcessingView::effects,"native-mixer-full-fx.png");
-        writeHostFrame(ProcessingView::gain,"native-mixer-full-gain.png");
-        surfaceBank->setFold({true,true,false,ProcessingView::effects},false);
-        host.showSoundPad();
-        check(host.nativeSurface().visibleStrips()==10,"wide dock reserves one of ten channels, keeps MAIN");
-        host.setSize(1067,1032);
-        check(host.nativeSurface().visibleStrips()==5,"narrow dock keeps four channels plus MAIN");
-        host.setSize(628,704);
-        check(host.nativeSurface().visibleStrips()==4,"minimum-width overlay retains three channels plus MAIN");
-        host.hideSoundPad();host.setSize(1920,1020);
-        check(host.nativeSurface().visibleStrips()==11,"restore width and close pad restores ten channels plus MAIN");
+        auto dir=juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(argv[1])).getParentDirectory();
+        probeFullMixerVisual(full,dir.getFullPathName().toRawUTF8());
     }
     bank.setFold({true,true,true,ProcessingView::gain},false);
     bank.setViewportSize(1680, 860, 14);
