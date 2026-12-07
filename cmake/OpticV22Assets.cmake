@@ -19,6 +19,7 @@ function(armix_enable_optic_v22_assets target)
       "${d}/signal_core.png"
       "${d}/shell.png"
       "${d}/chassis.png"
+      "${d}/source/precision_chassis_v24.svg"
       "${d}/preset_glass.png"
       "${d}/power_key.png"
       "${d}/selector.png"

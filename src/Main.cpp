@@ -29,6 +29,7 @@
 #include "ArSonWindowPlacement.h"
 #include "MixerZoomPolicy.h"
 #include "NativeOwnedFloatingWindow.h"
+#include "NativeFxFaceplateWindow.h"
 #include "VstOrbitController.h"
 #include "VstOrbitState.h"
 #include "../engine/core/OrbitDistanceMapping.h"
@@ -370,12 +371,12 @@ public:
     void pageFinishedLoading (const juce::String&) override {}
 };
 
-class PluginEditorWindow final : public juce::DocumentWindow, private juce::AsyncUpdater
+class PluginEditorWindow final : public armix::ui::NativeFxFaceplateWindow, private juce::AsyncUpdater
 {
 public:
     PluginEditorWindow (const juce::String& title, armix::ui::HostedAudioEditor editorOwner,
                         juce::Component& mixer)
-        : DocumentWindow (title, juce::Colour (0xff14212a), allButtons),
+        : NativeFxFaceplateWindow (title, juce::Colour (0xff14212a), allButtons),
           mixer_ (mixer), ownedEditor_(std::move(editorOwner))
     {
         auto* editor=ownedEditor_.get();
@@ -415,6 +416,8 @@ public:
         auto* guitar=dynamic_cast<armix::builtin_fx::GuitarRigEditor*>(editor);
         const bool guitarFaceplate=guitar&&guitar->usesHardwareChrome();
         if(guitarFaceplate)guitar->bindHostWindow([this]{closeButtonPressed();},mixer.getScreenBounds());
+        // Both full-bleed hardware faceplates use the same border policy.
+        setContentOwnsChrome(opticFaceplate||benderFaceplate_);
         if(benderFaceplate_)benderScale_=std::make_unique<juce::NativeScaleFactorNotifier>(this,[this](float){triggerAsyncUpdate();});
         if(reverbFaceplate||rappSonFaceplate||opticFaceplate||multibandFaceplate||dynamicEqFaceplate||benderFaceplate_||guitarFaceplate) {
             setUsingNativeTitleBar(false);
@@ -511,7 +514,6 @@ public:
         return peer&&armix::ui::win32::hardwareWindowRegionMatches(peer->getNativeHandle(),armix::builtin_fx::bender_ui::width,armix::builtin_fx::bender_ui::cornerRadius);
     }
 #endif
-    juce::BorderSize<int> getBorderThickness() const override {if(benderFaceplate_)return juce::BorderSize<int>(0);return juce::DocumentWindow::getBorderThickness();}
     void moved() override {juce::DocumentWindow::moved();if(benderFaceplate_)triggerAsyncUpdate();}
     void resized() override {juce::DocumentWindow::resized();if(benderFaceplate_)triggerAsyncUpdate();}
     void closeButtonPressed() override {

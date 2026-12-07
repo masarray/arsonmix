@@ -75,15 +75,21 @@ public:
   for(size_t i=0;i<images.size();++i){int n=0;const auto* b=OpticV22Assets::getNamedResource(specs[i].name,n);if(b&&n>0)images[i]=ImageFileFormat::loadFrom(b,size_t(n));
    valid=valid&&images[i].isValid()&&images[i].getWidth()==specs[i].w&&images[i].getHeight()==specs[i].h;}
   valid=valid&&inter()!=nullptr&&doto()!=nullptr;
-  Graphics g(base);ColourGradient grad(rgb(0xa3abb5),0,0,rgb(0x202630),0,590,false);
-  grad.addColour(.06,rgb(0x454e5c));grad.addColour(.18,rgb(0x222b36));grad.addColour(.78,rgb(0x151b24));grad.addColour(.98,rgb(0x57616d));
-  g.setGradientFill(grad);g.fillRoundedRectangle(0,0,900,590,24);
-  put(g,shell,3,3);put(g,chassis,6,8);put(g,preset_glass,273,22);put(g,power_key,819,20);
+  Graphics g(base);
+  // Full-bleed Figma V2.4 SVG, one cached opaque chassis, no old layered
+  // bitmap rim or external blur. The remaining approved assets are unchanged.
+  g.fillAll(rgb(0x333d48));
+  int chromeSize=0;const auto* chromeData=OpticV22Assets::getNamedResource("precision_chassis_v24_svg",chromeSize);
+  auto xml=chromeData&&chromeSize>0?XmlDocument::parse(String::fromUTF8(chromeData,chromeSize)):nullptr;
+  auto chrome=xml?Drawable::createFromSVG(*xml):nullptr;
+  valid=valid&&chrome!=nullptr;
+  if(chrome){const auto bounds=chrome->getDrawableBounds();valid=valid&&std::abs(bounds.getWidth()-900.f)<.01f&&std::abs(bounds.getHeight()-590.f)<.01f;chrome->draw(g,1.f);}
+  put(g,preset_glass,247,22);put(g,power_key,793,20);
   put(g,display_bevel,14,65);put(g,display_glass,26,74);put(g,reflection,29,77);put(g,lower_deck,21,504);
   for(int i=0;i<3;++i)put(g,selector,53+278*i,448);
-  for(int i=0;i<2;++i)put(g,utility_key,597+52*i,21);
+  for(int i=0;i<2;++i)put(g,utility_key,571+52*i,21);
   for(int i=0;i<6;++i)put(g,quick_key,33+68*i,529);
-  key(g,712,22);key(g,755,519);
+  key(g,686,22);key(g,755,519);
   label(g,"A R S O N M I X",{28,18,200,15},11,0xb9c6d7);
   label(g,"VOICE CHANGER",{28,32,220,25},23,0xf1f5fb);
   label(g,"VOICE DNA",{43,86,190,15},11,0x9baec8);
