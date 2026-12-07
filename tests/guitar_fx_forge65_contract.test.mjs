@@ -29,9 +29,9 @@ test("FORGE idle redraws only when observed quantized meter, status or accepted 
  const e=readFileSync(new URL("../engine/builtin_fx/GuitarRigEditor.h",import.meta.url),"utf8");
  const tick=e.slice(e.indexOf("void timerCallback() override"),e.indexOf("void loadArt()"));
  assert(tick.includes("if(in!=meterIn_||out!=meterOut_)"));assert(tick.includes("if(live!=meterLive_)"));
- assert(tick.includes("if(!forge_.ready()){repaint();return;}"));
+ assert(tick.includes("if(!usesHardwareChrome()){repaint();return;}"));
  assert(!tick.trimEnd().endsWith("repaint();\n    }"));
- assert(e.includes("if(!forge_.ready())loadArt();"));
+ assert(e.includes("if(!usesHardwareChrome())loadArt();"));
  assert(e.includes("lastSerial_=processor_.observedBlockSerial();"));
  assert(e.includes("hasObservedBlock_&&nowMs_-lastBlockMs_<900"));
  assert(e.includes("repaintParameter(module);"));
@@ -57,3 +57,26 @@ test("signal path focus uses bounded Figma optical layers independently from DSP
 });
 
 import "./guitar_fx_forge66_motion.test.mjs";
+
+test("V6.8 independent Figma PNG atlas has registered physical states and native-only shell",()=>{
+ const b=readFileSync(new URL("../design-references/guitar-fx/assets/gfx-v68-shell.png",import.meta.url));
+ assert.equal(b.subarray(0,8).toString("hex"),"89504e470d0a1a0a");
+ assert.equal(b.readUInt32BE(16),680);assert.equal(b.readUInt32BE(20),860);
+ let p=8,dat=[];while(p+12<=b.length){const n=b.readUInt32BE(p),tag=b.toString("ascii",p+4,p+8);assert(p+12+n<=b.length);if(tag==="IDAT")dat.push(b.subarray(p+8,p+8+n));p+=n+12;if(tag==="IEND")break;}
+ assert(inflateSync(Buffer.concat(dat)).length>0);
+ const e=readFileSync(new URL("../engine/builtin_fx/GuitarRigEditor.h",import.meta.url),"utf8");
+ const art=readFileSync(new URL("../engine/builtin_fx/GuitarRigForge65Art.h",import.meta.url),"utf8");
+ assert(e.includes("preset_.setVisible(false)")&&e.includes("addChildComponent(presetMenu_)"));
+ assert(e.includes("stomp_.setToggleState(accepted_.blocks[0].enabled")&&e.includes("driveStomp_.setToggleState(accepted_.blocks[1].enabled"));
+ assert(art.includes("const bool down=pressed||b.getToggleState()"));
+ assert(e.includes("accepted_.blocks[i].enabled?shell_.moduleOn:shell_.moduleOff"));
+ assert(e.includes("hostClose_")&&e.includes("displayFit(anchor)"));
+});
+
+test("V6.8 uses shared caption and one exact FIELD native probe",()=>{
+ const e=readFileSync(new URL("../engine/builtin_fx/GuitarRigEditor.h",import.meta.url),"utf8");
+ assert(e.includes("armix::ui::MixerCaptionButton close_")&&e.includes("close_.setBounds(scaled({1262,29,24,24}))"));
+ assert(!e.includes("shell_.close"));
+ const cm=readFileSync(new URL("../CMakeLists.txt",import.meta.url),"utf8");
+ assert(cm.includes("ARMIX_FORGE_FIELD_SMOKE=1")&&cm.includes("VerifyForgeField.cmake"));
+});

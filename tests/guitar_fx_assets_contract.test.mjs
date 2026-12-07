@@ -163,7 +163,7 @@ test("production guitar hardware is layered and old prototype art is not embedde
         "production binary must exclude deprecated old baked-footpedal PNGs");
  assert(editor.includes("juce::Rectangle<int> knobBounds("),
         "independent physical knob hit targets must follow artwork anchors");
- assert(editor.includes("stomp_.onClick=")&&editor.includes("toggleBlock(forge_.ready()?0u:focus_)")&&
+ assert(editor.includes("stomp_.onClick=")&&editor.includes("toggleBlock(usesHardwareChrome()?0u:focus_)")&&
         editor.includes("driveStomp_.onClick=[this]{toggleBlock(1);}")&&editor.includes("toggleBlock(i);")&&
         editor.includes("draft_.blocks[i].enabled=!draft_.blocks[i].enabled;")&&
         editor.includes("markCustom();dirty_=true;refreshWidgets();repaint();"),
