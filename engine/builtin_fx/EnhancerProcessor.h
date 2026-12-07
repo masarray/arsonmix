@@ -23,8 +23,13 @@ public:
     void setCurrentProgram(int) override{}
     const juce::String getProgramName(int) override{return "Current";}
     void changeProgramName(int,const juce::String&) override{}
+#if defined(ARMIX_NATIVE_ENHANCER_EDITOR)
+    bool hasEditor() const override{return true;}
+    juce::AudioProcessorEditor* createEditor() override;
+#else
     bool hasEditor() const override{return false;}
     juce::AudioProcessorEditor* createEditor() override{return nullptr;}
+#endif
     bool isBusesLayoutSupported(const BusesLayout& l) const override{
         return l.getMainInputChannelSet()==juce::AudioChannelSet::stereo()&&l.getMainOutputChannelSet()==juce::AudioChannelSet::stereo();
     }
@@ -136,3 +141,7 @@ private:
     std::uint64_t epoch_=0,midiRevision_=0,midiRequest_=0;bool sealed_=false;
 };
 }
+
+#if defined(ARMIX_NATIVE_ENHANCER_EDITOR)
+#include "EnhancerNativeEditor.h"
+#endif

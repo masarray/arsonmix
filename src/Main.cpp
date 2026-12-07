@@ -419,6 +419,9 @@ public:
             ||dynamic_cast<armix::builtin_fx::de_ezzer::NativeEditor*>(editor)!=nullptr
             ||dynamic_cast<armix::builtin_fx::AutoDuckerNativeEditor*>(editor)!=nullptr
 #endif
+#if defined(ARMIX_NATIVE_ENHANCER_EDITOR)
+            ||dynamic_cast<armix::builtin_fx::EnhancerNativeEditor*>(editor)!=nullptr
+#endif
 #if defined(ARMIX_NATIVE_TITANIUM_COMP)
             ||dynamic_cast<armix::builtin_fx::NativeTitaniumCompressorEditor*>(editor)!=nullptr
 #endif
@@ -522,6 +525,10 @@ public:
             dez->setHostVisible(isShowing());
         if(auto* ducker=dynamic_cast<armix::builtin_fx::AutoDuckerNativeEditor*>(ownedEditor_.get()))
             ducker->setHostVisible(isShowing());
+#endif
+#if defined(ARMIX_NATIVE_ENHANCER_EDITOR)
+        if(auto* enh=dynamic_cast<armix::builtin_fx::EnhancerNativeEditor*>(ownedEditor_.get()))
+            enh->setHostVisible(isShowing());
 #endif
 #if defined(ARMIX_NATIVE_OPTIC_CANDIDATE)
         if(auto* optic=dynamic_cast<armix::builtin_fx::OpticV22Editor*>(ownedEditor_.get()))
@@ -2157,6 +2164,8 @@ private:
         std::uint64_t instance=0,epoch=0,revision=0;
         juce::uint32 started=0;
         bool timeoutNotified=false;
+        std::function<bool()> nativeLease;
+        std::function<void(bool)> nativeCompletion;
     };
     // CONTROL only: one in-flight edit per actual processor, not one per FX type.
     std::vector<PendingNativeEnhancer> pendingNativeEnhancers_;
@@ -9366,21 +9375,64 @@ private:
             armix::builtin_fx::enhancer::Control::Ack ack{};
             const bool completed=proc&&proc->pollAck(ack);
             const bool same=proc&&proc->instance()==p.instance&&proc->epoch()==p.epoch;
-            const bool current=same&&enhancerLease(p.request)==p.owner;
+            const bool current=same&&(p.nativeLease?p.nativeLease():enhancerLease(p.request)==p.owner);
+            const auto reply=[&](bool ok){
+                if(p.nativeCompletion)p.nativeCompletion(ok);
+                else emitEnhancerReply("arMixBuiltinEnhancerAck",p.request,ok,
+                    ok?armix::builtin_fx::enhancer::bridge::snapshot(*proc,false):juce::var{});
+            };
             if(!completed&&current){
                 if(!p.timeoutNotified&&juce::Time::getMillisecondCounter()-p.started>=3000u){
-                    p.timeoutNotified=true;
-                    emitEnhancerReply("arMixBuiltinEnhancerAck",p.request,false);
+                    p.timeoutNotified=true;reply(false);
                 }
                 return false; // no invented cancellation of an audio-owned command
             }
             const bool matched=completed&&current&&ack.applied&&ack.epoch==p.epoch&&ack.revision==p.revision;
-            if(!p.timeoutNotified)
-                emitEnhancerReply("arMixBuiltinEnhancerAck",p.request,matched,
-                    matched?armix::builtin_fx::enhancer::bridge::snapshot(*proc,false):juce::var{});
+            if(!p.timeoutNotified)reply(matched);
             return true;
         });
     }
+#if defined(ARMIX_NATIVE_ENHANCER_EDITOR)
+    void bindNativeEnhancer(armix::builtin_fx::EnhancerNativeEditor& face,
+        armix::mixer::LiveChannelFxGraph::InstanceLease owner,std::uint64_t epoch,
+        armix::mixer::ChannelId channel,std::size_t slot,const juce::String& token){
+        using namespace armix::builtin_fx;
+        using armix::ui::builtInFxBypass;
+        const auto power=[this,owner,channel,slot,token]{
+            return engine_.retainedNativeFxPower(owner,channel,slot,token);
+        };
+        const auto lease=[this,owner,epoch,power]{
+            return engine_.retainsRoutedFxEditor(epoch,owner)&&power().valid;
+        };
+        const auto access=[this,lease]{
+            return !sessionLifecycleShuttingDown_&&!nativeShowBusy_&&!studioBackupBusy_&&!deviceApply_.busy()&&
+                !engine_.independentClockActive()&&!engine_.isGraphSwitchPending()&&lease();
+        };
+        face.bindHost({access,
+            [this,owner,lease,access](enhancer::Parameters values,std::uint64_t base,EnhancerNativeEditor::Reply done){
+                auto* proc=dynamic_cast<EnhancerProcessor*>(owner->processor.get());
+                if(!proc||!proc->isReady()||!access()||!values.valid()||base!=proc->revision()||
+                   base==std::numeric_limits<std::uint64_t>::max()||!proc->stateSnapshotQuiescent()||
+                   pendingNativeEnhancers_.size()>=64||
+                   std::any_of(pendingNativeEnhancers_.begin(),pendingNativeEnhancers_.end(),
+                       [&owner](const auto& pending){return pending.owner==owner;}))return false;
+                // Reserve on CONTROL before submitting. The existing timer,
+                // not the editor's lifetime, owns completion and persistence.
+                if(pendingNativeEnhancers_.capacity()<64)pendingNativeEnhancers_.reserve(64);
+                PendingNativeEnhancer pending{owner,{},proc->instance(),proc->epoch(),base+1,
+                    juce::Time::getMillisecondCounter(),false,lease,std::move(done)};
+                if(!proc->queue({pending.epoch,pending.revision,values}))return false;
+                pendingNativeEnhancers_.push_back(std::move(pending));return true;
+            },
+            [power]{const auto p=power();return builtInFxBypass(p.valid,p.slotBypassed,p.rackBypassed,p.globalBypassed);},
+            [this,owner,channel,slot,token,power,access]{
+                if(!access())return;
+                const auto p=power();
+                if(p.valid&&!p.globalBypassed&&!p.rackBypassed&&
+                   engine_.bypassRetainedNativeFx(owner,channel,slot,token,!p.slotBypassed))emitApprovedNativeSnapshot();
+            }});
+    }
+#endif
     auto keyControlLease(const armix::builtin_fx::NativeFxControlRequest& r) {
         return r.valid&&!r.unbound?engine_.leaseNativeVst3Editor(r.epoch,r.revision,
             armix::mixer::ChannelId{r.channel},static_cast<std::size_t>(r.slot),
@@ -16656,6 +16708,11 @@ private:
                                     return access()?dynamic_cast<arsonmix::harmony_v2::HarmonyV2Processor*>(held->processor.get()):nullptr;
                                 });
                             }
+#if defined(ARMIX_NATIVE_ENHANCER_EDITOR)
+                            if(nativeTarget)if(auto* face=dynamic_cast<armix::builtin_fx::EnhancerNativeEditor*>(editor))
+                                bindNativeEnhancer(*face,owner,retainedEpoch,armix::mixer::ChannelId{nativeChannel},
+                                                   std::size_t(slot),token);
+#endif
                             // Vocal Delay owns only internal wet power/TAIL. Rack
                             // bypass remains the existing independent hard safety gate.
                             if(auto* delay=dynamic_cast<armix::builtin_fx::vocal_delay::SingerEditor*>(editor)) {

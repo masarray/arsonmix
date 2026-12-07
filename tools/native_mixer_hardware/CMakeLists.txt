@@ -86,3 +86,12 @@ target_link_libraries(ARMixNativeLegacyFxRackTest PRIVATE NativeMixerArtwork juc
 add_test(NAME NativeDeEzzerRackEditor COMMAND ARMixNativeLegacyFxRackTest "${CMAKE_CURRENT_BINARY_DIR}/de-ezzer-native.png")
 add_test(NAME NativeAutoDuckerRackEditor COMMAND ARMixNativeLegacyFxRackTest --ducker "${CMAKE_CURRENT_BINARY_DIR}/auto-ducker-native.png")
 add_test(NAME NativeMixerOfflineWireDocument COMMAND ARMixNativeLegacyFxRackTest --offline-wire-document)
+
+include("${REPO}/cmake/NativeEnhancerArtwork.cmake")
+armix_enable_native_enhancer_editor("${REPO}")
+juce_add_console_app(ARMixNativeEnhancerEditorTest PRODUCT_NAME "Native Enhancer Editor")
+target_compile_features(ARMixNativeEnhancerEditorTest PRIVATE cxx_std_20)
+target_sources(ARMixNativeEnhancerEditorTest PRIVATE "${REPO}/tests/native_enhancer_editor_test.cpp")
+target_compile_definitions(ARMixNativeEnhancerEditorTest PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 ARMIX_NATIVE_ENHANCER_EDITOR=1)
+target_link_libraries(ARMixNativeEnhancerEditorTest PRIVATE NativeEnhancerAssets NativeMixerArtwork juce::juce_audio_processors juce::juce_recommended_config_flags)
+add_test(NAME NativeEnhancerEditor COMMAND ARMixNativeEnhancerEditorTest "${CMAKE_CURRENT_BINARY_DIR}/enhancer-native.png")
