@@ -374,6 +374,65 @@ static void probePrismPlayer(const char* outputDir=nullptr){
         }
 }
 
+static void probeNativeFxRackGesture(const juce::var& snapshot){
+    // Exercise the actual NativeMixerStrip pointer entry point; synthetic
+    // PCM/dashboard state is not used as a substitute for MOVE_INSERT.
+    MixerProbeWindow window;window.setSize(626,866);
+    NativeMixerBank dragBank;dragBank.setBounds(window.getLocalBounds());window.addAndMakeVisible(dragBank);
+    window.addToDesktop(juce::ComponentPeer::windowIsTemporary);window.setVisible(true);
+    dragBank.acceptSnapshot(snapshot);
+    NativeMixerStrip *from=nullptr,*to=nullptr;
+    for(auto* child:dragBank.getChildren())if(auto* strip=dynamic_cast<NativeMixerStrip*>(child)){
+        if(strip->identity()==9007199254740993ULL)from=strip;
+        if(strip->identity()==12)to=strip;
+    }
+    check(from&&to&&dragBank.isShowing(),"native desktop rack gesture fixture");
+    std::vector<juce::var> sent;
+    dragBank.onIntent=[&](juce::var command){sent.push_back(command);};
+    const auto start=from->fxSlotBounds(0).getCentre().toFloat();
+    const auto dest=from->getLocalPoint(to,to->fxSlotBounds(0).getCentre()).toFloat();
+    const auto mouse=juce::Desktop::getInstance().getMainMouseSource();
+    const auto time=juce::Time::getCurrentTime();
+    const auto event=[&](juce::Point<float> p,bool down,bool moved){
+        const auto mods=down?juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier):juce::ModifierKeys{};
+        return juce::MouseEvent(mouse,p,mods,0,0,0,0,0,from,from,time,start,time,1,moved);
+    };
+    from->mouseDown(event(start,true,false));
+    from->mouseDrag(event(start.translated(3,0),true,false));
+    check(sent.empty(),"FX press and sub-threshold drag do not open editor or move");
+    from->mouseDrag(event(dest,true,true));
+    check(from->keyPressed(juce::KeyPress(juce::KeyPress::escapeKey)),"Escape cancels armed rack drag");
+    from->mouseUp(event(dest,false,true));
+    check(sent.empty(),"cancelled FX movement sends no command");
+    from->mouseDown(event(start,true,false));
+    from->mouseDrag(event(dest,true,true));
+    check(sent.empty(),"drag preview never submits an FX edit");
+    from->mouseUp(event(dest,false,true));
+    check(sent.size()==1&&sent[0].getProperty("operation",{})==juce::var("MOVE_INSERT"),"cross-rack drop issues one native command");
+    const auto payload=sent.front().getProperty("payload",{});
+    check(payload.getProperty("instanceId",{})==juce::var("exact-test-lease")&&
+          payload.getProperty("toChannelId",{})==juce::var("12")&&
+          int(payload.getProperty("toSlot",{}))==0,"exact lease and insertion slot for empty target");
+    auto stale=juce::JSON::parse(R"({"requestId":"foreign","status":"ACCEPTED","deviceEpoch":"91","graphRevision":"26","rosterRevision":"9"})");
+    check(!dragBank.acceptAck(stale),"wrong receipt cannot acknowledge the FX move");
+    const auto stillInstalled=[&]{const auto* ch=dragBank.routingProjection().find(from->identity());
+        return ch&&!ch->effects.empty()&&ch->effects[0].instance=="exact-test-lease";};
+    check(stillInstalled(),"pointer gesture did not optimistically remove slot");
+    stale.getDynamicObject()->setProperty("requestId",sent.front().getProperty("requestId",{}));
+    check(dragBank.acceptAck(stale)&&stillInstalled(),"ack alone does not replace accepted FX Rack");
+    auto fresh=snapshot.clone();const auto graph=fresh.getProperty("graph",{});
+    const auto channels=graph.getProperty("channels",{});
+    const auto moved=channels[0].getProperty("inserts",{}).clone();
+    channels[0].getDynamicObject()->setProperty("inserts",juce::var(juce::Array<juce::var>{}));
+    channels[1].getDynamicObject()->setProperty("inserts",moved);
+    graph.getDynamicObject()->setProperty("revision","26");
+    dragBank.acceptSnapshot(fresh);
+    const auto* destRow=dragBank.routingProjection().find(to->identity());
+    check(!stillInstalled()&&destRow&&destRow->effects.size()==1&&destRow->effects.front().instance=="exact-test-lease",
+          "accepted revision alone moves the instance to its exact destination");
+    window.removeFromDesktop();
+}
+
 int runBankProbe(int argc,char** argv){
     juce::ScopedJuceInitialiser_GUI gui;
     const auto snapshot=juce::JSON::parse(R"JSON({"schemaVersion":6,"workspaceGeneration":"4","globalFxBypassed":false,"device":{"epoch":"91"},"graph":{"revision":"25","rosterRevision":"9","mainChannelId":"18446744073709551615","capabilities":{"callbackOwnsChannelIds":true,"supportedOps":["SET_FADER","SET_MUTE","SET_SOLO","SET_PAN","SET_INPUT_GAIN","SET_WIRE_GAIN","APPLY_WIRE_TRANSACTION","SET_SEND_ENABLED","LOAD_INSERT","MOVE_INSERT","REMOVE_INSERT"]},"channels":[{"id":"9007199254740993","name":"Host","role":"INPUT","processingFormat":"MONO","primaryOutId":"18446744073709551615","source":{"label":"Input 1"},"controls":{"faderDb":0,"pan":0,"mute":false,"solo":false,"inputGainDb":0},"fxRackBypassed":false,"inserts":[{"name":"Parametric EQ","id":"exact-test-lease","catalogId":"armix.eq","bypassed":false}]},{"id":"12","name":"Music","role":"INPUT","processingFormat":"STEREO","primaryOutId":"18446744073709551615","controls":{"faderDb":-6,"pan":0,"mute":false,"solo":false},"fxRackBypassed":false,"inserts":[]},{"id":"18446744073709551615","name":"Master","role":"MAIN","processingFormat":"STEREO","controls":{"faderDb":0,"pan":0,"mute":false,"solo":false},"fxRackBypassed":false,"inserts":[]}],"edges":[{"edgeId":"9223372036854775808","from":"9007199254740993","to":"12","gainLinear":1,"enabled":true,"sendEnabled":true,"tap":"POST_FADER","primaryOutput":false}]},"telemetry":{"channelMeterGraphRevision":"25","channelMeterRmsPeak":{"9007199254740993":{"peakL":0.5,"peakR":0.5}}}})JSON");
@@ -387,6 +446,10 @@ int runBankProbe(int argc,char** argv){
     }
     if(argc>2 && juce::String::fromUTF8(argv[1])=="--soundpad"){
         probeNativeSoundPad(snapshot,argv[2]);
+        return 0;
+    }
+    if(argc>2 && juce::String::fromUTF8(argv[1])=="--fx-rack-gesture"){
+        probeNativeFxRackGesture(snapshot);
         return 0;
     }
     if(argc>2 && juce::String::fromUTF8(argv[1])=="--wire-bus-gesture"){
@@ -2552,48 +2615,7 @@ int runBankProbe(int argc,char** argv){
         manager.hide();check(!manager.ready()&&commands.size()==beforeClose,"closing manager does not touch mixer commands");
         owner.removeFromDesktop();
     }
-    {
-        // Exercise the actual NativeMixerStrip pointer entry point; synthetic
-        // PCM/dashboard state is not used as a substitute for MOVE_INSERT.
-        NativeMixerBank dragBank;
-        dragBank.setBounds(0,0,626,866);
-        dragBank.addToDesktop(juce::ComponentPeer::windowIsTemporary);
-        dragBank.setVisible(true);
-        dragBank.acceptSnapshot(snapshot);
-        NativeMixerStrip *from=nullptr,*to=nullptr;
-        for(auto* child:dragBank.getChildren())if(auto* strip=dynamic_cast<NativeMixerStrip*>(child)){
-            if(strip->identity()==9007199254740993ULL)from=strip;
-            if(strip->identity()==12)to=strip;
-        }
-        check(from&&to&&dragBank.isShowing(),"native desktop rack gesture fixture");
-        std::vector<juce::var> sent;
-        dragBank.onIntent=[&](juce::var command){sent.push_back(command);};
-        const auto start=from->fxSlotBounds(0).getCentre().toFloat();
-        const auto dest=from->getLocalPoint(to,to->fxSlotBounds(0).getCentre()).toFloat();
-        const auto mouse=juce::Desktop::getInstance().getMainMouseSource();
-        const auto time=juce::Time::getCurrentTime();
-        const auto event=[&](juce::Point<float> p,bool down,bool moved){
-            const auto mods=down?juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier):juce::ModifierKeys{};
-            return juce::MouseEvent(mouse,p,mods,0,0,0,0,0,from,from,time,start,time,1,moved);
-        };
-        from->mouseDown(event(start,true,false));
-        from->mouseDrag(event(start.translated(3,0),true,false));
-        check(sent.empty(),"FX press and sub-threshold drag do not open editor or move");
-        from->mouseDrag(event(dest,true,true));
-        check(from->keyPressed(juce::KeyPress(juce::KeyPress::escapeKey)),"Escape cancels armed rack drag");
-        from->mouseUp(event(dest,false,true));
-        check(sent.empty(),"cancelled FX movement sends no command");
-        from->mouseDown(event(start,true,false));
-        from->mouseDrag(event(dest,true,true));
-        check(sent.empty(),"drag preview never submits an FX edit");
-        from->mouseUp(event(dest,false,true));
-        check(sent.size()==1&&sent[0].getProperty("operation",{})==juce::var("MOVE_INSERT"),"cross-rack drop issues one native command");
-        const auto payload=sent.front().getProperty("payload",{});
-        check(payload.getProperty("instanceId",{})==juce::var("exact-test-lease")&&
-              payload.getProperty("toChannelId",{})==juce::var("12")&&
-              int(payload.getProperty("toSlot",{}))==0,"exact lease and insertion slot for empty target");
-        dragBank.removeFromDesktop();
-    }
+    probeNativeFxRackGesture(snapshot);
     {
         NativeMixerBank wireBank;
         wireBank.setBounds(0,0,626,866);
