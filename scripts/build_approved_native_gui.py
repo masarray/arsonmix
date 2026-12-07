@@ -173,6 +173,10 @@ NATIVE_EVENT_HOOKS = (
     ("  marker.style.setProperty('--peak-extent',extent+'px');\n",
      "  const peakExtent=extent+'px';\n"
      "  if(painted.peakExtent!==peakExtent){marker.style.setProperty('--peak-extent',peakExtent);painted.peakExtent=peakExtent;}\n"),
+    # Direct clear must invalidate the cached style values as well as the
+    # hold, otherwise the same measured level after a lease change is lost.
+    ("clearMeter:(fill,key)=>{meterPeakHolds.delete(key);if(fill){",
+     "clearMeter:(fill,key)=>{meterPeakHolds.delete(key);if(fill){nativeMeterPainted.delete(fill);"),
     # Stage B: WIRE idle pointer proximity still works, but avoid forcing a
     # synchronous layout read for *every mousemove* while a 12 Hz snapshot
     # updates native meters. Bound geometry age and invalidate on scroll/resize.
