@@ -1,6 +1,15 @@
 cmake_minimum_required(VERSION 3.22)
 project(ARMixConsole VERSION 0.5.0 LANGUAGES C CXX)
 option(ARMIX_NATIVE_ANTIVALS_CANDIDATE "Opt-in AntiVals M8 native owner audition; not public distribution" OFF)
+# Dynamic EQ private FIELD candidate; never changes the public product profile.
+if("$ENV{FIELD_PREVIEW}" STREQUAL "true")
+  option(ARMIX_NATIVE_DYNAMIC_EQ_CANDIDATE "Enable native Dynamic EQ in private FIELD" ON)
+  if(NOT ARMIX_NATIVE_DYNAMIC_EQ_CANDIDATE)
+    message(FATAL_ERROR "FIELD requires native Dynamic EQ")
+  endif()
+else()
+  option(ARMIX_NATIVE_DYNAMIC_EQ_CANDIDATE "Enable private native Dynamic EQ candidate" OFF)
+endif()
 # The authenticated FIELD lane is the explicit private audition opt-in.
 # Fixed-inventory and public profiles have no FIELD_PREVIEW and stay unchanged.
 if("$ENV{FIELD_PREVIEW}" STREQUAL "true")
@@ -621,14 +630,41 @@ target_compile_definitions(ARMixConsole PRIVATE ARMIX_GEQ31_VECTOR_ASSET=1 ARMIX
 
 target_link_libraries(ARMixConsole PRIVATE ARMixArVerbCore)
 target_link_libraries(ARMixConsole PRIVATE ARMixReverbInterFont)
-if(ARMIX_NATIVE_RAPPSON_CANDIDATE)
-  # Both fonts already ship as checked-in static OFL assets. Doto weight 900.
-  # Target-specific opt-in: no resource dependencies for unrelated FX tests.
+if(ARMIX_NATIVE_DYNAMIC_EQ_CANDIDATE)
+  file(GLOB DYNAMIC_EQ_ASSETS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/engine/builtin_fx/dynamic_eq/assets/*.svg" "${CMAKE_CURRENT_SOURCE_DIR}/engine/builtin_fx/dynamic_eq/assets/*.png")
+  juce_add_binary_data(ARMixDynamicEqArtwork HEADER_NAME DynamicEqArtworkData.h NAMESPACE DynamicEqArtworkData SOURCES ${DYNAMIC_EQ_ASSETS})
+  target_link_libraries(ARMixConsole PRIVATE ARMixDynamicEqArtwork)
+  target_compile_definitions(ARMixConsole PRIVATE ARMIX_NATIVE_DYNAMIC_EQ_CANDIDATE=1)
+endif()
+if(ARMIX_NATIVE_RAPPSON_CANDIDATE OR ARMIX_NATIVE_OPTIC_CANDIDATE)
+  # Both editors use the same existing checked-in OFL face; OPTIC must not
+  # require enabling the unrelated RappSon processor to get its font.
   juce_add_binary_data(ARMixRappSonDoto NAMESPACE RappSonFonts HEADER_NAME RappSonFonts.h
       SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/flagship-v2/Doto.ttf")
   target_link_libraries(ARMixConsole PRIVATE ARMixRappSonDoto)
+endif()
+if(ARMIX_NATIVE_RAPPSON_CANDIDATE)
   target_compile_definitions(ARMixConsole PRIVATE ARMIX_RAPPSON_SHARED_INTER=1)
   target_compile_definitions(ARMixConsole PRIVATE ARMIX_NATIVE_RAPPSON_CANDIDATE=1 RAPPSON_EMBED_DIGITAL_FONT=1)
+endif()
+# The trusted portable FIELD lane must include the private Multiband candidate.
+if("$ENV{FIELD_PREVIEW}" STREQUAL "true")
+  option(ARMIX_NATIVE_MULTIBAND_CANDIDATE "Enable Multiband V4.1 in private FIELD" ON)
+  if(NOT ARMIX_NATIVE_MULTIBAND_CANDIDATE)
+    message(FATAL_ERROR "FIELD requires Multiband V4.1 native candidate")
+  endif()
+else()
+  option(ARMIX_NATIVE_MULTIBAND_CANDIDATE "Enable isolated native Multiband V4.1 WebView candidate" OFF)
+endif()
+if(ARMIX_NATIVE_MULTIBAND_CANDIDATE)
+  include(cmake/MultibandV41Assets.cmake)
+  armix_enable_multiband_v41_assets(ARMixConsole)
+  target_compile_definitions(ARMixConsole PRIVATE ARMIX_NATIVE_MULTIBAND_CANDIDATE=1)
+
+endif()
+if(ARMIX_NATIVE_OPTIC_CANDIDATE)
+  include(cmake/OpticV22Assets.cmake)
+  armix_enable_optic_v22_assets(ARMixConsole)
 endif()
 target_compile_definitions(ARMixConsole PRIVATE ARMIX_REVERB_INTER_EMBEDDED=1)
 target_sources(ARMixConsole PRIVATE src/Main.cpp src/LiveAudioEngine.h engine/builtin_fx/HarmonyDsp.h engine/builtin_fx/HarmonyMusicKey.h engine/builtin_fx/ChannelHarmonyProcessor.h engine/builtin_fx/SonKuSpatialProcessor.h engine/builtin_fx/sonku/SonKuSpatialCore.h engine/builtin_fx/sonku/SonKuMeasuredHrir.h src/VstOrbitController.h engine/core/MixerRoutingPlan.h engine/core/ChannelRoutingContract.h engine/core/ChannelSendPlan.h engine/core/AuxBusPlan.h engine/core/PreparedMixerBlock.h engine/core/MasterOutputMonoPolicy.h engine/core/LiveChannelFxGraph.h engine/core/PreparedNativeMixerSession.h engine/core/NativeDryRouteCommand.h engine/core/RealtimeRoutePublisher.h engine/device/LiveInputPortRegistry.h src/LiveDryRoutingLab.h engine/core/OrbitPhase.h engine/core/OrbitControlPolicy.h engine/core/OrbitMotion.h engine/core/OrbitDistanceMapping.h engine/core/DearVrPolarPolicy.h src/PluginCatalog.h src/NativeFxParameterHotkey.h src/NativeHotkeyCommandPlan.h src/FactoryFxRegistry.h src/PluginVault.h src/PortableWorkspace.h src/StudioBackup.h src/DiagnosticsRecorder.h src/StereoPan.h src/NativePresetArchive.h src/NativeShowSchema.h src/NativeDryShowRecall.h src/VstBusLayout.h src/LiveGraphHandoff.h src/DiagnosticTone.h engine/core/RealtimeHealthHistogram.h engine/core/CallbackCadenceEvidence.h engine/diagnostics/CrackleEvidenceWindow.h engine/device/AdaptiveClockBridge.h engine/device/AudioProfilePolicy.h engine/device/PeriodCapabilityEvidence.h engine/device/SessionLifecycle.h engine/device/WasapiCapabilityProbe.h engine/device/JuceIndependentClockDevice.h engine/device/LiveSecondaryOutputDevice.h engine/device/LiveSecondaryCaptureDevice.h engine/device/SecondaryCaptureClockStream.h engine/core/LiveOutputRouteGate.h engine/device/ClockBridgeSizing.h engine/device/IndependentStreamFormatFence.h engine/device/DirectRestoreBackoff.h engine/device/IndependentStreamWatchdog.h engine/device/BridgeContinuityGate.h engine/device/EndpointIdentityPolicy.h engine/device/WasapiEndpointIdentityGuard.h engine/device/AsioStartupPolicy.h engine/device/AsioPriorityDeviceManager.h engine/device/JuceActivePortSnapshot.h engine/device/AsioRegistrationPolicy.h engine/device/AsioRegistryIdentityProbe.h engine/device/DirectRouteFence.h)
@@ -646,42 +682,36 @@ execute_process(COMMAND git rev-parse --verify HEAD
 if(NOT ARMIX_BUILD_SOURCE_STATUS EQUAL 0 OR NOT ARMIX_BUILD_SOURCE_SHA MATCHES "^[0-9a-f]+$")
   set(ARMIX_BUILD_SOURCE_SHA "unavailable")
 endif()
+if(ARMIX_NATIVE_MULTIBAND_CANDIDATE)
+  if(WIN32 AND "$ENV{FIELD_PREVIEW}" STREQUAL "true")
+    target_compile_definitions(ARMixConsole PRIVATE ARMIX_MULTIBAND_FIELD_SMOKE=1)
+    add_custom_command(TARGET ARMixConsole POST_BUILD
+      COMMAND "${CMAKE_COMMAND}" "-DAPP=$<TARGET_FILE:ARMixConsole>"
+              "-DEVIDENCE=${CMAKE_BINARY_DIR}/multiband-qualification"
+              "-DSOURCE=${ARMIX_BUILD_SOURCE_SHA}"
+              -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/VerifyMultibandField.cmake"
+      VERBATIM)
+  endif()
+endif()
+if(WIN32 AND "$ENV{FIELD_PREVIEW}" STREQUAL "true")
+  target_compile_definitions(ARMixConsole PRIVATE ARMIX_FORGE_FIELD_SMOKE=1)
+  add_custom_command(TARGET ARMixConsole POST_BUILD
+    COMMAND "${CMAKE_COMMAND}" "-DAPP=$<TARGET_FILE:ARMixConsole>"
+            "-DEVIDENCE=${CMAKE_BINARY_DIR}/forge-qualification"
+            "-DSOURCE=${ARMIX_BUILD_SOURCE_SHA}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/VerifyForgeField.cmake"
+    VERBATIM)
+endif()
 # Keep the native caption / About version aligned with the exact release
 # artifact. The release controller validates and passes ARMIX_RELEASE_TAG
 # BEFORE the tag is published; an existing checkout of a release tag is also
 # supported. All other builds are visibly marked dev, never as a release.
 set(ARMIX_RELEASE_TAG "" CACHE STRING "Verified official release tag")
-# The cutover FIELD profile uses the same approved editors on native rack leases.
-set(_armix_field_fx_default OFF)
-if("$ENV{FIELD_PREVIEW}" STREQUAL "true")
-  set(_armix_field_fx_default ON)
-endif()
-option(ARMIX_NATIVE_DYNAMIC_EQ_CANDIDATE "Enable native Dynamic EQ in private FIELD" ${_armix_field_fx_default})
-option(ARMIX_NATIVE_MULTIBAND_CANDIDATE "Enable native Multiband V4.1 in private FIELD" ${_armix_field_fx_default})
-if(_armix_field_fx_default AND (NOT ARMIX_NATIVE_DYNAMIC_EQ_CANDIDATE OR NOT ARMIX_NATIVE_MULTIBAND_CANDIDATE))
-  message(FATAL_ERROR "FIELD requires native Dynamic EQ and Multiband V4.1")
-endif()
-if((ARMIX_NATIVE_DYNAMIC_EQ_CANDIDATE OR ARMIX_NATIVE_MULTIBAND_CANDIDATE)
-   AND (ARMIX_RELEASE_TAG OR ARMIX_M9_BETA_QUALIFICATION OR ARMIX_M9_PRIVATE_RC))
-  message(FATAL_ERROR "Dynamic EQ and Multiband V4.1 require a private FIELD profile")
-endif()
-if(ARMIX_NATIVE_DYNAMIC_EQ_CANDIDATE)
-  file(GLOB DYNAMIC_EQ_ASSETS CONFIGURE_DEPENDS
-    "${CMAKE_CURRENT_SOURCE_DIR}/engine/builtin_fx/dynamic_eq/assets/*.svg"
-    "${CMAKE_CURRENT_SOURCE_DIR}/engine/builtin_fx/dynamic_eq/assets/*.png")
-  juce_add_binary_data(ARMixDynamicEqArtwork HEADER_NAME DynamicEqArtworkData.h
-    NAMESPACE DynamicEqArtworkData SOURCES ${DYNAMIC_EQ_ASSETS})
-  target_link_libraries(ARMixConsole PRIVATE ARMixDynamicEqArtwork)
-  target_compile_definitions(ARMixConsole PRIVATE ARMIX_NATIVE_DYNAMIC_EQ_CANDIDATE=1)
-endif()
-if(ARMIX_NATIVE_MULTIBAND_CANDIDATE)
-  include(cmake/MultibandV41Assets.cmake)
-  armix_enable_multiband_v41_assets(ARMixConsole)
-  target_compile_definitions(ARMixConsole PRIVATE ARMIX_NATIVE_MULTIBAND_CANDIDATE=1)
-endif()
-if(ARMIX_NATIVE_OPTIC_CANDIDATE)
-  include(cmake/OpticV22Assets.cmake)
-  armix_enable_optic_v22_assets(ARMixConsole)
+if(ARMIX_NATIVE_MULTIBAND_CANDIDATE AND
+   (ARMIX_RELEASE_TAG OR ARMIX_M9_BETA_QUALIFICATION OR ARMIX_M9_PRIVATE_RC OR
+    ((ARMIX_NATIVE_MIXER_PILOT OR ARMIX_NATIVE_MIXER_PRIMARY) AND
+     NOT (ARMIX_NATIVE_WEBVIEW_FREE AND "$ENV{FIELD_PREVIEW}" STREQUAL "true"))))
+  message(FATAL_ERROR "Multiband requires a private WebView or browser-free FIELD profile")
 endif()
 if(ARMIX_NATIVE_OPTIC_CANDIDATE AND (ARMIX_RELEASE_TAG OR ARMIX_M9_BETA_QUALIFICATION OR ARMIX_M9_PRIVATE_RC))
   message(FATAL_ERROR "OPTIC is a private FIELD candidate, not public-release admitted")
@@ -690,6 +720,13 @@ string(REPLACE "." "\\." ARMIX_ESCAPED_PROJECT_VERSION "${PROJECT_VERSION}")
 set(ARMIX_RELEASE_TAG_PATTERN "^v${ARMIX_ESCAPED_PROJECT_VERSION}-alpha\\.[0-9]+$")
 set(ARMIX_APP_VERSION "${PROJECT_VERSION}-dev")
 option(ARMIX_M9_PRIVATE_RC "Version the private M9 Windows release candidate" OFF)
+if(ARMIX_NATIVE_DYNAMIC_EQ_CANDIDATE AND (ARMIX_RELEASE_TAG OR ARMIX_M9_BETA_QUALIFICATION OR ARMIX_M9_PRIVATE_RC))
+  message(FATAL_ERROR "Dynamic EQ is private candidate, not public-release admitted")
+endif()
+if(ARMIX_NATIVE_DYNAMIC_EQ_CANDIDATE AND (ARMIX_NATIVE_MIXER_PILOT OR ARMIX_NATIVE_MIXER_PRIMARY)
+   AND NOT (ARMIX_NATIVE_WEBVIEW_FREE AND "$ENV{FIELD_PREVIEW}" STREQUAL "true"))
+  message(FATAL_ERROR "Dynamic EQ requires a private WebView or browser-free FIELD profile")
+endif()
 unset(ARMIX_M9_RC_APP_VERSION CACHE)
 unset(ARMIX_M9_PUBLIC_APP_VERSION CACHE)
 unset(ARMIX_WEBVIEW_PUBLIC_APP_VERSION CACHE)
@@ -962,6 +999,22 @@ if(ARMIX_IMMERSIB_NATURAL_BALANCE_FIELD)
   message(STATUS "ImmerSIB acoustic profile: NATURAL_BALANCE_PRIVATE_FIELD_AUDITION_V2")
 endif()
 unset(_armix_immersib_balance_default)
+option(ARMIX_DYNAMIC_EQ_FIELD_TEST "Explicit targeted native DEQ qualification alongside the FIELD app" OFF)
+if(ARMIX_DYNAMIC_EQ_FIELD_TEST AND NOT ARMIX_NATIVE_DYNAMIC_EQ_CANDIDATE)
+  message(FATAL_ERROR "Dynamic EQ FIELD test requires the native candidate")
+endif()
+if((BUILD_TESTING OR ARMIX_DYNAMIC_EQ_FIELD_TEST) AND ARMIX_NATIVE_DYNAMIC_EQ_CANDIDATE)
+  enable_testing()
+  add_executable(ARMixDynamicEqNativeTests engine/builtin_fx/dynamic_eq/DynamicEqEditorSmoke.cpp)
+  target_compile_features(ARMixDynamicEqNativeTests PRIVATE cxx_std_20)
+  # Standalone fixture needs only the shared caption button, not the app title/version chrome.
+  target_compile_definitions(ARMixDynamicEqNativeTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 ARMIX_CAPTION_BUTTON_ONLY=1)
+  if(MSVC)
+    target_compile_options(ARMixDynamicEqNativeTests PRIVATE /utf-8)
+  endif()
+  target_link_libraries(ARMixDynamicEqNativeTests PRIVATE ARMixDynamicEqArtwork juce::juce_audio_processors juce::juce_gui_basics)
+  add_test(NAME DynamicEqNativeEditorInteractionStateAndPCM COMMAND ARMixDynamicEqNativeTests)
+endif()
 if(BUILD_TESTING)
   add_executable(ARMixMixerZoomPolicyTest tests/mixer_zoom_policy_test.cpp)
   target_compile_features(ARMixMixerZoomPolicyTest PRIVATE cxx_std_20)

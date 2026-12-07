@@ -12,7 +12,7 @@ namespace armix::ui
 class MixerCaptionButton final : public juce::Button
 {
 public:
-    explicit MixerCaptionButton (int kind) : Button ("ArSonMiX window control"), kind_ (kind)
+    explicit MixerCaptionButton (int kind, float glyphSize = 12.0f) : Button ("ArSonMiX window control"), kind_ (kind), glyphSize_ (glyphSize)
     {
         // Exact operator-provided SVG path geometry, in its native 24x24 coordinates.
         const auto* iconPath = kind == juce::DocumentWindow::closeButton
@@ -77,7 +77,8 @@ public:
         if (image != nullptr)
         {
             const auto b = getLocalBounds().toFloat();
-            image->drawWithin (g, { b.getCentreX() - 6.0f, b.getCentreY() - 6.0f, 12.0f, 12.0f },
+            const auto size=juce::jlimit(1.0f,juce::jmax(1.0f,juce::jmin(b.getWidth(),b.getHeight())-4.0f),glyphSize_);
+            image->drawWithin (g, { b.getCentreX() - size*.5f, b.getCentreY() - size*.5f, size, size },
                                juce::RectanglePlacement::centred, isEnabled() ? 1.0f : 0.45f);
         }
     }
@@ -115,6 +116,7 @@ private:
         return {};
     }
     int kind_;
+    float glyphSize_;
     std::unique_ptr<juce::Drawable> icon_, restoreIcon_, pressedIcon_, pressedRestoreIcon_;
 };
 

@@ -1,0 +1,39 @@
+<svg width="100" height="26" viewBox="0 0 100 26" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g clip-path="url(#clip0_127_18)">
+<path d="M95.5 0.5H4.5C2.29086 0.5 0.5 2.29086 0.5 4.5V21.5C0.5 23.7091 2.29086 25.5 4.5 25.5H95.5C97.7091 25.5 99.5 23.7091 99.5 21.5V4.5C99.5 2.29086 97.7091 0.5 95.5 0.5Z" fill="url(#paint0_linear_127_18)" stroke-width="0.7" stroke="#8C9CA1"/>
+<path d="M3 3H97Z" fill="black"/>
+<path d="M3 3H97" stroke-width="0.5" stroke="white" stroke-opacity="0.026"/>
+<path d="M3 5H97Z" fill="black"/>
+<path d="M3 5H97" stroke-width="0.5" stroke="white" stroke-opacity="0.026"/>
+<path d="M3 7H97Z" fill="black"/>
+<path d="M3 7H97" stroke-width="0.5" stroke="white" stroke-opacity="0.026"/>
+<path d="M3 9H97Z" fill="black"/>
+<path d="M3 9H97" stroke-width="0.5" stroke="white" stroke-opacity="0.026"/>
+<path d="M3 11H97Z" fill="black"/>
+<path d="M3 11H97" stroke-width="0.5" stroke="white" stroke-opacity="0.026"/>
+<path d="M3 13H97Z" fill="black"/>
+<path d="M3 13H97" stroke-width="0.5" stroke="white" stroke-opacity="0.026"/>
+<path d="M3 15H97Z" fill="black"/>
+<path d="M3 15H97" stroke-width="0.5" stroke="white" stroke-opacity="0.026"/>
+<path d="M3 17H97Z" fill="black"/>
+<path d="M3 17H97" stroke-width="0.5" stroke="white" stroke-opacity="0.026"/>
+<path d="M3 19H97Z" fill="black"/>
+<path d="M3 19H97" stroke-width="0.5" stroke="white" stroke-opacity="0.026"/>
+<path d="M3 21H97Z" fill="black"/>
+<path d="M3 21H97" stroke-width="0.5" stroke="white" stroke-opacity="0.026"/>
+<path d="M3 23H97Z" fill="black"/>
+<path d="M3 23H97" stroke-width="0.5" stroke="white" stroke-opacity="0.026"/>
+<path d="M4 1.5H96Z" fill="black"/>
+<path d="M4 1.5H96" stroke-width="0.7" stroke="#D3E3E6" stroke-opacity="0.23"/>
+</g>
+<defs>
+<linearGradient id="paint0_linear_127_18" x1="0.5" y1="0.5" x2="0.5" y2="25.5" gradientUnits="userSpaceOnUse">
+<stop stop-color="#687579"/>
+<stop offset="0.48" stop-color="#485458"/>
+<stop offset="1" stop-color="#303A40"/>
+</linearGradient>
+<clipPath id="clip0_127_18">
+<rect width="100" height="26" fill="white"/>
+</clipPath>
+</defs>
+</svg>

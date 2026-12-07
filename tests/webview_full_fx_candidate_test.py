@@ -7,7 +7,9 @@ import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts"))
 from verify_windows_spatial_fx_packaging import (
-    FULL_FX_CATALOG, FULL_FX_FLAGS, WEBVIEW_EXCLUDED_FLAGS, require_webview_full_fx)
+    FULL_FX_CATALOG, FULL_FX_FLAGS, WEBVIEW_EXCLUDED_FLAGS, OPTIC_FLAG, OPTIC_MARKERS,
+    MULTIBAND_FLAG, MULTIBAND_MARKERS, require_multiband_field, require_webview_full_fx,
+    DYNAMIC_EQ_FLAG, DYNAMIC_EQ_MARKERS, require_dynamic_eq_field)
 
 
 class WebViewFullFxQualification(unittest.TestCase):
@@ -33,6 +35,62 @@ class WebViewFullFxQualification(unittest.TestCase):
             cache = (root / "build/CMakeCache.txt").read_bytes()
             self.assertIn(b"BUILD_TESTING:BOOL=ON", cache)
             self.assertEqual(len(require_webview_full_fx(cache, self.exe)), 21)
+
+    def test_private_field_requires_voice_changer_and_keeps_public_inventory(self):
+        cache = self.cache + f"\r\n{OPTIC_FLAG}:BOOL=ON".encode()
+        exe = b"MZ" + self.exe + b" ".join(OPTIC_MARKERS) + b"\x00" * (4 * 1024 * 1024)
+        self.assertEqual(require_webview_full_fx(cache, exe, private_field=True),
+                         list(FULL_FX_CATALOG) + ["Voice Changer"])
+        with self.assertRaisesRegex(ValueError, "PUBLIC_PRIVATE_FX_FORBIDDEN"):
+            require_webview_full_fx(cache, exe)
+        with self.assertRaisesRegex(ValueError, "OPTIC_FIELD_FEATURE_DISABLED"):
+            require_webview_full_fx(self.cache, exe, private_field=True)
+        for marker in OPTIC_MARKERS:
+            with self.subTest(marker=marker), self.assertRaisesRegex(ValueError, "OPTIC_FIELD_CATALOG_MISSING"):
+                require_webview_full_fx(cache, exe.replace(marker, b""), private_field=True)
+        with self.assertRaisesRegex(ValueError, "OPTIC_CONFIG_AMBIGUOUS"):
+            require_webview_full_fx(cache + f"\r\n{OPTIC_FLAG}:BOOL=OFF".encode(),
+                                   exe, private_field=True)
+
+    def test_multiband_extends_private_inventory_only(self):
+        cache = self.cache + f"\r\n{OPTIC_FLAG}:BOOL=ON\r\n{MULTIBAND_FLAG}:BOOL=ON".encode()
+        exe = b"MZ" + self.exe + b" ".join(OPTIC_MARKERS + MULTIBAND_MARKERS) + b"\x00" * (4 * 1024 * 1024)
+        self.assertEqual(require_webview_full_fx(cache, exe, private_field=True),
+                         list(FULL_FX_CATALOG) + ["Voice Changer", "Multiband Dynamics"])
+        with self.assertRaisesRegex(ValueError, "PUBLIC_PRIVATE_FX_FORBIDDEN"):
+            require_webview_full_fx(cache, exe)
+        with self.assertRaisesRegex(ValueError, "MULTIBAND_FIELD_FEATURE_DISABLED"):
+            require_multiband_field(self.cache, exe, required=True)
+        with self.assertRaisesRegex(ValueError, "MULTIBAND_CONFIG_AMBIGUOUS"):
+            require_multiband_field(cache + f"\r\n{MULTIBAND_FLAG}:BOOL=OFF".encode(), exe, required=True)
+        for marker in MULTIBAND_MARKERS:
+            with self.subTest(marker=marker), self.assertRaisesRegex(ValueError, "MULTIBAND_FIELD_CATALOG_MISSING"):
+                require_multiband_field(cache, exe.replace(marker, b""), required=True)
+
+    def test_dynamic_eq_extends_private_inventory_only(self):
+        cache = self.cache + f"\r\n{OPTIC_FLAG}:BOOL=ON\r\n{DYNAMIC_EQ_FLAG}:BOOL=ON".encode()
+        exe = b"MZ" + self.exe + b" ".join(OPTIC_MARKERS + DYNAMIC_EQ_MARKERS) + b"\x00" * (4 * 1024 * 1024)
+        self.assertEqual(require_webview_full_fx(cache, exe, private_field=True),
+                         list(FULL_FX_CATALOG) + ["Voice Changer", "Dynamic EQ"])
+        with self.assertRaisesRegex(ValueError, "PUBLIC_PRIVATE_FX_FORBIDDEN"):
+            require_webview_full_fx(cache, exe)
+        with self.assertRaisesRegex(ValueError, "DYNAMIC_EQ_FIELD_FEATURE_DISABLED"):
+            require_dynamic_eq_field(self.cache, exe, required=True)
+        with self.assertRaisesRegex(ValueError, "DYNAMIC_EQ_CONFIG_AMBIGUOUS"):
+            require_dynamic_eq_field(cache + f"\r\n{DYNAMIC_EQ_FLAG}:BOOL=OFF".encode(), exe, required=True)
+        for marker in DYNAMIC_EQ_MARKERS:
+            with self.subTest(marker=marker), self.assertRaisesRegex(ValueError, "DYNAMIC_EQ_FIELD_CATALOG_MISSING"):
+                require_dynamic_eq_field(cache, exe.replace(marker, b""), required=True)
+
+    def test_integrated_field_has_both_new_native_fx(self):
+        cache = self.cache + f"\r\n{OPTIC_FLAG}:BOOL=ON\r\n{MULTIBAND_FLAG}:BOOL=ON\r\n{DYNAMIC_EQ_FLAG}:BOOL=ON".encode()
+        exe = b"MZ" + self.exe + b" ".join(OPTIC_MARKERS + MULTIBAND_MARKERS + DYNAMIC_EQ_MARKERS) + b"\x00" * (4 * 1024 * 1024)
+        effects = require_webview_full_fx(cache, exe, private_field=True)
+        self.assertEqual(effects, list(FULL_FX_CATALOG) + ["Voice Changer", "Multiband Dynamics", "Dynamic EQ"])
+        self.assertEqual(len(effects), 24)
+        workflow = (pathlib.Path(__file__).resolve().parents[1] / ".github/workflows/windows-webview-full-fx-field.yml").read_text(encoding="utf-8")
+        self.assertIn("$expectedCount=if ($env:FIELD_PREVIEW -ceq 'true') { 24 } else { 22 }", workflow)
+        self.assertIn("DYNAMIC_EQ_FIELD_INVENTORY_MISSING", workflow)
 
     def test_every_missing_descriptor_fails(self):
         for name, token in FULL_FX_CATALOG.items():

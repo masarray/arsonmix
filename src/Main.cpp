@@ -12,9 +12,15 @@
 #include "../integration/ApprovedNativeRuntimeSnapshot.h"
 #include "../integration/ApprovedNativeControlIntent.h"
 #include "LiveAudioEngine.h"
+#if defined(ARMIX_MULTIBAND_FIELD_SMOKE)
+#include "../engine/builtin_fx/multiband/MultibandFieldQualification.h"
+#endif
 #include "midi/NativeMidiHost.h"
 #include "NativeSoundPadController.h"
 #include "../engine/builtin_fx/GuitarRigEditor.h"
+#if defined(ARMIX_FORGE_FIELD_SMOKE)
+#include "../engine/builtin_fx/GuitarRigFieldQualification.h"
+#endif
 #if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
 #include "../engine/builtin_fx/RappSonProcessor.h"
 #endif
@@ -446,9 +452,18 @@ public:
 #if defined(ARMIX_NATIVE_MULTIBAND_CANDIDATE)
             ||dynamic_cast<armix::builtin_fx::MultibandV41Editor*>(editor)!=nullptr
 #endif
+#if defined(ARMIX_NATIVE_LEGACY_HARMONY_EDITOR)
+            ||dynamic_cast<armix::builtin_fx::LegacyHarmonyNativeEditor*>(editor)!=nullptr
+#endif
+#if defined(ARMIX_NATIVE_DYNAMIC_EQ_CANDIDATE)
+            ||dynamic_cast<armix::builtin_fx::DynamicEqNativeEditor*>(editor)!=nullptr
+#endif
             ;
         const bool vendor=dynamic_cast<juce::AudioPluginInstance*>(editor->getAudioProcessor())!=nullptr;
-        if(editorHasClose) {
+        auto* guitar=dynamic_cast<armix::builtin_fx::GuitarRigEditor*>(editor);
+        const bool guitarFaceplate=guitar&&guitar->usesHardwareChrome();
+        if(guitarFaceplate)guitar->bindHostWindow([this]{closeButtonPressed();},mixer.getScreenBounds());
+        if(editorHasClose||guitarFaceplate) {
             setUsingNativeTitleBar(false);
             setTitleBarButtonsRequired(0,false);
             setTitleBarHeight(0);
@@ -496,6 +511,14 @@ public:
                                         centreOnMixer && !everPresented_);
         everPresented_=true;
         if (!isVisible()) setVisible (true);
+#if defined(ARMIX_NATIVE_OPTIC_CANDIDATE)
+        if(auto* optic=dynamic_cast<armix::builtin_fx::OpticV22Editor*>(ownedEditor_.get()))
+            optic->setHostVisible(isShowing());
+#endif
+#if defined(ARMIX_NATIVE_MULTIBAND_CANDIDATE)
+        if(auto* multiband=dynamic_cast<armix::builtin_fx::MultibandV41Editor*>(ownedEditor_.get()))
+            multiband->setHostVisible(isShowing());
+#endif
         // Reopen after native style/peer changes with the current mixer
         // HWND, not the owner captured by the first constructor call.
         (void)armix::ui::attachOwnedFloatingWindow(*this,mixer_);
@@ -564,7 +587,10 @@ public:
             multiband->setHostVisible(isShowing());
 #endif
     }
-    void closeButtonPressed() override { setVisible (false); }
+    void closeButtonPressed() override {
+        if(auto* guitar=dynamic_cast<armix::builtin_fx::GuitarRigEditor*>(ownedEditor_.get()))guitar->dismissPresetMenu();
+        setVisible (false);
+    }
 private:
     int applyGeqFaceSize(int requested,bool savePreference){
         const auto& displays=juce::Desktop::getInstance().getDisplays();
@@ -1825,6 +1851,18 @@ private:
         nativeMixerHost_->nativeSurface().snapshot(approvedNativeSnapshot());
         const auto strips=nativeMixerHost_->nativeSurface().visibleStrips();
         if(strips==0)return false;
+#if defined(ARMIX_MULTIBAND_FIELD_SMOKE) && !JUCE_WEB_BROWSER
+        // This is the actual app catalogue and native picker, not a fake
+        // entry, browser fallback or mutation of the startup session.
+        armix::native_mixer::NativeFxCatalogPicker picker("Add FX",
+            armix::native_mixer::readFxChoices(canonicalFxCatalog(false)),false,{});
+        if(!picker.verifyBuiltinSearch(armix::builtin_fx::MultibandProcessor::catalogIdentity,
+                "Multiband Dynamics",{"mult","multiband dynamics","dynamics"})){
+            diagnostics_.record("NATIVE_MULTIBAND_PICKER_PROBE","MULTIBAND_PICKER_FAILED");
+            return false;
+        }
+        diagnostics_.record("NATIVE_MULTIBAND_PICKER_PROBE","MULTIBAND_PICKER_PASS");
+#endif
         const auto path=juce::SystemStats::getEnvironmentVariable("ARMIX_NATIVE_STARTUP_EVIDENCE",{});
         if(path.isEmpty())return true; // existing updater health probe
         const juce::File dir(path);
@@ -1843,6 +1881,9 @@ private:
         result->setProperty("browserCreated",browser_.created());
         result->setProperty("browserCompiled",JUCE_WEB_BROWSER != 0);
         result->setProperty("browserReady",browser_.loaded);
+#if defined(ARMIX_MULTIBAND_FIELD_SMOKE) && !JUCE_WEB_BROWSER
+        result->setProperty("nativeMultibandPickerVerified",true);
+#endif
         result->setProperty("normalFieldVisualProbe",isNativeFieldVisualProbe());
         result->setProperty("autoUpdateHealthProbe",isAutoUpdateHealthProbe());
         result->setProperty("executableName",juce::File::getSpecialLocation(juce::File::currentExecutableFile).getFileName());
@@ -16794,6 +16835,41 @@ private:
                                     bindRappSonMusicSources(*rapp,proc,[power]{return power().valid;});
                             }
 #endif
+#if defined(ARMIX_NATIVE_OPTIC_CANDIDATE) || defined(ARMIX_NATIVE_MULTIBAND_CANDIDATE) || defined(ARMIX_NATIVE_DYNAMIC_EQ_CANDIDATE)
+                            // Faceplate power shares the rack's accepted state and exact lease.
+                            const auto bindRackPower=[this,owner,nativeTarget,nativeChannel,lane,slot,token](auto& face) {
+                                face.bindHostPower(
+                                    [this,owner,nativeTarget,nativeChannel,lane,slot,token](bool bypass) {
+                                        const bool applied=nativeTarget?
+                                            engine_.bypassRetainedNativeFx(owner,armix::mixer::ChannelId{nativeChannel},
+                                                static_cast<std::size_t>(slot),token,bypass):
+                                            engine_.bypassRetainedRoutedFx(owner,lane,slot,token,bypass);
+                                        if(applied)emitApprovedNativeSnapshot();
+                                        return applied;
+                                    },
+                                    [this,owner,nativeTarget,nativeChannel,lane,slot,token] {
+                                        const auto power=nativeTarget?
+                                            engine_.retainedNativeFxPower(owner,armix::mixer::ChannelId{nativeChannel},
+                                                static_cast<std::size_t>(slot),token):
+                                            engine_.retainedRoutedFxPower(owner,lane,slot,token);
+                                        if(!power.valid)return -1;
+                                        if(power.globalBypassed||power.rackBypassed)return 2;
+                                        return power.slotBypassed?1:0;
+                                    });
+                            };
+#if defined(ARMIX_NATIVE_OPTIC_CANDIDATE)
+                            if(auto* optic=dynamic_cast<armix::builtin_fx::OpticV22Editor*>(editor))
+                                bindRackPower(*optic);
+#endif
+#if defined(ARMIX_NATIVE_MULTIBAND_CANDIDATE)
+                            if(auto* multiband=dynamic_cast<armix::builtin_fx::MultibandV41Editor*>(editor))
+                                bindRackPower(*multiband);
+#endif
+#if defined(ARMIX_NATIVE_DYNAMIC_EQ_CANDIDATE)
+                            if(auto* deq=dynamic_cast<armix::builtin_fx::DynamicEqNativeEditor*>(editor))
+                                bindRackPower(*deq);
+#endif
+#endif
 #if defined(ARMIX_NATIVE_ANTIVALS_CANDIDATE)
                             if(nativeTarget)if(auto* av=dynamic_cast<armix::builtin_fx::AntiValsNativeEditor*>(editor))
                                 if(auto* processor=dynamic_cast<armix::builtin_fx::AntiValsProcessor*>(owner->processor.get()))
@@ -17089,40 +17165,15 @@ private:
                                             current.rackBypassed,current.globalBypassed};
                                     });
                             }
-#if defined(ARMIX_NATIVE_OPTIC_CANDIDATE) || defined(ARMIX_NATIVE_MULTIBAND_CANDIDATE)
-                            // Faceplate power shares the rack's accepted state and exact lease.
-                            const auto bindRackPower=[this,owner,nativeTarget,nativeChannel,lane,slot,token](auto& face) {
-                                face.bindHostPower(
-                                    [this,owner,nativeTarget,nativeChannel,lane,slot,token](bool bypass) {
-                                        const bool applied=nativeTarget?
-                                            engine_.bypassRetainedNativeFx(owner,armix::mixer::ChannelId{nativeChannel},
-                                                static_cast<std::size_t>(slot),token,bypass):
-                                            engine_.bypassRetainedRoutedFx(owner,lane,slot,token,bypass);
-                                        if(applied)emitApprovedNativeSnapshot();
-                                        return applied;
-                                    },
-                                    [this,owner,nativeTarget,nativeChannel,lane,slot,token] {
-                                        const auto power=nativeTarget?
-                                            engine_.retainedNativeFxPower(owner,armix::mixer::ChannelId{nativeChannel},
-                                                static_cast<std::size_t>(slot),token):
-                                            engine_.retainedRoutedFxPower(owner,lane,slot,token);
-                                        if(!power.valid)return -1;
-                                        if(power.globalBypassed||power.rackBypassed)return 2;
-                                        return power.slotBypassed?1:0;
-                                    });
-                            };
-#if defined(ARMIX_NATIVE_OPTIC_CANDIDATE)
-                            if(auto* optic=dynamic_cast<armix::builtin_fx::OpticV22Editor*>(editor))
-                                bindRackPower(*optic);
-#endif
-#if defined(ARMIX_NATIVE_MULTIBAND_CANDIDATE)
-                            if(auto* multiband=dynamic_cast<armix::builtin_fx::MultibandV41Editor*>(editor))
-                                bindRackPower(*multiband);
-#endif
-#endif
                             if(auto* guitar=dynamic_cast<armix::builtin_fx::GuitarRigEditor*>(editor)) {
                                 auto held=owner;
-                                guitar->bindHostBypassReadback([this,held,nativeTarget,nativeChannel,lane,slot,token] {
+                                guitar->bindHostPower([this,held,nativeTarget,nativeChannel,lane,slot,token](bool bypass){
+                                    const bool ok=nativeTarget?engine_.bypassRetainedNativeFx(held,armix::mixer::ChannelId{nativeChannel},std::size_t(slot),token,bypass):
+                                        engine_.bypassRetainedRoutedFx(held,lane,slot,token,bypass);
+                                    if(ok)emitApprovedNativeSnapshot();
+                                    else emitNotice("Guitar FX bypass rejected: FX lease changed",true);
+                                    return ok;
+                                },[this,held,nativeTarget,nativeChannel,lane,slot,token] {
                                     const auto current=nativeTarget?
                                         engine_.retainedNativeFxPower(held,armix::mixer::ChannelId{nativeChannel},
                                             static_cast<std::size_t>(slot),token):
@@ -19876,6 +19927,56 @@ private:
             if (updaterProbeMode_)
             {
                 diagnostics_.record ("UPDATER_GUI_PROBE", "Native bridge ready; device and session intentionally untouched");
+#if defined(ARMIX_MULTIBAND_FIELD_SMOKE) && JUCE_WEB_BROWSER
+                // Private CI probe only: exercise the exact embedded WebView
+                // picker after the REAL native arMixCatalog publication. No
+                // hard-coded fallback entry, no device/session or insert.
+                if(juce::SystemStats::getEnvironmentVariable("ARSONMIX_MULTIBAND_PICKER_PROBE",{})=="1"){
+                    emitCatalog();
+                    const auto script=R"ARMIX_PICKER_JS(
+                        (() => {
+                            const scope=window.__ARMIX_NATIVE_SCOPE__;
+                            const t=scope?.tracks?.find(row=>row.fx?.includes('None'));
+                            if(!t||!scope.openFastPicker)return 'MULTIBAND_PICKER_NO_EMPTY_TRACK';
+                            scope.openFastPicker(t,t.fx.indexOf('None'));
+                            try {
+                                const picker=document.getElementById('fastPicker');
+                                const root=document.getElementById('fastResults');
+                                const search=document.getElementById('fastSearch');
+                                if(!picker||picker.hidden||!root||!search)return 'MULTIBAND_PICKER_NOT_OPEN';
+                                for(const query of ['mult','multiband dynamics','dynamics']){
+                                    search.value=query;
+                                    search.dispatchEvent(new Event('input',{bubbles:true}));
+                                    const matches=root.querySelectorAll('[data-fast-id="armix.builtin.multiband-dynamics.v1"]');
+                                    const headings=[...root.querySelectorAll('.fast-fx-category')];
+                                    const item=matches[0];
+                                    if(matches.length!==1||!item||!item.textContent.includes('Multiband Dynamics')||
+                                       !item.textContent.includes('Native')||item.getBoundingClientRect().width<=0||
+                                       headings[0]?.textContent.trim()!=='BUILT-IN FX'||
+                                       headings[1]?.textContent.trim()!=='VST3 PLUGINS'||
+                                       !(headings[0].compareDocumentPosition(item)&Node.DOCUMENT_POSITION_FOLLOWING)||
+                                       !(item.compareDocumentPosition(headings[1])&Node.DOCUMENT_POSITION_FOLLOWING))
+                                        return 'MULTIBAND_PICKER_MISSING:'+query;
+                                }
+                                return 'MULTIBAND_PICKER_PASS';
+                            } finally {scope.closeNativePicker();}
+                        })()
+                    )ARMIX_PICKER_JS";
+                    browser_.evaluateJavascript(script,[safe=juce::Component::SafePointer<ConsoleWindow>(this)](juce::WebBrowserComponent::EvaluationResult result){
+                        if(!safe)return;
+                        const auto* value=result.getResult();
+                        const auto receipt=value?value->toString():juce::String("MULTIBAND_PICKER_JS_ERROR");
+                        const auto probe=juce::SystemStats::getEnvironmentVariable("ARSONMIX_UPDATE_PROBE",{});
+                        const auto local=juce::SystemStats::getEnvironmentVariable("LOCALAPPDATA",{});
+                        const auto dir=juce::File(local).getChildFile("ArSonMix").getChildFile("Updates").getChildFile("health");
+                        const bool ok=receipt=="MULTIBAND_PICKER_PASS"&&local.isNotEmpty()&&dir.createDirectory().wasOk()&&
+                            dir.getChildFile(probe+".multiband-picker").replaceWithText(receipt+" "+ARMIX_BUILD_SOURCE_SHA);
+                        safe->diagnostics_.record("MULTIBAND_PICKER_PROBE",receipt);
+                        if(safe->onStartupStage_)safe->onStartupStage_(ok?2:3);
+                    });
+                    return;
+                }
+#endif
                 if (onStartupStage_) onStartupStage_ (2);
                 return;
             }
@@ -20611,6 +20712,26 @@ public:
     }
     void initialise (const juce::String& commandLine) override
     {
+#if defined(ARMIX_FORGE_FIELD_SMOKE)
+        if(commandLine.trim()=="--forge-v68-smoke" && juce::SystemStats::getEnvironmentVariable("FIELD_PREVIEW",{})=="true"){
+            const auto output=juce::File::getCurrentWorkingDirectory().getChildFile("forge-qualification");
+            try{armix::builtin_fx::Forge65RuntimeProbe::run(output,ARMIX_BUILD_SOURCE_SHA);setApplicationReturnValue(0);}
+            catch(const std::exception& ex){output.getChildFile("report.txt").replaceWithText("FORGE_V68_NATIVE_SMOKE_FAIL "+juce::String(ex.what()));setApplicationReturnValue(1);}
+            quit();return;
+        }
+#endif
+#if defined(ARMIX_MULTIBAND_FIELD_SMOKE)
+        // Exact private FIELD build only; no device, workspace or launcher.
+        if(commandLine.trim()=="--multiband-v41-smoke" &&
+           juce::SystemStats::getEnvironmentVariable("FIELD_PREVIEW",{})=="true"){
+            const auto output=juce::File::getCurrentWorkingDirectory().getChildFile("multiband-qualification");
+            const auto* entry=armix::builtin_fx::findNativeBuiltInFx(armix::builtin_fx::MultibandProcessor::catalogIdentity);
+            auto owner=entry&&entry->showInPicker&&juce::String(entry->name)=="Multiband Dynamics"&&juce::String(entry->category)=="Dynamics"
+                ?entry->prepare(48000.,128,nullptr,0):nullptr;
+            setApplicationReturnValue(armix::builtin_fx::multiband::qualification::run(output,ARMIX_BUILD_SOURCE_SHA,std::move(owner)));
+            quit();return;
+        }
+#endif
         const auto args=getCommandLineParameterArray();
         const auto appFolder=armix::storage::PortableWorkspace::executableDirectory();
         if(armix::storage::PortableWorkspace::hasManagedPayloadShape(appFolder) &&

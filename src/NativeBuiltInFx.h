@@ -12,12 +12,12 @@
 #if defined(ARMIX_NATIVE_DYNAMIC_EQ_CANDIDATE)
 #include "../engine/builtin_fx/DynamicEqProcessor.h"
 #endif
-#if defined(ARMIX_NATIVE_MULTIBAND_CANDIDATE)
-#include "../engine/builtin_fx/MultibandProcessor.h"
-#endif
 #include "../engine/builtin_fx/ChannelHarmonyProcessor.h"
 #if defined(ARMIX_NATIVE_OPTIC_CANDIDATE)
 #include "../engine/builtin_fx/OpticProcessor.h"
+#endif
+#if defined(ARMIX_NATIVE_MULTIBAND_CANDIDATE)
+#include "../engine/builtin_fx/MultibandProcessor.h"
 #endif
 #if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
 #include "../engine/builtin_fx/RappSonProcessor.h"

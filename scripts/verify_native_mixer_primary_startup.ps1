@@ -55,6 +55,7 @@ try {
     }
     $r = Get-Content -LiteralPath $receipt -Raw | ConvertFrom-Json
     if ($NativeSvgField -and $r.browserCompiled -ne $false) { throw 'NATIVE_PRIMARY_BROWSER_COMPILED_IN' }
+    if ($NativeSvgField -and $r.nativeMultibandPickerVerified -ne $true) { throw 'NATIVE_MULTIBAND_PICKER_RECEIPT_MISSING' }
     if ($r.sourceCommit -ne $ExpectedSha -or $r.renderer -ne 'NATIVE_JUCE_PRIMARY' -or
         $r.nativeShowing -ne $true -or $r.legacyShowing -ne $false -or
         $r.normalFieldVisualProbe -ne $true -or $r.autoUpdateHealthProbe -ne $false -or

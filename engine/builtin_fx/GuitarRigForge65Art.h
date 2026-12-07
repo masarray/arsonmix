@@ -3,6 +3,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <array>
 #include <cmath>
+#include "GuitarRigForge66Motion.h"
 #if defined(ARMIX_GFX_EMBED_PNG_SKINS)
 #include "BinaryData.h"
 #endif
@@ -53,7 +54,7 @@ inline void image(juce::Graphics& g,const juce::Image& i,Rect b){
 }
 struct Art {
     juce::Image gate,drive,amp,cab,chassis,stage,deck,patch,input,output;
-    juce::Image goldcap,ampcap,rest,pressed,ledon,ledoff,rockeron,rockeroff;
+    juce::Image goldcap,ampcap,rest,pressed,ledon,ledoff,rockeron,rockeroff,navthumb;
     bool ready() const noexcept {
         return gate.isValid()&&drive.isValid()&&amp.isValid()&&cab.isValid()&&
             chassis.isValid()&&stage.isValid()&&deck.isValid()&&patch.isValid()&&input.isValid()&&output.isValid()&&
@@ -72,10 +73,33 @@ struct Art {
             FORGE_LOAD(chassis);FORGE_LOAD(stage);FORGE_LOAD(deck);FORGE_LOAD(patch);
             FORGE_LOAD(input);FORGE_LOAD(output);FORGE_LOAD(goldcap);FORGE_LOAD(ampcap);
             FORGE_LOAD(rest);FORGE_LOAD(pressed);FORGE_LOAD(ledon);FORGE_LOAD(ledoff);
-            FORGE_LOAD(rockeron);FORGE_LOAD(rockeroff);
+            FORGE_LOAD(rockeron);FORGE_LOAD(rockeroff);FORGE_LOAD(navthumb);
 #undef FORGE_LOAD
 #endif
             return result;
+        }();
+        return a;
+    }
+};
+// V6.8 Figma-exported registered @2x shell atlas. Slices share one immutable
+// decoded image; no per-editor decode, generated raster or UI/audio coupling.
+struct ShellArt {
+    juce::Image atlas,preset,keyOff,keyOn,rigOff,rigOn,scale,menu,row,moduleOff,moduleOn,logo;
+    bool ready() const noexcept { return atlas.isValid()&&preset.isValid()&&logo.isValid()&&moduleOff.isValid()&&moduleOn.isValid(); }
+    static const ShellArt& shared(){
+        static const ShellArt a=[]{
+            ShellArt o;
+#if defined(ARMIX_GFX_EMBED_PNG_SKINS)
+            o.atlas=juce::ImageFileFormat::loadFrom(BinaryData::gfxv68shell_png,static_cast<std::size_t>(BinaryData::gfxv68shell_pngSize));
+            if(o.atlas.getWidth()!=680||o.atlas.getHeight()!=860){o.atlas={};return o;}
+            auto cut=[&](int x,int y,int w,int h){return o.atlas.getClippedImage({2*x,2*y,2*w,2*h});};
+            o.preset=cut(0,0,330,43);o.keyOff=cut(0,50,32,32);o.keyOn=cut(36,50,32,32);
+            o.rigOff=cut(0,86,100,34);o.rigOn=cut(104,86,100,34);
+            o.scale=cut(244,86,32,34);
+            o.menu=cut(0,124,330,190);o.row=cut(0,320,310,32);
+            o.moduleOff=cut(0,360,38,18);o.moduleOn=cut(42,360,38,18);o.logo=cut(0,384,175,40);
+#endif
+            return o;
         }();
         return a;
     }
@@ -97,9 +121,11 @@ inline void centreState(juce::Graphics& g,const juce::Image& base,const juce::Im
 }
 struct StompLook final : juce::LookAndFeel_V4 {
     const Art* art=nullptr;
-    void drawButtonBackground(juce::Graphics& g,juce::Button& b,const juce::Colour&,bool,bool down) override {
+    void drawButtonBackground(juce::Graphics& g,juce::Button& b,const juce::Colour&,bool,bool pressed) override {
         if(!art)return;
-        // Button's actual hitbox is the plunger area, LED is painted separately.
+        // Latched mechanical position follows accepted PCM state. The
+        // transient mouse press is only immediate physical touch feedback.
+        const bool down=pressed||b.getToggleState();
         centreState(g,art->rest,art->pressed,b.getLocalBounds().toFloat(),down,.68f);
     }
 };
@@ -122,11 +148,9 @@ inline void opticalWell(juce::Graphics& g,Rect b,float strength,bool rail){
     else{light.addColour(.43,tint(0xffa17942,.14f));light.addColour(.76,tint(0xff795733,.045f));}
     g.setGradientFill(light);g.fillRect(Rect{0,0,1,1});
 }
-inline void chainSelection(juce::Graphics& g,Rect tile,bool selected,bool hover,bool down){
-    const float intensity=selected?(down?.80f:1.f):(down?.56f:hover?.38f:0.f);
+inline void chainSelection(juce::Graphics& g,Rect tile,float intensity){
     if(intensity<=0.f||!g.clipRegionIntersects(tile.getSmallestIntegerContainer()))return;
     const float x=tile.getX(),y=tile.getY();
-    opticalWell(g,{x+6,y,172,136},intensity,false);
     opticalWell(g,{x+20,y+138,144,10},intensity,true);
     const auto gold=juce::Colour(0xffc99a58),shine=juce::Colour(0xffffe4b0);
     juce::ColourGradient rail(gold.withAlpha(0.f),x+20,y+143,gold.withAlpha(0.f),x+164,y+143,false);
@@ -134,13 +158,30 @@ inline void chainSelection(juce::Graphics& g,Rect tile,bool selected,bool hover,
     rail.addColour(.77,gold.withAlpha(.65f*intensity));
     g.setGradientFill(rail);g.fillRoundedRectangle({x+20,y+143,144,1.5f},.75f);
 }
+// Endpoint illumination is a real input/output peak readback, not a claim
+// about intermediate module activity or cable routing.
+inline void signalEndpoint(juce::Graphics& g,Rect b,int segments,bool input){
+    if(segments<=0||!g.clipRegionIntersects(b.getSmallestIntegerContainer()))return;
+    const float level=float(segments)/16.f;
+    const auto c=juce::Colour(0xfff0d09a);
+    const float start=input?b.getX():b.getRight(),end=input?b.getRight():b.getX();
+    juce::ColourGradient grad(c.withAlpha(.25f+.55f*level),start,b.getCentreY(),
+                              c.withAlpha(0.f),end,b.getCentreY(),false);
+    g.setGradientFill(grad);g.fillRoundedRectangle(b,1.f);
+}
+inline void rotaryInteraction(juce::Graphics& g,Rect b,bool hover,bool down,bool focused){
+    if(!hover&&!down&&!focused)return;
+    g.setColour(juce::Colour(0xffffe4b0).withAlpha(down?.65f:hover?.30f:.38f));
+    g.drawEllipse(b.reduced(1.f),down?1.2f:.85f);
+}
 struct ChainHitLook final : juce::LookAndFeel_V4 {
     void drawButtonBackground(juce::Graphics& g,juce::Button& b,const juce::Colour&,bool,bool) override {
         // Hover and press are painted behind the hardware by the parent.
         // Keyboard focus remains a discrete, non-colour-only affordance.
         if(b.hasKeyboardFocus(true)){
             g.setColour(juce::Colour(0xffe6cfaa).withAlpha(.45f));
-            g.drawRoundedRectangle(b.getLocalBounds().toFloat().reduced(2.f),4.f,1.f);
+            const auto r=b.getLocalBounds().toFloat();
+            g.fillRoundedRectangle({r.getCentreX()-8.f,r.getY()+1.f,16.f,1.f},.5f);
         }
     }
     void drawButtonText(juce::Graphics&,juce::TextButton&,bool,bool) override {}

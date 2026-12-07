@@ -113,6 +113,28 @@ public:
                 juce::Justification::centredLeft);
         }
     }
+#if defined(ARMIX_MULTIBAND_FIELD_SMOKE) && !JUCE_WEB_BROWSER
+    // Used only by the no-device packaged FIELD startup. Exercise the real
+    // rendered search/rows, without clicking a row or creating an insert.
+    bool verifyBuiltinSearch(const juce::String& id,const juce::String& label,
+                             const juce::StringArray& queries){
+        for(const auto& query:queries){
+            search.setText(query,false);refresh();
+            int matched=-1;
+            for(int i=0;i<int(filtered.size());++i){
+                const auto& row=choices[filtered[std::size_t(i)]];
+                if(row.id!=id)continue;
+                if(matched>=0||!row.builtin||row.name!=label)return false;
+                matched=i;
+            }
+            if(matched<0)return false;
+            list.scrollToEnsureRowIsOnscreen(matched);
+            if(auto* row=list.getComponentForRowNumber(matched);
+               !row||!row->isVisible()||row->getWidth()<=0||row->getTitle()!=label)return false;
+        }
+        return true;
+    }
+#endif
     void focusSearch(){search.grabKeyboardFocus();}
     bool keyPressed(const juce::KeyPress& key)override{
         if(key.getKeyCode()==juce::KeyPress::escapeKey){close();return true;}
