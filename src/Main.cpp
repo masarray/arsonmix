@@ -403,7 +403,10 @@ public:
 #else
             false;
 #endif
-        if(reverbFaceplate||rappSonFaceplate||opticFaceplate||multibandFaceplate||dynamicEqFaceplate) {
+        auto* guitar=dynamic_cast<armix::builtin_fx::GuitarRigEditor*>(editor);
+        const bool guitarFaceplate=guitar&&guitar->usesHardwareChrome();
+        if(guitarFaceplate)guitar->bindHostWindow([this]{closeButtonPressed();},mixer.getScreenBounds());
+        if(reverbFaceplate||rappSonFaceplate||opticFaceplate||multibandFaceplate||dynamicEqFaceplate||guitarFaceplate) {
             setUsingNativeTitleBar(false);
             setTitleBarButtonsRequired(0,false);
             setTitleBarHeight(0);
@@ -482,7 +485,10 @@ public:
             multiband->setHostVisible(isShowing());
 #endif
     }
-    void closeButtonPressed() override { setVisible (false); }
+    void closeButtonPressed() override {
+        if(auto* guitar=dynamic_cast<armix::builtin_fx::GuitarRigEditor*>(ownedEditor_.get()))guitar->dismissPresetMenu();
+        setVisible (false);
+    }
 private:
     juce::Component& mixer_; // ConsoleWindow outlives all editor windows.
     armix::ui::HostedAudioEditor ownedEditor_;
