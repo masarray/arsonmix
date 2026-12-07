@@ -791,6 +791,8 @@ function displayMeterDbfs(fill,dbfs,ts,key){
   const extent=(markerRow+1)*METER_STEP_PX-2;
   marker.style.setProperty('--peak-extent',extent+'px');
  }
+ // Event-driven meter owners can stop their visual tick at the live level.
+ return peak.steps>steps;
 }
 /* Safe read-only calibration probe: exposes pure scale math and a tiny demo
    snapshot for browser QA, never mutable audio state or DSP controls. */
