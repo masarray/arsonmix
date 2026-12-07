@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {inflateSync} from "node:zlib";
-const dims={"gate":[360,480],"drive":[360,480],"amp":[1000,428],"cab":[1000,428],"chassis":[1320,880],"stage":[910,423],"deck":[900,144],"patch":[206,115],"input":[92,18],"output":[92,18],"goldcap":[160,161],"ampcap":[84,84],"rest":[138,138],"pressed":[138,138],"ledon":[42,42],"ledoff":[42,42],"rockeron":[126,164],"rockeroff":[126,164]};
+const dims={"gate":[360,480],"drive":[360,480],"amp":[1000,428],"cab":[1000,428],"chassis":[1320,880],"stage":[910,423],"deck":[900,144],"patch":[206,115],"input":[92,18],"output":[92,18],"goldcap":[160,161],"ampcap":[84,84],"rest":[138,138],"pressed":[138,138],"ledon":[42,42],"ledoff":[42,42],"rockeron":[126,164],"rockeroff":[126,164],"navthumb":[354,64]};
 test("V6.5 independent embedded PNGs have exact dimensions and nonempty image data",()=>{
  for(const [name,[w,h]] of Object.entries(dims)){
   const b=readFileSync(new URL("../design-references/guitar-fx/assets/gfx-v65-"+name+".png",import.meta.url));
@@ -48,7 +48,7 @@ test("signal path focus uses bounded Figma optical layers independently from DSP
  const a=readFileSync(new URL("../engine/builtin_fx/GuitarRigForge65Art.h",import.meta.url),"utf8");
  const e=readFileSync(new URL("../engine/builtin_fx/GuitarRigEditor.h",import.meta.url),"utf8");
  assert(!e.includes("0x80654d2d"));
- assert(a.includes("opticalWell(g,{x+6,y,172,136},intensity,false)"));
+ assert(!a.includes("opticalWell(g,{x+6,y,172,136},intensity,false)"));
  assert(a.includes("opticalWell(g,{x+20,y+138,144,10},intensity,true)"));
  assert(a.includes("x+20,y+143,144,1.5f"));
  assert(e.includes("chainSelection(g,{x,666,184,148},opticalPaint_[i])"));

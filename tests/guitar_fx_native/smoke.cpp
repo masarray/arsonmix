@@ -37,8 +37,17 @@ struct Forge65RuntimeProbe {
     require(stream.openedOk()&&png.writeImageToStream(im,stream),"save real native screenshot");
   };
   ui.timerCallback();
-  require(ui.opticalPaint_[0]==1.f&&ui.opticalPaint_[1]==1.f&&!ui.opticalTimer_.isTimerRunning(),"initial selection idle");
+  require(ui.opticalPaint_[0]==1.f&&ui.opticalPaint_[1]==0.f&&!ui.opticalTimer_.isTimerRunning(),"initial selection idle");
   require(!ui.observedLive()&&ui.status_.getText()=="DSP OFFLINE"&&ui.meterIn_==0,"no fake startup PCM");
+  auto hostState=GuitarRigEditor::HostOverlay::none;
+  ui.bindHostPower([&](bool bypass){hostState=bypass?GuitarRigEditor::HostOverlay::slot:GuitarRigEditor::HostOverlay::none;return true;},[&]{return hostState;});
+  click(ui.rigPower_);require(hostState==GuitarRigEditor::HostOverlay::slot,"rig bypass host intent");
+  click(ui.rigPower_);require(hostState==GuitarRigEditor::HostOverlay::none,"rig resume host intent");
+  click(ui.navButtons_[0]);require(ui.tab_==1&&ui.sliders_[0].isVisible(),"pedals navigation");
+  click(ui.rigButtons_[1]);ui.advanceOptics(juce::Time::getMillisecondCounter()+forge66::transitionMs);
+  require(ui.opticalPaint_[0]==0.f&&ui.opticalPaint_[1]==1.f,"exclusive drive focus");
+  click(ui.navButtons_[3]);require(ui.tab_==4&&!ui.sliders_[0].isVisible()&&!ui.driveSlider_.isVisible(),"empty category no fake controls");
+  click(ui.studio_);
   click(ui.library_[2]);settle();save("01-pedalboard.png");save("02-pedalboard-150dpi.png",1.5f);
   set(ui.sliders_[0],.37);set(ui.sliders_[1],.25);set(ui.sliders_[2],.60);set(ui.driveSlider_,.70);
   settle();auto edited=p.acceptedProgram();

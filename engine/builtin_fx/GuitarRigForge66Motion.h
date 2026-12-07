@@ -8,8 +8,12 @@ namespace armix::builtin_fx::forge66 {
 // Pure presentation state: no processor writes, allocations or wall-clock dependency.
 inline constexpr std::uint32_t transitionMs=140;
 inline float targetStrength(bool selected,bool hover,bool down) noexcept {
-    return selected?(down?.80f:1.f):(down?.56f:hover?.38f:0.f);
+    // Selection illumination is exclusive; a hover cannot masquerade as selection.
+    (void)hover;
+    return selected?(down?.80f:1.f):0.f;
 }
+inline constexpr bool selectedDevice(unsigned module,unsigned focus) noexcept {return module==focus;}
+inline constexpr float navX(float tab) noexcept {return 25.f+181.f*tab;}
 struct OpticalTransition {
     float from=0.f,to=0.f;
     std::uint32_t started=0;
