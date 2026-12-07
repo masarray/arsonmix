@@ -33,7 +33,10 @@ inline Layout solveLayout(int availableHeight, FoldState s, bool shortViewport=f
     // 25/108/296/27/37/40/359/32. Blend in the 32px nameplate
     // reservation without changing already-qualified compact layouts.
     const int compactFooterTrim=std::clamp((availableHeight-804)/10,0,12);
-    const int pan=37,keys=40,footer=44-compactFooterTrim,reserve=164;
+    // The approved 1032px WebView capture uses a 44px footer; the
+    // earlier 1020px compact-footer frame retains its 32px nameplate.
+    const int footer=44-compactFooterTrim+std::clamp(availableHeight-924,0,12);
+    const int pan=37,keys=40,reserve=164;
     const int minExpanded=s.effects?std::max(s.wire?680:610,2*(identity+route+send+reserve)):610;
     const int total=std::max(availableHeight,minExpanded);
     const int half=(total+1)/2;

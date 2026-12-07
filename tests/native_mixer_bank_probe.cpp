@@ -211,12 +211,20 @@ static void probeFullMixerVisual(const juce::var& full,const char* outputDir){
         const auto label=main?juce::String("MAIN"):juce::String("CH ")+juce::String(i+1).paddedLeft('0',2);
         strip.getDynamicObject()->setProperty("name",label);
         if(!main){
-            faces->getReference(i).getDynamicObject()->setProperty("name",label);
+            auto* face=faces->getReference(i).getDynamicObject();
+            face->setProperty("name",label);
+            face->setProperty("icon",armix::appearance::Store::icons().front());
             auto controls=strip.getProperty("controls",{});
             controls.getDynamicObject()->setProperty("inputGainDb",i==0?-14.8:0.);
             controls.getDynamicObject()->setProperty("faderDb",i==0?-13.8:i==1?-17.8:0.);
             strip.getDynamicObject()->setProperty("source",juce::var{});
         }else{
+            auto face=std::make_unique<juce::DynamicObject>();
+            face->setProperty("id",strip.getProperty("id",{}));
+            face->setProperty("name",label);
+            face->setProperty("color","#9c6276");
+            face->setProperty("icon",armix::appearance::Store::icons()[10]);
+            faces->add(juce::var(face.release()));
             strip.getDynamicObject()->setProperty("inserts",juce::JSON::parse(R"JSON([
                 {"name":"Enhancer","id":"probe-main-enhancer","catalogId":"probe.enhancer","bypassed":false},
                 {"name":"Limiter","id":"probe-main-limiter","catalogId":"probe.limiter","bypassed":false},
@@ -226,7 +234,25 @@ static void probeFullMixerVisual(const juce::var& full,const char* outputDir){
     }
     // These insert labels and levels are fixture data, not hardware readback.
     visual.getDynamicObject()->setProperty("telemetry",juce::var{});
+    const auto style=visual.getProperty("channelAppearance",{});
+    style.getDynamicObject()->setProperty("schema","arsonmix.native.channel-appearance.v1");
+    style.getDynamicObject()->setProperty("revision","1");
+    style.getDynamicObject()->setProperty("readOnly",false);
     surfaceBank->acceptSnapshot(visual);
+    const auto visualInput=decimalId(visualChannels->getReference(0).getProperty("id",{}));
+    const auto visualMain=decimalId(visualChannels->getLast().getProperty("id",{}));
+    check(visualInput&&visualMain,"fixture uses exact native channel IDs");
+    const auto face=surfaceBank->acceptedIdentity(*visualInput), mainFace=surfaceBank->acceptedIdentity(*visualMain);
+    check(face&&face->badge=="CH 01"&&mainFace&&mainFace->badge=="MASTER",
+          "display ordinal is separate from native ChannelId");
+    NativeMixerStrip* inputStrip=nullptr;
+    for(auto* child:surfaceBank->getChildren())
+        if(auto* strip=dynamic_cast<NativeMixerStrip*>(child);strip&&strip->identity()==*visualInput){inputStrip=strip;break;}
+    check(inputStrip&&bool(inputStrip->onVisualSelect),"fixture selection strip");
+    inputStrip->onVisualSelect(*visualInput);
+    const auto evidence=juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(outputDir));
+    check(evidence.getChildFile("native-mixer-fixture.json").replaceWithText(juce::JSON::toString(visual,false)),
+          "store approved input state beside compared rasters");
     host.nativeSurface().setHostStatus("CI VISUAL FIXTURE · NO AUDIO");
     auto writeHostFrame=[&](ProcessingView view,const char* name,int width=1920){
         host.setSize(width,1032);
@@ -238,6 +264,10 @@ static void probeFullMixerVisual(const juce::var& full,const char* outputDir){
                     if(dynamic_cast<RackPowerKey*>(widget)&&widget->isVisible())++racks;
         check(racks==(view==ProcessingView::gain?1:host.nativeSurface().visibleStrips()),"MAIN retains its FX Rack in INPUT GAIN");
         const auto rendered=host.createComponentSnapshot(host.getLocalBounds(),true,1.f);
+        const auto stripY=inputStrip->row(Row::footer).getY();
+        const auto probe=inputStrip->localPointToGlobal(juce::Point<int>{20,stripY+16})-host.localPointToGlobal(juce::Point<int>{});
+        check(rendered.getPixelAt(probe.x,probe.y)==juce::Colour(0xff344850),
+              "selected footer uses approved full-height slate without a second selection border");
         check(rendered.getWidth()==width&&rendered.getHeight()==1032,"same full host dimensions as visual reference");
         const auto file=juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(outputDir)).getChildFile(name);
         check(!file.exists()||file.deleteFile(),"stale full host raster");

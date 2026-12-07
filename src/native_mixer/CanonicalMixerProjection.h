@@ -47,6 +47,7 @@ struct InsertView {
 };
 struct ChannelView {
     std::uint64_t id=0,out=0;
+    unsigned displayOrdinal=0;
     juce::String name,role,source,color,icon;
     bool stereo=false,mute=false,solo=false,known=false;
     float db=-60,pan=0,peakL=-60,peakR=-60;
@@ -152,10 +153,13 @@ struct MixerProjection {
         const auto meters=!offline&&telemetry.getProperty("channelMeterGraphRevision",{})==g.getProperty("revision",{})?
             telemetry.getProperty("channelMeterRmsPeak",{}):juce::var{};
         std::unordered_set<std::uint64_t> ids,edgeIds;
+        unsigned ordinal=0;
         for(const auto& row:*rows.getArray()){
             auto id=decimalId(row.getProperty("id",{}));if(!id||!ids.insert(*id).second)return {};
             ChannelView c;c.id=*id;c.name=row.getProperty("name","").toString();c.role=row.getProperty("role","").toString();
             if(c.name.isEmpty()||(c.role!="INPUT"&&c.role!="GROUP"&&c.role!="FX_RETURN"&&c.role!="MAIN"&&c.role!="MONITOR"))return {};
+            // Presentation only: never convert this ordinal into a ChannelId.
+            if(c.role!="MAIN")c.displayOrdinal=++ordinal;
             auto fmt=row.getProperty("processingFormat","").toString();if(fmt!="MONO"&&fmt!="STEREO")return {};
             c.stereo=fmt=="STEREO";
             auto out=row.getProperty("primaryOutId",{});if(!out.isVoid()){auto n=decimalId(out);if(!n)return {};c.out=*n;}

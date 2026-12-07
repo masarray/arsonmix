@@ -190,7 +190,7 @@ public:
         const juce::Rectangle<int> footer(0,footerY,getWidth(),getHeight()-footerY);
         paintChannelIdentityHeader(g,{0,0,getWidth()-1,25},face);
         if(!inBank)artwork.drawFaderMetal(g,footer);
-        paintChannelIdentityFooter(g,footer,face,inBank);
+        paintChannelIdentityFooter(g,inBank?footer.withTrimmedRight(1):footer,face,inBank);
         artwork.drawSwitchSocket(g,{0,keysY,getWidth()-1,levelY-keysY});
         g.setColour(juce::Colour(0xfffff3de));
         g.setFont(juce::FontOptions(8.f));

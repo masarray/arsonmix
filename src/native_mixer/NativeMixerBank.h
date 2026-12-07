@@ -150,7 +150,7 @@ public:
         const bool nextGain=!busy&&p.allows(c,"SET_INPUT_GAIN")&&c.inputGain.has_value();
         const bool nextWireGain=!busy&&p.allows(c,"SET_WIRE_SUM_GAIN")&&c.wireGain.has_value();
         if(channel.id!=c.id||panEnabled!=nextPan||gainEnabled!=nextGain||wireGainEnabled!=nextWireGain)drag=Drag::none;
-        const bool changed=channel.id!=c.id||channel.name!=c.name||channel.source!=c.source||channel.effects!=c.effects||
+        const bool changed=channel.id!=c.id||channel.displayOrdinal!=c.displayOrdinal||channel.name!=c.name||channel.source!=c.source||channel.effects!=c.effects||
             channel.pan!=c.pan||channel.inputGain!=c.inputGain||channel.wireGain!=c.wireGain||channel.role!=c.role||channel.color!=c.color||channel.icon!=c.icon||
             channel.stereo!=c.stereo||channel.rackBypassed!=c.rackBypassed||outName!=nextOut||extName!=extLabel||monitorName!=mainMonitor||chosen!=selected;
         // Show only accepted custom wire connections; ordinary direct MAIN
@@ -259,7 +259,7 @@ public:
     }
     std::function<void(std::uint64_t,WireGesturePhase,juce::Point<float>)> onWireGesture;
     std::uint64_t identity()const noexcept{return channel.id;}
-    ChannelIdentityFace identityFace()const{return channelIdentityFace(channel.name,channel.icon,channel.role,channel.color);}
+    ChannelIdentityFace identityFace()const{return channelIdentityFace(channel.name,channel.icon,channel.role,channel.color,channel.displayOrdinal);}
     juce::Colour accent()const{return identityFace().accent;}
     void setLayout(Layout l,FoldState s){
         if(layout.heights==l.heights&&fold==s)return;
@@ -396,7 +396,7 @@ public:
         const auto percent=juce::roundToInt(value*100.f);
         g.drawFittedText(percent==0?juce::String("CEN"):(percent<0?"L ":"R ")+juce::String(std::abs(percent)),
             pan.removeFromRight(30).withTrimmedRight(4),juce::Justification::centredRight,1,.8f);
-        paintChannelIdentityFooter(g,row(Row::footer),face,true);
+        paintChannelIdentityFooter(g,row(Row::footer).withTrimmedRight(1),face,true,chosen);
         if(groupMember){
             const auto box=row(Row::footer);
             g.setColour(juce::Colour(0x3c78d9ec));g.fillEllipse(float(box.getRight()-16),float(box.getCentreY()-6),12.f,12.f);
@@ -905,7 +905,7 @@ public:
     }
     FoldState foldState() const noexcept { return fold; }
     std::optional<ChannelIdentityFace> acceptedIdentity(std::uint64_t id)const{
-        if(const auto* c=projection.find(id))return channelIdentityFace(c->name,c->icon,c->role,c->color);
+        if(const auto* c=projection.find(id))return channelIdentityFace(c->name,c->icon,c->role,c->color,c->displayOrdinal);
         return {};
     }
     const HardwareArtwork& routingArtwork()const noexcept{return art;}

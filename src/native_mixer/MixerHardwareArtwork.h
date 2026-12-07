@@ -253,18 +253,37 @@ struct ChannelIdentityFace {
     bool operator==(const ChannelIdentityFace&) const = default;
 };
 inline ChannelIdentityFace channelIdentityFace(const juce::String& name,const juce::String& icon,
-                                                const juce::String& role,const juce::String& colour){
-    return {name,icon,role=="MAIN"?"MASTER":role=="GROUP"?"BUS":role=="FX_RETURN"?"FX":"CH",
+                                                const juce::String& role,const juce::String& colour,
+                                                unsigned ordinal=0){
+    const auto badge=role=="MAIN"?juce::String("MASTER"):role=="MONITOR"?juce::String("MONITOR"):
+        ordinal?"CH "+juce::String(ordinal).paddedLeft('0',2):
+        role=="GROUP"?juce::String("BUS"):role=="FX_RETURN"?juce::String("FX"):juce::String("CH");
+    return {name,icon,badge,
             colour.isNotEmpty()?juce::Colour::fromString("ff"+colour.substring(1)):
                 juce::Colour(role=="MAIN"?0xff9c6276:0xff50a7bb)};
 }
-inline void paintChannelIdentityPlate(juce::Graphics& g,juce::Rectangle<int> r,juce::Colour accent){
+// WebView Beta.2 mixer-chrome-material.css and Figma 37:3995 / 37:4191.
+inline void paintChannelIdentityPlate(juce::Graphics& g,juce::Rectangle<int> r,juce::Colour accent,
+                                      bool footer,bool selected=false){
     if(r.isEmpty())return;
-    juce::ColourGradient fill(accent.interpolatedWith(juce::Colour(0xff14202a),.22f),0,float(r.getY()),
-        accent.interpolatedWith(juce::Colour(0xff11171d),.49f),0,float(r.getBottom()),false);
-    g.setGradientFill(fill);g.fillRect(r);
-    g.setColour(juce::Colour(0x36ffffff));g.drawHorizontalLine(r.getY(),float(r.getX()),float(r.getRight()));
-    g.setColour(juce::Colour(0x88000000));g.drawHorizontalLine(r.getBottom()-1,float(r.getX()),float(r.getRight()));
+    const int seam=footer?3:2;
+    juce::Graphics::ScopedSaveState scoped(g);
+    if(footer){
+        juce::Path silhouette;silhouette.addRoundedRectangle(r.toFloat(),1.f);
+        g.reduceClipRegion(silhouette);
+    }
+    if(footer&&selected){g.setColour(juce::Colour(0xff344850));g.fillRect(r);}
+    else{
+        const auto top=accent.interpolatedWith(juce::Colour(footer?0xff1c3540:0xff1f3946),footer?.26f:.22f);
+        const auto bottom=accent.interpolatedWith(juce::Colour(footer?0xff091820:0xff07131b),footer?.49f:.44f);
+        g.setGradientFill(juce::ColourGradient(top,0,float(r.getY()),bottom,0,float(r.getBottom()),false));
+        g.fillRect(r);
+    }
+    g.setColour(juce::Colour(footer?0x3dffffff:0x36ffffff));
+    g.fillRect(r.withHeight(1));
+    g.setColour(juce::Colour(footer?0x66000000:0x88000000));
+    g.fillRect(r.withTop(r.getBottom()-seam-1).withHeight(1));
+    g.setColour(accent);g.fillRect(r.withTop(r.getBottom()-seam));
 }
 inline bool paintInstrumentIcon(juce::Graphics& g,const juce::String& id,
                                 juce::Rectangle<int> box,float pixels=15.f){
@@ -284,29 +303,39 @@ inline bool paintInstrumentIcon(juce::Graphics& g,const juce::String& id,
                     center.x-12.f*zoom,center.y-12.f*zoom));
     return true;
 }
+inline void paintIdentityCaption(juce::Graphics& g,const juce::String& text,juce::Rectangle<int> box,
+                                 juce::Justification justify,juce::Colour colour){
+    g.setColour(juce::Colour(0x99000000));
+    g.drawFittedText(text,box.translated(0,1),justify,1,1.f);
+    g.setColour(colour);g.drawFittedText(text,box,justify,1,1.f);
+}
 inline void paintChannelIdentityHeader(juce::Graphics& g,juce::Rectangle<int> r,const ChannelIdentityFace& face){
-    paintChannelIdentityPlate(g,r,face.accent);
-    g.setColour(juce::Colour(0xfff3f9fb));g.setFont(juce::FontOptions(10.f,juce::Font::bold));
-    g.drawText(face.badge,r.reduced(5).removeFromLeft(40),juce::Justification::centredLeft);
+    paintChannelIdentityPlate(g,r,face.accent,false);
+    auto text=r.withTrimmedBottom(2).reduced(6,0);
+    const auto icon=text.removeFromRight(19).withSizeKeepingCentre(19,22);
+    text.removeFromRight(5);
+    const auto badge=text.removeFromLeft(face.badge=="MASTER"?45:face.badge=="MONITOR"?52:32);
+    text.removeFromLeft(5);
+    g.setFont(juce::FontOptions(9.f,juce::Font::bold));
+    paintIdentityCaption(g,face.badge,badge,juce::Justification::centredLeft,juce::Colour(0xe3f3f9fb));
     g.setFont(juce::FontOptions(11.f,juce::Font::bold));
-    auto label=r.reduced(5,0);
-    if(face.icon.isNotEmpty()){auto icon=label.removeFromRight(18);if(!paintInstrumentIcon(g,face.icon,icon))g.drawFittedText(face.icon,icon,juce::Justification::centred,1);}
-    g.drawFittedText(face.name,label.withTrimmedLeft(face.icon.isNotEmpty()?27:0),juce::Justification::centred,1);
+    paintIdentityCaption(g,face.name,text,juce::Justification::centred,juce::Colour(0xfff3f9fb));
+    g.setFont(juce::FontOptions(14.f));
+    if(face.icon.isNotEmpty()&&!paintInstrumentIcon(g,face.icon,icon,14.f))
+        g.drawFittedText(face.icon,icon,juce::Justification::centred,1);
 }
 inline void paintChannelIdentityFooter(juce::Graphics& g,juce::Rectangle<int> r,const ChannelIdentityFace& face,
-                                       bool frame06=false){
-    auto plate=r.withTrimmedBottom(2).reduced(2,0);
-    plate=plate.withTrimmedTop(frame06?std::max(0,plate.getHeight()-30):12);
-    paintChannelIdentityPlate(g,plate,face.accent);
-    g.setColour(juce::Colour(0xffdce9ed));g.setFont(juce::FontOptions(11.f,juce::Font::bold));
-    auto caption=plate.reduced(5,0);
-    if(frame06&&face.icon.isNotEmpty()){
-        const auto icon=caption.removeFromRight(18);
-        if(!paintInstrumentIcon(g,face.icon,icon,13.f))
-            g.drawFittedText(face.icon,icon,juce::Justification::centred,1);
-        caption.removeFromLeft(18);
-    }
-    g.drawFittedText(face.name,caption,juce::Justification::centred,1);
+                                       bool inBank=false,bool selected=false){
+    const auto plate=r.withTrimmedBottom(2).reduced(2,0).withTrimmedTop(inBank?0:12);
+    paintChannelIdentityPlate(g,plate,face.accent,true,selected);
+    auto caption=plate.withTrimmedTop(1).withTrimmedBottom(3);
+    const auto icon=caption.removeFromRight(23).withWidth(21);
+    g.setFont(juce::FontOptions(11.f,juce::Font::bold));
+    paintIdentityCaption(g,face.name,caption.withTrimmedLeft(6).withTrimmedRight(2),
+                         juce::Justification::centred,juce::Colour(0xfff6fbff));
+    g.setColour(juce::Colours::white);g.setFont(juce::FontOptions(15.f));
+    if(face.icon.isNotEmpty()&&!paintInstrumentIcon(g,face.icon,icon,15.f))
+        g.drawFittedText(face.icon,icon,juce::Justification::centred,1);
 }
 
 class HardwareKey final : public juce::Button {
