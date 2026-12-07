@@ -7,7 +7,7 @@ import sys
 import tempfile
 from playwright.sync_api import sync_playwright
 from native_event_fixture import NATIVE_EVENTS
-from approved_native_wire_gain_smoke import snapshot, emit, SOURCE, open_verified_audio_io, verify_external_output, select_ribbon_workflow
+from approved_native_wire_gain_smoke import snapshot, emit, SOURCE, RECEIVER, open_verified_audio_io, verify_external_output, select_ribbon_workflow
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"scripts"))
@@ -458,6 +458,38 @@ def verify_input_matrix_direct_patch(page,out):
     target.click()
     again=page.evaluate("()=>window.__actions.filter(x=>x.action==='routingNativeSourcePatch').at(-1)")
     assert again["requestId"]!=clear["requestId"] and again["mode"]==switch["mode"],again
+    # One pending input must not lock other tracks or install optimistic PCM.
+    other=page.get_by_label("CH04 assignment",exact=True)
+    other_row=page.locator("[data-audio-input-grid] tbody tr").filter(has=other)
+    count=page.evaluate("()=>window.__actions.filter(x=>x.action==='routingNativeSourcePatch').length")
+    assert other.is_enabled()
+    other.select_option(label="Mono · Mic 2 [IN 2]")
+    assert other_row.locator('[data-io-source-work="queued"]').count()==1
+    other.select_option(label="Mono · Mic 4 [IN 4]")
+    assert "Mic 4" in other_row.locator('[data-io-source-work="queued"]').inner_text()
+    assert other_row.locator('[data-mark="M"],[data-mark="L"],[data-mark="R"]').count()==0
+    assert page.evaluate("()=>window.__actions.filter(x=>x.action==='routingNativeSourcePatch').length")==count
+    other_row.get_by_role("button",name="Keep installed",exact=True).click()
+    assert other_row.locator('[data-io-source-work]').count()==0
+    other.select_option(label="Mono · Mic 4 [IN 4]")
+    emit(page,"arMixNativeSourceAck",{"requestId":clear["requestId"],"channelId":SOURCE,"ok":True,"graphRevision":"3"})
+    assert page.evaluate("()=>window.__actions.filter(x=>x.action==='routingNativeSourcePatch').length")==count
+    emit(page,"arMixNativeSourceAck",{"requestId":again["requestId"],"channelId":SOURCE,"ok":False,"error":"TEST_INPUT_REJECTED","graphRevision":"3"})
+    assert page.evaluate("()=>window.__actions.filter(x=>x.action==='routingNativeSourcePatch').length")==count
+    emit(page,"arMixConsoleSnapshot",state)
+    page.wait_for_function("n=>window.__actions.filter(x=>x.action==='routingNativeSourcePatch').length===n",arg=count+1)
+    queued=page.evaluate("()=>window.__actions.filter(x=>x.action==='routingNativeSourcePatch').at(-1)")
+    assert queued["channelId"]==RECEIVER and queued["mode"]=="MONO" and queued["left"]==3,queued
+    assert queued["graphRevision"]=="3"
+    assert other_row.locator('[data-mark="M"]').count()==0
+    emit(page,"arMixNativeSourceAck",{"requestId":queued["requestId"],"channelId":RECEIVER,"ok":True,"graphRevision":"4"})
+    state["graph"]["revision"]="4"
+    state["graph"]["channels"][1]["source"]={"sourceFormat":"MONO","portId":"in:3"}
+    state["mixerSession"].update(routeRevision="4",channels=copy.deepcopy(state["graph"]["channels"]))
+    emit(page,"arMixConsoleSnapshot",state)
+    assert other_row.locator('.armix-patch-cell').nth(3).get_attribute("data-mark")=="M"
+    assert other_row.locator('[data-io-source-work]').count()==0
+    assert not page.evaluate("()=>window.__actions.some(x=>['monitor','routingDryStop','audioDeviceApply'].includes(x.action))")
 
 def verify_audio_io_shell(page, out, pin_count):
     page.add_init_script(NATIVE_EVENTS + """window.__JUCE__={backend:{
