@@ -58,8 +58,8 @@ test("signal path focus uses bounded Figma optical layers independently from DSP
 
 import "./guitar_fx_forge66_motion.test.mjs";
 
-test("V6.8 independent Figma PNG atlas has registered physical states and native-only shell",()=>{
- const b=readFileSync(new URL("../design-references/guitar-fx/assets/gfx-v68-shell.png",import.meta.url));
+test("V7 independent Figma PNG atlas has registered physical states and native-only shell",()=>{
+ const b=readFileSync(new URL("../design-references/guitar-fx/assets/gfx-v7-shell.png",import.meta.url));
  assert.equal(b.subarray(0,8).toString("hex"),"89504e470d0a1a0a");
  assert.equal(b.readUInt32BE(16),680);assert.equal(b.readUInt32BE(20),860);
  let p=8,dat=[];while(p+12<=b.length){const n=b.readUInt32BE(p),tag=b.toString("ascii",p+4,p+8);assert(p+12+n<=b.length);if(tag==="IDAT")dat.push(b.subarray(p+8,p+8+n));p+=n+12;if(tag==="IEND")break;}
@@ -79,4 +79,18 @@ test("V6.8 uses shared caption and one exact FIELD native probe",()=>{
  assert(!e.includes("shell_.close"));
  const cm=readFileSync(new URL("../CMakeLists.txt",import.meta.url),"utf8");
  assert(cm.includes("ARMIX_FORGE_FIELD_SMOKE=1")&&cm.includes("VerifyForgeField.cmake"));
+});
+
+test("V7 uses continuous titanium raster and Bender-derived physical state artwork",()=>{
+ const b=readFileSync(new URL("../design-references/guitar-fx/assets/gfx-v7-header.png",import.meta.url));
+ assert.equal(b.subarray(0,8).toString("hex"),"89504e470d0a1a0a");
+ assert.equal(b.readUInt32BE(16),2592);assert.equal(b.readUInt32BE(20),136);
+ let p=8,dat=[];while(p+12<=b.length){const n=b.readUInt32BE(p),tag=b.toString("ascii",p+4,p+8);assert(p+12+n<=b.length);if(tag==="IDAT")dat.push(b.subarray(p+8,p+8+n));p+=n+12;if(tag==="IEND")break;}
+ assert(inflateSync(Buffer.concat(dat)).length>0);
+ const e=readFileSync(new URL("../engine/builtin_fx/GuitarRigEditor.h",import.meta.url),"utf8");
+ const a=readFileSync(new URL("../engine/builtin_fx/GuitarRigForge65Art.h",import.meta.url),"utf8");
+ assert(a.includes("BinaryData::gfxv7header_png")&&a.includes("BinaryData::gfxv7shell_png"));
+ assert(e.includes("image(g,shell_.header,{12,9,1296,68})")&&e.includes("image(g,shell_.captionBezel,{1258,24,32,34})"));
+ assert(!e.includes("rigOn?forge_.rockeron:forge_.rockeroff"));
+ assert(e.includes("RowHitLook")&&e.includes("g.fillRect(b.getLocalBounds())"));
 });
