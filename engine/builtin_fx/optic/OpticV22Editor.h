@@ -168,7 +168,7 @@ class OpticV22Editor final:public juce::AudioProcessorEditor,private juce::Timer
   using namespace arsonmix::optic;
   int n=0;auto query=search_.getText().trim();
   for(int i=0;i<int(presets.size());++i){auto& p=presets[size_t(i)];bool visible=(category_==0||(category_==1?favorites_[i]:String(p.category)==cats_[category_]))&&(query.isEmpty()||String(p.name).containsIgnoreCase(query)||String(p.category).containsIgnoreCase(query));
-   rows_[i].setVisible(visible);stars_[i].setVisible(visible);if(visible){int x=17+(n/9)*251,y=132+(n%9)*34;rows_[i].setBounds(x,y,244,32);stars_[i].setBounds(x+212,y,32,32);++n;}
+   rows_[i].setVisible(visible);stars_[i].setVisible(visible);if(!visible)rows_[i].getProperties().set("optic.library.favoriteHover",false);if(visible){int x=17+(n/9)*251,y=132+(n%9)*34;rows_[i].setBounds(x,y,244,32);stars_[i].setBounds(x+212,y,32,32);++n;}
    rows_[i].setToggleState(i==selected_,juce::dontSendNotification);stars_[i].setToggleState(favorites_[i],juce::dontSendNotification);stars_[i].setButtonText(favorites_[i]?"Remove favorite":"Add favorite");}
   for(int i=0;i<7;++i)categories_[i].setToggleState(i==category_,juce::dontSendNotification);
   apply_.setEnabled(selected_>=0);library_.repaint();
@@ -221,21 +221,23 @@ public:
   auto layer=[this](Layer& l,R r,std::function<void(juce::Graphics&)> draw){l.setBounds(r);l.draw=std::move(draw);addChildComponent(l);};
   layer(libraryScrim_,{8,8,884,574},[](juce::Graphics& g){g.setColour(juce::Colours::black.withAlpha(.57f));g.fillRoundedRectangle(0,0,884,574,15);});libraryScrim_.setComponentID("optic.library.scrim");
   layer(library_,{38,60,824,470},[this](juce::Graphics& g){
-   panel(g,library_.getLocalBounds().toFloat());label(g,"VOICE LIBRARY",{19,11,500,25},20,0xeef7ff);label(g,"18 original factory voices  /  choose a character, then audition",{19,35,680,19},12,0x9aaec5);
-   g.setColour(rgb(0x0b121b));g.fillRoundedRectangle(525,60,281,376,10);
+   libraryPanel(g,library_.getLocalBounds().toFloat());label(g,"PRESET LIBRARY",{19,11,500,25},20,0xeef7ff);label(g,"18 original factory voices  /  choose a character, then audition",{19,35,680,19},12,0x9aaec5);
+   g.setColour(rgb(0x131e28));g.fillRoundedRectangle(525,60,281,376,2);
    if(selected_>=0){auto& p=presets[size_t(selected_)];auto s=fieldPreset(size_t(selected_));
     label(g,String(p.category).toUpperCase(),{541,72,250,18},11,0xffd19a);label(g,p.name,{541,96,250,32},25,0xffe2b5);
     const char* names[]{characters[size_t(s.character)].name,effects_[size_t(s.effect)],spaces_[size_t(s.space)]};float a[]{s.characterAmount,s.effectAmount,s.spaceAmount};
-    for(int i=0;i<3;++i){label(g,modules_[i],{541,178+i*48,230,16},10,accent[i]);label(g,names[i],{541,194+i*48,190,22},14,0xe4effb);label(g,String(juce::roundToInt(a[i]*100)),{733,180+i*48,58,28},22,digits[i],juce::Justification::centredRight,true);}
+    for(int i=0;i<3;++i){label(g,modules_[i],{541,178+i*48,230,16},10,accent[i]);label(g,names[i],{541,194+i*48,190,22},14,0xe4effb);label(g,String(juce::roundToInt(a[i]*100)),{733,191+i*48,58,28},22,digits[i],juce::Justification::centredRight,true);}
    }else label(g,"Select a factory voice",{541,96,250,32},17,0xe4effb);
    label(g,"Preview / cancel restores previous voice.",{541,335,250,24},11,0x9aaec5);label(g,"Voice Changer / native factory presets",{19,446,500,17},11,0x9aaec5);
   });
   search_.setBounds(17,60,494,29);search_.setFont(font(13));search_.setTextToShowWhenEmpty("Search voices...",rgb(0x7d91a8));search_.onTextChange=[this]{refreshLibrary();};library_.addAndMakeVisible(search_);
-  button(library_,libClose_,"Close",{726,13,78,29},[this]{finishLibrary(false);});
-  for(int i=0;i<7;++i)button(library_,categories_[i],cats_[i],{17+70*i,97,66,26},[this,i]{category_=i;refreshLibrary();});
-  for(int i=0;i<18;++i){button(library_,rows_[i],String(presets[size_t(i)].name)+"\n"+presets[size_t(i)].category,{0,0,211,32},[this,i]{selected_=i;recall(i,false);refreshLibrary();});rows_[i].setComponentID("optic.voice."+String(i));rows_[i].getProperties().set("optic.row",true);button(library_,stars_[i],"Add favorite",{0,0,32,32},[this,i]{favorites_[i]=!favorites_[i];refreshLibrary();},true);stars_[i].getProperties().set("optic.favorite",true);stars_[i].setComponentID("optic.favorite."+String(i));}
+  button(library_,libClose_,"Close",{726,13,78,29},[this]{finishLibrary(false);});libClose_.getProperties().set("optic.library.flat",true);
+  for(int i=0;i<7;++i){button(library_,categories_[i],cats_[i],{17+70*i,97,66,26},[this,i]{category_=i;refreshLibrary();});categories_[i].getProperties().set("optic.library.flat",true);}
+  for(int i=0;i<18;++i){button(library_,rows_[i],String(presets[size_t(i)].name)+"\n"+presets[size_t(i)].category,{0,0,211,32},[this,i]{selected_=i;recall(i,false);refreshLibrary();});rows_[i].setComponentID("optic.voice."+String(i));rows_[i].getProperties().set("optic.row",true);rows_[i].getProperties().set("optic.library.flat",true);button(library_,stars_[i],"Add favorite",{0,0,32,32},[this,i]{favorites_[i]=!favorites_[i];refreshLibrary();},true);stars_[i].getProperties().set("optic.favorite",true);stars_[i].setComponentID("optic.favorite."+String(i));stars_[i].getProperties().set("optic.library.flat",true);
+   stars_[i].onStateChange=[this,i]{const bool hover=stars_[i].isVisible()&&stars_[i].isMouseOver();auto& props=rows_[i].getProperties();if(bool(props.getWithDefault("optic.library.favoriteHover",false))!=hover){props.set("optic.library.favoriteHover",hover);rows_[i].repaint();}};
+  }
   button(library_,cancel_,"Cancel",{541,376,109,34},[this]{finishLibrary(false);});cancel_.setComponentID("optic.library.cancel");
-  button(library_,apply_,"Apply voice",{659,376,130,34},[this]{finishLibrary(true);});apply_.setComponentID("optic.library.apply");apply_.setToggleState(true,juce::dontSendNotification);
+  button(library_,apply_,"Apply voice",{659,376,130,34},[this]{finishLibrary(true);});apply_.setComponentID("optic.library.apply");apply_.setToggleState(true,juce::dontSendNotification);cancel_.getProperties().set("optic.library.flat",true);apply_.getProperties().set("optic.library.flat",true);
   layer(advancedPanel_,{22,199,856,296},[this](juce::Graphics& g){
    panel(g,advancedPanel_.getLocalBounds().toFloat());label(g,"ADVANCED",{17,8,120,23},13,0xeaf3fc);label(g,"Fine-tune the available native parameters",{114,8,550,23},12,0x9aaec5);
    auto s=current();auto& voice=characters[size_t(s.character)];float a[]{s.characterAmount,s.effectAmount,s.spaceAmount};
