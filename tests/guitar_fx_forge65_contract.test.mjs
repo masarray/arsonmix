@@ -17,8 +17,9 @@ test("moving hardware has stable projected pointer and fixed independent press b
  const a=readFileSync(new URL("../engine/builtin_fx/GuitarRigForge65Art.h",import.meta.url),"utf8");
  const editor=readFileSync(new URL("../engine/builtin_fx/GuitarRigEditor.h",import.meta.url),"utf8");
  assert(a.includes("r*(pedal?.98f:1.f)*std::cos(a)"));
- assert(a.includes("down?art->pressed:art->rest"));
- assert(editor.includes("accepted_.blocks[m].enabled?forge_.ledon:forge_.ledoff"));
+ assert(a.includes("centreState(g,art->rest,art->pressed,b.getLocalBounds().toFloat(),down,.68f)"));
+ assert(a.includes("g.reduceClipRegion(centre)"));
+ assert(editor.includes("centreState(g,forge_.ledoff,forge_.ledon,led(b),accepted_.blocks[m].enabled,.68f)"));
  assert(editor.includes("driveSlider_.onValueChange"));
  assert(editor.includes("processor_.queueProgram(draft_,id,selectedBank_)"));
  for(let i=0;i<=100;i++){const v=i/100,theta=(-135+270*v)*Math.PI/180;assert(Math.hypot(.30*Math.sin(theta),-.045-.30*.98*Math.cos(theta))+.065/2<.5);}

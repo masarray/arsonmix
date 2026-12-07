@@ -169,6 +169,12 @@ public:
         };
         addAndMakeVisible(stomp_);
         if(v65){
+            preset_.setColour(juce::ComboBox::backgroundColourId,juce::Colour(0xff080c0d));
+            preset_.setColour(juce::ComboBox::outlineColourId,juce::Colour(0xff464845));
+            preset_.setColour(juce::ComboBox::textColourId,juce::Colour(0xffe7d4b8));
+            preset_.setColour(juce::ComboBox::arrowColourId,juce::Colour(0xffdfbd8c));
+            status_.setFont(juce::Font(juce::FontOptions(11.f)));status_.setJustificationType(juce::Justification::centred);
+            for(auto& b:bankButtons_)b.setLookAndFeel(&hitLook_);
             stomp_.setLookAndFeel(&forgeStompLook_);
             stomp_.setTitle("Silent Gate bypass");
             driveStomp_.setLookAndFeel(&forgeStompLook_);driveStomp_.setTitle("Copper Drive bypass");
@@ -415,8 +421,8 @@ private:
             }
         }
         juce::String message;
-        if(waitingId_)message="APPLYING  ·  awaiting PCM ACK";
-        else if(dirty_)message="PENDING  ·  tone not yet accepted";
+        if(waitingId_)message=forge_.ready()?"APPLYING / ACK":"APPLYING  ·  awaiting PCM ACK";
+        else if(dirty_)message=forge_.ready()?"TONE PENDING":"PENDING  ·  tone not yet accepted";
         else message=(nowMs_-lastBlockMs_<900)?"DSP ACCEPTED":"DSP OFFLINE";
         if(requestedBank_>=0)message="A/B SWITCH QUEUED";
         status_.setText(message,juce::dontSendNotification);
@@ -605,7 +611,7 @@ private:
         image(g,forge_.body(m),r);
         if(m<2){
             const auto b=stomp(m,r);
-            image(g,accepted_.blocks[m].enabled?forge_.ledon:forge_.ledoff,led(b));
+            centreState(g,forge_.ledoff,forge_.ledon,led(b),accepted_.blocks[m].enabled,.68f);
             // Stable shadow beneath the mechanical sprite, independent of its press state.
             auto sh=stompFace(b).translated(.8f,1.8f);
             g.setColour(juce::Colours::black.withAlpha(.35f));g.fillEllipse(sh);
@@ -632,6 +638,10 @@ private:
         text("A R S O N M I X",{29,20,145,10},8,muted);
         text("F O R G E",{28,32,175,30},25,ink);text("BLACK LABEL",{207,27,135,12},10,juce::Colour(0xffb6c6ce));
         text("Guitar studio",{207,42,130,12},10,muted);text("V6.5",{1246,32,42,13},11,muted);
+        for(unsigned i=0;i<2;++i){const bool on=i==selectedBank_;const float x=707.f+37.f*i;
+            panel({x,26,32,32},on?juce::Colour(0xff3b3025):juce::Colour(0xff212627),on?juce::Colour(0xff8f7552):juce::Colour(0xff4a4b49));
+            text(i==0?"A":"B",{x,26,32,32},11,on?gold:ink,juce::Justification::centred);
+        }
         panel({796,21,291,43},juce::Colour(0xff0b0e0e));
         const bool live=observedLive();
         auto meter=[&](float x,float peak,juce::String label){

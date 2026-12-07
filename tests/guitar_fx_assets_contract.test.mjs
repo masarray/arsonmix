@@ -163,8 +163,11 @@ test("production guitar hardware is layered and old prototype art is not embedde
         "production binary must exclude deprecated old baked-footpedal PNGs");
  assert(editor.includes("juce::Rectangle<int> knobBounds("),
         "independent physical knob hit targets must follow artwork anchors");
- assert(editor.includes("stomp_.onClick=")&&editor.includes("power_[focus_].triggerClick()"),
-        "stomp must affect the same PCM program as the chain power toggle");
+ assert(editor.includes("stomp_.onClick=")&&editor.includes("toggleBlock(forge_.ready()?0u:focus_)")&&
+        editor.includes("driveStomp_.onClick=[this]{toggleBlock(1);}")&&editor.includes("toggleBlock(i);")&&
+        editor.includes("draft_.blocks[i].enabled=!draft_.blocks[i].enabled;")&&
+        editor.includes("markCustom();dirty_=true;refreshWidgets();repaint();"),
+        "both pedal stomps and chain power must share one canonical PCM program intent");
  assert(editor.includes("setLookAndFeel(&switchLook_)") &&
         editor.includes("setLookAndFeel(&buttonLook_)"),
         "native controls must use the same layered material language");
@@ -251,3 +254,6 @@ test("native bitmap control bounds preserve switch and button proportions",()=>{
  assert(powerY>=104&&powerY+powerH<=143,
    "module switch stays within chain button row");
 });
+
+// Run the owner-approved V6.5 art/geometry contract in the existing scoped lane.
+import "./guitar_fx_forge65_contract.test.mjs";

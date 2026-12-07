@@ -82,12 +82,24 @@ struct Art {
 inline void rotary(juce::Graphics& g,const juce::Image& cap,Rect b,float v,bool pedal){
     image(g,cap,b);g.setColour(juce::Colour(0xff292923));g.fillEllipse(pointer(b,v,pedal));
 }
+// Keep the same mounting pixels outside the moving centre even when
+// independently photographed variants have minute edge differences.
+inline void centreState(juce::Graphics& g,const juce::Image& base,const juce::Image& changed,Rect b,bool state,float fraction){
+    image(g,base,b);
+    if(!state)return;
+    const juce::Graphics::ScopedSaveState saved(g);
+    juce::Path centre;
+    const auto w=b.getWidth()*fraction,h=b.getHeight()*fraction;
+    centre.addEllipse({b.getCentreX()-w*.5f,b.getCentreY()-h*.5f,w,h});
+    g.reduceClipRegion(centre);
+    image(g,changed,b);
+}
 struct StompLook final : juce::LookAndFeel_V4 {
     const Art* art=nullptr;
     void drawButtonBackground(juce::Graphics& g,juce::Button& b,const juce::Colour&,bool,bool down) override {
         if(!art)return;
         // Button's actual hitbox is the plunger area, LED is painted separately.
-        image(g,down?art->pressed:art->rest,b.getLocalBounds().toFloat());
+        centreState(g,art->rest,art->pressed,b.getLocalBounds().toFloat(),down,.68f);
     }
 };
 struct RockerLook final : juce::LookAndFeel_V4 {
