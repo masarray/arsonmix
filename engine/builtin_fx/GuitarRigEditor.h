@@ -85,7 +85,11 @@ public:
         draft_=bankDrafts_[selectedBank_];
         accepted_=draft_;
         lastMidiRevision_=processor_.midiProgramRevision();
-        loadArt();
+        // Decode the old skin only when the approved production art is unavailable.
+        if(!forge_.ready())loadArt();
+        lastSerial_=processor_.observedBlockSerial();
+        nowMs_=juce::Time::getMillisecondCounter();
+        lastBlockMs_=nowMs_;
         knobsLook_.image=knob_;
         buttonLook_.off=buttonOff_;buttonLook_.on=buttonOn_;
         switchLook_.off=switchOff_;switchLook_.on=switchOn_;
@@ -156,7 +160,7 @@ public:
                 if(refreshing_ || module>=draft_.count)return;
                 draft_.blocks[module].values[i]=static_cast<float>(
                     sliders_[i].getValue());
-                markCustom();dirty_=true;repaint();
+                markCustom();dirty_=true;repaintParameter(module);
             };
             addAndMakeVisible(sliders_[i]);
         }
@@ -187,7 +191,7 @@ public:
             driveSlider_.setRotaryParameters(juce::degreesToRadians(225.f),juce::degreesToRadians(495.f),true);
             driveSlider_.setScrollWheelEnabled(true);driveSlider_.setLookAndFeel(&driveLook_);
             driveSlider_.setTitle("Drive");driveSlider_.setDoubleClickReturnValue(true,armix::guitarfx::factoryTone(0).blocks[1].values[0]);
-            driveSlider_.onValueChange=[this]{if(!refreshing_&&draft_.count>1){draft_.blocks[1].values[0]=float(driveSlider_.getValue());markCustom();dirty_=true;repaint();}};
+            driveSlider_.onValueChange=[this]{if(!refreshing_&&draft_.count>1){draft_.blocks[1].values[0]=float(driveSlider_.getValue());markCustom();dirty_=true;repaintParameter(1);}};
             addAndMakeVisible(driveSlider_);
             for(std::size_t i=0;i<4;++i){
                 focusButtons_[i].setLookAndFeel(&hitLook_);library_[i].setLookAndFeel(&hitLook_);
@@ -197,7 +201,8 @@ public:
             }
             studio_.setButtonText("Studio");studio_.setLookAndFeel(&hitLook_);studio_.onClick=[this]{focus_=0;refreshWidgets();repaint();};addAndMakeVisible(studio_);
         }
-        status_.setJustificationType(juce::Justification::centredRight);
+        status_.setJustificationType(v65?juce::Justification::centred:juce::Justification::centredRight);
+        status_.setText("DSP OFFLINE",juce::dontSendNotification);
         status_.setColour(juce::Label::textColourId,
                           juce::Colour::fromRGB(213,170,112));
         addAndMakeVisible(status_);
@@ -315,8 +320,7 @@ public:
         g.setColour(juce::Colour::fromRGB(51,57,65));
         g.fillRect(205,getHeight()-37,getWidth()-205,37);
         g.setColour(muted);
-        const auto serial=processor_.observedBlockSerial();
-        const bool live=serial>0 && nowMs_-lastBlockMs_<900;
+        const bool live=observedLive();
         g.drawText(live?"PCM CALLBACK OBSERVED":"PCM OFFLINE  ·  NO FAKE METER",
                    225,getHeight()-34,240,30,juce::Justification::centredLeft);
         const int peakX=getWidth()-363,peakW=125;
@@ -345,11 +349,12 @@ public:
     enum class HostOverlay { none, slot, rack, global, unavailable };
     void bindHostBypassReadback(std::function<HostOverlay()> readback) {
         hostBypassReadback_=std::move(readback);
+        hostOverlay_=hostBypassReadback_?hostBypassReadback_():HostOverlay::none;
         repaint();
     }
     void paintOverChildren(juce::Graphics& g) override {
         if(!hostBypassReadback_)return;
-        const auto state=hostBypassReadback_();
+        const auto state=hostOverlay_;
         if(state==HostOverlay::none)return;
         const auto bounds=getLocalBounds().withTrimmedTop(64);
         g.setColour(juce::Colour(0xb803060a));g.fillRect(bounds);
@@ -379,13 +384,34 @@ public:
             sliders_[i].setBounds(knobBounds(i));
     }
 private:
+    friend struct Forge65RuntimeProbe;
+    static int meterSegments(float peak,bool live) noexcept {
+        return live&&std::isfinite(peak)?juce::roundToInt(16.f*juce::jlimit(0.f,1.f,peak)):0;
+    }
+    void repaintParameter(std::size_t module){
+        if(!forge_.ready()){repaint();return;}
+        // The slider itself invalidates its cap. Only the live readout and
+        // two thumbnails need parent invalidation; do not repaint the stage.
+        repaint(scaled({23,558,908,47}));
+        repaint(scaled({966,188.f+70.f*float(module),326,64}));
+        repaint(scaled({78.f+210.f*float(module),666,184,148}));
+        repaint(scaled({966,516,322,238}));
+    }
     void timerCallback() override {
         processor_.serviceCompletions();
         const auto receipt=processor_.lastCompletion();
         if(waitingId_ && receipt.requestId==waitingId_){
             if(receipt.applied){
+                const auto previous=accepted_;
                 accepted_=receipt.program;
-                if(forge_.ready())refreshForgeStates();
+                if(forge_.ready()){
+                    refreshForgeStates();
+                    for(unsigned i=0;i<4;++i)if(previous.blocks[i].enabled!=accepted_.blocks[i].enabled){
+                        repaint(scaled({966,188.f+70.f*i,326,64}));
+                        repaint(scaled({78.f+210.f*i,666,184,148}));
+                        if(i<2&&focus_<2)repaint(scaled(forge65::stomp(i,forge65::hero(i)).expanded(2.f)));
+                    }
+                }
             }else{
                 dirty_=true; // retain unsent draft after failed/cancelled command
             }
@@ -399,11 +425,11 @@ private:
             accepted_=draft_=bankDrafts_[selectedBank_];
             selectedPreset_=armix::guitarfx::identifyFactoryTone(draft_);
             preset_.setSelectedId(selectedPreset_?selectedPreset_:5,juce::dontSendNotification);
-            refreshWidgets();
+            refreshWidgets();repaint();
         }
         const auto serial=processor_.observedBlockSerial();
         nowMs_=juce::Time::getMillisecondCounter();
-        if(serial!=lastSerial_){lastSerial_=serial;lastBlockMs_=nowMs_;}
+        if(serial!=lastSerial_){lastSerial_=serial;lastBlockMs_=nowMs_;hasObservedBlock_=true;}
         if(requestedBank_>=0&&!dirty_&&!waitingId_) {
             const auto next=static_cast<std::uint8_t>(requestedBank_);
             requestedBank_=-1;
@@ -423,10 +449,17 @@ private:
         juce::String message;
         if(waitingId_)message=forge_.ready()?"APPLYING / ACK":"APPLYING  ·  awaiting PCM ACK";
         else if(dirty_)message=forge_.ready()?"TONE PENDING":"PENDING  ·  tone not yet accepted";
-        else message=(nowMs_-lastBlockMs_<900)?"DSP ACCEPTED":"DSP OFFLINE";
+        else message=observedLive()?"DSP ACCEPTED":"DSP OFFLINE";
         if(requestedBank_>=0)message="A/B SWITCH QUEUED";
-        status_.setText(message,juce::dontSendNotification);
-        repaint();
+        if(status_.getText()!=message)status_.setText(message,juce::dontSendNotification);
+        const auto overlay=hostBypassReadback_?hostBypassReadback_():HostOverlay::none;
+        if(overlay!=hostOverlay_){hostOverlay_=overlay;repaint();}
+        if(!forge_.ready()){repaint();return;}
+        const bool live=observedLive();
+        const int in=meterSegments(processor_.observedInputPeak(),live),out=meterSegments(processor_.observedOutputPeak(),live);
+        if(in!=meterIn_||out!=meterOut_){meterIn_=in;meterOut_=out;repaint(scaled({796,21,291,43}));}
+        if(live!=meterLive_){meterLive_=live;repaint(scaled({16,838,1288,28}));}
+        // Idle, unchanged meters and status: no parent repaint.
     }
     void loadArt() {
 #if defined(ARMIX_GFX_EMBED_PNG_SKINS)
@@ -564,7 +597,7 @@ private:
         draft_.blocks[i].enabled=!draft_.blocks[i].enabled;
         markCustom();dirty_=true;refreshWidgets();repaint();
     }
-    bool observedLive() const noexcept {return processor_.observedBlockSerial()>0&&nowMs_-lastBlockMs_<900;}
+    bool observedLive() const noexcept {return hasObservedBlock_&&nowMs_-lastBlockMs_<900;}
     juce::Rectangle<int> scaled(forge65::Rect b) const noexcept {
         return b.transformedBy(juce::AffineTransform::scale(float(getWidth())/1320.f,float(getHeight())/880.f)).getSmallestIntegerContainer();
     }
@@ -628,6 +661,7 @@ private:
         g.addTransform(juce::AffineTransform::scale(float(getWidth())/1320.f,float(getHeight())/880.f));
         const auto ink=juce::Colour(0xffe7e2d8),muted=juce::Colour(0xff989b98),gold=juce::Colour(0xffd8bb8e);
         auto text=[&](juce::String s,Rect b,float z,juce::Colour c,juce::Justification j=juce::Justification::centredLeft){
+            if(!g.clipRegionIntersects(b.getSmallestIntegerContainer()))return;
             g.setColour(c);g.setFont(juce::Font(juce::FontOptions(z)));g.drawFittedText(s,b.getSmallestIntegerContainer(),j,1);
         };
         auto panel=[&](Rect b,juce::Colour c,juce::Colour border=juce::Colour(0xff3b403e)){
@@ -644,12 +678,12 @@ private:
         }
         panel({796,21,291,43},juce::Colour(0xff0b0e0e));
         const bool live=observedLive();
-        auto meter=[&](float x,float peak,juce::String label){
+        auto meter=[&](float x,int segments,juce::String label){
             text(label,{x,26,35,11},9,muted);
-            const float v=live&&std::isfinite(peak)?juce::jlimit(0.f,1.f,peak):0.f;
-            for(int i=0;i<16;++i){g.setColour(i<juce::roundToInt(v*16)?juce::Colour(0xff76bd92):juce::Colour(0xff252b28));g.fillRect(x+6.f*i,42.f,4.f,10.f);}
+            for(int i=0;i<16;++i){g.setColour(i<segments?juce::Colour(0xff76bd92):juce::Colour(0xff252b28));g.fillRect(x+6.f*i,42.f,4.f,10.f);}
         };
-        meter(808,processor_.observedInputPeak(),"IN");meter(945,processor_.observedOutputPeak(),"OUT");
+        meter(808,meterIn_,"IN");meter(945,meterOut_,"OUT");
+        if(!g.clipRegionIntersects(juce::Rectangle<int>(0,76,1320,804)))return;
         panel({16,81,1288,38},juce::Colour(0xff161b1c));panel({25,84,120,32},juce::Colour(0xff263036));
         text("Studio",{37,84,106,32},12,ink);
         // Expansion concepts are not clickable effects: the DSP currently owns only four modules.
@@ -720,6 +754,9 @@ private:
     juce::TextButton driveStomp_{},ampRocker_{},studio_{};
     std::array<juce::TextButton,4> rigButtons_{};
     std::function<HostOverlay()> hostBypassReadback_;
+    HostOverlay hostOverlay_=HostOverlay::none;
+    bool hasObservedBlock_=false,meterLive_=false;
+    int meterIn_=0,meterOut_=0;
     GuitarRigProcessor& processor_;
     HardwareKnobs knobsLook_{};
     SkinButtons buttonLook_{},switchLook_{},stompLook_{};

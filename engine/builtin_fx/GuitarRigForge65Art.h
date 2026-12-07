@@ -48,7 +48,8 @@ inline Rect pointer(Rect b,float normalized,bool pedal) noexcept {
             b.getCentreY()-(pedal?b.getHeight()*.045f:0.f)-r*(pedal?.98f:1.f)*std::cos(a)-m*.5f,m,m};
 }
 inline void image(juce::Graphics& g,const juce::Image& i,Rect b){
-    if(i.isValid())g.drawImage(i,b,juce::RectanglePlacement::stretchToFit);
+    if(i.isValid()&&g.clipRegionIntersects(b.getSmallestIntegerContainer()))
+        g.drawImage(i,b,juce::RectanglePlacement::stretchToFit);
 }
 struct Art {
     juce::Image gate,drive,amp,cab,chassis,stage,deck,patch,input,output;
