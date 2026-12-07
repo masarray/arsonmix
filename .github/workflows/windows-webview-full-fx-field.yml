@@ -60,7 +60,8 @@ jobs:
       - name: Build the WebView mixer with the complete FX profile (application only)
         shell: pwsh
         run: |
-          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -C cmake/WebViewFullFxQualificationCache.cmake -DARMIX_NATIVE_OPTIC_CANDIDATE=ON -DBUILD_TESTING=OFF "-DJUCE_ROOT=$env:GITHUB_WORKSPACE/third_party/JUCE" "-DJUCE_WEBVIEW2_PACKAGE_LOCATION=$env:GITHUB_WORKSPACE/.deps" "-DANTIVALS_ROOT=$PWD/av-source" "-DANTIVALS_UI_DIR=$PWD/av-ui"
+          $profile=if ($env:FIELD_PREVIEW -ceq 'true') { 'cmake/WebViewIntegratedFxQualificationCache.cmake' } else { 'cmake/WebViewFullFxQualificationCache.cmake' }
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -C $profile -DARMIX_NATIVE_OPTIC_CANDIDATE=ON -DBUILD_TESTING=OFF "-DJUCE_ROOT=$env:GITHUB_WORKSPACE/third_party/JUCE" "-DJUCE_WEBVIEW2_PACKAGE_LOCATION=$env:GITHUB_WORKSPACE/.deps" "-DANTIVALS_ROOT=$PWD/av-source" "-DANTIVALS_UI_DIR=$PWD/av-ui"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node scripts/check_approved_native_gui_release.mjs --source-only --bundle build/approved_gui
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -82,11 +83,12 @@ jobs:
           python scripts/verify_windows_spatial_fx_packaging.py --build-dir build --exe "dist/$($manifest.executable)" --require-rappson --webview-private-field --webview-full-fx-receipt dist/webview-full-fx-inventory.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $inventory=Get-Content -LiteralPath dist/webview-full-fx-inventory.json -Raw | ConvertFrom-Json
-          $expectedCount=if ($env:FIELD_PREVIEW -ceq 'true') { 24 } else { 22 }
+          $expectedCount=if ($env:FIELD_PREVIEW -ceq 'true') { 25 } else { 22 }
           if ($inventory.exeSha256 -cne $manifest.exeSha256 -or $inventory.nativeFx.Count -ne $expectedCount -or 'Voice Changer' -cnotin $inventory.nativeFx) { throw 'WEBVIEW_FIELD_INVENTORY_MISMATCH' }
           if ($env:FIELD_PREVIEW -ceq 'true') {
             if ('Multiband Dynamics' -cnotin $inventory.nativeFx) { throw 'MULTIBAND_FIELD_INVENTORY_MISSING' }
             if ('Dynamic EQ' -cnotin $inventory.nativeFx) { throw 'DYNAMIC_EQ_FIELD_INVENTORY_MISSING' }
+            if ('ArSon Bender FLUX' -cnotin $inventory.nativeFx) { throw 'BENDER_FIELD_INVENTORY_MISSING' }
             $proof='build/multiband-qualification'
             $receipt=(Get-Content -LiteralPath "$proof/report.txt" -Raw)
             if (!$receipt.StartsWith("MULTIBAND_V41_NATIVE_SMOKE_PASS $env:GITHUB_SHA")) { throw 'MULTIBAND_FIELD_SMOKE_MISSING_OR_STALE' }
@@ -155,6 +157,10 @@ jobs:
               $picker=Join-Path $local "ArSonMix/Updates/health/$probe.multiband-picker"
               if (!(Test-Path -LiteralPath $picker -PathType Leaf) -or (Get-Content -LiteralPath $picker -Raw).Trim() -cne "MULTIBAND_PICKER_PASS $env:GITHUB_SHA") { throw 'MULTIBAND_PACKAGED_PICKER_MISSING' }
               Copy-Item -LiteralPath $picker -Destination dist/MultibandQualification/picker-receipt.txt
+              $fullPicker=Join-Path $local "ArSonMix/Updates/health/$probe.full-fx-picker"
+              if (!(Test-Path -LiteralPath $fullPicker -PathType Leaf) -or (Get-Content -LiteralPath $fullPicker -Raw).Trim() -cne "FULL_FX_PICKER_PASS $env:GITHUB_SHA") { throw 'FULL_FX_PACKAGED_PICKER_MISSING' }
+              Copy-Item -LiteralPath $fullPicker -Destination dist/full-fx-picker-receipt.txt
+              $manifest | Add-Member -NotePropertyName fullFxPickerSmoke -NotePropertyValue 'EXACT_PACKAGED_WEBVIEW_VISIBLE_NATIVE_CATALOG_SEARCH_PASS' -Force
               $manifest | Add-Member -NotePropertyName multibandPickerSmoke -NotePropertyValue 'EXACT_PACKAGED_WEBVIEW_NATIVE_CATALOG_SEARCH_PASS' -Force
               Write-Host "MULTIBAND_PACKAGED_PICKER_PASS source=$env:GITHUB_SHA query=mult"
             }

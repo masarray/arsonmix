@@ -327,6 +327,10 @@ constexpr bool validNativeBuiltInFxCatalog(std::span<const NativeBuiltInFx> regi
     return true;
 }
 static_assert(validNativeBuiltInFxCatalog(nativeBuiltInFx));
+#if defined(ARMIX_MULTIBAND_FIELD_SMOKE)
+// The full Windows WebView candidate must never silently lose a processor.
+static_assert(nativeBuiltInFx.size()==25,"Incomplete integrated WebView native FX registry");
+#endif
 
 #if defined(ARMIX_M9_BETA_QUALIFICATION)
 constexpr bool hasM9PickerFx(std::string_view id) {
