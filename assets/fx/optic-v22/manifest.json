@@ -313,5 +313,20 @@
       "width": 14,
       "height": 14
     }
-  ]
+  ],
+  "precisionChrome": {
+    "frame": "53:993",
+    "node": "61:1039",
+    "file": "precision_chassis_v24.svg",
+    "svgBlob": "ae65abff5225f09d9b34e06e1415610285d5c790",
+    "width": 900,
+    "height": 590,
+    "close": {
+      "node": "61:1044",
+      "x": 864,
+      "y": 27,
+      "width": 24,
+      "height": 24
+    }
+  }
 }

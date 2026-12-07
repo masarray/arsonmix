@@ -1,0 +1,7 @@
+# Voice Changer V2.4 — Precision Hardware
+Figma: https://www.figma.com/design/qL58SRI8xLHzdL5TS42giJ?node-id=53-993.
+Owner feedback: uneven close and noisy window edges in V2.3 FIELD.
+The full-bleed opaque 900x590 SVG node 61:1039 replaces the old stacked rounded root, shell and chassis bitmap composition. Four vector paths, three directional gradients, no blur or exterior region. Cached once using JUCE Drawable. Existing inner controls and Liquid Light retained.
+Header preset and A/B, Undo, Surprise and Power group shift left 26 logical px to reserve a dedicated 24px close target at (864,27), aligned to y=39. Existing MixerCaptionButton and callback reused. No DSP, PCM, preset or native visualizer changes. Host opts into zero additional JUCE frame only for Voice Changer; all other FX unchanged. No new HWND region/DWM override: OS-managed border/shadow may still differ by Windows configuration; verify actual desktop at DPI in FIELD.
+References: https://learn.microsoft.com/en-us/windows/win32/dwm/customframe ; https://lucide.dev/contribute/icons/design-principles ; JUCE DocumentWindow content border uses getBorderThickness. Visual authority is existing ArSonMix hardware contract.
+Regression: archived exact SVG SHA, no filter, full-bleed base; actual native snapshot edge coverage, corner color, close alignment, hitbox, host client bounds, close hides retained editor. Physical/desktop compositor test separate.

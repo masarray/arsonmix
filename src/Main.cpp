@@ -26,6 +26,7 @@
 #include "ArSonWindowPlacement.h"
 #include "MixerZoomPolicy.h"
 #include "NativeOwnedFloatingWindow.h"
+#include "NativeFxFaceplateWindow.h"
 #include "VstOrbitController.h"
 #include "VstOrbitState.h"
 #include "../engine/core/OrbitDistanceMapping.h"
@@ -367,12 +368,12 @@ public:
     void pageFinishedLoading (const juce::String&) override {}
 };
 
-class PluginEditorWindow final : public juce::DocumentWindow
+class PluginEditorWindow final : public armix::ui::NativeFxFaceplateWindow
 {
 public:
     PluginEditorWindow (const juce::String& title, armix::ui::HostedAudioEditor editorOwner,
                         juce::Component& mixer)
-        : DocumentWindow (title, juce::Colour (0xff14212a), allButtons),
+        : NativeFxFaceplateWindow (title, juce::Colour (0xff14212a), allButtons),
           mixer_ (mixer), ownedEditor_(std::move(editorOwner))
     {
         auto* editor=ownedEditor_.get();
@@ -397,6 +398,8 @@ public:
 #else
             false;
 #endif
+        // Only Voice Changer V2.4 has the new full-bleed opaque chassis.
+        setContentOwnsChrome(opticFaceplate);
         if(reverbFaceplate||rappSonFaceplate||opticFaceplate||multibandFaceplate) {
             setUsingNativeTitleBar(false);
             setTitleBarButtonsRequired(0,false);
