@@ -49,7 +49,7 @@ struct ChannelView {
     std::uint64_t id=0,out=0;
     unsigned displayOrdinal=0;
     juce::String name,role,source,color,icon;
-    bool stereo=false,mute=false,solo=false,known=false;
+    bool stereo=false,mute=false,solo=false,known=false,clip=false;
     float db=-60,pan=0,peakL=-60,peakR=-60;
     std::optional<double> inputGain,wireGain;
     std::optional<bool> rackBypassed;
@@ -182,7 +182,12 @@ struct MixerProjection {
                                      fx.getProperty("catalogId", "").toString()});
             }
             const auto meter=meters.getProperty(juce::Identifier(decimalText(c.id)),{});
-            c.peakL=amplitudeDb(meter.getProperty("peakL",{}));c.peakR=amplitudeDb(meter.getProperty("peakR",{}));
+            const auto left=meter.getProperty("peakL",{}),right=meter.getProperty("peakR",{});
+            c.peakL=amplitudeDb(left);c.peakR=amplitudeDb(right);
+            // Use the same full-scale threshold as the accepted native
+            // SoundPad. The meter object is already revision-validated.
+            c.clip=finiteNumber(left).value_or(0.)>=1.||
+                   (c.stereo&&finiteNumber(right).value_or(0.)>=1.);
             if(c.role!="MAIN"&&c.role!="MONITOR")
                 c.color=approvedStripColours[p.channels.size()%approvedStripColours.size()];
             p.channels.push_back(std::move(c));

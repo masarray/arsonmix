@@ -28,6 +28,16 @@ public:
         setWantsKeyboardFocus(true);
         setTitle("Channel fader");
         setOpaque(true);
+        clipReset.setComponentID("mixer.fader.clip-reset");
+        clipReset.setTitle("Reset channel clip indicator");
+        clipReset.setWantsKeyboardFocus(true);
+        clipReset.onClick=[this]{
+            if(!clipLatched)return;
+            clipLatched=false;
+            clipReset.setToggleState(false,juce::dontSendNotification);
+            repaint(meterClipDirty());
+        };
+        addAndMakeVisible(clipReset);
     }
     // Rebinding cancels the previous gesture. Meter-only updates do not cancel it.
     void setAccepted(FaderProjection next,double now=juce::Time::getMillisecondCounterHiRes()) {
@@ -48,7 +58,13 @@ public:
         next.db=std::clamp(next.db,-60.0f,next.edge?6.0f:12.0f);
         const auto old=state;
         const bool resetMeter=old.channel!=next.channel||old.stereo!=next.stereo||old.main!=next.main||
-            old.meterEpoch!=next.meterEpoch||old.meterWorkspace!=next.meterWorkspace;
+            old.meterEpoch!=next.meterEpoch||old.meterWorkspace!=next.meterWorkspace||old.logicalOnly!=next.logicalOnly;
+        const auto wasLatched=clipLatched;
+        if(resetMeter||next.logicalOnly||!next.channel)clipLatched=false;
+        if(!next.logicalOnly&&next.channel&&next.clip&&(resetMeter||!old.clip))clipLatched=true;
+        clipReset.setEnabled(bool(next.channel)&&!next.logicalOnly);
+        clipReset.setMainFace(next.main);
+        if(wasLatched!=clipLatched)clipReset.setToggleState(clipLatched,juce::dontSendNotification);
         const bool staticChange=old.main!=next.main||old.stereo!=next.stereo||old.accent!=next.accent||old.edge!=next.edge;
         state=next;
         const bool meterChanged=updateMeters(now,resetMeter);
@@ -57,7 +73,7 @@ public:
             if(previousFace!=displayedDb()||(old.available||old.authorized)!=(state.available||state.authorized)||
                old.readable!=state.readable)repaintFace();
             if(meterChanged)repaint(meterDirty());
-            if(old.clip!=state.clip) repaint(getWidth()-30,12,24,21);
+            if(wasLatched!=clipLatched)repaint(meterClipDirty());
         }
     }
     std::function<void(FaderIntent)> onIntent;
@@ -70,6 +86,7 @@ public:
         if(updateMeters(juce::Time::getMillisecondCounterHiRes(),false))repaint(meterDirty());
     }
     void resized() override {
+        clipReset.setBounds(getWidth()-32,12,25,21);
         cancelGesture();invalidateDeck();
         if(rowsForMeter()!=meterRows){updateMeters(juce::Time::getMillisecondCounterHiRes(),true);repaint(meterDirty());}
     }
@@ -93,10 +110,7 @@ public:
         g.setColour((state.available||state.authorized)?(state.main?juce::Colour(0xffddc1a1):juce::Colour(0xff79d3e3)):juce::Colour(0xff7c8589));
         g.setFont(juce::FontOptions(15.f));
         g.drawText((state.available||state.readable)?juce::String(shown,1)+" dB":"-- dB",5,6,getWidth()-35,31,juce::Justification::centred);
-        g.setColour(state.clip?juce::Colour(0xffd54b42):juce::Colour(0xff57332e));
-        g.drawRect(getWidth()-30,12,24,21,1);
-        g.setFont(juce::FontOptions(9.0f));
-        g.drawText("CLIP",getWidth()-30,12,24,21,juce::Justification::centred);
+        drawClipLamps(g);
         drawMeter(g,0);
         if(state.stereo)drawMeter(g,1);
     }
@@ -143,6 +157,32 @@ public:
     // Accessible host can use this for cancellation on scene/context switch.
     void cancelGesture() noexcept {dragging=false;latched=false;finishPreview();}
 private:
+    class ClipReset final:public juce::Button{
+    public:
+        ClipReset():juce::Button("CLIP"){setToggleable(true);setClickingTogglesState(false);}
+        void setMainFace(bool main){if(mainFace!=main){mainFace=main;repaint();}}
+    private:
+        bool mainFace=false;
+        void paintButton(juce::Graphics& g,bool hovered,bool down) override {
+            const auto b=getLocalBounds().toFloat().reduced(.5f);
+            const bool clip=getToggleState();
+            const auto base=juce::Colour(clip?0xffe8473a:0xff281916);
+            g.setColour(down?base.darker(.18f):hovered?base.brighter(.12f):base);
+            g.fillRoundedRectangle(b,2.f);
+            g.setColour(juce::Colour(clip?0xffff8c7b:mainFace?0xff96664c:0xff57332e));
+            g.drawRoundedRectangle(b,2.f,1.f);
+            g.setColour(juce::Colour(clip?0xfff9efeb:0xffb97f70));
+            g.setFont(juce::FontOptions(9.f));
+            g.drawText("CLIP",b,juce::Justification::centred);
+            if(hasKeyboardFocus(false)){
+                const auto c=b.getCentre();
+                g.setGradientFill(juce::ColourGradient(juce::Colour(0x3a9de6f3),c,
+                    juce::Colours::transparentBlack,c.translated(b.getWidth()*.55f,0),true));
+                g.fillRoundedRectangle(b.reduced(1.f),1.5f);
+            }
+        }
+    } clipReset;
+    bool clipLatched=false;
     const HardwareArtwork& art;
     FaderProjection state;
     juce::Image deck,meterRamp,meterGrille;
@@ -238,7 +278,10 @@ private:
     }
     // A fill whose bottom edge touches a one-pixel tick would end on
     // the prior raster row. Lower the full stack while keeping the ruler fixed.
-    int meterBottom() const noexcept{return getHeight()-16+opticalShift;}
+    // Figma 37:4108 uses a 310px lens, 19px top inset and a 277px
+    // aperture in the 359px deck. Keep the owner's one-pixel optical
+    // offset so the last lit pixel meets, rather than precedes, -60.
+    int meterBottom() const noexcept{return getHeight()-20+opticalShift;}
     int meterHeight() const noexcept{return std::max(0,meterBottom()-meterTop);}
     int rowsForMeter() const noexcept{return meterHeight()/meterPitch;}
     int meterX(int lane) const noexcept {
@@ -248,10 +291,27 @@ private:
                                      :(columns.wellWidth-laneWidth)/2;
         return columns.meterX+1+center;
     }
+    juce::Rectangle<int> meterClipDirty() const {
+        return {meterX(0),boxY+8,state.stereo?2*laneWidth+3:laneWidth,8};
+    }
+    void drawClipLamps(juce::Graphics& g) const {
+        // Same one or two recessed lamps as the assembled /preview/.
+        // Keep the stationary portrait LED overlay and peak hold independent.
+        for(int lane=0;lane<(state.stereo?2:1);++lane){
+            const auto b=juce::Rectangle<float>(float(meterX(lane)),float(boxY+8),float(laneWidth),7.f);
+            const auto top=juce::Colour(clipLatched?0xffff9c8a:0xff441b1b);
+            const auto bottom=juce::Colour(clipLatched?0xffa71019:0xff1d1113);
+            juce::ColourGradient tint(top,b.getTopLeft(),bottom,b.getBottomLeft(),false);
+            if(clipLatched)tint.addColour(.55,juce::Colour(0xfff2372f));
+            g.setGradientFill(tint);g.fillRoundedRectangle(b,1.f);
+            g.setColour(juce::Colour(clipLatched?0xffff8575:0xff58332f));
+            g.drawRoundedRectangle(b.reduced(.5f),.75f,1.f);
+        }
+    }
     void buildMeterArtwork(juce::Graphics& g) {
         const int height=meterHeight(),bottom=meterBottom();
         const auto columns=levelFaderColumns(getWidth());
-        const juce::Rectangle<float> lens(float(columns.meterX),float(boxY),float(columns.meterWidth),float(getHeight()-boxY-2));
+        const juce::Rectangle<float> lens(float(columns.meterX),float(boxY),float(columns.meterWidth),float(getHeight()-boxY-6));
         g.setColour(juce::Colour(0xff061219));g.fillRoundedRectangle(lens,5);
         g.setColour(juce::Colour(0xff314b57));g.drawRoundedRectangle(lens.reduced(.5f),4.5f,1);
         auto well=lens.withWidth(float(columns.wellWidth)).reduced(1,1);

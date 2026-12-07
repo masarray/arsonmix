@@ -56,8 +56,8 @@ int main(){
               "Beta.2 aligned WIRE, PAN, MUTE/SOLO/PFL, fader and footer");
     }
     const auto glass=levelFaderColumns(171);
-    check(glass.meterX==5&&glass.meterWidth==70&&glass.faderX==88&&glass.faderWidth==32&&
-          glass.labelX==125&&glass.labelWidth==26,"Frame 06 measured meter / pocket / ruler");
+    check(glass.meterX==7&&glass.meterWidth==70&&glass.faderX==90&&glass.faderWidth==32&&
+          glass.labelX==127&&glass.labelWidth==26,"Frame 06 measured meter / pocket / ruler");
     for(int h=240;h<=1600;h+=17)for(int mask=0;mask<8;++mask){
         auto l=solveLayout(h,{bool(mask&4),bool(mask&2),bool(mask&1)});
         check(l.height(Row::fader)>=130&&l.extent()>=610,"minimum geometry");

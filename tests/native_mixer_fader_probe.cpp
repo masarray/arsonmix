@@ -79,12 +79,32 @@ int runFaderPanelProbe(int argc,char** argv){
     }
     // Exercise actual JUCE pixels at one logical pixel per raster pixel.
     // The shifted 10px lane begins at x24; 2px each side leave six live pixels.
-    constexpr int x=27,bottom=278,pitch=14;
+    constexpr int x=27,bottom=274,pitch=14;
     auto raster=[&] {
         juce::Image result(juce::Image::RGB,149,293,true);
         juce::Graphics painter(result);ch.paint(painter);return result;
     };
     const auto off=raster();
+    auto* clearClip=dynamic_cast<juce::Button*>(ch.findChildWithID("mixer.fader.clip-reset"));
+    check(clearClip&&!clearClip->getToggleState(),"visible accessible CLIP reset starts idle");
+    check(off.getPixelAt(x,54).getRed()>off.getPixelAt(x,54).getGreen(),
+          "the original dark-red lamp sits above the mono LED lane");
+    s.clip=true;ch.setAccepted(s,950);
+    const auto clipOn=raster();
+    check(clearClip->getToggleState()&&clipOn.getPixelAt(x,54).getRed()>200,"accepted clipping lights the lamp");
+    s.clip=false;ch.setAccepted(s,951);
+    check(clearClip->getToggleState(),"full-scale warning stays latched independently from the moving LEDs");
+    s.clip=true;ch.setAccepted(s,952);
+    clearClip->onClick();
+    check(!clearClip->getToggleState()&&raster().getPixelAt(x,54)==off.getPixelAt(x,54),
+          "local reset clears only the warning");
+    ch.setAccepted(s,953);
+    check(!clearClip->getToggleState(),"same high run does not relight after reset");
+    s.clip=false;ch.setAccepted(s,954);
+    s.clip=true;ch.setAccepted(s,955);
+    check(clearClip->getToggleState(),"a new full-scale event relights the warning");
+    ++s.meterEpoch;s.clip=false;ch.setAccepted(s,956);
+    check(!clearClip->getToggleState()&&commands==1,"device epoch clears clip, no audio command emitted");
     const int unityY=int(std::round(ch.travel().getY()+ch.travel().getHeight()*(1-faderPercent(0.f)/100)));
     check(off.getPixelAt(123,unityY)==juce::Colour(0xffa6c0cc),"drawn unity tick shares the exact fader taper row");
     s.meterLeft=-44;ch.setAccepted(s,1000);

@@ -187,7 +187,7 @@ public:
         if(mainChanged)resized();
         FaderProjection v;v.channel=c.id;v.main=c.role=="MAIN";v.stereo=c.stereo;v.db=c.db;v.readable=c.known;
         v.authorized=p.allows(c,"SET_FADER")&&c.db<=10;v.available=!busy&&v.authorized;
-        v.meterLeft=c.peakL;v.meterRight=c.peakR;
+        v.meterLeft=c.peakL;v.meterRight=c.peakR;v.clip=p.admitted&&c.clip;
         v.meterEpoch=p.epoch;v.meterWorkspace=p.workspace;v.roster=p.roster;
         v.logicalOnly=p.logicalOnly;v.inFlight=faderInFlight;
         v.accent=accent();

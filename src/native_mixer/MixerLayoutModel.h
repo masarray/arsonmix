@@ -99,9 +99,9 @@ inline constexpr LevelFaderColumns levelFaderColumns(int width) noexcept {
     if(w<=150)return compact;
     const int p=std::min(21,w-150), centre=std::max(0,(w-171)/2);
     const auto blend=[p](int from,int to){return (from*(21-p)+to*p+10)/21;};
-    return {blend(compact.meterX,5+centre),blend(compact.meterWidth,70),
-        blend(compact.wellWidth,38),blend(compact.faderX,88+centre),
-        blend(compact.faderWidth,32),blend(compact.labelX,125+centre),
+    return {blend(compact.meterX,7+centre),blend(compact.meterWidth,70),
+        blend(compact.wellWidth,38),blend(compact.faderX,90+centre),
+        blend(compact.faderWidth,32),blend(compact.labelX,127+centre),
         blend(compact.labelWidth,26)};
 }
 // Approved mixer taper (NOT audio gain computation).

@@ -232,7 +232,9 @@ static void probeFullMixerVisual(const juce::var& full,const char* outputDir){
             ])JSON"));
         }
     }
-    // These insert labels and levels are fixture data, not hardware readback.
+    // Start a distinct fixture workspace. Removing telemetry alone leaves
+    // the previous workspace's peak-hold visible, unlike a fresh WebView.
+    visual.getDynamicObject()->setProperty("workspaceGeneration","5");
     visual.getDynamicObject()->setProperty("telemetry",juce::var{});
     const auto style=visual.getProperty("channelAppearance",{});
     style.getDynamicObject()->setProperty("schema","arsonmix.native.channel-appearance.v1");
@@ -296,6 +298,30 @@ static void probeFullMixerVisual(const juce::var& full,const char* outputDir){
     writeHostFrame(ProcessingView::gain,"native-mixer-full-gain.png");
     writeHostFrame(ProcessingView::effects,"native-mixer-compact-fx.png",628);
     check(host.nativeSurface().visibleStrips()==4,"compact capture shows three channels and pinned MAIN");
+    auto signal=juce::JSON::parse(juce::JSON::toString(visual,false));
+    auto activeMeters=std::make_unique<juce::DynamicObject>();
+    auto values=std::make_unique<juce::DynamicObject>();
+    values->setProperty(juce::Identifier(decimalText(*visualInput)),juce::JSON::parse(R"({"peakL":1.02,"peakR":0.25})"));
+    activeMeters->setProperty("channelMeterRmsPeak",juce::var(values.release()));
+    activeMeters->setProperty("channelMeterGraphRevision","24");
+    signal.getDynamicObject()->setProperty("telemetry",juce::var(activeMeters.release()));
+    NativeFaderPanel* fixtureFader=nullptr;
+    for(auto* widget:inputStrip->getChildren())
+        if(auto* fader=dynamic_cast<NativeFaderPanel*>(widget)){fixtureFader=fader;break;}
+    auto* clip=fixtureFader?dynamic_cast<juce::Button*>(fixtureFader->findChildWithID("mixer.fader.clip-reset")):nullptr;
+    check(clip&&!clip->getToggleState(),"fresh channel has no latched warning");
+    surfaceBank->acceptSnapshot(signal);
+    check(!clip->getToggleState(),"stale graph telemetry cannot light the clip lamp");
+    signal.getProperty("telemetry",{}).getDynamicObject()->setProperty("channelMeterGraphRevision",
+        signal.getProperty("graph",{}).getProperty("revision",{}));
+    surfaceBank->acceptSnapshot(signal);
+    check(clip->getToggleState(),"accepted live PCM peak reaches the native clip face");
+    const auto active=host.createComponentSnapshot(host.getLocalBounds(),true,1.f);
+    const auto f=evidence.getChildFile("native-mixer-compact-clip-synthetic.png");
+    check(!f.exists()||f.deleteFile(),"stale active raster");
+    juce::FileOutputStream stream(f);
+    check(stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(active,stream),"active compact clip raster");
+    surfaceBank->acceptSnapshot(visual);
     host.setSize(1920,1032);
     surfaceBank->setFold({true,true,false,ProcessingView::effects},false);
     host.showSoundPad();
