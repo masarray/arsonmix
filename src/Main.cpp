@@ -422,6 +422,9 @@ public:
 #if defined(ARMIX_NATIVE_LIMITER_EDITOR)
             ||dynamic_cast<armix::builtin_fx::LimiterNativeEditor*>(editor)!=nullptr
 #endif
+#if defined(ARMIX_NATIVE_ANTI_NOIZ_EDITOR)
+            ||dynamic_cast<armix::builtin_fx::AntiNoizNativeEditor*>(editor)!=nullptr
+#endif
 #if defined(ARMIX_NATIVE_KEYCONTROL_EDITOR)
             ||dynamic_cast<armix::builtin_fx::KeyControlNativeEditor*>(editor)!=nullptr
 #endif
@@ -535,6 +538,10 @@ public:
 #if defined(ARMIX_NATIVE_LIMITER_EDITOR)
         if(auto* lim=dynamic_cast<armix::builtin_fx::LimiterNativeEditor*>(ownedEditor_.get()))
             lim->setHostVisible(isShowing());
+#endif
+#if defined(ARMIX_NATIVE_ANTI_NOIZ_EDITOR)
+        if(auto* an=dynamic_cast<armix::builtin_fx::AntiNoizNativeEditor*>(ownedEditor_.get()))
+            an->setHostVisible(isShowing());
 #endif
 #if defined(ARMIX_NATIVE_KEYCONTROL_EDITOR)
         if(auto* key=dynamic_cast<armix::builtin_fx::KeyControlNativeEditor*>(ownedEditor_.get()))
@@ -2154,7 +2161,13 @@ private:
         int slot=-1;
         juce::uint32 started=0;
         bool timeoutReported=false;
+        std::function<bool()> desktopRetains{};
+        std::function<void(bool)> desktopCompletion{};
     } pendingNativeAntiNoiz_;
+#if defined(ARMIX_NATIVE_ANTI_NOIZ_EDITOR)
+    std::uint64_t nativeDesktopAntiNoizSequence_=0;
+    std::vector<PendingNativeAntiNoiz> desktopAntiNoiz_;
+#endif
     struct PendingNativeDucker {
         armix::mixer::LiveChannelFxGraph::InstanceLease owner;
         juce::var identity;
@@ -9516,6 +9529,22 @@ private:
         if(browser_.loaded)browser_.emitEventIfBrowserIsVisible(event,juce::var(reply.release()));
     }
     void servicePendingNativeAntiNoiz() {
+#if defined(ARMIX_NATIVE_ANTI_NOIZ_EDITOR)
+        // Same CONTROL service as the classic bridge. Browser-free windows
+        // keep one mailbox receipt per retained processor, never one rack-wide lock.
+        for(std::size_t i=0,remaining=desktopAntiNoiz_.size();remaining>0;--remaining){
+            auto& job=desktopAntiNoiz_[i];
+            auto* p=dynamic_cast<armix::builtin_fx::AntiNoizProcessor*>(job.owner->processor.get());
+            armix::builtin_fx::AntiNoizProcessor::Completion ack{};
+            const bool done=p&&p->pollCompletion(ack),current=p&&job.desktopRetains();
+            if(!done&&current){++i;continue;}
+            const bool matched=done&&current&&ack.applied&&ack.id==job.id;
+            auto notify=std::move(job.desktopCompletion);
+            desktopAntiNoiz_.erase(desktopAntiNoiz_.begin()+static_cast<std::ptrdiff_t>(i));
+            // A callback may append a follow-up, not invalidate an in-use iterator.
+            if(notify)notify(matched);
+        }
+#endif
         auto& job=pendingNativeAntiNoiz_;
         if(!job.owner)return;
         auto* p=dynamic_cast<armix::builtin_fx::AntiNoizProcessor*>(job.owner->processor.get());
@@ -16729,6 +16758,74 @@ private:
                                     return access()?dynamic_cast<arsonmix::harmony_v2::HarmonyV2Processor*>(held->processor.get()):nullptr;
                                 });
                             }
+#if defined(ARMIX_NATIVE_ANTI_NOIZ_EDITOR)
+                            if(nativeTarget)if(auto* face=dynamic_cast<armix::builtin_fx::AntiNoizNativeEditor*>(editor)){
+                                using P=armix::builtin_fx::AntiNoizProcessor;
+                                using Face=armix::builtin_fx::AntiNoizNativeEditor;
+                                using Codec=armix::builtin_fx::AntiNoizPortableSettings;
+                                using K=P::Control::Kind;
+                                const armix::mixer::ChannelId channel{nativeChannel};
+                                const auto index=std::size_t(slot);
+                                const auto power=[this,owner,channel,index,token]{
+                                    return engine_.retainedNativeFxPower(owner,channel,index,token);
+                                };
+                                const auto retained=[this,owner,retainedEpoch,power]{
+                                    return engine_.retainsRoutedFxEditor(retainedEpoch,owner)&&power().valid;
+                                };
+                                const auto access=[this]{
+                                    return !sessionLifecycleShuttingDown_&&!nativeShowBusy_&&!studioBackupBusy_&&
+                                        !deviceApply_.busy()&&!mixerSessionWorker_.busy()&&
+                                        !engine_.independentClockActive()&&!engine_.isGraphSwitchPending();
+                                };
+                                face->bindHost({retained,access,[power]{const auto p=power();
+                                    return armix::ui::builtInFxBypass(p.valid,p.slotBypassed,p.rackBypassed,p.globalBypassed);
+                                },[this,owner,channel,index,token,power,retained,access]{
+                                    if(!retained()||!access())return;
+                                    const auto p=power();
+                                    if(p.valid&&p.slotBypassed&&!p.globalBypassed&&!p.rackBypassed&&
+                                       engine_.bypassRetainedNativeFx(owner,channel,index,token,false))emitApprovedNativeSnapshot();
+                                },[this,owner,retained,retainedEpoch,access,power](K kind,P::Core::Settings setting,std::function<void(bool)> completion){
+                                    auto* p=dynamic_cast<P*>(owner->processor.get());
+                                    if(!p||!retained()||!access()||!p->stateSnapshotQuiescent()||desktopAntiNoiz_.size()>=64||
+                                       std::any_of(desktopAntiNoiz_.begin(),desktopAntiNoiz_.end(),[&](const auto& job){return job.owner==owner;}))
+                                        return false;
+                                    if(kind!=K::settings){
+                                        const auto state=power();
+                                        if(!state.valid||state.slotBypassed||state.rackBypassed||state.globalBypassed)return false;
+                                    }
+                                    if(desktopAntiNoiz_.capacity()<64)desktopAntiNoiz_.reserve(64);
+                                    if(++nativeDesktopAntiNoizSequence_==0)++nativeDesktopAntiNoizSequence_;
+                                    const auto serial=nativeDesktopAntiNoizSequence_;
+                                    PendingNativeAntiNoiz next;
+                                    next.owner=owner;next.id=serial;
+                                    next.desktopRetains=[this,owner,retainedEpoch]{
+                                        return engine_.isGraphSwitchPending()||engine_.retainsRoutedFxEditor(retainedEpoch,owner);
+                                    };
+                                    next.desktopCompletion=std::move(completion);
+                                    const bool queued=kind==K::learn?p->queueLearn(serial):kind==K::clearProfile?p->queueClearProfile(serial):
+                                        kind==K::audition?p->queueAudition(serial):p->queueSettings(setting,serial);
+                                    if(queued)desktopAntiNoiz_.push_back(std::move(next));
+                                    return queued;
+                                },[this,retained]{
+                                    std::vector<Face::Preset> out;
+                                    if(retained())for(const auto& item:builtinFxUserPresets_.enumerate(P::catalogIdentity))
+                                        out.push_back({item.id,item.name});
+                                    return out;
+                                },[this,retained,access](const juce::String& id)->std::optional<P::Core::Settings>{
+                                    armix::storage::BuiltInFxUserPreset item;P::Core::Settings parsed;
+                                    if(!retained()||!access()||builtinFxUserPresets_.read(P::catalogIdentity,id,item).isNotEmpty()||
+                                       !Codec::parseSettings(item.settings,parsed))return {};
+                                    return parsed;
+                                },[this,owner,retained,access](const juce::String& name){
+                                    auto* p=dynamic_cast<P*>(owner->processor.get());
+                                    if(!p||!retained()||!access()||!p->stateSnapshotQuiescent())return false;
+                                    armix::storage::BuiltInFxUserPreset item;
+                                    item.catalogId=P::catalogIdentity;item.name=name;item.category="My Presets";
+                                    item.settings=Codec::settings(p->acceptedSettings());
+                                    return builtinFxUserPresets_.saveNew(item).isEmpty();
+                                }});
+                            }
+#endif
 #if defined(ARMIX_NATIVE_KEYCONTROL_EDITOR)
                             if(nativeTarget)if(auto* face=dynamic_cast<armix::builtin_fx::KeyControlNativeEditor*>(editor)){
                                 using P=armix::builtin_fx::KeyControlProcessor;

@@ -1,0 +1,460 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#pragma once
+#include "AntiNoizProcessor.h"
+#include "../../src/ArSonFloatingCloseButton.h"
+#include "../../src/NativeBuiltInFxBypassOverlay.h"
+#include "../../src/native_mixer/NativeSvgMenu.h"
+#include <NativeAntiNoizArtwork.h>
+#include <functional>
+#include <optional>
+
+namespace armix::builtin_fx {
+class AntiNoizNativeEditor final: public juce::AudioProcessorEditor, private juce::Timer {
+    using P=AntiNoizProcessor;
+    using S=P::Core::Settings;
+    using M=P::Core::Mode;
+    using D=anti_noiz::ManualExpander::Settings;
+    using K=P::Control::Kind;
+    using B=armix::ui::BuiltInFxBypass;
+public:
+    struct Preset {juce::String id,name;};
+    struct Host {
+        std::function<bool()> retained,canEdit;
+        std::function<B()> bypass;
+        std::function<void()> enableSlot;
+        std::function<bool(K,S,std::function<void(bool)>)> submit;
+        std::function<std::vector<Preset>()> userPresets;
+        std::function<std::optional<S>(const juce::String&)> loadPreset;
+        std::function<bool(const juce::String&)> savePreset;
+    };
+    explicit AntiNoizNativeEditor(P& p):AudioProcessorEditor(p),processor(p){
+        setOpaque(true);
+        for(auto& b:{&power,&program,&save,&lcd,&pro,&learn,&learn2,&clear,&audition,
+                     &manual,&gate,&spectral,&fixed,&smart})
+            mount(*b);
+        power.setComponentID("an.power");power.setButtonText(juce::String::fromUTF8("\xe2\x8f\xbb"));power.power=true;power.setToggleable(true);
+        program.setComponentID("an.program");save.setComponentID("an.save");lcd.setComponentID("an.lcd");lcd.flat=true;
+        pro.setComponentID("an.pro");learn.setComponentID("an.learn");learn2.setComponentID("an.learn-pro");
+        clear.setComponentID("an.clear");audition.setComponentID("an.audition");
+        for(unsigned i=0;i<dials.size();++i)configure(dials[i],i,mainSpecs[i],true);
+        for(unsigned i=0;i<parameters.size();++i)configure(parameters[i],i,proSpecs[i],false);
+        for(unsigned i=0;i<modes.size();++i){
+            auto& b=modes[i];mount(b);b.setButtonText(modeName(M(i)));b.setComponentID("an.mode-"+juce::String(int(i)));
+            b.setToggleable(true);b.onClick=[this,i]{discrete([i](S& x){x.mode=M(i);});};
+        }
+        for(unsigned i=0;i<tabs.size();++i){
+            auto& b=tabs[i];mount(b);b.setButtonText(tabNames[i]);b.setComponentID("an.tab-"+juce::String(int(i)));
+            b.setToggleable(true);b.onClick=[this,i]{tab=int(i);layout();sync();};
+        }
+        for(auto* b:{&manual,&gate,&spectral,&fixed,&smart})b->setToggleable(true);
+        manual.onClick=[this]{discrete([](S& s){s.manual.enabled=!s.manual.enabled;});};
+        gate.onClick=[this]{discrete([](S& s){s.manual.gate=!s.manual.gate;});};
+        smart.onClick=[this]{discrete([](S& s){s.manual.smartVoice=!s.manual.smartVoice;});};
+        spectral.onClick=[this]{discrete([](S& s){s.spectralEnabled=!s.spectralEnabled;});};
+        fixed.onClick=[this]{discrete([](S& s){s.spectralManual=!s.spectralManual;});};
+        power.onClick=[this]{if(!canEdit())return;if(hostGate()==B::insert){if(host.enableSlot)host.enableSlot();return;}
+            if(!blocked())discrete([](S& s){s.enabled=!s.enabled;});};
+        lcd.setTitle("Switch between gain reduction and noise spectrum");lcd.onClick=[this]{if(!capturing()){spectrum=!spectrum;repaint(display);}};
+        pro.onClick=[this]{expanded=!expanded;layout();sync();};
+        program.onClick=[this]{openPresets();};save.onClick=[this]{showSave(!naming);};
+        presetName.setComponentID("an.preset-name");presetName.setTitle("Name user preset");presetName.setInputRestrictions(60);
+        presetName.setColour(juce::TextEditor::backgroundColourId,juce::Colour(0xff142329));
+        presetName.setColour(juce::TextEditor::textColourId,juce::Colour(0xffcee7e2));addChildComponent(presetName);
+        presetName.onReturnKey=[this]{if(naming&&canEdit()&&host.savePreset&&host.savePreset(presetName.getText().trim()))showSave(false);};
+        presetName.onEscapeKey=[this]{showSave(false);};
+        learn.onClick=learn2.onClick=[this]{command(K::learn);};
+        clear.onClick=[this]{command(K::clearProfile);};
+        audition.onClick=[this]{command(K::audition);};
+        close.onClick=[this]{if(auto* w=findParentComponentOfClass<juce::DocumentWindow>())w->closeButtonPressed();};
+        addAndMakeVisible(close);layout();sync();
+    }
+    ~AntiNoizNativeEditor()override{
+        stopTimer();
+        for(auto& w:dials)w.slider.setLookAndFeel(nullptr);
+        for(auto& w:parameters)w.slider.setLookAndFeel(nullptr);
+    }
+    void bindHost(Host h){host=std::move(h);refresh();}
+    void setHostVisible(bool visible){if(visible){refresh();startTimerHz(12);}else stopTimer();}
+    void refresh(){
+        if(retained())observation=processor.readObservation();
+        else {observation={};pending.reset();}
+        if(capturing())spectrum=true;
+        if(pending&&canEdit()&&processor.stateSnapshotQuiescent()){
+            const auto next=*pending;pending.reset();
+            // Amend only the named field against the freshest accepted settings.
+            if(enabled(next.spec,processor.acceptedSettings()))sendEdit(next.spec,next.value);
+        }
+        sync();
+    }
+    bool recallFactory(unsigned i){
+        if(i>=factoryNames.size())return false;
+        auto s=factory(i);s.enabled=processor.acceptedSettings().enabled;
+        return send(K::settings,s);
+    }
+    bool recallUser(const juce::String& id){
+        if(!canEdit()||!host.loadPreset)return false;
+        if(const auto s=host.loadPreset(id))return send(K::settings,*s);
+        return false;
+    }
+    void paint(juce::Graphics& g)override{
+        auto b=getLocalBounds();
+        g.fillAll(juce::Colour(0xff252d32));
+        g.drawImage(art().metal,b.toFloat(),juce::RectanglePlacement::stretchToFit);
+        g.setGradientFill(juce::ColourGradient(juce::Colour(0xd92c373e),0,0,juce::Colour(0xed11191d),0,float(b.getHeight())*.65f,false));
+        g.fillRect(b);g.setColour(juce::Colour(0xff566469));g.drawRoundedRectangle(b.toFloat().reduced(.5f),5.f,1.f);
+        label(g,"ANTI NOIZ",{17,13,210,28},23.f,true);label(g,"ARSONMIX / ADAPTIVE DENOISER",{17,42,290,17},10.f);
+        label(g,"PROGRAM",{17,74,80,24},10.f);
+        drawDisplay(g);
+        if(!expanded)for(unsigned i=0;i<dials.size();++i){
+            const int x=18+int(i)*180;
+            if(i){g.setColour(juce::Colour(0x990c1114));g.drawVerticalLine(x,296,464);}
+            label(g,mainSpecs[i].name,{x,435,180,18},12.f,false,juce::Justification::centred);
+            label(g,"0",{x+36,454,24,15},10.f);
+            label(g,mainMax[i],{x+106,454,45,15},10.f,false,juce::Justification::centredRight);
+        }
+        label(g,"SOURCE",{16,sourceY(),62,30},10.f);
+        if(expanded)drawProfessional(g);
+        label(g,status,{124,footerY(),331,29},10.f);
+        label(g,"STEREO LINK",{452,footerY(),102,29},10.f,false,juce::Justification::centredRight);
+    }
+    void paintOverChildren(juce::Graphics& g)override{
+        auto gate=hostGate();
+        if(gate==B::none&&retained()&&!processor.acceptedSettings().enabled)gate=B::insert;
+        armix::ui::paintBuiltInFxBypass(g,getLocalBounds(),60,gate);
+    }
+    void mouseDown(const juce::MouseEvent& e)override{
+        moving=e.mods.isLeftButtonDown()&&e.y<60;
+        if(moving)if(auto* w=findParentComponentOfClass<juce::DocumentWindow>())dragger.startDraggingComponent(w,e);
+    }
+    void mouseDrag(const juce::MouseEvent& e)override{
+        if(moving)if(auto* w=findParentComponentOfClass<juce::DocumentWindow>())dragger.dragComponent(w,e,nullptr);
+    }
+    void mouseUp(const juce::MouseEvent&)override{moving=false;}
+private:
+    struct Spec{const char* id;const char* name;const char* unit;float lo,hi,step;float S::*root;float D::*detail;int page;};
+    static constexpr std::array<Spec,3> mainSpecs{{
+        {"clean","CLEAN"," dB",0,40,.5f,&S::cleanDb,nullptr,-1},
+        {"silence","SILENCE"," dB",0,48,.5f,&S::silenceDb,nullptr,-1},
+        {"music","MUSIC PROTECT","%",0,1,.01f,&S::musicProtect,nullptr,-1}}};
+    static constexpr std::array<Spec,15> proSpecs{{
+        {"threshold","Threshold"," dBFS",-80,0,1,nullptr,&D::thresholdDb,0},
+        {"ratio","Ratio",":1",1,20,.5f,nullptr,&D::ratio,0},
+        {"range","Range"," dB",0,96,1,nullptr,&D::rangeDb,0},
+        {"attack","Attack"," ms",.5f,20,.5f,nullptr,&D::attackMs,0},
+        {"hold","Hold"," ms",0,500,5,nullptr,&D::holdMs,0},
+        {"release","Release"," ms",10,1000,10,nullptr,&D::releaseMs,0},
+        {"knee","Knee"," dB",0,18,1,nullptr,&D::kneeDb,0},
+        {"reduction","Reduction"," dB",0,40,.5f,&S::cleanDb,nullptr,1},
+        {"noise-offset","Noise threshold"," dB",-20,20,.5f,&S::noiseOffsetDb,nullptr,1},
+        {"artifact","Artifact control","%",0,1,.01f,&S::artifactControl,nullptr,1},
+        {"vocal","Vocal protection","%",0,1,.01f,&S::vocalProtection,nullptr,1},
+        {"hpf","Detector HPF"," Hz",20,500,10,nullptr,&D::hpHz,2},
+        {"lpf","Detector LPF"," Hz",1000,20000,100,nullptr,&D::lpHz,2},
+        {"margin","Noise margin"," dB",3,18,1,nullptr,&D::smartMarginDb,2},
+        {"lift","Max threshold lift"," dB",0,24,1,nullptr,&D::smartMaxLiftDb,2}}};
+    static constexpr std::array mainMax{"40 dB","48 dB","100%"};
+    static constexpr std::array tabNames{"Expander","Spectral","Sidechain"};
+    static constexpr std::array factoryNames{"Default","Vocal / Gentle","Vocal / Live","Gate / Pause mute","Smart / Room noise","Spectral / Learn"};
+    static inline const juce::Rectangle<int> display{17,111,538,173};
+
+    static S factory(unsigned i){
+        S s;
+        if(i==1){s.mode=M::Singing;s.cleanDb=8;s.silenceDb=0;s.manual.enabled=true;s.manual.thresholdDb=-55;
+            s.manual.ratio=2;s.manual.rangeDb=18;s.manual.holdMs=150;s.manual.releaseMs=250;s.manual.kneeDb=6;}
+        if(i==2){s.mode=M::Voice;s.cleanDb=12;s.silenceDb=0;s.spectralManual=true;s.manual.enabled=true;s.manual.thresholdDb=-48;
+            s.manual.ratio=4;s.manual.rangeDb=40;s.manual.holdMs=120;s.manual.releaseMs=180;s.manual.kneeDb=4;s.vocalProtection=.75f;}
+        if(i==3){s.mode=M::Voice;s.cleanDb=0;s.silenceDb=0;s.manual.enabled=true;s.manual.gate=true;s.manual.thresholdDb=-48;
+            s.manual.rangeDb=96;s.manual.holdMs=160;s.manual.releaseMs=180;}
+        if(i==4){s.mode=M::Voice;s.cleanDb=12;s.silenceDb=0;s.spectralManual=true;s.manual.enabled=true;s.manual.smartVoice=true;
+            s.manual.thresholdDb=-55;s.manual.rangeDb=36;s.manual.holdMs=150;s.manual.releaseMs=220;s.manual.kneeDb=6;s.vocalProtection=.75f;}
+        if(i==5){s.mode=M::Voice;s.cleanDb=12;s.silenceDb=0;s.spectralManual=true;s.artifactControl=.75f;s.vocalProtection=.75f;}
+        return s;
+    }
+    struct Art {
+        juce::Image knob=juce::ImageFileFormat::loadFrom(NativeAntiNoizArtworkBinary::antinoiz_cap_png,NativeAntiNoizArtworkBinary::antinoiz_cap_pngSize);
+        juce::Image metal=juce::ImageFileFormat::loadFrom(NativeAntiNoizArtworkBinary::antinoiz_metal_jpg,NativeAntiNoizArtworkBinary::antinoiz_metal_jpgSize);
+    };
+    static const Art& art(){static const Art a;return a;}
+    static void label(juce::Graphics& g,const juce::String& text,juce::Rectangle<int> r,float size=11,bool bold=false,int align=juce::Justification::centredLeft,
+                      juce::Colour ink=juce::Colour(0xffc1d7d8)){
+        g.setColour(ink);g.setFont(juce::Font(juce::FontOptions(size,bold?juce::Font::bold:juce::Font::plain)));
+        g.drawFittedText(text,r,juce::Justification(align),1,.66f);
+    }
+    struct Look final:juce::LookAndFeel_V4{
+        Look(){
+            setColour(juce::Slider::textBoxBackgroundColourId,juce::Colour(0xff0e2027));
+            setColour(juce::Slider::textBoxTextColourId,juce::Colour(0xffb8f2df));
+            setColour(juce::Slider::textBoxOutlineColourId,juce::Colour(0xff2c4148));
+            setColour(juce::Slider::trackColourId,juce::Colour(0xff467970));
+            setColour(juce::Slider::thumbColourId,juce::Colour(0xff92c9bd));
+        }
+        void drawRotarySlider(juce::Graphics& g,int x,int y,int w,int h,float pos,float start,float end,juce::Slider& s)override{
+            const auto c=juce::Rectangle<float>(float(x),float(y),float(w),float(h)).getCentre();
+            const float r=juce::jmin(float(w),float(h))*.41f;
+            for(int i=0;i<27;++i){
+                const float a=juce::jmap(float(i)/26.f,start+.052f,end-.052f);
+                juce::Path p;p.addCentredArc(c.x,c.y,r,r,0.f,a-.047f,a+.047f,true);
+                g.setColour(juce::Colour(s.isEnabled()&&float(i)/26.f<=pos?0xff9be7d1:0xff344952));
+                g.strokePath(p,juce::PathStrokeType(3.f));
+            }
+            g.drawImage(art().knob,juce::Rectangle<float>(c.x-r*.78f,c.y-r*.78f,1.56f*r,1.56f*r),
+                        juce::RectanglePlacement::centred,false);
+            const float a=juce::jmap(pos,start,end);const juce::Point<float> dot(c.x+std::sin(a)*r*.48f,c.y-std::cos(a)*r*.48f);
+            g.setColour(juce::Colour(s.isEnabled()?0xffa6e3d4:0xff69817b));g.fillEllipse(dot.x-3,dot.y-3,6,6);
+        }
+    } look;
+    struct Button final:juce::Button{
+        explicit Button(const char* text=""):juce::Button(text){}
+        bool flat=false,power=false;
+        void paintButton(juce::Graphics& g,bool hover,bool pressed)override{
+            const auto r=getLocalBounds().toFloat().reduced(.5f);
+            if(flat){if(hasKeyboardFocus(false)){g.setColour(juce::Colour(0x0dc7f1ea));g.fillRoundedRectangle(r,4);}return;}
+            auto a=juce::Colour(getToggleState()?0xff375c50:power?0xff4b383c:0xff46545c);
+            const auto b=juce::Colour(getToggleState()?0xff203d35:power?0xff31272e:0xff242e35);
+            if(pressed)a=a.darker(.28f);else if(hover)a=a.brighter(.13f);
+            g.setGradientFill(juce::ColourGradient(a,0,0,b,0,r.getBottom(),false));g.fillRoundedRectangle(r,3.f);
+            g.setColour(juce::Colour(hover?0xff788b8e:0xff36454b));g.drawRoundedRectangle(r,3.f,1.f);
+            label(g,getButtonText(),getLocalBounds().reduced(3,0),power?16.f:11.f,power,juce::Justification::centred,
+                juce::Colour(isEnabled()?(getToggleState()?0xffc0f5df:0xffd5dfe1):0xff859190));
+        }
+    };
+    struct Param{juce::Slider slider;juce::Label name;};
+    struct Pending{Spec spec;float value;};
+    static float get(const S& s,Spec spec){return spec.root?s.*spec.root:s.manual.*spec.detail;}
+    static void put(S& s,Spec spec,float value){if(spec.root)s.*spec.root=value;else s.manual.*spec.detail=value;}
+    static bool enabled(Spec spec,const S& s){
+        if(spec.root==&S::cleanDb)return s.spectralEnabled;
+        if(spec.root==&S::silenceDb)return !s.manual.enabled;
+        if(spec.page==1)return s.spectralEnabled&&s.spectralManual;
+        if(spec.detail){
+            if(!s.manual.enabled)return false;
+            if(spec.detail==&D::smartMarginDb||spec.detail==&D::smartMaxLiftDb)return s.manual.smartVoice;
+            if(spec.detail==&D::ratio||spec.detail==&D::kneeDb)return !s.manual.gate;
+        }
+        return true;
+    }
+    static const char* modeName(M m){switch(m){case M::Voice:return "Voice";case M::Singing:return "Singing";case M::Music:return "Music";default:return "Auto";}}
+    bool retained()const{return host.retained&&host.retained()&&processor.isReady();}
+    bool canEdit()const{return retained()&&host.canEdit&&host.canEdit();}
+    B hostGate()const{return retained()&&host.bypass?host.bypass():B::none;}
+    bool blocked()const{const auto b=hostGate();return b==B::rack||b==B::global;}
+    bool live()const{return retained()&&observation.serial!=0;}
+    bool capturing()const{return live()&&hostGate()==B::none&&observation.learning;}
+    bool activeAudition()const{return live()&&observation.audition&&hostGate()==B::none;}
+    bool allowed(K kind)const{
+        if(!canEdit()||!processor.stateSnapshotQuiescent())return false;
+        if(kind==K::settings)return true;
+        if(!live()||hostGate()!=B::none||observation.rackBypassed)return false;
+        const auto s=processor.acceptedSettings();
+        if(kind==K::learn)return s.enabled&&s.mode!=M::Music&&observation.effectiveMode!=M::Music&&!observation.learning;
+        if(kind==K::clearProfile)return observation.profile||observation.learning;
+        return activeAudition()||(s.enabled&&s.spectralEnabled&&s.spectralManual&&s.cleanDb>0&&observation.profile&&
+            !observation.learning&&observation.effectiveMode!=M::Music&&(s.manual.enabled||s.silenceDb==0));
+    }
+    bool send(K kind,S s){
+        if(!allowed(kind)||!host.submit)return false;
+        const auto safe=juce::Component::SafePointer<AntiNoizNativeEditor>(this);
+        const bool sent=host.submit(kind,s,[safe](bool applied){if(safe){
+            safe->status=applied?juce::String{}:"Change not applied";
+            if(!applied)safe->pending.reset();
+            safe->refresh();
+        }});
+        if(sent)status=juce::String::fromUTF8("Applying…");
+        sync();return sent;
+    }
+    void command(K kind){(void)send(kind,processor.acceptedSettings());}
+    template<class Edit>void discrete(Edit edit){auto s=processor.acceptedSettings();edit(s);(void)send(K::settings,s);}
+    void sendEdit(Spec spec,float value){discrete([&](S& s){put(s,spec,value);});}
+    void change(Spec spec,float value){
+        if(syncing||!canEdit()||!enabled(spec,processor.acceptedSettings()))return;
+        if(!processor.stateSnapshotQuiescent()){pending=Pending{spec,value};return;}
+        sendEdit(spec,value);
+    }
+    void mount(Button& b){b.setWantsKeyboardFocus(true);addAndMakeVisible(b);}
+    void configure(Param& widget,unsigned,Spec spec,bool dial){
+        auto& s=widget.slider;
+        const bool percentage=spec.unit[0]=='%';const double k=percentage?100.:1.;
+        s.setComponentID("an."+juce::String(spec.id));s.setTitle(spec.name);s.setWantsKeyboardFocus(true);
+        s.setLookAndFeel(&look);s.setSliderStyle(dial?juce::Slider::RotaryHorizontalVerticalDrag:juce::Slider::LinearHorizontal);
+        s.setRotaryParameters(juce::MathConstants<float>::pi*1.25f,juce::MathConstants<float>::pi*2.75f,true);
+        s.setTextBoxStyle(dial?juce::Slider::TextBoxBelow:juce::Slider::TextBoxRight,false,dial?88:77,24);
+        s.setTextValueSuffix(spec.unit);s.setRange(spec.lo*k,spec.hi*k,spec.step*k);
+        s.setDoubleClickReturnValue(true,get(S{},spec)*k);
+        s.onValueChange=[this,&s,spec,k]{change(spec,float(s.getValue()/k));};
+        addAndMakeVisible(s);
+        widget.name.setText(spec.name,juce::dontSendNotification);
+        widget.name.setFont(juce::Font(juce::FontOptions(10.f)));widget.name.setColour(juce::Label::textColourId,juce::Colour(0xffb0c7cc));
+        widget.name.setInterceptsMouseClicks(false,false);
+        if(!dial)addChildComponent(widget.name);
+    }
+    void showSave(bool show){
+        naming=show;presetName.setVisible(show);program.setVisible(!show);
+        if(show){presetName.setText({},false);presetName.grabKeyboardFocus();}
+    }
+    void openPresets(){
+        if(naming||!allowed(K::settings))return;
+        auto menu=armix::native_mixer::makeMixerSvgMenu();menu.addSectionHeader("FACTORY / STARTING POINTS");
+        for(unsigned i=0;i<factoryNames.size();++i)menu.addItem(int(i)+1,factoryNames[i]);
+        auto saved=host.userPresets?host.userPresets():std::vector<Preset>{};
+        if(!saved.empty())menu.addSectionHeader("USER PRESETS");
+        for(unsigned i=0;i<saved.size();++i)menu.addItem(100+int(i),saved[i].name);
+        const auto safe=juce::Component::SafePointer<AntiNoizNativeEditor>(this);
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&program).withMinimumWidth(program.getWidth()),
+            [safe,saved=std::move(saved)](int i){if(!safe||i<=0)return;if(i<100)(void)safe->recallFactory(unsigned(i-1));
+                else if(unsigned(i-100)<saved.size())(void)safe->recallUser(saved[unsigned(i-100)].id);});
+    }
+    int sourceY()const{return expanded?295:486;}
+    int footerY()const{return expanded?(tab==0?791:tab==1?680:630):567;}
+    void layout(){
+        setSize(572,footerY()+57);
+        power.setBounds(503,24,24,24);close.setBounds(531,24,24,24);
+        program.setBounds(84,74,375,26);presetName.setBounds(program.getBounds());save.setBounds(466,74,88,26);
+        lcd.setBounds(display);
+        for(unsigned i=0;i<dials.size();++i){
+            auto& slider=dials[i].slider;
+            slider.setBounds(49+int(i)*180,292,118,135);slider.setVisible(!expanded);
+        }
+        for(unsigned i=0;i<modes.size();++i)modes[i].setBounds(84+int(i)*117,sourceY(),116,30);
+        pro.setBounds(17,expanded?336:527,538,32);
+        for(unsigned i=0;i<tabs.size();++i){tabs[i].setBounds(26+int(i)*173,368,171,32);tabs[i].setVisible(expanded);}
+        auto flag=[&](Button& b,int x,int y,bool yes){b.setBounds(x,y,75,23);b.setVisible(expanded&&yes);};
+        flag(manual,392,416,tab==0);flag(gate,473,416,tab==0);flag(spectral,392,416,tab==1);flag(fixed,473,416,tab==1);flag(smart,473,416,tab==2);
+        std::array<unsigned,3> row{};
+        for(unsigned i=0;i<parameters.size();++i){
+            auto& w=parameters[i];const int page=proSpecs[i].page;const auto at=row[unsigned(page)]++;
+            const int x=19+int(at%2)*268,y=(page==0?591:page==1?503:483)+int(at/2)*32;
+            w.name.setBounds(x,y,100,23);w.slider.setBounds(x+99,y,159,23);
+            const bool show=expanded&&page==tab;w.name.setVisible(show);w.slider.setVisible(show);
+        }
+        learn2.setBounds(19,590,96,26);clear.setBounds(120,590,101,26);audition.setBounds(226,590,151,26);
+        for(auto* b:{&learn2,&clear,&audition})b->setVisible(expanded&&tab==1);
+        learn.setBounds(17,footerY(),101,29);
+        repaint();
+    }
+    void sync(){
+        const juce::ScopedValueSetter<bool> hold(syncing,true);
+        const auto s=processor.acceptedSettings();const bool editable=canEdit(),quiet=processor.stateSnapshotQuiescent();
+        auto set=[&](Param& w,Spec spec){
+            const auto k=spec.unit[0]=='%'?100.:1.;
+            if(quiet&&!w.slider.isMouseButtonDown())w.slider.setValue(get(s,spec)*k,juce::dontSendNotification);
+            w.slider.setEnabled(editable&&enabled(spec,s));};
+        for(unsigned i=0;i<dials.size();++i)set(dials[i],mainSpecs[i]);
+        for(unsigned i=0;i<parameters.size();++i)set(parameters[i],proSpecs[i]);
+        for(unsigned i=0;i<modes.size();++i){modes[i].setEnabled(editable&&quiet);modes[i].setToggleState(M(i)==s.mode,juce::dontSendNotification);}
+        for(unsigned i=0;i<tabs.size();++i)tabs[i].setToggleState(int(i)==tab,juce::dontSendNotification);
+        const auto toggle=[](Button& b,bool v,bool enabled){b.setToggleState(v,juce::dontSendNotification);b.setEnabled(enabled);};
+        toggle(manual,s.manual.enabled,editable&&quiet);toggle(gate,s.manual.gate,editable&&quiet&&s.manual.enabled);
+        toggle(smart,s.manual.smartVoice,editable&&quiet&&s.manual.enabled);
+        toggle(spectral,s.spectralEnabled,editable&&quiet);toggle(fixed,s.spectralManual,editable&&quiet&&s.spectralEnabled);
+        toggle(power,s.enabled&&retained()&&hostGate()==B::none,editable&&quiet&&!blocked());
+        lcd.setEnabled(!capturing());learn.setEnabled(allowed(K::learn));learn2.setEnabled(learn.isEnabled());
+        clear.setEnabled(allowed(K::clearProfile));audition.setEnabled(allowed(K::audition));audition.setToggleState(activeAudition(),juce::dontSendNotification);
+        const char* learnLabel=capturing()?"Capturing":"Learn noise";learn.setButtonText(learnLabel);learn2.setButtonText(learnLabel);
+        audition.setButtonText(activeAudition()?"Stop noise audition":"Noise only / 2s");
+        audition.setTitle("Soundcheck only: replaces channel output, including sends, for two seconds");
+        const auto same=[&](const S& f){
+            if(f.mode!=s.mode||f.spectralManual!=s.spectralManual||f.spectralEnabled!=s.spectralEnabled||f.manual.enabled!=s.manual.enabled||
+                f.manual.gate!=s.manual.gate||f.manual.smartVoice!=s.manual.smartVoice)return false;
+            for(auto spec:mainSpecs)if(std::abs(get(f,spec)-get(s,spec))>.0001f)return false;
+            for(auto spec:proSpecs)if(std::abs(get(f,spec)-get(s,spec))>.0001f)return false;
+            return true;
+        };
+        const char* title="Custom";
+        for(unsigned i=0;i<factoryNames.size();++i)if(same(factory(i))){title=factoryNames[i];break;}
+        program.setButtonText(juce::String(title)+juce::String::fromUTF8("  ▾"));program.setEnabled(editable&&quiet);
+        save.setEnabled(editable&&quiet&&bool(host.savePreset));pro.setButtonText(
+            juce::String::fromUTF8(expanded?"▾  Professional controls":"▸  Professional controls"));
+        repaint();
+    }
+    static float db(float a,float floor=-96.f){return std::max(floor,20.f*std::log10(std::max(1.e-9f,a)));}
+    void drawDisplay(juce::Graphics& g){
+        const auto r=display.toFloat();g.setGradientFill(juce::ColourGradient(juce::Colour(0xff111b1d),r.getTopLeft(),juce::Colour(0xff020607),r.getBottomRight(),false));
+        g.fillRoundedRectangle(r,3);g.setColour(juce::Colour(0xff758c8e));g.drawRoundedRectangle(r.reduced(.5f),3,1);
+        const bool valid=live()&&hostGate()==B::none&&!observation.rackBypassed&&processor.acceptedSettings().enabled;
+        label(g,spectrum?"NOISE SPECTRUM  dBFS/bin":"GAIN REDUCTION  dB",{29,118,300,21},11.f,true);
+        label(g,capturing()?"Capturing":spectrum?"Tap for GR":"Tap for spectrum",{416,118,125,21},10.f,false,juce::Justification::centredRight);
+        label(g,juce::String(modeName(valid?observation.effectiveMode:processor.acceptedSettings().mode))+(valid?" / Live":" / Offline"),{29,137,340,18},10.f);
+        if(spectrum)drawSpectrum(g,valid);else{
+            for(int row=0;row<2;++row){
+                const auto reduction=valid?-db(row==0?observation.spectralGain:observation.residualGain):0.f;
+                const int y=161+row*34;
+                label(g,row==0?"Deepest spectral cut":"Residual expander",{29,y,320,15},11.f);
+                label(g,valid?juce::String(reduction,1)+" dB":juce::String::fromUTF8("—"),{463,y,77,15},11.f,false,juce::Justification::centredRight);
+                for(int i=0;i<24;++i){g.setColour(juce::Colour(reduction>float(i)*4.f?0xff82d6c1:0xff1a3239));g.fillRect(30+i*21,y+16,19,8);}
+            }
+        }
+        const auto learnState=observation.learnStatus;
+        label(g,!valid?"No live telemetry":observation.profile?"Profile ready":"No profile",{29,257,190,19},10.f);
+        label(g,!valid?juce::String::fromUTF8("Learn —"):learnState==P::LearnStatus::Rejected?"No usable capture":
+              capturing()?juce::String(int(observation.spectrum.progress*100))+"% noise captured":learnState==P::LearnStatus::Accepted?"Learn: accepted":"Learn: idle",
+              {276,257,170,19},10.f,false,juce::Justification::centredRight);
+        label(g,valid?juce::String(observation.latency)+" samples":juce::String::fromUTF8("Latency —"),
+              {450,257,90,19},10.f,false,juce::Justification::centredRight);
+    }
+    void drawSpectrum(juce::Graphics& g,bool valid){
+        const juce::Rectangle<float> plot{30,156,512,87};const auto& sp=observation.spectrum;
+        auto y=[&](float d){return plot.getBottom()-juce::jlimit(0.f,1.f,(d+120.f)/120.f)*plot.getHeight();};
+        for(int i=0;i<5;++i){g.setColour(juce::Colour(0xff243b3e));g.drawHorizontalLine(int(y(-30.f*float(i))),plot.getX(),plot.getRight());}
+        auto curve=[&](const auto& a,juce::Colour ink){
+            if(sp.bins<2||sp.bins>int(a.size()))return;
+            juce::Path path;
+            for(int j=1;j<sp.bins;++j){
+                const float x=plot.getX()+std::log(float(j))/std::log(float(sp.bins-1))*plot.getWidth();
+                const auto at=juce::Point<float>{x,y(10.f*std::log10(std::max(1.e-12f,a[std::size_t(j)])))};
+                if(j==1)path.startNewSubPath(at);else path.lineTo(at);
+            }
+            g.setColour(ink);g.strokePath(path,juce::PathStrokeType(1.15f));
+        };
+        if(valid&&sp.inputValid)curve(sp.input,juce::Colour(0xff89e1cb));
+        if(valid&&sp.noiseValid)curve(sp.noise,juce::Colour(0xffffba76));
+        if(!valid||(!sp.inputValid&&!sp.noiseValid))label(g,"Waiting for live spectrum",{30,175,512,24},11.f,false,juce::Justification::centred);
+    }
+    void drawProfessional(juce::Graphics& g){
+        const auto s=processor.acceptedSettings();
+        if(tab==0){
+            label(g,"Residual dynamics",{19,415,300,25},11.f,true);
+            juce::Rectangle<float> r(22,480,523,96);g.setColour(juce::Colour(0xff101a1a));g.fillRoundedRectangle(r,4);
+            auto x=[&](float d){return r.getX()+juce::jlimit(0.f,1.f,(d+90.f)/90.f)*r.getWidth();};
+            auto y=[&](float d){return r.getY()+juce::jlimit(0.f,1.f,-d/180.f)*r.getHeight();};
+            float t=s.manual.thresholdDb;
+            if(s.manual.smartVoice&&live()&&observation.sidechainReference&&observation.sidechainThreshold>0)t=db(observation.sidechainThreshold);
+            g.setColour(juce::Colour(0xff294649));g.drawLine(x(t),r.getY(),x(t),r.getBottom());
+            juce::Path path;
+            for(int i=0;i<=180;++i){
+                const float d=-90.f+float(i)*.5f,delta=t-d,k=s.manual.kneeDb;
+                const float below=k<=0?std::max(0.f,delta):delta<=-k*.5f?0.f:delta>=k*.5f?delta:(delta+k*.5f)*(delta+k*.5f)/(2*k);
+                const float cut=!s.manual.enabled?0.f:s.manual.gate?(d<t?s.manual.rangeDb:0.f):std::min(s.manual.rangeDb,below*(s.manual.ratio-1));
+                if(i==0)path.startNewSubPath(x(d),y(d-cut));else path.lineTo(x(d),y(d-cut));
+            }
+            g.setColour(juce::Colour(0xff86d9bf));g.strokePath(path,juce::PathStrokeType(1.5f));
+            if(live()&&hostGate()==B::none&&s.manual.enabled){const float d=db(observation.detectorLevel);g.fillEllipse(x(d)-3,y(d+db(observation.residualGain))-3,6,6);}
+        }else if(tab==1){
+            label(g,"Noise profile",{19,416,305,22},11.f,true);
+            label(g,"Soundcheck only: Noise Only replaces channel output and sends.",{19,624,530,22},10.f);
+        }else{
+            const auto ref=live()&&hostGate()==B::none&&observation.sidechainReference;
+            const auto state=ref?"Detector tuning / Learned peak "+juce::String(db(observation.sidechainNoisePeak),1)+" dBFS":
+                "Detector tuning / Manual fallback until a matching profile is learned";
+            label(g,state,{19,416,448,22},10.f,true);
+        }
+    }
+    void timerCallback()override{refresh();}
+    P& processor;
+    Host host;
+    P::Snapshot observation{};
+    std::optional<Pending> pending;
+    std::array<Param,3> dials;
+    std::array<Param,15> parameters;
+    std::array<Button,4> modes;
+    std::array<Button,3> tabs;
+    Button power,program,save{"Save preset"},lcd,pro,learn{"Learn noise"},learn2{"Learn noise"},
+           clear{"Reset profile"},audition{"Noise only / 2s"},manual{"Manual"},gate{"Gate"},spectral{"On"},fixed{"Fixed profile"},smart{"Smart Voice"};
+    juce::TextEditor presetName;
+    armix::ui::FloatingCloseButton close;
+    juce::ComponentDragger dragger;
+    juce::String status;
+    int tab=0;
+    bool spectrum=false,expanded=false,syncing=false,naming=false,moving=false;
+};
+inline juce::AudioProcessorEditor* AntiNoizProcessor::createEditor(){return new AntiNoizNativeEditor(*this);}
+}

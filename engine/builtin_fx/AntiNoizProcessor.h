@@ -29,8 +29,13 @@ public:
     void setCurrentProgram(int) override {}
     const juce::String getProgramName(int) override {return "Current";}
     void changeProgramName(int,const juce::String&) override {}
-    bool hasEditor() const override {return false;} // existing approved WebView owner, not a second editor
+#if defined(ARMIX_NATIVE_ANTI_NOIZ_EDITOR)
+    bool hasEditor() const override {return true;}
+    juce::AudioProcessorEditor* createEditor() override;
+#else
+    bool hasEditor() const override {return false;} // approved WebView owner
     juce::AudioProcessorEditor* createEditor() override {return nullptr;}
+#endif
     bool isBusesLayoutSupported(const BusesLayout& b) const override {
         auto in=b.getMainInputChannelSet();
         return in==b.getMainOutputChannelSet()&&(in==juce::AudioChannelSet::mono()||in==juce::AudioChannelSet::stereo());
@@ -139,3 +144,7 @@ private:
     bool sealed_=false;
 };
 }
+
+#if defined(ARMIX_NATIVE_ANTI_NOIZ_EDITOR)
+#include "AntiNoizNativeEditor.h"
+#endif

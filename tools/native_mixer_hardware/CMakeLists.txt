@@ -113,3 +113,12 @@ target_sources(ARMixNativeKeyControlEditorTest PRIVATE "${REPO}/tests/native_key
 target_compile_definitions(ARMixNativeKeyControlEditorTest PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 ARMIX_NATIVE_KEYCONTROL_EDITOR=1)
 target_link_libraries(ARMixNativeKeyControlEditorTest PRIVATE NativeKeyControlAssets juce::juce_audio_processors juce::juce_recommended_config_flags)
 add_test(NAME NativeKeyControlEditor COMMAND ARMixNativeKeyControlEditorTest "${CMAKE_CURRENT_BINARY_DIR}/key-control-native.png")
+
+include("${REPO}/cmake/NativeAntiNoizArtwork.cmake")
+armix_enable_native_anti_noiz_editor("${REPO}")
+juce_add_console_app(ARMixNativeAntiNoizEditorTest PRODUCT_NAME "Native Anti Noiz Editor")
+target_compile_features(ARMixNativeAntiNoizEditorTest PRIVATE cxx_std_20)
+target_sources(ARMixNativeAntiNoizEditorTest PRIVATE "${REPO}/tests/native_anti_noiz_editor_test.cpp")
+target_compile_definitions(ARMixNativeAntiNoizEditorTest PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 ARMIX_NATIVE_ANTI_NOIZ_EDITOR=1)
+target_link_libraries(ARMixNativeAntiNoizEditorTest PRIVATE NativeAntiNoizAssets NativeMixerArtwork juce::juce_audio_processors juce::juce_recommended_config_flags)
+add_test(NAME NativeAntiNoizEditor COMMAND ARMixNativeAntiNoizEditorTest "${CMAKE_CURRENT_BINARY_DIR}/anti-noiz-native.png")

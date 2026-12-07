@@ -33,13 +33,13 @@ Example: `python scripts/compare_native_svg_parity.py --webview web.png --native
 
 These catalog entries originally depended on the WebView editor
 (draft `103bbec` and main `6a29ebc`). Loading the DSP is not proof of a
-working rack editor. The browser-free draft adds live Enhancer, Limiter
-and KeyControl presenters. Exact visual, retained workspace and Windows cases
+working rack editor. The browser-free draft adds live Enhancer, Limiter,
+KeyControl and Anti Noiz presenters. Exact visual, retained workspace and Windows cases
 still need separate verification.
 
 | Catalog ID | Scope |
 | --- | --- |
-| `armix.builtin.anti-noiz.v1` | Registered without a feature flag; port the approved editor only, not its frozen DSP. |
+| `armix.builtin.anti-noiz.v1` | Browser-free live presenter preserves the processor, preset data, observed GR/spectrum, three professional pages and soundcheck command admission. User preset save/recall share durable storage. Preset management/import/export, detached offline, exact visual parity and Windows presentation still need qualification. |
 | `armix.builtin.arson-harmony.v1` | Legacy Harmonice, distinct from Harmony V2. Validate old sessions by original ID; do not substitute a different processor. |
 | `armix.builtin.limiter.v1` | Native live presenter uses the existing CONTROL mailbox, sample peak ceiling, advisory delivery targets, analysis slot and accepted preset store. Legacy retained/offline use and Windows presentation are not yet qualified. |
 | `armix.builtin.enhancer.v1` | Live rack presenter implemented under the browser-free profile; test uses the unchanged processor, factory presets, native command receipts and bypass art. Retained/offline and Windows presentation are not qualified. |
