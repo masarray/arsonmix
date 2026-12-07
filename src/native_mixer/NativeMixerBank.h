@@ -2206,6 +2206,7 @@ private:
         if(!id||id==visualSelection)return;
         visualSelection=id;
         for(auto& strip:strips)strip->setVisualSelected(strip->identity()==id);
+        if(fold.wire)refreshWireProjection(paintedLayout);
     }
     void rebind(){
         syncFxManagerInsert();
@@ -2301,13 +2302,19 @@ private:
         placeRail(railRoute, Row::route, fold.route);
         placeRail(railEffects, Row::effects, fold.effects);
         placeRail(railWire, Row::wire, fold.wire);
-        const int top=commandHeight+int(std::round(l.top(Row::wire))),h=int(std::round(l.height(Row::wire)));
         repaint(0,commandHeight,28,getHeight()-commandHeight);
+        refreshWireProjection(l);
+    }
+    void refreshWireProjection(const Layout& l){
+        const int top=commandHeight+int(std::round(l.top(Row::wire))),h=int(std::round(l.height(Row::wire)));
         layer.setBounds(0,top,getWidth(),std::max(0,h));
+        // As in the approved WebView, inspecting a strip reveals accepted
+        // cables without arming an OUT jack or changing the routing target.
+        const auto inspected=visualSelection?visualSelection:selection;
         std::vector<WireVisual> paths;
-        if(fold.wire&&selection){
+        if(fold.wire&&inspected&&inspected!=projection.main){
             for(const auto& e:projection.edges){
-                if(!e.enabled||e.to==projection.main||(e.from!=selection&&e.to!=selection))continue;
+                if(!e.enabled||e.to==projection.main||(e.from!=inspected&&e.to!=inspected))continue;
                 NativeMixerStrip *a=nullptr,*b=nullptr;
                 for(auto& s:strips){if(s->identity()==e.from)a=s.get();if(s->identity()==e.to)b=s.get();}
                 if(!a&&!b)continue;
@@ -2317,7 +2324,7 @@ private:
                     {double(q.x+(b?b->getX():0)),double(q.y+commandHeight-top)},double(std::max(18,h-22))},(a?a->accent():juce::Colour(0xff50a7bb)).withMultipliedSaturation(e.sendEnabled?1.f:.25f)});
             }
         }
-        layer.setProjection(paths,selection,fold.wire);
+        layer.setProjection(paths,inspected,fold.wire);
     }
     void timerCallback()override{
         const auto t=now();applyLayout(motion.at(t));

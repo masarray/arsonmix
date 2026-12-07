@@ -35,13 +35,17 @@ inline Layout solveLayout(int availableHeight, FoldState s, bool shortViewport=f
     const int compactFooterTrim=std::clamp((availableHeight-804)/10,0,12);
     // The approved 1032px WebView capture uses a 44px footer; the
     // earlier 1020px compact-footer frame retains its 32px nameplate.
-    const int footer=44-compactFooterTrim+std::clamp(availableHeight-924,0,12);
+    const int activeFooterTrim=compactFooterTrim-std::clamp(availableHeight-924,0,12);
+    const int footer=44-activeFooterTrim;
     const int pan=37,keys=40,reserve=164;
     const int minExpanded=s.effects?std::max(s.wire?680:610,2*(identity+route+send+reserve)):610;
     const int total=std::max(availableHeight,minExpanded);
     const int half=(total+1)/2;
     const int fxBase=std::max(reserve,half-identity-route-send);
-    const int boost=std::min(12-compactFooterTrim/2,fxBase-reserve);
+    // Only the active compact footer changes the split. Once the full
+    // nameplate has returned, use the shipped WebView's 12px fader boost
+    // so the WIRE, PAN, switches and fader share the compositor coordinates.
+    const int boost=std::min(12-activeFooterTrim/2,fxBase-reserve);
     const int fx=s.effects?fxBase-boost:23;
     const int fader=s.effects?std::max(130,half-pan-keys-footer+boost)
         :std::max(130,total-identity-route-fx-send-pan-keys-footer);

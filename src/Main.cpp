@@ -33,6 +33,7 @@
 #include "ArSonWindowPlacement.h"
 #include "MixerZoomPolicy.h"
 #include "NativeOwnedFloatingWindow.h"
+#include "NativeFxFaceplateWindow.h"
 #include "VstOrbitController.h"
 #include "VstOrbitState.h"
 #include "../engine/core/OrbitDistanceMapping.h"
@@ -412,15 +413,22 @@ public:
 };
 #endif
 
-class PluginEditorWindow final : public juce::DocumentWindow
+class PluginEditorWindow final : public armix::ui::NativeFxFaceplateWindow
 {
 public:
     PluginEditorWindow (const juce::String& title, armix::ui::HostedAudioEditor editorOwner,
                         juce::Component& mixer,bool svgFaceSizing=false)
-        : DocumentWindow (title, juce::Colour (0xff14212a), allButtons),
+        : NativeFxFaceplateWindow (title, juce::Colour (0xff14212a), allButtons),
           mixer_ (mixer), ownedEditor_(std::move(editorOwner))
     {
         auto* editor=ownedEditor_.get();
+        // OPTIC V2.4 is the only faceplate that also owns the outer frame.
+#if defined(ARMIX_NATIVE_OPTIC_CANDIDATE)
+        const bool opticFaceplate=dynamic_cast<armix::builtin_fx::OpticV22Editor*>(editor)!=nullptr;
+#else
+        constexpr bool opticFaceplate=false;
+#endif
+        setContentOwnsChrome(opticFaceplate);
         // Editors with their own shared faceplate Close get no second caption.
         const bool editorHasClose=dynamic_cast<armix::builtin_fx::VocalReverbEditor*>(editor)!=nullptr||
             dynamic_cast<armix::builtin_fx::GraphicEq31Editor*>(editor)!=nullptr
@@ -450,7 +458,7 @@ public:
             ||dynamic_cast<armix::builtin_fx::NativeTitaniumEqEditor*>(editor)!=nullptr
 #endif
 #if defined(ARMIX_NATIVE_OPTIC_CANDIDATE)
-            ||dynamic_cast<armix::builtin_fx::OpticV22Editor*>(editor)!=nullptr
+            ||opticFaceplate
 #endif
 #if defined(ARMIX_NATIVE_MULTIBAND_CANDIDATE)
             ||dynamic_cast<armix::builtin_fx::MultibandV41Editor*>(editor)!=nullptr

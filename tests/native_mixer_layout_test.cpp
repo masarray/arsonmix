@@ -43,9 +43,16 @@ int main(){
     const auto frame06=solveLayout(924,{true,true,false});
     check(frame06.heights==std::array<float,8>{25,108,296,27,37,40,359,32},"Figma 06 924px body");
     check(frame06.extent()==924&&frame06.top(Row::footer)==892,"Frame 06 fader and nameplate boundary");
-    const auto releaseBody=solveLayout(936,{true,true,true});
-    check(releaseBody.extent()==936&&releaseBody.top(Row::footer)==892&&
-          releaseBody.height(Row::footer)==44,"Beta.2 1032px content keeps full-height nameplate");
+    // Measured from the assembled Beta.2 renderer at 1920 and 628px wide
+    // with the same 1032px height, WIRE open, for both FX RACK and GAIN.
+    for(auto view:{ProcessingView::effects,ProcessingView::gain}){
+        const auto body=solveLayout(936,{true,true,true,view});
+        check(body.heights==std::array<float,8>{25,108,211,112,37,40,359,44},
+              "Beta.2 1032px rail balance and full nameplate");
+        check(body.extent()==936&&body.top(Row::wire)==344&&body.top(Row::pan)==456&&
+              body.top(Row::keys)==493&&body.top(Row::fader)==533&&body.top(Row::footer)==892,
+              "Beta.2 aligned WIRE, PAN, MUTE/SOLO/PFL, fader and footer");
+    }
     const auto glass=levelFaderColumns(171);
     check(glass.meterX==5&&glass.meterWidth==70&&glass.faderX==88&&glass.faderWidth==32&&
           glass.labelX==125&&glass.labelWidth==26,"Frame 06 measured meter / pocket / ruler");

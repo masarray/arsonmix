@@ -18,7 +18,19 @@ for a in M["assets"]:
         assert png[:8] == b"\x89PNG\r\n\x1a\n" and len(png) == a["bytes"], a["name"]
         assert blob(png) == a["pngBlob"], a["name"]
         assert struct.unpack(">II", png[16:24]) == (a["width"], a["height"]), a["name"]
+# V2.4 replaces only the chrome composition, not the original asset inventory.
+chrome = M["precisionChrome"]
+svg = (D / "source" / chrome["file"]).read_bytes()
+assert blob(svg) == chrome["svgBlob"]
+chassis = ET.fromstring(svg)
+assert (chassis.attrib["width"], chassis.attrib["height"]) == ("900", "590")
+assert not any(n.tag.endswith("filter") for n in chassis.iter()), "No external blur"
+assert b'M900 0H0V590H900V0Z' in svg, "Full-bleed base"
 root = D.parents[2]
+editor = (root / "engine/builtin_fx/optic/OpticV22Editor.h").read_text()
+assert "close_.setBounds(864,27,24,24)" in editor
+assert 'close_.setComponentID("optic.close")' in editor
+assert "put(g,shell,3,3)" not in (root / "engine/builtin_fx/optic/OpticV22Art.h").read_text()
 registry = (root / "src/NativeBuiltInFx.h").read_text()
 processor = (root / "engine/builtin_fx/OpticProcessor.h").read_text()
 assert 'OpticProcessor::catalogIdentity,"Voice Changer","Utility",true' in registry

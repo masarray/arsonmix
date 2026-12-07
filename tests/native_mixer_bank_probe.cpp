@@ -257,6 +257,12 @@ static void probeFullMixerVisual(const juce::var& full,const char* outputDir){
     auto writeHostFrame=[&](ProcessingView view,const char* name,int width=1920){
         host.setSize(width,1032);
         surfaceBank->setFold({true,true,true,view},false);
+        NativeWireLayer* wireLayer=nullptr;
+        for(auto* child:surfaceBank->getChildren())
+            if(auto* item=dynamic_cast<NativeWireLayer*>(child)){wireLayer=item;break;}
+        check(wireLayer&&wireLayer->visibleCount()==1&&
+              wireLayer->visualFor(9223372036854775808ull).has_value(),
+              "inspected channel displays the accepted cable without arming an output");
         int racks=0;
         for(auto* child:surfaceBank->getChildren())
             if(auto* strip=dynamic_cast<NativeMixerStrip*>(child))
