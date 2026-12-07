@@ -95,3 +95,12 @@ target_sources(ARMixNativeEnhancerEditorTest PRIVATE "${REPO}/tests/native_enhan
 target_compile_definitions(ARMixNativeEnhancerEditorTest PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 ARMIX_NATIVE_ENHANCER_EDITOR=1)
 target_link_libraries(ARMixNativeEnhancerEditorTest PRIVATE NativeEnhancerAssets NativeMixerArtwork juce::juce_audio_processors juce::juce_recommended_config_flags)
 add_test(NAME NativeEnhancerEditor COMMAND ARMixNativeEnhancerEditorTest "${CMAKE_CURRENT_BINARY_DIR}/enhancer-native.png")
+
+include("${REPO}/cmake/NativeLimiterArtwork.cmake")
+armix_enable_native_limiter_editor("${REPO}")
+juce_add_console_app(ARMixNativeLimiterEditorTest PRODUCT_NAME "Native Limiter Editor")
+target_compile_features(ARMixNativeLimiterEditorTest PRIVATE cxx_std_20)
+target_sources(ARMixNativeLimiterEditorTest PRIVATE "${REPO}/tests/native_limiter_editor_test.cpp")
+target_compile_definitions(ARMixNativeLimiterEditorTest PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 ARMIX_NATIVE_LIMITER_EDITOR=1)
+target_link_libraries(ARMixNativeLimiterEditorTest PRIVATE NativeLimiterAssets NativeMixerArtwork juce::juce_audio_processors juce::juce_recommended_config_flags)
+add_test(NAME NativeLimiterEditor COMMAND ARMixNativeLimiterEditorTest "${CMAKE_CURRENT_BINARY_DIR}/limiter-native.png")

@@ -55,9 +55,15 @@ public:
     void setCurrentProgram(int) override{}
     const juce::String getProgramName(int) override{return "Current";}
     void changeProgramName(int,const juce::String&) override{}
-    // The mixer owns ONE approved WebGUI. No second JUCE editor path.
+    // Only the browser-free profile enables the JUCE presenter. The public
+    // WebView profile continues to use the existing accepted editor.
+#if defined(ARMIX_NATIVE_LIMITER_EDITOR)
+    bool hasEditor() const override{return true;}
+    juce::AudioProcessorEditor* createEditor() override;
+#else
     bool hasEditor() const override{return false;}
     juce::AudioProcessorEditor* createEditor() override{return nullptr;}
+#endif
     bool isBusesLayoutSupported(const BusesLayout& b) const override{
         return b.getMainInputChannelSet()==juce::AudioChannelSet::stereo()&&
                b.getMainOutputChannelSet()==juce::AudioChannelSet::stereo();
@@ -312,3 +318,7 @@ private:
     static_assert(std::atomic<double>::is_always_lock_free&&std::atomic<std::uint64_t>::is_always_lock_free&&std::atomic<bool>::is_always_lock_free);
 };
 } // namespace armix::builtin_fx
+
+#if defined(ARMIX_NATIVE_LIMITER_EDITOR)
+#include "LimiterNativeEditor.h"
+#endif

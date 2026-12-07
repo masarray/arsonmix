@@ -1,0 +1,473 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#pragma once
+#include "LimiterProcessor.h"
+#include "../../src/ArSonFloatingCloseButton.h"
+#include "../../src/NativeBuiltInFxBypassOverlay.h"
+#include "../../src/native_mixer/NativeSvgMenu.h"
+#include <NativeLimiterArtwork.h>
+#include <functional>
+
+namespace armix::builtin_fx {
+// Browser-free presentation of the same LimiterProcessor. It neither owns a
+// second DSP nor drains the settings mailbox at audio rate. The processor's
+// CONTROL timer settles its own commands even after the window is closed.
+class LimiterNativeEditor final : public juce::AudioProcessorEditor,private juce::Timer {
+    using P=LimiterProcessor;
+    using Bypass=armix::ui::BuiltInFxBypass;
+public:
+    struct UserPreset {juce::String id,name;};
+    struct Host {
+        std::function<bool()> retained,canEdit;
+        std::function<Bypass()> bypass;
+        std::function<void()> toggle;
+        juce::String channel;
+        std::shared_ptr<P::Analysis> analysis;
+        std::function<std::vector<UserPreset>()> list;
+        std::function<bool(const juce::String&)> save;
+        std::function<std::optional<P::Settings>(const juce::String&)> load;
+    };
+    explicit LimiterNativeEditor(P& p):AudioProcessorEditor(p),processor(p){
+        setOpaque(true);setResizable(true,false);setResizeLimits(590,413,1000,670);
+        for(unsigned i=0;i<dials.size();++i){
+            auto& d=dials[i];d.setComponentID(ids[i]);d.setTitle(names[i]);d.setName(names[i]);
+            d.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
+            d.setRotaryParameters(float(juce::MathConstants<double>::pi*1.25),float(juce::MathConstants<double>::pi*2.75),true);
+            d.setLookAndFeel(&look);d.setTextBoxStyle(juce::Slider::TextBoxBelow,false,64,21);
+            d.setRange(lo[i],hi[i],i==3?1.:.1);d.setNumDecimalPlacesToDisplay(i==3?0:1);
+            d.setTextValueSuffix(i==0?" dB":i==3?" ms":" dBFS");d.setWantsKeyboardFocus(true);
+            d.onValueChange=[this,i]{edit(i,dials[i].getValue());};addAndMakeVisible(d);
+        }
+        for(auto* b:{&preset,&natural,&punch,&smooth,&automatic,&delivery,&lock,&pin,&reset,&advanced,&power,&savePreset,&cancelPreset,&saveAs,&morePresets}){
+            b->setLookAndFeel(&look);b->setWantsKeyboardFocus(true);addAndMakeVisible(*b);
+        }
+        for(auto* b:{&natural,&punch,&smooth,&automatic,&lock,&pin,&advanced,&power})b->setToggleable(true);
+        automatic.setComponentID("limiter.auto");lock.setComponentID("limiter.output-lock");pin.setComponentID("limiter.analysis.pin");
+        reset.setComponentID("limiter.analysis.reset");preset.setComponentID("limiter.preset");delivery.setComponentID("limiter.delivery");
+        power.setComponentID("limiter.power");advanced.setComponentID("limiter.advanced");
+        natural.onClick=[this]{style(0);};punch.onClick=[this]{style(1);};smooth.onClick=[this]{style(2);};
+        preset.onClick=[this]{menu(preset,true);};delivery.onClick=[this]{menu(delivery,false);};
+        saveAs.setTitle("Save accepted Limiter settings as preset");saveAs.onClick=[this]{if(available())showPresetSave(true);};
+        morePresets.setTitle("More Limiter preset actions");morePresets.onClick=[this]{menu(morePresets,true);};
+        automatic.onClick=[this]{auto v=processor.desired().settings;v.autoRelease=!v.autoRelease;submit(v,false);};
+        lock.onClick=[this]{auto d=processor.delivery();d.outputLock=!d.outputLock;setDelivery(d);};
+        pin.onClick=[this]{if(available()){if(!processor.pinAnalysis(!processor.pinned()))message="Analysis unavailable";sync();}};
+        reset.onClick=[this]{if(available()){(void)processor.resetAnalysis();processor.beginMeterHistory();clearHistory();sync();}};
+        advanced.onClick=[this]{
+            const int base=getHeight()-(expanded?advancedHeight:0);expanded=!expanded;
+            advanced.setToggleState(expanded,juce::dontSendNotification);
+            setSize(getWidth(),base+(expanded?advancedHeight:0));sync();resized();repaint();
+        };
+        power.onClick=[this]{if(available()&&host.toggle)host.toggle();};
+        customLufs.setComponentID("limiter.target-lufs");customTp.setComponentID("limiter.target-dbtp");
+        setTargetControl(customLufs,-36,-6,"Target LUFS");
+        setTargetControl(customTp,-6,0,"Target dBTP");
+        customLufs.onValueChange=[this]{if(!syncing){auto d=processor.delivery();d.customLufs=float(customLufs.getValue());setDelivery(d);}};
+        customTp.onValueChange=[this]{if(!syncing){auto d=processor.delivery();d.customDbtp=float(customTp.getValue());setDelivery(d);}};
+        close.onClick=[this]{if(auto* w=findParentComponentOfClass<juce::DocumentWindow>())w->closeButtonPressed();};
+        addAndMakeVisible(close);
+        presetName.setComponentID("limiter.preset-name");presetName.setTitle("Limiter preset name");
+        presetName.setColour(juce::TextEditor::backgroundColourId,juce::Colour(0xff12262f));
+        presetName.setColour(juce::TextEditor::textColourId,juce::Colour(0xffd7efea));
+        presetName.setInputRestrictions(60);addChildComponent(presetName);
+        savePreset.onClick=[this]{commitPresetName();};cancelPreset.onClick=[this]{showPresetSave(false);};
+        presetName.onReturnKey=[this]{commitPresetName();};presetName.onEscapeKey=[this]{showPresetSave(false);};
+        showPresetSave(false);setSize(780,470);sync();
+    }
+    ~LimiterNativeEditor()override{
+        setHostVisible(false);
+        for(auto& d:dials)d.setLookAndFeel(nullptr);
+        for(auto* d:{&customLufs,&customTp})d->setLookAndFeel(nullptr);
+        for(auto* b:{&preset,&natural,&punch,&smooth,&automatic,&delivery,&lock,&pin,&reset,&advanced,&power,&savePreset,&cancelPreset,&saveAs,&morePresets})
+            b->setLookAndFeel(nullptr);
+    }
+    void bindHost(Host h){host=std::move(h);refreshHostState();}
+    void refreshHostState(){sync();}
+    void setHostVisible(bool showing){
+        if(showing==active)return;
+        active=showing;
+        if(active){
+            clearHistory();
+            if(retained()){processor.bindAnalysis(host.analysis);processor.openAnalysis();processor.beginMeterHistory();}
+            sync();startTimerHz(25);
+        }else{stopTimer();processor.endMeterHistory();processor.closeAnalysis();}
+    }
+    bool choosePreset(unsigned i){
+        if(!available()||processor.pending())return false;
+        return didSubmit(processor.selectPreset(i));
+    }
+    bool chooseTarget(int i){auto d=processor.delivery();d.profile=i;return setDelivery(d);}
+    bool chooseUserPreset(const juce::String& id){
+        if(!available()||processor.pending()||!host.load)return false;
+        auto values=host.load(id);
+        if(!values)return false;
+        if(processor.delivery().outputLock){
+            const auto accepted=processor.accepted().settings;
+            values->gainDb=accepted.gainDb;values->ceilingDb=accepted.ceilingDb;
+        }
+        return didSubmit(processor.submit({*values,-1},false));
+    }
+    void paint(juce::Graphics& g)override{
+        auto b=getLocalBounds();
+        g.fillAll(juce::Colour(0xff141a1d));
+        g.drawImage(art().metal,b.toFloat(),juce::RectanglePlacement::stretchToFit);
+        g.setGradientFill(juce::ColourGradient(juce::Colour(0xe8080c0f),b.getTopLeft().toFloat(),
+            juce::Colour(0xe60a1013),b.getBottomRight().toFloat(),false));g.fillRect(b);
+        g.setColour(juce::Colour(0xff57646b));g.drawRoundedRectangle(b.toFloat().reduced(.5f),4.f,1);
+        auto header=b.removeFromTop(top);
+        label(g,"LIMITER",header.withTrimmedLeft(11).withWidth(78),15.f,0xffdcebe8,juce::Justification::centredLeft);
+        label(g,host.channel,header.withTrimmedLeft(100).withWidth(125),10.f,0xff9db3bb,juce::Justification::centredLeft);
+        auto panel=plotBounds(); const auto pane=panels();
+        const auto chart=panel.reduced(10,6).withTrimmedTop(20).withTrimmedBottom(32).withTrimmedRight(24);
+        lcd(g,panel);drawPlot(g,chart);
+        const std::array<int,5> marks{0,-12,-24,-48,-60};
+        for(int db:marks){
+            const int y=chart.getY()+chart.getHeight()*(-db)/60;
+            label(g,juce::String(db),{chart.getRight()+2,y-5,21,10},8.f,0xff9fb5bd,juce::Justification::centredLeft);
+        }
+        for(int sec=3;sec>=0;--sec){
+            const int x=chart.getX()+(3-sec)*(chart.getWidth()-20)/3;
+            label(g,sec?juce::String(-sec)+"s":juce::String("now"),{x,chart.getBottom()+2,24,12},
+                8.f,0xff9db1b9,juce::Justification::centredLeft);
+        }
+        const auto plotHead=panel.withTrimmedLeft(12).withHeight(23);
+        label(g,"DRIVEN",plotHead.withWidth(66),9.f,0xff7599a9);
+        label(g,"LIMITED",plotHead.withTrimmedLeft(70).withWidth(72),9.f,0xff82e1d2);
+        label(g,"GAIN REDUCTION",plotHead.withTrimmedLeft(146).withWidth(110),9.f,0xffe6aa72);
+        label(g,"MAX GR  "+reading(maxGr,maxGr>0)+" dB",panel.withTrimmedTop(panel.getHeight()-25).withTrimmedLeft(9).withWidth(127),10.f,0xffe6aa72);
+        label(g,"3 s",panel.withTrimmedTop(panel.getHeight()-25).removeFromRight(38),9.f,0xff9db1b9);
+        for(unsigned i=0;i<dials.size();++i){
+            auto r=dials[i].getBounds();
+            label(g,names[i],r.withY(r.getY()-16).withHeight(15),10.f,i==1?0xffeec197:0xffc2d7dd);
+        }
+        label(g,"AUTO RELEASE",automatic.getBounds().translated(0,-19),9.f,0xffb5cbd2);
+        auto meters=pane.right;
+        auto row=meters.removeFromBottom(52);
+        const auto cellWidth=meters.getWidth()/3;
+        meter(g,meters.removeFromLeft(cellWidth).reduced(2,0),juce::String::fromUTF8("IN \xc2\xb7 L/R"),false,presented.inputL,presented.inputR);
+        meter(g,meters.removeFromLeft(cellWidth).reduced(2,0),"GR",true,float(gr(presented)),0);
+        meter(g,meters.reduced(2,0),juce::String::fromUTF8("OUT \xc2\xb7 L/R"),false,presented.outputL,presented.outputR);
+        const auto w=row.getWidth()/3;
+        metric(g,row.removeFromLeft(w),"S LUFS",analysis.shortTerm,analysis.shortTermValid);
+        metric(g,row.removeFromLeft(w),"I LUFS",analysis.integrated,analysis.integratedValid);
+        metric(g,row,"TP dBTP",analysis.windowPeak,analysis.windowPeakValid);
+        const auto status=juce::String(processor.getLatencySamples())+" SAMPLES   "+
+            (message.isNotEmpty()?message:processor.timedOut()?"Waiting for audio":processor.pending()?"Applying...":"");
+        label(g,status,pane.status.withTrimmedLeft(182),10.f,0xffa4bcc4,juce::Justification::centredLeft);
+        if(expanded){
+            auto option=pane.options;
+            const auto dst=processor.target();
+            label(g,"DELIVERY TARGET / ADVISORY",option.withHeight(18).withWidth(173),9.f,0xffb4cbd1);
+            label(g,reading(dst.lufs,true)+" LUFS   "+reading(dst.dbtp,true)+" dBTP",
+                  option.withTrimmedTop(20).withTrimmedLeft(177).withWidth(154).withHeight(23),10.f,0xffa7d9d3);
+            const char* states[]{"Analysis unavailable","Warming","Measuring","Analysis stale","Analysis gap"};
+            label(g,states[static_cast<unsigned>(analysis.state)],option.withTrimmedTop(47).withTrimmedLeft(345).withHeight(23),9.f,0xffb6c8cd);
+            auto cards=option.withTrimmedTop(option.getHeight()-41).withTrimmedRight(3);
+            const int cw=cards.getWidth()/3;
+            metric(g,cards.removeFromLeft(cw),"M LUFS",analysis.momentary,analysis.momentaryValid);
+            metric(g,cards.removeFromLeft(cw),"LRA LU",analysis.lra,analysis.lraValid);
+            metric(g,cards,"MAX TP",analysis.truePeak,analysis.truePeakValid);
+        }
+    }
+    void paintOverChildren(juce::Graphics& g)override{armix::ui::paintBuiltInFxBypass(g,getLocalBounds(),top,bypass);}
+    void resized()override{
+        auto head=getLocalBounds().removeFromTop(top).reduced(9,5);
+        close.setBounds(head.removeFromRight(25).withSizeKeepingCentre(24,24));
+        head.removeFromRight(5);power.setBounds(head.removeFromRight(25).withSizeKeepingCentre(24,24));
+        auto styles=head.removeFromRight(181).withSizeKeepingCentre(181,24);
+        natural.setBounds(styles.removeFromLeft(60));punch.setBounds(styles.removeFromLeft(60));smooth.setBounds(styles);
+        const auto prelude=std::clamp(getWidth()/6,112,133);
+        auto presets=head.withTrimmedLeft(prelude-9).withSizeKeepingCentre(std::max(0,head.getWidth()-prelude+9),24);
+        preset.setBounds(presets.removeFromLeft(std::min(144,std::max(95,presets.getWidth()-109))).withTrimmedRight(3));
+        saveAs.setBounds(presets.removeFromLeft(77).withTrimmedRight(4));
+        morePresets.setBounds(presets.removeFromLeft(28));
+        auto save=getLocalBounds().withTrimmedTop(top+18).removeFromTop(30).withSizeKeepingCentre(std::min(385,getWidth()-30),29);
+        cancelPreset.setBounds(save.removeFromRight(67));savePreset.setBounds(save.removeFromRight(60));
+        presetName.setBounds(save.reduced(1));
+        reset.setBounds(plotBounds().withTrimmedTop(plotBounds().getHeight()-24).withTrimmedLeft(127).withWidth(55).withHeight(20));
+        auto pane=panels();
+        auto deck=pane.left.withTrimmedTop(16).withTrimmedBottom(2).removeFromBottom(deckHeight-18);
+        const int column=deck.getWidth()/5;
+        for(auto& d:dials){auto a=deck.removeFromLeft(column);const int kw=std::min(78,a.getWidth()-2);
+            d.setBounds(a.withSizeKeepingCentre(kw,std::min(102,a.getHeight())));}
+        automatic.setBounds(deck.withSizeKeepingCentre(std::min(88,deck.getWidth()-2),27));
+        advanced.setBounds(pane.status.withWidth(172).reduced(2,1));
+        auto option=pane.options;
+        delivery.setBounds(option.withTrimmedTop(20).withWidth(170).withHeight(23));
+        customLufs.setBounds(option.withTrimmedTop(20).withTrimmedLeft(332).withWidth(72).withHeight(23));
+        customTp.setBounds(option.withTrimmedTop(20).withTrimmedLeft(412).withWidth(72).withHeight(23));
+        lock.setBounds(option.withTrimmedTop(48).withWidth(226).withHeight(23));
+        pin.setBounds(option.withTrimmedTop(48).withTrimmedLeft(233).withWidth(109).withHeight(23));
+    }
+private:
+    static constexpr int top=39,deckHeight=136,advancedHeight=128;
+    static constexpr double historySeconds=3.;
+    inline static constexpr std::array<const char*,4> ids{"limiter.gain","limiter.threshold","limiter.ceiling","limiter.release"};
+    inline static constexpr std::array<const char*,4> names{"GAIN","THRESHOLD","CEILING","RELEASE"};
+    inline static constexpr std::array<double,4> lo{-12,-19,-24,20},hi{18,11,0,1000};
+    struct Art{juce::Image metal,cap;};
+    static const Art& art(){
+        using namespace NativeLimiterArtworkBinary;
+        static const Art a{juce::ImageFileFormat::loadFrom(limiter_metal_jpg,limiter_metal_jpgSize),
+            juce::ImageFileFormat::loadFrom(limiter_cap_png,limiter_cap_pngSize)};return a;
+    }
+    struct Areas{juce::Rectangle<int> left,right,status,options;};
+    Areas panels()const{
+        auto b=getLocalBounds().reduced(9,0).withTrimmedTop(top+7).withTrimmedBottom(5);
+        auto options=expanded?b.removeFromBottom(advancedHeight):juce::Rectangle<int>{};
+        const auto status=b.removeFromBottom(24);b.removeFromBottom(5);
+        auto right=b.removeFromRight(std::clamp(getWidth()*3/10,164,234));b.removeFromRight(7);return {b,right,status,options};
+    }
+    juce::Rectangle<int> plotBounds()const{return panels().left.withTrimmedBottom(deckHeight);}
+    static void label(juce::Graphics& g,juce::String text,juce::Rectangle<int> b,float size,juce::uint32 colour,
+                      juce::Justification align=juce::Justification::centred){
+        g.setColour(juce::Colour(colour));g.setFont(juce::FontOptions(size,juce::Font::bold));
+        g.drawFittedText(text,b,align,1,.7f);
+    }
+    static void lcd(juce::Graphics& g,juce::Rectangle<int> b){
+        g.setColour(juce::Colour(0xff050b0f));g.fillRoundedRectangle(b.toFloat(),4);
+        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff13242c),b.getTopLeft().toFloat(),
+            juce::Colour(0xff0a151b),b.getBottomRight().toFloat(),false));g.fillRoundedRectangle(b.toFloat().reduced(2),2);
+    }
+    struct Look final:juce::LookAndFeel_V4 {
+        Look(){setColour(juce::Slider::textBoxBackgroundColourId,juce::Colour(0xff0a1318));
+            setColour(juce::Slider::textBoxOutlineColourId,juce::Colour(0xff24343c));
+            setColour(juce::Slider::textBoxTextColourId,juce::Colour(0xffd7efea));}
+        juce::Label* createSliderTextBox(juce::Slider& d)override{
+            auto* l=juce::LookAndFeel_V4::createSliderTextBox(d);
+            l->setFont(juce::FontOptions(juce::Font::getDefaultMonospacedFontName(),13.f,juce::Font::plain));return l;
+        }
+        void drawButtonBackground(juce::Graphics& g,juce::Button& b,const juce::Colour&,bool over,bool down)override{
+            auto r=b.getLocalBounds().toFloat().reduced(1);
+            g.setGradientFill(juce::ColourGradient(juce::Colour(down?0xff102127:over?0xff314a51:b.getToggleState()?0xff254b4b:0xff202d33),r.getTopLeft(),
+                juce::Colour(0xff0c151a),r.getBottomLeft(),false));g.fillRoundedRectangle(r,3);
+            g.setColour(juce::Colour(b.hasKeyboardFocus(false)?0xff9bded7:0xff486069));g.drawRoundedRectangle(r,3,1);
+        }
+        void drawButtonText(juce::Graphics& g,juce::TextButton& b,bool,bool)override{
+            label(g,b.getButtonText(),b.getLocalBounds().reduced(3,1),10.f,
+                !b.isEnabled()?0xff7d8b8e:b.getToggleState()?0xff9de8d9:0xffc7d9db);
+        }
+        void drawRotarySlider(juce::Graphics& g,int x,int y,int w,int h,float n,float a,float z,juce::Slider& s)override{
+            const float dd=float(std::min(w,h));auto b=juce::Rectangle<float>(float(x),float(y),float(w),float(h)).withSizeKeepingCentre(dd,dd).reduced(3);
+            const float r=b.getWidth()*.5f;const auto c=b.getCentre();
+            if(r<8.f)return;
+            const bool amber=s.getComponentID()=="limiter.threshold";
+            const auto glow=juce::Colour(amber?0xffedb27c:0xff86e3d2).withMultipliedAlpha(s.isEnabled()?1.f:.44f);
+            auto arc=[&](float end,float width,juce::Colour i){
+                juce::Path p;p.addCentredArc(c.x,c.y,r-1,r-1,0,a,end,true);g.setColour(i);
+                g.strokePath(p,juce::PathStrokeType(width,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
+            };
+            g.setColour(juce::Colour(0xff101719));g.fillEllipse(b.translated(0,2));
+            arc(z,4.f,juce::Colour(0xff253339));
+            const auto angle=a+(z-a)*n;
+            if(n>.001f){arc(angle,6.f,glow.withMultipliedAlpha(.19f));arc(angle,2.9f,glow);}
+            const auto cap=b.reduced(r*.25f);g.drawImage(art().cap,cap,juce::RectanglePlacement::stretchToFit);
+            g.setColour(juce::Colour(0xffd1edec));
+            g.drawLine(juce::Line<float>(c.getPointOnCircumference(r*.42f,angle),c.getPointOnCircumference(r*.67f,angle)),2.f);
+            if(s.hasKeyboardFocus(false)){g.setColour(glow.withMultipliedAlpha(.6f));g.drawEllipse(b,1.f);}
+        }
+    } look;
+    struct Dial final:juce::Slider{
+        bool automatic=false;
+        juce::String getTextFromValue(double value)override{
+            return automatic?juce::String("AUTO"):juce::Slider::getTextFromValue(value);
+        }
+    };
+    P& processor;Host host;
+    std::array<Dial,4> dials;
+    juce::Slider customLufs,customTp;
+    juce::TextButton preset{"Preset"},natural{"Natural"},punch{"Punch"},smooth{"Smooth"},automatic{"Auto"},
+        delivery{"Balanced"},lock{"Lock gain & ceiling on preset recall"},pin{"Pin analysis"},reset{"Reset"},
+        advanced{"Metering & options"},power{juce::String::fromUTF8("\xe2\x8f\xbb")},
+        savePreset{"Save"},cancelPreset{"Cancel"},saveAs{"+ Save As"},
+        morePresets{juce::String::fromUTF8("\xe2\x80\xa6")};
+    juce::TextEditor presetName;
+    armix::ui::FloatingCloseButton close{"Close Limiter"};
+    Bypass bypass=Bypass::none;
+    std::array<P::Meter,256> history{};
+    std::size_t write=0,count=0;
+    double maxGr=0.;
+    P::Meter presented;
+    P::Analysis::Reading analysis;
+    juce::String message;
+    bool syncing=false,active=false,expanded=false;
+    int idleFrames=0;
+    bool retained()const{return host.retained&&host.retained();}
+    bool available()const{return retained()&&host.canEdit&&host.canEdit()&&processor.isReady();}
+    static double gr(const P::Meter& m){return -20.*std::log10(std::clamp(double(m.minimumGain),.0000001,1.));}
+    static double peak(double p){return p>0.?20.*std::log10(p):-60.;}
+    static juce::String reading(double v,bool ok){return ok&&std::isfinite(v)?juce::String(v,1):juce::String::fromUTF8("\xe2\x80\x94");}
+    static void metric(juce::Graphics& g,juce::Rectangle<int> b,const char* title,double v,bool ok){
+        lcd(g,b.reduced(1));label(g,title,b.withHeight(18),9.f,0xffa5bcc4);
+        label(g,reading(v,ok),b.withTrimmedTop(16),15.f,0xffa6e1d8);
+    }
+    void setTargetControl(juce::Slider& d,double mn,double mx,const char* title){
+        d.setTitle(title);d.setName(title);d.setLookAndFeel(&look);
+        d.setSliderStyle(juce::Slider::LinearHorizontal);d.setTextBoxStyle(juce::Slider::TextBoxRight,false,61,20);
+        d.setRange(mn,mx,.1);d.setWantsKeyboardFocus(true);addAndMakeVisible(d);
+    }
+    bool setDelivery(P::Delivery d){
+        if(!available()||processor.pending()||!processor.setDelivery(d)){sync();return false;}
+        message.clear();sync();repaint();return true;
+    }
+    void showPresetSave(bool visible){
+        presetName.setVisible(visible);savePreset.setVisible(visible);cancelPreset.setVisible(visible);
+        if(visible){
+            presetName.setText("",false);presetName.setTextToShowWhenEmpty("Preset name",juce::Colour(0xff87969b));
+            presetName.toFront(false);savePreset.toFront(false);cancelPreset.toFront(false);presetName.grabKeyboardFocus();
+        }
+    }
+    void commitPresetName(){
+        const auto name=presetName.getText().trim();
+        if(name.isEmpty())return;
+        if(available()&&!processor.pending()&&host.save&&host.save(name)){
+            message="Preset saved";showPresetSave(false);
+        }else message="Preset not saved";
+        repaint(panels().status);
+    }
+    void menu(juce::Button& target,bool forPreset){
+        auto m=armix::native_mixer::makeMixerSvgMenu();std::vector<UserPreset> users;
+        if(forPreset){
+            unsigned i=0;for(const auto& p:limiter::presets){m.addItem(int(i+1),p.name,true,int(i)==processor.accepted().preset);++i;}
+            if(host.list)users=host.list();
+            if(!users.empty()){m.addSeparator();m.addSectionHeader("My presets");}
+            for(std::size_t n=0;n<users.size();++n)m.addItem(1000+int(n),users[n].name);
+            if(host.save){m.addSeparator();m.addItem(900,"Save accepted settings as preset...");}
+        }else{
+            unsigned i=0;for(const auto& p:P::targets){m.addItem(int(i+1),p.name,true,int(i)==processor.delivery().profile);++i;}
+        }
+        m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&target),
+            [safe=juce::Component::SafePointer<LimiterNativeEditor>(this),forPreset,users=std::move(users)](int i){
+                if(!safe||!safe->isShowing()||i<=0)return;
+                if(!forPreset){safe->chooseTarget(i-1);return;}
+                if(i==900){if(safe->available())safe->showPresetSave(true);return;}
+                if(i>=1000){const auto j=std::size_t(i-1000);if(j<users.size())safe->chooseUserPreset(users[j].id);return;}
+                safe->choosePreset(unsigned(i-1));
+            });
+    }
+    bool didSubmit(P::Submit s){
+        const bool ok=s!=P::Submit::busy&&s!=P::Submit::rejected;
+        message=ok?juce::String{}:juce::String("Edit not accepted");sync();repaint(panels().status);return ok;
+    }
+    void submit(P::Settings s,bool continuous){
+        if(!available()){sync();return;}
+        (void)didSubmit(processor.submit({s,-1},continuous));
+    }
+    void style(int i){auto s=processor.desired().settings;s.style=static_cast<limiter::Style>(i);submit(s,false);}
+    void edit(unsigned i,double value){
+        if(syncing)return;
+        auto s=processor.desired().settings;
+        switch(i){
+            case 0:s.gainDb=float(value);break;
+            case 1:s.gainDb=std::clamp(s.ceilingDb-float(value),-12.f,18.f);break;
+            case 2:s.ceilingDb=float(value);break;
+            default:if(s.autoRelease){sync();return;}s.releaseMs=float(value);break;
+        }
+        submit(s,true);
+    }
+    void sync(){
+        juce::ScopedValueSetter<bool> g(syncing,true);
+        const auto s=processor.desired().settings;
+        const auto a=processor.accepted();const auto d=processor.delivery();
+        const bool editable=available(),discrete=editable&&!processor.pending();
+        auto& threshold=dials[1];const auto min=double(s.ceilingDb)-18.,max=double(s.ceilingDb)+12.;
+        if(std::abs(threshold.getMinimum()-min)>.002)threshold.setRange(min,max,.1);
+        const std::array<double,4> values{s.gainDb,s.ceilingDb-s.gainDb,s.ceilingDb,s.releaseMs};
+        const auto def=limiter::presets.front().settings;
+        for(unsigned i=0;i<4;++i){
+            auto& dial=dials[i];dial.setEnabled(editable&&(i!=3||!s.autoRelease));
+            if(!dial.isMouseButtonDown())dial.setValue(values[i],juce::dontSendNotification);
+            const double defaults[]{def.gainDb,s.ceilingDb-def.gainDb,def.ceilingDb,def.releaseMs};
+            dial.setDoubleClickReturnValue(true,defaults[i]);
+        }
+        if(dials[3].automatic!=a.settings.autoRelease){dials[3].automatic=a.settings.autoRelease;dials[3].updateText();}
+        automatic.setButtonText(a.settings.autoRelease?"ON":"OFF");
+        automatic.setToggleState(a.settings.autoRelease,juce::dontSendNotification);
+        natural.setToggleState(a.settings.style==limiter::Style::natural,juce::dontSendNotification);
+        punch.setToggleState(int(a.settings.style)==1,juce::dontSendNotification);
+        smooth.setToggleState(int(a.settings.style)==2,juce::dontSendNotification);
+        const auto name=a.preset>=0?juce::String(limiter::presets[std::size_t(a.preset)].name):juce::String("Custom");
+        if(preset.getButtonText()!=name)preset.setButtonText(name);
+        lock.setToggleState(d.outputLock,juce::dontSendNotification);pin.setToggleState(processor.pinned(),juce::dontSendNotification);
+        delivery.setButtonText(processor.target().name);
+        for(auto* b:{&delivery,&lock,&pin})b->setVisible(expanded);
+        const bool custom=expanded&&d.profile==5;
+        customLufs.setVisible(custom);customTp.setVisible(custom);customLufs.setEnabled(discrete);customTp.setEnabled(discrete);
+        if(!customLufs.isMouseButtonDown())customLufs.setValue(d.customLufs,juce::dontSendNotification);
+        if(!customTp.isMouseButtonDown())customTp.setValue(d.customDbtp,juce::dontSendNotification);
+        for(auto* b:{&preset,&natural,&punch,&smooth,&automatic,&delivery,&pin,&lock,&morePresets})b->setEnabled(discrete);
+        saveAs.setEnabled(discrete&&bool(host.save));
+        reset.setEnabled(editable);
+        const auto next=host.bypass?host.bypass():Bypass::none;
+        if(next!=bypass){bypass=next;repaint();}
+        power.setEnabled(editable&&bool(host.toggle)&&bypass!=Bypass::global&&bypass!=Bypass::rack);
+        power.setToggleState(editable&&bypass==Bypass::none,juce::dontSendNotification);
+    }
+    void clearHistory(){write=count=0;maxGr=0;presented={};repaint();}
+    void timerCallback()override{
+        if(!retained()){
+            processor.pinAnalysis(false);setHostVisible(false);sync();repaint();return;
+        }
+        P::Meter m;bool updated=false;
+        for(unsigned i=0;i<8&&processor.popMeter(m);++i){
+            if(count&&m.serial!=presented.serial)clearHistory();
+            presented=m;history[write]=m;write=(write+1)%history.size();count=std::min(count+1,history.size());
+            maxGr=std::max(maxGr,gr(m));updated=true;
+        }
+        if(updated)idleFrames=0;else if(++idleFrames==7){presented={};idleFrames=7;}
+        if(idleFrames>7)idleFrames=7;
+        (void)processor.openAnalysis();
+        analysis=processor.analysisReading();sync();
+        const auto pane=panels();repaint(pane.right);repaint(pane.status);
+        if(updated)repaint(plotBounds());
+        if(expanded)repaint(pane.options);
+    }
+    void drawPlot(juce::Graphics& g,juce::Rectangle<int> bounds){
+        if(bounds.isEmpty())return;
+        const auto b=bounds.toFloat();juce::Graphics::ScopedSaveState save(g);g.reduceClipRegion(bounds);
+        g.setColour(juce::Colour(0xff1f353e));
+        for(int i=0;i<=6;++i){const int y=int(b.getY()+b.getHeight()*float(i)/6.f);g.drawHorizontalLine(y,b.getX(),b.getRight());}
+        for(int i=0;i<=5;++i){const int x=int(b.getX()+b.getWidth()*float(i)/5.f);g.drawVerticalLine(x,b.getY(),b.getBottom());}
+        if(count<2||processor.acceptedSampleRate()<=0)return;
+        for(unsigned lane=0;lane<3;++lane){
+            juce::Path trace;bool start=true;double elapsed=0;
+            for(std::size_t k=0;k<count&&elapsed<=historySeconds;++k){
+                const auto& m=history[(write+history.size()-1-k)%history.size()];
+                const auto x=b.getRight()-float(elapsed/historySeconds)*b.getWidth();
+                const auto db=lane==0?peak(m.driven):lane==1?peak(m.output):gr(m);
+                const auto frac=lane==2?std::clamp(db/12.,0.,1.):std::clamp(-db/60.,0.,1.);
+                const auto y=b.getY()+float(frac)*b.getHeight();
+                if(start){trace.startNewSubPath(x,y);start=false;}else trace.lineTo(x,y);
+                elapsed+=double(m.frames)/processor.acceptedSampleRate();
+            }
+            g.setColour(juce::Colour(lane==0?0xff7599a9:lane==1?0xff82e1d2:0xffe6aa72));
+            g.strokePath(trace,juce::PathStrokeType(1.3f));
+        }
+    }
+    static void meter(juce::Graphics& g,juce::Rectangle<int> b,const juce::String& title,bool reduction,float left,float right){
+        lcd(g,b);label(g,title,b.withHeight(23),9.f,0xffb6c9cd);
+        const auto face=b.withTrimmedTop(25).withTrimmedBottom(27).reduced(7,0).toFloat();
+        const auto dbL=reduction?double(left):peak(left),dbR=peak(right);
+        constexpr int steps=19;
+        const float dy=face.getHeight()/steps;
+        const float bar=std::min(8.f,face.getWidth()*.17f);
+        for(int tick=0;tick<=4;++tick){
+            const auto y=face.getY()+float(tick)*face.getHeight()*.25f;
+            const int x=int(face.getX())+(reduction?14:24);
+            label(g,juce::String(tick*(reduction?6:-15)),{x,int(y)-4,21,10},8.f,0xff9eb3ba);
+        }
+        for(unsigned lane=0;lane<(reduction?1u:2u);++lane){
+            const auto level=lane?dbR:dbL;
+            for(int j=0;j<steps;++j){
+                const auto t=float(j)/float(steps-1);
+                const auto n=reduction?t*24.f:-60.f+t*60.f;
+                const bool lit=reduction?left>0.f&&level>=n:(lane?right:left)>0.f&&level>=n;
+                const auto y=reduction?face.getY()+dy*j:face.getBottom()-dy*(j+1);
+                g.setColour(juce::Colour(lit?(reduction?0xffe7ae76:j>=16?0xffdabd65:0xff62bfae):0xff20333a));
+                g.fillRect(face.getX()+float(lane)*(bar+3.f),y,bar,std::max(1.f,dy-2));
+            }
+        }
+        label(g,reading(dbL,left>0.f),b.withTrimmedTop(b.getHeight()-22),10.f,0xffb3d8d1);
+    }
+};
+inline juce::AudioProcessorEditor* LimiterProcessor::createEditor(){return new LimiterNativeEditor(*this);}
+} // namespace armix::builtin_fx

@@ -419,6 +419,9 @@ public:
             ||dynamic_cast<armix::builtin_fx::de_ezzer::NativeEditor*>(editor)!=nullptr
             ||dynamic_cast<armix::builtin_fx::AutoDuckerNativeEditor*>(editor)!=nullptr
 #endif
+#if defined(ARMIX_NATIVE_LIMITER_EDITOR)
+            ||dynamic_cast<armix::builtin_fx::LimiterNativeEditor*>(editor)!=nullptr
+#endif
 #if defined(ARMIX_NATIVE_ENHANCER_EDITOR)
             ||dynamic_cast<armix::builtin_fx::EnhancerNativeEditor*>(editor)!=nullptr
 #endif
@@ -525,6 +528,10 @@ public:
             dez->setHostVisible(isShowing());
         if(auto* ducker=dynamic_cast<armix::builtin_fx::AutoDuckerNativeEditor*>(ownedEditor_.get()))
             ducker->setHostVisible(isShowing());
+#endif
+#if defined(ARMIX_NATIVE_LIMITER_EDITOR)
+        if(auto* lim=dynamic_cast<armix::builtin_fx::LimiterNativeEditor*>(ownedEditor_.get()))
+            lim->setHostVisible(isShowing());
 #endif
 #if defined(ARMIX_NATIVE_ENHANCER_EDITOR)
         if(auto* enh=dynamic_cast<armix::builtin_fx::EnhancerNativeEditor*>(ownedEditor_.get()))
@@ -16708,6 +16715,56 @@ private:
                                     return access()?dynamic_cast<arsonmix::harmony_v2::HarmonyV2Processor*>(held->processor.get()):nullptr;
                                 });
                             }
+#if defined(ARMIX_NATIVE_LIMITER_EDITOR)
+                            if(nativeTarget)if(auto* face=dynamic_cast<armix::builtin_fx::LimiterNativeEditor*>(editor)){
+                                using armix::ui::builtInFxBypass;
+                                const armix::mixer::ChannelId channel{nativeChannel};
+                                const auto index=std::size_t(slot);
+                                const auto power=[this,owner,channel,index,token]{
+                                    return engine_.retainedNativeFxPower(owner,channel,index,token);
+                                };
+                                const auto retained=[this,owner,retainedEpoch,power]{
+                                    return engine_.retainsRoutedFxEditor(retainedEpoch,owner)&&power().valid;
+                                };
+                                const auto access=[this]{
+                                    return !sessionLifecycleShuttingDown_&&!nativeShowBusy_&&!studioBackupBusy_&&
+                                        !deviceApply_.busy()&&!mixerSessionWorker_.busy()&&
+                                        !engine_.independentClockActive()&&!engine_.isGraphSwitchPending();
+                                };
+                                face->bindHost({retained,access,[power]{
+                                    const auto p=power();return builtInFxBypass(p.valid,p.slotBypassed,p.rackBypassed,p.globalBypassed);
+                                },[this,owner,channel,index,token,power,retained,access]{
+                                    if(!retained()||!access())return;
+                                    const auto p=power();
+                                    if(p.valid&&!p.globalBypassed&&!p.rackBypassed&&
+                                       engine_.bypassRetainedNativeFx(owner,channel,index,token,!p.slotBypassed))emitApprovedNativeSnapshot();
+                                },nativeMixerHost_?[&]{
+                                    const auto identity=nativeMixerHost_->nativeSurface().acceptedIdentity(nativeChannel);
+                                    return identity?identity->name:juce::String{};
+                                }():juce::String{},engine_.limiterInsertAnalysis(),
+                                [this,retained]{
+                                    std::vector<armix::builtin_fx::LimiterNativeEditor::UserPreset> out;
+                                    if(retained())for(const auto& item:builtinFxUserPresets_.enumerate(armix::builtin_fx::LimiterProcessor::catalogIdentity))
+                                        out.push_back({item.id,item.name});
+                                    return out;
+                                },
+                                [this,owner,retained,access](const juce::String& name){
+                                    auto* p=dynamic_cast<armix::builtin_fx::LimiterProcessor*>(owner->processor.get());
+                                    if(!p||!retained()||!access()||!p->stateSnapshotQuiescent())return false;
+                                    armix::storage::BuiltInFxUserPreset entry;
+                                    entry.catalogId=armix::builtin_fx::LimiterProcessor::catalogIdentity;
+                                    entry.name=name;entry.category="My Presets";
+                                    entry.settings=LimiterWeb::settings(p->accepted().settings);
+                                    return builtinFxUserPresets_.saveNew(entry).isEmpty();
+                                },
+                                [this,retained,access](const juce::String& id)->std::optional<armix::builtin_fx::LimiterProcessor::Settings>{
+                                    armix::storage::BuiltInFxUserPreset item;
+                                    if(!retained()||!access()||builtinFxUserPresets_.read(
+                                        armix::builtin_fx::LimiterProcessor::catalogIdentity,id,item).isNotEmpty())return {};
+                                    return LimiterWeb::parse(item.settings);
+                                }});
+                            }
+#endif
 #if defined(ARMIX_NATIVE_ENHANCER_EDITOR)
                             if(nativeTarget)if(auto* face=dynamic_cast<armix::builtin_fx::EnhancerNativeEditor*>(editor))
                                 bindNativeEnhancer(*face,owner,retainedEpoch,armix::mixer::ChannelId{nativeChannel},
