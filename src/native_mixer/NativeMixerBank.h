@@ -150,9 +150,10 @@ public:
         const bool nextGain=!busy&&p.allows(c,"SET_INPUT_GAIN")&&c.inputGain.has_value();
         const bool nextWireGain=!busy&&p.allows(c,"SET_WIRE_SUM_GAIN")&&c.wireGain.has_value();
         if(channel.id!=c.id||panEnabled!=nextPan||gainEnabled!=nextGain||wireGainEnabled!=nextWireGain)drag=Drag::none;
-        const bool changed=channel.id!=c.id||channel.displayOrdinal!=c.displayOrdinal||channel.name!=c.name||channel.source!=c.source||channel.effects!=c.effects||
+        const bool chromeChanged=channel.id!=c.id||channel.displayOrdinal!=c.displayOrdinal||channel.name!=c.name||channel.source!=c.source||
             channel.pan!=c.pan||channel.inputGain!=c.inputGain||channel.wireGain!=c.wireGain||channel.role!=c.role||channel.color!=c.color||channel.icon!=c.icon||
-            channel.stereo!=c.stereo||channel.rackBypassed!=c.rackBypassed||outName!=nextOut||extName!=extLabel||monitorName!=mainMonitor||chosen!=selected;
+            channel.stereo!=c.stereo||outName!=nextOut||extName!=extLabel||monitorName!=mainMonitor||chosen!=selected;
+        const bool rackFaceChanged=channel.effects!=c.effects||channel.rackBypassed!=c.rackBypassed;
         // Show only accepted custom wire connections; ordinary direct MAIN
         // assignments stay in I/O and do not light the source OUT jack.
         const auto connected=[](const EdgeView& e){return e.enabled&&(e.primary||e.sendEnabled);};
@@ -169,13 +170,13 @@ public:
         if(channel.id!=c.id){fxFirst=0;cancelFxPointer();}
         // Telemetry is consumed directly by the fader. Do not allocate a
         // second rack/string-array copy for an unchanged meter-only frame.
-        if(changed||channel.mute!=c.mute||channel.solo!=c.solo||channel.known!=c.known||channel.db!=c.db)channel=c;
+        if(chromeChanged||rackFaceChanged||channel.mute!=c.mute||channel.solo!=c.solo||channel.known!=c.known||channel.db!=c.db)channel=c;
         outName=nextOut;extName=extLabel;monitorName=mainMonitor;chosen=selected;panEnabled=nextPan;gainEnabled=nextGain;wireGainEnabled=nextWireGain;
         const auto acceptedFormat=c.stereo?juce::String("ST"):juce::String("M");
         if(formatKey.getButtonText()!=acceptedFormat)formatKey.setButtonText(acceptedFormat);
         formatKey.setToggleState(c.stereo,juce::dontSendNotification);
         formatKey.setEnabled(!busy&&!formatBusy&&p.allows(c,"SET_PROCESSING_FORMAT"));
-        if(changed){
+        if(chromeChanged){
             routeIn.setTitle(juce::String::fromUTF8("IN · ")+c.name+juce::String::fromUTF8(" · ")+inputLabel());
             routeOut.setTitle(juce::String::fromUTF8("OUT · ")+c.name+juce::String::fromUTF8(" · ")+outName);
             const bool main=c.role=="MAIN";
@@ -208,18 +209,23 @@ public:
         const bool nextAdd=p.allows(c,"LOAD_INSERT")&&c.effects.size()<8;
         const bool nextRemove=p.allows(c,"REMOVE_INSERT")&&!busy;
         const bool access=(p.admitted||p.logicalToken.isNotEmpty())&&c.known&&c.role!="MONITOR"&&(!c.effects.empty()||nextAdd);
-        const bool availabilityChanged=fxAddAvailable!=nextAdd||fxRemoveAvailable!=nextRemove||rackAccess.isEnabled()!=access||globalBypass!=p.globalFxBypassed;
-        fxAddAvailable=nextAdd;fxRemoveAvailable=nextRemove;globalBypass=p.globalFxBypassed;rackAccess.setEnabled(access);
-        if(changed||availabilityChanged){
+        const bool nextSlotPower=!busy&&p.allows(c,"FX_SLOT_POWER");
+        const bool availabilityChanged=fxAddAvailable!=nextAdd||fxRemoveAvailable!=nextRemove||
+            fxPowerAvailable!=nextSlotPower||rackAccess.isEnabled()!=access||globalBypass!=p.globalFxBypassed;
+        fxAddAvailable=nextAdd;fxRemoveAvailable=nextRemove;fxPowerAvailable=nextSlotPower;
+        globalBypass=p.globalFxBypassed;rackAccess.setEnabled(access);
+        if(chromeChanged||rackChanged){
             rackAccess.setTitle("FX Rack for "+c.name+juce::String::fromUTF8(" \xC2\xB7 ")+juce::String(c.effects.size())+" of 8 slots");
             if(rackChanged)syncRackScroll();
         }
-        fxPowerAvailable = !busy && p.allows(c, "FX_RACK_POWER");
-        rackPower.setEnabled(fxPowerAvailable);
+        rackPower.setEnabled(!busy&&p.allows(c,"FX_RACK_POWER"));
         rackPower.setFace(fxPowerFace(globalBypass,false,c.rackBypassed));
         rackPower.setToggleState(c.rackBypassed == false, juce::dontSendNotification);
-        if(changed||availabilityChanged)repaint();
-        else if(wireFaceChanged)repaint(row(Row::wire));
+        if(chromeChanged)repaint();
+        else{
+            if(rackFaceChanged||availabilityChanged)repaint(row(Row::effects));
+            if(wireFaceChanged)repaint(row(Row::wire));
+        }
     }
     std::function<void(std::uint64_t)> onWireMenu,onOutMenu,onInMenu,onExtMenu,onVisualSelect;
     void setVisualSelected(bool next){if(chosen!=next){chosen=next;repaint();}}
@@ -2264,9 +2270,18 @@ private:
             s->onWireGesture=[this](auto id,auto phase,auto point){wireGesture(id,phase,point);};
             addAndMakeVisible(*s);strips.push_back(std::move(s));
         }
-        for(i=0;i<strips.size();++i)strips[i]->bind(projection,*visible[i],gate.pending&&gate.pending->op!="SET_PROCESSING_FORMAT"&&(projection.logicalOnly||MixerIntentGate::structural(gate.pending->op)),(visualSelection?visualSelection:selection)==visible[i]->id,sof,projection.admitted?physicalExtLabel(physicalSnapshot,visible[i]->id):juce::String("Unavailable"),
-            !rackReady()||physical.pending.has_value(),visible[i]->role=="MAIN"?mixerMainOutLabel(projection,physicalSnapshot):juce::String{},
-            visible[i]->role=="MAIN"?mixerMainMonitorLabel(projection,physicalSnapshot):juce::String{},faderPending(visible[i]->id));
+        // Keep the accepted faces stable for unrelated pending commands.
+        // send() still serializes topology/format changes and uses exact ACKs.
+        const auto& pending=gate.pending;
+        const bool geometryBusy=pending&&pending->op!="SET_PROCESSING_FORMAT"&&MixerIntentGate::structural(pending->op);
+        for(i=0;i<strips.size();++i){
+            const auto& row=*visible[i];
+            const bool formatPending=pending&&pending->op=="SET_PROCESSING_FORMAT"&&pending->channel==row.id;
+            strips[i]->bind(projection,row,geometryBusy,(visualSelection?visualSelection:selection)==row.id,sof,
+                projection.admitted?physicalExtLabel(physicalSnapshot,row.id):juce::String("Unavailable"),
+                formatPending,row.role=="MAIN"?mixerMainOutLabel(projection,physicalSnapshot):juce::String{},
+                row.role=="MAIN"?mixerMainMonitorLabel(projection,physicalSnapshot):juce::String{},faderPending(row.id));
+        }
         const bool several=bankCount(count,cap)>1;
         prev.setEnabled(several);next.setEnabled(several);
         const auto label=bankLabel(bankRange(page,count,cap));

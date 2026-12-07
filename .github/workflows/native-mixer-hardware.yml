@@ -52,7 +52,12 @@ jobs:
     needs: cutover-request
     if: ${{ needs.cutover-request.outputs.requested == 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # Cold JUCE builds reached 93% when the former 15-minute job expired.
+    # Keep the complete graphical + accepted-state gate on a cold cache.
+    timeout-minutes: 25
+    env:
+      CCACHE_COMPILERCHECK: content
+      CCACHE_MAXSIZE: 1G
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -67,9 +72,18 @@ jobs:
       - name: Install JUCE graphics build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libasound2-dev libfreetype6-dev libfontconfig1-dev libx11-dev libxcomposite-dev libxcursor-dev libxext-dev libxinerama-dev libxrandr-dev libxrender-dev libgl1-mesa-dev libglu1-mesa-dev xvfb openbox x11-utils gdb
+          sudo apt-get install -y libasound2-dev libfreetype6-dev libfontconfig1-dev libx11-dev libxcomposite-dev libxcursor-dev libxext-dev libxinerama-dev libxrandr-dev libxrender-dev libgl1-mesa-dev libglu1-mesa-dev xvfb openbox x11-utils gdb ninja-build ccache
+          echo "CCACHE_DIR=$RUNNER_TEMP/arsonmix-native-mixer-ccache" >> "$GITHUB_ENV"
+      - name: Restore scoped native mixer compiler cache
+        id: mixer-compiler-cache
+        continue-on-error: true
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/arsonmix-native-mixer-ccache
+          key: native-mixer-ccache-v1-${{ runner.os }}-${{ runner.arch }}-91ad83ae-${{ github.event.pull_request.head.sha }}
+          restore-keys: native-mixer-ccache-v1-${{ runner.os }}-${{ runner.arch }}-91ad83ae-
       - name: Configure only native hardware probe
-        run: cmake -S tools/native_mixer_hardware -B build-native-hardware -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE="-O3 -DNDEBUG -g1" -DJUCE_ROOT="$PWD/third_party/JUCE"
+        run: cmake -G Ninja -S tools/native_mixer_hardware -B build-native-hardware -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE="-O3 -DNDEBUG -g1" -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DJUCE_ROOT="$PWD/third_party/JUCE"
       - name: Compile native hardware probe
         run: cmake --build build-native-hardware --config Release --parallel 2
       - name: Run actual JUCE graphics and accepted-state tests
@@ -118,6 +132,13 @@ jobs:
           cd build-native-hardware
           sha256sum ARMixNativeMixerHardwareProbe_artefacts/Release/ARMixNativeMixerHardwareProbe > native-probe-sha256.txt
           ldd ARMixNativeMixerHardwareProbe_artefacts/Release/ARMixNativeMixerHardwareProbe > native-probe-dependencies.txt
+      - name: Save compiler cache after verified native tests
+        if: ${{ success() && steps.mixer-compiler-cache.outputs.cache-hit != 'true' }}
+        continue-on-error: true
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/arsonmix-native-mixer-ccache
+          key: native-mixer-ccache-v1-${{ runner.os }}-${{ runner.arch }}-91ad83ae-${{ github.event.pull_request.head.sha }}
       - name: Store native component evidence (partial on failure)
         if: ${{ always() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -135,6 +156,8 @@ jobs:
             build-native-hardware/mixer-visual/native-mixer-full-fx.png
             build-native-hardware/mixer-visual/native-mixer-full-gain.png
             build-native-hardware/mixer-visual/native-mixer-compact-fx.png
+            build-native-hardware/mixer-visual/native-wire-snap-docked.png
+            build-native-hardware/mixer-visual/native-wire-snap-free.png
             build-native-hardware/native-mixer-rack-detail.png
             build-native-hardware/native-floating-close-states.png
             build-native-hardware/native-mixer-catalog-picker.png

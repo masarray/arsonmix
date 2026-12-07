@@ -507,6 +507,130 @@ static void probeNativeFxRackGesture(const juce::var& snapshot){
     window.removeFromDesktop();
 }
 
+static void probeFxPowerUiStability(const juce::var& source){
+    for(const bool offline:{false,true}){
+        auto state=source.clone();
+        auto graph=state.getProperty("graph",{});
+        auto caps=graph.getProperty("capabilities",{});
+        auto* ops=caps.getProperty("supportedOps",{}).getArray();
+        ops->addIfNotAlreadyThere("SET_PROCESSING_FORMAT");
+        ops->addIfNotAlreadyThere("SET_FADER");
+        ops->addIfNotAlreadyThere("SET_MUTE");
+        ops->addIfNotAlreadyThere("SET_SOLO");
+        ops->addIfNotAlreadyThere("SET_FX_SLOT_BYPASS");
+        ops->addIfNotAlreadyThere("SET_FX_RACK_BYPASS");
+        auto* row=graph.getProperty("channels",{}).getArray()->getReference(0).getDynamicObject();
+        row->setProperty("rackFxBypassed",false);
+        row->setProperty("processingFormat","STEREO");
+        juce::DynamicObject* session=nullptr;
+        juce::DynamicObject* cue=nullptr;
+        if(offline){
+            auto logical=std::make_unique<juce::DynamicObject>();
+            logical->setProperty("schema","arsonmix.native.logical-mixer.v1");
+            logical->setProperty("authority","LOGICAL_ONLY");
+            logical->setProperty("physicalOutputAdmitted",false);
+            logical->setProperty("outputArmed",false);
+            logical->setProperty("readOnly",false);
+            logical->setProperty("workspaceToken",juce::Uuid().toDashedString().toLowerCase());
+            logical->setProperty("revision",graph.getProperty("revision",{}));
+            caps.getDynamicObject()->setProperty("callbackOwnsChannelIds",false);
+            auto* edges=graph.getProperty("edges",{}).getArray();
+            for(auto& edge:*edges)edge.getDynamicObject()->setProperty("tapStage",edge.getProperty("tap",{}));
+            logical->setProperty("graph",graph);
+            state.getDynamicObject()->setProperty("logicalMixer",juce::var(logical.release()));
+        }else{
+            auto live=std::make_unique<juce::DynamicObject>();
+            live->setProperty("authority","CHANNEL_ID");
+            live->setProperty("deviceEpoch",state.getProperty("device",{}).getProperty("epoch",{}));
+            live->setProperty("routeRevision",graph.getProperty("revision",{}));
+            live->setProperty("rosterRevision",graph.getProperty("rosterRevision",{}));
+            session=live.get();
+            state.getDynamicObject()->setProperty("mixerSession",juce::var(live.release()));
+            auto pfl=juce::JSON::parse(R"({"available":true,"deviceEpoch":"91","graphRevision":"25","settled":true,"eligible":["9007199254740993"],"requested":"9007199254740993","applied":"9007199254740993"})");
+            cue=pfl.getDynamicObject();
+            state.getDynamicObject()->setProperty("nativePfl",pfl);
+            state.getDynamicObject()->setProperty("physicalBusOutputObserved",true);
+            state.getDynamicObject()->setProperty("physicalMainOutputs",juce::JSON::parse("[0,1]"));
+            state.getDynamicObject()->setProperty("physicalMonitorOutputs",juce::JSON::parse("[2,3]"));
+            auto* device=state.getProperty("device",{}).getDynamicObject();
+            device->setProperty("outputArmed",true);
+            device->setProperty("enabledOutputs",juce::JSON::parse("[0,1,2,3]"));
+        }
+        MixerProbeWindow window;window.setBounds(0,0,626,866);
+        window.addToDesktop(juce::ComponentPeer::windowIsTemporary);window.setVisible(true);
+        NativeMixerBank bank;bank.setBounds(window.getLocalBounds());window.addAndMakeVisible(bank);
+        std::vector<juce::var> commands;bank.onIntent=[&](auto command){commands.push_back(std::move(command));};
+        bank.acceptSnapshot(state);
+        NativeMixerStrip* strip=nullptr;
+        for(auto* c:bank.getChildren())
+            if(auto* ch=dynamic_cast<NativeMixerStrip*>(c);ch&&ch->identity()==9007199254740993ULL){strip=ch;break;}
+        check(strip!=nullptr,"FX stability renders real native strip");
+        strip->onVisualSelect(strip->identity());
+        auto* mode=dynamic_cast<juce::Button*>(strip->findChildWithID("processing-format"));
+        check(mode&&mode->isEnabled()&&mode->getToggleState(),"accepted ST is initially ready");
+        if(!offline){
+            auto* projected=bank.routingProjection().find(strip->identity());
+            check(projected&&bank.routingProjection().allows(*projected,"SET_PFL")&&
+                  bank.routingProjection().pflApplied==strip->identity(),"fixture has genuinely armed PFL");
+        }
+        const auto take=[&](){return strip->createComponentSnapshot(strip->getLocalBounds(),true,1.f);};
+        const auto same=[](const juce::Image& a,const juce::Image& b,juce::Rectangle<int> r){
+            for(int y=r.getY();y<r.getBottom();++y)for(int x=r.getX();x<r.getRight();++x)
+                if(a.getPixelAt(x,y)!=b.getPixelAt(x,y))return false;
+            return true;
+        };
+        const auto stableControls=[&](const juce::Image& a,const juce::Image& b){
+            return same(a,b,mode->getBounds())&&same(a,b,strip->row(Row::keys))&&
+                same(a,b,strip->row(Row::fader).withHeight(42));
+        };
+        const auto before=take();
+        const auto slot=strip->fxSlotBounds(0);
+        check(!slot.isEmpty(),"FX slot has actual hitbox");
+        const auto pos=juce::Point<float>(slot.getX()+11.f,float(slot.getCentreY()));
+        const auto time=juce::Time::getCurrentTime();
+        strip->mouseDown(juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(),pos,
+            juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier),0,0,0,0,0,strip,strip,time,pos,time,1,false));
+        check(commands.size()==1,"a single native FX power request");
+        check(stableControls(before,take())&&same(before,take(),slot),"pending FX does not dim ST or twitch switches/readout");
+        mode->onClick();
+        check(commands.size()==1,"busy FX still serializes graph edits");
+        juce::Button* mute=nullptr;
+        if(!offline){
+            for(auto* child:strip->getChildren())
+                if(auto* key=dynamic_cast<juce::Button*>(child);key&&key->getName()=="Mute"){mute=key;break;}
+            check(mute&&mute->isEnabled()&&!mute->getToggleState(),"live MUTE remains usable while FX is pending");
+            mute->onClick();
+            check(commands.size()==1&&!mute->getToggleState(),"MUTE waits against the current graph without optimistic flicker");
+        }
+        auto ack=std::make_unique<juce::DynamicObject>();
+        ack->setProperty("requestId",commands.front().getProperty("requestId",{}));
+        ack->setProperty("channelId",commands.front().getProperty("channelId",{}));
+        ack->setProperty("bypassed",true);
+        ack->setProperty("ok",true);
+        ack->setProperty("status","ACCEPTED");
+        ack->setProperty("revision","26");
+        ack->setProperty("physicalOutputAdmitted",false);
+        auto receipt=juce::var(ack.release());
+        check(bank.acceptAck(receipt),"FX receipt correlates");
+        bank.acceptSnapshot(state);
+        check(stableControls(before,take())&&same(before,take(),slot),"stale readback does not change control faces");
+        if(offline)state.getProperty("logicalMixer",{}).getDynamicObject()->setProperty("revision","26");
+        if(session)session->setProperty("routeRevision","26");
+        if(cue)cue->setProperty("graphRevision","26");
+        graph.getDynamicObject()->setProperty("revision","26");
+        row->getProperty("inserts").getArray()->getReference(0).getDynamicObject()->setProperty("bypassed",true);
+        bank.acceptSnapshot(state);
+        const auto accepted=take();
+        check(stableControls(before,accepted)&&!same(before,accepted,slot),"accepted FX changes the rack but not ST, switch deck or dB readout");
+        if(!offline){
+            check(commands.size()==2&&commands.back().getProperty("operation",{})==juce::var("SET_MUTE")&&
+                  commands.back().getProperty("payload",{}).getProperty("value",{})==juce::var(true)&&!mute->getToggleState(),
+                  "queued MUTE is sent once after accepted FX readback, not dropped or drawn early");
+        }
+        window.removeFromDesktop();
+    }
+}
+
 static void probeNativeWireSnap(const juce::var& snapshot,const char* output){
     MixerProbeWindow window;
     window.setBounds(0,0,626,866);
@@ -591,6 +715,10 @@ int runBankProbe(int argc,char** argv){
     const auto snapshot=juce::JSON::parse(R"JSON({"schemaVersion":6,"workspaceGeneration":"4","globalFxBypassed":false,"device":{"epoch":"91"},"graph":{"revision":"25","rosterRevision":"9","mainChannelId":"18446744073709551615","capabilities":{"callbackOwnsChannelIds":true,"supportedOps":["SET_FADER","SET_MUTE","SET_SOLO","SET_PAN","SET_INPUT_GAIN","SET_WIRE_GAIN","APPLY_WIRE_TRANSACTION","SET_SEND_ENABLED","LOAD_INSERT","MOVE_INSERT","REMOVE_INSERT"]},"channels":[{"id":"9007199254740993","name":"Host","role":"INPUT","processingFormat":"MONO","primaryOutId":"18446744073709551615","source":{"label":"Input 1"},"controls":{"faderDb":0,"pan":0,"mute":false,"solo":false,"inputGainDb":0},"fxRackBypassed":false,"inserts":[{"name":"Parametric EQ","id":"exact-test-lease","catalogId":"armix.eq","bypassed":false}]},{"id":"12","name":"Music","role":"INPUT","processingFormat":"STEREO","primaryOutId":"18446744073709551615","controls":{"faderDb":-6,"pan":0,"mute":false,"solo":false},"fxRackBypassed":false,"inserts":[]},{"id":"18446744073709551615","name":"Master","role":"MAIN","processingFormat":"STEREO","controls":{"faderDb":0,"pan":0,"mute":false,"solo":false},"fxRackBypassed":false,"inserts":[]}],"edges":[{"edgeId":"9223372036854775808","from":"9007199254740993","to":"12","gainLinear":1,"enabled":true,"sendEnabled":true,"tap":"POST_FADER","primaryOutput":false}]},"telemetry":{"channelMeterGraphRevision":"25","channelMeterRmsPeak":{"9007199254740993":{"peakL":0.5,"peakR":0.5}}}})JSON");
     if(argc>2 && juce::String::fromUTF8(argv[1])=="--player-prism"){
         probePrismPlayer(argv[2]);
+        return 0;
+    }
+    if(argc>2 && juce::String::fromUTF8(argv[1])=="--fx-power-stability"){
+        probeFxPowerUiStability(snapshot);
         return 0;
     }
     if(argc>2 && juce::String::fromUTF8(argv[1])=="--wire-snap"){
