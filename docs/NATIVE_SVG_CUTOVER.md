@@ -11,6 +11,24 @@ Routine work in draft PR #1049 no longer starts the native renderer build or Win
 
 Primary references: [Figma export settings](https://help.figma.com/hc/en-us/articles/13402894554519-Export-formats-and-settings-for-static-designs), [JUCE Drawable SVG support](https://docs.juce.com/master/classjuce_1_1Drawable.html), [Playwright visual comparisons](https://playwright.dev/docs/test-snapshots), [JUCE AsyncUpdater real-time limitation](https://docs.juce.com/master/classjuce_1_1AsyncUpdater.html).
 
+## Existing Figma designs: reuse before creating anything
+
+Source of truth: [ArSonMix Figma master](https://www.figma.com/design/fI4OYD8s0Tj91TmIZKQpcW). Resolve the owner-selected revision before porting. If approved artwork exists, use that frame and its original exports, then wire its actual hit areas to the existing engine. Do not add a new design frame, redraw the faceplate in code, or turn an older reference screenshot into artwork just because its native editor is missing. If a frame is only an interaction reference or several revisions exist, establish which one was accepted; absence on this page does not prove there is no separate approved file.
+
+| Surface | Existing design to reuse / check first |
+| --- | --- |
+| Main mixer + compact variants | Figma 37:3831 and approved responsive variants; reuse V51 optical meter assets and shared Close 206:5526. |
+| Audio I/O + named presets | Figma 16:2152, 19:2152 with 71:4649 interaction reference. Use actual verified device capabilities, not demo dropdown data. |
+| WIRE / routing | Figma 21:2492 and 72:4587; 71:4615 interaction flow. |
+| Plugin Manager | Figma 72:4526, filter states 125:1269; 71:4598 interaction flow. |
+| ArSon Player | Figma Prism Glass 193:5255, compact 201:5423; keep actual transport/queue readback. Do not revert to older Player frames. |
+| SoundPad and channel identity | Figma 80:4682, 71:4717 interaction reference; use the already approved shared meter/fader/nameplate. |
+| PEQ, Compressor, GEQ31 | Figma 138:3155 (Titanium Studio) and 130:3979, 130:4159, 130:4324, 146:3310 (GEQ31 bypass). Reuse the checked-in titanium/GEQ assets; do not create replacement skins. |
+| Auto Ducker, de-Ezzer | Figma 148:5143, 148:5558. Their existing native bindings are not proof that the installed artwork matches; compare them to these frames before any visual changes. |
+| Legacy Harmonice | Owner-selected Figma KeyDeck 173:5915; original grain, cap and vector layers in assets/fx/harmonice-keydeck. Use the same retained v1 processor. Do **not** ship the old wheel appearance or substitute Harmony V2. |
+| Specialist FX files | Keep the already integrated approved artwork for Dynamic EQ, OPTIC, Guitar Forge and SonKu; use their own Figma/provenance references in docs/architecture/DYNAMIC_EQ_ENGINECORE.md, docs/OPTIC_CREATIVE_VOICE_CANDIDATE.md, design-references/guitar-fx, and assets/fx/sonku-native. Do not overwrite their parallel work. |
+| FX without a resolved master entry | Check owner-selected files and checked-in asset provenance before changing art. Existing editor support is not permission to create a second design for Anti Noiz, Enhancer, Limiter, KeyControl or another FX. |
+
 ## Fast visual loop: compare the same named region, not a whole-screen score
 
 1. Capture the exact assembled WebView with `scripts/capture_native_svg_mixer_reference.py`; keep its revision and geometry JSON. For the paired run use one deterministic session (identities, inserts, routing and levels), view, fold state, window size and device scale. Capture desktop and the three-strip bank first. The default WebView gallery and the synthetic JUCE gallery use different content; do **not** compare them for acceptance without a shared fixture.
@@ -40,7 +58,7 @@ still need separate verification.
 | Catalog ID | Scope |
 | --- | --- |
 | `armix.builtin.anti-noiz.v1` | Browser-free live presenter preserves the processor, preset data, observed GR/spectrum, three professional pages and soundcheck command admission. User preset save/recall share durable storage. Preset management/import/export, detached offline, exact visual parity and Windows presentation still need qualification. |
-| `armix.builtin.arson-harmony.v1` | Legacy Harmonice, distinct from Harmony V2. Validate old sessions by original ID; do not substitute a different processor. |
+| `armix.builtin.arson-harmony.v1` | Live KeyDeck presenter uses the original v1 DSP, exact Guide ChannelId, existing presets and owned popup. Validate detached editing/old sessions and Windows presentation; do not substitute Harmony V2. |
 | `armix.builtin.limiter.v1` | Native live presenter uses the existing CONTROL mailbox, sample peak ceiling, advisory delivery targets, analysis slot and accepted preset store. Legacy retained/offline use and Windows presentation are not yet qualified. |
 | `armix.builtin.enhancer.v1` | Live rack presenter implemented under the browser-free profile; test uses the unchanged processor, factory presets, native command receipts and bypass art. Retained/offline and Windows presentation are not qualified. |
 | `armix.builtin.key-control.v1` | Native V6.1 live presenter is enabled under the browser-free profile and uses the existing semitone PCM mailbox and retained insert lease. The material is from approved V6.1; real Windows presentation, exact motion and offline edits are not yet qualified. |

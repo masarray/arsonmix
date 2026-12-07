@@ -123,9 +123,11 @@ target_compile_definitions(ARMixNativeAntiNoizEditorTest PRIVATE JUCE_WEB_BROWSE
 target_link_libraries(ARMixNativeAntiNoizEditorTest PRIVATE NativeAntiNoizAssets NativeMixerArtwork juce::juce_audio_processors juce::juce_recommended_config_flags)
 add_test(NAME NativeAntiNoizEditor COMMAND ARMixNativeAntiNoizEditorTest "${CMAKE_CURRENT_BINARY_DIR}/anti-noiz-native.png")
 
+include("${REPO}/cmake/NativeLegacyHarmonyArtwork.cmake")
+armix_enable_native_legacy_harmony_editor("${REPO}")
 juce_add_console_app(ARMixLegacyHarmonyNativeEditorTest PRODUCT_NAME "Native Legacy Harmonice Editor")
 target_compile_features(ARMixLegacyHarmonyNativeEditorTest PRIVATE cxx_std_20)
 target_sources(ARMixLegacyHarmonyNativeEditorTest PRIVATE "${REPO}/tests/legacy_harmony_native_editor_test.cpp")
 target_compile_definitions(ARMixLegacyHarmonyNativeEditorTest PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 ARMIX_NATIVE_LEGACY_HARMONY_EDITOR=1)
-target_link_libraries(ARMixLegacyHarmonyNativeEditorTest PRIVATE NativeMixerArtwork juce::juce_audio_processors juce::juce_recommended_config_flags)
+target_link_libraries(ARMixLegacyHarmonyNativeEditorTest PRIVATE NativeLegacyHarmonyAssets NativeMixerArtwork juce::juce_audio_processors juce::juce_recommended_config_flags)
 add_test(NAME LegacyHarmonyNativeEditor COMMAND ARMixLegacyHarmonyNativeEditorTest "${CMAKE_CURRENT_BINARY_DIR}/harmonice-native.png")

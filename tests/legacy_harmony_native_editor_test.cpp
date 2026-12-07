@@ -9,8 +9,13 @@ using B=armix::ui::BuiltInFxBypass;
 using S=armix::harmony::Settings;
 namespace {
 void check(bool v,const char* reason){if(!v){std::cerr<<reason<<'\n';std::exit(1);}}
-template<class T> T& find(juce::Component& c,const char* id){
-    auto* view=dynamic_cast<T*>(c.findChildWithID(id));check(view,"actual control mounted");return *view;
+juce::Component* lookup(juce::Component& c,const juce::String& id){
+    if(c.getComponentID()==id)return &c;
+    for(auto* child:c.getChildren())if(auto* found=lookup(*child,id))return found;
+    return nullptr;
+}
+template<class T> T& find(juce::Component& c,const juce::String& id){
+    auto* view=dynamic_cast<T*>(lookup(c,id));check(view,"actual control mounted");return *view;
 }
 }
 int main(int argc,char** argv){
@@ -33,12 +38,29 @@ int main(int argc,char** argv){
     auto click=[&](const char* id){find<juce::Button>(*face,id).onClick();};
     auto render=[&]{return face->createComponentSnapshot(face->getLocalBounds(),true,1.f);};
     const auto bright=render();
-    check(bright.getWidth()==800&&bright.getHeight()==345,"approved compact geometry");
-    if(argc==2){
-        const juce::File file(argv[1]);check(!file.exists()||file.deleteFile(),"remove stale capture");
-        juce::FileOutputStream out(file);check(out.openedOk()&&juce::PNGImageFormat().writeImageToStream(bright,out),"write native capture");
-    }
-    click("harm.guide-1");check(!p.musicSourceChannel()&&p.acceptedSettings().guideMode==0,"no premature guide activation");
+    check(bright.getWidth()==1056&&bright.getHeight()==360,"approved Figma KeyDeck geometry");
+    const auto lamp=bright.getPixelAt(35,152),beyondLamp=bright.getPixelAt(41,152);
+    check(lamp.getGreen()>180&&beyondLamp.getGreen()<125,"authored status lens viewport not fitted to visible ink");
+    const auto centerArc=bright.getPixelAt(302,240),insideArc=bright.getPixelAt(328,240);
+    check(centerArc.getGreen()>180&&insideArc.getGreen()<170,"partial arc uses original 100px SVG viewport");
+    const auto save=[&](const juce::Image& img,const char* suffix){
+        if(argc!=2)return;
+        const juce::File path(argv[1]);
+        const auto file=*suffix?path.getSiblingFile(path.getFileNameWithoutExtension()+suffix+".png"):path;
+        check(!file.exists()||file.deleteFile(),"remove stale capture");
+        juce::FileOutputStream out(file);check(out.openedOk()&&juce::PNGImageFormat().writeImageToStream(img,out),"write native capture");
+    };
+    save(bright,"");
+    check(find<juce::Button>(*face,"harm.note-0").getBounds()==juce::Rectangle<int>(394,98,54,80),"authored white key");
+    check(find<juce::Button>(*face,"harm.note-1").getBounds()==juce::Rectangle<int>(434,98,30,49),"authored sharp key");
+    check(find<juce::Slider>(*face,"harm.dial-2").getBounds()==juce::Rectangle<int>(636,233,100,100),"authored wet dial");
+    auto chooseGuide=[&]{
+        click("harm.source");
+        auto& option=find<juce::Button>(*face,"harm.source-9007199254741053");
+        check(option.getParentComponent()->getBounds().getWidth()>0,"Figma Guide list offers exact source ID");
+        save(render(),"-guide");option.onClick();
+    };
+    chooseGuide();check(!p.musicSourceChannel()&&p.acceptedSettings().guideMode==0,"no premature guide activation");
     settle();check(p.musicSourceChannel()==guide&&p.acceptedSettings().guideChannelId==guide,"exact 64-bit guide key");
     check(find<juce::Button>(*face,"harm.source").isVisible(),"live guide visible");
     check(face->recallUser("existing","Existing"),"portable user preset");settle();
@@ -50,12 +72,14 @@ int main(int argc,char** argv){
     wet.setValue(57,juce::sendNotificationSync);wet.setValue(64,juce::sendNotificationSync);
     check(p.acceptedSettings().wet<.41f,"dial reads accepted state until receipt");
     settle();settle();check(std::abs(p.acceptedSettings().wet-.64f)<.001f,"coalesced latest dial over freshly accepted base");
-    click("harm.guide-1");settle();
-    check(face->recallFactory(0),"approved Double Light");
+    chooseGuide();settle();
+    click("harm.program");
+    check(find<juce::Button>(*face,"harm.factory-0").getBounds().getHeight()==36,"Figma preset row height");
+    save(render(),"-presets");click("harm.factory-0");
     editor.reset();settle();check(p.acceptedSettings().voiceMode==1&&!p.musicSourceChannel(),"close preserves accepted doubler transition");
     editor=armix::ui::createHostedAudioEditor(p);
     face=dynamic_cast<LegacyHarmonyNativeEditor*>(editor.get());check(face,"reopen editor");face->bindHost(host);
-    const auto on=render();gate=B::insert;face->refresh();const auto dim=render();
+    const auto on=render();gate=B::insert;face->refresh();const auto dim=render();save(dim,"-bypassed");
     check(on.getPixelAt(90,5)==dim.getPixelAt(90,5)&&on.getPixelAt(205,190)!=dim.getPixelAt(205,190),"bypass only dims body");
     click("harm.power");check(toggles==1,"power routes to actual owner");
     click("harm.mode-0");check(p.stateSnapshotQuiescent(),"disabled control cannot queue under bypass");

@@ -3,6 +3,7 @@
 #include "../../src/ArSonFloatingCloseButton.h"
 #include "../../src/NativeBuiltInFxBypassOverlay.h"
 #include "../../src/native_mixer/NativeSvgMenu.h"
+#include "HarmoniceKeyDeckLook.h"
 #include <functional>
 #include <optional>
 
@@ -28,11 +29,12 @@ public:
     explicit LegacyHarmonyNativeEditor(P& p):AudioProcessorEditor(p),proc(p) {
         setOpaque(true);
         for(int i=0;i<12;++i)mount(notes[i],keys[i],"note-"+juce::String(i),[this,i]{edit([i](S& s){s.key=i;manual(s);});},true);
+        for(const auto k:keydeck::sharps)notes[k].toFront(false);
         for(int i=0;i<4;++i){
             mount(voices[i],juce::String(i+2),"voices-"+juce::String(i+2),[this,i]{edit([i](S& s){s.voices=i+2;});},true);
-            voices[i].voice=true;voices[i].setTitle(juce::String(i+2)+" harmony voices");
+            voices[i].light=true;voices[i].setTitle(juce::String(i+2)+" harmony voices");
             auto& d=dials[i];d.setLookAndFeel(&dialLook);d.setSliderStyle(juce::Slider::RotaryVerticalDrag);
-            d.setTextBoxStyle(juce::Slider::NoTextBox,true,0,0);
+            d.setTextBoxStyle(juce::Slider::NoTextBox,true,0,0);d.getProperties().set("keydeckDial",i);
             d.setRange(i==3?-24.:0.,i==3?12.:100.,.1);d.setDoubleClickReturnValue(true,defaultDial[i]);
             d.setComponentID("harm.dial-"+juce::String(i));d.setTitle(dialLabels[i]);d.setWantsKeyboardFocus(true);
             d.onValueChange=[this,i]{
@@ -47,14 +49,12 @@ public:
             mount(mode[i],i?"DOUBLER":"HARMONY","mode-"+juce::String(i),[this,i]{edit([i](S& s){s.voiceMode=i;if(i)manual(s);});},true);
             mount(scale[i],i?"Minor":"Major","scale-"+juce::String(i),[this,i]{edit([i](S& s){s.scale=i;manual(s);});},true);
             scale[i].light=true;
-            mount(guide[i],i?"Music":"Manual","guide-"+juce::String(i),[this,i]{if(i)chooseMusic();else edit(manual);},true);
-            guide[i].light=true;
         }
         mount(tune,"PITCH TUNE","tune",[this]{edit([](S& s){s.correction=!s.correction;});},true);
-        tune.switchFace=true;
-        mount(source,"Choose track","source",[this]{sourceMenu();},false);source.light=true;source.dropdown=true;
+        tune.light=true;
+        mount(source,"GUIDE : MANUAL","source",[this]{sourceMenu();},false);source.light=true;source.dropdown=true;
         mount(program,"Custom","program",[this]{presetMenu();},false);program.dropdown=true;
-        mount(save,"+ Save As","save",[this]{openForm(0);},false);
+        mount(save,"SAVE AS","save",[this]{openForm(0);},false);
         mount(manage,"...","manage",[this]{manageMenu();},false);manage.setTitle("Manage user preset");
         mount(power,{},"power",[this]{if(canEdit()&&host.toggle&&gate()!=B::rack&&gate()!=B::global)host.toggle();},true);
         power.power=true;power.setTitle("Harmonice power");
@@ -67,15 +67,16 @@ public:
         name.setColour(juce::TextEditor::textColourId,juce::Colour(0xffd6ebe9));
         name.setColour(juce::TextEditor::focusedOutlineColourId,juce::Colour(0xff527d80));
         name.onReturnKey=[this]{commitForm();};name.onEscapeKey=[this]{hideForm();};
+        addChildComponent(choices);
         addChildComponent(formPanel);
         formPanel.addAndMakeVisible(name);formPanel.addAndMakeVisible(confirm);formPanel.addAndMakeVisible(cancel);
         hideForm();
-        setSize(800,345);refresh();
+        setSize(keydeck::width,keydeck::height);refresh();
     }
     ~LegacyHarmonyNativeEditor()override {stopTimer();for(auto& d:dials)d.setLookAndFeel(nullptr);}
     void bindHost(Host h){host=std::move(h);refresh();}
     void setHostVisible(bool visible){
-        if(visible){refresh();startTimerHz(12);}else{stopTimer();latestDials={};hideForm();}
+        if(visible){refresh();startTimerHz(12);}else{stopTimer();latestDials={};hideForm();choices.hide();}
     }
     void refresh(){
         const bool live=retained();
@@ -102,42 +103,48 @@ public:
             if(!dials[i].isMouseButtonDown()&&!latestDials[i]&&(!live||proc.stateSnapshotQuiescent()))
                 dials[i].setValue((s.*dialFields[i])*(i==3?1.:100.),juce::dontSendNotification);
             const auto value=juce::String((s.*dialFields[i])*(i==3?1.:100.),i==3?1:0)+(i==3?" dB":"%");
-            if(value!=dialValues[i]){dialValues[i]=value;repaint(dials[i].getX(),dials[i].getBottom(),88,30);}
+            if(value!=dialValues[i]){dialValues[i]=value;repaint(keydeck::dialX[unsigned(i)]+101,259,74,51);}
         }
         for(int i=0;i<2;++i){
             mode[i].setEnabled(steady);set(mode[i],s.voiceMode==i);
             scale[i].setEnabled(steady&&harmony);set(scale[i],s.scale==i);
-            guide[i].setEnabled(steady&&harmony);set(guide[i],s.guideMode==i);
+
         }
         tune.setEnabled(steady);set(tune,s.correction);
+        tune.setButtonText(s.correction?"TUNE ON":"TUNE OFF");
         const bool music=harmony&&s.guideMode==1;
-        source.setVisible(music);source.setEnabled(steady&&music);
+        source.setEnabled(steady&&harmony);
         if(music&&sourceId!=s.guideChannelId){
-            sourceId=s.guideChannelId;sourceName="Current source";
+            sourceId=s.guideChannelId;sourceName="MUSIC";
             if(host.sources)for(const auto& item:host.sources())if(item.id==sourceId){sourceName=item.name;break;}
-            source.setButtonText(sourceName);
-        }else if(!music)sourceId=0;
+        }else if(!music){sourceId=0;sourceName=harmony?"MANUAL":"DOUBLER";}
+        source.setButtonText("GUIDE : "+sourceName);
+        if(!ready||!harmony)choices.hideGuide();
+        if(!ready)choices.hide();
         const auto b=gate();
         power.setEnabled(access&&b!=B::global&&b!=B::rack);set(power,live&&b==B::none);
         program.setEnabled(steady);save.setEnabled(steady&&!!host.write);
-        manage.setEnabled(steady&&selectedId.isNotEmpty()&&!!host.write);
+        manage.setVisible(selectedId.isNotEmpty()&&!!host.write);
+        manage.setEnabled(steady&&manage.isVisible());
         confirm.setEnabled(steady);
         const auto actual=live?proc.effectiveKeyCode():-1;
         const auto note=live?proc.observedNote():-1;
         const auto observed=live&&music?proc.observedMusicKey():-1;
         const auto scaleHint=live&&music?proc.observedMusicScale():-1;
-        const auto headline=!live?juce::String("-"):s.voiceMode==1?"UNI":key(actual<0?-1:actual%12);
-        const juce::String caption=s.voiceMode==1?"UNISON":actual<0?"KEY":actual/12==0?"MAJOR":"MINOR";
-        const auto guideText=!music?"MANUAL":observed>=0&&scaleHint>=0?
-            "MUSIC  "+key(observed)+(scaleHint==0?" MAJOR":" MINOR"):"LISTENING  /  MANUAL FALLBACK";
-        const auto tracking=note<0?juce::String("VOICE WAITING"):"TRACKING "+key(note%12)+juce::String(note/12-1);
-        const juce::String status=!live?"INSTANCE UNAVAILABLE":!proc.stateSnapshotQuiescent()?"APPLYING":"NATIVE DSP ACCEPTED";
-        const auto latency=live?juce::String(proc.getLatencySamples())+" samples":juce::String{};
+        const auto headline=!live?juce::String("-"):!harmony?"UNI":key(actual<0?-1:actual%12);
+        const juce::String caption=!harmony?"UNISON":actual<0?"KEY":actual/12==0?"MAJOR":"MINOR";
+        const juce::String guideText=!harmony?"VOCAL DOUBLER":!music?"MANUAL ROOT SELECT":"MUSIC REFERENCE";
+        const auto tracking=music?(observed>=0&&scaleHint>=0?
+            "DETECTED "+key(observed)+(scaleHint==0?" MAJ":" MIN"):"LISTENING") :
+            note<0?juce::String("VOICE WAITING"):"TRACKING "+key(note%12)+juce::String(note/12-1);
+        const juce::String status=!live?"UNAVAILABLE":!proc.stateSnapshotQuiescent()?"APPLYING":b==B::none?"ACTIVE":"BYPASSED";
+        const auto latency=live?juce::String(proc.getLatencySamples())+" SAMPLES":juce::String{};
         if(headline!=readout||caption!=keyMode||guideText!=guideStatus||tracking!=trackStatus||
-           status!=liveStatus||latency!=latencyText||b!=lastGate){
+           status!=liveStatus||latency!=latencyText||b!=lastGate||doubler==harmony){
             const bool dimChanged=b!=lastGate;
-            readout=headline;keyMode=caption;guideStatus=guideText;trackStatus=tracking;liveStatus=status;latencyText=latency;lastGate=b;
-            if(dimChanged)repaint();else{repaint(571,37,221,206);repaint(1,286,798,58);}
+            readout=headline;keyMode=caption;guideStatus=guideText;trackStatus=tracking;liveStatus=status;latencyText=latency;
+            lastGate=b;doubler=!harmony;
+            if(dimChanged)repaint();else{repaint(240,63,564,141);repaint(26,140,189,24);repaint(29,309,178,17);}
         }
     }
     bool recallFactory(unsigned i){
@@ -160,69 +167,59 @@ public:
         return queued;
     }
     void resized()override{
-        program.setBounds(516,5,120,23);save.setBounds(644,5,60,23);manage.setBounds(712,5,22,23);
-        power.setBounds(741,5,24,24);close.setBounds(769,5,24,24);
+        program.setBounds(336,7,358,27);save.setBounds(707,7,78,27);manage.setBounds(796,7,27,27);
+        power.setBounds(896,7,76,27);close.setBounds(997,8,24,24);
         for(int i=0;i<4;++i){
-            voices[i].setBounds(13+i*32,162,29,30);
-            dials[i].setBounds(218+(i%2)*191,36+(i/2)*121,88,85);
+            constexpr std::array<int,4> voiceX{{835,880,925,970}};
+            voices[i].setBounds(voiceX[unsigned(i)],90,39,27);
+            dials[i].setBounds(keydeck::dialX[unsigned(i)],233,100,100);
         }
         for(int i=0;i<2;++i){
-            mode[i].setBounds(13+i*64,203,61,24);scale[i].setBounds(595+i*90,247,85,28);
-            guide[i].setBounds(16+i*61,290,58,24);
+            mode[i].setBounds(31,175+i*30,181,25);scale[i].setBounds(835+i*95,147,84,27);
         }
-        for(int i=0;i<12;++i){
-            const float a=float(i)*juce::MathConstants<float>::twoPi/12.f;
-            notes[i].setBounds(juce::roundToInt(682.f+70.f*std::sin(a))-15,
-                               juce::roundToInt(141.f-70.f*std::cos(a))-15,30,30);
-        }
-        tune.setBounds(13,246,124,25);source.setBounds(147,290,181,24);
-        formPanel.setBounds(430,40,349,86);
+        for(int i=0;i<12;++i)notes[i].setBounds(keydeck::keys[unsigned(i)]);
+        tune.setBounds(31,247,181,24);source.setBounds(31,277,181,24);
+        choices.setBounds(getLocalBounds());
+        formPanel.setBounds(650,44,349,86);
         name.setBounds(13,7,181,25);confirm.setBounds(202,7,62,25);cancel.setBounds(270,7,65,25);
     }
     void paint(juce::Graphics& g)override {
-        g.fillAll(juce::Colour(0xffc4cfd2));
-        gradient(g,{1,1,798,32},0xff334d5b,0xff203743);
-        gradient(g,{1,33,149,250},0xff294c59,0xff112a36);
-        g.setGradientFill(juce::ColourGradient(juce::Colour(0xffe8eded),351,109,juce::Colour(0xffaebfc4),690,370,true));
-        g.fillRect(150,33,649,250);
-        g.setColour(juce::Colour(0xffa8babf));g.drawVerticalLine(564,33,283);
-        gradient(g,{1,284,798,37},0xffdce5e6,0xffdbe4e5);
-        gradient(g,{1,322,798,22},0xff263d48,0xff1f3741);
-        g.setColour(juce::Colour(0xff8a9ea5));g.drawRoundedRectangle(getLocalBounds().toFloat().reduced(.5f),6,1);
-        text(g,juce::String::fromUTF8("◈"),{10,1,17,32},14,0xff93d0c4,true);
-        text(g,"Harmonice",{32,1,70,32},12,0xfff1f7f8,true);
-        text(g,host.channel,{102,1,390,32},10,0xffa7bbc2);
-        text(g,"A R S O N M I X",{13,49,130,17},10,0xff9bd2c8);
-        text(g,"HARMONICE",{13,67,133,21},16,0xffe3f0ef);
-        text(g,"V O C A L  E N G I N E",{13,89,133,14},8,0xff91b2b8);
-        text(g,"VOICES",{13,137,80,20},10,0xffb8ced2);
+        using namespace keydeck;
+        g.fillAll(ink(0xff111719));g.drawImageAt(plate(),0,0);
+        text(g,"HARMONICE",{20,0,126,40},11,0xffe8eee8,true);
+        text(g,"KEYDECK / STUDIO SERIES",{158,0,175,40},9,0xffacbdb6);
+        text(g,"ARSONMIX : STUDIO",{31,76,171,15},9,0xffd5c7ad,true);
+        text(g,"Harmonice",{30,92,181,38},28,0xfff0eee4,true);
+        static const auto lens=svg(art::keydeck_lens_svg,art::keydeck_lens_svgSize);
+        if(liveStatus=="ACTIVE")authored(g,lens.get(),{27,144,16,16});
+        else solid(g,{32,149,6,6},3,liveStatus=="BYPASSED"?0xffcc9e5c:0xff657471);
+        text(g,liveStatus,{45,142,162,20},10,0xffc7e8d8,true);
+        text(g,latencyText.isEmpty()?"STUDIO / 01":"STUDIO / "+latencyText,{31,310,174,16},9,0xff9eada6);
+        text(g,"KEYDECK",{257,71,133,14},9,0xffa8c9bd,true);
+        text(g,guideStatus,{391,73,247,14},9,0xffaecdc1,true);
+        text(g,host.channel.isNotEmpty()?host.channel:trackStatus,{669,73,119,14},9,0xffa7bdb5,false,juce::Justification::centredRight);
+        text(g,readout,{255,92,103,60},42,0xffe2f6e5,true);
+        text(g,keyMode,{258,150,104,18},10,0xffa5d4bf);
+        text(g,guideStatus=="MUSIC REFERENCE"?trackStatus:"ROOT NOTE",{257,173,110,11},9,0xffa7bdb5);
+        text(g,"VOICING",{835,66,180,19},11,0xff222f2a,true);
+        text(g,"SCALE",{836,126,174,11},9,0xff2e4037,true);
+        text(g,"TONE / MIX",{250,220,131,11},9,0xffced4c8,true);
+        text(g,"LEAD + BACKING",{901,220,110,10},8,0xffafbeb3,false,juce::Justification::centredRight);
         for(int i=0;i<4;++i){
-            const int x=dials[i].getX(),y=dials[i].getBottom()+4;
-            text(g,dialLabels[i],{x,y,88,13},10,0xff244653,false,true);
-            text(g,dialValues[i],{x,y+13,88,13},11,0xff173747,false,true);
+            const int x=dialX[unsigned(i)]+101;
+            text(g,dialLabels[unsigned(i)],{x,263,75,17},10,0xffeef1e9,true);
+            text(g,dialValues[unsigned(i)],{x,282,75,17},10,0xffd7e3dc);
         }
-        const juce::Rectangle<float> rim(579,38,206,205);
-        g.setColour(juce::Colour(0xffdfe9eb));g.fillEllipse(rim);
-        g.setColour(juce::Colour(0xff7596a4));g.drawEllipse(rim.reduced(5),1.8f);
-        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff40798a),711,94,juce::Colour(0xff103442),607,222,true));
-        g.fillEllipse(rim.reduced(11));
-        g.setColour(juce::Colour(0xff092632));g.fillEllipse(rim.reduced(57));
-        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff1b4556),681,121,juce::Colour(0xff0c2835),681,187,true));
-        g.fillEllipse(rim.reduced(64));
-        g.setColour(juce::Colour(0xff4b7483));g.drawEllipse(rim.reduced(64),1);
-        text(g,readout,{642,116,80,36},28,0xffd8f7ee,false,true);
-        text(g,keyMode,{642,149,80,12},9,0xff9fbec8,false,true);
-        const auto guideWidth=juce::TextLayout::getStringWidth(juce::Font(juce::FontOptions(10.f)),guideStatus);
-        g.setColour(juce::Colour(0xff789da4));g.fillEllipse(778.f-guideWidth,299,6,6);
-        text(g,guideStatus,{450,289,337,24},10,0xff587e87,false,false,true);
-        text(g,liveStatus,{12,323,310,20},9,0xffacc7cd);
-        text(g,trackStatus,{371,323,196,20},9,0xff8ec6c1,false,true);
-        text(g,latencyText,{655,323,132,20},9,0xffacc7cd,false,false,true);
-
     }
-    void paintOverChildren(juce::Graphics& g)override{armix::ui::paintBuiltInFxBypass(g,getLocalBounds(),33,gate());}
+    void paintOverChildren(juce::Graphics& g)override{
+        if(doubler&&lastGate==B::none&&!choices.isVisible()){
+            keydeck::solid(g,{386,92,403,94},6,0xc5122421);
+            text(g,"UNISON DOUBLER",{390,109,390,65},13,0xffb2d4c2,true,true);
+        }
+        armix::ui::paintBuiltInFxBypass(g,getLocalBounds(),keydeck::header,gate());
+    }
     void mouseDown(const juce::MouseEvent& e)override{
-        moving=e.mods.isLeftButtonDown()&&e.y<33;
+        moving=e.mods.isLeftButtonDown()&&e.y<keydeck::header;
         if(moving)if(auto* w=findParentComponentOfClass<juce::DocumentWindow>())dragger.startDraggingComponent(w,e);
     }
     void mouseDrag(const juce::MouseEvent& e)override{if(moving)if(auto* w=findParentComponentOfClass<juce::DocumentWindow>())dragger.dragComponent(w,e,nullptr);}
@@ -250,69 +247,107 @@ private:
     };
     struct Button final:juce::Button {
         Button():juce::Button(""){}
-        bool light=false,voice=false,power=false,dropdown=false,round=false,switchFace=false;
-        void paintButton(juce::Graphics& g,bool hover,bool pressed)override {
-            auto r=getLocalBounds().toFloat().reduced(.5f);
+        bool light=false,power=false,dropdown=false,piano=false,sharp=false,modeKey=false;
+        void paintButton(juce::Graphics& g,bool hover,bool pressed)override{
+            using namespace keydeck;
             const bool on=getToggleState(),hot=isEnabled()&&(hover||hasKeyboardFocus(false));
-            if(switchFace){
-                const auto y=float(getHeight())*.5f;
-                const juce::Rectangle<float> track(.5f,y-7.5f,31,15);
-                if(hot){g.setColour(juce::Colour(0x1e93c8ba));g.fillRoundedRectangle(r,4);}
-                g.setColour(juce::Colour(on?0xff368f7d:0xff142f39));g.fillRoundedRectangle(track,8);
-                g.setColour(juce::Colour(on?0xffaadaca:0xff75969d));g.drawRoundedRectangle(track,8,.8f);
-                g.setColour(juce::Colour(on?0xffe0faee:0xffb0c9cd));g.fillEllipse(on?20.f:3.f,y-5.f,10.f,10.f);
-                LegacyHarmonyNativeEditor::text(g,getButtonText(),{39,0,83,getHeight()},10,isEnabled()?0xffc5dadd:0xff8ea8ac);
-                return;
-            }
-            auto a=juce::Colour(on?(round?0xffa0edc9:0xff559b8d):light?0xffe5eeee:0xff34515d);
-            const auto b=juce::Colour(on?(round?0xff61caa0:0xff32736a):light?0xffc8d9db:0xff1a343f);
-            if(round&&!on)a=a.withAlpha(hot?.52f:.27f);
-            if(hot)a=a.brighter(.16f);
-            if(pressed)a=a.darker(.28f);
-            const float rad=round?r.getHeight()*.5f:4.f;
-            g.setGradientFill(juce::ColourGradient(a,0,0,round&&!on?b.withAlpha(.30f):b,0,r.getHeight(),false));
-            g.fillRoundedRectangle(r,rad);
-            g.setColour(juce::Colour(on?0xff9ec6bc:light?0xff8ca9af:0xff5d7a86).withAlpha(round&&!on?.25f:.85f));
-            g.drawRoundedRectangle(r,rad,.8f);
-            const auto ink=juce::Colour(round&&on?0xff254d49:light&&!on?0xff274950:0xffe2f4f3)
-                .withMultipliedAlpha(isEnabled()?1.f:.56f);
-            if(power){
-                const float cx=r.getCentreX(),cy=r.getCentreY();
-                juce::Path p;p.addCentredArc(cx,cy+.7f,6,6,0,.62f,juce::MathConstants<float>::twoPi-.62f,true);
-                g.setColour(juce::Colour(on?0xff79f8b1:0xffdc9b9a).withMultipliedAlpha(isEnabled()?1.f:.56f));
-                g.strokePath(p,juce::PathStrokeType(1.6f));g.drawLine(cx,cy-7,cx,cy,1.5f);return;
-            }
-            auto box=getLocalBounds().reduced(3,0);
-            if(voice){
-                static const auto mic=juce::Drawable::parseSVGPath("M10.4 3.1a3.2 3.2 0 1 1 0 6.4 3.2 3.2 0 0 1 0-6.4ZM6.7 11.2c2.2-1.3 5.7-1.3 7.8 0 1.9 1.3 3 4.2 3 7.7H3.8c0-3.5 1.1-6.4 2.9-7.7Z M16.5 10.7l2-1.6 1 1.1-1.9 1.6-1.1-1.1Z");
-                g.setColour(ink);g.fillPath(mic,juce::AffineTransform::scale(.48f).translated(4,9));box.removeFromLeft(12);
-            }
+            const auto r=getLocalBounds().toFloat().reduced(.4f);
+            Ink c=light?0xff263932:0xffe6eee9;
+            if(piano){
+                if(on)fill(g,r,4,{{0,0xff90cfb7},{.24f,0xffbef2d1},{.81f,0xff9ed7b8},{1,0xff62a690}});
+                else if(sharp){fill(g,r,4,{{0,0xff495b55},{.10f,0xff273c35},{.81f,0xff1b2b28},{1,0xff15241f}});c=0xffe6eee9;}
+                else fill(g,r,4,{{0,0xffbeccc3},{.13f,0xffe8eae1},{.78f,0xffd5dbd1},{1,0xffa2b4aa}});
+            }else if(modeKey)solid(g,r,4,on?0xff234c43:0xff223238);
+            else if(light&&on)solid(g,r,4,0xff9cc6ae);
+            else if(light&&!dropdown&&getHeight()>=27)solid(g,r,4,0xffccd0c8);
+            else if(light)fill(g,r,4,{{0,0xffe0e0d9},{.48f,0xffcbcdca},{1,0xffb3b7b2}});
+            else fill(g,r,4,{{0,0xff394849},{.18f,0xff2a383a},{.88f,0xff18252a},{1,0xff182127}});
+            if(hot)solid(g,r,4,light?0x34f6ffed:0x297bd1ae);
+            if(pressed)solid(g,r,4,0x30081412);
+            if(!isEnabled()&&!piano)solid(g,r,4,light?0x538c9189:0x38101615);
+            auto box=getLocalBounds().reduced(4,0);
             if(dropdown){
-                const auto a2=box.removeFromRight(13).toFloat().getCentre();
-                juce::Path arrow;arrow.startNewSubPath(a2.x-3,a2.y-1.5f);arrow.lineTo(a2.x,a2.y+2);arrow.lineTo(a2.x+3,a2.y-1.5f);
-                g.setColour(ink);g.strokePath(arrow,juce::PathStrokeType(1.25f));box.removeFromLeft(6);
+                const auto at=box.removeFromRight(light?12:27).toFloat().getCentre();
+                static const auto chevron=juce::Drawable::parseSVGPath("M1 1.5 L4 4.3 L7 1.5");
+                g.setColour(ink(light?0xff38594e:0xffb5dcce));
+                g.strokePath(chevron,juce::PathStrokeType(1.f),juce::AffineTransform::translation(at.x-4,at.y-3));
+                if(light)box.removeFromLeft(5);
             }
-            LegacyHarmonyNativeEditor::text(g,getButtonText(),box,round?(on?14.f:10.f):11.f,ink.getARGB(),round&&on,!dropdown);
+            if(power){
+                const float cx=r.getCentreX()-10,cy=r.getCentreY();
+                juce::Path p;p.addCentredArc(cx,cy+.4f,3.25f,3.25f,0,.62f,juce::MathConstants<float>::twoPi-.62f,true);
+                g.setColour(ink(on?0xffc7ead8:0xffc5a18d));
+                g.strokePath(p,juce::PathStrokeType(1.f));g.drawLine(cx,cy-4.5f,cx,cy,.9f);
+                box.removeFromLeft(15);
+            }
+            if(piano){box.removeFromTop(getHeight()-(sharp?18:23));box.removeFromBottom(4);}
+            const auto name=power?juce::String(on?"ON":"OFF"):getButtonText();
+            keydeck::text(g,name,box,piano?9.f:10.f,c,true,
+                          light&&dropdown?juce::Justification::centredLeft:juce::Justification::centred);
         }
+    };
+    class ChoiceLayer final:public juce::Component {
+    public:
+        struct Item{juce::String name,id;std::function<void()> apply;bool active;};
+        ChoiceLayer(){setWantsKeyboardFocus(true);addAndMakeVisible(view);view.setViewedComponent(&rows,false);
+            view.setScrollBarsShown(true,false);rows.addChildComponent(section);
+            section.setFont(keydeck::font(9.f,true));section.setColour(juce::Label::textColourId,juce::Colour(0xffb8cfc3));}
+        ~ChoiceLayer()override{view.setViewedComponent(nullptr,false);}
+        void show(juce::Component& anchor,juce::Rectangle<int> r,juce::String title,int cols,bool isGuide,std::vector<Item> options){
+            invoker=&anchor;panel=r;heading=std::move(title);guide=isGuide;
+            buttons.clear();view.setBounds(r.reduced(8,0).withTrimmedTop(30).withTrimmedBottom(7));
+            const int pageH=view.getHeight(),rowHeight=guide?33:40;
+            const int per=cols==2?6:int(options.size());
+            const int optionCount=int(options.size());
+            const int factoryRows=6,musicLabelSpace=30;
+            const int needed=guide?optionCount*rowHeight+musicLabelSpace:
+                (factoryRows+(juce::jmax(0,optionCount-12)+1)/2)*rowHeight;
+            const int avail=view.getWidth()-(needed>pageH?view.getScrollBarThickness():0);
+            rows.setSize(avail,juce::jmax(pageH,needed));
+            section.setVisible(guide);section.setBounds(2,34,avail-4,24);
+            if(guide)section.setText(optionCount>1?"MUSIC REFERENCE":"NO ELIGIBLE MUSIC INPUT",juce::dontSendNotification);
+            for(int i=0;i<int(options.size());++i){
+                auto& o=options[unsigned(i)];auto b=std::make_unique<Button>();
+                b->setComponentID(o.id);b->setButtonText(o.name);b->setWantsKeyboardFocus(true);
+                b->setToggleable(true);b->setToggleState(o.active,juce::dontSendNotification);b->modeKey=true;
+                const int col=cols==1?0:i<12?i/per:(i-12)%2;
+                const int row=cols==1?i:i<12?i%per:6+(i-12)/2;
+                b->setBounds(col*(avail/cols),row*rowHeight+(guide&&i>0?musicLabelSpace:0),avail/cols-4,rowHeight-4);
+                b->onClick=[this,apply=std::move(o.apply)]{hide(true);if(apply)apply();};
+                rows.addAndMakeVisible(*b);buttons.push_back(std::move(b));
+            }
+            view.setViewPosition(0,0);setVisible(true);toFront(false);
+            if(isShowing()&&!buttons.empty())buttons.front()->grabKeyboardFocus();
+            repaint();
+        }
+        void hide(bool focus=false){
+            if(!isVisible())return;
+            setVisible(false);
+            if(focus)if(auto* c=invoker.getComponent();c&&c->isShowing()&&c->isEnabled())c->grabKeyboardFocus();
+        }
+        void hideGuide(){if(guide)hide();}
+        bool keyPressed(const juce::KeyPress& k)override{if(k.getKeyCode()!=juce::KeyPress::escapeKey)return false;hide(true);return true;}
+        void mouseDown(const juce::MouseEvent& e)override{if(!panel.contains(e.getPosition()))hide(true);}
+        void paint(juce::Graphics& g)override{
+            const auto r=panel.toFloat();
+            juce::DropShadow(juce::Colour(0xaa0b1210),7,{0,4}).drawForPath(g,keydeck::shell(r,5));
+            keydeck::fill(g,r,5,{{0,0xff2b3936},{1,0xff171f1d}});
+            keydeck::text(g,heading,panel.reduced(9,0).withHeight(29),10,0xffd0e6da,true);
+        }
+    private:
+        juce::Component rows;juce::Viewport view;juce::Label section;std::vector<std::unique_ptr<Button>> buttons;
+        juce::Component::SafePointer<juce::Component> invoker;
+        juce::Rectangle<int> panel;juce::String heading;
+        bool guide=false;
     };
     class DialLook final:public juce::LookAndFeel_V4 {
         void drawRotarySlider(juce::Graphics& g,int x,int y,int w,int h,float norm,float,float,juce::Slider& s)override{
-            const float cx=x+w*.5f,cy=y+h*.5f,span=juce::MathConstants<float>::pi*1.5f,start=-span*.5f;
-            g.setColour(juce::Colour(0x223a5c65));g.fillEllipse(cx-34,cy-31,68,70);
-            juce::Path well;well.addCentredArc(cx,cy,38.1f,38.1f,0,start,-start,true);
-            g.setColour(juce::Colour(0xff244350));g.strokePath(well,juce::PathStrokeType(5.2f));
-            if(norm>.001f){
-                juce::Path fill;fill.addCentredArc(cx,cy,38.1f,38.1f,0,start,start+norm*span,true);
-                g.setGradientFill(juce::ColourGradient(juce::Colour(0xff43c4a6),cx,cy-40,juce::Colour(0xff94efcf),cx,cy+39,false));g.strokePath(fill,juce::PathStrokeType(5.2f));
+            const int i=juce::jlimit(0,3,int(s.getProperties().getWithDefault("keydeckDial",0)));
+            static const keydeck::Dials art;
+            art.draw(g,i,{float(x),float(y),float(w),float(h)},norm);
+            if(s.hasKeyboardFocus(false)){
+                g.setColour(juce::Colour(0x4089dbb3));g.drawEllipse(float(x+3),float(y+3),float(w-6),float(h-6),1.2f);
             }
-            g.setColour(juce::Colour(0xff658590));g.fillEllipse(cx-35,cy-35,70,70);
-            g.setGradientFill(juce::ColourGradient(juce::Colour(0xfff0f5f5),cx-12,cy-20,juce::Colour(0xffa1b4ba),cx+24,cy+27,true));
-            g.fillEllipse(cx-32,cy-32,64,64);
-            g.setColour(juce::Colour(0xffe1ebee));g.drawEllipse(cx-32,cy-32,64,64,.85f);
-            const float angle=start+span*norm;
-            auto p=[=](float radius){return juce::Point<float>{cx+radius*std::sin(angle),cy-radius*std::cos(angle)};};
-            g.setColour(juce::Colour(0xff33545e));g.drawLine({p(3),p(24)},3.f);
-            if(s.hasKeyboardFocus(false)){g.setColour(juce::Colour(0x354bdbb2));g.drawEllipse(cx-42,cy-42,84,84,2);}
         }
     } dialLook;
     struct Factory{const char* name;float color,space,wet,gain;int mode,voices;};
@@ -344,7 +379,11 @@ private:
     void mount(Button& b,juce::String label,juce::String id,std::function<void()> fn,bool toggle){
         b.setButtonText(label);b.setComponentID("harm."+id);b.setToggleable(toggle);b.setWantsKeyboardFocus(true);
         b.onClick=std::move(fn);addAndMakeVisible(b);
-        if(id.startsWith("note-"))b.round=true;
+        if(id.startsWith("note-")){
+            b.piano=true;b.light=true;
+            b.sharp=std::find(keydeck::sharps.begin(),keydeck::sharps.end(),id.fromLastOccurrenceOf("-",false,false).getIntValue())!=keydeck::sharps.end();
+        }
+        if(id.startsWith("mode-"))b.modeKey=true;
     }
     template<class F>bool edit(F&& patch){
         if(!canEdit()||gate()!=B::none||!proc.stateSnapshotQuiescent()||!host.submit)return false;
@@ -353,37 +392,28 @@ private:
         lastRequest=s;
         program.setButtonText(selectedId.isEmpty()?"Custom":"Custom (modified)");return true;
     }
-    void chooseMusic(){
-        if(!canEdit()||!host.sources)return;
-        const auto candidates=host.sources();
-        if(candidates.empty()){guideStatus="ADD MUSIC INPUT TRACK";repaint(400,285,392,34);return;}
-        if(proc.acceptedSettings().guideMode==1){sourceMenu();return;}
-        setSource(candidates.front().id);
-    }
     bool setSource(std::uint64_t id){
-        return edit([id](S& s){if(s.voiceMode==0){s.guideMode=id?1:0;s.guideChannelId=id;}});
+        if(proc.acceptedSettings().voiceMode!=0)return false;
+        return edit([id](S& s){s.guideMode=id?1:0;s.guideChannelId=id;});
     }
     void sourceMenu(){
-        if(!canEdit()||!host.sources)return;
-        const auto choices=host.sources();
-        auto m=armix::native_mixer::makeMixerSvgMenu();m.addItem(1,"Manual key");
-        for(int i=0;i<int(choices.size());++i)m.addItem(i+2,choices[i].name,true,choices[i].id==proc.acceptedSettings().guideChannelId);
-        auto safe=juce::Component::SafePointer<LegacyHarmonyNativeEditor>(this);
-        m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(source).withMinimumWidth(181),
-            [safe,choices](int id){if(safe&&id>0&&id<=int(choices.size())+1)safe->setSource(id==1?0:choices[id-2].id);});
+        if(!canEdit()||gate()!=B::none||proc.acceptedSettings().voiceMode!=0||!host.sources)return;
+        std::vector<ChoiceLayer::Item> items;
+        items.push_back({"Manual Key","harm.source-manual",[this]{setSource(0);},sourceId==0});
+        const auto list=host.sources();
+        for(const auto& item:list)items.push_back({item.name,"harm.source-"+juce::String(std::to_string(item.id)),
+                                                   [this,id=item.id]{setSource(id);},item.id==sourceId});
+        choices.show(source,{31,91,266,183},"GUIDE",1,true,std::move(items));
     }
     void presetMenu(){
-        if(!canEdit())return;
-        auto m=armix::native_mixer::makeMixerSvgMenu();m.addSectionHeader("Factory");
-        for(int i=0;i<int(factory.size());++i)m.addItem(i+1,factory[i].name);
-        const auto users=host.presets?host.presets():std::vector<Preset>{};
-        if(!users.empty()){m.addSectionHeader("My Presets");for(int i=0;i<int(users.size());++i)m.addItem(i+100,users[i].name);}
-        auto safe=juce::Component::SafePointer<LegacyHarmonyNativeEditor>(this);
-        m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(program).withMinimumWidth(170),
-            [safe,users](int i){if(!safe||i<=0)return;
-                if(i<100)safe->recallFactory(unsigned(i-1));
-                else if(i-100<int(users.size()))safe->recallUser(users[i-100].id,users[i-100].name);
-            });
+        if(!canEdit()||gate()!=B::none)return;
+        std::vector<ChoiceLayer::Item> items;
+        items.push_back({"Custom","harm.preset-custom",[this]{selectedId={};program.setButtonText("Custom");},program.getButtonText()=="Custom"});
+        for(unsigned i=0;i<factory.size();++i)items.push_back({factory[i].name,"harm.factory-"+juce::String(int(i)),
+            [this,i]{recallFactory(i);},program.getButtonText()==factory[i].name});
+        if(host.presets)for(const auto& item:host.presets())items.push_back({item.name,"harm.user-"+item.id,
+            [this,item]{recallUser(item.id,item.name);},item.id==selectedId});
+        choices.show(program,{336,38,358,276},"PRESETS",2,false,std::move(items));
     }
     void manageMenu(){
         if(!canEdit()||selectedId.isEmpty())return;
@@ -420,19 +450,20 @@ private:
     P& proc;Host host;
     std::array<Button,12> notes;
     std::array<Button,4> voices;
-    std::array<Button,2> mode,scale,guide;
+    std::array<Button,2> mode,scale;
     std::array<juce::Slider,4> dials;
     Button tune,source,program,save,manage,power,confirm,cancel;
     armix::ui::FloatingCloseButton close;
     juce::TextEditor name;
     PresetForm formPanel{*this};
+    ChoiceLayer choices;
     juce::ComponentDragger dragger;
     std::array<std::optional<float>,4> latestDials;
     std::array<juce::String,4> dialValues;
     juce::String sourceName,readout,keyMode,guideStatus,trackStatus,liveStatus,latencyText,selectedId,selectedName,formTarget,formError;
     std::uint64_t sourceId=0;
     int form=-1;
-    bool moving=false;
+    bool moving=false,doubler=false;
     B lastGate=B::none;
 };
 }
