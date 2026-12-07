@@ -11,6 +11,15 @@ Routine work in draft PR #1049 no longer starts the native renderer build or Win
 
 Primary references: [Figma export settings](https://help.figma.com/hc/en-us/articles/13402894554519-Export-formats-and-settings-for-static-designs), [JUCE Drawable SVG support](https://docs.juce.com/master/classjuce_1_1Drawable.html), [Playwright visual comparisons](https://playwright.dev/docs/test-snapshots), [JUCE AsyncUpdater real-time limitation](https://docs.juce.com/master/classjuce_1_1AsyncUpdater.html).
 
+## Fast visual loop: compare the same named region, not a whole-screen score
+
+1. Capture the exact assembled WebView with `scripts/capture_native_svg_mixer_reference.py`; keep its revision and geometry JSON. For the paired run use one deterministic session (identities, inserts, routing and levels), view, fold state, window size and device scale. Capture desktop and the three-strip bank first. The default WebView gallery and the synthetic JUCE gallery use different content; do **not** compare them for acceptance without a shared fixture.
+2. Use measured DOM rectangles and computed styling for layout/typography evidence. Correct the matching approved Figma frame first, with shared variants for states; export **parts** and cache the pre-rendered static brushed metal/shadow only when the JUCE parser cannot reproduce a verified SVG effect. Never export the screenshot as the interactive mixer.
+3. Render the native JUCE components locally using the hardware probe. Compare equivalent PNG crops at the same canvas origin/size/scale. `scripts/compare_native_svg_parity.py` (Pillow) produces WebView/Figma and WebView/JUCE side-by-side boards plus a region-ranked report. Begin with titlebar/ribbon, FX rack, WIRE/PAN, meter/fader and footer. Use a JSON map `{"ribbon":[left,top,right,bottom]}` in physical pixels. Do not resize or align away real offsets; exclude only explicitly documented transient telemetry. Review the largest regions, not a global score.
+4. Treat the report as visual triage. Repeat narrow regression tests after editing. Exercise pointer/keyboard, engine ACK and accepted readback separately. Build Windows once after integrated acceptance for platform/HWND/ASIO checks, not for each change.
+
+Example: `python scripts/compare_native_svg_parity.py --webview web.png --native juce.png --figma frame.png --webview-ref <sha> --native-ref <sha> --figma-ref <file-node-revision> --fixture '3+MAIN, 100%, FX Rack, demo-01' --regions regions.json --out /tmp/arson-parity`. Omit both Figma options when only the two rendered apps are being triaged.
+
 | Scope | Evidence required before requesting the integrated candidate |
 | --- | --- |
 | Mixer, ribbon, compact layout | Render the same session at compact 3+MAIN and full-width, compare approved Figma 37:3831 and the matching assembled WebView state; compare bounds, depth, sprites, text and focus. No prototype screenshot as runtime artwork. |
