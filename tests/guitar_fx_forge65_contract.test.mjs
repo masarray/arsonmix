@@ -36,3 +36,10 @@ test("FORGE idle redraws only when observed quantized meter, status or accepted 
  assert(e.includes("hasObservedBlock_&&nowMs_-lastBlockMs_<900"));
  assert(e.includes("repaintParameter(module);"));
 });
+
+test("FORGE Windows probe is explicit owner-only exact-head qualification",()=>{
+ const w=readFileSync(new URL("../.github/workflows/guitar-fx-native-smoke.yml",import.meta.url),"utf8");
+ assert(w.includes("workflow_dispatch:"));assert(!w.includes("pull_request:"));
+ assert(w.includes("needs: authorize"));assert(w.includes('[[ "$ACTOR" == "$OWNER" ]]'));
+ assert(w.includes('"$EXPECTED_SHA" == "$GITHUB_SHA"'));assert(w.includes("Required CI Merge Gate"));
+});
