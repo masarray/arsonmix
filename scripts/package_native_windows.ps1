@@ -3,7 +3,8 @@
 # never a random ARMix* test executable returned by filesystem traversal.
 param(
     [string] $BuildDir = "build",
-    [string] $OutputDir = "dist"
+    [string] $OutputDir = "dist",
+    [switch] $NativeSvgField
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
@@ -109,14 +110,20 @@ $approvedGuiPython = Resolve-ArSonMixApprovedGuiPython -BuildDir $BuildDir
 # committed PNG, not merely CMake resource names or an unverified .ico.
 & $approvedGuiPython scripts/verify_windows_pe_brand_icon.py --exe $app --approved assets/icon/arsonmix-256.png
 if ($LASTEXITCODE -ne 0) { throw "WINDOWS BRAND PE ICON MISMATCH: compiled app icon differs from approved ArSonMix" }
-& $approvedGuiPython scripts/build_approved_native_gui.py --out $approvedGuiDir --verify
-if ($LASTEXITCODE -ne 0) { throw "APPROVED GUI PROVENANCE MISMATCH: generated bundle differs from Pages" }
-$approvedGuiManifestPath = Join-Path $approvedGuiDir "approved-gui-manifest.json"
-$approvedGui = Get-Content -LiteralPath $approvedGuiManifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
-if ($approvedGui.authoritativePagesRoute -ne "/preview/" -or
-    $approvedGui.authoritativePagesOutput -ne "preview/index.html" -or
-    $approvedGui.adapterState -ne "SCAFFOLD_ONLY__NOT_LIVE_PCM") {
-    throw "Native GUI bundle does not match approved Pages renderer and truthful M1 status"
+if ($NativeSvgField) {
+    $nativeReceipt = & $approvedGuiPython scripts/verify_windows_native_svg_field.py --build-dir $BuildDir --exe $app
+    if ($LASTEXITCODE -ne 0) { throw "NATIVE SVG FIELD BUILD/BINARY CHECK FAILED" }
+    $nativeReceipt = $nativeReceipt | ConvertFrom-Json
+} else {
+    & $approvedGuiPython scripts/build_approved_native_gui.py --out $approvedGuiDir --verify
+    if ($LASTEXITCODE -ne 0) { throw "APPROVED GUI PROVENANCE MISMATCH: generated bundle differs from Pages" }
+    $approvedGuiManifestPath = Join-Path $approvedGuiDir "approved-gui-manifest.json"
+    $approvedGui = Get-Content -LiteralPath $approvedGuiManifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($approvedGui.authoritativePagesRoute -ne "/preview/" -or
+        $approvedGui.authoritativePagesOutput -ne "preview/index.html" -or
+        $approvedGui.adapterState -ne "SCAFFOLD_ONLY__NOT_LIVE_PCM") {
+        throw "Native GUI bundle does not match approved Pages renderer and truthful M1 status"
+    }
 }
 New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
 $exeName = "ArSonMix-GUI10CH-P012-Windows-x64.exe"
@@ -156,9 +163,9 @@ $manifest = [ordered]@{
     storageMode = "PORTABLE_MARKER__USER_STUDIO_EMPTY_AT_RELEASE"
     guiExeBytes = $appBytes
     guiExeMinimumBytes = $minimumGuiExeBytes
-    runtimeDependency = "MICROSOFT_EDGE_WEBVIEW2_RUNTIME_REQUIRED_ON_HARDWARE"
-    webView2LoaderMode = "JUCE_WEBVIEW2_LOADER_STATIC_LINKED_V1"
-    guiStartupVerification = "WEBVIEW2_PREFLIGHT_AND_AR_MIX_GUI_READY_HANDSHAKE"
+    runtimeDependency = $(if ($NativeSvgField) {"NO_WEBVIEW2_RUNTIME"} else {"MICROSOFT_EDGE_WEBVIEW2_RUNTIME_REQUIRED_ON_HARDWARE"})
+    webView2LoaderMode = $(if ($NativeSvgField) {"JUCE_WEB_BROWSER_COMPILED_OUT"} else {"JUCE_WEBVIEW2_LOADER_STATIC_LINKED_V1"})
+    guiStartupVerification = $(if ($NativeSvgField) {"NATIVE_PRIMARY_STARTUP_VERIFICATION_REQUIRED"} else {"WEBVIEW2_PREFLIGHT_AND_AR_MIX_GUI_READY_HANDSHAKE"})
     appTarget = "ARMixConsole"
     expectedTargetPath = $appRelativePath
     executable = $exeName
@@ -177,17 +184,6 @@ $manifest = [ordered]@{
     signalsmithLinearLicenseSha256 = (Get-FileHash -LiteralPath "third_party/signalsmith/LICENSE-LINEAR.txt" -Algorithm SHA256).Hash.ToLowerInvariant()
     interOflLicenseSha256 = (Get-FileHash -LiteralPath "web/assets/fonts/OFL-LICENSE-Inter.txt" -Algorithm SHA256).Hash.ToLowerInvariant()
     vbCableNoticeSha256 = (Get-FileHash -LiteralPath "installer/VB-CABLE-NOTICE.txt" -Algorithm SHA256).Hash.ToLowerInvariant()
-    approvedGuiRoute = $approvedGui.authoritativePagesRoute
-    approvedGuiOutput = $approvedGui.authoritativePagesOutput
-    approvedGuiCanonicalSource = $approvedGui.canonicalSource
-    approvedGuiCanonicalSha256 = $approvedGui.canonicalSourceSha256
-    approvedGuiPagesSha256 = $approvedGui.approvedPagesHtmlSha256
-    approvedGuiNativeHtmlSha256 = $approvedGui.nativeHtmlSha256
-    approvedGuiManifestSha256 = (Get-FileHash -LiteralPath $approvedGuiManifestPath -Algorithm SHA256).Hash.ToLowerInvariant()
-    approvedGuiResourceCount = @($approvedGui.files).Count
-    approvedGuiSource = "site/preview-v2 DOM + site/preview-buttons approved PNG skin (deterministic JUCE BinaryData)"
-    approvedGuiAdapterStatus = "SCAFFOLD_ONLY__NOT_LIVE_PCM"
-    guiCalibration = "APPROVED_PAGES_VISUAL_PROVENANCE_ONLY__M1_NOT_PRODUCT_READY"
     spatialFxBuild = "SONKU_P99_AND_IMMERSIB_NATIVE_CATALOG_PLUS_SIX_EMBEDDED_SCENES_VERIFIED"
     spatialFxCatalogId = "armix.builtin.imersip.v1"
     immersibAcousticProfile = $immersibAcousticProfile
@@ -195,6 +191,23 @@ $manifest = [ordered]@{
     rappsonNativeField = ($env:FIELD_PREVIEW -ceq "true")
     fatStatus = "SOFTWARE_VERIFIED_PREVIEW_CANDIDATE"
     note = "No assertion of clean 0-FX sound, measured round-trip latency or native render-hardware XRUN."
+}
+if ($NativeSvgField) {
+    if ($nativeReceipt.exeSha256 -cne $manifest.exeSha256) { throw 'NATIVE_SVG_FIELD_PE_RECEIPT_MISMATCH' }
+    $manifest['mixerPresentation'] = 'NATIVE_JUCE_PRIMARY__WEBVIEW_FREE_FIELD'
+    $manifest['nativeSvgBinaryEvidence'] = $nativeReceipt
+} else {
+    $manifest['approvedGuiRoute'] = $approvedGui.authoritativePagesRoute
+    $manifest['approvedGuiOutput'] = $approvedGui.authoritativePagesOutput
+    $manifest['approvedGuiCanonicalSource'] = $approvedGui.canonicalSource
+    $manifest.approvedGuiCanonicalSha256 = $approvedGui.canonicalSourceSha256
+    $manifest.approvedGuiPagesSha256 = $approvedGui.approvedPagesHtmlSha256
+    $manifest.approvedGuiNativeHtmlSha256 = $approvedGui.nativeHtmlSha256
+    $manifest.approvedGuiManifestSha256 = (Get-FileHash -LiteralPath $approvedGuiManifestPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    $manifest['approvedGuiResourceCount'] = @($approvedGui.files).Count
+    $manifest['approvedGuiSource'] = "site/preview-v2 DOM + site/preview-buttons approved PNG skin (deterministic JUCE BinaryData)"
+    $manifest['approvedGuiAdapterStatus'] = "SCAFFOLD_ONLY__NOT_LIVE_PCM"
+    $manifest['guiCalibration'] = "APPROVED_PAGES_VISUAL_PROVENANCE_ONLY__M1_NOT_PRODUCT_READY"
 }
 $manifest | ConvertTo-Json -Depth 3 | Set-Content -LiteralPath (Join-Path $OutputDir "BUILD_PROVENANCE.json") -Encoding utf8
 Write-Host "Verified JUCE Windows GUI executable (not a test binary): $app"

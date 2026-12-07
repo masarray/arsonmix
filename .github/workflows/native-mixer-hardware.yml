@@ -200,11 +200,6 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node av-source/tools/rasterize_ui.cjs av-ui av-assets
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Install pinned WebView2 SDK for approved fallback
-        shell: pwsh
-        run: |
-          nuget install Microsoft.Web.WebView2 -Version 1.0.3485.44 -OutputDirectory .deps -NonInteractive
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Confirm pinned JUCE shared application lock contract
         shell: pwsh
         run: |
@@ -213,14 +208,13 @@ jobs:
       - name: Configure exact native pilot Release x64 (app only)
         shell: pwsh
         run: |
-          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 "-DJUCE_ROOT=$env:GITHUB_WORKSPACE/third_party/JUCE" "-DJUCE_WEBVIEW2_PACKAGE_LOCATION=$env:GITHUB_WORKSPACE/.deps" -DBUILD_TESTING=OFF -DARMIX_NATIVE_MIXER_PILOT=ON -DARMIX_NATIVE_MIXER_PRIMARY=ON -DARMIX_IMMERSIB_RELEASE_CANDIDATE=ON -DARMIX_IMMERSIB_NATURAL_BALANCE_FIELD=OFF -DARMIX_SONKU_APPROVED_P99_MAIN=ON -DARMIX_SONKU_NATIVE_GUI_PILOT=ON -DARMIX_NATIVE_ANTIVALS_CANDIDATE=ON "-DANTIVALS_ROOT=$PWD/av-source" "-DANTIVALS_UI_DIR=$PWD/av-ui"
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 "-DJUCE_ROOT=$env:GITHUB_WORKSPACE/third_party/JUCE" -DARMIX_NATIVE_WEBVIEW_FREE=ON -DBUILD_TESTING=OFF -DARMIX_NATIVE_MIXER_PILOT=ON -DARMIX_NATIVE_MIXER_PRIMARY=ON -DARMIX_IMMERSIB_RELEASE_CANDIDATE=ON -DARMIX_IMMERSIB_NATURAL_BALANCE_FIELD=OFF -DARMIX_SONKU_APPROVED_P99_MAIN=ON -DARMIX_SONKU_NATIVE_GUI_PILOT=ON -DARMIX_NATIVE_ANTIVALS_CANDIDATE=ON "-DANTIVALS_ROOT=$PWD/av-source" "-DANTIVALS_UI_DIR=$PWD/av-ui"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $cache = @(Get-Content -LiteralPath build/CMakeCache.txt -Encoding UTF8)
-          foreach ($flag in @('BUILD_TESTING:BOOL=OFF','ARMIX_NATIVE_MIXER_PILOT:BOOL=ON','ARMIX_NATIVE_MIXER_PRIMARY:BOOL=ON','ARMIX_IMMERSIB_RELEASE_CANDIDATE:BOOL=ON','ARMIX_SONKU_APPROVED_P99_MAIN:BOOL=ON','ARMIX_IMMERSIB_STAGE_MONITOR_RESEARCH:BOOL=ON','ARMIX_IMMERSIB_MUSICAL_EQ_RESEARCH:BOOL=ON','ARMIX_IMMERSIB_NATURAL_BALANCE_FIELD:BOOL=OFF')) {
+          foreach ($flag in @('BUILD_TESTING:BOOL=OFF','ARMIX_NATIVE_MIXER_PILOT:BOOL=ON','ARMIX_NATIVE_MIXER_PRIMARY:BOOL=ON','ARMIX_NATIVE_WEBVIEW_FREE:BOOL=ON','ARMIX_IMMERSIB_RELEASE_CANDIDATE:BOOL=ON','ARMIX_SONKU_APPROVED_P99_MAIN:BOOL=ON','ARMIX_IMMERSIB_STAGE_MONITOR_RESEARCH:BOOL=ON','ARMIX_IMMERSIB_MUSICAL_EQ_RESEARCH:BOOL=ON','ARMIX_IMMERSIB_NATURAL_BALANCE_FIELD:BOOL=OFF')) {
             if ($flag -notin $cache) { throw "NATIVE_FIELD_CONFIG_MISMATCH: $flag" }
           }
-          node scripts/check_approved_native_gui_release.mjs --source-only --bundle build/approved_gui
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (Test-Path -LiteralPath build/approved_gui) { throw 'NATIVE_SVG_FIELD_LEGACY_GUI_STAGED' }
       - name: Build only ARMixConsole Release
         shell: pwsh
         run: |
@@ -229,7 +223,7 @@ jobs:
       - name: Canonical portable package and approved FactoryFX inventory
         shell: pwsh
         run: |
-          & ./scripts/package_native_windows.ps1 -BuildDir build -OutputDir dist
+          & ./scripts/package_native_windows.ps1 -BuildDir build -OutputDir dist -NativeSvgField
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python scripts/factoryfx_release_bundle.py stage --lock config/factoryfx-approved-releases.json --output dist --best-effort
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -247,9 +241,8 @@ jobs:
           if ($inventory.exeSha256 -cne $manifest.exeSha256) { throw 'FIELD_NATIVE_FX_RECEIPT_PE_MISMATCH' }
           $manifest | Add-Member -NotePropertyName nativeFxInventory -NotePropertyValue $inventory
           $manifest.fatStatus = 'FIELD_PREVIEW_FULL_CTEST_NOT_RUN'
-          $manifest | Add-Member -NotePropertyName mixerPresentation -NotePropertyValue 'NATIVE_JUCE_PRIMARY__LAZY_COMPATIBILITY' -Force
           $manifest | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $path -Encoding utf8
-          & ./scripts/verify_native_windows_artifact.ps1 -OutputDir dist -NativeMixerPrimary
+          & ./scripts/verify_native_windows_artifact.ps1 -OutputDir dist -NativeMixerPrimary -NativeSvgField
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Copy-Item -LiteralPath av-source/LICENSE -Destination dist/AntiVals-LICENSE.txt
           if ((Get-FileHash dist/AntiVals-LICENSE.txt -Algorithm SHA256).Hash.ToLowerInvariant() -cne $manifest.antiValsLicenseSha256) { throw 'FIELD_ANTIVALS_LICENSE_MISMATCH' }
@@ -261,12 +254,12 @@ jobs:
       - name: Verify actual packaged native primary startup without audio
         shell: pwsh
         run: |
-          & ./scripts/verify_native_mixer_primary_startup.ps1 -OutputDir dist -EvidenceDir native-startup-evidence -ExpectedSha $env:EXPECTED_SOURCE_SHA
+          & ./scripts/verify_native_mixer_primary_startup.ps1 -OutputDir dist -EvidenceDir native-startup-evidence -ExpectedSha $env:EXPECTED_SOURCE_SHA -NativeSvgField
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify normal packaged EXE launch and cross-folder mixer exclusion
         shell: pwsh
         run: |
-          & ./scripts/verify_native_mixer_normal_launch.ps1 -OutputDir dist -EvidenceDir native-startup-evidence -ExpectedSha $env:EXPECTED_SOURCE_SHA
+          & ./scripts/verify_native_mixer_normal_launch.ps1 -OutputDir dist -EvidenceDir native-startup-evidence -ExpectedSha $env:EXPECTED_SOURCE_SHA -NativeSvgField
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Store actual Windows native startup receipt and raster
         if: ${{ always() }}

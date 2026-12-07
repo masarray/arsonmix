@@ -3,12 +3,14 @@
 # path, not a probe flag. Only a clean, disposable hosted runner is permitted.
 param([Parameter(Mandatory=$true)][string]$OutputDir,
       [Parameter(Mandatory=$true)][string]$EvidenceDir,
-      [Parameter(Mandatory=$true)][string]$ExpectedSha)
+      [Parameter(Mandatory=$true)][string]$ExpectedSha,
+      [switch]$NativeSvgField)
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'DISPOSABLE_HOSTED_RUNNER_REQUIRED' }
 $root = (Resolve-Path -LiteralPath $OutputDir).Path
 $m = Get-Content (Join-Path $root 'BUILD_PROVENANCE.json') -Raw | ConvertFrom-Json
-if ($m.sourceCommit -ne $ExpectedSha -or $m.mixerPresentation -ne 'NATIVE_JUCE_PRIMARY__LAZY_COMPATIBILITY') { throw 'NATIVE_NORMAL_LAUNCH_PACKAGE_MISMATCH' }
+$presentation = if ($NativeSvgField) {'NATIVE_JUCE_PRIMARY__WEBVIEW_FREE_FIELD'} else {'NATIVE_JUCE_PRIMARY__LAZY_COMPATIBILITY'}
+if ($m.sourceCommit -ne $ExpectedSha -or $m.mixerPresentation -ne $presentation) { throw 'NATIVE_NORMAL_LAUNCH_PACKAGE_MISMATCH' }
 $evidence = (New-Item -ItemType Directory -Path $EvidenceDir -Force).FullName
 $probeRoot = Join-Path $env:RUNNER_TEMP ('armix-normal-' + [guid]::NewGuid())
 $copy = Join-Path $probeRoot 'portable'

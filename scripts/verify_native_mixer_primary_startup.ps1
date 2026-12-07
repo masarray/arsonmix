@@ -2,14 +2,16 @@
 param(
     [Parameter(Mandatory=$true)][string]$OutputDir,
     [Parameter(Mandatory=$true)][string]$EvidenceDir,
-    [Parameter(Mandatory=$true)][string]$ExpectedSha
+    [Parameter(Mandatory=$true)][string]$ExpectedSha,
+    [switch]$NativeSvgField
 )
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path -LiteralPath $OutputDir).Path
 $manifest = Get-Content (Join-Path $root 'BUILD_PROVENANCE.json') -Raw | ConvertFrom-Json
 $exe = Join-Path $root 'ArSonMix-GUI10CH-P012-Windows-x64.exe'
+$presentation = if ($NativeSvgField) {'NATIVE_JUCE_PRIMARY__WEBVIEW_FREE_FIELD'} else {'NATIVE_JUCE_PRIMARY__LAZY_COMPATIBILITY'}
 if ($manifest.sourceCommit -ne $ExpectedSha -or
-    $manifest.mixerPresentation -ne 'NATIVE_JUCE_PRIMARY__LAZY_COMPATIBILITY' -or
+    $manifest.mixerPresentation -ne $presentation -or
     (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant() -ne $manifest.exeSha256) {
     throw 'NATIVE_PRIMARY_PACKAGE_IDENTITY_MISMATCH'
 }
@@ -52,6 +54,7 @@ try {
         throw 'NATIVE_PRIMARY_STARTUP_EVIDENCE_MISSING'
     }
     $r = Get-Content -LiteralPath $receipt -Raw | ConvertFrom-Json
+    if ($NativeSvgField -and $r.browserCompiled -ne $false) { throw 'NATIVE_PRIMARY_BROWSER_COMPILED_IN' }
     if ($r.sourceCommit -ne $ExpectedSha -or $r.renderer -ne 'NATIVE_JUCE_PRIMARY' -or
         $r.nativeShowing -ne $true -or $r.legacyShowing -ne $false -or
         $r.normalFieldVisualProbe -ne $true -or $r.autoUpdateHealthProbe -ne $false -or

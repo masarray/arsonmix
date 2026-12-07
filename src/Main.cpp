@@ -1773,6 +1773,7 @@ private:
         result->setProperty("nativeShowing",nativeMixerHost_->nativeActive());
         result->setProperty("legacyShowing",browser_.isShowing());
         result->setProperty("browserCreated",browser_.created());
+        result->setProperty("browserCompiled",JUCE_WEB_BROWSER != 0);
         result->setProperty("browserReady",browser_.loaded);
         result->setProperty("normalFieldVisualProbe",isNativeFieldVisualProbe());
         result->setProperty("autoUpdateHealthProbe",isAutoUpdateHealthProbe());
