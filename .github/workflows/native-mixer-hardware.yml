@@ -23,30 +23,41 @@ concurrency:
   group: native-mixer-hardware-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 jobs:
-  native-hardware:
-    if: ${{ github.head_ref == 'feature/native-svg-mixer-visual-parity' }}
+  cutover-request:
+    # A normal source push must not compile JUCE or package Windows.
+    if: ${{ github.event.pull_request.number == 1049 && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feature/native-svg-mixer-visual-parity' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 3
     outputs:
-      field_requested: ${{ steps.field_request.outputs.requested }}
+      requested: ${{ steps.cutover.outputs.requested }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
-      - name: Admit explicit exact-head native pilot FIELD request
-        id: field_request
+      - name: Check exact integrated SVG cutover request
+        id: cutover
         shell: bash
         env:
           EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-          if git log -1 --format=%s | grep -Fq '[native-mixer-field]'; then
-            echo 'requested=true' >> "$GITHUB_OUTPUT"
-          else
-            echo 'requested=false' >> "$GITHUB_OUTPUT"
-          fi
+          subject="$(git log -1 --format=%s)"
+          case "$subject" in
+            *'[native-svg-cutover]') echo 'requested=true' >> "$GITHUB_OUTPUT" ;;
+            *) echo 'requested=false' >> "$GITHUB_OUTPUT" ;;
+          esac
+  native-hardware:
+    needs: cutover-request
+    if: ${{ needs.cutover-request.outputs.requested == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: juce-framework/JUCE
@@ -154,8 +165,8 @@ jobs:
   # Reuse the canonical package + independent verifier; no relaxed checks.
   windows-pilot-field:
     name: Native mixer development FIELD pilot (not release qualification)
-    needs: native-hardware
-    if: ${{ needs.native-hardware.outputs.field_requested == 'true' && github.event.pull_request.number == 1049 && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feature/native-svg-mixer-visual-parity' }}
+    needs: [cutover-request, native-hardware]
+    if: ${{ needs.cutover-request.outputs.requested == 'true' && needs.native-hardware.result == 'success' }}
     runs-on: windows-2022
     timeout-minutes: 40
     env:
