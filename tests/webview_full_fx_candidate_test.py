@@ -20,6 +20,9 @@ class WebViewFullFxQualification(unittest.TestCase):
         self.exe = b"WEBVIEW_AWAITING_GUI_READY SONKU_NATIVE_EDITOR_PRESENTED JUCE_SVG_PNG " + b" ".join(
             f"NATIVE_{token}_PREPARE_EXCEPTION".encode() for token in FULL_FX_CATALOG.values())
 
+    def private_inventory(self):
+        return ["Vocal Throw" if name == "Vocal Delay (legacy recall)" else name for name in FULL_FX_CATALOG]
+
     def test_verified_fx_list(self):
         self.assertEqual(require_webview_full_fx(self.cache, self.exe), list(FULL_FX_CATALOG))
         self.assertEqual(len(FULL_FX_CATALOG), 21)
@@ -41,7 +44,7 @@ class WebViewFullFxQualification(unittest.TestCase):
         cache = self.cache + f"\r\n{OPTIC_FLAG}:BOOL=ON".encode()
         exe = b"MZ" + self.exe + b" ".join(OPTIC_MARKERS) + b"\x00" * (4 * 1024 * 1024)
         self.assertEqual(require_webview_full_fx(cache, exe, private_field=True),
-                         list(FULL_FX_CATALOG) + ["Voice Changer"])
+                         self.private_inventory() + ["Voice Changer"])
         with self.assertRaisesRegex(ValueError, "PUBLIC_PRIVATE_FX_FORBIDDEN"):
             require_webview_full_fx(cache, exe)
         with self.assertRaisesRegex(ValueError, "OPTIC_FIELD_FEATURE_DISABLED"):
@@ -57,7 +60,7 @@ class WebViewFullFxQualification(unittest.TestCase):
         cache = self.cache + f"\r\n{OPTIC_FLAG}:BOOL=ON\r\n{MULTIBAND_FLAG}:BOOL=ON".encode()
         exe = b"MZ" + self.exe + b" ".join(OPTIC_MARKERS + MULTIBAND_MARKERS) + b"\x00" * (4 * 1024 * 1024)
         self.assertEqual(require_webview_full_fx(cache, exe, private_field=True),
-                         list(FULL_FX_CATALOG) + ["Voice Changer", "Multiband Dynamics"])
+                         self.private_inventory() + ["Voice Changer", "Multiband Dynamics"])
         with self.assertRaisesRegex(ValueError, "PUBLIC_PRIVATE_FX_FORBIDDEN"):
             require_webview_full_fx(cache, exe)
         with self.assertRaisesRegex(ValueError, "MULTIBAND_FIELD_FEATURE_DISABLED"):
@@ -72,7 +75,7 @@ class WebViewFullFxQualification(unittest.TestCase):
         cache = self.cache + f"\r\n{OPTIC_FLAG}:BOOL=ON\r\n{DYNAMIC_EQ_FLAG}:BOOL=ON".encode()
         exe = b"MZ" + self.exe + b" ".join(OPTIC_MARKERS + DYNAMIC_EQ_MARKERS) + b"\x00" * (4 * 1024 * 1024)
         self.assertEqual(require_webview_full_fx(cache, exe, private_field=True),
-                         list(FULL_FX_CATALOG) + ["Voice Changer", "Dynamic EQ"])
+                         self.private_inventory() + ["Voice Changer", "Dynamic EQ"])
         with self.assertRaisesRegex(ValueError, "PUBLIC_PRIVATE_FX_FORBIDDEN"):
             require_webview_full_fx(cache, exe)
         with self.assertRaisesRegex(ValueError, "DYNAMIC_EQ_FIELD_FEATURE_DISABLED"):
@@ -87,7 +90,7 @@ class WebViewFullFxQualification(unittest.TestCase):
         cache = self.cache + f"\r\n{OPTIC_FLAG}:BOOL=ON\r\n{MULTIBAND_FLAG}:BOOL=ON\r\n{DYNAMIC_EQ_FLAG}:BOOL=ON\r\n{BENDER_FLAG}:BOOL=ON".encode()
         exe = b"MZ" + self.exe + b" ".join(OPTIC_MARKERS + MULTIBAND_MARKERS + DYNAMIC_EQ_MARKERS + BENDER_MARKERS) + b"\x00" * (4 * 1024 * 1024)
         effects = require_webview_full_fx(cache, exe, private_field=True)
-        self.assertEqual(effects, list(FULL_FX_CATALOG) + ["Voice Changer", "Multiband Dynamics", "Dynamic EQ", "ArSon Bender FLUX"])
+        self.assertEqual(effects, self.private_inventory() + ["Voice Changer", "Multiband Dynamics", "Dynamic EQ", "ArSon Bender FLUX"])
         self.assertEqual(len(effects), 25)
         workflow = (pathlib.Path(__file__).resolve().parents[1] / ".github/workflows/windows-webview-full-fx-field.yml").read_text(encoding="utf-8")
         self.assertIn("$expectedCount=if ($env:FIELD_PREVIEW -ceq 'true') { 25 } else { 22 }", workflow)

@@ -405,7 +405,6 @@
     "armix.builtin.auto-ducker.v1":"ArSonMixNativeDucker",
     "armix.builtin.anti-noiz.v1":"ArSonMixNativeAntiNoiz",
     "armix.builtin.arson-harmony.v1":"ArSonMixNativeHarmony",
-    "armix.builtin.vocal-throw.v1":"ArSonMixNativeVocalThrow",
     "armix.builtin.8d-sonku.v1":"ArSonMixNativeSonKu",
     "armix.builtin.de-ezzer.v1":"ArSonMixNativeDeEzzer",
     "armix.builtin.enhancer.v1":"ArSonMixNativeEnhancer",

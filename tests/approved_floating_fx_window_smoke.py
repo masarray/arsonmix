@@ -1,4 +1,4 @@
-"""FUX-1: actual Chromium smoke of SEVEN separately hosted original native FX UIs.
+"""FUX-1: actual Chromium smoke of remaining separately hosted original FX UIs.
 
 The tested URL is the native-only fx-window.html embedded in the same approved
 /preview/ resource bundle. Browser backend is an explicit CONTROL-only fake:
@@ -22,7 +22,6 @@ CASES=(
  ("armix.builtin.graphic-eq31.v1","#mxNativeGeq31"),
  ("armix.builtin.auto-ducker.v1","#mxNativeDucker"),
  ("armix.builtin.arson-harmony.v1","#mxNativeHarmony"),
- ("armix.builtin.vocal-throw.v1","#mxNativeVocalThrow"),
  ("armix.builtin.8d-sonku.v1","#mxNativeSonKu"),
 )
 CHANNEL="9007199254740993"
@@ -141,6 +140,22 @@ def main():
                     url=f"http://127.0.0.1:{server.server_address[1]}/fx-window.html"
                     chrome_reference=None
                     physical_power_transaction(browser,url)
+                    # Old requests may outlive a cutover. Reject the Afterglow
+                    # v1 catalog on the browser popup even with an exact lease.
+                    retired=browser.new_page(viewport={"width":1366,"height":768})
+                    try:
+                        retired.add_init_script(INIT)
+                        retired.goto(url)
+                        retired.wait_for_function("()=>__fxOutbound.some(x=>x.name==='arMixFloatingReady')")
+                        catalog="armix.builtin.vocal-throw.v1"
+                        payload={"snapshot":document(catalog),"channelId":CHANNEL,
+                                 "slot":0,"catalogId":catalog,"instanceId":INSTANCE}
+                        retired.evaluate("(p)=>window.__fxDispatch('arMixFloatingOpen',p)",payload)
+                        assert retired.locator("#mxNativeVocalThrow").is_hidden()
+                        assert not retired.evaluate("""()=>__fxOutbound.some(x=>
+                            x.name==='arMixFloatingPresented'&&x.payload?.catalogId==='armix.builtin.vocal-throw.v1')""")
+                    finally:
+                        retired.close()
                     for catalog,selector in CASES:
                         page=browser.new_page(viewport={"width":1580,"height":900},
                                                reduced_motion="reduce")
@@ -273,7 +288,6 @@ def main():
                                   "armix.builtin.auto-ducker.v1":"ArSonMixNativeDucker",
                                   "armix.builtin.graphic-eq31.v1":"ArSonMixGraphicEq31",
                                   "armix.builtin.arson-harmony.v1":"ArSonMixNativeHarmony",
-                                  "armix.builtin.vocal-throw.v1":"ArSonMixNativeVocalThrow",
                                   "armix.builtin.8d-sonku.v1":"ArSonMixNativeSonKu"
                                 }[catalog];
                                 if(catalog==="armix.builtin.auto-ducker.v1")
@@ -354,7 +368,7 @@ def main():
                     browser.close()
         finally:
             server.shutdown()
-    print("PASS seven original /preview/ FX editors loaded in separate native-only browser surface; no hardware certification")
+    print("PASS original browser-backed FX plus rejection of migrated Vocal Throw; no hardware certification")
 
 
 if __name__=="__main__":
