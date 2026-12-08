@@ -69,8 +69,14 @@ test('native FAT picks exact JUCE GUI target, not a test executable',()=>{
 
 test('JUCE embeds only generated approved Pages DOM, CSS, JS, and PNG button variant',()=>{
   const sourceBlock=cmake.split('juce_add_binary_data(ARMixAssets SOURCES')[1]?.split(')\n')[0]||'';
-  assert.match(sourceBlock,/ARMIX_APPROVED_GUI_DIR/);
-  assert.match(sourceBlock,/ARMIX_APPROVED_GUI_BINARIES/);
+  // The WebView resource list is empty in native-only FIELD; ordinary
+  // WebView builds still embed the exact generated Pages bundle.
+  assert.match(sourceBlock,/\$\{ARMIX_WEB_UI_RESOURCES\}/);
+  const webResources=cmake.split('set(ARMIX_WEB_UI_RESOURCES')[1]?.split(')\n')[0]||'';
+  assert.match(webResources,/ARMIX_APPROVED_GUI_DIR/);
+  assert.match(webResources,/ARMIX_APPROVED_GUI_BINARIES/);
+  assert.match(cmake,/if\(ARMIX_HAS_WEB_BROWSER\)\s*set\(ARMIX_APPROVED_GUI_DIR/);
+  assert.doesNotMatch(webResources,/web\/index\.html|web\/console-native\.html/);
   assert.doesNotMatch(sourceBlock,/web\/index\.html|web\/console-native\.html/);
   assert.match(cmake,/build_approved_native_gui\.py/);
   assert.match(cmake,/site\/preview-v2/);
@@ -100,7 +106,7 @@ test('independent release gate rejects old self-consistent web hash artifact',()
     'approvedGuiNativeHtmlSha256','approvedGuiManifestSha256',
     'approvedGuiCanonicalSha256','approvedGuiResourceCount','approvedGuiAdapterStatus'
   ]) {
-    assert.ok(packaging.includes(field+' = '), 'missing manifest field '+field);
+    assert.match(packaging,new RegExp("(?:\\."+field+"|\\['"+field+"'\\])\\s*="), 'missing manifest field '+field);
     assert.ok(verify.includes('manifest.'+field), 'independent gate missing '+field);
   }
   assert.match(verify,/scripts\/build_approved_native_gui\.py --out \$approvedGuiDir --verify/);
@@ -119,10 +125,11 @@ test('independent release gate rejects old self-consistent web hash artifact',()
 });
 
 test('native bridge authenticates UI readiness but never hallucinates PCM/VST3 LIVE',()=>{
-  assert.match(cmake,/JUCE_USE_WIN_WEBVIEW2_WITH_STATIC_LINKING=1/);
-  // Windows still requires WebView2, but other native platforms must not.
-  assert.ok(cmake.includes('NEEDS_WEBVIEW2 ${WIN32}') || cmake.includes('NEEDS_WEBVIEW2 TRUE'));
-  assert.ok(cmake.includes('if(WIN32)') && cmake.includes('JUCE_USE_WIN_WEBVIEW2_WITH_STATIC_LINKING=1'));
+  assert.match(cmake,/set\(ARMIX_HAS_WEB_BROWSER 1\)/);
+  assert.match(cmake,/set\(ARMIX_NEEDS_WEBVIEW2 \$\{WIN32\}\)/);
+  assert.match(cmake,/if\(ARMIX_NATIVE_WEBVIEW_FREE\)\s*set\(ARMIX_HAS_WEB_BROWSER 0\)\s*set\(ARMIX_NEEDS_WEBVIEW2 FALSE\)/);
+  assert.match(cmake,/NEEDS_WEBVIEW2 \$\{ARMIX_NEEDS_WEBVIEW2\}/);
+  assert.match(cmake,/JUCE_USE_WIN_WEBVIEW2_WITH_STATIC_LINKING=\$\{ARMIX_HAS_WEB_BROWSER\}/);
   assert.match(nativeMain,/WebBrowserComponent::areOptionsSupported \(webViewOptions\(\)\)/);
   assert.match(nativeMain,/WEBVIEW2_GUI_READY_TIMEOUT/);
   assert.match(nativeMain,/withEventListener \("arMixGuiReady"/);
@@ -130,7 +137,7 @@ test('native bridge authenticates UI readiness but never hallucinates PCM/VST3 L
   assert.match(adapter,/emitEvent\("arMixGuiReady"/);
   assert.match(adapter,/acceptedGraphConnected:false/);
   assert.match(adapter,/productionCallbackLive:false/);
-  assert.match(packaging,/webView2LoaderMode = "JUCE_WEBVIEW2_LOADER_STATIC_LINKED_V1"/);
+  assert.match(packaging,/webView2LoaderMode\s*=\s*\$\(if \(\$NativeSvgField\) \{"JUCE_WEB_BROWSER_COMPILED_OUT"\} else \{"JUCE_WEBVIEW2_LOADER_STATIC_LINKED_V1"\}\)/);
   assert.match(verify,/manifest\.webView2LoaderMode/);
   assert.match(verify,/WEBVIEW2_GUI_READY_TIMEOUT/);
 });

@@ -8435,8 +8435,10 @@ private:
                 wasapiRecovery_.cancel();
                 diagnostics_.record("CUSTOM_AUDIO_APPLY_OK",
                     typeName+" | "+juce::String(static_cast<int>(monotonicMilliseconds()-start))+" ms");
-                if(!preserveOutputIntent||previousMonitor)requestAutomaticMain(!previousMonitor);
-                else autoMainEpoch_=0; // pin-only Apply is not first-sound consent
+                // Explicit device Apply can resume internal sources without
+                // a mic; pin-only Apply never grants output consent.
+                if(!preserveOutputIntent||previousMonitor)requestAutomaticMain(false);
+                else autoMainEpoch_=0;
                 resumeStream(false);
                 send(true,engine_.isMonitorEnabled()?"ACCEPTED_LIVE":"ACCEPTED_MUTED",{});
                 break;
@@ -8555,6 +8557,7 @@ private:
                                 if(startupDeviceQuarantined_)startupDeviceRecoveryClearing_=true;
                                 asioRecoveryEpoch_=engine_.dryRoutingLabEpoch();
                                 wasapiRecovery_.recovered();
+                                requestAutomaticMain(false); // same explicit Apply admission, including internal sources
                                 resumeRecoveredOfflineStream(parked,streamGeneration,asioRecoveryEpoch_);
                                 diagnostics_.record("CUSTOM_AUDIO_APPLY_OK",
                                     typeName+" | "+juce::String(static_cast<int>(monotonicMilliseconds()-start))+" ms");
@@ -11227,6 +11230,11 @@ private:
                 diagnostics_.record("DYNAMIC_MIXER_RESTORE_REJECTED",error);
                 return error;
             }
+            // Explicit Apply can restore the saved graph before the startup
+            // catalog timer reaches its one-shot inspection. That completed
+            // restore IS the inspection: never replay the checkpoint or leave
+            // a false recovery latch blocking an already installed MAIN.
+            mixerSessionStartupInspected_=true;
             mixerSessionRecoveryPending_=false;
             acceptSessionIdentity();
             if(holdMain) {
@@ -19232,6 +19240,7 @@ private:
         }
         retainedOfflineFxActive_=false;
         retainedOfflineEpoch_=retainedOfflineOwnerEpoch_=retainedOfflineRevision_=0;
+        mixerSessionStartupInspected_=true; // the authoritative workspace is now installed
         mixerSessionRecoveryPending_=false;
         mixerSessionId_=id;
         lastMixerSessionFingerprint_.clear();
@@ -21199,12 +21208,9 @@ private:
             nativeSetupNoticeShown_=setupNeeded;
             if(recoveryEpisode!=0&&recoveryEpisode!=nativeRecoveryEpisodeShown_&&nativeMixerHost_->nativeActive()){
                 nativeRecoveryEpisodeShown_=recoveryEpisode;
-                juce::MessageManager::callAsync([safe=juce::Component::SafePointer<ConsoleWindow>(this)]{
-                    if(safe&&!safe->sessionLifecycleShuttingDown_&&!safe->deviceApply_.busy()&&
-                       !safe->automaticDriverLifecycleBlocked()&&safe->nativeMixerHost_&&
-                       (!safe->engine_.directRouteAuthorized()||safe->engine_.hasRetainedUnboundMixer()))
-                        safe->nativeMixerHost_->openAudioIo();
-                });
+                // Native opens on Mixer. A recovery suggestion must not
+                // steal the active tab or open an unsolicited modal surface.
+                nativeMixerHost_->notice("Audio I/O needs attention - open AUDIO I/O",true);
             }
         }
 #endif

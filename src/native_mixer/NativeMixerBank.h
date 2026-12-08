@@ -190,7 +190,8 @@ public:
         const bool nextWireLevel=nextWireGain&&std::any_of(p.edges.begin(),p.edges.end(),[&](const auto& e){
             return e.to==c.id&&e.enabled&&c.role!="MAIN";
         });
-        if(wireLevelEnabled!=nextWireLevel&&drag==Drag::wireLevel)drag=Drag::none;
+        const bool wireAdmissionChanged=wireLevelEnabled!=nextWireLevel;
+        if(wireAdmissionChanged&&drag==Drag::wireLevel)drag=Drag::none;
         wireLevelEnabled=nextWireLevel;
         const bool wireFaceChanged=nextWireOut!=wireOutConnected||nextWireIn!=wireInConnected;
         wireOutConnected=nextWireOut;wireInConnected=nextWireIn;
@@ -253,7 +254,7 @@ public:
         if(chromeChanged)repaint();
         else{
             if(rackFaceChanged||availabilityChanged)repaint(row(Row::effects));
-            if(wireFaceChanged)repaint(row(Row::wire));
+            if(wireFaceChanged||wireAdmissionChanged)repaint(row(Row::wire));
         }
     }
     std::function<void(std::uint64_t)> onWireMenu,onOutMenu,onInMenu,onExtMenu,onVisualSelect;
@@ -378,7 +379,8 @@ public:
             (channel.role=="INPUT"?"INPUT GAIN":"WIRE GAIN"):"FX RACK",
             processingTitle,juce::Justification::centredLeft,1,.8f);
         if(fold.effects&&processingView()==ProcessingView::effects){
-            g.setFont(juce::FontOptions(10.f));g.setColour(juce::Colour(0xffa1b2bd));
+            static const auto rackCountFont=armix::ui::EmbeddedInterLookAndFeel::font(10.f,false,true);
+            g.setFont(rackCountFont);g.setColour(juce::Colour(0xffa9bdc7));
             g.drawText(juce::String(channel.effects.size())+"/8",fxHeader.withTrimmedRight(29).removeFromRight(30),juce::Justification::centredRight);
         }
         g.setFont(juce::FontOptions(11.f));
@@ -407,7 +409,8 @@ public:
                     drawRackRemove(g,remove,fxRemoveAvailable,fxRemoveAvailable&&pressedRemoveFx.isNotEmpty()&&
                         pressedRemoveFx==insert.instance);
                     g.setColour(face==FxPowerFace::on?juce::Colour(0xffe0e8ec):juce::Colour(0xffa2aaae));
-                    g.setFont(juce::FontOptions(12.f));
+                    static const auto insertFont=armix::ui::EmbeddedInterLookAndFeel::font(12.f);
+                    g.setFont(insertFont);
                     g.drawText(insert.name,label.reduced(2,0),juce::Justification::centredLeft,true);
                     slots.removeFromTop(fxRowGap);
                 }
@@ -456,6 +459,10 @@ public:
         const auto b=row(Row::wire);
         const float x=fold.wire?float(getWidth())*(out?.135f:.46f):float(getWidth()/2+(out?9:-9));
         return {x,float(b.getY()+(fold.wire?18:b.getHeight()/2))};
+    }
+    bool reservesWirePointer(juce::Point<int> point)const{
+        if(!fold.wire||!row(Row::wire).contains(point))return false;
+        return wireLevelAt(point)||(channel.role!="MAIN"&&jack(true).getDistanceFrom(point.toFloat())<=12.f);
     }
     std::function<void(std::uint64_t)> onIdentity;
     std::function<void(std::uint64_t,bool)> onGroupPick;
@@ -522,13 +529,20 @@ public:
             }
         }
         if(!e.mods.isLeftButtonDown())return;
+        // Dragging receiver LVL must not re-arm OUT or hide selected cables.
+        if(wireLevelAt(e.getPosition())){
+            if(e.getNumberOfClicks()==1){
+                drag=Drag::wireLevel;draft=start=float(*channel.wireGain);
+                origin=e.position;latched=armed=false;
+            }
+            return;
+        }
         selectChannel(channel.id);
         if(fold.wire&&channel.role!="MAIN"&&onWireGesture&&jack(true).getDistanceFrom(e.position)<=12.f){
             drag=Drag::wire;onWireGesture(channel.id,WireGesturePhase::begin,bankPoint(e.position));return;
         }
         if(e.getNumberOfClicks()>1&&resettableScalarAt(e.getPosition()))return;
-        if(wireLevelAt(e.getPosition())){drag=Drag::wireLevel;draft=float(channel.wireGain.value_or(0));}
-        else if(panEnabled&&row(Row::pan).contains(e.getPosition())){
+        if(panEnabled&&row(Row::pan).contains(e.getPosition())){
             drag=Drag::pan;draft=channel.pan;
             const auto track=panBounds().toFloat();
             const float pointerDelta=e.position.x-(track.getX()+(channel.pan+1.f)*.5f*track.getWidth());
@@ -544,6 +558,12 @@ public:
     void mouseMove(const juce::MouseEvent& e) override {updateFxHover(e.getPosition());}
     void mouseExit(const juce::MouseEvent&) override {updateFxHover({-1,-1});}
     void mouseWheelMove(const juce::MouseEvent& e,const juce::MouseWheelDetails& wheel)override{
+        if(!e.mods.isCtrlDown()&&wireLevelAt(e.getPosition())&&std::isfinite(wheel.deltaY)&&wheel.deltaY!=0.f){
+            const auto step=e.mods.isShiftDown()?.1:1.;
+            const auto db=std::clamp(std::round((*channel.wireGain+std::copysign(step,wheel.deltaY))*10.)/10.,-60.,6.);
+            submit(channel.id,"SET_WIRE_SUM_GAIN",db,0,true);
+            return;
+        }
         if(rackOverflow()&&row(Row::effects).contains(e.getPosition())&&wheel.deltaY!=0){
             const auto next=std::clamp(fxFirst+(wheel.deltaY<0?1:-1),0,rackScrollMax());
             if(next!=fxFirst){fxFirst=next;rackScroll.setCurrentRangeStart(double(next),juce::dontSendNotification);repaint(row(Row::effects));}
@@ -563,14 +583,20 @@ public:
         }
         if(drag==Drag::none)return;
         if(drag==Drag::wire){if(onWireGesture)onWireGesture(channel.id,WireGesturePhase::move,bankPoint(e.position));return;}
-        if(!armed&&e.position.getDistanceFrom(origin)<6)return;armed=true;
-        if(drag==Drag::pan)draft=panDraftAt(e,false);
+        if(drag!=Drag::wireLevel&&!armed&&e.position.getDistanceFrom(origin)<6)return;
+        if(drag==Drag::wireLevel){
+            const auto delta=e.position-origin;
+            const auto db=std::round(std::clamp(start+(delta.x-delta.y)/(e.mods.isShiftDown()?14.f:3.f),-60.f,6.f)*10.f)/10.f;
+            if(db==draft)return;
+            draft=db;
+        }else if(drag==Drag::pan)draft=panDraftAt(e,false);
         else {
             const bool input=drag==Drag::gain&&gainEnabled;
             auto val=std::clamp(start+(origin.y-e.position.y)*.25f,input?-24.f:-60.f,input?24.f:6.f);
             if(!e.mods.isAltDown()&&std::abs(val)<=(latched?3.2f:1.6f)){latched=true;val=0;}else latched=false;
             draft=std::round(val*10)/10;
         }
+        armed=true;
         repaint(row(scalarRow(drag)));
         submit(channel.id,scalarOp(drag),double(draft),0,false);
     }
@@ -687,23 +713,20 @@ private:
         const auto level=wireLevelCentre();
         // Draw the approved idle faces around the SAME jack anchors used
         // by hit-testing and the WIRE layer. Color is accepted readback.
-        art.drawWireFaces(g,out,in,level);
+        const auto db=drag==Drag::wireLevel?double(draft):channel.wireGain.value_or(0.);
+        // Public mask rotates through -135…+135°; its original notch points
+        // +45°, so subtract that intrinsic angle to match the WebView face.
+        const auto angle=wireInConnected?juce::degreesToRadians(float(-180.+270.*std::clamp((db+60.)/66.,0.,1.))):0.f;
+        art.drawWireFaces(g,out,in,level,wireInConnected?accent():juce::Colour(0xff4b535b),angle);
         if(wireOutConnected){
-            g.setColour(juce::Colour(0xff45b8dc));
-            g.drawEllipse(juce::Rectangle<float>(11.f,11.f).withCentre(out),1.f);
+            g.setColour(accent());
+            g.fillEllipse(juce::Rectangle<float>(10.f,10.f).withCentre(out));
         }
         if(wireInConnected){
             g.setColour(accent());
             g.drawEllipse(juce::Rectangle<float>(26.f,26.f).withCentre(in),1.25f);
             g.fillEllipse(juce::Rectangle<float>(8.f,8.f).withCentre(in));
-            g.drawEllipse(juce::Rectangle<float>(17.f,17.f).withCentre(level),1.f);
-        }
-        if(wireLevelEnabled){
-            const double db=drag==Drag::wireLevel?double(draft):channel.wireGain.value_or(0.);
-            const float angle=juce::degreesToRadians(float(std::clamp(db/(db<0?60.:6.),-1.,1.))*132.f);
-            const juce::Point<float> radius(std::sin(angle),-std::cos(angle));
-            g.setColour(juce::Colour(0xffd7edf4));
-            g.drawLine(juce::Line<float>(level+radius*3.0f,level+radius*6.5f),1.35f);
+
         }
         if(getWidth()>=116){
             drawLabel(out.translated(8,0),"OUT");drawLabel(in.translated(14,0),"IN");
@@ -919,6 +942,13 @@ public:
         midiRibbon.onClick=[this]{if(onMidiTool)onMidiTool();};
         padRibbon.onClick=[this]{if(onSoundPadTool)onSoundPadTool();};
         browserRibbon.onClick=[this]{if(onBrowserTool)onBrowserTool();};
+        layer.reservesControl=[this](juce::Point<int> point){
+            const auto bankPoint=point+layer.getPosition();
+            for(const auto& strip:strips)
+                if(strip->getBounds().contains(bankPoint))
+                    return strip->reservesWirePointer(bankPoint-strip->getPosition());
+            return false;
+        };
         layer.onSelect=[this](std::uint64_t id){selectAcceptedWire(id);};
         layer.onMenu=[this](auto edge){showEdgeMenu(edge);};
         layer.onBeginUnplug=[this](auto edge){

@@ -378,10 +378,14 @@ test("P0 manual VST3 Open fences vendor preparation and retains Hotkey session",
   const instantiate=open.indexOf("engine.restoreNativeMixerSession(");
   assert.ok(arm>=0&&materialize>arm&&instantiate>materialize,
     "crash guard must arm BEFORE logical FX and vendor graph preparation");
-  const stage=open.indexOf("job->batch.stage(");
+  const stage=open.indexOf("job->batch.stageSession(");
   const completion=open.indexOf("safe->finishPhysicalMixerOpen(");
   assert.ok(stage>materialize&&completion>stage&&instantiate>completion,
     "isolated worker preparation and verified completion must precede the same physical Open commit");
+  assert.match(open,/batch.takeSession\(insert,state,out\)/);
+  assert.match(open,/failure=live.inspectNativeMixerSessionBinding\(job->doc,current/);
+  assert.match(open,/safe->finishPhysicalMixerOpen\(failure,std::move\(job->doc\),job->states,file,\s*chosenEpoch,std::move\(job->guard\),hadPreviousCrashEvidence,&factory\)/);
+  assert.match(open,/if\(error.isEmpty\(\)\) \{[\s\S]*?engine.restoreNativeMixerSession/);
   assert.match(open,/hadPreviousCrashEvidence=explicitRecovery->interrupted\(\)/);
   assert.match(open,/if\(error\.isNotEmpty\(\)&&explicitRecovery&&!hadPreviousCrashEvidence\)/);
   assert.match(open,/startupFxGuard_=std::move\(explicitRecovery\)/);

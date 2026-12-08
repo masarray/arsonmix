@@ -119,13 +119,6 @@ public:
             const auto text=readable?juce::String(shown,1)+" dB":"-- dB";
             const auto just=juce::Justification::centred;
             g.setFont(readoutFont());
-            if(readable){
-                // Narrow optical bloom for an LCD only. Keep glyph centres
-                // crisp; the static rulers deliberately have no halo.
-                g.setColour(colour.withAlpha(.13f));
-                g.drawText(text,readout.translated(-1,0),just);
-                g.drawText(text,readout.translated(1,0),just);
-            }
             g.setColour(colour);g.drawText(text,readout,just);
         }
         drawClipLamps(g);
@@ -367,10 +360,15 @@ private:
         const int height=meterHeight(),bottom=meterBottom();
         const auto columns=levelFaderColumns(getWidth());
         const juce::Rectangle<float> lens(float(columns.meterX),float(boxY),float(columns.meterWidth),float(getHeight()-boxY-6));
-        g.setColour(juce::Colour(0xff061219));g.fillRoundedRectangle(lens,5);
+        // WebView has two optical surfaces: a black numeral rail and
+        // a separate blue-black LED well, not one cyan instrument slab.
+        g.setColour(juce::Colour(0xff0a1013));g.fillRoundedRectangle(lens,5);
         g.setColour(juce::Colour(0xff314b57));g.drawRoundedRectangle(lens.reduced(.5f),4.5f,1);
         auto well=lens.withWidth(float(columns.wellWidth)).reduced(1,1);
         g.setColour(juce::Colour(0xff06121a));g.fillRoundedRectangle(well,4);
+        g.setColour(juce::Colour(0xff16252e));g.drawRoundedRectangle(well.reduced(.5f),3.5f,1.f);
+        g.setColour(juce::Colour(0xff020609));
+        g.fillRect(lens.getX()+columns.wellWidth,lens.getY()+3.f,1.f,lens.getHeight()-6.f);
         for(int lane=0;lane<(state.stereo?2:1);++lane){
             const int x=meterX(lane);
             g.setColour(juce::Colour(0xff030b11));g.fillRect(x,meterTop,laneWidth,height);

@@ -132,6 +132,11 @@ static void runFluxFieldQualification(const juce::File& out,const juce::String& 
         DynamicChannelFxLeaseBank::renderForRole(bank.get(),{1},l.data(),r.data(),480,ChannelRole::input);
         require(std::all_of(l.begin(),l.end(),[](float v){return v==.25f;})&&l==r,
             "failed serial slot preserves dry PCM");
+        require(!(*failed)->bypassRequested.load(std::memory_order_acquire),
+            "state hold does not rewrite saved bypass intent");
+        DynamicChannelFxLeaseBank::renderForRole(bank.get(),{1},l.data(),r.data(),480,ChannelRole::fxReturn);
+        require(std::all_of(l.begin(),l.end(),[](float v){return v==0.f;})&&l==r,
+            "failed slot never leaks dry PCM on a wet return");
         auto previous=bank;bad.bytes.append(invalid,sizeof(invalid));
         require(Restore::prepare(doc,{bad,good},formats,48000.,480,1,2,bank,nullptr,&held).isNotEmpty()&&bank==previous,
             "corrupt blob hash remains fatal, no publication");

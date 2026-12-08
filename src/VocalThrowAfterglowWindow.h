@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "NativeOwnedFloatingWindow.h"
+#include "FloatingCaptionDrag.h"
 #include "../engine/builtin_fx/VocalThrow.h"
 #include "BinaryData.h"
 #include <array>
@@ -67,7 +68,6 @@ public:
                 for(int x=0;x<getWidth();++x)
                     dragMask_[std::size_t(y*getWidth()+x)]=pixels.getPixelColour(x,y).getAlpha();
         }
-        setMouseCursor(juce::MouseCursor::DraggingHandCursor);
         close_.bind(*this,"Close",closeBox,[this]{hide();});
         trigger_.bind(*this,"THROW",triggerBox,[this]{accept({});});
         tap_.bind(*this,"TAP",{440,164,34,26},[this]{tap();});
@@ -157,15 +157,25 @@ public:
         if(!shown)hide();
         return shown;
     }
-    void hide() {stopTimer();dragging_=movingWindow_=false;preview_.reset();menu_=Menu::closed;setVisible(false);}
+    void hide() {stopTimer();light_=LightState::idle;dragging_=false;captionDrag_.end();preview_.reset();menu_=Menu::closed;setVisible(false);}
     void mouseDown(const juce::MouseEvent& e) override {
-        movingWindow_=e.mods.isLeftButtonDown()&&e.eventComponent==this;
-        if(movingWindow_)drag_.startDraggingComponent(this,e);
+        captionDrag_.end();
+        if(!e.mods.isLeftButtonDown()||e.eventComponent!=this||!captionSurface(e.getPosition()))return;
+        const auto pointer=e.source.getScreenPosition().roundToInt();
+        const auto window=getPosition();
+        captionDrag_.begin({pointer.x,pointer.y},{window.x,window.y});
     }
     void mouseDrag(const juce::MouseEvent& e) override {
-        if(movingWindow_)drag_.dragComponent(this,e,nullptr);
+        if(!e.mods.isLeftButtonDown()){captionDrag_.end();return;}
+        const auto pointer=e.source.getScreenPosition().roundToInt();
+        if(const auto next=captionDrag_.move({pointer.x,pointer.y}))
+            setTopLeftPosition(next->x,next->y);
     }
-    void mouseUp(const juce::MouseEvent&) override {movingWindow_=false;}
+    void mouseUp(const juce::MouseEvent&) override {captionDrag_.end();}
+    void mouseMove(const juce::MouseEvent& e) override {
+        const auto wanted=captionSurface(e.getPosition())?juce::MouseCursor::DraggingHandCursor:juce::MouseCursor::NormalCursor;
+        if(wanted!=captionCursor_){captionCursor_=wanted;setMouseCursor(wanted);}
+    }
     bool keyPressed(const juce::KeyPress& k) override {
         if(k==juce::KeyPress::escapeKey){if(menu_==Menu::closed)hide();else leaveMenu();return true;}
         return false;
@@ -173,6 +183,12 @@ public:
     bool hitTest(int x,int y) override {
         if(!faceplate_.getBounds().contains(x,y)||dragMask_.empty())return false;
         return dragMask_[std::size_t(y*faceplate_.getWidth()+x)]>=32;
+    }
+    bool captionSurface(juce::Point<int> p) {
+        // One contiguous hit area includes both engraved titles and the
+        // blank chrome to either side of Close. Only actual buttons or
+        // transparent pixels are excluded; letters are paint, not widgets.
+        return p.y<64&&!closeBox.contains(p)&&hitTest(p.x,p.y);
     }
     void paint(juce::Graphics& g) override {
         {
@@ -187,9 +203,30 @@ public:
         if(trigger_.isDown())cap=cap.reduced(2.9f).translated(0,2.3f);
         const bool tail=state_&&state_->tail;
         const bool sending=state_&&state_->sending;
-        const bool lit=sending||tail||trigger_.isDown();
-        layer(g,4,cap);layer(g,lit?6:5,cap);
-        if(lit)layer(g,7,{67,92,106,106});
+        const bool lit=state_&&!state_->bypass&&(sending||tail||trigger_.isDown());
+        const float accent=lit?lightAccent():0.f;
+        layer(g,4,cap);
+        // Original Figma chrome and ring stay fixed. Light is layered inside
+        // the plunger instead of tinting the frame or the transparent peer.
+        if(lit){
+            const auto centre=cap.getCentre();
+            const auto radius=cap.getWidth()*.485f;
+            g.setGradientFill(juce::ColourGradient(
+                juce::Colour(0xffff7129).withAlpha(.18f+.19f*accent),centre,
+                juce::Colours::transparentBlack,centre.translated(radius,0.f),true));
+            g.fillEllipse(cap.reduced(1.f));
+        }
+        layer(g,lit?6:5,cap);
+        if(lit){
+            layer(g,7,{67,92,106,106},.64f+.36f*accent);
+            juce::Graphics::ScopedSaveState lightState(g);
+            g.setOpacity(.77f+.23f*accent);
+            g.drawImageAt(triggerEmitter(),67,92);
+            // Keep the Figma lettering contours. Only its illumination
+            // changes here, matching the prototype's yellow backlighting.
+            g.setColour(juce::Colour(0xffffe875).withAlpha(.70f+.30f*accent));
+            if(art_[6].isValid())g.drawImage(art_[6],cap,juce::RectanglePlacement::stretchToFit,true);
+        }
         label(g,sending?"SENDING":tail?"ECHO TAIL":"READY",{55,204,130,18},9,
               lit?amber:0xffb7aca0);
         layer(g,9,{223,79,269,128});
@@ -205,7 +242,8 @@ public:
 private:
     using R=juce::Rectangle<int>;
     static inline const R closeBox{664,21,27,27},powerBox{645,245,46,27},
-                       triggerBox{63,88,114,114},mixBox{538,81,115,115},mixArea{527,74,136,147};
+                       triggerBox{63,88,114,114},mixBox{538,81,115,115},mixArea{527,74,136,147},
+                       performanceArea{54,79,132,143},lcdArea{223,79,269,128};
     static constexpr juce::uint32 amber=0xffffbc72;
     class Key final : public juce::Button {
     public:
@@ -213,7 +251,7 @@ private:
         void bind(VocalThrowAfterglowWindow& view,const char* text,R r,std::function<void()> action) {
             view_=&view;setName(text);setButtonText(text);setBounds(r);
             setWantsKeyboardFocus(true);onClick=std::move(action);
-            onStateChange=[this]{if(view_&&this==&view_->trigger_)view_->repaint(triggerBox.expanded(8));};
+            onStateChange=[this]{if(view_&&this==&view_->trigger_)view_->repaint(performanceArea);};
             view.addAndMakeVisible(*this);
         }
         void paintButton(juce::Graphics& g,bool over,bool down) override {
@@ -258,10 +296,10 @@ private:
         g.setFont(services_.inter?services_.inter(points):juce::Font(juce::FontOptions(points,juce::Font::bold)));
         g.drawFittedText(text,r,align,1);
     }
-    void layer(juce::Graphics& g,int i,juce::Rectangle<float> r) {
+    void layer(juce::Graphics& g,int i,juce::Rectangle<float> r,float opacity=1.f) {
         if(const auto& im=art_[std::size_t(i)];im.isValid()){
             juce::Graphics::ScopedSaveState state(g);
-            g.setOpacity(1.f);
+            g.setOpacity(opacity);
             g.drawImage(im,r,juce::RectanglePlacement::stretchToFit);
         }
     }
@@ -271,8 +309,8 @@ private:
         const float start=-2.35619449f,last=start+4.71238898f*mix;
         juce::Path arc;
         if(mix>0)arc.addCentredArc(centre,cy,radius,radius,0,start,last,true);
-        for(const auto& [width,colour]:std::array<std::pair<float,juce::uint32>,3>{{
-            {5.8f,0x66e07e34},{3.3f,0xffff9a52},{1.25f,0xffffe3ac}}}) {
+        for(const auto& [width,colour]:std::array<std::pair<float,juce::uint32>,4>{{
+            {7.4f,0x38fc7431},{5.6f,0x78f7833b},{3.25f,0xffff963c},{1.25f,0xffffe3aa}}}) {
             g.setColour(juce::Colour(colour));g.strokePath(arc,{width,juce::PathStrokeType::curved,juce::PathStrokeType::rounded});
         }
         for(int i=0;i<25;++i){
@@ -291,7 +329,7 @@ private:
         const bool hit=s.settings.mode==Settings::hitMode;
         label(g,detailsVisible_?(hit?"ECHO SETTINGS":"CAPTURE SETTINGS"):(hit?"HIT ECHO":"PHRASE TAIL"),{239,93,110,15},9,
               0xffb9a99c,juce::Justification::centredLeft);
-        label(g,warning_.isNotEmpty()?warning_:s.sending?"SEND ON":s.tail?"ECHO TAIL":s.canThrow?"STANDBY":"OFFLINE",
+        label(g,warning_.isNotEmpty()?warning_:s.bypass?"BYPASSED":s.sending?"SEND ON":s.tail?"ECHO TAIL":s.canThrow?"STANDBY":"OFFLINE",
               {318,93,156,15},9,amber,juce::Justification::centredRight);
         if(detailsVisible_){
             const auto& v=s.settings;
@@ -304,33 +342,114 @@ private:
             for(int i=0;i<6;++i)if(!hit||(i!=1&&i!=2))label(g,vals[std::size_t(i)],
                 {254+(i%3)*80,109+(i/3)*24,42,20},9,amber);
         }else for(int side=0;side<2;++side){
+            const float age=lightAge();
             label(g,side?"R":"L",{239,112+20*side,14,15},9);
             for(int i=0;i<5;++i){
                 const auto r=juce::Rectangle<float>{261.f+42.f*float(i),117.f+20.f*float(side),32.f,4.f};
-                // Only animate on observed tail. This is status, not a claimed PCM level meter.
-                if(s.tail){
-                    const auto d=(step_+i+side*2)%9;
-                    g.setColour(juce::Colour(amber).withAlpha(d<3?.22f:.06f));g.fillRoundedRectangle(r.expanded(d<3?3.f:1.f),4);
-                    g.setColour(juce::Colour(amber).withAlpha(d<3?.9f:.23f));
-                }else g.setColour(juce::Colour(0xff392923));
+                // Status animation follows the accepted SEND/TAIL state.
+                // Never imply this is a PCM meter, repeat count or ping-pong.
+                const float light=lcdIntensity(i,side,age);
+                g.setColour(juce::Colour(0xff392923));
                 g.fillRoundedRectangle(r,2);
+                if(light>0.f){
+                    juce::Graphics::ScopedSaveState state(g);
+                    g.setOpacity(light);
+                    g.drawImageAt(lcdEmitter(),int(r.getX())-5,int(r.getY())-5);
+                }
             }
         }
         const bool musicLocked=s.tempo==Snapshot::Tempo::locked;
         label(g,juce::String(juce::roundToInt(musicLocked?s.musicBpm:s.settings.bpm)),{239,157,55,31},26,0xffffe7d6);
         label(g,musicLocked?"SYNC":s.tempo==Snapshot::Tempo::listening?"TAP*":"BPM",{292,162,28,27},8);
     }
+    enum class LightState { idle, sending, tail };
+    static LightState lightState(const Snapshot& s) noexcept {
+        return s.bypass?LightState::idle:s.sending?LightState::sending:s.tail?LightState::tail:LightState::idle;
+    }
+    static double uiSeconds() noexcept {return juce::Time::getMillisecondCounterHiRes()*.001;}
+    float lightAge() const noexcept {
+        return float(std::max(0.,uiSeconds()-lightSince_));
+    }
+    float lightAccent() const noexcept {
+        if(trigger_.isDown())return 1.f;
+        const auto age=lightAge();
+        // Ease-out bloom on observed phase changes, never driven by UI FPS.
+        const float t=std::max(0.f,1.f-age/.265f);
+        return .35f+.65f*t*t;
+    }
+    static const juce::Image& triggerEmitter() {
+        // Fixed chrome, inner lens only: one radial texture shared by all windows.
+        static const auto sprite=[] {
+            juce::Image im(juce::Image::ARGB,106,106,true,juce::SoftwareImageType{});
+            juce::Graphics g(im);
+            juce::ColourGradient lamp(juce::Colour(0x00ffa753),53,53,juce::Colour(0x00ffa753),106,53,true);
+            lamp.addColour(.78,juce::Colour(0x00ffa753));
+            lamp.addColour(.86,juce::Colour(0x4bff983c));
+            lamp.addColour(.90,juce::Colour(0xcfffc171));
+            lamp.addColour(.916,juce::Colour(0xffffdd9f));
+            lamp.addColour(.938,juce::Colour(0x70ffa74e));
+            lamp.addColour(.98,juce::Colour(0x00ffa753));
+            g.setGradientFill(lamp);g.fillEllipse(0,0,106,106);
+            return im;
+        }();
+        return sprite;
+    }
+    static const juce::Image& lcdEmitter() {
+        // The WebView's warm core and soft air, cached once for all ten cells.
+        static const auto sprite=[] {
+            juce::Image im(juce::Image::ARGB,42,14,true,juce::SoftwareImageType{});
+            juce::Graphics g(im);
+            g.setColour(juce::Colour(0x15ff8c41));g.fillRoundedRectangle(0,0,42,14,5);
+            g.setColour(juce::Colour(0x4affaa5e));g.fillRoundedRectangle(2,2,38,10,4);
+            juce::ColourGradient dye(juce::Colour(0xffa74320),5,0,juce::Colour(0xffa75029),37,0,false);
+            dye.addColour(.23,juce::Colour(0xffffab4e));
+            dye.addColour(.56,juce::Colour(0xffffe1a0));
+            dye.addColour(.83,juce::Colour(0xfffa8c33));
+            g.setGradientFill(dye);g.fillRoundedRectangle(5,4,32,6,2);
+            return im;
+        }();
+        return sprite;
+    }
+    float lcdIntensity(int cell,int side,float age) const noexcept {
+        if(light_==LightState::idle)return 0.f;
+        constexpr float diagonal=1.4f;
+        const float phase=age*(light_==LightState::sending?2.1f:1.27f)-float(cell)*.29f-float(side)*.08f;
+        const float wave=.5f+.5f*std::cos(phase*juce::MathConstants<float>::twoPi);
+        const float envelope=light_==LightState::sending?1.f:.6f+.4f*std::exp(-age*diagonal);
+        return (.12f+.88f*wave*wave)*envelope;
+    }
+    static bool sameSnapshot(const Snapshot& a,const Snapshot& b) noexcept {
+        const auto& x=a.settings;const auto& y=b.settings;
+        return a.tail==b.tail&&a.blocked==b.blocked&&a.canThrow==b.canThrow&&a.canSet==b.canSet
+            &&a.bypass==b.bypass&&a.tempo==b.tempo&&a.musicBpm==b.musicBpm
+            &&a.musicSource==b.musicSource&&a.sending==b.sending
+            &&x.mode==y.mode&&x.bpm==y.bpm&&x.division==y.division&&x.repeats==y.repeats
+            &&x.captureMs==y.captureMs&&x.silenceMs==y.silenceMs&&x.thresholdDb==y.thresholdDb
+            &&x.wet==y.wet&&x.decay==y.decay&&x.ducking==y.ducking;
+    }
     void timerCallback() override {
         if(!isShowing()){stopTimer();return;}
-        ++step_;
-        if(juce::Time::getMillisecondCounter()-warningAt_>1600u)warning_.clear();
-        if(juce::Time::getMillisecondCounter()-previewAt_>180u&&!dragging_)preview_.reset();
-        sync();
+        const auto now=juce::Time::getMillisecondCounter();
+        if(warning_.isNotEmpty()&&now-warningAt_>1600u){warning_.clear();repaint(lcdArea);}
+        if(preview_&&now-previewAt_>180u&&!dragging_){preview_.reset();repaint(mixArea);}
+        sync(false);
     }
-    void sync() {
-        state_=read_();
-        if(!state_){hide();return;}
+    void sync(bool refreshControls=true) {
+        auto next=read_();
+        if(!next){hide();return;}
+        const bool changed=!state_||!sameSnapshot(*state_,*next);
+        state_=std::move(next);
         const auto& s=*state_;
+        const auto light=lightState(s);
+        const bool lightChanged=light_!=light;
+        if(lightChanged){light_=light;lightSince_=uiSeconds();}
+        if(lightChanged||light_!=LightState::idle){
+            // Two small dirty regions; no DSP, extra timer, or idle painting.
+            repaint(performanceArea);
+            if(menu_==Menu::closed&&!detailsVisible_)repaint(lcdArea);
+        }
+        if(!preview_&&!dragging_)range_.setValue(double(s.settings.wet)*100.,juce::dontSendNotification);
+        if(!changed&&!refreshControls)return;
         trigger_.setEnabled(s.canThrow&&!s.bypass&&!s.blocked);
         range_.setEnabled(s.canSet);
         tap_.setEnabled(s.canSet);
@@ -354,8 +473,7 @@ private:
             minus.setEnabled(s.canSet);plus.setEnabled(s.canSet);
         }
         refreshMenu();
-        if(!preview_&&!dragging_)range_.setValue(double(s.settings.wet)*100.,juce::dontSendNotification);
-        repaint({50,79,616,143});
+        repaint(performanceArea);repaint(mixArea);
     }
     void warn(const juce::String& text){warning_=text;warningAt_=juce::Time::getMillisecondCounter();repaint({223,79,269,128});}
     void accept(std::optional<Settings> next) {
@@ -494,13 +612,15 @@ private:
     std::size_t index_=0;
     DialLook dialLook_;
     juce::Slider range_;
-    juce::ComponentDragger drag_;
+    FloatingCaptionDrag captionDrag_;
+    juce::MouseCursor::StandardCursorType captionCursor_=juce::MouseCursor::NormalCursor;
     juce::Image faceplate_;
     std::vector<juce::uint8> dragMask_;
-    bool movingWindow_=false;
     std::optional<float> preview_;
     juce::String warning_;
-    juce::uint32 warningAt_=0,previewAt_=0,lastTap_=0,step_=0;
+    juce::uint32 warningAt_=0,previewAt_=0,lastTap_=0;
+    LightState light_=LightState::idle;
+    double lightSince_=0.;
     bool dragging_=false,detailsVisible_=false;
 };
 } // namespace armix::ui

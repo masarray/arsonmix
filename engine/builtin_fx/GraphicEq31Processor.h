@@ -487,12 +487,9 @@ public:
         setLookAndFeel(&skin_);
 #if defined(ARMIX_GEQ31_VECTOR_ASSET) && ARMIX_GEQ31_VECTOR_ASSET
         // Decode supplied genuine brushed-aluminium texture ONCE on UI init.
-        const auto originalMetal=juce::ImageCache::getFromMemory(
+        brushedMetal_=juce::ImageCache::getFromMemory(
             BinaryData::geq31_brushed_metal_jpg,
             BinaryData::geq31_brushed_metal_jpgSize);
-        // One-time photo-derived satin titanium; wood-like macro streaks
-        // attenuated while subtle fine horizontal brushing is preserved.
-        brushedMetal_=makeSatinBrushedMetal(originalMetal);
 #endif
         // The existing ArSonMix rack/ChannelId owns this JUCE editor window.
         // The owner's original grouped SVG provides EVERY track and thumb.
@@ -524,7 +521,7 @@ public:
         level_.setZeroDetent(0.65,1.2); // rotary unity detent
         level_.setTooltip("Output Level -24 ... +6 dB (double-click: 0)");
         level_.onValueChange=[this]{
-            repaint(getWidth()-rightRailWidth-9,86,rightRailWidth+9,166);
+            repaint(outputRailX(),232,rightRailWidth,30);
         };
         levelAttachment_=std::make_unique<Attachment>(
             processor_.parameters(),"levelDb",level_);
@@ -537,6 +534,7 @@ public:
         // Factory + real host-owned .armixfx user presets share one selector.
         // Save/read/recall are disabled until a valid host lease is bound.
         preset_.setComponentID("geq31.preset");
+        preset_.setColour(juce::ComboBox::textColourId,juce::Colour(0xff2e414a));
         preset_.setJustificationType(juce::Justification::centredLeft);
         preset_.setTooltip("Factory and saved Graphic EQ 31 presets");
         preset_.onChange=[this]{selectPreset(preset_.getSelectedId());};
@@ -601,8 +599,8 @@ public:
         // Descendant listener is passive on actual controls and active only
         // on owner-blank background; mixer WebView2 CSS stays untouched.
         addMouseListener(this,true);
-        setResizeLimits(860,305,1760,305);
-        setSize(1430,305);
+        setResizeLimits(860,280,1760,280);
+        setSize(1430,280);
         startTimerHz(6); // GUI-only external host readback; no audio work
     }
 
@@ -639,46 +637,50 @@ public:
         else
             g.fillAll(juce::Colour::fromRGB(160,161,161));
         g.setGradientFill(juce::ColourGradient(
-            juce::Colours::white.withAlpha(.045f),0.f,0.f,
-            juce::Colours::black.withAlpha(.06f),0.f,static_cast<float>(height),false));
+            juce::Colours::white.withAlpha(.08f),0.f,0.f,
+            juce::Colours::black.withAlpha(.03f),0.f,static_cast<float>(height),false));
         g.fillRect(getLocalBounds());
         g.setColour(juce::Colour::fromRGB(94,102,106).withAlpha(.72f));
         g.drawRect(getLocalBounds().reduced(1),1);
         g.setColour(juce::Colour::fromRGB(33,46,52));
-        g.setFont(inter(17.f));
-        g.drawText("Graphic EQ 31",19,13,250,31,juce::Justification::centredLeft);
+        g.setFont(inter(17.f).boldened());
+        g.drawText("Graphic EQ 31",20,7,186,30,juce::Justification::centredLeft);
         g.setFont(inter(10.f));
         g.setColour(juce::Colour::fromRGB(63,80,88));
         if(width>=920)
-            g.drawText("ARSONMIX  /  1/3 OCTAVE  /  +/-12 dB",
-                       216,22,310,20,juce::Justification::centredLeft);
+            g.drawText(juce::String::fromUTF8("ARSONMIX / 1/3 OCTAVE / ±12 dB"),
+                       148,12,244,20,juce::Justification::centredLeft);
         g.setColour(juce::Colour::fromRGB(76,90,97).withAlpha(.45f));
-        g.drawHorizontalLine(53,0.f,static_cast<float>(width));
-        // Two calibrated scales, adjacent to the first and last visible
-        // track: 11px Inter with matching frequency-number colour.
+        g.drawHorizontalLine(44,0.f,static_cast<float>(width));
+        if(requestFaceSize_){
+            const auto group=small_.getBounds().getUnion(large_.getBounds()).expanded(3,3).toFloat();
+            g.setGradientFill(juce::ColourGradient(juce::Colour(0xffa9b6be),0.f,group.getY(),
+                juce::Colour(0xffd7e0e3),0.f,group.getBottom(),false));
+            g.fillRoundedRectangle(group,4.f);
+            g.setColour(juce::Colour(0xff788993));g.drawRoundedRectangle(group.reduced(.5f),3.5f,1.f);
+        }
+        // The approved WebView has one calibrated ruler on the left.
         const auto majorTickY=[this](float sourceY) noexcept {
             return juce::roundToInt(
                 static_cast<float>(viewport_.getY())+
                 sourceY*static_cast<float>(sliders_[0].getHeight())/2042.f);
         };
         g.setColour(juce::Colour(0xff344047));
-        g.setFont(inter(11.f).boldened());
+        g.setFont(inter(9.f).boldened());
         for(const auto& tick:std::array<std::pair<float,const char*>,3>{{
                 {208.75f,"+12"},{918.33f,"0"},{1627.92f,"-12"}}}) {
             const int labelY=majorTickY(tick.first)-9;
             g.drawText(tick.second,4,labelY,36,19,
                        juce::Justification::centredRight);
-            g.drawText(tick.second,viewport_.getRight()+6,labelY,36,19,
-                       juce::Justification::centredLeft);
         }
         g.setColour(juce::Colour(0xff344047));
         g.setFont(inter(10.f).boldened());
         paintHostStereoMeter(g);
-        g.drawText("OUTPUT",getWidth()-rightRailWidth-14,76,
+        g.drawText("OUTPUT",outputRailX(),64,
                    rightRailWidth,17,juce::Justification::centred);
         g.setFont(inter(10.f));
         g.drawText(juce::String(level_.getValue(),1)+" dB",
-                   getWidth()-rightRailWidth-14,224,
+                   outputRailX(),238,
                    rightRailWidth,20,juce::Justification::centred);
     }
     void paintOverChildren(juce::Graphics& g) override {
@@ -692,7 +694,7 @@ public:
         g.excludeClipRegion(power_.getBounds());
         g.excludeClipRegion(close_.getBounds());
         g.setColour(juce::Colour(0xb803060a));
-        g.fillRect(0,54,getWidth(),getHeight()-54);
+        g.fillRect(0,45,getWidth(),getHeight()-45);
         const auto label=juce::Rectangle<int>(
             viewport_.getX(),118,viewport_.getWidth(),115);
         auto font=juce::Font(juce::FontOptions(
@@ -709,30 +711,28 @@ public:
     }
     void resized() override {
         // Compact 80%-scale hardware: 31 x 40 px = 1240px, 229px tall.
-        // Header is unchanged; 2px from divider to art, 12px bottom inset.
-        constexpr int x0=45, artY=55, artH=229;
-        viewport_.setBounds(x0,artY,
-            juce::jmax(1,getWidth()-rightRailWidth-2*x0),238);
-        level_.setBounds(getWidth()-106,127,84,84); // another 8px left
+        // Match the WebView 44px header, 38px scale, 40px cell and
+        // 32px far-right gutter, without scaling/retargeting the sliders.
+        constexpr int x0=43, artY=46, artH=229;
+        viewport_.setBounds(x0,artY,juce::jmax(1,outputRailX()-x0),233);
+        level_.setBounds(outputRailX()+4,140,92,92);
         bandSurface_.setSize(static_cast<int>(
             GraphicEq31Core::bandCount)*bandCellWidth,artH);
         for(std::size_t i=0;i<GraphicEq31Core::bandCount;++i)
             sliders_[i].setBounds(static_cast<int>(i)*bandCellWidth,0,
                                   bandCellWidth,artH);
-        // Approved 24px-tall header positions are deliberately untouched.
+        // Match the WebView 24px control row in the same 44px header.
         const int r=getWidth();
-        preset_.setBounds(r-349,16,152,24);
-        save_.setBounds(r-189,16,56,24);
-        flat_.setBounds(r-125,16,44,24);
+        const auto presetX=juce::jlimit(250,r-368,r/2-19);
+        preset_.setBounds(presetX,11,152,24);
+        save_.setBounds(presetX+160,11,56,24);
+        flat_.setBounds(presetX+224,11,44,24);
         if(requestFaceSize_){
-            constexpr int groupWidth=69;
-            preset_.setBounds(preset_.getBounds().translated(-groupWidth,0));
-            for(auto* b:{&save_,&flat_})b->setBounds(b->getBounds().translated(-groupWidth,0));
-            int x=r-144;
-            for(auto* b:sizeButtons()){b->setBounds(x,16,21,24);x+=22;}
+            int x=presetX+279;
+            for(auto* b:sizeButtons()){b->setBounds(x,14,21,18);x+=22;}
         }
-        power_.setBounds(r-73,16,24,24);
-        close_.setBounds(r-41,16,24,24);
+        power_.setBounds(r-73,11,24,24);
+        close_.setBounds(r-45,11,24,24);
     }
 
 private:
@@ -795,8 +795,9 @@ private:
         }
         return 1;
     }
+    int outputRailX()const noexcept {return getWidth()-rightRailWidth-33;}
     juce::Rectangle<int> hostStereoMeterBounds()const {
-        return {getWidth()-rightRailWidth-14,97,rightRailWidth,24};
+        return {outputRailX(),87,rightRailWidth,31};
     }
     void refreshHostStereoMeter(){
         const auto next=readHostStereoMeter_?readHostStereoMeter_():StereoMeterSteps{};
@@ -804,18 +805,23 @@ private:
     }
     void paintHostStereoMeter(juce::Graphics& g){
         const auto box=hostStereoMeterBounds();
-        g.setColour(juce::Colour(0xff172226));
-        g.fillRoundedRectangle(box.toFloat(),3.f);
+        juce::ColourGradient glass(juce::Colour(0xff172a33),0.f,float(box.getY()),
+                                   juce::Colour(0xff030a0f),0.f,float(box.getBottom()),false);
+        glass.addColour(.45,juce::Colour(0xff08151c));
+        g.setGradientFill(glass);g.fillRoundedRectangle(box.toFloat(),3.f);
+        g.setColour(juce::Colour(0xff415762));g.drawRoundedRectangle(box.toFloat().reduced(.5f),2.5f,1.f);
         const auto left=box.getX()+13,right=left+82;
         for(int side=0;side<2;++side){
-            const int y=box.getY()+4+side*10;
+            const int y=box.getY()+7+side*10;
             const int lit=juce::jlimit(0,6,meterSteps_[std::size_t(side)]);
-            g.setColour(juce::Colour(0xff8ea3a8));g.setFont(inter(7.f));
+            g.setColour(juce::Colour(0xff8baeba));g.setFont(inter(7.f));
             g.drawText(side==0?"L":"R",box.getX()+3,y-1,8,8,juce::Justification::centred);
             if(lit>0){
-                juce::ColourGradient ramp(juce::Colour(0xff2ccbb1),float(left),0.f,
-                    juce::Colour(0xfff1635d),float(right),0.f,false);
-                ramp.addColour(.65,juce::Colour(0xffa7d256));ramp.addColour(.83,juce::Colour(0xffedbd53));
+                juce::ColourGradient ramp(juce::Colour(0xff139b3d),float(left),0.f,
+                    juce::Colour(0xffe83e2e),float(right),0.f,false);
+                ramp.addColour(.24,juce::Colour(0xff37d443));ramp.addColour(.43,juce::Colour(0xff68ed35));
+                ramp.addColour(.62,juce::Colour(0xffcce732));ramp.addColour(.74,juce::Colour(0xfff1d82d));
+                ramp.addColour(.85,juce::Colour(0xffffab22));ramp.addColour(.94,juce::Colour(0xfff87824));
                 g.setGradientFill(ramp);g.fillRect(left,y,14*lit-2,6);
             }
             for(int i=0;i<6;++i){
@@ -918,47 +924,6 @@ private:
         // callback boundary, including the post-EQ Output Level.
         (void)processor_.setBandsFromPreset(gains,0.f);
     }
-    // 512x256 image generated once per editor, never in the PCM callback.
-    // The supplied original metal is still embedded unchanged. Only 8% of
-    // its large-scale grain is used to avoid wood-like, dark horizontal bands.
-    static juce::Image makeSatinBrushedMetal(const juce::Image& source) {
-        constexpr int w=512,h=256;
-        juce::Image result(juce::Image::RGB,w,h,false);
-        juce::Image::BitmapData out(result,juce::Image::BitmapData::writeOnly);
-        const auto hash=[](std::uint32_t v) noexcept {
-            v^=v>>16;v*=0x7feb352du;
-            v^=v>>15;v*=0x846ca68bu;
-            return v^(v>>16);
-        };
-        for(int y=0;y<h;++y) {
-            const int rowGrain=static_cast<int>(hash(
-                static_cast<std::uint32_t>(y)+0x9e3779b9u)&31u)-15;
-            const float sheen=6.f*std::sin(
-                3.14159265f*static_cast<float>(y)/(h-1));
-            for(int x=0;x<w;++x) {
-                float sourceLuma=145.f;
-                if(source.isValid()) {
-                    const auto c=source.getPixelAt(
-                        x*source.getWidth()/w,y*source.getHeight()/h);
-                    sourceLuma=(static_cast<float>(c.getRed())+
-                                2.f*static_cast<float>(c.getGreen())+
-                                static_cast<float>(c.getBlue()))*.25f;
-                }
-                const int micro=static_cast<int>(hash(
-                    static_cast<std::uint32_t>(x)*374761393u+
-                    static_cast<std::uint32_t>(y)*668265263u)&15u)-7;
-                const int gray=juce::jlimit(0,250,juce::roundToInt(
-                    187.f+(sourceLuma-145.f)*.08f+
-                    static_cast<float>(rowGrain)*.58f+
-                    static_cast<float>(micro)*.15f+sheen));
-                out.setPixelColour(x,y,juce::Colour::fromRGB(
-                    static_cast<juce::uint8>(gray),
-                    static_cast<juce::uint8>(gray+1),
-                    static_cast<juce::uint8>(gray+3)));
-            }
-        }
-        return result;
-    }
     static juce::Font inter(float size) {return juce::Font(juce::FontOptions(size));}
     class EqSkin final : public juce::LookAndFeel_V4 {
     public:
@@ -986,6 +951,18 @@ private:
         juce::Font getComboBoxFont(juce::ComboBox&) override {
             return GraphicEq31Editor::inter(11.f);
         }
+        void drawComboBox(juce::Graphics& g,int w,int h,bool down,int,int,int,int,juce::ComboBox& box) override {
+            const auto r=juce::Rectangle<float>(0.f,0.f,float(w),float(h)).reduced(.5f);
+            g.setGradientFill(juce::ColourGradient(juce::Colour(down?0xffcbd8dc:0xffe4e9ea),0.f,r.getY(),
+                juce::Colour(0xffbfcbd0),0.f,r.getBottom(),false));
+            g.fillRoundedRectangle(r,4.f);
+            g.setColour(juce::Colour(box.hasKeyboardFocus(false)?0xff1595d3:0xff7e8b91));
+            g.drawRoundedRectangle(r,3.5f,1.f);
+            juce::Path arrow;const auto cx=r.getRight()-8.f,cy=r.getCentreY();
+            arrow.startNewSubPath(cx-4.f,cy-1.5f);arrow.lineTo(cx,cy+2.5f);arrow.lineTo(cx+4.f,cy-1.5f);
+            g.setColour(juce::Colour(0xff2e414a));
+            g.strokePath(arrow,juce::PathStrokeType(1.5f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
+        }
         void drawButtonBackground(juce::Graphics& g,juce::Button& button,
                                   const juce::Colour&,bool highlighted,bool down) override {
             auto r=button.getLocalBounds().toFloat().reduced(.6f);
@@ -996,7 +973,15 @@ private:
                     highlighted&&button.isEnabled(),down&&button.isEnabled(),button.hasKeyboardFocus(false));
                 return;
             }
-            const bool active=button.getComponentID().startsWith("geq31.size.")&&button.getToggleState();
+            const bool size=button.getComponentID().startsWith("geq31.size.");
+            const bool active=size&&button.getToggleState();
+            if(size){
+                if(active||highlighted){
+                    g.setColour(juce::Colour(active?0xff234456:0xffe8eff1));
+                    g.fillRoundedRectangle(r,2.f);
+                }
+                return;
+            }
             const auto top=active?juce::Colour::fromRGB(209,235,228):
                       juce::Colour::fromRGB(226,232,233);
             const auto bottom=active?juce::Colour::fromRGB(166,200,189):
@@ -1068,6 +1053,9 @@ private:
             const int index=id.fromFirstOccurrenceOf("geq31-band-",false,false).getIntValue();
             if(index<0||index>=static_cast<int>(GraphicEq31Core::bandCount))return;
             const auto band=static_cast<std::size_t>(index);
+            // JUCE's slider text/track layout insets are not SVG geometry.
+            // Paint all layers on the authored cell's one shared transform.
+            x=0;y=0;width=slider.getWidth();height=slider.getHeight();
             if(!drawables_[band])createBandArtwork(band);
             if(auto* art=drawables_[band].get()) {
                 const auto gain=static_cast<float>(slider.getValue());
@@ -1076,20 +1064,9 @@ private:
                     thumbGroups_[band]->setTransform(juce::AffineTransform::translation(0.f, shift));
                     lastGain_[band]=gain;
                 }
-                // LOCAL thumb-only shadow: no per-band rectangular raster.
-                // Authored vector THUMB bounds approximately (158..319,
-                // 776..1055) in the 60..412 cropped SVG viewBox.
                 const float shift=thumbShift(gain);
-                const auto shadowBounds=juce::Rectangle<int>(
-                    juce::roundToInt(x+width*98.f/352.f),
-                    juce::roundToInt(y+(776.f+shift)*height/2042.f),
-                    juce::roundToInt(width*161.f/352.f),
-                    juce::roundToInt(height*280.f/2042.f));
-                juce::DropShadow(juce::Colours::black.withAlpha(.30f),
-                    4,{1,3}).drawForRectangle(g,shadowBounds);
-                art->drawWithin(g,{static_cast<float>(x),static_cast<float>(y),
-                    static_cast<float>(width),static_cast<float>(height)},
-                    juce::RectanglePlacement::stretchToFit,1.f);
+                art->draw(g,1.f,juce::AffineTransform::translation(-60.f,0.f)
+                    .scaled(float(width)/352.f,float(height)/2042.f).translated(float(x),float(y)));
                 // 7 SVG units used to collapse to ~0.98 physical px and
                 // rasterised inconsistently. This screen-space index is
                 // snapped to whole pixels, so all 31 faders get the same
@@ -1105,6 +1082,7 @@ private:
                 g.fillRect(indexX,indexY-1,indexWidth,4);
                 g.setColour(juce::Colours::white);
                 g.fillRect(indexX,indexY,indexWidth,2);
+                drawFrequency(g,band,width,height);
             }else {
                 g.setColour(juce::Colours::red);
                 g.drawFittedText("SVG ERROR",x,y,width,height,
@@ -1123,6 +1101,21 @@ private:
             return t>=0.f ? -(indexCenterY-208.75f)*t :
                              -(1627.92f-indexCenterY)*t;
         }
+        static void drawFrequency(juce::Graphics& g,std::size_t band,int width,int height) {
+            const auto nominal=juce::String(graphicEq31Labels[band]);
+            const bool khz=nominal.endsWithChar('k');
+            const auto name=khz?nominal.dropLastCharacters(1):nominal;
+            // Same centroid and baselines as the approved SVG projection.
+            const auto centre=juce::roundToInt((237.76f-60.f)*float(width)/352.f);
+            g.setColour(juce::Colour(0xff344047));
+            g.setFont(GraphicEq31Editor::inter(15.f).boldened());
+            g.drawSingleLineText(name,centre,juce::roundToInt(1850.466f*float(height)/2042.f),
+                                 juce::Justification::horizontallyCentred);
+            g.setColour(juce::Colour(0xff5b6a72));
+            g.setFont(GraphicEq31Editor::inter(9.f));
+            g.drawSingleLineText(khz?"kHz":"Hz",centre,juce::roundToInt(1933.799f*float(height)/2042.f),
+                                 juce::Justification::horizontallyCentred);
+        }
         void createBandArtwork(std::size_t band) {
             if(originalSvg_.isEmpty())return;
             auto document=juce::XmlDocument::parse(originalSvg_);
@@ -1134,32 +1127,9 @@ private:
             auto* labelGroup=fader->getChildByAttribute("id","Text");
             auto* thumbGroup=fader->getChildByAttribute("id","THUMB");
             if(!labelGroup||!thumbGroup)return;
-            // The source stays byte-for-byte intact; adjust just this
-            // UI-thread SVG clone. Uniform Inter text, same two-line layout
-            // and visible Hz/kHz units as equalizer-interface.svg.
-            const auto nominal=juce::String(graphicEq31Labels[band]);
-            const bool isKhz=nominal.endsWithChar('k');
-            const auto number=isKhz?nominal.dropLastCharacters(1):nominal;
-            auto* frequency=labelGroup->getChildByAttribute("id","32");
-            auto* tspan=frequency?frequency->getFirstChildElement():nullptr;
-            auto* unitGroup=labelGroup->getChildByAttribute("id","Hz");
-            auto* unitText=unitGroup?unitGroup->getFirstChildElement():nullptr;
-            auto* unitSpan=unitText?unitText->getFirstChildElement():nullptr;
-            if(!tspan||!unitSpan)return;
-            tspan->deleteAllTextElements();
-            tspan->addTextElement(number);
-            tspan->setAttribute("style",
-                "font-family: Inter; font-size: 27px; font-weight: 700; fill: #344047");
-            frequency->setAttribute("text-anchor","middle");
-            frequency->setAttribute("style",
-                "transform: matrix(4.167,0,0,4.167,237.76,1850.466); font-family: Inter");
-            unitSpan->deleteAllTextElements();
-            unitSpan->addTextElement(isKhz?"kHz":"Hz");
-            unitSpan->setAttribute("style",
-                "font-family: Inter; font-size: 18px; font-weight: 600; fill: #5b6a72");
-            unitText->setAttribute("text-anchor","middle");
-            unitText->setAttribute("style",
-                "transform: matrix(4.167,0,0,4.167,237.76,1933.799); font-family: Inter");
+            // Owner label paths stay intact in the embedded asset. JUCE
+            // paints the two original baselines with the packaged UI face.
+            fader->removeChildElement(labelGroup,true);
 
             auto* trackGroup=fader->getChildByAttribute("id","Track");
             if(!trackGroup)return;
@@ -1199,8 +1169,8 @@ private:
             // Deep recessed black hardware slot (existing SVG g2 gradient).
             if(auto* defs=document->getChildByName("defs")) {
                 if(auto* gradient=defs->getChildByAttribute("id","g2")) {
-                    const char* shades[]={"#080c0f","#12181c",
-                                          "#1b2126","#20272b","#242a2d"};
+                    const char* shades[]={"#080b0d","#13181c",
+                                          "#1b2125","#20272b","#242a2d"};
                     for(int j=0;j<gradient->getNumChildElements();++j)
                         gradient->getChildElement(j)->setAttribute(
                             "stop-color",shades[juce::jmin(j,4)]);
@@ -1230,15 +1200,26 @@ private:
             // Restore the OWNERS' AUTHORED raster _Image3 shadow,
             // inside THUMB. No synthetic shadow graphic or flattened image.
             // Only its opacity is slightly moderated to fit the tight pitch.
+            if(auto* defs=document->getChildByName("defs"))
+                if(auto* image=defs->getChildByAttribute("id","img1"))
+                    image->setAttribute("xlink:href",image->getStringAttribute("href"));
             if(auto* rasterShadow=thumbGroup->getFirstChildElement()) {
-                if(rasterShadow->getChildByAttribute("id","_Image3"))
-                    rasterShadow->setAttribute("opacity",0.87);
+                if(auto* use=rasterShadow->getChildByAttribute("id","_Image3")) {
+                    // JUCE 8 resolves xlink:href and group transforms, not the
+                    // WebView's href or transforms on an SVG use element.
+                    use->setAttribute("xlink:href",use->getStringAttribute("href"));
+                    rasterShadow->setAttribute("transform",use->getStringAttribute("transform"));
+                    use->removeAttribute("transform");
+                }
             }
             auto drawable=juce::Drawable::createFromSVG(*document);
             if(!drawable)return;
             auto* authoredFader=drawable->findChildWithID("Slider_EQ");
             auto* authoredThumb=authoredFader?authoredFader->findChildWithID("THUMB"):nullptr;
             if(!authoredThumb)return;
+            if(auto* wrapper=authoredThumb->getChildComponent(0))
+                if(auto* shadow=dynamic_cast<juce::DrawableImage*>(wrapper->getChildComponent(0)))
+                    shadow->setOpacity(.87f);
             thumbGroups_[band]=authoredThumb;
             drawables_[band]=std::move(drawable);
         }

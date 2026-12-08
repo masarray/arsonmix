@@ -717,6 +717,76 @@ static void probeNativeWireSnap(const juce::var& snapshot,const char* output){
     window.removeFromDesktop();
 }
 
+static void probeReceiverWireLevel(const char* evidence){
+    HardwareArtwork art;
+    NativePanelLook look;
+    struct Edit { std::uint64_t id; juce::String op; double db; bool final; };
+    std::vector<Edit> edits;int selected=0;
+    NativeMixerStrip strip(art,[&](auto id,const auto& op,auto value,auto edge,bool final){
+        check(edge==0,"LVL controls receiving SUM, not an individual SEND");
+        edits.push_back({id,op,double(value),final});
+    },[&](auto){++selected;},look);
+    MixerProjection p;p.admitted=true;p.main=99;p.ops.add("SET_WIRE_SUM_GAIN");
+    ChannelView c;c.id=12;c.role="INPUT";c.name="Receiver";c.color="#e62c76";c.known=true;c.wireGain=-12.;
+    p.channels.push_back(c);
+    FoldState f;f.wire=true;const auto layout=solveLayout(920,f);
+    strip.setBounds(0,0,170,920);strip.setLayout(layout,f);strip.setVisible(true);
+    const juce::Point<float> centre(170.f*.76f,float(std::round(layout.top(Row::wire)))+17.f);
+    auto raster=[&](auto path){
+        const auto viewport=juce::Rectangle<int>(0,int(centre.y)-17,170,36);
+        auto image=strip.createComponentSnapshot(viewport,true);
+        if(path){
+            auto png=juce::File::getCurrentWorkingDirectory().getChildFile(path);
+            png.deleteFile();juce::FileOutputStream out(png);
+            check(out.openedOk()&&juce::PNGImageFormat().writeImageToStream(image,out),"write LVL evidence");
+        }
+        return image.getPixelAt(juce::roundToInt(centre.x)-3,17);
+    };
+    strip.bind(p,c,false,false,0);
+    const auto neutral=raster(static_cast<const char*>(nullptr));
+    check(!strip.reservesWirePointer(centre.roundToInt()),"empty receiver does not mask a cable");
+    p.edges.push_back({45,8,c.id,1.,false,true,true,"POST_FADER"});
+    strip.bind(p,c,false,false,0);
+    const auto active=raster(evidence);
+    check(active.getRed()>neutral.getRed()+90&&active.getRed()>active.getBlue(),
+          "exact silhouette filled with receiving channel color");
+    NativeWireLayer overlay;overlay.setBounds(0,0,170,112);
+    const auto at=juce::Point<int>(juce::roundToInt(centre.x),17);
+    const auto endpoint=juce::Point<int>(80,17);
+    std::array edges{WireVisual{45,8,12,false,{{30.,17.},{double(at.x),17.},72.},juce::Colours::red},
+                     WireVisual{46,7,12,false,{{120.,17.},{double(endpoint.x),17.},72.},juce::Colours::red}};
+    check(overlay.setProjection(edges,12,true)&&overlay.hitTest(at.x,at.y),"control area overlapped by a selectable cable");
+    overlay.reservesControl=[&](auto local){return strip.reservesWirePointer(local+juce::Point<int>{0,int(centre.y)-17});};
+    check(!overlay.hitTest(at.x,at.y)&&overlay.hitTest(endpoint.x,endpoint.y),
+          "cable passes pointer through to LVL but retains IN hit testing");
+    const auto mouse=juce::Desktop::getInstance().getMainMouseSource();
+    const auto time=juce::Time::getCurrentTime();
+    const auto event=[&](juce::Point<float> pos,int mods,int clicks,bool dragged){
+        return juce::MouseEvent(mouse,pos,juce::ModifierKeys(mods),0,0,0,0,0,&strip,&strip,
+                                time,centre,time,clicks,dragged);
+    };
+    constexpr int left=juce::ModifierKeys::leftButtonModifier;
+    strip.mouseDown(event(centre,left,1,false));
+    strip.mouseDrag(event(centre.translated(15,0),left,1,true));
+    strip.mouseUp(event(centre.translated(15,0),0,1,true));
+    check(edits.size()==2&&edits[0].db==-7.&&!edits[0].final&&edits[1].db==-7.&&edits[1].final&&
+          edits[1].id==12&&edits[1].op=="SET_WIRE_SUM_GAIN"&&selected==0,
+          "real pointer routes WIRE receiver LVL with horizontal WebView gesture and preserves WIRE focus");
+    strip.mouseDoubleClick(event(centre,left,2,false));
+    check(edits.back().final&&edits.back().db==0.,"double-click resets unity");
+    strip.mouseDown(event(centre,left,1,false));
+    strip.mouseDrag(event(centre.translated(14,0),left|juce::ModifierKeys::shiftModifier,1,true));
+    check(edits.back().db==-11.&&!edits.back().final,"Shift fine adjustment");
+    p.edges.clear();strip.bind(p,c,false,false,0);
+    const auto calls=edits.size();strip.mouseUp(event(centre,0,1,true));
+    check(edits.size()==calls,"disconnected receiver cancels pending pointer drag");
+    p.admitted=false;p.logicalOnly=true;p.logicalToken="edit-session";
+    p.edges.push_back({45,8,c.id,1.,false,true,true,"POST_FADER"});
+    strip.bind(p,c,false,false,0);
+    check(strip.reservesWirePointer(centre.roundToInt()),"existing logical workspace edits LVL without opening a device");
+    std::cout<<"PASS: WIRE LVL fill, received SUM gain, cable hit priority, fine drag, reset and offline editing\n";
+}
+
 int runBankProbe(int argc,char** argv){
     juce::ScopedJuceInitialiser_GUI gui;
     const auto snapshot=juce::JSON::parse(R"JSON({"schemaVersion":6,"workspaceGeneration":"4","globalFxBypassed":false,"device":{"epoch":"91"},"graph":{"revision":"25","rosterRevision":"9","mainChannelId":"18446744073709551615","capabilities":{"callbackOwnsChannelIds":true,"supportedOps":["SET_FADER","SET_MUTE","SET_SOLO","SET_PAN","SET_INPUT_GAIN","SET_WIRE_GAIN","APPLY_WIRE_TRANSACTION","SET_SEND_ENABLED","LOAD_INSERT","MOVE_INSERT","REMOVE_INSERT"]},"channels":[{"id":"9007199254740993","name":"Host","role":"INPUT","processingFormat":"MONO","primaryOutId":"18446744073709551615","source":{"label":"Input 1"},"controls":{"faderDb":0,"pan":0,"mute":false,"solo":false,"inputGainDb":0},"fxRackBypassed":false,"inserts":[{"name":"Parametric EQ","id":"exact-test-lease","catalogId":"armix.eq","bypassed":false}]},{"id":"12","name":"Music","role":"INPUT","processingFormat":"STEREO","primaryOutId":"18446744073709551615","controls":{"faderDb":-6,"pan":0,"mute":false,"solo":false},"fxRackBypassed":false,"inserts":[]},{"id":"18446744073709551615","name":"Master","role":"MAIN","processingFormat":"STEREO","controls":{"faderDb":0,"pan":0,"mute":false,"solo":false},"fxRackBypassed":false,"inserts":[]}],"edges":[{"edgeId":"9223372036854775808","from":"9007199254740993","to":"12","gainLinear":1,"enabled":true,"sendEnabled":true,"tap":"POST_FADER","primaryOutput":false}]},"telemetry":{"channelMeterGraphRevision":"25","channelMeterRmsPeak":{"9007199254740993":{"peakL":0.5,"peakR":0.5}}}})JSON");
@@ -727,6 +797,9 @@ int runBankProbe(int argc,char** argv){
     if(argc>2 && juce::String::fromUTF8(argv[1])=="--fx-power-stability"){
         probeFxPowerUiStability(snapshot);
         return 0;
+    }
+    if(argc>2 && juce::String::fromUTF8(argv[1])=="--wire-level"){
+        probeReceiverWireLevel(argv[2]);return 0;
     }
     if(argc>2 && juce::String::fromUTF8(argv[1])=="--wire-snap"){
         probeNativeWireSnap(snapshot,argv[2]);
