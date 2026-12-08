@@ -4021,7 +4021,8 @@ public:
                 if(settlement!=DetachedMailbox::ready){
                     if(!recover()&&!quarantine())return "FX state not safely quiescent: "+(*owner)->catalogId;
                 }else if(!(*owner)->tryCaptureState(bytes)||
-                         ((*owner)->nativeControl&&bytes.isEmpty())){
+                         ((*owner)->nativeControl&&bytes.isEmpty()&&
+                          !(*owner)->nativeControl->preservesEmptyStateSnapshot())){
                     if(!recover()&&!quarantine())return "FX state not quiescent: "+(*owner)->catalogId;
                 }
             }

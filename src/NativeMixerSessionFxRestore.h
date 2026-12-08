@@ -19,6 +19,47 @@
 // Prepare ALL owned VST3 processors on CONTROL before the one ChannelId PCM
 // publisher commit. Never re-use a previous device epoch's processor.
 namespace armix::session {
+// Explicit Audio I/O Apply may isolate a rejected built-in state without
+// destroying its slot, identity or bytes. This is not the original DSP:
+// active hold silences the affected insert; ordinary serial bypass is an
+// explicit user decision, while wet-only returns must stay silent.
+class SavedBuiltInFxHold final : public juce::AudioProcessor,
+                                public armix::mixer::RealtimeNativeFxControl {
+    const juce::MemoryBlock saved_;
+    const bool wet_;
+public:
+    SavedBuiltInFxHold(const juce::MemoryBlock& saved,bool wet)
+        : AudioProcessor(BusesProperties().withInput("Input",juce::AudioChannelSet::stereo(),true)
+              .withOutput("Output",juce::AudioChannelSet::stereo(),true)),
+          saved_(saved),wet_(wet) {}
+    const juce::String getName() const override {return "Unavailable FX";}
+    bool acceptsMidi() const override {return false;}
+    bool producesMidi() const override {return false;}
+    bool isMidiEffect() const override {return false;}
+    double getTailLengthSeconds() const override {return 0.;}
+    int getNumPrograms() override {return 1;}
+    int getCurrentProgram() override {return 0;}
+    void setCurrentProgram(int) override {}
+    const juce::String getProgramName(int) override {return "Unavailable";}
+    void changeProgramName(int,const juce::String&) override {}
+    bool hasEditor() const override {return false;}
+    juce::AudioProcessorEditor* createEditor() override {return nullptr;}
+    bool isBusesLayoutSupported(const BusesLayout& b) const override {
+        const auto in=b.getMainInputChannelSet();
+        return in==b.getMainOutputChannelSet()&&
+            (in==juce::AudioChannelSet::mono()||in==juce::AudioChannelSet::stereo());
+    }
+    void prepareToPlay(double rate,int frames) override {setRateAndBufferSizeDetails(rate,frames);}
+    void releaseResources() override {}
+    void processBlock(juce::AudioBuffer<float>& pcm,juce::MidiBuffer& midi) override {pcm.clear();midi.clear();}
+    void consumeRealtimeEdits() noexcept override {}
+    bool bypassToSilence() const noexcept override {return wet_;}
+    bool supportsLiveStateSnapshot() const noexcept override {return true;}
+    bool preservesEmptyStateSnapshot() const noexcept override {return true;}
+    void getStateInformation(juce::MemoryBlock& out) override {out=saved_;}
+    void setStateInformation(const void*,int) override {} // never overwrite rejected original bytes
+};
+
 class NativeMixerSessionFxRestore final {
 public:
     using Bank=armix::mixer::DynamicChannelFxLeaseBank;
@@ -71,11 +112,13 @@ public:
              const std::vector<armix::shows::BinaryState>& states,
              juce::AudioPluginFormatManager& formats,double sampleRate,
              int frames,std::uint64_t epoch,std::uint64_t pcmRevision,
-             std::shared_ptr<Bank>& result,const ExternalFactory* external=nullptr) {
+             std::shared_ptr<Bank>& result,const ExternalFactory* external=nullptr,
+             juce::StringArray* heldBuiltIns=nullptr) {
         if(!(sampleRate>=8000.&&sampleRate<=384000.)||frames<32||
            frames>armix::mixer::PreparedMixerBlock::hardFrameLimit||
            epoch==0||pcmRevision==0)
             return "Invalid driver/epoch for VST3 restoration";
+        juce::StringArray held;
         std::vector<Bank::Assignment> assignments;
         assignments.reserve(doc.roster.size());
         // Index ONCE. A large dynamic mixer must not rescan every channel
@@ -133,11 +176,29 @@ public:
                     const auto& state=*found->second;
                     std::unique_ptr<juce::AudioProcessor> processor;
                     bool faultDryEligible=false;
-                    const auto error=external&&!armix::builtin_fx::findNativeBuiltInFx(insert.catalogId)?
-                        (*external)(insert,state,processor):
-                        prepareProcessor(insert,&state,formats,sampleRate,frames,processor,&faultDryEligible);
-                    if(error.isNotEmpty())return error;
-                    if(!processor)return "Saved FX prepared owner unavailable";
+                    const auto* builtIn=armix::builtin_fx::findNativeBuiltInFx(insert.catalogId);
+                    juce::String error;
+                    try {
+                        error=external&&!builtIn?(*external)(insert,state,processor):
+                            prepareProcessor(insert,&state,formats,sampleRate,frames,processor,&faultDryEligible);
+                    } catch(const std::bad_alloc&) {throw;}
+                    catch(...) {
+                        if(!heldBuiltIns||!builtIn)throw;
+                        error=builtIn->prepareException;
+                    }
+                    bool heldSlot=false;
+                    if(error.isNotEmpty()||!processor) {
+                        // No fallbacks for corrupt manifest/hash, missing state,
+                        // untrusted VST3, graph, or hardware validation errors.
+                        if(!heldBuiltIns||!builtIn)
+                            return error.isNotEmpty()?error:juce::String("Saved FX prepared owner unavailable");
+                        const bool wet=armix::mixer::isWetReturnCatalog(insert.catalogId.toStdString());
+                        processor=std::make_unique<SavedBuiltInFxHold>(state.bytes,wet);
+                        processor->prepareToPlay(sampleRate,frames);
+                        heldSlot=true;faultDryEligible=false;
+                        held.add(ch.name+" / "+juce::String(static_cast<int>(insert.slot+1))+
+                            " "+builtIn->name+": "+error);
+                    }
                     if(auto* native=dynamic_cast<armix::mixer::RealtimeNativeFxControl*>(processor.get());
                        native&&native->bypassToSilence()&&ch.role!=armix::mixer::ChannelRole::fxReturn)
                         return "Saved wet-only processor requires FX Return channel";
@@ -149,8 +210,10 @@ public:
                     // Old sessions may still contain the historic visible label;
                     // show the current built-in product name after each restore.
                     // Do not canonicalize external VST3 names or other inserts.
-                    const juce::String displayName=insert.catalogId==
-                        armix::builtin_fx::ChannelHarmonyProcessor::catalogIdentity
+                    const juce::String displayName=heldSlot?
+                        juce::String(builtIn->name)+" [restore failed]":
+                        (insert.catalogId==armix::builtin_fx::ChannelHarmonyProcessor::catalogIdentity
+                         ||(builtIn&&insert.name.endsWith(" [restore failed]")))
                             ? processor->getName() : insert.name;
                     auto owner=std::make_shared<armix::mixer::LiveChannelFxGraph::FxInstance>(
                         std::move(processor),insert.catalogId,displayName,
@@ -167,6 +230,7 @@ public:
                 return "Saved native FX lease rejected: "+
                      juce::String(static_cast<int>(fault));
             result=std::make_shared<Bank>(std::move(prepared));
+            if(heldBuiltIns)*heldBuiltIns=std::move(held);
             return {};
         }catch(const std::exception& ex) {
             return "VST3 restore rejected: "+juce::String(ex.what());

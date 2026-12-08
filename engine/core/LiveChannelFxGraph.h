@@ -209,7 +209,7 @@ public:
             try {
                 juce::MemoryBlock candidate;
                 processor->getStateInformation(candidate);
-                if(candidate.getSize()==0||candidate.getSize()>8U*1024U*1024U||
+                if((candidate.getSize()==0&&!nativeControl->preservesEmptyStateSnapshot())||candidate.getSize()>8U*1024U*1024U||
                    processFaulted()||!nativeControl->stateSnapshotQuiescent())return false;
                 out=std::move(candidate);
                 return true;

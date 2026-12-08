@@ -2362,7 +2362,7 @@ public:
             armix::session::MixerDeviceBindingPolicy::Mode mode=
                 armix::session::MixerDeviceBindingPolicy::Mode::exact,
             const armix::session::NativeMixerSessionFxRestore::ExternalFactory* external=nullptr,
-            bool keepVerifiedMain=false) {
+            bool keepVerifiedMain=false,juce::StringArray* heldBuiltIns=nullptr) {
         if((replaceActive?secondaryOutput_.armed():!allOutputsDisarmed())||
            independent_.active()||!attached_||
            !directFence_.permitted()||handoff_.busy()||
@@ -2432,8 +2432,10 @@ public:
             checkedExternal=&verifiedFactory;
         }
 #endif
+        juce::StringArray held;
         const auto error=armix::session::NativeMixerSessionFxRestore::prepare(
-            document,states,formats_,inspected.live.rate,document.request.maxFrames,ep,next,bank,checkedExternal);
+            document,states,formats_,inspected.live.rate,document.request.maxFrames,ep,next,bank,checkedExternal,
+            heldBuiltIns?&held:nullptr);
         if(error.isNotEmpty())return "FX_PREPARE_FAILED: "+error;
         if(!directFence_.permitted())
             return "NEEDS_REMAP: DIRECT authorization changed during FX preparation";
@@ -2459,6 +2461,7 @@ public:
             setMasterGainLinear(gain);
             setMasterMuted(mute);setMasterMono(mono);
         }
+        if(heldBuiltIns)*heldBuiltIns=std::move(held);
         return {};
     }
 
