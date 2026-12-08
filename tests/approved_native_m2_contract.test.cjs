@@ -3215,7 +3215,7 @@ test("P0 automatic cold-start Show replaces only pristine SOURCE NONE ChannelId"
  const route=read('src/LiveDryRoutingLab.h');
  assert.match(main,/Recovery::plan\(doc,\{bindingMode,checkpoint.source,\s*startupOnSavedDevice,mixerSessionRecoveryPending_,nativeAlreadyActive,\s*engine_\.hasPristineStartupMixer\(\),firstBinding\}\)/);
  assert.match(main,/if\(!plan.restoreAllowed\)/);
- assert.match(main,/restoreNativeMixerSession\(std::move\(doc\),states,\s*plan.replacePristineStartup,nullptr,plan.bindingMode\)/);
+ assert.match(main,/restoreDeviceMixerSession\(std::move\(doc\),states,\s*plan.replacePristineStartup,plan.bindingMode,nullptr,allowFxHold\)/);
  assert.match(main,/if\(plan.resumeMain\)\s*requestAutomaticMain/);
  const restore=main.slice(main.indexOf("juce::String restoreSavedMixerSession("),
     main.indexOf("juce::String saveMixerSession("));
