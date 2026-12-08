@@ -949,6 +949,12 @@ int runBankProbe(int argc,char** argv){
             "Independent clocks do not imply measurable round trip");
         latency.getDynamicObject()->setProperty("driverReadbackStale",true);
         check(nativeDeviceLatencyLabel(latency,true).contains("Apply device first"),"stale driver hints not shown as active");
+        // Recovery may change the catalog/generation while the operator selects
+        // a different endpoint. Keep the choice, but no old device capabilities.
+        auto choices=inventory.clone();
+        auto* asIo=choices.getProperty("types",{}).getArray()->getFirst().getDynamicObject();
+        asIo->setProperty("inputs",juce::var(juce::Array<juce::var>{"A","B"}));
+        asIo->setProperty("outputs",juce::var(juce::Array<juce::var>{"A","B"}));
         panel.acceptInventory(inventory);
         check(panel.verifiedDeviceLabel()=="Last verified: ASIO / A","Audio I/O shows only accepted driver readback");
         const auto combo=[&](juce::StringRef id)->juce::ComboBox*{
@@ -958,6 +964,26 @@ int runBankProbe(int argc,char** argv){
                         if(field->getComponentID()==id)return dynamic_cast<juce::ComboBox*>(field);
             return nullptr;
         };
+        panel.acceptInventory(choices);
+        auto* output=combo("audio.io.playback");
+        auto* input=combo("audio.io.capture");
+        check(output&&input&&output->getNumItems()==2,"Audio I/O has two actual offered ASIO endpoints");
+        output->setSelectedItemIndex(1,juce::sendNotificationSync);
+        check(input->getText()=="B","choosing an ASIO output stages its matching capture endpoint");
+        int recoveredApplyCalls=0;
+        panel.onApply=[&](auto){++recoveredApplyCalls;};
+        auto newCatalog=choices.clone();
+        newCatalog.getProperty("active",{}).getDynamicObject()->setProperty("deviceGeneration",5);
+        panel.rejectInventory("Device operation finishing.");
+        panel.acceptInventory(newCatalog);
+        check(input->getText()=="B"&&output->getText()=="B"&&combo("audio.io.rate")->getText()=="Auto"&&
+            combo("audio.io.buffer")->getText()=="Auto"&&recoveredApplyCalls==0&&
+            panel.verifiedDeviceLabel()=="Last verified: ASIO / A",
+            "recovery keeps a still-offered endpoint as unsubmitted intent with no inherited settings");
+        panel.acceptInventory(inventory);
+        check(input->getText()=="A"&&output->getText()=="A"&&recoveredApplyCalls==0,
+            "disappearing draft endpoint returns to verified choices without opening any device");
+        panel.onApply={};
         auto* rate=combo("audio.io.rate");
         auto* buffer=combo("audio.io.buffer");
         check(rate&&buffer&&rate->getText()==juce::String::fromUTF8("48000 Hz · current")&&

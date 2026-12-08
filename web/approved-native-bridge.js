@@ -5274,6 +5274,7 @@
     const opening=devicePanel.hidden;
     if(opening){
       audioIoReturnFocus=trigger?.currentTarget||document.activeElement;
+      deviceChoice=null;
       audioInventoryReadbackRequest=typeof extraLive?.driverReadbackStale==="boolean"?
         extraLive.driverReadbackStale:null;
       audioInventoryAwaiting=true;
@@ -5690,10 +5691,15 @@
     backend.addEventListener("arMixAudioDeviceInventory",inventory=>{
       if(!inventory||!Array.isArray(inventory.types))return;
       if(deviceBusy())return;
+      // A recovery observation can arrive while the operator is choosing
+      // another endpoint. Revalidate that draft against the new inventory;
+      // never copy old physical pin numbers into a new hardware generation.
+      const nextDraft=audioInventoryAwaiting&&devicePanel&&!devicePanel.hidden?
+        deviceVM.setupRecoveryInventoryDraft(deviceInventory,deviceChoice,inventory):null;
       // Inventory is a native observation, not accepted Apply proof.
       deviceInventory=inventory;
       audioInventoryAwaiting=false;
-      deviceChoice=null;
+      deviceChoice=nextDraft;
       renderDevicePanel();
       syncRibbonBuffer();
       syncNamedOptions();

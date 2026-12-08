@@ -98,6 +98,12 @@ int runFaderPanelProbe(int argc,char** argv){
         juce::Graphics painter(result);ch.paint(painter);return result;
     };
     const auto off=raster();
+    // Check the full deck, not just its narrower cap/slot pocket.
+    check(off.getPixelAt(147,1).getRed()+14<off.getPixelAt(147,9).getRed()&&
+          off.getPixelAt(0,80).getRed()+10<off.getPixelAt(8,80).getRed()&&
+          off.getPixelAt(148,80).getRed()>off.getPixelAt(145,80).getRed()+5&&
+          off.getPixelAt(74,292).getRed()>off.getPixelAt(74,288).getRed()+6,
+          "whole fader deck has a dark upper/left seat and a softly lit opposing lip");
     auto* clearClip=dynamic_cast<juce::Button*>(ch.findChildWithID("mixer.fader.clip-reset"));
     check(clearClip&&!clearClip->getToggleState(),"visible accessible CLIP reset starts idle");
     check(off.getPixelAt(x,54).getRed()>off.getPixelAt(x,54).getGreen(),

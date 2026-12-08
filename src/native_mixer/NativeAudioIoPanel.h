@@ -18,6 +18,23 @@ inline juce::StringArray deviceNames(const juce::var& v){
         if(x.isString()&&x.toString().isNotEmpty())names.addIfNotAlreadyThere(x.toString());
     return names;
 }
+struct NativeDeviceEndpoints {
+    juce::String backend,capture,playback;
+    bool operator==(const NativeDeviceEndpoints&) const = default;
+    static juce::var typeFor(const juce::var& types,const juce::String& backend){
+        if(auto* list=types.getArray())for(const auto& row:*list)
+            if(row.getProperty("name",{}).toString()==backend)return row;
+        return {};
+    }
+    bool offeredBy(const juce::var& types)const{
+        const auto type=typeFor(types,backend);
+        const bool separate=type.getProperty("separate",{})==juce::var(true);
+        return type.isObject()&&backend.isNotEmpty()&&playback.isNotEmpty()&&
+            deviceNames(type.getProperty("outputs",{})).contains(playback)&&
+            ((separate&&capture.isEmpty())||deviceNames(type.getProperty("inputs",{})).contains(capture))&&
+            (separate||capture==playback);
+    }
+};
 // Presentation only: never a second device manager or output authority.
 inline juce::var nativeDeviceRequest(const juce::var& inventory,const juce::String& backend,
         const juce::String& capture,const juce::String& playback,double rate,int buffer,
@@ -27,14 +44,7 @@ inline juce::var nativeDeviceRequest(const juce::var& inventory,const juce::Stri
        active.getProperty("driverReadbackStale",{})!=juce::var(false)||
        !(gen.isInt()||gen.isInt64()||gen.isDouble())||!std::isfinite(double(gen))||
        double(gen)<0||std::floor(double(gen))!=double(gen)||requestId.isEmpty()||requestId.length()>64)return {};
-    const auto types=inventory.getProperty("types",{});juce::var type;
-    if(auto* list=types.getArray())for(const auto& row:*list)
-        if(row.getProperty("name",{}).toString()==backend){type=row;break;}
-    const bool separate=type.getProperty("separate",{})==juce::var(true);
-    if(!type.isObject()||backend.isEmpty()||playback.isEmpty()||
-       !deviceNames(type.getProperty("outputs",{})).contains(playback)||
-       (!(separate&&capture.isEmpty())&&!deviceNames(type.getProperty("inputs",{})).contains(capture))||
-       (!separate&&capture!=playback))return {};
+    if(!NativeDeviceEndpoints{backend,capture,playback}.offeredBy(inventory.getProperty("types",{})))return {};
     const bool same=active.getProperty("open",{})==juce::var(true)&&
         active.getProperty("backend",{}).toString()==backend&&
         active.getProperty("captureDevice",{}).toString()==capture&&active.getProperty("playbackDevice",{}).toString()==playback;
@@ -162,6 +172,9 @@ public:
         addAndMakeVisible(close);
         report.onClick=[this]{if(onReport)onReport();};
         openPerformance.onClick=[this]{if(onPerformance)onPerformance();};
+        backend.setComponentID("audio.io.backend");
+        capture.setComponentID("audio.io.capture");
+        playback.setComponentID("audio.io.playback");
         rate.setComponentID("audio.io.rate");
         buffer.setComponentID("audio.io.buffer");
         close.setComponentID("audio.io.close");
@@ -215,7 +228,7 @@ public:
     void openOutputs(){setPage(Page::outputs,false);open();}
     void secondaryInventory(const juce::var& v){secondary.inventory(v);}
     void secondaryAck(const juce::var& v){secondary.ack(v);}
-    void hide(){toneConfirmEpoch.clear();testMain.setButtonText(toneActive?"Stop MAIN test tone":"Test MAIN output");setVisible(false);}
+    void hide(){endpointBaseline=selectedEndpoints();toneConfirmEpoch.clear();testMain.setButtonText(toneActive?"Stop MAIN test tone":"Test MAIN output");setVisible(false);}
     void rejectInventory(const juce::String& reason){
         // A transient read failure is not an empty device list. Keep the
         // last choices editable, but require fresh capabilities before Apply.
@@ -243,6 +256,8 @@ public:
                 return juce::JSON::toString(old.getProperty(key,{}),true)==
                        juce::JSON::toString(active.getProperty(key,{}),true);
             })&&juce::JSON::toString(types,true)==juce::JSON::toString(inventory.getProperty("types",{}),true);
+        const auto draft=selectedEndpoints();
+        const bool preserveEndpoint=!sameCatalog&&isVisible()&&draft!=endpointBaseline&&draft.offeredBy(types);
         named.acceptInventory(value);inventory=value;diagnosticDevice=active;rejected=keepApplyError;
         auto nextPins=AudioPinDraft::read(value);
         if(sameCatalog&&pinDraft&&nextPins&&pinDraft->names==nextPins->names&&pinDraft->installed==nextPins->installed)
@@ -253,7 +268,15 @@ public:
         if(value.getProperty("driverReadbackStale",{})==juce::var(false))updateAcceptedDevice(active);
         juce::StringArray names;
         if(auto* rows=types.getArray())for(const auto& row:*rows)names.addIfNotAlreadyThere(row.getProperty("name",{}).toString());
-        if(!sameCatalog){fill(backend,names,active.getProperty("backend",{}).toString());endpoints(true);}
+        if(!sameCatalog){
+            fill(backend,names,active.getProperty("backend",{}).toString());
+            endpoints(true);
+            endpointBaseline=selectedEndpoints();
+            if(preserveEndpoint&&draft!=endpointBaseline){
+                select(backend,draft.backend);
+                endpoints(false,&draft);
+            }
+        }
         else formats(false);
         if(!keepApplyError)message="Apply device to discover its hardware pins.";
         sync();body.repaint();repaint();
@@ -286,6 +309,7 @@ public:
         updateAcceptedDevice(active);
         latencyLine=nativeDeviceLatencyLabel(active,ack.getProperty("ok",{})==juce::var(true));
         rejected=ack.getProperty("ok",{})!=juce::var(true);
+        if(!rejected)endpointBaseline=selectedEndpoints();
         inventoryFresh=false;sync();repaint();
         // An FX restore rejection is not a request to retry the driver.
         // When native readback is safe, refresh the capability list once
@@ -648,6 +672,7 @@ private:
     juce::TextButton refresh{"Refresh"},apply{"Apply device"},report{"Copy Audio Report"},openPerformance{"Open Performance Monitor"};
     armix::ui::FloatingCloseButton close{"Close Audio I/O"};
     juce::var inventory;
+    NativeDeviceEndpoints endpointBaseline;
     juce::String pending,message,acceptedDevice{"Device not yet verified"};
     juce::String acceptedDeviceSummary=acceptedDevice,latencyLine=nativeDeviceLatencyLabel({},false);
     bool separate=false,rejected=false;
@@ -711,18 +736,18 @@ private:
         select(box,chosen);
     }
     juce::String captureName()const{return separate&&capture.getSelectedId()==1?juce::String{}:capture.getText();}
-    void endpoints(bool useInstalled){
+    NativeDeviceEndpoints selectedEndpoints()const{return {backend.getText(),captureName(),playback.getText()};}
+    void endpoints(bool useInstalled,const NativeDeviceEndpoints* draft=nullptr){
         const auto active=inventory.getProperty("active",{}),types=inventory.getProperty("types",{});
-        juce::var type;
-        if(auto* rows=types.getArray())for(const auto& row:*rows)
-            if(row.getProperty("name",{}).toString()==backend.getText()){type=row;break;}
+        const auto type=NativeDeviceEndpoints::typeFor(types,backend.getText());
         separate=type.getProperty("separate",{})==juce::var(true);
         auto ins=deviceNames(type.getProperty("inputs",{})),outs=deviceNames(type.getProperty("outputs",{}));
         if(!separate){for(int i=ins.size();--i>=0;)if(!outs.contains(ins[i]))ins.remove(i);outs=ins;}
         if(separate)ins.insert(0,"None (output only)");
-        const auto previous=active.getProperty("captureDevice",{}).toString();
-        fill(capture,ins,useInstalled?(separate&&previous.isEmpty()?"None (output only)":previous):juce::String{});
-        fill(playback,outs,useInstalled?active.getProperty("playbackDevice",{}).toString():juce::String{});
+        const auto captureChoice=draft?draft->capture:active.getProperty("captureDevice",{}).toString();
+        const auto playbackChoice=draft?draft->playback:active.getProperty("playbackDevice",{}).toString();
+        fill(capture,ins,(draft||useInstalled)?(separate&&captureChoice.isEmpty()?"None (output only)":captureChoice):juce::String{});
+        fill(playback,outs,(draft||useInstalled)?playbackChoice:juce::String{});
         if(!separate)select(capture,playback.getText());formats();
     }
     void formats(bool reset=true){
