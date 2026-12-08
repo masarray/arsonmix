@@ -9786,3 +9786,11 @@ test("P0 offline FX MOVE and internal source readback do not require physical PC
  graph.channels[0].source={sourceFormat:"PLAYER",playerDeckId:"1"};
  assert.equal(protocol.logicalReadbackProves(player,graph),false);
 });
+
+test("P0 offline internal source dispatch precedes both physical gates",()=>{
+ const bridge=read("web/approved-native-bridge.js");
+ const consume=bridge.slice(bridge.indexOf("consumeField(event) {"));
+ const logical=consume.indexOf('logicalIntent("SET_INTERNAL_SOURCE",id,payload)');
+ assert.ok(logical>=0&&logical<consume.indexOf('event.type==="change"&&!deviceReady()'));
+ assert.ok(logical<consume.indexOf('controller?.state()?.current?.retained&&!logicalView'));
+});

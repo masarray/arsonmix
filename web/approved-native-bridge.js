@@ -5858,7 +5858,7 @@
       offlineEditButton=item("button","native-resume-output","Edit mixer offline");
       offlineEditButton.type="button";offlineEditButton.hidden=true;
       offlineEditButton.style.cssText=resumeOutputBtn.style.cssText;
-      offlineEditButton.addEventListener("click",requestRetainedWorkspace);
+      offlineEditButton.addEventListener("click",()=>requestRetainedWorkspace());
       footer.append(offlineEditButton);
     }
     hardwareNote=item("span","armix-device-note","Device not initialized");
@@ -7490,6 +7490,12 @@
     convertReverbReturn:convertDmxReverb,
     orbitAction:nativeOrbitAction,
     inputChoices(t) {
+      if(logicalView||controller?.state()?.current?.retained===true){
+        if(t?.kind!=="audio")return ["None"];
+        const labels=sourceChoicesFor().filter(p=>["NONE","PLAYER"].includes(p.mode)).map(p=>p.label);
+        if(t.input&&!labels.includes(t.input))labels.push(t.input);
+        return labels;
+      }
       const labels=stripVM.inputChoices(t,sourceChoicesFor(),
         controller?.state()?.current?.retained,!(!logicalView),INTERNAL_BUS);
       return t?.kind==="audio"?[...labels,...stripNamedChoices("input").map(p=>p.label)]:labels;
@@ -7512,6 +7518,19 @@
       if (!field)return false;
       const t=scope?.findTrack?.(el) || null;
       if (!t)return true;
+      // Offline virtual routing is a durable workspace edit, not a
+      // hardware repair request. Handle before either physical admission gate.
+      if(field==="input"&&(logicalView||controller?.state()?.current?.retained===true)){
+        if(event.type!=="change")return true;
+        const choice=sourceChoicesFor().find(x=>x.label===el.value);
+        const id=nativeIdFor(t);
+        if(id&&choice&&["NONE","PLAYER"].includes(choice.mode)){
+          const payload={mode:choice.mode,...(choice.mode==="PLAYER"?{deckId:choice.deckId}:{})};
+          if(logicalView)logicalIntent("SET_INTERNAL_SOURCE",id,payload);
+          else requestRetainedWorkspace({operation:"SET_INTERNAL_SOURCE",channelId:id,payload});
+        }else nativeToast("Physical input requires verified device pins");
+        el.value=t.input;return true;
+      }
       if(field==="input"&&event.type==="change"&&!deviceReady()){
         recommendAudioRepair();el.value=String(t.input);return true;
       }
@@ -7612,17 +7631,6 @@
         if(event.type!=="change")return true;
         const channel=m4Index(t);
         const nativeOwner=mixerSession()?.authority==="CHANNEL_ID";
-        const offline=logicalView||controller?.state()?.current?.retained===true;
-        if(offline){
-          const choice=sourceChoicesFor().find(x=>x.label===el.value);
-          const id=nativeIdFor(t);
-          if(id&&choice&&["NONE","PLAYER"].includes(choice.mode)){
-            const payload={mode:choice.mode,...(choice.mode==="PLAYER"?{deckId:choice.deckId}:{})};
-            if(logicalView)logicalIntent("SET_INTERNAL_SOURCE",id,payload);
-            else requestRetainedWorkspace({operation:"SET_INTERNAL_SOURCE",channelId:id,payload});
-          }else nativeToast("Physical input requires verified device pins");
-          el.value=t.input;return true;
-        }
         const alias=stripNamedChoices("input").find(p=>p.label===el.value);
         const choices=verifiedMatrixSourceChoices(
           nativeOwner?sourceChoicesFor():inputChoicesFor(),alias?.choice,hardware);

@@ -457,15 +457,7 @@ public:
                 if(item.channel==id&&item.slot>from)--item.slot;
                 if(item.channel==dest&&item.slot>=to)++item.slot;
             };
-            for(auto& fx:document_.inserts) {
-                remap(fx);
-                if(fx.instanceId.isNotEmpty())
-                    for(auto& mapping:document_.hotkeys)
-                        if(mapping.insertId==fx.instanceId){
-                            mapping.channelId=str(fx.channel.value);
-                            mapping.slot=static_cast<int>(fx.slot);
-                        }
-            }
+            for(auto& fx:document_.inserts)remap(fx);
             for(auto& item:document_.plannedSlotBypassed)remap(item);
             std::sort(document_.inserts.begin(),document_.inserts.end(),[](const auto& a,const auto& b){
                 return std::tie(a.channel.value,a.slot)<std::tie(b.channel.value,b.slot);
