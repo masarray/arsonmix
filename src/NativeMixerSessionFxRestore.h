@@ -199,7 +199,11 @@ public:
                             return slot.error.isNotEmpty()?slot.error:juce::String("Saved FX prepared owner unavailable");
                         // Identity and digest have already passed. Keep the
                         // authored slot and preset even on a shared blob.
-                        restore=wetOnly||slot.local==FxRestoreResult::Local::silent?
+                        // Retain main's protective limiter and FX-return policy,
+                        // without changing the original bypass flag or state.
+                        const bool protective=insert.catalogId=="armix.builtin.limiter.v1";
+                        const bool returnLane=ch.role==armix::mixer::ChannelRole::fxReturn;
+                        restore=wetOnly||returnLane||protective||slot.local==FxRestoreResult::Local::silent?
                             Mode::silent:Mode::dryOnSerial;
                         auto& original=heldStates[found->first];
                         if(!original)original=std::make_shared<const juce::MemoryBlock>(state.bytes);

@@ -38,10 +38,34 @@ test('native mixer reuses the approved Figma WIRE and sidebar faces at their ori
    assert.equal(hash(bytes),info.sha256,name);
    const root=bytes.toString('utf8').match(/<svg\b[^>]+>/)[0];
    assert.ok(root.includes('width="'+info.width+'"')&&root.includes('height="'+info.height+'"'),name);
-   assert.ok(cmake.includes('/webview-parity/'+name),name);
-   assert.ok(art.includes('NativeMixerArtworkBinary::'+name.replace('.svg','_svg')),name);
+   const retiredPrototype=name==='wire_level.svg'||name==='wire_level_notch.svg';
+   // Keep the Figma prototype hashes intact even though the signed-off
+   // WebView silhouette replaces only these two prototype layers.
+   assert.equal(cmake.includes('/webview-parity/'+name),!retiredPrototype,name);
+   assert.equal(art.includes('NativeMixerArtworkBinary::'+name.replace('.svg','_svg')),!retiredPrototype,name);
  }
  const bank=read('src/native_mixer/NativeMixerBank.h');
- assert.match(bank,/const auto out=jack\(true\),in=jack\(false\);[\s\S]*?art\.drawWireFaces\(g,out,in,level\)/);
+ assert.match(bank,/const auto out=jack\(true\),in=jack\(false\);[\s\S]*?art\.drawWireFaces\(g,out,in,level,wireInConnected\?accent\(\):/);
  assert.match(bank,/art\.drawSectionGlyph\(g,row==Row::wire/);
+});
+
+
+test('receiver LVL uses the exact WebView mask and draws the original 20px face',()=>{
+ const pathData=svg=>svg.match(/<path\b[^>]*\sd="([^"]+)"/)?.[1];
+ const css=read('site/preview-v2/assets/mixer-wire-dots.css');
+ const start=css.indexOf('.strip .wire-tray .wire-pot.is-idle::before');
+ const encoded=css.slice(start).match(/data:image\/svg\+xml;base64,([A-Za-z0-9+/=]+)/)?.[1];
+ assert.ok(start>=0&&encoded);
+ const cssMask=pathData(Buffer.from(encoded,'base64').toString());
+ const sourceMask=pathData(read('site/preview-v2/assets/knob-ICON.svg'));
+ const native=read('design-references/native-svg-mixer/webview-parity/wire_level_webview.svg');
+ assert.ok(cssMask&&sourceMask&&pathData(native));
+ assert.equal(cssMask,sourceMask);
+ assert.equal(pathData(native),cssMask);
+ assert.match(native,/viewBox="0 0 800 800"/);
+ const cmake=read('cmake/NativeMixerArtwork.cmake');
+ const art=read('src/native_mixer/MixerHardwareArtwork.h');
+ assert.ok(cmake.includes('/webview-parity/wire_level_webview.svg'));
+ assert.match(art,/wireLevelMask\(svg\(NativeMixerArtworkBinary::wire_level_webview_svg/);
+ assert.match(art,/scaled\(20\.f\/800\.f\)\.rotated\(angle\)/);
 });

@@ -37,7 +37,7 @@ public:
           wire_out(svg(NativeMixerArtworkBinary::wire_out_svg,NativeMixerArtworkBinary::wire_out_svgSize)),
           wire_in(svg(NativeMixerArtworkBinary::wire_in_svg,NativeMixerArtworkBinary::wire_in_svgSize)),
           wire_in_dot(svg(NativeMixerArtworkBinary::wire_in_dot_svg,NativeMixerArtworkBinary::wire_in_dot_svgSize)),
-          wireLevelMask(svg(NativeMixerArtworkBinary::wire_level_svg,NativeMixerArtworkBinary::wire_level_svgSize)->getOutlineAsPath()) {
+          wireLevelMask(svg(NativeMixerArtworkBinary::wire_level_webview_svg,NativeMixerArtworkBinary::wire_level_webview_svgSize)->getOutlineAsPath()) {
         (void)sharedFaderShadow();
         if (keys.getWidth()!=228 || keys.getHeight()!=90 || pfl.getWidth()!=114 || pfl.getHeight()!=30)
             throw std::runtime_error("Invalid hardware atlas dimensions");
