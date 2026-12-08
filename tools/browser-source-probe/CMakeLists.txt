@@ -4,6 +4,9 @@ if(NOT WIN32 OR NOT MSVC OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
   message(FATAL_ERROR "This standalone probe requires Windows MSVC x64.")
 endif()
 set(USE_SANDBOX ON CACHE BOOL "Require sandbox bootstrap" FORCE)
+# CEF's import macro re-parses library paths, so native backslashes
+# would be treated as CMake escapes (e.g. D:\a). Keep the SDK immutable.
+string(REPLACE "\\" "/" CEF_ROOT "${CEF_ROOT}")
 list(PREPEND CMAKE_MODULE_PATH "${CEF_ROOT}/cmake")
 find_package(CEF REQUIRED)
 add_subdirectory("${CEF_LIBCEF_DLL_WRAPPER_PATH}" libcef_dll_wrapper)
