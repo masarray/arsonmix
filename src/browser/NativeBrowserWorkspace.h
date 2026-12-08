@@ -304,33 +304,97 @@ private:
     std::uint64_t generation_{};juce::String lastStatus_;
 };
 
-// Reuse native hardware button faces; the small navigation glyphs are
-// centred vector strokes, not font-dependent Unicode or clipped labels.
+// Browser-only crystal keys. The face is a small vector optical stack,
+// shared across dock/float. No blur, image allocation or SVG parse in paint.
+// Glyph source: Lucide 0.468.0 (arrow-left, arrow-right, rotate-cw, house,
+// minus, plus, ellipsis). See the retained ISC notice below.
 class BrowserChromeLook final:public NativePanelLook{
+    struct Palette{juce::uint32 top,mid,bottom,rim,ink;};
+    static constexpr Palette palette(bool enabled,bool selected,bool hover,bool down)noexcept{
+        if(!enabled)return {0xff555b60,0xff363b40,0xff303437,0xff777f85,0xff8a9297};
+        if(down)return {0xff444c53,0xff333c43,0xff56636b,0xffaebbc5,0xffe9f9ff};
+        if(selected)return {0xff7c9da7,0xff405d66,0xff30474f,0xffc3f5ff,0xfff0fcff};
+        if(hover)return {0xff88949d,0xff525d65,0xff404a50,0xffedf7fc,0xffffffff};
+        return {0xff69747d,0xff41494f,0xff343a40,0xffd8e0e5,0xffeef5f7};
+    }
+    static int iconRole(const juce::Button& b){return int(b.getProperties().getWithDefault("armixBrowserIcon",0));}
+    static juce::Rectangle<float> face(const juce::Button& b)noexcept{
+        const auto h=float(b.getHeight())-3.f;
+        const auto w=iconRole(b)?h:float(b.getWidth())-4.f;
+        return {(float(b.getWidth())-w)*.5f,1.f,w,h};
+    }
+    // Exact original Lucide SVG geometry, cached once per LookAndFeel on the UI thread.
+    // ISC License
+    // Copyright (c) for portions of Lucide are held by Cole Bemis 2013-2022 as part of Feather (MIT).
+    // All other copyright (c) for Lucide are held by Lucide Contributors 2022.
+    // Permission to use, copy, modify, and/or distribute this software for any
+    // purpose with or without fee is hereby granted, provided that the above
+    // copyright notice and this permission notice appear in all copies.
+    // THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+    // WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+    // MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+    // ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+    // WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+    // ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+    // OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+    static constexpr std::array<const char*,7> glyphs{
+        R"SVG(<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>)SVG",
+        R"SVG(<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>)SVG",
+        R"SVG(<path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/>)SVG",
+        R"SVG(<path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>)SVG",
+        R"SVG(<path d="M5 12h14"/>)SVG",
+        R"SVG(<path d="M5 12h14"/><path d="M12 5v14"/>)SVG",
+        R"SVG(<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>)SVG"};
+    std::array<std::unique_ptr<juce::Drawable>,7> artwork_{};
 public:
-    void drawButtonText(juce::Graphics& g,juce::TextButton& b,bool hover,bool down)override{
-        const int icon=int(b.getProperties().getWithDefault("armixBrowserIcon",0));
-        if(!icon){NativePanelLook::drawButtonText(g,b,hover,down);return;}
-        const auto c=b.getLocalBounds().toFloat().getCentre()+juce::Point<float>(0.f,down?1.f:0.f);
-        juce::Path p;
-        switch(icon){
-            case 1:p.startNewSubPath(14,6);p.lineTo(8,12);p.lineTo(14,18);break;
-            case 2:p.startNewSubPath(10,6);p.lineTo(16,12);p.lineTo(10,18);break;
-            case 3:p.addCentredArc(12,12,7,7,0,0.65f,5.9f,true);
-                p.startNewSubPath(17,3);p.lineTo(17,8);p.lineTo(12,8);break;
-            case 4:p.startNewSubPath(3,11);p.lineTo(12,4);p.lineTo(21,11);
-                p.startNewSubPath(6,10);p.lineTo(6,20);p.lineTo(18,20);p.lineTo(18,10);break;
-            case 5:p.startNewSubPath(5,12);p.lineTo(19,12);break;
-            case 6:p.startNewSubPath(5,12);p.lineTo(19,12);p.startNewSubPath(12,5);p.lineTo(12,19);break;
-            default:
-                g.setColour(juce::Colour(b.isEnabled()?0xffdce0e3:0xff73787b));
-                for(int i=-1;i<=1;++i)g.fillEllipse(c.x+float(i)*4.f-1.f,c.y-1.f,2.f,2.f);
-                return;
+    BrowserChromeLook(){
+        for(std::size_t i=0;i<glyphs.size();++i){
+            const auto svg=juce::String(R"SVG(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#eef5f7" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">)SVG")
+                +glyphs[i]+"</svg>";
+            if(auto xml=juce::parseXML(svg))artwork_[i]=juce::Drawable::createFromSVG(*xml);
         }
-        const float scale=14.f/24.f;
-        g.setColour(juce::Colour(b.isEnabled()?0xffdce0e3:0xff73787b));
-        g.strokePath(p,juce::PathStrokeType(1.85f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded),
-            juce::AffineTransform::scale(scale).translated(c.x-12.f*scale,c.y-12.f*scale));
+    }
+    void drawButtonBackground(juce::Graphics& g,juce::Button& b,const juce::Colour&,bool hover,bool down)override{
+        const auto a=face(b);if(a.getWidth()<5.f||a.getHeight()<5.f)return;
+        const auto p=palette(b.isEnabled(),b.getToggleState(),hover,down);
+        const auto radius=a.getHeight()*.5f;
+        g.setColour(juce::Colour(0x59080b0e));g.fillRoundedRectangle(a.translated(0.f,1.5f),radius);
+        const auto q=a.reduced(.4f).translated(0.f,down?.8f:0.f);
+        const auto c=juce::Colour(p.mid);
+        juce::ColourGradient body(juce::Colour(p.top),0,q.getY(),juce::Colour(p.bottom),0,q.getBottom(),false);
+        body.addColour(.22,c);body.addColour(.67,c);
+        g.setGradientFill(body);g.fillRoundedRectangle(q,radius-.4f);
+        juce::ColourGradient rim(juce::Colour(p.rim).withAlpha(.84f),0,q.getY(),
+                                 juce::Colour(p.rim).withAlpha(.78f),0,q.getBottom(),false);
+        rim.addColour(.24,juce::Colour(0x598e9ba5));rim.addColour(.55,juce::Colour(0xe6101416));
+        rim.addColour(.9,juce::Colour(0x599da9b2));
+        g.setGradientFill(rim);g.drawRoundedRectangle(q,radius-.4f,.8f);
+        const juce::Rectangle<float> sheen(a.getX()+1.4f,a.getY()+1.3f+(down?.8f:0.f),
+                                           a.getWidth()-2.8f,a.getHeight()*.43f);
+        g.setGradientFill(juce::ColourGradient(juce::Colour(0x40ffffff),0,sheen.getY(),
+            juce::Colours::transparentWhite,0,sheen.getBottom(),false));
+        g.fillRoundedRectangle(sheen,a.getHeight()*.23f);
+        if(b.isEnabled()&&b.hasKeyboardFocus(false))paintFocusGlow(g,q);
+        if(b.isEnabled()&&b.getToggleState()){
+            g.setColour(juce::Colour(0xff63d8f3));
+            g.fillRoundedRectangle(a.withTrimmedLeft(2.f).withTrimmedRight(2.f)
+                .withY(float(b.getHeight())-2.f).withHeight(1.3f),.65f);
+        }
+    }
+    void drawButtonText(juce::Graphics& g,juce::TextButton& b,bool hover,bool down)override{
+        const auto p=palette(b.isEnabled(),b.getToggleState(),hover,down);
+        const int role=iconRole(b);
+        if(role>0&&role<=int(artwork_.size())){
+            if(auto* icon=artwork_[std::size_t(role-1)].get()){
+                const auto c=b.getLocalBounds().toFloat().getCentre();
+                icon->draw(g,b.isEnabled()?1.f:.57f,
+                    juce::AffineTransform::scale(16.f/24.f).translated(c.x-8.f,c.y-8.25f+(down?.8f:0.f)));
+            }
+            return;
+        }
+        g.setColour(juce::Colour(p.ink));g.setFont(juce::FontOptions(10.5f));
+        g.drawFittedText(b.getButtonText(),b.getLocalBounds().reduced(3,0).translated(0,down?1:0),
+            juce::Justification::centred,1,.85f);
     }
 };
 
@@ -339,7 +403,7 @@ public:
     BrowserPanel():viewport(session){
         setOpaque(true);
         for(auto* b:buttons()){
-            b->setLookAndFeel(&look);panelRibbonGlass(*b);addAndMakeVisible(*b);
+            b->setLookAndFeel(&look);addAndMakeVisible(*b);
         }
         addAndMakeVisible(address);addAndMakeVisible(viewport);addAndMakeVisible(status);
         address.setMultiLine(false);address.setReturnKeyStartsNewLine(false);address.setSelectAllWhenFocused(true);
