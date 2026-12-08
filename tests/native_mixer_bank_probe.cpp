@@ -917,6 +917,18 @@ int runBankProbe(int argc,char** argv){
         check(panel.acceptAck(ack)&&!panel.busy()&&panel.verifiedDeviceLabel()=="Last verified: ASIO / A","Rejected stale readback cannot replace verified device");
         panel.open();
         check(panel.createComponentSnapshot(panel.getLocalBounds(),true,1.f).isValid(),"Native Audio I/O paints after reopening");
+        panel.acceptInventory(inventory);sent=juce::var{};
+        applyButton->onClick();
+        const auto timedOutId=sent.getProperty("requestId",{}).toString();
+        check(panel.busy()&&timedOutId.isNotEmpty()&&!panel.expireApplyReceipt("foreign"),
+              "Only the exact pending device receipt may expire");
+        check(panel.expireApplyReceipt(timedOutId)&&!panel.busy()&&!applyButton->isEnabled()&&
+              panel.verifiedDeviceLabel()=="Last verified: ASIO / A",
+              "Missing device receipt releases presentation but requires fresh inventory");
+        ack.getDynamicObject()->setProperty("requestId",timedOutId);
+        check(!panel.acceptAck(ack)&&!panel.busy(),"Late device receipt cannot rebind the panel");
+        panel.acceptInventory(inventory);
+        check(applyButton->isEnabled(),"Fresh inventory permits explicit retry after a missing receipt");
         auto pins=juce::JSON::parse(R"({"driverReadbackStale":false,"active":{"driverReadbackStale":false,"open":true,"authorized":true,"deviceGeneration":4,"backend":"ASIO","captureDevice":"A","playbackDevice":"A","rate":48000,"buffer":128,"inputNames":["Mic 1","Mic 1"],"outputNames":["Out","Out","Out","Out"],"enabledInputs":[0],"enabledOutputs":[0,1]},"types":[{"name":"ASIO","separate":false,"inputs":["A"],"outputs":["A"]}]})");
         const auto find=[&](auto&& self,juce::Component& target,const juce::String& name)->juce::Button*{
             if(auto* b=dynamic_cast<juce::Button*>(&target);b&&(b->getButtonText()==name||b->getComponentID()==name))return b;

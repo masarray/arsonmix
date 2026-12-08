@@ -58,6 +58,14 @@ public:
             g.fillRoundedRectangle(face,4.5f);
         }
     }
+    // Soft optical focus preserves the machined edge and accessible focus.
+    static void paintFocusGlow(juce::Graphics& g,juce::Rectangle<float> face){
+        if(face.isEmpty())return;
+        const auto c=face.getCentre();
+        g.setGradientFill(juce::ColourGradient(juce::Colour(0x399ceaff),c,
+            juce::Colours::transparentBlack,c.translated(face.getWidth()*.5f,0),true));
+        g.fillRoundedRectangle(face.reduced(.5f),3.f);
+    }
     static bool cellFace(juce::Button& b){return bool(b.getProperties().getWithDefault("armixLcd",false));}
     static bool accent(juce::Button& b){return b.getToggleState()||bool(b.getProperties().getWithDefault("armixAccent",false));}
     static bool danger(juce::Button& b){return bool(b.getProperties().getWithDefault("armixDanger",false));}
@@ -99,7 +107,8 @@ public:
             auto low=base.darker(.34f),high=base.darker(.07f);
             if(!enabled){low=low.withMultipliedSaturation(.35f);high=high.withMultipliedSaturation(.35f);}
             else if(hover){low=low.brighter(.12f);high=high.brighter(.12f);}
-            lcd(g,area,low,high,b.hasKeyboardFocus(false)?juce::Colour(0xff9ceaff):juce::Colour(0xff536168));
+            lcd(g,area,low,high,juce::Colour(0xff536168));
+            if(enabled&&b.hasKeyboardFocus(false))paintFocusGlow(g,area);
             return;
         }
         if(siliconeFace(b)){
@@ -122,7 +131,7 @@ public:
         g.setColour(edge);g.drawRoundedRectangle(area,4.f,1.f);
         g.setColour(juce::Colour(0x55ffffff));g.drawHorizontalLine(int(area.getY())+1,area.getX()+4,area.getRight()-4);
         g.setColour(juce::Colour(0x55000000));g.drawHorizontalLine(int(area.getBottom())-1,area.getX()+4,area.getRight()-4);
-        if(b.hasKeyboardFocus(false)){g.setColour(juce::Colour(0xff9ceaff));g.drawRoundedRectangle(area.expanded(.8f),4.f,1.f);}
+        if(enabled&&b.hasKeyboardFocus(false))paintFocusGlow(g,area);
     }
     juce::Font getTextButtonFont(juce::TextButton& b,int height)override{
         return juce::Font(juce::FontOptions(juce::jlimit(10.f,12.f,float(height)*.42f),cellFace(b)?juce::Font::plain:juce::Font::bold));
@@ -168,7 +177,8 @@ public:
     }
     void drawComboBox(juce::Graphics& g,int w,int h,bool,int,int,int,int,juce::ComboBox& b)override{
         auto a=juce::Rectangle<float>(0,0,float(w),float(h)).reduced(1.f);
-        lcd(g,a,juce::Colour(0xff11191e),juce::Colour(0xff1b2429),b.hasKeyboardFocus(true)?juce::Colour(0xff9ceaff):juce::Colour(0xff536168));
+        lcd(g,a,juce::Colour(0xff11191e),juce::Colour(0xff1b2429),juce::Colour(0xff536168));
+        if(b.isEnabled()&&b.hasKeyboardFocus(true))paintFocusGlow(g,a);
         chevron(g,{float(w)-12,float(h)/2},juce::Colour(b.isEnabled()?0xffa9bdc5:0xff65757b));
     }
     juce::Font getComboBoxFont(juce::ComboBox&)override{return juce::Font(juce::FontOptions(11.f));}
@@ -179,7 +189,7 @@ public:
         lcd(g,juce::Rectangle<float>(0,0,float(w),float(h)).reduced(1.f),juce::Colour(0xff11191e),juce::Colour(0xff1b2429),juce::Colour(0xff536168));
     }
     void drawTextEditorOutline(juce::Graphics& g,int w,int h,juce::TextEditor& b)override{
-        if(b.hasKeyboardFocus(true)){g.setColour(juce::Colour(0xff9ceaff));g.drawRoundedRectangle(juce::Rectangle<float>(0,0,float(w),float(h)).reduced(1.f),4.f,1.f);}
+        if(b.isEnabled()&&b.hasKeyboardFocus(true))paintFocusGlow(g,juce::Rectangle<float>(0,0,float(w),float(h)).reduced(1.f));
     }
     // Only the FX rack uses this compact thumb; other lists keep their
     // native scrollbar appearance and dimensions.

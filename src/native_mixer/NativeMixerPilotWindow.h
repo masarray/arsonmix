@@ -228,7 +228,7 @@ private:
         groupSelected.setTitle("Group selected channels; Ctrl or Shift-click a channel name to add or remove");
         groupSelected.setEnabled(false);
         native.setGroupSelectionListener([this](std::size_t count,bool ready){
-            const auto label=count?"Group Selected ("+juce::String(count)+")":juce::String("Group Selected…");
+            const auto label=count?"Group Selected ("+juce::String(count)+")":juce::String::fromUTF8("Group Selected…");
             if(groupSelected.getButtonText()!=label)groupSelected.setButtonText(label);
             groupSelected.setEnabled(ready);
         });
@@ -309,16 +309,16 @@ private:
             dispatchFile(expected->confirmedRequest());
         };
         stop.onClick=[this]{if(onPanic)onPanic();};
-        file.setTitle("ArSonMix — session and tools menu");
+        file.setTitle(juce::String::fromUTF8("ArSonMix — session and tools menu"));
         file.onClick=[this]{
             if(!nativeActive()||!dispatchFile)return;
             auto menu=makeMixerSvgMenu();
             auto projectMenu=makeMixerSvgMenu();
             static constexpr const char* names[]={"New Project · empty mixer","New from I/O defaults","Reset I/O to defaults","Open session archive"};
-            for(int i=0;i<4;++i)projectMenu.addItem(9+i,names[i]);
+            for(int i=0;i<4;++i)projectMenu.addItem(9+i,juce::String::fromUTF8(names[i]));
             menu.addSubMenu("Project",projectMenu);
-            menu.addItem(1,"Open mixer (.smix)…");
-            menu.addItem(2,"Save mixer (.smix)…");
+            menu.addItem(1,juce::String::fromUTF8("Open mixer (.smix)…"));
+            menu.addItem(2,juce::String::fromUTF8("Save mixer (.smix)…"));
             menu.addSeparator();menu.addSectionHeader("Native auxiliary tools");
             menu.addItem(3,"Performance Monitor");menu.addItem(4,"ArSon SoundPad");menu.addItem(5,"ArSon Player");menu.addItem(6,"MIDI & Control Surfaces");
             menu.addItem(8,"Plugin Manager");
@@ -631,7 +631,7 @@ private:
     using RoutingButton=NativeMixerBank::ScrollRibbonButton;
     RoutingButton routes{"Routes"},routing{"Matrix"},logical{"Logical I/O"},routeTrack{"+ Audio Track"},
         routeAux{"+ AUX"},routeFx{"+ FX Return"},routeGroup{"+ Group BUS"},
-        groupSelected{"Group Selected…"},routeSoundPad{"SoundPad"};
+        groupSelected{juce::String::fromUTF8("Group Selected…")},routeSoundPad{"SoundPad"};
     RibbonCommand sof{"SOF",RibbonCommand::Glyph::sof};
     juce::Rectangle<int> statusBounds;
     std::size_t currentWorkflow=0;

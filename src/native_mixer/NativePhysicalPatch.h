@@ -162,8 +162,8 @@ inline std::vector<RoutingMatrixRow> routingMatrixRows(const MixerProjection& p,
         const auto* out=p.find(c.out);
         const bool routed=c.role=="INPUT"||c.role=="GROUP"||c.role=="FX_RETURN";
         RoutingMatrixRow row{c.id,c.name,c.role,
-            c.role=="INPUT"?(p.logicalOnly?juce::String("Offline"):c.source.isEmpty()?juce::String("None"):c.source):juce::String("—"),
-            out?out->name: routed?juce::String("None"):juce::String("—"),
+            c.role=="INPUT"?(p.logicalOnly?juce::String("Offline"):c.source.isEmpty()?juce::String("None"):c.source):juce::String::fromUTF8("—"),
+            out?out->name: routed?juce::String("None"):juce::String::fromUTF8("—"),
             c.role=="MAIN"?pinText("physicalMainOutputs"):c.role=="MONITOR"?pinText("physicalMonitorOutputs"):
                 admitted&&routed?physicalExtLabel(s,c.id):juce::String("Unavailable")};
         row.canInput=ready&&admitted&&c.known&&c.role=="INPUT"&&device.getProperty("inputEndpoints",{}).isArray()&&device.getProperty("enabledInputs",{}).isArray();
@@ -179,7 +179,7 @@ struct BusPair {
     int left=-1,right=-1;
     juce::String leftName,rightName;
     bool operator==(const BusPair&)const=default;
-    juce::String label()const{return juce::String(left+1)+"/"+juce::String(right+1)+" · "+leftName+" + "+rightName;}
+    juce::String label()const{return juce::String(left+1)+"/"+juce::String(right+1)+juce::String::fromUTF8(" · ")+leftName+" + "+rightName;}
 };
 inline std::map<int,juce::String> verifiedPhysicalPins(const juce::var& s,bool output){
     std::map<int,juce::String> pins;

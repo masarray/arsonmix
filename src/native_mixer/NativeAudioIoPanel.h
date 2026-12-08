@@ -119,7 +119,7 @@ public:
             if(!onApply||!toneCapable)return;
             if(!toneActive&&toneConfirmEpoch!=diagnosticEpoch){
                 toneConfirmEpoch=diagnosticEpoch;
-                testMain.setButtonText("Confirm: replace MAIN audio with a brief test tone · lower volume first");
+                testMain.setButtonText(juce::String::fromUTF8("Confirm: replace MAIN audio with a brief test tone · lower volume first"));
                 const auto safe=juce::Component::SafePointer<NativeAudioIoPanel>(this);
                 juce::Timer::callAfterDelay(6000,[safe,token=++toneConfirmSerial]{
                     if(safe&&safe->toneConfirmSerial==token&&!safe->toneActive){
@@ -177,16 +177,17 @@ public:
             const auto request=applyingPins?(pinDraft&&inventory.isObject()?pinDraft->request(id):juce::var{}):
                 nativeDeviceRequest(inventory,backend.getText(),captureName(),playback.getText(),
                                     selectedFormat(rate,rateChoices),static_cast<int>(selectedFormat(buffer,bufferChoices)),id);
-            if(applyingPins&&request.isObject()){
-                requestedPins=pinDraft;pinAckGeneration.reset();
-                const auto safe=juce::Component::SafePointer<NativeAudioIoPanel>(this);
-                juce::Timer::callAfterDelay(15000,[safe,id]{
-                    if(safe&&safe->pending==id&&safe->requestedPins)
-                        safe->finishPins(false,"Pin verification timed out. Refresh Audio I/O; no change is confirmed.");
-                });
-            }
             if(!request.isObject()){message="Refresh inventory and review the current device settings.";body.repaint();return;}
-            pending=id;message=applyingPins?"Applying selected hardware pins...":"Applying device configuration. You can keep using the mixer.";sync();body.repaint();repaint();onApply(request);
+            if(applyingPins){requestedPins=pinDraft;pinAckGeneration.reset();}
+            pending=id;
+            // A missing receipt must not hold the panel forever. This expires
+            // only the presentation request, never the host's device lease.
+            const auto safe=juce::Component::SafePointer<NativeAudioIoPanel>(this);
+            juce::Timer::callAfterDelay(applyingPins?15000:30000,[safe,id]{
+                if(safe)safe->expireApplyReceipt(id);
+            });
+            message=applyingPins?"Applying selected hardware pins...":"Applying device configuration. You can keep using the mixer.";
+            sync();body.repaint();repaint();onApply(request);
         };
     }
     ~NativeAudioIoPanel()override{setLookAndFeel(nullptr);}
@@ -201,6 +202,12 @@ public:
     std::function<void()> onInventory,onReport,onPerformance,onInspect,onCrackle;
     std::function<void(juce::var)> onApply;
     bool busy()const{return pending.isNotEmpty()||named.busy();}
+    // Request correlation also fences delayed timers and late ACKs after retry.
+    bool expireApplyReceipt(const juce::String& id){
+        if(id.isEmpty()||pending!=id)return false;
+        finishPins(false,"Audio I/O receipt timed out. Refresh to verify current device; no change is confirmed.");
+        return true;
+    }
     bool namedReceipt(const char* event,const juce::var& v){return named.receive(event,v);}
     void open(){setVisible(true);toFront(false);refreshMatrices();if(page==Page::outputs)secondary.read();if(!busy()){if(page==Page::presets)named.read();else if((hasApplyFooter()||page==Page::diagnostics)&&onInventory)onInventory();}}
     void openOutputs(){setPage(Page::outputs);open();}
@@ -245,7 +252,9 @@ public:
         updateAcceptedDevice(active);
         latencyLine=nativeDeviceLatencyLabel(active,ack.getProperty("ok",{})==juce::var(true));
         rejected=ack.getProperty("ok",{})!=juce::var(true);
-        inventory=juce::var{};pinDraft.reset();rebuildPins();sync();body.repaint();repaint();return true;
+        inventory=juce::var{};pinDraft.reset();rebuildPins();sync();body.repaint();repaint();
+        if(!rejected)refreshAfterAcceptedApply();
+        return true;
     }
     void observeDeviceSnapshot(const juce::var& state){
         secondary.observe(state);
@@ -438,6 +447,16 @@ private:
         else if(pinDraft)pinDraft->staged=pinDraft->installed;
         requestedPins.reset();inventory=juce::var{};syncPinControls();
         message=text;rejected=!verified;sync();body.repaint();repaint();
+        if(verified)refreshAfterAcceptedApply();
+    }
+    void refreshAfterAcceptedApply(){
+        // The host emits the ACK before releasing its synchronous device
+        // transaction. Refresh on the next message-loop turn, not inside it.
+        auto safe=juce::Component::SafePointer<NativeAudioIoPanel>(this);
+        juce::MessageManager::callAsync([safe]{
+            if(safe&&safe->isVisible()&&!safe->busy()&&!safe->inventory.isObject()&&
+               safe->hasApplyFooter()&&safe->onInventory)safe->onInventory();
+        });
     }
     static constexpr int rows[]={18,61,104,323,366};
     void setPage(Page next){
@@ -497,7 +516,7 @@ private:
             g.drawFittedText(juce::String::fromUTF8("Cumulative timing snapshot · P99 budget ")+count("callbackP99BudgetUpperPct")+
                 juce::String::fromUTF8(" · deadline misses ")+count("overBudgetCount")+juce::String::fromUTF8(" · callback gaps ")+count("callbackGapCount")+
                 juce::String::fromUTF8(" · driver XRUN ")+count("backendXrunCount")+juce::String::fromUTF8(" · not a crackle-free guarantee"),20,31,w-40,30,juce::Justification::centredLeft,2);
-            g.drawText(toneActive?"MAIN test tone active · press Stop to return to normal audio.":
+            g.drawText(toneActive?juce::String::fromUTF8("MAIN test tone active · press Stop to return to normal audio."):
                 verified?"Driver status read. Actual listening is not verified.":"No fresh driver readback. Refresh audio status.",
                 20,98,w-40,22,juce::Justification::centredLeft,true);
             return;
@@ -636,6 +655,7 @@ private:
         const bool ready=!busy()&&inventory.isObject()&&inventory.getProperty("driverReadbackStale",true)==juce::var(false);
         for(auto* c:{&backend,&capture,&playback,&rate,&buffer})c->setEnabled(ready);
         apply.setEnabled(ready&&page==Page::device&&playback.getText().isNotEmpty());refresh.setEnabled(!busy());presetTab.setEnabled(!busy());syncPinControls();
+        secondary.setSuspended(busy());refreshMatrices();
     }
 };
 }

@@ -1652,7 +1652,8 @@ private:
     void drainScalar(){
         // A scalar may queue while an FX graph edit is in flight, but must
         // not dispatch against the old graph before its terminal readback.
-        if(!onIntent||gate.pending||freshReceipt||rackGate.pending||rackFreshReceipt||fileGate.pending||!projection.admitted||now()-lastSnapshot>2500)return;
+        if(!onIntent||gate.pending||freshReceipt||rackGate.pending||rackFreshReceipt||fileGate.pending||
+           physical.pending||logicalIo.pending||busPatch.pending||!projection.admitted||now()-lastSnapshot>2500)return;
         queue.retain(scalarContext());
         if(auto q=queue.take(now(),lastDispatch)){
             const auto op=q->target.op;
