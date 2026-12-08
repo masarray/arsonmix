@@ -1417,6 +1417,11 @@ test('persistent endpoint loss offers existing setup without automatic output or
  assert.match(offer,/!deviceApply_\.busy\(\)/);
  assert.match(offer,/pendingStartupWasapi_&&wasapiRecovery_\.attempts\(\)>=2/);
  assert.match(offer,/audioRecoveryOffer_\.observe\(/);
+ assert.match(offer,/engine_\.wantsMainContinuation\(\)/);
+ assert.match(offer,/engine_\.hasVerifiedMixerSource\(\)/);
+ assert.match(offer,/audioRecoveryNeedsSetup\(endpointLost,mainExpected,\s*engine_\.isMonitorEnabled\(\),operatorOutputMuted_/);
+ assert.match(offer,/setProperty\("audioRecoverySetupRequired",\s*recoveryEpisode!=0&&!startupAudioSetupPresented_\)/);
+ assert.match(offer,/!vendorSafeRecoveryActive\(\)/);
  assert.doesNotMatch(offer,/setOutputMuted|setMonitorEnabled|openSelectedAudioDevice|disarmSecondaryOutput/);
  const bridge=read('web/approved-native-bridge.js');
  const ui=bridge.split('function observeAudioRecoveryOffer(live)')[1].split('function closeNativeAudioIO()')[0];

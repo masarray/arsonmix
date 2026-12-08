@@ -4752,13 +4752,15 @@
       [...document.querySelectorAll('[aria-modal="true"],dialog[open]')].some(el=>
         !el.hidden&&el.getClientRects().length>0&&getComputedStyle(el).visibility!=="hidden");
     if(deviceVM.startupAudioSetupDecision(live,{presented:startupAudioSetupPresented,
-       busy:deviceBusy(),blocked}))
-      openNativeAudioIO(null,true);
+       busy:deviceBusy(),blocked})){
+      if(live.startupAudioSetupRequired===true)openNativeAudioIO(null,true);
+      else openNativeAudioIO(null,false,true);
+    }
   }
   function observeAudioRecoveryOffer(live){
     const episode=live?.audioRecoverySetupEpisode;
-    // A native recovery offer is informational. Never take focus, reset
-    // a draft, open a dialog or enumerate devices from a status event.
+    // Episode alone is informational (also for manual reopening). Only the
+    // separately authorized one-shot native request may present the dialog.
     if(episode==="0")passiveRecoveryNeeded=false;
     else if(typeof episode==="string"&&/^[1-9][0-9]*$/.test(episode))
       passiveRecoveryNeeded=true;
@@ -4835,6 +4837,7 @@
     if(!deviceBusy())apply.textContent=page==="pins"?"Apply pins":"Apply device";
   }
   function openNativeAudioIO(trigger=null,startup=false,recovery=passiveRecoveryNeeded){
+    if(devicePanel&&!devicePanel.hidden)return; // preserve the active draft and focus
     if(!devicePanel){
       const style=document.createElement("style");
       style.textContent=`
@@ -5031,8 +5034,9 @@
             You can close this setup and edit the mixer offline.
           </div>
           <div class="armix-device-note" data-audio-recovery-guide hidden role="status">
-            <strong>Audio device needs attention</strong> · Choose an available interface or playback device, then Apply.
-            Your mixer settings are retained. You can close this window while automatic recovery continues.
+            <strong>Restore your audio</strong> · Check the selected playback device and click Apply device.
+            If disconnected, choose an available interface or speakers. Review Hardware Pins if requested.
+            Your mixer settings are retained. You can close this window; it will not reopen automatically this session.
           </div>
           <label>Audio driver<select data-audio-field="backend"></select></label>
           <label>Recording / input<select data-audio-field="capture"></select></label>
@@ -7001,8 +7005,8 @@
       if(performanceWindowVisible)paintSmartPerformance(true);
     });
     backend.addEventListener("arMixStatus", live=>{
-      maybePresentStartupAudioSetup(live);
       observeAudioRecoveryOffer(live);
+      maybePresentStartupAudioSetup(live);
       const previous=protocol.secondaryOutputView(hardware,extraLive);
       extraLive=live;++extraStatusSerial;
       settleAdditionalOutput(live);

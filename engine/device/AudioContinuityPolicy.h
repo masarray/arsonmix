@@ -182,19 +182,27 @@ struct ColdMonitorAttempt {
     }
 };
 
-// Presentation only: one recovery offer per sustained endpoint-loss episode.
- // No hardware calls, PCM gate or mutation of operator intent. A busy control
- // transaction suspends presentation rather than starting another episode.
+// Presentation only. A verified device may still have a failed MAIN gate.
+// PCM amplitude is not device health; intentional MUTE or SOURCE NONE
+// must not be mistaken for a failed MAIN.
+constexpr bool audioRecoveryNeedsSetup(bool endpointLost,bool mainExpected,
+        bool mainEnabled,bool operatorMuted,bool masterMuted,bool outputPinsMissing) noexcept {
+    return endpointLost || (!operatorMuted&&!masterMuted&&
+        (outputPinsMissing || (mainExpected&&!mainEnabled)));
+}
+// One offer per sustained fault; the native session receipt governs whether
+// it may actually open Audio I/O. No hardware calls or PCM mutation.
 class AudioRecoveryOffer final {
 public:
     std::uint64_t observe(std::uint64_t now,bool needsSetup,bool eligible) noexcept {
-        if(!eligible)return 0;
-        if(!needsSetup){tracking_=false;return 0;}
+        if(!needsSetup){tracking_=false;offered_=false;return 0;}
+        if(!eligible){if(!offered_)tracking_=false;return 0;}
         if(!tracking_){tracking_=true;since_=now;++episode_;}
-        return now>=since_ && now-since_>=1500 ? episode_ : 0;
+        if(now>=since_ && now-since_>=1500)offered_=true;
+        return offered_?episode_:0;
     }
 private:
-    bool tracking_=false;
+    bool tracking_=false,offered_=false;
     std::uint64_t since_=0,episode_=0;
 };
 
