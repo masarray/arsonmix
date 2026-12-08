@@ -149,8 +149,13 @@ test("Guitar FX 2x polyphase processing preserves an authoritative fixed PDC",()
         core.includes("cabinetLatencySamples+oversamplingLatencySamples"));
  assert(proc.includes("setLatencySamples(armix::guitarfx::GuitarRigCore::processingLatencySamples)"));
  assert(overs.includes("upsamplePair(") && overs.includes("decimateEven("));
- assert(core.includes("const float matchedDry=oversampling_[ch].bypassDelay(input)"),
-        "clean path must have same fixed PDC and warm dry history");
+ const preamp=core.slice(core.indexOf("void processPreamp("),core.indexOf("float shapeNonlinear("));
+ assert(preamp.includes("oversampling_[0].bypassDelay(left)")&&preamp.includes("oversampling_[1].bypassDelay(right)")&&
+        preamp.indexOf("bypassDelay(right)")<preamp.indexOf("if(!preampActive_)")&&
+        preamp.includes("if(!preampActive_){left=dryL;right=dryR;return;}"),
+        "both dry histories must stay warm before the fixed-PDC bypass decision");
+ assert(portable.includes("assert(a[48]==1.f&&ar[48]==1.f)")&&portable.includes("if(i!=48)assert(a[i]==0.f)"),
+        "empty dynamic board must retain exact 48-sample bypass in PCM");
  assert(portable.includes("assert(aliasedThirdDb < -35.0)"),
         "folded 21kHz alias must remain a hard regression gate");
 });
