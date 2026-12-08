@@ -3919,6 +3919,8 @@ public:
         // Opt-in only for the detached editable workspace, never live Apply
         // or ordinary session Save. Stale recovery bytes require review.
         bool allowRecoveryCheckpoint=false,usedRecoveryCheckpoint=false;
+        bool hasUnavailableState=false; // editable detached document only
+        std::optional<std::uint32_t> isolatedReceiptStarted;
         // Only an explicitly validated remove intent may omit its own state.
         struct RemoveTarget {armix::mixer::ChannelId channel;std::size_t slot;juce::String instanceId;};
         std::optional<RemoveTarget> removeTarget;
@@ -3973,7 +3975,8 @@ public:
         if(fx.processFaulted())return DetachedMailbox::unsupported;
         if(!fx.nativeControl||fx.nativeControl->stateSnapshotQuiescent())
             return DetachedMailbox::ready;
-        fx.nativeControl->settleDetachedStateStep();
+        try {fx.nativeControl->settleDetachedStateStep();}
+        catch(...) {return DetachedMailbox::unsupported;}
         return fx.nativeControl->stateSnapshotQuiescent()?
             DetachedMailbox::ready:DetachedMailbox::retry;
     }
@@ -3997,10 +4000,17 @@ public:
             if(c.removeTarget&&c.removeTarget->channel==id&&c.removeTarget->slot==c.slot){
                 if(c.removeTarget->instanceId!=(*owner)->instanceId)
                     return "Retained FX remove target changed";
-                ++c.slot;c.nativeSettlementAttempts=0;
+                ++c.slot;c.nativeSettlementAttempts=0;c.isolatedReceiptStarted.reset();
                 return {}; // no processor call, even when its state cannot be captured
             }
             juce::MemoryBlock bytes;
+            bool unavailable=false;
+            const auto quarantine=[&]{
+                // Never invent a default or drop a rack slot. Only editable
+                // detached capture may retain an explicit unavailable owner.
+                if(!c.allowRecoveryCheckpoint||(*owner)->instanceId.isEmpty())return false;
+                unavailable=true;c.hasUnavailableState=true;bytes.reset();return true;
+            };
             const auto recover=[&]{
                 if(!c.allowRecoveryCheckpoint||!c.recoveryCheckpoint||
                    !c.recoveryCheckpoint((*owner)->catalogId,(*owner)->instanceId,bytes))
@@ -4013,22 +4023,31 @@ public:
                 // copy. Only this detached path may capture a latency-
                 // revoked worker; live Save/Show still rejects its state.
                 armix::rt::RealtimeRenderPermit processorPermit((*owner)->processing);
-                if(!processorPermit)return {};
                 using Fresh=armix::vst::RuntimeVst3GraphProcessor::FreshState;
-                if((*owner)->processFaulted()){
-                    if(!recover())return "FX process faulted: "+(*owner)->catalogId;
+                if(!processorPermit){
+                    if(!c.allowRecoveryCheckpoint||++c.nativeSettlementAttempts<64)return {};
+                    // Metadata/checkpoint only; never touch a busy owner.
+                    if(!recover()&&!quarantine())return "FX render owner unavailable: "+(*owner)->catalogId;
+                }else if((*owner)->processFaulted()){
+                    if(!recover()&&!quarantine())return "FX process faulted: "+(*owner)->catalogId;
                 }else{
                     const auto state=isolated->captureDetachedState(bytes);
-                    if(state==Fresh::pending)return {};
+                    if(state==Fresh::pending){
+                        if(!c.allowRecoveryCheckpoint)return {};
+                        const auto now=juce::Time::getMillisecondCounter();
+                        if(!c.isolatedReceiptStarted)c.isolatedReceiptStarted=now;
+                        if(now-*c.isolatedReceiptStarted<2000U)return {};
+                    }
                     if(state!=Fresh::ready){
                         if(!c.allowRecoveryCheckpoint||
-                           (!isolated->copyDetachedRecoveryCheckpoint(bytes)&&!recover()))
-                            return "FX state not safely quiescent: "+(*owner)->catalogId;
-                        c.usedRecoveryCheckpoint=true;
+                           (!isolated->copyDetachedRecoveryCheckpoint(bytes)&&!recover())){
+                            if(!quarantine())return "FX state not safely quiescent: "+(*owner)->catalogId;
+                        }
+                        if(!unavailable)c.usedRecoveryCheckpoint=true;
                     }
                 }
-                if(bytes.isEmpty()||bytes.getSize()>8U*1024U*1024U)
-                    return "FX state not safely quiescent: "+(*owner)->catalogId;
+                if(!unavailable&&(bytes.isEmpty()||bytes.getSize()>8U*1024U*1024U))
+                    if(!quarantine())return "FX state not safely quiescent: "+(*owner)->catalogId;
             }else
 #endif
             {
@@ -4036,25 +4055,25 @@ public:
                 if(settlement==DetachedMailbox::retry&&++c.nativeSettlementAttempts<64)
                     return {}; // bounded next CONTROL turn
                 if(settlement!=DetachedMailbox::ready){
-                    if(!recover())return "FX state not safely quiescent: "+(*owner)->catalogId;
+                    if(!recover()&&!quarantine())return "FX state not safely quiescent: "+(*owner)->catalogId;
                 }else if(!(*owner)->tryCaptureState(bytes)||
                          ((*owner)->nativeControl&&bytes.isEmpty())){
-                    if(!recover())return "FX state not quiescent: "+(*owner)->catalogId;
+                    if(!recover()&&!quarantine())return "FX state not quiescent: "+(*owner)->catalogId;
                 }
             }
             if(!retainedCaptureCurrent(c))return "Audio connection changed; retry offline FX";
             c.total+=static_cast<juce::int64>(bytes.getSize());
             if(c.total>128LL*1024LL*1024LL)return "Native mixer vendor-state budget exceeded";
-            const auto hash=juce::SHA256(bytes).toHexString();
+            const auto hash=unavailable?juce::String{}:juce::SHA256(bytes).toHexString();
             c.document.inserts.push_back({id,c.slot,(*owner)->catalogId,
                 {},hash,(*owner)->name,0,
-                (*owner)->bypassRequested.load(std::memory_order_acquire),(*owner)->instanceId});
-            if(c.hashes.insert(hash).second) {
+                (*owner)->bypassRequested.load(std::memory_order_acquire),(*owner)->instanceId,unavailable});
+            if(!unavailable&&c.hashes.insert(hash).second) {
                 armix::shows::BinaryState state;
                 state.sha256=hash;state.bytes=std::move(bytes);
                 c.states.push_back(std::move(state));
             }
-            ++c.slot;c.nativeSettlementAttempts=0; // exactly one vendor read per CONTROL turn
+            ++c.slot;c.nativeSettlementAttempts=0;c.isolatedReceiptStarted.reset(); // exactly one vendor read per CONTROL turn
             return {};
         } catch(...) {return "Retained FX state capture failed";}
     }

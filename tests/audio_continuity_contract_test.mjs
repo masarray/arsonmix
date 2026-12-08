@@ -1592,3 +1592,16 @@ test('detached FX mailbox settlement is processor-owned and an explicit delete n
  const rapp=read('engine/builtin_fx/RappSonProcessor.h');
  assert.match(rapp,/consumeRealtimeEdits\(\)noexcept override\{core_\.consume\(\);\}/);
 });
+
+
+test('detached unavailable owner keeps its identity without inventing a blob or admitting PCM',()=>{
+ const lab=read('src/LiveDryRoutingLab.h'),codec=read('src/NativeMixerSessionDocument.h');
+ const step=lab.split('juce::String stepRetainedMixerCapture(')[1].split('juce::String captureLiveMixerControls(')[0];
+ assert.match(step,/if\(!c\.allowRecoveryCheckpoint\|\|\(\*owner\)->instanceId\.isEmpty\(\)\)return false/);
+ assert.match(step,/instanceId,unavailable\}/);
+ assert.match(step,/if\(!unavailable&&c\.hashes\.insert\(hash\)\.second\)/);
+ assert.match(codec,/p\.sha256\.isNotEmpty\(\)\|\|doc\.resumeMain\.value_or\(false\)/);
+ assert.match(read('src/NativeMixerSessionFxRestore.h'),/if\(insert\.stateUnavailable\)return/);
+ assert.match(main,/if\(saved&&saved->stateUnavailable\)return/);
+ assert.match(read('src/NativeMixerSessionStore.h'),/if\(!insert\.stateUnavailable\)referenced\.insert\(insert\.sha256\)/);
+});
