@@ -1623,6 +1623,42 @@ def verify_startup_audio_setup(page,out,manual=False):
     assert not page.evaluate("""()=>window.__events.some(e=>e.name==='arMixAction'&&
       ['audioDeviceApply','monitor','audioSetup'].includes(e.payload.action))""")
 
+def verify_recovery_audio_setup(page,out):
+    """One automatic recovery presentation across status updates and fault episodes."""
+    page.add_init_script(NATIVE_EVENTS + """window.__events=[];
+      window.__JUCE__={backend:{
+        emitEvent(name,payload){window.__events.push({name,payload});},
+        ...window.__nativeListenerMethods
+      }};""")
+    page.goto((out/"index.html").as_uri())
+    page.wait_for_function("()=>document.querySelector('.command-bar > [data-native-io]')")
+    dialog=page.locator(".armix-audio-dialog")
+    inventories="()=>window.__events.filter(e=>e.name==='arMixAction'&&e.payload.action==='audioDeviceInventory').length"
+    emit(page,"arMixStatus",{"audioRecoverySetupEpisode":"1","audioRecoverySetupRequired":False})
+    assert not dialog.is_visible()
+    page.evaluate("""()=>{const d=document.createElement('dialog');d.id='recovery-block';document.body.append(d);d.showModal();}""")
+    offer={"audioRecoverySetupEpisode":"1","audioRecoverySetupRequired":True}
+    emit(page,"arMixStatus",offer)
+    assert not dialog.is_visible() and page.evaluate(inventories)==0
+    page.evaluate("()=>document.querySelector('#recovery-block').remove()")
+    emit(page,"arMixStatus",offer)
+    assert dialog.is_visible() and dialog.count()==1
+    assert page.locator("[data-audio-recovery-guide]").is_visible()
+    assert page.locator("[data-audio-startup-guide]").is_hidden()
+    for _ in range(3):
+        emit(page,"arMixStatus",offer)
+    emit(page,"arMixOpenAudioIO",True)
+    assert page.evaluate(inventories)==1
+    page.locator("[data-audio-close]").click()
+    for episode in ("1","0","2","2"):
+        emit(page,"arMixStatus",{"audioRecoverySetupEpisode":episode,"audioRecoverySetupRequired":True})
+        assert not dialog.is_visible() and page.evaluate(inventories)==1
+    assert page.evaluate("()=>window.__events.filter(e=>e.name==='arMixAudioSetupPresented').length")==1
+    emit(page,"arMixOpenAudioIO",True)
+    assert dialog.is_visible() and page.evaluate(inventories)==2
+    assert not page.evaluate("""()=>window.__events.some(e=>e.name==='arMixAction'&&
+      ['audioDeviceApply','monitor','audioSetup'].includes(e.payload.action))""")
+
 def verify_performance_monitor(page,out):
     """Real assembled renderer with explicit mock native receipts (not hardware)."""
     page.add_init_script(NATIVE_EVENTS + """window.__actions=[];
@@ -1897,6 +1933,9 @@ def main():
             page=browser.new_page(viewport={"width":1024,"height":576})
             verify_startup_audio_setup(page,out,manual)
             page.close()
+        page=browser.new_page(viewport={"width":1024,"height":576})
+        verify_recovery_audio_setup(page,out)
+        page.close()
         page=browser.new_page(viewport={"width":1650,"height":930})
         verify_actionable_field_attention(page,out)
         page.close()
