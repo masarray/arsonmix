@@ -81,7 +81,7 @@
             if(tab_!=2){panel(g,{38,181,1596,350});image(g,precision_.stage,{40,183,1592,346});g.setColour(juce::Colour(0x75101416));g.fillRoundedRectangle(Rect{40,183,1592,346},10);}
             if(tab_==0){
                 tile(0,pedal(0,true));tile(1,pedal(1,true));tile(2,{685,203,900,197},true);tile(3,{920,409,254.6f,108.97f});
-                label("RIG OVERVIEW",{64,186,435,20},12,gold,left);image(g,precision_.ampWordmark,{995,239,280,42});image(g,precision_.ampCaption,{975,284,320,21});
+                label("RIG OVERVIEW",{64,186,435,20},12,gold,left);image(g,precision_.ampWordmark,{1079,247,112,26});image(g,precision_.ampCaption,{1037,289,196,10.5f});
                 for(unsigned i=0;i<3;++i)label(controlNames_[2][i],{804.f+284.f*i,319,80,16},11,ink);
                 label("CABINET FIR",{1210,440,330,22},14,ink,left);label("65 taps · Original cabinet model",{1210,466,340,20},12,muted,left);
                 label("EDIT ANY DEVICE IN THE SIGNAL PATH",{64,502,540,19},12,muted,left);
@@ -99,7 +99,7 @@
                 label("Click the footswitch to bypass a pedal.",{1090,459,480,32},13,muted,left);
             }else if(tab_==2){
                 image(g,precision_.amp,{38,181,1596,350});
-                image(g,precision_.ampWordmark,{536,226,600,77});image(g,precision_.ampCaption,{536,305,600,24});
+                image(g,precision_.ampWordmark,{719.5276f,238.8691f,235.2568f,54.8066f});image(g,precision_.ampCaption,{693.812f,309.9922f,285.4016f,15.25f});
                 label("INPUT",{138,386,130,26},16,ink);image(g,precision_.jack,{176,423,55,55});
                 for(unsigned i=0;i<3;++i){label(controlNames_[2][i],{393.f+275.f*i,386,148,26},18,ink);label(juce::String(draft_.blocks[2].values[i]*100.f,0)+"%",{513.f+275.f*i,446,60,20},12,gold,left);}
                 const bool enabled=accepted_.blocks[2].enabled;

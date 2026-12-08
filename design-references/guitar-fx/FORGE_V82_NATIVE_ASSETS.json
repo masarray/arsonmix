@@ -164,15 +164,27 @@
       "file": "gfx-v82-amp-wordmark.png",
       "node": "189:10092",
       "blob": "808411cb6c7ea8abab78362e45783736feecad69",
-      "width": 600,
-      "height": 77
+      "width": 236,
+      "height": 55,
+      "registration": [
+        719.5276,
+        238.8691,
+        235.2568,
+        54.8066
+      ]
     },
     {
       "file": "gfx-v82-amp-caption.png",
       "node": "189:10093",
       "blob": "542910e450fbe287d32eee6d6704460422388e96",
-      "width": 600,
-      "height": 24
+      "width": 286,
+      "height": 16,
+      "registration": [
+        693.812,
+        309.9922,
+        285.4016,
+        15.25
+      ]
     },
     {
       "file": "gfx-v82-fit.png",
