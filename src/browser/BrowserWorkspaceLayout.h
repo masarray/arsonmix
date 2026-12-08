@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#pragma once
+#include <algorithm>
+#include <cstdint>
+
+namespace armix::browser {
+enum class DockSide { left, right };
+enum class Placement { docked, floating };
+struct Bounds {
+    int x{},y{},w{},h{};
+    constexpr bool operator==(const Bounds&) const = default;
+};
+struct WorkspaceGeometry {
+    Bounds browser{},splitter{},mixer{};
+    bool floating=false;
+    constexpr bool operator==(const WorkspaceGeometry&) const = default;
+};
+// Message-thread state only. Neither a browser session nor an audio route
+// belongs to this model. Store the ratio of BROWSER width, not divider x.
+struct BrowserWorkspaceLayout {
+    static constexpr int divider=8, minBrowser=480, preferredMixer=544,
+                         compactMixer=288, ratioScale=10000, defaultRatio=6255;
+    DockSide side=DockSide::left;
+    Placement placement=Placement::docked;
+    int browserRatio=defaultRatio;
+    bool visible=false; // lazy start; first show is docked left
+
+    constexpr void toggle() noexcept {visible=!visible;}
+    constexpr void hide() noexcept {visible=false;}
+    constexpr void dock(DockSide target) noexcept {side=target;placement=Placement::docked;visible=true;}
+    constexpr void undock() noexcept {placement=Placement::floating;visible=true;}
+    constexpr void dockBack() noexcept {dock(side);}
+    constexpr void resetSplit() noexcept {browserRatio=defaultRatio;}
+    constexpr void restoreRatio(int value) noexcept {
+        browserRatio=value>=0&&value<=ratioScale?value:defaultRatio;
+    }
+    constexpr WorkspaceGeometry geometry(int width,int height) const noexcept {
+        width=std::max(0,width);height=std::max(0,height);
+        WorkspaceGeometry g{};g.mixer={0,0,width,height};
+        if(!visible)return g;
+        if(placement==Placement::floating||!fits(width)){g.floating=true;return g;}
+        const int available=width-divider;
+        const int bw=clampBrowser(available,scaled(available,browserRatio));
+        const int mw=available-bw;
+        if(side==DockSide::left){g.browser={0,0,bw,height};g.splitter={bw,0,divider,height};g.mixer={bw+divider,0,mw,height};}
+        else{g.mixer={0,0,mw,height};g.splitter={mw,0,divider,height};g.browser={mw+divider,0,bw,height};}
+        return g;
+    }
+    // Divider leading edge in workspace coordinates. Pointer capture and
+    // the initial grab offset are owned by the view; preview is pure.
+    constexpr int ratioForDivider(int width,int dividerX) const noexcept {
+        if(!fits(width))return browserRatio;
+        const int available=width-divider;
+        const int x=std::clamp(dividerX,0,available);
+        const int bw=clampBrowser(available,side==DockSide::left?x:available-x);
+        return static_cast<int>((std::int64_t(bw)*ratioScale+available/2)/available);
+    }
+private:
+    static constexpr bool fits(int width) noexcept {return width>=minBrowser+compactMixer+divider;}
+    static constexpr int scaled(int width,int ratio) noexcept {
+        return static_cast<int>((std::int64_t(width)*std::clamp(ratio,0,ratioScale)+ratioScale/2)/ratioScale);
+    }
+    static constexpr int clampBrowser(int available,int requested) noexcept {
+        const int minMixer=std::clamp(available-minBrowser,compactMixer,preferredMixer);
+        return std::clamp(requested,minBrowser,available-minMixer);
+    }
+};
+} // namespace armix::browser

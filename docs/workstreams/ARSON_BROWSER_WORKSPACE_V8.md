@@ -1,0 +1,36 @@
+# ArSon Browser V8 — reversible docking and native window contract
+
+Owner request 2026-12-08. Supersedes V7 left-only placement, not the approved mixer chassis, routing or P2 audio scope.
+
+## Figma implementation references
+- [Dock left (default)](https://www.figma.com/design/fI4OYD8s0Tj91TmIZKQpcW?node-id=403-9098)
+- [Dock right](https://www.figma.com/design/fI4OYD8s0Tj91TmIZKQpcW?node-id=418-9998)
+- [Floating window](https://www.figma.com/design/fI4OYD8s0Tj91TmIZKQpcW?node-id=419-10217)
+- [Window interaction states](https://www.figma.com/design/fI4OYD8s0Tj91TmIZKQpcW?node-id=419-10328)
+- [Engineering handoff](https://www.figma.com/design/fI4OYD8s0Tj91TmIZKQpcW?node-id=409-10140)
+
+## Interaction contract
+| Intent | UI behavior |
+|---|---|
+| Ribbon Browser | Lazy first open, dock left; subsequent clicks hide/restore last presentation. Hide does not stop playback. |
+| Dock L / Dock R | Move the same browser viewport below the fixed ribbon. Keep browser width ratio, current URL, playback, input routing and mixer channel order. MAIN stays at the right edge of its own bank. |
+| Float / Dock back | Same session, full-width mixer restored, independent owned modeless peer. Dock back uses the last dock side. Explicit left/right overrides it. |
+| Splitter | 8 logical px; horizontal resize cursor and restrained cyan grip highlight. Pointer capture with initial grab offset; apply latest desired bounds at display cadence. Esc or lost capture restores original ratio; release commits. Double-click resets. |
+| Drag to dock | Titlebar drag uses existing native window move behavior. Preview eligible left/right target; release commits, Esc cancels. No live browser reparenting for preview. |
+| Floating resize | Native edge/corner hit-test, minimum content dimensions; no fake DOM window. Preserve reachable caption, per-monitor DPI and work-area bounds. |
+| Minimize / maximize / restore | Actual OS window commands, double-click free titlebar to maximize/restore. Preserve normal rectangle. Do not affect ASIO. |
+| Close | Hide browser view; retain session and playing audio. Explicit playback stop is a separate operator intent. Application shutdown releases runtime. |
+| Keyboard | Tab navigation, Enter/Space activate, Esc cancels transient interaction, Ctrl+L focuses address, Alt+Left/Right navigates when browser focused. Accessible names and focus glow; no global keyboard interception. |
+| Persistence | Side, browser fraction, normal floating bounds, presentation preference saved off the hot resize path. Validate restored geometry against surviving displays. Browser initially lazy, not automatic playback. |
+
+## Model and integration seams
+`src/browser/BrowserWorkspaceLayout.h` is a pure message-thread geometry model. All coordinates are local to the content area, never the ribbon. At 1920 logical px the default is 1196 browser + 8 divider + 716 mixer. Both dock sides use the same stored browser fraction. Desktop mixer lower bound 544; compact fallback 288; browser lower bound 480. Below 776 logical px, present an owned floating window and retain requested dock preference rather than compressing controls out of reach. These bounds are initial design values, subject to actual DPI and physical UI acceptance.
+
+The existing NativeMixerPilotWindow host must own the fixed ribbon and layout coordinator; reuse its responsive mixer geometry. Do not clone mixer controls, browser sessions or routing state. Prefer existing NativeOwnedFloatingWindow and platform ownership utilities where applicable. Actual native peer/CEF hosting choice needs Windows proof of focus, reparenting or alternative viewport hosting, compositor clipping and uninterrupted playback. Use one CEF runtime, one browser session, one capture source. Docking cannot be an audio-graph transaction.
+
+Use cached optical surfaces and icons; invalidation is limited to changed regions, no synchronous IPC, disk writes or expensive SVG rasterization on every mouse move. Preserve actual approved Figma states, existing caption components and mixer material. Avoid fake animated website bitmaps. On a failed transition keep last usable presentation and source running.
+
+## Evidence and remaining gates
+P2b exact 92e60445 isolated Windows PASS (run 48064357773): 2/2 contracts, 44.1 kHz rendered 442/661 Hz, 0 overflow/underflow on fixture. Not a physical mixer or IPC proof.
+
+Layout model standalone contract: g++ C++20 -Wall -Wextra -Werror -O2, tested both dock sides across 776–3840 px, five divider positions per width (30,650 cases), exact Figma default, focus widths, hide/float/dock back, narrow fallback and invalid persisted ratio. Actual native view, window commands, animations, browser session continuity, disk persistence, dual monitors/DPI, canonical routing and Windows FIELD remain unimplemented/unqualified. No multitab, transpose or new DSP.
