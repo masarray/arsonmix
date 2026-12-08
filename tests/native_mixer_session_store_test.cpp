@@ -2792,17 +2792,17 @@ static void verifyLogicalOutputNativePcm(){
     e.binding={{"ASIO","Verified ASIO"},4,5,"Spare L","Spare R"};
     // Invalid new MAIN pin pair must not alter either the registry or PCM.
     auto collision=e;collision.binding={{"ASIO","Verified ASIO"},0,1,"Main L","Main R"};
-    assert(!mixer.editNativeLogicalOutput(pins.epoch,revision,roster,logical,collision,pins,false).accepted);
+    assert(!mixer.editNativeLogicalOutput(pins.epoch,revision,roster,logical,collision,pins).accepted);
     assert(mixer.logicalOutputRevision()==logical);
     // Live single-target rebind preserves graph, PDC history and MAIN.
-    auto changed=mixer.editNativeLogicalOutput(pins.epoch,revision,roster,logical,e,pins,false);
+    auto changed=mixer.editNativeLogicalOutput(pins.epoch,revision,roster,logical,e,pins);
     assert(changed.accepted&&changed.pcmRevision==revision&&changed.rosterRevision==roster);
     render();
     assert(std::abs(buffers[0].back()-mainBefore)<1.e-5f);
     assert(std::abs(buffers[2].back())<1.e-6f&&std::abs(buffers[3].back())<1.e-6f);
     assert(buffers[4].back()>.01f&&buffers[5].back()>.01f);
     const auto singleLevel=buffers[4].back();
-    assert(!mixer.editNativeLogicalOutput(pins.epoch,changed.pcmRevision,roster,logical,e,pins,true).accepted);
+    assert(!mixer.editNativeLogicalOutput(pins.epoch,changed.pcmRevision,roster,logical,e,pins).accepted);
     MixerSessionDocument saved;std::vector<BinaryState> blobs;
     assert(mixer.captureNativeMixerSession(saved,blobs).isEmpty());
     saved.id=d.id;saved.savedMs=d.savedMs;saved.binding=d.binding;
@@ -2811,12 +2811,12 @@ static void verifyLogicalOutputNativePcm(){
     // Shared alias assignment, rebinding and unbinding retain MAIN and
     // one PCM graph. A shared port moves all its destinations together.
     P::Edit assign;assign.operation=P::Operation::assign;assign.port=port;assign.channel=1;assign.confirmed=true;
-    auto assigned=mixer.editNativeLogicalOutput(pins.epoch,revision,roster,mixer.logicalOutputRevision(),assign,pins,false);
+    auto assigned=mixer.editNativeLogicalOutput(pins.epoch,revision,roster,mixer.logicalOutputRevision(),assign,pins);
     assert(assigned.accepted&&assigned.pcmRevision==revision);
     render();const auto sharedLevel=buffers[4].back();
     assert(sharedLevel>singleLevel&&std::abs(buffers[0].back()-mainBefore)<1.e-5f);
     e.binding={{"ASIO","Verified ASIO"},2,3,"Amp L","Amp R"};
-    auto shared=mixer.editNativeLogicalOutput(pins.epoch,revision,roster,mixer.logicalOutputRevision(),e,pins,false);
+    auto shared=mixer.editNativeLogicalOutput(pins.epoch,revision,roster,mixer.logicalOutputRevision(),e,pins);
     assert(shared.accepted&&shared.pcmRevision==revision);
     render();assert(std::abs(buffers[2].back()-sharedLevel)<1.e-5f&&std::abs(buffers[4].back())<1.e-6f);
     e.operation=P::Operation::unbind;
@@ -2824,7 +2824,7 @@ static void verifyLogicalOutputNativePcm(){
     render();assert(std::abs(buffers[2].back())<1.e-6f&&std::abs(buffers[0].back()-mainBefore)<1.e-5f);
     e.operation=P::Operation::bind;
     e.binding={{"ASIO","Verified ASIO"},4,5,"Spare L","Spare R"};
-    assert(mixer.editNativeLogicalOutput(pins.epoch,revision,roster,mixer.logicalOutputRevision(),e,pins,false).accepted);
+    assert(mixer.editNativeLogicalOutput(pins.epoch,revision,roster,mixer.logicalOutputRevision(),e,pins).accepted);
     render();assert(std::abs(buffers[4].back()-sharedLevel)<1.e-5f);
     assert(mixer.clearExternalLogicalOutput(pins.epoch,revision,roster,mixer.logicalOutputRevision(),1,true).accepted);
     render();assert(std::abs(buffers[4].back()-singleLevel)<1.e-5f);

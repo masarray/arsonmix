@@ -7854,7 +7854,7 @@ test("RTR live New Project keeps audio active and requires verified archive befo
  assert.match(b,/New mixer ready · previous project archived/);
 });
 
-test("M3 MONITOR timing requires admitted physical pairs, disarm and observed revision",()=>{
+test("M3 MONITOR timing accepts live and stopped intents only with admitted physical pairs and observed revision",()=>{
   const raw=gmv20AcceptedGraph();
   raw.device.backend="ASIO";raw.device.outputArmed=false;
   raw.device.enabledOutputs=[0,1,4,5];
@@ -7864,8 +7864,10 @@ test("M3 MONITOR timing requires admitted physical pairs, disarm and observed re
   raw.monitorTiming={policy:"GLOBAL_ALIGNED",mainSamples:1456,monitorSamples:1456,potentialSaving:1152};
   const read=()=>protocol.monitorTimingView(protocol.normalizeSnapshot(raw));
   assert.equal(read()?.editable,true);
-  raw.physicalBusSecondaryArmed=true;assert.equal(read()?.editable,false);
-  raw.physicalBusSecondaryArmed=false;raw.physicalBusOutputObserved=false;assert.equal(read()?.editable,false);
+  raw.physicalBusSecondaryArmed=true;assert.equal(read()?.editable,true);
+  raw.operatorOutputMuted=false;raw.device.outputArmed=true;assert.equal(read()?.editable,true);
+  raw.physicalBusSecondaryArmed=false;assert.equal(read()?.editable,true);
+  raw.physicalBusOutputObserved=false;assert.equal(read()?.editable,false);
   raw.physicalBusOutputObserved=true;
   raw.monitorTiming.policy="INDEPENDENT_MONITOR";raw.monitorTiming.monitorSamples=304;
   assert.equal(read()?.monitorSamples,304);

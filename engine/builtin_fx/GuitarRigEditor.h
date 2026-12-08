@@ -188,38 +188,74 @@ class GuitarRigEditor final : public juce::AudioProcessorEditor,
     struct LibraryMenu final : juce::Component {
         explicit LibraryMenu(GuitarRigEditor& e):owner_(e){
             setWantsKeyboardFocus(true);
-            for(unsigned i=0;i<4;++i){auto& b=rows_[i];b.setButtonText(names_[i]);b.setLookAndFeel(&look_);b.setWantsKeyboardFocus(false);b.setMouseClickGrabsKeyboardFocus(false);b.onClick=[this,i]{setVisible(false);owner_.selectFocus(i);owner_.repaint();};addAndMakeVisible(b);}
+            for(unsigned i=0;i<rows_.size();++i){auto& b=rows_[i];b.setLookAndFeel(&look_);b.setWantsKeyboardFocus(false);b.setMouseClickGrabsKeyboardFocus(false);b.onClick=[this,i]{activate(i);};addAndMakeVisible(b);}
         }
         ~LibraryMenu() override {for(auto& b:rows_)b.setLookAndFeel(nullptr);}
-        void open(){owner_.dismissPresetMenu();highlighted_=int(owner_.focus_);setVisible(true);toFront(true);if(isShowing())grabKeyboardFocus();owner_.repaint();}
-        void resized() override {for(unsigned i=0;i<4;++i)rows_[i].setBounds(owner_.scaled82(forge82::libraryRow(i)));}
+        void open(){owner_.dismissPresetMenu();page_=owner_.dynamicChain()?1u:0u;highlighted_=page_==0?int(owner_.focus_):0;refreshRows();setVisible(true);toFront(true);if(isShowing())grabKeyboardFocus();owner_.repaint();}
+        void activate(unsigned i){
+            using namespace armix::guitarfx;
+            if(i>=rows_.size())return;
+            if(page_==0){if(i<4){setVisible(false);owner_.selectFocus(i);owner_.repaint();return;}page_=1;highlighted_=0;}
+            else if(page_==1){category_=static_cast<GearCategory>(i);if(owner_.gearTarget(category_)==maxBlocks)return;page_=2;highlighted_=int(owner_.selectedGearId(category_))+1;}
+            else if(i==0){page_=1;highlighted_=int(category_);}
+            else {owner_.chooseGear(category_,i-1);setVisible(false);owner_.repaint();return;}
+            refreshRows();repaint();
+        }
+        void refreshRows(){
+            using namespace armix::guitarfx;
+            constexpr const char* installed[]={"Silent Gate","Copper Drive","Forge Boutique","Forge Dual Cabinet","MODEL CATALOG"};
+            for(unsigned i=0;i<rows_.size();++i){
+                rows_[i].setButtonText(page_==0?installed[i]:page_==1?gearCategoryNames[i]:i==0?"BACK TO CATEGORIES":gearNames[unsigned(category_)][i-1]);
+                rows_[i].setTitle(rows_[i].getButtonText());
+                rows_[i].setEnabled(page_!=1||owner_.gearTarget(static_cast<GearCategory>(i))!=maxBlocks);
+            }
+            resized();
+        }
+        void resized() override {
+            for(unsigned i=0;i<rows_.size();++i)rows_[i].setBounds(owner_.scaled82(page_==0?(i<4?forge82::libraryRow(i):forge65::Rect{1234,507,384,20}):forge65::Rect{1234,239.f+52.f*i,384,46}));
+        }
         void paint(juce::Graphics& g) override {
-            using forge65::image;using forge82::text;
+            using namespace armix::guitarfx;using forge65::image;using forge82::text;
             juce::Graphics::ScopedSaveState save(g);
             g.addTransform(juce::AffineTransform::scale(float(getWidth())/forge82::canvasW,float(getHeight())/forge82::canvasH));
             forge82::panel(g,{1218,166,416,363},juce::Colour(0xff171d20));
             const auto ink=juce::Colour(0xffe5d4b8),muted=juce::Colour(0xffa2abad);const auto left=juce::Justification::centredLeft;
-            text(g,"RIG LIBRARY",{1237,178,300,26},16,ink,left);forge82::hardwareIcon(g,{1594,182,18,18},3);
-            text(g,"INSTALLED · 4 MODULES",{1237,210,375,19},11,muted,left);
-            constexpr const char* title[]={"Silent Gate","Copper Drive","Forge Boutique","Forge Dual Cabinet"};
-            constexpr const char* desc[]={"Noise gate","Overdrive","Amplifier","Cabinet FIR"};
-            for(unsigned i=0;i<4;++i){const auto b=forge82::libraryRow(i);const bool on=int(i)==highlighted_;
-                g.setColour(juce::Colour(on?0xff393025:0xff101517));g.fillRoundedRectangle(b,4);
-                image(g,i==2?owner_.precision_.amp:owner_.forge_.body(i),i<2?forge65::Rect{1270,b.getY()+6,35,46.67f}:forge65::Rect{1246,b.getY()+12,86,37});
-                text(g,title[i],{1345,b.getY()+6,255,24},15,on?ink:juce::Colour(0xffe0e3e1),left);
-                text(g,desc[i],{1345,b.getY()+31,255,19},12,muted,left);
+            text(g,page_==0?"RIG LIBRARY":"MODEL CATALOG",{1237,178,300,26},16,ink,left);forge82::hardwareIcon(g,{1594,182,18,18},3);
+            text(g,page_==0?"INSTALLED / 4 MODULES":page_==1?"ALGORITHMIC MODELS / LIVE AUDITION":gearCategoryNames[unsigned(category_)],{1237,210,375,19},11,muted,left);
+            if(page_==0){
+                const char* title[]={"Silent Gate",gearName(owner_.draft_,GearCategory::drive),gearName(owner_.draft_,GearCategory::amplifier),gearName(owner_.draft_,GearCategory::cabinet)};
+                constexpr const char* desc[]={"Noise gate","Overdrive","Amplifier","Cabinet FIR"};
+                for(unsigned i=0;i<4;++i){const auto b=forge82::libraryRow(i);const bool on=int(i)==highlighted_;
+                    g.setColour(juce::Colour(on?0xff393025:0xff101517));g.fillRoundedRectangle(b,4);
+                    image(g,i==2?owner_.precision_.amp:owner_.forge_.body(i),i<2?forge65::Rect{1270,b.getY()+6,35,46.67f}:forge65::Rect{1246,b.getY()+12,86,37});
+                    text(g,title[i],{1345,b.getY()+6,255,24},15,on?ink:juce::Colour(0xffe0e3e1),left);
+                    text(g,desc[i],{1345,b.getY()+31,255,19},12,muted,left);
+                }
+                g.setColour(juce::Colour(highlighted_==4?0xff393025:0xff252c2e));g.fillRoundedRectangle({1234,507,384,20},3);
+                text(g,"MODEL CATALOG",{1240,507,360,20},12,ink,left);return;
+            }
+            for(unsigned i=0;i<rows_.size();++i){
+                const forge65::Rect b{1234,239.f+52.f*i,384,46};
+                const bool selected=page_==2&&i>0&&owner_.selectedGearId(category_)==i-1;
+                const bool hovered=int(i)==highlighted_||rows_[i].isOver();
+                g.setColour(juce::Colour(selected||hovered?0xff393025:0xff101517));g.fillRoundedRectangle(b,3);
+                if(selected){g.setColour(ink);g.fillRect(forge65::Rect{b.getX(),b.getY()+6.f,3.f,34.f});}
+                text(g,rows_[i].isEnabled()?rows_[i].getButtonText():juce::String("SELECT A DRIVE PEDAL FIRST"),{1250,b.getY()+2,350,page_==2&&i>0?23.f:42.f},15,!rows_[i].isEnabled()?muted:selected?ink:juce::Colour(0xffe0e3e1),left);
+                if(page_==2&&i>0)text(g,gearDescriptions[unsigned(category_)][i-1],{1250,b.getY()+25,350,18},11,muted,left);
             }
         }
         void mouseDown(const juce::MouseEvent&) override {setVisible(false);owner_.repaint();}
         bool keyPressed(const juce::KeyPress& k) override {
             if(k==juce::KeyPress::escapeKey){setVisible(false);owner_.repaint();return true;}
-            if(k==juce::KeyPress::upKey||k==juce::KeyPress::downKey){highlighted_=juce::jlimit(0,3,highlighted_+(k==juce::KeyPress::upKey?-1:1));repaint();return true;}
-            if(k==juce::KeyPress::returnKey){setVisible(false);owner_.selectFocus(unsigned(highlighted_));owner_.repaint();return true;}return false;
+            if(k==juce::KeyPress::upKey||k==juce::KeyPress::downKey){highlighted_=juce::jlimit(0,4,highlighted_+(k==juce::KeyPress::upKey?-1:1));repaint();return true;}
+            if(k==juce::KeyPress::returnKey){activate(unsigned(highlighted_));return true;}return false;
         }
         void focusLost(FocusChangeType) override {setVisible(false);owner_.repaint();}
         GuitarRigEditor& owner_;
         PresetMenu::RowHitLook look_{};
-        std::array<juce::TextButton,4> rows_{};
+        std::array<juce::TextButton,5> rows_{};
+        unsigned page_=0;
+        armix::guitarfx::GearCategory category_=armix::guitarfx::GearCategory::drive;
         int highlighted_=0;
     };
 public:
@@ -315,7 +351,7 @@ public:
             sliders_[i].setChangeNotificationOnlyOnRelease(false);
             sliders_[i].setLookAndFeel(&knobsLook_);
             sliders_[i].onValueChange=[this,i] {
-                const auto module=usesHardwareChrome()&&focus_<2?0u:focus_;
+                const auto module=usesPrecisionChrome()&&tab_==2?ampIndex(draft_):usesHardwareChrome()&&focus_<2?0u:focus_;
                 if(refreshing_ || module>=draft_.count)return;
                 draft_.blocks[module].values[i]=static_cast<float>(
                     sliders_[i].getValue());
@@ -359,7 +395,7 @@ public:
             driveStomp_.setLookAndFeel(&forgeStompLook_);driveStomp_.setTitle("Copper Drive bypass");
             driveStomp_.onClick=[this]{toggleBlock(1);};addAndMakeVisible(driveStomp_);
             ampRocker_.setLookAndFeel(usesPrecisionChrome()?static_cast<juce::LookAndFeel*>(&hitLook_):static_cast<juce::LookAndFeel*>(&forgeRockerLook_));ampRocker_.setTitle("Amplifier power");
-            ampRocker_.onClick=[this]{toggleBlock(2);};addAndMakeVisible(ampRocker_);
+            ampRocker_.onClick=[this]{toggleBlock(usesPrecisionChrome()?ampIndex(draft_):2u);};addAndMakeVisible(ampRocker_);
             driveSlider_.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
             driveSlider_.setTextBoxStyle(juce::Slider::NoTextBox,false,0,0);
             driveSlider_.setRange(0.,1.,0.005);driveSlider_.setMouseDragSensitivity(180);
@@ -401,6 +437,7 @@ public:
         status_.setColour(juce::Label::textColourId,
                           juce::Colour::fromRGB(213,170,112));
         addAndMakeVisible(status_);
+        if(usesPrecisionChrome())initDynamicBoard();
         refreshWidgets();refreshAuditionControls();
         if(v65){
             for(unsigned i=0;i<4;++i){
@@ -444,6 +481,7 @@ public:
         studio_.setLookAndFeel(nullptr);for(auto& b:rigButtons_)b.setLookAndFeel(nullptr);
         for(auto& b:navButtons_)b.setLookAndFeel(nullptr);rigPower_.setLookAndFeel(nullptr);
         presetHit_.setLookAndFeel(nullptr);scale_.setLookAndFeel(nullptr);
+        destroyDynamicBoard();
     }
     void paint(juce::Graphics& g) override {
         if(usesPrecisionChrome()){paint82(g);return;}
@@ -587,7 +625,7 @@ public:
         if(beginHeaderDrag(event))return;
         const auto p=event.position.transformedBy(juce::AffineTransform::scale(canvasWidth()/getWidth(),canvasHeight()/getHeight()));
         if(usesPrecisionChrome()){
-            if(tab_==1)for(unsigned i=0;i<2;++i)if(forge82::pedal(i,false).contains(p)){selectFocus(i);break;}
+            if(tab_==1&&!dynamicBoardStage())for(unsigned i=0;i<2;++i)if(forge82::pedal(i,false).contains(p)){selectFocus(i);break;}
             return;
         }
         if(tab_>1)return;
@@ -729,7 +767,7 @@ private:
     }
     void repaintParameter(std::size_t module){
         if(!usesHardwareChrome()){repaint();return;}
-        if(usesPrecisionChrome()){repaint(scaled82(module==2?forge65::Rect{393,386,745,116}:forge65::Rect{1090,218,480,213}));repaint(scaled82(forge82::chain(unsigned(module))));return;}
+        if(usesPrecisionChrome()){repaint(scaled82(tab_==2?forge65::Rect{393,386,745,116}:forge65::Rect{1090,218,480,213}));repaint(scaled82(dynamicChain()?forge65::Rect{34,547,1604,171}:forge82::chain(unsigned(module))));return;}
         // The slider itself invalidates its cap. Only the live readout and
         // two thumbnails need parent invalidation; do not repaint the stage.
         repaint(scaled({23,558,908,47}));
@@ -750,7 +788,7 @@ private:
                 if(!dirty_){bankDrafts_[0]=processor_.acceptedBankProgram(0);bankDrafts_[1]=processor_.acceptedBankProgram(1);}
                 if(usesHardwareChrome()){
                     refreshForgeStates();
-                    if(usesPrecisionChrome()){for(unsigned i=0;i<4;++i)if(previous.blocks[i].enabled!=accepted_.blocks[i].enabled){repaint(scaled82({38,181,1596,350}));repaint(scaled82(forge82::chain(i)));}}else for(unsigned i=0;i<4;++i)if(previous.blocks[i].enabled!=accepted_.blocks[i].enabled){
+                    if(usesPrecisionChrome()){if(dynamicChain()||!armix::guitarfx::legacyRigLayout(previous)||!armix::guitarfx::legacyRigLayout(accepted_)){refreshDynamicBoard();repaint(scaled82({34,181,1604,537}));}else for(unsigned i=0;i<4;++i)if(previous.blocks[i].enabled!=accepted_.blocks[i].enabled){repaint(scaled82({38,181,1596,350}));repaint(scaled82(forge82::chain(i)));}}else for(unsigned i=0;i<4;++i)if(previous.blocks[i].enabled!=accepted_.blocks[i].enabled){
                         repaint(scaled({966,188.f+70.f*i,326,64}));
                         repaint(scaled({78.f+210.f*i,666,184,148}));
                         if(i<2&&focus_<2)repaint(scaled(forge65::stomp(i,forge65::hero(i)).expanded(2.f)));
@@ -957,6 +995,15 @@ private:
         refreshWidgets();
         repaint();
     }
+    void chooseGear(armix::guitarfx::GearCategory category,unsigned id){
+        using namespace armix::guitarfx;
+        const auto index=gearTarget(category);if(index==maxBlocks||id>=gearModels)return;
+        Program next=draft_;next.blocks[index].values[gearSlot(category)]=float(id)*.25f;
+        if(!supportsPedalTopology(next)||sameTone(next,draft_))return;
+        draft_=next;markCustom();dirty_=true;
+        if(dynamicChain())selectDynamicBlock(index);else selectFocus(gearBlock(category));
+        refreshWidgets();repaint();
+    }
     void choosePreset(int id){
         if(id<1||id>4)return;
         draft_=armix::guitarfx::factoryTone(
@@ -1048,8 +1095,9 @@ private:
     }
     void refreshForgeStates(){
         for(unsigned i=0;i<4;++i){
-            power_[i].setToggleState(accepted_.blocks[i].enabled,juce::dontSendNotification);
-            power_[i].setTitle(juce::String(names_[i])+" "+(accepted_.blocks[i].enabled?"ON":"OFF"));
+            const bool enabled=usesPrecisionChrome()?acceptedEnabled(i):accepted_.blocks[i].enabled;
+            power_[i].setToggleState(enabled,juce::dontSendNotification);
+            power_[i].setTitle(juce::String(names_[i])+" "+(enabled?"ON":"OFF"));
         }
         if(usesPrecisionChrome()){
             // Mechanical intent is immediate; amber lamp and WAIT label distinguish
@@ -1060,7 +1108,7 @@ private:
             stomp_.setToggleState(accepted_.blocks[0].enabled,juce::dontSendNotification);
             driveStomp_.setToggleState(accepted_.blocks[1].enabled,juce::dontSendNotification);
         }
-        ampRocker_.setToggleState(accepted_.blocks[2].enabled,juce::dontSendNotification);
+        ampRocker_.setToggleState(usesPrecisionChrome()?acceptedEnabled(ampIndex(draft_)):accepted_.blocks[2].enabled,juce::dontSendNotification);
     }
     void refreshForgeWidgets(){
         if(usesPrecisionChrome()){refresh82();return;}
@@ -1089,7 +1137,7 @@ private:
         }
         if(m<2){
             const auto b=stomp(m,r);
-            if(usesPrecisionChrome())pedalLamp(g,led(b),accepted_.blocks[m].enabled,draft_.blocks[m].enabled!=accepted_.blocks[m].enabled);
+            if(usesPrecisionChrome())pedalLamp(g,led(b),acceptedEnabled(m),pendingBlock(m));
             else centreState(g,forge_.ledoff,forge_.ledon,led(b),accepted_.blocks[m].enabled,.68f);
             // Stable shadow beneath the mechanical sprite, independent of its press state.
             auto sh=stompFace(b).translated(.8f,1.8f);
@@ -1210,6 +1258,7 @@ private:
         forge82::OpticalMeter::shared().paint(g,{710,838.5f,294,27},meterOut_);
         text("NATIVE GUITAR FX / FORGE V7",{1030,846,260,12},10,muted,juce::Justification::centredRight);
     }
+#include "GuitarRigDynamicBoard.inl"
 #include "GuitarRigEditorV82.inl"
     const forge82::PrecisionArt& precision_=forge82::PrecisionArt::shared();
     const forge65::Art& forge_=forge65::Art::shared();
@@ -1234,6 +1283,14 @@ private:
     HeaderButton rigPower_{};
     std::array<juce::TextButton,6> navButtons_{};
     unsigned tab_=0;
+    bool boardEditing_=false;
+    std::uint32_t boardSelectedId_=0;
+    HardwareKnobs boardLook_{};
+    juce::TextButton boardEdit_{},boardSwitch_{};
+    std::array<juce::TextButton,7> boardActions_{};
+    std::array<juce::TextButton,armix::guitarfx::maxBlocks-2> boardRows_{};
+    std::array<juce::TextButton,armix::guitarfx::maxBlocks> boardChainHits_{},boardChainPowers_{};
+    std::array<PrecisionKnob,3> boardKnobs_{};
     forge66::OpticalTransition navMotion_{};
     float navPaint_=0.f;
     static constexpr std::array<const char*,7> navNames_{"Studio","Pedals","Amplifiers","Cabinets","Speakers","Microphones","Rack FX"};

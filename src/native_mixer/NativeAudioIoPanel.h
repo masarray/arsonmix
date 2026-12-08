@@ -241,6 +241,7 @@ public:
                !generation||!original||*generation<*original||!requestedPins->matches(a,false)){
                 const auto error=ack.getProperty("error",{}).toString();
                 finishPins(false,error.isNotEmpty()?error:"Installed pins not confirmed. Refresh Audio I/O and verify routes.");
+                if(ack.getProperty("refreshInventory",{})==juce::var(true))scheduleInventoryRefresh();
                 return true;
             }
             pinAckGeneration=generation;
@@ -253,7 +254,7 @@ public:
         latencyLine=nativeDeviceLatencyLabel(active,ack.getProperty("ok",{})==juce::var(true));
         rejected=ack.getProperty("ok",{})!=juce::var(true);
         inventory=juce::var{};pinDraft.reset();rebuildPins();sync();body.repaint();repaint();
-        if(!rejected)refreshAfterAcceptedApply();
+        if(!rejected||ack.getProperty("refreshInventory",{})==juce::var(true))scheduleInventoryRefresh();
         return true;
     }
     void observeDeviceSnapshot(const juce::var& state){
@@ -447,9 +448,9 @@ private:
         else if(pinDraft)pinDraft->staged=pinDraft->installed;
         requestedPins.reset();inventory=juce::var{};syncPinControls();
         message=text;rejected=!verified;sync();body.repaint();repaint();
-        if(verified)refreshAfterAcceptedApply();
+        if(verified)scheduleInventoryRefresh();
     }
-    void refreshAfterAcceptedApply(){
+    void scheduleInventoryRefresh(){
         // The host emits the ACK before releasing its synchronous device
         // transaction. Refresh on the next message-loop turn, not inside it.
         auto safe=juce::Component::SafePointer<NativeAudioIoPanel>(this);

@@ -46,7 +46,12 @@ public:
     Panel panel;
     bool present(){
         if(!armix::ui::attachOwnedFloatingWindow(*this,mixer))return false;
-        armix::ui::placeFloatingEditor(*this,mixer,!presented);presented=true;setVisible(true);toFront(true);if(armix::ui::verifyOwnedFloatingPresentation(*this,mixer))return true;hide();return false;
+        armix::ui::placeFloatingEditor(*this,mixer,!presented);
+        presented=true;setVisible(true);
+        if(isMinimised())setMinimised(false);
+        toFront(true);
+        if(armix::ui::verifyOwnedFloatingPresentation(*this,mixer))return true;
+        hide();return false;
     }
     bool ready()const noexcept{return isVisible();}
     void hide(){if(!isVisible())return;if(beforeHide)beforeHide();setVisible(false);panel.reset();if(onHidden)onHidden();}

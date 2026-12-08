@@ -149,8 +149,13 @@ test("Guitar FX 2x polyphase processing preserves an authoritative fixed PDC",()
         core.includes("cabinetLatencySamples+oversamplingLatencySamples"));
  assert(proc.includes("setLatencySamples(armix::guitarfx::GuitarRigCore::processingLatencySamples)"));
  assert(overs.includes("upsamplePair(") && overs.includes("decimateEven("));
- assert(core.includes("const float matchedDry=oversampling_[ch].bypassDelay(input)"),
-        "clean path must have same fixed PDC and warm dry history");
+ const preamp=core.slice(core.indexOf("void processPreamp("),core.indexOf("float shapeNonlinear("));
+ assert(preamp.includes("oversampling_[0].bypassDelay(left)")&&preamp.includes("oversampling_[1].bypassDelay(right)")&&
+        preamp.indexOf("bypassDelay(right)")<preamp.indexOf("if(!preampActive_)")&&
+        preamp.includes("if(!preampActive_){left=dryL;right=dryR;return;}"),
+        "both dry histories must stay warm before the fixed-PDC bypass decision");
+ assert(portable.includes("assert(a[48]==1.f&&ar[48]==1.f)")&&portable.includes("if(i!=48)assert(a[i]==0.f)"),
+        "empty dynamic board must retain exact 48-sample bypass in PCM");
  assert(portable.includes("assert(aliasedThirdDb < -35.0)"),
         "folded 21kHz alias must remain a hard regression gate");
 });
@@ -295,8 +300,22 @@ test("FORGE V8.2 isolated production artwork matches exact Git blob provenance a
  }
  const e=readFileSync(resolve(root,"engine/builtin_fx/GuitarRigEditor.h"),"utf8"),p=readFileSync(resolve(root,"engine/builtin_fx/GuitarRigEditorV82.inl"),"utf8");
  assert(e.includes("if(usesPrecisionChrome()){paint82(g);return;}"));
- assert(p.includes("OpticalMeter::shared().paint")&&p.includes("refreshForgeStates();layout82()"));
+ assert(p.includes("OpticalMeter::shared().paint")&&p.includes("refreshForgeStates();refreshDynamicBoard();layout82()"));
  assert(p.includes("preset_.setVisible(false)")&&e.includes("addChildComponent(libraryMenu_)"));
  assert(!p.includes("⌄")&&p.includes("hardwareIcon(g,{900,42,14,14},0)")&&p.includes("hardwareIcon(g,{1487,126,14,14},1)"));
  const art=readFileSync(resolve(root,"engine/builtin_fx/GuitarRigPrecision82Art.h"),"utf8");assert(art.includes("m6 9 6 6 6-6")&&art.includes("juce::Drawable::createFromSVG"));
+});
+
+// Production topology must use the same draft/ACK, identity and session path.
+test("FORGE dynamic board uses real program edits, stable readback and bounded persistence",()=>{
+ const b=readFileSync(resolve(root,"engine/builtin_fx/GuitarRigDynamicBoard.inl"),"utf8");
+ const p=readFileSync(resolve(root,"engine/builtin_fx/GuitarRigProcessor.h"),"utf8");
+ const q=readFileSync(resolve(root,"engine/builtin_fx/GuitarRigFieldQualification.h"),"utf8");
+ const t=readFileSync(resolve(root,"engine/builtin_fx/guitar/GuitarPedalTopology.h"),"utf8");
+ assert(b.includes("insertPedal(draft_")&&b.includes("movePedalBefore(draft_")&&b.includes("removePedal(draft_"));
+ assert(b.includes("boardSelectedId_")&&b.includes("blockIndex(accepted_,draft_.blocks[index].id)"));
+ assert(p.includes("sessionStateVersion=4")&&p.includes("writer.writeInt(static_cast<int>(lastPedalId_))")&&p.includes("watermark<maxId"));
+ assert(p.includes("midiBindingEpoch")&&p.includes("pedal.%u.%s"));
+ assert(!p.includes("!armix::guitarfx::legacyRigLayout(program)"));
+ assert(t.includes("maxBlocks")&&q.includes("dynamic MIDI accepted after reorder")&&q.includes("v4 topology restore"));
 });

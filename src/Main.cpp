@@ -1937,6 +1937,17 @@ private:
 #if defined(ARMIX_MULTIBAND_FIELD_SMOKE) && !JUCE_WEB_BROWSER
         result->setProperty("nativeMultibandPickerVerified",true);
 #endif
+        if(isNativeFieldVisualProbe()){
+            // Exercise the shipped Player peer and Windows owner proof, with
+            // no media, transport subscription or audio device opened.
+            if(!presentNativePlayerWindow())return false;
+            auto* const player=nativePlayerWindow_.get();
+            player->closeButtonPressed();
+            if(player->ready()||!presentNativePlayerWindow()||nativePlayerWindow_.get()!=player)
+                return false;
+            player->closeButtonPressed();
+            result->setProperty("nativeOwnedPlayerOpenCloseReopen",!player->ready());
+        }
         result->setProperty("normalFieldVisualProbe",isNativeFieldVisualProbe());
         result->setProperty("autoUpdateHealthProbe",isAutoUpdateHealthProbe());
         result->setProperty("executableName",juce::File::getSpecialLocation(juce::File::currentExecutableFile).getFileName());
@@ -8253,9 +8264,9 @@ private:
         auto applying=deviceApply_.tryBegin(
             armix::device::NativeDeviceApplyCoordinator::Purpose::explicitApply);
         if(!applying)return; // busy ACK already emitted above
-        const auto oldGeneration=engine_.status().getProperty("deviceGeneration",0);
+        const auto oldGeneration=engine_.currentDeviceGeneration();
         auto send=[this,id](bool ok,const juce::String& state,const juce::String& error,
-                      bool canReusePins=false,bool readDevice=true)
+                      bool canReusePins=false,bool readDevice=true,bool refreshInventory=false)
         {
             auto ack=std::make_unique<juce::DynamicObject>();
             ack->setProperty("requestId",id);
@@ -8266,14 +8277,15 @@ private:
             ack->setProperty("outputMuted",engine_.isOutputMuted());
             ack->setProperty("mixerBound",engine_.hasBoundMixerRoute());
             ack->setProperty("canReusePins",canReusePins);
+            if(refreshInventory)ack->setProperty("refreshInventory",true);
             publishAudioDeviceApplyAck(juce::var(ack.release()));
         };
-        if(id.isEmpty()||id.length()>64||!(args.getProperty("expectedDeviceGeneration",{}).isDouble()||
-                args.getProperty("expectedDeviceGeneration",{}).isInt()||
-                args.getProperty("expectedDeviceGeneration",{}).isInt64())||
-            static_cast<double>(args.getProperty("expectedDeviceGeneration",{})) !=
-                static_cast<double>(oldGeneration))
-            return send(false,"REJECTED","Stale device generation; refresh DEVICE / DRIVER");
+        const auto expectedGeneration=args.getProperty("expectedDeviceGeneration",{});
+        if(id.isEmpty()||!(expectedGeneration.isDouble()||expectedGeneration.isInt()||expectedGeneration.isInt64()))
+            return send(false,"REJECTED","Invalid Audio I/O request",false,false);
+        if(static_cast<double>(expectedGeneration)!=static_cast<double>(oldGeneration))
+            return send(false,"REJECTED","Audio device changed. Review the refreshed selection before applying.",
+                        false,false,true); // No stale driver readback or automatic second Apply.
         const auto nativeRoute=engine_.status().getProperty("dryRoutingLab",{});
         if(pendingRetainedFxCapture_||nativeShowBusy_||studioBackupBusy_||mixerSessionWorker_.busy()||logicalVendorEditor_||
            engine_.isGraphSwitchPending()||
@@ -8957,7 +8969,8 @@ private:
             const bool continuityRejected=reason=="SILENT_REMOVE_CONTINUITY_NOT_VERIFIED"||
                 reason=="DELETE_REQUIRES_MUTED_OUTPUTS_PDC_OR_ROUTING"||
                 reason=="ACTIVE_REMOVE_CONTINUITY_NOT_VERIFIED"||
-                reason=="NATIVE_WIRE_LIVE_CONTINUITY_UNAVAILABLE";
+                reason=="NATIVE_WIRE_LIVE_CONTINUITY_UNAVAILABLE"||
+                reason=="NATIVE_SOURCE_LIVE_CONTINUITY_UNAVAILABLE";
             if(result.accepted||!lateEdit||!continuityRejected||
                directCallbackStalled_||engine_.dryRoutingLabEpoch()!=ep||
                engine_.outputArmRevision()!=beforeControlRevision||
@@ -12929,8 +12942,8 @@ private:
         return browser_.loaded;
     }
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
-    void openNativePlayer(bool showQueue=false){
-        if(updaterProbeMode_||sessionLifecycleShuttingDown_||!nativeMixerHost_||!nativeMixerHost_->nativeActive())return;
+    bool presentNativePlayerWindow(){
+        if(sessionLifecycleShuttingDown_||!nativeMixerHost_||!nativeMixerHost_->nativeActive())return false;
 #if JUCE_WEB_BROWSER
         if(playerWindow_&&playerWindow_->isVisible())playerWindow_->hide();
 #endif
@@ -12940,7 +12953,11 @@ private:
             nativePlayerWindow_->panel.dispatch=[this](const juce::var& q){onAction(q);};
             nativePlayerWindow_->onHidden=[this]{publishPlayerWindowState();};
         }
-        if(!nativePlayerWindow_->present()){emitNotice("Unable to open native Player",true);return;}
+        return nativePlayerWindow_->present();
+    }
+    void openNativePlayer(bool showQueue=false){
+        if(updaterProbeMode_||sessionLifecycleShuttingDown_||!nativeMixerHost_||!nativeMixerHost_->nativeActive())return;
+        if(!presentNativePlayerWindow()){emitNotice("Unable to open native Player",true);return;}
         if(showQueue)nativePlayerWindow_->panel.showQueue();
         subscribePlayerPresentation();emitPlayerCatalogue();
     }
@@ -15791,30 +15808,40 @@ private:
             };
             const auto status=engine_.status().getProperty("dryRoutingLab",{});
             const auto native=status.getProperty("nativeBus",{});
-            juce::String error="MONITOR timing: invalid/stale request or output not explicitly muted";
-            if(id.startsWith("monitor-timing-")&&id.length()<=64&&operatorOutputMuted_&&
+            juce::String error="MONITOR timing: invalid/stale request or transition unavailable";
+            if(id.startsWith("monitor-timing-")&&id.length()<=64&&
                !deviceApply_.busy()&&!nativeShowBusy_&&!studioBackupBusy_&&!mixerSessionWorker_.busy()&&
                !fxRackFileChooser_&&!mixerFileDialogOpen_&&!namedIoFileChooser_&&
                confirmed.isBool()&&bool(confirmed)&&pair(main)&&pair(monitor)&&
                (policy=="GLOBAL_ALIGNED"||policy=="INDEPENDENT_MONITOR"||policy=="MONITOR_ONLY_ALIGNED")&&
                armix::console::nativeSessionTokenMatches(ep,status.getProperty("epoch",{}))&&
                armix::console::nativeSessionTokenMatches(rv,native.getProperty("graphRevision",{}))&&
-               armix::console::nativeSessionTokenMatches(rr,native.getProperty("rosterRevision",{})))
-                error=engine_.setMonitorTimingPolicy(
-                    armix::console::nativeSessionTokenValue(ep),armix::console::nativeSessionTokenValue(rv),
+               armix::console::nativeSessionTokenMatches(rr,native.getProperty("rosterRevision",{}))){
+                const auto epoch=armix::console::nativeSessionTokenValue(ep),
+                    revision=armix::console::nativeSessionTokenValue(rv);
+                const auto result=withNativeTopologyContinuity(epoch,revision,false,[]{
+                    return LiveDryRoutingLab::NativeBusResult{};
+                },false,[&](const auto& gate){
+                    error=engine_.setMonitorTimingPolicy(epoch,revision,
                     armix::console::nativeSessionTokenValue(rr),
                     policy=="GLOBAL_ALIGNED"?armix::mixer::MonitorLatencyPolicy::aligned:
                     policy=="MONITOR_ONLY_ALIGNED"?armix::mixer::MonitorLatencyPolicy::monitorOnly:
                         armix::mixer::MonitorLatencyPolicy::independent,
                     {static_cast<int>(main[0]),static_cast<int>(main[1])},
-                    {static_cast<int>(monitor[0]),static_cast<int>(monitor[1])});
+                    {static_cast<int>(monitor[0]),static_cast<int>(monitor[1])},gate);
+                    LiveDryRoutingLab::NativeBusResult reply;
+                    reply.accepted=error.isEmpty();return reply;
+                });
+                if(!result.accepted&&error.isEmpty())error="MONITOR timing: publication failed";
+            }
             auto ack=std::make_unique<juce::DynamicObject>();
             ack->setProperty("requestId",id);ack->setProperty("ok",error.isEmpty());
             ack->setProperty("error",error);
             if(error.isEmpty()){
                 const auto snapshot=approvedNativeSnapshot();
                 ack->setProperty("revision",snapshot.getProperty("graph",{}).getProperty("revision",{}));
-                autoMainEpoch_=0;engine_.cancelAsioResetMonitorIntent();
+                // Preserve automatic continuation established by the common gate.
+                if(operatorOutputMuted_){autoMainEpoch_=0;engine_.cancelAsioResetMonitorIntent();}
             }
             if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixMonitorTimingAck",juce::var(ack.release()));
             if(error.isEmpty())emitApprovedNativeSnapshot();else emitNotice(error,true);

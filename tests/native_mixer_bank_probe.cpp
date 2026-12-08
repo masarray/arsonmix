@@ -929,6 +929,18 @@ int runBankProbe(int argc,char** argv){
         check(!panel.acceptAck(ack)&&!panel.busy(),"Late device receipt cannot rebind the panel");
         panel.acceptInventory(inventory);
         check(applyButton->isEnabled(),"Fresh inventory permits explicit retry after a missing receipt");
+        int driverRefreshCalls=0;
+        panel.onInventory=[&]{++driverRefreshCalls;};
+        applyButton->onClick();
+        auto stale=juce::JSON::parse(R"({"ok":false,"state":"REJECTED","refreshInventory":true})");
+        stale.getDynamicObject()->setProperty("requestId",sent.getProperty("requestId",{}));
+        check(panel.acceptAck(stale)&&!panel.busy()&&driverRefreshCalls==0&&!applyButton->isEnabled()&&
+              panel.verifiedDeviceLabel()=="Last verified: ASIO / A",
+              "Stale device request unlocks panel and defers driver refresh without invalidating verified readback");
+        check(!panel.acceptAck(stale),"Duplicate stale ACK cannot schedule another inventory refresh");
+        panel.onInventory={};
+        panel.acceptInventory(inventory);
+        check(applyButton->isEnabled(),"Only fresh inventory re-enables Apply after generation change");
         auto pins=juce::JSON::parse(R"({"driverReadbackStale":false,"active":{"driverReadbackStale":false,"open":true,"authorized":true,"deviceGeneration":4,"backend":"ASIO","captureDevice":"A","playbackDevice":"A","rate":48000,"buffer":128,"inputNames":["Mic 1","Mic 1"],"outputNames":["Out","Out","Out","Out"],"enabledInputs":[0],"enabledOutputs":[0,1]},"types":[{"name":"ASIO","separate":false,"inputs":["A"],"outputs":["A"]}]})");
         const auto find=[&](auto&& self,juce::Component& target,const juce::String& name)->juce::Button*{
             if(auto* b=dynamic_cast<juce::Button*>(&target);b&&(b->getButtonText()==name||b->getComponentID()==name))return b;

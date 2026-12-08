@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "../engine/builtin_fx/guitar/GuitarFactoryTones.h"
+#include "../engine/builtin_fx/guitar/GuitarGearCatalog.h"
+#include "../engine/builtin_fx/guitar/GuitarPedalTopology.h"
 #include "../engine/builtin_fx/guitar/GuitarAuditionTransaction.h"
 #include "../engine/builtin_fx/GuitarRigOpticalMeterPolicy.h"
 #include <cassert>
@@ -21,6 +23,31 @@ static_assert(sameTone(factoryTone(2),factoryTone(2)));
 static_assert(!sameTone(factoryTone(1),factoryTone(3)));
 
 int main() {
+    {
+        auto p=factoryTone(2);Program next;
+        assert(insertPedal(p,Module::compressor,5,3,next));p=next;
+        assert(insertPedal(p,Module::tremolo,6,2,next));p=next;
+        assert(p.count==6&&p.blocks[1].id==6&&p.blocks[3].id==5);
+        assert(movePedalBefore(p,5,6,next));p=next;
+        assert(p.blocks[1].id==5&&p.blocks[2].id==6);
+        assert(removePedal(p,1,next));p=next;
+        assert(removePedal(p,2,next));p=next;
+        assert(gearId(p,GearCategory::drive)==gearModels&&supportsPedalTopology(p));
+        assert(selectGear(p,GearCategory::amplifier,3,next));p=next;
+        assert(gearId(p,GearCategory::amplifier)==3);
+        assert(!removePedal(p,3,next)&&!movePedalBefore(p,5,4,next));
+        assert(!insertPedal(p,Module::reverb,7,3,next)&&!insertPedal(p,Module::overdrive,4,3,next));
+        for(std::uint32_t id=10;p.count<maxBlocks;++id){assert(insertPedal(p,Module::overdrive,id,3,next));p=next;}
+        assert(!insertPedal(p,Module::gate,90,3,next));
+    }
+    {
+        auto base=factoryTone(0);Program next;
+        for(unsigned c=0;c<gearCategories;++c){const auto category=static_cast<GearCategory>(c);
+            for(unsigned i=0;i<gearModels;++i){assert(selectGear(base,category,i,next));assert(gearId(next,category)==i);assert(validGear(next));assert((i==0)==sameTone(base,next));migrateLegacyGear(next);assert(sameTone(base,next));}
+            assert(!selectGear(base,category,gearModels,next));
+        }
+        next=base;next.blocks[2].values[7]=.1f;assert(!validGear(next));
+    }
     {
         using E=AuditionEdit;
         AuditionTransaction t;

@@ -8,6 +8,7 @@
 #include <memory>
 #include <optional>
 #include <string_view>
+#include <vector>
 #include "../midi/MidiRuntime.h"
 
 namespace armix::builtin_fx {
@@ -30,6 +31,7 @@ struct MidiScalarSpec {
 };
 class NativeMidiScalarOwner {
 public:
+    explicit NativeMidiScalarOwner(size_t slots=40):slots_(slots){}
     virtual ~NativeMidiScalarOwner()=default;
     virtual std::optional<MidiScalarSpec> midiSpec(size_t)const noexcept=0;
     virtual size_t midiCount()const noexcept=0;
@@ -43,8 +45,9 @@ public:
         return {};
     }
     std::optional<armix::midi::Accepted> midiRead(size_t i)const noexcept{
-        const auto spec=midiSpec(i);
-        if(i>=slots_.size()||!spec||!midiNativeReady()||(!midiPending()&&!midiNativeQuiescent()))return {};
+        const auto epoch=midiBindingEpoch();
+        if(i>=slots_.size()||!midiNativeReady()||(!midiPending()&&!midiNativeQuiescent())||epoch!=midiBindingEpoch())return {};
+        const auto spec=midiSpec(i);if(!spec)return {};
         const auto raw=midiRaw(i);
         if(!std::isfinite(raw)||raw<spec->low-1e-5||raw>spec->high+1e-5)return {};
         const auto& slot=slots_[i];
@@ -52,12 +55,13 @@ public:
             slot.desired,slot.settledValue,slot.ok,spec->steps};
     }
     bool queueMidiScalar(size_t i,double value,const std::shared_ptr<std::atomic<uint64_t>>& fence,uint64_t generation)noexcept{
+        const auto epoch=midiBindingEpoch();
         if(i>=slots_.size()||!midiSpec(i)||!midiNativeReady()||!std::isfinite(value)||value<0||value>1||
            !fence||fence->load(std::memory_order_acquire)!=generation)return false;
         if(midiPending()){
             if(fence!=fence_||generation!=generation_)return false;
         }else{
-            if(!midiNativeQuiescent())return false;
+            if(!midiNativeQuiescent()||epoch!=midiBindingEpoch()||!midiSpec(i))return false;
             fence_=fence;generation_=generation;
         }
         auto& slot=slots_[i];
@@ -68,6 +72,9 @@ public:
         return slot.pending||slot.ok;
     }
 protected:
+    virtual uint64_t midiBindingEpoch()const noexcept{return 0;}
+    // CONTROL only, after topology ACK, never during a MIDI flight.
+    void resetMidiBindingSlot(size_t i)noexcept{if(i<slots_.size()&&!midiPending())slots_[i]={};}
     // Only after the device is stopped AND its old mailbox discarded.
     void abandonMidiScalarStopped()noexcept{
         flight_=0;
@@ -89,7 +96,7 @@ protected:
     }
 private:
     struct Slot {double desired=0,settledValue=0;uint64_t pending=0,settled=0;bool ok=false;};
-    std::array<Slot,40> slots_{};
+    std::vector<Slot> slots_; // fixed capacity established once at owner construction, CONTROL only
     std::shared_ptr<std::atomic<uint64_t>> fence_;
     uint64_t generation_=0,serial_=0,flight_=0;
     size_t flightIndex_=0,cursor_=0;

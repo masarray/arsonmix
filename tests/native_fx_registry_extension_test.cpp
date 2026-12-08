@@ -177,7 +177,7 @@ static void verifyFirstSoundGuitarProcessor() {
     assert(guitarTyped && guitarTyped->isReady());
     juce::MemoryBlock snapshot;
     live->getStateInformation(snapshot);
-    assert(snapshot.getSize()==12u+2u*4u+2u*4u*44u); // two durable banks
+    assert(snapshot.getSize()==16u+2u*4u+2u*4u*44u); // two durable banks
     auto restored=guitar->prepare(44100.,128,
         snapshot.getData(),static_cast<int>(snapshot.getSize()));
     assert(restored && restored->getLatencySamples()==48);
@@ -190,9 +190,9 @@ static void verifyFirstSoundGuitarProcessor() {
         snapshot.getData(),static_cast<int>(snapshot.getSize())-1));
 
     auto badSecondBank=snapshot;
-    // v2: 12-byte header + countA + 4*44-byte A + countB.
+    // v4: 16-byte header + countA + 4*44-byte A + countB.
     // Set Bank B's first block identity to zero, preserving exact length.
-    constexpr std::size_t secondBankFirstId=12u+4u+4u*44u+4u;
+    constexpr std::size_t secondBankFirstId=16u+4u+4u*44u+4u;
     for(std::size_t i=0;i<4;++i)badSecondBank[secondBankFirstId+i]=0;
     assert(!guitar->prepare(48000.,128,badSecondBank.getData(),
         static_cast<int>(badSecondBank.getSize())));

@@ -14,7 +14,7 @@ inline constexpr std::size_t valuesPerBlock=8;
 inline constexpr std::uint32_t schemaVersion=1;
 
 enum class Module : std::uint8_t {
-    gate=1, compressor, overdrive, amplifier, cabinet, chorus, delay, reverb
+    gate=1, compressor, overdrive, amplifier, cabinet, chorus, delay, reverb, tremolo
 };
 enum class ProgramError : std::uint8_t {
     none, unsupportedSchema, invalidCount, invalidId, duplicateId,
@@ -38,7 +38,7 @@ struct Program {
 };
 
 constexpr bool known(Module kind) noexcept {
-    return kind>=Module::gate && kind<=Module::reverb;
+    return kind>=Module::gate && kind<=Module::tremolo;
 }
 constexpr ProgramError validate(const Program& p) noexcept {
     if(p.version!=schemaVersion)return ProgramError::unsupportedSchema;
@@ -67,6 +67,14 @@ constexpr ProgramError validate(const Program& p) noexcept {
     if(cab==maxBlocks)return ProgramError::missingCabinet;
     if(cab!=amp+1)return ProgramError::amplifierCabinetOrder;
     return ProgramError::none;
+}
+constexpr std::size_t blockIndex(const Program& p,std::uint32_t id) noexcept {
+    for(std::size_t i=0;i<p.count&&i<maxBlocks;++i)if(p.blocks[i].id==id)return i;
+    return maxBlocks;
+}
+constexpr std::size_t firstModuleIndex(const Program& p,Module kind) noexcept {
+    for(std::size_t i=0;i<p.count&&i<maxBlocks;++i)if(p.blocks[i].module==kind)return i;
+    return maxBlocks;
 }
 constexpr Program factoryCleanProgram() noexcept {
     Program p{};

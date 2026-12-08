@@ -1931,14 +1931,15 @@ public:
     }
 
     juce::String setMonitorTimingPolicy(std::uint64_t ep,std::uint64_t rev,std::uint64_t roster,
-            armix::mixer::MonitorLatencyPolicy wanted,std::array<int,2> main,std::array<int,2> monitor) {
-        if(!allOutputsDisarmed()||wantsMainContinuation()||independent_.active()||
+            armix::mixer::MonitorLatencyPolicy wanted,std::array<int,2> main,std::array<int,2> monitor,
+            const std::function<bool()>& lateSecondaryGate={}) {
+        if((!lateSecondaryGate&&(!allOutputsDisarmed()||wantsMainContinuation()))||independent_.active()||
            !attached_||!directFence_.permitted()||handoff_.busy()||savedDirectSetup_||savedLiveSetup_||
            routeReconfiguring_.load(std::memory_order_acquire)||
            fxMovePhase_.load(std::memory_order_acquire)!=0||
            diagnosticRoute()!=armix::diagnostics::Route::normal||
            deviceManager_.getCurrentAudioDeviceType()!="ASIO")
-            return "MONITOR timing: explicitly disarm MAIN and STREAM first";
+            return "MONITOR timing: verified device or topology transition unavailable";
         auto* device=deviceManager_.getCurrentAudioDevice();
         armix::device::JuceActivePortSnapshot pins;
         armix::device::JuceActivePortSnapshot::Fault fault{};
@@ -1950,8 +1951,19 @@ public:
            acceptedMixerBinding_->outputNames!=live.outputNames||
            deviceManager_.getCurrentAudioDevice()!=device)
             return "MONITOR timing: playback identity changed";
-        return dryRoutingLab_.setMonitorTimingPolicy(ep,rev,roster,wanted,main,monitor,pins,
+        if(!lateSecondaryGate)return dryRoutingLab_.setMonitorTimingPolicy(ep,rev,roster,wanted,main,monitor,pins,
             allOutputsDisarmed()&&!wantsMainContinuation());
+        juce::String error="MONITOR timing: topology transition unavailable";
+        const auto result=editNativeInputTopology(ep,"MONITOR_TIMING_DEVICE_UNAVAILABLE",
+            "MONITOR_TIMING_PUBLICATION_EXCEPTION",[&](const auto& beforePublish){
+                LiveDryRoutingLab::NativeBusResult reply;
+                error=dryRoutingLab_.setMonitorTimingPolicy(ep,rev,roster,wanted,main,monitor,pins,
+                    false,beforePublish);
+                reply.accepted=error.isEmpty();
+                return reply;
+            },lateSecondaryGate);
+        if(!result.accepted&&error.isEmpty())return "MONITOR timing: publication failed";
+        return error;
     }
 
     juce::String setPhysicalExternalOutput(armix::mixer::ChannelId channel,
@@ -3789,14 +3801,13 @@ public:
         const bool local=dryRoutingLab_.localLogicalOutputEdit(edit);
         if(local&&edit.operation==Op::unbind)
             return dryRoutingLab_.unbindLocalLogicalOutput(ep,rev,roster,logical,edit);
-        const bool disarmed=allOutputsDisarmed()&&!wantsMainContinuation();
-        fail.error="LOGICAL_OUTPUT_MUTE_MAIN_AND_STREAM";
-        if(!disarmed&&!local)return fail;
+        // Alias edits preserve physical MAIN/MONITOR; external destinations
+        // publish only their verified target batch. Neither requires STOP.
         // A hung driver is not an inventory source. NONE above still needs
         // no readback. New output pins require the same bus proof as direct OUT.
         fail.error="LOGICAL_OUTPUT_DEVICE_READBACK_UNAVAILABLE";
         if(driverReadbackBlocked_||deviceManager_.getCurrentAudioDeviceType()!="ASIO"||
-           (local&&edit.operation!=Op::unbind&&dryRoutingLab_.nativeBusPatchAwaitingCallback()))return fail;
+           (edit.operation!=Op::unbind&&dryRoutingLab_.nativeBusPatchAwaitingCallback()))return fail;
         try{
             auto* device=deviceManager_.getCurrentAudioDevice();
             armix::device::JuceActivePortSnapshot pins;
@@ -3807,9 +3818,8 @@ public:
             if(!armix::session::MixerDeviceBindingPolicy::sameBinding(*acceptedMixerBinding_,live)||
                acceptedMixerBinding_->outputNames!=live.outputNames||deviceManager_.getCurrentAudioDevice()!=device||
                !dryRoutingLab_.matchesSessionDevice(pins)||
-               (!local&&(!allOutputsDisarmed()||wantsMainContinuation()))||
                driverReadbackBlocked_)return fail;
-            return dryRoutingLab_.editNativeLogicalOutput(ep,rev,roster,logical,std::move(edit),pins,disarmed);
+            return dryRoutingLab_.editNativeLogicalOutput(ep,rev,roster,logical,std::move(edit),pins);
         }catch(...){fail.error="LOGICAL_OUTPUT_PUBLICATION_EXCEPTION";return fail;}
     }
     LiveDryRoutingLab::NativeBusResult editNativeLogicalInputDefinition(std::uint64_t ep,std::uint64_t rev,
@@ -4275,6 +4285,10 @@ public:
     // CONTROL only: the existing callback watchdog owns this observation.
     // It is not a new RT fence or hardware authorization.
     void setDriverReadbackBlocked(bool blocked) noexcept { driverReadbackBlocked_=blocked; }
+    // Cheap generation fence: never query a driver or assemble GUI status.
+    std::uint64_t currentDeviceGeneration() const noexcept {
+        return deviceStartCount_.load(std::memory_order_acquire);
+    }
     juce::var status()
     {
         dryRoutingLab_.poll(); // off-RT reclaim after callback quiescence

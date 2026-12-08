@@ -3064,7 +3064,7 @@
         policy==="MONITOR_ONLY_ALIGNED"?
           "Align only MONITOR inputs. MAIN and independent outputs keep their live timing. Do not sum MAIN and MONITOR together.":
           "Restore global MAIN/MONITOR alignment?";
-      if(!await confirmIo("Monitor timing",warning+" Outputs remain disarmed. Session only.","Apply timing"))return;
+      if(!await confirmIo("Monitor timing",warning+" Audio may briefly transition. Existing RUN/STOP intent is preserved. Session only.","Apply timing"))return;
       if(!matrixReady(hardware)||JSON.stringify(protocol.monitorTimingView(hardware))!==JSON.stringify(live))return;
       const requestId="monitor-timing-"+(++monitorTimingSerial);
       monitorTimingPending={requestId,epoch:live.epoch,roster:live.rosterRevision,
@@ -3075,7 +3075,7 @@
       paintMonitorTiming(hardware);
       window.setTimeout(()=>{
         if(monitorTimingPending?.requestId!==requestId)return;
-        monitorTimingPending=null;nativeToast("MONITOR timing confirmation timed out · keep outputs muted");
+        monitorTimingPending=null;nativeToast("MONITOR timing confirmation timed out · verify current timing");
         paintMonitorTiming(hardware);
       },5000);
     };
@@ -3089,10 +3089,10 @@
     if(!p||p.epoch!==q.epoch||p.rosterRevision!==q.roster||next.hardwareConfiguration!==q.config||
        JSON.stringify(p.main)!==JSON.stringify(q.main)||JSON.stringify(p.monitor)!==JSON.stringify(q.monitor)||
        (q.ack&&protocol.cmp(p.revision,q.ack)>0)){
-      monitorTimingPending=null;nativeToast("MONITOR timing lease changed · verify before START AUDIO");return;
+      monitorTimingPending=null;nativeToast("MONITOR timing lease changed · verify current routing");return;
     }
     if(q.ack&&p.revision===q.ack&&p.policy===q.policy&&p.observed){
-      monitorTimingPending=null;nativeToast("MONITOR timing verified · outputs remain disarmed");
+      monitorTimingPending=null;nativeToast("MONITOR timing verified");
     }
   }
   if(connected)backend.addEventListener("arMixMonitorTimingAck",ack=>{
@@ -3600,8 +3600,6 @@
     }
     const selected=()=>data.ports.find(p=>p.id===port.value);
     const used=()=>data.references.some(r=>r.portId===port.value);
-    const muted=snapshot=>snapshot.raw?.operatorOutputMuted===true&&snapshot.device?.outputArmed===false&&snapshot.raw?.physicalBusSecondaryArmed===false;
-    const definitionOnly=operation=>["ADD","RENAME","REMOVE"].includes(operation);
     const externalClear=(snapshot,operation)=>operation==="CLEAR"&&
       snapshot.raw?.logicalOutputRegistry?.references?.some(r=>r.channelId===channel.value&&r.role==="EXTERNAL");
     const localExternal=(snapshot,operation)=>{
@@ -3614,7 +3612,7 @@
     };
     const update=()=>{
       const p=selected(),pending=busy||!!logicalIoPending;
-      const locked=op=>pending||(!muted(next)&&!localExternal(next,op));
+      const locked=()=>pending;
       for(const el of [port,name])el.disabled=pending;
       channel.disabled=pending;
       pair.disabled=locked("BIND");
@@ -3624,7 +3622,7 @@
       buttons.BIND.disabled=locked("BIND")||!p||!pairs.some(q=>String(q.l.port)===pair.value);
       buttons.UNBIND.disabled=locked("UNBIND")||!p||!p.bound||data.references.some(r=>r.portId===p.id&&r.role!=="EXTERNAL");
       buttons.ASSIGN.disabled=locked("ASSIGN")||!p||!channel.value;
-      buttons.CLEAR.disabled=pending||(!muted(next)&&!externalClear(next,"CLEAR"))||
+      buttons.CLEAR.disabled=pending||
         !data.references.some(r=>r.channelId===channel.value);
     };
     const loadPort=()=>{
@@ -3639,8 +3637,7 @@
       const current=()=>!busy&&!logicalIoPending&&!matrixBusy()&&!namedPatchPending&&matrixReady(hardware)&&
          hardware.device.epoch===next.device.epoch&&hardware.hardwareConfiguration===next.hardwareConfiguration&&
          hardware.graph?.revision===model.revision&&hardware.graph?.rosterRevision===model.roster&&
-         hardware.raw?.logicalOutputRegistry?.revision===data.revision&&
-         (definitionOnly(operation)||muted(hardware)||externalClear(hardware,operation)||localExternal(hardware,operation));
+         hardware.raw?.logicalOutputRegistry?.revision===data.revision;
       if(buttons[operation].disabled||!current())return;
       const confirmed=["BIND","UNBIND","ASSIGN","CLEAR"].includes(operation);
       const draft=()=>JSON.stringify([port.value,channel.value,name.value,pair.value]);
@@ -3650,7 +3647,7 @@
         "Clear only the selected channel's external destination? MAIN and STREAM will continue.":
         localExternal(hardware,operation)?
         "Confirm the external output change for the selected channel or all channels assigned to this port? MAIN and STREAM remain unchanged.":
-        "Confirm logical output change? Verify the exact hardware destination. MAIN and STREAM must remain muted.",
+        "Confirm logical output alias change? MAIN and MONITOR must match their verified physical pairs. Existing output intent is preserved.",
         disconnect?"Clear output":"Apply output"))return;
       if(before!==draft()||!current())return;
       const selectedPair=pairs.find(q=>String(q.l.port)===pair.value);
