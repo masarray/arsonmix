@@ -11,12 +11,36 @@ permissions:
 concurrency:
   group: p2-browser-source-probe
   cancel-in-progress: true
+env:
+  CEF_SDK: cef_binary_156.0.34+g69a489b+chromium-156.0.8078.129_windows64_minimal
+  CEF_SDK_SHA256: fe7827c942d14b1871d21b25cc787650bfa8eb4c3f4b4f9e50a5c8b66642936e
+  PROBE_SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}
 jobs:
-  cef-stereo:
+  stage-sdk:
     if: >-
       github.event_name == 'push' ||
       (github.event.pull_request.head.repo.full_name == github.repository &&
        github.head_ref == 'experiment/p2-browser-source-probe')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Stage exact official SDK with a bounded transfer
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --show-error --silent --location --proto '=https' --proto-redir '=https' \
+            --connect-timeout 15 --max-time 150 --speed-time 20 --speed-limit 16384 \
+            --output cef-sdk.tar.xz "https://cef-builds.spotifycdn.com/${CEF_SDK}.tar.xz"
+          printf '%s  cef-sdk.tar.xz\n' "$CEF_SDK_SHA256" | sha256sum -c
+      - name: Transfer the verified archive to this run's Windows job
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: cef-sdk-transport
+          path: cef-sdk.tar.xz
+          compression-level: 0
+          retention-days: 1
+  cef-stereo:
+    needs: stage-sdk
     runs-on: windows-2022
     timeout-minutes: 18
     defaults:
@@ -25,18 +49,21 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
+          ref: ${{ env.PROBE_SOURCE }}
           persist-credentials: false
-      - name: Download and verify official Windows x64 sandbox SDK
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: cef-sdk-transport
+          path: ${{ runner.temp }}/cef-sdk-transport
+      - name: Verify exact source and unpack the SDK
         run: |
-          $sdk = 'cef_binary_156.0.34+g69a489b+chromium-156.0.8078.129_windows64_minimal'
-          $archive = Join-Path $env:RUNNER_TEMP "$sdk.tar.xz"
-          $escaped = [uri]::EscapeDataString("$sdk.tar.xz")
-          Invoke-WebRequest -Uri "https://cef-builds.spotifycdn.com/$escaped" -OutFile $archive
+          if ((git rev-parse HEAD) -ne $env:PROBE_SOURCE) { throw 'Source HEAD mismatch' }
+          $archive = Join-Path $env:RUNNER_TEMP 'cef-sdk-transport/cef-sdk.tar.xz'
           $digest = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
-          if ($digest -ne 'fe7827c942d14b1871d21b25cc787650bfa8eb4c3f4b4f9e50a5c8b66642936e') { throw 'CEF SDK digest mismatch' }
+          if ($digest -ne $env:CEF_SDK_SHA256) { throw 'CEF SDK digest mismatch' }
           tar -xf $archive -C $env:RUNNER_TEMP
           if ($LASTEXITCODE -ne 0) { throw 'SDK extraction failed' }
-          $cefRoot = Join-Path $env:RUNNER_TEMP $sdk
+          $cefRoot = Join-Path $env:RUNNER_TEMP $env:CEF_SDK
           if (!(Test-Path -LiteralPath (Join-Path $cefRoot 'Release/bootstrap.exe'))) { throw 'No sandbox bootstrap in verified SDK' }
           "CEF_ROOT=$cefRoot" >> $env:GITHUB_ENV
       - name: Build only the standalone sandboxed client
@@ -64,6 +91,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: cef-stereo-probe-${{ github.sha }}
+          name: cef-stereo-probe-${{ env.PROBE_SOURCE }}
           path: build-cef/Release/cef-stereo-receipt.json
           if-no-files-found: ignore
