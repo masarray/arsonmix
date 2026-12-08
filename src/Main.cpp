@@ -8473,7 +8473,7 @@ private:
                     [this]{engine_.beginManualAudioSetup();},
                     [this](MixerBindingMode mode)->Apply::BindResult {
                         mixerSessionError_.clear();
-                        if(finishAudioSetupAndRecoverMixer(mode))return {};
+                        if(finishAudioSetupAndRecoverMixer(mode,false,{},nullptr,false))return {};
                         return {mixerSessionError_.isNotEmpty()?mixerSessionError_:
                             juce::String("Retained mixer rollback could not be verified")};
                     },
@@ -8577,7 +8577,7 @@ private:
                     (mode!=MixerBindingMode::exact&&mixerSessionRecoveryPending_&&!engine_.hasRetainedNativeSession());
                 if(finishAudioSetupAndRecoverMixer(mode,false,
                     stageLive?DeferredLiveApply(finishLiveApply):DeferredLiveApply{},
-                    &liveApplyDeferred))
+                    &liveApplyDeferred,true))
                     return {{},false,false,liveApplyDeferred};
                 if(Apply::retainDeviceForRemap(mode,engine_.directRouteAuthorized(),
                    engine_.hasRetainedUnboundMixer() || mixerSessionRecoveryPending_,
@@ -11076,12 +11076,27 @@ private:
         return {};
     }
 
+    juce::String restoreDeviceMixerSession(armix::session::MixerSessionDocument doc,
+            const std::vector<armix::shows::BinaryState>& states,bool replaceActive,
+            MixerBindingMode mode,
+            const armix::session::NativeMixerSessionFxRestore::ExternalFactory* external,
+            bool allowFxHold) {
+        juce::StringArray held;
+        const auto error=engine_.restoreNativeMixerSession(std::move(doc),states,
+            replaceActive,nullptr,mode,external,false,allowFxHold?&held:nullptr);
+        if(error.isEmpty()&&!held.isEmpty()){
+            diagnostics_.record("DEVICE_APPLY_FX_HELD",held.joinIntoString(" | "));
+            emitNotice("Audio device ready. Some FX could not restore; see marked slots in the rack.",true);
+        }
+        return error;
+    }
+
     juce::String restoreSavedMixerSession(bool startupOnSavedDevice=false,
             armix::session::MixerDeviceBindingPolicy::Mode bindingMode=
                 armix::session::MixerDeviceBindingPolicy::Mode::exact,
             bool allowDeferredStartup=false,DeferredLiveApply liveApplyCompletion={},
             bool* liveApplyDeferred=nullptr,
-            LiveDryRoutingLab::RetainedMixerCapture* capturedRetained=nullptr) {
+            LiveDryRoutingLab::RetainedMixerCapture* capturedRetained=nullptr,bool allowFxHold=true) {
         if(vendorSafeRecoveryActive()||engine_.hasRuntimeFxFault()) {
             mixerSessionRecoveryPending_=true;
             mixerSessionStatus_="STARTUP_FX_SAFE_RECOVERY";
@@ -11267,9 +11282,9 @@ private:
             auto safe=juce::Component::SafePointer<ConsoleWindow>(this);
             if(!mixerSessionWorker_.rackArchive(
                 [job,executable,rate,frames]{
-                    return job->batch.stage(job->doc,job->states,executable,rate,frames,
+                    return job->batch.stageSession(job->doc,job->states,executable,rate,frames,
                         [](const juce::String& id){return armix::builtin_fx::findNativeBuiltInFx(id)!=nullptr;});
-                },[safe,job,stamp,owner,binding,outputs,epoch,plan,finish,liveApplyCompletion](juce::String failure) {
+                },[safe,job,stamp,owner,binding,outputs,epoch,plan,finish,liveApplyCompletion,allowFxHold](juce::String failure) {
                     if(!safe||safe->sessionLifecycleShuttingDown_||!safe->pendingLiveApplyLease_)return;
                     auto& live=safe->engine_;
                     auto currentStamp=live.sessionCheckpointStamp();
@@ -11292,10 +11307,10 @@ private:
                     }
                     if(failure.isEmpty()){
                         Restore::ExternalFactory factory=[&](const auto& insert,const auto& state,auto& out){
-                            return job->batch.take(insert,state,out);
+                            return job->batch.takeSession(insert,state,out);
                         };
-                        failure=live.restoreNativeMixerSession(std::move(job->doc),job->states,
-                            plan.replacePristineStartup,nullptr,plan.bindingMode,&factory);
+                        failure=safe->restoreDeviceMixerSession(std::move(job->doc),job->states,
+                            plan.replacePristineStartup,plan.bindingMode,&factory,allowFxHold);
                     }
                     const auto result=finish(failure);
                     liveApplyCompletion(result,true);
@@ -11335,9 +11350,9 @@ private:
             auto safe=juce::Component::SafePointer<ConsoleWindow>(this);
             if(!mixerSessionWorker_.rackArchive(
                 [job,executable,rate,frames]{
-                    return job->batch.stage(job->doc,job->states,executable,rate,frames,
+                    return job->batch.stageSession(job->doc,job->states,executable,rate,frames,
                         [](const juce::String& id){return armix::builtin_fx::findNativeBuiltInFx(id)!=nullptr;},job->defaults);
-                },[safe,job,stamp,workspace,rate,frames,binding,epoch,guard,plan,finish,explicitDiskApply,liveApplyCompletion](juce::String failure){
+                },[safe,job,stamp,workspace,rate,frames,binding,epoch,guard,plan,finish,explicitDiskApply,liveApplyCompletion,allowFxHold](juce::String failure){
                     if(!safe||safe->sessionLifecycleShuttingDown_)return;
                     if(explicitDiskApply&&!safe->pendingLiveApplyLease_)return;
                     if(!explicitDiskApply)safe->startupIsolatedRestorePending_=false;
@@ -11369,10 +11384,10 @@ private:
                         failure="Mixer or audio binding changed during isolated restore";
                     if(failure.isEmpty()){
                         Restore::ExternalFactory factory=[&](const auto& insert,const auto& state,auto& out){
-                            return job->batch.take(insert,state,out);
+                            return job->batch.takeSession(insert,state,out);
                         };
-                        failure=live.restoreNativeMixerSession(std::move(job->doc),job->states,
-                            plan.replacePristineStartup,nullptr,plan.bindingMode,&factory);
+                        failure=safe->restoreDeviceMixerSession(std::move(job->doc),job->states,
+                            plan.replacePristineStartup,plan.bindingMode,&factory,allowFxHold);
                     }
                     const auto result=finish(failure);
                     if(explicitDiskApply){liveApplyCompletion(result,ownsBinding);return;}
@@ -11399,8 +11414,8 @@ private:
         juce::ignoreUnused(allowDeferredStartup);
 #endif
         if(!missingDefaults.empty())return finish("Isolated VST3 defaults require asynchronous preparation");
-        error=engine_.restoreNativeMixerSession(std::move(doc),states,
-            plan.replacePristineStartup,nullptr,plan.bindingMode);
+        error=restoreDeviceMixerSession(std::move(doc),states,
+            plan.replacePristineStartup,plan.bindingMode,nullptr,allowFxHold);
         return finish(error);
     }
 
@@ -11728,7 +11743,7 @@ private:
                     const auto executable=juce::File::getSpecialLocation(juce::File::currentExecutableFile);
                     if(safe->mixerSessionWorker_.rackArchive(
                         [job,executable,rate,frames]{
-                            return job->batch.stage(job->doc,job->states,executable,rate,frames,
+                            return job->batch.stageSession(job->doc,job->states,executable,rate,frames,
                                 [](const juce::String& id){return armix::builtin_fx::findNativeBuiltInFx(id)!=nullptr;},job->defaults);
                         },[safe,job,file,chosenEpoch,stamp,rate,frames,hadPreviousCrashEvidence](juce::String failure){
                             if(!safe||safe->sessionLifecycleShuttingDown_)return;
@@ -11747,7 +11762,7 @@ private:
                                current.live.frames!=frames))
                                 failure="Audio quantum changed during isolated Open";
                             Restore::ExternalFactory factory=[&](const auto& insert,const auto& state,auto& out){
-                                return job->batch.take(insert,state,out);
+                                return job->batch.takeSession(insert,state,out);
                             };
                             safe->finishPhysicalMixerOpen(failure,std::move(job->doc),job->states,file,
                                 chosenEpoch,std::move(job->guard),hadPreviousCrashEvidence,&factory);
@@ -11782,8 +11797,13 @@ private:
             const auto id=doc.id;
             bool sameOutputs=false;
             const bool monitoring=engine.isMonitorEnabled()&&!vendorSafeRecoveryActive();
+            juce::StringArray held;
             error=engine.restoreNativeMixerSession(std::move(doc),states,true,&sameOutputs,
-                armix::session::MixerDeviceBindingPolicy::Mode::exact,external);
+                armix::session::MixerDeviceBindingPolicy::Mode::exact,external,false,showCompletion?nullptr:&held);
+            if(error.isEmpty()&&!held.isEmpty()){
+                diagnostics_.record("MIXER_OPEN_FX_HELD",held.joinIntoString(" | "));
+                emitNotice("Mixer opened. Some FX could not restore; see marked slots in the rack.",true);
+            }
             if(error.isEmpty()&&!sameOutputs)
                 engine.setMonitorEnabled(false); // revoke stale physical authorization
             if(monitoring&&sameOutputs&&error.isEmpty()&&
@@ -19285,7 +19305,7 @@ private:
         }
         bool deferred=false;
         const auto result=restoreSavedMixerSession(false,job->mode,false,job->complete,
-                                                    &deferred,&job->capture);
+                                                    &deferred,&job->capture,true);
         if(!deferred)job->complete(result,true);
     }
     juce::String beginLiveApplyCapture(MixerBindingMode mode,DeferredLiveApply complete,
@@ -19313,7 +19333,7 @@ private:
 #endif
     bool finishAudioSetupAndRecoverMixer(MixerBindingMode bindingMode=MixerBindingMode::exact,
                                          bool verifiedReturn=false,DeferredLiveApply liveApplyCompletion={},
-                                         bool* liveApplyDeferred=nullptr) {
+                                         bool* liveApplyDeferred=nullptr,bool allowFxHold=true) {
         if(pendingRetainedFxCapture_ || logicalVendorEditor_ || mixerSessionWorker_.busy())return false;
         if(retainedOfflineFxActive_) {
             // Do not first reattach old PCM and then acknowledge Apply. The
@@ -19337,7 +19357,7 @@ private:
                 return false;
             }
             auto error=resolveMixerSessionCatalog(doc,false);
-            if(error.isEmpty())error=engine_.restoreNativeMixerSession(std::move(doc),states,false,nullptr,bindingMode);
+            if(error.isEmpty())error=restoreDeviceMixerSession(std::move(doc),states,false,bindingMode,nullptr,allowFxHold);
             return finishOfflineMixerRebind(error,id,resume);
         }
         const bool bound=engine_.finishManualAudioSetup(bindingMode);
@@ -19373,7 +19393,7 @@ private:
         }
 #endif
         const auto error=restoreSavedMixerSession(false,bindingMode,false,
-            std::move(liveApplyCompletion),liveApplyDeferred);
+            std::move(liveApplyCompletion),liveApplyDeferred,nullptr,allowFxHold);
         if(error.isNotEmpty()) {
             mixerSessionError_=error;
             emitNotice(error.startsWith("NEEDS_REMAP:")?error.fromFirstOccurrenceOf(": ",false,false):error,true);
@@ -19635,7 +19655,7 @@ private:
             auto safe=juce::Component::SafePointer<ConsoleWindow>(this);
             if(!mixerSessionWorker_.rackArchive(
                 [job,executable,rate,frames]{
-                    return job->batch.stage(job->doc,job->states,executable,rate,frames,
+                    return job->batch.stageSession(job->doc,job->states,executable,rate,frames,
                         [](const juce::String& id){return armix::builtin_fx::findNativeBuiltInFx(id)!=nullptr;});
                 },[safe,job,owner,activity,operatorMuted,stamp,binding,epoch,revision,token,callbacks,mode,automatic,finish](juce::String failure) mutable {
                     if(!safe||safe->sessionLifecycleShuttingDown_)return;
@@ -19688,10 +19708,10 @@ private:
                     const bool resume=job->doc.resumeMain.value_or(false);
                     if(failure.isEmpty()){
                         Restore::ExternalFactory factory=[&](const auto& insert,const auto& state,auto& out){
-                            return job->batch.take(insert,state,out);
+                            return job->batch.takeSession(insert,state,out);
                         };
-                        failure=live.restoreNativeMixerSession(std::move(job->doc),job->states,
-                            false,nullptr,mode,&factory);
+                        failure=safe->restoreDeviceMixerSession(std::move(job->doc),job->states,
+                            false,mode,&factory,true);
                     }
                     const bool restored=safe->finishOfflineMixerRebind(failure,id,resume);
                     if(restored)safe->deviceSettingsDirty_=true;

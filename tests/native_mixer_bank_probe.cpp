@@ -948,6 +948,12 @@ int runBankProbe(int argc,char** argv){
         panel.onInventory={};
         panel.acceptInventory(inventory);
         check(applyButton->isEnabled(),"Only fresh inventory re-enables Apply after generation change");
+        applyButton->onClick();
+        auto recovery=juce::JSON::parse(R"({"ok":false,"state":"RECOVERY_REQUIRED","error":"FX_PREPARE_FAILED: Saved FLUX state rejected","active":{"open":true,"driverReadbackStale":false}})");
+        recovery.getDynamicObject()->setProperty("requestId",sent.getProperty("requestId",{}));
+        check(panel.acceptAck(recovery)&&!panel.busy(),"Failed session restore terminates device presentation request");
+        panel.acceptInventory(inventory);
+        check(driverRefreshCalls==0&&applyButton->isEnabled(),"Fresh inventory unlocks after session restore failure without reapplying");
         auto pins=juce::JSON::parse(R"({"driverReadbackStale":false,"active":{"driverReadbackStale":false,"open":true,"authorized":true,"deviceGeneration":4,"backend":"ASIO","captureDevice":"A","playbackDevice":"A","rate":48000,"buffer":128,"inputNames":["Mic 1","Mic 1"],"outputNames":["Out","Out","Out","Out"],"enabledInputs":[0],"enabledOutputs":[0,1]},"types":[{"name":"ASIO","separate":false,"inputs":["A"],"outputs":["A"]}]})");
         const auto find=[&](auto&& self,juce::Component& target,const juce::String& name)->juce::Button*{
             if(auto* b=dynamic_cast<juce::Button*>(&target);b&&(b->getButtonText()==name||b->getComponentID()==name))return b;

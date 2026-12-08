@@ -1,8 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include <juce_core/juce_core.h>
+#include <utility>
 
 namespace armix::session {
+// A factory may explicitly report an unavailable *verified slot*. An
+// ordinary error is a rejected transaction (identity, stale receipt, etc.).
+struct FxRestoreResult {
+    enum class Local { none, drySerial, silent };
+    juce::String error;
+    Local local=Local::none;
+    FxRestoreResult()=default;
+    FxRestoreResult(juce::String message,Local fallback=Local::none)
+        :error(std::move(message)),local(fallback){}
+};
+
 enum class FxIdentityIssue { none, builtinUnavailable, builtinModified, externalMismatch };
 
 // This is a control-thread check, never a factory, worker or audio callback.

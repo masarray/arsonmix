@@ -3219,7 +3219,7 @@ test("P0 automatic cold-start Show replaces only pristine SOURCE NONE ChannelId"
  const route=read('src/LiveDryRoutingLab.h');
  assert.match(main,/Recovery::plan\(doc,\{bindingMode,checkpoint.source,\s*startupOnSavedDevice,mixerSessionRecoveryPending_,nativeAlreadyActive,\s*engine_\.hasPristineStartupMixer\(\),firstBinding\}\)/);
  assert.match(main,/if\(!plan.restoreAllowed\)/);
- assert.match(main,/restoreNativeMixerSession\(std::move\(doc\),states,\s*plan.replacePristineStartup,nullptr,plan.bindingMode\)/);
+ assert.match(main,/restoreDeviceMixerSession\(std::move\(doc\),states,\s*plan.replacePristineStartup,plan.bindingMode,nullptr,allowFxHold\)/);
  assert.match(main,/if\(plan.resumeMain\)\s*requestAutomaticMain/);
  const restore=main.slice(main.indexOf("juce::String restoreSavedMixerSession("),
     main.indexOf("juce::String saveMixerSession("));
@@ -3227,8 +3227,8 @@ test("P0 automatic cold-start Show replaces only pristine SOURCE NONE ChannelId"
  assert.match(restore,/if\(!isNativeMixerActive\(\)\)acceptSessionIdentity\(\);/);
  const completion=restore.slice(restore.indexOf("const auto finish=[this,acceptSessionIdentity"),restore.indexOf("if(allowDeferredStartup"));
  assert.match(completion,/if\(error.isNotEmpty\(\)\)\s*\{[\s\S]*?return error;\s*\}\s*mixerSessionRecoveryPending_=false;\s*acceptSessionIdentity\(\);/);
- assert.match(restore,/failure=live\.restoreNativeMixerSession\([\s\S]*?&factory\);\s*\}\s*const auto result=finish\(failure\)/);
- assert.match(restore,/error=engine_\.restoreNativeMixerSession\(std::move\(doc\),states,\s*plan\.replacePristineStartup,nullptr,plan\.bindingMode\);\s*return finish\(error\)/);
+ assert.match(restore,/failure=safe->restoreDeviceMixerSession\([\s\S]*?&factory,allowFxHold\);\s*\}\s*const auto result=finish\(failure\)/);
+ assert.match(restore,/error=restoreDeviceMixerSession\(std::move\(doc\),states,\s*plan\.replacePristineStartup,plan\.bindingMode,nullptr,allowFxHold\);\s*return finish\(error\)/);
  assert.match(recovery,/context.nativeAlreadyActive && fromDisk &&/);
  assert.match(recovery,/Source::head && !doc.outputs.secondaryMain\(\) && doc.resumeMain.value_or\(true\)/);
  assert.match(engine,/dryRoutingLab_\.canReplacePristineStartupMixer\(\)/);

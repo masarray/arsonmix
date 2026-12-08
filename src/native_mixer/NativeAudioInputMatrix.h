@@ -80,7 +80,8 @@ public:
             const bool remap=source.getProperty("bindingState",{})==juce::var("NEEDS_REMAP");
             fresh.push_back({c.id,c.name,c.source.isNotEmpty()?c.source:juce::String("None"),
                 pending?"Pending":p.logicalOnly?"Offline":remap?"Review":juce::String{},
-                remap?-1:mark("portId"),remap?-1:mark("portIdRight"),ready&&!pending,{}});
+                remap?-1:mark("portId"),remap?-1:mark("portIdRight"),ready&&!pending,{},
+                !suspended&&!pending&&bank.matrixInternalSourceEditable(c.id)});
         }
         if(columns){
             initialized=true;pins=std::move(visible);
@@ -119,7 +120,9 @@ public:
         g.setFont(juce::FontOptions(12.f));g.setColour(juce::Colour(0xffd0e0e6));
         g.drawText(output?"Output patch matrix":"Input patch matrix",0,0,getWidth(),21,juce::Justification::centredLeft);
         g.setColour(juce::Colour(0xffa4c4d0));
-        const auto hint=context.ready?(output?"Select a compatible pair. ENGINE readback does not confirm audible playback.":"Click a pin or open Source / pair."):"Waiting for verified routing or a pending change.";
+        const bool internal=std::any_of(rows.begin(),rows.end(),[](const auto& row){return row.internal;});
+        const auto hint=context.ready?(output?"Select a compatible pair.":"Click a pin or open Source / pair."):
+            internal?"Choose an internal source. Physical pins need a verified audio route.":"Waiting for verified routing or a pending change.";
         g.drawText(hint,0,21,std::max(0,getWidth()-70),22,juce::Justification::centredLeft);
     }
 private:
@@ -129,6 +132,7 @@ private:
     };
     struct Row{
         std::uint64_t id;juce::String name,source,status;int left,right;bool editable;juce::String bus;
+        bool internal=false;
         bool operator==(const Row&)const=default;
     };
     NativeMixerBank& bank;
@@ -166,7 +170,7 @@ private:
         b->setTitle(r.name+(source?" source / pair":" pin "+juce::String(pin+1)));
         b->setComponentID(juce::String(output?"audio.out.":"audio.in.")+decimalText(r.id)+(source?".source":".pin."+juce::String(pin)));
         b->setColour(juce::TextButton::buttonColourId,juce::Colour(selected?0xff316680:0xff152832));
-        b->setEnabled(r.editable);
+        b->setEnabled(r.editable||(source&&r.internal));
         b->onClick=[safe=juce::Component::SafePointer<NativeAudioInputMatrix>(this),id=r.id,bus=r.bus,stamp,pin,b]{
             if(!safe||!safe->isShowing())return;
             if(safe->output)safe->bank.openPinCrosspoint(id,true,pin,bus,*b,stamp.epoch,stamp.workspace,stamp.revision,stamp.roster);

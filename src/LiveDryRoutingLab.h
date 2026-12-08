@@ -4046,7 +4046,8 @@ public:
                 if(settlement!=DetachedMailbox::ready){
                     if(!recover()&&!quarantine())return "FX state not safely quiescent: "+(*owner)->catalogId;
                 }else if(!(*owner)->tryCaptureState(bytes)||
-                         ((*owner)->nativeControl&&bytes.isEmpty())){
+                         ((*owner)->nativeControl&&bytes.isEmpty()&&
+                          !(*owner)->nativeControl->preservesEmptyStateSnapshot())){
                     if(!recover()&&!quarantine())return "FX state not quiescent: "+(*owner)->catalogId;
                 }
             }
@@ -5002,12 +5003,17 @@ public:
                 auto item=std::make_unique<juce::DynamicObject>();
                 item->setProperty("instanceId",(*lease)->instanceId);
                 item->setProperty("id",(*lease)->catalogId);
-                item->setProperty("name",(*lease)->name);
+                const bool unavailable=(*lease)->restoreMode!=FxGraph::RestoreMode::ready;
+                const bool dry=(*lease)->restoreMode==FxGraph::RestoreMode::dryOnSerial&&
+                    (ch.role==armix::mixer::ChannelRole::input||ch.role==armix::mixer::ChannelRole::group||
+                     ch.role==armix::mixer::ChannelRole::main);
+                item->setProperty("name",!unavailable?(*lease)->name:(dry?"[Dry] ":"[Silent] ")+(*lease)->name);
+                item->setProperty("stateUnavailable",unavailable);
                 item->setProperty("latencySamples",(*lease)->latencySamples);
                 item->setProperty("latencyChanged",(*lease)->latencyChanged.load(std::memory_order_acquire));
                 // Exact owner health on CONTROL; no vendor call or mutation
                 // of the operator's remembered bypass preference.
-                bool runtimeFaulted=(*lease)->processFaulted();
+                bool runtimeFaulted=unavailable||(*lease)->processFaulted();
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
                 if(const auto* isolated=dynamic_cast<const armix::vst::RuntimeVst3GraphProcessor*>((*lease)->processor.get())){
                     using Fault=armix::vst::RuntimeVst3GraphProcessor::Host::Fault;

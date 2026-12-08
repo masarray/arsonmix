@@ -3629,6 +3629,57 @@ static void verifySharedRestoreBlobPreflight(){
     std::cout<<"SHARED_RESTORE_BLOB_PREFLIGHT_PASS\n";
 }
 
+static void verifyLocalInsertRestoreFailure(){
+    using Mode=LiveChannelFxGraph::RestoreMode;
+    using EQ=armix::builtin_fx::ChannelEqProcessor;
+    using Comp=armix::builtin_fx::ChannelCompressorProcessor;
+    auto d=makeSession();
+    auto rows=d.roster.channels();
+    for(auto& row:rows){
+        if(row.id.value==1)row.insertCatalogIds={EQ::catalogIdentity,Comp::catalogIdentity};
+        if(row.id.value==2)row.insertCatalogIds={EQ::catalogIdentity};
+        if(row.id.value==11)row.insertCatalogIds={"armix.builtin.vocal-reverb-return.v1"};
+    }
+    assert(d.roster.restoreExact(d.acceptedRevision,rows));
+    BinaryState valid,unsupported;
+    auto eq=armix::builtin_fx::prepareNativeBuiltInFx<EQ>(48000.,480,nullptr,0);
+    assert(eq);eq->getStateInformation(valid.bytes);assert(!valid.bytes.isEmpty());
+    valid.sha256=juce::SHA256(valid.bytes).toHexString();
+    unsupported.bytes.append("Unsupported state",17);
+    unsupported.sha256=juce::SHA256(unsupported.bytes).toHexString();
+    d.inserts={{{1},0,EQ::catalogIdentity,{},unsupported.sha256,"EQ",0,false,"g5c-99101"},
+               {{1},1,Comp::catalogIdentity,{},unsupported.sha256,"Comp",0,true,"g5c-99102"},
+               {{2},0,EQ::catalogIdentity,{},valid.sha256,"EQ",0,false,"g5c-99103"},
+               {{11},0,"armix.builtin.vocal-reverb-return.v1",{},unsupported.sha256,"Return",0,true,"g5c-99104"}};
+    juce::AudioPluginFormatManager formats;
+    std::shared_ptr<DynamicChannelFxLeaseBank> bank;
+    juce::StringArray held;
+    assert(NativeMixerSessionFxRestore::prepare(d,{unsupported,valid},formats,48000.,480,7,2,bank,nullptr,&held).isEmpty()&&bank);
+    assert(held.size()==3);
+    const auto failed=*bank->ownerForControl({1},0),otherFailed=*bank->ownerForControl({1},1),
+        healthy=*bank->ownerForControl({2},0),wet=*bank->ownerForControl({11},0);
+    assert(failed->restoreMode==Mode::dryOnSerial&&otherFailed->restoreMode==Mode::dryOnSerial);
+    assert(failed->latencySamples==0&&!failed->processor->hasEditor()&&failed->dryLeft.empty());
+    assert(healthy->restoreMode==Mode::ready&&healthy->instanceId=="g5c-99103");
+    assert(failed->instanceId=="g5c-99101"&&!failed->bypassRequested.load()&&otherFailed->bypassRequested.load());
+    assert(wet->restoreMode==Mode::silent&&wet->silenceBypass);
+    juce::MemoryBlock roundtrip;
+    assert(failed->captureLiveState(roundtrip)&&roundtrip==unsupported.bytes);
+    std::array<float,480> left{},right{};left.fill(.18f);right.fill(-.14f);
+    const auto expectedL=left,expectedR=right;
+    for(bool bypass:{false,true}){
+        failed->bypassRequested.store(bypass);
+        (*bank)({1},left.data(),right.data(),int(left.size()),true);
+        assert(left==expectedL&&right==expectedR);
+    }
+    (*bank)({11},left.data(),right.data(),int(left.size()),false);
+    assert(std::all_of(left.begin(),left.end(),[](float v){return v==0.f;}));
+    assert(std::all_of(right.begin(),right.end(),[](float v){return v==0.f;}));
+    const auto prior=bank;
+    unsupported.bytes.append("x",1); // true digest corruption still rejects
+    assert(NativeMixerSessionFxRestore::prepare(d,{unsupported,valid},formats,48000.,480,7,3,bank,nullptr,&held).isNotEmpty()&&bank==prior);
+}
+
 static void checkSoundPadSessionBank(){
     using Bank=armix::soundpad::BankCodec;
     assert(Bank::preferCheckpoint(false,"","A"));
@@ -3804,6 +3855,7 @@ int main(){
     checkSoundPadSessionBank();
     checkSoundPadDiskReader();
     verifySharedRestoreBlobPreflight();
+    verifyLocalInsertRestoreFailure();
     checkLiveControlsCheckpoint();
     checkCheckpointCadenceAndRecoveredMute();
     verifyLiveInsertWithSecondaryMainTap();

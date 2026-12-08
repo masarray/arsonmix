@@ -244,7 +244,9 @@ public:
                !generation||!original||*generation<*original||!requestedPins->matches(a,false)){
                 const auto error=ack.getProperty("error",{}).toString();
                 finishPins(false,error.isNotEmpty()?error:"Installed pins not confirmed. Refresh Audio I/O and verify routes.");
-                if(ack.getProperty("refreshInventory",{})==juce::var(true))scheduleInventoryRefresh();
+                refreshAfterApplyError=ack.getProperty("refreshInventory",{})==juce::var(true)||
+                    (a.getProperty("driverReadbackStale",{})==juce::var(false)&&a.getProperty("open",{})==juce::var(true));
+                if(refreshAfterApplyError)scheduleInventoryRefresh();
                 return true;
             }
             pinAckGeneration=generation;
@@ -266,7 +268,7 @@ public:
         const bool readable=active.getProperty("driverReadbackStale",{})==juce::var(false)&&
             active.getProperty("open",{})==juce::var(true);
         refreshAfterApplyError=rejected&&(ack.getProperty("refreshInventory",{})==juce::var(true)||
-            (state=="NEEDS_REMAP"&&readable));
+            readable);
         if(!rejected||refreshAfterApplyError)scheduleInventoryRefresh();
         return true;
     }
@@ -486,7 +488,7 @@ private:
         auto safe=juce::Component::SafePointer<NativeAudioIoPanel>(this);
         juce::MessageManager::callAsync([safe]{
             if(safe&&safe->isVisible()&&!safe->busy()&&!safe->inventory.isObject()&&
-               safe->hasApplyFooter()&&safe->onInventory)safe->onInventory();
+               safe->onInventory)safe->onInventory();
         });
     }
     static constexpr int rows[]={18,61,104,323,366};
@@ -567,7 +569,9 @@ private:
                 g.drawText("Capture pins",20,57,80,30,juce::Justification::centredLeft);
                 g.drawText("Playback pins",w/2+8,57,80,30,juce::Justification::centredLeft);
             }
-            const auto note=pending.isNotEmpty()||rejected||!inventory.isObject()||!pinDraft?message:
+            const bool needsPair=pinDraft&&pinDraft->staged[1].count()<2;
+            const auto note=needsPair?juce::String("MAIN needs two playback pins. Select a pair or choose another playback device."):
+                pending.isNotEmpty()||rejected||!inventory.isObject()||!pinDraft?message:
                 juce::String("Select pins, then Apply. Additional pins are not automatically patched to mixer channels or outputs.");
             g.drawFittedText(note,20,pinDraft?pinBodyHeight()-36:37,w-40,34,juce::Justification::centredLeft,2);
             return;

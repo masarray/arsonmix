@@ -1040,11 +1040,16 @@ public:
         busPatch.status.clear();repaint(0,0,getWidth(),commandHeight);
         auto callback=onIntent;callback(std::move(q));return true;
     }
+    bool matrixInternalSourceEditable(std::uint64_t id)const{
+        const auto* row=projection.find(id);
+        return row&&projection.logicalOnly&&wireReady()&&projection.allows(*row,"SET_INTERNAL_SOURCE");
+    }
     void openMatrixInputChoices(std::uint64_t id,juce::Component& anchor,
                                 std::uint64_t epoch,std::uint64_t workspace,
                                 std::uint64_t revision,std::uint64_t roster){
-        if(!routingReady()||!isShowing()||!anchor.isShowing()||projection.epoch!=epoch||
-           projection.workspace!=workspace||projection.revision!=revision||projection.roster!=roster)return;
+        if((!routingReady()&&!matrixInternalSourceEditable(id))||!isShowing()||!anchor.isShowing()||
+           projection.epoch!=epoch||projection.workspace!=workspace||
+           projection.revision!=revision||projection.roster!=roster)return;
         showPhysicalMenu(id,false,&anchor,-1,true);
     }
 
@@ -2175,19 +2180,21 @@ private:
         if(ext&&hasLogicalOutputReference(physicalSnapshot,id))return;
         auto* stripAnchor=dynamic_cast<NativeMixerStrip*>(anchor);
         const auto* row=projection.find(id);
-        if(!ext&&stripAnchor&&row&&projection.allows(*row,"SET_INTERNAL_SOURCE")&&projection.logicalOnly){
+        if(!ext&&anchor&&(stripAnchor||includeInternal)&&matrixInternalSourceEditable(id)){
             auto menu=makeStripRouteSvgMenu();
             menu.addItem(1,"None",true,row->source=="None");
             menu.addItem(2,"Music Player",true,row->source=="Music Player");
             menu.addItem(3,"SoundPad",true,row->source=="SoundPad");
             menu.addItem(4,"Browser",true,row->source=="Browser");
-            const auto bounds=stripAnchor->routeMenuBounds(0);
+            const auto bounds=stripAnchor?stripAnchor->routeMenuBounds(0):anchor->getScreenBounds();
             const auto context=menuContext();
-            const auto strip=juce::Component::SafePointer<NativeMixerStrip>(stripAnchor);
+            const auto target=juce::Component::SafePointer<juce::Component>(anchor);
+            const auto targetId=anchor->getComponentID();
             menu.showMenuAsync(juce::PopupMenu::Options().withTargetScreenArea(bounds).withMinimumWidth(bounds.getWidth()),
-                [safe=juce::Component::SafePointer<NativeMixerBank>(this),strip,context,id](int choice){
-                    if(choice<1||choice>4||!safe||!strip||!strip->isShowing()||strip->identity()!=id||
-                       !safe->wireMatches(context)||!safe->projection.logicalOnly)return;
+                [safe=juce::Component::SafePointer<NativeMixerBank>(this),target,targetId,context,id](int choice){
+                    if(choice<1||choice>4||!safe||!target||!target->isShowing()||target->getComponentID()!=targetId||
+                       !safe->wireMatches(context)||!safe->matrixInternalSourceEditable(id))return;
+                    if(auto* strip=dynamic_cast<NativeMixerStrip*>(target.getComponent());strip&&strip->identity()!=id)return;
                     const auto* row=safe->projection.find(id);
                     constexpr std::array<const char*,4> labels{"None","Music Player","SoundPad","Browser"};
                     if(row&&row->source!=labels[std::size_t(choice-1)])
@@ -2260,12 +2267,12 @@ private:
                     const auto current=namedRecallChoices(safe->projection,safe->physicalSnapshot,id,ext,safe->readNamedPresets(safe->physicalSnapshot));
                     if(std::find(current.begin(),current.end(),named[preset])==current.end()){
                         safe->physical.status=juce::String::fromUTF8("Preset changed or unavailable · reopen routing menu");
-                        safe->repaint(0,0,safe->getWidth(),commandHeight);return;
+                        safe->repaint(0,0,safe->getWidth(),safe->commandHeight);return;
                     }
                     choice=named[preset].physical;
                 }
                 auto request=safe->physical.begin(safe->projection,safe->physicalSnapshot,id,ext,choice,now());
-                if(request.isObject()){safe->busPatch.status.clear();safe->repaint(0,0,safe->getWidth(),commandHeight);auto callback=safe->onIntent;callback(request);}
+                if(request.isObject()){safe->busPatch.status.clear();safe->repaint(0,0,safe->getWidth(),safe->commandHeight);auto callback=safe->onIntent;callback(request);}
             });
     }
     void showOutMenu(std::uint64_t id,juce::Component* anchor=nullptr){

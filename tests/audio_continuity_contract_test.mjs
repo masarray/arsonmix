@@ -384,8 +384,8 @@ test('authorized MAIN rollback and saved explicit resume do not depend on captur
  // publication, whether the synchronous or isolated path supplies the result.
  assert.match(restore,/const auto finish=\[this,acceptSessionIdentity,holdMain,usedPrevious,plan,/);
  assert.match(restore,/if\(error.isNotEmpty\(\)\)\s*\{[\s\S]*?return error;\s*\}\s*mixerSessionRecoveryPending_=false;/);
- assert.match(restore,/failure=live\.restoreNativeMixerSession\([\s\S]*?&factory\);\s*\}\s*const auto result=finish\(failure\)/);
- assert.match(restore,/error=engine_\.restoreNativeMixerSession\(std::move\(doc\),states,\s*plan\.replacePristineStartup,nullptr,plan\.bindingMode\);\s*return finish\(error\)/);
+ assert.match(restore,/failure=safe->restoreDeviceMixerSession\([\s\S]*?&factory,allowFxHold\);\s*\}\s*const auto result=finish\(failure\)/);
+ assert.match(restore,/error=restoreDeviceMixerSession\(std::move\(doc\),states,\s*plan\.replacePristineStartup,plan\.bindingMode,nullptr,allowFxHold\);\s*return finish\(error\)/);
  assert.match(restore,/if\(plan.resumeMain\)\s*requestAutomaticMain\(!savedMainRequested &&\s*!\(legacyAggregate&&plan.bindingMode==MixerBindingMode::verifiedAsioRestart\)\)/);
  assert.match(restore,/if\(holdMain\)\s*\{[\s\S]*?engine_\.setMonitorEnabled\(false\)/);
  const auto=main.split('void serviceAutomaticMain()')[1].split('void requestAutomaticMain')[0];
@@ -414,7 +414,7 @@ test('offline edited mixer recovery uses verified active pins rather than stale 
  assert.match(recovery,/finishAudioSetupAndRecoverMixer\(mode,true\)/);
  const restore=main.split('bool finishAudioSetupAndRecoverMixer(')[1].split('const bool bound=engine_.finishManualAudioSetup')[0];
  assert.match(restore,/auto doc=logicalMixer_\.workspace\(\)\.document\(\)/);
- assert.match(restore,/engine_\.restoreNativeMixerSession\(std::move\(doc\),states,false,nullptr,bindingMode\)/);
+ assert.match(restore,/restoreDeviceMixerSession\(std::move\(doc\),states,false,bindingMode,nullptr,allowFxHold\)/);
  assert.match(restore,/return finishOfflineMixerRebind\(error,id,resume\)/);
  const accept=main.split('bool finishOfflineMixerRebind(')[1].split('bool finishAudioSetupAndRecoverMixer(')[0];
  assert.ok(accept.indexOf('return false;')<accept.indexOf('retainedOfflineFxActive_=false'));
@@ -821,7 +821,7 @@ test('same durable offline workspace retains STREAM through edits, but replaceme
  assert.match(resume,/engine_\.retokenOfflineSecondaryIntent\(stream->intent,stream->epoch,epoch\)/);
  assert.match(resume,/streamGeneration==secondaryRetry_\.generation\(\)&&!pendingSecondaryStop_/);
  assert.match(offline,/finish\(finishAudioSetupAndRecoverMixer\(mode,true\)\)/);
- assert.ok(offline.indexOf('live.restoreNativeMixerSession(std::move(job->doc)')<offline.indexOf('safe->finishOfflineMixerRebind(failure,id,resume)'));
+ assert.ok(offline.indexOf('safe->restoreDeviceMixerSession(std::move(job->doc)')<offline.indexOf('safe->finishOfflineMixerRebind(failure,id,resume)'));
  assert.match(offline,/const bool restored=safe->finishOfflineMixerRebind\(failure,id,resume\);[\s\S]*?finish\(restored,failure\)/);
  assert.doesNotMatch(offline,/restoreSecondaryOutput\(|enableSecondaryOutput\(/);
  const retoken=engine.split('bool retokenOfflineSecondaryIntent(')[1].split('bool verifiedMainPlaybackObserved()')[0];
@@ -1081,11 +1081,11 @@ test('formerly-live format Apply stages retained isolated owners with one termin
     .split('const bool explicitDiskApply=')[0];
  assert.match(stage,/Binding::apply\(preflight,inspection.live/);
  assert.match(stage,/mixerSessionWorker_\.rackArchive\(/);
- assert.match(stage,/job->batch.stage\(job->doc,job->states,executable,rate,frames/);
+ assert.match(stage,/job->batch\.stageSession\(job->doc,job->states,executable,rate,frames/);
  assert.match(stage,/currentStamp.resumeMain=stamp.resumeMain/);
  assert.match(stage,/liveApplyCompletion\("Audio binding changed during isolated Apply",false\)/);
- assert.ok(stage.indexOf('if(!ownsBinding)')<stage.indexOf('live.restoreNativeMixerSession'));
- assert.match(stage,/live.restoreNativeMixerSession\(std::move\(job->doc\),job->states,\s*plan.replacePristineStartup,nullptr,plan.bindingMode,&factory\)/);
+ assert.ok(stage.indexOf('if(!ownsBinding)')<stage.indexOf('safe->restoreDeviceMixerSession'));
+ assert.match(stage,/safe->restoreDeviceMixerSession\(std::move\(job->doc\),job->states,\s*plan.replacePristineStartup,plan.bindingMode,&factory,allowFxHold\)/);
  assert.match(stage,/\*liveApplyDeferred=true/);
  assert.match(coordinator,/return rollbackVerified\(manager,plan,hooks\)/);
  assert.match(coordinator,/activePurpose\(\)!=Purpose::explicitApply \|\| isMappingOnly\(plan\)/);
@@ -1103,7 +1103,7 @@ test('live Apply obtains fresh retained FX receipts cooperatively before isolate
  assert.match(step,/if\(!done\)\{scheduleLiveApplyCapture\(job\);return;\}\s*if\(!ownsLiveApplyCapture\(\*job\)\)/);
  assert.match(step,/monotonicMilliseconds\(\)-job->startedMs>=8000/);
  assert.match(step,/if\(!done\)\{scheduleLiveApplyCapture\(job\);return;\}/);
- assert.match(step,/restoreSavedMixerSession\(false,job->mode,false,job->complete,\s*&deferred,&job->capture\)/);
+ assert.match(step,/restoreSavedMixerSession\(false,job->mode,false,job->complete,\s*&deferred,&job->capture,true\)/);
  assert.match(step,/if\(!deferred\)job->complete\(result,true\)/);
  const read=main.split('doc,states,[this,capturedRetained]')[1].split('if(checkpoint.source')[0];
  assert.match(read,/retainedDoc=std::move\(capturedRetained->document\)/);
@@ -1670,4 +1670,16 @@ test('MON timing uses the existing prepared publication gate without requiring m
  const view=read('web/approved-native-contract.js').split('function monitorTimingView(')[1].split('function nativePflView(')[0];
  assert.match(view,/editable:raw.physicalBusOutputObserved===true,/);
  assert.doesNotMatch(view,/operatorOutputMuted/);
+});
+
+test('P0 session recovery isolates only verified local failures and retains their original state',()=>{
+ const restore=read('src/NativeMixerSessionFxRestore.h'),field=read('engine/builtin_fx/bender/FieldQualification.h');
+ assert.ok(restore.indexOf('juce::SHA256(state.bytes).toHexString()!=insert.sha256')<restore.indexOf('std::make_unique<SavedFxStateHold>'));
+ assert.match(restore,/if\(!heldSlots\|\|\(!builtIn&&slot\.local==FxRestoreResult::Local::none\)\)/);
+ assert.match(restore,/SavedFxStateHold>\(original,wetOnly\)/);
+ assert.match(restore,/processBlock\(juce::AudioBuffer<float>& pcm,juce::MidiBuffer& midi\) override \{pcm.clear\(\);midi.clear\(\);\}/);
+ assert.match(main,/&liveApplyDeferred,true\)/);
+ assert.match(main,/allowFxHold\?&held:nullptr/);
+ assert.match(main,/false,mode,&factory,true\)/);
+ assert.match(field,/DEVICE_APPLY_FLUX_STATE_ISOLATION_PASS/);
 });
