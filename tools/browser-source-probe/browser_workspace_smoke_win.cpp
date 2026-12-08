@@ -28,7 +28,7 @@ int wmain(int argc,wchar_t** argv){
     CloseHandle(pi.hThread);
     auto finish=[&](int code){
         DWORD before=0;GetExitCodeProcess(pi.hProcess,&before);
-        const auto ready=Mail::load(m.ready),serial=Mail::load(m.frameSerial);
+        const auto ready=Mail::load(m.ready),serial=Mail::load(m.frameSerial),stage=Mail::load(m.startupStage);
         int width=0,height=0;
         if(m.tryFrame()){width=m.frameWidth;height=m.frameHeight;m.releaseFrame();}
         Mail::store(m.closing,1);
@@ -39,7 +39,7 @@ int wmain(int argc,wchar_t** argv){
         if(result){
             std::ofstream report("browser-workspace-failure.json");
             report<<"{\"smokeExit\":"<<result<<",\"brokerExitBeforeClose\":"<<before
-                <<",\"brokerExitAfterClose\":"<<exit<<",\"ready\":"<<ready
+                <<",\"brokerExitAfterClose\":"<<exit<<",\"startupStage\":"<<stage<<",\"ready\":"<<ready
                 <<",\"frameSerial\":"<<serial<<",\"width\":"<<width<<",\"height\":"<<height<<"}\n";
         }
         return result;

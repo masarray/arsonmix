@@ -104,6 +104,20 @@ inline constexpr LevelFaderColumns levelFaderColumns(int width) noexcept {
         blend(compact.faderWidth,32),blend(compact.labelX,127+centre),
         blend(compact.labelWidth,26)};
 }
+// The numeral band starts after the longest tick, not at the panel edge.
+struct ScaleLegend { int tickX,labelX,labelRight,majorTick,accentTick; };
+inline constexpr ScaleLegend meterScaleLegend(LevelFaderColumns c) noexcept {
+    const int tick=c.meterX+c.wellWidth+2, label=tick+7, nominalRight=c.meterX+c.meterWidth;
+    const int inset=std::clamp(nominalRight-label-14,2,9);
+    return {tick,label,nominalRight-inset,4,5};
+}
+inline constexpr ScaleLegend faderScaleLegend(LevelFaderColumns c,int width) noexcept {
+    const bool narrow=width-c.faderX-c.faderWidth<24;
+    const int major=narrow?3:4, accent=narrow?4:6;
+    const int tick=c.faderX+c.faderWidth+(narrow?1:2), label=tick+accent+(narrow?1:2);
+    const int inset=std::clamp(width-label-14,2,8);
+    return {tick,label,width-inset,major,accent};
+}
 // Approved mixer taper (NOT audio gain computation).
 inline constexpr std::array<float,9> faderDb{-60,-48,-36,-24,-12,-6,0,6,10};
 inline constexpr std::array<float,9> faderPct{0,15,27,39,54,65,77,92,100};

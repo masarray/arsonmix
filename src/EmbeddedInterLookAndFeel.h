@@ -7,6 +7,15 @@ namespace armix::ui {
 // One UI-thread font owner. WebView CSS and its font stack are independent.
 class EmbeddedInterLookAndFeel final : public juce::LookAndFeel_V4 {
 public:
+    // Explicit, byte-backed Inter for optical readouts and scale glyphs.
+    // This bypasses platform aliases and default typeface cache ordering.
+    static juce::Font font(float height,bool semibold=false,bool tabular=false) {
+        const auto& face=assets();
+        const auto selected=semibold&&face.semibold?face.semibold:face.regular;
+        auto options=selected?juce::FontOptions(selected).withHeight(height):juce::FontOptions(height);
+        if(tabular)options=options.withFeatureEnabled(juce::FontFeatureTag("tnum"));
+        return juce::Font(options);
+    }
     void install() noexcept { juce::LookAndFeel::setDefaultLookAndFeel(this); }
     ~EmbeddedInterLookAndFeel() override {
         if (&juce::LookAndFeel::getDefaultLookAndFeel() == this)

@@ -11,8 +11,18 @@ int main(){
     static_assert(panCapWidth == 18.f && panCapHeight == 40.f,
                   "Use the original PAN image at its unscaled dimensions");
     static_assert(panCapBodyCentreY == 13.5f &&
-                  panCapOffsetY - panCapHeight * .5f + panCapBodyCentreY == -1.f,
+                  panCapOffsetY - panCapHeight * .5f + panCapBodyCentreY == -3.f,
                   "The PAN body, not its cast-shadow canvas, is centred on the track");
+    for(int width=100;width<=240;++width){
+        const auto columns=levelFaderColumns(width);
+        const auto meter=meterScaleLegend(columns),fader=faderScaleLegend(columns,width);
+        check(meter.labelX>meter.tickX+meter.accentTick&&
+              meter.labelRight<=columns.meterX+columns.meterWidth-2&&
+              meter.labelRight-meter.labelX>=10,"meter numerals clear ticks/edge");
+        check(fader.labelX>fader.tickX+fader.accentTick&&
+              fader.labelRight<=width-2&&
+              fader.labelRight-fader.labelX>=10,"fader numerals clear pocket/ticks/edge");
+    }
     bool panLatched=false;
     check(dragPan(.08f,false,false,panLatched)==.08f&&!panLatched,"outside PAN capture radius");
     check(dragPan(.065f,false,false,panLatched)==0&&panLatched,"PAN captures centre inside 7%");
@@ -28,8 +38,8 @@ int main(){
     for(int w=555;w<=1920;++w){
         const auto slots=mixerRibbonSlots(w);
         int last=0;
-        for(std::size_t i=0;i<13;++i){
-            const auto j=w<1050&&(i==10||i==11)?21-i:i;
+        for(std::size_t i=0;i<12;++i){
+            const auto j=w<1050&&i>=10?21-i:i;
             const auto c=slots[j];
             check(c.x>=last&&c.x+c.width<=mixerRibbonContentWidth(w),"Ribbon commands fit accessible scrolling content");
             check(c.width>=28,"No compressed or missing compact hit targets");

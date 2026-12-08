@@ -39,7 +39,7 @@ public:
     CefRefPtr<CefAudioHandler> GetAudioHandler()override{return this;}
     CefRefPtr<CefDisplayHandler> GetDisplayHandler()override{return this;}
     void OnAfterCreated(CefRefPtr<CefBrowser> b)override{
-        browser_=b;Mail::store(ui_.ready,1);
+        browser_=b;Mail::store(ui_.startupStage,5);Mail::store(ui_.ready,1);
         // Do not mutate the OSR host while CEF is still inside browser creation.
         CefPostDelayedTask(TID_UI,new Tick(this),16);
     }
@@ -154,15 +154,22 @@ Tick::Tick(CefRefPtr<WorkspaceClient> c):client_(c){}
 void Tick::Execute(){client_->tick();}
 class WorkspaceApp final:public CefApp,public CefBrowserProcessHandler{
 public:
-    WorkspaceApp(Mail& ui,Pcm& audio,HANDLE parent,std::string initial):ui_(ui),audio_(audio),parent_(parent),initial_(std::move(initial)){}
+    WorkspaceApp(Mail& ui,Pcm& audio,HANDLE parent,bool fixture):ui_(ui),audio_(audio),parent_(parent),fixture_(fixture){}
     CefRefPtr<CefBrowserProcessHandler> GetBrowserProcessHandler()override{return this;}
     void OnContextInitialized()override{
+        Mail::store(ui_.startupStage,3);
+        // CEF parser helpers can depend on Chromium FeatureList. Never call
+        // them before CefInitialize, including for offline smoke fixtures.
+        constexpr char fixture[]=R"HTML(<!doctype html><style>html,body{margin:0;width:100%;height:100%;background:#223344}</style><script>let a;addEventListener('click',()=>{document.body.style.background='#008040';a=new AudioContext();a.resume().then(()=>{let o=a.createOscillator(),g=a.createGain();o.frequency.value=440;g.gain.value=.1;o.connect(g);g.connect(a.destination);o.start();o.stop(a.currentTime+5);});});</script><body></body>)HTML";
+        const auto initial=fixture_?
+            "data:text/html;base64,"+CefBase64Encode(fixture,sizeof(fixture)-1).ToString():std::string("https://www.youtube.com/");
         CefWindowInfo win;win.SetAsWindowless(nullptr);win.runtime_style=CEF_RUNTIME_STYLE_ALLOY;
         CefBrowserSettings settings;settings.windowless_frame_rate=30;
-        if(!CefBrowserHost::CreateBrowser(win,new WorkspaceClient(ui_,audio_,parent_),initial_,settings,nullptr,nullptr))CefQuitMessageLoop();
+        Mail::store(ui_.startupStage,4);
+        if(!CefBrowserHost::CreateBrowser(win,new WorkspaceClient(ui_,audio_,parent_),initial,settings,nullptr,nullptr))CefQuitMessageLoop();
     }
 private:
-    Mail& ui_;Pcm& audio_;HANDLE parent_;std::string initial_;IMPLEMENT_REFCOUNTING(WorkspaceApp);
+    Mail& ui_;Pcm& audio_;HANDLE parent_;bool fixture_;IMPLEMENT_REFCOUNTING(WorkspaceApp);
 };
 }
 CEF_BOOTSTRAP_EXPORT int RunWinMain(HINSTANCE instance,LPWSTR,int,void* sandbox,cef_version_info_t*){
@@ -173,6 +180,7 @@ CEF_BOOTSTRAP_EXPORT int RunWinMain(HINSTANCE instance,LPWSTR,int,void* sandbox,
     armix::browser::BrowserViewportMapping viewport;armix::browser::BrowserPcmMapping pcm;
     if(!viewport.open(cmd->GetSwitchValue("armix-ui-map").ToWString().c_str())||
        !pcm.open(cmd->GetSwitchValue("armix-pcm-map").ToWString().c_str()))return 3;
+    Mail::store(viewport.get()->startupStage,1);
     const auto pidText=cmd->GetSwitchValue("armix-parent-pid").ToWString();
     wchar_t* end=nullptr;const auto pid=wcstoul(pidText.c_str(),&end,10);
     if(!pid||!end||*end)return 3;
@@ -182,9 +190,7 @@ CEF_BOOTSTRAP_EXPORT int RunWinMain(HINSTANCE instance,LPWSTR,int,void* sandbox,
     if(!log.empty()){CefString(&settings.log_file)=log;settings.log_severity=LOGSEVERITY_INFO;}
     const auto profile=cmd->GetSwitchValue("armix-profile");
     if(!profile.empty()){CefString(&settings.root_cache_path)=profile;CefString(&settings.cache_path)=profile;}
-    constexpr char fixture[]=R"HTML(<!doctype html><style>html,body{margin:0;width:100%;height:100%;background:#223344}</style><script>let a;addEventListener('click',()=>{document.body.style.background='#008040';a=new AudioContext();a.resume().then(()=>{let o=a.createOscillator(),g=a.createGain();o.frequency.value=440;g.gain.value=.1;o.connect(g);g.connect(a.destination);o.start();o.stop(a.currentTime+5);});});</script><body></body>)HTML";
-    const auto initial=cmd->HasSwitch("armix-workspace-fixture")?
-        "data:text/html;base64,"+CefBase64Encode(fixture,sizeof(fixture)-1).ToString():std::string("https://www.youtube.com/");
-    if(!CefInitialize(args,settings,new WorkspaceApp(*viewport.get(),*pcm.get(),parent,initial),sandbox)){CloseHandle(parent);return 5;}
+    Mail::store(viewport.get()->startupStage,2);
+    if(!CefInitialize(args,settings,new WorkspaceApp(*viewport.get(),*pcm.get(),parent,cmd->HasSwitch("armix-workspace-fixture")),sandbox)){CloseHandle(parent);return 5;}
     CefRunMessageLoop();CefShutdown();CloseHandle(parent);return 0;
 }

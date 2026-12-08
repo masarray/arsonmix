@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "MixerHardwareArtwork.h"
+#include "../EmbeddedInterLookAndFeel.h"
 #include "MixerLayoutModel.h"
 #include <array>
 #include <functional>
@@ -103,13 +104,30 @@ public:
         if(b.getHeight()<=0||getWidth()<100||getHeight()<130)return;
         const float shown=displayedDb();
         const float y=b.getY()+b.getHeight()*(1-faderPercent(shown,state.edge!=0)/100);
-        g.setColour(state.accent.withAlpha(0.47f));
-        g.fillRect(juce::Rectangle<float>(b.getCentreX()-1.5f,y,3,b.getBottom()-y));
-        g.setOpacity(1.0f);
-        art.drawImage(g,art.cap(state.main),{b.getCentreX()-13.5f,y-27,27,54});
-        g.setColour((state.available||state.authorized)?(state.main?juce::Colour(0xffddc1a1):juce::Colour(0xff79d3e3)):juce::Colour(0xff7c8589));
-        g.setFont(juce::FontOptions(15.f));
-        g.drawText((state.available||state.readable)?juce::String(shown,1)+" dB":"-- dB",5,6,getWidth()-35,31,juce::Justification::centred);
+        // Meter-only and readout-only invalidations do not build gradients.
+        if(g.clipRegionIntersects(b.expanded(3.f,27.f).getSmallestIntegerContainer())){
+            drawFaderSlotLight(g,b,y);
+            juce::Graphics::ScopedSaveState wellClip(g);
+            // The moving shadow belongs to the recess, not the dB ruler.
+            g.reduceClipRegion(b.expanded(3.f,27.f).getSmallestIntegerContainer());
+            art.drawFaderCap(g,{b.getCentreX(),y},state.main);
+        }
+        const juce::Rectangle<int> readout(5,6,getWidth()-35,31);
+        if(g.clipRegionIntersects(readout)){
+            const bool readable=state.available||state.authorized||state.readable;
+            const auto colour=juce::Colour(!readable?0xff7c8589:state.main?0xffddc1a1:0xff98e6f5);
+            const auto text=readable?juce::String(shown,1)+" dB":"-- dB";
+            const auto just=juce::Justification::centred;
+            g.setFont(readoutFont());
+            if(readable){
+                // Narrow optical bloom for an LCD only. Keep glyph centres
+                // crisp; the static rulers deliberately have no halo.
+                g.setColour(colour.withAlpha(.13f));
+                g.drawText(text,readout.translated(-1,0),just);
+                g.drawText(text,readout.translated(1,0),just);
+            }
+            g.setColour(colour);g.drawText(text,readout,just);
+        }
         drawClipLamps(g);
         drawMeter(g,0);
         if(state.stereo)drawMeter(g,1);
@@ -224,7 +242,7 @@ private:
     void timerCallback()override{finishPreview();repaintFace();}
     void invalidateDeck(){deck={};meterRamp={};meterGrille={};}
     juce::Rectangle<int> faderDirty() const {
-        const int x=levelFaderColumns(getWidth()).faderX-5;
+        const int x=std::max(0,levelFaderColumns(getWidth()).faderX-12);
         return {x,0,std::max(0,getWidth()-x),getHeight()};
     }
     juce::Rectangle<int> meterDirty() const {
@@ -245,6 +263,26 @@ private:
             if(callback)callback({state.channel,state.edge,draft,final});
         }
     }
+    static void drawFaderSlotWalls(juce::Graphics& g,juce::Rectangle<float> slot) {
+        g.setColour(juce::Colour(0x3a80939d));g.fillRect(slot.withWidth(1.f));
+        g.setColour(juce::Colour(0xff020508));g.fillRect(slot.withLeft(slot.getRight()-1.f));
+    }
+    void drawFaderSlotLight(juce::Graphics& g,juce::Rectangle<float> travel,float capY)const{
+        // Approved WebView fader-box::after: one machined slot, dark above
+        // the cap, channel tint below, and a smooth roll-off at the foot.
+        const auto slot=travel.withSizeKeepingCentre(5.f,travel.getHeight()).withTop(capY);
+        if(slot.getHeight()<=1.f)return;
+        const float knee=travel.getY()+.85f*travel.getHeight();
+        const auto foot=juce::Colour(0xff0a222e);
+        const auto low=juce::Colour(0xff174354);
+        const auto light=state.accent.interpolatedWith(juce::Colour(0xff164959),.44f);
+        const auto start=capY<knee?light:low.interpolatedWith(foot,
+            juce::jlimit(0.f,1.f,(capY-knee)/(travel.getBottom()-knee)));
+        juce::ColourGradient gradient(start,slot.getTopLeft(),foot,slot.getBottomLeft(),false);
+        if(knee>capY)gradient.addColour((knee-capY)/slot.getHeight(),low);
+        g.setGradientFill(gradient);g.fillRect(slot);
+        drawFaderSlotWalls(g,slot);
+    }
     void buildDeck() {
         const int w=getWidth(),h=getHeight();
         // Bounded one image per *visible* panel. A very large unqualified host size
@@ -256,25 +294,42 @@ private:
         const auto b=travel();
         auto pocket=b.expanded(0,27);
         art.drawFaderPocket(g,pocket);
-        g.setColour(juce::Colour(0xff080e12));g.fillRect(b.withSizeKeepingCentre(5,b.getHeight()));
+        const auto slot=b.withSizeKeepingCentre(5,b.getHeight());
+        g.setColour(juce::Colour(0xff030a10));g.fillRect(slot);
+        drawFaderSlotWalls(g,slot);
         g.setColour(juce::Colour(0xff090c0e));g.fillRoundedRectangle(juce::Rectangle<float>(3,6,float(w-6),31),2);
         buildMeterArtwork(g);
         const auto columns=levelFaderColumns(w);
-        g.setFont(juce::FontOptions(columns.labelWidth>=16?9.0f:8.0f));
+        const auto scale=faderScaleLegend(columns,w);
         for(float db:faderDb){
             if(state.edge&&db==10)continue;
             const float y=b.getY()+b.getHeight()*(1-faderPercent(db,state.edge!=0)/100);
-            g.setColour(juce::Colour(0xffa6c0cc));
-            const int rowY=int(std::round(y));
-            const bool compact=columns.labelX-b.getRight()<8;
-            const bool frame06=w>=171;
-            const float tickLeft=frame06?float(columns.labelX):b.getRight()+(compact?1.f:5.f);
-            const float tickRight=frame06?tickLeft+(db==0?8.f:5.f):
-                std::min(b.getRight()+(db==0?14.f:10.f),float(compact?columns.labelX-1:w-1));
-            g.drawHorizontalLine(rowY,tickLeft,tickRight);
-            if(db!=-6&&(db!=6||state.edge))g.drawText((db>0?juce::String("+"):juce::String())+juce::String(int(db)),
-                columns.labelX,rowY-6,columns.labelWidth,12,juce::Justification::centredRight);
+            const auto rowY=juce::roundToInt(y);
+            const bool major=db!=-6&&(db!=6||state.edge),unity=db==0;
+            g.setColour(juce::Colour(unity?0xffa6c0cc:major?0xffa6c0cc:0xff7494a3));
+            g.fillRect(scale.tickX,rowY,unity?scale.accentTick:major?scale.majorTick:2,1);
+            if(major){
+                g.setFont(scaleFont());
+                g.setColour(juce::Colour(unity?0xfff0fbff:0xffd3e2e9));
+                const auto text=(db>0?juce::String("+"):juce::String())+juce::String(int(db));
+                drawScaleLabel(g,text,scale,rowY);
+            }
         }
+    }
+    static const juce::Font& readoutFont(){
+        static const auto font=armix::ui::EmbeddedInterLookAndFeel::font(16.5f,false,true);
+        return font;
+    }
+    static const juce::Font& scaleFont(){
+        // Semibold keeps 8–10px numbers legible with JUCE's grayscale
+        // antialiasing, without copying ClearType's coloured fringes.
+        static const auto font=armix::ui::EmbeddedInterLookAndFeel::font(10.f,true,true);
+        return font;
+    }
+    static void drawScaleLabel(juce::Graphics& g,const juce::String& text,ScaleLegend scale,int row){
+        if(scale.labelRight<=scale.labelX)return;
+        g.drawFittedText(text,scale.labelX,row-5,scale.labelRight-scale.labelX,11,
+                        juce::Justification::centredRight,1,.6f);
     }
     // A fill whose bottom edge touches a one-pixel tick would end on
     // the prior raster row. Lower the full stack while keeping the ruler fixed.
@@ -341,17 +396,17 @@ private:
         grille.setColour(juce::Colour(0xff02070b));
         for(int y=height-meterPitch;y+meterPitch-meterCell>0;y-=meterPitch)
             grille.fillRect(0,y,meterWidth,meterPitch-meterCell);
-        g.setFont(juce::FontOptions(8.5f));
-        const int scaleX=columns.meterX+columns.wellWidth+2;
+        const auto scale=meterScaleLegend(columns);
+        const int scaleX=scale.tickX;
         for(int db:{0,-6,-12,-18,-24,-36,-48,-60}){
             const int y=int(std::round((bottom-opticalShift)-(1.0f+float(db)/60)*height));
             const bool major=db%12==0;
             g.setColour(juce::Colour(db==0?0xffcdebf3:major?0xffa5c0cc:0xff72929f));
-            g.fillRect(scaleX,y,db==0?5:major?4:2,1);
+            g.fillRect(scaleX,y,db==0?scale.accentTick:major?scale.majorTick:2,1);
             if(major){
-                g.setColour(juce::Colour(db==0?0xfff0fbff:0xffbdd0d9));
-                const int labelLeft=scaleX+(columns.meterWidth>=60?7:5);
-                g.drawText(juce::String(db),labelLeft,y-5,columns.meterX+columns.meterWidth-labelLeft-2,11,juce::Justification::centredRight);
+                g.setColour(juce::Colour(db==0?0xfff0fbff:0xffc8dce4));
+                g.setFont(scaleFont());
+                drawScaleLabel(g,juce::String(db),scale,y);
             }
         }
     }

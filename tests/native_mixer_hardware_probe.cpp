@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "MixerHardwareArtwork.h"
+#include "../src/EmbeddedInterLookAndFeel.h"
 #include "NativePanelLook.h"
 #include "MixerRibbonGeometry.h"
 #include <iostream>
@@ -13,10 +14,14 @@ int runFaderPanelProbe(int argc,char** argv);
 int runWirePanelProbe(int argc,char** argv);
 int runBankProbe(int argc,char** argv);
 int main(int argc,char** argv) {
+    juce::ScopedJuceInitialiser_GUI gui;
+    armix::ui::EmbeddedInterLookAndFeel typography;
+    typography.install();
+    require(armix::ui::EmbeddedInterLookAndFeel::font(10.f).getTypefacePtr()->getName().containsIgnoreCase("Inter"),
+            "native raster fixture uses packaged Inter, not the host system face");
     if(argc>2&&juce::String::fromUTF8(argv[1])=="--fader")return runFaderPanelProbe(argc-1,argv+1);
     if(argc>2&&juce::String::fromUTF8(argv[1])=="--wire")return runWirePanelProbe(argc-1,argv+1);
     if(argc>2&&juce::String::fromUTF8(argv[1])=="--bank")return runBankProbe(argc-1,argv+1);
-    juce::ScopedJuceInitialiser_GUI gui;
     try {
         HardwareArtwork assets;
         const auto keys=juce::ImageFileFormat::loadFrom(NativeMixerArtworkBinary::keys_png,NativeMixerArtworkBinary::keys_pngSize);
@@ -65,8 +70,8 @@ int main(int argc,char** argv) {
         require(assets.panCap().getWidth()==panCapWidth&&assets.panCap().getHeight()==panCapHeight,
                 "PAN cap preserves original 1:1 source pixel dimensions");
         const auto opticalBodyY=panCapOffsetY-panCapHeight*.5f+panCapBodyCentreY;
-        require(std::abs(opticalBodyY-(-1.f))<.001f,
-                "PAN optical body centre is 1 px above the track, excluding cast shadow");
+        require(std::abs(opticalBodyY-(-3.f))<.001f,
+                "PAN optical body centre is 3 px above the track, excluding cast shadow");
         HardwareArtwork::drawImage(g,assets.panCap(),{100,132,panCapWidth,panCapHeight});
         HardwareArtwork::drawImage(g,assets.cap(false),{142,132,27,54});
         HardwareArtwork::drawImage(g,assets.cap(true),{190,132,27,54});

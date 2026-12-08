@@ -7,11 +7,11 @@ namespace armix::browser {
 // Message-thread-only viewport transport. Separate from the realtime PCM
 // mailbox. Fixed-size shared ABI, no pointers, no cross-process window parent.
 struct BrowserViewportMailbox final {
-    static constexpr LONG64 signature=0x41524d4958565054LL;
+    static constexpr LONG64 signature=0x41524d4958565055LL;
     static constexpr int maxWidth=4096,maxHeight=2160,capacity=128,textSize=2048;
     enum class Op:std::uint32_t {navigate,back,forward,reload,mouseMove,mouseDown,mouseUp,mouseLeave,wheel,key,focus,zoom};
     struct Event {Op op{};int a{},b{},c{},d{},modifiers{};char text[textSize]{};};
-    alignas(64) volatile LONG64 magic{},geometry{},visible{},closing{},ready{},frameSerial{},read{},write{};
+    alignas(64) volatile LONG64 magic{},geometry{},visible{},closing{},ready{},frameSerial{},read{},write{},startupStage{};
     alignas(64) volatile LONG frameBusy{};
     int frameWidth{},frameHeight{};
     char url[textSize]{};
@@ -25,7 +25,8 @@ struct BrowserViewportMailbox final {
         w=std::clamp(w,1,maxWidth);h=std::clamp(h,1,maxHeight);
         scale1000=std::clamp(scale1000,500,3000);
         scale1000=std::min({scale1000,maxWidth*1000/w,maxHeight*1000/h});
-        store(geometry,(LONG64(scale1000)<<32)|(LONG64(h)<<16)|w);
+        const auto next=(LONG64(scale1000)<<32)|(LONG64(h)<<16)|w;
+        if(load(geometry)!=next)store(geometry,next);
     }
     bool push(const Event& e)noexcept{
         const auto w=load(write),r=load(read);

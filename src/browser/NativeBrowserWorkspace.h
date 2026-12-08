@@ -75,7 +75,11 @@ public:
     }
     void resize(int w,int h,float scale,bool show)noexcept{
 #if defined(_WIN32)
-        if(auto* m=ui_.get()){m->resize(w,h,int(std::lround(scale*1000.f)));Mail::store(m->visible,show?1:0);}
+        if(auto* m=ui_.get()){
+            m->resize(w,h,int(std::lround(scale*1000.f)));
+            const LONG64 visible=show?1:0;
+            if(Mail::load(m->visible)!=visible)Mail::store(m->visible,visible);
+        }
 #else
         juce::ignoreUnused(w,h,scale,show);
 #endif
@@ -222,7 +226,12 @@ public:
         address.setColour(juce::TextEditor::focusedOutlineColourId,juce::Colour(0xff637c85));
         address.setTitle("Browser address or search");address.setText("https://www.youtube.com/",false);
         address.onReturnKey=[this]{navigate(address.getText());};
-        viewport.onAddress=[this](const auto& url){if(url.isNotEmpty()){currentUrl=url;if(!address.hasKeyboardFocus(false))address.setText(url,false);}};
+        viewport.onAddress=[this](const auto& url){
+            if(url.isNotEmpty()&&currentUrl!=url){
+                currentUrl=url;
+                if(!address.hasKeyboardFocus(false)&&address.getText()!=url)address.setText(url,false);
+            }
+        };
         viewport.onAddressFocus=[this]{address.grabKeyboardFocus();address.selectAll();};
         viewport.onStatus=[this]{updateStatus();};
         back.onClick=[this]{send(Action::back);};forward.onClick=[this]{send(Action::forward);};
@@ -379,7 +388,9 @@ public:
             model.restoreRatio(int(p.getProperty("ratio",BrowserLayout::defaultRatio)));
             model.placement=p.getProperty("floating",false)==juce::var(true)?armix::browser::Placement::floating:armix::browser::Placement::docked;
             normalBounds_=juce::Rectangle<int>::fromString(p.getProperty("bounds","").toString());
-            if(auto* list=p.getProperty("bookmarks",{}).getArray())for(const auto& v:*list)if(panel_.bookmarks.size()<64)panel_.bookmarks.addIfNotAlreadyThere(v.toString());
+            const auto savedBookmarks=p.getProperty("bookmarks",{});
+            if(const auto* list=savedBookmarks.getArray())for(const auto& v:*list)
+                if(panel_.bookmarks.size()<64)panel_.bookmarks.addIfNotAlreadyThere(v.toString());
         }
     }
     ~NativeBrowserWorkspace(){if(window_){window_->onSave={};window_->onClose={};window_->clearContentComponent();window_.reset();}}
@@ -391,7 +402,7 @@ public:
     armix::browser::WorkspaceGeometry geometry(juce::Rectangle<int> body)const noexcept{return model.geometry(body.getWidth(),body.getHeight());}
     void place(juce::Rectangle<int> body,const armix::browser::WorkspaceGeometry& g){
         body_=body;
-        if(!model.visible){panel_.setVisible(false);panel_.syncPresentation();divider_.setVisible(false);if(window_)window_->setVisible(false);floating_=false;return;}
+        if(!model.visible){preview_.setVisible(false);panel_.setVisible(false);panel_.syncPresentation();divider_.setVisible(false);if(window_)window_->setVisible(false);floating_=false;return;}
         if(g.floating){
             divider_.setVisible(false);
             if(!window_){

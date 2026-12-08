@@ -169,7 +169,9 @@ test('saved ASIO startup failure keeps the host callback registered for manual A
   assert.match(setup,/emitEventIfBrowserIsVisible\("arMixOpenAudioIO"/);
   assert.match(host,/else if \(action == "audioDeviceApply"\)\s*\{\s*applyCustomAudioDevice\(args\);/);
   assert.match(host,/\[this\] \{engine_\.beginManualAudioSetup\(\);\}/);
-  assert.match(host,/finishAudioSetupAndRecoverMixer\(mode\)/);
+  const apply=host.slice(host.indexOf('void applyCustomAudioDevice('),host.indexOf('// A Windows native Explorer picker'));
+  assert.match(apply,/finishAudioSetupAndRecoverMixer\(mode,false,\s*stageLive\?DeferredLiveApply\(finishLiveApply\):DeferredLiveApply\{\},\s*&liveApplyDeferred,true\)/);
+  assert.match(apply,/finishAudioSetupAndRecoverMixer\(mode,false,\{\},nullptr,false\)/);
 });
 
 test('P0 ASIO live direct route fence blocks hotplug substitution before DSP',()=>{

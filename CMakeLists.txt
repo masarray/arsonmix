@@ -342,12 +342,8 @@ target_compile_definitions(ARMixArVerbCore PRIVATE ARVERB_BUILD_VERSION="1.0.1")
 # static Inter-Regular.ttf subset (Bluesky Social source, documented below). Generated as a UNIQUE JUCE resource namespace:
 # native application never relies on users installing a Windows font, and
 # neither test nor installer fetches a font at build or runtime.
-juce_add_binary_data(ARMixReverbInterFont
-    NAMESPACE ARMixReverbInter
-    HEADER_NAME ARMixReverbInterBinary.h
-    SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/reverb/Inter-Regular.ttf"
-            "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/flagship-v2/Inter-SemiBold.otf"
-            "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/flagship-v2/Inter-Italic.otf")
+include(cmake/EmbeddedInter.cmake)
+armix_embed_inter("${CMAKE_CURRENT_SOURCE_DIR}")
 
 # Standalone, explicit-only p50/p95/p99 CPU profile across ASIO-like blocks.
 # Synthetic/offline results are informational, NEVER a device FAT gate.
