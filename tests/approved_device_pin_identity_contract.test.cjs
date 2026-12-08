@@ -913,3 +913,24 @@ test("confirmed driver stall preserves display but rejects Apply and stale hardw
  assert.equal(vm.setupReadback(verifying,f.readback).phase,"ACCEPTED");
  assert.equal(vm.setupPresentation(f.inventory,f.draft).canApply,true);
 });
+
+
+test("P0 recovery inventory preserves an available unsubmitted endpoint without carrying pins",()=>{
+  const f=fixture();
+  const stale={...f.inventory,active:{...f.active,driverReadbackStale:true}};
+  const draft=vm.setupEditDraft(vm.setupDraft(stale),stale,{field:"playback",value:"Other ASIO"});
+  const fresh={...f.inventory,active:{...f.active,deviceGeneration:41}};
+  assert.deepEqual(vm.setupRecoveryInventoryDraft(stale,draft,fresh),{
+    backend:"ASIO",capture:"Other ASIO",playback:"Other ASIO",
+    inputPins:null,outputPins:null,rate:0,buffer:0});
+  assert.deepEqual(vm.setupRecoveryInventoryDraft(stale,{...draft,inputPins:[2],outputPins:[2,3],rate:96000,buffer:128},fresh),{
+    backend:"ASIO",capture:"Other ASIO",playback:"Other ASIO",inputPins:null,outputPins:null,rate:0,buffer:0});
+  const missing={...fresh,types:[{...fresh.types[0],inputs:["Studio ASIO"],outputs:["Studio ASIO"]}]};
+  assert.deepEqual(vm.setupRecoveryInventoryDraft(stale,draft,missing),vm.setupDraft(missing));
+  assert.deepEqual(vm.setupRecoveryInventoryDraft(stale,vm.setupDraft(stale),fresh),vm.setupDraft(fresh));
+  const installed={...fresh,active:{...fresh.active,captureDevice:"Other ASIO",playbackDevice:"Other ASIO"}};
+  assert.deepEqual(vm.setupRecoveryInventoryDraft(stale,draft,installed),vm.setupDraft(installed));
+  const bridge=readFileSync("web/approved-native-bridge.js","utf8");
+  assert.match(bridge,/const nextDraft=audioInventoryAwaiting&&devicePanel&&!devicePanel.hidden\?\s*deviceVM\.setupRecoveryInventoryDraft\(deviceInventory,deviceChoice,inventory\):null;/);
+  assert.match(bridge,/audioInventoryAwaiting=false;\s*deviceChoice=nextDraft;/);
+});
