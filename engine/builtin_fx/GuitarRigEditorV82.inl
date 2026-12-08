@@ -27,6 +27,7 @@
         ampRocker_.setBounds(scaled82({1158,429,82,62}));
         for(auto& b:rigButtons_)if(overview)b.toFront(false);
         for(auto& b:power_)b.toFront(false);
+        for(unsigned i=0;i<2;++i)auditionButtons_[i].setBounds(scaled82({1010.f+155.f*i,548,145,28}));
         status_.setBounds(scaled82({1355,753,258,25}));status_.setFont(juce::Font(juce::FontOptions(12.f*getWidth()/forge82::canvasW)));
         status_.setJustificationType(juce::Justification::centredRight);
         presetMenu_.setBounds(getLocalBounds());libraryMenu_.setBounds(getLocalBounds());
@@ -67,8 +68,8 @@
             label(name,{603,26,284,48},20,ink);hardwareIcon(g,{900,42,14,14},0);
             label(selectedPreset_>0?"FACTORY TONE":"USER TONE",{951,24,90,19},10,muted);
             label(selectedPreset_>0?juce::String(selectedPreset_).paddedLeft('0',2)+" / 04":juce::String("CUSTOM"),{951,45,90,19},13,gold);
-            for(unsigned i=0;i<2;++i){const bool on=i==selectedBank_;image(g,on?precision_.keyOn:precision_.keyOff,bank(i));label(i==0?"A":"B",bank(i),25,on?gold:ink);}
-            label("A/B",{1110,30,56,34},13,muted);
+            for(unsigned i=0;i<2;++i){const bool on=i==displayBank();image(g,on?precision_.keyOn:precision_.keyOff,bank(i));label(i==0?"A":"B",bank(i),25,on?gold:ink);}
+            label(processor_.auditionActive()?"TRY":"A/B",{1110,30,56,34},13,muted);
             const bool on=hostOverlay_==HostOverlay::none;image(g,on?precision_.rigOn:precision_.rigOff,{1302,23,166,48});
             hardwareIcon(g,{1324,37,20,20},4);label(on?"RIG ON":hostOverlay_==HostOverlay::slot?"BYPASS":hostOverlay_==HostOverlay::global?"GLOBAL OFF":hostOverlay_==HostOverlay::rack?"RACK OFF":"UNAVAILABLE",{1345,23,113,48},18,on?gold:muted);
             image(g,precision_.fit,{1554,25,43,44});hardwareIcon(g,{1565.5f,37,20,20},2);
@@ -116,6 +117,10 @@
         }
         if(g.clipRegionIntersects(juce::Rectangle<int>{34,547,1604,171})){
             panel(g,{34,547,1604,171});label("SIGNAL PATH",{52,552,185,20},12,gold,left);label("SERIAL  /  4 MODULES",{1390,552,227,20},12,muted,right);
+            const bool audition=processor_.auditionActive();
+            const bool busy=(auditionPaintState_&4u)!=0;
+            label(audition?(busy?"AUDITION / AWAITING DSP ACK":processor_.auditionOriginal()?"AUDITION / A / ORIGINAL":"AUDITION / B / CANDIDATE"):"COMPARE TONES / STORED A/B",{310,550,550,26},12,audition?gold:muted,left);
+            for(unsigned i=0;i<2;++i){const Rect b{1010.f+155.f*i,548,145,28};const bool enabled=auditionButtons_[i].isEnabled();image(g,i==0&&enabled?precision_.navOn:precision_.navOff,b,enabled?1.f:.42f);label(auditionButtons_[i].getButtonText(),b,12,enabled?(i==0?gold:ink):muted);}
             const bool wet=hostOverlay_==HostOverlay::none;g.setColour(wet?juce::Colour(0xffb58b52):juce::Colour(0xff626b6c));g.fillRect(100.f,625.f,1472.f,2.f);
             forge65::signalEndpoint(g,{100,625,70,2},linkIn_,true);forge65::signalEndpoint(g,{1502,625,70,2},linkOut_,false);
             label("IN",{50,608,55,32},15,ink);label("OUT",{1570,608,50,32},15,ink);

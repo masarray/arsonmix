@@ -91,6 +91,17 @@ struct Forge65RuntimeProbe {
   auto bankA=p.acceptedProgram();click(ui.bankButtons_[1]);settle();click(ui.library_[1]);settle();click(ui.bankButtons_[0]);settle();
   require(armix::guitarfx::sameTone(bankA,p.acceptedProgram()),"A/B retained independent tone");
   click(ui.studio_);save("06-return-studio.png");
+  const auto savedB=p.acceptedBankProgram(1);juce::MemoryBlock savedBefore;p.getStateInformation(savedBefore);
+  click(ui.auditionButtons_[0]);require(p.auditionActive(),"begin isolated audition");
+  click(ui.library_[3]);settle();const auto candidate=p.acceptedProgram();
+  require(armix::guitarfx::sameTone(candidate,armix::guitarfx::factoryTone(3))&&armix::guitarfx::sameTone(bankA,p.acceptedBankProgram(0)),"live preview does not overwrite bank");
+  juce::MemoryBlock during;p.getStateInformation(during);require(during==savedBefore,"preview never persists in session");
+  click(ui.bankButtons_[0]);settle();require(p.auditionOriginal()&&armix::guitarfx::sameTone(bankA,p.acceptedProgram()),"audition original PCM ACK");
+  click(ui.bankButtons_[1]);settle();require(!p.auditionOriginal()&&armix::guitarfx::sameTone(candidate,p.acceptedProgram()),"audition candidate PCM ACK");save("10-audition.png");
+  click(ui.auditionButtons_[1]);settle();require(!p.auditionActive()&&armix::guitarfx::sameTone(bankA,p.acceptedProgram()),"Cancel restores original");
+  click(ui.auditionButtons_[0]);click(ui.library_[3]);settle();click(ui.auditionButtons_[0]);settle();
+  require(!p.auditionActive()&&p.auditionCanUndo()&&armix::guitarfx::sameTone(candidate,p.acceptedBankProgram(0)),"Keep commits acknowledged candidate");
+  click(ui.auditionButtons_[1]);settle();require(!p.auditionCanUndo()&&armix::guitarfx::sameTone(bankA,p.acceptedProgram())&&armix::guitarfx::sameTone(savedB,p.acceptedBankProgram(1)),"Undo and untouched other bank");
   require(ui.close_.getWidth()==44&&ui.close_.getHeight()==44,"V8.2 close hit geometry with canonical glyph");
   bool closed=false;ui.bindHostWindow([&]{closed=true;},{});ui.setWindowScale(1.f);click(ui.close_);require(closed,"host close callback");
   // Offline timeout and quantized unchanged state are tested without sleeping.

@@ -207,8 +207,10 @@ public:
         selectedBank_=processor_.activeBank();
         bankDrafts_[0]=processor_.acceptedBankProgram(0);
         bankDrafts_[1]=processor_.acceptedBankProgram(1);
-        draft_=bankDrafts_[selectedBank_];
+        draft_=processor_.acceptedProgram();
         accepted_=draft_;
+        lastAuditionResetSerial_=processor_.auditionResetSerial();
+        wasAudition_=processor_.auditionActive();
         lastMidiRevision_=processor_.midiProgramRevision();
         // Decode the old skin only when the approved production art is unavailable.
         if(!usesHardwareChrome())loadArt();
@@ -318,7 +320,10 @@ public:
                 scale_.setTitle("Change window size");scale_.setTooltip("Cycle full fit / 85% / 70%");scale_.setLookAndFeel(&hitLook_);
                 scale_.onClick=[this]{resizeWindow();};addAndMakeVisible(scale_);
                 addChildComponent(presetMenu_);
-                if(usesPrecisionChrome())addChildComponent(libraryMenu_);
+                if(usesPrecisionChrome()){
+                    for(unsigned i=0;i<2;++i){auto& b=auditionButtons_[i];b.setLookAndFeel(&hitLook_);b.setClickingTogglesState(false);b.onClick=[this,i]{performAuditionAction(i);};addAndMakeVisible(b);}
+                    addChildComponent(libraryMenu_);
+                }
             }
             stomp_.setLookAndFeel(&forgeStompLook_);
             stomp_.setTitle("Silent Gate bypass");
@@ -385,14 +390,16 @@ public:
         // movement made between 15 Hz UI ticks. Ownership remains in the
         // processor after the window disappears; callback ACK can still be
         // reduced by .smix save/reopen, without any hidden editor timer.
-        if(dirty_ && processor_.isReady()){
+        const bool audition=processor_.auditionActive();
+        if(audition)processor_.cancelAuditionOnClose();
+        if(!audition && dirty_ && processor_.isReady()){
             const auto id=processor_.nextRequestId();
             if(id && processor_.queueProgram(draft_,id,selectedBank_))
                 dirty_=false;
         }
         // If the performer selected B while A was applying, retain B as a
         // separate ordered intent when the editor closes mid-transition.
-        if(requestedBank_>=0 && processor_.isReady()){
+        if(!audition && requestedBank_>=0 && processor_.isReady()){
             const auto target=static_cast<std::uint8_t>(requestedBank_);
             const auto id=processor_.nextRequestId();
             if(id) (void)processor_.queueProgram(bankDrafts_[target],id,target);
@@ -402,6 +409,7 @@ public:
         for(auto& b:power_)b.setLookAndFeel(nullptr);
         for(auto& b:library_)b.setLookAndFeel(nullptr);
         for(auto& b:bankButtons_)b.setLookAndFeel(nullptr);
+        for(auto& b:auditionButtons_)b.setLookAndFeel(nullptr);
         stomp_.setLookAndFeel(nullptr);
         driveStomp_.setLookAndFeel(nullptr);ampRocker_.setLookAndFeel(nullptr);driveSlider_.setLookAndFeel(nullptr);
         studio_.setLookAndFeel(nullptr);for(auto& b:rigButtons_)b.setLookAndFeel(nullptr);
@@ -691,10 +699,14 @@ private:
     void timerCallback() override {
         processor_.serviceCompletions();
         const auto receipt=processor_.lastCompletion();
+        if(lastAuditionResetSerial_!=processor_.auditionResetSerial()){
+            lastAuditionResetSerial_=processor_.auditionResetSerial();waitingId_=0;dirty_=false;requestedBank_=-1;syncAudibleTone();
+        }
         if(waitingId_ && receipt.requestId==waitingId_){
             if(receipt.applied){
                 const auto previous=accepted_;
                 accepted_=receipt.program;
+                if(!dirty_){bankDrafts_[0]=processor_.acceptedBankProgram(0);bankDrafts_[1]=processor_.acceptedBankProgram(1);}
                 if(usesHardwareChrome()){
                     refreshForgeStates();
                     if(usesPrecisionChrome()){for(unsigned i=0;i<4;++i)if(previous.blocks[i].enabled!=accepted_.blocks[i].enabled){repaint(scaled82({38,181,1596,350}));repaint(scaled82(forge82::chain(i)));}}else for(unsigned i=0;i<4;++i)if(previous.blocks[i].enabled!=accepted_.blocks[i].enabled){
@@ -703,17 +715,21 @@ private:
                         if(i<2&&focus_<2)repaint(scaled(forge65::stomp(i,forge65::hero(i)).expanded(2.f)));
                     }
                 }
-            }else{
-                dirty_=true; // retain unsent draft after failed/cancelled command
-            }
+            }else if(receipt.kind==GuitarRigProcessor::AuditionEdit::normal||receipt.kind==GuitarRigProcessor::AuditionEdit::preview){
+                dirty_=true; // retain unsent ordinary draft after failed/cancelled command
+            }else if(!dirty_){syncAudibleTone();}
             waitingId_=0;
+        }
+        if(wasAudition_!=processor_.auditionActive()){
+            wasAudition_=processor_.auditionActive();
+            if(!dirty_&&!waitingId_)syncAudibleTone();
         }
         const auto midiRevision=processor_.midiProgramRevision();
         if(midiRevision!=lastMidiRevision_&&!dirty_&&!waitingId_&&requestedBank_<0&&!processor_.midiPending()){
             lastMidiRevision_=midiRevision;
             selectedBank_=processor_.activeBank();
             bankDrafts_[0]=processor_.acceptedBankProgram(0);bankDrafts_[1]=processor_.acceptedBankProgram(1);
-            accepted_=draft_=bankDrafts_[selectedBank_];
+            accepted_=draft_=processor_.acceptedProgram();
             selectedPreset_=armix::guitarfx::identifyFactoryTone(draft_);
             preset_.setSelectedId(selectedPreset_?selectedPreset_:5,juce::dontSendNotification);
             refreshWidgets();repaint();
@@ -744,6 +760,7 @@ private:
         else message=observedLive()?"DSP ACCEPTED":"DSP OFFLINE";
         if(requestedBank_>=0)message="A/B SWITCH QUEUED";
         if(status_.getText()!=message)status_.setText(message,juce::dontSendNotification);
+        refreshAuditionControls();
         synchronizeHostPower();
         if(!usesHardwareChrome()){repaint();return;}
         const bool live=observedLive();
@@ -836,7 +853,7 @@ private:
         refreshing_=true;
         if(shell_.ready())presetHit_.setButtonText(preset_.getText());
         for(std::size_t i=0;i<2;++i)
-            bankButtons_[i].setToggleState(i==selectedBank_,
+            bankButtons_[i].setToggleState(i==displayBank(),
                                          juce::dontSendNotification);
         for(std::size_t i=0;i<4;++i){
             library_[i].setToggleState(selectedPreset_==static_cast<int>(i)+1,
@@ -860,7 +877,7 @@ private:
         refreshing_=false;
     }
     void markCustom() {
-        bankDrafts_[selectedBank_]=draft_;
+        if(!processor_.auditionActive())bankDrafts_[selectedBank_]=draft_;
         selectedPreset_=0;
         preset_.setSelectedId(5,juce::dontSendNotification);
         if(shell_.ready()){presetHit_.setButtonText(preset_.getText());if(usesPrecisionChrome()){repaint(scaled82({588,6,455,70}));repaint(scaled82({34,731,1604,58}));}else{repaint(scaled({366,21,330,43}));repaint(scaled({966,516,322,238}));}}
@@ -870,7 +887,7 @@ private:
     // If the current bank is still pending, defer instead of discarding it.
     void requestBank(std::uint8_t target) {
         if(target>1)return;
-        if(target==selectedBank_){requestedBank_=-1;return;}
+        if(target==displayBank()&&!dirty_&&!waitingId_){requestedBank_=-1;return;}
         if(dirty_||waitingId_) {
             requestedBank_=static_cast<int>(target);
             return;
@@ -878,6 +895,10 @@ private:
         activateBank(target);
     }
     void activateBank(std::uint8_t target) {
+        if(processor_.auditionActive()){
+            if(!submitAudition(target==0?GuitarRigProcessor::AuditionEdit::compareOriginal:GuitarRigProcessor::AuditionEdit::compareCandidate))requestedBank_=target;
+            return;
+        }
         selectedBank_=target;
         draft_=bankDrafts_[target];
         selectedPreset_=armix::guitarfx::identifyFactoryTone(draft_);
@@ -891,11 +912,54 @@ private:
         if(id<1||id>4)return;
         draft_=armix::guitarfx::factoryTone(
             static_cast<std::size_t>(id-1));
-        bankDrafts_[selectedBank_]=draft_;
+        if(!processor_.auditionActive())bankDrafts_[selectedBank_]=draft_;
         selectedPreset_=id;
         preset_.setSelectedId(id,juce::dontSendNotification);
         dirty_=true;
         refreshWidgets();repaint();
+    }
+    std::uint8_t displayBank() const noexcept {
+        return processor_.auditionActive()?(processor_.auditionOriginal()?0:1):selectedBank_;
+    }
+    void syncAudibleTone(){
+        selectedBank_=processor_.activeBank();
+        bankDrafts_[0]=processor_.acceptedBankProgram(0);bankDrafts_[1]=processor_.acceptedBankProgram(1);
+        accepted_=draft_=processor_.acceptedProgram();
+        selectedPreset_=armix::guitarfx::identifyFactoryTone(draft_);
+        preset_.setSelectedId(selectedPreset_?selectedPreset_:5,juce::dontSendNotification);
+        refreshWidgets();repaint();
+    }
+    bool submitAudition(GuitarRigProcessor::AuditionEdit edit){
+        const auto* target=processor_.auditionTarget(edit);if(!target)return false;
+        const auto program=*target;const auto id=processor_.nextRequestId();
+        if(!id||!processor_.queueAuditionCommand(edit,id))return false;
+        draft_=program;waitingId_=id;dirty_=false;
+        selectedPreset_=armix::guitarfx::identifyFactoryTone(draft_);
+        preset_.setSelectedId(selectedPreset_?selectedPreset_:5,juce::dontSendNotification);
+        refreshWidgets();refreshAuditionControls();repaint();return true;
+    }
+    void performAuditionAction(unsigned index){
+        using Edit=GuitarRigProcessor::AuditionEdit;
+        if(dirty_||waitingId_||requestedBank_>=0)return;
+        if(processor_.auditionActive())(void)submitAudition(index==0?Edit::keep:Edit::cancel);
+        else if(index==0){if(processor_.beginAudition()){wasAudition_=true;syncAudibleTone();}}
+        else (void)submitAudition(Edit::undo);
+        refreshAuditionControls();
+    }
+    void refreshAuditionControls(){
+        if(!usesPrecisionChrome())return;
+        const bool active=processor_.auditionActive(),original=processor_.auditionOriginal();
+        const bool busy=dirty_||waitingId_||requestedBank_>=0||processor_.pendingProgramChanges()||processor_.midiPending();
+        const bool ready=processor_.isReady(),undo=processor_.auditionCanUndo();
+        const unsigned state=(active?1u:0u)|(original?2u:0u)|(busy?4u:0u)|(ready?8u:0u)|(undo?16u:0u);
+        if(state==auditionPaintState_)return;
+        auditionPaintState_=state;
+        auditionButtons_[0].setButtonText(active?(original?"KEEP B":"KEEP"):"TRY TONE");
+        auditionButtons_[1].setButtonText(active?"CANCEL":"UNDO");
+        auditionButtons_[0].setEnabled(ready&&!busy);
+        auditionButtons_[1].setEnabled(ready&&!busy&&(active||undo));
+        for(unsigned i=0;i<2;++i)bankButtons_[i].setToggleState(i==displayBank(),juce::dontSendNotification);
+        repaint(scaled82({300,547,1010,31}));repaint(scaled82({1048,23,180,48}));
     }
     void toggleBlock(std::size_t i){
         if(i>=draft_.count)return;
@@ -1129,7 +1193,7 @@ private:
     juce::Label status_;
     std::array<juce::TextButton,4> focusButtons_{};
     std::array<juce::TextButton,4> library_{};
-    std::array<juce::TextButton,2> bankButtons_{};
+    std::array<juce::TextButton,2> bankButtons_{},auditionButtons_{};
     std::array<juce::TextButton,4> power_{};
     std::array<PrecisionKnob,3> sliders_{};
     Program draft_{},accepted_{};
@@ -1140,7 +1204,9 @@ private:
     std::uint64_t waitingId_=0,lastSerial_=0,lastMidiRevision_=0;
     juce::uint32 nowMs_=0,lastBlockMs_=0;
     int selectedPreset_=1;
-    bool refreshing_=false,dirty_=false;
+    bool refreshing_=false,dirty_=false,wasAudition_=false;
+    std::uint64_t lastAuditionResetSerial_=0;
+    unsigned auditionPaintState_=~0u;
     static constexpr std::array<const char*,4> names_{
         "GATE","OVERDRIVE","AMPLIFIER","CABINET"};
     static constexpr std::array<std::array<const char*,3>,4> controlNames_{{

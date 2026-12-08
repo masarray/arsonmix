@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "../engine/builtin_fx/guitar/GuitarFactoryTones.h"
+#include "../engine/builtin_fx/guitar/GuitarAuditionTransaction.h"
 #include "../engine/builtin_fx/GuitarRigOpticalMeterPolicy.h"
 #include <cassert>
 #include <cstddef>
@@ -20,6 +21,24 @@ static_assert(sameTone(factoryTone(2),factoryTone(2)));
 static_assert(!sameTone(factoryTone(1),factoryTone(3)));
 
 int main() {
+    {
+        using E=AuditionEdit;
+        AuditionTransaction t;
+        const auto base=factoryTone(0),candidate=factoryTone(3),other=factoryTone(2);
+        assert(!t.begin(2,base));assert(t.begin(0,base));assert(!t.begin(1,other));
+        assert(!t.reduce(E::preview,0,candidate,false,base));assert(sameTone(*t.target(E::compareCandidate,0),base));
+        assert(!t.reduce(E::preview,0,candidate,true,base));assert(sameTone(*t.target(E::compareCandidate,0),candidate));
+        assert(!t.target(E::compareOriginal,1));assert(!t.reduce(E::compareOriginal,0,base,true,base));assert(t.originalSelected());
+        t.queued(E::keep);assert(t.ending()&&!t.target(E::compareCandidate,0));
+        assert(!t.reduce(E::keep,0,candidate,false,base));assert(t.active()&&!t.ending());
+        assert(t.reduce(E::keep,0,candidate,true,base));assert(!t.active()&&t.canUndo(0)&&!t.canUndo(1));
+        assert(sameTone(*t.target(E::undo,0),base));assert(t.reduce(E::normal,1,other,true,other)&&t.canUndo(0));
+        assert(!t.reduce(E::undo,0,base,false,candidate)&&t.canUndo(0));
+        assert(t.reduce(E::undo,0,base,true,candidate)&&!t.canUndo(0));
+        assert(t.begin(1,other));assert(!t.reduce(E::preview,1,candidate,true,other));t.queued(E::cancel);
+        assert(!t.reduce(E::cancel,1,other,true,other)&&!t.active());
+        assert(t.begin(0,base));t.resetTransient();assert(!t.active()&&!t.target(E::keep,0));
+    }
     {
         using namespace armix::builtin_fx::forge82;
         MeterLane m;
