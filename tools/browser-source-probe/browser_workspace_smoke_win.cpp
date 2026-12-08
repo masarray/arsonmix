@@ -20,14 +20,29 @@ int wmain(int argc,wchar_t** argv){
     auto exe=std::filesystem::absolute(argv[1]);
     std::wstring cmd=L"\""+exe.wstring()+L"\" --armix-ui-map="+un+L" --armix-pcm-map="+pn+
         L" --armix-parent-pid="+std::to_wstring(GetCurrentProcessId())+L" --armix-workspace-fixture";
+    const auto log=std::filesystem::absolute("browser-workspace-cef.log");
+    const auto profile=std::filesystem::temp_directory_path()/(std::wstring(L"ArSonMix.Workspace.")+tag);
+    cmd+=L" --enable-logging --armix-log-file=\""+log.wstring()+L"\" --armix-profile=\""+profile.wstring()+L"\"";
     STARTUPINFOW si{};si.cb=sizeof(si);PROCESS_INFORMATION pi{};
     if(!CreateProcessW(exe.c_str(),cmd.data(),nullptr,nullptr,FALSE,CREATE_NO_WINDOW,nullptr,exe.parent_path().c_str(),&si,&pi))return 4;
     CloseHandle(pi.hThread);
     auto finish=[&](int code){
+        DWORD before=0;GetExitCodeProcess(pi.hProcess,&before);
+        const auto ready=Mail::load(m.ready),serial=Mail::load(m.frameSerial);
+        int width=0,height=0;
+        if(m.tryFrame()){width=m.frameWidth;height=m.frameHeight;m.releaseFrame();}
         Mail::store(m.closing,1);
         if(WaitForSingleObject(pi.hProcess,10000)!=WAIT_OBJECT_0){TerminateProcess(pi.hProcess,1);if(!code)code=90;}
         DWORD exit=0;GetExitCodeProcess(pi.hProcess,&exit);CloseHandle(pi.hProcess);
-        return code?code:(exit?91:0);
+        std::error_code ignored;std::filesystem::remove_all(profile,ignored);
+        const int result=code?code:(exit?91:0);
+        if(result){
+            std::ofstream report("browser-workspace-failure.json");
+            report<<"{\"smokeExit\":"<<result<<",\"brokerExitBeforeClose\":"<<before
+                <<",\"brokerExitAfterClose\":"<<exit<<",\"ready\":"<<ready
+                <<",\"frameSerial\":"<<serial<<",\"width\":"<<width<<",\"height\":"<<height<<"}\n";
+        }
+        return result;
     };
     auto wait=[&](auto predicate){
         const auto until=GetTickCount64()+20000;

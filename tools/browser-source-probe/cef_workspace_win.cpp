@@ -31,12 +31,18 @@ private: CefRefPtr<WorkspaceClient> client_;IMPLEMENT_REFCOUNTING(Tick);
 };
 class WorkspaceClient final:public CefClient,public CefLifeSpanHandler,public CefRenderHandler,public CefAudioHandler,public CefDisplayHandler {
 public:
-    WorkspaceClient(Mail& ui,Pcm& audio,HANDLE parent):ui_(ui),audio_(audio),parent_(parent){}
+    WorkspaceClient(Mail& ui,Pcm& audio,HANDLE parent):ui_(ui),audio_(audio),parent_(parent){
+        readGeometry(Mail::load(ui_.geometry));
+    }
     CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler()override{return this;}
     CefRefPtr<CefRenderHandler> GetRenderHandler()override{return this;}
     CefRefPtr<CefAudioHandler> GetAudioHandler()override{return this;}
     CefRefPtr<CefDisplayHandler> GetDisplayHandler()override{return this;}
-    void OnAfterCreated(CefRefPtr<CefBrowser> b)override{browser_=b;Mail::store(ui_.ready,1);tick();}
+    void OnAfterCreated(CefRefPtr<CefBrowser> b)override{
+        browser_=b;Mail::store(ui_.ready,1);
+        // Do not mutate the OSR host while CEF is still inside browser creation.
+        CefPostDelayedTask(TID_UI,new Tick(this),16);
+    }
     void OnBeforeClose(CefRefPtr<CefBrowser>)override{audio_.transition(false);Mail::store(ui_.ready,0);browser_=nullptr;CefQuitMessageLoop();}
     bool OnBeforePopup(CefRefPtr<CefBrowser> b,CefRefPtr<CefFrame>,int,const CefString& target,const CefString&,
         WindowOpenDisposition,bool gesture,const CefPopupFeatures&,CefWindowInfo&,CefRefPtr<CefClient>&,
@@ -46,7 +52,8 @@ public:
     }
     void GetViewRect(CefRefPtr<CefBrowser>,CefRect& r)override{r=CefRect(0,0,width_,height_);}
     bool GetScreenInfo(CefRefPtr<CefBrowser>,CefScreenInfo& info)override{
-        info.device_scale_factor=scale_;info.rect=CefRect(0,0,width_,height_);info.available_rect=info.rect;return true;
+        info.device_scale_factor=scale_;info.depth=32;info.depth_per_component=8;info.is_monochrome=false;
+        info.rect=CefRect(0,0,width_,height_);info.available_rect=info.rect;return true;
     }
     void OnAddressChange(CefRefPtr<CefBrowser>,CefRefPtr<CefFrame> frame,const CefString& url)override{
         if(frame->IsMain()){url_=url.ToString();publishPending_=true;}
@@ -76,10 +83,9 @@ public:
         if(Mail::load(ui_.closing)||WaitForSingleObject(parent_,0)!=WAIT_TIMEOUT){host->CloseBrowser(true);return;}
         const auto geom=Mail::load(ui_.geometry);
         if(geom!=lastGeometry_){
-            lastGeometry_=geom;width_=std::clamp(int(geom&0xffff),1,Mail::maxWidth);
-            height_=std::clamp(int((geom>>16)&0xffff),1,Mail::maxHeight);
-            scale_=std::clamp(float(geom>>32)/1000.f,.5f,3.f);
-            host->NotifyScreenInfoChanged();host->WasResized();
+            const auto oldScale=scale_;readGeometry(geom);
+            if(scale_!=oldScale)host->NotifyScreenInfoChanged();
+            host->WasResized();host->Invalidate(PET_VIEW);
         }
         const bool show=Mail::load(ui_.visible)!=0;
         if(show!=shown_){shown_=show;host->WasHidden(!show);if(show)host->Invalidate(PET_VIEW);}
@@ -89,6 +95,12 @@ public:
         CefPostDelayedTask(TID_UI,new Tick(this),16);
     }
 private:
+    void readGeometry(LONG64 geom)noexcept{
+        lastGeometry_=geom;
+        width_=std::clamp(int(geom&0xffff),1,Mail::maxWidth);
+        height_=std::clamp(int((geom>>16)&0xffff),1,Mail::maxHeight);
+        scale_=std::clamp(float(geom>>32)/1000.f,.5f,3.f);
+    }
     void publish(){
         if(!publishPending_||view_.empty()||!ui_.tryFrame())return;
         std::memcpy(ui_.pixels,view_.data(),view_.size()*sizeof(std::uint32_t));
@@ -166,6 +178,8 @@ CEF_BOOTSTRAP_EXPORT int RunWinMain(HINSTANCE instance,LPWSTR,int,void* sandbox,
     if(!pid||!end||*end)return 3;
     auto parent=OpenProcess(SYNCHRONIZE,FALSE,pid);if(!parent)return 4;
     CefSettings settings;settings.no_sandbox=false;settings.windowless_rendering_enabled=true;
+    const auto log=cmd->GetSwitchValue("armix-log-file");
+    if(!log.empty()){CefString(&settings.log_file)=log;settings.log_severity=LOGSEVERITY_INFO;}
     const auto profile=cmd->GetSwitchValue("armix-profile");
     if(!profile.empty()){CefString(&settings.root_cache_path)=profile;CefString(&settings.cache_path)=profile;}
     constexpr char fixture[]=R"HTML(<!doctype html><style>html,body{margin:0;width:100%;height:100%;background:#223344}</style><script>let a;addEventListener('click',()=>{document.body.style.background='#008040';a=new AudioContext();a.resume().then(()=>{let o=a.createOscillator(),g=a.createGain();o.frequency.value=440;g.gain.value=.1;o.connect(g);g.connect(a.destination);o.start();o.stop(a.currentTime+5);});});</script><body></body>)HTML";

@@ -104,7 +104,11 @@ jobs:
           $dir = Join-Path $PWD 'build-cef/Release'
           $p = Start-Process -FilePath (Join-Path $dir 'browser_workspace_smoke.exe') -ArgumentList ('"' + (Join-Path $dir 'ArSonBrowser.exe') + '"') -WorkingDirectory $PWD -PassThru
           if (!$p.WaitForExit(100000)) { $p.Kill($true); throw 'Workspace smoke timeout' }
-          if ($p.ExitCode -ne 0) { throw "Workspace smoke failed: $($p.ExitCode)" }
+          if ($p.ExitCode -ne 0) {
+            if (Test-Path browser-workspace-failure.json) { Get-Content browser-workspace-failure.json }
+            if (Test-Path browser-workspace-cef.log) { Get-Content browser-workspace-cef.log -Tail 80 }
+            throw "Workspace smoke failed: $($p.ExitCode)"
+          }
           Get-Content browser-workspace-receipt.json
       - name: Stage pinned AntiVals editor atlas
         shell: pwsh
@@ -190,6 +194,8 @@ jobs:
             native-startup-evidence/
             native-fx-inventory.json
             browser-workspace-receipt.json
+            browser-workspace-failure.json
+            browser-workspace-cef.log
           if-no-files-found: warn
           retention-days: 14
       - name: Upload private-to-repository pilot FIELD evidence (no release)
