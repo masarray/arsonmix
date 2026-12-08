@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Product broker: one sandboxed CEF browser, no mixer or physical audio device.
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include <windows.h>
 #include <vector>
 #include <string>
 #include <cmath>
 #include "include/cef_app.h"
 #include "include/cef_client.h"
+#include "include/cef_frame.h"
 #include "include/cef_audio_handler.h"
 #include "include/cef_render_handler.h"
 #include "include/cef_display_handler.h"
@@ -164,7 +168,9 @@ CEF_BOOTSTRAP_EXPORT int RunWinMain(HINSTANCE instance,LPWSTR,int,void* sandbox,
     CefSettings settings;settings.no_sandbox=false;settings.windowless_rendering_enabled=true;
     const auto profile=cmd->GetSwitchValue("armix-profile");
     if(!profile.empty()){CefString(&settings.root_cache_path)=profile;CefString(&settings.cache_path)=profile;}
-    const auto initial=std::string("https://www.youtube.com/");
+    constexpr char fixture[]=R"HTML(<!doctype html><style>html,body{margin:0;width:100%;height:100%;background:#223344}</style><script>let a;addEventListener('click',()=>{document.body.style.background='#008040';a=new AudioContext();a.resume().then(()=>{let o=a.createOscillator(),g=a.createGain();o.frequency.value=440;g.gain.value=.1;o.connect(g);g.connect(a.destination);o.start();o.stop(a.currentTime+5);});});</script><body></body>)HTML";
+    const auto initial=cmd->HasSwitch("armix-workspace-fixture")?
+        "data:text/html;base64,"+CefBase64Encode(fixture,sizeof(fixture)-1).ToString():std::string("https://www.youtube.com/");
     if(!CefInitialize(args,settings,new WorkspaceApp(*viewport.get(),*pcm.get(),parent,initial),sandbox)){CloseHandle(parent);return 5;}
     CefRunMessageLoop();CefShutdown();CloseHandle(parent);return 0;
 }

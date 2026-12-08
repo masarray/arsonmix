@@ -135,7 +135,7 @@ public:
     ~BrowserViewport()override{stopTimer();}
     std::function<void(const juce::String&)> onAddress;
     std::function<void()> onStatus,onAddressFocus;
-    void refreshSession(){serial_=0;image_={};repaint();sync();if(isShowing())startTimerHz(30);}
+    void refreshSession(){serial_=0;image_=juce::Image{};repaint();sync();if(isShowing())startTimerHz(30);}
     void paint(juce::Graphics& g)override{
         g.fillAll(juce::Colour(0xff111719));
         if(image_.isValid())g.drawImage(image_,getLocalBounds().toFloat(),juce::RectanglePlacement::stretchToFit);
@@ -201,7 +201,7 @@ private:
     void timerCallback()override{
         sync();juce::String url;
         if(session_.frame(image_,serial_,url)){if(onAddress)onAddress(url);repaint();}
-        else if(!session_.running()&&image_.isValid()){image_={};session_.status="Browser closed";repaint();}
+        else if(!session_.running()&&(image_.isValid()||session_.status=="Starting Browser")){image_=juce::Image{};session_.status="Browser closed";repaint();}
         if(onStatus)onStatus();
     }
     BrowserRuntimeSession& session_;juce::Image image_;std::int64_t serial_{};int button_{};
@@ -249,6 +249,7 @@ public:
     ~BrowserPanel()override{for(auto* b:buttons())b->setLookAndFeel(nullptr);}
     std::function<void(BrowserDock)> onDock;std::function<void()> onFloat,onPreferences;
     void configure(armix::browser::BrowserEngineIngress& input,juce::File profile){session.configure(input,std::move(profile));}
+    void syncPresentation(){viewport.visibilityChanged();}
     void ensureStarted(){if(!session.running()){session.start();viewport.refreshSession();updateStatus();}}
     void setPresentation(bool floating,BrowserDock side){
         dockL.setToggleState(!floating&&side==BrowserDock::left,juce::dontSendNotification);
@@ -385,12 +386,12 @@ public:
     std::function<void()> onLayoutChanged;
     void configure(armix::browser::BrowserEngineIngress& ingress,juce::File profile){panel_.configure(ingress,std::move(profile));}
     void toggle(){model.toggle();if(model.visible)panel_.ensureStarted();change();save();}
-    void hide(){if(model.visible){model.hide();change();}}
+    void hide(){if(model.visible){model.hide();change();save();}}
     bool visible()const noexcept{return model.visible;}
     armix::browser::WorkspaceGeometry geometry(juce::Rectangle<int> body)const noexcept{return model.geometry(body.getWidth(),body.getHeight());}
     void place(juce::Rectangle<int> body,const armix::browser::WorkspaceGeometry& g){
         body_=body;
-        if(!model.visible){panel_.setVisible(false);divider_.setVisible(false);if(window_)window_->setVisible(false);floating_=false;return;}
+        if(!model.visible){panel_.setVisible(false);panel_.syncPresentation();divider_.setVisible(false);if(window_)window_->setVisible(false);floating_=false;return;}
         if(g.floating){
             divider_.setVisible(false);
             if(!window_){
@@ -405,13 +406,13 @@ public:
                 armix::ui::placeFloatingEditor(*window_,owner_,false);window_->setVisible(true);
                 armix::ui::attachOwnedFloatingWindow(*window_,owner_);window_->toFront(true);
             }
-            floating_=true;return;
+            panel_.syncPresentation();floating_=true;return;
         }
         if(window_&&window_->getContentComponent()==&panel_){if(!window_->isFullScreen()&&!window_->isMinimised())normalBounds_=window_->getBounds();window_->clearContentComponent();window_->setVisible(false);}
         if(panel_.getParentComponent()!=&owner_)owner_.addChildComponent(panel_);
         const auto rect=[&](armix::browser::Bounds b){return juce::Rectangle<int>(b.x+body.getX(),b.y+body.getY(),b.w,b.h);};
         panel_.setPresentation(false,model.side);panel_.setBounds(rect(g.browser));panel_.setVisible(true);
-        divider_.setBounds(rect(g.splitter));divider_.setVisible(true);floating_=false;
+        panel_.syncPresentation();divider_.setBounds(rect(g.splitter));divider_.setVisible(true);floating_=false;
     }
 private:
     void change(){if(onLayoutChanged)onLayoutChanged();}

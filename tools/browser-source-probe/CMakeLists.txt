@@ -51,3 +51,7 @@ add_custom_command(TARGET browser_workspace POST_BUILD
   COMMAND "${CMAKE_COMMAND}" -E copy_if_different
     "${CEF_BINARY_DIR}/bootstrap.exe" "$<TARGET_FILE_DIR:browser_workspace>/ArSonBrowser.exe"
   VERBATIM)
+
+add_executable(browser_workspace_smoke browser_workspace_smoke_win.cpp)
+target_compile_features(browser_workspace_smoke PRIVATE cxx_std_20)
+target_link_libraries(browser_workspace_smoke PRIVATE ole32)
