@@ -3172,12 +3172,12 @@ public:
             if(ref.port==edit.port&&ref.role!=Role::external)return false;
         return true;
     }
-    // CONTROL only. The host verifies hardware identity; non-local changes
-    // still require disarmed outputs. Local edits reuse the existing fade.
+    // CONTROL only. MAIN/MONITOR aliases cannot move verified physical pairs.
+    // Publish only explicitly affected external targets through their existing fade.
     NativeBusResult editNativeLogicalOutput(std::uint64_t ep,std::uint64_t rev,
             std::uint64_t rosterRev,std::uint64_t logicalRev,
             armix::session::LogicalOutputProjection::Edit edit,
-            const armix::device::JuceActivePortSnapshot& pins,bool outputsDisarmed){
+            const armix::device::JuceActivePortSnapshot& pins){
         using namespace armix::mixer;
         using P=armix::session::LogicalOutputProjection;
         using R=armix::device::LogicalOutputRegistry;
@@ -3185,7 +3185,7 @@ public:
         reply.rosterRevision=nativeAccepted_.graph.roster.revision();
         reply.error="LOGICAL_OUTPUT_STALE_OR_UNAVAILABLE";
         const bool local=localLogicalOutputEdit(edit);
-        if((!outputsDisarmed&&!local)||!channelIdPhysicalPcmActive()||!ready()||!nativeAccepted_.fxOwners||
+        if(!channelIdPhysicalPcmActive()||!ready()||!nativeAccepted_.fxOwners||
            ep!=epoch()||pins.epoch!=ep||pins.typeName!="ASIO"||!matchesSessionDevice(pins)||
            !nativeAccepted_.matches(nativePublisher_,ep,rev)||rosterRev!=reply.rosterRevision||
            logicalRev!=logicalOutputRevision_||logicalOutputRevision_==std::numeric_limits<std::uint64_t>::max())return reply;
@@ -3213,14 +3213,15 @@ public:
                 reply.error="LOGICAL_OUTPUT_EDIT_REJECTED";return reply;
             }
             if(!matchesSessionDevice(pins)||!nativeLogicalEditMatches(ep,rev,rosterRev,logicalRev,true))return reply;
-            if(local){
-                // Projection may recompute unrelated destinations. Only the
-                // explicitly edited channel or port references can acquire
-                // authorization. Retain other leases and dormant state.
+            {
+                // Projection may recompute unrelated destinations. MAIN/MONITOR
+                // references are metadata only (Projection validates exact pairs).
+                // Only explicitly affected external channels may acquire authorization.
                 std::vector<ChannelId> affected;
-                if(edit.operation==P::Operation::assign)affected.push_back({edit.channel});
-                else for(const auto& ref:logicalOutputs_.references())
-                    if(ref.port==edit.port)affected.push_back({ref.channel});
+                if(edit.operation==P::Operation::assign||edit.operation==P::Operation::clear){
+                    if(externalLogicalOutputChannel({edit.channel}))affected.push_back({edit.channel});
+                }else for(const auto& ref:logicalOutputs_.references())
+                    if(ref.port==edit.port&&ref.role==R::Role::external)affected.push_back({ref.channel});
                 if(!affected.empty()){
                     auto amended=externalOutputAssignments_;
                     auto verified=externalOutputEpoch_==ep?externalOutputVerified_:std::vector<std::uint64_t>{};
@@ -3255,52 +3256,6 @@ public:
                     externalOutputVerified_=std::move(verified);
                     externalOutputEpoch_=externalOutputVerified_.empty()?0:ep;
                 }
-            }else if(graphChanged){
-                const auto& hw=nativeAccepted_.hardware;
-                const auto reserved=hw.sinkPlan().reserved();
-                const std::span<const int> callbackPins(pins.outputByCallback.data(),static_cast<std::size_t>(pins.outputCount));
-                std::vector<armix::mixer::DynamicNativeSessionPublisher::InitialExternalTarget> targets;
-                std::vector<std::uint64_t> verified;
-                targets.reserve(candidate.externalOutputs.size());verified.reserve(candidate.externalOutputs.size());
-                for(const auto& p:candidate.externalOutputs){
-                    // An unrelated edit cannot refresh DIRECT authorization.
-                    if(!candidate.logicalOutputs.assignedPort(p.channel.value)&&
-                       (externalOutputEpoch_!=ep||std::find(externalOutputVerified_.begin(),
-                         externalOutputVerified_.end(),p.channel.value)==externalOutputVerified_.end()))continue;
-                    if(!armix::session::MixerDeviceBindingPolicy::canRestoreExternalOutput(
-                        p,pins.deviceName,callbackPins,pins.outputNames,hw))continue;
-                    int l=-1,r=-1;
-                    for(int i=0;i<pins.outputCount;++i){
-                        if(pins.outputPhysicalPort(i)==p.left)l=i;
-                        if(pins.outputPhysicalPort(i)==p.right)r=i;
-                    }
-                    targets.push_back({p.channel,l,r});verified.push_back(p.channel.value);
-                }
-                DynamicChannelFxLeaseBank bank;
-                if(DynamicChannelFxLeaseBank::reuseRevision(ep,rev+1,*nativeAccepted_.fxOwners,bank)
-                    !=DynamicChannelFxLeaseBank::Fault::none){
-                    reply.error="NATIVE_FX_LEASE_REJECTED";return reply;
-                }
-                auto owner=std::make_shared<DynamicChannelFxLeaseBank>(std::move(bank));
-                owner->bindGlobalRackOverride(&globalFxBypassed_);
-                DynamicNativeSessionPublisher::FxPlan fx;
-                fx.owner=owner;fx.context=owner.get();fx.deviceEpoch=ep;fx.graphRevision=rev+1;
-                fx.renderForRole=&DynamicChannelFxLeaseBank::renderForRole;
-                fx.latency=+[](void* ctx,ChannelId id) noexcept{
-                    return static_cast<DynamicChannelFxLeaseBank*>(ctx)->latencySamples(id);
-                };
-                fx.sidechains=+[](void* p,std::vector<DynamicSidechainDependency>& routes){
-                    static_cast<DynamicChannelFxLeaseBank*>(p)->collectPostFaderSidechains(routes);
-                };
-                const DynamicNativeSessionPublisher::InitialExternalPlan plan{
-                    pins.outputCount,{reserved.data(),hw.sinkPlan().reservedCount()},targets};
-                const auto published=nativePublisher_.commit(nativeAccepted_.graph.roster,
-                    nativeAccepted_.graph.request,rev,ep,epoch(),true,std::move(fx),false,false,nullptr,&plan);
-                if(!published.ok()){reply.error="LOGICAL_OUTPUT_PCM_COMMIT_REJECTED";return reply;}
-                nativeAccepted_.fxOwners=std::move(owner);nativeAccepted_.pcmRevision=published.revision;
-                externalOutputAssignments_=std::move(candidate.externalOutputs);
-                externalOutputVerified_=std::move(verified);externalOutputEpoch_=externalOutputVerified_.empty()?0:ep;
-                nativeMeterEpoch_.store(0,std::memory_order_release);
             }
             logicalOutputs_=std::move(candidate.logicalOutputs);++logicalOutputRevision_;
             nativeControlDirty_=true;nativeStructureLive_=true;

@@ -3782,14 +3782,13 @@ public:
         const bool local=dryRoutingLab_.localLogicalOutputEdit(edit);
         if(local&&edit.operation==Op::unbind)
             return dryRoutingLab_.unbindLocalLogicalOutput(ep,rev,roster,logical,edit);
-        const bool disarmed=allOutputsDisarmed()&&!wantsMainContinuation();
-        fail.error="LOGICAL_OUTPUT_MUTE_MAIN_AND_STREAM";
-        if(!disarmed&&!local)return fail;
+        // Alias edits preserve physical MAIN/MONITOR; external destinations
+        // publish only their verified target batch. Neither requires STOP.
         // A hung driver is not an inventory source. NONE above still needs
         // no readback. New output pins require the same bus proof as direct OUT.
         fail.error="LOGICAL_OUTPUT_DEVICE_READBACK_UNAVAILABLE";
         if(driverReadbackBlocked_||deviceManager_.getCurrentAudioDeviceType()!="ASIO"||
-           (local&&edit.operation!=Op::unbind&&dryRoutingLab_.nativeBusPatchAwaitingCallback()))return fail;
+           (edit.operation!=Op::unbind&&dryRoutingLab_.nativeBusPatchAwaitingCallback()))return fail;
         try{
             auto* device=deviceManager_.getCurrentAudioDevice();
             armix::device::JuceActivePortSnapshot pins;
@@ -3800,9 +3799,8 @@ public:
             if(!armix::session::MixerDeviceBindingPolicy::sameBinding(*acceptedMixerBinding_,live)||
                acceptedMixerBinding_->outputNames!=live.outputNames||deviceManager_.getCurrentAudioDevice()!=device||
                !dryRoutingLab_.matchesSessionDevice(pins)||
-               (!local&&(!allOutputsDisarmed()||wantsMainContinuation()))||
                driverReadbackBlocked_)return fail;
-            return dryRoutingLab_.editNativeLogicalOutput(ep,rev,roster,logical,std::move(edit),pins,disarmed);
+            return dryRoutingLab_.editNativeLogicalOutput(ep,rev,roster,logical,std::move(edit),pins);
         }catch(...){fail.error="LOGICAL_OUTPUT_PUBLICATION_EXCEPTION";return fail;}
     }
     LiveDryRoutingLab::NativeBusResult editNativeLogicalInputDefinition(std::uint64_t ep,std::uint64_t rev,
