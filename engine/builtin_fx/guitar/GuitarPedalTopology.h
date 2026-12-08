@@ -19,6 +19,30 @@ constexpr bool legacyRigLayout(const Program& p) noexcept {
     return p.count==4&&p.blocks[0].module==Module::gate&&p.blocks[1].module==Module::overdrive&&
         p.blocks[2].module==Module::amplifier&&p.blocks[3].module==Module::cabinet;
 }
+constexpr unsigned pedalControlCount(Module m) noexcept {
+    return m==Module::gate||m==Module::compressor?3u:m==Module::tremolo?2u:m==Module::overdrive?1u:0u;
+}
+constexpr const char* pedalControlName(Module m,unsigned p) noexcept {
+    if(p>=pedalControlCount(m))return "";
+    switch(m){
+        case Module::gate:return p==0?"Threshold":p==1?"Hold":"Release";
+        case Module::compressor:return p==0?"Threshold":p==1?"Ratio":"Makeup";
+        case Module::tremolo:return p==0?"Rate":"Depth";
+        case Module::overdrive:return "Drive";
+        default:return "";
+    }
+}
+constexpr const char* blockName(const Block& b) noexcept {
+    switch(b.module){
+        case Module::gate:return "Silent Gate";
+        case Module::overdrive:return blockGearId(b)<gearModels?gearNames[0][blockGearId(b)]:"Drive";
+        case Module::compressor:return "Compressor";
+        case Module::tremolo:return "Tremolo";
+        case Module::amplifier:return blockGearId(b)<gearModels?gearNames[1][blockGearId(b)]:"Amplifier";
+        case Module::cabinet:return blockGearId(b)<gearModels?gearNames[2][blockGearId(b)]:"Cabinet";
+        default:return "Unsupported";
+    }
+}
 constexpr Block pedalDefaults(Module m,std::uint32_t id) noexcept {
     Block b{id,m,true,{}};
     switch(m){
