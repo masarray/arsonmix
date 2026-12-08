@@ -173,7 +173,7 @@
             if(selected){g.setColour(gold);g.fillRect(Rect{row.getX(),row.getY()+4.f,3.f,22.f});}
             text(g,juce::String(int(i+1)).paddedLeft('0',2),row.withWidth(42),12,muted);
             text(g,juce::String(blockName(b))+"  #"+juce::String(int(b.id)),row.withTrimmedLeft(45).withTrimmedRight(75),14,selected?gold:ink,left);
-            text(g,pendingBlock(i)?"WAIT":acceptedEnabled(i)?"ON":"OFF",row.withLeft(row.getRight()-70.f),12,pendingBlock(i)?gold:acceptedEnabled(i)?juce::Colour(0xff83c79f):muted);
+            text(g,pendingBlock(i)?"WAIT":acceptedEnabled(i)?"ON":"OFF",Rect{row.getRight()-70.f,row.getY(),70.f,row.getHeight()},12,pendingBlock(i)?gold:acceptedEnabled(i)?juce::Colour(0xff83c79f):muted);
         }
         if(count==0)text(g,"No pedals installed. Add a device above.",{60,280,990,50},16,muted,left);
         forge82::panel(g,{1078,269,530,244},juce::Colour(0xff252a2c));

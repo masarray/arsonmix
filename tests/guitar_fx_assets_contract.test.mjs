@@ -300,8 +300,22 @@ test("FORGE V8.2 isolated production artwork matches exact Git blob provenance a
  }
  const e=readFileSync(resolve(root,"engine/builtin_fx/GuitarRigEditor.h"),"utf8"),p=readFileSync(resolve(root,"engine/builtin_fx/GuitarRigEditorV82.inl"),"utf8");
  assert(e.includes("if(usesPrecisionChrome()){paint82(g);return;}"));
- assert(p.includes("OpticalMeter::shared().paint")&&p.includes("refreshForgeStates();layout82()"));
+ assert(p.includes("OpticalMeter::shared().paint")&&p.includes("refreshForgeStates();refreshDynamicBoard();layout82()"));
  assert(p.includes("preset_.setVisible(false)")&&e.includes("addChildComponent(libraryMenu_)"));
  assert(!p.includes("⌄")&&p.includes("hardwareIcon(g,{900,42,14,14},0)")&&p.includes("hardwareIcon(g,{1487,126,14,14},1)"));
  const art=readFileSync(resolve(root,"engine/builtin_fx/GuitarRigPrecision82Art.h"),"utf8");assert(art.includes("m6 9 6 6 6-6")&&art.includes("juce::Drawable::createFromSVG"));
+});
+
+// Production topology must use the same draft/ACK, identity and session path.
+test("FORGE dynamic board uses real program edits, stable readback and bounded persistence",()=>{
+ const b=readFileSync(resolve(root,"engine/builtin_fx/GuitarRigDynamicBoard.inl"),"utf8");
+ const p=readFileSync(resolve(root,"engine/builtin_fx/GuitarRigProcessor.h"),"utf8");
+ const q=readFileSync(resolve(root,"engine/builtin_fx/GuitarRigFieldQualification.h"),"utf8");
+ const t=readFileSync(resolve(root,"engine/builtin_fx/guitar/GuitarPedalTopology.h"),"utf8");
+ assert(b.includes("insertPedal(draft_")&&b.includes("movePedalBefore(draft_")&&b.includes("removePedal(draft_"));
+ assert(b.includes("boardSelectedId_")&&b.includes("blockIndex(accepted_,draft_.blocks[index].id)"));
+ assert(p.includes("sessionStateVersion=4")&&p.includes("writer.writeInt(static_cast<int>(lastPedalId_))")&&p.includes("watermark<maxId"));
+ assert(p.includes("midiBindingEpoch")&&p.includes("pedal.%u.%s"));
+ assert(!p.includes("!armix::guitarfx::legacyRigLayout(program)"));
+ assert(t.includes("maxBlocks")&&q.includes("dynamic MIDI accepted after reorder")&&q.includes("v4 topology restore"));
 });

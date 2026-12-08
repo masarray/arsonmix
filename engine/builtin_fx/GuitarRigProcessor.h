@@ -335,7 +335,7 @@ private:
             const auto& b=accepted_.blocks[index];binding.module=b.module;
             for(unsigned p=0;p<4;++p){
                 std::snprintf(binding.keys[p].data(),binding.keys[p].size(),"pedal.%u.%s",unsigned(b.id),p==3?"enabled":p==0?"p0":p==1?"p1":"p2");
-                std::snprintf(binding.labels[p].data(),binding.labels[p].size(),"%s #%u %s",blockName(b),unsigned(b.id),p==3?"Enable":pedalControlName(b.module,p));
+                std::snprintf(binding.labels[p].data(),binding.labels[p].size(),"%s #%u %s",b.module==Module::overdrive?"Drive":blockName(b),unsigned(b.id),p==3?"Enable":pedalControlName(b.module,p));
             }
         }
         // Legacy bindings are fixed IDs. Track disappearance/reappearance
@@ -443,7 +443,10 @@ public:
             byteCount+=count*stateBlockBytes;
             if(armix::guitarfx::validate(candidate)!=armix::guitarfx::ProgramError::none)return false;
             if(storageVersion<3)armix::guitarfx::migrateLegacyGear(candidate);
-            if((storageVersion<4&&!armix::guitarfx::legacyRigLayout(candidate))||!armix::guitarfx::GuitarRigCore::supportsProgram(candidate))
+            // Legacy layouts bound MIDI to four semantic roles. Canonicalize those
+            // identities on migration, even for an old valid non-factory ID set.
+            if(storageVersion<4){if(!armix::guitarfx::legacyRigLayout(candidate))return false;for(unsigned i=0;i<4;++i)candidate.blocks[i].id=i+1;}
+            if(!armix::guitarfx::GuitarRigCore::supportsProgram(candidate))
                 return false;
         }
         if(byteCount!=length||!reader.isExhausted()||(storageVersion>=4&&watermark<maxId))return false;

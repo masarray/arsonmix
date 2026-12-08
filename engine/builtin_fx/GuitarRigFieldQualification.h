@@ -131,12 +131,24 @@ struct Forge65RuntimeProbe {
   const auto expanded=p.acceptedProgram();juce::MemoryBlock expandedState;p.getStateInformation(expandedState);
   GuitarRigProcessor restoredBoard;require(restoredBoard.restoreUnpublishedState(expandedState.getData(),int(expandedState.getSize())),"v4 topology restore");
   require(sameTone(restoredBoard.acceptedProgram(),expanded)&&restoredBoard.allocatePedalId()>tremId,"stable identity watermark on restore");
-  save("13-expanded-board.png");click(ui.boardChainHits_[unsigned(firstModuleIndex(expanded,Module::amplifier))]);settle();
+  save("13-expanded-board.png");
+  // Two drive pedals must own separate algorithmic model parameters.
+  click(ui.boardActions_[1]);const auto secondDrive=ui.boardSelectedId_;settle();
+  click(ui.navButtons_[3]);click(ui.libraryMenu_.rows_[0]);click(ui.libraryMenu_.rows_[3]);settle();
+  require(blockGearId(p.acceptedProgram().blocks[blockIndex(p.acceptedProgram(),secondDrive)])==2&&
+          blockGearId(p.acceptedProgram().blocks[blockIndex(p.acceptedProgram(),2)])==0,"independent drive model selection");
+  click(ui.boardActions_[6]);settle();require(blockIndex(p.acceptedProgram(),secondDrive)==maxBlocks,"remove second drive");
+  click(ui.boardChainHits_[unsigned(firstModuleIndex(expanded,Module::amplifier))]);settle();
   set(ui.sliders_[0],.46);settle();require(std::abs(p.acceptedProgram().blocks[firstModuleIndex(p.acceptedProgram(),Module::amplifier)].values[0]-.46f)<.001f,"amp binding after topology");
   click(ui.boardEdit_);click(ui.boardRows_[unsigned(blockIndex(ui.draft_,tremId))]);click(ui.boardActions_[6]);settle();
   require(blockIndex(p.acceptedProgram(),tremId)==maxBlocks&&!p.midiIndex("pedal."+std::to_string(tremId)+".p0",false),"deleted pedal MIDI target removed");
   click(ui.auditionButtons_[0]);click(ui.boardActions_[2]);settle();click(ui.auditionButtons_[1]);settle();
   require(p.acceptedProgram().count==5,"topology audition Cancel");
+  const auto boardBeforeKeep=p.acceptedProgram();click(ui.auditionButtons_[0]);click(ui.boardActions_[3]);settle();const auto kept=p.acceptedProgram();
+  click(ui.auditionButtons_[0]);settle();require(sameTone(p.acceptedBankProgram(0),kept),"topology Keep");
+  click(ui.auditionButtons_[1]);settle();require(sameTone(p.acceptedProgram(),boardBeforeKeep),"topology Undo");
+  click(ui.bankButtons_[1]);settle();require(sameTone(p.acceptedProgram(),savedB),"other bank preserved");
+  click(ui.bankButtons_[0]);settle();require(sameTone(p.acceptedProgram(),boardBeforeKeep),"expanded bank restored");
   // Restore baseline A/B for the pre-existing close rollback probe.
   require(p.queueProgram(bankA,p.nextRequestId()),"restore legacy tone after board probe");for(int n=0;n<8;++n){block();p.serviceCompletions();}ui.syncAudibleTone();
   if(ui.boardEditing_)ui.toggleBoardEditor();

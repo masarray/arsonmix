@@ -12,7 +12,11 @@ constexpr bool pedalModule(Module m) noexcept {
 constexpr bool supportsPedalTopology(const Program& p) noexcept {
     if(validate(p)!=ProgramError::none||!validGear(p))return false;
     if(p.blocks[p.count-2].module!=Module::amplifier||p.blocks[p.count-1].module!=Module::cabinet)return false;
-    for(std::size_t i=0;i<p.count;++i)if(p.blocks[i].id>0x7fffffffu)return false;
+    for(std::size_t i=0;i<p.count;++i){
+        const auto& b=p.blocks[i];if(b.id>0x7fffffffu)return false;
+        if(b.id<=4){constexpr Module roles[]={Module::gate,Module::overdrive,Module::amplifier,Module::cabinet};if(b.module!=roles[b.id-1])return false;}
+        if((b.module==Module::amplifier&&b.id!=3)||(b.module==Module::cabinet&&b.id!=4))return false;
+    }
     for(std::size_t i=0;i+2<p.count;++i)if(!pedalModule(p.blocks[i].module))return false;
     return true;
 }
