@@ -7,7 +7,12 @@
 using namespace armix::native_mixer;
 void check(bool v,const char* msg){if(!v){std::cerr<<msg<<"\n";std::exit(1);}}
 int main(){
-    static_assert(mixerRibbonControlHeight==28&&panCapOffsetY==-2.5f&&panCapHeight==32.f);
+    static_assert(mixerRibbonControlHeight == 28);
+    static_assert(panCapWidth == 18.f && panCapHeight == 40.f,
+                  "Use the original PAN image at its unscaled dimensions");
+    static_assert(panCapBodyCentreY == 13.5f &&
+                  panCapOffsetY - panCapHeight * .5f + panCapBodyCentreY == 0.f,
+                  "The PAN body, not its cast-shadow canvas, is centred on the track");
     bool panLatched=false;
     check(dragPan(.08f,false,false,panLatched)==.08f&&!panLatched,"outside PAN capture radius");
     check(dragPan(.065f,false,false,panLatched)==0&&panLatched,"PAN captures centre inside 7%");
