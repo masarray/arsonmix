@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "MixerHardwareArtwork.h"
 #include "NativePanelLook.h"
+#include "MixerRibbonGeometry.h"
 #include <iostream>
 #include <cmath>
 #include <cstdlib>
@@ -61,7 +62,11 @@ int main(int argc,char** argv) {
                 {16.0f+84.0f*static_cast<float>(i%5),16.0f+48.0f*static_cast<float>(i/5),57,30});
         }
         HardwareArtwork::drawImage(g,assets.gainKnob(),{16,132,58,58});
-        HardwareArtwork::drawImage(g,assets.panCap(),{100,132,18,40});
+        require(assets.panCap().getWidth()==panCapWidth&&assets.panCap().getHeight()==panCapHeight,
+                "PAN cap preserves original 1:1 source pixel dimensions");
+        require(std::abs(-panCapHeight*.5f+panCapOffsetY+panCapBodyCentreY)<.001f,
+                "PAN optical body centre aligns with the track, excluding cast shadow");
+        HardwareArtwork::drawImage(g,assets.panCap(),{100,132,panCapWidth,panCapHeight});
         HardwareArtwork::drawImage(g,assets.cap(false),{142,132,27,54});
         HardwareArtwork::drawImage(g,assets.cap(true),{190,132,27,54});
         assets.drawRail(g,false,{245,132,24,24});

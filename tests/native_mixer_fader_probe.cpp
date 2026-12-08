@@ -24,6 +24,19 @@ int runFaderPanelProbe(int argc,char** argv){
         differentPhase=differentPhase||pixel!=finish.getPixelAt(i,21);
     }
     check(visibleGrain&&differentPhase,"brushed plate grain visible and does not reset per row");
+    // Actual raster: dark contact wall, lit opposing lip and unchanged
+    // surrounding chassis. Depth must not be achieved by darkening the deck.
+    juce::Image recess(juce::Image::RGB,72,120,true);
+    juce::Graphics recessPainter(recess);
+    art.drawFaderMetal(recessPainter,recess.getBounds());
+    const auto outside=recess.getPixelAt(10,60);
+    art.drawFaderPocket(recessPainter,{20,10,32,100});
+    check(recess.getPixelAt(10,60)==outside,"pocket effect stays inside the machined well");
+    check(recess.getPixelAt(21,60).getRed()+8<recess.getPixelAt(26,60).getRed()&&
+          recess.getPixelAt(34,11).getRed()+8<recess.getPixelAt(34,20).getRed(),
+          "fader pocket has a directional inner contact shadow");
+    check(recess.getPixelAt(50,60).getRed()>recess.getPixelAt(21,60).getRed()+8,
+          "opposing lip reflects light rather than using a uniform black outline");
     NativeFaderPanel ch(art),main(art);
     ch.setBounds(0,0,149,293);main.setBounds(0,0,149,293);
     FaderProjection s;s.channel=1;s.db=0;s.available=true;

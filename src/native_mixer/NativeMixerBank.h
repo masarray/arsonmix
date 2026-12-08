@@ -427,7 +427,14 @@ public:
         paintWireTray(g);
         auto pan=row(Row::pan);auto pb=panBounds();g.setColour(juce::Colour(0xff09161c));g.fillRoundedRectangle(pb.toFloat().withSizeKeepingCentre(float(pb.getWidth()),5),2);
         float value=drag==Drag::pan?draft:channel.pan;const float x=pb.getX()+(value+1)*.5f*pb.getWidth();
-        g.setOpacity(1);art.drawImage(g,art.panCap(),{x-9,pb.toFloat().getCentreY()-.5f*panCapHeight+panCapOffsetY,18,panCapHeight});
+        {
+            juce::Graphics::ScopedSaveState clipped(g);
+            // Keep the original 1:1 pixel scale. Clip only the trailing shadow
+            // to the PAN row, never the adjacent MUTE/SOLO/PFL controls.
+            g.reduceClipRegion(pan);
+            g.setOpacity(1);
+            art.drawImage(g,art.panCap(),{x-panCapWidth*.5f,pb.toFloat().getCentreY()-.5f*panCapHeight+panCapOffsetY,panCapWidth,panCapHeight});
+        }
         g.setColour(juce::Colour(0xffc7d4d9));g.drawText("PAN",pan.removeFromLeft(29),juce::Justification::centred);
         g.setFont(juce::FontOptions(9.f));g.setColour(juce::Colour(0xffa6cfda));
         const auto percent=juce::roundToInt(value*100.f);

@@ -28,5 +28,9 @@ constexpr int mixerRibbonContentWidth(int viewportWidth,int geometryWidth=0) noe
     return right;
 }
 // Figma 240:9018 compact: original cap at y=2, 32px tall; rail center y=20.5.
-inline constexpr float panCapHeight=32.f,panCapOffsetY=-2.5f;
+// Original WebView/Figma PNG is 18 x 40, with the physical cap
+// occupying roughly the upper 27 rows and a soft cast shadow below.
+// Align the physical centre to the track, not the full image canvas.
+inline constexpr float panCapWidth=18.f,panCapHeight=40.f,panCapBodyCentreY=13.5f;
+inline constexpr float panCapOffsetY=panCapHeight*.5f-panCapBodyCentreY;
 }

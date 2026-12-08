@@ -184,7 +184,28 @@ public:
         tint.addColour(0.34,juce::Colour(0xb8303336));
         tint.addColour(0.78,juce::Colour(0xca292c2f));
         g.setGradientFill(tint);g.fillRect(bounds);
-        g.setColour(juce::Colour(0xff101316));g.drawRoundedRectangle(bounds.reduced(.5f),3,1);
+        // Directional inset contact shadows and a grazing reflection on the
+        // opposing lip. This is baked into the existing static fader deck;
+        // no blur image, extra allocation or work on meter/drag updates.
+        const float wall=std::min(4.f,bounds.getWidth()*.18f);
+        const auto left=bounds.withWidth(wall);
+        const auto top=bounds.withHeight(std::min(6.f,bounds.getHeight()));
+        const auto right=bounds.withLeft(bounds.getRight()-wall);
+        const auto bottom=bounds.withTop(bounds.getBottom()-std::min(3.f,bounds.getHeight()));
+        juce::ColourGradient leftShade(juce::Colour(0xb8000000),left.getTopLeft(),
+            juce::Colour(0x00000000),left.getTopRight(),false);
+        leftShade.addColour(.35,juce::Colour(0x72000000));
+        g.setGradientFill(leftShade);g.fillRect(left);
+        juce::ColourGradient topShade(juce::Colour(0xc6000000),top.getTopLeft(),
+            juce::Colour(0x00000000),top.getBottomLeft(),false);
+        topShade.addColour(.3,juce::Colour(0x76000000));
+        g.setGradientFill(topShade);g.fillRect(top);
+        juce::ColourGradient rightLip(juce::Colour(0x00000000),right.getTopLeft(),
+            juce::Colour(0x368e959a),right.getTopRight(),false);
+        g.setGradientFill(rightLip);g.fillRect(right);
+        g.setGradientFill(juce::ColourGradient(juce::Colour(0x00000000),bottom.getTopLeft(),
+            juce::Colour(0x50878f95),bottom.getBottomLeft(),false));g.fillRect(bottom);
+        g.setColour(juce::Colour(0x9c080a0c));g.drawRoundedRectangle(bounds.reduced(.5f),3,1);
         g.setColour(juce::Colour(0xff51565a));
         g.drawHorizontalLine(int(bounds.getBottom())-1,bounds.getX()+3,bounds.getRight()-3);
     }
