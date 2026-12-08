@@ -120,6 +120,16 @@ int runFaderPanelProbe(int argc,char** argv){
     check(!clearClip->getToggleState()&&commands==1,"device epoch clears clip, no audio command emitted");
     const int unityY=int(std::round(ch.travel().getY()+ch.travel().getHeight()*(1-faderPercent(0.f)/100)));
     check(off.getPixelAt(123,unityY)==juce::Colour(0xffa6c0cc),"drawn unity tick shares the exact fader taper row");
+    const int slotX=juce::roundToInt(ch.travel().getCentreX());
+    const int lastSlot=juce::roundToInt(ch.travel().getBottom())-5;
+    const auto nearCap=off.getPixelAt(slotX,unityY+30);
+    const auto lit=off.getPixelAt(slotX,unityY+58);
+    const auto foot=off.getPixelAt(slotX,lastSlot);
+    check(lit.getGreen()>nearCap.getGreen()+18&&lit.getGreen()>foot.getGreen()+18,
+          "cast shadow darkens under the cap and the cyan slot rolls off at its foot");
+    check(off.getPixelAt(slotX+2,unityY+58).getGreen()<lit.getGreen(),
+          "slot light retains its dark side wall");
+
     s.meterLeft=-44;ch.setAccepted(s,1000);
     const auto low=raster();
     check(low.getPixelAt(49,bottom-1)==juce::Colour(0xffa5c0cc)&&

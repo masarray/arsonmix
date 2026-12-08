@@ -103,10 +103,14 @@ public:
         if(b.getHeight()<=0||getWidth()<100||getHeight()<130)return;
         const float shown=displayedDb();
         const float y=b.getY()+b.getHeight()*(1-faderPercent(shown,state.edge!=0)/100);
-        g.setColour(state.accent.withAlpha(0.47f));
-        g.fillRect(juce::Rectangle<float>(b.getCentreX()-1.5f,y,3,b.getBottom()-y));
-        g.setOpacity(1.0f);
-        art.drawImage(g,art.cap(state.main),{b.getCentreX()-13.5f,y-27,27,54});
+        // Meter-only and readout-only invalidations do not build gradients.
+        if(g.clipRegionIntersects(b.expanded(3.f,27.f).getSmallestIntegerContainer())){
+            drawFaderSlotLight(g,b,y);
+            juce::Graphics::ScopedSaveState wellClip(g);
+            // The moving shadow belongs to the recess, not the dB ruler.
+            g.reduceClipRegion(b.expanded(3.f,27.f).getSmallestIntegerContainer());
+            art.drawFaderCap(g,{b.getCentreX(),y},state.main);
+        }
         g.setColour((state.available||state.authorized)?(state.main?juce::Colour(0xffddc1a1):juce::Colour(0xff79d3e3)):juce::Colour(0xff7c8589));
         g.setFont(juce::FontOptions(15.f));
         g.drawText((state.available||state.readable)?juce::String(shown,1)+" dB":"-- dB",5,6,getWidth()-35,31,juce::Justification::centred);
@@ -224,7 +228,7 @@ private:
     void timerCallback()override{finishPreview();repaintFace();}
     void invalidateDeck(){deck={};meterRamp={};meterGrille={};}
     juce::Rectangle<int> faderDirty() const {
-        const int x=levelFaderColumns(getWidth()).faderX-5;
+        const int x=std::max(0,levelFaderColumns(getWidth()).faderX-12);
         return {x,0,std::max(0,getWidth()-x),getHeight()};
     }
     juce::Rectangle<int> meterDirty() const {
@@ -245,6 +249,26 @@ private:
             if(callback)callback({state.channel,state.edge,draft,final});
         }
     }
+    static void drawFaderSlotWalls(juce::Graphics& g,juce::Rectangle<float> slot) {
+        g.setColour(juce::Colour(0x3a80939d));g.fillRect(slot.withWidth(1.f));
+        g.setColour(juce::Colour(0xff020508));g.fillRect(slot.withLeft(slot.getRight()-1.f));
+    }
+    void drawFaderSlotLight(juce::Graphics& g,juce::Rectangle<float> travel,float capY)const{
+        // Approved WebView fader-box::after: one machined slot, dark above
+        // the cap, channel tint below, and a smooth roll-off at the foot.
+        const auto slot=travel.withSizeKeepingCentre(5.f,travel.getHeight()).withTop(capY);
+        if(slot.getHeight()<=1.f)return;
+        const float knee=travel.getY()+.85f*travel.getHeight();
+        const auto foot=juce::Colour(0xff0a222e);
+        const auto low=juce::Colour(0xff174354);
+        const auto light=state.accent.interpolatedWith(juce::Colour(0xff164959),.44f);
+        const auto start=capY<knee?light:low.interpolatedWith(foot,
+            juce::jlimit(0.f,1.f,(capY-knee)/(travel.getBottom()-knee)));
+        juce::ColourGradient gradient(start,slot.getTopLeft(),foot,slot.getBottomLeft(),false);
+        if(knee>capY)gradient.addColour((knee-capY)/slot.getHeight(),low);
+        g.setGradientFill(gradient);g.fillRect(slot);
+        drawFaderSlotWalls(g,slot);
+    }
     void buildDeck() {
         const int w=getWidth(),h=getHeight();
         // Bounded one image per *visible* panel. A very large unqualified host size
@@ -256,7 +280,9 @@ private:
         const auto b=travel();
         auto pocket=b.expanded(0,27);
         art.drawFaderPocket(g,pocket);
-        g.setColour(juce::Colour(0xff080e12));g.fillRect(b.withSizeKeepingCentre(5,b.getHeight()));
+        const auto slot=b.withSizeKeepingCentre(5,b.getHeight());
+        g.setColour(juce::Colour(0xff030a10));g.fillRect(slot);
+        drawFaderSlotWalls(g,slot);
         g.setColour(juce::Colour(0xff090c0e));g.fillRoundedRectangle(juce::Rectangle<float>(3,6,float(w-6),31),2);
         buildMeterArtwork(g);
         const auto columns=levelFaderColumns(w);

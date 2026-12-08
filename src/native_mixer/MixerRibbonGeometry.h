@@ -27,11 +27,11 @@ constexpr int mixerRibbonContentWidth(int viewportWidth,int geometryWidth=0) noe
         if(s.width>0&&s.x+s.width+8>right)right=s.x+s.width+8;
     return right;
 }
-// Figma 240:9018 compact: original cap at y=2, 32px tall; rail center y=20.5.
-// Original WebView/Figma PNG is 18 x 40, with the physical cap
-// occupying roughly the upper 27 rows and a soft cast shadow below.
-// Align the physical centre to the track, not the full image canvas.
+// Approved 813px WebView capture: the metal shaft starts 11px above
+// the groove centre. The earlier JUCE raster measured only 9px above.
+// Keep the original 18x40 image and align its cap independently of the
+// shadow; the 2px correction is local to the painted sprite.
 inline constexpr float panCapWidth=18.f,panCapHeight=40.f,panCapBodyCentreY=13.5f;
-inline constexpr float panCapOpticalLift=1.f;
+inline constexpr float panCapOpticalLift=3.f;
 inline constexpr float panCapOffsetY=panCapHeight*.5f-panCapBodyCentreY-panCapOpticalLift;
 }

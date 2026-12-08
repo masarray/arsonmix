@@ -65,8 +65,8 @@ int main(int argc,char** argv) {
         require(assets.panCap().getWidth()==panCapWidth&&assets.panCap().getHeight()==panCapHeight,
                 "PAN cap preserves original 1:1 source pixel dimensions");
         const auto opticalBodyY=panCapOffsetY-panCapHeight*.5f+panCapBodyCentreY;
-        require(std::abs(opticalBodyY-(-1.f))<.001f,
-                "PAN optical body centre is 1 px above the track, excluding cast shadow");
+        require(std::abs(opticalBodyY-(-3.f))<.001f,
+                "PAN optical body centre is 3 px above the track, excluding cast shadow");
         HardwareArtwork::drawImage(g,assets.panCap(),{100,132,panCapWidth,panCapHeight});
         HardwareArtwork::drawImage(g,assets.cap(false),{142,132,27,54});
         HardwareArtwork::drawImage(g,assets.cap(true),{190,132,27,54});

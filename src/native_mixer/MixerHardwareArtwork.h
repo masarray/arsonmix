@@ -5,6 +5,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "NativeMixerArtworkBinary.h"
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <optional>
 #include <stdexcept>
@@ -38,6 +39,7 @@ public:
           wire_in_dot(svg(NativeMixerArtworkBinary::wire_in_dot_svg,NativeMixerArtworkBinary::wire_in_dot_svgSize)),
           wire_level(svg(NativeMixerArtworkBinary::wire_level_svg,NativeMixerArtworkBinary::wire_level_svgSize)),
           wire_level_notch(svg(NativeMixerArtworkBinary::wire_level_notch_svg,NativeMixerArtworkBinary::wire_level_notch_svgSize)) {
+        (void)sharedFaderShadow();
         if (keys.getWidth()!=228 || keys.getHeight()!=90 || pfl.getWidth()!=114 || pfl.getHeight()!=30)
             throw std::runtime_error("Invalid hardware atlas dimensions");
         for (int row=0;row<3;++row)
@@ -55,6 +57,15 @@ public:
                            : keyCells[static_cast<size_t>(c->row*4+c->column)];
     }
     const juce::Image& cap(bool main) const noexcept {return main?rose:silver;}
+    void drawFaderCap(juce::Graphics& g,juce::Point<float> centre,bool main)const{
+        // A static shared mask for the WebView 20px cast and 4px contact
+        // shadows. Drag only translates the mask and original cap.
+        const auto bounds=juce::Rectangle<float>(27,54).withCentre(centre);
+        g.setOpacity(1.f);
+        const auto& shadow=sharedFaderShadow();
+        g.drawImageAt(shadow,juce::roundToInt(bounds.getX())-12,juce::roundToInt(bounds.getY()));
+        drawImage(g,cap(main),bounds);
+    }
     const juce::Image& panCap() const noexcept {return pan;}
     const juce::Image& gainKnob() const noexcept {return gain;}
     // Shipped WebView --armix-chassis: one unbroken grain/tint on each
@@ -232,6 +243,27 @@ public:
         drawImage(g,face(kind,state),{b.x,b.y,b.w,b.h});
     }
 private:
+    static const juce::Image& sharedFaderShadow(){
+        static const auto shadow=[] {
+            juce::Image image(juce::Image::ARGB,51,90,true);
+            const auto coverage=[](float p,float a,float b,float sigma){
+                const float s=sigma*1.41421356f;
+                return .5f*(std::erf((b-p)/s)-std::erf((a-p)/s));
+            };
+            for(int y=0;y<image.getHeight();++y){
+                const float castY=coverage(y+.5f,21.f,73.f,5.f)*.80f;
+                const float contactY=coverage(y+.5f,8.f,54.f,1.5f)*.67f;
+                for(int x=0;x<image.getWidth();++x){
+                    const float px=x-11.5f;
+                    const float cast=castY*coverage(px,1.f,26.f,5.f);
+                    const float contact=contactY*coverage(px,4.f,23.f,1.5f);
+                    image.setPixelAt(x,y,juce::Colours::black.withAlpha(cast+contact*(1.f-cast)));
+                }
+            }
+            return image;
+        }();
+        return shadow;
+    }
     static void drawExactGlyph(juce::Graphics& g,const juce::Drawable* glyph,juce::Point<float> c,float size){
         if(glyph)glyph->drawWithin(g,juce::Rectangle<float>(size,size).withCentre(c),
                                   juce::RectanglePlacement::centred,1.f);
