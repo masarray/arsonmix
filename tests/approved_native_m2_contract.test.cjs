@@ -3222,7 +3222,7 @@ test("P0 automatic cold-start Show replaces only pristine SOURCE NONE ChannelId"
  assert.doesNotMatch(restore,/mixerSessionId_=doc.id/);
  assert.match(restore,/if\(!isNativeMixerActive\(\)\)acceptSessionIdentity\(\);/);
  const completion=restore.slice(restore.indexOf("const auto finish=[this,acceptSessionIdentity"),restore.indexOf("if(allowDeferredStartup"));
- assert.match(completion,/if\(error.isNotEmpty\(\)\)\s*\{[\s\S]*?return error;\s*\}\s*mixerSessionRecoveryPending_=false;\s*acceptSessionIdentity\(\);/);
+ assert.match(completion,/if\(error.isNotEmpty\(\)\)\s*\{[\s\S]*?return error;\s*\}(?:\s*\/\/[^\n]*\n)*\s*mixerSessionStartupInspected_=true;\s*mixerSessionRecoveryPending_=false;\s*acceptSessionIdentity\(\);/);
  assert.match(restore,/failure=safe->restoreDeviceMixerSession\([\s\S]*?&factory,allowFxHold\);\s*\}\s*const auto result=finish\(failure\)/);
  assert.match(restore,/error=restoreDeviceMixerSession\(std::move\(doc\),states,\s*plan\.replacePristineStartup,plan\.bindingMode,nullptr,allowFxHold\);\s*return finish\(error\)/);
  assert.match(recovery,/context.nativeAlreadyActive && fromDisk &&/);
