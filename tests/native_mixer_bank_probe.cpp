@@ -355,16 +355,18 @@ static void probePrismPlayer(const char* outputDir=nullptr){
             juce::Graphics glass(pane);
             NativePlayerPanel::paintPrismWindowSurface(glass,pane.getBounds(),true);
             const auto center=pane.getPixelAt(226,340);
-            check(pane.getPixelAt(0,0).getAlpha()==0&&center.getAlpha()>=127&&center.getAlpha()<=151,
-                  "Figma Player pane leaves rounded outside corners and true 50-59 percent interior alpha");
+            // Owner field correction: smoked glass must not reveal mixer labels.
+            check(pane.getPixelAt(0,0).getAlpha()==0&&center.getAlpha()>=232&&center.getAlpha()<=242,
+                  "Player pane has clear rounded corners and dense 91-95 percent interior alpha");
             const auto renderAgainst=[&](juce::Colour backing) {
                 juce::Image image(juce::Image::RGB,452,684,true);
                 juce::Graphics g(image);g.fillAll(backing);g.drawImageAt(pane,0,0);
                 return image.getPixelAt(226,340);
             };
-            check(renderAgainst(juce::Colours::white).getRed()>
-                  renderAgainst(juce::Colours::black).getRed()+100,
-                  "Player glass transmits backdrop instead of drawing a pre-flattened gray fill");
+            const int transmitted=int(renderAgainst(juce::Colours::white).getRed())-
+                                  int(renderAgainst(juce::Colours::black).getRed());
+            check(transmitted>=12&&transmitted<=24,
+                  "Smoked glass transmits a restrained backdrop signal, neither invisible nor opaque");
             NativePlayerPanel windowContent(artwork);windowContent.setSize(452,640);
             windowContent.setPrismWindowBacked();
             const auto liveFace=windowContent.createComponentSnapshot(windowContent.getLocalBounds());
@@ -2948,6 +2950,35 @@ int runBankProbe(int argc,char** argv){
             check(stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(image,stream),"SVG menu raster saved");
         }
         juce::PopupMenu::dismissAllActiveMenus();
+        // Render the same scoped routing LookAndFeel used by IN/OUT/EXT, not
+        // the generic application menu above. Submenus use that same skin.
+        auto routing=makeRoutingSvgMenu();
+        routing.addSectionHeader("IN - Physical input");
+        routing.addItem(1,"None",true,true);
+        auto mono=makeRoutingSvgMenu();mono.addItem(2,"Input 1");
+        routing.addSubMenu("Mono inputs",mono);
+        auto stereo=makeRoutingSvgMenu();stereo.addItem(3,"Input 1/2");
+        routing.addSubMenu("Stereo inputs",stereo);
+        routing.addItem(4,"Custom stereo L/R...");
+        routing.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&anchor));
+        auto* routePeer=juce::Component::getCurrentlyModalComponent();
+        check(routePeer&&routePeer!=&anchor&&routePeer->isShowing(),"routing dropdown has real popup peer");
+        const auto raster=routePeer->createComponentSnapshot(routePeer->getLocalBounds());
+        check(raster.isValid()&&raster.getWidth()>=234,"compact brushed routing menu width");
+        int metalRows=0,routeRows=0;
+        for(int y=8;y<raster.getHeight()-8;++y){
+            const auto colour=raster.getPixelAt(raster.getWidth()-45,y);
+            routeRows+=colour.getARGB()==0xff253035||colour.getARGB()==0xff384b51;
+            metalRows+=colour.getRed()>=48&&colour.getRed()<=100&&colour.getRed()>=colour.getBlue()-14;
+        }
+        check(routeRows>=58&&metalRows>=5,"routing rows and brushed chassis both visible");
+        if(argc>1){
+            const auto file=juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(argv[1])).getSiblingFile("native-routing-menu-debug.png");
+            check(!file.exists()||file.deleteFile(),"replace routing popup raster");
+            juce::FileOutputStream stream(file);
+            check(stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(raster,stream),"capture actual routing popup");
+        }
+        juce::PopupMenu::dismissAllActiveMenus();
         anchor.removeFromDesktop();
     }
     {
@@ -2971,6 +3002,36 @@ int runBankProbe(int argc,char** argv){
         check(submitted==1&&recoveryRequest.getProperty("action",{})==juce::var("nativeAudioIoInventory")&&
                   shell.nativeActive(),
               "recovery opens only the canonical native inventory with no WebView adapter");
+        const auto findTab=[](auto&& self,juce::Component& c,const juce::String& name)->juce::Button*{
+            if(auto* b=dynamic_cast<juce::Button*>(&c);b&&b->getButtonText()==name)return b;
+            for(auto* child:c.getChildren())if(auto* found=self(self,*child,name))return found;
+            return nullptr;
+        };
+        auto* playerTab=findTab(findTab,shell,"Player");
+        check(playerTab&&playerTab->isShowing(),"Player workflow is available with no audio device");
+        playerTab->onClick();
+        check(recoveryRequest.getProperty("action",{})==juce::var("nativeAuxPlayer"),
+              "Player tab dispatches owned window request without waiting for transport readback");
+        auto* ioTab=findTab(findTab,shell,"Audio I/O");
+        check(ioTab&&ioTab->isShowing(),"Audio I/O workflow remains available");
+        const int beforeIo=submitted;ioTab->onClick();
+        check(submitted==beforeIo+1&&recoveryRequest.getProperty("action",{})==juce::var("nativeAudioIoInventory"),
+              "Audio I/O tab opens one canonical inventory request");
+        {
+            HardwareArtwork art;
+            NativeAuxiliaryWindow<NativePlayerPanel> player(shell,"ArSon Player",art,452,684);
+            check(player.present()&&player.ready(),"Player presents an actual owned modeless desktop peer");
+            const auto raster=player.createComponentSnapshot(player.getLocalBounds(),true,1.f);
+            check(raster.isValid(),"owned Player full window raster");
+            if(argc>1){
+                const auto file=juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(argv[1])).getSiblingFile("native-player-owned-debug.png");
+                check(!file.exists()||file.deleteFile(),"replace Player window raster");
+                juce::FileOutputStream stream(file);
+                check(stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(raster,stream),"capture real owned Player window");
+            }
+            player.hide();check(!player.ready()&&player.present(),"Player can close and reopen the same peer");
+            player.hide();
+        }
         shell.removeFromDesktop();
     }
     {
