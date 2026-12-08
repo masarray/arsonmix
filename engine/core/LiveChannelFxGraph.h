@@ -36,11 +36,16 @@ public:
     static constexpr int maxInsertsPerStrip=8; // fixed capacity, no RT allocation
     using Processor=juce::AudioProcessor;
 
+    // An unavailable saved insert still owns its exact catalog/slot/state.
+    // Only a serial lane may receive dry PCM; a wet return never leaks dry.
+    enum class RestoreMode : std::uint8_t { ready, dryOnSerial, silent };
+
     struct FxInstance final : juce::AudioProcessorListener {
         std::unique_ptr<Processor> processor;
         RealtimeNativeFxControl* nativeControl=nullptr; // bound once OFF realtime
         bool continuousBypassProcessing=false; // prepared once; no dynamic cast in RT
         bool silenceBypass=false; // immutable for this prepared processor lease
+        const RestoreMode restoreMode;
         const bool faultDryEligible; // verified external stereo effect, never inferred in AUDIO
         juce::MidiBuffer midi;
         const juce::String catalogId;
@@ -131,19 +136,20 @@ public:
         }
 
         FxInstance(std::unique_ptr<Processor> p,juce::String id,juce::String label,
-                   int maxSamples,juce::String restoredInstance={},bool allowSerialFaultDry=false)
-            : processor(std::move(p)),faultDryEligible(allowSerialFaultDry),catalogId(std::move(id)),name(std::move(label)),
+                   int maxSamples,juce::String restoredInstance={},bool allowSerialFaultDry=false,
+                   RestoreMode restoredMode=RestoreMode::ready)
+            : processor(std::move(p)),restoreMode(restoredMode),faultDryEligible(allowSerialFaultDry),catalogId(std::move(id)),name(std::move(label)),
               // A restored .smix insert retains the SAME logical identity.
               // Newly-added FX still receive a fresh per-process token.
               instanceId(restoredInstance.isNotEmpty()?std::move(restoredInstance):
                   "g5c-"+juce::String(static_cast<juce::int64>(
                       allocateInstanceId()))),
               latencySamples(processor?processor->getLatencySamples():0),
-              dryLeft(static_cast<std::size_t>(maxSamples)),
-              dryRight(static_cast<std::size_t>(maxSamples)) {
+              dryLeft(restoredMode==RestoreMode::ready?static_cast<std::size_t>(maxSamples):0),
+              dryRight(restoredMode==RestoreMode::ready?static_cast<std::size_t>(maxSamples):0) {
             reserveRestoredInstanceId(instanceId);
             if(!dryDelay.prepare(latencySamples))throw std::invalid_argument("VST3 latency exceeds prepared delay budget");
-            midi.ensureSize(1024);
+            if(restoredMode==RestoreMode::ready)midi.ensureSize(1024);
             processTiming.seed(static_cast<std::uint32_t>(instanceId.hashCode()));
             workloadEvidence.prepare(processor?processor->getSampleRate():0.);
             const double profileRate=processor?processor->getSampleRate():0.;
@@ -209,7 +215,8 @@ public:
             try {
                 juce::MemoryBlock candidate;
                 processor->getStateInformation(candidate);
-                if(candidate.getSize()==0||candidate.getSize()>8U*1024U*1024U||
+                if((candidate.getSize()==0&&!nativeControl->preservesEmptyStateSnapshot())||
+                   candidate.getSize()>8U*1024U*1024U||
                    processFaulted()||!nativeControl->stateSnapshotQuiescent())return false;
                 out=std::move(candidate);
                 return true;
@@ -243,6 +250,14 @@ public:
         }
         void render(float* left,float* right,int samples,bool rackBypassed=false,
                     bool serialFaultDry=false) noexcept {
+            if(restoreMode!=RestoreMode::ready) {
+                // No vendor/DSP invocation, transition state, lock or allocation.
+                if(samples>0&&(restoreMode==RestoreMode::silent||!serialFaultDry)){
+                    juce::FloatVectorOperations::clear(left,samples);
+                    juce::FloatVectorOperations::clear(right,samples);
+                }
+                return;
+            }
             if(processing.test_and_set(std::memory_order_acquire)) {
                 contention.fetch_add(1,std::memory_order_relaxed);
                 juce::FloatVectorOperations::clear(left,samples);

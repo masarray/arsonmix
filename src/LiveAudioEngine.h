@@ -2362,7 +2362,7 @@ public:
             armix::session::MixerDeviceBindingPolicy::Mode mode=
                 armix::session::MixerDeviceBindingPolicy::Mode::exact,
             const armix::session::NativeMixerSessionFxRestore::ExternalFactory* external=nullptr,
-            bool keepVerifiedMain=false) {
+            bool keepVerifiedMain=false,juce::StringArray* heldSlots=nullptr) {
         if((replaceActive?secondaryOutput_.armed():!allOutputsDisarmed())||
            independent_.active()||!attached_||
            !directFence_.permitted()||handoff_.busy()||
@@ -2416,9 +2416,10 @@ public:
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
         armix::session::NativeMixerSessionFxRestore::ExternalFactory verifiedFactory;
         if(external){
-            verifiedFactory=[&](const auto& insert,const auto& state,auto& out){
-                const auto failure=(*external)(insert,state,out);
-                if(failure.isNotEmpty())return failure;
+            verifiedFactory=[&](const auto& insert,const auto& state,auto& out)
+                    ->armix::session::FxRestoreResult {
+                const auto result=(*external)(insert,state,out);
+                if(result.error.isNotEmpty())return result;
                 auto* proxy=dynamic_cast<armix::vst::RuntimeVst3GraphProcessor*>(out.get());
                 if(!proxy||proxy->getSampleRate()!=inspected.live.rate||
                    !proxy->preparedQuantumMatches(inspected.live.frames))
@@ -2432,8 +2433,10 @@ public:
             checkedExternal=&verifiedFactory;
         }
 #endif
+        juce::StringArray held;
         const auto error=armix::session::NativeMixerSessionFxRestore::prepare(
-            document,states,formats_,inspected.live.rate,document.request.maxFrames,ep,next,bank,checkedExternal);
+            document,states,formats_,inspected.live.rate,document.request.maxFrames,ep,next,bank,checkedExternal,
+            heldSlots?&held:nullptr);
         if(error.isNotEmpty())return "FX_PREPARE_FAILED: "+error;
         if(!directFence_.permitted())
             return "NEEDS_REMAP: DIRECT authorization changed during FX preparation";
@@ -2459,6 +2462,7 @@ public:
             setMasterGainLinear(gain);
             setMasterMuted(mute);setMasterMono(mono);
         }
+        if(heldSlots)*heldSlots=std::move(held);
         return {};
     }
 
@@ -3344,7 +3348,7 @@ public:
 #endif
                     std::unique_ptr<juce::AudioProcessor> processor;
                     bool faultDryEligible=false;
-                    const auto error=vendor&&external?(*external)(insert,state,processor):
+                    const auto error=vendor&&external?(*external)(insert,state,processor).error:
                         armix::session::NativeMixerSessionFxRestore::prepareProcessor(
                             insert,&state,formats_,rate,juce::jmax(32,frames),processor,&faultDryEligible);
                     if(error.isNotEmpty())return error;

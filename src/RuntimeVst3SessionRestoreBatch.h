@@ -3,6 +3,7 @@
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
 #include "RuntimeVst3GraphProcessor.h"
 #include "NativeMixerSessionDocument.h"
+#include "NativeMixerSessionFxIdentity.h"
 #include "NativeLogicalMixerWorkspace.h"
 #include "NativeFxRackArchive.h"
 #include "Vst3DescriptionCache.h"
@@ -39,6 +40,22 @@ public:
         if(error.isEmpty()){doc=candidate.document();states=candidate.states();}
         return error;
     }
+    // Physical session restore isolates worker refusal in the slot that
+    // owns it. Strict rack import and newly-authored default slots keep
+    // their existing all-or-nothing admission semantics.
+    template<class Skip>
+    juce::String stageSession(armix::session::MixerSessionDocument& doc,
+            std::vector<armix::shows::BinaryState>& states,const juce::File& executable,
+            double rate,int frames,Skip&& skip,
+            const std::vector<armix::session::StoredInsert>& defaults={},
+            const armix::vst::DescriptionCache& cache=armix::vst::DescriptionCache{}) {
+        if(defaults.empty())return stageImpl(doc,states,executable,rate,frames,skip,cache,{},nullptr,false,true);
+        armix::session::NativeLogicalMixerWorkspace candidate;
+        if(!doc.logicalOnly||!candidate.load(doc,states))return "Invalid logical default preparation";
+        const auto error=stageImpl(doc,states,executable,rate,frames,skip,cache,defaults,&candidate,false,true);
+        if(error.isEmpty()){doc=candidate.document();states=candidate.states();}
+        return error;
+    }
     // Explicit legacy routing APPLY uses transient lane/slot keys, never
     // persisted ChannelIds. Prepare only missing owners on the same IO
     // worker and retain the receipt from the actual worker used for PCM.
@@ -59,7 +76,8 @@ private:
             const juce::File& executable,double rate,int frames,Skip&& skip,
             const armix::vst::DescriptionCache& cache,
             const std::vector<armix::session::StoredInsert>& defaults,
-            armix::session::NativeLogicalMixerWorkspace* candidate,bool routingDefaults=false) {
+            armix::session::NativeLogicalMixerWorkspace* candidate,bool routingDefaults=false,
+            bool recoverStored=false) {
         if(!entries_.empty())return "Runtime restore batch already used";
         rate_=rate;frames_=frames;executable_=executable;
         const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(12);
@@ -72,7 +90,7 @@ private:
         struct Planned {
             const armix::session::StoredInsert* insert;
             const armix::shows::BinaryState* state;
-            juce::PluginDescription description;
+            std::optional<juce::PluginDescription> description;
         };
         std::vector<Planned> plan;
         std::unordered_set<std::string> identities,verifiedHashes,slots;
@@ -80,24 +98,28 @@ private:
         const auto resolve=[&](const armix::session::StoredInsert& insert){
             const auto remaining=std::chrono::duration_cast<std::chrono::milliseconds>(
                 deadline-std::chrono::steady_clock::now()).count();
+            // One uncached module must not consume the batch deadline.
+            const auto budget=recoverStored&&insert.sha256.isNotEmpty()?
+                std::min<std::int64_t>(remaining,1500):remaining;
             return cache.findOrScanOnIo(insert.path,insert.uid,insert.name,
-                static_cast<int>(std::max<std::int64_t>(0,remaining)));
+                static_cast<int>(std::max<std::int64_t>(0,budget)));
         };
         for(const auto& insert:doc.inserts){
             if(skip(insert.catalogId))continue;
-            if(std::chrono::steady_clock::now()>=deadline)return "Isolated VST3 restore timed out";
+            if(!recoverStored&&std::chrono::steady_clock::now()>=deadline)return "Isolated VST3 restore timed out";
             const auto found=byHash.find(insert.sha256.toStdString());
-            if(found==byHash.end()||found->second->bytes.isEmpty()||
+            if(found==byHash.end()||(!recoverStored&&found->second->bytes.isEmpty())||
                found->second->bytes.getSize()>armix::storage::NativePresetArchive::maxStateBytes||
                (verifiedHashes.insert(found->first).second&&
                 juce::SHA256(found->second->bytes).toHexString()!=insert.sha256))
                 return "Missing or corrupt isolated VST3 state: "+insert.catalogId;
-            const auto desc=resolve(insert);
-            if(!desc)return "Isolated VST3 identity unavailable: "+insert.catalogId;
+            const auto desc=std::chrono::steady_clock::now()<deadline&&!found->second->bytes.isEmpty()?
+                resolve(insert):std::optional<juce::PluginDescription>{};
+            if(!desc&&!recoverStored)return "Isolated VST3 identity unavailable: "+insert.catalogId;
             if(!slots.insert(slotKey(insert)).second||
                (insert.instanceId.isNotEmpty()&&!identities.insert(insert.instanceId.toStdString()).second))
                 return "Duplicate isolated VST3 slot or instance identity";
-            plan.push_back({&insert,found->second,*desc});
+            plan.push_back({&insert,found->second,desc});
         }
         for(const auto& insert:defaults){
             if((!routingDefaults&&(!candidate||!doc.logicalOnly))||skip(insert.catalogId)||
@@ -118,8 +140,8 @@ private:
         }
         // Bound simultaneous cold starts (not total resident owners).
         // All process preparation remains on the same existing IO thread.
-        // A failed batch destroys every staged process, never exposes a
-        // partially restored rack, and never waits on vendor termination.
+        // No partially published graph: stage every ready or locally
+        // unavailable owner, then hand off one complete bank on CONTROL.
         decltype(entries_) staged;
         constexpr std::size_t maxLaunching=4;
         std::size_t routingStateBytes=0;
@@ -128,18 +150,30 @@ private:
             std::vector<Entry> launching;
             launching.reserve(end-base);
             for(auto i=base;i<end;++i){
-                if(std::chrono::steady_clock::now()>=deadline)return "Isolated VST3 restore timed out";
                 const auto& p=plan[i];
+                if(!p.description||std::chrono::steady_clock::now()>=deadline){
+                    if(!recoverStored||!p.state)return "Isolated VST3 restore timed out";
+                    stageUnavailable(staged,*p.insert,p.description?&*p.description:nullptr);
+                    continue;
+                }
                 auto worker=std::make_unique<armix::vst::RuntimeVst3Process>();
                 const bool started=p.state?
-                    worker->start(executable,p.description,rate,frames,p.state->bytes):
-                    worker->start(executable,p.description,rate,frames);
-                if(!started)return "Isolated VST3 worker launch failed: "+p.insert->catalogId;
-                launching.push_back({*p.insert,p.description,std::move(worker),p.state==nullptr,false});
+                    worker->start(executable,*p.description,rate,frames,p.state->bytes):
+                    worker->start(executable,*p.description,rate,frames);
+                if(!started){
+                    if(!recoverStored||!p.state)return "Isolated VST3 worker launch failed: "+p.insert->catalogId;
+                    stageUnavailable(staged,*p.insert,&*p.description);
+                    continue;
+                }
+                launching.push_back({*p.insert,*p.description,std::move(worker),p.state==nullptr,false});
+                if(recoverStored&&p.state)launching.back().restoreDeadline=
+                    std::chrono::steady_clock::now()+std::chrono::seconds(4);
             }
             while(!launching.empty()){
-                if(std::chrono::steady_clock::now()>=deadline)return "Isolated VST3 restore timed out";
+                const auto now=std::chrono::steady_clock::now();
                 for(auto i=launching.begin();i!=launching.end();){
+                    if(now>=deadline&&(!recoverStored||i->needsDefaultState))
+                        return "Isolated VST3 restore timed out";
                     if(i->worker->serviceStartup()){
                         if(i->needsDefaultState){
                             using Result=RuntimeVst3Process::ControlResult;
@@ -168,11 +202,12 @@ private:
                         }
                         const auto key=slotKey(i->insert);
                         staged.emplace(key,std::move(*i));i=launching.erase(i);
-                    }else{
-                        if(i->worker->startupFailed())
+                    }else if(now>=deadline||now>=i->restoreDeadline||i->worker->startupFailed()){
+                        if(!recoverStored||i->needsDefaultState)
                             return "Isolated VST3 restore failed: "+i->insert.catalogId;
-                        ++i;
-                    }
+                        stageUnavailable(staged,i->insert,&i->description);
+                        i=launching.erase(i); // dropped worker retires without waiting
+                    }else ++i;
                 }
                 if(!launching.empty())std::this_thread::sleep_for(std::chrono::milliseconds(5));
             }
@@ -259,30 +294,56 @@ public:
     // CONTROL only after IO completion. Consume one exact stable owner.
     juce::String take(const armix::session::StoredInsert& insert,const armix::shows::BinaryState& state,
             std::unique_ptr<juce::AudioProcessor>& out) {
+        return takeImpl(insert,state,out,false).error;
+    }
+    armix::session::FxRestoreResult takeSession(const armix::session::StoredInsert& insert,
+            const armix::shows::BinaryState& state,std::unique_ptr<juce::AudioProcessor>& out) {
+        return takeImpl(insert,state,out,true);
+    }
+private:
+    armix::session::FxRestoreResult takeImpl(const armix::session::StoredInsert& insert,
+            const armix::shows::BinaryState& state,std::unique_ptr<juce::AudioProcessor>& out,
+            bool recoverStored) {
+        using Result=armix::session::FxRestoreResult;
         const auto found=entries_.find(slotKey(insert));
-        if(found==entries_.end())return "Isolated VST3 prepared owner missing";
+        if(found==entries_.end())return {juce::String("Isolated VST3 prepared owner missing")};
         auto& e=found->second;
         if(e.insert.channel!=insert.channel||e.insert.slot!=insert.slot||
            e.insert.instanceId!=insert.instanceId||e.insert.bypass!=insert.bypass||
            e.insert.catalogId!=insert.catalogId||e.insert.path!=insert.path||
            e.insert.uid!=insert.uid||e.insert.name!=insert.name||
            e.insert.sha256!=insert.sha256||state.sha256!=insert.sha256)
-            return "Isolated VST3 prepared identity changed";
+            return {juce::String("Isolated VST3 prepared identity changed")};
+        const auto fallback=e.unavailable!=Result::Local::none?e.unavailable:
+            e.description.isInstrument?Result::Local::silent:Result::Local::drySerial;
+        if(!e.worker){
+            entries_.erase(found);
+            return {juce::String("Isolated VST3 slot unavailable"),recoverStored?fallback:Result::Local::none};
+        }
         using Proxy=armix::vst::RuntimeVst3GraphProcessor;
         auto proxy=Proxy::create(executable_,e.description,rate_,frames_,state.bytes,
             std::move(e.worker),Proxy::Host::Fallback::silence);
-        if(!proxy)return "Isolated VST3 prepared worker no longer ready";
         entries_.erase(found);
+        if(!proxy)return {juce::String("Isolated VST3 prepared worker no longer ready"),
+            recoverStored?fallback:Result::Local::none};
         out=std::move(proxy);return {};
     }
-private:
     struct Entry {
         armix::session::StoredInsert insert;
         juce::PluginDescription description;
         std::unique_ptr<armix::vst::RuntimeVst3Process> worker;
         bool needsDefaultState=false,captureStarted=false;
         std::optional<RuntimeVst3Process::ControlReceipt> defaultReceipt;
+        armix::session::FxRestoreResult::Local unavailable=armix::session::FxRestoreResult::Local::none;
+        std::chrono::steady_clock::time_point restoreDeadline=std::chrono::steady_clock::time_point::max();
     };
+    static void stageUnavailable(std::unordered_map<std::string,Entry>& staged,
+            const armix::session::StoredInsert& insert,const juce::PluginDescription* description) {
+        using Local=armix::session::FxRestoreResult::Local;
+        Entry entry;entry.insert=insert;
+        entry.unavailable=description&&!description->isInstrument?Local::drySerial:Local::silent;
+        staged.emplace(slotKey(insert),std::move(entry));
+    }
     std::unordered_map<std::string,Entry> entries_;
     std::vector<armix::session::StoredInsert> rackInserts_;
     juce::File executable_;

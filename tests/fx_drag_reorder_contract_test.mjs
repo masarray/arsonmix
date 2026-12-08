@@ -178,17 +178,20 @@ test('isolated physical mixer Open stages workers before the canonical graph tra
  assert.match(scan,/if\(!known.isEmpty\(\)\)return choose\(known,uid,name\)/);
  assert.match(scan,/ScanIsolation::inspect\(path,discovered,false,\{\},budgetMs\)/);
  assert.doesNotMatch(scan,/createPluginInstance|findAllTypesForFile/);
- assert.match(restore,/worker->start\(executable,p.description,rate,frames,p.state->bytes\)/);
+ assert.match(restore,/worker->start\(executable,\*p\.description,rate,frames,p\.state->bytes\)/);
  assert.match(restore,/verifiedHashes.insert\(found->first\).second/);
  assert.match(restore,/constexpr std::size_t maxLaunching=4;/);
  assert.match(restore,/entries_=std::move\(staged\)/);
  assert.match(restore,/entries_\.erase\(found\)/);
  assert.match(native,/mixerSessionWorker_\.rackArchive\(\s*\[job,executable,rate,frames\]/);
  assert.match(native,/stamp!=live\.sessionCheckpointStamp\(\)/);
- assert.match(native,/job->batch\.take\(insert,state,out\)/);
+ assert.match(native,/job->batch\.takeSession\(insert,state,out\)/);
  assert.match(engine,/runtimeVst3IsolationRequired\(\)&&!external&&/);
  assert.match(engine,/document,states,formats_,inspected\.live\.rate,document\.request\.maxFrames,ep,next,bank,checkedExternal/);
- assert.match(engine,/const auto failure=\(\*external\)\(insert,state,out\)/);
+ assert.match(engine,/const auto result=\(\*external\)\(insert,state,out\)/);
+ assert.match(engine,/if\(result\.error\.isNotEmpty\(\)\)return result/);
+ assert.match(factory,/slot\.local==FxRestoreResult::Local::none/);
+ assert.match(restore,/stageUnavailable\(staged,i->insert,&i->description\)/);
  assert.match(engine,/!proxy->preparedQuantumMatches\(inspected.live.frames\)/);
  assert.match(engine,/checkedExternal=&verifiedFactory/);
 });
@@ -199,13 +202,13 @@ test('isolated cold startup restores only after worker preparation and never aut
  const restore=native.slice(start,end);
  assert.match(restore,/allowDeferredStartup&&startupFxGuard_&&LiveAudioEngine::runtimeVst3IsolationRequired\(\)/);
  assert.match(restore,/checkpoint\.source!=Recovery::Source::retained/);
- assert.match(restore,/job->batch\.stage\(job->doc,job->states,executable,rate,frames/);
+ assert.match(restore,/job->batch\.stageSession\(job->doc,job->states,executable,rate,frames/);
  assert.match(restore,/auto currentStamp=live\.sessionCheckpointStamp\(\);/);
  assert.match(restore,/stamp==currentStamp&&workspace==safe->workspaceGeneration_/);
  assert.match(restore,/epoch==live\.dryRoutingLabEpoch\(\)&&safe->mixerSessionRecoveryPending_/);
  assert.match(restore,/epoch==live\.dryRoutingLabEpoch\(\)&&safe->mixerSessionRecoveryPending_&&\s*live\.allOutputsDisarmed\(\)&&/);
  assert.match(restore,/if\(failure.isEmpty\(\)&&\(!ownsBinding\|\|/);
- assert.match(restore,/plan\.replacePristineStartup,nullptr,plan\.bindingMode,&factory/);
+ assert.match(restore,/safe->restoreDeviceMixerSession\(std::move\(job->doc\),job->states,\s*plan\.replacePristineStartup,plan\.bindingMode,&factory,allowFxHold\)/);
  assert.match(restore,/const auto result=finish\(failure\)/);
  assert.match(restore,/startupIsolatedRestorePending_=true;\s*mixerSessionRecoveryPending_=true;/);
  assert.match(native,/if\(startupFxGuard_ && !startupIsolatedRestorePending_ && mixerPresentationReady\(\) &&\s*juce::Time::getMillisecondCounter\(\)-startupFxGuardTick_>=15000u\) \{\s*if\(startupFxGuard_->complete\(\)\)startupFxGuard_\.reset\(\);/);
@@ -265,7 +268,7 @@ test('first disk Apply keeps the same deferred receipt and verified driver on is
  assert.match(native,/if\(explicitDiskApply&&!ownsBinding\)\{\s*liveApplyCompletion\("Audio binding changed during isolated Apply",false\)/);
  assert.match(native,/if\(explicitDiskApply\)\{liveApplyCompletion\(result,ownsBinding\);return;\}/);
  assert.match(native,/if\(safeRollback&&!rollbackInstalledMixer\)\{[\s\S]*?finishApply\(\{Apply::Outcome::needsRemap,failure\}\)/);
- assert.match(native,/restoreSavedMixerSession\(false,bindingMode,false,\s*std::move\(liveApplyCompletion\),liveApplyDeferred\)/);
+ assert.match(native,/restoreSavedMixerSession\(false,bindingMode,false,\s*std::move\(liveApplyCompletion\),liveApplyDeferred,nullptr,allowFxHold\)/);
 });
 
 test('explicit routing APPLY prepares missing isolated FX on IO and publishes only canonical PDC',()=>{

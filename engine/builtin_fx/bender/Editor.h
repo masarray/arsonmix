@@ -419,5 +419,5 @@ public:
         });
     }
 };
-inline juce::AudioProcessorEditor* BenderProcessor::createEditor(){return hasEditor()?new BenderNativeEditor(*this):nullptr;}
+inline juce::AudioProcessorEditor* BenderProcessor::createEditor(){return new BenderNativeEditor(*this);}
 } // namespace armix::builtin_fx

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
+#include "../../../src/NativeMixerSessionFxRestore.h"
+#include "../../../src/NativeLogicalMixerWorkspace.h"
 // Included after PluginEditorWindow in the private FIELD executable only.
 static void runFluxFieldQualification(const juce::File& out,const juce::String& source){
     using namespace armix::builtin_fx;
@@ -87,5 +89,57 @@ static void runFluxFieldQualification(const juce::File& out,const juce::String& 
     process(16);require(p.core().telemetryRevision()==telemetry,"hidden telemetry inactive");
     host.present();require(host.presentationConfirmed()&&host.fieldRegionMatches()&&ui.fieldTimerRunning(),"reopen owned region");
     require(encodeWords(p.core().port.requested())==state,"reopen retains state");save(ui,"08-reopened.png");
-    require(out.getChildFile("report.txt").replaceWithText("FLUX_V36_NATIVE_SMOKE_PASS "+source+" | exact embedded JUCE renderer; HWND region compact/expanded/collapsed/reopen; popup open/dismiss; preset button; sequence gesture ownership; real PCM ACK; hidden timer/telemetry stop; actual preset/close focus screenshots; 150% raster (not physical multi-monitor DPI).\n"),"receipt");
+    // Actual saved FLUX state, hardware-sized 480-frame reprepare, then
+    // an invalid but hash-authenticated blob beside a healthy FX. Verify
+    // strict restore is unchanged and explicit Apply isolates exactly one.
+    {
+        using namespace armix::session;
+        using namespace armix::mixer;
+        juce::MemoryBlock validBytes;p.getStateInformation(validBytes);
+        require(validBytes.getSize()==296,"FLUX valid save");
+        auto restored=prepareNativeBuiltInFx<BenderProcessor>(48000.,480,
+            validBytes.getData(),static_cast<int>(validBytes.getSize()));
+        require(restored!=nullptr,"FLUX 48k/480 saved-state restore");
+        juce::MemoryBlock roundTrip;restored->getStateInformation(roundTrip);
+        require(roundTrip==validBytes,"FLUX restored bytes exact");
+        NativeLogicalMixerWorkspace workspace;
+        auto doc=workspace.document();auto rows=doc.roster.channels();
+        for(auto& row:rows)if(row.id.value==1||row.id.value==2)
+            row.insertCatalogIds.push_back(BenderProcessor::catalogIdentity);
+        require(doc.roster.restoreExact(doc.acceptedRevision,rows),"restore test roster");
+        armix::shows::BinaryState good,bad;
+        good.bytes=validBytes;good.sha256=juce::SHA256(good.bytes).toHexString();
+        const char invalid[]="invalid FLUX state";bad.bytes.append(invalid,sizeof(invalid));
+        bad.sha256=juce::SHA256(bad.bytes).toHexString();
+        doc.inserts.push_back({{1},0,BenderProcessor::catalogIdentity,{},bad.sha256,"FLUX",0,false,"g5c-101"});
+        doc.inserts.push_back({{2},0,BenderProcessor::catalogIdentity,{},good.sha256,"FLUX",0,false,"g5c-102"});
+        juce::AudioPluginFormatManager formats;
+        std::shared_ptr<DynamicChannelFxLeaseBank> bank;
+        using Restore=NativeMixerSessionFxRestore;
+        require(Restore::prepare(doc,{bad,good},formats,48000.,480,1,1,bank).isNotEmpty()&&!bank,
+            "strict restore rejects invalid state");
+        juce::StringArray held;
+        require(Restore::prepare(doc,{bad,good},formats,48000.,480,1,1,bank,nullptr,&held).isEmpty()&&bank&&held.size()==1,
+            "explicit Apply isolates rejected FLUX without rejecting healthy graph");
+        const auto* failed=bank->ownerForControl({1},0);
+        const auto* healthy=bank->ownerForControl({2},0);
+        require(failed&&*failed&&healthy&&*healthy,"both slots preserved");
+        require((*failed)->instanceId=="g5c-101"&&(*healthy)->instanceId=="g5c-102","stable FX identities");
+        require(dynamic_cast<SavedFxStateHold*>((*failed)->processor.get())!=nullptr&&
+            dynamic_cast<BenderProcessor*>((*healthy)->processor.get())!=nullptr,"only failed FX held");
+        juce::MemoryBlock saved;require((*failed)->captureLiveState(saved)&&saved==bad.bytes,"failed state retained byte exact");
+        std::array<float,480> l{},r{};l.fill(.25f);r.fill(.25f);
+        DynamicChannelFxLeaseBank::renderForRole(bank.get(),{1},l.data(),r.data(),480,ChannelRole::input);
+        require(std::all_of(l.begin(),l.end(),[](float v){return v==.25f;})&&l==r,
+            "failed serial slot preserves dry PCM");
+        auto previous=bank;bad.bytes.append(invalid,sizeof(invalid));
+        require(Restore::prepare(doc,{bad,good},formats,48000.,480,1,2,bank,nullptr,&held).isNotEmpty()&&bank==previous,
+            "corrupt blob hash remains fatal, no publication");
+        // Empty but authenticated bytes are also preserved, not defaulted.
+        bad.bytes.reset();bad.sha256=juce::SHA256(bad.bytes).toHexString();doc.inserts[0].sha256=bad.sha256;
+        require(Restore::prepare(doc,{bad,good},formats,48000.,480,1,2,bank,nullptr,&held).isEmpty(),
+            "authenticated empty FX state isolated");
+        require((*bank->ownerForControl({1},0))->captureLiveState(saved)&&saved.isEmpty(),"empty original state preserved");
+        }
+    require(out.getChildFile("report.txt").replaceWithText("FLUX_V36_NATIVE_SMOKE_PASS "+source+" | DEVICE_APPLY_FLUX_STATE_ISOLATION_PASS; exact embedded JUCE renderer; HWND region compact/expanded/collapsed/reopen; popup open/dismiss; preset button; sequence gesture ownership; real PCM ACK; hidden timer/telemetry stop; actual preset/close focus screenshots; 150% raster (not physical multi-monitor DPI).\n"),"receipt");
 }
