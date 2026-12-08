@@ -135,6 +135,13 @@ public:
     bool isDetached() const noexcept{return localMailbox_&&!published_;}
     bool singerPending() const noexcept{return singer_.pending()||midiPending();}
     bool singerFault() const noexcept{return singer_.fault();}
+    void settleDetachedStateStep() override {
+        serviceSingerControl();serviceMidiScalar();
+        if(!localMailbox_){Receipt receipt{};(void)poll(receipt);}
+        consumeRealtimeEdits();
+        serviceSingerControl();serviceMidiScalar();
+        if(!localMailbox_){Receipt receipt{};(void)poll(receipt);}
+    }
     void serviceSingerControl() noexcept{
         if(!midiPending()&&active_&&(editorOpen_||singer_.pending()))singer_.service(session_);
         if(!editorOpen_&&!singer_.pending())stopTimer();

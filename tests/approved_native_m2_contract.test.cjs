@@ -7627,7 +7627,8 @@ test("P0 detached mixer has an explicit workspace-only edit without FX target or
  assert.match(host,/graph.getProperty\("bindingState",""\).toString\(\)=="NEEDS_REMAP"/);
  assert.match(host,/startRetainedWorkspaceCapture\(epoch,revision,request.getProperty/);
  assert.match(src,/offlineEditButton.addEventListener\("click",requestRetainedWorkspace\)/);
- assert.match(src,/if\(held.workspaceOnly\)\{\s*pendingRetainedEditor=null;/);
+ assert.match(src,/if\(held\.workspaceOnly\|\|held\.removedDuringCapture\)\{[\s\S]*?pendingRetainedEditor=null;\s*syncOfflineEditButton\(next\);/);
+  assert.match(src,/pendingRetainedEditor\.removedDuringCapture=ack\.removedDuringCapture===true&&pendingRetainedEditor\.action==="removeFx"/);
 });
 test("P0 offline fader preview never enters a durable transaction on snapshot drain",()=>{
  const src=read("web/approved-native-bridge.js");

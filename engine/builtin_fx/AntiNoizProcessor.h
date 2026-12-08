@@ -66,6 +66,12 @@ public:
     bool queueLearn(std::uint64_t id) noexcept {return !midiPending()&&session_.submit({id,Control::Kind::learn,{}});}
     bool queueClearProfile(std::uint64_t id) noexcept {return !midiPending()&&session_.submit({id,Control::Kind::clearProfile,{}});}
     bool queueAudition(std::uint64_t id) noexcept {return !midiPending()&&session_.submit({id,Control::Kind::audition,{}});}
+    void settleDetachedStateStep() override {
+        Completion completion{};
+        (void)pollCompletion(completion);
+        consumeRealtimeEdits();
+        (void)pollCompletion(completion);
+    }
     bool pollCompletion(Control::Completion& c) noexcept {if(!session_.poll(c))return false;return !settleMidiScalar(c.id,c.applied);}
     size_t midiCount()const noexcept override{return 8;}
     bool midiNativeReady()const noexcept override{return isReady();}
