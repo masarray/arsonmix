@@ -143,8 +143,8 @@ int wmain(int argc,wchar_t** argv){
     BrowserViewportMapping ui2;BrowserPcmMapping pcm2;
     if(!ui2.create(un2.c_str())||!pcm2.create(pn2.c_str()))return 15;
     auto& m2=*ui2.get();m2.resize(640,480,1000);Mail::store(m2.visible,1);
-    auto cmd2=cmd; // CreateProcess may modify command line: rebuild explicitly.
-    cmd2=L"\""+exe.wstring()+L"\" --armix-ui-map="+un2+L" --armix-pcm-map="+pn2+
+    // CreateProcess may modify its input: construct a new command line.
+    std::wstring cmd2=L"\""+exe.wstring()+L"\" --armix-ui-map="+un2+L" --armix-pcm-map="+pn2+
         L" --armix-parent-pid="+std::to_wstring(GetCurrentProcessId())+L" --armix-workspace-fixture"+
         L" --armix-profile=\""+profile.wstring()+L"\"";
     if(!job.launch(exe.c_str(),cmd2.data(),exe.parent_path().c_str(),pi))return 15;

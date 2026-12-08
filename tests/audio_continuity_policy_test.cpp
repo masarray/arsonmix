@@ -198,6 +198,12 @@ int main() {
     static_assert(!audioRecoveryNeedsSetup(false,true,true,false,false,false));
     static_assert(!audioRecoveryNeedsSetup(false,true,false,true,false,false));
     static_assert(!audioRecoveryNeedsSetup(false,true,false,false,true,false));
+    // No-progress and exhausted restore must surface even if the last
+    // monitor flag is armed or the operator intentionally muted MAIN.
+    static_assert(audioRecoveryNeedsSetup(false,true,true,false,false,false,true));
+    static_assert(audioRecoveryNeedsSetup(false,false,true,true,true,false,true));
+    static_assert(audioRecoveryNeedsSetup(false,false,false,false,false,false,false,true));
+    static_assert(!audioRecoveryNeedsSetup(false,true,true,false,false,false,false,false));
     AudioRecoveryOffer waiting;
     assert(waiting.observe(100,true,true)==0);
     assert(waiting.observe(1500,true,false)==0);

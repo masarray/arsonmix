@@ -93,10 +93,10 @@ class OwnerOriginalSvgLayersTests(unittest.TestCase):
         self.assertIn('"#080b0d","#13181c"', self.native)
         self.assertIn('static constexpr int bandCellWidth=40', self.native)
         self.assertIn('setSize(1430,280)', self.native)
-        self.assertIn('GraphicEq31Editor::inter(15.f).boldened()', self.native)
-        self.assertIn('GraphicEq31Editor::inter(9.f)', self.native)
+        self.assertIn('GraphicEq31Editor::inter(15.5f,true,true)', self.native)
+        self.assertIn('GraphicEq31Editor::inter(10.f)', self.native)
         self.assertIn('drawSingleLineText(khz?"kHz":"Hz",centre', self.native)
-        self.assertIn('return juce::Font(juce::FontOptions(size))', self.native)
+        self.assertIn('juce::FontOptions("Inter",semibold?"SemiBold":"Regular",size)', self.native)
         self.assertIn('getChildByAttribute("class","s5")', self.native)
         self.assertIn('getChildByAttribute("class","s6")', self.native)
         # SVG tick coordinates are kept; each is mapped through the
@@ -105,7 +105,7 @@ class OwnerOriginalSvgLayersTests(unittest.TestCase):
         self.assertIn('{918.33f,"0"}',self.native)
         self.assertIn('{1627.92f,"-12"}',self.native)
         self.assertNotIn('viewport_.getRight()+6,labelY,36,19',self.native)
-        self.assertIn('g.setFont(inter(9.f).boldened())',self.native)
+        self.assertIn('g.setFont(inter(11.f,true,true))',self.native)
         self.assertNotIn('smile_', self.native)
         self.assertNotIn('peakLabel_', self.native)
         self.assertIn('void timerCallback() override', self.native)
@@ -181,6 +181,18 @@ class OwnerOriginalSvgLayersTests(unittest.TestCase):
         self.assertIn('1850.466f*float(height)/2042.f',self.native)
         self.assertIn('1933.799f*float(height)/2042.f',self.native)
         self.assertIn('rasterShadow->setAttribute("transform",use->getStringAttribute("transform"))',self.native)
+
+    def test_figma_lettering_and_power_lamp_are_scoped_and_readback_owned(self):
+        self.assertIn('armix::ui::FxCaptionPowerFace::geq31Figma',self.native)
+        face=(ROOT/'src/FxCaptionPower.h').read_text()
+        self.assertIn('active&&face==FxCaptionPowerFace::geq31Figma',face)
+        self.assertIn('figmaGreen?0xff38f568u:active?0xffa0e8c4u',face)
+        self.assertIn('figmaGreen?.28f:active?.18f:.10f',face)
+        self.assertIn('interactive?0xffc0ccd0u:0xff7d8b90u',face)
+        self.assertIn('juce::FontFeatureTag("tnum")',self.native)
+        rail=self.native.split('paintHostStereoMeter(g);',1)[1].split('void paintOverChildren',1)[0]
+        self.assertIn('g.setFont(outputCaption);',rail)
+        self.assertLess(rail.index('g.setFont(outputCaption);'),rail.index('g.drawText("OUTPUT"'))
 
     def test_stereo_v51_meter_fits_between_output_label_and_knob(self):
         self.assertLess(64+17,87)
@@ -395,7 +407,7 @@ class OwnerOriginalSvgLayersTests(unittest.TestCase):
         self.assertIn('level_.setBounds(outputRailX()+4,140,92,92)',self.native)
         self.assertIn('outputRailX(),64',self.native)
         self.assertIn('outputRailX(),238',self.native)
-        self.assertIn('g.setFont(inter(9.f).boldened())',self.native)
+        self.assertIn('g.setFont(inter(11.f,true,true))',self.native)
         self.assertIn('juce::Colour(0xff344047)',self.native)
         self.assertIn('#include <optional>',self.native)
         self.assertIn('bool effectiveBypassed() const noexcept',self.native)

@@ -600,6 +600,9 @@ public:
     }
     juce::String liveOutputArmFault(bool requirePhysicalSource)
     {
+        // Every ARM caller shares this fence, including Player/SoundPad
+        // first sound. Never query a held driver's native device object.
+        if(driverReadbackBlocked_)return "Audio driver is not responding; waiting for recovery.";
         auto* device=deviceManager_.getCurrentAudioDevice();
         if (!device || !device->isOpen() || !directFence_.permitted()
             || independent_.active())

@@ -909,8 +909,9 @@ int runBankProbe(int argc,char** argv){
         return 0;
     }
     if(argc>2 && juce::String::fromUTF8(argv[1])=="--audio-io"){
-        HardwareArtwork artwork;
-        NativeAudioIoPanel panel;panel.setArtwork(&artwork);panel.setSize(744,740);panel.setVisible(true);
+        HardwareArtwork artwork;NativeMixerBank bank;
+        NativeAudioIoPanel panel;panel.setArtwork(&artwork);panel.bindInputs(bank);
+        panel.setSize(744,740);panel.setVisible(true);
         const auto inventory=juce::JSON::parse(R"JSON({"driverReadbackStale":false,"active":{"driverReadbackStale":false,"open":true,"deviceGeneration":4,"backend":"ASIO","captureDevice":"A","playbackDevice":"A","rate":48000,"buffer":128,"enabledInputs":[0],"enabledOutputs":[0,1]},"types":[{"name":"ASIO","separate":false,"inputs":["A"],"outputs":["A"]}]})JSON");
         auto latency=juce::JSON::parse(R"({"driverReadbackStale":false,"open":true,"authorized":true,"rate":48000,"buffer":128,"latencyClockScope":"SINGLE_CLOCK_DRIVER_HINTS","driverInputLatencyFrames":96,"driverOutputLatencyFrames":48,"hostFxLatencyFrames":0,"hostFxLatestLatencyFrames":48})");
         check(nativeDeviceLatencyLabel(latency,true)==juce::String::fromUTF8(
@@ -942,6 +943,14 @@ int runBankProbe(int argc,char** argv){
             if(dynamic_cast<armix::ui::FloatingCloseButton*>(b)!=nullptr)closeButton=b;
         }
         check(applyButton&&closeButton,"Audio I/O actions present");
+        panel.rejectInventory("Device operation finishing.");
+        check(rate->isEnabled()&&buffer->isEnabled()&&!applyButton->isEnabled(),
+              "Transient device read keeps choices editable but cannot authorize Apply");
+        buffer->setSelectedId(1,juce::dontSendNotification);
+        panel.acceptInventory(inventory);
+        check(buffer->getSelectedId()==1&&applyButton->isEnabled(),
+              "Same catalog refresh re-enables Apply without replacing the selected format");
+        buffer->setSelectedItemIndex(1,juce::dontSendNotification);
         check(closeButton->getBounds()==juce::Rectangle<int>{701,14,24,24},"Beta.2 narrow header close geometry");
         auto* perfTab=static_cast<juce::Button*>(nullptr);
         juce::Button* perfOpen=nullptr;juce::Button* report=nullptr;
@@ -1069,6 +1078,12 @@ int runBankProbe(int argc,char** argv){
         check(!applyButton->isEnabled()&&!sent.isObject(),"insufficient playback pins cannot apply and checkboxes never dispatch");
         out2->setToggleState(true,juce::dontSendNotification);out2->onClick();
         check(applyButton->isEnabled()&&!sent.isObject(),"valid changed mask awaits explicit Apply");
+        panel.rejectInventory("Device operation finishing.");
+        check(out2->isEnabled()&&out2->getToggleState()&&!applyButton->isEnabled(),
+              "Transient read keeps pending edits on Hardware Pins without permitting a stale commit");
+        panel.acceptInventory(pins.clone());
+        check(out2->getToggleState()&&!out0->getToggleState()&&applyButton->isEnabled(),
+              "Same catalog restores commit authority without replacing the staged pin mask");
         applyButton->onClick();
         const auto cfg=sent.getProperty("config",{});
         const auto id=sent.getProperty("requestId",{});
@@ -1088,7 +1103,7 @@ int runBankProbe(int argc,char** argv){
         panel.observeDeviceSnapshot(pinSnapshot);check(panel.busy(),"different installed mask cannot verify");
         device->setProperty("enabledOutputs",juce::JSON::parse("[1,2]"));
         panel.observeDeviceSnapshot(pinSnapshot);
-        check(!panel.busy()&&!applyButton->isEnabled()&&out2->getToggleState()&&!out2->isEnabled(),
+        check(!panel.busy()&&!applyButton->isEnabled()&&out2->getToggleState()&&out2->isEnabled(),
             "matching readback verifies while requiring fresh inventory before re-Apply");
         pins.getProperty("active",{}).getDynamicObject()->setProperty("enabledInputs",juce::JSON::parse("[0,0]"));
         check(!AudioPinDraft::read(pins),"duplicate enabled pins do not authorize a new draft");
@@ -1100,7 +1115,7 @@ int runBankProbe(int argc,char** argv){
         auto rows=state.getProperty("graph",{}).getProperty("channels",{});
         rows[0].getDynamicObject()->setProperty("source",juce::JSON::parse(R"({"label":"Mic","sourceFormat":"MONO","portId":"in:0"})"));
         const auto srcBefore=juce::JSON::toString(rows[1].getProperty("source",{}),true);
-        NativeMixerBank bank;bank.setVisible(true);bank.setSize(744,620);
+        bank.setVisible(true);bank.setSize(744,620);
         bank.acceptSnapshot(state);
         juce::var inputRequest;
         bank.onIntent=[&](auto q){inputRequest=std::move(q);};
@@ -1113,7 +1128,6 @@ int runBankProbe(int argc,char** argv){
             check(img.isValid()&&stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(img,stream),"Inputs raster saved");
         };
         saveMatrix();
-        panel.bindInputs(bank);
         auto* outputs=find(find,panel,"Outputs");check(outputs&&outputs->isVisible(),"verified Audio I/O exposes Outputs beside Inputs");
         outputs->onClick();
         check(inputRequest.isVoid()&&!applyButton->isVisible(),"entering Outputs without endpoint readback neither arms nor routes audio");

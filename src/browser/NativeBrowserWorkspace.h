@@ -12,6 +12,7 @@
 #include <optional>
 #include <functional>
 #include <memory>
+#include <new>
 #include <cstring>
 #include <cmath>
 namespace armix::native_mixer {
@@ -111,7 +112,13 @@ public:
         const auto next=Mail::load(m->frameSerial);
         const int w=m->frameWidth,h=m->frameHeight;
         if(next==serial||w<1||h<1||w>Mail::maxWidth||h>Mail::maxHeight)return false;
-        if(image.getWidth()!=w||image.getHeight()!=h)image=juce::Image(juce::Image::ARGB,w,h,true);
+        if(image.getWidth()!=w||image.getHeight()!=h){
+            try{
+                juce::Image nextImage(juce::Image::ARGB,w,h,true);
+                if(!nextImage.isValid()){status="Browser viewport memory unavailable";return false;}
+                image=std::move(nextImage);
+            }catch(const std::bad_alloc&){status="Browser viewport memory unavailable";return false;}
+        }
         juce::Image::BitmapData dest(image,juce::Image::BitmapData::writeOnly);
         for(int y=0;y<h;++y)std::memcpy(dest.getLinePointer(y),m->pixels+std::size_t(y)*w,std::size_t(w)*4);
         url=juce::String::fromUTF8(m->url,int(strnlen(m->url,Mail::textSize)));
@@ -123,7 +130,10 @@ public:
     enum class Action {navigate,back,forward,reload,mouseMove,mouseDown,mouseUp,mouseLeave,wheel,key,focus,zoom};
     bool send(Action action,int a=0,int b=0,int c=0,int d=0,int mods=0,const juce::String& value={}){
 #if defined(_WIN32)
-        if(stopping_&&restart_&&action==Action::navigate){pendingUrl_=value;return true;}
+        if(restart_&&!running()&&action==Action::navigate){
+            if(value.getNumBytesAsUTF8()>=Mail::textSize){status="Address too long";return false;}
+            pendingUrl_=value;return true;
+        }
         if(auto* m=ui_.get();m&&running()){
             Mail::Event e{};e.op=static_cast<Mail::Op>(action);e.a=a;e.b=b;e.c=c;e.d=d;e.modifiers=mods;
             if(value.getNumBytesAsUTF8()>=Mail::textSize){status="Address too long";return false;}
@@ -161,7 +171,7 @@ private:
                 terminationRequested_=job_.terminate(); // isolated browser tree only
             }
         }else if(auto* m=ui_.get();m&&now-startedAt_>=25000&&
-                 (Mail::load(m->ready)==0||(desiredVisible_&&Mail::load(m->frameSerial)==0))){
+                 (Mail::load(m->ready)==0||Mail::load(m->heartbeat)==0||(desiredVisible_&&Mail::load(m->frameSerial)==0))){
             stop();status="Browser startup timed out - reopen to retry";
         }else if(auto* m=ui_.get();m&&armix::browser::browserHeartbeatExpired(
                      now,static_cast<ULONGLONG>(Mail::load(m->heartbeat)))){
