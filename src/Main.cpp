@@ -1358,6 +1358,7 @@ public:
             [this](juce::var request){dispatchNativeMixerIntent(std::move(request));},
             settingsDirectory().getChildFile("native-mixer-layout-v1.json"));
         nativeMixerHost_->configureBrowser(engine_.browserInput(),settingsDirectory().getChildFile("ArSonBrowser"));
+        nativeMixerHost_->onAudioIoPresented=[this]{startupAudioSetupPresented_=true;};
         nativeMixerHost_->nativeSurface().setFxCatalogReader([this](bool includeScanFolders){return canonicalFxCatalog(includeScanFolders);});
 #if defined(_WIN32)
         nativeMixerHost_->nativeSurface().setFxShortcutEditor(
@@ -1880,7 +1881,6 @@ private:
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
     std::unique_ptr<armix::native_mixer::NativeMixerHostSurface> nativeMixerHost_;
     bool nativeGuiReady_=false, nativePrimaryStartupRecorded_=false, nativeSetupNoticeShown_=false;
-    std::uint64_t nativeRecoveryEpisodeShown_=0;
     void nativeMixerPresentationChanged(){
         ribbonChromeActive_=false;lastRibbonWindowState_=-1;
         if(!operatorFullscreen_)setTitleBarHeight(0);
@@ -21223,16 +21223,14 @@ private:
             recoveryEpisode!=0&&!startupAudioSetupPresented_);
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
         if(nativeMixerHost_){
-            nativeMixerHost_->setOutputState(engine_.isMonitorEnabled(),engine_.secondaryArmed());
+            nativeMixerHost_->setOutputState(engine_.isMonitorEnabled(),engine_.secondaryArmed(),callbackFault);
             if(setupNeeded&&!nativeSetupNoticeShown_)
                 nativeMixerHost_->notice("Audio I/O setup required - open AUDIO I/O",true);
             nativeSetupNoticeShown_=setupNeeded;
-            if(recoveryEpisode!=0&&recoveryEpisode!=nativeRecoveryEpisodeShown_&&nativeMixerHost_->nativeActive()){
-                nativeRecoveryEpisodeShown_=recoveryEpisode;
-                // Native opens on Mixer. A recovery suggestion must not
-                // steal the active tab or open an unsolicited modal surface.
-                nativeMixerHost_->notice("Audio I/O needs attention - open AUDIO I/O",true);
-            }
+            // Same one-shot receipt as WebView. The native overlay does
+            // not select another workflow tab or put the mixer in a modal loop.
+            if(recoveryEpisode!=0&&!startupAudioSetupPresented_&&nativeGuiReady_&&isShowing())
+                nativeMixerHost_->presentAudioIoRecovery();
         }
 #endif
         browser_.emitEventIfBrowserIsVisible ("arMixStatus", state);
