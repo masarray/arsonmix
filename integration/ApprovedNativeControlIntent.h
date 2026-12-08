@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
+#include <functional>
 #include "ApprovedNativeV8Projection.h"
 #include "../engine/core/DynamicChannelRoster.h"
 #include <charconv>
@@ -632,7 +633,8 @@ template<class Engine>
 inline bool executeApprovedNativeControl(Engine& engine,
                                          const juce::var& translated,
                                          juce::String* nativeError=nullptr,
-                                         armix::mixer::RetirementCommitMode retirementMode=armix::mixer::RetirementCommitMode::synchronous) {
+                                         armix::mixer::RetirementCommitMode retirementMode=armix::mixer::RetirementCommitMode::synchronous,
+                                         const std::function<bool()>& wirePublicationGate={}) {
     if(!translated.isObject())return false;
     std::uint64_t epoch=0,revision=0,roster=0,id=0;
     if(!approvedNativeId(translated.getProperty("deviceEpoch",{}),epoch) ||
@@ -758,14 +760,16 @@ inline bool executeApprovedNativeControl(Engine& engine,
             }
             changes.push_back(change);
         }
-        // The real engine may still reject while monitoring/output is armed.
-        // Never auto-mute, fabricate a JS graph, or bypass its safety fence.
+        // CONTROL may select the verified short publication transition
+        // after a declined live proof. Never fabricate JS graph or bypass hardware identity.
         if constexpr(requires(Engine& e, std::span<const armix::mixer::WireChange> values) {
             e.applyNativeWireTransaction(epoch,revision,roster,values);
         }) {
             const auto applied=[&]{
                 const auto values=std::span<const armix::mixer::WireChange>(changes);
-                if constexpr(requires{engine.applyNativeWireTransaction(epoch,revision,roster,values,retirementMode);})
+                if constexpr(requires{engine.applyNativeWireTransaction(epoch,revision,roster,values,retirementMode,wirePublicationGate);})
+                    return engine.applyNativeWireTransaction(epoch,revision,roster,values,retirementMode,wirePublicationGate);
+                else if constexpr(requires{engine.applyNativeWireTransaction(epoch,revision,roster,values,retirementMode);})
                     return engine.applyNativeWireTransaction(epoch,revision,roster,values,retirementMode);
                 else return engine.applyNativeWireTransaction(epoch,revision,roster,values);
             }();
