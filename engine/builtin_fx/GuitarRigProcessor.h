@@ -202,6 +202,7 @@ private:
                               std::uint8_t selected,const std::atomic<uint64_t>* fence,uint64_t generation,
                               AuditionEdit kind,bool explicitAudition=false) noexcept {
         if((!explicitAudition&&!fence&&midiPending())||selected>1 ||!ready_||!requestId||!std::isfinite(rate_)||
+           !armix::guitarfx::legacyRigLayout(program)||
            !armix::guitarfx::GuitarRigCore::supportsProgram(program))
             return false;
         Edit next{};
@@ -391,7 +392,7 @@ public:
             byteCount+=count*stateBlockBytes;
             if(armix::guitarfx::validate(candidate)!=armix::guitarfx::ProgramError::none)return false;
             if(storageVersion<3)armix::guitarfx::migrateLegacyGear(candidate);
-            if(!armix::guitarfx::GuitarRigCore::supportsProgram(candidate))
+            if(!armix::guitarfx::legacyRigLayout(candidate)||!armix::guitarfx::GuitarRigCore::supportsProgram(candidate))
                 return false;
         }
         if(byteCount!=length||!reader.isExhausted())return false;

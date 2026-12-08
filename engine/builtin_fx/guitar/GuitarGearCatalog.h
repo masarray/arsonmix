@@ -30,22 +30,39 @@ constexpr unsigned gearBlock(GearCategory c) noexcept {
 constexpr unsigned gearSlot(GearCategory c) noexcept {
     return c==GearCategory::microphone?5:c==GearCategory::speaker?6:7;
 }
-constexpr unsigned gearId(const Program& p,GearCategory c) noexcept {
-    const float v=p.blocks[gearBlock(c)].values[gearSlot(c)];
+constexpr std::size_t gearBlock(const Program& p,GearCategory c) noexcept {
+    return firstModuleIndex(p,c==GearCategory::drive?Module::overdrive:
+        c==GearCategory::amplifier?Module::amplifier:Module::cabinet);
+}
+constexpr unsigned blockGearId(const Block& b,unsigned slot=7) noexcept {
+    const float v=b.values[slot];
     for(unsigned i=0;i<gearModels;++i)if(v==float(i)*.25f)return i;
     return gearModels;
 }
+constexpr unsigned gearId(const Program& p,GearCategory c) noexcept {
+    const auto i=gearBlock(p,c);
+    return i==maxBlocks?gearModels:blockGearId(p.blocks[i],gearSlot(c));
+}
 constexpr bool validGear(const Program& p) noexcept {
-    for(unsigned c=0;c<gearCategories;++c)if(gearId(p,static_cast<GearCategory>(c))>=gearModels)return false;
+    if(p.count>maxBlocks)return false;
+    for(std::size_t i=0;i<p.count;++i){
+        const auto& b=p.blocks[i];
+        if((b.module==Module::overdrive||b.module==Module::amplifier||b.module==Module::cabinet)&&blockGearId(b)>=gearModels)return false;
+        if(b.module==Module::cabinet&&(blockGearId(b,5)>=gearModels||blockGearId(b,6)>=gearModels))return false;
+    }
     return true;
 }
 constexpr bool selectGear(const Program& p,GearCategory c,unsigned id,Program& out) noexcept {
-    if(static_cast<unsigned>(c)>=gearCategories||id>=gearModels||validate(p)!=ProgramError::none||p.count!=4||
-        p.blocks[1].module!=Module::overdrive||p.blocks[2].module!=Module::amplifier||p.blocks[3].module!=Module::cabinet||!validGear(p))return false;
-    out=p;out.blocks[gearBlock(c)].values[gearSlot(c)]=float(id)*.25f;return true;
+    if(static_cast<unsigned>(c)>=gearCategories||id>=gearModels||validate(p)!=ProgramError::none||!validGear(p))return false;
+    const auto i=gearBlock(p,c);if(i==maxBlocks)return false;
+    out=p;out.blocks[i].values[gearSlot(c)]=float(id)*.25f;return true;
 }
 constexpr void migrateLegacyGear(Program& p) noexcept {
-    for(unsigned c=0;c<gearCategories;++c){const auto cat=static_cast<GearCategory>(c);p.blocks[gearBlock(cat)].values[gearSlot(cat)]=0.f;}
+    for(std::size_t i=0;i<p.count&&i<maxBlocks;++i){
+        auto& b=p.blocks[i];
+        if(b.module==Module::overdrive||b.module==Module::amplifier||b.module==Module::cabinet)b.values[7]=0.f;
+        if(b.module==Module::cabinet)b.values[5]=b.values[6]=0.f;
+    }
 }
 constexpr const char* gearName(const Program& p,GearCategory c) noexcept {
     const auto i=gearId(p,c);return i<gearModels?gearNames[static_cast<unsigned>(c)][i]:"Unsupported model";

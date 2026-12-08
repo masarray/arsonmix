@@ -278,6 +278,41 @@ int main() {
     }
     std::cout<<"GFX MODEL CATALOG PASS 5 categories x 4 independently audible models x 3 sample rates\n";
 
+    // Variable topology: real ordering, two new DSP classes, empty pedalboard
+    // and stable-ID transition. No new PDC or synthetic module placeholders.
+    {
+        auto base=factoryTone(2);base.blocks[0].enabled=false;
+        Program expanded,swapped,removed;
+        assert(insertPedal(base,Module::compressor,5,2,expanded));
+        assert(insertPedal(expanded,Module::tremolo,6,3,swapped));expanded=swapped;
+        assert(movePedalBefore(expanded,2,5,swapped));
+        GuitarRigCore original,withPedals,reordered;
+        assert(original.prepare(48000.,base)&&withPedals.prepare(48000.,expanded)&&reordered.prepare(48000.,swapped));
+        std::array<float,4096> a{},b{},c{};
+        for(std::size_t i=0;i<a.size();++i)a[i]=.30f*std::sin(2.*3.141592653589793*330.*i/48000.);
+        b=c=a;auto ar=a,br=b,cr=c;
+        original.processStereo(a.data(),ar.data(),a.size());
+        withPedals.processStereo(b.data(),br.data(),b.size());
+        reordered.processStereo(c.data(),cr.data(),c.size());
+        double diff=0.,orderDiff=0.;for(std::size_t i=256;i<a.size();++i){
+            assert(std::isfinite(b[i])&&b[i]==br[i]&&c[i]==cr[i]);
+            diff+=std::fabs(a[i]-b[i]);orderDiff+=std::fabs(b[i]-c[i]);
+        }
+        assert(diff>.1&&orderDiff>.1);
+        assert(reordered.inheritCompatibleHistory(withPedals));
+        assert(removePedal(expanded,5,removed));expanded=removed;
+        assert(removePedal(expanded,6,removed));expanded=removed;
+        assert(removePedal(expanded,1,removed));expanded=removed;
+        assert(removePedal(expanded,2,removed));expanded=removed;
+        assert(expanded.count==2);
+        expanded.blocks[0].enabled=expanded.blocks[1].enabled=false;
+        assert(original.prepare(48000.,expanded));a.fill(0.f);ar=a;a[0]=ar[0]=1.f;
+        original.processStereo(a.data(),ar.data(),a.size());
+        assert(a[48]==1.f&&ar[48]==1.f);
+        for(std::size_t i=0;i<a.size();++i)if(i!=48)assert(a[i]==0.f);
+        std::cout<<"GFX PEDAL TOPOLOGY PASS insert/remove/reorder, compressor/tremolo, stable history, 48 sample bypass\\n";
+    }
+
     // Non-gating CI CPU characterization at 128-frame blocks. These
     // measurements MUST NOT be used as ASIO hardware CPU or latency claims.
     double checkSum=0.;

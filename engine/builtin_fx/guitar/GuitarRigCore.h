@@ -2,6 +2,7 @@
 #pragma once
 #include "GuitarFactoryTones.h"
 #include "GuitarGearCatalog.h"
+#include "GuitarPedalTopology.h"
 #include "GuitarOversampling2x.h"
 #include <algorithm>
 #include <array>
@@ -32,6 +33,9 @@ public:
         float ampGain=4.f,ampHighPass=0.997f;
         float ampTonePole=0.5f,ampVolume=0.7f;
         unsigned model=0;
+        float compressorThreshold=.15f,compressorRatio=3.f,compressorMakeup=1.f;
+        float compressorAttack=.995f,compressorRelease=.999f;
+        float tremoloStep=0.f,tremoloDepth=0.f;
     };
 
     static constexpr Program startingProgram() noexcept {
@@ -42,11 +46,7 @@ public:
     // hardware editor. The generic versioned Program can express richer
     // future graphs, but this DSP never silently accepts a mismatched UI.
     static constexpr bool supportsProgram(const Program& p) noexcept {
-        return validate(p)==ProgramError::none && p.count==4 &&
-            p.blocks[0].module==Module::gate &&
-            p.blocks[1].module==Module::overdrive &&
-            p.blocks[2].module==Module::amplifier &&
-            p.blocks[3].module==Module::cabinet && validGear(p);
+        return supportsPedalTopology(p);
     }
 
     // CONTROL only: validate complete program, construct FIR/filter constants,
@@ -69,30 +69,31 @@ public:
             auto& c=nextCoeff[i];
             const float param=block.values[0];
             if(block.module==Module::gate){
+                const double stageRate=i==0?rate:rate*2.;
                 const float db=-80.f+50.f*param;
                 c.gateThreshold=static_cast<float>(std::pow(10.,db/20.));
                 c.gateCloseThreshold=c.gateThreshold*0.65f;
-                c.gateAttack=static_cast<float>(std::exp(-1./(0.002*rate)));
-                c.gateRelease=static_cast<float>(std::exp(-1./(0.030*rate)));
+                c.gateAttack=static_cast<float>(std::exp(-1./(0.002*stageRate)));
+                c.gateRelease=static_cast<float>(std::exp(-1./(0.030*stageRate)));
                 // Threshold is values[0]. The unused reserved values[1..2]
                 // now control genuine hold (0..120ms) and gain RELEASE
                 // (12..240ms) without changing GRX1 v1/v2 storage.
                 const double holdSeconds=0.120*block.values[1];
                 const double closeSeconds=0.012+0.228*block.values[2];
-                c.gateHoldSamples=static_cast<int>(rate*holdSeconds);
+                c.gateHoldSamples=static_cast<int>(stageRate*holdSeconds);
                 c.gateOpenSmooth=static_cast<float>(
-                    std::exp(-1./(0.0012*rate)));
+                    std::exp(-1./(0.0012*stageRate)));
                 c.gateCloseSmooth=static_cast<float>(
-                    std::exp(-1./(closeSeconds*rate)));
+                    std::exp(-1./(closeSeconds*stageRate)));
             } else if(block.module==Module::overdrive){
-                c.model=gearId(program,GearCategory::drive);
+                c.model=blockGearId(block);
                 constexpr float gains[]={18.f,5.f,25.f,32.f};
                 constexpr double highPass[]={54.,30.,180.,72.};
                 c.driveGain=1.f+gains[c.model]*param*param;
                 c.driveHighPass=static_cast<float>(
                     std::exp(-2.*pi*highPass[c.model]/(rate*2.)));
             } else if(block.module==Module::amplifier) {
-                c.model=gearId(program,GearCategory::amplifier);
+                c.model=blockGearId(block);
                 constexpr float gains[]={22.f,4.f,16.f,38.f};
                 constexpr double highPass[]={23.,18.,85.,125.};
                 constexpr float baseCutoff[]={3200.f,4100.f,2100.f,2900.f};
@@ -104,9 +105,21 @@ public:
                 c.ampTonePole=static_cast<float>(
                     std::exp(-2.*pi*cutoff/(rate*2.)));
                 c.ampVolume=0.3f+0.9f*block.values[2];
+            } else if(block.module==Module::compressor){
+                c.compressorThreshold=static_cast<float>(std::pow(10.,(-36.+30.*param)/20.));
+                c.compressorRatio=1.5f+8.5f*block.values[1];
+                c.compressorMakeup=static_cast<float>(std::pow(10.,12.*block.values[2]/20.));
+                c.compressorAttack=static_cast<float>(std::exp(-1./(.008*rate*2.)));
+                c.compressorRelease=static_cast<float>(std::exp(-1./(.090*rate*2.)));
+            } else if(block.module==Module::tremolo){
+                c.tremoloStep=static_cast<float>((.5+9.5*param)/(rate*2.));
+                c.tremoloDepth=block.values[1];
             }
         }
         program_=program;
+        leadingGate_=program.blocks[0].module==Module::gate;
+        preampActive_=false;
+        for(std::size_t i=leadingGate_?1u:0u;i+1<program.count;++i)preampActive_|=program.blocks[i].enabled;
         coeff_=nextCoeff;
         ir_=nextIR;
         oversampling_=nextOversampling;
@@ -128,15 +141,19 @@ public:
     // cabinet history and cold gate. Old and new DSP run from the SAME
     // temporal point, rather than crossfading a warm voice into silence.
     bool inheritCompatibleHistory(const GuitarRigCore& previous) noexcept {
-        if(!ready_||!previous.ready_||
-           sampleRate_!=previous.sampleRate_ ||
-           program_.count!=previous.program_.count)return false;
-        for(std::size_t i=0;i<program_.count;++i) {
-            if(program_.blocks[i].id!=previous.program_.blocks[i].id ||
-               program_.blocks[i].module!=previous.program_.blocks[i].module)
-                return false;
+        if(!ready_||!previous.ready_||sampleRate_!=previous.sampleRate_)return false;
+        // Match by stable block ID, never by position. The only native-rate
+        // pedal is a leading gate; do not inherit its state across rate domains.
+        for(std::size_t ch=0;ch<lane_.size();++ch){
+            lane_[ch].cabDelay=previous.lane_[ch].cabDelay;
+            lane_[ch].cabCursor=previous.lane_[ch].cabCursor;
+            for(std::size_t i=0;i<program_.count;++i){
+                const auto j=blockIndex(previous.program_,program_.blocks[i].id);
+                if(j==maxBlocks||program_.blocks[i].module!=previous.program_.blocks[j].module)continue;
+                if(program_.blocks[i].module==Module::gate&&((i==0)!=(j==0)))continue;
+                lane_[ch].modules[i]=previous.lane_[ch].modules[j];
+            }
         }
-        lane_=previous.lane_;
         for(std::size_t i=0;i<oversampling_.size();++i)
             if(!oversampling_[i].inheritHistory(previous.oversampling_[i]))
                 return false;
@@ -145,12 +162,12 @@ public:
     const Program& program() const noexcept {return program_;}
     static bool supported(Module m) noexcept {
         return m==Module::gate||m==Module::overdrive||
-               m==Module::amplifier||m==Module::cabinet;
+               m==Module::amplifier||m==Module::cabinet||m==Module::compressor||m==Module::tremolo;
     }
     // PCM callback only: no locks, heap, IR generation, logging or syscalls.
     void processStereo(float* left,float* right,std::size_t frames) noexcept {
         if(!ready_||!left||!right)return;
-        const bool linkedGate=program_.blocks[0].enabled;
+        const bool linkedGate=leadingGate_&&program_.blocks[0].enabled;
         for(std::size_t i=0;i<frames;++i){
             // ONE shared amplitude detector/gain for both stereo channels.
             // An instrument only on R must not close L separately and
@@ -159,13 +176,14 @@ public:
             float leftIn=std::isfinite(left[i])?left[i]:0.f;
             float rightIn=std::isfinite(right[i])?right[i]:0.f;
             if(linkedGate){
-                const float gain=linkedGateGain(
+                const float gain=linkedGateGain(0,
                     std::max(std::fabs(leftIn),std::fabs(rightIn)));
                 leftIn*=gain;
                 rightIn*=gain;
             }
-            left[i]=processCabinet(0,processPreamp(0,leftIn));
-            right[i]=processCabinet(1,processPreamp(1,rightIn));
+            processPreamp(leftIn,rightIn);
+            left[i]=processCabinet(0,leftIn);
+            right[i]=processCabinet(1,rightIn);
         }
     }
 private:
@@ -174,6 +192,7 @@ private:
         float envelope=0.f,gateGain=0.f;
         float driveIn=0.f,driveOut=0.f;
         float ampTone=0.f,ampIn=0.f,ampOut=0.f;
+        float compressorEnv=0.f,compressorGain=1.f,tremoloPhase=0.f;
         bool gateOpen=false;
         int gateHoldRemaining=0;
     };
@@ -231,9 +250,9 @@ private:
         // Smooth, bounded asymptotic overdrive; no tanh in PCM callback.
         return x/(1.f+std::fabs(x));
     }
-    float linkedGateGain(float amplitude) noexcept {
-        auto& history=lane_[0].modules[0]; // shared stereo detector
-        const auto& c=coeff_[0];
+    float linkedGateGain(std::size_t index,float amplitude) noexcept {
+        auto& history=lane_[0].modules[index]; // shared stereo detector
+        const auto& c=coeff_[index];
         const float smooth=amplitude>history.envelope?
             c.gateAttack:c.gateRelease;
         history.envelope=smooth*history.envelope+
@@ -257,57 +276,86 @@ private:
     // linked gate and 65-tap cabinet operate at native rate. Polyphase FIR
     // filtering attenuates nonlinear products above native Nyquist before
     // they can fold into the monitored guitar signal.
-    float processPreamp(std::size_t ch,float input) noexcept {
-        const bool drive=program_.blocks[1].enabled;
-        const bool amp=program_.blocks[2].enabled;
-        // Keep the 16-frame dry delay warm even while the nonlinear stages
-        // are active. Switching AMP/DRIVE OFF must not crossfade into 16
-        // frames of stale silence from an unused dry delay buffer.
-        const float matchedDry=oversampling_[ch].bypassDelay(input);
-        if(!drive&&!amp)return matchedDry;
-        float even=0.f,odd=0.f;
-        oversampling_[ch].upsamplePair(input,even,odd);
-        even=shapeDriveAmp(ch,even);
-        odd=shapeDriveAmp(ch,odd);
-        return oversampling_[ch].decimateEven(even,odd);
+    void processPreamp(float& left,float& right) noexcept {
+        const float dryL=oversampling_[0].bypassDelay(left),dryR=oversampling_[1].bypassDelay(right);
+        if(!preampActive_){left=dryL;right=dryR;return;}
+        float le=0.f,lo=0.f,re=0.f,ro=0.f;
+        oversampling_[0].upsamplePair(left,le,lo);
+        oversampling_[1].upsamplePair(right,re,ro);
+        shapePair(le,re);shapePair(lo,ro);
+        left=oversampling_[0].decimateEven(le,lo);
+        right=oversampling_[1].decimateEven(re,ro);
     }
-    float shapeDriveAmp(std::size_t channel,float sample) noexcept {
-        auto& lane=lane_[channel];
-        if(program_.blocks[1].enabled){
-            auto& h=lane.modules[1];
-            const auto& c=coeff_[1];
+    float shapeNonlinear(std::size_t channel,std::size_t index,float sample) noexcept {
+        auto& h=lane_[channel].modules[index];
+        const auto& c=coeff_[index];
+        if(program_.blocks[index].module==Module::overdrive){
             const float hp=sample-h.driveIn+c.driveHighPass*h.driveOut;
             h.driveIn=sample;h.driveOut=hp;
             const float driven=c.driveGain*hp;
             switch(c.model){
-                case 1:sample=1.2f*saturate(driven*.55f);break;
-                case 2:sample=1.5f*saturate(2.f*saturate(driven));break;
-                case 3:sample=1.5f*(saturate(driven+.28f)-saturate(.28f));break;
-                default:sample=1.65f*(saturate(driven+0.08f)-saturate(0.08f));break;
+                case 1:return 1.2f*saturate(driven*.55f);
+                case 2:return 1.5f*saturate(2.f*saturate(driven));
+                case 3:return 1.5f*(saturate(driven+.28f)-saturate(.28f));
+                default:return 1.65f*(saturate(driven+0.08f)-saturate(0.08f));
             }
         }
-        if(program_.blocks[2].enabled){
-            auto& h=lane.modules[2];
-            const auto& c=coeff_[2];
-            const float hp=sample-h.ampIn+c.ampHighPass*h.ampOut;
-            h.ampIn=sample;h.ampOut=hp;
-            const float driven=c.ampGain*hp;
-            float shaped=0.f;
-            switch(c.model){
-                case 1:shaped=1.35f*saturate(driven*.8f);break;
-                case 2:shaped=2.f*(saturate(driven+.17f)-saturate(.17f));break;
-                case 3:shaped=2.f*saturate(2.1f*saturate(driven));break;
-                default:shaped=2.2f*(saturate(driven+0.08f)-saturate(0.08f));break;
-            }
-            h.ampTone=c.ampTonePole*h.ampTone+
-                       (1.f-c.ampTonePole)*shaped;
-            sample=h.ampTone*c.ampVolume;
+        const float hp=sample-h.ampIn+c.ampHighPass*h.ampOut;
+        h.ampIn=sample;h.ampOut=hp;
+        const float driven=c.ampGain*hp;
+        float shaped=0.f;
+        switch(c.model){
+            case 1:shaped=1.35f*saturate(driven*.8f);break;
+            case 2:shaped=2.f*(saturate(driven+.17f)-saturate(.17f));break;
+            case 3:shaped=2.f*saturate(2.1f*saturate(driven));break;
+            default:shaped=2.2f*(saturate(driven+0.08f)-saturate(0.08f));break;
         }
-        return std::isfinite(sample)?sample:0.f;
+        h.ampTone=c.ampTonePole*h.ampTone+(1.f-c.ampTonePole)*shaped;
+        return h.ampTone*c.ampVolume;
+    }
+    void shapePair(float& left,float& right) noexcept {
+        for(std::size_t i=leadingGate_?1u:0u;i+1<program_.count;++i){
+            const auto& b=program_.blocks[i];if(!b.enabled)continue;
+            const auto& c=coeff_[i];auto& h=lane_[0].modules[i];
+            switch(b.module){
+                case Module::gate:{
+                    const float gain=linkedGateGain(i,std::max(std::fabs(left),std::fabs(right)));
+                    left*=gain;right*=gain;break;
+                }
+                case Module::compressor:{
+                    // Linked peak detector and continuous gain reduction.
+                    // No transcendentals or allocations in the callback.
+                    const float peak=std::max(std::fabs(left),std::fabs(right));
+                    const float k=peak>h.compressorEnv?c.compressorAttack:c.compressorRelease;
+                    h.compressorEnv=k*h.compressorEnv+(1.f-k)*peak;
+                    const float env=h.compressorEnv,threshold=c.compressorThreshold;
+                    const float target=env>threshold?(threshold+(env-threshold)/c.compressorRatio)/env:1.f;
+                    const float smooth=target<h.compressorGain?c.compressorAttack:c.compressorRelease;
+                    h.compressorGain=smooth*h.compressorGain+(1.f-smooth)*target;
+                    const float gain=h.compressorGain*c.compressorMakeup;
+                    left*=gain;right*=gain;break;
+                }
+                case Module::tremolo:{
+                    // Continuous linked raised triangle, with zero slope
+                    // at the extrema. Rate/depth are prepared on CONTROL.
+                    const float triangle=1.f-std::fabs(2.f*h.tremoloPhase-1.f);
+                    const float wave=triangle*triangle*(3.f-2.f*triangle);
+                    const float gain=1.f-c.tremoloDepth*wave;
+                    left*=gain;right*=gain;
+                    h.tremoloPhase+=c.tremoloStep;if(h.tremoloPhase>=1.f)h.tremoloPhase-=1.f;
+                    break;
+                }
+                case Module::overdrive:case Module::amplifier:
+                    left=shapeNonlinear(0,i,left);right=shapeNonlinear(1,i,right);break;
+                default:break;
+            }
+            if(!std::isfinite(left))left=0.f;
+            if(!std::isfinite(right))right=0.f;
+        }
     }
     float processCabinet(std::size_t channel,float sample) noexcept {
         auto& lane=lane_[channel];
-        const bool cabEnabled=program_.blocks[3].enabled;
+        const bool cabEnabled=program_.blocks[program_.count-1].enabled;
         lane.cabDelay[lane.cabCursor]=sample;
         if(cabEnabled){
             // Exact symmetric 65-tap cabinet FIR: 33 multiplies; its
@@ -342,6 +390,6 @@ private:
     std::array<GuitarOversampling2x,2> oversampling_{};
     std::array<ChannelState,2> lane_{};
     double sampleRate_=0.;
-    bool ready_=false;
+    bool ready_=false,leadingGate_=false,preampActive_=false;
 };
 } // namespace armix::guitarfx
