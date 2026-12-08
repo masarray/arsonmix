@@ -92,6 +92,10 @@ std::unique_ptr<juce::AudioProcessor> prepareNativeBuiltInFx(
     processor->prepareToPlay(rate,frames);
     if(!processor->isReady() || (state && !processor->restoreUnpublishedState(state,bytes)))
         return {};
+    if constexpr(requires(Processor& p,typename Processor::Completion& receipt){
+        p.pollCompletion(receipt);
+        p.template bindDetachedReceiptAdapter<Processor>();
+    })processor->template bindDetachedReceiptAdapter<Processor>();
     return processor;
 }
 

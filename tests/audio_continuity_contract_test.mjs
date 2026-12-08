@@ -1206,7 +1206,7 @@ test('detached isolated latency state capture does not weaken live Show gate',()
  assert.doesNotMatch(detached,/candidate->start|processBlock\(/);
  const live=proxy.split('bool stateSnapshotQuiescent()')[1].split('enum class FreshState')[0];
  assert.match(live,/!needsReprepare\(\)&&fault\(\)==Host::Fault::none/);
- const step=read('src/LiveDryRoutingLab.h').split('juce::String stepRetainedMixerCapture(')[1].split('++c.slot;')[0];
+ const step=read('src/LiveDryRoutingLab.h').split('juce::String stepRetainedMixerCapture(')[1].split('juce::String captureLiveMixerControls(')[0];
  assert.ok(step.indexOf('RealtimeRenderPermit permit(rendering_)')<step.indexOf('captureDetachedState(bytes)'));
  assert.ok(step.indexOf('RealtimeRenderPermit processorPermit')<step.indexOf('captureDetachedState(bytes)'));
  assert.ok(step.lastIndexOf('retainedCaptureCurrent(c)')>step.indexOf('captureDetachedState(bytes)'));
@@ -1577,6 +1577,9 @@ test('detached FX mailbox settlement is processor-owned and an explicit delete n
  assert.match(settlement,/RealtimeRenderPermit processorPermit\(fx.processing\)/);
  assert.match(settlement,/fx\.nativeControl->settleDetachedStateStep\(\)/);
  assert.doesNotMatch(settlement,/settleDetachedMailbox<|dynamic_cast<Channel/);
+ const registry=read('src/NativeBuiltInFx.h');
+ assert.match(registry,/p\.template bindDetachedReceiptAdapter<Processor>\(\)/);
+ assert.match(read('engine/core/RealtimeNativeFxControl.h'),/if\(detachedReceiptStep_\)detachedReceiptStep_\(\*this\)/);
  const step=lab.split('juce::String stepRetainedMixerCapture(')[1].split('juce::String captureLiveMixerControls(')[0];
  assert.ok(step.indexOf('removeTarget->instanceId!=(*owner)->instanceId')<step.indexOf('captureDetachedState(bytes)'));
  assert.match(step,/nativeSettlementAttempts<64/);

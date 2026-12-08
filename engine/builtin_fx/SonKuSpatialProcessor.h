@@ -194,12 +194,6 @@ public:
         if(sonkuProduct_)canonical.spatialMix=1.f;
         return queue_.push(Edit{requestId,canonical,holdOrbitPhase});
     }
-    void settleDetachedStateStep() override {
-        Completion completion{};
-        (void)pollCompletion(completion);
-        consumeRealtimeEdits();
-        (void)pollCompletion(completion);
-    }
     bool pollCompletion(Completion& done) noexcept {
         if(!complete_.pop(done))return false;
         if(done.applied)accepted_=done.settings;

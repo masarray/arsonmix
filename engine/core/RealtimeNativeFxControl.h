@@ -14,7 +14,23 @@ struct RealtimeNativeFxControl {
     // Latest-intent ports need no receipt adapter; FIFO processors override
     // to drain their own completion and transition bookkeeping.
     // This is not a live ACK or permission to run vendor code.
-    virtual void settleDetachedStateStep() {consumeRealtimeEdits();}
+    virtual void settleDetachedStateStep() {
+        if(detachedReceiptStep_)detachedReceiptStep_(*this);
+        else consumeRealtimeEdits();
+    }
+    // Registration-time adapter for processors whose approved source must
+    // stay byte-identical. The concrete type is known at construction;
+    // never use a catalog whitelist or a cast in the live callback.
+    template<class Processor>
+    void bindDetachedReceiptAdapter() noexcept {
+        detachedReceiptStep_=[](RealtimeNativeFxControl& self) noexcept {
+            auto& p=static_cast<Processor&>(self);
+            typename Processor::Completion completion{};
+            (void)p.pollCompletion(completion);
+            p.consumeRealtimeEdits();
+            (void)p.pollCompletion(completion);
+        };
+    }
     // Explicit opt-in for native processors ONLY. The callback hook is an
     // exact state/PCM shortcut, not a generic silence detector or VST suspend.
     // On true, normal processBlock would be equivalent and all required
@@ -67,5 +83,6 @@ protected:
     bool controlEditsSettled() const noexcept {return pendingControlEdits_==0;}
 private:
     unsigned pendingControlEdits_=0;
+    void (*detachedReceiptStep_)(RealtimeNativeFxControl&) noexcept=nullptr;
 };
 } // namespace armix::mixer
