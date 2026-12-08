@@ -78,15 +78,15 @@ jobs:
         run: |
           cmake -S tools/browser-source-probe -B build-cef -G 'Visual Studio 17 2022' -A x64 "-DCEF_ROOT=$env:CEF_ROOT"
           if ($LASTEXITCODE -ne 0) { throw 'Configure failed' }
-          cmake --build build-cef --config Release --target browser_probe stereo_contract browser_pcm_contract --parallel
+          cmake --build build-cef --config Release --target browser_probe stereo_contract browser_pcm_contract browser_ipc_receiver --parallel
           if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
           ctest --test-dir build-cef -C Release --output-on-failure
           if ($LASTEXITCODE -ne 0) { throw 'Stereo verifier self-test failed' }
       - name: Verify 440 Hz left and 660 Hz right from actual CEF Alloy PCM
         run: |
           $dir = Join-Path $PWD 'build-cef/Release'
-          $p = Start-Process -FilePath (Join-Path $dir 'client.exe') -ArgumentList '--enable-logging' -WorkingDirectory $dir -PassThru
-          if (!$p.WaitForExit(40000)) {
+          $p = Start-Process -FilePath (Join-Path $dir 'browser_ipc_receiver.exe') -ArgumentList ('"' + (Join-Path $dir 'client.exe') + '"') -WorkingDirectory $dir -PassThru
+          if (!$p.WaitForExit(50000)) {
             $p.Kill($true)
             throw 'CEF probe timed out'
           }
@@ -101,6 +101,9 @@ jobs:
           if (!$receipt.asrc44100 -or $receipt.renderFrames -lt 22050 -or $receipt.overflowFrames -ne 0) { throw 'ASRC evidence absent or overflow' }
           if ([math]::Abs($receipt.renderLeftHz - 440) -gt 5 -or [math]::Abs($receipt.renderRightHz - 660) -gt 5) { throw 'Wrong ASRC stereo tones' }
           $receipt | ConvertTo-Json
+          $ipc = Get-Content (Join-Path $dir 'cef-ipc-receipt.json') -Raw | ConvertFrom-Json
+          if (!$ipc.pass -or !$ipc.separateProcess -or !$ipc.exitSilence -or $ipc.mailboxDroppedFrames -ne 0 -or $ipc.overflowFrames -ne 0) { throw 'Cross-process PCM proof failed' }
+          $ipc | ConvertTo-Json
       - name: Retain capability receipt, not a mixer package
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -108,5 +111,6 @@ jobs:
           name: cef-stereo-probe-${{ env.PROBE_SOURCE }}
           path: |
             build-cef/Release/cef-stereo-receipt.json
+            build-cef/Release/cef-ipc-receipt.json
             build-cef/Release/debug.log
           if-no-files-found: ignore

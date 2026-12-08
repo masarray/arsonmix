@@ -34,3 +34,7 @@ add_test(NAME stereo_contract COMMAND stereo_contract)
 add_executable(browser_pcm_contract browser_pcm_source_test.cpp)
 target_compile_features(browser_pcm_contract PRIVATE cxx_std_20)
 add_test(NAME browser_pcm_contract COMMAND browser_pcm_contract)
+
+add_executable(browser_ipc_receiver browser_ipc_receiver_win.cpp)
+target_compile_features(browser_ipc_receiver PRIVATE cxx_std_20)
+target_link_libraries(browser_ipc_receiver PRIVATE ole32)
