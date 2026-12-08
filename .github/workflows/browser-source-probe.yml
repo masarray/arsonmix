@@ -2,9 +2,6 @@ name: P2 Browser Source isolated capability probe
 on:
   push:
     branches: [experiment/p2-browser-source-probe]
-    paths:
-      - 'tools/browser-source-probe/**'
-      - '.github/workflows/browser-source-probe.yml'
 permissions:
   contents: read
 concurrency:
@@ -38,8 +35,10 @@ jobs:
         run: |
           cmake -S tools/browser-source-probe -B build-cef -G 'Visual Studio 17 2022' -A x64 "-DCEF_ROOT=$env:CEF_ROOT"
           if ($LASTEXITCODE -ne 0) { throw 'Configure failed' }
-          cmake --build build-cef --config Release --target browser_probe --parallel
+          cmake --build build-cef --config Release --target browser_probe stereo_contract --parallel
           if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
+          ctest --test-dir build-cef -C Release --output-on-failure
+          if ($LASTEXITCODE -ne 0) { throw 'Stereo verifier self-test failed' }
       - name: Verify 440 Hz left and 660 Hz right from actual CEF Alloy PCM
         run: |
           $dir = Join-Path $PWD 'build-cef/Release'

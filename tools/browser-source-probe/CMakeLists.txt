@@ -15,3 +15,8 @@ target_compile_features(browser_probe PRIVATE cxx_std_20)
 target_link_libraries(browser_probe PRIVATE cef_lib libcef_dll_wrapper ${CEF_STANDARD_LIBS})
 COPY_FILES(browser_probe "${CEF_BINARY_FILES};bootstrap.exe" "${CEF_BINARY_DIR}" "$<TARGET_FILE_DIR:browser_probe>")
 COPY_FILES(browser_probe "${CEF_RESOURCE_FILES}" "${CEF_RESOURCE_DIR}" "$<TARGET_FILE_DIR:browser_probe>")
+
+add_executable(stereo_contract stereo_probe_test.cpp)
+target_compile_features(stereo_contract PRIVATE cxx_std_20)
+enable_testing()
+add_test(NAME stereo_contract COMMAND stereo_contract)
