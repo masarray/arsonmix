@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
+#include "../engine/browser/BrowserSourceIdentity.h"
 
 #include "../engine/core/DeviceIndependentMixerSession.h"
 #include "NativeMixerSessionDocument.h"
@@ -312,7 +313,7 @@ public:
             const auto deck=payload.getProperty("deckId","").toString();
             if(!row||row->role!=Role::input||
                !((mode=="NONE"&&deck.isEmpty())||
-                 (mode=="PLAYER"&&(deck=="1"||deck=="2"))))
+                 (mode=="PLAYER"&&(deck=="1"||deck=="2"))||(mode=="BROWSER"&&deck.isEmpty())))
                 return bad("INVALID_LOGICAL_INTERNAL_SOURCE");
             edit.kind=ChannelEdit::Kind::touchDocumentRevision;
             result=editor_.edit(expected,std::span<const ChannelEdit>{&edit,1});
@@ -446,7 +447,7 @@ public:
         sync();
         if(operation=="SET_INTERNAL_SOURCE") {
             const auto mode=payload.getProperty("mode","").toString();
-            const auto deck=mode=="PLAYER"?
+            const auto deck=mode=="BROWSER"?armix::browser::sourceId:mode=="PLAYER"?
                 (payload.getProperty("deckId","").toString()=="2"?2u:1u):0u;
             // Persist the same unique virtual deck ownership as the live
             // patch. No device ordinal or audio admission is fabricated.
@@ -583,9 +584,10 @@ public:
             set(source,"sourceFormat","NONE");
             for(const auto& patch:document_.request.sources)
                 if(patch.id==row.id&&patch.kind==DynamicSourceKind::playerDeck&&
-                   (patch.deckId==1||patch.deckId==2)){
-                    set(source,"sourceFormat","PLAYER");
-                    set(source,"playerDeckId",str(patch.deckId));
+                   (patch.deckId==1||patch.deckId==2||patch.deckId==armix::browser::sourceId)){
+                    const bool browserSource=patch.deckId==armix::browser::sourceId;
+                    set(source,"sourceFormat",browserSource?"BROWSER":"PLAYER");
+                    set(source,browserSource?"sourceId":"playerDeckId",str(patch.deckId));
                     break;
                 }
             set(channel,"source",source);

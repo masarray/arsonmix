@@ -2834,7 +2834,7 @@ public:
                 [channel,virtualDeckId](const auto& p){
                     return p.id!=channel&&p.kind==DynamicSourceKind::playerDeck&&p.deckId==virtualDeckId;
                 })) {
-                reply.error="Music Player is already assigned to another channel. Previous input retained.";
+                reply.error=virtualDeckId==armix::browser::sourceId?"Browser is already assigned to another channel. Previous input retained.":virtualDeckId==2?"SoundPad is already assigned to another channel. Previous input retained.":"Music Player is already assigned to another channel. Previous input retained.";
                 return reply;
             }
             inputs.erase(std::remove_if(inputs.begin(),inputs.end(),

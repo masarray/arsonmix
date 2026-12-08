@@ -2494,19 +2494,25 @@ int runBankProbe(int argc,char** argv){
         check(inputs.size()==5&&outputs.size()==2&&outputs[1].left==4&&outputs[1].right==5,"only enabled and unreserved physical endpoints");
         check(physicalChoices(*current,live,current->main,false).empty(),"MAIN cannot patch input");
         const auto stripInputs=mixerInputChoices(*current,live,id);
-        check(stripInputs.size()==inputs.size()+2&&stripInputs.back().label=="SoundPad"&&stripInputs.back().deckId=="2","strip IN adds capabilities without changing physical pin matrix");
+        check(stripInputs.size()==inputs.size()+3&&stripInputs.back().label=="Browser"&&stripInputs[stripInputs.size()-2].deckId=="2","strip IN adds capabilities without changing physical pin matrix");
         check(mixerInputChoices(*current,live,current->main).empty()&&mixerMainOutLabel(*current,live)=="A","MAIN shows accepted playback name and is not input-patchable");
         PhysicalPatchIntent sourcePatch;
-        const auto sourceRequest=sourcePatch.begin(*current,live,id,false,stripInputs.back(),100);
+        const auto sourceRequest=sourcePatch.begin(*current,live,id,false,stripInputs[stripInputs.size()-2],100);
         check(sourceRequest.getProperty("action",{})==juce::var("routingNativeSourcePatch")&&sourceRequest.getProperty("mode",{})==juce::var("PLAYER")&&sourceRequest.getProperty("deckId",{})==juce::var("2"),"internal sources use same exact channelId intent");
-        check(!physicalChoiceMatches(live,id,false,stripInputs.back()),"selection is not optimistic readback");
+        check(!physicalChoiceMatches(live,id,false,stripInputs[stripInputs.size()-2]),"selection is not optimistic readback");
         auto playerReadback=live.clone();
         auto* playerChannels=playerReadback.getProperty("graph",{}).getProperty("channels",{}).getArray();
         auto playerChannel=physicalRow(juce::var(*playerChannels),id,"id");
         playerChannel.getDynamicObject()->setProperty("source",juce::JSON::parse(R"JSON({"sourceFormat":"PLAYER","playerDeckId":"2","requestedSwitchTicket":"11","appliedSwitchTicket":"11"})JSON"));
-        check(physicalChoiceMatches(playerReadback,id,false,stripInputs.back(),"11")&&
-              !physicalChoiceMatches(playerReadback,id,false,stripInputs[stripInputs.size()-2],"11")&&
-              !physicalChoiceMatches(playerReadback,id,false,stripInputs.back(),"10"),"readback requires exact deck and callback ticket");
+        check(physicalChoiceMatches(playerReadback,id,false,stripInputs[stripInputs.size()-2],"11")&&
+              !physicalChoiceMatches(playerReadback,id,false,stripInputs[stripInputs.size()-3],"11")&&
+              !physicalChoiceMatches(playerReadback,id,false,stripInputs[stripInputs.size()-2],"10"),"readback requires exact deck and callback ticket");
+        PhysicalPatchIntent browserPatch;
+        const auto browserRequest=browserPatch.begin(*current,live,id,false,stripInputs.back(),100);
+        check(browserRequest.getProperty("mode",{})==juce::var("BROWSER")&&browserRequest.getProperty("deckId",{}).isVoid(),"Browser uses its own source mode");
+        check(!physicalChoiceMatches(playerReadback,id,false,stripInputs.back()),"Browser never aliases SoundPad");
+        playerChannel.getDynamicObject()->setProperty("source",juce::JSON::parse(R"JSON({"sourceFormat":"BROWSER","sourceId":"3"})JSON"));
+        check(physicalChoiceMatches(playerReadback,id,false,stripInputs.back())&&!physicalChoiceMatches(playerReadback,id,false,stripInputs[stripInputs.size()-2]),"Browser readback requires exact source identity");
         root->setProperty("driverReadbackStale",false);
         auto* dev=live.getProperty("device",{}).getDynamicObject();
         dev->setProperty("captureDevice","A");dev->setProperty("sampleRate",48000);

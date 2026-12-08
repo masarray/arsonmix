@@ -2167,15 +2167,16 @@ private:
             menu.addItem(1,"None",true,row->source=="None");
             menu.addItem(2,"Music Player",true,row->source=="Music Player");
             menu.addItem(3,"SoundPad",true,row->source=="SoundPad");
+            menu.addItem(4,"Browser",true,row->source=="Browser");
             const auto bounds=stripAnchor->routeMenuBounds(0);
             const auto context=menuContext();
             const auto strip=juce::Component::SafePointer<NativeMixerStrip>(stripAnchor);
             menu.showMenuAsync(juce::PopupMenu::Options().withTargetScreenArea(bounds).withMinimumWidth(bounds.getWidth()),
                 [safe=juce::Component::SafePointer<NativeMixerBank>(this),strip,context,id](int choice){
-                    if(choice<1||choice>3||!safe||!strip||!strip->isShowing()||strip->identity()!=id||
+                    if(choice<1||choice>4||!safe||!strip||!strip->isShowing()||strip->identity()!=id||
                        !safe->wireMatches(context)||!safe->projection.logicalOnly)return;
                     const auto* row=safe->projection.find(id);
-                    constexpr std::array<const char*,3> labels{"None","Music Player","SoundPad"};
+                    constexpr std::array<const char*,4> labels{"None","Music Player","SoundPad","Browser"};
                     if(row&&row->source!=labels[std::size_t(choice-1)])
                         safe->send(id,"SET_INTERNAL_SOURCE",juce::String(choice-1),0);
                 });
@@ -2216,7 +2217,7 @@ private:
         for(std::size_t i=1;i<choices.size();++i){
             const auto& c=choices[i];
             const auto label=ext?"Assign "+c.label+" (confirm)":c.label;
-            auto& target=stripAnchor?menu:c.mode=="PLAYER"?internal:c.mode=="MONO"?mono:stereo;
+            auto& target=stripAnchor?menu:(c.mode=="PLAYER"||c.mode=="BROWSER")?internal:c.mode=="MONO"?mono:stereo;
             target.addItem(int(i+1),label,true,physicalChoiceMatches(physicalSnapshot,id,ext,c));
         }
         if(internal.getNumItems()>0)menu.addSubMenu("Internal sources",internal);
