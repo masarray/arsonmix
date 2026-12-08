@@ -12,7 +12,7 @@ from pathlib import Path
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts/stage_browser_workspace.py"
 FLAGS = ("pass", "actualCefFrame", "pointerInput", "pcmCaptured", "resize",
          "hideShowSameProcess", "cleanExit", "jobLimits", "heartbeatStall",
-         "forcedTreeExit", "micContinued", "sameProfileRestart")
+         "forcedTreeExit", "micContinued", "sameProfileRestart", "zoomReadbackReset")
 
 class BrowserRuntimeDelivery(unittest.TestCase):
     def setUp(self):

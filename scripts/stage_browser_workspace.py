@@ -30,7 +30,7 @@ def main():
     if manifest.get("browserRuntimeDelivery") != "REQUIRED_PENDING_STAGE":
         raise SystemExit("Missing explicit Browser runtime staging contract")
     receipt = json.loads(a.receipt.read_text(encoding="utf-8"))
-    if not all(receipt.get(k) is True for k in ("pass", "actualCefFrame", "pointerInput", "pcmCaptured", "resize", "hideShowSameProcess", "cleanExit", "jobLimits", "heartbeatStall", "forcedTreeExit", "micContinued", "sameProfileRestart")):
+    if not all(receipt.get(k) is True for k in ("pass", "actualCefFrame", "pointerInput", "pcmCaptured", "resize", "hideShowSameProcess", "cleanExit", "jobLimits", "heartbeatStall", "forcedTreeExit", "micContinued", "sameProfileRestart", "zoomReadbackReset")):
         raise SystemExit("Missing real broker workspace proof")
     root.mkdir()
     inventory = {}

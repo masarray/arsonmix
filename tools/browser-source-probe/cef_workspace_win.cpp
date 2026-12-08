@@ -7,6 +7,8 @@
 #include <vector>
 #include <string>
 #include <cmath>
+#include <array>
+#include <algorithm>
 #include "include/cef_app.h"
 #include "include/cef_client.h"
 #include "include/cef_frame.h"
@@ -22,6 +24,16 @@
 namespace {
 using Mail=armix::browser::BrowserViewportMailbox;
 using Pcm=armix::browser::BrowserPcmMailbox;
+constexpr std::array<int,10> zoomSteps{50,67,80,90,100,110,125,150,175,200};
+int zoomPercent(double level)noexcept{
+    return std::isfinite(level)?int(std::lround(100.*std::pow(1.2,std::clamp(level,-10.,10.)))):100;
+}
+int nextZoom(int percent,int direction)noexcept{
+    if(direction==0)return 100;
+    if(direction>0){for(int step:zoomSteps)if(step>percent)return step;return zoomSteps.back();}
+    for(auto it=zoomSteps.rbegin();it!=zoomSteps.rend();++it)if(*it<percent)return *it;
+    return zoomSteps.front();
+}
 bool webUrl(const std::string& url){return url.rfind("https://",0)==0||url.rfind("http://",0)==0;}
 class WorkspaceClient;
 class Tick final:public CefTask {
@@ -92,6 +104,8 @@ public:
         if(show!=shown_){shown_=show;host->WasHidden(!show);if(show)host->Invalidate(PET_VIEW);}
         Mail::Event e{};
         for(int i=0;i<Mail::capacity&&ui_.pop(e);++i)dispatch(e);
+        const auto percent=zoomPercent(host->GetZoomLevel());
+        if(Mail::load(ui_.zoomPercent)!=percent)Mail::store(ui_.zoomPercent,percent);
         publish();
         CefPostDelayedTask(TID_UI,new Tick(this),shown_?16:100);
     }
@@ -132,7 +146,10 @@ private:
             case O::mouseDown:case O::mouseUp:h->SendMouseClickEvent(mouse,e.c==2?MBT_RIGHT:e.c==1?MBT_MIDDLE:MBT_LEFT,e.op==O::mouseUp,std::clamp(e.d,1,3));break;
             case O::wheel:h->SendMouseWheelEvent(mouse,e.c,e.d);break;
             case O::focus:h->SetFocus(e.a!=0);break;
-            case O::zoom:h->SetZoomLevel(std::clamp(h->GetZoomLevel()+e.a*.5,-3.0,3.0));break;
+            case O::zoom:{
+                const auto target=nextZoom(zoomPercent(h->GetZoomLevel()),e.a);
+                h->SetZoomLevel(std::log(double(target)/100.)/std::log(1.2));break;
+            }
             case O::key:{
                 CefKeyEvent k;k.modifiers=e.modifiers;k.windows_key_code=e.a;
                 k.native_key_code=int(MapVirtualKeyW(static_cast<UINT>(e.a),MAPVK_VK_TO_VSC)<<16)|1;

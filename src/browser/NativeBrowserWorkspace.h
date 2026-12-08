@@ -7,6 +7,7 @@
 #include "../../engine/browser/BrowserProcessJobWin.h"
 #endif
 #include "../native_mixer/NativePanelLook.h"
+#include "../native_mixer/MixerHardwareArtwork.h"
 #include "../NativeOwnedFloatingWindow.h"
 #include "../ArSonFloatingCloseButton.h"
 #include <optional>
@@ -90,6 +91,13 @@ public:
 #endif
     }
     std::uint64_t generation()const noexcept{return generation_;}
+    int zoomPercent()const noexcept{
+#if defined(_WIN32)
+        if(auto* m=ui_.get();m&&running()&&Mail::load(m->ready))
+            return int(Mail::load(m->zoomPercent));
+#endif
+        return 0;
+    }
     void resize(int w,int h,float scale,bool show)noexcept{
 #if defined(_WIN32)
         desiredWidth_=std::max(1,w);desiredHeight_=std::max(1,h);desiredScale_=scale;desiredVisible_=show;
@@ -238,6 +246,12 @@ public:
     bool keyPressed(const juce::KeyPress& key)override{
         const auto m=key.getModifiers();const auto code=key.getKeyCode();
         if(m.isCtrlDown()&&(code=='L'||code=='l')){if(onAddressFocus)onAddressFocus();return true;}
+        if(m.isCtrlDown()&&!m.isAltDown()){
+            const auto ch=key.getTextCharacter();
+            if(code=='0'){session_.send(Action::zoom,0);return true;}
+            if(code=='-'||ch=='-'){session_.send(Action::zoom,-1);return true;}
+            if(code=='+'||code=='='||ch=='+'){session_.send(Action::zoom,1);return true;}
+        }
         if(m.isAltDown()&&code==juce::KeyPress::leftKey){session_.send(Action::back);return true;}
         if(m.isAltDown()&&code==juce::KeyPress::rightKey){session_.send(Action::forward);return true;}
 #if defined(_WIN32)
@@ -290,6 +304,36 @@ private:
     std::uint64_t generation_{};juce::String lastStatus_;
 };
 
+// Reuse native hardware button faces; the small navigation glyphs are
+// centred vector strokes, not font-dependent Unicode or clipped labels.
+class BrowserChromeLook final:public NativePanelLook{
+public:
+    void drawButtonText(juce::Graphics& g,juce::TextButton& b,bool hover,bool down)override{
+        const int icon=int(b.getProperties().getWithDefault("armixBrowserIcon",0));
+        if(!icon){NativePanelLook::drawButtonText(g,b,hover,down);return;}
+        const auto c=b.getLocalBounds().toFloat().getCentre()+juce::Point<float>(0.f,down?1.f:0.f);
+        juce::Path p;
+        switch(icon){
+            case 1:p.startNewSubPath(14,6);p.lineTo(8,12);p.lineTo(14,18);break;
+            case 2:p.startNewSubPath(10,6);p.lineTo(16,12);p.lineTo(10,18);break;
+            case 3:p.addCentredArc(12,12,7,7,0,0.65f,5.9f,true);
+                p.startNewSubPath(17,3);p.lineTo(17,8);p.lineTo(12,8);break;
+            case 4:p.startNewSubPath(3,11);p.lineTo(12,4);p.lineTo(21,11);
+                p.startNewSubPath(6,10);p.lineTo(6,20);p.lineTo(18,20);p.lineTo(18,10);break;
+            case 5:p.startNewSubPath(5,12);p.lineTo(19,12);break;
+            case 6:p.startNewSubPath(5,12);p.lineTo(19,12);p.startNewSubPath(12,5);p.lineTo(12,19);break;
+            default:
+                g.setColour(juce::Colour(b.isEnabled()?0xffdce0e3:0xff73787b));
+                for(int i=-1;i<=1;++i)g.fillEllipse(c.x+float(i)*4.f-1.f,c.y-1.f,2.f,2.f);
+                return;
+        }
+        const float scale=14.f/24.f;
+        g.setColour(juce::Colour(b.isEnabled()?0xffdce0e3:0xff73787b));
+        g.strokePath(p,juce::PathStrokeType(1.85f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded),
+            juce::AffineTransform::scale(scale).translated(c.x-12.f*scale,c.y-12.f*scale));
+    }
+};
+
 class BrowserPanel final:public juce::Component {
 public:
     BrowserPanel():viewport(session){
@@ -299,10 +343,15 @@ public:
         }
         addAndMakeVisible(address);addAndMakeVisible(viewport);addAndMakeVisible(status);
         address.setMultiLine(false);address.setReturnKeyStartsNewLine(false);address.setSelectAllWhenFocused(true);
-        address.setFont(juce::FontOptions(12.f));address.setColour(juce::TextEditor::backgroundColourId,juce::Colour(0xff10191e));
-        address.setColour(juce::TextEditor::textColourId,juce::Colour(0xffd9e5ec));
-        address.setColour(juce::TextEditor::outlineColourId,juce::Colour(0xff43545c));
-        address.setColour(juce::TextEditor::focusedOutlineColourId,juce::Colour(0xff637c85));
+        address.setFont(juce::FontOptions(12.f));address.setColour(juce::TextEditor::backgroundColourId,juce::Colour(0xff17191b));
+        address.setColour(juce::TextEditor::textColourId,juce::Colour(0xffdce0e3));
+        address.setColour(juce::TextEditor::outlineColourId,juce::Colour(0xff45484b));
+        address.setColour(juce::TextEditor::focusedOutlineColourId,juce::Colour(0xff616568));
+        const std::array<juce::TextButton*,7> glyphs{&back,&forward,&reload,&home,&zoomMinus,&zoomPlus,&more};
+        for(std::size_t i=0;i<glyphs.size();++i)glyphs[i]->getProperties().set("armixBrowserIcon",int(i+1));
+        zoomMinus.setTitle("Zoom out (Ctrl+-)");zoomPlus.setTitle("Zoom in (Ctrl++)");
+        zoomReset.setTitle("Reset page zoom to 100% (Ctrl+0)");
+        zoomMinus.setEnabled(false);zoomReset.setEnabled(false);zoomPlus.setEnabled(false);
         address.setTitle("Browser address or search");address.setText("https://www.youtube.com/",false);
         address.onReturnKey=[this]{navigate(address.getText());};
         viewport.onAddress=[this](const auto& url){
@@ -315,24 +364,33 @@ public:
         viewport.onStatus=[this]{updateStatus();};
         back.onClick=[this]{send(Action::back);};forward.onClick=[this]{send(Action::forward);};
         reload.onClick=[this]{send(Action::reload);};home.onClick=[this]{navigate("https://www.youtube.com/");};
-        youtube.onClick=[this]{navigate("https://www.youtube.com/");};google.onClick=[this]{navigate("https://www.google.com/");};
-        soundcloud.onClick=[this]{navigate("https://soundcloud.com/");};
         dockL.onClick=[this]{if(onDock)onDock(BrowserDock::left);};dockR.onClick=[this]{if(onDock)onDock(BrowserDock::right);};
         floatButton.onClick=[this]{if(onFloat)onFloat();};
-        zoomMinus.onClick=[this]{session.send(Action::zoom,-1);};zoomPlus.onClick=[this]{session.send(Action::zoom,1);};
-        star.onClick=[this]{const auto u=currentUrl.isNotEmpty()?currentUrl:address.getText();if(u.isEmpty())return;
-            if(bookmarks.contains(u))bookmarks.removeString(u);else if(bookmarks.size()<64)bookmarks.add(u);if(onPreferences)onPreferences();};
-        bookmarkList.onClick=[this]{juce::PopupMenu m;m.setLookAndFeel(&look);const auto saved=bookmarks;
-            if(saved.isEmpty())m.addItem(1,"No saved bookmarks",false);
-            else for(int i=0;i<saved.size();++i)m.addItem(i+1,saved[i]);
-            m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&bookmarkList),
-                [safe=juce::Component::SafePointer<BrowserPanel>(this),saved](int i){if(safe&&i>0&&i<=saved.size())safe->navigate(saved[i-1]);});};
-        more.onClick=[this]{juce::PopupMenu m;m.setLookAndFeel(&look);m.addItem(1,"Copy current address");m.addItem(2,"Reload");m.addItem(3,"Stop Browser (including audio)");
-            m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&more),[safe=juce::Component::SafePointer<BrowserPanel>(this)](int i){
-                if(!safe)return;if(i==1)juce::SystemClipboard::copyTextToClipboard(safe->address.getText());else if(i==2)safe->send(Action::reload);
-                else if(i==3){safe->session.stop();safe->session.status="Browser stopped";safe->viewport.refreshSession();safe->updateStatus();}});};
-        status.setFont(juce::FontOptions(10.f));status.setColour(juce::Label::textColourId,juce::Colour(0xff94aab5));
-        back.setTitle("Back");forward.setTitle("Forward");reload.setTitle("Reload");home.setTitle("Home");star.setTitle("Toggle bookmark");more.setTitle("Browser menu");
+        zoomMinus.onClick=[this]{session.send(Action::zoom,-1);};
+        zoomReset.onClick=[this]{session.send(Action::zoom,0);};
+        zoomPlus.onClick=[this]{session.send(Action::zoom,1);};
+        more.onClick=[this]{
+            juce::PopupMenu m;m.setLookAndFeel(&look);
+            const auto saved=bookmarks;
+            const auto url=currentUrl.isNotEmpty()?currentUrl:address.getText();
+            m.addItem(1,"Copy current address",url.isNotEmpty());
+            m.addItem(2,"Reload");m.addItem(3,"Stop Browser (including audio)");
+            m.addSeparator();m.addItem(4,saved.contains(url)?"Remove bookmark":"Save bookmark",url.isNotEmpty());
+            if(!saved.isEmpty()){m.addSeparator();for(int i=0;i<saved.size();++i)m.addItem(100+i,saved[i]);}
+            m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&more),
+                [safe=juce::Component::SafePointer<BrowserPanel>(this),saved,url](int i){
+                    if(!safe)return;
+                    if(i==1)juce::SystemClipboard::copyTextToClipboard(url);
+                    else if(i==2)safe->send(Action::reload);
+                    else if(i==3){safe->session.stop();safe->session.status="Browser stopped";safe->viewport.refreshSession();safe->updateStatus();}
+                    else if(i==4){if(safe->bookmarks.contains(url))safe->bookmarks.removeString(url);
+                        else if(safe->bookmarks.size()<64)safe->bookmarks.add(url);
+                        if(safe->onPreferences)safe->onPreferences();}
+                    else if(i>=100&&i-100<saved.size())safe->navigate(saved[i-100]);
+                });
+        };
+        status.setFont(juce::FontOptions(10.f));status.setColour(juce::Label::textColourId,juce::Colour(0xffa6aaad));
+        back.setTitle("Back");forward.setTitle("Forward");reload.setTitle("Reload");home.setTitle("YouTube home");more.setTitle("Browser menu and bookmarks");
     }
     ~BrowserPanel()override{for(auto* b:buttons())b->setLookAndFeel(nullptr);}
     std::function<void(BrowserDock)> onDock;std::function<void()> onFloat,onPreferences;
@@ -345,32 +403,33 @@ public:
         floatButton.setButtonText(floating?"Dock back":"Float");
     }
     void paint(juce::Graphics& g)override{
-        g.fillAll(juce::Colour(0xff131e23));
-        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff34464f),0,0,juce::Colour(0xff1d2a31),0,38,false));
-        g.fillRect(0,0,getWidth(),38);
-        g.setColour(juce::Colour(0xff34444b));g.drawHorizontalLine(63,0,float(getWidth()));
-        g.setColour(juce::Colour(0xff25363e));g.fillRect(getLocalBounds().removeFromBottom(20));
+        // Actual approved mixer grain, shared decoder and chassis paint.
+        // One continuous body under toolbar, viewport edge and footer.
+        HardwareArtwork::drawPopupChassis(g,getLocalBounds());
+        g.setColour(juce::Colour(0xff151719));
+        g.drawHorizontalLine(31,0.f,float(getWidth()));
+        g.drawHorizontalLine(getHeight()-24,0.f,float(getWidth()));
     }
     void resized()override{
-        auto r=getLocalBounds();auto nav=r.removeFromTop(38).reduced(8,6);
-        for(auto* b:{&back,&forward,&reload,&home}){b->setBounds(nav.removeFromLeft(28));nav.removeFromLeft(4);}
-        floatButton.setBounds(nav.removeFromRight(juce::jmin(72,nav.getWidth())));nav.removeFromRight(5);
-        dockR.setBounds(nav.removeFromRight(58));nav.removeFromRight(4);dockL.setBounds(nav.removeFromRight(58));nav.removeFromRight(6);
-        more.setBounds(nav.removeFromRight(28));nav.removeFromRight(4);star.setBounds(nav.removeFromRight(28));nav.removeFromRight(6);
+        auto r=getLocalBounds();auto nav=r.removeFromTop(32).reduced(6,4);
+        for(auto* b:{&back,&forward,&reload,&home}){b->setBounds(nav.removeFromLeft(26));nav.removeFromLeft(4);}
+        nav.removeFromLeft(2);
+        floatButton.setBounds(nav.removeFromRight(66));nav.removeFromRight(4);
+        dockR.setBounds(nav.removeFromRight(54));nav.removeFromRight(4);
+        dockL.setBounds(nav.removeFromRight(54));nav.removeFromRight(6);
+        more.setBounds(nav.removeFromRight(28));nav.removeFromRight(6);
         address.setBounds(nav);
-        auto marks=r.removeFromTop(26).reduced(6,1);
-        youtube.setBounds(marks.removeFromLeft(76));google.setBounds(marks.removeFromLeft(64));soundcloud.setBounds(marks.removeFromLeft(92));
-        bookmarkList.setBounds(marks.removeFromRight(90));
-        auto foot=r.removeFromBottom(20).reduced(4,0);
-        zoomPlus.setBounds(foot.removeFromRight(24));zoomMinus.setBounds(foot.removeFromRight(24));status.setBounds(foot);
-        viewport.setBounds(r.reduced(5,4));
+        auto foot=r.removeFromBottom(24).reduced(2,1);
+        zoomPlus.setBounds(foot.removeFromRight(26));foot.removeFromRight(4);
+        zoomReset.setBounds(foot.removeFromRight(46));foot.removeFromRight(4);
+        zoomMinus.setBounds(foot.removeFromRight(26));foot.removeFromRight(6);
+        status.setBounds(foot.withTrimmedLeft(8));
+        viewport.setBounds(r.withTrimmedTop(3).withTrimmedBottom(4).reduced(4,0));
     }
     BrowserRuntimeSession session;juce::StringArray bookmarks;
 private:
     using Action=BrowserRuntimeSession::Action;
-    // These compact navigation faces reuse the native hardware look.
-    std::array<juce::TextButton*,15> buttons(){return {&back,&forward,&reload,&home,&star,&more,&dockL,&dockR,&floatButton,
-        &youtube,&google,&soundcloud,&bookmarkList,&zoomMinus,&zoomPlus};}
+    std::array<juce::TextButton*,11> buttons(){return {&back,&forward,&reload,&home,&more,&dockL,&dockR,&floatButton,&zoomMinus,&zoomReset,&zoomPlus};}
     void navigate(juce::String raw){
         raw=raw.trim();if(raw.isEmpty())return;
         if(!raw.startsWithIgnoreCase("https://")&&!raw.startsWithIgnoreCase("http://")){
@@ -380,11 +439,21 @@ private:
         ensureStarted();if(session.send(Action::navigate,0,0,0,0,0,raw)){address.setText(raw,false);viewport.grabKeyboardFocus();}updateStatus();
     }
     void send(Action a){ensureStarted();session.send(a);updateStatus();}
-    void updateStatus(){const auto next=session.status+(currentUrl.isNotEmpty()?" | "+currentUrl:juce::String{});if(status.getText()!=next)status.setText(next,juce::dontSendNotification);}
-    NativePanelLook look;
-    juce::TextButton back{juce::String::fromUTF8("\xe2\x80\xb9")},forward{juce::String::fromUTF8("\xe2\x80\xba")},
-        reload{juce::String::fromUTF8("\xe2\x86\xbb")},home{"Home"},star{"+"},more{"..."},dockL{"Dock L"},dockR{"Dock R"},floatButton{"Float"},
-        youtube{"YouTube"},google{"Google"},soundcloud{"SoundCloud"},bookmarkList{"Bookmarks"},zoomMinus{"-"},zoomPlus{"+"};
+    void updateStatus(){
+        const auto next=session.status+(currentUrl.isNotEmpty()?" | "+currentUrl:juce::String{});
+        if(status.getText()!=next)status.setText(next,juce::dontSendNotification);
+        const int percent=session.zoomPercent();
+        if(percent!=lastZoom_){
+            lastZoom_=percent;
+            zoomReset.setButtonText(percent>0?juce::String(percent)+"%":juce::String("—"));
+            zoomMinus.setEnabled(percent>50);zoomReset.setEnabled(percent>0);zoomPlus.setEnabled(percent>0&&percent<200);
+        }
+    }
+    BrowserChromeLook look;
+    juce::TextButton back{"Back"},forward{"Forward"},reload{"Reload"},home{"Home"},
+        more{"Menu"},dockL{"Dock L"},dockR{"Dock R"},floatButton{"Float"},
+        zoomMinus{"-"},zoomReset{"100%"},zoomPlus{"+"};
+    int lastZoom_=-1;
     juce::TextEditor address;juce::Label status;BrowserViewport viewport;juce::String currentUrl;
 };
 
@@ -393,7 +462,7 @@ class NativeBrowserWorkspace final {
     class FloatWindow final:public juce::DocumentWindow{
     public:
         FloatWindow(juce::Component& owner,BrowserPanel& content):
-            juce::DocumentWindow("ArSon Browser",juce::Colour(0xff1e2b31),
+            juce::DocumentWindow("ArSon Browser",juce::Colour(0xff282b2e),
                 juce::DocumentWindow::allButtons,true),owner_(owner){
             setUsingNativeTitleBar(false);setLookAndFeel(&caption_);
             setTitleBarButtonsRequired(juce::DocumentWindow::allButtons,false);

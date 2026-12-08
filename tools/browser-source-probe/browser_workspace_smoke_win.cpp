@@ -119,6 +119,15 @@ int wmain(int argc,wchar_t** argv){
         m.releaseFrame();return ok;
     };
     if(!wait([&]{return Mail::load(m.ready)&&color(640,480,0x223344);}))return finish(5);
+    // Read actual CEF host zoom, not a host-side optimistic percentage.
+    faultStage="zoom-readback";
+    if(!wait([&]{return Mail::load(m.zoomPercent)==100;}))return finish(17);
+    const auto zoom=[&](int direction,int expected){
+        Mail::Event z{};z.op=Mail::Op::zoom;z.a=direction;
+        return m.push(z)&&wait([&]{return Mail::load(m.zoomPercent)==expected;});
+    };
+    if(!zoom(1,110)||!zoom(-1,100)||!zoom(-1,90)||!zoom(0,100))return finish(17);
+    faultStage="pointer-pcm";
     Mail::Event e{};e.op=Mail::Op::focus;e.a=1;if(!m.push(e))return finish(6);
     e={};e.op=Mail::Op::mouseDown;e.a=320;e.b=240;e.d=1;e.modifiers=16;if(!m.push(e))return finish(6);
     e.op=Mail::Op::mouseUp;e.modifiers=0;if(!m.push(e))return finish(6);
@@ -189,6 +198,6 @@ int wmain(int argc,wchar_t** argv){
     while(GetTickCount64()<closeDeadline&&WaitForSingleObject(pi.hProcess,0)==WAIT_TIMEOUT){render();Sleep(10);}
     if(WaitForSingleObject(pi.hProcess,0)!=WAIT_OBJECT_0)return finish(16);
     const auto code=finish(0);if(code||!graphOk)return code?code:16;
-    std::ofstream("browser-workspace-receipt.json")<<"{\"pass\":true,\"actualCefFrame\":true,\"pointerInput\":true,\"pcmCaptured\":true,\"resize\":true,\"hideShowSameProcess\":true,\"cleanExit\":true,\"jobLimits\":true,\"heartbeatStall\":true,\"forcedTreeExit\":true,\"micContinued\":true,\"sameProfileRestart\":true}\n";
+    std::ofstream("browser-workspace-receipt.json")<<"{\"pass\":true,\"actualCefFrame\":true,\"pointerInput\":true,\"pcmCaptured\":true,\"resize\":true,\"hideShowSameProcess\":true,\"cleanExit\":true,\"jobLimits\":true,\"heartbeatStall\":true,\"forcedTreeExit\":true,\"micContinued\":true,\"sameProfileRestart\":true,\"zoomReadbackReset\":true}\n";
     std::cout<<"CEF_WORKSPACE_FRAME_INPUT_PCM_RESIZE_HIDE_SHOW_PASS\n";return 0;
 }
