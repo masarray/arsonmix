@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#pragma once
+#if defined(_WIN32)
+#include "BrowserPcmMailboxWin.h"
+#include <new>
+namespace armix::browser {
+// Message-thread-only viewport transport. Separate from the realtime PCM
+// mailbox. Fixed-size shared ABI, no pointers, no cross-process window parent.
+struct BrowserViewportMailbox final {
+    static constexpr LONG64 signature=0x41524d4958565057LL;
+    static constexpr int maxWidth=4096,maxHeight=2160,capacity=128,textSize=2048;
+    enum class Op:std::uint32_t {navigate,back,forward,reload,mouseMove,mouseDown,mouseUp,mouseLeave,wheel,key,focus,zoom};
+    struct Event {Op op{};int a{},b{},c{},d{},modifiers{};char text[textSize]{};};
+    alignas(64) volatile LONG64 magic{},geometry{},visible{},closing{},ready{},frameSerial{},read{},write{},startupStage{},heartbeat{};
+    alignas(64) volatile LONG frameBusy{};
+    int frameWidth{},frameHeight{};
+    char url[textSize]{};
+    Event events[capacity]{};
+    alignas(64) std::uint32_t pixels[maxWidth*maxHeight]{};
+    static LONG64 load(volatile LONG64& n)noexcept{return InterlockedCompareExchange64(&n,0,0);}
+    static void store(volatile LONG64& n,LONG64 v)noexcept{InterlockedExchange64(&n,v);}
+    bool tryFrame()noexcept{return InterlockedCompareExchange(&frameBusy,1,0)==0;}
+    void releaseFrame()noexcept{InterlockedExchange(&frameBusy,0);}
+    void resize(int w,int h,int scale1000)noexcept{
+        w=std::clamp(w,1,maxWidth);h=std::clamp(h,1,maxHeight);
+        scale1000=std::clamp(scale1000,500,3000);
+        scale1000=std::min({scale1000,maxWidth*1000/w,maxHeight*1000/h});
+        const auto next=(LONG64(scale1000)<<32)|(LONG64(h)<<16)|w;
+        if(load(geometry)!=next)store(geometry,next);
+    }
+    bool push(const Event& e)noexcept{
+        const auto w=load(write),r=load(read);
+        // Reserve room for ordered clicks, focus, keyboard and navigation.
+        if(w<r||w-r>=capacity||(e.op==Op::mouseMove&&w-r>=capacity-16))return false;
+        events[static_cast<unsigned>(w)%capacity]=e;
+        store(write,w+1);return true;
+    }
+    bool pop(Event& e)noexcept{
+        const auto r=load(read),w=load(write);
+        if(r>=w||r<0||w-r>capacity)return false;
+        e=events[static_cast<unsigned>(r)%capacity];
+        store(read,r+1);return true;
+    }
+};
+class BrowserViewportMapping final {
+public:
+    BrowserViewportMapping()=default;
+    BrowserViewportMapping(const BrowserViewportMapping&)=delete;
+    BrowserViewportMapping& operator=(const BrowserViewportMapping&)=delete;
+    ~BrowserViewportMapping(){close();}
+    bool create(const wchar_t* name)noexcept{
+        close();handle_=CreateFileMappingW(INVALID_HANDLE_VALUE,nullptr,PAGE_READWRITE,0,sizeof(BrowserViewportMailbox),name);
+        if(!handle_||GetLastError()==ERROR_ALREADY_EXISTS){close();return false;}
+        if(!map())return false;
+        new(view_) BrowserViewportMailbox{};
+        view_->resize(800,600,1000);
+        BrowserViewportMailbox::store(view_->magic,BrowserViewportMailbox::signature);
+        return true;
+    }
+    bool open(const wchar_t* name)noexcept{
+        close();handle_=OpenFileMappingW(FILE_MAP_READ|FILE_MAP_WRITE,FALSE,name);
+        if(!handle_||!map()||BrowserViewportMailbox::load(view_->magic)!=BrowserViewportMailbox::signature){close();return false;}
+        return true;
+    }
+    BrowserViewportMailbox* get()const noexcept{return view_;}
+    void close()noexcept{if(view_)UnmapViewOfFile(view_);if(handle_)CloseHandle(handle_);view_=nullptr;handle_=nullptr;}
+private:
+    bool map()noexcept{
+        view_=static_cast<BrowserViewportMailbox*>(MapViewOfFile(handle_,FILE_MAP_READ|FILE_MAP_WRITE,0,0,sizeof(BrowserViewportMailbox)));
+        if(!view_){close();return false;}return true;
+    }
+    HANDLE handle_{};BrowserViewportMailbox* view_{};
+};
+}
+#endif

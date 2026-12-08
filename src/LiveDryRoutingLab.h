@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
+#include "../engine/browser/BrowserSourceIdentity.h"
 #include <juce_cryptography/juce_cryptography.h>
 #include "Vst3DescriptionCache.h"
 #include "RuntimeVendorCrashJournal.h"
@@ -2795,7 +2796,7 @@ public:
         // PLAYER A is an internal stereo PCM decoder, NOT a device ordinal.
         // The one accepted ChannelId source transaction replaces (never
         // sums with) the physical source on the requested INPUT channel.
-        if(virtualDeckId>2 || (musicPlayer && (physicalLeft!=-1 || physicalRight!=-1 || !stereo))) {
+        if(virtualDeckId>armix::browser::sourceId || (musicPlayer && (physicalLeft!=-1 || physicalRight!=-1 || !stereo))) {
             reply.error="PLAYER_SOURCE_REQUIRES_INTERNAL_STEREO";return reply;
         }
         const bool disconnect=!musicPlayer&&!stereo&&
@@ -2803,15 +2804,20 @@ public:
         const auto pins=nativeInputPatchPins(expectedEpoch,expectedPcmRevision,
             expectedRosterRevision,channel,physicalLeft,physicalRight,stereo,musicPlayer);
         if(!pins){reply.error="INPUT_NOT_IN_VERIFIED_HARDWARE_MASK";return reply;}
-        // A valid internal source requires a topology transition, not STOP.
-        // Return this only after identity, mode and physical pins are validated.
-        if(!outputsDisarmed&&musicPlayer){
-            reply.error="NATIVE_SOURCE_LIVE_CONTINUITY_UNAVAILABLE";return reply;
-        }
+        // A virtual source is a normal prepared source transition. Let the
+        // existing publisher prove unchanged surviving lanes/PDC; if it
+        // cannot, the existing late transition path owns recovery.
         const auto [l,r]=*pins;
         try {
             auto request=nativeAccepted_.graph.request;
             auto& inputs=request.sources;
+            if(virtualDeckId==armix::browser::sourceId && std::any_of(inputs.begin(),inputs.end(),
+                [channel,virtualDeckId](const auto& p){
+                    return p.id!=channel&&p.kind==DynamicSourceKind::playerDeck&&p.deckId==virtualDeckId;
+                })) {
+                reply.error="Browser is already assigned to another channel. Previous input retained.";
+                return reply;
+            }
             inputs.erase(std::remove_if(inputs.begin(),inputs.end(),
                 [channel,musicPlayer,virtualDeckId](const auto& p) {
                     // The decoder is pulled once per audio callback. Never
@@ -5073,8 +5079,9 @@ public:
                 if(source.kind==armix::mixer::DynamicSourceKind::playerDeck) {
                     // Never mislabel an internal PCM decoder as physical
                     // STEREO with no pin. The browser must verify deck ID.
-                    physical->setProperty("sourceFormat","PLAYER");
-                    physical->setProperty("playerDeckId",
+                    const bool browserSource=source.deckId==armix::browser::sourceId;
+                    physical->setProperty("sourceFormat",browserSource?"BROWSER":"PLAYER");
+                    physical->setProperty(browserSource?"sourceId":"playerDeckId",
                         juce::String(std::to_string(source.deckId)));
                 } else physical->setProperty(
                     "sourceFormat",source.stereo?"STEREO":"MONO");
