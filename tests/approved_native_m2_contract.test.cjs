@@ -2137,7 +2137,7 @@ test("native right-click track deletion and vendor-specific Orbit are graph-auth
  assert.match(host,/engine_\.leaseNativeVst3Editor\(/);
  assert.match(host,/nativeOrbitLease_/);
  assert.match(host,/arMixNativeOrbitState/);
- assert.match(host,/if\(!replay&&translated\.ok\(\)\)[\s\S]*?closeEditorsForNativeRackEdit\(command\);\s*applied=armix::console::executeApprovedNativeControl/);
+ assert.match(host,/if\(!replay&&translated\.ok\(\)\)[\s\S]*?closeEditorsForNativeRackEdit\(command\);[\s\S]*?else applied=armix::console::executeApprovedNativeControl/);
  assert.match(host,/op!="NATIVE_MOVE_INSERT" && op!="NATIVE_REMOVE_INSERT"/);
  assert.match(host,/item->channelId==from/);
  assert.match(host,/routedEditorOwner_->instanceId==token/);
@@ -8370,7 +8370,8 @@ test("U5 ordinary topology edits share one secondary continuity owner, no duplic
  assert.match(h,/acceptedRevision==beforeControlRevision&&engine_\.nativeTopologyMatches\(ep,rev\)/);
  assert.match(h,/engine_\.secondarySourceMatches/);
  assert.match(h,/pendingSecondaryStop_/);
- assert.equal((n.match(/result=withNativeTopologyContinuity\(ep,rev,/g)||[]).length,6);
+ assert.equal((n.match(/result=withNativeTopologyContinuity\(ep,rev,/g)||[]).length,7);
+ assert.match(n,/if\(wire\)[\s\S]*?result=withNativeTopologyContinuity\(ep,rev,false,[\s\S]*?true,executeWire\)/);
  for(const action of ["routingNativeBusCreate","routingNativeTrackDelete","routingNativeBusDelete"]){
    const start=n.lastIndexOf('if(action=="'+action+'"');
    assert.ok(start>=0);assert.match(n.slice(start,start+8500),/withNativeTopologyContinuity/);

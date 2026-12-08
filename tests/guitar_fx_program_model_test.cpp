@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "../engine/builtin_fx/guitar/GuitarFactoryTones.h"
+#include "../engine/builtin_fx/guitar/GuitarAuditionTransaction.h"
 #include "../engine/builtin_fx/GuitarRigOpticalMeterPolicy.h"
 #include <cassert>
 #include <cstddef>
@@ -21,7 +22,41 @@ static_assert(!sameTone(factoryTone(1),factoryTone(3)));
 
 int main() {
     {
+        using E=AuditionEdit;
+        AuditionTransaction t;
+        const auto base=factoryTone(0),candidate=factoryTone(3),other=factoryTone(2);
+        assert(!t.begin(2,base));assert(t.begin(0,base));assert(!t.begin(1,other));
+        assert(!t.reduce(E::preview,0,candidate,false,base));assert(sameTone(*t.target(E::compareCandidate,0),base));
+        assert(!t.reduce(E::preview,0,candidate,true,base));assert(sameTone(*t.target(E::compareCandidate,0),candidate));
+        assert(!t.target(E::compareOriginal,1));assert(!t.reduce(E::compareOriginal,0,base,true,base));assert(t.originalSelected());
+        t.queued(E::keep);assert(t.ending()&&!t.target(E::compareCandidate,0));
+        assert(!t.reduce(E::keep,0,candidate,false,base));assert(t.active()&&!t.ending());
+        assert(t.reduce(E::keep,0,candidate,true,base));assert(!t.active()&&t.canUndo(0)&&!t.canUndo(1));
+        assert(sameTone(*t.target(E::undo,0),base));assert(t.reduce(E::normal,1,other,true,other)&&t.canUndo(0));
+        assert(!t.reduce(E::undo,0,base,false,candidate)&&t.canUndo(0));
+        assert(t.reduce(E::undo,0,base,true,candidate)&&!t.canUndo(0));
+        assert(t.begin(1,other));assert(!t.reduce(E::preview,1,candidate,true,other));t.queued(E::cancel);
+        assert(!t.reduce(E::cancel,1,other,true,other)&&!t.active());
+        assert(t.begin(0,base));t.resetTransient();assert(!t.active()&&!t.target(E::keep,0));
+    }
+    {
         using namespace armix::builtin_fx::forge82;
+        AnalogNeedle needle;
+        assert(AnalogNeedle::knobPointerOuter+.014<.34);
+        needle.retarget(0.f,0.);
+        assert(needle.position==0.&&needle.moving());
+        needle.advance(16.);assert(needle.position>0.&&needle.position<.1);
+        double previous=needle.position;
+        for(int t=32;t<=1000;t+=16){needle.advance(double(t));assert(needle.position>=previous&&needle.position<=1.);previous=needle.position;}
+        assert(needle.position>.99);
+        needle.retarget(-60.f,1008.);const double old=needle.position;
+        needle.advance(1024.);assert(needle.position<old&&needle.position>.9);
+        for(int t=1040;t<=2400;t+=16)needle.advance(double(t));
+        assert(!needle.moving()&&needle.position==0.);
+        needle.retarget(0.f,2416.);needle.advance(2500.);const double mid=needle.position;
+        needle.retarget(-30.f,2500.);assert(needle.position==mid);
+        needle.advance(5000.);assert(!needle.moving()&&needle.position==.5);
+        needle.retarget(std::numeric_limits<float>::quiet_NaN(),5010.);needle.advance(7000.);assert(needle.position==0.);
         MeterLane m;
         assert(amplitudeDb(0.f)==-120.f);
         assert(amplitudeDb(std::numeric_limits<float>::infinity())==-120.f);

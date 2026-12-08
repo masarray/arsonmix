@@ -1611,3 +1611,24 @@ test('detached unavailable owner keeps its identity without inventing a blob or 
  assert.match(main,/if\(saved&&saved->stateUnavailable\)return/);
  assert.match(read('src/NativeMixerSessionStore.h'),/if\(!insert\.stateUnavailable\)referenced\.insert\(insert\.sha256\)/);
 });
+
+
+test('live WIRE proof decline reuses late publication gate without operator STOP',()=>{
+ const host=read('src/Main.cpp'),lab=read('src/LiveDryRoutingLab.h');
+ const entry=engine.split('LiveDryRoutingLab::NativeBusResult applyNativeWireTransaction(')[1].split('bool setNativeWireGain(')[0];
+ assert.match(host,/reason=="NATIVE_WIRE_LIVE_CONTINUITY_UNAVAILABLE"/);
+ assert.match(host,/withNativeTopologyContinuity\(ep,rev,false,\s*\[&\]\{return executeWire\(\{\}\);\},true,executeWire\)/);
+ assert.match(entry,/if\(lateSecondaryGate\)[\s\S]*?RetirementCommitMode::resume\)return fail[\s\S]*?editNativeInputTopology[\s\S]*?true,valid,RetirementCommitMode::synchronous,beforePublish/);
+ assert.match(lab,/RetirementCommitMode::synchronous,beforePublish,sameEpochExternalCount\(ep\)\):\s*addition\?/);
+});
+test('OS arrival reopens only a closed or nonprogressing original device under bounded existing lifecycle',()=>{
+ const arrival=main.split('void serviceRetainedDeviceArrival()')[1].split('void invalidateOfflineAutoAttempt()')[0];
+ assert.match(main,/WM_DEVICECHANGE[\s\S]*?DBT_DEVICEARRIVAL/);
+ assert.match(arrival,/arrivalReopenAttempts_>=2/);
+ assert.match(arrival,/device&&device->isOpen\(\)&&engine_\.directCallbackCount\(\)!=deviceArrivalCallback_/);
+ assert.match(arrival,/automaticDriverLifecycleBlocked\(\)\|\|engine_\.directCallbackInFlight\(\)/);
+ assert.match(arrival,/selectedRetainedAsioDriverForReopen\(\)/);
+ assert.match(arrival,/wanted\.outputDeviceName!=verifiedWasapiSetup_->outputDeviceName/);
+ assert.match(arrival,/armStartupDeviceOpen\(\)[\s\S]*?openSelectedAudioDevice\(backend,wanted,true\)[\s\S]*?completeStartupDeviceOpen\(\)/);
+ assert.doesNotMatch(arrival,/requestAutomaticMain\(|restoreNativeMixerSession\(|setMonitorEnabled\(/);
+});

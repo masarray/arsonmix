@@ -51,6 +51,7 @@
 #include "../engine/device/WasapiCapabilityProbe.h"
 #include <windows.h>
 #include <commctrl.h> // SetWindowSubclass: observe REAL system resume without touching JUCE audio
+#include <dbt.h>
 #include <psapi.h>
 #if defined(_MSC_VER)
 #pragma comment(lib, "Psapi.lib")
@@ -2497,6 +2498,8 @@ private:
     HWND powerNoticeHwnd_=nullptr;
     bool actualSystemResumePending_=false;
     bool actualSystemSuspendObserved_=false;
+    std::uint64_t deviceArrivalAt_=0,deviceArrivalOwner_=0,lastArrivalReopenAt_=0,deviceArrivalCallback_=0;
+    unsigned arrivalReopenAttempts_=0;
 
     static LRESULT CALLBACK audioPowerWndProc(HWND hwnd,UINT message,WPARAM wp,
                                                LPARAM lp,UINT_PTR id,DWORD_PTR ref) {
@@ -2510,6 +2513,11 @@ private:
                     armix::device::AudioPowerPolicy::inspectDevice(
                         armix::device::NativePowerEvent::systemResume))
                 self->actualSystemResumePending_=true;
+        }
+        if(message==WM_DEVICECHANGE && self &&
+           (wp==DBT_DEVICEARRIVAL||wp==DBT_DEVNODES_CHANGED)){
+            self->deviceArrivalAt_=self->monotonicMilliseconds(); // debounce, no driver calls in window proc
+            self->deviceArrivalCallback_=self->engine_.directCallbackCount();
         }
         if(message==WM_NCDESTROY) {
             RemoveWindowSubclass(hwnd,&ConsoleWindow::audioPowerWndProc,id);
@@ -6434,7 +6442,24 @@ private:
                 if(wire&&pendingRetirementControl_)nativeError="NATIVE_WIRE_TRANSACTION_PENDING";
                 else {
                     closeEditorsForNativeRackEdit(command);
-                    applied=armix::console::executeApprovedNativeControl(engine_,command,&nativeError,
+                    if(wire){
+                        std::uint64_t ep=0,rev=0;
+                        if(armix::console::approvedNativeId(command.getProperty("deviceEpoch",{}),ep)&&
+                           armix::console::approvedNativeId(command.getProperty("baseGraphRevision",{}),rev)){
+                            const auto executeWire=[&](const std::function<bool()>& gate){
+                                LiveDryRoutingLab::NativeBusResult result;
+                                nativeError.clear();
+                                result.accepted=armix::console::executeApprovedNativeControl(engine_,command,&nativeError,
+                                    armix::mixer::RetirementCommitMode::begin,gate);
+                                result.error=nativeError.toRawUTF8();
+                                return result;
+                            };
+                            const auto result=withNativeTopologyContinuity(ep,rev,false,
+                                [&]{return executeWire({});},true,executeWire);
+                            applied=result.accepted;
+                            if(!applied)nativeError=juce::String(result.error?result.error:"NATIVE_WIRE_PREPARE_FAILED");
+                        }else nativeError="STALE_NATIVE_WIRE_GRAPH";
+                    }else applied=armix::console::executeApprovedNativeControl(engine_,command,&nativeError,
                         armix::mixer::RetirementCommitMode::begin);
                     if(!applied&&nativeError=="NATIVE_WIRE_RETIREMENT_PENDING"){
                         pendingRetirementControl_.emplace(PendingRetirementControl{request,command});
@@ -8931,7 +8956,8 @@ private:
             const juce::String reason(result.error?result.error:"");
             const bool continuityRejected=reason=="SILENT_REMOVE_CONTINUITY_NOT_VERIFIED"||
                 reason=="DELETE_REQUIRES_MUTED_OUTPUTS_PDC_OR_ROUTING"||
-                reason=="ACTIVE_REMOVE_CONTINUITY_NOT_VERIFIED";
+                reason=="ACTIVE_REMOVE_CONTINUITY_NOT_VERIFIED"||
+                reason=="NATIVE_WIRE_LIVE_CONTINUITY_UNAVAILABLE";
             if(result.accepted||!lateEdit||!continuityRejected||
                directCallbackStalled_||engine_.dryRoutingLabEpoch()!=ep||
                engine_.outputArmRevision()!=beforeControlRevision||
@@ -19310,6 +19336,61 @@ private:
     std::uint64_t asioRecoveryEpoch_=0; // last successfully bound generation
     armix::device::AsioRestartRecoveryGate asioRecoveryGate_;
 
+#if defined(_WIN32)
+    // A real OS arrival can restart a closed or nonprogressing selected device. Do not poll
+    // vendor open indefinitely or reopen a driver which still owns a callback.
+    // Device binding is verified by the existing recovery services, NOT here.
+    void serviceRetainedDeviceArrival() {
+        if(!deviceArrivalAt_)return;
+        const auto now=monotonicMilliseconds();
+        if(now-deviceArrivalAt_>8000){deviceArrivalAt_=0;return;}
+        if(now-deviceArrivalAt_<1000||deviceApply_.busy()||mixerSessionWorker_.busy()||
+           pendingRetainedFxCapture_||logicalVendorEditor_||nativeShowBusy_||studioBackupBusy_||
+           catalog_.busy()||engine_.isGraphSwitchPending()||engine_.independentClockActive()||
+           engine_.diagnosticRoute()!=armix::diagnostics::Route::normal||
+           automaticDriverLifecycleBlocked()||engine_.directCallbackInFlight()||
+           startupDeviceQuarantined_||vendorSafeRecoveryActive())return;
+        if(!engine_.hasRetainedNativeSession()||!engine_.allOutputsDisarmed()){
+            deviceArrivalAt_=0;return;
+        }
+        const auto owner=engine_.retainedNativeEpoch();
+        if(deviceArrivalOwner_!=owner){deviceArrivalOwner_=owner;arrivalReopenAttempts_=0;lastArrivalReopenAt_=0;}
+        auto& manager=engine_.devices();
+        auto* device=manager.getCurrentAudioDevice();
+        if(device&&device->isOpen()&&engine_.directCallbackCount()!=deviceArrivalCallback_){
+            // Reuse the progressing callback, never reopen it.
+            invalidateOfflineAutoAttempt();
+            deviceArrivalAt_=0;return;
+        }
+        if(arrivalReopenAttempts_>=2||(lastArrivalReopenAt_&&now-lastArrivalReopenAt_<5000))return;
+        const auto backend=manager.getCurrentAudioDeviceType();
+        juce::AudioDeviceManager::AudioDeviceSetup wanted;
+        manager.getAudioDeviceSetup(wanted);
+        if(backend=="ASIO"){
+            if(device?!engine_.sameRetainedAsioDriver():!engine_.selectedRetainedAsioDriverForReopen()){
+                deviceArrivalAt_=0;return;
+            }
+        }else if(backend=="Windows Audio"){
+            if(!verifiedWasapiSetup_||wanted.inputDeviceName!=verifiedWasapiSetup_->inputDeviceName||
+               wanted.outputDeviceName!=verifiedWasapiSetup_->outputDeviceName){
+                deviceArrivalAt_=0;return;
+            }
+            wanted=*verifiedWasapiSetup_;
+        }else {deviceArrivalAt_=0;return;}
+        auto lease=deviceApply_.tryBegin(armix::device::NativeDeviceApplyCoordinator::Purpose::asioRecovery);
+        if(!lease||automaticDriverLifecycleBlocked()||engine_.directCallbackInFlight())return;
+        deviceArrivalAt_=0;lastArrivalReopenAt_=now;++arrivalReopenAttempts_;
+        if(!armStartupDeviceOpen())return;
+        const auto error=openSelectedAudioDevice(backend,wanted,true);
+        completeStartupDeviceOpen();
+        diagnostics_.record(error.isEmpty()?"RETAINED_DEVICE_ARRIVAL_OPENED":"RETAINED_DEVICE_ARRIVAL_FAILED",error);
+        // No arm, no graph restore, no fallback backend. Fresh callback and
+        // stable original identity still must pass existing rebind admission.
+        invalidateOfflineAutoAttempt();
+        emitApprovedNativeSnapshot();
+    }
+#endif
+
     void invalidateOfflineAutoAttempt() {
         offlineAutoAttemptEpoch_=offlineAutoAttemptRevision_=0;
         offlineAutoAttemptWorkspace_.clear();
@@ -19323,6 +19404,10 @@ private:
             offlineReturnCallback_=callbacks;offlineReturnProgressMs_=0;
             offlineAutoNextVerifyMs_=0;
         } else if(callbacks!=offlineReturnCallback_) {
+            if(offlineReturnProgressMs_&&now-offlineReturnProgressMs_>500){
+                offlineReturnSinceMs_=now;
+                if(!mixerSessionWorker_.busy())invalidateOfflineAutoAttempt();
+            }
             offlineReturnCallback_=callbacks;offlineReturnProgressMs_=now;
         }
     }
@@ -20175,6 +20260,8 @@ private:
         // the last verified audio-devices.xml selection.
         // The retention gate closes only on an actual epoch/owner change.
         diagnostics_.record ("DEVICE_CHANGE", "Device manager event");
+        if(automaticDriverLifecycleBlocked())return; // no driver readback on a held callback
+        if(retainedOfflineFxActive_&&!mixerSessionWorker_.busy())invalidateOfflineAutoAttempt();
         if(!pendingRetainedFxCapture_ && !retainedOfflineFxActive_ && !deviceApply_.busy() &&
            engine_.recoverSameWasapiMixer()) {
             mixerSessionStatus_="RESTORED_MUTED";
@@ -20610,6 +20697,9 @@ private:
             if(engine_.mainInterruptedByDevice() || !engine_.directRouteAuthorized())
                 wasapiRecovery_.endpointReturned(monotonicMilliseconds());
         }
+#endif
+#if defined(_WIN32)
+        serviceRetainedDeviceArrival();
 #endif
         serviceRetainedOfflineRecovery();
         serviceAsioMixerRestart();
