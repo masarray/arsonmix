@@ -50,9 +50,15 @@ inline void panel(juce::Graphics& g,Rect b,juce::Colour c=juce::Colour(0xff13181
 inline void cap(juce::Graphics& g,const juce::Image& image,Rect b,float v){
     forge65::image(g,image,b);
     const float t=(-135.f+270.f*juce::jlimit(0.f,1.f,v))*forge65::pi/180.f;
-    const float sx=std::sin(t),sy=-std::cos(t),d=b.getWidth();
-    g.setColour(juce::Colour(0xffffdfa6));
-    g.drawLine(b.getCentreX()+sx*d*.30f,b.getCentreY()+sy*d*.30f,b.getCentreX()+sx*d*.42f,b.getCentreY()+sy*d*.42f,juce::jmax(1.f,d*.019f));
+    const float sx=std::sin(t),sy=-std::cos(t),d=juce::jmin(b.getWidth(),b.getHeight());
+    // Pointer stays on the brushed cap, not on the amber bezel or outside it.
+    const float inner=d*float(AnalogNeedle::knobPointerInner),outer=d*float(AnalogNeedle::knobPointerOuter);
+    const juce::Graphics::ScopedSaveState saved(g);
+    juce::Path face;face.addEllipse(b.withSizeKeepingCentre(d*.68f,d*.68f));g.reduceClipRegion(face);
+    g.setColour(juce::Colour(0xff272622));
+    g.drawLine(b.getCentreX()+sx*inner,b.getCentreY()+sy*inner,b.getCentreX()+sx*outer,b.getCentreY()+sy*outer,juce::jmax(1.2f,d*.027f));
+    g.setColour(juce::Colour(0xffffe4ba));
+    g.drawLine(b.getCentreX()+sx*inner,b.getCentreY()+sy*inner,b.getCentreX()+sx*outer,b.getCentreY()+sy*outer,juce::jmax(.8f,d*.014f));
 }
 // Exact Lucide 24x24 chevron/power and shared caption geometry. Decode
 // these tiny SVGs once on UI use, never on the audio callback or every paint.
@@ -71,7 +77,7 @@ inline void hardwareIcon(juce::Graphics& g,Rect b,unsigned index){
     if(index<icons.size()&&icons[index]&&g.clipRegionIntersects(b.getSmallestIntegerContainer()))
         icons[index]->drawWithin(g,b,juce::RectanglePlacement::centred,1.f);
 }
-inline void analogPeak(juce::Graphics& g,const juce::Image& image,Rect b,const MeterLane& lane){
+inline void analogPeak(juce::Graphics& g,const juce::Image& image,Rect b,const AnalogNeedle& needle){
     forge65::image(g,image,b);
     if(!g.clipRegionIntersects(b.getSmallestIntegerContainer()))return;
     juce::Graphics::ScopedSaveState saved(g);
@@ -82,7 +88,7 @@ inline void analogPeak(juce::Graphics& g,const juce::Image& image,Rect b,const M
     g.setColour(gold.withAlpha(.8f));g.strokePath(arc,juce::PathStrokeType(.8f));
     for(int db=-60;db<=0;db+=3){const bool major=db%12==0;g.setColour(db>=-3?juce::Colour(0xffedaa76):gold);g.drawLine(juce::Line<float>(pt(float(db),65),pt(float(db),major?55.f:61.f)),major?1.1f:.65f);if(major){const auto p=pt(float(db),79);text(g,juce::String(db),{p.x-12,p.y-5,24,11},9,gold);}}
     text(g,"OUT PEAK",{84,60,110,12},10,gold);text(g,"dBFS",{114,74,50,10},8,gold.withAlpha(.8f));
-    const auto p=pt(float(juce::jlimit(-60,0,lane.db)),57);
+    const auto p=pt(needle.db(),57);
     g.setColour(juce::Colour(0xaa000000));g.drawLine(140,92,p.x+1,p.y+1,2.7f);
     g.setColour(juce::Colour(0xfff3d4a2));g.drawLine(139,91,p.x,p.y,1.25f);
     g.setColour(juce::Colour(0xffa59b84));g.fillEllipse(136,88,6,6);

@@ -76,7 +76,9 @@ struct Forge65RuntimeProbe {
   require(std::abs(edited.blocks[0].values[0]-.37f)<.001f&&std::abs(edited.blocks[0].values[1]-.25f)<.001f&&std::abs(edited.blocks[0].values[2]-.60f)<.001f&&std::abs(edited.blocks[1].values[0]-.70f)<.001f,"four independent pedal values");
   const bool gateWasOn=p.acceptedProgram().blocks[0].enabled,driveWasOn=p.acceptedProgram().blocks[1].enabled;
   require(ui.stomp_.getToggleState()==gateWasOn&&ui.driveStomp_.getToggleState()==driveWasOn,"initial latched switch readback");
-  click(ui.stomp_);click(ui.driveStomp_);settle();
+  click(ui.stomp_);click(ui.driveStomp_);
+  require(ui.stomp_.getToggleState()==!gateWasOn&&ui.driveStomp_.getToggleState()==!driveWasOn&&p.acceptedProgram().blocks[0].enabled==gateWasOn,"immediate mechanical intent before PCM ACK");
+  save("11-pedal-pending.png");settle();
   require(p.acceptedProgram().blocks[0].enabled!=gateWasOn&&p.acceptedProgram().blocks[1].enabled!=driveWasOn,"pedal bypass ACK");
   require(ui.stomp_.getToggleState()==!gateWasOn&&ui.driveStomp_.getToggleState()==!driveWasOn,"mechanical state follows ACK");
   save("03-pedals-bypassed.png");
@@ -91,16 +93,34 @@ struct Forge65RuntimeProbe {
   auto bankA=p.acceptedProgram();click(ui.bankButtons_[1]);settle();click(ui.library_[1]);settle();click(ui.bankButtons_[0]);settle();
   require(armix::guitarfx::sameTone(bankA,p.acceptedProgram()),"A/B retained independent tone");
   click(ui.studio_);save("06-return-studio.png");
+  const auto savedB=p.acceptedBankProgram(1);juce::MemoryBlock savedBefore;p.getStateInformation(savedBefore);
+  click(ui.auditionButtons_[0]);require(p.auditionActive(),"begin isolated audition");
+  click(ui.library_[3]);settle();const auto candidate=p.acceptedProgram();
+  require(armix::guitarfx::sameTone(candidate,armix::guitarfx::factoryTone(3))&&armix::guitarfx::sameTone(bankA,p.acceptedBankProgram(0)),"live preview does not overwrite bank");
+  juce::MemoryBlock during;p.getStateInformation(during);require(during==savedBefore,"preview never persists in session");
+  click(ui.bankButtons_[0]);settle();require(p.auditionOriginal()&&armix::guitarfx::sameTone(bankA,p.acceptedProgram()),"audition original PCM ACK");
+  click(ui.bankButtons_[1]);settle();require(!p.auditionOriginal()&&armix::guitarfx::sameTone(candidate,p.acceptedProgram()),"audition candidate PCM ACK");save("10-audition.png");
+  click(ui.auditionButtons_[1]);settle();require(!p.auditionActive()&&armix::guitarfx::sameTone(bankA,p.acceptedProgram()),"Cancel restores original");
+  click(ui.auditionButtons_[0]);click(ui.library_[3]);settle();click(ui.auditionButtons_[0]);settle();
+  require(!p.auditionActive()&&p.auditionCanUndo()&&armix::guitarfx::sameTone(candidate,p.acceptedBankProgram(0)),"Keep commits acknowledged candidate");
+  click(ui.auditionButtons_[1]);settle();require(!p.auditionCanUndo()&&armix::guitarfx::sameTone(bankA,p.acceptedProgram())&&armix::guitarfx::sameTone(savedB,p.acceptedBankProgram(1)),"Undo and untouched other bank");
   require(ui.close_.getWidth()==44&&ui.close_.getHeight()==44,"V8.2 close hit geometry with canonical glyph");
+  for(float x:{20.f,560.f,980.f,1140.f,1260.f,1500.f,1660.f})require(ui.headerDragArea({x,45.f}),"full header drag area");
+  require(!ui.headerDragArea({1500,109}),"navigation is not titlebar");
+  require(ui.getComponentAt(1500,45)==&ui&&ui.getComponentAt(560,45)==&ui,"right and left background header hit");
+  require(ui.presetHit_.owner==&ui&&ui.rigPower_.owner==&ui&&ui.scale_.owner==&ui&&ui.bankButtons_[1].owner==&ui,"interactive header drag owners");
   bool closed=false;ui.bindHostWindow([&]{closed=true;},{});ui.setWindowScale(1.f);click(ui.close_);require(closed,"host close callback");
   // Offline timeout and quantized unchanged state are tested without sleeping.
   ui.lastBlockMs_=juce::Time::getMillisecondCounter()-1000u;ui.timerCallback();
   require(!ui.observedLive()&&ui.meterIn_.state.lit==0&&ui.meterIn_.state.peak==0&&ui.meterIn_.db==-120&&ui.meterOut_.state.lit==0&&ui.meterOut_.state.peak==0&&ui.meterOut_.db==-120&&ui.linkIn_==0&&ui.linkOut_==0,"stale meters and endpoints clear");
+  require(p.beginAudition()&&p.queueProgram(candidate,p.nextRequestId()),"preview queued before close");
   owner.reset();
+  for(int i=0;i<8;++i){block();p.serviceCompletions();}
+  require(!p.auditionActive()&&p.stateSnapshotQuiescent()&&armix::guitarfx::sameTone(p.acceptedProgram(),bankA),"close rollback after pending preview");
   owner.reset(p.createEditorAndMakeActive());auto& reopened=dynamic_cast<GuitarRigEditor&>(*owner);
   reopened.stopTimer();reopened.timerCallback();
   require(!reopened.observedLive()&&armix::guitarfx::sameTone(reopened.draft_,bankA),"reopen retains tone without stale PCM");
-  require(out.getChildFile("report.txt").replaceWithText("FORGE_V68_NATIVE_SMOKE_PASS "+source+" | V8.2 approved hardware artwork, contextual editors and library drawer; actual embedded editor; custom preset, resize, canonical close callback, hit targets, seven scalar controls, four module toggles, A/B, PCM ACK, timeout and reopen. No physical device or listening FAT.\n"),"report");
+  require(out.getChildFile("report.txt").replaceWithText("FORGE_V68_NATIVE_SMOKE_PASS "+source+" | V8.2 approved hardware artwork, contextual editors and library drawer; actual embedded editor; custom preset, resize, canonical close callback, hit targets, seven scalar controls, four module toggles, A/B, PCM ACK, transactional audition/cancel/keep/undo and close rollback, timeout and reopen. No physical device or listening FAT.\n"),"report");
  }
 };
 }
