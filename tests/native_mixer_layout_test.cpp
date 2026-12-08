@@ -13,6 +13,16 @@ int main(){
     static_assert(panCapBodyCentreY == 13.5f &&
                   panCapOffsetY - panCapHeight * .5f + panCapBodyCentreY == -3.f,
                   "The PAN body, not its cast-shadow canvas, is centred on the track");
+    for(int width=100;width<=240;++width){
+        const auto columns=levelFaderColumns(width);
+        const auto meter=meterScaleLegend(columns),fader=faderScaleLegend(columns,width);
+        check(meter.labelX>meter.tickX+meter.accentTick&&
+              meter.labelRight<=columns.meterX+columns.meterWidth-2&&
+              meter.labelRight-meter.labelX>=10,"meter numerals clear ticks/edge");
+        check(fader.labelX>fader.tickX+fader.accentTick&&
+              fader.labelRight<=width-2&&
+              fader.labelRight-fader.labelX>=10,"fader numerals clear pocket/ticks/edge");
+    }
     bool panLatched=false;
     check(dragPan(.08f,false,false,panLatched)==.08f&&!panLatched,"outside PAN capture radius");
     check(dragPan(.065f,false,false,panLatched)==0&&panLatched,"PAN captures centre inside 7%");

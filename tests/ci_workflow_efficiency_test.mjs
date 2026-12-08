@@ -481,3 +481,14 @@ test('real VST3 scoped CI caches compiler objects, never skips actual repeated r
   assert.ok(real.indexOf('--repeat until-fail:3')<real.indexOf('actions/cache/save@'));
   assert.doesNotMatch(real,/path:.*build\/runtime-vst3/);
 });
+
+test('every FIELD native UI source contract has unfiltered fast native coverage',()=>{
+  const quick=native.slice(native.indexOf('  quick:\n'),native.indexOf('    name: Windows MSVC / realtime CTest'));
+  const field=native.split('$contracts = @(')[1].split('node --test $contracts')[0];
+  const files=[...field.matchAll(/'(tests\/[^']+)'/g)].map(m=>m[1]);
+  assert.ok(files.length>0);
+  const full=new Set(quick.split('\n').filter(l=>/^\s*node --test tests\//.test(l))
+    .flatMap(l=>l.trim().split(/\s+/).slice(2)));
+  assert.deepEqual(files.filter(f=>!full.has(f)),[],
+    'FIELD source contracts must fail on fast native CI before Windows allocation');
+});
