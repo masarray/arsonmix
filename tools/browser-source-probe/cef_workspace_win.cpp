@@ -92,7 +92,7 @@ public:
         Mail::Event e{};
         for(int i=0;i<Mail::capacity&&ui_.pop(e);++i)dispatch(e);
         publish();
-        CefPostDelayedTask(TID_UI,new Tick(this),16);
+        CefPostDelayedTask(TID_UI,new Tick(this),shown_?16:100);
     }
 private:
     void readGeometry(LONG64 geom)noexcept{
@@ -102,7 +102,7 @@ private:
         scale_=std::clamp(float(geom>>32)/1000.f,.5f,3.f);
     }
     void publish(){
-        if(!publishPending_||view_.empty()||!ui_.tryFrame())return;
+        if(!shown_||!publishPending_||view_.empty()||!ui_.tryFrame())return;
         std::memcpy(ui_.pixels,view_.data(),view_.size()*sizeof(std::uint32_t));
         if(popupShown_&&!popup_.empty()){
             const int x=int(std::lround(popupRect_.x*scale_)),y=int(std::lround(popupRect_.y*scale_));

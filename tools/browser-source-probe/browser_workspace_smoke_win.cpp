@@ -16,6 +16,15 @@ int wmain(int argc,wchar_t** argv){
     BrowserViewportMapping ui;BrowserPcmMapping pcm;
     if(!ui.create(un.c_str())||!pcm.create(pn.c_str()))return 3;
     auto& m=*ui.get();auto& p=*pcm.get();
+    // Pointer flood must not starve a critical ordered release.
+    Mail::Event motion{};motion.op=Mail::Op::mouseMove;
+    for(int i=0;i<Mail::capacity-16;++i)if(!m.push(motion))return 10;
+    if(m.push(motion))return 10;
+    Mail::Event critical{};critical.op=Mail::Op::mouseUp;
+    if(!m.push(critical))return 10;
+    Mail::Event drained{};
+    for(int i=0;i<Mail::capacity-16;++i)if(!m.pop(drained)||drained.op!=Mail::Op::mouseMove)return 10;
+    if(!m.pop(drained)||drained.op!=Mail::Op::mouseUp||m.pop(drained))return 10;
     m.resize(640,480,1000);Mail::store(m.visible,1);
     auto exe=std::filesystem::absolute(argv[1]);
     std::wstring cmd=L"\""+exe.wstring()+L"\" --armix-ui-map="+un+L" --armix-pcm-map="+pn+

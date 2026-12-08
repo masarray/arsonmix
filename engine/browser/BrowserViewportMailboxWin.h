@@ -7,7 +7,7 @@ namespace armix::browser {
 // Message-thread-only viewport transport. Separate from the realtime PCM
 // mailbox. Fixed-size shared ABI, no pointers, no cross-process window parent.
 struct BrowserViewportMailbox final {
-    static constexpr LONG64 signature=0x41524d4958565055LL;
+    static constexpr LONG64 signature=0x41524d4958565056LL;
     static constexpr int maxWidth=4096,maxHeight=2160,capacity=128,textSize=2048;
     enum class Op:std::uint32_t {navigate,back,forward,reload,mouseMove,mouseDown,mouseUp,mouseLeave,wheel,key,focus,zoom};
     struct Event {Op op{};int a{},b{},c{},d{},modifiers{};char text[textSize]{};};
@@ -30,7 +30,8 @@ struct BrowserViewportMailbox final {
     }
     bool push(const Event& e)noexcept{
         const auto w=load(write),r=load(read);
-        if(w<r||w-r>=capacity)return false;
+        // Reserve room for ordered clicks, focus, keyboard and navigation.
+        if(w<r||w-r>=capacity||(e.op==Op::mouseMove&&w-r>=capacity-16))return false;
         events[static_cast<unsigned>(w)%capacity]=e;
         store(write,w+1);return true;
     }
