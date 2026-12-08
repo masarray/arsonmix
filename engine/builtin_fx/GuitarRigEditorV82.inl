@@ -120,7 +120,12 @@
             const bool audition=processor_.auditionActive();
             const bool busy=(auditionPaintState_&4u)!=0;
             label(audition?(busy?"AUDITION / AWAITING DSP ACK":processor_.auditionOriginal()?"AUDITION / A / ORIGINAL":"AUDITION / B / CANDIDATE"):"COMPARE TONES / STORED A/B",{310,550,550,26},12,audition?gold:muted,left);
-            for(unsigned i=0;i<2;++i){const Rect b{1010.f+155.f*i,548,145,28};const bool enabled=auditionButtons_[i].isEnabled();image(g,i==0&&enabled?precision_.navOn:precision_.navOff,b,enabled?1.f:.42f);label(auditionButtons_[i].getButtonText(),b,12,enabled?(i==0?gold:ink):muted);}
+            for(unsigned i=0;i<2;++i){
+                const Rect b{1010.f+155.f*i,548,145,28};const auto& button=auditionButtons_[i];const bool enabled=button.isEnabled();
+                {juce::Graphics::ScopedSaveState save(g);g.setOpacity(enabled?1.f:.42f);image(g,i==0&&enabled?precision_.navOn:precision_.navOff,b);}
+                if(enabled&&(button.isOver()||button.isDown())){g.setColour(gold.withAlpha(button.isDown()?.15f:.07f));g.fillRoundedRectangle(b.reduced(2.f),3.f);}
+                label(button.getButtonText(),b,12,enabled?(i==0?gold:ink):muted);
+            }
             const bool wet=hostOverlay_==HostOverlay::none;g.setColour(wet?juce::Colour(0xffb58b52):juce::Colour(0xff626b6c));g.fillRect(100.f,625.f,1472.f,2.f);
             forge65::signalEndpoint(g,{100,625,70,2},linkIn_,true);forge65::signalEndpoint(g,{1502,625,70,2},linkOut_,false);
             label("IN",{50,608,55,32},15,ink);label("OUT",{1570,608,50,32},15,ink);

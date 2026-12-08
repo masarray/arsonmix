@@ -181,7 +181,10 @@ public:
     std::uint64_t auditionResetSerial() const noexcept{return auditionResetSerial_;}
     const armix::guitarfx::Program* auditionTarget(AuditionEdit edit) const noexcept{return audition_.target(edit,activeBank_);}
     bool queueAuditionCommand(AuditionEdit edit,std::uint64_t requestId) noexcept {
-        if(midiPending()||pendingProgramChanges())return false;
+        // Cancel is an ordered rollback, including while preview ACK is pending.
+        // Preview publication reserves capacity for this command.
+        if(edit==AuditionEdit::cancel){if(pendingProgramChanges()>=4)return false;}
+        else if(midiPending()||pendingProgramChanges())return false;
         return queueAuditionTarget(edit,requestId);
     }
     // Destruction may happen while a preview is queued. The reserved slot
@@ -401,6 +404,7 @@ public:
         bankPrograms_=candidateBanks;
         activeBank_=static_cast<std::uint8_t>(selected);
         accepted_=chosen;
+        audition_=armix::guitarfx::AuditionTransaction{};++auditionResetSerial_;
         return true;
     }
     void setStateInformation(const void* data,int size) override {

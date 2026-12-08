@@ -207,7 +207,8 @@ public:
         selectedBank_=processor_.activeBank();
         bankDrafts_[0]=processor_.acceptedBankProgram(0);
         bankDrafts_[1]=processor_.acceptedBankProgram(1);
-        draft_=processor_.acceptedProgram();
+        draft_=bankDrafts_[selectedBank_];
+        if(processor_.auditionActive())draft_=processor_.acceptedProgram();
         accepted_=draft_;
         lastAuditionResetSerial_=processor_.auditionResetSerial();
         wasAudition_=processor_.auditionActive();
@@ -321,7 +322,7 @@ public:
                 scale_.onClick=[this]{resizeWindow();};addAndMakeVisible(scale_);
                 addChildComponent(presetMenu_);
                 if(usesPrecisionChrome()){
-                    for(unsigned i=0;i<2;++i){auto& b=auditionButtons_[i];b.setLookAndFeel(&hitLook_);b.setClickingTogglesState(false);b.onClick=[this,i]{performAuditionAction(i);};addAndMakeVisible(b);}
+                    for(unsigned i=0;i<2;++i){auto& b=auditionButtons_[i];b.setLookAndFeel(&hitLook_);b.setClickingTogglesState(false);b.onClick=[this,i]{performAuditionAction(i);};b.onStateChange=[this,i]{repaint(auditionButtons_[i].getBounds());};addAndMakeVisible(b);}
                     addChildComponent(libraryMenu_);
                 }
             }
@@ -372,7 +373,7 @@ public:
         status_.setColour(juce::Label::textColourId,
                           juce::Colour::fromRGB(213,170,112));
         addAndMakeVisible(status_);
-        refreshWidgets();
+        refreshWidgets();refreshAuditionControls();
         if(v65){
             for(unsigned i=0;i<4;++i){
                 opticalPaint_[i]=float(forge66::selectedDevice(i,unsigned(focus_)));
@@ -409,7 +410,7 @@ public:
         for(auto& b:power_)b.setLookAndFeel(nullptr);
         for(auto& b:library_)b.setLookAndFeel(nullptr);
         for(auto& b:bankButtons_)b.setLookAndFeel(nullptr);
-        for(auto& b:auditionButtons_)b.setLookAndFeel(nullptr);
+        for(auto& b:auditionButtons_){b.onStateChange=nullptr;b.setLookAndFeel(nullptr);}
         stomp_.setLookAndFeel(nullptr);
         driveStomp_.setLookAndFeel(nullptr);ampRocker_.setLookAndFeel(nullptr);driveSlider_.setLookAndFeel(nullptr);
         studio_.setLookAndFeel(nullptr);for(auto& b:rigButtons_)b.setLookAndFeel(nullptr);
@@ -886,8 +887,8 @@ private:
     // switching does NOT silently change to a different rack insert.
     // If the current bank is still pending, defer instead of discarding it.
     void requestBank(std::uint8_t target) {
-        if(target>1)return;
-        if(target==displayBank()&&!dirty_&&!waitingId_){requestedBank_=-1;return;}
+        if(target>1||processor_.auditionEnding())return;
+        if(target==displayBank()&&(!processor_.auditionActive()||(!dirty_&&!waitingId_))){requestedBank_=-1;return;}
         if(dirty_||waitingId_) {
             requestedBank_=static_cast<int>(target);
             return;
@@ -940,8 +941,12 @@ private:
     }
     void performAuditionAction(unsigned index){
         using Edit=GuitarRigProcessor::AuditionEdit;
+        if(index==1&&processor_.auditionActive()){
+            if(submitAudition(Edit::cancel)){requestedBank_=-1;refreshAuditionControls();}
+            return;
+        }
         if(dirty_||waitingId_||requestedBank_>=0)return;
-        if(processor_.auditionActive())(void)submitAudition(index==0?Edit::keep:Edit::cancel);
+        if(processor_.auditionActive())(void)submitAudition(Edit::keep);
         else if(index==0){if(processor_.beginAudition()){wasAudition_=true;syncAudibleTone();}}
         else (void)submitAudition(Edit::undo);
         refreshAuditionControls();
@@ -950,14 +955,14 @@ private:
         if(!usesPrecisionChrome())return;
         const bool active=processor_.auditionActive(),original=processor_.auditionOriginal();
         const bool busy=dirty_||waitingId_||requestedBank_>=0||processor_.pendingProgramChanges()||processor_.midiPending();
-        const bool ready=processor_.isReady(),undo=processor_.auditionCanUndo();
-        const unsigned state=(active?1u:0u)|(original?2u:0u)|(busy?4u:0u)|(ready?8u:0u)|(undo?16u:0u);
+        const bool ready=processor_.isReady(),undo=processor_.auditionCanUndo(),ending=processor_.auditionEnding();
+        const unsigned state=(active?1u:0u)|(original?2u:0u)|(busy?4u:0u)|(ready?8u:0u)|(undo?16u:0u)|(ending?32u:0u);
         if(state==auditionPaintState_)return;
         auditionPaintState_=state;
         auditionButtons_[0].setButtonText(active?(original?"KEEP B":"KEEP"):"TRY TONE");
         auditionButtons_[1].setButtonText(active?"CANCEL":"UNDO");
         auditionButtons_[0].setEnabled(ready&&!busy);
-        auditionButtons_[1].setEnabled(ready&&!busy&&(active||undo));
+        auditionButtons_[1].setEnabled(ready&&(active?!ending:(!busy&&undo)));
         for(unsigned i=0;i<2;++i)bankButtons_[i].setToggleState(i==displayBank(),juce::dontSendNotification);
         repaint(scaled82({300,547,1010,31}));repaint(scaled82({1048,23,180,48}));
     }

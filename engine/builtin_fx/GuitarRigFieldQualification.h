@@ -107,11 +107,14 @@ struct Forge65RuntimeProbe {
   // Offline timeout and quantized unchanged state are tested without sleeping.
   ui.lastBlockMs_=juce::Time::getMillisecondCounter()-1000u;ui.timerCallback();
   require(!ui.observedLive()&&ui.meterIn_.state.lit==0&&ui.meterIn_.state.peak==0&&ui.meterIn_.db==-120&&ui.meterOut_.state.lit==0&&ui.meterOut_.state.peak==0&&ui.meterOut_.db==-120&&ui.linkIn_==0&&ui.linkOut_==0,"stale meters and endpoints clear");
+  require(p.beginAudition()&&p.queueProgram(candidate,p.nextRequestId()),"preview queued before close");
   owner.reset();
+  for(int i=0;i<8;++i){block();p.serviceCompletions();}
+  require(!p.auditionActive()&&p.stateSnapshotQuiescent()&&armix::guitarfx::sameTone(p.acceptedProgram(),bankA),"close rollback after pending preview");
   owner.reset(p.createEditorAndMakeActive());auto& reopened=dynamic_cast<GuitarRigEditor&>(*owner);
   reopened.stopTimer();reopened.timerCallback();
   require(!reopened.observedLive()&&armix::guitarfx::sameTone(reopened.draft_,bankA),"reopen retains tone without stale PCM");
-  require(out.getChildFile("report.txt").replaceWithText("FORGE_V68_NATIVE_SMOKE_PASS "+source+" | V8.2 approved hardware artwork, contextual editors and library drawer; actual embedded editor; custom preset, resize, canonical close callback, hit targets, seven scalar controls, four module toggles, A/B, PCM ACK, timeout and reopen. No physical device or listening FAT.\n"),"report");
+  require(out.getChildFile("report.txt").replaceWithText("FORGE_V68_NATIVE_SMOKE_PASS "+source+" | V8.2 approved hardware artwork, contextual editors and library drawer; actual embedded editor; custom preset, resize, canonical close callback, hit targets, seven scalar controls, four module toggles, A/B, PCM ACK, transactional audition/cancel/keep/undo and close rollback, timeout and reopen. No physical device or listening FAT.\n"),"report");
  }
 };
 }
