@@ -877,14 +877,19 @@ public:
 class FxEditorIntent {
 public:
     struct Pending {std::uint64_t epoch,workspace,channel;std::size_t slot;juce::String request,instance,logicalToken,catalog;double started;};
-    std::optional<Pending> pending;
     juce::String status;
     static bool hasAuthority(const MixerProjection& p){
         return p.logicalOnly?p.logicalToken.isNotEmpty():p.admitted;
     }
+    bool hasPending()const noexcept{return !requests.empty();}
+    bool pendingFor(std::uint64_t channel,std::size_t slot)const noexcept{
+        return std::any_of(requests.begin(),requests.end(),[&](const auto& r){
+            return r.channel==channel&&r.slot==slot;
+        });
+    }
     juce::var begin(const MixerProjection& p,std::uint64_t id,std::size_t slot,const juce::String& instance,double now){
         const auto* c=p.find(id);
-        if(pending||!hasAuthority(p)||!c||!c->known||c->role=="MONITOR"||slot>=c->effects.size()||
+        if(pendingFor(id,slot)||!hasAuthority(p)||!c||!c->known||c->role=="MONITOR"||slot>=c->effects.size()||
            instance.isEmpty()||c->effects[slot].instance!=instance)return {};
         auto r=std::make_unique<juce::DynamicObject>();
         auto request="native-mixer-editor-"+juce::Uuid().toDashedString();
@@ -895,28 +900,37 @@ public:
         r->setProperty(p.logicalOnly?"graphRevision":"revision",decimalText(p.revision));
         if(p.logicalOnly)r->setProperty("workspaceToken",p.logicalToken);
         r->setProperty("instanceId",instance);
-        pending=Pending{p.epoch,p.workspace,id,slot,request,instance,p.logicalToken,c->effects[slot].catalog,now};
+        requests.push_back(Pending{p.epoch,p.workspace,id,slot,request,instance,p.logicalToken,c->effects[slot].catalog,now});
         status="Opening FX editor";
         return juce::var(r.release());
     }
     void observe(const MixerProjection& p,double now){
-        if(!pending)return;
-        const auto* c=p.find(pending->channel);
-        const bool logical=pending->logicalToken.isNotEmpty();
-        if(!hasAuthority(p)||p.logicalOnly!=logical||p.epoch!=pending->epoch||p.workspace!=pending->workspace||
-           (logical&&p.logicalToken!=pending->logicalToken)||!c||
-           pending->slot>=c->effects.size()||
-           (logical?c->effects[pending->slot].catalog!=pending->catalog:
-                    c->effects[pending->slot].instance!=pending->instance)||
-           now-pending->started>15000){pending.reset();status="FX editor target changed or timed out";}
+        const auto removed=std::erase_if(requests,[&](const Pending& pending){
+            const auto* c=p.find(pending.channel);
+            const bool logical=pending.logicalToken.isNotEmpty();
+            return !hasAuthority(p)||p.logicalOnly!=logical||p.epoch!=pending.epoch||p.workspace!=pending.workspace||
+                (logical&&p.logicalToken!=pending.logicalToken)||!c||
+                pending.slot>=c->effects.size()||
+                (logical?c->effects[pending.slot].catalog!=pending.catalog:
+                         c->effects[pending.slot].instance!=pending.instance)||
+                now-pending.started>15000;
+        });
+        if(removed)status=hasPending()?"Opening FX editor":"FX editor target changed or timed out";
     }
     bool acceptAck(const juce::var& a){
-        if(!pending||a.getProperty("requestId",{}).toString()!=pending->request)return false;
+        const auto request=a.getProperty("requestId",{}).toString();
+        const auto it=std::find_if(requests.begin(),requests.end(),[&](const auto& pending){return pending.request==request;});
+        if(it==requests.end())return false;
         const bool opened=a.getProperty("ok",{})==juce::var(true)&&
-            a.getProperty("instanceId",{})==juce::var(pending->instance);
-        status=opened?"FX editor opened":"FX editor unavailable";
-        pending.reset();return true;
+            a.getProperty("instanceId",{})==juce::var(it->instance);
+        requests.erase(it);
+        status=hasPending()?"Opening FX editor":opened?"FX editor opened":"FX editor unavailable";
+        return true;
     }
-    void invalidate(){pending.reset();status.clear();}
+    void invalidate(){requests.clear();status.clear();}
+private:
+    // One correlation per currently installed slot; no global editor lock.
+    // The message-thread accepted projection retires stale targets individually.
+    std::vector<Pending> requests;
 };
 }

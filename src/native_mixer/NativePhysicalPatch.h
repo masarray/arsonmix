@@ -80,7 +80,7 @@ inline std::vector<PhysicalChoice> mixerInputChoices(const MixerProjection& p,co
 }
 inline juce::String mixerMainOutLabel(const MixerProjection& p,const juce::var& s){
     const auto name=s.getProperty("device",{}).getProperty("playbackDevice",{}).toString();
-    return physicalPatchAdmitted(p,s)&&name.isNotEmpty()?name:juce::String("Configure audio output…");
+    return physicalPatchAdmitted(p,s)&&name.isNotEmpty()?name:juce::String::fromUTF8("Configure audio output\xE2\x80\xA6");
 }
 inline bool physicalChoiceMatches(const juce::var& s,std::uint64_t id,bool ext,const PhysicalChoice& c,
                                   const juce::String& ticket={}){

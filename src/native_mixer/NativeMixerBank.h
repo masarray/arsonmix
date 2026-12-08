@@ -1410,7 +1410,7 @@ public:
         if(!externalFooter)drawStatusFooter(g,getLocalBounds().removeFromBottom(statusHeight));
     }
     void drawStatusFooter(juce::Graphics& g,juce::Rectangle<int> footer)const{
-        const auto detail=(projection.admitted?"Mixer - "+(physical.status.isNotEmpty()?physical.status+" | ":juce::String{})+(rackGate.pending?"FX "+rackGate.status:editor.pending?editor.status:gate.status.isNotEmpty()?gate.status:rackGate.status)+(rackGate.status.isNotEmpty()&&!rackGate.pending?" | FX "+rackGate.status:juce::String{})+(editor.status.isNotEmpty()&&!editor.pending?" | "+editor.status:juce::String{}):projection.logicalOnly?(projection.logicalToken.isNotEmpty()?"Offline workspace - "+(editor.status.isNotEmpty()?editor.status:gate.status.isNotEmpty()&&gate.status!="Unavailable"?gate.status:juce::String("editable"))+" / no PCM":juce::String("Offline workspace - read-only / no PCM")):juce::String("No admitted ChannelId graph - read-only"));
+        const auto detail=(projection.admitted?"Mixer - "+(physical.status.isNotEmpty()?physical.status+" | ":juce::String{})+(rackGate.pending?"FX "+rackGate.status:editor.hasPending()?editor.status:gate.status.isNotEmpty()?gate.status:rackGate.status)+(rackGate.status.isNotEmpty()&&!rackGate.pending?" | FX "+rackGate.status:juce::String{})+(editor.status.isNotEmpty()&&!editor.hasPending()?" | "+editor.status:juce::String{}):projection.logicalOnly?(projection.logicalToken.isNotEmpty()?"Offline workspace - "+(editor.status.isNotEmpty()?editor.status:gate.status.isNotEmpty()&&gate.status!="Unavailable"?gate.status:juce::String("editable"))+" / no PCM":juce::String("Offline workspace - read-only / no PCM")):juce::String("No admitted ChannelId graph - read-only"));
         g.setColour(juce::Colour(0xff292b2c));g.fillRect(footer);
         g.setColour(juce::Colour(0xff111111));g.drawHorizontalLine(footer.getY(),float(footer.getX()),float(footer.getRight()));
         footer=footer.reduced(11,0);g.setFont(juce::FontOptions(10.f));
@@ -1626,7 +1626,7 @@ private:
     FoldState fold;FoldMotion motion;std::size_t page=0,paintedCapacity=0;std::uint64_t selection=0,sof=0,selectedEdge=0;
     bool routingIdle()const{
         return onIntent&&!busPatch.pending&&!logicalIo.pending&&!physical.pending&&!gate.pending&&!freshReceipt&&
-            !rackGate.pending&&!rackFreshReceipt&&!fileGate.pending&&!editor.pending&&!queue.size()&&now()-lastSnapshot<=2500;
+            !rackGate.pending&&!rackFreshReceipt&&!fileGate.pending&&!queue.size()&&now()-lastSnapshot<=2500;
     }
     static double now(){return juce::Time::getMillisecondCounterHiRes();}
     std::size_t capacity()const{return viewportBankCapacity.value_or(comfortBankCapacity(getWidth()));}
@@ -1681,7 +1681,7 @@ private:
         }
         if(physical.pending||logicalIo.pending||busPatch.pending){gate.status="Physical patch pending - topology edit deferred";repaint(0,0,getWidth(),commandHeight);return;}
         if(MixerIntentGate::rackEdit(op)){
-            if(gate.pending||freshReceipt||rackGate.pending||rackFreshReceipt||queue.size()||editor.pending||fileGate.pending){
+            if(gate.pending||freshReceipt||rackGate.pending||rackFreshReceipt||queue.size()||fileGate.pending){
                 rackGate.status="Wait for current FX/control";repaint(0,0,getWidth(),commandHeight);return;
             }
             auto request=rackGate.begin(projection,id,op,std::move(value),now(),edge);
@@ -1872,7 +1872,7 @@ private:
     bool stripCreationReady(MixerStripKind kind,double t)const{
         return onIntent&&rackReady()&&MixerIntentGate::canCreateStrip(projection,kind)&&t-lastSnapshot<=2500;
     }
-    bool rackReady()const{return !busPatch.pending&&!logicalIo.pending&&!gate.pending&&!freshReceipt&&!rackGate.pending&&!rackFreshReceipt&&!queue.size()&&!editor.pending&&!fileGate.pending;}
+    bool rackReady()const{return !busPatch.pending&&!logicalIo.pending&&!gate.pending&&!freshReceipt&&!rackGate.pending&&!rackFreshReceipt&&!queue.size()&&!fileGate.pending;}
     std::optional<FxManagerTarget> managerTarget;
     void syncFxManagerInsert(){
         if(!fxManager||!fxManager->ready())return;
@@ -1968,7 +1968,7 @@ private:
             actions.push_back({op,insert.instance,c.id,slot,std::move(value)});
             target.addItem(int(actions.size()),label,enabled&&insert.instance.isNotEmpty());
         };
-        add(menu,"Open editor","OPEN_EDITOR",{},FxEditorIntent::hasAuthority(projection)&&!editor.pending&&!rackGate.pending);
+        add(menu,"Open editor","OPEN_EDITOR",{},FxEditorIntent::hasAuthority(projection)&&!editor.pendingFor(c.id,slot)&&!rackGate.pending);
         if(insert.bypassed)add(menu,*insert.bypassed?"Enable FX":"Bypass FX","FX_SLOT_POWER",!*insert.bypassed,rackReady()&&projection.allows(c,"FX_SLOT_POWER"));
         if(projection.admitted&&editFxShortcut&&insert.bypassed)add(menu,juce::String::fromUTF8("Assign or edit FX shortcut…"),"HOTKEY_SLOT",{},true);
         const bool moving=projection.allows(c,"MOVE_INSERT")&&rackReady();
@@ -2084,7 +2084,7 @@ private:
         return s.getProperty("driverReadbackStale",false)!=juce::var(false)||verifiedPhysicalPins(s,false)!=opened;
     }
     void showPhysicalMenu(std::uint64_t id,bool ext,juce::Component* anchor=nullptr,int pin=-1,bool includeInternal=false){
-        if(!onIntent||busPatch.pending||logicalIo.pending||physical.pending||gate.pending||freshReceipt||rackGate.pending||rackFreshReceipt||queue.size()||editor.pending||fileGate.pending||now()-lastSnapshot>2500)return;
+        if(!onIntent||busPatch.pending||logicalIo.pending||physical.pending||gate.pending||freshReceipt||rackGate.pending||rackFreshReceipt||queue.size()||fileGate.pending||now()-lastSnapshot>2500)return;
         if(ext&&hasLogicalOutputReference(physicalSnapshot,id))return;
         const auto* stripAnchor=dynamic_cast<NativeMixerStrip*>(anchor);
         auto choices=!ext&&(stripAnchor||includeInternal)&&pin<0?mixerInputChoices(projection,physicalSnapshot,id):physicalChoices(projection,physicalSnapshot,id,ext);

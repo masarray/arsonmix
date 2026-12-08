@@ -133,9 +133,9 @@ int main(){
     next=saved;next.revision=6;
     next.channels[0].effects[0].instance="rekeyed";
     editor.observe(next,16);
-    check(editor.pending.has_value(),"ordinary document revision rekeys logical token without replacing plugin");
+    check(editor.hasPending(),"ordinary document revision rekeys logical token without replacing plugin");
     next.channels[0].effects[0].catalog="different";
-    editor.observe(next,17);check(!editor.pending,"replacement invalidates pending editor display");
+    editor.observe(next,17);check(!editor.hasPending(),"replacement invalidates pending editor display");
     auto liveEdit=editor.begin(live,13,0,"logical-13-0",18);
     check(liveEdit.getProperty("action",{})==juce::var("routingFxEditor")&&
           liveEdit.getProperty("revision",{})==juce::var("5")&&

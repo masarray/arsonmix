@@ -2662,12 +2662,22 @@ int runBankProbe(int argc,char** argv){
         check(open.getProperty("action",{})==juce::var("routingFxEditor")&&
               open.getProperty("instanceId",{})==juce::var("second-lease"),"editor canonical lease");
         check(edit.begin(rack,row.id,"SET_FADER",-2.,7).isObject(),"editor does not block scalar gate");
+        target.effects.front().instance="other-editor-lease";
+        auto other=editor.begin(rack,target.id,0,"other-editor-lease",7);
+        check(other.isObject()&&editor.pendingFor(row.id,0)&&editor.pendingFor(target.id,0),
+            "independent editor opens do not share a global pending lock");
+        check(!editor.begin(rack,target.id,0,"other-editor-lease",7).isObject(),"same pending slot coalesces");
         auto ack=std::make_unique<juce::DynamicObject>();ack->setProperty("requestId",open.getProperty("requestId",{}));
         ack->setProperty("instanceId","second-lease");ack->setProperty("ok",true);
-        check(editor.acceptAck(juce::var(ack.release()))&&editor.status=="FX editor opened","editor presentation receipt");
+        check(editor.acceptAck(juce::var(ack.release()))&&!editor.pendingFor(row.id,0)&&editor.pendingFor(target.id,0),
+            "first editor ACK cannot clear an unrelated pending owner");
+        auto ackOther=std::make_unique<juce::DynamicObject>();ackOther->setProperty("requestId",other.getProperty("requestId",{}));
+        ackOther->setProperty("instanceId","other-editor-lease");ackOther->setProperty("ok",true);
+        check(editor.acceptAck(juce::var(ackOther.release()))&&!editor.hasPending()&&editor.status=="FX editor opened",
+            "independent editor ACK settles only its own lease");
         check(!editor.begin(rack,row.id,0,"old-lease",8).isObject(),"stale editor unavailable");
         check(editor.begin(rack,row.id,0,"second-lease",8).isObject(),"editor reopen");
-        ++rack.workspace;editor.observe(rack,9);check(!editor.pending,"editor workspace fence");
+        ++rack.workspace;editor.observe(rack,9);check(!editor.hasPending(),"editor workspace fence");
     }
     {
         auto offline=*p;offline.logicalOnly=true;offline.admitted=false;offline.logicalToken="exact-workspace";
