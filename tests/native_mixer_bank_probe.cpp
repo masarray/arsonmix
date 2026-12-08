@@ -282,6 +282,16 @@ static void probeFullMixerVisual(const juce::var& full,const char* outputDir){
                 for(auto* widget:strip->getChildren())
                     if(dynamic_cast<RackPowerKey*>(widget)&&widget->isVisible())++racks;
         check(racks==(view==ProcessingView::gain?1:host.nativeSurface().visibleStrips()),"MAIN retains its FX Rack in INPUT GAIN");
+        if(width==1453){
+            check(host.nativeSurface().visibleStrips()==9,"Windows reference: eight bank channels plus MAIN");
+            check(inputStrip->jack(true).x+18.f==inputStrip->jack(false).x,
+                  "folded WIRE preserves WebView OUT-then-IN order without moving expanded jacks");
+            NativeFaderPanel* panel=nullptr;
+            for(auto* child:inputStrip->getChildren())
+                if(auto* typed=dynamic_cast<NativeFaderPanel*>(child)){panel=typed;break;}
+            check(panel&&panel->travel().getX()==80.f&&panel->travel().getWidth()==32.f,
+                  "live fader geometry tracks the WebView field reference");
+        }
         const auto rendered=host.createComponentSnapshot(host.getLocalBounds(),true,1.f);
         const auto stripY=inputStrip->row(Row::footer).getY();
         const auto probe=inputStrip->localPointToGlobal(juce::Point<int>{20,stripY+16})-host.localPointToGlobal(juce::Point<int>{});
@@ -299,6 +309,7 @@ static void probeFullMixerVisual(const juce::var& full,const char* outputDir){
     // or contour; expanded WIRE deliberately redistributes row height.
     writeHostFrame(ProcessingView::effects,"native-parity-1920-fx-110.png",1920,false);
     writeHostFrame(ProcessingView::gain,"native-parity-1920-gain-110.png",1920,false);
+    writeHostFrame(ProcessingView::effects,"native-parity-1453-fx.png",1453,false);
     writeHostFrame(ProcessingView::effects,"native-parity-815-fx-110.png",815,false);
     writeHostFrame(ProcessingView::gain,"native-parity-815-gain-110.png",815,false);
     writeHostFrame(ProcessingView::effects,"native-mixer-compact-fx.png",628);

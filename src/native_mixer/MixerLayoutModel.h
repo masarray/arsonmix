@@ -94,15 +94,23 @@ inline constexpr LevelFaderColumns levelFaderColumns(int width) noexcept {
     const int wellWidth=std::min(38,meterWidth-21);
     const int labelX=w-rightGutter+(rightGutter>=24?10:4);
     const LevelFaderColumns compact{meterX,meterWidth,wellWidth,faderX,faderWidth,labelX,w-labelX-1};
-    // Match the approved 171px inner strip with the optical ruler near
-    // the fader. Narrow cells retain the existing proven clearances.
-    if(w<=150)return compact;
-    const int p=std::min(21,w-150), centre=std::max(0,(w-171)/2);
-    const auto blend=[p](int from,int to){return (from*(21-p)+to*p+10)/21;};
-    return {blend(compact.meterX,7+centre),blend(compact.meterWidth,70),
-        blend(compact.wellWidth,38),blend(compact.faderX,90+centre),
-        blend(compact.faderWidth,32),blend(compact.labelX,127+centre),
-        blend(compact.labelWidth,26)};
+    // Windows WebView at 1453x1032 (eight channels + MAIN): the
+    // meter begins 3px and the fader well 80px from the strip edge.
+    // Interpolate to the existing small/large references, rather than
+    // proportional scaling of the LED apertures or the 27px cap.
+    if(w<=149)return compact;
+    const LevelFaderColumns field{3,68,38,80,32,121,22};
+    const int centre=std::max(0,(w-171)/2);
+    const LevelFaderColumns full{7+centre,70,38,90+centre,32,127+centre,26};
+    const auto mix=[](LevelFaderColumns a,LevelFaderColumns b,int p,int n){
+        const auto blend=[p,n](int from,int to){return (from*(n-p)+to*p+n/2)/n;};
+        return LevelFaderColumns{blend(a.meterX,b.meterX),blend(a.meterWidth,b.meterWidth),
+            blend(a.wellWidth,b.wellWidth),blend(a.faderX,b.faderX),
+            blend(a.faderWidth,b.faderWidth),blend(a.labelX,b.labelX),blend(a.labelWidth,b.labelWidth)};
+    };
+    if(w<156)return mix({9,70,38,85,32,127,21},field,w-149,7);
+    if(w<=157)return field;
+    return w>=171?full:mix(field,full,w-157,14);
 }
 // The numeral band starts after the longest tick, not at the panel edge.
 struct ScaleLegend { int tickX,labelX,labelRight,majorTick,accentTick; };
@@ -116,7 +124,7 @@ inline constexpr ScaleLegend faderScaleLegend(LevelFaderColumns c,int width) noe
     const int major=narrow?3:4, accent=narrow?4:6;
     const int tick=c.faderX+c.faderWidth+(narrow?1:2), label=tick+accent+(narrow?1:2);
     const int inset=std::clamp(width-label-14,2,8);
-    return {tick,label,width-inset,major,accent};
+    return {tick,label,std::min(width-inset,c.labelX+c.labelWidth),major,accent};
 }
 // Approved mixer taper (NOT audio gain computation).
 inline constexpr std::array<float,9> faderDb{-60,-48,-36,-24,-12,-6,0,6,10};

@@ -460,7 +460,7 @@ public:
     }
     juce::Point<float> jack(bool out)const {
         const auto b=row(Row::wire);
-        const float x=fold.wire?float(getWidth())*(out?.135f:.46f):float(getWidth()/2+(out?9:-9));
+        const float x=fold.wire?float(getWidth())*(out?.135f:.46f):float(getWidth()/2+(out?-9:9));
         return {x,float(b.getY()+(fold.wire?18:b.getHeight()/2))};
     }
     bool reservesWirePointer(juce::Point<int> point)const{
@@ -717,15 +717,19 @@ private:
             g.drawText(text,juce::Rectangle<float>(p.x,p.y-6.f,21.f,12.f),juce::Justification::centredLeft,true);
         };
         const auto out=jack(true),in=jack(false);
-        auto disk=[&g](juce::Point<float> centre,float radius,juce::Colour tint){
-            const auto b=juce::Rectangle<float>(radius*2,radius*2).withCentre(centre);
-            g.setColour(juce::Colour(0x70080d11));g.fillEllipse(b.translated(0,1.f));
-            g.setColour(juce::Colour(0xff15252d));g.fillEllipse(b);
-            g.setColour(tint);g.drawEllipse(b.reduced(.4f),1.f);
-            g.setColour(tint.withAlpha(.54f));g.fillEllipse(b.reduced(radius*.68f));
-        };
         if(!fold.wire){
-            disk(out,3.f,juce::Colour(0xff546973));disk(in,4.5f,juce::Colour(0xff4a6877));return;
+            // V24 folded WebView icon, 34×16: OUT at x=8, IN at x=26.
+            // This summary has no patch hitbox; accepted custom edges
+            // light their own direction, never an ordinary MAIN output.
+            const auto contact=juce::Rectangle<float>(6.9f,6.9f).withCentre(out);
+            g.setColour(wireOutConnected?accent():juce::Colour(0xbf324956));g.fillEllipse(contact);
+            g.setColour(wireOutConnected?accent():juce::Colour(0xbf5c7480));g.drawEllipse(contact,.9f);
+            const auto receiver=juce::Rectangle<float>(10.8f,10.8f).withCentre(in);
+            g.setColour(juce::Colour(wireInConnected?0xff0b222c:0xe60c202b));g.fillEllipse(receiver);
+            g.setColour(wireInConnected?accent():juce::Colour(0xe6536b77));g.drawEllipse(receiver,1.5f);
+            g.setColour(wireInConnected?accent():juce::Colour(0xd9344e59));
+            g.fillEllipse(juce::Rectangle<float>(3.7f,3.7f).withCentre(in));
+            return;
         }
         const auto level=wireLevelCentre();
         // Draw the approved idle faces around the SAME jack anchors used
