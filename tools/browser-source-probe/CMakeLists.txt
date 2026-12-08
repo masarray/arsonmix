@@ -1,0 +1,40 @@
+cmake_minimum_required(VERSION 3.24)
+project(ArSonMixCefStereoProbe LANGUAGES C CXX)
+if(NOT WIN32 OR NOT MSVC OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+  message(FATAL_ERROR "This standalone probe requires Windows MSVC x64.")
+endif()
+set(USE_SANDBOX ON CACHE BOOL "Require sandbox bootstrap" FORCE)
+# CEF's import macro re-parses library paths, so native backslashes
+# would be treated as CMake escapes (e.g. D:\a). Keep the SDK immutable.
+string(REPLACE "\\" "/" CEF_ROOT "${CEF_ROOT}")
+list(PREPEND CMAKE_MODULE_PATH "${CEF_ROOT}/cmake")
+find_package(CEF REQUIRED)
+add_subdirectory("${CEF_LIBCEF_DLL_WRAPPER_PATH}" libcef_dll_wrapper)
+ADD_LOGICAL_TARGET(cef_lib "${CEF_LIB_DEBUG}" "${CEF_LIB_RELEASE}")
+add_library(browser_probe SHARED cef_stereo_probe_win.cpp)
+SET_LIBRARY_TARGET_PROPERTIES(browser_probe)
+set_target_properties(browser_probe PROPERTIES OUTPUT_NAME client)
+target_compile_features(browser_probe PRIVATE cxx_std_20)
+target_link_libraries(browser_probe PRIVATE cef_lib libcef_dll_wrapper ${CEF_STANDARD_LIBS})
+COPY_FILES(browser_probe "${CEF_BINARY_FILES}" "${CEF_BINARY_DIR}" "$<TARGET_FILE_DIR:browser_probe>")
+COPY_FILES(browser_probe "${CEF_RESOURCE_FILES}" "${CEF_RESOURCE_DIR}" "$<TARGET_FILE_DIR:browser_probe>")
+# The stock bootstrap looks for a DLL matching its executable basename.
+# Renaming the pinned launcher does not modify its bytes or sandbox.
+add_custom_command(TARGET browser_probe POST_BUILD
+  COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+    "${CEF_BINARY_DIR}/bootstrap.exe" "$<TARGET_FILE_DIR:browser_probe>/client.exe"
+  VERBATIM)
+
+
+add_executable(stereo_contract stereo_probe_test.cpp)
+target_compile_features(stereo_contract PRIVATE cxx_std_20)
+enable_testing()
+add_test(NAME stereo_contract COMMAND stereo_contract)
+
+add_executable(browser_pcm_contract browser_pcm_source_test.cpp)
+target_compile_features(browser_pcm_contract PRIVATE cxx_std_20)
+add_test(NAME browser_pcm_contract COMMAND browser_pcm_contract)
+
+add_executable(browser_ipc_receiver browser_ipc_receiver_win.cpp)
+target_compile_features(browser_ipc_receiver PRIVATE cxx_std_20)
+target_link_libraries(browser_ipc_receiver PRIVATE ole32)
