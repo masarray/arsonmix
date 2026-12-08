@@ -1,0 +1,62 @@
+name: P2 Browser Source isolated capability probe
+on:
+  push:
+    branches: [experiment/p2-browser-source-probe]
+    paths:
+      - 'tools/browser-source-probe/**'
+      - '.github/workflows/browser-source-probe.yml'
+permissions:
+  contents: read
+concurrency:
+  group: p2-browser-source-probe
+  cancel-in-progress: true
+jobs:
+  cef-stereo:
+    runs-on: windows-2022
+    timeout-minutes: 18
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Download and verify official Windows x64 sandbox SDK
+        run: |
+          $sdk = 'cef_binary_156.0.34+g69a489b+chromium-156.0.8078.129_windows64_minimal'
+          $archive = Join-Path $env:RUNNER_TEMP "$sdk.tar.xz"
+          $escaped = [uri]::EscapeDataString("$sdk.tar.xz")
+          Invoke-WebRequest -Uri "https://cef-builds.spotifycdn.com/$escaped" -OutFile $archive
+          $digest = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
+          if ($digest -ne 'fe7827c942d14b1871d21b25cc787650bfa8eb4c3f4b4f9e50a5c8b66642936e') { throw 'CEF SDK digest mismatch' }
+          tar -xf $archive -C $env:RUNNER_TEMP
+          if ($LASTEXITCODE -ne 0) { throw 'SDK extraction failed' }
+          $cefRoot = Join-Path $env:RUNNER_TEMP $sdk
+          if (!(Test-Path -LiteralPath (Join-Path $cefRoot 'Release/bootstrap.exe'))) { throw 'No sandbox bootstrap in verified SDK' }
+          "CEF_ROOT=$cefRoot" >> $env:GITHUB_ENV
+      - name: Build only the standalone sandboxed client
+        run: |
+          cmake -S tools/browser-source-probe -B build-cef -G 'Visual Studio 17 2022' -A x64 "-DCEF_ROOT=$env:CEF_ROOT"
+          if ($LASTEXITCODE -ne 0) { throw 'Configure failed' }
+          cmake --build build-cef --config Release --target browser_probe --parallel
+          if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
+      - name: Verify 440 Hz left and 660 Hz right from actual CEF Alloy PCM
+        run: |
+          $dir = Join-Path $PWD 'build-cef/Release'
+          $p = Start-Process -FilePath (Join-Path $dir 'bootstrap.exe') -WorkingDirectory $dir -PassThru
+          if (!$p.WaitForExit(40000)) {
+            $p.Kill($true)
+            throw 'CEF probe timed out'
+          }
+          if ($p.ExitCode -ne 0) { throw "CEF probe exit code $($p.ExitCode)" }
+          $receipt = Get-Content (Join-Path $dir 'cef-stereo-receipt.json') -Raw | ConvertFrom-Json
+          if (!$receipt.sandboxBootstrap -or !$receipt.stereoTone -or $receipt.capturedFrames -lt 24000) { throw 'Stereo evidence absent' }
+          if ([math]::Abs($receipt.leftHz - 440) -gt 5 -or [math]::Abs($receipt.rightHz - 660) -gt 5) { throw 'Wrong stereo tones' }
+          $receipt | ConvertTo-Json
+      - name: Retain capability receipt, not a mixer package
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: cef-stereo-probe-${{ github.sha }}
+          path: build-cef/Release/cef-stereo-receipt.json
+          if-no-files-found: ignore
