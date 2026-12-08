@@ -2,6 +2,10 @@ name: P2 Browser Source isolated capability probe
 on:
   push:
     branches: [experiment/p2-browser-source-probe]
+  pull_request:
+    paths:
+      - 'tools/browser-source-probe/**'
+      - '.github/workflows/browser-source-probe.yml'
 permissions:
   contents: read
 concurrency:
@@ -9,6 +13,10 @@ concurrency:
   cancel-in-progress: true
 jobs:
   cef-stereo:
+    if: >-
+      github.event_name == 'push' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+       github.head_ref == 'experiment/p2-browser-source-probe')
     runs-on: windows-2022
     timeout-minutes: 18
     defaults:
