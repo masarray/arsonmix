@@ -383,7 +383,7 @@ test('authorized MAIN rollback and saved explicit resume do not depend on captur
  // The shared completion must apply saved MAIN intent only after accepted
  // publication, whether the synchronous or isolated path supplies the result.
  assert.match(restore,/const auto finish=\[this,acceptSessionIdentity,holdMain,usedPrevious,plan,/);
- assert.match(restore,/if\(error.isNotEmpty\(\)\)\s*\{[\s\S]*?return error;\s*\}\s*mixerSessionRecoveryPending_=false;/);
+ assert.match(restore,/if\(error.isNotEmpty\(\)\)\s*\{[\s\S]*?return error;\s*\}(?:\s*\/\/[^\n]*\n)*\s*mixerSessionStartupInspected_=true;\s*mixerSessionRecoveryPending_=false;/);
  assert.match(restore,/failure=safe->restoreDeviceMixerSession\([\s\S]*?&factory,allowFxHold\);\s*\}\s*const auto result=finish\(failure\)/);
  assert.match(restore,/error=restoreDeviceMixerSession\(std::move\(doc\),states,\s*plan\.replacePristineStartup,plan\.bindingMode,nullptr,allowFxHold\);\s*return finish\(error\)/);
  assert.match(restore,/if\(plan.resumeMain\)\s*requestAutomaticMain\(!savedMainRequested &&\s*!\(legacyAggregate&&plan.bindingMode==MixerBindingMode::verifiedAsioRestart\)\)/);
