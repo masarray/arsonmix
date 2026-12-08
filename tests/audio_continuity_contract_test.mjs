@@ -1615,10 +1615,11 @@ test('live WIRE proof decline reuses late publication gate without operator STOP
  assert.match(entry,/if\(lateSecondaryGate\)[\s\S]*?RetirementCommitMode::resume\)return fail[\s\S]*?editNativeInputTopology[\s\S]*?true,valid,RetirementCommitMode::synchronous,beforePublish/);
  assert.match(lab,/RetirementCommitMode::synchronous,beforePublish,sameEpochExternalCount\(ep\)\):\s*addition\?/);
 });
-test('OS arrival reopens only a closed original device under bounded existing lifecycle',()=>{
+test('OS arrival reopens only a closed or nonprogressing original device under bounded existing lifecycle',()=>{
  const arrival=main.split('void serviceRetainedDeviceArrival()')[1].split('void invalidateOfflineAutoAttempt()')[0];
  assert.match(main,/WM_DEVICECHANGE[\s\S]*?DBT_DEVICEARRIVAL/);
  assert.match(arrival,/arrivalReopenAttempts_>=2/);
+ assert.match(arrival,/device&&device->isOpen\(\)&&engine_\.directCallbackCount\(\)!=deviceArrivalCallback_/);
  assert.match(arrival,/automaticDriverLifecycleBlocked\(\)\|\|engine_\.directCallbackInFlight\(\)/);
  assert.match(arrival,/selectedRetainedAsioDriverForReopen\(\)/);
  assert.match(arrival,/wanted\.outputDeviceName!=verifiedWasapiSetup_->outputDeviceName/);

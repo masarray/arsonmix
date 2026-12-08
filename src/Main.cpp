@@ -2034,7 +2034,7 @@ private:
     HWND powerNoticeHwnd_=nullptr;
     bool actualSystemResumePending_=false;
     bool actualSystemSuspendObserved_=false;
-    std::uint64_t deviceArrivalAt_=0,deviceArrivalOwner_=0,lastArrivalReopenAt_=0;
+    std::uint64_t deviceArrivalAt_=0,deviceArrivalOwner_=0,lastArrivalReopenAt_=0,deviceArrivalCallback_=0;
     unsigned arrivalReopenAttempts_=0;
 
     static LRESULT CALLBACK audioPowerWndProc(HWND hwnd,UINT message,WPARAM wp,
@@ -2051,8 +2051,10 @@ private:
                 self->actualSystemResumePending_=true;
         }
         if(message==WM_DEVICECHANGE && self &&
-           (wp==DBT_DEVICEARRIVAL||wp==DBT_DEVNODES_CHANGED))
+           (wp==DBT_DEVICEARRIVAL||wp==DBT_DEVNODES_CHANGED)){
             self->deviceArrivalAt_=self->monotonicMilliseconds(); // debounce, no driver calls in window proc
+            self->deviceArrivalCallback_=self->engine_.directCallbackCount();
+        }
         if(message==WM_NCDESTROY) {
             RemoveWindowSubclass(hwnd,&ConsoleWindow::audioPowerWndProc,id);
             if(self && self->powerNoticeHwnd_==hwnd)self->powerNoticeHwnd_=nullptr;
@@ -17502,14 +17504,14 @@ private:
     armix::device::AsioRestartRecoveryGate asioRecoveryGate_;
 
 #if defined(_WIN32)
-    // A real OS arrival can restart a closed selected device. Do not poll
+    // A real OS arrival can restart a closed or nonprogressing selected device. Do not poll
     // vendor open indefinitely or reopen a driver which still owns a callback.
     // Device binding is verified by the existing recovery services, NOT here.
     void serviceRetainedDeviceArrival() {
         if(!deviceArrivalAt_)return;
         const auto now=monotonicMilliseconds();
         if(now-deviceArrivalAt_>8000){deviceArrivalAt_=0;return;}
-        if(now-deviceArrivalAt_<500||deviceApply_.busy()||mixerSessionWorker_.busy()||
+        if(now-deviceArrivalAt_<1000||deviceApply_.busy()||mixerSessionWorker_.busy()||
            pendingRetainedFxCapture_||logicalVendorEditor_||nativeShowBusy_||studioBackupBusy_||
            catalog_.busy()||engine_.isGraphSwitchPending()||engine_.independentClockActive()||
            engine_.diagnosticRoute()!=armix::diagnostics::Route::normal||
@@ -17522,7 +17524,8 @@ private:
         if(deviceArrivalOwner_!=owner){deviceArrivalOwner_=owner;arrivalReopenAttempts_=0;lastArrivalReopenAt_=0;}
         auto& manager=engine_.devices();
         auto* device=manager.getCurrentAudioDevice();
-        if(device&&device->isOpen()){
+        if(device&&device->isOpen()&&engine_.directCallbackCount()!=deviceArrivalCallback_){
+            // Reuse the progressing callback, never reopen it.
             invalidateOfflineAutoAttempt();
             deviceArrivalAt_=0;return;
         }
