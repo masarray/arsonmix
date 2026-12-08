@@ -543,13 +543,14 @@
     if(typeof move!=="boolean"||
        (!move&&(destinationId!==null||position!==null)))
       return {kind:"UNAVAILABLE"};
-    const operation=move?"MOVE_INSERT":"REMOVE_INSERT";
-    if(snapshot?.admitted!==true||snapshot?.retained===true||
+    const logical=snapshot?.logical===true&&snapshot.readOnly!==true&&move;
+    const operation=move?(logical?"MOVE_FX_REFERENCE":"MOVE_INSERT"):"REMOVE_INSERT";
+    if((!logical&&(snapshot?.admitted!==true||snapshot?.retained===true))||
        !channelId(id)||!Number.isInteger(slot)||slot<0||slot>=8||
        typeof instanceId!=="string"||!instanceId||
        !graph?.capabilities?.supportedOps?.includes(operation)||
        !rosterUnique(graph)||
-       (hardwareConfiguration!==undefined&&
+       (!logical&&hardwareConfiguration!==undefined&&
         !nativePhysicalFxReady(snapshot,hardwareConfiguration)))
       return {kind:"UNAVAILABLE"};
     const sources=graph.channels.filter(ch=>ch.id===id);

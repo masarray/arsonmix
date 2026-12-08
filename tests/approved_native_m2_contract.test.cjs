@@ -9763,3 +9763,26 @@ test("Field attention uses one view-only pulse across aliases, remount, uncertai
  assert.equal(flag(other),undefined);
  assert.equal(flag(first),"fault");
 });
+
+test("P0 offline FX MOVE and internal source readback do not require physical PCM",()=>{
+ const source="1",target="2",fx={id:"logical:one",catalogId:"vendor.fx"};
+ const graph={revision:"2",channels:[
+   {id:source,role:"INPUT",inserts:[fx]},
+   {id:target,role:"INPUT",inserts:[]}],edges:[],
+   capabilities:{supportedOps:["MOVE_FX_REFERENCE"]}};
+ const payload={slot:0,instanceId:fx.id,toChannelId:target,toSlot:0};
+ assert.deepEqual(fxRackVM.nativeEditPlan({logical:true,admitted:false,graph},{
+   channelId:source,slot:0,instanceId:fx.id,move:true,destinationId:target,position:0,
+   hardwareConfiguration:""}),{kind:"READY",operation:"MOVE_FX_REFERENCE",channelId:source,payload});
+ const pending={operation:"MOVE_FX_REFERENCE",channelId:source,payload,
+   ackRevision:"2",beforeInsertCatalogs:["vendor.fx"],beforeDestinationCatalogs:[]};
+ assert.equal(protocol.logicalReadbackProves(pending,graph),false);
+ graph.channels[0].inserts=[];graph.channels[1].inserts=[fx];
+ assert.equal(protocol.logicalReadbackProves(pending,graph),true);
+ const player={operation:"SET_INTERNAL_SOURCE",channelId:target,
+   ackRevision:"2",payload:{mode:"PLAYER",deckId:"1"}};
+ graph.channels[1].source={sourceFormat:"PLAYER",playerDeckId:"1"};
+ assert.equal(protocol.logicalReadbackProves(player,graph),true);
+ graph.channels[0].source={sourceFormat:"PLAYER",playerDeckId:"1"};
+ assert.equal(protocol.logicalReadbackProves(player,graph),false);
+});
