@@ -193,11 +193,14 @@ public:
         const bool wireAdmissionChanged=wireLevelEnabled!=nextWireLevel;
         if(wireAdmissionChanged&&drag==Drag::wireLevel)drag=Drag::none;
         wireLevelEnabled=nextWireLevel;
-        const bool wireFaceChanged=nextWireOut!=wireOutConnected||nextWireIn!=wireInConnected;
+        const bool nextWireOutEditable=c.role!="MAIN"&&p.allows(c,"APPLY_WIRE_TRANSACTION");
+        const bool wireFaceChanged=nextWireOut!=wireOutConnected||nextWireIn!=wireInConnected||
+            nextWireOutEditable!=wireOutEditable;
+        wireOutEditable=nextWireOutEditable;
         wireOutConnected=nextWireOut;wireInConnected=nextWireIn;
         const bool mainChanged=channel.role!=c.role;
         const bool rackChanged=channel.id!=c.id||channel.effects.size()!=c.effects.size();
-        if(channel.id!=c.id){fxFirst=0;cancelFxPointer();}
+        if(channel.id!=c.id){fxFirst=0;cancelFxPointer();outHovered=false;}
         // Telemetry is consumed directly by the fader. Do not allocate a
         // second rack/string-array copy for an unchanged meter-only frame.
         if(chromeChanged||rackFaceChanged||channel.mute!=c.mute||channel.solo!=c.solo||channel.known!=c.known||channel.db!=c.db)channel=c;
@@ -303,7 +306,7 @@ public:
     juce::Colour accent()const{return identityFace().accent;}
     void setLayout(Layout l,FoldState s){
         if(layout.heights==l.heights&&fold==s)return;
-        layout=l;fold=s;resized();repaint();
+        layout=l;fold=s;if(!fold.wire)outHovered=false;resized();repaint();
     }
     juce::Rectangle<int> routeMenuBounds(int field)const{return localAreaToGlobal(routeFieldBounds(field));}
     juce::String inputLabel()const{
@@ -462,7 +465,7 @@ public:
     }
     bool reservesWirePointer(juce::Point<int> point)const{
         if(!fold.wire||!row(Row::wire).contains(point))return false;
-        return wireLevelAt(point)||(channel.role!="MAIN"&&jack(true).getDistanceFrom(point.toFloat())<=12.f);
+        return wireLevelAt(point)||wireOutAt(point.toFloat());
     }
     std::function<void(std::uint64_t)> onIdentity;
     std::function<void(std::uint64_t,bool)> onGroupPick;
@@ -538,7 +541,7 @@ public:
             return;
         }
         selectChannel(channel.id);
-        if(fold.wire&&channel.role!="MAIN"&&onWireGesture&&jack(true).getDistanceFrom(e.position)<=12.f){
+        if(onWireGesture&&wireOutAt(e.position)){
             drag=Drag::wire;onWireGesture(channel.id,WireGesturePhase::begin,bankPoint(e.position));return;
         }
         if(e.getNumberOfClicks()>1&&resettableScalarAt(e.getPosition()))return;
@@ -555,8 +558,13 @@ public:
         }
         start=draft;origin=e.position;latched=false;armed=false;
     }
-    void mouseMove(const juce::MouseEvent& e) override {updateFxHover(e.getPosition());}
-    void mouseExit(const juce::MouseEvent&) override {updateFxHover({-1,-1});}
+    void mouseEnter(const juce::MouseEvent& e) override {mouseMove(e);}
+    void mouseMove(const juce::MouseEvent& e) override {
+        updateFxHover(e.getPosition());updateOutHover(wireOutAt(e.position));
+    }
+    void mouseExit(const juce::MouseEvent&) override {
+        updateFxHover({-1,-1});updateOutHover(false);
+    }
     void mouseWheelMove(const juce::MouseEvent& e,const juce::MouseWheelDetails& wheel)override{
         if(!e.mods.isCtrlDown()&&wireLevelAt(e.getPosition())&&std::isfinite(wheel.deltaY)&&wheel.deltaY!=0.f){
             const auto step=e.mods.isShiftDown()?.1:1.;
@@ -635,6 +643,14 @@ private:
     std::optional<PressedFx> pressedFx;
     juce::Rectangle<int> fxHoverRow;
     juce::String pressedRemoveFx;
+    bool wireOutAt(juce::Point<float> point)const{
+        return fold.wire&&channel.role!="MAIN"&&jack(true).getDistanceFrom(point)<=12.f;
+    }
+    void updateOutHover(bool hovered){
+        if(outHovered==hovered)return;
+        outHovered=hovered;
+        repaint(juce::Rectangle<float>(26.f,26.f).withCentre(jack(true)).getSmallestIntegerContainer());
+    }
     void updateFxHover(juce::Point<int> point){
         juce::Rectangle<int> next;
         if(fold.effects&&processingView()==ProcessingView::effects&&row(Row::effects).contains(point)){
@@ -686,6 +702,7 @@ private:
     std::optional<bool> globalBypass;
     ChannelView channel;juce::String outName,extName,monitorName;Layout layout;FoldState fold;
     bool pflRequested=false,wireOutConnected=false,wireInConnected=false,wireLevelEnabled=false;
+    bool outHovered=false,wireOutEditable=false;
     ProcessingView processingView()const noexcept{
         // WebView switches input strips to GAIN but keeps MAIN FX accessible.
         return channel.role=="MAIN"?ProcessingView::effects:fold.view;
@@ -718,7 +735,18 @@ private:
         // +45°, so subtract that intrinsic angle to match the WebView face.
         const auto angle=wireInConnected?juce::degreesToRadians(float(-180.+270.*std::clamp((db+60.)/66.,0.,1.))):0.f;
         art.drawWireFaces(g,out,in,level,wireInConnected?accent():juce::Colour(0xff4b535b),angle);
-        if(wireOutConnected){
+        if(outHovered&&wireOutEditable){
+            // WebView V43/V54: illuminate the existing 12px pin in the
+            // channel colour. Diffuse glow, not a second ring or a larger hitbox.
+            const auto light=accent();
+            juce::ColourGradient glow(light.withAlpha(.5f),out,light.withAlpha(0.f),out.translated(11.f,0.f),true);
+            glow.addColour(.55,light.withAlpha(.35f));
+            g.setGradientFill(glow);
+            g.fillEllipse(juce::Rectangle<float>(22.f,22.f).withCentre(out));
+            const auto pin=juce::Rectangle<float>(12.f,12.f).withCentre(out);
+            juce::ColourGradient face(light.brighter(.24f),pin.getTopLeft(),light,pin.getBottomLeft(),false);
+            g.setGradientFill(face);g.fillEllipse(pin);
+        }else if(wireOutConnected){
             g.setColour(accent());
             g.fillEllipse(juce::Rectangle<float>(10.f,10.f).withCentre(out));
         }
@@ -1052,7 +1080,7 @@ public:
         if(rackGate.acceptAck(a)){rackFreshReceipt=true;syncFxManagerInsert();repaint(0,0,getWidth(),commandHeight);return true;}
         if(editor.acceptAck(a)){repaintStatus();return true;}
         if(!gate.acceptAck(a))return false;
-        freshReceipt=true;return true;
+        freshReceipt=true;repaintStatus();return true;
     }
     std::size_t visibleStrips()const noexcept{return strips.size();}
     bool logicalOnly()const noexcept{return projection.logicalOnly;}
@@ -1531,7 +1559,10 @@ public:
         if(!externalFooter)drawStatusFooter(g,getLocalBounds().removeFromBottom(statusHeight));
     }
     void drawStatusFooter(juce::Graphics& g,juce::Rectangle<int> footer)const{
-        const auto detail=(projection.admitted?"Mixer - "+(physical.status.isNotEmpty()?physical.status+" | ":juce::String{})+(rackGate.pending?"FX "+rackGate.status:editor.hasPending()?editor.status:gate.status.isNotEmpty()?gate.status:rackGate.status)+(rackGate.status.isNotEmpty()&&!rackGate.pending?" | FX "+rackGate.status:juce::String{})+(editor.status.isNotEmpty()&&!editor.hasPending()?" | "+editor.status:juce::String{}):projection.logicalOnly?(projection.logicalToken.isNotEmpty()?"Offline workspace - "+(editor.status.isNotEmpty()?editor.status:gate.status.isNotEmpty()&&gate.status!="Unavailable"?gate.status:juce::String("editable"))+" / no PCM":juce::String("Offline workspace - read-only / no PCM")):juce::String("No admitted ChannelId graph - read-only"));
+        const auto controlStatus=gate.status=="NATIVE_WIRE_FEEDBACK_CYCLE"
+            ?juce::String("WIRE would create feedback. Check existing routes and FX sidechain sources.")
+            :gate.status;
+        const auto detail=(projection.admitted?"Mixer - "+(physical.status.isNotEmpty()?physical.status+" | ":juce::String{})+(rackGate.pending?"FX "+rackGate.status:editor.hasPending()?editor.status:controlStatus.isNotEmpty()?controlStatus:rackGate.status)+(rackGate.status.isNotEmpty()&&!rackGate.pending?" | FX "+rackGate.status:juce::String{})+(editor.status.isNotEmpty()&&!editor.hasPending()?" | "+editor.status:juce::String{}):projection.logicalOnly?(projection.logicalToken.isNotEmpty()?"Offline workspace - "+(editor.status.isNotEmpty()?editor.status:gate.status.isNotEmpty()&&gate.status!="Unavailable"?gate.status:juce::String("editable"))+" / no PCM":juce::String("Offline workspace - read-only / no PCM")):juce::String("No admitted ChannelId graph - read-only"));
         g.setColour(juce::Colour(0xff292b2c));g.fillRect(footer);
         g.setColour(juce::Colour(0xff111111));g.drawHorizontalLine(footer.getY(),float(footer.getX()),float(footer.getRight()));
         footer=footer.reduced(11,0);g.setFont(juce::FontOptions(10.f));

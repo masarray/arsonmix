@@ -4,10 +4,19 @@
 param(
     [string] $BuildDir = "build",
     [string] $OutputDir = "dist",
-    [switch] $NativeSvgField
+    [switch] $NativeSvgField,
+    [switch] $BrowserRuntimeStaging
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
+
+# Native Browser FIELD must not be distributed as an EXE-only package.
+# The CEF lane stages the verified runtime after the common PE audit.
+$browserRequired = $NativeSvgField -and (Test-Path -LiteralPath "src/browser/NativeBrowserWorkspace.h" -PathType Leaf)
+if ($browserRequired -and !$BrowserRuntimeStaging) {
+    throw "BROWSER_RUNTIME_REQUIRED: use the integrated Browser FIELD packaging lane"
+}
+if ($BrowserRuntimeStaging -and !$browserRequired) { throw "BROWSER_RUNTIME_STAGING_PROFILE_MISMATCH" }
 
 # JUCE's PRODUCT_NAME is set in CMakeLists.txt. Fail closed if its build path
 # changes rather than silently packaging an ASIO/CTest console application.
@@ -209,6 +218,7 @@ if ($NativeSvgField) {
     $manifest['approvedGuiAdapterStatus'] = "SCAFFOLD_ONLY__NOT_LIVE_PCM"
     $manifest['guiCalibration'] = "APPROVED_PAGES_VISUAL_PROVENANCE_ONLY__M1_NOT_PRODUCT_READY"
 }
+if ($BrowserRuntimeStaging) { $manifest["browserRuntimeDelivery"] = "REQUIRED_PENDING_STAGE" }
 $manifest | ConvertTo-Json -Depth 3 | Set-Content -LiteralPath (Join-Path $OutputDir "BUILD_PROVENANCE.json") -Encoding utf8
 Write-Host "Verified JUCE Windows GUI executable (not a test binary): $app"
 Write-Host "Package source commit: $gitSha"

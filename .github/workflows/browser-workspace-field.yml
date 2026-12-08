@@ -3,6 +3,10 @@ on:
   pull_request:
     paths:
       - 'src/browser/**'
+      - 'scripts/stage_browser_workspace.py'
+      - 'scripts/package_native_windows.ps1'
+      - 'scripts/verify_native_windows_artifact.ps1'
+      - 'tests/browser_runtime_delivery_test.py'
       - 'tools/browser-source-probe/**'
       - '.github/workflows/browser-workspace-field.yml'
 permissions:
@@ -65,6 +69,8 @@ jobs:
         shell: pwsh
         run: |
           if ((git rev-parse HEAD).Trim() -ne $env:EXPECTED_SOURCE_SHA) { throw 'NATIVE_MIXER_FIELD_HEAD_MISMATCH' }
+          python -m unittest discover -s tests -p browser_runtime_delivery_test.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node scripts/check_console_puzzle.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m unittest discover -s tests -p approved_native_gui_bundle_test.py -v
@@ -142,7 +148,7 @@ jobs:
       - name: Canonical portable package and approved FactoryFX inventory
         shell: pwsh
         run: |
-          & ./scripts/package_native_windows.ps1 -BuildDir build -OutputDir dist -NativeSvgField
+          & ./scripts/package_native_windows.ps1 -BuildDir build -OutputDir dist -NativeSvgField -BrowserRuntimeStaging
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python scripts/factoryfx_release_bundle.py stage --lock config/factoryfx-approved-releases.json --output dist --best-effort
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -161,7 +167,7 @@ jobs:
           $manifest | Add-Member -NotePropertyName nativeFxInventory -NotePropertyValue $inventory
           $manifest.fatStatus = 'FIELD_PREVIEW_FULL_CTEST_NOT_RUN'
           $manifest | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $path -Encoding utf8
-          & ./scripts/verify_native_windows_artifact.ps1 -OutputDir dist -NativeMixerPrimary -NativeSvgField
+          & ./scripts/verify_native_windows_artifact.ps1 -OutputDir dist -NativeMixerPrimary -NativeSvgField -BrowserRuntimeStaging
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Copy-Item -LiteralPath av-source/LICENSE -Destination dist/AntiVals-LICENSE.txt
           if ((Get-FileHash dist/AntiVals-LICENSE.txt -Algorithm SHA256).Hash.ToLowerInvariant() -cne $manifest.antiValsLicenseSha256) { throw 'FIELD_ANTIVALS_LICENSE_MISMATCH' }

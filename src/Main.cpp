@@ -6825,6 +6825,8 @@ private:
                 ack->getProperty("errorCode").toString()+
                 " | secondaryArmed="+juce::String(engine_.secondaryArmed()?"YES":"NO"));
         }
+        if(operation=="APPLY_WIRE_TRANSACTION"&&!nativeStillAdmitted)
+            diagnostics_.record("NATIVE_WIRE_REJECTED",ack->getProperty("errorCode").toString());
         deliverApprovedMixerAck(juce::var(ack.release()));
         // NEVER emit a same-handler optimistic snapshot. The approved browser
         // sends arMixConsoleSubscribe AFTER ACK and verifies a later producer

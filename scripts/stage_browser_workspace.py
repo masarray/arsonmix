@@ -27,6 +27,8 @@ def main():
     manifest = json.loads((a.dist / "BUILD_PROVENANCE.json").read_text(encoding="utf-8-sig"))
     if manifest["sourceCommit"] != a.source:
         raise SystemExit("Mixer source mismatch")
+    if manifest.get("browserRuntimeDelivery") != "REQUIRED_PENDING_STAGE":
+        raise SystemExit("Missing explicit Browser runtime staging contract")
     receipt = json.loads(a.receipt.read_text(encoding="utf-8"))
     if not all(receipt.get(k) is True for k in ("pass", "actualCefFrame", "pointerInput", "pcmCaptured", "resize", "hideShowSameProcess", "cleanExit", "jobLimits", "heartbeatStall", "forcedTreeExit", "micContinued", "sameProfileRestart")):
         raise SystemExit("Missing real broker workspace proof")
@@ -60,6 +62,7 @@ def main():
     inventory["CEF-LICENSE.txt"] = digest(root / "CEF-LICENSE.txt")
     provenance = root / "CEF_RUNTIME_PROVENANCE.json"
     provenance.write_text(json.dumps({"sourceCommit": a.source, "sdkSha256": a.sdk_sha, "files": inventory, "workspaceReceipt": receipt}, indent=2) + "\n", encoding="utf-8")
+    manifest["browserRuntimeDelivery"] = "VERIFIED"
     manifest["browserRuntime"] = {"sourceCommit": a.source, "sdkSha256": a.sdk_sha, "manifestSha256": digest(provenance), "physicalFat": "PENDING"}
     (a.dist / "BUILD_PROVENANCE.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     files = {f.relative_to(a.dist).as_posix(): f for f in a.dist.rglob("*") if f.is_file()}

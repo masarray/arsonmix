@@ -1238,6 +1238,18 @@ void verifyAutoDuckerPostFaderDependencies(){
     assert(DynamicPreparedMixerBlock::compile(roster,req,delayed,fault));
     assert(!delayed.prepareLatency([&](ChannelId id){return id==voice?64:0;},req.maxScratchBytes,fault));
     assert(fault.fault==DynamicGraphFault::sidechainLatency);
+    // A visible SEND may be unplugged while the Auto Ducker still owns
+    // an independent voice -> music dependency. The opposite wire is a
+    // real feedback cycle only while that dependency remains configured.
+    auto reverse=roster;
+    const std::array<ChannelEdit,1> reverseWire{send(music,voice,1.f)};
+    assert(reverse.edit(reverse.revision(),reverseWire).ok());
+    DynamicPreparedMixerBlock reverseBlock;
+    assert(!DynamicPreparedMixerBlock::compile(reverse,req,reverseBlock,fault));
+    assert(fault.fault==DynamicGraphFault::cycle);
+    auto noSidechain=req;
+    noSidechain.postFaderSidechains.clear();
+    assert(DynamicPreparedMixerBlock::compile(reverse,noSidechain,reverseBlock,fault));
     req.postFaderSidechains.push_back({main,music});
     assert(!DynamicPreparedMixerBlock::compile(roster,req,block,fault));
     assert(fault.fault==DynamicGraphFault::cycle);
