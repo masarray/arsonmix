@@ -1172,7 +1172,7 @@ test('logical external NONE uses one existing PCM target and never requires glob
  assert.ok(clear.indexOf('nativePublisher_.setExternalOutput')<clear.indexOf('++logicalOutputRevision_'));
  assert.doesNotMatch(clear,/nativePublisher_\.commit|JuceActivePortSnapshot|setOutputMuted|disarmSecondary|allOutputsDisarmed\(/);
  const host=engine.split('NativeBusResult editNativeLogicalOutput(')[1].split('NativeBusResult editNativeLogicalInput(')[0];
- assert.ok(host.indexOf('clearExternalLogicalOutput(')<host.indexOf('if(!disarmed&&!local)'));
+ assert.doesNotMatch(host,/LOGICAL_OUTPUT_MUTE_MAIN_AND_STREAM|if\(!disarmed&&!local\)/);
  assert.match(host,/edit\.operation==Op::clear&&dryRoutingLab_\.externalLogicalOutputChannel/);
  assert.ok(host.indexOf('clearExternalLogicalOutput(')<host.indexOf('JuceActivePortSnapshot'));
  for(const [action,next,output] of [['routingLogicalInputEdit','routingLogicalOutputEdit',false],['routingLogicalOutputEdit','routingNativeSourcePatch',true]]){
@@ -1187,8 +1187,9 @@ test('logical output UI exposes live definitions and external clear; physical ed
  const ui=read('web/approved-native-bridge.js').split('function renderLogicalOutputs(')[1].split('function settleIoDefaults(')[0];
  assert.match(ui,/operation==="CLEAR"&&[\s\S]*?r\.role==="EXTERNAL"/);
  assert.match(ui,/channel\.disabled=pending/);
- assert.match(ui,/buttons\.CLEAR\.disabled=pending\|\|\(!muted\(next\)&&!externalClear\(next,"CLEAR"\)\)/);
- assert.match(ui,/\(definitionOnly\(operation\)\|\|muted\(hardware\)\|\|externalClear\(hardware,operation\)\|\|localExternal\(hardware,operation\)\)/);
+ assert.match(ui,/buttons\.CLEAR\.disabled=pending\|\|\s*!data\.references\.some/);
+ assert.doesNotMatch(ui,/!muted\(|muted\(hardware\)|MAIN and STREAM must remain muted/);
+ assert.match(ui,/hardware\.raw\?\.logicalOutputRegistry\?\.revision===data\.revision/);
  assert.match(ui,/buttons\.RENAME\.disabled=pending\|\|!p/);
  assert.match(ui,/buttons\.BIND\.disabled=locked\("BIND"\)/);
  assert.match(ui,/if\(before!==draft\(\)\|\|!current\(\)\)return/);
@@ -1507,7 +1508,8 @@ test('logical output definitions precede mute and device inventory and preserve 
  const lab=read('src/LiveDryRoutingLab.h');
  const host=engine.split('NativeBusResult editNativeLogicalOutput(')[1].split('NativeBusResult editNativeLogicalInput(')[0];
  const definition=host.indexOf('editNativeLogicalOutputDefinition(');
- assert.ok(definition>=0&&definition<host.indexOf('if(!disarmed&&!local)')&&definition<host.indexOf('JuceActivePortSnapshot'));
+ assert.ok(definition>=0&&definition<host.indexOf('JuceActivePortSnapshot'));
+ assert.doesNotMatch(host,/if\(!disarmed&&!local\)/);
  const path=lab.split('NativeBusResult editNativeLogicalOutputDefinition(')[1].split('NativeBusResult clearExternalLogicalOutput(')[0];
  assert.match(path,/P\.editDefinition|P::editDefinition/);
  assert.match(path,/\+\+logicalOutputRevision_/);
@@ -1517,13 +1519,17 @@ test('logical output definitions precede mute and device inventory and preserve 
 test('external logical target batches reuse existing PCM without reauthorizing unrelated routes',()=>{
  const lab=read('src/LiveDryRoutingLab.h');
  const method=lab.split('NativeBusResult editNativeLogicalOutput(')[1].split('NativeBusResult setNativePrimaryOutput(')[0];
- const local=method.split('if(local){')[1].split('}else if(graphChanged){')[0];
+ const local=method.split('std::vector<ChannelId> affected;')[1];
  assert.match(local,/auto amended=externalOutputAssignments_/);
  assert.match(local,/std::erase\(verified,target.value\)/);
  assert.match(local,/canRestoreExternalOutput/);
  assert.match(local,/nativePublisher_\.setExternalOutputs\(ep,rev,targets,pins.outputCount\)/);
  assert.doesNotMatch(local,/nativePublisher_\.commit|reuseRevision|setOutputMuted|sleep\(/);
- assert.match(method,/\(!outputsDisarmed&&!local\)/);
+ assert.doesNotMatch(method,/!outputsDisarmed|nativePublisher_\.commit/);
+ assert.match(method,/ref\.port==edit\.port&&ref\.role==R::Role::external/);
+ assert.match(method,/externalLogicalOutputChannel\(\{edit\.channel\}\)/);
+ assert.ok(method.indexOf('P::edit(candidate,edit,live,graphChanged)')<method.indexOf('nativePublisher_.setExternalOutputs'));
+ assert.ok(method.indexOf('nativePublisher_.setExternalOutputs')<method.indexOf('logicalOutputs_=std::move(candidate.logicalOutputs)'));
  const eligible=lab.split('bool localLogicalOutputEdit(')[1].split('NativeBusResult editNativeLogicalOutput(')[0];
  assert.match(eligible,/ref.port==edit.port&&ref.role!=Role::external/);
  const host=engine.split('NativeBusResult editNativeLogicalOutput(')[1].split('NativeBusResult editNativeLogicalInput(')[0];
@@ -1625,4 +1631,34 @@ test('OS arrival reopens only a closed or nonprogressing original device under b
  assert.match(arrival,/wanted\.outputDeviceName!=verifiedWasapiSetup_->outputDeviceName/);
  assert.match(arrival,/armStartupDeviceOpen\(\)[\s\S]*?openSelectedAudioDevice\(backend,wanted,true\)[\s\S]*?completeStartupDeviceOpen\(\)/);
  assert.doesNotMatch(arrival,/requestAutomaticMain\(|restoreNativeMixerSession\(|setMonitorEnabled\(/);
+});
+
+
+test('valid live IN changes use the common late publication gate when PDC or source timeline changes',()=>{
+ const lab=read('src/LiveDryRoutingLab.h').split('NativeBusResult patchNativeInputSource(')[1].split('// Definitions are CONTROL metadata')[0];
+ const owner=main.split('NativeBusResult withNativeTopologyContinuity(')[1].split('void serviceSecondaryContinuity()')[0];
+ assert.ok(lab.indexOf('if(!pins)')<lab.indexOf('if(!outputsDisarmed&&musicPlayer)'));
+ assert.match(lab,/if\(!outputsDisarmed&&musicPlayer\)\{\s*reply.error="NATIVE_SOURCE_LIVE_CONTINUITY_UNAVAILABLE"/);
+ assert.match(lab,/live&&\(published.fault==Fault::continuityUnavailable\|\|\s*published.fault==Fault::outputArmed\)\?\s*"NATIVE_SOURCE_LIVE_CONTINUITY_UNAVAILABLE":"NATIVE_INPUT_PCM_COMMIT_REJECTED"/);
+ assert.match(owner,/reason=="NATIVE_SOURCE_LIVE_CONTINUITY_UNAVAILABLE"/);
+ assert.match(owner,/if\(result.accepted\|\|!lateEdit\|\|!continuityRejected\|\|[\s\S]*?return result;/);
+ assert.match(owner,/result=lateEdit\(gate\)/);
+});
+
+
+test('MON timing uses the existing prepared publication gate without requiring manual STOP',()=>{
+ const lab=read('src/LiveDryRoutingLab.h').split('juce::String setMonitorTimingPolicy(')[1].split('bool nativeBusPatchAwaitingCallback()')[0];
+ const host=read('src/LiveAudioEngine.h').split('juce::String setMonitorTimingPolicy(')[1].split('juce::String setPhysicalExternalOutput(')[0];
+ const route=main.split('if(action=="routingMonitorTiming")')[1].split('if(action=="routingPhysicalBusOutput")')[0];
+ assert.match(lab,/\(!disarmed&&!beforePublish\)/);
+ assert.match(lab,/MonitorTimingEdit::allowed\(disarmed\|\|static_cast<bool>\(beforePublish\),nativeBusOutputObserved\(\),hw.monitorEnabled/);
+ assert.ok(lab.indexOf('uniqueNamedPin')<lab.indexOf('nativePublisher_.commit'));
+ assert.match(lab,/RetirementCommitMode::synchronous,beforePublish,sameEpochExternalCount\(ep\)/);
+ assert.match(host,/editNativeInputTopology\(ep,[\s\S]*?false,beforePublish\);[\s\S]*?lateSecondaryGate\);/);
+ assert.match(route,/withNativeTopologyContinuity\(epoch,revision,false/);
+ assert.doesNotMatch(route,/id.length\(\)<=64&&operatorOutputMuted_/);
+ assert.match(route,/if\(operatorOutputMuted_\)\{autoMainEpoch_=0/);
+ const view=read('web/approved-native-contract.js').split('function monitorTimingView(')[1].split('function nativePflView(')[0];
+ assert.match(view,/editable:raw.physicalBusOutputObserved===true,/);
+ assert.doesNotMatch(view,/operatorOutputMuted/);
 });
