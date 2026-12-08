@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "GuitarFactoryTones.h"
+#include "GuitarGearCatalog.h"
 #include "GuitarOversampling2x.h"
 #include <algorithm>
 #include <array>
@@ -30,6 +31,7 @@ public:
         float driveGain=2.f,driveHighPass=0.993f;
         float ampGain=4.f,ampHighPass=0.997f;
         float ampTonePole=0.5f,ampVolume=0.7f;
+        unsigned model=0;
     };
 
     static constexpr Program startingProgram() noexcept {
@@ -44,7 +46,7 @@ public:
             p.blocks[0].module==Module::gate &&
             p.blocks[1].module==Module::overdrive &&
             p.blocks[2].module==Module::amplifier &&
-            p.blocks[3].module==Module::cabinet;
+            p.blocks[3].module==Module::cabinet && validGear(p);
     }
 
     // CONTROL only: validate complete program, construct FIR/filter constants,
@@ -57,7 +59,7 @@ public:
             if(program.blocks[i].enabled && !supported(program.blocks[i].module))
                 return false;
         std::array<float,cabinetTaps> nextIR{};
-        if(!makeCabinetIR(rate,nextIR))return false;
+        if(!makeCabinetIR(rate,program,nextIR))return false;
         std::array<GuitarOversampling2x,2> nextOversampling{};
         for(auto& o:nextOversampling)
             if(!o.prepare(rate))return false;
@@ -83,14 +85,22 @@ public:
                 c.gateCloseSmooth=static_cast<float>(
                     std::exp(-1./(closeSeconds*rate)));
             } else if(block.module==Module::overdrive){
-                c.driveGain=1.f+18.f*param*param;
+                c.model=gearId(program,GearCategory::drive);
+                constexpr float gains[]={18.f,5.f,25.f,32.f};
+                constexpr double highPass[]={54.,30.,180.,72.};
+                c.driveGain=1.f+gains[c.model]*param*param;
                 c.driveHighPass=static_cast<float>(
-                    std::exp(-2.*pi*54./(rate*2.)));
+                    std::exp(-2.*pi*highPass[c.model]/(rate*2.)));
             } else if(block.module==Module::amplifier) {
-                c.ampGain=1.f+22.f*param*param;
+                c.model=gearId(program,GearCategory::amplifier);
+                constexpr float gains[]={22.f,4.f,16.f,38.f};
+                constexpr double highPass[]={23.,18.,85.,125.};
+                constexpr float baseCutoff[]={3200.f,4100.f,2100.f,2900.f};
+                constexpr float toneSpan[]={4600.f,5300.f,3900.f,4300.f};
+                c.ampGain=1.f+gains[c.model]*param*param;
                 c.ampHighPass=static_cast<float>(
-                    std::exp(-2.*pi*23./(rate*2.)));
-                const float cutoff=3200.f+4600.f*block.values[1];
+                    std::exp(-2.*pi*highPass[c.model]/(rate*2.)));
+                const float cutoff=baseCutoff[c.model]+toneSpan[c.model]*block.values[1];
                 c.ampTonePole=static_cast<float>(
                     std::exp(-2.*pi*cutoff/(rate*2.)));
                 c.ampVolume=0.3f+0.9f*block.values[2];
@@ -175,9 +185,17 @@ private:
     // Bounded 65-tap symmetric, band-limited handcrafted speaker coloration.
     // Latency is exactly the integer group delay (32 samples at all rates).
     // It is NOT an acoustic capture of any named cabinet.
-    static bool makeCabinetIR(double rate,
+    static bool makeCabinetIR(double rate,const Program& program,
                                std::array<float,cabinetTaps>& dst) noexcept {
-        constexpr double low=95.,high=4900.;
+        // Speaker and microphone are independent spectral contours folded
+        // into the same symmetric FIR on CONTROL. The default is unchanged.
+        constexpr double cabLow[]={95.,130.,65.,180.},cabHigh[]={4900.,6100.,4300.,5500.};
+        constexpr double speakerScale[]={1.,.86,1.25,.68},micScale[]={1.,1.12,.72,.83};
+        constexpr double speakerPresence[]={0.,-.08,.18,-.16},micPresence[]={0.,.22,-.22,-.12};
+        const unsigned cab=gearId(program,GearCategory::cabinet),speaker=gearId(program,GearCategory::speaker),
+            mic=gearId(program,GearCategory::microphone);
+        const double low=cabLow[cab],high=std::min(rate*.40,cabHigh[cab]*speakerScale[speaker]*micScale[mic]);
+        const double presence=speakerPresence[speaker]+micPresence[mic];
         constexpr double test=1000.;
         const int center=cabinetLatencySamples;
         for(int i=0;i<cabinetTaps;++i){
@@ -187,7 +205,10 @@ private:
                  std::sin(2.*pi*low*n/rate))/(pi*n);
             const double window=0.5-0.5*std::cos(
                 2.*pi*static_cast<double>(i)/(cabinetTaps-1));
-            dst[static_cast<std::size_t>(i)]=static_cast<float>(ideal*window);
+            const double upper=high*.88,lower=std::max(low,high*.42);
+            const double band=n==0?2.*(upper-lower)/rate:
+                (std::sin(2.*pi*upper*n/rate)-std::sin(2.*pi*lower*n/rate))/(pi*n);
+            dst[static_cast<std::size_t>(i)]=static_cast<float>((presence==0.?ideal:ideal+presence*band)*window);
         }
         // Enforce BIT-IDENTICAL mirror coefficients before pairing reads.
         // Independently evaluated cosine windows can differ by a final ULP.
@@ -258,15 +279,26 @@ private:
             const float hp=sample-h.driveIn+c.driveHighPass*h.driveOut;
             h.driveIn=sample;h.driveOut=hp;
             const float driven=c.driveGain*hp;
-            sample=1.65f*(saturate(driven+0.08f)-saturate(0.08f));
+            switch(c.model){
+                case 1:sample=1.2f*saturate(driven*.55f);break;
+                case 2:sample=1.5f*saturate(2.f*saturate(driven));break;
+                case 3:sample=1.5f*(saturate(driven+.28f)-saturate(.28f));break;
+                default:sample=1.65f*(saturate(driven+0.08f)-saturate(0.08f));break;
+            }
         }
         if(program_.blocks[2].enabled){
             auto& h=lane.modules[2];
             const auto& c=coeff_[2];
             const float hp=sample-h.ampIn+c.ampHighPass*h.ampOut;
             h.ampIn=sample;h.ampOut=hp;
-            const float shaped=2.2f*(
-                saturate(c.ampGain*hp+0.08f)-saturate(0.08f));
+            const float driven=c.ampGain*hp;
+            float shaped=0.f;
+            switch(c.model){
+                case 1:shaped=1.35f*saturate(driven*.8f);break;
+                case 2:shaped=2.f*(saturate(driven+.17f)-saturate(.17f));break;
+                case 3:shaped=2.f*saturate(2.1f*saturate(driven));break;
+                default:shaped=2.2f*(saturate(driven+0.08f)-saturate(0.08f));break;
+            }
             h.ampTone=c.ampTonePole*h.ampTone+
                        (1.f-c.ampTonePole)*shaped;
             sample=h.ampTone*c.ampVolume;

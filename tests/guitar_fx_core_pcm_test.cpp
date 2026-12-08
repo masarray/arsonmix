@@ -259,6 +259,25 @@ int main() {
     std::cout<<"GFX 2X ALIAS PASS 9k -> 21k: "
              <<aliasedThirdDb<<" dBc (legacy native-rate: -16.6682 dBc)\n";
 
+    // Every selectable model independently alters real PCM. Test the exact
+    // same input and all other settings unchanged; no cosmetic model IDs.
+    for(unsigned c=0;c<gearCategories;++c){
+        auto base=factoryTone(2);base.blocks[0].enabled=false;
+        const auto category=static_cast<GearCategory>(c);
+        for(double rate:{44100.,48000.,96000.}){
+            std::array<std::array<float,1024>,gearModels> outputs{};
+            for(unsigned id=0;id<gearModels;++id){
+                Program model;assert(selectGear(base,category,id,model));
+                GuitarRigCore voice;assert(voice.prepare(rate,model));
+                for(std::size_t i=0;i<1024;++i)outputs[id][i]=.12f*std::sin(2.*3.141592653589793*330.*i/rate)+.06f*std::sin(2.*3.141592653589793*3300.*i/rate);
+                auto right=outputs[id];voice.processStereo(outputs[id].data(),right.data(),right.size());
+                for(std::size_t i=0;i<right.size();++i)assert(std::isfinite(right[i])&&right[i]==outputs[id][i]);
+                for(unsigned prior=0;prior<id;++prior){double diff=0.;for(std::size_t i=128;i<1024;++i)diff+=std::abs(outputs[id][i]-outputs[prior][i]);assert(diff>.01);}
+            }
+        }
+    }
+    std::cout<<"GFX MODEL CATALOG PASS 5 categories x 4 independently audible models x 3 sample rates\n";
+
     // Non-gating CI CPU characterization at 128-frame blocks. These
     // measurements MUST NOT be used as ASIO hardware CPU or latency claims.
     double checkSum=0.;

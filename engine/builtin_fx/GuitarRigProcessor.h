@@ -24,7 +24,7 @@ public:
     static constexpr std::uint32_t stateMagic=0x47525831; // GRX1
     static constexpr int stateHeaderBytes=12;
     static constexpr int stateBlockBytes=44;
-    static constexpr int sessionStateVersion=2; // v1 single-tone restore retained
+    static constexpr int sessionStateVersion=3; // v1/v2 legacy model slots migrate to original
     static constexpr std::uint8_t useCurrentBank=255;
     static constexpr int crossfadeFrames=128;
     using AuditionEdit=armix::guitarfx::AuditionEdit;
@@ -332,7 +332,7 @@ public:
 
     void getStateInformation(juce::MemoryBlock& destination) override {
         serviceCompletions(); // CONTROL only; host holds FX snapshot gate.
-        // GRX1 v2: magic, storage version, active bank, then two bounded
+        // GRX1 v3: magic, storage version, active bank, then two bounded
         // program blocks. Stable field-by-field schema, not struct memcpy.
         // Legacy v1 single-tone snapshots are accepted below.
         juce::MemoryOutputStream writer(destination,false);
@@ -359,9 +359,9 @@ public:
         if(static_cast<std::uint32_t>(reader.readInt())!=stateMagic)
             return false;
         const int storageVersion=reader.readInt();
-        if(storageVersion!=1 && storageVersion!=sessionStateVersion)return false;
+        if(storageVersion!=1 && storageVersion!=2 && storageVersion!=sessionStateVersion)return false;
         int selected=0;
-        if(storageVersion==sessionStateVersion) {
+        if(storageVersion>=2) {
             selected=reader.readInt();
             if(selected<0||selected>1)return false;
         }
@@ -382,13 +382,15 @@ public:
                 const int rawId=reader.readInt();
                 const int rawType=reader.readInt();
                 const int rawEnabled=reader.readInt();
-                if(rawId<=0||rawEnabled<0||rawEnabled>1)return false;
+                if(rawId<=0||rawType<int(armix::guitarfx::Module::gate)||rawType>int(armix::guitarfx::Module::reverb)||rawEnabled<0||rawEnabled>1)return false;
                 block.id=static_cast<std::uint32_t>(rawId);
                 block.module=static_cast<armix::guitarfx::Module>(rawType);
                 block.enabled=rawEnabled!=0;
                 for(auto& value:block.values)value=reader.readFloat();
             }
             byteCount+=count*stateBlockBytes;
+            if(armix::guitarfx::validate(candidate)!=armix::guitarfx::ProgramError::none)return false;
+            if(storageVersion<3)armix::guitarfx::migrateLegacyGear(candidate);
             if(!armix::guitarfx::GuitarRigCore::supportsProgram(candidate))
                 return false;
         }

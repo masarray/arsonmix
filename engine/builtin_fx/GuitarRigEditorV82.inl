@@ -84,7 +84,7 @@
                 tile(0,pedal(0,true));tile(1,pedal(1,true));tile(2,{685,203,900,197},true);tile(3,{920,409,254.6f,108.97f});
                 label("RIG OVERVIEW",{64,186,435,20},12,gold,left);image(g,precision_.ampWordmark,{1079,247,112,26});image(g,precision_.ampCaption,{1037,289,196,10.5f});
                 for(unsigned i=0;i<3;++i)label(controlNames_[2][i],{804.f+284.f*i,319,80,16},11,ink);
-                label("CABINET FIR",{1210,440,330,22},14,ink,left);label("65 taps · Original cabinet model",{1210,466,340,20},12,muted,left);
+                label("CABINET FIR",{1210,440,330,22},14,ink,left);label(juce::String(armix::guitarfx::gearName(draft_,armix::guitarfx::GearCategory::cabinet))+" / 65 taps",{1210,466,340,20},12,muted,left);
                 label("EDIT ANY DEVICE IN THE SIGNAL PATH",{64,502,540,19},12,muted,left);
             }else if(tab_==1){
                 image(g,forge_.patch,{513,333,249,139});paintForgeGear(g,0,pedal(0,false),true);paintForgeGear(g,1,pedal(1,false),true);
@@ -95,12 +95,13 @@
                 constexpr const char* labels[]={"Threshold","Hold","Release"};
                 for(unsigned i=0;i<3;++i){label(labels[i],{1090,256.f+30.f*i,210,21},14,muted,left);label(values[i],{1350,256.f+30.f*i,220,21},14,gold,right);}
                 g.setColour(juce::Colour(0xff444948));g.fillRect(1090.f,350.f,480.f,1.f);
-                label("COPPER DRIVE",{1090,371,480,25},18,ink,left);label("Drive amount",{1090,409,210,21},14,muted,left);
+                label(armix::guitarfx::gearName(draft_,armix::guitarfx::GearCategory::drive),{1090,371,480,25},18,ink,left);label("Drive amount",{1090,409,210,21},14,muted,left);
                 label(juce::String(draft_.blocks[1].values[0]*100.f,0)+"%",{1350,409,220,21},14,gold,right);
                 label("Click the footswitch to bypass a pedal.",{1090,459,480,32},13,muted,left);
             }else if(tab_==2){
                 image(g,precision_.amp,{38,181,1596,350});
                 image(g,precision_.ampWordmark,{719.5276f,238.8691f,235.2568f,54.8066f});image(g,precision_.ampCaption,{693.812f,309.9922f,285.4016f,15.25f});
+                label(armix::guitarfx::gearName(draft_,armix::guitarfx::GearCategory::amplifier),{64,204,360,24},14,gold,left);
                 label("INPUT",{138,386,130,26},16,ink);image(g,precision_.jack,{176,423,55,55});
                 for(unsigned i=0;i<3;++i){label(controlNames_[2][i],{393.f+275.f*i,386,148,26},18,ink);label(juce::String(draft_.blocks[2].values[i]*100.f,0)+"%",{513.f+275.f*i,446,60,20},12,gold,left);}
                 const bool enabled=accepted_.blocks[2].enabled;
@@ -108,11 +109,12 @@
                 analogPeak(g,precision_.meter,{1300,399,278,104},needle_);
             }else{
                 tile(3,{120,201,680,291.04f});
-                label("FORGE DUAL CABINET",{878,223,680,42},30,ink,left);label("Original cabinet filter",{880,273,650,24},16,muted,left);
-                label("MODEL",{880,329,140,20},12,muted,left);label("Original 65-tap FIR",{1050,329,460,22},17,gold,left);
+                label(armix::guitarfx::gearName(draft_,armix::guitarfx::GearCategory::cabinet),{878,223,680,42},30,ink,left);label("Original algorithmic cabinet filter",{880,273,650,24},16,muted,left);
+                label("SPEAKER",{880,329,140,20},12,muted,left);label(armix::guitarfx::gearName(draft_,armix::guitarfx::GearCategory::speaker),{1050,329,460,22},17,gold,left);
+                label("MICROPHONE",{880,350,140,20},12,muted,left);label(armix::guitarfx::gearName(draft_,armix::guitarfx::GearCategory::microphone),{1050,350,460,22},17,gold,left);
                 label("STATUS",{880,368,140,20},12,muted,left);label(accepted_.blocks[3].enabled?"Enabled":"Bypassed",{1050,368,460,22},17,gold,left);
                 label("Cabinet bypass is available in the signal chain.",{880,429,650,26},14,muted,left);
-                label("Speaker, microphone and IR selection are not installed yet.",{880,464,650,26},13,muted,left);
+                label("LIBRARY / MODEL CATALOG: algorithmic voicings, not sampled IRs.",{880,464,650,26},13,muted,left);
             }
         }
         if(g.clipRegionIntersects(juce::Rectangle<int>{34,547,1604,171})){
@@ -129,7 +131,7 @@
             const bool wet=hostOverlay_==HostOverlay::none;g.setColour(wet?juce::Colour(0xffb58b52):juce::Colour(0xff626b6c));g.fillRect(100.f,625.f,1472.f,2.f);
             forge65::signalEndpoint(g,{100,625,70,2},linkIn_,true);forge65::signalEndpoint(g,{1502,625,70,2},linkOut_,false);
             label("IN",{50,608,55,32},15,ink);label("OUT",{1570,608,50,32},15,ink);
-            constexpr const char* labels[]={"SILENT GATE","COPPER DRIVE","FORGE AMP","FORGE CAB"};constexpr float center[]={269,638,1020,1373};
+            const char* labels[]={"SILENT GATE",armix::guitarfx::gearName(draft_,armix::guitarfx::GearCategory::drive),armix::guitarfx::gearName(draft_,armix::guitarfx::GearCategory::amplifier),armix::guitarfx::gearName(draft_,armix::guitarfx::GearCategory::cabinet)};constexpr float center[]={269,638,1020,1373};
             for(unsigned i=0;i<4;++i){
                 tile(i,chainArt(i));const bool selected=tab_!=0&&focus_==i;const bool enabled=accepted_.blocks[i].enabled;
                 label(labels[i],{center[i]-140,679,280,20},14,selected?gold:ink);

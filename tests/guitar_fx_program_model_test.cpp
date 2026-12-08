@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "../engine/builtin_fx/guitar/GuitarFactoryTones.h"
+#include "../engine/builtin_fx/guitar/GuitarGearCatalog.h"
 #include "../engine/builtin_fx/guitar/GuitarAuditionTransaction.h"
 #include "../engine/builtin_fx/GuitarRigOpticalMeterPolicy.h"
 #include <cassert>
@@ -21,6 +22,14 @@ static_assert(sameTone(factoryTone(2),factoryTone(2)));
 static_assert(!sameTone(factoryTone(1),factoryTone(3)));
 
 int main() {
+    {
+        auto base=factoryTone(0);Program next;
+        for(unsigned c=0;c<gearCategories;++c){const auto category=static_cast<GearCategory>(c);
+            for(unsigned i=0;i<gearModels;++i){assert(selectGear(base,category,i,next));assert(gearId(next,category)==i);assert(validGear(next));assert((i==0)==sameTone(base,next));migrateLegacyGear(next);assert(sameTone(base,next));}
+            assert(!selectGear(base,category,gearModels,next));
+        }
+        next=base;next.blocks[2].values[7]=.1f;assert(!validGear(next));
+    }
     {
         using E=AuditionEdit;
         AuditionTransaction t;

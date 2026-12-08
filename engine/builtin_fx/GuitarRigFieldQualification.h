@@ -104,6 +104,14 @@ struct Forge65RuntimeProbe {
   click(ui.auditionButtons_[0]);click(ui.library_[3]);settle();click(ui.auditionButtons_[0]);settle();
   require(!p.auditionActive()&&p.auditionCanUndo()&&armix::guitarfx::sameTone(candidate,p.acceptedBankProgram(0)),"Keep commits acknowledged candidate");
   click(ui.auditionButtons_[1]);settle();require(!p.auditionCanUndo()&&armix::guitarfx::sameTone(bankA,p.acceptedProgram())&&armix::guitarfx::sameTone(savedB,p.acceptedBankProgram(1)),"Undo and untouched other bank");
+  // Real catalog row clicks, audition rollback and GRX1 v3 round-trip.
+  using armix::guitarfx::GearCategory;
+  click(ui.auditionButtons_[0]);click(ui.navButtons_[3]);click(ui.libraryMenu_.rows_[4]);click(ui.libraryMenu_.rows_[1]);save("12-model-catalog.png");click(ui.libraryMenu_.rows_[2]);settle();
+  require(armix::guitarfx::gearId(p.acceptedProgram(),GearCategory::amplifier)==1&&armix::guitarfx::sameTone(bankA,p.acceptedBankProgram(0)),"catalog preview uses PCM not artwork");
+  click(ui.auditionButtons_[0]);settle();juce::MemoryBlock modelState;p.getStateInformation(modelState);
+  GuitarRigProcessor restored;require(restored.restoreUnpublishedState(modelState.getData(),int(modelState.getSize())),"v3 model restore");
+  require(armix::guitarfx::gearId(restored.acceptedProgram(),GearCategory::amplifier)==1,"model ID survives restore");
+  click(ui.auditionButtons_[1]);settle();require(armix::guitarfx::sameTone(p.acceptedProgram(),bankA),"model Undo");
   require(ui.close_.getWidth()==44&&ui.close_.getHeight()==44,"V8.2 close hit geometry with canonical glyph");
   for(float x:{20.f,560.f,980.f,1140.f,1260.f,1500.f,1660.f})require(ui.headerDragArea({x,45.f}),"full header drag area");
   require(!ui.headerDragArea({1500,109}),"navigation is not titlebar");
