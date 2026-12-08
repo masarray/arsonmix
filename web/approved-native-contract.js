@@ -308,8 +308,7 @@
     return {policy:p.policy,mainSamples:p.mainSamples,monitorSamples:p.monitorSamples,
       potentialSaving:p.potentialSaving,main:[...main],monitor:[...monitor],
       observed:raw.physicalBusOutputObserved===true,
-      editable:raw.physicalBusOutputObserved===true&&raw.operatorOutputMuted===true&&
-        raw.physicalBusSecondaryArmed===false&&d.outputArmed===false,
+      editable:raw.physicalBusOutputObserved===true,
       epoch:d.epoch,revision:snapshot.graph.revision,rosterRevision:snapshot.graph.rosterRevision};
   }
   // Transient PFL is a callback receipt, not a persisted WIRE or GUI solo.
