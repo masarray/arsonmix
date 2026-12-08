@@ -674,6 +674,19 @@ static void probeNativeWireSnap(const juce::var& snapshot,const char* output){
         const auto mods=down?juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier):juce::ModifierKeys{};
         return juce::MouseEvent(mouse,p,mods,0,0,0,0,0,from,from,time,start,time,1,moved);
     };
+    const auto pin=start.roundToInt();
+    const auto idle=from->createComponentSnapshot(from->getLocalBounds(),true);
+    const auto sourceAt=layer->getLocalPoint(from,start).roundToInt();
+    check(!layer->hitTest(sourceAt.x,sourceAt.y),"wire overlay lets the OUT node receive pointer events");
+    from->mouseMove(event(start,false,false));
+    const auto lit=from->createComponentSnapshot(from->getLocalBounds(),true);
+    check(lit.getPixelAt(pin.x,pin.y)!=idle.getPixelAt(pin.x,pin.y)&&
+          lit.getPixelAt(pin.x,pin.y+8)!=idle.getPixelAt(pin.x,pin.y+8)&&sent.empty(),
+          "OUT hover lights the pin and adds soft glow without a route request");
+    from->mouseExit(event(start,false,false));
+    const auto unlit=from->createComponentSnapshot(from->getLocalBounds(),true);
+    check(unlit.getPixelAt(pin.x,pin.y)==idle.getPixelAt(pin.x,pin.y)&&
+          unlit.getPixelAt(pin.x,pin.y+8)==idle.getPixelAt(pin.x,pin.y+8),"OUT glow clears on exit");
     from->mouseDown(event(start,true,false));
     from->mouseDrag(event(start.translated(3,0),true,true));
     check(!layer->draftVisible()&&sent.empty(),"WIRE below 5px does not arm");
@@ -714,6 +727,61 @@ static void probeNativeWireSnap(const juce::var& snapshot,const char* output){
     const auto q=sent.front().getProperty("payload",{}).getProperty("changes",{})[0];
     check(q.getProperty("op",{})==juce::var("CONNECT")&&q.getProperty("to",{})==juce::var("12"),
           "wire patch retains exact destination identity");
+    const auto ackAndProject=[&](const juce::String& revision,juce::var edges){
+        juce::var ack(new juce::DynamicObject());
+        auto* fields=ack.getDynamicObject();
+        fields->setProperty("requestId",sent.back().getProperty("requestId",{}));
+        fields->setProperty("status","ACCEPTED");
+        fields->setProperty("deviceEpoch","91");
+        fields->setProperty("graphRevision",revision);
+        fields->setProperty("rosterRevision","9");
+        check(wireBank.acceptAck(ack),"canonical wire edit ACK matched");
+        graph->setProperty("revision",revision);
+        graph->setProperty("edges",edges);
+        wireBank.acceptSnapshot(view);
+    };
+    ackAndProject("26",snapshot.getProperty("graph",{}).getProperty("edges",{}));
+    const auto unplugStart=layer->getLocalPoint(to,to->jack(false));
+    const auto unplugEnd=unplugStart.translated(0.f,60.f);
+    const auto unplugEvent=[&](juce::Point<float> pos,bool down,bool moved){
+        const auto mods=down?juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier):juce::ModifierKeys{};
+        return juce::MouseEvent(mouse,pos,mods,0,0,0,0,0,layer,layer,time,unplugStart,time,1,moved);
+    };
+    layer->mouseDown(unplugEvent(unplugStart,true,false));
+    layer->mouseDrag(unplugEvent(unplugEnd,true,true));
+    layer->mouseUp(unplugEvent(unplugEnd,false,true));
+    check(sent.size()==2&&sent.back().getProperty("payload",{}).getProperty("changes",{})[0]
+          .getProperty("op",{})==juce::var("REMOVE"),"unplug sends one remove through the real layer");
+    ackAndProject("27",juce::var(juce::Array<juce::var>{}));
+    const auto reverseStart=to->jack(true),reverseEnd=to->getLocalPoint(from,from->jack(false));
+    const auto reverseEvent=[&](juce::Point<float> pos,bool down,bool moved){
+        const auto mods=down?juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier):juce::ModifierKeys{};
+        return juce::MouseEvent(mouse,pos,mods,0,0,0,0,0,to,to,time,reverseStart,time,1,moved);
+    };
+    const auto reverseOut=layer->getLocalPoint(to,reverseStart).roundToInt();
+    check(!layer->hitTest(reverseOut.x,reverseOut.y),"retracting cable does not capture the other OUT");
+    to->mouseDown(reverseEvent(reverseStart,true,false));
+    to->mouseDrag(reverseEvent(reverseEnd,true,true));
+    check(layer->draftDocked(),"reverse path snaps to CH 1 after accepted remove");
+    to->mouseUp(reverseEvent(reverseEnd,false,true));
+    check(sent.size()==3&&sent.back().getProperty("baseGraphRevision",{})==juce::var("27")&&
+          sent.back().getProperty("targetChannelId",{})==juce::var("12")&&
+          sent.back().getProperty("payload",{}).getProperty("changes",{})[0].getProperty("to",{})==juce::var("9007199254740993"),
+          "the reverse patch uses the exact updated graph and channel identities");
+    // A real engine rejection is distinct from a missing UI gesture.
+    const auto beforeFeedback=wireBank.createComponentSnapshot(wireBank.getLocalBounds().removeFromBottom(20),true);
+    juce::var rejection(new juce::DynamicObject());
+    rejection.getDynamicObject()->setProperty("requestId",sent.back().getProperty("requestId",{}));
+    rejection.getDynamicObject()->setProperty("status","REJECTED");
+    rejection.getDynamicObject()->setProperty("errorCode","NATIVE_WIRE_FEEDBACK_CYCLE");
+    check(wireBank.acceptAck(rejection)&&layer->visibleCount()==0&&sent.size()==3,
+          "feedback rejection does not paint an unaccepted cable, retry, or patch another route");
+    const auto afterFeedback=wireBank.createComponentSnapshot(wireBank.getLocalBounds().removeFromBottom(20),true);
+    bool footerChanged=false;
+    for(int y=1;y<19;++y)for(int x=20;x<300;++x)
+        footerChanged=footerChanged||beforeFeedback.getPixelAt(x,y)!=afterFeedback.getPixelAt(x,y);
+    check(footerChanged,"feedback rejection promptly changes the nonmodal status footer");
+    std::cout<<"PASS: OUT hover, reverse WIRE after unplug and nonmodal feedback receipt\n";
     window.removeFromDesktop();
 }
 
