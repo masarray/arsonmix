@@ -308,14 +308,48 @@ private:
 // shared across dock/float. No blur, image allocation or SVG parse in paint.
 // Glyph source: Lucide 0.468.0 (arrow-left, arrow-right, rotate-cw, house,
 // minus, plus, ellipsis). See the retained ISC notice below.
+// Mouse activation and keyboard navigation are separate feedback channels.
+// Preserve the Button's focus, accessibility and click implementation.
+class BrowserGlassButton final:public juce::TextButton{
+public:
+    using juce::TextButton::TextButton;
+    bool showKeyboardFocus()const noexcept{return keyboardFocus_&&hasKeyboardFocus(false);}
+    void focusGained(FocusChangeType cause)override{
+        keyboardFocus_=cause!=focusChangedByMouseClick;
+        juce::Button::focusGained(cause);
+    }
+    void focusLost(FocusChangeType cause)override{
+        keyboardFocus_=false;
+        juce::Button::focusLost(cause);
+    }
+    void mouseDown(const juce::MouseEvent& e)override{
+        if(keyboardFocus_){keyboardFocus_=false;repaint();}
+        juce::Button::mouseDown(e);
+    }
+    bool keyPressed(const juce::KeyPress& key)override{
+        if(hasKeyboardFocus(false)&&!keyboardFocus_){keyboardFocus_=true;repaint();}
+        return juce::Button::keyPressed(key);
+    }
+private:
+    bool keyboardFocus_=false;
+};
+
 class BrowserChromeLook final:public NativePanelLook{
-    struct Palette{juce::uint32 top,mid,bottom,rim,ink;};
-    static constexpr Palette palette(bool enabled,bool selected,bool hover,bool down)noexcept{
-        if(!enabled)return {0xff555b60,0xff363b40,0xff303437,0xff777f85,0xff8a9297};
-        if(down)return {0xff444c53,0xff333c43,0xff56636b,0xffaebbc5,0xffe9f9ff};
-        if(selected)return {0xff7c9da7,0xff405d66,0xff30474f,0xffc3f5ff,0xfff0fcff};
-        if(hover)return {0xff88949d,0xff525d65,0xff404a50,0xffedf7fc,0xffffffff};
-        return {0xff69747d,0xff41494f,0xff343a40,0xffd8e0e5,0xffeef5f7};
+    struct Palette{juce::uint32 top,mid,lower,bottom,rim,ink;};
+    static constexpr Palette palette(bool enabled,bool selected,bool hover,bool down,bool focus)noexcept{
+        if(!enabled)return {0xff555b60,0xff363b40,0xff363b40,0xff303437,0xff777f85,0xff8a9297};
+        // Focus is a broad silver optical surface, not a coloured contour.
+        // Keep selected+focus recognisably warm; dark ink preserves legibility.
+        if(focus&&selected)return {0xfff5f2e8,0xffe4dfd2,0xffe4d4af,0xffbbae93,0xfff4f5f3,0xff18232b};
+        if(focus)return {0xfff1f5f7,0xffd8dfe3,0xffc6d0d6,0xffa8b5be,0xfff4f5f3,0xff18232b};
+        if(down)return {0xff444c53,0xff333c43,0xff333c43,0xff56636b,0xffaebbc5,0xffe9f9ff};
+        if(selected)return {0xffa7a49a,0xff69665e,0xff9b8e74,0xff746957,0xffece6d8,0xfffff9eb};
+        if(hover)return {0xff88949d,0xff525d65,0xff525d65,0xff404a50,0xffedf7fc,0xffffffff};
+        return {0xff69747d,0xff41494f,0xff41494f,0xff343a40,0xffd8e0e5,0xffeef5f7};
+    }
+    static bool opticalFocus(const juce::Button& b)noexcept{
+        const auto* glass=dynamic_cast<const BrowserGlassButton*>(&b);
+        return glass&&b.isEnabled()&&glass->showKeyboardFocus();
     }
     static int iconRole(const juce::Button& b){return int(b.getProperties().getWithDefault("armixBrowserIcon",0));}
     static juce::Rectangle<float> face(const juce::Button& b)noexcept{
@@ -345,24 +379,31 @@ class BrowserChromeLook final:public NativePanelLook{
         R"SVG(<path d="M5 12h14"/>)SVG",
         R"SVG(<path d="M5 12h14"/><path d="M12 5v14"/>)SVG",
         R"SVG(<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>)SVG"};
-    std::array<std::unique_ptr<juce::Drawable>,7> artwork_{};
+    std::array<std::unique_ptr<juce::Drawable>,7> artwork_{},focusedArtwork_{};
 public:
     BrowserChromeLook(){
         for(std::size_t i=0;i<glyphs.size();++i){
             const auto svg=juce::String(R"SVG(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#eef5f7" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">)SVG")
                 +glyphs[i]+"</svg>";
             if(auto xml=juce::parseXML(svg))artwork_[i]=juce::Drawable::createFromSVG(*xml);
+            if(auto xml=juce::parseXML(svg.replace("#eef5f7","#18232b")))
+                focusedArtwork_[i]=juce::Drawable::createFromSVG(*xml);
         }
     }
     void drawButtonBackground(juce::Graphics& g,juce::Button& b,const juce::Colour&,bool hover,bool down)override{
         const auto a=face(b);if(a.getWidth()<5.f||a.getHeight()<5.f)return;
-        const auto p=palette(b.isEnabled(),b.getToggleState(),hover,down);
+        const bool focus=opticalFocus(b);
+        const auto p=palette(b.isEnabled(),b.getToggleState(),hover,down,focus);
         const auto radius=a.getHeight()*.5f;
         g.setColour(juce::Colour(0x59080b0e));g.fillRoundedRectangle(a.translated(0.f,1.5f),radius);
         const auto q=a.reduced(.4f).translated(0.f,down?.8f:0.f);
         const auto c=juce::Colour(p.mid);
         juce::ColourGradient body(juce::Colour(p.top),0,q.getY(),juce::Colour(p.bottom),0,q.getBottom(),false);
-        body.addColour(.22,c);body.addColour(.67,c);
+        body.addColour(.22,c);
+        if(b.isEnabled()&&b.getToggleState()&&(!down||focus)){
+            body.addColour(.55,focus?juce::Colour(0xffd4cbb9):c);
+            body.addColour(.83,juce::Colour(p.lower));
+        }else body.addColour(.67,juce::Colour(p.lower));
         g.setGradientFill(body);g.fillRoundedRectangle(q,radius-.4f);
         juce::ColourGradient rim(juce::Colour(p.rim).withAlpha(.84f),0,q.getY(),
                                  juce::Colour(p.rim).withAlpha(.78f),0,q.getBottom(),false);
@@ -374,18 +415,16 @@ public:
         g.setGradientFill(juce::ColourGradient(juce::Colour(0x40ffffff),0,sheen.getY(),
             juce::Colours::transparentWhite,0,sheen.getBottom(),false));
         g.fillRoundedRectangle(sheen,a.getHeight()*.23f);
-        if(b.isEnabled()&&b.hasKeyboardFocus(false))paintFocusGlow(g,q);
-        if(b.isEnabled()&&b.getToggleState()){
-            g.setColour(juce::Colour(0xff63d8f3));
-            g.fillRoundedRectangle(a.withTrimmedLeft(2.f).withTrimmedRight(2.f)
-                .withY(float(b.getHeight())-2.f).withHeight(1.3f),.65f);
-        }
+        // All state illumination is inside the existing optical face.
+        // No focus ring, underlining, additional stroke or locator layer.
     }
     void drawButtonText(juce::Graphics& g,juce::TextButton& b,bool hover,bool down)override{
-        const auto p=palette(b.isEnabled(),b.getToggleState(),hover,down);
+        const bool focus=opticalFocus(b);
+        const auto p=palette(b.isEnabled(),b.getToggleState(),hover,down,focus);
         const int role=iconRole(b);
         if(role>0&&role<=int(artwork_.size())){
-            if(auto* icon=artwork_[std::size_t(role-1)].get()){
+            const auto& icons=focus?focusedArtwork_:artwork_;
+            if(auto* icon=icons[std::size_t(role-1)].get()){
                 const auto c=b.getLocalBounds().toFloat().getCentre();
                 icon->draw(g,b.isEnabled()?1.f:.57f,
                     juce::AffineTransform::scale(16.f/24.f).translated(c.x-8.f,c.y-8.25f+(down?.8f:0.f)));
@@ -514,7 +553,7 @@ private:
         }
     }
     BrowserChromeLook look;
-    juce::TextButton back{"Back"},forward{"Forward"},reload{"Reload"},home{"Home"},
+    BrowserGlassButton back{"Back"},forward{"Forward"},reload{"Reload"},home{"Home"},
         more{"Menu"},dockL{"Dock L"},dockR{"Dock R"},floatButton{"Float"},
         zoomMinus{"-"},zoomReset{"100%"},zoomPlus{"+"};
     int lastZoom_=-1;
