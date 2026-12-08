@@ -436,6 +436,23 @@
       rate:active.open&&validRate(active.rate)?active.rate:0,
       buffer:active.open&&validBuffer(active.buffer)?active.buffer:0};
   }
+  // A passive inventory observation must not erase an unsubmitted device
+  // choice. Preserve endpoint intent only while the fresh catalog supports
+  // it; never carry pin numbers into a different device generation.
+  function setupRecoveryInventoryDraft(previous,draft,next) {
+    const baseline=setupDraft(previous),fresh=setupDraft(next);
+    if(!baseline||!fresh||!draft)return fresh;
+    const sameEndpoint=(a,b)=>a.backend===b.backend&&a.capture===b.capture&&a.playback===b.playback;
+    if(sameEndpoint(draft,baseline))return fresh;
+    const type=next.types.find(t=>t.name===draft.backend);
+    if(!type||!type.outputs?.includes(draft.playback)||
+       !(type.separate===true&&draft.capture===""||type.inputs?.includes(draft.capture))||
+       (type.separate!==true&&draft.capture!==draft.playback))return fresh;
+    if(sameEndpoint(draft,fresh))return fresh;
+    // A different endpoint must negotiate its own pins/rate/buffer.
+    return {backend:draft.backend,capture:draft.capture,playback:draft.playback,
+      inputPins:null,outputPins:null,rate:0,buffer:0};
+  }
   const validRate=v=>Number.isFinite(v)&&v>=8000&&v<=384000;
   const validBuffer=v=>Number.isSafeInteger(v)&&v>=16&&v<=8192;
   function formatOptions(reported,current,valid) {
@@ -908,7 +925,7 @@
     return result.filter(p=>ids.get(p.id)===1&&labels.get(p.label)===1);
   }
   return Object.freeze({activeInputPins,inputChoices,inputLabel,inputLabelResolver,fieldAttentionController,outputFieldAttention,outputChoices,patchMatrix,matrixCrosspointChoice,physicalInputChoice,namedPatchChoices,busOutputChoices,
-    externalPresentation,startupAudioSetupDecision,setupDraft,setupPresentation,setupLatencyReadback,setupEditDraft,setupRoutingReady,setupPinsApplied,setupMatrixDeviceMatches,
+    externalPresentation,startupAudioSetupDecision,setupDraft,setupRecoveryInventoryDraft,setupPresentation,setupLatencyReadback,setupEditDraft,setupRoutingReady,setupPinsApplied,setupMatrixDeviceMatches,
     pinInventory,setupSelectAllPins,setupBufferPeriod,setupHealthReadback,captureRecoveryDraft,signalPathHint,
     setupInitial,setupBegin,setupProgress,setupAck,setupReadback,
     setupTimeout,setupClearResult,nativeLifecycleLease,nativeLifecycleDecision,
