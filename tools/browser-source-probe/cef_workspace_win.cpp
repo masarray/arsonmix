@@ -21,7 +21,7 @@ using Pcm=armix::browser::BrowserPcmMailbox;
 bool webUrl(const std::string& url){return url.rfind("https://",0)==0||url.rfind("http://",0)==0;}
 class WorkspaceClient;
 class Tick final:public CefTask {
-public: explicit Tick(CefRefPtr<WorkspaceClient> c):client_(c){}
+public: explicit Tick(CefRefPtr<WorkspaceClient> c);
     void Execute()override;
 private: CefRefPtr<WorkspaceClient> client_;IMPLEMENT_REFCOUNTING(Tick);
 };
@@ -134,6 +134,7 @@ private:
     std::vector<std::uint32_t> view_,popup_;std::string url_;
     IMPLEMENT_REFCOUNTING(WorkspaceClient);
 };
+Tick::Tick(CefRefPtr<WorkspaceClient> c):client_(c){}
 void Tick::Execute(){client_->tick();}
 class WorkspaceApp final:public CefApp,public CefBrowserProcessHandler{
 public:

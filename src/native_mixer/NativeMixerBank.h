@@ -918,6 +918,7 @@ public:
         midiRibbon.setTitle("Open MIDI Manager");
         midiRibbon.onClick=[this]{if(onMidiTool)onMidiTool();};
         padRibbon.onClick=[this]{if(onSoundPadTool)onSoundPadTool();};
+        browserRibbon.onClick=[this]{if(onBrowserTool)onBrowserTool();};
         layer.onSelect=[this](std::uint64_t id){selectAcceptedWire(id);};
         layer.onMenu=[this](auto edge){showEdgeMenu(edge);};
         layer.onBeginUnplug=[this](auto edge){
@@ -1283,7 +1284,17 @@ public:
     static constexpr int statusHeight=20;
     std::function<void()> onStatusChanged,onOpenAudioIo,onOpenSecondaryOutputs;
     void useExternalFooter(){externalFooter=true;}
-    std::function<void()> onMidiTool,onSoundPadTool;
+    std::function<void()> onMidiTool,onSoundPadTool,onBrowserTool;
+    void setBrowserRibbonActive(bool visible){browserRibbon.setToggleState(visible,juce::dontSendNotification);}
+    void setExternalMixerRibbon(juce::Component* host,int width){
+        width=host?std::max(0,width):0;
+        if(externalRibbon==host&&externalRibbonWidth==width)return;
+        const bool changed=externalRibbon!=host;externalRibbon=host;externalRibbonWidth=width;
+        if(changed){commandHeight=host?0:workflowRibbonHeight;
+            if(host)host->addChildComponent(ribbonViewport);else addChildComponent(ribbonViewport);
+            layoutDirty=true;}
+        layoutMixerCommands();repaint();
+    }
     void setMidiIndicatorReady(bool ready){
         auto& state=midiRibbon.getProperties();
         if(bool(state.getWithDefault("armixMidiReady",false))==ready)return;
@@ -1408,7 +1419,7 @@ public:
     void paint(juce::Graphics& g)override{
         g.fillAll(juce::Colour(0xff171e22));
         auto bar=getLocalBounds().removeFromTop(commandHeight);
-        armix::ribbon_glass::drawDesktopRibbon(g,bar);
+        if(!bar.isEmpty())armix::ribbon_glass::drawDesktopRibbon(g,bar);
         const auto& l=paintedLayout;
         for(auto r:{Row::identity,Row::pan,Row::keys,Row::fader,Row::footer}){
             const int y=commandHeight+int(std::round(l.top(r))),h=int(std::round(l.top(static_cast<Row>(std::size_t(r)+1))))-int(std::round(l.top(r)));
@@ -1471,7 +1482,8 @@ private:
     juce::Component::SafePointer<juce::CallOutBox> fxPicker;
     std::unique_ptr<NativeAuxiliaryWindow<NativeFxManager>> fxManager;
     void dismissFxPicker(){if(fxPicker)fxPicker->dismiss();fxPicker=nullptr;}ScalarGestureQueue queue;
-    static constexpr int commandHeight=workflowRibbonHeight;
+    int commandHeight=workflowRibbonHeight;
+    juce::Component* externalRibbon=nullptr;int externalRibbonWidth=0;
     bool mixerRibbonVisible=true;
     int mixerRibbonTrailingInset=0;
     bool externalFooter=false;
@@ -1588,21 +1600,22 @@ private:
     RibbonCommand sofRibbon{"SOF",RibbonCommand::Glyph::sof},
         pluginRibbon{juce::String::fromUTF8("Plugins \xc2\xb7 F8"),RibbonCommand::Glyph::plugins},
         midiRibbon{"MIDI",RibbonCommand::Glyph::midi};
-    ScrollRibbonButton padRibbon{"SoundPad"};
-    std::array<juce::TextButton*,12> mixerCommands(){
-        return {&prev,&bankSelect,&next,&gain,&fx,&globalPower,&sofRibbon,&filter,&addAudio,&pluginRibbon,&midiRibbon,&padRibbon};
+    ScrollRibbonButton padRibbon{"SoundPad"},browserRibbon{"Browser"};
+    std::array<juce::TextButton*,13> mixerCommands(){
+        return {&prev,&bankSelect,&next,&gain,&fx,&globalPower,&sofRibbon,&filter,&addAudio,&pluginRibbon,&midiRibbon,&padRibbon,&browserRibbon};
     }
     void updateProcessingViewFace(){
         panelTab(fx,fold.view==ProcessingView::effects);
         panelTab(gain,fold.view==ProcessingView::gain);
     }
     void layoutMixerCommands(){
-        const auto width=getWidth();
+        const auto width=externalRibbon?externalRibbonWidth:getWidth();
         const auto slots=mixerRibbonSlots(width);
         const bool desktop=mixerRibbonUsesFigmaDesktop(width);
         addAudio.setButtonText(desktop?"+ Audio Track":"+ Audio");
         midiRibbon.setExplicitFocusOrder(desktop?11:12);
         padRibbon.setExplicitFocusOrder(desktop?12:11);
+        browserRibbon.setExplicitFocusOrder(13);
         for(auto* b:{&bankSelect,&filter}){
             if(bool(b->getProperties().getWithDefault("armixRibbonFigmaDropdown",false))!=desktop){
                 b->getProperties().set("armixRibbonFigmaDropdown",desktop);
@@ -1612,9 +1625,9 @@ private:
         const auto viewportWidth=std::max(0,width-mixerRibbonTrailingInset);
         const auto contentWidth=mixerRibbonContentWidth(viewportWidth,width);
         const bool overflow=contentWidth>viewportWidth;
-        ribbonViewport.setBounds(0,0,viewportWidth,commandHeight);
+        ribbonViewport.setBounds(0,0,viewportWidth,workflowRibbonHeight);
         ribbonViewport.setVisible(mixerRibbonVisible);
-        ribbonContent.setSize(contentWidth,commandHeight-(overflow?6:0));
+        ribbonContent.setSize(contentWidth,workflowRibbonHeight-(overflow?6:0));
         const auto buttons=mixerCommands();
         for(std::size_t i=0;i<buttons.size();++i){
             const auto& b=slots[i];

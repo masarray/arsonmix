@@ -1357,6 +1357,7 @@ public:
         nativeMixerHost_=std::make_unique<armix::native_mixer::NativeMixerHostSurface>(
             [this](juce::var request){dispatchNativeMixerIntent(std::move(request));},
             settingsDirectory().getChildFile("native-mixer-layout-v1.json"));
+        nativeMixerHost_->configureBrowser(engine_.browserInput(),settingsDirectory().getChildFile("ArSonBrowser"));
         nativeMixerHost_->nativeSurface().setFxCatalogReader([this](bool includeScanFolders){return canonicalFxCatalog(includeScanFolders);});
 #if defined(_WIN32)
         nativeMixerHost_->nativeSurface().setFxShortcutEditor(

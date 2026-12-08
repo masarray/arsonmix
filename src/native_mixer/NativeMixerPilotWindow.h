@@ -12,6 +12,7 @@
 #include "NativeShowPanel.h"
 #include "NativeSoundPadStrip.h"
 #include "NativeWorkflowTab.h"
+#include "../browser/NativeBrowserWorkspace.h"
 // The isolated raster target has no application version/titlebar.
 #if !defined(JUCE_APPLICATION_VERSION_STRING) && !defined(ARMIX_CAPTION_BUTTON_ONLY)
  #define ARMIX_CAPTION_BUTTON_ONLY
@@ -182,7 +183,7 @@ public:
 private:
     NativeMixerHostSurface(juce::Component* compatibility,std::function<void(juce::var)> dispatch,
                           juce::File preferences):
-        legacy(compatibility),native(dispatch,std::move(preferences)),dispatchFile(std::move(dispatch)),project(native.artwork()),groupConfirm(native.artwork()),showLibrary(native.artwork()){
+        legacy(compatibility),native(dispatch,preferences),browserWorkspace(*this,preferences.getFullPathName().isEmpty()?juce::File{}:preferences.getSiblingFile("browser-workspace.json")),dispatchFile(std::move(dispatch)),project(native.artwork()),groupConfirm(native.artwork()),showLibrary(native.artwork()){
         setOpaque(true);
         if(legacy){addChildComponent(*legacy);legacy->setVisible(false);}
         addChildComponent(native);
@@ -285,6 +286,9 @@ private:
         fxSoundPad.onClick=[this]{dispatchAudioIo("nativeAuxSoundPad");};
 
         native.setAuxRibbon([this]{dispatchAudioIo("nativeAuxMidi");},[this]{dispatchAudioIo("nativeAuxSoundPad");});
+        addChildComponent(fixedMixerRibbon);
+        native.routingBank().onBrowserTool=[this]{browserWorkspace.toggle();};
+        browserWorkspace.onLayoutChanged=[this]{native.routingBank().setBrowserRibbonActive(browserWorkspace.visible());resized();};
         showBrowse.onClick=[this]{if(nativeActive())showLibrary.open();};
         addChildComponent(showLibrary);
         showLibrary.dispatch=[this](juce::var request){if(nativeActive()&&dispatchFile)dispatchFile(std::move(request));};
@@ -391,11 +395,12 @@ public:
         file.setVisible(next);mode.setVisible(!next);quickPlayer.setVisible(next);stop.setVisible(true);
         for(auto* tab:workflowTabs())tab->setVisible(next);
         for(auto* c:captionButtons())c->setVisible(next);
-        if(!next){project.dismiss();groupConfirm.dismiss();showLibrary.hide();showLibrary.observe({});ioReadback.accept({});audioPanel.setVisible(false);native.closeRouting();native.closeFxManager();hideSoundPad();}
+        if(!next){browserWorkspace.hide();project.dismiss();groupConfirm.dismiss();showLibrary.hide();showLibrary.observe({});ioReadback.accept({});audioPanel.setVisible(false);native.closeRouting();native.closeFxManager();hideSoundPad();}
         selectWorkflow(next?0:currentWorkflow);
     }
     bool nativeActive()const{return initialized&&nativeSelected&&native.isShowing()&&native.bankShowing()&&(!legacy||!legacy->isShowing());}
     NativeMixerSurface& nativeSurface(){return native;}
+    void configureBrowser(armix::browser::BrowserEngineIngress& ingress,juce::File profile){browserWorkspace.configure(ingress,std::move(profile));}
     bool playerRibbonActive()const{return nativeActive()&&playerRibbon.active();}
     void receivePlayerRibbonState(const juce::var& state){playerRibbon.receive(state);}
     NativeSoundPadStrip& showSoundPad(){
@@ -459,12 +464,21 @@ public:
             statusBounds=bar.reduced(4,0);
         }
         if(legacy)legacy->setBounds(area);
+        const auto fullArea=area;
+        const auto body=area.withTrimmedTop(NativeMixerBank::workflowRibbonHeight);
+        const auto bg=browserWorkspace.geometry(body);
+        const bool docked=nativeSelected&&browserWorkspace.visible()&&!bg.floating&&bg.browser.w>0;
+        fixedMixerRibbon.setBounds(fullArea.withHeight(NativeMixerBank::workflowRibbonHeight));
+        fixedMixerRibbon.setVisible(docked&&currentWorkflow==0);
+        native.routingBank().setExternalMixerRibbon(docked?&fixedMixerRibbon:nullptr,fullArea.getWidth());
+        if(docked)area={body.getX()+bg.mixer.x,body.getY()+bg.mixer.y,bg.mixer.w,bg.mixer.h};
+        browserWorkspace.place(body,bg);
         const bool padOpen=nativeSelected&&soundPad&&soundPad->isVisible()&&area.getHeight()>0;
         const auto geometry=responsiveBankGeometry(area.getWidth(),padOpen);
         // Preserve an unobstructed fixed STOP target. Limit only the command
         // lanes; the strip bank, MAIN and footer still own the complete area.
         const int ribbonInset=nativeSelected&&stop.isVisible()
-            ? std::clamp(area.getRight()-stop.getX()+4,0,area.getWidth()) : 0;
+            ? std::clamp(fullArea.getRight()-stop.getX()+4,0,fullArea.getWidth()) : 0;
         native.setMixerRibbonTrailingInset(ribbonInset);
         native.setResponsiveBounds(area,geometry.dockWidth>0?
             std::optional<std::size_t>{geometry.mainBank}:std::nullopt,
@@ -474,7 +488,7 @@ public:
         groupConfirm.setBounds(area.withSizeKeepingCentre(juce::jmin(470,area.getWidth()),juce::jmin(244,area.getHeight())));
         project.setBounds(area.withSizeKeepingCentre(juce::jmin(420,area.getWidth()),juce::jmin(176,area.getHeight())));
         showLibrary.setBounds(area.withSizeKeepingCentre(juce::jmin(540,area.getWidth()),juce::jmin(228,area.getHeight())));
-        ribbon.setBounds(area.withTrimmedRight(ribbonInset).withHeight(NativeMixerBank::workflowRibbonHeight));
+        ribbon.setBounds(fullArea.withTrimmedRight(ribbonInset).withHeight(NativeMixerBank::workflowRibbonHeight));
         playerRibbon.setBounds(ribbon.getLocalBounds());
         if(currentWorkflow==3)layoutRoutingRibbon();
         if(currentWorkflow==5){
@@ -596,6 +610,8 @@ private:
     NativePanelLook panelLook;
     juce::Component* const legacy;
     NativeMixerSurface native;
+    NativeBrowserWorkspace browserWorkspace;
+    WorkflowRibbon fixedMixerRibbon;
     std::unique_ptr<NativeSoundPadStrip> soundPad;
     std::function<void(juce::var)> dispatchFile;
     void dispatchAudioIo(const char* name){
