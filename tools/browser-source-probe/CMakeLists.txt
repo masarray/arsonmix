@@ -38,3 +38,16 @@ add_test(NAME browser_pcm_contract COMMAND browser_pcm_contract)
 add_executable(browser_ipc_receiver browser_ipc_receiver_win.cpp)
 target_compile_features(browser_ipc_receiver PRIVATE cxx_std_20)
 target_link_libraries(browser_ipc_receiver PRIVATE ole32)
+
+# Product runtime uses the same pinned sandbox bootstrap, not the test client.
+add_library(browser_workspace SHARED cef_workspace_win.cpp)
+SET_LIBRARY_TARGET_PROPERTIES(browser_workspace)
+set_target_properties(browser_workspace PROPERTIES OUTPUT_NAME ArSonBrowser)
+target_compile_features(browser_workspace PRIVATE cxx_std_20)
+target_link_libraries(browser_workspace PRIVATE cef_lib libcef_dll_wrapper ${CEF_STANDARD_LIBS})
+COPY_FILES(browser_workspace "${CEF_BINARY_FILES}" "${CEF_BINARY_DIR}" "$<TARGET_FILE_DIR:browser_workspace>")
+COPY_FILES(browser_workspace "${CEF_RESOURCE_FILES}" "${CEF_RESOURCE_DIR}" "$<TARGET_FILE_DIR:browser_workspace>")
+add_custom_command(TARGET browser_workspace POST_BUILD
+  COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+    "${CEF_BINARY_DIR}/bootstrap.exe" "$<TARGET_FILE_DIR:browser_workspace>/ArSonBrowser.exe"
+  VERBATIM)
