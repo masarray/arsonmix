@@ -7304,7 +7304,10 @@ private:
                 wasapiRecovery_.cancel();
                 diagnostics_.record("CUSTOM_AUDIO_APPLY_OK",
                     typeName+" | "+juce::String(static_cast<int>(monotonicMilliseconds()-start))+" ms");
-                requestAutomaticMain(!previousMonitor);
+                // Apply is explicit selection of this verified output, not
+                // a request for a microphone. PLAYER/SoundPad/internal sources
+                // must work even without a physical input patch.
+                requestAutomaticMain(false);
                 resumeStream(false);
                 send(true,engine_.isMonitorEnabled()?"ACCEPTED_LIVE":"ACCEPTED_MUTED",{});
                 break;
@@ -7423,6 +7426,7 @@ private:
                                 if(startupDeviceQuarantined_)startupDeviceRecoveryClearing_=true;
                                 asioRecoveryEpoch_=engine_.dryRoutingLabEpoch();
                                 wasapiRecovery_.recovered();
+                                requestAutomaticMain(false); // same explicit Apply admission, including internal sources
                                 resumeRecoveredOfflineStream(parked,streamGeneration,asioRecoveryEpoch_);
                                 diagnostics_.record("CUSTOM_AUDIO_APPLY_OK",
                                     typeName+" | "+juce::String(static_cast<int>(monotonicMilliseconds()-start))+" ms");
@@ -9761,7 +9765,7 @@ private:
             replaceActive,nullptr,mode,external,false,allowFxHold?&held:nullptr);
         if(error.isEmpty()&&!held.isEmpty()){
             diagnostics_.record("DEVICE_APPLY_FX_HELD",held.joinIntoString(" | "));
-            emitNotice("Audio device bound. FX restore failed (active slot silent; serial bypass optional): "+
+            emitNotice("Audio device bound. FX recovery (original state retained): "+
                 held.joinIntoString("; "),true);
         }
         return error;
@@ -9906,6 +9910,11 @@ private:
                 diagnostics_.record("DYNAMIC_MIXER_RESTORE_REJECTED",error);
                 return error;
             }
+            // Explicit Apply can restore the saved graph before the startup
+            // catalog timer reaches its one-shot inspection. That completed
+            // restore IS the inspection: never replay the checkpoint or leave
+            // a false recovery latch blocking an already installed MAIN.
+            mixerSessionStartupInspected_=true;
             mixerSessionRecoveryPending_=false;
             acceptSessionIdentity();
             if(holdMain) {
@@ -17375,6 +17384,7 @@ private:
         }
         retainedOfflineFxActive_=false;
         retainedOfflineEpoch_=retainedOfflineOwnerEpoch_=retainedOfflineRevision_=0;
+        mixerSessionStartupInspected_=true; // the authoritative workspace is now installed
         mixerSessionRecoveryPending_=false;
         mixerSessionId_=id;
         lastMixerSessionFingerprint_.clear();

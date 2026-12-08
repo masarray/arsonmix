@@ -688,8 +688,9 @@ test('ASIO callback restart restores pristine SOURCE NONE without replacing auth
 test('ASIO restart cannot strand MAIN off after temporary graph readiness faults',()=>{
   const main=read('src/Main.cpp'),engine=read('src/LiveAudioEngine.h');
   const arm=main.slice(main.indexOf('void serviceAutomaticMain()'),main.indexOf('void requestAutomaticMain('));
-  assert.ok(arm.indexOf('liveOutputArmFault(autoMainRequiresInput_)')<
-            arm.indexOf('autoMainCheckedRevision_=revision;'),'only a verified ARM consumes the revision');
+  assert.ok(arm.includes('liveOutputArmFault(requireInput)')&&
+            arm.indexOf('liveOutputArmFault(requireInput)')<arm.indexOf('autoMainCheckedRevision_=revision;'),
+            'only a verified ARM consumes the revision');
   const begin=engine.slice(engine.indexOf('void audioDeviceAboutToStart ('),engine.indexOf('void audioDeviceStopped()'));
   // Operator-approved MAIN intent survives callback STOP, even though the
   // hardware monitor bit is forcibly gated during a device restart.
