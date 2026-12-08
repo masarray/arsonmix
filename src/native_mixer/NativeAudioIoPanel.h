@@ -86,7 +86,7 @@ inline juce::String nativeDeviceLatencyLabel(const juce::var& active,bool same){
 class NativeAudioIoPanel final:public juce::Component{
 public:
     NativeAudioIoPanel():body(*this){
-        setOpaque(true);setLookAndFeel(&look);
+        setOpaque(false);setLookAndFeel(&look);
         addChildComponent(named);
         addChildComponent(secondary);
         secondary.dispatch=[this](juce::var q){if(onApply)onApply(std::move(q));};
@@ -147,7 +147,8 @@ public:
             c->setColour(juce::ComboBox::outlineColourId,juce::Colour(0xff476778));
         }
         for(auto* b:{&report,&openPerformance}){panelRibbonGlass(*b);body.addAndMakeVisible(*b);}
-        report.getProperties().set("armixAudioIoReport",true);
+        report.getProperties().set("armixAudioIoFace",true);
+        apply.getProperties().set("armixAudioIoFace",true);
         for(auto* b:{&refresh,&apply}){panelRibbonGlass(*b);addAndMakeVisible(*b);}
         for(size_t side=0;side<2;++side){
             panelRibbonGlass(selectAll[side]);body.addChildComponent(selectAll[side]);
@@ -169,10 +170,10 @@ public:
         backend.onChange=[this]{endpoints(false);};
         capture.onChange=[this]{if(!separate)select(playback,capture.getText());formats();};
         playback.onChange=[this]{if(!separate)select(capture,playback.getText());formats();};
-        refresh.onClick=[this]{if(!busy()&&onInventory)onInventory();};
+        refresh.onClick=[this]{requestInventory();};
         close.onClick=[this]{hide();};
         apply.onClick=[this]{
-            if(busy()||!onApply)return;
+            if(busy()||!inventoryFresh||!onApply)return;
             const auto id="native-io-"+juce::Uuid().toDashedString();
             const bool applyingPins=page==Page::pins;
             const auto request=applyingPins?(pinDraft&&inventory.isObject()?pinDraft->request(id):juce::var{}):
@@ -210,24 +211,50 @@ public:
         return true;
     }
     bool namedReceipt(const char* event,const juce::var& v){return named.receive(event,v);}
-    void open(){setVisible(true);toFront(false);refreshMatrices();if(page==Page::outputs)secondary.read();if(!busy()){if(page==Page::presets)named.read();else if((hasApplyFooter()||page==Page::diagnostics)&&onInventory)onInventory();}}
+    void open(){setVisible(true);toFront(false);refreshMatrices();if(page==Page::outputs)secondary.read();if(!busy()){if(page==Page::presets)named.read();else if(hasApplyFooter()||page==Page::diagnostics)requestInventory();}}
     void openOutputs(){setPage(Page::outputs,false);open();}
     void secondaryInventory(const juce::var& v){secondary.inventory(v);}
     void secondaryAck(const juce::var& v){secondary.ack(v);}
     void hide(){toneConfirmEpoch.clear();testMain.setButtonText(toneActive?"Stop MAIN test tone":"Test MAIN output");setVisible(false);}
-    void rejectInventory(const juce::String& reason){if(!busy()){inventory=juce::var{};pinDraft.reset();diagnosticDevice=juce::var{};latencyLine=nativeDeviceLatencyLabel({},false);rebuildPins();named.acceptInventory(inventory);message=reason;sync();body.repaint();repaint();}}
+    void rejectInventory(const juce::String& reason){
+        // A transient read failure is not an empty device list. Keep the
+        // last choices editable, but require fresh capabilities before Apply.
+        if(busy())return;
+        inventoryFresh=false;diagnosticDevice=juce::var{};
+        latencyLine=nativeDeviceLatencyLabel({},false);named.acceptInventory({});
+        if(!refreshAfterApplyError)message=reason;
+        sync();repaint();retryInventory();
+    }
     void acceptInventory(const juce::var& value){
         if(busy())return;
         const bool keepApplyError=rejected&&refreshAfterApplyError;
-        refreshAfterApplyError=false;
-        named.acceptInventory(value);inventory=value;diagnosticDevice=value.getProperty("active",{});rejected=keepApplyError;
-        pinDraft=AudioPinDraft::read(value);rebuildPins();const auto active=value.getProperty("active",{}),types=value.getProperty("types",{});
+        const auto active=value.getProperty("active",{}),types=value.getProperty("types",{});
+        if(value.getProperty("driverReadbackStale",true)!=juce::var(false)||
+           active.getProperty("driverReadbackStale",true)!=juce::var(false)){
+            rejectInventory("Waiting for the audio driver. You can still review available choices.");return;
+        }
+        refreshAfterApplyError=false;inventoryFresh=true;inventoryRetries=0;
+        const auto old=inventory.getProperty("active",{});
+        // Do not replace the user's in-progress selection on a status refresh
+        // when the device and its offered capabilities are unchanged.
+        const bool sameCatalog=inventory.isObject()&&
+            std::all_of(std::begin(inventoryKeys),std::end(inventoryKeys),[&](const char* key){
+                return juce::JSON::toString(old.getProperty(key,{}),true)==
+                       juce::JSON::toString(active.getProperty(key,{}),true);
+            })&&juce::JSON::toString(types,true)==juce::JSON::toString(inventory.getProperty("types",{}),true);
+        named.acceptInventory(value);inventory=value;diagnosticDevice=active;rejected=keepApplyError;
+        auto nextPins=AudioPinDraft::read(value);
+        if(sameCatalog&&pinDraft&&nextPins&&pinDraft->names==nextPins->names&&pinDraft->installed==nextPins->installed)
+            nextPins->staged=pinDraft->staged;
+        if(!sameCatalog||bool(pinDraft)!=bool(nextPins)||(pinDraft&&nextPins&&pinDraft->names!=nextPins->names)){
+            pinDraft=std::move(nextPins);rebuildPins();
+        }else pinDraft=std::move(nextPins);
         if(value.getProperty("driverReadbackStale",{})==juce::var(false))updateAcceptedDevice(active);
         juce::StringArray names;
         if(auto* rows=types.getArray())for(const auto& row:*rows)names.addIfNotAlreadyThere(row.getProperty("name",{}).toString());
-        fill(backend,names,active.getProperty("backend",{}).toString());endpoints(true);
-        if(!keepApplyError)message=value.getProperty("driverReadbackStale",true)==juce::var(true)?
-            "Driver readback unavailable. Apply disabled.":"Select a device, then Apply. Existing verified pins are preserved.";
+        if(!sameCatalog){fill(backend,names,active.getProperty("backend",{}).toString());endpoints(true);}
+        else formats(false);
+        if(!keepApplyError)message="Apply device to discover its hardware pins.";
         sync();body.repaint();repaint();
     }
     bool acceptAck(const juce::var& ack){
@@ -244,9 +271,6 @@ public:
                !generation||!original||*generation<*original||!requestedPins->matches(a,false)){
                 const auto error=ack.getProperty("error",{}).toString();
                 finishPins(false,error.isNotEmpty()?error:"Installed pins not confirmed. Refresh Audio I/O and verify routes.");
-                refreshAfterApplyError=ack.getProperty("refreshInventory",{})==juce::var(true)||
-                    (a.getProperty("driverReadbackStale",{})==juce::var(false)&&a.getProperty("open",{})==juce::var(true));
-                if(refreshAfterApplyError)scheduleInventoryRefresh();
                 return true;
             }
             pinAckGeneration=generation;
@@ -261,15 +285,12 @@ public:
         updateAcceptedDevice(active);
         latencyLine=nativeDeviceLatencyLabel(active,ack.getProperty("ok",{})==juce::var(true));
         rejected=ack.getProperty("ok",{})!=juce::var(true);
-        inventory=juce::var{};pinDraft.reset();rebuildPins();sync();body.repaint();repaint();
+        inventoryFresh=false;sync();repaint();
         // An FX restore rejection is not a request to retry the driver.
         // When native readback is safe, refresh the capability list once
         // and keep the actual mixer error visible while choices unlock.
-        const bool readable=active.getProperty("driverReadbackStale",{})==juce::var(false)&&
-            active.getProperty("open",{})==juce::var(true);
-        refreshAfterApplyError=rejected&&(ack.getProperty("refreshInventory",{})==juce::var(true)||
-            readable);
-        if(!rejected||refreshAfterApplyError)scheduleInventoryRefresh();
+        refreshAfterApplyError=rejected;
+        scheduleInventoryRefresh();
         return true;
     }
     void observeDeviceSnapshot(const juce::var& state){
@@ -327,24 +348,25 @@ public:
             outputsMatrix->setBounds(out);
         }
         const int contentHeight=page==Page::device?470:page==Page::pins?pinBodyHeight():page==Page::diagnostics?274:94;
-        const int gutter=controls.getScrollBarThickness();
+        const int gutter=contentHeight>inner.getHeight()?controls.getScrollBarThickness():0;
         body.setSize(std::max(0,inner.getWidth()-gutter),contentHeight);
         layoutBody(body.getWidth()); // same-size inventory can replace every pin child
         apply.setBounds(w-133,h-43,112,30);
         refresh.setBounds(21,h-43,96,30);
     }
     void paint(juce::Graphics& g)override{
-        g.fillAll(juce::Colour(0xff303336));
-        if(artwork)artwork->drawUtilityMetal(g,getLocalBounds());
         const int w=getWidth(),h=getHeight();
-        g.setColour(juce::Colour(0x35202427));g.fillRect(1,1,w-2,86);
-        g.setColour(juce::Colour(0xff45494c));
+        juce::ColourGradient face(juce::Colour(0xff343739),0.f,0.f,juce::Colour(0xff242729),0.f,float(h),false);
+        face.addColour(.14,juce::Colour(0xff303335));g.setGradientFill(face);
+        g.fillRoundedRectangle(getLocalBounds().toFloat(),8.f);
+        g.setColour(juce::Colour(0xff292c2f));g.fillRoundedRectangle(1.f,1.f,float(w-2),87.f,7.f);g.fillRect(1,10,w-2,77);
+        g.setColour(juce::Colour(0xff444a4e));
         g.drawHorizontalLine(51,1.f,float(w-1));g.drawHorizontalLine(87,1.f,float(w-1));
         if(hasApplyFooter()){
-            g.setColour(juce::Colour(0x35202427));g.fillRect(1,h-56,w-2,55);
+            g.setColour(juce::Colour(0xff292c2f));g.fillRoundedRectangle(1.f,float(h-56),float(w-2),55.f,7.f);g.fillRect(1,h-56,w-2,48);
             g.setColour(juce::Colour(0xff45494c));g.drawHorizontalLine(h-56,1.f,float(w-1));
         }
-        g.setColour(juce::Colour(0xffe3eff4));g.setFont(juce::FontOptions(14.f));
+        g.setColour(juce::Colour(0xffe3eff4));g.setFont(labelFont(14.f));
         g.drawText("Audio I/O Setup",19,12,w-86,28,juce::Justification::centredLeft);
         g.setColour(juce::Colour(0xff50575c));g.drawRoundedRectangle(getLocalBounds().toFloat().reduced(.5f),8.f,1.f);
     }
@@ -354,19 +376,22 @@ public:
         return juce::Component::keyPressed(key);
     }
 private:
+    static juce::FontOptions labelFont(float em){
+        return juce::FontOptions("Inter","Regular",em).withPointHeight(em);
+    }
     enum class Page{device,pins,inputs,outputs,performance,diagnostics,presets};
     class Tab final:public juce::Button{
     public:
         explicit Tab(const juce::String& name):juce::Button(name){setTitle(name);}
         bool selected=false;
         void paintButton(juce::Graphics& g,bool hovered,bool pressed)override{
-            const auto ink=selected?0xfff2fcff:0xffa6c1cc;
+            const auto ink=selected?0xfff2fcff:0xffa9c5d2;
             if(selected||hovered||pressed){
                 g.setColour(juce::Colour(selected?0xff335b73:0xff303a41));g.fillAll();
             }
             if(selected){g.setColour(juce::Colour(0xff79c3e6));g.fillRect(0,getHeight()-2,getWidth(),2);}
-            if(hasKeyboardFocus(false)){g.setColour(juce::Colour(0xff9de4fa));g.drawRect(getLocalBounds().reduced(2),1);}
-            g.setColour(juce::Colour(ink));g.setFont(juce::FontOptions(12.f));
+            if(hasKeyboardFocus(false)){NativePanelLook::paintFocusGlow(g,getLocalBounds().toFloat());}
+            g.setColour(juce::Colour(ink));g.setFont(labelFont(12.f));
             g.drawText(getButtonText(),getLocalBounds(),juce::Justification::centred);
         }
     };
@@ -385,30 +410,49 @@ private:
             g.setColour(juce::Colour(b.hasKeyboardFocus(true)?0xff9de4fa:0xff476778));g.drawRoundedRectangle(a,4.f,1.f);
             chevron(g,{float(w)-9,float(h)/2.f},juce::Colour(b.isEnabled()?0xffedf9ff:0xff78919a));
         }
-        juce::Font getComboBoxFont(juce::ComboBox&)override{return juce::Font(juce::FontOptions(13.f));}
+        juce::Font getComboBoxFont(juce::ComboBox&)override{return juce::Font(labelFont(12.f));}
         void drawButtonBackground(juce::Graphics& g,juce::Button& b,const juce::Colour& base,bool hover,bool down)override{
-            if(!bool(b.getProperties().getWithDefault("armixAudioIoReport",false))){
+            if(!bool(b.getProperties().getWithDefault("armixAudioIoFace",false))){
                 NativePanelLook::drawButtonBackground(g,b,base,hover,down);return;
             }
             const auto r=b.getLocalBounds().toFloat().reduced(.5f);
-            g.setColour(juce::Colour(down?0xff335b73:hover?0xff2d5065:0xff244254));g.fillRoundedRectangle(r,4.f);
+            const bool primary=b.getComponentID()=="audio.io.apply";
+            g.setColour(juce::Colour(!b.isEnabled()?0xff252f34:down?0xff335b73:hover?0xff37748b:primary?0xff2e657c:0xff244254));
+            g.fillRoundedRectangle(r,4.f);
             g.setColour(juce::Colour(0xff557b8d));g.drawRoundedRectangle(r,4.f,1.f);
             if(b.hasKeyboardFocus(true))paintFocusGlow(g,r);
         }
         void drawButtonText(juce::Graphics& g,juce::TextButton& b,bool hover,bool down)override{
-            if(!bool(b.getProperties().getWithDefault("armixAudioIoReport",false))){
+            if(!bool(b.getProperties().getWithDefault("armixAudioIoFace",false))){
                 NativePanelLook::drawButtonText(g,b,hover,down);return;
             }
-            g.setColour(juce::Colour(0xffe3eff4));g.setFont(juce::FontOptions(13.f));
+            g.setColour(juce::Colour(0xffe3eff4));g.setFont(labelFont(12.f));
             g.drawText(b.getButtonText(),b.getLocalBounds(),juce::Justification::centred);
         }
         void positionComboBoxText(juce::ComboBox& b,juce::Label& l)override{
-            l.setBounds(11,1,std::max(0,b.getWidth()-31),std::max(0,b.getHeight()-2));
+            l.setBounds(11,1,std::max(0,b.getWidth()-26),std::max(0,b.getHeight()-2));
             l.setFont(getComboBoxFont(b));l.setJustificationType(juce::Justification::centredLeft);
         }
     };
     AudioIoLook look;
-    bool refreshAfterApplyError=false;
+    bool refreshAfterApplyError=false,inventoryFresh=false,retryScheduled=false;
+    unsigned inventoryRetries=0;
+    static constexpr const char* inventoryKeys[]{"deviceGeneration","backend","captureDevice","playbackDevice",
+        "open","rate","buffer","rates","buffers","enabledInputs","enabledOutputs","inputNames","outputNames"};
+    void requestInventory(){
+        if(busy()||!onInventory)return;
+        inventoryRetries=3;onInventory();
+    }
+    void retryInventory(){
+        if(retryScheduled||inventoryRetries==0||!isVisible()||!onInventory)return;
+        --inventoryRetries;retryScheduled=true;
+        const auto safe=juce::Component::SafePointer<NativeAudioIoPanel>(this);
+        juce::Timer::callAfterDelay(450,[safe]{
+            if(!safe)return;
+            safe->retryScheduled=false;
+            if(safe->isVisible()&&!safe->busy()&&!safe->inventoryFresh&&safe->onInventory)safe->onInventory();
+        });
+    }
     const HardwareArtwork* artwork=nullptr;
     NativeNamedPresetPanel named;
     NativeSecondaryOutputPanel secondary;
@@ -469,7 +513,7 @@ private:
                 pin.setColour(juce::ToggleButton::textColourId,juce::Colour(0xffa4c4d0));
             }
         }
-        if(page==Page::pins)apply.setEnabled(pinDraft&&inventory.isObject()&&pinDraft->canApply()&&!busy());
+        if(page==Page::pins)apply.setEnabled(pinDraft&&inventoryFresh&&pinDraft->canApply()&&!busy());
         body.repaint();
     }
     void finishPins(bool verified,const juce::String& text){
@@ -477,18 +521,17 @@ private:
         // Require fresh inventory before allowing another Apply. An ACK
         // or a graph snapshot does not replace the driver capability list.
         if(verified&&requestedPins){pinDraft=requestedPins;pinDraft->installed=pinDraft->staged;}
-        else if(pinDraft)pinDraft->staged=pinDraft->installed;
-        requestedPins.reset();inventory=juce::var{};syncPinControls();
-        message=text;rejected=!verified;sync();body.repaint();repaint();
-        if(verified)scheduleInventoryRefresh();
+        requestedPins.reset();inventoryFresh=false;
+        message=text;rejected=!verified;refreshAfterApplyError=!verified;sync();repaint();
+        scheduleInventoryRefresh();
     }
     void scheduleInventoryRefresh(){
         // The host emits the ACK before releasing its synchronous device
         // transaction. Refresh on the next message-loop turn, not inside it.
         auto safe=juce::Component::SafePointer<NativeAudioIoPanel>(this);
         juce::MessageManager::callAsync([safe]{
-            if(safe&&safe->isVisible()&&!safe->busy()&&!safe->inventory.isObject()&&
-               safe->onInventory)safe->onInventory();
+            if(safe&&safe->isVisible()&&!safe->busy()&&!safe->inventoryFresh)
+                safe->requestInventory();
         });
     }
     static constexpr int rows[]={18,61,104,323,366};
@@ -512,13 +555,13 @@ private:
         if(!requestReadback||!isVisible())return;
         if(page==Page::presets)named.read();
         else if(page==Page::outputs)secondary.read();
-        else if((hasApplyFooter()||page==Page::diagnostics)&&!busy()&&onInventory)onInventory();
+        else if(hasApplyFooter()||page==Page::diagnostics)requestInventory();
     }
     void layoutBody(int w){
         const int x=w<485?140:187;int i=0;
         for(auto* c:{&backend,&capture,&playback,&rate,&buffer})
-            c->setBounds(x,rows[i++],std::max(0,w-x-20),33);
-        report.setBounds(w-178,226,138,30);
+            c->setBounds(x,rows[i++],std::max(0,w-x-29),33);
+        report.setBounds(w-187,226,138,30);
         openPerformance.setBounds(w-216,42,176,30);
         refreshHealth.setBounds(20,62,148,30);
         int y=123;
@@ -534,7 +577,7 @@ private:
         }
     }
     void paintBody(juce::Graphics& g,int w){
-        g.setFont(juce::FontOptions(12.f));
+        g.setFont(labelFont(12.f));
         g.setColour(juce::Colour(0xffa4c4d0));
         if(page==Page::diagnostics){
             const auto count=[&](const char* key){
@@ -577,9 +620,6 @@ private:
             return;
         }
         if(page!=Page::device)return;
-        g.setColour(juce::Colour(0xff45494c));
-        g.drawHorizontalLine(213,20.f,float(w-20));
-        g.drawHorizontalLine(409,20.f,float(w-20));
         g.setColour(juce::Colour(0xffd0e0e6));
         int i=0;
         for(const auto* label:{"Audio driver","Recording / input","Playback / monitor","Sample rate","Buffer size"})
@@ -587,11 +627,11 @@ private:
         g.setColour(juce::Colour(0xffa4c4d0));
         g.drawFittedText(acceptedDeviceSummary,20,147,w-40,23,juce::Justification::centredLeft,1);
         g.drawFittedText("Device readback only; actual audio is not certified.",20,180,w-40,23,juce::Justification::centredLeft,1);
-        g.setColour(juce::Colour(0xff344a52));g.drawHorizontalLine(278,20.f,float(w-20));
+        g.setColour(juce::Colour(0xff344a52));g.drawRoundedRectangle(20.5f,278.5f,float(w-50),35.f,4.f,1.f);
         g.setColour(juce::Colour(0xffa4c4d0));
         g.drawFittedText(latencyLine,20,279,w-40,34,juce::Justification::centredLeft,2);
         g.setColour(juce::Colour(pending.isNotEmpty()||rejected?0xffe0bc84:0xffa4c4d0));
-        g.drawFittedText(message,20,427,w-40,38,juce::Justification::centredLeft,2);
+        g.drawFittedText(message,20,437,w-40,38,juce::Justification::centredLeft,2);
     }
     juce::ComboBox backend,capture,playback,rate,buffer;
     std::vector<double> rateChoices,bufferChoices;
@@ -675,22 +715,24 @@ private:
         fill(playback,outs,useInstalled?active.getProperty("playbackDevice",{}).toString():juce::String{});
         if(!separate)select(capture,playback.getText());formats();
     }
-    void formats(){
+    void formats(bool reset=true){
         const auto active=inventory.getProperty("active",{});
         const bool same=active.getProperty("open",{})==juce::var(true)&&
             active.getProperty("backend",{}).toString()==backend.getText()&&
             active.getProperty("captureDevice",{}).toString()==captureName()&&active.getProperty("playbackDevice",{}).toString()==playback.getText();
         const auto hz=same?formatValue(active.getProperty("rate",{})):0.;
         const auto frames=same?formatValue(active.getProperty("buffer",{})):0.;
-        fillFormats(rate,rateChoices,same?active.getProperty("rates",{}):juce::var{},hz,false,0.);
-        fillFormats(buffer,bufferChoices,same?active.getProperty("buffers",{}):juce::var{},frames,true,hz);
-        latencyLine=nativeDeviceLatencyLabel(active,same);
+        if(reset){
+            fillFormats(rate,rateChoices,same?active.getProperty("rates",{}):juce::var{},hz,false,0.);
+            fillFormats(buffer,bufferChoices,same?active.getProperty("buffers",{}):juce::var{},frames,true,hz);
+        }
+        latencyLine=nativeDeviceLatencyLabel(active,same&&inventoryFresh);
         sync();body.repaint();
     }
     void sync(){
-        const bool ready=!busy()&&inventory.isObject()&&inventory.getProperty("driverReadbackStale",true)==juce::var(false);
-        for(auto* c:{&backend,&capture,&playback,&rate,&buffer})c->setEnabled(ready);
-        apply.setEnabled(ready&&page==Page::device&&playback.getText().isNotEmpty());refresh.setEnabled(!busy());presetTab.setEnabled(!busy());syncPinControls();
+        // Editable choices and authority to commit are separate.
+        for(auto* c:{&backend,&capture,&playback,&rate,&buffer})c->setEnabled(!busy()&&c->getNumItems()>0);
+        apply.setEnabled(!busy()&&inventoryFresh&&page==Page::device&&playback.getText().isNotEmpty());refresh.setEnabled(!busy());presetTab.setEnabled(!busy());syncPinControls();
         secondary.setSuspended(busy());refreshMatrices();
     }
 };
