@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Native FAT: compile the user's APPROVED /preview/ Pages renderer, not a new UI.
-// Preserve realtime/device/PE/ZIP protections while rejecting stale visual sources.
+// The public FAT still attests the approved /preview/ WebView; the separate
+// native SVG FIELD attests a browser-free executable and is not release evidence.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -14,6 +14,8 @@ const pythonProvenance=read('scripts/resolve_approved_gui_python.ps1');
 const iconVerifier=read('scripts/verify_windows_pe_brand_icon.py');
 const verify=read('scripts/verify_native_windows_artifact.ps1');
 const embeddedVerifier=read('scripts/verify_embedded_gui_resources.py');
+const svgVerifier=read('scripts/verify_windows_native_svg_field.py');
+const svgWorkflow=read('.github/workflows/native-mixer-hardware.yml');
 const nativeMain=read('src/Main.cpp');
 const cmake=read('CMakeLists.txt');
 const generator=read('scripts/build_approved_native_gui.py');
@@ -68,10 +70,16 @@ test('native FAT picks exact JUCE GUI target, not a test executable',()=>{
 });
 
 test('JUCE embeds only generated approved Pages DOM, CSS, JS, and PNG button variant',()=>{
-  const sourceBlock=cmake.split('juce_add_binary_data(ARMixAssets SOURCES')[1]?.split(')\n')[0]||'';
-  assert.match(sourceBlock,/ARMIX_APPROVED_GUI_DIR/);
-  assert.match(sourceBlock,/ARMIX_APPROVED_GUI_BINARIES/);
-  assert.doesNotMatch(sourceBlock,/web\/index\.html|web\/console-native\.html/);
+  const sources=cmake.split('juce_add_binary_data(ARMixAssets SOURCES')[1]?.split(')\n')[0]??'';
+  const webResources=cmake.match(/set\(ARMIX_WEB_UI_RESOURCES([\s\S]*?)\)/)?.[1]??'';
+  assert.match(sources,/\$\{ARMIX_WEB_UI_RESOURCES\}/);
+  assert.match(webResources,/\$\{ARMIX_APPROVED_GUI_DIR\}\/index\.html/);
+  assert.match(webResources,/\$\{ARMIX_APPROVED_GUI_DIR\}\/fx-window\.html/);
+  assert.match(webResources,/\$\{ARMIX_APPROVED_GUI_DIR\}\/player-window\.html/);
+  assert.match(webResources,/\$\{ARMIX_APPROVED_GUI_BINARIES\}/);
+  assert.match(cmake,/if\(ARMIX_HAS_WEB_BROWSER\)\s*set\(ARMIX_APPROVED_GUI_DIR[\s\S]*?set\(ARMIX_WEB_UI_RESOURCES[\s\S]*?\)\s*endif\(\)/);
+  for(const sourcesBlock of [sources,webResources])
+    assert.doesNotMatch(sourcesBlock,/web\/index\.html|web\/console-native\.html/);
   assert.match(cmake,/build_approved_native_gui\.py/);
   assert.match(cmake,/site\/preview-v2/);
   assert.match(cmake,/site\/preview-buttons/);
@@ -95,12 +103,14 @@ test('JUCE embeds only generated approved Pages DOM, CSS, JS, and PNG button var
 });
 
 test('independent release gate rejects old self-consistent web hash artifact',()=>{
+  const webManifest=packaging.split("$manifest['nativeSvgBinaryEvidence'] = $nativeReceipt")[1]?.split('$manifest | ConvertTo-Json')[0]??'';
   for(const field of [
     'approvedGuiRoute','approvedGuiOutput','approvedGuiPagesSha256',
     'approvedGuiNativeHtmlSha256','approvedGuiManifestSha256',
     'approvedGuiCanonicalSha256','approvedGuiResourceCount','approvedGuiAdapterStatus'
   ]) {
-    assert.ok(packaging.includes(field+' = '), 'missing manifest field '+field);
+    assert.ok(webManifest.includes("$manifest['"+field+"'] = ")||webManifest.includes('$manifest.'+field+' = '),
+      'missing WebView manifest field '+field);
     assert.ok(verify.includes('manifest.'+field), 'independent gate missing '+field);
   }
   assert.match(verify,/scripts\/build_approved_native_gui\.py --out \$approvedGuiDir --verify/);
@@ -119,10 +129,11 @@ test('independent release gate rejects old self-consistent web hash artifact',()
 });
 
 test('native bridge authenticates UI readiness but never hallucinates PCM/VST3 LIVE',()=>{
-  assert.match(cmake,/JUCE_USE_WIN_WEBVIEW2_WITH_STATIC_LINKING=1/);
-  // Windows still requires WebView2, but other native platforms must not.
-  assert.ok(cmake.includes('NEEDS_WEBVIEW2 ${WIN32}') || cmake.includes('NEEDS_WEBVIEW2 TRUE'));
-  assert.ok(cmake.includes('if(WIN32)') && cmake.includes('JUCE_USE_WIN_WEBVIEW2_WITH_STATIC_LINKING=1'));
+  // WebView2 remains statically linked on Windows for the WebView product,
+  // while the dedicated native FIELD actually compiles it out.
+  assert.match(cmake,/set\(ARMIX_HAS_WEB_BROWSER 1\)\s*set\(ARMIX_NEEDS_WEBVIEW2 \$\{WIN32\}\)/);
+  assert.match(cmake,/NEEDS_WEBVIEW2 \$\{ARMIX_NEEDS_WEBVIEW2\}/);
+  assert.match(cmake,/if\(WIN32\)\s*# ASIO\/WASAPI[^\n]*\n\s*target_compile_definitions\(ARMixConsole PRIVATE\s*JUCE_USE_WIN_WEBVIEW2=\$\{ARMIX_HAS_WEB_BROWSER\}\s*JUCE_USE_WIN_WEBVIEW2_WITH_STATIC_LINKING=\$\{ARMIX_HAS_WEB_BROWSER\}/);
   assert.match(nativeMain,/WebBrowserComponent::areOptionsSupported \(webViewOptions\(\)\)/);
   assert.match(nativeMain,/WEBVIEW2_GUI_READY_TIMEOUT/);
   assert.match(nativeMain,/withEventListener \("arMixGuiReady"/);
@@ -130,9 +141,23 @@ test('native bridge authenticates UI readiness but never hallucinates PCM/VST3 L
   assert.match(adapter,/emitEvent\("arMixGuiReady"/);
   assert.match(adapter,/acceptedGraphConnected:false/);
   assert.match(adapter,/productionCallbackLive:false/);
-  assert.match(packaging,/webView2LoaderMode = "JUCE_WEBVIEW2_LOADER_STATIC_LINKED_V1"/);
+  assert.match(packaging,/webView2LoaderMode = \$\(if \(\$NativeSvgField\) \{"JUCE_WEB_BROWSER_COMPILED_OUT"\} else \{"JUCE_WEBVIEW2_LOADER_STATIC_LINKED_V1"\}\)/);
   assert.match(verify,/manifest\.webView2LoaderMode/);
   assert.match(verify,/WEBVIEW2_GUI_READY_TIMEOUT/);
+});
+
+test('native SVG FIELD is opt-in, independently binary-verified and cannot satisfy WebView FAT',()=>{
+  assert.match(cmake,/option\(ARMIX_NATIVE_WEBVIEW_FREE "[^"]+" OFF\)/);
+  assert.match(cmake,/if\(ARMIX_NATIVE_WEBVIEW_FREE AND \(NOT ARMIX_NATIVE_MIXER_PRIMARY OR ARMIX_M9_BETA_QUALIFICATION OR\s*ARMIX_M9_PRIVATE_RC OR ARMIX_RELEASE_TAG\)\)/);
+  assert.match(cmake,/if\(ARMIX_NATIVE_WEBVIEW_FREE\)\s*set\(ARMIX_HAS_WEB_BROWSER 0\)\s*set\(ARMIX_NEEDS_WEBVIEW2 FALSE\)/);
+  for(const script of [packaging,verify])
+    assert.match(script,/if \(\$NativeSvgField\) \{\s*\$\w+ = & \$approvedGuiPython scripts\/verify_windows_native_svg_field\.py --build-dir/);
+  assert.match(verify,/nativeSvgBinaryEvidence\.exeSha256 -cne \$actual\.exeSha256/);
+  assert.match(verify,/if \(\$NativeSvgField\) \{'NATIVE_SVG_FIELD_PACKAGE_VERIFIED'\} else \{'FAT_RELEASE_ACCEPTED'\}/);
+  assert.match(svgVerifier,/"JUCE_WEB_BROWSER=0"/);
+  assert.match(svgVerifier,/"JUCE_USE_WIN_WEBVIEW2_WITH_STATIC_LINKING=0"/);
+  assert.match(svgWorkflow,/-OutputDir dist -NativeMixerPrimary -NativeSvgField/);
+  assert.match(svgWorkflow,/verify_native_mixer_primary_startup\.ps1[^\n]+-ExpectedSha \$env:EXPECTED_SOURCE_SHA -NativeSvgField/);
 });
 
 test('physical 10CH+4AUX Preview build does not invent independent hardware certification',()=>{
