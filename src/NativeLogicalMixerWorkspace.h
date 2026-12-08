@@ -69,6 +69,21 @@ public:
         return it==inserts.end()?nullptr:&*it;
     }
 
+    // Saved physical binding metadata is not editor authority. The host
+    // grants logical access separately; this guard only validates its owner.
+    bool matchesStoredFxOwner(const juce::String& workspace,
+                             const StoredInsert& owner) const {
+        if(workspace!=workspaceToken_)return false;
+        const auto* row=document_.roster.find(owner.channel);
+        if(!row||owner.slot>=row->insertCatalogIds.size()||
+           row->insertCatalogIds[owner.slot]!=owner.catalogId.toStdString())return false;
+        const auto* current=storedFx(owner.channel,owner.slot);
+        return !current?owner.sha256.isEmpty():
+            current->catalogId==owner.catalogId&&current->sha256==owner.sha256&&
+            current->path==owner.path&&current->uid==owner.uid&&
+            current->instanceId==owner.instanceId;
+    }
+
     bool saveFx(StoredInsert insert,juce::MemoryBlock bytes) {
         const auto* row=document_.roster.find(insert.channel);
         if(!row || insert.slot>=row->insertCatalogIds.size() ||
