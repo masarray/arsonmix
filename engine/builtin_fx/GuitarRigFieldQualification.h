@@ -159,6 +159,10 @@ struct Forge65RuntimeProbe {
   require(ui.presetHit_.owner==&ui&&ui.rigPower_.owner==&ui&&ui.scale_.owner==&ui&&ui.bankButtons_[1].owner==&ui,"interactive header drag owners");
   bool closed=false;ui.bindHostWindow([&]{closed=true;},{});ui.setWindowScale(1.f);click(ui.close_);require(closed,"host close callback");
   // Offline timeout and quantized unchanged state are tested without sleeping.
+  // Consume the final manually rendered restore blocks before simulating inactivity.
+  // Otherwise the next UI poll correctly sees a fresh serial and resets the timeout.
+  ui.timerCallback();
+  require(ui.observedLive()&&ui.lastSerial_==p.observedBlockSerial(),"final PCM receipt before offline timeout");
   ui.lastBlockMs_=juce::Time::getMillisecondCounter()-1000u;ui.timerCallback();
   require(!ui.observedLive()&&ui.meterIn_.state.lit==0&&ui.meterIn_.state.peak==0&&ui.meterIn_.db==-120&&ui.meterOut_.state.lit==0&&ui.meterOut_.state.peak==0&&ui.meterOut_.db==-120&&ui.linkIn_==0&&ui.linkOut_==0,"stale meters and endpoints clear");
   require(p.beginAudition()&&p.queueProgram(candidate,p.nextRequestId()),"preview queued before close");
