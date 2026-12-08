@@ -238,7 +238,7 @@ class GuitarRigEditor final : public juce::AudioProcessorEditor,
                 const bool selected=page_==2&&i>0&&gearId(owner_.draft_,category_)==i-1;
                 const bool hovered=int(i)==highlighted_||rows_[i].isOver();
                 g.setColour(juce::Colour(selected||hovered?0xff393025:0xff101517));g.fillRoundedRectangle(b,3);
-                if(selected){g.setColour(ink);g.fillRect(b.getX(),b.getY()+6,3,34);}
+                if(selected){g.setColour(ink);g.fillRect(forge65::Rect{b.getX(),b.getY()+6.f,3.f,34.f});}
                 text(g,rows_[i].getButtonText(),{1250,b.getY()+2,350,page_==2&&i>0?23.f:42.f},15,selected?ink:juce::Colour(0xffe0e3e1),left);
                 if(page_==2&&i>0)text(g,gearDescriptions[unsigned(category_)][i-1],{1250,b.getY()+25,350,18},11,muted,left);
             }
