@@ -16,8 +16,15 @@ SET_LIBRARY_TARGET_PROPERTIES(browser_probe)
 set_target_properties(browser_probe PROPERTIES OUTPUT_NAME client)
 target_compile_features(browser_probe PRIVATE cxx_std_20)
 target_link_libraries(browser_probe PRIVATE cef_lib libcef_dll_wrapper ${CEF_STANDARD_LIBS})
-COPY_FILES(browser_probe "${CEF_BINARY_FILES};bootstrap.exe" "${CEF_BINARY_DIR}" "$<TARGET_FILE_DIR:browser_probe>")
+COPY_FILES(browser_probe "${CEF_BINARY_FILES}" "${CEF_BINARY_DIR}" "$<TARGET_FILE_DIR:browser_probe>")
 COPY_FILES(browser_probe "${CEF_RESOURCE_FILES}" "${CEF_RESOURCE_DIR}" "$<TARGET_FILE_DIR:browser_probe>")
+# The stock bootstrap looks for a DLL matching its executable basename.
+# Renaming the pinned launcher does not modify its bytes or sandbox.
+add_custom_command(TARGET browser_probe POST_BUILD
+  COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+    "${CEF_BINARY_DIR}/bootstrap.exe" "$<TARGET_FILE_DIR:browser_probe>/client.exe"
+  VERBATIM)
+
 
 add_executable(stereo_contract stereo_probe_test.cpp)
 target_compile_features(stereo_contract PRIVATE cxx_std_20)
