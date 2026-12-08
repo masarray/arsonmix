@@ -309,7 +309,7 @@ private:
             if(j==maxBlocks||accepted_.blocks[j].module!=types[ids[i]-1])return {};
             return {j,params[i]};
         }
-        const auto slot=(i-legacyMidiCount)/4,param=unsigned((i-legacyMidiCount)%4);
+        const auto slot=(i-legacyMidiCount)/4;const auto param=unsigned((i-legacyMidiCount)%4);
         if(slot>=dynamicBindingCount_)return {};
         const auto& binding=dynamicBindings_[slot];const auto j=blockIndex(accepted_,binding.id);
         if(j==maxBlocks||accepted_.blocks[j].module!=binding.module||

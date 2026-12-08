@@ -16,7 +16,8 @@
         const bool overview=tab_==0,pedals=tab_==1;
         for(unsigned i=0;i<4;++i){
             focusButtons_[i].setBounds(scaled82(chain(i)));power_[i].setBounds(scaled82(modulePower(i)));library_[i].setBounds(scaled82(tone(i)));
-            rigButtons_[i].setVisible(overview);
+            focusButtons_[i].setVisible(!dynamicChain());power_[i].setVisible(!dynamicChain());
+            rigButtons_[i].setVisible(overview&&!dynamicBoardStage());
             const auto b=i<2?pedal(i,true):i==2?forge65::Rect{685,203,900,197}:forge65::Rect{920,409,254.6f,108.97f};
             rigButtons_[i].setBounds(scaled82(b));
         }
@@ -30,6 +31,7 @@
         for(unsigned i=0;i<2;++i)auditionButtons_[i].setBounds(scaled82({1010.f+155.f*i,548,145,28}));
         status_.setBounds(scaled82({1355,753,258,25}));status_.setFont(juce::Font(juce::FontOptions(12.f*getWidth()/forge82::canvasW)));
         status_.setJustificationType(juce::Justification::centredRight);
+        layoutDynamicBoard();
         presetMenu_.setBounds(getLocalBounds());libraryMenu_.setBounds(getLocalBounds());
         if(presetMenu_.isVisible())presetMenu_.toFront(false);
         if(libraryMenu_.isVisible())libraryMenu_.toFront(false);
@@ -38,14 +40,14 @@
         const bool pedals=tab_==1,amp=tab_==2;
         studio_.setToggleState(tab_==0,juce::dontSendNotification);
         for(unsigned i=1;i<7;++i)navButtons_[i-1].setToggleState(tab_==i&&i<=3,juce::dontSendNotification);
-        const unsigned m=pedals?0u:2u;knobsLook_.image=pedals?forge_.goldcap:precision_.knob;knobsLook_.pedal=pedals;knobsLook_.precisionCap=amp;
+        const auto m=pedals?0u:ampIndex(draft_);const unsigned role=pedals?0u:2u;knobsLook_.image=pedals?forge_.goldcap:precision_.knob;knobsLook_.pedal=pedals;knobsLook_.precisionCap=amp;
         for(unsigned i=0;i<3;++i){
-            sliders_[i].setVisible(pedals||amp);sliders_[i].setValue(draft_.blocks[m].values[i],juce::dontSendNotification);
-            sliders_[i].setTitle(controlNames_[m][i]);sliders_[i].setDoubleClickReturnValue(true,armix::guitarfx::factoryTone(0).blocks[m].values[i]);sliders_[i].repaint();
+            sliders_[i].setVisible((pedals&&!dynamicBoardStage())||amp);sliders_[i].setValue(draft_.blocks[m].values[i],juce::dontSendNotification);
+            sliders_[i].setTitle(controlNames_[role][i]);sliders_[i].setDoubleClickReturnValue(true,armix::guitarfx::factoryTone(0).blocks[role].values[i]);sliders_[i].repaint();
         }
-        driveSlider_.setVisible(pedals);driveSlider_.setValue(draft_.blocks[1].values[0],juce::dontSendNotification);
-        stomp_.setVisible(pedals);driveStomp_.setVisible(pedals);ampRocker_.setVisible(amp);
-        refreshForgeStates();layout82();
+        driveSlider_.setVisible(pedals&&!dynamicBoardStage());driveSlider_.setValue(draft_.blocks[1].values[0],juce::dontSendNotification);
+        stomp_.setVisible(pedals&&!dynamicBoardStage());driveStomp_.setVisible(pedals&&!dynamicBoardStage());ampRocker_.setVisible(amp);
+        refreshForgeStates();refreshDynamicBoard();layout82();
     }
     void paint82(juce::Graphics& g){
         using namespace forge82;using forge65::image;
@@ -80,7 +82,8 @@
         }
         if(g.clipRegionIntersects(juce::Rectangle<int>{34,177,1604,359})){
             if(tab_!=2){panel(g,{38,181,1596,350});image(g,precision_.stage,{40,183,1592,346});g.setColour(juce::Colour(0x75101416));g.fillRoundedRectangle(Rect{40,183,1592,346},10);}
-            if(tab_==0){
+            if(dynamicBoardStage()){paintBoardStage(g);}
+            else if(tab_==0){
                 tile(0,pedal(0,true));tile(1,pedal(1,true));tile(2,{685,203,900,197},true);tile(3,{920,409,254.6f,108.97f});
                 label("RIG OVERVIEW",{64,186,435,20},12,gold,left);image(g,precision_.ampWordmark,{1079,247,112,26});image(g,precision_.ampCaption,{1037,289,196,10.5f});
                 for(unsigned i=0;i<3;++i)label(controlNames_[2][i],{804.f+284.f*i,319,80,16},11,ink);
@@ -103,8 +106,8 @@
                 image(g,precision_.ampWordmark,{719.5276f,238.8691f,235.2568f,54.8066f});image(g,precision_.ampCaption,{693.812f,309.9922f,285.4016f,15.25f});
                 label(armix::guitarfx::gearName(draft_,armix::guitarfx::GearCategory::amplifier),{64,204,360,24},14,gold,left);
                 label("INPUT",{138,386,130,26},16,ink);image(g,precision_.jack,{176,423,55,55});
-                for(unsigned i=0;i<3;++i){label(controlNames_[2][i],{393.f+275.f*i,386,148,26},18,ink);label(juce::String(draft_.blocks[2].values[i]*100.f,0)+"%",{513.f+275.f*i,446,60,20},12,gold,left);}
-                const bool enabled=accepted_.blocks[2].enabled;
+                for(unsigned i=0;i<3;++i){label(controlNames_[2][i],{393.f+275.f*i,386,148,26},18,ink);label(juce::String(draft_.blocks[ampIndex(draft_)].values[i]*100.f,0)+"%",{513.f+275.f*i,446,60,20},12,gold,left);}
+                const bool enabled=acceptedEnabled(ampIndex(draft_));
                 image(g,enabled?precision_.ledOn:precision_.ledOff,{1189,437,20,20});label(enabled?"AMP ON":"AMP OFF",{1158,466,82,22},13,enabled?gold:muted);
                 analogPeak(g,precision_.meter,{1300,399,278,104},needle_);
             }else{
@@ -112,16 +115,17 @@
                 label(armix::guitarfx::gearName(draft_,armix::guitarfx::GearCategory::cabinet),{878,223,680,42},30,ink,left);label("Original algorithmic cabinet filter",{880,273,650,24},16,muted,left);
                 label("SPEAKER",{880,329,140,20},12,muted,left);label(armix::guitarfx::gearName(draft_,armix::guitarfx::GearCategory::speaker),{1050,329,460,22},17,gold,left);
                 label("MICROPHONE",{880,350,140,20},12,muted,left);label(armix::guitarfx::gearName(draft_,armix::guitarfx::GearCategory::microphone),{1050,350,460,22},17,gold,left);
-                label("STATUS",{880,368,140,20},12,muted,left);label(accepted_.blocks[3].enabled?"Enabled":"Bypassed",{1050,368,460,22},17,gold,left);
+                label("STATUS",{880,368,140,20},12,muted,left);label(acceptedEnabled(cabIndex(draft_))?"Enabled":"Bypassed",{1050,368,460,22},17,gold,left);
                 label("Cabinet bypass is available in the signal chain.",{880,429,650,26},14,muted,left);
                 label("LIBRARY / MODEL CATALOG: algorithmic voicings, not sampled IRs.",{880,464,650,26},13,muted,left);
             }
         }
         if(g.clipRegionIntersects(juce::Rectangle<int>{34,547,1604,171})){
-            panel(g,{34,547,1604,171});label("SIGNAL PATH",{52,552,185,20},12,gold,left);label("SERIAL  /  4 MODULES",{1390,552,227,20},12,muted,right);
+            panel(g,{34,547,1604,171});label("SIGNAL PATH",{52,552,185,20},12,gold,left);label("SERIAL  /  "+juce::String(int(draft_.count))+" MODULES",{1390,552,227,20},12,muted,right);
             const bool audition=processor_.auditionActive();
             const bool busy=(auditionPaintState_&4u)!=0;
-            label(audition?(busy?"AUDITION / AWAITING DSP ACK":processor_.auditionOriginal()?"AUDITION / A / ORIGINAL":"AUDITION / B / CANDIDATE"):"COMPARE TONES / STORED A/B",{310,550,550,26},12,audition?gold:muted,left);
+            label(audition?(busy?"AUDITION / AWAITING DSP ACK":processor_.auditionOriginal()?"AUDITION / A / ORIGINAL":"AUDITION / B / CANDIDATE"):"COMPARE TONES / STORED A/B",{310,550,455,26},12,audition?gold:muted,left);
+            paintBoardButton(g,boardEdit_,{790,548,200,28});
             for(unsigned i=0;i<2;++i){
                 const Rect b{1010.f+155.f*i,548,145,28};const auto& button=auditionButtons_[i];const bool enabled=button.isEnabled();
                 {juce::Graphics::ScopedSaveState save(g);g.setOpacity(enabled?1.f:.42f);image(g,i==0&&enabled?precision_.navOn:precision_.navOff,b);}
@@ -131,15 +135,18 @@
             const bool wet=hostOverlay_==HostOverlay::none;g.setColour(wet?juce::Colour(0xffb58b52):juce::Colour(0xff626b6c));g.fillRect(100.f,625.f,1472.f,2.f);
             forge65::signalEndpoint(g,{100,625,70,2},linkIn_,true);forge65::signalEndpoint(g,{1502,625,70,2},linkOut_,false);
             label("IN",{50,608,55,32},15,ink);label("OUT",{1570,608,50,32},15,ink);
+            if(dynamicChain())paintDynamicChain(g,wet);
+            else {
             const char* labels[]={"SILENT GATE",armix::guitarfx::gearName(draft_,armix::guitarfx::GearCategory::drive),armix::guitarfx::gearName(draft_,armix::guitarfx::GearCategory::amplifier),armix::guitarfx::gearName(draft_,armix::guitarfx::GearCategory::cabinet)};constexpr float center[]={269,638,1020,1373};
             for(unsigned i=0;i<4;++i){
-                tile(i,chainArt(i));const bool selected=tab_!=0&&focus_==i;const bool enabled=accepted_.blocks[i].enabled;
+                tile(i,chainArt(i));const bool selected=tab_!=0&&focus_==i;const bool enabled=acceptedEnabled(i);
                 label(labels[i],{center[i]-140,679,280,20},14,selected?gold:ink);
-                const bool pending=draft_.blocks[i].enabled!=enabled;
+                const bool pending=pendingBlock(i);
                 const auto b=modulePower(i);image(g,precision_.power,b);image(g,enabled&&wet?precision_.ledOn:precision_.ledOff,{b.getX()+5,b.getY()+7,9,9});
                 if(pending){g.setColour(juce::Colour(0xffffb54f));g.fillEllipse({b.getX()+6,b.getY()+8,7,7});}
                 label(pending?"WAIT":enabled?"ON":"OFF",{b.getX()+15,b.getY(),35,23},10,pending?juce::Colour(0xffffb54f):enabled?gold:muted);
                 if(selected){g.setColour(gold.withAlpha(.65f+.35f*opticalPaint_[i]));g.fillRoundedRectangle(Rect{center[i]-90,705,180,2},1);}
+            }
             }
         }
         if(g.clipRegionIntersects(juce::Rectangle<int>{34,731,1604,58})){
