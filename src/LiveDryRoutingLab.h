@@ -3975,7 +3975,8 @@ public:
         if(fx.processFaulted())return DetachedMailbox::unsupported;
         if(!fx.nativeControl||fx.nativeControl->stateSnapshotQuiescent())
             return DetachedMailbox::ready;
-        fx.nativeControl->settleDetachedStateStep();
+        try {fx.nativeControl->settleDetachedStateStep();}
+        catch(...) {return DetachedMailbox::unsupported;}
         return fx.nativeControl->stateSnapshotQuiescent()?
             DetachedMailbox::ready:DetachedMailbox::retry;
     }
@@ -4022,9 +4023,12 @@ public:
                 // copy. Only this detached path may capture a latency-
                 // revoked worker; live Save/Show still rejects its state.
                 armix::rt::RealtimeRenderPermit processorPermit((*owner)->processing);
-                if(!processorPermit)return {};
                 using Fresh=armix::vst::RuntimeVst3GraphProcessor::FreshState;
-                if((*owner)->processFaulted()){
+                if(!processorPermit){
+                    if(!c.allowRecoveryCheckpoint||++c.nativeSettlementAttempts<64)return {};
+                    // Metadata/checkpoint only; never touch a busy owner.
+                    if(!recover()&&!quarantine())return "FX render owner unavailable: "+(*owner)->catalogId;
+                }else if((*owner)->processFaulted()){
                     if(!recover()&&!quarantine())return "FX process faulted: "+(*owner)->catalogId;
                 }else{
                     const auto state=isolated->captureDetachedState(bytes);
@@ -4036,8 +4040,9 @@ public:
                     }
                     if(state!=Fresh::ready){
                         if(!c.allowRecoveryCheckpoint||
-                           (!isolated->copyDetachedRecoveryCheckpoint(bytes)&&!recover()&&!quarantine()))
-                            return "FX state not safely quiescent: "+(*owner)->catalogId;
+                           (!isolated->copyDetachedRecoveryCheckpoint(bytes)&&!recover())){
+                            if(!quarantine())return "FX state not safely quiescent: "+(*owner)->catalogId;
+                        }
                         if(!unavailable)c.usedRecoveryCheckpoint=true;
                     }
                 }
