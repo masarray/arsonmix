@@ -73,6 +73,8 @@ struct BrowserPcmMailbox final {
         if(offset<count)InterlockedExchangeAdd64(&dropped,count-offset);
         return offset;
     }
+    // Consumer only, at device epoch changes while producer may continue.
+    void discardQueued() noexcept {InterlockedExchange64(&read,load(write));}
     // Only one consumer owns observed and the source producer interface.
     // Bounded even if producer is faster. A generation change immediately
     // invalidates previously queued PCM. A dead process is handled by the
