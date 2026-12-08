@@ -16477,6 +16477,9 @@ private:
             const auto mode=args.getProperty("mode",{}).toString();
             const auto deck=args.getProperty("deckId","").toString();
             const bool player=mode=="PLAYER";
+            const bool browserSource=mode=="BROWSER";
+            const bool internal=player||browserSource;
+            const auto sourceId=browserSource?armix::browser::sourceId:player?(deck=="2"?2u:1u):0u;
             const auto leftValue=args.getProperty("left",{}),rightValue=args.getProperty("right",{});
             const int left=static_cast<int>(leftValue),right=static_cast<int>(rightValue);
             std::uint64_t id=0,ep=0,rev=0,roster=0;
@@ -16484,7 +16487,7 @@ private:
             // roster and sparse input registry, not serialized telemetry,
             // then admit the exact identity before any continuity action.
             const bool validPins=leftValue.isInt()&&rightValue.isInt()&&
-                ((mode=="NONE"||player)?left==-1&&right==-1:
+                ((mode=="NONE"||internal)?left==-1&&right==-1:
                     mode=="MONO"?left>=0&&right==-1:
                     mode=="STEREO"&&left>=0&&right>=0&&left!=right);
             const bool valid=request.startsWith("source-native-")&&
@@ -16493,11 +16496,11 @@ private:
                 armix::console::approvedNativeId(rawEp,ep)&&
                 armix::console::approvedNativeId(rawRev,rev)&&
                 armix::console::approvedNativeId(rawRoster,roster)&&
-                (mode=="NONE"||mode=="MONO"||mode=="STEREO"||player)&&
+                (mode=="NONE"||mode=="MONO"||mode=="STEREO"||internal)&&
                 validPins&&
                 (player?(deck=="1"||deck=="2"):deck.isEmpty())&&
                 engine_.nativeInputPatchAdmitted(ep,rev,roster,armix::mixer::ChannelId{id},
-                    left,right,mode=="STEREO"||player,player)&&
+                    left,right,mode=="STEREO"||internal,internal)&&
                 !nativeShowBusy_&&!studioBackupBusy_;
             LiveDryRoutingLab::NativeBusResult result;
             result.error="NATIVE_SOURCE_NOT_ADMITTED_OR_STALE";
@@ -16513,10 +16516,10 @@ private:
                     if(liveSwitch)return engine_.switchNativePhysicalSource(
                         ep,rev,roster,target,left,right,mode=="STEREO");
                     return engine_.patchNativeInputSource(ep,rev,roster,target,left,right,
-                        mode=="STEREO"||player,player?(deck=="2"?2u:1u):0u);
+                        mode=="STEREO"||internal,sourceId);
                 },liveEdit,[&](const auto& gate){
                     return engine_.patchNativeInputSource(ep,rev,roster,target,left,right,
-                        mode=="STEREO"||player,player?(deck=="2"?2u:1u):0u,gate);
+                        mode=="STEREO"||internal,sourceId,gate);
                 });
             }
             auto ack=std::make_unique<juce::DynamicObject>();
