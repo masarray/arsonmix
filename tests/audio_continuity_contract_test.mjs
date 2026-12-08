@@ -513,7 +513,7 @@ test('R1 admits a local input source handoff only when the live candidate retain
  assert.match(graph,/sourceTimelines_!=old.sourceTimelines_/);
  assert.match(graph,/changingSource&&\(n.role!=ChannelRole::input\|\|\s*\(!waking&&wasScheduled!=nowScheduled\)/);
  assert.match(graph,/!changingSource&&\(n.monoPan!=o.monoPan\|\|n.inputStereo!=o.inputStereo\|\|n.playerDeckId!=o.playerDeckId/);
- assert.match(graph,/if\(changingSource\|\|\(plan.rackJoin.value&&lanes_\[i\].id==plan.rackJoin\)\)/);
+ assert.match(graph,/if\(changingSource\|\|\(plan.rackJoin.value&&lanes_\[i\].id==plan.rackJoin\)\|\|\s*\(plan.rackMoveDestination.value&&lanes_\[i\].id==plan.rackMoveDestination\)\)\{\s*n.joinL=o.postFxL;n.joinR=o.postFxR;\s*n.joinRemaining=armix::dsp::RealtimeSlew64::samples;/);
  assert.match(graph,/!runtimeLatencyRetime&&latencySamples_!=old.latencySamples_/);
  assert.match(graph,/!delayEqual\(edgeDelays_,e,old.edgeDelays_,k\)/);
  const patch=read('src/LiveDryRoutingLab.h').split('NativeBusResult patchNativeInputSource(')[1].split('// Definitions are CONTROL metadata')[0];
