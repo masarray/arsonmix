@@ -643,10 +643,10 @@ public:
         g.setColour(juce::Colour::fromRGB(94,102,106).withAlpha(.72f));
         g.drawRect(getLocalBounds().reduced(1),1);
         g.setColour(juce::Colour::fromRGB(33,46,52));
-        g.setFont(inter(17.f).boldened());
+        g.setFont(inter(19.f,true));
         g.drawText("Graphic EQ 31",20,7,186,30,juce::Justification::centredLeft);
-        g.setFont(inter(10.f));
-        g.setColour(juce::Colour::fromRGB(63,80,88));
+        g.setFont(inter(11.5f));
+        g.setColour(juce::Colour(0xff3f5059));
         if(width>=920)
             g.drawText(juce::String::fromUTF8("ARSONMIX / 1/3 OCTAVE / ±12 dB"),
                        148,12,244,20,juce::Justification::centredLeft);
@@ -666,19 +666,23 @@ public:
                 sourceY*static_cast<float>(sliders_[0].getHeight())/2042.f);
         };
         g.setColour(juce::Colour(0xff344047));
-        g.setFont(inter(9.f).boldened());
+        g.setFont(inter(11.f,true,true));
         for(const auto& tick:std::array<std::pair<float,const char*>,3>{{
                 {208.75f,"+12"},{918.33f,"0"},{1627.92f,"-12"}}}) {
             const int labelY=majorTickY(tick.first)-9;
             g.drawText(tick.second,4,labelY,36,19,
                        juce::Justification::centredRight);
         }
-        g.setColour(juce::Colour(0xff344047));
-        g.setFont(inter(10.f).boldened());
         paintHostStereoMeter(g);
+        // The LED lane paints 7px L/R text. Reset font and ink after that
+        // paint, so the OUTPUT engraving never inherits the tiny lane font.
+        g.setColour(juce::Colour(0xff344047));
+        auto outputCaption=inter(12.f,true);
+        outputCaption.setExtraKerningFactor(.028f);
+        g.setFont(outputCaption);
         g.drawText("OUTPUT",outputRailX(),64,
                    rightRailWidth,17,juce::Justification::centred);
-        g.setFont(inter(10.f));
+        g.setFont(inter(11.5f,false,true));
         g.drawText(juce::String(level_.getValue(),1)+" dB",
                    outputRailX(),238,
                    rightRailWidth,20,juce::Justification::centred);
@@ -924,7 +928,13 @@ private:
         // callback boundary, including the post-EQ Output Level.
         (void)processor_.setBandsFromPreset(gains,0.f);
     }
-    static juce::Font inter(float size) {return juce::Font(juce::FontOptions(size));}
+    static juce::Font inter(float size,bool semibold=false,bool tabular=false) {
+        // The console's EmbeddedInterLookAndFeel resolves this explicit name
+        // to packaged Regular/SemiBold bytes. Never fake bold with a glow.
+        auto options=juce::FontOptions("Inter",semibold?"SemiBold":"Regular",size);
+        if(tabular)options=options.withFeatureEnabled(juce::FontFeatureTag("tnum"));
+        return juce::Font(options);
+    }
     class EqSkin final : public juce::LookAndFeel_V4 {
     public:
         EqSkin() {
@@ -970,7 +980,8 @@ private:
                 const auto state=static_cast<armix::ui::FxCaptionPower>(
                     int(button.getProperties().getWithDefault("fxCaptionPower",0)));
                 armix::ui::paintFxCaptionPower(g,button.getLocalBounds().toFloat(),state,
-                    highlighted&&button.isEnabled(),down&&button.isEnabled(),button.hasKeyboardFocus(false));
+                    highlighted&&button.isEnabled(),down&&button.isEnabled(),button.hasKeyboardFocus(false),
+                    armix::ui::FxCaptionPowerFace::geq31Figma);
                 return;
             }
             const bool size=button.getComponentID().startsWith("geq31.size.");
@@ -1108,11 +1119,11 @@ private:
             // Same centroid and baselines as the approved SVG projection.
             const auto centre=juce::roundToInt((237.76f-60.f)*float(width)/352.f);
             g.setColour(juce::Colour(0xff344047));
-            g.setFont(GraphicEq31Editor::inter(15.f).boldened());
+            g.setFont(GraphicEq31Editor::inter(15.5f,true,true));
             g.drawSingleLineText(name,centre,juce::roundToInt(1850.466f*float(height)/2042.f),
                                  juce::Justification::horizontallyCentred);
             g.setColour(juce::Colour(0xff5b6a72));
-            g.setFont(GraphicEq31Editor::inter(9.f));
+            g.setFont(GraphicEq31Editor::inter(10.f));
             g.drawSingleLineText(khz?"kHz":"Hz",centre,juce::roundToInt(1933.799f*float(height)/2042.f),
                                  juce::Justification::horizontallyCentred);
         }

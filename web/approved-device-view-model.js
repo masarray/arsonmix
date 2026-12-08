@@ -374,11 +374,11 @@
 
   // One transient draft for the existing Device Setup dialog. All native
   // inventory and installed PCM remain external readback, never owned here.
-  // Pure presentation policy: only a positive native startup request can
-  // open the existing Audio I/O surface. Closing or manually opening it
-  // consumes the request for this application session.
+  // Only a positive native startup/recovery request may open Audio I/O.
+  // A passive episode is not a request. Both share the same session receipt.
   function startupAudioSetupDecision(live,{presented=false,busy=false,blocked=false}={}){
-    return live?.startupAudioSetupRequired===true&&!presented&&!busy&&!blocked;
+    return (live?.startupAudioSetupRequired===true||live?.audioRecoverySetupRequired===true)&&
+      !presented&&!busy&&!blocked;
   }
   function setupSameEndpoint(active,draft) {
     return active?.driverReadbackStale!==true&&active?.open===true&&active.backend===draft?.backend&&

@@ -4279,6 +4279,11 @@ public:
 
     bool dryRoutingLabActive() const noexcept {return dryRoutingLab_.active();}
     bool hasBoundMixerRoute() const noexcept {return dryRoutingLab_.hasExplicitRoute();}
+    // CONTROL readback only; no additional hardware query or callback work.
+    bool hasVerifiedMixerSource() const noexcept {
+        return dryRoutingLab_.hasVerifiedNativeSources()||
+            (dryRoutingLab_.hasExplicitRoute()&&!dryRoutingLab_.channelIdPhysicalPcmActive());
+    }
     // Existing verified ASIO external-pair intent is a valid output user
     // selection even with SOURCE ONLY / PLAYER A and no microphone INPUT.
     bool hasVerifiedExternalOutputIntent() const noexcept {

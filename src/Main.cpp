@@ -21167,13 +21167,15 @@ private:
             static_cast<double> (diagnostics_.truncatedRecords()));
         if (startupError_.isNotEmpty() && !bool (state.getProperty ("connected", false)))
             state.getDynamicObject()->setProperty ("error", startupError_);
-        // Reuse the status handshake until the existing GUI has actually
-        // presented Audio I/O. No popup during device/session startup or
-        // vendor safe recovery; never interpret an ordinary hotplug as first run.
+        // One native-owned presentation receipt per application lifetime,
+        // shared by onboarding, recovery and manual opening. Neither status
+        // delivery nor a new fault resets it, including a WebView reload.
         const bool setupNeeded=!startupAudioSetupPresented_&&mixerSessionStartupInspected_&&
-            !pendingStartupAsioSettings_&&!pendingStartupWasapi_&&!deviceApply_.busy()&&
+            !updaterProbeMode_&&!pendingStartupAsioSettings_&&!pendingStartupWasapi_&&!deviceApply_.busy()&&
             !mixerSessionWorker_.busy()&&!nativeShowBusy_&&!studioBackupBusy_&&
             !startupFxGuard_&&!logicalVendorEditor_&&!vendorSafeRecoveryActive()&&
+            !automaticDriverLifecycleBlocked()&&!mixerFileDialogOpen_&&!namedIoFileChooser_&&!fxRackFileChooser_&&
+            engine_.diagnosticRoute()==armix::diagnostics::Route::normal&&
             (startupAudioSetupMissingProfile_||
              (startupAudioSetupFailed_&&startupError_.isNotEmpty()&&!engine_.directRouteAuthorized()));
         state.getDynamicObject()->setProperty("startupAudioSetupRequired",setupNeeded);
@@ -21184,18 +21186,32 @@ private:
         if(!deviceApply_.busy()&&engine_.directRouteAuthorized()&&engine_.hasBoundMixerRoute()&&
            !engine_.hasRetainedUnboundMixer())audioRecoveryPreviouslyBound_=true;
         const bool recoveryEligible=!setupNeeded&&!updaterProbeMode_&&audioEngineStarted_&&
-            ((mixerSessionStartupInspected_&&audioRecoveryPreviouslyBound_)||
+            ((mixerSessionStartupInspected_&&(audioRecoveryPreviouslyBound_||
+               mixerSessionRecoveryPending_||engine_.directRouteAuthorized()))||
              (pendingStartupWasapi_&&wasapiRecovery_.attempts()>=2))&&
             !pendingStartupAsioSettings_&&!deviceApply_.busy()&&!mixerSessionWorker_.busy()&&
             !nativeShowBusy_&&!studioBackupBusy_&&!catalog_.busy()&&!startupFxGuard_&&
             !logicalVendorEditor_&&!mixerFileDialogOpen_&&!namedIoFileChooser_&&!fxRackFileChooser_&&
             !pendingRetainedFxCapture_&&!engine_.isGraphSwitchPending()&&!automaticDriverLifecycleBlocked()&&
-            !engine_.independentClockActive()&&engine_.diagnosticRoute()==armix::diagnostics::Route::normal;
-        const bool recoveryNeeded=!engine_.directRouteAuthorized()||engine_.hasRetainedUnboundMixer();
+            !vendorSafeRecoveryActive()&&!engine_.independentClockActive()&&
+            engine_.diagnosticRoute()==armix::diagnostics::Route::normal;
+        const bool endpointLost=!engine_.directRouteAuthorized()||engine_.hasRetainedUnboundMixer();
+        // Player, SoundPad and SOURCE NONE can be valid without a physical
+        // capture. Demand MAIN only when native intent exists.
+        const bool mainExpected=engine_.wantsMainContinuation()||
+            (autoMainEpoch_==engine_.dryRoutingLabEpoch()&&autoMainEpoch_!=0&&
+             (!autoMainRequiresInput_||engine_.hasVerifiedMixerSource()||
+              engine_.hasVerifiedExternalOutputIntent()));
+        const bool recoveryNeeded=armix::device::audioRecoveryNeedsSetup(endpointLost,mainExpected,
+            engine_.isMonitorEnabled(),operatorOutputMuted_,
+            bool(state.getProperty("masterMute",false)),
+            int(state.getProperty("deviceOutputChannels",0))<2);
         const auto recoveryEpisode=audioRecoveryOffer_.observe(monotonicMilliseconds(),
             recoveryNeeded,recoveryEligible);
         state.getDynamicObject()->setProperty("audioRecoverySetupEpisode",
             juce::String(std::to_string(recoveryEpisode)));
+        state.getDynamicObject()->setProperty("audioRecoverySetupRequired",
+            recoveryEpisode!=0&&!startupAudioSetupPresented_);
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
         if(nativeMixerHost_){
             nativeMixerHost_->setOutputState(engine_.isMonitorEnabled(),engine_.secondaryArmed());

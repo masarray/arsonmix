@@ -7425,9 +7425,13 @@ test("P0 startup Audio I/O presentation is one-shot, native-owned and non-mutati
  new Function("module",vm)(m);
  const decide=m.exports.startupAudioSetupDecision;
  assert.equal(decide({startupAudioSetupRequired:true}),true);
- for(const state of [{presented:true},{busy:true},{blocked:true}])
+ assert.equal(decide({audioRecoverySetupRequired:true}),true);
+ for(const state of [{presented:true},{busy:true},{blocked:true}]){
    assert.equal(decide({startupAudioSetupRequired:true},state),false);
- for(const live of [null,{}, {startupAudioSetupRequired:false},{startupAudioSetupRequired:"true"}])
+   assert.equal(decide({audioRecoverySetupRequired:true},state),false);
+ }
+ for(const live of [null,{}, {startupAudioSetupRequired:false},{startupAudioSetupRequired:"true"},
+    {audioRecoverySetupEpisode:"2"},{audioRecoverySetupRequired:"true"},{audioRecoverySetupRequired:false}])
    assert.equal(decide(live),false);
  const host=read("src/Main.cpp"),bridge=read("web/approved-native-bridge.js");
  assert.match(host,/startupAudioSetupMissingProfile_=!saved/);
@@ -7438,6 +7442,9 @@ test("P0 startup Audio I/O presentation is one-shot, native-owned and non-mutati
  assert.match(bridge,/maybePresentStartupAudioSetup\(live\)/);
  const handler=bridge.slice(bridge.indexOf("function maybePresentStartupAudioSetup"),bridge.indexOf("function closeNativeAudioIO"));
  assert.match(handler,/openNativeAudioIO\(null,true\)/);
+ assert.match(handler,/openNativeAudioIO\(null,false,true\)/);
+ assert.match(host,/setProperty\("audioRecoverySetupRequired",\s*recoveryEpisode!=0&&!startupAudioSetupPresented_\)/);
+ assert.match(bridge,/if\(devicePanel&&!devicePanel.hidden\)return;/);
  assert.doesNotMatch(handler,/emitEvent|sendDeviceApply|monitor\(/);
  assert.match(bridge,/backend.emitEvent\("arMixAudioSetupPresented",\{\}\)/);
 });
