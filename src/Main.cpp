@@ -7341,7 +7341,7 @@ private:
                     [this]{engine_.beginManualAudioSetup();},
                     [this](MixerBindingMode mode)->Apply::BindResult {
                         mixerSessionError_.clear();
-                        if(finishAudioSetupAndRecoverMixer(mode))return {};
+                        if(finishAudioSetupAndRecoverMixer(mode,false,{},nullptr,false))return {};
                         return {mixerSessionError_.isNotEmpty()?mixerSessionError_:
                             juce::String("Retained mixer rollback could not be verified")};
                     },
@@ -9761,7 +9761,7 @@ private:
             replaceActive,nullptr,mode,external,false,allowFxHold?&held:nullptr);
         if(error.isEmpty()&&!held.isEmpty()){
             diagnostics_.record("DEVICE_APPLY_FX_HELD",held.joinIntoString(" | "));
-            emitNotice("Audio device applied. FX restore failed (active slot silent; serial bypass optional): "+
+            emitNotice("Audio device bound. FX restore failed (active slot silent; serial bypass optional): "+
                 held.joinIntoString("; "),true);
         }
         return error;
@@ -9772,7 +9772,7 @@ private:
                 armix::session::MixerDeviceBindingPolicy::Mode::exact,
             bool allowDeferredStartup=false,DeferredLiveApply liveApplyCompletion={},
             bool* liveApplyDeferred=nullptr,
-            LiveDryRoutingLab::RetainedMixerCapture* capturedRetained=nullptr,bool allowFxHold=false) {
+            LiveDryRoutingLab::RetainedMixerCapture* capturedRetained=nullptr,bool allowFxHold=true) {
         if(vendorSafeRecoveryActive()||engine_.hasRuntimeFxFault()) {
             mixerSessionRecoveryPending_=true;
             mixerSessionStatus_="STARTUP_FX_SAFE_RECOVERY";
@@ -17476,7 +17476,7 @@ private:
 #endif
     bool finishAudioSetupAndRecoverMixer(MixerBindingMode bindingMode=MixerBindingMode::exact,
                                          bool verifiedReturn=false,DeferredLiveApply liveApplyCompletion={},
-                                         bool* liveApplyDeferred=nullptr,bool allowFxHold=false) {
+                                         bool* liveApplyDeferred=nullptr,bool allowFxHold=true) {
         if(pendingRetainedFxCapture_ || logicalVendorEditor_ || mixerSessionWorker_.busy())return false;
         if(retainedOfflineFxActive_) {
             // Do not first reattach old PCM and then acknowledge Apply. The
@@ -17852,7 +17852,7 @@ private:
                             return job->batch.take(insert,state,out);
                         };
                         failure=safe->restoreDeviceMixerSession(std::move(job->doc),job->states,
-                            false,mode,&factory,!automatic);
+                            false,mode,&factory,true);
                     }
                     const bool restored=safe->finishOfflineMixerRebind(failure,id,resume);
                     if(restored)safe->deviceSettingsDirty_=true;

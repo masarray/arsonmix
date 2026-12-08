@@ -1667,10 +1667,10 @@ test('P0 explicit device Apply isolates only authenticated rejected built-ins an
  const restore=read('src/NativeMixerSessionFxRestore.h'),field=read('engine/builtin_fx/bender/FieldQualification.h');
  assert.ok(restore.indexOf('juce::SHA256(state.bytes).toHexString()!=insert.sha256')<restore.indexOf('std::make_unique<SavedBuiltInFxHold>'));
  assert.match(restore,/if\(!heldBuiltIns\|\|!builtIn\)/);
- assert.match(restore,/SavedBuiltInFxHold>\(state.bytes,wet\)/);
+ assert.match(restore,/SavedBuiltInFxHold>\(original,wet\)/);
  assert.match(restore,/processBlock\(juce::AudioBuffer<float>& pcm,juce::MidiBuffer& midi\) override \{pcm.clear\(\);midi.clear\(\);\}/);
  assert.match(main,/&liveApplyDeferred,true\)/);
  assert.match(main,/allowFxHold\?&held:nullptr/);
- assert.match(main,/false,mode,&factory,!automatic\)/);
+ assert.match(main,/false,mode,&factory,true\)/);
  assert.match(field,/DEVICE_APPLY_FLUX_STATE_ISOLATION_PASS/);
 });

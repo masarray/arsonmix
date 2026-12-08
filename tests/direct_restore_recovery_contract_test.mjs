@@ -206,8 +206,8 @@ test('a held primary render defers even device and FX diagnostic readback',()=>{
   assert.match(service,/live.directCallbackCount\(\)!=callbacks/);
   assert.match(service,/now-safe->offlineReturnProgressMs_<=500/);
   assert.match(service,/!Binding::sameBinding\(binding,current.live\)/);
-  assert.ok(service.indexOf('job->batch.take(insert,state,out)')<service.indexOf('live.restoreNativeMixerSession(std::move(job->doc)'));
-  assert.ok(service.indexOf('live.restoreNativeMixerSession(std::move(job->doc)')<service.indexOf('safe->finishOfflineMixerRebind(failure,id,resume)'));
+  assert.ok(service.indexOf('job->batch.take(insert,state,out)')<service.indexOf('safe->restoreDeviceMixerSession(std::move(job->doc)'));
+  assert.ok(service.indexOf('safe->restoreDeviceMixerSession(std::move(job->doc)')<service.indexOf('safe->finishOfflineMixerRebind(failure,id,resume)'));
   const finish=main.slice(main.indexOf('bool finishOfflineMixerRebind('),main.indexOf('bool finishAudioSetupAndRecoverMixer('));
   assert.ok(finish.indexOf('return false;')<finish.indexOf('retainedOfflineFxActive_=false'));
   assert.match(finish,/if\(resume && !operatorOutputMuted_\)requestAutomaticMain\(false\)/);

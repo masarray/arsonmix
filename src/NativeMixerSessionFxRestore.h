@@ -19,19 +19,19 @@
 // Prepare ALL owned VST3 processors on CONTROL before the one ChannelId PCM
 // publisher commit. Never re-use a previous device epoch's processor.
 namespace armix::session {
-// Explicit Audio I/O Apply may isolate a rejected built-in state without
+// Verified device binding may isolate a rejected built-in state without
 // destroying its slot, identity or bytes. This is not the original DSP:
 // active hold silences the affected insert; ordinary serial bypass is an
 // explicit user decision, while wet-only returns must stay silent.
 class SavedBuiltInFxHold final : public juce::AudioProcessor,
                                 public armix::mixer::RealtimeNativeFxControl {
-    const juce::MemoryBlock saved_;
+    const std::shared_ptr<const juce::MemoryBlock> saved_;
     const bool wet_;
 public:
-    SavedBuiltInFxHold(const juce::MemoryBlock& saved,bool wet)
+    SavedBuiltInFxHold(std::shared_ptr<const juce::MemoryBlock> saved,bool wet)
         : AudioProcessor(BusesProperties().withInput("Input",juce::AudioChannelSet::stereo(),true)
               .withOutput("Output",juce::AudioChannelSet::stereo(),true)),
-          saved_(saved),wet_(wet) {}
+          saved_(std::move(saved)),wet_(wet) {}
     const juce::String getName() const override {return "Unavailable FX";}
     bool acceptsMidi() const override {return false;}
     bool producesMidi() const override {return false;}
@@ -56,7 +56,7 @@ public:
     bool bypassToSilence() const noexcept override {return wet_;}
     bool supportsLiveStateSnapshot() const noexcept override {return true;}
     bool preservesEmptyStateSnapshot() const noexcept override {return true;}
-    void getStateInformation(juce::MemoryBlock& out) override {out=saved_;}
+    void getStateInformation(juce::MemoryBlock& out) override {out=*saved_;}
     void setStateInformation(const void*,int) override {} // never overwrite rejected original bytes
 };
 
@@ -119,6 +119,9 @@ public:
            epoch==0||pcmRevision==0)
             return "Invalid driver/epoch for VST3 restoration";
         juce::StringArray held;
+        // Shared immutable rejected blobs: cloned slots cannot multiply the
+        // saved-state budget. The AUDIO path never accesses these pointers.
+        std::unordered_map<std::string,std::shared_ptr<const juce::MemoryBlock>> heldStates;
         std::vector<Bank::Assignment> assignments;
         assignments.reserve(doc.roster.size());
         // Index ONCE. A large dynamic mixer must not rescan every channel
@@ -193,7 +196,9 @@ public:
                         if(!heldBuiltIns||!builtIn)
                             return error.isNotEmpty()?error:juce::String("Saved FX prepared owner unavailable");
                         const bool wet=armix::mixer::isWetReturnCatalog(insert.catalogId.toStdString());
-                        processor=std::make_unique<SavedBuiltInFxHold>(state.bytes,wet);
+                        auto& original=heldStates[insert.sha256.toStdString()];
+                        if(!original)original=std::make_shared<const juce::MemoryBlock>(state.bytes);
+                        processor=std::make_unique<SavedBuiltInFxHold>(original,wet);
                         processor->prepareToPlay(sampleRate,frames);
                         heldSlot=true;faultDryEligible=false;
                         held.add(juce::String(ch.name)+" / "+juce::String(static_cast<int>(insert.slot+1))+
