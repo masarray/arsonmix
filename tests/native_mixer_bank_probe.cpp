@@ -3412,6 +3412,7 @@ int runBankProbe(int argc,char** argv){
         checkRail(*wireRail, Row::wire);
         gainMode->onClick();
         check(bank.foldState().view == ProcessingView::gain, "toolbar selects gain");
+        check(effectsRail->getTitle()=="Input gain section","the rail caption and accessible name follow GAIN");
         const auto wasExpanded = bank.foldState().effects;
         click(*effectsRail);
         check(bank.foldState().view == ProcessingView::gain && bank.foldState().effects != wasExpanded,
@@ -3419,6 +3420,21 @@ int runBankProbe(int argc,char** argv){
         checkRail(*effectsRail, Row::effects);
     }
     bank.setSize(626, 866);
+    bank.setFold({true,true,true,ProcessingView::effects}, false);
+    const auto fxSection=effectsRail->createComponentSnapshot(effectsRail->getLocalBounds());
+    bank.setFold({true,true,true,ProcessingView::gain}, false);
+    const auto gainSection=effectsRail->createComponentSnapshot(effectsRail->getLocalBounds());
+    check(fxSection.getBounds()==gainSection.getBounds()&&effectsRail->getTitle()=="Input gain section",
+          "switching the caption retains fold geometry and GAIN accessibility");
+    const auto countLightOutsideFx=[&]{
+        int count=0;
+        for(int y=gainSection.getHeight()/2-18;y<gainSection.getHeight()/2+18;++y)
+            if(std::abs(y-gainSection.getHeight()/2)>8)
+                for(int x=6;x<21;++x)
+                    if(gainSection.getPixelAt(x,y).getGreen()>140&&fxSection.getPixelAt(x,y).getGreen()<=140)++count;
+        return count;
+    };
+    check(countLightOutsideFx()>10,"standing GAIN caption extends beyond the square FX glyph");
     bank.setFold({}, false);
     if(argc>1){
         auto image=bank.createComponentSnapshot(bank.getLocalBounds(),true,1.f);
