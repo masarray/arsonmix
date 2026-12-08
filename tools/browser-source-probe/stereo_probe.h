@@ -7,9 +7,10 @@
 namespace armix::browser_probe {
 // Called only from the CEF audio capture thread; inspected after CefShutdown.
 struct StereoProbe {
+    explicit StereoProbe(int expectedRate=48000):expectedRate_(expectedRate) {}
     void start(int channels, int rate) noexcept {
         rate_ = rate;
-        stereo_ = channels == 2 && rate == 48000;
+        stereo_ = channels == 2 && rate == expectedRate_;
         crossing_.fill(0);
         last_.fill(0);
         activeFrames_ = 0;
@@ -43,6 +44,7 @@ struct StereoProbe {
 private:
     std::array<unsigned,2> crossing_{};
     std::array<float,2> last_{};
+    const int expectedRate_;
     int rate_=0,activeFrames_=0;
     bool stereo_=false,bad_=false,stereoTone_=false;
 };

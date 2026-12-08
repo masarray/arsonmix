@@ -296,6 +296,40 @@ public:
                 ChannelEdit::Kind::setMute:ChannelEdit::Kind::setSolo;
             edit.enabled=static_cast<bool>(number);
             result=editor_.edit(expected,std::span<const ChannelEdit>{&edit,1});
+        } else if(operation=="SET_INTERNAL_SOURCE") {
+            const auto* row=editor_.roster().find(id);
+            const auto mode=payload.getProperty("mode","").toString();
+            const auto deck=payload.getProperty("deckId","").toString();
+            if(!row||row->role!=Role::input||
+               !((mode=="NONE"&&deck.isEmpty())||
+                 (mode=="PLAYER"&&(deck=="1"||deck=="2"))))
+                return bad("INVALID_LOGICAL_INTERNAL_SOURCE");
+            edit.kind=ChannelEdit::Kind::touchDocumentRevision;
+            result=editor_.edit(expected,std::span<const ChannelEdit>{&edit,1});
+        } else if(operation=="MOVE_FX_REFERENCE") {
+            const auto* row=editor_.roster().find(id);
+            const auto v=payload.getProperty("slot",{}),pos=payload.getProperty("toSlot",{});
+            std::uint64_t target=0;
+            if(!row||row->role==Role::monitor||!v.isInt()||!pos.isInt()||
+               static_cast<int>(v)<0||static_cast<int>(pos)<0||
+               !parseDecimal(payload.getProperty("toChannelId",{}),target))
+                return bad("INVALID_LOGICAL_FX_MOVE");
+            const auto from=static_cast<std::size_t>(static_cast<int>(v));
+            const auto to=static_cast<std::size_t>(static_cast<int>(pos));
+            const auto* destination=editor_.roster().find({target});
+            if(!destination||destination->role==Role::monitor||
+               from>=row->insertCatalogIds.size()||
+               payload.getProperty("instanceId","").toString()!=fxToken(id,from)||
+               (target==id.value&&from==to))
+                return bad("INVALID_LOGICAL_FX_MOVE");
+            if(armix::mixer::isWetReturnCatalog(row->insertCatalogIds[from])&&
+               target!=id.value&&(destination->role!=Role::fxReturn||
+                std::count_if(row->insertCatalogIds.begin(),row->insertCatalogIds.end(),
+                              armix::mixer::isWetReturnCatalog)==1))
+                return bad("FX_RETURN_REQUIRES_WET_PROCESSOR");
+            edit.kind=ChannelEdit::Kind::moveInsertReference;
+            edit.target={target};edit.position=from;edit.insertPosition=to;
+            result=editor_.edit(expected,std::span<const ChannelEdit>{&edit,1});
         } else if(operation=="REMOVE_FX_REFERENCE") {
             const auto* row=editor_.roster().find(id);
             const auto v=payload.getProperty("slot",{});
@@ -399,6 +433,36 @@ public:
             return ack;
         }
         sync();
+        if(operation=="SET_INTERNAL_SOURCE") {
+            const auto mode=payload.getProperty("mode","").toString();
+            const auto deck=mode=="PLAYER"?
+                (payload.getProperty("deckId","").toString()=="2"?2u:1u):0u;
+            // Persist the same unique virtual deck ownership as the live
+            // patch. No device ordinal or audio admission is fabricated.
+            auto& sources=document_.request.sources;
+            std::erase_if(sources,[&](const auto& source){
+                return source.id==id||(deck&&source.kind==DynamicSourceKind::playerDeck&&source.deckId==deck);
+            });
+            std::erase_if(document_.waitingAsioInputs,[&](const auto& source){return source.id==id;});
+            (void)document_.logicalInputs.assign(id.value,0);
+            if(deck)sources.push_back({id,-1,-1,true,DynamicSourceKind::playerDeck,deck});
+        }
+        if(operation=="MOVE_FX_REFERENCE") {
+            const auto from=edit.position,to=edit.insertPosition;
+            const auto dest=edit.target;
+            // Apply the exact same permutation to stored state owners and
+            // planned bypass metadata. Binary blobs/instance IDs are retained.
+            auto remap=[&](auto& item){
+                if(item.channel==id&&item.slot==from){item.channel=dest;item.slot=to;return;}
+                if(item.channel==id&&item.slot>from)--item.slot;
+                if(item.channel==dest&&item.slot>=to)++item.slot;
+            };
+            for(auto& fx:document_.inserts)remap(fx);
+            for(auto& item:document_.plannedSlotBypassed)remap(item);
+            std::sort(document_.inserts.begin(),document_.inserts.end(),[](const auto& a,const auto& b){
+                return std::tie(a.channel.value,a.slot)<std::tie(b.channel.value,b.slot);
+            });
+        }
         if(operation=="REMOVE_FX_REFERENCE") {
             const auto erased=static_cast<std::size_t>(static_cast<int>(
                 payload.getProperty("slot",0)));
@@ -477,7 +541,7 @@ public:
             "REMOVE_BUS","RENAME_CHANNEL","SET_FADER","SET_INPUT_GAIN","SET_WIRE_SUM_GAIN","SET_PAN","SET_MUTE",
             "SET_SOLO","SET_PROCESSING_FORMAT","WIRE_TRANSACTION",
             "SET_SEND_ENABLED","SET_SEND_TAP","SET_WIRE_GAIN",
-            "ADD_FX_REFERENCE","REMOVE_FX_REFERENCE",
+            "ADD_FX_REFERENCE","REMOVE_FX_REFERENCE","MOVE_FX_REFERENCE","SET_INTERNAL_SOURCE",
             "SET_FX_SLOT_BYPASS","SET_FX_RACK_BYPASS"})operations.add(juce::String(op));
         set(cap,"supportedOps",juce::var(operations));
         set(cap,"dynamicChannels",true);set(cap,"groups",true);
@@ -505,6 +569,13 @@ public:
             set(channel,"controls",controls);
             auto source=object();
             set(source,"sourceFormat","NONE");
+            for(const auto& patch:document_.request.sources)
+                if(patch.id==row.id&&patch.kind==DynamicSourceKind::playerDeck&&
+                   (patch.deckId==1||patch.deckId==2)){
+                    set(source,"sourceFormat","PLAYER");
+                    set(source,"playerDeckId",str(patch.deckId));
+                    break;
+                }
             set(channel,"source",source);
             juce::Array<juce::var> inserts,sends;
             for(std::size_t slot=0;slot<row.insertCatalogIds.size();++slot) {

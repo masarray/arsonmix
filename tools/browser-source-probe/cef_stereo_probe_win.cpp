@@ -11,6 +11,9 @@
 #include "include/cef_sandbox_win.h"
 #include "include/cef_task.h"
 #include "stereo_probe.h"
+#include "../../engine/browser/BrowserPcmSource.h"
+#include <thread>
+#include <chrono>
 
 namespace {
 constexpr char tonePage[] = R"(
@@ -46,7 +49,7 @@ private:
 
 class Client final : public CefClient, public CefAudioHandler, public CefLifeSpanHandler {
 public:
-    explicit Client(armix::browser_probe::StereoProbe& meter):meter_(meter) {}
+    Client(armix::browser_probe::StereoProbe& meter,armix::browser::BrowserPcmSource& source):meter_(meter),source_(source) {}
     CefRefPtr<CefAudioHandler> GetAudioHandler() override {return this;}
     CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override {return this;}
     bool GetAudioParameters(CefRefPtr<CefBrowser>, CefAudioParameters& p) override {
@@ -57,24 +60,27 @@ public:
     }
     void OnAudioStreamStarted(CefRefPtr<CefBrowser>,const CefAudioParameters& p,int channels) override {
         meter_.start(channels,p.sample_rate);
+        source_.start(channels,p.sample_rate);
     }
     void OnAudioStreamPacket(CefRefPtr<CefBrowser>,const float** data,int frames,int64_t) override {
         meter_.packet(data,frames);
+        source_.push(data,frames);
     }
-    void OnAudioStreamStopped(CefRefPtr<CefBrowser>) override {}
-    void OnAudioStreamError(CefRefPtr<CefBrowser>,const CefString&) override {}
+    void OnAudioStreamStopped(CefRefPtr<CefBrowser>) override {source_.stop();}
+    void OnAudioStreamError(CefRefPtr<CefBrowser>,const CefString&) override {source_.stop();}
     void OnAfterCreated(CefRefPtr<CefBrowser> b) override {
         CefPostDelayedTask(TID_UI,new CloseProbe(b),7000);
     }
     void OnBeforeClose(CefRefPtr<CefBrowser>) override {CefQuitMessageLoop();}
 private:
     armix::browser_probe::StereoProbe& meter_;
+    armix::browser::BrowserPcmSource& source_;
     IMPLEMENT_REFCOUNTING(Client);
 };
 
 class App final : public CefApp, public CefBrowserProcessHandler {
 public:
-    explicit App(armix::browser_probe::StereoProbe& meter):meter_(meter) {}
+    App(armix::browser_probe::StereoProbe& meter,armix::browser::BrowserPcmSource& source):meter_(meter),source_(source) {}
     CefRefPtr<CefBrowserProcessHandler> GetBrowserProcessHandler() override {return this;}
     void OnBeforeCommandLineProcessing(const CefString& process,CefRefPtr<CefCommandLine> command) override {
         if (process.empty()) command->AppendSwitchWithValue("autoplay-policy","no-user-gesture-required");
@@ -84,11 +90,12 @@ public:
         window.SetAsPopup(nullptr,L"ArSonMix CEF stereo probe");
         window.runtime_style=CEF_RUNTIME_STYLE_ALLOY;
         const auto url="data:text/html;base64,"+CefBase64Encode(tonePage,sizeof(tonePage)-1).ToString();
-        if (!CefBrowserHost::CreateBrowser(window,new Client(meter_),url,CefBrowserSettings{},nullptr,nullptr))
+        if (!CefBrowserHost::CreateBrowser(window,new Client(meter_,source_),url,CefBrowserSettings{},nullptr,nullptr))
             CefQuitMessageLoop();
     }
 private:
     armix::browser_probe::StereoProbe& meter_;
+    armix::browser::BrowserPcmSource& source_;
     IMPLEMENT_REFCOUNTING(App);
 };
 }
@@ -103,13 +110,38 @@ CEF_BOOTSTRAP_EXPORT int RunWinMain(HINSTANCE instance,LPWSTR,int,void* sandbox,
     CefSettings settings;
     settings.no_sandbox=false;
     armix::browser_probe::StereoProbe meter;
-    if (!CefInitialize(args,settings,new App(meter),sandbox)) return 3;
+    armix::browser::BrowserPcmSource source;
+    if(!source.prepare(44100,441))return 5;
+    armix::browser_probe::StereoProbe rendered(44100);
+    rendered.start(2,44100);
+    if (!CefInitialize(args,settings,new App(meter,source),sandbox)) return 3;
+    // Simulated independent render clock, no physical device opened.
+    std::jthread render([&](std::stop_token token){
+        using namespace std::chrono;
+        std::array<float,441> l{},r{};
+        const float* pcm[]={l.data(),r.data()};
+        auto next=steady_clock::now();
+        while(!token.stop_requested()){
+            source.pull(l.data(),r.data(),441);
+            rendered.packet(pcm,441);
+            next+=milliseconds(10);
+            std::this_thread::sleep_until(next);
+        }
+    });
     CefRunMessageLoop();
     CefShutdown();
+    render.request_stop();render.join();
+    const auto status=source.status();
     std::ofstream report("cef-stereo-receipt.json",std::ios::trunc);
     report << "{\"sandboxBootstrap\":true,\"stereoTone\":" << (meter.pass()?"true":"false")
            << ",\"capturedFrames\":" << meter.activeFrames()
-           << ",\"leftHz\":" << meter.frequency(0) << ",\"rightHz\":" << meter.frequency(1) << "}\n";
+           << ",\"leftHz\":" << meter.frequency(0) << ",\"rightHz\":" << meter.frequency(1)
+           << ",\"asrc44100\":" << (rendered.pass()?"true":"false")
+           << ",\"renderFrames\":" << rendered.activeFrames()
+           << ",\"renderLeftHz\":" << rendered.frequency(0)
+           << ",\"renderRightHz\":" << rendered.frequency(1)
+           << ",\"overflowFrames\":" << status.overflowFrames
+           << ",\"underflowFrames\":" << status.underflowFrames << "}\n";
     report.close();
-    return meter.pass()&&report.good()?0:4;
+    return meter.pass()&&rendered.pass()&&status.overflowFrames==0&&report.good()?0:4;
 }

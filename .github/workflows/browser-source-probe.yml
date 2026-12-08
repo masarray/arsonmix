@@ -78,7 +78,7 @@ jobs:
         run: |
           cmake -S tools/browser-source-probe -B build-cef -G 'Visual Studio 17 2022' -A x64 "-DCEF_ROOT=$env:CEF_ROOT"
           if ($LASTEXITCODE -ne 0) { throw 'Configure failed' }
-          cmake --build build-cef --config Release --target browser_probe stereo_contract --parallel
+          cmake --build build-cef --config Release --target browser_probe stereo_contract browser_pcm_contract --parallel
           if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
           ctest --test-dir build-cef -C Release --output-on-failure
           if ($LASTEXITCODE -ne 0) { throw 'Stereo verifier self-test failed' }
@@ -98,6 +98,8 @@ jobs:
           $receipt = Get-Content (Join-Path $dir 'cef-stereo-receipt.json') -Raw | ConvertFrom-Json
           if (!$receipt.sandboxBootstrap -or !$receipt.stereoTone -or $receipt.capturedFrames -lt 24000) { throw 'Stereo evidence absent' }
           if ([math]::Abs($receipt.leftHz - 440) -gt 5 -or [math]::Abs($receipt.rightHz - 660) -gt 5) { throw 'Wrong stereo tones' }
+          if (!$receipt.asrc44100 -or $receipt.renderFrames -lt 22050 -or $receipt.overflowFrames -ne 0) { throw 'ASRC evidence absent or overflow' }
+          if ([math]::Abs($receipt.renderLeftHz - 440) -gt 5 -or [math]::Abs($receipt.renderRightHz - 660) -gt 5) { throw 'Wrong ASRC stereo tones' }
           $receipt | ConvertTo-Json
       - name: Retain capability receipt, not a mixer package
         if: always()

@@ -30,3 +30,7 @@ add_executable(stereo_contract stereo_probe_test.cpp)
 target_compile_features(stereo_contract PRIVATE cxx_std_20)
 enable_testing()
 add_test(NAME stereo_contract COMMAND stereo_contract)
+
+add_executable(browser_pcm_contract browser_pcm_source_test.cpp)
+target_compile_features(browser_pcm_contract PRIVATE cxx_std_20)
+add_test(NAME browser_pcm_contract COMMAND browser_pcm_contract)

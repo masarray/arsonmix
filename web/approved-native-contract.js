@@ -946,6 +946,26 @@
           Array.isArray(p.beforeInsertCatalogs) &&
           p.beforeInsertCatalogs.length<8 &&
           equal(catalogs(),[...p.beforeInsertCatalogs,v.catalogId]);
+      case "SET_INTERNAL_SOURCE":
+        return !!row&&row.role==="INPUT"&&
+          (v.mode==="NONE"?row.source?.sourceFormat==="NONE":
+           v.mode==="PLAYER"&&["1","2"].includes(v.deckId)&&
+           row.source?.sourceFormat==="PLAYER"&&row.source?.playerDeckId===v.deckId&&
+           graph.channels.filter(ch=>ch.source?.sourceFormat==="PLAYER"&&
+             ch.source?.playerDeckId===v.deckId).length===1);
+      case "MOVE_FX_REFERENCE": {
+        const before=p.beforeInsertCatalogs,dest=p.beforeDestinationCatalogs;
+        const slot=v.slot,to=v.toSlot,same=p.channelId===v.toChannelId;
+        if(!row||!Array.isArray(before)||!Array.isArray(dest)||
+           !Number.isInteger(slot)||slot<0||slot>=before.length||
+           !Number.isInteger(to)||to<0||to>dest.length-(same?1:0)||
+           (!same&&dest.length>=8))return false;
+        const from=before.slice(),moved=from.splice(slot,1)[0];
+        if(same){from.splice(to,0,moved);return equal(catalogs(),from);}
+        const target=dest.slice();target.splice(to,0,moved);
+        const after=graph.channels.find(ch=>ch.id===v.toChannelId)?.inserts?.map(fx=>fx.catalogId);
+        return equal(catalogs(),from)&&equal(after,target);
+      }
       case "REMOVE_FX_REFERENCE": {
         const before=p.beforeInsertCatalogs,slot=v.slot;
         if(!row || !Array.isArray(before) || !Number.isInteger(slot) ||

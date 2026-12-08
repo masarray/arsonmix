@@ -4675,11 +4675,29 @@ private:
         if(retainedOfflineFxActive_)retainedOfflineLastActivityMs_=monotonicMilliseconds();
         // Durable logical workspace edits never grant PCM admission.
         const auto snapshot=approvedNativeSnapshot();
+        bool vendorEditorAffected=logicalVendorEditor_.has_value();
+        if(logicalVendorEditor_&&request.getProperty("operation","").toString()=="MOVE_FX_REFERENCE"){
+            const auto payload=request.getProperty("payload",{});
+            const auto& owner=logicalVendorEditor_->insert;
+            // Only a changed positional lease needs the existing safe editor
+            // close/save policy. An unrelated offline editor must not block MOVE.
+            const auto channel=juce::String(owner.channel.value);
+            const auto from=request.getProperty("channelId",{}).toString();
+            const auto to=payload.getProperty("toChannelId",{}).toString();
+            const auto slot=payload.getProperty("slot",{}),pos=payload.getProperty("toSlot",{});
+            if(slot.isInt()&&pos.isInt()&&static_cast<int>(slot)>=0&&static_cast<int>(pos)>=0){
+                const auto a=static_cast<std::size_t>(static_cast<int>(slot));
+                const auto z=static_cast<std::size_t>(static_cast<int>(pos));
+                vendorEditorAffected=from==to?
+                    channel==from&&owner.slot>=std::min(a,z)&&owner.slot<=std::max(a,z):
+                    (channel==from&&owner.slot>=a)||(channel==to&&owner.slot>=z);
+            }
+        }
         logicalMixer_.handleIntent(request,{
             deviceApply_.busy() || nativeShowBusy_ || studioBackupBusy_ ||
                 engine_.isGraphSwitchPending(),
             snapshot.getProperty("logicalMixer",{}).isObject(),
-            logicalVendorEditor_.has_value()
+            vendorEditorAffected
         },[this](const juce::String& key) {
             return armix::builtin_fx::findNativeBuiltInFx(key) ||
                 (!catalog_.busy() && catalog_.find(key));
