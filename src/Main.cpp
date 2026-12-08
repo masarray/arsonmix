@@ -21207,7 +21207,6 @@ private:
                 // Native opens on Mixer. A recovery suggestion must not
                 // steal the active tab or open an unsolicited modal surface.
                 nativeMixerHost_->notice("Audio I/O needs attention - open AUDIO I/O",true);
-            });
             }
         }
 #endif

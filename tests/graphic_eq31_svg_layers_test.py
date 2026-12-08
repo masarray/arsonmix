@@ -59,8 +59,8 @@ class OwnerOriginalSvgLayersTests(unittest.TestCase):
         self.assertIn('BinaryData::slider_eq_grp_svg', self.native)
         self.assertIn('getChildByAttribute("id","Text")', self.native)
         self.assertIn('getChildByAttribute("id","THUMB")', self.native)
-        self.assertIn('tspan->addTextElement(number)', self.native)
-        self.assertIn('unitSpan->addTextElement(isKhz?"kHz":"Hz")', self.native)
+        self.assertIn('drawSingleLineText(name,centre', self.native)
+        self.assertIn('drawSingleLineText(khz?"kHz":"Hz",centre', self.native)
         self.assertIn('thumbGroups_[band]->setTransform(juce::AffineTransform::translation(0.f, shift))', self.native)
         self.assertIn('authoredFader->findChildWithID("THUMB")', self.native)
         self.assertIn('juce::Drawable::createFromSVG(*document)', self.native)
@@ -79,10 +79,10 @@ class OwnerOriginalSvgLayersTests(unittest.TestCase):
         self.assertIn('g.drawImageWithin(brushedMetal_', self.native)
         # Use the original source THUMB raster rather than a vector-only
         # substitute, preserving author artwork and animation semantics.
-        self.assertIn('rasterShadow->setAttribute("opacity",0.87)', self.native)
+        self.assertIn('shadow->setOpacity(.87f)', self.native)
         self.assertNotIn('removeChildElement(bitmapWrapper,true)', self.native)
         self.assertIn('authoredFader->findChildWithID("THUMB")', self.native)
-        self.assertIn('juce::DropShadow(juce::Colours::black.withAlpha(.30f)', self.native)
+        self.assertIn('use->setAttribute("xlink:href",use->getStringAttribute("href"))', self.native)
         self.assertIn('juce::RectanglePlacement::stretchToFit', self.native)
 
     def test_hardware_visual_fidelity_and_no_noise(self):
@@ -90,22 +90,22 @@ class OwnerOriginalSvgLayersTests(unittest.TestCase):
         self.assertIn('getChildByAttribute("id","g1")', self.native)
         self.assertIn('"#929b9f","#a6afb3"', self.native)
         self.assertIn('getChildByAttribute("id","g2")', self.native)
-        self.assertIn('"#080c0f","#12181c"', self.native)
+        self.assertIn('"#080b0d","#13181c"', self.native)
         self.assertIn('static constexpr int bandCellWidth=40', self.native)
-        self.assertIn('setSize(1430,305)', self.native)
-        self.assertIn('font-family: Inter; font-size: 27px; font-weight: 700', self.native)
-        self.assertIn('font-family: Inter; font-size: 18px; font-weight: 600', self.native)
-        self.assertIn('unitSpan->addTextElement(isKhz?"kHz":"Hz")', self.native)
-        self.assertIn('return juce::Font("Inter",size,juce::Font::plain)', self.native)
+        self.assertIn('setSize(1430,280)', self.native)
+        self.assertIn('GraphicEq31Editor::inter(15.f).boldened()', self.native)
+        self.assertIn('GraphicEq31Editor::inter(9.f)', self.native)
+        self.assertIn('drawSingleLineText(khz?"kHz":"Hz",centre', self.native)
+        self.assertIn('return juce::Font(juce::FontOptions(size))', self.native)
         self.assertIn('getChildByAttribute("class","s5")', self.native)
         self.assertIn('getChildByAttribute("class","s6")', self.native)
         # SVG tick coordinates are kept; each is mapped through the
-        # same 229px fader height and printed at BOTH window edges.
+        # same 229px fader height with one left ruler as in WebView.
         self.assertIn('{208.75f,"+12"}',self.native)
         self.assertIn('{918.33f,"0"}',self.native)
         self.assertIn('{1627.92f,"-12"}',self.native)
-        self.assertIn('viewport_.getRight()+6,labelY,36,19',self.native)
-        self.assertIn('g.setFont(inter(11.f).boldened())',self.native)
+        self.assertNotIn('viewport_.getRight()+6,labelY,36,19',self.native)
+        self.assertIn('g.setFont(inter(9.f).boldened())',self.native)
         self.assertNotIn('smile_', self.native)
         self.assertNotIn('peakLabel_', self.native)
         self.assertIn('void timerCallback() override', self.native)
@@ -144,8 +144,8 @@ class OwnerOriginalSvgLayersTests(unittest.TestCase):
         self.assertNotIn('processor_.setBandFromUi(i,presetGain(choice,graphicEq31Hz[i]))',self.native)
         self.assertIn('int matchingFactoryPreset() const', self.native)
         self.assertIn('if(preset_.getSelectedId()!=accepted)', self.native)
-        self.assertIn('flat_.setBounds(r-125,16,44,24)', self.native)
-        self.assertIn('constexpr int x0=45, artY=55, artH=229', self.native)
+        self.assertIn('flat_.setBounds(presetX+224,11,44,24)', self.native)
+        self.assertIn('constexpr int x0=43, artY=46, artH=229', self.native)
         self.assertNotIn('jump_', self.native)
 
     def test_black_svg_ticks_but_original_source_unchanged(self):
@@ -163,25 +163,30 @@ class OwnerOriginalSvgLayersTests(unittest.TestCase):
         for color in ('#090b0e','#323a40','#141a1e','#0d1216','#b4bdc1'):
             self.assertIn(color,self.native)
         self.assertIn('palettes[group][juce::jmin(i,maxima[group])]',self.native)
-        self.assertIn('rasterShadow->setAttribute("opacity",0.87)',self.native)
+        self.assertIn('shadow->setOpacity(.87f)',self.native)
         self.assertIn('authoredFader->findChildWithID("THUMB")',self.native)
         self.assertEqual(hashlib.sha256(self.raw).hexdigest(),EXPECTED_SHA256)
 
-    def test_titanium_brushing_is_cached_not_rendered_per_band(self):
-        self.assertIn('makeSatinBrushedMetal(originalMetal)',self.native)
-        self.assertIn('juce::Image::BitmapData out(result,juce::Image::BitmapData::writeOnly)',self.native)
-        self.assertIn('(sourceLuma-145.f)*.08f',self.native)
-        self.assertIn('constexpr int w=512,h=256',self.native)
+    def test_exact_webview_brushed_texture_is_cached_not_synthesized(self):
+        self.assertIn('brushedMetal_=juce::ImageCache::getFromMemory(',self.native)
         self.assertIn('g.drawImageWithin(brushedMetal_',self.native)
-        self.assertNotIn('makeSatinBrushedMetal(source)',self.native)
-        # The exact JPEG approved earlier remains embedded, without drift.
+        self.assertNotIn('makeSatinBrushedMetal',self.native)
         self.assertEqual(hashlib.sha256(TEXTURE.read_bytes()).hexdigest(),TEXTURE_SHA256)
+        web=ROOT/'site/preview-v2/assets'
+        self.assertEqual(TEXTURE.read_bytes(),(web/'geq31-brushed-metal.jpg').read_bytes())
+        self.assertEqual(self.raw,(web/'geq31-owner-slider.svg').read_bytes())
+        self.assertIn('translation(-60.f,0.f)',self.native)
+        self.assertIn('.scaled(float(width)/352.f,float(height)/2042.f)',self.native)
+        self.assertIn('width=slider.getWidth();height=slider.getHeight()',self.native)
+        self.assertIn('1850.466f*float(height)/2042.f',self.native)
+        self.assertIn('1933.799f*float(height)/2042.f',self.native)
+        self.assertIn('rasterShadow->setAttribute("transform",use->getStringAttribute("transform"))',self.native)
 
     def test_stereo_v51_meter_fits_between_output_label_and_knob(self):
-        self.assertLess(76+17,97)
-        self.assertLess(97+24,127)
+        self.assertLess(64+17,87)
+        self.assertLess(87+31,140)
         self.assertLessEqual(13+5*14+12,100)
-        self.assertIn('getWidth()-rightRailWidth-14,97,rightRailWidth,24',self.native)
+        self.assertIn('outputRailX(),87,rightRailWidth,31',self.native)
         self.assertIn('g.fillRect(left,y,14*lit-2,6)',self.native)
         self.assertIn('left+14*i,y,12,6',self.native)
         self.assertIn('if(next!=meterSteps_){meterSteps_=next;repaint(hostStereoMeterBounds());}',self.native)
@@ -190,7 +195,7 @@ class OwnerOriginalSvgLayersTests(unittest.TestCase):
 
     def test_close_matches_approved_shared_fx_24px_language(self):
         self.assertIn('armix::ui::FloatingCloseButton close_',self.native)
-        self.assertIn('close_.setBounds(r-41,16,24,24)',self.native)
+        self.assertIn('close_.setBounds(r-45,11,24,24)',self.native)
         self.assertIn('window->setVisible(false)',self.native)
 
     def test_thumb_index_reaches_real_major_ticks(self):
@@ -209,32 +214,32 @@ class OwnerOriginalSvgLayersTests(unittest.TestCase):
         self.assertIn('-(indexCenterY-208.75f)*t',self.native)
         self.assertIn('-(1627.92f-indexCenterY)*t',self.native)
 
-    def test_compact_scale_and_symmetric_layout_without_header_changes(self):
+    def test_webview_scale_and_compact_header_layout(self):
         # 31 x 50px -> 31 x 40px and 286px -> 229px.
         self.assertEqual(31*40,1240)
-        self.assertEqual(1430-1240,2*45+100)
+        self.assertGreaterEqual(1430-43-133,1240)
         self.assertAlmostEqual(40/50,.8,places=6)
         self.assertLess(abs(229/286-.8),.002)
-        self.assertIn('setResizeLimits(860,305,1760,305)',self.native)
-        self.assertIn('setSize(1430,305)',self.native)
-        self.assertIn('constexpr int x0=45, artY=55, artH=229',self.native)
-        self.assertIn('juce::jmax(1,getWidth()-rightRailWidth-2*x0)',self.native)
+        self.assertIn('setResizeLimits(860,280,1760,280)',self.native)
+        self.assertIn('setSize(1430,280)',self.native)
+        self.assertIn('constexpr int x0=43, artY=46, artH=229',self.native)
+        self.assertIn('juce::jmax(1,outputRailX()-x0)',self.native)
         self.assertIn('static constexpr int bandCellWidth=40',self.native)
         self.assertIn('static constexpr int rightRailWidth=100',self.native)
         self.assertIn('g.drawText(tick.second,4,labelY,36,19',self.native)
-        self.assertIn('g.drawText(tick.second,viewport_.getRight()+6,labelY,36,19',self.native)
-        # Header remains the identical five placements established before v7.
-        for spec in ('preset_.setBounds(r-349,16,152,24)',
-                     'save_.setBounds(r-189,16,56,24)',
-                     'flat_.setBounds(r-125,16,44,24)',
-                     'power_.setBounds(r-73,16,24,24)',
-                     'close_.setBounds(r-41,16,24,24)'):
+        self.assertNotIn('g.drawText(tick.second,viewport_.getRight()+6,labelY,36,19',self.native)
+        # Header controls share 24 px height and the 44 px header baseline.
+        for spec in ('preset_.setBounds(presetX,11,152,24)',
+                     'save_.setBounds(presetX+160,11,56,24)',
+                     'flat_.setBounds(presetX+224,11,44,24)',
+                     'power_.setBounds(r-73,11,24,24)',
+                     'close_.setBounds(r-45,11,24,24)'):
             self.assertIn(spec,self.native)
-        self.assertEqual(55-53,2)
-        self.assertEqual(305-(55+238),12)
+        self.assertEqual(46-44,2)
+        self.assertEqual(280-(46+233),1)
         for y in (208.75,918.33,1627.92):
-            pixel_y=55+y*229/2042
-            self.assertTrue(55<=pixel_y<305-12)
+            pixel_y=46+y*229/2042
+            self.assertTrue(46<=pixel_y<279)
 
     def test_all_faders_rotary_and_wheel_have_single_zero_detent_owner(self):
         # One JUCE Slider subclass for 31 bands AND Output, not duplicate
@@ -323,10 +328,10 @@ class OwnerOriginalSvgLayersTests(unittest.TestCase):
         self.assertNotIn('origin==&level_',self.native)
         # The mixer /preview/ WebView2 CSS and native FX controls are separate
         # owners; no global CSS overrides or free-floating editor replacement.
-        self.assertIn('setSize(1430,305)',self.native)
-        self.assertIn('level_.setBounds(getWidth()-106,127,84,84)',self.native)
-        self.assertIn('getWidth()-rightRailWidth-14,76',self.native)
-        self.assertIn('getWidth()-rightRailWidth-14,224',self.native)
+        self.assertIn('setSize(1430,280)',self.native)
+        self.assertIn('level_.setBounds(outputRailX()+4,140,92,92)',self.native)
+        self.assertIn('outputRailX(),64',self.native)
+        self.assertIn('outputRailX(),238',self.native)
 
     def test_white_index_hit_major_ticks_and_pixel_crisp(self):
         # Important: alignment uses the s11 WHITE index center, not the
@@ -387,10 +392,10 @@ class OwnerOriginalSvgLayersTests(unittest.TestCase):
         self.assertIn('arc.addCentredArc(cx,cy,side*.365f',self.native)
         self.assertNotIn('const int segments=juce::jmax(1',self.native)
         self.assertIn('if(t>0.f)',self.native)
-        self.assertIn('level_.setBounds(getWidth()-106,127,84,84)',self.native)
-        self.assertIn('getWidth()-rightRailWidth-14,76',self.native)
-        self.assertIn('getWidth()-rightRailWidth-14,224',self.native)
-        self.assertIn('g.setFont(inter(11.f).boldened())',self.native)
+        self.assertIn('level_.setBounds(outputRailX()+4,140,92,92)',self.native)
+        self.assertIn('outputRailX(),64',self.native)
+        self.assertIn('outputRailX(),238',self.native)
+        self.assertIn('g.setFont(inter(9.f).boldened())',self.native)
         self.assertIn('juce::Colour(0xff344047)',self.native)
         self.assertIn('#include <optional>',self.native)
         self.assertIn('bool effectiveBypassed() const noexcept',self.native)
@@ -418,11 +423,11 @@ class OwnerOriginalSvgLayersTests(unittest.TestCase):
         self.assertIn('save_.onClick=[this]{promptSavePreset();}',self.native)
         self.assertIn('recallUserPreset_(userPresets_[index].id)',self.native)
         self.assertIn('refreshPresetList();',self.native)
-        self.assertIn('preset_.setBounds(r-349,16,152,24)',self.native)
-        self.assertIn('save_.setBounds(r-189,16,56,24)',self.native)
-        self.assertIn('flat_.setBounds(r-125,16,44,24)',self.native)
-        self.assertIn('power_.setBounds(r-73,16,24,24)',self.native)
-        self.assertIn('close_.setBounds(r-41,16,24,24)',self.native)
+        self.assertIn('preset_.setBounds(presetX,11,152,24)',self.native)
+        self.assertIn('save_.setBounds(presetX+160,11,56,24)',self.native)
+        self.assertIn('flat_.setBounds(presetX+224,11,44,24)',self.native)
+        self.assertIn('power_.setBounds(r-73,11,24,24)',self.native)
+        self.assertIn('close_.setBounds(r-45,11,24,24)',self.native)
         self.assertIn('geq->bindUserPresetService(',self.main)
         self.assertIn('builtinFxUserPresets_.saveNew(entry)',self.main)
         self.assertIn('builtinFxUserPresets_',self.main)

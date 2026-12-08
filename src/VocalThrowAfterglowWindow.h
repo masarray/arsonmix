@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "NativeOwnedFloatingWindow.h"
+#include "FloatingCaptionDrag.h"
 #include "../engine/builtin_fx/VocalThrow.h"
 #include "BinaryData.h"
 #include <array>
@@ -67,7 +68,6 @@ public:
                 for(int x=0;x<getWidth();++x)
                     dragMask_[std::size_t(y*getWidth()+x)]=pixels.getPixelColour(x,y).getAlpha();
         }
-        setMouseCursor(juce::MouseCursor::DraggingHandCursor);
         close_.bind(*this,"Close",closeBox,[this]{hide();});
         trigger_.bind(*this,"THROW",triggerBox,[this]{accept({});});
         tap_.bind(*this,"TAP",{440,164,34,26},[this]{tap();});
@@ -157,15 +157,25 @@ public:
         if(!shown)hide();
         return shown;
     }
-    void hide() {stopTimer();light_=LightState::idle;dragging_=movingWindow_=false;preview_.reset();menu_=Menu::closed;setVisible(false);}
+    void hide() {stopTimer();light_=LightState::idle;dragging_=false;captionDrag_.end();preview_.reset();menu_=Menu::closed;setVisible(false);}
     void mouseDown(const juce::MouseEvent& e) override {
-        movingWindow_=e.mods.isLeftButtonDown()&&e.eventComponent==this;
-        if(movingWindow_)drag_.startDraggingComponent(this,e);
+        captionDrag_.end();
+        if(!e.mods.isLeftButtonDown()||e.eventComponent!=this||!captionSurface(e.getPosition()))return;
+        const auto pointer=e.source.getScreenPosition().roundToInt();
+        const auto window=getPosition();
+        captionDrag_.begin({pointer.x,pointer.y},{window.x,window.y});
     }
     void mouseDrag(const juce::MouseEvent& e) override {
-        if(movingWindow_)drag_.dragComponent(this,e,nullptr);
+        if(!e.mods.isLeftButtonDown()){captionDrag_.end();return;}
+        const auto pointer=e.source.getScreenPosition().roundToInt();
+        if(const auto next=captionDrag_.move({pointer.x,pointer.y}))
+            setTopLeftPosition(next->x,next->y);
     }
-    void mouseUp(const juce::MouseEvent&) override {movingWindow_=false;}
+    void mouseUp(const juce::MouseEvent&) override {captionDrag_.end();}
+    void mouseMove(const juce::MouseEvent& e) override {
+        const auto wanted=captionSurface(e.getPosition())?juce::MouseCursor::DraggingHandCursor:juce::MouseCursor::NormalCursor;
+        if(wanted!=captionCursor_){captionCursor_=wanted;setMouseCursor(wanted);}
+    }
     bool keyPressed(const juce::KeyPress& k) override {
         if(k==juce::KeyPress::escapeKey){if(menu_==Menu::closed)hide();else leaveMenu();return true;}
         return false;
@@ -173,6 +183,12 @@ public:
     bool hitTest(int x,int y) override {
         if(!faceplate_.getBounds().contains(x,y)||dragMask_.empty())return false;
         return dragMask_[std::size_t(y*faceplate_.getWidth()+x)]>=32;
+    }
+    bool captionSurface(juce::Point<int> p) {
+        // One contiguous hit area includes both engraved titles and the
+        // blank chrome to either side of Close. Only actual buttons or
+        // transparent pixels are excluded; letters are paint, not widgets.
+        return p.y<64&&!closeBox.contains(p)&&hitTest(p.x,p.y);
     }
     void paint(juce::Graphics& g) override {
         {
@@ -596,10 +612,10 @@ private:
     std::size_t index_=0;
     DialLook dialLook_;
     juce::Slider range_;
-    juce::ComponentDragger drag_;
+    FloatingCaptionDrag captionDrag_;
+    juce::MouseCursor::StandardCursorType captionCursor_=juce::MouseCursor::NormalCursor;
     juce::Image faceplate_;
     std::vector<juce::uint8> dragMask_;
-    bool movingWindow_=false;
     std::optional<float> preview_;
     juce::String warning_;
     juce::uint32 warningAt_=0,previewAt_=0,lastTap_=0;

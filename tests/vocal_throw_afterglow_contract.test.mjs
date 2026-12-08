@@ -91,10 +91,13 @@ test('Afterglow owns a single full-opacity faceplate and the frame is a drag sur
   assert.match(ui,/g\.setOpacity\(1\.f\);\s*g\.drawImageAt\(faceplate_,0,0\)/);
   assert.match(ui,/indexOf\("Software Renderer"\);\s*if\(software>=0\)ownPeer->setCurrentRenderingEngine\(software\)/);
   assert.match(ui,/faceplate_\.getBounds\(\)\.contains\(x,y\)/);
-  assert.match(ui,/movingWindow_=e\.mods\.isLeftButtonDown\(\)&&e\.eventComponent==this/);
-  assert.match(ui,/if\(movingWindow_\)drag_\.dragComponent\(this,e,nullptr\)/);
-  assert.match(ui,/void mouseUp\(const juce::MouseEvent&\) override \{movingWindow_=false;\}/);
-  assert.doesNotMatch(ui,/e\.y<55|mouseDownPosition\.y<55/);
+  assert.match(ui,/!e.mods.isLeftButtonDown\(\)\|\|e.eventComponent!=this\|\|!captionSurface\(e.getPosition\(\)\)/);
+  assert.match(ui,/p.y<64&&!closeBox.contains\(p\)&&hitTest\(p.x,p.y\)/);
+  const down=ui.split('    void mouseDown(')[1].split('    void mouseDrag(')[0];
+  assert.match(down,/getScreenPosition\(\).roundToInt\(\)/);
+  assert.doesNotMatch(down,/set(?:Bounds|TopLeftPosition)|placeFloatingEditor|toFront/);
+  assert.match(ui,/captionDrag_.move\(\{pointer.x,pointer.y\}\)\)\s*setTopLeftPosition\(next->x,next->y\)/);
+  assert.match(ui,/void mouseUp\(const juce::MouseEvent&\) override \{captionDrag_.end\(\);\}/);
 });
 
 test('Afterglow HIT indicators follow audio-owner readback and keep echo tail distinct',()=>{
@@ -137,4 +140,12 @@ test('Afterglow only animates accepted SEND/TAIL, preserves chrome position and 
   assert.match(ui,/sync\(false\)/);
   assert.match(ui,/if\(!changed&&!refreshControls\)return/);
   assert.doesNotMatch(ui,/\+\+step_|%9/);
+});
+
+test('native Mixer recovery notice never runs a caption or window move',()=>{
+  const host=read('src/Main.cpp');
+  const recovery=host.split('if(recoveryEpisode!=0&&recoveryEpisode!=nativeRecoveryEpisodeShown_&&nativeMixerHost_->nativeActive()){')[1]
+    .split('#endif')[0];
+  assert.match(recovery,/^\s*nativeRecoveryEpisodeShown_=recoveryEpisode;[\s\S]*?nativeMixerHost_->notice\("[^"]+",true\);\s*\}\s*\}\s*$/);
+  assert.doesNotMatch(recovery,/openAudioIo\(|callAsync\(|placeFloatingEditor\(|\}\);/);
 });
