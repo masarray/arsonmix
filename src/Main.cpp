@@ -3477,6 +3477,7 @@ private:
         const auto* row=workspace.document().roster.find(channel);
         if(!row||slot>=row->insertCatalogIds.size())return "FX slot changed";
         const auto* saved=workspace.storedFx(channel,slot);
+        if(saved&&saved->stateUnavailable)return "FX state unavailable. Remove this FX to replace it; other FX remain editable.";
         insert=saved?*saved:armix::session::StoredInsert{};
         insert.channel=channel;
         insert.slot=slot;
@@ -5271,7 +5272,7 @@ private:
             doc.id=mixerSessionId_.isNotEmpty()?mixerSessionId_:
                 logicalMixer_.workspace().document().id;
             doc.resumeMain=pending.resumeMain && !operatorOutputMuted_ &&
-                !pending.capture.usedRecoveryCheckpoint;
+                !pending.capture.usedRecoveryCheckpoint&&!pending.capture.hasUnavailableState;
             doc.savedMs=juce::Time::currentTimeMillis();
             if(hotkeys_.activeSession()==doc.id)doc.hotkeys=hotkeys_.sessionEntries();
             doc.soundPadBank=soundPad_.captureBank();
@@ -5301,7 +5302,7 @@ private:
         const auto requestId=pending.requestId;
         const bool removed=pending.capture.removeTarget.has_value();
         const auto elapsed=monotonicMilliseconds()-pending.startedMs;
-        auto parked=error.isEmpty()&&!pending.capture.usedRecoveryCheckpoint?
+        auto parked=error.isEmpty()&&!pending.capture.usedRecoveryCheckpoint&&!pending.capture.hasUnavailableState?
             retainedSecondaryContinuity():std::optional<SecondaryContinuity>{};
         // A transient isolated worker receipt deadline must not permanently
         // consume the automatic capture attempt for this exact retained bank.
@@ -5313,7 +5314,7 @@ private:
             offlineCaptureNextRetryMs_=monotonicMilliseconds()+3000;
         if(error.isEmpty()) {
             retainedOfflineFxActive_=true;
-            retainedOfflineRecoveryReviewRequired_=pending.capture.usedRecoveryCheckpoint;
+            retainedOfflineRecoveryReviewRequired_=pending.capture.usedRecoveryCheckpoint||pending.capture.hasUnavailableState;
             if(retainedOfflineRecoveryReviewRequired_) {
                 // No automatic MAIN/STREAM resume from a non-fresh vendor
                 // checkpoint. Keep the exact editable workspace and allow
@@ -5322,7 +5323,9 @@ private:
                 cancelSecondaryContinuity();
                 diagnostics_.record("OFFLINE_FX_RECOVERY_CHECKPOINT",
                     "Verified last worker state, not fresh; explicit Audio I/O Apply required");
-                emitNotice("Offline mixer recovered using last verified FX state. Review failed FX, then Apply Audio I/O.",true);
+                emitNotice(pending.capture.hasUnavailableState?
+                    "Offline mixer editable. FX marked state unavailable must be removed or replaced before Apply Audio I/O.":
+                    "Offline mixer recovered using last verified FX state. Review failed FX, then Apply Audio I/O.",true);
             }
             if(parked) {
                 parked->offlineWorkspace=logicalMixer_.workspace().workspaceToken();
@@ -10960,9 +10963,14 @@ private:
 
     juce::String resolveMixerSessionCatalog(armix::session::MixerSessionDocument& doc,
                                            bool captureIdentity) {
-        for(auto& insert:doc.inserts)
+        for(auto& insert:doc.inserts) {
+            if(insert.stateUnavailable) {
+                if(captureIdentity)continue; // detached placeholder, never executable
+                return "Remove unavailable FX before Apply Audio I/O: "+insert.catalogId;
+            }
             if(const auto error=resolveStoredFxIdentity(insert,captureIdentity);error.isNotEmpty())
                 return error;
+        }
         return {};
     }
 

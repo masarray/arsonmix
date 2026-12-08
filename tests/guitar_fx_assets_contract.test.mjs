@@ -284,3 +284,19 @@ test("FORGE V8.2 landscape optical frame has 30 truly transparent 2:1 apertures"
  assert(e.includes("forge82::OpticalMeter::shared().paint(g")&&e.includes("meterIn_.observe(input,fresh,live,meterNow)"));
  assert(psrc.includes("g.fillRect(firstX,apertureY,float(extent),apertureHeight)")&&psrc.includes("g.drawImage(frame_"));
 });
+
+test("FORGE V8.2 isolated production artwork matches exact Git blob provenance and logical geometry",()=>{
+ const m=JSON.parse(readFileSync(resolve(root,"design-references/guitar-fx/FORGE_V82_NATIVE_ASSETS.json"),"utf8"));
+ assert.deepEqual(m.canvas,[1672,805]);
+ for(const x of m.assets){
+  const b=readFileSync(resolve(assetDir,x.file));assert.equal(b.subarray(0,8).toString("hex"),"89504e470d0a1a0a",x.file);
+  assert.equal(b.readUInt32BE(16),x.width,x.file);assert.equal(b.readUInt32BE(20),x.height,x.file);
+  const blob=createHash("sha1").update("blob "+b.length+"\0").update(b).digest("hex");assert.equal(blob,x.blob,x.file);
+ }
+ const e=readFileSync(resolve(root,"engine/builtin_fx/GuitarRigEditor.h"),"utf8"),p=readFileSync(resolve(root,"engine/builtin_fx/GuitarRigEditorV82.inl"),"utf8");
+ assert(e.includes("if(usesPrecisionChrome()){paint82(g);return;}"));
+ assert(p.includes("OpticalMeter::shared().paint")&&p.includes("refreshForgeStates();layout82()"));
+ assert(p.includes("preset_.setVisible(false)")&&e.includes("addChildComponent(libraryMenu_)"));
+ assert(!p.includes("⌄")&&p.includes("hardwareIcon(g,{900,42,14,14},0)")&&p.includes("hardwareIcon(g,{1487,126,14,14},1)"));
+ const art=readFileSync(resolve(root,"engine/builtin_fx/GuitarRigPrecision82Art.h"),"utf8");assert(art.includes("m6 9 6 6 6-6")&&art.includes("juce::Drawable::createFromSVG"));
+});

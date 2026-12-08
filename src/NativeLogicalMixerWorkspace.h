@@ -89,13 +89,15 @@ public:
            row->insertCatalogIds[owner.slot]!=owner.catalogId.toStdString())return false;
         const auto* current=storedFx(owner.channel,owner.slot);
         return !current?owner.sha256.isEmpty():
-            current->catalogId==owner.catalogId&&current->sha256==owner.sha256&&
+            !current->stateUnavailable&&!owner.stateUnavailable&&current->catalogId==owner.catalogId&&current->sha256==owner.sha256&&
             current->path==owner.path&&current->uid==owner.uid&&
             current->instanceId==owner.instanceId;
     }
 
     bool saveFx(StoredInsert insert,juce::MemoryBlock bytes) {
         const auto* row=document_.roster.find(insert.channel);
+        if(insert.stateUnavailable)return false;
+        if(const auto* old=storedFx(insert.channel,insert.slot);old&&old->stateUnavailable)return false;
         if(!row || insert.slot>=row->insertCatalogIds.size() ||
            insert.catalogId.toStdString()!=row->insertCatalogIds[insert.slot] ||
            bytes.getSize()>8U*1024U*1024U)
@@ -573,7 +575,9 @@ public:
                     id=="armix.builtin.limiter.v1"?"Limiter":
                     id=="armix.builtin.auto-ducker.v1"?"Auto Ducker":
                     id=="armix.builtin.channel-eq.v1"?"Parametric EQ":id;
-                set(fx,"name",label);
+                const bool unavailable=stored!=document_.inserts.end()&&stored->stateUnavailable;
+                set(fx,"name",unavailable?juce::String(label)+" [state unavailable]":juce::String(label));
+                set(fx,"stateUnavailable",unavailable);
                 set(fx,"bypassed",slotFxBypassed(row.id,slot,
                     stored==document_.inserts.end()?nullptr:&*stored));
                 inserts.add(fx);

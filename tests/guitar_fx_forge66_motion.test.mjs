@@ -37,7 +37,7 @@ test("FORGE V6.6 native ownership and real endpoint guards",()=>{
  assert(e.includes("if(!active)opticalTimer_.stopTimer();"));
  assert(e.includes("if(changed&&!opticalTimer_.isTimerRunning())opticalTimer_.startTimerHz(60)"));
  assert(e.includes("opticsReady_=false;opticalTimer_.stopTimer();"));
- assert(e.includes("opticalPaint_[i]=next;repaint(scaled({78.f+210.f*float(i),666,184,148}))"));
+ assert(e.includes("opticalPaint_[i]=next;if(usesPrecisionChrome())repaint(scaled82(forge82::chain(i)))"));assert(e.includes("else repaint(scaled({78.f+210.f*float(i),666,184,148}))"));
  assert(e.includes("forge66::endpointLevel(in,live,wet)"));
  assert(e.includes("hostOverlay_==HostOverlay::none"));
  assert(e.includes("forge66::detent(v,getDoubleClickReturnValue()"));

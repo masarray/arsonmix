@@ -333,7 +333,13 @@ constexpr bool validNativeBuiltInFxCatalog(std::span<const NativeBuiltInFx> regi
 static_assert(validNativeBuiltInFxCatalog(nativeBuiltInFx));
 #if defined(ARMIX_MULTIBAND_FIELD_SMOKE)
 // The full Windows WebView candidate must never silently lose a processor.
-static_assert(nativeBuiltInFx.size()==25,"Incomplete integrated WebView native FX registry");
+// AntiVals requires a separate exact licensed checkout and opt-in; the
+// standard FIELD workflow does not supply it. All other 24 entries remain mandatory.
+#if defined(ARMIX_NATIVE_ANTIVALS_CANDIDATE)
+static_assert(nativeBuiltInFx.size()==25,"Incomplete integrated WebView native FX registry (AntiVals)");
+#else
+static_assert(nativeBuiltInFx.size()==24,"Incomplete integrated WebView native FX registry");
+#endif
 #endif
 
 #if defined(ARMIX_M9_BETA_QUALIFICATION)

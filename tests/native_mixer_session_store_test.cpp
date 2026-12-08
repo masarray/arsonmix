@@ -3235,6 +3235,37 @@ static void verifyDetachedPendingRappSonCapture(){
     assert(removal.document.inserts.size()==1&&removal.states.size()==1);
     assert(removal.document.inserts.front().instanceId==other->instanceId&&removal.document.inserts.front().slot==0);
     assert(removal.document.roster.find({5})->insertCatalogIds==std::vector<std::string>{Eq::catalogIdentity});
+    // An unrelated unresponsive owner must not hold the whole document.
+    LiveDryRoutingLab::RetainedMixerCapture degraded;
+    assert(mixer.beginRetainedMixerCapture(degraded).isEmpty());
+    degraded.allowRecoveryCheckpoint=true;
+    done=false;
+    {
+        armix::rt::RealtimeRenderPermit held(owner->processing);assert(held);
+        for(unsigned i=0;i<256&&!done;++i)assert(mixer.stepRetainedMixerCapture(degraded,done).isEmpty());
+    }
+    assert(done&&degraded.hasUnavailableState&&degraded.document.inserts.size()==2);
+    assert(degraded.states.size()==1&&degraded.document.inserts[0].stateUnavailable);
+    assert(degraded.document.inserts[0].instanceId==owner->instanceId&&degraded.document.inserts[0].sha256.isEmpty());
+    assert(degraded.document.inserts[1].instanceId==other->instanceId&&!degraded.document.inserts[1].stateUnavailable);
+    degraded.document.id=d.id;degraded.document.binding=d.binding;degraded.document.savedMs=d.savedMs;
+    degraded.document.resumeMain=false;
+    MixerSessionDocument decoded;
+    assert(Codec::decode(Codec::encode(degraded.document),decoded)&&decoded.inserts[0].stateUnavailable);
+    auto bad=decoded;bad.resumeMain=true;
+    assert(!Codec::decode(Codec::encode(bad),bad));
+    std::shared_ptr<DynamicChannelFxLeaseBank> blocked;
+    assert(NativeMixerSessionFxRestore::prepare(decoded,degraded.states,formats,48000.,480,pins.epoch,
+        mixer.nativeGraphRevisionForRestore(),blocked).isNotEmpty()&&!blocked);
+    const auto file=juce::File::getSpecialLocation(juce::File::tempDirectory)
+        .getChildFile("arsonmix-quarantine-"+juce::Uuid().toDashedString()+".smix");
+    assert(NativeMixerSessionStore::writeFile(file,decoded,degraded.states).isEmpty());
+    std::vector<BinaryState> reloaded;
+    assert(NativeMixerSessionStore::readFile(file,decoded,reloaded).isEmpty()&&file.deleteFile());
+    assert(decoded.inserts[0].stateUnavailable&&reloaded.size()==1);
+    assert(NativeLogicalMixerWorkspace::removeCapturedFx(decoded,reloaded,{5},0).isEmpty());
+    assert(decoded.inserts.size()==1&&decoded.inserts[0].instanceId==other->instanceId&&decoded.inserts[0].slot==0);
+    assert(Codec::decode(Codec::encode(decoded),decoded));
     std::cout<<"DETACHED_PENDING_RAPPSON_CAPTURE_AND_REMOVE_PASS\n";
 }
 #endif
