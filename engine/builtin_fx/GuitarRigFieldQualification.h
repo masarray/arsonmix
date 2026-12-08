@@ -43,7 +43,7 @@ struct Forge65RuntimeProbe {
   };
   ui.timerCallback();
   require(ui.opticalPaint_[0]==1.f&&ui.opticalPaint_[1]==0.f&&!ui.opticalTimer_.isTimerRunning(),"initial selection idle");
-  require(!ui.observedLive()&&ui.status_.getText()=="DSP OFFLINE"&&ui.meterIn_==0,"no fake startup PCM");
+  require(!ui.observedLive()&&ui.status_.getText()=="DSP OFFLINE"&&ui.meterIn_.state.lit==0&&ui.meterIn_.state.peak==0&&ui.meterIn_.db==-120,"no fake startup PCM");
   auto hostState=GuitarRigEditor::HostOverlay::none;
   ui.bindHostPower([&](bool bypass){hostState=bypass?GuitarRigEditor::HostOverlay::slot:GuitarRigEditor::HostOverlay::none;return true;},[&]{return hostState;});
   click(ui.rigPower_);require(hostState==GuitarRigEditor::HostOverlay::slot,"rig bypass host intent");
@@ -94,7 +94,7 @@ struct Forge65RuntimeProbe {
   bool closed=false;ui.bindHostWindow([&]{closed=true;},{});ui.setWindowScale(1.f);click(ui.close_);require(closed,"host close callback");
   // Offline timeout and quantized unchanged state are tested without sleeping.
   ui.lastBlockMs_=juce::Time::getMillisecondCounter()-1000u;ui.timerCallback();
-  require(!ui.observedLive()&&ui.meterIn_==0&&ui.meterOut_==0&&ui.linkIn_==0&&ui.linkOut_==0,"stale meters and endpoints clear");
+  require(!ui.observedLive()&&ui.meterIn_.state.lit==0&&ui.meterIn_.state.peak==0&&ui.meterIn_.db==-120&&ui.meterOut_.state.lit==0&&ui.meterOut_.state.peak==0&&ui.meterOut_.db==-120&&ui.linkIn_==0&&ui.linkOut_==0,"stale meters and endpoints clear");
   owner.reset();
   owner.reset(p.createEditorAndMakeActive());auto& reopened=dynamic_cast<GuitarRigEditor&>(*owner);
   reopened.stopTimer();reopened.timerCallback();

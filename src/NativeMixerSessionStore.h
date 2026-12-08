@@ -52,7 +52,7 @@ public:
         if(!Codec::decode(json,verified))return "Mixer session graph cannot be serialized safely";
         std::set<juce::String> hashes,referenced;
         juce::int64 total=json.getNumBytesAsUTF8();
-        for(const auto& fx:doc.inserts)referenced.insert(fx.sha256.toLowerCase());
+        for(const auto& fx:doc.inserts)if(!fx.stateUnavailable)referenced.insert(fx.sha256.toLowerCase());
         for(const auto& state:states) {
             if(!safeHash(state.sha256)||!hashes.insert(state.sha256.toLowerCase()).second||
                state.bytes.getSize()>static_cast<size_t>(maxState)||
@@ -199,7 +199,7 @@ public:
         auto root=juce::JSON::parse(json);
         auto blobs=juce::var(new juce::DynamicObject());
         std::set<juce::String> hashes,referenced;
-        for(const auto& insert:doc.inserts)referenced.insert(insert.sha256);
+        for(const auto& insert:doc.inserts)if(!insert.stateUnavailable)referenced.insert(insert.sha256);
         juce::int64 total=0;
         for(const auto& state:states) {
             const auto size=static_cast<juce::int64>(state.bytes.getSize());
@@ -252,7 +252,7 @@ public:
         if(!Codec::decode(juce::JSON::toString(root,false),doc))
             return "Invalid mixer session";
         std::set<juce::String> referenced;
-        for(const auto& insert:doc.inserts)referenced.insert(insert.sha256);
+        for(const auto& insert:doc.inserts)if(!insert.stateUnavailable)referenced.insert(insert.sha256);
         const auto& properties=blobs.getDynamicObject()->getProperties();
         if(referenced.size()>maxStates||static_cast<int>(referenced.size())!=properties.size())
             return "Incomplete mixer plug-in state";
@@ -433,7 +433,7 @@ private:
             if(fx.instanceId.isEmpty()||it==byId.end()||!used.insert(fx.instanceId).second)
                 return false;
             const auto& old=*it->second;
-            if(old.catalogId!=fx.catalogId||old.path!=fx.path||old.uid!=fx.uid||
+            if(old.stateUnavailable||fx.stateUnavailable||old.catalogId!=fx.catalogId||old.path!=fx.path||old.uid!=fx.uid||
                (fx.sha256.isNotEmpty()&&fx.sha256!=old.sha256))return false;
             fx.sha256=old.sha256;
         }
@@ -459,7 +459,7 @@ private:
            !Codec::decode(json,candidate)||!attachLiveHashes(doc,candidate))
             return OverlayResult::invalid;
         std::set<juce::String> hashes;
-        for(const auto& fx:candidate.inserts)hashes.insert(fx.sha256);
+        for(const auto& fx:candidate.inserts)if(!fx.stateUnavailable)hashes.insert(fx.sha256);
         std::erase_if(blobs,[&](const auto& blob){return !hashes.contains(blob.sha256);});
         doc=std::move(candidate);
         return OverlayResult::applied;
@@ -518,7 +518,7 @@ private:
         if(!Codec::decode(text,doc))
             return "Mixer session semantic validation rejected";
         std::set<juce::String> hashes;
-        for(const auto& insert:doc.inserts)hashes.insert(insert.sha256);
+        for(const auto& insert:doc.inserts)if(!insert.stateUnavailable)hashes.insert(insert.sha256);
         if(hashes.size()>maxStates)return "Mixer vendor state reference count exceeded";
         const auto layout=generation.getChildFile("blob-layout");
         bool compact=false;

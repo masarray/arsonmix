@@ -36,6 +36,7 @@ public:
             juce::AudioPluginFormatManager& formats,double sampleRate,int frames,
             std::unique_ptr<juce::AudioProcessor>& out,bool* faultDryEligible=nullptr) {
         if(faultDryEligible)*faultDryEligible=false;
+        if(insert.stateUnavailable)return "Remove unavailable FX before restoring: "+insert.catalogId;
         if(const auto* builtIn=armix::builtin_fx::findNativeBuiltInFx(insert.catalogId)) {
             auto processor=builtIn->prepare(sampleRate,frames,
                 state?state->bytes.getData():nullptr,
@@ -96,6 +97,7 @@ public:
             std::unordered_set<std::string> verified;
             verified.reserve(states.size());
             for(const auto& insert:doc.inserts){
+                if(insert.stateUnavailable)return "Remove unavailable FX before restoring: "+insert.catalogId;
                 const auto found=byHash.find(insert.sha256.toStdString());
                 if(found==byHash.end())return "Missing saved VST3 state";
                 if(!verified.insert(found->first).second)continue;

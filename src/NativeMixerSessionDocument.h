@@ -62,6 +62,7 @@ struct StoredInsert final {
     int uid=0;
     bool bypass=false;
     juce::String instanceId; // durable identity of this specific native FX owner
+    bool stateUnavailable=false; // explicit detached quarantine, never a default or a fake state blob
 };
 struct PlannedSlotBypass final {
     ChannelId channel{};
@@ -966,6 +967,7 @@ public:
             set(fx,"sha256",f.sha256);set(fx,"bypass",f.bypass);
             // Optional v1 field; old .smix files remain byte-for-byte valid.
             if(f.instanceId.isNotEmpty())set(fx,"instanceId",f.instanceId);
+            if(f.stateUnavailable)set(fx,"stateUnavailable",true);
             inserts.add(fx);
         }
         for(auto id:d.rackBypassed)racks.add(decimal(id.value));
@@ -1337,10 +1339,15 @@ public:
                !textField(get(item,"name"),p.name,256,true)||
                !integral(get(item,"uid"),p.uid,std::numeric_limits<int>::min(),
                          std::numeric_limits<int>::max())||
-               !textField(get(item,"sha256"),p.sha256,64)||
-               p.sha256.length()!=64 ||
-               !p.sha256.containsOnly("0123456789abcdef")||
+               !textField(get(item,"sha256"),p.sha256,64,true)||
                !strictBool(get(item,"bypass"),p.bypass))return false;
+            const auto unavailable=get(item,"stateUnavailable");
+            if(!unavailable.isVoid()&&(!strictBool(unavailable,p.stateUnavailable)||!p.stateUnavailable))
+                return false;
+            if(p.stateUnavailable){
+                if(p.sha256.isNotEmpty()||doc.resumeMain.value_or(false))return false;
+            }else if(p.sha256.length()!=64||!p.sha256.containsOnly("0123456789abcdef"))
+                return false;
             const auto durable=get(item,"instanceId");
             if(!durable.isVoid()) {
                 if(!durable.isString())return false;
@@ -1352,6 +1359,7 @@ public:
                    !seenInstances.insert(token).second)return false;
                 p.instanceId=token;
             }
+            if(p.stateUnavailable&&p.instanceId.isEmpty())return false;
             doc.inserts.push_back(std::move(p));
         }
         for(const auto& item:*racks) {
