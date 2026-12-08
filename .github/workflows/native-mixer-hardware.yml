@@ -158,6 +158,7 @@ jobs:
             build-native-hardware/mixer-visual/native-mixer-full-fx.png
             build-native-hardware/mixer-visual/native-mixer-full-gain.png
             build-native-hardware/mixer-visual/native-mixer-compact-fx.png
+            build-native-hardware/mixer-visual/native-parity-*.png
             build-native-hardware/mixer-visual/native-wire-snap-docked.png
             build-native-hardware/mixer-visual/native-wire-snap-free.png
             build-native-hardware/native-mixer-rack-detail.png

@@ -256,15 +256,15 @@ static void probeFullMixerVisual(const juce::var& full,const char* outputDir){
     check(evidence.getChildFile("native-mixer-fixture.json").replaceWithText(juce::JSON::toString(visual,false)),
           "store approved input state beside compared rasters");
     host.nativeSurface().setHostStatus(juce::String::fromUTF8("CI VISUAL FIXTURE \xC2\xB7 NO AUDIO"));
-    auto writeHostFrame=[&](ProcessingView view,const char* name,int width=1920){
+    auto writeHostFrame=[&](ProcessingView view,const char* name,int width=1920,bool expandedWire=true){
         host.setSize(width,1032);
-        surfaceBank->setFold({true,true,true,view},false);
+        surfaceBank->setFold({true,true,expandedWire,view},false);
         NativeWireLayer* wireLayer=nullptr;
         for(auto* child:surfaceBank->getChildren())
             if(auto* item=dynamic_cast<NativeWireLayer*>(child)){wireLayer=item;break;}
-        check(wireLayer&&wireLayer->visibleCount()==1&&
-              wireLayer->visualFor(9223372036854775808ull).has_value(),
-              "inspected channel displays the accepted cable without arming an output");
+        check(wireLayer&&wireLayer->visibleCount()==(expandedWire?1u:0u)&&
+              wireLayer->visualFor(9223372036854775808ull).has_value()==expandedWire,
+              "only expanded WIRE displays the accepted cable without arming an output");
         if(auto* ribbon=dynamic_cast<juce::Viewport*>(surfaceBank->findChildWithID("mixer-ribbon"))){
             int disclosures=0;
             for(auto* child:ribbon->getViewedComponent()->getChildren())
@@ -296,6 +296,12 @@ static void probeFullMixerVisual(const juce::var& full,const char* outputDir){
     };
     writeHostFrame(ProcessingView::effects,"native-mixer-full-fx.png");
     writeHostFrame(ProcessingView::gain,"native-mixer-full-gain.png");
+    // Match the public screenshot fold/view state before comparing shape
+    // or contour; expanded WIRE deliberately redistributes row height.
+    writeHostFrame(ProcessingView::effects,"native-parity-1920-fx-110.png",1920,false);
+    writeHostFrame(ProcessingView::gain,"native-parity-1920-gain-110.png",1920,false);
+    writeHostFrame(ProcessingView::effects,"native-parity-815-fx-110.png",815,false);
+    writeHostFrame(ProcessingView::gain,"native-parity-815-gain-110.png",815,false);
     writeHostFrame(ProcessingView::effects,"native-mixer-compact-fx.png",628);
     check(host.nativeSurface().visibleStrips()==4,"compact capture shows three channels and pinned MAIN");
     auto signal=juce::JSON::parse(juce::JSON::toString(visual,false));

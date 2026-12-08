@@ -29,8 +29,9 @@ inline void drawDesktopRibbon(juce::Graphics& g, juce::Rectangle<int> bounds)
 {
     if(bounds.isEmpty())return;
     const float y=float(bounds.getY()), bottom=float(bounds.getBottom());
-    juce::ColourGradient fill(juce::Colour(0xff101519),0,y,juce::Colour(0xff0c0f11),0,bottom,false);
-    fill.addColour(.75,juce::Colour(0xff090c0e));
+    // Figma 37:3896: use the command surface gradient, not the
+    // near-black titlebar material. Preserve the machined lower seam.
+    juce::ColourGradient fill(juce::Colour(0xff1a262e),0,y,juce::Colour(0xff090d0f),0,bottom,false);
     g.setGradientFill(fill);g.fillRect(bounds);
     g.setColour(juce::Colour(0x14e0edff));g.drawHorizontalLine(bounds.getY(),float(bounds.getX()),float(bounds.getRight()));
     g.setColour(juce::Colour(0xff41474b));g.drawHorizontalLine(bounds.getBottom()-1,float(bounds.getX()),float(bounds.getRight()));

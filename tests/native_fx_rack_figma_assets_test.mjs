@@ -27,3 +27,21 @@ test('FX Rack paints the actual Figma glyphs and the released optical caps',()=>
  assert.match(rack,/pressed\?art.deletePress:art.deleteCap/);
  assert.match(rack,/pressedRemoveFx==insert.instance/);
 });
+
+test('native mixer reuses the approved Figma WIRE and sidebar faces at their original sizes',()=>{
+ const dir='design-references/native-svg-mixer/webview-parity/';
+ const m=JSON.parse(read(dir+'p1-wire-rail-provenance.json'));
+ const cmake=read('cmake/NativeMixerArtwork.cmake');
+ const art=read('src/native_mixer/MixerHardwareArtwork.h');
+ for(const [name,info] of Object.entries(m.assets)){
+   const bytes=readFileSync(dir+name);
+   assert.equal(hash(bytes),info.sha256,name);
+   const root=bytes.toString('utf8').match(/<svg\b[^>]+>/)[0];
+   assert.ok(root.includes('width="'+info.width+'"')&&root.includes('height="'+info.height+'"'),name);
+   assert.ok(cmake.includes('/webview-parity/'+name),name);
+   assert.ok(art.includes('NativeMixerArtworkBinary::'+name.replace('.svg','_svg')),name);
+ }
+ const bank=read('src/native_mixer/NativeMixerBank.h');
+ assert.match(bank,/const auto out=jack\(true\),in=jack\(false\);[\s\S]*?art\.drawWireFaces\(g,out,in,level\)/);
+ assert.match(bank,/art\.drawSectionGlyph\(g,row==Row::wire/);
+});

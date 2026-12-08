@@ -643,7 +643,7 @@ private:
         if(tray.isEmpty())return;
         if(fold.wire)art.drawWireMount(g,rowBounds,tray.getSmallestIntegerContainer());
         const auto drawLabel=[&g](juce::Point<float> p,const char* text){
-            g.setColour(juce::Colour(0xffa2b3bc));g.setFont(juce::FontOptions(8.f,juce::Font::bold));
+            g.setColour(juce::Colour(0xffc0d0d6));g.setFont(juce::FontOptions(8.f));
             g.drawText(text,juce::Rectangle<float>(p.x,p.y-6.f,21.f,12.f),juce::Justification::centredLeft,true);
         };
         const auto out=jack(true),in=jack(false);
@@ -657,12 +657,20 @@ private:
         if(!fold.wire){
             disk(out,3.f,juce::Colour(0xff546973));disk(in,4.5f,juce::Colour(0xff4a6877));return;
         }
-        disk(out,5.f,juce::Colour(wireOutConnected?0xff45b8dc:0xff59727e));
-        disk(in,12.f,wireInConnected?accent():juce::Colour(0xff4a6877));
-        const juce::Point<float> level(float(getWidth())*.76f,in.y);
-        const auto tint=wireInConnected?accent():juce::Colour(0xff52606a);
-        g.setColour(tint);g.fillEllipse(juce::Rectangle<float>(17.f,17.f).withCentre(level));
-        g.setColour(juce::Colour(0xff242b30));g.drawLine(level.x,level.y,level.x+4.f,level.y-4.f,1.5f);
+        const juce::Point<float> level(float(getWidth())*.76f,in.y-1.f);
+        // Draw the approved idle faces around the SAME jack anchors used
+        // by hit-testing and the WIRE layer. Color is accepted readback.
+        art.drawWireFaces(g,out,in,level);
+        if(wireOutConnected){
+            g.setColour(juce::Colour(0xff45b8dc));
+            g.drawEllipse(juce::Rectangle<float>(11.f,11.f).withCentre(out),1.f);
+        }
+        if(wireInConnected){
+            g.setColour(accent());
+            g.drawEllipse(juce::Rectangle<float>(26.f,26.f).withCentre(in),1.25f);
+            g.fillEllipse(juce::Rectangle<float>(8.f,8.f).withCentre(in));
+            g.drawEllipse(juce::Rectangle<float>(17.f,17.f).withCentre(level),1.f);
+        }
         if(getWidth()>=116){
             drawLabel(out.translated(8,0),"OUT");drawLabel(in.translated(14,0),"IN");
             drawLabel(level.translated(11,0),"LVL");
@@ -793,37 +801,29 @@ public:
 private:
     void paintButton(juce::Graphics& g, bool hovered, bool pressed) override {
         const auto bounds = getLocalBounds();
-        drawSectionRailFace(g,art,bounds,pressed?juce::Colour(0x2e000000):hovered?juce::Colour(0x0dffffff)
-            :getToggleState()?juce::Colours::transparentBlack:juce::Colour(0x16000000));
-        // Expanded sections use the approved WebView cool glass illumination.
-        if(getToggleState()&&!bounds.isEmpty()){
-            const auto face=bounds.toFloat().reduced(1.f);
-            juce::ColourGradient light(juce::Colour(0x534d9cb5),face.getX(),face.getCentreY(),
-                juce::Colour(0x174d9cb5),face.getRight(),face.getCentreY(),false);
-            light.addColour(.48,juce::Colour(0x315facc0));
-            g.setGradientFill(light);g.fillRect(face);
+        if(bounds.isEmpty())return;
+        drawSectionRailFace(g,art,bounds);
+        // Frame 37:3959 uses a recessed neutral rail, not an expanded
+        // cyan slab. Keep interaction light localized to hover/press.
+        const auto face=bounds.toFloat().reduced(.5f);
+        juce::ColourGradient bevel(juce::Colour(0x5703080c),face.getTopLeft(),
+                                   juce::Colour(0x61020508),face.getTopRight(),false);
+        bevel.addColour(.24,juce::Colour(0x1f13181d));
+        bevel.addColour(.65,juce::Colour(0x0d0f161a));
+        g.setGradientFill(bevel);g.fillRoundedRectangle(face,2.5f);
+        if(hovered||pressed){
+            g.setColour(juce::Colour(pressed?0x22000000:0x0dffffff));g.fillRoundedRectangle(face,2.5f);
         }
-
-        const auto centre = bounds.toFloat().getCentre();
-        const auto icon = juce::Rectangle<float>(14.0f, 14.0f).withCentre(centre.translated(-3.0f, 0.0f));
-        if (row == Row::wire) {
-            g.setColour(juce::Colour(0xffe0e3e5));
-            g.drawEllipse(icon.getX() + 1, centre.y - 2, 4, 4, 1);
-            g.drawEllipse(icon.getRight() - 5, centre.y - 2, 4, 4, 1);
-            g.drawLine(icon.getX() + 5, centre.y, icon.getRight() - 5, centre.y, 1);
-        } else {
-            art.drawRail(g, row == Row::effects, icon);
-        }
-
-        const float x = centre.x + 8.0f;
-        const float y = centre.y;
-        const float tip = getToggleState() ? -1.5f : 1.5f;
+        const auto centre=bounds.toFloat().getCentre();
+        art.drawSectionGlyph(g,row==Row::wire?2:row==Row::effects?1:0,centre.translated(-1.f,0.f));
+        const float x=22.f,y=7.f;
+        const float dir=getToggleState()?1.f:-1.f;
         juce::Path chevron;
-        chevron.startNewSubPath(x - tip, y - 2.5f);
-        chevron.lineTo(x + tip, y);
-        chevron.lineTo(x - tip, y + 2.5f);
-        g.setColour(juce::Colour(0xffc7d0d5));
-        g.strokePath(chevron, juce::PathStrokeType(1.2f));
+        chevron.startNewSubPath(x-2.f,y-dir);
+        chevron.lineTo(x,y+dir);
+        chevron.lineTo(x+2.f,y-dir);
+        g.setColour(juce::Colour(getToggleState()?0xbf778b94:0xbf91bac5));
+        g.strokePath(chevron,juce::PathStrokeType(1.f));
         if (hasKeyboardFocus(false)) {
             drawMixerControlFocus(g,bounds.toFloat().reduced(2.f));
         }

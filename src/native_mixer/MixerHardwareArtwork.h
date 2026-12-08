@@ -29,7 +29,15 @@ public:
           rackAdd(load(NativeMixerArtworkBinary::rack_add_png,NativeMixerArtworkBinary::rack_add_pngSize)),
           route(svg(NativeMixerArtworkBinary::route_svg,NativeMixerArtworkBinary::route_svgSize)),
           fx(svg(NativeMixerArtworkBinary::fx_svg,NativeMixerArtworkBinary::fx_svgSize)),
-          phase(svg(NativeMixerArtworkBinary::phase_svg,NativeMixerArtworkBinary::phase_svgSize)) {
+          phase(svg(NativeMixerArtworkBinary::phase_svg,NativeMixerArtworkBinary::phase_svgSize)),
+          rail_route(svg(NativeMixerArtworkBinary::rail_route_svg,NativeMixerArtworkBinary::rail_route_svgSize)),
+          rail_fx(svg(NativeMixerArtworkBinary::rail_fx_svg,NativeMixerArtworkBinary::rail_fx_svgSize)),
+          rail_wire(svg(NativeMixerArtworkBinary::rail_wire_svg,NativeMixerArtworkBinary::rail_wire_svgSize)),
+          wire_out(svg(NativeMixerArtworkBinary::wire_out_svg,NativeMixerArtworkBinary::wire_out_svgSize)),
+          wire_in(svg(NativeMixerArtworkBinary::wire_in_svg,NativeMixerArtworkBinary::wire_in_svgSize)),
+          wire_in_dot(svg(NativeMixerArtworkBinary::wire_in_dot_svg,NativeMixerArtworkBinary::wire_in_dot_svgSize)),
+          wire_level(svg(NativeMixerArtworkBinary::wire_level_svg,NativeMixerArtworkBinary::wire_level_svgSize)),
+          wire_level_notch(svg(NativeMixerArtworkBinary::wire_level_notch_svg,NativeMixerArtworkBinary::wire_level_notch_svgSize)) {
         if (keys.getWidth()!=228 || keys.getHeight()!=90 || pfl.getWidth()!=114 || pfl.getHeight()!=30)
             throw std::runtime_error("Invalid hardware atlas dimensions");
         for (int row=0;row<3;++row)
@@ -180,8 +188,20 @@ public:
         g.setColour(juce::Colour(0xff51565a));
         g.drawHorizontalLine(int(bounds.getBottom())-1,bounds.getX()+3,bounds.getRight()-3);
     }
-    void drawRail(juce::Graphics& g, bool effects, juce::Rectangle<float> b) const {
-        (effects?fx:route)->drawWithin(g,b,juce::RectanglePlacement::centred,1.0f);
+    void drawRail(juce::Graphics& g,bool effects,juce::Rectangle<float> bounds)const{
+        (effects?fx:route)->drawWithin(g,bounds,juce::RectanglePlacement::centred,1.f);
+    }
+    void drawSectionGlyph(juce::Graphics& g, int section, juce::Point<float> centre) const {
+        const auto* glyph=section==2?rail_wire.get():section==1?rail_fx.get():rail_route.get();
+        drawExactGlyph(g,glyph,centre,16.f);
+    }
+    void drawWireFaces(juce::Graphics& g,juce::Point<float> out,juce::Point<float> in,
+                       juce::Point<float> level)const{
+        drawExactGlyph(g,wire_out.get(),out,12.f);
+        drawExactGlyph(g,wire_in.get(),in,28.f);
+        drawExactGlyph(g,wire_in_dot.get(),in,9.f);
+        drawExactGlyph(g,wire_level.get(),level,18.f);
+        drawExactGlyph(g,wire_level_notch.get(),level,18.f);
     }
     static void drawImage(juce::Graphics& g,const juce::Image& image,juce::Rectangle<float> b) {
         g.drawImage(image,b,juce::RectanglePlacement::stretchToFit);
@@ -191,6 +211,10 @@ public:
         drawImage(g,face(kind,state),{b.x,b.y,b.w,b.h});
     }
 private:
+    static void drawExactGlyph(juce::Graphics& g,const juce::Drawable* glyph,juce::Point<float> c,float size){
+        if(glyph)glyph->drawWithin(g,juce::Rectangle<float>(size,size).withCentre(c),
+                                  juce::RectanglePlacement::centred,1.f);
+    }
     void paintRackMaterial(juce::Graphics& g,juce::Rectangle<int> b,std::uint32_t base,
                            std::uint32_t top,std::uint32_t bottom,
                            std::optional<juce::Colour> middle={})const{
@@ -270,6 +294,7 @@ private:
     std::array<juce::Image,12> keyCells;
     std::array<juce::Image,2> pflCells;
     const std::unique_ptr<juce::Drawable> route,fx,phase;
+    const std::unique_ptr<juce::Drawable> rail_route,rail_fx,rail_wire,wire_out,wire_in,wire_in_dot,wire_level,wire_level_notch;
 };
 
 // Native button emits intent only. Accepted projection is the only setter

@@ -1,0 +1,53 @@
+{
+  "design": "https://www.figma.com/design/fI4OYD8s0Tj91TmIZKQpcW?node-id=37-3831",
+  "assets": {
+    "rail_route.svg": {
+      "nodeId": "37:3965",
+      "width": 16,
+      "height": 16,
+      "sha256": "544a242765d5118a5c6c6202bcd8ca1a08e4619cb2a00c228ceda3734a841c9e"
+    },
+    "rail_fx.svg": {
+      "nodeId": "37:3971",
+      "width": 16,
+      "height": 16,
+      "sha256": "9b7e27c346a986cddd5e87ed8eaad6b6d74afda4b1a1e81bd73e378496b6902f"
+    },
+    "rail_wire.svg": {
+      "nodeId": "37:3975",
+      "width": 16,
+      "height": 16,
+      "sha256": "95b2dc46dcd709ca7588ea60da6674b44a1a431b400c29d04ed1ec7eced6bae4"
+    },
+    "wire_out.svg": {
+      "nodeId": "217:9606",
+      "width": 12,
+      "height": 12,
+      "sha256": "273c1c0a178076510dc5434e5dd637c8f8c4fbac07f27f3143d87aa603bd2b8e"
+    },
+    "wire_in.svg": {
+      "nodeId": "217:9608",
+      "width": 28,
+      "height": 28,
+      "sha256": "d6d78b73cad61923df56191e7c744f6be1ed70e1a8625e7696ef1ccee506e623"
+    },
+    "wire_in_dot.svg": {
+      "nodeId": "217:9609",
+      "width": 9,
+      "height": 9,
+      "sha256": "8a401820a98ddea1e5b7c6a0d1692500fce1dcb5d36785eb6bcddbef112373c7"
+    },
+    "wire_level.svg": {
+      "nodeId": "217:9611",
+      "width": 18,
+      "height": 18,
+      "sha256": "9e4bb09185c02d91a1ab7d0892dd16ef2d4539d40b5501cbc34bf6f7f0c86655"
+    },
+    "wire_level_notch.svg": {
+      "nodeId": "225:7246",
+      "width": 18,
+      "height": 18,
+      "sha256": "a5dec3bee2cf40ee736229cbd0c65c74f5f92aa5c6fd9d0ba6051d3fbd7c9f4a"
+    }
+  }
+}
