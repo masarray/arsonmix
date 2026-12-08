@@ -1273,6 +1273,42 @@ static void verifyOfflineLogicalSessionAndFile() {
     assert(reopenedEq.restoreUnpublishedState(headStates.front().bytes.getData(),
         static_cast<int>(headStates.front().bytes.getSize())));
     assert(reopenedEq.acceptedBands()[2].gainDb==5.f);
+    // Move the actual stored EQ, including its binary state, across racks
+    // without a device; move it back before continuing existing tests.
+    auto move=juce::var(new juce::DynamicObject());
+    move.getDynamicObject()->setProperty("slot",1);
+    move.getDynamicObject()->setProperty("toChannelId","2");
+    move.getDynamicObject()->setProperty("toSlot",0);
+    move.getDynamicObject()->setProperty("instanceId",workspace.fxToken(trackId,1));
+    assert(workspace.apply(command("MOVE_FX_REFERENCE",move,track)).accepted);
+    assert(!workspace.storedFx(trackId,1)&&workspace.storedFx({2},0)&&workspace.states().size()==1);
+    assert(liveStore.commit(workspace.document(),workspace.states()).isEmpty());
+    assert(liveStore.load(verifiedHead,headStates).isEmpty()&&headStates.size()==1);
+    assert(verifiedHead.inserts.front().channel==ChannelId{2});
+    assert(!workspace.apply(command("MOVE_FX_REFERENCE",move,track)).accepted);
+    move.getDynamicObject()->setProperty("slot",0);
+    move.getDynamicObject()->setProperty("toChannelId",track);
+    move.getDynamicObject()->setProperty("toSlot",1);
+    move.getDynamicObject()->setProperty("instanceId",workspace.fxToken({2},0));
+    assert(workspace.apply(command("MOVE_FX_REFERENCE",move,"2")).accepted);
+    assert(workspace.storedFx(trackId,1)&&workspace.states().size()==1);
+    auto source=juce::var(new juce::DynamicObject());
+    source.getDynamicObject()->setProperty("mode","PLAYER");
+    source.getDynamicObject()->setProperty("deckId","1");
+    assert(workspace.apply(command("SET_INTERNAL_SOURCE",source,track)).accepted);
+    assert(workspace.apply(command("SET_INTERNAL_SOURCE",source,"2")).accepted);
+    assert(workspace.document().request.sources.size()==1&&
+           workspace.document().request.sources.front().id==ChannelId{2});
+    assert(Codec::decode(Codec::encode(workspace.document()),verifiedHead)&&
+           verifiedHead.request.sources.front().deckId==1);
+    source.getDynamicObject()->setProperty("deckId","2");
+    assert(workspace.apply(command("SET_INTERNAL_SOURCE",source,track)).accepted);
+    assert(workspace.document().request.sources.size()==2);
+    source.getDynamicObject()->setProperty("mode","NONE");
+    source.getDynamicObject()->removeProperty("deckId");
+    assert(workspace.apply(command("SET_INTERNAL_SOURCE",source,track)).accepted);
+    assert(workspace.apply(command("SET_INTERNAL_SOURCE",source,"2")).accepted);
+    assert(workspace.document().request.sources.empty());
     auto slot=juce::var(new juce::DynamicObject());
     slot.getDynamicObject()->setProperty("slot",0);
     assert(workspace.apply(command("REMOVE_FX_REFERENCE",slot,track)).accepted);
