@@ -255,7 +255,7 @@ static void probeFullMixerVisual(const juce::var& full,const char* outputDir){
     const auto evidence=juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(outputDir));
     check(evidence.getChildFile("native-mixer-fixture.json").replaceWithText(juce::JSON::toString(visual,false)),
           "store approved input state beside compared rasters");
-    host.nativeSurface().setHostStatus("CI VISUAL FIXTURE · NO AUDIO");
+    host.nativeSurface().setHostStatus(juce::String::fromUTF8("CI VISUAL FIXTURE \xC2\xB7 NO AUDIO"));
     auto writeHostFrame=[&](ProcessingView view,const char* name,int width=1920){
         host.setSize(width,1032);
         surfaceBank->setFold({true,true,true,view},false);

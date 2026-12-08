@@ -71,16 +71,27 @@ inline void drawRackRemove(juce::Graphics& g,juce::Rectangle<int> hit,bool enabl
     art.draw(g,pressed?art.deletePress:art.deleteCap,bounds.reduced(1.f),alpha,100.f);
     art.draw(g,art.deleteGlyph,bounds,alpha,24.f);
 }
+// Optical focus is presentation-only; the power glyph always follows accepted readback.
+inline void drawMixerControlFocus(juce::Graphics& g,juce::Rectangle<float> face){
+    if(face.isEmpty())return;
+    const auto c=face.getCentre();
+    g.setGradientFill(juce::ColourGradient(juce::Colour(0x4267d8ed),c.x,c.y,
+        juce::Colour(0x0067d8ed),face.getRight(),c.y,true));
+    g.fillRoundedRectangle(face,3.f);
+}
 class RackPowerKey final:public juce::Button {
 public:
     RackPowerKey():juce::Button("FX rack power"){setWantsKeyboardFocus(true);setToggleable(true);}
     void setFace(FxPowerFace next){if(next!=face){face=next;repaint();}}
 private:
     FxPowerFace face=FxPowerFace::unknown;
-    void paintButton(juce::Graphics& g,bool,bool)override{
+    void paintButton(juce::Graphics& g,bool hover,bool pressed)override{
+        const auto cap=getLocalBounds().toFloat().withSizeKeepingCentre(22.f,22.f);
+        if(isEnabled()&&(hover||pressed||hasKeyboardFocus(false)))drawMixerControlFocus(g,cap.expanded(2.f));
         drawRackPower(g,getLocalBounds(),face,isEnabled());
-        if(hasKeyboardFocus(false)){
-            g.setColour(juce::Colour(0xfff6ebc9));g.drawRoundedRectangle(getLocalBounds().toFloat().reduced(1),2,1);
+        if(isEnabled()&&(hover||pressed)){
+            g.setColour(juce::Colour(pressed?0x24000000:0x13ffffff));
+            g.fillEllipse(cap);
         }
     }
 };
@@ -93,9 +104,7 @@ private:
     void paintButton(juce::Graphics& g,bool hover,bool pressed)override{
         if(!isEnabled())return;
         if(hover||pressed){g.setColour(juce::Colour(pressed?0x30000000:0x16ffffff));g.fillRect(getLocalBounds());}
-        if(hasKeyboardFocus(false)){
-            g.setColour(juce::Colour(0xfff6ebc9));g.drawRoundedRectangle(getLocalBounds().toFloat().reduced(1.0f),2.0f,1.0f);
-        }
+        if(hasKeyboardFocus(false))drawMixerControlFocus(g,getLocalBounds().toFloat().reduced(1.f));
     }
 };
 class StripRouteKey final:public juce::Button{
@@ -103,7 +112,7 @@ public:
     explicit StripRouteKey(const juce::String& name):juce::Button(name){setWantsKeyboardFocus(true);}
     void paintButton(juce::Graphics& g,bool hover,bool pressed)override{
         if(hover||pressed){g.setColour(juce::Colour(pressed?0x26000000:0x18dffbff));g.fillRoundedRectangle(getLocalBounds().toFloat().reduced(1.f),2.f);}
-        if(hasKeyboardFocus(false)){g.setColour(juce::Colour(0x7886d9ed));g.drawRoundedRectangle(getLocalBounds().toFloat().reduced(1.f),2.f,1.f);}
+        if(hasKeyboardFocus(false))drawMixerControlFocus(g,getLocalBounds().toFloat().reduced(1.f));
     }
 };
 class NativeMixerStrip final:public juce::Component,private juce::ScrollBar::Listener {
@@ -158,7 +167,7 @@ public:
         setOpaque(true);
     }
     ~NativeMixerStrip()override{removeMouseListener(&visualMouse);rackScroll.removeListener(this);rackScroll.setLookAndFeel(nullptr);formatKey.setLookAndFeel(nullptr);}
-    void bind(const MixerProjection& p,const ChannelView& c,bool busy,bool selected,std::uint64_t sof,const juce::String& extLabel="Unavailable",bool formatBusy=false,const juce::String& mainOutput=juce::String::fromUTF8("Configure audio output…"),const juce::String& mainMonitor="None",bool faderInFlight=false){
+    void bind(const MixerProjection& p,const ChannelView& c,bool busy,bool selected,std::uint64_t sof,const juce::String& extLabel="Unavailable",bool formatBusy=false,const juce::String& mainOutput=juce::String::fromUTF8("Configure audio output\xE2\x80\xA6"),const juce::String& mainMonitor="None",bool faderInFlight=false){
         const auto* out=p.find(c.out);
         juce::String nextOut=c.role=="MAIN"?mainOutput:out?out->name:juce::String("None");
         const bool nextPan=!busy&&p.allows(c,"SET_PAN");
@@ -734,10 +743,14 @@ private:
             g.drawLine(juce::Line<float>(radial(rotation, 14.0f), radial(rotation, 20.0f)), 2.5f);
         }
         const auto lcd = gainLcd().toFloat();
+        g.setOpacity(1.f);
         g.setColour(juce::Colour(0xff050d12));
         g.fillRoundedRectangle(lcd, 4.0f);
-        g.setColour(juce::Colour(0x245e9fad));
+        g.setColour(juce::Colour(0xff020608));
         g.drawRoundedRectangle(lcd.reduced(0.5f), 3.5f, 1.0f);
+        g.setColour(juce::Colour(0x204f8795));
+        g.drawHorizontalLine(int(lcd.getBottom())-1,lcd.getX()+4.f,lcd.getRight()-4.f);
+        g.setFont(juce::FontOptions(13.f,juce::Font::bold));
         g.setColour(accepted ? juce::Colour(0xffa5dae4) : juce::Colour(0xff6d8791));
         g.drawText(accepted ? juce::String(value, 1) + " dB" : "-- dB", gainLcd(), juce::Justification::centred);
     }
@@ -782,6 +795,14 @@ private:
         const auto bounds = getLocalBounds();
         drawSectionRailFace(g,art,bounds,pressed?juce::Colour(0x2e000000):hovered?juce::Colour(0x0dffffff)
             :getToggleState()?juce::Colours::transparentBlack:juce::Colour(0x16000000));
+        // Expanded sections use the approved WebView cool glass illumination.
+        if(getToggleState()&&!bounds.isEmpty()){
+            const auto face=bounds.toFloat().reduced(1.f);
+            juce::ColourGradient light(juce::Colour(0x534d9cb5),face.getX(),face.getCentreY(),
+                juce::Colour(0x174d9cb5),face.getRight(),face.getCentreY(),false);
+            light.addColour(.48,juce::Colour(0x315facc0));
+            g.setGradientFill(light);g.fillRect(face);
+        }
 
         const auto centre = bounds.toFloat().getCentre();
         const auto icon = juce::Rectangle<float>(14.0f, 14.0f).withCentre(centre.translated(-3.0f, 0.0f));
@@ -804,8 +825,7 @@ private:
         g.setColour(juce::Colour(0xffc7d0d5));
         g.strokePath(chevron, juce::PathStrokeType(1.2f));
         if (hasKeyboardFocus(false)) {
-            g.setColour(juce::Colour(0xfff6ebc9));
-            g.fillRoundedRectangle(5.0f, y + 8.0f, 10.0f, 2.0f, 1.0f);
+            drawMixerControlFocus(g,bounds.toFloat().reduced(2.f));
         }
     }
 
