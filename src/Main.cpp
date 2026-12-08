@@ -7829,7 +7829,8 @@ private:
             const bool continuityRejected=reason=="SILENT_REMOVE_CONTINUITY_NOT_VERIFIED"||
                 reason=="DELETE_REQUIRES_MUTED_OUTPUTS_PDC_OR_ROUTING"||
                 reason=="ACTIVE_REMOVE_CONTINUITY_NOT_VERIFIED"||
-                reason=="NATIVE_WIRE_LIVE_CONTINUITY_UNAVAILABLE";
+                reason=="NATIVE_WIRE_LIVE_CONTINUITY_UNAVAILABLE"||
+                reason=="NATIVE_SOURCE_LIVE_CONTINUITY_UNAVAILABLE";
             if(result.accepted||!lateEdit||!continuityRejected||
                directCallbackStalled_||engine_.dryRoutingLabEpoch()!=ep||
                engine_.outputArmRevision()!=beforeControlRevision||

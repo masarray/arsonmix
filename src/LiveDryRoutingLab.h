@@ -2782,9 +2782,6 @@ public:
         reply.pcmRevision=nativeAccepted_.pcmRevision;
         reply.rosterRevision=nativeAccepted_.graph.roster.revision();
         if(!outputsDisarmed&&!stillValid){reply.error="OUTPUT_MUST_BE_DISARMED";return reply;}
-        if(!outputsDisarmed&&musicPlayer){
-            reply.error="Live source edit would change the source timeline. Previous input retained.";return reply;
-        }
         if(!channelIdPhysicalPcmActive()||!ready()||
            expectedEpoch!=epoch()||nativeAccepted_.deviceEpoch!=expectedEpoch||
            !nativeAccepted_.fxOwners||
@@ -2806,6 +2803,11 @@ public:
         const auto pins=nativeInputPatchPins(expectedEpoch,expectedPcmRevision,
             expectedRosterRevision,channel,physicalLeft,physicalRight,stereo,musicPlayer);
         if(!pins){reply.error="INPUT_NOT_IN_VERIFIED_HARDWARE_MASK";return reply;}
+        // A valid internal source requires a topology transition, not STOP.
+        // Return this only after identity, mode and physical pins are validated.
+        if(!outputsDisarmed&&musicPlayer){
+            reply.error="NATIVE_SOURCE_LIVE_CONTINUITY_UNAVAILABLE";return reply;
+        }
         const auto [l,r]=*pins;
         try {
             auto request=nativeAccepted_.graph.request;
@@ -2853,8 +2855,13 @@ public:
                 expectedEpoch,epoch(),outputsDisarmed,std::move(fx),false,live,nullptr,nullptr,
                 live,{},0,stillValid,false,false,false,RetirementCommitMode::synchronous,beforePublish,sameEpochExternalCount(expectedEpoch));
             if(!published.ok()) {
-                reply.error=live?"Live source edit cannot preserve routing or latency. Previous input retained."
-                                :"NATIVE_INPUT_PCM_COMMIT_REJECTED";
+                using Fault=DynamicNativeSessionPublisher::Fault;
+                // Only a pre-publication continuity proof decline is eligible
+                // for the common late gate; invalid graphs and stale devices
+                // must not be retried as physical transitions.
+                reply.error=live&&(published.fault==Fault::continuityUnavailable||
+                                   published.fault==Fault::outputArmed)?
+                    "NATIVE_SOURCE_LIVE_CONTINUITY_UNAVAILABLE":"NATIVE_INPUT_PCM_COMMIT_REJECTED";
                 return reply;
             }
             nativeAccepted_.graph.request=std::move(request);

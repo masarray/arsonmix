@@ -1626,3 +1626,15 @@ test('OS arrival reopens only a closed or nonprogressing original device under b
  assert.match(arrival,/armStartupDeviceOpen\(\)[\s\S]*?openSelectedAudioDevice\(backend,wanted,true\)[\s\S]*?completeStartupDeviceOpen\(\)/);
  assert.doesNotMatch(arrival,/requestAutomaticMain\(|restoreNativeMixerSession\(|setMonitorEnabled\(/);
 });
+
+
+test('valid live IN changes use the common late publication gate when PDC or source timeline changes',()=>{
+ const lab=read('src/LiveDryRoutingLab.h').split('NativeBusResult patchNativeInputSource(')[1].split('// Definitions are CONTROL metadata')[0];
+ const owner=main.split('NativeBusResult withNativeTopologyContinuity(')[1].split('void serviceSecondaryContinuity()')[0];
+ assert.ok(lab.indexOf('if(!pins)')<lab.indexOf('if(!outputsDisarmed&&musicPlayer)'));
+ assert.match(lab,/if\(!outputsDisarmed&&musicPlayer\)\{\s*reply.error="NATIVE_SOURCE_LIVE_CONTINUITY_UNAVAILABLE"/);
+ assert.match(lab,/live&&\(published.fault==Fault::continuityUnavailable\|\|\s*published.fault==Fault::outputArmed\)\?\s*"NATIVE_SOURCE_LIVE_CONTINUITY_UNAVAILABLE":"NATIVE_INPUT_PCM_COMMIT_REJECTED"/);
+ assert.match(owner,/reason=="NATIVE_SOURCE_LIVE_CONTINUITY_UNAVAILABLE"/);
+ assert.match(owner,/if\(result.accepted\|\|!lateEdit\|\|!continuityRejected\|\|[\s\S]*?return result;/);
+ assert.match(owner,/result=lateEdit\(gate\)/);
+});
