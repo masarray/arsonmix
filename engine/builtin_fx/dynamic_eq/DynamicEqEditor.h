@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
+#include "../../../src/FxCaptionPower.h"
 #include "DynamicEqEditorModel.h"
 #include "DynamicEqVisualMotion.h"
 #include "../../../src/MixerLedMeter.h"
@@ -634,7 +635,11 @@ private:
     }
     void drawPower(juce::Graphics& g){
         const auto b=rect(626,14,62,26);const bool on=!bypassed()&&powerAvailable();
-        buttonSurface(g,b,on,powerAvailable());art(g,Art::powerGlyph,rect(633,20,14,14),on?1.f:.50f);
+        buttonSurface(g,b,on,powerAvailable());
+        using Power=armix::ui::FxCaptionPower;
+        armix::ui::paintFxCaptionPower(g,rect(629,15,23,24),
+            hostPower_==2?Power::inheritedBypass:!powerAvailable()?Power::unavailable:
+            on?Power::active:Power::bypassed,false,false,false);
         label(g,hostPower_==2?"RACK":hostPower_<0?"--":"FX",rect(651,16,32,22),10.5f,on?accent():muted());
     }
     void drawHeader(juce::Graphics& g){

@@ -31,6 +31,7 @@
 #include "NativeOwnedFloatingWindow.h"
 #include "VocalThrowAfterglowWindow.h"
 #include "NativeFxFaceplateWindow.h"
+#include "EmbeddedInterLookAndFeel.h"
 #include "VstOrbitController.h"
 #include "VstOrbitState.h"
 #include "../engine/core/OrbitDistanceMapping.h"
@@ -19428,6 +19429,7 @@ public:
     }
     void initialise (const juce::String& commandLine) override
     {
+        nativeTypography_.install();
 #if defined(ARMIX_BENDER_FIELD_SMOKE)
         if(commandLine.trim()=="--flux-v36-smoke" && juce::SystemStats::getEnvironmentVariable("FIELD_PREVIEW",{})=="true"){
             const auto output=juce::File::getCurrentWorkingDirectory().getChildFile("flux-qualification");
@@ -19724,6 +19726,7 @@ public:
 #endif
     }
 private:
+    armix::ui::EmbeddedInterLookAndFeel nativeTypography_;
     bool scanWorkerMode_=false;
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
     bool runtimeWorkerMode_=false;
