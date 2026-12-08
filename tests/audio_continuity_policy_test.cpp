@@ -190,6 +190,22 @@ int main() {
         assert(!sink.valid(stale));
     }
 
+    // User intent, not sound level, governs recovery presentation.
+    static_assert(audioRecoveryNeedsSetup(true,false,false,false,false,false));
+    static_assert(audioRecoveryNeedsSetup(false,true,false,false,false,false));
+    static_assert(audioRecoveryNeedsSetup(false,false,false,false,false,true));
+    static_assert(!audioRecoveryNeedsSetup(false,false,false,false,false,false));
+    static_assert(!audioRecoveryNeedsSetup(false,true,true,false,false,false));
+    static_assert(!audioRecoveryNeedsSetup(false,true,false,true,false,false));
+    static_assert(!audioRecoveryNeedsSetup(false,true,false,false,true,false));
+    AudioRecoveryOffer waiting;
+    assert(waiting.observe(100,true,true)==0);
+    assert(waiting.observe(1500,true,false)==0);
+    assert(waiting.observe(2000,true,true)==0);
+    assert(waiting.observe(3499,true,true)==0);
+    assert(waiting.observe(3500,true,true)!=0);
+    assert(waiting.observe(3600,false,false)==0);
+    assert(waiting.observe(3700,true,true)==0);
     AudioRecoveryOffer offer;
     assert(offer.observe(100,true,true)==0);
     assert(offer.observe(1599,true,true)==0);
