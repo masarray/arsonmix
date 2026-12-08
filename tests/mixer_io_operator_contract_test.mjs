@@ -233,7 +233,8 @@ test('explicit device Apply restores the authored mixer after driver readback an
  const main=read('src/Main.cpp');
  const apply=main.slice(main.indexOf('void applyCustomAudioDevice('),main.indexOf('// A Windows native Explorer picker'));
  const owner=read('src/NativeDeviceApplyCoordinator.h');
- assert.match(apply,/finishAudioSetupAndRecoverMixer\(mode\)/);
+ assert.match(apply,/finishAudioSetupAndRecoverMixer\(mode,false,\s*stageLive\?DeferredLiveApply\(finishLiveApply\):DeferredLiveApply\{\},\s*&liveApplyDeferred,true\)/);
+ assert.match(apply,/finishAudioSetupAndRecoverMixer\(mode,false,\{\},nullptr,false\)/);
  assert.match(apply,/Apply::retainDeviceForRemap\(mode,engine_\.directRouteAuthorized\(\),\s*engine_\.hasRetainedUnboundMixer\(\) \|\| mixerSessionRecoveryPending_,\s*previousMixerBound,mixerSessionError_\)/);
  assert.match(owner,/if\(mode==BindingMode::exact \|\| !authorized \|\| !retained\)return false/);
  assert.match(owner,/error=="NEEDS_REMAP: saved MAIN pair unavailable on the active playback pins"/);
@@ -245,7 +246,7 @@ test('explicit device Apply restores the authored mixer after driver readback an
  assert.doesNotMatch(apply,/getCurrentAudioDevice\(|closeAudioDevice\(|inspectRollback\(/);
  assert.match(owner,/explicitPairStillIdentified\?BindingMode::verifiedMainPinApply/);
  assert.match(owner,/output.getArray\(\)->size\(\)!=2/);
- assert.match(main,/restoreSavedMixerSession\(false,bindingMode,false,\s*std::move\(liveApplyCompletion\),liveApplyDeferred\)/);
+ assert.match(main,/restoreSavedMixerSession\(false,bindingMode,false,\s*std::move\(liveApplyCompletion\),liveApplyDeferred,nullptr,allowFxHold\)/);
  assert.match(owner,/if\(refreshAsio4All\) \{[\s\S]*?openSelected\(manager,r.backend,candidate,true,phase\)/);
  assert.match(owner,/matchesRollback\(plan.before,[\s\S]*?inspectRollback\(manager\)\) &&\s*\[&\]\{\s*const auto bound=hooks.bind\(BindingMode::exact\);\s*return bound.error.isEmpty\(\)&&!bound.needsRemap&&!bound.deferred;/);
  assert.match(main,/epoch==asioRecoveryEpoch_/);
@@ -731,7 +732,8 @@ test('M2b custom AUDIO I/O has one device lease and vendor-only modal recovery',
  assert.doesNotMatch(setup,/showDeviceSetup|AudioDeviceSelectorComponent|\.closeAudioDevice\(/);
  assert.match(apply,/deviceApply_\.tryBegin\([\s\S]*?Purpose::explicitApply/);
  assert.match(apply,/deviceApply_\.execute\(engine_\.devices\(\),prepared/);
- assert.match(apply,/finishAudioSetupAndRecoverMixer\(mode\)/);
+ assert.match(apply,/finishAudioSetupAndRecoverMixer\(mode,false,\s*stageLive\?DeferredLiveApply\(finishLiveApply\):DeferredLiveApply\{\},\s*&liveApplyDeferred,true\)/);
+ assert.match(apply,/finishAudioSetupAndRecoverMixer\(mode,false,\{\},nullptr,false\)/);
  assert.match(vendor,/deviceApply_\.tryBegin\([\s\S]*?Purpose::setupDialog/);
  assert.ok(vendor.indexOf("auto lease=deviceApply_.tryBegin")<vendor.indexOf("device->showControlPanel()"));
  assert.match(vendor,/engine_\.beginManualAudioSetup\(true\)/);
