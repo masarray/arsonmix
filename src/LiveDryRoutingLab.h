@@ -4501,9 +4501,10 @@ public:
     juce::String setMonitorTimingPolicy(std::uint64_t ep,std::uint64_t rev,
             std::uint64_t rosterRev,armix::mixer::MonitorLatencyPolicy wanted,
             std::array<int,2> expectedMain,std::array<int,2> expectedMonitor,
-            const armix::device::JuceActivePortSnapshot& pins,bool disarmed) {
+            const armix::device::JuceActivePortSnapshot& pins,bool disarmed,
+            const std::function<bool()>& beforePublish={}) {
         using namespace armix::mixer;
-        if(!disarmed||!ready()||!channelIdPhysicalPcmActive()||
+        if((!disarmed&&!beforePublish)||!ready()||!channelIdPhysicalPcmActive()||
            !nativeAccepted_.matches(nativePublisher_,ep,rev)||!nativeAccepted_.fxOwners||
            nativeAccepted_.graph.roster.revision()!=rosterRev||
            pins.epoch!=ep||pins.typeName!="ASIO"||!matchesSessionDevice(pins))
@@ -4511,7 +4512,7 @@ public:
         const auto& hw=nativeAccepted_.hardware;
         const auto& old=nativeAccepted_.graph.request;
         if(!hw.valid()||hw.activeOutputChannels!=pins.outputCount||
-           !MonitorTimingEdit::allowed(disarmed,nativeBusOutputObserved(),hw.monitorEnabled,
+           !MonitorTimingEdit::allowed(disarmed||static_cast<bool>(beforePublish),nativeBusOutputObserved(),hw.monitorEnabled,
               nativePcmLatencyPlan().monitorPolicy,wanted,
               {pins.outputByCallback.data(),static_cast<std::size_t>(pins.outputCount)},
               {hw.mainL,hw.mainR},{hw.monitorL,hw.monitorR},expectedMain,expectedMonitor))
@@ -4542,7 +4543,7 @@ public:
                 return "MONITOR timing: device changed";
             const auto committed=nativePublisher_.commit(nativeAccepted_.graph.roster,request,
                 rev,ep,epoch(),true,std::move(fx),false,false,nullptr,nullptr,false,{},0,{},false,false,false,
-                RetirementCommitMode::synchronous,{},sameEpochExternalCount(ep));
+                RetirementCommitMode::synchronous,beforePublish,sameEpochExternalCount(ep));
             if(!committed.ok()){
                 if(committed.graphError.fault==DynamicGraphFault::invalidMonitorLatencyPolicy)
                     return "MONITOR only: align or separate the mixed feeder before applying this mode";

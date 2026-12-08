@@ -3064,7 +3064,7 @@
         policy==="MONITOR_ONLY_ALIGNED"?
           "Align only MONITOR inputs. MAIN and independent outputs keep their live timing. Do not sum MAIN and MONITOR together.":
           "Restore global MAIN/MONITOR alignment?";
-      if(!await confirmIo("Monitor timing",warning+" Outputs remain disarmed. Session only.","Apply timing"))return;
+      if(!await confirmIo("Monitor timing",warning+" Audio may briefly transition. Existing RUN/STOP intent is preserved. Session only.","Apply timing"))return;
       if(!matrixReady(hardware)||JSON.stringify(protocol.monitorTimingView(hardware))!==JSON.stringify(live))return;
       const requestId="monitor-timing-"+(++monitorTimingSerial);
       monitorTimingPending={requestId,epoch:live.epoch,roster:live.rosterRevision,
@@ -3075,7 +3075,7 @@
       paintMonitorTiming(hardware);
       window.setTimeout(()=>{
         if(monitorTimingPending?.requestId!==requestId)return;
-        monitorTimingPending=null;nativeToast("MONITOR timing confirmation timed out · keep outputs muted");
+        monitorTimingPending=null;nativeToast("MONITOR timing confirmation timed out · verify current timing");
         paintMonitorTiming(hardware);
       },5000);
     };
@@ -3089,10 +3089,10 @@
     if(!p||p.epoch!==q.epoch||p.rosterRevision!==q.roster||next.hardwareConfiguration!==q.config||
        JSON.stringify(p.main)!==JSON.stringify(q.main)||JSON.stringify(p.monitor)!==JSON.stringify(q.monitor)||
        (q.ack&&protocol.cmp(p.revision,q.ack)>0)){
-      monitorTimingPending=null;nativeToast("MONITOR timing lease changed · verify before START AUDIO");return;
+      monitorTimingPending=null;nativeToast("MONITOR timing lease changed · verify current routing");return;
     }
     if(q.ack&&p.revision===q.ack&&p.policy===q.policy&&p.observed){
-      monitorTimingPending=null;nativeToast("MONITOR timing verified · outputs remain disarmed");
+      monitorTimingPending=null;nativeToast("MONITOR timing verified");
     }
   }
   if(connected)backend.addEventListener("arMixMonitorTimingAck",ack=>{

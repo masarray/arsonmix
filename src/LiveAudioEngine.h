@@ -1931,14 +1931,15 @@ public:
     }
 
     juce::String setMonitorTimingPolicy(std::uint64_t ep,std::uint64_t rev,std::uint64_t roster,
-            armix::mixer::MonitorLatencyPolicy wanted,std::array<int,2> main,std::array<int,2> monitor) {
-        if(!allOutputsDisarmed()||wantsMainContinuation()||independent_.active()||
+            armix::mixer::MonitorLatencyPolicy wanted,std::array<int,2> main,std::array<int,2> monitor,
+            const std::function<bool()>& lateSecondaryGate={}) {
+        if((!lateSecondaryGate&&(!allOutputsDisarmed()||wantsMainContinuation()))||independent_.active()||
            !attached_||!directFence_.permitted()||handoff_.busy()||savedDirectSetup_||savedLiveSetup_||
            routeReconfiguring_.load(std::memory_order_acquire)||
            fxMovePhase_.load(std::memory_order_acquire)!=0||
            diagnosticRoute()!=armix::diagnostics::Route::normal||
            deviceManager_.getCurrentAudioDeviceType()!="ASIO")
-            return "MONITOR timing: explicitly disarm MAIN and STREAM first";
+            return "MONITOR timing: verified device or topology transition unavailable";
         auto* device=deviceManager_.getCurrentAudioDevice();
         armix::device::JuceActivePortSnapshot pins;
         armix::device::JuceActivePortSnapshot::Fault fault{};
@@ -1950,8 +1951,19 @@ public:
            acceptedMixerBinding_->outputNames!=live.outputNames||
            deviceManager_.getCurrentAudioDevice()!=device)
             return "MONITOR timing: playback identity changed";
-        return dryRoutingLab_.setMonitorTimingPolicy(ep,rev,roster,wanted,main,monitor,pins,
+        if(!lateSecondaryGate)return dryRoutingLab_.setMonitorTimingPolicy(ep,rev,roster,wanted,main,monitor,pins,
             allOutputsDisarmed()&&!wantsMainContinuation());
+        juce::String error="MONITOR timing: topology transition unavailable";
+        const auto result=editNativeInputTopology(ep,"MONITOR_TIMING_DEVICE_UNAVAILABLE",
+            "MONITOR_TIMING_PUBLICATION_EXCEPTION",[&](const auto& beforePublish){
+                LiveDryRoutingLab::NativeBusResult reply;
+                error=dryRoutingLab_.setMonitorTimingPolicy(ep,rev,roster,wanted,main,monitor,pins,
+                    false,beforePublish);
+                reply.accepted=error.isEmpty();
+                return reply;
+            },lateSecondaryGate);
+        if(!result.accepted&&error.isEmpty())return "MONITOR timing: publication failed";
+        return error;
     }
 
     juce::String setPhysicalExternalOutput(armix::mixer::ChannelId channel,

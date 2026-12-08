@@ -14280,30 +14280,40 @@ private:
             };
             const auto status=engine_.status().getProperty("dryRoutingLab",{});
             const auto native=status.getProperty("nativeBus",{});
-            juce::String error="MONITOR timing: invalid/stale request or output not explicitly muted";
-            if(id.startsWith("monitor-timing-")&&id.length()<=64&&operatorOutputMuted_&&
+            juce::String error="MONITOR timing: invalid/stale request or transition unavailable";
+            if(id.startsWith("monitor-timing-")&&id.length()<=64&&
                !deviceApply_.busy()&&!nativeShowBusy_&&!studioBackupBusy_&&!mixerSessionWorker_.busy()&&
                !fxRackFileChooser_&&!mixerFileDialogOpen_&&!namedIoFileChooser_&&
                confirmed.isBool()&&bool(confirmed)&&pair(main)&&pair(monitor)&&
                (policy=="GLOBAL_ALIGNED"||policy=="INDEPENDENT_MONITOR"||policy=="MONITOR_ONLY_ALIGNED")&&
                armix::console::nativeSessionTokenMatches(ep,status.getProperty("epoch",{}))&&
                armix::console::nativeSessionTokenMatches(rv,native.getProperty("graphRevision",{}))&&
-               armix::console::nativeSessionTokenMatches(rr,native.getProperty("rosterRevision",{})))
-                error=engine_.setMonitorTimingPolicy(
-                    armix::console::nativeSessionTokenValue(ep),armix::console::nativeSessionTokenValue(rv),
+               armix::console::nativeSessionTokenMatches(rr,native.getProperty("rosterRevision",{}))){
+                const auto epoch=armix::console::nativeSessionTokenValue(ep),
+                    revision=armix::console::nativeSessionTokenValue(rv);
+                const auto result=withNativeTopologyContinuity(epoch,revision,false,[]{
+                    return LiveDryRoutingLab::NativeBusResult{};
+                },false,[&](const auto& gate){
+                    error=engine_.setMonitorTimingPolicy(epoch,revision,
                     armix::console::nativeSessionTokenValue(rr),
                     policy=="GLOBAL_ALIGNED"?armix::mixer::MonitorLatencyPolicy::aligned:
                     policy=="MONITOR_ONLY_ALIGNED"?armix::mixer::MonitorLatencyPolicy::monitorOnly:
                         armix::mixer::MonitorLatencyPolicy::independent,
                     {static_cast<int>(main[0]),static_cast<int>(main[1])},
-                    {static_cast<int>(monitor[0]),static_cast<int>(monitor[1])});
+                    {static_cast<int>(monitor[0]),static_cast<int>(monitor[1])},gate);
+                    LiveDryRoutingLab::NativeBusResult reply;
+                    reply.accepted=error.isEmpty();return reply;
+                });
+                if(!result.accepted&&error.isEmpty())error="MONITOR timing: publication failed";
+            }
             auto ack=std::make_unique<juce::DynamicObject>();
             ack->setProperty("requestId",id);ack->setProperty("ok",error.isEmpty());
             ack->setProperty("error",error);
             if(error.isEmpty()){
                 const auto snapshot=approvedNativeSnapshot();
                 ack->setProperty("revision",snapshot.getProperty("graph",{}).getProperty("revision",{}));
-                autoMainEpoch_=0;engine_.cancelAsioResetMonitorIntent();
+                // Preserve automatic continuation established by the common gate.
+                if(operatorOutputMuted_){autoMainEpoch_=0;engine_.cancelAsioResetMonitorIntent();}
             }
             if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixMonitorTimingAck",juce::var(ack.release()));
             if(error.isEmpty())emitApprovedNativeSnapshot();else emitNotice(error,true);

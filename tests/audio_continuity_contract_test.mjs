@@ -1644,3 +1644,21 @@ test('valid live IN changes use the common late publication gate when PDC or sou
  assert.match(owner,/if\(result.accepted\|\|!lateEdit\|\|!continuityRejected\|\|[\s\S]*?return result;/);
  assert.match(owner,/result=lateEdit\(gate\)/);
 });
+
+
+test('MON timing uses the existing prepared publication gate without requiring manual STOP',()=>{
+ const lab=read('src/LiveDryRoutingLab.h').split('juce::String setMonitorTimingPolicy(')[1].split('bool nativeBusPatchAwaitingCallback()')[0];
+ const host=read('src/LiveAudioEngine.h').split('juce::String setMonitorTimingPolicy(')[1].split('juce::String setPhysicalExternalOutput(')[0];
+ const route=main.split('if(action=="routingMonitorTiming")')[1].split('if(action=="routingPhysicalBusOutput")')[0];
+ assert.match(lab,/\(!disarmed&&!beforePublish\)/);
+ assert.match(lab,/MonitorTimingEdit::allowed\(disarmed\|\|static_cast<bool>\(beforePublish\),nativeBusOutputObserved\(\),hw.monitorEnabled/);
+ assert.ok(lab.indexOf('uniqueNamedPin')<lab.indexOf('nativePublisher_.commit'));
+ assert.match(lab,/RetirementCommitMode::synchronous,beforePublish,sameEpochExternalCount\(ep\)/);
+ assert.match(host,/editNativeInputTopology\(ep,[\s\S]*?false,beforePublish\);[\s\S]*?lateSecondaryGate\);/);
+ assert.match(route,/withNativeTopologyContinuity\(epoch,revision,false/);
+ assert.doesNotMatch(route,/id.length\(\)<=64&&operatorOutputMuted_/);
+ assert.match(route,/if\(operatorOutputMuted_\)\{autoMainEpoch_=0/);
+ const view=read('web/approved-native-contract.js').split('function monitorTimingView(')[1].split('function nativePflView(')[0];
+ assert.match(view,/editable:raw.physicalBusOutputObserved===true,/);
+ assert.doesNotMatch(view,/operatorOutputMuted/);
+});
