@@ -2,6 +2,7 @@
 #pragma once
 #include "NativeMidiScalarOwner.h"
 #include "guitar/GuitarRigCore.h"
+#include "guitar/GuitarAuditionTransaction.h"
 #include "FxSpsc.h"
 #include "../core/RealtimeNativeFxControl.h"
 #include <juce_audio_processors/juce_audio_processors.h>
@@ -26,11 +27,13 @@ public:
     static constexpr int sessionStateVersion=2; // v1 single-tone restore retained
     static constexpr std::uint8_t useCurrentBank=255;
     static constexpr int crossfadeFrames=128;
+    using AuditionEdit=armix::guitarfx::AuditionEdit;
     struct Completion {
         std::uint64_t requestId=0;
         armix::guitarfx::Program program{};
         bool applied=false;
         std::uint8_t bank=0;
+        AuditionEdit kind=AuditionEdit::normal;
     };
 
     GuitarRigProcessor()
@@ -64,9 +67,12 @@ public:
         Edit stale{};
         while(queued_.pop(stale)) {
             pending_.fetch_sub(1,std::memory_order_release);
-            lastCompletion_={stale.requestId,stale.program,false,stale.bank};
+            lastCompletion_={stale.requestId,stale.program,false,stale.bank,stale.kind};
         }
         abandonMidiScalarStopped();
+        if(audition_.active()){
+            audition_.resetTransient();accepted_=bankPrograms_[activeBank_];++auditionResetSerial_;
+        }
         fadeLeft_=0;
         fullyBypassed_=false;
         ready_=maxBlock>=16&&maxBlock<=8192&&
@@ -134,7 +140,7 @@ public:
     void consumeRealtimeEdits() noexcept override {
         Edit next{};
         if(!ready_||fadeLeft_>0||!completed_.canPush()||!queued_.pop(next))return;
-        if(next.fence&&next.fence->load(std::memory_order_acquire)!=next.generation){(void)completed_.push({next.requestId,next.program,false,next.bank});return;}
+        if(next.fence&&next.fence->load(std::memory_order_acquire)!=next.generation){(void)completed_.push({next.requestId,next.program,false,next.bank,next.kind});return;}
         // An immutable program is prepared by CONTROL before publication.
         // Reuse compatible delay/envelope history; unmodified filters are
         // not restarted cold every time the player adjusts a small knob.
@@ -144,7 +150,7 @@ public:
         (void)next.prepared.inheritCompatibleHistory(core_);
         core_=next.prepared;
         fadeLeft_=fullyBypassed_?0:crossfadeFrames;
-        (void)completed_.push({next.requestId,next.program,true,next.bank});
+        (void)completed_.push({next.requestId,next.program,true,next.bank,next.kind});
     }
 
     // SINGLE message-thread producer; reject malformed programs before
@@ -159,13 +165,49 @@ public:
                       std::uint64_t requestId,
                       std::uint8_t bank=useCurrentBank,const std::atomic<uint64_t>* fence=nullptr,uint64_t generation=0) noexcept {
         const auto selected=bank==useCurrentBank?activeBank_:bank;
-        if((!fence&&midiPending())||selected>1 ||!ready_||!requestId||!std::isfinite(rate_)||
+        // Keep one bounded queue slot available for rollback on editor close.
+        if(audition_.active()&&(audition_.ending()||selected!=audition_.bank()||pendingProgramChanges()>=3))return false;
+        return queuePreparedProgram(program,requestId,selected,fence,generation,
+            audition_.active()?AuditionEdit::preview:AuditionEdit::normal);
+    }
+    bool beginAudition() noexcept {
+        serviceCompletions();
+        return isReady()&&!midiPending()&&!pendingProgramChanges()&&audition_.begin(activeBank_,bankPrograms_[activeBank_]);
+    }
+    bool auditionActive() const noexcept{return audition_.active();}
+    bool auditionOriginal() const noexcept{return audition_.originalSelected();}
+    bool auditionEnding() const noexcept{return audition_.ending();}
+    bool auditionCanUndo() const noexcept{return audition_.canUndo(activeBank_);}
+    std::uint64_t auditionResetSerial() const noexcept{return auditionResetSerial_;}
+    const armix::guitarfx::Program* auditionTarget(AuditionEdit edit) const noexcept{return audition_.target(edit,activeBank_);}
+    bool queueAuditionCommand(AuditionEdit edit,std::uint64_t requestId) noexcept {
+        // Cancel is an ordered rollback, including while preview ACK is pending.
+        // Preview publication reserves capacity for this command.
+        if(edit==AuditionEdit::cancel){if(pendingProgramChanges()>=4)return false;}
+        else if(midiPending()||pendingProgramChanges())return false;
+        return queueAuditionTarget(edit,requestId);
+    }
+    // Destruction may happen while a preview is queued. The reserved slot
+    // keeps rollback ordered after it; PCM consumes the rollback without an editor.
+    void cancelAuditionOnClose() noexcept {
+        if(audition_.active()&&!audition_.ending())(void)queueAuditionTarget(AuditionEdit::cancel,nextRequestId());
+    }
+private:
+    bool queueAuditionTarget(AuditionEdit edit,std::uint64_t requestId) noexcept {
+        const auto* target=audition_.target(edit,activeBank_);
+        if(!target||!queuePreparedProgram(*target,requestId,activeBank_,nullptr,0,edit,true))return false;
+        audition_.queued(edit);return true;
+    }
+    bool queuePreparedProgram(const armix::guitarfx::Program& program,std::uint64_t requestId,
+                              std::uint8_t selected,const std::atomic<uint64_t>* fence,uint64_t generation,
+                              AuditionEdit kind,bool explicitAudition=false) noexcept {
+        if((!explicitAudition&&!fence&&midiPending())||selected>1 ||!ready_||!requestId||!std::isfinite(rate_)||
            !armix::guitarfx::GuitarRigCore::supportsProgram(program))
             return false;
         Edit next{};
         next.requestId=requestId;
         next.program=program;
-        next.bank=selected;next.fence=fence;next.generation=generation;
+        next.bank=selected;next.fence=fence;next.generation=generation;next.kind=kind;
         if(!next.prepared.prepare(rate_,program))return false;
         // CONTROL publishes outstanding intent before AUDIO can see a packet.
         // This closes the pop->ACK gap in stateSnapshotQuiescent(); .smix
@@ -175,6 +217,7 @@ public:
         pending_.fetch_sub(1,std::memory_order_release);
         return false;
     }
+public:
     // CONTROL-only. Editor timers and Show capture share one reducer.
     // A pending GUI edit is not accepted until callback completion.
     void settleDetachedStateStep() override {
@@ -186,9 +229,10 @@ public:
     void serviceCompletions() noexcept {
         Completion next{};
         for(int i=0;i<4&&completed_.pop(next);++i) {
+            const bool commit=audition_.reduce(next.kind,next.bank,next.program,next.applied,bankPrograms_[next.bank]);
             if(next.applied) {
                 accepted_=next.program;
-                bankPrograms_[next.bank]=next.program;
+                if(commit)bankPrograms_[next.bank]=next.program;
                 activeBank_=next.bank;
             }
             pending_.fetch_sub(1,std::memory_order_release);
@@ -360,6 +404,7 @@ public:
         bankPrograms_=candidateBanks;
         activeBank_=static_cast<std::uint8_t>(selected);
         accepted_=chosen;
+        audition_=armix::guitarfx::AuditionTransaction{};++auditionResetSerial_;
         return true;
     }
     void setStateInformation(const void* data,int size) override {
@@ -371,6 +416,7 @@ private:
         armix::guitarfx::Program program{};
         armix::guitarfx::GuitarRigCore prepared{};
         std::uint8_t bank=0;const std::atomic<uint64_t>* fence=nullptr;uint64_t generation=0;
+        AuditionEdit kind=AuditionEdit::normal;
     };
     armix::guitarfx::GuitarRigCore core_{};
     armix::guitarfx::GuitarRigCore beforeSwitch_{};
@@ -391,6 +437,8 @@ private:
         armix::guitarfx::GuitarRigCore::startingProgram()
     }};
     std::uint8_t activeBank_=0; // CONTROL only, after ACK
+    armix::guitarfx::AuditionTransaction audition_{};
+    std::uint64_t auditionResetSerial_=0;
     std::atomic<float> inputPeak_{0.f},outputPeak_{0.f};
     std::atomic<std::uint64_t> processedBlocks_{0};
     double rate_=0.;

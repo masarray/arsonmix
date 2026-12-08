@@ -120,14 +120,36 @@ inline void centreState(juce::Graphics& g,const juce::Image& base,const juce::Im
     g.reduceClipRegion(centre);
     image(g,changed,b);
 }
+// Preserve the same mounting well; a depressed cap has a visibly recessed
+// face and darker contact rim even when the original sprites are very similar.
+inline void pedalSwitchFace(juce::Graphics& g,const juce::Image& rest,const juce::Image& pressed,Rect b,bool down){
+    if(!down){image(g,rest,b);return;}
+    image(g,rest,b);
+    g.setColour(juce::Colour(0xff383734));g.fillEllipse(b.reduced(b.getWidth()*.07f));
+    const auto recessed=b.reduced(b.getWidth()*.105f).translated(0.f,b.getHeight()*.025f);
+    image(g,pressed,recessed);
+    g.setColour(juce::Colour(0xff131514).withAlpha(.45f));g.drawEllipse(recessed.reduced(.5f),juce::jmax(.65f,b.getWidth()*.035f));
+}
+inline void pedalLamp(juce::Graphics& g,Rect b,bool enabled,bool pending){
+    const auto c=juce::Colour(pending?0xffffb54f:enabled?0xff76ed78:0xff222a27);
+    if(enabled||pending){
+        juce::ColourGradient glow(c.withAlpha(.55f),b.getCentre(),c.withAlpha(0.f),{b.getRight()+b.getWidth()*.4f,b.getCentreY()},true);
+        g.setGradientFill(glow);g.fillEllipse(b.expanded(b.getWidth()*.45f));
+    }
+    g.setColour(juce::Colour(0xff101714));g.fillEllipse(b);
+    g.setColour(c);g.fillEllipse(b.reduced(b.getWidth()*.15f));
+    if(enabled||pending){g.setColour(c.brighter(.5f));g.fillEllipse(b.reduced(b.getWidth()*.32f));}
+}
 struct StompLook final : juce::LookAndFeel_V4 {
     const Art* art=nullptr;
+    bool precision=false;
     void drawButtonBackground(juce::Graphics& g,juce::Button& b,const juce::Colour&,bool,bool pressed) override {
         if(!art)return;
         // Latched mechanical position follows accepted PCM state. The
         // transient mouse press is only immediate physical touch feedback.
         const bool down=pressed||b.getToggleState();
-        centreState(g,art->rest,art->pressed,b.getLocalBounds().toFloat(),down,.68f);
+        if(precision)pedalSwitchFace(g,art->rest,art->pressed,b.getLocalBounds().toFloat(),down);
+        else centreState(g,art->rest,art->pressed,b.getLocalBounds().toFloat(),down,.68f);
     }
 };
 struct RockerLook final : juce::LookAndFeel_V4 {
