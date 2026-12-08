@@ -2,6 +2,7 @@
 #pragma once
 #include "GuitarRigForge65Art.h"
 #include "GuitarRigOpticalMeter.h"
+#include <memory>
 namespace armix::builtin_fx::forge82 {
 using forge65::Rect;
 inline constexpr float canvasW=1672.f,canvasH=805.f;
@@ -52,6 +53,23 @@ inline void cap(juce::Graphics& g,const juce::Image& image,Rect b,float v){
     const float sx=std::sin(t),sy=-std::cos(t),d=b.getWidth();
     g.setColour(juce::Colour(0xffffdfa6));
     g.drawLine(b.getCentreX()+sx*d*.30f,b.getCentreY()+sy*d*.30f,b.getCentreX()+sx*d*.42f,b.getCentreY()+sy*d*.42f,juce::jmax(1.f,d*.019f));
+}
+// Exact Lucide 24x24 chevron/power and shared caption geometry. Decode
+// these tiny SVGs once on UI use, never on the audio callback or every paint.
+inline void hardwareIcon(juce::Graphics& g,Rect b,unsigned index){
+    static const auto icons=[]{
+        std::array<std::unique_ptr<juce::Drawable>,5> out{};
+        const char* svg[]={
+            R"SVG(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#e2e4e2" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>)SVG",
+            R"SVG(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#edc58b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>)SVG",
+            R"SVG(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path fill="#e2e4e2" d="M3,21V3H21V21H3Zm2-2H19V5H5V19Zm0,0V5V19Z"/></svg>)SVG",
+            R"SVG(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path fill="#e2e4e2" d="M6.4,19L5,17.6L10.6,12L5,6.4L6.4,5L12,10.6L17.6,5L19,6.4L13.4,12L19,17.6L17.6,19L12,13.4L6.4,19Z"/></svg>)SVG",
+            R"SVG(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#edc58b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v10"/><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/></svg>)SVG"};
+        for(unsigned i=0;i<out.size();++i)if(auto xml=juce::XmlDocument::parse(svg[i]))out[i]=juce::Drawable::createFromSVG(*xml);
+        return out;
+    }();
+    if(index<icons.size()&&icons[index]&&g.clipRegionIntersects(b.getSmallestIntegerContainer()))
+        icons[index]->drawWithin(g,b,juce::RectanglePlacement::centred,1.f);
 }
 inline void analogPeak(juce::Graphics& g,const juce::Image& image,Rect b,const MeterLane& lane){
     forge65::image(g,image,b);

@@ -172,7 +172,7 @@ class GuitarRigEditor final : public juce::AudioProcessorEditor,
             g.addTransform(juce::AffineTransform::scale(float(getWidth())/forge82::canvasW,float(getHeight())/forge82::canvasH));
             forge82::panel(g,{1218,166,416,363},juce::Colour(0xff171d20));
             const auto ink=juce::Colour(0xffe5d4b8),muted=juce::Colour(0xffa2abad);const auto left=juce::Justification::centredLeft;
-            text(g,"RIG LIBRARY",{1237,178,300,26},16,ink,left);text(g,"×",{1588,177,30,28},23,ink);
+            text(g,"RIG LIBRARY",{1237,178,300,26},16,ink,left);forge82::hardwareIcon(g,{1594,182,18,18},3);
             text(g,"INSTALLED · 4 MODULES",{1237,210,375,19},11,muted,left);
             constexpr const char* title[]={"Silent Gate","Copper Drive","Forge Boutique","Forge Dual Cabinet"};
             constexpr const char* desc[]={"Noise gate","Overdrive","Amplifier","Cabinet FIR"};

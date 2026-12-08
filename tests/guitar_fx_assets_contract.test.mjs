@@ -297,4 +297,6 @@ test("FORGE V8.2 isolated production artwork matches exact Git blob provenance a
  assert(e.includes("if(usesPrecisionChrome()){paint82(g);return;}"));
  assert(p.includes("OpticalMeter::shared().paint")&&p.includes("refreshForgeStates();layout82()"));
  assert(p.includes("preset_.setVisible(false)")&&e.includes("addChildComponent(libraryMenu_)"));
+ assert(!p.includes("⌄")&&p.includes("hardwareIcon(g,{900,42,14,14},0)")&&p.includes("hardwareIcon(g,{1487,126,14,14},1)"));
+ const art=readFileSync(resolve(root,"engine/builtin_fx/GuitarRigPrecision82Art.h"),"utf8");assert(art.includes("m6 9 6 6 6-6")&&art.includes("juce::Drawable::createFromSVG"));
 });

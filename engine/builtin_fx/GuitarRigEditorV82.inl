@@ -64,18 +64,18 @@
             g.setColour(juce::Colour(0xff9b805a));g.fillRect(14.f,90.f,1644.f,1.f);image(g,precision_.signature,{44,14,492,64});
             label("PRESET",{589,6,344,19},15,ink);image(g,precision_.preset,{588,26,344,48});
             const auto name=selectedPreset_>0?juce::String(armix::guitarfx::factoryToneNames[std::size_t(selectedPreset_-1)]):juce::String("Custom / saved state");
-            label(name,{603,26,284,48},20,ink);label("⌄",{891,27,32,46},23,ink);
+            label(name,{603,26,284,48},20,ink);hardwareIcon(g,{900,42,14,14},0);
             label(selectedPreset_>0?"FACTORY TONE":"USER TONE",{951,24,90,19},10,muted);
             label(selectedPreset_>0?juce::String(selectedPreset_).paddedLeft('0',2)+" / 04":juce::String("CUSTOM"),{951,45,90,19},13,gold);
             for(unsigned i=0;i<2;++i){const bool on=i==selectedBank_;image(g,on?precision_.keyOn:precision_.keyOff,bank(i));label(i==0?"A":"B",bank(i),25,on?gold:ink);}
             label("A/B",{1110,30,56,34},13,muted);
             const bool on=hostOverlay_==HostOverlay::none;image(g,on?precision_.rigOn:precision_.rigOff,{1302,23,166,48});
-            label(on?"RIG ON":hostOverlay_==HostOverlay::slot?"BYPASS":hostOverlay_==HostOverlay::global?"GLOBAL OFF":hostOverlay_==HostOverlay::rack?"RACK OFF":"UNAVAILABLE",{1302,23,166,48},20,on?gold:muted);
-            image(g,precision_.fit,{1554,25,43,44});label("□",{1554,25,43,44},25,ink);
+            hardwareIcon(g,{1324,37,20,20},4);label(on?"RIG ON":hostOverlay_==HostOverlay::slot?"BYPASS":hostOverlay_==HostOverlay::global?"GLOBAL OFF":hostOverlay_==HostOverlay::rack?"RACK OFF":"UNAVAILABLE",{1345,23,113,48},18,on?gold:muted);
+            image(g,precision_.fit,{1554,25,43,44});hardwareIcon(g,{1565.5f,37,20,20},2);
             image(g,close_.isDown()?precision_.closePressed:close_.isOver()?precision_.closeHover:precision_.close,{1602,25,44,44});
             constexpr const char* tabs[]={"RIG","PEDALS","AMP","CAB"};
             for(unsigned i=0;i<4;++i){image(g,i==tab_?precision_.navOn:precision_.navOff,nav(i));label(tabs[i],nav(i),18,i==tab_?gold:ink);}
-            image(g,libraryMenu_.isVisible()?precision_.navOn:precision_.navOff,{1260,109,368,48});label("LIBRARY  ⌄",{1260,109,368,48},17,gold);
+            image(g,libraryMenu_.isVisible()?precision_.navOn:precision_.navOff,{1260,109,368,48});label("LIBRARY",{1260,109,350,48},17,gold);hardwareIcon(g,{1487,126,14,14},1);
         }
         if(g.clipRegionIntersects(juce::Rectangle<int>{34,177,1604,359})){
             if(tab_!=2){panel(g,{38,181,1596,350});image(g,precision_.stage,{40,183,1592,346});g.setColour(juce::Colour(0x75101416));g.fillRoundedRectangle(Rect{40,183,1592,346},10);}
