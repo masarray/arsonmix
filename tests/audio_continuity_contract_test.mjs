@@ -1413,7 +1413,12 @@ test('contained VST3 fault fences full binary capture but not verified live cont
 
 test('persistent endpoint loss offers existing setup without automatic output or driver changes',()=>{
  const offer=main.split('const bool recoveryEligible=')[1].split('browser_.emitEventIfBrowserIsVisible ("arMixStatus"')[0];
- assert.match(offer,/!automaticDriverLifecycleBlocked\(\)/);
+ // UI presentation is safe while driver lifecycle is blocked: the
+ // cached inventory and explicit Apply have their own strict guards.
+ assert.match(main,/const bool callbackFault=directCallbackStalled_\|\|automaticDriverLifecycleBlocked\(\)/);
+ assert.match(main,/directRestore_\.snapshot\(\)\.state==armix::device::DirectRestoreBackoff::State::exhausted/);
+ assert.match(offer,/outputChannels|deviceOutputChannels/);
+ assert.match(offer,/callbackFault,directRecoveryExhausted/);
  assert.match(offer,/!deviceApply_\.busy\(\)/);
  assert.match(offer,/pendingStartupWasapi_&&wasapiRecovery_\.attempts\(\)>=2/);
  assert.match(offer,/audioRecoveryOffer_\.observe\(/);

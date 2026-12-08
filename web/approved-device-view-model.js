@@ -295,7 +295,9 @@
     // Unknown evidence is quiet but does not prove an incident ended.
     if(!d)return {primary:undefined,secondary:undefined};
     const usable=Boolean(d.backend&&d.sampleRate>0&&d.enabledOutputs?.length>=2);
-    const primary=snapshot.retained===true?
+    const primary=snapshot.raw?.primaryCallbackStalled===true?
+      {level:"fault",summary:"Audio driver is not responding",action:"Open Audio I/O. Mixer settings are retained; wait for recovery."}:
+      snapshot.retained===true?
       {level:"review",summary:"MAIN OUT disconnected",action:"Open Audio I/O. Reconnect or choose playback, then Apply."}:
       snapshot.admitted!==true||!usable?undefined:
       secondary?.split&&secondary?.name&&secondary?.state==="NEEDS_REMAP"?

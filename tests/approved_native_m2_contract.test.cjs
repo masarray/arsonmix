@@ -7437,6 +7437,16 @@ test("P0 startup Audio I/O presentation is one-shot, native-owned and non-mutati
  assert.match(handler,/openNativeAudioIO\(null,false,true\)/);
  assert.match(host,/setProperty\("audioRecoverySetupRequired",\s*recoveryEpisode!=0&&!startupAudioSetupPresented_\)/);
  assert.match(bridge,/if\(devicePanel&&!devicePanel.hidden\)return;/);
+ const refresh=bridge.split('function syncAudioRecoveryInventory(live)')[1].split('let performanceView')[0];
+ assert.match(refresh,/devicePanel.hidden\|\|deviceBusy\(\)/);
+ assert.match(refresh,/audioInventoryReadbackRequest===stale\)return;/);
+ assert.match(refresh,/Boolean\(available.driverReadbackStale\)===stale/);
+ assert.match(refresh,/audioInventoryReadbackRequest=stale;\s*backend.emitEvent\("arMixAction",\{action:"audioDeviceInventory"\}\)/);
+ assert.doesNotMatch(refresh,/audioDeviceApply|audioDeviceRefresh|monitor\(/);
+ assert.match(bridge,/primaryCallbackStalled===true\?/);
+ const arm=read("src/LiveAudioEngine.h").split("juce::String liveOutputArmFault(bool requirePhysicalSource)")[1];
+ assert.ok(arm.indexOf("if(driverReadbackBlocked_)return")>=0);
+ assert.ok(arm.indexOf("if(driverReadbackBlocked_)return")<arm.indexOf("getCurrentAudioDevice()"));
  assert.doesNotMatch(handler,/emitEvent|sendDeviceApply|monitor\(/);
  assert.match(bridge,/backend.emitEvent\("arMixAudioSetupPresented",\{\}\)/);
 });

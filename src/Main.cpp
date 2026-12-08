@@ -5023,6 +5023,7 @@ private:
 #endif
             obj->setProperty("retainedOfflineFxPending",retainedOfflineFxActive_);
             obj->setProperty("operatorOutputMuted",operatorOutputMuted_);
+            obj->setProperty("primaryCallbackStalled",directCallbackStalled_||automaticDriverLifecycleBlocked());
             obj->setProperty("outputHoldReason",outputHoldReason_);
             obj->setProperty("outputArmRevision",juce::String(std::to_string(engine_.outputArmRevision())));
             obj->setProperty("nativeShowBusy",nativeShowBusy_);
@@ -19257,10 +19258,14 @@ private:
             (startupAudioSetupMissingProfile_||
              (startupAudioSetupFailed_&&startupError_.isNotEmpty()&&!engine_.directRouteAuthorized()));
         state.getDynamicObject()->setProperty("startupAudioSetupRequired",setupNeeded);
-        // Reuse the real Audio I/O window for persistent runtime loss as
-        // well as a saved WASAPI endpoint that never returns at startup.
-        // Do not enumerate hardware while a callback/driver owner is hung,
-        // during a transaction, diagnostic route or a temporary STOP/START.
+        // Reuse Audio I/O for a real no-progress fault even if the previous
+        // MAIN arm flag is still true. Inventory and Apply already have
+        // independent driver-lifecycle guards; presenting cached readback
+        // must never stop/close or query a held vendor callback.
+        const bool callbackFault=directCallbackStalled_||automaticDriverLifecycleBlocked();
+        const bool directRecoveryExhausted=engine_.hasPendingDirectRestore()&&
+            directRestore_.snapshot().state==armix::device::DirectRestoreBackoff::State::exhausted;
+        state.getDynamicObject()->setProperty("primaryCallbackStalled",callbackFault);
         if(!deviceApply_.busy()&&engine_.directRouteAuthorized()&&engine_.hasBoundMixerRoute()&&
            !engine_.hasRetainedUnboundMixer())audioRecoveryPreviouslyBound_=true;
         const bool recoveryEligible=!setupNeeded&&!updaterProbeMode_&&audioEngineStarted_&&
@@ -19270,7 +19275,7 @@ private:
             !pendingStartupAsioSettings_&&!deviceApply_.busy()&&!mixerSessionWorker_.busy()&&
             !nativeShowBusy_&&!studioBackupBusy_&&!catalog_.busy()&&!startupFxGuard_&&
             !logicalVendorEditor_&&!mixerFileDialogOpen_&&!namedIoFileChooser_&&!fxRackFileChooser_&&
-            !pendingRetainedFxCapture_&&!engine_.isGraphSwitchPending()&&!automaticDriverLifecycleBlocked()&&
+            !pendingRetainedFxCapture_&&!engine_.isGraphSwitchPending()&&
             !vendorSafeRecoveryActive()&&!engine_.independentClockActive()&&
             engine_.diagnosticRoute()==armix::diagnostics::Route::normal;
         const bool endpointLost=!engine_.directRouteAuthorized()||engine_.hasRetainedUnboundMixer();
@@ -19283,7 +19288,7 @@ private:
         const bool recoveryNeeded=armix::device::audioRecoveryNeedsSetup(endpointLost,mainExpected,
             engine_.isMonitorEnabled(),operatorOutputMuted_,
             bool(state.getProperty("masterMute",false)),
-            int(state.getProperty("deviceOutputChannels",0))<2);
+            int(state.getProperty("deviceOutputChannels",0))<2,callbackFault,directRecoveryExhausted);
         const auto recoveryEpisode=audioRecoveryOffer_.observe(monotonicMilliseconds(),
             recoveryNeeded,recoveryEligible);
         state.getDynamicObject()->setProperty("audioRecoverySetupEpisode",

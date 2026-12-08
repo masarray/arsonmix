@@ -186,9 +186,12 @@ struct ColdMonitorAttempt {
 // PCM amplitude is not device health; intentional MUTE or SOURCE NONE
 // must not be mistaken for a failed MAIN.
 constexpr bool audioRecoveryNeedsSetup(bool endpointLost,bool mainExpected,
-        bool mainEnabled,bool operatorMuted,bool masterMuted,bool outputPinsMissing) noexcept {
-    return endpointLost || (!operatorMuted&&!masterMuted&&
-        (outputPinsMissing || (mainExpected&&!mainEnabled)));
+        bool mainEnabled,bool operatorMuted,bool masterMuted,bool outputPinsMissing,
+        bool callbackStalled=false,bool directRecoveryExhausted=false) noexcept {
+    // A latched monitor flag is not proof of callback progress. A real
+    // driver fault is actionable even when MAIN was deliberately muted.
+    return endpointLost || callbackStalled || directRecoveryExhausted ||
+        (!operatorMuted&&!masterMuted&&(outputPinsMissing || (mainExpected&&!mainEnabled)));
 }
 // One offer per sustained fault; the native session receipt governs whether
 // it may actually open Audio I/O. No hardware calls or PCM mutation.
