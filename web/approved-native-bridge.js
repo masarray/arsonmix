@@ -4723,9 +4723,10 @@
     refreshAdditionalInventory();
   }
   let audioIoReturnFocus=null,startupAudioSetupPresented=false,passiveRecoveryNeeded=false;
-  let audioInventoryReadbackRequest=null;
-  // Refresh once on a real readback-validity transition, never on each
-  // status tick. An open setup must not remain stuck on a stale inventory.
+  let audioInventoryReadbackRequest=null,audioInventoryAwaiting=false,audioInventoryRetryAt=0;
+  // A control transaction can drop an inventory request before delivery.
+  // Retry only an outstanding observation while Setup is visible, using
+  // the existing native status cadence. No driver scan, Apply or extra timer.
   function syncAudioRecoveryInventory(live){
     if(!devicePanel||devicePanel.hidden||deviceBusy()||
        typeof live?.driverReadbackStale!=="boolean")return;
@@ -4733,10 +4734,14 @@
     const guide=devicePanel.querySelector("[data-audio-stalled-guide]");
     if(guide&&guide.hidden===stale)guide.hidden=!stale;
     const available=deviceInventory?.active;
-    if(!available)return; // initial open already requested inventory
-    if(Boolean(available.driverReadbackStale)===stale){audioInventoryReadbackRequest=null;return;}
-    if(audioInventoryReadbackRequest===stale)return;
+    if(!audioInventoryAwaiting&&available&&Boolean(available.driverReadbackStale)===stale){
+      audioInventoryReadbackRequest=null;return;
+    }
+    const now=performance.now();
+    if(audioInventoryReadbackRequest===stale&&now<audioInventoryRetryAt)return;
     audioInventoryReadbackRequest=stale;
+    audioInventoryAwaiting=true;
+    audioInventoryRetryAt=now+1500;
     backend.emitEvent("arMixAction",{action:"audioDeviceInventory"});
   }
   let performanceView=null,performanceWindowVisible=false;
@@ -4790,7 +4795,8 @@
     loopbackPending=false;
     loopbackField("confirmed").checked=false;
     for(const side of ["input","output"])loopbackField(side).disabled=false;
-    devicePanel.hidden=true;audioInventoryReadbackRequest=null;syncRibbonBuffer();
+    devicePanel.hidden=true;audioInventoryReadbackRequest=null;
+    audioInventoryAwaiting=false;audioInventoryRetryAt=0;syncRibbonBuffer();
     if(audioIoReturnFocus?.isConnected)audioIoReturnFocus.focus({preventScroll:true});
     audioIoReturnFocus=null;
     syncNamedOptions();
@@ -5270,6 +5276,8 @@
       audioIoReturnFocus=trigger?.currentTarget||document.activeElement;
       audioInventoryReadbackRequest=typeof extraLive?.driverReadbackStale==="boolean"?
         extraLive.driverReadbackStale:null;
+      audioInventoryAwaiting=true;
+      audioInventoryRetryAt=performance.now()+1500;
     }
     devicePanel.hidden=false;
     if(opening){
@@ -5684,6 +5692,7 @@
       if(deviceBusy())return;
       // Inventory is a native observation, not accepted Apply proof.
       deviceInventory=inventory;
+      audioInventoryAwaiting=false;
       deviceChoice=null;
       renderDevicePanel();
       syncRibbonBuffer();
