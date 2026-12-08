@@ -554,13 +554,13 @@
     const label=pendingRetainedEditor?"Preparing offline mixer…":"Edit mixer offline";
     if(offlineEditButton.textContent!==label)offlineEditButton.textContent=label;
   }
-  function requestRetainedWorkspace(){
+  function requestRetainedWorkspace(intent=null){
     const current=controller?.state()?.current;
     if(logicalView||current?.retained!==true||pendingRetainedEditor)return false;
     const epoch=current.device?.epoch,revision=current.graph?.revision;
     if(protocol.decimal(epoch)===null||protocol.decimal(revision)===null)return false;
     const requestId="retained-editor-"+(++retainedEditorSerial);
-    pendingRetainedEditor={requestId,epoch,revision,workspaceOnly:true,acknowledged:false};
+    pendingRetainedEditor={requestId,epoch,revision,workspaceOnly:true,acknowledged:false,intent};
     syncOfflineEditButton();
     status("Preparing offline mixer · audio output remains safe");
     backend.emitEvent("arMixAction",{action:"retainedFxOfflineOpen",requestId,
@@ -705,6 +705,8 @@
       beforeChannelExists:!!previous,
       beforeInsertCatalogs:Array.isArray(previous?.inserts)?
         previous.inserts.map(fx=>fx.catalogId):null,
+      beforeDestinationCatalogs:operation==="MOVE_FX_REFERENCE"?
+        logicalView.graph.channels.find(ch=>ch.id===payload.toChannelId)?.inserts.map(fx=>fx.catalogId):null,
       beforeEdges:logicalView.graph.edges.filter(e=>e.from===channelId).map(e=>({
         edgeId:e.edgeId,to:e.to,primaryOutput:e.primaryOutput,tap:e.tap,
         tapStage:e.tapStage,sendEnabled:e.sendEnabled
@@ -1597,7 +1599,7 @@
     const physical=inputChoicesFor();
     // The PLAYER source must be DISCOVERABLE on every native audio strip,
     // including startup with zero physical capture pins. Capability is not
-    // admission: M4/offline/retained modes still fail closed on selection.
+    // admission: offline/retained modes persist logical intent, M4 cannot route it.
     // Previously a transient logicalView/admission gate removed the option
     // altogether, which looked like the product never implemented it.
     const choices=physical.some(p=>p?.mode==="PLAYER"&&p.deckId==="1")?physical:[...physical,
@@ -2389,7 +2391,20 @@
     return true;
   }
   function editNativeFx(t,slot,target,position,token){
-    const current=controller?.state()?.current,id=nativeIdFor(t);
+    const current=logicalView||controller?.state()?.current,id=nativeIdFor(t);
+    if(target&&!logicalView&&current?.retained===true){
+      // Capture exact retained owners before translating to logical slot tokens.
+      const destId=nativeIdFor(target),row=current.graph.channels.find(ch=>ch.id===id);
+      const dest=current.graph.channels.find(ch=>ch.id===destId);
+      if(!row||!dest||row.inserts?.[slot]?.id!==token||
+         !Number.isInteger(position)||position<0||
+         position>dest.inserts.length-(id===destId?1:0)||
+         (id!==destId&&dest.inserts.length>=8))return false;
+      return requestRetainedWorkspace({operation:"MOVE_FX_REFERENCE",channelId:id,
+        payload:{slot,toChannelId:destId,toSlot:position},
+        fromCatalogs:row.inserts.map(fx=>fx.catalogId),
+        toCatalogs:dest.inserts.map(fx=>fx.catalogId)});
+    }
     const decision=fxRackVM.nativeEditPlan(current,{
       channelId:id,slot,instanceId:token,move:!!target,
       destinationId:target?nativeIdFor(target):null,
@@ -2400,6 +2415,11 @@
         nativeToast(target?"Effect could not be moved. Check the destination rack and try again.":
           "Effect could not be removed. Try again from its current slot.");
       return false;
+    }
+    if(logicalView&&target){
+      const affected=[id,nativeIdFor(target)];
+      retirePendingRackEditor(affected);inlineFxClip?.closeRackEditors(affected);
+      return logicalIntent(decision.operation,id,decision.payload).ok;
     }
     if(controller.state().pending){
       nativeToast("Wait for the current mixer change to finish.");
@@ -5838,7 +5858,7 @@
       offlineEditButton=item("button","native-resume-output","Edit mixer offline");
       offlineEditButton.type="button";offlineEditButton.hidden=true;
       offlineEditButton.style.cssText=resumeOutputBtn.style.cssText;
-      offlineEditButton.addEventListener("click",requestRetainedWorkspace);
+      offlineEditButton.addEventListener("click",()=>requestRetainedWorkspace());
       footer.append(offlineEditButton);
     }
     hardwareNote=item("span","armix-device-note","Device not initialized");
@@ -6462,7 +6482,7 @@
       }
       logicalView=staged;
       const signature="logical|"+offline.workspaceToken+"|"+offline.revision+"|"+JSON.stringify(
-        offline.graph.channels.map(ch=>[ch.id,ch.name,ch.controls,ch.inserts,ch.fxRackBypassed]))+
+        offline.graph.channels.map(ch=>[ch.id,ch.name,ch.controls,ch.source,ch.inserts,ch.fxRackBypassed]))+
         "|"+JSON.stringify(offline.graph.edges);
       if(signature!==lastPaintedSignature) {
         if(!projectNativeGraphWithoutFocusLoss(staged)){
@@ -6501,6 +6521,22 @@
           // transition. Do not replay it onto the compacted successor slot.
           pendingRetainedEditor=null;
           syncOfflineEditButton(next);
+          if(held.intent)window.queueMicrotask(()=>{
+            if(logicalView?.workspaceToken!==staged.workspaceToken||
+               logicalView?.graph.revision!==staged.graph.revision)return;
+            const i=held.intent,row=staged.graph.channels.find(ch=>ch.id===i.channelId);
+            if(!row)return;
+            if(i.operation==="MOVE_FX_REFERENCE"){
+              const dest=staged.graph.channels.find(ch=>ch.id===i.payload.toChannelId);
+              const same=(a,b)=>JSON.stringify(a?.inserts?.map(fx=>fx.catalogId))===JSON.stringify(b);
+              const fx=row.inserts?.[i.payload.slot];
+              if(!fx||!same(row,i.fromCatalogs)||!same(dest,i.toCatalogs)){
+                nativeToast("Retained rack changed · move not applied");return;
+              }
+              logicalIntent(i.operation,i.channelId,{...i.payload,instanceId:fx.id});
+            }else if(i.operation==="SET_INTERNAL_SOURCE")
+              logicalIntent(i.operation,i.channelId,i.payload);
+          });
         }else{
         const fx=staged.graph.channels.find(ch=>ch.id===held.channelId)
           ?.inserts?.[held.slot];
@@ -7462,6 +7498,12 @@
     convertReverbReturn:convertDmxReverb,
     orbitAction:nativeOrbitAction,
     inputChoices(t) {
+      if(logicalView||controller?.state()?.current?.retained===true){
+        if(t?.kind!=="audio")return ["None"];
+        const labels=sourceChoicesFor().filter(p=>["NONE","PLAYER"].includes(p.mode)).map(p=>p.label);
+        if(t.input&&!labels.includes(t.input))labels.push(t.input);
+        return labels;
+      }
       const labels=stripVM.inputChoices(t,sourceChoicesFor(),
         controller?.state()?.current?.retained,!(!logicalView),INTERNAL_BUS);
       return t?.kind==="audio"?[...labels,...stripNamedChoices("input").map(p=>p.label)]:labels;
@@ -7484,6 +7526,19 @@
       if (!field)return false;
       const t=scope?.findTrack?.(el) || null;
       if (!t)return true;
+      // Offline virtual routing is a durable workspace edit, not a
+      // hardware repair request. Handle before either physical admission gate.
+      if(field==="input"&&(logicalView||controller?.state()?.current?.retained===true)){
+        if(event.type!=="change")return true;
+        const choice=sourceChoicesFor().find(x=>x.label===el.value);
+        const id=nativeIdFor(t);
+        if(id&&choice&&["NONE","PLAYER"].includes(choice.mode)){
+          const payload={mode:choice.mode,...(choice.mode==="PLAYER"?{deckId:choice.deckId}:{})};
+          if(logicalView)logicalIntent("SET_INTERNAL_SOURCE",id,payload);
+          else requestRetainedWorkspace({operation:"SET_INTERNAL_SOURCE",channelId:id,payload});
+        }else nativeToast("Physical input requires verified device pins");
+        el.value=t.input;return true;
+      }
       if(field==="input"&&event.type==="change"&&!deviceReady()){
         recommendAudioRepair();el.value=String(t.input);return true;
       }

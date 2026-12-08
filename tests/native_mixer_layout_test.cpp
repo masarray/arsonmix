@@ -11,7 +11,7 @@ int main(){
     static_assert(panCapWidth == 18.f && panCapHeight == 40.f,
                   "Use the original PAN image at its unscaled dimensions");
     static_assert(panCapBodyCentreY == 13.5f &&
-                  panCapOffsetY - panCapHeight * .5f + panCapBodyCentreY == 0.f,
+                  panCapOffsetY - panCapHeight * .5f + panCapBodyCentreY == -1.f,
                   "The PAN body, not its cast-shadow canvas, is centred on the track");
     bool panLatched=false;
     check(dragPan(.08f,false,false,panLatched)==.08f&&!panLatched,"outside PAN capture radius");

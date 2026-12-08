@@ -94,6 +94,7 @@ struct MixerProjection {
                 (logicalOnly?logicalToken.isNotEmpty():liveRosterVerified);
         if(logicalOnly){
             if(logicalToken.isEmpty())return false;
+            if(op=="SET_INTERNAL_SOURCE")return c.role=="INPUT"&&ops.contains(op);
             const auto rackOp=logicalRackOperation(op);
             if(rackOp.isNotEmpty())
                 return ops.contains(rackOp)&&(c.role=="INPUT"||c.role=="GROUP"||c.role=="FX_RETURN"||c.role=="MAIN");
@@ -170,7 +171,9 @@ struct MixerProjection {
             if(c.known){c.db=float(*db);c.pan=float(*pan);c.mute=bool(mute);c.solo=bool(solo);}
             c.inputGain=finiteNumber(ctl.getProperty("inputGainDb",{}));c.wireGain=finiteNumber(ctl.getProperty("wireSumGainDb",{}));
             const auto source=row.getProperty("source",{});
-            c.source=offline?"None":source.isObject()?source.getProperty("label",source.getProperty("kind","")).toString():juce::String{};
+            const auto deck=source.getProperty("playerDeckId",{}).toString();
+            c.source=offline?juce::String(deck=="1"?"Music Player":deck=="2"?"SoundPad":"None"):
+                source.isObject()?source.getProperty("label",source.getProperty("kind","")).toString():juce::String{};
             const auto inserts=row.getProperty("inserts",{});if(!inserts.isArray()||inserts.getArray()->size()>8)return {};
             const auto rack = row.getProperty("fxRackBypassed", {});
             if (rack.isBool()) c.rackBypassed = bool(rack);
@@ -465,7 +468,9 @@ public:
             std::count_if(p.edges.begin(),p.edges.end(),[&](const auto& e){return e.id==edge&&e.from==channel&&e.to==c->out&&e.enabled&&e.primary;})==1;
         const bool formatEdit=op=="SET_PROCESSING_FORMAT"&&value.isString()&&
             value.toString()==(c->stereo?"MONO":"STEREO");
-        const bool valid=formatEdit||routeOnly||clearPrimary||(op=="SET_PFL"&&value.isBool()&&bool(value)!=(p.pflRequested==channel))||connect||(op=="WIRE_REMOVE"&&send)||
+        const bool internalSource=p.logicalOnly&&op=="SET_INTERNAL_SOURCE"&&value.isString()&&
+            (value==juce::var("0")||value==juce::var("1")||value==juce::var("2"));
+        const bool valid=internalSource||formatEdit||routeOnly||clearPrimary||(op=="SET_PFL"&&value.isBool()&&bool(value)!=(p.pflRequested==channel))||connect||(op=="WIRE_REMOVE"&&send)||
             (op=="WIRE_TAP"&&send&&(value.toString()=="PRE_FADER"||value.toString()=="POST_FADER")&&send->tap!=value.toString())||
             (op=="SET_SEND_ENABLED"&&send&&value.isBool()&&send->sendEnabled!=bool(value))||
             (op=="SET_FADER"&&n&&*n>=-60&&*n<=10)||
@@ -482,7 +487,12 @@ public:
             request->setProperty("baseRevision",decimalText(p.revision));
             request->setProperty("channelId",decimalText(channel));
             request->setProperty("operation",projectedOp(p,op));
-            if(topology(op)||op=="SET_SEND_ENABLED"||op=="SET_WIRE_GAIN"||formatEdit){
+            if(internalSource){
+                juce::var payload(new juce::DynamicObject());
+                payload.getDynamicObject()->setProperty("mode",value==juce::var("0")?"NONE":"PLAYER");
+                if(value!=juce::var("0"))payload.getDynamicObject()->setProperty("deckId",value);
+                request->setProperty("payload",payload);
+            }else if(topology(op)||op=="SET_SEND_ENABLED"||op=="SET_WIRE_GAIN"||formatEdit){
                 juce::var payload(new juce::DynamicObject());
                 auto& out=*payload.getDynamicObject();
                 if(op=="WIRE_TAP"||op=="SET_SEND_ENABLED"||op=="SET_WIRE_GAIN"){
@@ -732,6 +742,8 @@ public:
         }
         else if(q.op=="SET_PROCESSING_FORMAT")
             ok=c.role=="INPUT"&&c.out==q.destination&&c.stereo==(q.value==juce::var("STEREO"));
+        else if(q.op=="SET_INTERNAL_SOURCE")
+            ok=c.source==(q.value==juce::var("1")?"Music Player":q.value==juce::var("2")?"SoundPad":"None");
         else if(q.op=="SET_FADER")ok=matchesValue(c.db);
         else if(q.op=="SET_PAN"){auto n=finiteNumber(q.value);ok=n&&std::abs(c.pan-*n)<=.002;}
         else if(q.op=="SET_MUTE")ok=c.mute==bool(q.value);

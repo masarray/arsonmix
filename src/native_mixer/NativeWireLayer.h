@@ -7,6 +7,7 @@
 #include <optional>
 #include <span>
 #include <vector>
+#include <utility>
 
 namespace armix::native_mixer {
 // A projected edge is an accepted graph identity, not an audio or route owner.
@@ -130,12 +131,40 @@ public:
         }
         return id;
     }
-    bool hitTest(int x,int y)override{return bool(edgeAt({float(x),float(y)}));}
+    bool hitTest(int x,int y)override{return incomingPlugAt({float(x),float(y)})||bool(edgeAt({float(x),float(y)}));}
+    // The connected IN plug is a separate hit target from the cable body.
+    // If several leads share one socket, require an explicitly selected lead.
+    std::uint64_t incomingPlugAt(juce::Point<float> point)const noexcept{
+        std::uint64_t found=0;bool ambiguous=false;
+        for(const auto& c:wires){
+            const auto& v=c.visual;
+            if(std::hypot(point.x-v.geometry.in.x,point.y-v.geometry.in.y)>9.)continue;
+            if(v.edge==selectedEdge)return v.edge;
+            ambiguous=ambiguous||found!=0;found=v.edge;
+        }
+        return ambiguous?0:found;
+    }
+    std::function<bool(std::uint64_t)> onBeginUnplug;
+    std::function<void(std::uint64_t,juce::Point<float>,bool)> onUnplug;
     void mouseDown(const juce::MouseEvent& e)override{
-        if(auto edge=edgeAt(e.position);edge){
+        grabbed=0;
+        if(auto plug=incomingPlugAt(e.position);plug&&e.mods.isLeftButtonDown()&&
+           !e.mods.isPopupMenu()&&onBeginUnplug&&onBeginUnplug(plug)){
+            grabbed=plug;grabOrigin=e.position;grabArmed=false;return;
+        }
+        const auto plug=incomingPlugAt(e.position);
+        if(auto edge=plug?plug:edgeAt(e.position);edge){
             if(e.mods.isPopupMenu()&&onMenu)onMenu(edge);
             else if(e.mods.isLeftButtonDown()&&onSelect)onSelect(edge);
         }
+    }
+    void mouseDrag(const juce::MouseEvent& e)override{
+        if(grabbed&&!grabArmed)grabArmed=grabOrigin.getDistanceFrom(e.position)>=5.f;
+        if(grabbed&&grabArmed&&onUnplug)onUnplug(grabbed,e.position,false);
+    }
+    void mouseUp(const juce::MouseEvent& e)override{
+        const auto edge=std::exchange(grabbed,0);
+        if(edge&&onUnplug)onUnplug(edge,e.position,true);
     }
     void mouseDoubleClick(const juce::MouseEvent& e)override{
         if(e.mods.isLeftButtonDown())if(auto edge=edgeAt(e.position);edge&&onMenu)onMenu(edge);
@@ -227,6 +256,9 @@ private:
     bool draftActive=false,draftRipple=false;double draftStarted=0;
     juce::Colour draftColour;
     WireGeometry draftGeometry;
+    std::uint64_t grabbed=0;
+    juce::Point<float> grabOrigin;
+    bool grabArmed=false;
     std::optional<WirePoint> draftSocket;
     void renderDraft(double current){
         const double elapsed=std::max(0.,current-draftStarted);

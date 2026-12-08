@@ -187,6 +187,11 @@ public:
         const bool nextWireIn=std::any_of(p.edges.begin(),p.edges.end(),[&](const auto& e){
             return e.to==c.id&&connected(e)&&c.role!="MAIN";
         });
+        const bool nextWireLevel=nextWireGain&&std::any_of(p.edges.begin(),p.edges.end(),[&](const auto& e){
+            return e.to==c.id&&e.enabled&&c.role!="MAIN";
+        });
+        if(wireLevelEnabled!=nextWireLevel&&drag==Drag::wireLevel)drag=Drag::none;
+        wireLevelEnabled=nextWireLevel;
         const bool wireFaceChanged=nextWireOut!=wireOutConnected||nextWireIn!=wireInConnected;
         wireOutConnected=nextWireOut;wireInConnected=nextWireIn;
         const bool mainChanged=channel.role!=c.role;
@@ -464,7 +469,7 @@ public:
         if(const auto* op=resettableScalarAt(point)){
             drag=Drag::none;armed=false;latched=false;
             submit(channel.id,op,0.0,0,true);
-            repaint(row(row(Row::pan).contains(point)?Row::pan:Row::effects));
+            repaint(row(row(Row::wire).contains(point)?Row::wire:row(Row::pan).contains(point)?Row::pan:Row::effects));
             return;
         }
         if(!e.mods.isCtrlDown()&&!e.mods.isShiftDown()&&!e.mods.isCommandDown()&&onIdentity&&
@@ -522,7 +527,15 @@ public:
             drag=Drag::wire;onWireGesture(channel.id,WireGesturePhase::begin,bankPoint(e.position));return;
         }
         if(e.getNumberOfClicks()>1&&resettableScalarAt(e.getPosition()))return;
-        if(panEnabled&&row(Row::pan).contains(e.getPosition())){drag=Drag::pan;draft=channel.pan;}
+        if(wireLevelAt(e.getPosition())){drag=Drag::wireLevel;draft=float(channel.wireGain.value_or(0));}
+        else if(panEnabled&&row(Row::pan).contains(e.getPosition())){
+            drag=Drag::pan;draft=channel.pan;
+            const auto track=panBounds().toFloat();
+            const float pointerDelta=e.position.x-(track.getX()+(channel.pan+1.f)*.5f*track.getWidth());
+            // Preserve the grab offset only on the physical cap. Clicking
+            // elsewhere on the track seeks to that coordinate like WebView.
+            panGrabOffset=std::abs(pointerDelta)<=panCapWidth*.5f?pointerDelta:0.f;
+        }
         else if(fold.effects&&processingView()==ProcessingView::gain&&(gainEnabled||wireGainEnabled)&&gainBounds().contains(e.getPosition())){
             drag=Drag::gain;draft=float(gainEnabled?channel.inputGain.value_or(0):channel.wireGain.value_or(0));
         }
@@ -553,12 +566,13 @@ public:
         if(!armed&&e.position.getDistanceFrom(origin)<6)return;armed=true;
         if(drag==Drag::pan)draft=panDraftAt(e,false);
         else {
-            auto val=std::clamp(start+(origin.y-e.position.y)*.25f,gainEnabled?-24.f:-60.f,gainEnabled?24.f:6.f);
+            const bool input=drag==Drag::gain&&gainEnabled;
+            auto val=std::clamp(start+(origin.y-e.position.y)*.25f,input?-24.f:-60.f,input?24.f:6.f);
             if(!e.mods.isAltDown()&&std::abs(val)<=(latched?3.2f:1.6f)){latched=true;val=0;}else latched=false;
             draft=std::round(val*10)/10;
         }
-        repaint(drag==Drag::pan?row(Row::pan):row(Row::effects));
-        submit(channel.id,drag==Drag::pan?"SET_PAN":gainEnabled?"SET_INPUT_GAIN":"SET_WIRE_SUM_GAIN",double(draft),0,false);
+        repaint(row(scalarRow(drag)));
+        submit(channel.id,scalarOp(drag),double(draft),0,false);
     }
     void mouseUp(const juce::MouseEvent& e)override{
         if(pressedRemoveFx.isNotEmpty()){pressedRemoveFx.clear();repaint(fxContentArea());}
@@ -575,10 +589,10 @@ public:
         }
         const auto type=drag;drag=Drag::none;
         if(type==Drag::wire){if(onWireGesture)onWireGesture(channel.id,WireGesturePhase::end,bankPoint(e.position));return;}
-        if(!armed||type==Drag::none)return;
+        if(type==Drag::none||(!armed&&type!=Drag::pan))return;
         if(type==Drag::pan)draft=panDraftAt(e,true);
-        repaint(row(type==Drag::pan?Row::pan:Row::effects));
-        submit(channel.id,type==Drag::pan?"SET_PAN":gainEnabled?"SET_INPUT_GAIN":"SET_WIRE_SUM_GAIN",double(draft),0,true);
+        repaint(row(scalarRow(type)));
+        submit(channel.id,scalarOp(type),double(draft),0,true);
     }
     bool keyPressed(const juce::KeyPress& key)override{
         if(key.getKeyCode()!=juce::KeyPress::escapeKey||!pressedFx)return false;
@@ -618,7 +632,13 @@ private:
         if(onFxDrag)onFxDrag(FxDragPhase::cancel,0,0,{},{});
     }
     juce::Point<float> bankPoint(juce::Point<float> p)const{return p.translated(float(getX()),float(getY()));}
-    enum class Drag{none,pan,gain,wire};Drag drag=Drag::none;
+    enum class Drag{none,pan,gain,wire,wireLevel};Drag drag=Drag::none;
+    static Row scalarRow(Drag d){return d==Drag::pan?Row::pan:d==Drag::wireLevel?Row::wire:Row::effects;}
+    const char* scalarOp(Drag d)const{return d==Drag::pan?"SET_PAN":d==Drag::gain&&gainEnabled?"SET_INPUT_GAIN":"SET_WIRE_SUM_GAIN";}
+    juce::Point<float> wireLevelCentre()const{return {float(getWidth())*.76f,jack(false).y-1.f};}
+    bool wireLevelAt(juce::Point<int> point)const{
+        return fold.wire&&wireLevelEnabled&&row(Row::wire).contains(point)&&wireLevelCentre().getDistanceFrom(point.toFloat())<=12.f;
+    }
     const HardwareArtwork& art;Submit submit;std::function<void(std::uint64_t)> selectChannel;
     struct VisualMouse final:juce::MouseListener{
         std::function<void()> notify;
@@ -639,7 +659,7 @@ private:
     bool fxPowerAvailable = false, fxAddAvailable = false, fxRemoveAvailable = false;
     std::optional<bool> globalBypass;
     ChannelView channel;juce::String outName,extName,monitorName;Layout layout;FoldState fold;
-    bool pflRequested=false,wireOutConnected=false,wireInConnected=false;
+    bool pflRequested=false,wireOutConnected=false,wireInConnected=false,wireLevelEnabled=false;
     ProcessingView processingView()const noexcept{
         // WebView switches input strips to GAIN but keeps MAIN FX accessible.
         return channel.role=="MAIN"?ProcessingView::effects:fold.view;
@@ -664,7 +684,7 @@ private:
         if(!fold.wire){
             disk(out,3.f,juce::Colour(0xff546973));disk(in,4.5f,juce::Colour(0xff4a6877));return;
         }
-        const juce::Point<float> level(float(getWidth())*.76f,in.y-1.f);
+        const auto level=wireLevelCentre();
         // Draw the approved idle faces around the SAME jack anchors used
         // by hit-testing and the WIRE layer. Color is accepted readback.
         art.drawWireFaces(g,out,in,level);
@@ -678,13 +698,20 @@ private:
             g.fillEllipse(juce::Rectangle<float>(8.f,8.f).withCentre(in));
             g.drawEllipse(juce::Rectangle<float>(17.f,17.f).withCentre(level),1.f);
         }
+        if(wireLevelEnabled){
+            const double db=drag==Drag::wireLevel?double(draft):channel.wireGain.value_or(0.);
+            const float angle=juce::degreesToRadians(float(std::clamp(db/(db<0?60.:6.),-1.,1.))*132.f);
+            const juce::Point<float> radius(std::sin(angle),-std::cos(angle));
+            g.setColour(juce::Colour(0xffd7edf4));
+            g.drawLine(juce::Line<float>(level+radius*3.0f,level+radius*6.5f),1.35f);
+        }
         if(getWidth()>=116){
             drawLabel(out.translated(8,0),"OUT");drawLabel(in.translated(14,0),"IN");
             drawLabel(level.translated(11,0),"LVL");
         }
     }
     bool chosen=false,panEnabled=false,gainEnabled=false,wireGainEnabled=false,armed=false,latched=false;
-    juce::Point<float> origin;float start=0,draft=0;
+    juce::Point<float> origin;float start=0,draft=0,panGrabOffset=0;
     bool groupMember=false;
     static constexpr int rackScrollLane=12;
     juce::Rectangle<int> fxContentArea()const{return row(Row::effects).reduced(6,5).withTrimmedTop(27);}
@@ -713,6 +740,7 @@ private:
         if(next!=fxFirst){fxFirst=next;repaint(row(Row::effects));}
     }
     const char* resettableScalarAt(juce::Point<int> point) const {
+        if(wireLevelAt(point))return "SET_WIRE_SUM_GAIN";
         if(panEnabled&&row(Row::pan).contains(point))return "SET_PAN";
         if(fold.effects&&processingView()==ProcessingView::gain&&gainBounds().contains(point)){
             if(gainEnabled)return "SET_INPUT_GAIN";
@@ -721,7 +749,8 @@ private:
         return nullptr;
     }
     float panDraftAt(const juce::MouseEvent& e,bool final) {
-        return dragPan(start+(e.position.x-origin.x)*2/std::max(1,panBounds().getWidth()),
+        const auto track=panBounds().toFloat();
+        return dragPan((e.position.x-panGrabOffset-track.getCentreX())*2.f/std::max(1.f,track.getWidth()),
                        e.mods.isAltDown(),final,latched);
     }
     juce::Rectangle<int> panBounds()const{return row(Row::pan).reduced(32,5);}
@@ -891,6 +920,13 @@ public:
         padRibbon.onClick=[this]{if(onSoundPadTool)onSoundPadTool();};
         layer.onSelect=[this](std::uint64_t id){selectAcceptedWire(id);};
         layer.onMenu=[this](auto edge){showEdgeMenu(edge);};
+        layer.onBeginUnplug=[this](auto edge){
+            unplug.reset();
+            if(!wireReady()||!fold.wire||!layer.visualFor(edge))return false;
+            unplug=Unplug{menuContext(),edge,false};
+            return true;
+        };
+        layer.onUnplug=[this](auto edge,auto point,bool released){handleUnplug(edge,point,released);};
         addAndMakeVisible(layer);layer.setAlwaysOnTop(true);
         addChildComponent(wireBusChoice);
         wireBusChoice.onChoice=[this](std::optional<bool> primary){
@@ -1796,7 +1832,37 @@ private:
         g.drawText(fx.name,bounds.reduced(9,0),juce::Justification::centredLeft,true);
     }
     std::optional<ActiveWire> activeWire;
-    void cancelWireDraft(){activeWire.reset();layer.clearDraft();}
+    struct Unplug {MenuContext context;std::uint64_t edge;bool moved;};
+    std::optional<Unplug> unplug;
+    void handleUnplug(std::uint64_t edge,juce::Point<float> point,bool released){
+        if(!unplug||unplug->edge!=edge)return;
+        if(!fold.wire||!wireMatches(unplug->context)){cancelWireDraft();return;}
+        const auto visual=layer.visualFor(edge);
+        if(!visual){cancelWireDraft();return;}
+        if(!released){
+            unplug->moved=true;
+            auto path=visual->geometry;
+            path.in={point.x,point.y};
+            layer.setDraft(path,visual->colour);
+            return;
+        }
+        const bool moved=unplug->moved;
+        cancelWireDraft();
+        if(!moved){selectAcceptedWire(edge);return;}
+        // Detach only in the empty WIRE bay, not when dropping on another
+        // socket or accidentally dragging over unrelated mixer controls.
+        if(!layer.getLocalBounds().contains(point.roundToInt()))return;
+        for(const auto& strip:strips)if(strip->isShowing()){
+            const auto socket=strip->jack(false).translated(float(strip->getX()-layer.getX()),float(strip->getY()-layer.getY()));
+            if(socket.getDistanceFrom(point)<=18.f)return;
+        }
+        for(const auto& route:projection.edges)if(route.id==edge&&route.enabled&&
+             route.from==visual->source&&route.to==visual->destination){
+            send(route.from,route.primary?"WIRE_CLEAR_PRIMARY":"WIRE_REMOVE",{},route.id);
+            return;
+        }
+    }
+    void cancelWireDraft(){activeWire.reset();unplug.reset();layer.clearDraft();}
     void wireGesture(std::uint64_t id,WireGesturePhase phase,juce::Point<float> at){
         if(phase==WireGesturePhase::cancel){cancelWireDraft();return;}
         if(phase==WireGesturePhase::begin){
@@ -2094,12 +2160,44 @@ private:
     void showPhysicalMenu(std::uint64_t id,bool ext,juce::Component* anchor=nullptr,int pin=-1,bool includeInternal=false){
         if(!onIntent||busPatch.pending||logicalIo.pending||physical.pending||gate.pending||freshReceipt||rackGate.pending||rackFreshReceipt||queue.size()||fileGate.pending||now()-lastSnapshot>2500)return;
         if(ext&&hasLogicalOutputReference(physicalSnapshot,id))return;
-        const auto* stripAnchor=dynamic_cast<NativeMixerStrip*>(anchor);
+        auto* stripAnchor=dynamic_cast<NativeMixerStrip*>(anchor);
+        const auto* row=projection.find(id);
+        if(!ext&&stripAnchor&&row&&projection.allows(*row,"SET_INTERNAL_SOURCE")&&projection.logicalOnly){
+            auto menu=makeStripRouteSvgMenu();
+            menu.addItem(1,"None",true,row->source=="None");
+            menu.addItem(2,"Music Player",true,row->source=="Music Player");
+            menu.addItem(3,"SoundPad",true,row->source=="SoundPad");
+            const auto bounds=stripAnchor->routeMenuBounds(0);
+            const auto context=menuContext();
+            const auto strip=juce::Component::SafePointer<NativeMixerStrip>(stripAnchor);
+            menu.showMenuAsync(juce::PopupMenu::Options().withTargetScreenArea(bounds).withMinimumWidth(bounds.getWidth()),
+                [safe=juce::Component::SafePointer<NativeMixerBank>(this),strip,context,id](int choice){
+                    if(choice<1||choice>3||!safe||!strip||!strip->isShowing()||strip->identity()!=id||
+                       !safe->wireMatches(context)||!safe->projection.logicalOnly)return;
+                    const auto* row=safe->projection.find(id);
+                    constexpr std::array<const char*,3> labels{"None","Music Player","SoundPad"};
+                    if(row&&row->source!=labels[std::size_t(choice-1)])
+                        safe->send(id,"SET_INTERNAL_SOURCE",juce::String(choice-1),0);
+                });
+            return;
+        }
         auto choices=!ext&&(stripAnchor||includeInternal)&&pin<0?mixerInputChoices(projection,physicalSnapshot,id):physicalChoices(projection,physicalSnapshot,id,ext);
         if(pin>=0)choices.erase(std::remove_if(choices.begin(),choices.end(),[pin](const auto& c){return c.mode!="NONE"&&c.left!=pin&&c.right!=pin;}),choices.end());
-        if(choices.empty())return;
-        auto menu=makeRoutingSvgMenu();
-        menu.addSectionHeader(juce::String::fromUTF8(ext?"EXT · Physical output":"IN · Physical input"));
+        if(choices.empty()){
+            if(!stripAnchor||!onOpenAudioIo||!projection.find(id))return;
+            auto menu=makeStripRouteSvgMenu();
+            menu.addItem(1,"Open Audio I/O...");
+            const auto anchor=stripAnchor->routeMenuBounds(ext?2:0);
+            const auto strip=juce::Component::SafePointer<NativeMixerStrip>(stripAnchor);
+            menu.showMenuAsync(juce::PopupMenu::Options().withTargetScreenArea(anchor).withMinimumWidth(anchor.getWidth()),
+                [safe=juce::Component::SafePointer<NativeMixerBank>(this),strip,id](int choice){
+                    if(choice==1&&safe&&strip&&strip->isShowing()&&strip->identity()==id&&safe->onOpenAudioIo)
+                        safe->onOpenAudioIo();
+                });
+            return;
+        }
+        auto menu=stripAnchor?makeStripRouteSvgMenu():makeRoutingSvgMenu();
+        if(!stripAnchor)menu.addSectionHeader(juce::String::fromUTF8(ext?"EXT · Physical output":"IN · Physical input"));
         // Presets are aliases for the exact same admitted physical choices.
         // Pin matrix clicks deliberately remain pin-specific.
         const auto named=pin<0&&readNamedPresets?
@@ -2118,7 +2216,7 @@ private:
         for(std::size_t i=1;i<choices.size();++i){
             const auto& c=choices[i];
             const auto label=ext?"Assign "+c.label+" (confirm)":c.label;
-            auto& target=c.mode=="PLAYER"?internal:c.mode=="MONO"?mono:stereo;
+            auto& target=stripAnchor?menu:c.mode=="PLAYER"?internal:c.mode=="MONO"?mono:stereo;
             target.addItem(int(i+1),label,true,physicalChoiceMatches(physicalSnapshot,id,ext,c));
         }
         if(internal.getNumItems()>0)menu.addSubMenu("Internal sources",internal);
@@ -2131,7 +2229,7 @@ private:
         auto target=juce::Component::SafePointer<juce::Component>(anchor?anchor:this);
         auto options=juce::PopupMenu::Options().withTargetComponent(target.getComponent());
         if(auto* strip=dynamic_cast<NativeMixerStrip*>(target.getComponent()))
-            options=options.withTargetScreenArea(strip->routeMenuBounds(ext?2:0));
+            options=options.withTargetScreenArea(strip->routeMenuBounds(ext?2:0)).withMinimumWidth(strip->routeMenuBounds(ext?2:0).getWidth());
         const auto targetId=target->getComponentID();
         menu.showMenuAsync(options,
             [safe=juce::Component::SafePointer<NativeMixerBank>(this),target,context,id,ext,targetId,choices=std::move(choices),named](int n){
@@ -2164,7 +2262,7 @@ private:
             return;
         }
         if(!wireReady()||!projection.allows(*source,"APPLY_WIRE_TRANSACTION"))return;
-        auto menu=makeRoutingSvgMenu();std::vector<std::uint64_t> targets;
+        auto menu=dynamic_cast<NativeMixerStrip*>(anchor)?makeStripRouteSvgMenu():makeRoutingSvgMenu();std::vector<std::uint64_t> targets;
         std::uint64_t primary=0;
         for(const auto& e:projection.edges)if(e.from==id&&e.to==source->out&&e.primary&&e.enabled){if(primary){primary=0;break;}primary=e.id;}
         menu.addItem(1,"None (source only)",primary!=0,source->out==0);
@@ -2175,7 +2273,7 @@ private:
         auto target=juce::Component::SafePointer<juce::Component>(anchor?anchor:this);
         auto options=juce::PopupMenu::Options().withTargetComponent(target.getComponent());
         if(auto* strip=dynamic_cast<NativeMixerStrip*>(target.getComponent()))
-            options=options.withTargetScreenArea(strip->routeMenuBounds(1));
+            options=options.withTargetScreenArea(strip->routeMenuBounds(1)).withMinimumWidth(strip->routeMenuBounds(1).getWidth());
         menu.showMenuAsync(options,[safe,target,context,id,primary,targets=std::move(targets)](int n){
             if(!safe||!target||!target->isShowing()||!safe->wireMatches(context))return;
             if(auto* strip=dynamic_cast<NativeMixerStrip*>(target.getComponent());strip&&strip->identity()!=id)return;

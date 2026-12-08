@@ -7634,7 +7634,7 @@ test("P0 detached mixer has an explicit workspace-only edit without FX target or
  assert.match(host,/bool sameInsert=workspaceOnly&&identity/);
  assert.match(host,/graph.getProperty\("bindingState",""\).toString\(\)=="NEEDS_REMAP"/);
  assert.match(host,/startRetainedWorkspaceCapture\(epoch,revision,request.getProperty/);
- assert.match(src,/offlineEditButton.addEventListener\("click",requestRetainedWorkspace\)/);
+ assert.match(src,/offlineEditButton.addEventListener\("click",\(\)=>requestRetainedWorkspace\(\)\)/);
  assert.match(src,/if\(held\.workspaceOnly\|\|held\.removedDuringCapture\)\{[\s\S]*?pendingRetainedEditor=null;\s*syncOfflineEditButton\(next\);/);
   assert.match(src,/pendingRetainedEditor\.removedDuringCapture=ack\.removedDuringCapture===true&&pendingRetainedEditor\.action==="removeFx"/);
 });
@@ -9801,4 +9801,99 @@ test("Field attention uses one view-only pulse across aliases, remount, uncertai
  attention.retain("fx:",new Set());
  assert.equal(flag(other),undefined);
  assert.equal(flag(first),"fault");
+});
+
+test("P0 offline FX MOVE and internal source readback do not require physical PCM",()=>{
+ const source="1",target="2",fx={id:"logical:one",catalogId:"vendor.fx"};
+ const graph={revision:"2",channels:[
+   {id:source,role:"INPUT",inserts:[fx]},
+   {id:target,role:"INPUT",inserts:[]}],edges:[],
+   capabilities:{supportedOps:["MOVE_FX_REFERENCE"]}};
+ const payload={slot:0,instanceId:fx.id,toChannelId:target,toSlot:0};
+ assert.deepEqual(fxRackVM.nativeEditPlan({logical:true,admitted:false,graph},{
+   channelId:source,slot:0,instanceId:fx.id,move:true,destinationId:target,position:0,
+   hardwareConfiguration:""}),{kind:"READY",operation:"MOVE_FX_REFERENCE",channelId:source,payload});
+ const pending={operation:"MOVE_FX_REFERENCE",channelId:source,payload,
+   ackRevision:"2",beforeInsertCatalogs:["vendor.fx"],beforeDestinationCatalogs:[]};
+ assert.equal(protocol.logicalReadbackProves(pending,graph),false);
+ graph.channels[0].inserts=[];graph.channels[1].inserts=[fx];
+ assert.equal(protocol.logicalReadbackProves(pending,graph),true);
+ const player={operation:"SET_INTERNAL_SOURCE",channelId:target,
+   ackRevision:"2",payload:{mode:"PLAYER",deckId:"1"}};
+ graph.channels[1].source={sourceFormat:"PLAYER",playerDeckId:"1"};
+ assert.equal(protocol.logicalReadbackProves(player,graph),true);
+ graph.channels[0].source={sourceFormat:"PLAYER",playerDeckId:"1"};
+ assert.equal(protocol.logicalReadbackProves(player,graph),false);
+});
+
+test("P0 offline internal source dispatch precedes both physical gates",()=>{
+ const bridge=read("web/approved-native-bridge.js");
+ const consume=bridge.slice(bridge.indexOf("consumeField(event) {"));
+ const logical=consume.indexOf('logicalIntent("SET_INTERNAL_SOURCE",id,payload)');
+ assert.ok(logical>=0&&logical<consume.indexOf('event.type==="change"&&!deviceReady()'));
+ assert.ok(logical<consume.indexOf('controller?.state()?.current?.retained&&!logicalView'));
+});
+
+test("P0 no-device WebView gestures dispatch durable FX MOVE and Player/SoundPad input, not hardware repair",()=>{
+ const vm=require("node:vm"),sent=[],listeners=new Map(),microtasks=[];
+ let nextId=100,nextEdgeId=200;
+ const scope={tracks:[],master:{id:1,name:"Master"},colors:["#568ead"],
+   wireGraph:{validateCandidateGraph:()=>({ok:true})},
+   make:(name,kind,color)=>({id:nextId++,name,kind,color}),
+   render(){},findTrack(){return this.tracks[0];},displayMeterDbfs(){},
+   allocateWireId:()=>nextEdgeId++,installGraph(tracks,master,edges){
+     this.tracks=tracks;this.master=master;this.edges=edges;
+   },stopDemo(){}};
+ const backend={emitEvent:(name,payload)=>sent.push({name,payload}),
+   addEventListener:(name,fn)=>listeners.set(name,fn)};
+ const doc={readyState:"complete",documentElement:{dataset:{}},
+   getElementById:()=>null,querySelector:()=>null,addEventListener(){}};
+ const win={__JUCE__:{backend},ArSonApprovedNativeContract:protocol,
+   ArSonApprovedDeviceViewModel:deviceVM,ArSonApprovedChannelStripViewModel:stripVM,
+   ArSonApprovedFxRackViewModel:fxRackVM,ArSonApprovedWireViewModel:wireVM,
+   __ARMIX_NATIVE_SCOPE__:scope,addEventListener(){},setTimeout(){return 0;},
+   clearTimeout(){},queueMicrotask(fn){microtasks.push(fn);}};
+ vm.runInNewContext(read("web/approved-native-bridge.js"),{window:win,document:doc,
+   performance:{now:()=>0},console},{timeout:1500});
+ const graph=acceptedFixture().graph;
+ graph.capabilities.callbackOwnsChannelIds=false;
+ graph.capabilities.supportedOps=["SET_INTERNAL_SOURCE","MOVE_FX_REFERENCE"];
+ graph.edges[0].primaryOutput=true;
+ graph.channels[0].source={sourceFormat:"NONE"};
+ graph.channels[0].inserts=[{id:"logical:test:10:0",catalogId:"armix.builtin.channel-compressor.v1",
+   name:"Compressor",bypassed:false}];
+ const snapshot=revision=>{
+   const s=clone(fixtures.g0),g=clone(graph);
+   g.revision=revision;g.rosterRevision=revision;
+   s.mixerSession={authority:"NONE",deviceEpoch:s.device.epoch};
+   s.logicalMixer={schema:"arsonmix.native.logical-mixer.v1",authority:"LOGICAL_ONLY",
+     workspaceToken:"offline-pipeline",readOnly:false,revision,
+     physicalOutputAdmitted:false,outputArmed:false,graph:g};
+   return s;
+ };
+ const emit=(name,payload)=>{listeners.get(name)(payload);while(microtasks.length)microtasks.shift()();};
+ const commands=()=>sent.filter(x=>x.name==="arMixLogicalIntent").map(x=>x.payload);
+ const ack=(cmd,revision)=>emit("arMixLogicalAck",{requestId:cmd.requestId,
+   status:"ACCEPTED",errorCode:"NONE",revision});
+ const choose=value=>win.__ARMIX_NATIVE_M2__.consumeField({type:"change",target:{dataset:{field:"input"},value}});
+ emit("arMixConsoleSnapshot",snapshot("10"));
+ assert.deepEqual([...win.__ARMIX_NATIVE_M2__.inputChoices(scope.tracks[0])],["None","Music Player","SoundPad"]);
+ const move=win.ArSonFxRackAuthority.move(scope.tracks[0].id,0,scope.master.id,0,"logical:test:10:0");
+ assert.equal(move,true);assert.equal(commands().length,1);
+ const moved=commands()[0];assert.equal(moved.operation,"MOVE_FX_REFERENCE");
+ assert.equal(moved.payload.toChannelId,graph.mainChannelId);
+ ack(moved,"11");
+ graph.channels[1].inserts=graph.channels[0].inserts.splice(0,1);
+ graph.channels[1].inserts[0].id="logical:test:11:0";
+ emit("arMixConsoleSnapshot",snapshot("11"));
+ assert.equal(choose("Music Player"),true);assert.equal(commands().length,2);
+ const player=commands()[1];assert.equal(player.operation,"SET_INTERNAL_SOURCE");
+ assert.equal(player.payload.deckId,"1");
+ assert.equal(scope.tracks[0].input,"None");
+ ack(player,"12");graph.channels[0].source={sourceFormat:"PLAYER",playerDeckId:"1"};
+ emit("arMixConsoleSnapshot",snapshot("12"));assert.equal(scope.tracks[0].input,"Music Player");
+ assert.equal(choose("SoundPad"),true);assert.equal(commands().length,3);
+ assert.equal(commands()[2].payload.deckId,"2");
+ assert.equal(sent.filter(x=>x.name==="arMixAction"&&
+   ["audioSetup","routingNativeSourcePatch","routingSourceSwitch"].includes(x.payload.action)).length,0);
 });

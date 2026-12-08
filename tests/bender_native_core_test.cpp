@@ -32,6 +32,12 @@ int main(){
     // All four sources and all three destinations are wired through one snapshot.
     s=preset(7);s.voice.pitch=3;s.motion[0].rate=4;s.motion[0].smooth=.05f;s.motion[1].enabled=true;s.motion[1].sequence=true;s.motion[1].sync=true;s.motion[1].beats=.5f;s.motion[1].count=4;s.motion[1].steps={-.5f,1.f,-1.f,.25f};s.amEnabled=s.ptEnabled=true;s.routes[0]={2,1,0};s.routes[1]={3,-2,.1f};s.routes[2]={.5f,1,-.2f};s.routes[3]={1,2,.1f};CHECK(vm.submit(s));
     const auto encoded=c.port.encode();NativeCore d;CHECK(d.port.decode(encoded.data(),encoded.size()));CHECK(encodeWords(s)==encodeWords(d.port.requested()));auto bad=encoded;bad[0]='X';CHECK(!d.port.decode(bad.data(),bad.size()));bad=encoded;bad[4]=0;bad[5]=0;bad[6]=0xc0;bad[7]=0x7f;CHECK(!d.port.decode(bad.data(),bad.size()));CHECK(encodeWords(s)==encodeWords(d.port.requested()));
+    // Same prepare order and WASAPI rate/quantum as the reported FIELD.
+    NativeCore wasapi;
+    CHECK(wasapi.prepare(48000,480));
+    CHECK(wasapi.port.decode(encoded.data(),encoded.size()));
+    wasapi.consume();
+    CHECK(wasapi.quiescent()&&wasapi.port.encode()==encoded);
     CHECK(c.prepare(fs,512)&&d.prepare(fs,512));c.enableTelemetry(true);d.enableTelemetry(false);const auto revC=c.telemetryRevision(),revD=d.telemetryRevision();l=in;r=right;auto l2=l,r2=r;CHECK(render(c,l,&r,64));CHECK(render(d,l2,&r2,127));CHECK(l==l2&&r==r2);CHECK(l!=in);CHECK(c.detectedHz()>0&&std::isfinite(c.sourceValue(0)));CHECK(d.detectedHz()==0);
     // Real phase publication follows the audio quantum and existing 30 Hz
     // cadence, does not run when disabled and cannot change PCM.

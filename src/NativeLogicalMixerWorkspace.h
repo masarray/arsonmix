@@ -306,6 +306,16 @@ public:
                 ChannelEdit::Kind::setMute:ChannelEdit::Kind::setSolo;
             edit.enabled=static_cast<bool>(number);
             result=editor_.edit(expected,std::span<const ChannelEdit>{&edit,1});
+        } else if(operation=="SET_INTERNAL_SOURCE") {
+            const auto* row=editor_.roster().find(id);
+            const auto mode=payload.getProperty("mode","").toString();
+            const auto deck=payload.getProperty("deckId","").toString();
+            if(!row||row->role!=Role::input||
+               !((mode=="NONE"&&deck.isEmpty())||
+                 (mode=="PLAYER"&&(deck=="1"||deck=="2"))))
+                return bad("INVALID_LOGICAL_INTERNAL_SOURCE");
+            edit.kind=ChannelEdit::Kind::touchDocumentRevision;
+            result=editor_.edit(expected,std::span<const ChannelEdit>{&edit,1});
         } else if(operation=="MOVE_FX_REFERENCE") {
             const auto* from=editor_.roster().find(id);
             const auto slot=payload.getProperty("slot",{}),position=payload.getProperty("toSlot",{});
@@ -434,6 +444,20 @@ public:
             return ack;
         }
         sync();
+        if(operation=="SET_INTERNAL_SOURCE") {
+            const auto mode=payload.getProperty("mode","").toString();
+            const auto deck=mode=="PLAYER"?
+                (payload.getProperty("deckId","").toString()=="2"?2u:1u):0u;
+            // Persist the same unique virtual deck ownership as the live
+            // patch. No device ordinal or audio admission is fabricated.
+            auto& sources=document_.request.sources;
+            std::erase_if(sources,[&](const auto& source){
+                return source.id==id||(deck&&source.kind==DynamicSourceKind::playerDeck&&source.deckId==deck);
+            });
+            std::erase_if(document_.waitingAsioInputs,[&](const auto& source){return source.id==id;});
+            (void)document_.logicalInputs.assign(id.value,0);
+            if(deck)sources.push_back({id,-1,-1,true,DynamicSourceKind::playerDeck,deck});
+        }
         if(operation=="MOVE_FX_REFERENCE") {
             // Apply the same remove/insert ordinals to stored binary states
             // and planned bypasses. A digest belongs to the FX, not its slot.
@@ -529,7 +553,7 @@ public:
             "REMOVE_BUS","RENAME_CHANNEL","SET_FADER","SET_INPUT_GAIN","SET_WIRE_SUM_GAIN","SET_PAN","SET_MUTE",
             "SET_SOLO","SET_PROCESSING_FORMAT","WIRE_TRANSACTION",
             "SET_SEND_ENABLED","SET_SEND_TAP","SET_WIRE_GAIN",
-            "ADD_FX_REFERENCE","REMOVE_FX_REFERENCE","MOVE_FX_REFERENCE",
+            "ADD_FX_REFERENCE","REMOVE_FX_REFERENCE","MOVE_FX_REFERENCE","SET_INTERNAL_SOURCE",
             "SET_FX_SLOT_BYPASS","SET_FX_RACK_BYPASS"})operations.add(juce::String(op));
         set(cap,"supportedOps",juce::var(operations));
         set(cap,"dynamicChannels",true);set(cap,"groups",true);
@@ -557,6 +581,13 @@ public:
             set(channel,"controls",controls);
             auto source=object();
             set(source,"sourceFormat","NONE");
+            for(const auto& patch:document_.request.sources)
+                if(patch.id==row.id&&patch.kind==DynamicSourceKind::playerDeck&&
+                   (patch.deckId==1||patch.deckId==2)){
+                    set(source,"sourceFormat","PLAYER");
+                    set(source,"playerDeckId",str(patch.deckId));
+                    break;
+                }
             set(channel,"source",source);
             juce::Array<juce::var> inserts,sends;
             for(std::size_t slot=0;slot<row.insertCatalogIds.size();++slot) {

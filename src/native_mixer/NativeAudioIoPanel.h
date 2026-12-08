@@ -147,6 +147,7 @@ public:
             c->setColour(juce::ComboBox::outlineColourId,juce::Colour(0xff476778));
         }
         for(auto* b:{&report,&openPerformance}){panelRibbonGlass(*b);body.addAndMakeVisible(*b);}
+        report.getProperties().set("armixAudioIoReport",true);
         for(auto* b:{&refresh,&apply}){panelRibbonGlass(*b);addAndMakeVisible(*b);}
         for(size_t side=0;side<2;++side){
             panelRibbonGlass(selectAll[side]);body.addChildComponent(selectAll[side]);
@@ -217,13 +218,15 @@ public:
     void rejectInventory(const juce::String& reason){if(!busy()){inventory=juce::var{};pinDraft.reset();diagnosticDevice=juce::var{};latencyLine=nativeDeviceLatencyLabel({},false);rebuildPins();named.acceptInventory(inventory);message=reason;sync();body.repaint();repaint();}}
     void acceptInventory(const juce::var& value){
         if(busy())return;
-        named.acceptInventory(value);inventory=value;diagnosticDevice=value.getProperty("active",{});rejected=false;
+        const bool keepApplyError=rejected&&refreshAfterApplyError;
+        refreshAfterApplyError=false;
+        named.acceptInventory(value);inventory=value;diagnosticDevice=value.getProperty("active",{});rejected=keepApplyError;
         pinDraft=AudioPinDraft::read(value);rebuildPins();const auto active=value.getProperty("active",{}),types=value.getProperty("types",{});
         if(value.getProperty("driverReadbackStale",{})==juce::var(false))updateAcceptedDevice(active);
         juce::StringArray names;
         if(auto* rows=types.getArray())for(const auto& row:*rows)names.addIfNotAlreadyThere(row.getProperty("name",{}).toString());
         fill(backend,names,active.getProperty("backend",{}).toString());endpoints(true);
-        message=value.getProperty("driverReadbackStale",true)==juce::var(true)?
+        if(!keepApplyError)message=value.getProperty("driverReadbackStale",true)==juce::var(true)?
             "Driver readback unavailable. Apply disabled.":"Select a device, then Apply. Existing verified pins are preserved.";
         sync();body.repaint();repaint();
     }
@@ -249,12 +252,22 @@ public:
         }
         pending.clear();
         const auto active=ack.getProperty("active",{});const auto error=ack.getProperty("error",{}).toString();
-        message=ack.getProperty("state",{}).toString()+(error.isNotEmpty()?" - "+error:juce::String{});
+        const auto state=ack.getProperty("state",{}).toString();
+        const bool mixerFxFailed=error.startsWith("FX_PREPARE_FAILED:");
+        message=mixerFxFailed?"Mixer FX could not be restored. "+error.fromFirstOccurrenceOf(": ",false,false):
+            state+(error.isNotEmpty()?" - "+error:juce::String{});
         updateAcceptedDevice(active);
         latencyLine=nativeDeviceLatencyLabel(active,ack.getProperty("ok",{})==juce::var(true));
         rejected=ack.getProperty("ok",{})!=juce::var(true);
         inventory=juce::var{};pinDraft.reset();rebuildPins();sync();body.repaint();repaint();
-        if(!rejected||ack.getProperty("refreshInventory",{})==juce::var(true))scheduleInventoryRefresh();
+        // An FX restore rejection is not a request to retry the driver.
+        // When native readback is safe, refresh the capability list once
+        // and keep the actual mixer error visible while choices unlock.
+        const bool readable=active.getProperty("driverReadbackStale",{})==juce::var(false)&&
+            active.getProperty("open",{})==juce::var(true);
+        refreshAfterApplyError=rejected&&(ack.getProperty("refreshInventory",{})==juce::var(true)||
+            (state=="NEEDS_REMAP"&&readable));
+        if(!rejected||refreshAfterApplyError)scheduleInventoryRefresh();
         return true;
     }
     void observeDeviceSnapshot(const juce::var& state){
@@ -370,13 +383,30 @@ private:
             g.setColour(juce::Colour(b.hasKeyboardFocus(true)?0xff9de4fa:0xff476778));g.drawRoundedRectangle(a,4.f,1.f);
             chevron(g,{float(w)-9,float(h)/2.f},juce::Colour(b.isEnabled()?0xffedf9ff:0xff78919a));
         }
-        juce::Font getComboBoxFont(juce::ComboBox&)override{return juce::Font(juce::FontOptions(12.f));}
+        juce::Font getComboBoxFont(juce::ComboBox&)override{return juce::Font(juce::FontOptions(13.f));}
+        void drawButtonBackground(juce::Graphics& g,juce::Button& b,const juce::Colour& base,bool hover,bool down)override{
+            if(!bool(b.getProperties().getWithDefault("armixAudioIoReport",false))){
+                NativePanelLook::drawButtonBackground(g,b,base,hover,down);return;
+            }
+            const auto r=b.getLocalBounds().toFloat().reduced(.5f);
+            g.setColour(juce::Colour(down?0xff335b73:hover?0xff2d5065:0xff244254));g.fillRoundedRectangle(r,4.f);
+            g.setColour(juce::Colour(0xff557b8d));g.drawRoundedRectangle(r,4.f,1.f);
+            if(b.hasKeyboardFocus(true))paintFocusGlow(g,r);
+        }
+        void drawButtonText(juce::Graphics& g,juce::TextButton& b,bool hover,bool down)override{
+            if(!bool(b.getProperties().getWithDefault("armixAudioIoReport",false))){
+                NativePanelLook::drawButtonText(g,b,hover,down);return;
+            }
+            g.setColour(juce::Colour(0xffe3eff4));g.setFont(juce::FontOptions(13.f));
+            g.drawText(b.getButtonText(),b.getLocalBounds(),juce::Justification::centred);
+        }
         void positionComboBoxText(juce::ComboBox& b,juce::Label& l)override{
             l.setBounds(11,1,std::max(0,b.getWidth()-31),std::max(0,b.getHeight()-2));
             l.setFont(getComboBoxFont(b));l.setJustificationType(juce::Justification::centredLeft);
         }
     };
     AudioIoLook look;
+    bool refreshAfterApplyError=false;
     const HardwareArtwork* artwork=nullptr;
     NativeNamedPresetPanel named;
     NativeSecondaryOutputPanel secondary;

@@ -90,6 +90,36 @@ private:
         stroke(g,mark,juce::AffineTransform::translation(-4,-3).rotated(rotation).translated(at.x,at.y),ink);
     }
 };
+// Compact strip selector only; match the assembled WebView IN/OUT/EXT
+// dropdown without changing rack or utility menu visuals.
+class StripRouteSvgMenuLook final : public NativeSvgMenuLook {
+public:
+    int getPopupMenuBorderSize()override{return 1;}
+    juce::Font getPopupMenuFont()override{return juce::Font(juce::FontOptions(13.f));}
+    void getIdealPopupMenuItemSize(const juce::String& text,bool separator,int,int& w,int& h)override{
+        h=separator?4:24;
+        w=separator?0:juce::roundToInt(juce::TextLayout::getStringWidth(getPopupMenuFont(),text))+30;
+    }
+    void drawPopupMenuBackground(juce::Graphics& g,int w,int h)override{
+        g.fillAll(juce::Colour(0xff131719));
+        g.setColour(juce::Colour(0xff9cb0b9));g.drawRect(0,0,w,h,1);
+    }
+    void drawPopupMenuItem(juce::Graphics& g,const juce::Rectangle<int>& a,bool separator,
+        bool active,bool hover,bool ticked,bool submenu,const juce::String& text,
+        const juce::String& shortcut,const juce::Drawable* icon,const juce::Colour* custom)override{
+        if(separator||submenu){
+            NativeSvgMenuLook::drawPopupMenuItem(g,a,separator,active,hover,ticked,submenu,text,shortcut,icon,custom);
+            return;
+        }
+        g.setColour(juce::Colour(active&&hover?0xffc4c7c8:0xff131719));g.fillRect(a);
+        g.setColour(juce::Colour(!active?0xff7f9099:hover?0xff131719:0xffedf8fc));
+        g.setFont(getPopupMenuFont());g.drawFittedText(text,a.reduced(5,0),juce::Justification::centredLeft,1,.8f);
+    }
+};
+inline juce::PopupMenu makeStripRouteSvgMenu(){
+    static StripRouteSvgMenuLook look;
+    juce::PopupMenu menu;menu.setLookAndFeel(&look);return menu;
+}
 inline juce::PopupMenu makeMixerSvgMenu(){
     // The menu may outlive its view during asynchronous dismissal.
     static NativeSvgMenuLook look;

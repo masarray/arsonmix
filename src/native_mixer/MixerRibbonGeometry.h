@@ -32,5 +32,6 @@ constexpr int mixerRibbonContentWidth(int viewportWidth,int geometryWidth=0) noe
 // occupying roughly the upper 27 rows and a soft cast shadow below.
 // Align the physical centre to the track, not the full image canvas.
 inline constexpr float panCapWidth=18.f,panCapHeight=40.f,panCapBodyCentreY=13.5f;
-inline constexpr float panCapOffsetY=panCapHeight*.5f-panCapBodyCentreY;
+inline constexpr float panCapOpticalLift=1.f;
+inline constexpr float panCapOffsetY=panCapHeight*.5f-panCapBodyCentreY-panCapOpticalLift;
 }

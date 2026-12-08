@@ -21,6 +21,32 @@ int runWirePanelProbe(int argc,char** argv) {
     check(layer.setProjection(edges,10,true)&&layer.visibleCount()==2,"accepted wire projection");
     check(layer.setDraft({{30,18},{190,95},72},a.colour)&&layer.draftVisible()&&layer.visibleCount()==2,"draft independent of accepted edge count");
     check(layer.edgeAt({190,95})==0,"draft not selectable as accepted edge");
+    check(layer.incomingPlugAt({230,18})==1&&layer.incomingPlugAt({30,18})==2,
+          "visible IN plug resolves the exact edge without reusing the OUT hit zone");
+    auto parallel=a;parallel.edge=15;
+    std::array overlaps{a,parallel};
+    check(layer.setProjection(overlaps,10,true)&&layer.incomingPlugAt({230,18})==0,
+          "two leads on an IN socket require explicit edge selection");
+    layer.setSelectedEdge(15);
+    check(layer.incomingPlugAt({230,18})==15,"selected lead owns the shared plug gesture");
+    int grabbed=0,moved=0,released=0;
+    layer.onBeginUnplug=[&](auto edge){check(edge==15,"grab preserves EdgeId");++grabbed;return true;};
+    layer.onUnplug=[&](auto edge,auto,bool final){check(edge==15,"drag preserves EdgeId");if(final)++released;else ++moved;};
+    const auto mouse=juce::Desktop::getInstance().getMainMouseSource();
+    const auto time=juce::Time::getCurrentTime();
+    const juce::Point<float> origin(230,18);
+    const auto event=[&](juce::Point<float> at,bool down,bool dragged){
+        return juce::MouseEvent(mouse,at,down?juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier):juce::ModifierKeys{},
+            0,0,0,0,0,&layer,&layer,time,origin,time,1,dragged);
+    };
+    layer.mouseDown(event(origin,true,false));
+    layer.mouseDrag(event({233,18},true,true));
+    check(grabbed==1&&moved==0,"connected lead stays put below arming threshold");
+    layer.mouseDrag(event({260,80},true,true));
+    layer.mouseUp(event({260,80},false,true));
+    check(moved==1&&released==1&&layer.visibleCount()==2,"gesture leaves accepted edges untouched until host ACK");
+    layer.setSelectedEdge(0);
+    check(layer.setProjection(edges,10,true),"restore original WIRE fixture");
     layer.clearDraft();check(!layer.draftVisible(),"draft cancel");
     check(layer.setDraft(a.geometry,a.colour),"draft restored");
     check(layer.setProjection(edges,10,false)&&!layer.draftVisible(),"fold cancels draft");
