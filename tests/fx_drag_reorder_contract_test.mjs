@@ -203,7 +203,7 @@ test('isolated cold startup restores only after worker preparation and never aut
  assert.match(restore,/epoch==live\.dryRoutingLabEpoch\(\)&&safe->mixerSessionRecoveryPending_/);
  assert.match(restore,/epoch==live\.dryRoutingLabEpoch\(\)&&safe->mixerSessionRecoveryPending_&&\s*live\.allOutputsDisarmed\(\)&&/);
  assert.match(restore,/if\(failure.isEmpty\(\)&&\(!ownsBinding\|\|/);
- assert.match(restore,/plan\.replacePristineStartup,nullptr,plan\.bindingMode,&factory/);
+ assert.match(restore,/safe->restoreDeviceMixerSession\(std::move\(job->doc\),job->states,\s*plan\.replacePristineStartup,plan\.bindingMode,&factory,allowFxHold\)/);
  assert.match(restore,/const auto result=finish\(failure\)/);
  assert.match(restore,/startupIsolatedRestorePending_=true;\s*mixerSessionRecoveryPending_=true;/);
  assert.match(native,/if\(startupFxGuard_ && !startupIsolatedRestorePending_ && browser_\.loaded/);
@@ -259,7 +259,7 @@ test('first disk Apply keeps the same deferred receipt and verified driver on is
  assert.match(native,/if\(explicitDiskApply&&!ownsBinding\)\{\s*liveApplyCompletion\("Audio binding changed during isolated Apply",false\)/);
  assert.match(native,/if\(explicitDiskApply\)\{liveApplyCompletion\(result,ownsBinding\);return;\}/);
  assert.match(native,/if\(safeRollback&&!rollbackInstalledMixer\)\{[\s\S]*?finishApply\(\{Apply::Outcome::needsRemap,failure\}\)/);
- assert.match(native,/restoreSavedMixerSession\(false,bindingMode,false,\s*std::move\(liveApplyCompletion\),liveApplyDeferred\)/);
+ assert.match(native,/restoreSavedMixerSession\(false,bindingMode,false,\s*std::move\(liveApplyCompletion\),liveApplyDeferred,nullptr,allowFxHold\)/);
 });
 
 test('explicit routing APPLY prepares missing isolated FX on IO and publishes only canonical PDC',()=>{

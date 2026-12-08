@@ -65,6 +65,9 @@ struct RealtimeNativeFxControl {
     // Opt in only when getStateInformation serializes CONTROL-owned or
     // atomic accepted state without touching the live DSP or its lock.
     virtual bool supportsLiveStateSnapshot() const noexcept {return false;}
+    // Only a restore hold may preserve a verified, originally empty blob.
+    // An empty result from a real processor still means capture failed.
+    virtual bool preservesEmptyStateSnapshot() const noexcept {return false;}
 
 protected:
     // CONTROL-thread only: an edit is outstanding from successful enqueue
