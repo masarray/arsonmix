@@ -107,20 +107,37 @@
  let dragging=false,levelTimer=null,settleTimer=null,queued=null,visual=null;
  const meter=lower.querySelector(".meter-box"),meterFills=[...meter.querySelectorAll(".meter-fill")],clip=lower.querySelector(".clip-indicator"),peakLamp=meter.querySelector(".peak");
  clip.removeAttribute("data-action");describe(clip,"Reset observed clip");clip.setAttribute("aria-label","Reset SoundPad clip indication");
- let meterLease="",clipped=false;
+ let meterLease="",clipped=false,meterDecayTimer=null;
  clip.onclick=()=>{clipped=false;clip.classList.remove("clipping");peakLamp.classList.remove("clipping");};
- function paintMeter(f){
-   const key=lease(f);
-   const changedLease=meterLease!==key;
-   if(changedLease){meterLease=key;clipped=false;}
-   const measured=f.meterValid===true;
+ function stopMeterDecay(){
+   if(meterDecayTimer!==null){clearTimeout(meterDecayTimer);meterDecayTimer=null;}
+ }
+ // Native SoundPad state is change-only, unlike the regular mixer meter
+ // telemetry. Advance the canonical V51 hold/release even after the final
+ // zero (or steady low) sample, without waking the PCM or pad paint paths.
+ function paintMeterLanes(f){
+   const key=lease(f),changedLease=meterLease!==key;
+   if(changedLease){meterLease=key;clipped=false;stopMeterDecay();}
+   const measured=f.meterValid===true&&!root.hidden;
    if(!measured)clipped=false;
-   const peaks=measured?[f.peakL,f.peakR]:[0,0];
+   const peaks=measured?[f.peakL,f.peakR]:[0,0],ts=performance.now();
+   let releasing=false;
    for(let i=0;i<2;i++){
      const k="soundpad:"+i;
      if(changedLease||!measured)shell.clearMeter(meterFills[i],k);
-     if(measured)shell.meter(meterFills[i],peaks[i]>0?20*Math.log10(peaks[i]):-90,performance.now(),k);
+     if(measured&&shell.meter(meterFills[i],peaks[i]>0?20*Math.log10(peaks[i]):-90,ts,k))releasing=true;
    }
+   if(releasing){
+     // One bounded 12 Hz continuation, shared by both stereo lanes.
+     if(meterDecayTimer===null)meterDecayTimer=setTimeout(()=>{
+       meterDecayTimer=null;paintMeterLanes(model.fader);
+     },1000/12);
+   }else stopMeterDecay();
+   return peaks;
+ }
+ function paintMeter(f){
+   const peaks=paintMeterLanes(f);
+   const measured=f.meterValid===true&&!root.hidden;
    if(measured&&peaks.some(p=>p>=1))clipped=true;
    clip.classList.toggle("clipping",clipped);peakLamp.classList.toggle("clipping",clipped);
    const meterLabel=measured?"SoundPad stereo post-fader dBFS meter":"SoundPad stereo post-fader meter unavailable";

@@ -280,5 +280,8 @@ test('terminal isolated FX fault permits a review-required detached workspace on
   assert.doesNotMatch(apply,/allowRecoveryCheckpoint/);
   const service=main.slice(main.indexOf('void serviceRetainedOfflineRecovery()'),main.indexOf('void serviceAsioMixerRestart()'));
   assert.match(service,/retainedOfflineRecoveryReviewRequired_/);
-  assert.match(lab,/!c\.allowRecoveryCheckpoint\|\|\s*!isolated->copyDetachedRecoveryCheckpoint\(bytes\)/);
+  assert.match(lab,/!c\.allowRecoveryCheckpoint\|\|\s*\(!isolated->copyDetachedRecoveryCheckpoint\(bytes\)&&!recover\(\)\)/);
+  const recovery=lab.slice(lab.indexOf('const auto recover=[&]'),lab.indexOf('using Fresh=armix::vst::RuntimeVst3GraphProcessor::FreshState',lab.indexOf('const auto recover=[&]')));
+  assert.match(recovery,/!c\.allowRecoveryCheckpoint\|\|!c\.recoveryCheckpoint/);
+  assert.match(recovery,/c\.usedRecoveryCheckpoint=true/);
 });

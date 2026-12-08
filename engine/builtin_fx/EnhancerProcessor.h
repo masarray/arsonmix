@@ -72,6 +72,9 @@ public:
     std::uint64_t revision() const noexcept{return insert_?insert_->revision():0;}
     enhancer::Parameters accepted() const noexcept{return insert_?insert_->accepted():saved_;}
     bool queue(enhancer::Control::Command c) noexcept{return !midiPending()&&insert_&&insert_->submit(c);}
+    void settleDetachedStateStep() override {
+        enhancer::Control::Ack ack{};(void)pollAck(ack);consumeRealtimeEdits();(void)pollAck(ack);
+    }
     bool pollAck(enhancer::Control::Ack& a) noexcept{if(!insert_||!insert_->poll(a))return false;
         if(midiRevision_&&a.revision==midiRevision_){const auto request=midiRequest_;midiRevision_=midiRequest_=0;(void)settleMidiScalar(request,a.applied);return false;}return true;}
     size_t midiCount()const noexcept override{return 7;}

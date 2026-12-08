@@ -87,6 +87,10 @@ public:
         if(settings==desired_)return true;
         desired_=settings;pending_=true;flush();return true;
     }
+    void settleDetachedStateStep() override {
+        if(ready_){serviceControl();binding_.consumeRealtimeEdits();serviceControl();}
+        consumed_=false;
+    }
     void serviceControl() const noexcept {
         if(!ready_)return;
         multiband::Binding::Ack ack;

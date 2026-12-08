@@ -3,6 +3,16 @@
 #include "../src/NativeOwnedFloatingWindow.h"
 #include <iostream>
 
+namespace {
+using A = armix::ui::FxCaptionPower;
+using B = armix::ui::BuiltInFxBypass;
+using armix::ui::captionPowerFromReadback;
+static_assert(captionPowerFromReadback(false,B::none)==A::unavailable);
+static_assert(captionPowerFromReadback(true,B::none)==A::active);
+static_assert(captionPowerFromReadback(true,B::insert)==A::bypassed);
+static_assert(captionPowerFromReadback(true,B::rack)==A::inheritedBypass);
+static_assert(captionPowerFromReadback(true,B::global)==A::inheritedBypass);
+}
 static bool expect(bool v,const char* why){
     if(!v)std::cerr<<why<<'\n';
     return v;

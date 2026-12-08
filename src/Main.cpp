@@ -4379,6 +4379,7 @@ private:
             Afterglow::Snapshot state{fx->acceptedSettings(),fx->observedTailActive(),
                 bool(pendingNativeThrow_.owner)||!fx->stateSnapshotQuiescent(),
                 allowed,allowed,gates.effectiveBypassed()};
+            state.sending=fx->observedHitActive();
             if(const auto& tempo=lastMusicTempo_;tempo.source.value&&tempo.source.value!=channel&&tempo.epoch==epoch) {
                 state.musicSource=tempo.source.value;
                 state.tempo=tempo.active&&tempo.tempo.locked&&engine_.nativeTopologyMatches(tempo.epoch,tempo.revision)?
@@ -4458,32 +4459,45 @@ private:
         afterglowWindow_=std::move(next);afterglowOwner_=held;afterglowEpoch_=epoch;
         return true;
     }
-    bool presentLogicalAfterglow(const juce::var& request,std::uint64_t channel,std::size_t slot) {
+    juce::String presentLogicalAfterglow(const juce::var& request,std::uint64_t channel,std::size_t slot) {
         struct State final {
             std::unique_ptr<juce::AudioProcessor> fx;
             armix::session::StoredInsert insert;
-            juce::String workspace,digest;
+            juce::String workspace;
+            std::uint64_t generation=0;
             bool saving=false;
             Afterglow::Settings accepted{};
         };
         static constexpr auto catalog=ThrowProcessor::catalogIdentity;
         const auto target=request.getProperty("instanceId",{}).toString();
         if(afterglowWindow_&&!afterglowOwner_&&afterglowOfflineToken_==target)
-            return afterglowWindow_->present(static_cast<bool>(request.getProperty("recenter",false)));
+            if(afterglowWindow_->present(static_cast<bool>(request.getProperty("recenter",false))))
+                return {};
         auto state=std::make_shared<State>();
-        state->fx=openLogicalBuiltinFx(request,state->insert,catalog);
+        // openLogicalVendorEditor has already verified the exact logical
+        // workspace, revision and slot. Prepare from that one accepted owner.
+        // Settings editing does not depend on the disconnected device rate.
+        const auto& workspace=logicalMixer_.workspace();
+        const armix::shows::BinaryState* storedState=nullptr;
+        auto failure=resolveLogicalFx(workspace,{channel},slot,state->insert,storedState);
+        if(failure.isNotEmpty())return failure;
+        if(state->insert.catalogId!=catalog)return "The selected Vocal Throw slot changed";
+        try {
+            failure=engine_.prepareUnboundMixerFx(state->insert,storedState,48000.,state->fx);
+        } catch(...) {
+            return "Vocal Throw settings could not be prepared; saved FX unchanged";
+        }
+        if(failure.isNotEmpty())return failure;
         const auto* fx=dynamic_cast<ThrowProcessor*>(state->fx.get());
-        if(!fx)return false;
-        state->workspace=logicalMixer_.workspace().workspaceToken();
-        state->digest=state->insert.sha256;
+        if(!fx)return "Saved Vocal Throw processor could not be prepared";
+        state->workspace=workspace.workspaceToken();
+        state->generation=workspaceGeneration_;
+        state->insert.name=fx->getName();
         state->accepted=fx->acceptedSettings();
-        const auto current=[this,state,channel,slot] {
-            const auto& w=logicalMixer_.workspace();
-            const auto* row=w.document().roster.find({channel});
-            const auto* stored=w.storedFx({channel},slot);
-            return w.isLogicalOnly()&&w.workspaceToken()==state->workspace&&row&&
-                slot<row->insertCatalogIds.size()&&row->insertCatalogIds[slot]==catalog&&
-                (stored?stored->sha256:juce::String{})==state->digest;
+        const auto current=[this,state] {
+            return state->generation==workspaceGeneration_&&
+                (!engine_.hasRetainedNativeSession()||retainedOfflineFxActive_)&&
+                logicalMixer_.workspace().matchesStoredFxOwner(state->workspace,state->insert);
         };
         const auto read=[this,state,current]() -> std::optional<Afterglow::Snapshot> {
             if(!current())return {};
@@ -4493,7 +4507,8 @@ private:
         };
         const auto submit=[this,state,current,channel,slot](std::optional<Afterglow::Settings> settings) {
             if(!settings||!current()||state->saving||logicalMixer_.readOnly()||
-               mixerSessionWorker_.busy()||!afterglowControlAvailable())return false;
+               mixerSessionWorker_.busy()||!afterglowControlAvailable()||
+               !approvedNativeSnapshot().getProperty("logicalMixer",{}).isObject())return false;
             auto* fx=static_cast<ThrowProcessor*>(state->fx.get());
             const auto id=nextAfterglowRequest();
             if(!fx->queueSettings(*settings,id))return false;
@@ -4511,7 +4526,7 @@ private:
                 const auto& w=safe->logicalMixer_.workspace();
                 if(w.workspaceToken()!=state->workspace)return;
                 if(const auto* saved=w.storedFx({channel},slot)) {
-                    state->insert=*saved;state->digest=saved->sha256;state->accepted=*settings;
+                    state->insert=*saved;state->accepted=*settings;
                     if(!safe->afterglowOwner_&&safe->afterglowOfflineToken_==originalToken)
                         safe->afterglowOfflineToken_=w.fxToken({channel},slot);
                 }
@@ -4519,9 +4534,10 @@ private:
             state->saving=false;return false;
         };
         auto next=std::make_unique<Afterglow>(*this,read,submit,Afterglow::Power{},makeAfterglowServices(read));
-        if(!next->present(static_cast<bool>(request.getProperty("recenter",false))))return false;
+        if(!next->present(static_cast<bool>(request.getProperty("recenter",false))))
+            return "Vocal Throw window could not be displayed; saved FX unchanged";
         afterglowWindow_=std::move(next);afterglowOwner_.reset();afterglowOfflineToken_=target;
-        return true;
+        return {};
     }
 
     void openLogicalVendorEditor(const juce::var& request) {
@@ -4533,9 +4549,12 @@ private:
         }
         if(const auto* row=logicalMixer_.workspace().document().roster.find({channel});
            row&&slot<row->insertCatalogIds.size()&&row->insertCatalogIds[slot]==ThrowProcessor::catalogIdentity) {
-            const auto shown=presentLogicalAfterglow(request,channel,slot);
-            emitLogicalEditorResult(request,shown,
-                shown?juce::String{}:"Vocal Throw editor unavailable for this saved insert");
+            const auto error=presentLogicalAfterglow(request,channel,slot);
+            if(error.isNotEmpty()) {
+                diagnostics_.record("VOCAL_THROW_OFFLINE_EDITOR_REJECTED",error);
+                emitNotice(error,true);
+            }
+            emitLogicalEditorResult(request,error.isEmpty(),error);
             return;
         }
         const auto requestedInstance=request.getProperty("instanceId",{}).toString();
@@ -5210,11 +5229,12 @@ private:
     // Capture its exact quiescent binary state into the existing logical
     // document, then edit an isolated control-side processor. The user must
     // explicitly re-apply the saved .smix when hardware returns; no auto ARM.
-    void emitRetainedFxOfflineAck(const juce::var& requestId,const juce::String& error) {
+    void emitRetainedFxOfflineAck(const juce::var& requestId,const juce::String& error,bool removed=false) {
         auto ack=std::make_unique<juce::DynamicObject>();
         ack->setProperty("ok",error.isEmpty());
         ack->setProperty("error",error);
         ack->setProperty("requestId",requestId);
+        ack->setProperty("removedDuringCapture",removed&&error.isEmpty());
         if(browser_.loaded&&!requestId.isVoid())browser_.emitEventIfBrowserIsVisible(
             "arMixRetainedFxOfflineAck",juce::var(ack.release()));
         if(error.isEmpty())emitApprovedNativeSnapshot();
@@ -5255,7 +5275,11 @@ private:
             doc.savedMs=juce::Time::currentTimeMillis();
             if(hotkeys_.activeSession()==doc.id)doc.hotkeys=hotkeys_.sessionEntries();
             doc.soundPadBank=soundPad_.captureBank();
-            error=resolveMixerSessionCatalog(doc,true);
+            if(const auto& remove=pending.capture.removeTarget){
+                error=armix::session::NativeLogicalMixerWorkspace::removeCapturedFx(
+                    doc,pending.capture.states,remove->channel,remove->slot);
+            }
+            if(error.isEmpty())error=resolveMixerSessionCatalog(doc,true);
             if(error.isEmpty()) {
                 // Reuse the one durable .smix commit worker. Keep recovery
                 // fenced until the immutable generation and HEAD are verified.
@@ -5275,6 +5299,7 @@ private:
         if(!pendingRetainedFxCapture_)return;
         const auto& pending=*pendingRetainedFxCapture_;
         const auto requestId=pending.requestId;
+        const bool removed=pending.capture.removeTarget.has_value();
         const auto elapsed=monotonicMilliseconds()-pending.startedMs;
         auto parked=error.isEmpty()&&!pending.capture.usedRecoveryCheckpoint?
             retainedSecondaryContinuity():std::optional<SecondaryContinuity>{};
@@ -5315,7 +5340,7 @@ private:
         }
         pendingRetainedFxCapture_.reset();
         diagnostics_.record("OFFLINE_FX_CAPTURE_MS",juce::String(static_cast<juce::int64>(elapsed)));
-        if(!sessionLifecycleShuttingDown_)emitRetainedFxOfflineAck(requestId,error);
+        if(!sessionLifecycleShuttingDown_)emitRetainedFxOfflineAck(requestId,error,removed);
     }
 
     void openRetainedFxOffline(const juce::var& request) {
@@ -5332,12 +5357,15 @@ private:
         // It never bypasses retained identity, quiescence or recovery guards.
         const auto workspaceOnlyValue=request.getProperty("workspaceOnly",false);
         const bool workspaceOnly=workspaceOnlyValue.isBool()&&static_cast<bool>(workspaceOnlyValue);
+        const auto removeValue=request.getProperty("removeOnly",false);
+        const bool removeOnly=removeValue.isBool()&&static_cast<bool>(removeValue);
         const bool targetValid=workspaceOnly?
             request.getProperty("channelId",{}).isVoid()&&rawSlot.isVoid()&&
                 request.getProperty("instanceId",{}).isVoid():
             workspaceOnlyValue.isBool()&&armix::console::approvedNativeId(
                 request.getProperty("channelId",{}),channel)&&slot>=0&&slot<LiveDryRoutingLab::maxFxPerLane;
-        const bool identity=targetValid&&
+        const bool identity=targetValid&&removeValue.isBool()&&
+            (!removeOnly||(!workspaceOnly&&request.getProperty("instanceId",{}).toString().isNotEmpty()))&&
             armix::console::approvedNativeId(request.getProperty("deviceEpoch",{}),epoch)&&
             armix::console::approvedNativeId(request.getProperty("graphRevision",{}),revision)&&
             engine_.hasRetainedNativeSession()&&
@@ -5369,6 +5397,10 @@ private:
                 }
             }
         }
+        const auto selectRemoval=[&](PendingRetainedFxCapture& p){
+            if(removeOnly&&!p.committing)p.capture.removeTarget=LiveDryRoutingLab::RetainedMixerCapture::RemoveTarget{
+                {channel},static_cast<std::size_t>(slot),request.getProperty("instanceId",{}).toString()};
+        };
         if(!identity||!sameInsert)error=workspaceOnly?
             "Retained mixer changed; review and retry offline edit":
             "Retained FX instance changed; refresh the rack";
@@ -5381,12 +5413,16 @@ private:
             if(pending.requestId.isVoid() && pending.epoch==epoch &&
                pending.revision==revision && pending.ownerEpoch==engine_.retainedNativeEpoch()) {
                 pending.requestId=request.getProperty("requestId",{});
+                selectRemoval(pending);
                 return; // join the same capture; ACK after validated state
             }
             error="Offline mixer workspace is already preparing";
         } else if(!retainedOfflineFxActive_) {
             error=startRetainedWorkspaceCapture(epoch,revision,request.getProperty("requestId",{}));
-            if(error.isEmpty())return;
+            if(error.isEmpty()){
+                selectRemoval(*pendingRetainedFxCapture_);
+                return;
+            }
         }
         emitRetainedFxOfflineAck(request.getProperty("requestId",{}),error);
     }
@@ -5414,7 +5450,29 @@ private:
         pending.resumeMain=resumeMain;
         pending.startedMs=monotonicMilliseconds();
         auto error=engine_.beginRetainedMixerCapture(pending.capture);
-        if(error.isEmpty())pending.capture.allowRecoveryCheckpoint=true;
+        if(error.isEmpty()){
+            pending.capture.allowRecoveryCheckpoint=true;
+            // The workspace is CONTROL-owned and fenced by this capture.
+            // Only same-session, same-instance, hash-verified saved bytes
+            // can stand in for an unavailable fresh state; never defaults.
+            pending.capture.recoveryCheckpoint=[this](const juce::String& catalog,
+                    const juce::String& instance,juce::MemoryBlock& bytes){
+                const auto& w=logicalMixer_.workspace();
+                if(mixerSessionId_.isEmpty()||w.document().id!=mixerSessionId_||instance.isEmpty())return false;
+                const auto& inserts=w.document().inserts;
+                const auto fx=std::find_if(inserts.begin(),inserts.end(),[&](const auto& i){
+                    return i.instanceId==instance&&i.catalogId==catalog;
+                });
+                if(fx==inserts.end())return false;
+                const auto& states=w.states();
+                const auto state=std::find_if(states.begin(),states.end(),[&](const auto& b){
+                    return b.sha256==fx->sha256;
+                });
+                if(state==states.end()||state->bytes.isEmpty()||state->bytes.getSize()>8U*1024U*1024U||
+                   juce::SHA256(state->bytes).toHexString()!=state->sha256)return false;
+                bytes=state->bytes;return true;
+            };
+        }
         if(error.isEmpty() && (pending.capture.observedEpoch!=epoch ||
             pending.capture.ownerEpoch!=pending.ownerEpoch || pending.capture.revision!=revision))
             error="Audio connection changed; retry offline FX";

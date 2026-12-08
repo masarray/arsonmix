@@ -275,6 +275,12 @@ public:
            !setBandsFromPreset(bands,outputDb))return false;
         return trackControlEdit(queuedGeq_.push({requestId}));
     }
+    void settleDetachedStateStep() override {
+        Completion completion{};
+        (void)pollCompletion(completion);
+        consumeRealtimeEdits();
+        (void)pollCompletion(completion);
+    }
     bool pollCompletion(Completion& result) noexcept {
         if(!completionGeq_.pop(result))return false;
         if(midiEdit_.id&&result.requestId==midiEdit_.id){

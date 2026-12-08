@@ -1212,7 +1212,7 @@ test('detached isolated latency state capture does not weaken live Show gate',()
  assert.doesNotMatch(detached,/candidate->start|processBlock\(/);
  const live=proxy.split('bool stateSnapshotQuiescent()')[1].split('enum class FreshState')[0];
  assert.match(live,/!needsReprepare\(\)&&fault\(\)==Host::Fault::none/);
- const step=read('src/LiveDryRoutingLab.h').split('juce::String stepRetainedMixerCapture(')[1].split('++c.slot;')[0];
+ const step=read('src/LiveDryRoutingLab.h').split('juce::String stepRetainedMixerCapture(')[1].split('juce::String captureLiveMixerControls(')[0];
  assert.ok(step.indexOf('RealtimeRenderPermit permit(rendering_)')<step.indexOf('captureDetachedState(bytes)'));
  assert.ok(step.indexOf('RealtimeRenderPermit processorPermit')<step.indexOf('captureDetachedState(bytes)'));
  assert.ok(step.lastIndexOf('retainedCaptureCurrent(c)')>step.indexOf('captureDetachedState(bytes)'));
@@ -1575,4 +1575,26 @@ test('physical Unassign parks the feeder before considering topology/PDC replace
  const lab=read('src/LiveDryRoutingLab.h').split('NativeBusResult switchNativePhysicalSource(')[1]
    .split('// Wire a verified physical capture')[0];
  assert.match(lab,/setPhysicalSource[\s\S]*?if\(detach\)[\s\S]*?sources\.erase\(found\)/);
+});
+
+test('detached FX mailbox settlement is processor-owned and an explicit delete never reads its removed FX state',()=>{
+ const lab=read('src/LiveDryRoutingLab.h');
+ const settlement=lab.split('static DetachedMailbox settleDetachedNativeFx(')[1].split('juce::String stepRetainedMixerCapture(')[0];
+ assert.match(settlement,/RealtimeRenderPermit processorPermit\(fx.processing\)/);
+ assert.match(settlement,/fx\.nativeControl->settleDetachedStateStep\(\)/);
+ assert.doesNotMatch(settlement,/settleDetachedMailbox<|dynamic_cast<Channel/);
+ const registry=read('src/NativeBuiltInFx.h');
+ assert.match(registry,/p\.template bindDetachedReceiptAdapter<Processor>\(\)/);
+ assert.match(read('engine/core/RealtimeNativeFxControl.h'),/if\(detachedReceiptStep_\)detachedReceiptStep_\(\*this\)/);
+ const step=lab.split('juce::String stepRetainedMixerCapture(')[1].split('juce::String captureLiveMixerControls(')[0];
+ assert.ok(step.indexOf('removeTarget->instanceId!=(*owner)->instanceId')<step.indexOf('captureDetachedState(bytes)'));
+ assert.match(step,/nativeSettlementAttempts<64/);
+ assert.match(main,/NativeLogicalMixerWorkspace::removeCapturedFx/);
+ assert.match(main,/i\.instanceId==instance&&i\.catalogId==catalog/);
+ assert.match(main,/juce::SHA256\(state->bytes\)\.toHexString\(\)!=state->sha256/);
+ const bridge=read('web/approved-native-bridge.js');
+ assert.match(bridge,/removeOnly:action==="removeFx"/);
+ assert.match(bridge,/held\.workspaceOnly\|\|held\.removedDuringCapture/);
+ const rapp=read('engine/builtin_fx/RappSonProcessor.h');
+ assert.match(rapp,/consumeRealtimeEdits\(\)noexcept override\{core_\.consume\(\);\}/);
 });

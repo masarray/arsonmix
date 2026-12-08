@@ -78,6 +78,12 @@ public:
         const bool ok=(!e.fence||e.fence->load(std::memory_order_acquire)==e.generation)&&!core_.faulted()&&core_.setKey(e.key);
         (void)completion_.push({e.id,core_.targetKey(),ok});
     }
+    void settleDetachedStateStep() override {
+        Completion completion{};
+        (void)pollCompletion(completion);
+        consumeRealtimeEdits();
+        (void)pollCompletion(completion);
+    }
     bool pollCompletion(Completion& out) noexcept {
         if(!settleControlEdit(completion_.pop(out)))return false;
         if(out.applied){accepted_=out.semitones;++acceptedRevision_;}

@@ -415,10 +415,10 @@ private:
         g.setOpacity(opacity);g.drawImage(im,b.expanded(x,y),juce::RectanglePlacement::stretchToFit);g.setOpacity(1.f);
     }
     void buttonSurface(juce::Graphics& g,R b,bool active=false,bool enabled=true,float opacity=1.f) const {
-        const bool usesCompactCap=b.getWidth()<=24.f;
+        const bool compactKey=b.getWidth()<=24.f;
         const float h=enabled?hoverAlpha(b)*opacity:0.f,p=enabled?pressAlpha(b)*opacity:0.f;
-        shadowArt(g,usesCompactCap?quickDepth_:keyDepth_,b,16,opacity*(1.f-p));
-        art(g,!enabled?Art::metalDisabled:usesCompactCap?(active?Art::quickActive:Art::quickIdle):active?Art::metalActive:Art::metalIdle,b,opacity);
+        shadowArt(g,compactKey?quickDepth_:keyDepth_,b,16,opacity*(1.f-p));
+        art(g,!enabled?Art::metalDisabled:compactKey?(active?Art::quickActive:Art::quickIdle):active?Art::metalActive:Art::metalIdle,b,opacity);
         if(h>0.f)art(g,Art::metalHover,b,h);
         if(p>0.f)art(g,Art::metalPressed,b,p);
     }

@@ -13,7 +13,8 @@
 // triggers run on the existing native ChannelId PCM callback, never WebView.
 namespace armix::builtin_fx {
 struct VocalThrowSettings final {
-    int mode=2;                // 0 manual, 1 automatic, 2 hybrid
+    static constexpr int hitMode=3;
+    int mode=2;                // legacy modes 0/1/2 retain their saved behavior
     float bpm=120.f;          // explicit/host or tap BPM (not claimed auto-detected)
     int division=0;           // 0 quarter, 1 eighth, 2 dotted eighth, 3 half
     int repeats=3;
@@ -37,7 +38,7 @@ public:
         bool valid=false;
     };
     static bool validSettings(const VocalThrowSettings& s) noexcept {
-        return s.mode>=0&&s.mode<=2&&s.division>=0&&s.division<=3&&
+        return s.mode>=0&&s.mode<=VocalThrowSettings::hitMode&&s.division>=0&&s.division<=3&&
                s.repeats>=1&&s.repeats<=maxRepeats&&
                std::isfinite(s.bpm)&&s.bpm>=60.f&&s.bpm<=200.f&&
                std::isfinite(s.captureMs)&&s.captureMs>=80.f&&s.captureMs<=maxCaptureMs&&
@@ -93,6 +94,9 @@ public:
            !validSettings(edit.settings)||edit.intervalSamples==0||
            edit.captureSamples==0||edit.captureSamples>voices_[0].freezeL.size()||
            edit.silenceSamples==0)return false;
+        if((settings_.settings.mode==VocalThrowSettings::hitMode)!=
+           (edit.settings.mode==VocalThrowSettings::hitMode))
+            invalidateCaptureHistory();
         settings_=edit;return true;
     }
     // AUDIO: incoming transport interval is already computed on CONTROL.
@@ -120,6 +124,20 @@ public:
     // AUDIO: triggers the most recent word/phrase, preferring the latest
     // vocal end if the singer stopped within the last 700 ms.
     bool throwNow() noexcept {
+        if(ready_&&settings_.settings.mode==VocalThrowSettings::hitMode) {
+            hitSending_=!hitSending_;
+            if(hitSending_) {
+                if(!hitPending_) {
+                    const auto interval=musicIntervalSamples_?musicIntervalSamples_:settings_.intervalSamples;
+                    hitInterval_=std::min(interval,static_cast<std::uint32_t>(historyL_.size()-1));
+                    hitFeedback_=settings_.settings.repeats>1?settings_.settings.decay:0.f;
+                    hitRepeats_=settings_.settings.repeats;
+                    hitWritten_=0;
+                }
+                ++throwCount_;
+            }
+            return true;
+        }
         if(!ready_||recorded_==0||lastSoundEnd_==0||clock_<lastSoundEnd_)return false;
         const auto recent=static_cast<std::uint64_t>(rate_*.7);
         if(clock_-lastSoundEnd_>recent)return false; // reject stale/silent cues
@@ -134,6 +152,10 @@ public:
     void processStereo(float* left,float* right,std::size_t frames) noexcept {
         if(!ready_||!left||!right)return;
         const bool mono=left==right;
+        if(settings_.settings.mode==VocalThrowSettings::hitMode) {
+            processHit(left,right,frames,mono);
+            return;
+        }
         const std::uint32_t maxQuiet=static_cast<std::uint32_t>(rate_);
         const std::uint32_t phraseGap=static_cast<std::uint32_t>(rate_*.06);
         const std::uint32_t minVoice=static_cast<std::uint32_t>(rate_*.08);
@@ -222,6 +244,9 @@ public:
     // callback. recorded_=0 fences stale samples until truly overwritten.
     // Retain the accepted settings, sample clock and completed cue counter.
     void invalidateCaptureHistory() noexcept {
+        hitSending_=hitPending_=false;
+        hitWritten_=hitRemaining_=0;
+        hitSendGain_=0.f;
         recorded_=0;
         lastSoundEnd_=nextAutoEligible_=autoTriggeredPhraseEnd_=0;
         voiced_=quiet_=0;
@@ -235,12 +260,58 @@ public:
     [[nodiscard]] bool ready() const noexcept{return ready_;}
     [[nodiscard]] VocalThrowSettings settingsForTests() const noexcept{return settings_.settings;}
     [[nodiscard]] bool echoActive() const noexcept{
+        if(hitPending_)return true;
         for(const auto& voice:voices_)if(voice.playing)return true;
         return false;
     }
+    [[nodiscard]] bool hitSending() const noexcept{return hitSending_;}
     [[nodiscard]] unsigned throwCount() const noexcept{return throwCount_;}
     [[nodiscard]] double sampleRate() const noexcept{return rate_;}
 private:
+    // Bounded send/feedback path. Reuse the prepared stereo rolling buffers:
+    // HIT and legacy phrase capture are mutually exclusive in a given block.
+    // Old samples are unreachable until the new interval is fully written.
+    void processHit(float* left,float* right,std::size_t frames,bool mono) noexcept {
+        const auto& params=settings_.settings;
+        for(std::size_t i=0;i<frames;++i) {
+            const float l=std::isfinite(left[i])?left[i]:0.f;
+            const float r=mono?l:(std::isfinite(right[i])?right[i]:0.f);
+            if(!hitSending_&&!hitPending_) {
+                left[i]=l;
+                if(!mono)right[i]=r;
+                continue;
+            }
+            const float peak=std::max(std::abs(l),std::abs(r));
+            const float coeff=peak>envelope_?envAttack_:envRelease_;
+            envelope_=coeff*envelope_+(1.f-coeff)*peak;
+            const float duckTarget=envelope_>=settings_.gateLinear?1.f-params.ducking:1.f;
+            duck_=duck_*duckCoeff_+duckTarget*(1.f-duckCoeff_);
+            wetSmoothed_=wetSmoothed_*duckCoeff_+params.wet*(1.f-duckCoeff_);
+            float a=0.f,b=0.f;
+            if(hitWritten_>=hitInterval_) {
+                const auto j=writeIndex_>=hitInterval_?writeIndex_-hitInterval_:
+                    historyL_.size()+writeIndex_-hitInterval_;
+                a=historyL_[j];b=historyR_[j];
+            }
+            if(hitSending_)hitSendGain_=std::min(1.f,hitSendGain_+hitOpeningStep_);
+            else hitSendGain_=0.f; // no new syllable enters after the second HIT
+            historyL_[writeIndex_]=std::clamp(hitSendGain_*l+hitFeedback_*a,-2.f,2.f);
+            historyR_[writeIndex_]=std::clamp(hitSendGain_*r+hitFeedback_*b,-2.f,2.f);
+            if(++writeIndex_==historyL_.size())writeIndex_=0;
+            if(hitWritten_<hitInterval_)++hitWritten_;
+            if(hitSending_&&peak>.0001f)hitRemaining_=hitInterval_*std::uint32_t(hitRepeats_)+hitFadeFrames_;
+            else if(hitRemaining_>0)--hitRemaining_;
+            // Decay repeats naturally; fade only the end of the configured
+            // tail budget. The budget counts from the last injected sample.
+            const float fade=hitRemaining_>=hitFadeFrames_?1.f:
+                static_cast<float>(hitRemaining_)*hitFadeReciprocal_;
+            hitPending_=hitRemaining_>0;
+            if(!hitPending_)hitWritten_=0;
+            const float gain=fade*wetSmoothed_*duck_;
+            left[i]=l+gain*a;
+            if(!mono)right[i]=r+gain*b;
+        }
+    }
     struct TailVoice final {
         std::vector<float> freezeL,freezeR;
         std::array<std::uint64_t,maxRepeats> repeatStarts{};
@@ -335,6 +406,12 @@ private:
         armed_=manualInCurrentPhrase_=false;
         envelope_=0.f;duck_=1.f;throwCount_=0;
         wetSmoothed_=settings_.settings.wet;
+        hitSending_=hitPending_=false;
+        hitWritten_=hitRemaining_=0;
+        hitSendGain_=0.f;
+        hitFadeFrames_=std::max(1u,static_cast<std::uint32_t>(rate_*.020));
+        hitFadeReciprocal_=1.f/static_cast<float>(hitFadeFrames_);
+        hitOpeningStep_=1.f/static_cast<float>(std::max(1.,rate_*.003));
         if(rate_>0) {
             envAttack_=static_cast<float>(std::exp(-1./(rate_*.004)));
             envRelease_=static_cast<float>(std::exp(-1./(rate_*.018)));
@@ -352,6 +429,10 @@ private:
         std::fill(historyL_.begin(),historyL_.end(),0.f);
         std::fill(historyR_.begin(),historyR_.end(),0.f);
     }
+    bool hitSending_=false,hitPending_=false;
+    std::uint32_t hitInterval_=1,hitWritten_=0,hitRemaining_=0,hitFadeFrames_=1;
+    int hitRepeats_=1;
+    float hitFeedback_=0.f,hitSendGain_=0.f,hitOpeningStep_=1.f,hitFadeReciprocal_=1.f;
     PreparedEdit settings_{};
     std::vector<float> historyL_,historyR_;
     std::array<TailVoice,2> voices_{};

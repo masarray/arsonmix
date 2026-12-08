@@ -208,7 +208,47 @@ static void testBypassNeverReplaysOldVocalCue() {
     check(p.stateSnapshotQuiescent());
 }
 
+static void testHitNeverRestoresAnOpenSend() {
+    using armix::builtin_fx::VocalThrowSettings;
+    VocalThrowProcessor p;
+    p.prepareToPlay(48000.,128);
+    check(p.acceptedSettings().mode==VocalThrowSettings::hitMode);
+    check(p.queueTrigger(601));
+    juce::AudioBuffer<float> b(2,128);
+    juce::MidiBuffer midi;
+    render(p,b,midi,.6f);
+    VocalThrowProcessor::Completion done{};
+    check(p.pollCompletion(done)&&done.requestId==601&&done.applied);
+    check(p.observedHitActive()&&p.observedTailActive());
+    // Show/preset saves parameters only: never latch a microphone send on reload.
+    juce::MemoryBlock bytes;
+    p.getStateInformation(bytes);
+    VocalThrowProcessor restored;
+    check(restored.restoreUnpublishedState(bytes.getData(),static_cast<int>(bytes.getSize())));
+    restored.prepareToPlay(48000.,128);
+    check(restored.acceptedSettings().mode==VocalThrowSettings::hitMode);
+    render(restored,b,midi,.5f);
+    check(!restored.observedHitActive()&&!restored.observedTailActive());
+    check(p.queueTrigger(602));
+    render(p,b,midi,0.f);
+    check(p.pollCompletion(done)&&done.requestId==602&&done.applied);
+    check(!p.observedHitActive()&&p.observedTailActive());
+    p.onRealtimeBypass(true,true);
+    check(!p.observedHitActive()&&!p.observedTailActive());
+}
+
+static void testDetachedSettingsNeverReplayHit(){
+    VocalThrowProcessor p;p.prepareToPlay(48000.,128);p.sealForRealtime();
+    auto settings=p.acceptedSettings();settings.bpm=151.f;
+    check(p.queueTrigger(701));check(p.queueSettings(settings,702));
+    for(int i=0;i<8&&!p.stateSnapshotQuiescent();++i)p.settleDetachedStateStep();
+    check(p.stateSnapshotQuiescent()&&p.acceptedSettings().bpm==151.f);
+    juce::AudioBuffer<float> b(2,128);juce::MidiBuffer midi;render(p,b,midi,.6f);
+    check(!p.observedHitActive()&&!p.observedTailActive());
+}
 int main(){
+    testDetachedSettingsNeverReplayHit();
+    testHitNeverRestoresAnOpenSend();
     testBypassNeverReplaysOldVocalCue();
     testAudioAppliedStateSurvivesDeviceRestart();
     testColdShowRestoreAfterStart();

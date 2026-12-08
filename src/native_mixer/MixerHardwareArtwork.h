@@ -128,7 +128,7 @@ public:
         drawRackSurface(g,rackHeader,b);
     }
     void drawRackWell(juce::Graphics& g,juce::Rectangle<int> b)const{
-        drawRackSurface(g,rackWell,b);
+        drawRackSurface(g,rackWell,b,true);
     }
     void drawRackSlot(juce::Graphics& g,juce::Rectangle<int> b,bool effective)const{
         drawRackSurface(g,effective?rackRowOn:rackRowOff,b);
@@ -220,17 +220,39 @@ private:
     }
     // Original Figma layers are exported without labels or controls.
     // Scale only the interior; maintain the original bevel/shadow at each DPI.
-    static void drawRackSurface(juce::Graphics& g,const juce::Image& im,juce::Rectangle<int> b){
+    static void drawRackSurface(juce::Graphics& g,const juce::Image& im,juce::Rectangle<int> b,
+                                bool naturalGrain=false){
         if(b.isEmpty())return;
         const int sw=im.getWidth(),sh=im.getHeight();
-        const int x=juce::jmin(5,sw/3,b.getWidth()/3),y=juce::jmin(5,sh/3,b.getHeight()/3);
+        // Keep the untouched raster at the Figma reference dimensions.
+        // When only one axis changes, do not split the other: its texels
+        // already line up, and drawing adjacent scaled tiles can add seams.
+        if(sw==b.getWidth()&&sh==b.getHeight()){
+            g.drawImageAt(im,b.getX(),b.getY());
+            return;
+        }
+        const int x=sw==b.getWidth()?0:juce::jmin(5,sw/3,b.getWidth()/3);
+        const int y=sh==b.getHeight()?0:juce::jmin(5,sh/3,b.getHeight()/3);
         const std::array sx{0,x,sw-x,sw},sy{0,y,sh-y,sh};
         const std::array dx{b.getX(),b.getX()+x,b.getRight()-x,b.getRight()},
                          dy{b.getY(),b.getY()+y,b.getBottom()-y,b.getBottom()};
         for(std::size_t i=0;i<3;++i)for(std::size_t j=0;j<3;++j){
-            if(dx[i+1]==dx[i]||dy[j+1]==dy[j])continue;
-            g.drawImage(im,dx[i],dy[j],dx[i+1]-dx[i],dy[j+1]-dy[j],
-                sx[i],sy[j],sx[i+1]-sx[i],sy[j+1]-sy[j]);
+            const int dw=dx[i+1]-dx[i],dh=dy[j+1]-dy[j];
+            if(!dw||!dh)continue;
+            const int iw=sx[i+1]-sx[i],ih=sy[j+1]-sy[j];
+            if(!naturalGrain){
+                g.drawImage(im,dx[i],dy[j],dw,dh,sx[i],sy[j],iw,ih);
+                continue;
+            }
+            // Resizing the Figma well with filtering averages away its
+            // low-contrast texture at compact sizes. Crop or repeat the
+            // existing texels instead, keeping the inset edges anchored.
+            const int ox=std::max(0,(iw-dw)/2),oy=std::max(0,(ih-dh)/2);
+            for(int yy=0;yy<dh;yy+=ih)
+                for(int xx=0;xx<dw;xx+=iw){
+                    const int w=std::min(iw,dw-xx),h=std::min(ih,dh-yy);
+                    g.drawImage(im,dx[i]+xx,dy[j]+yy,w,h,sx[i]+ox,sy[j]+oy,w,h);
+                }
         }
     }
     static juce::Image load(const void* bytes,int size) {

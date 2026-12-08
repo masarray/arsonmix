@@ -661,7 +661,7 @@
       selectedCatalogId:options.selectedCatalogId};
     status("Preparing offline mixer · audio output remains safe");
     backend.emitEvent("arMixAction",{action:"retainedFxOfflineOpen",
-      requestId,channelId:id,slot,instanceId:fx?.id||"",
+      requestId,channelId:id,slot,instanceId:fx?.id||"",removeOnly:action==="removeFx",
       deviceEpoch:current.device.epoch,graphRevision:current.graph.revision});
     window.setTimeout(()=>{
       if(pendingRetainedEditor?.requestId!==requestId)return;
@@ -6499,7 +6499,9 @@
          pendingRetainedEditor.epoch===(offline.retainedCaptureDeviceEpoch??offline.retainedDeviceEpoch)&&
          pendingRetainedEditor.revision===(offline.retainedCaptureGraphRevision??offline.retainedGraphRevision)) {
         const held=pendingRetainedEditor;
-        if(held.workspaceOnly){
+        if(held.workspaceOnly||held.removedDuringCapture){
+          // Native committed this explicit delete in the same durable
+          // transition. Do not replay it onto the compacted successor slot.
           pendingRetainedEditor=null;
           syncOfflineEditButton(next);
         }else{
@@ -7021,6 +7023,7 @@
         if(workspaceOnly)nativeToast(error);
         return;
       }
+      pendingRetainedEditor.removedDuringCapture=ack.removedDuringCapture===true&&pendingRetainedEditor.action==="removeFx";
       pendingRetainedEditor.acknowledged=true;
       controller.subscribe(); // only accepted native logical readback may open UI
     });

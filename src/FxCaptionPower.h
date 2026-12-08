@@ -1,9 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
-#include <juce_gui_basics/juce_gui_basics.h>
+#include "NativeBuiltInFxBypassOverlay.h"
 
 namespace armix::ui {
 enum class FxCaptionPower { unavailable, bypassed, active, inheritedBypass };
+
+// The readback, not the click or temporary command availability, owns the lamp.
+constexpr FxCaptionPower captionPowerFromReadback(bool known, BuiltInFxBypass bypass) noexcept {
+    if (!known) return FxCaptionPower::unavailable;
+    switch (bypass) {
+        case BuiltInFxBypass::none: return FxCaptionPower::active;
+        case BuiltInFxBypass::insert: return FxCaptionPower::bypassed;
+        case BuiltInFxBypass::rack:
+        case BuiltInFxBypass::global: return FxCaptionPower::inheritedBypass;
+    }
+    return FxCaptionPower::unavailable;
+}
 
 // Conventional caption key. Its mask/hitbox stays fixed; hover and press
 // move light inside the graphite face, not the whole caption or layout.

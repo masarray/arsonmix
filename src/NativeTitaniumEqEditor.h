@@ -2,6 +2,7 @@
 #pragma once
 #include "../engine/builtin_fx/ChannelEqProcessor.h"
 #include "ArSonFloatingCloseButton.h"
+#include "FxCaptionPowerControl.h"
 #include "NativeBuiltInFxBypassOverlay.h"
 #include "native_mixer/NativePanelLook.h"
 #include <array>
@@ -71,11 +72,11 @@ private:
     KnobLook look;
     std::array<juce::Slider,3> knobs;
     std::array<juce::TextButton,8> selects,powers;
-    juce::TextButton preset{"My Presets..."},save{"+ Save As"},power{"Power"},slope{"12 dB/oct"};
+    juce::TextButton preset{"My Presets..."},save{"+ Save As"},slope{"12 dB/oct"};
     juce::TextEditor presetName;
     armix::ui::FloatingCloseButton close{"Close Parametric EQ"};
     juce::Image metal;
-    std::unique_ptr<juce::Drawable> powerFace;
+    armix::ui::FxCaptionPowerControl power{"Parametric EQ power"};
     Host host;
     std::optional<State> state;
     std::array<std::optional<Band>,ChannelEq::bandCount> drafts{};

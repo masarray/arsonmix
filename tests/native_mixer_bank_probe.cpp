@@ -3035,23 +3035,66 @@ int runBankProbe(int argc,char** argv){
         for(int i=0;i<8;++i)row.effects.push_back({"FX "+juce::String(i+1),"instance-"+juce::String(i+1),false,"armix.eq"});
         HardwareArtwork artwork;
         {
-            // Paint the same materials as the strip. Keep the raised
-            // edge and visible grain, not a flat or washed-out fallback.
-            juce::Image raster(juce::Image::RGB,132,122,true);
-            juce::Graphics g(raster);
-            artwork.drawRackWell(g,{0,0,132,122});
-            artwork.drawRackSlot(g,{3,12,126,30},true);
-            artwork.drawRackSlot(g,{3,44,126,30},false);
-            const auto pixel=[&](int x,int y){return raster.getPixelAt(x,y).getRed();};
-            check(pixel(90,12)>pixel(90,41)+55,"active slot directional bevel");
-            check(pixel(90,44)>pixel(90,73)+35,"bypass slot keeps dark metal bevel");
-            check(pixel(90,12)>pixel(90,44)+10,"active and bypass hardware distinguishable");
-            check(pixel(90,26)>pixel(90,88)+10&&pixel(90,88)<32,"rack well remains recessed");
-            int lo=255,hi=0;
-            for(int y=88;y<112;++y)for(int x=20;x<110;++x){
-                const int v=pixel(x,y);lo=juce::jmin(lo,v);hi=juce::jmax(hi,v);
+            // Compare the painted plateau and the two bevel strokes to the
+            // checked-in, hash-pinned Figma exports. The ON frame has two
+            // bright strokes; the old synthetic +55 top-minus-bottom rule
+            // incorrectly rejected that original artwork.
+            using namespace NativeMixerArtworkBinary;
+            const auto on=juce::ImageFileFormat::loadFrom(rack_row_on_png,rack_row_on_pngSize);
+            const auto off=juce::ImageFileFormat::loadFrom(rack_row_off_png,rack_row_off_pngSize);
+            const auto well=juce::ImageFileFormat::loadFrom(rack_well_png,rack_well_pngSize);
+            check(on.isValid()&&off.isValid()&&well.isValid(),"Figma rack references decode");
+            const auto avg=[](const juce::Image& im,juce::Rectangle<int> region,int y) {
+                int r=0,green=0,blue=0;
+                const auto left=region.getX()+region.getWidth()/4;
+                const auto right=region.getRight()-region.getWidth()/4;
+                for(int x=left;x<right;++x){
+                    const auto c=im.getPixelAt(x,y);
+                    r+=c.getRed();green+=c.getGreen();blue+=c.getBlue();
+                }
+                const auto n=right-left;
+                return std::array<int,3>{r/n,green/n,blue/n};
+            };
+            const auto checkProfile=[&](const juce::Image& raster,juce::Rectangle<int> dest,
+                                        const juce::Image& source,const char* message) {
+                // Top and bottom five-pixel strips must survive compact
+                // width, as must the shaded center. Compare RGB, not only
+                // red, to detect tinting as well as a lost bevel.
+                for(const int edge:{0,1,3,-4,-2,-1}){
+                    const auto y=[](int h,int i){return i<0?h+i:i;};
+                    const auto reference=avg(source,source.getBounds(),y(source.getHeight(),edge));
+                    const auto painted=avg(raster,dest,dest.getY()+y(dest.getHeight(),edge));
+                    for(std::size_t c=0;c<3;++c)check(std::abs(painted[c]-reference[c])<=4,message);
+                }
+                for(const int percent:{25,50,75}){
+                    const auto reference=avg(source,source.getBounds(),source.getHeight()*percent/100);
+                    const auto painted=avg(raster,dest,dest.getY()+dest.getHeight()*percent/100);
+                    for(std::size_t c=0;c<3;++c)check(std::abs(painted[c]-reference[c])<=4,message);
+                }
+            };
+            for(const int width:{126,160,169}){
+                juce::Image raster(juce::Image::RGB,width+6,122,true);
+                juce::Graphics g(raster);
+                const juce::Rectangle<int> onRect{3,12,width,30},offRect{3,44,width,30};
+                artwork.drawRackWell(g,raster.getBounds());
+                int lo=255,hi=0;
+                for(int y=10;y<60;++y)for(int x=20;x<width-16;++x){
+                    const auto v=int(raster.getPixelAt(x,y).getRed());
+                    lo=juce::jmin(lo,v);hi=juce::jmax(hi,v);
+                }
+                check(hi>lo&&hi-lo<18,"original grain retained, no raised sheen in well");
+                artwork.drawRackSlot(g,onRect,true);
+                artwork.drawRackSlot(g,offRect,false);
+                checkProfile(raster,onRect,on,"active rack slot preserves Figma bevel and gradient");
+                checkProfile(raster,offRect,off,"bypassed rack slot preserves Figma bevel and gradient");
+                check(avg(raster,onRect,12)[0]>avg(raster,offRect,44)[0]+10,
+                      "active and bypass rack surfaces remain distinguishable");
+                const auto wellRed=avg(raster,raster.getBounds(),88)[0];
+                check(std::abs(wellRed-avg(well,well.getBounds(),well.getHeight()*3/4)[0])<=4
+                      &&avg(raster,onRect,26)[0]>wellRed+10,
+                      "rack well remains recessed and samples the exact Figma material");
+
             }
-            check(hi>lo&&hi-lo<18,"original grain retained, no raised sheen in well");
         }
         juce::String operation,identity;std::uint64_t actionSlot=99;
         NativePanelLook scrollLook;

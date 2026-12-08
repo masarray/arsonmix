@@ -2,6 +2,7 @@
 #pragma once
 #include "GuitarRigProcessor.h"
 #include "GuitarRigForge65Art.h"
+#include "GuitarRigOpticalMeter.h"
 #include "../../src/ArSonWindowChrome.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <array>
@@ -653,6 +654,7 @@ private:
         }
         const auto serial=processor_.observedBlockSerial();
         nowMs_=juce::Time::getMillisecondCounter();
+        const bool fresh=serial!=lastSerial_;
         if(serial!=lastSerial_){lastSerial_=serial;lastBlockMs_=nowMs_;hasObservedBlock_=true;}
         if(requestedBank_>=0&&!dirty_&&!waitingId_) {
             const auto next=static_cast<std::uint8_t>(requestedBank_);
@@ -679,8 +681,15 @@ private:
         synchronizeHostPower();
         if(!usesHardwareChrome()){repaint();return;}
         const bool live=observedLive();
-        const int in=meterSegments(processor_.observedInputPeak(),live),out=meterSegments(processor_.observedOutputPeak(),live);
-        if(in!=meterIn_||out!=meterOut_){meterIn_=in;meterOut_=out;repaint(scaled({796,21,230,43}));}
+        const float input=processor_.observedInputPeak(),output=processor_.observedOutputPeak();
+        const double meterNow=juce::Time::getMillisecondCounterHiRes();
+        const bool inputChanged=meterIn_.observe(input,fresh,live,meterNow);
+        const bool outputChanged=meterOut_.observe(output,fresh,live,meterNow);
+        if(inputChanged||outputChanged){
+            repaint(scaled({796,21,230,43}));
+            repaint(scaled({320,838,703,28}));
+        }
+        const int in=meterSegments(input,live),out=meterSegments(output,live);
         if(live!=meterLive_){meterLive_=live;repaint(scaled({16,838,1288,28}));}
         const bool wet=hostOverlay_==HostOverlay::none;
         const int linkIn=forge66::endpointLevel(in,live,wet),linkOut=forge66::endpointLevel(out,live,wet);
@@ -934,11 +943,12 @@ private:
         }
         panel({796,21,230,43},juce::Colour(0xff0b0e0e));
         const bool live=observedLive();
-        auto meter=[&](float x,int segments,juce::String label){
-            text(label,{x,26,35,11},9,muted);
-            for(int i=0;i<16;++i){g.setColour(i<segments?juce::Colour(0xff76bd92):juce::Colour(0xff252b28));g.fillRect(x+5.5f*i,42.f,3.6f,10.f);}
+        auto readback=[&](float x,const forge82::MeterLane& lane,juce::String label){
+            text(label,{x,26,98,11},9,muted);
+            const auto level=lane.db<=-120?juce::String("—"):juce::String(lane.db)+" dBFS";
+            text(level,{x,38,98,19},12,ink);
         };
-        meter(806,meterIn_,"IN");meter(919,meterOut_,"OUT");
+        readback(806,meterIn_,"IN PEAK");readback(919,meterOut_,"OUT PEAK");
         if(!g.clipRegionIntersects(juce::Rectangle<int>(0,76,1320,804)))return;
         panel({16,81,1288,38},juce::Colour(0xff161b1c));
         image(g,forge_.navthumb,{forge66::navX(navPaint_),84,177,32});
@@ -1000,8 +1010,12 @@ private:
             text(p>0?juce::String(armix::guitarfx::factoryToneNames[std::size_t(p-1)]):juce::String("Custom / saved state"),{989,713.f+24.f*i,289,15},11,ink);}
         text("4 live modules / 28 expansion concepts",{966,796,322,12},10,muted);
         panel({16,838,1288,28},juce::Colour(0xff111414));
-        text(live?"PCM callback observed":"PCM not observed  ·  Meters inactive",{41,846,430,12},10,muted);
-        text("NATIVE GUITAR FX / FORGE V7",{850,846,440,12},10,muted,juce::Justification::centredRight);
+        text(live?"PCM callback observed":"PCM not observed  ·  Meters inactive",{41,846,275,12},10,muted);
+        text("IN",{325,846,32,12},10,muted);
+        text("OUT",{674,846,35,12},10,muted);
+        forge82::OpticalMeter::shared().paint(g,{359,838.5f,294,27},meterIn_);
+        forge82::OpticalMeter::shared().paint(g,{710,838.5f,294,27},meterOut_);
+        text("NATIVE GUITAR FX / FORGE V7",{1030,846,260,12},10,muted,juce::Justification::centredRight);
     }
     const forge65::Art& forge_=forge65::Art::shared();
     const forge65::ShellArt& shell_=forge65::ShellArt::shared();
@@ -1029,7 +1043,8 @@ private:
     static constexpr std::array<const char*,7> navNames_{"Studio","Pedals","Amplifiers","Cabinets","Speakers","Microphones","Rack FX"};
     HostOverlay hostOverlay_=HostOverlay::none;
     bool hasObservedBlock_=false,meterLive_=false;
-    int meterIn_=0,meterOut_=0,linkIn_=0,linkOut_=0;
+    forge82::MeterLane meterIn_,meterOut_;
+    int linkIn_=0,linkOut_=0;
     std::array<forge66::OpticalTransition,4> optics_{};
     std::array<float,4> opticalPaint_{};
     bool opticsReady_=false;

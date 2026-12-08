@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
-#include "../../../src/ArSonWindowChrome.h"
+#include "../../../src/ArSonFloatingCloseButton.h"
 #include <MultibandV41Binary.h>
 #include <functional>
 #include <optional>
@@ -34,9 +34,21 @@ class Look final:public juce::LookAndFeel_V4 {
 public:
     juce::Image thumb=juce::ImageCache::getFromMemory(MultibandV41Assets::thumb_png,MultibandV41Assets::thumb_pngSize);
     juce::Image fader=juce::ImageCache::getFromMemory(MultibandV41Assets::fader_png,MultibandV41Assets::fader_pngSize);
-    juce::Font getTextButtonFont(juce::TextButton&,int) override {return juce::Font(juce::FontOptions(13.f));}
+    juce::Font getTextButtonFont(juce::TextButton& b,int) override {
+        return juce::Font(juce::FontOptions(b.getComponentID()=="multiband.power"?10.f:13.f));
+    }
     void drawButtonBackground(juce::Graphics& g,juce::Button& b,const C&,bool hover,bool down) override {
         const bool active=b.getToggleState();
+        if (static_cast<bool>(b.getProperties().getWithDefault("bypassCaption",false))) {
+            panel(g,b.getLocalBounds().reduced(0,1),
+                  colour(hover&&b.isEnabled()?0x66513b:0x544635),
+                  colour(down&&b.isEnabled()?0x2d241b:0x392e24),4.f);
+            if (b.hasKeyboardFocus(false)) {
+                g.setColour(colour(0xe5bb88).withAlpha(.18f));
+                g.fillRoundedRectangle(b.getLocalBounds().toFloat().reduced(1.f),4.f);
+            }
+            return;
+        }
         const int band=int(b.getProperties().getWithDefault("bandIndex",-1));
         if(band>=0&&band<4){
             if(hover||down){g.setColour(bandColours[std::size_t(band)].withAlpha(down?.14f:.07f));g.fillRoundedRectangle(b.getLocalBounds().toFloat().reduced(1),3);}
@@ -55,6 +67,10 @@ public:
             const auto tint=bandColours[std::size_t(band)];
             text(g,juce::String(band+1).paddedLeft('0',2)+" "+b.getButtonText(),{10,1,b.getWidth()-12,13},11,b.isEnabled()?tint:colour(0x84939b));
             text(g,b.getProperties().getWithDefault("bandRange","").toString(),{10,14,b.getWidth()-12,12},10,colour(0xb4c2c7));
+            return;
+        }
+        if (static_cast<bool>(b.getProperties().getWithDefault("bypassCaption",false))) {
+            text(g,b.getButtonText(),b.getLocalBounds().reduced(2,0),9,colour(0xf0cb9f),juce::Justification::centred);
             return;
         }
         juce::LookAndFeel_V4::drawButtonText(g,b,hover,down);
@@ -281,7 +297,8 @@ public:
         using namespace multiband_v41;
         g.drawImageAt(faceplate_,0,0);
         text(g,"ARSONMIX  /  SPECTRAL SERIES",{16,6,260,11},9);text(g,"Multiband Dynamics",{16,17,278,22},18,colour(0xe5e7e5));
-        text(g,"SPECTRUM",{27,68,82,12},10,colour(0xe4ebeb));text(g,"24 dB/oct",{368,69,94,13},9,colour(0xa5b4b9),juce::Justification::centred);
+        text(g,"SPECTRUM",{27,68,82,12},10,colour(0xe4ebeb));text(g,powerState_==1||powerState_==2?"DRY · BYPASSED":"24 dB/oct",
+            {368,69,94,13},9,colour(powerState_==1||powerState_==2?0xe5bb88:0xa5b4b9),juce::Justification::centred);
         graph(g);transfer(g);bandReadouts(g);io(g);deck(g);
         text(g,"CROSSOVER",{16,539,84,12},10);text(g,"PRECISION  /  "+juce::String(int(multiband::bandCount(settings_.splitMask)))+" BANDS",{424,539,220,12},10,colour(0xa3a7ac),juce::Justification::centred);
         text(g,juce::String(p_.getSampleRate()/1000.,1)+" kHz  /  "+juce::String(p_.getLatencySamples())+" samples",{821,539,134,13},10,colour(0xa3a7ac),juce::Justification::centredRight);
@@ -300,7 +317,7 @@ private:
     juce::String matchCaption_{"Gain Match"};
     std::array<Button,5> display_;std::array<Button,4> band_,solo_,bandBypass_,details_;
     Button prev_,next_,preset_,ab_,undo_,redo_,power_,bypass_,learn_,learnApply_,minus_,plus_,all_,link_,stage_,limiter_,expert_,back_,peak_,rms_,env_,adaptive_,autoGain_,stereo_,ms_,gainMatch_,inLink_,outLink_,reset_,clearSolo_,exDetector_,exRelease_;
-    armix::ui::MixerCaptionButton close_{juce::DocumentWindow::closeButton};
+    armix::ui::FloatingCloseButton close_{"Close Multiband Dynamics"};
     std::array<juce::Slider,6> sliders_;juce::Slider threshold_;std::array<juce::Slider,2> trim_;
     std::array<Number,6> values_;Number thresholdValue_,mixValue_,knee_,stereoLink_;
     std::array<Number,2> trimValue_;std::array<Number,3> cross_;std::array<Number,12> quick_;
@@ -328,7 +345,7 @@ private:
     void place(juce::Component& c,R r,bool visible=true){c.setBounds(r);c.setVisible(visible);}
     void layout(){
         const bool all=vm_.editor()==Editor::allBands,ex=vm_.editor()==Editor::expert,lim=limiter(),normal=!all&&!ex;
-        place(prev_,{310,10,26,28});place(preset_,{340,10,184,28});place(next_,{528,10,26,28});place(ab_,{572,10,52,28});place(undo_,{628,10,48,28});place(redo_,{680,10,48,28});place(power_,{923,10,54,28});place(close_,{1000,10,26,28});
+        place(prev_,{310,10,26,28});place(preset_,{340,10,184,28});place(next_,{528,10,26,28});place(ab_,{572,10,52,28});place(undo_,{628,10,48,28});place(redo_,{680,10,48,28});place(power_,{923,10,54,28});place(close_,{1001,12,24,24});
         const int x[]{113,160,208,255,296},w[]{43,43,43,37,65};
         for(std::size_t i=0;i<5;++i)place(display_[i],{x[i],64,w[i],23});
         place(minus_,{470,64,25,23});place(plus_,{499,64,25,23});place(learn_,{528,64,65,23},!proposal_.has_value());place(learnApply_,{528,64,65,23},proposal_.has_value());
@@ -374,7 +391,9 @@ private:
             trim_[i].setTooltip(linked?"Linked stereo trim":trimRight_[i]?"Right channel trim":"Left channel trim");}
         for(std::size_t i=0;i<3;++i)number(cross_[i],hz(settings_.crossover[i]));
         number(mixValue_,format(settings_.mix,Param::mix));powerState_=readPower_?readPower_():-1;power_.setEnabled(powerState_==0||powerState_==1);bypass_.setEnabled(power_.isEnabled());
-        power_.setButtonText(powerState_==0?"FX ON":powerState_==1?"FX OFF":powerState_==2?"RACK OFF":"FX --");toggle(power_,powerState_==0);toggle(bypass_,powerState_==1||powerState_==2);
+        power_.setButtonText(powerState_==0?"FX ON":powerState_==1?"BYPASSED":powerState_==2?"RACK OFF":"FX --");
+        power_.getProperties().set("bypassCaption",powerState_==1||powerState_==2);
+        power_.repaint();toggle(power_,powerState_==0);toggle(bypass_,powerState_==1||powerState_==2);
         gainMatch_.setEnabled(powerState_==0&&settings_.soloMask==0);gainMatch_.setButtonText(matchCaption_);toggle(gainMatch_,matchActive_);
         toggle(ab_,alternateActive_);ab_.setTooltip(alternateActive_?"Active B; click to swap to A":"Active A; click to swap to B");
         refreshPreset();undo_.setEnabled(!undoStack_.empty());redo_.setEnabled(!redoStack_.empty());clearSolo_.setVisible(settings_.soloMask!=0);learn_.setButtonText(learnFrames_?"Cancel":"Learn");learn_.setVisible(!proposal_);learnApply_.setVisible(proposal_.has_value());if(proposal_)learn_.setVisible(true);

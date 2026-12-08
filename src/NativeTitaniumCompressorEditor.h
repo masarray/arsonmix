@@ -2,6 +2,7 @@
 #pragma once
 #include "../engine/builtin_fx/ChannelCompressorProcessor.h"
 #include "ArSonFloatingCloseButton.h"
+#include "FxCaptionPowerControl.h"
 #include "NativeBuiltInFxBypassOverlay.h"
 #include "native_mixer/NativePanelLook.h"
 #include <array>
@@ -55,13 +56,6 @@ private:
         juce::Image cap;
         void drawRotarySlider(juce::Graphics&,int,int,int,int,float,float,float,juce::Slider&)override;
     };
-    class PowerButton final:public juce::Button{
-    public:
-        PowerButton();
-        void paintButton(juce::Graphics&,bool,bool)override;
-        bool powered=false;
-        std::unique_ptr<juce::Drawable> glyph;
-    };
     static inline const Rect plot{176,107,230,222};
     void timerCallback()override;
     void sync(bool initial);
@@ -79,7 +73,7 @@ private:
     std::array<juce::Slider,7> knobs;
     juce::TextButton preset{"Presets..."},save{"+ Save As"};
     juce::TextEditor presetName;
-    PowerButton power;
+    armix::ui::FxCaptionPowerControl power{"Compressor power"};
     armix::ui::FloatingCloseButton close{"Close Compressor"};
     juce::Image metal;
     Host host;

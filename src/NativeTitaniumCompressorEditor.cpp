@@ -109,8 +109,9 @@ void NativeTitaniumCompressorEditor::sync(bool initial){
         state&&matches(Settings{})?"Default...":"Presets...");
     preset.setEnabled(state&&state->canEdit&&host.list&&host.load);
     save.setEnabled(state&&state->canEdit&&!state->pending&&!draft&&bool(host.save));
-    power.powered=state&&state->bypass==armix::ui::BuiltInFxBypass::none;
-    power.setEnabled(state&&state->canPower&&bool(host.power));power.repaint();
+    power.present(armix::ui::captionPowerFromReadback(state.has_value(),
+        state ? state->bypass : armix::ui::BuiltInFxBypass::none),
+        state && state->canPower && bool(host.power));
     const auto now=juce::Time::getMillisecondCounterHiRes();
     if(state&&state->meterSerial!=lastMeterSerial){
         lastMeterSerial=state->meterSerial;lastMeterMs=now;
@@ -235,18 +236,6 @@ void NativeTitaniumCompressorEditor::KnobLook::drawRotarySlider(juce::Graphics& 
     if(cap.isValid())g.drawImage(cap,b.withSizeKeepingCentre(34.f,34.f));
     const auto a=from+f*(to-from);auto off=[&](float r2){return c+juce::Point<float>{std::sin(a)*r2,-std::cos(a)*r2};};
     g.setColour(ink);g.drawLine({off(6),off(13)},1.4f);
-}
-NativeTitaniumCompressorEditor::PowerButton::PowerButton():juce::Button("Compressor power"){
-    using namespace NativeTitaniumCompressorAssets;
-    if(auto xml=juce::XmlDocument::parse(juce::String::fromUTF8(compressor_power_svg,compressor_power_svgSize)))
-        glyph=juce::Drawable::createFromSVG(*xml);
-    setWantsKeyboardFocus(true);
-}
-void NativeTitaniumCompressorEditor::PowerButton::paintButton(juce::Graphics& g,bool over,bool down){
-    auto b=getLocalBounds().toFloat().reduced(.5f);
-    g.setColour(juce::Colour(down?0xff294f46:over?0xff29434c:0xff172a31));g.fillRoundedRectangle(b,4.f);
-    g.setColour(juce::Colour(0xff536b70));g.drawRoundedRectangle(b,4.f,1.f);
-    if(glyph)glyph->drawWithin(g,b.reduced(4),juce::RectanglePlacement::centred,powered&&isEnabled()?1.f:.38f);
 }
 juce::AudioProcessorEditor* ChannelCompressorProcessor::createEditor(){return new NativeTitaniumCompressorEditor(*this);}
 }

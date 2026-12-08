@@ -145,6 +145,12 @@ private:
         editInFlight_.store(false,std::memory_order_release);return false;
     }
 public:
+    void settleDetachedStateStep() override {
+        Completion completion{};
+        (void)pollCompletion(completion);
+        consumeRealtimeEdits();
+        (void)pollCompletion(completion);
+    }
     bool pollCompletion(Completion& out) noexcept {
         if(!completion_.pop(out))return false;
         if(out.applied)accepted_.dynamics=out.settings.dynamics;

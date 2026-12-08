@@ -133,6 +133,12 @@ private:
     // Control-thread only, after a callback completion: accepted_ is never
     // accessed by processBlock, so Show/GUI reads cannot race DSP histories.
 public:
+    void settleDetachedStateStep() override {
+        Completion completion{};
+        (void)pollCompletion(completion);
+        consumeRealtimeEdits();
+        (void)pollCompletion(completion);
+    }
     bool pollCompletion(Completion& result) noexcept {
         if(!completion_.pop(result))return false;
         if(result.applied){

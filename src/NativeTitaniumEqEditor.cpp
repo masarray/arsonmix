@@ -14,8 +14,6 @@ NativeTitaniumEqEditor::NativeTitaniumEqEditor(ChannelEqProcessor& fx):AudioProc
     using namespace NativeTitaniumEqAssets;
     metal=juce::ImageFileFormat::loadFrom(eq_brushed_jpg,eq_brushed_jpgSize);
     look.cap=juce::ImageFileFormat::loadFrom(eq_knob_png,eq_knob_pngSize);setLookAndFeel(&look);
-    if(auto xml=juce::XmlDocument::parse(juce::String::fromUTF8(eq_power_svg,eq_power_svgSize)))
-        powerFace=juce::Drawable::createFromSVG(*xml);
     for(size_t i=0;i<knobs.size();++i){
         auto& k=knobs[i];k.setTitle(i==0?"Frequency":i==1?"Gain":"Q");
         k.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
@@ -30,7 +28,7 @@ NativeTitaniumEqEditor::NativeTitaniumEqEditor(ChannelEqProcessor& fx):AudioProc
         armix::native_mixer::panelRibbonGlass(k);armix::native_mixer::panelLcd(p);
         addAndMakeVisible(k);addAndMakeVisible(p);
     }
-    for(auto* b:{&preset,&save,&power,&slope}){armix::native_mixer::panelLcd(*b);addAndMakeVisible(*b);}
+    for(auto* b:{&preset,&save,&slope}){armix::native_mixer::panelLcd(*b);addAndMakeVisible(*b);}
     addAndMakeVisible(close);addChildComponent(presetName);
     presetName.setTextToShowWhenEmpty("Preset name",juce::Colour(0xff95b3be));
     presetName.setColour(juce::TextEditor::backgroundColourId,juce::Colour(0xff0f2532));
@@ -39,7 +37,7 @@ NativeTitaniumEqEditor::NativeTitaniumEqEditor(ChannelEqProcessor& fx):AudioProc
     presetName.onEscapeKey=[this]{completeSave(false);};
     close.onClick=[this]{if(auto* wnd=findParentComponentOfClass<juce::DocumentWindow>())wnd->closeButtonPressed();};
     preset.onClick=[this]{showPresets();};save.onClick=[this]{beginSave();};
-    power.setButtonText({});power.setTitle("Parametric EQ power");
+    addAndMakeVisible(power);
     power.onClick=[this]{if(state&&state->canPower&&host.power)(void)host.power(!state->slotBypassed);};
     slope.onClick=[this]{
         if(!state||!state->canEdit||!cut(selected))return;
@@ -129,8 +127,9 @@ void NativeTitaniumEqEditor::sync(bool first){
     for(size_t n=0;n<knobs.size();++n){knobs[n].setEnabled(edit&&!(cut(selected)&&n>0));knobs[n].setVisible(!(cut(selected)&&n>0));}
     for(auto& p:powers)p.setEnabled(edit);
     slope.setVisible(cut(selected));slope.setEnabled(edit);
-    power.setEnabled(state&&state->canPower&&bool(host.power));
-    power.setToggleState(state&&state->bypass==armix::ui::BuiltInFxBypass::none,juce::dontSendNotification);
+    power.present(armix::ui::captionPowerFromReadback(state.has_value(),
+        state ? state->bypass : armix::ui::BuiltInFxBypass::none),
+        state && state->canPower && bool(host.power));
     preset.setEnabled(edit&&!state->pending&&!anyDraft()&&host.list&&host.recall);
     save.setEnabled(edit&&!state->pending&&!anyDraft()&&bool(host.save));
     refreshCurve();repaint();
@@ -211,11 +210,7 @@ void NativeTitaniumEqEditor::paint(juce::Graphics& g){
     paintGraph(g);paintReadout(g);g.setColour(juce::Colour(0xff536872));g.drawRect(getLocalBounds());
 }
 void NativeTitaniumEqEditor::paintOverChildren(juce::Graphics& g){
-    if(state)armix::ui::paintBuiltInFxBypass(g,getLocalBounds(),37,state->bypass);
-    if(powerFace)powerFace->drawWithin(g,power.getBounds().toFloat().reduced(4),juce::RectanglePlacement::centred,
-        state&&state->canPower&&state->bypass==armix::ui::BuiltInFxBypass::none?1.f:.35f);
-    // The caption segment is a real power button, not a 3-letter label
-    // forced into its narrow Figma hit area.
+    // Band switches retain their own glyphs; they are not insert power.
     for(std::size_t i=0;i<powers.size();++i){
         const auto c=powers[i].getBounds().toFloat().getCentre();
         g.setColour(juce::Colour(state&&state->bands[i].enabled?bandInk[i]:0xff78939f));
@@ -223,6 +218,7 @@ void NativeTitaniumEqEditor::paintOverChildren(juce::Graphics& g){
         g.strokePath(ring,juce::PathStrokeType(1.15f));
         g.drawLine(c.x,c.y-5.6f,c.x,c.y-.9f,1.15f);
     }
+    if(state)armix::ui::paintBuiltInFxBypass(g,getLocalBounds(),37,state->bypass);
 }
 void NativeTitaniumEqEditor::paintGraph(juce::Graphics& g){
     const std::array<float,10> marks{20,50,100,200,500,1000,2000,5000,10000,20000};

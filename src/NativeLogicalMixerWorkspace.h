@@ -79,6 +79,20 @@ public:
         return std::find(document_.rackBypassed.begin(),document_.rackBypassed.end(),id)
                 !=document_.rackBypassed.end();
     }
+    // Saved physical binding metadata is not editor authority. The host
+    // grants logical access separately; this guard only validates its owner.
+    bool matchesStoredFxOwner(const juce::String& workspace,
+                             const StoredInsert& owner) const {
+        if(workspace!=workspaceToken_)return false;
+        const auto* row=document_.roster.find(owner.channel);
+        if(!row||owner.slot>=row->insertCatalogIds.size()||
+           row->insertCatalogIds[owner.slot]!=owner.catalogId.toStdString())return false;
+        const auto* current=storedFx(owner.channel,owner.slot);
+        return !current?owner.sha256.isEmpty():
+            current->catalogId==owner.catalogId&&current->sha256==owner.sha256&&
+            current->path==owner.path&&current->uid==owner.uid&&
+            current->instanceId==owner.instanceId;
+    }
 
     bool saveFx(StoredInsert insert,juce::MemoryBlock bytes) {
         const auto* row=document_.roster.find(insert.channel);
@@ -113,6 +127,26 @@ public:
         juce::String createdId;
         std::uint64_t revision=0;
     };
+    // Finalize an explicit retained remove before committing the new .smix.
+    // Reuse the ordinary logical remove reducer: wet-return rules, slot
+    // compaction, bypass references and binary-state pruning remain identical.
+    static juce::String removeCapturedFx(MixerSessionDocument& document,
+            std::vector<armix::shows::BinaryState>& states,ChannelId channel,std::size_t slot) {
+        NativeLogicalMixerWorkspace workspace;
+        if(!workspace.load(std::move(document),std::move(states)))return "Invalid retained mixer graph";
+        auto request=object(),payload=object();
+        set(payload,"slot",static_cast<int>(slot));
+        set(request,"workspaceToken",workspace.workspaceToken());
+        set(request,"baseRevision",str(workspace.revision()));
+        set(request,"operation","REMOVE_FX_REFERENCE");
+        set(request,"channelId",str(channel.value));set(request,"payload",payload);
+        const auto ack=workspace.apply(request);
+        if(!ack.accepted)return ack.error;
+        document=std::move(workspace.document_);
+        states=std::move(workspace.states_);
+        return {};
+    }
+
     Ack apply(const juce::var& request) {
         Ack ack;ack.revision=revision();
         const auto value=request.getProperty("baseRevision",{});
