@@ -1,0 +1,202 @@
+{
+  "figma": "DIBpTGIvpypqyxpEDNCKZ8",
+  "frame": "189:10055",
+  "canvas": [
+    1672,
+    805
+  ],
+  "assets": [
+    {
+      "file": "gfx-v82-amp.png",
+      "node": "180:9966",
+      "blob": "5e9b0c0f3688ba500f13a8182f441bb080607c19",
+      "width": 1596,
+      "height": 350
+    },
+    {
+      "file": "gfx-v82-chassis.png",
+      "node": "189:10056",
+      "blob": "0a01713b59ed61c83d5a645e887e6c1f690fc5c5",
+      "width": 1672,
+      "height": 805
+    },
+    {
+      "file": "gfx-v82-header.png",
+      "node": "189:10059",
+      "blob": "889ec303145a59819e3cd5b8a4e72ca579bb48b1",
+      "width": 1658,
+      "height": 85
+    },
+    {
+      "file": "gfx-v82-stage.png",
+      "node": "190:10804",
+      "blob": "cb1016e1e8ab6b62820588105d342e2392b0331a",
+      "width": 1592,
+      "height": 346
+    },
+    {
+      "file": "gfx-v82-knob.png",
+      "node": "177:10046",
+      "blob": "7af5251b71527c6c00d866012e722aa53ffd26cc",
+      "width": 100,
+      "height": 100
+    },
+    {
+      "file": "gfx-v82-meter.png",
+      "node": "189:10053",
+      "blob": "f415d7781b48c7bd94acd9986cf01b46585ac2b5",
+      "width": 278,
+      "height": 104
+    },
+    {
+      "file": "gfx-v82-preset.png",
+      "node": "177:10027",
+      "blob": "db0bb66ffa2b6c700b4ac8188539f916769e64e6",
+      "width": 344,
+      "height": 48
+    },
+    {
+      "file": "gfx-v82-key-off.png",
+      "node": "177:9967",
+      "blob": "ceb0037a1bad204db740f0dbb7a516e7dd3001e5",
+      "width": 58,
+      "height": 48
+    },
+    {
+      "file": "gfx-v82-key-on.png",
+      "node": "177:9976",
+      "blob": "e098a71b1c5495b2871e91f4ef013a75e0bb67eb",
+      "width": 58,
+      "height": 48
+    },
+    {
+      "file": "gfx-v82-rig-off.png",
+      "node": "177:9982",
+      "blob": "88ad9466eaa6b5e1185ec3544a5bc00c36100551",
+      "width": 166,
+      "height": 48
+    },
+    {
+      "file": "gfx-v82-rig-on.png",
+      "node": "177:9991",
+      "blob": "eec7c07e01b34695285a70be78490262d3b56652",
+      "width": 166,
+      "height": 48
+    },
+    {
+      "file": "gfx-v82-nav-off.png",
+      "node": "186:10053",
+      "blob": "8f06d49078ea0d3bb32f03e78d970ae439650d8b",
+      "width": 286,
+      "height": 48
+    },
+    {
+      "file": "gfx-v82-nav-on.png",
+      "node": "186:10055",
+      "blob": "ba5aa581ff28598f8fcf3658feacc97fa7d20e2f",
+      "width": 286,
+      "height": 48
+    },
+    {
+      "file": "gfx-v82-menu.png",
+      "node": "177:10032",
+      "blob": "788a7aafdec971b78f21ccc058282afcaadc9efc",
+      "width": 344,
+      "height": 190
+    },
+    {
+      "file": "gfx-v82-row.png",
+      "node": "177:10042",
+      "blob": "2e6cf01c828977136b8d356018b697a8c062c3a9",
+      "width": 330,
+      "height": 32
+    },
+    {
+      "file": "gfx-v82-jack.png",
+      "node": "180:9976",
+      "blob": "6a72bb5189d76d9151b07ff984e88a4d3c4258ae",
+      "width": 58,
+      "height": 58
+    },
+    {
+      "file": "gfx-v82-close.png",
+      "node": "177:10012",
+      "blob": "9d2ccc4cb38f7bc4163d112e90eee8a92bd9967b",
+      "width": 44,
+      "height": 44
+    },
+    {
+      "file": "gfx-v82-close-hover.png",
+      "node": "177:10014",
+      "blob": "24950e13b1909e5da985ca13c5fb7b9d1030bc94",
+      "width": 44,
+      "height": 44
+    },
+    {
+      "file": "gfx-v82-close-pressed.png",
+      "node": "177:10017",
+      "blob": "62e38fdc576f2c94eda9bb7f86d00a899c2b0f36",
+      "width": 44,
+      "height": 44
+    },
+    {
+      "file": "gfx-v82-led-on.png",
+      "node": "177:10055",
+      "blob": "6729fd6f59975bcd947991ccea106f157b1ce4ad",
+      "width": 24,
+      "height": 24
+    },
+    {
+      "file": "gfx-v82-led-off.png",
+      "node": "177:10057",
+      "blob": "16470c3474b848106f9f0b9335fba6b72f2a5c4b",
+      "width": 24,
+      "height": 24
+    },
+    {
+      "file": "gfx-v82-power.png",
+      "node": "189:10358",
+      "blob": "495e17d75a5912e705de3e43edcf9577f793da76",
+      "width": 52,
+      "height": 23
+    },
+    {
+      "file": "gfx-v82-amp-wordmark.png",
+      "node": "189:10092",
+      "blob": "808411cb6c7ea8abab78362e45783736feecad69",
+      "width": 236,
+      "height": 55,
+      "registration": [
+        719.5276,
+        238.8691,
+        235.2568,
+        54.8066
+      ]
+    },
+    {
+      "file": "gfx-v82-amp-caption.png",
+      "node": "189:10093",
+      "blob": "542910e450fbe287d32eee6d6704460422388e96",
+      "width": 286,
+      "height": 16,
+      "registration": [
+        693.812,
+        309.9922,
+        285.4016,
+        15.25
+      ]
+    },
+    {
+      "file": "gfx-v82-fit.png",
+      "node": "189:10084",
+      "blob": "84ec714bc87d8624aeb2bbe3db7ed8abb1ca3223",
+      "width": 43,
+      "height": 44
+    }
+  ],
+  "existing": [
+    "gfx-v82-header-signature.png",
+    "gfx-v82-optical-meter.png"
+  ],
+  "note": "Isolated static Figma node PNG renders at logical 1x; exact previously exported logo and optical assets remain @2x/@4x. Existing registered V65 pedal/cabinet and cable artwork reused. No whole-screen raster."
+}

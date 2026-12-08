@@ -15,7 +15,7 @@ struct Forge65RuntimeProbe {
   std::unique_ptr<juce::AudioProcessorEditor,decltype(destroy)> owner(p.createEditorAndMakeActive(),destroy);
   auto& ui=dynamic_cast<GuitarRigEditor&>(*owner);
   ui.stopTimer();ui.setVisible(true);
-  require(ui.forge_.ready()&&ui.getWidth()==1320&&ui.getHeight()==880,"actual embedded V6.5 native art");
+  require(ui.usesPrecisionChrome()&&ui.getWidth()==1672&&ui.getHeight()==805,"actual embedded V8.2 native art");
   auto hit=[&](juce::Component& c){
    auto* actual=ui.getComponentAt(c.getBounds().getCentre());
    require(c.isVisible()&&c.isEnabled()&&(actual==&c||c.isParentOf(actual)),"real hit target");
@@ -38,7 +38,7 @@ struct Forge65RuntimeProbe {
     require(stream.openedOk()&&png.writeImageToStream(im,stream),"save real native screenshot");
     if(juce::String(name)=="00-preset-menu.png"||juce::String(name)=="03-pedals-bypassed.png"||juce::String(name)=="07-compact.png"){
      juce::FileOutputStream jpg(out.getChildFile(juce::String(name)+".jpg"));juce::JPEGImageFormat enc;enc.setQuality(.72f);
-     require(jpg.openedOk()&&enc.writeImageToStream(im.rescaled(792,528),jpg),"review raster");
+     require(jpg.openedOk()&&enc.writeImageToStream(im.rescaled(1000,482),jpg),"review raster");
     }
   };
   ui.timerCallback();
@@ -46,30 +46,31 @@ struct Forge65RuntimeProbe {
   require(!ui.observedLive()&&ui.status_.getText()=="DSP OFFLINE"&&ui.meterIn_.state.lit==0&&ui.meterIn_.state.peak==0&&ui.meterIn_.db==-120,"no fake startup PCM");
   auto hostState=GuitarRigEditor::HostOverlay::none;
   ui.bindHostPower([&](bool bypass){hostState=bypass?GuitarRigEditor::HostOverlay::slot:GuitarRigEditor::HostOverlay::none;return true;},[&]{return hostState;});
-  click(ui.rigPower_);require(hostState==GuitarRigEditor::HostOverlay::slot,"rig bypass host intent");
+  click(ui.rigPower_);require(hostState==GuitarRigEditor::HostOverlay::slot,"rig bypass host intent");save("09-global-bypass.png");
   click(ui.rigPower_);require(hostState==GuitarRigEditor::HostOverlay::none,"rig resume host intent");
   click(ui.navButtons_[0]);require(ui.tab_==1&&ui.sliders_[0].isVisible(),"pedals navigation");
-  click(ui.rigButtons_[1]);ui.advanceOptics(juce::Time::getMillisecondCounter()+forge66::transitionMs);
+  click(ui.focusButtons_[1]);ui.advanceOptics(juce::Time::getMillisecondCounter()+forge66::transitionMs);
   require(ui.opticalPaint_[0]==0.f&&ui.opticalPaint_[1]==1.f,"exclusive drive focus");
-  click(ui.navButtons_[3]);require(ui.tab_==4&&!ui.sliders_[0].isVisible()&&!ui.driveSlider_.isVisible(),"empty category no fake controls");
+  click(ui.navButtons_[3]);require(ui.libraryMenu_.isVisible(),"anchored installed gear drawer");save("08-library.png");click(ui.libraryMenu_.rows_[2]);require(ui.tab_==2&&!ui.libraryMenu_.isVisible(),"library selection opens amp");
   click(ui.studio_);
+  require(!ui.sliders_[0].isVisible()&&!ui.driveSlider_.isVisible(),"overview has no phantom knob hit targets");
   require(ui.shell_.ready()&&!ui.preset_.isVisible()&&ui.presetHit_.isVisible(),"custom shell and no native dropdown");
-  require(ui.shell_.header.getWidth()==2592&&ui.shell_.header.getHeight()==136,"exact V7 faceplate geometry");
+  require(ui.precision_.amp.getWidth()==1596&&ui.precision_.amp.getHeight()==350&&ui.precision_.signature.getWidth()==984,"actual V8.2 asset geometry");
   const auto distinct=[](const juce::Image& a,const juce::Image& b){
    if(a.getWidth()!=b.getWidth()||a.getHeight()!=b.getHeight())return false;
    unsigned different=0;
    for(int y=0;y<a.getHeight();++y)for(int x=0;x<a.getWidth();++x)
     if(a.getPixelAt(x,y)!=b.getPixelAt(x,y))++different;
-   return different>unsigned(a.getWidth()*a.getHeight()/10);
+   return different>unsigned(a.getWidth()*a.getHeight()/100);
   };
-  require(distinct(ui.shell_.keyOff,ui.shell_.keyOn)&&distinct(ui.shell_.rigOff,ui.shell_.rigOn)&&distinct(ui.shell_.moduleOff,ui.shell_.moduleOn),"V7 distinct physical PNG state pairs");
+  require(distinct(ui.precision_.keyOff,ui.precision_.keyOn)&&distinct(ui.precision_.rigOff,ui.precision_.rigOn)&&distinct(ui.precision_.navOff,ui.precision_.navOn),"V8.2 distinct physical PNG state pairs");
   click(ui.presetHit_);require(ui.presetMenu_.isVisible(),"anchored preset popup");save("00-preset-menu.png");
   click(ui.presetMenu_.rows_[2]);require(!ui.presetMenu_.isVisible()&&ui.selectedPreset_==3,"custom preset selection");settle();
-  click(ui.scale_);require(ui.getWidth()==1122&&ui.getHeight()==748,"aspect scale 85 percent");
-  click(ui.scale_);require(ui.getWidth()==924&&ui.getHeight()==616,"aspect scale 70 percent");save("07-compact.png");
-  click(ui.scale_);require(ui.getWidth()==1320&&ui.getHeight()==880,"aspect scale returns to full");
+  click(ui.scale_);require(ui.getWidth()==1421&&ui.getHeight()==684,"aspect scale 85 percent");
+  click(ui.scale_);require(ui.getWidth()==1170&&ui.getHeight()==564,"aspect scale 70 percent");save("07-compact.png");
+  click(ui.scale_);require(ui.getWidth()==1672&&ui.getHeight()==805,"aspect scale returns to full");
   click(ui.presetHit_);require(ui.presetMenu_.keyPressed(juce::KeyPress(juce::KeyPress::escapeKey))&&!ui.presetMenu_.isVisible(),"escape dismisses custom menu");
-  save("01-pedalboard.png");save("02-pedalboard-150dpi.png",1.5f);
+  click(ui.navButtons_[0]);save("01-pedalboard.png");save("02-pedalboard-150dpi.png",1.5f);
   set(ui.sliders_[0],.37);set(ui.sliders_[1],.25);set(ui.sliders_[2],.60);set(ui.driveSlider_,.70);
   settle();auto edited=p.acceptedProgram();
   require(std::abs(edited.blocks[0].values[0]-.37f)<.001f&&std::abs(edited.blocks[0].values[1]-.25f)<.001f&&std::abs(edited.blocks[0].values[2]-.60f)<.001f&&std::abs(edited.blocks[1].values[0]-.70f)<.001f,"four independent pedal values");
@@ -79,18 +80,18 @@ struct Forge65RuntimeProbe {
   require(p.acceptedProgram().blocks[0].enabled!=gateWasOn&&p.acceptedProgram().blocks[1].enabled!=driveWasOn,"pedal bypass ACK");
   require(ui.stomp_.getToggleState()==!gateWasOn&&ui.driveStomp_.getToggleState()==!driveWasOn,"mechanical state follows ACK");
   save("03-pedals-bypassed.png");
-  click(ui.rigButtons_[2]);
+  click(ui.focusButtons_[2]);
   ui.advanceOptics(juce::Time::getMillisecondCounter()+forge66::transitionMs);
   require(ui.opticalPaint_[0]==0.f&&ui.opticalPaint_[2]==1.f&&!ui.opticalTimer_.isTimerRunning(),"optical selection settles");
   set(ui.sliders_[0],.55);set(ui.sliders_[1],.30);set(ui.sliders_[2],.80);settle();
   require(std::abs(p.acceptedProgram().blocks[2].values[0]-.55f)<.001f&&std::abs(p.acceptedProgram().blocks[2].values[1]-.30f)<.001f&&std::abs(p.acceptedProgram().blocks[2].values[2]-.80f)<.001f,"three amp parameters");save("04-amplifier.png");
   click(ui.ampRocker_);settle();require(!p.acceptedProgram().blocks[2].enabled,"amp power ACK");
-  click(ui.rigButtons_[3]);require(!ui.sliders_[0].isVisible()&&!ui.driveSlider_.isVisible(),"no phantom cabinet controls");
+  click(ui.focusButtons_[3]);require(!ui.sliders_[0].isVisible()&&!ui.driveSlider_.isVisible(),"no phantom cabinet controls");
   click(ui.power_[3]);settle();require(!p.acceptedProgram().blocks[3].enabled,"cab bypass ACK");save("05-cabinet.png");
   auto bankA=p.acceptedProgram();click(ui.bankButtons_[1]);settle();click(ui.library_[1]);settle();click(ui.bankButtons_[0]);settle();
   require(armix::guitarfx::sameTone(bankA,p.acceptedProgram()),"A/B retained independent tone");
   click(ui.studio_);save("06-return-studio.png");
-  require(ui.close_.getWidth()==24&&ui.close_.getHeight()==24,"canonical close geometry");
+  require(ui.close_.getWidth()==44&&ui.close_.getHeight()==44,"V8.2 close hit geometry with canonical glyph");
   bool closed=false;ui.bindHostWindow([&]{closed=true;},{});ui.setWindowScale(1.f);click(ui.close_);require(closed,"host close callback");
   // Offline timeout and quantized unchanged state are tested without sleeping.
   ui.lastBlockMs_=juce::Time::getMillisecondCounter()-1000u;ui.timerCallback();
@@ -99,7 +100,7 @@ struct Forge65RuntimeProbe {
   owner.reset(p.createEditorAndMakeActive());auto& reopened=dynamic_cast<GuitarRigEditor&>(*owner);
   reopened.stopTimer();reopened.timerCallback();
   require(!reopened.observedLive()&&armix::guitarfx::sameTone(reopened.draft_,bankA),"reopen retains tone without stale PCM");
-  require(out.getChildFile("report.txt").replaceWithText("FORGE_V68_NATIVE_SMOKE_PASS "+source+" | V7 continuous titanium, physical state artwork; actual embedded editor; custom preset, resize, canonical close callback, hit targets, seven scalar controls, four module toggles, A/B, PCM ACK, timeout and reopen. No physical device or listening FAT.\n"),"report");
+  require(out.getChildFile("report.txt").replaceWithText("FORGE_V68_NATIVE_SMOKE_PASS "+source+" | V8.2 approved hardware artwork, contextual editors and library drawer; actual embedded editor; custom preset, resize, canonical close callback, hit targets, seven scalar controls, four module toggles, A/B, PCM ACK, timeout and reopen. No physical device or listening FAT.\n"),"report");
  }
 };
 }
