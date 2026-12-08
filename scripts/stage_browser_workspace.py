@@ -28,7 +28,7 @@ def main():
     if manifest["sourceCommit"] != a.source:
         raise SystemExit("Mixer source mismatch")
     receipt = json.loads(a.receipt.read_text(encoding="utf-8"))
-    if not all(receipt.get(k) is True for k in ("pass", "actualCefFrame", "pointerInput", "pcmCaptured", "resize", "hideShowSameProcess", "cleanExit")):
+    if not all(receipt.get(k) is True for k in ("pass", "actualCefFrame", "pointerInput", "pcmCaptured", "resize", "hideShowSameProcess", "cleanExit", "jobLimits", "heartbeatStall", "forcedTreeExit", "micContinued", "sameProfileRestart")):
         raise SystemExit("Missing real broker workspace proof")
     root.mkdir()
     inventory = {}

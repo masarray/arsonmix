@@ -79,6 +79,7 @@ public:
     void OnAudioStreamError(CefRefPtr<CefBrowser>,const CefString&)override{audio_.transition(false);}
     void tick(){
         if(!browser_)return;
+        Mail::store(ui_.heartbeat,static_cast<LONG64>(GetTickCount64()));
         auto host=browser_->GetHost();
         if(Mail::load(ui_.closing)||WaitForSingleObject(parent_,0)!=WAIT_TIMEOUT){host->CloseBrowser(true);return;}
         const auto geom=Mail::load(ui_.geometry);

@@ -23,7 +23,8 @@ public:
     // CONTROL, after parent creates a fresh mapping and launches its broker.
     // Duplicate only the process wait right; the host retains original handle.
     bool attach(const wchar_t* mappingName,HANDLE browserProcess) {
-        detach();
+        // A control caller never waits for a live previous worker.
+        if(!tryReap())return false;
         if(!browserProcess||!mapping_.open(mappingName))return false;
         if(!DuplicateHandle(GetCurrentProcess(),browserProcess,GetCurrentProcess(),
                             &process_,SYNCHRONIZE,FALSE,0)){
@@ -34,21 +35,33 @@ public:
             observed_=0;
             transferred_.store(0,std::memory_order_relaxed);
         }
+        finished_.store(false,std::memory_order_relaxed);
         connected_.store(true,std::memory_order_release);
         try{
             worker_=std::jthread([this](std::stop_token token){receive(token);});
-        }catch(...){detach();return false;}
+        }catch(...){finished_.store(true,std::memory_order_release);detach();return false;}
         return true;
     }
-    void detach()noexcept {
+    // GUI stop/recovery: immediate render disconnection, no mutex or join.
+    void requestDetach()noexcept {
         connected_.store(false,std::memory_order_release);
-        if(worker_.joinable()){worker_.request_stop();worker_.join();}
-        {
-            std::lock_guard lock(producer_);
-            source_.stop();observed_=0;
+        if(worker_.joinable())worker_.request_stop();
+    }
+    // CONTROL only: mappings and duplicated handle stay owned until the
+    // worker has finished all accesses. Join only a completed worker.
+    bool tryReap()noexcept {
+        if(worker_.joinable()){
+            if(!finished_.load(std::memory_order_acquire))return false;
+            worker_.join();
         }
         if(process_)CloseHandle(process_);
-        process_=nullptr;mapping_.close();
+        process_=nullptr;mapping_.close();return true;
+    }
+    // Destruction / standalone test teardown only, never browser UI stop.
+    void detach()noexcept {
+        requestDetach();
+        if(worker_.joinable())worker_.join();
+        (void)tryReap();
     }
     // Both device callbacks quiescent; exclude the capture worker only.
     bool prepareDevice(double rate,int period) {
@@ -91,6 +104,7 @@ private:
             source_.stop();
         }
         connected_.store(false,std::memory_order_release);
+        finished_.store(true,std::memory_order_release);
     }
     BrowserPcmSource source_;
     BrowserPcmMapping mapping_;
@@ -98,7 +112,7 @@ private:
     HANDLE process_=nullptr;
     LONG64 observed_=0;
     bool ready_=false,flush_=false;
-    std::atomic<bool> connected_{false};
+    std::atomic<bool> connected_{false},finished_{true};
     std::atomic<std::uint64_t> transferred_{0};
     std::jthread worker_;
 #else

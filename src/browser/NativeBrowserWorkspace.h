@@ -4,6 +4,7 @@
 #include "../../engine/browser/BrowserEngineIngress.h"
 #if defined(_WIN32)
 #include "../../engine/browser/BrowserViewportMailboxWin.h"
+#include "../../engine/browser/BrowserProcessJobWin.h"
 #endif
 #include "../native_mixer/NativePanelLook.h"
 #include "../NativeOwnedFloatingWindow.h"
@@ -28,9 +29,8 @@ public:
     bool start(){
 #if defined(_WIN32)
         if(process_){
-            if(stopping_){restart_=true;return true;}
             if(running())return true;
-            releaseProcess();
+            restart_=true;return true; // wait for old tree and ingress to retire
         }
         if(!ingress_){status="Audio ingress unavailable";return false;}
         const auto exe=juce::File::getSpecialLocation(juce::File::currentExecutableFile)
@@ -49,10 +49,10 @@ public:
             " --armix-ui-map="+uiName.quoted()+" --armix-parent-pid="+juce::String(GetCurrentProcessId());
         if(profile_.getFullPathName().isNotEmpty())command+=" --armix-profile="+profile_.getFullPathName().quoted();
         std::wstring writable(command.toWideCharPointer());
-        STARTUPINFOW si{};si.cb=sizeof(si);PROCESS_INFORMATION pi{};
-        if(!CreateProcessW(exe.getFullPathName().toWideCharPointer(),writable.data(),nullptr,nullptr,FALSE,
-            CREATE_NO_WINDOW,nullptr,exe.getParentDirectory().getFullPathName().toWideCharPointer(),&si,&pi)){
-            status="Browser process could not start";stop();return false;
+        PROCESS_INFORMATION pi{};
+        if(!job_.launch(exe.getFullPathName().toWideCharPointer(),writable.data(),
+                        exe.getParentDirectory().getFullPathName().toWideCharPointer(),pi)){
+            status="Browser isolation could not start - retry";stop();return false;
         }
         CloseHandle(pi.hThread);process_=pi.hProcess;
         ++generation_;startedAt_=GetTickCount64();startTimer(100);
@@ -143,6 +143,12 @@ private:
 #if defined(_WIN32)
         if(!process_){stopTimer();return;}
         if(WaitForSingleObject(process_,0)==WAIT_OBJECT_0){
+            detachAudio();
+            if(!job_.empty()){
+                if(!terminationRequested_)terminationRequested_=job_.terminate();
+                return;
+            }
+            if(ingress_&&!ingress_->tryReap())return;
             const bool reopen=restart_,wasStopping=stopping_;
             releaseProcess();
             if(reopen){start();return;}
@@ -152,12 +158,14 @@ private:
         const auto now=GetTickCount64();
         if(stopping_){
             if(now-stopAt_>=5000&&!terminationRequested_){
-                terminationRequested_=true;
-                TerminateProcess(process_,1); // isolated broker only
+                terminationRequested_=job_.terminate(); // isolated browser tree only
             }
         }else if(auto* m=ui_.get();m&&now-startedAt_>=25000&&
                  (Mail::load(m->ready)==0||(desiredVisible_&&Mail::load(m->frameSerial)==0))){
             stop();status="Browser startup timed out - reopen to retry";
+        }else if(auto* m=ui_.get();m&&armix::browser::browserHeartbeatExpired(
+                     now,static_cast<ULONGLONG>(Mail::load(m->heartbeat)))){
+            stop();status="Browser unresponsive - reopen to retry";
         }
 #endif
     }
@@ -169,16 +177,17 @@ private:
     armix::browser::BrowserViewportMapping ui_;
     armix::browser::BrowserPcmMapping pcm_;
     HANDLE process_{};
+    armix::browser::BrowserProcessJob job_;
     bool attached_{},stopping_{},restart_{},terminationRequested_{},desiredVisible_{};
     int desiredWidth_=800,desiredHeight_=600;
     float desiredScale_=1.f;
     ULONGLONG startedAt_{},stopAt_{};
     juce::String pendingUrl_;
-    void detachAudio()noexcept{if(attached_&&ingress_)ingress_->detach();attached_=false;}
+    void detachAudio()noexcept{if(attached_&&ingress_)ingress_->requestDetach();attached_=false;}
     void releaseProcess()noexcept{
         stopTimer();detachAudio();
         if(process_)CloseHandle(process_);
-        process_=nullptr;ui_.close();pcm_.close();
+        process_=nullptr;job_.close();ui_.close();pcm_.close();
         stopping_=false;restart_=false;terminationRequested_=false;
     }
 #endif
