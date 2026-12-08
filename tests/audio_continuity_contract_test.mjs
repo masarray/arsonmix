@@ -383,7 +383,7 @@ test('authorized MAIN rollback and saved explicit resume do not depend on captur
  // The shared completion must apply saved MAIN intent only after accepted
  // publication, whether the synchronous or isolated path supplies the result.
  assert.match(restore,/const auto finish=\[this,acceptSessionIdentity,holdMain,usedPrevious,plan,/);
- assert.match(restore,/if\(error.isNotEmpty\(\)\)\s*\{[\s\S]*?return error;\s*\}\s*mixerSessionRecoveryPending_=false;/);
+ assert.match(restore,/if\(error.isNotEmpty\(\)\)\s*\{[\s\S]*?return error;\s*\}(?:\s*\/\/[^\n]*\n)*\s*mixerSessionStartupInspected_=true;\s*mixerSessionRecoveryPending_=false;/);
  assert.match(restore,/failure=safe->restoreDeviceMixerSession\([\s\S]*?&factory,allowFxHold\);\s*\}\s*const auto result=finish\(failure\)/);
  assert.match(restore,/error=restoreDeviceMixerSession\(std::move\(doc\),states,\s*plan\.replacePristineStartup,plan\.bindingMode,nullptr,allowFxHold\);\s*return finish\(error\)/);
  assert.match(restore,/if\(plan.resumeMain\)\s*requestAutomaticMain\(!savedMainRequested &&\s*!\(legacyAggregate&&plan.bindingMode==MixerBindingMode::verifiedAsioRestart\)\)/);
@@ -1667,10 +1667,32 @@ test('P0 explicit device Apply isolates only authenticated rejected built-ins an
  const restore=read('src/NativeMixerSessionFxRestore.h'),field=read('engine/builtin_fx/bender/FieldQualification.h');
  assert.ok(restore.indexOf('juce::SHA256(state.bytes).toHexString()!=insert.sha256')<restore.indexOf('std::make_unique<SavedBuiltInFxHold>'));
  assert.match(restore,/if\(!heldBuiltIns\|\|!builtIn\)/);
- assert.match(restore,/SavedBuiltInFxHold>\(original,wet\)/);
- assert.match(restore,/processBlock\(juce::AudioBuffer<float>& pcm,juce::MidiBuffer& midi\) override \{pcm.clear\(\);midi.clear\(\);\}/);
+ assert.match(restore,/SavedBuiltInFxHold>\(original,wet,protective\)/);
+ assert.match(restore,/ch.role==armix::mixer::ChannelRole::fxReturn/);
+ assert.match(restore,/const bool protective=insert.catalogId=="armix.builtin.limiter.v1"/);
+ assert.match(restore,/silence_\(wet\|\|protective\)/);
+ assert.match(restore,/processBlock\(juce::AudioBuffer<float>& pcm,juce::MidiBuffer& midi\) override \{if\(silence_\)pcm.clear\(\);midi.clear\(\);\}/);
+ assert.match(field,/active failed serial slot preserves PCM/);
+ assert.match(field,/wet return or protective limiter stays silent/);
  assert.match(main,/&liveApplyDeferred,true\)/);
  assert.match(main,/allowFxHold\?&held:nullptr/);
  assert.match(main,/false,mode,&factory,true\)/);
  assert.match(field,/DEVICE_APPLY_FLUX_STATE_ISOLATION_PASS/);
+});
+
+test('P0 successful device restore consumes startup checkpoint authority before automatic MAIN',()=>{
+ const restore=main.split('const auto finish=[this,acceptSessionIdentity,holdMain,usedPrevious,plan,')[1].split('#if defined(_WIN32)')[0];
+ assert.ok(restore.indexOf('if(error.isNotEmpty())')<restore.indexOf('mixerSessionStartupInspected_=true;'));
+ assert.match(restore,/mixerSessionStartupInspected_=true;\s*mixerSessionRecoveryPending_=false;\s*acceptSessionIdentity\(\)/);
+ const offline=main.split('bool finishOfflineMixerRebind(')[1].split('#if defined(_WIN32)')[0];
+ assert.ok(offline.indexOf('return false;')<offline.indexOf('mixerSessionStartupInspected_=true;'));
+ assert.match(offline,/mixerSessionStartupInspected_=true;[^\n]*\n\s*mixerSessionRecoveryPending_=false;/);
+ const startup=main.split('if(!mixerSessionStartupInspected_ && !pendingStartupAsioSettings_')[1];
+ assert.ok(startup.indexOf('mixerSessionStartupInspected_=true;')<startup.indexOf('mixerSessionRecoveryPending_=true;'));
+ const apply=main.split('case Apply::Outcome::accepted:')[1].split('case Apply::Outcome::topologyChanged:')[0];
+ assert.match(apply,/requestAutomaticMain\(false\);\s*resumeStream\(false\);/);
+ const service=main.split('void serviceAutomaticMain()')[1].split('void requestAutomaticMain(')[0];
+ assert.match(service,/if\(mixerSessionRecoveryPending_\)return;/); // never bypass a real outstanding restore
+ assert.match(service,/if\(operatorOutputMuted_\)\{autoMainEpoch_=0;return;\}/);
+ assert.ok(service.indexOf('engine_.liveOutputArmFault(requireInput)')<service.indexOf('engine_.setMonitorEnabled(true)'));
 });

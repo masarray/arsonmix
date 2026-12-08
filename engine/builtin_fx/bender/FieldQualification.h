@@ -130,7 +130,21 @@ static void runFluxFieldQualification(const juce::File& out,const juce::String& 
         juce::MemoryBlock saved;require((*failed)->captureLiveState(saved)&&saved==bad.bytes,"failed state retained byte exact");
         std::array<float,480> l{},r{};l.fill(.25f);r.fill(.25f);
         (*failed)->render(l.data(),r.data(),480);
-        require(std::all_of(l.begin(),l.end(),[](float v){return v==0.f;}),"active failed slot silent");
+        require(std::all_of(l.begin(),l.end(),[](float v){return v==.25f;})&&
+                std::all_of(r.begin(),r.end(),[](float v){return v==.25f;}),
+                "active failed serial slot preserves PCM");
+        require(!(*failed)->bypassRequested.load(std::memory_order_acquire),
+                "fallback does not rewrite saved bypass intent");
+        auto original=std::make_shared<const juce::MemoryBlock>(bad.bytes);
+        juce::AudioBuffer<float> fallbackPcm(2,480);juce::MidiBuffer fallbackMidi;
+        for(int policy=0;policy<2;++policy){
+            SavedBuiltInFxHold safeHold(original,policy==0,policy==1);
+            for(int ch=0;ch<2;++ch)for(int i=0;i<480;++i)fallbackPcm.setSample(ch,i,.25f);
+            safeHold.processBlock(fallbackPcm,fallbackMidi);
+            require(fallbackPcm.getMagnitude(0,480)==0.f,"wet return or protective limiter stays silent");
+            juce::MemoryBlock originalBytes;safeHold.getStateInformation(originalBytes);
+            require(originalBytes==bad.bytes,"silent hold retains original bytes");
+        }
         auto previous=bank;bad.bytes.append(invalid,sizeof(invalid));
         require(Restore::prepare(doc,{bad,good},formats,48000.,480,1,2,bank,nullptr,&held).isNotEmpty()&&bank==previous,
             "corrupt blob hash remains fatal, no publication");

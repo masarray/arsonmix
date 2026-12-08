@@ -21,17 +21,19 @@
 namespace armix::session {
 // Verified device binding may isolate a rejected built-in state without
 // destroying its slot, identity or bytes. This is not the original DSP:
-// active hold silences the affected insert; ordinary serial bypass is an
-// explicit user decision, while wet-only returns must stay silent.
+// Ordinary serial effects fail through without changing the saved bypass
+// intent. Wet returns and a rejected protective limiter remain silent.
+// The original binary stays immutable; never silently substitute a preset.
 class SavedBuiltInFxHold final : public juce::AudioProcessor,
                                 public armix::mixer::RealtimeNativeFxControl {
     const std::shared_ptr<const juce::MemoryBlock> saved_;
     const bool wet_;
+    const bool silence_;
 public:
-    SavedBuiltInFxHold(std::shared_ptr<const juce::MemoryBlock> saved,bool wet)
+    SavedBuiltInFxHold(std::shared_ptr<const juce::MemoryBlock> saved,bool wet,bool protective=false)
         : AudioProcessor(BusesProperties().withInput("Input",juce::AudioChannelSet::stereo(),true)
               .withOutput("Output",juce::AudioChannelSet::stereo(),true)),
-          saved_(std::move(saved)),wet_(wet) {}
+          saved_(std::move(saved)),wet_(wet),silence_(wet||protective) {}
     const juce::String getName() const override {return "Unavailable FX";}
     bool acceptsMidi() const override {return false;}
     bool producesMidi() const override {return false;}
@@ -51,7 +53,7 @@ public:
     }
     void prepareToPlay(double rate,int frames) override {setRateAndBufferSizeDetails(rate,frames);}
     void releaseResources() override {}
-    void processBlock(juce::AudioBuffer<float>& pcm,juce::MidiBuffer& midi) override {pcm.clear();midi.clear();}
+    void processBlock(juce::AudioBuffer<float>& pcm,juce::MidiBuffer& midi) override {if(silence_)pcm.clear();midi.clear();}
     void consumeRealtimeEdits() noexcept override {}
     bool bypassToSilence() const noexcept override {return wet_;}
     bool supportsLiveStateSnapshot() const noexcept override {return true;}
@@ -195,14 +197,20 @@ public:
                         // untrusted VST3, graph, or hardware validation errors.
                         if(!heldBuiltIns||!builtIn)
                             return error.isNotEmpty()?error:juce::String("Saved FX prepared owner unavailable");
-                        const bool wet=armix::mixer::isWetReturnCatalog(insert.catalogId.toStdString());
+                        // Never leak unprocessed SEND into a parallel return.
+                        // Keep a failed limiter protective rather than expose
+                        // full-level MAIN unexpectedly. Other serial FX must
+                        // not turn a valid source into permanent silence.
+                        const bool wet=armix::mixer::isWetReturnCatalog(insert.catalogId.toStdString())||
+                            ch.role==armix::mixer::ChannelRole::fxReturn;
+                        const bool protective=insert.catalogId=="armix.builtin.limiter.v1";
                         auto& original=heldStates[insert.sha256.toStdString()];
                         if(!original)original=std::make_shared<const juce::MemoryBlock>(state.bytes);
-                        processor=std::make_unique<SavedBuiltInFxHold>(original,wet);
+                        processor=std::make_unique<SavedBuiltInFxHold>(original,wet,protective);
                         processor->prepareToPlay(sampleRate,frames);
                         heldSlot=true;faultDryEligible=false;
                         held.add(juce::String(ch.name)+" / "+juce::String(static_cast<int>(insert.slot+1))+
-                            " "+builtIn->name+": "+error);
+                            " "+builtIn->name+(wet||protective?" [silent hold]: ":" [dry fallback]: ")+error);
                     }
                     if(auto* native=dynamic_cast<armix::mixer::RealtimeNativeFxControl*>(processor.get());
                        native&&native->bypassToSilence()&&ch.role!=armix::mixer::ChannelRole::fxReturn)
