@@ -290,7 +290,11 @@ private:
         showLibrary.dispatch=[this](juce::var request){if(nativeActive()&&dispatchFile)dispatchFile(std::move(request));};
         native.onSnapshot=[this](const juce::var& s){showLibrary.observe(s);ioReadback.accept(s);audioPanel.observeDeviceSnapshot(s);};
         const auto tabs=workflowTabs();
-        for(std::size_t i=0;i<tabs.size();++i)tabs[i]->onClick=[this,i]{selectWorkflow(i);};
+        for(std::size_t i=0;i<tabs.size();++i)tabs[i]->onClick=[this,i]{
+            if(i==5&&nativeActive()){openAudioIo();return;}
+            selectWorkflow(i);
+            if(i==1)dispatchAudioIo("nativeAuxPlayer");
+        };
         audioPanel.onInventory=[this]{dispatchAudioIo("nativeAudioIoInventory");};
         audioPanel.onReport=[this]{dispatchAudioIo("copyDiagnosticReport");};
         audioPanel.onPerformance=[this]{dispatchAudioIo("nativeAuxPerformance");};

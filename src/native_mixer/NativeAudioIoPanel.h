@@ -210,7 +210,7 @@ public:
     }
     bool namedReceipt(const char* event,const juce::var& v){return named.receive(event,v);}
     void open(){setVisible(true);toFront(false);refreshMatrices();if(page==Page::outputs)secondary.read();if(!busy()){if(page==Page::presets)named.read();else if((hasApplyFooter()||page==Page::diagnostics)&&onInventory)onInventory();}}
-    void openOutputs(){setPage(Page::outputs);open();}
+    void openOutputs(){setPage(Page::outputs,false);open();}
     void secondaryInventory(const juce::var& v){secondary.inventory(v);}
     void secondaryAck(const juce::var& v){secondary.ack(v);}
     void hide(){toneConfirmEpoch.clear();testMain.setButtonText(toneActive?"Stop MAIN test tone":"Test MAIN output");setVisible(false);}
@@ -460,7 +460,7 @@ private:
         });
     }
     static constexpr int rows[]={18,61,104,323,366};
-    void setPage(Page next){
+    void setPage(Page next,bool requestReadback=true){
         if(page==next)return;
         page=next;toneConfirmEpoch.clear();testMain.setButtonText(toneActive?"Stop MAIN test tone":"Test MAIN output");testMain.setEnabled(toneCapable);
         deviceTab.selected=page==Page::device;pinsTab.selected=page==Page::pins;inputsTab.selected=page==Page::inputs;
@@ -477,8 +477,9 @@ private:
         apply.setButtonText(page==Page::pins?"Apply pins":"Apply device");sync();
         openPerformance.setVisible(page==Page::performance);controls.setViewPosition(0,0);
         resized();body.repaint();for(auto* t:{&deviceTab,&pinsTab,&inputsTab,&outputsTab,&performanceTab,&presetTab,&diagnosticsTab})t->repaint();repaint();
+        if(!requestReadback||!isVisible())return;
         if(page==Page::presets)named.read();
-        else if(page==Page::outputs&&isVisible())secondary.read();
+        else if(page==Page::outputs)secondary.read();
         else if((hasApplyFooter()||page==Page::diagnostics)&&!busy()&&onInventory)onInventory();
     }
     void layoutBody(int w){

@@ -126,8 +126,10 @@ static void probeNativeSoundPad(const juce::var& snapshot,const char* evidencePa
             for(auto* child:main->getChildren())if(auto* panel=dynamic_cast<NativeFaderPanel*>(child))mainFader=panel;
             check(padFader&&mainFader&&padFader->getY()==mainFader->getY()&&
                   padFader->getHeight()==mainFader->getHeight(),"SoundPad shares the ordinary level deck row, even after folding/resizing");
-            const std::array<const char*,5> pagerNames{"Previous SoundPad page","Next SoundPad page",
-                "Stop all SoundPad samples","Detach SoundPad","Close SoundPad"};
+            const std::array<const char*,4> pagerNames{"Previous SoundPad page","Next SoundPad page",
+                "Stop all SoundPad samples","Detach SoundPad"};
+            for(auto* c:dock.getChildren())if(c->getTitle()=="Close SoundPad")
+                check(!c->isVisible()&&c->getBounds().isEmpty(),"Docked channel never exposes a Close hit target");
             juce::Rectangle<int> prior;
             for(auto name:pagerNames){
                 auto items=dock.getChildren();
@@ -136,10 +138,7 @@ static void probeNativeSoundPad(const juce::var& snapshot,const char* evidencePa
                 const auto b=(*item)->getBounds();
                 check(b.getX()>=prior.getRight()&&dock.getLocalBounds().contains(b),
                       "SoundPad pager hit targets never overlap at real responsive widths");
-                if(juce::String(name)=="Close SoundPad")
-                    check(b.getWidth()==24&&b.getHeight()==24&&
-                         b.getY()-dock.getChildComponent(9)->getBottom()==2,
-                         "SoundPad grid fills to its 24 px shared Close and pager");
+                check((*item)->isVisible(),"Docked pager action remains visible");
                 prior=b;
             }
         }
@@ -1439,6 +1438,8 @@ int runBankProbe(int argc,char** argv){
             for(auto* child:navBank.getChildren())if(auto* wire=dynamic_cast<NativeWireLayer*>(child))
                 if(wire->onSelect)wire->onSelect(9223372036854775808ull);
             check(hasSof,"existing accepted edge is selected before navigation");
+            for(auto* child:navBank.getChildren())if(auto* wire=dynamic_cast<NativeWireLayer*>(child))
+                check(wire->selectedWire()==9223372036854775808ull,"Selected parallel cable retains exact visual EdgeId");
             HardwareArtwork artwork;NativeRoutingNavigator routes(artwork);
             routes.setVisible(true);routes.accept(model);
             routes.onJump=[&](const auto& scope,auto id){return navBank.jumpNavigator(scope,id);};

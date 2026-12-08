@@ -45,12 +45,26 @@ public:
     std::function<void()> beforeHide,onHidden;
     Panel panel;
     bool present(){
-        if(!armix::ui::attachOwnedFloatingWindow(*this,mixer))return false;
-        armix::ui::placeFloatingEditor(*this,mixer,!presented);
-        presented=true;setVisible(true);
-        if(isMinimised())setMinimised(false);
-        toFront(true);
-        if(armix::ui::verifyOwnedFloatingPresentation(*this,mixer))return true;
+        const auto showOwned=[this]{
+            if(!armix::ui::attachOwnedFloatingWindow(*this,mixer))return false;
+            armix::ui::placeFloatingEditor(*this,mixer,!presented);
+            setVisible(true);
+            if(isMinimised())setMinimised(false);
+            toFront(true);
+            if(!armix::ui::verifyOwnedFloatingPresentation(*this,mixer))return false;
+            presented=true;return true;
+        };
+        if(showOwned())return true;
+        if constexpr(prismWindow){
+            // Some compositors cannot present the per-pixel peer as an
+            // owned popup. Retry once using the same glass artwork, same
+            // panel and an opaque peer; never lose the Player to alpha.
+            if(usePrismAlpha){
+                setVisible(false);removeFromDesktop();usePrismAlpha=false;
+                setBackgroundColour(juce::Colour(0xff303539));addToDesktop();
+                if(showOwned())return true;
+            }
+        }
         hide();return false;
     }
     bool ready()const noexcept{return isVisible();}

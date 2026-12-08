@@ -79,6 +79,8 @@ public:
         wires=std::move(next);repaint();return true;
     }
     std::function<void(std::uint64_t)> onSelect,onMenu;
+    void setSelectedEdge(std::uint64_t id){if(selectedEdge!=id){selectedEdge=id;repaint();}}
+    std::uint64_t selectedWire()const noexcept{return selectedEdge;}
     bool draftVisible()const noexcept{return draftActive;}
     // Temporary pointer preview only; it does NOT participate in accepted
     // edge hit testing, visibility count, graph mutation or accepted motion.
@@ -135,6 +137,9 @@ public:
             else if(e.mods.isLeftButtonDown()&&onSelect)onSelect(edge);
         }
     }
+    void mouseDoubleClick(const juce::MouseEvent& e)override{
+        if(e.mods.isLeftButtonDown())if(auto edge=edgeAt(e.position);edge&&onMenu)onMenu(edge);
+    }
     std::size_t visibleCount() const noexcept {return wires.size();}
     bool animationActive() const noexcept {return mode!=Mode::none;}
     void setReducedMotion(bool reduced) {
@@ -168,8 +173,14 @@ public:
         const auto clip=g.getClipBounds();
         for(const auto& c:wires){
             if(mode==Mode::impact&&c.visual.edge==active.edge)continue;
-            if(clip.intersects(c.path.getBounds().expanded(8).getSmallestIntegerContainer()))
-                strokeWire(g,c.path,c.visual.colour,c.visual.source==selection);
+            if(clip.intersects(c.path.getBounds().expanded(8).getSmallestIntegerContainer())){
+                const bool picked=c.visual.edge==selectedEdge;
+                if(picked){
+                    g.setColour(c.visual.colour.withAlpha(.28f));
+                    g.strokePath(c.path,juce::PathStrokeType(7.f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
+                }
+                strokeWire(g,c.path,picked?c.visual.colour.interpolatedWith(juce::Colours::white,.32f):c.visual.colour,c.visual.source==selection);
+            }
         }
         if(draftActive){
             const auto end=draftGeometry.in;
@@ -206,7 +217,7 @@ private:
     enum class Mode {none,impact,retract};
     struct Cached {WireVisual visual;juce::Path path;};
     std::vector<Cached> wires;
-    std::uint64_t selection=0;
+    std::uint64_t selection=0,selectedEdge=0;
     bool open=false,reducedMotion=false;
     Mode mode=Mode::none;
     WireVisual active;

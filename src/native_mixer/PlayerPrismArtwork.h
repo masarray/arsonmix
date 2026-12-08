@@ -16,11 +16,13 @@ inline void surface(juce::Graphics& g,juce::Rectangle<float> b,bool translucent=
     constexpr float dx=.858479f,dy=.512850f;
     const float half=.5f*(dx*b.getWidth()+dy*b.getHeight());
     const auto center=b.getCentre(),axis=juce::Point<float>{dx*half,dy*half};
-    const auto first=ink(0x94555b60),last=ink(0x961a1f23);
+    // Dense smoked crystal: retain optical depth without showing mixer text
+    // through the Player face. The original SVG bezel remains independent.
+    const auto first=ink(0xed555b60),last=ink(0xf21a1f23);
     juce::ColourGradient face(first,center-axis,last,center+axis,false);
     face.addColour(.099291,first);
-    face.addColour(.304960,ink(0x80353b40));
-    face.addColour(.541840,ink(0x85242a2e));
+    face.addColour(.304960,ink(0xe8353b40));
+    face.addColour(.541840,ink(0xec242a2e));
     face.addColour(.808510,last);
     g.setGradientFill(face);
     if(translucent)g.fillRoundedRectangle(b,22.f);

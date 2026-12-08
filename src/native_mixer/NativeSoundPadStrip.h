@@ -198,8 +198,9 @@ public:
     }
 private:
     void layoutPager(int top){
-        const int extra=std::max(0,getWidth()-108);
-        const int gap=extra/5;
+        close.setVisible(!inBank);
+        const int extra=std::max(0,getWidth()-(inBank?84:108));
+        const int gap=extra/(inBank?4:5);
         const int x=4,y=top+4;
         prev.setBounds(x,y,15,15);
         const int textX=prev.getRight()+gap;
@@ -207,7 +208,7 @@ private:
         next.setBounds(pageText.getRight()+gap,y,15,15);
         stop.setBounds(next.getRight()+gap,y,15,15);
         move.setBounds(stop.getRight()+gap,y,15,15);
-        close.setBounds(getWidth()-24,top,24,24);
+        close.setBounds(inBank?juce::Rectangle<int>{}:juce::Rectangle<int>{getWidth()-24,top,24,24});
     }
     juce::Rectangle<int> pageLabelBounds()const{return pageText;}
     juce::Rectangle<int> pageText;

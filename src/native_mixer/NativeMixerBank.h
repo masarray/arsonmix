@@ -882,11 +882,7 @@ public:
         midiRibbon.setTitle("Open MIDI Manager");
         midiRibbon.onClick=[this]{if(onMidiTool)onMidiTool();};
         padRibbon.onClick=[this]{if(onSoundPadTool)onSoundPadTool();};
-        layer.onSelect=[this](std::uint64_t id){
-            for(const auto& e:projection.edges)if(e.id==id&&!e.primary){
-                queue.dropUnfinished();selection=e.from;selectedEdge=id;sof=0;layoutDirty=true;rebind();return;
-            }
-        };
+        layer.onSelect=[this](std::uint64_t id){selectAcceptedWire(id);};
         layer.onMenu=[this](auto edge){showEdgeMenu(edge);};
         addAndMakeVisible(layer);layer.setAlwaysOnTop(true);
         addChildComponent(wireBusChoice);
@@ -921,7 +917,7 @@ public:
         if(projection.epoch!=p->epoch||projection.workspace!=p->workspace||projection.logicalToken!=p->logicalToken)groupMembers.clear();
         else std::erase_if(groupMembers,[&](auto id){return !MixerIntentGate::canGroupMember(*p,id);});
         const auto pending=gate.pending;
-        const auto removed=pending&&pending->op=="WIRE_REMOVE"?layer.visualFor(pending->edge):std::nullopt;
+        const auto removed=pending&&(pending->op=="WIRE_REMOVE"||pending->op=="WIRE_CLEAR_PRIMARY")?layer.visualFor(pending->edge):std::nullopt;
         if(projection.epoch!=p->epoch||projection.workspace!=p->workspace||(selection&&!p->find(selection))){visualSelection=0;selection=0;page=0;sof=0;selectedEdge=0;layoutDirty=true;queue.clear();}
         gate.observe(*p,now());rackGate.observe(*p,now());fileGate.observe(*p);editor.observe(*p,now());globalFxIntent.observe(*p,now());
         const bool completed=pending&&!gate.pending&&gate.status=="Accepted";
@@ -929,7 +925,7 @@ public:
         if(busProposal&&!wireMatches(busProposal->context))dismissWireBusChoice();
         if(completed&&!pending->groupMembers.empty()&&pending->groupMembers==groupMembers)groupMembers.clear();
         if(activeFx&&!fxSourceFresh())cancelFxDrag();
-        if(selectedEdge&&!std::any_of(projection.edges.begin(),projection.edges.end(),[&](const auto& e){return e.id==selectedEdge&&!e.primary;})){selectedEdge=0;sof=0;}
+        if(selectedEdge&&!std::any_of(projection.edges.begin(),projection.edges.end(),[&](const auto& e){return e.id==selectedEdge&&e.enabled&&e.to!=projection.main;})){selectedEdge=0;sof=0;layoutDirty=true;}
         rebind();
         if(completed&&pending->op=="WIRE_CONNECT"){
             auto to=decimalId(pending->value);
@@ -1338,7 +1334,7 @@ public:
         }else managerTarget.reset();
     }
     void showWireRibbon(bool enable){auto s=fold;s.wire=enable;setFold(s);}
-    void toggleSendsOnFaders(){if(selectedEdge){sof=sof?0:selectedEdge;rebind();repaint(0,0,getWidth(),commandHeight);}}
+    void toggleSendsOnFaders(){if(selectedParallelSend()){sof=sof?0:selectedEdge;rebind();repaint(0,0,getWidth(),commandHeight);}}
     void setHostStatus(juce::String status){
         if(status!=hostStatus){hostStatus=std::move(status);repaintStatus();}
     }
@@ -2095,7 +2091,7 @@ private:
         auto choices=!ext&&(stripAnchor||includeInternal)&&pin<0?mixerInputChoices(projection,physicalSnapshot,id):physicalChoices(projection,physicalSnapshot,id,ext);
         if(pin>=0)choices.erase(std::remove_if(choices.begin(),choices.end(),[pin](const auto& c){return c.mode!="NONE"&&c.left!=pin&&c.right!=pin;}),choices.end());
         if(choices.empty())return;
-        auto menu=makeMixerSvgMenu();
+        auto menu=makeRoutingSvgMenu();
         menu.addSectionHeader(juce::String::fromUTF8(ext?"EXT · Physical output":"IN · Physical input"));
         // Presets are aliases for the exact same admitted physical choices.
         // Pin matrix clicks deliberately remain pin-specific.
@@ -2103,7 +2099,7 @@ private:
             namedRecallChoices(projection,physicalSnapshot,id,ext,readNamedPresets(physicalSnapshot)):std::vector<NamedRecallChoice>{};
         menu.addItem(1,choices.front().label,true,physicalChoiceMatches(physicalSnapshot,id,ext,choices.front()));
         if(!named.empty()){
-            juce::PopupMenu presets;
+            auto presets=makeRoutingSvgMenu();
             for(std::size_t i=0;i<named.size();++i){
                 const auto& n=named[i];
                 presets.addItem(int(choices.size()+i+1),n.name+juce::String::fromUTF8(" · ")+n.physical.label+(ext?" (confirm)":""),
@@ -2111,7 +2107,7 @@ private:
             }
             menu.addSubMenu("Named presets",presets);menu.addSeparator();
         }
-        juce::PopupMenu internal,mono,stereo;
+        auto internal=makeRoutingSvgMenu(),mono=makeRoutingSvgMenu(),stereo=makeRoutingSvgMenu();
         for(std::size_t i=1;i<choices.size();++i){
             const auto& c=choices[i];
             const auto label=ext?"Assign "+c.label+" (confirm)":c.label;
@@ -2161,7 +2157,7 @@ private:
             return;
         }
         if(!wireReady()||!projection.allows(*source,"APPLY_WIRE_TRANSACTION"))return;
-        auto menu=makeMixerSvgMenu();std::vector<std::uint64_t> targets;
+        auto menu=makeRoutingSvgMenu();std::vector<std::uint64_t> targets;
         std::uint64_t primary=0;
         for(const auto& e:projection.edges)if(e.from==id&&e.to==source->out&&e.primary&&e.enabled){if(primary){primary=0;break;}primary=e.id;}
         menu.addItem(1,"None (source only)",primary!=0,source->out==0);
@@ -2200,20 +2196,39 @@ private:
             else safe->send(id,"WIRE_CONNECT",decimalText(target),0);
         });
     }
+    bool selectedParallelSend()const{
+        return selectedEdge&&std::any_of(projection.edges.begin(),projection.edges.end(),[this](const auto& e){
+            return e.id==selectedEdge&&e.enabled&&!e.primary&&e.to!=projection.main;
+        });
+    }
+    bool selectAcceptedWire(std::uint64_t id){
+        for(const auto& e:projection.edges)if(e.id==id&&e.enabled&&e.to!=projection.main){
+            if(selectedEdge!=id||selection!=e.from||visualSelection!=e.from){
+                queue.dropUnfinished();selection=visualSelection=e.from;selectedEdge=id;sof=0;layoutDirty=true;rebind();
+            }
+            return true;
+        }
+        return false;
+    }
     void showEdgeMenu(std::uint64_t id){
-        auto it=std::find_if(projection.edges.begin(),projection.edges.end(),[&](const auto& e){return e.id==id&&!e.primary&&e.enabled;});
-        if(it==projection.edges.end()||!wireReady())return;
-        auto edge=*it;auto* owner=projection.find(edge.from);if(!owner)return;
-        queue.dropUnfinished();selection=edge.from;selectedEdge=id;sof=0;layoutDirty=true;rebind();
-        auto menu=makeMixerSvgMenu();const bool topology=projection.allows(*owner,"APPLY_WIRE_TRANSACTION");
-        menu.addItem(1,"Remove WIRE",topology);menu.addItem(2,edge.tap=="PRE_FADER"?"Set POST":"Set PRE",projection.allows(*owner,MixerIntentGate::projectedOp(projection,"WIRE_TAP")));
-        menu.addItem(3,edge.sendEnabled?"Send OFF":"Send ON",projection.allows(*owner,"SET_SEND_ENABLED"));
+        auto it=std::find_if(projection.edges.begin(),projection.edges.end(),[&](const auto& e){return e.id==id&&e.enabled&&e.to!=projection.main;});
+        if(it==projection.edges.end())return;
+        const auto edge=*it;const auto* owner=projection.find(edge.from);if(!owner)return;
+        selectAcceptedWire(id);
+        const bool canRemove=wireReady()&&projection.allows(*owner,MixerIntentGate::projectedOp(projection,edge.primary?"WIRE_CLEAR_PRIMARY":"WIRE_REMOVE"));
+        auto menu=makeRoutingSvgMenu();
+        menu.addItem(1,"Remove WIRE",canRemove);
+        if(!edge.primary){
+            menu.addItem(2,edge.tap=="PRE_FADER"?"Set POST":"Set PRE",wireReady()&&projection.allows(*owner,MixerIntentGate::projectedOp(projection,"WIRE_TAP")));
+            menu.addItem(3,edge.sendEnabled?"Send OFF":"Send ON",wireReady()&&projection.allows(*owner,"SET_SEND_ENABLED"));
+        }
         auto context=menuContext();juce::Component::SafePointer<NativeMixerBank> safe(this);
-        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this),[safe,context,edge](int n){
+        const auto at=juce::Desktop::getMousePosition();
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this).withTargetScreenArea({at.x,at.y,1,1}),[safe,context,edge](int n){
             if(!safe||!safe->wireMatches(context))return;
-            if(n==1)safe->send(edge.from,"WIRE_REMOVE",{},edge.id);
-            else if(n==2)safe->send(edge.from,"WIRE_TAP",edge.tap=="PRE_FADER"?"POST_FADER":"PRE_FADER",edge.id);
-            else if(n==3)safe->send(edge.from,"SET_SEND_ENABLED",!edge.sendEnabled,edge.id);
+            if(n==1)safe->send(edge.from,edge.primary?"WIRE_CLEAR_PRIMARY":"WIRE_REMOVE",{},edge.id);
+            else if(!edge.primary&&n==2)safe->send(edge.from,"WIRE_TAP",edge.tap=="PRE_FADER"?"POST_FADER":"PRE_FADER",edge.id);
+            else if(!edge.primary&&n==3)safe->send(edge.from,"SET_SEND_ENABLED",!edge.sendEnabled,edge.id);
         });
     }
     void select(std::uint64_t id){if(selection!=id){cancelWireDraft();dismissWireBusChoice();queue.dropUnfinished();selection=id;sof=0;selectedEdge=0;layoutDirty=true;rebind();}}
@@ -2337,7 +2352,7 @@ private:
         const auto t=now();
         const bool trackAvailable=stripCreationReady(MixerStripKind::audio,t);
         addAudio.setEnabled(trackAvailable);syncGlobalFx();syncGroupSelection();
-        if(onRoutingState)onRoutingState(trackAvailable,stripCreationReady(MixerStripKind::aux,t),selectedEdge!=0);
+        if(onRoutingState)onRoutingState(trackAvailable,stripCreationReady(MixerStripKind::aux,t),selectedParallelSend());
         applyLayout(motion.at(now()));
         const auto statusKey=juce::String(projection.admitted?"admitted":projection.logicalOnly?"offline":"unadmitted")+"|"+gate.status+"|"+rackGate.status+"|"+editor.status+"|"+fileGate.status+"|"+physical.status;
         if(paintedStatus!=statusKey){paintedStatus=statusKey;repaint(0,0,getWidth(),commandHeight);repaintStatus();}
@@ -2399,6 +2414,7 @@ private:
             }
         }
         layer.setProjection(paths,inspected,fold.wire);
+        layer.setSelectedEdge(selectedEdge);
     }
     void timerCallback()override{
         const auto t=now();applyLayout(motion.at(t));

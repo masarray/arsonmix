@@ -9,18 +9,18 @@ namespace armix::native_mixer {
 class NativeSvgMenuLook : public juce::LookAndFeel_V4 {
 public:
     static constexpr juce::uint32 body=0xff161b1f,row=0xff1a2024,lit=0xff294757;
-    NativeSvgMenuLook(){
+    explicit NativeSvgMenuLook(bool routing=false):routingMetal(routing){
         setColour(juce::PopupMenu::backgroundColourId,juce::Colour(body));
         setColour(juce::PopupMenu::textColourId,juce::Colour(0xffd1e3ed));
         setColour(juce::PopupMenu::headerTextColourId,juce::Colour(0xffd1e8f2));
         setColour(juce::PopupMenu::highlightedBackgroundColourId,juce::Colour(lit));
         setColour(juce::PopupMenu::highlightedTextColourId,juce::Colour(0xffe7f6fa));
     }
-    int getPopupMenuBorderSize() override{return 5;}
+    int getPopupMenuBorderSize() override{return routingMetal?7:5;}
     juce::Font getPopupMenuFont() override{return juce::Font(juce::FontOptions(11.f));}
     void getIdealPopupMenuItemSize(const juce::String& text,bool separator,int standard,int& w,int& h) override{
-        h=separator?7:juce::jmax(27,standard);
-        w=separator?0:juce::jmax(138,juce::roundToInt(juce::TextLayout::getStringWidth(getPopupMenuFont(),text))+66);
+        h=separator?7:juce::jmax(routingMetal?29:27,standard);
+        w=separator?0:juce::jmax(routingMetal?220:138,juce::roundToInt(juce::TextLayout::getStringWidth(getPopupMenuFont(),text))+(routingMetal?38:66));
     }
     void drawPopupMenuBackground(juce::Graphics& g,int w,int h) override{
         const juce::Rectangle<float> shell(.5f,.5f,float(w)-1.f,float(h)-1.f);
@@ -28,9 +28,14 @@ public:
         {
             juce::Graphics::ScopedSaveState clip(g);
             juce::Path edge;edge.addRoundedRectangle(shell,4.f);g.reduceClipRegion(edge);
-            HardwareArtwork::drawPopupChassis(g,{0,0,w,h});
+            if(routingMetal){
+                juce::ColourGradient metal(juce::Colour(0xff45494d),0,0,juce::Colour(0xff292e32),0,float(h),false);
+                g.setGradientFill(metal);g.fillRect(0,0,w,h);
+                const auto& grain=HardwareArtwork::sharedConsoleGrain();
+                if(grain.isValid()){g.setTiledImageFill(grain,0,0,.42f);g.fillRect(0,0,w,h);}
+            }else HardwareArtwork::drawPopupChassis(g,{0,0,w,h});
         }
-        g.setColour(juce::Colour(0xff3b4f5c));g.drawRoundedRectangle(shell,4.f,1.f);
+        g.setColour(juce::Colour(routingMetal?0xff797f83:0xff3b4f5c));g.drawRoundedRectangle(shell,routingMetal?5.f:4.f,1.f);
     }
     void drawPopupMenuSectionHeader(juce::Graphics& g,const juce::Rectangle<int>& a,const juce::String& section) override{
         g.setColour(juce::Colour(0xffd1e8f2));g.setFont(getPopupMenuFont());
@@ -44,8 +49,11 @@ public:
             g.drawHorizontalLine(a.getCentreY(),float(a.getX()+4),float(a.getRight()-4));
             return;
         }
-        g.setColour(juce::Colour(active&&(hover||ticked)?lit:row));
-        g.fillRoundedRectangle(a.toFloat().reduced(0,1),2.f);
+        g.setColour(juce::Colour(routingMetal?(active&&hover?0xff384b51:0xff253035):(active&&(hover||ticked)?lit:row)));
+        g.fillRoundedRectangle(a.toFloat().reduced(0,.5f),routingMetal?3.f:2.f);
+        if(routingMetal&&active&&ticked){
+            g.setColour(juce::Colour(0xff8ec5d0));g.fillRoundedRectangle(a.toFloat().withWidth(2.f).reduced(0,5.f),1.f);
+        }
         auto label=a.reduced(8,0);
         const auto ink=(custom?*custom:juce::Colour(0xffd1e3ed)).withMultipliedAlpha(active?1.f:.52f);
         if(icon){
@@ -72,6 +80,7 @@ public:
         chevron(g,{float(w)*.5f,float(h)*.5f},juce::Colour(0xffa9c6d1),up?juce::MathConstants<float>::pi:0.f);
     }
 private:
+    bool routingMetal=false;
     static void stroke(juce::Graphics& g,const juce::Path& p,juce::AffineTransform t,juce::Colour ink){
         g.setColour(ink);g.strokePath(p,juce::PathStrokeType(1.1f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded),t);
     }
@@ -84,6 +93,10 @@ private:
 inline juce::PopupMenu makeMixerSvgMenu(){
     // The menu may outlive its view during asynchronous dismissal.
     static NativeSvgMenuLook look;
+    juce::PopupMenu menu;menu.setLookAndFeel(&look);return menu;
+}
+inline juce::PopupMenu makeRoutingSvgMenu(){
+    static NativeSvgMenuLook look(true);
     juce::PopupMenu menu;menu.setLookAndFeel(&look);return menu;
 }
 }
