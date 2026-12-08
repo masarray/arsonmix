@@ -783,6 +783,21 @@ private:
         return {getWidth()/2-29,centre-29,58,58};
     }
     juce::Rectangle<int> gainLcd()const{auto b=gainBounds();return {getWidth()/2-42,b.getBottom()+6,84,24};}
+    static constexpr int gainShadowInset=19;
+    static const juce::Image& gainDialAmbientShadow(){
+        // Approved WebView GAIN dial uses two 0/10/15 shadows. Make one
+        // small shared raster, not a blur pass per strip or drag repaint.
+        static const auto shadow=[]{
+            juce::Image mask(juce::Image::ARGB,96,105,true);
+            juce::Graphics g(mask);
+            juce::Path dial;
+            dial.addEllipse(float(gainShadowInset),float(gainShadowInset),58.f,58.f);
+            juce::DropShadow(juce::Colour(0xbb000000),15,{0,10}).drawForPath(g,dial);
+            juce::DropShadow(juce::Colour(0x88000000),15,{0,10}).drawForPath(g,dial);
+            return mask;
+        }();
+        return shadow;
+    }
     void paintGainDial(juce::Graphics& g) const {
         const auto accepted = channel.inputGain ? channel.inputGain : channel.wireGain;
         const auto dial = gainBounds().toFloat();
@@ -796,8 +811,7 @@ private:
             const auto radians = juce::degreesToRadians(degrees);
             return centre.translated(std::sin(radians) * radius, -std::cos(radians) * radius);
         };
-        g.setColour(juce::Colour(0x66000000));
-        g.fillEllipse(dial.reduced(3.0f).translated(0.0f, 4.0f));
+        g.drawImageAt(gainDialAmbientShadow(),int(dial.getX())-gainShadowInset,int(dial.getY())-gainShadowInset);
         for (int tick = 0; tick < 30; ++tick) {
             const float angle = -132.0f + float(tick) * 9.0f;
             g.setColour(accepted && angle <= rotation ? juce::Colour(0xff81b8c6) : juce::Colour(0xff2b4148));
@@ -857,6 +871,13 @@ public:
         setToggleState(expanded, juce::dontSendNotification);
     }
 
+    void setGainMode(bool gain) {
+        if(row!=Row::effects||gainMode==gain)return;
+        gainMode=gain;
+        setTitle(gain?"Input gain section":"FX Rack section");
+        repaint();
+    }
+
 private:
     void paintButton(juce::Graphics& g, bool hovered, bool pressed) override {
         const auto bounds = getLocalBounds();
@@ -873,8 +894,22 @@ private:
         if(hovered||pressed){
             g.setColour(juce::Colour(pressed?0x22000000:0x0dffffff));g.fillRoundedRectangle(face,2.5f);
         }
-        const auto centre=bounds.toFloat().getCentre();
-        art.drawSectionGlyph(g,row==Row::wire?2:row==Row::effects?1:0,centre.translated(-1.f,0.f));
+        const auto centre=bounds.toFloat().getCentre().translated(-1.f,0.f);
+        if(gainMode){
+            // Approved WebView mixer-section-controls.css: a bottom-to-top
+            // GAIN caption replaces the FX glyph, not the fold button.
+            juce::Graphics::ScopedSaveState labelState(g);
+            g.addTransform(juce::AffineTransform::rotation(-juce::MathConstants<float>::halfPi,centre.x,centre.y));
+            static const auto font=[]{
+                auto f=armix::ui::EmbeddedInterLookAndFeel::font(13.f,true);
+                f.setExtraKerningFactor(.16f);
+                return f;
+            }();
+            g.setFont(font);
+            g.setColour(juce::Colour(0xffafd6df));
+            const auto label=juce::Rectangle<float>(float(bounds.getHeight()-2),15.f).withCentre(centre);
+            g.drawFittedText("GAIN",label.getSmallestIntegerContainer(),juce::Justification::centred,1,.55f);
+        }else art.drawSectionGlyph(g,row==Row::wire?2:row==Row::effects?1:0,centre);
         const float x=22.f,y=7.f;
         const float dir=getToggleState()?1.f:-1.f;
         juce::Path chevron;
@@ -890,6 +925,7 @@ private:
 
     const HardwareArtwork& art;
     const Row row;
+    bool gainMode=false;
 };
 
 class NativeMixerBank final:public juce::Component,private juce::Timer {
@@ -1640,6 +1676,7 @@ private:
         return {&prev,&bankSelect,&next,&gain,&fx,&globalPower,&sofRibbon,&filter,&addAudio,&pluginRibbon,&midiRibbon,&padRibbon,&browserRibbon};
     }
     void updateProcessingViewFace(){
+        railEffects.setGainMode(fold.view==ProcessingView::gain);
         panelTab(fx,fold.view==ProcessingView::effects);
         panelTab(gain,fold.view==ProcessingView::gain);
     }

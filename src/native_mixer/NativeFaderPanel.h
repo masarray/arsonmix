@@ -283,7 +283,7 @@ private:
         if(w<100||h<130||w>512||h>2048)return;
         deck=juce::Image(juce::Image::RGB,w,h,true);
         juce::Graphics g(deck);
-        art.drawFaderMetal(g,getLocalBounds());
+        art.drawFaderDeck(g,getLocalBounds());
         const auto b=travel();
         auto pocket=b.expanded(0,27);
         art.drawFaderPocket(g,pocket);

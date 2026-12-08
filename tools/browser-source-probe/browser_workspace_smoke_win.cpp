@@ -78,12 +78,17 @@ int wmain(int argc,wchar_t** argv){
         if(active&&!micOnly)browserHeard=true;
         if(!active&&!micOnly)graphOk=false;
     };
+    Mail* diagnosticMail=&m;
+    const char* faultStage="startup";
+    DWORD terminationError=0,brokerWait=WAIT_TIMEOUT;
+    bool treeEmpty=false;
     auto finish=[&](int code){
+        auto& reportMail=*diagnosticMail;
         DWORD before=0;GetExitCodeProcess(pi.hProcess,&before);
-        const auto ready=Mail::load(m.ready),serial=Mail::load(m.frameSerial),stage=Mail::load(m.startupStage);
+        const auto ready=Mail::load(reportMail.ready),serial=Mail::load(reportMail.frameSerial),stage=Mail::load(reportMail.startupStage);
         int width=0,height=0;
-        if(m.tryFrame()){width=m.frameWidth;height=m.frameHeight;m.releaseFrame();}
-        Mail::store(m.closing,1);
+        if(reportMail.tryFrame()){width=reportMail.frameWidth;height=reportMail.frameHeight;reportMail.releaseFrame();}
+        Mail::store(reportMail.closing,1);
         if(WaitForSingleObject(pi.hProcess,10000)!=WAIT_OBJECT_0){job.terminate();if(!code)code=90;}
         DWORD exit=0;GetExitCodeProcess(pi.hProcess,&exit);CloseHandle(pi.hThread);CloseHandle(pi.hProcess);
         ingress.detach();job.close();
@@ -93,7 +98,9 @@ int wmain(int argc,wchar_t** argv){
             std::ofstream report("browser-workspace-failure.json");
             report<<"{\"smokeExit\":"<<result<<",\"brokerExitBeforeClose\":"<<before
                 <<",\"brokerExitAfterClose\":"<<exit<<",\"startupStage\":"<<stage<<",\"ready\":"<<ready
-                <<",\"frameSerial\":"<<serial<<",\"width\":"<<width<<",\"height\":"<<height<<"}\n";
+                <<",\"frameSerial\":"<<serial<<",\"width\":"<<width<<",\"height\":"<<height
+                <<",\"faultStage\":\""<<faultStage<<"\",\"terminationError\":"<<terminationError
+                <<",\"brokerWait\":"<<brokerWait<<",\"treeEmpty\":"<<(treeEmpty?"true":"false")<<"}\n";
         }
         return result;
     };
@@ -120,21 +127,38 @@ int wmain(int argc,wchar_t** argv){
     if(!wait([&]{return color(800,500,0x008040);}))return finish(8);
     Mail::store(m.visible,0);Sleep(150);const auto serial=Mail::load(m.frameSerial);Mail::store(m.visible,1);
     if(!wait([&]{return Mail::load(m.frameSerial)>serial&&color(800,500,0x008040);}))return finish(9);
-    // Real broker UI-thread stall, independent of network or page paint.
+    // Real broker UI-thread stall at actual monotonic watchdog expiry.
+    faultStage="heartbeat";
     if(!wait([&]{return Mail::load(m.heartbeat)>0;}))return finish(12);
     if(SuspendThread(pi.hThread)==DWORD(-1))return finish(12);
     const auto beat=static_cast<ULONGLONG>(Mail::load(m.heartbeat));
-    Sleep(250);
-    if(Mail::load(m.heartbeat)!=static_cast<LONG64>(beat)||
-       !browserHeartbeatExpired(beat+10000,beat)||browserHeartbeatExpired(beat+9999,beat)){
+    if(!wait([&]{return browserHeartbeatExpired(GetTickCount64(),beat);})||
+       Mail::load(m.heartbeat)!=static_cast<LONG64>(beat)||
+       browserHeartbeatExpired(beat+9999,beat)){
         ResumeThread(pi.hThread);return finish(12);
     }
-    // Force-kill the isolated tree while canonical graph continues rendering.
-    if(!job.terminate())return finish(13);
+    // Match host recovery: detach the source without waiting for the worker.
+    ingress.requestDetach();
+    render();if(!graphOk||!micOnly){ResumeThread(pi.hThread);return finish(14);}
+    faultStage="terminate";
+    if(!job.terminate()){
+        terminationError=GetLastError();
+        ResumeThread(pi.hThread);return finish(13);
+    }
+    // Job accounting and process signalling are independent observations.
+    // Wait for BOTH, with a bounded deadline and uninterrupted graph pulls.
+    faultStage="tree-and-broker-exit";
     const auto deadline=GetTickCount64()+5000;
-    while(GetTickCount64()<deadline&&!job.empty()){render();Sleep(10);}
-    if(!job.empty()||WaitForSingleObject(pi.hProcess,0)!=WAIT_OBJECT_0)return finish(13);
-    while(GetTickCount64()<deadline&&!ingress.tryReap()){render();Sleep(10);}
+    do{
+        render();treeEmpty=job.empty();
+        brokerWait=WaitForSingleObject(pi.hProcess,0);
+        if(treeEmpty&&brokerWait==WAIT_OBJECT_0)break;
+        Sleep(10);
+    }while(GetTickCount64()<deadline);
+    if(!treeEmpty||brokerWait!=WAIT_OBJECT_0)return finish(13);
+    faultStage="ingress-retire";
+    const auto reapDeadline=GetTickCount64()+5000;
+    while(GetTickCount64()<reapDeadline&&!ingress.tryReap()){render();Sleep(10);}
     if(!ingress.tryReap())return finish(14);
     render();if(!graphOk||!micOnly)return finish(14);
     CloseHandle(pi.hThread);CloseHandle(pi.hProcess);job.close();
@@ -142,7 +166,8 @@ int wmain(int argc,wchar_t** argv){
     const auto un2=un+L".restart",pn2=pn+L".restart";
     BrowserViewportMapping ui2;BrowserPcmMapping pcm2;
     if(!ui2.create(un2.c_str())||!pcm2.create(pn2.c_str()))return 15;
-    auto& m2=*ui2.get();m2.resize(640,480,1000);Mail::store(m2.visible,1);
+    auto& m2=*ui2.get();diagnosticMail=&m2;faultStage="restart";
+    m2.resize(640,480,1000);Mail::store(m2.visible,1);
     // CreateProcess may modify its input: construct a new command line.
     std::wstring cmd2=L"\""+exe.wstring()+L"\" --armix-ui-map="+un2+L" --armix-pcm-map="+pn2+
         L" --armix-parent-pid="+std::to_wstring(GetCurrentProcessId())+L" --armix-workspace-fixture"+
@@ -152,8 +177,17 @@ int wmain(int argc,wchar_t** argv){
     if(!wait([&]{return Mail::load(m2.ready)&&Mail::load(m2.frameSerial)>0&&Mail::load(m2.heartbeat)>0;})){
         Mail::store(m2.closing,1);return finish(15);
     }
+    faultStage="restart-pcm";
+    browserHeard=false;
+    e={};e.op=Mail::Op::focus;e.a=1;if(!m2.push(e))return finish(15);
+    e={};e.op=Mail::Op::mouseDown;e.a=320;e.b=240;e.d=1;e.modifiers=16;if(!m2.push(e))return finish(15);
+    e.op=Mail::Op::mouseUp;e.modifiers=0;if(!m2.push(e))return finish(15);
+    if(!wait([&]{return browserHeard&&ingress.transferredFrames()>0;}))return finish(15);
+    faultStage="restart-clean-exit";
     Mail::store(m2.closing,1);
-    if(WaitForSingleObject(pi.hProcess,10000)!=WAIT_OBJECT_0)return finish(16);
+    const auto closeDeadline=GetTickCount64()+10000;
+    while(GetTickCount64()<closeDeadline&&WaitForSingleObject(pi.hProcess,0)==WAIT_TIMEOUT){render();Sleep(10);}
+    if(WaitForSingleObject(pi.hProcess,0)!=WAIT_OBJECT_0)return finish(16);
     const auto code=finish(0);if(code||!graphOk)return code?code:16;
     std::ofstream("browser-workspace-receipt.json")<<"{\"pass\":true,\"actualCefFrame\":true,\"pointerInput\":true,\"pcmCaptured\":true,\"resize\":true,\"hideShowSameProcess\":true,\"cleanExit\":true,\"jobLimits\":true,\"heartbeatStall\":true,\"forcedTreeExit\":true,\"micContinued\":true,\"sameProfileRestart\":true}\n";
     std::cout<<"CEF_WORKSPACE_FRAME_INPUT_PCM_RESIZE_HIDE_SHOW_PASS\n";return 0;

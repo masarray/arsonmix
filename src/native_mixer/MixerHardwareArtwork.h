@@ -91,12 +91,43 @@ public:
         g.setGradientFill(tint);g.fillRect(bounds);
         g.setColour(juce::Colour(0x99060708));g.drawHorizontalLine(bounds.getY(),float(bounds.getX()),float(bounds.getRight()));
     }
+    // Assembled WebView --armix-fader-seat: the entire deck sits below
+    // the switch socket, independently of the smaller fader travel pocket.
+    // Painted into the cached deck; no blur or repaint work on meter ticks.
+    void drawFaderDeck(juce::Graphics& g,juce::Rectangle<int> b)const{
+        if(b.isEmpty())return;
+        drawFaderMetal(g,b);
+        g.setColour(juce::Colour(0xff101214));
+        g.fillRect(b.removeFromTop(1));
+        if(b.isEmpty())return;
+        g.setColour(juce::Colour(0x2472777b));
+        g.fillRect(b.removeFromBottom(1));
+        if(b.isEmpty())return;
+        g.drawVerticalLine(b.getRight()-1,float(b.getY()),float(b.getBottom()));
+        const auto ceiling=b.withHeight(std::min(8,b.getHeight())).toFloat();
+        juce::ColourGradient top(juce::Colour(0xd0060708),ceiling.getTopLeft(),
+                                  juce::Colour(0x00060708),ceiling.getBottomLeft(),false);
+        top.addColour(.25,juce::Colour(0x72060708));
+        top.addColour(.50,juce::Colour(0x2d060708));
+        top.addColour(.75,juce::Colour(0x0e060708));
+        g.setGradientFill(top);g.fillRect(ceiling);
+        const auto wall=b.withWidth(std::min(5,b.getWidth())).toFloat();
+        juce::ColourGradient side(juce::Colour(0xb2090b0c),wall.getTopLeft(),
+                                   juce::Colour(0x00090b0c),wall.getTopRight(),false);
+        side.addColour(.40,juce::Colour(0x50090b0c));
+        side.addColour(.70,juce::Colour(0x1e090b0c));
+        g.setGradientFill(side);g.fillRect(wall);
+    }
     // WebView --armix-panel and --armix-inset. The switch strip shares
     // the chassis grain, with a shallow seat instead of a solid white edge.
     void drawSwitchSocket(juce::Graphics& g,juce::Rectangle<int> b) const {
         if(b.isEmpty())return;
         paintRackMaterial(g,b,0xff292c2f,0xc7303336,0xd9272a2d);
         rackEdges(g,b,0xff17191b,0xd9050607,0x6662676b,0xff494e51);
+        if(b.getHeight()>2){
+            g.setColour(juce::Colour(0x6662676b));
+            g.drawHorizontalLine(b.getBottom()-2,float(b.getX()+1),float(b.getRight()-1));
+        }
     }
     // WebView --armix-wire-pocket / --armix-fader-seat measured from
     // the approved console: a machined recess below a mounted metal lip.

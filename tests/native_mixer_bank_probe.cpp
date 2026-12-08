@@ -949,6 +949,12 @@ int runBankProbe(int argc,char** argv){
             "Independent clocks do not imply measurable round trip");
         latency.getDynamicObject()->setProperty("driverReadbackStale",true);
         check(nativeDeviceLatencyLabel(latency,true).contains("Apply device first"),"stale driver hints not shown as active");
+        // Recovery may change the catalog/generation while the operator selects
+        // a different endpoint. Keep the choice, but no old device capabilities.
+        auto choices=inventory.clone();
+        auto* asIo=choices.getProperty("types",{}).getArray()->getFirst().getDynamicObject();
+        asIo->setProperty("inputs",juce::var(juce::Array<juce::var>{"A","B"}));
+        asIo->setProperty("outputs",juce::var(juce::Array<juce::var>{"A","B"}));
         panel.acceptInventory(inventory);
         check(panel.verifiedDeviceLabel()=="Last verified: ASIO / A","Audio I/O shows only accepted driver readback");
         const auto combo=[&](juce::StringRef id)->juce::ComboBox*{
@@ -958,6 +964,26 @@ int runBankProbe(int argc,char** argv){
                         if(field->getComponentID()==id)return dynamic_cast<juce::ComboBox*>(field);
             return nullptr;
         };
+        panel.acceptInventory(choices);
+        auto* output=combo("audio.io.playback");
+        auto* input=combo("audio.io.capture");
+        check(output&&input&&output->getNumItems()==2,"Audio I/O has two actual offered ASIO endpoints");
+        output->setSelectedItemIndex(1,juce::sendNotificationSync);
+        check(input->getText()=="B","choosing an ASIO output stages its matching capture endpoint");
+        int recoveredApplyCalls=0;
+        panel.onApply=[&](auto){++recoveredApplyCalls;};
+        auto newCatalog=choices.clone();
+        newCatalog.getProperty("active",{}).getDynamicObject()->setProperty("deviceGeneration",5);
+        panel.rejectInventory("Device operation finishing.");
+        panel.acceptInventory(newCatalog);
+        check(input->getText()=="B"&&output->getText()=="B"&&combo("audio.io.rate")->getText()=="Auto"&&
+            combo("audio.io.buffer")->getText()=="Auto"&&recoveredApplyCalls==0&&
+            panel.verifiedDeviceLabel()=="Last verified: ASIO / A",
+            "recovery keeps a still-offered endpoint as unsubmitted intent with no inherited settings");
+        panel.acceptInventory(inventory);
+        check(input->getText()=="A"&&output->getText()=="A"&&recoveredApplyCalls==0,
+            "disappearing draft endpoint returns to verified choices without opening any device");
+        panel.onApply={};
         auto* rate=combo("audio.io.rate");
         auto* buffer=combo("audio.io.buffer");
         check(rate&&buffer&&rate->getText()==juce::String::fromUTF8("48000 Hz · current")&&
@@ -3418,6 +3444,7 @@ int runBankProbe(int argc,char** argv){
         checkRail(*wireRail, Row::wire);
         gainMode->onClick();
         check(bank.foldState().view == ProcessingView::gain, "toolbar selects gain");
+        check(effectsRail->getTitle()=="Input gain section","the rail caption and accessible name follow GAIN");
         const auto wasExpanded = bank.foldState().effects;
         click(*effectsRail);
         check(bank.foldState().view == ProcessingView::gain && bank.foldState().effects != wasExpanded,
@@ -3425,6 +3452,21 @@ int runBankProbe(int argc,char** argv){
         checkRail(*effectsRail, Row::effects);
     }
     bank.setSize(626, 866);
+    bank.setFold({true,true,true,ProcessingView::effects}, false);
+    const auto fxSection=effectsRail->createComponentSnapshot(effectsRail->getLocalBounds());
+    bank.setFold({true,true,true,ProcessingView::gain}, false);
+    const auto gainSection=effectsRail->createComponentSnapshot(effectsRail->getLocalBounds());
+    check(fxSection.getBounds()==gainSection.getBounds()&&effectsRail->getTitle()=="Input gain section",
+          "switching the caption retains fold geometry and GAIN accessibility");
+    const auto countLightOutsideFx=[&]{
+        int count=0;
+        for(int y=gainSection.getHeight()/2-18;y<gainSection.getHeight()/2+18;++y)
+            if(std::abs(y-gainSection.getHeight()/2)>8)
+                for(int x=6;x<21;++x)
+                    if(gainSection.getPixelAt(x,y).getGreen()>140&&fxSection.getPixelAt(x,y).getGreen()<=140)++count;
+        return count;
+    };
+    check(countLightOutsideFx()>10,"standing GAIN caption extends beyond the square FX glyph");
     bank.setFold({}, false);
     if(argc>1){
         auto image=bank.createComponentSnapshot(bank.getLocalBounds(),true,1.f);
