@@ -3629,6 +3629,48 @@ static void verifySharedRestoreBlobPreflight(){
     std::cout<<"SHARED_RESTORE_BLOB_PREFLIGHT_PASS\n";
 }
 
+#if defined(ARMIX_NATIVE_BENDER_CANDIDATE)
+static void verifyRejectedFluxKeepsMixerBindable(){
+    using Fx=armix::builtin_fx::BenderProcessor;
+    auto d=makeSession();
+    auto rows=d.roster.channels();
+    for(auto& row:rows)if(row.id.value==1||row.id.value==2)
+        row.insertCatalogIds.push_back(Fx::catalogIdentity);
+    assert(d.roster.restoreExact(d.acceptedRevision,rows));
+    const auto valid=[]{
+        arsonmix::bender::ControlPort port;
+        const auto state=port.encode();
+        BinaryState b;b.bytes.append(state.data(),state.size());
+        b.sha256=juce::SHA256(b.bytes).toHexString();return b;
+    }();
+    auto unsupported=valid;
+    static_cast<unsigned char*>(unsupported.bytes.getData())[3]=99;
+    unsupported.sha256=juce::SHA256(unsupported.bytes).toHexString();
+    d.inserts={{{1},0,Fx::catalogIdentity,{},unsupported.sha256,"ArSon Bender FLUX",0,false,"g5c-99101"},
+               {{2},0,Fx::catalogIdentity,{},valid.sha256,"ArSon Bender FLUX",0,false,"g5c-99102"}};
+    juce::AudioPluginFormatManager formats;
+    std::shared_ptr<DynamicChannelFxLeaseBank> bank;
+    assert(NativeMixerSessionFxRestore::prepare(d,{unsupported,valid},formats,48000.,480,7,2,bank).isEmpty()&&bank);
+    const auto failed=*bank->ownerForControl({1},0),healthy=*bank->ownerForControl({2},0);
+    assert(failed->name.contains("Dry: state unavailable")&&failed->latencySamples==0&&!failed->processor->hasEditor());
+    assert(healthy->processor->hasEditor()&&healthy->instanceId=="g5c-99102");
+    assert(d.inserts[0].sha256==unsupported.sha256&&failed->instanceId=="g5c-99101");
+    juce::MemoryBlock roundtrip;failed->processor->getStateInformation(roundtrip);
+    assert(roundtrip==unsupported.bytes);
+    std::array<float,480> left{},right{};left.fill(.18f);right.fill(-.14f);
+    const auto expectedL=left,expectedR=right;
+    for(bool bypass:{false,true}){
+        failed->bypassRequested.store(bypass);
+        (*bank)({1},left.data(),right.data(),int(left.size()),true);
+        assert(left==expectedL&&right==expectedR);
+    }
+    const auto prior=bank;
+    unsupported.bytes.append("x",1); // true digest corruption still rejects
+    assert(NativeMixerSessionFxRestore::prepare(d,{unsupported,valid},formats,48000.,480,7,3,bank).isNotEmpty()&&bank==prior);
+}
+
+#endif
+
 static void checkSoundPadSessionBank(){
     using Bank=armix::soundpad::BankCodec;
     assert(Bank::preferCheckpoint(false,"","A"));
@@ -3804,6 +3846,9 @@ int main(){
     checkSoundPadSessionBank();
     checkSoundPadDiskReader();
     verifySharedRestoreBlobPreflight();
+#if defined(ARMIX_NATIVE_BENDER_CANDIDATE)
+    verifyRejectedFluxKeepsMixerBindable();
+#endif
     checkLiveControlsCheckpoint();
     checkCheckpointCadenceAndRecoveredMute();
     verifyLiveInsertWithSecondaryMainTap();

@@ -67,6 +67,24 @@ public:
         out=std::move(processor);
         return {};
     }
+#if defined(ARMIX_NATIVE_BENDER_CANDIDATE)
+    // Only the known serial FLUX insert can degrade on physical restore.
+    // Digest/identity validation and device/PDC admission remain mandatory.
+    static std::unique_ptr<juce::AudioProcessor> recoverSerialFluxState(
+            const StoredInsert& insert,const armix::shows::BinaryState& state,
+            armix::mixer::ChannelRole role,double sampleRate,int frames) {
+        using Bender=armix::builtin_fx::BenderProcessor;
+        using Role=armix::mixer::ChannelRole;
+        if(insert.catalogId!=Bender::catalogIdentity||(role!=Role::input&&role!=Role::group&&role!=Role::main)||
+           sampleRate<44100.||sampleRate>96000.)return {};
+        arsonmix::bender::ControlPort validator;
+        if(validator.decode(state.bytes.getData(),state.bytes.getSize()))return {};
+        auto dry=std::make_unique<Bender>(state.bytes);
+        dry->setRateAndBufferSizeDetails(sampleRate,frames);
+        return dry;
+    }
+#endif
+
     static juce::String prepare(const MixerSessionDocument& doc,
              const std::vector<armix::shows::BinaryState>& states,
              juce::AudioPluginFormatManager& formats,double sampleRate,
@@ -136,7 +154,12 @@ public:
                     const auto error=external&&!armix::builtin_fx::findNativeBuiltInFx(insert.catalogId)?
                         (*external)(insert,state,processor):
                         prepareProcessor(insert,&state,formats,sampleRate,frames,processor,&faultDryEligible);
-                    if(error.isNotEmpty())return error;
+                    if(error.isNotEmpty()){
+#if defined(ARMIX_NATIVE_BENDER_CANDIDATE)
+                        processor=recoverSerialFluxState(insert,state,ch.role,sampleRate,frames);
+#endif
+                        if(!processor)return error;
+                    }
                     if(!processor)return "Saved FX prepared owner unavailable";
                     if(auto* native=dynamic_cast<armix::mixer::RealtimeNativeFxControl*>(processor.get());
                        native&&native->bypassToSilence()&&ch.role!=armix::mixer::ChannelRole::fxReturn)
@@ -149,9 +172,12 @@ public:
                     // Old sessions may still contain the historic visible label;
                     // show the current built-in product name after each restore.
                     // Do not canonicalize external VST3 names or other inserts.
-                    const juce::String displayName=insert.catalogId==
-                        armix::builtin_fx::ChannelHarmonyProcessor::catalogIdentity
-                            ? processor->getName() : insert.name;
+                    const bool currentBuiltInName=
+#if defined(ARMIX_NATIVE_BENDER_CANDIDATE)
+                        insert.catalogId==armix::builtin_fx::BenderProcessor::catalogIdentity||
+#endif
+                        insert.catalogId==armix::builtin_fx::ChannelHarmonyProcessor::catalogIdentity;
+                    const juce::String displayName=currentBuiltInName?processor->getName():insert.name;
                     auto owner=std::make_shared<armix::mixer::LiveChannelFxGraph::FxInstance>(
                         std::move(processor),insert.catalogId,displayName,
                         armix::mixer::PreparedMixerBlock::hardFrameLimit,
