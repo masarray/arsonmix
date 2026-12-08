@@ -42,6 +42,8 @@ jobs:
         with:
           name: cef-sdk-transport
           path: stage/
+          include-hidden-files: true # CEF contains .bazelrc and .bazelversion; manifest includes both.
+          if-no-files-found: error
           compression-level: 1
           retention-days: 1
   cef-stereo:

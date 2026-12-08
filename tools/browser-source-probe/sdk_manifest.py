@@ -33,8 +33,16 @@ def main():
         args.manifest.write_text(json.dumps(observed, sort_keys=True) + "\n", encoding="utf-8")
     else:
         expected = json.loads(args.manifest.read_text(encoding="utf-8"))
-        if not isinstance(expected, dict) or expected != observed:
-            raise SystemExit("CEF SDK transport file inventory/digest mismatch")
+        if not isinstance(expected, dict):
+            raise SystemExit("Malformed SDK transport manifest")
+        if expected != observed:
+            missing = sorted(expected.keys() - observed.keys())
+            extra = sorted(observed.keys() - expected.keys())
+            changed = sorted(key for key in expected.keys() & observed.keys() if expected[key] != observed[key])
+            raise SystemExit(
+                f"CEF SDK mismatch: missing={len(missing)} {missing[:5]}; "
+                f"extra={len(extra)} {extra[:5]}; changed={len(changed)} {changed[:5]}"
+            )
     print(f"CEF SDK {args.mode}: {len(observed)} files", flush=True)
 
 
