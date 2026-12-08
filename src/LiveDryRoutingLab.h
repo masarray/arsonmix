@@ -3408,7 +3408,8 @@ public:
             std::uint64_t expectedRosterRev,
             std::span<const armix::mixer::WireChange> changes,
             bool outputsDisarmed=false,const std::function<bool()>& stillValid={},
-            armix::mixer::RetirementCommitMode retirementMode=armix::mixer::RetirementCommitMode::synchronous) {
+            armix::mixer::RetirementCommitMode retirementMode=armix::mixer::RetirementCommitMode::synchronous,
+            const std::function<bool()>& beforePublish={}) {
         using namespace armix::mixer;
         NativeBusResult r{};
         r.pcmRevision=nativeAccepted_.pcmRevision;
@@ -3470,7 +3471,7 @@ public:
             auto published=outputsDisarmed?nativePublisher_.commit(
                 roster,nativeAccepted_.graph.request,expectedPcmRev,
                 ep,epoch(),true,fx,true,false,nullptr,nullptr,false,{},0,valid,false,false,false,
-                RetirementCommitMode::synchronous,{},sameEpochExternalCount(ep)):
+                RetirementCommitMode::synchronous,beforePublish,sameEpochExternalCount(ep)):
                 addition?nativePublisher_.commit(
                 roster,nativeAccepted_.graph.request,expectedPcmRev,
                 ep,epoch(),false,fx,true,false,nullptr,nullptr,false,{},0,valid,false,true,false,
@@ -3485,7 +3486,8 @@ public:
                     ?"NATIVE_WIRE_FEEDBACK_CYCLE":published.fault==DynamicNativeSessionPublisher::Fault::retirementPending?
                     "NATIVE_WIRE_RETIREMENT_PENDING":published.fault==DynamicNativeSessionPublisher::Fault::retirementCancelled?
                     "NATIVE_WIRE_RETIREMENT_CANCELLED":published.fault==DynamicNativeSessionPublisher::Fault::retirementTimeout?
-                    "NATIVE_WIRE_FADE_NOT_CONFIRMED":published.fault==DynamicNativeSessionPublisher::Fault::continuityUnavailable?
+                    "NATIVE_WIRE_FADE_NOT_CONFIRMED":(published.fault==DynamicNativeSessionPublisher::Fault::continuityUnavailable||
+                    published.fault==DynamicNativeSessionPublisher::Fault::outputArmed)?
                     "NATIVE_WIRE_LIVE_CONTINUITY_UNAVAILABLE":"NATIVE_WIRE_PCM_GRAPH_REJECTED";
                 return r;
             }

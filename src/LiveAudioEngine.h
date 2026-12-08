@@ -3916,7 +3916,8 @@ public:
     LiveDryRoutingLab::NativeBusResult applyNativeWireTransaction(
             std::uint64_t ep,std::uint64_t pcmRev,std::uint64_t rosterRev,
             std::span<const armix::mixer::WireChange> changes,
-            armix::mixer::RetirementCommitMode retirementMode=armix::mixer::RetirementCommitMode::synchronous) {
+            armix::mixer::RetirementCommitMode retirementMode=armix::mixer::RetirementCommitMode::synchronous,
+            const std::function<bool()>& lateSecondaryGate={}) {
         using armix::mixer::RetirementCommitMode;
         LiveDryRoutingLab::NativeBusResult fail;
         fail.error="NATIVE_WIRE_DEVICE_NOT_READY";
@@ -3936,6 +3937,17 @@ public:
                 stopped==(allOutputsDisarmed()&&!wantsMainContinuation());
         };
         if(!valid()||(retirementMode==RetirementCommitMode::resume&&stopped))return fail;
+        // A rejected live continuity proof is not an invalid routing intent.
+        // Prepare the same graph with a short publication gate, after
+        // CONTROL preserves the original secondary endpoint intent.
+        if(lateSecondaryGate){
+            if(retirementMode==RetirementCommitMode::resume)return fail;
+            return editNativeInputTopology(ep,"NATIVE_WIRE_DEVICE_NOT_READY",
+                "NATIVE_WIRE_PREPARE_FAILED",[&](const auto& beforePublish){
+                    return dryRoutingLab_.applyNativeWireTransaction(ep,pcmRev,rosterRev,changes,
+                        true,valid,RetirementCommitMode::synchronous,beforePublish);
+                },lateSecondaryGate);
+        }
         return dryRoutingLab_.applyNativeWireTransaction(
             ep,pcmRev,rosterRev,changes,stopped,valid,retirementMode);
     }
