@@ -102,7 +102,7 @@ test('Afterglow HIT indicators follow audio-owner readback and keep echo tail di
   const ui=read('src/VocalThrowAfterglowWindow.h');
   const fx=read('engine/builtin_fx/VocalThrowProcessor.h');
   assert.match(host,/state.sending=fx->observedHitActive\(\)/);
-  assert.match(ui,/const bool lit=sending\|\|tail\|\|trigger_.isDown\(\)/);
+  assert.match(ui,/const bool lit=state_&&!state_->bypass&&\(sending\|\|tail\|\|trigger_\.isDown\(\)\)/);
   assert.match(ui,/sending\?"SENDING":tail\?"ECHO TAIL":"READY"/);
   assert.match(ui,/Settings s\{\};s.mode=Settings::hitMode/);
   assert.match(fx,/observedHit_\.store\(core_\.hitSending\(\)/);
@@ -122,4 +122,19 @@ test('saved ASIO/WASAPI binding metadata cannot block the offline Afterglow edit
   assert.match(workspace,/current->sha256==owner.sha256/);
   assert.match(workspace,/current->instanceId==owner.instanceId/);
   assert.doesNotMatch(workspace,/logicalOnly|binding\.rate/);
+});
+
+test('Afterglow only animates accepted SEND/TAIL, preserves chrome position and leaves idle pixels alone',()=>{
+  const ui=read('src/VocalThrowAfterglowWindow.h');
+  const paint=ui.split('void paint(juce::Graphics& g) override')[1].split('using R=')[0];
+  assert.match(paint,/layer\(g,3,\{56,81,128,128\}\)/);
+  assert.match(paint,/layer\(g,7,\{67,92,106,106\},\.64f\+\.36f\*accent\)/);
+  assert.match(ui,/return s.bypass\?LightState::idle:s.sending\?LightState::sending:s.tail\?LightState::tail:LightState::idle/);
+  assert.match(ui,/if\(light_==LightState::idle\)return 0.f/);
+  assert.match(paint,/drawImageAt\(triggerEmitter\(\),67,92\)/);
+  assert.match(paint,/drawImage\(art_\[6\],cap,juce::RectanglePlacement::stretchToFit,true\)/);
+  assert.match(ui,/getMillisecondCounterHiRes\(\)/);
+  assert.match(ui,/sync\(false\)/);
+  assert.match(ui,/if\(!changed&&!refreshControls\)return/);
+  assert.doesNotMatch(ui,/\+\+step_|%9/);
 });

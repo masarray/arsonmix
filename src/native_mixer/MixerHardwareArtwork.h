@@ -37,8 +37,7 @@ public:
           wire_out(svg(NativeMixerArtworkBinary::wire_out_svg,NativeMixerArtworkBinary::wire_out_svgSize)),
           wire_in(svg(NativeMixerArtworkBinary::wire_in_svg,NativeMixerArtworkBinary::wire_in_svgSize)),
           wire_in_dot(svg(NativeMixerArtworkBinary::wire_in_dot_svg,NativeMixerArtworkBinary::wire_in_dot_svgSize)),
-          wire_level(svg(NativeMixerArtworkBinary::wire_level_svg,NativeMixerArtworkBinary::wire_level_svgSize)),
-          wire_level_notch(svg(NativeMixerArtworkBinary::wire_level_notch_svg,NativeMixerArtworkBinary::wire_level_notch_svgSize)) {
+          wireLevelMask(svg(NativeMixerArtworkBinary::wire_level_svg,NativeMixerArtworkBinary::wire_level_svgSize)->getOutlineAsPath()) {
         (void)sharedFaderShadow();
         if (keys.getWidth()!=228 || keys.getHeight()!=90 || pfl.getWidth()!=114 || pfl.getHeight()!=30)
             throw std::runtime_error("Invalid hardware atlas dimensions");
@@ -228,12 +227,13 @@ public:
         drawExactGlyph(g,glyph,centre,16.f);
     }
     void drawWireFaces(juce::Graphics& g,juce::Point<float> out,juce::Point<float> in,
-                       juce::Point<float> level)const{
+                       juce::Point<float> level,juce::Colour fill,float angle)const{
         drawExactGlyph(g,wire_out.get(),out,12.f);
         drawExactGlyph(g,wire_in.get(),in,28.f);
         drawExactGlyph(g,wire_in_dot.get(),in,9.f);
-        drawExactGlyph(g,wire_level.get(),level,18.f);
-        drawExactGlyph(g,wire_level_notch.get(),level,18.f);
+        g.setColour(fill);
+        g.fillPath(wireLevelMask,juce::AffineTransform::translation(-400.f,-400.f)
+            .scaled(20.f/800.f).rotated(angle).translated(level.x,level.y));
     }
     static void drawImage(juce::Graphics& g,const juce::Image& image,juce::Rectangle<float> b) {
         g.drawImage(image,b,juce::RectanglePlacement::stretchToFit);
@@ -347,7 +347,8 @@ private:
     std::array<juce::Image,12> keyCells;
     std::array<juce::Image,2> pflCells;
     const std::unique_ptr<juce::Drawable> route,fx,phase;
-    const std::unique_ptr<juce::Drawable> rail_route,rail_fx,rail_wire,wire_out,wire_in,wire_in_dot,wire_level,wire_level_notch;
+    const std::unique_ptr<juce::Drawable> rail_route,rail_fx,rail_wire,wire_out,wire_in,wire_in_dot;
+    const juce::Path wireLevelMask;
 };
 
 // Native button emits intent only. Accepted projection is the only setter

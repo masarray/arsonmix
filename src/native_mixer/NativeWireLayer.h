@@ -131,7 +131,14 @@ public:
         }
         return id;
     }
-    bool hitTest(int x,int y)override{return incomingPlugAt({float(x),float(y)})||bool(edgeAt({float(x),float(y)}));}
+    std::function<bool(juce::Point<int>)> reservesControl;
+    bool hitTest(int x,int y)override{
+        // A connected cable drawn above the tray may cross OUT or LVL.
+        // Those physical controls own the pointer; IN keeps plug selection.
+        if(reservesControl&&reservesControl({x,y}))return false;
+        const juce::Point<float> at{float(x),float(y)};
+        return incomingPlugAt(at)||bool(edgeAt(at));
+    }
     // The connected IN plug is a separate hit target from the cable body.
     // If several leads share one socket, require an explicitly selected lead.
     std::uint64_t incomingPlugAt(juce::Point<float> point)const noexcept{

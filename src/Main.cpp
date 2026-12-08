@@ -21195,12 +21195,10 @@ private:
             nativeSetupNoticeShown_=setupNeeded;
             if(recoveryEpisode!=0&&recoveryEpisode!=nativeRecoveryEpisodeShown_&&nativeMixerHost_->nativeActive()){
                 nativeRecoveryEpisodeShown_=recoveryEpisode;
-                juce::MessageManager::callAsync([safe=juce::Component::SafePointer<ConsoleWindow>(this)]{
-                    if(safe&&!safe->sessionLifecycleShuttingDown_&&!safe->deviceApply_.busy()&&
-                       !safe->automaticDriverLifecycleBlocked()&&safe->nativeMixerHost_&&
-                       (!safe->engine_.directRouteAuthorized()||safe->engine_.hasRetainedUnboundMixer()))
-                        safe->nativeMixerHost_->openAudioIo();
-                });
+                // Native opens on Mixer. A recovery suggestion must not
+                // steal the active tab or open an unsolicited modal surface.
+                nativeMixerHost_->notice("Audio I/O needs attention - open AUDIO I/O",true);
+            });
             }
         }
 #endif
