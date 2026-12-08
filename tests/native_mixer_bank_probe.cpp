@@ -1907,7 +1907,7 @@ int runBankProbe(int argc,char** argv){
                 if(auto* b=dynamic_cast<juce::Button*>(child);b&&b->getButtonText()==text)return b;
             return nullptr;
         };
-        auto* add=button("+ Audio Track");auto* pad=button("SoundPad");
+        auto* add=button("+ Audio");auto* pad=button("SoundPad");
         auto* midi=button("MIDI");
         auto* gainTab=button("GAIN");auto* fxTab=button("FX RACK");
         check(gainTab&&fxTab&&!gainTab->getToggleState()&&fxTab->getToggleState(),"initial FX Rack face");
@@ -1950,6 +1950,19 @@ int runBankProbe(int argc,char** argv){
         const auto visiblePoint=v->getLocalPoint(pad,pad->getLocalBounds().getCentre());
         check(v->getComponentAt(visiblePoint)==pad,"revealed trailing control receives real JUCE hit test");
         raster("native-ribbon-768-end.png");
+        bank.setSize(815,1032);
+        bank.setMixerRibbonTrailingInset(40); // fixed STOP in the actual native host
+        v->setViewPosition(0,0);
+        check(v->getViewArea().contains(pad->getBounds())&&
+              v->getComponentAt(v->getLocalPoint(pad,pad->getLocalBounds().getCentre()))==pad,
+              "815px compact exposes the complete SoundPad face before STOP");
+        check(!v->getViewArea().contains(midi->getBounds())&&
+              pad->getExplicitFocusOrder()<midi->getExplicitFocusOrder(),
+              "compact MIDI remains after SoundPad in visual and Tab order");
+        static_cast<juce::Component&>(*midi).focusGained(juce::Component::focusChangedByTabKey);
+        check(v->getViewArea().contains(midi->getBounds()),"Tab reveals MIDI without moving the channel bank");
+        bank.setMixerRibbonTrailingInset(0);
+        bank.setSize(768,1032);
         v->setViewPosition(0,0);
         bar.setCurrentRangeStart(bar.getRangeLimit().getEnd(),juce::sendNotificationSync);
         check(v->getViewArea().contains(pad->getBounds()),"scrollbar notification reveals trailing control");

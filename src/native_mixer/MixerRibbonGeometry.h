@@ -12,8 +12,11 @@ constexpr bool mixerRibbonUsesFigmaDesktop(int width) noexcept {return width>=10
 constexpr std::array<MixerRibbonSlot,13> mixerRibbonSlots(int width) noexcept {
     if(mixerRibbonUsesFigmaDesktop(width))return {{{13,28},{49,114},{171,28},{210,62},{274,74},{359,62},{429,76},
         {513,96},{617,110},{735,124},{867,66},{941,94},{}}};
+    // Beta.2 puts SoundPad next to Plugins. Keep it inside the
+    // compact viewport before the fixed STOP, with MIDI still reachable
+    // by scrolling rather than squeezed between those two primary tools.
     return {{{13,28},{46,104},{155,28},{191,49},{242,70},{320,52},{377,57},
-        {439,92},{536,83},{624,96},{725,49},{779,67},{}}};
+        {439,86},{530,75},{610,94},{782,49},{708,67},{}}};
 }
 constexpr bool mixerRibbonIsViewSegment(std::size_t i) noexcept {return i==3||i==4;}
 constexpr int mixerRibbonButtonY(std::size_t i) noexcept {return mixerRibbonIsViewSegment(i)?7:5;}

@@ -24,18 +24,23 @@ int main(){
         const auto slots=mixerRibbonSlots(w);
         int last=0;
         for(std::size_t i=0;i<12;++i){
-            const auto c=slots[i];
+            const auto j=w<1050&&i>=10?21-i:i;
+            const auto c=slots[j];
             check(c.x>=last&&c.x+c.width<=mixerRibbonContentWidth(w),"Ribbon commands fit accessible scrolling content");
             check(c.width>=28,"No compressed or missing compact hit targets");
             last=c.x+c.width;
         }
         check(slots[9].width>=93&&slots[10].width>=49&&slots[11].width>=65,"Plugins, MIDI and SoundPad stay direct");
     }
-    check(mixerRibbonContentWidth(768)==854&&mixerRibbonContentWidth(1920)==1920,"Only overflow scrolls");
+    check(mixerRibbonContentWidth(768)==839&&mixerRibbonContentWidth(1920)==1920,"Only overflow scrolls");
     const auto compact=mixerRibbonSlots(628);
-    check(compact[8].x==536&&compact[8].width==83&&compact[9].x==624&&
+    check(compact[8].x==530&&compact[8].width==75&&compact[9].x==610&&
           mixerRibbonButtonHeight(3)==24&&mixerRibbonButtonY(3)==7,
           "Beta.2 compact Add Audio order and inset segment height");
+    const auto compactWithStop=mixerRibbonSlots(815);
+    check(compactWithStop[11].x+compactWithStop[11].width<=815-40&&
+          compactWithStop[10].x>=compactWithStop[11].x+compactWithStop[11].width,
+          "815px exposes SoundPad beside Plugins without overlapping STOP; MIDI remains scrollable");
     // Exact qualification oracle, both GAIN and FX (same rack geometry).
     for(auto view:{ProcessingView::effects,ProcessingView::gain}){
         check(solveLayout(804,{false,false,false,view}).heights==std::array<float,8>{25,23,23,27,37,40,585,44},"000 geometry");

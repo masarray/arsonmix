@@ -1560,8 +1560,11 @@ private:
     void layoutMixerCommands(){
         const auto width=getWidth();
         const auto slots=mixerRibbonSlots(width);
+        const bool desktop=mixerRibbonUsesFigmaDesktop(width);
+        addAudio.setButtonText(desktop?"+ Audio Track":"+ Audio");
+        midiRibbon.setExplicitFocusOrder(desktop?11:12);
+        padRibbon.setExplicitFocusOrder(desktop?12:11);
         for(auto* b:{&bankSelect,&filter}){
-            const auto desktop=mixerRibbonUsesFigmaDesktop(width);
             if(bool(b->getProperties().getWithDefault("armixRibbonFigmaDropdown",false))!=desktop){
                 b->getProperties().set("armixRibbonFigmaDropdown",desktop);
                 b->repaint();
@@ -1576,6 +1579,7 @@ private:
         const auto buttons=mixerCommands();
         for(std::size_t i=0;i<buttons.size();++i){
             const auto& b=slots[i];
+            if(i<10)buttons[i]->setExplicitFocusOrder(static_cast<int>(i)+1);
             buttons[i]->setBounds(b.x,mixerRibbonButtonY(i),b.width,mixerRibbonButtonHeight(i));
             buttons[i]->setVisible(mixerRibbonVisible);
         }
