@@ -295,6 +295,7 @@ private:
             selectWorkflow(i);
             if(i==1)dispatchAudioIo("nativeAuxPlayer");
         };
+        audioPanel.onPresented=[this]{if(onAudioIoPresented)onAudioIoPresented();};
         audioPanel.onInventory=[this]{dispatchAudioIo("nativeAudioIoInventory");};
         audioPanel.onReport=[this]{dispatchAudioIo("copyDiagnosticReport");};
         audioPanel.onPerformance=[this]{dispatchAudioIo("nativeAuxPerformance");};
@@ -412,6 +413,11 @@ public:
     }
     NativeSoundPadStrip* soundPadStrip()const noexcept{return soundPad.get();}
     void openAudioIo(){if(nativeActive()){selectWorkflow(5);native.closeRouting();audioPanel.open();}}
+    void presentAudioIoRecovery(){
+        if(!nativeActive()||audioPanel.isVisible())return;
+        audioPanel.open();
+    }
+    std::function<void()> onAudioIoPresented;
     void deviceInventory(const juce::var& v){audioPanel.acceptInventory(v);}
     void secondaryOutputInventory(const juce::var& v){audioPanel.secondaryInventory(v);}
     void secondaryOutputAck(const juce::var& v){audioPanel.secondaryAck(v);}
@@ -421,8 +427,8 @@ public:
     void namedPresetReceipt(const char* event,const juce::var& v){audioPanel.namedReceipt(event,v);}
     std::function<void(bool)> onModeChanged;
     std::function<void()> onPanic;
-    void setOutputState(bool main,bool secondary){
-        const auto next=main?(secondary?"MAIN + EXT ACTIVE":"MAIN ACTIVE"):(secondary?"EXT ACTIVE":"OUTPUT DISARMED");
+    void setOutputState(bool main,bool secondary,bool driverStalled=false){
+        const auto next=driverStalled?"AUDIO DRIVER NOT RESPONDING":main?(secondary?"MAIN + EXT ACTIVE":"MAIN ACTIVE"):(secondary?"EXT ACTIVE":"OUTPUT DISARMED");
         if(outputState!=next){outputState=next;refreshStatus();}
     }
     void notice(const juce::String& message,bool error){
@@ -525,7 +531,7 @@ public:
         }
         if(!nativeSelected&&statusBounds.getWidth()>=125){
             g.setFont(juce::FontOptions(10.f,juce::Font::bold));
-            g.setColour(juce::Colour(outputState=="OUTPUT DISARMED"?0xffd6b77b:0xff95d8ab));
+            g.setColour(juce::Colour((outputState=="OUTPUT DISARMED"||outputState=="AUDIO DRIVER NOT RESPONDING")?0xffd6b77b:0xff95d8ab));
             g.drawText(outputState,statusBounds,juce::Justification::centredRight,true);
         }
     }
@@ -566,7 +572,7 @@ private:
     void refreshStatus(){
         ribbon.status=noticeError&&noticeText.isNotEmpty()?noticeText:
             outputState;
-        ribbon.warning=noticeError||outputState=="OUTPUT DISARMED";
+        ribbon.warning=noticeError||outputState=="OUTPUT DISARMED"||outputState=="AUDIO DRIVER NOT RESPONDING";
         const auto status=noticeText.isEmpty()?outputState:outputState+" | "+noticeText;
         file.setTooltip(status);native.setHostStatus(status);
         ribbon.repaint();repaint(0,0,getWidth(),headerHeight);

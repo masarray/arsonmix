@@ -4085,7 +4085,9 @@
       label.ariaDescription=activeOutput?latencyHint:transport;
     const warning=document.querySelector?.(".status-bar .warning");
     const hold=protocol.outputHoldPresentation(next?.raw);
-    const warningText=next?.retained?"PLAYBACK UNAVAILABLE · MIXER SAVED":
+    const warningText=next?.raw?.primaryCallbackStalled===true?
+      "AUDIO DRIVER NOT RESPONDING · AUDIO I/O":
+      next?.retained?"PLAYBACK UNAVAILABLE · MIXER SAVED":
       !deviceOpen?"NO VERIFIED AUDIO DEVICE":
       !d.outputArmed&&hold?hold.warning:
       next?.raw?.waitingAsioInputs>0?"INPUT TEMPORARILY UNAVAILABLE · AUTO-RECONNECT":
@@ -4721,6 +4723,27 @@
     refreshAdditionalInventory();
   }
   let audioIoReturnFocus=null,startupAudioSetupPresented=false,passiveRecoveryNeeded=false;
+  let audioInventoryReadbackRequest=null,audioInventoryAwaiting=false,audioInventoryRetryAt=0;
+  // A control transaction can drop an inventory request before delivery.
+  // Retry only an outstanding observation while Setup is visible, using
+  // the existing native status cadence. No driver scan, Apply or extra timer.
+  function syncAudioRecoveryInventory(live){
+    if(!devicePanel||devicePanel.hidden||deviceBusy()||
+       typeof live?.driverReadbackStale!=="boolean")return;
+    const stale=live.driverReadbackStale;
+    const guide=devicePanel.querySelector("[data-audio-stalled-guide]");
+    if(guide&&guide.hidden===stale)guide.hidden=!stale;
+    const available=deviceInventory?.active;
+    if(!audioInventoryAwaiting&&available&&Boolean(available.driverReadbackStale)===stale){
+      audioInventoryReadbackRequest=null;return;
+    }
+    const now=performance.now();
+    if(audioInventoryReadbackRequest===stale&&now<audioInventoryRetryAt)return;
+    audioInventoryReadbackRequest=stale;
+    audioInventoryAwaiting=true;
+    audioInventoryRetryAt=now+1500;
+    backend.emitEvent("arMixAction",{action:"audioDeviceInventory"});
+  }
   let performanceView=null,performanceWindowVisible=false;
   function openPerformanceMonitor(channelId="",instanceId=""){
     const current=controller?.state()?.current;
@@ -4772,7 +4795,8 @@
     loopbackPending=false;
     loopbackField("confirmed").checked=false;
     for(const side of ["input","output"])loopbackField(side).disabled=false;
-    devicePanel.hidden=true;syncRibbonBuffer();
+    devicePanel.hidden=true;audioInventoryReadbackRequest=null;
+    audioInventoryAwaiting=false;audioInventoryRetryAt=0;syncRibbonBuffer();
     if(audioIoReturnFocus?.isConnected)audioIoReturnFocus.focus({preventScroll:true});
     audioIoReturnFocus=null;
     syncNamedOptions();
@@ -5038,6 +5062,11 @@
             If disconnected, choose an available interface or speakers. Review Hardware Pins if requested.
             Your mixer settings are retained. You can close this window; it will not reopen automatically this session.
           </div>
+          <div class="armix-device-note" data-audio-stalled-guide hidden role="status">
+            <strong>Audio driver is not responding.</strong> Your mixer settings are retained.
+            Hardware changes are temporarily unavailable. This setup refreshes automatically when the driver responds.
+            If the driver never responds, restart ArSonMix.
+          </div>
           <label>Audio driver<select data-audio-field="backend"></select></label>
           <label>Recording / input<select data-audio-field="capture"></select></label>
           <label>Playback / monitor<select data-audio-field="playback"></select>
@@ -5243,7 +5272,13 @@
       document.body.appendChild(devicePanel);
     }
     const opening=devicePanel.hidden;
-    if(opening)audioIoReturnFocus=trigger?.currentTarget||document.activeElement;
+    if(opening){
+      audioIoReturnFocus=trigger?.currentTarget||document.activeElement;
+      audioInventoryReadbackRequest=typeof extraLive?.driverReadbackStale==="boolean"?
+        extraLive.driverReadbackStale:null;
+      audioInventoryAwaiting=true;
+      audioInventoryRetryAt=performance.now()+1500;
+    }
     devicePanel.hidden=false;
     if(opening){
       devicePanel.querySelector("[data-audio-startup-guide]").hidden=!startup;
@@ -5657,6 +5692,7 @@
       if(deviceBusy())return;
       // Inventory is a native observation, not accepted Apply proof.
       deviceInventory=inventory;
+      audioInventoryAwaiting=false;
       deviceChoice=null;
       renderDevicePanel();
       syncRibbonBuffer();
@@ -7005,6 +7041,7 @@
       if(performanceWindowVisible)paintSmartPerformance(true);
     });
     backend.addEventListener("arMixStatus", live=>{
+      syncAudioRecoveryInventory(live);
       observeAudioRecoveryOffer(live);
       maybePresentStartupAudioSetup(live);
       const previous=protocol.secondaryOutputView(hardware,extraLive);

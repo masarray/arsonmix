@@ -201,7 +201,7 @@ public:
         outputsMatrix=std::make_unique<NativeAudioInputMatrix>(bank,true);
         addChildComponent(*outputsMatrix);outputsTab.setVisible(true);resized();
     }
-    std::function<void()> onInventory,onReport,onPerformance,onInspect,onCrackle;
+    std::function<void()> onPresented,onInventory,onReport,onPerformance,onInspect,onCrackle;
     std::function<void(juce::var)> onApply;
     bool busy()const{return pending.isNotEmpty()||named.busy();}
     // Request correlation also fences delayed timers and late ACKs after retry.
@@ -211,7 +211,7 @@ public:
         return true;
     }
     bool namedReceipt(const char* event,const juce::var& v){return named.receive(event,v);}
-    void open(){setVisible(true);toFront(false);refreshMatrices();if(page==Page::outputs)secondary.read();if(!busy()){if(page==Page::presets)named.read();else if(hasApplyFooter()||page==Page::diagnostics)requestInventory();}}
+    void open(){setVisible(true);toFront(false);if(onPresented)onPresented();refreshMatrices();if(page==Page::outputs)secondary.read();if(!busy()){if(page==Page::presets)named.read();else if(hasApplyFooter()||page==Page::diagnostics)requestInventory();}}
     void openOutputs(){setPage(Page::outputs,false);open();}
     void secondaryInventory(const juce::var& v){secondary.inventory(v);}
     void secondaryAck(const juce::var& v){secondary.ack(v);}
@@ -231,9 +231,10 @@ public:
         const auto active=value.getProperty("active",{}),types=value.getProperty("types",{});
         if(value.getProperty("driverReadbackStale",true)!=juce::var(false)||
            active.getProperty("driverReadbackStale",true)!=juce::var(false)){
+            driverWasStale=true;
             rejectInventory("Waiting for the audio driver. You can still review available choices.");return;
         }
-        refreshAfterApplyError=false;inventoryFresh=true;inventoryRetries=0;
+        refreshAfterApplyError=false;inventoryFresh=true;inventoryRetries=0;driverWasStale=false;
         const auto old=inventory.getProperty("active",{});
         // Do not replace the user's in-progress selection on a status refresh
         // when the device and its offered capabilities are unchanged.
@@ -294,6 +295,15 @@ public:
         return true;
     }
     void observeDeviceSnapshot(const juce::var& state){
+        const auto stale=state.getProperty("driverReadbackStale",{});
+        if(stale.isBool()&&!busy()){
+            const bool was=std::exchange(driverWasStale,bool(stale));
+            if(bool(stale)&&!was)
+                rejectInventory("Waiting for the audio driver. You can still review available choices.");
+            else if(was&&!bool(stale)&&!inventoryFresh&&
+                    (hasApplyFooter()||page==Page::diagnostics))
+                scheduleInventoryRefresh();
+        }
         secondary.observe(state);
         secondary.setSuspended(busy());
         if(isVisible())refreshMatrices();
@@ -435,7 +445,7 @@ private:
         }
     };
     AudioIoLook look;
-    bool refreshAfterApplyError=false,inventoryFresh=false,retryScheduled=false;
+    bool refreshAfterApplyError=false,inventoryFresh=false,retryScheduled=false,driverWasStale=false;
     unsigned inventoryRetries=0;
     static constexpr const char* inventoryKeys[]{"deviceGeneration","backend","captureDevice","playbackDevice",
         "open","rate","buffer","rates","buffers","enabledInputs","enabledOutputs","inputNames","outputNames"};

@@ -909,6 +909,32 @@ int runBankProbe(int argc,char** argv){
         return 0;
     }
     if(argc>2 && juce::String::fromUTF8(argv[1])=="--audio-io"){
+        {
+            int presented=0,reads=0,mutations=0;
+            MixerProbeWindow window;window.setSize(960,780);
+            NativeMixerHostSurface host([&](juce::var q){
+                if(q.getProperty("action",{})==juce::var("nativeAudioIoInventory"))++reads;
+                else ++mutations;
+            });
+            window.addAndMakeVisible(host);host.setBounds(window.getLocalBounds());
+            window.addToDesktop(juce::ComponentPeer::windowIsTemporary);
+            window.setVisible(true);host.showNative(true);
+            host.onAudioIoPresented=[&]{++presented;};
+            juce::Button* mixerTab=nullptr;
+            NativeAudioIoPanel* visibleSetup=nullptr;
+            for(auto* child:host.getChildren()){
+                if(auto* b=dynamic_cast<juce::Button*>(child);b&&b->getButtonText().equalsIgnoreCase("Mixer"))mixerTab=b;
+                if(auto* a=dynamic_cast<NativeAudioIoPanel*>(child))visibleSetup=a;
+            }
+            check(mixerTab&&mixerTab->getToggleState()&&visibleSetup&&!visibleSetup->isVisible(),"native starts on Mixer without showing fault assistance");
+            host.presentAudioIoRecovery();host.presentAudioIoRecovery();
+            check(presented==1&&reads==1&&mutations==0&&mixerTab->getToggleState()&&visibleSetup->isVisible(),
+                  "the non-modal recovery overlay uses one receipt and one inventory read, not a tab switch or a device mutation");
+            auto* close=dynamic_cast<juce::Button*>(visibleSetup->findChildWithID("audio.io.close"));
+            check(close,"recovery can always be dismissed");
+            close->onClick();
+            check(!visibleSetup->isVisible()&&mixerTab->getToggleState(),"dismissing recovery leaves Mixer selected");
+        }
         HardwareArtwork artwork;NativeMixerBank bank;
         NativeAudioIoPanel panel;panel.setArtwork(&artwork);panel.bindInputs(bank);
         panel.setSize(744,740);panel.setVisible(true);
