@@ -3619,7 +3619,49 @@ static void checkSoundPadDiskReader(){
     assert(received&&sample.l==.25f&&sample.r==-.25f);
     cache->deactivate();
 }
+static void verifySavedBoundVocalThrowOfflineOwner() {
+    using Processor=armix::builtin_fx::VocalThrowProcessor;
+    auto saved=makeSession(); // physically bound saved ASIO metadata, no actual device
+    assert(!saved.logicalOnly);
+    auto rows=saved.roster.channels();
+    rows.front().insertCatalogIds.push_back(Processor::catalogIdentity);
+    assert(saved.roster.restoreExact(saved.acceptedRevision,rows));
+    const auto originalBinding=saved.binding.playback;
+    NativeLogicalMixerWorkspace offline;
+    assert(offline.load(saved));
+    StoredInsert insert;
+    insert.channel={1};insert.slot=0;insert.catalogId=Processor::catalogIdentity;
+    insert.instanceId="afterglow-saved-owner";
+    auto processor=armix::builtin_fx::prepareNativeBuiltInFx<Processor>(48000.,256,nullptr,0);
+    assert(processor);
+    juce::MemoryBlock bytes;
+    processor->getStateInformation(bytes);
+    assert(offline.saveFx(insert,bytes));
+    const auto owner=*offline.storedFx({1},0);
+    const auto workspace=offline.workspaceToken();
+    assert(offline.matchesStoredFxOwner(workspace,owner));
+    assert(!offline.isLogicalOnly() && offline.document().binding.playback==originalBinding);
+    assert(!static_cast<bool>(offline.snapshot().getProperty("physicalOutputAdmitted",true)));
+    auto wrong=owner;wrong.instanceId="another insert";
+    assert(!offline.matchesStoredFxOwner(workspace,wrong));
+    wrong=owner;wrong.sha256="changed state";
+    assert(!offline.matchesStoredFxOwner(workspace,wrong));
+
+    juce::AudioPluginFormatManager deviceIndependent;
+    std::unique_ptr<juce::AudioProcessor> restored;
+    const auto result=NativeMixerSessionFxRestore::prepareProcessor(
+        owner,&offline.states().front(),deviceIndependent,48000.,256,restored);
+    assert(result.isEmpty()&&restored);
+    auto* fx=dynamic_cast<Processor*>(restored.get());
+    assert(fx&&fx->acceptedSettings().mode==armix::builtin_fx::VocalThrowSettings::hitMode);
+    assert(!fx->observedHitActive()&&!fx->observedTailActive());
+
+    assert(offline.load(offline.document(),offline.states()));
+    assert(!offline.matchesStoredFxOwner(workspace,owner)); // old window cannot edit reopened session
+}
+
 int main(){
+    verifySavedBoundVocalThrowOfflineOwner();
     checkSoundPadSessionBank();
     checkSoundPadDiskReader();
     verifySharedRestoreBlobPreflight();

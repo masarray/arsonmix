@@ -108,3 +108,18 @@ test('Afterglow HIT indicators follow audio-owner readback and keep echo tail di
   assert.match(fx,/observedHit_\.store\(core_\.hitSending\(\)/);
   assert.doesNotMatch(fx.split('void getStateInformation')[1].split('bool restoreUnpublishedState')[0],/observedHit|observedTail/);
 });
+
+test('saved ASIO/WASAPI binding metadata cannot block the offline Afterglow editor',()=>{
+  const host=read('src/Main.cpp');
+  const section=host.split('juce::String presentLogicalAfterglow(')[1].split('void openLogicalVendorEditor')[0];
+  assert.doesNotMatch(section,/isLogicalOnly\(/);
+  assert.match(section,/matchesStoredFxOwner\(state->workspace,state->insert\)/);
+  assert.match(section,/state->generation==workspaceGeneration_/);
+  assert.match(section,/prepareUnboundMixerFx\(state->insert,storedState,48000\.,state->fx\)/);
+  assert.match(section,/approvedNativeSnapshot\(\).getProperty\("logicalMixer",\{\}\).isObject\(\)/);
+  const workspace=read('src/NativeLogicalMixerWorkspace.h').split('bool matchesStoredFxOwner(')[1].split('bool saveFx(')[0];
+  assert.match(workspace,/workspace!=workspaceToken_/);
+  assert.match(workspace,/current->sha256==owner.sha256/);
+  assert.match(workspace,/current->instanceId==owner.instanceId/);
+  assert.doesNotMatch(workspace,/logicalOnly|binding\.rate/);
+});
