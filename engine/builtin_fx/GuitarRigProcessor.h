@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <cstdio>
 
 // M1 first-sound insert: one ordinary FxInstance, *not* a new mixer renderer.
 // The amp and speaker FIR are original algorithmic DSP; commercial cabinet
@@ -24,7 +25,9 @@ public:
     static constexpr std::uint32_t stateMagic=0x47525831; // GRX1
     static constexpr int stateHeaderBytes=12;
     static constexpr int stateBlockBytes=44;
-    static constexpr int sessionStateVersion=2; // v1 single-tone restore retained
+    static constexpr int sessionStateVersion=4; // v4 adds monotonic pedal identity watermark
+    static constexpr size_t legacyMidiCount=11,dynamicMidiCount=4*(armix::guitarfx::maxBlocks-2);
+    static constexpr size_t midiCapacity=legacyMidiCount+dynamicMidiCount;
     static constexpr std::uint8_t useCurrentBank=255;
     static constexpr int crossfadeFrames=128;
     using AuditionEdit=armix::guitarfx::AuditionEdit;
@@ -39,7 +42,8 @@ public:
     GuitarRigProcessor()
       : juce::AudioProcessor(BusesProperties()
           .withInput("Input",juce::AudioChannelSet::stereo(),true)
-          .withOutput("Output",juce::AudioChannelSet::stereo(),true)) {
+          .withOutput("Output",juce::AudioChannelSet::stereo(),true)),NativeMidiScalarOwner(midiCapacity) {
+        refreshMidiBindings();
         setLatencySamples(armix::guitarfx::GuitarRigCore::processingLatencySamples);
     }
     const juce::String getName() const override {return "Guitar FX Rig";}
@@ -73,6 +77,7 @@ public:
         if(audition_.active()){
             audition_.resetTransient();accepted_=bankPrograms_[activeBank_];++auditionResetSerial_;
         }
+        refreshMidiBindings();
         fadeLeft_=0;
         fullyBypassed_=false;
         ready_=maxBlock>=16&&maxBlock<=8192&&
@@ -213,7 +218,7 @@ private:
         // This closes the pop->ACK gap in stateSnapshotQuiescent(); .smix
         // must never save stale accepted state while audio applies a tone.
         pending_.fetch_add(1,std::memory_order_release);
-        if(queued_.push(next))return true;
+        if(queued_.push(next)){for(size_t i=0;i<program.count;++i)lastPedalId_=std::max(lastPedalId_,program.blocks[i].id);return true;}
         pending_.fetch_sub(1,std::memory_order_release);
         return false;
     }
@@ -234,13 +239,19 @@ public:
                 accepted_=next.program;
                 if(commit)bankPrograms_[next.bank]=next.program;
                 activeBank_=next.bank;
+                if(!midiPending())refreshMidiBindings();
             }
             pending_.fetch_sub(1,std::memory_order_release);
             if(settleMidiScalar(next.requestId,next.applied)){if(next.applied)++midiProgramRevision_;}
             else lastCompletion_=next;
         }
     }
-    size_t midiCount()const noexcept override{return 11;}
+    // Stable IDs survive editor close, bank switches, removal, and session
+    // restore. Never reissue a previously allocated ID in this processor.
+    std::uint32_t allocatePedalId()noexcept{
+        return lastPedalId_<0x7fffffffu?++lastPedalId_:0;
+    }
+    size_t midiCount()const noexcept override{return legacyMidiCount+4*dynamicBindingCount_;}
     bool midiNativeReady()const noexcept override{return isReady();}
     bool midiNativeQuiescent()const noexcept override{return stateSnapshotQuiescent();}
     std::optional<MidiScalarSpec> midiSpec(size_t i)const noexcept override{
@@ -257,43 +268,81 @@ public:
             {"amp.enabled","Amp Enable",0,1,false,2},
             {"cab.enabled","Cab Enable",0,1,false,2},
         }};
-        return i<specs.size()?std::optional<MidiScalarSpec>{specs[i]}:std::nullopt;
+        const auto target=midiTarget(i);
+        if(target.index==armix::guitarfx::maxBlocks)return {};
+        if(i<specs.size())return specs[i];
+        const auto slot=(i-legacyMidiCount)/4,param=(i-legacyMidiCount)%4;
+        const auto& binding=dynamicBindings_[slot];
+        return MidiScalarSpec{binding.keys[param].data(),binding.labels[param].data(),0.,1.,false,param==3?2:0};
     }
     double midiRaw(size_t i)const noexcept override{
-        switch(i){
-            case 0:return accepted_.blocks[0].values[0];
-            case 1:return accepted_.blocks[0].values[1];
-            case 2:return accepted_.blocks[0].values[2];
-            case 3:return accepted_.blocks[1].values[0];
-            case 4:return accepted_.blocks[2].values[0];
-            case 5:return accepted_.blocks[2].values[1];
-            case 6:return accepted_.blocks[2].values[2];
-            case 7:return accepted_.blocks[0].enabled;
-            case 8:return accepted_.blocks[1].enabled;
-            case 9:return accepted_.blocks[2].enabled;
-            case 10:return accepted_.blocks[3].enabled;
-            default:return 0;
-        }
+        const auto target=midiTarget(i);
+        if(target.index==armix::guitarfx::maxBlocks)return 0.;
+        const auto& block=accepted_.blocks[target.index];
+        return target.param==3?double(block.enabled):double(block.values[target.param]);
     }
     void serviceMidiScalar()noexcept override{if(midiPending())serviceCompletions();}
 protected:
+    uint64_t midiBindingEpoch()const noexcept override{return midiBindingEpoch_;}
     bool midiSubmit(size_t i,double raw,uint64_t request,const std::atomic<uint64_t>* fence,uint64_t generation)noexcept override{
-        auto p=accepted_;
-        switch(i){
-            case 0:p.blocks[0].values[0]=float(raw);break;
-            case 1:p.blocks[0].values[1]=float(raw);break;
-            case 2:p.blocks[0].values[2]=float(raw);break;
-            case 3:p.blocks[1].values[0]=float(raw);break;
-            case 4:p.blocks[2].values[0]=float(raw);break;
-            case 5:p.blocks[2].values[1]=float(raw);break;
-            case 6:p.blocks[2].values[2]=float(raw);break;
-            case 7:p.blocks[0].enabled=raw>=.5;break;
-            case 8:p.blocks[1].enabled=raw>=.5;break;
-            case 9:p.blocks[2].enabled=raw>=.5;break;
-            case 10:p.blocks[3].enabled=raw>=.5;break;
-            default:return false;
-        }
+        const auto target=midiTarget(i);
+        if(target.index==armix::guitarfx::maxBlocks)return false;
+        auto p=accepted_;auto& block=p.blocks[target.index];
+        if(target.param==3)block.enabled=raw>=.5;
+        else block.values[target.param]=float(raw);
         return queueProgram(p,request,useCurrentBank,fence,generation);
+    }
+private:
+    struct MidiTarget {size_t index=armix::guitarfx::maxBlocks;unsigned param=0;};
+    struct DynamicBinding {
+        std::uint32_t id=0;armix::guitarfx::Module module=armix::guitarfx::Module::gate;
+        std::array<std::array<char,40>,4> keys{};
+        std::array<std::array<char,80>,4> labels{};
+    };
+    MidiTarget midiTarget(size_t i)const noexcept{
+        using namespace armix::guitarfx;
+        if(i<legacyMidiCount){
+            constexpr std::uint32_t ids[]={1,1,1,2,3,3,3,1,2,3,4};
+            constexpr unsigned params[]={0,1,2,0,0,1,2,3,3,3,3};
+            constexpr Module types[]={Module::gate,Module::overdrive,Module::amplifier,Module::cabinet};
+            const auto j=blockIndex(accepted_,ids[i]);
+            if(j==maxBlocks||accepted_.blocks[j].module!=types[ids[i]-1])return {};
+            return {j,params[i]};
+        }
+        const auto slot=(i-legacyMidiCount)/4;const auto param=unsigned((i-legacyMidiCount)%4);
+        if(slot>=dynamicBindingCount_)return {};
+        const auto& binding=dynamicBindings_[slot];const auto j=blockIndex(accepted_,binding.id);
+        if(j==maxBlocks||accepted_.blocks[j].module!=binding.module||
+           (param!=3&&param>=pedalControlCount(binding.module)))return {};
+        return {j,param};
+    }
+    void refreshMidiBindings()noexcept{
+        using namespace armix::guitarfx;
+        // Sort identities independently of signal order. No slot remap on
+        // reorder. On addition/removal clear only changed receipt slots.
+        std::array<std::uint32_t,maxBlocks-2> ids{};size_t count=0;
+        for(size_t i=0;i<accepted_.count;++i)
+            if(accepted_.blocks[i].id>4&&pedalModule(accepted_.blocks[i].module))ids[count++]=accepted_.blocks[i].id;
+        std::sort(ids.begin(),ids.begin()+count);
+        bool changed=count!=dynamicBindingCount_;
+        for(size_t i=0;i<ids.size();++i){
+            auto& binding=dynamicBindings_[i];
+            const auto index=ids[i]?blockIndex(accepted_,ids[i]):maxBlocks;
+            if(binding.id==ids[i]&&(index==maxBlocks||binding.module==accepted_.blocks[index].module))continue;
+            changed=true;binding={};binding.id=ids[i];
+            for(unsigned p=0;p<4;++p)resetMidiBindingSlot(legacyMidiCount+i*4+p);
+            if(index==maxBlocks)continue;
+            const auto& b=accepted_.blocks[index];binding.module=b.module;
+            for(unsigned p=0;p<4;++p){
+                std::snprintf(binding.keys[p].data(),binding.keys[p].size(),"pedal.%u.%s",unsigned(b.id),p==3?"enabled":p==0?"p0":p==1?"p1":"p2");
+                std::snprintf(binding.labels[p].data(),binding.labels[p].size(),"%s #%u %s",b.module==Module::overdrive?"Drive":blockName(b),unsigned(b.id),p==3?"Enable":pedalControlName(b.module,p));
+            }
+        }
+        // Legacy bindings are fixed IDs. Track disappearance/reappearance
+        // too so stale receipts cannot be attached to a restored target.
+        unsigned mask=0;for(size_t i=0;i<legacyMidiCount;++i)if(midiTarget(i).index!=maxBlocks)mask|=1u<<i;
+        if(mask!=legacyMidiMask_){for(size_t i=0;i<legacyMidiCount;++i)if((mask^legacyMidiMask_)&(1u<<i))resetMidiBindingSlot(i);legacyMidiMask_=mask;changed=true;}
+        dynamicBindingCount_=count;if(changed)++midiBindingEpoch_;
     }
 public:
     Completion lastCompletion() const noexcept {return lastCompletion_;}
@@ -332,13 +381,14 @@ public:
 
     void getStateInformation(juce::MemoryBlock& destination) override {
         serviceCompletions(); // CONTROL only; host holds FX snapshot gate.
-        // GRX1 v2: magic, storage version, active bank, then two bounded
+        // GRX1 v4: magic, storage version, active bank, ID watermark, then two bounded
         // program blocks. Stable field-by-field schema, not struct memcpy.
         // Legacy v1 single-tone snapshots are accepted below.
         juce::MemoryOutputStream writer(destination,false);
         writer.writeInt(static_cast<int>(stateMagic));
         writer.writeInt(sessionStateVersion);
         writer.writeInt(static_cast<int>(activeBank_));
+        writer.writeInt(static_cast<int>(lastPedalId_));
         for(const auto& bank:bankPrograms_){
             writer.writeInt(static_cast<int>(bank.count));
             for(std::size_t i=0;i<bank.count;++i) {
@@ -351,7 +401,7 @@ public:
         }
     }
     bool restoreUnpublishedState(const void* bytes,int length) {
-        constexpr int maxBytes=stateHeaderBytes+2*4+
+        constexpr int maxBytes=stateHeaderBytes+4+2*4+
             2*static_cast<int>(armix::guitarfx::maxBlocks)*stateBlockBytes;
         if(published_||!bytes||length<stateHeaderBytes||length>maxBytes)
             return false;
@@ -359,14 +409,16 @@ public:
         if(static_cast<std::uint32_t>(reader.readInt())!=stateMagic)
             return false;
         const int storageVersion=reader.readInt();
-        if(storageVersion!=1 && storageVersion!=sessionStateVersion)return false;
+        if(storageVersion<1||storageVersion>sessionStateVersion)return false;
         int selected=0;
-        if(storageVersion==sessionStateVersion) {
+        if(storageVersion>=2) {
             selected=reader.readInt();
             if(selected<0||selected>1)return false;
         }
+        std::uint32_t watermark=4,maxId=4;
+        if(storageVersion>=4){if(length<stateHeaderBytes+4)return false;const int raw=reader.readInt();if(raw<4)return false;watermark=std::uint32_t(raw);}
         std::array<armix::guitarfx::Program,2> candidateBanks{};
-        int byteCount=storageVersion==1?8:stateHeaderBytes;
+        int byteCount=storageVersion==1?8:stateHeaderBytes+(storageVersion>=4?4:0);
         const int entries=storageVersion==1?1:2;
         for(int bank=0;bank<entries;++bank){
             const int count=reader.readInt();
@@ -382,17 +434,22 @@ public:
                 const int rawId=reader.readInt();
                 const int rawType=reader.readInt();
                 const int rawEnabled=reader.readInt();
-                if(rawId<=0||rawEnabled<0||rawEnabled>1)return false;
-                block.id=static_cast<std::uint32_t>(rawId);
+                if(rawId<=0||rawType<int(armix::guitarfx::Module::gate)||rawType>int(armix::guitarfx::Module::tremolo)||rawEnabled<0||rawEnabled>1)return false;
+                block.id=static_cast<std::uint32_t>(rawId);maxId=std::max(maxId,block.id);
                 block.module=static_cast<armix::guitarfx::Module>(rawType);
                 block.enabled=rawEnabled!=0;
                 for(auto& value:block.values)value=reader.readFloat();
             }
             byteCount+=count*stateBlockBytes;
+            if(armix::guitarfx::validate(candidate)!=armix::guitarfx::ProgramError::none)return false;
+            if(storageVersion<3)armix::guitarfx::migrateLegacyGear(candidate);
+            // Legacy layouts bound MIDI to four semantic roles. Canonicalize those
+            // identities on migration, even for an old valid non-factory ID set.
+            if(storageVersion<4){if(!armix::guitarfx::legacyRigLayout(candidate))return false;for(unsigned i=0;i<4;++i)candidate.blocks[i].id=i+1;}
             if(!armix::guitarfx::GuitarRigCore::supportsProgram(candidate))
                 return false;
         }
-        if(byteCount!=length||!reader.isExhausted())return false;
+        if(byteCount!=length||!reader.isExhausted()||(storageVersion>=4&&watermark<maxId))return false;
         if(storageVersion==1)candidateBanks[1]=candidateBanks[0];
         const auto& chosen=candidateBanks[static_cast<std::size_t>(selected)];
         if(ready_){
@@ -403,7 +460,7 @@ public:
         }
         bankPrograms_=candidateBanks;
         activeBank_=static_cast<std::uint8_t>(selected);
-        accepted_=chosen;
+        accepted_=chosen;lastPedalId_=std::max(watermark,maxId);refreshMidiBindings();
         audition_=armix::guitarfx::AuditionTransaction{};++auditionResetSerial_;
         return true;
     }
@@ -439,6 +496,11 @@ private:
     std::uint8_t activeBank_=0; // CONTROL only, after ACK
     armix::guitarfx::AuditionTransaction audition_{};
     std::uint64_t auditionResetSerial_=0;
+    std::uint32_t lastPedalId_=4;
+    std::array<DynamicBinding,armix::guitarfx::maxBlocks-2> dynamicBindings_{};
+    size_t dynamicBindingCount_=0;
+    unsigned legacyMidiMask_=0;
+    uint64_t midiBindingEpoch_=0;
     std::atomic<float> inputPeak_{0.f},outputPeak_{0.f};
     std::atomic<std::uint64_t> processedBlocks_{0};
     double rate_=0.;

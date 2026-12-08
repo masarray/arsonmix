@@ -104,6 +104,54 @@ struct Forge65RuntimeProbe {
   click(ui.auditionButtons_[0]);click(ui.library_[3]);settle();click(ui.auditionButtons_[0]);settle();
   require(!p.auditionActive()&&p.auditionCanUndo()&&armix::guitarfx::sameTone(candidate,p.acceptedBankProgram(0)),"Keep commits acknowledged candidate");
   click(ui.auditionButtons_[1]);settle();require(!p.auditionCanUndo()&&armix::guitarfx::sameTone(bankA,p.acceptedProgram())&&armix::guitarfx::sameTone(savedB,p.acceptedBankProgram(1)),"Undo and untouched other bank");
+  // Real catalog row clicks, audition rollback and GRX1 v3 round-trip.
+  using armix::guitarfx::GearCategory;
+  click(ui.auditionButtons_[0]);click(ui.navButtons_[3]);click(ui.libraryMenu_.rows_[4]);click(ui.libraryMenu_.rows_[1]);save("12-model-catalog.png");click(ui.libraryMenu_.rows_[2]);settle();
+  require(armix::guitarfx::gearId(p.acceptedProgram(),GearCategory::amplifier)==1&&armix::guitarfx::sameTone(bankA,p.acceptedBankProgram(0)),"catalog preview uses PCM not artwork");
+  click(ui.auditionButtons_[0]);settle();juce::MemoryBlock modelState;p.getStateInformation(modelState);
+  GuitarRigProcessor restored;require(restored.restoreUnpublishedState(modelState.getData(),int(modelState.getSize())),"v3 model restore");
+  require(armix::guitarfx::gearId(restored.acceptedProgram(),GearCategory::amplifier)==1,"model ID survives restore");
+  click(ui.auditionButtons_[1]);settle();require(armix::guitarfx::sameTone(p.acceptedProgram(),bankA),"model Undo");
+  // Native variable topology, real hit targets and existing transaction/PCM path.
+  using namespace armix::guitarfx;
+  click(ui.boardEdit_);require(ui.dynamicBoardStage(),"dynamic board opens from legacy layout");
+  click(ui.boardActions_[2]);const auto compId=ui.boardSelectedId_;settle();
+  click(ui.boardActions_[3]);const auto tremId=ui.boardSelectedId_;settle();
+  require(p.acceptedProgram().count==6&&compId!=tremId,"two real added pedals");
+  click(ui.boardActions_[4]);settle();
+  require(blockIndex(p.acceptedProgram(),tremId)<blockIndex(p.acceptedProgram(),compId),"ordered PCM program");
+  set(ui.boardKnobs_[0],.73);settle();
+  require(std::abs(p.acceptedProgram().blocks[blockIndex(p.acceptedProgram(),tremId)].values[0]-.73f)<.001f,"selected stable ID parameter");
+  click(ui.boardSwitch_);settle();require(!p.acceptedProgram().blocks[blockIndex(p.acceptedProgram(),tremId)].enabled,"dynamic pedal bypass");
+  const auto midiKey="pedal."+std::to_string(compId)+".p0";
+  auto midiIndex=p.midiIndex(midiKey,false);require(midiIndex.has_value(),"dynamic MIDI identity");
+  auto fence=std::make_shared<std::atomic<uint64_t>>(1);
+  require(p.queueMidiScalar(*midiIndex,.64,fence,1),"dynamic MIDI submit");settle();
+  require(std::abs(p.acceptedProgram().blocks[blockIndex(p.acceptedProgram(),compId)].values[0]-.64f)<.001f,"dynamic MIDI accepted after reorder");
+  const auto expanded=p.acceptedProgram();juce::MemoryBlock expandedState;p.getStateInformation(expandedState);
+  GuitarRigProcessor restoredBoard;require(restoredBoard.restoreUnpublishedState(expandedState.getData(),int(expandedState.getSize())),"v4 topology restore");
+  require(sameTone(restoredBoard.acceptedProgram(),expanded)&&restoredBoard.allocatePedalId()>tremId,"stable identity watermark on restore");
+  save("13-expanded-board.png");
+  // Two drive pedals must own separate algorithmic model parameters.
+  click(ui.boardActions_[1]);const auto secondDrive=ui.boardSelectedId_;settle();
+  click(ui.navButtons_[3]);click(ui.libraryMenu_.rows_[0]);click(ui.libraryMenu_.rows_[3]);settle();
+  require(blockGearId(p.acceptedProgram().blocks[blockIndex(p.acceptedProgram(),secondDrive)])==2&&
+          blockGearId(p.acceptedProgram().blocks[blockIndex(p.acceptedProgram(),2)])==0,"independent drive model selection");
+  click(ui.boardActions_[6]);settle();require(blockIndex(p.acceptedProgram(),secondDrive)==maxBlocks,"remove second drive");
+  click(ui.boardChainHits_[unsigned(firstModuleIndex(expanded,Module::amplifier))]);settle();
+  set(ui.sliders_[0],.46);settle();require(std::abs(p.acceptedProgram().blocks[firstModuleIndex(p.acceptedProgram(),Module::amplifier)].values[0]-.46f)<.001f,"amp binding after topology");
+  click(ui.boardEdit_);click(ui.boardRows_[unsigned(blockIndex(ui.draft_,tremId))]);click(ui.boardActions_[6]);settle();
+  require(blockIndex(p.acceptedProgram(),tremId)==maxBlocks&&!p.midiIndex("pedal."+std::to_string(tremId)+".p0",false),"deleted pedal MIDI target removed");
+  click(ui.auditionButtons_[0]);click(ui.boardActions_[2]);settle();click(ui.auditionButtons_[1]);settle();
+  require(p.acceptedProgram().count==5,"topology audition Cancel");
+  const auto boardBeforeKeep=p.acceptedProgram();click(ui.auditionButtons_[0]);click(ui.boardActions_[3]);settle();const auto kept=p.acceptedProgram();
+  click(ui.auditionButtons_[0]);settle();require(sameTone(p.acceptedBankProgram(0),kept),"topology Keep");
+  click(ui.auditionButtons_[1]);settle();require(sameTone(p.acceptedProgram(),boardBeforeKeep),"topology Undo");
+  click(ui.bankButtons_[1]);settle();require(sameTone(p.acceptedProgram(),savedB),"other bank preserved");
+  click(ui.bankButtons_[0]);settle();require(sameTone(p.acceptedProgram(),boardBeforeKeep),"expanded bank restored");
+  // Restore baseline A/B for the pre-existing close rollback probe.
+  require(p.queueProgram(bankA,p.nextRequestId()),"restore legacy tone after board probe");for(int n=0;n<8;++n){block();p.serviceCompletions();}ui.syncAudibleTone();
+  if(ui.boardEditing_)ui.toggleBoardEditor();
   require(ui.close_.getWidth()==44&&ui.close_.getHeight()==44,"V8.2 close hit geometry with canonical glyph");
   for(float x:{20.f,560.f,980.f,1140.f,1260.f,1500.f,1660.f})require(ui.headerDragArea({x,45.f}),"full header drag area");
   require(!ui.headerDragArea({1500,109}),"navigation is not titlebar");
@@ -120,7 +168,7 @@ struct Forge65RuntimeProbe {
   owner.reset(p.createEditorAndMakeActive());auto& reopened=dynamic_cast<GuitarRigEditor&>(*owner);
   reopened.stopTimer();reopened.timerCallback();
   require(!reopened.observedLive()&&armix::guitarfx::sameTone(reopened.draft_,bankA),"reopen retains tone without stale PCM");
-  require(out.getChildFile("report.txt").replaceWithText("FORGE_V68_NATIVE_SMOKE_PASS "+source+" | V8.2 approved hardware artwork, contextual editors and library drawer; actual embedded editor; custom preset, resize, canonical close callback, hit targets, seven scalar controls, four module toggles, A/B, PCM ACK, transactional audition/cancel/keep/undo and close rollback, timeout and reopen. No physical device or listening FAT.\n"),"report");
+  require(out.getChildFile("report.txt").replaceWithText("FORGE_V68_NATIVE_SMOKE_PASS "+source+" | V8.2 approved hardware artwork, contextual editors, ordered pedalboard and library drawer; actual embedded editor; custom preset, resize, canonical close callback, hit targets, seven scalar controls, four module toggles, A/B, PCM ACK, transactional audition/cancel/keep/undo and close rollback, timeout and reopen. No physical device or listening FAT.\n"),"report");
  }
 };
 }

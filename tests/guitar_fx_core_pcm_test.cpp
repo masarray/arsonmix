@@ -259,6 +259,60 @@ int main() {
     std::cout<<"GFX 2X ALIAS PASS 9k -> 21k: "
              <<aliasedThirdDb<<" dBc (legacy native-rate: -16.6682 dBc)\n";
 
+    // Every selectable model independently alters real PCM. Test the exact
+    // same input and all other settings unchanged; no cosmetic model IDs.
+    for(unsigned c=0;c<gearCategories;++c){
+        auto base=factoryTone(2);base.blocks[0].enabled=false;
+        const auto category=static_cast<GearCategory>(c);
+        for(double rate:{44100.,48000.,96000.}){
+            std::array<std::array<float,1024>,gearModels> outputs{};
+            for(unsigned id=0;id<gearModels;++id){
+                Program model;assert(selectGear(base,category,id,model));
+                GuitarRigCore voice;assert(voice.prepare(rate,model));
+                for(std::size_t i=0;i<1024;++i)outputs[id][i]=.12f*std::sin(2.*3.141592653589793*330.*i/rate)+.06f*std::sin(2.*3.141592653589793*3300.*i/rate);
+                auto right=outputs[id];voice.processStereo(outputs[id].data(),right.data(),right.size());
+                for(std::size_t i=0;i<right.size();++i)assert(std::isfinite(right[i])&&right[i]==outputs[id][i]);
+                for(unsigned prior=0;prior<id;++prior){double diff=0.;for(std::size_t i=128;i<1024;++i)diff+=std::abs(outputs[id][i]-outputs[prior][i]);assert(diff>.01);}
+            }
+        }
+    }
+    std::cout<<"GFX MODEL CATALOG PASS 5 categories x 4 independently audible models x 3 sample rates\n";
+
+    // Variable topology: real ordering, two new DSP classes, empty pedalboard
+    // and stable-ID transition. No new PDC or synthetic module placeholders.
+    {
+        auto base=factoryTone(2);base.blocks[0].enabled=false;
+        Program expanded,swapped,removed;
+        assert(insertPedal(base,Module::compressor,5,2,expanded));
+        assert(insertPedal(expanded,Module::tremolo,6,3,swapped));expanded=swapped;
+        assert(movePedalBefore(expanded,2,5,swapped));
+        GuitarRigCore original,withPedals,reordered;
+        assert(original.prepare(48000.,base)&&withPedals.prepare(48000.,expanded)&&reordered.prepare(48000.,swapped));
+        std::array<float,4096> a{},b{},c{};
+        for(std::size_t i=0;i<a.size();++i)a[i]=.30f*std::sin(2.*3.141592653589793*330.*i/48000.);
+        b=c=a;auto ar=a,br=b,cr=c;
+        original.processStereo(a.data(),ar.data(),a.size());
+        withPedals.processStereo(b.data(),br.data(),b.size());
+        reordered.processStereo(c.data(),cr.data(),c.size());
+        double diff=0.,orderDiff=0.;for(std::size_t i=256;i<a.size();++i){
+            assert(std::isfinite(b[i])&&b[i]==br[i]&&c[i]==cr[i]);
+            diff+=std::fabs(a[i]-b[i]);orderDiff+=std::fabs(b[i]-c[i]);
+        }
+        assert(diff>.1&&orderDiff>.1);
+        assert(reordered.inheritCompatibleHistory(withPedals));
+        assert(removePedal(expanded,5,removed));expanded=removed;
+        assert(removePedal(expanded,6,removed));expanded=removed;
+        assert(removePedal(expanded,1,removed));expanded=removed;
+        assert(removePedal(expanded,2,removed));expanded=removed;
+        assert(expanded.count==2);
+        expanded.blocks[0].enabled=expanded.blocks[1].enabled=false;
+        assert(original.prepare(48000.,expanded));a.fill(0.f);ar=a;a[0]=ar[0]=1.f;
+        original.processStereo(a.data(),ar.data(),a.size());
+        assert(a[48]==1.f&&ar[48]==1.f);
+        for(std::size_t i=0;i<a.size();++i)if(i!=48)assert(a[i]==0.f);
+        std::cout<<"GFX PEDAL TOPOLOGY PASS insert/remove/reorder, compressor/tremolo, stable history, 48 sample bypass\\n";
+    }
+
     // Non-gating CI CPU characterization at 128-frame blocks. These
     // measurements MUST NOT be used as ASIO hardware CPU or latency claims.
     double checkSum=0.;
