@@ -196,7 +196,7 @@ public:
                         processor=std::make_unique<SavedBuiltInFxHold>(state.bytes,wet);
                         processor->prepareToPlay(sampleRate,frames);
                         heldSlot=true;faultDryEligible=false;
-                        held.add(ch.name+" / "+juce::String(static_cast<int>(insert.slot+1))+
+                        held.add(juce::String(ch.name)+" / "+juce::String(static_cast<int>(insert.slot+1))+
                             " "+builtIn->name+": "+error);
                     }
                     if(auto* native=dynamic_cast<armix::mixer::RealtimeNativeFxControl*>(processor.get());

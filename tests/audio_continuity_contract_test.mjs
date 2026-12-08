@@ -1077,7 +1077,7 @@ test('formerly-live format Apply stages retained isolated owners with one termin
  assert.match(stage,/currentStamp.resumeMain=stamp.resumeMain/);
  assert.match(stage,/liveApplyCompletion\("Audio binding changed during isolated Apply",false\)/);
  assert.ok(stage.indexOf('if(!ownsBinding)')<stage.indexOf('safe->restoreDeviceMixerSession'));
- assert.match(stage,/live.restoreNativeMixerSession\(std::move\(job->doc\),job->states,\s*plan.replacePristineStartup,nullptr,plan.bindingMode,&factory\)/);
+ assert.match(stage,/safe->restoreDeviceMixerSession\(std::move\(job->doc\),job->states,\s*plan.replacePristineStartup,plan.bindingMode,&factory,allowFxHold\)/);
  assert.match(stage,/\*liveApplyDeferred=true/);
  assert.match(coordinator,/return rollbackVerified\(manager,plan,hooks\)/);
  assert.match(coordinator,/activePurpose\(\)!=Purpose::explicitApply \|\| isMappingOnly\(plan\)/);
@@ -1095,7 +1095,7 @@ test('live Apply obtains fresh retained FX receipts cooperatively before isolate
  assert.match(step,/if\(!done\)\{scheduleLiveApplyCapture\(job\);return;\}\s*if\(!ownsLiveApplyCapture\(\*job\)\)/);
  assert.match(step,/monotonicMilliseconds\(\)-job->startedMs>=8000/);
  assert.match(step,/if\(!done\)\{scheduleLiveApplyCapture\(job\);return;\}/);
- assert.match(step,/restoreSavedMixerSession\(false,job->mode,false,job->complete,\s*&deferred,&job->capture\)/);
+ assert.match(step,/restoreSavedMixerSession\(false,job->mode,false,job->complete,\s*&deferred,&job->capture,true\)/);
  assert.match(step,/if\(!deferred\)job->complete\(result,true\)/);
  const read=main.split('doc,states,[this,capturedRetained]')[1].split('if(checkpoint.source')[0];
  assert.match(read,/retainedDoc=std::move\(capturedRetained->document\)/);

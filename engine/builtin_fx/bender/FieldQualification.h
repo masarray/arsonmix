@@ -139,7 +139,6 @@ static void runFluxFieldQualification(const juce::File& out,const juce::String& 
         require(Restore::prepare(doc,{bad,good},formats,48000.,480,1,2,bank,nullptr,&held).isEmpty(),
             "authenticated empty FX state isolated");
         require((*bank->ownerForControl({1},0))->captureLiveState(saved)&&saved.isEmpty(),"empty original state preserved");
-        std::cout<<"DEVICE_APPLY_FLUX_STATE_ISOLATION_PASS\n";
-    }
+        }
     require(out.getChildFile("report.txt").replaceWithText("FLUX_V36_NATIVE_SMOKE_PASS "+source+" | DEVICE_APPLY_FLUX_STATE_ISOLATION_PASS; exact embedded JUCE renderer; HWND region compact/expanded/collapsed/reopen; popup open/dismiss; preset button; sequence gesture ownership; real PCM ACK; hidden timer/telemetry stop; actual preset/close focus screenshots; 150% raster (not physical multi-monitor DPI).\n"),"receipt");
 }
