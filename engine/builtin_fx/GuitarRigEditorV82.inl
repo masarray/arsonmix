@@ -105,7 +105,7 @@
                 for(unsigned i=0;i<3;++i){label(controlNames_[2][i],{393.f+275.f*i,386,148,26},18,ink);label(juce::String(draft_.blocks[2].values[i]*100.f,0)+"%",{513.f+275.f*i,446,60,20},12,gold,left);}
                 const bool enabled=accepted_.blocks[2].enabled;
                 image(g,enabled?precision_.ledOn:precision_.ledOff,{1189,437,20,20});label(enabled?"AMP ON":"AMP OFF",{1158,466,82,22},13,enabled?gold:muted);
-                analogPeak(g,precision_.meter,{1300,399,278,104},meterOut_);
+                analogPeak(g,precision_.meter,{1300,399,278,104},needle_);
             }else{
                 tile(3,{120,201,680,291.04f});
                 label("FORGE DUAL CABINET",{878,223,680,42},30,ink,left);label("Original cabinet filter",{880,273,650,24},16,muted,left);
@@ -133,8 +133,10 @@
             for(unsigned i=0;i<4;++i){
                 tile(i,chainArt(i));const bool selected=tab_!=0&&focus_==i;const bool enabled=accepted_.blocks[i].enabled;
                 label(labels[i],{center[i]-140,679,280,20},14,selected?gold:ink);
+                const bool pending=draft_.blocks[i].enabled!=enabled;
                 const auto b=modulePower(i);image(g,precision_.power,b);image(g,enabled&&wet?precision_.ledOn:precision_.ledOff,{b.getX()+5,b.getY()+7,9,9});
-                label(enabled?"ON":"OFF",{b.getX()+15,b.getY(),35,23},10,enabled?gold:muted);
+                if(pending){g.setColour(juce::Colour(0xffffb54f));g.fillEllipse({b.getX()+6,b.getY()+8,7,7});}
+                label(pending?"WAIT":enabled?"ON":"OFF",{b.getX()+15,b.getY(),35,23},10,pending?juce::Colour(0xffffb54f):enabled?gold:muted);
                 if(selected){g.setColour(gold.withAlpha(.65f+.35f*opticalPaint_[i]));g.fillRoundedRectangle(Rect{center[i]-90,705,180,2},1);}
             }
         }
@@ -142,7 +144,7 @@
             panel(g,{34,731,1604,58});label("FACTORY TONES",{51,738,135,20},11,gold,left);
             for(unsigned i=0;i<4;++i){image(g,selectedPreset_==int(i)+1?precision_.navOn:precision_.navOff,tone(i));label(armix::guitarfx::factoryToneNames[i],tone(i),13,selectedPreset_==int(i)+1?gold:ink);}
             label("IN",{917,735,43,19},11,muted,left);label("OUT",{1133,735,43,19},11,muted,left);
-            auto db=[](const MeterLane& m){return m.db<=-120?juce::String("—"):juce::String(m.db)+" dBFS";};
+            auto db=[](const MeterLane& m){return m.db<=-120?juce::String("-"):juce::String(m.db)+" dBFS";};
             label(db(meterIn_),{964,735,161,19},10,muted,right);label(db(meterOut_),{1180,735,161,19},10,muted,right);
             OpticalMeter::shared().paint(g,{917,752,210,19.272f},meterIn_);OpticalMeter::shared().paint(g,{1133,752,210,19.272f},meterOut_);
             label("I/O PEAK",{1350,736,264,19},11,muted,right);

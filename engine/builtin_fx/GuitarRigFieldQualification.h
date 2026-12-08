@@ -76,7 +76,9 @@ struct Forge65RuntimeProbe {
   require(std::abs(edited.blocks[0].values[0]-.37f)<.001f&&std::abs(edited.blocks[0].values[1]-.25f)<.001f&&std::abs(edited.blocks[0].values[2]-.60f)<.001f&&std::abs(edited.blocks[1].values[0]-.70f)<.001f,"four independent pedal values");
   const bool gateWasOn=p.acceptedProgram().blocks[0].enabled,driveWasOn=p.acceptedProgram().blocks[1].enabled;
   require(ui.stomp_.getToggleState()==gateWasOn&&ui.driveStomp_.getToggleState()==driveWasOn,"initial latched switch readback");
-  click(ui.stomp_);click(ui.driveStomp_);settle();
+  click(ui.stomp_);click(ui.driveStomp_);
+  require(ui.stomp_.getToggleState()==!gateWasOn&&ui.driveStomp_.getToggleState()==!driveWasOn&&p.acceptedProgram().blocks[0].enabled==gateWasOn,"immediate mechanical intent before PCM ACK");
+  save("11-pedal-pending.png");settle();
   require(p.acceptedProgram().blocks[0].enabled!=gateWasOn&&p.acceptedProgram().blocks[1].enabled!=driveWasOn,"pedal bypass ACK");
   require(ui.stomp_.getToggleState()==!gateWasOn&&ui.driveStomp_.getToggleState()==!driveWasOn,"mechanical state follows ACK");
   save("03-pedals-bypassed.png");
@@ -103,6 +105,10 @@ struct Forge65RuntimeProbe {
   require(!p.auditionActive()&&p.auditionCanUndo()&&armix::guitarfx::sameTone(candidate,p.acceptedBankProgram(0)),"Keep commits acknowledged candidate");
   click(ui.auditionButtons_[1]);settle();require(!p.auditionCanUndo()&&armix::guitarfx::sameTone(bankA,p.acceptedProgram())&&armix::guitarfx::sameTone(savedB,p.acceptedBankProgram(1)),"Undo and untouched other bank");
   require(ui.close_.getWidth()==44&&ui.close_.getHeight()==44,"V8.2 close hit geometry with canonical glyph");
+  for(float x:{20.f,560.f,980.f,1140.f,1260.f,1500.f,1660.f})require(ui.headerDragArea({x,45.f}),"full header drag area");
+  require(!ui.headerDragArea({1500,109}),"navigation is not titlebar");
+  require(ui.getComponentAt(1500,45)==&ui&&ui.getComponentAt(560,45)==&ui,"right and left background header hit");
+  require(ui.presetHit_.owner==&ui&&ui.rigPower_.owner==&ui&&ui.scale_.owner==&ui&&ui.bankButtons_[1].owner==&ui,"interactive header drag owners");
   bool closed=false;ui.bindHostWindow([&]{closed=true;},{});ui.setWindowScale(1.f);click(ui.close_);require(closed,"host close callback");
   // Offline timeout and quantized unchanged state are tested without sleeping.
   ui.lastBlockMs_=juce::Time::getMillisecondCounter()-1000u;ui.timerCallback();

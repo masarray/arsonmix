@@ -36,6 +36,33 @@ class GuitarRigEditor final : public juce::AudioProcessorEditor,
         void mouseDown(const juce::MouseEvent& event) override {if(onGesture)onGesture();juce::Slider::mouseDown(event);if(premium)repaint();}
         void mouseUp(const juce::MouseEvent& event) override {juce::Slider::mouseUp(event);if(premium)repaint();}
     };
+    // Header controls keep a normal click and keyboard action. Crossing the
+    // drag threshold captures the window and suppresses the click on release.
+    struct HeaderButton final : juce::TextButton {
+        GuitarRigEditor* owner=nullptr;
+        bool armed=false,dragged=false;
+        void mouseDown(const juce::MouseEvent& e) override {
+            armed=owner&&e.mods.isLeftButtonDown()&&owner->beginHeaderDrag(e.getEventRelativeTo(owner));
+            dragged=false;juce::TextButton::mouseDown(e);
+        }
+        void mouseDrag(const juce::MouseEvent& e) override {
+            if(armed&&(dragged||e.getDistanceFromDragStart()>=5)){
+                dragged=true;setState(juce::Button::buttonNormal);owner->mouseDrag(e.getEventRelativeTo(owner));return;
+            }
+            juce::TextButton::mouseDrag(e);
+        }
+        void mouseUp(const juce::MouseEvent& e) override {
+            const bool suppress=dragged;armed=dragged=false;
+            if(owner)owner->mouseUp(e.getEventRelativeTo(owner));
+            if(suppress){setState(juce::Button::buttonNormal);return;}
+            juce::TextButton::mouseUp(e);
+        }
+    };
+    struct NeedleTimer final : juce::Timer {
+        explicit NeedleTimer(GuitarRigEditor& e):editor(e){}
+        void timerCallback() override {editor.tickNeedle(juce::Time::getMillisecondCounterHiRes());}
+        GuitarRigEditor& editor;
+    };
     struct OpticalTimer final : juce::Timer {
         explicit OpticalTimer(GuitarRigEditor& e):editor(e){}
         void timerCallback() override {editor.advanceOptics(juce::Time::getMillisecondCounter());}
@@ -224,7 +251,8 @@ public:
         stompLook_.off=stompOff_;stompLook_.on=stompOn_;
         const bool v65=usesHardwareChrome();
         if(v65){focus_=0;knobsLook_.projected=true;driveLook_.projected=true;driveLook_.image=forge_.goldcap;
-            forgeStompLook_.art=&forge_;forgeRockerLook_.art=&forge_;}
+            forgeStompLook_.art=&forge_;forgeStompLook_.precision=usesPrecisionChrome();forgeRockerLook_.art=&forge_;}
+        if(v65){presetHit_.owner=this;scale_.owner=this;rigPower_.owner=this;for(auto& b:bankButtons_)b.owner=this;}
         setSize(v65?int(canvasWidth()):1060,v65?int(canvasHeight()):640);
         for(std::size_t i=0;i<armix::guitarfx::factoryToneNames.size();++i)
             preset_.addItem(armix::guitarfx::factoryToneNames[i],
@@ -384,7 +412,7 @@ public:
         startTimerHz(15); // UI only, never a second audio timer/callback.
     }
     ~GuitarRigEditor() override {
-        opticsReady_=false;opticalTimer_.stopTimer();
+        opticsReady_=false;opticalTimer_.stopTimer();needleTimer_.stopTimer();
         for(auto& b:focusButtons_)b.onStateChange=nullptr;
         stopTimer();
         // Closing a floating native editor must not discard the last knob
@@ -542,18 +570,25 @@ public:
         if(usesHardwareChrome())setWindowScale(displayFit(anchor));
     }
     void dismissPresetMenu(){if(presetMenu_.isVisible())presetMenu_.setVisible(false);}
+    bool headerDragArea(juce::Point<float> p) const noexcept {
+        return p.x>=0.f&&p.x<canvasWidth()&&p.y>=0.f&&p.y<(usesPrecisionChrome()?92.f:77.f);
+    }
+    bool beginHeaderDrag(const juce::MouseEvent& event){
+        if(!usesHardwareChrome()||!hostClose_||!event.mods.isLeftButtonDown())return false;
+        const auto p=event.position.transformedBy(juce::AffineTransform::scale(canvasWidth()/getWidth(),canvasHeight()/getHeight()));
+        if(!headerDragArea(p))return false;
+        if(auto* top=getTopLevelComponent();top&&top!=this){
+            windowDragging_=true;windowDragger_.startDraggingComponent(top,event);return true;
+        }
+        return false;
+    }
     void mouseDown(const juce::MouseEvent& event) override {
         if(!usesHardwareChrome())return;
+        if(beginHeaderDrag(event))return;
         const auto p=event.position.transformedBy(juce::AffineTransform::scale(canvasWidth()/getWidth(),canvasHeight()/getHeight()));
         if(usesPrecisionChrome()){
-            if(hostClose_&&p.y<92.f&&p.x<550.f){if(auto* top=getTopLevelComponent();top&&top!=this){windowDragging_=true;windowDragger_.startDraggingComponent(top,event);return;}}
             if(tab_==1)for(unsigned i=0;i<2;++i)if(forge82::pedal(i,false).contains(p)){selectFocus(i);break;}
             return;
-        }
-        if(hostClose_&&p.y>=13.f&&p.y<72.f&&p.x>=16.f&&p.x<360.f){
-            if(auto* top=getTopLevelComponent();top&&top!=this){
-                windowDragging_=true;windowDragger_.startDraggingComponent(top,event);return;
-            }
         }
         if(tab_>1)return;
         for(unsigned i=0;i<2;++i)if(forge65::hero(i).contains(p)){selectFocus(i);break;}
@@ -562,7 +597,7 @@ public:
         if(windowDragging_)if(auto* top=getTopLevelComponent();top&&top!=this)windowDragger_.dragComponent(top,event,nullptr);
     }
     void mouseUp(const juce::MouseEvent&) override {windowDragging_=false;}
-    void visibilityChanged() override {if(!isShowing()){dismissPresetMenu();libraryMenu_.setVisible(false);}}
+    void visibilityChanged() override {if(!isShowing()){windowDragging_=false;needleTimer_.stopTimer();dismissPresetMenu();libraryMenu_.setVisible(false);}}
     void paintOverChildren(juce::Graphics& g) override {
         if(usesPrecisionChrome()){
             if(hostOverlay_==HostOverlay::none)return;
@@ -684,6 +719,11 @@ private:
         active|=navMotion_.active(now);
         if(!active)opticalTimer_.stopTimer();
     }
+    void tickNeedle(double now){
+        const bool changed=needle_.advance(now);
+        if(tab_==2&&usesPrecisionChrome()&&changed)repaint(scaled82({1300,399,278,104}));
+        if(tab_!=2||!needle_.moving()||!isShowing())needleTimer_.stopTimer();
+    }
     static int meterSegments(float peak,bool live) noexcept {
         return live&&std::isfinite(peak)?juce::roundToInt(16.f*juce::jlimit(0.f,1.f,peak)):0;
     }
@@ -769,8 +809,16 @@ private:
         const double meterNow=juce::Time::getMillisecondCounterHiRes();
         const bool inputChanged=meterIn_.observe(input,fresh,live,meterNow);
         const bool outputChanged=meterOut_.observe(output,fresh,live,meterNow);
+        if(usesPrecisionChrome()){
+            const float target=live&&meterOut_.state.lastFrame>=0.&&meterNow-meterOut_.state.lastFrame<=100.
+                ?meterOut_.state.lastDb:-60.f;
+            const bool moved=needle_.retarget(target,meterNow);
+            if(tab_==2&&moved)repaint(scaled82({1300,399,278,104}));
+            if(tab_==2&&needle_.moving()&&isShowing()){if(!needleTimer_.isTimerRunning())needleTimer_.startTimerHz(60);}
+            else needleTimer_.stopTimer();
+        }
         if(inputChanged||outputChanged){
-            if(usesPrecisionChrome()){repaint(scaled82({912,731,435,58}));if(tab_==2&&outputChanged)repaint(scaled82({1300,399,278,104}));}
+            if(usesPrecisionChrome()){repaint(scaled82({912,731,435,58}));}
             else{repaint(scaled({796,21,230,43}));repaint(scaled({320,838,703,28}));}
         }
         const int in=meterSegments(input,live),out=meterSegments(output,live);
@@ -1003,8 +1051,15 @@ private:
             power_[i].setToggleState(accepted_.blocks[i].enabled,juce::dontSendNotification);
             power_[i].setTitle(juce::String(names_[i])+" "+(accepted_.blocks[i].enabled?"ON":"OFF"));
         }
-        stomp_.setToggleState(accepted_.blocks[0].enabled,juce::dontSendNotification);
-        driveStomp_.setToggleState(accepted_.blocks[1].enabled,juce::dontSendNotification);
+        if(usesPrecisionChrome()){
+            // Mechanical intent is immediate; amber lamp and WAIT label distinguish
+            // it from the accepted PCM state until the canonical ACK arrives.
+            stomp_.setToggleState(draft_.blocks[0].enabled,juce::dontSendNotification);
+            driveStomp_.setToggleState(draft_.blocks[1].enabled,juce::dontSendNotification);
+        }else{
+            stomp_.setToggleState(accepted_.blocks[0].enabled,juce::dontSendNotification);
+            driveStomp_.setToggleState(accepted_.blocks[1].enabled,juce::dontSendNotification);
+        }
         ampRocker_.setToggleState(accepted_.blocks[2].enabled,juce::dontSendNotification);
     }
     void refreshForgeWidgets(){
@@ -1034,11 +1089,13 @@ private:
         }
         if(m<2){
             const auto b=stomp(m,r);
-            centreState(g,forge_.ledoff,forge_.ledon,led(b),accepted_.blocks[m].enabled,.68f);
+            if(usesPrecisionChrome())pedalLamp(g,led(b),accepted_.blocks[m].enabled,draft_.blocks[m].enabled!=accepted_.blocks[m].enabled);
+            else centreState(g,forge_.ledoff,forge_.ledon,led(b),accepted_.blocks[m].enabled,.68f);
             // Stable shadow beneath the mechanical sprite, independent of its press state.
             auto sh=stompFace(b).translated(.8f,1.8f);
             g.setColour(juce::Colours::black.withAlpha(.35f));g.fillEllipse(sh);
-            if(!heroView)centreState(g,forge_.rest,forge_.pressed,stompFace(b),accepted_.blocks[m].enabled,.68f);
+            if(!heroView){if(usesPrecisionChrome())pedalSwitchFace(g,forge_.rest,forge_.pressed,stompFace(b),draft_.blocks[m].enabled);
+                else centreState(g,forge_.rest,forge_.pressed,stompFace(b),accepted_.blocks[m].enabled,.68f);}
         }else if(m==2&&!heroView)image(g,accepted_.blocks[m].enabled?forge_.rockeron:forge_.rockeroff,rocker(r));
         if(!heroView&&m<3){
             for(unsigned i=0;i<(m==1?1u:3u);++i)
@@ -1160,7 +1217,7 @@ private:
     std::function<void()> hostClose_;
     juce::ComponentDragger windowDragger_;
     bool windowDragging_=false;
-    juce::TextButton presetHit_{},scale_{};
+    HeaderButton presetHit_{},scale_{};
     armix::ui::MixerCaptionButton close_{juce::DocumentWindow::closeButton,16.f};
     HardwareKnobs driveLook_{};
     forge65::StompLook forgeStompLook_{};
@@ -1174,7 +1231,7 @@ private:
     std::array<juce::TextButton,4> rigButtons_{};
     std::function<HostOverlay()> hostBypassReadback_;
     std::function<bool(bool)> hostBypassRequest_;
-    juce::TextButton rigPower_{};
+    HeaderButton rigPower_{};
     std::array<juce::TextButton,6> navButtons_{};
     unsigned tab_=0;
     forge66::OpticalTransition navMotion_{};
@@ -1183,6 +1240,8 @@ private:
     HostOverlay hostOverlay_=HostOverlay::none;
     bool hasObservedBlock_=false,meterLive_=false;
     forge82::MeterLane meterIn_,meterOut_;
+    forge82::AnalogNeedle needle_{};
+    NeedleTimer needleTimer_{*this};
     int linkIn_=0,linkOut_=0;
     std::array<forge66::OpticalTransition,4> optics_{};
     std::array<float,4> opticalPaint_{};
@@ -1198,7 +1257,8 @@ private:
     juce::Label status_;
     std::array<juce::TextButton,4> focusButtons_{};
     std::array<juce::TextButton,4> library_{};
-    std::array<juce::TextButton,2> bankButtons_{},auditionButtons_{};
+    std::array<HeaderButton,2> bankButtons_{};
+    std::array<juce::TextButton,2> auditionButtons_{};
     std::array<juce::TextButton,4> power_{};
     std::array<PrecisionKnob,3> sliders_{};
     Program draft_{},accepted_{};
