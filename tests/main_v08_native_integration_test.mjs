@@ -166,7 +166,12 @@ test('Aurora V4 compact photographic chassis, chrome sweep, original fader and c
  }
  assert.match(cmake,/assets\/startup\/aurora-v3-chassis\.png/);
  assert.match(cmake,/assets\/startup\/aurora-fader-silver\.png/);
- assert.equal((splash.match(/juce::ImageFileFormat::loadFrom/g)||[]).length,2);
+ assert.equal((splash.match(/juce::ImageFileFormat::loadFrom/g)||[]).length,1);
+ assert.match(splash,/chassis_ \(loadSoftwareImage/);
+ assert.match(splash,/thumb_ \(loadSoftwareImage/);
+ assert.match(splash,/juce::SoftwareImageType\(\)\.convert \(decoded\)/);
+ assert.match(splash,/getAvailableRenderingEngines\(\)\.indexOf \("Software Renderer"\)/);
+ assert.match(splash,/peer->setCurrentRenderingEngine \(software\)/);
  const images=[...svg.matchAll(/data:image\/png;base64,([A-Za-z0-9+/=]+)"/g)].map(m=>Buffer.from(m[1],'base64'));
  assert.deepEqual(images,[chassis,thumb]);
  assert.match(svg,/prefers-reduced-motion/);
@@ -180,22 +185,26 @@ test('Aurora V4 compact photographic chassis, chrome sweep, original fader and c
  assert.match(splash,/rimShine_ \(makeRimShine\(\)\)/);
  assert.match(splash,/std::fmod \(ms, 3200\.0\)/);
  assert.match(splash,/rimCacheWidth = 200, rimCacheHeight = 48/);
- assert.match(splash,/juce::Image image \(juce::Image::ARGB, rimCacheWidth, rimCacheHeight, true\)/);
+ assert.match(splash,/juce::Image image \(juce::Image::ARGB, rimCacheWidth, rimCacheHeight, true, juce::SoftwareImageType\{\}\)/);
  assert.match(splash,/drawImageTransformed \(rimShine_,\s*juce::AffineTransform::translation \(rimCacheX, rimCacheY\)\.followedBy \(\s*juce::AffineTransform::rotation/);
  assert.match(splash,/const auto y = static_cast<float> \(125\.0 \+ 35\.0 \* std::sin \(phase\)\)/);
  assert.match(splash,/g\.drawImage \(thumb_, juce::Rectangle<float> \(206\.0f, y, 42\.0f, 84\.0f\)/);
  assert.match(splash,/if \(progress_\.stage\(\) >= 2\) return;/);
  assert.match(svg,/animation:shine 3\.2s linear infinite/);
  assert.match(svg,/width="320" height="320" viewBox="0 0 360 360"/);
- assert.match(splash,/startTimerHz \(30\)/);
+ assert.match(splash,/startTimerHz \(60\)/);
  assert.match(splash,/~ArSonMixStartupSplash\(\) override \{ stopTimer\(\); \}/);
  assert.match(splash,/g\.fillAll \(opaqueCover_ \? juce::Colour \(0xff0b1823\)\s*: juce::Colours::transparentBlack\)/);
- assert.match(splash,/elapsedMs\(\) - warmupStartedMs_ >= 2500\.0/);
- const fallback=splash.slice(splash.indexOf('void activateOpaqueFallback()'),splash.indexOf('double elapsedMs()'));
- assert.ok(fallback.indexOf('opaqueCover_ = true')<fallback.indexOf('setBounds (mixerBounds_)'));
- assert.ok(fallback.indexOf('performAnyPendingRepaintsNow()')<fallback.indexOf('maskMixer_ (false)'));
- assert.match(main,/splash_->beginPeerWarmup \(window_->getBounds\(\)/);
- assert.match(main,/if \(splash_ && window_\) window_->setAlpha \(1\.0f\);/);
+ const cover=splash.slice(splash.indexOf('void beginPeerWarmup'),splash.indexOf('void setStage'));
+ assert.ok(cover.indexOf('opaqueCover_ = true')<cover.indexOf('setBounds (mixerBounds)'));
+ assert.match(cover,/performAnyPendingRepaintsNow\(\)/);
+ assert.doesNotMatch(splash,/warmupStartedMs_|maskMixer_|activateOpaqueFallback/);
+ assert.match(main,/splash_->beginPeerWarmup \(window_->getBounds\(\)\);/);
+ assert.doesNotMatch(main,/window_->setAlpha \(masked/);
+ assert.match(main,/withEventListener \("arMixStartupFramePresented"/);
+ assert.match(main,/startupPresentationRequested_ = true;\s*browser_\.evaluateJavascript/);
+ assert.match(main,/requestAnimationFrame\(\(\) => requestAnimationFrame\(\(\) =>\s*window\.__JUCE__\.backend\.emitEvent\("arMixStartupFramePresented"/);
+ assert.match(main,/!startupIsolatedRestorePending_ && consoleSubscribed_/);
  assert.match(main,/if \(stage != 2 \|\| isAutoUpdateHealthProbe\(\)\)\s*splash_\.reset\(\);/);
  assert.match(main,/presentMixerOnStartup\(\);\s*if \(splash_ && \(!startupMixerPresented_\s*\|\| !splash_->beginDissolve \(\[this\] \{ splash_\.reset\(\); \}\)\)\)\s*splash_\.reset\(\);/);
  assert.match(splash,/if \(progress_\.advance \(stage, elapsedMs\(\)\)\)\s*repaint\(\);/);
@@ -207,7 +216,7 @@ test('Aurora exit dissolve is one-shot, elapsed-time bounded and never gates the
  const model=read('src/StartupSplashProgress.h');
  const begin=splash.slice(splash.indexOf('bool beginDissolve'),splash.indexOf('juce::String timingSummary'));
  assert.match(begin,/if \(dissolveStartedMs_ >= 0\.0\)\s*return true/);
- assert.match(begin,/!transparentPeer_ \|\| opaqueCover_ \|\| getPeer\(\) == nullptr \|\| !isVisible\(\)/);
+ assert.match(begin,/!transparentPeer_ \|\| getPeer\(\) == nullptr \|\| !isVisible\(\)/);
  assert.match(begin,/splashDissolveStartMs \(\s*progress_\.firstPaintMs\(\), elapsedMs\(\)\)/);
  assert.match(model,/splashMinimumVisibleMs = 1000\.0/);
 
@@ -215,7 +224,7 @@ test('Aurora exit dissolve is one-shot, elapsed-time bounded and never gates the
  assert.match(begin,/startTimerHz \(60\)/);
  assert.match(splash,/windowIgnoresMouseClicks/);
  assert.match(splash,/windowIgnoresKeyPresses/);
- const timer=splash.slice(splash.indexOf('void timerCallback()'),splash.indexOf('void activateOpaqueFallback()'));
+ const timer=splash.slice(splash.indexOf('void timerCallback()'),splash.indexOf('static juce::Image loadSoftwareImage'));
  assert.match(timer,/if \(dissolveStartedMs_ >= 0\.0 && now >= dissolveStartedMs_\)/);
  assert.match(timer,/splashDissolveAlpha \(now - dissolveStartedMs_\)/);
  assert.match(timer,/setAlpha \(alpha\)/);

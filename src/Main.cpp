@@ -1039,6 +1039,14 @@ public:
                   browser_.repaint();
                   if (onStartupStage_) onStartupStage_ (1);
               })
+              .withEventListener ("arMixStartupFramePresented", [this] (juce::var)
+              {
+                  if (!startupPresentationRequested_ || startupPresentationAcknowledged_
+                      || !browser_.loaded || updaterProbeMode_ || sessionLifecycleShuttingDown_)
+                      return;
+                  startupPresentationAcknowledged_ = true;
+                  if (onStartupStage_) onStartupStage_ (2);
+              })
               .withEventListener ("arMixAudioSetupPresented", [this] (juce::var) {
                   // Presentation acknowledgement only; no device or audio mutation.
                   startupAudioSetupPresented_=true;
@@ -1684,6 +1692,8 @@ private:
     armix::storage::NativePresetArchive presets_;
     armix::storage::BuiltInFxUserPresetStore builtinFxUserPresets_{settingsDirectory()};
     std::function<void(int)> onStartupStage_;
+    bool startupPresentationRequested_ = false;
+    bool startupPresentationAcknowledged_ = false;
     std::function<juce::var(const juce::var&)> onUpdateCenter_;
     // UI preference is machine-user scoped, not a .smix field or browser
     // profile setting. It survives switching to the safe WebView2 profile.
@@ -19116,7 +19126,8 @@ private:
                 !armix::session::NativeMixerSessionStore(settingsDirectory()).exists() &&
                 startupError_.isEmpty())
                 inspectFirstRunAudio();
-            if (onStartupStage_) onStartupStage_ (2);
+            // Normal startup handoff is deferred until the first authoritative
+            // session/status snapshot is delivered and the browser paints it.
         }
         // Factory entries are published only after asynchronous manifest
         // verification. Restore once they are visible, never reject a saved
@@ -19646,6 +19657,31 @@ private:
                 guiPerf_.maxSnapshotMs = std::max(guiPerf_.maxSnapshotMs, elapsed);
             }
         }
+        // Normal presentation does not depend on long-running recovery or
+        // vendor qualification. Wait for initial inspection and snapshot,
+        // then request two renderer paint opportunities, with a bounded
+        // recovery timeout that dismisses to an actionable notice.
+        if (!updaterProbeMode_ && !startupPresentationAcknowledged_ && audioEngineStarted_)
+        {
+            if (!startupPresentationRequested_ && mixerSessionStartupInspected_
+                && !startupIsolatedRestorePending_ && consoleSubscribed_)
+            {
+                startupPresentationRequested_ = true;
+                browser_.evaluateJavascript (R"ARMIX_STARTUP_JS(
+                    requestAnimationFrame(() => requestAnimationFrame(() =>
+                        window.__JUCE__.backend.emitEvent("arMixStartupFramePresented", {})))
+                )ARMIX_STARTUP_JS");
+            }
+            if (juce::Time::getMillisecondCounter() - guiReadyTick_ > 25000u)
+            {
+                startupPresentationAcknowledged_ = true;
+                diagnostics_.record ("STARTUP_PRESENTATION_RECOVERY", "Initial frame/session acknowledgement timeout");
+                // The authenticated UI is already alive; offer recovery rather
+                // than permanently obstructing it with the visual cover.
+                emitNotice ("Startup preparation is incomplete. Check Audio Setup or session recovery.", true);
+                if (onStartupStage_) onStartupStage_ (2);
+            }
+        }
         if (timing)
         {
             const double elapsed = juce::Time::getMillisecondCounterHiRes() - tickStart;
@@ -19959,7 +19995,6 @@ public:
             {
                 if (stage==2) writeStartupDiagnostic("GUI_READY",
                     splash_ ? splash_->timingSummary() : juce::String{});
-                if (splash_ && window_) window_->setAlpha (1.0f);
                 // Failures dismiss immediately; only a successful normal
                 // launch earns the nonblocking visual dissolve.
                 if (stage != 2 || isAutoUpdateHealthProbe())
@@ -20004,12 +20039,9 @@ public:
         if (!isAutoUpdateHealthProbe())
             launchSmartUpdater (false);
 #endif
-        // Preserve WebView first-frame protection during circular splash.
+        // The first visible WebView tick runs under a completely painted cover.
         if (splash_ && window_)
-            splash_->beginPeerWarmup (window_->getBounds(), [this] (bool masked)
-            {
-                if (window_) window_->setAlpha (masked ? 0.0f : 1.0f);
-            });
+            splash_->beginPeerWarmup (window_->getBounds());
     }
     void shutdown() override
     {
@@ -20095,6 +20127,9 @@ private:
         }
 #endif
         window_->grabKeyboardFocus();
+        // Raise the independent cover again: the native focus transition may
+        // have momentarily reordered the two peers. Dissolve only the cover.
+        if (splash_) splash_->toFront (false);
     }
     bool startupMixerPresented_ = false;
     bool recoveryOnly_ = false;
