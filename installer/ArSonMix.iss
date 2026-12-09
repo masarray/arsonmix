@@ -65,6 +65,10 @@ Type: files; Name: "{autoprograms}\Repair ArSonMix.lnk"
 Type: files; Name: "{autoprograms}\Diagnose ArSonMix Startup.lnk"
 Type: files; Name: "{autoprograms}\Install optional VB-CABLE (Administrator approval required).lnk"
 [Files]
+#ifdef BundledBrowserRuntime
+; Release builds may include only a manifest-verified CEF tree, no runtime download from Setup.
+Source: "{#SourceRoot}\BrowserRuntime\*"; DestDir: "{app}\BrowserRuntime"; Flags: ignoreversion recursesubdirs createallsubdirs
+#endif
 #ifdef M9PublicBeta
 ; Exact-source delivery is scoped to this public Beta, not the installed root.
 Source: "{#SourceRoot}\CORRESPONDING_SOURCE.json"; DestDir: "{app}\ThirdParty\M9Source"; Flags: ignoreversion

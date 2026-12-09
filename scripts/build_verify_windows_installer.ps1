@@ -6,6 +6,18 @@ $ErrorActionPreference="Stop"
 $dist=(Resolve-Path -LiteralPath $OutputDir).Path
 $sha=(& git rev-parse HEAD).Trim()
 $manifest=Get-Content -LiteralPath (Join-Path $dist "BUILD_PROVENANCE.json") -Raw -Encoding UTF8 | ConvertFrom-Json
+$browserDelivery=$manifest.PSObject.Properties['browserRuntimeDelivery']
+$browserBundled=$null -ne $browserDelivery
+# The ordinary installer remains core-only when BrowserRuntime is absent.
+# A Browser-enabled build must not silently produce a core-only installer.
+& python scripts/verify_browser_runtime_tree.py --root $dist --sha $sha
+if($LASTEXITCODE -ne 0){throw 'Unverified Browser runtime in source distribution'}
+function Assert-InstalledBrowserRuntime([string]$Phase) {
+    if(-not $browserBundled){return}
+    & python scripts/verify_browser_runtime_tree.py --root $install --sha $sha --reference (Join-Path $dist 'BUILD_PROVENANCE.json')
+    if($LASTEXITCODE -ne 0){throw "Browser runtime at ${Phase} differs from the verified Portable"}
+}
+
 $exe=Join-Path $dist "ArSonMix-GUI10CH-P012-Windows-x64.exe"
 $appHash=(Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
 # Binary-level fresh-Win10 prerequisite gate: GitHub runners have the VC++
@@ -230,6 +242,10 @@ try {
             Copy-Item -LiteralPath (Join-Path $dist $name) -Destination $stage
         }
     }
+    if($browserBundled){
+        Copy-Item -LiteralPath (Join-Path $dist 'BrowserRuntime') -Destination (Join-Path $stage 'BrowserRuntime') -Recurse
+        $betaInno+=@('/DBundledBrowserRuntime=1')
+    }
     & $iscc "/Qp" "/DSourceRoot=$stage" "/DOutputRoot=$out" "/DSourceAppVersion=$appVersion" "/DVBCableSha256=$($vendor.sha256)" @betaInno "installer/ArSonMix.iss"
     $setup=Join-Path $out "ArSonMix-Windows-x64-Setup-Preview.exe"
     if($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $setup -PathType Leaf) -or
@@ -245,6 +261,7 @@ try {
         throw "Installed EXE hash or storage mode differs from source"
     }
     Assert-InstalledVBCablePayload "fresh-install"
+    Assert-InstalledBrowserRuntime "fresh-install"
     Assert-InstalledFactoryFx "fresh-install"
     $factoryFxScanCount=Test-InstalledFactoryFxScanner $installedExe
     $installedManifest=Get-Content -LiteralPath (Join-Path $install "BUILD_PROVENANCE.json") -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -372,6 +389,7 @@ try {
     }
     Assert-InstalledVBCablePayload "in-place-upgrade"
     Assert-InstalledFactoryFx "in-place-upgrade"
+    Assert-InstalledBrowserRuntime "in-place-upgrade"
     Write-Host "INNO_GRACEFUL_UPDATE_PASS: running app Windows session close, verified PE replacement, user files preserved"
     $uninstall=Join-Path $install "unins000.exe"
     if(-not (Test-Path -LiteralPath $uninstall -PathType Leaf)){throw "Uninstaller missing"}
@@ -389,6 +407,8 @@ try {
         factoryFxInstall="VERIFIED_LOCK_AND_RESOURCE_HASHES_FRESH_AND_UPGRADE"
         vbCablePayload="OFFICIAL_STANDARD_ARCHIVE_VERIFIED_FRESH_AND_UPGRADE_OPT_IN_NO_DRIVER_EXECUTION"
         vbCableArchiveSha256=$vendor.sha256
+        browserRuntimeInstall=if($browserBundled){"VERIFIED_EXACT_CEF_HASHES_FRESH_AND_UPGRADE"}else{"NOT_BUNDLED"}
+        browserRuntimeManifestSha256=if($browserBundled){$manifest.browserRuntime.manifestSha256}else{""}
         factoryFxInstalledScanCount=$factoryFxScanCount
         factoryFxInstalledScan=if($factoryFxScanCount -gt 0){"NATIVE_INSTALLED_EXE_UID_VERSION_MATCH"}else{"NOT_APPLICABLE_CORE_ONLY"}
         guiStartup="NATIVE_WEBVIEW_READY_NO_AUDIO"
