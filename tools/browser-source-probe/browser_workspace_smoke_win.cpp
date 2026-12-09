@@ -1,0 +1,218 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#include "../../engine/browser/BrowserViewportMailboxWin.h"
+#include "../../engine/browser/BrowserProcessJobWin.h"
+#include "../../engine/browser/BrowserEngineIngress.h"
+#include "../../engine/core/DynamicPreparedMixerBlock.h"
+#include <array>
+#include <objbase.h>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <string>
+using namespace armix::browser;
+using Mail=BrowserViewportMailbox;
+int wmain(int argc,wchar_t** argv){
+    if(argc!=2)return 1;
+    GUID id{};if(FAILED(CoCreateGuid(&id)))return 2;
+    wchar_t tag[40]{};if(!StringFromGUID2(id,tag,40))return 2;
+    auto name=[&](const wchar_t* kind){return std::wstring(L"Local\\ArSonMix.Workspace.")+kind+tag;};
+    auto un=name(L"view"),pn=name(L"pcm");
+    BrowserViewportMapping ui;BrowserPcmMapping pcm;
+    if(!ui.create(un.c_str())||!pcm.create(pn.c_str()))return 3;
+    auto& m=*ui.get();
+    // Pointer flood must not starve a critical ordered release.
+    Mail::Event motion{};motion.op=Mail::Op::mouseMove;
+    for(int i=0;i<Mail::capacity-16;++i)if(!m.push(motion))return 10;
+    if(m.push(motion))return 10;
+    Mail::Event critical{};critical.op=Mail::Op::mouseUp;
+    if(!m.push(critical))return 10;
+    Mail::Event drained{};
+    for(int i=0;i<Mail::capacity-16;++i)if(!m.pop(drained)||drained.op!=Mail::Op::mouseMove)return 10;
+    if(!m.pop(drained)||drained.op!=Mail::Op::mouseUp||m.pop(drained))return 10;
+    m.resize(640,480,1000);Mail::store(m.visible,1);
+    auto exe=std::filesystem::absolute(argv[1]);
+    std::wstring cmd=L"\""+exe.wstring()+L"\" --armix-ui-map="+un+L" --armix-pcm-map="+pn+
+        L" --armix-parent-pid="+std::to_wstring(GetCurrentProcessId())+L" --armix-workspace-fixture";
+    const auto log=std::filesystem::absolute("browser-workspace-cef.log");
+    const auto profile=std::filesystem::temp_directory_path()/(std::wstring(L"ArSonMix.Workspace.")+tag);
+    cmd+=L" --enable-logging --armix-log-file=\""+log.wstring()+L"\" --armix-profile=\""+profile.wstring()+L"\"";
+    BrowserProcessJob job;PROCESS_INFORMATION pi{};
+    if(!job.launch(exe.c_str(),cmd.data(),exe.parent_path().c_str(),pi))return 4;
+    if(!job.limitsActive()){job.terminate();CloseHandle(pi.hThread);CloseHandle(pi.hProcess);return 4;}
+    BrowserEngineIngress ingress;
+    if(!ingress.prepareDevice(48000,480)||!ingress.attach(pn.c_str(),pi.hProcess)){
+        job.terminate();CloseHandle(pi.hThread);CloseHandle(pi.hProcess);return 4;
+    }
+    // Actual canonical graph: independent physical MIC plus Browser.
+    using namespace armix::mixer;
+    DynamicChannelRoster roster;
+    const auto add=[](std::size_t pos,ChannelRole role,const char* name,ProcessingFormat format){
+        ChannelEdit e;e.kind=ChannelEdit::Kind::add;e.position=pos;e.role=role;e.text=name;e.format=format;return e;
+    };
+    const std::array channels{add(0,ChannelRole::input,"MIC",ProcessingFormat::mono),
+        add(1,ChannelRole::input,"BROWSER",ProcessingFormat::stereo),add(2,ChannelRole::main,"MAIN",ProcessingFormat::stereo)};
+    auto added=roster.edit(0,channels);
+    if(!added.ok()||added.createdIds.size()!=3){job.terminate();CloseHandle(pi.hThread);CloseHandle(pi.hProcess);return 11;}
+    const auto mic=added.createdIds[0],browser=added.createdIds[1],main=added.createdIds[2];
+    const auto wire=[&](ChannelId id){ChannelEdit e;e.kind=ChannelEdit::Kind::setPrimaryOutput;e.id=id;e.target=main;return e;};
+    const std::array wires{wire(mic),wire(browser)};
+    DynamicGraphRequest route;route.physicalInputs=1;route.maxFrames=480;
+    route.sources={{mic,0,-1,false},{browser,-1,-1,true,DynamicSourceKind::playerDeck,armix::browser::sourceId}};
+    DynamicPreparedMixerBlock graph;DynamicGraphError error;
+    if(!roster.edit(1,wires).ok()||!DynamicPreparedMixerBlock::compile(roster,route,graph,error)||
+       !graph.prepareLatency([](ChannelId)noexcept{return 0;},route.maxScratchBytes,error)){
+        job.terminate();CloseHandle(pi.hThread);CloseHandle(pi.hProcess);return 11;
+    }
+    std::array<float,480> l{},r{},mainL{},mainR{},physical{};physical.fill(.2f);
+    const float* pins[]={physical.data()};
+    const auto micSide=.2f*std::sqrt(.5f);
+    const auto fx=[](ChannelId,float*,float*,int)noexcept{};
+    bool graphOk=true,micOnly=false,browserHeard=false;
+    const auto render=[&]{
+        const bool active=ingress.pull(l.data(),r.data(),480);
+        const std::array<DynamicPlayerPcmBlock,1> block{{{armix::browser::sourceId,l.data(),r.data()}}};
+        const auto view=active?std::span<const DynamicPlayerPcmBlock>(block):std::span<const DynamicPlayerPcmBlock>{};
+        graphOk=graph.process(pins,1,mainL.data(),mainR.data(),480,fx,nullptr,nullptr,{},{},view)&&graphOk;
+        const auto micSample=[&](float x){return std::abs(x-micSide)<1e-5f;};
+        micOnly=std::all_of(mainL.begin(),mainL.end(),micSample)&&std::all_of(mainR.begin(),mainR.end(),micSample);
+        if(active&&!micOnly)browserHeard=true;
+        if(!active&&!micOnly)graphOk=false;
+    };
+    Mail* diagnosticMail=&m;
+    const char* faultStage="startup";
+    DWORD terminationError=0,brokerWait=WAIT_TIMEOUT;
+    bool treeEmpty=false;
+    auto finish=[&](int code){
+        auto& reportMail=*diagnosticMail;
+        DWORD before=0;GetExitCodeProcess(pi.hProcess,&before);
+        const auto ready=Mail::load(reportMail.ready),serial=Mail::load(reportMail.frameSerial),stage=Mail::load(reportMail.startupStage);
+        int width=0,height=0;
+        if(reportMail.tryFrame()){width=reportMail.frameWidth;height=reportMail.frameHeight;reportMail.releaseFrame();}
+        Mail::store(reportMail.closing,1);
+        if(WaitForSingleObject(pi.hProcess,10000)!=WAIT_OBJECT_0){job.terminate();if(!code)code=90;}
+        DWORD exit=0;GetExitCodeProcess(pi.hProcess,&exit);CloseHandle(pi.hThread);CloseHandle(pi.hProcess);
+        ingress.detach();job.close();
+        std::error_code ignored;std::filesystem::remove_all(profile,ignored);
+        const int result=code?code:(exit?91:0);
+        if(result){
+            std::ofstream report("browser-workspace-failure.json");
+            report<<"{\"smokeExit\":"<<result<<",\"brokerExitBeforeClose\":"<<before
+                <<",\"brokerExitAfterClose\":"<<exit<<",\"startupStage\":"<<stage<<",\"ready\":"<<ready
+                <<",\"frameSerial\":"<<serial<<",\"width\":"<<width<<",\"height\":"<<height
+                <<",\"faultStage\":\""<<faultStage<<"\",\"terminationError\":"<<terminationError
+                <<",\"brokerWait\":"<<brokerWait<<",\"treeEmpty\":"<<(treeEmpty?"true":"false")<<"}\n";
+        }
+        return result;
+    };
+    auto wait=[&](auto predicate){
+        const auto until=GetTickCount64()+20000;
+        while(GetTickCount64()<until&&WaitForSingleObject(pi.hProcess,0)==WAIT_TIMEOUT){
+            render();if(predicate())return true;
+            Sleep(10);
+        }
+        return false;
+    };
+    auto color=[&](int w,int h,std::uint32_t rgb){
+        if(!m.tryFrame())return false;
+        const bool ok=m.frameWidth==w&&m.frameHeight==h&&
+            (m.pixels[std::size_t(h/2)*w+w/2]&0xffffffu)==rgb;
+        m.releaseFrame();return ok;
+    };
+    if(!wait([&]{return Mail::load(m.ready)&&color(640,480,0x223344);}))return finish(5);
+    // Read actual CEF host zoom, not a host-side optimistic percentage.
+    faultStage="zoom-readback";
+    if(!wait([&]{return Mail::load(m.zoomPercent)==100;}))return finish(17);
+    const auto zoom=[&](int direction,int expected){
+        Mail::Event z{};z.op=Mail::Op::zoom;z.a=direction;
+        return m.push(z)&&wait([&]{return Mail::load(m.zoomPercent)==expected;});
+    };
+    if(!zoom(1,110)||!zoom(-1,100)||!zoom(-1,90)||!zoom(0,100))return finish(17);
+    faultStage="pointer-pcm";
+    Mail::Event e{};e.op=Mail::Op::focus;e.a=1;if(!m.push(e))return finish(6);
+    e={};e.op=Mail::Op::mouseDown;e.a=320;e.b=240;e.d=1;e.modifiers=16;if(!m.push(e))return finish(6);
+    e.op=Mail::Op::mouseUp;e.modifiers=0;if(!m.push(e))return finish(6);
+    if(!wait([&]{return color(640,480,0x008040)&&browserHeard&&ingress.transferredFrames()>0;}))return finish(7);
+    m.resize(800,500,1000);
+    if(!wait([&]{return color(800,500,0x008040);}))return finish(8);
+    faultStage="hidden-pcm";
+    Mail::store(m.visible,0);
+    const auto hiddenFrames=ingress.transferredFrames(),hiddenAt=GetTickCount64();
+    browserHeard=false;
+    // Verify producer progress and actual graph contribution while the viewport is hidden.
+    if(!wait([&]{return GetTickCount64()-hiddenAt>=500&&
+        ingress.transferredFrames()>hiddenFrames+4800&&browserHeard&&graphOk;}))return finish(18);
+    const auto serial=Mail::load(m.frameSerial);Mail::store(m.visible,1);
+    if(!wait([&]{return Mail::load(m.frameSerial)>serial&&color(800,500,0x008040);}))return finish(9);
+    // Real broker UI-thread stall at actual monotonic watchdog expiry.
+    faultStage="heartbeat";
+    if(!wait([&]{return Mail::load(m.heartbeat)>0;}))return finish(12);
+    if(SuspendThread(pi.hThread)==DWORD(-1))return finish(12);
+    const auto beat=static_cast<ULONGLONG>(Mail::load(m.heartbeat));
+    if(!wait([&]{return browserHeartbeatExpired(GetTickCount64(),beat);})||
+       Mail::load(m.heartbeat)!=static_cast<LONG64>(beat)||
+       browserHeartbeatExpired(beat+9999,beat)){
+        ResumeThread(pi.hThread);return finish(12);
+    }
+    // Match host recovery: detach the source without waiting for the worker.
+    ingress.requestDetach();
+    render();if(!graphOk||!micOnly){ResumeThread(pi.hThread);return finish(14);}
+    faultStage="terminate";
+    if(!job.terminate()){
+        terminationError=GetLastError();
+        ResumeThread(pi.hThread);return finish(13);
+    }
+    // Job accounting and process signalling are independent observations.
+    // Wait for BOTH, with a bounded deadline and uninterrupted graph pulls.
+    faultStage="tree-and-broker-exit";
+    const auto deadline=GetTickCount64()+5000;
+    do{
+        render();treeEmpty=job.empty();
+        brokerWait=WaitForSingleObject(pi.hProcess,0);
+        if(treeEmpty&&brokerWait==WAIT_OBJECT_0)break;
+        Sleep(10);
+    }while(GetTickCount64()<deadline);
+    if(!treeEmpty||brokerWait!=WAIT_OBJECT_0)return finish(13);
+    faultStage="ingress-retire";
+    const auto reapDeadline=GetTickCount64()+5000;
+    while(GetTickCount64()<reapDeadline&&!ingress.tryReap()){render();Sleep(10);}
+    if(!ingress.tryReap())return finish(14);
+    render();if(!graphOk||!micOnly)return finish(14);
+    CloseHandle(pi.hThread);CloseHandle(pi.hProcess);job.close();
+    // Restart with fresh IPC but same profile. Keep canonical graph alive.
+    const auto un2=un+L".restart",pn2=pn+L".restart";
+    BrowserViewportMapping ui2;BrowserPcmMapping pcm2;
+    if(!ui2.create(un2.c_str())||!pcm2.create(pn2.c_str()))return 15;
+    auto& m2=*ui2.get();diagnosticMail=&m2;faultStage="restart";
+    m2.resize(640,480,1000);Mail::store(m2.visible,1);
+    // CreateProcess may modify its input: construct a new command line.
+    std::wstring cmd2=L"\""+exe.wstring()+L"\" --armix-ui-map="+un2+L" --armix-pcm-map="+pn2+
+        L" --armix-parent-pid="+std::to_wstring(GetCurrentProcessId())+L" --armix-workspace-fixture"+
+        L" --armix-profile=\""+profile.wstring()+L"\"";
+    if(!job.launch(exe.c_str(),cmd2.data(),exe.parent_path().c_str(),pi))return 15;
+    if(!ingress.attach(pn2.c_str(),pi.hProcess))return finish(15);
+    if(!wait([&]{return Mail::load(m2.ready)&&Mail::load(m2.frameSerial)>0&&Mail::load(m2.heartbeat)>0;})){
+        Mail::store(m2.closing,1);return finish(15);
+    }
+    faultStage="restart-pcm";
+    browserHeard=false;
+    e={};e.op=Mail::Op::focus;e.a=1;if(!m2.push(e))return finish(15);
+    e={};e.op=Mail::Op::mouseDown;e.a=320;e.b=240;e.d=1;e.modifiers=16;if(!m2.push(e))return finish(15);
+    e.op=Mail::Op::mouseUp;e.modifiers=0;if(!m2.push(e))return finish(15);
+    if(!wait([&]{return browserHeard&&ingress.transferredFrames()>0;}))return finish(15);
+    faultStage="restart-clean-exit";
+    ingress.requestDetach(); // close follows the same immediate, nonblocking disconnect as the host
+    render();if(!graphOk||!micOnly)return finish(19);
+    Mail::store(m2.closing,1);
+    const auto closeDeadline=GetTickCount64()+10000;
+    while(GetTickCount64()<closeDeadline){
+        render();if(WaitForSingleObject(pi.hProcess,0)==WAIT_OBJECT_0&&job.empty())break;Sleep(10);
+    }
+    if(WaitForSingleObject(pi.hProcess,0)!=WAIT_OBJECT_0||!job.empty())return finish(16);
+    const auto retireDeadline=GetTickCount64()+5000;
+    while(GetTickCount64()<retireDeadline&&!ingress.tryReap()){render();Sleep(10);}
+    if(!ingress.tryReap())return finish(19);
+    render();if(!graphOk||!micOnly)return finish(19);
+    const auto code=finish(0);if(code||!graphOk)return code?code:16;
+    std::ofstream("browser-workspace-receipt.json")<<"{\"pass\":true,\"actualCefFrame\":true,\"pointerInput\":true,\"pcmCaptured\":true,\"resize\":true,\"hideShowSameProcess\":true,\"cleanExit\":true,\"jobLimits\":true,\"heartbeatStall\":true,\"forcedTreeExit\":true,\"micContinued\":true,\"sameProfileRestart\":true,\"zoomReadbackReset\":true,\"hiddenPcmContinued\":true,\"closeMicContinued\":true,\"closeTreeAndWorkerReaped\":true}\n";
+    std::cout<<"CEF_WORKSPACE_FRAME_INPUT_PCM_RESIZE_HIDE_SHOW_PASS\n";return 0;
+}

@@ -1,0 +1,9 @@
+# Browser V8 — WebView-first integration
+
+Owner physical acceptance, 9 Dec 2026: all five reported tests passed (left/right/float, YouTube+MIC, Browser IN, close/reopen while live, mixer/FX responsiveness). The tested source is badf811f1f46299e01c742fc2e2c40985ae0b31c from native SVG FIELD #1169, run 48181950946/artifact 16226833567; not the later two commits on #1169 and not WebView admission. Owner notes SVG is still pursuing WebView parity. Keep accepted WebView FIELD #1175/main as release baseline.
+
+This draft is the main-target integration of the accepted Browser transport, not another Browser implementation. It reuses exact broker/IPC/ASRC/layout source blobs from the physically tested candidate and reconciles narrow audio graph, native source intent, logical persistence and continuity test hunks from #1166/#1169 on main 2e8293debb83f65be13d29b2766e2a95933c61c2. Preserve main's existing Player/SoundPad move semantics; Browser uses its tested unique channel assignment in live routing. No SVG mixer migration or old plugin-manager edits. The primary callback has one internal source slot per source identity; CEF remains out-of-process.
+
+Remaining before WebView FIELD admission: renderer-independent Browser panel/chrome dependencies; a WebView host adapter (one existing WebView, JUCE-owned docking); approved ribbon and source picker with exact ACK/readback; package CEF and validate exact WebView executable/ZIP, Windows real workspace and physical regression. Do not merge this draft as product-ready before those parts. No installer or public release yet. This does not supersede the separate native SVG parity branch. No new DSP or browser runtime redesign.
+
+Existing evidence: #1169 exact smoke test passed CEF frame/pointer/PCM/resize/hide-show, heartbeat stall, forced tree exit, MIC continuation and same-profile restart. Owner 5/5 physical report applies to the SVG artifact only. New main-based source checks are pending.

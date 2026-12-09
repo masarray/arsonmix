@@ -296,6 +296,14 @@ html .app #armix-ribbon-commands .armix-ribbon-scene button{letter-spacing:0!imp
 .armix-ribbon-nav-tools{height:var(--armix-tab-height);align-self:flex-start}
 .armix-ribbon-window-controls{align-self:flex-start}
 @media(max-width:1000px){.armix-ribbon-window-controls button{width:30px}.armix-ribbon-nav-tools{display:none}}
+/* Docking narrows the same WebView. Browser controls must remain reachable
+   even when the ordinary quick Player group is intentionally collapsed. */
+#ribbonQuickBrowser[hidden]{display:none!important}
+#ribbonBrowserMenuToggle[hidden],#ribbonBrowserMenuClose[hidden]{display:none!important}
+@media(max-width:1000px){
+  .armix-ribbon-nav-tools:has(#ribbonQuickBrowser:not([hidden])){display:flex;gap:0;padding-left:4px}
+  .armix-ribbon-nav-tools:has(#ribbonQuickBrowser:not([hidden])) #ribbonQuickPlayer{display:none}
+}
 @media(prefers-reduced-motion:reduce){.armix-ribbon-window-controls button{transition:none}}
 
 /* Local V6 Main Mix indicator: thin mixer glyph on the left. */

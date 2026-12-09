@@ -198,7 +198,7 @@
           src.requestedSwitchTicket!==src.appliedSwitchTicket);
         const state=port?port.name+(ref.state==="NEEDS_REMAP"?" · Needs remap":""):
           src?.bindingState==="NEEDS_REMAP"?"Needs remap":
-          awaiting?"Awaiting callback":src?.sourceFormat==="PLAYER"?(src.playerDeckId==="2"?"SoundPad":"Music Player"):choice?"":"Other source";
+          awaiting?"Awaiting callback":src?.sourceFormat==="BROWSER"&&src.sourceId==="3"?"Browser":src?.sourceFormat==="PLAYER"?(src.playerDeckId==="2"?"SoundPad":"Music Player"):choice?"":"Other source";
         rows.push({id:ch.id,name:ch.name,editable:true,
           format:ch.processingFormat,selected:choice?.label||null,
           cells:choice?map(choice.left,choice.right,choice.mode==="MONO"):map(-1,-1),state,

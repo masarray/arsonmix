@@ -6,6 +6,7 @@
 #include <functional>
 #include <utility>
 #include "StartupSplashProgress.h"
+#include "MixerLedMeter.h"
 
 // AURORA: independent message-thread presentation, not a startup owner.
 // The circular surface has an alpha exterior on supported desktop peers.
@@ -16,10 +17,13 @@ class ArSonMixStartupSplash final : public juce::Component,
 {
 public:
     ArSonMixStartupSplash()
-        : brand_ (juce::ImageFileFormat::loadFrom (
-              BinaryData::arsonmix256_png,
-              static_cast<size_t> (BinaryData::arsonmix256_pngSize)))
+        : chassis_ (juce::ImageFileFormat::loadFrom (
+              BinaryData::aurorav3chassis_png, static_cast<size_t> (BinaryData::aurorav3chassis_pngSize))),
+          thumb_ (juce::ImageFileFormat::loadFrom (
+              BinaryData::aurorafadersilver_png, static_cast<size_t> (BinaryData::aurorafadersilver_pngSize)))
     {
+        meterPainter_.prepare (meterRows);
+        updateMeters (elapsedMs());
         progress_.markAssetsDecoded (elapsedMs());
         setName ("ArSonMix loading");
         transparentPeer_ = juce::Desktop::canUseSemiTransparentWindows();
@@ -81,31 +85,18 @@ public:
         g.addTransform (juce::AffineTransform::scale (scale).translated (
             (width - 360.0f * scale) * 0.5f, (height - 360.0f * scale) * 0.5f));
 
-        drawChassis (g);
-        drawAuroraRing (g, elapsedMs());
-
-        if (brand_.isValid())
+        g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
+        if (chassis_.isValid())
+            g.drawImageWithin (chassis_, 0, 0, 360, 360, juce::RectanglePlacement::centred);
+        else
         {
-            g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
-            g.drawImageWithin (brand_, 112, 61, 136, 136,
-                               juce::RectanglePlacement::centred);
+            g.setColour (juce::Colour (0xff101c24));
+            g.fillEllipse (25.0f, 25.0f, 310.0f, 310.0f);
+            g.setColour (juce::Colour (0xffe0ecf0));
+            g.setFont (juce::FontOptions (33.0f));
+            g.drawText ("ArSonMix", 55, 264, 250, 42, juce::Justification::centred);
         }
-
-        g.setColour (juce::Colour (0xffeaf3f7));
-        g.setFont (juce::FontOptions (28.0f));
-        g.drawText ("ArSonMix", 60, 203, 240, 36, juce::Justification::centred);
-        g.setColour (juce::Colour (0xff91abb7));
-        g.setFont (juce::FontOptions (10.0f));
-        g.drawText ("LIVE DIGITAL MIXER", 60, 243, 240, 16,
-                    juce::Justification::centred);
-
-        const auto stage = progress_.stage();
-        const juce::String status = stage == 0 ? "Loading mixer interface..."
-                                 : stage == 1 ? "Preparing audio device..."
-                                              : "Opening mixer...";
-        g.setColour (juce::Colour (0xffc7e7e8));
-        g.setFont (juce::FontOptions (11.0f));
-        g.drawText (status, 60, 270, 240, 18, juce::Justification::centred);
+        drawLivingMixer (g, elapsedMs());
 
         if (progress_.firstPaintMs() < 0.0)
             progress_.markFirstPaint (elapsedMs());
@@ -121,6 +112,7 @@ private:
             && elapsedMs() - warmupStartedMs_ >= 2500.0)
             activateOpaqueFallback();
 
+        updateMeters (elapsedMs());
         // Repaint only the centered 360 px area even in full-window fallback.
         repaint (getLocalBounds().withSizeKeepingCentre (
             juce::jmin (360, getWidth()), juce::jmin (360, getHeight())));
@@ -144,64 +136,48 @@ private:
         return juce::Time::getMillisecondCounterHiRes() - startedMs_;
     }
 
-    static void drawChassis (juce::Graphics& g)
+    static constexpr int meterRows = 9;
+    static float animationDb (double ms, int lane) noexcept
     {
-        g.setColour (juce::Colour (0x1f000000));
-        g.fillEllipse (17.0f, 17.0f, 326.0f, 326.0f);
-        g.setColour (juce::Colour (0x38000000));
-        g.fillEllipse (21.0f, 21.0f, 318.0f, 318.0f);
-        const juce::Rectangle<float> disk (25.0f, 25.0f, 310.0f, 310.0f);
-        juce::ColourGradient body (juce::Colour (0xff24333c), 130.0f, 85.0f,
-                                   juce::Colour (0xff080e14), 286.0f, 310.0f, true);
-        body.addColour (0.48, juce::Colour (0xff101c24));
-        g.setGradientFill (body);
-        g.fillEllipse (disk);
-        juce::ColourGradient rim (juce::Colour (0xff7795a1), 25.0f, 25.0f,
-                                  juce::Colour (0xff344e5d), 335.0f, 335.0f, false);
-        rim.addColour (0.25, juce::Colour (0xff1a333e));
-        rim.addColour (0.67, juce::Colour (0xff071118));
-        g.setGradientFill (rim);
-        g.drawEllipse (disk, 1.5f);
-        const juce::Rectangle<float> track (35.0f, 35.0f, 290.0f, 290.0f);
-        g.setColour (juce::Colour (0xff061016));
-        g.drawEllipse (track, 11.0f);
-        g.setColour (juce::Colour (0xff29434d));
-        g.drawEllipse (track, 1.0f);
-        g.setColour (juce::Colour (0x29688893));
-        g.drawEllipse (48.0f, 48.0f, 264.0f, 264.0f, 0.8f);
+        // Decorative synthetic envelope; no audio or readiness input.
+        const auto t = ms * 0.001;
+        const auto offset = lane == 0 ? 0.0 : 0.31;
+        const auto pulse = 0.5 + 0.5 * std::sin (t * 18.7 + offset);
+        const auto body = 0.5 + 0.5 * std::sin (t * 5.1 + offset);
+        const auto transient = std::pow (0.5 + 0.5 * std::sin (t * 8.3 + offset), 6.0);
+        return static_cast<float> (-44.0 + 24.0 * pulse + 11.0 * body + 7.0 * transient);
     }
 
-    static void drawAuroraRing (juce::Graphics& g, double ms)
+    void updateMeters (double ms) noexcept
     {
-        // Elapsed-time driven, no simulated percentages or frame-count state.
-        constexpr auto twoPi = juce::MathConstants<float>::twoPi;
-        const auto phase = static_cast<float> (std::fmod (ms, 2400.0) / 2400.0);
-        const auto start = phase * twoPi;
-        const auto sweep = twoPi * (0.72f + 0.11f * std::sin (phase * twoPi));
-        juce::Path arc;
-        arc.addCentredArc (180.0f, 180.0f, 145.0f, 145.0f,
-                           0.0f, start, start + sweep, true);
-        g.setColour (juce::Colour (0x1821b7c5));
-        g.strokePath (arc, juce::PathStrokeType (16.0f,
-            juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-        const auto end = start + sweep;
-        const auto sx = 180.0f + 145.0f * std::sin (start);
-        const auto sy = 180.0f - 145.0f * std::cos (start);
-        const auto ex = 180.0f + 145.0f * std::sin (end);
-        const auto ey = 180.0f - 145.0f * std::cos (end);
-        juce::ColourGradient light (juce::Colour (0xff146775), sx, sy,
-                                    juce::Colour (0xffd9fff5), ex, ey, false);
-        light.addColour (0.48, juce::Colour (0xff20b3bd));
-        light.addColour (0.8, juce::Colour (0xff59ded0));
-        g.setGradientFill (light);
-        g.strokePath (arc, juce::PathStrokeType (7.0f,
-            juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-        g.setColour (juce::Colour (0xffe2fffa));
-        g.fillEllipse (ex - 2.5f, ey - 2.5f, 5.0f, 5.0f);
+        for (int lane = 0; lane < 2; ++lane)
+            lanes_[lane].update (animationDb (ms, lane), ms, meterRows);
+    }
+
+    void drawLivingMixer (juce::Graphics& g, double ms) const
+    {
+        // Cached V51 painter: full-cell peak, 2:1 aperture, canonical decay.
+        for (int lane = 0; lane < 2; ++lane)
+        {
+            juce::Graphics::ScopedSaveState scoped (g);
+            g.addTransform (juce::AffineTransform::scale (1.25f).translated (
+                112.5f + 18.0f * static_cast<float> (lane), 78.0f));
+            g.setColour (juce::Colour (0xff102024));
+            for (int i = 0; i < meterRows; ++i)
+                g.fillRect (armix::ui::meter::inset, i * armix::ui::meter::pitch + 2,
+                            armix::ui::meter::cellWidth, armix::ui::meter::cellHeight);
+            meterPainter_.paint (g, 0.0f, 0.0f, lanes_[lane]);
+        }
+        const auto phase = juce::MathConstants<double>::twoPi * ms / 4800.0;
+        const auto y = juce::roundToInt (125.0 + 35.0 * std::sin (phase));
+        if (thumb_.isValid())
+            g.drawImageWithin (thumb_, 206, y, 42, 84, juce::RectanglePlacement::centred);
     }
 
     const double startedMs_ = juce::Time::getMillisecondCounterHiRes();
-    const juce::Image brand_;
+    const juce::Image chassis_, thumb_;
+    armix::ui::meter::PortraitLedPainter meterPainter_;
+    armix::ui::meter::LaneState lanes_[2];
     armix::startup::SplashProgress progress_;
     juce::Rectangle<int> mixerBounds_;
     std::function<void(bool)> maskMixer_;

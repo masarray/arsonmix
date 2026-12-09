@@ -337,6 +337,10 @@ target_link_libraries(ARMixVocalReverbCpuProfile PRIVATE ARMixArVerbCore)
 target_compile_features(ARMixVocalReverbCpuProfile PRIVATE cxx_std_17)
 
 
+option(ARMIX_BROWSER_WORKSPACE "Enable integrated isolated Browser in a qualified CEF FIELD" OFF)
+if(ARMIX_BROWSER_WORKSPACE AND NOT WIN32)
+  message(FATAL_ERROR "Browser workspace requires Windows CEF runtime")
+endif()
 juce_add_gui_app(ARMixConsole
     PRODUCT_NAME "AR MIX Studio"
     ICON_BIG "${ARMIX_BRAND_DIR}/arsonmix-256.png"
@@ -558,6 +562,8 @@ juce_add_binary_data(ARMixAssets SOURCES
     ${ARMIX_LEGAL_RESOURCE_FILES}
     "${ARMIX_BRAND_DIR}/arsonmix-256.png"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/startup/arsonmix-splash-background.jpg"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/startup/aurora-v3-chassis.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/startup/aurora-fader-silver.png"
     ${ARMIX_IMERSIB_SCENE_PNG_SOURCES}
     "${ARMIX_HARMONY_CHASSIS_RESOURCE}"
     "${ARMIX_HARMONY_FOREGROUND_RESOURCE}"
@@ -575,6 +581,9 @@ endif()
 target_include_directories(ARMixConsole PRIVATE "${ARMIX_APPROVED_GUI_DIR}")
 # Only the production GUI embeds the owner's complete grouped EQ31 SVG; isolated native
 # FX tests use the procedural fallback without depending on BinaryData.
+if(ARMIX_BROWSER_WORKSPACE)
+  target_compile_definitions(ARMixConsole PRIVATE ARMIX_BROWSER_WORKSPACE=1)
+endif()
 target_compile_definitions(ARMixConsole PRIVATE ARMIX_GEQ31_VECTOR_ASSET=1 ARMIX_HARMONY_V2_NATIVE_EDITOR=1)
 
 target_link_libraries(ARMixConsole PRIVATE ARMixArVerbCore)
@@ -904,6 +913,13 @@ target_link_libraries(ARMixConsole PRIVATE
     juce::juce_recommended_warning_flags)
 
 include(CTest)
+if(BUILD_TESTING AND WIN32)
+  add_executable(ARMixApplicationInputCaptureTest tests/windows_application_audio_capture_test.cpp)
+  target_compile_features(ARMixApplicationInputCaptureTest PRIVATE cxx_std_20)
+  target_link_libraries(ARMixApplicationInputCaptureTest PRIVATE ole32 winmm)
+  add_test(NAME ApplicationInputProcessIsolation COMMAND ARMixApplicationInputCaptureTest)
+  set_tests_properties(ApplicationInputProcessIsolation PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 20)
+endif()
 option(ARMIX_DYNAMIC_EQ_FIELD_TEST "Explicit targeted native DEQ qualification alongside the FIELD app" OFF)
 if(ARMIX_DYNAMIC_EQ_FIELD_TEST AND NOT ARMIX_NATIVE_DYNAMIC_EQ_CANDIDATE)
   message(FATAL_ERROR "Dynamic EQ FIELD test requires the native candidate")
