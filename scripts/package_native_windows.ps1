@@ -134,7 +134,7 @@ New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
 $exeName = "ArSonMix-GUI10CH-P012-Windows-x64.exe"
 $destination = Join-Path $OutputDir $exeName
 Copy-Item -LiteralPath $app -Destination $destination -Force
-$readme = "README.md"
+$readme = if ($NativeSvgField) {"docs/NATIVE_SVG_FIELD_README.md"} else {"README.md"}
 $fatGuide = "docs/FIRST_SOUND_FAT_QUICKSTART_20261101.md"
 if (-not (Test-Path -LiteralPath $fatGuide -PathType Leaf)) {
     throw "Missing hardware FAT guide"

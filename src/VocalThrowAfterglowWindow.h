@@ -21,7 +21,7 @@ public:
         enum class Tempo { manual, listening, locked } tempo=Tempo::manual;
         float musicBpm=0.f;
         std::uint64_t musicSource=0;
-        bool sending=false;
+        bool sending=false,canPower=true;
     };
     struct Entry {juce::String id,name;};
     struct Source {std::uint64_t id=0,epoch=0,revision=0;juce::String name;};
@@ -421,7 +421,7 @@ private:
     static bool sameSnapshot(const Snapshot& a,const Snapshot& b) noexcept {
         const auto& x=a.settings;const auto& y=b.settings;
         return a.tail==b.tail&&a.blocked==b.blocked&&a.canThrow==b.canThrow&&a.canSet==b.canSet
-            &&a.bypass==b.bypass&&a.tempo==b.tempo&&a.musicBpm==b.musicBpm
+            &&a.bypass==b.bypass&&a.canPower==b.canPower&&a.tempo==b.tempo&&a.musicBpm==b.musicBpm
             &&a.musicSource==b.musicSource&&a.sending==b.sending
             &&x.mode==y.mode&&x.bpm==y.bpm&&x.division==y.division&&x.repeats==y.repeats
             &&x.captureMs==y.captureMs&&x.silenceMs==y.silenceMs&&x.thresholdDb==y.thresholdDb
@@ -453,7 +453,7 @@ private:
         trigger_.setEnabled(s.canThrow&&!s.bypass&&!s.blocked);
         range_.setEnabled(s.canSet);
         tap_.setEnabled(s.canSet);
-        bypass_.setEnabled(bool(power_)&&s.canSet);
+        bypass_.setEnabled(bool(power_)&&s.canSet&&s.canPower);
         bypass_.setButtonText(s.bypass?"FX OFF":"FX ON");
         bypass_.setToggleState(!s.bypass,juce::dontSendNotification);
         details_.setToggleState(detailsVisible_,juce::dontSendNotification);

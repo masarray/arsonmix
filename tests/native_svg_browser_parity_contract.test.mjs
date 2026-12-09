@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-const read = name => readFileSync(new URL('../'+name, import.meta.url), 'utf8');
+const read = name => readFileSync(new URL('../'+name, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const main=read('src/Main.cpp'), host=read('src/browser/WebViewBrowserHost.h'),
   native=read('src/native_mixer/NativeMixerPilotWindow.h'), cmake=read('CMakeLists.txt'),
   field=read('.github/workflows/native-mixer-hardware.yml');

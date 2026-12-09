@@ -41,6 +41,7 @@
 #include "NativeOwnedFloatingWindow.h"
 #include "VocalThrowAfterglowWindow.h"
 #include "NativeFxFaceplateWindow.h"
+#include "FloatingCaptionDrag.h"
 #include "EmbeddedInterLookAndFeel.h"
 #include "VstOrbitController.h"
 #include "VstOrbitState.h"
@@ -558,9 +559,28 @@ public:
 #endif
     }
     void mouseDown(const juce::MouseEvent& event) override {
+        nativeCaptionDrag_.end();
         if(event.eventComponent==this)juce::DocumentWindow::mouseDown(event);
-        if(event.mods.isLeftButtonDown())
-            (void)armix::ui::raiseOwnedFloatingWindow(*this,mixer_);
+        if(!event.mods.isLeftButtonDown())return;
+        (void)armix::ui::raiseOwnedFloatingWindow(*this,mixer_);
+        // Only the explicitly mapped, noninteractive editor-owned caption.
+        // Descendant controls and editors with their own drag retain ownership.
+        if(event.eventComponent==ownedEditor_.get()&&event.y>=0&&event.y<unhandledCaptionHeight()){
+            const auto pointer=event.source.getScreenPosition().roundToInt();
+            const auto window=getScreenPosition();
+            nativeCaptionDrag_.begin({pointer.x,pointer.y},{window.x,window.y});
+        }
+    }
+    void mouseDrag(const juce::MouseEvent& event) override {
+        if(event.eventComponent==this){juce::DocumentWindow::mouseDrag(event);return;}
+        if(!isShowing()||!event.mods.isLeftButtonDown()){nativeCaptionDrag_.end();return;}
+        const auto pointer=event.source.getScreenPosition().roundToInt();
+        if(const auto next=nativeCaptionDrag_.move({pointer.x,pointer.y}))
+            setTopLeftPosition(next->x,next->y);
+    }
+    void mouseUp(const juce::MouseEvent& event) override {
+        nativeCaptionDrag_.end();
+        if(event.eventComponent==this)juce::DocumentWindow::mouseUp(event);
     }
     bool keyPressed(const juce::KeyPress& key) override {
         // Unhandled Escape only; vendor text fields/menus keep first refusal.
@@ -585,6 +605,7 @@ public:
         return armix::ui::verifyOwnedFloatingPresentation(*this,mixer_);
     }
     void visibilityChanged() override {
+        if(!isShowing())nativeCaptionDrag_.end();
         juce::DocumentWindow::visibilityChanged();
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
         if(auto* dez=dynamic_cast<armix::builtin_fx::de_ezzer::NativeEditor*>(ownedEditor_.get()))
@@ -640,6 +661,22 @@ public:
         setVisible (false);
     }
 private:
+    int unhandledCaptionHeight()const noexcept {
+        auto* editor=ownedEditor_.get();
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        if(dynamic_cast<armix::builtin_fx::de_ezzer::NativeEditor*>(editor))return 38;
+        if(dynamic_cast<armix::builtin_fx::AutoDuckerNativeEditor*>(editor))return 39;
+#endif
+#if defined(ARMIX_NATIVE_LIMITER_EDITOR)
+        if(dynamic_cast<armix::builtin_fx::LimiterNativeEditor*>(editor))return 39;
+#endif
+#if defined(ARMIX_NATIVE_ENHANCER_EDITOR)
+        if(dynamic_cast<armix::builtin_fx::EnhancerNativeEditor*>(editor))return 51;
+#endif
+        juce::ignoreUnused(editor);
+        return 0;
+    }
+    armix::ui::FloatingCaptionDrag nativeCaptionDrag_;
     int applyGeqFaceSize(int requested,bool savePreference){
         const auto& displays=juce::Desktop::getInstance().getDisplays();
         const auto* display=displays.getDisplayForRect(isVisible()?getScreenBounds():mixer_.getScreenBounds());
@@ -3731,8 +3768,8 @@ private:
               current->uid==fx.insert.uid && current->path==fx.insert.path));
     }
 
-    // This readback is advisory in a detached editor. POWER remains unique
-    // to the canonical rack/document route; never toggle the private processor.
+    // Read detached editor Power from the accepted rack/document, never from
+    // the private editor processor. Use the same durable transaction for clicks.
     armix::builtin_fx::GraphicEq31Editor::HostBypassState logicalEditorFxPower(
             const juce::AudioProcessor* identity) const {
         const auto& workspace=logicalMixer_.workspace();
@@ -3742,6 +3779,78 @@ private:
         const auto& fx=logicalVendorEditor_->insert;
         return {true,workspace.slotFxBypassed(fx.channel,fx.slot,workspace.storedFx(fx.channel,fx.slot)),
                 workspace.rackFxBypassed(fx.channel),false};
+    }
+
+    bool canSetLogicalEditorFxPower(const juce::AudioProcessor* identity)const{
+        const auto p=logicalEditorFxPower(identity);
+        return p.valid&&!p.rackBypassed&&!p.globalBypassed&&!sessionLifecycleShuttingDown_&&
+            !logicalMixer_.readOnly()&&!mixerSessionWorker_.busy()&&!deviceApply_.busy()&&
+            !nativeShowBusy_&&!studioBackupBusy_&&!engine_.isGraphSwitchPending();
+    }
+
+    bool setLogicalEditorFxPower(const juce::AudioProcessor* identity,bool bypass){
+        if(!canSetLogicalEditorFxPower(identity))return false;
+        const auto power=logicalEditorFxPower(identity);
+        if(power.slotBypassed==bypass)return true;
+        return submitLogicalSlotPower(logicalVendorEditor_->insert,bypass);
+    }
+    bool submitLogicalSlotPower(const armix::session::StoredInsert& fx,bool bypass){
+        const auto& workspace=logicalMixer_.workspace();
+        auto payload=std::make_unique<juce::DynamicObject>();
+        payload->setProperty("slot",static_cast<int>(fx.slot));
+        payload->setProperty("enabled",bypass);
+        auto q=std::make_unique<juce::DynamicObject>();
+        q->setProperty("action","nativeLogicalMixerIntent");
+        q->setProperty("requestId","logical-offline-power-"+juce::Uuid().toDashedString());
+        q->setProperty("operation","SET_FX_SLOT_BYPASS");
+        q->setProperty("baseRevision",juce::String(std::to_string(workspace.revision())));
+        q->setProperty("channelId",juce::String(std::to_string(fx.channel.value)));
+        q->setProperty("workspaceToken",workspace.workspaceToken());
+        q->setProperty("insertId",workspace.fxToken(fx.channel,fx.slot));
+        q->setProperty("payload",juce::var(payload.release()));
+        handleLogicalMixerIntent(juce::var(q.release()));
+        return true; // submitted only; the next durable readback owns the face
+    }
+
+    void bindLogicalEditorRackPower(juce::AudioProcessorEditor& editor,const juce::AudioProcessor* identity){
+        const auto set=[this,identity](bool bypass){return setLogicalEditorFxPower(identity,bypass);};
+        const auto read=[this,identity]{return logicalEditorFxPower(identity);};
+        const auto optical=[read]{const auto p=read();return !p.valid?-1:p.rackBypassed||p.globalBypassed?2:p.slotBypassed?1:0;};
+        juce::ignoreUnused(optical);
+        if(auto* fx=dynamic_cast<armix::builtin_fx::GraphicEq31Editor*>(&editor))
+            fx->bindHostPower(set,read);
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        if(auto* fx=dynamic_cast<armix::builtin_fx::de_ezzer::NativeEditor*>(&editor))
+            fx->bindHostPower(set,[read]{const auto p=read();return armix::builtin_fx::de_ezzer::NativeEditor::Power{p.valid,p.slotBypassed,p.rackBypassed,p.globalBypassed};});
+#endif
+        if(auto* fx=dynamic_cast<armix::builtin_fx::VocalReverbEditor*>(&editor))
+            fx->bindHostPower(set,[read]{const auto p=read();return armix::builtin_fx::VocalReverbEditor::HostBypassState{p.valid,p.slotBypassed,p.rackBypassed,p.globalBypassed};});
+        if(auto* fx=dynamic_cast<armix::builtin_fx::GuitarRigEditor*>(&editor))
+            fx->bindHostPower(set,[read]{
+                using O=armix::builtin_fx::GuitarRigEditor::HostOverlay;
+                const auto p=read();return !p.valid?O::unavailable:p.globalBypassed?O::global:p.rackBypassed?O::rack:p.slotBypassed?O::slot:O::none;
+            });
+        if(auto* fx=dynamic_cast<arsonmix::harmony_v2::HarmonyV2Editor*>(&editor))
+            fx->bindHostPower(set,[read]{const auto p=read();return arsonmix::harmony_v2::HarmonyV2Editor::HostPower{p.valid,p.slotBypassed,p.rackBypassed,p.globalBypassed};});
+#if defined(ARMIX_NATIVE_BENDER_CANDIDATE)
+        if(auto* fx=dynamic_cast<armix::builtin_fx::BenderNativeEditor*>(&editor))fx->bindHostPower(set,optical);
+#endif
+#if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
+        if(auto* fx=dynamic_cast<armix::builtin_fx::RappSonNativeEditor*>(&editor))fx->bindHostPower(set,optical);
+#endif
+#if defined(ARMIX_NATIVE_OPTIC_CANDIDATE)
+        if(auto* fx=dynamic_cast<armix::builtin_fx::OpticV22Editor*>(&editor))fx->bindHostPower(set,optical);
+#endif
+#if defined(ARMIX_NATIVE_MULTIBAND_CANDIDATE)
+        if(auto* fx=dynamic_cast<armix::builtin_fx::MultibandV41Editor*>(&editor))fx->bindHostPower(set,optical);
+#endif
+#if defined(ARMIX_NATIVE_DYNAMIC_EQ_CANDIDATE)
+        if(auto* fx=dynamic_cast<armix::builtin_fx::DynamicEqNativeEditor*>(&editor))fx->bindHostPower(set,optical);
+#endif
+#if defined(ARMIX_IMMERSIB_RELEASE_CANDIDATE) && ARMIX_IMMERSIB_RELEASE_CANDIDATE
+        if(auto* fx=dynamic_cast<armix::builtin_fx::ImerSipP92Editor*>(&editor))
+            fx->bindHostPower(set,[read]{const auto p=read();return armix::builtin_fx::ImerSipP92Editor::HostBypassState{p.valid,p.slotBypassed,p.rackBypassed,p.globalBypassed};});
+#endif
     }
 
     // Shared host-owned library, for both exact retained live inserts and
@@ -4266,8 +4375,9 @@ private:
             const auto power=logicalEditorFxPower(p);
             return TitaniumComp::State{p->acceptedSettings(),
                 armix::ui::builtInFxBypass(power.valid,power.slotBypassed,power.rackBypassed,power.globalBypassed),
-                false,power.slotBypassed,false,true};
+                canSetLogicalEditorFxPower(p),power.slotBypassed,mixerSessionWorker_.busy(),true};
         };
+        h.power=[this,get](bool bypass){return setLogicalEditorFxPower(get(),bypass);};
         h.edit=[get](const auto& s){auto* p=get();return p&&p->applyUnpublishedSettings(s);};
         bindTitaniumCompPresets(h,get);editor.bindHost(std::move(h));
     }
@@ -4388,9 +4498,10 @@ private:
         h.read=[this,get]() -> std::optional<TitaniumEq::State>{
             auto* p=get();if(!p)return {};
             const auto power=logicalEditorFxPower(p);
-            return TitaniumEq::State{p->acceptedBands(),p->acceptedSampleRate(),true,false,false,power.slotBypassed,
+            return TitaniumEq::State{p->acceptedBands(),p->acceptedSampleRate(),true,mixerSessionWorker_.busy(),canSetLogicalEditorFxPower(p),power.slotBypassed,
                 armix::ui::builtInFxBypass(power.valid,power.slotBypassed,power.rackBypassed,power.globalBypassed)};
         };
+        h.power=[this,get](bool bypass){return setLogicalEditorFxPower(get(),bypass);};
         h.edit=[get](std::size_t i,const EqBand& b){
             auto* p=get();if(!p||i>=armix::builtin_fx::ChannelEq::bandCount)return false;
             auto bank=p->acceptedBands();bank[i]=b;return p->applyUnpublishedBank(bank);
@@ -4437,26 +4548,8 @@ private:
         const bool bound=detached_fx::bind(editor,*identity,builtinFxUserPresets_,{
             retained,access,[power]{const auto p=power();
                 return builtInFxBypass(p.valid,p.slotBypassed,p.rackBypassed,p.globalBypassed);},
-            [this,access,power,id,slot]{
-                if(!access())return;
-                const auto p=power();
-                if(!p.valid||p.rackBypassed||p.globalBypassed)return;
-                const auto& workspace=logicalMixer_.workspace();
-                // The rack and popup commit the same canonical logical
-                // intent. Never flip a detached processor's fake rack flag.
-                auto body=std::make_unique<juce::DynamicObject>();
-                body->setProperty("slot",static_cast<int>(slot));
-                body->setProperty("enabled",!p.slotBypassed);
-                auto q=std::make_unique<juce::DynamicObject>();
-                q->setProperty("action","nativeLogicalMixerIntent");
-                q->setProperty("requestId","logical-offline-power-"+juce::Uuid().toDashedString());
-                q->setProperty("operation","SET_FX_SLOT_BYPASS");
-                q->setProperty("baseRevision",juce::String(std::to_string(workspace.revision())));
-                q->setProperty("channelId",juce::String(std::to_string(id.value)));
-                q->setProperty("workspaceToken",workspace.workspaceToken());
-                q->setProperty("insertId",workspace.fxToken(id,slot));
-                q->setProperty("payload",juce::var(body.release()));
-                handleLogicalMixerIntent(juce::var(q.release()));
+            [this,access,power,identity]{
+                if(access())(void)setLogicalEditorFxPower(identity,!power().slotBypassed);
             },[this,retained,id]{
                 std::vector<detached_fx::Context::Source> channels;
                 if(!retained())return channels;
@@ -4681,9 +4774,14 @@ private:
         };
         const auto read=[this,state,current]() -> std::optional<Afterglow::Snapshot> {
             if(!current())return {};
-            return Afterglow::Snapshot{state->accepted,false,false,false,
-                !state->saving&&!logicalMixer_.readOnly()&&!mixerSessionWorker_.busy()&&
-                afterglowControlAvailable(),false};
+            const auto& w=logicalMixer_.workspace();
+            const auto& f=state->insert;
+            const bool slot=w.slotFxBypassed(f.channel,f.slot,w.storedFx(f.channel,f.slot));
+            const bool rack=w.rackFxBypassed(f.channel);
+            const bool editable=!state->saving&&!logicalMixer_.readOnly()&&!mixerSessionWorker_.busy()&&afterglowControlAvailable();
+            Afterglow::Snapshot result{state->accepted,false,false,false,editable,slot||rack};
+            result.canPower=editable&&!rack;
+            return result;
         };
         const auto submit=[this,state,current,channel,slot](std::optional<Afterglow::Settings> settings) {
             if(!settings||!current()||state->saving||logicalMixer_.readOnly()||
@@ -4713,7 +4811,10 @@ private:
             }))return true;
             state->saving=false;return false;
         };
-        auto next=std::make_unique<Afterglow>(*this,read,submit,Afterglow::Power{},makeAfterglowServices(read));
+        auto next=std::make_unique<Afterglow>(*this,read,submit,[this,state,read](bool bypass){
+            const auto p=read();
+            return p&&p->canPower&&submitLogicalSlotPower(state->insert,bypass);
+        },makeAfterglowServices(read));
         if(!next->present(static_cast<bool>(request.getProperty("recenter",false))))
             return "Vocal Throw window could not be displayed; saved FX unchanged";
         afterglowWindow_=std::move(next);afterglowOwner_.reset();afterglowOfflineToken_=target;
@@ -4784,11 +4885,7 @@ private:
         if(error.isEmpty()) {
             try {
                 if(auto editor=armix::ui::createHostedAudioEditor(*prepared.processor)) {
-#if defined(ARMIX_NATIVE_LEGACY_HARMONY_EDITOR)
                     auto* preparedView=editor.get();
-#endif
-                    const juce::Component::SafePointer<armix::builtin_fx::GraphicEq31Editor> preparedGeq(
-                        dynamic_cast<armix::builtin_fx::GraphicEq31Editor*>(editor.get()));
                     const juce::Component::SafePointer<armix::builtin_fx::vocal_delay::SingerEditor> preparedDelay(
                         dynamic_cast<armix::builtin_fx::vocal_delay::SingerEditor*>(editor.get()));
                     const juce::Component::SafePointer<armix::builtin_fx::VocalReverbEditor> preparedReverb(
@@ -4821,10 +4918,7 @@ private:
                     if(auto* eq=preparedEq.getComponent())
                         bindTitaniumEqOffline(*eq,logicalVendorEditor_->processor.get());
 #endif
-                    if(auto* geq=preparedGeq.getComponent()){
-                        auto* identity=logicalVendorEditor_->processor.get();
-                        geq->bindHostPower({},[this,identity]{return logicalEditorFxPower(identity);});
-                    }
+                    bindLogicalEditorRackPower(*preparedView,logicalVendorEditor_->processor.get());
                     if(auto* harmony=preparedHarmonyV2.getComponent()){
                         auto* identity=logicalVendorEditor_->processor.get();
                         const auto access=[this,identity]{return logicalVendorEditor_&&
@@ -17638,6 +17732,17 @@ private:
                                     if(!access())return Power{};
                                     const auto state=power();
                                     return Power{state.valid,state.slotBypassed,state.rackBypassed,state.globalBypassed};
+                                });
+                                face->bindHostPower([this,owner,nativeTarget,nativeChannel,lane,slot,token,power](bool bypass){
+                                    const auto p=power();
+                                    if(!p.valid||p.rackBypassed||p.globalBypassed||sessionLifecycleShuttingDown_)return false;
+                                    const bool ok=nativeTarget?
+                                        engine_.bypassRetainedNativeFx(owner,{nativeChannel},std::size_t(slot),token,bypass):
+                                        engine_.bypassRetainedRoutedFx(owner,lane,slot,token,bypass);
+                                    if(ok)emitApprovedNativeSnapshot();
+                                    return ok;
+                                },[power]{
+                                    const auto p=power();return Power{p.valid,p.slotBypassed,p.rackBypassed,p.globalBypassed};
                                 });
                                 using DeEzzer=armix::builtin_fx::DeEzzerProcessor;
                                 using Entry=armix::builtin_fx::de_ezzer::NativeEditor::UserPreset;

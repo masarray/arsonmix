@@ -399,7 +399,7 @@ public:
     }
     void mouseDown(const juce::MouseEvent& e)override{
         using namespace bender_ui;draggingWindow_=draggingSequence_=false;
-        if(rect(18,12,655,91).contains(e.getPosition()))if(auto* w=findParentComponentOfClass<juce::DocumentWindow>()){
+        if(e.mods.isLeftButtonDown()&&e.eventComponent==this&&rect(18,12,1731,91).contains(e.getPosition()))if(auto* w=findParentComponentOfClass<juce::DocumentWindow>()){
             windowDrag_.startDraggingComponent(w,e);draggingWindow_=true;return;
         }
         if(e.mods.isLeftButtonDown()&&vm_.expanded&&isLfo()&&vm_.state().motion[vm_.motionFocus].sequence

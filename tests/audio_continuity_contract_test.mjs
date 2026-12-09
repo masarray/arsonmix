@@ -1715,3 +1715,23 @@ test('P0 successful device restore consumes startup checkpoint authority before 
  assert.match(service,/if\(operatorOutputMuted_\)\{autoMainEpoch_=0;return;\}/);
  assert.ok(service.indexOf('engine_.liveOutputArmFault(requireInput)')<service.indexOf('engine_.setMonitorEnabled(true)'));
 });
+
+// The MASTER MON selector is the Windows secondary endpoint, not another
+// primary soundcard pin pair. PFL must use the same render-start ticket and
+// leave the normal programme/split MAIN path in its original ownership.
+test('PFL admits Windows MON independently of primary MON pins',()=>{
+ const lab=read('src/LiveDryRoutingLab.h');
+ const cue=read('engine/core/NativePflMonitor.h');
+ const pub=read('engine/core/DynamicNativeSessionPublisher.h');
+ const renderStart=engine.indexOf('const auto secondaryTicket=secondaryOutput_.captureProducerTicket()');
+ const render=engine.indexOf('const bool routed=dryRoutingLab_.process(',renderStart);
+ const publish=engine.indexOf('secondaryOutput_.publish(secondaryTicket,secondaryPflTap[0],secondaryPflTap[1],samples)',render);
+ assert.ok(renderStart>=0&&render>renderStart&&publish>render);
+ assert.match(lab,/secondaryRoute\(\s*secondaryTicket,nativeAccepted_\.hardware\.secondaryMain\(\)\)/);
+ assert.match(lab,/secondaryRoute\(secondaryPflTicket,splitMain\)/);
+ assert.match(cue,/ticket&&[^\n]*!secondaryMain\?tag\|ticket:0/);
+ assert.match(pub,/callback->deferredPfl_\?nullptr:pflMonitor_\.begin/);
+ assert.match(lab,/secondaryPflValid=nativePublisher_\.appendSecondaryPfl/);
+ assert.match(lab,/if\(secondaryPflTap\)\*secondaryPflTap=\{\{nullptr,nullptr\}\}/);
+ assert.match(lab,/finishSecondaryPfl\(\*nativeCallback,\s*secondaryPflValid&&!mixedNativeRevisions/);
+});

@@ -30,6 +30,11 @@ public:
         }
         preset_.setTitle("de-Ezzer preset");
         power_.onClick=[this]{
+            if(writePower_){
+                const auto state=readPower_?readPower_():Power{};
+                if(state.valid&&!state.rack&&!state.global)(void)writePower_(!state.slot);
+                return;
+            }
             auto settings=snapshot_.settings;
             settings.enabled=!settings.enabled;
             change(settings);
@@ -94,6 +99,9 @@ public:
         submit_=std::move(submit);
         readPower_=std::move(readPower);
         refresh();
+    }
+    void bindHostPower(std::function<bool(bool)> write,std::function<Power()> read){
+        writePower_=std::move(write);readPower_=std::move(read);refresh();
     }
     void bindPresets(std::function<std::vector<UserPreset>()> list,
                      std::function<bool(juce::String,Settings)> save,
@@ -254,9 +262,10 @@ private:
         }
         const auto p=readPower_?readPower_():Power{};
         using KeyState=armix::ui::FxCaptionPower;
-        power_.present(!p.valid||!live?KeyState::unavailable:p.rack||p.global?KeyState::inheritedBypass:
-            p.slot||!snapshot_.settings.enabled?KeyState::bypassed:KeyState::active,
-            live&&!pending_);
+        const bool available=p.valid&&(bool(writePower_)||live);
+        power_.present(!available?KeyState::unavailable:p.rack||p.global?KeyState::inheritedBypass:
+            p.slot||(!writePower_&&!snapshot_.settings.enabled)?KeyState::bypassed:KeyState::active,
+            available&&!pending_);
         cue_=readCue_&&isShowing()?readCue_():Cue{};
         const std::array<juce::TextButton*,4> cueButtons{&mix_,&ess_,&sidechain_,&delta_};
         for(std::size_t i=0;i<cueButtons.size();++i) {
@@ -359,6 +368,7 @@ private:
     std::function<bool()> access_;
     Submit submit_;
     std::function<Power()> readPower_;
+    std::function<bool(bool)> writePower_;
     std::vector<UserPreset> userPresets_;
     std::function<std::vector<UserPreset>()> listPresets_;
     std::function<bool(juce::String,Settings)> savePreset_;
