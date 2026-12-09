@@ -3969,6 +3969,7 @@ public:
     // one processor, without a wait/sleep loop or physical driver query.
     struct RetainedMixerCapture final {
         armix::session::MixerSessionDocument document;
+        std::uint64_t dlmsDesignRevision=0;
         std::vector<armix::shows::BinaryState> states;
         std::shared_ptr<armix::mixer::DynamicChannelFxLeaseBank> owners;
         std::set<juce::String> hashes;
@@ -3991,6 +3992,7 @@ public:
         return c.owners && hasRetainedNativeSession() && epoch()==c.observedEpoch &&
             nativeAccepted_.deviceEpoch==c.ownerEpoch &&
             nativeAccepted_.pcmRevision==c.revision &&
+            dlmsDesignRevision_==c.dlmsDesignRevision &&
             (!c.document.acceptedRevision || nativeAccepted_.graph.roster.revision()==c.document.acceptedRevision) &&
             nativeAccepted_.fxOwners==c.owners &&
             c.owners->epoch()==c.ownerEpoch && c.owners->revision()==c.revision;
@@ -4001,6 +4003,7 @@ public:
             c.observedEpoch=epoch();
             c.ownerEpoch=nativeAccepted_.deviceEpoch;
             c.revision=nativeAccepted_.pcmRevision;
+            c.dlmsDesignRevision=dlmsDesignRevision_;
             c.owners=nativeAccepted_.fxOwners;
             if(!retainedCaptureCurrent(c))return "No authoritative retained native mixer";
             if(c.owners->externalChannel().value)
@@ -4018,6 +4021,7 @@ public:
             doc.waitingAsioInputs=waitingAsioInputs_;
             doc.logicalInputs=logicalInputs_;
             doc.logicalOutputs=logicalOutputs_;
+            doc.lmsDraft=dlmsDesign_;
             doc.externalOutputs=externalOutputAssignments_;
             for(const auto& channel:doc.roster.channels()) {
                 if(c.owners->insertCount(channel.id)>static_cast<std::size_t>(FxGraph::maxInsertsPerStrip))
@@ -4146,6 +4150,18 @@ public:
     // Fail closed if any vendor cannot supply a quiescent binary state.
     // CONTROL-owned accepted metadata only. Never acquire the render permit,
     // call a vendor processor, copy binary state or gate any physical output.
+    // CONTROL-only session metadata. UI may edit without a driver call,
+    // global render permit or output mute. The revision guards stale editors,
+    // not ordinary mixer operations. This is not physical route admission.
+    std::uint64_t dlmsDesignRevision() const noexcept {return dlmsDesignRevision_;}
+    const std::optional<armix::lms::OfflineSpeakerDraft>& dlmsDesign() const noexcept {return dlmsDesign_;}
+    bool replaceDlmsDesign(std::uint64_t expected,std::optional<armix::lms::OfflineSpeakerDraft> next) {
+        if(expected!=dlmsDesignRevision_||!nativeAccepted_.fxOwners||
+           (next&&!armix::lms::OfflineSpeakerDraftPolicy::valid(*next)))return false;
+        dlmsDesign_=std::move(next);
+        ++dlmsDesignRevision_;
+        return true;
+    }
     juce::String captureLiveMixerControls(armix::session::MixerSessionDocument& document) const {
         const auto ep=epoch(),rev=nativeAccepted_.pcmRevision;
         const auto owners=nativeAccepted_.fxOwners;
@@ -4165,6 +4181,7 @@ public:
         draft.waitingAsioInputs=waitingAsioInputs_;
         draft.logicalInputs=logicalInputs_;
         draft.logicalOutputs=logicalOutputs_;
+        draft.lmsDraft=dlmsDesign_;
         draft.externalOutputs=externalOutputAssignments_;
         for(const auto& row:draft.roster.channels()) {
             const auto count=owners->insertCount(row.id);
@@ -4255,6 +4272,7 @@ public:
             draft.waitingAsioInputs=waitingAsioInputs_;
             draft.logicalInputs=logicalInputs_;
             draft.logicalOutputs=logicalOutputs_;
+            draft.lmsDraft=dlmsDesign_;
             draft.externalOutputs=externalOutputAssignments_;
             std::vector<armix::shows::BinaryState> staged;
             std::set<juce::String> hashes;
@@ -4771,6 +4789,8 @@ public:
             const armix::device::JuceActivePortSnapshot& pins,
             bool outputsDisarmed,bool replaceActive=false,bool keepVerifiedMain=false) {
         using namespace armix::mixer;
+        if(document.lmsDraft&&!armix::lms::OfflineSpeakerDraftPolicy::valid(*document.lmsDraft))
+            return "Invalid disconnected DLMS design";
         if(keepVerifiedMain&&(!replaceActive||!matchesNativeMixerOutputs(document.outputs)||
            document.outputs.monitorEnabled||document.outputs.secondaryMain()||
            !externalOutputVerified_.empty()||!document.externalOutputs.empty()||
@@ -4890,6 +4910,8 @@ public:
             waitingAsioInputs_=std::move(document.waitingAsioInputs);
             logicalInputs_=std::move(document.logicalInputs);
             logicalOutputs_=std::move(document.logicalOutputs);
+            dlmsDesign_=std::move(document.lmsDraft);
+            ++dlmsDesignRevision_;
             ++logicalOutputRevision_;++logicalInputRevision_;
             nativeAccepted_.graph.revision=nativeAccepted_.graph.roster.revision();
             nativeAccepted_.hardware=document.outputs;
@@ -5343,6 +5365,7 @@ public:
         waitingAsioInputs_.clear();
         logicalInputs_={};
         logicalOutputs_={};
+        dlmsDesign_.reset();++dlmsDesignRevision_;
         externalOutputAssignments_.clear();
         externalOutputVerified_.clear();
         externalOutputEpoch_=0;
@@ -6195,6 +6218,8 @@ private:
     std::vector<armix::session::WaitingAsioInput> waitingAsioInputs_;
     armix::device::LogicalInputRegistry logicalInputs_; // CONTROL only
     armix::device::LogicalOutputRegistry logicalOutputs_; // CONTROL only
+    std::optional<armix::lms::OfflineSpeakerDraft> dlmsDesign_; // same session CONTROL owner, never read on AUDIO
+    std::uint64_t dlmsDesignRevision_=1;
     bool logicalOutputPairReserved(const juce::String& playback,int left,int right) const{
         return logicalOutputs_.reservesPair({"ASIO",playback.toStdString()},left,right);
     }

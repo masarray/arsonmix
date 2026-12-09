@@ -2198,6 +2198,14 @@ public:
 
     // Native session serialization is CONTROL-owned; all vendor binary reads
     // require MUTED MAIN/STREAM, with zero I/O in the physical audio callback.
+    // Native view entry point, intentionally independent of driver readiness.
+    std::uint64_t dlmsDesignRevision() const noexcept {return dryRoutingLab_.dlmsDesignRevision();}
+    const std::optional<armix::lms::OfflineSpeakerDraft>& dlmsDesign() const noexcept {
+        return dryRoutingLab_.dlmsDesign();
+    }
+    bool replaceDlmsDesign(std::uint64_t expected,std::optional<armix::lms::OfflineSpeakerDraft> next) {
+        return dryRoutingLab_.replaceDlmsDesign(expected,std::move(next));
+    }
     juce::String captureLiveMixerControls(armix::session::MixerSessionDocument& document) {
         if(!secondaryResumeReady()||!acceptedMixerBinding_||mainInterruptedByDevice()||
            fxMovePhase_.load(std::memory_order_acquire)!=0)
