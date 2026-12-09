@@ -197,7 +197,7 @@ test('P2 user field regressions: fixed catalog header, uniform material and orig
   assert.match(monitor,/document\.fonts\.ready\.then\(guiPaintReady,guiPaintReady\)/);
   assert.match(native,/g\.fillAll \(juce::Colour \(0xff101921\)\);\s*if \(loaded\) return/);
   assert.match(native,/splash_->beginPeerWarmup \(window_->getBounds\(\)/);
-  assert.match(splash,/setBounds \(mixerBounds_\)/);
+  assert.match(splash,/setBounds \(mixerBounds\)/);
   assert.match(splash,/g\.fillAll \(opaqueCover_ \? juce::Colour \(0xff0b1823\)\s*: juce::Colours::transparentBlack\)/);
 });
 

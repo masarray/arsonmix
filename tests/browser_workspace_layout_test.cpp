@@ -74,10 +74,17 @@ int main(){
     assert(belowMixerRibbon(right,1800).browser.h==0);
     const auto laptop=s.geometry(1059,800);
     assert(laptop.browser.w==526&&laptop.mixer.w==525);
+    const auto laptopTitle=shellTitlebar(laptop,34);
+    assert((laptopTitle.extension==Bounds{525,0,534,34}));
+    assert(laptopTitle.pinsWindowButtons);
+    assert(belowMixerRibbon(laptop,76).browser.y>laptopTitle.extension.h);
     s.dock(DockSide::left);
     const auto left=s.geometry(1920,936);
     assert((left.browser==Bounds{0,0,956,936}));
     assert((left.mixer==Bounds{964,0,956,936}));
+    const auto leftTitle=shellTitlebar(left,34);
+    assert((leftTitle.extension==Bounds{0,0,964,34}));
+    assert(!leftTitle.pinsWindowButtons);
     s.dock(DockSide::right);
     assert(s.ratioForDivider(1920,544)==7155);
     s.restoreRatio(s.ratioForDivider(1920,544));
@@ -93,7 +100,9 @@ int main(){
     const auto saved=s.browserRatio;
     s.undock();assert(s.geometry(1920,936).floating);
     assert(belowMixerRibbon(s.geometry(1920,936),76)==s.geometry(1920,936));
+    assert(shellTitlebar(s.geometry(1920,936),34).extension.w==0);
     s.hide();assert(!s.geometry(1920,936).floating);
+    assert(shellTitlebar(s.geometry(1920,936),34).extension.w==0);
     s.toggle();assert(s.geometry(1920,936).floating);
     s.dockBack();assert(s.side==DockSide::left&&s.browserRatio==saved);
     assert(s.geometry(700,936).floating&&s.browserRatio==saved);

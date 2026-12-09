@@ -70,3 +70,20 @@ test("WebView docks Browser below the native-rendered continuation of the measur
  assert.match(host,/belowMixerRibbon\(base,ribbonBottom_\)/);
  assert.match(host,/workspace_\.place\(area,g\)/);
 });
+
+
+test("Docked-right caption transfers the one ArSonMix window control group, not Browser transport",()=>{
+ const {readFileSync}=require("node:fs"),{join}=require("node:path");
+ const read=p=>readFileSync(join(__dirname,"..",p),"utf8");
+ const host=read("src/browser/WebViewBrowserHost.h");
+ const app=read("src/Main.cpp");
+ const ribbon=read("site/preview-v2/assets/clean-ribbon-v6.js");
+ const css=read("scripts/clean_ribbon_v6.css");
+ assert.match(host,/const auto shell=shellTitlebar\(base,/);
+ assert.match(host,/setLayout\(captionAdmitted_&&shell\.pinsWindowButtons,captionWidth_\)/);
+ for(const command of ["MINIMISE","TOGGLE_MAXIMISE","CLOSE","BEGIN_MOVE"])
+     assert.ok(host.includes('send("'+command+'")'));
+ assert.match(app,/browserHost_->onWindowCommand=.*?handleRibbonWindowCommand\(juce::var\(args\.release\(\)\)\);/s);
+ assert.match(ribbon,/caption\.hidden=state\?\.shellOwnsWindowButtons===true/);
+ assert.match(css,/\.armix-ribbon-window-controls\[hidden\]\{display:none!important\}/);
+});

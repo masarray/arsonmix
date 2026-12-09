@@ -211,6 +211,9 @@ function install(){
  let windowAdmitted=false,windowMaximised=false;
  for(const b of caption.querySelectorAll('button'))b.disabled=true;
  if(windowBackend?.emitEvent&&windowBackend?.addEventListener){
+   windowBackend.addEventListener('arMixBrowserWorkspaceState',state=>{
+     caption.hidden=state?.shellOwnsWindowButtons===true;
+   });
    windowBackend.addEventListener('arMixRibbonWindowState',state=>{
      if(state?.active!==true||typeof state.maximised!=='boolean')return;
      windowAdmitted=true;windowMaximised=state.maximised;

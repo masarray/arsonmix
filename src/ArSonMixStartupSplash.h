@@ -17,9 +17,9 @@ class ArSonMixStartupSplash final : public juce::Component,
 {
 public:
     ArSonMixStartupSplash()
-        : chassis_ (juce::ImageFileFormat::loadFrom (
+        : chassis_ (loadSoftwareImage (
               BinaryData::aurorav3chassis_png, static_cast<size_t> (BinaryData::aurorav3chassis_pngSize))),
-          thumb_ (juce::ImageFileFormat::loadFrom (
+          thumb_ (loadSoftwareImage (
               BinaryData::aurorafadersilver_png, static_cast<size_t> (BinaryData::aurorafadersilver_pngSize))),
           rimShine_ (makeRimShine())
     {
@@ -35,29 +35,34 @@ public:
         setInterceptsMouseClicks (false, false);
         addToDesktop (juce::ComponentPeer::windowIgnoresMouseClicks
                     | juce::ComponentPeer::windowIgnoresKeyPresses);
+        // Keep the small splash independent of the mixer's accelerated peer.
+        // Windows layered Direct2D presentation can lose raster layers while
+        // still painting the LED rectangles. GDI + software pixel storage
+        // uses one consistent CPU-backed alpha path for all artwork.
+        if (auto* peer = getPeer())
+        {
+            const auto software = peer->getAvailableRenderingEngines().indexOf ("Software Renderer");
+            if (software >= 0) peer->setCurrentRenderingEngine (software);
+        }
         setAlwaysOnTop (true);
         setVisible (true);
-        startTimerHz (30);
+        repaint();
+        if (auto* peer = getPeer()) peer->performAnyPendingRepaintsNow();
+        startTimerHz (60);
     }
 
     ~ArSonMixStartupSplash() override { stopTimer(); }
 
-    // Called once on the message thread before the existing warm-peer tick.
-    void beginPeerWarmup (juce::Rectangle<int> mixerBounds,
-                          std::function<void(bool)> setMixerMasked)
+    // Cover the actual mixer bounds BEFORE its first visible HWND tick.
+    // No zero-alpha mixer and no elapsed-time reveal of an unpainted GUI.
+    void beginPeerWarmup (juce::Rectangle<int> mixerBounds)
     {
-        if (progress_.stage() >= 2) return; // a late warmup cannot remask a ready mixer
-        mixerBounds_ = mixerBounds;
-        maskMixer_ = std::move (setMixerMasked);
-        if (transparentPeer_)
-        {
-            setBounds (mixerBounds.withSizeKeepingCentre (splashSize, splashSize));
-            warmupStartedMs_ = elapsedMs();
-            maskMixer_ (true);
-        }
-        else
-            activateOpaqueFallback();
+        if (progress_.stage() >= 2) return;
+        opaqueCover_ = true;
+        setBounds (mixerBounds);
         toFront (false);
+        repaint();
+        if (auto* peer = getPeer()) peer->performAnyPendingRepaintsNow();
     }
 
     void setStage (int stage)
@@ -72,12 +77,11 @@ public:
     {
         if (dissolveStartedMs_ >= 0.0)
             return true; // duplicate ready events cannot restart the fade
-        if (!transparentPeer_ || opaqueCover_ || getPeer() == nullptr || !isVisible()
+        if (!transparentPeer_ || getPeer() == nullptr || !isVisible()
             || progress_.stage() != 2)
             return false;
         onDissolveComplete_ = std::move (onComplete);
-        // Only the click-through circular peer observes the cosmetic minimum.
-        // An opaque emergency cover must never linger over a ready mixer.
+        // Include the fade in the one-second visual minimum.
         dissolveStartedMs_ = armix::startup::splashDissolveStartMs (
             progress_.firstPaintMs(), elapsedMs());
         startTimerHz (60);
@@ -91,7 +95,9 @@ public:
             + ", paint=" + juce::String (progress_.firstPaintMs(), 2)
             + ", gui_handshake=" + juce::String (progress_.guiHandshakeMs(), 2)
             + ", native_handoff=" + juce::String (progress_.handoffMs(), 2)
-            + ", opaque_fallback=" + juce::String (opaqueCover_ ? "yes" : "no");
+            + ", full_cover=" + juce::String (opaqueCover_ ? "yes" : "no")
+            + ", chassis=" + juce::String (chassis_.isValid() ? "decoded" : "fallback")
+            + ", fader=" + juce::String (thumb_.isValid() ? "decoded" : "fallback");
     }
 
     void paint (juce::Graphics& g) override
@@ -147,30 +153,16 @@ private:
             }
             setAlpha (alpha);
         }
-        // A fully transparent peer can defer first presentation on some
-        // WebView2/graphics combinations. Never let the visual hold startup.
-        if (!opaqueCover_ && warmupStartedMs_ >= 0.0
-            && progress_.stage() == 0
-            && elapsedMs() - warmupStartedMs_ >= 2500.0)
-            activateOpaqueFallback();
-
         updateMeters (now);
         // Repaint only the compact splash footprint even in full-window fallback.
         repaint (getLocalBounds().withSizeKeepingCentre (
             juce::jmin (splashSize, getWidth()), juce::jmin (splashSize, getHeight())));
     }
 
-    void activateOpaqueFallback()
+    static juce::Image loadSoftwareImage (const void* data, size_t size)
     {
-        opaqueCover_ = true;
-        if (!mixerBounds_.isEmpty())
-            setBounds (mixerBounds_);
-        repaint();
-        // Cover first, then reveal the mixer. Do not pump the message loop.
-        if (auto* peer = getPeer())
-            peer->performAnyPendingRepaintsNow();
-        if (maskMixer_)
-            maskMixer_ (false);
+        const auto decoded = juce::ImageFileFormat::loadFrom (data, size);
+        return decoded.isValid() ? juce::SoftwareImageType().convert (decoded) : juce::Image{};
     }
 
     double elapsedMs() const noexcept
@@ -190,7 +182,7 @@ private:
         // Only the populated top arc, not a transparent 360x360 disk.
         // Design bounds include stroke padding; the rotation pivot remains
         // in the original 360-unit coordinate space.
-        juce::Image image (juce::Image::ARGB, rimCacheWidth, rimCacheHeight, true);
+        juce::Image image (juce::Image::ARGB, rimCacheWidth, rimCacheHeight, true, juce::SoftwareImageType{});
         juce::Graphics g (image);
         g.addTransform (juce::AffineTransform::translation (-rimCacheX, -rimCacheY));
         juce::Path arc;
@@ -259,6 +251,17 @@ private:
         if (thumb_.isValid())
             g.drawImage (thumb_, juce::Rectangle<float> (206.0f, y, 42.0f, 84.0f),
                          juce::RectanglePlacement::centred);
+        else
+        {
+            // Decode failure must never leave a meter-only splash.
+            juce::ColourGradient metal (juce::Colour (0xffe0e6ea), 206.0f, y,
+                                        juce::Colour (0xff53616a), 248.0f, y, false);
+            metal.addColour (0.48, juce::Colour (0xffaeb9c0));
+            g.setGradientFill (metal);
+            g.fillRoundedRectangle (206.0f, y, 42.0f, 84.0f, 3.0f);
+            g.setColour (juce::Colour (0xff20282e));
+            g.fillRect (206.0f, y + 41.0f, 42.0f, 2.0f);
+        }
     }
 
     const double startedMs_ = juce::Time::getMillisecondCounterHiRes();
@@ -266,9 +269,6 @@ private:
     armix::ui::meter::PortraitLedPainter meterPainter_;
     armix::ui::meter::LaneState lanes_[2];
     armix::startup::SplashProgress progress_;
-    juce::Rectangle<int> mixerBounds_;
-    std::function<void(bool)> maskMixer_;
-    double warmupStartedMs_ = -1.0;
     double dissolveStartedMs_ = -1.0;
     std::function<void()> onDissolveComplete_;
     bool transparentPeer_ = false;
