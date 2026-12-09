@@ -71,6 +71,10 @@
       const verified=left&&Number.isSafeInteger(l)&&
         (src.sourceFormat!=="STEREO"||right&&Number.isSafeInteger(r));
       out.input=native?.retained&&src.bindingState==="NEEDS_REMAP"?REMAP:
+        src.sourceFormat==="APPLICATION"&&src.sourceId==="4"?
+          (typeof native?.raw?.applicationInputLabel==="string"&&native.raw.applicationInputLabel||
+            "Application Audio"):
+        src.sourceFormat==="BROWSER"&&src.sourceId==="3"?"Browser":
         src.sourceFormat==="PLAYER"&&["1","2"].includes(src.playerDeckId)?
           (src.playerDeckId==="2"?"SoundPad":"Music Player"):
         verified?inputLabel({mode:src.sourceFormat==="STEREO"?"STEREO":"MONO",
@@ -451,12 +455,13 @@
     if(!choice||typeof choice.label!=="string"||!Array.isArray(options))return false;
     const exact=options.filter(p=>p?.label===choice.label);
     if(exact.length!==1)return false;
-    if(!["NONE","MONO","STEREO","PLAYER"].includes(choice.mode)||
+    if(!["NONE","MONO","STEREO","PLAYER","BROWSER"].includes(choice.mode)||
        exact[0].mode!==choice.mode||
        exact[0].left!==choice.left||exact[0].right!==choice.right)return false;
     if(choice.mode==="PLAYER")
       return choice.left===-1&&choice.right===-1&&
         ["1","2"].includes(choice.deckId)&&exact[0].deckId===choice.deckId;
+    if(choice.mode==="BROWSER")return choice.left===-1&&choice.right===-1&&choice.deckId===undefined&&exact[0].deckId===undefined;
     if(choice.mode==="NONE")return choice.left===-1&&choice.right===-1;
     if(!Number.isSafeInteger(choice.left)||choice.left<0)return false;
     if(choice.mode==="MONO")return choice.right===-1;
@@ -515,7 +520,7 @@
           ...(choice.mode==="PLAYER"?{deckId:choice.deckId}:{})}};
     }
     if(authority==="M4"){
-      if(choice.mode==="PLAYER")return unavailable;
+      if(["PLAYER","BROWSER"].includes(choice.mode))return unavailable;
       if(hardware?.raw?.mixerSession?.authority==="CHANNEL_ID"||
          !positiveCounter(epoch)||
          !Number.isInteger(channel)||channel<0||channel>=10||
@@ -532,16 +537,17 @@
   // correlated ACK/readback settlement and the queue's no-op optimization.
   // No GUI label, ACK payload, or pending request may prove installed PCM.
   function installedSourceMatches(authority,choice,source,requireReceipt=true) {
-    if(!choice||!["NONE","MONO","STEREO","PLAYER"].includes(choice.mode))
+    if(!choice||!["NONE","MONO","STEREO","PLAYER","BROWSER"].includes(choice.mode))
       return false;
     if(authority==="CHANNEL_ID"){
       if(choice.mode==="NONE"){
         if(!source)return true;
         return source.sourceFormat==="NONE"&&source.portId===undefined&&
-          source.portIdRight===undefined&&source.playerDeckId===undefined&&
+          source.portIdRight===undefined&&source.playerDeckId===undefined&&source.sourceId===undefined&&
           positiveCounter(source.requestedSwitchTicket)&&
           (!requireReceipt||source.requestedSwitchTicket===source.appliedSwitchTicket);
       }
+      if(choice.mode==="BROWSER")return source?.bindingState!=="NEEDS_REMAP"&&source?.sourceFormat==="BROWSER"&&source?.sourceId==="3"&&source?.portId===undefined&&source?.portIdRight===undefined;
       if(choice.mode==="PLAYER")
         return source?.bindingState!=="NEEDS_REMAP"&&
           source?.sourceFormat==="PLAYER"&&["1","2"].includes(choice.deckId)&&source?.playerDeckId===choice.deckId;

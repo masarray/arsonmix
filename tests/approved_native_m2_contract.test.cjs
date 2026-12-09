@@ -7355,7 +7355,7 @@ test("P0 native player INPUT advertised before pin admission; F11 window command
   const bridge=read("web/approved-native-bridge.js");
   assert.match(bridge,/physical.some\(p=>p\?\.mode==="PLAYER"&&p.deckId==="1"\)/);
   assert.match(bridge,/\{label:"SoundPad",mode:"PLAYER",left:-1,right:-1,deckId:"2"\}/);
-  assert.match(bridge,/if\(choice\?\.mode==="PLAYER"&&!nativeOwner\)/);
+  assert.match(bridge,/if\(\["PLAYER","BROWSER"\]\.includes\(choice\?\.mode\)&&!nativeOwner\)/);
   assert.match(bridge,/window.addEventListener\("keydown"/);
   assert.match(bridge,/backend.emitEvent\("arMixWindowFullscreen",\{operation:"TOGGLE"\}\)/);
   const popup=read("web/approved-floating-fx-bridge.js");

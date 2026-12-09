@@ -1,11 +1,35 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Independent FAT-only GUI installer build AND real per-user install/uninstall.
-param([string]$OutputDir="dist",[string]$InstallerOutput="installer-output",[switch]$IncludePortableUpdater,[switch]$PrivateM9Rc)
+param([string]$OutputDir="dist",[string]$InstallerOutput="installer-output",[switch]$IncludePortableUpdater,[switch]$PrivateM9Rc,[switch]$DetachedBrowserRuntime)
 Set-StrictMode -Version Latest
 $ErrorActionPreference="Stop"
 $dist=(Resolve-Path -LiteralPath $OutputDir).Path
 $sha=(& git rev-parse HEAD).Trim()
 $manifest=Get-Content -LiteralPath (Join-Path $dist "BUILD_PROVENANCE.json") -Raw -Encoding UTF8 | ConvertFrom-Json
+$browserDelivery=$manifest.PSObject.Properties['browserRuntimeDelivery']
+$browserBundled=($null -ne $browserDelivery) -and -not $DetachedBrowserRuntime
+if($DetachedBrowserRuntime -and ($env:ARMIX_RELEASE_TAG -cne 'v0.5.0-beta.3' -or $null -eq $browserDelivery)){
+    throw 'Detached Setup requires the verified Browser-enabled Beta.3 source distribution'
+}
+# The ordinary installer remains core-only when BrowserRuntime is absent.
+# A Browser-enabled build must not silently produce a core-only installer.
+& python scripts/verify_browser_runtime_tree.py --root $dist --sha $sha
+if($LASTEXITCODE -ne 0){throw 'Unverified Browser runtime in source distribution'}
+function Assert-InstalledBrowserRuntime([string]$Phase) {
+    if($DetachedBrowserRuntime){
+        $installedBuild=Get-Content -LiteralPath (Join-Path $install 'BUILD_PROVENANCE.json') -Raw | ConvertFrom-Json
+        if($installedBuild.browserRuntimeDelivery -cne 'EXTERNAL_COMPONENT_REQUIRED' -or
+           $installedBuild.browserRuntime.manifestSha256 -cne $manifest.browserRuntime.manifestSha256 -or
+           (Test-Path -LiteralPath (Join-Path $install 'BrowserRuntime'))){
+            throw "Detached Browser Setup mismatch at $Phase"
+        }
+        return
+    }
+    if(-not $browserBundled){return}
+    & python scripts/verify_browser_runtime_tree.py --root $install --sha $sha --reference (Join-Path $dist 'BUILD_PROVENANCE.json')
+    if($LASTEXITCODE -ne 0){throw "Browser runtime at ${Phase} differs from the verified Portable"}
+}
+
 $exe=Join-Path $dist "ArSonMix-GUI10CH-P012-Windows-x64.exe"
 $appHash=(Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
 # Binary-level fresh-Win10 prerequisite gate: GitHub runners have the VC++
@@ -42,18 +66,19 @@ if($PrivateM9Rc){
     $appVersion=$Matches[1]
 }
 $publicBeta=$env:ARMIX_RELEASE_TAG -ceq 'v0.5.0-beta.1'
-$publicWebView=$env:ARMIX_RELEASE_TAG -ceq 'v0.5.0-beta.2'
+$publicWebView=$env:ARMIX_RELEASE_TAG -cin @('v0.5.0-beta.2','v0.5.0-beta.3')
 if($publicWebView){
     if($PrivateM9Rc -or $env:GITHUB_ACTIONS -cne 'true' -or
        $env:GITHUB_REPOSITORY -cne 'masarray/arsonmix' -or
-       $env:GITHUB_REF -cne 'refs/heads/releases/alpha/v0.5.0-beta.2' -or
+       $env:GITHUB_REF -cne ("refs/heads/releases/alpha/"+$env:ARMIX_RELEASE_TAG) -or
        $env:GITHUB_SHA -cne $sha -or $manifest.mixerPresentation -cne 'WEBVIEW_DESKTOP_PRIMARY' -or
        $manifest.webViewStartupSmoke -cne 'EXACT_PACKAGED_EXE_GUI_READY_NO_AUDIO'){
         throw 'WebView installer requires the launched official exact Beta.2 image'
     }
     $betaCache=Get-Content -LiteralPath (Join-Path $root 'build/CMakeCache.txt') -Raw -Encoding UTF8
-    if($betaCache -cnotmatch '(?m)^ARMIX_WEBVIEW_PUBLIC_APP_VERSION:INTERNAL=(0\.5\.0-beta\.2)\r?$'){
-        throw 'WebView installer requires the native Beta.2 application identity'
+    if($betaCache -cnotmatch '(?m)^ARMIX_WEBVIEW_PUBLIC_APP_VERSION:INTERNAL=(0\.5\.0-beta\.[23])\r?$' -or
+       ('v'+$Matches[1]) -cne $env:ARMIX_RELEASE_TAG){
+        throw 'WebView installer requires the exact native Beta application identity'
     }
     $appVersion=$Matches[1]
 }
@@ -207,6 +232,11 @@ try {
     foreach($item in @("BUILD_PROVENANCE.json")){
         Copy-Item -LiteralPath (Join-Path $dist $item) -Destination (Join-Path $stage $item)
     }
+    if($DetachedBrowserRuntime){
+        $detached=Get-Content -LiteralPath (Join-Path $stage 'BUILD_PROVENANCE.json') -Raw | ConvertFrom-Json
+        $detached.browserRuntimeDelivery='EXTERNAL_COMPONENT_REQUIRED'
+        $detached | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath (Join-Path $stage 'BUILD_PROVENANCE.json') -Encoding utf8
+    }
     Copy-Item -LiteralPath "assets/icon/arsonmix-app.ico" -Destination (Join-Path $stage "arsonmix-app.ico")
     $factory=Join-Path $dist "FactoryFX"
     if(Test-Path -LiteralPath $factory -PathType Container){
@@ -230,6 +260,10 @@ try {
             Copy-Item -LiteralPath (Join-Path $dist $name) -Destination $stage
         }
     }
+    if($browserBundled){
+        Copy-Item -LiteralPath (Join-Path $dist 'BrowserRuntime') -Destination (Join-Path $stage 'BrowserRuntime') -Recurse
+        $betaInno+=@('/DBundledBrowserRuntime=1')
+    }
     & $iscc "/Qp" "/DSourceRoot=$stage" "/DOutputRoot=$out" "/DSourceAppVersion=$appVersion" "/DVBCableSha256=$($vendor.sha256)" @betaInno "installer/ArSonMix.iss"
     $setup=Join-Path $out "ArSonMix-Windows-x64-Setup-Preview.exe"
     if($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $setup -PathType Leaf) -or
@@ -245,6 +279,7 @@ try {
         throw "Installed EXE hash or storage mode differs from source"
     }
     Assert-InstalledVBCablePayload "fresh-install"
+    Assert-InstalledBrowserRuntime "fresh-install"
     Assert-InstalledFactoryFx "fresh-install"
     $factoryFxScanCount=Test-InstalledFactoryFxScanner $installedExe
     $installedManifest=Get-Content -LiteralPath (Join-Path $install "BUILD_PROVENANCE.json") -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -372,6 +407,7 @@ try {
     }
     Assert-InstalledVBCablePayload "in-place-upgrade"
     Assert-InstalledFactoryFx "in-place-upgrade"
+    Assert-InstalledBrowserRuntime "in-place-upgrade"
     Write-Host "INNO_GRACEFUL_UPDATE_PASS: running app Windows session close, verified PE replacement, user files preserved"
     $uninstall=Join-Path $install "unins000.exe"
     if(-not (Test-Path -LiteralPath $uninstall -PathType Leaf)){throw "Uninstaller missing"}
@@ -389,6 +425,8 @@ try {
         factoryFxInstall="VERIFIED_LOCK_AND_RESOURCE_HASHES_FRESH_AND_UPGRADE"
         vbCablePayload="OFFICIAL_STANDARD_ARCHIVE_VERIFIED_FRESH_AND_UPGRADE_OPT_IN_NO_DRIVER_EXECUTION"
         vbCableArchiveSha256=$vendor.sha256
+        browserRuntimeInstall=if($browserBundled){"VERIFIED_EXACT_CEF_HASHES_FRESH_AND_UPGRADE"}elseif($DetachedBrowserRuntime){"EXTERNAL_COMPONENT_REQUIRED"}else{"NOT_BUNDLED"}
+        browserRuntimeManifestSha256=if($browserBundled -or $DetachedBrowserRuntime){$manifest.browserRuntime.manifestSha256}else{""}
         factoryFxInstalledScanCount=$factoryFxScanCount
         factoryFxInstalledScan=if($factoryFxScanCount -gt 0){"NATIVE_INSTALLED_EXE_UID_VERSION_MATCH"}else{"NOT_APPLICABLE_CORE_ONLY"}
         guiStartup="NATIVE_WEBVIEW_READY_NO_AUDIO"

@@ -942,8 +942,10 @@ public:
         set(request,"mainMonoAfterFx",d.request.mainMonoAfterFx);
         juce::Array<juce::var> sources;
         for(const auto& p:d.request.sources) {
-            // Never persist a callback projection of a logical reference.
-            if(p.kind==DynamicSourceKind::physical&&d.logicalInputs.assignedPort(p.id.value))continue;
+            // Never persist a callback projection of a logical reference or
+            // revive external application capture without an explicit pick.
+            if((p.kind==DynamicSourceKind::physical&&d.logicalInputs.assignedPort(p.id.value))||
+               (p.kind==DynamicSourceKind::playerDeck&&isEphemeralApplicationPcmSource(p.deckId)))continue;
             auto source=object();
             set(source,"id",decimal(p.id.value));
             set(source,"left",p.inputL);
@@ -1220,7 +1222,7 @@ public:
             if(sourceKind.toString()=="PLAYER_DECK") {
                 p.kind=DynamicSourceKind::playerDeck;
                 if(!parseDecimal(get(src,"deckId"),p.deckId) ||
-                   p.deckId==0 ||
+                   p.deckId==0 || isEphemeralApplicationPcmSource(p.deckId) ||
                    !integral(get(src,"left"),p.inputL,-1,-1)||
                    !integral(get(src,"right"),p.inputR,-1,-1)||
                    !strictBool(get(src,"stereo"),p.stereo)||!p.stereo)

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "DynamicChannelRoster.h"
+#include "NativePcmSourceIdentity.h"
 #include "FxLifecyclePolicy.h"
 #include "AutoDuckerKeyContext.h"
 #include "RealtimeSlew64.h"
@@ -1740,7 +1741,7 @@ public:
             if(lane.playerDeckId!=0) {
                 const DynamicPlayerPcmBlock* found=nullptr;
                 for(const auto& deck:playerPcm)
-                    if(deck.deckId==lane.playerDeckId) {found=&deck;break;}
+                    if(deck.deckId==lane.playerDeckId&&deck.deckId!=parkedApplicationPcmSourceId) {found=&deck;break;}
                 // Even when the worker runs dry, advance the prepared PDC
                 // delay with silence: otherwise returning music would release
                 // stale buffered frames at the wrong callback time.
@@ -2145,7 +2146,7 @@ private:
                     join(pins[lane.inputL]);
                     if(lane.inputR>=0)join(pins[lane.inputR]);
                 }
-                if(lane.playerDeckId){
+                if(lane.playerDeckId&&lane.playerDeckId!=parkedApplicationPcmSourceId){
                     auto it=decks.try_emplace(lane.playerDeckId,group).first;
                     join(it->second);
                 }

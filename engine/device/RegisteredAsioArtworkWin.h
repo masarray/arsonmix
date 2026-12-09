@@ -87,6 +87,14 @@ public:
             image.setPixelAt(x,y,juce::Colour(pixels[y*size+x]|0xff000000u));
         return image;
     }
+    static juce::String pngDataUri(const juce::String& selected) {
+        const auto artwork=image(selected);
+        if(!artwork.isValid())return {};
+        juce::MemoryOutputStream out;
+        juce::PNGImageFormat png;
+        if(!png.writeImageToStream(artwork,out)||out.getDataSize()>16384)return {};
+        return "data:image/png;base64,"+juce::Base64::toBase64(out.getData(),out.getDataSize());
+    }
 };
 } // namespace armix::device
 #endif

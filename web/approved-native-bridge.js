@@ -1309,6 +1309,7 @@
     // Rack/slot bypass is applied in-place from independent readback below.
     const structure=JSON.stringify([
       appearanceRevision, // cosmetic readback invalidates DOM projection
+      next.raw?.applicationInputLabel,
       next.logical,next.admitted,next.readOnly,next.graph.capabilities.supportedOps,
       next.graph.channels.map(ch=>[ch.id,ch.role,ch.name,
         ch.processingFormat,ch.source,ch.primaryOutId,
@@ -1522,8 +1523,8 @@
   // MAIN and MONITOR retain exclusive ownership of their actual pins.
   const hardwareOutputPairs=()=>deviceVM.outputChoices(hardware);
   const paintExternalReadback=(next)=>{
-    const assignments=Array.isArray(next?.raw?.externalOutputs)?
-      next.raw.externalOutputs:[];
+    const hasExternalReadback=Array.isArray(next?.raw?.externalOutputs);
+    const assignments=hasExternalReadback?next.raw.externalOutputs:[];
     // Index only this accepted snapshot; keep first-match identity semantics.
     const byChannel=new Map();
     for(const row of assignments){
@@ -1545,6 +1546,8 @@
       if(!next?.admitted||next.retained||!next.graph.channels.some(c=>c.id===id)){
         pendingExternal.delete(id);continue;
       }
+      // Only a present native inventory can prove an absent assignment.
+      if(!hasExternalReadback||!next.device?.epoch)continue;
       const row=byChannel.get(id);
       const {state,value}=deviceVM.externalPresentation(next,row,choices);
       const result=stripVM.externalPending(pending,next?.device?.epoch,state,row);
@@ -1595,6 +1598,10 @@
     }
   };
   const inputChoicesFor=()=>deviceVM.inputChoices(hardware);
+  let browserSourceAvailable=false;
+  if(connected)backend.addEventListener("arMixBrowserWorkspaceState",state=>{
+    if(typeof state?.available==="boolean")browserSourceAvailable=state.available;
+  });
   const sourceChoicesFor=()=>{
     const physical=inputChoicesFor();
     // The PLAYER source must be DISCOVERABLE on every native audio strip,
@@ -1604,8 +1611,9 @@
     // altogether, which looked like the product never implemented it.
     const choices=physical.some(p=>p?.mode==="PLAYER"&&p.deckId==="1")?physical:[...physical,
       {label:"Music Player",mode:"PLAYER",left:-1,right:-1,deckId:"1"}];
-    return choices.some(p=>p?.mode==="PLAYER"&&p.deckId==="2")?choices:[...choices,
+    const internal=choices.some(p=>p?.mode==="PLAYER"&&p.deckId==="2")?choices:[...choices,
       {label:"SoundPad",mode:"PLAYER",left:-1,right:-1,deckId:"2"}];
+    return browserSourceAvailable?[...internal,{label:"Browser",mode:"BROWSER",left:-1,right:-1}]:internal;
   };
   // ChannelId and the existing M4 use the SAME ten native input ordinals.
   // GUI track reorder must never silently repatch a different physical lane.
@@ -3047,7 +3055,7 @@
           if(pendingExternal.get(id)?.requestId!==requestId)return;
           pendingExternal.delete(id);el?.removeAttribute("aria-busy");
           paintPhysicalOutputs(hardware);
-          nativeToast("EXTERNAL OUT timed out · last PCM retained");
+          nativeToast("EXTERNAL OUT confirmation timed out · refreshing routing");
           controller?.subscribe();
         },8000);
         status("EXTERNAL OUT pending · native validation and readback");
@@ -3165,7 +3173,7 @@
       const choices=verifiedMatrixSourceChoices(
         nativeOwner?sourceChoicesFor():inputChoicesFor(),requested,hardware);
       const choice=choices.find(x=>x.label===label);
-      if(!choice||choice.mode==="PLAYER")return;
+      if(!choice||["PLAYER","BROWSER"].includes(choice.mode))return;
       const work=matrixSourceWork(view.authority,id);
       const decision=stripVM.sourceQueueSelection({choice,choices,
         epoch:hardware.device.epoch,acceptedLabel:row.selected,
@@ -3917,7 +3925,7 @@
           state.title="Installed crosspoints remain authoritative until native readback.";
           action.append(state);
           const installed=candidates.find(c=>c.label===row.selected);
-          if(installed&&installed.mode!=="PLAYER"){
+          if(installed&&!["PLAYER","BROWSER"].includes(installed.mode)){
             const keep=document.createElement("button");keep.type="button";
             keep.textContent="Keep installed";keep.disabled=rowBusy;
             keep.onclick=()=>void applyMatrixRow(side,row.id,installed.label,lease,installed,true);
@@ -4240,6 +4248,25 @@
   // Snapshot the actual initiating action; never infer it from a later tab.
   let closeAfterVerifiedPinApply=false;
   const deviceBusy=()=>Boolean(deviceState.pending);
+  const requestedAsioArtwork=new Set();
+  const asioArtwork=new Map();
+  function paintAsioArtwork(name){
+    const identity=devicePanel?.querySelector("[data-audio-driver-identity]");
+    if(!identity)return;
+    identity.hidden=!name;
+    identity.dataset.driverName=name||"";
+    identity.querySelector("[data-audio-driver-name]").textContent=name?name+" · detected driver":"";
+    const image=identity.querySelector("[data-audio-driver-image]");
+    const fallback=identity.querySelector("svg");
+    const uri=name?asioArtwork.get(name):"";
+    image.hidden=!uri;fallback.style.display=uri?"none":"";
+    if(uri)image.src=uri;else image.removeAttribute("src");
+    if(name&&!requestedAsioArtwork.has(name)&&requestedAsioArtwork.size<32){
+      requestedAsioArtwork.add(name);
+      // Paint controls before the optional local registry icon lookup.
+      window.requestAnimationFrame(()=>backend.emitEvent("arMixAsioArtwork",{name}));
+    }
+  }
   let toastTimer=0,rackFileSerial=0,rackFilePending=null,rackFileReadbackTimer=0;
   function readRackFileReceipt(){
     if(rackFilePending&&document.visibilityState!=="hidden")
@@ -4357,6 +4384,97 @@
       dialog.addEventListener("cancel",ev=>{ev.preventDefault();finish(false);});
       dialog.addEventListener("close",()=>finish(false));
       try{dialog.showModal();cancel.focus();}catch{finish(false);}
+    });
+  }
+  const applicationInputChoice="From Application…",applicationInputStopChoice="Stop Application Audio";
+  let applicationInputSerial=0,applicationInputDialog=null,applicationInputPending=null;
+  function applicationInputIdentity(channelId){
+    const n=controller?.state()?.current;
+    return n?.admitted===true&&!n.retained&&mixerSession()?.authority==="CHANNEL_ID"&&
+      n.graph?.channels?.some(row=>row.id===channelId&&row.role==="INPUT")?
+      {channelId,deviceEpoch:n.device?.epoch,graphRevision:n.graph.revision,
+        rosterRevision:n.graph.rosterRevision}:null;
+  }
+  function openApplicationInput(channelId){
+    const lease=applicationInputIdentity(channelId);
+    if(!lease||!hardware?.raw?.applicationInputAvailable||applicationInputDialog)return;
+    const requestId="app-in-"+logicalClientToken+"-"+(++applicationInputSerial);
+    const dialog=document.createElement("dialog");
+    const focus=document.activeElement;
+    dialog.className="armix-confirm-dialog";
+    dialog.setAttribute("aria-label","From Application");
+    dialog.style.cssText="border:1px solid #467083;border-radius:8px;background:#142631;color:#e3eff4;width:min(420px,90vw);padding:15px;box-shadow:0 16px 56px #0009";
+    const heading=document.createElement("h2");heading.textContent="From Application";
+    heading.style.cssText="font-size:14px;margin:0 0 10px";
+    const hint=document.createElement("p");hint.setAttribute("role","status");hint.textContent="Finding running applications…";
+    const list=document.createElement("select");
+    list.setAttribute("aria-label","Running application");
+    list.disabled=true;list.style.cssText="width:100%;min-height:28px";
+    const actions=document.createElement("div");actions.style.cssText="display:flex;justify-content:flex-end;gap:8px;margin-top:12px";
+    const cancel=document.createElement("button"),use=document.createElement("button");
+    for(const [button,label] of [[cancel,"Cancel"],[use,"Use as input"]]){
+      button.type="button";button.className="tool";button.textContent=label;actions.append(button);
+    }
+    use.disabled=true;
+    dialog.append(heading,hint,list,actions);document.body.append(dialog);
+    const dismiss=()=>{
+      if(applicationInputDialog?.requestId===requestId){
+        clearTimeout(applicationInputDialog.timer);applicationInputDialog=null;
+      }
+      if(dialog.open)dialog.close();dialog.remove();
+      if(focus?.isConnected)focus.focus?.({preventScroll:true});
+    };
+    const timer=setTimeout(()=>{
+      if(applicationInputDialog?.requestId===requestId)hint.textContent="No response. Close and open the list again.";
+    },5000);
+    applicationInputDialog={requestId,channelId,hint,list,use,timer,lease:null};
+    cancel.onclick=dismiss;
+    dialog.addEventListener("cancel",event=>{event.preventDefault();dismiss();});
+    use.onclick=()=>{
+      const picker=applicationInputDialog,fresh=applicationInputIdentity(channelId);
+      if(!picker?.lease||!fresh||list.selectedIndex<1)return;
+      if(JSON.stringify(lease)!==JSON.stringify(fresh)){
+        dismiss();nativeToast("Routing changed · open From Application again");return;
+      }
+      const selectId="app-in-"+logicalClientToken+"-"+(++applicationInputSerial);
+      applicationInputPending=selectId;
+      const index=list.selectedIndex-1;
+      dismiss();
+      status("Preparing application audio · previous input stays active");
+      backend.emitEvent("arMixAction",{action:"applicationInputSelect",requestId:selectId,
+        ...fresh,lease:picker.lease,index});
+      setTimeout(()=>{
+        if(applicationInputPending!==selectId)return;
+        applicationInputPending=null;status("Application audio confirmation timed out · check current input");
+      },7000);
+    };
+    list.addEventListener("change",()=>{use.disabled=list.selectedIndex<1;});
+    try{dialog.showModal();cancel.focus();}catch{dismiss();return;}
+    backend.emitEvent("arMixAction",{action:"applicationInputList",requestId,...lease});
+  }
+  if(connected){
+    backend.addEventListener("arMixApplicationInputList",reply=>{
+      const picker=applicationInputDialog;
+      if(!picker||reply?.requestId!==picker.requestId||typeof reply.lease!=="string"||
+         !Array.isArray(reply.labels)||reply.labels.length>64||!reply.labels.every(label=>typeof label==="string"))return;
+      clearTimeout(picker.timer);
+      picker.lease=reply.lease;
+      picker.list.replaceChildren(new Option("Choose a running application…",""));
+      for(const label of reply.labels)picker.list.append(new Option(label));
+      picker.list.disabled=!reply.labels.length;picker.use.disabled=true;
+      picker.hint.textContent=reply.labels.length?
+        "Uses that application's audio only. Disable duplicate monitoring at the source if you hear it twice.":
+        "No running desktop applications found. Open the application and try again.";
+    });
+    backend.addEventListener("arMixApplicationInputResult",reply=>{
+      if(reply?.requestId===applicationInputDialog?.requestId){
+        clearTimeout(applicationInputDialog.timer);
+        applicationInputDialog.hint.textContent=String(reply.message||"Could not list applications.");return;
+      }
+      if(!applicationInputPending||reply?.requestId!==applicationInputPending)return;
+      applicationInputPending=null;
+      if(reply.ok===true)status("Application input assigned · awaiting mixer readback");
+      else nativeToast(String(reply.message||"Application audio could not start"));
     });
   }
   function recommendAudioRepair() {
@@ -4776,7 +4894,8 @@
         !el.hidden&&el.getClientRects().length>0&&getComputedStyle(el).visibility!=="hidden");
     if(deviceVM.startupAudioSetupDecision(live,{presented:startupAudioSetupPresented,
        busy:deviceBusy(),blocked})){
-      if(live.startupAudioSetupRequired===true)openNativeAudioIO(null,true);
+      if(live.startupAudioSetupRequired===true&&live.startupAudioSetupReason!=="DEVICE_UNAVAILABLE")
+        openNativeAudioIO(null,true);
       else openNativeAudioIO(null,false,true);
     }
   }
@@ -4887,6 +5006,13 @@
         .armix-audio-dialog button:disabled{opacity:.45}
         .armix-audio-dialog .armix-device-actions{display:flex;gap:8px;justify-content:flex-end}
         .armix-audio-dialog .armix-device-note{color:#a4c4d0;line-height:1.4}
+        .armix-device-identity{display:flex;align-items:center;gap:8px;padding:6px 8px;background:#152128;color:#dce6ea;border-radius:4px}
+        .armix-device-identity[hidden],.armix-device-identity img[hidden],.armix-audio-dialog .armix-starter-guide[hidden]{display:none}
+        .armix-device-identity img{object-fit:contain;flex:none}
+        .armix-audio-dialog .armix-starter-guide{display:flex;align-items:center;gap:7px}
+        .armix-audio-dialog select.armix-setup-attention{animation:armix-setup-attention 1.2s ease-in-out 2}
+        @keyframes armix-setup-attention{50%{background:#544635;box-shadow:0 0 10px #c3a36a66}}
+        @media(prefers-reduced-motion:reduce){.armix-audio-dialog select.armix-setup-attention{animation:none;background:#544635}}
         .armix-device-progress{display:flex;align-items:center;gap:12px;min-height:48px;
           padding:8px 12px;border:1px solid #9b7440;border-radius:6px;
           background:#30271b;color:#ffd17a}
@@ -5052,9 +5178,8 @@
         <div class="armix-audio-content" id="armix-audio-tab-content" role="tabpanel" aria-labelledby="armix-audio-tab-device">
         <div class="armix-endpoint-fields">
           <div class="armix-device-note" data-audio-startup-guide hidden role="status">
-            <strong>Get started with audio</strong> · Select your interface (ASIO) or Windows Audio,
-            choose playback and optional recording, then Apply device.
-            Review Hardware Pins, assign channels in Inputs and destinations in Outputs.
+            <strong>Get started with audio</strong> · Your detected devices are ready to review.
+            Choose your interface and Apply device. Optional starter inputs are assigned only after verified Apply.
             You can close this setup and edit the mixer offline.
           </div>
           <div class="armix-device-note" data-audio-recovery-guide hidden role="status">
@@ -5071,6 +5196,14 @@
           <label>Recording / input<select data-audio-field="capture"></select></label>
           <label>Playback / monitor<select data-audio-field="playback"></select>
             <small id="armix-playback-attention" class="armix-playback-attention" hidden></small></label>
+          <div data-audio-driver-identity class="armix-device-identity" hidden>
+            <svg aria-hidden="true" width="36" height="26" viewBox="0 0 36 26"><rect x="1" y="4" width="34" height="18" rx="3" fill="#415763" stroke="#91a5af"/><circle cx="9" cy="13" r="4" fill="#17252d" stroke="#c1d0d7"/><circle cx="20" cy="13" r="4" fill="#17252d" stroke="#c1d0d7"/><circle cx="30" cy="11" r="1.5" fill="#82bf99"/></svg>
+            <img data-audio-driver-image hidden width="32" height="32" alt="Registered audio driver artwork">
+            <span data-audio-driver-name></span>
+          </div>
+          <label data-audio-starter-guide hidden class="armix-device-note armix-starter-guide">
+            <input type="checkbox" data-audio-seed-starter checked> Assign first two available inputs to CH 1 / CH 2 (mono)
+          </label>
           <div class="armix-device-note" data-audio-active>Reading current audio device…</div>
           <div class="armix-device-note" data-audio-signal-path role="status"></div>
           <div class="armix-device-actions">
@@ -5284,6 +5417,8 @@
     if(opening){
       devicePanel.querySelector("[data-audio-startup-guide]").hidden=!startup;
       devicePanel.querySelector("[data-audio-recovery-guide]").hidden=startup||!recovery;
+      devicePanel.dataset.setupAttention=startup||recovery?"pending":"";
+      devicePanel.querySelector("[data-audio-seed-starter]").checked=true;
       devicePanel.querySelector("[data-audio-close]").focus({preventScroll:true});
     }
     if(!startupAudioSetupPresented){
@@ -5338,6 +5473,20 @@
     fillAudioSelect("backend",view.backendOptions,deviceChoice.backend);
     fillAudioSelect("capture",view.inputOptions,deviceChoice.capture);
     fillAudioSelect("playback",view.outputOptions,deviceChoice.playback);
+    paintAsioArtwork(view.driverIdentity);
+    const starter=devicePanel.querySelector("[data-audio-starter-guide]");
+    starter.hidden=deviceInventory.starterInputsAllowed!==true||!deviceChoice.capture;
+    starter.querySelector("input").disabled=deviceBusy();
+    if(devicePanel.dataset.setupAttention==="pending"&&!deviceBusy()){
+      delete devicePanel.dataset.setupAttention;
+      const target=devicePanel.querySelector('[data-audio-field="'+view.attentionField+'"]');
+      if(target){
+        target.classList.remove("armix-setup-attention");
+        void target.offsetWidth;
+        target.classList.add("armix-setup-attention");
+        window.setTimeout(()=>target.classList.remove("armix-setup-attention"),2500);
+      }
+    }
     paintPrimaryOutputAttention(hardware);
     fillAudioSelect("rate",view.rateOptions,String(deviceChoice.rate||0));
     fillAudioSelect("buffer",view.bufferOptions,String(deviceChoice.buffer||0));
@@ -5519,7 +5668,8 @@
     const begun=deviceVM.setupBegin(deviceState,{
       inventory:deviceInventory,draft:deviceChoice,requestId,
       baselineEpoch:hardware?.device?.epoch,
-      confirmRetainedPinMapping,assignMain});
+      confirmRetainedPinMapping,assignMain,
+      seedStarterInputs:devicePanel?.querySelector("[data-audio-seed-starter]")?.checked===true});
     if(!begun)return;
     deviceState=begun.state;
     syncRibbonBuffer();
@@ -5688,6 +5838,15 @@
     }
   }
   if(connected){
+    backend.addEventListener("arMixAsioArtworkResult",result=>{
+      if(!requestedAsioArtwork.has(result?.name))return;
+      const uri=typeof result.png==="string"&&result.png.length<=22000&&
+        /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(result.png)?result.png:"";
+      asioArtwork.set(result.name,uri);
+      const identity=devicePanel?.querySelector("[data-audio-driver-identity]");
+      if(identity&&!devicePanel.hidden&&identity.dataset.driverName===result.name)
+        paintAsioArtwork(result.name);
+    });
     backend.addEventListener("arMixAudioDeviceInventory",inventory=>{
       if(!inventory||!Array.isArray(inventory.types))return;
       if(deviceBusy())return;
@@ -6125,8 +6284,11 @@
         nativeToast(error);status(error);controller?.subscribe();return;
       }
       transaction.acked=true;
-      // Wait for the existing subscribed readback, not a duplicate
-      // synchronous status request. ACK alone cannot claim LIVE audio.
+      // A subscribed snapshot can arrive first. Reconcile the last accepted
+      // inventory now; never request a second status traversal or treat ACK
+      // alone as LIVE. Paint the matrix only if this row actually settled.
+      paintExternalReadback(hardware);
+      if(!pendingExternal.has(id))paintPhysicalOutputs(hardware);
     });
     backend.addEventListener("arMixNativeSessionAck",ack=>{
       const save=ack?.operation==="SAVE";
@@ -6721,6 +6883,7 @@
     // unchanged saved insert flags. Include its accepted PCM readback so
     // bypassing every FX repaints each mounted rack without rebuilding DOM.
     const signature=next.identity+"|"+JSON.stringify(caps.supportedOps)+"|"+String(next.raw?.globalFxBypassed)+"|"+
+      JSON.stringify([next.raw?.applicationInputAvailable,next.raw?.applicationInputLabel])+"|"+
       JSON.stringify(next.graph.channels.map(ch=>[
       ch.id,ch.controls,ch.inserts,ch.fxRackBypassed,ch.primaryOutId,ch.source]))+"|"+
       JSON.stringify(next.graph.edges)+"|"+appearanceRevision;
@@ -7547,13 +7710,20 @@
     inputChoices(t) {
       if(logicalView||controller?.state()?.current?.retained===true){
         if(t?.kind!=="audio")return ["None"];
-        const labels=sourceChoicesFor().filter(p=>["NONE","PLAYER"].includes(p.mode)).map(p=>p.label);
+        const labels=sourceChoicesFor().filter(p=>["NONE","PLAYER","BROWSER"].includes(p.mode)).map(p=>p.label);
         if(t.input&&!labels.includes(t.input))labels.push(t.input);
         return labels;
       }
       const labels=stripVM.inputChoices(t,sourceChoicesFor(),
         controller?.state()?.current?.retained,!(!logicalView),INTERNAL_BUS);
-      return t?.kind==="audio"?[...labels,...stripNamedChoices("input").map(p=>p.label)]:labels;
+      if(t?.kind!=="audio")return labels;
+      const appLabel=controller?.state()?.current?.graph?.channels?.find(row=>row.id===nativeIdFor(t))?.source?.sourceFormat==="APPLICATION"?t.input:null;
+      if(appLabel&&!labels.includes(appLabel))labels.push(appLabel);
+      if(appLabel&&appLabel!=="Application Audio (stopped)"&&applicationInputIdentity(nativeIdFor(t)))
+        labels.push(applicationInputStopChoice);
+      if(hardware?.raw?.applicationInputAvailable&&applicationInputIdentity(nativeIdFor(t)))
+        labels.push(applicationInputChoice);
+      return [...labels,...stripNamedChoices("input").map(p=>p.label)];
     },
     externalChoices(t) {
       const labels=stripVM.externalChoices(t,hardwareOutputPairs());
@@ -7579,12 +7749,24 @@
         if(event.type!=="change")return true;
         const choice=sourceChoicesFor().find(x=>x.label===el.value);
         const id=nativeIdFor(t);
-        if(id&&choice&&["NONE","PLAYER"].includes(choice.mode)){
+        if(id&&choice&&["NONE","PLAYER","BROWSER"].includes(choice.mode)){
           const payload={mode:choice.mode,...(choice.mode==="PLAYER"?{deckId:choice.deckId}:{})};
           if(logicalView)logicalIntent("SET_INTERNAL_SOURCE",id,payload);
           else requestRetainedWorkspace({operation:"SET_INTERNAL_SOURCE",channelId:id,payload});
         }else nativeToast("Physical input requires verified device pins");
         el.value=t.input;return true;
+      }
+      if(field==="input"&&event.type==="change"&&el.value===applicationInputStopChoice){
+        const lease=applicationInputIdentity(nativeIdFor(t));
+        el.value=t.input;
+        if(lease){
+          const requestId="app-in-"+logicalClientToken+"-"+(++applicationInputSerial);
+          backend.emitEvent("arMixAction",{action:"applicationInputStop",requestId,...lease});
+        }
+        return true;
+      }
+      if(field==="input"&&event.type==="change"&&el.value===applicationInputChoice){
+        el.value=t.input;openApplicationInput(nativeIdFor(t));return true;
       }
       if(field==="input"&&event.type==="change"&&!deviceReady()){
         recommendAudioRepair();el.value=String(t.input);return true;
@@ -7690,7 +7872,7 @@
         const choices=verifiedMatrixSourceChoices(
           nativeOwner?sourceChoicesFor():inputChoicesFor(),alias?.choice,hardware);
         const choice=choices.find(x=>x.label===(alias?.choice.label||el.value));
-        if(choice?.mode==="PLAYER"&&!nativeOwner){
+        if(["PLAYER","BROWSER"].includes(choice?.mode)&&!nativeOwner){
           status("Internal PCM INPUT requires a live admitted ChannelId mixer; no WebAudio/ASIO-pin fallback");
           el.value=t.input;return true;
         }

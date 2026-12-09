@@ -353,6 +353,13 @@ target_link_libraries(ARMixVocalReverbCpuProfile PRIVATE ARMixArVerbCore)
 target_compile_features(ARMixVocalReverbCpuProfile PRIVATE cxx_std_17)
 
 
+option(ARMIX_BROWSER_WORKSPACE "Enable integrated isolated Browser in a qualified CEF FIELD" OFF)
+if(ARMIX_NATIVE_MIXER_PRIMARY AND ARMIX_BROWSER_WORKSPACE)
+  message(FATAL_ERROR "Browser workspace belongs to the WebView profile; keep native SVG independent")
+endif()
+if(ARMIX_BROWSER_WORKSPACE AND NOT WIN32)
+  message(FATAL_ERROR "Browser workspace requires Windows CEF runtime")
+endif()
 juce_add_gui_app(ARMixConsole
     PRODUCT_NAME "AR MIX Studio"
     ICON_BIG "${ARMIX_BRAND_DIR}/arsonmix-256.png"
@@ -578,6 +585,8 @@ juce_add_binary_data(ARMixAssets SOURCES
     ${ARMIX_LEGAL_RESOURCE_FILES}
     "${ARMIX_BRAND_DIR}/arsonmix-256.png"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/startup/arsonmix-splash-background.jpg"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/startup/aurora-v3-chassis.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/startup/aurora-fader-silver.png"
     ${ARMIX_IMERSIB_SCENE_PNG_SOURCES}
     "${ARMIX_HARMONY_CHASSIS_RESOURCE}"
     "${ARMIX_HARMONY_FOREGROUND_RESOURCE}"
@@ -648,6 +657,9 @@ if(ARMIX_NATIVE_MIXER_PILOT)
 endif()
 # Only the production GUI embeds the owner's complete grouped EQ31 SVG; isolated native
 # FX tests use the procedural fallback without depending on BinaryData.
+if(ARMIX_BROWSER_WORKSPACE)
+  target_compile_definitions(ARMixConsole PRIVATE ARMIX_BROWSER_WORKSPACE=1)
+endif()
 target_compile_definitions(ARMixConsole PRIVATE ARMIX_GEQ31_VECTOR_ASSET=1 ARMIX_HARMONY_V2_NATIVE_EDITOR=1)
 
 target_link_libraries(ARMixConsole PRIVATE ARMixArVerbCore)
@@ -780,14 +792,15 @@ elseif(ARMIX_RELEASE_TAG STREQUAL "v0.5.0-beta.1")
   armix_check_m9_public_context()
   set(ARMIX_APP_VERSION "0.5.0-beta.1")
   set(ARMIX_M9_PUBLIC_APP_VERSION "${ARMIX_APP_VERSION}" CACHE INTERNAL "Public M9 application identity")
-elseif(ARMIX_RELEASE_TAG STREQUAL "v0.5.0-beta.2")
+elseif(ARMIX_RELEASE_TAG MATCHES "^v0[.]5[.]0-beta[.][23]$")
+  set(browser_public_ref "refs/heads/releases/alpha/${ARMIX_RELEASE_TAG}")
   if(NOT PROJECT_VERSION STREQUAL "0.5.0" OR NOT WIN32 OR
      NOT CMAKE_SIZEOF_VOID_P EQUAL 8 OR NOT CMAKE_GENERATOR_PLATFORM STREQUAL "x64" OR NOT BUILD_TESTING OR
      NOT "$ENV{GITHUB_ACTIONS}" STREQUAL "true" OR
      NOT "$ENV{GITHUB_EVENT_NAME}" STREQUAL "workflow_dispatch" OR
      NOT "$ENV{GITHUB_REPOSITORY}" STREQUAL "masarray/arsonmix" OR
-     NOT "$ENV{GITHUB_REF}" STREQUAL "refs/heads/releases/alpha/v0.5.0-beta.2" OR
-     NOT "$ENV{GITHUB_WORKFLOW_REF}" STREQUAL "masarray/arsonmix/.github/workflows/alpha-preview-publish.yml@refs/heads/releases/alpha/v0.5.0-beta.2" OR
+     NOT "$ENV{GITHUB_REF}" STREQUAL "${browser_public_ref}" OR
+     NOT "$ENV{GITHUB_WORKFLOW_REF}" STREQUAL "masarray/arsonmix/.github/workflows/alpha-preview-publish.yml@${browser_public_ref}" OR
      NOT "$ENV{GITHUB_SHA}" STREQUAL "${ARMIX_BUILD_SOURCE_SHA}" OR
      NOT "$ENV{FIELD_PREVIEW}" STREQUAL "" OR ARMIX_M9_BETA_QUALIFICATION OR
      ARMIX_NATIVE_MIXER_PILOT OR ARMIX_NATIVE_MIXER_PRIMARY OR
@@ -808,7 +821,11 @@ elseif(ARMIX_RELEASE_TAG STREQUAL "v0.5.0-beta.2")
       message(FATAL_ERROR "Beta.2 excludes research option ${flag}")
     endif()
   endforeach()
-  set(ARMIX_APP_VERSION "0.5.0-beta.2")
+  if((ARMIX_RELEASE_TAG STREQUAL "v0.5.0-beta.3" AND NOT ARMIX_BROWSER_WORKSPACE) OR
+     (ARMIX_RELEASE_TAG STREQUAL "v0.5.0-beta.2" AND ARMIX_BROWSER_WORKSPACE))
+    message(FATAL_ERROR "Browser runtime must match the exact Windows beta profile")
+  endif()
+  string(SUBSTRING "${ARMIX_RELEASE_TAG}" 1 -1 ARMIX_APP_VERSION)
   set(ARMIX_WEBVIEW_PUBLIC_APP_VERSION "${ARMIX_APP_VERSION}" CACHE INTERNAL "WebView public application identity")
 elseif(ARMIX_RELEASE_TAG)
   # M9 qualification is not permission to ship new combined binaries.
@@ -1033,6 +1050,13 @@ if(ARMIX_IMMERSIB_NATURAL_BALANCE_FIELD)
   message(STATUS "ImmerSIB acoustic profile: NATURAL_BALANCE_PRIVATE_FIELD_AUDITION_V2")
 endif()
 unset(_armix_immersib_balance_default)
+if(BUILD_TESTING AND WIN32)
+  add_executable(ARMixApplicationInputCaptureTest tests/windows_application_audio_capture_test.cpp)
+  target_compile_features(ARMixApplicationInputCaptureTest PRIVATE cxx_std_20)
+  target_link_libraries(ARMixApplicationInputCaptureTest PRIVATE ole32 winmm)
+  add_test(NAME ApplicationInputProcessIsolation COMMAND ARMixApplicationInputCaptureTest)
+  set_tests_properties(ApplicationInputProcessIsolation PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 20)
+endif()
 option(ARMIX_DYNAMIC_EQ_FIELD_TEST "Explicit targeted native DEQ qualification alongside the FIELD app" OFF)
 if(ARMIX_DYNAMIC_EQ_FIELD_TEST AND NOT ARMIX_NATIVE_DYNAMIC_EQ_CANDIDATE)
   message(FATAL_ERROR "Dynamic EQ FIELD test requires the native candidate")

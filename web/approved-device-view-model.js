@@ -198,7 +198,7 @@
           src.requestedSwitchTicket!==src.appliedSwitchTicket);
         const state=port?port.name+(ref.state==="NEEDS_REMAP"?" · Needs remap":""):
           src?.bindingState==="NEEDS_REMAP"?"Needs remap":
-          awaiting?"Awaiting callback":src?.sourceFormat==="PLAYER"?(src.playerDeckId==="2"?"SoundPad":"Music Player"):choice?"":"Other source";
+          awaiting?"Awaiting callback":src?.sourceFormat==="BROWSER"&&src.sourceId==="3"?"Browser":src?.sourceFormat==="PLAYER"?(src.playerDeckId==="2"?"SoundPad":"Music Player"):choice?"":"Other source";
         rows.push({id:ch.id,name:ch.name,editable:true,
           format:ch.processingFormat,selected:choice?.label||null,
           cells:choice?map(choice.left,choice.right,choice.mode==="MONO"):map(-1,-1),state,
@@ -424,17 +424,33 @@
   function setupDraft(inventory) {
     if(!inventory?.active||!Array.isArray(inventory.types))return null;
     const active=inventory.active,types=inventory.types;
-    const backend=active.backend||types[0]?.name||"";
-    const type=types.find(t=>t.name===backend);
-    const capture=active.open?String(active.captureDevice||""):
-      active.captureDevice||type?.inputs?.[0]||"";
-    return {backend,capture,
-      playback:active.playbackDevice||
-        (type?.separate?type?.outputs?.[0]:capture)||"",
-      inputPins:Array.isArray(active.enabledInputs)?active.enabledInputs.slice():null,
-      outputPins:Array.isArray(active.enabledOutputs)?active.enabledOutputs.slice():null,
-      rate:active.open&&validRate(active.rate)?active.rate:0,
-      buffer:active.open&&validBuffer(active.buffer)?active.buffer:0};
+    const current=types.find(t=>t.name===active.backend);
+    const asio=types.find(t=>t.name==="ASIO");
+    const duplex=(asio?.inputs||[]).filter(n=>asio.outputs?.includes(n)&&
+      !/asio4all|generic|flexasio|virtual|voicemeeter/i.test(n));
+    // Suggest one unambiguous installed vendor driver on first use only.
+    // Never switch an existing profile or pick among competing interfaces.
+    const suggest=inventory.firstSetup===true&&duplex.length===1;
+    const type=suggest?asio:current?.outputs?.length?current:
+      types.find(t=>t.outputs?.length)||current||types[0];
+    const backend=type?.name||"";
+    const validCapture=type?.inputs?.includes(active.captureDevice);
+    const capture=suggest?duplex[0]:
+      (backend===active.backend&&(validCapture||type?.separate&&active.captureDevice==="")?
+      String(active.captureDevice||""):type?.inputs?.[0]||"");
+    const playback=suggest?capture:
+      type?.separate?(type.outputs?.includes(active.playbackDevice)?active.playbackDevice:type.outputs?.[0]||""):
+      (type?.outputs?.includes(capture)?capture:type?.outputs?.[0]||"");
+    const selectedCapture=type?.separate?capture:playback;
+    const same=setupSameEndpoint(active,{backend,capture:selectedCapture,playback});
+    const starterPins=same&&inventory.firstSetup===true&&inventory.starterInputsAllowed===true&&
+      selectedCapture&&Array.isArray(active.inputNames)?
+      active.inputNames.slice(0,2).map((_,i)=>i):null;
+    return {backend,capture:selectedCapture,playback,
+      inputPins:starterPins??(same&&Array.isArray(active.enabledInputs)?active.enabledInputs.slice():null),
+      outputPins:same&&Array.isArray(active.enabledOutputs)?active.enabledOutputs.slice():null,
+      rate:same&&active.open&&validRate(active.rate)?active.rate:0,
+      buffer:same&&active.open&&validBuffer(active.buffer)?active.buffer:0};
   }
   // A passive inventory observation must not erase an unsubmitted device
   // choice. Preserve endpoint intent only while the fresh catalog supports
@@ -563,7 +579,13 @@
       validSelection&&rateValid&&bufferValid);
     const selectedPins=(key,enabled)=>Array.isArray(draft?.[key])?
       draft[key]:Array.isArray(enabled)?enabled:[];
-    return {type,same,backendOptions:types.map(t=>t.name),
+    const currentType=types.find(t=>t.name===active.backend);
+    const attentionField=!currentType||inventory.firstSetup===true?"backend":
+      !currentType.outputs?.includes(active.playbackDevice)||active.authorized===false?"playback":
+      active.captureDevice&&!currentType.inputs?.includes(active.captureDevice)?"capture":"backend";
+    const driverIdentity=type?.name==="ASIO"&&inputValid&&outputValid&&
+      draft?.capture===draft?.playback?draft.capture:"";
+    return {type,same,attentionField,driverIdentity,backendOptions:types.map(t=>t.name),
       inputOptions,outputOptions,rateOptions,bufferOptions,
       draftPeriodMs:same?setupBufferPeriod(draft.rate,draft.buffer):null,
       driverPanelAvailable:same&&active.backend==="ASIO"&&active.hasControlPanel===true,
@@ -676,7 +698,7 @@
     return {phase:"IDLE",pending:null,message:"",remapGeneration:null};
   }
   function setupBegin(state,{inventory,draft,requestId,baselineEpoch=null,
-                             confirmRetainedPinMapping=false,assignMain=false}) {
+                             confirmRetainedPinMapping=false,assignMain=false,seedStarterInputs=false}) {
     if(state.pending||!inventory?.active||!draft||
        typeof requestId!=="string"||!requestId||requestId.length>64)return null;
     const active=inventory.active;
@@ -697,7 +719,9 @@
         enabledInputs:same?presentation.inputPins:[],
         enabledOutputs:same?presentation.outputPins:[],
         ...(confirmRetainedPinMapping?{confirmRetainedPinMapping:true}:{}),
-        ...(assignMain?{assignSelectedPlaybackPinsToMain:true}:{})}};
+        ...(assignMain?{assignSelectedPlaybackPinsToMain:true}:{}),
+        ...(seedStarterInputs===true&&inventory.starterInputsAllowed===true&&draft.capture&&!confirmRetainedPinMapping?
+          {seedStarterInputs:true}:{})}};
     const pending={requestId,expected:{backend:draft.backend,
       captureDevice:draft.capture,playbackDevice:draft.playback,
       generation,rate,buffer,

@@ -153,7 +153,9 @@ class WindowsSpatialFxArtifactGate(unittest.TestCase):
 
     @patch.dict(os.environ, {"FIELD_PREVIEW": "false"})
     def test_cli_error_is_nonzero_and_success_reports_approved_identity(self):
-        with tempfile.TemporaryDirectory() as folder:
+        # This fixture represents the ordinary spatial-only profile. The
+        # FIELD profile deliberately requires more products in the real PE.
+        with tempfile.TemporaryDirectory() as folder, patch.dict("os.environ", {"FIELD_PREVIEW": ""}):
             root = Path(folder)
             (root / "build").mkdir()
             (root / "scenes").mkdir()
@@ -168,6 +170,9 @@ class WindowsSpatialFxArtifactGate(unittest.TestCase):
             with redirect_stdout(stdout):
                 self.assertEqual(main(args), 0)
             self.assertIn("WINDOWS_SPATIAL_PRODUCT_FAT_PASS", stdout.getvalue())
+            with patch.dict("os.environ", {"FIELD_PREVIEW": "true"}), redirect_stderr(io.StringIO()) as field_error:
+                self.assertEqual(main(args), 1)
+                self.assertIn("RAPPSON_FIELD_FEATURE_DISABLED_OR_UNVERIFIED", field_error.getvalue())
             (root / "build" / "CMakeCache.txt").write_text(
                 "ARMIX_IMMERSIB_RELEASE_CANDIDATE:BOOL=OFF\n")
             stderr = io.StringIO()

@@ -1,0 +1,280 @@
+name: P2 Browser V8 WebView integrated Windows FIELD
+on:
+  pull_request:
+    paths:
+      - 'src/browser/**'
+      - 'src/Main.cpp'
+      - 'src/LiveAudioEngine.h'
+      - 'src/LiveDryRoutingLab.h'
+      - 'engine/core/NativePcmSourceIdentity.h'
+      - 'engine/device/*Application*'
+      - 'web/approved-*.js'
+      - 'site/preview-v2/assets/clean-ribbon-v6.js'
+      - 'CMakeLists.txt'
+      - 'scripts/stage_browser_workspace.py'
+      - 'scripts/package_native_windows.ps1'
+      - 'scripts/verify_native_windows_artifact.ps1'
+      - 'tests/browser_runtime_delivery_test.py'
+      - 'tools/browser-source-probe/**'
+      - '.github/workflows/browser-webview-field.yml'
+permissions:
+  contents: read
+concurrency:
+  group: p2-browser-v8-webview-field-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+env:
+  CEF_SDK: cef_binary_156.0.34+g69a489b+chromium-156.0.8078.129_windows64_minimal
+  CEF_SDK_SHA256: fe7827c942d14b1871d21b25cc787650bfa8eb4c3f4b4f9e50a5c8b66642936e
+  PROBE_SOURCE: ${{ github.event.pull_request.head.sha }}
+jobs:
+  stage-sdk:
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.head_ref == 'integration/browser-v8-webview-fullfx-admission'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ env.PROBE_SOURCE }}
+          persist-credentials: false
+      - name: Verify pure Browser layout and address policy before SDK transfer
+        shell: bash
+        run: |
+          set -euo pipefail
+          c++ -std=c++20 -O2 -Wall -Wextra tests/browser_workspace_layout_test.cpp -o "$RUNNER_TEMP/browser-layout-address-test"
+          "$RUNNER_TEMP/browser-layout-address-test"
+      - name: Stage exact official SDK with a bounded transfer
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --show-error --silent --location --proto '=https' --proto-redir '=https' \
+            --connect-timeout 15 --max-time 150 --speed-time 20 --speed-limit 16384 \
+            --output cef-sdk.tar.xz "https://cef-builds.spotifycdn.com/${CEF_SDK}.tar.xz"
+          printf '%s  cef-sdk.tar.xz\n' "$CEF_SDK_SHA256" | sha256sum -c
+          mkdir stage
+          tar -xf cef-sdk.tar.xz -C stage
+          mv "stage/$CEF_SDK" stage/sdk
+          python3 tools/browser-source-probe/sdk_manifest.py write stage/sdk stage/transport.json
+      - name: Transfer verified pre-extracted SDK to this run's Windows job
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: cef-sdk-transport
+          path: stage/
+          include-hidden-files: true # CEF contains .bazelrc and .bazelversion; manifest includes both.
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 1
+  windows-browser-field:
+    name: Integrated WebView Browser V8 + Application Capture FIELD (not public release)
+    needs: stage-sdk
+    runs-on: windows-2022
+    timeout-minutes: 55
+    env:
+      EXPECTED_SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
+      # Enables the opt-in audition only in this exact-branch FIELD job.
+      FIELD_PREVIEW: 'true'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Verify exact source and existing canonical GUI contracts
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD).Trim() -ne $env:EXPECTED_SOURCE_SHA) { throw 'WEBVIEW_BROWSER_FIELD_HEAD_MISMATCH' }
+          python -m unittest discover -s tests -p browser_runtime_delivery_test.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tests/webview_full_fx_candidate_test.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/check_console_puzzle.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests -p approved_native_gui_bundle_test.py -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest discover -s scripts/tests -p test_windows_spatial_fx_packaging.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node --test tests/browser_webview_source_contract.test.cjs tests/native_first_run_bootstrap_contract.test.mjs tests/approved_native_m2_contract.test.cjs tests/fx_drag_reorder_contract_test.mjs tests/main_v08_native_integration_test.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: juce-framework/JUCE
+          ref: 91ad83ae34a81e0833b1a2b0866f54846370ae53
+          path: third_party/JUCE
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: masarray/antivals
+          ref: 91fc3db70b5ba1d628a1979965f3864937f241d0
+          path: av-source
+          persist-credentials: false
+      - name: Stage pinned AntiVals assets and WebView2
+        shell: pwsh
+        run: |
+          npm install --prefix av-assets --no-save --ignore-scripts @resvg/resvg-js@2.6.2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python av-source/tools/build_ui_assets.py av-source/assets/ui/AntiVals-ui.svg av-ui
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node av-source/tools/rasterize_ui.cjs av-ui av-assets
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          nuget install Microsoft.Web.WebView2 -Version 1.0.3485.44 -OutputDirectory .deps -NonInteractive
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: cef-sdk-transport
+          path: ${{ runner.temp }}/cef-sdk-transport
+      - name: Build actual sandboxed Browser workspace and verify viewport interaction
+        shell: pwsh
+        run: |
+          $transport = Join-Path $env:RUNNER_TEMP 'cef-sdk-transport'
+          $cef = Join-Path $transport 'sdk'
+          python tools/browser-source-probe/sdk_manifest.py verify $cef (Join-Path $transport 'transport.json')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "CEF_ROOT=$cef" >> $env:GITHUB_ENV
+          cmake -S tools/browser-source-probe -B build-cef -G "Visual Studio 17 2022" -A x64 "-DCEF_ROOT=$cef"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build-cef --config Release --parallel 2 --target browser_workspace browser_workspace_smoke
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $dir = Join-Path $PWD 'build-cef/Release'
+          $p = Start-Process -FilePath (Join-Path $dir 'browser_workspace_smoke.exe') -ArgumentList ('"' + (Join-Path $dir 'ArSonBrowser.exe') + '"') -WorkingDirectory $PWD -PassThru
+          if (!$p.WaitForExit(100000)) { $p.Kill($true); throw 'Workspace smoke timeout' }
+          if ($p.ExitCode -ne 0) {
+            if (Test-Path browser-workspace-failure.json) { Get-Content browser-workspace-failure.json }
+            if (Test-Path browser-workspace-cef.log) { Get-Content browser-workspace-cef.log -Tail 80 }
+            throw "Workspace smoke failed: $($p.ExitCode)"
+          }
+          Get-Content browser-workspace-receipt.json
+      - name: Configure approved WebView Release x64 (app only)
+        shell: pwsh
+        run: |
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -C cmake/WebViewIntegratedFxQualificationCache.cmake -DBUILD_TESTING=OFF -DARMIX_BROWSER_WORKSPACE=ON "-DJUCE_ROOT=$env:GITHUB_WORKSPACE/third_party/JUCE" "-DJUCE_WEBVIEW2_PACKAGE_LOCATION=$env:GITHUB_WORKSPACE/.deps" "-DANTIVALS_ROOT=$PWD/av-source" "-DANTIVALS_UI_DIR=$PWD/av-ui"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $cache = @(Get-Content -LiteralPath build/CMakeCache.txt -Encoding UTF8)
+          foreach ($flag in @('BUILD_TESTING:BOOL=OFF','ARMIX_BROWSER_WORKSPACE:BOOL=ON','ARMIX_IMMERSIB_RELEASE_CANDIDATE:BOOL=ON','ARMIX_SONKU_APPROVED_P99_MAIN:BOOL=ON')) {
+            if ($flag -notin $cache) { throw "WEBVIEW_BROWSER_FIELD_CONFIG_MISMATCH: $flag" }
+          }
+          node scripts/check_approved_native_gui_release.mjs --source-only --bundle build/approved_gui
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build only ARMixConsole Release
+        shell: pwsh
+        run: |
+          cmake --build build --config Release --parallel 2 --target ARMixConsole
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Canonical portable package and approved FactoryFX inventory
+        shell: pwsh
+        run: |
+          & ./scripts/package_native_windows.ps1 -BuildDir build -OutputDir dist -BrowserRuntimeStaging
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/factoryfx_release_bundle.py stage --lock config/factoryfx-approved-releases.json --output dist --best-effort
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $path = 'dist/BUILD_PROVENANCE.json'
+          $manifest = Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json
+          if ($manifest.sourceCommit -ne $env:EXPECTED_SOURCE_SHA) { throw 'FIELD_PREVIEW_SOURCE_SHA_MISMATCH' }
+          $manifest.fatStatus = 'FIELD_PREVIEW_FULL_CTEST_NOT_RUN'
+          $manifest | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $path -Encoding utf8
+          & ./scripts/verify_native_windows_artifact.ps1 -OutputDir dist -BrowserRuntimeStaging
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/verify_windows_spatial_fx_packaging.py --build-dir build --exe "dist/$($manifest.executable)" --require-rappson --webview-private-field --webview-full-fx-receipt dist/webview-full-fx-inventory.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $inventory=Get-Content -LiteralPath dist/webview-full-fx-inventory.json -Raw | ConvertFrom-Json
+          $expectedCount=25
+          if ($inventory.exeSha256 -cne $manifest.exeSha256 -or $inventory.nativeFx.Count -ne $expectedCount -or 'Voice Changer' -cnotin $inventory.nativeFx -or 'Vocal Throw' -cnotin $inventory.nativeFx) { throw 'WEBVIEW_FIELD_INVENTORY_MISMATCH' }
+          if ($env:FIELD_PREVIEW -ceq 'true') {
+            if ('Multiband Dynamics' -cnotin $inventory.nativeFx) { throw 'MULTIBAND_FIELD_INVENTORY_MISSING' }
+            if ('Dynamic EQ' -cnotin $inventory.nativeFx) { throw 'DYNAMIC_EQ_FIELD_INVENTORY_MISSING' }
+            if ('ArSon Bender FLUX' -cnotin $inventory.nativeFx) { throw 'BENDER_FIELD_INVENTORY_MISSING' }
+            $proof='build/multiband-qualification'
+            $receipt=(Get-Content -LiteralPath "$proof/report.txt" -Raw)
+            if (!$receipt.StartsWith("MULTIBAND_V41_NATIVE_SMOKE_PASS $env:EXPECTED_SOURCE_SHA")) { throw 'MULTIBAND_FIELD_SMOKE_MISSING_OR_STALE' }
+            $evidence=New-Item -ItemType Directory -Path dist/MultibandQualification
+            $snapshots=@('selected','all-bands','limiter','expert','history','spectral-gr','learn','solo','bypass')
+            $hashes=[ordered]@{}
+            foreach ($state in $snapshots) {
+              $name="$state.png"
+              Copy-Item -LiteralPath "$proof/$name" -Destination $evidence.FullName
+              $hashes[$name]=(Get-FileHash -LiteralPath "$($evidence.FullName)/$name" -Algorithm SHA256).Hash.ToLowerInvariant()
+            }
+            Copy-Item -LiteralPath "$proof/report.txt" -Destination $evidence.FullName
+            foreach ($name in @('audition-dry.wav','audition-wet.wav','audition.txt')) { Copy-Item -LiteralPath "$proof/$name" -Destination $evidence.FullName }
+            $manifest | Add-Member -NotePropertyName multibandNativeSmoke -NotePropertyValue ([ordered]@{source=$env:EXPECTED_SOURCE_SHA;status='OFFLINE_NATIVE_SMOKE_PASS';snapshots=$hashes}) -Force
+          }
+          $av=(git -C av-source rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $av -cne '91fc3db70b5ba1d628a1979965f3864937f241d0') { throw 'WEBVIEW_FIELD_ANTIVALS_SOURCE_MISMATCH' }
+          Copy-Item -LiteralPath av-source/LICENSE -Destination dist/AntiVals-LICENSE.txt
+          $noticeHash=(Get-FileHash -LiteralPath dist/AntiVals-LICENSE.txt -Algorithm SHA256).Hash.ToLowerInvariant()
+          $originalHash=(Get-FileHash -LiteralPath av-source/LICENSE -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($noticeHash -cne $originalHash) { throw 'WEBVIEW_FIELD_ANTIVALS_LICENSE_MISMATCH' }
+          @(
+            'Windows WebView FIELD for testing; no installer, public release or physical certification.',
+            "ArSonMix exact source: https://github.com/masarray/arsonmix/tree/$env:EXPECTED_SOURCE_SHA",
+            "AntiVals exact source: https://github.com/masarray/antivals/tree/$av"
+          ) | Set-Content -LiteralPath dist/AntiVals-SOURCE-NOTICE.txt -Encoding utf8
+          $manifest | Add-Member -NotePropertyName antiValsSourceCommit -NotePropertyValue $av -Force
+          $manifest | Add-Member -NotePropertyName antiValsLicenseSha256 -NotePropertyValue $noticeHash -Force
+          $manifest | Add-Member -NotePropertyName mixerPresentation -NotePropertyValue 'WEBVIEW_DESKTOP_PRIMARY' -Force
+          $manifest | Add-Member -NotePropertyName nativeFxInventory -NotePropertyValue $inventory -Force
+          $manifest.fatStatus='FIELD_PREVIEW_FULL_CTEST_NOT_RUN'
+          $manifest | ConvertTo-Json -Depth 15 | Set-Content -LiteralPath $path -Encoding utf8
+      - name: Stage CEF runtime and independently verify final portable ZIP
+        shell: pwsh
+        run: |
+          python scripts/stage_browser_workspace.py --sdk "$env:CEF_ROOT" --build build-cef/Release --dist dist --zip ArSonMix-WebView-FullFX-Browser-V8-AppCapture-FIELD.zip --source "$env:EXPECTED_SOURCE_SHA" --sdk-sha "$env:CEF_SDK_SHA256" --receipt browser-workspace-receipt.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Exercise exact packaged WebView GUI startup without audio
+        shell: pwsh
+        run: |
+          $manifest=Get-Content -LiteralPath dist/BUILD_PROVENANCE.json -Raw | ConvertFrom-Json
+          if ($manifest.browserRuntimeDelivery -cne 'VERIFIED') { throw 'CEF_STAGE_NOT_VERIFIED' }
+          $root=Join-Path $env:RUNNER_TEMP ('webview-browser-launch-'+[guid]::NewGuid().ToString('N'))
+          $local=Join-Path $root 'Local'
+          $roaming=Join-Path $root 'Roaming'
+          $image=Join-Path $root 'Image'
+          New-Item -ItemType Directory -Force -Path $local,$roaming | Out-Null
+          Expand-Archive -LiteralPath ArSonMix-WebView-FullFX-Browser-V8-AppCapture-FIELD.zip -DestinationPath $image
+          $probe=[guid]::NewGuid().ToString('D')
+          $receipt=Join-Path $local "ArSonMix/Updates/health/$probe.ready"
+          $info=[Diagnostics.ProcessStartInfo]::new()
+          $info.FileName=Join-Path $image $manifest.executable
+          $info.WorkingDirectory=$image
+          if ((Get-FileHash -LiteralPath $info.FileName -Algorithm SHA256).Hash.ToLowerInvariant() -cne $manifest.exeSha256) { throw 'WEBVIEW_FIELD_LAUNCH_IMAGE_MISMATCH' }
+          $info.UseShellExecute=$false
+          $info.EnvironmentVariables['ARSONMIX_UPDATE_PROBE']=$probe
+          $info.EnvironmentVariables['ARSONMIX_PORTABLE_SUPERVISED']='1'
+          $info.EnvironmentVariables['ARSONMIX_MULTIBAND_PICKER_PROBE']='1'
+          $info.EnvironmentVariables['APPDATA']=$roaming
+          $info.EnvironmentVariables['LOCALAPPDATA']=$local
+          $child=[Diagnostics.Process]::Start($info)
+          if ($null -eq $child) { throw 'WEBVIEW_FIELD_GUI_NOT_STARTED' }
+          try {
+            if (!$child.WaitForExit(75000)) { throw 'WEBVIEW_FIELD_GUI_TIMEOUT' }
+            if ($child.ExitCode -ne 0 -or !(Test-Path -LiteralPath $receipt -PathType Leaf) -or
+                (Get-Content -LiteralPath $receipt -Raw).Trim() -cne 'GUI_READY_NO_AUDIO') { throw "WEBVIEW_FIELD_GUI_HANDSHAKE_MISSING exit=$($child.ExitCode)" }
+            foreach ($kind in @('multiband-picker','full-fx-picker')) {
+              $expected=if($kind -eq 'multiband-picker'){'MULTIBAND_PICKER_PASS'}else{'FULL_FX_PICKER_PASS'}
+              $marker=Join-Path $local "ArSonMix/Updates/health/$probe.$kind"
+              if (!(Test-Path -LiteralPath $marker -PathType Leaf) -or (Get-Content -LiteralPath $marker -Raw).Trim() -cne "$expected $env:EXPECTED_SOURCE_SHA") { throw "WEBVIEW_BROWSER_PACKAGED_PICKER_MISSING: $kind" }
+              Copy-Item -LiteralPath $marker -Destination "$kind-receipt.txt"
+            }
+            Write-Host "WEBVIEW_BROWSER_EXACT_ZIP_GUI_READY_NO_AUDIO source=$env:EXPECTED_SOURCE_SHA nativeFx=25"
+          } finally {
+            if (!$child.HasExited) { $child.Kill() }
+            $child.Dispose()
+            Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
+          }
+      - name: Preserve broker smoke receipt
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: browser-webview-evidence-${{ github.event.pull_request.head.sha }}
+          path: |
+            browser-workspace-receipt.json
+            multiband-picker-receipt.txt
+            full-fx-picker-receipt.txt
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload private-to-repository pilot FIELD evidence (no release)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ArSonMix-WebView-FullFX-Browser-V8-AppCapture-FIELD-${{ github.event.pull_request.head.sha }}
+          path: ArSonMix-WebView-FullFX-Browser-V8-AppCapture-FIELD.zip
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0

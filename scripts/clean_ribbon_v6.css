@@ -296,6 +296,14 @@ html .app #armix-ribbon-commands .armix-ribbon-scene button{letter-spacing:0!imp
 .armix-ribbon-nav-tools{height:var(--armix-tab-height);align-self:flex-start}
 .armix-ribbon-window-controls{align-self:flex-start}
 @media(max-width:1000px){.armix-ribbon-window-controls button{width:30px}.armix-ribbon-nav-tools{display:none}}
+/* Docking narrows the same WebView. Browser controls must remain reachable
+   even when the ordinary quick Player group is intentionally collapsed. */
+#ribbonQuickBrowser[hidden]{display:none!important}
+#ribbonBrowserMenuToggle[hidden],#ribbonBrowserMenuClose[hidden]{display:none!important}
+@media(max-width:1000px){
+  .armix-ribbon-nav-tools:has(#ribbonQuickBrowser:not([hidden])){display:flex;gap:0;padding-left:4px}
+  .armix-ribbon-nav-tools:has(#ribbonQuickBrowser:not([hidden])) #ribbonQuickPlayer{display:none}
+}
 @media(prefers-reduced-motion:reduce){.armix-ribbon-window-controls button{transition:none}}
 
 /* Local V6 Main Mix indicator: thin mixer glyph on the left. */
@@ -450,4 +458,23 @@ html .app #armix-ribbon-commands.command-bar.armix-ribbon .armix-ribbon-scene>bu
  html.armix-native-desktop .app #armix-ribbon-commands.armix-ribbon>#moreTools{
   position:fixed!important;top:0!important;left:0!important;
  }
+}
+
+/* Native dock clips only the body. Keep the original full-width ribbon,
+   tabs and caption and their normal pointer/keyboard hit regions. */
+html.armix-native-desktop .app[data-armix-browser-docked] > :is(.console-pane,.status-bar) {
+ box-sizing:border-box;
+ width:var(--armix-dock-body-width,100%);
+ margin-left:var(--armix-dock-body-left,0px);
+}
+
+/* Keep the application menu usable above either dock orientation: its
+   button stays in the shell, while the cascade opens over the mixer body. */
+html.armix-native-desktop .app[data-armix-browser-docked] #armix-ribbon-commands.armix-ribbon #moreTools>.more-tools-panel{
+ left:calc(var(--armix-dock-body-left) + 5px)!important;
+ width:min(224px,calc((var(--armix-dock-body-width) - 16px)/2))!important;
+ box-sizing:border-box;
+}
+html.armix-native-desktop .app[data-armix-browser-docked] #armix-ribbon-commands.armix-ribbon #moreTools .armix-menu-flyout{
+ width:min(244px,calc((var(--armix-dock-body-width) - 16px)/2));
 }

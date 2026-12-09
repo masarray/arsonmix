@@ -949,6 +949,8 @@
       case "SET_INTERNAL_SOURCE":
         return !!row&&row.role==="INPUT"&&
           (v.mode==="NONE"?row.source?.sourceFormat==="NONE":
+           v.mode==="BROWSER"?row.source?.sourceFormat==="BROWSER"&&row.source?.sourceId==="3"&&
+             graph.channels.filter(ch=>ch.source?.sourceFormat==="BROWSER"&&ch.source?.sourceId==="3").length===1:
            v.mode==="PLAYER"&&["1","2"].includes(v.deckId)&&
            row.source?.sourceFormat==="PLAYER"&&row.source?.playerDeckId===v.deckId&&
            graph.channels.filter(ch=>ch.source?.sourceFormat==="PLAYER"&&

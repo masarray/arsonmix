@@ -1,0 +1,28 @@
+# ArSonMix P2: isolated CEF stereo feasibility
+This is a Windows-only, sandbox-required companion probe, not a mixer feature.
+It builds against the pinned official SDK and plays a fixed offline WebAudio
+fixture in a CEF Alloy browser. The receipt requires distinct 440 Hz left and
+660 Hz right PCM at 48 kHz plus sandbox-bootstrap entry. The isolated probe uses
+an autoplay override for the fixture only; production must not inherit it.
+No external sites, system capture, driver setup, WebView2, mixer code or release
+workflow is involved. A green hosted run is not clean-machine/manual acceptance:
+still verify physical output is not duplicated, installed-Chrome independence
+on a clean Windows VM, representative site/codecs and loss of a process during
+live MAIN/MON audio before integrating Browser Source.
+
+Official APIs: https://github.com/chromiumembedded/cef/blob/master/include/cef_audio_handler.h
+and https://github.com/chromiumembedded/cef/blob/master/docs/sandbox_setup.md .
+
+## P2b source-clock integration
+BrowserPcmSource reuses AdaptiveClockBridge and ClockBridgeSizing. Actual CEF
+48 kHz stereo now crosses an independent simulated 44.1 kHz render clock.
+Receipt includes rendered L/R frequencies, frames, overflow and underflow.
+Deterministic contract covers 44.1/48/96 kHz, source loss, immediate restart
+and invalid format. Consumer-only discard retires stale-generation PCM;
+initial capture packets can be lost while re-priming. Audible transition
+quality and A/V sync need runtime evaluation. No physical endpoint or mixer
+routing is involved. Product IPC, canonical Browser source identity (not
+Music Player/SoundPad), MAIN/MON and browser failure isolation remain open.
+Native workspace target: Figma V7 https://www.figma.com/design/fI4OYD8s0Tj91TmIZKQpcW?node-id=403-9098
+and #1049. One browser below full-width ribbon, splitter, pinned MAIN.
+Keep untrusted browser content separate from the privileged mixer WebView.

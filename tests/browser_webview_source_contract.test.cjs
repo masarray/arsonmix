@@ -1,0 +1,111 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+const {test}=require("node:test");
+const assert=require("node:assert/strict");
+const vm=require("../web/approved-channel-strip-view-model.js");
+const browser={label:"Browser",mode:"BROWSER",left:-1,right:-1};
+const graph={revision:"5",rosterRevision:"4",channels:[{id:"7",role:"INPUT",source:{sourceFormat:"BROWSER",sourceId:"3"}}]};
+const hardware={device:{epoch:"2"},raw:{mixerSession:{authority:"CHANNEL_ID"}}};
+const native={admitted:true,device:{epoch:"2"},graph};
+test("Browser source uses canonical ChannelId identity, never M4 or physical pin",()=>{
+ const selection=vm.sourceQueueSelection({choice:browser,choices:[browser],epoch:"2",acceptedLabel:"None"});
+ assert.equal(selection.kind,"QUEUE");
+ const plan=vm.sourceDispatchPlan({authority:"CHANNEL_ID",entry:selection.entry,hardware,native,channelId:"7",choices:[browser],deviceReady:true});
+ assert.equal(plan.kind,"READY");
+ assert.deepEqual(plan.payload,{channelId:"7",deviceEpoch:"2",graphRevision:"5",rosterRevision:"4",mode:"BROWSER",left:-1,right:-1});
+ assert.equal(vm.sourceDispatchPlan({authority:"M4",entry:selection.entry,hardware,native,channel:0,choices:[browser],deviceReady:true}).kind,"UNAVAILABLE");
+ assert.equal(vm.sourceQueueSelection({choice:{...browser,left:1},choices:[browser],epoch:"2"}).kind,"UNAVAILABLE");
+ assert.equal(vm.sourceQueueSelection({choice:{...browser,deckId:"1"},choices:[browser],epoch:"2"}).kind,"UNAVAILABLE");
+ assert.equal(vm.readbackBindings({native,channel:graph.channels[0],channels:graph.channels,targets:[],inputLabel:()=>"wrong"}).input,"Browser");
+ assert.equal(vm.readbackBindings({native,channel:{...graph.channels[0],source:{sourceFormat:"BROWSER",sourceId:"2"}},channels:graph.channels,targets:[],inputLabel:()=>"wrong"}).input,"None");
+});
+
+test("Browser control remains reachable with the Browser dock open",()=>{
+ const fs=require("node:fs");
+ const path=require("node:path");
+ const read=p=>fs.readFileSync(path.join(__dirname,"..",p),"utf8");
+ const css=read("scripts/clean_ribbon_v6.css");
+ assert.ok(css.includes("#ribbonQuickBrowser[hidden]{display:none!important}"));
+ assert.ok(css.includes(".armix-ribbon-nav-tools:has(#ribbonQuickBrowser:not([hidden])){display:flex"));
+ const panel=read("src/browser/NativeBrowserWorkspace.h");
+ assert.ok(panel.includes('m.addItem(8,"Hide Browser (keep audio)")'));
+ assert.ok(panel.includes('m.addItem(3,"Close Browser (stop audio)")'));
+ const ribbon=read("site/preview-v2/assets/clean-ribbon-v6.js");
+ assert.ok(ribbon.includes("ribbonBrowserMenuClose"));
+ assert.ok(ribbon.includes("state.canClose!==true"));
+ assert.ok(panel.includes("panel_.onHide=[this]{hide();}"));
+});
+
+test("Browser V8.1 restores visible state once, passive startup never requests audio, YouTube command is native",()=>{
+ const fs=require("node:fs"),path=require("node:path");
+ const read=p=>fs.readFileSync(path.join(__dirname,"..",p),"utf8");
+ const panel=read("src/browser/NativeBrowserWorkspace.h");
+ const app=read("src/Main.cpp");
+ const ribbon=read("site/preview-v2/assets/clean-ribbon-v6.js");
+ assert.match(panel,/defaultRatio/);
+ assert.match(panel,/if\(startupApplied_\)return;/);
+ assert.match(panel,/model\.visible=restoreVisible_/);
+ assert.match(panel,/if\(model\.visible\)panel_\.showSavedPage\(false\)/);
+ assert.match(panel,/setProperty\("visible",model\.visible\)/);
+ assert.match(panel,/setProperty\("url",panel_\.savedAddress\(\)\)/);
+ assert.match(panel,/if\(startupApplied_\)save\(\);panel_\.session\.stop\(\)/);
+ assert.match(panel,/FontOptions\("Segoe UI",16\.f,juce::Font::plain\)/);
+ assert.match(panel,/completeAddress\(raw\.toStdString\(\)\)/);
+ assert.match(panel,/address\.onFocusLost=\[this\]\{if\(!address\.hasKeyboardFocus\(false\)\)setAddress\(savedAddress\(\)\);\}/);
+ assert.match(panel,/setHighlightedRegion\(\{raw\.length\(\),suggestion\.length\(\)\}\)/);
+ assert.match(panel,/constexpr float radius=5\.f/);
+ assert.match(app,/!updaterProbeMode_&&!sessionLifecycleShuttingDown_\)\s*browserHost_->restoreStartup\(\)/);
+ assert.match(app,/op=="YOUTUBE"\)browserHost_->openYouTube\(\)/);
+ assert.match(ribbon,/ribbonBrowserMenuYouTube/);
+ assert.match(ribbon,/op==='YOUTUBE'\?'root':'view'/);
+});
+
+test("WebView docks Browser below the measured full-width WebView ribbon",()=>{
+ const fs=require("node:fs"),path=require("node:path");
+ const read=p=>fs.readFileSync(path.join(__dirname,"..",p),"utf8");
+ const app=read("src/Main.cpp"),ribbon=read("site/preview-v2/assets/clean-ribbon-v6.js");
+ const host=read("src/browser/WebViewBrowserHost.h");
+ assert.match(ribbon,/bar\.getBoundingClientRect\(\)\.bottom/);
+ assert.match(ribbon,/operation:'RIBBON_METRICS',navigationBottom,commandsBottom/);
+ assert.match(app,/double\(args\.getProperty\("commandsBottom",0\)\),mixerZoom_\.factor\(\)/);
+ assert.match(host,/belowMixerRibbon\(base,ribbonBottom_\)/);
+ assert.match(host,/workspace_\.place\(area,g,pane\)/);
+});
+
+
+test("The Browser is a body-only child; the original ribbon and caption stay interactive",()=>{
+ const {readFileSync}=require("node:fs"),{join}=require("node:path");
+ const read=p=>readFileSync(join(__dirname,"..",p),"utf8");
+ const host=read("src/browser/WebViewBrowserHost.h");
+ const app=read("src/Main.cpp");
+ const ribbon=read("site/preview-v2/assets/clean-ribbon-v6.js");
+ const css=read("scripts/clean_ribbon_v6.css");
+ const toolbar=read("src/browser/NativeBrowserWorkspace.h");
+ assert.match(host,/dockPane_\.addToDesktop\(0,parent\)/);
+ assert.match(host,/SetWindowPos\(child,HWND_TOP/);
+ assert.match(host,/mixer_\.setBounds\(pane\?area:/);
+ assert.match(app,/setProperty\("dockBodyWidth",browserHost_->dockBodyWidth\(\)\)/);
+ assert.match(ribbon,/app.style.setProperty\('--armix-dock-body-width',width\+'px'\)/);
+ assert.match(ribbon,/header.append\(caption\)/);
+ assert.match(css,/\.app\[data-armix-browser-docked\] > :is\(\.console-pane,\.status-bar\)\s*\{/);
+ assert.doesNotMatch(host,/DockCaption|shellOwnsWindowButtons/);
+ assert.doesNotMatch(toolbar,/hideButton|closeButton\.setComponentID/);
+});
+
+test("WebView modal yields only the native dock HWND; no transport or workspace mutations",()=>{
+ const {readFileSync}=require("node:fs"),{join}=require("node:path");
+ const read=p=>readFileSync(join(__dirname,"..",p),"utf8");
+ const host=read("src/browser/WebViewBrowserHost.h");
+ const app=read("src/Main.cpp");
+ const ribbon=read("site/preview-v2/assets/clean-ribbon-v6.js");
+ assert.match(ribbon,/operation:'SHELL_MODAL',active/);
+ assert.match(ribbon,/attributeFilter:\['hidden','open','aria-modal'\]/);
+ assert.match(app,/if\(active.isBool\(\)\)browserHost_->setMixerModalActive\(bool\(active\)\)/);
+ assert.match(host,/const bool show=dockAttached_&&!mixerModalActive_;/);
+ const transition=host.split("void setMixerModalActive")[1].split("double dockBodyWidth")[0];
+ assert.match(transition,/syncDockVisibility\(\)/);
+ assert.doesNotMatch(transition,/workspace_\.(toggle|hide|close|save|open)/);
+ const hide=host.split("void syncDockVisibility()")[1].split("class DockPane")[0];
+ assert.match(hide,/dockPane_\.setVisible\(show\);/);
+ assert.match(hide,/workspace_\.syncDockPresentation\(\);/);
+ assert.doesNotMatch(hide,/workspace_\.(toggle|hide|close|save|open)/);
+});

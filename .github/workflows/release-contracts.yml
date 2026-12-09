@@ -45,6 +45,11 @@ on:
       - 'tests/landing_page_download_contract_test.py'
       - 'tests/release_ci_dispatch_contract.test.mjs'
       - 'scripts/release_trust_manifest.py'
+      - 'scripts/verify_browser_runtime_tree.py'
+      - 'scripts/prepare_split_browser_delivery.py'
+      - 'scripts/stage_verified_browser_component.py'
+      - 'scripts/tests/test_browser_runtime_installer_tree.py'
+      - 'scripts/tests/test_prepare_split_browser_delivery.py'
       - 'tests/test_release_trust_manifest.py'
       - '.github/workflows/release-attestation-probe.yml'
       - '.github/workflows/release-control.yml'
@@ -91,6 +96,11 @@ on:
       - 'tests/landing_page_download_contract_test.py'
       - 'tests/release_ci_dispatch_contract.test.mjs'
       - 'scripts/release_trust_manifest.py'
+      - 'scripts/verify_browser_runtime_tree.py'
+      - 'scripts/prepare_split_browser_delivery.py'
+      - 'scripts/stage_verified_browser_component.py'
+      - 'scripts/tests/test_browser_runtime_installer_tree.py'
+      - 'scripts/tests/test_prepare_split_browser_delivery.py'
       - 'tests/test_release_trust_manifest.py'
       - '.github/workflows/release-attestation-probe.yml'
       - '.github/workflows/release-contracts.yml'
@@ -126,6 +136,8 @@ jobs:
           node --check scripts/release_ci_dispatch.mjs
           node --test tests/release_ci_dispatch_contract.test.mjs
           python -m unittest discover -s tests -p test_release_trust_manifest.py -v
+          python scripts/tests/test_browser_runtime_installer_tree.py
+          python scripts/tests/test_prepare_split_browser_delivery.py
           cmake --version
           python tests/test_m9_beta_qualification.py -v
           python scripts/build_approved_native_gui.py --out "$RUNNER_TEMP/current-approved-gui"

@@ -1,0 +1,214 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Product broker: one sandboxed CEF browser, no mixer or physical audio device.
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <vector>
+#include <string>
+#include <cmath>
+#include <array>
+#include <algorithm>
+#include "include/cef_app.h"
+#include "include/cef_client.h"
+#include "include/cef_frame.h"
+#include "include/cef_audio_handler.h"
+#include "include/cef_render_handler.h"
+#include "include/cef_display_handler.h"
+#include "include/cef_command_line.h"
+#include "include/cef_sandbox_win.h"
+#include "include/cef_task.h"
+#include "include/cef_parser.h"
+#include "../../engine/browser/BrowserViewportMailboxWin.h"
+
+namespace {
+using Mail=armix::browser::BrowserViewportMailbox;
+using Pcm=armix::browser::BrowserPcmMailbox;
+constexpr std::array<int,10> zoomSteps{50,67,80,90,100,110,125,150,175,200};
+int zoomPercent(double level)noexcept{
+    return std::isfinite(level)?int(std::lround(100.*std::pow(1.2,std::clamp(level,-10.,10.)))):100;
+}
+int nextZoom(int percent,int direction)noexcept{
+    if(direction==0)return 100;
+    if(direction>0){for(int step:zoomSteps)if(step>percent)return step;return zoomSteps.back();}
+    for(auto it=zoomSteps.rbegin();it!=zoomSteps.rend();++it)if(*it<percent)return *it;
+    return zoomSteps.front();
+}
+bool webUrl(const std::string& url){return url.rfind("https://",0)==0||url.rfind("http://",0)==0;}
+class WorkspaceClient;
+class Tick final:public CefTask {
+public: explicit Tick(CefRefPtr<WorkspaceClient> c);
+    void Execute()override;
+private: CefRefPtr<WorkspaceClient> client_;IMPLEMENT_REFCOUNTING(Tick);
+};
+class WorkspaceClient final:public CefClient,public CefLifeSpanHandler,public CefRenderHandler,public CefAudioHandler,public CefDisplayHandler {
+public:
+    WorkspaceClient(Mail& ui,Pcm& audio,HANDLE parent):ui_(ui),audio_(audio),parent_(parent){
+        readGeometry(Mail::load(ui_.geometry));
+    }
+    CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler()override{return this;}
+    CefRefPtr<CefRenderHandler> GetRenderHandler()override{return this;}
+    CefRefPtr<CefAudioHandler> GetAudioHandler()override{return this;}
+    CefRefPtr<CefDisplayHandler> GetDisplayHandler()override{return this;}
+    void OnAfterCreated(CefRefPtr<CefBrowser> b)override{
+        browser_=b;Mail::store(ui_.startupStage,5);Mail::store(ui_.ready,1);
+        // Do not mutate the OSR host while CEF is still inside browser creation.
+        CefPostDelayedTask(TID_UI,new Tick(this),16);
+    }
+    void OnBeforeClose(CefRefPtr<CefBrowser>)override{audio_.transition(false);Mail::store(ui_.ready,0);browser_=nullptr;CefQuitMessageLoop();}
+    bool OnBeforePopup(CefRefPtr<CefBrowser> b,CefRefPtr<CefFrame>,int,const CefString& target,const CefString&,
+        WindowOpenDisposition,bool gesture,const CefPopupFeatures&,CefWindowInfo&,CefRefPtr<CefClient>&,
+        CefBrowserSettings&,CefRefPtr<CefDictionaryValue>&,bool*)override{
+        if(gesture&&webUrl(target.ToString()))b->GetMainFrame()->LoadURL(target);
+        return true; // one session; new-tab support is a separate milestone
+    }
+    void GetViewRect(CefRefPtr<CefBrowser>,CefRect& r)override{r=CefRect(0,0,width_,height_);}
+    bool GetScreenInfo(CefRefPtr<CefBrowser>,CefScreenInfo& info)override{
+        info.device_scale_factor=scale_;info.depth=32;info.depth_per_component=8;info.is_monochrome=false;
+        info.rect=CefRect(0,0,width_,height_);info.available_rect=info.rect;return true;
+    }
+    void OnAddressChange(CefRefPtr<CefBrowser>,CefRefPtr<CefFrame> frame,const CefString& url)override{
+        if(frame->IsMain()){url_=url.ToString();publishPending_=true;}
+    }
+    void OnPopupShow(CefRefPtr<CefBrowser> b,bool show)override{
+        popupShown_=show;if(!show){popup_.clear();b->GetHost()->Invalidate(PET_VIEW);publishPending_=true;}
+    }
+    void OnPopupSize(CefRefPtr<CefBrowser>,const CefRect& r)override{popupRect_=r;}
+    void OnPaint(CefRefPtr<CefBrowser>,PaintElementType type,const RectList&,const void* buffer,int w,int h)override{
+        if(!buffer||w<1||h<1||w>Mail::maxWidth||h>Mail::maxHeight)return;
+        auto& dst=type==PET_VIEW?view_:popup_;
+        dst.resize(std::size_t(w)*h);
+        std::memcpy(dst.data(),buffer,dst.size()*sizeof(std::uint32_t));
+        if(type==PET_VIEW){viewW_=w;viewH_=h;}else{popupW_=w;popupH_=h;}
+        publishPending_=true;publish();
+    }
+    bool GetAudioParameters(CefRefPtr<CefBrowser>,CefAudioParameters& p)override{
+        p.sample_rate=48000;p.channel_layout=CEF_CHANNEL_LAYOUT_STEREO;p.frames_per_buffer=480;return true;
+    }
+    void OnAudioStreamStarted(CefRefPtr<CefBrowser>,const CefAudioParameters& p,int n)override{audio_.transition(n==2&&p.sample_rate==48000);}
+    void OnAudioStreamPacket(CefRefPtr<CefBrowser>,const float** pcm,int n,int64_t)override{audio_.push(pcm,n);}
+    void OnAudioStreamStopped(CefRefPtr<CefBrowser>)override{audio_.transition(false);}
+    void OnAudioStreamError(CefRefPtr<CefBrowser>,const CefString&)override{audio_.transition(false);}
+    void tick(){
+        if(!browser_)return;
+        Mail::store(ui_.heartbeat,static_cast<LONG64>(GetTickCount64()));
+        auto host=browser_->GetHost();
+        if(Mail::load(ui_.closing)||WaitForSingleObject(parent_,0)!=WAIT_TIMEOUT){host->CloseBrowser(true);return;}
+        const auto geom=Mail::load(ui_.geometry);
+        if(geom!=lastGeometry_){
+            const auto oldScale=scale_;readGeometry(geom);
+            if(scale_!=oldScale)host->NotifyScreenInfoChanged();
+            host->WasResized();host->Invalidate(PET_VIEW);
+        }
+        const bool show=Mail::load(ui_.visible)!=0;
+        if(show!=shown_){shown_=show;host->WasHidden(!show);if(show)host->Invalidate(PET_VIEW);}
+        Mail::Event e{};
+        for(int i=0;i<Mail::capacity&&ui_.pop(e);++i)dispatch(e);
+        const auto percent=zoomPercent(host->GetZoomLevel());
+        if(Mail::load(ui_.zoomPercent)!=percent)Mail::store(ui_.zoomPercent,percent);
+        publish();
+        CefPostDelayedTask(TID_UI,new Tick(this),shown_?16:100);
+    }
+private:
+    void readGeometry(LONG64 geom)noexcept{
+        lastGeometry_=geom;
+        width_=std::clamp(int(geom&0xffff),1,Mail::maxWidth);
+        height_=std::clamp(int((geom>>16)&0xffff),1,Mail::maxHeight);
+        scale_=std::clamp(float(geom>>32)/1000.f,.5f,3.f);
+    }
+    void publish(){
+        if(!shown_||!publishPending_||view_.empty()||!ui_.tryFrame())return;
+        std::memcpy(ui_.pixels,view_.data(),view_.size()*sizeof(std::uint32_t));
+        if(popupShown_&&!popup_.empty()){
+            const int x=int(std::lround(popupRect_.x*scale_)),y=int(std::lround(popupRect_.y*scale_));
+            for(int row=0;row<popupH_;++row){
+                if(y+row<0||y+row>=viewH_)continue;
+                const int left=std::max(0,-x),right=std::min(popupW_,viewW_-x);
+                if(right>left)std::memcpy(ui_.pixels+std::size_t(y+row)*viewW_+x+left,
+                    popup_.data()+std::size_t(row)*popupW_+left,std::size_t(right-left)*4);
+            }
+        }
+        ui_.frameWidth=viewW_;ui_.frameHeight=viewH_;
+        const auto n=std::min(url_.size(),std::size_t(Mail::textSize-1));
+        std::memcpy(ui_.url,url_.data(),n);ui_.url[n]=0;
+        InterlockedIncrement64(&ui_.frameSerial);ui_.releaseFrame();publishPending_=false;
+    }
+    void dispatch(const Mail::Event& e){
+        auto b=browser_;if(!b)return;auto h=b->GetHost();
+        using O=Mail::Op;
+        CefMouseEvent mouse;mouse.x=e.a;mouse.y=e.b;mouse.modifiers=e.modifiers;
+        switch(e.op){
+            case O::navigate: {const std::string url(e.text,strnlen(e.text,Mail::textSize));if(webUrl(url))b->GetMainFrame()->LoadURL(url);break;}
+            case O::back:if(b->CanGoBack())b->GoBack();break;
+            case O::forward:if(b->CanGoForward())b->GoForward();break;
+            case O::reload:b->Reload();break;
+            case O::mouseMove:case O::mouseLeave:h->SendMouseMoveEvent(mouse,e.op==O::mouseLeave);break;
+            case O::mouseDown:case O::mouseUp:h->SendMouseClickEvent(mouse,e.c==2?MBT_RIGHT:e.c==1?MBT_MIDDLE:MBT_LEFT,e.op==O::mouseUp,std::clamp(e.d,1,3));break;
+            case O::wheel:h->SendMouseWheelEvent(mouse,e.c,e.d);break;
+            case O::focus:h->SetFocus(e.a!=0);break;
+            case O::zoom:{
+                const auto target=nextZoom(zoomPercent(h->GetZoomLevel()),e.a);
+                h->SetZoomLevel(std::log(double(target)/100.)/std::log(1.2));break;
+            }
+            case O::key:{
+                CefKeyEvent k;k.modifiers=e.modifiers;k.windows_key_code=e.a;
+                k.native_key_code=int(MapVirtualKeyW(static_cast<UINT>(e.a),MAPVK_VK_TO_VSC)<<16)|1;
+                k.type=KEYEVENT_RAWKEYDOWN;h->SendKeyEvent(k);
+                if(e.b&&!(e.modifiers&(EVENTFLAG_CONTROL_DOWN|EVENTFLAG_ALT_DOWN))){
+                    k.type=KEYEVENT_CHAR;k.windows_key_code=e.b;k.character=static_cast<char16_t>(e.b);k.unmodified_character=k.character;h->SendKeyEvent(k);
+                }
+                k.type=KEYEVENT_KEYUP;k.windows_key_code=e.a;k.native_key_code|=0xc0000000;h->SendKeyEvent(k);break;
+            }
+        }
+    }
+    Mail& ui_;Pcm& audio_;HANDLE parent_;CefRefPtr<CefBrowser> browser_;
+    LONG64 lastGeometry_=-1;int width_=800,height_=600;float scale_=1;
+    bool shown_=true,popupShown_=false,publishPending_=false;
+    int viewW_{},viewH_{},popupW_{},popupH_{};CefRect popupRect_;
+    std::vector<std::uint32_t> view_,popup_;std::string url_;
+    IMPLEMENT_REFCOUNTING(WorkspaceClient);
+};
+Tick::Tick(CefRefPtr<WorkspaceClient> c):client_(c){}
+void Tick::Execute(){client_->tick();}
+class WorkspaceApp final:public CefApp,public CefBrowserProcessHandler{
+public:
+    WorkspaceApp(Mail& ui,Pcm& audio,HANDLE parent,bool fixture):ui_(ui),audio_(audio),parent_(parent),fixture_(fixture){}
+    CefRefPtr<CefBrowserProcessHandler> GetBrowserProcessHandler()override{return this;}
+    void OnContextInitialized()override{
+        Mail::store(ui_.startupStage,3);
+        // CEF parser helpers can depend on Chromium FeatureList. Never call
+        // them before CefInitialize, including for offline smoke fixtures.
+        constexpr char fixture[]=R"HTML(<!doctype html><style>html,body{margin:0;width:100%;height:100%;background:#223344}</style><script>let a;addEventListener('click',()=>{document.body.style.background='#008040';a=new AudioContext();a.resume().then(()=>{let o=a.createOscillator(),g=a.createGain();o.frequency.value=440;g.gain.value=.1;o.connect(g);g.connect(a.destination);o.start();o.stop(a.currentTime+5);});});</script><body></body>)HTML";
+        const auto initial=fixture_?
+            "data:text/html;base64,"+CefBase64Encode(fixture,sizeof(fixture)-1).ToString():std::string("https://www.youtube.com/");
+        CefWindowInfo win;win.SetAsWindowless(nullptr);win.runtime_style=CEF_RUNTIME_STYLE_ALLOY;
+        CefBrowserSettings settings;settings.windowless_frame_rate=30;
+        Mail::store(ui_.startupStage,4);
+        if(!CefBrowserHost::CreateBrowser(win,new WorkspaceClient(ui_,audio_,parent_),initial,settings,nullptr,nullptr))CefQuitMessageLoop();
+    }
+private:
+    Mail& ui_;Pcm& audio_;HANDLE parent_;bool fixture_;IMPLEMENT_REFCOUNTING(WorkspaceApp);
+};
+}
+CEF_BOOTSTRAP_EXPORT int RunWinMain(HINSTANCE instance,LPWSTR,int,void* sandbox,cef_version_info_t*){
+    if(!sandbox)return 2;
+    CefMainArgs args(instance);const int child=CefExecuteProcess(args,nullptr,sandbox);
+    if(child>=0)return child;
+    auto cmd=CefCommandLine::CreateCommandLine();cmd->InitFromString(GetCommandLineW());
+    armix::browser::BrowserViewportMapping viewport;armix::browser::BrowserPcmMapping pcm;
+    if(!viewport.open(cmd->GetSwitchValue("armix-ui-map").ToWString().c_str())||
+       !pcm.open(cmd->GetSwitchValue("armix-pcm-map").ToWString().c_str()))return 3;
+    Mail::store(viewport.get()->startupStage,1);
+    const auto pidText=cmd->GetSwitchValue("armix-parent-pid").ToWString();
+    wchar_t* end=nullptr;const auto pid=wcstoul(pidText.c_str(),&end,10);
+    if(!pid||!end||*end)return 3;
+    auto parent=OpenProcess(SYNCHRONIZE,FALSE,pid);if(!parent)return 4;
+    CefSettings settings;settings.no_sandbox=false;settings.windowless_rendering_enabled=true;
+    const auto log=cmd->GetSwitchValue("armix-log-file");
+    if(!log.empty()){CefString(&settings.log_file)=log;settings.log_severity=LOGSEVERITY_INFO;}
+    const auto profile=cmd->GetSwitchValue("armix-profile");
+    if(!profile.empty()){CefString(&settings.root_cache_path)=profile;CefString(&settings.cache_path)=profile;}
+    Mail::store(viewport.get()->startupStage,2);
+    if(!CefInitialize(args,settings,new WorkspaceApp(*viewport.get(),*pcm.get(),parent,cmd->HasSwitch("armix-workspace-fixture")),sandbox)){CloseHandle(parent);return 5;}
+    CefRunMessageLoop();CefShutdown();CloseHandle(parent);return 0;
+}

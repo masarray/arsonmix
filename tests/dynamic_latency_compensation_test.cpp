@@ -1203,7 +1203,74 @@ static void verifyArmedRackMovesPreserveIndependentSinks(){
            target.find(b)->insertCatalogIds==std::vector<std::string>{"Multiply"});
     std::puts("PASS armed FX reorder and transfer: live rack join, isolated MON+EXT sample equality and safe incompatible latency rejection");
 }
+// A browser source is not a physical pin or the player/soundpad. Change
+// one existing stereo lane at a callback boundary, retain the microphone,
+// and prove the old lane's last sample -> new source join. Do not weaken
+// multi-lane or PDC continuity checks.
+static void verifyBrowserLiveSourceJoin() {
+    DynamicChannelRoster roster;
+    const auto add=[](std::size_t pos,ChannelRole role,const char* name,ProcessingFormat format){
+        ChannelEdit e;e.kind=ChannelEdit::Kind::add;e.position=pos;e.role=role;e.text=name;e.format=format;return e;
+    };
+    const std::array channels{
+        add(0,ChannelRole::input,"MIC",ProcessingFormat::mono),
+        add(1,ChannelRole::input,"BROWSER",ProcessingFormat::stereo),
+        add(2,ChannelRole::main,"MAIN",ProcessingFormat::stereo)};
+    const auto added=roster.edit(0,channels);
+    assert(added.ok()&&added.createdIds.size()==3);
+    const auto mic=added.createdIds[0],target=added.createdIds[1],main=added.createdIds[2];
+    const auto wire=[&](ChannelId id){ChannelEdit e;e.kind=ChannelEdit::Kind::setPrimaryOutput;e.id=id;e.target=main;return e;};
+    const std::array wires{wire(mic),wire(target)};
+    assert(roster.edit(1,wires).ok());
+    DynamicGraphRequest physical;physical.maxFrames=64;physical.physicalInputs=3;
+    physical.sources={{mic,0,-1,false},{target,1,2,true}};
+    auto browser=physical;
+    browser.sources[1]={target,-1,-1,true,DynamicSourceKind::playerDeck,3};
+    DynamicPreparedMixerBlock old,next;
+    DynamicGraphError err;
+    auto prepare=[&](const DynamicGraphRequest& req,DynamicPreparedMixerBlock& graph,int latency=0){
+        return DynamicPreparedMixerBlock::compile(roster,req,graph,err)&&
+            graph.prepareLatency([&](ChannelId id)noexcept{return id==target?latency:0;},req.maxScratchBytes,err);
+    };
+    assert(prepare(physical,old)&&prepare(browser,next));
+    std::array<float,64> microphone{},physicalL{},physicalR{},browserL{},browserR{},outL{},outR{};
+    microphone.fill(.2f);physicalL.fill(.3f);physicalR.fill(.1f);
+    browserL.fill(.4f);browserR.fill(-.2f);
+    const float* pins[]={microphone.data(),physicalL.data(),physicalR.data()};
+    const std::array<DynamicPlayerPcmBlock,1> decks{{{3,browserL.data(),browserR.data()}}};
+    const auto fx=[](ChannelId,float*,float*,int)noexcept{};
+    const auto near=[](float a,float b){return std::abs(a-b)<1e-5f;};
+    const float micSide=.2f*std::sqrt(.5f);
+    assert(old.process(pins,3,outL.data(),outR.data(),64,fx));
+    assert(near(outL[63],micSide+.3f)&&near(outR[63],micSide+.1f));
+    DynamicPreparedMixerBlock::ContinuityPlan join;
+    assert(next.prepareContinuity(old,{},join,false,false,false,false,target));
+    assert(join.sourceJoin==target);
+    const auto before=allocations;
+    next.adoptContinuity(old,join);
+    assert(next.process(pins,3,outL.data(),outR.data(),64,fx,nullptr,nullptr,{},{},decks));
+    assert(allocations==before);
+    assert(near(outL[0],micSide+.3f)&&near(outR[0],micSide+.1f));
+    assert(near(outL[63],micSide+.4f)&&near(outR[63],micSide-.2f));
+    // Browser process loss: no old samples, no mute of unrelated MIC.
+    assert(next.process(pins,3,outL.data(),outR.data(),64,fx));
+    assert(near(outL[63],micSide)&&near(outR[63],micSide));
+    // A change to the same source lane with different PDC still needs
+    // the existing gated transaction; never declare arbitrary joins safe.
+    DynamicPreparedMixerBlock retimed;
+    assert(prepare(physical,retimed,8));
+    DynamicPreparedMixerBlock::ContinuityPlan denied;
+    assert(!retimed.prepareContinuity(next,{},denied,false,false,false,false,target));
+    DynamicPreparedMixerBlock restored;
+    assert(prepare(physical,restored));
+    DynamicPreparedMixerBlock::ContinuityPlan back;
+    assert(restored.prepareContinuity(next,{},back,false,false,false,false,target));
+    restored.adoptContinuity(next,back);
+    assert(restored.process(pins,3,outL.data(),outR.data(),64,fx));
+    assert(near(outL[63],micSide+.3f)&&near(outR[63],micSide+.1f));
+}
 int main(){
+    verifyBrowserLiveSourceJoin();
     verifyArmedRackMovesPreserveIndependentSinks();
     verifyLatencyCheckObservation();
     verifyMultiSourceLiveFirstDownstream();

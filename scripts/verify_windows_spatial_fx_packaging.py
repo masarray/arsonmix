@@ -88,7 +88,7 @@ WEBVIEW_EXCLUDED_FLAGS = (
 )
 
 
-def require_webview_full_fx(cache: bytes, exe: bytes, *, private_field: bool = False) -> list[str]:
+def require_webview_full_fx(cache: bytes, exe: bytes, *, private_field: bool = False, browser_beta: bool = False) -> list[str]:
     lines = cache.decode("utf-8-sig", errors="strict").splitlines()
     for name, state in ([(flag, "ON") for flag in FULL_FX_FLAGS]
                         + [(flag, "OFF") for flag in WEBVIEW_EXCLUDED_FLAGS]):
@@ -102,10 +102,10 @@ def require_webview_full_fx(cache: bytes, exe: bytes, *, private_field: bool = F
         if f"NATIVE_{token}_PREPARE_EXCEPTION".encode("ascii") not in exe:
             raise ValueError(f"WEBVIEW_FULL_FX_NOT_COMPILED:{name}")
     effects = list(FULL_FX_CATALOG)
-    # Private audition is not a change to the public beta.2 inventory.
-    if private_field:
-        # The restored v1 native editor is independently insertable again.
+    # The restored v1 editor is present in the new browser release.
+    if private_field or browser_beta:
         effects[effects.index("Vocal Delay (legacy recall)")] = "Vocal Throw"
+    if private_field:
         require_optic_field(cache, exe, required=True)
         effects.append("Voice Changer")
     elif require_optic_field(cache, exe, required=False):
@@ -286,6 +286,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--native-fx-receipt", type=Path, help="Require full integrated FIELD inventory")
     parser.add_argument("--webview-full-fx-receipt", type=Path)
     parser.add_argument("--webview-private-field", action="store_true")
+    parser.add_argument("--webview-browser-beta", action="store_true")
     args = parser.parse_args(argv)
     if args.webview_private_field and not args.webview_full_fx_receipt:
         parser.error("--webview-private-field requires --webview-full-fx-receipt")
@@ -313,7 +314,11 @@ def main(argv: list[str] | None = None) -> int:
         if require_bender_field(cache, executable, os.environ.get("FIELD_PREVIEW") == "true"):
             print("BENDER_NATIVE_BINARY_PASS catalog=armix.builtin.bender.v1")
         if args.webview_full_fx_receipt:
-            effects = require_webview_full_fx(cache, executable, private_field=args.webview_private_field)
+            if args.webview_browser_beta and (args.webview_private_field or
+                    b"ARMIX_BROWSER_WORKSPACE:BOOL=ON" not in cache):
+                raise ValueError("Browser beta requires the public WebView profile with CEF")
+            effects = require_webview_full_fx(cache, executable, private_field=args.webview_private_field,
+                                              browser_beta=args.webview_browser_beta)
             args.webview_full_fx_receipt.write_text(json.dumps({
                 "evidence": "CONFIGURED_CACHE_AND_COMPILED_PE",
                 "mixerPresentation": "WEBVIEW_DESKTOP_PROFILE",

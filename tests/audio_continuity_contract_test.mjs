@@ -496,7 +496,7 @@ test('same-format physical source retarget preserves output generation and requi
  assert.match(core,/sourceAppliedTargets_\[i\]\.store\(target,std::memory_order_release\)/);
  assert.match(lab,/nativePublisher_\.setPhysicalSource\(ep,rev,id,[\s\S]*?&reply.sourceTicket/);
  assert.match(lab,/rememberLiveSourceChange\(\)/);
- assert.match(main,/if\(liveSwitch\)return engine_\.switchNativePhysicalSource\([\s\S]*?\},liveEdit,\[&\]\(const auto& gate\)\{[\s\S]*?engine_\.patchNativeInputSource\([\s\S]*?player\?\(deck=="2"\?2u:1u\):0u,gate\);/);
+ assert.match(main,/if\(liveSwitch\)return engine_\.switchNativePhysicalSource\([\s\S]*?\},liveEdit,\[&\]\(const auto& gate\)\{[\s\S]*?engine_\.patchNativeInputSource\([\s\S]*?sourceId,gate\);/);
  assert.match(main,/\(player\?\(deck=="1"\|\|deck=="2"\):deck\.isEmpty\(\)\)/);
  assert.match(main,/"sourceSwitchTicket"/);
  assert.match(vm,/channel.source\?\.appliedSwitchTicket===pending.sourceSwitchTicket/);
@@ -518,6 +518,9 @@ test('R1 admits a local input source handoff only when the live candidate retain
  const occupied=patch.indexOf('p.id!=channel&&p.kind==DynamicSourceKind::playerDeck');
  assert.ok(occupied>=0&&occupied<patch.indexOf('inputs.erase('));
  assert.match(patch,/if\(live\)fx.sourceJoin=channel/);
+ assert.match(graph,/changingSource&&\(n.role!=ChannelRole::input\|\|\s*\(!waking&&wasScheduled!=nowScheduled\)\)/);
+ assert.match(graph,/!changingSource&&\(n.monoPan!=o.monoPan\|\|n.inputStereo!=o.inputStereo\|\|n.playerDeckId!=o.playerDeckId/);
+ assert.match(graph,/if\(changingSource\|\|\(plan.rackJoin.value&&lanes_\[i\].id==plan.rackJoin\)\|\|/);
  assert.match(main,/const bool liveEdit=!engine_\.allOutputsDisarmed\(\)\|\|liveSwitch/);
 });
 
@@ -1653,8 +1656,9 @@ test('OS arrival reopens only a closed or nonprogressing original device under b
 test('valid live IN changes use the common late publication gate when PDC or source timeline changes',()=>{
  const lab=read('src/LiveDryRoutingLab.h').split('NativeBusResult patchNativeInputSource(')[1].split('// Definitions are CONTROL metadata')[0];
  const owner=main.split('NativeBusResult withNativeTopologyContinuity(')[1].split('void serviceSecondaryContinuity()')[0];
- assert.ok(lab.indexOf('if(!pins)')<lab.indexOf('if(!outputsDisarmed&&musicPlayer)'));
- assert.match(lab,/if\(!outputsDisarmed&&musicPlayer\)\{\s*reply.error="NATIVE_SOURCE_LIVE_CONTINUITY_UNAVAILABLE"/);
+ assert.ok(lab.indexOf('if(!pins)')<lab.indexOf('nativePublisher_.commit'));
+ assert.doesNotMatch(lab,/if\(!outputsDisarmed&&musicPlayer\)\{\s*reply.error="NATIVE_SOURCE_LIVE_CONTINUITY_UNAVAILABLE"/);
+ assert.match(lab,/if\(live\)fx.sourceJoin=channel/);
  assert.match(lab,/live&&\(published.fault==Fault::continuityUnavailable\|\|\s*published.fault==Fault::outputArmed\)\?\s*"NATIVE_SOURCE_LIVE_CONTINUITY_UNAVAILABLE":"NATIVE_INPUT_PCM_COMMIT_REJECTED"/);
  assert.match(owner,/reason=="NATIVE_SOURCE_LIVE_CONTINUITY_UNAVAILABLE"/);
  assert.match(owner,/if\(result.accepted\|\|!lateEdit\|\|!continuityRejected\|\|[\s\S]*?return result;/);
