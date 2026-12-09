@@ -672,9 +672,9 @@ test('integrated development is portable-only; full CTest and installer require 
   const ctest=build.indexOf('--output-junit integrated-ctest.xml');
   const fat=build.indexOf('P12 exact-source Windows installer qualification');
   assert.ok(link>=0 && link<label && label<verify && verify<upload && upload<full && full<ctest && ctest<fat);
-  assert.ok(build.includes("FIELD_PREVIEW: ${{ github.event_name == 'push' && startsWith(github.ref_name, 'staging/io-reverb-integrated-') }}"));
-  assert.ok(build.includes("RC_REQUESTED: ${{ github.event_name == 'workflow_dispatch' && inputs.release_candidate == true }}"));
-  assert.ok(build.includes("github.actor == github.repository_owner && inputs.release_candidate == true && inputs.expected_sha == github.sha"));
+  assert.ok(build.includes("FIELD_PREVIEW: ${{ !inputs.release_candidate }}"));
+  assert.ok(build.includes("RC_REQUESTED: ${{ inputs.release_candidate }}"));
+  assert.match(build,/github.actor == github.repository_owner &&\s+inputs.expected_sha == github.sha/);
   assert.ok(build.includes("$tests=if($env:FIELD_PREVIEW -eq 'true'){'OFF'}else{'ON'}"));
   assert.ok(build.includes('"-DBUILD_TESTING=$tests"'));
   assert.ok(build.includes("$env:FIELD_PREVIEW -ne 'true' -and $env:GITHUB_REF_NAME -in"));
@@ -766,4 +766,17 @@ test('RappSon FIELD is one owner-authorized, merged, selected-engine exact-tree 
   assert.equal((await performRappSonField({event:request,repo,api:makeApi()})).kind,'dispatched');
   assert.deepEqual(writes,[{path:'/actions/workflows/rappson-smart-windows.yml/dispatches',
     data:{ref:'main',inputs:{expected_sha:merged,admitted_sha:sha,request_pr_number:'418',request_comment_id:'48'}}}]);
+});
+
+test('legacy Windows workflows no longer allocate product runners on routine pushes or PR updates',()=>{
+  const files=['antivals-native-m8','m9-integrated-release-readiness',
+    'p0-console-compile-preflight','browser-webview-field'];
+  for(const file of files){
+    const wf=readFileSync(new URL('../.github/workflows/'+file+'.yml',import.meta.url),'utf8');
+    const events=wf.split('\non:\n')[1].split('\npermissions:')[0];
+    assert.match(events,/workflow_dispatch:/,file);
+    assert.doesNotMatch(events,/\n  (push|pull_request):/,file);
+    assert.match(wf,/github.actor == github.repository_owner/,file);
+    assert.match(wf,/inputs.expected_sha == github.sha/,file);
+  }
 });

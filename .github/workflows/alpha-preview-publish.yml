@@ -1,7 +1,7 @@
-name: Publish verified ArSonMix Alpha Preview
+name: Windows WebView Setup / exact release promotion
 run-name: ArSonMix ${{ inputs.release_tag }} ${{ inputs.promote_run != '' && 'PROMOTE' || (inputs.setup_only && 'SETUP' || 'QUALIFY') }} ${{ inputs.expected_sha }}
 
-# Owner-comment dispatch only; no build on release candidate branch push.
+# Manual Setup, or owner-comment qualification and promotion; no branch-push builds.
 # No GitHub Release or tag is created unless every native and distribution gate passes.
 on:
   workflow_dispatch:

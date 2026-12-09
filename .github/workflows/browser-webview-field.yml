@@ -1,36 +1,25 @@
 name: P2 Browser V8 WebView integrated Windows FIELD
 on:
-  pull_request:
-    paths:
-      - 'src/browser/**'
-      - 'src/Main.cpp'
-      - 'src/LiveAudioEngine.h'
-      - 'src/LiveDryRoutingLab.h'
-      - 'engine/core/NativePcmSourceIdentity.h'
-      - 'engine/device/*Application*'
-      - 'web/approved-*.js'
-      - 'site/preview-v2/assets/clean-ribbon-v6.js'
-      - 'CMakeLists.txt'
-      - 'scripts/stage_browser_workspace.py'
-      - 'scripts/package_native_windows.ps1'
-      - 'scripts/verify_native_windows_artifact.ps1'
-      - 'tests/browser_runtime_delivery_test.py'
-      - 'tools/browser-source-probe/**'
-      - '.github/workflows/browser-webview-field.yml'
+  workflow_dispatch:
+    inputs:
+      expected_sha:
+        type: string
+        required: true
+        description: Exact Browser V8 integration branch commit
 permissions:
   contents: read
 concurrency:
-  group: p2-browser-v8-webview-field-${{ github.event.pull_request.number }}
+  group: p2-browser-v8-webview-field-${{ github.ref }}
   cancel-in-progress: true
 env:
   CEF_SDK: cef_binary_156.0.34+g69a489b+chromium-156.0.8078.129_windows64_minimal
   CEF_SDK_SHA256: fe7827c942d14b1871d21b25cc787650bfa8eb4c3f4b4f9e50a5c8b66642936e
-  PROBE_SOURCE: ${{ github.event.pull_request.head.sha }}
+  PROBE_SOURCE: ${{ github.sha }}
 jobs:
   stage-sdk:
     if: >-
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      github.head_ref == 'integration/browser-v8-webview-fullfx-admission'
+      github.repository == 'masarray/arsonmix' && github.actor == github.repository_owner &&
+      github.ref_name == 'integration/browser-v8-webview-fullfx-admission' && inputs.expected_sha == github.sha
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -71,13 +60,13 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 55
     env:
-      EXPECTED_SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
+      EXPECTED_SOURCE_SHA: ${{ github.sha }}
       # Enables the opt-in audition only in this exact-branch FIELD job.
       FIELD_PREVIEW: 'true'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
       - name: Verify exact source and existing canonical GUI contracts
         shell: pwsh
@@ -263,7 +252,7 @@ jobs:
       - name: Preserve broker smoke receipt
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: browser-webview-evidence-${{ github.event.pull_request.head.sha }}
+          name: browser-webview-evidence-${{ github.sha }}
           path: |
             browser-workspace-receipt.json
             multiband-picker-receipt.txt
@@ -273,7 +262,7 @@ jobs:
       - name: Upload private-to-repository pilot FIELD evidence (no release)
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: ArSonMix-WebView-FullFX-Browser-V8-AppCapture-FIELD-${{ github.event.pull_request.head.sha }}
+          name: ArSonMix-WebView-FullFX-Browser-V8-AppCapture-FIELD-${{ github.sha }}
           path: ArSonMix-WebView-FullFX-Browser-V8-AppCapture-FIELD.zip
           if-no-files-found: error
           retention-days: 14

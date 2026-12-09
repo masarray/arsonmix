@@ -1,23 +1,12 @@
 name: P0 production Main.cpp MSVC compile preflight
 on:
-  push:
-    branches:
-      - staging/p0-arsonmix-reliability-20261124
-      - feature/io-studio-workflow-20261125
-      - feature/io-atomic-output-20261125
-      - feat/reverb-sis-signature-20261125
-      - staging/io-reverb-integrated-20261125
-      - staging/io-reverb-integrated-p10-p11-20261125
-      - staging/io-reverb-integrated-p12-20261125
-      - staging/io-reverb-integrated-global-20261125
-    # Integrated branch pushes are development FIELD previews, never RC FAT.
   workflow_dispatch:
     inputs:
       release_candidate:
         type: boolean
         required: true
         default: false
-        description: 'Explicit owner RC request (full native CTest and installer)'
+        description: 'Off: FIELD portable only. On: full RC installer qualification.'
       expected_sha:
         type: string
         required: true
@@ -25,14 +14,23 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: p0-console-compile-preflight-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && 'rc' || 'development' }}
-  cancel-in-progress: ${{ github.event_name == 'push' }}
+  group: p0-console-compile-preflight-${{ github.ref }}-${{ inputs.release_candidate && 'rc' || 'field' }}
+  cancel-in-progress: false
 jobs:
   actual-console-translation-unit:
-    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.actor == github.repository_owner && inputs.release_candidate == true && inputs.expected_sha == github.sha && (github.ref_name == 'staging/io-reverb-integrated-global-20261125' || github.ref_name == 'staging/io-reverb-integrated-p12-20261125'))
+    if: >-
+      github.repository == 'masarray/arsonmix' && github.actor == github.repository_owner &&
+      inputs.expected_sha == github.sha &&
+      ((inputs.release_candidate &&
+        (github.ref_name == 'staging/io-reverb-integrated-global-20261125' || github.ref_name == 'staging/io-reverb-integrated-p12-20261125')) ||
+       (!inputs.release_candidate &&
+        (github.ref_name == 'staging/io-reverb-integrated-20261125' ||
+         github.ref_name == 'staging/io-reverb-integrated-p10-p11-20261125' ||
+         github.ref_name == 'staging/io-reverb-integrated-p12-20261125' ||
+         github.ref_name == 'staging/io-reverb-integrated-global-20261125')))
     env:
-      FIELD_PREVIEW: ${{ github.event_name == 'push' && startsWith(github.ref_name, 'staging/io-reverb-integrated-') }}
-      RC_REQUESTED: ${{ github.event_name == 'workflow_dispatch' && inputs.release_candidate == true }}
+      FIELD_PREVIEW: ${{ !inputs.release_candidate }}
+      RC_REQUESTED: ${{ inputs.release_candidate }}
     runs-on: windows-2022
     timeout-minutes: 85
     steps:
