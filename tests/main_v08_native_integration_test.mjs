@@ -109,7 +109,8 @@ test('native LUFS/true peak are shown only with qualified live measurement prove
 test('startup uses splash before constructing WebView2 and native engine',()=>{
  const splash=read('src/ArSonMixStartupSplash.h');
  assert.match(splash,/class ArSonMixStartupSplash/);
- assert.match(splash,/setOpaque \(true\)/);
+ assert.match(splash,/setOpaque \(opaqueCover_\)/);
+ assert.match(splash,/transparentPeer_ = juce::Desktop::canUseSemiTransparentWindows\(\)/);
  assert.doesNotMatch(splash,/WebBrowserComponent|AudioDeviceManager|repaintTimer/);
  const startup=main.slice(main.indexOf('class ConsoleApp final'));
  assert.ok(startup.indexOf('make_unique<ArSonMixStartupSplash>') <
@@ -142,59 +143,35 @@ test('startup handoff raises mixer once after splash, without permanent topmost 
  assert.match(app,/if \(isAutoUpdateHealthProbe\(\)\)\s*\{\s*if \(window_\) window_->setVisible \(false\);/);
 });
 
-test('native splash embeds preblurred JPEG and product PNG, preserves guard and responsive centering',()=>{
+test('Aurora circular splash retains exact embedded brand, bounded geometry and transparent exterior',()=>{
  const splash=read('src/ArSonMixStartupSplash.h');
+ const svg=read('assets/startup/arsonmix-aurora-loading.svg');
  const cmake=read('CMakeLists.txt');
- const artwork=readFileSync('assets/startup/arsonmix-splash-background.jpg');
  assert.match(cmake,/ARMIX_BRAND_DIR\}\/arsonmix-256\.png/);
- assert.match(cmake,/assets\/startup\/arsonmix-splash-background\.jpg/);
  assert.match(splash,/BinaryData::arsonmix256_png,/);
  assert.match(splash,/BinaryData::arsonmix256_pngSize/);
- assert.match(splash,/BinaryData::arsonmixsplashbackground_jpg,/);
- assert.match(splash,/BinaryData::arsonmixsplashbackground_jpgSize/);
- assert.equal((splash.match(/juce::ImageFileFormat::loadFrom/g)||[]).length,2);
- assert.match(splash,/g\.drawImageWithin \(background_, 0, 0, getWidth\(\), getHeight\(\),\s*juce::RectanglePlacement::fillDestination/);
- assert.match(splash,/g\.drawImageWithin \(brand_, 265, 22, 90, 90,\s*juce::RectanglePlacement::centred/);
- assert.match(splash,/g\.drawText \("ArSonMix", 24, 116, 572, 50, juce::Justification::centred\)/);
- assert.match(splash,/width \/ \(cardWidth \+ 24\.0f\), height \/ \(cardHeight \+ 24\.0f\)/);
- assert.match(splash,/\(width - cardWidth \* scale\) \* 0\.5f,\s*\(height - cardHeight \* scale\) \* 0\.5f/);
- assert.match(splash,/g\.fillAll \(juce::Colour \(0xff0b1823\)\)/);
- assert.doesNotMatch(splash,/g\.drawText \("Ar",|g\.drawText \("SonMix",/);
- assert.doesNotMatch(splash.slice(splash.indexOf('void paint'),splash.indexOf('private:')),/ColourGradient/);
- assert.doesNotMatch(splash.slice(splash.indexOf('void paint')),/loadFrom|ImageCache|startTimer|repaint\(\)|ImageConvolutionKernel|GaussianBlur/);
- assert.ok(artwork.length<=8*1024,'soft startup JPEG size budget');
- assert.equal(artwork[0],0xff);
- assert.equal(artwork[1],0xd8);
- assert.equal(artwork[artwork.length-2],0xff);
- assert.equal(artwork[artwork.length-1],0xd9);
- let dimensions;
- for(let i=2;i+8<artwork.length;){
-   assert.equal(artwork[i],0xff);
-   const marker=artwork[i+1];
-   const length=artwork[i+2]*256+artwork[i+3];
-   assert.ok(length>=2 && i+2+length<=artwork.length);
-   if(marker===0xc0){
-     dimensions=[artwork[i+7]*256+artwork[i+8],artwork[i+5]*256+artwork[i+6]];
-     break;
-   }
-   assert.notEqual(marker,0xda,'SOF precedes scan');
-   i+=2+length;
- }
- assert.deepEqual(dimensions,[384,216]);
- const layout=splash.match(/cardWidth = ([\d.]+)f, cardHeight = ([\d.]+)f/);
- const cap=splash.match(/const float scale = juce::jmin \(([\d.]+)f/);
- assert.ok(layout && cap);
- const cw=Number(layout[1]), ch=Number(layout[2]), maxScale=Number(cap[1]);
- for(const [w,h] of [[740,420],[1366,768],[1646,928],[1920,1080],[3440,1440],[320,200],[1,1]]){
-   const s=Math.min(maxScale,w/(cw+24),h/(ch+24));
-   const x=(w-cw*s)/2,y=(h-ch*s)/2;
-   assert.ok(s>0 && x>=0 && y>=0 && x+cw*s<=w && y+ch*s<=h);
-   assert.ok(Math.abs(x+cw*s/2-w/2)<1e-7);
-   assert.ok(Math.abs(y+ch*s/2-h/2)<1e-7);
+ assert.equal((splash.match(/juce::ImageFileFormat::loadFrom/g)||[]).length,1);
+ assert.match(splash,/g\.drawImageWithin \(brand_, 112, 61, 136, 136,\s*juce::RectanglePlacement::centred/);
+ assert.match(splash,/centreWithSize \(360, 360\)/);
+ assert.match(splash,/g\.fillAll \(opaqueCover_ \? juce::Colour \(0xff0b1823\)\s*: juce::Colours::transparentBlack\)/);
+ assert.match(splash,/juce::jmin \(1\.0f, juce::jmin \(width, height\) \/ 360\.0f\)/);
+ assert.match(splash,/\(width - 360\.0f \* scale\) \* 0\.5f,\s*\(height - 360\.0f \* scale\) \* 0\.5f/);
+ assert.doesNotMatch(splash.slice(splash.indexOf('void paint'),splash.indexOf('private:')),/loadFrom|ImageCache|ImageConvolutionKernel|GaussianBlur/);
+ const png=svg.match(/data:image\/png;base64,([A-Za-z0-9+/=]+)"/);
+ assert.ok(png);
+ assert.deepEqual(Buffer.from(png[1],'base64'),readFileSync('assets/icon/arsonmix-256.png'));
+ assert.match(svg,/viewBox="0 0 360 360"/);
+ assert.match(svg,/prefers-reduced-motion:reduce/);
+ assert.doesNotMatch(svg,/<rect\b|https?:\/\/[^"]+\.(png|jpg)/);
+ for(const [w,h] of [[360,360],[740,420],[1366,768],[1920,1080],[3440,1440],[320,200],[1,1]]){
+   const s=Math.min(1,Math.min(w,h)/360);
+   const x=(w-360*s)/2,y=(h-360*s)/2;
+   assert.ok(s>0&&x>=-1e-7&&y>=-1e-7&&x+360*s<=w+1e-7&&y+360*s<=h+1e-7);
+   assert.ok(Math.abs(x+180*s-w/2)<1e-7&&Math.abs(y+180*s-h/2)<1e-7);
  }
 });
 
-test('Aurora Glass Linear uses actual checkpoints, not elapsed time or false audio readiness',()=>{
+test('Aurora motion is indeterminate; actual checkpoint and bounded peer fallback own readiness',()=>{
  const splash=read('src/ArSonMixStartupSplash.h');
  const model=read('src/StartupSplashProgress.h');
  const setStage=splash.slice(splash.indexOf('void setStage'),splash.indexOf('juce::String timingSummary'));
@@ -202,42 +179,34 @@ test('Aurora Glass Linear uses actual checkpoints, not elapsed time or false aud
  assert.match(setStage,/if \(progress_\.advance \(stage, elapsedMs\(\)\)\)\s*repaint\(\);/);
  assert.doesNotMatch(setStage,/jlimit|clamp/);
  assert.match(model,/int stage_ = 0;/);
- assert.match(splash,/drawAuroraProgress \(g, progress_\.fraction\(\)\);/);
- assert.match(model,/static_cast<float> \(stage_ \+ 1\) \/ 3\.0f/);
- assert.match(splash,/juce::String \(stage \+ 1\) \+ " \/ 3"/);
- assert.match(splash,/STARTUP CHECKPOINTS/);
- assert.match(splash,/"Loading mixer interface\.\.\."/);
- assert.match(splash,/"Preparing audio device\.\.\."/);
- assert.match(splash,/"Opening mixer\.\.\."/);
- assert.doesNotMatch(splash,/Mixer interface ready|Ready mixer layout|drawEllipse|startTimer|Timer::|sleep|ImageConvolutionKernel|GaussianBlur/);
- assert.match(splash,/juce::ColourGradient aurora/);
- assert.match(splash,/juce::ColourGradient glass/);
- for(const colour of ['167a91','20b3bd','59ded0','b4efe1']) assert.ok(splash.includes('0xff'+colour));
- assert.match(splash,/inner\.withWidth \(inner\.getWidth\(\) \* fraction\)/);
- assert.match(splash,/juce::jmin \(fill\.getHeight\(\) \* 0\.5f, fill\.getWidth\(\) \* 0\.5f\)/);
- // Real lifecycle still owns all progression and immediate dismissal.
+ assert.match(splash,/const auto stage = progress_\.stage\(\)/);
+ for(const status of ['Loading mixer interface...','Preparing audio device...','Opening mixer...']) assert.ok(splash.includes(status));
+ assert.match(splash,/startTimerHz \(30\)/);
+ assert.match(splash,/~ArSonMixStartupSplash\(\) override \{ stopTimer\(\); \}/);
+ assert.match(splash,/drawAuroraRing \(g, elapsedMs\(\)\)/);
+ assert.doesNotMatch(splash,/progress_\.fraction\(\)|Mixer interface ready|sleep|std::thread|ImageConvolutionKernel|GaussianBlur/);
+ const timer=splash.slice(splash.indexOf('void timerCallback()'),splash.indexOf('void activateOpaqueFallback()'));
+ assert.match(timer,/progress_\.stage\(\) == 0/);
+ assert.match(timer,/elapsedMs\(\) - warmupStartedMs_ >= 2500\.0/);
+ assert.match(timer,/activateOpaqueFallback\(\)/);
+ assert.match(timer,/repaint \(getLocalBounds\(\)\.withSizeKeepingCentre/);
+ const fallback=splash.slice(splash.indexOf('void activateOpaqueFallback()'),splash.indexOf('double elapsedMs()'));
+ assert.ok(fallback.indexOf('opaqueCover_ = true')<fallback.indexOf('setBounds (mixerBounds_)'));
+ assert.ok(fallback.indexOf('setBounds (mixerBounds_)')<fallback.indexOf('performAnyPendingRepaintsNow()'));
+ assert.ok(fallback.indexOf('performAnyPendingRepaintsNow()')<fallback.indexOf('maskMixer_ (false)'));
+ assert.match(splash,/if \(transparentPeer_\)\s*\{[\s\S]*?maskMixer_ \(true\);[\s\S]*?\}\s*else\s*activateOpaqueFallback\(\)/);
+ assert.match(main,/splash_->beginPeerWarmup \(window_->getBounds\(\), \[this\] \(bool masked\)\s*\{\s*if \(window_\) window_->setAlpha \(masked \? 0\.0f : 1\.0f\);/);
  assert.match(main,/if \(onStartupStage_\) onStartupStage_ \(1\)/);
  assert.match(main,/if \(onStartupStage_\) onStartupStage_ \(3\)/);
  assert.match(main,/if \(splash_\) splash_->setStage \(stage\);\s*if \(stage >= 2\)/);
- assert.match(main,/splash_\.reset\(\); \/\/ no overlay over live mixer/);
- const track=splash.match(/track \(([\d.]+)f, ([\d.]+)f, ([\d.]+)f, ([\d.]+)f\)/);
- const card=splash.match(/cardWidth = ([\d.]+)f, cardHeight = ([\d.]+)f/);
- assert.ok(track && card);
- const [x,y,w,h]=track.slice(1).map(Number),[cw,ch]=card.slice(1).map(Number);
- assert.equal(x+w/2,cw/2);
- assert.ok(y>=233 && y+h<269 && 287<ch);
- assert.ok(w>6 && h>6);
- for(let stage=0;stage<=2;stage++){
-   const width=(w-6)*(stage+1)/3;
-   assert.ok(width>0 && width<=w-6);
-   assert.ok(x+3+width<=x+w-3);
- }
+ assert.match(main,/if \(splash_ && window_\) window_->setAlpha \(1\.0f\);\s*splash_\.reset\(\); \/\/ no overlay over live mixer/);
+ for(const colour of ['146775','20b3bd','59ded0','d9fff5']) assert.ok(splash.includes('0xff'+colour));
 });
 
-test('splash phase profiling reuses the existing diagnostic without polling or new disk writes',()=>{
+test('splash phase profiling reuses the existing diagnostic without new disk writes',()=>{
  const splash=read('src/ArSonMixStartupSplash.h');
  const model=read('src/StartupSplashProgress.h');
- assert.ok(splash.indexOf('const double startedMs_')<splash.indexOf('const juce::Image background_'));
+ assert.ok(splash.indexOf('const double startedMs_')<splash.indexOf('const juce::Image brand_'));
  assert.match(splash,/progress_\.markAssetsDecoded \(elapsedMs\(\)\);/);
  assert.match(splash,/if \(progress_\.firstPaintMs\(\) < 0\.0\)\s*progress_\.markFirstPaint \(elapsedMs\(\)\);/);
  assert.match(splash,/getMillisecondCounterHiRes\(\) - startedMs_/);
@@ -246,7 +215,7 @@ test('splash phase profiling reuses the existing diagnostic without polling or n
  assert.match(model,/guiHandshakeMs_ = elapsedMs;/);
  assert.match(model,/handoffMs_ = elapsedMs;/);
  assert.match(main,/writeStartupDiagnostic\("GUI_READY",\s*splash_ \? splash_->timingSummary\(\) : juce::String\{\}\);/);
- assert.doesNotMatch(splash,/juce::File|replaceWithText|startTimer|callAsync/);
+ assert.doesNotMatch(splash,/juce::File|replaceWithText|callAsync|std::thread/);
  assert.doesNotMatch(model,/juce::|#include|std::thread/);
  assert.match(read('CMakeLists.txt'),/add_test\(NAME StartupSplashCheckpointTiming COMMAND ARMixStartupSplashProgressTests\)/);
 });
