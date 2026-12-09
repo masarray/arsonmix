@@ -331,7 +331,7 @@ test('Windows alpha builds only the pinned application and validates release ass
   assert.doesNotMatch(alphaConfigure,/ctest --test-dir|Fast GUI, FactoryFX and Windows packaging contracts/);
   const betaSuite=workflow.split('      - name: Verify public Windows Beta native test suite')[1]
     ?.split('      - name: Package exact-SHA portable native mixer')[0]||'';
-  assert.match(betaSuite,/!inputs\.setup_only && \(env\.ARMIX_M9_PUBLIC_BETA == '1'/);
+  assert.match(betaSuite,/env\.ARMIX_BROWSER_BETA != '1' && \(env\.ARMIX_M9_PUBLIC_BETA == '1'/);
   assert.match(betaSuite,/ctest --test-dir build -C Release --output-on-failure --no-tests=error/);
   assert.match(workflow,/verify_native_windows_artifact\.ps1/);
   assert.match(workflow,/build_verify_windows_installer\.ps1/);
@@ -505,7 +505,7 @@ test('Setup-only builds one offline installer and does not qualify or publish it
   const wf=readFileSync(new URL('../.github/workflows/alpha-preview-publish.yml',import.meta.url),'utf8');
   const setup=wf.split('      - name: Build one offline Windows Setup')[1]
     .split('      - name: Qualify real M9 public installer migration and rollback')[0];
-  assert.match(wf,/setup_only && 'OFF' \|\| 'ON'/);
+  assert.match(wf,/\$buildTests = if \(\$env:ARMIX_BROWSER_BETA -ceq '1'\) \{ 'OFF' \}/);
   assert.match(wf,/!cancelled\(\) && !inputs\.setup_only && github\.repository/);
   assert.match(setup,/-BuildOnly/);
   assert.match(setup,/path: installer-output\/ArSonMix-.*-Windows-x64-Setup\.exe/);
@@ -516,4 +516,17 @@ test('Setup-only builds one offline installer and does not qualify or publish it
   assert.ok(setupResult > installer.indexOf('/DBundledBrowserRuntime=1'));
   assert.ok(setupResult < installer.indexOf('$start=Start-Process -FilePath $setup'));
   assert.match(installer.slice(setupResult,setupResult+220),/\breturn\b/);
+});
+
+test('Browser RC exposes a single Setup built without CTest, promotion reuses the same bytes',()=>{
+  const wf=readFileSync(new URL('../.github/workflows/alpha-preview-publish.yml',import.meta.url),'utf8');
+  const rc=wf.split('      - name: Upload the one exact Setup.exe for RC testing')[1]
+    .split('      - name: Transfer verified candidate to isolated publisher')[0];
+  assert.match(rc,/path: release\/ArSonMix-.*-Windows-x64-Setup\.exe/);
+  assert.doesNotMatch(rc,/\.zip|Compress-Archive|cmake|ctest/);
+  const publish=wf.split('\n  publish:\n')[1];
+  assert.doesNotMatch(publish,/cmake --build|ctest --test-dir|ISCC/);
+  const portable=readFileSync(new URL('../.github/workflows/p1-windows.yml',import.meta.url),'utf8');
+  assert.match(portable,/^name: Fast Build Portable/m);
+  assert.match(portable,/field_preview:\n[^\n]+\n\s+type: boolean\n\s+required: false\n\s+default: true/);
 });

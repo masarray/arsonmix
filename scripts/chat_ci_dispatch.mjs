@@ -280,7 +280,7 @@ export async function performMilestone({event,repo,api,waitForQuick=()=>sleep(50
     validateMilestone(event,repo,await api('/pulls/'+target.number));
     await api('/actions/workflows/p1-windows.yml/dispatches','POST',{
       ref:'main',inputs:{expected_sha:target.sha,
-        request_pr_number:String(target.number),package_fat:false,
+        request_pr_number:String(target.number),package_fat:false,field_preview:false,
         feature_scope:plan.id}
     });
     return {kind:'dispatched',target,proof,feature:plan.id};
@@ -357,7 +357,7 @@ export async function performMilestone({event,repo,api,waitForQuick=()=>sleep(50
   const inputs=target.lane==='ui'?{expected_sha:target.sha}:
     {expected_sha:target.sha,package_fat:target.lane==='fat',
      request_pr_number:String(target.number),
-     ...(target.lane==='field'?{field_preview:true}:{}),
+     field_preview:target.lane==='field',
      };
   // Windows always uses the reviewed CI definition from main, and checks
   // out the exact PR source SHA. Run-name also carries the verified PR/SHA

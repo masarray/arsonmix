@@ -11,7 +11,8 @@ on:
     types: [opened, reopened, synchronize, ready_for_review, converted_to_draft]
   workflow_run:
     workflows:
-      - Windows Native VST3 Host
+      - Fast Build Portable
+      - Windows Native VST3 Host # older PR refs
       - UI smoke (Chromium)
       - Smart Release/Download Contracts (fast only)
       - ArSonMix security regression
