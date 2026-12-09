@@ -4,6 +4,10 @@ on:
     paths:
       - 'src/browser/**'
       - 'src/Main.cpp'
+      - 'src/LiveAudioEngine.h'
+      - 'src/LiveDryRoutingLab.h'
+      - 'engine/core/NativePcmSourceIdentity.h'
+      - 'engine/device/*Application*'
       - 'web/approved-*.js'
       - 'site/preview-v2/assets/clean-ribbon-v6.js'
       - 'CMakeLists.txt'
@@ -56,7 +60,7 @@ jobs:
           compression-level: 1
           retention-days: 1
   windows-browser-field:
-    name: Integrated WebView Browser V8 FIELD (not public release)
+    name: Integrated WebView Browser V8 + Application Capture FIELD (not public release)
     needs: stage-sdk
     runs-on: windows-2022
     timeout-minutes: 55
@@ -81,7 +85,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m unittest discover -s scripts/tests -p test_windows_spatial_fx_packaging.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node --test tests/browser_webview_source_contract.test.cjs tests/approved_native_m2_contract.test.cjs tests/fx_drag_reorder_contract_test.mjs tests/main_v08_native_integration_test.mjs
+          node --test tests/browser_webview_source_contract.test.cjs tests/native_first_run_bootstrap_contract.test.mjs tests/approved_native_m2_contract.test.cjs tests/fx_drag_reorder_contract_test.mjs tests/main_v08_native_integration_test.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -150,7 +154,7 @@ jobs:
       - name: Stage CEF runtime and independently verify final portable ZIP
         shell: pwsh
         run: |
-          python scripts/stage_browser_workspace.py --sdk "$env:CEF_ROOT" --build build-cef/Release --dist dist --zip ArSonMix-WebView-Browser-V8-FIELD.zip --source "$env:EXPECTED_SOURCE_SHA" --sdk-sha "$env:CEF_SDK_SHA256" --receipt browser-workspace-receipt.json
+          python scripts/stage_browser_workspace.py --sdk "$env:CEF_ROOT" --build build-cef/Release --dist dist --zip ArSonMix-WebView-Browser-V8-AppCapture-FIELD.zip --source "$env:EXPECTED_SOURCE_SHA" --sdk-sha "$env:CEF_SDK_SHA256" --receipt browser-workspace-receipt.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Exercise exact packaged WebView GUI startup without audio
         shell: pwsh
@@ -162,7 +166,7 @@ jobs:
           $roaming=Join-Path $root 'Roaming'
           $image=Join-Path $root 'Image'
           New-Item -ItemType Directory -Force -Path $local,$roaming | Out-Null
-          Expand-Archive -LiteralPath ArSonMix-WebView-Browser-V8-FIELD.zip -DestinationPath $image
+          Expand-Archive -LiteralPath ArSonMix-WebView-Browser-V8-AppCapture-FIELD.zip -DestinationPath $image
           $probe=[guid]::NewGuid().ToString('D')
           $receipt=Join-Path $local "ArSonMix/Updates/health/$probe.ready"
           $info=[Diagnostics.ProcessStartInfo]::new()
@@ -196,8 +200,8 @@ jobs:
       - name: Upload private-to-repository pilot FIELD evidence (no release)
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: ArSonMix-WebView-Browser-V8-FIELD-${{ github.event.pull_request.head.sha }}
-          path: ArSonMix-WebView-Browser-V8-FIELD.zip
+          name: ArSonMix-WebView-Browser-V8-AppCapture-FIELD-${{ github.event.pull_request.head.sha }}
+          path: ArSonMix-WebView-Browser-V8-AppCapture-FIELD.zip
           if-no-files-found: error
           retention-days: 14
           compression-level: 0

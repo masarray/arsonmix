@@ -299,7 +299,7 @@ html .app #armix-ribbon-commands .armix-ribbon-scene button{letter-spacing:0!imp
 /* Docking narrows the same WebView. Browser controls must remain reachable
    even when the ordinary quick Player group is intentionally collapsed. */
 #ribbonQuickBrowser[hidden]{display:none!important}
-#ribbonQuickBrowser[aria-pressed=true]{color:#d7fff5;background:#294c46;box-shadow:inset 0 0 5px #70c6ae55}
+#ribbonBrowserMenuToggle[hidden],#ribbonBrowserMenuClose[hidden]{display:none!important}
 @media(max-width:1000px){
   .armix-ribbon-nav-tools:has(#ribbonQuickBrowser:not([hidden])){display:flex;gap:0;padding-left:4px}
   .armix-ribbon-nav-tools:has(#ribbonQuickBrowser:not([hidden])) #ribbonQuickPlayer{display:none}

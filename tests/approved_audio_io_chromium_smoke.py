@@ -607,11 +607,12 @@ def verify_output_matrix_direct_patch(page,out):
     cells.nth(2).click()
     again=page.evaluate("()=>window.__actions.filter(x=>x.action==='routingExternalOutput').at(-1)")
     assert again["requestId"]!=remove["requestId"] and (again["left"],again["right"])==(2,3)
-    emit(page,"arMixExternalOutputAck",{"requestId":again["requestId"],"ok":True})
     state["externalOutputs"]=[{"channelId":SOURCE,"physicalLeft":2,"physicalRight":3,"status":"PENDING"}]
     emit(page,"arMixConsoleSnapshot",state)
     assert cells.nth(2).get_attribute("data-mark")=="L"
-    assert cells.nth(3).is_enabled(),"PCM observation cannot hold an accepted route transaction"
+    assert cells.nth(3).is_disabled(),"readback alone does not settle an outstanding edit"
+    emit(page,"arMixExternalOutputAck",{"requestId":again["requestId"],"ok":True})
+    assert cells.nth(3).is_enabled(),"a late ACK settles against the existing readback without another snapshot"
     assert not page.evaluate("()=>window.__actions.some(x=>x.action==='monitor'&&x.value===true)")
     row.get_by_label("CH03 assignment",exact=True).select_option(label="None")
     final=page.evaluate("()=>window.__actions.filter(x=>x.action==='routingExternalOutput').at(-1)")
@@ -1867,11 +1868,62 @@ def verify_performance_desktop_renderer(page,out):
     monitor.locator("[data-perf-close]").click()
     assert page.evaluate("()=>window.__actions.at(-1).name")=="arMixPerformanceWindowHide"
 
+def verify_application_input(page,out):
+    errors=[]
+    page.on("pageerror",lambda e:errors.append(str(e)))
+    page.add_init_script(NATIVE_EVENTS + """window.__actions=[];
+      window.__JUCE__={backend:{
+        emitEvent(name,payload){if(name==='arMixAction')window.__actions.push(payload);},
+        ...window.__nativeListenerMethods}};""")
+    page.goto((out/"index.html").as_uri())
+    page.wait_for_function("()=>window.__ARMIX_NATIVE_M2__?.enabled")
+    state=snapshot()
+    state["applicationInputAvailable"]=True
+    state["device"].update(backend="ASIO",captureDevice="Test ASIO",playbackDevice="Test ASIO")
+    emit(page,"arMixConsoleSnapshot",state)
+    direct=page.locator('#tracks .strip[data-id="1"] select[data-field="input"]')
+    old=direct.input_value()
+    direct.select_option(label="From Application…")
+    picker=page.get_by_role("dialog",name="From Application")
+    assert picker.is_visible()
+    request=page.evaluate("()=>window.__actions.find(x=>x.action==='applicationInputList')")
+    assert request["channelId"]==SOURCE and request["deviceEpoch"]==state["device"]["epoch"]
+    assert direct.input_value()==old
+    use=picker.get_by_role("button",name="Use as input")
+    assert use.is_disabled()
+    emit(page,"arMixApplicationInputList",{"requestId":"old","lease":"old","labels":["Bogus"]})
+    assert picker.get_by_role("option",name="Bogus").count()==0
+    emit(page,"arMixApplicationInputList",{"requestId":request["requestId"],"lease":"7",
+         "labels":["Brave · YouTube","Spotify"]})
+    picker.get_by_label("Running application").select_option(label="Brave · YouTube")
+    use.click()
+    selection=page.evaluate("()=>window.__actions.find(x=>x.action==='applicationInputSelect')")
+    assert selection["channelId"]==SOURCE and selection["lease"]=="7" and selection["index"]==0
+    assert "pid" not in selection and not picker.is_visible()
+    emit(page,"arMixApplicationInputResult",{"requestId":selection["requestId"],"ok":True})
+    assert direct.input_value()==old, "ACK alone must not replace accepted input"
+    row=state["graph"]["channels"][0]
+    row["source"]={"sourceFormat":"APPLICATION","sourceId":"4"}
+    state["mixerSession"]["channels"][0]["source"]=row["source"]
+    state["applicationInputLabel"]="Brave"
+    state["graph"]["revision"]="3"
+    state["mixerSession"]["routeRevision"]="3"
+    emit(page,"arMixConsoleSnapshot",state)
+    assert direct.input_value()=="Brave"
+    state["applicationInputLabel"]="Application Audio (stopped)"
+    emit(page,"arMixConsoleSnapshot",state)
+    assert direct.input_value()=="Application Audio (stopped)"
+    assert not page.evaluate("()=>window.__actions.some(x=>['audioDeviceApply','monitor'].includes(x.action))")
+    assert not errors,errors
+
 def main():
     with tempfile.TemporaryDirectory(prefix="armix-audio-io-") as tmp,sync_playwright() as p:
         out=Path(tmp)
         bundle.stage(out)
         browser=p.chromium.launch(headless=True)
+        page=browser.new_page(viewport={"width":1366,"height":900})
+        verify_application_input(page,out)
+        page.close()
         for width,height in [(1366,768),(800,520)]:
             page=browser.new_page(viewport={"width":width,"height":height})
             verify_performance_monitor(page,out)

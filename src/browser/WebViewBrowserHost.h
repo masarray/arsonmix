@@ -12,13 +12,15 @@ public:
         addAndMakeVisible(mixer_);
         workspace_.configure(ingress,settings.getChildFile("ArSonBrowser"));
         workspace_.onLayoutChanged=[this]{resized();if(onStateChanged)onStateChanged();};
+        workspace_.onAudioRequested=[this]{if(onAudioRequested)onAudioRequested();};
+        workspace_.onAudioCancelled=[this]{if(onAudioCancelled)onAudioCancelled();};
     }
     ~WebViewBrowserHost() override{
-        workspace_.onLayoutChanged={};
+        workspace_.onLayoutChanged={};workspace_.onAudioRequested={};workspace_.onAudioCancelled={};
         workspace_.stopForShutdown();
         removeChildComponent(&mixer_);
     }
-    std::function<void()> onStateChanged;
+    std::function<void()> onStateChanged,onAudioRequested,onAudioCancelled;
     static bool runtimeAvailable(){
         const auto root=juce::File::getSpecialLocation(juce::File::currentExecutableFile).getSiblingFile("BrowserRuntime");
         return root.getChildFile("ArSonBrowser.exe").existsAsFile()&&
@@ -26,6 +28,9 @@ public:
             root.getChildFile("libcef.dll").existsAsFile();
     }
     void toggle(){if(runtimeAvailable())workspace_.toggle();}
+    void close(){workspace_.close();if(onStateChanged)onStateChanged();}
+    bool audioSessionActive()const noexcept{return workspace_.audioSessionActive();}
+    bool canClose()const noexcept{return workspace_.canClose();}
     bool visible()const noexcept{return workspace_.visible();}
     void resized()override{
         const auto area=getLocalBounds();

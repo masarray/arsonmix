@@ -134,7 +134,14 @@ int wmain(int argc,wchar_t** argv){
     if(!wait([&]{return color(640,480,0x008040)&&browserHeard&&ingress.transferredFrames()>0;}))return finish(7);
     m.resize(800,500,1000);
     if(!wait([&]{return color(800,500,0x008040);}))return finish(8);
-    Mail::store(m.visible,0);Sleep(150);const auto serial=Mail::load(m.frameSerial);Mail::store(m.visible,1);
+    faultStage="hidden-pcm";
+    Mail::store(m.visible,0);
+    const auto hiddenFrames=ingress.transferredFrames(),hiddenAt=GetTickCount64();
+    browserHeard=false;
+    // Verify producer progress and actual graph contribution while the viewport is hidden.
+    if(!wait([&]{return GetTickCount64()-hiddenAt>=500&&
+        ingress.transferredFrames()>hiddenFrames+4800&&browserHeard&&graphOk;}))return finish(18);
+    const auto serial=Mail::load(m.frameSerial);Mail::store(m.visible,1);
     if(!wait([&]{return Mail::load(m.frameSerial)>serial&&color(800,500,0x008040);}))return finish(9);
     // Real broker UI-thread stall at actual monotonic watchdog expiry.
     faultStage="heartbeat";
@@ -193,11 +200,19 @@ int wmain(int argc,wchar_t** argv){
     e.op=Mail::Op::mouseUp;e.modifiers=0;if(!m2.push(e))return finish(15);
     if(!wait([&]{return browserHeard&&ingress.transferredFrames()>0;}))return finish(15);
     faultStage="restart-clean-exit";
+    ingress.requestDetach(); // close follows the same immediate, nonblocking disconnect as the host
+    render();if(!graphOk||!micOnly)return finish(19);
     Mail::store(m2.closing,1);
     const auto closeDeadline=GetTickCount64()+10000;
-    while(GetTickCount64()<closeDeadline&&WaitForSingleObject(pi.hProcess,0)==WAIT_TIMEOUT){render();Sleep(10);}
-    if(WaitForSingleObject(pi.hProcess,0)!=WAIT_OBJECT_0)return finish(16);
+    while(GetTickCount64()<closeDeadline){
+        render();if(WaitForSingleObject(pi.hProcess,0)==WAIT_OBJECT_0&&job.empty())break;Sleep(10);
+    }
+    if(WaitForSingleObject(pi.hProcess,0)!=WAIT_OBJECT_0||!job.empty())return finish(16);
+    const auto retireDeadline=GetTickCount64()+5000;
+    while(GetTickCount64()<retireDeadline&&!ingress.tryReap()){render();Sleep(10);}
+    if(!ingress.tryReap())return finish(19);
+    render();if(!graphOk||!micOnly)return finish(19);
     const auto code=finish(0);if(code||!graphOk)return code?code:16;
-    std::ofstream("browser-workspace-receipt.json")<<"{\"pass\":true,\"actualCefFrame\":true,\"pointerInput\":true,\"pcmCaptured\":true,\"resize\":true,\"hideShowSameProcess\":true,\"cleanExit\":true,\"jobLimits\":true,\"heartbeatStall\":true,\"forcedTreeExit\":true,\"micContinued\":true,\"sameProfileRestart\":true,\"zoomReadbackReset\":true}\n";
+    std::ofstream("browser-workspace-receipt.json")<<"{\"pass\":true,\"actualCefFrame\":true,\"pointerInput\":true,\"pcmCaptured\":true,\"resize\":true,\"hideShowSameProcess\":true,\"cleanExit\":true,\"jobLimits\":true,\"heartbeatStall\":true,\"forcedTreeExit\":true,\"micContinued\":true,\"sameProfileRestart\":true,\"zoomReadbackReset\":true,\"hiddenPcmContinued\":true,\"closeMicContinued\":true,\"closeTreeAndWorkerReaped\":true}\n";
     std::cout<<"CEF_WORKSPACE_FRAME_INPUT_PCM_RESIZE_HIDE_SHOW_PASS\n";return 0;
 }

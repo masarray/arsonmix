@@ -2,6 +2,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
+import deviceVM from '../web/approved-device-view-model.js';
+import stripVM from '../web/approved-channel-strip-view-model.js';
 const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
 const gui=read('web/mixer-io.js'),monitor=read('web/monitor.js');
 const main=read('src/Main.cpp'),cmake=read('CMakeLists.txt'),html=read('web/index.html');
@@ -755,4 +758,53 @@ test('P0 Audio Setup reports native driver latency ms, never fake measured loopb
   assert.match(bridge,/Input and output are driver-reported/);
   assert.match(bridge,/action:measure\?"audioLoopbackMeasure":"audioLoopbackRead"/);
   assert.match(main,/action=="audioLoopbackCancel"/);
+});
+
+
+test('EXT settles from independent readback regardless of ACK order',()=>{
+  const source=read('web/approved-native-bridge.js');
+  const begin=source.indexOf('  const paintExternalReadback=');
+  const end=source.indexOf('  const inputChoicesFor=',begin);
+  const ackBegin=source.indexOf('    backend.addEventListener("arMixExternalOutputAck"');
+  const ackEnd=source.indexOf('    backend.addEventListener("arMixNativeSessionAck"',ackBegin);
+  assert.ok(begin>=0&&end>begin&&ackBegin>=0&&ackEnd>ackBegin);
+  const id='9007199254740993',epoch='17';
+  const current=externalOutputs=>({
+    admitted:true,
+    device:{epoch,backend:'ASIO',outputArmed:true,enabledOutputs:[0,1,2,3],
+      outputEndpoints:[0,1,2,3].map(port=>({port,active:true,label:'Out '+port}))},
+    graph:{channels:[{id,name:'Vocal'}]},
+    raw:{physicalMainOutputs:[0,1],physicalMonitorOutputs:[],externalOutputs},
+  });
+  const create=({left=2,right=3}={})=>{
+    const pendingExternal=new Map([[id,{requestId:'ext-1',epoch,left,right,acked:false}]]);
+    let ack,refreshes=0;
+    const notices=[];
+    const ctx={pendingExternal,deviceVM,stripVM,hardware:current([]),scope:null,
+      hardwareOutputPairs:()=>[],stripNamedChoices:()=>[],fieldAttention:{retain(){}},
+      status:text=>notices.push(text),nativeToast:text=>notices.push(text),
+      backend:{addEventListener:(name,fn)=>{assert.equal(name,'arMixExternalOutputAck');ack=fn;}},
+      paintPhysicalOutputs:()=>{++refreshes;},controller:{subscribe(){}},
+    };
+    const paint=runInNewContext(source.slice(begin,end)+source.slice(ackBegin,ackEnd)+';paintExternalReadback',ctx);
+    return {ack:(requestId='ext-1')=>ack({requestId,ok:true}),pendingExternal,
+      push:(rows)=>{ctx.hardware=current(rows);paint(ctx.hardware);},
+      notices,refreshes:()=>refreshes};
+  };
+  const row={channelId:id,physicalLeft:2,physicalRight:3,status:'LIVE'};
+  const late=create();late.push([row]);
+  assert.equal(late.pendingExternal.size,1,'readback alone cannot claim completion');
+  late.ack('obsolete');assert.equal(late.pendingExternal.size,1);
+  late.ack();
+  assert.equal(late.pendingExternal.size,0,'late matching ACK releases the row immediately');
+  assert.equal(late.refreshes(),1,'refresh the matrix only when the command settled');
+  assert.match(late.notices.at(-1),/verified/);
+  const early=create();early.ack();assert.equal(early.pendingExternal.size,1);
+  early.push([{...row,physicalLeft:4,physicalRight:5}]);assert.equal(early.pendingExternal.size,1);
+  early.push([{...row,status:'PENDING'}]);assert.equal(early.pendingExternal.size,0);
+  assert.match(early.notices.at(-1),/awaiting audio callback/);
+  const clear=create({left:-1,right:-1});clear.push([row]);clear.ack();
+  clear.push(undefined);assert.equal(clear.pendingExternal.size,1,
+    'missing external inventory does not prove that an output was cleared');
+  clear.push([]);assert.equal(clear.pendingExternal.size,0);
 });

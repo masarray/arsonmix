@@ -911,6 +911,13 @@ target_link_libraries(ARMixConsole PRIVATE
     juce::juce_recommended_warning_flags)
 
 include(CTest)
+if(BUILD_TESTING AND WIN32)
+  add_executable(ARMixApplicationInputCaptureTest tests/windows_application_audio_capture_test.cpp)
+  target_compile_features(ARMixApplicationInputCaptureTest PRIVATE cxx_std_20)
+  target_link_libraries(ARMixApplicationInputCaptureTest PRIVATE ole32 winmm)
+  add_test(NAME ApplicationInputProcessIsolation COMMAND ARMixApplicationInputCaptureTest)
+  set_tests_properties(ApplicationInputProcessIsolation PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 20)
+endif()
 option(ARMIX_DYNAMIC_EQ_FIELD_TEST "Explicit targeted native DEQ qualification alongside the FIELD app" OFF)
 if(ARMIX_DYNAMIC_EQ_FIELD_TEST AND NOT ARMIX_NATIVE_DYNAMIC_EQ_CANDIDATE)
   message(FATAL_ERROR "Dynamic EQ FIELD test requires the native candidate")

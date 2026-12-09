@@ -27,6 +27,10 @@ test("Browser control remains reachable when the dock narrows the WebView",()=>{
  assert.ok(css.includes("#ribbonQuickBrowser[hidden]{display:none!important}"));
  assert.ok(css.includes(".armix-ribbon-nav-tools:has(#ribbonQuickBrowser:not([hidden])){display:flex"));
  const panel=read("src/browser/NativeBrowserWorkspace.h");
- assert.ok(panel.includes('m.addItem(5,"Hide Browser (keep audio)")'));
+ assert.ok(panel.includes('m.addItem(8,"Hide Browser (keep audio)")'));
+ assert.ok(panel.includes('m.addItem(3,"Close Browser (stop audio)")'));
+ const ribbon=read("site/preview-v2/assets/clean-ribbon-v6.js");
+ assert.ok(ribbon.includes("ribbonBrowserMenuClose"));
+ assert.ok(ribbon.includes("state.canClose!==true"));
  assert.ok(panel.includes("panel_.onHide=[this]{hide();}"));
 });
