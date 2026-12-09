@@ -202,7 +202,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node av-source/tools/rasterize_ui.cjs av-ui av-assets
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $browserFlags=if($env:ARMIX_BROWSER_BETA -ceq '1'){@('-DARMIX_BROWSER_WORKSPACE=ON')}else{@()}
+          [string[]]$browserFlags=@()
+          if($env:ARMIX_BROWSER_BETA -ceq '1'){$browserFlags+='-DARMIX_BROWSER_WORKSPACE=ON'}
           cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -C cmake/WebViewFullFxQualificationCache.cmake -DBUILD_TESTING=ON "-DARMIX_RELEASE_TAG=$env:ARMIX_RELEASE_TAG" "-DJUCE_ROOT=$PWD/third_party/JUCE" "-DJUCE_WEBVIEW2_PACKAGE_LOCATION=$PWD/.deps" "-DANTIVALS_ROOT=$PWD/av-source" "-DANTIVALS_UI_DIR=$PWD/av-ui" @browserFlags
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node scripts/check_approved_native_gui_release.mjs --source-only --bundle build/approved_gui
@@ -270,7 +271,8 @@ jobs:
           $manifestPath='dist/BUILD_PROVENANCE.json'
           $manifest=Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
           if ($manifest.sourceCommit -cne $env:GITHUB_SHA) { throw 'WEBVIEW_RELEASE_MANIFEST_MISMATCH' }
-          $browserInventory=if($env:ARMIX_BROWSER_BETA -ceq '1'){@('--webview-browser-beta')}else{@()}
+          [string[]]$browserInventory=@()
+          if($env:ARMIX_BROWSER_BETA -ceq '1'){$browserInventory+='--webview-browser-beta'}
           python scripts/verify_windows_spatial_fx_packaging.py --build-dir build --exe "dist/$($manifest.executable)" --require-rappson --webview-full-fx-receipt dist/webview-full-fx-inventory.json @browserInventory
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $inventory=Get-Content -LiteralPath dist/webview-full-fx-inventory.json -Raw | ConvertFrom-Json
