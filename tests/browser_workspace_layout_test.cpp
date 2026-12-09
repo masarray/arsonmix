@@ -66,6 +66,12 @@ int main(){
     const auto right=s.geometry(1920,936);
     assert((right.browser==Bounds{964,0,956,936}));
     assert((right.mixer==Bounds{0,0,956,936}));
+    const auto below=belowMixerRibbon(right,76);
+    assert((below.browser==Bounds{964,76,956,860}));
+    assert((below.splitter==Bounds{956,76,8,860}));
+    assert(below.mixer==right.mixer);
+    assert(belowMixerRibbon(right,-5)==right);
+    assert(belowMixerRibbon(right,1800).browser.h==0);
     const auto laptop=s.geometry(1059,800);
     assert(laptop.browser.w==526&&laptop.mixer.w==525);
     s.dock(DockSide::left);
@@ -80,8 +86,13 @@ int main(){
     assert(s.geometry(1920,936).browser.w==1368);
     s.restoreRatio(s.ratioForDivider(1920,852));
     assert(s.geometry(1920,936).mixer.w==1060);
+    const auto leftBelow=belowMixerRibbon(left,61); // 76 CSS px at 80% zoom
+    assert((leftBelow.browser==Bounds{0,61,956,875}));
+    assert((leftBelow.splitter==Bounds{956,61,8,875}));
+    assert(leftBelow.mixer==left.mixer);
     const auto saved=s.browserRatio;
     s.undock();assert(s.geometry(1920,936).floating);
+    assert(belowMixerRibbon(s.geometry(1920,936),76)==s.geometry(1920,936));
     s.hide();assert(!s.geometry(1920,936).floating);
     s.toggle();assert(s.geometry(1920,936).floating);
     s.dockBack();assert(s.side==DockSide::left&&s.browserRatio==saved);

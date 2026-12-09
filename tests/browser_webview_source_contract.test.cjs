@@ -48,7 +48,7 @@ test("Browser V8.1 restores visible state once, passive startup never requests a
  assert.match(panel,/setProperty\("visible",model\.visible\)/);
  assert.match(panel,/setProperty\("url",panel_\.savedAddress\(\)\)/);
  assert.match(panel,/if\(startupApplied_\)save\(\);panel_\.session\.stop\(\)/);
- assert.match(panel,/FontOptions\(14\.f\)/);
+ assert.match(panel,/FontOptions\("Segoe UI",16\.f,juce::Font::plain\)/);
  assert.match(panel,/completeAddress\(raw\.toStdString\(\)\)/);
  assert.match(panel,/address\.onFocusLost=\[this\]\{if\(!address\.hasKeyboardFocus\(false\)\)setAddress\(savedAddress\(\)\);\}/);
  assert.match(panel,/setHighlightedRegion\(\{raw\.length\(\),suggestion\.length\(\)\}\)/);
@@ -57,4 +57,16 @@ test("Browser V8.1 restores visible state once, passive startup never requests a
  assert.match(app,/op=="YOUTUBE"\)browserHost_->openYouTube\(\)/);
  assert.match(ribbon,/ribbonBrowserMenuYouTube/);
  assert.match(ribbon,/op==='YOUTUBE'\?'root':'view'/);
+});
+
+test("WebView docks Browser below the native-rendered continuation of the measured mixer ribbon",()=>{
+ const fs=require("node:fs"),path=require("node:path");
+ const read=p=>fs.readFileSync(path.join(__dirname,"..",p),"utf8");
+ const app=read("src/Main.cpp"),ribbon=read("site/preview-v2/assets/clean-ribbon-v6.js");
+ const host=read("src/browser/WebViewBrowserHost.h");
+ assert.match(ribbon,/bar\.getBoundingClientRect\(\)\.bottom/);
+ assert.match(ribbon,/operation:'RIBBON_METRICS',navigationBottom,commandsBottom/);
+ assert.match(app,/double\(args\.getProperty\("commandsBottom",0\)\),mixerZoom_\.factor\(\)/);
+ assert.match(host,/belowMixerRibbon\(base,ribbonBottom_\)/);
+ assert.match(host,/workspace_\.place\(area,g\)/);
 });

@@ -365,8 +365,8 @@ class BrowserChromeLook final:public BrowserChromeMenu{
         if(down)return {0xff25343c,0xff40525c,0xff61727b,0xffe9f2f5};
         if(selected)return {0xff346878,0xff194651,0xff649ba6,0xffeef5f7};
         if(focus)return {0xff5b727e,0xff344b56,0xff8daebc,0xffeef5f7};
-        if(hover)return {0xff586d78,0xff384b55,0xff839da8,0xffeef5f7};
-        return {0xff46565f,0xff29353d,0xff61727b,0xffeef5f7};
+        if(hover)return {0xff334a56,0xff273b46,0xff678393,0xfff0faff};
+        return {0xff23323a,0xff1b262d,0xff435762,0xffe9f5fa};
     }
     static bool opticalFocus(const juce::Button& b)noexcept{
         const auto* glass=dynamic_cast<const BrowserGlassButton*>(&b);
@@ -450,7 +450,7 @@ public:
         }
         addAndMakeVisible(address);addAndMakeVisible(viewport);addAndMakeVisible(status);
         address.setMultiLine(false);address.setReturnKeyStartsNewLine(false);address.setSelectAllWhenFocused(true);
-        address.setFont(juce::FontOptions(14.f));
+        address.setFont(juce::FontOptions("Segoe UI",16.f,juce::Font::plain));
         address.setIndents(8,0);address.setJustification(juce::Justification::centredLeft);
         address.setInputRestrictions(2047);
         address.setColour(juce::TextEditor::backgroundColourId,juce::Colour(0xff151c21));

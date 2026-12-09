@@ -1077,7 +1077,14 @@ public:
               .withEventListener ("arMixBrowserWorkspace", [this] (juce::var args) {
                   const auto op=args.getProperty("operation","").toString();
 #if defined(_WIN32) && defined(ARMIX_BROWSER_WORKSPACE)
-                  if(browserHost_&&!updaterProbeMode_&&!sessionLifecycleShuttingDown_&&browser_.loaded){
+                  if(browserHost_&&!updaterProbeMode_&&!sessionLifecycleShuttingDown_){
+                      if(op=="RIBBON_METRICS"){
+                          browserHost_->setRibbonMetrics(
+                              double(args.getProperty("navigationBottom",0)),
+                              double(args.getProperty("commandsBottom",0)),mixerZoom_.factor());
+                          return; // presentation only, no audio or browser command
+                      }
+                      if(!browser_.loaded)return;
                       if(op=="TOGGLE")browserHost_->toggle();
                       else if(op=="CLOSE")browserHost_->close();
                       else if(op=="YOUTUBE")browserHost_->openYouTube();
@@ -1195,7 +1202,7 @@ public:
         // installs its own LookAndFeel. Recreate them explicitly from the
         // approved native SVG factory; never leave stock JUCE buttons here.
         setTitleBarButtonsRequired (allButtons, false);
-        setTitleBarHeight (31);
+        setTitleBarHeight (mixerCaptionHeight);
 #else
         setUsingNativeTitleBar (true);
 #endif
@@ -1218,7 +1225,8 @@ public:
             setContentNonOwned (&browser_, false);
         // Restore logical desktop bounds before the first WebView2 navigation.
         // The startup splash uses this same already-clamped window rectangle.
-        restoreMixerWindowPlacement();
+        const auto& bounds = openedMixerPlacement_;
+        setBounds(bounds.x, bounds.y, bounds.width, bounds.height);
         // Keep native main window hidden during its expensive initial WebView2
         // construction. The opaque always-on-top splash owns first paint.
         // After one control tick, reveal the PEER behind splash if WebView2
@@ -1239,18 +1247,20 @@ public:
     void markMixerWindowPresented() noexcept { mixerWindowPresented_ = true; }
 
 private:
+    static constexpr int mixerCaptionHeight=31;
+
     static juce::File mixerPlacementFile()
     {
         // Display geometry belongs to this user/machine, not Studio or .smix.
         return machineSettingsDirectory().getChildFile("mixer-window-v1.txt");
     }
 
-    void restoreMixerWindowPlacement()
+    static armix::windowchrome::WindowBounds resolveMixerWindowPlacement()
     {
         using namespace armix::windowchrome;
         std::optional<WindowBounds> saved;
         juce::String raw;
-        if (!updaterProbeMode_ && armix::storage::BoundedDataInput::text(mixerPlacementFile(), 80, raw))
+        if (!isAutoUpdateHealthProbe() && armix::storage::BoundedDataInput::text(mixerPlacementFile(), 80, raw))
             saved = parseWindowPlacement(raw.toStdString());
         const auto& displays = juce::Desktop::getInstance().getDisplays();
         const auto* primary = displays.getPrimaryDisplay();
@@ -1267,10 +1277,8 @@ private:
         }
         const auto wanted = saved.value_or(WindowBounds{0, 0,
             std::min(1650, area.getWidth() - 24), std::min(930, area.getHeight() - 24)});
-        openedMixerPlacement_ = fitWindowPlacement(wanted,
+        return fitWindowPlacement(wanted,
             {area.getX(), area.getY(), area.getWidth(), area.getHeight()}, centered);
-        const auto& bounds = openedMixerPlacement_;
-        setBounds(bounds.x, bounds.y, bounds.width, bounds.height);
     }
 
     void saveMixerWindowPlacement()
@@ -1593,7 +1601,7 @@ private:
     armix::ui::MixerCaptionLookAndFeel mixerCaption_;
     bool ribbonChromeRequested_=false;
     bool ribbonChromeActive_=false;
-    armix::windowchrome::WindowBounds openedMixerPlacement_;
+    const armix::windowchrome::WindowBounds openedMixerPlacement_=resolveMixerWindowPlacement();
     bool mixerWindowPresented_ = false;
     int lastRibbonWindowState_=-1;
     bool operatorFullscreen_=false;
@@ -1666,15 +1674,19 @@ private:
     // UI preference is machine-user scoped, not a .smix field or browser
     // profile setting. It survives switching to the safe WebView2 profile.
     struct MixerZoomPreference final : private juce::Timer {
-        explicit MixerZoomPreference(juce::File file) : file_(std::move(file)) {
-            if(file_.getSize()>0 && file_.getSize()<=16)
-                pct_=armix::ui::mixer_zoom::parse(file_.loadFileAsString().trim().toStdString());
+        MixerZoomPreference(juce::File file, int initialPercent)
+            : file_(std::move(file)), pct_(initialPercent) {
+            juce::String raw;
+            if(armix::storage::BoundedDataInput::text(file_,16,raw))
+                pct_=armix::ui::mixer_zoom::parse(raw.trim().toStdString(),initialPercent);
         }
         ~MixerZoomPreference() override {stopTimer();flush();}
         double factor() const noexcept {return pct_/100.0;}
         double apply(armix::ui::mixer_zoom::Command cmd) {
             const auto next=armix::ui::mixer_zoom::next(pct_,cmd);
-            if(next!=pct_){pct_=next;dirty_=true;startTimer(300);}
+            if(next!=pct_ || cmd==armix::ui::mixer_zoom::Command::reset) {
+                pct_=next;dirty_=true;startTimer(300);
+            }
             return factor();
         }
     private:
@@ -1688,7 +1700,13 @@ private:
         juce::File file_;
         int pct_=100;
         bool dirty_=false;
-    } mixerZoom_{machineSettingsDirectory().getChildFile("mixer-ui-zoom.v1")};
+    } mixerZoom_{machineSettingsDirectory().getChildFile("mixer-ui-zoom.v1"),
+#if defined(_WIN32)
+        armix::ui::mixer_zoom::autoPercent(openedMixerPlacement_.height - mixerCaptionHeight)
+#else
+        100
+#endif
+    };
     Browser browser_;
 #if defined(_WIN32) && defined(ARMIX_BROWSER_WORKSPACE)
     std::unique_ptr<armix::browser::WebViewBrowserHost> browserHost_;

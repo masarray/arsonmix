@@ -16,6 +16,15 @@ struct WorkspaceGeometry {
     bool floating=false;
     constexpr bool operator==(const WorkspaceGeometry&) const = default;
 };
+// The WebView owns the ribbon; reserve its measured lower edge only for
+// the docked pane and splitter. The mixer retains its existing viewport.
+constexpr WorkspaceGeometry belowMixerRibbon(WorkspaceGeometry g,int ribbonBottom) noexcept {
+    if(g.floating||g.browser.w<=0)return g;
+    const int top=std::clamp(ribbonBottom,0,g.browser.h);
+    g.browser.y+=top;g.browser.h-=top;
+    g.splitter.y+=top;g.splitter.h-=top;
+    return g;
+}
 // Single geometry authority for Browser navigation and input hit targets.
 inline constexpr int browserToolbarControlHeight=28; // approved WebView ribbon control height
 inline constexpr int browserToolbarHeight=browserToolbarControlHeight+8;

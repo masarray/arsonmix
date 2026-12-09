@@ -176,6 +176,25 @@ function install(){
      browser.setAttribute('aria-label',state.visible?'Hide Browser (keep audio)':'Open / Show Browser');
    });
    browser.addEventListener('click',()=>browserBackend.emitEvent('arMixBrowserWorkspace',{operation:'TOGGLE'}));
+   // Use the assembled ribbon's lower edge, not a stale pixel offset.
+   // Initial layout, compact mode and WebView zoom share the same readback.
+   let frame=0,lastMetrics='';
+   const reportRibbonMetrics=()=>{
+     if(frame)return;
+     frame=requestAnimationFrame(()=>{
+       frame=0;
+       const navigationBottom=header.getBoundingClientRect().bottom;
+       const commandsBottom=bar.getBoundingClientRect().bottom;
+       const key=[navigationBottom,commandsBottom,window.devicePixelRatio].join(':');
+       if(key===lastMetrics)return;
+       lastMetrics=key;
+       browserBackend.emitEvent('arMixBrowserWorkspace',{operation:'RIBBON_METRICS',navigationBottom,commandsBottom});
+     });
+   };
+   const ribbonObserver=new ResizeObserver(reportRibbonMetrics);
+   ribbonObserver.observe(header);ribbonObserver.observe(bar);
+   window.addEventListener('resize',reportRibbonMetrics,{passive:true});
+   reportRibbonMetrics();
    browserBackend.emitEvent('arMixBrowserWorkspace',{operation:'READY'});
  }
  // Exact V6 right-hand caption: independent from the tablist, no web fullscreen
