@@ -18,7 +18,7 @@ struct Geometry {
     int contentWidth{}, firstOutput{}, visibleOutputs{};
     bool inspectorOverlay{}, focused{}, compact{}, fits{};
 };
-inline constexpr int stripWidth=208, stripPitch=211, minWidth=1024, minHeight=768;
+inline constexpr int stripWidth=208, stripPitch=211, minWidth=1024, minHeight=704;
 inline constexpr int graphTop=175, footer=26, bankHeader=36, minBank=316;
 inline constexpr int maxOutputs=32;
 // splitOffset is a transient pixel adjustment from the reference Tune split.
@@ -30,18 +30,21 @@ constexpr Geometry layout(int w,int h,int count,int first,bool focus=false,int s
     g.compact=w<1700||h<960;
     const int iw=g.inspectorOverlay?0:(w>=1700?365:300);
     const int graphW=w-36-(iw?iw+9:0);
-    const int maxGraph=h-graphTop-footer-bankHeader-(focus?0:minBank)-21;
+    // 768p screens have less than 768 logical pixels after the taskbar.
+    // Recover header space without shrinking the fixed output controls.
+    const int top=h<768?148:graphTop;
+    const int maxGraph=h-top-footer-bankHeader-(focus?0:minBank)-21;
     const int preferred=h>=960?378+(h-1020):h>=880?322+(h-900):h-574;
     const int base=std::clamp(preferred,150,maxGraph);
     const int gh=focus?h-262:std::clamp(base+std::clamp(splitOffset,-4096,4096),150,maxGraph);
-    g.graph={18,graphTop,graphW,gh};
-    if(iw)g.inspector={18+graphW+9,graphTop,iw,gh};
+    g.graph={18,top,graphW,gh};
+    if(iw)g.inspector={18+graphW+9,top,iw,gh};
     count=std::clamp(count,0,maxOutputs);
     if(!focus){
-        const int y=graphTop+gh+51, bh=h-footer-6-y;
+        const int y=top+gh+51, bh=h-footer-6-y;
         g.main={8,y,stripWidth,bh};g.bank={219,y,w-227,bh};
         g.compact=g.compact||bh<384;
-        g.splitter={8,graphTop+gh+7,w-16,4};
+        g.splitter={8,top+gh+7,w-16,4};
         g.contentWidth=count?count*stripPitch-3:0;
         const int full=std::max(1,(g.bank.w+3)/stripPitch);
         g.visibleOutputs=std::min(count,full);

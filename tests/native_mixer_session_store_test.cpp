@@ -3480,6 +3480,15 @@ static void checkCheckpointCadenceAndRecoveredMute() {
     assert(!cadence.observe(136999,true,true,stamp));
     assert(cadence.observe(137000,true,true,stamp)); // vendor-state fallback
 
+    // A DLMS-only design edit must dirty both independent checkpoint paths.
+    for(bool live:{false,true}) {
+        SessionCheckpointCadence dlms;
+        CheckpointStamp only;
+        const auto observe=[&](std::uint64_t ms){return live?dlms.observeLive(ms,true,true,only):dlms.observe(ms,true,true,only);};
+        assert(!observe(0));assert(observe(2000));
+        ++only.dlmsDesign;
+        assert(!observe(3000));assert(!observe(4999));assert(observe(5000));
+    }
     auto doc=makeSession();
     auto roster=doc.roster;
     const auto graphRevision=roster.revision(),stateRevision=roster.liveStateRevision();

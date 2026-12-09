@@ -2827,7 +2827,7 @@ public:
             dryRoutingLab_.sessionLiveControlRevision(),dryRoutingLab_.logicalInputRevision(),
             dryRoutingLab_.logicalOutputRevision(),masterGain_.load(std::memory_order_relaxed),
             masterMute_.load(std::memory_order_relaxed),masterMono_.load(std::memory_order_relaxed),
-            wantsMainContinuation()};
+            wantsMainContinuation(),dryRoutingLab_.dlmsDesignRevision()};
     }
     bool nativeTopologyMatches(std::uint64_t ep,std::uint64_t rev) const noexcept {
         return dryRoutingLab_.nativeTopologyMatches(ep,rev);

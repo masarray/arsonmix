@@ -299,7 +299,7 @@ public:
         key(g,linkKey(),linked_?"Link L/R":"Independent",linked_);key(g,focusKey(),focus_?"Show outputs":"Focus tuning");
         text(g,"CROSSOVER   /   LR4",{14,88,340,28},14.f);
         if(!d){text(g,notice_,{14,132,getWidth()-28,28});return;}
-        text(g,"Electrical response · "+juce::String(graphRate_/1000.,1)+" kHz",{14,132,getWidth()-28,28});
+        text(g,"Electrical response · "+juce::String(graphRate_/1000.,1)+" kHz",{14,getHeight()<768?118:132,getWidth()-28,28});
         const auto box=rect(geo_.graph),b=plot();g.setColour(juce::Colour(0xff0b171d));g.fillRect(box);
         for(int db:{0,-6,-12,-24,-36,-48,-60}){g.setColour(juce::Colour(db==0?0xff657984:0xff2c424c));g.drawHorizontalLine(juce::roundToInt(yDb(db)),float(b.getX()),float(b.getRight()));text(g,juce::String(db),{box.getX()+3,juce::roundToInt(yDb(db))-8,43,16},11.f);}
         for(int f:{20,50,100,200,500,1000,2000,5000,10000,20000})if(f<=maximumHz(graphRate_)){const int x=juce::roundToInt(xHz(f));g.setColour(juce::Colour(0xff30444c));g.drawVerticalLine(x,float(b.getY()),float(b.getBottom()));text(g,f>=1000?juce::String(f/1000)+"k":juce::String(f),{x-19,b.getBottom()+4,38,18},11.f,juce::Colour(0xffa7bac2),juce::Justification::centred);}
