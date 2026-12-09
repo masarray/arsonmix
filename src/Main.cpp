@@ -1091,6 +1091,11 @@ public:
                   const auto op=args.getProperty("operation","").toString();
 #if defined(_WIN32) && defined(ARMIX_BROWSER_WORKSPACE)
                   if(browserHost_&&!updaterProbeMode_&&!sessionLifecycleShuttingDown_){
+                      if(op=="SHELL_MODAL"){
+                          const auto active=args.getProperty("active",{});
+                          if(active.isBool())browserHost_->setMixerModalActive(bool(active));
+                          return; // presentation only; no Browser session or device command
+                      }
                       if(op=="RIBBON_METRICS"){
                           browserHost_->setRibbonMetrics(
                               double(args.getProperty("navigationBottom",0)),

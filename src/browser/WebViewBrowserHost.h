@@ -29,6 +29,11 @@ public:
         removeChildComponent(&mixer_);
     }
     std::function<void()> onStateChanged,onAudioRequested,onAudioCancelled;
+    void setMixerModalActive(bool active){
+        if(mixerModalActive_==active)return;
+        mixerModalActive_=active;
+        syncDockVisibility();
+    }
     double dockBodyWidth()const noexcept{return dockWidth_/ribbonZoom_;}
     double dockBodyLeft()const noexcept{return dockLeft_/ribbonZoom_;}
     static bool runtimeAvailable(){return completeRuntime(executableDirectory().getChildFile("BrowserRuntime"));}
@@ -121,7 +126,8 @@ public:
         // mixer + Browser and retry when the owning peer becomes available.
         mixer_.setBounds(pane?area:juce::Rectangle<int>{m.x,m.y,m.w,m.h});
         workspace_.place(area,g,pane);
-        dockPane_.setVisible(pane!=nullptr);
+        dockAttached_=pane!=nullptr;
+        syncDockVisibility();
         const int width=pane?m.w:0,left=pane?m.x:0;
         if(width!=dockWidth_||left!=dockLeft_){
             dockWidth_=width;dockLeft_=left;
@@ -131,6 +137,15 @@ public:
     void parentHierarchyChanged()override{resized();}
     void moved()override{resized();}
 private:
+    void syncDockVisibility(){
+        // HWND z-order is above all WebView pixels, including DOM dialogs.
+        // Yield only this dock's presentation; keep the workspace, layout,
+        // URL, CEF process and mixer audio route untouched.
+        const bool show=dockAttached_&&!mixerModalActive_;
+        if(dockPane_.isVisible()==show)return;
+        dockPane_.setVisible(show);
+        workspace_.syncDockPresentation();
+    }
     class DockPane final : public juce::Component {
         void paint(juce::Graphics& g)override{g.fillAll(juce::Colour(0xff151c21));}
     };
@@ -215,6 +230,7 @@ private:
     juce::Component& mixer_;
     DockPane dockPane_;
     armix::native_mixer::NativeBrowserWorkspace workspace_;
+    bool dockAttached_=false,mixerModalActive_=false;
     int ribbonBottom_=76,dockWidth_=0,dockLeft_=0;
     double ribbonZoom_=1.;
 };

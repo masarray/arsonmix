@@ -808,6 +808,7 @@ public:
         return "Close Browser (stop audio)";
     }
     bool visible()const noexcept{return model.visible;}
+    void syncDockPresentation(){if(!floating_)panel_.syncPresentation();}
     armix::browser::WorkspaceGeometry geometry(juce::Rectangle<int> body)const noexcept{return model.geometry(body.getWidth(),body.getHeight());}
     void place(juce::Rectangle<int> body,const armix::browser::WorkspaceGeometry& g,juce::Component* dockPane=nullptr){
         body_=body;

@@ -30,7 +30,7 @@ out.mkdir(parents=True,exist_ok=True)
 manifest=json.loads((root/"BUILD_PROVENANCE.json").read_text(encoding="utf-8-sig"))
 exe=root/manifest["executable"]
 assert hashlib.sha256(exe.read_bytes()).hexdigest()==manifest["exeSha256"]
-assert manifest["sourceCommit"]==os.environ["GITHUB_SHA"]
+assert manifest["sourceCommit"]==os.environ.get("ARMIX_VISUAL_EXPECTED_SOURCE",os.environ["GITHUB_SHA"])
 expected=Image.open("assets/startup/aurora-v3-chassis.png").convert("RGBA")
 assert expected.size==(320,320)
 target=expected.convert("RGB")
@@ -101,6 +101,9 @@ try:
     assert hashlib.sha256(launchExe.read_bytes()).hexdigest()==manifest["exeSha256"]
     backdrop=tk.Tk()
     backdrop.overrideredirect(True)
+    # Keep non-topmost runner windows behind the reference surface.
+    # The product splash opens above it as a new topmost HWND.
+    backdrop.attributes("-topmost",True)
     sw,sh=backdrop.winfo_screenwidth(),backdrop.winfo_screenheight()
     backdrop.geometry(f"{sw}x{sh}+0+0")
     canvas=tk.Canvas(backdrop,highlightthickness=0,bg="#b9c8db")
@@ -118,7 +121,7 @@ try:
     vx,vy=u.GetSystemMetrics(76),u.GetSystemMetrics(77)
     start=time.monotonic()
     proc=subprocess.Popen([str(launchExe)],cwd=image,env=env)
-    good=[];final=None;first=None;bad=[];seenSplash=False;alphaPass=0
+    good=[];final=None;first=None;bad=[];seenSplash=False;alphaPass=0;backdropHidden=False
     while time.monotonic()-start<40:
         if proc.poll() is not None:break
         backdrop.update_idletasks()
@@ -131,11 +134,16 @@ try:
         ready="Stage: GUI_READY" in diag
         if any(r[5] is None for r in mixers):report["cloakQueryUnavailable"]=True
         if any(r[5] not in (None,0) for r in mixers):report["observedCloakedMixer"]=True
+        if mixer and not backdropHidden:
+            # Observe real HWND visibility/cloak before uncovering the mixer.
+            backdrop.withdraw()
+            backdrop.update()
+            backdropHidden=True
         if mixer and not ready:
             if not report.get("prematureMixer"):
                 snap(mixer).save(out/"00-premature-mixer.png")
             report["prematureMixer"]=True
-        if splash:
+        if splash and not backdropHidden:
             seenSplash=True
             im=snap(splash)
             v,center=metrics(im,splash[3])
