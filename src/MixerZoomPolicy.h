@@ -20,14 +20,18 @@ inline constexpr Command command(unsigned vk, unsigned mods) noexcept {
         default: return Command::none;
     }
 }
-// JUCE window dimensions already account for Windows display scaling. Round
-// down to a familiar zoom step so fixed chrome does not eat fader travel.
-inline constexpr int autoPercent(int viewportHeight) noexcept {
-    if (viewportHeight <= 0) return 100;
-    if (viewportHeight >= 880) return 100;
-    if (viewportHeight >= 792) return 90;
-    if (viewportHeight >= 704) return 80;
-    return 70; // keep captions legible; smaller zooms remain operator-selectable
+// These are authored logical units, not physical pixels. Fit the mixer at
+// a height that leaves space for the identity footer and fader travel, not
+// merely the minimum height at which the controls are technically present.
+inline constexpr int webViewDesignHeight = 980;
+inline constexpr int svgBodyDesignHeight = 890;
+inline constexpr int autoPercent(int viewportHeight, int designHeight=webViewDesignHeight) noexcept {
+    if (viewportHeight <= 0 || designHeight <= 0 || viewportHeight >= designHeight) return 100;
+    return std::max(50, (viewportHeight * 100 / designHeight / 5) * 5);
+}
+inline constexpr int effectivePercent(int preferred, int height, int designHeight=webViewDesignHeight) noexcept {
+    const auto fit=autoPercent(height,designHeight);
+    return fit<100?std::min(preferred,fit):preferred;
 }
 inline int parse(std::string_view text, int fallback=100) noexcept {
     if (text.empty() || text.size() > 3) return fallback;
@@ -39,10 +43,15 @@ inline int parse(std::string_view text, int fallback=100) noexcept {
 }
 inline constexpr int next(int pct, Command c) noexcept {
     if(c==Command::reset) return 100;
-    auto it=std::find(levels.begin(),levels.end(),pct);
-    if(it==levels.end()) it=std::find(levels.begin(),levels.end(),100);
-    if(c==Command::in && it+1!=levels.end()) ++it;
-    if(c==Command::out && it!=levels.begin()) --it;
-    return *it;
+    if (pct < levels.front() || pct > levels.back()) pct=100;
+    if(c==Command::in) {
+        const auto it=std::upper_bound(levels.begin(),levels.end(),pct);
+        return it==levels.end()?levels.back():*it;
+    }
+    if(c==Command::out) {
+        const auto it=std::lower_bound(levels.begin(),levels.end(),pct);
+        return it==levels.begin()?levels.front():*(it-1);
+    }
+    return pct;
 }
 }
