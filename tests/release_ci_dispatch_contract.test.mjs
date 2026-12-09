@@ -531,6 +531,17 @@ test('Browser RC exposes a single Setup built without CTest, promotion reuses th
   assert.match(portable,/field_preview:\n[^\n]+\n\s+type: boolean\n\s+required: false\n\s+default: true/);
 });
 
+test('CMake WebView release profiles match the CI testing mode without relaxing source identity',()=>{
+  const cmake=readFileSync(new URL('../CMakeLists.txt',import.meta.url),'utf8');
+  const start=cmake.indexOf('set(browser_public_ref ');
+  assert.ok(start > 0);
+  const guard=cmake.slice(start, cmake.indexOf('foreach(feature',start));
+  assert.match(guard,/\(ARMIX_RELEASE_TAG STREQUAL "v0\.5\.0-beta\.2" AND NOT BUILD_TESTING\) OR/);
+  assert.equal(guard.match(/NOT BUILD_TESTING/g)?.length,1);
+  for(const env of ['GITHUB_WORKFLOW_REF','GITHUB_SHA','GITHUB_REF','GITHUB_REPOSITORY','FIELD_PREVIEW'])
+    assert.ok(guard.includes(env),env);
+});
+
 test('Beta.4 qualifies and promotes one Setup without duplicate distribution archives',()=>{
   const wf=readFileSync(new URL('../.github/workflows/alpha-preview-publish.yml',import.meta.url),'utf8');
   assert.equal(parseReleaseCommand('/arsonmix-release v0.5.0-beta.4 '+SHA+' 123456')?.promoteRun,'123456');
