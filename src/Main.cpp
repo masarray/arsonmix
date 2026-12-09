@@ -5919,11 +5919,13 @@ private:
     // only additional scan, and is refused while any output is armed.
     juce::var lastDeviceInventoryTypes_; // presentation only, not an Apply lease
     bool smartStarterInputsAllowed() const {
-        // Absence of a saved profile is not permission to rewrite a Show.
-        // Recheck at Apply and publication; no source-name heuristics.
+        // A failed first open may not have a graph yet. Offer the draft
+        // for that case too, but publication requires a pristine installed graph.
         return startupAudioSetupMissingProfile_&&!mixerSessionRecoveryPending_&&
+            !engine_.hasRetainedNativeSession()&&
             !armix::session::NativeMixerSessionStore(settingsDirectory()).exists()&&
-            engine_.hasPristineStartupMixer();
+            (engine_.hasPristineStartupMixer()||
+             (!engine_.hasBoundMixerRoute()&&!logicalMixer_.loaded()));
     }
     void emitDeviceInventory(bool explicitRescan)
     {
@@ -7272,6 +7274,7 @@ private:
             if(startupDeviceQuarantined_)startupDeviceRecoveryClearing_=true;
             directRestore_.cancel();
             diagnostics_.record("CUSTOM_AUDIO_REMAP_ACCEPTED",typeName);
+            startupAudioSetupMissingProfile_=false;
             requestAutomaticMain();
             send(true,engine_.isMonitorEnabled()?"ACCEPTED_LIVE":"ACCEPTED_MUTED",{});
             emitApprovedNativeSnapshot();
@@ -7290,6 +7293,7 @@ private:
            engine_.verifiedUnchangedLiveAsioBinding() &&
            Apply::verifyUnchangedLiveSelection(engine_.devices(),prepared)) {
             diagnostics_.record("CUSTOM_AUDIO_UNCHANGED_LIVE",typeName);
+            if(startupAudioSetupMissingProfile_){startupAudioSetupMissingProfile_=false;deviceSettingsDirty_=true;}
             send(true,engine_.isMonitorEnabled()?"ACCEPTED_LIVE":"ACCEPTED_MUTED",{});
             return;
         }
@@ -7362,7 +7366,7 @@ private:
                     typeName+" | "+juce::String(static_cast<int>(monotonicMilliseconds()-start))+" ms");
                 // Optional onboarding is explicit consent, never a restore
                 // or recovery side effect. Publish both mono sources together.
-                if(starterRequested&&smartStarterInputsAllowed()){
+                if(starterRequested&&smartStarterInputsAllowed()&&engine_.hasPristineStartupMixer()){
                     const int seeded=engine_.seedStartupMonoInputs();
                     diagnostics_.record("SMART_STARTER_INPUTS",juce::String(seeded)+" verified mono inputs");
                     if(seeded==0)emitNotice("Audio device applied. No starter inputs assigned; review Hardware Pins or Inputs.",false);
@@ -7483,6 +7487,7 @@ private:
                             if(journaled)finishExplicitDeviceTransaction(restored,priorDeviceQuarantine);
                             if(restored){
                                 startupError_.clear();
+                                startupAudioSetupMissingProfile_=false;
                                 deviceSettingsDirty_=true;
                                 if(startupDeviceQuarantined_)startupDeviceRecoveryClearing_=true;
                                 asioRecoveryEpoch_=engine_.dryRoutingLabEpoch();
@@ -10213,7 +10218,8 @@ private:
     juce::String saveMixerSession(bool resumeMain, const juce::File& exportFile={},
                                     bool shutdownCheckpoint=false) {
         const bool automatic=exportFile==juce::File{};
-        if(automatic&&smartStarterInputsAllowed())return {}; // unconfirmed, untouched bootstrap
+        if(automatic&&startupAudioSetupMissingProfile_&&engine_.hasPristineStartupMixer())
+            return {}; // unconfirmed, untouched bootstrap
         if(automatic && vendorSafeRecoveryActive())return "Safe recovery: saved mixer checkpoint preserved";
         if(automatic && engine_.hasRuntimeFxFault())return "Faulted VST3: saved mixer checkpoint preserved";
         // The committed logical FX save is newer than the restored live
@@ -19201,7 +19207,8 @@ private:
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
         manualSavePreparing=pendingRuntimeSave_.has_value();
 #endif
-        const bool checkpointReady=!smartStarterInputsAllowed()&&!liveNewSessionPreparing_&&!manualSavePreparing&&audioEngineStarted_&&mixerSessionStartupInspected_&&
+        const bool checkpointReady=!liveNewSessionPreparing_&&!manualSavePreparing&&audioEngineStarted_&&mixerSessionStartupInspected_&&
+            !(startupAudioSetupMissingProfile_&&engine_.hasPristineStartupMixer())&&
             !mixerSessionRecoveryPending_&&!startupFxGuard_&&!vendorSafeRecoveryActive()&&
             !retainedOfflineFxActive_&&!pendingRetainedFxCapture_&&
             !directCallbackStalled_&&engine_.directRouteAuthorized()&&engine_.hasBoundMixerRoute()&&

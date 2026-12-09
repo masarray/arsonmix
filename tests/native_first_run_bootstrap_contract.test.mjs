@@ -30,7 +30,7 @@ test('starter routing is explicit, pristine-only and publishes both mono pins in
   assert.match(gate,/startupAudioSetupMissingProfile_/);
   assert.match(gate,/!armix::session::NativeMixerSessionStore\(settingsDirectory\(\)\)\.exists\(\)/);
   assert.match(gate,/engine_\.hasPristineStartupMixer\(\)/);
-  assert.match(main,/if\(starterRequested&&smartStarterInputsAllowed\(\)\)/);
+  assert.match(main,/if\(starterRequested&&smartStarterInputsAllowed\(\)&&engine_\.hasPristineStartupMixer\(\)\)/);
   assert.match(engine,/int seedStartupMonoInputs\(\)[\s\S]*?!allOutputsDisarmed\(\)/);
   const seed=lab.split('int seedStartupMonoInputs()')[1].split('NativeBusResult patchNativeInputSource')[0];
   assert.match(seed,/enabledPorts_\[i\]/);

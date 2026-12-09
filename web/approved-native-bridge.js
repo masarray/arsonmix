@@ -4875,7 +4875,9 @@
         !el.hidden&&el.getClientRects().length>0&&getComputedStyle(el).visibility!=="hidden");
     if(deviceVM.startupAudioSetupDecision(live,{presented:startupAudioSetupPresented,
        busy:deviceBusy(),blocked})){
-      if(live.startupAudioSetupRequired===true)openNativeAudioIO(null,true);
+      if(live.startupAudioSetupRequired===true)
+        openNativeAudioIO(null,live.startupAudioSetupReason!=="DEVICE_UNAVAILABLE",
+          live.startupAudioSetupReason==="DEVICE_UNAVAILABLE");
       else openNativeAudioIO(null,false,true);
     }
   }

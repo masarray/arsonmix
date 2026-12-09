@@ -431,7 +431,8 @@
     // Suggest one unambiguous installed vendor driver on first use only.
     // Never switch an existing profile or pick among competing interfaces.
     const suggest=inventory.firstSetup===true&&duplex.length===1;
-    const type=suggest?asio:current||types.find(t=>t.outputs?.length)||types[0];
+    const type=suggest?asio:current?.outputs?.length?current:
+      types.find(t=>t.outputs?.length)||current||types[0];
     const backend=type?.name||"";
     const validCapture=type?.inputs?.includes(active.captureDevice);
     const capture=suggest?duplex[0]:
