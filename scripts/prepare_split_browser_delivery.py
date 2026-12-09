@@ -30,7 +30,9 @@ def add_file(archive, path, name):
             out.write(chunk)
 
 
-def prepare(source, sha, output):
+def prepare(source, sha, output, *, tag=None):
+    if tag not in (None, "v0.5.0-beta.3"):
+        raise ValueError("Invalid Browser release packaging tag")
     source, output = Path(source).resolve(), Path(output).resolve()
     if (source == output or source in output.parents or output.exists() or
             not SHA.fullmatch(sha)):
@@ -60,8 +62,9 @@ def prepare(source, sha, output):
     with tempfile.TemporaryDirectory(prefix=".browser-split-", dir=output.parent) as stage:
         dest = Path(stage) / "candidate"
         dest.mkdir()
-        core = dest / "ArSonMix-Windows-x64-Core-Candidate.zip"
-        browser = dest / "ArSonMix-Windows-x64-BrowserRuntime-Candidate.zip"
+        core = dest / (f"ArSonMix-{tag}-Windows-x64-Portable.zip" if tag else "ArSonMix-Windows-x64-Core-Candidate.zip")
+        browser = dest / (f"ArSonMix-{tag}-Windows-x64-BrowserRuntime.zip" if tag else
+                          "ArSonMix-Windows-x64-BrowserRuntime-Candidate.zip")
         with zipfile.ZipFile(browser, "w", allowZip64=True) as archive:
             for name, path in sorted(files.items()):
                 if name.startswith("BrowserRuntime/"):
@@ -113,8 +116,9 @@ if __name__ == "__main__":
     parser.add_argument("--image", type=Path, required=True)
     parser.add_argument("--sha", required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--tag")
     args = parser.parse_args()
     try:
-        print(write_json(prepare(args.image, args.sha, args.output)).decode(), end="")
+        print(write_json(prepare(args.image, args.sha, args.output, tag=args.tag)).decode(), end="")
     except (OSError, ValueError, zipfile.BadZipFile) as exc:
         raise SystemExit(str(exc)) from exc

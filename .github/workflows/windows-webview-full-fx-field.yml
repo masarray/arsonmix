@@ -180,6 +180,26 @@ jobs:
             if (!$child.HasExited) { $child.Kill() }
             $child.Dispose()
           }
+      - name: Capture real normal-launch Windows artwork and handoff
+        id: startup_visual
+        if: ${{ env.CORE_OVERLAY == 'true' }}
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          python -c "import PIL" 2>$null
+          if ($LASTEXITCODE -ne 0) { python -m pip install Pillow==11.3.0; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }
+          python scripts/verify_startup_visual_field.py dist startup-visual-evidence
+          exit $LASTEXITCODE
+      - name: Upload normal-launch visual evidence
+        if: ${{ always() && env.CORE_OVERLAY == 'true' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: Aurora-Windows-Visual-Evidence-${{ github.sha }}
+          path: startup-visual-evidence/
+          if-no-files-found: warn
+          retention-days: 14
+          compression-level: 1
       - name: Seal owner-only core overlay (existing BrowserRuntime required)
         if: ${{ env.CORE_OVERLAY == 'true' }}
         shell: pwsh
@@ -193,9 +213,12 @@ jobs:
               (Test-Path -LiteralPath dist/BrowserRuntime) -or
               $manifest.nativeFxInventory.nativeFx.Count -ne 25) { throw 'CORE_OVERLAY_SEAL_MISMATCH' }
           if ((Get-FileHash -LiteralPath "dist/$($manifest.executable)" -Algorithm SHA256).Hash.ToLowerInvariant() -cne $manifest.exeSha256) { throw 'CORE_OVERLAY_EXE_MISMATCH' }
+          $visualPath='startup-visual-evidence/startup-visual.json'
+          $visual=if (Test-Path -LiteralPath $visualPath) { (Get-Content -LiteralPath $visualPath -Raw | ConvertFrom-Json).status } else { 'INCONCLUSIVE_NO_CAPTURE_RECEIPT' }
+          $manifest | Add-Member -NotePropertyName startupVisualSmoke -NotePropertyValue $visual -Force
           $manifest.browserRuntimeDelivery='OWNER_EXISTING_RUNTIME_REQUIRED'
           $manifest | Add-Member -NotePropertyName ownerCoreOverlay -NotePropertyValue ([ordered]@{
-            baseMain='27cd1e9e26b6f68501e9f21bd9213ba67e2d6278'
+            baseMain='77a751eb53b77718ea69a94c1126f4cd1e1797a8'
             existingFieldSource='6d77390375a2ce0dc1936a3b8feab3243ec0767e'
             runtimeIncluded=$false
             browserRuntimeLaunchVerified=$false
@@ -206,8 +229,9 @@ jobs:
             'OWNER LOCAL CORE OVERLAY — NOT a standalone portable or public release.',
             'Close ArSonMix. Extract into the existing portable folder, overwrite core files only.',
             'Keep the existing BrowserRuntime directory. Do not delete or replace it with this overlay.',
-            'Browser runtime launch compatibility and visible splash motion require physical testing.',
-            "Main product source: 27cd1e9e26b6f68501e9f21bd9213ba67e2d6278",
+            "Normal launch visual evidence: $visual"
+            'Browser runtime launch compatibility and physical motion smoothness require owner testing.',
+            "Main product source: 77a751eb53b77718ea69a94c1126f4cd1e1797a8",
             "Exact qualification source: $env:GITHUB_SHA"
           ) | Set-Content -LiteralPath dist/CORE-OVERLAY-README.txt -Encoding utf8
           Write-Host "OWNER_CORE_OVERLAY_PASS source=$env:GITHUB_SHA exe=$($manifest.exeSha256) runtime=not_included"
