@@ -2221,6 +2221,12 @@ private:
     juce::File playerPendingQueueFile_; // commit queue ONLY after real PCM ACK
     int playerFadeMilliseconds_=180; // compact optional transition setting
     int playerOutputPendingIndex_=-1; // only after explicit Choose output gesture
+    struct PendingPlayerFirstSound {
+        juce::File file;
+        std::uint64_t deviceEpoch,expiresAt;
+    };
+    std::optional<PendingPlayerFirstSound> playerFirstSound_;
+
     bool playerAutoNext_=false;
     int playerRepeat_=0; // explicit session preference, never restored into playback
     armix::player::PlayerSessionActivity playerActivity_;
@@ -13449,7 +13455,25 @@ private:
         }
         playSelectedMusic();
     }
-    void playSelectedMusic() {
+    void servicePlayerFirstSound() {
+        if(!playerFirstSound_)return;
+        const auto& pending=*playerFirstSound_;
+        if(sessionLifecycleShuttingDown_||updaterProbeMode_||operatorOutputMuted_||
+           pending.deviceEpoch!=engine_.dryRoutingLabEpoch()||
+           pending.expiresAt<=monotonicMilliseconds()||playerSelected_<0||
+           playerSelected_>=static_cast<int>(playerLibrary_.size())||
+           playerLibrary_[static_cast<std::size_t>(playerSelected_)]!=pending.file){
+            playerFirstSound_.reset();
+            return;
+        }
+        if(!engine_.smartMediaRouteReadbackReady())return;
+        // Consume once. An explicit newer Play/Pause/Stop wins, and a new
+        // soundcard or song never inherits this pending Play.
+        playerFirstSound_.reset();
+        playSelectedMusic(false);
+    }
+    void playSelectedMusic(bool deferFirstSound=true) {
+        playerFirstSound_.reset();
         if(playerPendingIndex_<0){
             playerAutomaticPending_=false;
             playerPendingQueueFile_= juce::File{};
@@ -13497,6 +13521,12 @@ private:
                 playerLibrary_[static_cast<std::size_t>(playerSelected_)],
                 controls.cueIn,controls.cueOut);
             playerError_=error;
+            if(deferFirstSound&&!hasCurrent&&!operatorOutputMuted_&&
+               error=="MEDIA_ROUTE_NOT_READY"&&engine_.directRouteAuthorized()){
+                playerFirstSound_.emplace(PendingPlayerFirstSound{
+                    playerLibrary_[static_cast<std::size_t>(playerSelected_)],
+                    engine_.dryRoutingLabEpoch(),monotonicMilliseconds()+3000});
+            }
             if(error.isEmpty()) {
                 playerLoopCurrent_=false;
                 playerPendingIndex_=-1;
@@ -14199,7 +14229,8 @@ private:
             if(playerSelected_<0 ||
                playerSelected_>=static_cast<int>(playerLibrary_.size()) ||
                !(playerError_.containsIgnoreCase("Choose a verified MAIN output") ||
-                 playerError_.containsIgnoreCase("native mixer is preparing")))
+                 playerError_.containsIgnoreCase("native mixer is preparing") ||
+                 playerError_=="MEDIA_ROUTE_NOT_READY"))
                 return emitPlayerState();
             // Reuse EXACTLY the existing native AUDIO SETUP dispatcher, with
             // all of its independent-stream/restore/feedback protections.
@@ -14423,6 +14454,7 @@ private:
             emitPlayerState();return;
         }
         if(action=="playerPause") {
+            playerFirstSound_.reset();
             playerAutomaticPending_=false;
             playerAutoAdvanceGate_.rearm();
             playerPendingQueueFile_= juce::File{};
@@ -14430,6 +14462,7 @@ private:
             engine_.playerPause();emitPlayerState();return;
         }
         if(action=="playerStop") {
+            playerFirstSound_.reset();
             playerAutomaticPending_=false;
             playerAutoAdvanceGate_.rearm();
             playerLoopCurrent_=false;
@@ -20489,6 +20522,7 @@ private:
         }
         serviceDeferredRetirementControl(); // existing 12 Hz CONTROL tick, no audio-thread dispatch
         serviceBrowserMediaIntent();
+        servicePlayerFirstSound();
         serviceSecondaryInventory();
         (void)persistSecondaryPreference();
         servicePhysicalLoopback();
@@ -21227,8 +21261,7 @@ private:
             !startupFxGuard_&&!logicalVendorEditor_&&!vendorSafeRecoveryActive()&&
             !automaticDriverLifecycleBlocked()&&!mixerFileDialogOpen_&&!namedIoFileChooser_&&!fxRackFileChooser_&&
             engine_.diagnosticRoute()==armix::diagnostics::Route::normal&&
-            (startupAudioSetupMissingProfile_||
-             (startupAudioSetupFailed_&&startupError_.isNotEmpty()&&!engine_.directRouteAuthorized()));
+            startupAudioSetupFailed_&&startupError_.isNotEmpty()&&!engine_.directRouteAuthorized();
         state.getDynamicObject()->setProperty("startupAudioSetupRequired",setupNeeded);
         // Reuse Audio I/O for a real no-progress fault even if the previous
         // MAIN arm flag is still true. Inventory and Apply already have
@@ -21242,7 +21275,7 @@ private:
            !engine_.hasRetainedUnboundMixer())audioRecoveryPreviouslyBound_=true;
         const bool recoveryEligible=!setupNeeded&&!updaterProbeMode_&&audioEngineStarted_&&
             ((mixerSessionStartupInspected_&&(audioRecoveryPreviouslyBound_||
-               mixerSessionRecoveryPending_||engine_.directRouteAuthorized()))||
+               startupAudioSetupMissingProfile_||mixerSessionRecoveryPending_||engine_.directRouteAuthorized()))||
              (pendingStartupWasapi_&&wasapiRecovery_.attempts()>=2))&&
             !pendingStartupAsioSettings_&&!deviceApply_.busy()&&!mixerSessionWorker_.busy()&&
             !nativeShowBusy_&&!studioBackupBusy_&&!catalog_.busy()&&!startupFxGuard_&&

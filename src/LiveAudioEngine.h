@@ -2490,11 +2490,33 @@ public:
     armix::browser::BrowserEngineIngress& browserInput() noexcept {return browserIngress_;}
     // Shared media first-sound admission: same verified MAIN, no device reopen.
     // Actual automatic MAIN activation stays in the existing host coordinator.
+    bool smartMediaRouteReadbackReady() {
+        const auto ep=dryRoutingLab_.epoch(),rev=dryRoutingLab_.renderedNativeRevision();
+        return rev&&dormantAdditionReady(ep,rev)&&verifiedMainPlaybackObserved()&&
+            !masterMute_.load(std::memory_order_acquire)&&liveOutputArmFault(false).isEmpty();
+    }
     LiveDryRoutingLab::NativeBusResult prepareSmartMediaRoute(std::uint64_t deck) {
         LiveDryRoutingLab::NativeBusResult rejected;rejected.error="MEDIA_ROUTE_NOT_READY";
+        if(deck<1||deck>3||driverReadbackBlocked_||!attached_||!directFence_.permitted()||
+           independent_.active()||masterMute_.load(std::memory_order_acquire)||
+           routeReconfiguring_.load(std::memory_order_acquire)||handoff_.busy()||
+           fxMovePhase_.load(std::memory_order_acquire)!=0||
+           diagnosticRoute_.load(std::memory_order_acquire)!=armix::diagnostics::Route::normal)
+            return rejected;
+        // Browser can be the first source too. Admit the existing silent
+        // graph here, before the native revision gate, not in Player alone.
+        // This does not select a device, patch a mic, or arm any output.
+        if(!dryRoutingLab_.channelIdPhysicalPcmActive()){
+            const auto* device=deviceManager_.getCurrentAudioDevice();
+            if(!device||!device->isOpen()||!allOutputsDisarmed()||!dryRoutingLab_.ready()||
+               device->getActiveOutputChannels().countNumberOfSetBits()<2)
+                return rejected;
+            (void)dryRoutingLab_.admitChannelIdFromAcceptedM4(graphOwned_->count,
+                juce::jmax(32,device->getCurrentBufferSizeSamples()),true,currentOriginalCh1Lease(),
+                /*admitSilentUnpatched=*/true);
+        }
         const auto ep=dryRoutingLab_.epoch(),rev=dryRoutingLab_.renderedNativeRevision();
-        if(!rev||driverReadbackBlocked_||masterMute_.load(std::memory_order_acquire)||
-           !dormantAdditionReady(ep,rev)||!verifiedMainPlaybackObserved()||
+        if(!rev||!dormantAdditionReady(ep,rev)||!verifiedMainPlaybackObserved()||
            liveOutputArmFault(false).isNotEmpty())return rejected;
         const auto disarmed=allOutputsDisarmed();
         const auto ticket=secondaryOutput_.captureProducerTicket();
@@ -2582,24 +2604,6 @@ public:
            handoff_.busy() || fxMovePhase_.load(std::memory_order_acquire)!=0 ||
            masterMute_.load(std::memory_order_acquire))
             return "Choose a verified MAIN output; the music and mixer are preserved";
-        // A clean approved mixer has deliberately unpatched microphone INs.
-        // That is not a reason to require the singer to PATCH a microphone
-        // before music can play. Safely admit the existing silent M4 graph to
-        // ChannelId on the exact verified device; this does NOT arm outputs.
-        if(!dryRoutingLab_.channelIdPhysicalPcmActive() &&
-           allOutputsDisarmed() && dryRoutingLab_.ready()) {
-            (void)dryRoutingLab_.admitChannelIdFromAcceptedM4(
-                graphOwned_->count,
-                juce::jmax(32,deviceManager_.getCurrentAudioDevice()
-                    ?deviceManager_.getCurrentAudioDevice()->getCurrentBufferSizeSamples():512),
-                true,currentOriginalCh1Lease());
-        }
-        if(!dryRoutingLab_.channelIdPhysicalPcmActive())
-            return "The native mixer is preparing; check the verified audio output";
-        auto* device=deviceManager_.getCurrentAudioDevice();
-        if(!device || !device->isOpen() ||
-           liveOutputArmFault(false).isNotEmpty())
-            return "Choose a verified MAIN output";
         // Reuse the existing accepted assignment, or allocate a free stereo
         // input on the verified graph. No user PATCH prerequisite.
         const auto result=prepareSmartMediaRoute(1);
