@@ -433,11 +433,29 @@ jobs:
         timeout-minutes: 8
         shell: pwsh
         run: |
-          Write-Host 'Extracting the verified CEF SDK'
-          tar.exe -xf (Join-Path $env:RUNNER_TEMP 'cef-sdk.tar.xz') -C $env:RUNNER_TEMP
-          if($LASTEXITCODE -ne 0){throw 'Pinned CEF extraction failed'}
-          if (!(Test-Path -LiteralPath (Join-Path $env:RUNNER_TEMP "$env:CEF_SDK_NAME/include/cef_app.h") -PathType Leaf)) {
-            throw 'Pinned CEF SDK extraction is incomplete'
+          # Use the pinned Python already on this runner, not a tar.exe from PATH.
+          $archive=Join-Path $env:RUNNER_TEMP 'cef-sdk.tar.xz'
+          @'
+          from pathlib import Path
+          import sys
+          import tarfile
+          from time import monotonic
+
+          archive, destination = map(Path, sys.argv[1:])
+          started = monotonic()
+          with tarfile.open(archive, mode="r|xz") as sdk:
+              for count, member in enumerate(sdk, 1):
+                  sdk.extract(member, destination, filter="data")
+                  if count % 100 == 0:
+                      print(f"Extracted {count} CEF SDK entries ({monotonic() - started:.1f}s)", flush=True)
+          print(f"CEF SDK extraction complete ({monotonic() - started:.1f}s)", flush=True)
+          '@ | python - $archive $env:RUNNER_TEMP
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned CEF extraction failed' }
+          $cef=Join-Path $env:RUNNER_TEMP $env:CEF_SDK_NAME
+          foreach ($required in @('include/cef_app.h','Release/libcef.dll','Release/bootstrap.exe','Resources/icudtl.dat')) {
+            if (!(Test-Path -LiteralPath (Join-Path $cef $required) -PathType Leaf)) {
+              throw "Pinned CEF SDK extraction is incomplete: $required"
+            }
           }
       - name: Configure and compile the pinned Browser worker
         timeout-minutes: 24
