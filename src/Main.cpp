@@ -1041,10 +1041,11 @@ public:
               })
               .withEventListener ("arMixStartupFramePresented", [this] (juce::var)
               {
-                  if (!startupPresentationRequested_ || startupPresentationAcknowledged_
+                  if (!startupPresentationRequested_ || startupPresentationReleased_
                       || !browser_.loaded || updaterProbeMode_ || sessionLifecycleShuttingDown_)
                       return;
-                  startupPresentationAcknowledged_ = true;
+                  startupPresentationReleased_ = true;
+                  diagnostics_.record("STARTUP_FRAME_RECEIPT", "Authenticated mixer frame callback");
                   if (onStartupStage_) onStartupStage_ (2);
               })
               .withEventListener ("arMixAudioSetupPresented", [this] (juce::var) {
@@ -1705,7 +1706,8 @@ private:
     armix::storage::BuiltInFxUserPresetStore builtinFxUserPresets_{settingsDirectory()};
     std::function<void(int)> onStartupStage_;
     bool startupPresentationRequested_ = false;
-    bool startupPresentationAcknowledged_ = false;
+    bool startupPresentationReleased_ = false;
+    juce::uint32 startupPresentationRequestTick_ = 0;
     std::function<juce::var(const juce::var&)> onUpdateCenter_;
     // UI preference is machine-user scoped, not a .smix field or browser
     // profile setting. It survives switching to the safe WebView2 profile.
@@ -18986,15 +18988,40 @@ private:
                 writeStartupDiagnostic("WEBVIEW_GUI_READY_TIMEOUT");
             return;
         }
+        // The authenticated embedded UI can be presented with no audio device
+        // and while session preparation is pending. Do not make a hidden
+        // compositor's animation scheduling a prerequisite for user access.
+        // A double-rAF is preferred; after a bounded grace, release the
+        // authenticated GUI without claiming that a frame was painted.
+        if (!updaterProbeMode_ && browser_.loaded && !startupPresentationReleased_)
+        {
+            if (!startupPresentationRequested_)
+            {
+                startupPresentationRequestTick_ = juce::Time::getMillisecondCounter();
+                startupPresentationRequested_ = true;
+                browser_.evaluateJavascript (R"ARMIX_STARTUP_JS(
+                    requestAnimationFrame(() => requestAnimationFrame(() =>
+                        window.__JUCE__.backend.emitEvent("arMixStartupFramePresented", {})))
+                )ARMIX_STARTUP_JS");
+            }
+            else if (juce::Time::getMillisecondCounter() - startupPresentationRequestTick_ >= 1000u)
+            {
+                startupPresentationReleased_ = true;
+                diagnostics_.record("STARTUP_GUI_REVEAL_WITHOUT_FRAME_RECEIPT",
+                    "Native bridge authenticated; compositor paint receipt not observed");
+                if (onStartupStage_) onStartupStage_ (2);
+            }
+        }
         // Health probes verify WebView/native readiness without opening any
         // audio device, restoring plugins or writing a replacement .smix.
         if (updaterProbeMode_ && audioEngineStarted_)
             return;
-        // First visible GUI frame must precede device discovery. Reuse the
+        // Interactive GUI presentation precedes normal device discovery. Reuse the
         // existing timer; never add a worker or poll the audio callback.
         if (!audioEngineStarted_)
         {
-            if (!browser_.loaded || mixerSessionWorker_.busy() || logicalVendorEditor_ ||
+            if (!browser_.loaded || (!updaterProbeMode_ && !mixerWindowPresented_) ||
+                mixerSessionWorker_.busy() || logicalVendorEditor_ ||
                 juce::Time::getMillisecondCounter() - guiReadyTick_ < 150u)
                 return;
             audioEngineStarted_ = true;
@@ -19131,8 +19158,8 @@ private:
                 !armix::session::NativeMixerSessionStore(settingsDirectory()).exists() &&
                 startupError_.isEmpty())
                 inspectFirstRunAudio();
-            // Normal startup handoff is deferred until the first authoritative
-            // session/status snapshot is delivered and the browser paints it.
+            // The visible GUI receives authoritative session/status snapshots
+            // as preparation progresses; no audio admission is inferred from presentation.
         }
         // Factory entries are published only after asynchronous manifest
         // verification. Restore once they are visible, never reject a saved
@@ -19660,34 +19687,6 @@ private:
                 ++guiPerf_.snapshotEmits;
                 guiPerf_.totalSnapshotMs += elapsed;
                 guiPerf_.maxSnapshotMs = std::max(guiPerf_.maxSnapshotMs, elapsed);
-            }
-        }
-        // Normal presentation does not depend on long-running recovery or
-        // vendor qualification. Wait for initial inspection and snapshot,
-        // then request two renderer paint opportunities, with a bounded
-        // recovery timeout that dismisses to an actionable notice.
-        if (!updaterProbeMode_ && !startupPresentationAcknowledged_ && audioEngineStarted_)
-        {
-            if (!startupPresentationRequested_ && mixerSessionStartupInspected_
-                && !startupIsolatedRestorePending_ && consoleSubscribed_)
-            {
-                startupPresentationRequested_ = true;
-                browser_.evaluateJavascript (R"ARMIX_STARTUP_JS(
-                    requestAnimationFrame(() => requestAnimationFrame(() =>
-                        window.__JUCE__.backend.emitEvent("arMixStartupFramePresented", {})))
-                )ARMIX_STARTUP_JS");
-            }
-            if (juce::Time::getMillisecondCounter() - guiReadyTick_ > 25000u)
-            {
-                startupPresentationAcknowledged_ = true;
-                diagnostics_.record ("STARTUP_PRESENTATION_RECOVERY", "Initial frame/session acknowledgement timeout");
-                // A timeout is not a ready frame. Do not uncloak an incomplete
-                // mixer or leave audio running behind an invisible shell.
-                stopTimer();
-                engine_.stop();
-                if (onStartupStage_) onStartupStage_ (3);
-                showWebViewStartupError ("Startup preparation did not finish. Check Audio Setup or session recovery.");
-                return;
             }
         }
         if (timing)
