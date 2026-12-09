@@ -207,7 +207,12 @@ test('Aurora V4 compact photographic chassis, chrome sweep, original fader and c
  assert.match(main,/withEventListener \("arMixStartupFramePresented"/);
  assert.match(main,/startupPresentationRequested_ = true;\s*browser_\.evaluateJavascript/);
  assert.match(main,/requestAnimationFrame\(\(\) => requestAnimationFrame\(\(\) =>\s*window\.__JUCE__\.backend\.emitEvent\("arMixStartupFramePresented"/);
- assert.match(main,/!startupIsolatedRestorePending_ && consoleSubscribed_/);
+ const presentation=main.slice(main.indexOf('// The authenticated embedded UI can be presented'),main.indexOf('// Health probes verify WebView/native readiness'));
+ assert.match(presentation,/!updaterProbeMode_ && browser_\.loaded && !startupPresentationReleased_/);
+ assert.match(presentation,/STARTUP_GUI_REVEAL_WITHOUT_FRAME_RECEIPT/);
+ assert.doesNotMatch(presentation,/engine_\.stop|stopTimer|startupIsolatedRestorePending_|mixerSessionStartupInspected_|consoleSubscribed_/);
+ assert.ok(main.indexOf('// The authenticated embedded UI can be presented')<main.indexOf('if (!audioEngineStarted_)'));
+ assert.match(main,/\(!updaterProbeMode_ && !mixerWindowPresented_\)/);
  assert.match(main,/if \(stage != 2 \|\| isAutoUpdateHealthProbe\(\)\)\s*splash_\.reset\(\);/);
  assert.match(main,/presentMixerOnStartup\(\);\s*if \(splash_ && \(!startupMixerPresented_ \|\| !splash_->beginDissolve\(\)\)\)\s*splash_\.reset\(\);/);
  assert.match(main,/if \(splash_ && splash_->finished\(\)\) splash_\.reset\(\);/);
@@ -231,7 +236,8 @@ test('Aurora native presenter is independent, per-pixel alpha and bounded',()=>{
  assert.match(model,/splashDissolveMs = 240\.0/);
  assert.doesNotMatch(windows,/juce::Component|MessageManager|setAlpha \(|SetLayeredWindowAttributes/);
  assert.match(main,/if \(!setStartupCompositorCloaked \(true\)\)[\s\S]*?onStartupStage_ \(3\)/);
- assert.match(main,/Startup preparation did not finish/);
+ assert.doesNotMatch(main,/Startup preparation did not finish/);
+ assert.match(main,/WEBVIEW2_GUI_READY_TIMEOUT/);
 });
 
 test('splash phase profiling reuses the existing diagnostic without new disk writes',()=>{
