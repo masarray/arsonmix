@@ -22,8 +22,17 @@ int main(){
     occupied.set(2);buf[2].fill(.42f);render();
     assert(buf[2].back()==.42f&&stage.readback(7).status[2]==LiveSpeakerOutputStage::Status::occupied);
     occupied.reset(2);render();assert(std::abs(buf[2].back()-.2f)<.001f);
+    // A hot trim must retain a live delay ring, not allocate a new cold
+    // crossover/PEQ/delay graph. Warm 100 ms of history first.
+    d.outputs[0].delayMs=100.;assert(stage.updateDesign(d));stage.poll(7);
+    for(int i=0;i<50;++i)render();
+    assert(std::abs(buf[2].back()-.2f)<.001f);
+    const auto prepared=stage.readback(7).preparedRevision;
     d.outputs[0].gainDb=-6.;assert(stage.updateDesign(d));
     d.outputs[0].gainDb=-12.;assert(stage.updateDesign(d));stage.poll(7);
+    assert(stage.readback(7).preparedRevision==prepared&&stage.readback(7).pending);
+    render();assert(buf[2].front()>.15f&&stage.readback(7).preparedRevision==prepared);
+    assert(stage.readback(7).appliedRevision==stage.readback(7).revision&&!stage.readback(7).pending);
     for(int i=0;i<40;++i)render();
     assert(std::abs(buf[2].back()-.2f*std::pow(10.f,-12.f/20.f))<.001f);
     d.outputs[0].section=3;assert(stage.updateDesign(d));

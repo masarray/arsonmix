@@ -123,6 +123,8 @@ private:
     struct Destination final {
         int source=0,physical=0;
         float gain=1.f,ceiling=1.f,polarity=1.f;
+        float gainTarget=1.f,gainStep=0.f;
+        int gainRemaining=0;
         bool mute=true,limit=false,voltageMode=false,safetyHpf=false;
         float voltagePeakDigital=1.f,voltageRmsDigital=1.f;
         float attenuation=1.f;
@@ -147,7 +149,7 @@ private:
     };
     std::uint64_t epoch_=0,revision_=0;
     int capacity_=0,physicalCount_=0,ways_=0;
-    bool stereo_=false;
+    bool stereo_=false,digitalOutputOnly_=false;
     std::vector<Section> sections_;
     std::vector<Destination> destinations_;
     std::vector<float> scratch_;
@@ -175,6 +177,17 @@ public:
         out.preLimitRmsDigital=lastRms_[index].load(std::memory_order_acquire);
         out.outputPeakDigital=lastPeak_[index].load(std::memory_order_acquire);
         return true;
+    }
+
+    // AUDIO only: apply a coherent host trim intent without recreating
+    // the crossover, delay ring, PEQ state or limiter history.
+    void setDigitalGain(std::size_t index,float linear) noexcept {
+        if(!digitalOutputOnly_||index>=destinations_.size()||!std::isfinite(linear))return;
+        auto& d=destinations_[index];
+        if(d.voltageMode)return;
+        linear=std::clamp(linear,.001f,1.9952624f);
+        if(linear==d.gainTarget)return;
+        d.gainTarget=linear;d.gainRemaining=128;d.gainStep=(linear-d.gain)/128.f;
     }
 
     // A rejected candidate NEVER changes the prior accepted snapshot.
@@ -306,7 +319,7 @@ public:
             auto next=std::make_unique<PreparedSpeakerSystem>();
             next->epoch_=req.deviceEpoch;next->revision_=req.graphRevision;
             next->capacity_=req.maxFrames;next->physicalCount_=req.activeOutputChannels;
-            next->ways_=req.ways;next->stereo_=req.stereo;
+            next->ways_=req.ways;next->stereo_=req.stereo;next->digitalOutputOnly_=req.digitalOutputOnly;
             next->scratch_.resize(sections*static_cast<std::size_t>(req.maxFrames));
             next->sections_.reserve(sections);
             for(int side=0;side<(req.stereo?2:1);++side)
@@ -339,7 +352,7 @@ public:
                     [&](const auto& x){return x.identity==p.portIdentity;});
                 d.physical=pin->callbackOrdinal;
                 d.source=p.sourceSide*req.ways+p.section;
-                d.gain=static_cast<float>(std::pow(10.,p.gainDb/20.));
+                d.gain=d.gainTarget=static_cast<float>(std::pow(10.,p.gainDb/20.));
                 d.mute=p.mute;d.limit=p.limiterEnabled;
                 d.polarity=p.polarityInverted?-1.f:1.f;
                 d.ceiling=static_cast<float>(std::pow(10.,p.ceilingDbfs/20.));
@@ -422,6 +435,9 @@ public:
                 float x=band[i];
                 if(d.safetyHpf)for(auto& hp:d.safetyHp)x=hp.process(x);
                 for(auto& eq:d.eq)x=eq.process(x);
+                if(d.gainRemaining>0){
+                    if(--d.gainRemaining==0)d.gain=d.gainTarget;else d.gain+=d.gainStep;
+                }
                 x=d.delay(x)*d.gain*d.polarity;
                 if(!std::isfinite(x))x=0.f;
                 if(d.limit && d.voltageMode) {

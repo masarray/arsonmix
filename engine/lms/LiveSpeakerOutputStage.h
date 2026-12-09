@@ -15,7 +15,7 @@ public:
     struct Route {std::string outputId,identity;int ordinal=-1;bool mute=false;};
     enum class Status:int {pending,live,occupied,missing,muted};
     struct Readback {
-        std::uint64_t epoch=0,revision=0,appliedRevision=0,frames=0;
+        std::uint64_t epoch=0,revision=0,appliedRevision=0,preparedRevision=0,frames=0;
         double sampleRate=0.;
         bool pending=false,failed=false;
         std::array<Status,maxPins> status{};
@@ -44,6 +44,14 @@ private:
         std::array<int,maxPins> ramp{};
         std::atomic<bool> settled{false};
         std::atomic<std::uint64_t> frames{0};
+        // One coherent bounded batch. CONTROL writes atomics between odd/even
+        // sequence values; AUDIO tries once per slice and keeps the old targets
+        // on contention. No spinning, locks, allocation or ownership traffic.
+        mutable std::atomic<std::uint64_t> gainSequence{0};
+        mutable std::array<std::atomic<float>,maxRoutes> gainTargets{};
+        std::size_t gainCount=0;
+        std::uint64_t audioGainRevision=0;
+        std::atomic<std::uint64_t> appliedIntent{0};
         std::array<std::atomic<int>,maxPins> status{};
         std::array<std::atomic<float>,maxPins> peak{};
     };
@@ -65,6 +73,31 @@ private:
             return x&&y&&x->section==y->section&&x->sourceSide==y->sourceSide;
         }
         return false;
+    }
+    static bool sameDspExceptGain(const Intent& a,const Intent& b) noexcept {
+        if(a.epoch!=b.epoch||a.rate!=b.rate||a.count!=b.count||a.capacity!=b.capacity||
+           a.design.ways!=b.design.ways||a.design.stereo!=b.design.stereo||
+           a.design.crossoverHz!=b.design.crossoverHz||a.routes.size()!=b.routes.size())return false;
+        for(std::size_t i=0;i<a.routes.size();++i){
+            const auto& x=a.routes[i];const auto& y=b.routes[i];
+            if(x.outputId!=y.outputId||x.identity!=y.identity||x.ordinal!=y.ordinal||x.mute!=y.mute)return false;
+            const auto* p=output(a.design,x.outputId);const auto* q=output(b.design,y.outputId);
+            if(!p||!q||p->section!=q->section||p->sourceSide!=q->sourceSide||p->delayMs!=q->delayMs||
+               p->polarityInverted!=q->polarityInverted||p->limiterEnabled!=q->limiterEnabled||
+               p->ceilingDbfs!=q->ceilingDbfs||p->peq.size()!=q->peq.size())return false;
+            for(std::size_t j=0;j<p->peq.size();++j){const auto& e=p->peq[j];const auto& f=q->peq[j];
+                if(e.frequencyHz!=f.frequencyHz||e.q!=f.q||e.gainDb!=f.gainDb||e.enabled!=f.enabled)return false;}
+        }
+        return true;
+    }
+    static void publishGains(const Transition& t,const Intent& w) noexcept {
+        // seq_cst is confined to bounded per-edit/per-block mailbox traffic.
+        // No individual control writes can be observed as an accepted batch.
+        const auto seq=w.revision*2;
+        t.gainSequence.store(seq-1,std::memory_order_seq_cst);
+        for(std::size_t i=0;i<w.routes.size();++i)
+            t.gainTargets[i].store(static_cast<float>(std::pow(10.,output(w.design,w.routes[i].outputId)->gainDb/20.)),std::memory_order_seq_cst);
+        t.gainSequence.store(seq,std::memory_order_seq_cst);
     }
     static std::shared_ptr<Plan> prepare(const Intent& w){
         auto p=std::make_shared<Plan>();
@@ -109,7 +142,11 @@ public:
         // A changed pin/band/mute immediately loses its old authorization.
         // Unchanged destinations continue while the latest DSP intent coalesces.
         for(std::size_t i=0;i<authority_.size();++i)authority_[i].store(w.token[i],std::memory_order_release);
-        desired_=std::move(w);dirty_=true;failed_=false;return true;
+        const auto* installed=publisher_.controlPrepared(epoch,publisher_.lastRevision());
+        const bool hot=desired_&&!dirty_&&!failed_&&installed&&installed->settled.load(std::memory_order_acquire)&&
+            installed->gainCount==w.routes.size()&&sameDspExceptGain(*desired_,w);
+        if(hot)publishGains(*installed,w);
+        desired_=std::move(w);dirty_=!hot;failed_=false;return true;
     }
     bool updateDesign(const OfflineSpeakerDraft& d){
         if(!desired_)return true;
@@ -138,6 +175,7 @@ public:
             auto plan=prepare(*desired_);
             if(!plan){dirty_=false;failed_=true;return;}
             auto t=std::make_unique<Transition>();t->next=plan;
+            t->gainCount=desired_->routes.size();publishGains(*t,*desired_);
             if(current_&&current_->epoch==epoch&&current_->count==plan->count&&current_->capacity==plan->capacity)
                 t->old=current_;
             if(prior&&t->old)for(std::size_t i=0;i<t->ramp.size();++i)
@@ -158,7 +196,8 @@ public:
         r.revision=desired_->revision;r.sampleRate=desired_->rate;r.pending=dirty_;r.failed=failed_;
         const auto* p=publisher_.controlPrepared(epoch,publisher_.lastRevision());
         if(!p){r.pending=!r.failed;return r;}
-        r.appliedRevision=publisher_.lastRevision();
+        r.preparedRevision=publisher_.lastRevision();
+        r.appliedRevision=p->appliedIntent.load(std::memory_order_acquire);
         r.pending=r.pending||r.appliedRevision!=r.revision||!p->settled.load(std::memory_order_acquire);r.frames=p->frames.load(std::memory_order_acquire);
         for(const auto& route:desired_->routes){
             const auto i=static_cast<std::size_t>(route.ordinal);
@@ -179,6 +218,15 @@ public:
         bool active() const noexcept {return t_!=nullptr;}
         void process(const float* l,const float* r,float* const* hw,int count,int n,const Occupied& occupied) noexcept {
             auto* t=t_;if(!t||!hw||!l||!r||count!=t->next->count||n<1||n>t->next->capacity)return;
+            const auto seq=t->gainSequence.load(std::memory_order_seq_cst);
+            if(!(seq&1U)&&seq/2!=t->audioGainRevision){
+                std::array<float,maxRoutes> gains{};
+                for(std::size_t i=0;i<t->gainCount;++i)gains[i]=t->gainTargets[i].load(std::memory_order_seq_cst);
+                if(t->gainSequence.load(std::memory_order_seq_cst)==seq){
+                    for(std::size_t i=0;i<t->gainCount;++i)t->next->dsp->setDigitalGain(i,gains[i]);
+                    t->audioGainRevision=seq/2;
+                }
+            }
             if(!t->next->render(l,r,n))return;
             const bool oldOk=t->elapsed<fadeSamples&&t->old&&t->old->render(l,r,n);
             for(int pin=0;pin<count;++pin){
@@ -201,6 +249,7 @@ public:
                 t->peak[i].store(peak,std::memory_order_release);t->status[i].store(static_cast<int>(Status::live),std::memory_order_release);
             }
             t->elapsed=std::min(fadeSamples,t->elapsed+n);t->frames.fetch_add(static_cast<std::uint64_t>(n),std::memory_order_release);
+            t->appliedIntent.store(t->audioGainRevision,std::memory_order_release);
             if(t->elapsed>=fadeSamples)t->settled.store(true,std::memory_order_release);
         }
     };
