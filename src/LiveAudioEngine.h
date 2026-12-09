@@ -2222,6 +2222,9 @@ public:
         return {ep,frame,l,r,true};
     }
     auto dlmsAfsReadback() const {return dryRoutingLab_.dlmsAfsReadback();}
+    auto dlmsPeqReadback()const{return dryRoutingLab_.dlmsPeqReadback();}
+    void setDlmsPeqTap(int pin)noexcept{dryRoutingLab_.setDlmsPeqTap(pin);}
+    void setDlmsLimiterTap(int pin)noexcept{dryRoutingLab_.setDlmsLimiterTap(pin);}
     void setDlmsAfsSpectrum(armix::lms::afs::Runtime::Source s) noexcept {dryRoutingLab_.setDlmsAfsSpectrum(s);}
     auto dlmsAfsScope() const noexcept {return dryRoutingLab_.dlmsAfsScope();}
     bool setDlmsAfsMode(armix::lms::afs::Runtime::Mode m) noexcept {return dryRoutingLab_.setDlmsAfsMode(m);}

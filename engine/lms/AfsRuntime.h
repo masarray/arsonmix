@@ -2,6 +2,7 @@
 #pragma once
 #include "AfsAnalysis.h"
 #include "AfsPrecisionNotch.h"
+#include "PeqSpectrumTap.h"
 #include <atomic>
 #include <chrono>
 #include <mutex>
@@ -57,6 +58,7 @@ private:
     struct Proposal {NotchBank::Bank bank{};std::uint64_t revision{},intent{},end{},continuity{};bool manual=false;};
     struct Command {Edit edit;int slot;std::uint64_t generation;};
     const double rate_;
+    PeqSpectrumTap<Ring> peqTap_;
     const NotchBank::Bank seed_;
     std::atomic<unsigned> options_;
     Ring<Command,17> commands_;
@@ -81,6 +83,7 @@ private:
     static bool detecting(Mode m) noexcept{return m==Mode::fixed||m==Mode::live||m==Mode::detect;}
     void worker(std::stop_token stop) noexcept {
         Analysis pre,post;pre.reset(rate_);post.reset(rate_);
+        std::unique_ptr<Analysis> peqAnalyzer;
         Snapshot local;local.spectrum.fill(-90.f);local.rate=rate_;local.captured=seed_;
         std::uint64_t generation=0;for(std::size_t i=0;i<seed_.size();++i)if(seed_[i].enabled)local.generations[i]=++generation;
         QuietRecovery recovery;unsigned lastOptions=~0u;
@@ -89,6 +92,7 @@ private:
         std::optional<Proposal> pending;
         std::uint64_t lastEnd=0,lastIntent=~std::uint64_t{0},lastContinuity=0,lastDisplay=0,nextRev=0,lastSpectrum=0;
         while(!stop.stop_requested()){
+            const bool peqWork=peqTap_.consume(peqAnalyzer,rate_);
             bool changed=false;
             if(pending){
                 if(accepted_.load(std::memory_order_acquire)==pending->revision){
@@ -154,16 +158,22 @@ private:
                         }
                     }
                 }
-            }else if(!changed){std::this_thread::sleep_for(std::chrono::milliseconds(mode(intent_.load(std::memory_order_relaxed))==Mode::bypass&&source(display_.load(std::memory_order_relaxed))==Source::off?10:2));continue;}
+            }else if(!changed){if(peqWork)continue;std::this_thread::sleep_for(std::chrono::milliseconds(mode(intent_.load(std::memory_order_relaxed))==Mode::bypass&&source(display_.load(std::memory_order_relaxed))==Source::off?10:2));continue;}
             if(changed){std::lock_guard guard(snapshotMutex_);snapshot_=local;}
         }
     }
 public:
-    explicit Runtime(double rate,SavedSettings saved={}):rate_(rate),seed_(prepareFixed(saved,rate)),options_(saved.options.valid()?saved.options.encode():Options{}.encode()),retained_(seed_){bank_.reset(rate_);snapshot_.captured=seed_;snapshot_.rate=rate_;worker_=std::jthread([this](std::stop_token s){worker(s);});}
+    explicit Runtime(double rate,SavedSettings saved={}):rate_(rate),peqTap_(rate),seed_(prepareFixed(saved,rate)),options_(saved.options.valid()?saved.options.encode():Options{}.encode()),retained_(seed_){bank_.reset(rate_);snapshot_.captured=seed_;snapshot_.rate=rate_;worker_=std::jthread([this](std::stop_token s){worker(s);});}
     ~Runtime(){worker_.request_stop();if(worker_.joinable())worker_.join();}
     Runtime(const Runtime&)=delete;Runtime& operator=(const Runtime&)=delete;
     // CONTROL only; mode and display revisions independently coalesce.
     void setMode(Mode m) noexcept {auto v=intent_.load(std::memory_order_relaxed);if(mode(v)!=m)intent_.store(((v&~7ULL)+8)|static_cast<unsigned>(m),std::memory_order_release);}
+    using PeqTap=PeqSpectrumTap<Ring>;
+    void setPeqTap(unsigned c,bool invalidate=false)noexcept{peqTap_.request(c,invalidate);}
+    auto peqReadback()const{return peqTap_.read();}
+    std::uint64_t peqIntent()const noexcept{return peqTap_.intent();}
+    void peqGap()noexcept{peqTap_.gap();}
+    void capturePeq(std::uint64_t key,const float* l,const float* r,int n)noexcept{peqTap_.capture(key,l,r,n);}
     void setSource(Source s) noexcept {auto v=display_.load(std::memory_order_relaxed);if(source(v)!=s)display_.store(((v&~3ULL)+4)|static_cast<unsigned>(s),std::memory_order_release);}
     bool edit(Edit e,int slot,std::uint64_t generation) {
         // Validate against the last acknowledged occupant before queueing; worker
@@ -189,7 +199,7 @@ public:
     // AUDIO only. Caller supplies a private branch copy and actual sink eligibility.
     void process(float* l,float* r,std::size_t n,bool eligible) noexcept {
         eligible_.store(eligible,std::memory_order_release);
-        if(!eligible){if(active_){active_=false;fill_=0;++continuity_;continuityPublished_.store(continuity_,std::memory_order_release);}return;}
+        if(!eligible){peqGap();if(active_){active_=false;fill_=0;++continuity_;continuityPublished_.store(continuity_,std::memory_order_release);}return;}
         if(!l||!r||!n)return;
         const auto intent=intent_.load(std::memory_order_acquire),display=display_.load(std::memory_order_acquire);
         const bool resume=!active_;active_=true;

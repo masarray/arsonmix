@@ -87,6 +87,14 @@ public:
             mapping_[i]={std::min(half,static_cast<std::size_t>(std::ceil(low/step))),std::min(half,static_cast<std::size_t>(std::floor(high/step))),j,float(std::clamp(k-j,0.,1.))};
         }
     }
+    Spectrum displayWindow(const std::array<float,size>& l,const std::array<float,size>* r) noexcept {
+        cursor_=0;for(std::size_t i=0;i<size;++i)pcm_[0][i]=std::isfinite(l[i])?l[i]:0.f;
+        transform(0);if(r){for(std::size_t i=0;i<size;++i)pcm_[1][i]=std::isfinite((*r)[i])?(*r)[i]:0.f;transform(1);}
+        Spectrum out{};for(std::size_t i=0;i<bins;++i){const auto& m=mapping_[i];float v=0.f;
+            for(unsigned side=0;side<(r?2u:1u);++side){const auto& mag=magnitude_[side];if(m.lo<=m.hi){for(auto k=m.lo;k<=m.hi;++k)v=std::max(v,mag[k]);}else v=std::max(v,std::lerp(mag[m.nearest],mag[m.nearest+1],m.mix));}
+            out[i]=float(std::clamp(db(v),-90.,0.));
+        }return out;
+    }
     Result push(const std::array<float,hop>& l,const std::array<float,hop>& r,bool candidates,bool display=true,Options policy={}) noexcept {
         Result out;out.spectrum.fill(-90.f);
         for(std::size_t i=0;i<hop;++i){pcm_[0][cursor_]=std::isfinite(l[i])?l[i]:0.f;pcm_[1][cursor_]=std::isfinite(r[i])?r[i]:0.f;cursor_=(cursor_+1)%size;}

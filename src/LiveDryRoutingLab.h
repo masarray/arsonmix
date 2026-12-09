@@ -4199,6 +4199,9 @@ public:
     const std::vector<DlmsStage::Route>& dlmsRoutes() const noexcept {return dlmsStage_.routes();}
     DlmsStage::Readback dlmsReadback() const noexcept {return dlmsStage_.readback(epoch());}
     auto dlmsAfsReadback() const {return dlmsStage_.afsReadback();}
+    auto dlmsPeqReadback()const{return dlmsStage_.peqReadback();}
+    void setDlmsPeqTap(int pin)noexcept{dlmsStage_.setPeqTap(pin);}
+    void setDlmsLimiterTap(int pin)noexcept{dlmsStage_.setLimiterTap(pin);}
     void setDlmsAfsSpectrum(armix::lms::afs::Runtime::Source s) noexcept {dlmsStage_.setAfsSpectrum(s);}
     std::uint64_t dlmsAfsScope() const noexcept {return dlmsStage_.afsScope();}
     bool setDlmsAfsMode(armix::lms::afs::Runtime::Mode m) noexcept {return dlmsStage_.setAfsMode(m);}

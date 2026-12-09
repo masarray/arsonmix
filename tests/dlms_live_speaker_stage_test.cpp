@@ -81,6 +81,11 @@ int main(){
     for(int i=0;i<80;++i)tone();
     const float scale=std::pow(10.f,-12.f/20.f);
     for(int i=0;i<256;++i){assert(std::abs(buf[2][i]-l[i]*scale)<.0001f);assert(std::abs(buf[3][i]-r[i]*scale)<.0001f);}
+    source.outputs[0].limiterEnabled=true;source.outputs[0].ceilingDbfs=-30.;stage.setLimiterTap(2);assert(stage.updateDesign(source));stage.poll(8);
+    for(int i=0;i<40;++i)tone();
+    const auto limit=LimiterHistory::decode(stage.readback(8).limiterMeter[2]);
+    assert(limit.valid&&limit.gr>3.5f&&limit.gr<4.5f&&std::abs(limit.out+30.f)<.06f);
+    stage.setLimiterTap(-1);assert(stage.readback(8).limiterMeter[2]==0);source.outputs[0].limiterEnabled=false;
     source.inputPeq.clear();assert(stage.updateDesign(source));stage.poll(8);
     for(int i=0;i<8;++i)tone();
     for(int i=0;i<256;++i)assert(std::abs(buf[2][i]-l[i])<.00001f&&std::abs(buf[3][i]-r[i])<.00001f);

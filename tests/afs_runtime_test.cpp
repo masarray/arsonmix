@@ -27,5 +27,13 @@ int main(){
     auto bank=prepareFixed(saved,48000.);bank[12]=*prepare({3000.,6.,24.},48000.);
     if(!editBank(bank,Edit::clearLive,-1)||!bank[0].enabled||bank[12].enabled)return 11;
     r.process(nullptr,nullptr,0,false);r.setSource(Runtime::Source::off);
+    Runtime::PeqTap tap(48000.);
+    tap.request(2);const auto key=tap.intent();std::array<float,Analysis::size> tone{};
+    for(std::size_t i=0;i<tone.size();++i)tone[i]=.25f*float(std::sin(2.*std::numbers::pi*1000.*double(i)/48000.));
+    tap.capture(key,tone.data(),nullptr,int(tone.size()));std::unique_ptr<Analysis> analyzer;
+    if(!tap.consume(analyzer,48000.))return 12;
+    const auto measured=tap.read();if(!measured)return 13;
+    const auto peak=std::max_element(measured->values.begin(),measured->values.end());if(*peak<-14.f||*peak>-10.f)return 14;
+    tap.gap();if(tap.read())return 15;tap.request(0);if(tap.read())return 16;
     std::cout<<"PASS bounded worker capture, PCM bypass, real PRE spectrum, bypass retention, stale-slot rejection, fixed promotion/restore, quiet recovery; synthetic bench only\n";
 }
