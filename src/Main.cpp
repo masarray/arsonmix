@@ -1240,10 +1240,8 @@ public:
         // The startup splash uses this same already-clamped window rectangle.
         const auto& bounds = openedMixerPlacement_;
         setBounds(bounds.x, bounds.y, bounds.width, bounds.height);
-        // Keep native main window hidden during its expensive initial WebView2
-        // construction. The opaque always-on-top splash owns first paint.
-        // After one control tick, reveal the PEER behind splash if WebView2
-        // requires a visible HWND to initialize. Never expose a white frame.
+        // The native mixer remains invisible during construction. On Windows
+        // its first visible HWND tick is DWM-cloaked before WebView warmup.
         setVisible (false);
 
         // Begin WebView navigation BEFORE any synchronous JUCE driver setup.
@@ -1258,6 +1256,19 @@ public:
     }
 
     void markMixerWindowPresented() noexcept { mixerWindowPresented_ = true; }
+    bool setStartupCompositorCloaked (bool cloak)
+    {
+#if defined(_WIN32)
+        auto* peer = getPeer();
+        auto hwnd = peer ? static_cast<HWND> (peer->getNativeHandle()) : nullptr;
+        if (hwnd == nullptr) return false;
+        const BOOL value = cloak ? TRUE : FALSE;
+        return SUCCEEDED (::DwmSetWindowAttribute (hwnd, DWMWA_CLOAK, &value, sizeof (value)));
+#else
+        juce::ignoreUnused (cloak);
+        return true;
+#endif
+    }
 
 private:
     static constexpr int mixerCaptionHeight=31;
@@ -18941,15 +18952,22 @@ private:
         servicePendingNativeHarmony();
         servicePendingNativeThrow();
         saveClosedLogicalVendorEditor();
-        // A hidden JUCE/WebView2 peer may defer first navigation. Expose the
-        // compositor while the opaque always-on-top splash masks its first
-        // frame. Never call toBack(): it can leave the finished mixer behind
-        // unrelated desktop windows when Windows refuses foreground activation.
+        // The HWND must be logically visible for WebView2. DWM cloaks it
+        // before ShowWindow, so neither the native underlay nor ribbon leaks.
         if (!webViewPeerWarmed_)
         {
+            if (!setStartupCompositorCloaked (true))
+            {
+                stopTimer();
+                if (onStartupStage_) onStartupStage_ (3);
+                if (!updaterProbeMode_)
+                    showWebViewStartupError ("The Windows compositor could not stage the mixer window.");
+                else writeStartupDiagnostic ("WEBVIEW_COMPOSITOR_STAGE_FAILED");
+                return;
+            }
             webViewPeerWarmed_ = true;
             setVisible (true);
-            browser_.resized(); // first visible HWND, not its pre-splash size
+            browser_.resized();
         }
         publishRibbonWindowState();
         // Startup navigation may have queried while the WebView was hidden.
@@ -19671,10 +19689,13 @@ private:
             {
                 startupPresentationAcknowledged_ = true;
                 diagnostics_.record ("STARTUP_PRESENTATION_RECOVERY", "Initial frame/session acknowledgement timeout");
-                // The authenticated UI is already alive; offer recovery rather
-                // than permanently obstructing it with the visual cover.
-                emitNotice ("Startup preparation is incomplete. Check Audio Setup or session recovery.", true);
-                if (onStartupStage_) onStartupStage_ (2);
+                // A timeout is not a ready frame. Do not uncloak an incomplete
+                // mixer or leave audio running behind an invisible shell.
+                stopTimer();
+                engine_.stop();
+                if (onStartupStage_) onStartupStage_ (3);
+                showWebViewStartupError ("Startup preparation did not finish. Check Audio Setup or session recovery.");
+                return;
             }
         }
         if (timing)
@@ -19909,7 +19930,7 @@ public:
         // WebView2 initialization, device scan or native console construction.
         if (!isAutoUpdateHealthProbe())
             splash_ = std::make_unique<ArSonMixStartupSplash>();
-        startTimer (90); // one-shot handoff after Windows first paint
+        startTimer (1); // independent presenter continues during native initialization
     }
     void timerCallback() override
     {
@@ -19926,6 +19947,7 @@ public:
 #endif
         if (startupAttempted_)
         {
+            if (splash_ && splash_->finished()) splash_.reset();
 #if defined(_WIN32)
             if (isAutoUpdateHealthProbe())
             {
@@ -20024,9 +20046,8 @@ public:
                 else if (stage == 2)
                 {
                     presentMixerOnStartup();
-                    if (splash_ && (!startupMixerPresented_
-                        || !splash_->beginDissolve ([this] { splash_.reset(); })))
-                        splash_.reset(); // unsupported alpha or unavailable peer
+                    if (splash_ && (!startupMixerPresented_ || !splash_->beginDissolve()))
+                        splash_.reset();
                 }
             }
         }, [this] (const juce::var& intent) { return serviceUpdateCenter(intent); });
@@ -20034,9 +20055,7 @@ public:
         if (!isAutoUpdateHealthProbe())
             launchSmartUpdater (false);
 #endif
-        // The first visible WebView tick runs under a completely painted cover.
-        if (splash_ && window_)
-            splash_->beginPeerWarmup (window_->getBounds());
+        // The compact splash never expands to the mixer bounds.
     }
     void shutdown() override
     {
@@ -20099,6 +20118,12 @@ private:
         // must remain entirely invisible.
         if (startupMixerPresented_ || !window_ || isAutoUpdateHealthProbe())
             return;
+        if (!window_->setStartupCompositorCloaked (false))
+        {
+            splash_.reset();
+            showWebViewStartupError ("The Windows compositor could not present the prepared mixer.");
+            return;
+        }
         startupMixerPresented_ = true;
         window_->markMixerWindowPresented();
         window_->setVisible (true);
@@ -20122,9 +20147,7 @@ private:
         }
 #endif
         window_->grabKeyboardFocus();
-        // Raise the independent cover again: the native focus transition may
-        // have momentarily reordered the two peers. Dissolve only the cover.
-        if (splash_) splash_->toFront (false);
+        // The compact native splash is independently topmost until its fade ends.
     }
     bool startupMixerPresented_ = false;
     bool recoveryOnly_ = false;
