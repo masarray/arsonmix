@@ -4209,7 +4209,7 @@ public:
         });
         if(it==ports.end())return false;
         const auto identity=(pins.typeName+"|"+pins.deviceName+"|"+name+"|"+juce::String(physical)).toStdString();
-        routes.push_back({id,identity,it->ordinal,false});
+        routes.push_back({id,identity,it->ordinal,true}); // newly assigned driver output is muted until explicitly enabled
         return dlmsStage_.submit(pins.epoch,rate,nativeAccepted_.graph.request.maxFrames,pins.outputCount,*dlmsDesign_,std::move(routes));
     }
     bool setDlmsRouteMute(std::uint64_t expected,const std::string& id,bool mute){

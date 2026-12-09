@@ -15,7 +15,8 @@ public:
     struct Route {std::string outputId,identity;int ordinal=-1;bool mute=false;};
     enum class Status:int {pending,live,occupied,missing,muted};
     struct Readback {
-        std::uint64_t epoch=0,revision=0,frames=0;
+        std::uint64_t epoch=0,revision=0,appliedRevision=0,frames=0;
+        double sampleRate=0.;
         bool pending=false,failed=false;
         std::array<Status,maxPins> status{};
         std::array<float,maxPins> peak{};
@@ -154,10 +155,11 @@ public:
     Readback readback(std::uint64_t epoch) const noexcept {
         Readback r;r.epoch=epoch;
         if(!desired_||desired_->epoch!=epoch)return r;
-        r.revision=desired_->revision;r.pending=dirty_;r.failed=failed_;
+        r.revision=desired_->revision;r.sampleRate=desired_->rate;r.pending=dirty_;r.failed=failed_;
         const auto* p=publisher_.controlPrepared(epoch,publisher_.lastRevision());
-        if(!p)return r;
-        r.pending=r.pending||!p->settled.load(std::memory_order_acquire);r.frames=p->frames.load(std::memory_order_acquire);
+        if(!p){r.pending=!r.failed;return r;}
+        r.appliedRevision=publisher_.lastRevision();
+        r.pending=r.pending||r.appliedRevision!=r.revision||!p->settled.load(std::memory_order_acquire);r.frames=p->frames.load(std::memory_order_acquire);
         for(const auto& route:desired_->routes){
             const auto i=static_cast<std::size_t>(route.ordinal);
             if(route.mute){r.status[i]=Status::muted;continue;}
