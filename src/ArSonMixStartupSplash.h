@@ -46,6 +46,7 @@ public:
     void beginPeerWarmup (juce::Rectangle<int> mixerBounds,
                           std::function<void(bool)> setMixerMasked)
     {
+        if (progress_.stage() >= 2) return; // a late warmup cannot remask a ready mixer
         mixerBounds_ = mixerBounds;
         maskMixer_ = std::move (setMixerMasked);
         if (transparentPeer_)
@@ -71,11 +72,14 @@ public:
     {
         if (dissolveStartedMs_ >= 0.0)
             return true; // duplicate ready events cannot restart the fade
-        if (!transparentPeer_ || getPeer() == nullptr || !isVisible()
+        if (!transparentPeer_ || opaqueCover_ || getPeer() == nullptr || !isVisible()
             || progress_.stage() != 2)
             return false;
         onDissolveComplete_ = std::move (onComplete);
-        dissolveStartedMs_ = elapsedMs();
+        // Only the click-through circular peer observes the cosmetic minimum.
+        // An opaque emergency cover must never linger over a ready mixer.
+        dissolveStartedMs_ = armix::startup::splashDissolveStartMs (
+            progress_.firstPaintMs(), elapsedMs());
         startTimerHz (60);
         return true;
     }
@@ -128,7 +132,7 @@ private:
     void timerCallback() override
     {
         const auto now = elapsedMs();
-        if (dissolveStartedMs_ >= 0.0)
+        if (dissolveStartedMs_ >= 0.0 && now >= dissolveStartedMs_)
         {
             const auto alpha = armix::startup::splashDissolveAlpha (now - dissolveStartedMs_);
             if (alpha <= 0.0f)
@@ -176,13 +180,19 @@ private:
 
     static constexpr int splashSize = 320;
     static constexpr int meterRows = 9;
+    static constexpr int rimCacheWidth = 200, rimCacheHeight = 48;
+    static constexpr float rimCacheX = 84.0f, rimCacheY = 20.0f;
 
     // Bake only the narrow specular reflection once. Its transparent
     // endpoints feather into the photographic metal; the chassis never moves.
     static juce::Image makeRimShine()
     {
-        juce::Image image (juce::Image::ARGB, 360, 360, true);
+        // Only the populated top arc, not a transparent 360x360 disk.
+        // Design bounds include stroke padding; the rotation pivot remains
+        // in the original 360-unit coordinate space.
+        juce::Image image (juce::Image::ARGB, rimCacheWidth, rimCacheHeight, true);
         juce::Graphics g (image);
+        g.addTransform (juce::AffineTransform::translation (-rimCacheX, -rimCacheY));
         juce::Path arc;
         arc.addCentredArc (180.0f, 180.0f, 154.0f, 154.0f,
                            0.0f, -0.61f, 0.67f, true);
@@ -206,8 +216,10 @@ private:
     {
         const auto phase = static_cast<float> (std::fmod (ms, 3200.0) / 3200.0);
         g.setImageResamplingQuality (juce::Graphics::mediumResamplingQuality);
-        g.drawImageTransformed (rimShine_, juce::AffineTransform::rotation (
-            juce::MathConstants<float>::twoPi * phase, 180.0f, 180.0f));
+        g.drawImageTransformed (rimShine_,
+            juce::AffineTransform::translation (rimCacheX, rimCacheY).followedBy (
+                juce::AffineTransform::rotation (
+                    juce::MathConstants<float>::twoPi * phase, 180.0f, 180.0f)));
     }
     static float animationDb (double ms, int lane) noexcept
     {
@@ -216,7 +228,9 @@ private:
         const auto offset = lane == 0 ? 0.0 : 0.31;
         const auto pulse = 0.5 + 0.5 * std::sin (t * 18.7 + offset);
         const auto body = 0.5 + 0.5 * std::sin (t * 5.1 + offset);
-        const auto transient = std::pow (0.5 + 0.5 * std::sin (t * 8.3 + offset), 6.0);
+        const auto transientBase = 0.5 + 0.5 * std::sin (t * 8.3 + offset);
+        const auto squared = transientBase * transientBase;
+        const auto transient = squared * squared * squared;
         return static_cast<float> (-44.0 + 24.0 * pulse + 11.0 * body + 7.0 * transient);
     }
 
@@ -241,9 +255,10 @@ private:
             meterPainter_.paint (g, 0.0f, 0.0f, lanes_[lane]);
         }
         const auto phase = juce::MathConstants<double>::twoPi * ms / 4800.0;
-        const auto y = juce::roundToInt (125.0 + 35.0 * std::sin (phase));
+        const auto y = static_cast<float> (125.0 + 35.0 * std::sin (phase));
         if (thumb_.isValid())
-            g.drawImageWithin (thumb_, 206, y, 42, 84, juce::RectanglePlacement::centred);
+            g.drawImage (thumb_, juce::Rectangle<float> (206.0f, y, 42.0f, 84.0f),
+                         juce::RectanglePlacement::centred);
     }
 
     const double startedMs_ = juce::Time::getMillisecondCounterHiRes();
