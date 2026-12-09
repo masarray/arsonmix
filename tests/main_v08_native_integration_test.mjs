@@ -127,7 +127,7 @@ test('startup handoff raises mixer once after splash, without permanent topmost 
                        main.indexOf('// Existing message-thread 12 Hz timer',main.indexOf('if (!webViewPeerWarmed_)')));
  assert.match(warm,/setVisible \(true\);/);
  assert.doesNotMatch(warm,/\btoBack\s*\(/,'warm compositor must not bury the mixer');
- assert.match(app,/else if \(stage == 2\)\s*presentMixerOnStartup\(\);/);
+ assert.match(app,/else if \(stage == 2\)\s*\{\s*presentMixerOnStartup\(\);/);
  const handoff=app.slice(app.indexOf('void presentMixerOnStartup()'),
                          app.indexOf('void serviceSmartUpdateAcknowledgement()'));
  assert.match(handoff,/if \(startupMixerPresented_ \|\| !window_ \|\| isAutoUpdateHealthProbe\(\)\)/);
@@ -190,9 +190,31 @@ test('Aurora V4 compact photographic chassis, chrome sweep, original fader and c
  assert.ok(fallback.indexOf('opaqueCover_ = true')<fallback.indexOf('setBounds (mixerBounds_)'));
  assert.ok(fallback.indexOf('performAnyPendingRepaintsNow()')<fallback.indexOf('maskMixer_ (false)'));
  assert.match(main,/splash_->beginPeerWarmup \(window_->getBounds\(\)/);
- assert.match(main,/if \(splash_ && window_\) window_->setAlpha \(1\.0f\);\s*splash_\.reset\(\);/);
+ assert.match(main,/if \(splash_ && window_\) window_->setAlpha \(1\.0f\);/);
+ assert.match(main,/if \(stage != 2 \|\| isAutoUpdateHealthProbe\(\)\)\s*splash_\.reset\(\);/);
+ assert.match(main,/presentMixerOnStartup\(\);\s*if \(splash_ && \(!startupMixerPresented_\s*\|\| !splash_->beginDissolve \(\[this\] \{ splash_\.reset\(\); \}\)\)\)\s*splash_\.reset\(\);/);
  assert.match(splash,/if \(progress_\.advance \(stage, elapsedMs\(\)\)\)\s*repaint\(\);/);
  assert.doesNotMatch(splash,/sleep|std::thread|ImageConvolutionKernel|GaussianBlur/);
+});
+
+test('Aurora exit dissolve is one-shot, elapsed-time bounded and never gates the mixer',()=>{
+ const splash=read('src/ArSonMixStartupSplash.h');
+ const model=read('src/StartupSplashProgress.h');
+ const begin=splash.slice(splash.indexOf('bool beginDissolve'),splash.indexOf('juce::String timingSummary'));
+ assert.match(begin,/if \(dissolveStartedMs_ >= 0\.0\)\s*return true/);
+ assert.match(begin,/!transparentPeer_ \|\| getPeer\(\) == nullptr \|\| !isVisible\(\)/);
+ assert.match(begin,/progress_\.stage\(\) != 2/);
+ assert.match(begin,/startTimerHz \(60\)/);
+ assert.match(splash,/windowIgnoresMouseClicks/);
+ assert.match(splash,/windowIgnoresKeyPresses/);
+ const timer=splash.slice(splash.indexOf('void timerCallback()'),splash.indexOf('void activateOpaqueFallback()'));
+ assert.match(timer,/splashDissolveAlpha \(now - dissolveStartedMs_\)/);
+ assert.match(timer,/setAlpha \(alpha\)/);
+ assert.match(timer,/stopTimer\(\);\s*setVisible \(false\);[\s\S]*?auto completion = std::move \(onDissolveComplete_\);\s*if \(completion\) completion\(\);\s*return;/);
+ assert.match(model,/splashDissolveMs = 240\.0/);
+ assert.match(model,/1\.0 - t \* t \* \(3\.0 - 2\.0 \* t\)/);
+ assert.match(model,/if \(elapsedMs >= splashDissolveMs\) return 0\.0f/);
+ assert.doesNotMatch(begin,/sleep|wait|runDispatchLoop|setAlwaysOnTop|toFront/);
 });
 
 test('splash phase profiling reuses the existing diagnostic without new disk writes',()=>{

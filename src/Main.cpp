@@ -19951,7 +19951,10 @@ public:
                 if (stage==2) writeStartupDiagnostic("GUI_READY",
                     splash_ ? splash_->timingSummary() : juce::String{});
                 if (splash_ && window_) window_->setAlpha (1.0f);
-                splash_.reset(); // no overlay over live mixer after engine init
+                // Failures dismiss immediately; only a successful normal
+                // launch earns the nonblocking visual dissolve.
+                if (stage != 2 || isAutoUpdateHealthProbe())
+                    splash_.reset();
 #if defined(_WIN32)
                 // A real JUCE/WebView ready acknowledgement, not simply
                 // "EXE launched". The outside supervisor uses it to decide
@@ -19980,7 +19983,12 @@ public:
                     updateProbeCompleteTick_ = juce::Time::getMillisecondCounter();
                 }
                 else if (stage == 2)
+                {
                     presentMixerOnStartup();
+                    if (splash_ && (!startupMixerPresented_
+                        || !splash_->beginDissolve ([this] { splash_.reset(); })))
+                        splash_.reset(); // unsupported alpha or unavailable peer
+                }
             }
         }, [this] (const juce::var& intent) { return serviceUpdateCenter(intent); });
 #if defined(_WIN32)

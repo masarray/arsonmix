@@ -31,7 +31,10 @@ public:
         opaqueCover_ = !transparentPeer_;
         setOpaque (opaqueCover_);
         centreWithSize (splashSize, splashSize);
-        addToDesktop (0);
+        // The splash is presentation-only, including the exit overlap.
+        setInterceptsMouseClicks (false, false);
+        addToDesktop (juce::ComponentPeer::windowIgnoresMouseClicks
+                    | juce::ComponentPeer::windowIgnoresKeyPresses);
         setAlwaysOnTop (true);
         setVisible (true);
         startTimerHz (30);
@@ -53,13 +56,28 @@ public:
         }
         else
             activateOpaqueFallback();
-        toFront (true);
+        toFront (false);
     }
 
     void setStage (int stage)
     {
         if (progress_.advance (stage, elapsedMs()))
             repaint();
+    }
+
+    // Invoked only after normal GUI_READY and mixer presentation. No
+    // wait, blocking, focus acquisition, or engine readiness dependency.
+    bool beginDissolve (std::function<void()> onComplete)
+    {
+        if (dissolveStartedMs_ >= 0.0)
+            return true; // duplicate ready events cannot restart the fade
+        if (!transparentPeer_ || getPeer() == nullptr || !isVisible()
+            || progress_.stage() != 2)
+            return false;
+        onDissolveComplete_ = std::move (onComplete);
+        dissolveStartedMs_ = elapsedMs();
+        startTimerHz (60);
+        return true;
     }
 
     juce::String timingSummary() const
@@ -109,6 +127,22 @@ public:
 private:
     void timerCallback() override
     {
+        const auto now = elapsedMs();
+        if (dissolveStartedMs_ >= 0.0)
+        {
+            const auto alpha = armix::startup::splashDissolveAlpha (now - dissolveStartedMs_);
+            if (alpha <= 0.0f)
+            {
+                stopTimer();
+                setVisible (false);
+                // The owner may destroy this splash here. Move the callback
+                // out of the object and do not access members afterwards.
+                auto completion = std::move (onDissolveComplete_);
+                if (completion) completion();
+                return;
+            }
+            setAlpha (alpha);
+        }
         // A fully transparent peer can defer first presentation on some
         // WebView2/graphics combinations. Never let the visual hold startup.
         if (!opaqueCover_ && warmupStartedMs_ >= 0.0
@@ -116,7 +150,7 @@ private:
             && elapsedMs() - warmupStartedMs_ >= 2500.0)
             activateOpaqueFallback();
 
-        updateMeters (elapsedMs());
+        updateMeters (now);
         // Repaint only the compact splash footprint even in full-window fallback.
         repaint (getLocalBounds().withSizeKeepingCentre (
             juce::jmin (splashSize, getWidth()), juce::jmin (splashSize, getHeight())));
@@ -220,6 +254,8 @@ private:
     juce::Rectangle<int> mixerBounds_;
     std::function<void(bool)> maskMixer_;
     double warmupStartedMs_ = -1.0;
+    double dissolveStartedMs_ = -1.0;
+    std::function<void()> onDissolveComplete_;
     bool transparentPeer_ = false;
     bool opaqueCover_ = false;
 };

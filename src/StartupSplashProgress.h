@@ -6,6 +6,17 @@ namespace armix::startup
 // Presentation-only state and monotonic elapsed timings. No JUCE, timers,
 // I/O, threads, device readiness claims, or ownership of the startup lifecycle.
 // Negative timestamps mean that the corresponding event was not observed.
+// One-shot, presentation-only opacity envelope. Smoothstep has zero slope
+// at both endpoints; elapsed time rather than frame count bounds the handoff.
+inline constexpr double splashDissolveMs = 240.0;
+constexpr float splashDissolveAlpha (double elapsedMs) noexcept
+{
+    if (elapsedMs <= 0.0) return 1.0f;
+    if (elapsedMs >= splashDissolveMs) return 0.0f;
+    const auto t = elapsedMs / splashDissolveMs;
+    return static_cast<float> (1.0 - t * t * (3.0 - 2.0 * t));
+}
+
 class SplashProgress final
 {
 public:
