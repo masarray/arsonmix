@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "DynamicChannelRoster.h"
+#include "NativePcmSourceIdentity.h"
 #include "FxLifecyclePolicy.h"
 #include "AutoDuckerKeyContext.h"
 #include "RealtimeSlew64.h"
@@ -967,7 +968,10 @@ public:
             }
             const bool changingSource=sourceEdit.value&&sourceEdit==n.id;
             const bool waking=sourceEdit.value&&sourceActivation[i];
-            if(changingSource&&(n.role!=ChannelRole::input||n.playerDeckId||o.playerDeckId||
+            const bool applicationChange=isEphemeralApplicationPcmSource(n.playerDeckId)||
+                                         isEphemeralApplicationPcmSource(o.playerDeckId);
+            if(changingSource&&(n.role!=ChannelRole::input||
+               (!applicationChange&&(n.playerDeckId||o.playerDeckId))||
                (!waking&&wasScheduled!=nowScheduled)))return false;
             if(n.role!=o.role||n.format!=o.format||
                (!changingSource&&(n.monoPan!=o.monoPan||n.inputStereo!=o.inputStereo||n.playerDeckId!=o.playerDeckId||
@@ -980,7 +984,8 @@ public:
                 const auto oldWord=old.channelTargets_[j].state.load();
                 const auto newMix=Word::decode(nextWord),oldMix=Word::decode(oldWord);
                 if(wasScheduled||!nowScheduled||o.inputL>=0||o.playerDeckId||
-                   (changingSource?n.inputL<0:(n.inputL>=0||n.playerDeckId||
+                   (changingSource?(n.inputL<0&&n.playerDeckId!=applicationPcmSourceId):
+                    (n.inputL>=0||n.playerDeckId||
                     (n.role!=ChannelRole::group&&n.role!=ChannelRole::fxReturn)))||
                    !n.enabled||o.first!=o.last||insertLatencies_[i]||old.insertLatencies_[j]||
                    n.keyFirst!=n.keyLast||o.keyFirst!=o.keyLast||
@@ -1698,7 +1703,7 @@ public:
             if(lane.playerDeckId!=0) {
                 const DynamicPlayerPcmBlock* found=nullptr;
                 for(const auto& deck:playerPcm)
-                    if(deck.deckId==lane.playerDeckId) {found=&deck;break;}
+                    if(deck.deckId==lane.playerDeckId&&deck.deckId!=parkedApplicationPcmSourceId) {found=&deck;break;}
                 // Even when the worker runs dry, advance the prepared PDC
                 // delay with silence: otherwise returning music would release
                 // stale buffered frames at the wrong callback time.
@@ -2100,7 +2105,7 @@ private:
                     join(pins[lane.inputL]);
                     if(lane.inputR>=0)join(pins[lane.inputR]);
                 }
-                if(lane.playerDeckId){
+                if(lane.playerDeckId&&lane.playerDeckId!=parkedApplicationPcmSourceId){
                     auto it=decks.try_emplace(lane.playerDeckId,group).first;
                     join(it->second);
                 }

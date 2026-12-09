@@ -16,6 +16,7 @@
 #include "../engine/dsp/NativeMasterAnalysisTap.h"
 #include "../engine/player/NativePlayerShowDeck.h"
 #include "../engine/player/PlayerOutputTrim.h"
+#include "../engine/device/ApplicationPcmIngress.h"
 #include "../engine/soundpad/SoundPadRuntime.h"
 #include "../engine/builtin_fx/ChannelEqProcessor.h"
 #include "../engine/builtin_fx/KeyControlProcessor.h"
@@ -2484,6 +2485,12 @@ public:
     // PATCH, MONITOR or ARM control is part of the ordinary user workflow.
     using SoundPadRuntime=armix::soundpad::SoundPadRuntime;
     static constexpr std::uint64_t soundPadDeckId=2;
+    // CONTROL connects one explicitly selected Windows app. The capture
+    // worker publishes only stereo samples; the mixer owns graph routing.
+    armix::device::ApplicationPcmIngress& applicationInput() noexcept {return applicationIngress_;}
+    armix::mixer::ChannelId applicationInputChannel() const noexcept {
+        return dryRoutingLab_.nativePlayerSource(armix::device::applicationSourceId);
+    }
     // CONTROL only. Steady-state pad hits never open/arm a device or alter routing.
     bool soundPadCanTrigger() const noexcept {
         return attached_ && soundPadRate()>0 && !independent_.active() && directFence_.permitted() &&
@@ -5156,6 +5163,8 @@ private:
     std::atomic<int> soundPadRate_{0};
     armix::player::NativePlayerShowDeck playerDeck_; // A/B workers, ONE mixer PCM source
     armix::player::PlayerOutputTrim playerTrim_; // after A/B fade, before channel FX
+    armix::device::ApplicationPcmIngress applicationIngress_;
+    std::array<std::array<float,maxFrames>,2> applicationScratch_{};
     armix::mixer::ChannelId playerChannelId_{}; // CONTROL only, native identity
     juce::File playerFile_; // CONTROL only, last active song
     juce::File playerPendingFile_; // CONTROL only, next decoded song
@@ -5308,6 +5317,7 @@ private:
         soundPad_.invalidate();
         soundPadRate_.store(static_cast<int>(sampleRateHz_+.5),std::memory_order_release);
         playerDeck_.deviceRate(sampleRateHz_); // worker resampler rebind, no ASIO disk I/O
+        (void)applicationIngress_.prepareDevice(sampleRateHz_,d->getCurrentBufferSizeSamples());
         diagnosticTone_.prepare (sampleRateHz_); // device stopped; no RT allocation
         masterLoudness_.prepare (sampleRateHz_); // epoch only; worker owns 48k analyzer
         for (int i = 0; i < maxFx; ++i)
@@ -5366,6 +5376,7 @@ private:
         soundPadRate_.store(0,std::memory_order_release);
         soundPad_.invalidate(); // no stale PCM after a device generation change
         playerDeck_.deviceRate(0.0); // invalidates old PCM generation
+        applicationIngress_.deviceStopped();
         deviceStopCount_.fetch_add (1, std::memory_order_relaxed);
         callbackInputs_.store(0,std::memory_order_relaxed);
         callbackOutputs_.store(0,std::memory_order_relaxed);
@@ -5586,6 +5597,8 @@ private:
             dryRoutingLab_.active());
         // Preparation receipts must progress even while the mixer is
         // fail-silent/unpatched. PCM is exposed ONLY to an admitted graph.
+        const bool applicationWork=samples<=maxFrames && applicationIngress_.pull(
+            applicationScratch_[0].data(),applicationScratch_[1].data(),samples);
         const bool soundPadWork=samples<=maxFrames && soundPad_.hasWork();
         if(soundPadWork)soundPad_.render(soundPadScratch_[0].data(),soundPadScratch_[1].data(),samples);
         const auto cycle = handoff_.beginCycle();
@@ -5705,7 +5718,7 @@ private:
             // Deck A is pulled ONCE per hardware callback, independently
             // from how many ChannelIds have PLAYER A as their IN. The existing
             // ChannelId FX/WIRE/MAIN graph owns the ONLY mixing/rendering pass.
-            std::array<armix::mixer::DynamicPlayerPcmBlock,2> deckBlocks{};
+            std::array<armix::mixer::DynamicPlayerPcmBlock,armix::mixer::maxVirtualPcmSources> deckBlocks{};
             std::size_t deckCount=0;
             if(samples<=maxFrames && playerDeck_.isPlayingRequested() &&
                dryRoutingLab_.channelIdPhysicalPcmActive()) {
@@ -5718,6 +5731,9 @@ private:
             }
             if(nativePcm && soundPadWork)
                 deckBlocks[deckCount++]={soundPadDeckId,soundPadScratch_[0].data(),soundPadScratch_[1].data()};
+            if(nativePcm && applicationWork)
+                deckBlocks[deckCount++]={armix::device::applicationSourceId,
+                                        applicationScratch_[0].data(),applicationScratch_[1].data()};
             const bool probing = probePermit && loopback_.captureInput(inputs,inputChannels,samples);
 #if defined(ARMIX_NATIVE_LIMITER_CANDIDATE)
             armix::dsp::NativeInsertAnalysisScope limiterAnalysisScope(

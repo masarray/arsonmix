@@ -2795,7 +2795,9 @@ public:
         // PLAYER A is an internal stereo PCM decoder, NOT a device ordinal.
         // The one accepted ChannelId source transaction replaces (never
         // sums with) the physical source on the requested INPUT channel.
-        if(virtualDeckId>2 || (musicPlayer && (physicalLeft!=-1 || physicalRight!=-1 || !stereo))) {
+        const bool application=virtualDeckId==applicationPcmSourceId;
+        if((virtualDeckId>2&&!application) ||
+           (musicPlayer && (physicalLeft!=-1 || physicalRight!=-1 || !stereo))) {
             reply.error="PLAYER_SOURCE_REQUIRES_INTERNAL_STEREO";return reply;
         }
         const bool disconnect=!musicPlayer&&!stereo&&
@@ -2805,13 +2807,26 @@ public:
         if(!pins){reply.error="INPUT_NOT_IN_VERIFIED_HARDWARE_MASK";return reply;}
         // A valid internal source requires a topology transition, not STOP.
         // Return this only after identity, mode and physical pins are validated.
-        if(!outputsDisarmed&&musicPlayer){
+        if(!outputsDisarmed&&musicPlayer&&!application&&nativePlayerSource(applicationPcmSourceId)!=channel){
             reply.error="NATIVE_SOURCE_LIVE_CONTINUITY_UNAVAILABLE";return reply;
         }
         const auto [l,r]=*pins;
         try {
             auto request=nativeAccepted_.graph.request;
             auto& inputs=request.sources;
+            const bool parkApplication=disconnect&&std::any_of(inputs.begin(),inputs.end(),
+                [channel](const auto& p){
+                    return p.id==channel&&p.kind==DynamicSourceKind::playerDeck&&
+                           isEphemeralApplicationPcmSource(p.deckId);
+                });
+            // App capture is exclusive and explicit. A patch on this strip
+            // cannot steal an app (or a deck replacing an app) from another.
+            if(musicPlayer&&(application||nativePlayerSource(applicationPcmSourceId)==channel)&&
+               std::any_of(inputs.begin(),inputs.end(),[channel,virtualDeckId](const auto& p){
+                   return p.id!=channel&&p.kind==DynamicSourceKind::playerDeck&&p.deckId==virtualDeckId;
+               })){
+                reply.error="INPUT_SOURCE_ALREADY_ASSIGNED";return reply;
+            }
             inputs.erase(std::remove_if(inputs.begin(),inputs.end(),
                 [channel,musicPlayer,virtualDeckId](const auto& p) {
                     // The decoder is pulled once per audio callback. Never
@@ -2823,6 +2838,11 @@ public:
             if(musicPlayer) {
                 inputs.push_back({channel,-1,-1,true,
                     DynamicSourceKind::playerDeck,virtualDeckId});
+            } else if(parkApplication) {
+                // NONE parks only a runtime scheduling key. No packet uses
+                // this key; the established graph/FX tails and PDC continue.
+                inputs.push_back({channel,-1,-1,true,DynamicSourceKind::playerDeck,
+                                  parkedApplicationPcmSourceId});
             } else if(!disconnect) {
                 DynamicSourcePatch patch;
                 patch.id=channel;patch.inputL=l;patch.inputR=stereo?r:-1;
@@ -3916,6 +3936,10 @@ public:
             doc.legacyIds=nativeAccepted_.graph.ids;
             doc.outputs=nativeAccepted_.hardware;
             doc.request=nativeAccepted_.graph.request;
+            std::erase_if(doc.request.sources,[](const auto& source){
+                return source.kind==armix::mixer::DynamicSourceKind::playerDeck&&
+                       armix::mixer::isEphemeralApplicationPcmSource(source.deckId);
+            });
             doc.waitingAsioInputs=waitingAsioInputs_;
             doc.logicalInputs=logicalInputs_;
             doc.logicalOutputs=logicalOutputs_;
@@ -4059,6 +4083,10 @@ public:
         draft.legacyIds=nativeAccepted_.graph.ids;
         draft.outputs=nativeAccepted_.hardware;
         draft.request=nativeAccepted_.graph.request;
+        std::erase_if(draft.request.sources,[](const auto& source){
+            return source.kind==armix::mixer::DynamicSourceKind::playerDeck&&
+                   armix::mixer::isEphemeralApplicationPcmSource(source.deckId);
+        });
         draft.waitingAsioInputs=waitingAsioInputs_;
         draft.logicalInputs=logicalInputs_;
         draft.logicalOutputs=logicalOutputs_;
@@ -4145,6 +4173,10 @@ public:
             draft.legacyIds=nativeAccepted_.graph.ids;
             draft.outputs=nativeAccepted_.hardware;
             draft.request=nativeAccepted_.graph.request;
+            std::erase_if(draft.request.sources,[](const auto& source){
+                return source.kind==armix::mixer::DynamicSourceKind::playerDeck&&
+                       armix::mixer::isEphemeralApplicationPcmSource(source.deckId);
+            });
             draft.waitingAsioInputs=waitingAsioInputs_;
             draft.logicalInputs=logicalInputs_;
             draft.logicalOutputs=logicalOutputs_;
@@ -5070,11 +5102,15 @@ public:
                     const auto right=enabledPorts_[source.inputR].load(std::memory_order_relaxed);
                     physical->setProperty("portIdRight","in:"+juce::String(right));
                 }
+                if(source.kind==armix::mixer::DynamicSourceKind::playerDeck&&
+                   source.deckId==armix::mixer::parkedApplicationPcmSourceId)
+                    continue; // NONE: only the private prepared lane survives
                 if(source.kind==armix::mixer::DynamicSourceKind::playerDeck) {
                     // Never mislabel an internal PCM decoder as physical
                     // STEREO with no pin. The browser must verify deck ID.
-                    physical->setProperty("sourceFormat","PLAYER");
-                    physical->setProperty("playerDeckId",
+                    const bool application=source.deckId==armix::mixer::applicationPcmSourceId;
+                    physical->setProperty("sourceFormat",application?"APPLICATION":"PLAYER");
+                    physical->setProperty(application?"sourceId":"playerDeckId",
                         juce::String(std::to_string(source.deckId)));
                 } else physical->setProperty(
                     "sourceFormat",source.stereo?"STEREO":"MONO");
@@ -5488,8 +5524,8 @@ public:
             silence();return true;
         }
         if(topologyFault_.load(std::memory_order_acquire) ||
-           playerPcm.size()>2) {
-            silence();return true; // future dual decks are maximum 2
+           playerPcm.size()>armix::mixer::maxVirtualPcmSources) {
+            silence();return true; // bounded callback input frame views
         }
         if(inputCount!=callbackInputCount_.load(std::memory_order_acquire)) {
             topologyFault_.store(true,std::memory_order_release);
@@ -5670,7 +5706,7 @@ public:
                 // the HOST before calling process(). This existing ChannelId
                 // renderer performs all FX/WIRE/MAIN mixing; no second audio
                 // device or per-channel FIFO consumption is permitted.
-                std::array<armix::mixer::DynamicPlayerPcmBlock,2> slice{};
+                std::array<armix::mixer::DynamicPlayerPcmBlock,armix::mixer::maxVirtualPcmSources> slice{};
                 for(std::size_t i=0;i<playerPcm.size();++i) {
                     const auto& source=playerPcm[i];
                     slice[i]={source.deckId,

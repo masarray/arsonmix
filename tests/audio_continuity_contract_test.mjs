@@ -511,7 +511,7 @@ test('R1 admits physical input changes only when the live candidate preserves th
  assert.doesNotMatch(live,/setOutputMuted|disarmSecondaryOutput|editNativeInputTopology/);
  const graph=read('engine/core/DynamicPreparedMixerBlock.h');
  assert.match(graph,/sourceTimelines_!=old.sourceTimelines_/);
- assert.match(graph,/changingSource&&\(n.role!=ChannelRole::input\|\|n.playerDeckId\|\|o.playerDeckId/);
+ assert.match(graph,/changingSource&&\(n.role!=ChannelRole::input\|\|\s*\(!applicationChange&&\(n.playerDeckId\|\|o.playerDeckId\)\)/);
  assert.match(main,/const bool liveEdit=!engine_\.allOutputsDisarmed\(\)\|\|liveSwitch/);
 });
 
@@ -1647,8 +1647,8 @@ test('OS arrival reopens only a closed or nonprogressing original device under b
 test('valid live IN changes use the common late publication gate when PDC or source timeline changes',()=>{
  const lab=read('src/LiveDryRoutingLab.h').split('NativeBusResult patchNativeInputSource(')[1].split('// Definitions are CONTROL metadata')[0];
  const owner=main.split('NativeBusResult withNativeTopologyContinuity(')[1].split('void serviceSecondaryContinuity()')[0];
- assert.ok(lab.indexOf('if(!pins)')<lab.indexOf('if(!outputsDisarmed&&musicPlayer)'));
- assert.match(lab,/if\(!outputsDisarmed&&musicPlayer\)\{\s*reply.error="NATIVE_SOURCE_LIVE_CONTINUITY_UNAVAILABLE"/);
+ assert.ok(lab.indexOf('if(!pins)')<lab.indexOf('if(!outputsDisarmed&&musicPlayer&&!application'));
+ assert.match(lab,/if\(!outputsDisarmed&&musicPlayer&&!application&&nativePlayerSource\(applicationPcmSourceId\)!=channel\)\{\s*reply.error="NATIVE_SOURCE_LIVE_CONTINUITY_UNAVAILABLE"/);
  assert.match(lab,/live&&\(published.fault==Fault::continuityUnavailable\|\|\s*published.fault==Fault::outputArmed\)\?\s*"NATIVE_SOURCE_LIVE_CONTINUITY_UNAVAILABLE":"NATIVE_INPUT_PCM_COMMIT_REJECTED"/);
  assert.match(owner,/reason=="NATIVE_SOURCE_LIVE_CONTINUITY_UNAVAILABLE"/);
  assert.match(owner,/if\(result.accepted\|\|!lateEdit\|\|!continuityRejected\|\|[\s\S]*?return result;/);

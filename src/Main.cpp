@@ -10,6 +10,9 @@
 #include "../integration/ApprovedNativeRuntimeSnapshot.h"
 #include "../integration/ApprovedNativeControlIntent.h"
 #include "LiveAudioEngine.h"
+#if defined(_WIN32)
+#include "ApplicationInputCatalogWin.h"
+#endif
 #if defined(ARMIX_MULTIBAND_FIELD_SMOKE)
 #include "../engine/builtin_fx/multiband/MultibandFieldQualification.h"
 #endif
@@ -1466,6 +1469,7 @@ public:
         hotkeys_.detach(); // stop observing before the JUCE HWND disappears
         stopTimer();
 #if defined(_WIN32)
+        stopApplicationCapture();
         if (powerNoticeHwnd_) {
             RemoveWindowSubclass(powerNoticeHwnd_, &ConsoleWindow::audioPowerWndProc, 0xA50);
             powerNoticeHwnd_ = nullptr;
@@ -1550,6 +1554,27 @@ private:
     bool maximisedBeforeOperatorFullscreen_=false;
     bool topmostBeforeOperatorFullscreen_=false;
     LiveAudioEngine engine_;
+#if defined(_WIN32)
+    using ApplicationCapture=armix::device::WindowsApplicationAudioCapture;
+    struct ApplicationInputRequest {
+        juce::String requestId;
+        armix::ui::ApplicationInputChoice choice;
+        armix::mixer::ChannelId channel{};
+        std::uint64_t epoch{},revision{},roster{},deadline{},generation{};
+    };
+    // Only the two non-RT capture workers and the control thread use this
+    // short producer fence. The installed audio callback never takes it.
+    std::mutex applicationProducerMutex_;
+    std::uint64_t applicationProducerGeneration_{},applicationGenerationCounter_{};
+    ApplicationCapture applicationCapture_[2];
+    int applicationActive_=-1,applicationStaged_=-1;
+    std::optional<ApplicationInputRequest> applicationRequest_;
+    std::vector<armix::ui::ApplicationInputChoice> applicationChoices_;
+    juce::String applicationChoiceLease_,applicationInputLabel_;
+    std::uint64_t applicationChoiceSerial_{},applicationChoiceExpiry_{};
+    armix::mixer::ChannelId applicationChoiceChannel_{};
+    bool applicationListPending_{};
+#endif
     armix::soundpad::NativeSoundPadController soundPad_{engine_,settingsDirectory().getChildFile("soundpad-bank-v1.json")};
     std::unique_ptr<juce::FileChooser> soundPadChooser_;
     std::unique_ptr<SoundPadDesktopWindow> soundPadWindow_;
@@ -5065,6 +5090,10 @@ private:
             const bool streamReady=bool(live.getProperty("secondaryOutputReady",false))&&
                 !bool(live.getProperty("secondaryOutputFault",false));
             obj->setProperty("secondaryOutputFault",live.getProperty("secondaryOutputFault",false));
+#if defined(_WIN32)
+            obj->setProperty("applicationInputAvailable",ApplicationCapture::supported());
+            obj->setProperty("applicationInputLabel",applicationInputLabel_);
+#endif
             obj->setProperty("secondaryOutputName",live.getProperty("secondaryOutputName",""));
             obj->setProperty("secondaryOutputRecovering",secondaryRecoveryPending()||startupMonitorRetryVisible());
             obj->setProperty("secondaryOutputRecoveryName",secondaryRecoveryName());
@@ -12400,9 +12429,175 @@ private:
             "CH "+juce::String(lane+1)+" slot "+juce::String(position+1));
         if(promotedChannel)emitApprovedNativeSnapshot();
     }
+#if defined(_WIN32)
+    void publishApplicationInput(const char* event,std::unique_ptr<juce::DynamicObject> value) {
+        if(browser_.loaded)browser_.emitEventIfBrowserIsVisible(event,juce::var(value.release()));
+    }
+    void applicationInputResult(const juce::String& request,const char* error) {
+        auto result=std::make_unique<juce::DynamicObject>();
+        result->setProperty("requestId",request);
+        result->setProperty("ok",error==nullptr);
+        if(error)result->setProperty("message",error);
+        publishApplicationInput("arMixApplicationInputResult",std::move(result));
+    }
+    void stopApplicationProducer() noexcept {
+        // Revoke the writer before asking it to exit. The callback keeps
+        // draining a silent ingress, never touches worker lifecycle.
+        std::lock_guard lock(applicationProducerMutex_);
+        applicationProducerGeneration_=0;
+        engine_.applicationInput().stop();
+    }
+    void stopApplicationCapture() noexcept {
+        stopApplicationProducer();
+        for(auto& capture:applicationCapture_)capture.requestStop();
+        applicationActive_=applicationStaged_=-1;
+        applicationRequest_.reset();
+    }
+    void serviceApplicationCapture() {
+        for(int i=0;i<2;++i)
+            if(i!=applicationActive_&&i!=applicationStaged_)(void)applicationCapture_[i].tryReap();
+        if(applicationActive_>=0) {
+            const auto state=applicationCapture_[applicationActive_].snapshot().state;
+            const bool bound=engine_.applicationInputChannel().value!=0;
+            if(!bound||state!=ApplicationCapture::State::active) {
+                stopApplicationProducer();
+                applicationCapture_[applicationActive_].requestStop();
+                applicationActive_=-1;
+                applicationInputLabel_=bound?"Application Audio (stopped)":juce::String{};
+                if(bound)emitNotice("Application audio stopped · choose the application from IN again",false);
+            }
+        }
+        if(!applicationRequest_)return;
+        const auto state=applicationCapture_[applicationStaged_].snapshot().state;
+        if(state==ApplicationCapture::State::starting&&
+           static_cast<std::uint64_t>(monotonicMilliseconds())<applicationRequest_->deadline)return;
+        auto request=std::move(*applicationRequest_);
+        applicationRequest_.reset();
+        const auto owner=engine_.applicationInputChannel();
+        const bool canCommit=state==ApplicationCapture::State::active&&engine_.applicationInput().ready()&&
+            (owner.value==0||owner==request.channel)&&
+            engine_.nativeTopologyMatches(request.epoch,request.revision);
+        auto accepted=canCommit&&owner==request.channel;
+        if(canCommit&&!accepted) {
+            // Never use the optional fallback that gates unrelated output.
+            auto result=withNativeTopologyContinuity(request.epoch,request.revision,false,[&]{
+                return engine_.patchNativeInputSource(request.epoch,request.revision,request.roster,
+                    request.channel,-1,-1,true,armix::device::applicationSourceId);
+            },true);
+            accepted=result.accepted;
+        }
+        if(!accepted){
+            applicationCapture_[applicationStaged_].requestStop();
+            applicationStaged_=-1;
+            applicationInputResult(request.requestId,state==ApplicationCapture::State::active?
+                "Routing changed before application audio was ready. The previous input was kept.":
+                "Could not start audio from that application. The previous input was kept.");
+            return;
+        }
+        {
+            std::lock_guard lock(applicationProducerMutex_);
+            engine_.applicationInput().stop(); // invalidate old packets
+            engine_.applicationInput().start();
+            applicationProducerGeneration_=request.generation;
+        }
+        if(applicationActive_>=0)applicationCapture_[applicationActive_].requestStop();
+        applicationActive_=std::exchange(applicationStaged_,-1);
+        applicationInputLabel_=request.choice.label.upToFirstOccurrenceOf(" · ",false,false);
+        applicationInputResult(request.requestId,nullptr);
+        emitApprovedNativeSnapshot();
+    }
+    void handleApplicationInput(const juce::String& action,const juce::var& args) {
+        const auto request=args.getProperty("requestId",{}).toString();
+        if(!request.startsWith("app-in-")||request.length()>64)return;
+        std::uint64_t id{},epoch{},revision{},roster{};
+        if(!ApplicationCapture::supported()||!armix::console::approvedNativeId(args.getProperty("channelId",{}),id)||
+           !armix::console::approvedNativeId(args.getProperty("deviceEpoch",{}),epoch)||
+           !armix::console::approvedNativeId(args.getProperty("graphRevision",{}),revision)||
+           !armix::console::approvedNativeId(args.getProperty("rosterRevision",{}),roster)||
+           !engine_.nativeTopologyMatches(epoch,revision)) {
+            applicationInputResult(request,"Choose an application after the mixer input is ready.");
+            return;
+        }
+        const armix::mixer::ChannelId target{id};
+        if(action=="applicationInputStop"){
+            if(engine_.applicationInputChannel()!=target){
+                applicationInputResult(request,"This channel no longer owns the application input.");return;
+            }
+            stopApplicationCapture();
+            applicationInputLabel_="Application Audio (stopped)";
+            applicationInputResult(request,nullptr);
+            emitApprovedNativeSnapshot();
+            return;
+        }
+        if(action=="applicationInputList"){
+            if(applicationListPending_){applicationInputResult(request,"Refreshing available applications.");return;}
+            applicationChoices_.clear();applicationChoiceLease_.clear();
+            applicationListPending_=true;
+            auto safe=juce::Component::SafePointer<ConsoleWindow>(this);
+            if(!juce::Thread::launch([safe,request,target,epoch,revision]{
+                std::vector<armix::ui::ApplicationInputChoice> choices;
+                try { choices=armix::ui::listApplicationInputChoices(); } catch(...) {}
+                juce::MessageManager::callAsync([safe,request,target,epoch,revision,choices=std::move(choices)]() mutable {
+                    if(!safe)return;
+                    safe->applicationListPending_=false;
+                    if(!safe->engine_.nativeTopologyMatches(epoch,revision)){
+                        safe->applicationInputResult(request,"Routing changed. Open the application list again.");return;
+                    }
+                    safe->applicationChoices_=std::move(choices);
+                    safe->applicationChoiceChannel_=target;
+                    safe->applicationChoiceExpiry_=static_cast<std::uint64_t>(safe->monotonicMilliseconds())+60'000;
+                    safe->applicationChoiceLease_=juce::String(std::to_string(++safe->applicationChoiceSerial_));
+                    auto reply=std::make_unique<juce::DynamicObject>();
+                    reply->setProperty("requestId",request);reply->setProperty("lease",safe->applicationChoiceLease_);
+                    juce::Array<juce::var> rows;
+                    for(const auto& choice:safe->applicationChoices_)rows.add(choice.label);
+                    reply->setProperty("labels",juce::var(std::move(rows)));
+                    safe->publishApplicationInput("arMixApplicationInputList",std::move(reply));
+                });
+            })){
+                applicationListPending_=false;applicationInputResult(request,"Could not list running applications.");
+            }
+            return;
+        }
+        if(applicationChoiceLease_.isEmpty()||args.getProperty("lease",{}).toString()!=applicationChoiceLease_||
+           target!=applicationChoiceChannel_||static_cast<std::uint64_t>(monotonicMilliseconds())>=applicationChoiceExpiry_||
+           !args.getProperty("index",{}).isInt()) {
+            applicationInputResult(request,"Application list expired. Open IN and choose again.");return;
+        }
+        const int index=static_cast<int>(args.getProperty("index",{}));
+        if(index<0||static_cast<std::size_t>(index)>=applicationChoices_.size())return;
+        auto choice=applicationChoices_[static_cast<std::size_t>(index)];
+        applicationChoiceLease_.clear();
+        const auto assigned=engine_.applicationInputChannel();
+        if(assigned.value&&assigned!=target) {
+            applicationInputResult(request,"Application audio is already assigned to another channel. Keep that channel or change its IN first.");
+            return;
+        }
+        const int slot=applicationActive_==0?1:0;
+        if(applicationRequest_||!applicationCapture_[slot].tryReap()){
+            applicationInputResult(request,"Application audio is still switching. The current input is unchanged.");
+            return;
+        }
+        const auto generation=++applicationGenerationCounter_;
+        if(!applicationCapture_[slot].start(choice.pid,choice.creationTime,[this,generation](const float* left,const float* right,int frames){
+            std::lock_guard lock(applicationProducerMutex_);
+            if(applicationProducerGeneration_==generation)engine_.applicationInput().push(left,right,frames);
+        })){
+            applicationInputResult(request,"The selected application has closed. Open IN and choose it again.");
+            return;
+        }
+        applicationStaged_=slot;
+        applicationRequest_=ApplicationInputRequest{request,std::move(choice),target,epoch,revision,roster,
+            static_cast<std::uint64_t>(monotonicMilliseconds())+5'000,generation};
+    }
+#endif
     void onAction (const juce::var& args)
     {
         auto action = args.getProperty ("action", {}).toString();
+#if defined(_WIN32)
+        if(action=="applicationInputList"||action=="applicationInputSelect"||action=="applicationInputStop")
+            return handleApplicationInput(action,args);
+#endif
 #if defined(ARMIX_SONKU_NATIVE_GUI_PILOT)
         if(action=="nativeSonKuEditorOpen")return openNativeSonKuPilot(args);
 #endif
@@ -18571,6 +18766,9 @@ private:
             observeNativeCallbackHeartbeat(); // atomic-only during nested vendor dispatch
             return;
         }
+#if defined(_WIN32)
+        if(!updaterProbeMode_)serviceApplicationCapture();
+#endif
         if(!updaterProbeMode_){soundPad_.service();publishSoundPad();}
 #if defined(ARMIX_NATIVE_LIMITER_CANDIDATE)
         serviceLimiterWeb();

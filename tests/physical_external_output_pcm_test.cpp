@@ -9,6 +9,7 @@
 #include "../engine/core/LiveOutputRouteGate.h"
 #include "../engine/core/NativeOutputTransition.h"
 #include "../engine/device/LogicalOutputRegistry.h"
+#include "../engine/device/ApplicationPcmIngress.h"
 #include "../src/NativeOutputBusPatch.h"
 #include <array>
 #include <bit>
@@ -86,7 +87,8 @@ struct Harness {
         const auto report=publisher.commit(roster,request,0,epoch,epoch,true);
         assert(report.ok()&&report.revision==1);
     }
-    bool render(int activePorts=8,DynamicProgrammeTap* programme=nullptr,int quantum=frames,bool missingMonitor=false) {
+    bool render(int activePorts=8,DynamicProgrammeTap* programme=nullptr,int quantum=frames,bool missingMonitor=false,
+                std::span<const DynamicPlayerPcmBlock> virtualSources={}) {
         auto fx=[this](ChannelId id,float* l,float* r,int n) noexcept {
             // Native insert once per BLOCK, even with MAIN+EXTERNAL fan-out.
             if(id==voice&&voiceMove)voiceMove->apply(l,r,n);
@@ -102,7 +104,7 @@ struct Harness {
         return publisher.render(epoch,inputPointers.data(),4,
             output[0].data(),output[1].data(),quantum,false,fx,
             monitor.value&&!missingMonitor?output[6].data():nullptr,
-            monitor.value&&!missingMonitor?output[7].data():nullptr,{},{},{},
+            monitor.value&&!missingMonitor?output[7].data():nullptr,{},{},virtualSources,
             outputPointers.data(),activePorts,{},0,nullptr,nullptr,missingMonitor,nullptr,0,programme);
     }
 };
@@ -1186,6 +1188,73 @@ static void verifyDormantMusicWakesWhileMicKeepsItsLatencyAndOutput(int busCount
     assert(h.publisher.latencySamples(h.epoch,3)==256);
     std::printf("LIVE_DORMANT_VC12_JOIN_THROUGH_%d_BUSES_MIC_EXTERNAL_AND_PDC_PRESERVED_PASS\n",busCount);
 }
+static void verifyApplicationPcmJoinsWithoutInterruptingMic() {
+    using Ingress=armix::device::ApplicationPcmIngress;
+    Harness h(true,false,false,MainLatencyPolicy::independentChannels);
+    assert(h.roster.edit(h.roster.revision(),std::array{out(h.voice,h.main),out(h.music,h.main)}).ok());
+    h.request.sources={{h.voice,0,1,true}};
+    auto owner=std::make_shared<ChannelId>(h.voice);
+    auto plan=[&](std::uint64_t revision,bool source){
+        DynamicNativeSessionPublisher::FxPlan fx;
+        fx.deviceEpoch=h.epoch;fx.graphRevision=revision;
+        fx.owner=owner;fx.context=owner.get();
+        if(source)fx.sourceJoin=h.music;
+        fx.render=+[](void*,ChannelId,float*,float*,int) noexcept {};
+        return fx;
+    };
+    assert(h.publisher.commit(h.roster,h.request,1,h.epoch,h.epoch,true,plan(2,false)).ok());
+    assert(h.publisher.setExternalOutput(h.epoch,2,h.voice,2,3,8));
+    DynamicProgrammeTap stream;stream.requested=h.voice;
+    for(int i=0;i<4;++i)assert(h.render(8,&stream));
+    const auto before=h.output;
+    assert(before[0].back()>0.f&&before[2].back()>0.f);
+    Ingress capture;
+    assert(!capture.start());
+    assert(capture.prepareDevice(Ingress::rate,Harness::frames)&&capture.start());
+    std::array<float,Harness::frames> appL{},appR{};
+    std::array<float,Ingress::capacity/2> packetL{},packetR{};
+    packetL.fill(.12f);packetR.fill(.08f);
+    assert(capture.pull(appL.data(),appR.data(),Harness::frames)); // generation fence
+    assert(capture.push(packetL.data(),packetR.data(),packetL.size())==int(packetL.size()));
+    auto withApp=h.request;
+    withApp.sources.push_back({h.music,-1,-1,true,DynamicSourceKind::playerDeck,
+                               armix::device::applicationSourceId});
+    const auto handoff=[&](const DynamicGraphRequest& r,std::uint64_t rev) {
+        return h.publisher.commit(h.roster,r,rev,h.epoch,h.epoch,false,plan(rev+1,true),
+            false,true,nullptr,nullptr,true,{},0,[]{return true;},
+            false,false,false,RetirementCommitMode::synchronous,{},8);
+    };
+    assert(handoff(withApp,2).ok());
+    assert(capture.pull(appL.data(),appR.data(),Harness::frames));
+    const std::array app{DynamicPlayerPcmBlock{armix::device::applicationSourceId,
+                                               appL.data(),appR.data()}};
+    assert(h.render(8,&stream,Harness::frames,false,app));
+    assert(h.output[2]==before[2]&&h.output[3]==before[3]);
+    assert(h.output[0].back()>before[0].back()&&h.output[1].back()>before[1].back());
+    capture.stop();
+    assert(!capture.pull(appL.data(),appR.data(),Harness::frames));
+    assert(!capture.push(packetL.data(),packetR.data(),packetL.size()));
+    assert(h.render(8,&stream)&&h.output==before);
+    assert(capture.start());
+    assert(capture.pull(appL.data(),appR.data(),Harness::frames));
+    assert(std::all_of(appL.begin(),appL.end(),[](float v){return v==0.f;}));
+    // The stopped app's private parking key preserves schedule and ties.
+    // Even a graph caller accidentally submitting a parked PCM view cannot leak.
+    auto parked=withApp;
+    parked.sources.back().deckId=parkedApplicationPcmSourceId;
+    assert(handoff(parked,3).ok());
+    const std::array fakeParked{DynamicPlayerPcmBlock{parkedApplicationPcmSourceId,
+                                                    packetL.data(),packetR.data()}};
+    assert(h.render(8,&stream,Harness::frames,false,fakeParked)&&h.output==before);
+    assert(handoff(withApp,4).ok());
+    assert(h.render(8,&stream)&&h.output==before);
+    auto physical=h.request;physical.sources.push_back({h.music,2,3,true});
+    assert(handoff(physical,5).ok());
+    assert(h.render(8,&stream)&&h.output[2]==before[2]&&h.output[3]==before[3]);
+    capture.deviceStopped();
+    assert(!capture.active()&&!capture.start());
+    std::puts("LIVE_APPLICATION_CAPTURE_JOINS_WITHOUT_INTERRUPT_MAIN_MIC_EXT_OR_STREAM_PASS");
+}
 static void verifyNewWorkspaceCommitsSilenceWithoutDisarmingTheCallback() {
     Harness h;
     assert(h.render()&&h.render());
@@ -1215,6 +1284,7 @@ static void verifyNewWorkspaceCommitsSilenceWithoutDisarmingTheCallback() {
 }
 
 int main() {
+    verifyApplicationPcmJoinsWithoutInterruptingMic();
     for(int n=0;n<=2;++n)verifyDormantMusicWakesWhileMicKeepsItsLatencyAndOutput(n);
     verifyNewWorkspaceCommitsSilenceWithoutDisarmingTheCallback();
     verifyMainRemapKeepsTheProgramTap();

@@ -71,6 +71,9 @@
       const verified=left&&Number.isSafeInteger(l)&&
         (src.sourceFormat!=="STEREO"||right&&Number.isSafeInteger(r));
       out.input=native?.retained&&src.bindingState==="NEEDS_REMAP"?REMAP:
+        src.sourceFormat==="APPLICATION"&&src.sourceId==="4"?
+          (typeof native?.raw?.applicationInputLabel==="string"&&native.raw.applicationInputLabel||
+            "Application Audio"):
         src.sourceFormat==="PLAYER"&&["1","2"].includes(src.playerDeckId)?
           (src.playerDeckId==="2"?"SoundPad":"Music Player"):
         verified?inputLabel({mode:src.sourceFormat==="STEREO"?"STEREO":"MONO",
