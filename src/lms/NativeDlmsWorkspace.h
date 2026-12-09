@@ -5,6 +5,7 @@
 #include "../NativeOwnedFloatingWindow.h"
 #include "../MixerLedMeter.h"
 #include "DlmsWorkspaceLayout.h"
+#include "DlmsCompressorViewModel.h"
 #include "../../engine/lms/OfflineSpeakerEditor.h"
 #include <BinaryData.h>
 #include <charconv>
@@ -28,6 +29,12 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
     std::uint64_t mainEpoch_=0,mainFrame_=0;
     enum class Module { peq, compressor, delay, limiter, routing, outputMap };
     Module module_=Module::peq;
+    CompressorGrHistory compHistory_;
+    std::uint64_t compEpoch_=0,compPlan_=0,compRevision_=0;
+    int compPin_=-1;
+    double compLastMs_=-1.;
+    armix::ui::meter::PortraitLedPainter compLed_;
+    int compLedRows_=0;
     int selectedBand_=0,mapFirst_=0;
     juce::Path moduleCurve_;
     R moduleCurveBounds_{};
@@ -50,7 +57,7 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
     // All accepted edits still pass through the native session revision.
     std::string dspId_;
     juce::TextEditor numeric_;
-    enum class Field {gain,delay,ceiling,frequency,q,peqGain,boundary,compThreshold,compRatio,compAttack,compRelease,compKnee,compMakeup,compMix};
+    enum class Field {gain,delay,ceiling,frequency,q,peqGain,boundary,compThreshold,compRatio,compAttack,compRelease,compKnee,compMakeup};
     Field field_=Field::gain;
     int fieldBand_=0;
     std::uint64_t entryRev_=0;
@@ -157,7 +164,7 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
     void openDsp(std::string id,Module mode){
         if(id.empty())return;
         cancelEntry();menuId_.clear();filterOverlay_=false;dspId_=std::move(id);module_=mode;
-        selectedBand_=0;mapFirst_=0;notice_.clear();repaint();
+        selectedBand_=0;mapFirst_=0;compHistory_.reset();compLastMs_=-1.;notice_.clear();repaint();
     }
     void openSelectedDsp(Module mode){openDsp(selectedId(),mode);}
     void openSelectedPort(){auto id=selectedId();if(!id.empty())openPorts(id);}
@@ -166,11 +173,14 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
         const int height=std::min(width>=1008?330:width>=700?396:366,getHeight()-16);
         return { (getWidth()-width)/2,std::clamp(geo_.graph.y-36,8,std::max(8,getHeight()-height-8)),width,height };
     }
-    R closeKey()const {auto m=dspRect();return {m.getRight()-46,m.getY()+3,38,26};}
-    R dspLinkKey()const {auto m=dspRect();return {m.getRight()-148,m.getY()+3,94,26};}
+    CompressorLayout compGeometry()const {auto m=dspRect();return compressorLayout(m.getWidth(),m.getHeight());}
+    R compRect(Rect r)const {return rect(r).translated(dspRect().getX(),dspRect().getY());}
+    R closeKey()const {auto m=dspRect();if(module_==Module::compressor&&compGeometry().fits)return compRect(compGeometry().close);return {m.getRight()-46,m.getY()+3,38,26};}
+    R dspLinkKey()const {auto m=dspRect();if(module_==Module::compressor&&compGeometry().fits)return compRect(compGeometry().link);return {m.getRight()-148,m.getY()+3,94,26};}
     R editorBody()const {return dspRect().reduced(10,0).withTrimmedTop(42).withTrimmedBottom(27);}
     R moduleGraph()const {
         auto b=editorBody();
+        if(module_==Module::compressor&&compGeometry().fits)return compRect(compGeometry().graph);
         if(module_==Module::peq)return b.getWidth()>=900?b.withWidth(b.getWidth()*65/100).withHeight(178):b.withHeight(155);
         return b.withWidth(b.getWidth()*(module_==Module::limiter?52:43)/100).withTrimmedBottom(36);
     }
@@ -186,8 +196,9 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
     R bandKey(int i)const {return gridCell(controls(),i%4,4,28).translated(0,i<4?0:82);}
     R peqValue(int i)const{return gridCell(controls().withTrimmedTop(30),i,4,48);}
     R peqAction(int i)const{return gridCell(controls().withTrimmedTop(110),i,3,28);}
-    R compCell(int i)const{return gridCell(controls(),i,controls().getWidth()>=480?4:2,53);}
-    R compToggle()const {auto g=moduleGraph();return {g.getX(),g.getBottom()+6,g.getWidth(),26};}
+    R compCell(int i)const{return compGeometry().fits?compRect(compGeometry().knobs[static_cast<std::size_t>(i)]):gridCell(controls(),i,2,53);}
+    R compValue(int i)const{return compGeometry().fits?compRect(compGeometry().values[static_cast<std::size_t>(i)]):compCell(i).withTrimmedTop(17);}
+    R compToggle()const {if(compGeometry().fits)return compRect(compGeometry().toggle);auto g=moduleGraph();return {g.getX(),g.getBottom()+6,g.getWidth(),26};}
     R delayCell(int i)const{return gridCell(editorBody(),i,3,110,8);}
     R delayValue(int i)const{return delayCell(i).withTrimmedTop(80).withHeight(25);}
     R polarityKey(bool invert)const{return delayCell(2).withTrimmedTop(invert?61:26).withHeight(29);}
@@ -247,13 +258,13 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
                     else if(field_==Field::q)b.q=value;else b.gainDb=value;
                     e.peq=std::move(eq);break;
                 }
-                case Field::compThreshold:case Field::compRatio:case Field::compAttack:case Field::compRelease:case Field::compKnee:case Field::compMakeup:case Field::compMix:{
+                case Field::compThreshold:case Field::compRatio:case Field::compAttack:case Field::compRelease:case Field::compKnee:case Field::compMakeup:{
                     auto c=p->compressor;const auto n=static_cast<float>(value);
                     switch(field_){
                         case Field::compThreshold:c.settings.thresholdDb=n;break;case Field::compRatio:c.settings.ratio=n;break;
                         case Field::compAttack:c.settings.attackMs=n;break;case Field::compRelease:c.settings.releaseMs=n;break;
                         case Field::compKnee:c.settings.kneeDb=n;break;case Field::compMakeup:c.settings.makeupDb=n;break;
-                        case Field::compMix:c.settings.mix=n;break;default:break;
+                        default:break;
                     }e.compressor=c;break;
                 }
                 case Field::boundary:break;
@@ -271,11 +282,13 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
         if(knob_.isValid())g.drawImageWithin(knob_,r.getCentreX()-25,r.getY()+22,50,50,juce::RectanglePlacement::centred);
         auto v=r.withTrimmedTop(80).withHeight(25);recess(g,v);text(g,value,v,13.f,juce::Colour(0xff99e4f7),juce::Justification::centred);
     }
-    R responsePlot()const{return moduleGraph().withTrimmedLeft(30).withTrimmedRight(12).withTrimmedTop(23).withTrimmedBottom(22);}
+    R responsePlot()const{if(module_==Module::compressor&&compGeometry().fits)return compRect(compGeometry().slope);return moduleGraph().withTrimmedLeft(30).withTrimmedRight(12).withTrimmedTop(23).withTrimmedBottom(22);}
     void drawModuleGraph(juce::Graphics& g,const OutputPatch& p){
         auto outer=moduleGraph(),b=responsePlot();recess(g,outer);
         const bool eq=module_==Module::peq;
-        text(g,eq?"PARAMETRIC RESPONSE":module_==Module::compressor?"STATIC TRANSFER":"DIGITAL SAMPLE CEILING",outer.withHeight(20).reduced(6,0),10.f);
+        auto label=outer.withHeight(20).reduced(6,0);
+        if(module_==Module::compressor&&compGeometry().fits)label.setY(b.getY()-23);
+        text(g,eq?"PARAMETRIC RESPONSE":module_==Module::compressor?"COMPRESSOR SLOPE":"DIGITAL SAMPLE CEILING",label,10.f);
         const double sr=design()?rate(*design()):48000.;
         const auto rev=engine_.dlmsDesignRevision();
         if(moduleCurveBounds_!=b||moduleCurveRevision_!=rev||moduleCurveKind_!=module_||moduleCurveId_!=p.outputId||moduleCurveRate_!=sr){
@@ -308,6 +321,57 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
         g.setColour(juce::Colour(0xff65d3ec));g.strokePath(moduleCurve_,juce::PathStrokeType(1.8f));
         if(eq)for(std::size_t i=0;i<p.peq.size();++i){const auto& v=p.peq[i];const float x=float(b.getX()+fractionAt(v.frequencyHz,sr)*b.getWidth()),y=float(b.getY()+(12.-std::clamp(v.gainDb,-12.,12.))*b.getHeight()/24.);g.setColour(int(i)==selectedBand_?juce::Colour(0xffe3f5fa):juce::Colour(0xff65d3ec));g.drawEllipse(x-4.f,y-4.f,8.f,8.f,1.5f);}
     }
+    void paintComp(juce::Graphics& g,const OutputPatch& p){
+        drawModuleGraph(g,p);
+        const auto layout=compGeometry();const auto& c=p.compressor.settings;
+        constexpr const char* names[]{"Threshold","Ratio","Attack","Release","Knee","Makeup"};
+        const float values[]{c.thresholdDb,c.ratio,c.attackMs,c.releaseMs,c.kneeDb,c.makeupDb};
+        constexpr float lo[]{-60.f,1.f,.1f,10.f,0.f,-12.f},hi[]{0.f,20.f,100.f,2000.f,24.f,24.f};
+        if(layout.fits)metal(g,compRect(layout.bay));
+        for(int n=0;n<6;++n){
+            const auto cell=compCell(n);const auto value=compValue(n);
+            const auto str=juce::String(values[n],n==1?1: n==2||n==3?1:1)+(n==1?" : 1":n==2||n==3?" ms":" dB");
+            if(!layout.fits){drawValue(g,cell,names[n],str);continue;}
+            text(g,names[n],cell.withHeight(14),10.f,juce::Colour(0xffc5d6dd),juce::Justification::centred);
+            const float cx=float(cell.getCentreX()),cy=float(cell.getY()+32);
+            const float u=std::clamp((values[n]-lo[n])/(hi[n]-lo[n]),0.f,1.f);
+            juce::Path arc;arc.addCentredArc(cx,cy,17.f,17.f,0.f,-2.35f,2.35f,true);
+            g.setColour(juce::Colour(0xff62717a));g.strokePath(arc,juce::PathStrokeType(2.f));
+            juce::Path pos;pos.addCentredArc(cx,cy,17.f,17.f,0.f,-2.35f,-2.35f+4.7f*u,true);
+            g.setColour(juce::Colour(0xfff0bc79));g.strokePath(pos,juce::PathStrokeType(2.f));
+            if(knob_.isValid())g.drawImageWithin(knob_,int(cx)-14,int(cy)-14,28,28,juce::RectanglePlacement::centred);
+            const float angle=-2.35f+4.7f*u;
+            g.setColour(juce::Colour(0xfff0bc79));g.drawLine(cx+std::sin(angle)*8.f,cy-std::cos(angle)*8.f,cx+std::sin(angle)*12.f,cy-std::cos(angle)*12.f,1.2f);
+            recess(g,value);text(g,str,value,11.f,juce::Colour(0xffd5edf2),juce::Justification::centred);
+        }
+        key(g,compToggle(),p.compressor.enabled?"COMP ON":"COMP OFF",p.compressor.enabled);
+        if(!layout.fits)return;
+        const auto plot=compRect(layout.history),outer=moduleGraph(),meter=compRect(layout.meter),lane=compRect(layout.led);
+        text(g,"GAIN REDUCTION",outer.withHeight(19).reduced(10,0),9.f,juce::Colour(0xfff0a194));
+        float range=12.f;for(std::size_t i=0;i<CompressorGrHistory::capacity;++i){const auto s=compHistory_.at(i);if(s.valid)range=std::max(range,std::ceil(s.db/6.f)*6.f);}
+        for(int j=0;j<2;++j){const int y=j?plot.getBottom():plot.getY();g.setColour(juce::Colour(0xff354b54));g.drawHorizontalLine(y,float(plot.getX()),float(plot.getRight()));text(g,juce::String(j?-range:0.f,0),{outer.getX()+1,y-7,29,14},9.f,juce::Colour(0xffe3a294),juce::Justification::centredRight);}
+        text(g,"−6s",{plot.getX()-13,plot.getBottom()+2,30,14},9.f);text(g,"NOW",{plot.getRight()-34,plot.getBottom()+2,34,14},9.f,juce::Colour(0xff9db6c0),juce::Justification::centredRight);
+        juce::Path line,fill;bool run=false;float lastX=0.f;
+        for(std::size_t i=0;i<CompressorGrHistory::capacity;++i){
+            const auto s=compHistory_.at(i);const float x=float(plot.getX())+float(plot.getWidth())*float(i)/float(CompressorGrHistory::capacity-1);
+            if(!s.valid){if(run){fill.lineTo(lastX,float(plot.getY()));fill.closeSubPath();run=false;}continue;}
+            const float y=float(plot.getY())+float(plot.getHeight())*std::clamp(s.db/range,0.f,1.f);
+            if(!run){line.startNewSubPath(x,y);fill.startNewSubPath(x,float(plot.getY()));fill.lineTo(x,y);run=true;}else{line.lineTo(x,y);fill.lineTo(x,y);}lastX=x;
+        }
+        if(run){fill.lineTo(lastX,float(plot.getY()));fill.closeSubPath();}
+        g.setGradientFill(juce::ColourGradient(juce::Colour(0x19ef766b),0,float(plot.getY()),juce::Colour(0x6bf16b60),0,float(plot.getBottom()),false));g.fillPath(fill);g.setColour(juce::Colour(0xfff78f81));g.strokePath(line,juce::PathStrokeType(1.25f));
+        recess(g,meter);text(g,"GR",meter.withHeight(20),9.f,juce::Colour(0xffc5d6dd),juce::Justification::centred);
+        const auto sample=compHistory_.latest();const bool valid=sample.valid&&compLastMs_>=0.&&juce::Time::getMillisecondCounterHiRes()-compLastMs_<=500.;
+        g.setColour(juce::Colour(0xff26343b));g.fillRect(lane.reduced(2,0));
+        if(compLedRows_==layout.rows){
+            armix::ui::meter::LaneState state;state.lit=valid?compressorLedSteps(sample.db,layout.rows):0;
+            juce::Graphics::ScopedSaveState save(g);
+            g.addTransform(juce::AffineTransform::rotation(juce::MathConstants<float>::pi,float(lane.getCentreX()),float(lane.getY())+float(layout.rows*14)*.5f));
+            compLed_.paint(g,float(lane.getX()),float(lane.getY()),state);
+        }
+        for(int j=0;j<5;++j)text(g,juce::String(-6*j),{meter.getX()+17,lane.getY()+(lane.getHeight()-14)*j/4,26,12},9.f,juce::Colour(0xffa2b8bf));
+        text(g,valid?juce::String(-sample.db,1)+" dB":juce::String("— dB"),meter.withTrimmedTop(meter.getHeight()-23).withHeight(18),9.f,juce::Colour(0xffd5edf2),juce::Justification::centred);
+    }
     void paintDsp(juce::Graphics& g,const OutputPatch& p){
         auto m=dspRect();metal(g,m);face(g,m.withHeight(32),juce::Colour(0xff344a55));
         const char* title=module_==Module::peq?"OUTPUT PEQ":module_==Module::compressor?"COMPRESSOR":module_==Module::delay?"DELAY / POL":module_==Module::limiter?"LIMITER":module_==Module::routing?"ROUTING":"OUTPUT MAP";
@@ -321,11 +385,7 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
             else text(g,"Add a PEQ band",controls().withTrimmedTop(32).withHeight(40),12.f);
             key(g,peqAction(0),"+ Add");key(g,peqAction(1),"Delete");key(g,peqAction(2),"Bypass band");
         }else if(module_==Module::compressor){
-            drawModuleGraph(g,p);const auto& c=p.compressor.settings;
-            constexpr const char* names[]{"Threshold","Ratio","Attack ms","Release ms","Knee dB","Makeup dB","Mix 0-1"};
-            const float values[]{c.thresholdDb,c.ratio,c.attackMs,c.releaseMs,c.kneeDb,c.makeupDb,c.mix};
-            for(int n=0;n<7;++n)drawValue(g,compCell(n),names[n],juce::String(values[n],2));
-            key(g,compToggle(),p.compressor.enabled?"COMP ON":"COMP OFF",p.compressor.enabled);
+            paintComp(g,p);
         }else if(module_==Module::delay){
             drawKnob(g,delayCell(0),"DELAY",juce::String(p.delayMs,2)+" ms");drawKnob(g,delayCell(1),"OUTPUT TRIM",juce::String(p.gainDb,1)+" dB");
             text(g,"POLARITY",delayCell(2).withHeight(17),11.f,juce::Colour(0xffc5d6dd),juce::Justification::centred);
@@ -348,9 +408,9 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
         if(module_!=Module::routing&&module_!=Module::outputMap&&dspLinkKey().contains(at)){linked_=!linked_;repaint();return;}
         if(module_==Module::compressor){
             if(compToggle().contains(at)){auto c=p->compressor;c.enabled=!c.enabled;e.compressor=c;editDsp(e,rev);return;}
-            const auto& c=p->compressor.settings;const float values[]{c.thresholdDb,c.ratio,c.attackMs,c.releaseMs,c.kneeDb,c.makeupDb,c.mix};
-            constexpr Field fields[]{Field::compThreshold,Field::compRatio,Field::compAttack,Field::compRelease,Field::compKnee,Field::compMakeup,Field::compMix};
-            for(int n=0;n<7;++n)if(compCell(n).contains(at)){beginEntry(fields[n],0,values[n],compCell(n).withTrimmedTop(17));return;}return;
+            const auto& c=p->compressor.settings;const float values[]{c.thresholdDb,c.ratio,c.attackMs,c.releaseMs,c.kneeDb,c.makeupDb};
+            constexpr Field fields[]{Field::compThreshold,Field::compRatio,Field::compAttack,Field::compRelease,Field::compKnee,Field::compMakeup};
+            for(int n=0;n<6;++n)if(compCell(n).contains(at)){beginEntry(fields[n],0,values[n],compValue(n));return;}return;
         }
         if(module_==Module::delay){
             if(delayCell(0).contains(at))beginEntry(Field::delay,0,p->delayMs,delayValue(0));
@@ -412,6 +472,13 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
         mainLanes_[1].observe(mainNew,20.f*std::log10(std::max(1.e-6f,main.right)),now,rows_);
         if(designRev_!=engine_.dlmsDesignRevision()||(design()&&rate(*design())!=graphRate_))rebuild();
         if(!dspId_.empty()&&!dspOutput())closeDsp();
+        if(module_==Module::compressor&&dspOutput()){
+            const auto geo=compGeometry();if(geo.fits&&geo.rows!=compLedRows_){compLedRows_=geo.rows;compLed_.prepare(compLedRows_,true);}
+            const auto* r=route(dspId_);const int pin=r?r->ordinal:-1;
+            if(compEpoch_!=read_.epoch||compPlan_!=read_.preparedRevision||compRevision_!=read_.appliedRevision||compPin_!=pin){compHistory_.reset();compLastMs_=-1.;compEpoch_=read_.epoch;compPlan_=read_.preparedRevision;compRevision_=read_.appliedRevision;compPin_=pin;}
+            if(advanced&&fresh()&&!read_.pending&&!read_.failed&&pin>=0&&pin<Stage::maxPins&&compHistory_.observe(read_.compressorGr[static_cast<std::size_t>(pin)]))compLastMs_=now;
+            if(compLastMs_>=0.&&now-compLastMs_>500.){compHistory_.reset();compLastMs_=-1.;}
+        }
         if(auto* d=design())for(std::size_t i=0;i<std::min(d->outputs.size(),lanes_.size());++i){
             auto* r=route(d->outputs[i].outputId);
             const bool live=r&&!r->mute&&r->ordinal>=0&&r->ordinal<Stage::maxPins&&fresh()&&read_.status[static_cast<std::size_t>(r->ordinal)]==Stage::Status::live;
@@ -420,7 +487,7 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
         }
         repaint();
     }
-    void timerCallback()override {if(isVisible())refresh();}
+    void timerCallback()override {if(isShowing())refresh();}
     bool commit(Draft d,std::uint64_t rev){
         if(!engine_.replaceDlmsDesign(rev,std::move(d))){notice_="Design changed or not accepted";repaint();return false;}
         notice_.clear();rebuild();gestureRev_=engine_.dlmsDesignRevision();repaint();return true;
@@ -504,6 +571,7 @@ public:
         if(!view.dspOutput()||!view.dspOutput()->compressor.enabled)return 11;
         view.handlePress(view.compToggle().getCentre());
         if(view.dspOutput()->compressor.enabled)return 12;
+        if(!save("comp-default-50-50",956,936,false,false))return 22;
         view.closeDsp();view.handlePress(view.rackRow(0,2).getCentre());
         if(view.module_!=Module::delay||view.dspId_!="OUT-1")return 13;
         Editor::Edit edit;edit.delayMs=2.5;edit.gainDb=-3.;

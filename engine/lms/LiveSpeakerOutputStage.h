@@ -20,6 +20,7 @@ public:
         bool pending=false,failed=false;
         std::array<Status,maxPins> status{};
         std::array<float,maxPins> peak{};
+        std::array<std::uint64_t,maxPins> compressorGr{};
     };
 private:
     struct Intent {
@@ -32,6 +33,7 @@ private:
         std::uint64_t epoch=0,revision=0;int capacity=0,count=0,historyFrames=0;
         std::array<std::uint64_t,maxPins> token{};
         std::array<float*,maxPins> buffers{};
+        std::array<int,maxPins> destinationIndex{};
         std::vector<float> scratch;
         std::unique_ptr<PreparedSpeakerSystem> dsp;
         bool render(const float* l,const float* r,int n) noexcept {
@@ -102,7 +104,7 @@ private:
     }
     static std::shared_ptr<Plan> prepare(const Intent& w){
         auto p=std::make_shared<Plan>();
-        p->epoch=w.epoch;p->revision=w.revision;p->capacity=w.capacity;p->count=w.count;p->token=w.token;
+        p->epoch=w.epoch;p->revision=w.revision;p->capacity=w.capacity;p->count=w.count;p->token=w.token;p->destinationIndex.fill(-1);
         SpeakerSystemRequest req;
         req.deviceEpoch=w.epoch;req.graphRevision=w.revision;req.sampleRate=w.rate;
         req.maxFrames=w.capacity;req.activeOutputChannels=w.count;req.ways=w.design.ways;
@@ -116,6 +118,7 @@ private:
             if(!r.mute)p->historyFrames=std::max(p->historyFrames,static_cast<int>(std::ceil((patch.delayMs+(patch.compressor.enabled?4.*double(patch.compressor.settings.attackMs):0.))*w.rate/1000.)));
             req.outputs.push_back(std::move(patch));req.verifiedPorts.push_back({r.identity,r.ordinal});
             p->buffers[static_cast<std::size_t>(r.ordinal)]=p->scratch.data()+i*static_cast<std::size_t>(w.capacity);
+            p->destinationIndex[static_cast<std::size_t>(r.ordinal)]=static_cast<int>(i);
         }
         // Delayed samples must also contain settled crossover history. Bound
         // the extra pre-roll to four cycles of the lowest validated split.
@@ -212,6 +215,9 @@ public:
             if(p->next->token[i]!=desired_->token[i])continue;
             r.status[i]=static_cast<Status>(p->status[i].load(std::memory_order_acquire));
             r.peak[i]=p->peak[i].load(std::memory_order_acquire);
+            const int dest=p->next->destinationIndex[i];
+            if(!r.pending&&!r.failed&&r.status[i]==Status::live&&dest>=0)
+                r.compressorGr[i]=p->next->dsp->compressorGr(static_cast<std::size_t>(dest));
         }
         return r;
     }
