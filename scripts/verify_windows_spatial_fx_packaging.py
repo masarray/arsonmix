@@ -18,6 +18,8 @@ import os
 from pathlib import Path
 import sys
 
+from release_trust_manifest import BROWSER_SETUP_WEBVIEW_FX
+
 FLAGS = ("ARMIX_IMMERSIB_RELEASE_CANDIDATE", "ARMIX_SONKU_APPROVED_P99_MAIN")
 # Markers exclusively owned by the C++ native descriptor, not by JS preview.
 NATIVE_CATALOG_MARKERS = (
@@ -105,6 +107,8 @@ def require_webview_full_fx(cache: bytes, exe: bytes, *, private_field: bool = F
         if not (private_field or require_bender):
             raise ValueError("WEBVIEW_PUBLIC_PRIVATE_FX_FORBIDDEN")
         effects.append("ArSon Bender FLUX")
+    if require_bender and tuple(effects) != BROWSER_SETUP_WEBVIEW_FX:
+        raise ValueError("BROWSER_SETUP_NATIVE_INVENTORY_CONTRACT_MISMATCH")
     return effects
 
 
