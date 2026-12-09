@@ -31,61 +31,46 @@ int main(){
     std::array<float,n> l{},r{};const float* in[]{l.data(),r.data()};
     std::array<std::array<float,n>,6> a{},b{};std::array<float*,6> pa{},pb{};
     for(std::size_t k=0;k<pa.size();++k){pa[k]=a[k].data();pb[k]=b[k].data();}
-    int calls=0,claims=0,block=0;
-    bool allowTap=true;
+    int calls=0,block=0;
     const auto reference=[&](ChannelId id,float* x,float* y,int count) noexcept {if(id==voice)(void)baseline.processAudio(x,y,count);};
     const auto effect=[&](ChannelId id,float* x,float* y,int count) noexcept {
         if(id!=voice)return;
-        ++calls;
-        if(allowTap){
-            require(!FxCueScope::claim(instance+1,instanceEpoch,count),"wrong instance");
-            require(!FxCueScope::claim(instance,instanceEpoch+1,count),"wrong epoch");
-            if(auto* cue=FxCueScope::claim(instance,instanceEpoch,count)){
-                ++claims;require(!FxCueScope::claim(instance,instanceEpoch,count),"duplicate claim");
-                if(candidate.processAudioWithCue(x,y,count,static_cast<dz::CueMode>(cue->mode),cue->left,cue->right)){cue->written=true;return;}
-            }
-        }
-        (void)candidate.processAudio(x,y,count);
+        ++calls;(void)candidate.processAudio(x,y,count);
     };
-    const auto render=[&](std::uint64_t cookie=route){
+    const auto render=[&](bool monitorReady=true){
         for(int i=0;i<n;++i){const double t=(block*n+i)/48000.;
             l[i]=static_cast<float>(.12*std::sin(2*std::numbers::pi*800*t)+.22*std::sin(2*std::numbers::pi*6300*t));r[i]=-l[i];}
         ++block;const int before=calls;
         require(ref.render(ep,in,2,pa[0],pa[1],n,false,reference,pa[2],pa[3],{},{},{},pa.data(),6),"reference render");
-        require(live.render(ep,in,2,pb[0],pb[1],n,false,effect,pb[2],pb[3],{},{},{},pb.data(),6,{},cookie),"native render");
-        require(calls==before+1,"single render per voice");
-        require(a[0]==b[0]&&a[1]==b[1],"MAIN/OBS exact equality");
-        require(a[4]==b[4]&&a[5]==b[5],"external output exact equality");
+        require(live.render(ep,in,2,pb[0],pb[1],n,false,effect,
+            monitorReady?pb[2]:nullptr,monitorReady?pb[3]:nullptr,{},{},{},pb.data(),6,{},0,nullptr,nullptr,
+            !monitorReady,nullptr,monitorReady?route:0),"native render");
+        require(calls==before+1,"single DSP render per voice");
     };
-    auto& bus=live.cueControl();const FxCueKey key{ep,rev,route,instance,instanceEpoch};
-    render();require(a[2]==b[2]&&a[3]==b[3]&&claims==0,"normal monitor unchanged");
-    require(!bus.start({},FxCueMode::Ess,48000,0),"invalid key");
-    require(bus.start(key,FxCueMode::Ess,48000,0),"ESS start");
-    require(bus.state(key).applied==FxCueMode::Mix,"pending not applied");
-    for(int i=0;i<12;++i)render();
-    require(bus.state(key).applied==FxCueMode::Ess&&claims==12&&a[2]!=b[2],"ESS private monitor");
-    float peak=0;for(auto v:b[2])peak=std::max(peak,std::abs(v));require(peak>.001f&&peak<=.5f,"audible bounded ESS");
-    require(bus.start(key,FxCueMode::Delta,48000,100),"delta start");render();
-    require(bus.state(key).applied==FxCueMode::Delta,"delta applied");
-    bus.cancel(true);render();require(a[2].back()==b[2].back()&&a[3].back()==b[3].back(),"smooth stop settles to mix");
-    render();require(a[2]==b[2]&&a[3]==b[3],"normal restored");
-    require(bus.start(key,FxCueMode::Sidechain,48000,200),"SC start");render();
-    require(bus.state(key).applied==FxCueMode::Sidechain,"SC applied");
-    render(route+1);require(a[2]==b[2]&&bus.state(key).requested==FxCueMode::Mix,"route changed fails closed");
-    require(!bus.renew(key,201),"cannot revive revoked cue");render();require(a[2]==b[2],"route restore does not rearm");
-    require(bus.start(key,FxCueMode::Ess,48000,300),"explicit rearm");render(0);require(a[2]==b[2]&&!bus.renew(key,301),"physical gate revoked");
-    require(bus.start(key,FxCueMode::Ess,48000,400),"rearm for missing tap");allowTap=false;render();
-    require(a[2]==b[2]&&!bus.renew(key,401),"missing/bypassed tap revoked");allowTap=true;
-    require(bus.start(key,FxCueMode::Ess,48000,500),"wall expiry");bus.expire(1000);render();require(a[2]==b[2],"expired no audio");
-    require(bus.start(key,FxCueMode::Ess,48000,1100),"sample expiry");for(int i=0;i<51;++i)render();
-    require(a[2]==b[2]&&!bus.renew(key,1101),"sample expiry cannot rearm");
-    require(bus.start(key,FxCueMode::Ess,48000,1150),"mute gate");
-    render();bus.revokePublished();render();require(a[2]==b[2]&&!bus.renew(key,1151),"asynchronous mute revokes");
-    require(bus.start(key,FxCueMode::Ess,48000,1160),"failed callback");
-    require(!live.render(ep,in,2,pb[0],pb[1],n,true,effect,pb[2],pb[3],{},{},{},pb.data(),6,{},route),"muted callback");
-    render();require(a[2]==b[2]&&!bus.renew(key,1161),"muted callback cannot rearm");
-    require(bus.start(key,FxCueMode::Ess,48000,1200),"graph replacement");
-    require(live.commit(roster,request,rev,ep,ep,true,{nullptr,nullptr,nullptr,0,0,nullptr},false,false,nullptr,&ext).ok(),"new graph");
-    require(bus.state(key).requested==FxCueMode::Mix,"graph invalidates selection");
-    std::cout<<"PASS: actual ChannelId render, isolated MONITOR cue, exact MAIN/external PCM, route/identity/lease fences and single DSP pass\n";
+    const auto sameProgramme=[&]{
+        require(a[0]==b[0]&&a[1]==b[1],"PFL never alters MAIN PCM");
+        require(a[4]==b[4]&&a[5]==b[5],"PFL never alters external PCM");
+    };
+    render();sameProgramme();
+    candidate.setInline(dz::CueMode::Ess);
+    for(int i=0;i<12;++i)render(false);
+    require(candidate.appliedInline()==dz::CueMode::Ess&&a[0]!=b[0],"ESS audible through MAIN without MON");
+    baseline.setInline(dz::CueMode::Ess);
+    render();render();sameProgramme();
+    require(live.selectPfl(ep,rev,0,voice),"logical PFL");
+    render();sameProgramme();
+    require(live.pflState(ep,rev,route).applied==voice&&a[2]!=b[2],"PFL independent of ESS");
+    baseline.setInline(dz::CueMode::Delta);candidate.setInline(dz::CueMode::Delta);
+    render();render();sameProgramme();
+    require(candidate.appliedInline()==dz::CueMode::Delta&&live.pflState(ep,rev,route).applied==voice,"PFL and DELTA concurrent");
+    require(live.selectPfl(ep,rev,0,ChannelId{}),"clear PFL");
+    render();render();sameProgramme();
+    require(a[2]==b[2]&&candidate.appliedInline()==dz::CueMode::Delta,"PFL OFF preserves FX mode");
+    baseline.setInline(dz::CueMode::Sidechain);candidate.setInline(dz::CueMode::Sidechain);
+    render(false);render(false);sameProgramme();
+    require(candidate.appliedInline()==dz::CueMode::Sidechain,"sidechain without MON");
+    baseline.setInline(dz::CueMode::Mix);candidate.setInline(dz::CueMode::Mix);
+    render();render();sameProgramme();
+    require(a[2]==b[2]&&candidate.appliedInline()==dz::CueMode::Mix,"normal output restored");
+    std::cout<<"PASS: inline FX audition without MON, concurrent independent PFL, exact MAIN/external PCM during PFL, single DSP pass\n";
 }

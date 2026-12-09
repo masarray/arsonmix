@@ -6,7 +6,6 @@
 #include "DynamicConsoleRoutingView.h"
 #include "NativeMusicTempoMonitor.h"
 #include "NativeBeatFrameContext.h"
-#include "NativeFxCueBus.h"
 #include "NativePflMonitor.h"
 #include "RealtimeRoutePublisher.h"
 #include "RealtimeRenderPermit.h"
@@ -474,7 +473,6 @@ public:
                 if(retirementMode==RetirementCommitMode::resume)pendingRetirement_.reset();
                 continuityEpoch_=proposedDeviceEpoch;
                 independentMonitorPublished_=request.monitorLatencyPolicy==MonitorLatencyPolicy::independent;
-                cueBus_.cancel(false); // new graph revision requires a new explicit listen request
                 pflMonitor_.cancel();
                 const auto source=musicTempo_.selectedSource();
                 if(source.value) {
@@ -536,7 +534,7 @@ public:
                 float* const* hardwareOutputs=nullptr,
                 int hardwareOutputCount=0,
                 std::span<const armix::device::MultiDeviceInputPlan::CaptureBlock>
-                    qualifiedCaptureBlocks={},std::uint64_t cueRoute=0,
+                    qualifiedCaptureBlocks={},std::uint64_t /*retiredFxCueRoute*/=0,
                     std::uint64_t* renderedRevision=nullptr,
                     std::size_t* renderedMeterCount=nullptr,bool allowUnmappedMonitor=false,
                     DynamicPflCapture* pfl=nullptr,std::uint64_t pflRoute=0,
@@ -549,7 +547,6 @@ public:
         static_assert(std::is_nothrow_invocable_v<Fx,ChannelId,float*,float*,int>,
                       "Realtime VST dispatch must be noexcept");
         const auto clearOutputs=[&]() noexcept {
-            cueBus_.revokePublished(); // failed/muted callback may not rearm a previous cue
             pflMonitor_.revokePublished();
             // A rejected/stale/muted native render must silence *every*
             // ASIO destination, not only MAIN/MONITOR. Otherwise a previous
@@ -627,9 +624,6 @@ public:
         // no second transport thread, allocation or callback is introduced.
         const auto startFrame=musicTempo_.beginAudioBlock(deviceEpoch,frames);
         NativeBeatFrameScope frameScope{deviceEpoch,snap->graphRevision,startFrame};
-        auto* cueFrame=cueBus_.begin(deviceEpoch,snap->graphRevision,
-            snap->prepared->monitor&&monitorL&&monitorR?cueRoute:0,frames);
-        FxCueScope cueScope{cueFrame};
         auto* nativePfl=pflMonitor_.begin(deviceEpoch,snap->graphRevision,
             !pfl&&snap->prepared->monitor&&monitorL&&monitorR?pflRoute:0,frames);
         // Prepared FX takes precedence over the legacy external callback.
@@ -661,7 +655,6 @@ public:
              dispatch,monitorL,monitorR,channelPeaksL,channelPeaksR,playerPcm,
               hardwareOutputs,hardwareOutputCount,allowUnmappedMonitor,pfl?pfl:nativePfl,programme);
         if(observing)latencyObservation_.finish(ok,mainL,mainR,monitorL,monitorR);
-        cueBus_.finish(ok,monitorL,monitorR,frames);
         pflMonitor_.finish(ok,monitorL,monitorR,frames);
         if(!ok) {
             // A rejected physical callback (including aliased independent
@@ -896,7 +889,6 @@ public:
         const auto* p=publisher_.controlPrepared(epoch,revision);
         return p?p->graph->latencyPlanSummary():DynamicPreparedMixerBlock::LatencyPlanSummary{};
     }
-    NativeFxCueBus& cueControl() noexcept {return cueBus_;} // CONTROL only
     bool pflEligible(std::uint64_t epoch,std::uint64_t revision,ChannelId id) const noexcept {
         const auto* p=publisher_.controlPrepared(epoch,revision);
         if(!p||!id.value)return false;
@@ -923,7 +915,7 @@ public:
     void unpublish() noexcept {
         cancelDeferredRetirement();
         latencyObservation_.cancel();
-        cueBus_.cancel(false);pflMonitor_.cancel();publisher_.unpublish();independentMonitorPublished_=false;continuityEpoch_=0;
+        pflMonitor_.cancel();publisher_.unpublish();independentMonitorPublished_=false;continuityEpoch_=0;
     }
     void pollRetirement() noexcept {
         publisher_.pollRetirement();
@@ -958,7 +950,6 @@ private:
     std::uint64_t continuityEpoch_=0; // CONTROL only
     bool independentMonitorPublished_=false; // CONTROL-only accepted-policy fence
     NativeMusicTempoMonitor musicTempo_{};
-    NativeFxCueBus cueBus_{};
     NativePflMonitor pflMonitor_{};
     GraphLatencyObservation latencyObservation_;
     std::atomic_flag rendering_=ATOMIC_FLAG_INIT;

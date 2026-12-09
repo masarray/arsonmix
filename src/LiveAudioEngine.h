@@ -4180,19 +4180,17 @@ public:
     }
     bool setNativeInputMuteSolo(std::uint64_t epoch,std::uint64_t rev,
                            armix::mixer::ChannelId id,bool mute,bool solo) noexcept {
-        if(independent_.active()||!directFence_.permitted()||
-           routeReconfiguring_.load(std::memory_order_acquire)||
-           diagnosticRoute_.load(std::memory_order_acquire)!=
-               armix::diagnostics::Route::normal)return false;
+        // Scalar edit only: the lab validates the accepted epoch/revision and
+        // ChannelId. It cannot arm hardware or alter the physical route.
+        if(independent_.active())return false;
         return dryRoutingLab_.setNativeInputMuteSolo(epoch,rev,id,mute,solo);
     }
     bool setNativeBusMuteSolo(std::uint64_t epoch,std::uint64_t rev,
                               armix::mixer::ChannelId id,
                               bool mute,bool solo) noexcept {
-        if(independent_.active()||!directFence_.permitted()||
-           routeReconfiguring_.load(std::memory_order_acquire)||
-           diagnosticRoute_.load(std::memory_order_acquire)!=
-               armix::diagnostics::Route::normal)return false;
+        // Scalar edit only: the lab validates the accepted epoch/revision and
+        // ChannelId. It cannot arm hardware or alter the physical route.
+        if(independent_.active())return false;
         return dryRoutingLab_.setNativeBusMuteSolo(epoch,rev,id,mute,solo);
     }
     bool nativeBusTopologyLive() const noexcept {
