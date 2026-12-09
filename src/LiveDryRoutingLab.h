@@ -2102,18 +2102,6 @@ public:
             pcmRevision,target,slot,token);
     }
 
-    // CONTROL: same accepted device/graph and callback-observed exclusive
-    // MONITOR pair. The native publisher validates them again on AUDIO.
-    std::uint64_t deEzzerCueRoute(std::uint64_t ep,std::uint64_t rev,armix::mixer::ChannelId channel) const noexcept {
-        if(!ready()||!channelIdPhysicalPcmActive()||
-           !nativeAccepted_.matches(nativePublisher_,ep,rev)||!privateMonitorObserved()||
-           !nativeAccepted_.fxOwners||globalFxBypassed()||nativeAccepted_.fxOwners->rackBypassed(channel))return 0;
-        const auto p=nativeHardware_.load(std::memory_order_acquire);
-        const int ml=nativePin(p,2),mr=nativePin(p,3),l=nativePin(p,0),r=nativePin(p,1);
-        return ml>=0&&mr>=0&&l>=0&&r>=0&&ml!=mr&&ml!=l&&ml!=r&&mr!=l&&mr!=r&&
-            nativeFrames(p)<=armix::mixer::NativeFxCueBus::capacity?privateMonitorKey(p):0;
-    }
-    armix::mixer::NativeFxCueBus& deEzzerCueControl() noexcept {return nativePublisher_.cueControl();}
     // PFL owns neither a WIRE nor a second render. Both a four-pin physical
     // MAIN/MONITOR pair and a two-pin split (logical MAIN to Windows) have
     // a distinct physical MONITOR sink. Require callback-observed mapping.
@@ -5810,7 +5798,7 @@ public:
                         slice.data(),playerPcm.size()),
                      meterOnly?nullptr:outputSlices.data(),
                      meterOnly?0:outputCount,{},
-                     privateCueAllowed&&(!internalMain||remappingMain)&&!masterMuted&&monitorL&&monitorR?privateMonitorKey(native):0,
+                     0, // legacy separate FX cue no longer used by product
                      &sliceRevision,&sliceMeterCount,
                      missingMonitor||(!splitMain&&!monitorL&&nativePin(native,2)<0&&
                          nativePin(native,3)<0&&(native&nativeDormantMonitorBit)!=0),
@@ -6198,7 +6186,6 @@ private:
             const armix::mixer::VerifiedNativeOutputs& hw,int frames,
             bool keepMonitor=false) noexcept {
         if(!keepMonitor){
-            nativePublisher_.cueControl().cancel(false);
             nativePublisher_.revokePfl();
         }
         const auto dormant=nativeAccepted_.graph.ids.monitor.value&&!hw.monitorEnabled&&

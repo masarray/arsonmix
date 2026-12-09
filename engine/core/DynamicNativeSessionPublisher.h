@@ -631,7 +631,7 @@ public:
             snap->prepared->monitor&&monitorL&&monitorR?cueRoute:0,frames);
         FxCueScope cueScope{cueFrame};
         auto* nativePfl=pflMonitor_.begin(deviceEpoch,snap->graphRevision,
-            !pfl&&snap->prepared->monitor&&monitorL&&monitorR&&!cueBus_.hasPublishedRequest()?pflRoute:0,frames);
+            !pfl&&snap->prepared->monitor&&monitorL&&monitorR?pflRoute:0,frames);
         // Prepared FX takes precedence over the legacy external callback.
         // NEVER invoke both: that would double-compress or double-reverb.
         // Snapshot ownership pins the M4 instance throughout this callback;
@@ -662,8 +662,7 @@ public:
               hardwareOutputs,hardwareOutputCount,allowUnmappedMonitor,pfl?pfl:nativePfl,programme);
         if(observing)latencyObservation_.finish(ok,mainL,mainR,monitorL,monitorR);
         cueBus_.finish(ok,monitorL,monitorR,frames);
-        // Never layer two private auditions into one physical monitor.
-        pflMonitor_.finish(ok&&!cueBus_.hasPublishedRequest(),monitorL,monitorR,frames);
+        pflMonitor_.finish(ok,monitorL,monitorR,frames);
         if(!ok) {
             // A rejected physical callback (including aliased independent
             // amplifier buffers) emits silence, not a stale LIVE snapshot.
@@ -907,7 +906,7 @@ public:
     }
     bool pflAvailable(std::uint64_t epoch,std::uint64_t revision) const noexcept {
         const auto* p=publisher_.controlPrepared(epoch,revision);
-        return p&&p->monitor&&!cueBus_.hasPublishedRequest();
+        return p&&p->monitor;
     }
     bool selectPfl(std::uint64_t epoch,std::uint64_t revision,std::uint64_t route,ChannelId id) noexcept {
         if(!route||!pflAvailable(epoch,revision)||(id.value&&!pflEligible(epoch,revision,id)))return false;

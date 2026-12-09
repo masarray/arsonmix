@@ -1048,7 +1048,7 @@
       t.mute=ch.controls.mute;
       t.solo=ch.controls.solo;
       const pfl=protocol.nativePflView(native);
-      t.nativePflAvailable=pfl.available&&pfl.eligible.includes(ch.id)&&!pendingNativePfl;
+      t.nativePflAvailable=pfl.available&&pfl.eligible.includes(ch.id);
       t.cue=t.nativePflApplied=pfl.available&&pfl.applied===ch.id;
       // Derive SOURCE/PRIMARY OUT labels only from the native installed readback.
       const labels=stripVM.readbackBindings({native,channel:ch,
@@ -6503,7 +6503,7 @@
         pendingNativePfl=null;
     }
     for(const t of scope?.tracks||[]){
-      const id=nativeIdFor(t),available=view.available&&view.eligible.includes(id)&&!pendingNativePfl;
+      const id=nativeIdFor(t),available=view.available&&view.eligible.includes(id);
       const on=view.available&&view.applied===id;
       // Legacy M4 and offline strips have no PFL authority or mounted cue
       // model. Treat an absent flag as OFF, not as a change requiring paint.
@@ -6523,11 +6523,13 @@
     const next=controller?.state()?.current;
     const view=protocol.nativePflView(flags.acceptedGraphConnected&&!logicalView&&hardware===next?next:null);
     const id=nativeIdFor(t);
-    if(pendingNativePfl||!view.available||!view.eligible.includes(id)||deviceBusy()){
+    if(!view.available||!view.eligible.includes(id)){
       nativeToast("PFL requires a separate MONITOR L/R pair and prepared channel");
       return true;
     }
-    const requestId="pfl-"+(++nativePflSerial),enabled=view.requested!==id;
+    const previous=pendingNativePfl;
+    const desired=previous&&previous.epoch===view.epoch&&previous.revision===view.revision&&previous.workspace===view.workspace&&previous.config===next.hardwareConfiguration?(previous.enabled?previous.channelId:""):view.requested;
+    const requestId="pfl-"+(++nativePflSerial),enabled=desired!==id;
     pendingNativePfl={requestId,channelId:id,enabled,epoch:view.epoch,revision:view.revision,
       workspace:view.workspace,config:next.hardwareConfiguration,observation:nativePflObservation,acked:false};
     paintNativePfl(next);
