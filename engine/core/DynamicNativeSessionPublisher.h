@@ -481,7 +481,12 @@ public:
                 if(retirementMode==RetirementCommitMode::resume)pendingRetirement_.reset();
                 continuityEpoch_=proposedDeviceEpoch;
                 independentMonitorPublished_=request.monitorLatencyPolicy==MonitorLatencyPolicy::independent;
-                pflMonitor_.cancel();
+                // Retain logical PFL on the same surviving channel; bind to
+                // the new graph identity, never to old physical output pins.
+                const auto cue=pflMonitor_.logicalSelection();
+                if(!silentWorkspace&&cue.value&&pflEligible(proposedDeviceEpoch,expectedRevision+1,cue))
+                    pflMonitor_.select({proposedDeviceEpoch,expectedRevision+1,0,cue});
+                else pflMonitor_.cancel();
                 const auto source=musicTempo_.selectedSource();
                 if(source.value) {
                     const auto* published=publisher_.controlPrepared(
@@ -947,10 +952,11 @@ public:
         return pflMonitor_.state(epoch,revision,route);
     }
     void revokePfl() noexcept {pflMonitor_.revokePublished();}
-    void unpublish() noexcept {
+    void unpublish(bool retainLogicalPfl=false) noexcept {
         cancelDeferredRetirement();
         latencyObservation_.cancel();
-        pflMonitor_.cancel();publisher_.unpublish();independentMonitorPublished_=false;continuityEpoch_=0;
+        if(retainLogicalPfl)pflMonitor_.revokePublished();else pflMonitor_.cancel();
+        publisher_.unpublish();independentMonitorPublished_=false;continuityEpoch_=0;
     }
     void pollRetirement() noexcept {
         publisher_.pollRetirement();

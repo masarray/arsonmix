@@ -1052,7 +1052,7 @@
       const pfl=protocol.nativePflView(native);
       t.nativePflAvailable=pfl.selectable&&pfl.eligible.includes(ch.id);
       t.nativePflRequested=pfl.requested===ch.id;t.nativePflMonitorReady=pfl.available;
-      t.cue=t.nativePflApplied=pfl.available&&pfl.applied===ch.id;
+      t.nativePflApplied=pfl.available&&pfl.applied===ch.id;t.cue=t.nativePflRequested;
       // Derive SOURCE/PRIMARY OUT labels only from the native installed readback.
       const labels=stripVM.readbackBindings({native,channel:ch,
         channels:accepted.channels,
@@ -6513,14 +6513,14 @@
       if(!!t.nativePflAvailable===available&&!!t.nativePflApplied===on&&
          !!t.nativePflRequested===selected&&!!t.nativePflMonitorReady===view.available)continue;
       t.nativePflAvailable=available;t.nativePflRequested=selected;t.nativePflMonitorReady=view.available;
-      t.cue=t.nativePflApplied=on;
+      t.nativePflApplied=on;t.cue=selected;
       const key=document.querySelector('.strip[data-id="'+t.id+'"] [data-action="cue"]');
       if(key){
-        key.disabled=!available;key.setAttribute("aria-pressed",String(on));
+        key.disabled=!available;key.setAttribute("aria-pressed",String(selected));
         const description=!available?"PFL · waiting for mixer session":
           selected&&!on?"PFL selected · waiting for MON output":
           view.available?"PFL · pre-fader MON audition":"PFL · select now, enable MON to listen";
-        key.setAttribute("aria-busy",String(selected&&!on));
+        key.removeAttribute("aria-busy");
         setFxReadbackAttribute(key,"aria-description",description);
         setFxReadbackAttribute(key,"aria-label",t.name+" "+description);
       }
@@ -6540,13 +6540,12 @@
     pendingNativePfl={requestId,channelId:id,enabled,epoch:view.epoch,revision:view.revision,
       workspace:view.workspace,config:next.hardwareConfiguration,observation:nativePflObservation,acked:false};
     paintNativePfl(next);
-    if(enabled&&!view.available)nativeToast("PFL selected when acknowledged · assign or enable MON to listen");
     backend.emitEvent("arMixAction",{action:"routingNativePfl",requestId,channelId:id,enabled,
       deviceEpoch:view.epoch,graphRevision:view.revision,workspaceGeneration:view.workspace});
     window.setTimeout(()=>{
       if(pendingNativePfl?.requestId!==requestId)return;
       pendingNativePfl=null;paintNativePfl(hardware);
-      nativeToast("PFL response not verified · check current monitor routing");
+      nativeToast("PFL selection not confirmed");
     },4000);
     return true;
   }

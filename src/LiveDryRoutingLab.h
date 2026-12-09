@@ -1357,7 +1357,7 @@ public:
         // Retire it only on CONTROL, never from JUCE's device callback.
         if(nativeAccepted_.deviceEpoch!=generation &&
            nativePublisher_.acceptedRevision()!=0)
-            nativePublisher_.unpublish();
+            nativePublisher_.unpublish(true); // same workspace, retain logical PFL
         const int frames=juce::jmax(32,juce::jmin(
             deviceFrames,old->maxFramesPerPlugin()));
         auto applied=armix::mixer::UnifiedLegacyProductionAdmission::compileAndCommit(

@@ -436,6 +436,7 @@ public:
         if(!nativeActive()||audioPanel.isVisible())return;
         audioPanel.openForSetup(firstSetup);
     }
+    void setMenuWordmark (juce::Image image) { file.wordmark=std::move(image);file.repaint(); }
     std::function<void()> onAudioIoPresented;
     bool audioIoShowing()const noexcept{return audioPanel.isShowing();}
     void deviceInventory(const juce::var& v){audioPanel.acceptInventory(v);}
@@ -649,11 +650,18 @@ private:
     NativePlayerRibbon playerRibbon;
     class MenuCap final:public juce::TextButton{
     public: MenuCap():juce::TextButton("ArSonMix"){}
+        juce::Image wordmark;
     private: void paintButton(juce::Graphics& g,bool over,bool)override{
         g.setColour(juce::Colour(over?0xfffff0db:0xffe0edf3));
         for(float y:{12.f,16.f,20.f})g.drawHorizontalLine(int(y),15.f,25.f);
-        g.setFont(juce::FontOptions(12.f));
-        g.drawText(getButtonText(),36,0,getWidth()-36,getHeight(),juce::Justification::centredLeft);
+        if(wordmark.isValid()){
+            g.setColour(juce::Colours::white);
+            g.drawImageWithin(wordmark,35,(getHeight()-26)/2-1,78,26,
+                              juce::RectanglePlacement::centred);
+        }else{
+            g.setFont(juce::FontOptions(12.f));
+            g.drawText(getButtonText(),36,0,getWidth()-36,getHeight(),juce::Justification::centredLeft);
+        }
     }} file;
     juce::TextButton mode{"RETURN TO NATIVE MIXER"},stop{"!"},quickPlayer{juce::String::fromUTF8("\xe2\x99\xab")};
     using RibbonCommand=NativeMixerBank::RibbonCommand;

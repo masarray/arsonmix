@@ -66,8 +66,10 @@ class MixerPhysicalKeysTests(unittest.TestCase):
         self.assertIn("PFL selected · waiting for MON output", HTML)
         self.assertIn("view.available&&view.applied===id", BRIDGE)
         self.assertIn("(isNative&&!t.nativePflAvailable?'disabled':'')", HTML)
-        self.assertIn("Boolean(isNative?t.nativePflApplied:t.cue)", HTML)
+        self.assertIn("Boolean(isNative?t.nativePflRequested:t.cue)", HTML)
         self.assertIn("view.requested", BRIDGE)
+        self.assertIn('key.setAttribute("aria-pressed",String(selected))', BRIDGE)
+        self.assertNotIn("PFL selected when acknowledged", BRIDGE)
         self.assertNotIn("&&!pendingNativePfl;", BRIDGE)
         self.assertIn("arMixNativePflAck", BRIDGE)
 

@@ -835,7 +835,7 @@ function sectionSwitches(t){
  let code='<div class="section switch-section mx-hw-row" role="group" data-tap-applicable="false" data-pfl-applicable="'+showPfl+'" aria-label="Channel Mute Solo'+(showPfl?' and PFL':'')+'">'
    +'<button type="button" class="mx-hw-key" data-hw-kind="mute" data-action="mute" title="Mute channel" aria-label="Mute channel" aria-pressed="'+t.mute+'"><span class="mx-hw-fallback">MUTE</span></button>'
    +'<button type="button" class="mx-hw-key" data-hw-kind="solo" data-action="solo" title="Solo channel" aria-label="Solo channel" aria-pressed="'+t.solo+'"><span class="mx-hw-fallback">SOLO</span></button>';
- if(showPfl)code+='<button type="button" class="mx-hw-key" data-hw-kind="pfl" data-action="cue" title="'+escapeHtml(pflTitle)+'" aria-label="'+escapeHtml(t.name+' '+pflTitle)+'" aria-pressed="'+Boolean(isNative?t.nativePflApplied:t.cue)+'" '+(isNative&&!t.nativePflAvailable?'disabled':'')+'><span class="mx-hw-fallback">PFL</span></button>';
+ if(showPfl)code+='<button type="button" class="mx-hw-key" data-hw-kind="pfl" data-action="cue" title="'+escapeHtml(pflTitle)+'" aria-label="'+escapeHtml(t.name+' '+pflTitle)+'" aria-pressed="'+Boolean(isNative?t.nativePflRequested:t.cue)+'" '+(isNative&&!t.nativePflAvailable?'disabled':'')+'><span class="mx-hw-fallback">PFL</span></button>';
  code+='</div>';
  return code;
 }

@@ -345,12 +345,25 @@ void showRecoveryNotice(const juce::String& title,const juce::String& message,
     recoveryNotice=std::make_unique<ArSonRecoveryNotice>(title,message,primary,cancel,std::move(callback));
 }
 
-void showWebViewStartupError (const juce::String& detail)
+void showMixerStartupError (const juce::String& detail, const juce::String& reason,
+                            bool browserBackendUnavailable = false)
 {
-    writeStartupDiagnostic("WEBVIEW_STARTUP_FAILED",detail);
+    writeStartupDiagnostic(reason,detail);
+#if defined(_WIN32)
+    if (!browserBackendUnavailable)
+    {
+        showRecoveryNotice("Mixer startup incomplete", detail+
+            "\n\nIf the problem repeats, open Diagnose ArSonMix Startup under ArSonMix Support in the Start menu.\n"
+            "Diagnostic: %LOCALAPPDATA%\\ArSonMix\\diagnostics\\startup-failure.txt",
+            "Close",{},[](bool){juce::JUCEApplication::getInstance()->systemRequestedQuit();});
+        return;
+    }
+#else
+    juce::ignoreUnused (browserBackendUnavailable);
+#endif
 #if defined(_WIN32)
     showRecoveryNotice("Mixer interface unavailable",
-        "The offline mixer needs Microsoft Edge WebView2 Runtime.\n\n"+detail+
+        "The embedded browser backend is unavailable. Edge and WebView2 Runtime are separate.\n\n"+detail+
         "\n\nChoose Repair WebView2 to open the official Microsoft download. "
         "If the problem persists, open Diagnose ArSonMix Startup under ArSonMix Support in the Start menu.\n"
         "Diagnostic: %LOCALAPPDATA%\\ArSonMix\\diagnostics\\startup-failure.txt",
@@ -1233,10 +1246,11 @@ public:
               })
               .withEventListener ("arMixStartupFramePresented", [this] (juce::var)
               {
-                  if (!startupPresentationRequested_ || startupPresentationAcknowledged_
+                  if (!startupPresentationRequested_ || startupPresentationReleased_
                       || !browser_.loaded || updaterProbeMode_ || sessionLifecycleShuttingDown_)
                       return;
-                  startupPresentationAcknowledged_ = true;
+                  startupPresentationReleased_ = true;
+                  diagnostics_.record("STARTUP_FRAME_RECEIPT", "Authenticated mixer frame callback");
                   if (onStartupStage_) onStartupStage_ (2);
               })
               .withEventListener ("arMixAudioSetupPresented", [this] (juce::var) {
@@ -1437,6 +1451,8 @@ public:
         nativeMixerHost_=std::make_unique<armix::native_mixer::NativeMixerHostSurface>(
             [this](juce::var request){dispatchNativeMixerIntent(std::move(request));},
             settingsDirectory().getChildFile("native-mixer-layout-v1.json"));
+        nativeMixerHost_->setMenuWordmark (juce::ImageFileFormat::loadFrom (
+            BinaryData::aurorawordmarkchromium_png, static_cast<size_t> (BinaryData::aurorawordmarkchromium_pngSize)));
         nativeMixerHost_->onAudioIoPresented=[this]{startupAudioSetupPresented_=true;};
         nativeMixerHost_->nativeSurface().setFxCatalogReader([this](bool includeScanFolders){return canonicalFxCatalog(includeScanFolders);});
 #if defined(_WIN32)
@@ -2014,7 +2030,8 @@ private:
     armix::storage::BuiltInFxUserPresetStore builtinFxUserPresets_{settingsDirectory()};
     std::function<void(int)> onStartupStage_;
     bool startupPresentationRequested_ = false;
-    bool startupPresentationAcknowledged_ = false;
+    bool startupPresentationReleased_ = false;
+    juce::uint32 startupPresentationRequestTick_ = 0;
     std::function<juce::var(const juce::var&)> onUpdateCenter_;
     // UI preference is machine-user scoped, not a .smix field or browser
     // profile setting. It survives switching to the safe WebView2 profile.
@@ -20945,7 +20962,8 @@ private:
                 stopTimer();
                 if (onStartupStage_) onStartupStage_ (3);
                 if (!updaterProbeMode_)
-                    showWebViewStartupError ("The Windows compositor could not stage the mixer window.");
+                    showMixerStartupError ("The Windows compositor could not stage the mixer window.",
+                                           "WEBVIEW_COMPOSITOR_STAGE_FAILED");
                 else writeStartupDiagnostic ("WEBVIEW_COMPOSITOR_STAGE_FAILED");
                 return;
             }
@@ -20986,22 +21004,61 @@ private:
             engine_.stop();
             if (onStartupStage_) onStartupStage_ (3); // dismiss splash before error dialog
             if (!updaterProbeMode_)
-                showWebViewStartupError ("The embedded mixer did not initialize in 25 seconds."
-                                         " Check the WebView2 Runtime and browser-cache folder permissions.");
+                showMixerStartupError ("The mixer interface did not respond in 25 seconds.",
+                                       "WEBVIEW_GUI_READY_TIMEOUT");
             else
                 writeStartupDiagnostic("WEBVIEW_GUI_READY_TIMEOUT");
             return;
+        }
+        // The authenticated embedded UI can be presented with no audio device
+        // and while session preparation is pending. Do not make a hidden
+        // compositor's animation scheduling a prerequisite for user access.
+        // A double-rAF is preferred; after a bounded grace, release the
+        // authenticated GUI without claiming that a frame was painted.
+        if (!updaterProbeMode_ && browser_.loaded && !startupPresentationReleased_)
+        {
+            if (!startupPresentationRequested_)
+            {
+                startupPresentationRequestTick_ = juce::Time::getMillisecondCounter();
+                startupPresentationRequested_ = true;
+                browser_.evaluateJavascript (R"ARMIX_STARTUP_JS(
+                    requestAnimationFrame(() => requestAnimationFrame(() =>
+                        window.__JUCE__.backend.emitEvent("arMixStartupFramePresented", {})))
+                )ARMIX_STARTUP_JS");
+            }
+            else if (juce::Time::getMillisecondCounter() - startupPresentationRequestTick_ >= 1000u)
+            {
+                startupPresentationReleased_ = true;
+                diagnostics_.record("STARTUP_GUI_REVEAL_WITHOUT_FRAME_RECEIPT",
+                    "Native bridge authenticated; compositor paint receipt not observed");
+                if (onStartupStage_) onStartupStage_ (2);
+            }
+        }
+#else
+        // The native surface was installed on the preceding message-loop tick.
+        // Reveal it before touching the audio device or restoring saved FX.
+        if (!updaterProbeMode_ && nativeGuiReady_ && !startupPresentationReleased_)
+        {
+            if (startupPresentationRequested_)
+            {
+                startupPresentationReleased_ = true;
+                diagnostics_.record ("NATIVE_STARTUP_SHELL_READY", "Native surface installed before audio restore");
+                if (onStartupStage_) onStartupStage_ (2);
+            }
+            else
+                startupPresentationRequested_ = true;
         }
 #endif
         // Health probes verify WebView/native readiness without opening any
         // audio device, restoring plugins or writing a replacement .smix.
         if (updaterProbeMode_ && audioEngineStarted_)
             return;
-        // First visible GUI frame must precede device discovery. Reuse the
+        // Interactive GUI presentation precedes normal device discovery. Reuse the
         // existing timer; never add a worker or poll the audio callback.
         if (!audioEngineStarted_)
         {
-            if (!mixerPresentationReady() || mixerSessionWorker_.busy() || logicalVendorEditor_ ||
+            if (!mixerPresentationReady() || (!updaterProbeMode_ && !mixerWindowPresented_) ||
+                mixerSessionWorker_.busy() || logicalVendorEditor_ ||
                 juce::Time::getMillisecondCounter() - guiReadyTick_ < 150u)
                 return;
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
@@ -21150,8 +21207,8 @@ private:
                 !armix::session::NativeMixerSessionStore(settingsDirectory()).exists() &&
                 startupError_.isEmpty())
                 inspectFirstRunAudio();
-            // Normal startup handoff is deferred until the first authoritative
-            // session/status snapshot is delivered and the browser paints it.
+            // The visible GUI receives authoritative session/status snapshots
+            // as preparation progresses; no audio admission is inferred from presentation.
         }
         // Factory entries are published only after asynchronous manifest
         // verification. Restore once they are visible, never reject a saved
@@ -21765,51 +21822,6 @@ private:
                 guiPerf_.maxSnapshotMs = std::max(guiPerf_.maxSnapshotMs, elapsed);
             }
         }
-#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
-        // Give the native peer an event-loop turn after its accepted snapshot;
-        // this profile has no browser and cannot request a JS paint receipt.
-        if (!updaterProbeMode_ && !startupPresentationAcknowledged_ && audioEngineStarted_ &&
-            nativePrimaryStartupRecorded_ && !startupIsolatedRestorePending_)
-        {
-            if (startupPresentationRequested_)
-            {
-                startupPresentationAcknowledged_ = true;
-                if (onStartupStage_) onStartupStage_ (2);
-            }
-            else
-                startupPresentationRequested_ = true;
-        }
-#endif
-        // Normal presentation does not depend on long-running recovery or
-        // vendor qualification. Wait for initial inspection and snapshot,
-        // then request two renderer paint opportunities, with a bounded
-        // recovery timeout that dismisses to an actionable notice.
-        if (!updaterProbeMode_ && !startupPresentationAcknowledged_ && audioEngineStarted_)
-        {
-#if !defined(ARMIX_NATIVE_MIXER_PRIMARY)
-            if (!startupPresentationRequested_ && mixerSessionStartupInspected_
-                && !startupIsolatedRestorePending_ && consoleSubscribed_)
-            {
-                startupPresentationRequested_ = true;
-                browser_.evaluateJavascript (R"ARMIX_STARTUP_JS(
-                    requestAnimationFrame(() => requestAnimationFrame(() =>
-                        window.__JUCE__.backend.emitEvent("arMixStartupFramePresented", {})))
-                )ARMIX_STARTUP_JS");
-            }
-#endif
-            if (juce::Time::getMillisecondCounter() - guiReadyTick_ > 25000u)
-            {
-                startupPresentationAcknowledged_ = true;
-                diagnostics_.record ("STARTUP_PRESENTATION_RECOVERY", "Initial frame/session acknowledgement timeout");
-                // A timeout is not a ready frame. Do not uncloak an incomplete
-                // mixer or leave audio running behind an invisible shell.
-                stopTimer();
-                engine_.stop();
-                if (onStartupStage_) onStartupStage_ (3);
-                showWebViewStartupError ("Startup preparation did not finish. Check Audio Setup or session recovery.");
-                return;
-            }
-        }
         if (timing)
         {
             const double elapsed = juce::Time::getMillisecondCounterHiRes() - tickStart;
@@ -22130,7 +22142,8 @@ public:
                 systemRequestedQuit();
                 return;
             }
-            showWebViewStartupError ("Cannot create the browser-cache folder: " + folder.getFullPathName());
+            showMixerStartupError ("Cannot create the browser-cache folder: " + folder.getFullPathName(),
+                                   "WEBVIEW_PROFILE_UNWRITABLE");
             return;
         }
         if (!juce::WebBrowserComponent::areOptionsSupported (webViewOptions()))
@@ -22141,7 +22154,8 @@ public:
                 systemRequestedQuit();
                 return;
             }
-            showWebViewStartupError ("The native browser backend could not be initialized on this machine.");
+            showMixerStartupError ("The native browser backend could not be initialized on this machine.",
+                                   "WEBVIEW_BACKEND_UNAVAILABLE", true);
             return;
         }
         writeStartupDiagnostic("WEBVIEW_AWAITING_GUI_READY");
@@ -22275,7 +22289,8 @@ private:
         if (!window_->setStartupCompositorCloaked (false))
         {
             splash_.reset();
-            showWebViewStartupError ("The Windows compositor could not present the prepared mixer.");
+            showMixerStartupError ("The Windows compositor could not present the prepared mixer.",
+                                   "WEBVIEW_COMPOSITOR_PRESENT_FAILED");
             return;
         }
         startupMixerPresented_ = true;

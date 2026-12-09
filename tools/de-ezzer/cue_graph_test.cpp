@@ -119,5 +119,16 @@ int main(){
     require(live.selectPfl(ep,rev,0,ChannelId{}),"clear Windows MON PFL");
     renderSecondary(false);
     require(monL.back()==b[0].back()&&monR.back()==b[1].back(),"normal secondary programme restored");
+    require(live.selectPfl(ep,rev,0,voice),"select PFL before patch");
+    live.revokePfl();
+    require(live.pflState(ep,rev,0).requested==voice,"MON suspension retains choice");
+    require(ref.commit(roster,request,rev,ep,ep,true,{nullptr,nullptr,nullptr,0,0,nullptr},false,false,nullptr,&ext).ok(),"matched reference graph republish");
+    require(live.commit(roster,request,rev,ep,ep,true,{nullptr,nullptr,nullptr,0,0,nullptr},false,false,nullptr,&ext).ok(),"MON graph republish");
+    require(live.pflState(ep,rev+1,0).requested==voice,"new graph retains logical PFL");
+    require(!live.pflState(ep,rev+1,secondaryRoute).applied.value,"no stale receipt");
+    renderSecondary(true); // same selected channel, new graph, no extra click
+    require(live.pflState(ep,rev+1,secondaryRoute).applied==voice,"MON assignment resumes PFL");
+    live.unpublish();
+    require(!live.pflState(ep,rev+1,secondaryRoute).requested.value,"workspace close clears cue");
     std::cout<<"PASS: inline FX audition without MON, physical and secondary endpoint PFL, exact MAIN/external PCM during PFL, single DSP pass\n";
 }

@@ -270,9 +270,9 @@ public:
         pfl.setVisible(!v.main);
         mute.setAcceptedFace(c.mute?KeyFace::on:KeyFace::off);solo.setAcceptedFace(c.solo?KeyFace::on:KeyFace::off);
         mute.setIntentAvailable(!busy&&p.allows(c,"SET_MUTE"));solo.setIntentAvailable(!busy&&p.allows(c,"SET_SOLO"));
-        pfl.setAcceptedFace(p.pflAvailable&&p.pflApplied==c.id?KeyFace::on:KeyFace::off);
+        pfl.setAcceptedFace(p.pflRequested==c.id?KeyFace::on:KeyFace::off);
         pfl.setIntentAvailable(p.allows(c,"SET_PFL"));
-        pfl.setTitle(p.pflRequested==c.id&&!p.pflApplied?"PFL selected · waiting for MON audio":"PFL");
+        pfl.setTitle(p.pflRequested==c.id&&p.pflApplied!=c.id?"PFL selected · waiting for MON audio":"PFL");
         const bool nextAdd=p.allows(c,"LOAD_INSERT")&&c.effects.size()<8;
         const bool nextRemove=p.allows(c,"REMOVE_INSERT")&&!busy;
         const bool access=(p.admitted||p.logicalToken.isNotEmpty())&&c.known&&c.role!="MONITOR"&&(!c.effects.empty()||nextAdd);

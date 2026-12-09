@@ -640,7 +640,7 @@ test('approved live WIRE removal defers only pre-publication receipt and sends o
  assert.match(host,/serviceDeferredRetirementControl\(\); \/\/ existing 12 Hz CONTROL tick/);
  assert.match(lab,/auto roster=nativeAccepted_\.graph\.roster;[\s\S]*?roster\.wireTransaction\(expectedRosterRev,changes\)/);
  assert.doesNotMatch(lab,/retirementMode!=RetirementCommitMode::resume&&!outputsDisarmed/);
- assert.match(core,/void unpublish\(\) noexcept \{\s*cancelDeferredRetirement\(\)/);
+ assert.match(core,/void unpublish\(bool retainLogicalPfl=false\) noexcept \{\s*cancelDeferredRetirement\(\)/);
 });
 
 

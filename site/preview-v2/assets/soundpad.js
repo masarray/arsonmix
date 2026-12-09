@@ -99,7 +99,7 @@
      const kind=key.dataset.hwKind,isPfl=kind==="pfl";
      const disabled=f.channel==="0"||(isPfl&&!f.pflAvailable);
      if(key.disabled!==disabled)key.disabled=disabled;
-     const pressed=String(isPfl?f.pflApplied:f[kind]);
+     const pressed=String(isPfl?f.pflRequested:f[kind]);
      if(key.getAttribute("aria-pressed")!==pressed)key.setAttribute("aria-pressed",pressed);
      if(isPfl)describe(key,!f.pflAvailable?"PFL · waiting for mixer session":f.pflRequested&&!f.pflApplied?"PFL selected · waiting for MON output":"PFL · pre-fader MON audition");
    }

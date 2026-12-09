@@ -398,7 +398,10 @@ list(APPEND ARMIX_APPROVED_GUI_SOURCE_INPUTS
     "${CMAKE_CURRENT_SOURCE_DIR}/scripts/build_approved_native_gui.py"
     "${CMAKE_CURRENT_SOURCE_DIR}/scripts/build_pages.py"
     "${CMAKE_CURRENT_SOURCE_DIR}/scripts/compose_native_peq.py"
-    "${CMAKE_CURRENT_SOURCE_DIR}/scripts/compose_idle_mixer.py")
+    "${CMAKE_CURRENT_SOURCE_DIR}/scripts/compose_idle_mixer.py"
+    "${CMAKE_CURRENT_SOURCE_DIR}/scripts/compose_clean_ribbon.py"
+    "${CMAKE_CURRENT_SOURCE_DIR}/scripts/clean_ribbon_v6.css"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/startup/aurora-wordmark-chromium.png")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${ARMIX_APPROVED_GUI_SOURCE_INPUTS})
 execute_process(
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/build_approved_native_gui.py"
@@ -418,6 +421,8 @@ set(ARMIX_WEB_UI_RESOURCES
     "${ARMIX_APPROVED_GUI_DIR}/index.html"
     "${ARMIX_APPROVED_GUI_DIR}/fx-window.html"
     "${ARMIX_APPROVED_GUI_DIR}/player-window.html" ${ARMIX_APPROVED_GUI_BINARIES})
+else()
+    set(ARMIX_NATIVE_MENU_ARTWORK "${CMAKE_CURRENT_SOURCE_DIR}/assets/startup/aurora-wordmark-chromium.png")
 endif()
 # Generate only the active, independent Guitar FX hardware layers before
 # globs are evaluated. Never embed deprecated prototype pictures or pictures
@@ -575,6 +580,7 @@ juce_add_binary_data(ARMixAssets SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/vocal-throw-afterglow/vt6-throw-ring-lit.png"
     ${ARMIX_SONKU_NATIVE_ARTWORK}
     ${ARMIX_WEB_UI_RESOURCES}
+    ${ARMIX_NATIVE_MENU_ARTWORK}
     ${ARMIX_GUITAR_SKIN_PNGS}
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/graphic-eq31/slider_eq_grp.svg"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/graphic-eq31/geq31_knob_black.png"
