@@ -2,7 +2,7 @@
 const {test}=require("node:test");
 const assert=require("node:assert/strict");
 const vm=require("../web/approved-channel-strip-view-model.js");
-const browser={label:"Browser",mode:"BROWSER",left:-1,right:-1};
+const browser={label:"Browser Audio",mode:"BROWSER",left:-1,right:-1};
 const graph={revision:"5",rosterRevision:"4",channels:[{id:"7",role:"INPUT",source:{sourceFormat:"BROWSER",sourceId:"3"}}]};
 const hardware={device:{epoch:"2"},raw:{mixerSession:{authority:"CHANNEL_ID"}}};
 const native={admitted:true,device:{epoch:"2"},graph};
@@ -15,7 +15,7 @@ test("Browser source uses canonical ChannelId identity, never M4 or physical pin
  assert.equal(vm.sourceDispatchPlan({authority:"M4",entry:selection.entry,hardware,native,channel:0,choices:[browser],deviceReady:true}).kind,"UNAVAILABLE");
  assert.equal(vm.sourceQueueSelection({choice:{...browser,left:1},choices:[browser],epoch:"2"}).kind,"UNAVAILABLE");
  assert.equal(vm.sourceQueueSelection({choice:{...browser,deckId:"1"},choices:[browser],epoch:"2"}).kind,"UNAVAILABLE");
- assert.equal(vm.readbackBindings({native,channel:graph.channels[0],channels:graph.channels,targets:[],inputLabel:()=>"wrong"}).input,"Browser");
+ assert.equal(vm.readbackBindings({native,channel:graph.channels[0],channels:graph.channels,targets:[],inputLabel:()=>"wrong"}).input,"Browser Audio");
  assert.equal(vm.readbackBindings({native,channel:{...graph.channels[0],source:{sourceFormat:"BROWSER",sourceId:"2"}},channels:graph.channels,targets:[],inputLabel:()=>"wrong"}).input,"None");
 });
 
@@ -35,7 +35,7 @@ test("Browser control remains reachable with the Browser dock open",()=>{
  assert.ok(panel.includes("panel_.onHide=[this]{hide();}"));
 });
 
-test("Browser V8.1 restores visible state once, passive startup never requests audio, YouTube command is native",()=>{
+test("Browser V8.1 restores visible state once, passive startup prepares input without requesting playback, YouTube command is native",()=>{
  const fs=require("node:fs"),path=require("node:path");
  const read=p=>fs.readFileSync(path.join(__dirname,"..",p),"utf8");
  const panel=read("src/browser/NativeBrowserWorkspace.h");
@@ -44,7 +44,7 @@ test("Browser V8.1 restores visible state once, passive startup never requests a
  assert.match(panel,/defaultRatio/);
  assert.match(panel,/if\(startupApplied_\)return;/);
  assert.match(panel,/model\.visible=restoreVisible_/);
- assert.match(panel,/if\(model\.visible\)panel_\.showSavedPage\(false\)/);
+ assert.match(panel,/if\(model\.visible\)\{\s*panel_\.showSavedPage\(false\);[\s\S]*?if\(audioSessionActive\(\)&&onAudioPrepare\)onAudioPrepare\(\)/);
  assert.match(panel,/setProperty\("visible",model\.visible\)/);
  assert.match(panel,/setProperty\("url",panel_\.savedAddress\(\)\)/);
  assert.match(panel,/if\(startupApplied_\)save\(\);panel_\.session\.stop\(\)/);
@@ -109,4 +109,18 @@ test("One foreground region puts every popup above Browser without manipulating 
  assert.doesNotMatch(host,/HWND_TOP|setMixerModalActive|syncDockVisibility/);
  const transition=host.split("void setMixerForeground")[1].split("double dockBodyWidth")[0];
  assert.doesNotMatch(transition,/workspace_\.(toggle|hide|close|save|open)/);
+});
+
+test("Browser startup patches IN but only a playback gesture can request MAIN",()=>{
+ const fs=require("node:fs"),path=require("node:path");
+ const read=p=>fs.readFileSync(path.join(__dirname,"..",p),"utf8");
+ const app=read("src/Main.cpp"),engine=read("src/LiveAudioEngine.h");
+ const service=app.split("void serviceBrowserMediaIntent()")[1].split("void requestAutomaticMain")[0];
+ assert.match(app,/onAudioPrepare=\[this\]\{queueBrowserMedia\(false\);\}/);
+ assert.match(app,/onAudioRequested=\[this\]\{queueBrowserMedia\(true\);\}/);
+ assert.match(service,/if\(operatorOutputMuted_\)browserMediaPlaybackRequested_=false;/);
+ assert.match(service,/if\(std::exchange\(browserMediaPlaybackRequested_,false\)\)requestAutomaticMain\(false\);/);
+ assert.match(service,/if\(!mixerSessionStartupInspected_/);
+ assert.match(engine,/\(!browserSource&&liveOutputArmFault\(false\)\.isNotEmpty\(\)\)/);
+ assert.match(read("web/approved-native-bridge.js"),/label:"Browser Audio",mode:"BROWSER"/);
 });

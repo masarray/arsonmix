@@ -17,6 +17,12 @@ int main(){
     std::vector<DynamicSourcePatch> sources;
     auto pick=[&](unsigned deck){return planSmartMediaChannel(r,sources,deck,[](ChannelId){return false;});};
     assert(pick(3).action==A::reuse&&pick(3).channel==b);
+    // An occupied CH02 is never stolen. An existing Browser route wins
+    // over a newly empty slot and needs no additional graph publication.
+    sources.push_back({b,0,1,true});
+    assert(pick(3).action==A::reuse&&pick(3).channel==c);
+    sources.clear();
+    assert(planSmartMediaChannel(r,sources,3,[&](ChannelId id){return id==b;}).channel==c);
     sources.push_back({b,-1,-1,true,DynamicSourceKind::playerDeck,3});
     assert(pick(3).action==A::existing&&pick(3).channel==b);
     assert(pick(1).channel==c);
