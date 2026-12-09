@@ -517,7 +517,29 @@ public:
         DynamicNativeSessionPublisher* const owner_;
         armix::rt::RealtimeRenderPermit permit_;
         Publisher::ReadLease lease_;
+        bool deferredPfl_=false;
     };
+
+    // A secondary Windows MON is not a physical monitor pin in this graph.
+    // Reuse the one PFL controller and one pinned graph across every slice.
+    bool beginSecondaryPfl(CallbackRender& callback,std::uint64_t epoch,
+                           std::uint64_t route,int frames) noexcept {
+        if(callback.owner_!=this||!callback.permit_||!route)return false;
+        callback.deferredPfl_=true;
+        const auto* snap=callback.lease_.get(epoch);
+        pflMonitor_.begin(epoch,snap?snap->graphRevision:0,snap&&snap->prepared?route:0,frames);
+        return pflMonitor_.hasBlock();
+    }
+    ChannelId secondaryPflChannel(const CallbackRender& callback) const noexcept {
+        return callback.owner_==this&&callback.deferredPfl_?pflMonitor_.blockChannel():ChannelId{};
+    }
+    bool appendSecondaryPfl(const CallbackRender& callback,const DynamicPflCapture& slice,
+                            int offset,int frames) noexcept {
+        return callback.owner_==this&&callback.deferredPfl_&&pflMonitor_.append(slice,offset,frames);
+    }
+    bool finishSecondaryPfl(const CallbackRender& callback,bool ok,float* l,float* r,int frames) noexcept {
+        return callback.owner_==this&&callback.deferredPfl_&&pflMonitor_.finish(ok,l,r,frames);
+    }
 
     // Sole AUDIO CALLBACK path when connected by DYN1 live migration:
     // no alloc, mutex, wait, refcount, graph sorting or VST creation.
@@ -624,7 +646,7 @@ public:
         // no second transport thread, allocation or callback is introduced.
         const auto startFrame=musicTempo_.beginAudioBlock(deviceEpoch,frames);
         NativeBeatFrameScope frameScope{deviceEpoch,snap->graphRevision,startFrame};
-        auto* nativePfl=pflMonitor_.begin(deviceEpoch,snap->graphRevision,
+        auto* nativePfl=callback->deferredPfl_?nullptr:pflMonitor_.begin(deviceEpoch,snap->graphRevision,
             !pfl&&snap->prepared->monitor&&monitorL&&monitorR?pflRoute:0,frames);
         // Prepared FX takes precedence over the legacy external callback.
         // NEVER invoke both: that would double-compress or double-reverb.
@@ -655,7 +677,7 @@ public:
              dispatch,monitorL,monitorR,channelPeaksL,channelPeaksR,playerPcm,
               hardwareOutputs,hardwareOutputCount,allowUnmappedMonitor,pfl?pfl:nativePfl,programme);
         if(observing)latencyObservation_.finish(ok,mainL,mainR,monitorL,monitorR);
-        pflMonitor_.finish(ok,monitorL,monitorR,frames);
+        if(!callback->deferredPfl_)pflMonitor_.finish(ok,monitorL,monitorR,frames);
         if(!ok) {
             // A rejected physical callback (including aliased independent
             // amplifier buffers) emits silence, not a stale LIVE snapshot.

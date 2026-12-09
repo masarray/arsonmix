@@ -2105,11 +2105,18 @@ public:
     // PFL owns neither a WIRE nor a second render. Both a four-pin physical
     // MAIN/MONITOR pair and a two-pin split (logical MAIN to Windows) have
     // a distinct physical MONITOR sink. Require callback-observed mapping.
-    std::uint64_t nativePflRoute(std::uint64_t ep,std::uint64_t rev) const noexcept {
+    std::uint64_t nativePflRoute(std::uint64_t ep,std::uint64_t rev,bool physicalAllowed=true,
+                                 std::uint64_t secondaryTicket=0) const noexcept {
         if(!ready()||!channelIdPhysicalPcmActive()||
-           !nativeAccepted_.matches(nativePublisher_,ep,rev)||!privateMonitorObserved()||
-           !nativePublisher_.pflAvailable(ep,rev))return 0;
+           !nativeAccepted_.matches(nativePublisher_,ep,rev))return 0;
         const auto p=nativeHardware_.load(std::memory_order_acquire);
+        // MAIN strip's MON selector is the separate Windows endpoint.
+        // In split mode that endpoint owns MAIN instead: keep PFL physical.
+        if(const auto secondary=armix::mixer::NativePflMonitor::secondaryRoute(
+               secondaryTicket,nativeAccepted_.hardware.secondaryMain()))
+            return secondary;
+        if(!physicalAllowed||!privateMonitorObserved()||
+           !nativePublisher_.pflAvailable(ep,rev))return 0;
         const int ml=nativePin(p,2),mr=nativePin(p,3),l=nativePin(p,0),r=nativePin(p,1);
         const bool split=nativeAccepted_.hardware.secondaryMain()&&l<0&&r<0;
         const bool separate=l>=0&&r>=0&&l!=r&&ml!=l&&ml!=r&&mr!=l&&mr!=r;
@@ -2125,11 +2132,11 @@ public:
         if(!enable&&state.requested!=id)return true;
         return nativePublisher_.selectPfl(ep,rev,0,enable?id:armix::mixer::ChannelId{});
     }
-    juce::var nativePflSnapshot(bool outputAllowed) const {
+    juce::var nativePflSnapshot(bool outputAllowed,std::uint64_t secondaryTicket=0) const {
         const auto ep=epoch(),rev=nativeAccepted_.pcmRevision;
         if(!ready()||!channelIdPhysicalPcmActive()||!nativeAccepted_.matches(nativePublisher_,ep,rev)||
            !nativePublisher_.pflSelectable(ep,rev))return {};
-        const auto route=outputAllowed?nativePflRoute(ep,rev):0;
+        const auto route=nativePflRoute(ep,rev,outputAllowed,secondaryTicket);
         auto out=std::make_unique<juce::DynamicObject>();
         const auto state=nativePublisher_.pflState(ep,rev,route);
         const auto id=[](std::uint64_t v){return v?juce::String(std::to_string(v)):juce::String{};};
@@ -2469,13 +2476,13 @@ public:
                 mute==o.mute&&solo==o.solo&&pflAvailable==o.pflAvailable&&pflApplied==o.pflApplied&&pflSettled==o.pflSettled&&pflRequested==o.pflRequested;
         }
     };
-    SoundPadFaderState soundPadFaderState(bool outputAllowed=true) const noexcept {
+    SoundPadFaderState soundPadFaderState(bool outputAllowed=true,std::uint64_t secondaryTicket=0) const noexcept {
         const auto id=nativePlayerSource(2);
         const auto* row=id.value?nativeAccepted_.graph.roster.find(id):nullptr;
         if(!row)return {};
         SoundPadFaderState state{id.value,epoch(),nativeAccepted_.pcmRevision,row->faderLinear,row->pan};
         state.mute=row->mute;state.solo=row->solo;
-        const auto route=outputAllowed?nativePflRoute(state.deviceEpoch,state.graphRevision):0;
+        const auto route=nativePflRoute(state.deviceEpoch,state.graphRevision,outputAllowed,secondaryTicket);
         if(nativePublisher_.pflEligible(state.deviceEpoch,state.graphRevision,id)){
             const auto cue=nativePublisher_.pflState(state.deviceEpoch,state.graphRevision,route);
             state.pflAvailable=true;state.pflApplied=cue.applied==id;state.pflSettled=cue.settled;state.pflRequested=cue.requested==id;
@@ -5537,7 +5544,10 @@ public:
                  const NativeOutputLease* outputLease=nullptr,bool privateCueAllowed=false,
                  std::array<float*,2>* secondaryMainTap=nullptr,
                  armix::mixer::DynamicProgrammeBlock* programme=nullptr,
-                 bool separateMainCopy=false) noexcept {
+                 bool separateMainCopy=false,std::uint64_t secondaryPflTicket=0,
+                 std::array<float*,2>* secondaryPflTap=nullptr,
+                 bool secondaryUsesProgramme=false) noexcept {
+        if(secondaryPflTap)*secondaryPflTap={{nullptr,nullptr}};
         if(programme)programme->reset();
         if(secondaryMainTap)*secondaryMainTap={{nullptr,nullptr}};
         if(actualOutputPair)*actualOutputPair={{-1,-1}};
@@ -5576,6 +5586,7 @@ public:
             if(actualOutputPair)*actualOutputPair={{-1,-1}};
             if(actualMonitorPair)*actualMonitorPair={{-1,-1}};
             if(secondaryMainTap)*secondaryMainTap={{nullptr,nullptr}};
+            if(secondaryPflTap)*secondaryPflTap={{nullptr,nullptr}};
             if(programme)programme->reset();
             nativePublisher_.revokePfl();
             nativeMeterEpoch_.store(0,std::memory_order_release);
@@ -5754,6 +5765,14 @@ public:
         // the successor; AUDIO adopts it at the next callback boundary.
         std::optional<armix::mixer::DynamicNativeSessionPublisher::CallbackRender> nativeCallback;
         if(channelIdRender)nativeCallback.emplace(nativePublisher_);
+        const auto secondaryRoute=channelIdRender&&!masterMuted&&secondaryPflTap&&
+            frames<=armix::mixer::DynamicPflCapture::capacity?
+            armix::mixer::NativePflMonitor::secondaryRoute(secondaryPflTicket,splitMain):0;
+        const bool secondaryPflBlock=secondaryRoute&&nativePublisher_.beginSecondaryPfl(
+            *nativeCallback,generation,secondaryRoute,frames);
+        const auto secondaryPflChannel=secondaryPflBlock?
+            nativePublisher_.secondaryPflChannel(*nativeCallback):armix::mixer::ChannelId{};
+        bool secondaryPflValid=true;
         for(int offset=0;offset<frames;offset+=max) {
             const int n=std::min(max,frames-offset);
             for(int c=0;c<inputCount;++c)
@@ -5789,6 +5808,7 @@ public:
                 if(epoch()!=generation||channelIdPcmEpoch_.load(std::memory_order_acquire)!=generation){
                     renderAudit_.failed(auditPath);silence();return true;
                 }
+                secondaryPflSlice_.requested=secondaryPflChannel;
                 processed=nativePublisher_.render(
                     generation,shifted.data(),inputCount,
                     meterOnly?mutedMain_[0].data():mainL+offset,
@@ -5804,9 +5824,13 @@ public:
                      &sliceRevision,&sliceMeterCount,
                      missingMonitor||(!splitMain&&!monitorL&&nativePin(native,2)<0&&
                          nativePin(native,3)<0&&(native&nativeDormantMonitorBit)!=0),
-                     nullptr,privateCueAllowed&&(!internalMain||splitMain||remappingMain)&&!masterMuted&&monitorL&&monitorR?privateMonitorKey(native):0,
+                     secondaryPflChannel.value?&secondaryPflSlice_:nullptr,
+                     privateCueAllowed&&(!internalMain||splitMain||remappingMain)&&!masterMuted&&monitorL&&monitorR?privateMonitorKey(native):0,
                      captureProgramme?programme->slice():nullptr,&*nativeCallback);
                 if(processed) {
+                    if(secondaryPflChannel.value)
+                        secondaryPflValid=nativePublisher_.appendSecondaryPfl(
+                            *nativeCallback,secondaryPflSlice_,offset,n)&&secondaryPflValid;
                     if(captureProgramme)
                         programme->append(offset,n,generation,sliceRevision);
                     if(completedNativeRevision&&(completedNativeRevision!=sliceRevision||
@@ -5947,6 +5971,21 @@ public:
         if(captureProgramme){
             if(mixedNativeRevisions||!channelIdPhysicalPcmActive())programme->reset();
             else programme->finish(epoch());
+        }
+        // PFL overrides ONLY the selected MON endpoint. Preserve normal
+        // MAIN/EXT and the authored secondary programme, including OFF
+        // restoration. The extra copy exists only for an active transition.
+        if(secondaryPflBlock){
+            const auto base=secondaryUsesProgramme?
+                (captureProgramme?programme->pcm():std::array<float*,2>{nullptr,nullptr}):
+                std::array<float*,2>{mainL,mainR};
+            auto* l=secondaryPflPcm_[0].data();auto* r=secondaryPflPcm_[1].data();
+            if(base[0]&&base[1]){
+                std::copy_n(base[0],frames,l);std::copy_n(base[1],frames,r);
+            }else{std::fill_n(l,frames,0.f);std::fill_n(r,frames,0.f);}
+            if(nativePublisher_.finishSecondaryPfl(*nativeCallback,
+                secondaryPflValid&&!mixedNativeRevisions,l,r,frames))
+                *secondaryPflTap={{l,r}};
         }
         renderAudit_.completed(auditPath);
         return true;
@@ -6205,6 +6244,8 @@ private:
     static constexpr int mutedMeterFrames=512;
     std::array<std::array<float,mutedMeterFrames>,2> mutedMain_{},mutedMonitor_{};
     std::array<std::array<float,Block::hardFrameLimit>,2> secondaryMainPcm_{};
+    armix::mixer::DynamicPflCapture secondaryPflSlice_{};
+    std::array<std::array<float,armix::mixer::DynamicPflCapture::capacity>,2> secondaryPflPcm_{};
     std::atomic<std::uint64_t> programmeWorkspace_{1};
     std::atomic_flag rendering_=ATOMIC_FLAG_INIT; // one AUDIO producer
     armix::rt::ProductionRenderAudit renderAudit_; // per-process, RT-only writers

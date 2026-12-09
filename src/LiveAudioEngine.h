@@ -2575,7 +2575,7 @@ public:
         return soundPadCanTrigger()?juce::String{}:juce::String("SoundPad route not ready; retry");
     }
     auto soundPadFaderState()const noexcept{
-        return dryRoutingLab_.soundPadFaderState(pflOutputAllowed());
+        return dryRoutingLab_.soundPadFaderState(pflOutputAllowed(),pflSecondaryTicket());
     }
     bool setSoundPadFader(std::uint64_t id,std::uint64_t ep,std::uint64_t rev,float db)noexcept {
         const auto s=soundPadFaderState();
@@ -3587,17 +3587,21 @@ public:
             epoch,revision,id,slot,token);
     }
 
-    bool pflOutputAllowed() const noexcept {
-        return isMonitorEnabled()&&directFence_.permitted()&&!independent_.active()&&
+    bool pflRenderAuthorized() const noexcept {
+        return directFence_.permitted()&&!independent_.active()&&
             !routeReconfiguring_.load(std::memory_order_acquire)&&
             !topologyPublicationMute_.load(std::memory_order_acquire)&&
             diagnosticRoute_.load(std::memory_order_acquire)==armix::diagnostics::Route::normal;
+    }
+    bool pflOutputAllowed() const noexcept {return isMonitorEnabled()&&pflRenderAuthorized();}
+    std::uint64_t pflSecondaryTicket() const noexcept {
+        return pflRenderAuthorized()?secondaryOutput_.captureProducerTicket():0;
     }
     bool selectPfl(std::uint64_t ep,std::uint64_t rev,armix::mixer::ChannelId id,bool enabled) noexcept {
         return dryRoutingLab_.selectPfl(ep,rev,id,enabled);
     }
     juce::var nativePflSnapshot() {
-        return dryRoutingLab_.nativePflSnapshot(pflOutputAllowed());
+        return dryRoutingLab_.nativePflSnapshot(pflOutputAllowed(),pflSecondaryTicket());
     }
 
     LiveDryRoutingLab::NativeBusResult createNativeInputChannel(
@@ -5732,6 +5736,7 @@ private:
             std::array<int,2> nativeMainPair{{-1,-1}};
             std::array<int,2> nativeMonitorPair{{-1,-1}};
             std::array<float*,2> secondaryMainTap{{nullptr,nullptr}};
+            std::array<float*,2> secondaryPflTap{{nullptr,nullptr}};
             // Deck A is pulled ONCE per hardware callback, independently
             // from how many ChannelIds have PLAYER A as their IN. The existing
             // ChannelId FX/WIRE/MAIN graph owns the ONLY mixing/rendering pass.
@@ -5773,7 +5778,10 @@ private:
                      std::span<const armix::mixer::DynamicPlayerPcmBlock>(
                          deckBlocks.data(),deckCount),mainOnlyMuted,&outputLease,
                      outputGate.hardware&&!cycle.fadeOut&&!cycle.fadeIn&&pflOutputAllowed(),
-                     &secondaryMainTap,captureProgramme?&secondaryProgrammePcm_:nullptr,separateMainCopy);
+                     &secondaryMainTap,captureProgramme?&secondaryProgrammePcm_:nullptr,separateMainCopy,
+                     outputGate.secondary&&!cycle.fadeOut&&!cycle.fadeIn&&pflRenderAuthorized()&&
+                         !armix::mixer::BusPatchEnvelope::active(busPatchEnvelope_.capture())?secondaryTicket:0,
+                     &secondaryPflTap,programmeId!=0);
             if(cycle.graph){
                 cycle.graph->routedMoveRamp.begin(0,0);
                 // All slices of the old rack are complete before publication.
@@ -5865,22 +5873,18 @@ private:
             // Hardware monitor mute remains INDEPENDENT: streaming may run
             // while every physical output on the current device is silent.
             if(outputGate.secondary) {
-                bool valid=false;
-                if(programmeId) {
-                    valid=routed&&programmePcm[0]&&programmePcm[1]&&
-                        programmeWorkspace==dryRoutingLab_.programmeWorkspace();
-                    if(valid)
-                        secondaryOutput_.publish(secondaryTicket,programmePcm[0],programmePcm[1],samples);
-                    else
-                        secondaryOutput_.publish(secondaryTicket,nullptr,nullptr,samples);
-                }else if(routed&&nativeMain[0]&&nativeMain[1]) {
-                    // Preserve the original MAIN path independently of the
-                    // optional programme feature and its workspace lifetime.
-                    secondaryOutput_.publish(secondaryTicket,nativeMain[0],nativeMain[1],samples);
-                    valid=true;
-                }else
-                    // A complete clock interval, never stale/partial PCM.
-                    secondaryOutput_.publish(secondaryTicket,nullptr,nullptr,samples);
+                const bool valid=programmeId?
+                    routed&&programmePcm[0]&&programmePcm[1]&&
+                        programmeWorkspace==dryRoutingLab_.programmeWorkspace():
+                    routed&&nativeMain[0]&&nativeMain[1];
+                const auto normal=valid?(programmeId?programmePcm:nativeMain):
+                    std::array<float*,2>{nullptr,nullptr};
+                const bool audition=routed&&secondaryPflTap[0]&&secondaryPflTap[1]&&
+                    patchFade.phase==armix::mixer::BusPatchEnvelope::idle;
+                const auto pcm=audition?secondaryPflTap:normal;
+                // Exactly one authorized FIFO publish. MAIN and external
+                // buffers are never replaced by a secondary MON audition.
+                secondaryOutput_.publish(secondaryTicket,pcm[0],pcm[1],samples);
                 secondaryProgrammeAppliedTicket_.store(valid?secondaryTicket:0,std::memory_order_release);
             }
             // MS3A2: loudness/dBTP measure the same selected hardware

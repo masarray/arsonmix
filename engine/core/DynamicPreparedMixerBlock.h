@@ -63,6 +63,21 @@ public:
         std::copy_n(r,frames,right_.data());
         captured_=id;frames_=frames;
     }
+    // Assemble the same pre-fader tap across the existing leased render
+    // slices. A valid but dormant strip is silence, never stale samples.
+    bool append(const DynamicPflCapture& slice,int offset,int frames) noexcept {
+        if(!requested.value||slice.requested!=requested||offset!=frames_||
+           offset<0||offset>capacity||frames<1||frames>capacity-offset)return false;
+        if(slice.captured_.value){
+            if(slice.captured_!=requested||slice.frames_!=frames)return false;
+            std::copy_n(slice.left_.data(),frames,left_.data()+offset);
+            std::copy_n(slice.right_.data(),frames,right_.data()+offset);
+        }else{
+            std::fill_n(left_.data()+offset,frames,0.f);
+            std::fill_n(right_.data()+offset,frames,0.f);
+        }
+        captured_=requested;frames_+=frames;return true;
+    }
     ChannelId captured() const noexcept {return captured_;}
     std::span<const float> left() const noexcept {return {left_.data(),static_cast<std::size_t>(frames_)};}
     std::span<const float> right() const noexcept {return {right_.data(),static_cast<std::size_t>(frames_)};}
