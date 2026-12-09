@@ -1350,6 +1350,12 @@ static void verifyPrivatePflCapturePcm() {
     assert(listen()&&near(nL[63],.0625f)&&near(mL[63],0.f));
     assert(session.pflState(epoch,2,routeKey).applied==source);
     assert(listen(0)&&!session.pflState(epoch,2,0).applied.value);
+    session.revokePfl(); // temporary output gate / MON patch
+    assert(session.pflState(epoch,2,0).requested==source);
+    assert(!listen(routeKey,true));
+    assert(session.pflState(epoch,2,0).requested==source);
+    assert(listen()&&near(nL[63],.0625f)); // no second click
+    assert(session.pflState(epoch,2,routeKey).applied==source);
     assert(session.selectPfl(epoch,2,0,ChannelId{}));
     assert(listen()&&near(nL[63],0.f));
     assert(session.acceptedGraphRevision()==2);
