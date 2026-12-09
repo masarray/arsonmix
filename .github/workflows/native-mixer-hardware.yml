@@ -217,7 +217,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m unittest discover -s scripts/tests -p test_windows_spatial_fx_packaging.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node --test tests/approved_native_m2_contract.test.cjs tests/fx_drag_reorder_contract_test.mjs tests/main_v08_native_integration_test.mjs
+          node --test tests/approved_native_m2_contract.test.cjs tests/fx_drag_reorder_contract_test.mjs tests/main_v08_native_integration_test.mjs tests/native_svg_browser_parity_contract.test.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:

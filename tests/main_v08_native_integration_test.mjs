@@ -262,7 +262,15 @@ test("dedicated native FIELD starts without constructing or negotiating a WebVie
  assert.match(source,/make_unique<armix::native_mixer::NativeMixerHostSurface>\(\s*\[this\]\(juce::var request\)\{dispatchNativeMixerIntent/);
  assert.match(source,/#if !defined\(ARMIX_NATIVE_MIXER_PRIMARY\)\s*, browser_ \(\s*webViewOptions/);
  assert.match(source,/#if !defined\(ARMIX_NATIVE_MIXER_PRIMARY\)\s*browser_\.goToURL/);
- assert.match(source,/nativeMixerHost_->showNative\(true\);\s*setContentNonOwned/);
+ // Both profiles select the native mixer before attaching the top-level content.
+ // With the optional independent Browser, that content owns the *same* native
+ // surface; enabling Browser must not instantiate the legacy mixer WebView.
+ const nativeAttach=source.slice(source.indexOf('nativeMixerHost_->showNative(true);'),
+                                source.indexOf('setName("ArSonMix - Native SVG / JUCE FIELD")'));
+ assert.match(nativeAttach,/^nativeMixerHost_->showNative\(true\);/);
+ assert.match(nativeAttach,/#if defined\(_WIN32\) && defined\(ARMIX_BROWSER_WORKSPACE\)\s*browserHost_=std::make_unique<armix::browser::WebViewBrowserHost>\(\*nativeMixerHost_,\s*engine_\.browserInput\(\),settingsDirectory\(\),armix::browser::WebViewBrowserHost::Presentation::nativeMixer\);/);
+ assert.match(nativeAttach,/setContentNonOwned\(browserHost_\.get\(\),false\);\s*#else\s*setContentNonOwned\(nativeMixerHost_\.get\(\),false\);\s*#endif/);
+ assert.doesNotMatch(nativeAttach,/browser_\.goToURL|webViewOptions|JUCE_WEB_BROWSER/);
  assert.match(source,/#if defined\(ARMIX_NATIVE_MIXER_PRIMARY\)\s*writeStartupDiagnostic\("NATIVE_JUCE_STARTUP"\);\s*#else\s*writeStartupDiagnostic\("WEBVIEW_PROFILE_PREFLIGHT"\)/);
  assert.match(source,/return nativeGuiReady_;\s*#else\s*return browser_\.loaded;/);
  assert.doesNotMatch(source,/return nativeGuiReady_ \|\| browser_\.loaded/);
