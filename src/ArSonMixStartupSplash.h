@@ -2,30 +2,61 @@
 #pragma once
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <BinaryData.h>
+#include <cmath>
+#include <functional>
+#include <utility>
 #include "StartupSplashProgress.h"
+#include "MixerLedMeter.h"
 
-// Native opaque first-paint guard. Both images are embedded and decoded once.
-// Background blur, colour grading and vignette are baked into the small JPEG.
-// Preserve startup handoff: no runtime convolution, extra timer or disk I/O.
-class ArSonMixStartupSplash final : public juce::Component
+// AURORA: independent message-thread presentation, not a startup owner.
+// The circular surface has an alpha exterior on supported desktop peers.
+// Retain the previous opaque first-frame guard if the hidden mixer cannot
+// reach its authenticated GUI handshake promptly.
+class ArSonMixStartupSplash final : public juce::Component,
+                                    private juce::Timer
 {
 public:
     ArSonMixStartupSplash()
-        : background_ (juce::ImageFileFormat::loadFrom (
-              BinaryData::arsonmixsplashbackground_jpg,
-              static_cast<size_t> (BinaryData::arsonmixsplashbackground_jpgSize))),
-          brand_ (juce::ImageFileFormat::loadFrom (
-              BinaryData::arsonmix256_png,
-              static_cast<size_t> (BinaryData::arsonmix256_pngSize)))
+        : chassis_ (juce::ImageFileFormat::loadFrom (
+              BinaryData::aurorav3chassis_png, static_cast<size_t> (BinaryData::aurorav3chassis_pngSize))),
+          thumb_ (juce::ImageFileFormat::loadFrom (
+              BinaryData::aurorafadersilver_png, static_cast<size_t> (BinaryData::aurorafadersilver_pngSize))),
+          rimShine_ (makeRimShine())
     {
+        meterPainter_.prepare (meterRows);
+        updateMeters (elapsedMs());
         progress_.markAssetsDecoded (elapsedMs());
         setName ("ArSonMix loading");
-        setOpaque (true);
-        setSize (740, 420);
-        centreWithSize (740, 420);
-        addToDesktop (juce::ComponentPeer::windowHasDropShadow);
+        transparentPeer_ = juce::Desktop::canUseSemiTransparentWindows();
+        opaqueCover_ = !transparentPeer_;
+        setOpaque (opaqueCover_);
+        centreWithSize (splashSize, splashSize);
+        // The splash is presentation-only, including the exit overlap.
+        setInterceptsMouseClicks (false, false);
+        addToDesktop (juce::ComponentPeer::windowIgnoresMouseClicks
+                    | juce::ComponentPeer::windowIgnoresKeyPresses);
         setAlwaysOnTop (true);
         setVisible (true);
+        startTimerHz (30);
+    }
+
+    ~ArSonMixStartupSplash() override { stopTimer(); }
+
+    // Called once on the message thread before the existing warm-peer tick.
+    void beginPeerWarmup (juce::Rectangle<int> mixerBounds,
+                          std::function<void(bool)> setMixerMasked)
+    {
+        mixerBounds_ = mixerBounds;
+        maskMixer_ = std::move (setMixerMasked);
+        if (transparentPeer_)
+        {
+            setBounds (mixerBounds.withSizeKeepingCentre (splashSize, splashSize));
+            warmupStartedMs_ = elapsedMs();
+            maskMixer_ (true);
+        }
+        else
+            activateOpaqueFallback();
+        toFront (false);
     }
 
     void setStage (int stage)
@@ -34,130 +65,197 @@ public:
             repaint();
     }
 
-    // Read once at the existing native handoff diagnostic. All values are
-    // milliseconds from splash construction, not OS process launch.
+    // Invoked only after normal GUI_READY and mixer presentation. No
+    // wait, blocking, focus acquisition, or engine readiness dependency.
+    bool beginDissolve (std::function<void()> onComplete)
+    {
+        if (dissolveStartedMs_ >= 0.0)
+            return true; // duplicate ready events cannot restart the fade
+        if (!transparentPeer_ || getPeer() == nullptr || !isVisible()
+            || progress_.stage() != 2)
+            return false;
+        onDissolveComplete_ = std::move (onComplete);
+        dissolveStartedMs_ = elapsedMs();
+        startTimerHz (60);
+        return true;
+    }
+
     juce::String timingSummary() const
     {
         return "Splash timings (ms from construction; -1 = unobserved): assets="
             + juce::String (progress_.assetsDecodedMs(), 2)
             + ", paint=" + juce::String (progress_.firstPaintMs(), 2)
             + ", gui_handshake=" + juce::String (progress_.guiHandshakeMs(), 2)
-            + ", native_handoff=" + juce::String (progress_.handoffMs(), 2);
+            + ", native_handoff=" + juce::String (progress_.handoffMs(), 2)
+            + ", opaque_fallback=" + juce::String (opaqueCover_ ? "yes" : "no");
     }
 
     void paint (juce::Graphics& g) override
     {
-        // Fill the entire HWND even if an embedded image fails to decode.
-        g.fillAll (juce::Colour (0xff0b1823));
+        // Clear all alpha pixels of the layered peer on every paint.
+        g.fillAll (opaqueCover_ ? juce::Colour (0xff0b1823)
+                                : juce::Colours::transparentBlack);
         if (getWidth() <= 0 || getHeight() <= 0)
             return;
-        if (background_.isValid())
-        {
-            g.setImageResamplingQuality (juce::Graphics::mediumResamplingQuality);
-            g.drawImageWithin (background_, 0, 0, getWidth(), getHeight(),
-                               juce::RectanglePlacement::fillDestination);
-        }
-        constexpr float cardWidth = 620.0f, cardHeight = 306.0f;
-        const float width = static_cast<float> (getWidth());
-        const float height = static_cast<float> (getHeight());
-
-        const float scale = juce::jmin (1.20f, juce::jmin (
-            width / (cardWidth + 24.0f), height / (cardHeight + 24.0f)));
-        juce::Graphics::ScopedSaveState restore (g);
+        const auto width = static_cast<float> (getWidth());
+        const auto height = static_cast<float> (getHeight());
+        const auto scale = juce::jmin (static_cast<float> (splashSize) / 360.0f,
+                                      juce::jmin (width, height) / 360.0f);
+        juce::Graphics::ScopedSaveState save (g);
         g.addTransform (juce::AffineTransform::scale (scale).translated (
-            (width - cardWidth * scale) * 0.5f,
-            (height - cardHeight * scale) * 0.5f));
+            (width - 360.0f * scale) * 0.5f, (height - 360.0f * scale) * 0.5f));
 
-        const juce::Rectangle<float> card (0.0f, 0.0f, cardWidth, cardHeight);
-        g.setColour (juce::Colour (0xe90b171f));
-        g.fillRoundedRectangle (card, 12.0f);
-        g.setColour (juce::Colour (0xff36525b));
-        g.drawRoundedRectangle (card.reduced (0.5f), 12.0f, 1.0f);
-
-        // Preserve the source aspect ratio and alpha; never recreate the
-        // product artwork from decorative faders or split text.
-        if (brand_.isValid())
+        g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
+        if (chassis_.isValid())
+            g.drawImageWithin (chassis_, 0, 0, 360, 360, juce::RectanglePlacement::centred);
+        else
         {
-            g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
-            g.drawImageWithin (brand_, 265, 22, 90, 90,
-                               juce::RectanglePlacement::centred);
+            g.setColour (juce::Colour (0xff101c24));
+            g.fillEllipse (25.0f, 25.0f, 310.0f, 310.0f);
+            g.setColour (juce::Colour (0xffe0ecf0));
+            g.setFont (juce::FontOptions (25.0f));
+            g.drawText ("ArSonMix", 96, 244, 168, 56, juce::Justification::centred);
         }
+        const auto now = elapsedMs();
+        drawLivingMixer (g, now);
+        drawRimShine (g, now);
 
-        g.setColour (juce::Colour (0xffeaf3f7));
-        g.setFont (juce::FontOptions (42.0f));
-        g.drawText ("ArSonMix", 24, 116, 572, 50, juce::Justification::centred);
-        g.setColour (juce::Colour (0xff92aab9));
-        g.setFont (juce::FontOptions (13.0f));
-        g.drawText ("LIVE DIGITAL MIXER  /  NATIVE VST3 HOST", 24, 169, 572, 22,
-                    juce::Justification::centred);
-
-        const auto stage = progress_.stage();
-        const juce::String status = stage == 0 ? "Loading mixer interface..."
-                                 : stage == 1 ? "Preparing audio device..."
-                                               : "Opening mixer...";
-        g.setColour (juce::Colour (0xffd9ebf2));
-        g.setFont (juce::FontOptions (15.0f));
-        g.drawText (status, 24, 207, 572, 26, juce::Justification::centred);
-
-        // Aurora Glass Linear: first paint, authenticated GUI handshake,
-        // and native startup handoff are three equal *checkpoints*, not
-        // measured time or device/session readiness. No timer or fake %.
-        drawAuroraProgress (g, progress_.fraction());
-
-        g.setFont (juce::FontOptions (11.0f));
-        g.setColour (juce::Colour (0xff92aab9));
-        g.drawText ("STARTUP CHECKPOINTS", 100, 269, 238, 18,
-                    juce::Justification::centredLeft);
-        g.drawText (juce::String (stage + 1) + " / 3", 350, 269, 170, 18,
-                    juce::Justification::centredRight);
-
-        // This is the first completed JUCE paint, not compositor presentation.
         if (progress_.firstPaintMs() < 0.0)
             progress_.markFirstPaint (elapsedMs());
     }
 
 private:
+    void timerCallback() override
+    {
+        const auto now = elapsedMs();
+        if (dissolveStartedMs_ >= 0.0)
+        {
+            const auto alpha = armix::startup::splashDissolveAlpha (now - dissolveStartedMs_);
+            if (alpha <= 0.0f)
+            {
+                stopTimer();
+                setVisible (false);
+                // The owner may destroy this splash here. Move the callback
+                // out of the object and do not access members afterwards.
+                auto completion = std::move (onDissolveComplete_);
+                if (completion) completion();
+                return;
+            }
+            setAlpha (alpha);
+        }
+        // A fully transparent peer can defer first presentation on some
+        // WebView2/graphics combinations. Never let the visual hold startup.
+        if (!opaqueCover_ && warmupStartedMs_ >= 0.0
+            && progress_.stage() == 0
+            && elapsedMs() - warmupStartedMs_ >= 2500.0)
+            activateOpaqueFallback();
+
+        updateMeters (now);
+        // Repaint only the compact splash footprint even in full-window fallback.
+        repaint (getLocalBounds().withSizeKeepingCentre (
+            juce::jmin (splashSize, getWidth()), juce::jmin (splashSize, getHeight())));
+    }
+
+    void activateOpaqueFallback()
+    {
+        opaqueCover_ = true;
+        if (!mixerBounds_.isEmpty())
+            setBounds (mixerBounds_);
+        repaint();
+        // Cover first, then reveal the mixer. Do not pump the message loop.
+        if (auto* peer = getPeer())
+            peer->performAnyPendingRepaintsNow();
+        if (maskMixer_)
+            maskMixer_ (false);
+    }
+
     double elapsedMs() const noexcept
     {
         return juce::Time::getMillisecondCounterHiRes() - startedMs_;
     }
 
-    static void drawAuroraProgress (juce::Graphics& g, float fraction)
+    static constexpr int splashSize = 320;
+    static constexpr int meterRows = 9;
+
+    // Bake only the narrow specular reflection once. Its transparent
+    // endpoints feather into the photographic metal; the chassis never moves.
+    static juce::Image makeRimShine()
     {
-        // Keep a fixed optical centre and a slim hardware-like recessed track.
-        const juce::Rectangle<float> track (100.0f, 240.0f, 420.0f, 14.0f);
-        const auto inner = track.reduced (3.0f);
-        g.setGradientFill (juce::ColourGradient (
-            juce::Colour (0xff03090d), track.getX(), track.getY(),
-            juce::Colour (0xff26343e), track.getX(), track.getBottom(), false));
-        g.fillRoundedRectangle (track, 7.0f);
-        g.setColour (juce::Colour (0xff51626e));
-        g.drawRoundedRectangle (track.reduced (0.5f), 6.5f, 0.7f);
-
-        const auto fill = inner.withWidth (inner.getWidth() * fraction);
-        const float radius = juce::jmin (fill.getHeight() * 0.5f, fill.getWidth() * 0.5f);
-        juce::ColourGradient aurora (
-            juce::Colour (0xff167a91), fill.getX(), fill.getCentreY(),
-            juce::Colour (0xffb4efe1), fill.getRight(), fill.getCentreY(), false);
-        aurora.addColour (0.35, juce::Colour (0xff20b3bd));
-        aurora.addColour (0.70, juce::Colour (0xff59ded0));
-        g.setGradientFill (aurora);
-        g.fillRoundedRectangle (fill, radius);
-
-        // A single translucent specular overlay; no offscreen blur, shadow
-        // bitmap, animation, new compositor or per-frame allocation of images.
-        juce::ColourGradient glass (
-            juce::Colour (0xb3ffffff), fill.getX(), fill.getY(),
-            juce::Colour (0x3d00262a), fill.getX(), fill.getBottom(), false);
-        glass.addColour (0.40, juce::Colour (0x1fffffff));
-        glass.addColour (0.50, juce::Colour (0x00ffffff));
-        g.setGradientFill (glass);
-        g.fillRoundedRectangle (fill, radius);
+        juce::Image image (juce::Image::ARGB, 360, 360, true);
+        juce::Graphics g (image);
+        juce::Path arc;
+        arc.addCentredArc (180.0f, 180.0f, 154.0f, 154.0f,
+                           0.0f, -0.61f, 0.67f, true);
+        const auto paint = [&] (float opacity, float width)
+        {
+            juce::ColourGradient gradient (juce::Colour (0xffd3f4ff).withAlpha (0.0f), 92.0f, 54.0f,
+                                           juce::Colour (0xffd3f4ff).withAlpha (0.0f), 276.0f, 59.0f, false);
+            gradient.addColour (0.40, juce::Colour (0xff91cddf).withAlpha (0.45f * opacity));
+            gradient.addColour (0.57, juce::Colour (0xfff0fcff).withAlpha (0.96f * opacity));
+            gradient.addColour (0.72, juce::Colour (0xffb6e5f3).withAlpha (0.45f * opacity));
+            g.setGradientFill (gradient);
+            g.strokePath (arc, juce::PathStrokeType (width,
+                juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        };
+        paint (0.24f, 3.4f);
+        paint (1.0f, 1.2f);
+        return image;
     }
 
-    // Declaration order deliberately timestamps before embedded image decode.
+    void drawRimShine (juce::Graphics& g, double ms) const
+    {
+        const auto phase = static_cast<float> (std::fmod (ms, 3200.0) / 3200.0);
+        g.setImageResamplingQuality (juce::Graphics::mediumResamplingQuality);
+        g.drawImageTransformed (rimShine_, juce::AffineTransform::rotation (
+            juce::MathConstants<float>::twoPi * phase, 180.0f, 180.0f));
+    }
+    static float animationDb (double ms, int lane) noexcept
+    {
+        // Decorative synthetic envelope; no audio or readiness input.
+        const auto t = ms * 0.001;
+        const auto offset = lane == 0 ? 0.0 : 0.31;
+        const auto pulse = 0.5 + 0.5 * std::sin (t * 18.7 + offset);
+        const auto body = 0.5 + 0.5 * std::sin (t * 5.1 + offset);
+        const auto transient = std::pow (0.5 + 0.5 * std::sin (t * 8.3 + offset), 6.0);
+        return static_cast<float> (-44.0 + 24.0 * pulse + 11.0 * body + 7.0 * transient);
+    }
+
+    void updateMeters (double ms) noexcept
+    {
+        for (int lane = 0; lane < 2; ++lane)
+            lanes_[lane].update (animationDb (ms, lane), ms, meterRows);
+    }
+
+    void drawLivingMixer (juce::Graphics& g, double ms) const
+    {
+        // Cached V51 painter: full-cell peak, 2:1 aperture, canonical decay.
+        for (int lane = 0; lane < 2; ++lane)
+        {
+            juce::Graphics::ScopedSaveState scoped (g);
+            g.addTransform (juce::AffineTransform::scale (1.25f).translated (
+                112.5f + 18.0f * static_cast<float> (lane), 78.0f));
+            g.setColour (juce::Colour (0xff102024));
+            for (int i = 0; i < meterRows; ++i)
+                g.fillRect (armix::ui::meter::inset, i * armix::ui::meter::pitch + 2,
+                            armix::ui::meter::cellWidth, armix::ui::meter::cellHeight);
+            meterPainter_.paint (g, 0.0f, 0.0f, lanes_[lane]);
+        }
+        const auto phase = juce::MathConstants<double>::twoPi * ms / 4800.0;
+        const auto y = juce::roundToInt (125.0 + 35.0 * std::sin (phase));
+        if (thumb_.isValid())
+            g.drawImageWithin (thumb_, 206, y, 42, 84, juce::RectanglePlacement::centred);
+    }
+
     const double startedMs_ = juce::Time::getMillisecondCounterHiRes();
-    const juce::Image background_;
-    const juce::Image brand_;
+    const juce::Image chassis_, thumb_, rimShine_;
+    armix::ui::meter::PortraitLedPainter meterPainter_;
+    armix::ui::meter::LaneState lanes_[2];
     armix::startup::SplashProgress progress_;
+    juce::Rectangle<int> mixerBounds_;
+    std::function<void(bool)> maskMixer_;
+    double warmupStartedMs_ = -1.0;
+    double dissolveStartedMs_ = -1.0;
+    std::function<void()> onDissolveComplete_;
+    bool transparentPeer_ = false;
+    bool opaqueCover_ = false;
 };

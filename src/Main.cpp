@@ -19950,7 +19950,11 @@ public:
             {
                 if (stage==2) writeStartupDiagnostic("GUI_READY",
                     splash_ ? splash_->timingSummary() : juce::String{});
-                splash_.reset(); // no overlay over live mixer after engine init
+                if (splash_ && window_) window_->setAlpha (1.0f);
+                // Failures dismiss immediately; only a successful normal
+                // launch earns the nonblocking visual dissolve.
+                if (stage != 2 || isAutoUpdateHealthProbe())
+                    splash_.reset();
 #if defined(_WIN32)
                 // A real JUCE/WebView ready acknowledgement, not simply
                 // "EXE launched". The outside supervisor uses it to decide
@@ -19979,20 +19983,24 @@ public:
                     updateProbeCompleteTick_ = juce::Time::getMillisecondCounter();
                 }
                 else if (stage == 2)
+                {
                     presentMixerOnStartup();
+                    if (splash_ && (!startupMixerPresented_
+                        || !splash_->beginDissolve ([this] { splash_.reset(); })))
+                        splash_.reset(); // unsupported alpha or unavailable peer
+                }
             }
         }, [this] (const juce::var& intent) { return serviceUpdateCenter(intent); });
 #if defined(_WIN32)
         if (!isAutoUpdateHealthProbe())
             launchSmartUpdater (false);
 #endif
-        // Opaque cover exactly matches the large HWND, not a small 740×420
-        // card leaving white WebView2 edges exposed during first paint.
+        // Preserve WebView first-frame protection during circular splash.
         if (splash_ && window_)
-        {
-            splash_->setBounds (window_->getBounds());
-            splash_->toFront (true);
-        }
+            splash_->beginPeerWarmup (window_->getBounds(), [this] (bool masked)
+            {
+                if (window_) window_->setAlpha (masked ? 0.0f : 1.0f);
+            });
     }
     void shutdown() override
     {

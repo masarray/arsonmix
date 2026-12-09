@@ -562,6 +562,8 @@ juce_add_binary_data(ARMixAssets SOURCES
     ${ARMIX_LEGAL_RESOURCE_FILES}
     "${ARMIX_BRAND_DIR}/arsonmix-256.png"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/startup/arsonmix-splash-background.jpg"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/startup/aurora-v3-chassis.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/startup/aurora-fader-silver.png"
     ${ARMIX_IMERSIB_SCENE_PNG_SOURCES}
     "${ARMIX_HARMONY_CHASSIS_RESOURCE}"
     "${ARMIX_HARMONY_FOREGROUND_RESOURCE}"
