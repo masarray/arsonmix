@@ -5873,18 +5873,29 @@ private:
             // Hardware monitor mute remains INDEPENDENT: streaming may run
             // while every physical output on the current device is silent.
             if(outputGate.secondary) {
-                const bool valid=programmeId?
-                    routed&&programmePcm[0]&&programmePcm[1]&&
-                        programmeWorkspace==dryRoutingLab_.programmeWorkspace():
-                    routed&&nativeMain[0]&&nativeMain[1];
-                const auto normal=valid?(programmeId?programmePcm:nativeMain):
-                    std::array<float*,2>{nullptr,nullptr};
+                bool valid=false;
+                // Only the currently selected Windows MON gets the PFL tap.
+                // Otherwise retain the existing normal-source and clocked
+                // silence paths, including custom programme invalidation.
                 const bool audition=routed&&secondaryPflTap[0]&&secondaryPflTap[1]&&
                     patchFade.phase==armix::mixer::BusPatchEnvelope::idle;
-                const auto pcm=audition?secondaryPflTap:normal;
-                // Exactly one authorized FIFO publish. MAIN and external
-                // buffers are never replaced by a secondary MON audition.
-                secondaryOutput_.publish(secondaryTicket,pcm[0],pcm[1],samples);
+                if(audition){
+                    valid=programmeId?
+                        programmePcm[0]&&programmePcm[1]&&programmeWorkspace==dryRoutingLab_.programmeWorkspace():
+                        nativeMain[0]&&nativeMain[1];
+                    secondaryOutput_.publish(secondaryTicket,secondaryPflTap[0],secondaryPflTap[1],samples);
+                }else if(programmeId) {
+                    valid=routed&&programmePcm[0]&&programmePcm[1]&&
+                        programmeWorkspace==dryRoutingLab_.programmeWorkspace();
+                    if(valid)
+                        secondaryOutput_.publish(secondaryTicket,programmePcm[0],programmePcm[1],samples);
+                    else
+                        secondaryOutput_.publish(secondaryTicket,nullptr,nullptr,samples);
+                }else if(routed&&nativeMain[0]&&nativeMain[1]) {
+                    secondaryOutput_.publish(secondaryTicket,nativeMain[0],nativeMain[1],samples);
+                    valid=true;
+                }else
+                    secondaryOutput_.publish(secondaryTicket,nullptr,nullptr,samples);
                 secondaryProgrammeAppliedTicket_.store(valid?secondaryTicket:0,std::memory_order_release);
             }
             // MS3A2: loudness/dBTP measure the same selected hardware
