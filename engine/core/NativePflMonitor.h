@@ -14,6 +14,17 @@ public:
         ChannelId channel{};
     };
     struct State {ChannelId requested{},applied{};bool settled=true;};
+    // Physical MON uses packed primary pins; a separately armed Windows
+    // MON uses its existing producer ticket. Never audition a split MAIN.
+    static constexpr std::uint64_t secondaryRoute(std::uint64_t ticket,bool secondaryMain) noexcept {
+        constexpr auto tag=std::uint64_t{1}<<63;
+        return ticket&&!(ticket&tag)&&!secondaryMain?tag|ticket:0;
+    }
+    bool hasBlock() const noexcept {return block_.ticket!=0;}
+    ChannelId blockChannel() const noexcept {return block_.key.channel;}
+    bool append(const DynamicPflCapture& slice,int offset,int frames) noexcept {
+        return !blockChannel().value||capture_.append(slice,offset,frames);
+    }
     bool select(Key key) noexcept {
         if(!key.epoch||!key.revision||
            nextTicket_==std::numeric_limits<std::uint64_t>::max())return false;
@@ -60,23 +71,23 @@ public:
     }
     // Exactly once, AFTER a successful native render of a distinct MONITOR
     // pair. A failed, superseded or aliased render must not touch any output.
-    void finish(bool ok,float* l,float* r,int frames) noexcept {
-        if(!block_.ticket)return;
+    bool finish(bool ok,float* l,float* r,int frames) noexcept {
+        if(!block_.ticket)return false;
         Request current;
         if(!ok||!l||!r||l==r||frames<1||
            !read(current)||current.ticket!=block_.ticket){
-            revoke(block_.ticket);resetAudio();return;
+            revoke(block_.ticket);resetAudio();return false;
         }
         const auto& key=block_.key;
         const bool listening=key.channel.value!=0;
         const bool dormant=listening&&!key.route&&!capture_.captured().value;
         if(listening&&!dormant&&(capture_.captured()!=key.channel||
                        capture_.left().size()!=static_cast<std::size_t>(frames))){
-            revoke(block_.ticket);resetAudio();return;
+            revoke(block_.ticket);resetAudio();return false;
         }
         const bool sameRoute=matches(lastKey_,key.epoch,key.revision,blockRoute_);
         if(!sameRoute)resetAudio(); // no stale samples across a device/graph boundary
-        if(!listening&&!lastTicket_){appliedRoute_.store(blockRoute_);applied_.store(block_.ticket);return;}
+        if(!listening&&!lastTicket_){revoke(block_.ticket);resetAudio();return false;}
         if(lastTicket_!=block_.ticket){
             // Start from the last emitted sample only on the same verified
             // route. Selection changes and explicit OFF use a bounded ramp.
@@ -97,6 +108,7 @@ public:
         }
         appliedRoute_.store(blockRoute_);applied_.store(block_.ticket);
         if(!listening&&!remaining_){revoke(block_.ticket);resetAudio();}
+        return true;
     }
 private:
     struct Request {Key key{};std::uint64_t ticket=0;};

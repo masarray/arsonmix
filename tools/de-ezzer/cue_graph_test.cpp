@@ -77,5 +77,47 @@ int main(){
     baseline.setInline(dz::CueMode::Mix);candidate.setInline(dz::CueMode::Mix);
     render();render();sameProgramme();
     require(a[2]==b[2]&&candidate.appliedInline()==dz::CueMode::Mix,"normal output restored");
-    std::cout<<"PASS: inline FX audition without MON, concurrent independent PFL, exact MAIN/external PCM during PFL, single DSP pass\n";
+    // The user's MASTER MON dropdown is a distinct Windows output
+    // endpoint, NOT another pair of primary-device pins. Exercise the
+    // production deferred sink tap with no physical MON, two native slices,
+    // normal secondary MAIN copy, and unchanged physical MAIN/EXT.
+    constexpr auto secondaryRoute=NativePflMonitor::secondaryRoute(77,false);
+    static_assert(secondaryRoute!=0&&NativePflMonitor::secondaryRoute(77,true)==0&&
+                  NativePflMonitor::secondaryRoute(0,false)==0);
+    DynamicPflCapture slice;
+    std::array<float,n> monL{},monR{};
+    const auto renderSecondary=[&](bool selected){
+        for(int i=0;i<n;++i){l[i]=.16f;r[i]=-.08f;}
+        DynamicNativeSessionPublisher::CallbackRender referenceCallback(ref);
+        DynamicNativeSessionPublisher::CallbackRender callback(live);
+        const bool block=live.beginSecondaryPfl(callback,ep,secondaryRoute,n);
+        const auto channel=live.secondaryPflChannel(callback);
+        require(block&&channel==(selected?voice:ChannelId{}),"secondary PFL request captured");
+        const int before=calls;
+        for(int offset=0;offset<n;offset+=n/2){
+            const float* shifted[]{l.data()+offset,r.data()+offset};
+            std::array<float*,6> outputs{},referenceOutputs{};
+            for(std::size_t i=0;i<outputs.size();++i){outputs[i]=pb[i]+offset;referenceOutputs[i]=pa[i]+offset;}
+            require(ref.render(ep,shifted,2,referenceOutputs[0],referenceOutputs[1],n/2,false,reference,
+                nullptr,nullptr,{},{},{},referenceOutputs.data(),6,{},0,nullptr,nullptr,
+                true,nullptr,0,nullptr,&referenceCallback),"matched two-pin reference render");
+            slice.requested=channel;
+            require(live.render(ep,shifted,2,outputs[0],outputs[1],n/2,false,effect,
+                nullptr,nullptr,{},{},{},outputs.data(),6,{},0,nullptr,nullptr,
+                true,channel.value?&slice:nullptr,0,nullptr,&callback),"two-pin primary render");
+            if(channel.value)require(live.appendSecondaryPfl(callback,slice,offset,n/2),"assemble PFL slices");
+        }
+        require(calls==before+2,"one FX pass per slice");
+        sameProgramme();
+        monL=b[0];monR=b[1];
+        require(live.finishSecondaryPfl(callback,true,monL.data(),monR.data(),n),"secondary MON override");
+        sameProgramme();
+    };
+    require(live.selectPfl(ep,rev,0,voice),"select Windows MON PFL");
+    renderSecondary(true);
+    require(live.pflState(ep,rev,secondaryRoute).applied==voice&&monL!=b[0],"secondary PFL applied without primary MON");
+    require(live.selectPfl(ep,rev,0,ChannelId{}),"clear Windows MON PFL");
+    renderSecondary(false);
+    require(monL.back()==b[0].back()&&monR.back()==b[1].back(),"normal secondary programme restored");
+    std::cout<<"PASS: inline FX audition without MON, physical and secondary endpoint PFL, exact MAIN/external PCM during PFL, single DSP pass\n";
 }
