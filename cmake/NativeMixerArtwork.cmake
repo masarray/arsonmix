@@ -1,4 +1,6 @@
 # Shared exact-artwork staging for probe and product.
+include("${CMAKE_CURRENT_LIST_DIR}/EmbeddedInter.cmake")
+
 function(armix_stage_native_mixer_artwork REPO ART)
   find_package(Python3 REQUIRED COMPONENTS Interpreter)
   execute_process(COMMAND "${Python3_EXECUTABLE}" "${REPO}/scripts/stage_native_mixer_artwork.py" --out "${ART}" RESULT_VARIABLE result)
@@ -60,4 +62,8 @@ function(armix_stage_native_mixer_artwork REPO ART)
     "${GLASS_06}/routing_idle.svg" "${GLASS_06}/routing_active.svg"
     "${GLASS_06}/scenes_idle.svg" "${GLASS_06}/scenes_active.svg"
     "${GLASS_06}/audio_io_idle.svg" "${GLASS_06}/audio_io_active.svg")
+  # MixerHardwareArtwork.h renders labels with the bundled Inter. Carry its
+  # generated header and binary data to every artwork consumer, including isolated FX probes.
+  armix_embed_inter("${REPO}")
+  target_link_libraries(NativeMixerArtwork INTERFACE ARMixReverbInterFont)
 endfunction()
