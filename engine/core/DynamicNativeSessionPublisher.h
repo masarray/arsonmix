@@ -804,6 +804,11 @@ public:
                 return active.graph->setChannelInputGain(id,gain);
             });
     }
+    bool setChannelPolarity(std::uint64_t epoch,std::uint64_t revision,ChannelId id,bool inverted) noexcept {
+        return publisher_.updateActiveControl(epoch,revision,[&](Prepared& active) noexcept {
+            return active.graph->setChannelPolarity(id,inverted);
+        });
+    }
     bool setChannelWireSumGain(std::uint64_t epoch,std::uint64_t revision,
                              ChannelId id,float gain) noexcept {
         return publisher_.updateActiveControl(epoch,revision,

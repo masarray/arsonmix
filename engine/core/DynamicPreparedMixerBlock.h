@@ -247,6 +247,7 @@ class DynamicPreparedMixerBlock final {
         std::atomic<std::uint64_t> state{Word::encode(1.f,1.f,false,false)};
         armix::dsp::RealtimeSlew64 appliedL{},appliedR{},gate{},inputApplied{},wireSumApplied{}; // AUDIO only
         std::atomic<float> inputGain{1.f}; // CONTROL writes, AUDIO reads
+        std::atomic<bool> polarityInverted{false};
         std::atomic<float> wireSumGain{1.f};
         // A topology retirement is NOT a persisted MUTE/fader edit.
         static_assert(std::atomic<std::uint64_t>::is_always_lock_free);
@@ -344,6 +345,12 @@ public:
         if(found==controlIndex_.end() || lanes_[found->second].role!=ChannelRole::input)
             return false;
         channelTargets_[found->second].inputGain.store(gain,std::memory_order_release);
+        return true;
+    }
+    bool setChannelPolarity(ChannelId id,bool inverted) noexcept {
+        const auto found=controlIndex_.find(id.value);
+        if(!id.value||found==controlIndex_.end()||lanes_[found->second].role!=ChannelRole::input)return false;
+        channelTargets_[found->second].polarityInverted.store(inverted,std::memory_order_release);
         return true;
     }
     bool setChannelWireSumGain(ChannelId id,float gain) noexcept {
@@ -1006,6 +1013,7 @@ public:
                    newMix.mute!=oldMix.mute||newMix.solo!=oldMix.solo||
                    (!changingSource&&nextWord!=oldWord)||
                    channelTargets_[i].inputGain.load()!=old.channelTargets_[j].inputGain.load()||
+               channelTargets_[i].polarityInverted.load()!=old.channelTargets_[j].polarityInverted.load()||
                    channelTargets_[i].wireSumGain.load()!=old.channelTargets_[j].wireSumGain.load())return false;
                 plan.lanes.push_back({i,j,true});
                 externalTargets_[i].store(old.externalTargets_[j].load(std::memory_order_acquire));
@@ -1063,6 +1071,7 @@ public:
             if((nextWord!=oldWord&&(!changingSource||n.monoPan==o.monoPan||
                 nextMix.mute!=oldMix.mute||nextMix.solo!=oldMix.solo))||
                channelTargets_[i].inputGain.load()!=old.channelTargets_[j].inputGain.load()||
+               channelTargets_[i].polarityInverted.load()!=old.channelTargets_[j].polarityInverted.load()||
                channelTargets_[i].wireSumGain.load()!=old.channelTargets_[j].wireSumGain.load())return false;
             std::size_t survivingEdges=0;
             for(std::size_t k=o.first;k<o.last;++k)
@@ -1267,7 +1276,7 @@ public:
                row.faderLinear<0.f || row.faderLinear>4.f ||
                !std::isfinite(row.inputGainLinear) || row.inputGainLinear<0.f ||
                row.inputGainLinear>16.f ||
-               (row.role!=ChannelRole::input && row.inputGainLinear!=1.f) ||
+               (row.role!=ChannelRole::input && (row.inputGainLinear!=1.f||row.polarityInverted)) ||
                !std::isfinite(row.wireSumGainLinear) || row.wireSumGainLinear<0.f || row.wireSumGainLinear>2.f ||
                ((row.role!=ChannelRole::input && row.role!=ChannelRole::group && row.role!=ChannelRole::fxReturn) && row.wireSumGainLinear!=1.f) ||
                !std::isfinite(row.pan) || row.pan< -1.f || row.pan>1.f ||
@@ -1521,7 +1530,8 @@ public:
             target.appliedR.reset(next.lanes_[i].gainR);
             target.gate.reset(next.initialAudible_[i]?1.f:0.f);
             target.inputGain.store(rows[i].inputGainLinear,std::memory_order_relaxed);
-            target.inputApplied.reset(rows[i].inputGainLinear);
+            target.polarityInverted.store(rows[i].polarityInverted,std::memory_order_relaxed);
+            target.inputApplied.reset(rows[i].polarityInverted?-rows[i].inputGainLinear:rows[i].inputGainLinear);
             target.wireSumGain.store(rows[i].wireSumGainLinear,std::memory_order_relaxed);
             target.wireSumApplied.reset(rows[i].wireSumGainLinear);
         }
@@ -1752,7 +1762,10 @@ public:
             // over existing scratch; no heap, lock, graph rebuild or extra FX.
             if(lane.role==ChannelRole::input){
                 auto& trim=channelTargets_[i];
-                trim.inputApplied.retarget(trim.inputGain.load(std::memory_order_acquire));
+                // Share the existing trim slew. Once settled there is no
+                // extra sample pass, callback, latency or graph publication.
+                const auto gain=trim.inputGain.load(std::memory_order_acquire);
+                trim.inputApplied.retarget(trim.polarityInverted.load(std::memory_order_acquire)?-gain:gain);
                 trim.inputApplied.applyStereo(l,r,frames);
             }
             {

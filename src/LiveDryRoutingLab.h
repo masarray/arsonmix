@@ -3587,6 +3587,20 @@ public:
         nativeControlDirty_=true;
         return true;
     }
+    bool setNativeInputPolarity(std::uint64_t epochValue,std::uint64_t revision,
+                                armix::mixer::ChannelId id,bool inverted) noexcept {
+        if(!channelIdPhysicalPcmActive()||nativeAccepted_.deviceEpoch!=epochValue||
+           epochValue!=epoch()||revision!=nativeAccepted_.pcmRevision)return false;
+        const auto* channel=nativeAccepted_.graph.roster.find(id);
+        if(!channel||channel->role!=armix::mixer::ChannelRole::input||
+           !nativePublisher_.setChannelPolarity(epochValue,revision,id,inverted))return false;
+        if(!nativeAccepted_.graph.roster.rememberLivePolarity(id,inverted)){
+            topologyFault_.store(true,std::memory_order_release);
+            return false;
+        }
+        nativeControlDirty_=true;
+        return true;
+    }
     bool setNativeWireSumGain(std::uint64_t epochValue,std::uint64_t revision,
                             armix::mixer::ChannelId id,float gain) noexcept {
         if(!channelIdPhysicalPcmActive()||
@@ -3739,7 +3753,7 @@ public:
             target->setProperty("id",juce::String(std::to_string(channel.id.value)));
             target->setProperty("name",juce::String(channel.name));channels.add(juce::var(target.release()));
             identity<<juce::String(std::to_string(channel.id.value))<<"/"<<juce::String(channel.name)<<"/"<<
-                static_cast<int>(channel.role)<<"/"<<static_cast<int>(channel.format)<<"/"<<channel.inputGainLinear<<"/"<<
+                static_cast<int>(channel.role)<<"/"<<static_cast<int>(channel.format)<<"/"<<channel.inputGainLinear<<"/"<<static_cast<int>(channel.polarityInverted)<<"/"<<
                 channel.wireSumGainLinear<<"/"<<channel.faderLinear<<"/"<<channel.pan<<"/"<<
                 static_cast<int>(channel.mute)<<"/"<<static_cast<int>(channel.solo)<<"\n";
             for(const auto& edge:channel.sends)
@@ -3807,7 +3821,7 @@ public:
                 juce::String(std::to_string(input.deckId))<<"\n";
         for(const auto& channel:roster.channels()){
             fingerprint<<id(channel.id)<<"/"<<static_cast<int>(channel.role)<<"/"<<
-                static_cast<int>(channel.format)<<"/"<<channel.inputGainLinear<<"/"<<
+                static_cast<int>(channel.format)<<"/"<<channel.inputGainLinear<<"/"<<static_cast<int>(channel.polarityInverted)<<"/"<<
                 channel.wireSumGainLinear<<"/"<<channel.faderLinear<<"/"<<channel.pan<<"/"<<
                 static_cast<int>(channel.mute)<<"/"<<static_cast<int>(channel.solo)<<"\n";
             for(const auto& edge:channel.sends)
@@ -4871,7 +4885,7 @@ public:
                              "NATIVE_SET_SEND_ENABLED",
                              "NATIVE_SET_PROCESSING_FORMAT",
                              "NATIVE_SET_CHANNEL_MIX",
-                             "NATIVE_SET_INPUT_GAIN",
+                             "NATIVE_SET_INPUT_GAIN","NATIVE_SET_INPUT_POLARITY",
                              "NATIVE_SET_WIRE_SUM_GAIN",
                              "NATIVE_SET_CHANNEL_MUTE_SOLO",
                              "NATIVE_SET_BUS_MUTE_SOLO",
@@ -4988,6 +5002,8 @@ public:
             if(const auto* accepted=nativeAccepted_.graph.roster.find(ch.id)) {
                 row->setProperty("fader",static_cast<double>(accepted->faderLinear));
                 row->setProperty("inputGain",static_cast<double>(accepted->inputGainLinear));
+                if(ch.role==armix::mixer::ChannelRole::input)
+                    row->setProperty("polarityInverted",accepted->polarityInverted);
                 row->setProperty("wireSumGain",static_cast<double>(accepted->wireSumGainLinear));
                 row->setProperty("pan",static_cast<double>(accepted->pan));
                 row->setProperty("mute",accepted->mute);

@@ -16,6 +16,13 @@ public:
         if(tabular)options=options.withFeatureEnabled(juce::FontFeatureTag("tnum"));
         return juce::Font(options);
     }
+    // WebView CSS px specify the font's em, not JUCE's ascent+descent.
+    // Use this for measured SVG mixer captions to avoid smaller glyphs.
+    static juce::Font cssSize(float em,bool semibold=false,bool tabular=false) {
+        auto result=font(em,semibold,tabular);
+        result.setPointHeight(em);
+        return result;
+    }
     void install() noexcept { juce::LookAndFeel::setDefaultLookAndFeel(this); }
     ~EmbeddedInterLookAndFeel() override {
         if (&juce::LookAndFeel::getDefaultLookAndFeel() == this)

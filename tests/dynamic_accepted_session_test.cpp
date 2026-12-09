@@ -195,6 +195,49 @@ static void verifyDigitalInputGainBeforeFxPcm() {
     session.unpublish();session.pollRetirement();
 }
 
+// Real input samples, not a GUI flag. Compare at the pre-insert boundary
+// and keep a second channel feeding MAIN throughout both 64-sample slews.
+static void verifyInputPolarityPcm() {
+    constexpr std::uint64_t epoch=9424;
+    DynamicAcceptedSession session;
+    DynamicGraphRequest req;req.physicalInputs=4;req.maxFrames=64;
+    const std::array setup{add(0,ChannelRole::input,"A",ProcessingFormat::stereo),
+        add(1,ChannelRole::input,"B",ProcessingFormat::stereo),
+        add(2,ChannelRole::main,"MAIN",ProcessingFormat::stereo)};
+    auto a=session.edit(0,0,setup,req,epoch,epoch,true);assert(a.ok());
+    const auto first=a.edit.createdIds[0],other=a.edit.createdIds[1],main=a.edit.createdIds[2];
+    req.sources={{first,0,1,true},{other,2,3,true}};
+    const std::array links{output(first,main),output(other,main)};
+    a=session.edit(1,1,links,req,epoch,epoch,true);assert(a.ok());
+    std::array<float,64> inL{},inR{},otherL{},otherR{},outL{},outR{},preL{},preR{};
+    inL.fill(.25f);inR.fill(-.125f);otherL.fill(.125f);otherR.fill(.25f);
+    const float* pins[]{inL.data(),inR.data(),otherL.data(),otherR.data()};
+    const auto capture=[&](ChannelId ch,float* l,float* r,int n) noexcept {
+        if(ch==first){std::copy_n(l,n,preL.data());std::copy_n(r,n,preR.data());}
+        else if(ch==other)for(int i=0;i<n;++i){assert(l[i]==.125f&&r[i]==.25f);}
+    };
+    auto render=[&](int n){assert(session.render(epoch,pins,4,outL.data(),outR.data(),n,false,capture));};
+    render(64);assert(preL.back()==.25f&&preR.back()==-.125f);
+    const auto originalL=outL.back(),originalR=outR.back();
+    assert(!session.setLiveInputPolarity(epoch-1,2,first,true));
+    assert(!session.setLiveInputPolarity(epoch,1,first,true));
+    assert(!session.setLiveInputPolarity(epoch,2,main,true));
+    assert(session.setLiveInputPolarity(epoch,2,first,true));
+    assert(session.acceptedRoster().find(first)->polarityInverted);
+    render(4);assert(preL[3]>0.f&&preL[3]<.25f);
+    render(60);assert(preL[59]==-.25f&&preR[59]==.125f);
+    assert(near(outL[59],originalL-.5f)&&near(outR[59],originalR+.25f));
+    assert(session.setLiveInputGain(epoch,2,first,.5f));
+    render(64);assert(preL.back()==-.125f&&preR.back()==.0625f);
+    ChannelEdit rename;rename.kind=ChannelEdit::Kind::rename;rename.id=first;rename.text="A new name";
+    const std::array edit{rename};
+    a=session.edit(2,2,edit,req,epoch,epoch,true);assert(a.ok());
+    render(64);assert(preL.back()==-.125f&&preR.back()==.0625f);
+    assert(session.setLiveInputPolarity(epoch,3,first,false));
+    render(64);assert(preL.back()==.125f&&preR.back()==-.0625f);
+    session.unpublish();session.pollRetirement();
+}
+
 static void verifyRealtimeSlewAndNativeChannelIdContinuousControls() {
     using armix::dsp::RealtimeSlew64;
     // Sub-64 variable callbacks must not finish a 64-sample gesture in 4
@@ -2064,6 +2107,7 @@ int main() {
     verifyRealtimeSlewAndNativeChannelIdContinuousControls();
     verifyPerEdgeSendEnablePcm();
     verifyDigitalInputGainBeforeFxPcm();
+    verifyInputPolarityPcm();
     constexpr std::uint64_t epoch=77;
     constexpr float center=.7071067811865475f;
     DynamicAcceptedSession session;

@@ -91,6 +91,11 @@ inline bool projectNativeGraph(juce::var& snapshot,const juce::var& bus,
             if(role=="INPUT")controls->setProperty("inputGainDb",
                 inputLinear>0.?20.*std::log10(inputLinear):-144.);
         }
+        const auto polarity=row.getProperty("polarityInverted",{});
+        if(!polarity.isVoid()){
+            if(!polarity.isBool()||role!="INPUT")return false;
+            controls->setProperty("polarityInverted",polarity);
+        }
         const auto sum=row.getProperty("wireSumGain",{});
         if(!sum.isVoid()) {
             double gain=0.;

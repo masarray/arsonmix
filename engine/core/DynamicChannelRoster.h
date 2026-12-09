@@ -47,6 +47,7 @@ struct ChannelStripDefinition final {
     // Append to retain positional aggregate compatibility with older fixtures.
     float inputGainLinear=1.f;
     float wireSumGainLinear=1.f; // incoming WIRE sum only, independent of GAIN and fader
+    bool polarityInverted=false; // pre-insert input lane, after its source and WIRE sum
 };
 
 struct ChannelRosterBudget final {
@@ -68,7 +69,7 @@ struct ChannelEdit final {
         // Control-document metadata (rack/slot bypass) changes revision
         // without changing a fader, audio descriptor or live PCM topology.
         touchDocumentRevision,
-        setInputGain, setSendEnabled, setSendTap, setWireSumGain, setSendGain
+        setInputGain, setSendEnabled, setSendTap, setWireSumGain, setSendGain, setPolarity
     } kind=Kind::add;
     ChannelId id{};       // existing channel (except add)
     ChannelId target{};   // send destination
@@ -143,6 +144,14 @@ public:
         if(it==index_.end() || channels_[it->second].role!=ChannelRole::input)return false;
         if(channels_[it->second].inputGainLinear!=gain)++liveStateRevision_;
         channels_[it->second].inputGainLinear=gain;
+        return true;
+    }
+    bool rememberLivePolarity(ChannelId id,bool inverted) noexcept {
+        const auto it=index_.find(id.value);
+        if(it==index_.end()||channels_[it->second].role!=ChannelRole::input)return false;
+        auto& row=channels_[it->second];
+        if(row.polarityInverted!=inverted)++liveStateRevision_;
+        row.polarityInverted=inverted;
         return true;
     }
     bool rememberLiveWireSumGain(ChannelId id,float gain) noexcept {
@@ -276,6 +285,10 @@ public:
                        op.value<0.f || op.value>16.f)
                         result.fault=ChannelEditFault::invalidValue;
                     else it->inputGainLinear=op.value;
+                    break;
+                case ChannelEdit::Kind::setPolarity:
+                    if(it->role!=ChannelRole::input)result.fault=ChannelEditFault::invalidValue;
+                    else it->polarityInverted=op.enabled;
                     break;
                 case ChannelEdit::Kind::setWireSumGain:
                     if((it->role!=ChannelRole::input && it->role!=ChannelRole::group && it->role!=ChannelRole::fxReturn) || !std::isfinite(op.value) ||
@@ -857,7 +870,7 @@ public:
                !std::isfinite(ch.faderLinear) || ch.faderLinear<0.f ||
                ch.faderLinear>4.f || !std::isfinite(ch.inputGainLinear) ||
                ch.inputGainLinear<0.f || ch.inputGainLinear>16.f ||
-               (ch.role!=ChannelRole::input && ch.inputGainLinear!=1.f) ||
+               (ch.role!=ChannelRole::input && (ch.inputGainLinear!=1.f||ch.polarityInverted)) ||
                !std::isfinite(ch.wireSumGainLinear) || ch.wireSumGainLinear<0.f || ch.wireSumGainLinear>2.f ||
                ((ch.role!=ChannelRole::input && ch.role!=ChannelRole::group && ch.role!=ChannelRole::fxReturn) && ch.wireSumGainLinear!=1.f) ||
                !std::isfinite(ch.pan) ||

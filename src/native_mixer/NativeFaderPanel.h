@@ -310,13 +310,13 @@ private:
         }
     }
     static const juce::Font& readoutFont(){
-        static const auto font=armix::ui::EmbeddedInterLookAndFeel::font(16.5f,false,true);
+        static const auto font=armix::ui::EmbeddedInterLookAndFeel::cssSize(15.f,false,true);
         return font;
     }
     static const juce::Font& scaleFont(){
         // Semibold keeps 8–10px numbers legible with JUCE's grayscale
         // antialiasing, without copying ClearType's coloured fringes.
-        static const auto font=armix::ui::EmbeddedInterLookAndFeel::font(10.f,true,true);
+        static const auto font=armix::ui::EmbeddedInterLookAndFeel::cssSize(9.f,true,true);
         return font;
     }
     static void drawScaleLabel(juce::Graphics& g,const juce::String& text,ScaleLegend scale,int row){

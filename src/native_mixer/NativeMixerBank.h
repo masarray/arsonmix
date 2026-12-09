@@ -107,6 +107,20 @@ private:
         if(hasKeyboardFocus(false))drawMixerControlFocus(g,getLocalBounds().toFloat().reduced(1.f));
     }
 };
+class StripPhaseKey final:public juce::Button{
+public:
+    explicit StripPhaseKey(const HardwareArtwork& art):juce::Button("Invert input polarity"),artwork(art){
+        setComponentID("strip-input-polarity");setTitle("Invert input polarity");
+        setTooltip("Invert the input channel before its FX (Ø)");
+        setWantsKeyboardFocus(true);setToggleable(true);setClickingTogglesState(false);
+        setEnabled(false);
+    }
+private:
+    const HardwareArtwork& artwork;
+    void paintButton(juce::Graphics& g,bool hovered,bool down)override{
+        artwork.drawPhase(g,getLocalBounds(),isEnabled(),getToggleState(),hovered,down,hasKeyboardFocus(false));
+    }
+};
 class StripRouteKey final:public juce::Button{
 public:
     explicit StripRouteKey(const juce::String& name):juce::Button(name){setWantsKeyboardFocus(true);}
@@ -121,8 +135,8 @@ public:
     static constexpr int fxRowHeight=30,fxRowGap=2,fxPitch=fxRowHeight+fxRowGap;
     NativeMixerStrip(const HardwareArtwork& a,Submit fn,std::function<void(std::uint64_t)> select,NativePanelLook& scrollLook):
         art(a),submit(std::move(fn)),selectChannel(std::move(select)),fader(a),
-        mute(a,KeyKind::mute,"Mute"),solo(a,KeyKind::solo,"Solo"),pfl(a,KeyKind::pfl,"PFL"){
-        for(auto* c:std::array<juce::Component*,7>{&fader,&mute,&solo,&pfl,&rackPower,&rackAccess,&formatKey})addAndMakeVisible(*c);
+        mute(a,KeyKind::mute,"Mute"),solo(a,KeyKind::solo,"Solo"),pfl(a,KeyKind::pfl,"PFL"),phaseKey(a){
+        for(auto* c:std::array<juce::Component*,8>{&fader,&mute,&solo,&pfl,&rackPower,&rackAccess,&formatKey,&phaseKey})addAndMakeVisible(*c);
         const auto bindRoute=[this](StripRouteKey& key,const char* id,auto callback){
             key.setComponentID(id);addChildComponent(key);
             key.onClick=[this,callback]{
@@ -138,6 +152,8 @@ public:
         formatKey.setComponentID("processing-format");formatKey.setName("Processing width M/ST");formatKey.setTitle("Processing width M/ST");
         formatKey.setTooltip("Toggle mono/stereo processing without changing the physical input.");
         formatKey.setToggleable(true);formatKey.setClickingTogglesState(false);
+        phaseKey.onClick=[this]{if(channel.polarityInverted)
+            submit(channel.id,"SET_INPUT_POLARITY",!*channel.polarityInverted,0,true);};
         formatKey.onClick=[this]{submit(channel.id,"SET_PROCESSING_FORMAT",channel.stereo?"MONO":"STEREO",0,true);};
         setWantsKeyboardFocus(true);
         rackScroll.setName("FX rack scrollbar");rackScroll.setTitle("FX rack scrollbar");
@@ -203,7 +219,7 @@ public:
         if(channel.id!=c.id){fxFirst=0;cancelFxPointer();outHovered=false;}
         // Telemetry is consumed directly by the fader. Do not allocate a
         // second rack/string-array copy for an unchanged meter-only frame.
-        if(chromeChanged||rackFaceChanged||channel.mute!=c.mute||channel.solo!=c.solo||channel.known!=c.known||channel.db!=c.db)channel=c;
+        if(chromeChanged||rackFaceChanged||channel.mute!=c.mute||channel.solo!=c.solo||channel.polarityInverted!=c.polarityInverted||channel.known!=c.known||channel.db!=c.db)channel=c;
         outName=nextOut;extName=extLabel;monitorName=mainMonitor;chosen=selected;panEnabled=nextPan;gainEnabled=nextGain;wireGainEnabled=nextWireGain;
         const auto acceptedFormat=c.stereo?juce::String("ST"):juce::String("M");
         if(formatKey.getButtonText()!=acceptedFormat)formatKey.setButtonText(acceptedFormat);
@@ -233,6 +249,8 @@ public:
             }
         }
         fader.setAccepted(v);
+        phaseKey.setEnabled(p.allows(c,"SET_INPUT_POLARITY"));
+        phaseKey.setToggleState(c.polarityInverted.value_or(false),juce::dontSendNotification);
         pfl.setVisible(!v.main);
         mute.setAcceptedFace(c.mute?KeyFace::on:KeyFace::off);solo.setAcceptedFace(c.solo?KeyFace::on:KeyFace::off);
         mute.setIntentAvailable(!busy&&p.allows(c,"SET_MUTE"));solo.setIntentAvailable(!busy&&p.allows(c,"SET_SOLO"));
@@ -331,6 +349,8 @@ public:
         // existing secondary-output controls without changing audio.
         routeExt.setVisible(fold.route);
         routeIn.setBounds(routeFieldBounds(0));routeOut.setBounds(routeFieldBounds(1));routeExt.setBounds(routeFieldBounds(2));
+        phaseKey.setVisible(fold.route);
+        phaseKey.setBounds(row(Row::route).reduced(4,3).removeFromTop(21).withWidth(20));
         formatKey.setVisible(fold.route&&channel.role=="INPUT");
         formatKey.setBounds(row(Row::route).withTrimmedRight(5).removeFromRight(20).withTrimmedTop(3).withHeight(20));
         fader.setBounds(row(Row::fader).withTrimmedRight(1));
@@ -359,7 +379,7 @@ public:
         g.setFont(juce::FontOptions(11.f));
         auto route=row(Row::route).reduced(4,3);
         if(fold.route){
-            art.drawUnavailablePhase(g,route.removeFromTop(21).withWidth(20).withHeight(20));
+            route.removeFromTop(21);
             textField(g,route.removeFromTop(26),"IN",inputLabel(),channel.role=="MAIN");
             textField(g,route.removeFromTop(26),"OUT",outName);
             textField(g,route.removeFromTop(26),channel.role=="MAIN"?"MON":"EXT",
@@ -689,7 +709,7 @@ private:
         }
     } visualMouse;
     NativeFaderPanel fader;HardwareKey mute,solo,pfl;
-    RackPowerKey rackPower;RackAccessKey rackAccess;juce::TextButton formatKey{"M"};
+    RackPowerKey rackPower;RackAccessKey rackAccess;juce::TextButton formatKey{"M"};StripPhaseKey phaseKey;
     StripRouteKey routeIn{"IN"},routeOut{"OUT"},routeExt{"EXT"};
     juce::Rectangle<int> routeFieldBounds(int field)const{
         auto route=row(Row::route).reduced(4,3);
@@ -1781,7 +1801,7 @@ private:
     static double now(){return juce::Time::getMillisecondCounterHiRes();}
     std::size_t capacity()const{return viewportBankCapacity.value_or(comfortBankCapacity(getWidth()));}
     std::size_t normalCount()const{return std::count_if(projection.channels.begin(),projection.channels.end(),[this](const auto& c){return includedInBank(c);});}
-    static constexpr std::array<const char*,7> scalarNames{"SET_FADER","SET_PAN","SET_INPUT_GAIN","SET_WIRE_SUM_GAIN","SET_WIRE_GAIN","SET_MUTE","SET_SOLO"};
+    static constexpr std::array<const char*,8> scalarNames{"SET_FADER","SET_PAN","SET_INPUT_GAIN","SET_WIRE_SUM_GAIN","SET_WIRE_GAIN","SET_MUTE","SET_SOLO","SET_INPUT_POLARITY"};
     static std::optional<ScalarOp> scalarOp(const juce::String& name){
         for(std::size_t i=0;i<scalarNames.size();++i)if(name==scalarNames[i])return static_cast<ScalarOp>(i);
         return {};
@@ -1807,7 +1827,7 @@ private:
         queue.retain(scalarContext());
         if(auto q=queue.take(now(),lastDispatch)){
             const auto op=q->target.op;
-            const auto value=(op==ScalarOp::mute||op==ScalarOp::solo)?juce::var(q->value!=0):juce::var(q->value);
+            const auto value=(op==ScalarOp::mute||op==ScalarOp::solo||op==ScalarOp::polarity)?juce::var(q->value!=0):juce::var(q->value);
             dispatch(q->target.channel,scalarNames[std::size_t(op)],value,q->target.edge);
         }
     }

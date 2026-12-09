@@ -6,7 +6,7 @@
 #include <cstdint>
 #include <optional>
 namespace armix::native_mixer {
-enum class ScalarOp { fader,pan,inputGain,wireSumGain,wireGain,mute,solo };
+enum class ScalarOp { fader,pan,inputGain,wireSumGain,wireGain,mute,solo,polarity };
 struct ScalarContext {
     std::uint64_t epoch=0,workspace=0,roster=0;
     bool operator==(const ScalarContext&)const=default;
