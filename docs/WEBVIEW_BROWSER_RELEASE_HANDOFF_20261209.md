@@ -25,3 +25,14 @@ source, byte count, ZIP SHA-256 and runtime manifest SHA-256 from the verified
 release pipeline. It checks the entire runtime tree before publishing staging
 output. This is a release-tool check, **not** the Windows first-use downloader.
 A local descriptor alone is not a verification source.
+
+Windows WebView can now ask the existing updater worker to prepare a detached
+component, independently of mixer updates. A bundled Windows Setup can still
+open its side-by-side CEF runtime without this download. Portable uses an
+out-of-image, source/digest-addressed cache and the existing attestation
+publisher; the worker does not close or restart the mixer. The detached route
+revalidates the attestation on a cold launch and needs a network connection
+for that verification. Windows publisher/profile support and a real update
+from Beta.2 are separate from the offline policy tests. Qualify one exact
+candidate and use its already-tested bytes for publication; do not launch
+separate duplicate FIELD and release builds for the same candidate.
