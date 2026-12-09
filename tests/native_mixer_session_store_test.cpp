@@ -6,6 +6,7 @@
 #include <iostream>
 #include <string_view>
 #include "../src/NativeMixerSessionStore.h"
+#include "../engine/lms/OfflineSpeakerEditor.h"
 #include "../src/NativeSoundPadStreamReader.h"
 #include "../src/NativeMixerSessionRecovery.h"
 #include "../src/SessionCheckpointCadence.h"
@@ -3727,7 +3728,26 @@ static void verifySavedBoundVocalThrowOfflineOwner() {
     assert(!offline.matchesStoredFxOwner(workspace,owner)); // old window cannot edit reopened session
 }
 
+static void verifyDlmsDetachedRoundtrip(){
+    auto d=makeSession();
+    MixerSessionDocument restored;
+    const auto legacy=Codec::encode(d);
+    assert(Codec::decode(legacy,restored)&&!restored.lmsDraft);
+    d.lmsDraft=armix::lms::OfflineSpeakerEditor::newStereoFourWay();
+    d.lmsDraft->outputs[0].gainDb=-3.;
+    const auto saved=Codec::encode(d);
+    assert(Codec::decode(saved,restored)&&restored.lmsDraft);
+    assert(restored.lmsDraft->outputs.size()==8&&restored.lmsDraft->outputs[0].gainDb==-3.);
+    assert(Codec::encode(restored)==saved);
+    auto forged=juce::JSON::parse(saved);
+    auto draft=forged.getProperty("lmsDraft",{});
+    draft.getDynamicObject()->setProperty("deviceEpoch","1");
+    assert(!Codec::decode(juce::JSON::toString(forged,false),restored));
+    d.lmsDraft->outputs[0].portIdentity="ASIO:forged";
+    assert(Codec::encode(d).isEmpty());
+}
 int main(){
+    verifyDlmsDetachedRoundtrip();
     verifySavedBoundVocalThrowOfflineOwner();
     checkSoundPadSessionBank();
     checkSoundPadDiskReader();
