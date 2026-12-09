@@ -282,6 +282,7 @@ html .app #armix-ribbon-commands .armix-ribbon-scene button{letter-spacing:0!imp
    Mac-inspired semantic feedback, Windows placement and native ACK unchanged.
    No separate web titlebar and no simulated desktop actions. */
 .armix-ribbon-window-controls{display:flex;align-items:stretch;flex:none;position:relative;z-index:10;margin-left:8px;padding-left:0;border-left:1px solid #405561;background:transparent;box-sizing:border-box}
+.armix-ribbon-window-controls[hidden]{display:none!important}
 .armix-ribbon-window-controls button{display:grid;place-items:center;width:34px;height:var(--armix-tab-height);min-width:0;padding:0;border:0;border-radius:0;background:transparent;color:#c3d5df;transition:none!important;cursor:pointer}
 .armix-ribbon-window-controls button svg{width:16px;height:16px;stroke-width:1.5;pointer-events:none}
 /* Quiet at rest; semantic hover and a stronger tactile pressed state.
