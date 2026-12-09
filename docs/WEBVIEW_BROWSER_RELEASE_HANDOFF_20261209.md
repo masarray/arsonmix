@@ -11,3 +11,10 @@ The public publisher currently admits historical beta.1 and beta.2, not a Browse
 ## Existing updater compatibility
 
 The verified full FIELD is about 263 MB. Existing installed and portable updater code has a 200 MiB hard asset limit. Testing a newly compiled updater does not change the updater already installed on Beta.2. Do not assume that GitHub acceptance or a newer version tag means existing users can upgrade. Prefer a small core package and a separately verifiable, cached Browser runtime, with a complete manual-download bundle for offline use. A candidate needs real size, trust, unattended installation/rollback and first-launch resolution evidence before publication. No release or landing page change is made by this PR.
+
+The split packaging utility can now extract byte-preserving core/runtime candidates
+from the verified exact-source staging image. It rebuilds neither executable,
+requires the pinned CEF inventory, and rejects either candidate above 200 MiB.
+The core is marked `EXTERNAL_COMPONENT_REQUIRED`; it is not a full offline
+release. The remaining integration is the attested runtime installer/client,
+public tag admission and genuine updater/install/rollback testing.
