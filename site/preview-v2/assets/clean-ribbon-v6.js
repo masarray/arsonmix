@@ -169,6 +169,17 @@ function install(){
    youtube.textContent='YouTube';youtube.title='Open YouTube in ArSon Browser';
    browserBackend.addEventListener('arMixBrowserWorkspaceState',state=>{
      if(typeof state?.available!=='boolean'||typeof state?.visible!=='boolean')return;
+     // The shell keeps its full native viewport; only the mixer body and
+     // footer consume the measured dock slot in CSS pixels.
+     const app=header.parentElement,width=Number(state.dockBodyWidth)||0,left=Number(state.dockBodyLeft)||0;
+     app.toggleAttribute("data-armix-browser-docked",width>0);
+     if(width>0){
+       app.style.setProperty('--armix-dock-body-width',width+'px');
+       app.style.setProperty('--armix-dock-body-left',left+'px');
+     }else{
+       app.style.removeProperty('--armix-dock-body-width');
+       app.style.removeProperty('--armix-dock-body-left');
+     }
      browser.hidden=!state.available;browser.disabled=!state.available;
      toggle.hidden=!state.available;close.hidden=!state.available;youtube.hidden=!state.available;
      toggle.textContent=state.visible?'Hide Browser (keep audio)':'Open / Show Browser';
@@ -211,9 +222,6 @@ function install(){
  let windowAdmitted=false,windowMaximised=false;
  for(const b of caption.querySelectorAll('button'))b.disabled=true;
  if(windowBackend?.emitEvent&&windowBackend?.addEventListener){
-   windowBackend.addEventListener('arMixBrowserWorkspaceState',state=>{
-     caption.hidden=state?.shellOwnsWindowButtons===true;
-   });
    windowBackend.addEventListener('arMixRibbonWindowState',state=>{
      if(state?.active!==true||typeof state.maximised!=='boolean')return;
      windowAdmitted=true;windowMaximised=state.maximised;

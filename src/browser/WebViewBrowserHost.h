@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "NativeBrowserWorkspace.h"
-#include "../ArSonWindowChrome.h"
+
 
 namespace armix::browser {
 // Presentation adapter only. The one existing WebView retains DOM/PCM
@@ -11,8 +11,7 @@ public:
     WebViewBrowserHost(juce::Component& mixer,BrowserEngineIngress& ingress,juce::File settings)
         : mixer_(mixer),workspace_(*this,settings.getChildFile("browser-workspace.json")){
         addAndMakeVisible(mixer_);
-        addChildComponent(shellTitlebar_);
-        shellTitlebar_.onCommand=[this](const char* op){if(onWindowCommand)onWindowCommand(op);};
+        dockPane_.setOpaque(true);
         preparationStatus_.setColour(juce::Label::backgroundColourId,juce::Colour(0xff152126));
         preparationStatus_.setColour(juce::Label::textColourId,juce::Colour(0xffd2e8ed));
         preparationStatus_.setJustificationType(juce::Justification::centred);
@@ -30,12 +29,8 @@ public:
         removeChildComponent(&mixer_);
     }
     std::function<void()> onStateChanged,onAudioRequested,onAudioCancelled;
-    std::function<void(const char*)> onWindowCommand;
-    bool ownsWindowButtons() const noexcept {return shellTitlebar_.isVisible()&&shellTitlebar_.buttonsVisible();}
-    void admitShellTitlebar(){
-        if(!captionAdmitted_){captionAdmitted_=true;resized();}
-        shellTitlebar_.repaint();
-    }
+    double dockBodyWidth()const noexcept{return dockWidth_/ribbonZoom_;}
+    double dockBodyLeft()const noexcept{return dockLeft_/ribbonZoom_;}
     static bool runtimeAvailable(){return completeRuntime(executableDirectory().getChildFile("BrowserRuntime"));}
     static bool featureAvailable(){
 #if defined(_WIN32) && defined(ARMIX_BUILD_SOURCE_SHA)
@@ -79,39 +74,11 @@ public:
         // peer, not here. Ignore malformed or transient startup metrics.
         if(!(navigationBottom>=16&&navigationBottom<=72&&commandsBottom>navigationBottom&&
              commandsBottom<=160&&zoom>=.5&&zoom<=2.))return;
-        const int nav=juce::roundToInt(navigationBottom*zoom);
         const int ribbon=juce::roundToInt(commandsBottom*zoom);
-        const int captionWidth=juce::roundToInt(34*zoom);
-        if(nav==navigationBottom_&&ribbon==ribbonBottom_&&captionWidth==captionWidth_)return;
-        navigationBottom_=nav;ribbonBottom_=ribbon;captionWidth_=captionWidth;
+        if(ribbon==ribbonBottom_&&zoom==ribbonZoom_)return;
+        ribbonBottom_=ribbon;ribbonZoom_=zoom;
         resized();
-    }
-    void paint(juce::Graphics& graphics)override{
-        // Continue the approved WebView ribbon material over the dock:
-        // the native Browser controls belong to the row UNDER this surface.
-        if(ribbonFill_.isEmpty())return;
-        juce::Graphics::ScopedSaveState state(graphics);
-        graphics.reduceClipRegion(ribbonFill_);
-        const int top=std::min(navigationBottom_,ribbonFill_.getHeight());
-        graphics.setColour(juce::Colour(0xff101519));
-        graphics.fillRect(ribbonFill_.withHeight(top));
-        if(top>0){
-            graphics.setColour(juce::Colour(0x24a7b2ba));
-            graphics.fillRect(ribbonFill_.withHeight(1));
-        }
-        if(top>=2){
-            graphics.setColour(juce::Colour(0xff2fa9c8));
-            graphics.fillRect(ribbonFill_.withY(top-2).withHeight(1));
-        }
-        const int bottom=ribbonFill_.getBottom();
-        if(bottom<=top)return;
-        auto glass=juce::ColourGradient(juce::Colour(0xff101519),0.f,float(top),
-            juce::Colour(0xff0c0f11),0.f,float(bottom),false);
-        glass.addColour(.75,juce::Colour(0xff090c0e));
-        graphics.setGradientFill(glass);
-        graphics.fillRect(ribbonFill_.withY(top).withHeight(bottom-top));
-        graphics.setColour(juce::Colour(0xff090b0d));
-        graphics.fillRect(ribbonFill_.withY(bottom-1).withHeight(1));
+        if(onStateChanged)onStateChanged();
     }
     void resized()override{
         const auto area=getLocalBounds();
@@ -119,69 +86,53 @@ public:
             .withY(juce::jmin(ribbonBottom_+6,area.getHeight())));
         const auto base=workspace_.geometry(area);
         const auto g=belowMixerRibbon(base,ribbonBottom_);
+        const auto dock=dockedBody(g);
+        juce::Component* pane=nullptr;
+#if defined(_WIN32)
+        if(dock.w>0&&dock.h>0){
+            if(auto* peer=getPeer()){
+                const auto parent=static_cast<HWND>(peer->getNativeHandle());
+                if(parent){
+                    // WebView2 owns a child HWND. A light JUCE sibling behind
+                    // it cannot receive clicks. Embed ONE opaque child peer
+                    // at the body-only dock; never cover or clone the ribbon.
+                    if(!dockPane_.isOnDesktop())
+                        dockPane_.addToDesktop(0,parent);
+                    if(auto* childPeer=dockPane_.getPeer()){
+                        const auto child=static_cast<HWND>(childPeer->getNativeHandle());
+                        if(child&&GetParent(child)==parent){
+                            const auto origin=peer->getComponent().getLocalPoint(this,juce::Point<int>{});
+                            const auto scale=peer->getPlatformScaleFactor();
+                            const auto px=[scale](int v){return juce::roundToInt(v*scale);};
+                            const int x=origin.x+dock.x,y=origin.y+dock.y;
+                            // SetWindowPos uses physical parent-client coordinates;
+                            // JUCE receives WM_SIZE and resizes the child peer.
+                            if(SetWindowPos(child,HWND_TOP,px(x),px(y),
+                                px(x+dock.w)-px(x),px(y+dock.h)-px(y),SWP_NOACTIVATE))
+                                pane=&dockPane_;
+                        }
+                    }
+                }
+            }
+        }
+#endif
         const auto m=g.mixer;
-        mixer_.setBounds(area.getX()+m.x,area.getY()+m.y,m.w,m.h);
-        auto fill=juce::Rectangle<int>{};
-        if(g.browser.w>0&&g.browser.y>0){
-            const int x=std::min(g.browser.x,g.splitter.x);
-            fill={x,0,g.browser.w+g.splitter.w,g.browser.y};
+        // Fallback is contained to a missing child HWND; retain a usable
+        // mixer + Browser and retry when the owning peer becomes available.
+        mixer_.setBounds(pane?area:juce::Rectangle<int>{m.x,m.y,m.w,m.h});
+        workspace_.place(area,g,pane);
+        dockPane_.setVisible(pane!=nullptr);
+        const int width=pane?m.w:0,left=pane?m.x:0;
+        if(width!=dockWidth_||left!=dockLeft_){
+            dockWidth_=width;dockLeft_=left;
+            if(onStateChanged)onStateChanged();
         }
-        const auto repaintArea=ribbonFill_.getUnion(fill);
-        ribbonFill_=fill;repaint(repaintArea);
-        workspace_.place(area,g);
-        const auto wasNative=ownsWindowButtons();
-        const auto shell=shellTitlebar(base,std::max(0,navigationBottom_-2));
-        const auto r=shell.extension;
-        shellTitlebar_.setBounds(r.x,r.y,r.w,r.h);
-        shellTitlebar_.setVisible(captionAdmitted_&&r.w>0&&r.h>0);
-        shellTitlebar_.setLayout(captionAdmitted_&&shell.pinsWindowButtons,captionWidth_);
-        if(wasNative!=ownsWindowButtons()&&onStateChanged)onStateChanged();
     }
+    void parentHierarchyChanged()override{resized();}
+    void moved()override{resized();}
 private:
-    // Window commands are owned by ConsoleWindow, not CEF. This transparent
-    // component covers only the title strip, never the Browser toolbar.
-    class DockCaption final : public juce::Component {
-    public:
-        DockCaption(){
-            min_.setTitle("Minimize ArSonMix");
-            max_.setTitle("Maximize or restore ArSonMix");
-            close_.setTitle("Close ArSonMix");
-            min_.onClick=[this]{send("MINIMISE");};
-            max_.onClick=[this]{send("TOGGLE_MAXIMISE");};
-            close_.onClick=[this]{send("CLOSE");};
-            for(auto* button:{&min_,&max_,&close_}){
-                button->useHardwareFocusTone(true);
-                addChildComponent(button);
-            }
-        }
-        std::function<void(const char*)> onCommand;
-        bool buttonsVisible()const noexcept{return min_.isVisible();}
-        void setLayout(bool show,int width){
-            width_=width;
-            for(auto* button:{&min_,&max_,&close_})button->setVisible(show);
-            resized();
-        }
-        void resized()override{
-            auto row=getLocalBounds();
-            const auto width=juce::jmin(width_,row.getWidth()/3);
-            for(auto* button:{&close_,&max_,&min_})button->setBounds(row.removeFromRight(width));
-        }
-        void mouseDrag(const juce::MouseEvent& e)override{
-            if(!sent_&&e.mods.isLeftButtonDown()&&e.getDistanceFromDragStart()>=5){
-                sent_=true;send("BEGIN_MOVE");
-            }
-        }
-        void mouseDown(const juce::MouseEvent&)override{sent_=false;}
-        void mouseDoubleClick(const juce::MouseEvent& e)override{
-            if(e.mods.isLeftButtonDown())send("TOGGLE_MAXIMISE");
-        }
-    private:
-        void send(const char* op){if(onCommand)onCommand(op);}
-        ui::MixerCaptionButton min_{juce::DocumentWindow::minimiseButton};
-        ui::MixerCaptionButton max_{juce::DocumentWindow::maximiseButton};
-        ui::MixerCaptionButton close_{juce::DocumentWindow::closeButton};
-        int width_=34;
-        bool sent_{};
+    class DockPane final : public juce::Component {
+        void paint(juce::Graphics& g)override{g.fillAll(juce::Colour(0xff151c21));}
     };
     enum class Intent {restore,toggle,youtube};
     static juce::File executableDirectory(){
@@ -262,10 +213,9 @@ private:
     Intent pending_=Intent::restore;
     bool prepared_{};
     juce::Component& mixer_;
+    DockPane dockPane_;
     armix::native_mixer::NativeBrowserWorkspace workspace_;
-    juce::Rectangle<int> ribbonFill_;
-    DockCaption shellTitlebar_;
-    bool captionAdmitted_{};
-    int captionWidth_=34,navigationBottom_=34,ribbonBottom_=76; // approved 100% ribbon before DOM readback
+    int ribbonBottom_=76,dockWidth_=0,dockLeft_=0;
+    double ribbonZoom_=1.;
 };
 }

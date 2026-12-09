@@ -475,6 +475,62 @@ def assert_native_side_by_side(browser, bundle_path):
     print("PASS native side-by-side: 3 channels + MAIN, bank, faders, overflow and resize", flush=True)
 
 
+def assert_native_docked_browser_shell(browser, bundle_path):
+    for width, height, dock_left, dock_width, scale in (
+        (1059, 847, 0, 525, 1), (1059, 847, 534, 525, 1.25),
+        (1440, 900, 0, 715, 1.5), (820, 640, 488, 332, 1.5)
+    ):
+        page = browser.new_page(viewport={"width": width, "height": height},
+                                device_scale_factor=scale)
+        page.add_init_script(NATIVE_EVENTS + """window.__events=[];window.__JUCE__={backend:{
+            emitEvent(name,payload){window.__events.push({name,payload});},
+            ...window.__nativeListenerMethods
+        }};""")
+        page.goto((bundle_path / "index.html").as_uri())
+        page.locator("#ribbon-tab-mixer").wait_for(state="visible")
+        page.evaluate("""([left,w])=>{
+          window.__nativeListeners.get('arMixRibbonWindowState')({active:true,maximised:false});
+          window.__nativeListeners.get('arMixBrowserWorkspaceState')(
+            {available:true,visible:true,canClose:true,dockBodyWidth:w,dockBodyLeft:left});
+        }""", [dock_left,dock_width])
+        page.wait_for_function("""([left,w])=>{
+          const app=document.querySelector('.app');
+          const {x,width}=app.querySelector('.console-pane').getBoundingClientRect();
+          return app.hasAttribute('data-armix-browser-docked') && x===left && width===w;
+        }""", arg=[dock_left,dock_width])
+        header=page.locator(".app > .armix-ribbon-nav")
+        toolbar=page.locator("#armix-ribbon-commands")
+        body=page.locator(".app > .console-pane")
+        footer=page.locator(".app > .status-bar")
+        cap=header.locator(".armix-ribbon-window-controls button")
+        assert cap.count()==3
+        assert cap.last.bounding_box()["x"]+cap.last.bounding_box()["width"]==width
+        for row in (header,toolbar):
+            box=row.bounding_box()
+            assert box["x"]==0 and box["width"]==width,(width,box)
+        for row in (body,footer):
+            box=row.bounding_box()
+            assert box["x"]==dock_left and box["width"]==dock_width,(width,box)
+        assert toolbar.bounding_box()["y"]+toolbar.bounding_box()["height"]==body.bounding_box()["y"]
+        page.locator("#ribbon-tab-fx").click()
+        assert toolbar.get_attribute("data-ribbon-tab")=="fx"
+        page.locator("#ribbonWinMax").click()
+        assert page.evaluate("()=>window.__events.at(-1).payload.operation")=="TOGGLE_MAXIMISE"
+        page.locator("#moreTools > summary").click()
+        menu=page.locator("#moreTools > .more-tools-panel")
+        box=menu.bounding_box()
+        assert box["x"]>=dock_left and box["x"]+box["width"]<=dock_left+dock_width
+        page.locator("#ribbonBrowserMenuYouTube").click()
+        assert page.evaluate("()=>window.__events.at(-1).payload.operation")=="YOUTUBE"
+        page.evaluate("""()=>window.__nativeListeners.get('arMixBrowserWorkspaceState')(
+          {available:true,visible:false,canClose:true,dockBodyWidth:0,dockBodyLeft:0})""")
+        assert body.bounding_box()["width"]==width
+        page.close()
+    print("PASS docked Browser shell: full-width ribbon and one clickable caption, body-only split, both dock sides")
+
+
+
+
 def main():
     spec = importlib.util.spec_from_file_location(
         "native_bundle", ROOT / "scripts/build_approved_native_gui.py")
@@ -485,6 +541,7 @@ def main():
         bundle.stage(dst)
         browser = pw.chromium.launch(headless=True)
         assert_native_side_by_side(browser, dst)
+        assert_native_docked_browser_shell(browser, dst)
         for width, height in ((1680, 900), (1366, 768), (1200, 740), (1100, 650), (1084, 634)):
             page = browser.new_page(viewport={"width": width, "height": height})
             errors = []

@@ -25,27 +25,21 @@ constexpr WorkspaceGeometry belowMixerRibbon(WorkspaceGeometry g,int ribbonBotto
     g.splitter.y+=top;g.splitter.h-=top;
     return g;
 }
-// The Browser stays below the ribbon. The exposed part of the shell title
-// row is draggable; only the right-hand dock displaces the WebView buttons.
-struct ShellTitlebarGeometry {
-    Bounds extension{};
-    bool pinsWindowButtons=false;
-};
-constexpr ShellTitlebarGeometry shellTitlebar(WorkspaceGeometry g,int titleHeight) noexcept {
-    if(g.floating||g.browser.w<=0||titleHeight<=0)return {};
-    const bool right=g.browser.x>g.mixer.x;
-    return {{std::min(g.browser.x,g.splitter.x),0,g.browser.w+g.splitter.w,
-             std::min(g.mixer.h,titleHeight)},right};
+// A single child peer covers the Browser and its divider, below the
+// full-width ribbon. Coordinates are in the main window, not WebView CSS.
+constexpr Bounds dockedBody(WorkspaceGeometry g) noexcept {
+    if(g.floating||g.browser.w<=0||g.browser.h<=0)return {};
+    return {std::min(g.browser.x,g.splitter.x),g.browser.y,g.browser.w+g.splitter.w,g.browser.h};
 }
 // Single geometry authority for Browser navigation and input hit targets.
 inline constexpr int browserToolbarControlHeight=28; // approved WebView ribbon control height
 inline constexpr int browserToolbarHeight=browserToolbarControlHeight+8;
 struct BrowserToolbarGeometry {
     std::array<Bounds,4> navigation{};
-    Bounds address{},more{},dockLeft{},dockRight{},floating{},hide{},close{};
+    Bounds address{},more{},dockLeft{},dockRight{},floating{};
     bool expanded=false;
 };
-constexpr BrowserToolbarGeometry browserToolbarGeometry(int width,bool docked=true) noexcept {
+constexpr BrowserToolbarGeometry browserToolbarGeometry(int width) noexcept {
     BrowserToolbarGeometry g{};
     g.expanded=width>=620;
     constexpr int y=4,h=browserToolbarControlHeight;
@@ -56,8 +50,6 @@ constexpr BrowserToolbarGeometry browserToolbarGeometry(int width,bool docked=tr
     const auto take=[&right](int w,int gap)constexpr{
         const Bounds b{right-w,y,w,h};right-=w+gap;return b;
     };
-    // Floating windows use the existing caption buttons; docked panels need both commands.
-    if(docked){g.close=take(30,4);g.hide=take(30,6);}
     if(g.expanded){
         g.floating=take(77,4);g.dockRight=take(63,4);g.dockLeft=take(63,6);
     }
