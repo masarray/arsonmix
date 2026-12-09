@@ -80,6 +80,44 @@ class TrustTests(unittest.TestCase):
         (self.root / sums).write_text("".join(f"{trust.file_hash(self.root / n)}  {n}\n" for n in binaries))
         return binaries, meta, sums
 
+    def test_browser_setup_beta_only_admits_the_verified_setup(self):
+        tag = trust.BROWSER_SETUP_BETA
+        binaries, metadata, checksums = trust.layout("windows", tag)
+        self.assertEqual(binaries, [f"ArSonMix-{tag}-Windows-x64-Setup.exe"])
+        setup = self.root / binaries[0]
+        setup.write_bytes(b"synthetic verified Setup")
+        sha = trust.file_hash(setup)
+        (self.root / checksums).write_text(f"{sha}  {setup.name}\n")
+        self.write(trust.M9_SOURCE, trust.m9_source_inventory(SHA, tag))
+        self.write(metadata[0], {
+            "sourceCommit": SHA, "exeSha256": "b" * 64,
+            "mixerPresentation": "WEBVIEW_DESKTOP_PRIMARY",
+            "webViewStartupSmoke": "EXACT_PACKAGED_EXE_GUI_READY_NO_AUDIO",
+            "fatStatus": "SOFTWARE_VERIFIED_PREVIEW_CANDIDATE",
+            "nativeFxInventory": {"mixerPresentation": "WEBVIEW_DESKTOP_PROFILE",
+                                  "exeSha256": "b" * 64, "launchVerified": True,
+                                  "nativeFx": list(trust.BROWSER_WEBVIEW_FX)},
+            "browserRuntimeDelivery": "VERIFIED",
+            "browserRuntime": {"sourceCommit": SHA, "sdkSha256": trust.BROWSER_SDK,
+                               "manifestSha256": "c" * 64},
+        })
+        installer = {"sourceCommit": SHA, "installerSha256": sha,
+                     "appVersion": tag[1:], "guiSha256": "b" * 64,
+                     "updaterTest": "WM_CLOSE_IN_PLACE_SHA256_AND_USER_DATA_PRESERVED",
+                     "vbCablePayload": "OFFICIAL_STANDARD_ARCHIVE_VERIFIED_FRESH_AND_UPGRADE_NO_DRIVER_EXECUTION_IN_SILENT_TEST",
+                     "browserRuntimeInstall": "VERIFIED_EXACT_CEF_HASHES_FRESH_AND_UPGRADE",
+                     "browserRuntimeManifestSha256": "c" * 64}
+        self.write(metadata[1], installer)
+        self.write(metadata[2], {"test": True})
+        receipt = trust.calculate(self.root, "windows", tag, SHA)
+        self.assertEqual(receipt["portableFileInventory"], [])
+        self.assertEqual(len(receipt["assets"]), 6)
+        self.write("RELEASE_TRUST-windows.json", receipt)
+        self.assertEqual(trust.calculate(self.root, "windows", tag, SHA, True), receipt)
+        self.write(metadata[1], dict(installer, browserRuntimeManifestSha256="d" * 64))
+        with self.assertRaisesRegex(ValueError, "Browser Setup provenance"):
+            trust.calculate(self.root, "windows", tag, SHA, True)
+
     def test_windows_manifest_and_transferred_bytes(self):
         self.fixture("windows")
         m = trust.calculate(self.root, "windows", TAG, SHA)
@@ -248,7 +286,8 @@ class TrustTests(unittest.TestCase):
                               ("linux", "v0.5.0-beta.2"),
                               ("macos", "v0.5.0-beta.2"),
                               ("linux", "v0.5.0-beta.3"),
-                              ("windows", "v0.5.0-beta.4"),
+                              ("linux", "v0.5.0-beta.4"),
+                              ("windows", "v0.5.0-beta.5"),
                               ("windows", "v0.5.0-beta.01"),
                               ("windows", "v0.6.0-beta.1"),
                               ("windows", "v0.5.0-rc.1"),

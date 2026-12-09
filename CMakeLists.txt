@@ -724,7 +724,7 @@ elseif(ARMIX_RELEASE_TAG STREQUAL "v0.5.0-beta.1")
   armix_check_m9_public_context()
   set(ARMIX_APP_VERSION "0.5.0-beta.1")
   set(ARMIX_M9_PUBLIC_APP_VERSION "${ARMIX_APP_VERSION}" CACHE INTERNAL "Public M9 application identity")
-elseif(ARMIX_RELEASE_TAG MATCHES "^v0[.]5[.]0-beta[.][23]$")
+elseif(ARMIX_RELEASE_TAG MATCHES "^v0[.]5[.]0-beta[.][234]$")
   set(browser_public_ref "refs/heads/releases/alpha/${ARMIX_RELEASE_TAG}")
   if(NOT PROJECT_VERSION STREQUAL "0.5.0" OR NOT WIN32 OR
      NOT CMAKE_SIZEOF_VOID_P EQUAL 8 OR NOT CMAKE_GENERATOR_PLATFORM STREQUAL "x64" OR NOT BUILD_TESTING OR
@@ -753,7 +753,7 @@ elseif(ARMIX_RELEASE_TAG MATCHES "^v0[.]5[.]0-beta[.][23]$")
       message(FATAL_ERROR "Beta.2 excludes research option ${flag}")
     endif()
   endforeach()
-  if((ARMIX_RELEASE_TAG STREQUAL "v0.5.0-beta.3" AND NOT ARMIX_BROWSER_WORKSPACE) OR
+  if((NOT ARMIX_RELEASE_TAG STREQUAL "v0.5.0-beta.2" AND NOT ARMIX_BROWSER_WORKSPACE) OR
      (ARMIX_RELEASE_TAG STREQUAL "v0.5.0-beta.2" AND ARMIX_BROWSER_WORKSPACE))
     message(FATAL_ERROR "Browser runtime must match the exact Windows beta profile")
   endif()
