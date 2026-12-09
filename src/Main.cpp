@@ -1337,6 +1337,10 @@ public:
         juce::DocumentWindow::resized();
         if (getContentComponent() == &browser_ && browser_.isShowing())
             browser_.resized();
+#if defined(_WIN32) && defined(ARMIX_BROWSER_WORKSPACE)
+        else if(browserHost_&&getContentComponent()==browserHost_.get()&&browser_.isShowing())
+            browser_.resized(); // also refresh WebView2 bounds on DPI/peer transitions
+#endif
     }
 
     // Reversible native F11. Restore the exact pre-entry maximize/normal

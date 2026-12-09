@@ -18,3 +18,15 @@ test("Browser source uses canonical ChannelId identity, never M4 or physical pin
  assert.equal(vm.readbackBindings({native,channel:graph.channels[0],channels:graph.channels,targets:[],inputLabel:()=>"wrong"}).input,"Browser");
  assert.equal(vm.readbackBindings({native,channel:{...graph.channels[0],source:{sourceFormat:"BROWSER",sourceId:"2"}},channels:graph.channels,targets:[],inputLabel:()=>"wrong"}).input,"None");
 });
+
+test("Browser control remains reachable when the dock narrows the WebView",()=>{
+ const fs=require("node:fs");
+ const path=require("node:path");
+ const read=p=>fs.readFileSync(path.join(__dirname,"..",p),"utf8");
+ const css=read("scripts/clean_ribbon_v6.css");
+ assert.ok(css.includes("#ribbonQuickBrowser[hidden]{display:none!important}"));
+ assert.ok(css.includes(".armix-ribbon-nav-tools:has(#ribbonQuickBrowser:not([hidden])){display:flex"));
+ const panel=read("src/browser/NativeBrowserWorkspace.h");
+ assert.ok(panel.includes('m.addItem(5,"Hide Browser (keep audio)")'));
+ assert.ok(panel.includes("panel_.onHide=[this]{hide();}"));
+});

@@ -477,6 +477,7 @@ public:
             const auto url=currentUrl.isNotEmpty()?currentUrl:address.getText();
             m.addItem(1,"Copy current address",url.isNotEmpty());
             m.addItem(2,"Reload");m.addItem(3,"Stop Browser (including audio)");
+            m.addItem(5,"Hide Browser (keep audio)");
             m.addSeparator();m.addItem(4,saved.contains(url)?"Remove bookmark":"Save bookmark",url.isNotEmpty());
             if(!saved.isEmpty()){m.addSeparator();for(int i=0;i<saved.size();++i)m.addItem(100+i,saved[i]);}
             m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&more),
@@ -485,6 +486,7 @@ public:
                     if(i==1)juce::SystemClipboard::copyTextToClipboard(url);
                     else if(i==2)safe->send(Action::reload);
                     else if(i==3){safe->session.stop();safe->session.status="Browser stopped";safe->viewport.refreshSession();safe->updateStatus();}
+                    else if(i==5){if(safe->onHide)safe->onHide();}
                     else if(i==4){if(safe->bookmarks.contains(url))safe->bookmarks.removeString(url);
                         else if(safe->bookmarks.size()<64)safe->bookmarks.add(url);
                         if(safe->onPreferences)safe->onPreferences();}
@@ -495,7 +497,7 @@ public:
         back.setTitle("Back");forward.setTitle("Forward");reload.setTitle("Reload");home.setTitle("YouTube home");more.setTitle("Browser menu and bookmarks");
     }
     ~BrowserPanel()override{for(auto* b:buttons())b->setLookAndFeel(nullptr);}
-    std::function<void(BrowserDock)> onDock;std::function<void()> onFloat,onPreferences;
+    std::function<void(BrowserDock)> onDock;std::function<void()> onFloat,onPreferences,onHide;
     void configure(armix::browser::BrowserEngineIngress& input,juce::File profile){session.configure(input,std::move(profile));}
     void syncPresentation(){viewport.visibilityChanged();}
     void ensureStarted(){if(!session.running()){session.start();viewport.refreshSession();updateStatus();}}
@@ -632,6 +634,7 @@ public:
         panel_.onDock=[this](auto side){model.dock(side);change();save();};
         panel_.onFloat=[this]{if(floating_||model.placement==armix::browser::Placement::floating)model.dockBack();else model.undock();change();save();};
         panel_.onPreferences=[this]{save();};
+        panel_.onHide=[this]{hide();};
         if(prefs_.getFullPathName().isNotEmpty()){
             const auto p=juce::JSON::parse(prefs_);
             model.side=p.getProperty("side","left").toString()=="right"?BrowserDock::right:BrowserDock::left;
