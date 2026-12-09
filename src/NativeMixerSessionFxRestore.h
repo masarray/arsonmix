@@ -66,6 +66,21 @@ class NativeMixerSessionFxRestore final {
 public:
     using Bank=armix::mixer::DynamicChannelFxLeaseBank;
     using Lease=armix::mixer::LiveChannelFxGraph::InstanceLease;
+    // Durable catalog identity from FIELD. An official edition may omit
+    // this processor, but that must not turn a built-in into external code.
+    // Enumerate known optional IDs; never infer trust from an ID prefix.
+    static constexpr auto portableFluxId="armix.builtin.bender.v1";
+    static const char* omittedEditionFx(const juce::String& id) {
+#if !defined(ARMIX_NATIVE_BENDER_CANDIDATE)
+        if(id==portableFluxId)return "ArSon Bender FLUX";
+#endif
+        juce::ignoreUnused(id);
+        return nullptr;
+    }
+    static bool usesExternalWorker(const juce::String& id) {
+        return !omittedEditionFx(id)&&!armix::builtin_fx::findNativeBuiltInFx(id);
+    }
+
     // A preprepared external owner is consumed only by the existing bank
     // factory. Built-ins and ordinary legacy callers retain their paths.
     using ExternalFactory=std::function<juce::String(const StoredInsert&,
@@ -90,6 +105,7 @@ public:
             out=std::move(processor);
             return {};
         }
+        if(omittedEditionFx(insert.catalogId))return "FX is not included in this edition";
         auto* format=formats.getFormat(0);
         if(!format || !format->fileMightContainThisPluginType(insert.path))
             return "Saved VST3 unavailable: "+insert.catalogId;
@@ -146,6 +162,8 @@ public:
             verified.reserve(states.size());
             for(const auto& insert:doc.inserts){
                 if(insert.stateUnavailable)return "Remove unavailable FX before restoring: "+insert.catalogId;
+                if(omittedEditionFx(insert.catalogId)&&(insert.path.isNotEmpty()||insert.uid!=0))
+                    return "Saved built-in FX identity was modified";
                 const auto found=byHash.find(insert.sha256.toStdString());
                 if(found==byHash.end())return "Missing saved VST3 state";
                 if(!verified.insert(found->first).second)continue;
@@ -182,20 +200,26 @@ public:
                     std::unique_ptr<juce::AudioProcessor> processor;
                     bool faultDryEligible=false;
                     const auto* builtIn=armix::builtin_fx::findNativeBuiltInFx(insert.catalogId);
+                    const auto* omitted=omittedEditionFx(insert.catalogId);
+                    const auto* localName=omitted?omitted:(builtIn?builtIn->name:nullptr);
+                    // FLUX sessions move between FIELD and the installer.
+                    // A verified but unsupported FX state/device format is
+                    // local to its serial slot, not a routing failure.
+                    const bool canHold=localName&&(omitted||heldBuiltIns||insert.catalogId==portableFluxId);
                     juce::String error;
                     try {
-                        error=external&&!builtIn?(*external)(insert,state,processor):
+                        error=external&&!builtIn&&!omitted?(*external)(insert,state,processor):
                             prepareProcessor(insert,&state,formats,sampleRate,frames,processor,&faultDryEligible);
                     } catch(const std::bad_alloc&) {throw;}
                     catch(...) {
-                        if(!heldBuiltIns||!builtIn)throw;
+                        if(!canHold||!builtIn)throw;
                         error=builtIn->prepareException;
                     }
                     bool heldSlot=false;
                     if(error.isNotEmpty()||!processor) {
                         // No fallbacks for corrupt manifest/hash, missing state,
                         // untrusted VST3, graph, or hardware validation errors.
-                        if(!heldBuiltIns||!builtIn)
+                        if(!canHold)
                             return error.isNotEmpty()?error:juce::String("Saved FX prepared owner unavailable");
                         // Never leak unprocessed SEND into a parallel return.
                         // Keep a failed limiter protective rather than expose
@@ -210,7 +234,7 @@ public:
                         processor->prepareToPlay(sampleRate,frames);
                         heldSlot=true;faultDryEligible=false;
                         held.add(juce::String(ch.name)+" / "+juce::String(static_cast<int>(insert.slot+1))+
-                            " "+builtIn->name+(wet||protective?" [silent hold]: ":" [dry fallback]: ")+error);
+                            " "+localName+(wet||protective?" [silent hold]: ":" [dry fallback]: ")+error);
                     }
                     if(auto* native=dynamic_cast<armix::mixer::RealtimeNativeFxControl*>(processor.get());
                        native&&native->bypassToSilence()&&ch.role!=armix::mixer::ChannelRole::fxReturn)
@@ -224,9 +248,10 @@ public:
                     // show the current built-in product name after each restore.
                     // Do not canonicalize external VST3 names or other inserts.
                     const juce::String displayName=heldSlot?
-                        juce::String(builtIn->name)+" [restore failed]":
+                        juce::String(localName)+(omitted?" [not installed]":" [restore failed]"):
                         (insert.catalogId==armix::builtin_fx::ChannelHarmonyProcessor::catalogIdentity
-                         ||(builtIn&&insert.name.endsWith(" [restore failed]")))
+                         ||(builtIn&&(insert.name.endsWith(" [restore failed]")||
+                            insert.name.endsWith(" [not installed]"))))
                             ? processor->getName() : insert.name;
                     auto owner=std::make_shared<armix::mixer::LiveChannelFxGraph::FxInstance>(
                         std::move(processor),insert.catalogId,displayName,

@@ -7600,7 +7600,7 @@ private:
                    LiveAudioEngine::runtimeVst3IsolationRequired()&&!vendorSafeRecoveryActive()&&
                    std::any_of(logicalMixer_.workspace().document().inserts.begin(),
                      logicalMixer_.workspace().document().inserts.end(),[](const auto& fx){
-                         return !armix::builtin_fx::findNativeBuiltInFx(fx.catalogId);
+                         return armix::session::NativeMixerSessionFxRestore::usesExternalWorker(fx.catalogId);
                      })){
                     if(!engine_.hasRetainedNativeSession()||
                        engine_.retainedNativeEpoch()!=retainedOfflineOwnerEpoch_||
@@ -9889,7 +9889,7 @@ private:
                 if(captureIdentity)continue; // detached placeholder, never executable
                 return "Remove unavailable FX before Apply Audio I/O: "+insert.catalogId;
             }
-            if(armix::builtin_fx::findNativeBuiltInFx(insert.catalogId)) {
+            if(!armix::session::NativeMixerSessionFxRestore::usesExternalWorker(insert.catalogId)) {
                 if(insert.path.isNotEmpty() || insert.uid!=0)
                     return "Saved built-in FX identity was modified";
                 continue;
@@ -10089,8 +10089,11 @@ private:
         const bool legacyAggregate=armix::session::MixerDeviceBindingPolicy::isAsio4All(doc.binding);
         // Both cold-start staging and the ordinary synchronous path share
         // exactly the same accepted session identity and MAIN intent.
+        const bool editionFxHeld=std::any_of(doc.inserts.begin(),doc.inserts.end(),[](const auto& insert){
+            return armix::session::NativeMixerSessionFxRestore::omittedEditionFx(insert.catalogId)!=nullptr;
+        });
         const auto finish=[this,acceptSessionIdentity,holdMain,usedPrevious,plan,
-                           savedMainRequested,legacyAggregate](juce::String error) -> juce::String {
+                           savedMainRequested,legacyAggregate,editionFxHeld](juce::String error) -> juce::String {
             if(error.isNotEmpty()) {
                 mixerSessionStatus_=error.contains("NEEDS_REMAP")
                     ?"NEEDS_REMAP":"RESTORE_REJECTED";
@@ -10118,6 +10121,8 @@ private:
             mixerSessionStatus_=engine_.isMonitorEnabled()?"RESTORED_MONITORING":"RESTORED_MUTED";
             mixerSessionError_.clear();
             diagnostics_.record("DYNAMIC_MIXER_RESTORED",mixerSessionStatus_);
+            if(editionFxHeld)diagnostics_.record("SESSION_EDITION_FX_HELD",
+                "FX state retained without loading unavailable code");
             if(usedPrevious)emitNotice("Last verified mixer checkpoint restored with MAIN muted.",true);
             emitApprovedNativeSnapshot();
             return {};
@@ -10129,7 +10134,7 @@ private:
         if(liveApplyCompletion&&liveApplyDeferred&&checkpoint.source==Recovery::Source::retained&&
            LiveAudioEngine::runtimeVst3IsolationRequired()&&
            std::any_of(doc.inserts.begin(),doc.inserts.end(),[](const auto& i){
-               return !armix::builtin_fx::findNativeBuiltInFx(i.catalogId);})) {
+               return armix::session::NativeMixerSessionFxRestore::usesExternalWorker(i.catalogId);})) {
             using Restore=armix::session::NativeMixerSessionFxRestore;
             using Binding=armix::session::MixerDeviceBindingPolicy;
             LiveAudioEngine::MixerBindingInspection inspection;
@@ -10159,7 +10164,7 @@ private:
             if(!mixerSessionWorker_.rackArchive(
                 [job,executable,rate,frames]{
                     return job->batch.stage(job->doc,job->states,executable,rate,frames,
-                        [](const juce::String& id){return armix::builtin_fx::findNativeBuiltInFx(id)!=nullptr;});
+                        [](const juce::String& id){return !armix::session::NativeMixerSessionFxRestore::usesExternalWorker(id);});
                 },[safe,job,stamp,owner,binding,outputs,epoch,plan,finish,liveApplyCompletion,allowFxHold](juce::String failure) {
                     if(!safe||safe->sessionLifecycleShuttingDown_||!safe->pendingLiveApplyLease_)return;
                     auto& live=safe->engine_;
@@ -10202,7 +10207,7 @@ private:
         if((startupStage||explicitDiskApply)&&LiveAudioEngine::runtimeVst3IsolationRequired()&&
            checkpoint.source!=Recovery::Source::retained&&
            (!missingDefaults.empty()||std::any_of(doc.inserts.begin(),doc.inserts.end(),[](const auto& i){
-               return !armix::builtin_fx::findNativeBuiltInFx(i.catalogId);}))) {
+               return armix::session::NativeMixerSessionFxRestore::usesExternalWorker(i.catalogId);}))) {
             using Restore=armix::session::NativeMixerSessionFxRestore;
             LiveAudioEngine::MixerBindingInspection inspection;
             error=engine_.inspectNativeMixerSessionBinding(doc,inspection,plan.bindingMode);
@@ -10227,7 +10232,7 @@ private:
             if(!mixerSessionWorker_.rackArchive(
                 [job,executable,rate,frames]{
                     return job->batch.stage(job->doc,job->states,executable,rate,frames,
-                        [](const juce::String& id){return armix::builtin_fx::findNativeBuiltInFx(id)!=nullptr;},job->defaults);
+                        [](const juce::String& id){return !armix::session::NativeMixerSessionFxRestore::usesExternalWorker(id);},job->defaults);
                 },[safe,job,stamp,workspace,rate,frames,binding,epoch,guard,plan,finish,explicitDiskApply,liveApplyCompletion,allowFxHold](juce::String failure){
                     if(!safe||safe->sessionLifecycleShuttingDown_)return;
                     if(explicitDiskApply&&!safe->pendingLiveApplyLease_)return;
@@ -10599,7 +10604,7 @@ private:
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
             if(error.isEmpty()&&LiveAudioEngine::runtimeVst3IsolationRequired()&&
                (!missingDefaults.empty()||std::any_of(doc.inserts.begin(),doc.inserts.end(),[](const auto& i){
-                   return !armix::builtin_fx::findNativeBuiltInFx(i.catalogId);}))) {
+                   return armix::session::NativeMixerSessionFxRestore::usesExternalWorker(i.catalogId);}))) {
                 LiveAudioEngine::MixerBindingInspection inspection;
                 error=engine.inspectNativeMixerSessionBinding(doc,inspection,
                     armix::session::MixerDeviceBindingPolicy::Mode::exact);
@@ -10622,7 +10627,7 @@ private:
                     if(safe->mixerSessionWorker_.rackArchive(
                         [job,executable,rate,frames]{
                             return job->batch.stage(job->doc,job->states,executable,rate,frames,
-                                [](const juce::String& id){return armix::builtin_fx::findNativeBuiltInFx(id)!=nullptr;},job->defaults);
+                                [](const juce::String& id){return !armix::session::NativeMixerSessionFxRestore::usesExternalWorker(id);},job->defaults);
                         },[safe,job,file,chosenEpoch,stamp,rate,frames,hadPreviousCrashEvidence](juce::String failure){
                             if(!safe||safe->sessionLifecycleShuttingDown_)return;
                             auto& live=safe->engine_;
@@ -10824,7 +10829,7 @@ private:
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
         if(LiveAudioEngine::runtimeVst3IsolationRequired()&&
            std::any_of(doc.inserts.begin(),doc.inserts.end(),[](const auto& i){
-               return !armix::builtin_fx::findNativeBuiltInFx(i.catalogId);})){
+               return armix::session::NativeMixerSessionFxRestore::usesExternalWorker(i.catalogId);})){
             LiveAudioEngine::MixerBindingInspection binding;
             error=engine_.inspectNativeMixerSessionBinding(doc,binding,MixerBindingMode::exact);
             if(error.isEmpty()){
@@ -10841,7 +10846,7 @@ private:
                 const auto frames=binding.live.frames;
                 if(mixerSessionWorker_.rackArchive([job,executable,rate,frames]{
                     return job->batch.stage(job->doc,job->states,executable,rate,frames,
-                        [](const juce::String& id){return armix::builtin_fx::findNativeBuiltInFx(id)!=nullptr;});
+                        [](const juce::String& id){return !armix::session::NativeMixerSessionFxRestore::usesExternalWorker(id);});
                 },[safe,job,stamp,complete,binding,hadPrevious](juce::String failure){
                     if(!safe||safe->sessionLifecycleShuttingDown_)return;
                     if(failure.isEmpty()&&!safe->channelShowCurrent(stamp))
@@ -12689,6 +12694,10 @@ private:
         if(applicationActive_>=0)applicationCapture_[applicationActive_].requestStop();
         applicationActive_=std::exchange(applicationStaged_,-1);
         applicationInputLabel_=request.choice.label.upToFirstOccurrenceOf(" · ",false,false);
+        // A successful explicit source selection is a first-sound intent,
+        // just like internal Browser Audio. The common path preserves STOP,
+        // verified output pins and feedback protection.
+        requestAutomaticMain(false);
         applicationInputResult(request.requestId,nullptr);
         emitApprovedNativeSnapshot();
     }
@@ -18075,7 +18084,7 @@ private:
         // In-process vendor creation is never an unattended timer action.
         const bool vendor=std::any_of(workspace.document().inserts.begin(),
             workspace.document().inserts.end(),[](const auto& fx){
-                return !armix::builtin_fx::findNativeBuiltInFx(fx.catalogId);
+                return armix::session::NativeMixerSessionFxRestore::usesExternalWorker(fx.catalogId);
             });
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
         if(vendor&&(!LiveAudioEngine::runtimeVst3IsolationRequired()||vendorSafeRecoveryActive()))return;
@@ -18191,7 +18200,7 @@ private:
             if(!mixerSessionWorker_.rackArchive(
                 [job,executable,rate,frames]{
                     return job->batch.stage(job->doc,job->states,executable,rate,frames,
-                        [](const juce::String& id){return armix::builtin_fx::findNativeBuiltInFx(id)!=nullptr;});
+                        [](const juce::String& id){return !armix::session::NativeMixerSessionFxRestore::usesExternalWorker(id);});
                 },[safe,job,owner,activity,operatorMuted,stamp,binding,epoch,revision,token,callbacks,mode,automatic,finish](juce::String failure) mutable {
                     if(!safe||safe->sessionLifecycleShuttingDown_)return;
                     auto& live=safe->engine_;
