@@ -1,0 +1,16 @@
+name: Browser below mixer Win32 composition proof
+on:
+  push:
+    branches: [experiment/browser-under-mixer-compositor]
+permissions:
+  contents: read
+jobs:
+  win32-layer-shape:
+    runs-on: windows-2022
+    if: github.repository == 'masarray/arsonmix' && github.actor == 'masarray'
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: python tests/windows_browser_background_region_probe.py
