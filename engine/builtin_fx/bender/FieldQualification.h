@@ -91,7 +91,8 @@ static void runFluxFieldQualification(const juce::File& out,const juce::String& 
     require(encodeWords(p.core().port.requested())==state,"reopen retains state");save(ui,"08-reopened.png");
     // Actual saved FLUX state, hardware-sized 480-frame reprepare, then
     // an invalid but hash-authenticated blob beside a healthy FX. Verify
-    // strict restore is unchanged and explicit Apply isolates exactly one.
+    // Beta.4 ordinary restore and explicit Apply both isolate FLUX; corrupt
+    // state hashes must still reject the graph before publication.
     {
         using namespace armix::session;
         using namespace armix::mixer;
@@ -116,8 +117,20 @@ static void runFluxFieldQualification(const juce::File& out,const juce::String& 
         juce::AudioPluginFormatManager formats;
         std::shared_ptr<DynamicChannelFxLeaseBank> bank;
         using Restore=NativeMixerSessionFxRestore;
-        require(Restore::prepare(doc,{bad,good},formats,48000.,480,1,1,bank).isNotEmpty()&&!bank,
-            "strict restore rejects invalid state");
+        require(Restore::prepare(doc,{bad,good},formats,48000.,480,1,1,bank).isEmpty()&&bank,
+            "ordinary restore isolates authenticated rejected FLUX");
+        const auto* ordinaryFailed=bank->ownerForControl({1},0);
+        const auto* ordinaryHealthy=bank->ownerForControl({2},0);
+        require(ordinaryFailed&&*ordinaryFailed&&ordinaryHealthy&&*ordinaryHealthy&&
+            dynamic_cast<SavedBuiltInFxHold*>((*ordinaryFailed)->processor.get())!=nullptr&&
+            dynamic_cast<BenderProcessor*>((*ordinaryHealthy)->processor.get())!=nullptr,
+            "ordinary restore retains healthy FLUX and isolates only rejected slot");
+        require((*ordinaryFailed)->instanceId=="g5c-101"&&(*ordinaryHealthy)->instanceId=="g5c-102",
+            "ordinary restore preserves FX identities");
+        juce::MemoryBlock ordinarySaved;
+        require((*ordinaryFailed)->captureLiveState(ordinarySaved)&&ordinarySaved==bad.bytes,
+            "ordinary restore preserves rejected bytes");
+        bank.reset();
         juce::StringArray held;
         require(Restore::prepare(doc,{bad,good},formats,48000.,480,1,1,bank,nullptr,&held).isEmpty()&&bank&&held.size()==1,
             "explicit Apply isolates rejected FLUX without rejecting healthy graph");
@@ -146,6 +159,8 @@ static void runFluxFieldQualification(const juce::File& out,const juce::String& 
             require(originalBytes==bad.bytes,"silent hold retains original bytes");
         }
         auto previous=bank;bad.bytes.append(invalid,sizeof(invalid));
+        require(Restore::prepare(doc,{bad,good},formats,48000.,480,1,2,bank).isNotEmpty()&&bank==previous,
+            "ordinary restore rejects corrupt hash without replacing bank");
         require(Restore::prepare(doc,{bad,good},formats,48000.,480,1,2,bank,nullptr,&held).isNotEmpty()&&bank==previous,
             "corrupt blob hash remains fatal, no publication");
         // Empty but authenticated bytes are also preserved, not defaulted.

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "LmsOfflineDraft.h"
+#include "AfsRuntime.h"
+#include "PreparedInputPeq.h"
 #include "../core/RealtimeRoutePublisher.h"
 #include <bitset>
 
@@ -20,6 +22,7 @@ public:
         bool pending=false,failed=false;
         std::array<Status,maxPins> status{};
         std::array<float,maxPins> peak{};
+        std::array<std::uint64_t,maxPins> compressorGr{},limiterMeter{};
     };
 private:
     struct Intent {
@@ -32,14 +35,19 @@ private:
         std::uint64_t epoch=0,revision=0;int capacity=0,count=0,historyFrames=0;
         std::array<std::uint64_t,maxPins> token{};
         std::array<float*,maxPins> buffers{};
+        std::array<int,maxPins> destinationIndex{};
         std::vector<float> scratch;
         std::unique_ptr<PreparedSpeakerSystem> dsp;
-        bool render(const float* l,const float* r,int n) noexcept {
-            return dsp->process(epoch,revision,l,r,buffers.data(),count,n,true);
+        bool render(const float* l,const float* r,int n,int tapIndex=-1,float* tap=nullptr,int limiter=-1) noexcept {
+            return dsp->process(epoch,revision,l,r,buffers.data(),count,n,true,tapIndex,tap,limiter);
         }
     };
     struct Transition {
         std::shared_ptr<Plan> old,next; // no refcount traffic on AUDIO
+        std::shared_ptr<afs::Runtime> afsRuntime; // leased by the transition; shared across plan edits
+        std::array<float,8192> afsL{},afsR{},peqOutput{}; // private source and one selected output tap
+        std::shared_ptr<PreparedInputPeq> inputNext,inputPrevious;
+        int inputFade=fadeSamples;
         // Warm replacement delay history while the old authorized path plays.
         int elapsed=0,warmup=0;
         std::array<int,maxPins> ramp{};
@@ -60,6 +68,13 @@ private:
     Publisher publisher_;
     std::optional<Intent> desired_;
     std::shared_ptr<Plan> current_;
+    std::shared_ptr<afs::Runtime> afsRuntime_;
+    std::uint64_t afsEpoch_=0;
+    double afsRate_=0.;
+    std::uint64_t afsScope_=1;
+    afs::Runtime::Source afsSource_=afs::Runtime::Source::off;
+    unsigned peqTapCode_=0;
+    std::atomic<int> limiterPin_{-1};
     std::array<std::atomic<std::uint64_t>,maxPins> authority_{};
     std::uint64_t revision_=0,token_=0;
     bool dirty_=false,failed_=false;
@@ -78,14 +93,14 @@ private:
     static bool sameDspExceptGain(const Intent& a,const Intent& b) noexcept {
         if(a.epoch!=b.epoch||a.rate!=b.rate||a.count!=b.count||a.capacity!=b.capacity||
            a.design.ways!=b.design.ways||a.design.stereo!=b.design.stereo||
-           a.design.crossoverHz!=b.design.crossoverHz||a.routes.size()!=b.routes.size())return false;
+           a.design.crossoverHz!=b.design.crossoverHz||a.design.inputPeq!=b.design.inputPeq||a.routes.size()!=b.routes.size())return false;
         for(std::size_t i=0;i<a.routes.size();++i){
             const auto& x=a.routes[i];const auto& y=b.routes[i];
             if(x.outputId!=y.outputId||x.identity!=y.identity||x.ordinal!=y.ordinal||x.mute!=y.mute)return false;
             const auto* p=output(a.design,x.outputId);const auto* q=output(b.design,y.outputId);
             if(!p||!q||p->section!=q->section||p->sourceSide!=q->sourceSide||p->delayMs!=q->delayMs||
                p->polarityInverted!=q->polarityInverted||p->limiterEnabled!=q->limiterEnabled||
-               p->ceilingDbfs!=q->ceilingDbfs||p->peq.size()!=q->peq.size())return false;
+               p->ceilingDbfs!=q->ceilingDbfs||p->compressor!=q->compressor||p->peq.size()!=q->peq.size())return false;
             for(std::size_t j=0;j<p->peq.size();++j){const auto& e=p->peq[j];const auto& f=q->peq[j];
                 if(e.frequencyHz!=f.frequencyHz||e.q!=f.q||e.gainDb!=f.gainDb||e.enabled!=f.enabled)return false;}
         }
@@ -102,7 +117,7 @@ private:
     }
     static std::shared_ptr<Plan> prepare(const Intent& w){
         auto p=std::make_shared<Plan>();
-        p->epoch=w.epoch;p->revision=w.revision;p->capacity=w.capacity;p->count=w.count;p->token=w.token;
+        p->epoch=w.epoch;p->revision=w.revision;p->capacity=w.capacity;p->count=w.count;p->token=w.token;p->destinationIndex.fill(-1);
         SpeakerSystemRequest req;
         req.deviceEpoch=w.epoch;req.graphRevision=w.revision;req.sampleRate=w.rate;
         req.maxFrames=w.capacity;req.activeOutputChannels=w.count;req.ways=w.design.ways;
@@ -113,9 +128,10 @@ private:
         for(std::size_t i=0;i<w.routes.size();++i){
             const auto& r=w.routes[i];auto patch=*output(w.design,r.outputId);
             patch.portIdentity=r.identity;patch.mute=r.mute;
-            if(!r.mute)p->historyFrames=std::max(p->historyFrames,static_cast<int>(std::ceil(patch.delayMs*w.rate/1000.)));
+            if(!r.mute)p->historyFrames=std::max(p->historyFrames,static_cast<int>(std::ceil((patch.delayMs+(patch.compressor.enabled?4.*double(patch.compressor.settings.attackMs):0.))*w.rate/1000.)));
             req.outputs.push_back(std::move(patch));req.verifiedPorts.push_back({r.identity,r.ordinal});
             p->buffers[static_cast<std::size_t>(r.ordinal)]=p->scratch.data()+i*static_cast<std::size_t>(w.capacity);
+            p->destinationIndex[static_cast<std::size_t>(r.ordinal)]=static_cast<int>(i);
         }
         // Delayed samples must also contain settled crossover history. Bound
         // the extra pre-roll to four cycles of the lowest validated split.
@@ -144,6 +160,12 @@ public:
             const auto i=static_cast<std::size_t>(r.ordinal);
             w.token[i]=desired_&&sameRoute(*desired_,w,r)&&desired_->token[i]?desired_->token[i]:++token_;
         }
+        if(afsRuntime_)afsRuntime_->setOptions(w.design.afsSettings.options);
+        if(afsRuntime_&&desired_){
+            bool topologyChanged=desired_->epoch!=w.epoch||desired_->rate!=w.rate||desired_->routes.size()!=w.routes.size();
+            for(const auto& r:w.routes)if(!sameRoute(*desired_,w,r)){topologyChanged=true;break;}
+            if(topologyChanged)afsRuntime_->invalidateAnalysis();
+        }
         revision_=w.revision;
         // A changed pin/band/mute immediately loses its old authorization.
         // Unchanged destinations continue while the latest DSP intent coalesces.
@@ -165,6 +187,8 @@ public:
     void clear() noexcept {
         for(auto& a:authority_)a.store(0,std::memory_order_release);
         desired_.reset();dirty_=false;failed_=false;publisher_.unpublish();current_.reset();
+        if(afsRuntime_)++afsScope_;
+        afsRuntime_.reset();afsEpoch_=0;afsRate_=0.;
     }
     const std::vector<Route>& routes() const noexcept {
         static const std::vector<Route> empty;return desired_?desired_->routes:empty;
@@ -181,6 +205,19 @@ public:
             auto plan=prepare(*desired_);
             if(!plan){dirty_=false;failed_=true;return;}
             auto t=std::make_unique<Transition>();t->next=plan;
+            // Allocate only on CONTROL. Existing crossover/gain edits retain the same runtime.
+            if(!afsRuntime_||afsEpoch_!=epoch||afsRate_!=desired_->rate){
+                afsRuntime_=std::make_shared<afs::Runtime>(desired_->rate,desired_->design.afsSettings);afsEpoch_=epoch;afsRate_=desired_->rate;
+                ++afsScope_;afsRuntime_->setSource(afsSource_);afsRuntime_->setPeqTap(peqTapCode_);
+            }
+            t->afsRuntime=afsRuntime_;
+            const bool inputChanged=!prior||!prior->inputNext||!prior->inputNext->matches(desired_->rate,desired_->design.inputPeq);
+            if(inputChanged){
+                t->inputNext=std::make_shared<PreparedInputPeq>(desired_->rate,desired_->design.inputPeq);
+                if(prior&&prior->inputNext&&(prior->inputNext->active()||t->inputNext->active())){
+                    t->inputPrevious=prior->inputNext;t->inputFade=0;
+                }
+            }else t->inputNext=prior->inputNext;
             t->gainCount=desired_->routes.size();publishGains(*t,*desired_);
             if(current_&&current_->epoch==epoch&&current_->count==plan->count&&current_->capacity==plan->capacity)
                 t->old=current_;
@@ -193,7 +230,7 @@ public:
             const auto rev=publisher_.lastRevision();
             const auto result=prior?publisher_.publishContinuous(std::move(snap),rev,epoch):
                 publisher_.publish(std::move(snap),rev,epoch);
-            if(result==Publisher::Result::applied){current_=std::move(plan);dirty_=false;failed_=false;}
+            if(result==Publisher::Result::applied){current_=std::move(plan);dirty_=false;failed_=false;if(inputChanged&&prior)afsRuntime_->invalidateAnalysis();afsRuntime_->setPeqTap(peqTapCode_,true);}
             else if(result!=Publisher::Result::retirementFull){dirty_=false;failed_=true;}
         }catch(...){dirty_=false;failed_=true;}
     }
@@ -212,15 +249,45 @@ public:
             if(p->next->token[i]!=desired_->token[i])continue;
             r.status[i]=static_cast<Status>(p->status[i].load(std::memory_order_acquire));
             r.peak[i]=p->peak[i].load(std::memory_order_acquire);
+            const int dest=p->next->destinationIndex[i];
+            if(!r.pending&&!r.failed&&r.status[i]==Status::live&&dest>=0){
+                r.compressorGr[i]=p->next->dsp->compressorGr(static_cast<std::size_t>(dest));
+                if(limiterPin_.load(std::memory_order_relaxed)==route.ordinal)r.limiterMeter[i]=p->next->dsp->limiterMeter(static_cast<std::size_t>(dest));
+            }
         }
         return r;
+    }
+    // CONTROL-only bench/readback interface. No physical route can be armed here.
+    // Explicit experimental FIELD mode only; session restore always bypasses.
+    std::optional<afs::Runtime::Snapshot> afsReadback() const {
+        if(!afsRuntime_)return {};
+        return afsRuntime_->read();
+    }
+    std::uint64_t afsScope() const noexcept {return afsScope_;}
+    void setPeqTap(int pin)noexcept{peqTapCode_=pin==-2?1u:pin>=0&&pin<maxPins?unsigned(pin+2):0u;if(afsRuntime_)afsRuntime_->setPeqTap(peqTapCode_);}
+    auto peqReadback()const -> std::optional<afs::Runtime::PeqTap::Snapshot>{if(!afsRuntime_)return {};return afsRuntime_->peqReadback();}
+    void setLimiterTap(int pin)noexcept{limiterPin_.store(pin,std::memory_order_release);}
+    void setAfsSpectrum(afs::Runtime::Source s) noexcept {afsSource_=s;if(afsRuntime_)afsRuntime_->setSource(s);}
+    bool setAfsMode(afs::Runtime::Mode m) noexcept {if(!afsRuntime_)return false;afsRuntime_->setMode(m);return true;}
+    bool editAfs(afs::Edit e,int slot,std::uint64_t generation) noexcept {try{return afsRuntime_&&afsRuntime_->edit(e,slot,generation);}catch(...){return false;}}
+    void setAfsOptions(afs::Options options) noexcept {
+        if(desired_)desired_->design.afsSettings.options=options;
+        if(afsRuntime_)afsRuntime_->setOptions(options);
+    }
+    void syncAfsFixed(const std::array<afs::NotchSpec,12>& fixed) noexcept {if(desired_)desired_->design.afsSettings.fixed=fixed;}
+    void suspendAfs(std::uint64_t epoch) noexcept {
+        auto lease=publisher_.acquire();
+        if(const auto* s=lease.get(epoch);s&&s->prepared->afsRuntime)s->prepared->afsRuntime->process(nullptr,nullptr,0,false);
     }
     class Render final {
         LiveSpeakerOutputStage& owner_;Publisher::ReadLease lease_;Transition* t_=nullptr;
     public:
         Render(LiveSpeakerOutputStage& owner,std::uint64_t epoch,bool allowed) noexcept
-            :owner_(owner),lease_(owner.publisher_.acquire(!allowed)){
-            if(const auto* s=lease_.get(epoch))t_=s->prepared.get();
+            :owner_(owner),lease_(owner.publisher_.acquire()){
+            if(const auto* s=lease_.get(epoch)){
+                if(allowed)t_=s->prepared.get();
+                else if(s->prepared->afsRuntime)s->prepared->afsRuntime->process(nullptr,nullptr,0,false);
+            }
         }
         bool active() const noexcept {return t_!=nullptr;}
         void process(const float* l,const float* r,float* const* hw,int count,int n,const Occupied& occupied) noexcept {
@@ -234,8 +301,38 @@ public:
                     t->audioGainRevision=seq/2;
                 }
             }
-            if(!t->next->render(l,r,n))return;
             const int transitionFrames=t->warmup+fadeSamples;
+            bool copied=false;
+            if(t->inputNext&&(t->inputNext->active()||t->inputFade<fadeSamples)){
+                std::copy_n(l,n,t->afsL.data());std::copy_n(r,n,t->afsR.data());copied=true;
+                PreparedInputPeq::render(*t->inputNext,t->inputPrevious.get(),t->inputFade,fadeSamples,t->afsL.data(),t->afsR.data(),n);
+                l=t->afsL.data();r=t->afsR.data();
+            }
+            int tapIndex=-1,limitIndex=-1;std::uint64_t tapIntent=0;
+            const auto selected=[&](int pin){if(pin<0||pin>=count)return -1;const auto i=std::size_t(pin);const auto token=owner_.authority_[i].load(std::memory_order_acquire);return !occupied.test(i)&&hw[pin]&&token&&t->next->token[i]==token?t->next->destinationIndex[i]:-1;};
+            if(t->settled.load(std::memory_order_relaxed))limitIndex=selected(owner_.limiterPin_.load(std::memory_order_acquire));
+            if(auto* afs=t->afsRuntime.get()){
+                bool eligible=false;
+                for(int pin=0;pin<count;++pin){
+                    const auto i=static_cast<std::size_t>(pin);
+                    if(occupied.test(i)||!hw[pin])continue;
+                    const auto token=owner_.authority_[i].load(std::memory_order_acquire);
+                    if(token&&(t->next->token[i]==token||(t->elapsed<transitionFrames&&t->old&&t->old->token[i]==token))){eligible=true;break;}
+                }
+                tapIntent=afs->peqIntent();const auto tapCode=afs::Runtime::PeqTap::code(tapIntent);
+                if(eligible&&tapCode&&t->settled.load(std::memory_order_relaxed)){
+                    if(tapCode==1)afs->capturePeq(tapIntent,l,r,n);
+                    else {tapIndex=selected(int(tapCode)-2);if(tapIndex<0)afs->peqGap();}
+                }else afs->peqGap();
+                if(!eligible)afs->process(nullptr,nullptr,0,false);
+                else if(afs->requiresPcm()){
+                    if(!copied){std::copy_n(l,n,t->afsL.data());std::copy_n(r,n,t->afsR.data());}
+                    afs->process(t->afsL.data(),t->afsR.data(),static_cast<std::size_t>(n),true);
+                    l=t->afsL.data();r=t->afsR.data();
+                }
+            }
+            if(!t->next->render(l,r,n,tapIndex,tapIndex>=0?t->peqOutput.data():nullptr,limitIndex)){if(t->afsRuntime)t->afsRuntime->peqGap();return;}
+            if(tapIndex>=0&&t->afsRuntime)t->afsRuntime->capturePeq(tapIntent,t->peqOutput.data(),nullptr,n);
             const bool oldOk=t->elapsed<transitionFrames&&t->old&&t->old->render(l,r,n);
             for(int pin=0;pin<count;++pin){
                 const auto i=static_cast<std::size_t>(pin);

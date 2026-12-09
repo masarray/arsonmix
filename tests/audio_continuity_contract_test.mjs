@@ -1685,6 +1685,11 @@ test('P0 explicit device Apply isolates only authenticated rejected built-ins an
  assert.match(restore,/const bool protective=insert.catalogId=="armix.builtin.limiter.v1"/);
  assert.match(restore,/silence_\(wet\|\|protective\)/);
  assert.match(restore,/processBlock\(juce::AudioBuffer<float>& pcm,juce::MidiBuffer& midi\) override \{if\(silence_\)pcm.clear\(\);midi.clear\(\);\}/);
+ assert.match(field,/ordinary restore isolates authenticated rejected FLUX/);
+ assert.match(field,/ordinary restore retains healthy FLUX and isolates only rejected slot/);
+ assert.match(field,/ordinary restore preserves rejected bytes/);
+ assert.match(field,/ordinary restore rejects corrupt hash without replacing bank/);
+ assert.doesNotMatch(field,/strict restore rejects invalid state/);
  assert.match(field,/active failed serial slot preserves PCM/);
  assert.match(field,/wet return or protective limiter stays silent/);
  assert.match(main,/&liveApplyDeferred,true\)/);

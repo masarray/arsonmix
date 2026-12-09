@@ -15,14 +15,28 @@ struct Rect {
 };
 struct Geometry {
     Rect graph{}, inspector{}, main{}, bank{}, splitter{};
-    int contentWidth{}, firstOutput{}, visibleOutputs{};
+    int contentWidth{}, firstOutput{}, visibleOutputs{}, stripWidth{}, stripPitch{};
     bool inspectorOverlay{}, focused{}, compact{}, fits{};
 };
-inline constexpr int stripWidth=208, stripPitch=211, minWidth=1024, minHeight=704;
+inline constexpr int stripWidth=105, stripPitch=108, minWidth=1024, minHeight=704;
 inline constexpr int graphTop=175, footer=26, bankHeader=36, minBank=316;
 inline constexpr int maxOutputs=32;
+// Preserve V7.1 artwork proportions at full width; distribute whole readable strips
+// across the actual mixer pane, not the outer desktop or browser width.
+constexpr void fitBank(Geometry& g,int w,int count,int first) noexcept {
+    count=std::clamp(count,0,maxOutputs);
+    const int capacity=std::clamp((w-16+3)/stripPitch,1,count+1);
+    g.stripWidth=std::clamp((w-16-3*(capacity-1))/capacity,105,208);
+    g.stripPitch=g.stripWidth+3;g.main.w=g.stripWidth;
+    g.bank.x=g.main.x+g.stripPitch;g.bank.w=w-8-g.bank.x;
+    const int full=std::max(1,(g.bank.w+3)/g.stripPitch);
+    g.visibleOutputs=std::min(count,full);g.firstOutput=std::clamp(first,0,std::max(0,count-full));
+    g.bank.w=g.visibleOutputs?g.visibleOutputs*g.stripPitch-3:0;
+    g.contentWidth=count?count*g.stripPitch-3:0;
+}
+constexpr int meterRows(int bankHeight) noexcept {return std::clamp((bankHeight-202)/14,6,24);}
 // splitOffset is a transient pixel adjustment from the reference Tune split.
-// Compact mode retains original artwork sizes and hides secondary DSP tiles.
+// All densities retain the channel FX rack.
 constexpr Geometry layout(int w,int h,int count,int first,bool focus=false,int splitOffset=0) noexcept {
     Geometry g;
     if(w<minWidth||h<minHeight)return g;
@@ -34,7 +48,7 @@ constexpr Geometry layout(int w,int h,int count,int first,bool focus=false,int s
     // Recover header space without shrinking the fixed output controls.
     const int top=h<768?148:graphTop;
     const int maxGraph=h-top-footer-bankHeader-(focus?0:minBank)-21;
-    const int preferred=h>=960?378+(h-1020):h>=880?322+(h-900):h-574;
+    const int preferred=std::min(h>=960?378+(h-1020):h>=880?322+(h-900):h-574,std::max(150,(h-76)*32/100));
     const int base=std::clamp(preferred,150,maxGraph);
     const int gh=focus?h-262:std::clamp(base+std::clamp(splitOffset,-4096,4096),150,maxGraph);
     g.graph={18,top,graphW,gh};
@@ -45,16 +59,23 @@ constexpr Geometry layout(int w,int h,int count,int first,bool focus=false,int s
         g.main={8,y,stripWidth,bh};g.bank={219,y,w-227,bh};
         g.compact=g.compact||bh<384;
         g.splitter={8,top+gh+7,w-16,4};
-        g.contentWidth=count?count*stripPitch-3:0;
-        const int full=std::max(1,(g.bank.w+3)/stripPitch);
-        g.visibleOutputs=std::min(count,full);
-        g.firstOutput=std::clamp(first,0,std::max(0,count-full));
+        fitBank(g,w,count,first);
     }
     return g;
 }
 inline constexpr int shellHeight=76;
 constexpr Geometry embeddedLayout(int w,int h,int count,int first,bool focus=false,int splitOffset=0) noexcept {
-    if(w<760||h<576)return {};
+    if(w<288||h<576)return {};
+    if(w<760){
+        Geometry g;g.fits=true;g.compact=true;g.inspectorOverlay=true;g.focused=focus;
+        const int top=w<600?110:99;
+        const int minimumBank=h<650?282:minBank;
+        const int maxGraph=h-top-footer-51-6-minimumBank;
+        const int gh=focus?h-top-footer-12:std::clamp(h*40/100+std::clamp(splitOffset,-4096,4096),90,maxGraph);
+        g.graph={18,top,w-36,gh};
+        if(!focus){const int y=top+gh+51;g.main={8,y,stripWidth,h-footer-6-y};g.bank={219,y,w-227,g.main.h};g.splitter={8,top+gh+7,w-16,4};fitBank(g,w,count,first);}
+        return g;
+    }
     if(h+shellHeight<minHeight){
         Geometry g;g.fits=true;g.compact=true;g.inspectorOverlay=true;g.focused=focus;
         const int top=80, maxGraph=h-top-footer-51-6-minBank;
@@ -62,12 +83,11 @@ constexpr Geometry embeddedLayout(int w,int h,int count,int first,bool focus=fal
         g.graph={18,top,w-36,gh};
         if(!focus){
             const int y=top+gh+51;g.main={8,y,stripWidth,h-footer-6-y};g.bank={219,y,w-227,g.main.h};g.splitter={8,top+gh+7,w-16,4};
-            count=std::clamp(count,0,maxOutputs);const int full=std::max(1,(g.bank.w+3)/stripPitch);
-            g.contentWidth=count?count*stripPitch-3:0;g.visibleOutputs=std::min(count,full);g.firstOutput=std::clamp(first,0,std::max(0,count-full));
+            fitBank(g,w,count,first);
         }return g;
     }
     auto g=layout(std::max(w,minWidth),h+shellHeight,count,first,focus,splitOffset);
-    if(w<minWidth&&g.fits){g.graph.w=w-36;if(!focus){g.bank.w=w-227;const int full=std::max(1,(g.bank.w+3)/stripPitch);g.visibleOutputs=std::min(std::clamp(count,0,maxOutputs),full);g.firstOutput=std::clamp(first,0,std::max(0,std::clamp(count,0,maxOutputs)-full));g.splitter.w=w-16;}}
+    if(w<minWidth&&g.fits){g.graph.w=w-36;if(!focus){fitBank(g,w,count,first);g.splitter.w=w-16;}}
     if(!g.fits)return g;
     auto shift=[](Rect& r){if(r.h>0)r.y-=shellHeight;};
     shift(g.graph);shift(g.inspector);shift(g.main);shift(g.bank);shift(g.splitter);

@@ -3756,9 +3756,21 @@ static void verifyDlmsDetachedRoundtrip(){
     assert(Codec::decode(legacy,restored)&&!restored.lmsDraft);
     d.lmsDraft=armix::lms::OfflineSpeakerEditor::newStereoFourWay();
     d.lmsDraft->outputs[0].gainDb=-3.;
+    d.lmsDraft->afsSettings.options={2,0,1,4};
+    d.lmsDraft->afsSettings.fixed[3]={1371.3,6.,12.};
+    d.lmsDraft->inputPeq={{1000.,1.,-6.,true},{3000.,2.,3.,false}};
+    d.lmsDraft->outputs[0].compressor.enabled=true;
+    d.lmsDraft->outputs[0].compressor.settings.thresholdDb=-24.f;
+    d.lmsDraft->outputs[0].compressor.settings.ratio=4.f;
+    d.lmsDraft->outputs[1].compressor.settings.attackMs=15.f; // bypass preserves settings
     const auto saved=Codec::encode(d);
     assert(Codec::decode(saved,restored)&&restored.lmsDraft);
     assert(restored.lmsDraft->outputs.size()==8&&restored.lmsDraft->outputs[0].gainDb==-3.);
+    assert(restored.lmsDraft->afsSettings==d.lmsDraft->afsSettings);
+    assert(restored.lmsDraft->inputPeq==d.lmsDraft->inputPeq);
+    assert(restored.lmsDraft->outputs[0].compressor==d.lmsDraft->outputs[0].compressor);
+    assert(restored.lmsDraft->outputs[1].compressor==d.lmsDraft->outputs[1].compressor);
+    assert(!restored.lmsDraft->outputs[2].compressor.enabled);
     assert(Codec::encode(restored)==saved);
     auto forged=juce::JSON::parse(saved);
     auto draft=forged.getProperty("lmsDraft",{});

@@ -816,6 +816,7 @@ class Codec final {
         juce::Array<juce::var> cutoffs,outputs;
         for(const auto hz:d.crossoverHz)cutoffs.add(hz);
         set(root,"crossoverHz",juce::var(cutoffs));
+        if(!d.inputPeq.empty()){juce::Array<juce::var> bands;for(const auto& eq:d.inputPeq){auto band=object();set(band,"frequencyHz",eq.frequencyHz);set(band,"q",eq.q);set(band,"gainDb",eq.gainDb);set(band,"enabled",eq.enabled);bands.add(band);}set(root,"inputPeq",juce::var(bands));}
         for(const auto& p:d.outputs) {
             auto out=object();
             set(out,"outputId",juce::String::fromUTF8(p.outputId.c_str()));
@@ -826,6 +827,12 @@ class Codec final {
             set(out,"polarityInverted",p.polarityInverted);
             set(out,"limiterEnabled",p.limiterEnabled);
             set(out,"ceilingDbfs",p.ceilingDbfs);
+            if(p.compressor!=armix::lms::OutputCompressor{}){const auto& c=p.compressor.settings;auto comp=object();
+                set(comp,"enabled",p.compressor.enabled);set(comp,"thresholdDb",double(c.thresholdDb));set(comp,"ratio",double(c.ratio));
+                set(comp,"attackMs",double(c.attackMs));set(comp,"releaseMs",double(c.releaseMs));
+                set(comp,"kneeDb",double(c.kneeDb));set(comp,"makeupDb",double(c.makeupDb));set(comp,"mix",double(c.mix));
+                set(out,"compressor",comp);
+            }
             juce::Array<juce::var> bands;
             for(const auto& eq:p.peq) {
                 auto band=object();
@@ -839,6 +846,15 @@ class Codec final {
             outputs.add(out);
         }
         set(root,"outputs",juce::var(outputs));
+        if(d.afsSettings!=armix::lms::afs::SavedSettings{}){
+            auto afs=object();const auto& o=d.afsSettings.options;
+            set(afs,"profile",o.profile);set(afs,"sensitivity",o.sensitivity);set(afs,"range",o.range);set(afs,"lift",o.lift);
+            juce::Array<juce::var> fixed;
+            for(std::size_t i=0;i<d.afsSettings.fixed.size();++i){const auto& n=d.afsSettings.fixed[i];if(n.hz==0.)continue;
+                auto row=object();set(row,"slot",int(i));set(row,"hz",n.hz);set(row,"depthDb",n.depthDb);set(row,"bandwidthHz",n.bandwidthHz);fixed.add(row);
+            }
+            set(afs,"fixed",juce::var(fixed));set(root,"afs",afs);
+        }
         return root;
     }
     static bool readOfflineSpeaker(const juce::var& v,
@@ -846,7 +862,7 @@ class Codec final {
         using armix::lms::OfflineSpeakerDraft;
         using armix::lms::OfflineSpeakerDraftPolicy;
         if(!strictKeys(v,{"schema","version","designRateHz","ways",
-                          "stereo","crossoverHz","outputs"})||
+                          "stereo","crossoverHz","outputs","afs","inputPeq"})||
            get(v,"schema").toString()!="arsonmix.lms.offline-draft.v1")
             return false;
         OfflineSpeakerDraft next;
@@ -862,10 +878,18 @@ class Codec final {
             if(!real(item,value,20.,384000.))return false;
             next.crossoverHz.push_back(value);
         }
+        if(v.getDynamicObject()->hasProperty("inputPeq")){
+            const auto eq=get(v,"inputPeq");const auto* bands=eq.getArray();if(!bands||bands->size()>8)return false;
+            for(const auto& b:*bands){armix::lms::ParametricBand row;
+                if(!strictKeys(b,{"frequencyHz","q","gainDb","enabled"})||!real(get(b,"frequencyHz"),row.frequencyHz,20.,384000.)||
+                   !real(get(b,"q"),row.q,.1,18.)||!real(get(b,"gainDb"),row.gainDb,-18.,18.)||!strictBool(get(b,"enabled"),row.enabled))return false;
+                next.inputPeq.push_back(row);
+            }
+        }
         for(const auto& item:*list) {
             if(!strictKeys(item,{"outputId","sourceSide","section",
                      "gainDb","delayMs","polarityInverted","limiterEnabled",
-                     "ceilingDbfs","peq"}))return false;
+                     "ceilingDbfs","peq","compressor"}))return false;
             armix::lms::OutputPatch p;
             juce::String outputId;
             if(!textField(get(item,"outputId"),outputId,256)||
@@ -878,6 +902,15 @@ class Codec final {
                !strictBool(get(item,"limiterEnabled"),p.limiterEnabled))
                 return false;
             p.outputId=outputId.toStdString();
+            if(item.getDynamicObject()->hasProperty("compressor")){
+                const auto comp=get(item,"compressor");
+                if(!strictKeys(comp,{"enabled","thresholdDb","ratio","attackMs","releaseMs","kneeDb","makeupDb","mix"}))return false;
+                auto& c=p.compressor.settings;
+                const auto read=[&](const char* name,float& target,double lo,double hi){double n=0.;if(!real(get(comp,name),n,lo,hi))return false;target=static_cast<float>(n);return true;};
+                if(!strictBool(get(comp,"enabled"),p.compressor.enabled)||!read("thresholdDb",c.thresholdDb,-60.,0.)||!read("ratio",c.ratio,1.,20.)||
+                   !read("attackMs",c.attackMs,.1,100.)||!read("releaseMs",c.releaseMs,10.,2000.)||
+                   !read("kneeDb",c.kneeDb,0.,24.)||!read("makeupDb",c.makeupDb,-12.,24.)||!read("mix",c.mix,0.,1.))return false;
+            }
             const auto eq=get(item,"peq");
             const auto* bands=eq.getArray();
             if(!bands||bands->size()>8)return false;
@@ -894,6 +927,18 @@ class Codec final {
             // Patch ctor defaults to mute=true with portIdentity blank.
             // No saved hardware data is ever accepted by this decoder.
             next.outputs.push_back(std::move(p));
+        }
+        if(v.getDynamicObject()->hasProperty("afs")){
+            const auto a=get(v,"afs");auto& o=next.afsSettings.options;
+            if(!strictKeys(a,{"profile","sensitivity","range","lift","fixed"})||!integral(get(a,"profile"),o.profile,0,2)||
+               !integral(get(a,"sensitivity"),o.sensitivity,0,2)||!integral(get(a,"range"),o.range,0,2)||!integral(get(a,"lift"),o.lift,0,4))return false;
+            const auto fixed=get(a,"fixed");const auto* rows=fixed.getArray();if(!rows||rows->size()>12)return false;
+            for(const auto& row:*rows){int i=-1;armix::lms::afs::NotchSpec n;
+                if(!strictKeys(row,{"slot","hz","depthDb","bandwidthHz"})||!integral(get(row,"slot"),i,0,11)||
+                   !real(get(row,"hz"),n.hz,20.,384000.)||!real(get(row,"depthDb"),n.depthDb,4.,24.)||
+                   !real(get(row,"bandwidthHz"),n.bandwidthHz,.1,96000.)||next.afsSettings.fixed[std::size_t(i)].hz!=0.)return false;
+                next.afsSettings.fixed[std::size_t(i)]=n;
+            }
         }
         if(!OfflineSpeakerDraftPolicy::valid(next))return false;
         accepted=std::move(next);

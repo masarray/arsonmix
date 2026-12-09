@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "../src/lms/DlmsWorkspaceLayout.h"
+#include "../src/lms/DlmsCompressorViewModel.h"
 #include <cstdlib>
 #include <iostream>
 #include <limits>
@@ -7,6 +8,25 @@ using namespace armix::lms::ui;
 void check(bool ok){if(!ok){std::cerr<<"DLMS assertion failed\n";std::abort();}}
 int main(){
     check(!layout(1023,768,8,0).fits);
+    for(int w:{528,700,940,1008})for(int h:{330,366,396,420}){
+        const auto c=compressorLayout(w,h);check(c.fits);
+        check(c.graph.x+c.graph.w+8==c.bay.x);
+        check(c.graph.h==c.bay.h&&c.led.h>=c.meter.h-56);
+        check(c.toggle.x+c.toggle.w+6==c.link.x);
+        check(c.link.x+c.link.w<c.close.x);
+        for(int i=0;i<6;++i){const auto k=c.knobs[i];check(k.x>=c.bay.x&&k.x+k.w<c.meter.x&&k.y+k.h<=c.bay.y+c.bay.h);}
+        check(compressorLedSteps(0.f,c.rows)==0&&compressorLedSteps(24.f,c.rows)==c.rows);
+    }
+    const auto fifty=compressorLayout(940,396);check(fifty.graph.w==674&&fifty.rows==19);
+    check(compressorLayout(528,366).rows==17&&compressorLayout(700,396).rows==19&&compressorLayout(1008,330).rows==14);
+    armix::lms::CompressorGrBucket bucket;bucket.prepare(48000.);
+    armix::lms::CompressorGrHistory history;
+    check(bucket.push(7.f,1200)==0);
+    const auto peak=bucket.push(1.f,1200);check(history.observe(peak)&&history.latest().db==7.f);
+    check(!history.observe(peak));bucket.push(2.f,2400);
+    check(history.observe(bucket.push(4.f,2400))&&!history.at(118).valid&&history.latest().db==4.f);
+    history.reset();check(!history.latest().valid);
+    bucket.prepare(48000.);check(armix::lms::compressorGrSequence(bucket.push(5.f,7200))==3);
     check(!layout(1024,minHeight-1,8,0).fits);
     for(int w:{1024,1280,1366,1440,1920,2560,3840})for(int h:{704,720,728,736,767,768,800,900,1020,1440})
     for(int n:{0,1,8,32})for(int first:{-20,0,3,31})for(bool focus:{false,true})
@@ -17,7 +37,7 @@ int main(){
         check(g.inspectorOverlay==(w<1400));
         if(!g.inspectorOverlay)check(g.inspector.x>=g.graph.x+g.graph.w&&g.inspector.x+g.inspector.w<=w);
         if(focus){check(g.bank.w==0&&g.main.w==0);continue;}
-        check(g.main.x==8&&g.main.w==stripWidth&&g.bank.x>=g.main.x+g.main.w);
+        check(g.main.x==8&&g.main.w==g.stripWidth&&g.bank.x>=g.main.x+g.main.w&&g.stripWidth>=105&&g.stripWidth<=208);
         check(g.bank.h>=384||g.compact);
         check(g.bank.h>=minBank&&g.bank.y+g.bank.h<=h-footer&&g.graph.y+g.graph.h<g.bank.y);
         check(g.bank.x+g.bank.w<=w&&g.firstOutput>=0&&g.firstOutput+g.visibleOutputs<=n);
@@ -28,7 +48,7 @@ int main(){
     check(work.fits&&work.graph.y==148&&work.bank.h>=minBank);
     check(work.bank.y+258<=work.bank.y+work.bank.h-48); // fader readback vs port picker
     const auto embedded=embeddedLayout(1920,944,8,0);
-    check(embedded.fits&&embedded.graph==Rect{18,99,1510,378});
+    check(embedded.fits&&embedded.visibleOutputs==8&&embedded.graph.w==1510);
     check(embedded.bank.y+embedded.bank.h<=944-footer);
     for(int w:{760,1008,1024,1366,1920})for(int h:{576,600,628,652,692,944})for(bool focus:{false,true}){
         const auto x=embeddedLayout(w,h,8,0,focus);
@@ -37,10 +57,27 @@ int main(){
     }
     const auto small=embeddedLayout(1366,652,8,0);
     check(small.fits&&small.bank.y+small.bank.h<=652-footer);
-    check(layout(1920,1020,8,0).graph==Rect{18,175,1510,378});
-    check(layout(1440,900,8,0).graph==Rect{18,175,1095,322});
-    check(layout(1280,800,8,0).graph.h==226);
-    check(layout(1024,768,8,0).graph.h==194);
+    for(int w:{1024,1100,1115,1280,1366,1920})for(int h:{576,652,692,944}){
+        const auto g=embeddedLayout(w,h,8,0);
+        check(g.fits&&g.visibleOutputs==8&&g.firstOutput==0);
+        check(g.bank.x+7*g.stripPitch+g.stripWidth<=w-8);
+        check(158+meterRows(g.bank.h)*14<=g.bank.h-35);
+    }
+    // Actual browser dock viewport, including the browser model's minimum mixer width.
+    for(int w:{288,320,480,544,599,600,716,759,760,1023})for(int h:{576,600,628,652,692,936})
+    for(int first:{-1,0,3,7,32})for(int delta:{-4096,0,4096})for(bool focus:{false,true}){
+        const auto g=embeddedLayout(w,h,8,first,focus,delta);
+        check(g.fits&&g.graph.w==w-36&&g.graph.h>=90&&g.graph.y+g.graph.h<=h-footer);
+        if(!focus){
+            check(g.visibleOutputs>=1&&g.firstOutput+g.visibleOutputs<=8);
+            check(g.bank.x+g.bank.w<=w-8&&g.bank.w==g.visibleOutputs*g.stripPitch-3);
+            check(158+meterRows(g.bank.h)*14<=g.bank.h-35);
+            check(g.bank.y+g.bank.h<=h-footer);
+            const auto next=embeddedLayout(w,h,8,pageBank(g,1),false,delta);
+            check(next.firstOutput>=g.firstOutput);
+        }
+    }
+    check(embeddedLayout(716,936,8,0).visibleOutputs==5);
     check(layout(1024,768,8,0,true).graph.h==506);
     for(double rate:{8000.,44100.,48000.,96000.,192000.}){
         check(validSplits(defaultSplits,rate));

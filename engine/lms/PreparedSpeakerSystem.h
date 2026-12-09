@@ -2,6 +2,9 @@
 #pragma once
 // LMS M2 native PCM kernel. Not a second callback, mixer, or device manager.
 // CONTROL: validate/compile/allocate. AUDIO: bounded process only.
+#include "../builtin_fx/ChannelCompressor.h"
+#include "CompressorGrTelemetry.h"
+#include "LimiterTelemetry.h"
 #include <algorithm>
 #include <atomic>
 #include <array>
@@ -24,6 +27,7 @@ struct VerifiedOutputPort final {
 struct ParametricBand final {
     double frequencyHz=1000.,q=0.70710678118,gainDb=0.;
     bool enabled=true; // same bypass semantics as LMS Output EQ editor
+    bool operator==(const ParametricBand&)const noexcept=default;
 };
 // CONTROL-origin voltage model. Values are REQUIRED measured/manufacturer data,
 // NOT defaults and NOT a browser checkbox. A validated value set is not proof
@@ -38,6 +42,14 @@ struct DriverVoltageModel final {
     double rmsWindowMs=500.;       // thermal-oriented detector time constant
     double releaseMs=150.;         // attenuation release, immediate peak attack
 };
+struct OutputCompressor final {
+    bool enabled=false;
+    armix::builtin_fx::CompressorSettings settings{};
+    bool operator==(const OutputCompressor& o)const noexcept {
+        const auto& a=settings;const auto& b=o.settings;
+        return enabled==o.enabled&&a.thresholdDb==b.thresholdDb&&a.ratio==b.ratio&&a.attackMs==b.attackMs&&a.releaseMs==b.releaseMs&&a.kneeDb==b.kneeDb&&a.makeupDb==b.makeupDb&&a.mix==b.mix;
+    }
+};
 struct OutputPatch final {
     std::string outputId,portIdentity;
     int sourceSide=0,section=0;  // section [0,ways); side 0=L/mono, 1=R
@@ -48,6 +60,7 @@ struct OutputPatch final {
     // A host-owned, explicit operator acknowledgement, NOT proof of physical protection.
     bool confirmedSpeakerProfile=false;
     std::optional<DriverVoltageModel> voltageModel; // host CONTROL only
+    OutputCompressor compressor{};
 };
 struct SpeakerSystemRequest final {
     std::uint64_t deviceEpoch=0,graphRevision=0;
@@ -132,6 +145,9 @@ private:
         double delaySamples=0.;
         std::array<Biquad,2> safetyHp{};
         std::vector<Biquad> eq;
+        std::optional<armix::builtin_fx::ChannelCompressor> compressor;
+        CompressorGrBucket compGr;
+        LimiterBucket limiterMeter;
         std::vector<float> ring;
         std::size_t write=0;
         [[nodiscard]] float delay(float sample) noexcept {
@@ -156,6 +172,8 @@ private:
     // Separate lock-free telemetry storage; all writes are AUDIO, CONTROL
     // only samples atomic values. No vectors/heap or locking in process().
     std::unique_ptr<std::atomic<float>[]> lastGrDb_,lastRms_,lastPeak_;
+    std::unique_ptr<std::atomic<std::uint64_t>[]> lastCompGr_,lastLimiter_;
+    static_assert(std::atomic<std::uint64_t>::is_always_lock_free);
     std::size_t usedBytes_=0;
 public:
     PreparedSpeakerSystem()=default;
@@ -163,6 +181,10 @@ public:
     PreparedSpeakerSystem& operator=(const PreparedSpeakerSystem&)=delete;
     PreparedSpeakerSystem(PreparedSpeakerSystem&&)=default;
     PreparedSpeakerSystem& operator=(PreparedSpeakerSystem&&)=default;
+    [[nodiscard]] std::uint64_t compressorGr(std::size_t index) const noexcept {
+        return index<destinations_.size()&&lastCompGr_?lastCompGr_[index].load(std::memory_order_acquire):0;
+    }
+    [[nodiscard]] std::uint64_t limiterMeter(std::size_t index)const noexcept{return index<destinations_.size()&&lastLimiter_?lastLimiter_[index].load(std::memory_order_acquire):0;}
     [[nodiscard]] std::size_t scratchBytes() const noexcept{return usedBytes_;}
     [[nodiscard]] std::size_t sectionCount() const noexcept{return sections_.size();}
     [[nodiscard]] std::size_t destinationCount() const noexcept{return destinations_.size();}
@@ -254,7 +276,7 @@ public:
                !std::isfinite(p.ceilingDbfs)||p.ceilingDbfs< -60.||p.ceilingDbfs>0.){
                 result.fault=SpeakerPlanFault::invalidOutputDsp;return result;
             }
-            if(p.peq.size()>8){
+            if(p.peq.size()>8||!armix::builtin_fx::ChannelCompressor::validSettings(p.compressor.settings)){
                 result.fault=SpeakerPlanFault::invalidOutputDsp;return result;
             }
             for(const auto& band:p.peq)
@@ -308,7 +330,7 @@ public:
         const auto maxFloats=req.scratchBudgetBytes/sizeof(float);
         const auto totalSamples=sections*static_cast<std::size_t>(req.maxFrames);
         const auto floatBytes=(totalRing+totalSamples)*sizeof(float);
-        const auto telemetryBytes=req.outputs.size()*3U*sizeof(std::atomic<float>);
+        const auto telemetryBytes=req.outputs.size()*(3U*sizeof(std::atomic<float>)+2U*sizeof(std::atomic<std::uint64_t>));
         if(sections>maxFloats/static_cast<std::size_t>(req.maxFrames)||
            totalRing>maxFloats-totalSamples||
            floatBytes>req.scratchBudgetBytes||
@@ -340,14 +362,17 @@ public:
                 next->lastGrDb_=std::make_unique<std::atomic<float>[]>(req.outputs.size());
                 next->lastRms_=std::make_unique<std::atomic<float>[]>(req.outputs.size());
                 next->lastPeak_=std::make_unique<std::atomic<float>[]>(req.outputs.size());
+                next->lastCompGr_=std::make_unique<std::atomic<std::uint64_t>[]>(req.outputs.size());
+                next->lastLimiter_=std::make_unique<std::atomic<std::uint64_t>[]>(req.outputs.size());
                 for(std::size_t i=0;i<req.outputs.size();++i) {
+                    next->lastCompGr_[i].store(0,std::memory_order_relaxed);next->lastLimiter_[i].store(0,std::memory_order_relaxed);
                     next->lastGrDb_[i].store(0.f,std::memory_order_relaxed);
                     next->lastRms_[i].store(0.f,std::memory_order_relaxed);
                     next->lastPeak_[i].store(0.f,std::memory_order_relaxed);
                 }
             }
             for(const auto& p:req.outputs){
-                Destination d;
+                Destination d;d.compGr.prepare(req.sampleRate);d.limiterMeter.prepare(req.sampleRate);
                 const auto pin=std::find_if(req.verifiedPorts.begin(),req.verifiedPorts.end(),
                     [&](const auto& x){return x.identity==p.portIdentity;});
                 d.physical=pin->callbackOrdinal;
@@ -372,6 +397,12 @@ public:
                     }
                 }
                 d.delaySamples=p.delayMs*req.sampleRate/1000.;
+                if(p.compressor.enabled){
+                    d.compressor.emplace();
+                    if(!d.compressor->stageUnpublished(p.compressor.settings)||!d.compressor->prepare(req.sampleRate)){
+                        result.fault=SpeakerPlanFault::invalidOutputDsp;return result;
+                    }
+                }
                 d.eq.reserve(p.peq.size());
                 for(const auto& band:p.peq)
                     if(band.enabled)
@@ -384,7 +415,7 @@ public:
             next->usedBytes_=next->scratch_.size()*sizeof(float);
             for(const auto& d:next->destinations_)
                 next->usedBytes_+=d.ring.size()*sizeof(float)+d.eq.size()*sizeof(Biquad);
-            next->usedBytes_+=req.outputs.size()*3U*sizeof(std::atomic<float>);
+            next->usedBytes_+=telemetryBytes;
             result.scratchBytes=next->usedBytes_;
             accepted=std::move(next);
             return result;
@@ -398,7 +429,7 @@ public:
     [[nodiscard]] bool process(std::uint64_t currentDeviceEpoch,
         std::uint64_t acceptedGraphRevision,const float* mainL,
         const float* mainR,float* const* output,int physicalCount,
-        int frames,bool nativeOutputAuthorized) noexcept {
+        int frames,bool nativeOutputAuthorized,int tapDestination=-1,float* tap=nullptr,int limiterDestination=-1) noexcept {
         if(!nativeOutputAuthorized||currentDeviceEpoch!=epoch_||
            acceptedGraphRevision!=revision_||physicalCount!=physicalCount_||
            frames<1||frames>capacity_||!mainL||(stereo_&&!mainR)||!output)
@@ -425,21 +456,36 @@ public:
             const float* band=scratch_.data()+static_cast<std::size_t>(d.source)*capacity_;
             if(d.mute){
                 std::fill_n(out,frames,0.f);
+                lastCompGr_[destIndex].store(0,std::memory_order_release);if(d.limiterMeter.active){d.limiterMeter.clear();lastLimiter_[destIndex].store(0,std::memory_order_release);}
                 lastGrDb_[destIndex].store(0.f,std::memory_order_release);
                 lastRms_[destIndex].store(0.f,std::memory_order_release);
                 lastPeak_[destIndex].store(0.f,std::memory_order_release);
                 continue;
             }
-            float worstAttenuation=1.f,outputPeak=0.f;
-            for(int i=0;i<frames;++i){
+            float worstAttenuation=1.f,outputPeak=0.f,prePeak=0.f,limitGain=1.f;
+            auto* capture=int(destIndex)==tapDestination?tap:nullptr;
+            const bool meter=int(destIndex)==limiterDestination;
+            if(!meter&&d.limiterMeter.active){d.limiterMeter.clear();lastLimiter_[destIndex].store(0,std::memory_order_release);}
+            const auto shape=[&](int i) noexcept {
                 float x=band[i];
                 if(d.safetyHpf)for(auto& hp:d.safetyHp)x=hp.process(x);
                 for(auto& eq:d.eq)x=eq.process(x);
+                if(capture)capture[i]=x;
                 if(d.gainRemaining>0){
                     if(--d.gainRemaining==0)d.gain=d.gainTarget;else d.gain+=d.gainStep;
                 }
                 x=d.delay(x)*d.gain*d.polarity;
+                return std::isfinite(x)?x:0.f;
+            };
+            // Destination plane is already owned by this render; reuse it
+            // for the existing block compressor, ahead of final protection.
+            if(d.compressor){for(int i=0;i<frames;++i)out[i]=shape(i);d.compressor->processMono(out,static_cast<std::size_t>(frames));}
+            if(const auto packet=d.compGr.push(d.compressor?d.compressor->gainReductionDb():0.f,frames))
+                lastCompGr_[destIndex].store(packet,std::memory_order_release);
+            for(int i=0;i<frames;++i){
+                float x=d.compressor?out[i]:shape(i);
                 if(!std::isfinite(x))x=0.f;
+                const float pre=meter?std::abs(x):0.f;if(meter)prePeak=std::max(prePeak,pre);
                 if(d.limit && d.voltageMode) {
                     // Zero-latency SAMPLE-PEAK control + windowed input RMS.
                     // Explicitly not oversampled true peak or a speaker FAT.
@@ -467,9 +513,12 @@ public:
                 }
                 // Legacy dBFS ceiling remains only a digital fallback.
                 if(d.limit)x=std::clamp(x,-d.ceiling,d.ceiling);
+                if(meter&&d.limit&&d.voltageMode&&pre>std::abs(x))limitGain=std::min(limitGain,std::abs(x)/pre);
                 out[i]=x;
                 outputPeak=std::max(outputPeak,std::abs(x));
             }
+            if(meter){if(d.limit&&!d.voltageMode&&prePeak>d.ceiling)limitGain=d.ceiling/prePeak;
+                if(const auto packet=d.limiterMeter.push(prePeak,outputPeak,limitGain,frames))lastLimiter_[destIndex].store(packet,std::memory_order_release);}
             const float gr=worstAttenuation<1.f?
                 -20.f*std::log10(std::max(worstAttenuation,1.e-9f)):0.f;
             lastGrDb_[destIndex].store(gr,std::memory_order_release);

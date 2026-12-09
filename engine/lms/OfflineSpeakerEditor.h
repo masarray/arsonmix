@@ -32,6 +32,7 @@ public:
         std::optional<bool> polarityInverted,limiterEnabled;
         std::optional<int> section,side;
         std::optional<std::vector<ParametricBand>> peq;
+        std::optional<OutputCompressor> compressor;
     };
     // Selection/link group members are stable logical IDs. Reject an entire
     // batch if any member is stale or any resulting setting is invalid.
@@ -52,6 +53,7 @@ public:
             if(e.section)p.section=*e.section;
             if(e.side)p.sourceSide=*e.side;
             if(e.peq)p.peq=*e.peq;
+            if(e.compressor)p.compressor=*e.compressor;
         }
         if(!OfflineSpeakerDraftPolicy::valid(next))return false;
         d=std::move(next);return true;
