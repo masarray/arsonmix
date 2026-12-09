@@ -54,7 +54,7 @@ public:
                !std::isfinite(p.gainDb)||p.gainDb< -60.||p.gainDb>6.||
                !std::isfinite(p.delayMs)||p.delayMs<0.||p.delayMs>500.||
                !std::isfinite(p.ceilingDbfs)||p.ceilingDbfs< -60.||
-               p.ceilingDbfs>0.||p.peq.size()>8)return false;
+               p.ceilingDbfs>0.||p.peq.size()>8||!armix::builtin_fx::ChannelCompressor::validSettings(p.compressor.settings))return false;
             for(const auto& b:p.peq) {
                 if(!std::isfinite(b.frequencyHz)||b.frequencyHz<20.||
                    b.frequencyHz>=d.designRateHz*.45||

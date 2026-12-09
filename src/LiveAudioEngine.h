@@ -2212,6 +2212,15 @@ public:
     }
     const auto& dlmsRoutes() const noexcept {return dryRoutingLab_.dlmsRoutes();}
     auto dlmsReadback() const noexcept {return dryRoutingLab_.dlmsReadback();}
+    struct DlmsMainMeter {std::uint64_t epoch{},frame{};float left{},right{};bool valid{};};
+    DlmsMainMeter dlmsMainMeter() const noexcept {
+        const auto ep=dryRoutingLab_.epoch(),frame=directCallbackCount();
+        if(!directRouteAuthorized()||independent_.active()||isOutputMuted()||
+           !dryRoutingLab_.channelIdPhysicalPcmActive()||!dryRoutingLab_.renderedNativeRevision())return {};
+        const auto l=dryRoutingLab_.peakLeft(),r=dryRoutingLab_.peakRight();
+        if(ep!=dryRoutingLab_.epoch()||!std::isfinite(l)||!std::isfinite(r))return {};
+        return {ep,frame,l,r,true};
+    }
     bool setDlmsRoute(std::uint64_t expected,std::uint64_t ep,const std::string& id,int physical,const juce::String& name){
         // Unassign always succeeds locally, without a driver call.
         if(physical<0)return dryRoutingLab_.removeDlmsRoute(expected,id);

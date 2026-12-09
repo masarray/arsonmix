@@ -2,6 +2,7 @@
 #pragma once
 // LMS M2 native PCM kernel. Not a second callback, mixer, or device manager.
 // CONTROL: validate/compile/allocate. AUDIO: bounded process only.
+#include "../builtin_fx/ChannelCompressor.h"
 #include <algorithm>
 #include <atomic>
 #include <array>
@@ -38,6 +39,14 @@ struct DriverVoltageModel final {
     double rmsWindowMs=500.;       // thermal-oriented detector time constant
     double releaseMs=150.;         // attenuation release, immediate peak attack
 };
+struct OutputCompressor final {
+    bool enabled=false;
+    armix::builtin_fx::CompressorSettings settings{};
+    bool operator==(const OutputCompressor& o)const noexcept {
+        const auto& a=settings;const auto& b=o.settings;
+        return enabled==o.enabled&&a.thresholdDb==b.thresholdDb&&a.ratio==b.ratio&&a.attackMs==b.attackMs&&a.releaseMs==b.releaseMs&&a.kneeDb==b.kneeDb&&a.makeupDb==b.makeupDb&&a.mix==b.mix;
+    }
+};
 struct OutputPatch final {
     std::string outputId,portIdentity;
     int sourceSide=0,section=0;  // section [0,ways); side 0=L/mono, 1=R
@@ -48,6 +57,7 @@ struct OutputPatch final {
     // A host-owned, explicit operator acknowledgement, NOT proof of physical protection.
     bool confirmedSpeakerProfile=false;
     std::optional<DriverVoltageModel> voltageModel; // host CONTROL only
+    OutputCompressor compressor{};
 };
 struct SpeakerSystemRequest final {
     std::uint64_t deviceEpoch=0,graphRevision=0;
@@ -132,6 +142,7 @@ private:
         double delaySamples=0.;
         std::array<Biquad,2> safetyHp{};
         std::vector<Biquad> eq;
+        std::optional<armix::builtin_fx::ChannelCompressor> compressor;
         std::vector<float> ring;
         std::size_t write=0;
         [[nodiscard]] float delay(float sample) noexcept {
@@ -254,7 +265,7 @@ public:
                !std::isfinite(p.ceilingDbfs)||p.ceilingDbfs< -60.||p.ceilingDbfs>0.){
                 result.fault=SpeakerPlanFault::invalidOutputDsp;return result;
             }
-            if(p.peq.size()>8){
+            if(p.peq.size()>8||!armix::builtin_fx::ChannelCompressor::validSettings(p.compressor.settings)){
                 result.fault=SpeakerPlanFault::invalidOutputDsp;return result;
             }
             for(const auto& band:p.peq)
@@ -372,6 +383,12 @@ public:
                     }
                 }
                 d.delaySamples=p.delayMs*req.sampleRate/1000.;
+                if(p.compressor.enabled){
+                    d.compressor.emplace();
+                    if(!d.compressor->stageUnpublished(p.compressor.settings)||!d.compressor->prepare(req.sampleRate)){
+                        result.fault=SpeakerPlanFault::invalidOutputDsp;return result;
+                    }
+                }
                 d.eq.reserve(p.peq.size());
                 for(const auto& band:p.peq)
                     if(band.enabled)
@@ -431,7 +448,7 @@ public:
                 continue;
             }
             float worstAttenuation=1.f,outputPeak=0.f;
-            for(int i=0;i<frames;++i){
+            const auto shape=[&](int i) noexcept {
                 float x=band[i];
                 if(d.safetyHpf)for(auto& hp:d.safetyHp)x=hp.process(x);
                 for(auto& eq:d.eq)x=eq.process(x);
@@ -439,6 +456,13 @@ public:
                     if(--d.gainRemaining==0)d.gain=d.gainTarget;else d.gain+=d.gainStep;
                 }
                 x=d.delay(x)*d.gain*d.polarity;
+                return std::isfinite(x)?x:0.f;
+            };
+            // Destination plane is already owned by this render; reuse it
+            // for the existing block compressor, ahead of final protection.
+            if(d.compressor){for(int i=0;i<frames;++i)out[i]=shape(i);d.compressor->processMono(out,static_cast<std::size_t>(frames));}
+            for(int i=0;i<frames;++i){
+                float x=d.compressor?out[i]:shape(i);
                 if(!std::isfinite(x))x=0.f;
                 if(d.limit && d.voltageMode) {
                     // Zero-latency SAMPLE-PEAK control + windowed input RMS.

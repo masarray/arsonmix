@@ -45,6 +45,14 @@ int main(){
         for(float sample:buf[2])assert(std::abs(sample-expected)<.001f);
     }
     assert(!stage.readback(7).pending);
+    // Actual reused compressor operates on the DLMS destination before its limiter.
+    d.outputs[0].compressor.enabled=true;d.outputs[0].compressor.settings.thresholdDb=-50.f;d.outputs[0].compressor.settings.ratio=4.f;
+    assert(stage.updateDesign(d));stage.poll(7);
+    for(int i=0;i<160;++i)render();
+    assert(std::abs(buf[2].back())<expected*.95f);
+    d.outputs[0].compressor.enabled=false;assert(stage.updateDesign(d));stage.poll(7);
+    for(int i=0;i<80;++i)render();
+    assert(std::abs(buf[2].back()-expected)<.001f);
     d.outputs[0].section=3;assert(stage.updateDesign(d));
     buf[2].fill(0.f);render();assert(buf[2].back()==0.f);
     stage.poll(7);render();

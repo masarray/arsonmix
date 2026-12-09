@@ -85,7 +85,7 @@ private:
             const auto* p=output(a.design,x.outputId);const auto* q=output(b.design,y.outputId);
             if(!p||!q||p->section!=q->section||p->sourceSide!=q->sourceSide||p->delayMs!=q->delayMs||
                p->polarityInverted!=q->polarityInverted||p->limiterEnabled!=q->limiterEnabled||
-               p->ceilingDbfs!=q->ceilingDbfs||p->peq.size()!=q->peq.size())return false;
+               p->ceilingDbfs!=q->ceilingDbfs||p->compressor!=q->compressor||p->peq.size()!=q->peq.size())return false;
             for(std::size_t j=0;j<p->peq.size();++j){const auto& e=p->peq[j];const auto& f=q->peq[j];
                 if(e.frequencyHz!=f.frequencyHz||e.q!=f.q||e.gainDb!=f.gainDb||e.enabled!=f.enabled)return false;}
         }
@@ -113,7 +113,7 @@ private:
         for(std::size_t i=0;i<w.routes.size();++i){
             const auto& r=w.routes[i];auto patch=*output(w.design,r.outputId);
             patch.portIdentity=r.identity;patch.mute=r.mute;
-            if(!r.mute)p->historyFrames=std::max(p->historyFrames,static_cast<int>(std::ceil(patch.delayMs*w.rate/1000.)));
+            if(!r.mute)p->historyFrames=std::max(p->historyFrames,static_cast<int>(std::ceil((patch.delayMs+(patch.compressor.enabled?4.*double(patch.compressor.settings.attackMs):0.))*w.rate/1000.)));
             req.outputs.push_back(std::move(patch));req.verifiedPorts.push_back({r.identity,r.ordinal});
             p->buffers[static_cast<std::size_t>(r.ordinal)]=p->scratch.data()+i*static_cast<std::size_t>(w.capacity);
         }

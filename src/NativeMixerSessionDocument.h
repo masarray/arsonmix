@@ -826,6 +826,12 @@ class Codec final {
             set(out,"polarityInverted",p.polarityInverted);
             set(out,"limiterEnabled",p.limiterEnabled);
             set(out,"ceilingDbfs",p.ceilingDbfs);
+            if(p.compressor!=armix::lms::OutputCompressor{}){const auto& c=p.compressor.settings;auto comp=object();
+                set(comp,"enabled",p.compressor.enabled);set(comp,"thresholdDb",double(c.thresholdDb));set(comp,"ratio",double(c.ratio));
+                set(comp,"attackMs",double(c.attackMs));set(comp,"releaseMs",double(c.releaseMs));
+                set(comp,"kneeDb",double(c.kneeDb));set(comp,"makeupDb",double(c.makeupDb));set(comp,"mix",double(c.mix));
+                set(out,"compressor",comp);
+            }
             juce::Array<juce::var> bands;
             for(const auto& eq:p.peq) {
                 auto band=object();
@@ -865,7 +871,7 @@ class Codec final {
         for(const auto& item:*list) {
             if(!strictKeys(item,{"outputId","sourceSide","section",
                      "gainDb","delayMs","polarityInverted","limiterEnabled",
-                     "ceilingDbfs","peq"}))return false;
+                     "ceilingDbfs","peq","compressor"}))return false;
             armix::lms::OutputPatch p;
             juce::String outputId;
             if(!textField(get(item,"outputId"),outputId,256)||
@@ -878,6 +884,15 @@ class Codec final {
                !strictBool(get(item,"limiterEnabled"),p.limiterEnabled))
                 return false;
             p.outputId=outputId.toStdString();
+            if(item.getDynamicObject()->hasProperty("compressor")){
+                const auto comp=get(item,"compressor");
+                if(!strictKeys(comp,{"enabled","thresholdDb","ratio","attackMs","releaseMs","kneeDb","makeupDb","mix"}))return false;
+                auto& c=p.compressor.settings;
+                const auto read=[&](const char* name,float& target,double lo,double hi){double n=0.;if(!real(get(comp,name),n,lo,hi))return false;target=static_cast<float>(n);return true;};
+                if(!strictBool(get(comp,"enabled"),p.compressor.enabled)||!read("thresholdDb",c.thresholdDb,-60.,0.)||!read("ratio",c.ratio,1.,20.)||
+                   !read("attackMs",c.attackMs,.1,100.)||!read("releaseMs",c.releaseMs,10.,2000.)||
+                   !read("kneeDb",c.kneeDb,0.,24.)||!read("makeupDb",c.makeupDb,-12.,24.)||!read("mix",c.mix,0.,1.))return false;
+            }
             const auto eq=get(item,"peq");
             const auto* bands=eq.getArray();
             if(!bands||bands->size()>8)return false;
