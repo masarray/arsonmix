@@ -8870,9 +8870,9 @@ private:
     }
     // Ephemeral editor session. Not saved to .smix, presets or automation.
     juce::String deEzzerEditorToken_;
-    armix::mixer::FxCueKey deEzzerEditorKey_{};
-    static const char* deEzzerCueName(armix::mixer::FxCueMode mode) noexcept {
-        using M=armix::mixer::FxCueMode;
+    armix::builtin_fx::de_ezzer::Identity deEzzerEditorKey_{};
+    static const char* deEzzerCueName(armix::builtin_fx::de_ezzer::CueMode mode) noexcept {
+        using M=armix::builtin_fx::de_ezzer::CueMode;
         switch(mode){case M::Ess:return "Ess";case M::Sidechain:return "Sidechain";case M::Delta:return "Delta";case M::Mix:break;}
         return "Mix";
     }
@@ -8881,24 +8881,15 @@ private:
         const auto t=value.toString();
         return t.startsWith("dez-")&&t.length()==40&&t.substring(4).containsOnly("0123456789abcdefABCDEF-");
     }
-    armix::mixer::FxCueKey deEzzerCueKey(const armix::builtin_fx::NativeFxControlRequest& r,
-                                         armix::builtin_fx::DeEzzerProcessor* proc) const noexcept {
-        if(!proc||!r.valid||r.unbound)return {};
-        const auto id=proc->identity();
-        return {r.epoch,r.revision,engine_.deEzzerCueRoute(r.epoch,r.revision,armix::mixer::ChannelId{r.channel}),id.instance,id.epoch};
-    }
-    juce::var deEzzerCueReadback(armix::mixer::FxCueKey key,bool enabled) {
-        const auto st=engine_.deEzzerCueControl().state(key);
+    juce::var deEzzerCueReadback(armix::builtin_fx::DeEzzerProcessor* proc,bool enabled) {
+        using M=armix::builtin_fx::de_ezzer::CueMode;
         auto o=std::make_unique<juce::DynamicObject>();
-        o->setProperty("available",key.valid()&&enabled);
-        o->setProperty("requested",deEzzerCueName(st.requested));
-        o->setProperty("applied",deEzzerCueName(st.applied));
+        o->setProperty("available",proc&&enabled);
+        o->setProperty("requested",deEzzerCueName(proc?proc->requestedInline():M::Mix));
+        o->setProperty("applied",deEzzerCueName(proc?proc->appliedInline():M::Mix));
         return juce::var(o.release());
     }
     void servicePendingNativeDeEzzer() {
-        auto& cue=engine_.deEzzerCueControl();
-        if(!engine_.privateDeEzzerCueAllowed())cue.cancel(false);
-        else cue.expire(juce::Time::getMillisecondCounter());
         auto& p=pendingNativeDeEzzer_;
         if(!p.owner)return;
         auto* proc=dynamic_cast<armix::builtin_fx::DeEzzerProcessor*>(p.owner->processor.get());
@@ -12488,11 +12479,10 @@ private:
         if(action=="soundPadSwitch"){
             // Same session safety boundary as the ordinary native PFL key.
             // No independent mute/solo/PFL DSP or monitor path is created.
-            if(!deviceApply_.busy()&&!nativeShowBusy_&&!studioBackupBusy_&&!mixerSessionWorker_.busy()&&
-               !retainedOfflineFxActive_&&!pendingRetainedFxCapture_&&!vendorSafeRecoveryActive()){
-                if(args.getProperty("kind","").toString()=="pfl")cancelPhysicalLoopback();
-                (void)soundPad_.command(action,args,allow);
-            }
+            if(args.getProperty("kind","").toString()=="pfl")cancelPhysicalLoopback();
+            // The same exact ChannelId/epoch/revision validation as the mixer
+            // owns these scalar edits. A save worker is not a PCM gate.
+            (void)soundPad_.command(action,args,allow);
             publishSoundPad(true);return;
         }
         if(action=="soundPadTrigger"){
@@ -12814,8 +12804,6 @@ private:
             const auto request=args.getProperty("requestId",{}).toString();
             bool ok=false;
             if(request.isNotEmpty()&&request.length()<=64&&enabled.isBool()&&
-               !deviceApply_.busy()&&!nativeShowBusy_&&!studioBackupBusy_&&!mixerSessionWorker_.busy()&&
-               !retainedOfflineFxActive_&&!pendingRetainedFxCapture_&&!vendorSafeRecoveryActive()&&
                args.getProperty("workspaceGeneration",{}).toString()==juce::String(std::to_string(workspaceGeneration_))&&
                armix::console::approvedNativeId(args.getProperty("deviceEpoch",{}),ep)&&
                armix::console::approvedNativeId(args.getProperty("graphRevision",{}),rev)&&
@@ -12825,7 +12813,7 @@ private:
             }
             auto ack=std::make_unique<juce::DynamicObject>();
             ack->setProperty("requestId",request);ack->setProperty("ok",ok);
-            ack->setProperty("error",ok?"":"PFL needs a verified independent MONITOR pair and prepared channel");
+            ack->setProperty("error",ok?"":"PFL channel or mixer session changed");
             if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixNativePflAck",juce::var(ack.release()));
             // ACK acknowledges the transient selection only. The next real
             // callback/snapshot, not this command, proves the blue key state.
@@ -14003,43 +13991,41 @@ private:
             const auto rawEditor=args.getProperty("editorToken",{});
             const bool tokenOk=validDeEzzerEditorToken(rawEditor);
             const auto editorToken=tokenOk?rawEditor.toString():juce::String{};
-            const auto key=deEzzerCueKey(request,proc);
-            auto& cue=engine_.deEzzerCueControl();
+            const auto key=proc?proc->identity():de_ezzer::Identity{};
             if(action=="nativeDeEzzerSnapshot") {
                 if(proc)proc->requestAnalysis(); // exact current lease; expires without polling
                 const auto state=proc?proc->readback():armix::builtin_fx::de_ezzer::Snapshot{};
                 if(proc&&tokenOk){
                     if(editorToken!=deEzzerEditorToken_||key!=deEzzerEditorKey_){
-                        cue.cancel(false);deEzzerEditorToken_=editorToken;deEzzerEditorKey_=key;
-                    }else if(key.valid()&&state.settings.enabled&&!owner->bypassRequested.load(std::memory_order_acquire))
-                        (void)cue.renew(key,juce::Time::getMillisecondCounter());
-                    else cue.cancel(false);
+                        proc->setInline(de_ezzer::CueMode::Mix);deEzzerEditorToken_=editorToken;deEzzerEditorKey_=key;
+                    }else if(state.settings.enabled&&!owner->bypassRequested.load(std::memory_order_acquire))
+                        proc->renewInline();
+                    else proc->setInline(de_ezzer::CueMode::Mix);
                 }
                 auto payload=proc?armix::builtin_fx::de_ezzer::bridge::encode(state):juce::var{};
-                if(auto* o=payload.getDynamicObject())o->setProperty("cue",deEzzerCueReadback(key,state.settings.enabled&&
+                if(auto* o=payload.getDynamicObject())o->setProperty("cue",deEzzerCueReadback(proc,state.settings.enabled&&
                     !owner->bypassRequested.load(std::memory_order_acquire)));
                 emitDeEzzerReply("arMixBuiltinDeEzzerSnapshot",request,proc!=nullptr,
                     proc?"snapshot":nullptr,payload);
                 return;
             }
             if(action=="nativeDeEzzerCue"){
-                using M=armix::mixer::FxCueMode;
+                using M=de_ezzer::CueMode;
                 const auto raw=args.getProperty("mode",{});
-                const bool sameEditor=proc&&tokenOk&&editorToken==deEzzerEditorToken_&&
-                    key.instance==deEzzerEditorKey_.instance&&key.instanceEpoch==deEzzerEditorKey_.instanceEpoch&&
-                    key.epoch==deEzzerEditorKey_.epoch&&key.revision==deEzzerEditorKey_.revision;
+                const bool sameEditor=proc&&tokenOk&&editorToken==deEzzerEditorToken_&&key==deEzzerEditorKey_;
                 const bool enabled=proc&&proc->readback().settings.enabled&&!owner->bypassRequested.load(std::memory_order_acquire);
                 bool ok=false;M mode=M::Mix;
                 if(sameEditor&&raw.isString()){
-                    if(raw==juce::var("Mix")){cue.cancel(key.valid()&&key==deEzzerEditorKey_);ok=true;}
-                    else if(key.valid()&&key==deEzzerEditorKey_&&enabled&&!nativeShowBusy_&&!studioBackupBusy_){
+                    if(raw==juce::var("Mix"))ok=true;
+                    else if(enabled){
                         if(raw==juce::var("Ess"))mode=M::Ess;
                         else if(raw==juce::var("Sidechain"))mode=M::Sidechain;
                         else if(raw==juce::var("Delta"))mode=M::Delta;
-                        if(mode!=M::Mix)ok=cue.start(key,mode,proc->getSampleRate(),juce::Time::getMillisecondCounter());
+                        ok=mode!=M::Mix;
                     }
+                    if(ok)proc->setInline(mode);
                 }
-                emitDeEzzerReply("arMixBuiltinDeEzzerCue",request,ok,"cue",deEzzerCueReadback(key,enabled));
+                emitDeEzzerReply("arMixBuiltinDeEzzerCue",request,ok,"cue",deEzzerCueReadback(proc,enabled));
                 return;
             }
             armix::builtin_fx::de_ezzer::Command command{};

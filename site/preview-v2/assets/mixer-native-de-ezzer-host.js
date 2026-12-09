@@ -33,7 +33,7 @@ function createTransport({backend,context,initialContext,token,now=()=>performan
   try{emit("nativeDeEzzerSet",write,{command,...(offline?{stateHash}:{})});return true;}catch{write=null;fault();return false;}
  }
  function setCue(mode){
-  if(offline||closed||!current()||!["Mix","Ess","Sidechain","Delta"].includes(mode)||(cueRequest&&mode!=="Mix"))return false;
+  if(offline||closed||!current()||!["Mix","Ess","Sidechain","Delta"].includes(mode))return false;
   cueRequest={id:token+"-c"+(++serial),at:now()};
   try{emit("nativeDeEzzerCue",cueRequest.id,{mode});return true;}catch{cueRequest=null;fault();return false;}
  }

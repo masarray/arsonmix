@@ -61,12 +61,14 @@ class MixerPhysicalKeysTests(unittest.TestCase):
         self.assertIn('if(action==="tapMode"){', BRIDGE)
         self.assertIn('routing unchanged', BRIDGE)
 
-    def test_native_cue_fails_closed(self):
-        self.assertIn("PFL requires a separate MONITOR L/R pair", BRIDGE)
-        self.assertIn('PFL unavailable · independent native MONITOR L/R not admitted', HTML)
+    def test_native_cue_separates_selection_from_audibility(self):
+        self.assertIn("view.selectable&&view.eligible.includes(id)", BRIDGE)
+        self.assertIn("PFL selected · waiting for MON output", HTML)
+        self.assertIn("view.available&&view.applied===id", BRIDGE)
         self.assertIn("(isNative&&!t.nativePflAvailable?'disabled':'')", HTML)
         self.assertIn("Boolean(isNative?t.nativePflApplied:t.cue)", HTML)
-        self.assertIn("view.settled", BRIDGE)
+        self.assertIn("view.requested", BRIDGE)
+        self.assertNotIn("&&!pendingNativePfl;", BRIDGE)
         self.assertIn("arMixNativePflAck", BRIDGE)
 
 

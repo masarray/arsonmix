@@ -11,7 +11,7 @@
  const validColor=v=>typeof v==="string"&&(v===""||/^#[0-9a-f]{6}$/i.test(v));
  const colorFor=(p,i)=>validColor(p?.color)&&p.color?p.color:palette[i];
  const rgb=color=>[1,3,5].map(i=>parseInt(color.slice(i,i+2),16)).join(" ");
- const empty=()=>({revision:"0",epoch:"0",applied:"0",routed:false,detached:false,error:"",fader:{channel:"0",deviceEpoch:"0",graphRevision:"0",db:0,meterValid:false,peakL:0,peakR:0,mute:false,solo:false,pflAvailable:false,pflApplied:false,pflSettled:false},pads:Array.from({length:palette.length},(_,i)=>({id:i,label:"Pad "+(i+1),icon:"wave",color:"",gain:.25,loop:false,loaded:false,ready:false,loading:false,active:false,generation:"0",lastTrigger:"0"}))});
+ const empty=()=>({revision:"0",epoch:"0",applied:"0",routed:false,detached:false,error:"",fader:{channel:"0",deviceEpoch:"0",graphRevision:"0",db:0,meterValid:false,peakL:0,peakR:0,mute:false,solo:false,pflAvailable:false,pflApplied:false,pflSettled:false,pflRequested:false},pads:Array.from({length:palette.length},(_,i)=>({id:i,label:"Pad "+(i+1),icon:"wave",color:"",gain:.25,loop:false,loaded:false,ready:false,loading:false,active:false,generation:"0",lastTrigger:"0"}))});
  function accept(old,raw){
    if(!raw||!id(raw.epoch)||!id(raw.revision)||!id(raw.applied)||!Array.isArray(raw.pads)||raw.pads.length!==palette.length||BigInt(raw.epoch)<BigInt(old.epoch)||BigInt(raw.revision)<BigInt(old.revision))return old;
    if(!raw.pads.every((p,i)=>p&&p.id===i&&typeof p.label==="string"&&p.label.length<=64&&icons.includes(p.icon)&&(p.color===undefined||validColor(p.color))&&(p.loop===undefined||typeof p.loop==="boolean")&&id(p.generation)&&id(p.lastTrigger)&&Number.isFinite(p.gain)&&p.gain>=0&&p.gain<=1))return old;
@@ -19,8 +19,10 @@
    fader.meterValid=fader.channel!=="0"&&fader.meterValid===true&&
       Number.isFinite(fader.peakL)&&fader.peakL>=0&&Number.isFinite(fader.peakR)&&fader.peakR>=0;
    if(!fader.meterValid)fader.peakL=fader.peakR=0;
-   for(const key of ['mute','solo','pflAvailable','pflApplied','pflSettled'])fader[key]=fader.channel!=="0"&&fader[key]===true;
-   if(!fader.pflAvailable)fader.pflApplied=fader.pflSettled=false;
+   const explicitPfl=typeof fader.pflRequested==="boolean";
+ for(const key of ['mute','solo','pflAvailable','pflApplied','pflSettled','pflRequested'])fader[key]=fader.channel!=="0"&&fader[key]===true;
+ if(!explicitPfl)fader.pflRequested=fader.pflApplied;
+   if(!fader.pflAvailable)fader.pflApplied=fader.pflSettled=fader.pflRequested=false;
    // Meter-only snapshots must not allocate twenty new pad objects or
    // invalidate their visual projections. All native pad fields are compared.
    const pads=raw.pads.map((p,i)=>{
@@ -38,8 +40,8 @@
  function convert(v,from,to){v=Math.max(taper[0][from],Math.min(taper.at(-1)[from],Number(v)));for(let i=1;i<taper.length;i++){const a=taper[i-1],b=taper[i];if(v<=b[from])return a[to]+(v-a[from])*(b[to]-a[to])/(b[from]-a[from]);}return taper.at(-1)[to];}
  const toTravel=db=>convert(db,0,1),fromTravel=pct=>convert(pct,1,0);
  function faderIntent(model,db){const f=model.fader;return f.channel!=="0"&&Number.isFinite(db)&&db>=-60&&db<=10?{action:"soundPadFader",channel:f.channel,deviceEpoch:f.deviceEpoch,graphRevision:f.graphRevision,db}:null;}
- function switchIntent(model,kind){const f=model.fader;if(f.channel==="0"||!["mute","solo","pfl"].includes(kind)||kind==="pfl"&&(!f.pflAvailable||!f.pflSettled))return null;
-   return {action:"soundPadSwitch",channel:f.channel,deviceEpoch:f.deviceEpoch,graphRevision:f.graphRevision,kind,enabled:!(kind==="pfl"?f.pflApplied:f[kind])};
+ function switchIntent(model,kind){const f=model.fader;if(f.channel==="0"||!["mute","solo","pfl"].includes(kind)||kind==="pfl"&&!f.pflAvailable)return null;
+   return {action:"soundPadSwitch",channel:f.channel,deviceEpoch:f.deviceEpoch,graphRevision:f.graphRevision,kind,enabled:!(kind==="pfl"?f.pflRequested:f[kind])};
  }
  return Object.freeze({empty,accept,trigger,icons,palette,swatches,validColor,colorFor,rgb,taper,toTravel,fromTravel,pageSize,faderIntent,switchIntent});
 });

@@ -313,26 +313,33 @@
   }
   // Transient PFL is a callback receipt, not a persisted WIRE or GUI solo.
   function nativePflView(snapshot) {
-    const off={available:false,eligible:[],requested:"",applied:"",settled:false};
+    const off={selectable:false,available:false,eligible:[],requested:"",applied:"",settled:false};
     const raw=snapshot?.raw,p=raw?.nativePfl,d=snapshot?.device,g=snapshot?.graph;
-    if(!snapshot?.admitted||snapshot.retained||p?.available!==true||
-       raw?.physicalBusOutputObserved!==true||d?.outputArmed!==true||
-       p.deviceEpoch!==d.epoch||p.graphRevision!==g?.revision||
+    const nativeIntent=p?.selectable===true;
+    if(!snapshot?.admitted||snapshot.retained||(!nativeIntent&&p?.available!==true)||
+       typeof p.available!=="boolean"||p.deviceEpoch!==d?.epoch||p.graphRevision!==g?.revision||
        [d.epoch,g?.revision,raw.workspaceGeneration].some(v=>decimal(v)===null)||
-       typeof p.settled!=="boolean"||!Array.isArray(p.eligible)||!unique(p.eligible)||
-       !Array.isArray(raw.physicalMainOutputs)||!Array.isArray(raw.physicalMonitorOutputs)||
-       !Array.isArray(d.enabledOutputs))return off;
-    const main=raw.physicalMainOutputs,mon=raw.physicalMonitorOutputs;
-    if(mon.length!==2||!unique(mon)||!mon.every(n=>Number.isInteger(n)&&d.enabledOutputs.includes(n))||
-       (raw.secondaryMainOnly===true?main.length!==0:
-         main.length!==2||!unique([...main,...mon])||!main.every(n=>Number.isInteger(n)&&d.enabledOutputs.includes(n))))
-      return off;
+       typeof p.settled!=="boolean"||!Array.isArray(p.eligible)||!unique(p.eligible))return off;
     const eligible=new Set(g.channels.filter(c=>["INPUT","GROUP","FX_RETURN"].includes(c.role)).map(c=>c.id));
     if(!p.eligible.every(id=>decimal(id)!==null&&eligible.has(id))||
        ![p.requested,p.applied].every(id=>id===""||p.eligible.includes(id))||
        (p.applied!==""&&p.applied!==p.requested)||(!p.settled&&p.applied!==""))return off;
-    return {available:true,eligible:p.eligible,requested:p.requested,applied:p.applied,
-      settled:p.settled,epoch:d.epoch,revision:g.revision,workspace:raw.workspaceGeneration};
+    // The current engine owns sink admission and callback receipts. Selection
+    // is independent of physical output state. Older native snapshots retain
+    // their original strict four-pin/split-mode validation.
+    let audible=p.available===true;
+    if(!nativeIntent){
+      const main=raw.physicalMainOutputs,mon=raw.physicalMonitorOutputs;
+      audible=audible&&raw.physicalBusOutputObserved===true&&d.outputArmed===true&&
+        Array.isArray(main)&&Array.isArray(mon)&&Array.isArray(d.enabledOutputs)&&
+        mon.length===2&&unique(mon)&&mon.every(n=>Number.isInteger(n)&&d.enabledOutputs.includes(n))&&
+        (raw.secondaryMainOnly===true?main.length===0:
+         main.length===2&&unique([...main,...mon])&&main.every(n=>Number.isInteger(n)&&d.enabledOutputs.includes(n)));
+      if(!audible)return off;
+    }
+    return {selectable:true,available:audible,eligible:p.eligible,requested:p.requested,
+      applied:audible?p.applied:"",settled:audible?p.settled:p.requested==="",
+      epoch:d.epoch,revision:g.revision,workspace:raw.workspaceGeneration};
   }
   // One secondary destination projection for the quick output controller and
   // unified workspace. No ACK, friendly name or browser draft proves PCM.

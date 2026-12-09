@@ -34,6 +34,7 @@ public:
         analysisRequested_.store(false,std::memory_order_relaxed);analysisRemaining_=0;analysisLease_=static_cast<int>(rate*.5);
         core_=candidate;id_=id;channels_=channels;lastSeen_=applied_=frames_=0;drops_=0;
         audition_=Audition::Normal;deltaMix_=detectMix_=0;lease_=0;
+        inlineWord_.store(0);inlineApplied_.store(CueMode::Mix);inlineSeen_=0;inlineLease_=0;inlineActive_=false;
         leaseFrames_=static_cast<int>(rate*3);fadeFrames_=std::max(1,static_cast<int>(rate*.005));
         step_=1./fadeFrames_;telemetryPeriod_=static_cast<int>(rate/30);untilTelemetry_=0;
         return true;
@@ -56,11 +57,45 @@ public:
             const auto code=apply(cmd);(void)acks_.push({cmd.id,cmd.sequence,code,snapshot()});
         }
     }
+    // Transient insert-local output selection. CONTROL publishes a latest intent;
+    // AUDIO owns fade and sample lease. No monitor device or graph gate.
+    void setInline(CueMode mode) noexcept {
+        auto old=inlineWord_.load();
+        while(!inlineWord_.compare_exchange_weak(old,((old+8u)&~std::uint64_t{7})|static_cast<unsigned>(mode))){}
+    }
+    void renewInline() noexcept {
+        auto old=inlineWord_.load();
+        if(old&7u)(void)inlineWord_.compare_exchange_strong(old,old+8u);
+    }
+    CueMode requestedInline() const noexcept {return static_cast<CueMode>(inlineWord_.load()&7u);}
+    CueMode appliedInline() const noexcept {return inlineApplied_.load();}
+    void cancelInlineAudio() noexcept {
+        inlineWord_.fetch_and(~std::uint64_t{7});inlineLease_=0;inlineActive_=false;
+        inlineApplied_.store(CueMode::Mix);observer_.endInline();
+    }
     // CONTROL renews while an exact-lease editor polls; no persistent toggle.
     void requestAnalysis() noexcept {analysisRequested_.store(true,std::memory_order_release);}
     bool processAudio(float* l,float* r,int n) noexcept {
         if(!channels_||!l||n<=0||n>maxFrames||(channels_==2&&(!r||l==r)))return false;
         renewAnalysis();
+        auto word=inlineWord_.load();
+        if(word!=inlineSeen_){inlineSeen_=word;inlineLease_=(word&7u)?leaseFrames_:0;}
+        if(!core_.settings().enabled){cancelInlineAudio();word=inlineWord_.load();}
+        if((word&7u)&&inlineLease_<=0){
+            (void)inlineWord_.compare_exchange_strong(word,word&~std::uint64_t{7});
+            word=inlineWord_.load();
+            if(word!=inlineSeen_){inlineSeen_=word;inlineLease_=(word&7u)?leaseFrames_:0;}
+        }
+        const auto localMode=static_cast<CueMode>(word&7u);
+        if(localMode!=CueMode::Mix||inlineActive_){
+            if(!inlineActive_&&analysisRemaining_<=0){observer_.reset();core_.resetEssTap();}
+            inlineActive_=true;
+            if(!observer_.render(core_,l,channels_==2?r:nullptr,n,localMode,nullptr,nullptr,true))return false;
+            inlineLease_=std::max(0,inlineLease_-n);analysisRemaining_=analysisLease_;
+            inlineApplied_.store(localMode);
+            if(localMode==CueMode::Mix&&observer_.inlineSettledMix()){inlineActive_=false;observer_.endInline();}
+            finishBlock(n);return true;
+        }
         if(audition_==Audition::Normal&&deltaMix_==0&&detectMix_==0){
             if(analysisRemaining_>0){if(!observer_.render(core_,l,channels_==2?r:nullptr,n))return false;}
             else core_.process(l,r,n);
@@ -131,6 +166,10 @@ private:
         }
     }
     Core core_;Monitor observer_;Identity id_{};int channels_=0;
+    static_assert(std::atomic<std::uint64_t>::is_always_lock_free&&std::atomic<CueMode>::is_always_lock_free);
+    std::atomic<std::uint64_t> inlineWord_{0};
+    std::atomic<CueMode> inlineApplied_{CueMode::Mix};
+    std::uint64_t inlineSeen_=0;int inlineLease_=0;bool inlineActive_=false;
     std::atomic<bool> analysisRequested_{false};int analysisRemaining_=0,analysisLease_=0;
     static_assert(std::atomic<bool>::is_always_lock_free);
     std::uint64_t lastSeen_=0,applied_=0,frames_=0;std::uint32_t drops_=0;

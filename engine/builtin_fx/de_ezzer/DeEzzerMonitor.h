@@ -31,6 +31,8 @@ public:
         input_.fill(0);wet_.fill(0);ess_=side_=delta_=0;frames_=0;
         cueWeights_.fill(0);cueSteps_.fill(0);cueRemaining_=0;cueActive_=false;
     }
+    bool inlineSettledMix() const noexcept {return cueMode_==CueMode::Mix&&cueRemaining_==0;}
+    void endInline() noexcept {cueActive_=false;cueRemaining_=0;cueMode_=CueMode::Mix;}
     Observation read() const noexcept {
         Observation out;
         if(!channels_||frames_<minimumFrames_)return out;
@@ -39,7 +41,7 @@ public:
         return out;
     }
     bool render(Core& core,float* l,float* r,int n,CueMode mode=CueMode::Mix,
-                float* cueL=nullptr,float* cueR=nullptr) noexcept {
+                float* cueL=nullptr,float* cueR=nullptr,bool inlineOutput=false) noexcept {
         if(!channels_||!l||n<1||n>4096||
            (channels_==2&&(!r||overlap(l,r,n)))||
            (channels_==1&&(r||cueR))||
@@ -48,9 +50,9 @@ public:
             if(!cueL||overlap(l,cueL,n)||(channels_==2&&
                (!cueR||overlap(r,cueL,n)||overlap(l,cueR,n)||overlap(r,cueR,n)||overlap(cueL,cueR,n))))return false;
         }
-        if(cueL){
+        if(cueL||inlineOutput){
             if(!cueActive_||mode!=cueMode_){
-                if(!cueActive_)cueWeights_.fill(0);
+                if(!cueActive_){cueWeights_.fill(0);if(inlineOutput)cueWeights_[0]=1.;}
                 cueActive_=true;cueMode_=mode;cueRemaining_=cueFadeFrames_;
                 const auto selected=static_cast<std::size_t>(mode);
                 for(std::size_t k=0;k<cueWeights_.size();++k)cueSteps_[k]=((k==selected?1.:0.)-cueWeights_[k])/cueFadeFrames_;
@@ -64,7 +66,7 @@ public:
             for(int j=0;j<count;++j){dryL[j]=clean(l[pos+j]);if(channels_==2)dryR[j]=clean(r[pos+j]);}
             core.processWithTaps(l+pos,channels_==2?r+pos:nullptr,count,sideL.data(),sideR.data(),essL.data(),essR.data());
             for(int j=0;j<count;++j){
-                if(cueL&&cueRemaining_>0){
+                if((cueL||inlineOutput)&&cueRemaining_>0){
                     for(std::size_t k=0;k<cueWeights_.size();++k)cueWeights_[k]+=cueSteps_[k];
                     if(--cueRemaining_==0){cueWeights_.fill(0);cueWeights_[static_cast<std::size_t>(cueMode_)]=1.;}
                 }
@@ -80,11 +82,12 @@ public:
                     }
                     const double delta=dry[c]-wet[c];
                     sidePower+=side[c]*side[c];essPower+=ess[c]*ess[c];deltaPower+=delta*delta;
-                    if(cueL){
+                    if(cueL||inlineOutput){
                         const double y=cueWeights_[0]*wet[c]+cueWeights_[1]*ess[c]+cueWeights_[2]*side[c]+cueWeights_[3]*delta;
                         // Separate operator signal has fixed -12 dB headroom and
                         // bounded peak, never automatic gain or audience mixing.
-                        (c==0?cueL:cueR)[pos+j]=static_cast<float>(std::clamp(y*.251188643150958,-.5,.5));
+                        if(inlineOutput)(c==0?l:r)[pos+j]=std::isfinite(y)?static_cast<float>(y):0.f;
+                        else (c==0?cueL:cueR)[pos+j]=static_cast<float>(std::clamp(y*.251188643150958,-.5,.5));
                     }
                 }
                 for(std::size_t k=0;k<centers.size();++k){

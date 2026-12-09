@@ -74,7 +74,7 @@ def exercise(browser,out,evidence,width,height):
     solo=page.locator('.sp-bank [data-hw-kind="solo"]')
     pfl=page.locator('.sp-bank [data-hw-kind="pfl"]')
     assert pfl.is_disabled()
-    assert "unavailable" in pfl.get_attribute("aria-description")
+    assert "waiting for mixer session" in pfl.get_attribute("aria-description")
     assert page.locator(".sp-bank [title], .sp-menu [title]").count()==0
     for key,kind in [(mute,"mute"),(solo,"solo")]:
         key.click()
@@ -90,14 +90,17 @@ def exercise(browser,out,evidence,width,height):
         page.evaluate("s=>window.__nativeListeners.get('arMixSoundPadState')(s)",state)
     state["fader"].update(pflAvailable=True,pflSettled=True,pflApplied=False)
     page.evaluate("s=>window.__nativeListeners.get('arMixSoundPadState')(s)",state)
-    assert "private pre-fader" in pfl.get_attribute("aria-description")
+    assert "pre-fader MON" in pfl.get_attribute("aria-description")
     pfl.click()
     assert page.evaluate("()=>window.__padActions.at(-1)")==dict(action="soundPadSwitch",channel="22",deviceEpoch="9",graphRevision="31",kind="pfl",enabled=True)
     assert pfl.get_attribute("aria-pressed")=="false"
-    state["fader"].update(pflSettled=False)
+    state["fader"].update(pflSettled=False,pflRequested=True)
     page.evaluate("s=>window.__nativeListeners.get('arMixSoundPadState')(s)",state)
-    assert pfl.is_disabled()
-    state["fader"].update(pflSettled=True,pflApplied=True)
+    assert pfl.is_enabled() and pfl.get_attribute("aria-pressed")=="false"
+    assert "waiting for MON output" in pfl.get_attribute("aria-description")
+    pfl.click()
+    assert page.evaluate("()=>window.__padActions.at(-1)")["enabled"] is False
+    state["fader"].update(pflSettled=True,pflApplied=True,pflRequested=True)
     page.evaluate("s=>window.__nativeListeners.get('arMixSoundPadState')(s)",state)
     assert pfl.get_attribute("aria-pressed")=="true"
     pfl.click()
