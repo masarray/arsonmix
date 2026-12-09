@@ -1219,7 +1219,7 @@ public:
                          armix::windowchrome::maximumMixerWidth, armix::windowchrome::maximumMixerHeight);
         setWantsKeyboardFocus(true);
 #if defined(_WIN32) && defined(ARMIX_BROWSER_WORKSPACE)
-        if(armix::browser::WebViewBrowserHost::runtimeAvailable()){
+        if(armix::browser::WebViewBrowserHost::featureAvailable()){
             browserHost_=std::make_unique<armix::browser::WebViewBrowserHost>(browser_,engine_.browserInput(),settingsDirectory());
             browserHost_->onStateChanged=[this]{publishBrowserWorkspace();};
         browserHost_->onAudioRequested=[this]{browserMediaPending_=true;browserMediaAttempts_=0;browserMediaNextTick_=0;};
@@ -1437,7 +1437,7 @@ public:
         if(!browser_.loaded||!browser_.isShowing())return;
         auto reply=std::make_unique<juce::DynamicObject>();
 #if defined(_WIN32) && defined(ARMIX_BROWSER_WORKSPACE)
-        reply->setProperty("available",browserHost_&&armix::browser::WebViewBrowserHost::runtimeAvailable());
+        reply->setProperty("available",browserHost_&&armix::browser::WebViewBrowserHost::featureAvailable());
         reply->setProperty("visible",browserHost_&&browserHost_->visible());
         reply->setProperty("canClose",browserHost_&&browserHost_->canClose());
 #else
