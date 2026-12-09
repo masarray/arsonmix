@@ -32,23 +32,46 @@ class TrustTests(unittest.TestCase):
                 self.write(trust.M9_SOURCE, trust.m9_source_inventory(SHA, tag))
             h = hashlib.sha256(gui).hexdigest()
             build = {"sourceCommit": SHA, "exeSha256": h, "executable": "ArSonMix.exe"}
-            if tag == trust.WEBVIEW_BETA:
+            if tag in (trust.WEBVIEW_BETA, trust.BROWSER_BETA):
                 evidence = {"mixerPresentation": "WEBVIEW_DESKTOP_PROFILE",
-                            "exeSha256": h, "launchVerified": True, "nativeFx": list(trust.WEBVIEW_FX)}
+                            "exeSha256": h, "launchVerified": True, "nativeFx": list(
+                                trust.BROWSER_WEBVIEW_FX if tag == trust.BROWSER_BETA else trust.WEBVIEW_FX)}
                 build.update(mixerPresentation="WEBVIEW_DESKTOP_PRIMARY",
                              webViewStartupSmoke="EXACT_PACKAGED_EXE_GUI_READY_NO_AUDIO",
                              fatStatus="SOFTWARE_VERIFIED_PREVIEW_CANDIDATE",
                              ownerAcceptedRuntimeBaseline=trust.WEBVIEW_PHYSICAL_BASELINE,
                              nativeFxInventory=evidence)
+            component = None
+            loader_meta = {}
+            if tag == trust.BROWSER_BETA:
+                payload = b"fixture CEF"
+                info = json.dumps({"sourceCommit": SHA, "sdkSha256": trust.BROWSER_SDK,
+                                   "files": {"libcef.dll": hashlib.sha256(payload).hexdigest()}})
+                manifest_hash = hashlib.sha256(info.encode()).hexdigest()
+                with zipfile.ZipFile(self.root / binaries[3], "w") as z:
+                    z.writestr("BrowserRuntime/libcef.dll", payload)
+                    z.writestr("BrowserRuntime/CEF_RUNTIME_PROVENANCE.json", info)
+                build.update(browserRuntimeDelivery="EXTERNAL_COMPONENT_REQUIRED",
+                             browserRuntime={"sourceCommit": SHA, "sdkSha256": trust.BROWSER_SDK,
+                                             "manifestSha256": manifest_hash})
+                component = {"schema": "arsonmix.windows-browser-split.v1", "sourceCommit": SHA,
+                             "name": binaries[3], "bytes": (self.root / binaries[3]).stat().st_size,
+                             "sha256": trust.file_hash(self.root / binaries[3]), "sdkSha256": trust.BROWSER_SDK,
+                             "runtimeManifestSha256": manifest_hash}
+                loader_meta = {"browserRuntimeInstall": "EXTERNAL_COMPONENT_REQUIRED",
+                               "browserRuntimeManifestSha256": manifest_hash}
             with zipfile.ZipFile(self.root / binaries[2], "w") as z:
                 z.writestr("ArSonMix.exe", gui)
-                if tag == trust.WEBVIEW_BETA:
+                if component:
+                    z.writestr("BROWSER_COMPONENT.json", json.dumps(component))
+                    z.writestr("BUILD_PROVENANCE.json", json.dumps(build))
+                if tag in (trust.WEBVIEW_BETA, trust.BROWSER_BETA):
                     z.writestr(trust.WEBVIEW_INVENTORY, json.dumps(evidence))
                 if tag in trust.WINDOWS_BETAS:
                     z.write(self.root / trust.M9_SOURCE, trust.M9_SOURCE)
             self.write(meta[0], build)
             self.write(meta[1], {"sourceCommit": SHA, "guiSha256": h, "appVersion": tag[1:],
-                                 "installerSha256": trust.file_hash(self.root / binaries[0])})
+                                 "installerSha256": trust.file_hash(self.root / binaries[0]), **loader_meta})
             self.write(meta[2], {"test": True})
         else:
             (self.root / binaries[0]).write_bytes(b"synthetic package")
@@ -64,6 +87,16 @@ class TrustTests(unittest.TestCase):
         self.assertEqual(m["portableFileInventory"][0]["path"], "ArSonMix.exe")
         self.write("RELEASE_TRUST-windows.json", m)
         self.assertEqual(trust.calculate(self.root, "windows", TAG, SHA, True), m)
+
+    def test_browser_beta_split_assets_and_descriptor_are_bound(self):
+        tag = trust.BROWSER_BETA
+        binaries, meta, sums = self.fixture("windows", tag)
+        self.assertEqual(len(trust.calculate(self.root, "windows", tag, SHA)["assets"]), 9)
+        evidence = trust.json_file(self.root / meta[1])
+        evidence["browserRuntimeManifestSha256"] = "b" * 64
+        self.write(meta[1], evidence)
+        with self.assertRaisesRegex(ValueError, "Browser delivery differs"):
+            trust.calculate(self.root, "windows", tag, SHA)
 
     def test_linux_and_macos(self):
         for platform in ("linux", "macos"):
@@ -205,7 +238,8 @@ class TrustTests(unittest.TestCase):
                               ("macos", "v0.5.0-beta.1"),
                               ("linux", "v0.5.0-beta.2"),
                               ("macos", "v0.5.0-beta.2"),
-                              ("windows", "v0.5.0-beta.3"),
+                              ("linux", "v0.5.0-beta.3"),
+                              ("windows", "v0.5.0-beta.4"),
                               ("windows", "v0.5.0-beta.01"),
                               ("windows", "v0.6.0-beta.1"),
                               ("windows", "v0.5.0-rc.1"),

@@ -15,7 +15,7 @@ function fakeApi({refSha=SHA,comments=[],runs=[],released=false,notesReady=true,
     calls.push({path,method,data});
     if(path==='/git/ref/heads/'+branch)
       return {ref:'refs/heads/'+branch,object:{sha:refSha}};
-    if(path==='/compare/main...'+SHA) return {status:compareStatus,behind_by:compareBehind,ahead_by:compareAhead};
+    if(path==='/compare/main...'+SHA || path==='/compare/'+SHA+'...main') return {status:compareStatus,behind_by:compareBehind,ahead_by:compareAhead};
     if(path.startsWith('/issues/450/comments'))return comments;
     if(path==='/releases/tags/'+releaseTag){
       if(released)return {tag_name:releaseTag};
@@ -348,8 +348,9 @@ test('Windows public release ZIP is a verifiable wrapper of the same exact Inno 
   assert.match(publish,/Compress-Archive -LiteralPath \$releasedExe -DestinationPath \$releasedZip/);
   assert.match(publish,/python scripts\/verify_release_setup_zip\.py --exe \$releasedExe --zip \$releasedZip/);
   assert.match(publish,/Installer ZIP failed byte-for-byte verification/);
-  assert.match(publish,/if \(\$assets.Count -ne 3\)/);
-  assert.match(publish,/\$expectedCount = if \(\$isM9Beta -or \$tag -ceq 'v0\.5\.0-beta\.2'\) \{ 9 \} else \{ 8 \}/);
+  assert.match(publish,/\$count=if\(\$env:ARMIX_BROWSER_BETA -ceq '1'\)\{4\}else\{3\}/);
+  assert.match(publish,/if \(\$assets.Count -ne \$count\)/);
+  assert.match(publish,/\$expectedCount = if \(\$tag -ceq 'v0\.5\.0-beta\.3'\) \{ 10 \} elseif \(\$isM9Beta -or \$tag -ceq 'v0\.5\.0-beta\.2'\) \{ 9 \} else \{ 8 \}/);
   assert.match(publish,/if \(\$assets.Count -ne \$expectedCount\)/);
   assert.match(publish,/SHA256SUMS\.txt/);
 });
@@ -384,7 +385,7 @@ test("Alpha.33 Windows public release requires the exact three FactoryFX",()=>{
 
 test('first Windows Beta requires current main, pinned RC evidence and real owner command',async()=>{
   const beta='v0.5.0-beta.1', event=ev('/arsonmix-release '+beta+' '+SHA);
-  for(const tag of ['v0.5.0-beta.0','v0.5.0-beta.3','v0.5.0-rc.1'])
+  for(const tag of ['v0.5.0-beta.0','v0.5.0-beta.4','v0.5.0-rc.1'])
     assert.equal(parseReleaseCommand('/arsonmix-release '+tag+' '+SHA),null);
   const valid=fakeApi({releaseTag:beta,m9:true});
   assert.equal((await releaseDispatch({event,api:valid.api})).kind,'dispatched');
@@ -429,4 +430,26 @@ test('Windows WebView Beta.2 requires exact accepted artifact before owner dispa
   assert.equal((await releaseDispatch({event,api:api(artifact)})).kind,'dispatched');
   assert.deepEqual(mock.calls.find(c=>c.method==='POST').data,
     {ref:'releases/alpha/'+tag,inputs:{release_tag:tag,expected_sha:SHA}});
+});
+
+
+test('Browser Beta qualifies once and promotion reuses only the exact successful run',async()=>{
+  const tag='v0.5.0-beta.3', base='/arsonmix-release '+tag+' '+SHA;
+  const initial=fakeApi({releaseTag:tag});
+  assert.equal((await releaseDispatch({event:ev(base),api:initial.api})).kind,'dispatched');
+  assert.equal(initial.calls.find(x=>x.method==='POST').data.inputs.promote_run,undefined);
+  const run={id:123456,head_sha:SHA,display_title:'ArSonMix '+tag+' QUALIFY '+SHA,conclusion:'success'};
+  const promotion=fakeApi({releaseTag:tag,runs:[run],
+    comments:[{...ev(base).comment,id:90}]});
+  assert.equal((await releaseDispatch({event:ev(base+' 123456'),api:promotion.api})).kind,'dispatched');
+  assert.equal(promotion.calls.find(x=>x.method==='POST').data.inputs.promote_run,'123456');
+  assert.ok(promotion.calls.some(x=>x.path==='/compare/'+SHA+'...main'));
+  const wrong=fakeApi({releaseTag:tag,runs:[{...run,head_sha:'b'.repeat(40)}]});
+  await assert.rejects(releaseDispatch({event:ev(base+' 123456'),api:wrong.api}),/EXACT_SUCCESSFUL_QUALIFICATION/);
+  assert.equal(wrong.calls.some(x=>x.method==='POST'),false);
+  assert.equal(parseReleaseCommand('/arsonmix-release v0.5.0-beta.2 '+SHA+' 123456'),null);
+  const wf=readFileSync(new URL('../.github/workflows/alpha-preview-publish.yml',import.meta.url),'utf8');
+  assert.match(wf,/inputs.promote_run == ''\s+runs-on: windows-2022/);
+  assert.match(wf,/gh api .*\/actions\/runs\/\$CANDIDATE_RUN/);
+  assert.match(wf,/WEBVIEW_GENUINE_\$\{baseline\}_UPGRADE_PASS/);
 });
