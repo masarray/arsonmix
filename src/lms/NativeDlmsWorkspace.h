@@ -593,9 +593,9 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
             const auto* r=route(dspId_);const int pin=r?r->ordinal:-1;
             if(compEpoch_!=read_.epoch||compPlan_!=read_.preparedRevision||compRevision_!=read_.appliedRevision||compPin_!=pin){compHistory_.reset();compLastMs_=-1.;compEpoch_=read_.epoch;compPlan_=read_.preparedRevision;compRevision_=read_.appliedRevision;compPin_=pin;}
             const bool valid=r&&!r->mute&&fresh()&&!read_.pending&&!read_.failed&&pin>=0&&pin<Stage::maxPins&&read_.status[static_cast<std::size_t>(pin)]==Stage::Status::live;
-            if(!valid){compHistory_.reset();compLastMs_=-1.;}
+            if(!valid){compHistory_.expire();compLastMs_=-1.;}
             else if(advanced&&compHistory_.observe(read_.compressorGr[static_cast<std::size_t>(pin)]))compLastMs_=now;
-            if(compLastMs_>=0.&&now-compLastMs_>500.){compHistory_.reset();compLastMs_=-1.;}
+            if(compLastMs_>=0.&&now-compLastMs_>500.){compHistory_.expire();compLastMs_=-1.;}
         }
         if(auto* d=design())for(std::size_t i=0;i<std::min(d->outputs.size(),lanes_.size());++i){
             auto* r=route(d->outputs[i].outputId);

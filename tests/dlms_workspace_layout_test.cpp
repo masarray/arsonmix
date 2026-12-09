@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "../src/lms/DlmsWorkspaceLayout.h"
 #include "../src/lms/DlmsCompressorViewModel.h"
+#include "../engine/lms/LimiterTelemetry.h"
 #include <cstdlib>
 #include <iostream>
 #include <limits>
@@ -25,7 +26,17 @@ int main(){
     const auto peak=bucket.push(1.f,1200);check(history.observe(peak)&&history.latest().db==7.f);
     check(!history.observe(peak));bucket.push(2.f,2400);
     check(history.observe(bucket.push(4.f,2400))&&!history.at(118).valid&&history.latest().db==4.f);
-    history.reset();check(!history.latest().valid);
+    const auto lastGr=bucket.push(3.f,2400);check(history.observe(lastGr));
+    history.expire();check(!history.latest().valid&&!history.observe(lastGr));
+    check(history.observe(bucket.push(2.f,2400))&&history.latest().valid&&history.latest().db==2.f);
+    history.reset();check(!history.latest().valid&&history.observe(lastGr));
+    armix::lms::LimiterBucket limiter;limiter.prepare(48000.);
+    armix::lms::LimiterHistory limitHistory;
+    const auto lastLimit=limiter.push(.5f,.25f,.5f,2400);
+    check(limitHistory.observe(lastLimit)&&limitHistory.latest().valid);
+    limitHistory.expire();check(!limitHistory.latest().valid&&!limitHistory.observe(lastLimit));
+    check(limitHistory.observe(limiter.push(.25f,.25f,1.f,2400))&&limitHistory.latest().valid&&limitHistory.latest().gr==0.f);
+    limitHistory.reset();check(!limitHistory.latest().valid&&limitHistory.observe(lastLimit));
     bucket.prepare(48000.);check(armix::lms::compressorGrSequence(bucket.push(5.f,7200))==3);
     check(!layout(1024,minHeight-1,8,0).fits);
     for(int w:{1024,1280,1366,1440,1920,2560,3840})for(int h:{704,720,728,736,767,768,800,900,1020,1440})
