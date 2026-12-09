@@ -475,6 +475,9 @@ test('Windows release runs mixer and Browser in parallel, then verifies only sam
   assert.doesNotMatch(pack,/run-id:|workflow:|cmake --build/);
   assert.match(pack,/Get-FileHash -LiteralPath \$archive -Algorithm SHA256/);
   assert.match(pack,/Qualified mixer EXE identity mismatch/);
+  assert.match(pack,/repository: masarray\/antivals\s+ref: 91fc3db70b5ba1d628a1979965f3864937f241d0\s+path: av-source\s+sparse-checkout: \/LICENSE/);
+  assert.match(browser,/name: Extract the verified CEF SDK\s+timeout-minutes: 8/);
+  assert.match(browser,/name: Configure and compile the pinned Browser worker\s+timeout-minutes: 24/);
   assert.match(pack,/verify_browser_runtime_tree\.py --root browser-stage --sha \$env:EXPECTED_SHA/);
   assert.match(pack,/WEBVIEW_GENUINE_\$\{baseline\}_ROLLBACK_PASS/);
   assert.match(pack,/name: windows-release-\$\{\{ inputs\.expected_sha \}\}/);

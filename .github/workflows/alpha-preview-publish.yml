@@ -373,12 +373,13 @@ jobs:
     name: Windows x64 pinned Browser runtime qualification
     if: ${{ github.repository == 'masarray/arsonmix' && inputs.release_tag == 'v0.5.0-beta.3' && inputs.promote_run == '' }}
     runs-on: windows-2022
-    timeout-minutes: 40
+    timeout-minutes: 48
     outputs:
       sha256: ${{ steps.browser_transfer.outputs.sha256 }}
       artifact_name: ${{ steps.browser_transfer.outputs.artifact_name }}
     env:
       EXPECTED_SHA: ${{ inputs.expected_sha }}
+      CEF_SDK_NAME: cef_binary_156.0.34+g69a489b+chromium-156.0.8078.129_windows64_minimal
       CEF_SDK_SHA256: fe7827c942d14b1871d21b25cc787650bfa8eb4c3f4b4f9e50a5c8b66642936e
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -401,30 +402,58 @@ jobs:
         with:
           path: ${{ runner.temp }}/cef-sdk.tar.xz
           key: cef-windows-x64-sdk-${{ env.CEF_SDK_SHA256 }}
-      - name: Build and qualify the pinned Browser runtime
+      - name: Download and verify the pinned CEF SDK
+        timeout-minutes: 5
         shell: pwsh
         run: |
-          $sdk='cef_binary_156.0.34+g69a489b+chromium-156.0.8078.129_windows64_minimal'
           $sha=$env:CEF_SDK_SHA256
           $archive=Join-Path $env:RUNNER_TEMP 'cef-sdk.tar.xz'
           if ((Test-Path -LiteralPath $archive -PathType Leaf) -and
               (Get-FileHash -LiteralPath $archive).Hash.ToLowerInvariant() -cne $sha) {
             Remove-Item -LiteralPath $archive -Force
           }
+          Write-Host 'Verifying or downloading the pinned CEF SDK archive'
           if (!(Test-Path -LiteralPath $archive -PathType Leaf)) {
-            curl.exe --fail --show-error --silent --location --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time 150 --output $archive "https://cef-builds.spotifycdn.com/$sdk.tar.xz"
+            curl.exe --fail --show-error --silent --location --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time 150 --output $archive "https://cef-builds.spotifycdn.com/$($env:CEF_SDK_NAME).tar.xz"
             if ($LASTEXITCODE -ne 0) { throw 'Pinned CEF download failed' }
           }
           if ((Get-FileHash -LiteralPath $archive).Hash.ToLowerInvariant() -cne $sha) {
             throw 'Pinned CEF download mismatch'
           }
-          tar.exe -xf $archive -C $env:RUNNER_TEMP
+          Write-Host 'CEF_SDK_SHA256_VERIFIED'
+      - name: Save the verified CEF SDK archive
+        if: steps.cef_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        continue-on-error: true
+        with:
+          path: ${{ runner.temp }}/cef-sdk.tar.xz
+          key: cef-windows-x64-sdk-${{ env.CEF_SDK_SHA256 }}
+
+      - name: Extract the verified CEF SDK
+        timeout-minutes: 8
+        shell: pwsh
+        run: |
+          Write-Host 'Extracting the verified CEF SDK'
+          tar.exe -xf (Join-Path $env:RUNNER_TEMP 'cef-sdk.tar.xz') -C $env:RUNNER_TEMP
           if($LASTEXITCODE -ne 0){throw 'Pinned CEF extraction failed'}
-          $cef=Join-Path $env:RUNNER_TEMP $sdk
+          if (!(Test-Path -LiteralPath (Join-Path $env:RUNNER_TEMP "$env:CEF_SDK_NAME/include/cef_app.h") -PathType Leaf)) {
+            throw 'Pinned CEF SDK extraction is incomplete'
+          }
+      - name: Configure and compile the pinned Browser worker
+        timeout-minutes: 24
+        shell: pwsh
+        run: |
+          $cef=Join-Path $env:RUNNER_TEMP $env:CEF_SDK_NAME
           cmake -S tools/browser-source-probe -B build-cef -G "Visual Studio 17 2022" -A x64 "-DCEF_ROOT=$cef"
           if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
           cmake --build build-cef --config Release --parallel 2 --target browser_workspace browser_workspace_smoke
           if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+      - name: Exercise the compiled Browser and verify the exact runtime tree
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $cef=Join-Path $env:RUNNER_TEMP $env:CEF_SDK_NAME
+          $sha=$env:CEF_SDK_SHA256
           $bin=Join-Path $PWD 'build-cef/Release'
           $p=Start-Process -FilePath (Join-Path $bin 'browser_workspace_smoke.exe') -ArgumentList ('"'+(Join-Path $bin 'ArSonBrowser.exe')+'"') -WorkingDirectory $PWD -PassThru
           if(!$p.WaitForExit(100000)){$p.Kill($true);throw 'Browser workspace timed out'}
@@ -436,14 +465,6 @@ jobs:
           if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
           python scripts/verify_browser_runtime_tree.py --root browser-stage --sha $env:GITHUB_SHA
           if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
-
-      - name: Save the verified CEF SDK archive
-        if: steps.cef_cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        continue-on-error: true
-        with:
-          path: ${{ runner.temp }}/cef-sdk.tar.xz
-          key: cef-windows-x64-sdk-${{ env.CEF_SDK_SHA256 }}
 
       - name: Seal qualified Browser runtime for the same-run packaging job
         id: browser_transfer
@@ -549,6 +570,17 @@ jobs:
             choco install innosetup --yes --no-progress --limit-output
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
+
+      - name: Checkout pinned AntiVals license for installer verification
+        if: env.ARMIX_M9_PUBLIC_BETA == '1' || env.ARMIX_WEBVIEW_PUBLIC_BETA == '1'
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: masarray/antivals
+          ref: 91fc3db70b5ba1d628a1979965f3864937f241d0
+          path: av-source
+          sparse-checkout: /LICENSE
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
 
       - name: Build, install, upgrade and uninstall exact verified Windows installer
         shell: pwsh
