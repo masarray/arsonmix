@@ -2492,8 +2492,8 @@ public:
     // Actual automatic MAIN activation stays in the existing host coordinator.
     LiveDryRoutingLab::NativeBusResult prepareSmartMediaRoute(std::uint64_t deck) {
         LiveDryRoutingLab::NativeBusResult rejected;rejected.error="MEDIA_ROUTE_NOT_READY";
-        const auto ep=dryRoutingLab_.epoch(),rev=dryRoutingLab_.controlRevision();
-        if(driverReadbackBlocked_||masterMute_.load(std::memory_order_acquire)||
+        const auto ep=dryRoutingLab_.epoch(),rev=dryRoutingLab_.renderedNativeRevision();
+        if(!rev||driverReadbackBlocked_||masterMute_.load(std::memory_order_acquire)||
            !dormantAdditionReady(ep,rev)||!verifiedMainPlaybackObserved()||
            liveOutputArmFault(false).isNotEmpty())return rejected;
         const auto disarmed=allOutputsDisarmed();
@@ -2615,11 +2615,8 @@ public:
             return "Invalid song IN/OUT markers";
         playerCueIn_=cueIn;playerCueOut_=cueOut;
         playerDeck_.load(file,true); // async worker; real PLAYING only after PCM
-        // The fresh PLAY gesture itself authorizes same verified output.
-        // Never override an intentional MAIN MUTE or different physical port.
-        if(!masterMute_.load(std::memory_order_acquire) &&
-           liveOutputArmFault(false).isEmpty())
-            setOutputMuted(false);
+        // The host requests automatic MAIN through its existing coordinator.
+        // Never clear the global output hold from a decoder/source transaction.
         return {};
     }
     juce::String playerPlay() {
@@ -2635,7 +2632,6 @@ public:
            masterMute_.load(std::memory_order_acquire) ||
            liveOutputArmFault(false).isNotEmpty())
             return "Choose a verified MAIN output; player remains ready";
-        setOutputMuted(false);
         playerDeck_.play();
         return {};
     }

@@ -1360,7 +1360,6 @@ public:
         nativeMixerHost_->configureBrowser(engine_.browserInput(),settingsDirectory().getChildFile("ArSonBrowser"));
         nativeMixerHost_->configureBrowserAudioIntent([this]{
             browserMediaPending_=true;browserMediaAttempts_=0;browserMediaNextTick_=0;
-            serviceBrowserMediaIntent();
         },[this]{browserMediaPending_=false;});
         nativeMixerHost_->onAudioIoPresented=[this]{startupAudioSetupPresented_=true;};
         nativeMixerHost_->nativeSurface().setFxCatalogReader([this](bool includeScanFolders){return canonicalFxCatalog(includeScanFolders);});
@@ -13444,6 +13443,7 @@ private:
         if(armix::player::SetlistPolicy::resumeCurrentOnPlay(
                 phase,playerCurrent_)) {
             playerError_=engine_.playerPlay();
+            if(playerError_.isEmpty())requestAutomaticMain(false);
             emitPlayerState();
             return;
         }
@@ -13464,6 +13464,7 @@ private:
         if(playerCurrent_==playerSelected_ && phase!="ERROR" &&
            phase!="EMPTY") {
             playerError_=engine_.playerPlay();
+            if(playerError_.isEmpty())requestAutomaticMain(false);
         } else {
             // Song-level KEY/TEMPO is installed before decoder generation
             // starts. Never transpose microphone input or alter ASIO clock.
@@ -13500,6 +13501,7 @@ private:
                 playerLoopCurrent_=false;
                 playerPendingIndex_=-1;
                 playerCurrent_=playerSelected_;
+                requestAutomaticMain(false);
                 // A newly native-owned MUSIC ChannelId is visible in the
                 // authoritative mixer immediately after publisher ACK.
                 // The browser never invents a GUI-only strip or meter.
