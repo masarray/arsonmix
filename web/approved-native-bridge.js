@@ -1595,6 +1595,10 @@
     }
   };
   const inputChoicesFor=()=>deviceVM.inputChoices(hardware);
+  let browserSourceAvailable=false;
+  if(connected)backend.addEventListener("arMixBrowserWorkspaceState",state=>{
+    if(typeof state?.available==="boolean")browserSourceAvailable=state.available;
+  });
   const sourceChoicesFor=()=>{
     const physical=inputChoicesFor();
     // The PLAYER source must be DISCOVERABLE on every native audio strip,
@@ -1604,8 +1608,9 @@
     // altogether, which looked like the product never implemented it.
     const choices=physical.some(p=>p?.mode==="PLAYER"&&p.deckId==="1")?physical:[...physical,
       {label:"Music Player",mode:"PLAYER",left:-1,right:-1,deckId:"1"}];
-    return choices.some(p=>p?.mode==="PLAYER"&&p.deckId==="2")?choices:[...choices,
+    const internal=choices.some(p=>p?.mode==="PLAYER"&&p.deckId==="2")?choices:[...choices,
       {label:"SoundPad",mode:"PLAYER",left:-1,right:-1,deckId:"2"}];
+    return browserSourceAvailable?[...internal,{label:"Browser",mode:"BROWSER",left:-1,right:-1}]:internal;
   };
   // ChannelId and the existing M4 use the SAME ten native input ordinals.
   // GUI track reorder must never silently repatch a different physical lane.
@@ -3165,7 +3170,7 @@
       const choices=verifiedMatrixSourceChoices(
         nativeOwner?sourceChoicesFor():inputChoicesFor(),requested,hardware);
       const choice=choices.find(x=>x.label===label);
-      if(!choice||choice.mode==="PLAYER")return;
+      if(!choice||["PLAYER","BROWSER"].includes(choice.mode))return;
       const work=matrixSourceWork(view.authority,id);
       const decision=stripVM.sourceQueueSelection({choice,choices,
         epoch:hardware.device.epoch,acceptedLabel:row.selected,
@@ -3917,7 +3922,7 @@
           state.title="Installed crosspoints remain authoritative until native readback.";
           action.append(state);
           const installed=candidates.find(c=>c.label===row.selected);
-          if(installed&&installed.mode!=="PLAYER"){
+          if(installed&&!["PLAYER","BROWSER"].includes(installed.mode)){
             const keep=document.createElement("button");keep.type="button";
             keep.textContent="Keep installed";keep.disabled=rowBusy;
             keep.onclick=()=>void applyMatrixRow(side,row.id,installed.label,lease,installed,true);
@@ -7539,7 +7544,7 @@
     inputChoices(t) {
       if(logicalView||controller?.state()?.current?.retained===true){
         if(t?.kind!=="audio")return ["None"];
-        const labels=sourceChoicesFor().filter(p=>["NONE","PLAYER"].includes(p.mode)).map(p=>p.label);
+        const labels=sourceChoicesFor().filter(p=>["NONE","PLAYER","BROWSER"].includes(p.mode)).map(p=>p.label);
         if(t.input&&!labels.includes(t.input))labels.push(t.input);
         return labels;
       }
@@ -7571,7 +7576,7 @@
         if(event.type!=="change")return true;
         const choice=sourceChoicesFor().find(x=>x.label===el.value);
         const id=nativeIdFor(t);
-        if(id&&choice&&["NONE","PLAYER"].includes(choice.mode)){
+        if(id&&choice&&["NONE","PLAYER","BROWSER"].includes(choice.mode)){
           const payload={mode:choice.mode,...(choice.mode==="PLAYER"?{deckId:choice.deckId}:{})};
           if(logicalView)logicalIntent("SET_INTERNAL_SOURCE",id,payload);
           else requestRetainedWorkspace({operation:"SET_INTERNAL_SOURCE",channelId:id,payload});
@@ -7682,7 +7687,7 @@
         const choices=verifiedMatrixSourceChoices(
           nativeOwner?sourceChoicesFor():inputChoicesFor(),alias?.choice,hardware);
         const choice=choices.find(x=>x.label===(alias?.choice.label||el.value));
-        if(choice?.mode==="PLAYER"&&!nativeOwner){
+        if(["PLAYER","BROWSER"].includes(choice?.mode)&&!nativeOwner){
           status("Internal PCM INPUT requires a live admitted ChannelId mixer; no WebAudio/ASIO-pin fallback");
           el.value=t.input;return true;
         }

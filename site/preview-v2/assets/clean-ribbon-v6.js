@@ -154,6 +154,19 @@ function install(){
  const navTools=document.createElement('div');navTools.className='armix-ribbon-nav-tools';
  navTools.innerHTML='<span class="armix-ribbon-nav-status" id="ribbonPlayerStatus"></span>'+button('ribbonQuickPlayer','Open Player',icon('<path d="M9 18V5l11-2v13M9 9l11-2"/><ellipse cx="6" cy="18" rx="3" ry="2"/><ellipse cx="17" cy="16" rx="3" ry="2"/>'));
  header.append(navTools);
+ const browserBackend=window.__JUCE__?.backend;
+ if(browserBackend?.emitEvent&&browserBackend?.addEventListener){
+   navTools.insertAdjacentHTML('beforeend',button('ribbonQuickBrowser','ArSon Browser',icon('<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M7 6h.01M10 6h.01"/>')));
+   const browser=$('ribbonQuickBrowser');browser.hidden=true;
+   browser.setAttribute('aria-pressed','false');
+   browserBackend.addEventListener('arMixBrowserWorkspaceState',state=>{
+     if(typeof state?.available!=='boolean'||typeof state?.visible!=='boolean')return;
+     browser.hidden=!state.available;browser.disabled=!state.available;
+     browser.setAttribute('aria-pressed',String(state.visible));
+   });
+   browser.addEventListener('click',()=>browserBackend.emitEvent('arMixBrowserWorkspace',{operation:'TOGGLE'}));
+   browserBackend.emitEvent('arMixBrowserWorkspace',{operation:'READY'});
+ }
  // Exact V6 right-hand caption: independent from the tablist, no web fullscreen
  // or browser close simulation. Only the native host can admit these actions.
  const caption=document.createElement('div');caption.className='armix-ribbon-window-controls';

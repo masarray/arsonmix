@@ -10,6 +10,9 @@
 #include "../integration/ApprovedNativeRuntimeSnapshot.h"
 #include "../integration/ApprovedNativeControlIntent.h"
 #include "LiveAudioEngine.h"
+#if defined(_WIN32) && defined(ARMIX_BROWSER_WORKSPACE)
+#include "browser/WebViewBrowserHost.h"
+#endif
 #if defined(ARMIX_MULTIBAND_FIELD_SMOKE)
 #include "../engine/builtin_fx/multiband/MultibandFieldQualification.h"
 #endif
@@ -1068,6 +1071,13 @@ public:
               .withEventListener ("arMixHotkeyIntent", [this] (juce::var args) {
                   handleNativeHotkeyIntent(args);
               })
+              .withEventListener ("arMixBrowserWorkspace", [this] (juce::var args) {
+                  const auto op=args.getProperty("operation","").toString();
+#if defined(_WIN32) && defined(ARMIX_BROWSER_WORKSPACE)
+                  if(op=="TOGGLE"&&browserHost_&&!updaterProbeMode_&&!sessionLifecycleShuttingDown_&&browser_.loaded)browserHost_->toggle();
+#endif
+                  if(op=="READY"||op=="TOGGLE")publishBrowserWorkspace();
+              })
               .withEventListener ("arMixRibbonWindow", [this] (juce::var args) {
                   handleRibbonWindowCommand(args);
               })
@@ -1189,7 +1199,14 @@ public:
         setResizeLimits (armix::windowchrome::minimumMixerWidth, armix::windowchrome::minimumMixerHeight,
                          armix::windowchrome::maximumMixerWidth, armix::windowchrome::maximumMixerHeight);
         setWantsKeyboardFocus(true);
-        setContentNonOwned (&browser_, false);
+#if defined(_WIN32) && defined(ARMIX_BROWSER_WORKSPACE)
+        if(!updaterProbeMode_ && armix::browser::WebViewBrowserHost::runtimeAvailable()){
+            browserHost_=std::make_unique<armix::browser::WebViewBrowserHost>(browser_,engine_.browserInput(),settingsDirectory());
+            browserHost_->onStateChanged=[this]{publishBrowserWorkspace();};
+            setContentNonOwned(browserHost_.get(),false);
+        }else
+#endif
+            setContentNonOwned (&browser_, false);
         // Restore logical desktop bounds before the first WebView2 navigation.
         // The startup splash uses this same already-clamped window rectangle.
         restoreMixerWindowPlacement();
@@ -1380,6 +1397,7 @@ public:
         const int state=(maximised?1:0)|(operatorFullscreen_?2:0)|(isMinimised()?4:0);
         if(state==lastRibbonWindowState_)return;
         lastRibbonWindowState_=state;
+        publishBrowserWorkspace();
         auto reply=std::make_unique<juce::DynamicObject>();
         reply->setProperty("active",true);
         reply->setProperty("maximised",maximised);
@@ -1387,6 +1405,19 @@ public:
         reply->setProperty("minimised",isMinimised());
         browser_.emitEventIfBrowserIsVisible("arMixRibbonWindowState",juce::var(reply.release()));
 #endif
+    }
+
+    void publishBrowserWorkspace(){
+        if(!browser_.loaded||!browser_.isShowing())return;
+        auto reply=std::make_unique<juce::DynamicObject>();
+#if defined(_WIN32) && defined(ARMIX_BROWSER_WORKSPACE)
+        reply->setProperty("available",browserHost_&&armix::browser::WebViewBrowserHost::runtimeAvailable());
+        reply->setProperty("visible",browserHost_&&browserHost_->visible());
+#else
+        reply->setProperty("available",false);
+        reply->setProperty("visible",false);
+#endif
+        browser_.emitEventIfBrowserIsVisible("arMixBrowserWorkspaceState",juce::var(reply.release()));
     }
 
     void handleRibbonWindowCommand(const juce::var& args)
@@ -1529,6 +1560,9 @@ public:
         // on abnormal vendor termination (destructors never run).
         if(startupFxGuard_)(void)startupFxGuard_->complete();
         browser_.setVisible (false);
+#if defined(_WIN32) && defined(ARMIX_BROWSER_WORKSPACE)
+        if(browserHost_){clearContentComponent();browserHost_.reset();}
+#endif
         setLookAndFeel (nullptr); // before the owned LookAndFeel is destroyed
     }
 
@@ -1619,6 +1653,9 @@ private:
         bool dirty_=false;
     } mixerZoom_{machineSettingsDirectory().getChildFile("mixer-ui-zoom.v1")};
     Browser browser_;
+#if defined(_WIN32) && defined(ARMIX_BROWSER_WORKSPACE)
+    std::unique_ptr<armix::browser::WebViewBrowserHost> browserHost_;
+#endif
     armix::hotkey::Registry hotkeys_{settingsDirectory()};
     // One control-only timer, active only while mappings exist. Independent
     // of the slower GUI snapshot timer; never a keyboard hook or RT worker.

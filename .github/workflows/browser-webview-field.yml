@@ -1,0 +1,169 @@
+name: P2 Browser V8 WebView integrated Windows FIELD
+on:
+  pull_request:
+    paths:
+      - 'src/browser/**'
+      - 'src/Main.cpp'
+      - 'web/approved-*.js'
+      - 'site/preview-v2/assets/clean-ribbon-v6.js'
+      - 'CMakeLists.txt'
+      - 'scripts/stage_browser_workspace.py'
+      - 'scripts/package_native_windows.ps1'
+      - 'scripts/verify_native_windows_artifact.ps1'
+      - 'tests/browser_runtime_delivery_test.py'
+      - 'tools/browser-source-probe/**'
+      - '.github/workflows/browser-webview-field.yml'
+permissions:
+  contents: read
+concurrency:
+  group: p2-browser-v8-webview-field
+  cancel-in-progress: true
+env:
+  CEF_SDK: cef_binary_156.0.34+g69a489b+chromium-156.0.8078.129_windows64_minimal
+  CEF_SDK_SHA256: fe7827c942d14b1871d21b25cc787650bfa8eb4c3f4b4f9e50a5c8b66642936e
+  PROBE_SOURCE: ${{ github.event.pull_request.head.sha }}
+jobs:
+  stage-sdk:
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.head_ref == 'integration/browser-v8-webview-20261209'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ env.PROBE_SOURCE }}
+          persist-credentials: false
+      - name: Stage exact official SDK with a bounded transfer
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --show-error --silent --location --proto '=https' --proto-redir '=https' \
+            --connect-timeout 15 --max-time 150 --speed-time 20 --speed-limit 16384 \
+            --output cef-sdk.tar.xz "https://cef-builds.spotifycdn.com/${CEF_SDK}.tar.xz"
+          printf '%s  cef-sdk.tar.xz\n' "$CEF_SDK_SHA256" | sha256sum -c
+          mkdir stage
+          tar -xf cef-sdk.tar.xz -C stage
+          mv "stage/$CEF_SDK" stage/sdk
+          python3 tools/browser-source-probe/sdk_manifest.py write stage/sdk stage/transport.json
+      - name: Transfer verified pre-extracted SDK to this run's Windows job
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: cef-sdk-transport
+          path: stage/
+          include-hidden-files: true # CEF contains .bazelrc and .bazelversion; manifest includes both.
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 1
+  windows-browser-field:
+    name: Integrated WebView Browser V8 FIELD (not public release)
+    needs: stage-sdk
+    runs-on: windows-2022
+    timeout-minutes: 55
+    env:
+      EXPECTED_SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
+      # Enables the opt-in audition only in this exact-branch FIELD job.
+      FIELD_PREVIEW: 'true'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Verify exact source and existing canonical GUI contracts
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD).Trim() -ne $env:EXPECTED_SOURCE_SHA) { throw 'WEBVIEW_BROWSER_FIELD_HEAD_MISMATCH' }
+          python -m unittest discover -s tests -p browser_runtime_delivery_test.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/check_console_puzzle.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests -p approved_native_gui_bundle_test.py -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest discover -s scripts/tests -p test_windows_spatial_fx_packaging.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node --test tests/browser_webview_source_contract.test.cjs tests/approved_native_m2_contract.test.cjs tests/fx_drag_reorder_contract_test.mjs tests/main_v08_native_integration_test.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: juce-framework/JUCE
+          ref: 91ad83ae34a81e0833b1a2b0866f54846370ae53
+          path: third_party/JUCE
+          persist-credentials: false
+      - name: Install WebView2 SDK for JUCE
+        shell: pwsh
+        run: nuget install Microsoft.Web.WebView2 -Version 1.0.3485.44 -OutputDirectory .deps -NonInteractive
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: cef-sdk-transport
+          path: ${{ runner.temp }}/cef-sdk-transport
+      - name: Build actual sandboxed Browser workspace and verify viewport interaction
+        shell: pwsh
+        run: |
+          $transport = Join-Path $env:RUNNER_TEMP 'cef-sdk-transport'
+          $cef = Join-Path $transport 'sdk'
+          python tools/browser-source-probe/sdk_manifest.py verify $cef (Join-Path $transport 'transport.json')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "CEF_ROOT=$cef" >> $env:GITHUB_ENV
+          cmake -S tools/browser-source-probe -B build-cef -G "Visual Studio 17 2022" -A x64 "-DCEF_ROOT=$cef"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build-cef --config Release --parallel 2 --target browser_workspace browser_workspace_smoke
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $dir = Join-Path $PWD 'build-cef/Release'
+          $p = Start-Process -FilePath (Join-Path $dir 'browser_workspace_smoke.exe') -ArgumentList ('"' + (Join-Path $dir 'ArSonBrowser.exe') + '"') -WorkingDirectory $PWD -PassThru
+          if (!$p.WaitForExit(100000)) { $p.Kill($true); throw 'Workspace smoke timeout' }
+          if ($p.ExitCode -ne 0) {
+            if (Test-Path browser-workspace-failure.json) { Get-Content browser-workspace-failure.json }
+            if (Test-Path browser-workspace-cef.log) { Get-Content browser-workspace-cef.log -Tail 80 }
+            throw "Workspace smoke failed: $($p.ExitCode)"
+          }
+          Get-Content browser-workspace-receipt.json
+      - name: Configure approved WebView Release x64 (app only)
+        shell: pwsh
+        run: |
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 "-DJUCE_ROOT=$env:GITHUB_WORKSPACE/third_party/JUCE" "-DJUCE_WEBVIEW2_PACKAGE_LOCATION=$env:GITHUB_WORKSPACE/.deps" -DBUILD_TESTING=OFF -DARMIX_BROWSER_WORKSPACE=ON -DARMIX_IMMERSIB_RELEASE_CANDIDATE=ON -DARMIX_SONKU_APPROVED_P99_MAIN=ON
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $cache = @(Get-Content -LiteralPath build/CMakeCache.txt -Encoding UTF8)
+          foreach ($flag in @('BUILD_TESTING:BOOL=OFF','ARMIX_BROWSER_WORKSPACE:BOOL=ON','ARMIX_IMMERSIB_RELEASE_CANDIDATE:BOOL=ON','ARMIX_SONKU_APPROVED_P99_MAIN:BOOL=ON')) {
+            if ($flag -notin $cache) { throw "WEBVIEW_BROWSER_FIELD_CONFIG_MISMATCH: $flag" }
+          }
+          node scripts/check_approved_native_gui_release.mjs --source-only --bundle build/approved_gui
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build only ARMixConsole Release
+        shell: pwsh
+        run: |
+          cmake --build build --config Release --parallel 2 --target ARMixConsole
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Canonical portable package and approved FactoryFX inventory
+        shell: pwsh
+        run: |
+          & ./scripts/package_native_windows.ps1 -BuildDir build -OutputDir dist -BrowserRuntimeStaging
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/factoryfx_release_bundle.py stage --lock config/factoryfx-approved-releases.json --output dist --best-effort
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $path = 'dist/BUILD_PROVENANCE.json'
+          $manifest = Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json
+          if ($manifest.sourceCommit -ne $env:EXPECTED_SOURCE_SHA) { throw 'FIELD_PREVIEW_SOURCE_SHA_MISMATCH' }
+          $manifest.fatStatus = 'FIELD_PREVIEW_FULL_CTEST_NOT_RUN'
+          $manifest | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $path -Encoding utf8
+          & ./scripts/verify_native_windows_artifact.ps1 -OutputDir dist -BrowserRuntimeStaging
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Stage CEF runtime and independently verify final portable ZIP
+        shell: pwsh
+        run: |
+          python scripts/stage_browser_workspace.py --sdk "$env:CEF_ROOT" --build build-cef/Release --dist dist --zip ArSonMix-WebView-Browser-V8-FIELD.zip --source "$env:EXPECTED_SOURCE_SHA" --sdk-sha "$env:CEF_SDK_SHA256" --receipt browser-workspace-receipt.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Preserve broker smoke receipt
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: browser-webview-evidence-${{ github.event.pull_request.head.sha }}
+          path: browser-workspace-receipt.json
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload private-to-repository pilot FIELD evidence (no release)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ArSonMix-WebView-Browser-V8-FIELD-${{ github.event.pull_request.head.sha }}
+          path: ArSonMix-WebView-Browser-V8-FIELD.zip
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
