@@ -10,6 +10,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from prepare_split_browser_delivery import SHAPE, prepare
 from release_trust_manifest import file_hash
+from stage_verified_browser_component import stage
 from verify_browser_runtime_tree import RECEIPT, REQUIRED, SDK, RUNTIME_MANIFEST
 
 SHA = "9" * 40
@@ -57,6 +58,43 @@ class SplitBrowserPayload(unittest.TestCase):
             self.assertEqual(browser.read("BrowserRuntime/libcef.dll"),
                              (self.root / "BrowserRuntime" / "libcef.dll").read_bytes())
         self.assertEqual(json.loads(self.receipt.read_text())["browserRuntimeDelivery"], "VERIFIED")
+
+    def test_detached_component_roundtrip_and_existing_install_unchanged(self):
+        component = prepare(self.root, SHA, self.output)["browser"]
+        archive = self.output / component["name"]
+        destination = self.root.parent / "staged"
+        kwargs = dict(source=SHA, digest=component["sha256"], size=component["bytes"],
+                      manifest_digest=component["runtimeManifestSha256"])
+        receipt = stage(archive, destination, **kwargs)
+        self.assertEqual(receipt["runtimeFiles"], len(REQUIRED) + 1)
+        self.assertEqual((destination / "BrowserRuntime/libcef.dll").read_bytes(),
+                         (self.root / "BrowserRuntime/libcef.dll").read_bytes())
+        with self.assertRaisesRegex(ValueError, "must be new"):
+            stage(archive, destination, **kwargs)
+        self.assertTrue((destination / "COMPONENT_ADMISSION.json").exists())
+
+    def test_no_partial_runtime_after_wrong_identity_or_unsafe_archive(self):
+        component = prepare(self.root, SHA, self.output)["browser"]
+        archive = self.output / component["name"]
+        destination = self.root.parent / "rejected"
+        args = dict(source=SHA, digest=component["sha256"], size=component["bytes"],
+                    manifest_digest=component["runtimeManifestSha256"])
+        for overrides, cause in [
+            ({"size": component["bytes"] - 1}, "size mismatch"),
+            ({"digest": "1" * 64}, "SHA-256 mismatch"),
+            ({"manifest_digest": "1" * 64}, "manifest hash mismatch"),
+            ({"source": "1" * 40}, "Missing exact-source Browser workspace evidence"),
+        ]:
+            with self.subTest(cause=cause), self.assertRaisesRegex(ValueError, cause):
+                stage(archive, destination, **(args | overrides))
+            self.assertFalse(destination.exists())
+        with zipfile.ZipFile(archive, "a") as z:
+            z.writestr("BrowserRuntime/../unexpected.exe", b"not a runtime member")
+        with self.assertRaisesRegex(ValueError, "Unsafe portable ZIP member"):
+            stage(archive, destination, **(args | {"digest": file_hash(archive),
+                                                   "size": archive.stat().st_size}))
+        self.assertFalse(destination.exists())
+        self.assertFalse((self.root.parent / "unexpected.exe").exists())
 
     def test_oversize_never_commits_output(self):
         with patch("prepare_split_browser_delivery.UPDATER_LIMIT", 16):
