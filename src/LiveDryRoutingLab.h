@@ -4198,6 +4198,23 @@ public:
     }
     const std::vector<DlmsStage::Route>& dlmsRoutes() const noexcept {return dlmsStage_.routes();}
     DlmsStage::Readback dlmsReadback() const noexcept {return dlmsStage_.readback(epoch());}
+    auto dlmsAfsReadback() const {return dlmsStage_.afsReadback();}
+    void setDlmsAfsSpectrum(armix::lms::afs::Runtime::Source s) noexcept {dlmsStage_.setAfsSpectrum(s);}
+    std::uint64_t dlmsAfsScope() const noexcept {return dlmsStage_.afsScope();}
+    bool setDlmsAfsMode(armix::lms::afs::Runtime::Mode m) noexcept {return dlmsStage_.setAfsMode(m);}
+    bool editDlmsAfs(armix::lms::afs::Edit e,int slot,std::uint64_t gen) noexcept {
+        if(!gen&&e==armix::lms::afs::Edit::remove&&dlmsDesign_&&slot>=0&&slot<12){
+            auto& fixed=dlmsDesign_->afsSettings.fixed;
+            if(fixed[std::size_t(slot)].hz==0.)return false;
+            fixed[std::size_t(slot)]={};dlmsStage_.syncAfsFixed(fixed);++dlmsDesignRevision_;return true;
+        }
+        return dlmsStage_.editAfs(e,slot,gen);
+    }
+    bool setDlmsAfsOptions(armix::lms::afs::Options options) noexcept {
+        if(!dlmsDesign_||!options.valid())return false;
+        if(dlmsDesign_->afsSettings.options!=options){dlmsDesign_->afsSettings.options=options;dlmsStage_.setAfsOptions(options);++dlmsDesignRevision_;}
+        return true;
+    }
     // Route authority is an explicit selection against the current named device
     // inventory. Design and ordinary controls do not requery or reopen the driver.
     bool setDlmsRoute(std::uint64_t expected,const armix::device::JuceActivePortSnapshot& pins,
@@ -5461,6 +5478,13 @@ public:
         publisher_.pollRetirement();
         nativePublisher_.pollRetirement();
         dlmsStage_.poll(epoch());
+        // Session owns only acknowledged fixed specifications, never live slots or armed mode.
+        if(dlmsDesign_&&dlmsStage_.desiredEpoch()==epoch())try{
+            if(const auto a=dlmsStage_.afsReadback();a&&a->revision){
+                const auto fixed=armix::lms::afs::fixedSpecs(a->captured);
+                if(dlmsDesign_->afsSettings.fixed!=fixed){dlmsDesign_->afsSettings.fixed=fixed;dlmsStage_.syncAfsFixed(fixed);++dlmsDesignRevision_;}
+            }
+        }catch(...){ /* retain last accepted session metadata */ }
         // A completed physical bus change is terminal. Do not resurrect
         // its old transaction when an unrelated graph revision later
         // invalidates meter evidence, or when the device has changed.
@@ -5658,6 +5682,10 @@ public:
                     if(outputs[c])juce::FloatVectorOperations::clear(outputs[c],frames);
             return false;
         }
+        struct AfsEarlyExit {
+            DlmsStage& stage;std::uint64_t epoch;bool handled=false;
+            ~AfsEarlyExit(){if(!handled)stage.suspendAfs(epoch);}
+        } afsEarly{dlmsStage_,epoch()};
         for(auto& p:channelPeaks_)p.store(0.f,std::memory_order_relaxed);
         for(auto& p:channelPeaksL_)p.store(0.f,std::memory_order_relaxed);
         for(auto& p:channelPeaksR_)p.store(0.f,std::memory_order_relaxed);
@@ -5859,6 +5887,7 @@ public:
         std::optional<armix::mixer::DynamicNativeSessionPublisher::CallbackRender> nativeCallback;
         if(channelIdRender)nativeCallback.emplace(nativePublisher_);
         DlmsStage::Render dlmsRender(dlmsStage_,generation,channelIdRender&&dlmsHardwareAllowed&&!masterMuted);
+        afsEarly.handled=true;
         const auto secondaryRoute=channelIdRender&&!masterMuted&&secondaryPflTap&&
             frames<=armix::mixer::DynamicPflCapture::capacity?
             armix::mixer::NativePflMonitor::secondaryRoute(secondaryPflTicket,splitMain):0;

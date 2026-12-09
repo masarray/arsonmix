@@ -28,6 +28,7 @@ int main(){
     for(int i=0;i<50;++i)render();
     assert(std::abs(buf[2].back()-.2f)<.001f);
     const auto prepared=stage.readback(7).preparedRevision;
+    const auto afsScope=stage.afsScope();
     d.outputs[0].gainDb=-6.;assert(stage.updateDesign(d));
     d.outputs[0].gainDb=-12.;assert(stage.updateDesign(d));stage.poll(7);
     assert(stage.readback(7).preparedRevision==prepared&&stage.readback(7).pending);
@@ -35,6 +36,7 @@ int main(){
     assert(stage.readback(7).appliedRevision==stage.readback(7).revision&&!stage.readback(7).pending);
     for(int i=0;i<40;++i)render();
     assert(std::abs(buf[2].back()-.2f*std::pow(10.f,-12.f/20.f))<.001f);
+    assert(stage.afsScope()==afsScope); // hot trim retained AFS runtime
     // Adding a muted destination must not fade an unchanged delayed
     // output into an empty delay ring. Assert continuity sample by sample.
     routes.push_back({"OUT-2","device:physical2",1,true});

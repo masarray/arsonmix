@@ -845,6 +845,15 @@ class Codec final {
             outputs.add(out);
         }
         set(root,"outputs",juce::var(outputs));
+        if(d.afsSettings!=armix::lms::afs::SavedSettings{}){
+            auto afs=object();const auto& o=d.afsSettings.options;
+            set(afs,"profile",o.profile);set(afs,"sensitivity",o.sensitivity);set(afs,"range",o.range);set(afs,"lift",o.lift);
+            juce::Array<juce::var> fixed;
+            for(std::size_t i=0;i<d.afsSettings.fixed.size();++i){const auto& n=d.afsSettings.fixed[i];if(n.hz==0.)continue;
+                auto row=object();set(row,"slot",int(i));set(row,"hz",n.hz);set(row,"depthDb",n.depthDb);set(row,"bandwidthHz",n.bandwidthHz);fixed.add(row);
+            }
+            set(afs,"fixed",juce::var(fixed));set(root,"afs",afs);
+        }
         return root;
     }
     static bool readOfflineSpeaker(const juce::var& v,
@@ -852,7 +861,7 @@ class Codec final {
         using armix::lms::OfflineSpeakerDraft;
         using armix::lms::OfflineSpeakerDraftPolicy;
         if(!strictKeys(v,{"schema","version","designRateHz","ways",
-                          "stereo","crossoverHz","outputs"})||
+                          "stereo","crossoverHz","outputs","afs"})||
            get(v,"schema").toString()!="arsonmix.lms.offline-draft.v1")
             return false;
         OfflineSpeakerDraft next;
@@ -909,6 +918,18 @@ class Codec final {
             // Patch ctor defaults to mute=true with portIdentity blank.
             // No saved hardware data is ever accepted by this decoder.
             next.outputs.push_back(std::move(p));
+        }
+        if(v.getDynamicObject()->hasProperty("afs")){
+            const auto a=get(v,"afs");auto& o=next.afsSettings.options;
+            if(!strictKeys(a,{"profile","sensitivity","range","lift","fixed"})||!integral(get(a,"profile"),o.profile,0,2)||
+               !integral(get(a,"sensitivity"),o.sensitivity,0,2)||!integral(get(a,"range"),o.range,0,2)||!integral(get(a,"lift"),o.lift,0,4))return false;
+            const auto fixed=get(a,"fixed");const auto* rows=fixed.getArray();if(!rows||rows->size()>12)return false;
+            for(const auto& row:*rows){int i=-1;armix::lms::afs::NotchSpec n;
+                if(!strictKeys(row,{"slot","hz","depthDb","bandwidthHz"})||!integral(get(row,"slot"),i,0,11)||
+                   !real(get(row,"hz"),n.hz,20.,384000.)||!real(get(row,"depthDb"),n.depthDb,4.,24.)||
+                   !real(get(row,"bandwidthHz"),n.bandwidthHz,.1,96000.)||next.afsSettings.fixed[std::size_t(i)].hz!=0.)return false;
+                next.afsSettings.fixed[std::size_t(i)]=n;
+            }
         }
         if(!OfflineSpeakerDraftPolicy::valid(next))return false;
         accepted=std::move(next);

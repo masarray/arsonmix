@@ -573,6 +573,14 @@ juce_add_binary_data(ARMixAssets SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/lms/dlms-v71-pfl.png"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/lms/afs-v3-steel-cap.png"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/lms/afs-v3-close.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/lms/afs-v3-key-25-idle.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/lms/afs-v3-key-25-active.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/lms/afs-v3-key-21-idle.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/lms/afs-v3-key-21-active.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/lms/afs-v3-key-19-idle.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/lms/afs-v3-key-19-active.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/lms/afs-v3-key-22-idle.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/lms/afs-v3-key-22-active.png"
     ${ARMIX_IMERSIB_SCENE_PNG_SOURCES}
     "${ARMIX_HARMONY_CHASSIS_RESOURCE}"
     "${ARMIX_HARMONY_FOREGROUND_RESOURCE}"
@@ -964,6 +972,25 @@ if((BUILD_TESTING OR ARMIX_DYNAMIC_EQ_FIELD_TEST) AND ARMIX_NATIVE_DYNAMIC_EQ_CA
   add_test(NAME DynamicEqNativeEditorInteractionStateAndPCM COMMAND ARMixDynamicEqNativeTests)
 endif()
 if(BUILD_TESTING)
+  add_executable(ARMixAfsV3CoreTests tests/afs_v3_core_test.cpp)
+  target_compile_features(ARMixAfsV3CoreTests PRIVATE cxx_std_20)
+  if(MSVC)
+    target_compile_options(ARMixAfsV3CoreTests PRIVATE /UNDEBUG)
+  else()
+    target_compile_options(ARMixAfsV3CoreTests PRIVATE -UNDEBUG)
+  endif()
+  add_test(NAME AfsV3PrecisionPcmAndResponsiveGeometry COMMAND ARMixAfsV3CoreTests)
+  add_executable(ARMixAfsSpectrumPresentationTests tests/afs_spectrum_presentation_test.cpp)
+  target_compile_features(ARMixAfsSpectrumPresentationTests PRIVATE cxx_std_20)
+  add_test(NAME AfsV3SpectrumPresentation COMMAND ARMixAfsSpectrumPresentationTests)
+  add_executable(ARMixAfsAnalysisTests tests/afs_analysis_test.cpp)
+  target_compile_features(ARMixAfsAnalysisTests PRIVATE cxx_std_20)
+  add_test(NAME AfsAnalysisSynthetic COMMAND ARMixAfsAnalysisTests)
+  find_package(Threads REQUIRED)
+  add_executable(ARMixAfsRuntimeTests tests/afs_runtime_test.cpp)
+  target_compile_features(ARMixAfsRuntimeTests PRIVATE cxx_std_20)
+  target_link_libraries(ARMixAfsRuntimeTests PRIVATE Threads::Threads)
+  add_test(NAME AfsRuntimeSynthetic COMMAND ARMixAfsRuntimeTests)
   # Explicit private profile only; no extra target in ordinary/public builds or FIELD.
   if(ARMIX_NATIVE_BENDER_CANDIDATE)
     add_subdirectory(tests/bender_native)

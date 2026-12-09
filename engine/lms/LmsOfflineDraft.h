@@ -4,6 +4,7 @@
 // This is exclusively session/CONTROL data. There is intentionally no
 // callback ordinal, ASIO writer, calibration authority or ARM capability.
 #include "PreparedSpeakerSystem.h"
+#include "AfsSettings.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -23,6 +24,7 @@ struct OfflineSpeakerDraft final {
     // OutputPatch reused only as a familiar *unassigned* DSP data carrier:
     // portIdentity MUST be blank, all outputs muted and voltageModel empty.
     std::vector<OutputPatch> outputs;
+    afs::SavedSettings afsSettings{}; // disconnected fixed filters/options only
 };
 class OfflineSpeakerDraftPolicy final {
     static bool token(const std::string& s,std::size_t max) noexcept {
@@ -33,7 +35,7 @@ class OfflineSpeakerDraftPolicy final {
     }
 public:
     [[nodiscard]] static bool valid(const OfflineSpeakerDraft& d) {
-        if(d.version!=OfflineSpeakerDraft::formatVersion||
+        if(d.version!=OfflineSpeakerDraft::formatVersion||!d.afsSettings.valid(d.designRateHz)||
            !std::isfinite(d.designRateHz)||d.designRateHz<8000.||
            d.designRateHz>384000.||d.ways<1||d.ways>16||
            d.crossoverHz.size()!=static_cast<std::size_t>(d.ways-1)||
