@@ -143,7 +143,7 @@ test('startup handoff raises mixer once after splash, without permanent topmost 
  assert.match(app,/if \(isAutoUpdateHealthProbe\(\)\)\s*\{\s*if \(window_\) window_->setVisible \(false\);/);
 });
 
-test('Aurora V3 photographic chassis, chromium PNG brand, original fader and canonical LEDs',()=>{
+test('Aurora V4 compact photographic chassis, chrome sweep, original fader and canonical LEDs',()=>{
  const splash=read('src/ArSonMixStartupSplash.h');
  const cmake=read('CMakeLists.txt');
  const svg=read('assets/startup/arsonmix-aurora-loading.svg');
@@ -151,12 +151,18 @@ test('Aurora V3 photographic chassis, chromium PNG brand, original fader and can
  const brand=readFileSync('assets/startup/aurora-wordmark-chromium.png');
  const thumb=readFileSync('assets/startup/aurora-fader-silver.png');
  assert.deepEqual(thumb,readFileSync('web/assets/faders/FADER-ARI-SILVER.png'));
- for(const [png,w,h] of [[chassis,360,360],[brand,768,256]]){
+ for(const [png,w,h] of [[chassis,320,320],[brand,384,128]]){
    assert.equal(png.subarray(0,8).toString('hex'),'89504e470d0a1a0a');
    assert.equal(png.readUInt32BE(16),w);
    assert.equal(png.readUInt32BE(20),h);
    assert.equal(png[25],6);
-   assert.ok(png.length<512*1024);
+   assert.ok(png.length<128*1024);
+ }
+ assert.ok(chassis.length+thumb.length<100*1024);
+ assert.ok(brand.length<40*1024);
+ {
+   const safe=155-Math.hypot(84,120);
+   assert.ok(safe>8);
  }
  assert.match(cmake,/assets\/startup\/aurora-v3-chassis\.png/);
  assert.match(cmake,/assets\/startup\/aurora-fader-silver\.png/);
@@ -170,6 +176,12 @@ test('Aurora V3 photographic chassis, chromium PNG brand, original fader and can
  assert.match(splash,/lanes_\[lane\]\.update \(animationDb \(ms, lane\), ms, meterRows\)/);
  assert.match(splash,/meterPainter_\.paint \(g, 0\.0f, 0\.0f, lanes_\[lane\]\)/);
  assert.match(splash,/4800\.0/);
+ assert.match(splash,/static constexpr int splashSize = 320/);
+ assert.match(splash,/rimShine_ \(makeRimShine\(\)\)/);
+ assert.match(splash,/std::fmod \(ms, 3200\.0\)/);
+ assert.match(splash,/drawImageTransformed \(rimShine_, juce::AffineTransform::rotation/);
+ assert.match(svg,/animation:shine 3\.2s linear infinite/);
+ assert.match(svg,/width="320" height="320" viewBox="0 0 360 360"/);
  assert.match(splash,/startTimerHz \(30\)/);
  assert.match(splash,/~ArSonMixStartupSplash\(\) override \{ stopTimer\(\); \}/);
  assert.match(splash,/g\.fillAll \(opaqueCover_ \? juce::Colour \(0xff0b1823\)\s*: juce::Colours::transparentBlack\)/);
