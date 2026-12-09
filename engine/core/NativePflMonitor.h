@@ -38,8 +38,8 @@ public:
         route_.store(key.route);channel_.store(key.channel.value);
         const auto ticket=++nextTicket_;
         active_.store(ticket);
-        // A device/output revocation racing publication must not leave a
-        // latent cue that can reappear after the output gate is restored.
+        // A revoked explicit physical lease cannot reappear. Logical
+        // selection is independent of temporary output authorization.
         if(key.route&&invalidation_.load()!=generation){revoke(ticket);return false;}
         return true;
     }

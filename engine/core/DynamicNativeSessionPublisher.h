@@ -476,7 +476,7 @@ public:
                 // Retain logical PFL on the same surviving channel; bind to
                 // the new graph identity, never to old physical output pins.
                 const auto cue=pflMonitor_.logicalSelection();
-                if(cue.value&&pflEligible(proposedDeviceEpoch,expectedRevision+1,cue))
+                if(!silentWorkspace&&cue.value&&pflEligible(proposedDeviceEpoch,expectedRevision+1,cue))
                     pflMonitor_.select({proposedDeviceEpoch,expectedRevision+1,0,cue});
                 else pflMonitor_.cancel();
                 const auto source=musicTempo_.selectedSource();
