@@ -20,7 +20,7 @@ constexpr CompressorLayout compressorLayout(int w,int h) noexcept {
     const int bh=h-76,gw=w-28-bayW,gh=w<700?86:w>=1008?76:96;
     g.graph={10,42,gw,bh};g.bay={gw+18,42,bayW,bh};
     g.meter={w-61,48,44,bh-12};
-    g.rows=std::clamp((g.meter.h-42)/14,1,24);
+    g.rows=std::clamp((g.meter.h-42+7)/14,1,24);
     const int ledH=g.rows*14-2;
     g.led={g.meter.x+5,g.meter.y+(g.meter.h-ledH)/2,10,ledH};
     g.history={44,65,gw-49,gh-40};g.slope={44,42+gh+26,gw-49,bh-gh-47};

@@ -161,10 +161,11 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
             if(!d->outputs.empty())return d->outputs[static_cast<std::size_t>(std::clamp(first_,0,int(d->outputs.size())-1))].outputId;
         }return {};
     }
+    void prepareCompMeter(){const auto geo=compGeometry();if(module_==Module::compressor&&geo.fits&&geo.rows!=compLedRows_){compLedRows_=geo.rows;compLed_.prepare(compLedRows_,true);}}
     void openDsp(std::string id,Module mode){
         if(id.empty())return;
         cancelEntry();menuId_.clear();filterOverlay_=false;dspId_=std::move(id);module_=mode;
-        selectedBand_=0;mapFirst_=0;compHistory_.reset();compLastMs_=-1.;notice_.clear();repaint();
+        selectedBand_=0;mapFirst_=0;compHistory_.reset();compLastMs_=-1.;prepareCompMeter();notice_.clear();repaint();
     }
     void openSelectedDsp(Module mode){openDsp(selectedId(),mode);}
     void openSelectedPort(){auto id=selectedId();if(!id.empty())openPorts(id);}
@@ -330,7 +331,7 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
         if(layout.fits)metal(g,compRect(layout.bay));
         for(int n=0;n<6;++n){
             const auto cell=compCell(n);const auto value=compValue(n);
-            const auto str=juce::String(values[n],n==1?1: n==2||n==3?1:1)+(n==1?" : 1":n==2||n==3?" ms":" dB");
+            const auto str=juce::String(values[n],1)+(n==1?" : 1":n==2||n==3?" ms":" dB");
             if(!layout.fits){drawValue(g,cell,names[n],str);continue;}
             text(g,names[n],cell.withHeight(14),10.f,juce::Colour(0xffc5d6dd),juce::Justification::centred);
             const float cx=float(cell.getCentreX()),cy=float(cell.getY()+32);
@@ -439,7 +440,7 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
     float yDb(double db)const{return float(plot().getY()+(3.-std::clamp(db,-60.,3.))*plot().getHeight()/63.);}
     bool fresh()const{return lastFrameMs_>=0.&&juce::Time::getMillisecondCounterHiRes()-lastFrameMs_<=250.;}
     void rebuild(){
-        const auto* d=design();geo_=embeddedLayout(getWidth(),getHeight(),d?int(d->outputs.size()):0,first_,focus_,offset_);
+        const auto* d=design();geo_=embeddedLayout(getWidth(),getHeight(),d?int(d->outputs.size()):0,first_,focus_,offset_);prepareCompMeter();
         first_=geo_.firstOutput;designRev_=engine_.dlmsDesignRevision();
         if(geo_.fits&&!focus_){const int n=meterRows(geo_.bank.h);if(n!=rows_){rows_=n;led_.prepare(rows_,true);lanes_={};mainLanes_={};}}
         if(!geo_.fits||!d){cachedWays_=0;for(auto& p:curves_)p.clear();for(auto& p:fills_)p.clear();return;}
@@ -473,10 +474,11 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
         if(designRev_!=engine_.dlmsDesignRevision()||(design()&&rate(*design())!=graphRate_))rebuild();
         if(!dspId_.empty()&&!dspOutput())closeDsp();
         if(module_==Module::compressor&&dspOutput()){
-            const auto geo=compGeometry();if(geo.fits&&geo.rows!=compLedRows_){compLedRows_=geo.rows;compLed_.prepare(compLedRows_,true);}
             const auto* r=route(dspId_);const int pin=r?r->ordinal:-1;
             if(compEpoch_!=read_.epoch||compPlan_!=read_.preparedRevision||compRevision_!=read_.appliedRevision||compPin_!=pin){compHistory_.reset();compLastMs_=-1.;compEpoch_=read_.epoch;compPlan_=read_.preparedRevision;compRevision_=read_.appliedRevision;compPin_=pin;}
-            if(advanced&&fresh()&&!read_.pending&&!read_.failed&&pin>=0&&pin<Stage::maxPins&&compHistory_.observe(read_.compressorGr[static_cast<std::size_t>(pin)]))compLastMs_=now;
+            const bool valid=r&&!r->mute&&fresh()&&!read_.pending&&!read_.failed&&pin>=0&&pin<Stage::maxPins&&read_.status[static_cast<std::size_t>(pin)]==Stage::Status::live;
+            if(!valid){compHistory_.reset();compLastMs_=-1.;}
+            else if(advanced&&compHistory_.observe(read_.compressorGr[static_cast<std::size_t>(pin)]))compLastMs_=now;
             if(compLastMs_>=0.&&now-compLastMs_>500.){compHistory_.reset();compLastMs_=-1.;}
         }
         if(auto* d=design())for(std::size_t i=0;i<std::min(d->outputs.size(),lanes_.size());++i){

@@ -17,10 +17,11 @@ struct CompressorGrBucket {
     std::uint64_t push(float gr,int frames) noexcept {
         if(frames<=0)return 0;
         if(std::isfinite(gr))peak=std::max(peak,std::max(0.f,gr));
-        elapsed+=frames;
-        if(elapsed<period)return 0;
-        elapsed%=period;
-        if(++sequence==0)++sequence;
+        const auto total=std::uint64_t(elapsed)+std::uint64_t(frames);
+        if(total<std::uint64_t(period)){elapsed=int(total);return 0;}
+        elapsed=int(total%std::uint64_t(period));
+        sequence+=std::uint32_t(total/std::uint64_t(period));
+        if(sequence==0)sequence=1;
         const auto value=(std::uint64_t(sequence)<<32)|std::bit_cast<std::uint32_t>(peak);
         peak=0.f;
         return value;

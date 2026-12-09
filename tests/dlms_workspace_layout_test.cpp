@@ -17,7 +17,8 @@ int main(){
         for(int i=0;i<6;++i){const auto k=c.knobs[i];check(k.x>=c.bay.x&&k.x+k.w<c.meter.x&&k.y+k.h<=c.bay.y+c.bay.h);}
         check(compressorLedSteps(0.f,c.rows)==0&&compressorLedSteps(24.f,c.rows)==c.rows);
     }
-    const auto fifty=compressorLayout(940,396);check(fifty.graph.w==674);
+    const auto fifty=compressorLayout(940,396);check(fifty.graph.w==674&&fifty.rows==19);
+    check(compressorLayout(528,366).rows==17&&compressorLayout(700,396).rows==19&&compressorLayout(1008,330).rows==14);
     armix::lms::CompressorGrBucket bucket;bucket.prepare(48000.);
     armix::lms::CompressorGrHistory history;
     check(bucket.push(7.f,1200)==0);
@@ -25,6 +26,7 @@ int main(){
     check(!history.observe(peak));bucket.push(2.f,2400);
     check(history.observe(bucket.push(4.f,2400))&&!history.at(118).valid&&history.latest().db==4.f);
     history.reset();check(!history.latest().valid);
+    bucket.prepare(48000.);check(armix::lms::compressorGrSequence(bucket.push(5.f,7200))==3);
     check(!layout(1024,minHeight-1,8,0).fits);
     for(int w:{1024,1280,1366,1440,1920,2560,3840})for(int h:{704,720,728,736,767,768,800,900,1020,1440})
     for(int n:{0,1,8,32})for(int first:{-20,0,3,31})for(bool focus:{false,true})
