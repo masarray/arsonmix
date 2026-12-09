@@ -2,14 +2,14 @@
 
 ## Windows build routes
 
-- Routine development: source checks only. For an executable, request `/arsonmix-ci field <exact HEAD>` once.
-- WebView installer: use **Windows WebView Setup / exact release promotion** with `setup_only: true`. Do not queue FIELD or full qualification for the same installer request.
+- Routine development: source checks only. For an executable, use **Fast Build Portable** (the default manual Windows lane) or request `/arsonmix-ci field <exact HEAD>` once.
+- WebView installer: use **Smart Installer Inno** with `setup_only: true`. Do not queue FIELD or full qualification for the same installer request.
 - M8, M9, legacy P0 integrated and Browser V8 qualification no longer auto-build on branch/PR updates in current source. They remain only for deliberate archived-branch runs, pinned to their exact HEAD. Do not resume them for daily development.
-- To publish already qualified Beta.3, promote its frozen run. Do not rebuild or repoint it after CI-only changes.
+- For release-ready Beta.3 use **Smart Installer Inno** in QUALIFY mode. This compiles only the WebView product, not the full native CTest suite, and hands off exactly one RC Setup.exe while retaining updater compatibility metadata and assets in the internal publisher transfer. Promote the frozen QUALIFY run without compiling again. Do not rebuild or repoint an already qualified run after CI-only changes.
 
 ## Windows WebView Setup only
 
-For a private installer, open **Windows WebView Setup / exact release promotion** on `releases/alpha/v0.5.0-beta.3`. Set the tag, exact branch commit and `setup_only: true`; leave `promote_run` blank. The `SETUP` run builds the application target, stages the pinned browser and vendor VB-CABLE, checks the package and uploads only the Setup.exe deliverable. No CTest build, installer migration matrix, portable delivery, release ZIP, tag, or public upload. The existing `QUALIFY`/`PROMOTE` modes remain for published assets and compatibility with frozen releases; a `SETUP` run is not public release evidence. Never rerun a qualified candidate to change how its existing installer is delivered.
+For a private installer, open **Smart Installer Inno** on `releases/alpha/v0.5.0-beta.3`. Set the tag, exact branch commit and `setup_only: true`; leave `promote_run` blank. The `SETUP` run builds the application target, stages the pinned browser and vendor VB-CABLE, checks the package and uploads only the Setup.exe deliverable. No CTest build, installer migration matrix, portable delivery, release ZIP, tag, or public upload. The existing `QUALIFY`/`PROMOTE` modes remain for published assets and compatibility with frozen releases; a `SETUP` run is not public release evidence. Never rerun a qualified candidate to change how its existing installer is delivered.
 
 
 ## Binding 2026-12-05 policy: fast source integration, separate release qualification

@@ -74,7 +74,7 @@ test('exact SHA and FAT are dispatched only when lightweight checks pass',async(
   assert.equal(got.kind,'dispatched');
   assert.deepEqual(calls.at(-1).data,{
     ref:'main',
-    inputs:{expected_sha:sha,package_fat:true,request_pr_number:'418'}
+    inputs:{expected_sha:sha,package_fat:true,request_pr_number:'418',field_preview:false}
   });
   const failed=async(path,method,data)=>path.includes('/actions/runs/7/jobs')?
     {jobs:[{name:'Fast native contracts (no Windows / JUCE checkout)',conclusion:'failure'}]}:
@@ -131,7 +131,7 @@ test('generic FEATURE chooses only verified changed-file scope and never a relea
   assert.equal(result.feature,'audio-io');
   assert.deepEqual(writes,[{path:'/actions/workflows/p1-windows.yml/dispatches',
     method:'POST',data:{ref:'main',inputs:{expected_sha:sha,
-      request_pr_number:'418',package_fat:false,feature_scope:'audio-io'}}}]);
+      request_pr_number:'418',package_fat:false,field_preview:false,feature_scope:'audio-io'}}}]);
   for(const files of [
     ['src/Main.cpp'],
     ['engine/device/DeviceSessionTransitionPolicy.h','engine/builtin_fx/ChannelCompressor.h'],
@@ -152,7 +152,7 @@ test('ordinary FAT retains complete CTest and has no plugin-special payload',asy
     if(path.includes('event=workflow_dispatch'))return {workflow_runs:[]};
     if(path.endsWith('/dispatches')){
       assert.deepEqual(data,{ref:'main',inputs:{expected_sha:sha,
-        package_fat:true,request_pr_number:'418'}});
+        package_fat:true,request_pr_number:'418',field_preview:false}});
       return null;
     }
     throw Error('MOCK_UNEXPECTED '+path);
@@ -231,7 +231,7 @@ test('FAT promotion cancels only obsolete same-PR native worker before one immut
     '/actions/workflows/p1-windows.yml/dispatches'
   ]);
   assert.deepEqual(writes.at(-1).data,{
-    ref:'main',inputs:{expected_sha:sha,package_fat:true,request_pr_number:'418'}
+    ref:'main',inputs:{expected_sha:sha,package_fat:true,request_pr_number:'418',field_preview:false}
   });
 });
 

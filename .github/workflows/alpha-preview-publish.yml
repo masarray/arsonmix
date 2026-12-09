@@ -1,4 +1,4 @@
-name: Windows WebView Setup / exact release promotion
+name: Smart Installer Inno
 run-name: ArSonMix ${{ inputs.release_tag }} ${{ inputs.promote_run != '' && 'PROMOTE' || (inputs.setup_only && 'SETUP' || 'QUALIFY') }} ${{ inputs.expected_sha }}
 
 # Manual Setup, or owner-comment qualification and promotion; no branch-push builds.
@@ -218,7 +218,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           [string[]]$browserFlags=@()
           if($env:ARMIX_BROWSER_BETA -ceq '1'){$browserFlags+='-DARMIX_BROWSER_WORKSPACE=ON'}
-          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -C cmake/WebViewFullFxQualificationCache.cmake -DBUILD_TESTING=${{ inputs.setup_only && 'OFF' || 'ON' }} "-DARMIX_RELEASE_TAG=$env:ARMIX_RELEASE_TAG" "-DJUCE_ROOT=$PWD/third_party/JUCE" "-DJUCE_WEBVIEW2_PACKAGE_LOCATION=$PWD/.deps" "-DANTIVALS_ROOT=$PWD/av-source" "-DANTIVALS_UI_DIR=$PWD/av-ui" @browserFlags
+          $buildTests = if ($env:ARMIX_BROWSER_BETA -ceq '1') { 'OFF' } else { 'ON' }
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -C cmake/WebViewFullFxQualificationCache.cmake "-DBUILD_TESTING=$buildTests" "-DARMIX_RELEASE_TAG=$env:ARMIX_RELEASE_TAG" "-DJUCE_ROOT=$PWD/third_party/JUCE" "-DJUCE_WEBVIEW2_PACKAGE_LOCATION=$PWD/.deps" "-DANTIVALS_ROOT=$PWD/av-source" "-DANTIVALS_UI_DIR=$PWD/av-ui" @browserFlags
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node scripts/check_approved_native_gui_release.mjs --source-only --bundle build/approved_gui
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -240,14 +241,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build release application only
-        if: inputs.setup_only || (env.ARMIX_M9_PUBLIC_BETA != '1' && env.ARMIX_WEBVIEW_PUBLIC_BETA != '1')
+        if: env.ARMIX_BROWSER_BETA == '1' || (env.ARMIX_M9_PUBLIC_BETA != '1' && env.ARMIX_WEBVIEW_PUBLIC_BETA != '1')
         shell: pwsh
         run: |
           cmake --build build --config Release --parallel 2 --target ARMixConsole
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Verify public Windows Beta native test suite
-        if: ${{ !inputs.setup_only && (env.ARMIX_M9_PUBLIC_BETA == '1' || env.ARMIX_WEBVIEW_PUBLIC_BETA == '1') }}
+        if: ${{ env.ARMIX_BROWSER_BETA != '1' && (env.ARMIX_M9_PUBLIC_BETA == '1' || env.ARMIX_WEBVIEW_PUBLIC_BETA == '1') }}
         shell: pwsh
         run: |
           cmake --build build --config Release --parallel 2
@@ -742,6 +743,16 @@ jobs:
         run: |
           python scripts/release_trust_manifest.py create --directory release --platform windows --tag $env:ARMIX_RELEASE_TAG --sha $env:GITHUB_SHA
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Upload the one exact Setup.exe for RC testing
+        if: ${{ !inputs.setup_only && env.ARMIX_BROWSER_BETA == '1' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ArSonMix-Windows-WebView-RC-Setup-${{ inputs.expected_sha }}
+          path: release/ArSonMix-${{ inputs.release_tag }}-Windows-x64-Setup.exe
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
       - name: Transfer verified candidate to isolated publisher
         if: ${{ !inputs.setup_only }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
