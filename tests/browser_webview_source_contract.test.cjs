@@ -68,7 +68,7 @@ test("WebView docks Browser below the measured full-width WebView ribbon",()=>{
  assert.match(ribbon,/operation:'RIBBON_METRICS',navigationBottom,commandsBottom/);
  assert.match(app,/double\(args\.getProperty\("commandsBottom",0\)\),mixerZoom_\.factor\(\)/);
  assert.match(host,/belowMixerRibbon\(base,ribbonBottom_\)/);
- assert.match(host,/workspace_\.place\(area,g,pane\)/);
+ assert.match(host,/workspace_\.place\(area,present,pane\)/);
 });
 
 
@@ -81,8 +81,8 @@ test("The Browser is a body-only child; the original ribbon and caption stay int
  const css=read("scripts/clean_ribbon_v6.css");
  const toolbar=read("src/browser/NativeBrowserWorkspace.h");
  assert.match(host,/dockPane_\.addToDesktop\(0,parent\)/);
- assert.match(host,/SetWindowPos\(child,HWND_TOP/);
- assert.match(host,/mixer_\.setBounds\(pane\?area:/);
+ assert.match(host,/SetWindowPos\(background,foreground,/);
+ assert.match(host,/mixerPlane_\.addAndMakeVisible\(mixer_\);/);
  assert.match(app,/setProperty\("dockBodyWidth",browserHost_->dockBodyWidth\(\)\)/);
  assert.match(ribbon,/app.style.setProperty\('--armix-dock-body-width',width\+'px'\)/);
  assert.match(ribbon,/header.append\(caption\)/);
@@ -91,21 +91,22 @@ test("The Browser is a body-only child; the original ribbon and caption stay int
  assert.doesNotMatch(toolbar,/hideButton|closeButton\.setComponentID/);
 });
 
-test("WebView modal yields only the native dock HWND; no transport or workspace mutations",()=>{
+test("One foreground region puts every popup above Browser without manipulating media",()=>{
  const {readFileSync}=require("node:fs"),{join}=require("node:path");
  const read=p=>readFileSync(join(__dirname,"..",p),"utf8");
  const host=read("src/browser/WebViewBrowserHost.h");
  const app=read("src/Main.cpp");
  const ribbon=read("site/preview-v2/assets/clean-ribbon-v6.js");
- assert.match(ribbon,/operation:'SHELL_MODAL',active/);
- assert.match(ribbon,/attributeFilter:\['hidden','open','aria-modal'\]/);
- assert.match(app,/if\(active.isBool\(\)\)browserHost_->setMixerModalActive\(bool\(active\)\)/);
- assert.match(host,/const bool show=dockAttached_&&!mixerModalActive_;/);
- const transition=host.split("void setMixerModalActive")[1].split("double dockBodyWidth")[0];
- assert.match(transition,/syncDockVisibility\(\)/);
+ const bridge=read("web/approved-native-bridge.js");
+ assert.match(ribbon,/operation:'SHELL_FOREGROUND',modal:modal\|\|overflow,regions/);
+ assert.match(ribbon,/role="dialog"/);
+ assert.match(bridge,/root.setAttribute\("data-armix-mixer-foreground",""\)/);
+ assert.match(app,/setMixerForeground\(bool\(modal\),regions.getArray\(\)\)/);
+ assert.match(host,/SetWindowPos\(background,foreground,/);
+ assert.match(host,/combine\(dockPixels_,RGN_DIFF\)/);
+ assert.match(host,/combine\(rect,RGN_OR\)/);
+ assert.match(host,/SetWindowRgn\(dockedMixerHandle_,region,TRUE\)/);
+ assert.doesNotMatch(host,/HWND_TOP|setMixerModalActive|syncDockVisibility/);
+ const transition=host.split("void setMixerForeground")[1].split("double dockBodyWidth")[0];
  assert.doesNotMatch(transition,/workspace_\.(toggle|hide|close|save|open)/);
- const hide=host.split("void syncDockVisibility()")[1].split("class DockPane")[0];
- assert.match(hide,/dockPane_\.setVisible\(show\);/);
- assert.match(hide,/workspace_\.syncDockPresentation\(\);/);
- assert.doesNotMatch(hide,/workspace_\.(toggle|hide|close|save|open)/);
 });
