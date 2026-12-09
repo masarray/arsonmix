@@ -10,6 +10,7 @@
 #include "../integration/ApprovedNativeRuntimeSnapshot.h"
 #include "../integration/ApprovedNativeControlIntent.h"
 #include "LiveAudioEngine.h"
+#include "lms/NativeDlmsWorkspace.h"
 #if defined(_WIN32)
 #include "ApplicationInputCatalogWin.h"
 #endif
@@ -1085,6 +1086,11 @@ public:
                   serviceMidi();
                   if(midi_.active()&&!midiPollTimer_.isTimerRunning())midiPollTimer_.startTimer(midi_.cadenceMs());
               })
+              .withEventListener ("arMixDlmsOpen",[this](juce::var){
+                  if(updaterProbeMode_||sessionLifecycleShuttingDown_)return;
+                  if(!dlmsWindow_)dlmsWindow_=std::make_unique<armix::lms::ui::NativeDlmsWorkspace>(*this,engine_);
+                  if(!dlmsWindow_->present())emitNotice("Unable to open DLMS",true);
+              })
               .withEventListener ("arMixPerformanceWindowOpen",[this](juce::var scope){openPerformanceWindow(scope);})
               .withEventListener ("arMixPerformanceAssistant",[this](juce::var state){if(performanceWindow_)performanceWindow_->emit("arMixPerformanceAssistant",state);})
               .withEventListener ("arMixMidiWindowOpen",[this](juce::var){
@@ -1581,6 +1587,7 @@ public:
 #endif
         catalog_.onChanged = nullptr;
         soundPadChooser_.reset();
+        dlmsWindow_.reset();
         stopPerformance("STOPPED");performanceCompletedJob_.reset();performanceWindow_.reset();
         midiWindow_.reset();
         soundPadWindow_.reset();
@@ -1682,6 +1689,7 @@ private:
     std::unique_ptr<SoundPadDesktopWindow> soundPadWindow_;
     std::unique_ptr<MidiDesktopWindow> midiWindow_;
     std::unique_ptr<PerformanceDesktopWindow> performanceWindow_;
+    std::unique_ptr<armix::lms::ui::NativeDlmsWorkspace> dlmsWindow_;
     juce::var performanceWindowScope_;
     std::uint64_t soundPadPublished_=0;
     bool soundPadSubscribed_=false;

@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#include "../src/lms/DlmsWorkspaceLayout.h"
+#include <cstdlib>
+#include <iostream>
+#include <limits>
+using namespace armix::lms::ui;
+void check(bool ok){if(!ok){std::cerr<<"DLMS assertion failed\n";std::abort();}}
+int main(){
+    check(!layout(1023,768,8,0).fits);
+    check(!layout(1024,767,8,0).fits);
+    for(int w:{1024,1280,1440,1920,2560,3840})for(int h:{768,800,900,1020,1440})
+    for(int n:{0,1,8,32})for(int first:{-20,0,3,31})for(bool focus:{false,true})
+    for(int delta:{-5000,0,5000}){
+        auto g=layout(w,h,n,first,focus,delta);
+        check(g.fits&&g.graph.w>0&&g.graph.h>=150);
+        check(g.graph.x+g.graph.w<=w&&g.graph.y+g.graph.h<h-footer);
+        check(g.inspectorOverlay==(w<1400));
+        if(!g.inspectorOverlay)check(g.inspector.x>=g.graph.x+g.graph.w&&g.inspector.x+g.inspector.w<=w);
+        if(focus){check(g.bank.w==0&&g.main.w==0);continue;}
+        check(g.main.x==8&&g.main.w==stripWidth&&g.bank.x>=g.main.x+g.main.w);
+        check(g.bank.h>=384||g.compact);
+        check(g.bank.h>=minBank&&g.bank.y+g.bank.h<=h-footer&&g.graph.y+g.graph.h<g.bank.y);
+        check(g.bank.x+g.bank.w<=w&&g.firstOutput>=0&&g.firstOutput+g.visibleOutputs<=n);
+        auto next=layout(w,h,n,pageBank(g,1));check(next.firstOutput>=g.firstOutput);
+        auto prev=layout(w,h,n,pageBank(g,-1));check(prev.firstOutput<=g.firstOutput);
+    }
+    check(layout(1920,1020,8,0).graph==Rect{18,175,1510,378});
+    check(layout(1440,900,8,0).graph==Rect{18,175,1095,322});
+    check(layout(1280,800,8,0).graph.h==226);
+    check(layout(1024,768,8,0).graph.h==194);
+    check(layout(1024,768,8,0,true).graph.h==506);
+    for(double rate:{8000.,44100.,48000.,96000.,192000.}){
+        check(validSplits(defaultSplits,rate));
+        for(int k=0;k<=1000;++k){
+            double p=k/1000.;check(std::abs(fractionAt(hzAt(p,rate),rate)-p)<1e-10);
+            for(std::size_t i=0;i<3;++i){
+                auto a=moveSplit(defaultSplits,i,hzAt(p,rate),rate);
+                check(validSplits(a,rate));
+                for(std::size_t j=0;j<3;++j)if(j!=i)check(a[j]==defaultSplits[j]);
+            }
+        }
+        for(std::size_t i=0;i<3;++i){
+            auto up=keyboardSplit(defaultSplits,i,1,false,rate);
+            auto fine=keyboardSplit(defaultSplits,i,1,true,rate);
+            check(validSplits(up,rate)&&up[i]>fine[i]&&fine[i]>defaultSplits[i]);
+            check(moveSplit(defaultSplits,i,std::numeric_limits<double>::quiet_NaN(),rate)==defaultSplits);
+        }
+    }
+    check(!validSplits(defaultSplits,0.));
+    check(moveSplit(defaultSplits,3,100.,48000.)==defaultSplits);
+    std::cout<<"DLMS responsive layout and crossover intent PASS\n";
+}

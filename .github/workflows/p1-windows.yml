@@ -281,6 +281,14 @@ jobs:
         run: |
           g++ -std=c++20 -O2 -Wall -Wextra -Werror tests/mixer_routing_plan_test.cpp -o "$RUNNER_TEMP/armix-native-routing-pcm"
           "$RUNNER_TEMP/armix-native-routing-pcm"
+      - name: DLMS focused portable layout, edit and PCM regressions
+        shell: bash
+        run: |
+          set -euo pipefail
+          for name in dlms_workspace_layout_test dlms_offline_editor_test dlms_live_speaker_stage_test lms_prepared_speaker_pcm_test lms_offline_session_draft_test lms_synthetic_realtime_budget_test; do
+            g++ -std=c++20 -O2 -DNDEBUG -fno-fast-math -Wall -Wextra -Werror "tests/${name}.cpp" -o "$RUNNER_TEMP/${name}"
+            "$RUNNER_TEMP/${name}"
+          done
       - name: Reverb-Sis portable wet return / mono fold regression (no JUCE)
         shell: bash
         env:

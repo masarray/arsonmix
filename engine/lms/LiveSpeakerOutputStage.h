@@ -1,0 +1,267 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#pragma once
+#include "LmsOfflineDraft.h"
+#include "../core/RealtimeRoutePublisher.h"
+#include <bitset>
+
+namespace armix::lms {
+// Single primary-device sink; no device ownership or additional render graph.
+// CONTROL submits validated pin identities, AUDIO uses the leased MAIN PCM.
+// Occupied mixer destinations always take precedence, including fade targets.
+class LiveSpeakerOutputStage final {
+public:
+    static constexpr int maxPins=256,maxRoutes=32,fadeSamples=128;
+    using Occupied=std::bitset<maxPins>;
+    struct Route {std::string outputId,identity;int ordinal=-1;bool mute=false;};
+    enum class Status:int {pending,live,occupied,missing,muted};
+    struct Readback {
+        std::uint64_t epoch=0,revision=0,appliedRevision=0,preparedRevision=0,frames=0;
+        double sampleRate=0.;
+        bool pending=false,failed=false;
+        std::array<Status,maxPins> status{};
+        std::array<float,maxPins> peak{};
+    };
+private:
+    struct Intent {
+        std::uint64_t epoch=0,revision=0;
+        double rate=0.;int capacity=0,count=0;
+        OfflineSpeakerDraft design;std::vector<Route> routes;
+        std::array<std::uint64_t,maxPins> token{};
+    };
+    struct Plan {
+        std::uint64_t epoch=0,revision=0;int capacity=0,count=0,historyFrames=0;
+        std::array<std::uint64_t,maxPins> token{};
+        std::array<float*,maxPins> buffers{};
+        std::vector<float> scratch;
+        std::unique_ptr<PreparedSpeakerSystem> dsp;
+        bool render(const float* l,const float* r,int n) noexcept {
+            return dsp->process(epoch,revision,l,r,buffers.data(),count,n,true);
+        }
+    };
+    struct Transition {
+        std::shared_ptr<Plan> old,next; // no refcount traffic on AUDIO
+        // Warm replacement delay history while the old authorized path plays.
+        int elapsed=0,warmup=0;
+        std::array<int,maxPins> ramp{};
+        std::atomic<bool> settled{false};
+        std::atomic<std::uint64_t> frames{0};
+        // One coherent bounded batch. CONTROL writes atomics between odd/even
+        // sequence values; AUDIO tries once per slice and keeps the old targets
+        // on contention. No spinning, locks, allocation or ownership traffic.
+        mutable std::atomic<std::uint64_t> gainSequence{0};
+        mutable std::array<std::atomic<float>,maxRoutes> gainTargets{};
+        std::size_t gainCount=0;
+        std::uint64_t audioGainRevision=0;
+        std::atomic<std::uint64_t> appliedIntent{0};
+        std::array<std::atomic<int>,maxPins> status{};
+        std::array<std::atomic<float>,maxPins> peak{};
+    };
+    using Publisher=armix::rt::RealtimeRoutePublisher<Transition>;
+    Publisher publisher_;
+    std::optional<Intent> desired_;
+    std::shared_ptr<Plan> current_;
+    std::array<std::atomic<std::uint64_t>,maxPins> authority_{};
+    std::uint64_t revision_=0,token_=0;
+    bool dirty_=false,failed_=false;
+    static const OutputPatch* output(const OfflineSpeakerDraft& d,const std::string& id) noexcept {
+        for(const auto& p:d.outputs)if(p.outputId==id)return &p;
+        return nullptr;
+    }
+    static bool sameRoute(const Intent& a,const Intent& b,const Route& r) noexcept {
+        for(const auto& old:a.routes)if(old.ordinal==r.ordinal&&old.outputId==r.outputId&&
+            old.identity==r.identity&&old.mute==r.mute){
+            const auto* x=output(a.design,r.outputId);const auto* y=output(b.design,r.outputId);
+            return x&&y&&x->section==y->section&&x->sourceSide==y->sourceSide;
+        }
+        return false;
+    }
+    static bool sameDspExceptGain(const Intent& a,const Intent& b) noexcept {
+        if(a.epoch!=b.epoch||a.rate!=b.rate||a.count!=b.count||a.capacity!=b.capacity||
+           a.design.ways!=b.design.ways||a.design.stereo!=b.design.stereo||
+           a.design.crossoverHz!=b.design.crossoverHz||a.routes.size()!=b.routes.size())return false;
+        for(std::size_t i=0;i<a.routes.size();++i){
+            const auto& x=a.routes[i];const auto& y=b.routes[i];
+            if(x.outputId!=y.outputId||x.identity!=y.identity||x.ordinal!=y.ordinal||x.mute!=y.mute)return false;
+            const auto* p=output(a.design,x.outputId);const auto* q=output(b.design,y.outputId);
+            if(!p||!q||p->section!=q->section||p->sourceSide!=q->sourceSide||p->delayMs!=q->delayMs||
+               p->polarityInverted!=q->polarityInverted||p->limiterEnabled!=q->limiterEnabled||
+               p->ceilingDbfs!=q->ceilingDbfs||p->peq.size()!=q->peq.size())return false;
+            for(std::size_t j=0;j<p->peq.size();++j){const auto& e=p->peq[j];const auto& f=q->peq[j];
+                if(e.frequencyHz!=f.frequencyHz||e.q!=f.q||e.gainDb!=f.gainDb||e.enabled!=f.enabled)return false;}
+        }
+        return true;
+    }
+    static void publishGains(const Transition& t,const Intent& w) noexcept {
+        // seq_cst is confined to bounded per-edit/per-block mailbox traffic.
+        // No individual control writes can be observed as an accepted batch.
+        const auto seq=w.revision*2;
+        t.gainSequence.store(seq-1,std::memory_order_seq_cst);
+        for(std::size_t i=0;i<w.routes.size();++i)
+            t.gainTargets[i].store(static_cast<float>(std::pow(10.,output(w.design,w.routes[i].outputId)->gainDb/20.)),std::memory_order_seq_cst);
+        t.gainSequence.store(seq,std::memory_order_seq_cst);
+    }
+    static std::shared_ptr<Plan> prepare(const Intent& w){
+        auto p=std::make_shared<Plan>();
+        p->epoch=w.epoch;p->revision=w.revision;p->capacity=w.capacity;p->count=w.count;p->token=w.token;
+        SpeakerSystemRequest req;
+        req.deviceEpoch=w.epoch;req.graphRevision=w.revision;req.sampleRate=w.rate;
+        req.maxFrames=w.capacity;req.activeOutputChannels=w.count;req.ways=w.design.ways;
+        req.stereo=w.design.stereo;req.digitalOutputOnly=true;req.crossoverHz=w.design.crossoverHz;
+        const auto samples=w.routes.size()*static_cast<std::size_t>(w.capacity);
+        if(samples>req.scratchBudgetBytes/sizeof(float))return {};
+        req.scratchBudgetBytes-=samples*sizeof(float);p->scratch.resize(samples);
+        for(std::size_t i=0;i<w.routes.size();++i){
+            const auto& r=w.routes[i];auto patch=*output(w.design,r.outputId);
+            patch.portIdentity=r.identity;patch.mute=r.mute;
+            if(!r.mute)p->historyFrames=std::max(p->historyFrames,static_cast<int>(std::ceil(patch.delayMs*w.rate/1000.)));
+            req.outputs.push_back(std::move(patch));req.verifiedPorts.push_back({r.identity,r.ordinal});
+            p->buffers[static_cast<std::size_t>(r.ordinal)]=p->scratch.data()+i*static_cast<std::size_t>(w.capacity);
+        }
+        // Delayed samples must also contain settled crossover history. Bound
+        // the extra pre-roll to four cycles of the lowest validated split.
+        if(p->historyFrames&&!w.design.crossoverHz.empty())
+            p->historyFrames+=static_cast<int>(std::ceil(4.*w.rate/w.design.crossoverHz.front()));
+        if(!PreparedSpeakerSystem::prepare(req,p->dsp).ok())return {};
+        return p;
+    }
+public:
+    bool submit(std::uint64_t epoch,double rate,int capacity,int count,const OfflineSpeakerDraft& design,std::vector<Route> routes){
+        if(routes.empty()){clear();return true;}
+        if(!epoch||count<1||count>maxPins||capacity<1||capacity>8192||routes.size()>maxRoutes||
+           !std::isfinite(rate)||rate<8000.||rate>384000.||!OfflineSpeakerDraftPolicy::valid(design))return false;
+        Intent w{epoch,revision_+1,rate,capacity,count,design,std::move(routes),{}};
+        w.design.designRateHz=rate;
+        if(!OfflineSpeakerDraftPolicy::valid(w.design))return false;
+        Occupied used;std::unordered_set<std::string> ids,names;
+        for(const auto& r:w.routes){
+            if(r.ordinal<0||r.ordinal>=count||r.identity.empty()||r.identity.starts_with("DEMO-")||
+               used.test(static_cast<std::size_t>(r.ordinal))||!ids.insert(r.outputId).second||
+               !names.insert(r.identity).second||!output(w.design,r.outputId))return false;
+            used.set(static_cast<std::size_t>(r.ordinal));
+        }
+        if(desired_&&desired_->epoch!=epoch)clear();
+        for(const auto& r:w.routes)if(!r.mute){
+            const auto i=static_cast<std::size_t>(r.ordinal);
+            w.token[i]=desired_&&sameRoute(*desired_,w,r)&&desired_->token[i]?desired_->token[i]:++token_;
+        }
+        revision_=w.revision;
+        // A changed pin/band/mute immediately loses its old authorization.
+        // Unchanged destinations continue while the latest DSP intent coalesces.
+        for(std::size_t i=0;i<authority_.size();++i)authority_[i].store(w.token[i],std::memory_order_release);
+        const auto* installed=publisher_.controlPrepared(epoch,publisher_.lastRevision());
+        const bool hot=desired_&&!dirty_&&!failed_&&installed&&installed->settled.load(std::memory_order_acquire)&&
+            installed->gainCount==w.routes.size()&&sameDspExceptGain(*desired_,w);
+        if(hot)publishGains(*installed,w);
+        desired_=std::move(w);dirty_=!hot;failed_=false;return true;
+    }
+    bool updateDesign(const OfflineSpeakerDraft& d){
+        if(!desired_)return true;
+        return submit(desired_->epoch,desired_->rate,desired_->capacity,desired_->count,d,desired_->routes);
+    }
+    bool updateRoutes(const OfflineSpeakerDraft& d,std::vector<Route> routes){
+        if(routes.empty()){clear();return true;}
+        return desired_&&submit(desired_->epoch,desired_->rate,desired_->capacity,desired_->count,d,std::move(routes));
+    }
+    void clear() noexcept {
+        for(auto& a:authority_)a.store(0,std::memory_order_release);
+        desired_.reset();dirty_=false;failed_=false;publisher_.unpublish();current_.reset();
+    }
+    const std::vector<Route>& routes() const noexcept {
+        static const std::vector<Route> empty;return desired_?desired_->routes:empty;
+    }
+    std::uint64_t desiredEpoch() const noexcept {return desired_?desired_->epoch:0;}
+    // Existing message-thread poll; no wait and one latest pending intent.
+    void poll(std::uint64_t epoch) noexcept {
+        publisher_.pollRetirement();
+        if(desired_&&desired_->epoch!=epoch){clear();return;}
+        if(!desired_||!dirty_)return;
+        const auto* prior=publisher_.controlPrepared(epoch,publisher_.lastRevision());
+        if(prior&&!prior->settled.load(std::memory_order_acquire))return;
+        try {
+            auto plan=prepare(*desired_);
+            if(!plan){dirty_=false;failed_=true;return;}
+            auto t=std::make_unique<Transition>();t->next=plan;
+            t->gainCount=desired_->routes.size();publishGains(*t,*desired_);
+            if(current_&&current_->epoch==epoch&&current_->count==plan->count&&current_->capacity==plan->capacity)
+                t->old=current_;
+            if(t->old)t->warmup=plan->historyFrames;
+            if(prior&&t->old)for(std::size_t i=0;i<t->ramp.size();++i)
+                if(t->old->token[i]&&t->old->token[i]==plan->token[i]&&
+                   prior->status[i].load(std::memory_order_acquire)==static_cast<int>(Status::live))t->ramp[i]=fadeSamples;
+            auto snap=std::make_unique<Publisher::Snapshot>();snap->deviceEpoch=epoch;
+            snap->graphRevision=desired_->revision;snap->prepared=std::move(t);
+            const auto rev=publisher_.lastRevision();
+            const auto result=prior?publisher_.publishContinuous(std::move(snap),rev,epoch):
+                publisher_.publish(std::move(snap),rev,epoch);
+            if(result==Publisher::Result::applied){current_=std::move(plan);dirty_=false;failed_=false;}
+            else if(result!=Publisher::Result::retirementFull){dirty_=false;failed_=true;}
+        }catch(...){dirty_=false;failed_=true;}
+    }
+    Readback readback(std::uint64_t epoch) const noexcept {
+        Readback r;r.epoch=epoch;
+        if(!desired_||desired_->epoch!=epoch)return r;
+        r.revision=desired_->revision;r.sampleRate=desired_->rate;r.pending=dirty_;r.failed=failed_;
+        const auto* p=publisher_.controlPrepared(epoch,publisher_.lastRevision());
+        if(!p){r.pending=!r.failed;return r;}
+        r.preparedRevision=publisher_.lastRevision();
+        r.appliedRevision=p->appliedIntent.load(std::memory_order_acquire);
+        r.pending=r.pending||r.appliedRevision!=r.revision||!p->settled.load(std::memory_order_acquire);r.frames=p->frames.load(std::memory_order_acquire);
+        for(const auto& route:desired_->routes){
+            const auto i=static_cast<std::size_t>(route.ordinal);
+            if(route.mute){r.status[i]=Status::muted;continue;}
+            if(p->next->token[i]!=desired_->token[i])continue;
+            r.status[i]=static_cast<Status>(p->status[i].load(std::memory_order_acquire));
+            r.peak[i]=p->peak[i].load(std::memory_order_acquire);
+        }
+        return r;
+    }
+    class Render final {
+        LiveSpeakerOutputStage& owner_;Publisher::ReadLease lease_;Transition* t_=nullptr;
+    public:
+        Render(LiveSpeakerOutputStage& owner,std::uint64_t epoch,bool allowed) noexcept
+            :owner_(owner),lease_(owner.publisher_.acquire(!allowed)){
+            if(const auto* s=lease_.get(epoch))t_=s->prepared.get();
+        }
+        bool active() const noexcept {return t_!=nullptr;}
+        void process(const float* l,const float* r,float* const* hw,int count,int n,const Occupied& occupied) noexcept {
+            auto* t=t_;if(!t||!hw||!l||!r||count!=t->next->count||n<1||n>t->next->capacity)return;
+            const auto seq=t->gainSequence.load(std::memory_order_seq_cst);
+            if(!(seq&1U)&&seq/2!=t->audioGainRevision){
+                std::array<float,maxRoutes> gains{};
+                for(std::size_t i=0;i<t->gainCount;++i)gains[i]=t->gainTargets[i].load(std::memory_order_seq_cst);
+                if(t->gainSequence.load(std::memory_order_seq_cst)==seq){
+                    for(std::size_t i=0;i<t->gainCount;++i)t->next->dsp->setDigitalGain(i,gains[i]);
+                    t->audioGainRevision=seq/2;
+                }
+            }
+            if(!t->next->render(l,r,n))return;
+            const int transitionFrames=t->warmup+fadeSamples;
+            const bool oldOk=t->elapsed<transitionFrames&&t->old&&t->old->render(l,r,n);
+            for(int pin=0;pin<count;++pin){
+                const auto i=static_cast<std::size_t>(pin);
+                const auto token=owner_.authority_[i].load(std::memory_order_acquire);
+                const bool next=token&&t->next->token[i]==token,old=token&&oldOk&&t->old->token[i]==token;
+                if(!next&&!old)continue;
+                if(occupied.test(i)||!hw[pin]){
+                    t->ramp[i]=0;t->peak[i].store(0.f,std::memory_order_release);
+                    t->status[i].store(static_cast<int>(occupied.test(i)?Status::occupied:Status::missing),std::memory_order_release);continue;
+                }
+                const auto* a=old?t->old->buffers[i]:nullptr;const auto* b=next?t->next->buffers[i]:nullptr;
+                auto& ramp=t->ramp[i];float peak=0.f;
+                for(int j=0;j<n;++j){
+                    const int afterWarmup=t->elapsed+j+1-t->warmup;
+                    const float x=std::clamp(static_cast<float>(afterWarmup)/fadeSamples,0.f,1.f);
+                    if(!a&&afterWarmup<=0){hw[pin][j]=0.f;continue;}
+                    const float y=static_cast<float>(ramp<fadeSamples?++ramp:fadeSamples)/fadeSamples;
+                    const float v=(a?(a[j]*(1.f-x)+(b?b[j]*x:0.f)):(b?b[j]:0.f))*y;
+                    hw[pin][j]=v;peak=std::max(peak,std::abs(v));
+                }
+                t->peak[i].store(peak,std::memory_order_release);t->status[i].store(static_cast<int>(Status::live),std::memory_order_release);
+            }
+            t->elapsed=std::min(transitionFrames,t->elapsed+n);t->frames.fetch_add(static_cast<std::uint64_t>(n),std::memory_order_release);
+            t->appliedIntent.store(t->audioGainRevision,std::memory_order_release);
+            if(t->elapsed>=transitionFrames)t->settled.store(true,std::memory_order_release);
+        }
+    };
+};
+} // namespace armix::lms
