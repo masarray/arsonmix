@@ -568,6 +568,9 @@ juce_add_binary_data(ARMixAssets SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/startup/aurora-v3-chassis.png"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/startup/aurora-fader-silver.png"
     "${CMAKE_CURRENT_SOURCE_DIR}/web/assets/faders/FADER-ARI-SILVER.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/lms/dlms-v71-brushed.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/lms/dlms-v71-keys.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/lms/dlms-v71-pfl.png"
     ${ARMIX_IMERSIB_SCENE_PNG_SOURCES}
     "${ARMIX_HARMONY_CHASSIS_RESOURCE}"
     "${ARMIX_HARMONY_FOREGROUND_RESOURCE}"
