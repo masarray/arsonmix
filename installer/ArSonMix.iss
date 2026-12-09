@@ -30,7 +30,14 @@ OutputDir={#OutputRoot}
 OutputBaseFilename=ArSonMix-Windows-x64-Setup-Preview
 SetupIconFile={#SourceRoot}\arsonmix-app.ico
 UninstallDisplayIcon={app}\ArSonMix.exe
+#ifdef BundledBrowserRuntime
+; Compress the large, qualified CEF tree once. The public updater's existing
+; 200 MiB limit must stay compatible with already installed versions.
+Compression=lzma2/ultra64
+LZMANumBlockThreads=1
+#else
 Compression=lzma2
+#endif
 SolidCompression=yes
 UsePreviousAppDir=yes
 DisableWelcomePage=yes

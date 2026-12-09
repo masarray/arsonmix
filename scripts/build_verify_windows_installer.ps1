@@ -1,30 +1,22 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Independent FAT-only GUI installer build AND real per-user install/uninstall.
-param([string]$OutputDir="dist",[string]$InstallerOutput="installer-output",[switch]$IncludePortableUpdater,[switch]$PrivateM9Rc,[switch]$DetachedBrowserRuntime)
+param([string]$OutputDir="dist",[string]$InstallerOutput="installer-output",[switch]$IncludePortableUpdater,[switch]$PrivateM9Rc)
 Set-StrictMode -Version Latest
 $ErrorActionPreference="Stop"
 $dist=(Resolve-Path -LiteralPath $OutputDir).Path
 $sha=(& git rev-parse HEAD).Trim()
 $manifest=Get-Content -LiteralPath (Join-Path $dist "BUILD_PROVENANCE.json") -Raw -Encoding UTF8 | ConvertFrom-Json
 $browserDelivery=$manifest.PSObject.Properties['browserRuntimeDelivery']
-$browserBundled=($null -ne $browserDelivery) -and -not $DetachedBrowserRuntime
-if($DetachedBrowserRuntime -and ($env:ARMIX_RELEASE_TAG -cne 'v0.5.0-beta.3' -or $null -eq $browserDelivery)){
-    throw 'Detached Setup requires the verified Browser-enabled Beta.3 source distribution'
+$browserBundled=$null -ne $browserDelivery
+if($env:ARMIX_RELEASE_TAG -ceq 'v0.5.0-beta.3' -and
+   (-not $browserBundled -or $browserDelivery.Value -cne 'VERIFIED')){
+    throw 'Browser-enabled Beta.3 requires the verified offline runtime in Setup'
 }
 # The ordinary installer remains core-only when BrowserRuntime is absent.
 # A Browser-enabled build must not silently produce a core-only installer.
 & python scripts/verify_browser_runtime_tree.py --root $dist --sha $sha
 if($LASTEXITCODE -ne 0){throw 'Unverified Browser runtime in source distribution'}
 function Assert-InstalledBrowserRuntime([string]$Phase) {
-    if($DetachedBrowserRuntime){
-        $installedBuild=Get-Content -LiteralPath (Join-Path $install 'BUILD_PROVENANCE.json') -Raw | ConvertFrom-Json
-        if($installedBuild.browserRuntimeDelivery -cne 'EXTERNAL_COMPONENT_REQUIRED' -or
-           $installedBuild.browserRuntime.manifestSha256 -cne $manifest.browserRuntime.manifestSha256 -or
-           (Test-Path -LiteralPath (Join-Path $install 'BrowserRuntime'))){
-            throw "Detached Browser Setup mismatch at $Phase"
-        }
-        return
-    }
     if(-not $browserBundled){return}
     & python scripts/verify_browser_runtime_tree.py --root $install --sha $sha --reference (Join-Path $dist 'BUILD_PROVENANCE.json')
     if($LASTEXITCODE -ne 0){throw "Browser runtime at ${Phase} differs from the verified Portable"}
@@ -232,11 +224,6 @@ try {
     foreach($item in @("BUILD_PROVENANCE.json")){
         Copy-Item -LiteralPath (Join-Path $dist $item) -Destination (Join-Path $stage $item)
     }
-    if($DetachedBrowserRuntime){
-        $detached=Get-Content -LiteralPath (Join-Path $stage 'BUILD_PROVENANCE.json') -Raw | ConvertFrom-Json
-        $detached.browserRuntimeDelivery='EXTERNAL_COMPONENT_REQUIRED'
-        $detached | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath (Join-Path $stage 'BUILD_PROVENANCE.json') -Encoding utf8
-    }
     Copy-Item -LiteralPath "assets/icon/arsonmix-app.ico" -Destination (Join-Path $stage "arsonmix-app.ico")
     $factory=Join-Path $dist "FactoryFX"
     if(Test-Path -LiteralPath $factory -PathType Container){
@@ -268,6 +255,12 @@ try {
     $setup=Join-Path $out "ArSonMix-Windows-x64-Setup-Preview.exe"
     if($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $setup -PathType Leaf) -or
        (Get-Item -LiteralPath $setup).Length -lt 2MB){throw "ISCC failed to build installer RC"}
+    # Fail before install/upgrade if prior public updaters cannot accept the package.
+    # Leave room for the single-file ZIP envelope, which stores the compressed EXE.
+    if($env:ARMIX_RELEASE_TAG -ceq 'v0.5.0-beta.3' -and
+       (Get-Item -LiteralPath $setup).Length -gt (200MB-4KB)){
+        throw 'Offline Browser Setup exceeds the 200 MiB ceiling used by already-installed updaters'
+    }
     $start=Start-Process -FilePath $setup -ArgumentList @(
         "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/CURRENTUSER","/DIR=$install"
     ) -Wait -PassThru
@@ -425,8 +418,8 @@ try {
         factoryFxInstall="VERIFIED_LOCK_AND_RESOURCE_HASHES_FRESH_AND_UPGRADE"
         vbCablePayload="OFFICIAL_STANDARD_ARCHIVE_VERIFIED_FRESH_AND_UPGRADE_NO_DRIVER_EXECUTION_IN_SILENT_TEST"
         vbCableArchiveSha256=$vendor.sha256
-        browserRuntimeInstall=if($browserBundled){"VERIFIED_EXACT_CEF_HASHES_FRESH_AND_UPGRADE"}elseif($DetachedBrowserRuntime){"EXTERNAL_COMPONENT_REQUIRED"}else{"NOT_BUNDLED"}
-        browserRuntimeManifestSha256=if($browserBundled -or $DetachedBrowserRuntime){$manifest.browserRuntime.manifestSha256}else{""}
+        browserRuntimeInstall=if($browserBundled){"VERIFIED_EXACT_CEF_HASHES_FRESH_AND_UPGRADE"}else{"NOT_BUNDLED"}
+        browserRuntimeManifestSha256=if($browserBundled){$manifest.browserRuntime.manifestSha256}else{""}
         factoryFxInstalledScanCount=$factoryFxScanCount
         factoryFxInstalledScan=if($factoryFxScanCount -gt 0){"NATIVE_INSTALLED_EXE_UID_VERSION_MATCH"}else{"NOT_APPLICABLE_CORE_ONLY"}
         guiStartup="NATIVE_WEBVIEW_READY_NO_AUDIO"

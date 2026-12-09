@@ -58,7 +58,7 @@ class TrustTests(unittest.TestCase):
                              "name": binaries[3], "bytes": (self.root / binaries[3]).stat().st_size,
                              "sha256": trust.file_hash(self.root / binaries[3]), "sdkSha256": trust.BROWSER_SDK,
                              "runtimeManifestSha256": manifest_hash}
-                loader_meta = {"browserRuntimeInstall": "EXTERNAL_COMPONENT_REQUIRED",
+                loader_meta = {"browserRuntimeInstall": "VERIFIED_EXACT_CEF_HASHES_FRESH_AND_UPGRADE",
                                "browserRuntimeManifestSha256": manifest_hash}
             with zipfile.ZipFile(self.root / binaries[2], "w") as z:
                 z.writestr("ArSonMix.exe", gui)
@@ -94,6 +94,15 @@ class TrustTests(unittest.TestCase):
         self.assertEqual(len(trust.calculate(self.root, "windows", tag, SHA)["assets"]), 9)
         evidence = trust.json_file(self.root / meta[1])
         evidence["browserRuntimeManifestSha256"] = "b" * 64
+        self.write(meta[1], evidence)
+        with self.assertRaisesRegex(ValueError, "Browser delivery differs"):
+            trust.calculate(self.root, "windows", tag, SHA)
+
+    def test_browser_beta_rejects_installer_without_bundled_runtime(self):
+        tag = trust.BROWSER_BETA
+        _, meta, _ = self.fixture("windows", tag)
+        evidence = trust.json_file(self.root / meta[1])
+        evidence["browserRuntimeInstall"] = "EXTERNAL_COMPONENT_REQUIRED"
         self.write(meta[1], evidence)
         with self.assertRaisesRegex(ValueError, "Browser delivery differs"):
             trust.calculate(self.root, "windows", tag, SHA)
