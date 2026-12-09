@@ -1616,7 +1616,7 @@
       {label:"Music Player",mode:"PLAYER",left:-1,right:-1,deckId:"1"}];
     const internal=choices.some(p=>p?.mode==="PLAYER"&&p.deckId==="2")?choices:[...choices,
       {label:"SoundPad",mode:"PLAYER",left:-1,right:-1,deckId:"2"}];
-    return browserSourceAvailable?[...internal,{label:"Browser",mode:"BROWSER",left:-1,right:-1}]:internal;
+    return browserSourceAvailable?[...internal,{label:"Browser Audio",mode:"BROWSER",left:-1,right:-1}]:internal;
   };
   // ChannelId and the existing M4 use the SAME ten native input ordinals.
   // GUI track reorder must never silently repatch a different physical lane.

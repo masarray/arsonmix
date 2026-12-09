@@ -88,7 +88,8 @@ class BrowserRuntimeDelivery(unittest.TestCase):
         self.assertIn("if(requestAudio&&!audioIntentSent_&&onAudioStarted)", ensure)
         self.assertIn("audioIntentSent_=true;onAudioStarted();", ensure)
         self.assertIn("if(!started)return;", ensure)
-        self.assertIn("if(model.visible)panel_.showSavedPage(false);", source)
+        self.assertIn("panel_.showSavedPage(false);", source)
+        self.assertIn("if(audioSessionActive()&&onAudioPrepare)onAudioPrepare();", source)
         self.assertIn("viewport.onInteraction=[this]{showSavedPage(true);};", source)
         self.assertEqual(source.count("if(onAudioRequested)onAudioRequested();"), 1)
         retry = source.split("void reloadPage()", 1)[1].split("void send(Action a)", 1)[0]

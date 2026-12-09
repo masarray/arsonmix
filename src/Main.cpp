@@ -1265,8 +1265,9 @@ public:
         if(armix::browser::WebViewBrowserHost::featureAvailable()){
             browserHost_=std::make_unique<armix::browser::WebViewBrowserHost>(browser_,engine_.browserInput(),settingsDirectory());
             browserHost_->onStateChanged=[this]{publishBrowserWorkspace();};
-            browserHost_->onAudioRequested=[this]{browserMediaPending_=true;browserMediaAttempts_=0;browserMediaNextTick_=0;};
-            browserHost_->onAudioCancelled=[this]{browserMediaPending_=false;};
+            browserHost_->onAudioPrepare=[this]{queueBrowserMedia(false);};
+            browserHost_->onAudioRequested=[this]{queueBrowserMedia(true);};
+            browserHost_->onAudioCancelled=[this]{browserMediaPending_=false;browserMediaPlaybackRequested_=false;};
             setContentNonOwned(browserHost_.get(),false);
         }else
 #endif
@@ -7257,34 +7258,44 @@ private:
             "Verified device and authorized MAIN output; capture not required");
     }
 
-    bool browserMediaPending_=false;
+    bool browserMediaPending_=false,browserMediaPlaybackRequested_=false;
     unsigned browserMediaAttempts_=0;
     std::uint64_t browserMediaNextTick_=0;
+    void queueBrowserMedia(bool playbackRequested){
+        browserMediaPending_=true;
+        browserMediaPlaybackRequested_|=playbackRequested;
+        browserMediaAttempts_=0;
+        browserMediaNextTick_=0;
+    }
     void serviceBrowserMediaIntent(){
 #if defined(_WIN32) && defined(ARMIX_BROWSER_WORKSPACE)
         if(!browserMediaPending_)return;
         if(!browserHost_||!browserHost_->audioSessionActive()||
-           sessionLifecycleShuttingDown_||updaterProbeMode_){browserMediaPending_=false;return;}
-        if(operatorOutputMuted_){browserMediaPending_=false;return;}
+           sessionLifecycleShuttingDown_||updaterProbeMode_){
+            browserMediaPending_=false;browserMediaPlaybackRequested_=false;return;
+        }
+        // Explicit STOP cancels auto-arm, not input assignment. Do not carry
+        // a Play gesture through a later device Apply or manual unmute.
+        if(operatorOutputMuted_)browserMediaPlaybackRequested_=false;
         const auto now=static_cast<std::uint64_t>(monotonicMilliseconds());
         if(now<browserMediaNextTick_)return;
         browserMediaNextTick_=now+500;
-        if(deviceApply_.busy()||nativeShowBusy_||studioBackupBusy_||mixerSessionWorker_.busy()||
-           mixerSessionRecoveryPending_||vendorSafeRecoveryActive()||automaticDriverLifecycleBlocked()||
-           directCallbackStalled_||pendingRetainedFxCapture_||retainedOfflineFxActive_||
-           engine_.hasPendingDirectRestore()||!engine_.verifiedMainPlaybackObserved())return;
+        if(!mixerSessionStartupInspected_||deviceApply_.busy()||nativeShowBusy_||studioBackupBusy_||
+           mixerSessionWorker_.busy()||mixerSessionRecoveryPending_||vendorSafeRecoveryActive()||
+           automaticDriverLifecycleBlocked()||directCallbackStalled_||pendingRetainedFxCapture_||
+           retainedOfflineFxActive_||engine_.hasPendingDirectRestore())return;
         const auto result=engine_.prepareSmartMediaRoute(armix::browser::sourceId);
         if(result.accepted){
             browserMediaPending_=false;
-            requestAutomaticMain(false);
+            if(std::exchange(browserMediaPlaybackRequested_,false))requestAutomaticMain(false);
             emitApprovedNativeSnapshot();
             return;
         }
         // Readiness is cheap and may change after a device reconnect.
         // Limit failed graph publications; do not repeatedly rebuild PCM.
         if(juce::String(result.error?result.error:"")!="MEDIA_ROUTE_NOT_READY"&&++browserMediaAttempts_>=3){
-            browserMediaPending_=false;
-            emitNotice("Browser audio route unavailable; reopen Browser after audio recovery.",true);
+            browserMediaPending_=false;browserMediaPlaybackRequested_=false;
+            emitNotice("Browser Audio could not attach to an empty channel. Select Browser Audio under IN to retry.",true);
         }
 #endif
     }
