@@ -54,7 +54,13 @@ test('Browser and Player share silent graph admission before native callback rea
   assert.match(prepare,/const int frames=juce::jmax\(32,device->getCurrentBufferSizeSamples\(\)\)/);
   assert.match(prepare,/if\(!dryRoutingLab_\.admitChannelIdFromAcceptedM4\(\s*graphOwned_->count,frames,allOutputsDisarmed\(\),currentOriginalCh1Lease\(\),\s*\/\*admitSilentUnpatched=\*\/true\)\)\s*return rejected;/);
   assert.ok(prepare.indexOf('admitChannelIdFromAcceptedM4')<prepare.indexOf('renderedNativeRevision'));
-  assert.match(prepare,/!verifiedMainPlaybackObserved\(\)\|\|\s*liveOutputArmFault\(false\)\.isNotEmpty\(\)/);
+  // An audible join still requires hardware readback. A disarmed Browser
+  // input can be prepared before MAIN arm preflight; Player still needs it.
+  assert.match(prepare,/\(\(!browserSource\|\|!disarmed\)&&!verifiedMainPlaybackObserved\(\)\)/);
+  assert.match(prepare,/\(!browserSource&&liveOutputArmFault\(false\)\.isNotEmpty\(\)\)/);
+  const arm=main.split('void serviceAutomaticMain()')[1].split('void serviceBrowserMediaIntent()')[0];
+  assert.match(arm,/!engine_\.verifiedMainPlaybackObserved\(\)/);
+  assert.match(arm,/const auto fault=engine_\.liveOutputArmFault\(requireInput\);[\s\S]*?if\(fault\.isNotEmpty\(\)\)\s*\{[\s\S]*?return;[\s\S]*?engine_\.setMonitorEnabled\(true\)/);
   assert.doesNotMatch(prepare,/openSelected|setMonitorEnabled|setOutputMuted/);
   const player=engine.split('juce::String loadPlayerMusic')[1].split('juce::String playerPlay')[0];
   assert.match(player,/prepareSmartMediaRoute\(1\)/);
