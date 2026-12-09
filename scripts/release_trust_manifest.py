@@ -17,7 +17,9 @@ TAG = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+-alpha\.[0-9]+")
 M9_BETA = "v0.5.0-beta.1"
 WEBVIEW_BETA = "v0.5.0-beta.2"
 BROWSER_BETA = "v0.5.0-beta.3"
-WINDOWS_BETAS = (M9_BETA, WEBVIEW_BETA, BROWSER_BETA)
+BROWSER_SETUP_BETA = "v0.5.0-beta.4"
+BROWSER_BETAS = (BROWSER_BETA, BROWSER_SETUP_BETA)
+WINDOWS_BETAS = (M9_BETA, WEBVIEW_BETA, *BROWSER_BETAS)
 WEBVIEW_INVENTORY = "webview-full-fx-inventory.json"
 WEBVIEW_PHYSICAL_BASELINE = "30d588fc03f8e4fe86281c7fe5b8b7df8bb3bda6"
 UPDATE_LIMIT = 200 * 1024**2
@@ -80,7 +82,7 @@ def m9_source_inventory(sha, tag=M9_BETA):
         + ([f"CEF 156.0.34+g69a489b / Chromium 156.0.8078.129 SDK SHA-256 {BROWSER_SDK}",
             "CEF source https://github.com/chromiumembedded/cef/tree/69a489b",
             "Chromium source https://chromium.googlesource.com/chromium/src/+/refs/tags/156.0.8078.129/"]
-           if tag == BROWSER_BETA else []),
+           if tag in BROWSER_BETAS else []),
     }
 
 
@@ -88,6 +90,8 @@ def layout(platform, tag):
     prefix = f"ArSonMix-{tag}-"
     if platform == "windows":
         binaries = [prefix + "Windows-x64-" + x for x in ("Setup.exe", "Setup.zip", "Portable.zip")]
+        if tag == BROWSER_SETUP_BETA:
+            binaries = binaries[:1]
         if tag == BROWSER_BETA:
             binaries.append(prefix + "Windows-x64-BrowserRuntime.zip")
         metadata = ["BUILD_PROVENANCE.json", "INSTALLER_PROVENANCE.json",
@@ -230,53 +234,81 @@ def calculate(root, platform, tag, sha, existing=False):
             raise ValueError("Windows source provenance mismatch")
         if installer.get("installerSha256") != hashes[binary[0]]:
             raise ValueError("Installer provenance mismatch")
-        with zipfile.ZipFile(root / binary[1]) as z:
-            if z.namelist() != [binary[0]]:
-                raise ValueError("Setup ZIP content mismatch")
-            info = z.getinfo(binary[0])
-            if (stat.S_ISLNK(info.external_attr >> 16) or
-                    info.file_size != (root / binary[0]).stat().st_size):
-                raise ValueError("Setup ZIP installer size/type mismatch")
-            with z.open(info) as f:
-                if digest(f) != hashes[binary[0]]:
-                    raise ValueError("Setup ZIP installer mismatch")
-        portable = zip_inventory(root / binary[2])
-        if tag in WINDOWS_BETAS:
-            if installer.get("appVersion") != tag[1:]:
-                raise ValueError("Windows installer version does not match official Beta tag")
-            if json_file(root / M9_SOURCE) != m9_source_inventory(sha, tag):
-                raise ValueError("M9 corresponding source does not match the exact reviewed inputs")
-            if not any(r["path"] == M9_SOURCE and r["sha256"] == hashes[M9_SOURCE]
-                       for r in portable):
-                raise ValueError("M9 corresponding source is missing or different inside Portable")
-        if tag in (WEBVIEW_BETA, BROWSER_BETA):
-            evidence = build.get("nativeFxInventory")
-            if (build.get("mixerPresentation") != "WEBVIEW_DESKTOP_PRIMARY"
+        if tag == BROWSER_SETUP_BETA:
+            portable = []
+            proof = build.get("browserRuntime", {})
+            fx = build.get("nativeFxInventory", {})
+            if ((root / binary[0]).stat().st_size > UPDATE_LIMIT
+                    or json_file(root / M9_SOURCE) != m9_source_inventory(sha, tag)
+                    or build.get("mixerPresentation") != "WEBVIEW_DESKTOP_PRIMARY"
                     or build.get("webViewStartupSmoke") != "EXACT_PACKAGED_EXE_GUI_READY_NO_AUDIO"
                     or build.get("fatStatus") != "SOFTWARE_VERIFIED_PREVIEW_CANDIDATE"
-                    or (tag == WEBVIEW_BETA and build.get("ownerAcceptedRuntimeBaseline") != WEBVIEW_PHYSICAL_BASELINE)
-                    or not isinstance(evidence, dict)
-                    or evidence.get("mixerPresentation") != "WEBVIEW_DESKTOP_PROFILE"
-                    or evidence.get("exeSha256") != build.get("exeSha256")
-                    or evidence.get("launchVerified") is not True
-                    or evidence.get("nativeFx") != list(BROWSER_WEBVIEW_FX if tag == BROWSER_BETA else WEBVIEW_FX)):
-                raise ValueError("Windows WebView full-FX evidence mismatch")
-            with zipfile.ZipFile(root / binary[2]) as z:
-                try:
-                    info = z.getinfo(WEBVIEW_INVENTORY)
-                except KeyError as err:
-                    raise ValueError("WebView inventory missing from Portable") from err
-                if (info.file_size > MAX_METADATA or evidence != json.loads(
-                        z.read(info).decode("utf-8-sig"), object_pairs_hook=unique_object)):
-                    raise ValueError("WebView inventory differs inside Portable")
-        if tag == BROWSER_BETA:
-            browser_assets(root, binary, hashes, build, installer, portable, sha)
-        exe = build.get("executable")
-        if not isinstance(exe, str) or not any(
-                r["path"] == exe and r["sha256"] == build.get("exeSha256") for r in portable):
-            raise ValueError("Portable executable provenance mismatch")
-        if installer.get("guiSha256") != build.get("exeSha256"):
-            raise ValueError("Installer and portable GUI mismatch")
+                    or not HEX.fullmatch(str(build.get("exeSha256", "")))
+                    or not isinstance(fx, dict)
+                    or fx.get("mixerPresentation") != "WEBVIEW_DESKTOP_PROFILE"
+                    or fx.get("exeSha256") != build.get("exeSha256")
+                    or fx.get("launchVerified") is not True
+                    or fx.get("nativeFx") != list(BROWSER_WEBVIEW_FX)
+                    or build.get("browserRuntimeDelivery") != "VERIFIED"
+                    or not isinstance(proof, dict)
+                    or proof.get("sourceCommit") != sha
+                    or proof.get("sdkSha256") != BROWSER_SDK
+                    or not HEX.fullmatch(str(proof.get("manifestSha256", "")))
+                    or installer.get("appVersion") != tag[1:]
+                    or installer.get("guiSha256") != build.get("exeSha256")
+                    or installer.get("updaterTest") != "WM_CLOSE_IN_PLACE_SHA256_AND_USER_DATA_PRESERVED"
+                    or installer.get("vbCablePayload") != "OFFICIAL_STANDARD_ARCHIVE_VERIFIED_FRESH_AND_UPGRADE_NO_DRIVER_EXECUTION_IN_SILENT_TEST"
+                    or installer.get("browserRuntimeInstall") != "VERIFIED_EXACT_CEF_HASHES_FRESH_AND_UPGRADE"
+                    or installer.get("browserRuntimeManifestSha256") != proof.get("manifestSha256")):
+                raise ValueError("Browser Setup provenance or installed payload mismatch")
+        else:
+            with zipfile.ZipFile(root / binary[1]) as z:
+                if z.namelist() != [binary[0]]:
+                    raise ValueError("Setup ZIP content mismatch")
+                info = z.getinfo(binary[0])
+                if (stat.S_ISLNK(info.external_attr >> 16) or
+                        info.file_size != (root / binary[0]).stat().st_size):
+                    raise ValueError("Setup ZIP installer size/type mismatch")
+                with z.open(info) as f:
+                    if digest(f) != hashes[binary[0]]:
+                        raise ValueError("Setup ZIP installer mismatch")
+            portable = zip_inventory(root / binary[2])
+            if tag in WINDOWS_BETAS:
+                if installer.get("appVersion") != tag[1:]:
+                    raise ValueError("Windows installer version does not match official Beta tag")
+                if json_file(root / M9_SOURCE) != m9_source_inventory(sha, tag):
+                    raise ValueError("M9 corresponding source does not match the exact reviewed inputs")
+                if not any(r["path"] == M9_SOURCE and r["sha256"] == hashes[M9_SOURCE]
+                           for r in portable):
+                    raise ValueError("M9 corresponding source is missing or different inside Portable")
+            if tag in (WEBVIEW_BETA, BROWSER_BETA):
+                evidence = build.get("nativeFxInventory")
+                if (build.get("mixerPresentation") != "WEBVIEW_DESKTOP_PRIMARY"
+                        or build.get("webViewStartupSmoke") != "EXACT_PACKAGED_EXE_GUI_READY_NO_AUDIO"
+                        or build.get("fatStatus") != "SOFTWARE_VERIFIED_PREVIEW_CANDIDATE"
+                        or (tag == WEBVIEW_BETA and build.get("ownerAcceptedRuntimeBaseline") != WEBVIEW_PHYSICAL_BASELINE)
+                        or not isinstance(evidence, dict)
+                        or evidence.get("mixerPresentation") != "WEBVIEW_DESKTOP_PROFILE"
+                        or evidence.get("exeSha256") != build.get("exeSha256")
+                        or evidence.get("launchVerified") is not True
+                        or evidence.get("nativeFx") != list(BROWSER_WEBVIEW_FX if tag == BROWSER_BETA else WEBVIEW_FX)):
+                    raise ValueError("Windows WebView full-FX evidence mismatch")
+                with zipfile.ZipFile(root / binary[2]) as z:
+                    try:
+                        info = z.getinfo(WEBVIEW_INVENTORY)
+                    except KeyError as err:
+                        raise ValueError("WebView inventory missing from Portable") from err
+                    if (info.file_size > MAX_METADATA or evidence != json.loads(
+                            z.read(info).decode("utf-8-sig"), object_pairs_hook=unique_object)):
+                        raise ValueError("WebView inventory differs inside Portable")
+            if tag == BROWSER_BETA:
+                browser_assets(root, binary, hashes, build, installer, portable, sha)
+            exe = build.get("executable")
+            if not isinstance(exe, str) or not any(
+                    r["path"] == exe and r["sha256"] == build.get("exeSha256") for r in portable):
+                raise ValueError("Portable executable provenance mismatch")
+            if installer.get("guiSha256") != build.get("exeSha256"):
+                raise ValueError("Installer and portable GUI mismatch")
     else:
         provenance = json_file(root / metadata[0])
         if (provenance.get("sourceCommit") != sha or provenance.get("tag") != tag
@@ -287,7 +319,8 @@ def calculate(root, platform, tag, sha, existing=False):
     return {"schema": "arsonmix.release-trust.v1", "repository": "masarray/arsonmix",
             "sourceCommit": sha, "tag": tag, "platform": platform,
             "assets": rows, "portableFileInventory": portable,
-            "inventoryScope": "actual Windows portable ZIP files only; not a transitive dependency SBOM"}
+            "inventoryScope": ("installer-only; no Portable published" if tag == BROWSER_SETUP_BETA
+                               else "actual Windows portable ZIP files only; not a transitive dependency SBOM")}
 
 def verify_uploaded_draft(root, release, tag, sha):
     if (release.get("tag_name") != tag or release.get("target_commitish") != sha

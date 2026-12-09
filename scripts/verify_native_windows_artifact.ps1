@@ -2,7 +2,7 @@
 # Independent post-package acceptance. An EXE build and 24 CTests can pass
 # while upload-artifact delivers a WRONG console executable: verify the
 # DISTRIBUTION, its actual GUI resources and its compressed ZIP integrity.
-param([string] $OutputDir = "dist", [switch] $BrowserRuntimeStaging)
+param([string] $OutputDir = "dist", [switch] $BrowserRuntimeStaging, [switch] $BrowserRuntimeExternal)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "windows_zip_member_paths.ps1")
@@ -39,7 +39,12 @@ if (@(Compare-Object -ReferenceObject $expected -DifferenceObject $actual).Count
 
 $manifest = Get-Content -LiteralPath (Join-Path $OutputDir "BUILD_PROVENANCE.json") -Raw -Encoding UTF8 | ConvertFrom-Json
 $browserDelivery = $manifest.PSObject.Properties["browserRuntimeDelivery"]
-if ($BrowserRuntimeStaging) {
+if ($BrowserRuntimeExternal) {
+    if ($BrowserRuntimeStaging -or $env:FIELD_PREVIEW -cne 'true' -or
+        $manifest.fatStatus -cne 'FIELD_PREVIEW_FULL_CTEST_NOT_RUN' -or
+        $null -eq $browserDelivery -or $browserDelivery.Value -cne 'EXTERNAL_EXISTING_RUNTIME_PRIVATE_FIELD' -or
+        (Test-Path -LiteralPath (Join-Path $OutputDir 'BrowserRuntime'))) { throw 'BROWSER_EXTERNAL_PRIVATE_FIELD_ONLY' }
+} elseif ($BrowserRuntimeStaging) {
     if ($null -eq $browserDelivery -or $browserDelivery.Value -cne "REQUIRED_PENDING_STAGE") { throw "BROWSER_RUNTIME_INCOMPLETE_INTERMEDIATE_PACKAGE" }
 } elseif ($null -ne $browserDelivery) { throw "BROWSER_RUNTIME_REQUIRES_FINAL_CEF_VERIFICATION" }
 # Compare the exact-source legal hashes recorded at packaging, and scan

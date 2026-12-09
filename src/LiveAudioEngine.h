@@ -2212,6 +2212,8 @@ public:
     }
     const auto& dlmsRoutes() const noexcept {return dryRoutingLab_.dlmsRoutes();}
     auto dlmsReadback() const noexcept {return dryRoutingLab_.dlmsReadback();}
+    auto dlmsAfsReadback() const {return dryRoutingLab_.dlmsAfsReadback();}
+    void setDlmsAfsSpectrum(armix::lms::afs::Runtime::Source s) noexcept {dryRoutingLab_.setDlmsAfsSpectrum(s);}
     bool setDlmsRoute(std::uint64_t expected,std::uint64_t ep,const std::string& id,int physical,const juce::String& name){
         // Unassign always succeeds locally, without a driver call.
         if(physical<0)return dryRoutingLab_.removeDlmsRoute(expected,id);

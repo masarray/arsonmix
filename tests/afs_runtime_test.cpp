@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#include "../engine/lms/AfsRuntime.h"
+#include <iostream>
+using namespace armix::lms::afs;
+int main(){
+    Runtime r(48000.);r.setSource(Runtime::Source::pre);
+    std::array<float,512> l{},q{};std::size_t t=0;
+    for(int b=0;b<30;++b){for(std::size_t i=0;i<l.size();++i,++t){l[i]=float(.2*std::sin(2.*std::numbers::pi*1000.*t/48000.));q[i]=-l[i];}const auto a=l,c=q;r.process(l.data(),q.data(),l.size(),true);if(l!=a||q!=c)return 1;std::this_thread::sleep_for(std::chrono::milliseconds(10));}
+    auto s=r.read();if(!s.sequence||s.source!=Runtime::Source::pre||*std::max_element(s.spectrum.begin(),s.spectrum.end())< -16.f)return 2;
+    r.setMode(Runtime::Mode::live);t=0;
+    for(int b=0;b<70;++b){for(std::size_t i=0;i<l.size();++i,++t){double amp=std::min(.35,.004*std::exp(double(t)/48000.*20.));l[i]=float(amp*std::sin(2.*std::numbers::pi*1371.3*t/48000.));q[i]=0;}r.process(l.data(),q.data(),l.size(),true);std::this_thread::sleep_for(std::chrono::milliseconds(10));}
+    s=r.read();if(!s.captured[12].enabled||std::abs(s.captured[12].spec.hz-1371.3)>3.||s.settledRevision!=s.revision)return 3;
+    r.setMode(Runtime::Mode::bypass);for(int b=0;b<2;++b){l.fill(.2f);q.fill(-.2f);r.process(l.data(),q.data(),l.size(),true);}if(l.back()!=.2f||q.back()!=-.2f)return 4;
+    r.process(nullptr,nullptr,0,false);r.setSource(Runtime::Source::off);
+    std::cout<<"PASS bounded worker capture, PCM bypass, real PRE spectrum, bypass retention; synthetic bench only\n";
+}

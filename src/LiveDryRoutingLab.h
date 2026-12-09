@@ -4198,6 +4198,8 @@ public:
     }
     const std::vector<DlmsStage::Route>& dlmsRoutes() const noexcept {return dlmsStage_.routes();}
     DlmsStage::Readback dlmsReadback() const noexcept {return dlmsStage_.readback(epoch());}
+    auto dlmsAfsReadback() const {return dlmsStage_.afsReadback();}
+    void setDlmsAfsSpectrum(armix::lms::afs::Runtime::Source s) noexcept {dlmsStage_.setAfsSpectrum(s);}
     // Route authority is an explicit selection against the current named device
     // inventory. Design and ordinary controls do not requery or reopen the driver.
     bool setDlmsRoute(std::uint64_t expected,const armix::device::JuceActivePortSnapshot& pins,

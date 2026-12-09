@@ -734,10 +734,11 @@ elseif(ARMIX_RELEASE_TAG STREQUAL "v0.5.0-beta.1")
   armix_check_m9_public_context()
   set(ARMIX_APP_VERSION "0.5.0-beta.1")
   set(ARMIX_M9_PUBLIC_APP_VERSION "${ARMIX_APP_VERSION}" CACHE INTERNAL "Public M9 application identity")
-elseif(ARMIX_RELEASE_TAG MATCHES "^v0[.]5[.]0-beta[.][23]$")
+elseif(ARMIX_RELEASE_TAG MATCHES "^v0[.]5[.]0-beta[.][234]$")
   set(browser_public_ref "refs/heads/releases/alpha/${ARMIX_RELEASE_TAG}")
   if(NOT PROJECT_VERSION STREQUAL "0.5.0" OR NOT WIN32 OR
-     NOT CMAKE_SIZEOF_VOID_P EQUAL 8 OR NOT CMAKE_GENERATOR_PLATFORM STREQUAL "x64" OR NOT BUILD_TESTING OR
+     NOT CMAKE_SIZEOF_VOID_P EQUAL 8 OR NOT CMAKE_GENERATOR_PLATFORM STREQUAL "x64" OR
+     (ARMIX_RELEASE_TAG STREQUAL "v0.5.0-beta.2" AND NOT BUILD_TESTING) OR
      NOT "$ENV{GITHUB_ACTIONS}" STREQUAL "true" OR
      NOT "$ENV{GITHUB_EVENT_NAME}" STREQUAL "workflow_dispatch" OR
      NOT "$ENV{GITHUB_REPOSITORY}" STREQUAL "masarray/arsonmix" OR
@@ -747,7 +748,7 @@ elseif(ARMIX_RELEASE_TAG MATCHES "^v0[.]5[.]0-beta[.][23]$")
      NOT "$ENV{FIELD_PREVIEW}" STREQUAL "" OR ARMIX_M9_BETA_QUALIFICATION OR
      ARMIX_NATIVE_MIXER_PILOT OR ARMIX_NATIVE_MIXER_PRIMARY OR
      ARMIX_IMMERSIB_NATURAL_BALANCE_FIELD)
-    message(FATAL_ERROR "Beta.2 requires exact Windows WebView publisher context with testing")
+    message(FATAL_ERROR "WebView beta requires exact Windows publisher context; only Beta.2 requires BUILD_TESTING")
   endif()
   foreach(feature IN ITEMS ARMIX_NATIVE_ANTIVALS_CANDIDATE ARMIX_NATIVE_RAPPSON_CANDIDATE
     ARMIX_NATIVE_HARMONY_V2_CANDIDATE ARMIX_NATIVE_ENHANCER_CANDIDATE
@@ -763,7 +764,7 @@ elseif(ARMIX_RELEASE_TAG MATCHES "^v0[.]5[.]0-beta[.][23]$")
       message(FATAL_ERROR "Beta.2 excludes research option ${flag}")
     endif()
   endforeach()
-  if((ARMIX_RELEASE_TAG STREQUAL "v0.5.0-beta.3" AND NOT ARMIX_BROWSER_WORKSPACE) OR
+  if((NOT ARMIX_RELEASE_TAG STREQUAL "v0.5.0-beta.2" AND NOT ARMIX_BROWSER_WORKSPACE) OR
      (ARMIX_RELEASE_TAG STREQUAL "v0.5.0-beta.2" AND ARMIX_BROWSER_WORKSPACE))
     message(FATAL_ERROR "Browser runtime must match the exact Windows beta profile")
   endif()
@@ -977,6 +978,14 @@ if(BUILD_TESTING)
   add_executable(ARMixAfsSpectrumPresentationTests tests/afs_spectrum_presentation_test.cpp)
   target_compile_features(ARMixAfsSpectrumPresentationTests PRIVATE cxx_std_20)
   add_test(NAME AfsV3SpectrumPresentation COMMAND ARMixAfsSpectrumPresentationTests)
+  add_executable(ARMixAfsAnalysisTests tests/afs_analysis_test.cpp)
+  target_compile_features(ARMixAfsAnalysisTests PRIVATE cxx_std_20)
+  add_test(NAME AfsAnalysisSynthetic COMMAND ARMixAfsAnalysisTests)
+  find_package(Threads REQUIRED)
+  add_executable(ARMixAfsRuntimeTests tests/afs_runtime_test.cpp)
+  target_compile_features(ARMixAfsRuntimeTests PRIVATE cxx_std_20)
+  target_link_libraries(ARMixAfsRuntimeTests PRIVATE Threads::Threads)
+  add_test(NAME AfsRuntimeSynthetic COMMAND ARMixAfsRuntimeTests)
   # Explicit private profile only; no extra target in ordinary/public builds or FIELD.
   if(ARMIX_NATIVE_BENDER_CANDIDATE)
     add_subdirectory(tests/bender_native)
