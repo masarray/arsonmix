@@ -127,6 +127,20 @@ class WebViewFullFxQualification(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "WITHOUT_CONFIGURED_FEATURE"):
             require_bender_field(self.cache, exe, required=False)
 
+    def test_browser_release_requires_bender_binary_and_keeps_older_profiles_separate(self):
+        bender = self.cache + f"\r\n{BENDER_FLAG}:BOOL=ON".encode()
+        exe = b"MZ" + self.exe + b" ".join(BENDER_MARKERS) + b"\x00" * (4 * 1024 * 1024)
+        self.assertEqual(require_webview_full_fx(bender, exe, browser_beta=True, require_bender=True),
+                         self.private_inventory() + ["ArSon Bender FLUX"])
+        with self.assertRaisesRegex(ValueError, "BENDER_FIELD_FEATURE_DISABLED"):
+            require_webview_full_fx(self.cache, self.exe, browser_beta=True, require_bender=True)
+        with self.assertRaisesRegex(ValueError, "PUBLIC_PRIVATE_FX_FORBIDDEN"):
+            require_webview_full_fx(bender, exe, browser_beta=True)
+        with self.assertRaisesRegex(ValueError, "BENDER_RELEASE_REQUIRES_PUBLIC_BROWSER_BETA"):
+            require_webview_full_fx(bender, exe, require_bender=True)
+        # Checkpoint recognition alone is not an embedded native catalog.
+        self.assertFalse(require_bender_field(self.cache, self.exe + BENDER_MARKERS[0], required=False))
+
     def test_dynamic_eq_windows_sdk_macro_collision(self):
         # rpcndr.h defines small as char in Windows SDK include chains.
         # The integrated Main.cpp includes Win32 before the native FX editor.
