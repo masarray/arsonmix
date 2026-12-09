@@ -19852,6 +19852,13 @@ public:
     }
     void initialise (const juce::String& commandLine) override
     {
+#if defined(ARMIX_DLMS_FIELD_SMOKE)
+        if(commandLine.trim()=="--dlms-v71-smoke" && juce::SystemStats::getEnvironmentVariable("FIELD_PREVIEW",{})=="true"){
+            const auto output=juce::File::getCurrentWorkingDirectory().getChildFile("dlms-qualification");
+            setApplicationReturnValue(armix::lms::ui::NativeDlmsWorkspace::fieldQualification(output,ARMIX_BUILD_SOURCE_SHA));
+            quit();return;
+        }
+#endif
 #if defined(ARMIX_BENDER_FIELD_SMOKE)
         if(commandLine.trim()=="--flux-v36-smoke" && juce::SystemStats::getEnvironmentVariable("FIELD_PREVIEW",{})=="true"){
             const auto output=juce::File::getCurrentWorkingDirectory().getChildFile("flux-qualification");

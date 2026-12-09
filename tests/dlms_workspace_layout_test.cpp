@@ -32,7 +32,7 @@ int main(){
     check(embedded.bank.y+embedded.bank.h<=944-footer);
     for(int w:{760,1008,1024,1366,1920})for(int h:{576,600,628,652,692,944})for(bool focus:{false,true}){
         const auto x=embeddedLayout(w,h,8,0,focus);
-        check(x.fits&&x.graph.x+x.graph.w<=w&&x.graph.y+x.graph.h<=h-footer);
+        check(x.fits&&x.graph.x+x.graph.w<=w&&x.graph.y+x.graph.h<=h-footer&&x.graph.h>=90);
         if(!focus)check(x.bank.x+x.bank.w<=w&&x.bank.h>=minBank&&x.bank.y+x.bank.h<=h-footer);
     }
     const auto small=embeddedLayout(1366,652,8,0);

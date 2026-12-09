@@ -57,8 +57,8 @@ constexpr Geometry embeddedLayout(int w,int h,int count,int first,bool focus=fal
     if(w<760||h<576)return {};
     if(h+shellHeight<minHeight){
         Geometry g;g.fits=true;g.compact=true;g.inspectorOverlay=true;g.focused=focus;
-        const int top=72, maxGraph=h-top-footer-51-6-minBank;
-        const int gh=focus?h-top-footer-12:std::clamp(150+std::clamp(splitOffset,-4096,4096),100,maxGraph);
+        const int top=80, maxGraph=h-top-footer-51-6-minBank;
+        const int gh=focus?h-top-footer-12:std::clamp(150+std::clamp(splitOffset,-4096,4096),90,maxGraph);
         g.graph={18,top,w-36,gh};
         if(!focus){
             const int y=top+gh+51;g.main={8,y,stripWidth,h-footer-6-y};g.bank={219,y,w-227,g.main.h};g.splitter={8,top+gh+7,w-16,4};
