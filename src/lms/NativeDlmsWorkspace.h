@@ -406,7 +406,16 @@ public:
            !save("workarea",1366,652,false,false)||!save("filter",1024,692,false,true)||
            !save("focus",1366,652,true,false))return 4;
         view.focus_=false;view.filterOverlay_=false;view.setSize(1024,692);view.rebuild();
-        view.dspId_="OUT-1";Editor::Edit edit;edit.delayMs=2.5;edit.gainDb=-3.;
+        view.handlePress(view.rackRow(0,0).getCentre());
+        if(view.dspId_!="OUT-1"||view.compEditor_)return 9;
+        view.closeDsp();view.handlePress(view.rackRow(0,1).getCentre());
+        if(view.dspId_!="OUT-1"||!view.compEditor_)return 10;
+        view.handlePress(view.dspTop(0).getCentre());
+        if(!view.dspOutput()||!view.dspOutput()->compressor.enabled)return 11;
+        view.handlePress(view.dspTop(0).getCentre());
+        if(view.dspOutput()->compressor.enabled)return 12;
+        view.closeDsp();view.handlePress(view.rackRow(0,0).getCentre());
+        Editor::Edit edit;edit.delayMs=2.5;edit.gainDb=-3.;
         if(!view.editDsp(edit,engine.dlmsDesignRevision())||!view.dspOutput()||view.dspOutput()->delayMs!=2.5||view.dspOutput()->gainDb!=-3.)return 5;
         if(!save("dsp",1024,692,false,false))return 6;
         if(!engine.dlmsRoutes().empty())return 7;
@@ -493,8 +502,8 @@ public:
         if(!menuId_.empty()){auto m=menuRect();metal(g,m);text(g,"OUTPUT / "+juce::String(menuId_),m.withHeight(30).reduced(10,0),13.f);for(int i=menuScroll_;i<std::min(int(menuPorts_.size())+1,menuScroll_+menuRows());++i){R row(m.getX()+7,m.getY()+32+(i-menuScroll_)*28,m.getWidth()-14,27);bool used=i&&menuPorts_[static_cast<std::size_t>(i-1)].occupied;juce::String label=i?menuPorts_[static_cast<std::size_t>(i-1)].name:"Unassign";if(used)label+=" / IN USE";text(g,label,row.reduced(6,0),12.f,used?juce::Colour(0xff77848b):juce::Colour(0xffd9e5e9));}text(g,"Scroll for more / Esc to close",{m.getX()+10,m.getBottom()-25,m.getWidth()-20,20},11.f);}
         if(const auto* p=dspOutput())paintDsp(g,*p);
     }
-    void mouseDown(const juce::MouseEvent& e)override {
-        const auto at=e.getPosition();grabKeyboardFocus();
+    void mouseDown(const juce::MouseEvent& e)override {grabKeyboardFocus();handlePress(e.getPosition());}
+    void handlePress(juce::Point<int> at){
         if(!dspId_.empty()){dspClick(at);return;}
         if(entryActive_)cancelEntry();
         if(!menuId_.empty()){auto m=menuRect();if(m.contains(at)&&at.y>=m.getY()+32&&at.y<m.getBottom()-28){choosePort(menuScroll_+(at.y-m.getY()-32)/28);return;}menuId_.clear();repaint();return;}
