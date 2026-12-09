@@ -159,17 +159,18 @@ function install(){
    navTools.insertAdjacentHTML('beforeend',button('ribbonQuickBrowser','ArSon Browser',icon('<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M7 6h.01M10 6h.01"/>')));
    const browser=$('ribbonQuickBrowser');browser.hidden=true;
    const menu=more.querySelector('.more-tools-panel');
-   const toggle=document.createElement('button'),close=document.createElement('button');
-   for(const [el,id,op] of [[toggle,'ribbonBrowserMenuToggle','TOGGLE'],[close,'ribbonBrowserMenuClose','CLOSE']]){
-     el.type='button';el.id=id;el.className='tool';el.dataset.armixMenuPage='view';el.hidden=true;
+   const toggle=document.createElement('button'),close=document.createElement('button'),youtube=document.createElement('button');
+   for(const [el,id,op] of [[toggle,'ribbonBrowserMenuToggle','TOGGLE'],[close,'ribbonBrowserMenuClose','CLOSE'],[youtube,'ribbonBrowserMenuYouTube','YOUTUBE']]){
+     el.type='button';el.id=id;el.className='tool';el.dataset.armixMenuPage=op==='YOUTUBE'?'root':'view';el.hidden=true;
      el.addEventListener('click',()=>{more.open=false;browserBackend.emitEvent('arMixBrowserWorkspace',{operation:op});});
      menu?.append(el);
    }
    toggle.textContent='Open Browser';close.textContent='Close Browser (stop audio)';
+   youtube.textContent='YouTube';youtube.title='Open YouTube in ArSon Browser';
    browserBackend.addEventListener('arMixBrowserWorkspaceState',state=>{
      if(typeof state?.available!=='boolean'||typeof state?.visible!=='boolean')return;
      browser.hidden=!state.available;browser.disabled=!state.available;
-     toggle.hidden=!state.available;close.hidden=!state.available;
+     toggle.hidden=!state.available;close.hidden=!state.available;youtube.hidden=!state.available;
      toggle.textContent=state.visible?'Hide Browser (keep audio)':'Open / Show Browser';
      close.disabled=state.canClose!==true;
      browser.setAttribute('aria-label',state.visible?'Hide Browser (keep audio)':'Open / Show Browser');

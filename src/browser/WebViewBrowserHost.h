@@ -27,6 +27,8 @@ public:
             root.getChildFile("ArSonBrowser.dll").existsAsFile()&&
             root.getChildFile("libcef.dll").existsAsFile();
     }
+    void restoreStartup(){workspace_.restoreStartup();}
+    void openYouTube(){if(runtimeAvailable())workspace_.openYouTube();}
     void toggle(){if(runtimeAvailable())workspace_.toggle();}
     void close(){workspace_.close();if(onStateChanged)onStateChanged();}
     bool audioSessionActive()const noexcept{return workspace_.audioSessionActive();}

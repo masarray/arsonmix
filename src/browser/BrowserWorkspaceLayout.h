@@ -48,11 +48,11 @@ constexpr BrowserToolbarGeometry browserToolbarGeometry(int width,bool docked=tr
 // belongs to this model. Store the ratio of BROWSER width, not divider x.
 struct BrowserWorkspaceLayout {
     static constexpr int divider=8, minBrowser=480, preferredMixer=544,
-                         compactMixer=288, ratioScale=10000, defaultRatio=6255;
-    DockSide side=DockSide::left;
+                         compactMixer=288, ratioScale=10000, defaultRatio=5000;
+    DockSide side=DockSide::right;
     Placement placement=Placement::docked;
     int browserRatio=defaultRatio;
-    bool visible=false; // lazy start; first show is docked left
+    bool visible=false; // host applies one-shot startup visibility after mixer readiness
 
     constexpr void toggle() noexcept {visible=!visible;}
     constexpr void hide() noexcept {visible=false;}
@@ -90,7 +90,9 @@ private:
         return static_cast<int>((std::int64_t(width)*std::clamp(ratio,0,ratioScale)+ratioScale/2)/ratioScale);
     }
     static constexpr int clampBrowser(int available,int requested) noexcept {
-        const int minMixer=std::clamp(available-minBrowser,compactMixer,preferredMixer);
+        // A 50:50 split must be possible at normal laptop widths while both panes fit.
+        const int preferred=std::clamp(available/2,compactMixer,preferredMixer);
+        const int minMixer=std::clamp(available-minBrowser,compactMixer,preferred);
         return std::clamp(requested,minBrowser,available-minMixer);
     }
 };

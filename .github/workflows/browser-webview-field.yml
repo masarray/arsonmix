@@ -38,6 +38,12 @@ jobs:
         with:
           ref: ${{ env.PROBE_SOURCE }}
           persist-credentials: false
+      - name: Verify pure Browser layout and address policy before SDK transfer
+        shell: bash
+        run: |
+          set -euo pipefail
+          c++ -std=c++20 -O2 -Wall -Wextra tests/browser_workspace_layout_test.cpp -o "$RUNNER_TEMP/browser-layout-address-test"
+          "$RUNNER_TEMP/browser-layout-address-test"
       - name: Stage exact official SDK with a bounded transfer
         shell: bash
         run: |

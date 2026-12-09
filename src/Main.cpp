@@ -1080,9 +1080,10 @@ public:
                   if(browserHost_&&!updaterProbeMode_&&!sessionLifecycleShuttingDown_&&browser_.loaded){
                       if(op=="TOGGLE")browserHost_->toggle();
                       else if(op=="CLOSE")browserHost_->close();
+                      else if(op=="YOUTUBE")browserHost_->openYouTube();
                   }
 #endif
-                  if(op=="READY"||op=="TOGGLE"||op=="CLOSE")publishBrowserWorkspace();
+                  if(op=="READY"||op=="TOGGLE"||op=="CLOSE"||op=="YOUTUBE")publishBrowserWorkspace();
               })
               .withEventListener ("arMixRibbonWindow", [this] (juce::var args) {
                   handleRibbonWindowCommand(args);
@@ -18900,6 +18901,13 @@ private:
             onAction(stop);
         }
         serviceDeferredRetirementControl(); // existing 12 Hz CONTROL tick, no audio-thread dispatch
+#if defined(_WIN32) && defined(ARMIX_BROWSER_WORKSPACE)
+        // Restore only after the real mixer has been presented and device
+        // startup has returned. The updater probe never opens CEF or writes preferences.
+        if(browserHost_&&browser_.loaded&&audioEngineStarted_&&mixerWindowPresented_&&
+           !updaterProbeMode_&&!sessionLifecycleShuttingDown_)
+            browserHost_->restoreStartup();
+#endif
         serviceBrowserMediaIntent();
         servicePlayerFirstSound();
         serviceSecondaryInventory();
