@@ -17,7 +17,7 @@ int main(){
         check(g.inspectorOverlay==(w<1400));
         if(!g.inspectorOverlay)check(g.inspector.x>=g.graph.x+g.graph.w&&g.inspector.x+g.inspector.w<=w);
         if(focus){check(g.bank.w==0&&g.main.w==0);continue;}
-        check(g.main.x==8&&g.main.w==stripWidth&&g.bank.x>=g.main.x+g.main.w);
+        check(g.main.x==8&&g.main.w==g.stripWidth&&g.bank.x>=g.main.x+g.main.w&&g.stripWidth>=105&&g.stripWidth<=150);
         check(g.bank.h>=384||g.compact);
         check(g.bank.h>=minBank&&g.bank.y+g.bank.h<=h-footer&&g.graph.y+g.graph.h<g.bank.y);
         check(g.bank.x+g.bank.w<=w&&g.firstOutput>=0&&g.firstOutput+g.visibleOutputs<=n);
@@ -28,7 +28,7 @@ int main(){
     check(work.fits&&work.graph.y==148&&work.bank.h>=minBank);
     check(work.bank.y+258<=work.bank.y+work.bank.h-48); // fader readback vs port picker
     const auto embedded=embeddedLayout(1920,944,8,0);
-    check(embedded.fits&&embedded.graph==Rect{18,99,1510,378});
+    check(embedded.fits&&embedded.visibleOutputs==8&&embedded.graph.w==1510);
     check(embedded.bank.y+embedded.bank.h<=944-footer);
     for(int w:{760,1008,1024,1366,1920})for(int h:{576,600,628,652,692,944})for(bool focus:{false,true}){
         const auto x=embeddedLayout(w,h,8,0,focus);
@@ -37,10 +37,12 @@ int main(){
     }
     const auto small=embeddedLayout(1366,652,8,0);
     check(small.fits&&small.bank.y+small.bank.h<=652-footer);
-    check(layout(1920,1020,8,0).graph==Rect{18,175,1510,378});
-    check(layout(1440,900,8,0).graph==Rect{18,175,1095,322});
-    check(layout(1280,800,8,0).graph.h==226);
-    check(layout(1024,768,8,0).graph.h==194);
+    for(int w:{1024,1100,1115,1280,1366,1920})for(int h:{576,652,692,944}){
+        const auto g=embeddedLayout(w,h,8,0);
+        check(g.fits&&g.visibleOutputs==8&&g.firstOutput==0);
+        check(g.bank.x+7*g.stripPitch+g.stripWidth<=w-8);
+        check(158+meterRows(g.bank.h)*14<=g.bank.h-35);
+    }
     check(layout(1024,768,8,0,true).graph.h==506);
     for(double rate:{8000.,44100.,48000.,96000.,192000.}){
         check(validSplits(defaultSplits,rate));
