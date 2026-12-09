@@ -1212,7 +1212,7 @@ def verify_independent_output(page,out,legacy_empty=False):
     assert page.evaluate("()=>window.__actions.length")==before
     pfl=page.locator('#tracks .strip[data-id="1"] [data-action="cue"]')
     assert pfl.is_disabled()
-    state["nativePfl"]={"available":True,"deviceEpoch":state["device"]["epoch"],
+    state["nativePfl"]={"selectable":True,"available":False,"deviceEpoch":state["device"]["epoch"],
         "graphRevision":state["graph"]["revision"],"eligible":[SOURCE],
         "requested":"","applied":"","settled":True}
     emit(page,"arMixConsoleSnapshot",state)
@@ -1220,13 +1220,13 @@ def verify_independent_output(page,out,legacy_empty=False):
     pfl.click()
     cue=page.evaluate("()=>window.__actions.at(-1)")
     assert cue["action"]=="routingNativePfl" and cue["channelId"]==SOURCE and cue["enabled"] is True
-    assert pfl.is_disabled() and pfl.get_attribute("aria-pressed")=="false"
+    assert pfl.is_enabled() and pfl.get_attribute("aria-pressed")=="false"
     emit(page,"arMixNativePflAck",{"requestId":cue["requestId"],"ok":True})
-    assert pfl.is_disabled() and pfl.get_attribute("aria-pressed")=="false"
+    assert pfl.is_enabled() and pfl.get_attribute("aria-pressed")=="false"
     state["nativePfl"].update(requested=SOURCE,settled=False)
     emit(page,"arMixConsoleSnapshot",state)
-    assert pfl.is_disabled() and pfl.get_attribute("aria-pressed")=="false"
-    state["nativePfl"].update(applied=SOURCE,settled=True)
+    assert pfl.is_enabled() and pfl.get_attribute("aria-pressed")=="true"
+    state["nativePfl"].update(available=True,applied=SOURCE,settled=True)
     emit(page,"arMixConsoleSnapshot",state)
     assert pfl.is_enabled() and pfl.get_attribute("aria-pressed")=="true"
     before=page.evaluate("()=>window.__actions.length")
@@ -1249,7 +1249,7 @@ def verify_independent_output(page,out,legacy_empty=False):
     # Readback-before-ACK must also settle without sending another intent.
     state["nativePfl"].update(requested="",applied="",settled=True)
     emit(page,"arMixConsoleSnapshot",state)
-    assert pfl.is_disabled()
+    assert pfl.is_enabled()
     emit(page,"arMixNativePflAck",{"requestId":clear["requestId"],"ok":True})
     assert pfl.is_enabled() and pfl.get_attribute("aria-pressed")=="false"
     mon.select_option("__armix_settings__")

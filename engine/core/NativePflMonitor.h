@@ -3,8 +3,9 @@
 #include "DynamicPreparedMixerBlock.h"
 
 namespace armix::mixer {
-// One transient last-cue selection, bound to the exact installed render
-// graph. A zero route denotes logical MONITOR selection; only AUDIO can
+// One transient last-cue selection. Logical intent survives temporary output
+// suspension and is rebound by CONTROL to a surviving ChannelId on graph commit.
+// A nonzero route remains an exact physical lease; only AUDIO can
 // admit an actual isolated physical destination. CONTROL publishes; AUDIO owns
 // capture and transition state. No persistent WIRE or session mutation.
 class NativePflMonitor final {
@@ -37,13 +38,22 @@ public:
         route_.store(key.route);channel_.store(key.channel.value);
         const auto ticket=++nextTicket_;
         active_.store(ticket);
-        // A device/output revocation racing publication must not leave a
-        // latent cue that can reappear after the output gate is restored.
-        if(invalidation_.load()!=generation){revoke(ticket);return false;}
+        // A revoked explicit physical lease cannot reappear. Logical
+        // selection is independent of temporary output authorization.
+        if(key.route&&invalidation_.load()!=generation){revoke(ticket);return false;}
         return true;
     }
     void cancel() noexcept {active_.store(0);}
-    void revokePublished() noexcept {invalidation_.fetch_add(1);revoke(active_.load());}
+    // Output suspension invalidates the receipt, not the operator's logical key.
+    // Explicit physical leases retain their fail-closed cancellation behavior.
+    void revokePublished() noexcept {
+        invalidation_.fetch_add(1);
+        Request r;if(read(r)&&r.key.route)revoke(r.ticket);
+        applied_.store(0);appliedRoute_.store(0);
+    }
+    ChannelId logicalSelection() const noexcept {
+        Request r;return read(r)&&!r.key.route?r.key.channel:ChannelId{};
+    }
     State state(std::uint64_t epoch,std::uint64_t revision,std::uint64_t route) const noexcept {
         Request r;
         if(!read(r)||r.key.epoch!=epoch||r.key.revision!=revision||
@@ -59,7 +69,8 @@ public:
         if(!read(r)){if(lastTicket_)resetAudio();return nullptr;}
         if(r.key.epoch!=epoch||r.key.revision!=revision||
            (r.key.route&&r.key.route!=route)||frames<1||frames>DynamicPflCapture::capacity){
-            revoke(r.ticket);resetAudio();return nullptr;
+            if(r.key.route)revoke(r.ticket);
+            resetAudio();return nullptr;
         }
         // A selected logical MONITOR may be temporarily unavailable. No
         // physical buffer is touched and no old audition PCM survives.
@@ -76,14 +87,16 @@ public:
         Request current;
         if(!ok||!l||!r||l==r||frames<1||
            !read(current)||current.ticket!=block_.ticket){
-            revoke(block_.ticket);resetAudio();return false;
+            if(block_.key.route)revoke(block_.ticket);
+            resetAudio();return false;
         }
         const auto& key=block_.key;
         const bool listening=key.channel.value!=0;
         const bool dormant=listening&&!key.route&&!capture_.captured().value;
         if(listening&&!dormant&&(capture_.captured()!=key.channel||
                        capture_.left().size()!=static_cast<std::size_t>(frames))){
-            revoke(block_.ticket);resetAudio();return false;
+            if(key.route)revoke(block_.ticket);
+            resetAudio();return false;
         }
         const bool sameRoute=matches(lastKey_,key.epoch,key.revision,blockRoute_);
         if(!sameRoute)resetAudio(); // no stale samples across a device/graph boundary
