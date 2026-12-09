@@ -1,8 +1,12 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Independent FAT-only GUI installer build AND real per-user install/uninstall.
-param([string]$OutputDir="dist",[string]$InstallerOutput="installer-output",[switch]$IncludePortableUpdater,[switch]$PrivateM9Rc)
+param([string]$OutputDir="dist",[string]$InstallerOutput="installer-output",[switch]$IncludePortableUpdater,[switch]$PrivateM9Rc,[switch]$BuildOnly)
 Set-StrictMode -Version Latest
 $ErrorActionPreference="Stop"
+if($BuildOnly -and ($IncludePortableUpdater -or $PrivateM9Rc -or
+    $env:ARMIX_RELEASE_TAG -cne 'v0.5.0-beta.3')){
+    throw 'BuildOnly is for the WebView Browser Setup lane and never qualifies publication'
+}
 $dist=(Resolve-Path -LiteralPath $OutputDir).Path
 $sha=(& git rev-parse HEAD).Trim()
 $manifest=Get-Content -LiteralPath (Join-Path $dist "BUILD_PROVENANCE.json") -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -260,6 +264,10 @@ try {
     if($env:ARMIX_RELEASE_TAG -ceq 'v0.5.0-beta.3' -and
        (Get-Item -LiteralPath $setup).Length -gt (200MB-4KB)){
         throw 'Offline Browser Setup exceeds the 200 MiB ceiling used by already-installed updaters'
+    }
+    if($BuildOnly){
+        Write-Host "SETUP_BUILT_ONLY sha=$sha sha256=$((Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant())"
+        return
     }
     $start=Start-Process -FilePath $setup -ArgumentList @(
         "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/CURRENTUSER","/DIR=$install"
