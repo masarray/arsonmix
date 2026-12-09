@@ -67,7 +67,8 @@ test("WebView docks Browser below the measured full-width WebView ribbon",()=>{
  assert.match(ribbon,/bar\.getBoundingClientRect\(\)\.bottom/);
  assert.match(ribbon,/operation:'RIBBON_METRICS',navigationBottom,commandsBottom/);
  assert.match(app,/double\(args\.getProperty\("commandsBottom",0\)\),mixerZoom_\.factor\(\)/);
- assert.match(host,/belowMixerRibbon\(base,ribbonBottom_\)/);
+ assert.match(host,/const int ribbon=embeddedView_!=nullptr\?embeddedRibbon_:ribbonBottom_;/);
+ assert.match(host,/belowMixerRibbon\(base,ribbon\)/);
  assert.match(host,/workspace_\.place\(area,present,pane\)/);
 });
 
@@ -123,4 +124,19 @@ test("Browser startup patches IN but only a playback gesture can request MAIN",(
  assert.match(service,/if\(!mixerSessionStartupInspected_/);
  assert.match(engine,/\(!browserSource&&liveOutputArmFault\(false\)\.isNotEmpty\(\)\)/);
  assert.match(read("web/approved-native-bridge.js"),/label:"Browser Audio",mode:"BROWSER"/);
+});
+
+test("Focused browser consumes native key messages before JUCE can synthesize another event",()=>{
+ const {readFileSync}=require("node:fs"),{join}=require("node:path");
+ const read=p=>readFileSync(join(__dirname,"..",p),"utf8");
+ const host=read("src/browser/NativeBrowserWorkspace.h");
+ const broker=read("tools/browser-source-probe/cef_workspace_win.cpp");
+ assert.match(host,/hasKeyboardFocus\(false\)&&\s*GetFocus\(\)==hwnd&&self\.session_\.hasNativeKeyProtocol\(\)/);
+ assert.match(host,/self\.forwardNativeKey\(msg,w,l\);\s*return 0;/);
+ assert.match(host,/focusLost\(FocusChangeType\)override\{\s*#if defined\(_WIN32\)\s*detachKeyPeer\(\)/);
+ assert.match(host,/text\?KeyMail::KeyPhase::text:down\?KeyMail::KeyPhase::down:KeyMail::KeyPhase::up/);
+ assert.match(broker,/Mail::store\(ui_\.ready,1\|Mail::nativeKeyProtocol\)/);
+ const separate=broker.split('if(e.c!=int(Mail::KeyPhase::legacy)){')[1]?.split('MapVirtualKeyW')[0];
+ assert.ok(separate);
+ assert.equal((separate.match(/->SendKeyEvent\(/g)||[]).length,1);
 });
