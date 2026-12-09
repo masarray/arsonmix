@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "../NativeChannelAppearanceStore.h"
+#include "../../engine/browser/BrowserSourceIdentity.h"
+#include "../../engine/core/NativePcmSourceIdentity.h"
 #include <juce_core/juce_core.h>
 #include <algorithm>
 #include <array>
@@ -23,6 +25,46 @@ inline std::optional<std::uint64_t> decimalId(const juce::var& v,bool zero=false
     return n;
 }
 inline juce::String decimalText(std::uint64_t v){return juce::String(std::to_string(v));}
+// One readback for the strip, accessibility text and routing matrices.
+inline juce::String acceptedInputSourceLabel(const juce::var& source, const juce::var& applicationLabel = {}) {
+    if(!source.isObject())return "None";
+    if(source.getProperty("bindingState",{})==juce::var("NEEDS_REMAP"))return "Needs remap";
+    const auto format=source.getProperty("sourceFormat",{}).toString();
+    const auto label=source.getProperty("label",{}).toString();
+    if(format=="BROWSER")
+        return decimalId(source.getProperty("sourceId",{}))==armix::browser::sourceId?
+            juce::String("Browser"):juce::String("Unknown source");
+    if(format=="APPLICATION"){
+        if(decimalId(source.getProperty("sourceId",{}))!=armix::mixer::applicationPcmSourceId)
+            return "Unknown source";
+        return applicationLabel.isString()&&applicationLabel.toString().isNotEmpty()?
+            applicationLabel.toString():juce::String("Application Audio");
+    }
+    if(format=="PLAYER"){
+        const auto deck=decimalId(source.getProperty("playerDeckId",{}));
+        return deck==1?juce::String("Music Player"):deck==2?juce::String("SoundPad"):juce::String("Unknown source");
+    }
+    if(format=="NONE")return "None";
+    if(format=="MONO"||format=="STEREO"){
+        const auto pin=[&](const char* key)->std::optional<std::uint64_t>{
+            const auto field=source.getProperty(key,{});
+            if(!field.isString())return {};
+            const auto id=field.toString();
+            if(!id.startsWith("in:"))return {};
+            const auto n=decimalId(juce::var(id.substring(3)),true);
+            return n&&*n<64?n:std::nullopt;
+        };
+        const auto left=pin("portId"),right=pin("portIdRight");
+        if(!left||(format=="STEREO"&&(!right||left==right)))return "Needs remap";
+        if(label.isNotEmpty())return label;
+        const auto prefix="IN "+decimalText(*left+1);
+        return format=="STEREO"?prefix+"/"+decimalText(*right+1):prefix;
+    }
+    // Older fixture/legacy snapshots may carry only a label or kind.
+    if(label.isNotEmpty())return label;
+    const auto kind=source.getProperty("kind",{}).toString();
+    return kind.isNotEmpty()?kind:juce::String("None");
+}
 inline std::optional<double> finiteNumber(const juce::var& v){
     if(!v.isInt()&&!v.isInt64()&&!v.isDouble())return {};
     const auto d=double(v);return std::isfinite(d)?std::optional<double>(d):std::nullopt;
@@ -175,10 +217,9 @@ struct MixerProjection {
             c.known=db&&pan&&*db>=-60&&*db<=12&&std::abs(*pan)<=1&&mute.isBool()&&solo.isBool();
             if(c.known){c.db=float(*db);c.pan=float(*pan);c.mute=bool(mute);c.solo=bool(solo);}
             c.inputGain=finiteNumber(ctl.getProperty("inputGainDb",{}));c.wireGain=finiteNumber(ctl.getProperty("wireSumGainDb",{}));
-            const auto source=row.getProperty("source",{});
-            const auto deck=source.getProperty("playerDeckId",{}).toString();
-            c.source=offline?juce::String(deck=="1"?"Music Player":deck=="2"?"SoundPad":"None"):
-                source.isObject()?source.getProperty("label",source.getProperty("kind","")).toString():juce::String{};
+            if(c.role=="INPUT")
+                c.source=acceptedInputSourceLabel(row.getProperty("source",{}),
+                                                  s.getProperty("applicationInputLabel",{}));
             const auto inserts=row.getProperty("inserts",{});if(!inserts.isArray()||inserts.getArray()->size()>8)return {};
             const auto rack = row.getProperty("fxRackBypassed", {});
             if (rack.isBool()) c.rackBypassed = bool(rack);

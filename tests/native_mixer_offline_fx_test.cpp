@@ -18,6 +18,43 @@ juce::var ack(juce::var request,bool admitted=false){
 }
 }
 int main(){
+    const auto source=[](const char* json){return juce::JSON::parse(juce::String(json));};
+    check(acceptedInputSourceLabel(source(R"({"sourceFormat":"BROWSER","sourceId":"3"})"))=="Browser",
+          "a real Browser route without label or physical pin must not show None");
+    check(acceptedInputSourceLabel(source(R"({"sourceFormat":"BROWSER","sourceId":"4","label":"Browser"})"))!="Browser",
+          "do not infer Browser from a stale display string or wrong source identity");
+    check(acceptedInputSourceLabel(source(R"({"sourceFormat":"BROWSER","sourceId":"3","bindingState":"NEEDS_REMAP"})"))=="Needs remap",
+          "a retained unbound preset is not an active source");
+    const auto app=source(R"({"sourceFormat":"APPLICATION","sourceId":"4"})");
+    check(acceptedInputSourceLabel(app,"Brave")=="Brave"&&acceptedInputSourceLabel(app)=="Application Audio",
+          "application audio uses the accepted app identity or an honest fallback");
+    check(acceptedInputSourceLabel(source(R"({"sourceFormat":"MONO","portId":"in:0"})"))=="IN 1"&&
+          acceptedInputSourceLabel(source(R"({"sourceFormat":"STEREO","portId":"in:0","portIdRight":"in:2"})"))=="IN 1/3"&&
+          acceptedInputSourceLabel(source(R"({"sourceFormat":"STEREO","portId":"in:0"})"))=="Needs remap",
+          "physical labels use both actual accepted pins, without guessing");
+    check(acceptedInputSourceLabel(source(R"({"sourceFormat":"PLAYER","playerDeckId":"1"})"))=="Music Player"&&
+          acceptedInputSourceLabel(source(R"({"sourceFormat":"PLAYER","playerDeckId":"2"})"))=="SoundPad"&&
+          acceptedInputSourceLabel(source(R"({"sourceFormat":"NONE","label":"Old route"})"))=="None",
+          "player, pad and detach reflect canonical source identity");
+    auto snap=source(R"({
+      "schemaVersion":6,"workspaceGeneration":"1","device":{"epoch":"7"},
+      "graph":{"revision":"2","rosterRevision":"1","mainChannelId":"15","edges":[],
+        "capabilities":{"callbackOwnsChannelIds":true,"supportedOps":[]},
+        "channels":[
+          {"id":"12","name":"CH 2","role":"INPUT","processingFormat":"STEREO",
+           "primaryOutId":"15","source":{"sourceFormat":"BROWSER","sourceId":"3"},"inserts":[]},
+          {"id":"15","name":"MAIN","role":"MAIN","processingFormat":"STEREO","inserts":[]}]},
+      "telemetry":{"channelMeterGraphRevision":"2","channelMeterRmsPeak":{"12":{"peakL":0.5,"peakR":0.4}}}
+    })");
+    const auto active=MixerProjection::read(snap);
+    check(active&&active->find(12)&&active->find(12)->source=="Browser"&&active->find(12)->peakL>-12,
+          "CH2 SVG projection labels Browser from the same graph whose meter is active");
+    auto channels=snap.getProperty("graph",{}).getProperty("channels",{});
+    channels[0].getDynamicObject()->setProperty("source",source(R"({"sourceFormat":"NONE"})"));
+    const auto detached=MixerProjection::read(snap);
+    check(detached&&detached->find(12)&&detached->find(12)->source=="None",
+          "meter energy alone must never invent an input route");
+
     MixerProjection saved;
     saved.logicalOnly=true;
     saved.logicalToken="c782ba3a-a064-43fb-87eb-3cfc96113874";
