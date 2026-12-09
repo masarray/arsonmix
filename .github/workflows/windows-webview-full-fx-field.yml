@@ -62,7 +62,8 @@ jobs:
         shell: pwsh
         run: |
           $profile=if ($env:FIELD_PREVIEW -ceq 'true') { 'cmake/WebViewIntegratedFxQualificationCache.cmake' } else { 'cmake/WebViewFullFxQualificationCache.cmake' }
-          $browserFlags=if($env:REUSE_BROWSER_RUNTIME -ceq 'true'){@('-DARMIX_BROWSER_WORKSPACE=ON')}else{@()}
+          [string[]]$browserFlags=@()
+          if($env:REUSE_BROWSER_RUNTIME -ceq 'true'){$browserFlags+= '-DARMIX_BROWSER_WORKSPACE=ON'}
           cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -C $profile -DARMIX_NATIVE_OPTIC_CANDIDATE=ON -DBUILD_TESTING=OFF "-DJUCE_ROOT=$env:GITHUB_WORKSPACE/third_party/JUCE" "-DJUCE_WEBVIEW2_PACKAGE_LOCATION=$env:GITHUB_WORKSPACE/.deps" "-DANTIVALS_ROOT=$PWD/av-source" "-DANTIVALS_UI_DIR=$PWD/av-ui" @browserFlags
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node scripts/check_approved_native_gui_release.mjs --source-only --bundle build/approved_gui
