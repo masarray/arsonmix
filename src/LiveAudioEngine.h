@@ -2507,7 +2507,7 @@ public:
         // graph here, before the native revision gate, not in Player alone.
         // This does not select a device, patch a mic, or arm any output.
         if(!dryRoutingLab_.channelIdPhysicalPcmActive()){
-            const auto* device=deviceManager_.getCurrentAudioDevice();
+            auto* device=deviceManager_.getCurrentAudioDevice();
             if(!device||!device->isOpen()||!allOutputsDisarmed()||!dryRoutingLab_.ready()||
                device->getActiveOutputChannels().countNumberOfSetBits()<2)
                 return rejected;
