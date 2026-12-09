@@ -1,23 +1,24 @@
 name: Windows WebView Full FX Fast Portable
-run-name: "ArSonMix WEBVIEW FULL FX FIELD ${{ github.sha }}"
+run-name: "ArSonMix WEBVIEW CORE OVERLAY FIELD ${{ github.sha }}"
 on:
   push:
-    branches: [qualification/webview-full-fx-field, qualification/webview-full-fx-field-voice-changer, qualification/webview-full-fx-field-multiband]
+    branches: [qualification/webview-full-fx-field, qualification/webview-full-fx-field-voice-changer, qualification/webview-full-fx-field-multiband, qualification/webview-full-fx-field-core-overlay]
 
 permissions:
   contents: read
 
 concurrency:
-  group: windows-webview-full-fx-field
+  group: windows-webview-full-fx-field-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   portable:
-    if: github.repository == 'masarray/arsonmix' && (github.ref == 'refs/heads/qualification/webview-full-fx-field' || github.ref == 'refs/heads/qualification/webview-full-fx-field-voice-changer' || github.ref == 'refs/heads/qualification/webview-full-fx-field-multiband') && contains(github.event.head_commit.message, '[webview-full-fx-field]')
+    if: github.repository == 'masarray/arsonmix' && (github.ref == 'refs/heads/qualification/webview-full-fx-field' || github.ref == 'refs/heads/qualification/webview-full-fx-field-voice-changer' || github.ref == 'refs/heads/qualification/webview-full-fx-field-multiband' || github.ref == 'refs/heads/qualification/webview-full-fx-field-core-overlay') && contains(github.event.head_commit.message, '[webview-full-fx-field]')
     runs-on: windows-2022
     timeout-minutes: 35
     env:
-      FIELD_PREVIEW: ${{ github.ref == 'refs/heads/qualification/webview-full-fx-field-multiband' && 'true' || '' }}
+      FIELD_PREVIEW: ${{ (github.ref == 'refs/heads/qualification/webview-full-fx-field-multiband' || github.ref == 'refs/heads/qualification/webview-full-fx-field-core-overlay') && 'true' || '' }}
+      CORE_OVERLAY: ${{ github.ref == 'refs/heads/qualification/webview-full-fx-field-core-overlay' && 'true' || 'false' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -61,8 +62,13 @@ jobs:
         shell: pwsh
         run: |
           $profile=if ($env:FIELD_PREVIEW -ceq 'true') { 'cmake/WebViewIntegratedFxQualificationCache.cmake' } else { 'cmake/WebViewFullFxQualificationCache.cmake' }
-          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -C $profile -DARMIX_NATIVE_OPTIC_CANDIDATE=ON -DBUILD_TESTING=OFF "-DJUCE_ROOT=$env:GITHUB_WORKSPACE/third_party/JUCE" "-DJUCE_WEBVIEW2_PACKAGE_LOCATION=$env:GITHUB_WORKSPACE/.deps" "-DANTIVALS_ROOT=$PWD/av-source" "-DANTIVALS_UI_DIR=$PWD/av-ui"
+          $browser=if ($env:CORE_OVERLAY -ceq 'true') { 'ON' } else { 'OFF' }
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -C $profile -DARMIX_NATIVE_OPTIC_CANDIDATE=ON -DBUILD_TESTING=OFF "-DARMIX_BROWSER_WORKSPACE=$browser" "-DJUCE_ROOT=$env:GITHUB_WORKSPACE/third_party/JUCE" "-DJUCE_WEBVIEW2_PACKAGE_LOCATION=$env:GITHUB_WORKSPACE/.deps" "-DANTIVALS_ROOT=$PWD/av-source" "-DANTIVALS_UI_DIR=$PWD/av-ui"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($env:CORE_OVERLAY -ceq 'true') {
+            $cache=@(Get-Content -LiteralPath build/CMakeCache.txt)
+            if ('ARMIX_BROWSER_WORKSPACE:BOOL=ON' -cnotin $cache -or 'BUILD_TESTING:BOOL=OFF' -cnotin $cache) { throw 'CORE_OVERLAY_PROFILE_MISMATCH' }
+          }
           node scripts/check_approved_native_gui_release.mjs --source-only --bundle build/approved_gui
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build build --config Release --target ARMixConsole --parallel 2
@@ -71,11 +77,12 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
-          & ./scripts/package_native_windows.ps1 -BuildDir build -OutputDir dist
+          $coreOverlay=$env:CORE_OVERLAY -ceq 'true'
+          & ./scripts/package_native_windows.ps1 -BuildDir build -OutputDir dist -BrowserRuntimeStaging:$coreOverlay
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python scripts/factoryfx_release_bundle.py stage --lock config/factoryfx-approved-releases.json --output dist --best-effort
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & ./scripts/verify_native_windows_artifact.ps1 -OutputDir dist
+          & ./scripts/verify_native_windows_artifact.ps1 -OutputDir dist -BrowserRuntimeStaging:$coreOverlay
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $manifestPath='dist/BUILD_PROVENANCE.json'
           $manifest=Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
@@ -173,9 +180,40 @@ jobs:
             if (!$child.HasExited) { $child.Kill() }
             $child.Dispose()
           }
+      - name: Seal owner-only core overlay (existing BrowserRuntime required)
+        if: ${{ env.CORE_OVERLAY == 'true' }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $p='dist/BUILD_PROVENANCE.json'
+          $manifest=Get-Content -LiteralPath $p -Raw | ConvertFrom-Json
+          if ($manifest.browserRuntimeDelivery -cne 'REQUIRED_PENDING_STAGE' -or
+              $manifest.webViewStartupSmoke -cne 'EXACT_PACKAGED_EXE_GUI_READY_NO_AUDIO' -or
+              $manifest.sourceCommit -cne $env:GITHUB_SHA -or
+              (Test-Path -LiteralPath dist/BrowserRuntime) -or
+              $manifest.nativeFxInventory.nativeFx.Count -ne 25) { throw 'CORE_OVERLAY_SEAL_MISMATCH' }
+          if ((Get-FileHash -LiteralPath "dist/$($manifest.executable)" -Algorithm SHA256).Hash.ToLowerInvariant() -cne $manifest.exeSha256) { throw 'CORE_OVERLAY_EXE_MISMATCH' }
+          $manifest.browserRuntimeDelivery='OWNER_EXISTING_RUNTIME_REQUIRED'
+          $manifest | Add-Member -NotePropertyName ownerCoreOverlay -NotePropertyValue ([ordered]@{
+            baseMain='27cd1e9e26b6f68501e9f21bd9213ba67e2d6278'
+            existingFieldSource='6d77390375a2ce0dc1936a3b8feab3243ec0767e'
+            runtimeIncluded=$false
+            browserRuntimeLaunchVerified=$false
+            distribution='OWNER_LOCAL_TEST_ONLY_NOT_STANDALONE_NOT_RELEASE'
+          }) -Force
+          $manifest | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $p -Encoding utf8
+          @(
+            'OWNER LOCAL CORE OVERLAY — NOT a standalone portable or public release.',
+            'Close ArSonMix. Extract into the existing portable folder, overwrite core files only.',
+            'Keep the existing BrowserRuntime directory. Do not delete or replace it with this overlay.',
+            'Browser runtime launch compatibility and visible splash motion require physical testing.',
+            "Main product source: 27cd1e9e26b6f68501e9f21bd9213ba67e2d6278",
+            "Exact qualification source: $env:GITHUB_SHA"
+          ) | Set-Content -LiteralPath dist/CORE-OVERLAY-README.txt -Encoding utf8
+          Write-Host "OWNER_CORE_OVERLAY_PASS source=$env:GITHUB_SHA exe=$($manifest.exeSha256) runtime=not_included"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: ArSonMix-WebView-FullFX-Portable-${{ github.sha }}
+          name: ArSonMix-WebView-FullFX-Core-Overlay-${{ github.sha }}
           path: dist/
           if-no-files-found: error
           retention-days: 14
