@@ -37,3 +37,14 @@ test('Browser startup is once per launch; manual intents still retry after a mis
   }
   assert.match(host,/void close\(\)\{\s*startupRestoreRequested_=true;/);
 });
+
+test('docked Browser shrinks only the strip bank, not the Mixer command lane',()=>{
+  const bank=read('src/native_mixer/NativeMixerBank.h');
+  const probe=read('tests/native_mixer_bank_probe.cpp');
+  assert.match(native,/ribbon\.addChildComponent\(mixerBank\.mixerRibbonViewport\(\)\)/);
+  assert.match(native,/layoutHostedMixerRibbon\(area\.getWidth\(\),ribbonInset\)/);
+  assert.match(native,/setResponsiveBounds\(mixerArea/);
+  assert.match(bank,/hostedRibbonWidth\.value_or\(getWidth\(\)\)/);
+  assert.match(probe,/DockSide::right,DockSide::left/);
+  assert.match(probe,/getComponentAt\(soundPadPoint\)==soundPad/);
+});

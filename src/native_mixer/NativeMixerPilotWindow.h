@@ -102,7 +102,6 @@ public:
     }
     void closeRouting(){closeNavigator();matrix.hide();logicalPanel.hide();}
     void setMixerRibbonVisible(bool enabled){bank.setMixerRibbonVisible(enabled);}
-    void setMixerRibbonTrailingInset(int pixels){bank.setMixerRibbonTrailingInset(pixels);}
     void setOpenAudioIo(std::function<void()> fn){bank.onOpenAudioIo=std::move(fn);}
     void toggleFxManager(){bank.toggleFxManager();}
     void setWorkflowGlobalFxFace(juce::Button& face){bank.setWorkflowGlobalFxFace(face);}
@@ -197,6 +196,12 @@ private:
         maximise.onClick=[this]{if(onWindow)onWindow(WindowCommand::maximise);};
         close.onClick=[this]{if(onWindow)onWindow(WindowCommand::close);};
         addChildComponent(ribbon);
+        auto& mixerBank=native.routingBank();
+        ribbon.addChildComponent(mixerBank.mixerRibbonViewport());
+        mixerBank.onMixerRibbonBadgeChanged=[this]{ribbon.repaint();};
+        ribbon.drawMixerBadge=[this](juce::Graphics& g,juce::Rectangle<int> bounds){
+            native.routingBank().drawMixerRibbonBadge(g,bounds);
+        };
         ribbon.addChildComponent(playerRibbon);
         playerRibbon.dispatch=[this](juce::var q){if(nativeActive()&&dispatchFile)dispatchFile(std::move(q));};
         for(auto* b:ribbonButtons()){
@@ -366,6 +371,7 @@ public:
         for(auto* b:std::array<juce::TextButton*,4>{&file,&mode,&stop,&quickPlayer})b->setLookAndFeel(nullptr);
         for(auto* b:ribbonButtons())b->setLookAndFeel(nullptr);
         native.setGroupSelectionListener({});
+        native.routingBank().onMixerRibbonBadgeChanged={};
         for(auto* b:routingButtons())b->setLookAndFeel(nullptr);
         routingViewport.setViewedComponent(nullptr);
         audioIo.setLookAndFeel(nullptr);ioSoundPad.setLookAndFeel(nullptr);
@@ -493,9 +499,9 @@ public:
         // lanes; the strip bank, MAIN and footer still own the complete area.
         const int ribbonInset=nativeSelected&&stop.isVisible()
             ? std::clamp(area.getRight()-stop.getX()+4,0,area.getWidth()) : 0;
-        const int mixerRibbonInset=nativeSelected&&stop.isVisible()
-            ?std::clamp(mixerArea.getRight()-stop.getX()+4,0,mixerArea.getWidth()):0;
-        native.setMixerRibbonTrailingInset(mixerRibbonInset);
+        // Docking changes the strip bank only. All workflows, including
+        // Mixer, own one full-width host ribbon above the Browser/splitter.
+        native.routingBank().layoutHostedMixerRibbon(area.getWidth(),ribbonInset);
         native.setResponsiveBounds(mixerArea,geometry.dockWidth>0?
             std::optional<std::size_t>{geometry.mainBank}:std::nullopt,
             padOpen?soundPad.get():nullptr,geometry.dockWidth);
@@ -504,7 +510,8 @@ public:
         groupConfirm.setBounds(area.withSizeKeepingCentre(juce::jmin(470,area.getWidth()),juce::jmin(244,area.getHeight())));
         project.setBounds(area.withSizeKeepingCentre(juce::jmin(420,area.getWidth()),juce::jmin(176,area.getHeight())));
         showLibrary.setBounds(area.withSizeKeepingCentre(juce::jmin(540,area.getWidth()),juce::jmin(228,area.getHeight())));
-        ribbon.setBounds(area.withTrimmedRight(ribbonInset).withHeight(NativeMixerBank::workflowRibbonHeight));
+        ribbon.setBounds((currentWorkflow==0?area:area.withTrimmedRight(ribbonInset))
+            .withHeight(NativeMixerBank::workflowRibbonHeight));
         playerRibbon.setBounds(ribbon.getLocalBounds());
         if(currentWorkflow==3)layoutRoutingRibbon();
         if(currentWorkflow==5){
@@ -569,9 +576,11 @@ private:
     class WorkflowRibbon final:public juce::Component{
     public:
         juce::Rectangle<int> statusBounds;
-        juce::String status;bool warning=false;
+        juce::String status;bool warning=false,mixer=false;
+        std::function<void(juce::Graphics&,juce::Rectangle<int>)> drawMixerBadge;
         void paint(juce::Graphics& g)override{
             armix::ribbon_glass::drawDesktopRibbon(g,getLocalBounds());
+            if(mixer){if(drawMixerBadge)drawMixerBadge(g,getLocalBounds());return;}
             g.setFont(juce::FontOptions(11.f));
             g.setColour(juce::Colour(warning?0xffefb692:0xffafc3cc));
             g.drawFittedText(status,statusBounds,juce::Justification::centredLeft,1,.8f);
@@ -591,8 +600,9 @@ private:
         if(i!=4)showLibrary.hide();
         ioViewport.setVisible(show&&i==5);
         if(i!=5)ioViewport.setViewPosition(0,0);
-        native.setMixerRibbonVisible(i==0);
-        ribbon.setVisible(show&&i!=0);
+        ribbon.mixer=i==0;
+        native.setMixerRibbonVisible(show&&i==0);
+        ribbon.setVisible(show);
         if(i!=3){groupConfirm.dismiss();native.closeRouting();}
         if(i!=5)audioPanel.hide();
         refreshStatus();resized();repaint();

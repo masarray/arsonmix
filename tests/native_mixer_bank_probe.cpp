@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "native_mixer_probe_peer.h"
 #include "NativeMixerPilotWindow.h"
+#include "../src/browser/BrowserWorkspaceLayout.h"
 #include "../src/ArSonFixedFxFace.h"
 #include "../src/NativeBuiltInFxBypassOverlay.h"
 #include "NativeAuxiliaryPanels.h"
@@ -292,7 +293,7 @@ static void probeFullMixerVisual(const juce::var& full,const char* outputDir){
         check(wireLayer&&wireLayer->visibleCount()==(expandedWire?1u:0u)&&
               wireLayer->visualFor(9223372036854775808ull).has_value()==expandedWire,
               "only expanded WIRE displays the accepted cable without arming an output");
-        if(auto* ribbon=dynamic_cast<juce::Viewport*>(surfaceBank->findChildWithID("mixer-ribbon"))){
+        if(auto* ribbon=&surfaceBank->mixerRibbonViewport();ribbon->isVisible()){
             int disclosures=0;
             for(auto* child:ribbon->getViewedComponent()->getChildren())
                 if(auto* b=dynamic_cast<juce::Button*>(child);
@@ -1614,6 +1615,36 @@ int runBankProbe(int argc,char** argv){
         };
         auto* bank=locateBank(locateBank,host.nativeSurface());
         check(bank!=nullptr,"mounted native mixer owns the shared command latch");
+        {
+            using namespace armix::browser;
+            // Same viewport as the regression screenshot. Drive the actual
+            // native host with the production Browser dock geometry, not a mock ribbon.
+            host.setSize(1333,1032);
+            auto& lane=bank->mixerRibbonViewport();
+            const auto fullLane=host.getLocalArea(&lane,lane.getLocalBounds());
+            auto* content=lane.getViewedComponent();
+            const auto available=lane.getViewArea();
+            check(fullLane.getRight()>1200&&available.contains(content->getChildComponent(11)->getBounds()),
+                  "the full-width Mixer ribbon fits its final SoundPad control");
+            auto* const soundPad=content->getChildComponent(11);
+            BrowserWorkspaceLayout split;
+            for(const auto side:{DockSide::right,DockSide::left}){
+                split.dock(side);
+                const auto g=belowMixerRibbon(split.geometry(host.getWidth(),host.getHeight()),host.browserRibbonBottom());
+                check(g.browser.y==host.browserRibbonBottom()&&g.splitter.y==host.browserRibbonBottom(),
+                      "Browser and splitter begin below the full-width ribbon");
+                host.setBrowserMixerBody({g.mixer.x,g.mixer.y,g.mixer.w,g.mixer.h});
+                const auto soundPadPoint=host.getLocalPoint(soundPad,soundPad->getLocalBounds().getCentre());
+                check(host.nativeSurface().getWidth()==g.mixer.w&&
+                      host.getLocalArea(&lane,lane.getLocalBounds())==fullLane&&
+                      host.getComponentAt(soundPadPoint)==soundPad,
+                      "docking narrows only the strip bank; the same last ribbon button remains clickable");
+            }
+            host.setBrowserMixerBody({});
+            check(host.getLocalArea(&lane,lane.getLocalBounds())==fullLane&&host.nativeSurface().getWidth()==host.getWidth(),
+                  "closing Browser restores width only to the strip bank");
+            host.setSize(768,1032);
+        }
         auto* recovery=dynamic_cast<juce::TextButton*>(bank->findChildWithID("mixer.workspace.audioIo"));
         check(recovery&&recovery->isVisible()&&recovery->getButtonText()=="Audio I/O"&&dispatched==0,
               "blank startup offers native recovery without starting an operation");

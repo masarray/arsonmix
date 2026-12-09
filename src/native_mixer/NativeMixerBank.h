@@ -1443,6 +1443,14 @@ public:
         midiRibbon.setTitle(juce::String::fromUTF8(ready?"Open MIDI Manager · input ready":"Open MIDI Manager"));
         midiRibbon.repaint();
     }
+    juce::Viewport& mixerRibbonViewport() noexcept{return ribbonViewport;}
+    std::function<void()> onMixerRibbonBadgeChanged;
+    void layoutHostedMixerRibbon(int width,int trailingInset){
+        if(hostedRibbonWidth==width&&mixerRibbonTrailingInset==trailingInset)return;
+        hostedRibbonWidth=width;
+        mixerRibbonTrailingInset=trailingInset;
+        layoutMixerCommands();
+    }
     void setMixerRibbonTrailingInset(int pixels){
         const int next=std::max(0,pixels);
         if(next==mixerRibbonTrailingInset)return;
@@ -1560,7 +1568,8 @@ public:
     void paint(juce::Graphics& g)override{
         g.fillAll(juce::Colour(0xff171e22));
         auto bar=getLocalBounds().removeFromTop(commandHeight);
-        armix::ribbon_glass::drawDesktopRibbon(g,bar);
+        const bool ownsRibbon=ribbonViewport.getParentComponent()==this;
+        if(ownsRibbon)armix::ribbon_glass::drawDesktopRibbon(g,bar);
         const auto& l=paintedLayout;
         for(auto r:{Row::identity,Row::pan,Row::keys,Row::fader,Row::footer}){
             const int y=commandHeight+int(std::round(l.top(r))),h=int(std::round(l.top(static_cast<Row>(std::size_t(r)+1))))-int(std::round(l.top(r)));
@@ -1590,15 +1599,17 @@ public:
                 g.drawFittedText("To restore a saved mixer, use Open mixer in the menu.",message.removeFromTop(25),juce::Justification::centredLeft,2);
             }
         }
-        g.setColour(juce::Colour(0xffc5d5df));g.setFont(juce::FontOptions(11.f));
-        if(mixerRibbonVisible&&getWidth()>=1200){
-            auto badge=bar.removeFromRight(132).withTrimmedRight(38).reduced(4,0);
-            g.setColour(juce::Colour(sof?0xffd8b981:0xffa8c3d0));
-            auto icon=badge.removeFromLeft(14).withSizeKeepingCentre(12,12);
-            for(int i=2;i<=10;i+=4)g.drawVerticalLine(icon.getX()+i,float(icon.getY()+2),float(icon.getBottom()-2));
-            g.drawFittedText(sof?"SOF":"MAIN MIX",badge.withTrimmedLeft(3),juce::Justification::centredLeft,1,.85f);
-        }
+        if(ownsRibbon)drawMixerRibbonBadge(g,bar);
         if(!externalFooter)drawStatusFooter(g,getLocalBounds().removeFromBottom(statusHeight));
+    }
+    void drawMixerRibbonBadge(juce::Graphics& g,juce::Rectangle<int> bar)const{
+        if(!mixerRibbonVisible||bar.getWidth()<1200)return;
+        auto badge=bar.removeFromRight(132).withTrimmedRight(38).reduced(4,0);
+        g.setFont(juce::FontOptions(11.f));
+        g.setColour(juce::Colour(sof?0xffd8b981:0xffa8c3d0));
+        auto icon=badge.removeFromLeft(14).withSizeKeepingCentre(12,12);
+        for(int i=2;i<=10;i+=4)g.drawVerticalLine(icon.getX()+i,float(icon.getY()+2),float(icon.getBottom()-2));
+        g.drawFittedText(sof?"SOF":"MAIN MIX",badge.withTrimmedLeft(3),juce::Justification::centredLeft,1,.85f);
     }
     // Reuse the WebView's existing 1Hz host sample. No new timer,
     // engine query or synthetic defaults for unknown readings.
@@ -1777,6 +1788,8 @@ private:
         }
     } ribbonContent;
     juce::Viewport ribbonViewport;
+    std::optional<int> hostedRibbonWidth;
+    bool paintedSofBadge=false;
     RibbonCommand sofRibbon{"SOF",RibbonCommand::Glyph::sof},
         pluginRibbon{juce::String::fromUTF8("Plugins \xc2\xb7 F8"),RibbonCommand::Glyph::plugins},
         midiRibbon{"MIDI",RibbonCommand::Glyph::midi};
@@ -1790,7 +1803,7 @@ private:
         panelTab(gain,fold.view==ProcessingView::gain);
     }
     void layoutMixerCommands(){
-        const auto width=getWidth();
+        const auto width=hostedRibbonWidth.value_or(getWidth());
         const auto slots=mixerRibbonSlots(width);
         const bool desktop=mixerRibbonUsesFigmaDesktop(width);
         addAudio.setButtonText(desktop?"+ Audio Track":"+ Audio");
@@ -2600,6 +2613,10 @@ private:
         if(fold.wire)refreshWireProjection(paintedLayout);
     }
     void rebind(){
+        if(paintedSofBadge!=(sof!=0)){
+            paintedSofBadge=sof!=0;
+            if(onMixerRibbonBadgeChanged)onMixerRibbonBadgeChanged();
+        }
         syncFxManagerInsert();
         if(visualSelection&&!projection.find(visualSelection))visualSelection=0;
         const auto count=normalCount(),cap=capacity();
