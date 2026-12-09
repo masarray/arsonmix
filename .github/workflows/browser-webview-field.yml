@@ -152,6 +152,40 @@ jobs:
         run: |
           python scripts/stage_browser_workspace.py --sdk "$env:CEF_ROOT" --build build-cef/Release --dist dist --zip ArSonMix-WebView-Browser-V8-FIELD.zip --source "$env:EXPECTED_SOURCE_SHA" --sdk-sha "$env:CEF_SDK_SHA256" --receipt browser-workspace-receipt.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Exercise exact packaged WebView GUI startup without audio
+        shell: pwsh
+        run: |
+          $manifest=Get-Content -LiteralPath dist/BUILD_PROVENANCE.json -Raw | ConvertFrom-Json
+          if ($manifest.browserRuntimeDelivery -cne 'VERIFIED') { throw 'CEF_STAGE_NOT_VERIFIED' }
+          $root=Join-Path $env:RUNNER_TEMP ('webview-browser-launch-'+[guid]::NewGuid().ToString('N'))
+          $local=Join-Path $root 'Local'
+          $roaming=Join-Path $root 'Roaming'
+          $image=Join-Path $root 'Image'
+          New-Item -ItemType Directory -Force -Path $local,$roaming | Out-Null
+          Expand-Archive -LiteralPath ArSonMix-WebView-Browser-V8-FIELD.zip -DestinationPath $image
+          $probe=[guid]::NewGuid().ToString('D')
+          $receipt=Join-Path $local "ArSonMix/Updates/health/$probe.ready"
+          $info=[Diagnostics.ProcessStartInfo]::new()
+          $info.FileName=Join-Path $image $manifest.executable
+          $info.WorkingDirectory=$image
+          if ((Get-FileHash -LiteralPath $info.FileName -Algorithm SHA256).Hash.ToLowerInvariant() -cne $manifest.exeSha256) { throw 'WEBVIEW_FIELD_LAUNCH_IMAGE_MISMATCH' }
+          $info.UseShellExecute=$false
+          $info.EnvironmentVariables['ARSONMIX_UPDATE_PROBE']=$probe
+          $info.EnvironmentVariables['ARSONMIX_PORTABLE_SUPERVISED']='1'
+          $info.EnvironmentVariables['APPDATA']=$roaming
+          $info.EnvironmentVariables['LOCALAPPDATA']=$local
+          $child=[Diagnostics.Process]::Start($info)
+          if ($null -eq $child) { throw 'WEBVIEW_FIELD_GUI_NOT_STARTED' }
+          try {
+            if (!$child.WaitForExit(75000)) { throw 'WEBVIEW_FIELD_GUI_TIMEOUT' }
+            if ($child.ExitCode -ne 0 -or !(Test-Path -LiteralPath $receipt -PathType Leaf) -or
+                (Get-Content -LiteralPath $receipt -Raw).Trim() -cne 'GUI_READY_NO_AUDIO') { throw "WEBVIEW_FIELD_GUI_HANDSHAKE_MISSING exit=$($child.ExitCode)" }
+            Write-Host "WEBVIEW_BROWSER_EXACT_ZIP_GUI_READY_NO_AUDIO source=$env:EXPECTED_SOURCE_SHA"
+          } finally {
+            if (!$child.HasExited) { $child.Kill() }
+            $child.Dispose()
+            Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
+          }
       - name: Preserve broker smoke receipt
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:

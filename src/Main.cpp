@@ -1200,7 +1200,7 @@ public:
                          armix::windowchrome::maximumMixerWidth, armix::windowchrome::maximumMixerHeight);
         setWantsKeyboardFocus(true);
 #if defined(_WIN32) && defined(ARMIX_BROWSER_WORKSPACE)
-        if(!updaterProbeMode_ && armix::browser::WebViewBrowserHost::runtimeAvailable()){
+        if(armix::browser::WebViewBrowserHost::runtimeAvailable()){
             browserHost_=std::make_unique<armix::browser::WebViewBrowserHost>(browser_,engine_.browserInput(),settingsDirectory());
             browserHost_->onStateChanged=[this]{publishBrowserWorkspace();};
             setContentNonOwned(browserHost_.get(),false);
