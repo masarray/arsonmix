@@ -28,6 +28,7 @@ public:
 #endif
     }
     void configure(armix::browser::BrowserEngineIngress& ingress,juce::File profile){ingress_=&ingress;profile_=std::move(profile);}
+    void setVerifiedRuntimeRoot(juce::File root){runtimeRoot_=std::move(root);}
     bool start(){
 #if defined(_WIN32)
         if(process_){
@@ -35,8 +36,10 @@ public:
             restart_=true;return true; // wait for old tree and ingress to retire
         }
         if(!ingress_){status="Audio ingress unavailable";return false;}
-        const auto exe=juce::File::getSpecialLocation(juce::File::currentExecutableFile)
-            .getSiblingFile("BrowserRuntime").getChildFile("ArSonBrowser.exe");
+        const auto root=runtimeRoot_==juce::File{}
+            ?juce::File::getSpecialLocation(juce::File::currentExecutableFile).getSiblingFile("BrowserRuntime")
+            :runtimeRoot_;
+        const auto exe=root.getChildFile("ArSonBrowser.exe");
         if(!exe.existsAsFile()){status="Browser runtime not installed in this build";return false;}
         const auto id=juce::Uuid().toDashedString();
         const juce::String pcmName="Local\\ArSonMix.PCM."+id,uiName="Local\\ArSonMix.View."+id;
@@ -211,7 +214,7 @@ private:
     }
     std::uint64_t generation_{};
     armix::browser::BrowserEngineIngress* ingress_=nullptr;
-    juce::File profile_;
+    juce::File profile_,runtimeRoot_;
 #if defined(_WIN32)
     using Mail=armix::browser::BrowserViewportMailbox;
     armix::browser::BrowserViewportMapping ui_;
@@ -772,6 +775,8 @@ public:
     std::function<void()> onLayoutChanged,onAudioRequested,onAudioCancelled;
     bool audioSessionActive()const noexcept{return panel_.session.running()||panel_.session.reopenPending();}
     void configure(armix::browser::BrowserEngineIngress& ingress,juce::File profile){panel_.configure(ingress,std::move(profile));}
+    void setVerifiedRuntimeRoot(juce::File root){panel_.session.setVerifiedRuntimeRoot(std::move(root));}
+    bool wantsStartupVisible() const noexcept {return !startupApplied_&&restoreVisible_;}
     void restoreStartup(){
         if(startupApplied_)return;
         startupApplied_=true;model.visible=restoreVisible_;

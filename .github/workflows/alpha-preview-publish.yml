@@ -213,6 +213,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build release application only
+        if: env.ARMIX_M9_PUBLIC_BETA != '1' && env.ARMIX_WEBVIEW_PUBLIC_BETA != '1'
         shell: pwsh
         run: |
           cmake --build build --config Release --parallel 2 --target ARMixConsole

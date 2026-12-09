@@ -9,8 +9,15 @@ param([ValidateRange(0,2147483647)][int]$OwnerProcessId=0,
       [switch]$CheckNow,
       [switch]$PreparePortable,
       [switch]$LaunchPortable,
+      [switch]$PrepareBrowserComponent,
+      [ValidatePattern('^$|^v[0-9]+\.[0-9]+\.[0-9]+(?:-(?:alpha|beta|rc)\.[0-9]+)?$')][string]$BrowserReleaseTag='',
+      [ValidatePattern('^$|^[a-f0-9]{40}$')][string]$BrowserSourceCommit='',
       [ValidatePattern('^$|^[a-f0-9]{32}$')][string]$ExitReceipt='',
       [ValidateSet('','--archive-mixer-session','--safe-webview-profile')][string]$PortableLaunchArgument='')
+if($PrepareBrowserComponent -and ($PolicySelfTest -or $ApplyStaged -or $RecoveryMode -or
+       $CheckNow -or $PreparePortable -or $LaunchPortable -or $ExitReceipt -or $PortableLaunchArgument)){
+    throw 'PrepareBrowserComponent must run independently of mixer updates'
+}
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 if($LaunchPortable -and ($CheckNow -or $PreparePortable -or $ApplyStaged -or $RecoveryMode -or $PolicySelfTest)){throw 'LaunchPortable is launch-only'}
@@ -71,7 +78,7 @@ function Log-Result([string]$message) {
     } catch { } # Observability must never break the mixer.
 }
 function Fail([string]$reason) {
-    Log-Result ('FAIL_CLOSED '+$reason)
+    if(-not $PrepareBrowserComponent){Log-Result ('FAIL_CLOSED '+$reason)}
     throw $reason
 }
 function Read-Json([string]$path) {
@@ -312,8 +319,9 @@ function Get-AttestationVerifier([string]$installRoot=$PSScriptRoot) {
         return $path
     } catch {return $null}
 }
-function Get-AttestationArguments([string]$path,[string]$tag,[string]$sha,[switch]$PortableZip) {
-    $suffix=if($PortableZip){'Portable.zip'}else{'Setup.exe'}
+function Get-AttestationArguments([string]$path,[string]$tag,[string]$sha,[switch]$PortableZip,[switch]$BrowserRuntime) {
+    if($PortableZip -and $BrowserRuntime){return $null}
+    $suffix=if($BrowserRuntime){'BrowserRuntime.zip'}elseif($PortableZip){'Portable.zip'}else{'Setup.exe'}
     if($null -eq (Get-TrustedWindowsReleaseTrack $tag) -or $sha -cnotmatch '^[a-f0-9]{40}$' -or
        -not [IO.Path]::IsPathRooted($path) -or $path.Contains('"') -or
        [IO.Path]::GetFileName($path) -cne "ArSonMix-$tag-Windows-x64-$suffix"){return $null}
@@ -503,15 +511,15 @@ function Test-VerifiedRepositoryIdentity([object]$results,[string]$repositoryId=
     }
     return $false
 }
-function Assert-InstallerAttestation([string]$path,[string]$tag,[string]$sha,[switch]$PortableZip,[string]$SaveProof='',[string]$VerifierRoot=$PSScriptRoot) {
-    $arguments=Get-AttestationArguments $path $tag $sha -PortableZip:$PortableZip
+function Assert-InstallerAttestation([string]$path,[string]$tag,[string]$sha,[switch]$PortableZip,[string]$SaveProof='',[string]$VerifierRoot=$PSScriptRoot,[switch]$BrowserRuntime,[string]$WorkRoot=$root) {
+    $arguments=Get-AttestationArguments $path $tag $sha -PortableZip:$PortableZip -BrowserRuntime:$BrowserRuntime
     if($null -eq $arguments){Fail 'Invalid attestation subject identity'}
     $verifier=Get-AttestationVerifier $VerifierRoot
     if($null -eq $verifier){Fail 'Bundled update verifier missing or damaged; repair required'}
     # Private working directory prevents use of an existing gh config or token.
     # TUF refreshes the trusted roots through the pinned verifier, not through
     # the candidate release. Recheck the verifier while holding its file lease.
-    $private=Join-Path $root ('verify-'+[guid]::NewGuid().ToString('N'))
+    $private=Join-Path $WorkRoot ('verify-'+[guid]::NewGuid().ToString('N'))
     [IO.Directory]::CreateDirectory($private) | Out-Null
     $lease=[IO.File]::Open($verifier,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
     try {
@@ -734,7 +742,7 @@ function Invoke-PortableUpdateCheck {
 
 # Extract only a publisher-authenticated archive under a live read-only lease.
 # This is preparation, NOT activation; no private workspace is copied or moved.
-function Expand-PortablePayload([IO.Stream]$lease,[string]$target,[string]$sourceSha,[switch]$VerifyOnly) {
+function Expand-PortablePayload([IO.Stream]$lease,[string]$target,[string]$sourceSha,[switch]$VerifyOnly,[switch]$BrowserRuntime) {
     if($sourceSha -cnotmatch '^[a-f0-9]{40}$'){throw 'Unsafe portable payload identity'}
     if($VerifyOnly){
         if(-not (Test-Path -LiteralPath $target -PathType Container) -or
@@ -744,8 +752,10 @@ function Expand-PortablePayload([IO.Stream]$lease,[string]$target,[string]$sourc
     $lease.Position=0
     $zip=[IO.Compression.ZipArchive]::new($lease,[IO.Compression.ZipArchiveMode]::Read,$true)
     $binaryHash=$null;$binaryLease=$null
+    $maxFiles=if($BrowserRuntime){801}else{4096}
+    $maxBytes=if($BrowserRuntime){1GB}else{2GB}
     try {
-        if($zip.Entries.Count -lt 1 -or $zip.Entries.Count -gt 4096){throw 'Portable member count out of bounds'}
+        if($zip.Entries.Count -lt 1 -or $zip.Entries.Count -gt $maxFiles){throw 'Portable member count out of bounds'}
         $seen=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         $fileNames=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         $members=[Collections.Generic.List[object]]::new()
@@ -755,6 +765,9 @@ function Expand-PortablePayload([IO.Stream]$lease,[string]$target,[string]$sourc
             $dir=$name.EndsWith('/')
             $rel=if($dir){$name.Substring(0,$name.Length-1)}else{$name}
             if($rel.Length -lt 1 -or $rel.Length -gt 2048 -or $rel.Contains('\')){throw 'Unsafe portable member path'}
+            if($BrowserRuntime -and ($dir -or -not $rel.StartsWith('BrowserRuntime/',[StringComparison]::Ordinal))){
+                throw 'Browser component contains a non-runtime member'
+            }
             $parts=$rel.Split('/')
             if($parts[0] -in @('Studio','.ArSonMixUpdates')){throw 'Portable archive contains private workspace'}
             foreach($part in $parts){
@@ -773,7 +786,7 @@ function Expand-PortablePayload([IO.Stream]$lease,[string]$target,[string]$sourc
             if(-not $dir){
                 [void]$fileNames.Add($rel)
                 $total+=$entry.Length
-                if($entry.Length -lt 0 -or $total -gt 2GB){throw 'Portable expansion exceeds 2GiB'}
+                if($entry.Length -lt 0 -or $total -gt $maxBytes){throw 'Payload expansion exceeds limit'}
             }
             $members.Add([pscustomobject]@{entry=$entry;relative=$rel;directory=$dir})
         }
@@ -783,9 +796,16 @@ function Expand-PortablePayload([IO.Stream]$lease,[string]$target,[string]$sourc
                 if($fileNames.Contains(($parts[0..($i-1)] -join '/'))){throw 'Portable file/directory collision'}
             }
         }
-        foreach($required in @('ArSonMix-GUI10CH-P012-Windows-x64.exe','BUILD_PROVENANCE.json','portable_mode.txt',
-                               'ArSonMixAutoUpdate.ps1','UpdateVerifier/gh.exe','UpdateVerifier/verifier.json')){
-            if(-not $fileNames.Contains($required)){throw 'Portable payload missing required file'}
+        $requiredFiles=if($BrowserRuntime){
+            @('BrowserRuntime/ArSonBrowser.exe','BrowserRuntime/ArSonBrowser.dll','BrowserRuntime/libcef.dll',
+              'BrowserRuntime/CEF_RUNTIME_PROVENANCE.json','BrowserRuntime/icudtl.dat','BrowserRuntime/resources.pak',
+              'BrowserRuntime/CEF-LICENSE.txt')
+        }else{
+            @('ArSonMix-GUI10CH-P012-Windows-x64.exe','BUILD_PROVENANCE.json','portable_mode.txt',
+              'ArSonMixAutoUpdate.ps1','UpdateVerifier/gh.exe','UpdateVerifier/verifier.json')
+        }
+        foreach($required in $requiredFiles){
+            if(-not $fileNames.Contains($required)){throw 'Payload missing required file'}
         }
         # Verification must also reject unexpected DLLs, plugins and directories;
         # walk without following a reparse point and with the same count bound.
@@ -863,6 +883,14 @@ function Expand-PortablePayload([IO.Stream]$lease,[string]$target,[string]$sourc
                     $outputStream.Flush($true)
                 }finally{$outputStream.Dispose()}
             }finally{$inputStream.Dispose()}
+        }
+        if($BrowserRuntime){
+            $browserBuild=Read-Json (Join-Path $target 'BrowserRuntime/CEF_RUNTIME_PROVENANCE.json')
+            if($browserBuild.sourceCommit -cne $sourceSha -or
+               $browserBuild.sdkSha256 -cne 'fe7827c942d14b1871d21b25cc787650bfa8eb4c3f4b4f9e50a5c8b66642936e'){
+                throw 'Browser component source or SDK mismatch'
+            }
+            return
         }
         $build=Read-Json (Join-Path $target 'BUILD_PROVENANCE.json')
         $binary=Join-Path $target 'ArSonMix-GUI10CH-P012-Windows-x64.exe'
@@ -1475,6 +1503,69 @@ function Launch-WithHealth([string]$expectedSha) {
     }
 }
 
+# The embedded application supplies its own exact source and tag. Never use
+# a writable sibling descriptor as authority and never accept a remote URL
+# supplied by the client. This mode is independent of the update state/owner.
+function Get-BrowserComponentAsset([object]$release,[string]$tag,[string]$source){
+    if($source -cnotmatch '^[a-f0-9]{40}$' -or -not (Test-PublishedWindowsRelease $release) -or
+       $release.tag_name -cne $tag -or $release.target_commitish -cne $source){return $null}
+    return (Find-Asset $release "ArSonMix-$tag-Windows-x64-BrowserRuntime.zip" 1)
+}
+
+function Invoke-BrowserComponentPreparation([string]$tag,[string]$source){
+    if($null -eq (Get-TrustedWindowsReleaseTrack $tag) -or $source -cnotmatch '^[a-f0-9]{40}$'){
+        throw 'Missing exact Browser component identity'
+    }
+    $response=Read-BoundedAttestationJson ([Uri]::new("https://api.github.com/repos/masarray/arsonmix/releases/tags/$tag")) 1048576
+    $asset=Get-BrowserComponentAsset $response $tag $source
+    if($null -eq $asset -or [long]$asset.size -gt 200MB){throw 'No compatible attested Browser component'}
+    $cache=Join-Path $local 'ArSonMix'
+    foreach($segment in @('', 'BrowserComponents', $source)){
+        if($segment){$cache=Join-Path $cache $segment}
+        [IO.Directory]::CreateDirectory($cache)|Out-Null
+        if((Get-Item -LiteralPath $cache -Force).Attributes -band [IO.FileAttributes]::ReparsePoint){
+            throw 'Unsafe Browser component cache location'
+        }
+    }
+    $browserLock=[Threading.Mutex]::new($false,("Local\ArSonMix.BrowserComponent."+$source))
+    $held=$false;$archiveLease=$null;$staged=''
+    try {
+        try {$held=$browserLock.WaitOne(0)}catch [Threading.AbandonedMutexException]{$held=$true}
+        if(-not $held){throw 'Browser preparation already running; retry shortly'}
+        $zipPath=Join-Path $cache $asset.name
+        Download-Verified $asset $zipPath
+        $archiveLease=[IO.File]::Open($zipPath,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+        if($archiveLease.Length -ne [long]$asset.size -or
+           ('sha256:'+(Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()) -cne $asset.digest){
+            throw 'Browser component changed after download'
+        }
+        Assert-InstallerAttestation $zipPath $tag $source -BrowserRuntime -WorkRoot $cache
+        $payload=Join-Path $cache (([string]$asset.digest).Substring(7))
+        if(Test-Path -LiteralPath $payload){
+            Expand-PortablePayload $archiveLease $payload $source -BrowserRuntime -VerifyOnly
+        }else{
+            $staged=Join-Path $cache ('stage-'+[guid]::NewGuid().ToString('N'))
+            Expand-PortablePayload $archiveLease $staged $source -BrowserRuntime
+            [IO.Directory]::Move($staged,$payload)
+            $staged=''
+        }
+        return (([string]$asset.digest).Substring(7))
+    }finally{
+        if($null -ne $archiveLease){$archiveLease.Dispose()}
+        if($staged){Remove-Item -LiteralPath $staged -Recurse -Force -ErrorAction SilentlyContinue}
+        if($held){$browserLock.ReleaseMutex()}
+        $browserLock.Dispose()
+    }
+}
+
+if($PrepareBrowserComponent){
+    try {
+        $digest=Invoke-BrowserComponentPreparation $BrowserReleaseTag $BrowserSourceCommit
+        Write-Output $digest
+        exit 0
+    }catch{[Console]::Error.WriteLine($_.Exception.Message);exit 1}
+}
+
 if($PolicySelfTest) {
     # Deterministic offline policy fixtures; no host process, network,
     # installer, audio device or file mutation is permitted by this mode.
@@ -1507,6 +1598,22 @@ if($PolicySelfTest) {
     $release.assets=@($asset,$asset,$sum,$proof)
     if($null -ne (Approved-Installer $release)){throw 'Duplicate installer accepted'}
     $fixtureInstaller=Join-Path ([IO.Path]::GetTempPath()) ("ArSonMix-$tag-Windows-x64-Setup.exe")
+    $browserName="ArSonMix-$tag-Windows-x64-BrowserRuntime.zip"
+    $browserPath=Join-Path ([IO.Path]::GetTempPath()) $browserName
+    $browserArgs=Get-AttestationArguments $browserPath $tag ('f'*40) -BrowserRuntime
+    if($null -eq $browserArgs -or -not $browserArgs.Contains('--signer-workflow masarray/arsonmix/.github/workflows/alpha-preview-publish.yml') -or
+       $null -ne (Get-AttestationArguments $browserPath $tag ('f'*40) -PortableZip) -or
+       $null -ne (Get-AttestationArguments $fixtureInstaller $tag ('f'*40) -BrowserRuntime)){
+        throw 'Browser attestation subject isolation failed'
+    }
+    $bAsset=[pscustomobject]@{name=$browserName;size=100;state='uploaded';digest=('sha256:'+('a'*64));
+        browser_download_url="https://github.com/$repo/releases/download/$tag/$browserName"}
+    $bRelease=[pscustomobject]@{tag_name=$tag;draft=$false;prerelease=$true;
+        published_at='2026-11-09T00:00:00Z';target_commitish=('f'*40);assets=@($bAsset)}
+    if($null -eq (Get-BrowserComponentAsset $bRelease $tag ('f'*40)) -or
+       $null -ne (Get-BrowserComponentAsset $bRelease $tag ('d'*40))){
+        throw 'Browser component is not bound to the current source'
+    }
     $verifyArgs=Get-AttestationArguments $fixtureInstaller $tag ('f'*40)
     if($null -eq $verifyArgs -or $verifyArgs -cnotmatch '--signer-workflow masarray/arsonmix/\.github/workflows/alpha-preview-publish\.yml' -or
        $verifyArgs -cnotmatch '--deny-self-hosted-runners'){throw 'Attestation identity policy failed'}
@@ -1868,6 +1975,37 @@ if($PolicySelfTest) {
         [IO.File]::WriteAllText((Join-Path $fixture '.receipt-abandoned'),'partial')
         if((Read-Json $receiptPath).sourceCommit -cne $sha){throw 'Initial portable receipt mismatch'}
         Write-AtomicUpdateJson $receiptPath ([pscustomobject]@{sourceCommit=('b'*40);tag='v0.5.0-alpha.9'})
+        # Exercise the actual detached archive reader on Windows, without launching it.
+        $browserZip=Join-Path $fixture 'browser.zip'
+        $out=[IO.File]::Open($browserZip,[IO.FileMode]::CreateNew)
+        try{
+            $z=[IO.Compression.ZipArchive]::new($out,[IO.Compression.ZipArchiveMode]::Create,$true)
+            try{
+                foreach($name in @('ArSonBrowser.exe','ArSonBrowser.dll','libcef.dll','icudtl.dat',
+                                    'resources.pak','CEF-LICENSE.txt','CEF_RUNTIME_PROVENANCE.json')){
+                    $stream=$z.CreateEntry('BrowserRuntime/'+$name).Open()
+                    try{
+                        $bytes=if($name -ceq 'CEF_RUNTIME_PROVENANCE.json'){
+                            [Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -Compress @{
+                              sourceCommit=$sha;sdkSha256='fe7827c942d14b1871d21b25cc787650bfa8eb4c3f4b4f9e50a5c8b66642936e'}))
+                        }else{[byte[]](1,2,3)}
+                        $stream.Write($bytes,0,$bytes.Length)
+                    }finally{$stream.Dispose()}
+                }
+            }finally{$z.Dispose()}
+        }finally{$out.Dispose()}
+        $cacheFixture=Join-Path $fixture 'browser-cache'
+        $lease=[IO.File]::OpenRead($browserZip)
+        try{
+            Expand-PortablePayload $lease $cacheFixture $sha -BrowserRuntime
+            Expand-PortablePayload $lease $cacheFixture $sha -BrowserRuntime -VerifyOnly
+            [IO.File]::WriteAllBytes((Join-Path $cacheFixture 'BrowserRuntime/libcef.dll'),[byte[]](3,2,1))
+            $rejected=$false
+            try{Expand-PortablePayload $lease $cacheFixture $sha -BrowserRuntime -VerifyOnly}catch{$rejected=$true}
+            if(-not $rejected){throw 'Modified Browser runtime admitted'}
+        }finally{$lease.Dispose()}
+        Write-Output 'ARSONMIX_BROWSER_COMPONENT_POLICY_PASS'
+
         if((Read-Json $receiptPath).sourceCommit -cne ('b'*40)){throw 'Portable receipt replacement mismatch'}
         # Exercise the real installed/portable transaction state writer too:
         # initial write, repeated replace and abandoned temporary bytes.
