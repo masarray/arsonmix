@@ -1,5 +1,10 @@
 # Smart CI: fast feedback, deliberate expensive qualification
 
+## Windows WebView Setup only
+
+For a private installer, open **Publish verified ArSonMix Alpha Preview** on `releases/alpha/v0.5.0-beta.3`. Set the tag, exact branch commit and `setup_only: true`; leave `promote_run` blank. The `SETUP` run builds the application target, stages the pinned browser and vendor VB-CABLE, checks the package and uploads only the Setup.exe deliverable. No CTest build, installer migration matrix, portable delivery, release ZIP, tag, or public upload. The existing `QUALIFY`/`PROMOTE` modes remain for published assets and compatibility with frozen releases; a `SETUP` run is not public release evidence. Never rerun a qualified candidate to change how its existing installer is delivered.
+
+
 ## Binding 2026-12-05 policy: fast source integration, separate release qualification
 
 Routine source PRs require exact-head scoped native/UI/release/security **fast** checks only. `check`, `fast`, and `resume` verify source gates and never dispatch paid native/Chromium jobs. `full`, `qualify`, `native`, `field`, `fat`, and `ui` remain explicit owner-authorized product/binary qualification commands. Source green is not binary/release green: public release, installer and physical FAT remain separately qualified. No automatic native/FAT request just to merge source. This supersedes contradictory historic instructions below. Incident PR1066: passing portable DSP and PCM qualification was blocked by a cancelled ~50-minute Windows job; source integration must not depend on that optional run. Required fast jobs still fail closed on missing, duplicate, failed, cancelled or stale evidence. Main release producer is unchanged in this initial policy change.

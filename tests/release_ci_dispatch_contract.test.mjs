@@ -331,7 +331,7 @@ test('Windows alpha builds only the pinned application and validates release ass
   assert.doesNotMatch(alphaConfigure,/ctest --test-dir|Fast GUI, FactoryFX and Windows packaging contracts/);
   const betaSuite=workflow.split('      - name: Verify public Windows Beta native test suite')[1]
     ?.split('      - name: Package exact-SHA portable native mixer')[0]||'';
-  assert.match(betaSuite,/if: env.ARMIX_M9_PUBLIC_BETA == '1'/);
+  assert.match(betaSuite,/!inputs\.setup_only && \(env\.ARMIX_M9_PUBLIC_BETA == '1'/);
   assert.match(betaSuite,/ctest --test-dir build -C Release --output-on-failure --no-tests=error/);
   assert.match(workflow,/verify_native_windows_artifact\.ps1/);
   assert.match(workflow,/build_verify_windows_installer\.ps1/);
@@ -449,7 +449,7 @@ test('Browser Beta qualifies once and promotion reuses only the exact successful
   assert.equal(wrong.calls.some(x=>x.method==='POST'),false);
   assert.equal(parseReleaseCommand('/arsonmix-release v0.5.0-beta.2 '+SHA+' 123456'),null);
   const wf=readFileSync(new URL('../.github/workflows/alpha-preview-publish.yml',import.meta.url),'utf8');
-  assert.match(wf,/inputs.promote_run == ''\s+runs-on: windows-2022/);
+  assert.match(wf,/inputs\.promote_run == '' \|\| inputs\.setup_only\)\s+runs-on: windows-2022/);
   assert.match(wf,/gh api .*\/actions\/runs\/\$CANDIDATE_RUN/);
   assert.match(wf,/WEBVIEW_GENUINE_\$\{baseline\}_UPGRADE_PASS/);
 });
@@ -499,4 +499,21 @@ test('Browser Beta.3 delivers verified CEF in Setup while keeping Portable split
   assert.match(installer,/200MB-4KB/);
   const setup=readFileSync(new URL('../installer/ArSonMix.iss',import.meta.url),'utf8');
   assert.match(setup,/#ifdef BundledBrowserRuntime[^#]*Compression=lzma2\/ultra64/);
+});
+
+test('Setup-only builds one offline installer and does not qualify or publish it',()=>{
+  const wf=readFileSync(new URL('../.github/workflows/alpha-preview-publish.yml',import.meta.url),'utf8');
+  const setup=wf.split('      - name: Build one offline Windows Setup')[1]
+    .split('      - name: Qualify real M9 public installer migration and rollback')[0];
+  assert.match(wf,/setup_only && 'OFF' \|\| 'ON'/);
+  assert.match(wf,/!cancelled\(\) && !inputs\.setup_only && github\.repository/);
+  assert.match(setup,/-BuildOnly/);
+  assert.match(setup,/path: installer-output\/ArSonMix-.*-Windows-x64-Setup\.exe/);
+  assert.doesNotMatch(setup,/\.zip|stage_browser_split|--include-portable-updater|INSTALLER_PROVENANCE/);
+  const installer=readFileSync(new URL('../scripts/build_verify_windows_installer.ps1',import.meta.url),'utf8');
+  const setupResult=installer.indexOf('if($BuildOnly){');
+  assert.ok(setupResult > installer.indexOf('prepare_vbcable_package.ps1'));
+  assert.ok(setupResult > installer.indexOf('/DBundledBrowserRuntime=1'));
+  assert.ok(setupResult < installer.indexOf('$start=Start-Process -FilePath $setup'));
+  assert.match(installer.slice(setupResult,setupResult+220),/\breturn\b/);
 });

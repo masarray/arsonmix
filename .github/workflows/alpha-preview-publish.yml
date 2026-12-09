@@ -1,5 +1,5 @@
 name: Publish verified ArSonMix Alpha Preview
-run-name: ArSonMix ${{ inputs.release_tag }} ${{ inputs.promote_run != '' && 'PROMOTE' || 'QUALIFY' }} ${{ inputs.expected_sha }}
+run-name: ArSonMix ${{ inputs.release_tag }} ${{ inputs.promote_run != '' && 'PROMOTE' || (inputs.setup_only && 'SETUP' || 'QUALIFY') }} ${{ inputs.expected_sha }}
 
 # Owner-comment dispatch only; no build on release candidate branch push.
 # No GitHub Release or tag is created unless every native and distribution gate passes.
@@ -19,6 +19,11 @@ on:
         required: false
         default: ''
         description: Beta.3 exact successful qualification run to publish without rebuilding
+      setup_only:
+        type: boolean
+        required: false
+        default: false
+        description: Build one WebView Setup.exe with browser and VB-CABLE; no publication or full test suite
 
 permissions:
   contents: read
@@ -30,7 +35,7 @@ concurrency:
 jobs:
   alpha:
     name: Windows x64 build and independently verify mixer core
-    if: github.repository == 'masarray/arsonmix' && inputs.promote_run == ''
+    if: github.repository == 'masarray/arsonmix' && (inputs.promote_run == '' || inputs.setup_only)
     runs-on: windows-2022
     timeout-minutes: ${{ (inputs.release_tag == 'v0.5.0-beta.1' || inputs.release_tag == 'v0.5.0-beta.2' || inputs.release_tag == 'v0.5.0-beta.3') && 75 || 60 }}
     outputs:
@@ -48,10 +53,15 @@ jobs:
         shell: pwsh
         env:
           EXPECTED_SHA: ${{ inputs.expected_sha }}
+          SETUP_ONLY: ${{ inputs.setup_only }}
+          PROMOTE_RUN: ${{ inputs.promote_run }}
           RELEASE_TAG: ${{ inputs.release_tag }}
           GH_TOKEN: ${{ github.token }}
         run: |
           $tag = ($env:GITHUB_REF_NAME -split '/')[-1]
+          if ($env:SETUP_ONLY -ceq 'true' -and ($tag -cne 'v0.5.0-beta.3' -or $env:PROMOTE_RUN)) {
+            throw 'Installer-only mode requires the WebView Browser release branch and no promotion run'
+          }
           if ($tag -ne $env:RELEASE_TAG -or $env:EXPECTED_SHA -notmatch '^[0-9a-f]{40}$') {
             throw "Release controller tag/SHA does not match branch and verified inputs"
           }
@@ -149,6 +159,7 @@ jobs:
           python-version: '3.12'
 
       - name: Reject incomplete or extra alpha.33 FactoryFX before native build
+        if: ${{ !inputs.setup_only }}
         shell: pwsh
         run: |
           python scripts/factoryfx_release_bundle.py preflight --lock config/factoryfx-approved-releases.json --require three
@@ -207,7 +218,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           [string[]]$browserFlags=@()
           if($env:ARMIX_BROWSER_BETA -ceq '1'){$browserFlags+='-DARMIX_BROWSER_WORKSPACE=ON'}
-          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -C cmake/WebViewFullFxQualificationCache.cmake -DBUILD_TESTING=ON "-DARMIX_RELEASE_TAG=$env:ARMIX_RELEASE_TAG" "-DJUCE_ROOT=$PWD/third_party/JUCE" "-DJUCE_WEBVIEW2_PACKAGE_LOCATION=$PWD/.deps" "-DANTIVALS_ROOT=$PWD/av-source" "-DANTIVALS_UI_DIR=$PWD/av-ui" @browserFlags
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -C cmake/WebViewFullFxQualificationCache.cmake -DBUILD_TESTING=${{ inputs.setup_only && 'OFF' || 'ON' }} "-DARMIX_RELEASE_TAG=$env:ARMIX_RELEASE_TAG" "-DJUCE_ROOT=$PWD/third_party/JUCE" "-DJUCE_WEBVIEW2_PACKAGE_LOCATION=$PWD/.deps" "-DANTIVALS_ROOT=$PWD/av-source" "-DANTIVALS_UI_DIR=$PWD/av-ui" @browserFlags
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node scripts/check_approved_native_gui_release.mjs --source-only --bundle build/approved_gui
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -229,14 +240,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build release application only
-        if: env.ARMIX_M9_PUBLIC_BETA != '1' && env.ARMIX_WEBVIEW_PUBLIC_BETA != '1'
+        if: inputs.setup_only || (env.ARMIX_M9_PUBLIC_BETA != '1' && env.ARMIX_WEBVIEW_PUBLIC_BETA != '1')
         shell: pwsh
         run: |
           cmake --build build --config Release --parallel 2 --target ARMixConsole
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Verify public Windows Beta native test suite
-        if: env.ARMIX_M9_PUBLIC_BETA == '1' || env.ARMIX_WEBVIEW_PUBLIC_BETA == '1'
+        if: ${{ !inputs.setup_only && (env.ARMIX_M9_PUBLIC_BETA == '1' || env.ARMIX_WEBVIEW_PUBLIC_BETA == '1') }}
         shell: pwsh
         run: |
           cmake --build build --config Release --parallel 2
@@ -252,6 +263,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Stage all three independently approved FactoryFX (alpha.33)
+        if: ${{ !inputs.setup_only }}
         shell: pwsh
         run: |
           python scripts/factoryfx_release_bundle.py stage --lock config/factoryfx-approved-releases.json --output dist --require three
@@ -601,6 +613,7 @@ jobs:
           persist-credentials: false
 
       - name: Build, install, upgrade and uninstall exact verified Windows installer
+        if: ${{ !inputs.setup_only }}
         shell: pwsh
         run: |
           # Setup owns the verified offline runtime. Only the fast Portable
@@ -608,8 +621,31 @@ jobs:
           & ./scripts/build_verify_windows_installer.ps1 -OutputDir dist -InstallerOutput installer-output -IncludePortableUpdater
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Build one offline Windows Setup
+        if: inputs.setup_only
+        shell: pwsh
+        run: |
+          & ./scripts/build_verify_windows_installer.ps1 -OutputDir dist -InstallerOutput installer-output -BuildOnly
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $out = "installer-output/ArSonMix-$env:ARMIX_RELEASE_TAG-Windows-x64-Setup.exe"
+          Move-Item -LiteralPath 'installer-output/ArSonMix-Windows-x64-Setup-Preview.exe' -Destination $out
+          $hash = (Get-FileHash -LiteralPath $out -Algorithm SHA256).Hash.ToLowerInvariant()
+          $bytes = (Get-Item -LiteralPath $out).Length
+          "### Windows WebView Setup" >> $env:GITHUB_STEP_SUMMARY
+          "Source: $env:GITHUB_SHA | Size: $bytes bytes | SHA256: $hash" >> $env:GITHUB_STEP_SUMMARY
+          "Installer only; no publication or full qualification." >> $env:GITHUB_STEP_SUMMARY
+      - name: Upload only Setup.exe
+        if: inputs.setup_only
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ArSonMix-Windows-WebView-Setup-${{ inputs.expected_sha }}
+          path: installer-output/ArSonMix-${{ inputs.release_tag }}-Windows-x64-Setup.exe
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
       - name: Qualify real M9 public installer migration and rollback
-        if: env.ARMIX_M9_PUBLIC_BETA == '1'
+        if: ${{ !inputs.setup_only && (env.ARMIX_M9_PUBLIC_BETA == '1') }}
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -622,7 +658,7 @@ jobs:
           }
 
       - name: Qualify actual Beta.1 upgrade and rollback with the exact WebView installer
-        if: env.ARMIX_WEBVIEW_PUBLIC_BETA == '1'
+        if: ${{ !inputs.setup_only && (env.ARMIX_WEBVIEW_PUBLIC_BETA == '1') }}
         shell: pwsh
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -636,6 +672,7 @@ jobs:
           }
 
       - name: Create release assets with checksums
+        if: ${{ !inputs.setup_only }}
         shell: pwsh
         run: |
           $tag = $env:ARMIX_RELEASE_TAG
@@ -700,11 +737,13 @@ jobs:
           Write-Host "ALPHA_RELEASE_ARTIFACTS: $($assets.Name -join ', ')"
 
       - name: Create release trust manifest and portable file inventory
+        if: ${{ !inputs.setup_only }}
         shell: pwsh
         run: |
           python scripts/release_trust_manifest.py create --directory release --platform windows --tag $env:ARMIX_RELEASE_TAG --sha $env:GITHUB_SHA
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Transfer verified candidate to isolated publisher
+        if: ${{ !inputs.setup_only }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: windows-release-${{ inputs.expected_sha }}
@@ -718,7 +757,7 @@ jobs:
     needs: [alpha, package]
     # Beta.3 publishes from the already qualified exact-source artifact only.
     if: >-
-      ${{ !cancelled() && github.repository == 'masarray/arsonmix' &&
+      ${{ !cancelled() && !inputs.setup_only && github.repository == 'masarray/arsonmix' &&
           ((inputs.release_tag != 'v0.5.0-beta.3' && needs.package.result == 'success') ||
            (inputs.release_tag == 'v0.5.0-beta.3' && inputs.promote_run != '' && needs.alpha.result == 'skipped' && needs.package.result == 'skipped')) }}
     runs-on: ubuntu-latest
