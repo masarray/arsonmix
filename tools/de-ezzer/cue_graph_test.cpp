@@ -48,14 +48,19 @@ int main(){
         require(calls==before+1,"single DSP render per voice");
     };
     const auto sameProgramme=[&]{
-        require(a[0]==b[0]&&a[1]==b[1],"PFL never alters MAIN PCM");
+        if(a[0]!=b[0]||a[1]!=b[1]){std::cerr<<"PFL MAIN mismatch at block "<<block<<'\n';std::exit(1);}
         require(a[4]==b[4]&&a[5]==b[5],"PFL never alters external PCM");
     };
     render();sameProgramme();
     candidate.setInline(dz::CueMode::Ess);
     for(int i=0;i<12;++i)render(false);
     require(candidate.appliedInline()==dz::CueMode::Ess&&a[0]!=b[0],"ESS audible through MAIN without MON");
-    baseline.setInline(dz::CueMode::Ess);
+    // Start the isolation comparison from identical causal DSP histories.
+    // The first test intentionally ran ESS only on the candidate, so the
+    // reference's detector/audition envelope cannot be an exact comparison.
+    require(baseline.prepare({instance,instanceEpoch+1},48000,2,settings)&&
+            candidate.prepare({instance,instanceEpoch+1},48000,2,settings),"matched isolation baseline");
+    baseline.setInline(dz::CueMode::Ess);candidate.setInline(dz::CueMode::Ess);
     render();render();sameProgramme();
     require(live.selectPfl(ep,rev,0,voice),"logical PFL");
     render();sameProgramme();
