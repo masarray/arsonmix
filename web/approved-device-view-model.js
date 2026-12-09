@@ -443,8 +443,11 @@
       (type?.outputs?.includes(capture)?capture:type?.outputs?.[0]||"");
     const selectedCapture=type?.separate?capture:playback;
     const same=setupSameEndpoint(active,{backend,capture:selectedCapture,playback});
+    const starterPins=same&&inventory.firstSetup===true&&inventory.starterInputsAllowed===true&&
+      selectedCapture&&Array.isArray(active.inputNames)?
+      active.inputNames.slice(0,2).map((_,i)=>i):null;
     return {backend,capture:selectedCapture,playback,
-      inputPins:same&&Array.isArray(active.enabledInputs)?active.enabledInputs.slice():null,
+      inputPins:starterPins??(same&&Array.isArray(active.enabledInputs)?active.enabledInputs.slice():null),
       outputPins:same&&Array.isArray(active.enabledOutputs)?active.enabledOutputs.slice():null,
       rate:same&&active.open&&validRate(active.rate)?active.rate:0,
       buffer:same&&active.open&&validBuffer(active.buffer)?active.buffer:0};
@@ -576,7 +579,13 @@
       validSelection&&rateValid&&bufferValid);
     const selectedPins=(key,enabled)=>Array.isArray(draft?.[key])?
       draft[key]:Array.isArray(enabled)?enabled:[];
-    return {type,same,backendOptions:types.map(t=>t.name),
+    const currentType=types.find(t=>t.name===active.backend);
+    const attentionField=!currentType||inventory.firstSetup===true?"backend":
+      !currentType.outputs?.includes(active.playbackDevice)||active.authorized===false?"playback":
+      active.captureDevice&&!currentType.inputs?.includes(active.captureDevice)?"capture":"backend";
+    const driverIdentity=type?.name==="ASIO"&&inputValid&&outputValid&&
+      draft?.capture===draft?.playback?draft.capture:"";
+    return {type,same,attentionField,driverIdentity,backendOptions:types.map(t=>t.name),
       inputOptions,outputOptions,rateOptions,bufferOptions,
       draftPeriodMs:same?setupBufferPeriod(draft.rate,draft.buffer):null,
       driverPanelAvailable:same&&active.backend==="ASIO"&&active.hasControlPanel===true,

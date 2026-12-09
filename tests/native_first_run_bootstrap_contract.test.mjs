@@ -75,3 +75,15 @@ test('first Play waits for the same hardware and song, only once',()=>{
   for(const action of ['playerStop','playerPause'])
     assert.ok(main.includes('if(action=="'+action+'") {\n            playerFirstSound_.reset();'));
 });
+
+test("ASIO artwork is optional, registered locally and never opens a driver",()=>{
+ const art=read('engine/device/RegisteredAsioArtworkWin.h');
+ assert.match(art,/AsioRegistryIdentityProbe::resolve/);
+ assert.match(art,/ExtractIconExW/);
+ assert.match(art,/DRIVE_FIXED/);
+ assert.doesNotMatch(art,/CoCreateInstance|LoadLibrary|https?:\/\//);
+ assert.match(main,/asioArtworkCache_\.size\(\)<32/);
+ const bridge=read('web/approved-native-bridge.js');
+ assert.match(bridge,/arMixAsioArtworkResult/);
+ assert.match(bridge,/identity\.dataset\.driverName===result\.name/);
+});

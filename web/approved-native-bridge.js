@@ -4248,6 +4248,25 @@
   // Snapshot the actual initiating action; never infer it from a later tab.
   let closeAfterVerifiedPinApply=false;
   const deviceBusy=()=>Boolean(deviceState.pending);
+  const requestedAsioArtwork=new Set();
+  const asioArtwork=new Map();
+  function paintAsioArtwork(name){
+    const identity=devicePanel?.querySelector("[data-audio-driver-identity]");
+    if(!identity)return;
+    identity.hidden=!name;
+    identity.dataset.driverName=name||"";
+    identity.querySelector("[data-audio-driver-name]").textContent=name?name+" · detected driver":"";
+    const image=identity.querySelector("[data-audio-driver-image]");
+    const fallback=identity.querySelector("svg");
+    const uri=name?asioArtwork.get(name):"";
+    image.hidden=!uri;fallback.style.display=uri?"none":"";
+    if(uri)image.src=uri;else image.removeAttribute("src");
+    if(name&&!requestedAsioArtwork.has(name)&&requestedAsioArtwork.size<32){
+      requestedAsioArtwork.add(name);
+      // Paint controls before the optional local registry icon lookup.
+      window.requestAnimationFrame(()=>backend.emitEvent("arMixAsioArtwork",{name}));
+    }
+  }
   let toastTimer=0,rackFileSerial=0,rackFilePending=null,rackFileReadbackTimer=0;
   function readRackFileReceipt(){
     if(rackFilePending&&document.visibilityState!=="hidden")
@@ -4875,9 +4894,8 @@
         !el.hidden&&el.getClientRects().length>0&&getComputedStyle(el).visibility!=="hidden");
     if(deviceVM.startupAudioSetupDecision(live,{presented:startupAudioSetupPresented,
        busy:deviceBusy(),blocked})){
-      if(live.startupAudioSetupRequired===true)
-        openNativeAudioIO(null,live.startupAudioSetupReason!=="DEVICE_UNAVAILABLE",
-          live.startupAudioSetupReason==="DEVICE_UNAVAILABLE");
+      if(live.startupAudioSetupRequired===true&&live.startupAudioSetupReason!=="DEVICE_UNAVAILABLE")
+        openNativeAudioIO(null,true);
       else openNativeAudioIO(null,false,true);
     }
   }
@@ -4989,7 +5007,8 @@
         .armix-audio-dialog .armix-device-actions{display:flex;gap:8px;justify-content:flex-end}
         .armix-audio-dialog .armix-device-note{color:#a4c4d0;line-height:1.4}
         .armix-device-identity{display:flex;align-items:center;gap:8px;padding:6px 8px;background:#152128;color:#dce6ea;border-radius:4px}
-        .armix-device-identity[hidden],.armix-audio-dialog .armix-starter-guide[hidden]{display:none}
+        .armix-device-identity[hidden],.armix-device-identity img[hidden],.armix-audio-dialog .armix-starter-guide[hidden]{display:none}
+        .armix-device-identity img{object-fit:contain;flex:none}
         .armix-audio-dialog .armix-starter-guide{display:flex;align-items:center;gap:7px}
         .armix-audio-dialog select.armix-setup-attention{animation:armix-setup-attention 1.2s ease-in-out 2}
         @keyframes armix-setup-attention{50%{background:#544635;box-shadow:0 0 10px #c3a36a66}}
@@ -5179,6 +5198,7 @@
             <small id="armix-playback-attention" class="armix-playback-attention" hidden></small></label>
           <div data-audio-driver-identity class="armix-device-identity" hidden>
             <svg aria-hidden="true" width="36" height="26" viewBox="0 0 36 26"><rect x="1" y="4" width="34" height="18" rx="3" fill="#415763" stroke="#91a5af"/><circle cx="9" cy="13" r="4" fill="#17252d" stroke="#c1d0d7"/><circle cx="20" cy="13" r="4" fill="#17252d" stroke="#c1d0d7"/><circle cx="30" cy="11" r="1.5" fill="#82bf99"/></svg>
+            <img data-audio-driver-image hidden width="32" height="32" alt="Registered audio driver artwork">
             <span data-audio-driver-name></span>
           </div>
           <label data-audio-starter-guide hidden class="armix-device-note armix-starter-guide">
@@ -5453,21 +5473,13 @@
     fillAudioSelect("backend",view.backendOptions,deviceChoice.backend);
     fillAudioSelect("capture",view.inputOptions,deviceChoice.capture);
     fillAudioSelect("playback",view.outputOptions,deviceChoice.playback);
-    const identity=devicePanel.querySelector("[data-audio-driver-identity]");
-    const detected=deviceChoice.backend==="ASIO"&&view.inputOptions.includes(deviceChoice.capture)&&
-      view.outputOptions.includes(deviceChoice.playback)&&deviceChoice.capture===deviceChoice.playback;
-    identity.hidden=!detected;
-    identity.querySelector("[data-audio-driver-name]").textContent=detected?
-      deviceChoice.capture+" · detected driver":"";
+    paintAsioArtwork(view.driverIdentity);
     const starter=devicePanel.querySelector("[data-audio-starter-guide]");
     starter.hidden=deviceInventory.starterInputsAllowed!==true||!deviceChoice.capture;
     starter.querySelector("input").disabled=deviceBusy();
     if(devicePanel.dataset.setupAttention==="pending"&&!deviceBusy()){
       delete devicePanel.dataset.setupAttention;
-      const currentType=deviceInventory.types.find(t=>t.name===active.backend);
-      const field=!currentType?"backend":!currentType.outputs?.includes(active.playbackDevice)||active.authorized===false?"playback":
-        active.captureDevice&&!currentType.inputs?.includes(active.captureDevice)?"capture":"backend";
-      const target=devicePanel.querySelector('[data-audio-field="'+field+'"]');
+      const target=devicePanel.querySelector('[data-audio-field="'+view.attentionField+'"]');
       if(target){
         target.classList.remove("armix-setup-attention");
         void target.offsetWidth;
@@ -5826,6 +5838,15 @@
     }
   }
   if(connected){
+    backend.addEventListener("arMixAsioArtworkResult",result=>{
+      if(!requestedAsioArtwork.has(result?.name))return;
+      const uri=typeof result.png==="string"&&result.png.length<=22000&&
+        /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(result.png)?result.png:"";
+      asioArtwork.set(result.name,uri);
+      const identity=devicePanel?.querySelector("[data-audio-driver-identity]");
+      if(identity&&!devicePanel.hidden&&identity.dataset.driverName===result.name)
+        paintAsioArtwork(result.name);
+    });
     backend.addEventListener("arMixAudioDeviceInventory",inventory=>{
       if(!inventory||!Array.isArray(inventory.types))return;
       if(deviceBusy())return;

@@ -963,3 +963,18 @@ test("Missing or unavailable endpoints produce editable inventory-bound choices"
   assert.equal(draft.inputPins,null);
   assert.equal(vm.setupPresentation(inv,draft).canApply,true);
 });
+
+test("Smart setup preserves actual device identity and proposes only reported starter pins",()=>{
+ const f=fixture();
+ const inv={...f.inventory,firstSetup:true,starterInputsAllowed:true,
+   active:{...f.active,enabledInputs:[],inputNames:["Mic 1","Mic 2","Mic 3"]},
+   types:[{...f.inventory.types[0],inputs:["Studio ASIO"],outputs:["Studio ASIO"]}]};
+ const draft=vm.setupDraft(inv);
+ assert.deepEqual(draft.inputPins,[0,1]);
+ const view=vm.setupPresentation(inv,draft);
+ assert.equal(view.driverIdentity,"Studio ASIO");
+ assert.equal(view.attentionField,"backend");
+ const stale={...inv,firstSetup:false,starterInputsAllowed:false,active:{...inv.active,playbackDevice:"missing",authorized:false}};
+ assert.equal(vm.setupPresentation(stale,vm.setupDraft(stale)).attentionField,"playback");
+ assert.deepEqual(vm.setupDraft({...inv,starterInputsAllowed:false}).inputPins,[]);
+});

@@ -101,6 +101,7 @@
 #include "NativeDeviceApplyCoordinator.h"
 #if defined(_WIN32)
 #include "../engine/device/WindowsFirstRunEndpointDiscovery.h"
+#include "../engine/device/RegisteredAsioArtworkWin.h"
 #endif
 #include <algorithm>
 #include <map>
@@ -1041,6 +1042,10 @@ public:
               .withEventListener ("arMixAudioSetupPresented", [this] (juce::var) {
                   // Presentation acknowledgement only; no device or audio mutation.
                   startupAudioSetupPresented_=true;
+              })
+              .withEventListener ("arMixAsioArtwork", [this] (juce::var args) {
+                  if(!updaterProbeMode_&&!sessionLifecycleShuttingDown_&&browser_.loaded)
+                      emitAsioArtwork(args.getProperty("name","").toString());
               })
               .withEventListener ("arMixChannelIdentitySet", [this] (juce::var args) {
                   handleNativeChannelIdentitySet(args);
@@ -5918,6 +5923,32 @@ private:
     // enumerated device types during normal startup. An explicit REFRESH is the
     // only additional scan, and is refused while any output is armed.
     juce::var lastDeviceInventoryTypes_; // presentation only, not an Apply lease
+    std::map<juce::String,juce::String> asioArtworkCache_; // bounded, no hardware ownership
+    void emitAsioArtwork(const juce::String& name) {
+        if(name.isEmpty()||name.length()>256)return;
+        // Only names in the last actual native ASIO inventory are eligible.
+        bool listed=false;
+        if(const auto* types=lastDeviceInventoryTypes_.getArray())
+            for(const auto& type:*types)if(type.getProperty("name","").toString()=="ASIO"){
+                const auto names=type.getProperty("inputs",{});
+                if(const auto* inputs=names.getArray())
+                    for(const auto& input:*inputs)if(input.toString()==name){listed=true;break;}
+            }
+        if(!listed)return;
+        juce::String uri;
+#if defined(_WIN32)
+        const auto cached=asioArtworkCache_.find(name);
+        if(cached!=asioArtworkCache_.end())uri=cached->second;
+        else if(asioArtworkCache_.size()<32){
+            // Optional local icon resource only. No native driver calls.
+            try{uri=armix::device::RegisteredAsioArtworkWin::pngDataUri(name);}catch(...){}
+            asioArtworkCache_.emplace(name,uri);
+        }
+#endif
+        auto result=std::make_unique<juce::DynamicObject>();
+        result->setProperty("name",name);result->setProperty("png",uri);
+        browser_.emitEventIfBrowserIsVisible("arMixAsioArtworkResult",juce::var(result.release()));
+    }
     bool smartStarterInputsAllowed() const {
         // A failed first open may not have a graph yet. Offer the draft
         // for that case too, but publication requires a pristine installed graph.
@@ -5939,6 +5970,7 @@ private:
         const auto started=monotonicMilliseconds();
         juce::String scanState=explicitRescan?(scanSafe?"SCANNED":"BLOCKED_ARMED"):"CACHED";
         auto inventory=std::make_unique<juce::DynamicObject>();
+        if(explicitRescan&&scanSafe)asioArtworkCache_.clear();
         juce::Array<juce::var> types;
         juce::String currentType;
         if(!readbackBlocked){
@@ -7370,6 +7402,7 @@ private:
                     const int seeded=engine_.seedStartupMonoInputs();
                     diagnostics_.record("SMART_STARTER_INPUTS",juce::String(seeded)+" verified mono inputs");
                     if(seeded==0)emitNotice("Audio device applied. No starter inputs assigned; review Hardware Pins or Inputs.",false);
+                    else emitNotice(juce::String(seeded)+" starter mono input route(s) prepared · review Inputs.",false);
                 }
                 startupAudioSetupMissingProfile_=false;
                 requestAutomaticMain(false);
