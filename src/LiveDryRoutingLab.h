@@ -2118,17 +2118,18 @@ public:
     }
     void revokePfl() noexcept {nativePublisher_.revokePfl();}
     bool selectPfl(std::uint64_t ep,std::uint64_t rev,armix::mixer::ChannelId id,bool enable) noexcept {
-        const auto route=nativePflRoute(ep,rev);
-        if(!route||!nativePublisher_.pflEligible(ep,rev,id))return false;
-        const auto state=nativePublisher_.pflState(ep,rev,route);
+        if(!ready()||!channelIdPhysicalPcmActive()||!nativeAccepted_.matches(nativePublisher_,ep,rev)||
+           !nativePublisher_.pflEligible(ep,rev,id))return false;
+        const auto state=nativePublisher_.pflState(ep,rev,0);
         // A delayed OFF for one strip cannot cancel another strip's cue.
-        if(!enable&&state.requested!=id)return false;
-        return nativePublisher_.selectPfl(ep,rev,route,enable?id:armix::mixer::ChannelId{});
+        if(!enable&&state.requested!=id)return true;
+        return nativePublisher_.selectPfl(ep,rev,0,enable?id:armix::mixer::ChannelId{});
     }
-    juce::var nativePflSnapshot() {
+    juce::var nativePflSnapshot(bool outputAllowed) const {
         const auto ep=epoch(),rev=nativeAccepted_.pcmRevision;
-        const auto route=nativePflRoute(ep,rev);
-        if(!route){revokePfl();return {};}
+        if(!ready()||!channelIdPhysicalPcmActive()||!nativeAccepted_.matches(nativePublisher_,ep,rev)||
+           !nativePublisher_.pflSelectable(ep,rev))return {};
+        const auto route=outputAllowed?nativePflRoute(ep,rev):0;
         auto out=std::make_unique<juce::DynamicObject>();
         const auto state=nativePublisher_.pflState(ep,rev,route);
         const auto id=[](std::uint64_t v){return v?juce::String(std::to_string(v)):juce::String{};};
@@ -2140,7 +2141,8 @@ public:
         for(const auto& row:nativeAccepted_.graph.roster.channels())
             if(nativePublisher_.pflEligible(ep,rev,row.id))eligible.add(id(row.id.value));
         out->setProperty("eligible",juce::var(eligible));
-        out->setProperty("available",true);
+        out->setProperty("available",route!=0);
+        out->setProperty("selectable",true);
         return juce::var(out.release());
     }
     NativeBusResult editNativeBus(std::uint64_t expectedEpoch,
@@ -2460,23 +2462,23 @@ public:
         float gain=1.f,pan=0.f;
         bool meterValid=false;
         float peakL=0.f,peakR=0.f;
-        bool mute=false,solo=false,pflAvailable=false,pflApplied=false,pflSettled=false;
+        bool mute=false,solo=false,pflAvailable=false,pflApplied=false,pflSettled=false,pflRequested=false;
         bool operator==(const SoundPadFaderState& o)const noexcept {
             return channel==o.channel&&deviceEpoch==o.deviceEpoch&&graphRevision==o.graphRevision&&gain==o.gain&&pan==o.pan&&
                 meterValid==o.meterValid&&peakL==o.peakL&&peakR==o.peakR&&
-                mute==o.mute&&solo==o.solo&&pflAvailable==o.pflAvailable&&pflApplied==o.pflApplied&&pflSettled==o.pflSettled;
+                mute==o.mute&&solo==o.solo&&pflAvailable==o.pflAvailable&&pflApplied==o.pflApplied&&pflSettled==o.pflSettled&&pflRequested==o.pflRequested;
         }
     };
-    SoundPadFaderState soundPadFaderState() const noexcept {
+    SoundPadFaderState soundPadFaderState(bool outputAllowed=true) const noexcept {
         const auto id=nativePlayerSource(2);
         const auto* row=id.value?nativeAccepted_.graph.roster.find(id):nullptr;
         if(!row)return {};
         SoundPadFaderState state{id.value,epoch(),nativeAccepted_.pcmRevision,row->faderLinear,row->pan};
         state.mute=row->mute;state.solo=row->solo;
-        const auto route=nativePflRoute(state.deviceEpoch,state.graphRevision);
-        if(route&&nativePublisher_.pflEligible(state.deviceEpoch,state.graphRevision,id)){
+        const auto route=outputAllowed?nativePflRoute(state.deviceEpoch,state.graphRevision):0;
+        if(nativePublisher_.pflEligible(state.deviceEpoch,state.graphRevision,id)){
             const auto cue=nativePublisher_.pflState(state.deviceEpoch,state.graphRevision,route);
-            state.pflAvailable=true;state.pflApplied=cue.applied==id;state.pflSettled=cue.settled;
+            state.pflAvailable=true;state.pflApplied=cue.applied==id;state.pflSettled=cue.settled;state.pflRequested=cue.requested==id;
         }
         // Same callback-observed post-fader meter taps as the ordinary strip.
         // No additional PCM scan, graph render, gain owner or audio-thread work.

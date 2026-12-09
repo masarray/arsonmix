@@ -1048,7 +1048,8 @@
       t.mute=ch.controls.mute;
       t.solo=ch.controls.solo;
       const pfl=protocol.nativePflView(native);
-      t.nativePflAvailable=pfl.available&&pfl.eligible.includes(ch.id);
+      t.nativePflAvailable=pfl.selectable&&pfl.eligible.includes(ch.id);
+      t.nativePflRequested=pfl.requested===ch.id;t.nativePflMonitorReady=pfl.available;
       t.cue=t.nativePflApplied=pfl.available&&pfl.applied===ch.id;
       // Derive SOURCE/PRIMARY OUT labels only from the native installed readback.
       const labels=stripVM.readbackBindings({native,channel:ch,
@@ -6495,25 +6496,29 @@
     const view=protocol.nativePflView(flags.acceptedGraphConnected&&!logicalView&&hardware===next?next:null);
     const p=pendingNativePfl;
     if(p){
-      if(!view.available||view.epoch!==p.epoch||view.revision!==p.revision||
+      if(!view.selectable||view.epoch!==p.epoch||view.revision!==p.revision||
          view.workspace!==p.workspace||next?.hardwareConfiguration!==p.config)
         pendingNativePfl=null;
-      else if(p.acked&&nativePflObservation>p.observation&&view.settled&&
-              view.requested===(p.enabled?p.channelId:"")&&view.applied===(p.enabled?p.channelId:""))
+      else if(p.acked&&nativePflObservation>p.observation&&
+              view.requested===(p.enabled?p.channelId:""))
         pendingNativePfl=null;
     }
     for(const t of scope?.tracks||[]){
-      const id=nativeIdFor(t),available=view.available&&view.eligible.includes(id);
-      const on=view.available&&view.applied===id;
+      const id=nativeIdFor(t),available=view.selectable&&view.eligible.includes(id);
+      const on=view.available&&view.applied===id,selected=available&&view.requested===id;
       // Legacy M4 and offline strips have no PFL authority or mounted cue
       // model. Treat an absent flag as OFF, not as a change requiring paint.
-      if(!!t.nativePflAvailable===available&&!!t.nativePflApplied===on)continue;
-      t.nativePflAvailable=available;t.cue=t.nativePflApplied=on;
+      if(!!t.nativePflAvailable===available&&!!t.nativePflApplied===on&&
+         !!t.nativePflRequested===selected&&!!t.nativePflMonitorReady===view.available)continue;
+      t.nativePflAvailable=available;t.nativePflRequested=selected;t.nativePflMonitorReady=view.available;
+      t.cue=t.nativePflApplied=on;
       const key=document.querySelector('.strip[data-id="'+t.id+'"] [data-action="cue"]');
       if(key){
         key.disabled=!available;key.setAttribute("aria-pressed",String(on));
-        const description=available?"PFL · private pre-fader MONITOR audition":
-          "PFL unavailable · independent native MONITOR L/R not admitted";
+        const description=!available?"PFL · waiting for mixer session":
+          selected&&!on?"PFL selected · waiting for MON output":
+          view.available?"PFL · pre-fader MON audition":"PFL · select now, enable MON to listen";
+        key.setAttribute("aria-busy",String(selected&&!on));
         setFxReadbackAttribute(key,"aria-description",description);
         setFxReadbackAttribute(key,"aria-label",t.name+" "+description);
       }
@@ -6523,8 +6528,8 @@
     const next=controller?.state()?.current;
     const view=protocol.nativePflView(flags.acceptedGraphConnected&&!logicalView&&hardware===next?next:null);
     const id=nativeIdFor(t);
-    if(!view.available||!view.eligible.includes(id)){
-      nativeToast("PFL requires a separate MONITOR L/R pair and prepared channel");
+    if(!view.selectable||!view.eligible.includes(id)){
+      nativeToast("PFL · waiting for current mixer channel");
       return true;
     }
     const previous=pendingNativePfl;
@@ -6533,6 +6538,7 @@
     pendingNativePfl={requestId,channelId:id,enabled,epoch:view.epoch,revision:view.revision,
       workspace:view.workspace,config:next.hardwareConfiguration,observation:nativePflObservation,acked:false};
     paintNativePfl(next);
+    if(enabled&&!view.available)nativeToast("PFL selected when acknowledged · assign or enable MON to listen");
     backend.emitEvent("arMixAction",{action:"routingNativePfl",requestId,channelId:id,enabled,
       deviceEpoch:view.epoch,graphRevision:view.revision,workspaceGeneration:view.workspace});
     window.setTimeout(()=>{

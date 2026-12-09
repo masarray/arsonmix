@@ -1241,7 +1241,7 @@ public:
             channelPan_.store (juce::jlimit (-1.f, 1.f, value), std::memory_order_relaxed);
     }
     void setChannelMuted (bool value) noexcept { channelMute_.store (value); }
-    void setMasterMuted (bool value) noexcept { masterMute_.store (value); if(value){dryRoutingLab_.revokePfl();} }
+    void setMasterMuted (bool value) noexcept { masterMute_.store (value); }
     void setMasterMono (bool value) noexcept { masterMono_.store (value, std::memory_order_relaxed); }
 
     int chainSize() const noexcept { return graphOwned_->count; }
@@ -2575,9 +2575,7 @@ public:
         return soundPadCanTrigger()?juce::String{}:juce::String("SoundPad route not ready; retry");
     }
     auto soundPadFaderState()const noexcept{
-        auto state=dryRoutingLab_.soundPadFaderState();
-        if(!pflOutputAllowed())state.pflAvailable=state.pflApplied=state.pflSettled=false;
-        return state;
+        return dryRoutingLab_.soundPadFaderState(pflOutputAllowed());
     }
     bool setSoundPadFader(std::uint64_t id,std::uint64_t ep,std::uint64_t rev,float db)noexcept {
         const auto s=soundPadFaderState();
@@ -3591,16 +3589,15 @@ public:
 
     bool pflOutputAllowed() const noexcept {
         return isMonitorEnabled()&&directFence_.permitted()&&!independent_.active()&&
-            !masterMute_.load(std::memory_order_acquire)&&!routeReconfiguring_.load(std::memory_order_acquire)&&
+            !routeReconfiguring_.load(std::memory_order_acquire)&&
             !topologyPublicationMute_.load(std::memory_order_acquire)&&
             diagnosticRoute_.load(std::memory_order_acquire)==armix::diagnostics::Route::normal;
     }
     bool selectPfl(std::uint64_t ep,std::uint64_t rev,armix::mixer::ChannelId id,bool enabled) noexcept {
-        return pflOutputAllowed()&&dryRoutingLab_.selectPfl(ep,rev,id,enabled);
+        return dryRoutingLab_.selectPfl(ep,rev,id,enabled);
     }
     juce::var nativePflSnapshot() {
-        if(!pflOutputAllowed())return {};
-        return dryRoutingLab_.nativePflSnapshot();
+        return dryRoutingLab_.nativePflSnapshot(pflOutputAllowed());
     }
 
     LiveDryRoutingLab::NativeBusResult createNativeInputChannel(
@@ -5777,8 +5774,7 @@ private:
                      !topologyPublicationMute_.load(std::memory_order_acquire),
                      std::span<const armix::mixer::DynamicPlayerPcmBlock>(
                          deckBlocks.data(),deckCount),mainOnlyMuted,&outputLease,
-                     outputGate.hardware&&!mainOnlyMuted&&!cycle.fadeOut&&!cycle.fadeIn&&
-                     routedFxMove==0&&pflOutputAllowed(),
+                     outputGate.hardware&&!cycle.fadeOut&&!cycle.fadeIn&&pflOutputAllowed(),
                      &secondaryMainTap,captureProgramme?&secondaryProgrammePcm_:nullptr,separateMainCopy);
             if(cycle.graph){
                 cycle.graph->routedMoveRamp.begin(0,0);

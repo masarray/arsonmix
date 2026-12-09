@@ -828,8 +828,9 @@ function sectionSwitches(t){
  // inspector (and the contextual SOF send panel), never this key row.
  const showPfl=t.kind!=='master';
  const isNative=!!window.__JUCE__?.backend;
- const pflTitle=isNative?(t.nativePflAvailable?'PFL · private pre-fader MONITOR audition':
-   'PFL unavailable · independent native MONITOR L/R not admitted'):
+ const pflTitle=isNative?(!t.nativePflAvailable?'PFL · waiting for mixer session':
+   t.nativePflRequested&&!t.nativePflApplied?'PFL selected · waiting for MON output':
+   t.nativePflMonitorReady?'PFL · pre-fader MON audition':'PFL · select now, enable MON to listen'):
    'PFL · visual audition request only; no monitoring audio in browser preview';
  let code='<div class="section switch-section mx-hw-row" role="group" data-tap-applicable="false" data-pfl-applicable="'+showPfl+'" aria-label="Channel Mute Solo'+(showPfl?' and PFL':'')+'">'
    +'<button type="button" class="mx-hw-key" data-hw-kind="mute" data-action="mute" title="Mute channel" aria-label="Mute channel" aria-pressed="'+t.mute+'"><span class="mx-hw-fallback">MUTE</span></button>'

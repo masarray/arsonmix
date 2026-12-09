@@ -4,7 +4,8 @@
 
 namespace armix::mixer {
 // One transient last-cue selection, bound to the exact installed render
-// graph and physical MONITOR mapping. CONTROL publishes; AUDIO alone owns
+// graph. A zero route denotes logical MONITOR selection; only AUDIO can
+// admit an actual isolated physical destination. CONTROL publishes; AUDIO owns
 // capture and transition state. No persistent WIRE or session mutation.
 class NativePflMonitor final {
 public:
@@ -14,7 +15,7 @@ public:
     };
     struct State {ChannelId requested{},applied{};bool settled=true;};
     bool select(Key key) noexcept {
-        if(!key.epoch||!key.revision||!key.route||
+        if(!key.epoch||!key.revision||
            nextTicket_==std::numeric_limits<std::uint64_t>::max())return false;
         // Invalidate the old ticket BEFORE writing the payload. Sequentially
         // consistent atomics + a never-reused ticket give a bounded coherent
@@ -34,19 +35,25 @@ public:
     void revokePublished() noexcept {invalidation_.fetch_add(1);revoke(active_.load());}
     State state(std::uint64_t epoch,std::uint64_t revision,std::uint64_t route) const noexcept {
         Request r;
-        if(!read(r)||!matches(r.key,epoch,revision,route))return {};
-        const bool settled=applied_.load()==r.ticket;
+        if(!read(r)||r.key.epoch!=epoch||r.key.revision!=revision||
+           (r.key.route&&r.key.route!=route))return {};
+        const bool settled=(!route&&!r.key.channel.value)||
+            (route&&applied_.load()==r.ticket&&appliedRoute_.load()==route&&applied_.load()==r.ticket);
         return {r.key.channel,settled?r.key.channel:ChannelId{},settled};
     }
     DynamicPflCapture* begin(std::uint64_t epoch,std::uint64_t revision,
                             std::uint64_t route,int frames) noexcept {
-        block_={};capture_.reset();
+        block_={};blockRoute_=0;capture_.reset();
         Request r;
         if(!read(r)){if(lastTicket_)resetAudio();return nullptr;}
-        if(!matches(r.key,epoch,revision,route)||frames<1||frames>DynamicPflCapture::capacity){
+        if(r.key.epoch!=epoch||r.key.revision!=revision||
+           (r.key.route&&r.key.route!=route)||frames<1||frames>DynamicPflCapture::capacity){
             revoke(r.ticket);resetAudio();return nullptr;
         }
-        block_=r;
+        // A selected logical MONITOR may be temporarily unavailable. No
+        // physical buffer is touched and no old audition PCM survives.
+        if(!route){resetAudio();return nullptr;}
+        block_=r;blockRoute_=route;
         if(!r.key.channel.value)return nullptr; // explicit OFF can fade back
         capture_.requested=r.key.channel;
         return &capture_;
@@ -62,24 +69,25 @@ public:
         }
         const auto& key=block_.key;
         const bool listening=key.channel.value!=0;
-        if(listening&&(capture_.captured()!=key.channel||
+        const bool dormant=listening&&!key.route&&!capture_.captured().value;
+        if(listening&&!dormant&&(capture_.captured()!=key.channel||
                        capture_.left().size()!=static_cast<std::size_t>(frames))){
             revoke(block_.ticket);resetAudio();return;
         }
-        const bool sameRoute=matches(lastKey_,key.epoch,key.revision,key.route);
+        const bool sameRoute=matches(lastKey_,key.epoch,key.revision,blockRoute_);
         if(!sameRoute)resetAudio(); // no stale samples across a device/graph boundary
-        if(!listening&&!lastTicket_){applied_.store(block_.ticket);return;}
+        if(!listening&&!lastTicket_){appliedRoute_.store(blockRoute_);applied_.store(block_.ticket);return;}
         if(lastTicket_!=block_.ticket){
             // Start from the last emitted sample only on the same verified
             // route. Selection changes and explicit OFF use a bounded ramp.
             fromL_=lastTicket_?lastL_:l[0];fromR_=lastTicket_?lastR_:r[0];
             remaining_=64;
-            lastTicket_=block_.ticket;lastKey_=key;
+            lastTicket_=block_.ticket;lastKey_=key;lastKey_.route=blockRoute_;
         }
         const auto left=capture_.left(),right=capture_.right();
         for(int i=0;i<frames;++i){
-            float wantedL=listening?safeCue(left[static_cast<std::size_t>(i)]):l[i];
-            float wantedR=listening?safeCue(right[static_cast<std::size_t>(i)]):r[i];
+            float wantedL=listening?(dormant?0.f:safeCue(left[static_cast<std::size_t>(i)])):l[i];
+            float wantedR=listening?(dormant?0.f:safeCue(right[static_cast<std::size_t>(i)])):r[i];
             if(remaining_>0){
                 const float blend=1.f-static_cast<float>(--remaining_)/64.f;
                 wantedL=fromL_+(wantedL-fromL_)*blend;
@@ -87,7 +95,7 @@ public:
             }
             l[i]=lastL_=wantedL;r[i]=lastR_=wantedR;
         }
-        applied_.store(block_.ticket);
+        appliedRoute_.store(blockRoute_);applied_.store(block_.ticket);
         if(!listening&&!remaining_){revoke(block_.ticket);resetAudio();}
     }
 private:
@@ -110,12 +118,13 @@ private:
     }
     void resetAudio() noexcept {
         lastKey_={};lastTicket_=0;remaining_=0;
-        lastL_=lastR_=fromL_=fromR_=0;applied_.store(0);
+        lastL_=lastR_=fromL_=fromR_=0;applied_.store(0);appliedRoute_.store(0);
     }
     static_assert(std::atomic<std::uint64_t>::is_always_lock_free);
     std::uint64_t nextTicket_=0; // CONTROL only
-    std::atomic<std::uint64_t> active_{0},epoch_{0},revision_{0},route_{0},channel_{0},applied_{0},invalidation_{0};
+    std::atomic<std::uint64_t> active_{0},epoch_{0},revision_{0},route_{0},channel_{0},applied_{0},appliedRoute_{0},invalidation_{0};
     Request block_{};Key lastKey_{};
+    std::uint64_t blockRoute_=0;
     std::uint64_t lastTicket_=0;
     int remaining_=0;
     float lastL_=0,lastR_=0,fromL_=0,fromR_=0;

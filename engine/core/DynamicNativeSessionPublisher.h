@@ -899,17 +899,21 @@ public:
     NativeFxCueBus& cueControl() noexcept {return cueBus_;} // CONTROL only
     bool pflEligible(std::uint64_t epoch,std::uint64_t revision,ChannelId id) const noexcept {
         const auto* p=publisher_.controlPrepared(epoch,revision);
-        if(!p||!p->monitor||!id.value)return false;
+        if(!p||!id.value)return false;
         const auto* row=p->routing.find(id);
         return row&&(row->role==ChannelRole::input||row->role==ChannelRole::group||
-                    row->role==ChannelRole::fxReturn)&&p->graph->channelScheduled(id);
+                    row->role==ChannelRole::fxReturn);
     }
     bool pflAvailable(std::uint64_t epoch,std::uint64_t revision) const noexcept {
         const auto* p=publisher_.controlPrepared(epoch,revision);
         return p&&p->monitor;
     }
+    bool pflSelectable(std::uint64_t epoch,std::uint64_t revision) const noexcept {
+        return publisher_.controlPrepared(epoch,revision)!=nullptr;
+    }
     bool selectPfl(std::uint64_t epoch,std::uint64_t revision,std::uint64_t route,ChannelId id) noexcept {
-        if(!route||!pflAvailable(epoch,revision)||(id.value&&!pflEligible(epoch,revision,id)))return false;
+        if(!pflSelectable(epoch,revision)||(route&&!pflAvailable(epoch,revision))||
+           (id.value&&!pflEligible(epoch,revision,id)))return false;
         return pflMonitor_.select({epoch,revision,route,id});
     }
     NativePflMonitor::State pflState(std::uint64_t epoch,std::uint64_t revision,std::uint64_t route) const noexcept {

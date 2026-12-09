@@ -12804,7 +12804,6 @@ private:
             const auto request=args.getProperty("requestId",{}).toString();
             bool ok=false;
             if(request.isNotEmpty()&&request.length()<=64&&enabled.isBool()&&
-               !deviceApply_.busy()&&
                args.getProperty("workspaceGeneration",{}).toString()==juce::String(std::to_string(workspaceGeneration_))&&
                armix::console::approvedNativeId(args.getProperty("deviceEpoch",{}),ep)&&
                armix::console::approvedNativeId(args.getProperty("graphRevision",{}),rev)&&
@@ -12814,7 +12813,7 @@ private:
             }
             auto ack=std::make_unique<juce::DynamicObject>();
             ack->setProperty("requestId",request);ack->setProperty("ok",ok);
-            ack->setProperty("error",ok?"":"PFL needs a verified independent MONITOR pair and prepared channel");
+            ack->setProperty("error",ok?"":"PFL channel or mixer session changed");
             if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixNativePflAck",juce::var(ack.release()));
             // ACK acknowledges the transient selection only. The next real
             // callback/snapshot, not this command, proves the blue key state.

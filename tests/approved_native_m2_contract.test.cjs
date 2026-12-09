@@ -9184,6 +9184,13 @@ test("PFL readback requires verified independent MONITOR pair and exact native c
  assert.equal(view({...s.raw,secondaryMainOnly:true,physicalMainOutputs:[],physicalMonitorOutputs:[0,1]},
    {...s.device,enabledOutputs:[0,1]}).applied,"3");
  assert.equal(protocol.nativePflView({...s,retained:true}).available,false);
+ const logical={...p,selectable:true,available:false,requested:"3",applied:"",settled:false};
+ const pending=view({...s.raw,physicalBusOutputObserved:false,physicalMonitorOutputs:[],nativePfl:logical},{...s.device,outputArmed:false});
+ assert.equal(pending.selectable,true);assert.equal(pending.available,false);
+ assert.equal(pending.requested,"3");assert.equal(pending.applied,"");
+ const observed=view({...s.raw,physicalBusOutputObserved:false,nativePfl:{...p,selectable:true}});
+ assert.equal(observed.selectable,true);assert.equal(observed.applied,"3");
+ assert.equal(view({...s.raw,nativePfl:{...logical,graphRevision:"18"}}).selectable,false);
 });
 
 test("live same-revision physical source ACK needs exact callback ticket and pins",()=>{
