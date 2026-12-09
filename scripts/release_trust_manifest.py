@@ -32,6 +32,7 @@ WEBVIEW_FX = (
     "ImmerSIB", "Guitar FX Rig", "de-Ezzer", "Enhancer",
 )
 BROWSER_WEBVIEW_FX = tuple("Vocal Throw" if name == "Vocal Delay (legacy recall)" else name for name in WEBVIEW_FX)
+BROWSER_SETUP_WEBVIEW_FX = (*BROWSER_WEBVIEW_FX, "ArSon Bender FLUX")
 M9_SOURCE = "CORRESPONDING_SOURCE.json"
 M9_EXTERNAL = (
     ("AntiVals", "masarray/antivals", "91fc3db70b5ba1d628a1979965f3864937f241d0"),
@@ -238,8 +239,9 @@ def calculate(root, platform, tag, sha, existing=False):
             portable = []
             proof = build.get("browserRuntime", {})
             fx = build.get("nativeFxInventory", {})
-            if ((root / binary[0]).stat().st_size > UPDATE_LIMIT
-                    or json_file(root / M9_SOURCE) != m9_source_inventory(sha, tag)
+            if (root / binary[0]).stat().st_size > UPDATE_LIMIT:
+                raise ValueError(f"Browser Setup exceeds updater limit: {(root / binary[0]).stat().st_size} > {UPDATE_LIMIT} bytes")
+            if (json_file(root / M9_SOURCE) != m9_source_inventory(sha, tag)
                     or build.get("mixerPresentation") != "WEBVIEW_DESKTOP_PRIMARY"
                     or build.get("webViewStartupSmoke") != "EXACT_PACKAGED_EXE_GUI_READY_NO_AUDIO"
                     or build.get("fatStatus") != "SOFTWARE_VERIFIED_PREVIEW_CANDIDATE"
@@ -248,7 +250,7 @@ def calculate(root, platform, tag, sha, existing=False):
                     or fx.get("mixerPresentation") != "WEBVIEW_DESKTOP_PROFILE"
                     or fx.get("exeSha256") != build.get("exeSha256")
                     or fx.get("launchVerified") is not True
-                    or fx.get("nativeFx") != list(BROWSER_WEBVIEW_FX)
+                    or fx.get("nativeFx") != list(BROWSER_SETUP_WEBVIEW_FX)
                     or build.get("browserRuntimeDelivery") != "VERIFIED"
                     or not isinstance(proof, dict)
                     or proof.get("sourceCommit") != sha
