@@ -249,9 +249,9 @@ private:
             {
                 const int size = juce::jlimit (160, 640, ::MulDiv (AuroraArtwork::splashSize,
                     static_cast<int> (::GetDpiForWindow (hwnd)), 96));
-                const POINT position { monitor.rcWork.left + (monitor.rcWork.right - monitor.rcWork.left - size) / 2,
+                POINT position { monitor.rcWork.left + (monitor.rcWork.right - monitor.rcWork.left - size) / 2,
                                        monitor.rcWork.top + (monitor.rcWork.bottom - monitor.rcWork.top - size) / 2 };
-                const SIZE extent { size, size };
+                SIZE extent { size, size };
                 POINT origin { 0, 0 };
                 BITMAPINFO bitmap {};
                 bitmap.bmiHeader.biSize = sizeof (BITMAPINFOHEADER);
