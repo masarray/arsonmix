@@ -249,7 +249,7 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
     void openDsp(std::string id,Module mode){
         if(id.empty())return;
         closeAfs();dspKnob_.reset();cancelEntry();menuId_.clear();filterOverlay_=false;dspId_=std::move(id);module_=mode;
-        selectedBand_=0;mapFirst_=0;compHistory_.reset();compLastMs_=-1.;prepareCompMeter();notice_.clear();repaint();
+        selectedBand_=0;mapFirst_=0;compHistory_.reset();compLastMs_=-1.;rebuild();notice_.clear();repaint();
     }
     void openSelectedDsp(Module mode){openDsp(selectedId(),mode);}
     void openSelectedPort(){auto id=selectedId();if(!id.empty())openPorts(id);}
@@ -302,7 +302,7 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
     R mapPort(int n)const{auto b=mapRow(n);return {b.getX()+b.getWidth()*43/100,b.getY()+1,b.getWidth()*36/100,25};}
     const OutputPatch* dspOutput()const{return model_.output(dspId_);}
     void cancelEntry(){entryActive_=false;numeric_.setVisible(false);}
-    void closeDsp(){dspKnob_.reset();telemetry_.select(-1,-1);cancelEntry();dspId_.clear();module_=Module::peq;repaint();}
+    void closeDsp(){dspKnob_.reset();telemetry_.select(-1,-1);cancelEntry();dspId_.clear();module_=Module::peq;rebuild();repaint();}
     void beginEntry(Field field,int band,double value,R r){
         cancelEntry();field_=field;fieldBand_=band;entryRev_=model_.revision();
         entryActive_=true;numeric_.setBounds(r);numeric_.setText(juce::String(value,field==Field::q?3:2),false);
@@ -554,7 +554,9 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
     float yDb(double db)const{return float(plot().getY()+(3.-std::clamp(db,-60.,3.))*plot().getHeight()/63.);}
     bool fresh()const{return lastFrameMs_>=0.&&juce::Time::getMillisecondCounterHiRes()-lastFrameMs_<=250.;}
     void rebuild(){
-        const auto* d=design();geo_=embeddedLayout(getWidth(),getHeight(),d?int(d->outputs.size()):0,first_,focus_,offset_);prepareCompMeter();
+        const auto* d=design();geo_=embeddedLayout(getWidth(),getHeight(),d?int(d->outputs.size()):0,first_,focus_,offset_);
+        if(!dspId_.empty()&&geo_.fits)geo_=reserveContextualBank(geo_,dspRect().getBottom(),getWidth()<760&&getHeight()<650?282:minBank);
+        prepareCompMeter();
         first_=geo_.firstOutput;designRev_=model_.revision();
         if(geo_.fits&&!focus_){const int n=meterRows(geo_.bank.h);if(n!=rows_){rows_=n;led_.prepare(rows_,true);lanes_={};mainLanes_={};}}
         if(!geo_.fits||!d){cachedWays_=0;for(auto& p:curves_)p.clear();for(auto& p:fills_)p.clear();return;}
@@ -684,6 +686,7 @@ public:
         view.handlePress(view.compToggle().getCentre());
         if(view.dspOutput()->compressor.enabled)return 12;
         if(!save("comp-default-50-50",956,936,false,false))return 22;
+        if(view.geo_.bank.y-35<view.dspRect().getBottom()+4)return 33;
         view.closeDsp();view.handlePress(view.rackRow(0,2).getCentre());
         if(view.module_!=Module::delay||view.dspId_!="OUT-1")return 13;
         Editor::Edit edit;edit.delayMs=2.5;edit.gainDb=-3.;

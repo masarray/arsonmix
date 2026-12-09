@@ -66,6 +66,16 @@ int main(){
         check(x.fits&&x.graph.x+x.graph.w<=w&&x.graph.y+x.graph.h<=h-footer&&x.graph.h>=90);
         if(!focus)check(x.bank.x+x.bank.w<=w&&x.bank.h>=minBank&&x.bank.y+x.bank.h<=h-footer);
     }
+    // Approved 50:50 workspace: editor 940x396, channel header below it.
+    const auto dock=embeddedLayout(956,936,8,0);
+    const int bottom=dock.graph.y-36+396;
+    const auto reflow=reserveContextualBank(dock,bottom);
+    check(reflow.bank.y-35>=bottom+4&&reflow.bank.h>=minBank);
+    check(reflow.bank.y+reflow.bank.h==dock.bank.y+dock.bank.h&&reflow.visibleOutputs==dock.visibleOutputs);
+    check(reflow.main.y==reflow.bank.y&&reflow.main.h==reflow.bank.h);
+    const auto shallow=embeddedLayout(544,652,8,0);
+    const auto overlay=reserveContextualBank(shallow,shallow.graph.y-36+366);
+    check(overlay.bank==shallow.bank&&overlay.main==shallow.main);
     const auto small=embeddedLayout(1366,652,8,0);
     check(small.fits&&small.bank.y+small.bank.h<=652-footer);
     for(int w:{1024,1100,1115,1280,1366,1920})for(int h:{576,652,692,944}){
