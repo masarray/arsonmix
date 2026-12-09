@@ -2713,9 +2713,9 @@ int runBankProbe(int argc,char** argv){
         auto* add=findButton("+ Audio Track");
         auto* global=findButton("FX");
         check(filter&&add&&global,"desktop filter, + Audio Track and global FX are real ribbon controls");
-        check(global->getBounds()==juce::Rectangle<int>(359,5,62,28)&&
-              filter->getBounds()==juce::Rectangle<int>(513,5,96,28)&&
-              add->getBounds()==juce::Rectangle<int>(617,5,110,28),"desktop global FX sits between strip view and channel filter");
+        check(global->getBounds()==juce::Rectangle<int>(328,5,50,28)&&
+              filter->getBounds()==juce::Rectangle<int>(456,5,89,28)&&
+              add->getBounds()==juce::Rectangle<int>(552,5,91,28),"approved desktop WebView anchors for global FX, channel filter and Add Audio");
         // A nested child can keep its own visible flag even when its
         // workflow parent is hidden. Judge the complete host ancestry.
         const auto shownInHost=[&](const juce::Component* c){

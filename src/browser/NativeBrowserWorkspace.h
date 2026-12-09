@@ -78,6 +78,27 @@ public:
         return false;
 #endif
     }
+    // Readback is derived from the actual session owner, never from view visibility.
+    bool hasRuntime()const noexcept{
+#if defined(_WIN32)
+        return process_!=nullptr;
+#else
+        return false;
+#endif
+    }
+    bool closing()const noexcept{return hasRuntime()&&!running();}
+    bool reopenPending()const noexcept{
+#if defined(_WIN32)
+        return restart_;
+#else
+        return false;
+#endif
+    }
+    void closeByUser(){
+        status="Closing Browser";
+        stop(); // cancels queued restart and navigation, disconnects Browser PCM immediately
+        if(!hasRuntime())status="Browser closed";
+    }
     void stop()noexcept{
 #if defined(_WIN32)
         restart_=false;pendingUrl_.clear();
@@ -167,10 +188,11 @@ private:
                 return;
             }
             if(ingress_&&!ingress_->tryReap())return;
-            const bool reopen=restart_,wasStopping=stopping_;
+            const bool reopen=restart_,wasStopping=stopping_,userClose=status=="Closing Browser";
             releaseProcess();
             if(reopen){start();return;}
-            if(!wasStopping)status="Browser closed - reopen to retry";
+            if(userClose)status="Browser closed";
+            else if(!wasStopping)status="Browser closed - reopen to retry";
             return;
         }
         const auto now=GetTickCount64();
@@ -372,15 +394,16 @@ class BrowserChromeLook final:public NativePanelLook{
     // WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
     // ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
     // OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-    static constexpr std::array<const char*,7> glyphs{
+    static constexpr std::array<const char*,8> glyphs{
         R"SVG(<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>)SVG",
         R"SVG(<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>)SVG",
         R"SVG(<path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/>)SVG",
         R"SVG(<path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>)SVG",
         R"SVG(<path d="M5 12h14"/>)SVG",
         R"SVG(<path d="M5 12h14"/><path d="M12 5v14"/>)SVG",
-        R"SVG(<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>)SVG"};
-    std::array<std::unique_ptr<juce::Drawable>,7> artwork_{},focusedArtwork_{};
+        R"SVG(<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>)SVG",
+        R"SVG(<path d="m18 6-12 12"/><path d="m6 6 12 12"/>)SVG"};
+    std::array<std::unique_ptr<juce::Drawable>,8> artwork_{},focusedArtwork_{};
 public:
     BrowserChromeLook(){
         for(std::size_t i=0;i<glyphs.size();++i){
@@ -455,6 +478,13 @@ public:
         address.setColour(juce::TextEditor::focusedOutlineColourId,juce::Colour(0xff616568));
         const std::array<juce::TextButton*,7> glyphs{&back,&forward,&reload,&home,&zoomMinus,&zoomPlus,&more};
         for(std::size_t i=0;i<glyphs.size();++i)glyphs[i]->getProperties().set("armixBrowserIcon",int(i+1));
+        hideButton.getProperties().set("armixBrowserIcon",5);
+        closeButton.getProperties().set("armixBrowserIcon",8);
+        hideButton.setTitle("Hide Browser (keep audio)");
+        closeButton.setTitle("Close Browser (stop audio)");
+        hideButton.setComponentID("browser.hide");closeButton.setComponentID("browser.close");
+        hideButton.onClick=[this]{if(onHide)onHide();};
+        closeButton.onClick=[this]{if(onClose)onClose();};
         zoomMinus.setTitle("Zoom out (Ctrl+-)");zoomPlus.setTitle("Zoom in (Ctrl++)");
         zoomReset.setTitle("Reset page zoom to 100% (Ctrl+0)");
         zoomMinus.setEnabled(false);zoomReset.setEnabled(false);zoomPlus.setEnabled(false);
@@ -480,7 +510,8 @@ public:
             const auto saved=bookmarks;
             const auto url=currentUrl.isNotEmpty()?currentUrl:address.getText();
             m.addItem(1,"Copy current address",url.isNotEmpty());
-            m.addItem(2,"Reload");m.addItem(3,"Stop Browser (including audio)");
+            m.addItem(2,"Reload");
+            m.addSeparator();m.addItem(8,"Hide Browser (keep audio)");m.addItem(3,"Close Browser (stop audio)");
             m.addSeparator();m.addItem(4,saved.contains(url)?"Remove bookmark":"Save bookmark",url.isNotEmpty());
             if(!armix::browser::browserToolbarGeometry(getWidth()).expanded){
                 m.addSeparator();m.addSectionHeader("Browser placement");
@@ -491,10 +522,11 @@ public:
             if(!saved.isEmpty()){m.addSeparator();for(int i=0;i<saved.size();++i)m.addItem(100+i,saved[i]);}
             m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&more),
                 [safe=juce::Component::SafePointer<BrowserPanel>(this),saved,url](int i){
-                    if(!safe)return;
+                    if(!safe||!safe->isShowing())return; // ignore a popup callback after the view was hidden/closed
                     if(i==1)juce::SystemClipboard::copyTextToClipboard(url);
                     else if(i==2)safe->send(Action::reload);
-                    else if(i==3){safe->session.stop();safe->session.status="Browser stopped";safe->viewport.refreshSession();safe->updateStatus();}
+                    else if(i==3){if(safe->onClose)safe->onClose();}
+                    else if(i==8){if(safe->onHide)safe->onHide();}
                     else if(i==4){if(safe->bookmarks.contains(url))safe->bookmarks.removeString(url);
                         else if(safe->bookmarks.size()<64)safe->bookmarks.add(url);
                         if(safe->onPreferences)safe->onPreferences();}
@@ -508,11 +540,16 @@ public:
         back.setTitle("Back");forward.setTitle("Forward");reload.setTitle("Reload");home.setTitle("YouTube home");more.setTitle("Browser menu and bookmarks");
     }
     ~BrowserPanel()override{for(auto* b:buttons())b->setLookAndFeel(nullptr);}
-    std::function<void(BrowserDock)> onDock;std::function<void()> onFloat,onPreferences;
+    std::function<void(BrowserDock)> onDock;std::function<void()> onFloat,onPreferences,onHide,onClose;
     void configure(armix::browser::BrowserEngineIngress& input,juce::File profile){session.configure(input,std::move(profile));}
     void syncPresentation(){viewport.visibilityChanged();}
     void ensureStarted(){if(!session.running()){session.start();viewport.refreshSession();updateStatus();}}
+    void closeRuntime(){
+        session.closeByUser();currentUrl.clear();address.setText("https://www.youtube.com/",false);
+        viewport.refreshSession();updateStatus();
+    }
     void setPresentation(bool floating,BrowserDock side){
+        if(floatingPresentation_!=floating){floatingPresentation_=floating;resized();}
         dockL.setToggleState(!floating&&side==BrowserDock::left,juce::dontSendNotification);
         dockR.setToggleState(!floating&&side==BrowserDock::right,juce::dontSendNotification);
         floatButton.setButtonText(floating?"Dock back":"Float");
@@ -528,7 +565,7 @@ public:
     void resized()override{
         auto r=getLocalBounds();
         r.removeFromTop(armix::browser::browserToolbarHeight);
-        const auto nav=armix::browser::browserToolbarGeometry(getWidth());
+        const auto nav=armix::browser::browserToolbarGeometry(getWidth(),!floatingPresentation_);
         const auto rect=[](armix::browser::Bounds b){return juce::Rectangle<int>{b.x,b.y,b.w,b.h};};
         const std::array<juce::TextButton*,4> navigation{&back,&forward,&reload,&home};
         for(std::size_t i=0;i<navigation.size();++i)navigation[i]->setBounds(rect(nav.navigation[i]));
@@ -537,6 +574,8 @@ public:
         };
         placement(floatButton,nav.floating);placement(dockR,nav.dockRight);placement(dockL,nav.dockLeft);
         more.setBounds(rect(nav.more));address.setBounds(rect(nav.address));
+        hideButton.setVisible(!floatingPresentation_);hideButton.setBounds(rect(nav.hide));
+        closeButton.setVisible(!floatingPresentation_);closeButton.setBounds(rect(nav.close));
         auto foot=r.removeFromBottom(24).reduced(2,1);
         zoomPlus.setBounds(foot.removeFromRight(26));foot.removeFromRight(4);
         zoomReset.setBounds(foot.removeFromRight(46));foot.removeFromRight(4);
@@ -547,7 +586,7 @@ public:
     BrowserRuntimeSession session;juce::StringArray bookmarks;
 private:
     using Action=BrowserRuntimeSession::Action;
-    std::array<juce::TextButton*,11> buttons(){return {&back,&forward,&reload,&home,&more,&dockL,&dockR,&floatButton,&zoomMinus,&zoomReset,&zoomPlus};}
+    std::array<juce::TextButton*,13> buttons(){return {&back,&forward,&reload,&home,&more,&dockL,&dockR,&floatButton,&hideButton,&closeButton,&zoomMinus,&zoomReset,&zoomPlus};}
     void navigate(juce::String raw){
         raw=raw.trim();if(raw.isEmpty())return;
         if(!raw.startsWithIgnoreCase("https://")&&!raw.startsWithIgnoreCase("http://")){
@@ -570,7 +609,8 @@ private:
     BrowserChromeLook look;
     BrowserGlassButton back{"Back"},forward{"Forward"},reload{"Reload"},home{"Home"},
         more{"Menu"},dockL{"Dock L"},dockR{"Dock R"},floatButton{"Float"},
-        zoomMinus{"-"},zoomReset{"100%"},zoomPlus{"+"};
+        hideButton{"Hide"},closeButton{"Close"},zoomMinus{"-"},zoomReset{"100%"},zoomPlus{"+"};
+    bool floatingPresentation_=false;
     int lastZoom_=-1;
     juce::TextEditor address;juce::Label status;BrowserViewport viewport;juce::String currentUrl;
 };
@@ -588,10 +628,11 @@ class NativeBrowserWorkspace final {
             setContentNonOwned(&content,false);centreWithSize(980,680);
         }
         ~FloatWindow()override{clearContentComponent();setLookAndFeel(nullptr);}
-        std::function<void()> onClose,onSave;
+        std::function<void()> onClose,onHide,onSave;
         std::function<void(std::optional<BrowserDock>)> onPreview;
         std::function<void(BrowserDock)> onDock;
         void closeButtonPressed()override{if(onClose)onClose();}
+        void minimiseButtonPressed()override{if(onHide)onHide();}
         void mouseDown(const juce::MouseEvent& e)override{drag_=e.eventComponent==this&&e.y<34;juce::DocumentWindow::mouseDown(e);}
         void mouseDrag(const juce::MouseEvent& e)override{
             juce::DocumentWindow::mouseDrag(e);
@@ -648,6 +689,7 @@ public:
         panel_.onDock=[this](auto side){model.dock(side);change();save();};
         panel_.onFloat=[this]{if(floating_||model.placement==armix::browser::Placement::floating)model.dockBack();else model.undock();change();save();};
         panel_.onPreferences=[this]{save();};
+        panel_.onHide=[this]{hide();};panel_.onClose=[this]{close();};
         if(prefs_.getFullPathName().isNotEmpty()){
             const auto p=juce::JSON::parse(prefs_);
             model.side=p.getProperty("side","left").toString()=="right"?BrowserDock::right:BrowserDock::left;
@@ -659,11 +701,34 @@ public:
                 if(panel_.bookmarks.size()<64)panel_.bookmarks.addIfNotAlreadyThere(v.toString());
         }
     }
-    ~NativeBrowserWorkspace(){if(window_){window_->onSave={};window_->onClose={};window_->clearContentComponent();window_.reset();}}
+    ~NativeBrowserWorkspace(){if(window_){window_->onSave={};window_->onClose={};window_->onHide={};window_->clearContentComponent();window_.reset();}}
     std::function<void()> onLayoutChanged;
     void configure(armix::browser::BrowserEngineIngress& ingress,juce::File profile){panel_.configure(ingress,std::move(profile));}
-    void toggle(){model.toggle();change();if(model.visible)panel_.ensureStarted();save();}
-    void hide(){if(model.visible){model.hide();change();save();}}
+    void toggle(){
+        if(model.visible){hide();return;}
+        model.toggle();change();panel_.ensureStarted();save();
+    }
+    void hide(){if(model.visible){scheduleSave();model.hide();change();save();}}
+    void close(){
+        // Never destroy a caption or panel from within its own click handler.
+        // Detach audio now; runtime owns asynchronous process/worker retirement.
+        panel_.closeRuntime();hide();
+    }
+    juce::String toggleLabel()const{
+        if(visible())return "Hide Browser (keep audio)";
+        if(panel_.session.closing())return "Open Browser (after closing)";
+        if(panel_.session.hasRuntime())return "Show Browser (background)";
+        return "Open Browser";
+    }
+    bool canClose()const noexcept{
+        return visible()||panel_.session.reopenPending()||
+            (panel_.session.hasRuntime()&&!panel_.session.closing());
+    }
+    juce::String closeLabel()const{
+        if(panel_.session.reopenPending())return "Close Browser (cancel reopen)";
+        if(panel_.session.closing())return "Closing Browser...";
+        return "Close Browser (stop audio)";
+    }
     bool visible()const noexcept{return model.visible;}
     armix::browser::WorkspaceGeometry geometry(juce::Rectangle<int> body)const noexcept{return model.geometry(body.getWidth(),body.getHeight());}
     void place(juce::Rectangle<int> body,const armix::browser::WorkspaceGeometry& g){
@@ -674,7 +739,7 @@ public:
             if(!window_){
                 window_=std::make_unique<FloatWindow>(owner_,panel_);
                 if(!normalBounds_.isEmpty())window_->setBounds(normalBounds_);
-                window_->onClose=[this]{hide();};window_->onSave=[this]{scheduleSave();};
+                window_->onClose=[this]{close();};window_->onHide=[this]{hide();};window_->onSave=[this]{scheduleSave();};
                 window_->onDock=[this](auto side){model.dock(side);change();save();};
                 window_->onPreview=[this](auto side){preview_.setVisible(side.has_value());if(side){auto r=body_;preview_.setBounds(*side==BrowserDock::left?r.removeFromLeft(48):r.removeFromRight(48));preview_.toFront(false);}};
             }else if(window_->getContentComponent()!=&panel_)window_->setContentNonOwned(&panel_,false);

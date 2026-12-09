@@ -5,8 +5,8 @@ using namespace armix::browser;
 int main(){
     static_assert(browserToolbarHeight==36&&browserToolbarControlHeight==28);
     static_assert(browserToolbarControlHeight==armix::native_mixer::mixerRibbonControlHeight);
-    for(int w=480;w<=3840;++w){
-        const auto bar=browserToolbarGeometry(w);
+    for(bool docked:{false,true})for(int w=480;w<=3840;++w){
+        const auto bar=browserToolbarGeometry(w,docked);
         assert(bar.expanded==(w>=620));
         int right=0;
         const auto fit=[&](Bounds b){
@@ -18,6 +18,8 @@ int main(){
         fit(bar.more);
         if(bar.expanded){fit(bar.dockLeft);fit(bar.dockRight);fit(bar.floating);}
         else assert(bar.dockLeft.w==0&&bar.dockRight.w==0&&bar.floating.w==0);
+        if(docked){fit(bar.hide);fit(bar.close);}
+        else assert(bar.hide.w==0&&bar.close.w==0);
         assert(right==w-6);
         // Device-pixel projection of logical geometry at common Windows scale factors.
         // This proves rounding and non-overlap, not actual monitor DPI transitions.
@@ -32,6 +34,7 @@ int main(){
             for(auto q:bar.navigation)checkPixels(q);
             checkPixels(bar.address);checkPixels(bar.more);
             if(bar.expanded){checkPixels(bar.dockLeft);checkPixels(bar.dockRight);checkPixels(bar.floating);}
+            if(docked){checkPixels(bar.hide);checkPixels(bar.close);}
         }
     }
     BrowserWorkspaceLayout s;

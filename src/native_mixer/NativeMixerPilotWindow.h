@@ -331,13 +331,15 @@ private:
             menu.addItem(2,juce::String::fromUTF8("Save mixer (.smix)…"));
             menu.addSeparator();menu.addSectionHeader("Native auxiliary tools");
             menu.addItem(3,"Performance Monitor");menu.addItem(4,"ArSon SoundPad");
-            menu.addItem(13,"ArSon Browser",true,browserWorkspace.visible());
+            menu.addItem(13,browserWorkspace.toggleLabel());
+            menu.addItem(14,browserWorkspace.closeLabel(),browserWorkspace.canClose());
             menu.addItem(5,"ArSon Player");menu.addItem(6,"MIDI & Control Surfaces");
             menu.addItem(8,"Plugin Manager");
             if(legacy){menu.addSeparator();menu.addItem(7,"Compatibility Tools");}
             menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&file),
                 [safe=juce::Component::SafePointer<NativeMixerHostSurface>(this)](int result){
-                    if(!safe||!safe->nativeActive()||!safe->dispatchFile||result<1||result>13)return;
+                    if(!safe||!safe->nativeActive()||!safe->dispatchFile||result<1||result>14)return;
+                    if(result==14){safe->browserWorkspace.close();return;}
                     if(result==13){
                         // Same action as the scrollable ribbon: no second session or audio owner.
                         auto& open=safe->native.routingBank().onBrowserTool;if(open)open();return;

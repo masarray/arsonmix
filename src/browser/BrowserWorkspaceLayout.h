@@ -22,10 +22,10 @@ inline constexpr int browserToolbarControlHeight=armix::native_mixer::mixerRibbo
 inline constexpr int browserToolbarHeight=browserToolbarControlHeight+8;
 struct BrowserToolbarGeometry {
     std::array<Bounds,4> navigation{};
-    Bounds address{},more{},dockLeft{},dockRight{},floating{};
+    Bounds address{},more{},dockLeft{},dockRight{},floating{},hide{},close{};
     bool expanded=false;
 };
-constexpr BrowserToolbarGeometry browserToolbarGeometry(int width) noexcept {
+constexpr BrowserToolbarGeometry browserToolbarGeometry(int width,bool docked=true) noexcept {
     BrowserToolbarGeometry g{};
     g.expanded=width>=620;
     constexpr int y=4,h=browserToolbarControlHeight;
@@ -36,6 +36,8 @@ constexpr BrowserToolbarGeometry browserToolbarGeometry(int width) noexcept {
     const auto take=[&right](int w,int gap)constexpr{
         const Bounds b{right-w,y,w,h};right-=w+gap;return b;
     };
+    // Floating windows use the existing caption buttons; docked panels need both commands.
+    if(docked){g.close=take(30,4);g.hide=take(30,6);}
     if(g.expanded){
         g.floating=take(77,4);g.dockRight=take(63,4);g.dockLeft=take(63,6);
     }
