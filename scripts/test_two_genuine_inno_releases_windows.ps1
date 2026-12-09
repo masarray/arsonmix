@@ -31,10 +31,10 @@ $candidateTag=if($M9Beta){'v0.5.0-beta.1'}else{'v0.5.0-alpha.34'}
 $candidateRef="releases/alpha/$candidateTag"
 $candidateLabel=$candidateTag
 if($WebViewBeta){
-    if($M9Beta -or $QualificationOnly -or $env:ARMIX_RELEASE_TAG -cne 'v0.5.0-beta.2'){
+    if($M9Beta -or $QualificationOnly -or $env:ARMIX_RELEASE_TAG -cnotin @('v0.5.0-beta.2','v0.5.0-beta.3')){
         throw 'WebView Beta migration requires the exact official profile'
     }
-    $candidateTag='v0.5.0-beta.2'
+    $candidateTag=$env:ARMIX_RELEASE_TAG
     $candidateRef="releases/alpha/$candidateTag"
     $candidateLabel=$candidateTag
 }
@@ -64,8 +64,12 @@ $matrix=@(
     @{tag='v0.5.0-alpha.5';sha='d7cf109ad1d45f0666431ce748d72572dd49facc'}
 )
 if($WebViewBeta){
-    if($candidateReceipt.appVersion -cne '0.5.0-beta.2'){throw 'WebView installer version mismatch'}
-    $matrix=@(@{tag='v0.5.0-beta.1';sha='403ec857ebc080299a4d43a591425f0b36fa28bd'})
+    if(('v'+$candidateReceipt.appVersion) -cne $candidateTag){throw 'WebView installer version mismatch'}
+    if($candidateTag -ceq 'v0.5.0-beta.3'){
+        $matrix=@(@{tag='v0.5.0-beta.2';sha='b3cbfb933b8225bc44f6a6e46942835381ac6d20'})
+    }else{
+        $matrix=@(@{tag='v0.5.0-beta.1';sha='403ec857ebc080299a4d43a591425f0b36fa28bd'})
+    }
 }elseif($M9Beta){
     # The bridge that actually recognizes Betas. Keep the verified source
     # digest pinned even when a newer release appears in the public feed.
@@ -176,12 +180,12 @@ try {
         if($LASTEXITCODE -ne 0 -or $policy -notcontains 'ARSONMIX_UNIFIED_UPDATE_POLICY_PASS'){
             throw 'Installed candidate updater policy failed'
         }
-        if($WebViewBeta){Write-Host 'WEBVIEW_GENUINE_BETA1_UPGRADE_PASS'}
+        if($WebViewBeta){if($candidateTag -ceq 'v0.5.0-beta.3'){Write-Host 'WEBVIEW_GENUINE_BETA2_UPGRADE_PASS'}else{Write-Host 'WEBVIEW_GENUINE_BETA1_UPGRADE_PASS'}}
         elseif($M9Beta){Write-Host 'M9_GENUINE_34_UPGRADE_PASS'}
         else{Write-Host 'ALPHA_BRIDGE_GENUINE_33_UPGRADE_PASS'}
         Run-Silent $downloaded[0].installer "$baselineTag rollback"
         Verify-Installed $downloaded[0].sha "$baselineTag rollback"
-        if($WebViewBeta){Write-Host 'WEBVIEW_GENUINE_BETA1_ROLLBACK_PASS'}
+        if($WebViewBeta){if($candidateTag -ceq 'v0.5.0-beta.3'){Write-Host 'WEBVIEW_GENUINE_BETA2_ROLLBACK_PASS'}else{Write-Host 'WEBVIEW_GENUINE_BETA1_ROLLBACK_PASS'}}
         elseif($M9Beta){Write-Host 'M9_GENUINE_34_ROLLBACK_PASS'}
         else{Write-Host 'ALPHA_BRIDGE_GENUINE_33_ROLLBACK_PASS'}
         return

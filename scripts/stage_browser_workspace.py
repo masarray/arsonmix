@@ -15,8 +15,9 @@ def digest(p):
 
 def main():
     p = argparse.ArgumentParser()
-    for name in ("sdk", "build", "dist", "zip"):
+    for name in ("sdk", "build", "dist"):
         p.add_argument("--" + name, type=Path, required=True)
+    p.add_argument("--zip", type=Path) # Official publisher builds only the final core/Browser pair.
     p.add_argument("--source", required=True)
     p.add_argument("--sdk-sha", required=True)
     p.add_argument("--receipt", type=Path, required=True)
@@ -65,6 +66,9 @@ def main():
     manifest["browserRuntimeDelivery"] = "VERIFIED"
     manifest["browserRuntime"] = {"sourceCommit": a.source, "sdkSha256": a.sdk_sha, "manifestSha256": digest(provenance), "physicalFat": "PENDING"}
     (a.dist / "BUILD_PROVENANCE.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    if a.zip is None:
+        print("BROWSER_RUNTIME_STAGED", a.source, len(inventory))
+        return
     files = {f.relative_to(a.dist).as_posix(): f for f in a.dist.rglob("*") if f.is_file()}
     with zipfile.ZipFile(a.zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=3, allowZip64=True) as z:
         for key, path in sorted(files.items()):

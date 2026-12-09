@@ -16,9 +16,12 @@ SHA = re.compile(r"[0-9a-f]{40}")
 TAG = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+-alpha\.[0-9]+")
 M9_BETA = "v0.5.0-beta.1"
 WEBVIEW_BETA = "v0.5.0-beta.2"
-WINDOWS_BETAS = (M9_BETA, WEBVIEW_BETA)
+BROWSER_BETA = "v0.5.0-beta.3"
+WINDOWS_BETAS = (M9_BETA, WEBVIEW_BETA, BROWSER_BETA)
 WEBVIEW_INVENTORY = "webview-full-fx-inventory.json"
 WEBVIEW_PHYSICAL_BASELINE = "30d588fc03f8e4fe86281c7fe5b8b7df8bb3bda6"
+UPDATE_LIMIT = 200 * 1024**2
+BROWSER_SDK = "fe7827c942d14b1871d21b25cc787650bfa8eb4c3f4b4f9e50a5c8b66642936e"
 WEBVIEW_FX = (
     "KeyControl", "Parametric EQ", "Graphic EQ 31", "Compressor", "Limiter",
     "Auto Ducker", "Anti Noiz", "AntiVals", "RappSon Smart", "Harmonice",
@@ -26,6 +29,7 @@ WEBVIEW_FX = (
     "Vocal Delay Return", "Reverb-Sis", "Reverb-Sis Return", "8D-SonKu",
     "ImmerSIB", "Guitar FX Rig", "de-Ezzer", "Enhancer",
 )
+BROWSER_WEBVIEW_FX = tuple("Vocal Throw" if name == "Vocal Delay (legacy recall)" else name for name in WEBVIEW_FX)
 M9_SOURCE = "CORRESPONDING_SOURCE.json"
 M9_EXTERNAL = (
     ("AntiVals", "masarray/antivals", "91fc3db70b5ba1d628a1979965f3864937f241d0"),
@@ -72,7 +76,11 @@ def m9_source_inventory(sha, tag=M9_BETA):
         "licenseNotices": f"https://github.com/masarray/arsonmix/blob/{sha}/LICENSE-NOTICE.txt",
         "measuredSpatialData": f"https://github.com/masarray/arsonmix/blob/{sha}/docs/THIRD_PARTY_8D_SONKU_HRTF.md",
         "factoryLock": f"https://github.com/masarray/arsonmix/blob/{sha}/config/factoryfx-approved-releases.json",
-        "separateDependencies": ["Microsoft.Web.WebView2 SDK 1.0.3485.44", "VB-CABLE standard package (optional driver)"],
+        "separateDependencies": ["Microsoft.Web.WebView2 SDK 1.0.3485.44", "VB-CABLE standard package (optional driver)"]
+        + ([f"CEF 156.0.34+g69a489b / Chromium 156.0.8078.129 SDK SHA-256 {BROWSER_SDK}",
+            "CEF source https://github.com/chromiumembedded/cef/tree/69a489b",
+            "Chromium source https://chromium.googlesource.com/chromium/src/+/refs/tags/156.0.8078.129/"]
+           if tag == BROWSER_BETA else []),
     }
 
 
@@ -80,6 +88,8 @@ def layout(platform, tag):
     prefix = f"ArSonMix-{tag}-"
     if platform == "windows":
         binaries = [prefix + "Windows-x64-" + x for x in ("Setup.exe", "Setup.zip", "Portable.zip")]
+        if tag == BROWSER_BETA:
+            binaries.append(prefix + "Windows-x64-BrowserRuntime.zip")
         metadata = ["BUILD_PROVENANCE.json", "INSTALLER_PROVENANCE.json",
                     "FACTORYFX_STAGE_REPORT.json"]
         if tag in WINDOWS_BETAS:
@@ -148,6 +158,45 @@ def zip_inventory(path):
             raise ValueError("Portable ZIP file/directory collision")
     return sorted(rows, key=lambda row: row["path"])
 
+def browser_assets(root, binary, hashes, build, installer, portable, sha):
+    if any((root / name).stat().st_size > UPDATE_LIMIT for name in binary):
+        raise ValueError("Browser beta asset exceeds the existing updater ceiling")
+    if any(row["path"].casefold().startswith("browserruntime/") for row in portable):
+        raise ValueError("Browser runtime must not be written into managed Portable")
+    with zipfile.ZipFile(root / binary[2]) as core:
+        def read_metadata(name):
+            if core.getinfo(name).file_size > MAX_METADATA:
+                raise ValueError("Oversized Browser descriptor")
+            return json.loads(core.read(name).decode("utf-8-sig"), object_pairs_hook=unique_object)
+        component = read_metadata("BROWSER_COMPONENT.json")
+        portable_build = read_metadata("BUILD_PROVENANCE.json")
+    proof = build.get("browserRuntime", {})
+    if (not isinstance(proof, dict) or not HEX.fullmatch(str(proof.get("manifestSha256", "")))
+            or portable_build != build or build.get("browserRuntimeDelivery") != "EXTERNAL_COMPONENT_REQUIRED"
+            or proof.get("sourceCommit") != sha or proof.get("sdkSha256") != BROWSER_SDK
+            or component != {
+                "schema": "arsonmix.windows-browser-split.v1",
+                "sourceCommit": sha, "name": binary[3],
+                "bytes": (root / binary[3]).stat().st_size, "sha256": hashes[binary[3]],
+                "sdkSha256": BROWSER_SDK, "runtimeManifestSha256": proof.get("manifestSha256"),
+            }
+            or installer.get("browserRuntimeInstall") != "EXTERNAL_COMPONENT_REQUIRED"
+            or installer.get("browserRuntimeManifestSha256") != proof.get("manifestSha256")):
+        raise ValueError("Browser delivery differs between Setup, Portable and runtime")
+    browser_name = "BrowserRuntime/CEF_RUNTIME_PROVENANCE.json"
+    rows = {r["path"]: r["sha256"] for r in zip_inventory(root / binary[3])}
+    if rows.pop(browser_name, None) != proof.get("manifestSha256"):
+        raise ValueError("Detached runtime manifest digest mismatch")
+    with zipfile.ZipFile(root / binary[3]) as z:
+        if z.getinfo(browser_name).file_size > MAX_METADATA:
+            raise ValueError("Oversized Browser runtime manifest")
+        info = json.loads(z.read(browser_name).decode("utf-8-sig"), object_pairs_hook=unique_object)
+    if (info.get("sourceCommit") != sha or info.get("sdkSha256") != BROWSER_SDK
+            or not isinstance(info.get("files"), dict)
+            or rows != {"BrowserRuntime/" + name: digest for name, digest in info["files"].items()}):
+        raise ValueError("Detached Browser payload differs from its qualified inventory")
+
+
 def calculate(root, platform, tag, sha, existing=False):
     if not SHA.fullmatch(sha) or not (TAG.fullmatch(tag) or
                                       (platform == "windows" and tag in WINDOWS_BETAS)):
@@ -200,17 +249,17 @@ def calculate(root, platform, tag, sha, existing=False):
             if not any(r["path"] == M9_SOURCE and r["sha256"] == hashes[M9_SOURCE]
                        for r in portable):
                 raise ValueError("M9 corresponding source is missing or different inside Portable")
-        if tag == WEBVIEW_BETA:
+        if tag in (WEBVIEW_BETA, BROWSER_BETA):
             evidence = build.get("nativeFxInventory")
             if (build.get("mixerPresentation") != "WEBVIEW_DESKTOP_PRIMARY"
                     or build.get("webViewStartupSmoke") != "EXACT_PACKAGED_EXE_GUI_READY_NO_AUDIO"
                     or build.get("fatStatus") != "SOFTWARE_VERIFIED_PREVIEW_CANDIDATE"
-                    or build.get("ownerAcceptedRuntimeBaseline") != WEBVIEW_PHYSICAL_BASELINE
+                    or (tag == WEBVIEW_BETA and build.get("ownerAcceptedRuntimeBaseline") != WEBVIEW_PHYSICAL_BASELINE)
                     or not isinstance(evidence, dict)
                     or evidence.get("mixerPresentation") != "WEBVIEW_DESKTOP_PROFILE"
                     or evidence.get("exeSha256") != build.get("exeSha256")
                     or evidence.get("launchVerified") is not True
-                    or evidence.get("nativeFx") != list(WEBVIEW_FX)):
+                    or evidence.get("nativeFx") != list(BROWSER_WEBVIEW_FX if tag == BROWSER_BETA else WEBVIEW_FX)):
                 raise ValueError("Windows WebView full-FX evidence mismatch")
             with zipfile.ZipFile(root / binary[2]) as z:
                 try:
@@ -220,6 +269,8 @@ def calculate(root, platform, tag, sha, existing=False):
                 if (info.file_size > MAX_METADATA or evidence != json.loads(
                         z.read(info).decode("utf-8-sig"), object_pairs_hook=unique_object)):
                     raise ValueError("WebView inventory differs inside Portable")
+        if tag == BROWSER_BETA:
+            browser_assets(root, binary, hashes, build, installer, portable, sha)
         exe = build.get("executable")
         if not isinstance(exe, str) or not any(
                 r["path"] == exe and r["sha256"] == build.get("exeSha256") for r in portable):

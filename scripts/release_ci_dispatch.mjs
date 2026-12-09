@@ -6,15 +6,17 @@ const REPO='masarray/arsonmix';
 const CONTROL_ISSUE=450;
 const M9_BETA='v0.5.0-beta.1';
 const WEBVIEW_BETA='v0.5.0-beta.2';
+const BROWSER_BETA='v0.5.0-beta.3';
 const M9_RC_SHA='1da5c586e05a8efad5913b85e76fbaecf50b8dba';
 const M9_RC_RUN=47472682079;
 const M9_RC_JOB=145524749521;
 const M9_RC_ARTIFACT=15913824733;
 const M9_RC_ARTIFACT_DIGEST='sha256:ffdcec56f98dde73b6db6dced1c725fb415a42ce659cf5b57b3658e7231b6cc4';
 export function parseReleaseCommand(body) {
-  const m=/^\/arsonmix-release (v\d+\.\d+\.\d+-alpha\.\d+|v0\.5\.0-beta\.[12]) ([0-9a-f]{40})$/.exec(
+  const m=/^\/arsonmix-release (v\d+\.\d+\.\d+-alpha\.\d+|v0\.5\.0-beta\.[123]) ([0-9a-f]{40})(?: ([1-9][0-9]{5,19}))?$/.exec(
     typeof body==='string'?body.trim():'');
-  return m?{tag:m[1],sha:m[2],branch:'releases/alpha/'+m[1]}:null;
+  if (!m || (m[3] && m[1]!==BROWSER_BETA)) return null;
+  return {tag:m[1],sha:m[2],branch:'releases/alpha/'+m[1],...(m[3]?{promoteRun:m[3]}:{})};
 }
 // One OS per explicitly requested milestone; no automatic platform matrix.
 export function parsePortCommand(body) {
@@ -72,13 +74,15 @@ export async function releaseDispatch({event,api}) {
   const ref=await api('/git/ref/heads/'+cmd.branch);
   if (ref?.ref!=='refs/heads/'+cmd.branch || ref?.object?.sha!==cmd.sha)
     throw Error('RELEASE_STALE_SHA_OR_BRANCH');
-  // A correct release-branch SHA can still omit recent merged GUI/audio fixes.
-  // Fail BEFORE allocating Windows runners unless this immutable commit contains
-  // the complete current main history. Never treat an old release branch as RC.
-  const ancestry=await api('/compare/main...'+cmd.sha);
-  if (!ancestry || !['identical','ahead'].includes(ancestry.status) ||
-      ancestry.behind_by!==0 || !Number.isSafeInteger(ancestry.ahead_by))
-    throw Error('RELEASE_CANDIDATE_MISSING_MAIN_PROGRESS');
+  // Freeze the latest integration before allocating the Windows runner.
+  // Promotion instead verifies the exact already-qualified branch/run; do
+  // not require a rebase or that release-only commits have landed in main.
+  if(!cmd.promoteRun){
+    const ancestry=await api('/compare/main...'+cmd.sha);
+    if (!ancestry || !['identical','ahead'].includes(ancestry.status) ||
+        ancestry.behind_by!==0 || !Number.isSafeInteger(ancestry.ahead_by))
+      throw Error('RELEASE_CANDIDATE_MISSING_MAIN_PROGRESS');
+  }
   const older=[];
   for(let page=1;page<=10;page++) {
     const chunk=await api('/issues/'+CONTROL_ISSUE+'/comments?per_page=100&page='+page);
@@ -88,7 +92,9 @@ export async function releaseDispatch({event,api}) {
   }
   if(older.some(c=>c.id<event.comment.id && c.user?.login==='masarray'
       && c.author_association==='OWNER'
-      && parseReleaseCommand(c.body)?.tag===cmd.tag))
+      && parseReleaseCommand(c.body)?.tag===cmd.tag
+      && (cmd.tag!==BROWSER_BETA || (parseReleaseCommand(c.body)?.sha===cmd.sha &&
+          !!parseReleaseCommand(c.body)?.promoteRun===!!cmd.promoteRun))))
     return {kind:'skipped',reason:'earlier owner request for tag',...cmd};
   try {
     await api('/releases/tags/'+cmd.tag);
@@ -98,7 +104,12 @@ export async function releaseDispatch({event,api}) {
   }
   const query='/actions/workflows/alpha-preview-publish.yml/runs?event=workflow_dispatch&branch='+
     encodeURIComponent(cmd.branch)+'&per_page=100';
-  const old=(await api(query)).workflow_runs||[];
+  const runs=(await api(query)).workflow_runs||[];
+  const label='ArSonMix '+cmd.tag+' '+(cmd.promoteRun?'PROMOTE':'QUALIFY')+' '+cmd.sha;
+  const old=cmd.tag===BROWSER_BETA?runs.filter(r=>r.display_title===label):runs;
+  if(cmd.promoteRun && !runs.some(r=>String(r.id)===cmd.promoteRun && r.head_sha===cmd.sha &&
+      r.display_title==='ArSonMix '+cmd.tag+' QUALIFY '+cmd.sha && r.conclusion==='success'))
+    throw Error('BROWSER_PROMOTION_REQUIRES_EXACT_SUCCESSFUL_QUALIFICATION');
   if(old.some(r=>r.head_sha===cmd.sha && r.conclusion==='success'))
     return {kind:'skipped',reason:'previously qualified',...cmd};
   if(old.some(r=>r.head_sha===cmd.sha && r.status!=='completed'))
@@ -135,7 +146,8 @@ export async function releaseDispatch({event,api}) {
       throw Error('WEBVIEW_OWNER_FIELD_EVIDENCE_MISMATCH');
   }
   await api('/actions/workflows/alpha-preview-publish.yml/dispatches','POST',
-    {ref:cmd.branch, inputs:{release_tag:cmd.tag, expected_sha:cmd.sha}});
+    {ref:cmd.branch, inputs:{release_tag:cmd.tag, expected_sha:cmd.sha,
+      ...(cmd.promoteRun?{promote_run:cmd.promoteRun}:{})}});
   return {kind:'dispatched',...cmd};
 }
 
