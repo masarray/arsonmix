@@ -1087,6 +1087,23 @@ int runBankProbe(int argc,char** argv){
         NativeAudioIoPanel panel;panel.setArtwork(&artwork);panel.bindInputs(bank);
         panel.setSize(744,740);panel.setVisible(true);
         const auto inventory=juce::JSON::parse(R"JSON({"driverReadbackStale":false,"active":{"driverReadbackStale":false,"open":true,"deviceGeneration":4,"backend":"ASIO","captureDevice":"A","playbackDevice":"A","rate":48000,"buffer":128,"enabledInputs":[0],"enabledOutputs":[0,1]},"types":[{"name":"ASIO","separate":false,"inputs":["A"],"outputs":["A"]}]})JSON");
+        auto initial=inventory.clone();
+        initial.getDynamicObject()->setProperty("firstSetup",true);
+        initial.getDynamicObject()->setProperty("starterInputsAllowed",true);
+        initial.getProperty("active",{}).getDynamicObject()->setProperty("inputNames",juce::Array<juce::var>{"Mic"});
+        check(firstSetupAsioCandidate(initial)=="A"&&firstSetupAsioCandidate(inventory).isEmpty(),
+            "only first use suggests a uniquely listed duplex ASIO device");
+        const auto config=[&](const juce::var& fixture,bool seed){
+            return nativeDeviceRequest(fixture,"ASIO","A","A",48000,128,"native-io-fixture",seed).getProperty("config",{});
+        };
+        check(config(initial,true).getProperty("seedStarterInputs",{})==juce::var(true)&&
+            config(initial,true).getProperty("enabledInputs",{}).size()==1,
+            "first Setup with one physical input requests only one starter pin");
+        initial.getProperty("active",{}).getDynamicObject()->setProperty("inputNames",juce::Array<juce::var>{"Mic","Line","Loopback"});
+        check(config(initial,true).getProperty("enabledInputs",{}).size()==2&&
+            config(initial,false).getProperty("seedStarterInputs",{}).isVoid()&&
+            config(inventory,true).getProperty("seedStarterInputs",{}).isVoid(),
+            "starter pins cap at two and never reseed an existing mixer or opt-out");
         auto latency=juce::JSON::parse(R"({"driverReadbackStale":false,"open":true,"authorized":true,"rate":48000,"buffer":128,"latencyClockScope":"SINGLE_CLOCK_DRIVER_HINTS","driverInputLatencyFrames":96,"driverOutputLatencyFrames":48,"hostFxLatencyFrames":0,"hostFxLatestLatencyFrames":48})");
         check(nativeDeviceLatencyLabel(latency,true)==juce::String::fromUTF8(
             "MAIN round-trip (estimated) 3.00 ms–4.00 ms · Device 3.00 ms · FX/PDC 0.00 ms–1.00 ms"),

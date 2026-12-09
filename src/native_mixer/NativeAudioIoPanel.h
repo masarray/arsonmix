@@ -10,6 +10,7 @@
 #include "NativeAudioPinDraft.h"
 #include "NativeAudioInputMatrix.h"
 #include "NativeSecondaryOutputPanel.h"
+#include "../../engine/device/RegisteredAsioArtworkWin.h"
 
 namespace armix::native_mixer {
 inline juce::StringArray deviceNames(const juce::var& v){
@@ -35,10 +36,27 @@ struct NativeDeviceEndpoints {
             (separate||capture==playback);
     }
 };
+// Same conservative suggestion as the integrated WebView: only one named,
+// non-generic duplex ASIO candidate on first setup; no device is opened here.
+inline juce::String firstSetupAsioCandidate(const juce::var& inventory){
+    if(inventory.getProperty("firstSetup",{})!=juce::var(true))return {};
+    const auto type=NativeDeviceEndpoints::typeFor(inventory.getProperty("types",{}),"ASIO");
+    const auto outputs=deviceNames(type.getProperty("outputs",{}));
+    juce::String match;
+    for(const auto& name:deviceNames(type.getProperty("inputs",{}))){
+        if(!outputs.contains(name))continue;
+        const auto lower=name.toLowerCase();
+        if(lower.contains("asio4all")||lower.contains("generic")||lower.contains("flexasio")||
+           lower.contains("virtual")||lower.contains("voicemeeter"))continue;
+        if(match.isNotEmpty())return {};
+        match=name;
+    }
+    return match;
+}
 // Presentation only: never a second device manager or output authority.
 inline juce::var nativeDeviceRequest(const juce::var& inventory,const juce::String& backend,
         const juce::String& capture,const juce::String& playback,double rate,int buffer,
-        const juce::String& requestId){
+        const juce::String& requestId,bool seedStarter=false){
     const auto active=inventory.getProperty("active",{}),gen=active.getProperty("deviceGeneration",{});
     if(inventory.getProperty("driverReadbackStale",{})!=juce::var(false)||
        active.getProperty("driverReadbackStale",{})!=juce::var(false)||
@@ -48,13 +66,21 @@ inline juce::var nativeDeviceRequest(const juce::var& inventory,const juce::Stri
     const bool same=active.getProperty("open",{})==juce::var(true)&&
         active.getProperty("backend",{}).toString()==backend&&
         active.getProperty("captureDevice",{}).toString()==capture&&active.getProperty("playbackDevice",{}).toString()==playback;
-    const auto inputs=same?active.getProperty("enabledInputs",{}):juce::var(juce::Array<juce::var>{});
+    auto inputs=same?active.getProperty("enabledInputs",{}):juce::var(juce::Array<juce::var>{});
+    const bool seed=seedStarter&&capture.isNotEmpty()&&inventory.getProperty("starterInputsAllowed",{})==juce::var(true);
+    if(seed&&same){
+        juce::Array<juce::var> pins;
+        const int count=deviceNames(active.getProperty("inputNames",{})).size();
+        for(int pin=0;pin<std::min(2,count);++pin)pins.add(pin);
+        if(!pins.isEmpty())inputs=juce::var(pins);
+    }
     const auto outputs=same?active.getProperty("enabledOutputs",{}):juce::var(juce::Array<juce::var>{});
     if(!inputs.isArray()||!outputs.isArray()||(same&&outputs.getArray()->size()<2))return {};
     auto config=std::make_unique<juce::DynamicObject>();
     config->setProperty("backend",backend);config->setProperty("captureDevice",capture);config->setProperty("playbackDevice",playback);
     config->setProperty("sampleRate",same?rate:0.);config->setProperty("bufferSize",same?buffer:0);
     config->setProperty("enabledInputs",inputs);config->setProperty("enabledOutputs",outputs);
+    if(seed)config->setProperty("seedStarterInputs",true);
     auto request=std::make_unique<juce::DynamicObject>();
     request->setProperty("action","audioDeviceApply");request->setProperty("requestId",requestId);
     request->setProperty("expectedDeviceGeneration",gen);request->setProperty("config",juce::var(config.release()));
@@ -170,6 +196,9 @@ public:
         }
         deviceTab.selected=true;openPerformance.setVisible(false);panelPrimary(apply);
         addAndMakeVisible(close);
+        body.addChildComponent(starterInputs);starterInputs.setToggleState(true,juce::dontSendNotification);
+        starterInputs.setComponentID("audio.io.starter");
+        starterInputs.setTooltip("Only on a new mixer: the first two available mono device inputs are assigned to channels 1 and 2.");
         report.onClick=[this]{if(onReport)onReport();};
         openPerformance.onClick=[this]{if(onPerformance)onPerformance();};
         backend.setComponentID("audio.io.backend");
@@ -191,7 +220,8 @@ public:
             const bool applyingPins=page==Page::pins;
             const auto request=applyingPins?(pinDraft&&inventory.isObject()?pinDraft->request(id):juce::var{}):
                 nativeDeviceRequest(inventory,backend.getText(),captureName(),playback.getText(),
-                                    selectedFormat(rate,rateChoices),static_cast<int>(selectedFormat(buffer,bufferChoices)),id);
+                                    selectedFormat(rate,rateChoices),static_cast<int>(selectedFormat(buffer,bufferChoices)),id,
+                                    starterInputs.isVisible()&&starterInputs.getToggleState());
             if(!request.isObject()){message="Refresh inventory and review the current device settings.";body.repaint();return;}
             if(applyingPins){requestedPins=pinDraft;pinAckGeneration.reset();}
             pending=id;
@@ -225,6 +255,11 @@ public:
     }
     bool namedReceipt(const char* event,const juce::var& v){return named.receive(event,v);}
     void open(){setVisible(true);toFront(false);if(onPresented)onPresented();refreshMatrices();if(page==Page::outputs)secondary.read();if(!busy()){if(page==Page::presets)named.read();else if(hasApplyFooter()||page==Page::diagnostics)requestInventory();}}
+    void openForSetup(bool first){
+        setPage(Page::device,false);
+        open();
+        showAttention(first?backend:playback);
+    }
     void openOutputs(){setPage(Page::outputs,false);open();}
     void secondaryInventory(const juce::var& v){secondary.inventory(v);}
     void secondaryAck(const juce::var& v){secondary.ack(v);}
@@ -269,8 +304,12 @@ public:
         juce::StringArray names;
         if(auto* rows=types.getArray())for(const auto& row:*rows)names.addIfNotAlreadyThere(row.getProperty("name",{}).toString());
         if(!sameCatalog){
-            fill(backend,names,active.getProperty("backend",{}).toString());
-            endpoints(true);
+            const auto suggestion=firstSetupAsioCandidate(value);
+            fill(backend,names,suggestion.isNotEmpty()?juce::String("ASIO"):active.getProperty("backend",{}).toString());
+            if(suggestion.isNotEmpty()){
+                const NativeDeviceEndpoints recommended{"ASIO",suggestion,suggestion};
+                endpoints(false,&recommended);
+            }else endpoints(true);
             endpointBaseline=selectedEndpoints();
             if(preserveEndpoint&&draft!=endpointBaseline){
                 select(backend,draft.backend);
@@ -278,7 +317,9 @@ public:
             }
         }
         else formats(false);
-        if(!keepApplyError)message="Apply device to discover its hardware pins.";
+        if(!keepApplyError)message=value.getProperty("firstSetup",{})==juce::var(true)?
+            "Review your device, then click Apply. Change inputs anytime in the mixer.":
+            "Apply device to discover its hardware pins.";
         sync();body.repaint();repaint();
     }
     bool acceptAck(const juce::var& ack){
@@ -310,6 +351,7 @@ public:
         latencyLine=nativeDeviceLatencyLabel(active,ack.getProperty("ok",{})==juce::var(true));
         rejected=ack.getProperty("ok",{})!=juce::var(true);
         if(!rejected)endpointBaseline=selectedEndpoints();
+        else if(state=="NEEDS_REMAP")showAttention(playback);
         inventoryFresh=false;sync();repaint();
         // An FX restore rejection is not a request to retry the driver.
         // When native readback is safe, refresh the capability list once
@@ -410,6 +452,28 @@ public:
         return juce::Component::keyPressed(key);
     }
 private:
+    void showAttention(juce::ComboBox& field){
+        for(auto* c:{&backend,&capture,&playback}){c->getProperties().remove("armixSetupAttention");c->repaint();}
+        field.getProperties().set("armixSetupAttention",true);field.repaint();
+        const auto safe=juce::Component::SafePointer<NativeAudioIoPanel>(this);
+        const auto target=juce::Component::SafePointer<juce::ComboBox>(&field);
+        juce::Timer::callAfterDelay(4000,[safe,target,token=++attentionSerial]{
+            if(!safe||!target||safe->attentionSerial!=token)return;
+            target->getProperties().remove("armixSetupAttention");target->repaint();
+        });
+    }
+    void refreshDeviceArtwork(){
+        const auto choice=selectedEndpoints();
+        const auto name=choice.backend=="ASIO"&&choice.offeredBy(inventory.getProperty("types",{}))?
+            choice.playback:juce::String{};
+        if(name==artworkDeviceName)return;
+        artworkDeviceName=name;deviceIcon={};
+#if defined(_WIN32)
+        if(name.isNotEmpty()&&name.length()<=256){
+            try{deviceIcon=armix::device::RegisteredAsioArtworkWin::image(name);}catch(...){}
+        }
+#endif
+    }
     static juce::FontOptions labelFont(float em){
         return juce::FontOptions("Inter","Regular",em).withPointHeight(em);
     }
@@ -440,7 +504,8 @@ private:
     public:
         void drawComboBox(juce::Graphics& g,int w,int h,bool,int,int,int,int,juce::ComboBox& b)override{
             const auto a=juce::Rectangle<float>(0.f,0.f,float(w),float(h)).reduced(.5f);
-            g.setColour(juce::Colour(b.isEnabled()?0xff09202c:0xff1a282e));g.fillRoundedRectangle(a,4.f);
+            const bool attention=bool(b.getProperties().getWithDefault("armixSetupAttention",false));
+            g.setColour(juce::Colour(attention?0xff474135:b.isEnabled()?0xff09202c:0xff1a282e));g.fillRoundedRectangle(a,4.f);
             g.setColour(juce::Colour(b.hasKeyboardFocus(true)?0xff9de4fa:0xff476778));g.drawRoundedRectangle(a,4.f,1.f);
             chevron(g,{float(w)-9,float(h)/2.f},juce::Colour(b.isEnabled()?0xffedf9ff:0xff78919a));
         }
@@ -595,6 +660,7 @@ private:
         const int x=w<485?140:187;int i=0;
         for(auto* c:{&backend,&capture,&playback,&rate,&buffer})
             c->setBounds(x,rows[i++],std::max(0,w-x-29),33);
+        starterInputs.setBounds(20,403,std::max(0,w-40),28);
         report.setBounds(w-187,226,138,30);
         openPerformance.setBounds(w-216,42,176,30);
         refreshHealth.setBounds(20,62,148,30);
@@ -660,7 +726,15 @@ private:
             g.drawText(label,20,rows[i++],120,33,juce::Justification::centredLeft);
         g.setColour(juce::Colour(0xffa4c4d0));
         g.drawFittedText(acceptedDeviceSummary,20,147,w-40,23,juce::Justification::centredLeft,1);
-        g.drawFittedText("Device readback only; actual audio is not certified.",20,180,w-40,23,juce::Justification::centredLeft,1);
+        if(artworkDeviceName.isNotEmpty()){
+            if(deviceIcon.isValid())g.drawImageWithin(deviceIcon,20,177,25,25,juce::RectanglePlacement::centred);
+            else{
+                g.setColour(juce::Colour(0xff7ba2b6));g.drawRoundedRectangle(21.f,182.f,22.f,15.f,3.f,1.f);
+                g.fillEllipse(25.f,187.f,4.f,4.f);g.fillEllipse(34.f,187.f,4.f,4.f);
+            }
+            g.setColour(juce::Colour(0xffa4c4d0));
+            g.drawFittedText("Selected ASIO: "+artworkDeviceName,53,177,w-74,25,juce::Justification::centredLeft,1);
+        }else g.drawFittedText("Device readback only; actual audio is not certified.",20,180,w-40,23,juce::Justification::centredLeft,1);
         g.setColour(juce::Colour(0xff344a52));g.drawRoundedRectangle(20.5f,278.5f,float(w-50),35.f,4.f,1.f);
         g.setColour(juce::Colour(0xffa4c4d0));
         g.drawFittedText(latencyLine,20,279,w-40,34,juce::Justification::centredLeft,2);
@@ -668,6 +742,10 @@ private:
         g.drawFittedText(message,20,437,w-40,38,juce::Justification::centredLeft,2);
     }
     juce::ComboBox backend,capture,playback,rate,buffer;
+    juce::ToggleButton starterInputs{"Assign first device inputs to CH 1 / CH 2"};
+    juce::String artworkDeviceName;
+    juce::Image deviceIcon;
+    unsigned attentionSerial=0;
     std::vector<double> rateChoices,bufferChoices;
     juce::TextButton refresh{"Refresh"},apply{"Apply device"},report{"Copy Audio Report"},openPerformance{"Open Performance Monitor"};
     armix::ui::FloatingCloseButton close{"Close Audio I/O"};
@@ -762,9 +840,12 @@ private:
             fillFormats(buffer,bufferChoices,same?active.getProperty("buffers",{}):juce::var{},frames,true,hz);
         }
         latencyLine=nativeDeviceLatencyLabel(active,same&&inventoryFresh);
+        refreshDeviceArtwork();
         sync();body.repaint();
     }
     void sync(){
+        starterInputs.setVisible(page==Page::device&&inventory.getProperty("starterInputsAllowed",{})==juce::var(true)&&captureName().isNotEmpty());
+        starterInputs.setEnabled(!busy());
         // Editable choices and authority to commit are separate.
         for(auto* c:{&backend,&capture,&playback,&rate,&buffer})c->setEnabled(!busy()&&c->getNumItems()>0);
         apply.setEnabled(!busy()&&inventoryFresh&&page==Page::device&&playback.getText().isNotEmpty());refresh.setEnabled(!busy());presetTab.setEnabled(!busy());syncPinControls();

@@ -414,9 +414,9 @@ public:
     }
     NativeSoundPadStrip* soundPadStrip()const noexcept{return soundPad.get();}
     void openAudioIo(){if(nativeActive()){selectWorkflow(5);native.closeRouting();audioPanel.open();}}
-    void presentAudioIoRecovery(){
+    void presentAudioIoRecovery(bool firstSetup=false){
         if(!nativeActive()||audioPanel.isVisible())return;
-        audioPanel.open();
+        audioPanel.openForSetup(firstSetup);
     }
     std::function<void()> onAudioIoPresented;
     void deviceInventory(const juce::var& v){audioPanel.acceptInventory(v);}
