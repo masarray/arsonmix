@@ -3,6 +3,22 @@
 #include <cassert>
 using namespace armix::browser;
 int main(){
+    static_assert(browserToolbarHeight==44&&browserToolbarControlHeight==36);
+    for(int w=480;w<=3840;++w){
+        const auto bar=browserToolbarGeometry(w);
+        assert(bar.expanded==(w>=620));
+        int right=0;
+        const auto fit=[&](Bounds b){
+            assert(b.x>=right&&b.y==4&&b.h==browserToolbarControlHeight&&b.w>0);
+            assert(b.x+b.w<=w-6);right=b.x+b.w;
+        };
+        for(auto b:bar.navigation)fit(b);
+        fit(bar.address);assert(bar.address.w>=100);
+        fit(bar.more);
+        if(bar.expanded){fit(bar.dockLeft);fit(bar.dockRight);fit(bar.floating);}
+        else assert(bar.dockLeft.w==0&&bar.dockRight.w==0&&bar.floating.w==0);
+        assert(right==w-6);
+    }
     BrowserWorkspaceLayout s;
     assert((s.geometry(1920,936).mixer==Bounds{0,0,1920,936}));
     s.toggle();

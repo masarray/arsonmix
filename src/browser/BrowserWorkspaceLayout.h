@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include <algorithm>
+#include <array>
 #include <cstdint>
 
 namespace armix::browser {
@@ -15,6 +16,31 @@ struct WorkspaceGeometry {
     bool floating=false;
     constexpr bool operator==(const WorkspaceGeometry&) const = default;
 };
+// Single geometry authority for Browser navigation and input hit targets.
+inline constexpr int browserToolbarHeight=44,browserToolbarControlHeight=36;
+struct BrowserToolbarGeometry {
+    std::array<Bounds,4> navigation{};
+    Bounds address{},more{},dockLeft{},dockRight{},floating{};
+    bool expanded=false;
+};
+constexpr BrowserToolbarGeometry browserToolbarGeometry(int width) noexcept {
+    BrowserToolbarGeometry g{};
+    g.expanded=width>=620;
+    constexpr int y=4,h=browserToolbarControlHeight;
+    int x=6;
+    for(auto& b:g.navigation){b={x,y,39,h};x+=43;}
+    x+=2;
+    int right=std::max(0,width-6);
+    const auto take=[&right](int w,int gap)constexpr{
+        const Bounds b{right-w,y,w,h};right-=w+gap;return b;
+    };
+    if(g.expanded){
+        g.floating=take(99,4);g.dockRight=take(81,4);g.dockLeft=take(81,6);
+    }
+    g.more=take(42,6);
+    g.address={x,y,std::max(0,right-x),h};
+    return g;
+}
 // Message-thread state only. Neither a browser session nor an audio route
 // belongs to this model. Store the ratio of BROWSER width, not divider x.
 struct BrowserWorkspaceLayout {

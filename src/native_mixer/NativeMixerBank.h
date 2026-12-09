@@ -1028,6 +1028,8 @@ public:
         pluginRibbon.onClick=[this]{toggleFxManager();};
         midiRibbon.setTitle("Open MIDI Manager");
         midiRibbon.onClick=[this]{if(onMidiTool)onMidiTool();};
+        padRibbon.setTitle("Open SoundPad");browserRibbon.setTitle("Open Browser");
+        padRibbon.setComponentID("mixer.ribbon.soundpad");browserRibbon.setComponentID("mixer.ribbon.browser");
         padRibbon.onClick=[this]{if(onSoundPadTool)onSoundPadTool();};
         browserRibbon.onClick=[this]{if(onBrowserTool)onBrowserTool();};
         layer.reservesControl=[this](juce::Point<int> point){
@@ -1408,7 +1410,7 @@ public:
     std::function<void()> onStatusChanged,onOpenAudioIo,onOpenSecondaryOutputs;
     void useExternalFooter(){externalFooter=true;}
     std::function<void()> onMidiTool,onSoundPadTool,onBrowserTool;
-    void setBrowserRibbonActive(bool visible){browserRibbon.setToggleState(visible,juce::dontSendNotification);}
+    // Both tool launchers use the identical momentary SoundPad command face.
     void setExternalMixerRibbon(juce::Component* host,int width){
         width=host?std::max(0,width):0;
         if(externalRibbon==host&&externalRibbonWidth==width)return;

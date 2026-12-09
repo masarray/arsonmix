@@ -275,6 +275,13 @@ static void probeFullMixerVisual(const juce::var& full,const char* outputDir){
                           "actual ribbon dropdown follows Figma desktop or approved WebView compact");
                 }
             check(disclosures==2,"bank and filter retain one shared disclosure each");
+            auto* pad=dynamic_cast<juce::TextButton*>(ribbon->getViewedComponent()->findChildWithID("mixer.ribbon.soundpad"));
+            auto* browser=dynamic_cast<juce::TextButton*>(ribbon->getViewedComponent()->findChildWithID("mixer.ribbon.browser"));
+            check(pad&&browser&&pad->getWidth()==browser->getWidth()&&pad->getHeight()==browser->getHeight()&&
+                  &pad->getLookAndFeel()==&browser->getLookAndFeel()&&
+                  NativePanelLook::desktopKind(*pad)==NativePanelLook::desktopKind(*browser)&&
+                  pad->getToggleState()==browser->getToggleState(),
+                  "Browser and SoundPad use one launcher face and geometry");
         }else check(false,"production mixer ribbon available");
         int racks=0;
         for(auto* child:surfaceBank->getChildren())

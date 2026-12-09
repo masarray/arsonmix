@@ -353,9 +353,10 @@ class BrowserChromeLook final:public NativePanelLook{
     }
     static int iconRole(const juce::Button& b){return int(b.getProperties().getWithDefault("armixBrowserIcon",0));}
     static juce::Rectangle<float> face(const juce::Button& b)noexcept{
-        const auto h=float(b.getHeight())-3.f;
-        const auto w=iconRole(b)?h:float(b.getWidth())-4.f;
-        return {(float(b.getWidth())-w)*.5f,1.f,w,h};
+        const float scale=b.getHeight()>=armix::browser::browserToolbarControlHeight?1.5f:1.f;
+        const auto h=float(b.getHeight())-3.f*scale;
+        const auto w=iconRole(b)?h:float(b.getWidth())-4.f*scale;
+        return {(float(b.getWidth())-w)*.5f,scale,w,h};
     }
     // Exact original Lucide SVG geometry, cached once per LookAndFeel on the UI thread.
     // ISC License
@@ -426,12 +427,14 @@ public:
             const auto& icons=focus?focusedArtwork_:artwork_;
             if(auto* icon=icons[std::size_t(role-1)].get()){
                 const auto c=b.getLocalBounds().toFloat().getCentre();
+                const float size=b.getHeight()>=armix::browser::browserToolbarControlHeight?24.f:16.f;
                 icon->draw(g,b.isEnabled()?1.f:.57f,
-                    juce::AffineTransform::scale(16.f/24.f).translated(c.x-8.f,c.y-8.25f+(down?.8f:0.f)));
+                    juce::AffineTransform::scale(size/24.f).translated(c.x-size*.5f,c.y-size*.5f-.25f+(down?.8f:0.f)));
             }
             return;
         }
-        g.setColour(juce::Colour(p.ink));g.setFont(juce::FontOptions(10.5f));
+        g.setColour(juce::Colour(p.ink));g.setFont(juce::FontOptions(
+            b.getHeight()>=armix::browser::browserToolbarControlHeight?13.f:10.5f));
         g.drawFittedText(b.getButtonText(),b.getLocalBounds().reduced(3,0).translated(0,down?1:0),
             juce::Justification::centred,1,.85f);
     }
@@ -473,12 +476,18 @@ public:
         zoomReset.onClick=[this]{session.send(Action::zoom,0);};
         zoomPlus.onClick=[this]{session.send(Action::zoom,1);};
         more.onClick=[this]{
-            juce::PopupMenu m;m.setLookAndFeel(&look);
+            auto m=makeMixerSvgMenu();
             const auto saved=bookmarks;
             const auto url=currentUrl.isNotEmpty()?currentUrl:address.getText();
             m.addItem(1,"Copy current address",url.isNotEmpty());
             m.addItem(2,"Reload");m.addItem(3,"Stop Browser (including audio)");
             m.addSeparator();m.addItem(4,saved.contains(url)?"Remove bookmark":"Save bookmark",url.isNotEmpty());
+            if(!armix::browser::browserToolbarGeometry(getWidth()).expanded){
+                m.addSeparator();m.addSectionHeader("Browser placement");
+                m.addItem(5,"Dock left",true,dockL.getToggleState());
+                m.addItem(6,"Dock right",true,dockR.getToggleState());
+                m.addItem(7,floatButton.getButtonText());
+            }
             if(!saved.isEmpty()){m.addSeparator();for(int i=0;i<saved.size();++i)m.addItem(100+i,saved[i]);}
             m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&more),
                 [safe=juce::Component::SafePointer<BrowserPanel>(this),saved,url](int i){
@@ -489,6 +498,9 @@ public:
                     else if(i==4){if(safe->bookmarks.contains(url))safe->bookmarks.removeString(url);
                         else if(safe->bookmarks.size()<64)safe->bookmarks.add(url);
                         if(safe->onPreferences)safe->onPreferences();}
+                    else if(i==5&&safe->onDock)safe->onDock(BrowserDock::left);
+                    else if(i==6&&safe->onDock)safe->onDock(BrowserDock::right);
+                    else if(i==7&&safe->onFloat)safe->onFloat();
                     else if(i>=100&&i-100<saved.size())safe->navigate(saved[i-100]);
                 });
         };
@@ -510,18 +522,21 @@ public:
         // One continuous body under toolbar, viewport edge and footer.
         HardwareArtwork::drawPopupChassis(g,getLocalBounds());
         g.setColour(juce::Colour(0xff151719));
-        g.drawHorizontalLine(31,0.f,float(getWidth()));
+        g.drawHorizontalLine(armix::browser::browserToolbarHeight-1,0.f,float(getWidth()));
         g.drawHorizontalLine(getHeight()-24,0.f,float(getWidth()));
     }
     void resized()override{
-        auto r=getLocalBounds();auto nav=r.removeFromTop(32).reduced(6,4);
-        for(auto* b:{&back,&forward,&reload,&home}){b->setBounds(nav.removeFromLeft(26));nav.removeFromLeft(4);}
-        nav.removeFromLeft(2);
-        floatButton.setBounds(nav.removeFromRight(66));nav.removeFromRight(4);
-        dockR.setBounds(nav.removeFromRight(54));nav.removeFromRight(4);
-        dockL.setBounds(nav.removeFromRight(54));nav.removeFromRight(6);
-        more.setBounds(nav.removeFromRight(28));nav.removeFromRight(6);
-        address.setBounds(nav);
+        auto r=getLocalBounds();
+        r.removeFromTop(armix::browser::browserToolbarHeight);
+        const auto nav=armix::browser::browserToolbarGeometry(getWidth());
+        const auto rect=[](armix::browser::Bounds b){return juce::Rectangle<int>{b.x,b.y,b.w,b.h};};
+        const std::array<juce::TextButton*,4> navigation{&back,&forward,&reload,&home};
+        for(std::size_t i=0;i<navigation.size();++i)navigation[i]->setBounds(rect(nav.navigation[i]));
+        const auto placement=[&](juce::TextButton& b,armix::browser::Bounds bounds){
+            b.setVisible(nav.expanded);b.setBounds(rect(bounds));
+        };
+        placement(floatButton,nav.floating);placement(dockR,nav.dockRight);placement(dockL,nav.dockLeft);
+        more.setBounds(rect(nav.more));address.setBounds(rect(nav.address));
         auto foot=r.removeFromBottom(24).reduced(2,1);
         zoomPlus.setBounds(foot.removeFromRight(26));foot.removeFromRight(4);
         zoomReset.setBounds(foot.removeFromRight(46));foot.removeFromRight(4);
