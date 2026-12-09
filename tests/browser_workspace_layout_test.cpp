@@ -12,6 +12,9 @@ int main(){
     assert(resolveAddress("soundcloud")=="https://soundcloud.com/");
     assert(resolveAddress("google")=="https://www.google.com/");
     assert(resolveAddress("https://www.youtube.com/watch?v=abc")=="https://www.youtube.com/watch?v=abc");
+    assert(resolveAddress("HTTPS://example.com/Case?Q=ABC")=="https://example.com/Case?Q=ABC");
+    assert(resolveAddress("HTTP://localhost:8080/")=="http://localhost:8080/");
+    assert(resolveAddress("lagu cafés")=="https://www.google.com/search?q=lagu%20caf%C3%A9s");
     assert(resolveAddress("example.org:8080/path")=="https://example.org:8080/path");
     assert(resolveAddress("192.168.1.1")=="https://192.168.1.1");
     assert(resolveAddress("jazz live & bass")=="https://www.google.com/search?q=jazz%20live%20%26%20bass");

@@ -85,7 +85,12 @@ inline std::string escapeSearch(std::string_view s){
 }
 inline std::string resolveAddress(std::string_view raw){
     raw=trimAddress(raw);if(raw.empty())return {};
-    if(isHttpAddress(raw))return std::string(raw);
+    // The broker accepts the literal lower-case HTTP(S) protocol; retain
+    // path/query case and normalize only the scheme.
+    if(isHttpAddress(raw)){
+        const auto end=raw.find(':');
+        return lowerAscii(raw.substr(0,end))+std::string(raw.substr(end));
+    }
     const auto key=lowerAscii(raw);
     if(key=="yt")return std::string(youtubeHome);
     if(key=="applemusic"||key=="music.apple.com")return "https://music.apple.com/";

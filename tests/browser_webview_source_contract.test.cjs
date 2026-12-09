@@ -50,6 +50,7 @@ test("Browser V8.1 restores visible state once, passive startup never requests a
  assert.match(panel,/if\(startupApplied_\)save\(\);panel_\.session\.stop\(\)/);
  assert.match(panel,/FontOptions\(14\.f\)/);
  assert.match(panel,/completeAddress\(raw\.toStdString\(\)\)/);
+ assert.match(panel,/address\.onFocusLost=\[this\]\{if\(!address\.hasKeyboardFocus\(false\)\)setAddress\(savedAddress\(\)\);\}/);
  assert.match(panel,/setHighlightedRegion\(\{raw\.length\(\),suggestion\.length\(\)\}\)/);
  assert.match(panel,/constexpr float radius=5\.f/);
  assert.match(app,/!updaterProbeMode_&&!sessionLifecycleShuttingDown_\)\s*browserHost_->restoreStartup\(\)/);

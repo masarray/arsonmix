@@ -474,6 +474,8 @@ public:
         address.setTitle("Browser address or search");setAddress("https://www.youtube.com/");
         address.onReturnKey=[this]{navigate(address.getText());};
         address.onTextChange=[this]{completeDraft();};
+        // Uncommitted inline completions must not masquerade as the loaded page.
+        address.onFocusLost=[this]{if(!address.hasKeyboardFocus(false))setAddress(savedAddress());};
         address.onEscapeKey=[this]{
             if(address.getHighlightedRegion().getStart()==lastDraft_.length()&&
                !address.getHighlightedRegion().isEmpty()){
@@ -500,7 +502,7 @@ public:
         more.onClick=[this]{
             juce::PopupMenu m;m.setLookAndFeel(&look);
             const auto saved=bookmarks;
-            const auto url=currentUrl.isNotEmpty()?currentUrl:address.getText();
+            const auto url=savedAddress();
             m.addItem(1,"Copy current address",url.isNotEmpty());
             m.addItem(2,"Reload");
             m.addSeparator();m.addItem(8,"Hide Browser (keep audio)");m.addItem(3,"Close Browser (stop audio)");
@@ -561,7 +563,8 @@ public:
     }
     void restoreAddress(const juce::String& value){
         currentUrl=armix::browser::isHttpAddress(value.toStdString())&&value.getNumBytesAsUTF8()<2048
-            ?value:juce::String("https://www.youtube.com/");
+            ?juce::String::fromUTF8(armix::browser::resolveAddress(value.toStdString()).c_str())
+            :juce::String("https://www.youtube.com/");
         setAddress(currentUrl);
     }
     juce::String savedAddress()const{return currentUrl.isNotEmpty()?currentUrl:juce::String("https://www.youtube.com/");}
