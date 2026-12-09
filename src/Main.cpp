@@ -5918,6 +5918,13 @@ private:
     // enumerated device types during normal startup. An explicit REFRESH is the
     // only additional scan, and is refused while any output is armed.
     juce::var lastDeviceInventoryTypes_; // presentation only, not an Apply lease
+    bool smartStarterInputsAllowed() const {
+        // Absence of a saved profile is not permission to rewrite a Show.
+        // Recheck at Apply and publication; no source-name heuristics.
+        return startupAudioSetupMissingProfile_&&!mixerSessionRecoveryPending_&&
+            !armix::session::NativeMixerSessionStore(settingsDirectory()).exists()&&
+            engine_.hasPristineStartupMixer();
+    }
     void emitDeviceInventory(bool explicitRescan)
     {
         const bool readbackBlocked=automaticDriverLifecycleBlocked();
@@ -5968,6 +5975,8 @@ private:
         inventory->setProperty("types",juce::var(types));
         inventory->setProperty("currentType",currentType);
         inventory->setProperty("driverReadbackStale",readbackBlocked);
+        inventory->setProperty("firstSetup",startupAudioSetupMissingProfile_);
+        inventory->setProperty("starterInputsAllowed",!readbackBlocked&&smartStarterInputsAllowed());
         inventory->setProperty("active",active);
         inventory->setProperty("namedPatches",namedPatches_.snapshot(active));
         inventory->setProperty("scanState",scanState);
@@ -6021,100 +6030,10 @@ private:
             browser_.emitEventIfBrowserIsVisible(
                 "arMixFirstRunAudioProposal", juce::var(proposal.release()));
 
-        // Auto-select only for an untouched, no-profile, SOURCE NONE startup.
-        // Hardware must have a provably unique MMDevice identity AND an exact
-        // selectable JUCE label; the existing native device coordinator is
-        // the sole backend-switch owner. No OS default changes or WebAudio.
-        if (!result.inspected || !d.mayAttemptApply() ||
-            !engine_.allOutputsDisarmed() || !engine_.hasPristineStartupMixer() ||
-            operatorOutputMuted_ || deviceApply_.busy() ||
-            nativeShowBusy_ || mixerSessionWorker_.busy()) return;
-        const juce::String input (d.captureName.c_str());
-        const juce::String output (d.renderName.c_str());
-        auto binding = armix::device::WasapiEndpointIdentityGuard::Selection {
-            d.captureName, d.renderName, d.captureId, d.renderId
-        };
-        auto renderBinding = armix::device::WasapiEndpointIdentityGuard::RenderSelection {
-            d.renderName, d.renderId
-        };
-        juce::AudioDeviceManager::AudioDeviceSetup before;
-        manager.getAudioDeviceSetup (before);
-        auto* current = manager.getCurrentAudioDevice();
-        const bool existing = manager.getCurrentAudioDeviceType() == "Windows Audio"
-            && before.inputDeviceName == input && before.outputDeviceName == output
-            && current != nullptr && current->isOpen();
-        if (!existing)
-        {
-            auto cfg = std::make_unique<juce::DynamicObject>();
-            cfg->setProperty ("backend", "Windows Audio");
-            cfg->setProperty ("captureDevice", input);
-            cfg->setProperty ("playbackDevice", output);
-            cfg->setProperty ("sampleRate", 0.0);
-            cfg->setProperty ("bufferSize", 0.0);
-            cfg->setProperty ("assignSelectedPlaybackPinsToMain", false);
-            cfg->setProperty ("confirmRetainedPinMapping", false);
-            auto args = std::make_unique<juce::DynamicObject>();
-            args->setProperty ("requestId", "AUTO_FIRST_RUN_MMDEVICE");
-            args->setProperty ("expectedDeviceGeneration",
-                engine_.status().getProperty ("deviceGeneration", 0));
-            args->setProperty ("config", juce::var (cfg.release()));
-            applyCustomAudioDevice (juce::var (args.release()));
-        }
-        juce::AudioDeviceManager::AudioDeviceSetup actual;
-        manager.getAudioDeviceSetup (actual);
-        auto* opened = manager.getCurrentAudioDevice();
-        const bool active = manager.getCurrentAudioDeviceType() == "Windows Audio"
-            && opened != nullptr && opened->isOpen()
-            && actual.inputDeviceName == input && actual.outputDeviceName == output
-            && opened->getActiveOutputChannels().countNumberOfSetBits() >= 2
-            && engine_.directRouteAuthorized();
-        if (!active)
-        {
-            diagnostics_.record ("FIRST_RUN_AUTO_DEVICE_REJECTED",
-                "Native device transaction or full-duplex readback did not accept the proposed endpoint");
-            return;
-        }
-        const auto idFault = d.hasCapture()
-            ? armix::device::WasapiEndpointIdentityGuard::verify (
-                binding, actual.inputDeviceName, actual.outputDeviceName)
-            : armix::device::WasapiEndpointIdentityGuard::verifyRender (
-                renderBinding, actual.outputDeviceName);
-        if (idFault.isNotEmpty())
-        {
-            engine_.setOutputMuted (true);
-            diagnostics_.record ("FIRST_RUN_ENDPOINT_ID_CHANGED", idFault);
-            emitNotice ("Audio endpoint changed during setup; please choose speakers in AUDIO I/O.", true);
-            return;
-        }
-        diagnostics_.record ("FIRST_RUN_AUDIO_DEVICE_ACCEPTED",
-            input + " -> " + output + " | readback=VERIFIED");
-        if (d.hasCapture() && engine_.hasPristineStartupMixer())
-        {
-            // One unedited CH01 can receive the actual two reported VB-CABLE
-            // input pins. All other channels remain SOURCE NONE, and any
-            // existing user-authored SOURCE ONLY/MAIN WIRE is untouched.
-            const auto pins = opened->getActiveInputChannels();
-            const int left = pins.findNextSetBit (0);
-            const int right = left < 0 ? -1 : pins.findNextSetBit (left + 1);
-            if (right < 0)
-            {
-                diagnostics_.record ("FIRST_RUN_SOURCE_DEFERRED",
-                    "Expected 2 verified CABLE capture pins; existing graph retained silent");
-                return;
-            }
-            const auto sourceError = engine_.switchDryRoutingLabSource (
-                0, engine_.dryRoutingLabEpoch(), engine_.dryRoutingLabRevision(),
-                "STEREO", left, right);
-            if (sourceError.isNotEmpty())
-            {
-                diagnostics_.record ("FIRST_RUN_SOURCE_DEFERRED", sourceError);
-                return;
-            }
-            requestAutomaticMain (true); // native real graph, output gate checks
-            diagnostics_.record ("FIRST_RUN_SOURCE_CONNECTED",
-                "Verified CABLE Output capture -> CH01 -> original MAIN, no test tone");
-            emitApprovedNativeSnapshot();
-        }
+        // Observation only. The user now confirms the selected interface
+        // in Audio Setup; do not open a different endpoint or patch/arm
+        // capture merely because the OS inventory has a candidate.
+
 #endif
     }
 
@@ -7338,6 +7257,9 @@ private:
         if(prepared.error.isNotEmpty())return send(false,"REJECTED",prepared.error);
 
         const auto& typeName=prepared.requested.backend;
+        const bool starterRequested=args.getProperty("config",{}).getProperty("seedStarterInputs",false)==juce::var(true)&&
+            !prepared.requested.capture.isEmpty()&&smartStarterInputsAllowed()&&
+            !prepared.requested.confirmRetainedPinMapping&&id.startsWith("approved-io-");
         if(prepared.requested.confirmRetainedPinMapping) {
             if(engine_.secondaryArmed())return send(false,"NEEDS_REMAP",
                 "Disconnect additional output before confirming a changed physical pin mapping.");
@@ -7400,7 +7322,7 @@ private:
         const bool journaled=!Apply::isMappingOnly(prepared);
         const bool priorDeviceQuarantine=startupDeviceQuarantined_;
         const auto finishApply=[this,send,typeName,start,previousMonitor,resumeStream,
-                                journaled,priorDeviceQuarantine]
+                                journaled,priorDeviceQuarantine,starterRequested]
                 (const Apply::ApplyResult& result,bool readDevice=true) {
             if(journaled&&result.state!=Apply::Outcome::deferred)
                 finishExplicitDeviceTransaction(result.state==Apply::Outcome::accepted||
@@ -7438,9 +7360,14 @@ private:
                 wasapiRecovery_.cancel();
                 diagnostics_.record("CUSTOM_AUDIO_APPLY_OK",
                     typeName+" | "+juce::String(static_cast<int>(monotonicMilliseconds()-start))+" ms");
-                // Apply is explicit selection of this verified output, not
-                // a request for a microphone. PLAYER/SoundPad/internal sources
-                // must work even without a physical input patch.
+                // Optional onboarding is explicit consent, never a restore
+                // or recovery side effect. Publish both mono sources together.
+                if(starterRequested&&smartStarterInputsAllowed()){
+                    const int seeded=engine_.seedStartupMonoInputs();
+                    diagnostics_.record("SMART_STARTER_INPUTS",juce::String(seeded)+" verified mono inputs");
+                    if(seeded==0)emitNotice("Audio device applied. No starter inputs assigned; review Hardware Pins or Inputs.",false);
+                }
+                startupAudioSetupMissingProfile_=false;
                 requestAutomaticMain(false);
                 resumeStream(false);
                 send(true,engine_.isMonitorEnabled()?"ACCEPTED_LIVE":"ACCEPTED_MUTED",{});
@@ -10286,6 +10213,7 @@ private:
     juce::String saveMixerSession(bool resumeMain, const juce::File& exportFile={},
                                     bool shutdownCheckpoint=false) {
         const bool automatic=exportFile==juce::File{};
+        if(automatic&&smartStarterInputsAllowed())return {}; // unconfirmed, untouched bootstrap
         if(automatic && vendorSafeRecoveryActive())return "Safe recovery: saved mixer checkpoint preserved";
         if(automatic && engine_.hasRuntimeFxFault())return "Faulted VST3: saved mixer checkpoint preserved";
         // The committed logical FX save is newer than the restored live
@@ -18831,6 +18759,9 @@ private:
     // never serialize an absent/temporary/unverified driver.
     void persistApprovedAudioSettings(bool shutdown) {
         if (deviceSettingsDirty_) {
+            // Do not persist an unconfirmed automatic default as if the
+            // user had completed first-use Audio Setup.
+            if(startupAudioSetupMissingProfile_)return;
             const auto now=monotonicMilliseconds();
             if(!shutdown&&now<deviceSettingsRetryAt_)return;
             // Preserve the last verified profile and dirty intent; do not
@@ -19189,14 +19120,14 @@ private:
                 mixerSessionStatus_="STARTUP_FX_SAFE_RECOVERY";
                 emitNotice("Previous vendor lifetime ended unexpectedly. MAIN automatic resume is disabled; open a verified mixer file to recover.",true);
             }else if(startupError_.isEmpty()){
-                if(!ioDefaults_.layout().empty()&&!ioDefaults_.readOnly()&&canInstallIoDefaults()){
+                if(!startupAudioSetupMissingProfile_&&!ioDefaults_.layout().empty()&&!ioDefaults_.readOnly()&&canInstallIoDefaults()){
                     try{
                         if(engine_.installIoPortDefaults(ioDefaults_.layout()))
                             diagnostics_.record("IO_DEFAULTS_APPLIED","Fresh silent mixer; no channel assignments or output arm");
                         else diagnostics_.record("IO_DEFAULTS_DEFERRED","No verified pristine device");
                     }catch(...){diagnostics_.record("IO_DEFAULTS_DEFERRED","Default preparation failed");}
                 }
-                requestAutomaticMain();
+                if(!startupAudioSetupMissingProfile_)requestAutomaticMain();
             }
         }
         // Do not clear the marker as soon as constructors return: Waves and
@@ -19270,7 +19201,7 @@ private:
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
         manualSavePreparing=pendingRuntimeSave_.has_value();
 #endif
-        const bool checkpointReady=!liveNewSessionPreparing_&&!manualSavePreparing&&audioEngineStarted_&&mixerSessionStartupInspected_&&
+        const bool checkpointReady=!smartStarterInputsAllowed()&&!liveNewSessionPreparing_&&!manualSavePreparing&&audioEngineStarted_&&mixerSessionStartupInspected_&&
             !mixerSessionRecoveryPending_&&!startupFxGuard_&&!vendorSafeRecoveryActive()&&
             !retainedOfflineFxActive_&&!pendingRetainedFxCapture_&&
             !directCallbackStalled_&&engine_.directRouteAuthorized()&&engine_.hasBoundMixerRoute()&&
@@ -19599,8 +19530,11 @@ private:
             !startupFxGuard_&&!logicalVendorEditor_&&!vendorSafeRecoveryActive()&&
             !automaticDriverLifecycleBlocked()&&!mixerFileDialogOpen_&&!namedIoFileChooser_&&!fxRackFileChooser_&&
             engine_.diagnosticRoute()==armix::diagnostics::Route::normal&&
-            startupAudioSetupFailed_&&startupError_.isNotEmpty()&&!engine_.directRouteAuthorized();
+            (startupAudioSetupMissingProfile_||
+             (startupAudioSetupFailed_&&startupError_.isNotEmpty()&&!engine_.directRouteAuthorized()));
         state.getDynamicObject()->setProperty("startupAudioSetupRequired",setupNeeded);
+        state.getDynamicObject()->setProperty("startupAudioSetupReason",
+            startupAudioSetupMissingProfile_?"FIRST_SETUP":"DEVICE_UNAVAILABLE");
         // Reuse Audio I/O for a real no-progress fault even if the previous
         // MAIN arm flag is still true. Inventory and Apply already have
         // independent driver-lifecycle guards; presenting cached readback

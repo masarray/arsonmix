@@ -21,27 +21,29 @@ test('CABLE input is proven from MMDevice identity and JUCE before native APPLY'
   assert.match(discovery,/uniqueNativeName = std::count/);
   assert.match(discovery,/contains \(name, L"cable output"\)/);
   assert.match(main,/result\.inspected && d\.mayAttemptApply\(\)/);
-  assert.match(main,/applyCustomAudioDevice \(juce::var \(args\.release\(\)\)\)/);
-  assert.match(main,/WasapiEndpointIdentityGuard::verify/);
+  const inspect=main.split('void inspectFirstRunAudio()')[1].split('struct LoopbackJob')[0];
+  assert.doesNotMatch(inspect,/applyCustomAudioDevice\s*\(|switchDryRoutingLabSource\s*\(|requestAutomaticMain\s*\(/);
 });
-test('verified first sound uses original PCM graph and never unconditionally unmutes',()=>{
-  assert.match(main,/pins\.findNextSetBit \(0\)/);
-  assert.match(main,/switchDryRoutingLabSource \(/);
-  assert.match(main,/engine_\.dryRoutingLabEpoch\(\), engine_\.dryRoutingLabRevision\(\)/);
-  assert.match(main,/requestAutomaticMain \(true\)/);
-  assert.match(main,/engine_\.setOutputMuted \(true\)/);
+test('starter routing is explicit, pristine-only and publishes both mono pins in one native graph revision',()=>{
+  const engine=read('src/LiveAudioEngine.h'),lab=read('src/LiveDryRoutingLab.h');
+  const gate=main.split('bool smartStarterInputsAllowed()')[1].split('void emitDeviceInventory')[0];
+  assert.match(gate,/startupAudioSetupMissingProfile_/);
+  assert.match(gate,/!armix::session::NativeMixerSessionStore\(settingsDirectory\(\)\)\.exists\(\)/);
+  assert.match(gate,/engine_\.hasPristineStartupMixer\(\)/);
+  assert.match(main,/if\(starterRequested&&smartStarterInputsAllowed\(\)\)/);
+  assert.match(engine,/int seedStartupMonoInputs\(\)[\s\S]*?!allOutputsDisarmed\(\)/);
+  const seed=lab.split('int seedStartupMonoInputs()')[1].split('NativeBusResult patchNativeInputSource')[0];
+  assert.match(seed,/enabledPorts_\[i\]/);
+  assert.match(seed,/patchNativeInputSource\(epoch\(\)/);
+  assert.match(lab,/second\.inputR=-1;second\.stereo=false;inputs\.push_back\(second\)/);
+  assert.match(main,/if\(startupAudioSetupMissingProfile_\)return;/);
   assert.doesNotMatch(main,/SetDefaultEndpoint|setDefaultAudioEndpoint/);
 });
-
-test('a healthy no-profile startup does not open Audio I/O',()=>{
+test('no-profile startup opens Audio I/O even on a healthy detected endpoint',()=>{
   const gate=main.split('const bool setupNeeded=')[1].split('setProperty("startupAudioSetupRequired"')[0];
-  assert.doesNotMatch(gate,/startupAudioSetupMissingProfile_/);
+  assert.match(gate,/startupAudioSetupMissingProfile_\|\|/);
   assert.match(gate,/startupAudioSetupFailed_&&startupError_\.isNotEmpty\(\)&&!engine_\.directRouteAuthorized\(\)/);
-  const recovery=main.split('const bool recoveryEligible=')[1].split('setProperty("audioRecoverySetupRequired"')[0];
-  assert.match(recovery,/startupAudioSetupMissingProfile_/);
-  assert.match(recovery,/audioRecoveryOffer_\.observe\(monotonicMilliseconds\(\),/);
 });
-
 test('Browser and Player share silent graph admission before native callback readback',()=>{
   const engine=read('src/LiveAudioEngine.h');
   const prepare=engine.split('NativeBusResult prepareSmartMediaRoute')[1].split('bool soundPadCanTrigger')[0];

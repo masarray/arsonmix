@@ -2805,12 +2805,41 @@ public:
     // M4-owned CH1–10 keep the original device/VST continuity contract.
     // Prepared topology + lease revision is published once; never patch an
     // active callback's source vector or create an audio JS path.
+    // One atomic source publication on the untouched starter only.
+    // Select actual active physical ordinals, not guessed channel names.
+    int seedStartupMonoInputs() {
+        using namespace armix::mixer;
+        if(!canReplacePristineStartupMixer())return 0;
+        std::array<ChannelId,2> ids{};
+        int found=0;
+        for(const auto& row:nativeAccepted_.graph.roster.channels()){
+            if(row.role!=ChannelRole::input)continue;
+            ids[static_cast<std::size_t>(found++)]=row.id;
+            if(found==2)break;
+        }
+        if(found==0)return 0;
+        int first=-1,second=-1;
+        const int count=portCount_.load(std::memory_order_acquire);
+        for(int i=0;i<count;++i){
+            const int pin=enabledPorts_[i].load(std::memory_order_relaxed);
+            if(pin<0||pin==first||pin==second)continue;
+            if(first<0||pin<first){second=first;first=pin;}
+            else if(second<0||pin<second)second=pin;
+        }
+        if(first<0)return 0;
+        const bool pair=found==2&&second>=0;
+        const auto result=patchNativeInputSource(epoch(),nativeAccepted_.pcmRevision,
+            nativeAccepted_.graph.roster.revision(),ids[0],first,-1,false,true,{},0,{},
+            pair?ids[1]:ChannelId{},pair?second:-1);
+        return result.accepted?(pair?2:1):0;
+    }
     NativeBusResult patchNativeInputSource(std::uint64_t expectedEpoch,
             std::uint64_t expectedPcmRevision,std::uint64_t expectedRosterRevision,
             armix::mixer::ChannelId channel,int physicalLeft,
             int physicalRight,bool stereo,bool outputsDisarmed=false,
             const std::function<bool()>& beforePublish={},
-            std::uint64_t virtualDeckId=0,const std::function<bool()>& stillValid={}) {
+            std::uint64_t virtualDeckId=0,const std::function<bool()>& stillValid={},
+            armix::mixer::ChannelId secondStartupChannel={},int secondStartupPhysical=-1) {
         using namespace armix::mixer;
         const bool musicPlayer=virtualDeckId!=0;
         NativeBusResult reply{};
@@ -2843,6 +2872,17 @@ public:
         // existing publisher prove unchanged surviving lanes/PDC; if it
         // cannot, the existing late transition path owns recovery.
         const auto [l,r]=*pins;
+        std::optional<std::pair<int,int>> secondPins;
+        if(secondStartupPhysical>=0){
+            if(!outputsDisarmed||musicPlayer||disconnect||stereo||
+               secondStartupChannel==channel||secondStartupPhysical==physicalLeft||
+               !canReplacePristineStartupMixer()){
+                reply.error="STARTER_INPUT_PAIR_REJECTED";return reply;
+            }
+            secondPins=nativeInputPatchPins(expectedEpoch,expectedPcmRevision,
+                expectedRosterRevision,secondStartupChannel,secondStartupPhysical,-1,false);
+            if(!secondPins){reply.error="STARTER_INPUT_PAIR_UNAVAILABLE";return reply;}
+        }
         try {
             auto request=nativeAccepted_.graph.request;
             auto& inputs=request.sources;
@@ -2880,6 +2920,11 @@ public:
                 DynamicSourcePatch patch;
                 patch.id=channel;patch.inputL=l;patch.inputR=stereo?r:-1;
                 patch.stereo=stereo;inputs.push_back(patch);
+            }
+            if(secondPins){
+                DynamicSourcePatch second;
+                second.id=secondStartupChannel;second.inputL=secondPins->first;
+                second.inputR=-1;second.stereo=false;inputs.push_back(second);
             }
             DynamicChannelFxLeaseBank bank;
             if(DynamicChannelFxLeaseBank::reuseRevision(

@@ -2481,6 +2481,16 @@ public:
     bool hasPristineStartupMixer() const noexcept {
         return dryRoutingLab_.canReplacePristineStartupMixer();
     }
+    // CONTROL only, after accepted explicit Audio Setup. Never open a
+    // driver, unmute MAIN, or publish a second graph for the two inputs.
+    int seedStartupMonoInputs() {
+        if(!hasPristineStartupMixer()||!allOutputsDisarmed()||
+           driverReadbackBlocked_||!attached_||!directFence_.permitted()||
+           independent_.active()||routeReconfiguring_.load(std::memory_order_acquire)||
+           handoff_.busy()||diagnosticRoute_.load(std::memory_order_acquire)!=armix::diagnostics::Route::normal)
+            return 0;
+        return dryRoutingLab_.seedStartupMonoInputs();
+    }
     // A single explicit user Play gesture prepares the previously verified
     // MAIN and creates its owned virtual MUSIC channel if absent. No manual
     // PATCH, MONITOR or ARM control is part of the ordinary user workflow.

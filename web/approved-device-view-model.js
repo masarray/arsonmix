@@ -424,17 +424,29 @@
   function setupDraft(inventory) {
     if(!inventory?.active||!Array.isArray(inventory.types))return null;
     const active=inventory.active,types=inventory.types;
-    const backend=active.backend||types[0]?.name||"";
-    const type=types.find(t=>t.name===backend);
-    const capture=active.open?String(active.captureDevice||""):
-      active.captureDevice||type?.inputs?.[0]||"";
-    return {backend,capture,
-      playback:active.playbackDevice||
-        (type?.separate?type?.outputs?.[0]:capture)||"",
-      inputPins:Array.isArray(active.enabledInputs)?active.enabledInputs.slice():null,
-      outputPins:Array.isArray(active.enabledOutputs)?active.enabledOutputs.slice():null,
-      rate:active.open&&validRate(active.rate)?active.rate:0,
-      buffer:active.open&&validBuffer(active.buffer)?active.buffer:0};
+    const current=types.find(t=>t.name===active.backend);
+    const asio=types.find(t=>t.name==="ASIO");
+    const duplex=(asio?.inputs||[]).filter(n=>asio.outputs?.includes(n)&&
+      !/asio4all|generic|flexasio|virtual|voicemeeter/i.test(n));
+    // Suggest one unambiguous installed vendor driver on first use only.
+    // Never switch an existing profile or pick among competing interfaces.
+    const suggest=inventory.firstSetup===true&&duplex.length===1;
+    const type=suggest?asio:current||types.find(t=>t.outputs?.length)||types[0];
+    const backend=type?.name||"";
+    const validCapture=type?.inputs?.includes(active.captureDevice);
+    const capture=suggest?duplex[0]:
+      (backend===active.backend&&(validCapture||type?.separate&&active.captureDevice==="")?
+      String(active.captureDevice||""):type?.inputs?.[0]||"");
+    const playback=suggest?capture:
+      type?.separate?(type.outputs?.includes(active.playbackDevice)?active.playbackDevice:type.outputs?.[0]||""):
+      (type?.outputs?.includes(capture)?capture:type?.outputs?.[0]||"");
+    const selectedCapture=type?.separate?capture:playback;
+    const same=setupSameEndpoint(active,{backend,capture:selectedCapture,playback});
+    return {backend,capture:selectedCapture,playback,
+      inputPins:same&&Array.isArray(active.enabledInputs)?active.enabledInputs.slice():null,
+      outputPins:same&&Array.isArray(active.enabledOutputs)?active.enabledOutputs.slice():null,
+      rate:same&&active.open&&validRate(active.rate)?active.rate:0,
+      buffer:same&&active.open&&validBuffer(active.buffer)?active.buffer:0};
   }
   // A passive inventory observation must not erase an unsubmitted device
   // choice. Preserve endpoint intent only while the fresh catalog supports
@@ -676,7 +688,7 @@
     return {phase:"IDLE",pending:null,message:"",remapGeneration:null};
   }
   function setupBegin(state,{inventory,draft,requestId,baselineEpoch=null,
-                             confirmRetainedPinMapping=false,assignMain=false}) {
+                             confirmRetainedPinMapping=false,assignMain=false,seedStarterInputs=false}) {
     if(state.pending||!inventory?.active||!draft||
        typeof requestId!=="string"||!requestId||requestId.length>64)return null;
     const active=inventory.active;
@@ -697,7 +709,9 @@
         enabledInputs:same?presentation.inputPins:[],
         enabledOutputs:same?presentation.outputPins:[],
         ...(confirmRetainedPinMapping?{confirmRetainedPinMapping:true}:{}),
-        ...(assignMain?{assignSelectedPlaybackPinsToMain:true}:{})}};
+        ...(assignMain?{assignSelectedPlaybackPinsToMain:true}:{}),
+        ...(seedStarterInputs===true&&inventory.starterInputsAllowed===true&&draft.capture&&!confirmRetainedPinMapping?
+          {seedStarterInputs:true}:{})}};
     const pending={requestId,expected:{backend:draft.backend,
       captureDevice:draft.capture,playbackDevice:draft.playback,
       generation,rate,buffer,
