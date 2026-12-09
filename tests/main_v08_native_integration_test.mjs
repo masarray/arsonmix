@@ -179,7 +179,12 @@ test('Aurora V4 compact photographic chassis, chrome sweep, original fader and c
  assert.match(splash,/static constexpr int splashSize = 320/);
  assert.match(splash,/rimShine_ \(makeRimShine\(\)\)/);
  assert.match(splash,/std::fmod \(ms, 3200\.0\)/);
- assert.match(splash,/drawImageTransformed \(rimShine_, juce::AffineTransform::rotation/);
+ assert.match(splash,/rimCacheWidth = 200, rimCacheHeight = 48/);
+ assert.match(splash,/juce::Image image \(juce::Image::ARGB, rimCacheWidth, rimCacheHeight, true\)/);
+ assert.match(splash,/drawImageTransformed \(rimShine_,\s*juce::AffineTransform::translation \(rimCacheX, rimCacheY\)\.followedBy \(\s*juce::AffineTransform::rotation/);
+ assert.match(splash,/const auto y = static_cast<float> \(125\.0 \+ 35\.0 \* std::sin \(phase\)\)/);
+ assert.match(splash,/g\.drawImage \(thumb_, juce::Rectangle<float> \(206\.0f, y, 42\.0f, 84\.0f\)/);
+ assert.match(splash,/if \(progress_\.stage\(\) >= 2\) return;/);
  assert.match(svg,/animation:shine 3\.2s linear infinite/);
  assert.match(svg,/width="320" height="320" viewBox="0 0 360 360"/);
  assert.match(splash,/startTimerHz \(30\)/);
@@ -202,12 +207,16 @@ test('Aurora exit dissolve is one-shot, elapsed-time bounded and never gates the
  const model=read('src/StartupSplashProgress.h');
  const begin=splash.slice(splash.indexOf('bool beginDissolve'),splash.indexOf('juce::String timingSummary'));
  assert.match(begin,/if \(dissolveStartedMs_ >= 0\.0\)\s*return true/);
- assert.match(begin,/!transparentPeer_ \|\| getPeer\(\) == nullptr \|\| !isVisible\(\)/);
+ assert.match(begin,/!transparentPeer_ \|\| opaqueCover_ \|\| getPeer\(\) == nullptr \|\| !isVisible\(\)/);
+ assert.match(begin,/splashDissolveStartMs \(\s*progress_\.firstPaintMs\(\), elapsedMs\(\)\)/);
+ assert.match(model,/splashMinimumVisibleMs = 1000\.0/);
+
  assert.match(begin,/progress_\.stage\(\) != 2/);
  assert.match(begin,/startTimerHz \(60\)/);
  assert.match(splash,/windowIgnoresMouseClicks/);
  assert.match(splash,/windowIgnoresKeyPresses/);
  const timer=splash.slice(splash.indexOf('void timerCallback()'),splash.indexOf('void activateOpaqueFallback()'));
+ assert.match(timer,/if \(dissolveStartedMs_ >= 0\.0 && now >= dissolveStartedMs_\)/);
  assert.match(timer,/splashDissolveAlpha \(now - dissolveStartedMs_\)/);
  assert.match(timer,/setAlpha \(alpha\)/);
  assert.match(timer,/stopTimer\(\);\s*setVisible \(false\);[\s\S]*?auto completion = std::move \(onDissolveComplete_\);\s*if \(completion\) completion\(\);\s*return;/);
