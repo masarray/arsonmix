@@ -1425,13 +1425,17 @@ public:
         if(auto* content=getContentComponent()){
             const auto area=content->getBounds();
 #if defined(_WIN32) && defined(ARMIX_BROWSER_WORKSPACE)
-            if(browserHost_&&content==browserHost_.get())browserHost_->setEmbeddedWorkspace(dlmsWorkspaceActive_,dlmsRibbonBottom_);
+            if(browserHost_&&content==browserHost_.get())
+                browserHost_->setEmbeddedWorkspace(dlmsWorkspaceActive_?dlmsWindow_.get():nullptr,dlmsRibbonBottom_);
             else
 #endif
-            if(dlmsWorkspaceActive_&&content==&browser_)browser_.setBounds(area.withHeight(juce::jlimit(0,area.getHeight(),dlmsRibbonBottom_)));
-            if(dlmsWorkspaceActive_&&dlmsWindow_){
-                auto body=area;body.removeFromTop(juce::jlimit(0,body.getHeight(),dlmsRibbonBottom_));
-                dlmsWindow_->setBounds(body);dlmsWindow_->toFront(false);
+            {
+                if(dlmsWorkspaceActive_&&content==&browser_)browser_.setBounds(area.withHeight(juce::jlimit(0,area.getHeight(),dlmsRibbonBottom_)));
+                if(dlmsWorkspaceActive_&&dlmsWindow_){
+                    if(dlmsWindow_->getParentComponent()!=this)addChildComponent(*dlmsWindow_);
+                    auto body=area;body.removeFromTop(juce::jlimit(0,body.getHeight(),dlmsRibbonBottom_));
+                    dlmsWindow_->setBounds(body);dlmsWindow_->toFront(false);
+                }
             }
         }
         if (getContentComponent() == &browser_ && browser_.isShowing())

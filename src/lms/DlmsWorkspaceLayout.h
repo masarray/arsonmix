@@ -21,14 +21,17 @@ struct Geometry {
 inline constexpr int stripWidth=105, stripPitch=108, minWidth=1024, minHeight=704;
 inline constexpr int graphTop=175, footer=26, bankHeader=36, minBank=316;
 inline constexpr int maxOutputs=32;
-// Mixer density: compact 105, standard 125, comfort 150.
+// Preserve V7.1 artwork proportions at full width; distribute whole readable strips
+// across the actual mixer pane, not the outer desktop or browser width.
 constexpr void fitBank(Geometry& g,int w,int count,int first) noexcept {
     count=std::clamp(count,0,maxOutputs);
-    g.stripWidth=std::clamp((w-16-3*count)/std::max(1,count+1),105,150);
+    const int capacity=std::clamp((w-16+3)/stripPitch,1,count+1);
+    g.stripWidth=std::clamp((w-16-3*(capacity-1))/capacity,105,208);
     g.stripPitch=g.stripWidth+3;g.main.w=g.stripWidth;
     g.bank.x=g.main.x+g.stripPitch;g.bank.w=w-8-g.bank.x;
     const int full=std::max(1,(g.bank.w+3)/g.stripPitch);
     g.visibleOutputs=std::min(count,full);g.firstOutput=std::clamp(first,0,std::max(0,count-full));
+    g.bank.w=g.visibleOutputs?g.visibleOutputs*g.stripPitch-3:0;
     g.contentWidth=count?count*g.stripPitch-3:0;
 }
 constexpr int meterRows(int bankHeight) noexcept {return std::clamp((bankHeight-202)/14,6,24);}
@@ -62,7 +65,17 @@ constexpr Geometry layout(int w,int h,int count,int first,bool focus=false,int s
 }
 inline constexpr int shellHeight=76;
 constexpr Geometry embeddedLayout(int w,int h,int count,int first,bool focus=false,int splitOffset=0) noexcept {
-    if(w<760||h<576)return {};
+    if(w<288||h<576)return {};
+    if(w<760){
+        Geometry g;g.fits=true;g.compact=true;g.inspectorOverlay=true;g.focused=focus;
+        const int top=w<600?110:99;
+        const int minimumBank=h<650?282:minBank;
+        const int maxGraph=h-top-footer-51-6-minimumBank;
+        const int gh=focus?h-top-footer-12:std::clamp(h*40/100+std::clamp(splitOffset,-4096,4096),90,maxGraph);
+        g.graph={18,top,w-36,gh};
+        if(!focus){const int y=top+gh+51;g.main={8,y,stripWidth,h-footer-6-y};g.bank={219,y,w-227,g.main.h};g.splitter={8,top+gh+7,w-16,4};fitBank(g,w,count,first);}
+        return g;
+    }
     if(h+shellHeight<minHeight){
         Geometry g;g.fits=true;g.compact=true;g.inspectorOverlay=true;g.focused=focus;
         const int top=80, maxGraph=h-top-footer-51-6-minBank;
