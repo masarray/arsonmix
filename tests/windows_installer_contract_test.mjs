@@ -631,7 +631,7 @@ test('P0 Windows 10 fresh install needs no VC redistributable and reports missin
   assert.match(emergency, /panel_\.primary\.onClick=\[this\]\{finish\(true\);\}/);
   assert.match(emergency, /panel_\.cancel\.onClick=\[this\]\{finish\(false\);\}/);
   assert.match(emergency, /void closeButtonPressed\(\) override \{finish\(false\);\}/);
-  assert.doesNotMatch(emergency.slice(0,emergency.indexOf('void showWebViewStartupError')), /NativeMessageBox|runModalLoop|enterModalState/);
+  assert.doesNotMatch(emergency.slice(0,emergency.indexOf('void showMixerStartupError')), /NativeMessageBox|runModalLoop|enterModalState/);
   assert.match(iss,/^RestartIfNeededByRun=no$/m);
   const packaged=read('scripts/build_verify_windows_installer.ps1');
   const pe=read('scripts/verify_win10_pe_runtime.py');
@@ -928,4 +928,14 @@ test('installer retries only bounded transient EXE locks and logs actual Windows
   assert.match(iss, /WinError := WaitForInstalledExe\(Target\)/);
   assert.match(iss, /WinError = 5[^]*?Windows denied access/);
   assert.match(isolatedSmoke, /INNO_TRANSIENT_EXE_LOCK_RETRY_PASS/);
+});
+
+test('only unavailable embedded browser backend offers to repair WebView2', () => {
+  const native = read('src/Main.cpp');
+  const recovery = native.slice(native.indexOf('void showMixerStartupError'), native.indexOf('class Browser final'));
+  assert.match(recovery, /if \(!browserBackendUnavailable\)/);
+  assert.match(recovery, /writeStartupDiagnostic\(reason,detail\)/);
+  assert.equal((native.match(/"WEBVIEW_BACKEND_UNAVAILABLE", true/g) || []).length, 1);
+  assert.doesNotMatch(native, /Startup preparation did not finish/);
+  assert.match(native, /STARTUP_GUI_REVEAL_WITHOUT_FRAME_RECEIPT/);
 });
