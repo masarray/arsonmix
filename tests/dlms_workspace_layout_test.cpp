@@ -30,6 +30,11 @@ int main(){
     const auto embedded=embeddedLayout(1920,944,8,0);
     check(embedded.fits&&embedded.graph==Rect{18,99,1510,378});
     check(embedded.bank.y+embedded.bank.h<=944-footer);
+    for(int w:{760,1008,1024,1366,1920})for(int h:{576,600,628,652,692,944})for(bool focus:{false,true}){
+        const auto x=embeddedLayout(w,h,8,0,focus);
+        check(x.fits&&x.graph.x+x.graph.w<=w&&x.graph.y+x.graph.h<=h-footer);
+        if(!focus)check(x.bank.x+x.bank.w<=w&&x.bank.h>=minBank&&x.bank.y+x.bank.h<=h-footer);
+    }
     const auto small=embeddedLayout(1366,652,8,0);
     check(small.fits&&small.bank.y+small.bank.h<=652-footer);
     check(layout(1920,1020,8,0).graph==Rect{18,175,1510,378});

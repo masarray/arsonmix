@@ -54,7 +54,20 @@ constexpr Geometry layout(int w,int h,int count,int first,bool focus=false,int s
 }
 inline constexpr int shellHeight=76;
 constexpr Geometry embeddedLayout(int w,int h,int count,int first,bool focus=false,int splitOffset=0) noexcept {
-    auto g=layout(w,h+shellHeight,count,first,focus,splitOffset);
+    if(w<760||h<576)return {};
+    if(h+shellHeight<minHeight){
+        Geometry g;g.fits=true;g.compact=true;g.inspectorOverlay=true;g.focused=focus;
+        const int top=72, maxGraph=h-top-footer-51-6-minBank;
+        const int gh=focus?h-top-footer-12:std::clamp(150+std::clamp(splitOffset,-4096,4096),100,maxGraph);
+        g.graph={18,top,w-36,gh};
+        if(!focus){
+            const int y=top+gh+51;g.main={8,y,stripWidth,h-footer-6-y};g.bank={219,y,w-227,g.main.h};g.splitter={8,top+gh+7,w-16,4};
+            count=std::clamp(count,0,maxOutputs);const int full=std::max(1,(g.bank.w+3)/stripPitch);
+            g.contentWidth=count?count*stripPitch-3:0;g.visibleOutputs=std::min(count,full);g.firstOutput=std::clamp(first,0,std::max(0,count-full));
+        }return g;
+    }
+    auto g=layout(std::max(w,minWidth),h+shellHeight,count,first,focus,splitOffset);
+    if(w<minWidth&&g.fits){g.graph.w=w-36;if(!focus){g.bank.w=w-227;const int full=std::max(1,(g.bank.w+3)/stripPitch);g.visibleOutputs=std::min(std::clamp(count,0,maxOutputs),full);g.firstOutput=std::clamp(first,0,std::max(0,std::clamp(count,0,maxOutputs)-full));g.splitter.w=w-16;}}
     if(!g.fits)return g;
     auto shift=[](Rect& r){if(r.h>0)r.y-=shellHeight;};
     shift(g.graph);shift(g.inspector);shift(g.main);shift(g.bank);shift(g.splitter);
