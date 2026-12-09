@@ -51,6 +51,7 @@
 #if defined(_WIN32)
 #include "../engine/device/WasapiCapabilityProbe.h"
 #include <windows.h>
+#include <dwmapi.h> // DWMWA_CLOAK: compose mixer without desktop exposure
 #include <commctrl.h> // SetWindowSubclass: observe REAL system resume without touching JUCE audio
 #include <dbt.h>
 #include <psapi.h>
@@ -1241,14 +1242,12 @@ public:
         }else
 #endif
             setContentNonOwned (&browser_, false);
-        // Restore logical desktop bounds before the first WebView2 navigation.
-        // The startup splash uses this same already-clamped window rectangle.
+        // Layout at final logical size before navigation. The mixer peer is
+        // staged invisibly before its first visible compositor tick.
         const auto& bounds = openedMixerPlacement_;
         setBounds(bounds.x, bounds.y, bounds.width, bounds.height);
-        // Keep native main window hidden during its expensive initial WebView2
-        // construction. The opaque always-on-top splash owns first paint.
-        // After one control tick, reveal the PEER behind splash if WebView2
-        // requires a visible HWND to initialize. Never expose a white frame.
+        // Keep native main window hidden until the warmup tick can stage
+        // its HWND without exposing any mixer rectangle on the desktop.
         setVisible (false);
 
         // Begin WebView navigation BEFORE any synchronous JUCE driver setup.
@@ -1263,6 +1262,53 @@ public:
     }
 
     void markMixerWindowPresented() noexcept { mixerWindowPresented_ = true; }
+
+    // DWM cloaking preserves composition without showing the top-level HWND.
+    // Unlike minimize/hide, the JUCE WebView remains isShowing() for startup.
+    // Fallback parks the same-size window beyond every attached monitor.
+    // Called before setVisible(true), so no unpainted native rectangle leaks.
+    void stageMixerPeerForStartup()
+    {
+        if (startupPeerStaged_) return;
+        startupPeerStaged_ = true;
+#if defined(_WIN32)
+        if (auto* peer = getPeer())
+        {
+            auto hwnd = static_cast<HWND> (peer->getNativeHandle());
+            const BOOL cloak = TRUE;
+            if (hwnd && SUCCEEDED (::DwmSetWindowAttribute (
+                    hwnd, DWMWA_CLOAK, &cloak, sizeof (cloak))))
+            {
+                startupPeerCloaked_ = true;
+                return;
+            }
+        }
+#endif
+        const auto all = juce::Desktop::getInstance().getDisplays().getTotalBounds (false);
+        setTopLeftPosition (all.getRight() + 32, all.getY());
+    }
+
+    bool releaseStartupPeer()
+    {
+        if (!startupPeerStaged_) return true;
+        // Restore exactly the original logical geometry while still cloaked.
+        const auto& bounds = openedMixerPlacement_;
+        setBounds (bounds.x, bounds.y, bounds.width, bounds.height);
+#if defined(_WIN32)
+        if (startupPeerCloaked_)
+        {
+            auto* peer = getPeer();
+            auto hwnd = peer ? static_cast<HWND> (peer->getNativeHandle()) : nullptr;
+            const BOOL cloak = FALSE;
+            if (!hwnd || FAILED (::DwmSetWindowAttribute (
+                    hwnd, DWMWA_CLOAK, &cloak, sizeof (cloak))))
+                return false;
+            startupPeerCloaked_ = false;
+        }
+#endif
+        startupPeerStaged_ = false;
+        return true;
+    }
 
 private:
     static constexpr int mixerCaptionHeight=31;
@@ -2083,6 +2129,10 @@ private:
     bool portableQuitAfterSave_=false;
     juce::StringArray acceptedAppearanceRequests_; // identity request replay fence
     bool webViewPeerWarmed_ = false;
+    bool startupPeerStaged_ = false;
+#if defined(_WIN32)
+    bool startupPeerCloaked_ = false;
+#endif
     bool webViewStartupNoticeSent_ = false;
     juce::uint32 webViewStartupTick_ = 0;
     juce::uint32 guiReadyTick_ = 0;
@@ -18946,15 +18996,14 @@ private:
         servicePendingNativeHarmony();
         servicePendingNativeThrow();
         saveClosedLogicalVendorEditor();
-        // A hidden JUCE/WebView2 peer may defer first navigation. Expose the
-        // compositor while the opaque always-on-top splash masks its first
-        // frame. Never call toBack(): it can leave the finished mixer behind
-        // unrelated desktop windows when Windows refuses foreground activation.
+        // A hidden JUCE/WebView2 peer may defer navigation. Warm the
+        // compositor without exposing the main window; no full-window cover.
         if (!webViewPeerWarmed_)
         {
             webViewPeerWarmed_ = true;
+            stageMixerPeerForStartup();
             setVisible (true);
-            browser_.resized(); // first visible HWND, not its pre-splash size
+            browser_.resized(); // final viewport size, desktop still hidden
         }
         publishRibbonWindowState();
         // Startup navigation may have queried while the WebView was hidden.
@@ -19676,10 +19725,17 @@ private:
             {
                 startupPresentationAcknowledged_ = true;
                 diagnostics_.record ("STARTUP_PRESENTATION_RECOVERY", "Initial frame/session acknowledgement timeout");
-                // The authenticated UI is already alive; offer recovery rather
-                // than permanently obstructing it with the visual cover.
-                emitNotice ("Startup preparation is incomplete. Check Audio Setup or session recovery.", true);
-                if (onStartupStage_) onStartupStage_ (2);
+                // A timeout is not a painted-ready receipt. Never reveal
+                // an unfinished mixer. Preserve session data and explain recovery.
+                stopTimer();
+                setEnabled (false);
+                engine_.stop();
+                if (onStartupStage_) onStartupStage_ (3);
+                showRecoveryNotice ("Mixer startup incomplete",
+                    "The mixer could not complete its initial frame or session preparation. "
+                    "No saved session was deleted. Close and restart ArSonMix; use startup diagnostics if the problem persists.",
+                    "Close", {}, [](bool) { juce::JUCEApplication::getInstance()->systemRequestedQuit(); });
+                return;
             }
         }
         if (timing)
@@ -20039,9 +20095,8 @@ public:
         if (!isAutoUpdateHealthProbe())
             launchSmartUpdater (false);
 #endif
-        // The first visible WebView tick runs under a completely painted cover.
-        if (splash_ && window_)
-            splash_->beginPeerWarmup (window_->getBounds());
+        // ConsoleWindow stages its own compositor before first visibility.
+        // The independent splash never changes size to match the mixer.
     }
     void shutdown() override
     {
@@ -20104,6 +20159,15 @@ private:
         // must remain entirely invisible.
         if (startupMixerPresented_ || !window_ || isAutoUpdateHealthProbe())
             return;
+        if (!window_->releaseStartupPeer())
+        {
+            window_->setVisible (false);
+            writeStartupDiagnostic ("STARTUP_PRESENTATION_FAILED", "Unable to uncloak mixer HWND");
+            showRecoveryNotice ("Mixer presentation unavailable",
+                "Windows could not reveal the prepared mixer. Close and restart ArSonMix.",
+                "Close", {}, [](bool) { juce::JUCEApplication::getInstance()->systemRequestedQuit(); });
+            return;
+        }
         startupMixerPresented_ = true;
         window_->markMixerWindowPresented();
         window_->setVisible (true);
@@ -20127,8 +20191,8 @@ private:
         }
 #endif
         window_->grabKeyboardFocus();
-        // Raise the independent cover again: the native focus transition may
-        // have momentarily reordered the two peers. Dissolve only the cover.
+        // Keep only the independent circular splash above the ready mixer
+        // for its soft dissolve. No mixer-sized surface is ever used.
         if (splash_) splash_->toFront (false);
     }
     bool startupMixerPresented_ = false;

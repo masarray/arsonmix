@@ -9,9 +9,9 @@
 #include "MixerLedMeter.h"
 
 // AURORA: independent message-thread presentation, not a startup owner.
-// The circular surface has an alpha exterior on supported desktop peers.
-// Retain the previous opaque first-frame guard if the hidden mixer cannot
-// reach its authenticated GUI handshake promptly.
+// Independent compact alpha surface only; never a full mixer cover.
+// If transparency is unavailable, omit this cosmetic peer rather than
+// exposing a rectangular placeholder.
 class ArSonMixStartupSplash final : public juce::Component,
                                     private juce::Timer
 {
@@ -28,8 +28,8 @@ public:
         progress_.markAssetsDecoded (elapsedMs());
         setName ("ArSonMix loading");
         transparentPeer_ = juce::Desktop::canUseSemiTransparentWindows();
-        opaqueCover_ = !transparentPeer_;
-        setOpaque (opaqueCover_);
+        if (!transparentPeer_) return;
+        setOpaque (false);
         centreWithSize (splashSize, splashSize);
         // The splash is presentation-only, including the exit overlap.
         setInterceptsMouseClicks (false, false);
@@ -52,18 +52,6 @@ public:
     }
 
     ~ArSonMixStartupSplash() override { stopTimer(); }
-
-    // Cover the actual mixer bounds BEFORE its first visible HWND tick.
-    // No zero-alpha mixer and no elapsed-time reveal of an unpainted GUI.
-    void beginPeerWarmup (juce::Rectangle<int> mixerBounds)
-    {
-        if (progress_.stage() >= 2) return;
-        opaqueCover_ = true;
-        setBounds (mixerBounds);
-        toFront (false);
-        repaint();
-        if (auto* peer = getPeer()) peer->performAnyPendingRepaintsNow();
-    }
 
     void setStage (int stage)
     {
@@ -95,16 +83,15 @@ public:
             + ", paint=" + juce::String (progress_.firstPaintMs(), 2)
             + ", gui_handshake=" + juce::String (progress_.guiHandshakeMs(), 2)
             + ", native_handoff=" + juce::String (progress_.handoffMs(), 2)
-            + ", full_cover=" + juce::String (opaqueCover_ ? "yes" : "no")
+            + ", presentation=circular_alpha"
             + ", chassis=" + juce::String (chassis_.isValid() ? "decoded" : "fallback")
             + ", fader=" + juce::String (thumb_.isValid() ? "decoded" : "fallback");
     }
 
     void paint (juce::Graphics& g) override
     {
-        // Clear all alpha pixels of the layered peer on every paint.
-        g.fillAll (opaqueCover_ ? juce::Colour (0xff0b1823)
-                                : juce::Colours::transparentBlack);
+        // Non-opaque JUCE software peer clears the alpha surface before paint.
+        // Never fill the exterior of the approved circular artwork.
         if (getWidth() <= 0 || getHeight() <= 0)
             return;
         const auto width = static_cast<float> (getWidth());
@@ -154,9 +141,7 @@ private:
             setAlpha (alpha);
         }
         updateMeters (now);
-        // Repaint only the compact splash footprint even in full-window fallback.
-        repaint (getLocalBounds().withSizeKeepingCentre (
-            juce::jmin (splashSize, getWidth()), juce::jmin (splashSize, getHeight())));
+        repaint(); // fixed compact surface; no desktop-sized allocation
     }
 
     static juce::Image loadSoftwareImage (const void* data, size_t size)
@@ -272,5 +257,4 @@ private:
     double dissolveStartedMs_ = -1.0;
     std::function<void()> onDissolveComplete_;
     bool transparentPeer_ = false;
-    bool opaqueCover_ = false;
 };

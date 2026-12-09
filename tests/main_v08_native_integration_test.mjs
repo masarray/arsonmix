@@ -109,7 +109,8 @@ test('native LUFS/true peak are shown only with qualified live measurement prove
 test('startup uses splash before constructing WebView2 and native engine',()=>{
  const splash=read('src/ArSonMixStartupSplash.h');
  assert.match(splash,/class ArSonMixStartupSplash/);
- assert.match(splash,/setOpaque \(opaqueCover_\)/);
+ assert.match(splash,/setOpaque \(false\)/);
+ assert.match(splash,/if \(!transparentPeer_\) return;/);
  assert.match(splash,/transparentPeer_ = juce::Desktop::canUseSemiTransparentWindows\(\)/);
  assert.doesNotMatch(splash,/WebBrowserComponent|AudioDeviceManager|repaintTimer/);
  const startup=main.slice(main.indexOf('class ConsoleApp final'));
@@ -125,7 +126,7 @@ test('startup handoff raises mixer once after splash, without permanent topmost 
  const app=main.slice(main.indexOf('class ConsoleApp final'));
  const warm=main.slice(main.indexOf('if (!webViewPeerWarmed_)'),
                        main.indexOf('// Existing message-thread 12 Hz timer',main.indexOf('if (!webViewPeerWarmed_)')));
- assert.match(warm,/setVisible \(true\);/);
+ assert.match(warm,/stageMixerPeerForStartup\(\);\s*setVisible \(true\);/);
  assert.doesNotMatch(warm,/\btoBack\s*\(/,'warm compositor must not bury the mixer');
  assert.match(app,/else if \(stage == 2\)\s*\{\s*presentMixerOnStartup\(\);/);
  const handoff=app.slice(app.indexOf('void presentMixerOnStartup()'),
@@ -189,18 +190,26 @@ test('Aurora V4 compact photographic chassis, chrome sweep, original fader and c
  assert.match(splash,/drawImageTransformed \(rimShine_,\s*juce::AffineTransform::translation \(rimCacheX, rimCacheY\)\.followedBy \(\s*juce::AffineTransform::rotation/);
  assert.match(splash,/const auto y = static_cast<float> \(125\.0 \+ 35\.0 \* std::sin \(phase\)\)/);
  assert.match(splash,/g\.drawImage \(thumb_, juce::Rectangle<float> \(206\.0f, y, 42\.0f, 84\.0f\)/);
- assert.match(splash,/if \(progress_\.stage\(\) >= 2\) return;/);
+ assert.doesNotMatch(splash,/beginPeerWarmup|opaqueCover_|setBounds \(mixerBounds/);
  assert.match(svg,/animation:shine 3\.2s linear infinite/);
  assert.match(svg,/width="320" height="320" viewBox="0 0 360 360"/);
  assert.match(splash,/startTimerHz \(60\)/);
  assert.match(splash,/~ArSonMixStartupSplash\(\) override \{ stopTimer\(\); \}/);
- assert.match(splash,/g\.fillAll \(opaqueCover_ \? juce::Colour \(0xff0b1823\)\s*: juce::Colours::transparentBlack\)/);
- const cover=splash.slice(splash.indexOf('void beginPeerWarmup'),splash.indexOf('void setStage'));
- assert.ok(cover.indexOf('opaqueCover_ = true')<cover.indexOf('setBounds (mixerBounds)'));
- assert.match(cover,/performAnyPendingRepaintsNow\(\)/);
- assert.doesNotMatch(splash,/warmupStartedMs_|maskMixer_|activateOpaqueFallback/);
- assert.match(main,/splash_->beginPeerWarmup \(window_->getBounds\(\)\);/);
- assert.doesNotMatch(main,/window_->setAlpha \(masked/);
+ assert.doesNotMatch(splash,/g\.fillAll|beginPeerWarmup|opaqueCover_|warmupStartedMs_|maskMixer_|activateOpaqueFallback/);
+ assert.match(splash,/centreWithSize \(splashSize, splashSize\)/);
+ assert.doesNotMatch(main,/splash_->beginPeerWarmup|window_->setAlpha \(masked/);
+ const stage=main.slice(main.indexOf('void stageMixerPeerForStartup()'),main.indexOf('bool releaseStartupPeer()'));
+ assert.match(stage,/const BOOL cloak = TRUE/);
+ assert.match(stage,/DwmSetWindowAttribute \(\s*hwnd, DWMWA_CLOAK/);
+ assert.match(stage,/getTotalBounds \(false\)/);
+ assert.match(stage,/setTopLeftPosition \(all.getRight\(\) \+ 32, all.getY\(\)\)/);
+ const release=main.slice(main.indexOf('bool releaseStartupPeer()'),main.indexOf('static constexpr int mixerCaptionHeight'));
+ assert.match(release,/setBounds \(bounds.x, bounds.y, bounds.width, bounds.height\)/);
+ assert.match(release,/const BOOL cloak = FALSE/);
+ assert.match(main,/if \(!window_->releaseStartupPeer\(\)\)/);
+ const timeout=main.slice(main.indexOf('diagnostics_.record ("STARTUP_PRESENTATION_RECOVERY"'),main.indexOf('if (timing)',main.indexOf('diagnostics_.record ("STARTUP_PRESENTATION_RECOVERY"')));
+ assert.match(timeout,/onStartupStage_ \(3\)/);
+ assert.doesNotMatch(timeout,/onStartupStage_ \(2\)/);
  assert.match(main,/withEventListener \("arMixStartupFramePresented"/);
  assert.match(main,/startupPresentationRequested_ = true;\s*browser_\.evaluateJavascript/);
  assert.match(main,/requestAnimationFrame\(\(\) => requestAnimationFrame\(\(\) =>\s*window\.__JUCE__\.backend\.emitEvent\("arMixStartupFramePresented"/);

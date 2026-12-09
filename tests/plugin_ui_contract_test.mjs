@@ -159,15 +159,15 @@ test('real routed FX rack remains separate from Routing and respects native appl
   assert.ok(!bridge.includes('＋ ROUTE / FX'));
 });
 
-test('WebView2 avoids hidden-page reload and white underlay; startup uses opaque splash',()=>{
+test('WebView2 avoids hidden-page reload and white underlay; startup stages invisible mixer',()=>{
   assert.match(native,/withKeepPageLoadedWhenBrowserIsHidden\(\)/);
   assert.match(native,/withBackgroundColour \(juce::Colour \(0xff101921\)\)/);
   assert.match(native,/setVisible \(false\);\s*\/\/ Begin WebView navigation/);
   const warm=native.slice(native.indexOf('if (!webViewPeerWarmed_)'),
                           native.indexOf('// Existing message-thread 12 Hz timer',native.indexOf('if (!webViewPeerWarmed_)')));
-  assert.match(warm,/setVisible \(true\);/);
-  assert.doesNotMatch(warm,/\btoBack\s*\(/); // splash already covers the first frame
-  assert.match(read('src/ArSonMixStartupSplash.h'),/setOpaque \(opaqueCover_\)/);
+  assert.match(warm,/stageMixerPeerForStartup\(\);\s*setVisible \(true\);/);
+  assert.doesNotMatch(warm,/\btoBack\s*\(/); // compositor staged outside the visible desktop
+  assert.match(read('src/ArSonMixStartupSplash.h'),/setOpaque \(false\)/);
   assert.doesNotMatch(native,/goToURL \(.*\);\s*\/\/ restore/);
 });
 
@@ -196,9 +196,9 @@ test('P2 user field regressions: fixed catalog header, uniform material and orig
   assert.match(bridge,/Audio device is unavailable\. Open SETUP/);
   assert.match(monitor,/document\.fonts\.ready\.then\(guiPaintReady,guiPaintReady\)/);
   assert.match(native,/g\.fillAll \(juce::Colour \(0xff101921\)\);\s*if \(loaded\) return/);
-  assert.match(native,/splash_->beginPeerWarmup \(window_->getBounds\(\)/);
-  assert.match(splash,/setBounds \(mixerBounds\)/);
-  assert.match(splash,/g\.fillAll \(opaqueCover_ \? juce::Colour \(0xff0b1823\)\s*: juce::Colours::transparentBlack\)/);
+  assert.match(native,/stageMixerPeerForStartup\(\);\s*setVisible \(true\);/);
+  assert.match(native,/DwmSetWindowAttribute \(\s*hwnd, DWMWA_CLOAK/);
+  assert.doesNotMatch(splash,/beginPeerWarmup|opaqueCover_|g\.fillAll/);
 });
 
 test('G5 UI safety: compact Studio One-like browser and native insert truth',()=>{
