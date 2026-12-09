@@ -2206,6 +2206,33 @@ public:
     bool replaceDlmsDesign(std::uint64_t expected,std::optional<armix::lms::OfflineSpeakerDraft> next) {
         return dryRoutingLab_.replaceDlmsDesign(expected,std::move(next));
     }
+    auto dlmsPorts() const {
+        return acceptedMixerBinding_&&directFence_.permitted()&&!independent_.active()
+            ?dryRoutingLab_.dlmsPorts(acceptedMixerBinding_->outputNames):std::vector<LiveDryRoutingLab::DlmsPort>{};
+    }
+    const auto& dlmsRoutes() const noexcept {return dryRoutingLab_.dlmsRoutes();}
+    auto dlmsReadback() const noexcept {return dryRoutingLab_.dlmsReadback();}
+    bool setDlmsRoute(std::uint64_t expected,std::uint64_t ep,const std::string& id,int physical,const juce::String& name){
+        // Unassign always succeeds locally, without a driver call.
+        if(physical<0)return dryRoutingLab_.removeDlmsRoute(expected,id);
+        if(ep!=dryRoutingLab_.epoch()||driverReadbackBlocked_||!directFence_.permitted()||
+           !attached_||independent_.active()||!acceptedMixerBinding_||
+           routeReconfiguring_.load(std::memory_order_acquire)||
+           diagnosticRoute()!=armix::diagnostics::Route::normal)return false;
+        auto* device=deviceManager_.getCurrentAudioDevice();
+        armix::device::JuceActivePortSnapshot pins;
+        armix::device::JuceActivePortSnapshot::Fault fault{};
+        if(!device||!armix::device::JuceActivePortSnapshot::capture(device,ep,pins,fault))return false;
+        const auto binding=readMixerBinding(*device);
+        if(deviceManager_.getCurrentAudioDevice()!=device||
+           !armix::session::MixerDeviceBindingPolicy::sameBinding(*acceptedMixerBinding_,binding)||
+           acceptedMixerBinding_->outputNames!=binding.outputNames)return false;
+        return dryRoutingLab_.setDlmsRoute(expected,pins,binding.rate,id,physical,name);
+    }
+    bool setDlmsRouteMute(std::uint64_t expected,const std::string& id,bool mute){
+        return dryRoutingLab_.setDlmsRouteMute(expected,id,mute);
+    }
+    void clearDlmsRoutes() noexcept {dryRoutingLab_.clearDlmsRoutes();}
     juce::String captureLiveMixerControls(armix::session::MixerSessionDocument& document) {
         if(!secondaryResumeReady()||!acceptedMixerBinding_||mainInterruptedByDevice()||
            fxMovePhase_.load(std::memory_order_acquire)!=0)
@@ -5789,7 +5816,8 @@ private:
                      &secondaryMainTap,captureProgramme?&secondaryProgrammePcm_:nullptr,separateMainCopy,
                      outputGate.secondary&&!cycle.fadeOut&&!cycle.fadeIn&&pflRenderAuthorized()&&
                          !armix::mixer::BusPatchEnvelope::active(busPatchEnvelope_.capture())?secondaryTicket:0,
-                     &secondaryPflTap,programmeId!=0);
+                     &secondaryPflTap,programmeId!=0,outputGate.hardware&&
+                         activeDiagnosticRoute==armix::diagnostics::Route::normal);
             if(cycle.graph){
                 cycle.graph->routedMoveRamp.begin(0,0);
                 // All slices of the old rack are complete before publication.

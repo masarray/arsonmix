@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bitset>
 #include <memory>
 #include <cmath>
 #include <cstddef>
@@ -1544,7 +1545,9 @@ public:
                  float* const* hardwareOutputs=nullptr,
                  int hardwareOutputCount=0,bool allowUnmappedMonitor=false,
                  DynamicPflCapture* pfl=nullptr,
-                 DynamicProgrammeTap* programme=nullptr) noexcept {
+                 DynamicProgrammeTap* programme=nullptr,
+                 std::bitset<256>* occupiedOutputs=nullptr) noexcept {
+        if(occupiedOutputs)occupiedOutputs->reset();
         if(pfl)pfl->reset();
         if(programme)programme->reset();
         if(frames<=0 || !outputL || !outputR)return false;
@@ -1921,6 +1924,8 @@ public:
             }
             for(int c=0;c<hardwareOutputCount;++c) {
                 float* out=hardwareOutputs[c];
+                if(occupiedOutputs&&out&&(out==outputL||out==outputR||out==monitorL||out==monitorR))
+                    occupiedOutputs->set(static_cast<std::size_t>(c));
                 if(out && out!=outputL && out!=outputR &&
                    out!=monitorL && out!=monitorR)
                     std::fill_n(out,frames,0.f);
@@ -1942,6 +1947,10 @@ public:
                 for(const auto target:targets) {
                     const int l=externalLeft(target),r=externalRight(target);
                     if(l<0)continue;
+                    if(occupiedOutputs){
+                        if(l<hardwareOutputCount)occupiedOutputs->set(static_cast<std::size_t>(l));
+                        if(r>=0&&r<hardwareOutputCount)occupiedOutputs->set(static_cast<std::size_t>(r));
+                    }
                     if(r<0||l==r||reserved(physicalOutput(l))||reserved(physicalOutput(r)))
                         {if(pfl)pfl->reset();return false;}
                 }

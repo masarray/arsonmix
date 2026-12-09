@@ -114,6 +114,10 @@ public:
         if(!desired_)return true;
         return submit(desired_->epoch,desired_->rate,desired_->capacity,desired_->count,d,desired_->routes);
     }
+    bool updateRoutes(const OfflineSpeakerDraft& d,std::vector<Route> routes){
+        if(routes.empty()){clear();return true;}
+        return desired_&&submit(desired_->epoch,desired_->rate,desired_->capacity,desired_->count,d,std::move(routes));
+    }
     void clear() noexcept {
         for(auto& a:authority_)a.store(0,std::memory_order_release);
         desired_.reset();dirty_=false;failed_=false;publisher_.unpublish();current_.reset();
