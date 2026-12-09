@@ -156,6 +156,18 @@ public:
         return push(zero,1,frames);
     }
 
+    // CONSUMER ONLY: drop queued PCM at a source generation boundary.
+    // The producer may continue; never reset its cursor or counters.
+    void discardConsumer() noexcept
+    {
+        const auto w=write_.load(std::memory_order_acquire);
+        cursor_=static_cast<double>(w);
+        read_.store(w,std::memory_order_release);
+        primed_=false; gain_=0.; integratorPpm_=0.; correctionPpm_=0.;
+        correctionSnapshot_.store(0.,std::memory_order_relaxed);
+        previous_.fill(0.f);
+    }
+
     // Render-clock consumer, sample-accurate bounded streaming polyphase FIR.
     void pull (float* const* render, int outputChannels, int frames) noexcept
     {
