@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "NativeBrowserWorkspace.h"
+#include "../ArSonWindowChrome.h"
 
 namespace armix::browser {
 // Presentation adapter only. The one existing WebView retains DOM/PCM
@@ -10,6 +11,8 @@ public:
     WebViewBrowserHost(juce::Component& mixer,BrowserEngineIngress& ingress,juce::File settings)
         : mixer_(mixer),workspace_(*this,settings.getChildFile("browser-workspace.json")){
         addAndMakeVisible(mixer_);
+        addChildComponent(shellTitlebar_);
+        shellTitlebar_.onCommand=[this](const char* op){if(onWindowCommand)onWindowCommand(op);};
         preparationStatus_.setColour(juce::Label::backgroundColourId,juce::Colour(0xff152126));
         preparationStatus_.setColour(juce::Label::textColourId,juce::Colour(0xffd2e8ed));
         preparationStatus_.setJustificationType(juce::Justification::centred);
@@ -27,6 +30,12 @@ public:
         removeChildComponent(&mixer_);
     }
     std::function<void()> onStateChanged,onAudioRequested,onAudioCancelled;
+    std::function<void(const char*)> onWindowCommand;
+    bool ownsWindowButtons() const noexcept {return shellTitlebar_.isVisible()&&shellTitlebar_.buttonsVisible();}
+    void admitShellTitlebar(){
+        if(!captionAdmitted_){captionAdmitted_=true;resized();}
+        shellTitlebar_.repaint();
+    }
     static bool runtimeAvailable(){return completeRuntime(executableDirectory().getChildFile("BrowserRuntime"));}
     static bool featureAvailable(){
 #if defined(_WIN32) && defined(ARMIX_BUILD_SOURCE_SHA)
@@ -72,8 +81,9 @@ public:
              commandsBottom<=160&&zoom>=.5&&zoom<=2.))return;
         const int nav=juce::roundToInt(navigationBottom*zoom);
         const int ribbon=juce::roundToInt(commandsBottom*zoom);
-        if(nav==navigationBottom_&&ribbon==ribbonBottom_)return;
-        navigationBottom_=nav;ribbonBottom_=ribbon;
+        const int captionWidth=juce::roundToInt(34*zoom);
+        if(nav==navigationBottom_&&ribbon==ribbonBottom_&&captionWidth==captionWidth_)return;
+        navigationBottom_=nav;ribbonBottom_=ribbon;captionWidth_=captionWidth;
         resized();
     }
     void paint(juce::Graphics& graphics)override{
@@ -85,6 +95,10 @@ public:
         const int top=std::min(navigationBottom_,ribbonFill_.getHeight());
         graphics.setColour(juce::Colour(0xff101519));
         graphics.fillRect(ribbonFill_.withHeight(top));
+        if(top>0){
+            graphics.setColour(juce::Colour(0x24a7b2ba));
+            graphics.fillRect(ribbonFill_.withHeight(1));
+        }
         if(top>=2){
             graphics.setColour(juce::Colour(0xff2fa9c8));
             graphics.fillRect(ribbonFill_.withY(top-2).withHeight(1));
@@ -115,8 +129,60 @@ public:
         const auto repaintArea=ribbonFill_.getUnion(fill);
         ribbonFill_=fill;repaint(repaintArea);
         workspace_.place(area,g);
+        const auto wasNative=ownsWindowButtons();
+        const auto shell=shellTitlebar(base,std::max(0,navigationBottom_-2));
+        const auto r=shell.extension;
+        shellTitlebar_.setBounds(r.x,r.y,r.w,r.h);
+        shellTitlebar_.setVisible(captionAdmitted_&&r.w>0&&r.h>0);
+        shellTitlebar_.setLayout(captionAdmitted_&&shell.pinsWindowButtons,captionWidth_);
+        if(wasNative!=ownsWindowButtons()&&onStateChanged)onStateChanged();
     }
 private:
+    // Window commands are owned by ConsoleWindow, not CEF. This transparent
+    // component covers only the title strip, never the Browser toolbar.
+    class DockCaption final : public juce::Component {
+    public:
+        DockCaption(){
+            min_.setTitle("Minimize ArSonMix");
+            max_.setTitle("Maximize or restore ArSonMix");
+            close_.setTitle("Close ArSonMix");
+            min_.onClick=[this]{send("MINIMISE");};
+            max_.onClick=[this]{send("TOGGLE_MAXIMISE");};
+            close_.onClick=[this]{send("CLOSE");};
+            for(auto* button:{&min_,&max_,&close_}){
+                button->useHardwareFocusTone(true);
+                addChildComponent(button);
+            }
+        }
+        std::function<void(const char*)> onCommand;
+        bool buttonsVisible()const noexcept{return min_.isVisible();}
+        void setLayout(bool show,int width){
+            width_=width;
+            for(auto* button:{&min_,&max_,&close_})button->setVisible(show);
+            resized();
+        }
+        void resized()override{
+            auto row=getLocalBounds();
+            const auto width=juce::jmin(width_,row.getWidth()/3);
+            for(auto* button:{&close_,&max_,&min_})button->setBounds(row.removeFromRight(width));
+        }
+        void mouseDrag(const juce::MouseEvent& e)override{
+            if(!sent_&&e.mods.isLeftButtonDown()&&e.getDistanceFromDragStart()>=5){
+                sent_=true;send("BEGIN_MOVE");
+            }
+        }
+        void mouseDown(const juce::MouseEvent&)override{sent_=false;}
+        void mouseDoubleClick(const juce::MouseEvent& e)override{
+            if(e.mods.isLeftButtonDown())send("TOGGLE_MAXIMISE");
+        }
+    private:
+        void send(const char* op){if(onCommand)onCommand(op);}
+        ui::MixerCaptionButton min_{juce::DocumentWindow::minimiseButton};
+        ui::MixerCaptionButton max_{juce::DocumentWindow::maximiseButton};
+        ui::MixerCaptionButton close_{juce::DocumentWindow::closeButton};
+        int width_=34;
+        bool sent_{};
+    };
     enum class Intent {restore,toggle,youtube};
     static juce::File executableDirectory(){
         return juce::File::getSpecialLocation(juce::File::currentExecutableFile).getParentDirectory();
@@ -198,6 +264,8 @@ private:
     juce::Component& mixer_;
     armix::native_mixer::NativeBrowserWorkspace workspace_;
     juce::Rectangle<int> ribbonFill_;
-    int navigationBottom_=34,ribbonBottom_=76; // approved 100% ribbon before DOM readback
+    DockCaption shellTitlebar_;
+    bool captionAdmitted_{};
+    int captionWidth_=34,navigationBottom_=34,ribbonBottom_=76; // approved 100% ribbon before DOM readback
 };
 }

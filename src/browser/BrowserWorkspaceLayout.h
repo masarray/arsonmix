@@ -25,6 +25,18 @@ constexpr WorkspaceGeometry belowMixerRibbon(WorkspaceGeometry g,int ribbonBotto
     g.splitter.y+=top;g.splitter.h-=top;
     return g;
 }
+// The Browser stays below the ribbon. The exposed part of the shell title
+// row is draggable; only the right-hand dock displaces the WebView buttons.
+struct ShellTitlebarGeometry {
+    Bounds extension{};
+    bool pinsWindowButtons=false;
+};
+constexpr ShellTitlebarGeometry shellTitlebar(WorkspaceGeometry g,int titleHeight) noexcept {
+    if(g.floating||g.browser.w<=0||titleHeight<=0)return {};
+    const bool right=g.browser.x>g.mixer.x;
+    return {{std::min(g.browser.x,g.splitter.x),0,g.browser.w+g.splitter.w,
+             std::min(g.mixer.h,titleHeight)},right};
+}
 // Single geometry authority for Browser navigation and input hit targets.
 inline constexpr int browserToolbarControlHeight=28; // approved WebView ribbon control height
 inline constexpr int browserToolbarHeight=browserToolbarControlHeight+8;
