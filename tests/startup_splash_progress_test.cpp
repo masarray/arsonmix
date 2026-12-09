@@ -55,5 +55,24 @@ int main()
         check (alpha >= 0.0f && alpha <= previous);
         previous = alpha;
     }
-    std::cout << "PASS: checkpoint transitions, timing retention, failures and bounded 240 ms dissolve\n";
+    using armix::startup::splashDissolveStartMs;
+    using armix::startup::splashMinimumVisibleMs;
+    check (splashMinimumVisibleMs == 1000.0);
+    // Fast startup: finish at one second from first paint, fade included.
+    check (splashDissolveStartMs (40.0, 120.0) == 800.0);
+    check (splashDissolveStartMs (40.0, 800.0) == 800.0);
+    // Slow startup: never begin the fade before the real ready event.
+    check (splashDissolveStartMs (40.0, 900.0) == 900.0);
+    check (splashDissolveStartMs (40.0, 8500.0) == 8500.0);
+    // Missing first paint is bounded, not a dependency on another event.
+    check (splashDissolveStartMs (-1.0, 120.0) == 880.0);
+    for (int ready = 40; ready < 12000; ++ready)
+    {
+        const auto start = splashDissolveStartMs (40.0, static_cast<double> (ready));
+        check (start >= ready);
+        check (start + splashDissolveMs >= 1040.0);
+        check (start - ready <= splashMinimumVisibleMs - splashDissolveMs);
+        check (splashDissolveAlpha (ready - start) == 1.0f);
+    }
+    std::cout << "PASS: startup checkpoints, bounded one-second visual minimum and monotonic dissolve\n";
 }

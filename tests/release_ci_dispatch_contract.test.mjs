@@ -15,7 +15,7 @@ function fakeApi({refSha=SHA,comments=[],runs=[],released=false,notesReady=true,
     calls.push({path,method,data});
     if(path==='/git/ref/heads/'+branch)
       return {ref:'refs/heads/'+branch,object:{sha:refSha}};
-    if(path==='/compare/main...'+SHA || path==='/compare/'+SHA+'...main') return {status:compareStatus,behind_by:compareBehind,ahead_by:compareAhead};
+    if(path==='/compare/main...'+SHA) return {status:compareStatus,behind_by:compareBehind,ahead_by:compareAhead};
     if(path.startsWith('/issues/450/comments'))return comments;
     if(path==='/releases/tags/'+releaseTag){
       if(released)return {tag_name:releaseTag};
@@ -439,11 +439,11 @@ test('Browser Beta qualifies once and promotion reuses only the exact successful
   assert.equal((await releaseDispatch({event:ev(base),api:initial.api})).kind,'dispatched');
   assert.equal(initial.calls.find(x=>x.method==='POST').data.inputs.promote_run,undefined);
   const run={id:123456,head_sha:SHA,display_title:'ArSonMix '+tag+' QUALIFY '+SHA,conclusion:'success'};
-  const promotion=fakeApi({releaseTag:tag,runs:[run],
+  const promotion=fakeApi({releaseTag:tag,runs:[run],compareStatus:'diverged',compareBehind:1,
     comments:[{...ev(base).comment,id:90}]});
   assert.equal((await releaseDispatch({event:ev(base+' 123456'),api:promotion.api})).kind,'dispatched');
   assert.equal(promotion.calls.find(x=>x.method==='POST').data.inputs.promote_run,'123456');
-  assert.ok(promotion.calls.some(x=>x.path==='/compare/'+SHA+'...main'));
+  assert.ok(!promotion.calls.some(x=>x.path.startsWith('/compare/')));
   const wrong=fakeApi({releaseTag:tag,runs:[{...run,head_sha:'b'.repeat(40)}]});
   await assert.rejects(releaseDispatch({event:ev(base+' 123456'),api:wrong.api}),/EXACT_SUCCESSFUL_QUALIFICATION/);
   assert.equal(wrong.calls.some(x=>x.method==='POST'),false);
