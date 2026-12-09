@@ -80,7 +80,7 @@ public:
         }
         next.profile=juce::StringArray{"MUSIC","MIXED","SPEECH"}[settings.profile];
         next.sensitivity=juce::StringArray{"-6 dB","0 dB","+6 dB"}[settings.sensitivity];
-        next.range=juce::StringArray{"80 Hz – 16 kHz","160 Hz – 8 kHz","500 Hz – 8 kHz"}[settings.range];
+        next.range=View::rangeLabel(settings.range);
         next.lift=juce::StringArray{"OFF","30 sec","2 min","5 min","10 min"}[settings.lift];
         if(notice_.isNotEmpty())next.status=notice_;
         const auto scope=next.scopeGeneration;view.setReadback(std::move(next));

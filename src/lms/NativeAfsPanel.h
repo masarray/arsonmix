@@ -19,13 +19,25 @@ public:
     enum class Mode {fixed,live,hold,detect,bypass};
     enum class Action {profile,sensitivity,range,lift,settings,ringout,freeze,remove,clearLive,history};
     struct Row { Filter filter{}; std::uint64_t generation{}; bool fixed{},frozen{}; };
+    // Explicit Unicode code points: do not rely on narrow-literal decoding
+    // across MSVC, JUCE and source serialization.
+    static juce::String rangeLabel(int choice){
+        const auto dash=juce::String::charToString(0x2013);
+        if(choice==1)return juce::String("160 Hz ")+dash+" 8 kHz";
+        if(choice==2)return juce::String("500 Hz ")+dash+" 8 kHz";
+        return juce::String("80 Hz ")+dash+" 16 kHz";
+    }
+    static juce::String scopeLabel(){return juce::String("MAIN L/R ")+juce::String::charToString(0x00b7)+" PRE-CROSSOVER";}
+    static juce::String filterListLabel(bool focused){
+        return focused?juce::String::charToString(0x2039)+" SPECTRUM":juce::String("FILTER LIST ")+juce::String::charToString(0x203a);
+    }
     struct Snapshot {
         std::array<Row,24> slots{};
         std::uint64_t scopeGeneration{},revision{};
         double rate=48000.;
         Mode mode=Mode::bypass;
         SpectrumSource source=SpectrumSource::pre;
-        juce::String profile="MUSIC",sensitivity="0 dB",range="80 Hz – 16 kHz",lift="2 min",status="NOT CONNECTED";
+        juce::String profile="MUSIC",sensitivity="0 dB",range=rangeLabel(0),lift="2 min",status="NOT CONNECTED";
         bool available=false;
         juce::StringArray history;
     };
@@ -172,7 +184,7 @@ private:
         switch(static_cast<Action>(action)){
             case Action::profile:menuItems_={"MUSIC","MIXED","SPEECH"};break;
             case Action::sensitivity:menuItems_={"-6 dB","0 dB","+6 dB"};break;
-            case Action::range:menuItems_={"80 Hz – 16 kHz","160 Hz – 8 kHz","500 Hz – 8 kHz"};break;
+            case Action::range:menuItems_={rangeLabel(0),rangeLabel(1),rangeLabel(2)};break;
             case Action::lift:menuItems_={"OFF","30 sec","2 min","5 min","10 min"};break;
             case Action::history:menuItems_=state_.history;if(menuItems_.isEmpty())menuItems_.add("No captured events");break;
             case Action::settings:menuItems_={"Profile: "+state_.profile,"Sensitivity: "+state_.sensitivity,"Range: "+state_.range,"Live lift: "+state_.lift,"Fixed filters saved / live filters temporary"};break;
@@ -233,7 +245,7 @@ public:
         const bool enabled=state_.available;
         const float titleWidth=geo_.wide?std::min(380.f,geo_.modes[0].x-16.f):geo_.title.w-44;
         text(g,"ARSON AFS  /  ADAPTIVE FEEDBACK SUPPRESSION",{10,3,titleWidth,24},geo_.wide?12.f:11.f,0xe5edf0);
-        if(geo_.wide&&geo_.modes[0].x>590)text(g,"MAIN L/R · PRE-CROSSOVER",{400,3,geo_.modes[0].x-410,24},11,0xbacfd6);
+        if(geo_.wide&&geo_.modes[0].x>590)text(g,scopeLabel(),{400,3,geo_.modes[0].x-410,24},11,0xbacfd6);
         const char* modes[]{"FIXED","LIVE","HOLD","DETECT","BYPASS"};
         for(int i=0;i<5;++i)key(g,geo_.modes[static_cast<std::size_t>(i)],modes[i],enabled&&int(state_.mode)==i,enabled);
         if(standalone_)drawImage(g,close_,rect(geo_.close));
@@ -257,7 +269,7 @@ public:
         }
         const auto l=rect(geo_.list);text(g,"CAPTURED FILTERS",{l.getX()+10,l.getY()+2,l.getWidth()-90,19},10,0xdbe8ed);
         text(g,juce::String(int(rows_.size())).paddedLeft('0',2)+" / 24",{l.getRight()-80,l.getY()+2,70,19},10,0xbce2da,juce::Justification::centredRight);
-        if(geo_.compact||geo_.listFocus)text(g,geo_.listFocus?"‹ SPECTRUM":"FILTER LIST ›",{l.getRight()-181,l.getY()+2,94,19},9,0x9ee3e9,juce::Justification::centredRight);
+        if(geo_.compact||geo_.listFocus)text(g,filterListLabel(geo_.listFocus),{l.getRight()-181,l.getY()+2,94,19},9,0x9ee3e9,juce::Justification::centredRight);
         constexpr std::array<float,6> col{.02f,.12f,.32f,.53f,.70f,.85f},cw{.10f,.20f,.21f,.17f,.15f,.14f};
         const char* heads[]{"ID","TYPE","Hz","CUT dB","BW Hz","STATE"};
         auto cell=[&](int i,float y,float h){return Rect(l.getX()+l.getWidth()*col[i],y,l.getWidth()*cw[i]-4,h);};
@@ -285,7 +297,7 @@ public:
         if(geo_.listFocus&&selected_>=0){
             const auto& f=state_.slots[static_cast<std::size_t>(selected_)].filter.spec;
             const auto y=std::max(geo_.rows.y+visible*rh+6,l.getBottom()-45.f);
-            text(g,"SELECTED "+juce::String(selected_+1).paddedLeft('0',2)+" · "+juce::String(f.hz,1)+" Hz / "+juce::String(-f.depthDb,1)+" dB / Q "+juce::String(f.hz/f.bandwidthHz,1),{l.getX()+10,y,l.getWidth()-20,20},10,0xb9d9e2);
+            text(g,"SELECTED "+juce::String(selected_+1).paddedLeft('0',2)+" "+juce::String::charToString(0x00b7)+" "+juce::String(f.hz,1)+" Hz / "+juce::String(-f.depthDb,1)+" dB / Q "+juce::String(f.hz/f.bandwidthHz,1),{l.getX()+10,y,l.getWidth()-20,20},10,0xb9d9e2);
         }
         if(geo_.wide){
             const char* labels[]{"PROFILE","SENSITIVITY","DETECT RANGE","LIVE LIFT","SOUNDCHECK","FILTER","","",""};
@@ -296,7 +308,7 @@ public:
             const juce::String vals[]{state_.profile,state_.sensitivity,state_.range,state_.lift,"SETTINGS","RING-OUT","FREEZE","REMOVE","CLEAR LIVE","HISTORY"};
             for(int i=0;i<10;++i)key(g,geo_.actions[static_cast<std::size_t>(i)],vals[i],i==0,enabled);
         }
-        text(g,"MAIN L/R · PRE-CROSSOVER  |  "+(enabled?(artworkReady()?state_.status:state_.status+" / ARTWORK MISSING"):juce::String("NOT CONNECTED")),rect(geo_.footer),9,0xaebfc6);
+        text(g,scopeLabel()+"  |  "+(enabled?(artworkReady()?state_.status:state_.status+" / ARTWORK MISSING"):juce::String("NOT CONNECTED")),rect(geo_.footer),9,0xaebfc6);
         if(menuAction_>=0){glass(g,menuBounds_);juce::Graphics::ScopedSaveState clip(g);g.reduceClipRegion(menuBounds_.getSmallestIntegerContainer());
             for(int i=0;i<menuItems_.size();++i){auto row=Rect(menuBounds_.getX()+6,menuBounds_.getY()+6+i*21,menuBounds_.getWidth()-12,21);if(row.getBottom()>menuBounds_.getBottom())break;
                 if(i%2){g.setColour(color(0x243840));g.fillRect(row);}text(g,menuItems_[i],row.reduced(4,0),11);}
