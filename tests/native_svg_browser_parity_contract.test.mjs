@@ -21,3 +21,19 @@ test('native CEF dock uses JUCE ownership and never enters the WebView peer path
   assert.match(native,/audioPanel\.toFront\(false\)/);
   assert.match(native,/menu\.addItem\(14,"YouTube"\)/);
 });
+
+test('Browser startup is once per launch; manual intents still retry after a missing runtime',()=>{
+  const host=read('src/browser/WebViewBrowserHost.h');
+  const restore=host.slice(host.indexOf('void restoreStartup()'),host.indexOf('void openYouTube()'));
+  assert.match(restore,/if\(startupRestoreRequested_\)return;\s*startupRestoreRequested_=true;/);
+  assert.match(restore,/!workspace_\.wantsStartupVisible\(\)\|\|canUseRuntime\(\)/);
+  assert.match(restore,/beginPreparation\(Intent::restore\)/);
+  for(const [method,intent] of [['openYouTube','youtube'],['toggle','toggle']]){
+    const begin=host.indexOf('void '+method+'()');
+    const action=host.slice(begin,host.indexOf('\n    void ',begin+5));
+    assert.match(action,/startupRestoreRequested_=true/);
+    assert.ok(action.includes('beginPreparation(Intent::'+intent+')'));
+    assert.match(action,/stopPreparation\(\);setPreparationStatus\(\{\}\);workspace_\./);
+  }
+  assert.match(host,/void close\(\)\{\s*startupRestoreRequested_=true;/);
+});

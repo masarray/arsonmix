@@ -89,19 +89,30 @@ public:
 #endif
     }
     void restoreStartup(){
-        if(canUseRuntime()||!workspace_.wantsStartupVisible())workspace_.restoreStartup();
-        else if(featureAvailable())beginPreparation(Intent::restore);
+        // The mixer services this from its 12 Hz control tick. Auto-restore
+        // must neither poll the filesystem forever nor relaunch failed setup.
+        if(startupRestoreRequested_)return;
+        startupRestoreRequested_=true;
+        if(!workspace_.wantsStartupVisible()||canUseRuntime())workspace_.restoreStartup();
+        else beginPreparation(Intent::restore);
     }
     void openYouTube(){
-        if(canUseRuntime())workspace_.openYouTube();
-        else beginPreparation(Intent::youtube);
+        startupRestoreRequested_=true; // explicit intent supersedes startup
+        if(canUseRuntime()){
+            stopPreparation();setPreparationStatus({});workspace_.openYouTube();
+        }else beginPreparation(Intent::youtube);
     }
     void toggle(){
-        if(canUseRuntime())workspace_.toggle();
-        else if(worker_){stopPreparation();setPreparationStatus({});}
+        startupRestoreRequested_=true;
+        if(canUseRuntime()){
+            stopPreparation();setPreparationStatus({});workspace_.toggle();
+        }else if(worker_){stopPreparation();setPreparationStatus({});}
         else beginPreparation(Intent::toggle);
     }
-    void close(){stopPreparation();setPreparationStatus({});workspace_.close();if(onStateChanged)onStateChanged();}
+    void close(){
+        startupRestoreRequested_=true;
+        stopPreparation();setPreparationStatus({});workspace_.close();if(onStateChanged)onStateChanged();
+    }
     bool audioSessionActive()const noexcept{return workspace_.audioSessionActive();}
     bool canClose()const noexcept{return worker_!=nullptr||workspace_.canClose();}
     bool visible()const noexcept{return workspace_.visible();}
@@ -321,7 +332,7 @@ private:
     std::unique_ptr<juce::ChildProcess> worker_;
     juce::uint32 started_{};
     Intent pending_=Intent::restore;
-    bool prepared_{};
+    bool prepared_{},startupRestoreRequested_{};
     juce::Component& mixer_;
     const Presentation presentation_;
     juce::Component mixerPlane_;
