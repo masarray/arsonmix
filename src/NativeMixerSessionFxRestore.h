@@ -69,9 +69,10 @@ public:
     // Durable catalog identity from FIELD. An official edition may omit
     // this processor, but that must not turn a built-in into external code.
     // Enumerate known optional IDs; never infer trust from an ID prefix.
+    static constexpr auto portableFluxId="armix.builtin.bender.v1";
     static const char* omittedEditionFx(const juce::String& id) {
 #if !defined(ARMIX_NATIVE_BENDER_CANDIDATE)
-        if(id=="armix.builtin.bender.v1")return "ArSon Bender FLUX";
+        if(id==portableFluxId)return "ArSon Bender FLUX";
 #endif
         juce::ignoreUnused(id);
         return nullptr;
@@ -201,20 +202,24 @@ public:
                     const auto* builtIn=armix::builtin_fx::findNativeBuiltInFx(insert.catalogId);
                     const auto* omitted=omittedEditionFx(insert.catalogId);
                     const auto* localName=omitted?omitted:(builtIn?builtIn->name:nullptr);
+                    // FLUX sessions move between FIELD and the installer.
+                    // A verified but unsupported FX state/device format is
+                    // local to its serial slot, not a routing failure.
+                    const bool canHold=localName&&(omitted||heldBuiltIns||insert.catalogId==portableFluxId);
                     juce::String error;
                     try {
                         error=external&&!builtIn&&!omitted?(*external)(insert,state,processor):
                             prepareProcessor(insert,&state,formats,sampleRate,frames,processor,&faultDryEligible);
                     } catch(const std::bad_alloc&) {throw;}
                     catch(...) {
-                        if(!heldBuiltIns||!builtIn)throw;
+                        if(!canHold||!builtIn)throw;
                         error=builtIn->prepareException;
                     }
                     bool heldSlot=false;
                     if(error.isNotEmpty()||!processor) {
                         // No fallbacks for corrupt manifest/hash, missing state,
                         // untrusted VST3, graph, or hardware validation errors.
-                        if(!omitted&&(!heldBuiltIns||!builtIn))
+                        if(!canHold)
                             return error.isNotEmpty()?error:juce::String("Saved FX prepared owner unavailable");
                         // Never leak unprocessed SEND into a parallel return.
                         // Keep a failed limiter protective rather than expose
