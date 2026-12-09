@@ -2,6 +2,7 @@
 #pragma once
 #include "LmsOfflineDraft.h"
 #include "AfsRuntime.h"
+#include "PreparedInputPeq.h"
 #include "../core/RealtimeRoutePublisher.h"
 #include <bitset>
 
@@ -44,7 +45,9 @@ private:
     struct Transition {
         std::shared_ptr<Plan> old,next; // no refcount traffic on AUDIO
         std::shared_ptr<afs::Runtime> afsRuntime; // leased by the transition; shared across plan edits
-        std::array<float,8192> afsL{},afsR{}; // private branch scratch, prepared before publication
+        std::array<float,8192> afsL{},afsR{}; // shared private source-stage scratch
+        std::shared_ptr<PreparedInputPeq> inputNext,inputPrevious;
+        int inputFade=fadeSamples;
         // Warm replacement delay history while the old authorized path plays.
         int elapsed=0,warmup=0;
         std::array<int,maxPins> ramp{};
@@ -88,7 +91,7 @@ private:
     static bool sameDspExceptGain(const Intent& a,const Intent& b) noexcept {
         if(a.epoch!=b.epoch||a.rate!=b.rate||a.count!=b.count||a.capacity!=b.capacity||
            a.design.ways!=b.design.ways||a.design.stereo!=b.design.stereo||
-           a.design.crossoverHz!=b.design.crossoverHz||a.routes.size()!=b.routes.size())return false;
+           a.design.crossoverHz!=b.design.crossoverHz||a.design.inputPeq!=b.design.inputPeq||a.routes.size()!=b.routes.size())return false;
         for(std::size_t i=0;i<a.routes.size();++i){
             const auto& x=a.routes[i];const auto& y=b.routes[i];
             if(x.outputId!=y.outputId||x.identity!=y.identity||x.ordinal!=y.ordinal||x.mute!=y.mute)return false;
@@ -206,6 +209,13 @@ public:
                 ++afsScope_;afsRuntime_->setSource(afsSource_);
             }
             t->afsRuntime=afsRuntime_;
+            const bool inputChanged=!prior||!prior->inputNext||!prior->inputNext->matches(desired_->rate,desired_->design.inputPeq);
+            if(inputChanged){
+                t->inputNext=std::make_shared<PreparedInputPeq>(desired_->rate,desired_->design.inputPeq);
+                if(prior&&prior->inputNext&&(prior->inputNext->active()||t->inputNext->active())){
+                    t->inputPrevious=prior->inputNext;t->inputFade=0;
+                }
+            }else t->inputNext=prior->inputNext;
             t->gainCount=desired_->routes.size();publishGains(*t,*desired_);
             if(current_&&current_->epoch==epoch&&current_->count==plan->count&&current_->capacity==plan->capacity)
                 t->old=current_;
@@ -218,7 +228,7 @@ public:
             const auto rev=publisher_.lastRevision();
             const auto result=prior?publisher_.publishContinuous(std::move(snap),rev,epoch):
                 publisher_.publish(std::move(snap),rev,epoch);
-            if(result==Publisher::Result::applied){current_=std::move(plan);dirty_=false;failed_=false;}
+            if(result==Publisher::Result::applied){current_=std::move(plan);dirty_=false;failed_=false;if(inputChanged&&prior)afsRuntime_->invalidateAnalysis();}
             else if(result!=Publisher::Result::retirementFull){dirty_=false;failed_=true;}
         }catch(...){dirty_=false;failed_=true;}
     }
@@ -285,6 +295,12 @@ public:
                 }
             }
             const int transitionFrames=t->warmup+fadeSamples;
+            bool copied=false;
+            if(t->inputNext&&(t->inputNext->active()||t->inputFade<fadeSamples)){
+                std::copy_n(l,n,t->afsL.data());std::copy_n(r,n,t->afsR.data());copied=true;
+                PreparedInputPeq::render(*t->inputNext,t->inputPrevious.get(),t->inputFade,fadeSamples,t->afsL.data(),t->afsR.data(),n);
+                l=t->afsL.data();r=t->afsR.data();
+            }
             if(auto* afs=t->afsRuntime.get()){
                 bool eligible=false;
                 for(int pin=0;pin<count;++pin){
@@ -295,7 +311,7 @@ public:
                 }
                 if(!eligible)afs->process(nullptr,nullptr,0,false);
                 else if(afs->requiresPcm()){
-                    std::copy_n(l,n,t->afsL.data());std::copy_n(r,n,t->afsR.data());
+                    if(!copied){std::copy_n(l,n,t->afsL.data());std::copy_n(r,n,t->afsR.data());}
                     afs->process(t->afsL.data(),t->afsR.data(),static_cast<std::size_t>(n),true);
                     l=t->afsL.data();r=t->afsR.data();
                 }

@@ -816,6 +816,7 @@ class Codec final {
         juce::Array<juce::var> cutoffs,outputs;
         for(const auto hz:d.crossoverHz)cutoffs.add(hz);
         set(root,"crossoverHz",juce::var(cutoffs));
+        if(!d.inputPeq.empty()){juce::Array<juce::var> bands;for(const auto& eq:d.inputPeq){auto band=object();set(band,"frequencyHz",eq.frequencyHz);set(band,"q",eq.q);set(band,"gainDb",eq.gainDb);set(band,"enabled",eq.enabled);bands.add(band);}set(root,"inputPeq",juce::var(bands));}
         for(const auto& p:d.outputs) {
             auto out=object();
             set(out,"outputId",juce::String::fromUTF8(p.outputId.c_str()));
@@ -861,7 +862,7 @@ class Codec final {
         using armix::lms::OfflineSpeakerDraft;
         using armix::lms::OfflineSpeakerDraftPolicy;
         if(!strictKeys(v,{"schema","version","designRateHz","ways",
-                          "stereo","crossoverHz","outputs","afs"})||
+                          "stereo","crossoverHz","outputs","afs","inputPeq"})||
            get(v,"schema").toString()!="arsonmix.lms.offline-draft.v1")
             return false;
         OfflineSpeakerDraft next;
@@ -876,6 +877,14 @@ class Codec final {
             double value=0.;
             if(!real(item,value,20.,384000.))return false;
             next.crossoverHz.push_back(value);
+        }
+        if(v.getDynamicObject()->hasProperty("inputPeq")){
+            const auto eq=get(v,"inputPeq");const auto* bands=eq.getArray();if(!bands||bands->size()>8)return false;
+            for(const auto& b:*bands){armix::lms::ParametricBand row;
+                if(!strictKeys(b,{"frequencyHz","q","gainDb","enabled"})||!real(get(b,"frequencyHz"),row.frequencyHz,20.,384000.)||
+                   !real(get(b,"q"),row.q,.1,18.)||!real(get(b,"gainDb"),row.gainDb,-18.,18.)||!strictBool(get(b,"enabled"),row.enabled))return false;
+                next.inputPeq.push_back(row);
+            }
         }
         for(const auto& item:*list) {
             if(!strictKeys(item,{"outputId","sourceSide","section",

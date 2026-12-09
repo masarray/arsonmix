@@ -91,7 +91,7 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
     int rows_=10;
     std::array<armix::ui::meter::LaneState,2> mainLanes_{};
     std::uint64_t mainEpoch_=0,mainFrame_=0;
-    enum class Module { peq, compressor, delay, limiter, routing, outputMap };
+    enum class Module { peq, inputPeq, compressor, delay, limiter, routing, outputMap };
     Module module_=Module::peq;
     CompressorGrHistory compHistory_;
     std::uint64_t compEpoch_=0,compPlan_=0,compRevision_=0;
@@ -244,15 +244,17 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
     R closeKey()const {auto m=dspRect();if(module_==Module::compressor&&compGeometry().fits)return compRect(compGeometry().close);return {m.getRight()-46,m.getY()+3,38,26};}
     R dspLinkKey()const {auto m=dspRect();if(module_==Module::compressor&&compGeometry().fits)return compRect(compGeometry().link);return {m.getRight()-148,m.getY()+3,94,26};}
     R editorBody()const {return dspRect().reduced(10,0).withTrimmedTop(42).withTrimmedBottom(27);}
+    bool isPeq()const noexcept{return module_==Module::peq||module_==Module::inputPeq;}
+    const std::vector<ParametricBand>& activePeq(const OutputPatch& p)const{return module_==Module::inputPeq?design()->inputPeq:p.peq;}
     R moduleGraph()const {
         auto b=editorBody();
         if(module_==Module::compressor&&compGeometry().fits)return compRect(compGeometry().graph);
-        if(module_==Module::peq)return b.getWidth()>=900?b.withWidth(b.getWidth()*65/100).withHeight(178):b.withHeight(155);
+        if(isPeq())return b.getWidth()>=900?b.withWidth(b.getWidth()*65/100).withHeight(178):b.withHeight(155);
         return b.withWidth(b.getWidth()*(module_==Module::limiter?52:43)/100).withTrimmedBottom(36);
     }
     R controls()const {
         auto b=editorBody();auto g=moduleGraph();
-        if(module_==Module::peq&&b.getWidth()<900)return b.withTrimmedTop(g.getHeight()+6);
+        if(isPeq()&&b.getWidth()<900)return b.withTrimmedTop(g.getHeight()+6);
         return b.withTrimmedLeft(g.getWidth()+8);
     }
     R gridCell(R b,int i,int cols,int rowHeight,int gap=4)const{
@@ -290,7 +292,12 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
         const auto* d=design();if(!d||!dspOutput()||rev!=engine_.dlmsDesignRevision()){
             notice_="Output changed / reopen inspector";repaint();return false;
         }
-        auto next=*d;std::vector<std::string> ids;
+        auto next=*d;
+        if(module_==Module::inputPeq){
+            if(!e.peq||!OfflineSpeakerDraftPolicy::validPeq(*e.peq,rate(next))||!OfflineSpeakerDraftPolicy::validPeq(*e.peq,next.designRateHz)){notice_="Invalid input PEQ";repaint();return false;}
+            next.inputPeq=*e.peq;return commit(std::move(next),rev);
+        }
+        std::vector<std::string> ids;
         const auto section=dspOutput()->section;
         for(const auto& p:next.outputs)if(p.outputId==dspId_||(linked_&&p.section==section))ids.push_back(p.outputId);
         if(!Editor::editOutputs(next,ids,e)){notice_="Invalid DSP value";repaint();return false;}
@@ -317,7 +324,7 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
                 case Field::delay:e.delayMs=value;break;
                 case Field::ceiling:e.ceilingDbfs=value;break;
                 case Field::frequency:case Field::q:case Field::peqGain:{
-                    auto eq=p->peq;
+                    auto eq=activePeq(*p);
                     if(fieldBand_<0||fieldBand_>=int(eq.size()))return;
                     auto& b=eq[static_cast<std::size_t>(fieldBand_)];
                     if(field_==Field::frequency)b.frequencyHz=value;
@@ -351,7 +358,7 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
     R responsePlot()const{if(module_==Module::compressor&&compGeometry().fits)return compRect(compGeometry().slope);return moduleGraph().withTrimmedLeft(30).withTrimmedRight(12).withTrimmedTop(23).withTrimmedBottom(22);}
     void drawModuleGraph(juce::Graphics& g,const OutputPatch& p){
         auto outer=moduleGraph(),b=responsePlot();recess(g,outer);
-        const bool eq=module_==Module::peq;
+        const bool eq=isPeq();
         auto label=outer.withHeight(20).reduced(6,0);
         if(module_==Module::compressor&&compGeometry().fits)label.setY(b.getY()-23);
         text(g,eq?"PARAMETRIC RESPONSE":module_==Module::compressor?"COMPRESSOR SLOPE":"DIGITAL SAMPLE CEILING",label,10.f);
@@ -360,7 +367,7 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
         if(moduleCurveBounds_!=b||moduleCurveRevision_!=rev||moduleCurveKind_!=module_||moduleCurveId_!=p.outputId||moduleCurveRate_!=sr){
             moduleCurveBounds_=b;moduleCurveRevision_=rev;moduleCurveKind_=module_;moduleCurveId_=p.outputId;moduleCurveRate_=sr;moduleCurve_.clear();
             std::array<Biquad,8> bands{};std::size_t count=0;
-            if(eq)for(const auto& v:p.peq)if(v.enabled&&count<bands.size())bands[count++]=Biquad::peak(sr,v.frequencyHz,v.q,v.gainDb);
+            if(eq)for(const auto& v:activePeq(p))if(v.enabled&&count<bands.size())bands[count++]=Biquad::peak(sr,v.frequencyHz,v.q,v.gainDb);
             const int samples=std::clamp(b.getWidth(),64,512);
             for(int i=0;i<=samples;++i){
                 const double u=double(i)/samples;double db=0.;
@@ -385,7 +392,7 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
         if(eq){for(int hz:{20,100,1000,10000,20000})if(hz<=maximumHz(sr)){const int x=b.getX()+juce::roundToInt(fractionAt(hz,sr)*b.getWidth());text(g,hz>=1000?juce::String(hz/1000)+"k":juce::String(hz),{x-15,b.getBottom()+3,30,17},9.f,juce::Colour(0xff94aeb8),juce::Justification::centred);}}
         else{for(int n=0;n<=2;++n)text(g,juce::String(-60+30*n),{b.getX()+n*b.getWidth()/2-15,b.getBottom()+3,30,17},9.f,juce::Colour(0xff94aeb8),juce::Justification::centred);g.setColour(juce::Colour(0xff607581));g.drawLine(float(b.getX()),float(b.getBottom()),float(b.getRight()),float(b.getY()));}
         g.setColour(juce::Colour(0xff65d3ec));g.strokePath(moduleCurve_,juce::PathStrokeType(1.8f));
-        if(eq)for(std::size_t i=0;i<p.peq.size();++i){const auto& v=p.peq[i];const float x=float(b.getX()+fractionAt(v.frequencyHz,sr)*b.getWidth()),y=float(b.getY()+(12.-std::clamp(v.gainDb,-12.,12.))*b.getHeight()/24.);g.setColour(int(i)==selectedBand_?juce::Colour(0xffe3f5fa):juce::Colour(0xff65d3ec));g.drawEllipse(x-4.f,y-4.f,8.f,8.f,1.5f);}
+        if(eq)for(std::size_t i=0;i<activePeq(p).size();++i){const auto& v=activePeq(p)[i];const float x=float(b.getX()+fractionAt(v.frequencyHz,sr)*b.getWidth()),y=float(b.getY()+(12.-std::clamp(v.gainDb,-12.,12.))*b.getHeight()/24.);g.setColour(int(i)==selectedBand_?juce::Colour(0xffe3f5fa):juce::Colour(0xff65d3ec));g.drawEllipse(x-4.f,y-4.f,8.f,8.f,1.5f);}
     }
     void paintComp(juce::Graphics& g,const OutputPatch& p){
         drawModuleGraph(g,p);
@@ -440,14 +447,14 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
     }
     void paintDsp(juce::Graphics& g,const OutputPatch& p){
         auto m=dspRect();metal(g,m);face(g,m.withHeight(32),juce::Colour(0xff344a55));
-        const char* title=module_==Module::peq?"OUTPUT PEQ":module_==Module::compressor?"COMPRESSOR":module_==Module::delay?"DELAY / POL":module_==Module::limiter?"LIMITER":module_==Module::routing?"ROUTING":"OUTPUT MAP";
+        const char* title=module_==Module::inputPeq?"INPUT PEQ":module_==Module::peq?"OUTPUT PEQ":module_==Module::compressor?"COMPRESSOR":module_==Module::delay?"DELAY / POL":module_==Module::limiter?"LIMITER":module_==Module::routing?"ROUTING":"OUTPUT MAP";
         const bool map=module_==Module::routing||module_==Module::outputMap;
-        text(g,juce::String(title)+(map?juce::String(" / SYSTEM"):juce::String(" / ")+juce::String(p.outputId)),m.withHeight(32).withTrimmedLeft(10).withTrimmedRight(map?48:154),13.f);
-        if(editorClose_.isValid())g.drawImageWithin(editorClose_,closeKey().getX(),closeKey().getY(),closeKey().getWidth(),closeKey().getHeight(),juce::RectanglePlacement::centred);else key(g,closeKey(),"X");if(!map)key(g,dspLinkKey(),linked_?"Link L/R":"Independent",linked_);
-        if(module_==Module::peq){
-            drawModuleGraph(g,p);
-            for(int n=0;n<8;++n)key(g,bandKey(n),juce::String(n+1),n==selectedBand_&&n<int(p.peq.size()));
-            if(selectedBand_>=0&&selectedBand_<int(p.peq.size())){const auto& q=p.peq[static_cast<std::size_t>(selectedBand_)];drawValue(g,peqValue(0),"Frequency",juce::String(q.frequencyHz,1)+" Hz");drawValue(g,peqValue(1),"Gain",juce::String(q.gainDb,1)+" dB");drawValue(g,peqValue(2),"Q",juce::String(q.q,2));drawValue(g,peqValue(3),"Band state",q.enabled?"ON":"OFF");}
+        text(g,juce::String(title)+(map?juce::String(" / SYSTEM"):module_==Module::inputPeq?juce::String(" / MAIN L/R"):juce::String(" / ")+juce::String(p.outputId)),m.withHeight(32).withTrimmedLeft(10).withTrimmedRight(map?48:154),13.f);
+        if(editorClose_.isValid())g.drawImageWithin(editorClose_,closeKey().getX(),closeKey().getY(),closeKey().getWidth(),closeKey().getHeight(),juce::RectanglePlacement::centred);else key(g,closeKey(),"X");if(!map&&module_!=Module::inputPeq)key(g,dspLinkKey(),linked_?"Link L/R":"Independent",linked_);
+        if(isPeq()){
+            const auto& bands=activePeq(p);drawModuleGraph(g,p);
+            for(int n=0;n<8;++n)key(g,bandKey(n),juce::String(n+1),n==selectedBand_&&n<int(bands.size()));
+            if(selectedBand_>=0&&selectedBand_<int(bands.size())){const auto& q=bands[static_cast<std::size_t>(selectedBand_)];drawValue(g,peqValue(0),"Frequency",juce::String(q.frequencyHz,1)+" Hz");drawValue(g,peqValue(1),"Gain",juce::String(q.gainDb,1)+" dB");drawValue(g,peqValue(2),"Q",juce::String(q.q,2));drawValue(g,peqValue(3),"Band state",q.enabled?"ON":"OFF");}
             else text(g,"Add a PEQ band",controls().withTrimmedTop(32).withHeight(40),12.f);
             key(g,peqAction(0),"+ Add");key(g,peqAction(1),"Delete");key(g,peqAction(2),"Bypass band");
         }else if(module_==Module::compressor){
@@ -471,7 +478,7 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
         const auto* p=dspOutput();if(!p){closeDsp();return;}
         if(closeKey().contains(at)||!dspRect().contains(at)){closeDsp();return;}
         cancelEntry();Editor::Edit e;const auto rev=engine_.dlmsDesignRevision();
-        if(module_!=Module::routing&&module_!=Module::outputMap&&dspLinkKey().contains(at)){linked_=!linked_;repaint();return;}
+        if(module_!=Module::routing&&module_!=Module::outputMap&&module_!=Module::inputPeq&&dspLinkKey().contains(at)){linked_=!linked_;repaint();return;}
         if(module_==Module::compressor){
             if(compToggle().contains(at)){auto c=p->compressor;c.enabled=!c.enabled;e.compressor=c;editDsp(e,rev);return;}
             const auto& c=p->compressor.settings;const float values[]{c.thresholdDb,c.ratio,c.attackMs,c.releaseMs,c.kneeDb,c.makeupDb};
@@ -488,7 +495,7 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
             else if(limitToggle().contains(at)){e.limiterEnabled=!p->limiterEnabled;editDsp(e,rev);}return;
         }
         if(module_==Module::routing||module_==Module::outputMap){if(const auto* d=design())for(int n=0;n<mapRows()&&mapFirst_+n<int(d->outputs.size());++n)if(mapPort(n).contains(at)){auto id=d->outputs[static_cast<std::size_t>(mapFirst_+n)].outputId;selectedOutput_=id;closeDsp();openPorts(id);return;}return;}
-        auto eq=p->peq;
+        auto eq=activePeq(*p);
         for(int n=0;n<8;++n)if(bandKey(n).contains(at)){selectedBand_=n;repaint();return;}
         if(responsePlot().contains(at)&&design()){auto b=responsePlot();const auto sr=rate(*design());double dist=18.;for(std::size_t n=0;n<eq.size();++n){double dx=std::abs(at.x-(b.getX()+fractionAt(eq[n].frequencyHz,sr)*b.getWidth()));if(dx<dist){dist=dx;selectedBand_=int(n);}}repaint();return;}
         if(peqAction(0).contains(at)){if(eq.size()<8){eq.push_back(ParametricBand{});const int next=int(eq.size())-1;e.peq=std::move(eq);if(editDsp(e,rev))selectedBand_=next;}return;}
@@ -652,6 +659,9 @@ public:
         view.closeDsp();view.handlePress(view.chainKey(4).getCentre());if(view.module_!=Module::peq)return 17;
         view.handlePress(view.peqAction(0).getCentre());if(view.dspOutput()->peq.empty())return 18;
         if(!save("peq",544,652,false,false))return 19;
+        view.closeDsp();view.handlePress(view.chainKey(1).getCentre());if(view.module_!=Module::inputPeq)return 25;
+        view.handlePress(view.peqAction(0).getCentre());if(view.design()->inputPeq.size()!=1)return 26;
+        if(!save("input-peq",700,692,false,false))return 27;
         view.closeDsp();view.handlePress(view.chainKey(8).getCentre());if(view.module_!=Module::outputMap)return 20;
         if(!save("output-map",544,652,false,false))return 21;
         view.closeDsp();
@@ -683,8 +693,8 @@ public:
             if(getWidth()>=1400)text(g,"MAIN L/R",{18,9,98,26},12.f,juce::Colour(0xff95e4f8));
             constexpr const char* modules[]{"ROUTING","INPUT PEQ","AFS","CROSSOVER","OUTPUT PEQ","DELAY / POL","COMP","LIMITER","OUTPUT MAP"};
             constexpr const char* compactModules[]{"ROUTE","IN PEQ","AFS","XOVER","OUT PEQ","DELAY/POL","COMP","LIMIT","OUT MAP"};
-            for(int n=0;n<9;++n){juce::Graphics::ScopedSaveState state(g);if(n==1)g.setOpacity(.42f);
-                const bool on=afsInlineActive_||floatingAfsVisible()?n==2:dspId_.empty()?n==3:n==0?module_==Module::routing:n==4?module_==Module::peq:n==5?module_==Module::delay:n==6?module_==Module::compressor:n==7?module_==Module::limiter:n==8&&module_==Module::outputMap;
+            for(int n=0;n<9;++n){juce::Graphics::ScopedSaveState state(g);
+                const bool on=afsInlineActive_||floatingAfsVisible()?n==2:dspId_.empty()?n==3:n==0?module_==Module::routing:n==1?module_==Module::inputPeq:n==4?module_==Module::peq:n==5?module_==Module::delay:n==6?module_==Module::compressor:n==7?module_==Module::limiter:n==8&&module_==Module::outputMap;
                 key(g,chainKey(n),getWidth()<800?compactModules[n]:modules[n],on);}
             if(getWidth()>=1700)text(g,"Stereo "+juce::String(d->ways)+"-way / "+juce::String(int(d->outputs.size()))+" outputs",{getWidth()-260,9,242,26},12.f,juce::Colour(0xff95e4f8),juce::Justification::centredRight);
         }
@@ -774,7 +784,7 @@ public:
         for(int n=0;n<9;++n)if(chainKey(n).contains(at)){
             if(n!=2)closeAfs();
             switch(n){case 0:openSelectedDsp(Module::routing);break;
-                case 1:notice_="Input PEQ binding pending";repaint();break;
+                case 1:openSelectedDsp(Module::inputPeq);break;
                 case 2:openAfs();break;
                 case 3:filterOverlay_=false;repaint();break;
                 case 4:openSelectedDsp(Module::peq);break;case 5:openSelectedDsp(Module::delay);break;

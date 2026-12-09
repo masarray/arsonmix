@@ -25,6 +25,7 @@ struct OfflineSpeakerDraft final {
     // portIdentity MUST be blank, all outputs muted and voltageModel empty.
     std::vector<OutputPatch> outputs;
     afs::SavedSettings afsSettings{}; // disconnected fixed filters/options only
+    std::vector<ParametricBand> inputPeq; // linked MAIN L/R, before AFS and crossover
 };
 class OfflineSpeakerDraftPolicy final {
     static bool token(const std::string& s,std::size_t max) noexcept {
@@ -34,12 +35,17 @@ class OfflineSpeakerDraftPolicy final {
                 [](unsigned char c){return c>=32&&c<=126;});
     }
 public:
+    static bool validPeq(const std::vector<ParametricBand>& bands,double rate) noexcept {
+        if(bands.size()>8)return false;
+        for(const auto& b:bands)if(!std::isfinite(b.frequencyHz)||b.frequencyHz<20.||b.frequencyHz>=rate*.45||!std::isfinite(b.q)||b.q<.1||b.q>18.||!std::isfinite(b.gainDb)||b.gainDb< -18.||b.gainDb>18.)return false;
+        return true;
+    }
     [[nodiscard]] static bool valid(const OfflineSpeakerDraft& d) {
         if(d.version!=OfflineSpeakerDraft::formatVersion||!d.afsSettings.valid(d.designRateHz)||
            !std::isfinite(d.designRateHz)||d.designRateHz<8000.||
            d.designRateHz>384000.||d.ways<1||d.ways>16||
            d.crossoverHz.size()!=static_cast<std::size_t>(d.ways-1)||
-           d.outputs.size()>256)return false;
+           d.outputs.size()>256||!validPeq(d.inputPeq,d.designRateHz))return false;
         double previous=15.;
         for(const auto hz:d.crossoverHz) {
             if(!std::isfinite(hz)||hz<20.||hz<=previous*1.01||
@@ -57,13 +63,7 @@ public:
                !std::isfinite(p.delayMs)||p.delayMs<0.||p.delayMs>500.||
                !std::isfinite(p.ceilingDbfs)||p.ceilingDbfs< -60.||
                p.ceilingDbfs>0.||p.peq.size()>8||!armix::builtin_fx::ChannelCompressor::validSettings(p.compressor.settings))return false;
-            for(const auto& b:p.peq) {
-                if(!std::isfinite(b.frequencyHz)||b.frequencyHz<20.||
-                   b.frequencyHz>=d.designRateHz*.45||
-                   !std::isfinite(b.q)||b.q<.1||b.q>18.||
-                   !std::isfinite(b.gainDb)||b.gainDb< -18.||
-                   b.gainDb>18.)return false;
-            }
+            if(!validPeq(p.peq,d.designRateHz))return false;
         }
         return true;
     }

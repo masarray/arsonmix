@@ -26,6 +26,7 @@ struct VerifiedOutputPort final {
 struct ParametricBand final {
     double frequencyHz=1000.,q=0.70710678118,gainDb=0.;
     bool enabled=true; // same bypass semantics as LMS Output EQ editor
+    bool operator==(const ParametricBand&)const noexcept=default;
 };
 // CONTROL-origin voltage model. Values are REQUIRED measured/manufacturer data,
 // NOT defaults and NOT a browser checkbox. A validated value set is not proof
