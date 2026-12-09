@@ -71,6 +71,27 @@ class BrowserRuntimeDelivery(unittest.TestCase):
         self.assertNotEqual(self.run_stage().returncode, 0)
         self.assertFalse(self.archive.exists())
 
+    def test_incomplete_close_or_hide_proof_never_packages(self):
+        for missing in ("hiddenPcmContinued", "closeMicContinued", "closeTreeAndWorkerReaped",
+                        "sameProfileRestart", "heartbeatStall", "jobLimits"):
+            with self.subTest(missing=missing):
+                self.write_receipt(missing)
+                self.assertNotEqual(self.run_stage().returncode, 0)
+                self.assertFalse(self.archive.exists())
+                self.assertFalse((self.dist / "BrowserRuntime").exists())
+
+    def test_broker_retries_reuse_the_browser_audio_intent(self):
+        # Source binding guard, not a replacement for the CEF runtime fixture.
+        source = (SCRIPT.parents[1] / "src/browser/NativeBrowserWorkspace.h").read_text(encoding="utf-8")
+        ensure = source.split("void ensureStarted()", 1)[1].split("void closeRuntime()", 1)[0]
+        self.assertIn("if(session.running()||session.reopenPending())return;", ensure)
+        self.assertIn("if(started&&onAudioStarted)onAudioStarted();", ensure)
+        self.assertEqual(source.count("if(onAudioRequested)onAudioRequested();"), 1)
+        retry = source.split("void reloadPage()", 1)[1].split("void send(Action a)", 1)[0]
+        self.assertIn("navigate(currentUrl.isNotEmpty()?currentUrl:address.getText());", retry)
+        self.assertIn("ensureStarted();if(session.send(Action::navigate", source)
+        self.assertIn("if(onAudioCancelled)onAudioCancelled();", source)
+
     def test_final_zip_contains_runtime_and_verified_manifest(self):
         result = self.run_stage()
         self.assertEqual(result.returncode, 0, result.stderr)

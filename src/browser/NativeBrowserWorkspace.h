@@ -499,7 +499,7 @@ public:
         viewport.onAddressFocus=[this]{address.grabKeyboardFocus();address.selectAll();};
         viewport.onStatus=[this]{updateStatus();};
         back.onClick=[this]{send(Action::back);};forward.onClick=[this]{send(Action::forward);};
-        reload.onClick=[this]{send(Action::reload);};home.onClick=[this]{navigate("https://www.youtube.com/");};
+        reload.onClick=[this]{reloadPage();};home.onClick=[this]{navigate("https://www.youtube.com/");};
         dockL.onClick=[this]{if(onDock)onDock(BrowserDock::left);};dockR.onClick=[this]{if(onDock)onDock(BrowserDock::right);};
         floatButton.onClick=[this]{if(onFloat)onFloat();};
         zoomMinus.onClick=[this]{session.send(Action::zoom,-1);};
@@ -524,7 +524,7 @@ public:
                 [safe=juce::Component::SafePointer<BrowserPanel>(this),saved,url](int i){
                     if(!safe||!safe->isShowing())return; // ignore a popup callback after the view was hidden/closed
                     if(i==1)juce::SystemClipboard::copyTextToClipboard(url);
-                    else if(i==2)safe->send(Action::reload);
+                    else if(i==2)safe->reloadPage();
                     else if(i==3){if(safe->onClose)safe->onClose();}
                     else if(i==8){if(safe->onHide)safe->onHide();}
                     else if(i==4){if(safe->bookmarks.contains(url))safe->bookmarks.removeString(url);
@@ -540,10 +540,17 @@ public:
         back.setTitle("Back");forward.setTitle("Forward");reload.setTitle("Reload");home.setTitle("YouTube home");more.setTitle("Browser menu and bookmarks");
     }
     ~BrowserPanel()override{for(auto* b:buttons())b->setLookAndFeel(nullptr);}
-    std::function<void(BrowserDock)> onDock;std::function<void()> onFloat,onPreferences,onHide,onClose;
+    std::function<void(BrowserDock)> onDock;std::function<void()> onFloat,onPreferences,onHide,onClose,onAudioStarted;
     void configure(armix::browser::BrowserEngineIngress& input,juce::File profile){session.configure(input,std::move(profile));}
     void syncPresentation(){viewport.visibilityChanged();}
-    void ensureStarted(){if(!session.running()){session.start();viewport.refreshSession();updateStatus();}}
+    void ensureStarted(){
+        if(session.running()||session.reopenPending())return;
+        const bool started=session.start();
+        viewport.refreshSession();updateStatus();
+        // Every explicit entry point, including retry from the address bar
+        // or reload, reaches the existing source admission exactly once.
+        if(started&&onAudioStarted)onAudioStarted();
+    }
     void closeRuntime(){
         session.closeByUser();currentUrl.clear();address.setText("https://www.youtube.com/",false);
         viewport.refreshSession();updateStatus();
@@ -595,7 +602,16 @@ private:
         }
         ensureStarted();if(session.send(Action::navigate,0,0,0,0,0,raw)){address.setText(raw,false);viewport.grabKeyboardFocus();}updateStatus();
     }
-    void send(Action a){ensureStarted();session.send(a);updateStatus();}
+    void reloadPage(){
+        if(!session.running()){
+            // A recovered broker has no page history; restore the visible
+            // address only after an explicit retry. Close clears that address.
+            navigate(currentUrl.isNotEmpty()?currentUrl:address.getText());
+            return;
+        }
+        send(Action::reload);
+    }
+    void send(Action a){session.send(a);updateStatus();}
     void updateStatus(){
         const auto next=session.status+(currentUrl.isNotEmpty()?" | "+currentUrl:juce::String{});
         if(status.getText()!=next)status.setText(next,juce::dontSendNotification);
@@ -690,6 +706,7 @@ public:
         panel_.onFloat=[this]{if(floating_||model.placement==armix::browser::Placement::floating)model.dockBack();else model.undock();change();save();};
         panel_.onPreferences=[this]{save();};
         panel_.onHide=[this]{hide();};panel_.onClose=[this]{close();};
+        panel_.onAudioStarted=[this]{if(onAudioRequested)onAudioRequested();};
         if(prefs_.getFullPathName().isNotEmpty()){
             const auto p=juce::JSON::parse(prefs_);
             model.side=p.getProperty("side","left").toString()=="right"?BrowserDock::right:BrowserDock::left;
@@ -707,9 +724,7 @@ public:
     void configure(armix::browser::BrowserEngineIngress& ingress,juce::File profile){panel_.configure(ingress,std::move(profile));}
     void toggle(){
         if(model.visible){hide();return;}
-        const bool existing=panel_.session.running();
         model.toggle();change();panel_.ensureStarted();save();
-        if(!existing&&audioSessionActive()&&onAudioRequested)onAudioRequested();
     }
     void hide(){if(model.visible){scheduleSave();model.hide();change();save();}}
     void close(){

@@ -19,7 +19,8 @@ Owner request 2026-12-08. Supersedes V7 left-only placement, not the approved mi
 | Drag to dock | Titlebar drag uses existing native window move behavior. Preview eligible left/right target; release commits, Esc cancels. No live browser reparenting for preview. |
 | Floating resize | Native edge/corner hit-test, minimum content dimensions; no fake DOM window. Preserve reachable caption, per-monitor DPI and work-area bounds. |
 | Minimize / maximize / restore | Actual OS window commands, double-click free titlebar to maximize/restore. Preserve normal rectangle. Do not affect ASIO. |
-| Close | Hide browser view; retain session and playing audio. Explicit playback stop is a separate operator intent. Application shutdown releases runtime. |
+| Hide | Hide the view and keep its session and audio. No background frame copies by the mixer. |
+| Close (X) | Stop Browser audio and retire its worker and process tree; keep layout/bookmarks and leave other inputs running. |
 | Keyboard | Tab navigation, Enter/Space activate, Esc cancels transient interaction, Ctrl+L focuses address, Alt+Left/Right navigates when browser focused. Accessible names and focus glow; no global keyboard interception. |
 | Persistence | Side, browser fraction, normal floating bounds, presentation preference saved off the hot resize path. Validate restored geometry against surviving displays. Browser initially lazy, not automatic playback. |
 
@@ -57,3 +58,7 @@ Hide is view-only; ribbon toggles visibility, floating minus and dock Hide call 
 
 ## P0 Smart media first sound — 9 Dec
 Shared CONTROL allocator: keep an existing internal source (including intentional mute or SOURCE ONLY), then prefer compatible empty CH2 onward, CH1 last, otherwise create a stereo input with MAIN route. Skip occupied/reserved logical and external endpoints, pending physical pin tickets, FX and non-default WIRE. Existing accepted source transaction and verified output identity remain the only publication authority. Browser Open queues first-sound intent in existing control tick; Hide retains, Close cancels; no recurring reassignment after success. Player no longer requires manual IN; SoundPad uses shared allocator on verified active MAIN. No automatic driver selection changes in this revision: current first-run MMDevice policy and same-epoch recovery remain owners. Device-missing/held-driver/explicit STOP handling and physical first-sound qualification remain separate. Main #1177 EXT ACK/readback reconciled.
+
+
+### Closing qualification — 9 Dec
+Starting the browser from the ribbon, from an address, or retrying via Reload uses one source-admission intent; Hide does not request a new source and Close cancels pending admission. Reload after a runtime fault retries the visible URL explicitly. The package verifier rejects absent evidence for hidden PCM, close-time MIC continuity, process/worker retirement, restart, and bounded heartbeat/job lifetime. The earlier Windows fixture proves those broker scenarios, not real endpoint first sound. Final hardware check: clean profile, direct headphone/speaker output, Browser plays without manual IN; preserve MIC/Player while hiding, closing and reopening; reconnect the same soundcard without rerouting another channel.
