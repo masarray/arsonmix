@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "BrowserWorkspaceLayout.h"
+#include "BrowserAddressPolicy.h"
 #include "../../engine/browser/BrowserEngineIngress.h"
 #if defined(_WIN32)
 #include "../../engine/browser/BrowserViewportMailboxWin.h"
@@ -240,7 +241,7 @@ public:
     }
     ~BrowserViewport()override{stopTimer();}
     std::function<void(const juce::String&)> onAddress;
-    std::function<void()> onStatus,onAddressFocus;
+    std::function<void()> onStatus,onAddressFocus,onInteraction;
     void refreshSession(){serial_=0;generation_=session_.generation();image_=juce::Image{};pendingMove_.reset();repaint();sync();if(isShowing())startTimerHz(30);}
     void paint(juce::Graphics& g)override{
         g.fillAll(juce::Colour(0xff111719));
@@ -257,6 +258,7 @@ public:
     void mouseDrag(const juce::MouseEvent& e)override{mouseMove(e);}
     void mouseExit(const juce::MouseEvent& e)override{pendingMove_.reset();mouse(Action::mouseLeave,e);}
     void mouseDown(const juce::MouseEvent& e)override{
+        if(onInteraction)onInteraction();
         pendingMove_.reset();grabKeyboardFocus();button_=e.mods.isRightButtonDown()?2:e.mods.isMiddleButtonDown()?1:0;
         session_.send(Action::mouseDown,e.x,e.y,button_,e.getNumberOfClicks(),modifiers(e.mods));
     }
@@ -293,6 +295,7 @@ public:
         else if(code>0&&code<128){const SHORT scan=VkKeyScanW(static_cast<wchar_t>(code));vk=scan==-1?code:(scan&255);}
         else if(key.getTextCharacter())vk=VK_PACKET;
         if(!vk)return false;
+        if(onInteraction)onInteraction();
         return session_.send(Action::key,vk,int(key.getTextCharacter()),0,0,modifiers(m));
 #else
         return false;
@@ -356,17 +359,14 @@ private:
 };
 
 class BrowserChromeLook final:public BrowserChromeMenu{
-    struct Palette{juce::uint32 top,mid,lower,bottom,rim,ink;};
+    struct Palette{juce::uint32 top,bottom,rim,ink;};
     static constexpr Palette palette(bool enabled,bool selected,bool hover,bool down,bool focus)noexcept{
-        if(!enabled)return {0xff555b60,0xff363b40,0xff363b40,0xff303437,0xff777f85,0xff8a9297};
-        // Focus is a broad silver optical surface, not a coloured contour.
-        // Keep selected+focus recognisably warm; dark ink preserves legibility.
-        if(focus&&selected)return {0xfff5f2e8,0xffe4dfd2,0xffe4d4af,0xffbbae93,0xfff4f5f3,0xff18232b};
-        if(focus)return {0xfff1f5f7,0xffd8dfe3,0xffc6d0d6,0xffa8b5be,0xfff4f5f3,0xff18232b};
-        if(down)return {0xff444c53,0xff333c43,0xff333c43,0xff56636b,0xffaebbc5,0xffe9f9ff};
-        if(selected)return {0xffa7a49a,0xff69665e,0xff9b8e74,0xff746957,0xffece6d8,0xfffff9eb};
-        if(hover)return {0xff88949d,0xff525d65,0xff525d65,0xff404a50,0xffedf7fc,0xffffffff};
-        return {0xff69747d,0xff41494f,0xff41494f,0xff343a40,0xffd8e0e5,0xffeef5f7};
+        if(!enabled)return {0xff363d42,0xff282d31,0xff465056,0xff87929a};
+        if(down)return {0xff25343c,0xff40525c,0xff61727b,0xffe9f2f5};
+        if(selected)return {0xff346878,0xff194651,0xff649ba6,0xffeef5f7};
+        if(focus)return {0xff5b727e,0xff344b56,0xff8daebc,0xffeef5f7};
+        if(hover)return {0xff334a56,0xff273b46,0xff678393,0xfff0faff};
+        return {0xff23323a,0xff1b262d,0xff435762,0xffe9f5fa};
     }
     static bool opticalFocus(const juce::Button& b)noexcept{
         const auto* glass=dynamic_cast<const BrowserGlassButton*>(&b);
@@ -374,10 +374,7 @@ class BrowserChromeLook final:public BrowserChromeMenu{
     }
     static int iconRole(const juce::Button& b){return int(b.getProperties().getWithDefault("armixBrowserIcon",0));}
     static juce::Rectangle<float> face(const juce::Button& b)noexcept{
-        const float scale=b.getHeight()>=armix::browser::browserToolbarControlHeight?float(armix::browser::browserToolbarControlHeight)/24.f:1.f;
-        const auto h=float(b.getHeight())-3.f*scale;
-        const auto w=iconRole(b)?h:float(b.getWidth())-4.f*scale;
-        return {(float(b.getWidth())-w)*.5f,scale,w,h};
+        return {2.f,1.f,float(b.getWidth())-4.f,float(b.getHeight())-3.f};
     }
     // Exact original Lucide SVG geometry, cached once per LookAndFeel on the UI thread.
     // ISC License
@@ -402,54 +399,36 @@ class BrowserChromeLook final:public BrowserChromeMenu{
         R"SVG(<path d="M5 12h14"/><path d="M12 5v14"/>)SVG",
         R"SVG(<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>)SVG",
         R"SVG(<path d="m18 6-12 12"/><path d="m6 6 12 12"/>)SVG"};
-    std::array<std::unique_ptr<juce::Drawable>,8> artwork_{},focusedArtwork_{};
+    std::array<std::unique_ptr<juce::Drawable>,8> artwork_{};
 public:
     BrowserChromeLook(){
         for(std::size_t i=0;i<glyphs.size();++i){
             const auto svg=juce::String(R"SVG(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#eef5f7" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">)SVG")
                 +glyphs[i]+"</svg>";
             if(auto xml=juce::parseXML(svg))artwork_[i]=juce::Drawable::createFromSVG(*xml);
-            if(auto xml=juce::parseXML(svg.replace("#eef5f7","#18232b")))
-                focusedArtwork_[i]=juce::Drawable::createFromSVG(*xml);
         }
     }
     void drawButtonBackground(juce::Graphics& g,juce::Button& b,const juce::Colour&,bool hover,bool down)override{
         const auto a=face(b);if(a.getWidth()<5.f||a.getHeight()<5.f)return;
         const bool focus=opticalFocus(b);
         const auto p=palette(b.isEnabled(),b.getToggleState(),hover,down,focus);
-        const auto radius=a.getHeight()*.5f;
-        g.setColour(juce::Colour(0x59080b0e));g.fillRoundedRectangle(a.translated(0.f,1.5f),radius);
-        const auto q=a.reduced(.4f).translated(0.f,down?.8f:0.f);
-        const auto c=juce::Colour(p.mid);
-        juce::ColourGradient body(juce::Colour(p.top),0,q.getY(),juce::Colour(p.bottom),0,q.getBottom(),false);
-        body.addColour(.22,c);
-        if(b.isEnabled()&&b.getToggleState()&&(!down||focus)){
-            body.addColour(.55,focus?juce::Colour(0xffd4cbb9):c);
-            body.addColour(.83,juce::Colour(p.lower));
-        }else body.addColour(.67,juce::Colour(p.lower));
-        g.setGradientFill(body);g.fillRoundedRectangle(q,radius-.4f);
-        juce::ColourGradient rim(juce::Colour(p.rim).withAlpha(.84f),0,q.getY(),
-                                 juce::Colour(p.rim).withAlpha(.78f),0,q.getBottom(),false);
-        rim.addColour(.24,juce::Colour(0x598e9ba5));rim.addColour(.55,juce::Colour(0xe6101416));
-        rim.addColour(.9,juce::Colour(0x599da9b2));
-        g.setGradientFill(rim);g.drawRoundedRectangle(q,radius-.4f,.8f);
-        const juce::Rectangle<float> sheen(a.getX()+1.4f,a.getY()+1.3f+(down?.8f:0.f),
-                                           a.getWidth()-2.8f,a.getHeight()*.43f);
-        g.setGradientFill(juce::ColourGradient(juce::Colour(0x40ffffff),0,sheen.getY(),
-            juce::Colours::transparentWhite,0,sheen.getBottom(),false));
-        g.fillRoundedRectangle(sheen,a.getHeight()*.23f);
-        // All state illumination is inside the existing optical face.
-        // No focus ring, underlining, additional stroke or locator layer.
+        constexpr float radius=5.f;
+        // Planar ribbon glass: single shallow tonal gradient, no dome,
+        // reflective cap, pill geometry or extraneous focus outline.
+        g.setGradientFill(juce::ColourGradient(juce::Colour(p.top),0,a.getY(),
+            juce::Colour(p.bottom),0,a.getBottom(),false));
+        g.fillRoundedRectangle(a,radius);
+        g.setColour(juce::Colour(p.rim));g.drawRoundedRectangle(a,radius,.8f);
     }
     void drawButtonText(juce::Graphics& g,juce::TextButton& b,bool hover,bool down)override{
         const bool focus=opticalFocus(b);
         const auto p=palette(b.isEnabled(),b.getToggleState(),hover,down,focus);
         const int role=iconRole(b);
         if(role>0&&role<=int(artwork_.size())){
-            const auto& icons=focus?focusedArtwork_:artwork_;
+            const auto& icons=artwork_;
             if(auto* icon=icons[std::size_t(role-1)].get()){
                 const auto c=b.getLocalBounds().toFloat().getCentre();
-                const float size=b.getHeight()>=armix::browser::browserToolbarControlHeight?16.f*float(armix::browser::browserToolbarControlHeight)/24.f:16.f;
+                const float size=b.getHeight()>=armix::browser::browserToolbarControlHeight?18.f:16.f;
                 icon->draw(g,b.isEnabled()?1.f:.57f,
                     juce::AffineTransform::scale(size/24.f).translated(c.x-size*.5f,c.y-size*.5f-.25f+(down?.8f:0.f)));
             }
@@ -471,10 +450,15 @@ public:
         }
         addAndMakeVisible(address);addAndMakeVisible(viewport);addAndMakeVisible(status);
         address.setMultiLine(false);address.setReturnKeyStartsNewLine(false);address.setSelectAllWhenFocused(true);
-        address.setFont(juce::FontOptions(12.f));address.setColour(juce::TextEditor::backgroundColourId,juce::Colour(0xff17191b));
-        address.setColour(juce::TextEditor::textColourId,juce::Colour(0xffdce0e3));
-        address.setColour(juce::TextEditor::outlineColourId,juce::Colour(0xff45484b));
-        address.setColour(juce::TextEditor::focusedOutlineColourId,juce::Colour(0xff616568));
+        address.setFont(juce::FontOptions("Segoe UI",16.f,juce::Font::plain));
+        address.setIndents(8,0);address.setJustification(juce::Justification::centredLeft);
+        address.setInputRestrictions(2047);
+        address.setColour(juce::TextEditor::backgroundColourId,juce::Colour(0xff151c21));
+        address.setColour(juce::TextEditor::textColourId,juce::Colour(0xffe9f2f5));
+        address.setColour(juce::TextEditor::outlineColourId,juce::Colour(0xff61727b));
+        address.setColour(juce::TextEditor::focusedOutlineColourId,juce::Colour(0xff61727b));
+        address.setColour(juce::TextEditor::highlightColourId,juce::Colour(0xff346878));
+        address.setTextToShowWhenEmpty("Search or enter address",juce::Colour(0xffa7b6be));
         const std::array<juce::TextButton*,7> glyphs{&back,&forward,&reload,&home,&zoomMinus,&zoomPlus,&more};
         for(std::size_t i=0;i<glyphs.size();++i)glyphs[i]->getProperties().set("armixBrowserIcon",int(i+1));
         hideButton.getProperties().set("armixBrowserIcon",5);
@@ -487,15 +471,26 @@ public:
         zoomMinus.setTitle("Zoom out (Ctrl+-)");zoomPlus.setTitle("Zoom in (Ctrl++)");
         zoomReset.setTitle("Reset page zoom to 100% (Ctrl+0)");
         zoomMinus.setEnabled(false);zoomReset.setEnabled(false);zoomPlus.setEnabled(false);
-        address.setTitle("Browser address or search");address.setText("https://www.youtube.com/",false);
+        address.setTitle("Browser address or search");setAddress("https://www.youtube.com/");
         address.onReturnKey=[this]{navigate(address.getText());};
+        address.onTextChange=[this]{completeDraft();};
+        // Uncommitted inline completions must not masquerade as the loaded page.
+        address.onFocusLost=[this]{if(!address.hasKeyboardFocus(false))setAddress(savedAddress());};
+        address.onEscapeKey=[this]{
+            if(address.getHighlightedRegion().getStart()==lastDraft_.length()&&
+               !address.getHighlightedRegion().isEmpty()){
+                address.setText(lastDraft_,false);address.setCaretPosition(lastDraft_.length());
+            }else setAddress(currentUrl.isNotEmpty()?currentUrl:juce::String("https://www.youtube.com/"));
+        };
         viewport.onAddress=[this](const auto& url){
-            if(url.isNotEmpty()&&currentUrl!=url){
+            if(armix::browser::isHttpAddress(url.toStdString())&&currentUrl!=url){
                 currentUrl=url;
-                if(!address.hasKeyboardFocus(false)&&address.getText()!=url)address.setText(url,false);
+                if(!address.hasKeyboardFocus(false))setAddress(url);
+                if(onPreferences)onPreferences();
             }
         };
         viewport.onAddressFocus=[this]{address.grabKeyboardFocus();address.selectAll();};
+        viewport.onInteraction=[this]{showSavedPage(true);};
         viewport.onStatus=[this]{updateStatus();};
         back.onClick=[this]{send(Action::back);};forward.onClick=[this]{send(Action::forward);};
         reload.onClick=[this]{reloadPage();};home.onClick=[this]{navigate("https://www.youtube.com/");};
@@ -507,7 +502,7 @@ public:
         more.onClick=[this]{
             juce::PopupMenu m;m.setLookAndFeel(&look);
             const auto saved=bookmarks;
-            const auto url=currentUrl.isNotEmpty()?currentUrl:address.getText();
+            const auto url=savedAddress();
             m.addItem(1,"Copy current address",url.isNotEmpty());
             m.addItem(2,"Reload");
             m.addSeparator();m.addItem(8,"Hide Browser (keep audio)");m.addItem(3,"Close Browser (stop audio)");
@@ -542,16 +537,39 @@ public:
     std::function<void(BrowserDock)> onDock;std::function<void()> onFloat,onPreferences,onHide,onClose,onAudioStarted;
     void configure(armix::browser::BrowserEngineIngress& input,juce::File profile){session.configure(input,std::move(profile));}
     void syncPresentation(){viewport.visibilityChanged();}
-    void ensureStarted(){
-        if(session.running()||session.reopenPending())return;
-        const bool started=session.start();
-        viewport.refreshSession();updateStatus();
-        // Every explicit entry point, including retry from the address bar
-        // or reload, reaches the existing source admission exactly once.
-        if(started&&onAudioStarted)onAudioStarted();
+    void ensureStarted(bool requestAudio=true){
+        if(!session.running()&&!session.reopenPending()){
+            audioIntentSent_=false;
+            const bool started=session.start();
+            viewport.refreshSession();updateStatus();
+            if(!started)return;
+        }
+        // Restoring a view is not an operator playback gesture. First actual
+        // interaction uses the same existing MAIN/source coordinator once.
+        if(requestAudio&&!audioIntentSent_&&onAudioStarted){
+            audioIntentSent_=true;onAudioStarted();
+        }
     }
+    void showSavedPage(bool requestAudio){
+        const bool alreadyActive=session.running()||session.reopenPending();
+        ensureStarted(requestAudio);
+        if(!alreadyActive&&currentUrl.isNotEmpty()&&currentUrl!="https://www.youtube.com/")
+            session.send(Action::navigate,0,0,0,0,0,currentUrl);
+    }
+    void openYouTube(){
+        if(currentUrl.startsWithIgnoreCase("https://www.youtube.com/")||
+           currentUrl.startsWithIgnoreCase("https://youtube.com/"))showSavedPage(true);
+        else navigate("https://www.youtube.com/");
+    }
+    void restoreAddress(const juce::String& value){
+        currentUrl=armix::browser::isHttpAddress(value.toStdString())&&value.getNumBytesAsUTF8()<2048
+            ?juce::String::fromUTF8(armix::browser::resolveAddress(value.toStdString()).c_str())
+            :juce::String("https://www.youtube.com/");
+        setAddress(currentUrl);
+    }
+    juce::String savedAddress()const{return currentUrl.isNotEmpty()?currentUrl:juce::String("https://www.youtube.com/");}
     void closeRuntime(){
-        session.closeByUser();currentUrl.clear();address.setText("https://www.youtube.com/",false);
+        session.closeByUser();audioIntentSent_=false;currentUrl.clear();setAddress("https://www.youtube.com/");
         viewport.refreshSession();updateStatus();
     }
     void setPresentation(bool floating,BrowserDock side){
@@ -593,13 +611,34 @@ public:
 private:
     using Action=BrowserRuntimeSession::Action;
     std::array<juce::TextButton*,13> buttons(){return {&back,&forward,&reload,&home,&more,&dockL,&dockR,&floatButton,&hideButton,&closeButton,&zoomMinus,&zoomReset,&zoomPlus};}
+    void setAddress(juce::String url){
+        // Hide only the redundant secure scheme. Copy current address still
+        // returns the complete accepted URL; HTTP remains explicit.
+        if(url.startsWithIgnoreCase("https://"))url=url.substring(8);
+        address.setText(url,false);lastDraft_=url;
+        address.setCaretPosition(0);
+    }
+    void completeDraft(){
+        const auto raw=address.getText();
+        const bool deleting=lastDraft_.startsWithIgnoreCase(raw);
+        lastDraft_=raw;
+        if(deleting||!address.hasKeyboardFocus(false)||
+           address.getCaretPosition()!=raw.length()||!address.getHighlightedRegion().isEmpty())return;
+        const auto completed=armix::browser::completeAddress(raw.toStdString());
+        if(completed.empty())return;
+        const auto suggestion=juce::String::fromUTF8(completed.c_str());
+        address.setText(suggestion,false);
+        address.setHighlightedRegion({raw.length(),suggestion.length()});
+    }
     void navigate(juce::String raw){
-        raw=raw.trim();if(raw.isEmpty())return;
-        if(!raw.startsWithIgnoreCase("https://")&&!raw.startsWithIgnoreCase("http://")){
-            if(raw.contains(".")&&!raw.containsChar(' ')&&!raw.contains("://"))raw="https://"+raw;
-            else raw="https://www.google.com/search?q="+juce::URL::addEscapeChars(raw,true);
-        }
-        ensureStarted();if(session.send(Action::navigate,0,0,0,0,0,raw)){address.setText(raw,false);viewport.grabKeyboardFocus();}updateStatus();
+        const auto resolved=armix::browser::resolveAddress(raw.toStdString());
+        if(resolved.empty())return;
+        if(resolved.size()>=2048){session.status="Address too long";updateStatus();return;}
+        raw=juce::String::fromUTF8(resolved.c_str());
+        ensureStarted();if(session.send(Action::navigate,0,0,0,0,0,raw)){
+            currentUrl=raw;setAddress(raw);viewport.grabKeyboardFocus();
+            if(onPreferences)onPreferences();
+        }updateStatus();
     }
     void reloadPage(){
         if(!session.running()){
@@ -610,7 +649,7 @@ private:
         }
         send(Action::reload);
     }
-    void send(Action a){session.send(a);updateStatus();}
+    void send(Action a){if(a==Action::back||a==Action::forward||a==Action::reload)ensureStarted();session.send(a);updateStatus();}
     void updateStatus(){
         const auto next=session.status+(currentUrl.isNotEmpty()?" | "+currentUrl:juce::String{});
         if(status.getText()!=next)status.setText(next,juce::dontSendNotification);
@@ -627,7 +666,8 @@ private:
         hideButton{"Hide"},closeButton{"Close"},zoomMinus{"-"},zoomReset{"100%"},zoomPlus{"+"};
     bool floatingPresentation_=false;
     int lastZoom_=-1;
-    juce::TextEditor address;juce::Label status;BrowserViewport viewport;juce::String currentUrl;
+    juce::TextEditor address;juce::Label status;BrowserViewport viewport;juce::String currentUrl,lastDraft_;
+    bool audioIntentSent_=false;
 };
 
 // The model remains the only layout state; presentation never owns audio.
@@ -706,32 +746,57 @@ public:
         panel_.onPreferences=[this]{save();};
         panel_.onHide=[this]{hide();};panel_.onClose=[this]{close();};
         panel_.onAudioStarted=[this]{if(onAudioRequested)onAudioRequested();};
-        if(prefs_.getFullPathName().isNotEmpty()){
+        if(prefs_.existsAsFile()&&prefs_.getSize()<=65536){
             const auto p=juce::JSON::parse(prefs_);
-            model.side=p.getProperty("side","left").toString()=="right"?BrowserDock::right:BrowserDock::left;
-            model.restoreRatio(int(p.getProperty("ratio",BrowserLayout::defaultRatio)));
-            model.placement=p.getProperty("floating",false)==juce::var(true)?armix::browser::Placement::floating:armix::browser::Placement::docked;
-            normalBounds_=juce::Rectangle<int>::fromString(p.getProperty("bounds","").toString());
+            // V8 had no visible state. Apply the new 50:50 YouTube welcome
+            // once on upgrade, preserving bookmarks; subsequent starts
+            // restore the actual explicit user choice from this same file.
+            const auto visible=p.getProperty("visible",{});
+            if(int(p.getProperty("schema",0))==1&&visible.isBool()){
+                restoreVisible_=bool(visible);
+                model.side=p.getProperty("side","right").toString()=="left"?BrowserDock::left:BrowserDock::right;
+                model.restoreRatio(int(p.getProperty("ratio",BrowserLayout::defaultRatio)));
+                model.placement=p.getProperty("floating",false)==juce::var(true)?armix::browser::Placement::floating:armix::browser::Placement::docked;
+                normalBounds_=juce::Rectangle<int>::fromString(p.getProperty("bounds","").toString());
+                if(normalBounds_.getWidth()<480||normalBounds_.getHeight()<340||
+                   normalBounds_.getWidth()>3840||normalBounds_.getHeight()>2160)normalBounds_={};
+                panel_.restoreAddress(p.getProperty("url","").toString());
+            }
             const auto savedBookmarks=p.getProperty("bookmarks",{});
             if(const auto* list=savedBookmarks.getArray())for(const auto& v:*list)
-                if(panel_.bookmarks.size()<64)panel_.bookmarks.addIfNotAlreadyThere(v.toString());
+                if(panel_.bookmarks.size()<64&&armix::browser::isHttpAddress(v.toString().toStdString()))
+                    panel_.bookmarks.addIfNotAlreadyThere(v.toString());
         }
     }
     ~NativeBrowserWorkspace(){if(window_){window_->onSave={};window_->onClose={};window_->onHide={};window_->clearContentComponent();window_.reset();}}
     std::function<void()> onLayoutChanged,onAudioRequested,onAudioCancelled;
     bool audioSessionActive()const noexcept{return panel_.session.running()||panel_.session.reopenPending();}
     void configure(armix::browser::BrowserEngineIngress& ingress,juce::File profile){panel_.configure(ingress,std::move(profile));}
-    void toggle(){
-        if(model.visible){hide();return;}
-        model.toggle();change();panel_.ensureStarted();save();
+    void restoreStartup(){
+        if(startupApplied_)return;
+        startupApplied_=true;model.visible=restoreVisible_;
+        change();
+        if(model.visible)panel_.showSavedPage(false);
+        save();
     }
-    void stopForShutdown(){panel_.session.stop();}
+    void toggle(){
+        startupApplied_=true;
+        if(model.visible){hide();return;}
+        model.toggle();change();panel_.showSavedPage(true);save();
+    }
+    void openYouTube(){
+        startupApplied_=true;
+        if(!model.visible){model.visible=true;change();}
+        panel_.openYouTube();save();
+    }
+    void stopForShutdown(){if(startupApplied_)save();panel_.session.stop();}
     void hide(){if(model.visible){scheduleSave();model.hide();change();save();}}
     void close(){
         // Never destroy a caption or panel from within its own click handler.
         // Detach audio now; runtime owns asynchronous process/worker retirement.
         if(onAudioCancelled)onAudioCancelled();
-        panel_.closeRuntime();hide();
+        startupApplied_=true;
+        panel_.closeRuntime();hide();save();
     }
     juce::String toggleLabel()const{
         if(visible())return "Hide Browser (keep audio)";
@@ -782,13 +847,16 @@ private:
     }
     void save(){
         scheduleSave();if(prefs_.getFullPathName().isEmpty())return;
-        auto p=std::make_unique<juce::DynamicObject>();p->setProperty("side",model.side==BrowserDock::left?"left":"right");
+        auto p=std::make_unique<juce::DynamicObject>();p->setProperty("schema",1);
+        p->setProperty("visible",model.visible);p->setProperty("url",panel_.savedAddress());
+        p->setProperty("side",model.side==BrowserDock::left?"left":"right");
         p->setProperty("ratio",model.browserRatio);p->setProperty("floating",model.placement==armix::browser::Placement::floating);
         p->setProperty("bounds",normalBounds_.toString());juce::Array<juce::var> urls;for(const auto& u:panel_.bookmarks)urls.add(u);p->setProperty("bookmarks",urls);
-        prefs_.replaceWithText(juce::JSON::toString(juce::var(p.release()),true));
+        if(prefs_.getParentDirectory().createDirectory().wasOk())
+            prefs_.replaceWithText(juce::JSON::toString(juce::var(p.release()),true));
     }
     juce::Component& owner_;juce::File prefs_;BrowserLayout model;BrowserPanel panel_;
     Divider divider_;Preview preview_;std::unique_ptr<FloatWindow> window_;
-    juce::Rectangle<int> body_,normalBounds_;bool floating_{};
+    juce::Rectangle<int> body_,normalBounds_;bool floating_{},startupApplied_{},restoreVisible_=true;
 };
 }

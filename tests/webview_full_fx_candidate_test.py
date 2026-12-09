@@ -98,6 +98,19 @@ class WebViewFullFxQualification(unittest.TestCase):
         self.assertIn("BENDER_FIELD_INVENTORY_MISSING", workflow)
         self.assertIn("FULL_FX_PACKAGED_PICKER_MISSING", workflow)
 
+    def test_browser_field_uses_complete_native_fx_profile_and_pinned_dependency(self):
+        workflow = (pathlib.Path(__file__).resolve().parents[1] / ".github/workflows/browser-webview-field.yml").read_text(encoding="utf-8")
+        for required in ("cmake/WebViewIntegratedFxQualificationCache.cmake",
+                         "-DARMIX_BROWSER_WORKSPACE=ON", "-DBUILD_TESTING=OFF",
+                         "91fc3db70b5ba1d628a1979965f3864937f241d0",
+                         "--webview-private-field --webview-full-fx-receipt",
+                         "$expectedCount=25", "WEBVIEW_BROWSER_PACKAGED_PICKER_MISSING",
+                         "AntiVals-LICENSE.txt", "stage_browser_workspace.py"):
+            self.assertIn(required, workflow)
+        self.assertLess(workflow.index("WEBVIEW_FIELD_INVENTORY_MISMATCH"),
+                        workflow.index("python scripts/stage_browser_workspace.py --sdk"))
+        self.assertNotIn("ARMIX_RELEASE_TAG=", workflow)
+
     def test_bender_cannot_be_silently_omitted_or_leak_into_public_beta2(self):
         cache = self.cache + f"\r\n{BENDER_FLAG}:BOOL=ON".encode()
         exe = b"MZ" + self.exe + b" ".join(BENDER_MARKERS) + b"\x00" * (4 * 1024 * 1024)

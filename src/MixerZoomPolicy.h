@@ -20,13 +20,22 @@ inline constexpr Command command(unsigned vk, unsigned mods) noexcept {
         default: return Command::none;
     }
 }
-inline int parse(std::string_view text) noexcept {
-    if (text.empty() || text.size() > 3) return 100;
+// JUCE window dimensions already account for Windows display scaling. Round
+// down to a familiar zoom step so fixed chrome does not eat fader travel.
+inline constexpr int autoPercent(int viewportHeight) noexcept {
+    if (viewportHeight <= 0) return 100;
+    if (viewportHeight >= 880) return 100;
+    if (viewportHeight >= 792) return 90;
+    if (viewportHeight >= 704) return 80;
+    return 70; // keep captions legible; smaller zooms remain operator-selectable
+}
+inline int parse(std::string_view text, int fallback=100) noexcept {
+    if (text.empty() || text.size() > 3) return fallback;
     int pct{};
     const auto end=text.data()+text.size();
     const auto r=std::from_chars(text.data(),end,pct);
-    if (r.ec!=std::errc{} || r.ptr!=end) return 100;
-    return std::find(levels.begin(),levels.end(),pct)==levels.end()?100:pct;
+    if (r.ec!=std::errc{} || r.ptr!=end) return fallback;
+    return std::find(levels.begin(),levels.end(),pct)==levels.end()?fallback:pct;
 }
 inline constexpr int next(int pct, Command c) noexcept {
     if(c==Command::reset) return 100;

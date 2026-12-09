@@ -101,6 +101,7 @@
 #include "NativeDeviceApplyCoordinator.h"
 #if defined(_WIN32)
 #include "../engine/device/WindowsFirstRunEndpointDiscovery.h"
+#include "../engine/device/RegisteredAsioArtworkWin.h"
 #endif
 #include <algorithm>
 #include <map>
@@ -1042,6 +1043,10 @@ public:
                   // Presentation acknowledgement only; no device or audio mutation.
                   startupAudioSetupPresented_=true;
               })
+              .withEventListener ("arMixAsioArtwork", [this] (juce::var args) {
+                  if(!updaterProbeMode_&&!sessionLifecycleShuttingDown_&&browser_.loaded)
+                      emitAsioArtwork(args.getProperty("name","").toString());
+              })
               .withEventListener ("arMixChannelIdentitySet", [this] (juce::var args) {
                   handleNativeChannelIdentitySet(args);
               })
@@ -1077,12 +1082,20 @@ public:
               .withEventListener ("arMixBrowserWorkspace", [this] (juce::var args) {
                   const auto op=args.getProperty("operation","").toString();
 #if defined(_WIN32) && defined(ARMIX_BROWSER_WORKSPACE)
-                  if(browserHost_&&!updaterProbeMode_&&!sessionLifecycleShuttingDown_&&browser_.loaded){
+                  if(browserHost_&&!updaterProbeMode_&&!sessionLifecycleShuttingDown_){
+                      if(op=="RIBBON_METRICS"){
+                          browserHost_->setRibbonMetrics(
+                              double(args.getProperty("navigationBottom",0)),
+                              double(args.getProperty("commandsBottom",0)),mixerZoom_.factor());
+                          return; // presentation only, no audio or browser command
+                      }
+                      if(!browser_.loaded)return;
                       if(op=="TOGGLE")browserHost_->toggle();
                       else if(op=="CLOSE")browserHost_->close();
+                      else if(op=="YOUTUBE")browserHost_->openYouTube();
                   }
 #endif
-                  if(op=="READY"||op=="TOGGLE"||op=="CLOSE")publishBrowserWorkspace();
+                  if(op=="READY"||op=="TOGGLE"||op=="CLOSE"||op=="YOUTUBE")publishBrowserWorkspace();
               })
               .withEventListener ("arMixRibbonWindow", [this] (juce::var args) {
                   handleRibbonWindowCommand(args);
@@ -1194,7 +1207,7 @@ public:
         // installs its own LookAndFeel. Recreate them explicitly from the
         // approved native SVG factory; never leave stock JUCE buttons here.
         setTitleBarButtonsRequired (allButtons, false);
-        setTitleBarHeight (31);
+        setTitleBarHeight (mixerCaptionHeight);
 #else
         setUsingNativeTitleBar (true);
 #endif
@@ -1217,7 +1230,8 @@ public:
             setContentNonOwned (&browser_, false);
         // Restore logical desktop bounds before the first WebView2 navigation.
         // The startup splash uses this same already-clamped window rectangle.
-        restoreMixerWindowPlacement();
+        const auto& bounds = openedMixerPlacement_;
+        setBounds(bounds.x, bounds.y, bounds.width, bounds.height);
         // Keep native main window hidden during its expensive initial WebView2
         // construction. The opaque always-on-top splash owns first paint.
         // After one control tick, reveal the PEER behind splash if WebView2
@@ -1238,18 +1252,20 @@ public:
     void markMixerWindowPresented() noexcept { mixerWindowPresented_ = true; }
 
 private:
+    static constexpr int mixerCaptionHeight=31;
+
     static juce::File mixerPlacementFile()
     {
         // Display geometry belongs to this user/machine, not Studio or .smix.
         return machineSettingsDirectory().getChildFile("mixer-window-v1.txt");
     }
 
-    void restoreMixerWindowPlacement()
+    static armix::windowchrome::WindowBounds resolveMixerWindowPlacement()
     {
         using namespace armix::windowchrome;
         std::optional<WindowBounds> saved;
         juce::String raw;
-        if (!updaterProbeMode_ && armix::storage::BoundedDataInput::text(mixerPlacementFile(), 80, raw))
+        if (!isAutoUpdateHealthProbe() && armix::storage::BoundedDataInput::text(mixerPlacementFile(), 80, raw))
             saved = parseWindowPlacement(raw.toStdString());
         const auto& displays = juce::Desktop::getInstance().getDisplays();
         const auto* primary = displays.getPrimaryDisplay();
@@ -1266,10 +1282,8 @@ private:
         }
         const auto wanted = saved.value_or(WindowBounds{0, 0,
             std::min(1650, area.getWidth() - 24), std::min(930, area.getHeight() - 24)});
-        openedMixerPlacement_ = fitWindowPlacement(wanted,
+        return fitWindowPlacement(wanted,
             {area.getX(), area.getY(), area.getWidth(), area.getHeight()}, centered);
-        const auto& bounds = openedMixerPlacement_;
-        setBounds(bounds.x, bounds.y, bounds.width, bounds.height);
     }
 
     void saveMixerWindowPlacement()
@@ -1592,7 +1606,7 @@ private:
     armix::ui::MixerCaptionLookAndFeel mixerCaption_;
     bool ribbonChromeRequested_=false;
     bool ribbonChromeActive_=false;
-    armix::windowchrome::WindowBounds openedMixerPlacement_;
+    const armix::windowchrome::WindowBounds openedMixerPlacement_=resolveMixerWindowPlacement();
     bool mixerWindowPresented_ = false;
     int lastRibbonWindowState_=-1;
     bool operatorFullscreen_=false;
@@ -1665,15 +1679,19 @@ private:
     // UI preference is machine-user scoped, not a .smix field or browser
     // profile setting. It survives switching to the safe WebView2 profile.
     struct MixerZoomPreference final : private juce::Timer {
-        explicit MixerZoomPreference(juce::File file) : file_(std::move(file)) {
-            if(file_.getSize()>0 && file_.getSize()<=16)
-                pct_=armix::ui::mixer_zoom::parse(file_.loadFileAsString().trim().toStdString());
+        MixerZoomPreference(juce::File file, int initialPercent)
+            : file_(std::move(file)), pct_(initialPercent) {
+            juce::String raw;
+            if(armix::storage::BoundedDataInput::text(file_,16,raw))
+                pct_=armix::ui::mixer_zoom::parse(raw.trim().toStdString(),initialPercent);
         }
         ~MixerZoomPreference() override {stopTimer();flush();}
         double factor() const noexcept {return pct_/100.0;}
         double apply(armix::ui::mixer_zoom::Command cmd) {
             const auto next=armix::ui::mixer_zoom::next(pct_,cmd);
-            if(next!=pct_){pct_=next;dirty_=true;startTimer(300);}
+            if(next!=pct_ || cmd==armix::ui::mixer_zoom::Command::reset) {
+                pct_=next;dirty_=true;startTimer(300);
+            }
             return factor();
         }
     private:
@@ -1687,7 +1705,13 @@ private:
         juce::File file_;
         int pct_=100;
         bool dirty_=false;
-    } mixerZoom_{machineSettingsDirectory().getChildFile("mixer-ui-zoom.v1")};
+    } mixerZoom_{machineSettingsDirectory().getChildFile("mixer-ui-zoom.v1"),
+#if defined(_WIN32)
+        armix::ui::mixer_zoom::autoPercent(openedMixerPlacement_.height - mixerCaptionHeight)
+#else
+        100
+#endif
+    };
     Browser browser_;
 #if defined(_WIN32) && defined(ARMIX_BROWSER_WORKSPACE)
     std::unique_ptr<armix::browser::WebViewBrowserHost> browserHost_;
@@ -5899,6 +5923,41 @@ private:
     // enumerated device types during normal startup. An explicit REFRESH is the
     // only additional scan, and is refused while any output is armed.
     juce::var lastDeviceInventoryTypes_; // presentation only, not an Apply lease
+    std::map<juce::String,juce::String> asioArtworkCache_; // bounded, no hardware ownership
+    void emitAsioArtwork(const juce::String& name) {
+        if(name.isEmpty()||name.length()>256)return;
+        // Only names in the last actual native ASIO inventory are eligible.
+        bool listed=false;
+        if(const auto* types=lastDeviceInventoryTypes_.getArray())
+            for(const auto& type:*types)if(type.getProperty("name","").toString()=="ASIO"){
+                const auto names=type.getProperty("inputs",{});
+                if(const auto* inputs=names.getArray())
+                    for(const auto& input:*inputs)if(input.toString()==name){listed=true;break;}
+            }
+        if(!listed)return;
+        juce::String uri;
+#if defined(_WIN32)
+        const auto cached=asioArtworkCache_.find(name);
+        if(cached!=asioArtworkCache_.end())uri=cached->second;
+        else if(asioArtworkCache_.size()<32){
+            // Optional local icon resource only. No native driver calls.
+            try{uri=armix::device::RegisteredAsioArtworkWin::pngDataUri(name);}catch(...){}
+            asioArtworkCache_.emplace(name,uri);
+        }
+#endif
+        auto result=std::make_unique<juce::DynamicObject>();
+        result->setProperty("name",name);result->setProperty("png",uri);
+        browser_.emitEventIfBrowserIsVisible("arMixAsioArtworkResult",juce::var(result.release()));
+    }
+    bool smartStarterInputsAllowed() const {
+        // A failed first open may not have a graph yet. Offer the draft
+        // for that case too, but publication requires a pristine installed graph.
+        return startupAudioSetupMissingProfile_&&!mixerSessionRecoveryPending_&&
+            !engine_.hasRetainedNativeSession()&&
+            !armix::session::NativeMixerSessionStore(settingsDirectory()).exists()&&
+            (engine_.hasPristineStartupMixer()||
+             (!engine_.hasBoundMixerRoute()&&!logicalMixer_.loaded()));
+    }
     void emitDeviceInventory(bool explicitRescan)
     {
         const bool readbackBlocked=automaticDriverLifecycleBlocked();
@@ -5911,6 +5970,7 @@ private:
         const auto started=monotonicMilliseconds();
         juce::String scanState=explicitRescan?(scanSafe?"SCANNED":"BLOCKED_ARMED"):"CACHED";
         auto inventory=std::make_unique<juce::DynamicObject>();
+        if(explicitRescan&&scanSafe)asioArtworkCache_.clear();
         juce::Array<juce::var> types;
         juce::String currentType;
         if(!readbackBlocked){
@@ -5949,6 +6009,8 @@ private:
         inventory->setProperty("types",juce::var(types));
         inventory->setProperty("currentType",currentType);
         inventory->setProperty("driverReadbackStale",readbackBlocked);
+        inventory->setProperty("firstSetup",startupAudioSetupMissingProfile_);
+        inventory->setProperty("starterInputsAllowed",!readbackBlocked&&smartStarterInputsAllowed());
         inventory->setProperty("active",active);
         inventory->setProperty("namedPatches",namedPatches_.snapshot(active));
         inventory->setProperty("scanState",scanState);
@@ -6002,100 +6064,10 @@ private:
             browser_.emitEventIfBrowserIsVisible(
                 "arMixFirstRunAudioProposal", juce::var(proposal.release()));
 
-        // Auto-select only for an untouched, no-profile, SOURCE NONE startup.
-        // Hardware must have a provably unique MMDevice identity AND an exact
-        // selectable JUCE label; the existing native device coordinator is
-        // the sole backend-switch owner. No OS default changes or WebAudio.
-        if (!result.inspected || !d.mayAttemptApply() ||
-            !engine_.allOutputsDisarmed() || !engine_.hasPristineStartupMixer() ||
-            operatorOutputMuted_ || deviceApply_.busy() ||
-            nativeShowBusy_ || mixerSessionWorker_.busy()) return;
-        const juce::String input (d.captureName.c_str());
-        const juce::String output (d.renderName.c_str());
-        auto binding = armix::device::WasapiEndpointIdentityGuard::Selection {
-            d.captureName, d.renderName, d.captureId, d.renderId
-        };
-        auto renderBinding = armix::device::WasapiEndpointIdentityGuard::RenderSelection {
-            d.renderName, d.renderId
-        };
-        juce::AudioDeviceManager::AudioDeviceSetup before;
-        manager.getAudioDeviceSetup (before);
-        auto* current = manager.getCurrentAudioDevice();
-        const bool existing = manager.getCurrentAudioDeviceType() == "Windows Audio"
-            && before.inputDeviceName == input && before.outputDeviceName == output
-            && current != nullptr && current->isOpen();
-        if (!existing)
-        {
-            auto cfg = std::make_unique<juce::DynamicObject>();
-            cfg->setProperty ("backend", "Windows Audio");
-            cfg->setProperty ("captureDevice", input);
-            cfg->setProperty ("playbackDevice", output);
-            cfg->setProperty ("sampleRate", 0.0);
-            cfg->setProperty ("bufferSize", 0.0);
-            cfg->setProperty ("assignSelectedPlaybackPinsToMain", false);
-            cfg->setProperty ("confirmRetainedPinMapping", false);
-            auto args = std::make_unique<juce::DynamicObject>();
-            args->setProperty ("requestId", "AUTO_FIRST_RUN_MMDEVICE");
-            args->setProperty ("expectedDeviceGeneration",
-                engine_.status().getProperty ("deviceGeneration", 0));
-            args->setProperty ("config", juce::var (cfg.release()));
-            applyCustomAudioDevice (juce::var (args.release()));
-        }
-        juce::AudioDeviceManager::AudioDeviceSetup actual;
-        manager.getAudioDeviceSetup (actual);
-        auto* opened = manager.getCurrentAudioDevice();
-        const bool active = manager.getCurrentAudioDeviceType() == "Windows Audio"
-            && opened != nullptr && opened->isOpen()
-            && actual.inputDeviceName == input && actual.outputDeviceName == output
-            && opened->getActiveOutputChannels().countNumberOfSetBits() >= 2
-            && engine_.directRouteAuthorized();
-        if (!active)
-        {
-            diagnostics_.record ("FIRST_RUN_AUTO_DEVICE_REJECTED",
-                "Native device transaction or full-duplex readback did not accept the proposed endpoint");
-            return;
-        }
-        const auto idFault = d.hasCapture()
-            ? armix::device::WasapiEndpointIdentityGuard::verify (
-                binding, actual.inputDeviceName, actual.outputDeviceName)
-            : armix::device::WasapiEndpointIdentityGuard::verifyRender (
-                renderBinding, actual.outputDeviceName);
-        if (idFault.isNotEmpty())
-        {
-            engine_.setOutputMuted (true);
-            diagnostics_.record ("FIRST_RUN_ENDPOINT_ID_CHANGED", idFault);
-            emitNotice ("Audio endpoint changed during setup; please choose speakers in AUDIO I/O.", true);
-            return;
-        }
-        diagnostics_.record ("FIRST_RUN_AUDIO_DEVICE_ACCEPTED",
-            input + " -> " + output + " | readback=VERIFIED");
-        if (d.hasCapture() && engine_.hasPristineStartupMixer())
-        {
-            // One unedited CH01 can receive the actual two reported VB-CABLE
-            // input pins. All other channels remain SOURCE NONE, and any
-            // existing user-authored SOURCE ONLY/MAIN WIRE is untouched.
-            const auto pins = opened->getActiveInputChannels();
-            const int left = pins.findNextSetBit (0);
-            const int right = left < 0 ? -1 : pins.findNextSetBit (left + 1);
-            if (right < 0)
-            {
-                diagnostics_.record ("FIRST_RUN_SOURCE_DEFERRED",
-                    "Expected 2 verified CABLE capture pins; existing graph retained silent");
-                return;
-            }
-            const auto sourceError = engine_.switchDryRoutingLabSource (
-                0, engine_.dryRoutingLabEpoch(), engine_.dryRoutingLabRevision(),
-                "STEREO", left, right);
-            if (sourceError.isNotEmpty())
-            {
-                diagnostics_.record ("FIRST_RUN_SOURCE_DEFERRED", sourceError);
-                return;
-            }
-            requestAutomaticMain (true); // native real graph, output gate checks
-            diagnostics_.record ("FIRST_RUN_SOURCE_CONNECTED",
-                "Verified CABLE Output capture -> CH01 -> original MAIN, no test tone");
-            emitApprovedNativeSnapshot();
-        }
+        // Observation only. The user now confirms the selected interface
+        // in Audio Setup; do not open a different endpoint or patch/arm
+        // capture merely because the OS inventory has a candidate.
+
 #endif
     }
 
@@ -7319,6 +7291,9 @@ private:
         if(prepared.error.isNotEmpty())return send(false,"REJECTED",prepared.error);
 
         const auto& typeName=prepared.requested.backend;
+        const bool starterRequested=args.getProperty("config",{}).getProperty("seedStarterInputs",false)==juce::var(true)&&
+            !prepared.requested.capture.isEmpty()&&smartStarterInputsAllowed()&&
+            !prepared.requested.confirmRetainedPinMapping&&id.startsWith("approved-io-");
         if(prepared.requested.confirmRetainedPinMapping) {
             if(engine_.secondaryArmed())return send(false,"NEEDS_REMAP",
                 "Disconnect additional output before confirming a changed physical pin mapping.");
@@ -7331,6 +7306,7 @@ private:
             if(startupDeviceQuarantined_)startupDeviceRecoveryClearing_=true;
             directRestore_.cancel();
             diagnostics_.record("CUSTOM_AUDIO_REMAP_ACCEPTED",typeName);
+            startupAudioSetupMissingProfile_=false;
             requestAutomaticMain();
             send(true,engine_.isMonitorEnabled()?"ACCEPTED_LIVE":"ACCEPTED_MUTED",{});
             emitApprovedNativeSnapshot();
@@ -7349,6 +7325,7 @@ private:
            engine_.verifiedUnchangedLiveAsioBinding() &&
            Apply::verifyUnchangedLiveSelection(engine_.devices(),prepared)) {
             diagnostics_.record("CUSTOM_AUDIO_UNCHANGED_LIVE",typeName);
+            if(startupAudioSetupMissingProfile_){startupAudioSetupMissingProfile_=false;deviceSettingsDirty_=true;}
             send(true,engine_.isMonitorEnabled()?"ACCEPTED_LIVE":"ACCEPTED_MUTED",{});
             return;
         }
@@ -7381,7 +7358,7 @@ private:
         const bool journaled=!Apply::isMappingOnly(prepared);
         const bool priorDeviceQuarantine=startupDeviceQuarantined_;
         const auto finishApply=[this,send,typeName,start,previousMonitor,resumeStream,
-                                journaled,priorDeviceQuarantine]
+                                journaled,priorDeviceQuarantine,starterRequested]
                 (const Apply::ApplyResult& result,bool readDevice=true) {
             if(journaled&&result.state!=Apply::Outcome::deferred)
                 finishExplicitDeviceTransaction(result.state==Apply::Outcome::accepted||
@@ -7419,9 +7396,15 @@ private:
                 wasapiRecovery_.cancel();
                 diagnostics_.record("CUSTOM_AUDIO_APPLY_OK",
                     typeName+" | "+juce::String(static_cast<int>(monotonicMilliseconds()-start))+" ms");
-                // Apply is explicit selection of this verified output, not
-                // a request for a microphone. PLAYER/SoundPad/internal sources
-                // must work even without a physical input patch.
+                // Optional onboarding is explicit consent, never a restore
+                // or recovery side effect. Publish both mono sources together.
+                if(starterRequested&&smartStarterInputsAllowed()&&engine_.hasPristineStartupMixer()){
+                    const int seeded=engine_.seedStartupMonoInputs();
+                    diagnostics_.record("SMART_STARTER_INPUTS",juce::String(seeded)+" verified mono inputs");
+                    if(seeded==0)emitNotice("Audio device applied. No starter inputs assigned; review Hardware Pins or Inputs.",false);
+                    else emitNotice(juce::String(seeded)+" starter mono input route(s) prepared · review Inputs.",false);
+                }
+                startupAudioSetupMissingProfile_=false;
                 requestAutomaticMain(false);
                 resumeStream(false);
                 send(true,engine_.isMonitorEnabled()?"ACCEPTED_LIVE":"ACCEPTED_MUTED",{});
@@ -7537,6 +7520,7 @@ private:
                             if(journaled)finishExplicitDeviceTransaction(restored,priorDeviceQuarantine);
                             if(restored){
                                 startupError_.clear();
+                                startupAudioSetupMissingProfile_=false;
                                 deviceSettingsDirty_=true;
                                 if(startupDeviceQuarantined_)startupDeviceRecoveryClearing_=true;
                                 asioRecoveryEpoch_=engine_.dryRoutingLabEpoch();
@@ -10267,6 +10251,8 @@ private:
     juce::String saveMixerSession(bool resumeMain, const juce::File& exportFile={},
                                     bool shutdownCheckpoint=false) {
         const bool automatic=exportFile==juce::File{};
+        if(automatic&&startupAudioSetupMissingProfile_&&engine_.hasPristineStartupMixer())
+            return {}; // unconfirmed, untouched bootstrap
         if(automatic && vendorSafeRecoveryActive())return "Safe recovery: saved mixer checkpoint preserved";
         if(automatic && engine_.hasRuntimeFxFault())return "Faulted VST3: saved mixer checkpoint preserved";
         // The committed logical FX save is newer than the restored live
@@ -18812,6 +18798,9 @@ private:
     // never serialize an absent/temporary/unverified driver.
     void persistApprovedAudioSettings(bool shutdown) {
         if (deviceSettingsDirty_) {
+            // Do not persist an unconfirmed automatic default as if the
+            // user had completed first-use Audio Setup.
+            if(startupAudioSetupMissingProfile_)return;
             const auto now=monotonicMilliseconds();
             if(!shutdown&&now<deviceSettingsRetryAt_)return;
             // Preserve the last verified profile and dirty intent; do not
@@ -18900,6 +18889,13 @@ private:
             onAction(stop);
         }
         serviceDeferredRetirementControl(); // existing 12 Hz CONTROL tick, no audio-thread dispatch
+#if defined(_WIN32) && defined(ARMIX_BROWSER_WORKSPACE)
+        // Restore only after the real mixer has been presented and device
+        // startup has returned. The updater probe never opens CEF or writes preferences.
+        if(browserHost_&&browser_.loaded&&audioEngineStarted_&&mixerWindowPresented_&&
+           !updaterProbeMode_&&!sessionLifecycleShuttingDown_)
+            browserHost_->restoreStartup();
+#endif
         serviceBrowserMediaIntent();
         servicePlayerFirstSound();
         serviceSecondaryInventory();
@@ -19163,14 +19159,14 @@ private:
                 mixerSessionStatus_="STARTUP_FX_SAFE_RECOVERY";
                 emitNotice("Previous vendor lifetime ended unexpectedly. MAIN automatic resume is disabled; open a verified mixer file to recover.",true);
             }else if(startupError_.isEmpty()){
-                if(!ioDefaults_.layout().empty()&&!ioDefaults_.readOnly()&&canInstallIoDefaults()){
+                if(!startupAudioSetupMissingProfile_&&!ioDefaults_.layout().empty()&&!ioDefaults_.readOnly()&&canInstallIoDefaults()){
                     try{
                         if(engine_.installIoPortDefaults(ioDefaults_.layout()))
                             diagnostics_.record("IO_DEFAULTS_APPLIED","Fresh silent mixer; no channel assignments or output arm");
                         else diagnostics_.record("IO_DEFAULTS_DEFERRED","No verified pristine device");
                     }catch(...){diagnostics_.record("IO_DEFAULTS_DEFERRED","Default preparation failed");}
                 }
-                requestAutomaticMain();
+                if(!startupAudioSetupMissingProfile_)requestAutomaticMain();
             }
         }
         // Do not clear the marker as soon as constructors return: Waves and
@@ -19245,6 +19241,7 @@ private:
         manualSavePreparing=pendingRuntimeSave_.has_value();
 #endif
         const bool checkpointReady=!liveNewSessionPreparing_&&!manualSavePreparing&&audioEngineStarted_&&mixerSessionStartupInspected_&&
+            !(startupAudioSetupMissingProfile_&&engine_.hasPristineStartupMixer())&&
             !mixerSessionRecoveryPending_&&!startupFxGuard_&&!vendorSafeRecoveryActive()&&
             !retainedOfflineFxActive_&&!pendingRetainedFxCapture_&&
             !directCallbackStalled_&&engine_.directRouteAuthorized()&&engine_.hasBoundMixerRoute()&&
@@ -19573,8 +19570,11 @@ private:
             !startupFxGuard_&&!logicalVendorEditor_&&!vendorSafeRecoveryActive()&&
             !automaticDriverLifecycleBlocked()&&!mixerFileDialogOpen_&&!namedIoFileChooser_&&!fxRackFileChooser_&&
             engine_.diagnosticRoute()==armix::diagnostics::Route::normal&&
-            startupAudioSetupFailed_&&startupError_.isNotEmpty()&&!engine_.directRouteAuthorized();
+            (startupAudioSetupMissingProfile_||
+             (startupAudioSetupFailed_&&startupError_.isNotEmpty()&&!engine_.directRouteAuthorized()));
         state.getDynamicObject()->setProperty("startupAudioSetupRequired",setupNeeded);
+        state.getDynamicObject()->setProperty("startupAudioSetupReason",
+            startupAudioSetupMissingProfile_?"FIRST_SETUP":"DEVICE_UNAVAILABLE");
         // Reuse Audio I/O for a real no-progress fault even if the previous
         // MAIN arm flag is still true. Inventory and Apply already have
         // independent driver-lifecycle guards; presenting cached readback
@@ -19950,7 +19950,11 @@ public:
             {
                 if (stage==2) writeStartupDiagnostic("GUI_READY",
                     splash_ ? splash_->timingSummary() : juce::String{});
-                splash_.reset(); // no overlay over live mixer after engine init
+                if (splash_ && window_) window_->setAlpha (1.0f);
+                // Failures dismiss immediately; only a successful normal
+                // launch earns the nonblocking visual dissolve.
+                if (stage != 2 || isAutoUpdateHealthProbe())
+                    splash_.reset();
 #if defined(_WIN32)
                 // A real JUCE/WebView ready acknowledgement, not simply
                 // "EXE launched". The outside supervisor uses it to decide
@@ -19979,20 +19983,24 @@ public:
                     updateProbeCompleteTick_ = juce::Time::getMillisecondCounter();
                 }
                 else if (stage == 2)
+                {
                     presentMixerOnStartup();
+                    if (splash_ && (!startupMixerPresented_
+                        || !splash_->beginDissolve ([this] { splash_.reset(); })))
+                        splash_.reset(); // unsupported alpha or unavailable peer
+                }
             }
         }, [this] (const juce::var& intent) { return serviceUpdateCenter(intent); });
 #if defined(_WIN32)
         if (!isAutoUpdateHealthProbe())
             launchSmartUpdater (false);
 #endif
-        // Opaque cover exactly matches the large HWND, not a small 740×420
-        // card leaving white WebView2 edges exposed during first paint.
+        // Preserve WebView first-frame protection during circular splash.
         if (splash_ && window_)
-        {
-            splash_->setBounds (window_->getBounds());
-            splash_->toFront (true);
-        }
+            splash_->beginPeerWarmup (window_->getBounds(), [this] (bool masked)
+            {
+                if (window_) window_->setAlpha (masked ? 0.0f : 1.0f);
+            });
     }
     void shutdown() override
     {

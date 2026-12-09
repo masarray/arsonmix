@@ -83,9 +83,13 @@ class BrowserRuntimeDelivery(unittest.TestCase):
     def test_broker_retries_reuse_the_browser_audio_intent(self):
         # Source binding guard, not a replacement for the CEF runtime fixture.
         source = (SCRIPT.parents[1] / "src/browser/NativeBrowserWorkspace.h").read_text(encoding="utf-8")
-        ensure = source.split("void ensureStarted()", 1)[1].split("void closeRuntime()", 1)[0]
-        self.assertIn("if(session.running()||session.reopenPending())return;", ensure)
-        self.assertIn("if(started&&onAudioStarted)onAudioStarted();", ensure)
+        ensure = source.split("void ensureStarted(bool requestAudio=true)", 1)[1].split("void closeRuntime()", 1)[0]
+        self.assertIn("if(!session.running()&&!session.reopenPending())", ensure)
+        self.assertIn("if(requestAudio&&!audioIntentSent_&&onAudioStarted)", ensure)
+        self.assertIn("audioIntentSent_=true;onAudioStarted();", ensure)
+        self.assertIn("if(!started)return;", ensure)
+        self.assertIn("if(model.visible)panel_.showSavedPage(false);", source)
+        self.assertIn("viewport.onInteraction=[this]{showSavedPage(true);};", source)
         self.assertEqual(source.count("if(onAudioRequested)onAudioRequested();"), 1)
         retry = source.split("void reloadPage()", 1)[1].split("void send(Action a)", 1)[0]
         self.assertIn("navigate(currentUrl.isNotEmpty()?currentUrl:address.getText());", retry)

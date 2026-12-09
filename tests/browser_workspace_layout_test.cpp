@@ -1,9 +1,33 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "../src/browser/BrowserWorkspaceLayout.h"
+#include "../src/browser/BrowserAddressPolicy.h"
 #include <cassert>
 using namespace armix::browser;
 int main(){
     static_assert(browserToolbarHeight==36&&browserToolbarControlHeight==28);
+    assert(resolveAddress(" YOUTUBE ")==youtubeHome);
+    assert(resolveAddress("youtube music")=="https://music.youtube.com/");
+    assert(resolveAddress("Spotify.com")=="https://open.spotify.com/");
+    assert(resolveAddress("apple music")=="https://music.apple.com/");
+    assert(resolveAddress("soundcloud")=="https://soundcloud.com/");
+    assert(resolveAddress("google")=="https://www.google.com/");
+    assert(resolveAddress("https://www.youtube.com/watch?v=abc")=="https://www.youtube.com/watch?v=abc");
+    assert(resolveAddress("HTTPS://example.com/Case?Q=ABC")=="https://example.com/Case?Q=ABC");
+    assert(resolveAddress("HTTP://localhost:8080/")=="http://localhost:8080/");
+    assert(resolveAddress("lagu cafés")=="https://www.google.com/search?q=lagu%20caf%C3%A9s");
+    assert(resolveAddress("example.org:8080/path")=="https://example.org:8080/path");
+    assert(resolveAddress("192.168.1.1")=="https://192.168.1.1");
+    assert(resolveAddress("jazz live & bass")=="https://www.google.com/search?q=jazz%20live%20%26%20bass");
+    assert(resolveAddress("3.14")=="https://www.google.com/search?q=3.14");
+    assert(resolveAddress("javascript:alert(1)")=="https://www.google.com/search?q=javascript%3Aalert%281%29");
+    assert(resolveAddress("file:///C:/test")=="https://www.google.com/search?q=file%3A%2F%2F%2FC%3A%2Ftest");
+    assert(resolveAddress("  ").empty());
+    assert(completeAddress("You")=="Youtube.com");
+    assert(completeAddress("spot")=="spotify.com");
+    assert(completeAddress("apple m")=="apple music");
+    assert(completeAddress("youtube m")=="youtube music");
+    assert(completeAddress("jazz live").empty());
+    assert(completeAddress("https://").empty());
     for(bool docked:{false,true})for(int w=480;w<=3840;++w){
         const auto bar=browserToolbarGeometry(w,docked);
         assert(bar.expanded==(w>=620));
@@ -39,13 +63,22 @@ int main(){
     BrowserWorkspaceLayout s;
     assert((s.geometry(1920,936).mixer==Bounds{0,0,1920,936}));
     s.toggle();
-    const auto left=s.geometry(1920,936);
-    assert((left.browser==Bounds{0,0,1196,936}));
-    assert((left.mixer==Bounds{1204,0,716,936}));
-    s.dock(DockSide::right);
     const auto right=s.geometry(1920,936);
-    assert((right.browser==Bounds{724,0,1196,936}));
-    assert((right.mixer==Bounds{0,0,716,936}));
+    assert((right.browser==Bounds{964,0,956,936}));
+    assert((right.mixer==Bounds{0,0,956,936}));
+    const auto below=belowMixerRibbon(right,76);
+    assert((below.browser==Bounds{964,76,956,860}));
+    assert((below.splitter==Bounds{956,76,8,860}));
+    assert(below.mixer==right.mixer);
+    assert(belowMixerRibbon(right,-5)==right);
+    assert(belowMixerRibbon(right,1800).browser.h==0);
+    const auto laptop=s.geometry(1059,800);
+    assert(laptop.browser.w==526&&laptop.mixer.w==525);
+    s.dock(DockSide::left);
+    const auto left=s.geometry(1920,936);
+    assert((left.browser==Bounds{0,0,956,936}));
+    assert((left.mixer==Bounds{964,0,956,936}));
+    s.dock(DockSide::right);
     assert(s.ratioForDivider(1920,544)==7155);
     s.restoreRatio(s.ratioForDivider(1920,544));
     assert(s.geometry(1920,936).browser.w==1368);
@@ -53,8 +86,13 @@ int main(){
     assert(s.geometry(1920,936).browser.w==1368);
     s.restoreRatio(s.ratioForDivider(1920,852));
     assert(s.geometry(1920,936).mixer.w==1060);
+    const auto leftBelow=belowMixerRibbon(left,61); // 76 CSS px at 80% zoom
+    assert((leftBelow.browser==Bounds{0,61,956,875}));
+    assert((leftBelow.splitter==Bounds{956,61,8,875}));
+    assert(leftBelow.mixer==left.mixer);
     const auto saved=s.browserRatio;
     s.undock();assert(s.geometry(1920,936).floating);
+    assert(belowMixerRibbon(s.geometry(1920,936),76)==s.geometry(1920,936));
     s.hide();assert(!s.geometry(1920,936).floating);
     s.toggle();assert(s.geometry(1920,936).floating);
     s.dockBack();assert(s.side==DockSide::left&&s.browserRatio==saved);

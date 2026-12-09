@@ -38,5 +38,22 @@ int main()
     check (p.handoffMs() == -1.0 && p.guiHandshakeMs() == 100.0);
     check (p.advance (2, 500.0));
     check (p.handoffMs() == 500.0);
-    std::cout << "PASS: 24 transition combinations, timing retention, missing and failure events\n";
+    using armix::startup::splashDissolveAlpha;
+    using armix::startup::splashDissolveMs;
+    check (splashDissolveMs == 240.0);
+    check (splashDissolveAlpha (-50.0) == 1.0f);
+    check (splashDissolveAlpha (0.0) == 1.0f);
+    check (splashDissolveAlpha (60.0) == 0.84375f);
+    check (splashDissolveAlpha (120.0) == 0.5f);
+    check (splashDissolveAlpha (180.0) == 0.15625f);
+    check (splashDissolveAlpha (240.0) == 0.0f);
+    check (splashDissolveAlpha (1000.0) == 0.0f);
+    auto previous = 1.0f;
+    for (int ms = 0; ms <= 400; ++ms)
+    {
+        const auto alpha = splashDissolveAlpha (static_cast<double> (ms));
+        check (alpha >= 0.0f && alpha <= previous);
+        previous = alpha;
+    }
+    std::cout << "PASS: checkpoint transitions, timing retention, failures and bounded 240 ms dissolve\n";
 }

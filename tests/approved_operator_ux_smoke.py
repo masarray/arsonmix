@@ -151,14 +151,17 @@ class OperatorConsoleTests(unittest.TestCase):
         self.assertIn("browser_.resized(); // first visible HWND",main)
         # Initial window sizing may restore a prior rectangle, but must still
         # fit the active display before the WebView is first navigated.
-        self.assertLess(main.index("restoreMixerWindowPlacement();"),
+        self.assertLess(main.index("setBounds(bounds.x, bounds.y, bounds.width, bounds.height);", main.index("const auto& bounds = openedMixerPlacement_;")),
                         main.index("browser_.goToURL (juce::WebBrowserComponent::getResourceProviderRoot());"))
-        placement=main.split("void restoreMixerWindowPlacement()",1)[1].split("void saveMixerWindowPlacement()",1)[0]
+        placement=main.split("WindowBounds resolveMixerWindowPlacement()",1)[1].split("void saveMixerWindowPlacement()",1)[0]
         self.assertIn("display->userArea.intersects(proposed)",placement)
         self.assertIn("area.getWidth() - 24",placement)
         self.assertIn("area.getHeight() - 24",placement)
         self.assertIn("fitWindowPlacement(wanted,",placement)
-        self.assertIn("setBounds(bounds.x, bounds.y, bounds.width, bounds.height);",placement)
+        self.assertIn("openedMixerPlacement_=resolveMixerWindowPlacement()", main)
+        self.assertIn("autoPercent(openedMixerPlacement_.height - mixerCaptionHeight)", main)
+        self.assertIn("parse(raw.trim().toStdString(),initialPercent)", main)
+        self.assertIn("webViewOptions(mixerZoom_.factor()", main)
         self.assertNotIn("A virtual cable does not automatically play through headphones",bridge)
 
 if __name__=="__main__":

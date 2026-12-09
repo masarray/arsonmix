@@ -934,3 +934,47 @@ test("P0 recovery inventory preserves an available unsubmitted endpoint without 
   assert.match(bridge,/const nextDraft=audioInventoryAwaiting&&devicePanel&&!devicePanel.hidden\?\s*deviceVM\.setupRecoveryInventoryDraft\(deviceInventory,deviceChoice,inventory\):null;/);
   assert.match(bridge,/audioInventoryAwaiting=false;\s*deviceChoice=nextDraft;/);
 });
+
+test("Smart first setup proposes unique detected ASIO, without overriding existing profiles",()=>{
+  const f=fixture();
+  const active={...f.active,backend:"Windows Audio",captureDevice:"Microphone",playbackDevice:"Speakers"};
+  const inv={...f.inventory,active,firstSetup:true,starterInputsAllowed:true,
+    types:[{name:"ASIO",separate:false,inputs:["Studio ASIO","ASIO4ALL v2"],outputs:["Studio ASIO","ASIO4ALL v2"]},f.inventory.types[1]]};
+  const draft=vm.setupDraft(inv);
+  assert.equal(draft.backend,"ASIO");
+  assert.equal(draft.capture,"Studio ASIO");
+  assert.equal(draft.playback,"Studio ASIO");
+  assert.equal(draft.inputPins,null);
+  const begin=vm.setupBegin(vm.setupInitial(),{inventory:inv,draft,requestId:"first",seedStarterInputs:true});
+  assert.equal(begin.request.config.seedStarterInputs,true);
+  const optedOut=vm.setupBegin(vm.setupInitial(),{inventory:inv,draft,requestId:"skip",seedStarterInputs:false});
+  assert.equal(optedOut.request.config.seedStarterInputs,undefined);
+  const saved={...inv,firstSetup:false,starterInputsAllowed:false};
+  assert.equal(vm.setupDraft(saved).backend,"Windows Audio");
+  assert.equal(vm.setupBegin(vm.setupInitial(),{inventory:saved,draft,requestId:"saved",seedStarterInputs:true}).request.config.seedStarterInputs,undefined);
+  assert.equal(vm.setupDraft({...inv,types:f.inventory.types}).backend,"Windows Audio");
+});
+test("Missing or unavailable endpoints produce editable inventory-bound choices",()=>{
+  const f=fixture();
+  const inv={...f.inventory,active:{...f.active,open:false,backend:"Unavailable",captureDevice:"Missing",playbackDevice:"Missing"}};
+  const draft=vm.setupDraft(inv);
+  assert.equal(draft.capture,"Studio ASIO");
+  assert.equal(draft.playback,"Studio ASIO");
+  assert.equal(draft.inputPins,null);
+  assert.equal(vm.setupPresentation(inv,draft).canApply,true);
+});
+
+test("Smart setup preserves actual device identity and proposes only reported starter pins",()=>{
+ const f=fixture();
+ const inv={...f.inventory,firstSetup:true,starterInputsAllowed:true,
+   active:{...f.active,enabledInputs:[],inputNames:["Mic 1","Mic 2","Mic 3"]},
+   types:[{...f.inventory.types[0],inputs:["Studio ASIO"],outputs:["Studio ASIO"]}]};
+ const draft=vm.setupDraft(inv);
+ assert.deepEqual(draft.inputPins,[0,1]);
+ const view=vm.setupPresentation(inv,draft);
+ assert.equal(view.driverIdentity,"Studio ASIO");
+ assert.equal(view.attentionField,"backend");
+ const stale={...inv,firstSetup:false,starterInputsAllowed:false,active:{...inv.active,playbackDevice:"missing",authorized:false}};
+ assert.equal(vm.setupPresentation(stale,vm.setupDraft(stale)).attentionField,"playback");
+ assert.deepEqual(vm.setupDraft({...inv,starterInputsAllowed:false}).inputPins,[]);
+});
