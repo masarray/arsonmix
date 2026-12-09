@@ -464,13 +464,6 @@ public:
         address.setTextToShowWhenEmpty("Search or enter address",juce::Colour(0xffa7b6be));
         const std::array<juce::TextButton*,7> glyphs{&back,&forward,&reload,&home,&zoomMinus,&zoomPlus,&more};
         for(std::size_t i=0;i<glyphs.size();++i)glyphs[i]->getProperties().set("armixBrowserIcon",int(i+1));
-        hideButton.getProperties().set("armixBrowserIcon",5);
-        closeButton.getProperties().set("armixBrowserIcon",8);
-        hideButton.setTitle("Hide Browser (keep audio)");
-        closeButton.setTitle("Close Browser (stop audio)");
-        hideButton.setComponentID("browser.hide");closeButton.setComponentID("browser.close");
-        hideButton.onClick=[this]{if(onHide)onHide();};
-        closeButton.onClick=[this]{if(onClose)onClose();};
         zoomMinus.setTitle("Zoom out (Ctrl+-)");zoomPlus.setTitle("Zoom in (Ctrl++)");
         zoomReset.setTitle("Reset page zoom to 100% (Ctrl+0)");
         zoomMinus.setEnabled(false);zoomReset.setEnabled(false);zoomPlus.setEnabled(false);
@@ -576,7 +569,6 @@ public:
         viewport.refreshSession();updateStatus();
     }
     void setPresentation(bool floating,BrowserDock side){
-        if(floatingPresentation_!=floating){floatingPresentation_=floating;resized();}
         dockL.setToggleState(!floating&&side==BrowserDock::left,juce::dontSendNotification);
         dockR.setToggleState(!floating&&side==BrowserDock::right,juce::dontSendNotification);
         floatButton.setButtonText(floating?"Dock back":"Float");
@@ -592,7 +584,7 @@ public:
     void resized()override{
         auto r=getLocalBounds();
         r.removeFromTop(armix::browser::browserToolbarHeight);
-        const auto nav=armix::browser::browserToolbarGeometry(getWidth(),!floatingPresentation_);
+        const auto nav=armix::browser::browserToolbarGeometry(getWidth());
         const auto rect=[](armix::browser::Bounds b){return juce::Rectangle<int>{b.x,b.y,b.w,b.h};};
         const std::array<juce::TextButton*,4> navigation{&back,&forward,&reload,&home};
         for(std::size_t i=0;i<navigation.size();++i)navigation[i]->setBounds(rect(nav.navigation[i]));
@@ -601,8 +593,6 @@ public:
         };
         placement(floatButton,nav.floating);placement(dockR,nav.dockRight);placement(dockL,nav.dockLeft);
         more.setBounds(rect(nav.more));address.setBounds(rect(nav.address));
-        hideButton.setVisible(!floatingPresentation_);hideButton.setBounds(rect(nav.hide));
-        closeButton.setVisible(!floatingPresentation_);closeButton.setBounds(rect(nav.close));
         auto foot=r.removeFromBottom(24).reduced(2,1);
         zoomPlus.setBounds(foot.removeFromRight(26));foot.removeFromRight(4);
         zoomReset.setBounds(foot.removeFromRight(46));foot.removeFromRight(4);
@@ -613,7 +603,7 @@ public:
     BrowserRuntimeSession session;juce::StringArray bookmarks;
 private:
     using Action=BrowserRuntimeSession::Action;
-    std::array<juce::TextButton*,13> buttons(){return {&back,&forward,&reload,&home,&more,&dockL,&dockR,&floatButton,&hideButton,&closeButton,&zoomMinus,&zoomReset,&zoomPlus};}
+    std::array<juce::TextButton*,11> buttons(){return {&back,&forward,&reload,&home,&more,&dockL,&dockR,&floatButton,&zoomMinus,&zoomReset,&zoomPlus};}
     void setAddress(juce::String url){
         // Hide only the redundant secure scheme. Copy current address still
         // returns the complete accepted URL; HTTP remains explicit.
@@ -666,8 +656,7 @@ private:
     BrowserChromeLook look;
     BrowserGlassButton back{"Back"},forward{"Forward"},reload{"Reload"},home{"Home"},
         more{"Menu"},dockL{"Dock L"},dockR{"Dock R"},floatButton{"Float"},
-        hideButton{"Hide"},closeButton{"Close"},zoomMinus{"-"},zoomReset{"100%"},zoomPlus{"+"};
-    bool floatingPresentation_=false;
+        zoomMinus{"-"},zoomReset{"100%"},zoomPlus{"+"};
     int lastZoom_=-1;
     juce::TextEditor address;juce::Label status;BrowserViewport viewport;juce::String currentUrl,lastDraft_;
     bool audioIntentSent_=false;
@@ -820,7 +809,7 @@ public:
     }
     bool visible()const noexcept{return model.visible;}
     armix::browser::WorkspaceGeometry geometry(juce::Rectangle<int> body)const noexcept{return model.geometry(body.getWidth(),body.getHeight());}
-    void place(juce::Rectangle<int> body,const armix::browser::WorkspaceGeometry& g){
+    void place(juce::Rectangle<int> body,const armix::browser::WorkspaceGeometry& g,juce::Component* dockPane=nullptr){
         body_=body;
         if(!model.visible){preview_.setVisible(false);panel_.setVisible(false);panel_.syncPresentation();divider_.setVisible(false);if(window_)window_->setVisible(false);floating_=false;return;}
         if(g.floating){
@@ -840,8 +829,12 @@ public:
             panel_.syncPresentation();floating_=true;return;
         }
         if(window_&&window_->getContentComponent()==&panel_){if(!window_->isFullScreen()&&!window_->isMinimised())normalBounds_=window_->getBounds();window_->clearContentComponent();window_->setVisible(false);}
-        if(panel_.getParentComponent()!=&owner_)owner_.addChildComponent(panel_);
-        const auto rect=[&](armix::browser::Bounds b){return juce::Rectangle<int>(b.x+body.getX(),b.y+body.getY(),b.w,b.h);};
+        auto& target=dockPane?*dockPane:owner_;
+        if(panel_.getParentComponent()!=&target)target.addChildComponent(panel_);
+        if(divider_.getParentComponent()!=&target)target.addChildComponent(divider_);
+        const auto dock=armix::browser::dockedBody(g);
+        const auto origin=dockPane?juce::Point<int>{dock.x,dock.y}:-body.getPosition();
+        const auto rect=[&](armix::browser::Bounds b){return juce::Rectangle<int>(b.x-origin.x,b.y-origin.y,b.w,b.h);};
         panel_.setPresentation(false,model.side);panel_.setBounds(rect(g.browser));panel_.setVisible(true);
         panel_.syncPresentation();divider_.setBounds(rect(g.splitter));divider_.setVisible(true);floating_=false;
     }
