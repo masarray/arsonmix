@@ -18,6 +18,18 @@ juce::var ack(juce::var request,bool admitted=false){
 }
 }
 int main(){
+    const std::vector<EdgeView> routed{{6,12,13,-9.0,false,true,true,"POST"}};
+    auto edited=routed;
+    edited.front().gain=-14.0;edited.front().tap="PRE";
+    check(sameWireAppearance(routed,edited)&&routed!=edited,
+          "level/PRE-POST are still accepted state but must not rebuild the cable or strip layout");
+    edited.front().sendEnabled=false;
+    check(!sameWireAppearance(routed,edited),"send ON/OFF must recolour the cable");
+    edited=routed;edited.front().to=14;
+    check(!sameWireAppearance(routed,edited),"replug must redraw the new endpoint");
+    edited=routed;edited.front().enabled=false;
+    check(!sameWireAppearance(routed,edited)&&!sameWireAppearance(routed,{}),
+          "disabled and disconnected cables must disappear");
     const auto source=[](const char* json){return juce::JSON::parse(juce::String(json));};
     check(acceptedInputSourceLabel(source(R"({"sourceFormat":"BROWSER","sourceId":"3"})"))=="Browser",
           "a real Browser route without label or physical pin must not show None");

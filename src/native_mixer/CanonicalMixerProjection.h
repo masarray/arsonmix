@@ -98,6 +98,12 @@ struct ChannelView {
     std::vector<InsertView> effects;
 };
 struct EdgeView {std::uint64_t id=0,from=0,to=0;double gain=0;bool primary=false,enabled=false,sendEnabled=true;juce::String tap;bool operator==(const EdgeView&)const=default;};
+// The cable painter uses endpoint, identity and visibility, not send level or tap.
+inline bool sameWireAppearance(const std::vector<EdgeView>& a,const std::vector<EdgeView>& b) noexcept {
+    return std::equal(a.begin(),a.end(),b.begin(),b.end(),[](const auto& x,const auto& y){
+        return x.id==y.id&&x.from==y.from&&x.to==y.to&&x.enabled==y.enabled&&x.sendEnabled==y.sendEnabled;
+    });
+}
 // Map UI action names to the same durable, device-independent operations
 // that the approved WebView submits. Never route these through live PCM.
 inline juce::String logicalRackOperation(const juce::String& op){

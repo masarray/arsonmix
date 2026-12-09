@@ -7,6 +7,7 @@
 #include <string_view>
 #include "../src/NativeMixerSessionStore.h"
 #include "../src/NativeMixerSessionFxIdentity.h"
+#include "../engine/lms/OfflineSpeakerEditor.h"
 #include "../src/NativeSoundPadStreamReader.h"
 #include "../src/NativeMixerSessionRecovery.h"
 #include "../src/SessionCheckpointCadence.h"
@@ -2771,6 +2772,7 @@ static void verifyLogicalOutputNativePcm(){
     d.binding={"ASIO","Verified ASIO","Verified ASIO","3","3f",48000.,480,
         device.getInputChannelNames(),device.getOutputChannelNames()};
     d.outputs={6,0,1,-1,-1,false};d.request.maxFrames=480;d.rackBypassed.clear();
+    d.lmsDraft=armix::lms::OfflineSpeakerEditor::newStereoFourWay();
     const std::uint64_t port=9007199254740993ULL;
     assert(d.logicalOutputs.add(port,"Stage amp"));
     assert(d.logicalOutputs.restoreIntent(port,{{"ASIO","Verified ASIO"},2,3,"Amp L","Amp R"}));
@@ -2794,6 +2796,15 @@ static void verifyLogicalOutputNativePcm(){
     // no device inventory or render gate is even passed to this entry point.
     const auto beforeDefinition=mixer.logicalOutputRevision();
     const float mainBefore=buffers[0].back(),ampBefore=buffers[2].back();
+    assert(mixer.dlmsDesign()&&mixer.dlmsDesign()->outputs.size()==8);
+    auto design=*mixer.dlmsDesign();
+    assert(armix::lms::OfflineSpeakerEditor::setBoundary(design,0,95.));
+    const auto designRev=mixer.dlmsDesignRevision();
+    assert(mixer.replaceDlmsDesign(designRev,design));
+    assert(!mixer.replaceDlmsDesign(designRev,design));
+    render();
+    assert(std::abs(buffers[0].back()-mainBefore)<1.e-5f&&std::abs(buffers[2].back()-ampBefore)<1.e-5f);
+    assert(std::abs(buffers[4].back())<1.e-6f&&std::abs(buffers[5].back())<1.e-6f);
     P::Edit rename;rename.operation=P::Operation::rename;rename.port=port;rename.name="Stage amp renamed";
     auto meta=mixer.editNativeLogicalOutputDefinition(pins.epoch,revision,roster,beforeDefinition,rename);
     assert(meta.accepted&&meta.pcmRevision==revision&&meta.rosterRevision==roster);
@@ -2807,6 +2818,7 @@ static void verifyLogicalOutputNativePcm(){
     assert(std::abs(buffers[0].back()-mainBefore)<1.e-5f&&std::abs(buffers[2].back()-ampBefore)<1.e-5f);
     MixerSessionDocument metadata;
     assert(mixer.captureLiveMixerControls(metadata).isEmpty());
+    assert(metadata.lmsDraft&&metadata.lmsDraft->crossoverHz[0]==95.);
     assert(metadata.logicalOutputs.find(port)->name=="Stage amp renamed");
     assert(metadata.logicalOutputs.find(port)->binding->left==2&&metadata.logicalOutputs.assignedPort(16)==port);
     const auto unused=std::find_if(metadata.logicalOutputs.ports().begin(),metadata.logicalOutputs.ports().end(),
@@ -2836,6 +2848,7 @@ static void verifyLogicalOutputNativePcm(){
     saved.id=d.id;saved.savedMs=d.savedMs;saved.binding=d.binding;
     assert(Codec::decode(Codec::encode(saved),decoded)&&decoded.externalOutputs.empty());
     assert(decoded.logicalOutputs.find(port)->binding->left==4);
+    assert(decoded.lmsDraft&&decoded.lmsDraft->crossoverHz[0]==95.);
     // Shared alias assignment, rebinding and unbinding retain MAIN and
     // one PCM graph. A shared port moves all its destinations together.
     P::Edit assign;assign.operation=P::Operation::assign;assign.port=port;assign.channel=1;assign.confirmed=true;
@@ -3858,8 +3871,27 @@ static void verifySavedBoundVocalThrowOfflineOwner() {
     assert(!offline.matchesStoredFxOwner(workspace,owner)); // old window cannot edit reopened session
 }
 
+static void verifyDlmsDetachedRoundtrip(){
+    auto d=makeSession();
+    MixerSessionDocument restored;
+    const auto legacy=Codec::encode(d);
+    assert(Codec::decode(legacy,restored)&&!restored.lmsDraft);
+    d.lmsDraft=armix::lms::OfflineSpeakerEditor::newStereoFourWay();
+    d.lmsDraft->outputs[0].gainDb=-3.;
+    const auto saved=Codec::encode(d);
+    assert(Codec::decode(saved,restored)&&restored.lmsDraft);
+    assert(restored.lmsDraft->outputs.size()==8&&restored.lmsDraft->outputs[0].gainDb==-3.);
+    assert(Codec::encode(restored)==saved);
+    auto forged=juce::JSON::parse(saved);
+    auto draft=forged.getProperty("lmsDraft",{});
+    draft.getDynamicObject()->setProperty("deviceEpoch","1");
+    assert(!Codec::decode(juce::JSON::toString(forged,false),restored));
+    d.lmsDraft->outputs[0].portIdentity="ASIO:forged";
+    assert(Codec::encode(d).isEmpty());
+}
 int main(){
     checkFxIdentityPreflight();
+    verifyDlmsDetachedRoundtrip();
     verifySavedBoundVocalThrowOfflineOwner();
     checkSoundPadSessionBank();
     checkSoundPadDiskReader();

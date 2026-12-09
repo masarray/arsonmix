@@ -1100,7 +1100,8 @@ public:
            (!p->admitted&&(!p->logicalOnly||p->logicalToken.isEmpty()))))cancelWireDraft();
         if(!p->admitted)queue.clear();
         else queue.retain({p->epoch,p->workspace,p->roster});
-        if(projection.edges!=p->edges||projection.channels.size()!=p->channels.size()||projection.roster!=p->roster)layoutDirty=true;
+        if(fold.wire&&!sameWireAppearance(projection.edges,p->edges))wireProjectionDirty=true;
+        if(projection.main!=p->main||projection.channels.size()!=p->channels.size()||projection.roster!=p->roster)layoutDirty=true;
         else for(std::size_t i=0;i<p->channels.size();++i)if(projection.channels[i].id!=p->channels[i].id||projection.channels[i].color!=p->channels[i].color){layoutDirty=true;break;}
         if(projection.epoch!=p->epoch||projection.workspace!=p->workspace||projection.logicalToken!=p->logicalToken)groupMembers.clear();
         else std::erase_if(groupMembers,[&](auto id){return !MixerIntentGate::canGroupMember(*p,id);});
@@ -1113,7 +1114,7 @@ public:
         if(busProposal&&!wireMatches(busProposal->context))dismissWireBusChoice();
         if(completed&&!pending->groupMembers.empty()&&pending->groupMembers==groupMembers)groupMembers.clear();
         if(activeFx&&!fxSourceFresh())cancelFxDrag();
-        if(selectedEdge&&!std::any_of(projection.edges.begin(),projection.edges.end(),[&](const auto& e){return e.id==selectedEdge&&e.enabled&&e.to!=projection.main;})){selectedEdge=0;sof=0;layoutDirty=true;}
+        if(selectedEdge&&!std::any_of(projection.edges.begin(),projection.edges.end(),[&](const auto& e){return e.id==selectedEdge&&e.enabled&&e.to!=projection.main;})){selectedEdge=0;sof=0;wireProjectionDirty=true;}
         rebind();
         if(completed&&pending->op=="WIRE_CONNECT"){
             auto to=decimalId(pending->value);
@@ -1679,7 +1680,7 @@ private:
         const auto height = viewportHeight.value_or(getHeight());
         return solveLayout(std::max(0, height - chromeHeight()), fold, height+(externalFooter?statusHeight:0) < 800);
     }
-    bool freshReceipt=false,rackFreshReceipt=false,layoutDirty=true;
+    bool freshReceipt=false,rackFreshReceipt=false,layoutDirty=true,wireProjectionDirty=false;
     double lastDispatch=-1000,lastSnapshot=-1000;
     Layout paintedLayout;FoldState paintedFold;
     juce::String paintedStatus,hostStatus,footerLatency,footerRt,footerCpu,footerRam;
@@ -2672,7 +2673,10 @@ private:
         if(empty!=paintedEmpty){paintedEmpty=empty;repaint();}
     }
     void applyLayout(Layout l){
-        if(!layoutDirty&&paintedLayout.heights==l.heights&&paintedFold==fold)return;
+        if(!layoutDirty&&paintedLayout.heights==l.heights&&paintedFold==fold){
+            if(wireProjectionDirty)refreshWireProjection(l);
+            return;
+        }
         layoutDirty=false;paintedLayout=l;paintedFold=fold;
         const int trackRight=getWidth()-soundPadReserve;
         const double slot=double(std::max(0,trackRight-28))/double(capacity()+1);
@@ -2705,6 +2709,7 @@ private:
         refreshWireProjection(l);
     }
     void refreshWireProjection(const Layout& l){
+        wireProjectionDirty=false;
         const int top=commandHeight+int(std::round(l.top(Row::wire))),h=int(std::round(l.height(Row::wire)));
         layer.setBounds(0,top,getWidth(),std::max(0,h));
         // As in the approved WebView, inspecting a strip reveals accepted

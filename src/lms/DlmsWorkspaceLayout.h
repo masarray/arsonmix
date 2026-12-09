@@ -1,0 +1,93 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#pragma once
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <limits>
+
+// Message-thread presentation helpers only. No PCM, device ownership or
+// accepted session state. The host owns parameter intents and ACK/readback.
+namespace armix::lms::ui {
+struct Rect {
+    int x{}, y{}, w{}, h{};
+    constexpr bool operator==(const Rect&) const = default;
+};
+struct Geometry {
+    Rect graph{}, inspector{}, main{}, bank{}, splitter{};
+    int contentWidth{}, firstOutput{}, visibleOutputs{};
+    bool inspectorOverlay{}, focused{}, compact{}, fits{};
+};
+inline constexpr int stripWidth=208, stripPitch=211, minWidth=1024, minHeight=768;
+inline constexpr int graphTop=175, footer=26, bankHeader=36, minBank=316;
+inline constexpr int maxOutputs=32;
+// splitOffset is a transient pixel adjustment from the reference Tune split.
+// Compact mode retains original artwork sizes and hides secondary DSP tiles.
+constexpr Geometry layout(int w,int h,int count,int first,bool focus=false,int splitOffset=0) noexcept {
+    Geometry g;
+    if(w<minWidth||h<minHeight)return g;
+    g.fits=true;g.focused=focus;g.inspectorOverlay=w<1400;
+    g.compact=w<1700||h<960;
+    const int iw=g.inspectorOverlay?0:(w>=1700?365:300);
+    const int graphW=w-36-(iw?iw+9:0);
+    const int maxGraph=h-graphTop-footer-bankHeader-(focus?0:minBank)-21;
+    const int preferred=h>=960?378+(h-1020):h>=880?322+(h-900):h-574;
+    const int base=std::clamp(preferred,150,maxGraph);
+    const int gh=focus?h-262:std::clamp(base+std::clamp(splitOffset,-4096,4096),150,maxGraph);
+    g.graph={18,graphTop,graphW,gh};
+    if(iw)g.inspector={18+graphW+9,graphTop,iw,gh};
+    count=std::clamp(count,0,maxOutputs);
+    if(!focus){
+        const int y=graphTop+gh+51, bh=h-footer-6-y;
+        g.main={8,y,stripWidth,bh};g.bank={219,y,w-227,bh};
+        g.compact=g.compact||bh<384;
+        g.splitter={8,graphTop+gh+7,w-16,4};
+        g.contentWidth=count?count*stripPitch-3:0;
+        const int full=std::max(1,(g.bank.w+3)/stripPitch);
+        g.visibleOutputs=std::min(count,full);
+        g.firstOutput=std::clamp(first,0,std::max(0,count-full));
+    }
+    return g;
+}
+constexpr int pageBank(const Geometry& g,int direction) noexcept {
+    return g.firstOutput+(direction<0?-g.visibleOutputs:g.visibleOutputs);
+}
+// Generic editable stereo 4-way seed; never selects or arms physical pins.
+inline constexpr std::array<double,3> defaultSplits{80.,250.,2400.};
+inline constexpr double minimumHz=20., spacing=1.01;
+inline double maximumHz(double rate) noexcept {
+    return std::isfinite(rate)&&rate>=8000.&&rate<=384000.?std::min(20000.,rate*.45):0.;
+}
+inline bool validSplits(const std::array<double,3>& s,double rate) noexcept {
+    double previous=minimumHz;
+    const auto max=maximumHz(rate);
+    for(double hz:s){if(!std::isfinite(hz)||hz<=previous*spacing||hz>=max)return false;previous=hz;}
+    return true;
+}
+// Drag/keyboard clamp the requested shared boundary, not the adjacent filter.
+// An exact typed value may instead be rejected by the host if outside bounds.
+inline std::array<double,3> moveSplit(std::array<double,3> s,std::size_t i,double hz,double rate) noexcept {
+    if(i>=s.size()||!validSplits(s,rate)||!std::isfinite(hz))return s;
+    const double lo=std::nextafter((i?s[i-1]:minimumHz)*spacing,std::numeric_limits<double>::infinity());
+    const double hi=std::nextafter(i+1<s.size()?s[i+1]/spacing:maximumHz(rate),0.);
+    const auto previous=s[i];
+    if(lo<=hi)s[i]=std::clamp(hz,lo,hi);
+    // Floating-point roundoff near a boundary must not produce invalid intent.
+    if(!validSplits(s,rate))s[i]=previous;
+    return s;
+}
+inline double hzAt(double fraction,double rate) noexcept {
+    const double max=maximumHz(rate);
+    if(max<=minimumHz||!std::isfinite(fraction))return 0.;
+    return minimumHz*std::pow(max/minimumHz,std::clamp(fraction,0.,1.));
+}
+inline double fractionAt(double hz,double rate) noexcept {
+    const double max=maximumHz(rate);
+    if(max<=minimumHz||!std::isfinite(hz)||hz<=0.)return 0.;
+    return std::clamp(std::log(hz/minimumHz)/std::log(max/minimumHz),0.,1.);
+}
+inline std::array<double,3> keyboardSplit(std::array<double,3> s,std::size_t i,int direction,bool fine,double rate) noexcept {
+    if(i>=s.size()||direction==0)return s;
+    return moveSplit(s,i,s[i]*std::exp2((direction<0?-1.:1.)*(fine?1./120.:1./12.)),rate);
+}
+} // namespace armix::lms::ui
