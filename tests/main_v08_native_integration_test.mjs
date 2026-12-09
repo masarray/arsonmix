@@ -109,13 +109,13 @@ test('native LUFS/true peak are shown only with qualified live measurement prove
 test('startup uses splash before constructing WebView2 and native engine',()=>{
  const splash=read('src/ArSonMixStartupSplash.h');
  assert.match(splash,/class ArSonMixStartupSplash/);
- assert.match(splash,/setOpaque \(opaqueCover_\)/);
- assert.match(splash,/transparentPeer_ = juce::Desktop::canUseSemiTransparentWindows\(\)/);
+ assert.match(splash,/WS_EX_LAYERED \| WS_EX_TOOLWINDOW \| WS_EX_TOPMOST/);
+ assert.match(splash,/WS_EX_NOACTIVATE \| WS_EX_TRANSPARENT/);
  assert.doesNotMatch(splash,/WebBrowserComponent|AudioDeviceManager|repaintTimer/);
  const startup=main.slice(main.indexOf('class ConsoleApp final'));
  assert.ok(startup.indexOf('make_unique<ArSonMixStartupSplash>') <
            startup.indexOf('make_unique<ConsoleWindow>'));
- assert.match(startup,/startTimer \(90\)/);
+ assert.match(startup,/startTimer \(1\)/);
  assert.match(startup,/if \(stage >= 2\)/);
  assert.match(main,/onStartupStage_ \(1\)/);
  assert.match(main,/onStartupStage_ \(2\)/);
@@ -125,12 +125,15 @@ test('startup handoff raises mixer once after splash, without permanent topmost 
  const app=main.slice(main.indexOf('class ConsoleApp final'));
  const warm=main.slice(main.indexOf('if (!webViewPeerWarmed_)'),
                        main.indexOf('// Existing message-thread 12 Hz timer',main.indexOf('if (!webViewPeerWarmed_)')));
+ assert.match(warm,/setStartupCompositorCloaked \(true\)/);
+ assert.ok(warm.indexOf('setStartupCompositorCloaked (true)')<warm.indexOf('setVisible (true)'));
  assert.match(warm,/setVisible \(true\);/);
  assert.doesNotMatch(warm,/\btoBack\s*\(/,'warm compositor must not bury the mixer');
  assert.match(app,/else if \(stage == 2\)\s*\{\s*presentMixerOnStartup\(\);/);
  const handoff=app.slice(app.indexOf('void presentMixerOnStartup()'),
                          app.indexOf('void serviceSmartUpdateAcknowledgement()'));
  assert.match(handoff,/if \(startupMixerPresented_ \|\| !window_ \|\| isAutoUpdateHealthProbe\(\)\)/);
+ assert.ok(handoff.indexOf('setStartupCompositorCloaked (false)')<handoff.indexOf('startupMixerPresented_ = true'));
  assert.match(handoff,/startupMixerPresented_ = true/);
  assert.match(handoff,/window_->setVisible \(true\);/);
  assert.match(handoff,/window_->setMinimised \(false\);/);
@@ -170,8 +173,10 @@ test('Aurora V4 compact photographic chassis, chrome sweep, original fader and c
  assert.match(splash,/chassis_ \(loadSoftwareImage/);
  assert.match(splash,/thumb_ \(loadSoftwareImage/);
  assert.match(splash,/juce::SoftwareImageType\(\)\.convert \(decoded\)/);
- assert.match(splash,/getAvailableRenderingEngines\(\)\.indexOf \("Software Renderer"\)/);
- assert.match(splash,/peer->setCurrentRenderingEngine \(software\)/);
+ assert.match(splash,/UpdateLayeredWindow \(hwnd, screen, &position, &extent, memory/);
+ assert.match(splash,/AC_SRC_ALPHA/);
+ assert.match(splash,/frame\.clear \(frame\.getBounds\(\)\)/);
+ assert.match(splash,/meterPainter_\.prepare \(meterRows, true\)/);
  const images=[...svg.matchAll(/data:image\/png;base64,([A-Za-z0-9+/=]+)"/g)].map(m=>Buffer.from(m[1],'base64'));
  assert.deepEqual(images,[chassis,thumb]);
  assert.match(svg,/prefers-reduced-motion/);
@@ -189,65 +194,60 @@ test('Aurora V4 compact photographic chassis, chrome sweep, original fader and c
  assert.match(splash,/drawImageTransformed \(rimShine_,\s*juce::AffineTransform::translation \(rimCacheX, rimCacheY\)\.followedBy \(\s*juce::AffineTransform::rotation/);
  assert.match(splash,/const auto y = static_cast<float> \(125\.0 \+ 35\.0 \* std::sin \(phase\)\)/);
  assert.match(splash,/g\.drawImage \(thumb_, juce::Rectangle<float> \(206\.0f, y, 42\.0f, 84\.0f\)/);
- assert.match(splash,/if \(progress_\.stage\(\) >= 2\) return;/);
  assert.match(svg,/animation:shine 3\.2s linear infinite/);
  assert.match(svg,/width="320" height="320" viewBox="0 0 360 360"/);
- assert.match(splash,/startTimerHz \(60\)/);
- assert.match(splash,/~ArSonMixStartupSplash\(\) override \{ stopTimer\(\); \}/);
- assert.match(splash,/g\.fillAll \(opaqueCover_ \? juce::Colour \(0xff0b1823\)\s*: juce::Colours::transparentBlack\)/);
- const cover=splash.slice(splash.indexOf('void beginPeerWarmup'),splash.indexOf('void setStage'));
- assert.ok(cover.indexOf('opaqueCover_ = true')<cover.indexOf('setBounds (mixerBounds)'));
- assert.match(cover,/performAnyPendingRepaintsNow\(\)/);
- assert.doesNotMatch(splash,/warmupStartedMs_|maskMixer_|activateOpaqueFallback/);
- assert.match(main,/splash_->beginPeerWarmup \(window_->getBounds\(\)\);/);
- assert.doesNotMatch(main,/window_->setAlpha \(masked/);
+ assert.match(splash,/std::thread \(\[this\] \{ run\(\); \}\)/);
+ assert.match(splash,/MsgWaitForMultipleObjectsEx/);
+ assert.match(splash,/worker_\.join\(\)/);
+ assert.match(splash,/firstPaintMs_\.store \(elapsedMs\(\)\)/);
+ assert.match(splash,/std::chrono::microseconds \(16667\)/);
+ assert.doesNotMatch(splash,/opaqueCover_|beginPeerWarmup|mixerBounds|setBounds \(/);
+ assert.match(main,/DwmSetWindowAttribute \(hwnd, DWMWA_CLOAK/);
+ assert.doesNotMatch(main,/splash_->beginPeerWarmup|window_->setAlpha \(masked/);
  assert.match(main,/withEventListener \("arMixStartupFramePresented"/);
  assert.match(main,/startupPresentationRequested_ = true;\s*browser_\.evaluateJavascript/);
  assert.match(main,/requestAnimationFrame\(\(\) => requestAnimationFrame\(\(\) =>\s*window\.__JUCE__\.backend\.emitEvent\("arMixStartupFramePresented"/);
  assert.match(main,/!startupIsolatedRestorePending_ && consoleSubscribed_/);
  assert.match(main,/if \(stage != 2 \|\| isAutoUpdateHealthProbe\(\)\)\s*splash_\.reset\(\);/);
- assert.match(main,/presentMixerOnStartup\(\);\s*if \(splash_ && \(!startupMixerPresented_\s*\|\| !splash_->beginDissolve \(\[this\] \{ splash_\.reset\(\); \}\)\)\)\s*splash_\.reset\(\);/);
- assert.match(splash,/if \(progress_\.advance \(stage, elapsedMs\(\)\)\)\s*repaint\(\);/);
- assert.doesNotMatch(splash,/sleep|std::thread|ImageConvolutionKernel|GaussianBlur/);
+ assert.match(main,/presentMixerOnStartup\(\);\s*if \(splash_ && \(!startupMixerPresented_ \|\| !splash_->beginDissolve\(\)\)\)\s*splash_\.reset\(\);/);
+ assert.match(main,/if \(splash_ && splash_->finished\(\)\) splash_\.reset\(\);/);
+ assert.doesNotMatch(splash,/ImageConvolutionKernel|GaussianBlur|MessageManagerLock/);
 });
 
-test('Aurora exit dissolve is one-shot, elapsed-time bounded and never gates the mixer',()=>{
+test('Aurora native presenter is independent, per-pixel alpha and bounded',()=>{
  const splash=read('src/ArSonMixStartupSplash.h');
  const model=read('src/StartupSplashProgress.h');
- const begin=splash.slice(splash.indexOf('bool beginDissolve'),splash.indexOf('juce::String timingSummary'));
- assert.match(begin,/if \(dissolveStartedMs_ >= 0\.0\)\s*return true/);
- assert.match(begin,/!transparentPeer_ \|\| getPeer\(\) == nullptr \|\| !isVisible\(\)/);
- assert.match(begin,/splashDissolveStartMs \(\s*progress_\.firstPaintMs\(\), elapsedMs\(\)\)/);
+ const windows=splash.slice(splash.indexOf('class ArSonMixStartupSplash final'),splash.indexOf('// Portable fallback'));
+ assert.match(windows,/std::atomic<double> firstPaintMs_/);
+ assert.match(windows,/dissolveStartedMs_\.store \(armix::startup::splashDissolveStartMs/);
+ assert.match(windows,/splashDissolveAlpha \(now - start\)/);
+ assert.match(windows,/if \(alpha <= 0\.0f\) break/);
+ assert.match(windows,/::DestroyWindow \(hwnd\)/);
+ assert.match(windows,/::SetEvent \(stop_\)/);
+ assert.match(windows,/worker_\.join\(\)/);
+ assert.match(windows,/if \(deadline < wall\) deadline = wall \+ period/);
+ assert.match(windows,/WS_EX_NOACTIVATE \| WS_EX_TRANSPARENT/);
  assert.match(model,/splashMinimumVisibleMs = 1000\.0/);
-
- assert.match(begin,/progress_\.stage\(\) != 2/);
- assert.match(begin,/startTimerHz \(60\)/);
- assert.match(splash,/windowIgnoresMouseClicks/);
- assert.match(splash,/windowIgnoresKeyPresses/);
- const timer=splash.slice(splash.indexOf('void timerCallback()'),splash.indexOf('static juce::Image loadSoftwareImage'));
- assert.match(timer,/if \(dissolveStartedMs_ >= 0\.0 && now >= dissolveStartedMs_\)/);
- assert.match(timer,/splashDissolveAlpha \(now - dissolveStartedMs_\)/);
- assert.match(timer,/setAlpha \(alpha\)/);
- assert.match(timer,/stopTimer\(\);\s*setVisible \(false\);[\s\S]*?auto completion = std::move \(onDissolveComplete_\);\s*if \(completion\) completion\(\);\s*return;/);
  assert.match(model,/splashDissolveMs = 240\.0/);
- assert.match(model,/1\.0 - t \* t \* \(3\.0 - 2\.0 \* t\)/);
- assert.match(model,/if \(elapsedMs >= splashDissolveMs\) return 0\.0f/);
- assert.doesNotMatch(begin,/sleep|wait|runDispatchLoop|setAlwaysOnTop|toFront/);
+ assert.doesNotMatch(windows,/juce::Component|MessageManager|setAlpha \(|SetLayeredWindowAttributes/);
+ assert.match(main,/if \(!setStartupCompositorCloaked \(true\)\)[\s\S]*?onStartupStage_ \(3\)/);
+ assert.match(main,/Startup preparation did not finish/);
 });
 
 test('splash phase profiling reuses the existing diagnostic without new disk writes',()=>{
  const splash=read('src/ArSonMixStartupSplash.h');
  const model=read('src/StartupSplashProgress.h');
- assert.ok(splash.indexOf('const double startedMs_')<splash.indexOf('const juce::Image chassis_, thumb_'));
+ assert.ok(splash.indexOf('const double startedMs_')<splash.indexOf('AuroraArtwork art_;'));
  assert.match(splash,/progress_\.markAssetsDecoded \(elapsedMs\(\)\);/);
- assert.match(splash,/if \(progress_\.firstPaintMs\(\) < 0\.0\)\s*progress_\.markFirstPaint \(elapsedMs\(\)\);/);
+ assert.match(splash,/firstPaintMs_\.store \(elapsedMs\(\)\)/);
+ assert.match(splash,/maxFrameGapMs_\.store/);
  assert.match(splash,/getMillisecondCounterHiRes\(\) - startedMs_/);
  assert.match(model,/if \(firstPaintMs_ < 0\.0\)/);
  assert.match(model,/if \(assetsDecodedMs_ < 0\.0\)/);
  assert.match(model,/guiHandshakeMs_ = elapsedMs;/);
  assert.match(model,/handoffMs_ = elapsedMs;/);
  assert.match(main,/writeStartupDiagnostic\("GUI_READY",\s*splash_ \? splash_->timingSummary\(\) : juce::String\{\}\);/);
- assert.doesNotMatch(splash,/juce::File|replaceWithText|callAsync|std::thread/);
+ assert.doesNotMatch(splash,/juce::File|replaceWithText|callAsync/);
  assert.doesNotMatch(model,/juce::|#include|std::thread/);
  assert.match(read('CMakeLists.txt'),/add_test\(NAME StartupSplashCheckpointTiming COMMAND ARMixStartupSplashProgressTests\)/);
 });

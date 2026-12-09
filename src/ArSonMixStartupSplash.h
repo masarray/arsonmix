@@ -3,118 +3,39 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <BinaryData.h>
 #include <cmath>
-#include <functional>
-#include <utility>
+#include <atomic>
+#include <chrono>
+#include <cstring>
+#include <thread>
 #include "StartupSplashProgress.h"
 #include "MixerLedMeter.h"
+#if defined(_WIN32)
+#include <windows.h>
+#include <dwmapi.h>
+#endif
 
-// AURORA: independent message-thread presentation, not a startup owner.
-// The circular surface has an alpha exterior on supported desktop peers.
-// Retain the previous opaque first-frame guard if the hidden mixer cannot
-// reach its authenticated GUI handshake promptly.
-class ArSonMixStartupSplash final : public juce::Component,
-                                    private juce::Timer
+// The approved artwork is independent of any desktop peer or audio engine.
+// All images use CPU storage; a single presentation owner paints the scene.
+class AuroraArtwork final
 {
 public:
-    ArSonMixStartupSplash()
+    static constexpr int splashSize = 320;
+    AuroraArtwork()
         : chassis_ (loadSoftwareImage (
               BinaryData::aurorav3chassis_png, static_cast<size_t> (BinaryData::aurorav3chassis_pngSize))),
           thumb_ (loadSoftwareImage (
               BinaryData::aurorafadersilver_png, static_cast<size_t> (BinaryData::aurorafadersilver_pngSize))),
           rimShine_ (makeRimShine())
     {
-        meterPainter_.prepare (meterRows);
-        updateMeters (elapsedMs());
-        progress_.markAssetsDecoded (elapsedMs());
-        setName ("ArSonMix loading");
-        transparentPeer_ = juce::Desktop::canUseSemiTransparentWindows();
-        opaqueCover_ = !transparentPeer_;
-        setOpaque (opaqueCover_);
-        centreWithSize (splashSize, splashSize);
-        // The splash is presentation-only, including the exit overlap.
-        setInterceptsMouseClicks (false, false);
-        addToDesktop (juce::ComponentPeer::windowIgnoresMouseClicks
-                    | juce::ComponentPeer::windowIgnoresKeyPresses);
-        // Keep the small splash independent of the mixer's accelerated peer.
-        // Windows layered Direct2D presentation can lose raster layers while
-        // still painting the LED rectangles. GDI + software pixel storage
-        // uses one consistent CPU-backed alpha path for all artwork.
-        if (auto* peer = getPeer())
-        {
-            const auto software = peer->getAvailableRenderingEngines().indexOf ("Software Renderer");
-            if (software >= 0) peer->setCurrentRenderingEngine (software);
-        }
-        setAlwaysOnTop (true);
-        setVisible (true);
-        repaint();
-        if (auto* peer = getPeer()) peer->performAnyPendingRepaintsNow();
-        startTimerHz (60);
+        meterPainter_.prepare (meterRows, true);
     }
-
-    ~ArSonMixStartupSplash() override { stopTimer(); }
-
-    // Cover the actual mixer bounds BEFORE its first visible HWND tick.
-    // No zero-alpha mixer and no elapsed-time reveal of an unpainted GUI.
-    void beginPeerWarmup (juce::Rectangle<int> mixerBounds)
+    bool chassisDecoded() const noexcept { return chassis_.isValid(); }
+    bool thumbDecoded() const noexcept { return thumb_.isValid(); }
+    void draw (juce::Graphics& g, double ms, float size)
     {
-        if (progress_.stage() >= 2) return;
-        opaqueCover_ = true;
-        setBounds (mixerBounds);
-        toFront (false);
-        repaint();
-        if (auto* peer = getPeer()) peer->performAnyPendingRepaintsNow();
-    }
-
-    void setStage (int stage)
-    {
-        if (progress_.advance (stage, elapsedMs()))
-            repaint();
-    }
-
-    // Invoked only after normal GUI_READY and mixer presentation. No
-    // wait, blocking, focus acquisition, or engine readiness dependency.
-    bool beginDissolve (std::function<void()> onComplete)
-    {
-        if (dissolveStartedMs_ >= 0.0)
-            return true; // duplicate ready events cannot restart the fade
-        if (!transparentPeer_ || getPeer() == nullptr || !isVisible()
-            || progress_.stage() != 2)
-            return false;
-        onDissolveComplete_ = std::move (onComplete);
-        // Include the fade in the one-second visual minimum.
-        dissolveStartedMs_ = armix::startup::splashDissolveStartMs (
-            progress_.firstPaintMs(), elapsedMs());
-        startTimerHz (60);
-        return true;
-    }
-
-    juce::String timingSummary() const
-    {
-        return "Splash timings (ms from construction; -1 = unobserved): assets="
-            + juce::String (progress_.assetsDecodedMs(), 2)
-            + ", paint=" + juce::String (progress_.firstPaintMs(), 2)
-            + ", gui_handshake=" + juce::String (progress_.guiHandshakeMs(), 2)
-            + ", native_handoff=" + juce::String (progress_.handoffMs(), 2)
-            + ", full_cover=" + juce::String (opaqueCover_ ? "yes" : "no")
-            + ", chassis=" + juce::String (chassis_.isValid() ? "decoded" : "fallback")
-            + ", fader=" + juce::String (thumb_.isValid() ? "decoded" : "fallback");
-    }
-
-    void paint (juce::Graphics& g) override
-    {
-        // Clear all alpha pixels of the layered peer on every paint.
-        g.fillAll (opaqueCover_ ? juce::Colour (0xff0b1823)
-                                : juce::Colours::transparentBlack);
-        if (getWidth() <= 0 || getHeight() <= 0)
-            return;
-        const auto width = static_cast<float> (getWidth());
-        const auto height = static_cast<float> (getHeight());
-        const auto scale = juce::jmin (static_cast<float> (splashSize) / 360.0f,
-                                      juce::jmin (width, height) / 360.0f);
         juce::Graphics::ScopedSaveState save (g);
-        g.addTransform (juce::AffineTransform::scale (scale).translated (
-            (width - 360.0f * scale) * 0.5f, (height - 360.0f * scale) * 0.5f));
-
+        g.addTransform (juce::AffineTransform::scale (size / 360.0f));
+        g.setOpacity (1.0f);
         g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
         if (chassis_.isValid())
             g.drawImageWithin (chassis_, 0, 0, 360, 360, juce::RectanglePlacement::centred);
@@ -126,51 +47,18 @@ public:
             g.setFont (juce::FontOptions (25.0f));
             g.drawText ("ArSonMix", 96, 244, 168, 56, juce::Justification::centred);
         }
-        const auto now = elapsedMs();
-        drawLivingMixer (g, now);
-        drawRimShine (g, now);
+        updateMeters (ms);
+        drawLivingMixer (g, ms);
+        drawRimShine (g, ms);
 
-        if (progress_.firstPaintMs() < 0.0)
-            progress_.markFirstPaint (elapsedMs());
     }
-
 private:
-    void timerCallback() override
-    {
-        const auto now = elapsedMs();
-        if (dissolveStartedMs_ >= 0.0 && now >= dissolveStartedMs_)
-        {
-            const auto alpha = armix::startup::splashDissolveAlpha (now - dissolveStartedMs_);
-            if (alpha <= 0.0f)
-            {
-                stopTimer();
-                setVisible (false);
-                // The owner may destroy this splash here. Move the callback
-                // out of the object and do not access members afterwards.
-                auto completion = std::move (onDissolveComplete_);
-                if (completion) completion();
-                return;
-            }
-            setAlpha (alpha);
-        }
-        updateMeters (now);
-        // Repaint only the compact splash footprint even in full-window fallback.
-        repaint (getLocalBounds().withSizeKeepingCentre (
-            juce::jmin (splashSize, getWidth()), juce::jmin (splashSize, getHeight())));
-    }
-
     static juce::Image loadSoftwareImage (const void* data, size_t size)
     {
         const auto decoded = juce::ImageFileFormat::loadFrom (data, size);
         return decoded.isValid() ? juce::SoftwareImageType().convert (decoded) : juce::Image{};
     }
 
-    double elapsedMs() const noexcept
-    {
-        return juce::Time::getMillisecondCounterHiRes() - startedMs_;
-    }
-
-    static constexpr int splashSize = 320;
     static constexpr int meterRows = 9;
     static constexpr int rimCacheWidth = 200, rimCacheHeight = 48;
     static constexpr float rimCacheX = 84.0f, rimCacheY = 20.0f;
@@ -208,6 +96,7 @@ private:
     {
         const auto phase = static_cast<float> (std::fmod (ms, 3200.0) / 3200.0);
         g.setImageResamplingQuality (juce::Graphics::mediumResamplingQuality);
+        g.setOpacity (1.0f);
         g.drawImageTransformed (rimShine_,
             juce::AffineTransform::translation (rimCacheX, rimCacheY).followedBy (
                 juce::AffineTransform::rotation (
@@ -248,6 +137,7 @@ private:
         }
         const auto phase = juce::MathConstants<double>::twoPi * ms / 4800.0;
         const auto y = static_cast<float> (125.0 + 35.0 * std::sin (phase));
+        g.setOpacity (1.0f);
         if (thumb_.isValid())
             g.drawImage (thumb_, juce::Rectangle<float> (206.0f, y, 42.0f, 84.0f),
                          juce::RectanglePlacement::centred);
@@ -264,13 +154,248 @@ private:
         }
     }
 
-    const double startedMs_ = juce::Time::getMillisecondCounterHiRes();
+
     const juce::Image chassis_, thumb_, rimShine_;
     armix::ui::meter::PortraitLedPainter meterPainter_;
     armix::ui::meter::LaneState lanes_[2];
+};
+
+#if defined(_WIN32)
+// One compact native layered HWND and one owned presentation thread.
+// No JUCE Component, message-manager lock, audio callback, browser or I/O.
+// The mixer thread only publishes readiness; the worker owns every GDI object.
+class ArSonMixStartupSplash final
+{
+public:
+    ArSonMixStartupSplash()
+    {
+        progress_.markAssetsDecoded (elapsedMs());
+        stop_ = ::CreateEventW (nullptr, TRUE, FALSE, nullptr);
+        if (stop_ == nullptr) { finished_.store (true); return; }
+        try { worker_ = std::thread ([this] { run(); }); }
+        catch (...) { finished_.store (true); }
+    }
+
+    ~ArSonMixStartupSplash()
+    {
+        if (stop_ != nullptr) ::SetEvent (stop_);
+        if (worker_.joinable()) worker_.join();
+        if (stop_ != nullptr) ::CloseHandle (stop_);
+    }
+
+    void setStage (int stage) { progress_.advance (stage, elapsedMs()); }
+    bool beginDissolve()
+    {
+        if (finished() || progress_.stage() != 2) return false;
+        if (dissolveStartedMs_.load() < 0.0)
+            dissolveStartedMs_.store (armix::startup::splashDissolveStartMs (
+                firstPaintMs_.load(), elapsedMs()));
+        return true;
+    }
+    bool finished() const noexcept { return finished_.load(); }
+
+    juce::String timingSummary() const
+    {
+        return "Splash timings (ms): assets=" + juce::String (progress_.assetsDecodedMs(), 2)
+            + ", paint=" + juce::String (firstPaintMs_.load(), 2)
+            + ", gui_handshake=" + juce::String (progress_.guiHandshakeMs(), 2)
+            + ", native_handoff=" + juce::String (progress_.handoffMs(), 2)
+            + ", frames=" + juce::String (frames_.load())
+            + ", max_frame_gap_ms=" + juce::String (maxFrameGapMs_.load(), 2)
+            + ", chassis=" + juce::String (art_.chassisDecoded() ? "decoded" : "fallback")
+            + ", fader=" + juce::String (art_.thumbDecoded() ? "decoded" : "fallback");
+    }
+private:
+    static LRESULT CALLBACK wndProc (HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
+    {
+        if (msg == WM_NCHITTEST) return HTTRANSPARENT;
+        if (msg == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
+        if (msg == WM_ERASEBKGND) return 1;
+        return ::DefWindowProcW (hwnd, msg, wp, lp);
+    }
+    double elapsedMs() const noexcept
+    {
+        return juce::Time::getMillisecondCounterHiRes() - startedMs_;
+    }
+    void run() noexcept
+    {
+        // A native thread owns its HWND and queue for the entire lifetime.
+        // Keep a bounded 60 Hz schedule, skip missed deadlines, never catch up.
+        const auto instance = ::GetModuleHandleW (nullptr);
+        constexpr auto name = L"ArSonMixAuroraStartupWindow";
+        WNDCLASSW wc {};
+        wc.lpfnWndProc = wndProc;
+        wc.hInstance = instance;
+        wc.lpszClassName = name;
+        const auto registered = ::RegisterClassW (&wc);
+        if (!registered) { finished_.store (true); return; }
+        POINT cursor {};
+        ::GetCursorPos (&cursor);
+        MONITORINFO monitor {};
+        monitor.cbSize = sizeof (monitor);
+        const auto mon = ::MonitorFromPoint (cursor, MONITOR_DEFAULTTONEAREST);
+        if (!::GetMonitorInfoW (mon, &monitor))
+            monitor.rcWork = { 0, 0, ::GetSystemMetrics (SM_CXSCREEN), ::GetSystemMetrics (SM_CYSCREEN) };
+        HWND hwnd = ::CreateWindowExW (WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST
+                                        | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT,
+            name, L"ArSonMix loading", WS_POPUP, monitor.rcWork.left, monitor.rcWork.top,
+            AuroraArtwork::splashSize, AuroraArtwork::splashSize, nullptr, nullptr, instance, nullptr);
+        HDC screen = nullptr, memory = nullptr;
+        HBITMAP dib = nullptr;
+        HGDIOBJ previous = nullptr;
+        try
+        {
+            if (hwnd)
+            {
+                const int size = juce::jlimit (160, 640, ::MulDiv (AuroraArtwork::splashSize,
+                    static_cast<int> (::GetDpiForWindow (hwnd)), 96));
+                const POINT position { monitor.rcWork.left + (monitor.rcWork.right - monitor.rcWork.left - size) / 2,
+                                       monitor.rcWork.top + (monitor.rcWork.bottom - monitor.rcWork.top - size) / 2 };
+                const SIZE extent { size, size };
+                POINT origin { 0, 0 };
+                BITMAPINFO bitmap {};
+                bitmap.bmiHeader.biSize = sizeof (BITMAPINFOHEADER);
+                bitmap.bmiHeader.biWidth = size;
+                bitmap.bmiHeader.biHeight = -size;
+                bitmap.bmiHeader.biPlanes = 1;
+                bitmap.bmiHeader.biBitCount = 32;
+                bitmap.bmiHeader.biCompression = BI_RGB;
+                void* pixels = nullptr;
+                screen = ::GetDC (nullptr);
+                if (screen) memory = ::CreateCompatibleDC (screen);
+                if (memory) dib = ::CreateDIBSection (screen, &bitmap, DIB_RGB_COLORS, &pixels, nullptr, 0);
+                if (dib && pixels) previous = ::SelectObject (memory, dib);
+                if (previous && previous != HGDI_ERROR)
+                {
+                    juce::Image frame (juce::Image::ARGB, size, size, true, juce::SoftwareImageType{});
+                    bool shown = false;
+                    double lastFrame = -1.0;
+                    using clock = std::chrono::steady_clock;
+                    constexpr auto period = std::chrono::microseconds (16667);
+                    auto deadline = clock::now();
+                    while (::WaitForSingleObject (stop_, 0) == WAIT_TIMEOUT)
+                    {
+                        MSG msg {};
+                        while (::PeekMessageW (&msg, nullptr, 0, 0, PM_REMOVE))
+                        {
+                            ::TranslateMessage (&msg);
+                            ::DispatchMessageW (&msg);
+                        }
+                        const auto now = elapsedMs();
+                        const auto start = dissolveStartedMs_.load();
+                        const auto alpha = start < 0.0 ? 1.0f : armix::startup::splashDissolveAlpha (now - start);
+                        if (alpha <= 0.0f) break;
+                        frame.clear (frame.getBounds());
+                        {
+                            juce::Graphics g (frame);
+                            art_.draw (g, now, static_cast<float> (size));
+                        }
+                        {
+                            juce::Image::BitmapData data (frame, juce::Image::BitmapData::readOnly);
+                            for (int y = 0; y < size; ++y)
+                                std::memcpy (static_cast<unsigned char*> (pixels) + size_t(y) * size * 4,
+                                             data.getLinePointer (y), size_t(size) * 4);
+                        }
+                        BLENDFUNCTION blend { AC_SRC_OVER, 0, static_cast<BYTE> (juce::roundToInt (alpha * 255.0f)), AC_SRC_ALPHA };
+                        if (!::UpdateLayeredWindow (hwnd, screen, &position, &extent, memory,
+                                                    &origin, 0, &blend, ULW_ALPHA)) break;
+                        if (!shown)
+                        {
+                            ::ShowWindow (hwnd, SW_SHOWNOACTIVATE);
+                            firstPaintMs_.store (elapsedMs());
+                            shown = true;
+                        }
+                        const auto presented = elapsedMs();
+                        if (lastFrame >= 0.0)
+                            maxFrameGapMs_.store (juce::jmax (maxFrameGapMs_.load(), presented - lastFrame));
+                        lastFrame = presented;
+                        ++frames_;
+                        deadline += period;
+                        const auto wall = clock::now();
+                        if (deadline < wall) deadline = wall + period;
+                        const auto wait = std::chrono::duration_cast<std::chrono::milliseconds> (deadline - wall);
+                        // Message-aware, interruptible wait. No busy loop, no queued JUCE work.
+                        while (clock::now() < deadline)
+                        {
+                            const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds> (deadline - clock::now()).count();
+                            const auto delay = static_cast<DWORD> (juce::jmax<int64_t> (1, remaining));
+                            const auto result = ::MsgWaitForMultipleObjectsEx (1, &stop_, delay, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+                            if (result == WAIT_OBJECT_0 || result == WAIT_FAILED) break;
+                            if (result == WAIT_OBJECT_0 + 1)
+                                while (::PeekMessageW (&msg, nullptr, 0, 0, PM_REMOVE))
+                                { ::TranslateMessage (&msg); ::DispatchMessageW (&msg); }
+                        }
+                        juce::ignoreUnused (wait);
+                    }
+                }
+            }
+        }
+        catch (...) {} // Visual failure cannot stop the mixer startup.
+        if (hwnd) ::DestroyWindow (hwnd);
+        if (previous && previous != HGDI_ERROR) ::SelectObject (memory, previous);
+        if (dib) ::DeleteObject (dib);
+        if (memory) ::DeleteDC (memory);
+        if (screen) ::ReleaseDC (nullptr, screen);
+        ::UnregisterClassW (name, instance);
+        finished_.store (true);
+    }
+    const double startedMs_ = juce::Time::getMillisecondCounterHiRes();
+    AuroraArtwork art_;
+    armix::startup::SplashProgress progress_; // main thread only
+    std::atomic<double> firstPaintMs_ {-1.0}, dissolveStartedMs_ {-1.0}, maxFrameGapMs_ {0.0};
+    std::atomic<int> frames_ {0};
+    std::atomic<bool> finished_ {false};
+    HANDLE stop_ = nullptr;
+    std::thread worker_;
+};
+#else
+// Portable fallback preserves the compact alpha splash; Windows has the
+// dedicated native presenter above. No full-size cover on any platform.
+class ArSonMixStartupSplash final : public juce::Component, private juce::Timer
+{
+public:
+    ArSonMixStartupSplash()
+    {
+        progress_.markAssetsDecoded (elapsedMs());
+        setName ("ArSonMix loading");
+        setOpaque (false);
+        centreWithSize (AuroraArtwork::splashSize, AuroraArtwork::splashSize);
+        setInterceptsMouseClicks (false, false);
+        addToDesktop (juce::ComponentPeer::windowIgnoresMouseClicks | juce::ComponentPeer::windowIgnoresKeyPresses);
+        setAlwaysOnTop (true); setVisible (true); startTimerHz (60);
+    }
+    ~ArSonMixStartupSplash() override { stopTimer(); }
+    void setStage (int stage) { progress_.advance (stage, elapsedMs()); }
+    bool beginDissolve()
+    {
+        if (finished_ || progress_.stage() != 2) return false;
+        if (dissolveStartedMs_ < 0.0)
+            dissolveStartedMs_ = armix::startup::splashDissolveStartMs (progress_.firstPaintMs(), elapsedMs());
+        return true;
+    }
+    bool finished() const noexcept { return finished_; }
+    juce::String timingSummary() const { return "Splash timings (ms): paint=" + juce::String (progress_.firstPaintMs(), 2); }
+    void paint (juce::Graphics& g) override
+    {
+        art_.draw (g, elapsedMs(), static_cast<float> (getWidth()));
+        progress_.markFirstPaint (elapsedMs());
+    }
+private:
+    double elapsedMs() const noexcept { return juce::Time::getMillisecondCounterHiRes() - startedMs_; }
+    void timerCallback() override
+    {
+        if (dissolveStartedMs_ >= 0.0)
+        {
+            const auto alpha = armix::startup::splashDissolveAlpha (elapsedMs() - dissolveStartedMs_);
+            if (alpha <= 0.0f) { stopTimer(); setVisible (false); finished_ = true; return; }
+            setAlpha (alpha);
+        }
+        repaint();
+    }
+    const double startedMs_ = juce::Time::getMillisecondCounterHiRes();
+    AuroraArtwork art_;
     armix::startup::SplashProgress progress_;
     double dissolveStartedMs_ = -1.0;
-    std::function<void()> onDissolveComplete_;
-    bool transparentPeer_ = false;
-    bool opaqueCover_ = false;
+    bool finished_ = false;
 };
+#endif

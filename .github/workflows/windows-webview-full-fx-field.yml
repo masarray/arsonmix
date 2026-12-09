@@ -191,3 +191,24 @@ jobs:
           if-no-files-found: error
           retention-days: 14
           compression-level: 1
+      # Deliver the already verified core ZIP before optional desktop capture.
+      # The separate receipt must never be mistaken for the GUI-only probe.
+      - name: Verify real compact alpha startup and independent animation cadence
+        if: ${{ env.REUSE_BROWSER_RUNTIME == 'true' }}
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          python -c "import PIL"
+          if ($LASTEXITCODE -ne 0) { python -m pip install Pillow==11.3.0; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }
+          python scripts/verify_startup_visual_field.py dist startup-visual-evidence
+          exit $LASTEXITCODE
+      - name: Upload exact normal-launch visual receipt
+        if: ${{ always() && env.REUSE_BROWSER_RUNTIME == 'true' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: Aurora-Windows-Circular-Visual-Evidence-${{ github.sha }}
+          path: startup-visual-evidence/
+          if-no-files-found: warn
+          retention-days: 14
+          compression-level: 1

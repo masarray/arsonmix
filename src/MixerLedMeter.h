@@ -9,11 +9,16 @@ namespace armix::ui::meter {
 // No per-LED colour calculation, allocation or timer in paint/audio.
 class PortraitLedPainter {
 public:
-    void prepare(int rows){
+    void prepare(int rows, bool software = false){
         rows_=std::max(1,rows);
         const int h=rows_*pitch;
-        ramp_=juce::Image(juce::Image::RGB,cellWidth*2,h*2,true);
-        frame_=juce::Image(juce::Image::ARGB,cellWidth*2,h*2,true);
+        if(software){
+            ramp_=juce::Image(juce::Image::RGB,cellWidth*2,h*2,true,juce::SoftwareImageType{});
+            frame_=juce::Image(juce::Image::ARGB,cellWidth*2,h*2,true,juce::SoftwareImageType{});
+        }else{
+            ramp_=juce::Image(juce::Image::RGB,cellWidth*2,h*2,true);
+            frame_=juce::Image(juce::Image::ARGB,cellWidth*2,h*2,true);
+        }
         {
             juce::Graphics g(ramp_);g.addTransform(juce::AffineTransform::scale(2.f));
             juce::ColourGradient ramp(juce::Colour(rampColour.front()),0,float(h),juce::Colour(rampColour.back()),0,0,false);
