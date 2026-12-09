@@ -1,0 +1,42 @@
+name: ArSonMix Aurora raster recheck (reuse exact Windows artifact)
+on:
+  push:
+    branches: [qualification/aurora-raster-recheck]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  raster:
+    if: github.repository == 'masarray/arsonmix' && github.actor == 'masarray'
+    runs-on: windows-2022
+    timeout-minutes: 8
+    env:
+      ARMIX_VISUAL_EXPECTED_SOURCE: '4b7a96068ee99b4775845b7cad0c20090a8194a0'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Verify and extract exact already-built portable ZIP
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference='Stop'
+          curl.exe -fsSL -H "Authorization: Bearer $env:GH_TOKEN" 'https://api.github.com/repos/masarray/arsonmix/actions/artifacts/16256724471/zip' -o exact.zip
+          if ($LASTEXITCODE -ne 0) { throw 'EXACT_ARTIFACT_DOWNLOAD_FAILED' }
+          if ((Get-FileHash exact.zip -Algorithm SHA256).Hash.ToLowerInvariant() -cne 'd5411fa6770fe557b32281fdc64540c3adbe62015a14408e301cd10fe4aa389a') { throw 'EXACT_ARTIFACT_DIGEST_MISMATCH' }
+          Expand-Archive -LiteralPath exact.zip -DestinationPath exact
+      - name: Observe real normal startup on stable backdrop
+        shell: pwsh
+        run: |
+          python -m pip install Pillow==11.3.0
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/verify_startup_visual_field.py exact startup-visual-evidence
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: Aurora-Exact-Windows-Raster-4b7a960
+          path: startup-visual-evidence/
+          if-no-files-found: warn
+          retention-days: 14
