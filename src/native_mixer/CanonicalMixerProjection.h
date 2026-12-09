@@ -75,7 +75,7 @@ inline constexpr std::array<const char*,10> approvedStripColours{
 
 struct MixerProjection {
     std::uint64_t epoch=0,revision=0,roster=0,workspace=0,main=0;
-    bool admitted=false,logicalOnly=false,liveRosterVerified=false,mainAvailable=false,pflAvailable=false,pflSettled=false;
+    bool admitted=false,logicalOnly=false,liveRosterVerified=false,mainAvailable=false,pflAvailable=false,pflSelectable=false,pflSettled=false;
     juce::String logicalToken;
     std::optional<bool> globalFxBypassed;
     std::uint64_t legacyRevision=0,pflRequested=0,pflApplied=0;
@@ -117,7 +117,7 @@ struct MixerProjection {
         if (op == "FX_RACK_POWER" || op == "FX_SLOT_POWER")
             return c.rackBypassed.has_value() && (c.role == "INPUT" || c.role == "GROUP" || c.role == "FX_RETURN" || c.role=="MAIN");
         if(c.id==main)return mainAvailable&&(op=="SET_FADER"||op=="SET_MUTE");
-        if(op=="SET_PFL")return pflAvailable&&pflEligible.count(c.id)!=0;
+        if(op=="SET_PFL")return pflSelectable&&pflEligible.count(c.id)!=0;
         return (c.role=="INPUT"||c.role=="GROUP"||c.role=="FX_RETURN")&&ops.contains(op);
     }
     static std::optional<MixerProjection> read(const juce::var& s){
@@ -250,10 +250,12 @@ struct MixerProjection {
             }
             return true;
         };
-        if(p.admitted&&cue.getProperty("available",{})==juce::var(true)&&
-           s.getProperty("physicalBusOutputObserved",{})==juce::var(true)&&d.getProperty("outputArmed",{})==juce::var(true)&&
+        const bool monitorObserved=cue.getProperty("available",{})==juce::var(true)&&
+            s.getProperty("physicalBusOutputObserved",{})==juce::var(true)&&d.getProperty("outputArmed",{})==juce::var(true)&&
+            verifiedPins(physicalMain,split?0:2)&&verifiedPins(monitor,2);
+        if(p.admitted&&(cue.getProperty("selectable",{})==juce::var(true)||monitorObserved)&&
            cue.getProperty("deviceEpoch",{})==decimalText(p.epoch)&&cue.getProperty("graphRevision",{})==decimalText(p.revision)&&
-           cue.getProperty("settled",{}).isBool()&&verifiedPins(physicalMain,split?0:2)&&verifiedPins(monitor,2)){
+           cue.getProperty("settled",{}).isBool()){
             const auto eligible=cue.getProperty("eligible",{});
             bool valid=eligible.isArray();
             if(valid)for(const auto& v:*eligible.getArray()){
@@ -266,8 +268,9 @@ struct MixerProjection {
             };
             const auto requested=cueId(cue.getProperty("requested",{})),applied=cueId(cue.getProperty("applied",{}));
             p.pflSettled=bool(cue.getProperty("settled",{}));
-            p.pflAvailable=valid&&requested&&applied&&(!*applied||*applied==*requested)&&(p.pflSettled||!*applied);
-            if(p.pflAvailable){p.pflRequested=*requested;p.pflApplied=*applied;}
+            p.pflSelectable=valid&&requested&&applied&&(!*applied||*applied==*requested)&&(p.pflSettled||!*applied);
+            p.pflAvailable=p.pflSelectable&&monitorObserved;
+            if(p.pflSelectable){p.pflRequested=*requested;p.pflApplied=p.pflAvailable?*applied:0;}
             else p.pflEligible.clear();
         }
         return p;
@@ -475,7 +478,7 @@ public:
             value.toString()==(c->stereo?"MONO":"STEREO");
         const bool internalSource=p.logicalOnly&&op=="SET_INTERNAL_SOURCE"&&value.isString()&&
             (value==juce::var("0")||value==juce::var("1")||value==juce::var("2"));
-        const bool valid=internalSource||formatEdit||routeOnly||clearPrimary||(op=="SET_PFL"&&value.isBool()&&bool(value)!=(p.pflRequested==channel))||connect||(op=="WIRE_REMOVE"&&send)||
+        const bool valid=internalSource||formatEdit||routeOnly||clearPrimary||(op=="SET_PFL"&&value.isBool())||connect||(op=="WIRE_REMOVE"&&send)||
             (op=="WIRE_TAP"&&send&&(value.toString()=="PRE_FADER"||value.toString()=="POST_FADER")&&send->tap!=value.toString())||
             (op=="SET_SEND_ENABLED"&&send&&value.isBool()&&send->sendEnabled!=bool(value))||
             (op=="SET_FADER"&&n&&*n>=-60&&*n<=10)||
@@ -690,7 +693,7 @@ public:
                 pending.reset();status="Control changed or timed out";return;
             }
             if((q.legacyRevision&&(!p.mainAvailable||q.legacyRevision!=p.legacyRevision))||
-               (q.op=="SET_PFL"&&(!p.pflAvailable||!p.pflEligible.count(q.channel)||q.revision!=p.revision))){
+               (q.op=="SET_PFL"&&(!p.pflSelectable||!p.pflEligible.count(q.channel)||q.revision!=p.revision))){
                 pending.reset();status="Control authority changed";return;
             }
         }
@@ -767,7 +770,7 @@ public:
         else if(q.op=="SET_SEND_ENABLED"){auto* e=findSend(p,q.channel,q.edge);ok=e&&e->sendEnabled==bool(q.value);}
         else if(q.op=="SET_PFL"){
             const auto expected=bool(q.value)?q.channel:0;
-            ok=p.pflSettled&&p.pflRequested==expected&&p.pflApplied==expected;
+            ok=p.pflRequested==expected;
         }
         if(ok){status="Accepted";pending.reset();}
     }

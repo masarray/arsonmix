@@ -109,3 +109,13 @@ test("ASIO artwork is optional, registered locally and never opens a driver",()=
  assert.match(bridge,/arMixAsioArtworkResult/);
  assert.match(bridge,/identity\.dataset\.driverName===result\.name/);
 });
+
+test('startup waits for the paint receipt of the actual presentation profile',()=>{
+  const stage=main.split('// Give the native peer an event-loop turn')[1]
+                  .split('Initial frame/session acknowledgement timeout')[0];
+  const [native,webview]=stage.split('#endif',2);
+  assert.match(native,/nativePrimaryStartupRecorded_ && !startupIsolatedRestorePending_/);
+  assert.match(native,/if \(startupPresentationRequested_\)[\s\S]*?onStartupStage_ \(2\)/);
+  assert.doesNotMatch(native,/browser_\.|evaluateJavascript/);
+  assert.match(webview,/#if !defined\(ARMIX_NATIVE_MIXER_PRIMARY\)[\s\S]*?browser_\.evaluateJavascript/);
+});

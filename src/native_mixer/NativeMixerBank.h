@@ -184,7 +184,7 @@ public:
         addMouseListener(&visualMouse,true);
         mute.onClick=[this]{submit(channel.id,"SET_MUTE",!channel.mute,0,true);};
         solo.onClick=[this]{submit(channel.id,"SET_SOLO",!channel.solo,0,true);};
-        pfl.onClick=[this]{submit(channel.id,"SET_PFL",!pflRequested,0,true);};
+        pfl.onClick=[this]{submit(channel.id,"SET_PFL",{},0,true);};
         pfl.setIntentAvailable(false);
         rackPower.setTitle("FX rack power");
         rackPower.setToggleable(true);
@@ -270,9 +270,9 @@ public:
         pfl.setVisible(!v.main);
         mute.setAcceptedFace(c.mute?KeyFace::on:KeyFace::off);solo.setAcceptedFace(c.solo?KeyFace::on:KeyFace::off);
         mute.setIntentAvailable(!busy&&p.allows(c,"SET_MUTE"));solo.setIntentAvailable(!busy&&p.allows(c,"SET_SOLO"));
-        pflRequested=p.pflAvailable&&p.pflRequested==c.id;
         pfl.setAcceptedFace(p.pflAvailable&&p.pflApplied==c.id?KeyFace::on:KeyFace::off);
-        pfl.setIntentAvailable(!busy&&p.allows(c,"SET_PFL"));
+        pfl.setIntentAvailable(p.allows(c,"SET_PFL"));
+        pfl.setTitle(p.pflRequested==c.id&&!p.pflApplied?"PFL selected · waiting for MON audio":"PFL");
         const bool nextAdd=p.allows(c,"LOAD_INSERT")&&c.effects.size()<8;
         const bool nextRemove=p.allows(c,"REMOVE_INSERT")&&!busy;
         const bool access=(p.admitted||p.logicalToken.isNotEmpty())&&c.known&&c.role!="MONITOR"&&(!c.effects.empty()||nextAdd);
@@ -739,7 +739,7 @@ private:
     bool fxPowerAvailable = false, fxAddAvailable = false, fxRemoveAvailable = false;
     std::optional<bool> globalBypass;
     ChannelView channel;juce::String outName,extName,monitorName;Layout layout;FoldState fold;
-    bool pflRequested=false,wireOutConnected=false,wireInConnected=false,wireLevelEnabled=false;
+    bool wireOutConnected=false,wireInConnected=false,wireLevelEnabled=false;
     bool outHovered=false,wireOutEditable=false;
     ProcessingView processingView()const noexcept{
         // WebView switches input strips to GAIN but keeps MAIN FX accessible.
@@ -1093,7 +1093,7 @@ public:
     std::function<juce::var(const juce::var&)> readNamedPresets;
     void acceptSnapshot(const juce::var& s){
         auto p=MixerProjection::read(s);
-        if(!p){busPatch.invalidate();logicalIo.invalidate();physical.invalidate();physicalSnapshot=juce::var{};cancelWireDraft();dismissWireBusChoice();projection={};dismissFxPicker();gate.invalidate();rackGate.invalidate();fileGate.invalidate();editor.invalidate();globalFxIntent.invalidate();queue.clear();groupMembers.clear();freshReceipt=rackFreshReceipt=false;selection=sof=selectedEdge=0;layoutDirty=true;rebind();return;}
+        if(!p){busPatch.invalidate();logicalIo.invalidate();physical.invalidate();physicalSnapshot=juce::var{};cancelWireDraft();dismissWireBusChoice();projection={};dismissFxPicker();gate.invalidate();rackGate.invalidate();pflGate.invalidate();fileGate.invalidate();editor.invalidate();globalFxIntent.invalidate();queue.clear();groupMembers.clear();freshReceipt=rackFreshReceipt=false;selection=sof=selectedEdge=0;layoutDirty=true;rebind();return;}
         freshReceipt=rackFreshReceipt=false;lastSnapshot=now();
         physicalSnapshot=s;physical.observe(*p,s,lastSnapshot);busPatch.observe(*p,s,lastSnapshot);logicalIo.observe(*p,s,lastSnapshot);
         if(activeWire&&(activeWire->context.epoch!=p->epoch||activeWire->context.workspace!=p->workspace||activeWire->context.roster!=p->roster||activeWire->context.revision!=p->revision||activeWire->context.logicalToken!=p->logicalToken||
@@ -1107,7 +1107,7 @@ public:
         const auto pending=gate.pending;
         const auto removed=pending&&(pending->op=="WIRE_REMOVE"||pending->op=="WIRE_CLEAR_PRIMARY")?layer.visualFor(pending->edge):std::nullopt;
         if(projection.epoch!=p->epoch||projection.workspace!=p->workspace||(selection&&!p->find(selection))){visualSelection=0;selection=0;page=0;sof=0;selectedEdge=0;layoutDirty=true;queue.clear();}
-        gate.observe(*p,now());rackGate.observe(*p,now());fileGate.observe(*p);editor.observe(*p,now());globalFxIntent.observe(*p,now());
+        gate.observe(*p,now());rackGate.observe(*p,now());pflGate.observe(*p,now());fileGate.observe(*p);editor.observe(*p,now());globalFxIntent.observe(*p,now());
         const bool completed=pending&&!gate.pending&&gate.status=="Accepted";
         projection=std::move(*p);
         if(busProposal&&!wireMatches(busProposal->context))dismissWireBusChoice();
@@ -1129,6 +1129,7 @@ public:
         if(fileGate.acceptAck(a)){repaint();repaintStatus();return true;}
         if(rackGate.acceptAck(a)){rackFreshReceipt=true;syncFxManagerInsert();repaint(0,0,getWidth(),commandHeight);return true;}
         if(editor.acceptAck(a)){repaintStatus();return true;}
+        if(pflGate.acceptAck(a))return true;
         if(!gate.acceptAck(a))return false;
         freshReceipt=true;repaintStatus();return true;
     }
@@ -1650,14 +1651,14 @@ public:
         g.drawFittedText(fileGate.status.isNotEmpty()?fileGate.status:hostStatus.isNotEmpty()?hostStatus+"  |  "+detail:detail,
             footer.withTrimmedRight(13),juce::Justification::centredLeft,1,.85f);
     }
-    void visibilityChanged()override{if(!isShowing()){dismissFxPicker();closeFxManager();cancelWireDraft();dismissWireBusChoice();stopTimer();gate.invalidate();rackGate.invalidate();fileGate.invalidate();editor.invalidate();globalFxIntent.invalidate();queue.clear();freshReceipt=rackFreshReceipt=false;}}
+    void visibilityChanged()override{if(!isShowing()){dismissFxPicker();closeFxManager();cancelWireDraft();dismissWireBusChoice();stopTimer();gate.invalidate();rackGate.invalidate();pflGate.invalidate();fileGate.invalidate();editor.invalidate();globalFxIntent.invalidate();queue.clear();freshReceipt=rackFreshReceipt=false;}}
 private:
     NativePanelLook panelLook;
     juce::TextButton recoveryIo{"Audio I/O"};
     juce::Rectangle<int> workspaceMessageBounds()const{
         return getLocalBounds().withTrimmedTop(commandHeight+44).withTrimmedLeft(28).reduced(20,0);
     }
-    HardwareArtwork art;MixerProjection projection;juce::var physicalSnapshot;PhysicalPatchIntent physical;PhysicalBusIntent busPatch;GlobalFxIntent globalFxIntent;LogicalIoIntent logicalIo;MixerIntentGate gate,rackGate;FxRackFileIntent fileGate;FxEditorIntent editor;
+    HardwareArtwork art;MixerProjection projection;juce::var physicalSnapshot;PhysicalPatchIntent physical;PhysicalBusIntent busPatch;GlobalFxIntent globalFxIntent;LogicalIoIntent logicalIo;MixerIntentGate gate,rackGate,pflGate;FxRackFileIntent fileGate;FxEditorIntent editor;
     juce::Component::SafePointer<juce::CallOutBox> fxPicker;
     std::unique_ptr<NativeAuxiliaryWindow<NativeFxManager>> fxManager;
     void dismissFxPicker(){if(fxPicker)fxPicker->dismiss();fxPicker=nullptr;}ScalarGestureQueue queue;
@@ -1905,6 +1906,17 @@ private:
             return;
         }
         if(!projection.admitted)return;
+        if(op=="SET_PFL"){
+            const auto* c=projection.find(id);
+            if(!c||!projection.allows(*c,op))return;
+            const auto& p=pflGate.pending;
+            const auto desired=p&&p->epoch==projection.epoch&&p->workspace==projection.workspace&&
+                p->revision==projection.revision?(bool(p->value)?p->channel:0):projection.pflRequested;
+            pflGate.invalidate();
+            auto request=pflGate.begin(projection,id,op,juce::var(desired!=id),now());
+            if(request.isObject()){auto callback=onIntent;callback(request);}
+            return;
+        }
         if(auto kind=scalarOp(op)){
             const auto* c=projection.find(id);
             if(!c||!projection.allows(*c,op))return;

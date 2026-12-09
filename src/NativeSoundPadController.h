@@ -110,7 +110,7 @@ public:
             if(kind=="mute"||kind=="solo")
                 ok=engine_.setNativeInputMuteSolo(f.deviceEpoch,f.graphRevision,id,
                     kind=="mute"?value:f.mute,kind=="solo"?value:f.solo);
-            else if(kind=="pfl"&&f.pflAvailable&&f.pflSettled)
+            else if(kind=="pfl"&&f.pflAvailable)
                 ok=engine_.selectPfl(f.deviceEpoch,f.graphRevision,id,value);
             if(!ok){setError("SoundPad control unavailable");return false;}
             setError({});changed();return true;
@@ -269,6 +269,7 @@ public:
         level->setProperty("pflAvailable",f.pflAvailable);
         level->setProperty("pflApplied",f.pflApplied);
         level->setProperty("pflSettled",f.pflSettled);
+        level->setProperty("pflRequested",f.pflRequested);
         state->setProperty("fader",juce::var(level.release()));
         juce::Array<juce::var> rows;
         for(std::size_t i=0;i<padCount;++i){

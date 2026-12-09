@@ -54,7 +54,7 @@ struct DynamicPlayerPcmBlock final {
 // quantum yields an empty receipt, never the previous block's samples.
 class DynamicPflCapture final {
 public:
-    static constexpr int capacity=4096;
+    static constexpr int capacity=8192;
     ChannelId requested{};
     void reset() noexcept {captured_={};frames_=0;}
     void capture(ChannelId id,const float* l,const float* r,int frames) noexcept {

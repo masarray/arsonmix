@@ -139,8 +139,8 @@ public:
         text(g,"DETECTOR",{12,230,55,28},9);
         text(g,"SHAPE",{324,230,55,28},9);
         drawAnalysis(g);
-        text(g,"OPERATOR MONITOR",{22,447,167,20},9,0xffe5cb9c);
-        text(g,cue_.available?"Private MONITOR":"Separate armed MONITOR required",{342,447,277,20},10,0xffc3d0cb,juce::Justification::centredRight);
+        text(g,"FX LISTEN",{22,447,167,20},9,0xffe5cb9c);
+        text(g,cue_.available?"Audition in this channel":"Enable this insert to audition",{342,447,277,20},10,0xffc3d0cb,juce::Justification::centredRight);
         text(g,juce::String::fromUTF8("Zero added sample delay  ·  Stereo linked"),{13,507,330,22},9);
         text(g,status_,{355,507,272,22},9,0xffead1a5,juce::Justification::centredRight);
     }

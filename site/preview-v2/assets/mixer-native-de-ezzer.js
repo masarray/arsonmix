@@ -65,7 +65,7 @@ function mount(host,{transport,initial,monitorSafe=false,offline=false,close=()=
    b.setAttribute("aria-pressed",String(b.dataset.cue===(available?cueView.applied:"Mix")));
    b.dataset.pending=String(available&&cueView.requested!==cueView.applied&&b.dataset.cue===cueView.requested);
   }
-  $("[data-cue-status]").textContent=offline?"Available with live audio":!available?"Separate armed MONITOR required":cueView.requested!==cueView.applied?"Switching…":cueView.applied==="Mix"?"Normal monitor mix":"Private "+cueView.applied.toUpperCase()+" · −12 dB";
+  $("[data-cue-status]").textContent=offline?"Available with live audio":!available?"Enable FX to audition":cueView.requested!==cueView.applied?"Switching…":cueView.applied==="Mix"?"Normal insert output":"INSERT LISTEN · "+cueView.applied.toUpperCase();
  }
 
  const bandNodes=["3.2k","4.6k","6.3k","8.8k","12k"].map(hz=>{const e=doc.createElement("div");e.className="band";e.innerHTML='<div class="bars"><i></i><i></i></div><span class="band-label"></span>';e.querySelector(".band-label").textContent=hz;$("[data-bands]").append(e);return {e,bars:e.querySelectorAll(".bars i"),hz};});

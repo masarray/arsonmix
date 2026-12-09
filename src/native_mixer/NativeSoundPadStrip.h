@@ -288,7 +288,7 @@ private:
         if(!decimalId(f.getProperty("channel",{}))||!decimalId(f.getProperty("deviceEpoch",{}))||
            !decimalId(f.getProperty("graphRevision",{})))return;
         auto q=levelCommand("soundPadSwitch",f);q.getDynamicObject()->setProperty("kind",kind);
-        q.getDynamicObject()->setProperty("enabled",!bool(f.getProperty(juce::String(kind)=="pfl"?"pflApplied":kind,false)));emit(q);
+        q.getDynamicObject()->setProperty("enabled",!bool(f.getProperty(juce::String(kind)=="pfl"?"pflRequested":kind,false)));emit(q);
     }
     void sendFader(FaderIntent i){
         const auto f=state.getProperty("fader",{});
@@ -316,7 +316,7 @@ private:
         }
         level.setAccepted(nextFader);
         mute.setIntentAvailable(nextFader.available);solo.setIntentAvailable(nextFader.available);
-        pfl.setIntentAvailable(nextFader.available&&bool(f.getProperty("pflAvailable",false))&&bool(f.getProperty("pflSettled",false)));
+        pfl.setIntentAvailable(nextFader.available&&bool(f.getProperty("pflAvailable",false)));
         mute.setAcceptedFace(bool(f.getProperty("mute",false))?KeyFace::on:KeyFace::off);
         solo.setAcceptedFace(bool(f.getProperty("solo",false))?KeyFace::on:KeyFace::off);
         pfl.setAcceptedFace(bool(f.getProperty("pflApplied",false))?KeyFace::on:KeyFace::off);

@@ -672,6 +672,24 @@ static void probeFxPowerUiStability(const juce::var& source){
             check(commands.size()==2&&commands.back().getProperty("operation",{})==juce::var("SET_MUTE")&&
                   commands.back().getProperty("payload",{}).getProperty("value",{})==juce::var(true)&&!mute->getToggleState(),
                   "queued MUTE is sent once after accepted FX readback, not dropped or drawn early");
+            cue->setProperty("selectable",true);
+            cue->setProperty("available",false);
+            cue->setProperty("settled",false);
+            cue->setProperty("requested",juce::String{});
+            cue->setProperty("applied",juce::String{});
+            bank.acceptSnapshot(state);
+            juce::Button* pfl=nullptr;
+            for(auto* child:strip->getChildren())
+                if(auto* key=dynamic_cast<juce::Button*>(child);key&&key->getName()=="PFL"){pfl=key;break;}
+            check(pfl&&pfl->isEnabled()&&!pfl->getToggleState(),"PFL is selectable without MON and does not claim audible state");
+            pfl->onClick();
+            pfl->onClick();
+            check(commands.size()==4&&commands[2].getProperty("action",{})==juce::var("routingNativePfl")&&
+                  commands[3].getProperty("action",{})==juce::var("routingNativePfl")&&
+                  commands[2].getProperty("enabled",{})==juce::var(true)&&
+                  commands[3].getProperty("enabled",{})==juce::var(false)&&!pfl->getToggleState(),
+                  "PFL ON then OFF can supersede pending intent without waiting for MUTE or MON");
+
         }
         window.removeFromDesktop();
     }
@@ -3162,14 +3180,15 @@ int runBankProbe(int argc,char** argv){
     gate.observe(*p,13);check(gate.pending.has_value(),"MAIN old value");
     for(auto& c:p->channels)if(c.id==p->main)c.db=-2;
     gate.observe(*p,14);check(!gate.pending&&gate.status=="Accepted","MAIN accepted readback");
-    check(!gate.begin(*p,edge.from,"SET_PFL",true,15).isObject(),"PFL unavailable without monitor");
-    p->pflAvailable=true;p->pflEligible.insert(edge.from);
+    check(!gate.begin(*p,edge.from,"SET_PFL",true,15).isObject(),"PFL unavailable without a verified mixer intent identity");
+    p->pflSelectable=true;p->pflEligible.insert(edge.from);
     auto cue=gate.begin(*p,edge.from,"SET_PFL",true,16);
-    check(cue.getProperty("action","").toString()=="routingNativePfl","PFL uses monitor gateway");
+    check(cue.getProperty("action","").toString()=="routingNativePfl","PFL uses its own intent gateway with no MON route");
     auto cueAck=std::make_unique<juce::DynamicObject>();cueAck->setProperty("requestId",cue.getProperty("requestId",{}));cueAck->setProperty("ok",true);
-    check(gate.acceptAck(juce::var(cueAck.release()))&&gate.pending,"PFL ACK waits for callback");
-    p->pflRequested=edge.from;gate.observe(*p,17);check(gate.pending.has_value(),"PFL requested is not applied");
-    p->pflSettled=true;p->pflApplied=edge.from;gate.observe(*p,18);check(!gate.pending&&gate.status=="Accepted","PFL callback readback");
+    check(gate.acceptAck(juce::var(cueAck.release()))&&gate.pending,"PFL ACK waits for selection readback");
+    p->pflRequested=edge.from;gate.observe(*p,17);
+    check(!gate.pending&&gate.status=="Accepted"&&!p->pflApplied,
+          "PFL intent settles even without audible callback readback");
     NativeMixerBank bank;
     bank.setVisible(true); // Component hit-testing requires visibility even offscreen.
     bank.setBounds(0,0,626,866);
