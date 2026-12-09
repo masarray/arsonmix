@@ -52,6 +52,14 @@ constexpr Geometry layout(int w,int h,int count,int first,bool focus=false,int s
     }
     return g;
 }
+inline constexpr int shellHeight=76;
+constexpr Geometry embeddedLayout(int w,int h,int count,int first,bool focus=false,int splitOffset=0) noexcept {
+    auto g=layout(w,h+shellHeight,count,first,focus,splitOffset);
+    if(!g.fits)return g;
+    auto shift=[](Rect& r){if(r.h>0)r.y-=shellHeight;};
+    shift(g.graph);shift(g.inspector);shift(g.main);shift(g.bank);shift(g.splitter);
+    return g;
+}
 constexpr int pageBank(const Geometry& g,int direction) noexcept {
     return g.firstOutput+(direction<0?-g.visibleOutputs:g.visibleOutputs);
 }

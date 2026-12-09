@@ -105,10 +105,28 @@ public:
         resized();
         if(onStateChanged)onStateChanged();
     }
+    void setEmbeddedWorkspace(bool active,int ribbon){if(embeddedWorkspace_==active&&embeddedRibbon_==ribbon)return;embeddedWorkspace_=active;embeddedRibbon_=ribbon;resized();}
     void resized()override{
         const auto area=getLocalBounds();
         preparationStatus_.setBounds(area.withSizeKeepingCentre(juce::jmin(area.getWidth(),416),24)
             .withY(juce::jmin(ribbonBottom_+6,area.getHeight())));
+        if(embeddedWorkspace_){
+            const auto header=area.withHeight(juce::jlimit(0,area.getHeight(),embeddedRibbon_));
+#if defined(_WIN32)
+            if(dockedMixerHandle_){SetWindowRgn(dockedMixerHandle_,nullptr,TRUE);dockedMixerHandle_=nullptr;lastOcclusionValid_=false;}
+            if(mixerPlane_.isOnDesktop()){
+                if(auto* peer=getPeer())if(auto* mp=mixerPlane_.getPeer()){
+                    const auto origin=peer->getComponent().getLocalPoint(this,juce::Point<int>{});const auto dpi=peer->getPlatformScaleFactor();
+                    const auto px=[dpi](int v){return juce::roundToInt(v*dpi);};
+                    SetWindowPos(static_cast<HWND>(mp->getNativeHandle()),nullptr,px(origin.x),px(origin.y),px(origin.x+header.getWidth())-px(origin.x),px(origin.y+header.getHeight())-px(origin.y),SWP_NOACTIVATE|SWP_NOZORDER);
+                }
+            }else
+#endif
+                mixerPlane_.setBounds(header);
+            mixer_.setBounds(mixerPlane_.getLocalBounds().withHeight(header.getHeight()));
+            workspace_.suspendDockPresentation();dockPane_.setVisible(false);preparationStatus_.setVisible(false);
+            return;
+        }
         const auto base=workspace_.geometry(area);
         const auto g=belowMixerRibbon(base,ribbonBottom_);
         const auto dock=dockedBody(g);
@@ -304,6 +322,7 @@ private:
     juce::Component mixerPlane_;
     DockPane dockPane_;
     armix::native_mixer::NativeBrowserWorkspace workspace_;
+    bool embeddedWorkspace_=false;int embeddedRibbon_=76;
     bool mixerModalActive_=false;
     std::vector<juce::Rectangle<float>> foregroundCss_;
     int ribbonBottom_=76,dockWidth_=0,dockLeft_=0;

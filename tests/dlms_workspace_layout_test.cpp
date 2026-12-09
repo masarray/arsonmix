@@ -27,6 +27,11 @@ int main(){
     const auto work=layout(1366,728,8,0);
     check(work.fits&&work.graph.y==148&&work.bank.h>=minBank);
     check(work.bank.y+258<=work.bank.y+work.bank.h-48); // fader readback vs port picker
+    const auto embedded=embeddedLayout(1920,944,8,0);
+    check(embedded.fits&&embedded.graph==Rect{18,99,1510,378});
+    check(embedded.bank.y+embedded.bank.h<=944-footer);
+    const auto small=embeddedLayout(1366,652,8,0);
+    check(small.fits&&small.bank.y+small.bank.h<=652-footer);
     check(layout(1920,1020,8,0).graph==Rect{18,175,1510,378});
     check(layout(1440,900,8,0).graph==Rect{18,175,1095,322});
     check(layout(1280,800,8,0).graph.h==226);

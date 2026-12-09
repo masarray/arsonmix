@@ -12,17 +12,12 @@
 namespace armix::lms::ui {
 // UI owns only selection, gesture and viewport state. Native session owns DSP
 // parameters, exact device routes and callback readback. No local audio graph.
-class NativeDlmsWorkspace final : public juce::TopLevelWindow, private juce::Timer {
+class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
     using Stage=armix::lms::LiveSpeakerOutputStage;
     using R=juce::Rectangle<int>;
     using Editor=armix::lms::OfflineSpeakerEditor;
     using Draft=armix::lms::OfflineSpeakerDraft;
     LiveAudioEngine& engine_;
-    juce::Component& mixer_;
-    juce::ComponentBoundsConstrainer bounds_;
-    juce::ResizableBorderComponent border_{this,&bounds_};
-    armix::ui::MixerCaptionButton close_{juce::DocumentWindow::closeButton,16.f};
-    juce::ComponentDragger drag_;
     juce::Image knob_,cap_;
     armix::ui::meter::PortraitLedPainter led_;
     std::array<armix::ui::meter::LaneState,32> lanes_{};
@@ -33,7 +28,7 @@ class NativeDlmsWorkspace final : public juce::TopLevelWindow, private juce::Tim
     double graphRate_=0.,lastFrameMs_=-1.,gainStart_=0.;
     int first_=0,offset_=0,split_=-1,selectedSplit_=0,trim_=-1,startY_=0,startOffset_=0,menuScroll_=0;
     bool knobDrag_=false;double knobStartHz_=0.;
-    bool focus_=false,linked_=true,windowDrag_=false,divider_=false,presented_=false;
+    bool focus_=false,linked_=true,divider_=false;
     std::string trimId_,menuId_;
     std::vector<LiveDryRoutingLab::DlmsPort> menuPorts_;
     juce::String notice_;
@@ -83,8 +78,8 @@ class NativeDlmsWorkspace final : public juce::TopLevelWindow, private juce::Tim
     R muteKey(int i)const {auto s=strip(i);return {s.getX()+8,s.getY()+56,92,26};}
     R portKey(int i)const {auto s=strip(i);return {s.getX()+8,s.getBottom()-48,192,26};}
     R dspKey(int i)const {auto s=strip(i);return {s.getX()+108,s.getY()+56,92,26};}
-    R focusKey()const{return {getWidth()-144,88,132,28};}
-    R linkKey()const{return {getWidth()-280,88,130,28};}
+    R focusKey()const{return {getWidth()-144,geo_.graph.y-37,132,27};}
+    R linkKey()const{return {getWidth()-280,geo_.graph.y-37,130,27};}
     R boundaryRow(int i,int count)const{
         auto in=rect(geo_.inspector);
         const int h=std::max(32,std::min(89,(in.getHeight()-40)/std::max(1,count)));
@@ -207,7 +202,7 @@ class NativeDlmsWorkspace final : public juce::TopLevelWindow, private juce::Tim
     float yDb(double db)const{return float(plot().getY()+(3.-std::clamp(db,-60.,3.))*plot().getHeight()/63.);}
     bool fresh()const{return lastFrameMs_>=0.&&juce::Time::getMillisecondCounterHiRes()-lastFrameMs_<=250.;}
     void rebuild(){
-        const auto* d=design();geo_=layout(getWidth(),getHeight(),d?int(d->outputs.size()):0,first_,focus_,offset_);
+        const auto* d=design();geo_=embeddedLayout(getWidth(),getHeight(),d?int(d->outputs.size()):0,first_,focus_,offset_);
         first_=geo_.firstOutput;designRev_=engine_.dlmsDesignRevision();
         for(auto& p:curves_)p.clear();for(auto& p:fills_)p.clear();
         if(!geo_.fits||!d)return;
@@ -273,33 +268,30 @@ class NativeDlmsWorkspace final : public juce::TopLevelWindow, private juce::Tim
         notice_=ok?juce::String{}:juce::String("Output unavailable · choose another port");menuId_.clear();refresh();
     }
 public:
-    NativeDlmsWorkspace(juce::Component& mixer,LiveAudioEngine& engine):TopLevelWindow("ArSonMix DLMS",false),engine_(engine),mixer_(mixer),knob_(asset("mixer-gain-knob-brushed-steel.png")),cap_(asset("FADER-ARI-SILVER.png")){
-        setUsingNativeTitleBar(false);setOpaque(true);setWantsKeyboardFocus(true);addAndMakeVisible(border_);border_.setBorderThickness(juce::BorderSize<int>(5));addAndMakeVisible(close_);close_.onClick=[this]{userTriedToCloseWindow();};
+    explicit NativeDlmsWorkspace(LiveAudioEngine& engine):engine_(engine),knob_(asset("mixer-gain-knob-brushed-steel.png")),cap_(asset("FADER-ARI-SILVER.png")){
+        setOpaque(true);setWantsKeyboardFocus(true);
         addChildComponent(numeric_);numeric_.setMultiLine(false);numeric_.setInputRestrictions(24,"0123456789.-+eE");
         numeric_.setColour(juce::TextEditor::backgroundColourId,juce::Colour(0xff0b171d));
         numeric_.setColour(juce::TextEditor::textColourId,juce::Colour(0xffd5edf2));
         numeric_.onReturnKey=[this]{finishEntry();};numeric_.onEscapeKey=[this]{cancelEntry();grabKeyboardFocus();repaint();};
-        bounds_.setMinimumSize(minWidth,minHeight);led_.prepare(10,true);
-        const auto* d=juce::Desktop::getInstance().getDisplays().getDisplayForRect(mixer.getScreenBounds());
-        const auto area=d?d->userArea:juce::Rectangle<int>(0,0,1440,900);
-        centreWithSize(std::min(1920,area.getWidth()),std::min(1020,area.getHeight()));addToDesktop();
+        led_.prepare(10,true);
     }
-    bool present(){
-        if(!armix::ui::attachOwnedFloatingWindow(*this,mixer_))return false;
-        armix::ui::placeFloatingEditor(*this,mixer_,!presented_);presented_=true;
+    std::function<void()> onExit;
+    void present(){
         if(!design())commit(Editor::newStereoFourWay(),engine_.dlmsDesignRevision());
-        setVisible(true);toFront(true);grabKeyboardFocus();refresh();startTimerHz(24);return true;
+        setVisible(true);toFront(false);grabKeyboardFocus();refresh();startTimerHz(24);
     }
-    void userTriedToCloseWindow()override {stopTimer();menuId_.clear();closeDsp();split_=trim_=-1;windowDrag_=divider_=false;setVisible(false);}
-    void resized()override {cancelEntry();border_.setBounds(getLocalBounds());close_.setBounds(getWidth()-38,5,30,25);close_.toFront(false);rebuild();}
+    void dismiss(){stopTimer();menuId_.clear();closeDsp();split_=trim_=-1;divider_=false;setVisible(false);}
+    void resized()override {cancelEntry();rebuild();}
     void paint(juce::Graphics& g)override {
-        g.fillAll(juce::Colour(0xff171f24));face(g,{0,0,getWidth(),34},juce::Colour(0xff385360));text(g,"ArSonMix   /   DLMS",{14,0,300,34},15.f);
-        const auto* d=design();if(!geo_.fits){text(g,"Enlarge the window for DLMS",{14,80,getWidth()-28,50},14.f);return;}
-        key(g,{12,42,136,30},d?juce::String(d->ways)+"-way":"Create DLMS",d!=nullptr);
+        g.fillAll(juce::Colour(0xff171f24));
+        const auto* d=design();if(!geo_.fits){text(g,"Enlarge mixer for DLMS",{14,20,getWidth()-28,44},14.f);return;}
+        face(g,{8,4,getWidth()-16,30},juce::Colour(0xff303336));
+        key(g,{12,6,136,26},d?"Stereo - "+juce::String(d->ways)+"-way":"Create DLMS",d!=nullptr);
+        text(g,"MAIN L/R    /    Post-master",{160,6,250,26},12.f);
         key(g,linkKey(),linked_?"Link L/R":"Independent",linked_);key(g,focusKey(),focus_?"Show outputs":"Focus tuning");
-        text(g,"CROSSOVER   /   LR4",{14,88,340,28},14.f);
-        if(!d){text(g,notice_,{14,132,getWidth()-28,28});return;}
-        text(g,"Electrical response · "+juce::String(graphRate_/1000.,1)+" kHz",{14,getHeight()<768?118:132,getWidth()-28,28});
+        text(g,"CROSSOVER / SYSTEM RESPONSE",{14,geo_.graph.y-37,340,27},13.f);
+        if(!d){text(g,notice_,rect(geo_.graph));return;}
         const auto box=rect(geo_.graph),b=plot();g.setColour(juce::Colour(0xff0b171d));g.fillRect(box);
         for(int db:{0,-6,-12,-24,-36,-48,-60}){g.setColour(juce::Colour(db==0?0xff657984:0xff2c424c));g.drawHorizontalLine(juce::roundToInt(yDb(db)),float(b.getX()),float(b.getRight()));text(g,juce::String(db),{box.getX()+3,juce::roundToInt(yDb(db))-8,43,16},11.f);}
         for(int f:{20,50,100,200,500,1000,2000,5000,10000,20000})if(f<=maximumHz(graphRate_)){const int x=juce::roundToInt(xHz(f));g.setColour(juce::Colour(0xff30444c));g.drawVerticalLine(x,float(b.getY()),float(b.getBottom()));text(g,f>=1000?juce::String(f/1000)+"k":juce::String(f),{x-19,b.getBottom()+4,38,18},11.f,juce::Colour(0xffa7bac2),juce::Justification::centred);}
@@ -331,9 +323,8 @@ public:
         if(!dspId_.empty()){dspClick(at);return;}
         if(entryActive_)cancelEntry();
         if(!menuId_.empty()){auto m=menuRect();if(m.contains(at)&&at.y>=m.getY()+32&&at.y<m.getBottom()-28){choosePort(menuScroll_+(at.y-m.getY()-32)/28);return;}menuId_.clear();repaint();return;}
-        if(at.y<34){windowDrag_=true;drag_.startDraggingComponent(this,e);return;}
         const auto* d=design();gestureRev_=engine_.dlmsDesignRevision();
-        if(!d){if(R(12,42,136,30).contains(at))commit(Editor::newStereoFourWay(),gestureRev_);return;}
+        if(!d){if(R(12,6,136,26).contains(at))commit(Editor::newStereoFourWay(),gestureRev_);return;}
         if(!geo_.fits)return;
         if(focusKey().contains(at)){focus_=!focus_;rebuild();repaint();return;}if(linkKey().contains(at)){linked_=!linked_;repaint();return;}
         if(!focus_&&rect(geo_.splitter).expanded(0,4).contains(at)){divider_=true;startY_=at.y;startOffset_=offset_;return;}
@@ -355,12 +346,12 @@ public:
             }
         }
     }
-    void mouseDrag(const juce::MouseEvent& e)override {if(windowDrag_){drag_.dragComponent(this,e,&bounds_);return;}if(divider_){offset_=startOffset_+e.y-startY_;rebuild();repaint();return;}if(split_>=0){moveBoundary(knobDrag_?knobStartHz_*std::exp2(double(startY_-e.y)/96.):hzAt(double(e.x-plot().getX())/std::max(1,plot().getWidth()),graphRate_));return;}if(trim_>=0)moveGain(gainStart_+double(startY_-e.y)*66./104.);}
-    void mouseUp(const juce::MouseEvent&)override {split_=trim_=-1;divider_=windowDrag_=knobDrag_=false;trimId_.clear();}
+    void mouseDrag(const juce::MouseEvent& e)override {if(divider_){offset_=startOffset_+e.y-startY_;rebuild();repaint();return;}if(split_>=0){moveBoundary(knobDrag_?knobStartHz_*std::exp2(double(startY_-e.y)/96.):hzAt(double(e.x-plot().getX())/std::max(1,plot().getWidth()),graphRate_));return;}if(trim_>=0)moveGain(gainStart_+double(startY_-e.y)*66./104.);}
+    void mouseUp(const juce::MouseEvent&)override {split_=trim_=-1;divider_=knobDrag_=false;trimId_.clear();}
     void mouseWheelMove(const juce::MouseEvent&,const juce::MouseWheelDetails& w)override {if(!dspId_.empty())return;if(!menuId_.empty()){menuScroll_=std::clamp(menuScroll_+(w.deltaY<0?3:-3),0,std::max(0,int(menuPorts_.size())+1-12));repaint();}else if(!focus_){first_=pageBank(geo_,w.deltaY<0?-1:1);rebuild();repaint();}}
     bool keyPressed(const juce::KeyPress& k)override {
         if(!dspId_.empty()){if(k==juce::KeyPress::escapeKey){closeDsp();return true;}return false;}
-        if(k==juce::KeyPress::escapeKey){if(!menuId_.empty()){menuId_.clear();repaint();}else userTriedToCloseWindow();return true;}
+        if(k==juce::KeyPress::escapeKey){if(!menuId_.empty()){menuId_.clear();repaint();}else if(onExit)onExit();return true;}
         if(!menuId_.empty())return false;
         const auto* d=design();if(!d||d->crossoverHz.empty())return false;
         if(k==juce::KeyPress::leftKey||k==juce::KeyPress::rightKey){
@@ -373,7 +364,5 @@ public:
         }
         return false;
     }
-protected:
-    int getDesktopWindowStyleFlags()const override{return juce::TopLevelWindow::getDesktopWindowStyleFlags()&~juce::ComponentPeer::windowAppearsOnTaskbar;}
 };
 } // namespace armix::lms::ui
