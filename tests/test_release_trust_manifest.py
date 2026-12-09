@@ -96,7 +96,7 @@ class TrustTests(unittest.TestCase):
             "fatStatus": "SOFTWARE_VERIFIED_PREVIEW_CANDIDATE",
             "nativeFxInventory": {"mixerPresentation": "WEBVIEW_DESKTOP_PROFILE",
                                   "exeSha256": "b" * 64, "launchVerified": True,
-                                  "nativeFx": list(trust.BROWSER_WEBVIEW_FX)},
+                                  "nativeFx": [*trust.BROWSER_WEBVIEW_FX, "ArSon Bender FLUX"]},
             "browserRuntimeDelivery": "VERIFIED",
             "browserRuntime": {"sourceCommit": SHA, "sdkSha256": trust.BROWSER_SDK,
                                "manifestSha256": "c" * 64},
@@ -114,6 +114,13 @@ class TrustTests(unittest.TestCase):
         self.assertEqual(len(receipt["assets"]), 6)
         self.write("RELEASE_TRUST-windows.json", receipt)
         self.assertEqual(trust.calculate(self.root, "windows", tag, SHA, True), receipt)
+        valid_build = trust.json_file(self.root / metadata[0])
+        outdated_build = dict(valid_build, nativeFxInventory=dict(valid_build["nativeFxInventory"],
+                              nativeFx=list(trust.BROWSER_WEBVIEW_FX)))
+        self.write(metadata[0], outdated_build)
+        with self.assertRaisesRegex(ValueError, "Browser Setup provenance"):
+            trust.calculate(self.root, "windows", tag, SHA, True)
+        self.write(metadata[0], valid_build)
         self.write(metadata[1], dict(installer, browserRuntimeManifestSha256="d" * 64))
         with self.assertRaisesRegex(ValueError, "Browser Setup provenance"):
             trust.calculate(self.root, "windows", tag, SHA, True)
