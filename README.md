@@ -31,7 +31,7 @@ New to digital mixing? [Start your first mix](https://masarray.github.io/arsonmi
 
 ## From download to your first mix (Windows)
 
-1. **Get ArSonMix.** [Download the Windows installer ZIP](https://masarray.github.io/arsonmix/#download), right-click the ZIP, choose Extract All, then run the ArSonMix installer inside.
+1. **Get ArSonMix.** Open the [official download page](https://masarray.github.io/arsonmix/#download), choose the Windows installer, and run the downloaded `Setup.exe`. If the installer comes in a ZIP, extract it first.
 2. **Set your sound card.** Open Audio Setup and select your microphone or audio interface and your headphones or speakers. Keep the volume low at first.
 3. **Mix and create.** Add a channel, select its input and route it to MAIN (your main output). Raise the volume slowly, try an effect and save your mix.
 
