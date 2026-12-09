@@ -284,3 +284,12 @@ test('ImmerSIB tonal audition is a private FIELD-only PE profile, not the approv
   assert.match(packaging,/verify_immersib_approved_pcm_sources\.py/);
   assert.match(packaging,/ex[eE]Sha256 = \(Get-FileHash/);
 });
+
+test("Browser-enabled native FIELD rejects ordinary EXE-only packaging",()=>{
+  const lane=read(".github/workflows/browser-workspace-field.yml");
+  assert.match(packaging,/BROWSER_RUNTIME_REQUIRED/);
+  assert.match(verify,/BROWSER_RUNTIME_INCOMPLETE_INTERMEDIATE_PACKAGE/);
+  assert.match(lane,/package_native_windows\.ps1[^\n]*-BrowserRuntimeStaging/);
+  assert.match(lane,/verify_native_windows_artifact\.ps1[^\n]*-BrowserRuntimeStaging/);
+  assert.ok(lane.indexOf("scripts/stage_browser_workspace.py --sdk") < lane.indexOf("name: Upload private-to-repository pilot FIELD evidence"));
+});

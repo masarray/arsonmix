@@ -1055,7 +1055,10 @@ public:
         pluginRibbon.onClick=[this]{toggleFxManager();};
         midiRibbon.setTitle("Open MIDI Manager");
         midiRibbon.onClick=[this]{if(onMidiTool)onMidiTool();};
+        padRibbon.setTitle("Open SoundPad");browserRibbon.setTitle("Open Browser");
+        padRibbon.setComponentID("mixer.ribbon.soundpad");browserRibbon.setComponentID("mixer.ribbon.browser");
         padRibbon.onClick=[this]{if(onSoundPadTool)onSoundPadTool();};
+        browserRibbon.onClick=[this]{if(onBrowserTool)onBrowserTool();};
         layer.reservesControl=[this](juce::Point<int> point){
             const auto bankPoint=point+layer.getPosition();
             for(const auto& strip:strips)
@@ -1433,7 +1436,17 @@ public:
     static constexpr int statusHeight=20;
     std::function<void()> onStatusChanged,onOpenAudioIo,onOpenSecondaryOutputs;
     void useExternalFooter(){externalFooter=true;}
-    std::function<void()> onMidiTool,onSoundPadTool;
+    std::function<void()> onMidiTool,onSoundPadTool,onBrowserTool;
+    // Both tool launchers use the identical momentary SoundPad command face.
+    void setExternalMixerRibbon(juce::Component* host,int width){
+        width=host?std::max(0,width):0;
+        if(externalRibbon==host&&externalRibbonWidth==width)return;
+        const bool changed=externalRibbon!=host;externalRibbon=host;externalRibbonWidth=width;
+        if(changed){commandHeight=host?0:workflowRibbonHeight;
+            if(host)host->addChildComponent(ribbonViewport);else addChildComponent(ribbonViewport);
+            layoutDirty=true;}
+        layoutMixerCommands();repaint();
+    }
     void setMidiIndicatorReady(bool ready){
         auto& state=midiRibbon.getProperties();
         if(bool(state.getWithDefault("armixMidiReady",false))==ready)return;
@@ -1558,7 +1571,7 @@ public:
     void paint(juce::Graphics& g)override{
         g.fillAll(juce::Colour(0xff171e22));
         auto bar=getLocalBounds().removeFromTop(commandHeight);
-        armix::ribbon_glass::drawDesktopRibbon(g,bar);
+        if(!bar.isEmpty())armix::ribbon_glass::drawDesktopRibbon(g,bar);
         const auto& l=paintedLayout;
         for(auto r:{Row::identity,Row::pan,Row::keys,Row::fader,Row::footer}){
             const int y=commandHeight+int(std::round(l.top(r))),h=int(std::round(l.top(static_cast<Row>(std::size_t(r)+1))))-int(std::round(l.top(r)));
@@ -1661,7 +1674,8 @@ private:
     juce::Component::SafePointer<juce::CallOutBox> fxPicker;
     std::unique_ptr<NativeAuxiliaryWindow<NativeFxManager>> fxManager;
     void dismissFxPicker(){if(fxPicker)fxPicker->dismiss();fxPicker=nullptr;}ScalarGestureQueue queue;
-    static constexpr int commandHeight=workflowRibbonHeight;
+    int commandHeight=workflowRibbonHeight;
+    juce::Component* externalRibbon=nullptr;int externalRibbonWidth=0;
     bool mixerRibbonVisible=true;
     int mixerRibbonTrailingInset=0;
     bool externalFooter=false;
@@ -1778,9 +1792,9 @@ private:
     RibbonCommand sofRibbon{"SOF",RibbonCommand::Glyph::sof},
         pluginRibbon{juce::String::fromUTF8("Plugins \xc2\xb7 F8"),RibbonCommand::Glyph::plugins},
         midiRibbon{"MIDI",RibbonCommand::Glyph::midi};
-    ScrollRibbonButton padRibbon{"SoundPad"};
-    std::array<juce::TextButton*,12> mixerCommands(){
-        return {&prev,&bankSelect,&next,&gain,&fx,&globalPower,&sofRibbon,&filter,&addAudio,&pluginRibbon,&midiRibbon,&padRibbon};
+    ScrollRibbonButton padRibbon{"SoundPad"},browserRibbon{"Browser"};
+    std::array<juce::TextButton*,13> mixerCommands(){
+        return {&prev,&bankSelect,&next,&gain,&fx,&globalPower,&sofRibbon,&filter,&addAudio,&pluginRibbon,&midiRibbon,&padRibbon,&browserRibbon};
     }
     void updateProcessingViewFace(){
         railEffects.setGainMode(fold.view==ProcessingView::gain);
@@ -1788,12 +1802,13 @@ private:
         panelTab(gain,fold.view==ProcessingView::gain);
     }
     void layoutMixerCommands(){
-        const auto width=getWidth();
+        const auto width=externalRibbon?externalRibbonWidth:getWidth();
         const auto slots=mixerRibbonSlots(width);
         const bool desktop=mixerRibbonUsesFigmaDesktop(width);
         addAudio.setButtonText(desktop?"+ Audio Track":"+ Audio");
         midiRibbon.setExplicitFocusOrder(desktop?11:12);
         padRibbon.setExplicitFocusOrder(desktop?12:11);
+        browserRibbon.setExplicitFocusOrder(13);
         for(auto* b:{&bankSelect,&filter}){
             if(bool(b->getProperties().getWithDefault("armixRibbonFigmaDropdown",false))!=desktop){
                 b->getProperties().set("armixRibbonFigmaDropdown",desktop);
@@ -1803,9 +1818,9 @@ private:
         const auto viewportWidth=std::max(0,width-mixerRibbonTrailingInset);
         const auto contentWidth=mixerRibbonContentWidth(viewportWidth,width);
         const bool overflow=contentWidth>viewportWidth;
-        ribbonViewport.setBounds(0,0,viewportWidth,commandHeight);
+        ribbonViewport.setBounds(0,0,viewportWidth,workflowRibbonHeight);
         ribbonViewport.setVisible(mixerRibbonVisible);
-        ribbonContent.setSize(contentWidth,commandHeight-(overflow?6:0));
+        ribbonContent.setSize(contentWidth,workflowRibbonHeight-(overflow?6:0));
         const auto buttons=mixerCommands();
         for(std::size_t i=0;i<buttons.size();++i){
             const auto& b=slots[i];
@@ -2358,17 +2373,18 @@ private:
             menu.addItem(1,"None",true,row->source=="None");
             menu.addItem(2,"Music Player",true,row->source=="Music Player");
             menu.addItem(3,"SoundPad",true,row->source=="SoundPad");
+            menu.addItem(4,"Browser",true,row->source=="Browser");
             const auto bounds=stripAnchor?stripAnchor->routeMenuBounds(0):anchor->getScreenBounds();
             const auto context=menuContext();
             const auto target=juce::Component::SafePointer<juce::Component>(anchor);
             const auto targetId=anchor->getComponentID();
             menu.showMenuAsync(juce::PopupMenu::Options().withTargetScreenArea(bounds).withMinimumWidth(bounds.getWidth()),
                 [safe=juce::Component::SafePointer<NativeMixerBank>(this),target,targetId,context,id](int choice){
-                    if(choice<1||choice>3||!safe||!target||!target->isShowing()||target->getComponentID()!=targetId||
+                    if(choice<1||choice>4||!safe||!target||!target->isShowing()||target->getComponentID()!=targetId||
                        !safe->wireMatches(context)||!safe->matrixInternalSourceEditable(id))return;
                     if(auto* strip=dynamic_cast<NativeMixerStrip*>(target.getComponent());strip&&strip->identity()!=id)return;
                     const auto* row=safe->projection.find(id);
-                    constexpr std::array<const char*,3> labels{"None","Music Player","SoundPad"};
+                    constexpr std::array<const char*,4> labels{"None","Music Player","SoundPad","Browser"};
                     if(row&&row->source!=labels[std::size_t(choice-1)])
                         safe->send(id,"SET_INTERNAL_SOURCE",juce::String(choice-1),0);
                 });
@@ -2409,7 +2425,7 @@ private:
         for(std::size_t i=1;i<choices.size();++i){
             const auto& c=choices[i];
             const auto label=ext?"Assign "+c.label+" (confirm)":c.label;
-            auto& target=stripAnchor?menu:c.mode=="PLAYER"?internal:c.mode=="MONO"?mono:stereo;
+            auto& target=stripAnchor?menu:(c.mode=="PLAYER"||c.mode=="BROWSER")?internal:c.mode=="MONO"?mono:stereo;
             target.addItem(int(i+1),label,true,physicalChoiceMatches(physicalSnapshot,id,ext,c));
         }
         if(internal.getNumItems()>0)menu.addSubMenu("Internal sources",internal);
@@ -2439,12 +2455,12 @@ private:
                     const auto current=namedRecallChoices(safe->projection,safe->physicalSnapshot,id,ext,safe->readNamedPresets(safe->physicalSnapshot));
                     if(std::find(current.begin(),current.end(),named[preset])==current.end()){
                         safe->physical.status=juce::String::fromUTF8("Preset changed or unavailable · reopen routing menu");
-                        safe->repaint(0,0,safe->getWidth(),commandHeight);return;
+                        safe->repaint(0,0,safe->getWidth(),safe->commandHeight);return;
                     }
                     choice=named[preset].physical;
                 }
                 auto request=safe->physical.begin(safe->projection,safe->physicalSnapshot,id,ext,choice,now());
-                if(request.isObject()){safe->busPatch.status.clear();safe->repaint(0,0,safe->getWidth(),commandHeight);auto callback=safe->onIntent;callback(request);}
+                if(request.isObject()){safe->busPatch.status.clear();safe->repaint(0,0,safe->getWidth(),safe->commandHeight);auto callback=safe->onIntent;callback(request);}
             });
     }
     void showOutMenu(std::uint64_t id,juce::Component* anchor=nullptr){

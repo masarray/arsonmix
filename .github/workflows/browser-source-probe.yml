@@ -1,0 +1,116 @@
+name: P2 Browser Source isolated capability probe
+on:
+  pull_request:
+    paths:
+      - 'tools/browser-source-probe/**'
+      - '.github/workflows/browser-source-probe.yml'
+permissions:
+  contents: read
+concurrency:
+  group: p2-browser-source-probe
+  cancel-in-progress: true
+env:
+  CEF_SDK: cef_binary_156.0.34+g69a489b+chromium-156.0.8078.129_windows64_minimal
+  CEF_SDK_SHA256: fe7827c942d14b1871d21b25cc787650bfa8eb4c3f4b4f9e50a5c8b66642936e
+  PROBE_SOURCE: ${{ github.event.pull_request.head.sha }}
+jobs:
+  stage-sdk:
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.head_ref == 'experiment/p2-browser-source-probe'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ env.PROBE_SOURCE }}
+          persist-credentials: false
+      - name: Stage exact official SDK with a bounded transfer
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --show-error --silent --location --proto '=https' --proto-redir '=https' \
+            --connect-timeout 15 --max-time 150 --speed-time 20 --speed-limit 16384 \
+            --output cef-sdk.tar.xz "https://cef-builds.spotifycdn.com/${CEF_SDK}.tar.xz"
+          printf '%s  cef-sdk.tar.xz\n' "$CEF_SDK_SHA256" | sha256sum -c
+          mkdir stage
+          tar -xf cef-sdk.tar.xz -C stage
+          mv "stage/$CEF_SDK" stage/sdk
+          python3 tools/browser-source-probe/sdk_manifest.py write stage/sdk stage/transport.json
+      - name: Transfer verified pre-extracted SDK to this run's Windows job
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: cef-sdk-transport
+          path: stage/
+          include-hidden-files: true # CEF contains .bazelrc and .bazelversion; manifest includes both.
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 1
+  cef-stereo:
+    needs: stage-sdk
+    runs-on: windows-2022
+    timeout-minutes: 18
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ env.PROBE_SOURCE }}
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: cef-sdk-transport
+          path: ${{ runner.temp }}/cef-sdk-transport
+      - name: Confirm exact checked-out source
+        timeout-minutes: 1
+        run: |
+          if ((git rev-parse HEAD) -ne $env:PROBE_SOURCE) { throw 'Source HEAD mismatch' }
+      - name: Validate the pre-extracted CEF SDK inventory and digests
+        timeout-minutes: 5
+        run: |
+          $transport = Join-Path $env:RUNNER_TEMP 'cef-sdk-transport'
+          $cefRoot = Join-Path $transport 'sdk'
+          python tools/browser-source-probe/sdk_manifest.py verify $cefRoot (Join-Path $transport 'transport.json')
+          if ($LASTEXITCODE -ne 0) { throw 'CEF SDK file verification failed' }
+          "CEF_ROOT=$cefRoot" >> $env:GITHUB_ENV
+      - name: Build only the standalone sandboxed client
+        run: |
+          cmake -S tools/browser-source-probe -B build-cef -G 'Visual Studio 17 2022' -A x64 "-DCEF_ROOT=$env:CEF_ROOT"
+          if ($LASTEXITCODE -ne 0) { throw 'Configure failed' }
+          cmake --build build-cef --config Release --target browser_probe stereo_contract browser_pcm_contract browser_ipc_receiver --parallel
+          if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
+          ctest --test-dir build-cef -C Release --output-on-failure
+          if ($LASTEXITCODE -ne 0) { throw 'Stereo verifier self-test failed' }
+      - name: Verify 440 Hz left and 660 Hz right from actual CEF Alloy PCM
+        run: |
+          $dir = Join-Path $PWD 'build-cef/Release'
+          $p = Start-Process -FilePath (Join-Path $dir 'browser_ipc_receiver.exe') -ArgumentList ('"' + (Join-Path $dir 'client.exe') + '"') -WorkingDirectory $dir -PassThru
+          if (!$p.WaitForExit(50000)) {
+            $p.Kill($true)
+            throw 'CEF probe timed out'
+          }
+          if ($p.ExitCode -ne 0) {
+            $debugLog = Join-Path $dir 'debug.log'
+            if (Test-Path -LiteralPath $debugLog) { Get-Content -LiteralPath $debugLog -Tail 70 }
+            throw "CEF probe exit code $($p.ExitCode) (0x$($p.ExitCode.ToString('X8')))"
+          }
+          $receipt = Get-Content (Join-Path $dir 'cef-stereo-receipt.json') -Raw | ConvertFrom-Json
+          if (!$receipt.sandboxBootstrap -or !$receipt.stereoTone -or $receipt.capturedFrames -lt 24000) { throw 'Stereo evidence absent' }
+          if ([math]::Abs($receipt.leftHz - 440) -gt 5 -or [math]::Abs($receipt.rightHz - 660) -gt 5) { throw 'Wrong stereo tones' }
+          if (!$receipt.asrc44100 -or $receipt.renderFrames -lt 22050 -or $receipt.overflowFrames -ne 0) { throw 'ASRC evidence absent or overflow' }
+          if ([math]::Abs($receipt.renderLeftHz - 440) -gt 5 -or [math]::Abs($receipt.renderRightHz - 660) -gt 5) { throw 'Wrong ASRC stereo tones' }
+          $receipt | ConvertTo-Json
+          $ipc = Get-Content (Join-Path $dir 'cef-ipc-receipt.json') -Raw | ConvertFrom-Json
+          if (!$ipc.pass -or !$ipc.separateProcess -or !$ipc.exitSilence -or $ipc.mailboxDroppedFrames -ne 0 -or $ipc.overflowFrames -ne 0) { throw 'Cross-process PCM proof failed' }
+          $ipc | ConvertTo-Json
+      - name: Retain capability receipt, not a mixer package
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: cef-stereo-probe-${{ env.PROBE_SOURCE }}
+          path: |
+            build-cef/Release/cef-stereo-receipt.json
+            build-cef/Release/cef-ipc-receipt.json
+            build-cef/Release/debug.log
+          if-no-files-found: ignore

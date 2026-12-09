@@ -177,7 +177,8 @@ struct MixerProjection {
             c.inputGain=finiteNumber(ctl.getProperty("inputGainDb",{}));c.wireGain=finiteNumber(ctl.getProperty("wireSumGainDb",{}));
             const auto source=row.getProperty("source",{});
             const auto deck=source.getProperty("playerDeckId",{}).toString();
-            c.source=offline?juce::String(deck=="1"?"Music Player":deck=="2"?"SoundPad":"None"):
+            const bool browserSource=source.getProperty("sourceFormat",{})==juce::var("BROWSER")&&source.getProperty("sourceId",{})==juce::var("3");
+            c.source=browserSource?juce::String("Browser"):offline?juce::String(deck=="1"?"Music Player":deck=="2"?"SoundPad":"None"):
                 source.isObject()?source.getProperty("label",source.getProperty("kind","")).toString():juce::String{};
             const auto inserts=row.getProperty("inserts",{});if(!inserts.isArray()||inserts.getArray()->size()>8)return {};
             const auto rack = row.getProperty("fxRackBypassed", {});
@@ -474,7 +475,7 @@ public:
         const bool formatEdit=op=="SET_PROCESSING_FORMAT"&&value.isString()&&
             value.toString()==(c->stereo?"MONO":"STEREO");
         const bool internalSource=p.logicalOnly&&op=="SET_INTERNAL_SOURCE"&&value.isString()&&
-            (value==juce::var("0")||value==juce::var("1")||value==juce::var("2"));
+            (value==juce::var("0")||value==juce::var("1")||value==juce::var("2")||value==juce::var("3"));
         const bool valid=internalSource||formatEdit||routeOnly||clearPrimary||(op=="SET_PFL"&&value.isBool()&&bool(value)!=(p.pflRequested==channel))||connect||(op=="WIRE_REMOVE"&&send)||
             (op=="WIRE_TAP"&&send&&(value.toString()=="PRE_FADER"||value.toString()=="POST_FADER")&&send->tap!=value.toString())||
             (op=="SET_SEND_ENABLED"&&send&&value.isBool()&&send->sendEnabled!=bool(value))||
@@ -496,8 +497,8 @@ public:
             request->setProperty("operation",projectedOp(p,op));
             if(internalSource){
                 juce::var payload(new juce::DynamicObject());
-                payload.getDynamicObject()->setProperty("mode",value==juce::var("0")?"NONE":"PLAYER");
-                if(value!=juce::var("0"))payload.getDynamicObject()->setProperty("deckId",value);
+                payload.getDynamicObject()->setProperty("mode",value==juce::var("0")?"NONE":value==juce::var("3")?"BROWSER":"PLAYER");
+                if(value==juce::var("1")||value==juce::var("2"))payload.getDynamicObject()->setProperty("deckId",value);
                 request->setProperty("payload",payload);
             }else if(topology(op)||op=="SET_SEND_ENABLED"||op=="SET_WIRE_GAIN"||formatEdit){
                 juce::var payload(new juce::DynamicObject());
@@ -750,7 +751,7 @@ public:
         else if(q.op=="SET_PROCESSING_FORMAT")
             ok=c.role=="INPUT"&&c.out==q.destination&&c.stereo==(q.value==juce::var("STEREO"));
         else if(q.op=="SET_INTERNAL_SOURCE")
-            ok=c.source==(q.value==juce::var("1")?"Music Player":q.value==juce::var("2")?"SoundPad":"None");
+            ok=c.source==(q.value==juce::var("1")?"Music Player":q.value==juce::var("2")?"SoundPad":q.value==juce::var("3")?"Browser":"None");
         else if(q.op=="SET_FADER")ok=matchesValue(c.db);
         else if(q.op=="SET_PAN"){auto n=finiteNumber(q.value);ok=n&&std::abs(c.pan-*n)<=.002;}
         else if(q.op=="SET_INPUT_POLARITY")ok=c.polarityInverted&&*c.polarityInverted==bool(q.value);

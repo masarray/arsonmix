@@ -2,7 +2,7 @@
 # Independent post-package acceptance. An EXE build and 24 CTests can pass
 # while upload-artifact delivers a WRONG console executable: verify the
 # DISTRIBUTION, its actual GUI resources and its compressed ZIP integrity.
-param([string] $OutputDir = "dist", [switch] $NativeMixerPrimary, [switch] $NativeSvgField)
+param([string] $OutputDir = "dist", [switch] $NativeMixerPrimary, [switch] $NativeSvgField, [switch] $BrowserRuntimeStaging)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "windows_zip_member_paths.ps1")
@@ -38,6 +38,14 @@ if (@(Compare-Object -ReferenceObject $expected -DifferenceObject $actual).Count
 }
 
 $manifest = Get-Content -LiteralPath (Join-Path $OutputDir "BUILD_PROVENANCE.json") -Raw -Encoding UTF8 | ConvertFrom-Json
+# Explicit intermediate PE audit; the integrated CEF ZIP gate follows.
+$browserDelivery = $manifest.PSObject.Properties["browserRuntimeDelivery"]
+$browserRequired = $NativeSvgField -and (Test-Path -LiteralPath "src/browser/NativeBrowserWorkspace.h" -PathType Leaf)
+if ($browserRequired -or $BrowserRuntimeStaging -or $null -ne $browserDelivery) {
+    if (!$browserRequired -or !$BrowserRuntimeStaging -or $null -eq $browserDelivery -or $browserDelivery.Value -cne "REQUIRED_PENDING_STAGE") {
+        throw "BROWSER_RUNTIME_INCOMPLETE_INTERMEDIATE_PACKAGE"
+    }
+}
 # Compare the exact-source legal hashes recorded at packaging, and scan
 # the REAL PE for all seven full original bytes (JUCE BinaryData).
 if ($manifest.legalEmbedding -ne "JUCE_BINARYDATA_OFFLINE_LEGAL_CENTER_V1") {

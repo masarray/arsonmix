@@ -38,16 +38,17 @@ int main(){
     for(int w=555;w<=1920;++w){
         const auto slots=mixerRibbonSlots(w);
         int last=0;
-        for(std::size_t i=0;i<12;++i){
-            const auto j=w<1050&&i>=10?21-i:i;
+        for(std::size_t i=0;i<slots.size();++i){
+            const auto j=w<1050&&i>=10&&i<12?21-i:i;
             const auto c=slots[j];
             check(c.x>=last&&c.x+c.width<=mixerRibbonContentWidth(w),"Ribbon commands fit accessible scrolling content");
             check(c.width>=28,"No compressed or missing compact hit targets");
             last=c.x+c.width;
         }
         check(slots[9].width>=93&&slots[10].width>=49&&slots[11].width>=65,"Plugins, MIDI and SoundPad stay direct");
+        check(slots[11].width==slots[12].width&&mixerRibbonButtonHeight(11)==mixerRibbonButtonHeight(12)&&mixerRibbonButtonY(11)==mixerRibbonButtonY(12),"Browser launcher uses exact SoundPad slot size");
     }
-    check(mixerRibbonContentWidth(768)==839&&mixerRibbonContentWidth(1920)==1920,"Only overflow scrolls");
+    check(mixerRibbonContentWidth(768)==914&&mixerRibbonContentWidth(1920)==1920,"Only overflow scrolls");
     const auto compact=mixerRibbonSlots(628);
     check(compact[8].x==530&&compact[8].width==75&&compact[9].x==610&&
           mixerRibbonButtonHeight(3)==24&&mixerRibbonButtonY(3)==7,

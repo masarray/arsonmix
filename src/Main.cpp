@@ -1357,6 +1357,10 @@ public:
         nativeMixerHost_=std::make_unique<armix::native_mixer::NativeMixerHostSurface>(
             [this](juce::var request){dispatchNativeMixerIntent(std::move(request));},
             settingsDirectory().getChildFile("native-mixer-layout-v1.json"));
+        nativeMixerHost_->configureBrowser(engine_.browserInput(),settingsDirectory().getChildFile("ArSonBrowser"));
+        nativeMixerHost_->configureBrowserAudioIntent([this]{
+            browserMediaPending_=true;browserMediaAttempts_=0;browserMediaNextTick_=0;
+        },[this]{browserMediaPending_=false;});
         nativeMixerHost_->onAudioIoPresented=[this]{startupAudioSetupPresented_=true;};
         nativeMixerHost_->nativeSurface().setFxCatalogReader([this](bool includeScanFolders){return canonicalFxCatalog(includeScanFolders);});
 #if defined(_WIN32)
@@ -2217,6 +2221,12 @@ private:
     juce::File playerPendingQueueFile_; // commit queue ONLY after real PCM ACK
     int playerFadeMilliseconds_=180; // compact optional transition setting
     int playerOutputPendingIndex_=-1; // only after explicit Choose output gesture
+    struct PendingPlayerFirstSound {
+        juce::File file;
+        std::uint64_t deviceEpoch,expiresAt;
+    };
+    std::optional<PendingPlayerFirstSound> playerFirstSound_;
+
     bool playerAutoNext_=false;
     int playerRepeat_=0; // explicit session preference, never restored into playback
     armix::player::PlayerSessionActivity playerActivity_;
@@ -8219,6 +8229,39 @@ private:
             "Verified device and authorized MAIN output; capture not required");
     }
 
+    // Only outstanding user Open intent is serviced; Hide preserves it.
+    // A successfully accepted route is never re-assigned by a timer.
+    bool browserMediaPending_=false;
+    unsigned browserMediaAttempts_=0;
+    std::uint64_t browserMediaNextTick_=0;
+    void serviceBrowserMediaIntent(){
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        if(!browserMediaPending_)return;
+        if(!nativeMixerHost_||!nativeMixerHost_->browserAudioSessionActive()||
+           sessionLifecycleShuttingDown_||updaterProbeMode_){browserMediaPending_=false;return;}
+        if(operatorOutputMuted_){browserMediaPending_=false;return;}
+        const auto now=static_cast<std::uint64_t>(monotonicMilliseconds());
+        if(now<browserMediaNextTick_)return;
+        browserMediaNextTick_=now+500;
+        if(deviceApply_.busy()||nativeShowBusy_||studioBackupBusy_||mixerSessionWorker_.busy()||
+           mixerSessionRecoveryPending_||vendorSafeRecoveryActive()||automaticDriverLifecycleBlocked()||
+           directCallbackStalled_||pendingRetainedFxCapture_||retainedOfflineFxActive_||
+           engine_.hasPendingDirectRestore()||!engine_.verifiedMainPlaybackObserved())return;
+        const auto result=engine_.prepareSmartMediaRoute(armix::browser::sourceId);
+        if(result.accepted){
+            browserMediaPending_=false;
+            requestAutomaticMain(false);
+            emitApprovedNativeSnapshot();
+            return;
+        }
+        // Readiness is cheap and may change after a device reconnect.
+        // Limit failed graph publications; do not repeatedly rebuild PCM.
+        if(juce::String(result.error?result.error:"")!="MEDIA_ROUTE_NOT_READY"&&++browserMediaAttempts_>=3){
+            browserMediaPending_=false;
+            emitNotice("Browser audio route unavailable; reopen Browser after audio recovery.",true);
+        }
+#endif
+    }
     void requestAutomaticMain(bool requireInput=true) {
         if(vendorSafeRecoveryActive()){autoMainEpoch_=0;return;}
         if(operatorOutputMuted_){autoMainEpoch_=0;return;}
@@ -13406,12 +13449,31 @@ private:
         if(armix::player::SetlistPolicy::resumeCurrentOnPlay(
                 phase,playerCurrent_)) {
             playerError_=engine_.playerPlay();
+            if(playerError_.isEmpty())requestAutomaticMain(false);
             emitPlayerState();
             return;
         }
         playSelectedMusic();
     }
-    void playSelectedMusic() {
+    void servicePlayerFirstSound() {
+        if(!playerFirstSound_)return;
+        const auto& pending=*playerFirstSound_;
+        if(sessionLifecycleShuttingDown_||updaterProbeMode_||operatorOutputMuted_||
+           pending.deviceEpoch!=engine_.dryRoutingLabEpoch()||
+           pending.expiresAt<=monotonicMilliseconds()||playerSelected_<0||
+           playerSelected_>=static_cast<int>(playerLibrary_.size())||
+           playerLibrary_[static_cast<std::size_t>(playerSelected_)]!=pending.file){
+            playerFirstSound_.reset();
+            return;
+        }
+        if(!engine_.smartMediaRouteReadbackReady())return;
+        // Consume once. An explicit newer Play/Pause/Stop wins, and a new
+        // soundcard or song never inherits this pending Play.
+        playerFirstSound_.reset();
+        playSelectedMusic(false);
+    }
+    void playSelectedMusic(bool deferFirstSound=true) {
+        playerFirstSound_.reset();
         if(playerPendingIndex_<0){
             playerAutomaticPending_=false;
             playerPendingQueueFile_= juce::File{};
@@ -13426,6 +13488,7 @@ private:
         if(playerCurrent_==playerSelected_ && phase!="ERROR" &&
            phase!="EMPTY") {
             playerError_=engine_.playerPlay();
+            if(playerError_.isEmpty())requestAutomaticMain(false);
         } else {
             // Song-level KEY/TEMPO is installed before decoder generation
             // starts. Never transpose microphone input or alter ASIO clock.
@@ -13458,10 +13521,17 @@ private:
                 playerLibrary_[static_cast<std::size_t>(playerSelected_)],
                 controls.cueIn,controls.cueOut);
             playerError_=error;
+            if(deferFirstSound&&!hasCurrent&&!operatorOutputMuted_&&
+               error=="MEDIA_ROUTE_NOT_READY"&&engine_.directRouteAuthorized()){
+                playerFirstSound_.emplace(PendingPlayerFirstSound{
+                    playerLibrary_[static_cast<std::size_t>(playerSelected_)],
+                    engine_.dryRoutingLabEpoch(),monotonicMilliseconds()+3000});
+            }
             if(error.isEmpty()) {
                 playerLoopCurrent_=false;
                 playerPendingIndex_=-1;
                 playerCurrent_=playerSelected_;
+                requestAutomaticMain(false);
                 // A newly native-owned MUSIC ChannelId is visible in the
                 // authoritative mixer immediately after publisher ACK.
                 // The browser never invents a GUI-only strip or meter.
@@ -14159,7 +14229,8 @@ private:
             if(playerSelected_<0 ||
                playerSelected_>=static_cast<int>(playerLibrary_.size()) ||
                !(playerError_.containsIgnoreCase("Choose a verified MAIN output") ||
-                 playerError_.containsIgnoreCase("native mixer is preparing")))
+                 playerError_.containsIgnoreCase("native mixer is preparing") ||
+                 playerError_=="MEDIA_ROUTE_NOT_READY"))
                 return emitPlayerState();
             // Reuse EXACTLY the existing native AUDIO SETUP dispatcher, with
             // all of its independent-stream/restore/feedback protections.
@@ -14383,6 +14454,7 @@ private:
             emitPlayerState();return;
         }
         if(action=="playerPause") {
+            playerFirstSound_.reset();
             playerAutomaticPending_=false;
             playerAutoAdvanceGate_.rearm();
             playerPendingQueueFile_= juce::File{};
@@ -14390,6 +14462,7 @@ private:
             engine_.playerPause();emitPlayerState();return;
         }
         if(action=="playerStop") {
+            playerFirstSound_.reset();
             playerAutomaticPending_=false;
             playerAutoAdvanceGate_.rearm();
             playerLoopCurrent_=false;
@@ -16508,6 +16581,9 @@ private:
             const auto mode=args.getProperty("mode",{}).toString();
             const auto deck=args.getProperty("deckId","").toString();
             const bool player=mode=="PLAYER";
+            const bool browserSource=mode=="BROWSER";
+            const bool internal=player||browserSource;
+            const auto sourceId=browserSource?armix::browser::sourceId:player?(deck=="2"?2u:1u):0u;
             const auto leftValue=args.getProperty("left",{}),rightValue=args.getProperty("right",{});
             const int left=static_cast<int>(leftValue),right=static_cast<int>(rightValue);
             std::uint64_t id=0,ep=0,rev=0,roster=0;
@@ -16515,7 +16591,7 @@ private:
             // roster and sparse input registry, not serialized telemetry,
             // then admit the exact identity before any continuity action.
             const bool validPins=leftValue.isInt()&&rightValue.isInt()&&
-                ((mode=="NONE"||player)?left==-1&&right==-1:
+                ((mode=="NONE"||internal)?left==-1&&right==-1:
                     mode=="MONO"?left>=0&&right==-1:
                     mode=="STEREO"&&left>=0&&right>=0&&left!=right);
             const bool valid=request.startsWith("source-native-")&&
@@ -16524,11 +16600,11 @@ private:
                 armix::console::approvedNativeId(rawEp,ep)&&
                 armix::console::approvedNativeId(rawRev,rev)&&
                 armix::console::approvedNativeId(rawRoster,roster)&&
-                (mode=="NONE"||mode=="MONO"||mode=="STEREO"||player)&&
+                (mode=="NONE"||mode=="MONO"||mode=="STEREO"||internal)&&
                 validPins&&
                 (player?(deck=="1"||deck=="2"):deck.isEmpty())&&
                 engine_.nativeInputPatchAdmitted(ep,rev,roster,armix::mixer::ChannelId{id},
-                    left,right,mode=="STEREO"||player,player)&&
+                    left,right,mode=="STEREO"||internal,internal)&&
                 !nativeShowBusy_&&!studioBackupBusy_;
             LiveDryRoutingLab::NativeBusResult result;
             result.error="NATIVE_SOURCE_NOT_ADMITTED_OR_STALE";
@@ -16544,10 +16620,10 @@ private:
                     if(liveSwitch)return engine_.switchNativePhysicalSource(
                         ep,rev,roster,target,left,right,mode=="STEREO");
                     return engine_.patchNativeInputSource(ep,rev,roster,target,left,right,
-                        mode=="STEREO"||player,player?(deck=="2"?2u:1u):0u);
+                        mode=="STEREO"||internal,sourceId);
                 },liveEdit,[&](const auto& gate){
                     return engine_.patchNativeInputSource(ep,rev,roster,target,left,right,
-                        mode=="STEREO"||player,player?(deck=="2"?2u:1u):0u,gate);
+                        mode=="STEREO"||internal,sourceId,gate);
                 });
             }
             auto ack=std::make_unique<juce::DynamicObject>();
@@ -20445,6 +20521,8 @@ private:
             onAction(stop);
         }
         serviceDeferredRetirementControl(); // existing 12 Hz CONTROL tick, no audio-thread dispatch
+        serviceBrowserMediaIntent();
+        servicePlayerFirstSound();
         serviceSecondaryInventory();
         (void)persistSecondaryPreference();
         servicePhysicalLoopback();
@@ -21183,8 +21261,7 @@ private:
             !startupFxGuard_&&!logicalVendorEditor_&&!vendorSafeRecoveryActive()&&
             !automaticDriverLifecycleBlocked()&&!mixerFileDialogOpen_&&!namedIoFileChooser_&&!fxRackFileChooser_&&
             engine_.diagnosticRoute()==armix::diagnostics::Route::normal&&
-            (startupAudioSetupMissingProfile_||
-             (startupAudioSetupFailed_&&startupError_.isNotEmpty()&&!engine_.directRouteAuthorized()));
+            startupAudioSetupFailed_&&startupError_.isNotEmpty()&&!engine_.directRouteAuthorized();
         state.getDynamicObject()->setProperty("startupAudioSetupRequired",setupNeeded);
         // Reuse Audio I/O for a real no-progress fault even if the previous
         // MAIN arm flag is still true. Inventory and Apply already have
@@ -21198,7 +21275,7 @@ private:
            !engine_.hasRetainedUnboundMixer())audioRecoveryPreviouslyBound_=true;
         const bool recoveryEligible=!setupNeeded&&!updaterProbeMode_&&audioEngineStarted_&&
             ((mixerSessionStartupInspected_&&(audioRecoveryPreviouslyBound_||
-               mixerSessionRecoveryPending_||engine_.directRouteAuthorized()))||
+               startupAudioSetupMissingProfile_||mixerSessionRecoveryPending_||engine_.directRouteAuthorized()))||
              (pendingStartupWasapi_&&wasapiRecovery_.attempts()>=2))&&
             !pendingStartupAsioSettings_&&!deviceApply_.busy()&&!mixerSessionWorker_.busy()&&
             !nativeShowBusy_&&!studioBackupBusy_&&!catalog_.busy()&&!startupFxGuard_&&

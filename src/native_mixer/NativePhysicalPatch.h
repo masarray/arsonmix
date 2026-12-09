@@ -76,6 +76,7 @@ inline std::vector<PhysicalChoice> mixerInputChoices(const MixerProjection& p,co
     if(choices.empty())choices.push_back({"None","NONE",-1,-1});
     choices.push_back({"Music Player","PLAYER",-1,-1,"1"});
     choices.push_back({"SoundPad","PLAYER",-1,-1,"2"});
+    choices.push_back({"Browser","BROWSER",-1,-1});
     return choices;
 }
 inline juce::String mixerMainOutLabel(const MixerProjection& p,const juce::var& s){
@@ -99,7 +100,9 @@ inline bool physicalChoiceMatches(const juce::var& s,std::uint64_t id,bool ext,c
     if(c.mode=="NONE")return !source.isObject()||source.getProperty("sourceFormat",{})==juce::var("NONE");
     if(source.getProperty("bindingState",{})==juce::var("NEEDS_REMAP")||
        source.getProperty("sourceFormat",{})!=c.mode)return false;
-    if(c.mode=="PLAYER"){
+    if(c.mode=="BROWSER"){
+        if(source.getProperty("sourceId",{})!=juce::var("3"))return false;
+    }else if(c.mode=="PLAYER"){
         if((c.deckId!="1"&&c.deckId!="2")||source.getProperty("playerDeckId",{})!=juce::var(c.deckId))return false;
     }else{
         if(source.getProperty("portId",{})!="in:"+juce::String(c.left))return false;

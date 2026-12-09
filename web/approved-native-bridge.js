@@ -1522,8 +1522,8 @@
   // MAIN and MONITOR retain exclusive ownership of their actual pins.
   const hardwareOutputPairs=()=>deviceVM.outputChoices(hardware);
   const paintExternalReadback=(next)=>{
-    const assignments=Array.isArray(next?.raw?.externalOutputs)?
-      next.raw.externalOutputs:[];
+    const hasExternalReadback=Array.isArray(next?.raw?.externalOutputs);
+    const assignments=hasExternalReadback?next.raw.externalOutputs:[];
     // Index only this accepted snapshot; keep first-match identity semantics.
     const byChannel=new Map();
     for(const row of assignments){
@@ -1545,6 +1545,8 @@
       if(!next?.admitted||next.retained||!next.graph.channels.some(c=>c.id===id)){
         pendingExternal.delete(id);continue;
       }
+      // Only a present native inventory can prove an absent assignment.
+      if(!hasExternalReadback||!next.device?.epoch)continue;
       const row=byChannel.get(id);
       const {state,value}=deviceVM.externalPresentation(next,row,choices);
       const result=stripVM.externalPending(pending,next?.device?.epoch,state,row);
@@ -3047,7 +3049,7 @@
           if(pendingExternal.get(id)?.requestId!==requestId)return;
           pendingExternal.delete(id);el?.removeAttribute("aria-busy");
           paintPhysicalOutputs(hardware);
-          nativeToast("EXTERNAL OUT timed out · last PCM retained");
+          nativeToast("EXTERNAL OUT confirmation timed out · refreshing routing");
           controller?.subscribe();
         },8000);
         status("EXTERNAL OUT pending · native validation and readback");
@@ -6125,8 +6127,11 @@
         nativeToast(error);status(error);controller?.subscribe();return;
       }
       transaction.acked=true;
-      // Wait for the existing subscribed readback, not a duplicate
-      // synchronous status request. ACK alone cannot claim LIVE audio.
+      // A subscribed snapshot can arrive first. Reconcile the last accepted
+      // inventory now; never request a second status traversal or treat ACK
+      // alone as LIVE. Paint the matrix only if this row actually settled.
+      paintExternalReadback(hardware);
+      if(!pendingExternal.has(id))paintPhysicalOutputs(hardware);
     });
     backend.addEventListener("arMixNativeSessionAck",ack=>{
       const save=ack?.operation==="SAVE";
@@ -7297,14 +7302,6 @@
       }
       controller?.subscribe();
     });
-    document.getElementById("pluginResults")?.addEventListener("click",event=>{
-      const button=event.target.closest?.('[data-plugin-action="hide"]');
-      if(!button)return;
-      const entry=nativeCatalog.get(button.dataset.pluginId);
-      event.preventDefault();event.stopImmediatePropagation();
-      if(entry?.source==="factory"||!entry||nativeFxCatalogScanning)return;
-      backend.emitEvent("arMixAction",{action:"setPluginListed",id:entry.id,listed:entry.hidden===true});
-    },true);
     function paintPluginScanFolders(folders, busy){
       const host=document.getElementById("pluginNativePaths");
       if(!host||!Array.isArray(folders))return;
@@ -7323,7 +7320,7 @@
         info.append(path,kind);row.append(info);
         if(folder.custom===true){
           const remove=document.createElement("button");
-          remove.type="button";remove.textContent="Remove";
+          remove.type="button";remove.textContent="×";
           remove.dataset.scanPath=folder.path;remove.disabled=busy;
           remove.setAttribute("aria-label","Remove scan folder "+folder.path);
           remove.onclick=async()=>{
