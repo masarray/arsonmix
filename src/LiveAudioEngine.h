@@ -2507,13 +2507,17 @@ public:
         // graph here, before the native revision gate, not in Player alone.
         // This does not select a device, patch a mic, or arm any output.
         if(!dryRoutingLab_.channelIdPhysicalPcmActive()){
-            const auto* device=deviceManager_.getCurrentAudioDevice();
+            // JUCE 8 AudioIODevice readback methods are non-const. This is
+            // the existing CONTROL-thread device owner; do not const_cast.
+            auto* device=deviceManager_.getCurrentAudioDevice();
             if(!device||!device->isOpen()||!allOutputsDisarmed()||!dryRoutingLab_.ready()||
                device->getActiveOutputChannels().countNumberOfSetBits()<2)
                 return rejected;
-            (void)dryRoutingLab_.admitChannelIdFromAcceptedM4(graphOwned_->count,
-                juce::jmax(32,device->getCurrentBufferSizeSamples()),true,currentOriginalCh1Lease(),
-                /*admitSilentUnpatched=*/true);
+            const int frames=juce::jmax(32,device->getCurrentBufferSizeSamples());
+            if(!dryRoutingLab_.admitChannelIdFromAcceptedM4(
+                graphOwned_->count,frames,allOutputsDisarmed(),currentOriginalCh1Lease(),
+                /*admitSilentUnpatched=*/true))
+                return rejected;
         }
         const auto ep=dryRoutingLab_.epoch(),rev=dryRoutingLab_.renderedNativeRevision();
         if(!rev||!dormantAdditionReady(ep,rev)||!verifiedMainPlaybackObserved()||

@@ -47,6 +47,10 @@ test('Browser and Player share silent graph admission before native callback rea
   const prepare=engine.split('NativeBusResult prepareSmartMediaRoute')[1].split('bool soundPadCanTrigger')[0];
   assert.match(prepare,/!allOutputsDisarmed\(\)\|\|!dryRoutingLab_\.ready\(\)/);
   assert.match(prepare,/admitChannelIdFromAcceptedM4[\s\S]*?admitSilentUnpatched=\*\/true/);
+  assert.match(prepare,/\bauto\* device=deviceManager_\.getCurrentAudioDevice\(\)/);
+  assert.doesNotMatch(prepare,/const\s+auto\* device=/);
+  assert.match(prepare,/const int frames=juce::jmax\(32,device->getCurrentBufferSizeSamples\(\)\)/);
+  assert.match(prepare,/if\(!dryRoutingLab_\.admitChannelIdFromAcceptedM4\(\s*graphOwned_->count,frames,allOutputsDisarmed\(\),currentOriginalCh1Lease\(\),\s*\/\*admitSilentUnpatched=\*\/true\)\)\s*return rejected;/);
   assert.ok(prepare.indexOf('admitChannelIdFromAcceptedM4')<prepare.indexOf('renderedNativeRevision'));
   assert.match(prepare,/!verifiedMainPlaybackObserved\(\)\|\|\s*liveOutputArmFault\(false\)\.isNotEmpty\(\)/);
   assert.doesNotMatch(prepare,/openSelected|setMonitorEnabled|setOutputMuted/);
