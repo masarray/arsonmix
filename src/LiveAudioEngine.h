@@ -2551,8 +2551,9 @@ public:
     }
     LiveDryRoutingLab::NativeBusResult prepareSmartMediaRoute(std::uint64_t deck) {
         LiveDryRoutingLab::NativeBusResult rejected;rejected.error="MEDIA_ROUTE_NOT_READY";
+        const bool browserSource=deck==armix::browser::sourceId;
         if(deck<1||deck>3||driverReadbackBlocked_||!attached_||!directFence_.permitted()||
-           independent_.active()||masterMute_.load(std::memory_order_acquire)||
+           independent_.active()||(!browserSource&&masterMute_.load(std::memory_order_acquire))||
            routeReconfiguring_.load(std::memory_order_acquire)||handoff_.busy()||
            fxMovePhase_.load(std::memory_order_acquire)!=0||
            diagnosticRoute_.load(std::memory_order_acquire)!=armix::diagnostics::Route::normal)
@@ -2574,9 +2575,13 @@ public:
                 return rejected;
         }
         const auto ep=dryRoutingLab_.epoch(),rev=dryRoutingLab_.renderedNativeRevision();
-        if(!rev||!dormantAdditionReady(ep,rev)||!verifiedMainPlaybackObserved()||
-           liveOutputArmFault(false).isNotEmpty())return rejected;
         const auto disarmed=allOutputsDisarmed();
+        // Browser input assignment is not hardware output authorization.
+        // Keep observed hardware for a live join; a disarmed Browser join
+        // can use the accepted graph without passing the MAIN arm policy.
+        if(!rev||!dormantAdditionReady(ep,rev)||
+           ((!browserSource||!disarmed)&&!verifiedMainPlaybackObserved())||
+           (!browserSource&&liveOutputArmFault(false).isNotEmpty()))return rejected;
         const auto ticket=secondaryOutput_.captureProducerTicket();
         const auto valid=[this,ep,rev,disarmed,ticket]{
             return dormantAdditionReady(ep,rev)&&disarmed==allOutputsDisarmed()&&

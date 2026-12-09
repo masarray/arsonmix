@@ -3774,7 +3774,60 @@ static void verifyDlmsDetachedRoundtrip(){
     d.lmsDraft->outputs[0].portIdentity="ASIO:forged";
     assert(Codec::encode(d).isEmpty());
 }
+// Installer edition: opening a FIELD session must not route a missing
+// built-in to the VST3 worker, erase its bytes, or silence an ordinary input.
+static void verifyEditionMissingFluxSession(){
+#if !defined(ARMIX_NATIVE_BENDER_CANDIDATE)
+    using Restore=NativeMixerSessionFxRestore;
+    constexpr auto id="armix.builtin.bender.v1";
+    assert(!armix::builtin_fx::findNativeBuiltInFx(id));
+    assert(!Restore::usesExternalWorker(id));
+    assert(Restore::usesExternalWorker("armix.builtin.unknown.v1"));
+    auto doc=makeSession();
+    auto rows=doc.roster.channels();
+    auto row=std::find_if(rows.begin(),rows.end(),[](const auto& r){return r.id.value==1;});
+    row->insertCatalogIds={id};
+    row->format=ProcessingFormat::stereo;
+    assert(doc.roster.restoreExact(doc.acceptedRevision,rows));
+    BinaryState state;
+    state.bytes.append("FIELD-ORIGINAL-BYTES",20);
+    state.sha256=juce::SHA256(state.bytes).toHexString();
+    doc.inserts={{{1},0,id,{},state.sha256,"FLUX",0,false,"g5c-98831"}};
+    doc.masterMute=false;
+    doc.resumeMain=true;
+    MixerSessionDocument reopened;
+    assert(Codec::decode(Codec::encode(doc),reopened));
+    juce::AudioPluginFormatManager formats;
+    std::shared_ptr<Restore::Bank> bank;
+    Restore::ExternalFactory external=[](const auto&,const auto&,auto&)->juce::String {
+        assert(false && "An omitted built-in is never an external plugin");
+        return "Unexpected external load";
+    };
+    assert(Restore::prepare(reopened,{state},formats,48000.,256,7,1,bank,&external).isEmpty());
+    const auto* lease=bank->ownerForControl({1},0);
+    assert(lease&&*lease&&!(*lease)->bypassRequested.load());
+    assert((*lease)->catalogId==id && (*lease)->instanceId=="g5c-98831");
+    juce::MemoryBlock retained;
+    (*lease)->processor->getStateInformation(retained);
+    assert(retained==state.bytes);
+    std::array<float,256> l,r;
+    l.fill(.2f);r.fill(-.1f);
+    (*bank)({1},l.data(),r.data(),256);
+    assert(std::all_of(l.begin(),l.end(),[](float v){return v==.2f;}));
+    assert(std::all_of(r.begin(),r.end(),[](float v){return v==-.1f;}));
+    l.fill(.4f);r.fill(-.3f);
+    (*bank)({2},l.data(),r.data(),256);
+    assert(l.front()==.4f&&r.front()==-.3f);
+    const auto accepted=bank;
+    assert(Restore::prepare(reopened,{},formats,48000.,256,7,2,bank,&external).isNotEmpty());
+    reopened.inserts.front().path="/unexpected.vst3";
+    assert(Restore::prepare(reopened,{state},formats,48000.,256,7,2,bank,&external).isNotEmpty());
+    assert(bank==accepted);
+    std::cout<<"INSTALLER_EDITION_FX_DRY_RESTORE_PASS\n";
+#endif
+}
 int main(){
+    verifyEditionMissingFluxSession();
     verifyDlmsDetachedRoundtrip();
     verifySavedBoundVocalThrowOfflineOwner();
     checkSoundPadSessionBank();

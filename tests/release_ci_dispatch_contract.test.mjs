@@ -331,7 +331,7 @@ test('Windows alpha builds only the pinned application and validates release ass
   assert.doesNotMatch(alphaConfigure,/ctest --test-dir|Fast GUI, FactoryFX and Windows packaging contracts/);
   const betaSuite=workflow.split('      - name: Verify public Windows Beta native test suite')[1]
     ?.split('      - name: Package exact-SHA portable native mixer')[0]||'';
-  assert.match(betaSuite,/!inputs\.setup_only && \(env\.ARMIX_M9_PUBLIC_BETA == '1'/);
+  assert.match(betaSuite,/env\.ARMIX_BROWSER_BETA != '1' && \(env\.ARMIX_M9_PUBLIC_BETA == '1'/);
   assert.match(betaSuite,/ctest --test-dir build -C Release --output-on-failure --no-tests=error/);
   assert.match(workflow,/verify_native_windows_artifact\.ps1/);
   assert.match(workflow,/build_verify_windows_installer\.ps1/);
@@ -350,7 +350,7 @@ test('Windows public release ZIP is a verifiable wrapper of the same exact Inno 
   assert.match(publish,/Installer ZIP failed byte-for-byte verification/);
   assert.match(publish,/\$count=if\(\$env:ARMIX_BROWSER_BETA -ceq '1'\)\{4\}else\{3\}/);
   assert.match(publish,/if \(\$assets.Count -ne \$count\)/);
-  assert.match(publish,/\$expectedCount = if \(\$tag -ceq 'v0\.5\.0-beta\.3'\) \{ 10 \} elseif \(\$isM9Beta -or \$tag -ceq 'v0\.5\.0-beta\.2'\) \{ 9 \} else \{ 8 \}/);
+  assert.match(publish,/\$expectedCount = if \(\$tag -ceq 'v0\.5\.0-beta\.4'\) \{ 7 \} elseif \(\$tag -ceq 'v0\.5\.0-beta\.3'\) \{ 10 \} elseif \(\$isM9Beta -or \$tag -ceq 'v0\.5\.0-beta\.2'\) \{ 9 \} else \{ 8 \}/);
   assert.match(publish,/if \(\$assets.Count -ne \$expectedCount\)/);
   assert.match(publish,/SHA256SUMS\.txt/);
 });
@@ -385,7 +385,7 @@ test("Alpha.33 Windows public release requires the exact three FactoryFX",()=>{
 
 test('first Windows Beta requires current main, pinned RC evidence and real owner command',async()=>{
   const beta='v0.5.0-beta.1', event=ev('/arsonmix-release '+beta+' '+SHA);
-  for(const tag of ['v0.5.0-beta.0','v0.5.0-beta.4','v0.5.0-rc.1'])
+  for(const tag of ['v0.5.0-beta.0','v0.5.0-beta.5','v0.5.0-rc.1'])
     assert.equal(parseReleaseCommand('/arsonmix-release '+tag+' '+SHA),null);
   const valid=fakeApi({releaseTag:beta,m9:true});
   assert.equal((await releaseDispatch({event,api:valid.api})).kind,'dispatched');
@@ -461,7 +461,7 @@ test('Windows release runs mixer and Browser in parallel, then verifies only sam
   assert.ok(mixer&&browser&&pack&&publish);
   assert.doesNotMatch(mixer,/^    needs:/m);
   assert.doesNotMatch(browser,/^    needs:/m);
-  assert.match(browser,/release_tag == 'v0\.5\.0-beta\.3' && inputs\.promote_run == ''/);
+  assert.match(browser,/release_tag == 'v0\.5\.0-beta\.3' \|\| inputs\.release_tag == 'v0\.5\.0-beta\.4'\) && inputs\.promote_run == ''/);
   assert.match(mixer,/Copy-Item -LiteralPath build\/CMakeCache\.txt -Destination mixer-stage\/build\/CMakeCache\.txt/);
   assert.doesNotMatch(mixer,/browse[r_-]+workspace_smoke\.exe/i);
   assert.match(browser,/cef-windows-x64-sdk-\$\{\{ env\.CEF_SDK_SHA256 \}\}/);
@@ -490,9 +490,9 @@ test('Browser Beta.3 delivers verified CEF in Setup while keeping Portable split
   const source=readFileSync(new URL('../.github/workflows/alpha-preview-publish.yml',import.meta.url),'utf8');
   const installer=readFileSync(new URL('../scripts/build_verify_windows_installer.ps1',import.meta.url),'utf8');
   assert.doesNotMatch(source+installer,/DetachedBrowserRuntime/);
-  assert.match(source,/build_verify_windows_installer\.ps1 -OutputDir dist -InstallerOutput installer-output -IncludePortableUpdater/);
+  assert.match(source,/build_verify_windows_installer\.ps1 -OutputDir dist -InstallerOutput installer-output @portableUpdater/);
   assert.match(source,/prepare_split_browser_delivery\.py/);
-  assert.match(installer,/Beta\.3 requires the verified offline runtime in Setup/);
+  assert.match(installer,/Browser-enabled WebView beta requires the verified offline runtime in Setup/);
   assert.match(installer,/DBundledBrowserRuntime=1/);
   assert.match(installer,/Assert-InstalledBrowserRuntime "fresh-install"/);
   assert.match(installer,/Assert-InstalledBrowserRuntime "in-place-upgrade"/);
@@ -505,7 +505,7 @@ test('Setup-only builds one offline installer and does not qualify or publish it
   const wf=readFileSync(new URL('../.github/workflows/alpha-preview-publish.yml',import.meta.url),'utf8');
   const setup=wf.split('      - name: Build one offline Windows Setup')[1]
     .split('      - name: Qualify real M9 public installer migration and rollback')[0];
-  assert.match(wf,/setup_only && 'OFF' \|\| 'ON'/);
+  assert.match(wf,/\$buildTests = if \(\$env:ARMIX_BROWSER_BETA -ceq '1'\) \{ 'OFF' \}/);
   assert.match(wf,/!cancelled\(\) && !inputs\.setup_only && github\.repository/);
   assert.match(setup,/-BuildOnly/);
   assert.match(setup,/path: installer-output\/ArSonMix-.*-Windows-x64-Setup\.exe/);
@@ -516,4 +516,37 @@ test('Setup-only builds one offline installer and does not qualify or publish it
   assert.ok(setupResult > installer.indexOf('/DBundledBrowserRuntime=1'));
   assert.ok(setupResult < installer.indexOf('$start=Start-Process -FilePath $setup'));
   assert.match(installer.slice(setupResult,setupResult+220),/\breturn\b/);
+});
+
+test('Browser RC exposes a single Setup built without CTest, promotion reuses the same bytes',()=>{
+  const wf=readFileSync(new URL('../.github/workflows/alpha-preview-publish.yml',import.meta.url),'utf8');
+  const rc=wf.split('      - name: Upload the one exact Setup.exe for RC testing')[1]
+    .split('      - name: Transfer verified candidate to isolated publisher')[0];
+  assert.match(rc,/path: release\/ArSonMix-.*-Windows-x64-Setup\.exe/);
+  assert.doesNotMatch(rc,/\.zip|Compress-Archive|cmake|ctest/);
+  const publish=wf.split('\n  publish:\n')[1];
+  assert.doesNotMatch(publish,/cmake --build|ctest --test-dir|ISCC/);
+  const portable=readFileSync(new URL('../.github/workflows/p1-windows.yml',import.meta.url),'utf8');
+  assert.match(portable,/^name: Fast Build Portable/m);
+  assert.match(portable,/field_preview:\n[^\n]+\n\s+type: boolean\n\s+required: false\n\s+default: true/);
+});
+
+test('CMake WebView release profiles match the CI testing mode without relaxing source identity',()=>{
+  const cmake=readFileSync(new URL('../CMakeLists.txt',import.meta.url),'utf8');
+  const start=cmake.indexOf('set(browser_public_ref ');
+  assert.ok(start > 0);
+  const guard=cmake.slice(start, cmake.indexOf('foreach(feature',start));
+  assert.match(guard,/\(ARMIX_RELEASE_TAG STREQUAL "v0\.5\.0-beta\.2" AND NOT BUILD_TESTING\) OR/);
+  assert.equal(guard.match(/NOT BUILD_TESTING/g)?.length,1);
+  for(const env of ['GITHUB_WORKFLOW_REF','GITHUB_SHA','GITHUB_REF','GITHUB_REPOSITORY','FIELD_PREVIEW'])
+    assert.ok(guard.includes(env),env);
+});
+
+test('Beta.4 qualifies and promotes one Setup without duplicate distribution archives',()=>{
+  const wf=readFileSync(new URL('../.github/workflows/alpha-preview-publish.yml',import.meta.url),'utf8');
+  assert.equal(parseReleaseCommand('/arsonmix-release v0.5.0-beta.4 '+SHA+' 123456')?.promoteRun,'123456');
+  const assets=wf.split('      - name: Create release assets with checksums')[1];
+  assert.match(assets,/beta\.4'\) \{[\s\S]*SHA256SUMS\.txt[\s\S]*exit 0\s+\}/);
+  assert.match(assets,/env\.ARMIX_BROWSER_BETA == '1' && inputs\.release_tag != 'v0\.5\.0-beta\.4'/);
+  assert.match(wf,/name: Verify the exact successful Windows qualification run/);
 });

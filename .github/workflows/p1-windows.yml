@@ -1,4 +1,4 @@
-name: Windows Native VST3 Host
+name: Fast Build Portable
 # Dispatcher uses the reviewed main workflow and checks out the exact PR SHA.
 # The run name is a verifiable deduplication identity (not github.head_sha,
 # which would refer to main for workflow_dispatch on main).
@@ -126,10 +126,10 @@ on:
         required: false
         default: false
       field_preview:
-        description: "Build the portable app for real Windows testing without the full CTest or installer suite"
+        description: "Fast portable (default). Disable only for explicit specialist qualification."
         type: boolean
         required: false
-        default: false
+        default: true
       feature_scope:
         description: "Owner-validated feature-only Windows MSVC CTest, never a full release FAT"
         type: string
@@ -497,6 +497,7 @@ jobs:
             $configure += '-DARMIX_IMMERSIB_RELEASE_CANDIDATE=ON'
             $configure += '-DARMIX_SONKU_APPROVED_P99_MAIN=ON'
           }
+          if ($env:FIELD_PREVIEW -ceq 'true') { $configure += '-DARMIX_BROWSER_WORKSPACE=ON' }
           & cmake @configure
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if ($env:FAT_SPATIAL_PRODUCTS -eq 'true') {
@@ -525,7 +526,7 @@ jobs:
         if: ${{ env.FIELD_PREVIEW == 'true' || (github.event_name == 'workflow_dispatch' && inputs.package_fat == true) }}
         shell: pwsh
         run: |
-          & ./scripts/package_native_windows.ps1 -BuildDir build -OutputDir dist
+          & ./scripts/package_native_windows.ps1 -BuildDir build -OutputDir dist -BrowserRuntimeExternal:($env:FIELD_PREVIEW -ceq 'true')
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Stage ONLY legally approved and host-qualified Factory VST3 bundles
         if: ${{ env.FIELD_PREVIEW == 'true' || (github.event_name == 'workflow_dispatch' && inputs.package_fat == true) }}
@@ -536,12 +537,14 @@ jobs:
       - name: Mark unqualified field preview BEFORE independent distribution verification
         if: ${{ env.FIELD_PREVIEW == 'true' }}
         shell: pwsh
+        env:
+          EXPECTED_SOURCE_SHA: ${{ inputs.expected_sha || github.sha }}
         run: |
           # Tag the final allowlisted package rather than modifying files
           # AFTER verification. Users receive exactly the bytes we validate.
           $path = 'dist/BUILD_PROVENANCE.json'
           $provenance = Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json
-          if ($provenance.sourceCommit -ne '${{ inputs.expected_sha }}') {
+          if ($provenance.sourceCommit -cne $env:EXPECTED_SOURCE_SHA) {
             throw 'FIELD_PREVIEW_SOURCE_SHA_MISMATCH'
           }
           $provenance.fatStatus = 'FIELD_PREVIEW_FULL_CTEST_NOT_RUN'
@@ -551,13 +554,13 @@ jobs:
         if: ${{ env.FIELD_PREVIEW == 'true' || (github.event_name == 'workflow_dispatch' && inputs.package_fat == true) }}
         shell: pwsh
         run: |
-          & ./scripts/verify_native_windows_artifact.ps1 -OutputDir dist
+          & ./scripts/verify_native_windows_artifact.ps1 -OutputDir dist -BrowserRuntimeExternal:($env:FIELD_PREVIEW -ceq 'true')
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Upload portable Windows field preview
         if: ${{ env.FIELD_PREVIEW == 'true' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: ArSonMix-Windows-Field-Preview-${{ inputs.expected_sha }}
+          name: ArSonMix-Windows-Field-Preview-${{ inputs.expected_sha || github.sha }}
           path: dist/
           if-no-files-found: error
           retention-days: 14

@@ -8,6 +8,7 @@
 #include "DlmsCompressorViewModel.h"
 #include "../../engine/lms/OfflineSpeakerEditor.h"
 #include <BinaryData.h>
+#include <ARMixReverbInterBinary.h>
 #include <charconv>
 
 namespace armix::lms::ui {
@@ -19,7 +20,7 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
     using Editor=armix::lms::OfflineSpeakerEditor;
     using Draft=armix::lms::OfflineSpeakerDraft;
     LiveAudioEngine& engine_;
-    juce::Image knob_,cap_,brushed_,keySprites_,pflSprites_;
+    juce::Image knob_,cap_,brushed_,keySprites_,pflSprites_,editorCap_,editorClose_;
     R cachedPlot_{};std::vector<double> cachedSplits_;int cachedWays_=0;
     bool filterOverlay_=false;
     armix::ui::meter::PortraitLedPainter led_;
@@ -80,7 +81,8 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
         return "WAY "+juce::String(n+1);
     }
     static void text(juce::Graphics& g,const juce::String& s,R r,float size=12.f,juce::Colour c=juce::Colour(0xffc2d2d8),juce::Justification j=juce::Justification::centredLeft){
-        g.setColour(c);g.setFont(size);g.drawFittedText(s,r,j,1);
+        static const auto inter=juce::Typeface::createSystemTypefaceFor(ARMixReverbInter::InterRegular_ttf,static_cast<std::size_t>(ARMixReverbInter::InterRegular_ttfSize));
+        g.setColour(c);g.setFont(juce::Font(juce::FontOptions(inter).withHeight(size)));g.drawFittedText(s,r,j,1);
     }
     static void face(juce::Graphics& g,R r,juce::Colour c=juce::Colour(0xff364149)){
         g.setGradientFill(juce::ColourGradient(c.brighter(.12f),0.f,float(r.getY()),c.darker(.45f),0.f,float(r.getBottom()),false));
@@ -340,7 +342,7 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
             g.setColour(juce::Colour(0xff62717a));g.strokePath(arc,juce::PathStrokeType(2.f));
             juce::Path pos;pos.addCentredArc(cx,cy,17.f,17.f,0.f,-2.35f,-2.35f+4.7f*u,true);
             g.setColour(juce::Colour(0xfff0bc79));g.strokePath(pos,juce::PathStrokeType(2.f));
-            if(knob_.isValid())g.drawImageWithin(knob_,int(cx)-14,int(cy)-14,28,28,juce::RectanglePlacement::centred);
+            if(editorCap_.isValid())g.drawImageWithin(editorCap_,int(cx)-12,int(cy)-12,24,24,juce::RectanglePlacement::centred);
             const float angle=-2.35f+4.7f*u;
             g.setColour(juce::Colour(0xfff0bc79));g.drawLine(cx+std::sin(angle)*8.f,cy-std::cos(angle)*8.f,cx+std::sin(angle)*12.f,cy-std::cos(angle)*12.f,1.2f);
             recess(g,value);text(g,str,value,11.f,juce::Colour(0xffd5edf2),juce::Justification::centred);
@@ -378,7 +380,7 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
         const char* title=module_==Module::peq?"OUTPUT PEQ":module_==Module::compressor?"COMPRESSOR":module_==Module::delay?"DELAY / POL":module_==Module::limiter?"LIMITER":module_==Module::routing?"ROUTING":"OUTPUT MAP";
         const bool map=module_==Module::routing||module_==Module::outputMap;
         text(g,juce::String(title)+(map?juce::String(" / SYSTEM"):juce::String(" / ")+juce::String(p.outputId)),m.withHeight(32).withTrimmedLeft(10).withTrimmedRight(map?48:154),13.f);
-        key(g,closeKey(),"X");if(!map)key(g,dspLinkKey(),linked_?"Link L/R":"Independent",linked_);
+        if(editorClose_.isValid())g.drawImageWithin(editorClose_,closeKey().getX(),closeKey().getY(),closeKey().getWidth(),closeKey().getHeight(),juce::RectanglePlacement::centred);else key(g,closeKey(),"X");if(!map)key(g,dspLinkKey(),linked_?"Link L/R":"Independent",linked_);
         if(module_==Module::peq){
             drawModuleGraph(g,p);
             for(int n=0;n<8;++n)key(g,bandKey(n),juce::String(n+1),n==selectedBand_&&n<int(p.peq.size()));
@@ -523,7 +525,7 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
         notice_=ok?juce::String{}:juce::String("Output unavailable / choose another port");menuId_.clear();refresh();
     }
 public:
-    explicit NativeDlmsWorkspace(LiveAudioEngine& engine):engine_(engine),knob_(asset("mixer-gain-knob-brushed-steel.png")),cap_(asset("FADER-ARI-SILVER.png")),brushed_(asset("dlms-v71-brushed.png")),keySprites_(asset("dlms-v71-keys.png")),pflSprites_(asset("dlms-v71-pfl.png")){
+    explicit NativeDlmsWorkspace(LiveAudioEngine& engine):engine_(engine),knob_(asset("mixer-gain-knob-brushed-steel.png")),cap_(asset("FADER-ARI-SILVER.png")),brushed_(asset("dlms-v71-brushed.png")),keySprites_(asset("dlms-v71-keys.png")),pflSprites_(asset("dlms-v71-pfl.png")),editorCap_(asset("afs-v3-steel-cap.png")),editorClose_(asset("afs-v3-close.png")){
         setOpaque(true);setWantsKeyboardFocus(true);
         addChildComponent(numeric_);numeric_.setMultiLine(false);numeric_.setInputRestrictions(24,"0123456789.-+eE");
         numeric_.setColour(juce::TextEditor::backgroundColourId,juce::Colour(0xff0b171d));
@@ -546,7 +548,7 @@ public:
         if(output.createDirectory().failed())return 1;
         LiveAudioEngine engine;
         NativeDlmsWorkspace view(engine);
-        if(!view.brushed_.isValid()||!view.keySprites_.isValid()||!view.pflSprites_.isValid()||!view.knob_.isValid()||!view.cap_.isValid())return 2;
+        if(!view.brushed_.isValid()||!view.keySprites_.isValid()||!view.pflSprites_.isValid()||!view.knob_.isValid()||!view.cap_.isValid()||!view.editorCap_.isValid()||!view.editorClose_.isValid())return 2;
         if(!engine.replaceDlmsDesign(engine.dlmsDesignRevision(),Editor::newStereoFourWay()))return 3;
         const auto save=[&](const char* name,int w,int h,bool focus,bool filter){
             view.focus_=focus;view.filterOverlay_=filter;view.setSize(w,h);view.rebuild();

@@ -21,16 +21,17 @@ public:
         addChildComponent(preparationStatus_);
         workspace_.configure(ingress,settings.getChildFile("ArSonBrowser"));
         workspace_.onLayoutChanged=[this]{resized();if(onStateChanged)onStateChanged();};
+        workspace_.onAudioPrepare=[this]{if(onAudioPrepare)onAudioPrepare();};
         workspace_.onAudioRequested=[this]{if(onAudioRequested)onAudioRequested();};
         workspace_.onAudioCancelled=[this]{if(onAudioCancelled)onAudioCancelled();};
     }
     ~WebViewBrowserHost() override{
         stopPreparation();
-        workspace_.onLayoutChanged={};workspace_.onAudioRequested={};workspace_.onAudioCancelled={};
+        workspace_.onLayoutChanged={};workspace_.onAudioPrepare={};workspace_.onAudioRequested={};workspace_.onAudioCancelled={};
         workspace_.stopForShutdown();
         mixerPlane_.removeChildComponent(&mixer_);
     }
-    std::function<void()> onStateChanged,onAudioRequested,onAudioCancelled;
+    std::function<void()> onStateChanged,onAudioPrepare,onAudioRequested,onAudioCancelled;
     void setMixerForeground(bool modal,const juce::Array<juce::var>* values){
         if(values==nullptr||values->size()>64)return;
         std::vector<juce::Rectangle<float>> next;

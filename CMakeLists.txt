@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 project(ARMixConsole VERSION 0.5.0 LANGUAGES C CXX)
-# Private owner audition only; ordinary and release builds stay OFF.
+# Owner FIELD and the explicitly admitted WebView Beta.4 profile; default OFF elsewhere.
 if("$ENV{FIELD_PREVIEW}" STREQUAL "true")
   option(ARMIX_NATIVE_BENDER_CANDIDATE "Enable FLUX V3.4 in private FIELD" ON)
   if(NOT ARMIX_NATIVE_BENDER_CANDIDATE)
@@ -571,6 +571,8 @@ juce_add_binary_data(ARMixAssets SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/lms/dlms-v71-brushed.png"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/lms/dlms-v71-keys.png"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/lms/dlms-v71-pfl.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/lms/afs-v3-steel-cap.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/lms/afs-v3-close.png"
     ${ARMIX_IMERSIB_SCENE_PNG_SOURCES}
     "${ARMIX_HARMONY_CHASSIS_RESOURCE}"
     "${ARMIX_HARMONY_FOREGROUND_RESOURCE}"
@@ -689,8 +691,13 @@ set(ARMIX_RELEASE_TAG "" CACHE STRING "Verified official release tag")
 if(ARMIX_NATIVE_MULTIBAND_CANDIDATE AND (ARMIX_RELEASE_TAG OR ARMIX_M9_BETA_QUALIFICATION OR ARMIX_M9_PRIVATE_RC OR ARMIX_NATIVE_MIXER_PILOT OR ARMIX_NATIVE_MIXER_PRIMARY))
   message(FATAL_ERROR "Multiband V4.1 is a private WebView candidate; not admitted to release or SVG mixer")
 endif()
-if(ARMIX_NATIVE_BENDER_CANDIDATE AND (ARMIX_RELEASE_TAG OR ARMIX_M9_BETA_QUALIFICATION OR ARMIX_M9_PRIVATE_RC))
-  message(FATAL_ERROR "FLUX is a private native candidate, not public-release admitted")
+if(ARMIX_RELEASE_TAG STREQUAL "v0.5.0-beta.4")
+  if(NOT WIN32 OR NOT ARMIX_BROWSER_WORKSPACE OR NOT ARMIX_NATIVE_BENDER_CANDIDATE OR
+     ARMIX_NATIVE_MIXER_PRIMARY OR ARMIX_NATIVE_MIXER_PILOT)
+    message(FATAL_ERROR "WebView Beta.4 Windows release requires the native FLUX FX and Browser workspace")
+  endif()
+elseif(ARMIX_NATIVE_BENDER_CANDIDATE AND (ARMIX_RELEASE_TAG OR ARMIX_M9_BETA_QUALIFICATION OR ARMIX_M9_PRIVATE_RC))
+  message(FATAL_ERROR "FLUX is only public-release admitted for WebView Beta.4")
 endif()
 if(ARMIX_NATIVE_OPTIC_CANDIDATE AND (ARMIX_RELEASE_TAG OR ARMIX_M9_BETA_QUALIFICATION OR ARMIX_M9_PRIVATE_RC))
   message(FATAL_ERROR "OPTIC is a private FIELD candidate, not public-release admitted")
@@ -724,10 +731,11 @@ elseif(ARMIX_RELEASE_TAG STREQUAL "v0.5.0-beta.1")
   armix_check_m9_public_context()
   set(ARMIX_APP_VERSION "0.5.0-beta.1")
   set(ARMIX_M9_PUBLIC_APP_VERSION "${ARMIX_APP_VERSION}" CACHE INTERNAL "Public M9 application identity")
-elseif(ARMIX_RELEASE_TAG MATCHES "^v0[.]5[.]0-beta[.][23]$")
+elseif(ARMIX_RELEASE_TAG MATCHES "^v0[.]5[.]0-beta[.][234]$")
   set(browser_public_ref "refs/heads/releases/alpha/${ARMIX_RELEASE_TAG}")
   if(NOT PROJECT_VERSION STREQUAL "0.5.0" OR NOT WIN32 OR
-     NOT CMAKE_SIZEOF_VOID_P EQUAL 8 OR NOT CMAKE_GENERATOR_PLATFORM STREQUAL "x64" OR NOT BUILD_TESTING OR
+     NOT CMAKE_SIZEOF_VOID_P EQUAL 8 OR NOT CMAKE_GENERATOR_PLATFORM STREQUAL "x64" OR
+     (ARMIX_RELEASE_TAG STREQUAL "v0.5.0-beta.2" AND NOT BUILD_TESTING) OR
      NOT "$ENV{GITHUB_ACTIONS}" STREQUAL "true" OR
      NOT "$ENV{GITHUB_EVENT_NAME}" STREQUAL "workflow_dispatch" OR
      NOT "$ENV{GITHUB_REPOSITORY}" STREQUAL "masarray/arsonmix" OR
@@ -737,7 +745,7 @@ elseif(ARMIX_RELEASE_TAG MATCHES "^v0[.]5[.]0-beta[.][23]$")
      NOT "$ENV{FIELD_PREVIEW}" STREQUAL "" OR ARMIX_M9_BETA_QUALIFICATION OR
      ARMIX_NATIVE_MIXER_PILOT OR ARMIX_NATIVE_MIXER_PRIMARY OR
      ARMIX_IMMERSIB_NATURAL_BALANCE_FIELD)
-    message(FATAL_ERROR "Beta.2 requires exact Windows WebView publisher context with testing")
+    message(FATAL_ERROR "WebView beta requires exact Windows publisher context; only Beta.2 requires BUILD_TESTING")
   endif()
   foreach(feature IN ITEMS ARMIX_NATIVE_ANTIVALS_CANDIDATE ARMIX_NATIVE_RAPPSON_CANDIDATE
     ARMIX_NATIVE_HARMONY_V2_CANDIDATE ARMIX_NATIVE_ENHANCER_CANDIDATE
@@ -753,7 +761,7 @@ elseif(ARMIX_RELEASE_TAG MATCHES "^v0[.]5[.]0-beta[.][23]$")
       message(FATAL_ERROR "Beta.2 excludes research option ${flag}")
     endif()
   endforeach()
-  if((ARMIX_RELEASE_TAG STREQUAL "v0.5.0-beta.3" AND NOT ARMIX_BROWSER_WORKSPACE) OR
+  if((NOT ARMIX_RELEASE_TAG STREQUAL "v0.5.0-beta.2" AND NOT ARMIX_BROWSER_WORKSPACE) OR
      (ARMIX_RELEASE_TAG STREQUAL "v0.5.0-beta.2" AND ARMIX_BROWSER_WORKSPACE))
     message(FATAL_ERROR "Browser runtime must match the exact Windows beta profile")
   endif()

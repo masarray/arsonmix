@@ -1679,7 +1679,7 @@ test('MON timing uses the existing prepared publication gate without requiring m
 test('P0 explicit device Apply isolates only authenticated rejected built-ins and retains their state',()=>{
  const restore=read('src/NativeMixerSessionFxRestore.h'),field=read('engine/builtin_fx/bender/FieldQualification.h');
  assert.ok(restore.indexOf('juce::SHA256(state.bytes).toHexString()!=insert.sha256')<restore.indexOf('std::make_unique<SavedBuiltInFxHold>'));
- assert.match(restore,/if\(!heldBuiltIns\|\|!builtIn\)/);
+ assert.match(restore,/const bool canHold=localName&&\(omitted\|\|heldBuiltIns\|\|insert.catalogId==portableFluxId\)/);
  assert.match(restore,/SavedBuiltInFxHold>\(original,wet,protective\)/);
  assert.match(restore,/ch.role==armix::mixer::ChannelRole::fxReturn/);
  assert.match(restore,/const bool protective=insert.catalogId=="armix.builtin.limiter.v1"/);

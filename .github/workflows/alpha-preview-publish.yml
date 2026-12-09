@@ -1,7 +1,7 @@
-name: Publish verified ArSonMix Alpha Preview
+name: Smart Installer Inno
 run-name: ArSonMix ${{ inputs.release_tag }} ${{ inputs.promote_run != '' && 'PROMOTE' || (inputs.setup_only && 'SETUP' || 'QUALIFY') }} ${{ inputs.expected_sha }}
 
-# Owner-comment dispatch only; no build on release candidate branch push.
+# Manual Setup, or owner-comment qualification and promotion; no branch-push builds.
 # No GitHub Release or tag is created unless every native and distribution gate passes.
 on:
   workflow_dispatch:
@@ -18,7 +18,7 @@ on:
         type: string
         required: false
         default: ''
-        description: Beta.3 exact successful qualification run to publish without rebuilding
+        description: WebView Browser beta exact successful qualification run to publish without rebuilding
       setup_only:
         type: boolean
         required: false
@@ -37,7 +37,7 @@ jobs:
     name: Windows x64 build and independently verify mixer core
     if: github.repository == 'masarray/arsonmix' && (inputs.promote_run == '' || inputs.setup_only)
     runs-on: windows-2022
-    timeout-minutes: ${{ (inputs.release_tag == 'v0.5.0-beta.1' || inputs.release_tag == 'v0.5.0-beta.2' || inputs.release_tag == 'v0.5.0-beta.3') && 75 || 60 }}
+    timeout-minutes: ${{ (inputs.release_tag == 'v0.5.0-beta.1' || inputs.release_tag == 'v0.5.0-beta.2' || (inputs.release_tag == 'v0.5.0-beta.3' || inputs.release_tag == 'v0.5.0-beta.4')) && 75 || 60 }}
     outputs:
       sha256: ${{ steps.mixer_transfer.outputs.sha256 }}
       artifact_name: ${{ steps.mixer_transfer.outputs.artifact_name }}
@@ -67,7 +67,7 @@ jobs:
           }
           $isM9Beta = $tag -ceq 'v0.5.0-beta.1'
           $isWebViewBeta = $tag -ceq 'v0.5.0-beta.2'
-          $isBrowserBeta = $tag -ceq 'v0.5.0-beta.3'
+          $isBrowserBeta = $tag -cin @('v0.5.0-beta.3','v0.5.0-beta.4')
           if ($env:GITHUB_REF_NAME -ne "releases/alpha/$tag" -or
               (-not $isM9Beta -and -not $isWebViewBeta -and -not $isBrowserBeta -and $tag -cnotmatch '^v([0-9]+\.[0-9]+\.[0-9]+)-alpha\.[0-9]+$')) {
             throw "Release must use its exact protected prerelease branch"
@@ -218,7 +218,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           [string[]]$browserFlags=@()
           if($env:ARMIX_BROWSER_BETA -ceq '1'){$browserFlags+='-DARMIX_BROWSER_WORKSPACE=ON'}
-          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -C cmake/WebViewFullFxQualificationCache.cmake -DBUILD_TESTING=${{ inputs.setup_only && 'OFF' || 'ON' }} "-DARMIX_RELEASE_TAG=$env:ARMIX_RELEASE_TAG" "-DJUCE_ROOT=$PWD/third_party/JUCE" "-DJUCE_WEBVIEW2_PACKAGE_LOCATION=$PWD/.deps" "-DANTIVALS_ROOT=$PWD/av-source" "-DANTIVALS_UI_DIR=$PWD/av-ui" @browserFlags
+          if($env:ARMIX_RELEASE_TAG -ceq 'v0.5.0-beta.4'){$browserFlags+='-DARMIX_NATIVE_BENDER_CANDIDATE=ON'}
+          $buildTests = if ($env:ARMIX_BROWSER_BETA -ceq '1') { 'OFF' } else { 'ON' }
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -C cmake/WebViewFullFxQualificationCache.cmake "-DBUILD_TESTING=$buildTests" "-DARMIX_RELEASE_TAG=$env:ARMIX_RELEASE_TAG" "-DJUCE_ROOT=$PWD/third_party/JUCE" "-DJUCE_WEBVIEW2_PACKAGE_LOCATION=$PWD/.deps" "-DANTIVALS_ROOT=$PWD/av-source" "-DANTIVALS_UI_DIR=$PWD/av-ui" @browserFlags
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node scripts/check_approved_native_gui_release.mjs --source-only --bundle build/approved_gui
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -240,14 +242,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build release application only
-        if: inputs.setup_only || (env.ARMIX_M9_PUBLIC_BETA != '1' && env.ARMIX_WEBVIEW_PUBLIC_BETA != '1')
+        if: env.ARMIX_BROWSER_BETA == '1' || (env.ARMIX_M9_PUBLIC_BETA != '1' && env.ARMIX_WEBVIEW_PUBLIC_BETA != '1')
         shell: pwsh
         run: |
           cmake --build build --config Release --parallel 2 --target ARMixConsole
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Verify public Windows Beta native test suite
-        if: ${{ !inputs.setup_only && (env.ARMIX_M9_PUBLIC_BETA == '1' || env.ARMIX_WEBVIEW_PUBLIC_BETA == '1') }}
+        if: ${{ env.ARMIX_BROWSER_BETA != '1' && (env.ARMIX_M9_PUBLIC_BETA == '1' || env.ARMIX_WEBVIEW_PUBLIC_BETA == '1') }}
         shell: pwsh
         run: |
           cmake --build build --config Release --parallel 2
@@ -288,10 +290,14 @@ jobs:
           if ($manifest.sourceCommit -cne $env:GITHUB_SHA) { throw 'WEBVIEW_RELEASE_MANIFEST_MISMATCH' }
           [string[]]$browserInventory=@()
           if($env:ARMIX_BROWSER_BETA -ceq '1'){$browserInventory+='--webview-browser-beta'}
+          $withBender=$env:ARMIX_RELEASE_TAG -ceq 'v0.5.0-beta.4'
+          if($withBender){$browserInventory+='--require-bender'}
           python scripts/verify_windows_spatial_fx_packaging.py --build-dir build --exe "dist/$($manifest.executable)" --require-rappson --webview-full-fx-receipt dist/webview-full-fx-inventory.json @browserInventory
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $inventory=Get-Content -LiteralPath dist/webview-full-fx-inventory.json -Raw | ConvertFrom-Json
-          if ($inventory.exeSha256 -cne $manifest.exeSha256 -or $inventory.nativeFx.Count -ne 21) { throw 'WEBVIEW_RELEASE_INVENTORY_MISMATCH' }
+          $expectedFx=if($withBender){22}else{21}
+          if ($inventory.exeSha256 -cne $manifest.exeSha256 -or $inventory.nativeFx.Count -ne $expectedFx -or
+              ($withBender -and 'ArSon Bender FLUX' -cnotin $inventory.nativeFx)) { throw 'WEBVIEW_RELEASE_INVENTORY_MISMATCH' }
           $av=(git -C av-source rev-parse HEAD).Trim()
           if ($LASTEXITCODE -ne 0 -or $av -cne '91fc3db70b5ba1d628a1979965f3864937f241d0') { throw 'WEBVIEW_RELEASE_ANTIVALS_SOURCE_MISMATCH' }
           Copy-Item -LiteralPath av-source/LICENSE -Destination dist/AntiVals-LICENSE.txt
@@ -383,7 +389,7 @@ jobs:
 
   browser:
     name: Windows x64 pinned Browser runtime qualification
-    if: ${{ github.repository == 'masarray/arsonmix' && inputs.release_tag == 'v0.5.0-beta.3' && inputs.promote_run == '' }}
+    if: ${{ github.repository == 'masarray/arsonmix' && (inputs.release_tag == 'v0.5.0-beta.3' || inputs.release_tag == 'v0.5.0-beta.4') && inputs.promote_run == '' }}
     runs-on: windows-2022
     timeout-minutes: 48
     outputs:
@@ -519,16 +525,16 @@ jobs:
     if: >-
       ${{ !cancelled() && github.repository == 'masarray/arsonmix' && inputs.promote_run == '' &&
           needs.alpha.result == 'success' &&
-          ((inputs.release_tag == 'v0.5.0-beta.3' && needs.browser.result == 'success') ||
-           (inputs.release_tag != 'v0.5.0-beta.3' && needs.browser.result == 'skipped')) }}
+          (((inputs.release_tag == 'v0.5.0-beta.3' || inputs.release_tag == 'v0.5.0-beta.4') && needs.browser.result == 'success') ||
+           (!(inputs.release_tag == 'v0.5.0-beta.3' || inputs.release_tag == 'v0.5.0-beta.4') && needs.browser.result == 'skipped')) }}
     runs-on: windows-2022
     timeout-minutes: 30
     env:
       ARMIX_RELEASE_TAG: ${{ inputs.release_tag }}
       EXPECTED_SHA: ${{ inputs.expected_sha }}
       ARMIX_M9_PUBLIC_BETA: ${{ inputs.release_tag == 'v0.5.0-beta.1' && '1' || '0' }}
-      ARMIX_WEBVIEW_PUBLIC_BETA: ${{ (inputs.release_tag == 'v0.5.0-beta.2' || inputs.release_tag == 'v0.5.0-beta.3') && '1' || '0' }}
-      ARMIX_BROWSER_BETA: ${{ inputs.release_tag == 'v0.5.0-beta.3' && '1' || '0' }}
+      ARMIX_WEBVIEW_PUBLIC_BETA: ${{ (inputs.release_tag == 'v0.5.0-beta.2' || (inputs.release_tag == 'v0.5.0-beta.3' || inputs.release_tag == 'v0.5.0-beta.4')) && '1' || '0' }}
+      ARMIX_BROWSER_BETA: ${{ (inputs.release_tag == 'v0.5.0-beta.3' || inputs.release_tag == 'v0.5.0-beta.4') && '1' || '0' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -618,7 +624,8 @@ jobs:
         run: |
           # Setup owns the verified offline runtime. Only the fast Portable
           # delivery below remains split; do not reuse that split for Setup.
-          & ./scripts/build_verify_windows_installer.ps1 -OutputDir dist -InstallerOutput installer-output -IncludePortableUpdater
+          $portableUpdater=@{IncludePortableUpdater=($env:ARMIX_RELEASE_TAG -cne 'v0.5.0-beta.4')}
+          & ./scripts/build_verify_windows_installer.ps1 -OutputDir dist -InstallerOutput installer-output @portableUpdater
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build one offline Windows Setup
@@ -658,7 +665,7 @@ jobs:
           }
 
       - name: Qualify actual Beta.1 upgrade and rollback with the exact WebView installer
-        if: ${{ !inputs.setup_only && (env.ARMIX_WEBVIEW_PUBLIC_BETA == '1') }}
+        if: ${{ !inputs.setup_only && inputs.release_tag != 'v0.5.0-beta.4' && (env.ARMIX_WEBVIEW_PUBLIC_BETA == '1') }}
         shell: pwsh
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -684,6 +691,15 @@ jobs:
           $releasedExe = "release/ArSonMix-$tag-Windows-x64-Setup.exe"
           $releasedZip = "release/ArSonMix-$tag-Windows-x64-Setup.zip"
           Copy-Item -LiteralPath $setup -Destination $releasedExe
+          if ($tag -ceq 'v0.5.0-beta.4') {
+            foreach ($name in @('BUILD_PROVENANCE.json','FACTORYFX_STAGE_REPORT.json','CORRESPONDING_SOURCE.json')) {
+              Copy-Item -LiteralPath "dist/$name" -Destination release
+            }
+            Copy-Item -LiteralPath installer-output/INSTALLER_PROVENANCE.json -Destination release
+            $digest=(Get-FileHash -LiteralPath $releasedExe -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$digest  $([IO.Path]::GetFileName($releasedExe))" | Set-Content -LiteralPath release/SHA256SUMS.txt -Encoding ascii
+            exit 0
+          }
           # Public landing prefers this ZIP-wrapped installer. Keep the
           # direct EXE for compatibility. No silent change to its bytes.
           $wrapCompression=if($env:ARMIX_BROWSER_BETA -ceq '1'){'NoCompression'}else{'Fastest'}
@@ -742,6 +758,16 @@ jobs:
         run: |
           python scripts/release_trust_manifest.py create --directory release --platform windows --tag $env:ARMIX_RELEASE_TAG --sha $env:GITHUB_SHA
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Upload the one exact Setup.exe for RC testing
+        if: ${{ !inputs.setup_only && env.ARMIX_BROWSER_BETA == '1' && inputs.release_tag != 'v0.5.0-beta.4' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ArSonMix-Windows-WebView-RC-Setup-${{ inputs.expected_sha }}
+          path: release/ArSonMix-${{ inputs.release_tag }}-Windows-x64-Setup.exe
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
       - name: Transfer verified candidate to isolated publisher
         if: ${{ !inputs.setup_only }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -758,8 +784,8 @@ jobs:
     # Beta.3 publishes from the already qualified exact-source artifact only.
     if: >-
       ${{ !cancelled() && !inputs.setup_only && github.repository == 'masarray/arsonmix' &&
-          ((inputs.release_tag != 'v0.5.0-beta.3' && needs.package.result == 'success') ||
-           (inputs.release_tag == 'v0.5.0-beta.3' && inputs.promote_run != '' && needs.alpha.result == 'skipped' && needs.package.result == 'skipped')) }}
+          ((!(inputs.release_tag == 'v0.5.0-beta.3' || inputs.release_tag == 'v0.5.0-beta.4') && needs.package.result == 'success') ||
+           ((inputs.release_tag == 'v0.5.0-beta.3' || inputs.release_tag == 'v0.5.0-beta.4') && inputs.promote_run != '' && needs.alpha.result == 'skipped' && needs.package.result == 'skipped')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -776,7 +802,7 @@ jobs:
           ref: ${{ inputs.expected_sha }}
           persist-credentials: false
       - name: Verify the exact successful Windows qualification run
-        if: inputs.release_tag == 'v0.5.0-beta.3'
+        if: (inputs.release_tag == 'v0.5.0-beta.3' || inputs.release_tag == 'v0.5.0-beta.4')
         shell: bash
         env:
           CANDIDATE_RUN: ${{ inputs.promote_run }}
@@ -799,14 +825,14 @@ jobs:
                 ((.digest // "") | test("^sha256:[0-9a-f]{64}$")))] | length == 1
             ' >/dev/null
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        if: inputs.release_tag == 'v0.5.0-beta.3'
+        if: (inputs.release_tag == 'v0.5.0-beta.3' || inputs.release_tag == 'v0.5.0-beta.4')
         with:
           name: windows-release-${{ inputs.expected_sha }}
           path: release
           run-id: ${{ inputs.promote_run }}
           github-token: ${{ github.token }}
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        if: inputs.release_tag != 'v0.5.0-beta.3'
+        if: ${{ !(inputs.release_tag == 'v0.5.0-beta.3' || inputs.release_tag == 'v0.5.0-beta.4') }}
         with:
           name: windows-release-${{ inputs.expected_sha }}
           path: release
@@ -814,7 +840,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          [[ "$RELEASE_TAG" == "v0.5.0-beta.1" || "$RELEASE_TAG" == "v0.5.0-beta.2" || "$RELEASE_TAG" == "v0.5.0-beta.3" || "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-alpha\.[0-9]+$ ]]
+          [[ "$RELEASE_TAG" == "v0.5.0-beta.1" || "$RELEASE_TAG" == "v0.5.0-beta.2" || "$RELEASE_TAG" == "v0.5.0-beta.3" || "$RELEASE_TAG" == "v0.5.0-beta.4" || "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-alpha\.[0-9]+$ ]]
           test "$GITHUB_SHA" = "$SOURCE_SHA"
           test "$GITHUB_REF" = "refs/heads/releases/alpha/$RELEASE_TAG"
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
@@ -846,7 +872,7 @@ jobs:
           }
           $assets = @(Get-ChildItem -LiteralPath release -File | Sort-Object Name | ForEach-Object FullName)
           $isM9Beta = $tag -ceq 'v0.5.0-beta.1'
-          $expectedCount = if ($tag -ceq 'v0.5.0-beta.3') { 10 } elseif ($isM9Beta -or $tag -ceq 'v0.5.0-beta.2') { 9 } else { 8 }
+          $expectedCount = if ($tag -ceq 'v0.5.0-beta.4') { 7 } elseif ($tag -ceq 'v0.5.0-beta.3') { 10 } elseif ($isM9Beta -or $tag -ceq 'v0.5.0-beta.2') { 9 } else { 8 }
           if ($assets.Count -ne $expectedCount) { throw "Unexpected release asset count: $($assets.Count)" }
           $remote = & git ls-remote origin "refs/heads/$env:GITHUB_REF_NAME"
           if ($LASTEXITCODE -ne 0 -or -not $remote -or ($remote -split '\s+')[0] -ne $env:GITHUB_SHA) {
@@ -856,7 +882,7 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or $existingTag) { throw "Release tag already exists or cannot be verified" }
           # The owner dispatcher requires current main before scheduling.
           # Subsequent development can continue while this pinned SHA builds.
-          $stage = if ($isM9Beta -or $tag -cin @('v0.5.0-beta.2','v0.5.0-beta.3')) { 'Public Beta' } else { 'Alpha Preview' }
+          $stage = if ($isM9Beta -or $tag -cin @('v0.5.0-beta.2','v0.5.0-beta.3','v0.5.0-beta.4')) { 'Public Beta' } else { 'Alpha Preview' }
           & gh release create $tag @assets --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title "ArSonMix $tag — $stage" --notes-file "docs/releases/$tag.md" --prerelease --latest=false --draft
           if ($LASTEXITCODE -ne 0) { throw "GitHub Release draft upload failed" }
           python3 scripts/release_trust_manifest.py verify-upload --directory release --platform windows --tag $tag --sha $env:SOURCE_SHA

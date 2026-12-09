@@ -761,7 +761,7 @@ public:
         }
     }
     ~NativeBrowserWorkspace(){if(window_){window_->onSave={};window_->onClose={};window_->onHide={};window_->clearContentComponent();window_.reset();}}
-    std::function<void()> onLayoutChanged,onAudioRequested,onAudioCancelled;
+    std::function<void()> onLayoutChanged,onAudioPrepare,onAudioRequested,onAudioCancelled;
     bool audioSessionActive()const noexcept{return panel_.session.running()||panel_.session.reopenPending();}
     void configure(armix::browser::BrowserEngineIngress& ingress,juce::File profile){panel_.configure(ingress,std::move(profile));}
     void setVerifiedRuntimeRoot(juce::File root){panel_.session.setVerifiedRuntimeRoot(std::move(root));}
@@ -770,7 +770,12 @@ public:
         if(startupApplied_)return;
         startupApplied_=true;model.visible=restoreVisible_;
         change();
-        if(model.visible)panel_.showSavedPage(false);
+        if(model.visible){
+            panel_.showSavedPage(false);
+            // Project the input before playback. Restoring a visible browser
+            // never grants permission to arm MAIN.
+            if(audioSessionActive()&&onAudioPrepare)onAudioPrepare();
+        }
         save();
     }
     void toggle(){

@@ -1,13 +1,17 @@
 name: M9 integrated product qualification
 run-name: "M9 ${{ github.ref_name == 'qualification/m9-beta-windows-rc' && 'Windows installer preflight' || github.ref_name == 'qualification/m9-owner-field' && 'Owner FIELD' || 'qualification' }} ${{ github.sha }}"
 on:
-  push:
-    branches: ['qualification/m9-antivals-release', 'qualification/m9-owner-field', 'qualification/m9-beta-windows-rc']
+  workflow_dispatch:
+    inputs:
+      expected_sha:
+        type: string
+        required: true
+        description: Exact historical M9 branch commit
 permissions:
   contents: read
 jobs:
   native-probe:
-    if: github.ref_name == 'qualification/m9-antivals-release'
+    if: github.repository == 'masarray/arsonmix' && github.actor == github.repository_owner && inputs.expected_sha == github.sha && github.ref_name == 'qualification/m9-antivals-release'
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
@@ -53,7 +57,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
   integrated-console:
-    if: github.ref_name != 'qualification/m9-beta-windows-rc'
+    if: github.repository == 'masarray/arsonmix' && github.actor == github.repository_owner && inputs.expected_sha == github.sha && (github.ref_name == 'qualification/m9-antivals-release' || github.ref_name == 'qualification/m9-owner-field')
     runs-on: windows-2022
     timeout-minutes: 90
     env:
@@ -156,7 +160,7 @@ jobs:
           retention-days: 14
 
   sonku-native:
-    if: github.ref_name == 'qualification/m9-antivals-release'
+    if: github.repository == 'masarray/arsonmix' && github.actor == github.repository_owner && inputs.expected_sha == github.sha && github.ref_name == 'qualification/m9-antivals-release'
     # Independent migration PR only; no publication, installer or full mixer build.
     runs-on: windows-2022
     timeout-minutes: 25
@@ -204,7 +208,7 @@ jobs:
           retention-days: 7
 
   full-chromium:
-    if: github.ref_name == 'qualification/m9-antivals-release'
+    if: github.repository == 'masarray/arsonmix' && github.actor == github.repository_owner && inputs.expected_sha == github.sha && github.ref_name == 'qualification/m9-antivals-release'
     name: Full Chromium /preview/ visual and interaction qualification
     # Draft edits are cheap; ChatGPT milestone comments dispatch this full suite.
     # Scoped SonKu exact-SHA milestone gets its own shorter visual + pointer FAT.
@@ -633,7 +637,7 @@ jobs:
           retention-days: 3
 
   beta-windows-preflight:
-    if: github.repository == 'masarray/arsonmix' && github.ref == 'refs/heads/qualification/m9-beta-windows-rc'
+    if: github.repository == 'masarray/arsonmix' && github.actor == github.repository_owner && inputs.expected_sha == github.sha && github.ref == 'refs/heads/qualification/m9-beta-windows-rc'
     name: M9 private Windows Beta.0 RC (no publish)
     runs-on: windows-2022
     timeout-minutes: 90
