@@ -54,6 +54,7 @@ struct SpeakerSystemRequest final {
     double sampleRate=0.;
     int maxFrames=0,activeOutputChannels=0,ways=2; // 1..16, budget constrained
     bool stereo=true;
+    bool digitalOutputOnly=false; // host still owns verified physical output authorization
     std::vector<double> crossoverHz; // ascending, ways-1
     std::vector<VerifiedOutputPort> verifiedPorts;
     std::vector<OutputPatch> outputs;
@@ -279,7 +280,8 @@ public:
                     result.fault=SpeakerPlanFault::invalidVoltageModel;return result;
                 }
             }
-            if(!p.mute&&(!p.confirmedSpeakerProfile||!p.limiterEnabled)){
+            if(!p.mute&&(!req.digitalOutputOnly||p.voltageModel.has_value())&&
+               (!p.confirmedSpeakerProfile||!p.limiterEnabled)){
                 result.fault=SpeakerPlanFault::unconfirmedSpeaker;return result;
             }
             const double samples=std::ceil(p.delayMs*req.sampleRate/1000.);
