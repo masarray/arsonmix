@@ -75,6 +75,12 @@ int main(){
               body.top(Row::keys)==493&&body.top(Row::fader)==533&&body.top(Row::footer)==892,
               "Beta.2 aligned WIRE, PAN, MUTE/SOLO/PFL, fader and footer");
     }
+    for(int width:{156,157}){
+        const auto c=levelFaderColumns(width);
+        const auto ruler=faderScaleLegend(c,width);
+        check(c.meterX==3&&c.meterWidth==68&&c.faderX==80&&c.faderWidth==32&&
+              ruler.labelRight==143,"Windows eight-channel WebView aligns meter, fader pocket and ruler");
+    }
     const auto glass=levelFaderColumns(171);
     check(glass.meterX==7&&glass.meterWidth==70&&glass.faderX==90&&glass.faderWidth==32&&
           glass.labelX==127&&glass.labelWidth==26,"Frame 06 measured meter / pocket / ruler");
@@ -88,7 +94,7 @@ int main(){
           normal.faderWidth==32&&normal.labelX==127&&normal.labelWidth==21,"level/fader group moves right five pixels");
     for(int w=100;w<=512;++w){
         const auto cols=levelFaderColumns(w);
-        check(cols.meterX>=4&&cols.wellWidth>=25&&cols.meterWidth>=cols.wellWidth+21&&
+        check(cols.meterX>=3&&cols.wellWidth>=25&&cols.meterWidth>=cols.wellWidth+21&&
               cols.meterX+cols.meterWidth+3<=cols.faderX,"meter and fader fit without overlap");
         check(cols.faderWidth>=27&&cols.labelX>cols.faderX+cols.faderWidth&&
               cols.labelWidth>=12&&cols.labelX+cols.labelWidth<w,"gain cap and scale fit without clipping");

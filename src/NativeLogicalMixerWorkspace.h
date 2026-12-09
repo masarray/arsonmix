@@ -232,6 +232,11 @@ public:
                 armix::mixer::ProcessingFormat::mono:
                 armix::mixer::ProcessingFormat::stereo;
             result=editor_.edit(expected,std::span<const ChannelEdit>{&edit,1});
+        } else if(operation=="SET_INPUT_POLARITY") {
+            if(!number.isBool())return bad("INVALID_INPUT_POLARITY");
+            edit.kind=ChannelEdit::Kind::setPolarity;
+            edit.enabled=static_cast<bool>(number);
+            result=editor_.edit(expected,std::span<const ChannelEdit>{&edit,1});
         } else if(operation=="SET_INPUT_GAIN") {
             if(!(number.isDouble() || number.isInt() || number.isInt64()))
                 return bad("INVALID_INPUT_GAIN");
@@ -551,7 +556,7 @@ public:
         set(cap,"callbackOwnsChannelIds",false);
         juce::Array<juce::var> operations;
         for(const char* op:{"CREATE_CHANNEL","DELETE_CHANNEL","CREATE_GROUP",
-            "REMOVE_BUS","RENAME_CHANNEL","SET_FADER","SET_INPUT_GAIN","SET_WIRE_SUM_GAIN","SET_PAN","SET_MUTE",
+            "REMOVE_BUS","RENAME_CHANNEL","SET_FADER","SET_INPUT_GAIN","SET_INPUT_POLARITY","SET_WIRE_SUM_GAIN","SET_PAN","SET_MUTE",
             "SET_SOLO","SET_PROCESSING_FORMAT","WIRE_TRANSACTION",
             "SET_SEND_ENABLED","SET_SEND_TAP","SET_WIRE_GAIN",
             "ADD_FX_REFERENCE","REMOVE_FX_REFERENCE","MOVE_FX_REFERENCE","SET_INTERNAL_SOURCE",
@@ -571,6 +576,7 @@ public:
             set(channel,"role",role);
             set(channel,"processingFormat",row.format==armix::mixer::ProcessingFormat::stereo?
                 "STEREO":"MONO");
+            if(row.role==Role::input)set(controls,"polarityInverted",row.polarityInverted);
             if(row.role==Role::input)set(controls,"inputGainDb",row.inputGainLinear>0.f?
                 20.*std::log10(static_cast<double>(row.inputGainLinear)):-144.);
             if(!(row.role!=Role::input && row.role!=Role::group && row.role!=Role::fxReturn))set(controls,"wireSumGainDb",row.wireSumGainLinear>0.f?

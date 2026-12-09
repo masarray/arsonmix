@@ -52,7 +52,7 @@ struct ChannelView {
     bool stereo=false,mute=false,solo=false,known=false,clip=false;
     float db=-60,pan=0,peakL=-60,peakR=-60;
     std::optional<double> inputGain,wireGain;
-    std::optional<bool> rackBypassed;
+    std::optional<bool> rackBypassed,polarityInverted;
     std::vector<InsertView> effects;
 };
 struct EdgeView {std::uint64_t id=0,from=0,to=0;double gain=0;bool primary=false,enabled=false,sendEnabled=true;juce::String tap;bool operator==(const EdgeView&)const=default;};
@@ -89,6 +89,9 @@ struct MixerProjection {
     }
     bool allows(const ChannelView& c,const juce::String& op)const {
         if(!c.known)return false;
+        if(op=="SET_INPUT_POLARITY")
+            return c.role=="INPUT"&&c.polarityInverted.has_value()&&ops.contains(op)&&
+                (logicalOnly?logicalToken.isNotEmpty():admitted);
         if(op=="SET_PROCESSING_FORMAT")
             return c.role=="INPUT"&&ops.contains(op)&&
                 (logicalOnly?logicalToken.isNotEmpty():liveRosterVerified);
@@ -166,6 +169,8 @@ struct MixerProjection {
             c.stereo=fmt=="STEREO";
             auto out=row.getProperty("primaryOutId",{});if(!out.isVoid()){auto n=decimalId(out);if(!n)return {};c.out=*n;}
             auto ctl=row.getProperty("controls",{});auto db=finiteNumber(ctl.getProperty("faderDb",{})),pan=finiteNumber(ctl.getProperty("pan",{}));
+            const auto polarity=ctl.getProperty("polarityInverted",{});
+            if(c.role=="INPUT"&&polarity.isBool())c.polarityInverted=bool(polarity);
             auto mute=ctl.getProperty("mute",{}),solo=ctl.getProperty("solo",{});
             c.known=db&&pan&&*db>=-60&&*db<=12&&std::abs(*pan)<=1&&mute.isBool()&&solo.isBool();
             if(c.known){c.db=float(*db);c.pan=float(*pan);c.mute=bool(mute);c.solo=bool(solo);}
@@ -477,6 +482,8 @@ public:
             (op=="SET_FADER"&&n&&*n>=-60&&*n<=10)||
             (op=="SET_PAN"&&n&&std::abs(*n)<=1)||
             ((op=="SET_MUTE"||op=="SET_SOLO")&&value.isBool())||
+            (op=="SET_INPUT_POLARITY"&&c->polarityInverted&&value.isBool()&&
+                *c->polarityInverted!=bool(value))||
             (op=="SET_INPUT_GAIN"&&c->role=="INPUT"&&c->inputGain&&n&&*n>=-24&&*n<=24)||
             (op=="SET_WIRE_SUM_GAIN"&&c->wireGain&&n&&*n>=-60&&*n<=6)||
             (op=="SET_WIRE_GAIN"&&n&&*n>=-60&&*n<=6&&std::any_of(p.edges.begin(),p.edges.end(),[&](const auto& e){return e.id==edge&&e.from==channel&&e.enabled&&!e.primary;}));
@@ -747,6 +754,7 @@ public:
             ok=c.source==(q.value==juce::var("1")?"Music Player":q.value==juce::var("2")?"SoundPad":q.value==juce::var("3")?"Browser":"None");
         else if(q.op=="SET_FADER")ok=matchesValue(c.db);
         else if(q.op=="SET_PAN"){auto n=finiteNumber(q.value);ok=n&&std::abs(c.pan-*n)<=.002;}
+        else if(q.op=="SET_INPUT_POLARITY")ok=c.polarityInverted&&*c.polarityInverted==bool(q.value);
         else if(q.op=="SET_MUTE")ok=c.mute==bool(q.value);
         else if(q.op=="SET_SOLO")ok=c.solo==bool(q.value);
         else if(q.op=="SET_INPUT_GAIN")ok=c.inputGain&&matchesValue(*c.inputGain);

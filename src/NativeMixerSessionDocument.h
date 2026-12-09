@@ -915,6 +915,8 @@ public:
             set(ch,"name",juce::String::fromUTF8(row.name.c_str()));
             set(ch,"gain",row.faderLinear);
             set(ch,"inputGain",row.inputGainLinear);
+            // Old documents default to normal; only non-default needs storage.
+            if(row.polarityInverted)set(ch,"polarityInverted",true);
             set(ch,"wireSumGain",row.wireSumGainLinear);
             set(ch,"pan",row.pan);set(ch,"mute",row.mute);set(ch,"solo",row.solo);
             juce::Array<juce::var> catalogs,sends;
@@ -1083,6 +1085,9 @@ public:
                 if(!real(inputGain,n,0.,16.))return false;
                 row.inputGainLinear=static_cast<float>(n);
             }
+            const auto polarity=get(ch,"polarityInverted");
+            if(!polarity.isVoid()&&(!strictBool(polarity,row.polarityInverted)||
+               (row.polarityInverted&&row.role!=ChannelRole::input)))return false;
             const auto wireSumGain=get(ch,"wireSumGain");
             if(!wireSumGain.isVoid()) {
                 if(!real(wireSumGain,n,0.,2.))return false;

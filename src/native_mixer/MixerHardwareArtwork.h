@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "../ChannelInstrumentIcons.h"
+#include "../EmbeddedInterLookAndFeel.h"
 #include "MixerHardwareGeometry.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "NativeMixerArtworkBinary.h"
@@ -165,13 +166,26 @@ public:
     // Assembled /preview/ FX rack v2: original 256x128 grain under the
     // same translucent material stops. Paint surfaces only; hitboxes stay
     // with the strip, and no SVG/PNG decode or surface allocation happens here.
-    // Figma 37:4005, 14x14 original polarity glyph. This is an unavailable
-    // utility face only; do not invent a polarity command in the native UI.
-    void drawUnavailablePhase(juce::Graphics& g,juce::Rectangle<int> r)const{
+    // Original WebView 15px polarity glyph inside the 17px micro key.
+    void drawPhase(juce::Graphics& g,juce::Rectangle<int> r,bool enabled,bool active,
+                   bool hovered=false,bool down=false,bool focused=false)const{
         if(r.isEmpty()||!phase)return;
-        g.setColour(juce::Colour(0xff2f363a));g.fillRoundedRectangle(r.toFloat(),2.f);
-        g.setColour(juce::Colour(0xff444c50));g.drawRoundedRectangle(r.toFloat().reduced(.5f),2.f,1.f);
-        phase->drawWithin(g,r.toFloat().withSizeKeepingCentre(14.f,14.f),juce::RectanglePlacement::centred,.37f);
+        const auto b=r.toFloat().withSizeKeepingCentre(17.f,17.f);
+        const auto base=juce::Colour(active?0xff403328:0xff323638);
+        juce::ColourGradient tint(base.brighter(hovered?.21f:.10f),b.getTopLeft(),
+            base.darker(down?.52f:.28f),b.getBottomLeft(),false);
+        g.setGradientFill(tint);g.fillRoundedRectangle(b,2.f);
+        g.setColour(juce::Colour(0xff16191b));g.drawRoundedRectangle(b.reduced(.5f),1.5f,1.f);
+        const auto glyph=b.withSizeKeepingCentre(15.f,15.f);
+        if(active||focused){
+            const auto light=juce::Colour(active?0xffffbe62:0xffa6d6e5);
+            g.setGradientFill(juce::ColourGradient(light.withAlpha(active?.59f:.38f),b.getCentre(),
+                light.withAlpha(0.f),juce::Point<float>{b.getRight(),b.getCentreY()},true));
+            g.fillRoundedRectangle(b.reduced(1.f),1.5f);
+        }
+        // Preserve transparent padding in the original 14px viewBox.
+        phase->draw(g,enabled?(active?1.f:.85f):.37f,
+            juce::AffineTransform::scale(15.f/14.f).translated(glyph.getX(),glyph.getY()));
     }
     void drawRackPlate(juce::Graphics& g,juce::Rectangle<int> b)const{
         drawRackSurface(g,rackHeader,b);
@@ -455,9 +469,11 @@ inline void paintChannelIdentityHeader(juce::Graphics& g,juce::Rectangle<int> r,
     text.removeFromRight(5);
     const auto badge=text.removeFromLeft(face.badge=="MASTER"?45:face.badge=="MONITOR"?52:32);
     text.removeFromLeft(5);
-    g.setFont(juce::FontOptions(9.f,juce::Font::bold));
+    static const auto badgeFont=armix::ui::EmbeddedInterLookAndFeel::cssSize(9.f,true);
+    g.setFont(badgeFont);
     paintIdentityCaption(g,face.badge,badge,juce::Justification::centredLeft,juce::Colour(0xe3f3f9fb));
-    g.setFont(juce::FontOptions(11.f,juce::Font::bold));
+    static const auto nameFont=armix::ui::EmbeddedInterLookAndFeel::cssSize(11.f,true);
+    g.setFont(nameFont);
     paintIdentityCaption(g,face.name,text,juce::Justification::centred,juce::Colour(0xfff3f9fb));
     g.setFont(juce::FontOptions(14.f));
     if(face.icon.isNotEmpty()&&!paintInstrumentIcon(g,face.icon,icon,14.f))
@@ -469,7 +485,8 @@ inline void paintChannelIdentityFooter(juce::Graphics& g,juce::Rectangle<int> r,
     paintChannelIdentityPlate(g,plate,face.accent,true,selected);
     auto caption=plate.withTrimmedTop(1).withTrimmedBottom(3);
     const auto icon=caption.removeFromRight(23).withWidth(21);
-    g.setFont(juce::FontOptions(11.f,juce::Font::bold));
+    static const auto nameFont=armix::ui::EmbeddedInterLookAndFeel::cssSize(11.f,true);
+    g.setFont(nameFont);
     paintIdentityCaption(g,face.name,caption.withTrimmedLeft(6).withTrimmedRight(2),
                          juce::Justification::centred,juce::Colour(0xfff6fbff));
     g.setColour(juce::Colours::white);g.setFont(juce::FontOptions(15.f));

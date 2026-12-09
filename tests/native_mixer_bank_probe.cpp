@@ -282,6 +282,16 @@ static void probeFullMixerVisual(const juce::var& full,const char* outputDir){
                 for(auto* widget:strip->getChildren())
                     if(dynamic_cast<RackPowerKey*>(widget)&&widget->isVisible())++racks;
         check(racks==(view==ProcessingView::gain?1:host.nativeSurface().visibleStrips()),"MAIN retains its FX Rack in INPUT GAIN");
+        if(width==1453){
+            check(host.nativeSurface().visibleStrips()==9,"Windows reference: eight bank channels plus MAIN");
+            check(inputStrip->jack(true).x+18.f==inputStrip->jack(false).x,
+                  "folded WIRE preserves WebView OUT-then-IN order without moving expanded jacks");
+            NativeFaderPanel* panel=nullptr;
+            for(auto* child:inputStrip->getChildren())
+                if(auto* typed=dynamic_cast<NativeFaderPanel*>(child)){panel=typed;break;}
+            check(panel&&panel->travel().getX()==80.f&&panel->travel().getWidth()==32.f,
+                  "live fader geometry tracks the WebView field reference");
+        }
         const auto rendered=host.createComponentSnapshot(host.getLocalBounds(),true,1.f);
         const auto stripY=inputStrip->row(Row::footer).getY();
         const auto probe=inputStrip->localPointToGlobal(juce::Point<int>{20,stripY+16})-host.localPointToGlobal(juce::Point<int>{});
@@ -299,6 +309,7 @@ static void probeFullMixerVisual(const juce::var& full,const char* outputDir){
     // or contour; expanded WIRE deliberately redistributes row height.
     writeHostFrame(ProcessingView::effects,"native-parity-1920-fx-110.png",1920,false);
     writeHostFrame(ProcessingView::gain,"native-parity-1920-gain-110.png",1920,false);
+    writeHostFrame(ProcessingView::effects,"native-parity-1453-fx.png",1453,false);
     writeHostFrame(ProcessingView::effects,"native-parity-815-fx-110.png",815,false);
     writeHostFrame(ProcessingView::gain,"native-parity-815-gain-110.png",815,false);
     writeHostFrame(ProcessingView::effects,"native-mixer-compact-fx.png",628);
@@ -858,6 +869,47 @@ static void probeReceiverWireLevel(const char* evidence){
 int runBankProbe(int argc,char** argv){
     juce::ScopedJuceInitialiser_GUI gui;
     const auto snapshot=juce::JSON::parse(R"JSON({"schemaVersion":6,"workspaceGeneration":"4","globalFxBypassed":false,"device":{"epoch":"91"},"graph":{"revision":"25","rosterRevision":"9","mainChannelId":"18446744073709551615","capabilities":{"callbackOwnsChannelIds":true,"supportedOps":["SET_FADER","SET_MUTE","SET_SOLO","SET_PAN","SET_INPUT_GAIN","SET_WIRE_GAIN","APPLY_WIRE_TRANSACTION","SET_SEND_ENABLED","LOAD_INSERT","MOVE_INSERT","REMOVE_INSERT"]},"channels":[{"id":"9007199254740993","name":"Host","role":"INPUT","processingFormat":"MONO","primaryOutId":"18446744073709551615","source":{"label":"Input 1"},"controls":{"faderDb":0,"pan":0,"mute":false,"solo":false,"inputGainDb":0},"fxRackBypassed":false,"inserts":[{"name":"Parametric EQ","id":"exact-test-lease","catalogId":"armix.eq","bypassed":false}]},{"id":"12","name":"Music","role":"INPUT","processingFormat":"STEREO","primaryOutId":"18446744073709551615","controls":{"faderDb":-6,"pan":0,"mute":false,"solo":false},"fxRackBypassed":false,"inserts":[]},{"id":"18446744073709551615","name":"Master","role":"MAIN","processingFormat":"STEREO","controls":{"faderDb":0,"pan":0,"mute":false,"solo":false},"fxRackBypassed":false,"inserts":[]}],"edges":[{"edgeId":"9223372036854775808","from":"9007199254740993","to":"12","gainLinear":1,"enabled":true,"sendEnabled":true,"tap":"POST_FADER","primaryOutput":false}]},"telemetry":{"channelMeterGraphRevision":"25","channelMeterRmsPeak":{"9007199254740993":{"peakL":0.5,"peakR":0.5}}}})JSON");
+    if(argc>1 && juce::String::fromUTF8(argv[1])=="--input-polarity"){
+        NativeMixerBank bank;bank.setSize(1453,968);
+        auto model=snapshot.clone();
+        const auto graph=model.getProperty("graph",{});
+        auto ops=graph.getProperty("capabilities",{}).getProperty("supportedOps",{});
+        ops.getArray()->add("SET_INPUT_POLARITY");
+        const auto channels=graph.getProperty("channels",{});
+        const auto voice=channels[0].getProperty("controls",{});
+        voice.getDynamicObject()->setProperty("polarityInverted",false);
+        bank.acceptSnapshot(model);
+        juce::Button *phase=nullptr,*mainPhase=nullptr;
+        for(auto* component:bank.getChildren()){
+            auto* strip=dynamic_cast<NativeMixerStrip*>(component);
+            if(!strip)continue;
+            auto* key=dynamic_cast<juce::Button*>(strip->findChildWithID("strip-input-polarity"));
+            if(strip->identity()==9007199254740993ULL)phase=key;
+            if(strip->identity()==18446744073709551615ULL)mainPhase=key;
+        }
+        check(phase&&phase->isEnabled()&&!phase->getToggleState()&&mainPhase&&!mainPhase->isEnabled(),
+              "live Phase key only available for admitted inputs");
+        juce::var request;bank.onIntent=[&](juce::var command){request=command;};
+        phase->onClick();
+        check(request.getProperty("operation",{})==juce::var("SET_INPUT_POLARITY")&&
+              request.getProperty("targetChannelId",{})==juce::var("9007199254740993")&&
+              request.getProperty("payload",{}).getProperty("value",{})==juce::var(true)&&
+              !phase->getToggleState(),"Phase click dispatches exact channel and waits for readback");
+        juce::var ack(new juce::DynamicObject());
+        auto* a=ack.getDynamicObject();
+        a->setProperty("requestId",request.getProperty("requestId",{}));
+        a->setProperty("status","ACCEPTED");a->setProperty("deviceEpoch","91");
+        a->setProperty("graphRevision","25");a->setProperty("rosterRevision","9");
+        check(bank.acceptAck(ack)&&!phase->getToggleState(),"ACK alone does not light the Phase key");
+        voice.getDynamicObject()->setProperty("polarityInverted",true);
+        bank.acceptSnapshot(model);
+        check(phase->getToggleState(),"Phase key lights from verified value");
+        phase->onClick();
+        check(request.getProperty("payload",{}).getProperty("value",{})==juce::var(false),
+              "next click returns the same channel to normal polarity");
+        std::cout<<"PASS: Phase control bound to exact ChannelId, ACK and authoritative readback\n";
+        return 0;
+    }
     if(argc>2 && juce::String::fromUTF8(argv[1])=="--player-prism"){
         probePrismPlayer(argv[2]);
         return 0;
