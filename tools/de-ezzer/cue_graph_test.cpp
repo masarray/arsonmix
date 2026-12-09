@@ -88,7 +88,7 @@ int main(){
     std::array<float,n> monL{},monR{};
     const auto renderSecondary=[&](bool selected){
         for(int i=0;i<n;++i){l[i]=.16f;r[i]=-.08f;}
-        require(ref.render(ep,in,2,pa[0],pa[1],n,false,reference,pa[2],pa[3],{},{},{},pa.data(),6),"secondary baseline");
+        DynamicNativeSessionPublisher::CallbackRender referenceCallback(ref);
         DynamicNativeSessionPublisher::CallbackRender callback(live);
         const bool block=live.beginSecondaryPfl(callback,ep,secondaryRoute,n);
         const auto channel=live.secondaryPflChannel(callback);
@@ -96,8 +96,11 @@ int main(){
         const int before=calls;
         for(int offset=0;offset<n;offset+=n/2){
             const float* shifted[]{l.data()+offset,r.data()+offset};
-            std::array<float*,6> outputs{};
-            for(std::size_t i=0;i<outputs.size();++i)outputs[i]=pb[i]+offset;
+            std::array<float*,6> outputs{},referenceOutputs{};
+            for(std::size_t i=0;i<outputs.size();++i){outputs[i]=pb[i]+offset;referenceOutputs[i]=pa[i]+offset;}
+            require(ref.render(ep,shifted,2,referenceOutputs[0],referenceOutputs[1],n/2,false,reference,
+                nullptr,nullptr,{},{},{},referenceOutputs.data(),6,{},0,nullptr,nullptr,
+                true,nullptr,0,nullptr,&referenceCallback),"matched two-pin reference render");
             slice.requested=channel;
             require(live.render(ep,shifted,2,outputs[0],outputs[1],n/2,false,effect,
                 nullptr,nullptr,{},{},{},outputs.data(),6,{},0,nullptr,nullptr,
