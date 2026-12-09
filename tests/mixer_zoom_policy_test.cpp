@@ -12,7 +12,14 @@ static_assert(next(100,Command::out)==90 && next(100,Command::in)==110);
 static_assert(next(50,Command::out)==50 && next(200,Command::in)==200);
 static_assert(next(50,Command::reset)==100 && next(200,Command::reset)==100);
 static_assert(next(0,Command::out)==90);
+// Approximate logical content area after taskbar, placement and caption.
+static_assert(autoPercent(899)==100 && autoPercent(880)==100);
+static_assert(autoPercent(825)==90 && autoPercent(777)==80);
+static_assert(autoPercent(645)==70 && autoPercent(400)==70);
+static_assert(autoPercent(0)==100);
 int main() {
     return parse("90")!=90 || parse("125")!=125 || parse("99")!=100 || parse("400")!=100
+        || parse("100",70)!=100 || parse("125",80)!=125
+        || parse("wrong",80)!=80 || parse("",70)!=70
         || parse("90x")!=100 || parse("")!=100 || parse("1800")!=100;
 }
