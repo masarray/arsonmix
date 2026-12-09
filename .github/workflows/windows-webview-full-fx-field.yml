@@ -2,22 +2,23 @@ name: Windows WebView Full FX Fast Portable
 run-name: "ArSonMix WEBVIEW FULL FX FIELD ${{ github.sha }}"
 on:
   push:
-    branches: [qualification/webview-full-fx-field, qualification/webview-full-fx-field-voice-changer, qualification/webview-full-fx-field-multiband]
+    branches: [qualification/webview-full-fx-field, qualification/webview-full-fx-field-voice-changer, qualification/webview-full-fx-field-multiband, qualification/webview-browser-reuse-field]
 
 permissions:
   contents: read
 
 concurrency:
-  group: windows-webview-full-fx-field
+  group: ${{ github.ref_name == 'qualification/webview-browser-reuse-field' && 'windows-webview-browser-reuse-field' || 'windows-webview-full-fx-field' }}
   cancel-in-progress: true
 
 jobs:
   portable:
-    if: github.repository == 'masarray/arsonmix' && (github.ref == 'refs/heads/qualification/webview-full-fx-field' || github.ref == 'refs/heads/qualification/webview-full-fx-field-voice-changer' || github.ref == 'refs/heads/qualification/webview-full-fx-field-multiband') && contains(github.event.head_commit.message, '[webview-full-fx-field]')
+    if: github.repository == 'masarray/arsonmix' && (github.ref == 'refs/heads/qualification/webview-full-fx-field' || github.ref == 'refs/heads/qualification/webview-full-fx-field-voice-changer' || github.ref == 'refs/heads/qualification/webview-full-fx-field-multiband' || github.ref_name == 'qualification/webview-browser-reuse-field') && contains(github.event.head_commit.message, '[webview-full-fx-field]')
     runs-on: windows-2022
     timeout-minutes: 35
     env:
-      FIELD_PREVIEW: ${{ github.ref == 'refs/heads/qualification/webview-full-fx-field-multiband' && 'true' || '' }}
+      FIELD_PREVIEW: ${{ (github.ref == 'refs/heads/qualification/webview-full-fx-field-multiband' || github.ref_name == 'qualification/webview-browser-reuse-field') && 'true' || '' }}
+      REUSE_BROWSER_RUNTIME: ${{ github.ref_name == 'qualification/webview-browser-reuse-field' && 'true' || '' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -61,7 +62,8 @@ jobs:
         shell: pwsh
         run: |
           $profile=if ($env:FIELD_PREVIEW -ceq 'true') { 'cmake/WebViewIntegratedFxQualificationCache.cmake' } else { 'cmake/WebViewFullFxQualificationCache.cmake' }
-          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -C $profile -DARMIX_NATIVE_OPTIC_CANDIDATE=ON -DBUILD_TESTING=OFF "-DJUCE_ROOT=$env:GITHUB_WORKSPACE/third_party/JUCE" "-DJUCE_WEBVIEW2_PACKAGE_LOCATION=$env:GITHUB_WORKSPACE/.deps" "-DANTIVALS_ROOT=$PWD/av-source" "-DANTIVALS_UI_DIR=$PWD/av-ui"
+          $browserFlags=if($env:REUSE_BROWSER_RUNTIME -ceq 'true'){@('-DARMIX_BROWSER_WORKSPACE=ON')}else{@()}
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -C $profile -DARMIX_NATIVE_OPTIC_CANDIDATE=ON -DBUILD_TESTING=OFF "-DJUCE_ROOT=$env:GITHUB_WORKSPACE/third_party/JUCE" "-DJUCE_WEBVIEW2_PACKAGE_LOCATION=$env:GITHUB_WORKSPACE/.deps" "-DANTIVALS_ROOT=$PWD/av-source" "-DANTIVALS_UI_DIR=$PWD/av-ui" @browserFlags
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node scripts/check_approved_native_gui_release.mjs --source-only --bundle build/approved_gui
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -71,11 +73,12 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
-          & ./scripts/package_native_windows.ps1 -BuildDir build -OutputDir dist
+          $stageOptions=@{BrowserRuntimeStaging=($env:REUSE_BROWSER_RUNTIME -ceq 'true')}
+          & ./scripts/package_native_windows.ps1 -BuildDir build -OutputDir dist @stageOptions
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python scripts/factoryfx_release_bundle.py stage --lock config/factoryfx-approved-releases.json --output dist --best-effort
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & ./scripts/verify_native_windows_artifact.ps1 -OutputDir dist
+          & ./scripts/verify_native_windows_artifact.ps1 -OutputDir dist @stageOptions
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $manifestPath='dist/BUILD_PROVENANCE.json'
           $manifest=Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
@@ -119,6 +122,13 @@ jobs:
           $manifest | Add-Member -NotePropertyName antiValsLicenseSha256 -NotePropertyValue $noticeHash -Force
           $manifest | Add-Member -NotePropertyName mixerPresentation -NotePropertyValue 'WEBVIEW_DESKTOP_PRIMARY' -Force
           $manifest | Add-Member -NotePropertyName nativeFxInventory -NotePropertyValue $inventory -Force
+          if($env:REUSE_BROWSER_RUNTIME -ceq 'true'){
+            if(Test-Path -LiteralPath 'dist/BrowserRuntime'){throw 'Reused Browser runtime must not be bundled'}
+            $manifest.browserRuntimeDelivery='USER_SUPPLIED_EXISTING_RUNTIME_FIELD_ONLY'
+            @('Windows WebView FIELD, not a public release.',
+              'Place your unchanged BrowserRuntime directory next to the mixer EXE in a fresh standalone Portable folder.',
+              'Browser runtime is not included or exercised by this CI run.') | Set-Content -LiteralPath dist/BROWSER-RUNTIME-README.txt -Encoding utf8
+          }
           $manifest.fatStatus='FIELD_PREVIEW_FULL_CTEST_NOT_RUN'
           $manifest | ConvertTo-Json -Depth 15 | Set-Content -LiteralPath $manifestPath -Encoding utf8
       - name: Exercise exact packaged WebView GUI startup without audio
