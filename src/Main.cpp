@@ -21137,6 +21137,10 @@ private:
                 "WINDOWS_PROCESS_CPU_ALL_LOGICAL_CORES_1HZ_NOT_AUDIO_CALLBACK_OR_SYSTEM_TOTAL");
             health->setProperty ("footerRamProvenance",
                 "WINDOWS_PROCESS_WORKING_SET_NOT_AUDIO_BUFFER_ALLOCATION");
+#if defined(ARMIX_NATIVE_MIXER_PILOT) && defined(ARMIX_NATIVE_MIXER_PRIMARY)
+            if(nativeMixerHost_&&nativeMixerHost_->nativeActive())
+                nativeMixerHost_->nativeSurface().setFooterHealth(state);
+#endif
             recordAudioPathTransition(state);
             diagnostics_.record ("AUDIO_HEALTH", juce::JSON::toString (makeAudioHealthRecord (state,evidence.memory), true));
         }

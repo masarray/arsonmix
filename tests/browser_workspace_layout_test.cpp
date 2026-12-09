@@ -3,7 +3,8 @@
 #include <cassert>
 using namespace armix::browser;
 int main(){
-    static_assert(browserToolbarHeight==44&&browserToolbarControlHeight==36);
+    static_assert(browserToolbarHeight==36&&browserToolbarControlHeight==28);
+    static_assert(browserToolbarControlHeight==armix::native_mixer::mixerRibbonControlHeight);
     for(int w=480;w<=3840;++w){
         const auto bar=browserToolbarGeometry(w);
         assert(bar.expanded==(w>=620));
@@ -18,6 +19,20 @@ int main(){
         if(bar.expanded){fit(bar.dockLeft);fit(bar.dockRight);fit(bar.floating);}
         else assert(bar.dockLeft.w==0&&bar.dockRight.w==0&&bar.floating.w==0);
         assert(right==w-6);
+        // Device-pixel projection of logical geometry at common Windows scale factors.
+        // This proves rounding and non-overlap, not actual monitor DPI transitions.
+        for(int pct:{100,125,150,175,200}){
+            const auto px=[pct](int v){return (v*pct+50)/100;};
+            int edge=0;
+            const auto checkPixels=[&](Bounds q){
+                assert(px(q.x)>=edge&&px(q.x+q.w)<=px(w));
+                assert(px(q.y+q.h)-px(q.y)==px(4+browserToolbarControlHeight)-px(4));
+                edge=px(q.x+q.w);
+            };
+            for(auto q:bar.navigation)checkPixels(q);
+            checkPixels(bar.address);checkPixels(bar.more);
+            if(bar.expanded){checkPixels(bar.dockLeft);checkPixels(bar.dockRight);checkPixels(bar.floating);}
+        }
     }
     BrowserWorkspaceLayout s;
     assert((s.geometry(1920,936).mixer==Bounds{0,0,1920,936}));

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
+#include "../native_mixer/MixerRibbonGeometry.h"
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -17,7 +18,8 @@ struct WorkspaceGeometry {
     constexpr bool operator==(const WorkspaceGeometry&) const = default;
 };
 // Single geometry authority for Browser navigation and input hit targets.
-inline constexpr int browserToolbarHeight=44,browserToolbarControlHeight=36;
+inline constexpr int browserToolbarControlHeight=armix::native_mixer::mixerRibbonControlHeight;
+inline constexpr int browserToolbarHeight=browserToolbarControlHeight+8;
 struct BrowserToolbarGeometry {
     std::array<Bounds,4> navigation{};
     Bounds address{},more{},dockLeft{},dockRight{},floating{};
@@ -28,16 +30,16 @@ constexpr BrowserToolbarGeometry browserToolbarGeometry(int width) noexcept {
     g.expanded=width>=620;
     constexpr int y=4,h=browserToolbarControlHeight;
     int x=6;
-    for(auto& b:g.navigation){b={x,y,39,h};x+=43;}
+    for(auto& b:g.navigation){b={x,y,30,h};x+=34;}
     x+=2;
     int right=std::max(0,width-6);
     const auto take=[&right](int w,int gap)constexpr{
         const Bounds b{right-w,y,w,h};right-=w+gap;return b;
     };
     if(g.expanded){
-        g.floating=take(99,4);g.dockRight=take(81,4);g.dockLeft=take(81,6);
+        g.floating=take(77,4);g.dockRight=take(63,4);g.dockLeft=take(63,6);
     }
-    g.more=take(42,6);
+    g.more=take(33,6);
     g.address={x,y,std::max(0,right-x),h};
     return g;
 }

@@ -29,23 +29,15 @@ inline Layout solveLayout(int availableHeight, FoldState s, bool shortViewport=f
     // Same balanced split allocator as scripts/compose_operator_ux.py.
     // The minimum content extent can exceed the viewport: clip/scroll, never crush controls.
     const int identity=25, route=s.route?108:23, send=s.wire?(shortViewport?102:112):27;
-    // Frame 06 Host 37:3993: at 924 body pixels the row split is
-    // 25/108/296/27/37/40/359/32. Blend in the 32px nameplate
-    // reservation without changing already-qualified compact layouts.
-    const int compactFooterTrim=std::clamp((availableHeight-804)/10,0,12);
-    // The approved 1032px WebView capture uses a 44px footer; the
-    // earlier 1020px compact-footer frame retains its 32px nameplate.
-    const int activeFooterTrim=compactFooterTrim-std::clamp(availableHeight-924,0,12);
-    const int footer=44-activeFooterTrim;
+    // The shipped WebView keeps a 44px identity footer across window
+    // sizes. The older 32px Figma compact-footer study is not the GUI oracle.
+    constexpr int footer=44;
     const int pan=37,keys=40,reserve=164;
     const int minExpanded=s.effects?std::max(s.wire?680:610,2*(identity+route+send+reserve)):610;
     const int total=std::max(availableHeight,minExpanded);
     const int half=(total+1)/2;
     const int fxBase=std::max(reserve,half-identity-route-send);
-    // Only the active compact footer changes the split. Once the full
-    // nameplate has returned, use the shipped WebView's 12px fader boost
-    // so the WIRE, PAN, switches and fader share the compositor coordinates.
-    const int boost=std::min(12-activeFooterTrim/2,fxBase-reserve);
+    const int boost=std::min(12,fxBase-reserve);
     const int fx=s.effects?fxBase-boost:23;
     const int fader=s.effects?std::max(130,half-pan-keys-footer+boost)
         :std::max(130,total-identity-route-fx-send-pan-keys-footer);

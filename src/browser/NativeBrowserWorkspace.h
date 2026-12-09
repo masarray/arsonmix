@@ -353,7 +353,7 @@ class BrowserChromeLook final:public NativePanelLook{
     }
     static int iconRole(const juce::Button& b){return int(b.getProperties().getWithDefault("armixBrowserIcon",0));}
     static juce::Rectangle<float> face(const juce::Button& b)noexcept{
-        const float scale=b.getHeight()>=armix::browser::browserToolbarControlHeight?1.5f:1.f;
+        const float scale=b.getHeight()>=armix::browser::browserToolbarControlHeight?float(armix::browser::browserToolbarControlHeight)/24.f:1.f;
         const auto h=float(b.getHeight())-3.f*scale;
         const auto w=iconRole(b)?h:float(b.getWidth())-4.f*scale;
         return {(float(b.getWidth())-w)*.5f,scale,w,h};
@@ -427,14 +427,14 @@ public:
             const auto& icons=focus?focusedArtwork_:artwork_;
             if(auto* icon=icons[std::size_t(role-1)].get()){
                 const auto c=b.getLocalBounds().toFloat().getCentre();
-                const float size=b.getHeight()>=armix::browser::browserToolbarControlHeight?24.f:16.f;
+                const float size=b.getHeight()>=armix::browser::browserToolbarControlHeight?16.f*float(armix::browser::browserToolbarControlHeight)/24.f:16.f;
                 icon->draw(g,b.isEnabled()?1.f:.57f,
                     juce::AffineTransform::scale(size/24.f).translated(c.x-size*.5f,c.y-size*.5f-.25f+(down?.8f:0.f)));
             }
             return;
         }
         g.setColour(juce::Colour(p.ink));g.setFont(juce::FontOptions(
-            b.getHeight()>=armix::browser::browserToolbarControlHeight?13.f:10.5f));
+            b.getHeight()>=armix::browser::browserToolbarControlHeight?11.f:10.5f));
         g.drawFittedText(b.getButtonText(),b.getLocalBounds().reduced(3,0).translated(0,down?1:0),
             juce::Justification::centred,1,.85f);
     }

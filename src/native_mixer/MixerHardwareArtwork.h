@@ -166,6 +166,18 @@ public:
     // Assembled /preview/ FX rack v2: original 256x128 grain under the
     // same translucent material stops. Paint surfaces only; hitboxes stay
     // with the strip, and no SVG/PNG decode or surface allocation happens here.
+    void drawInputFormat(juce::Graphics& g,juce::Rectangle<int> r,bool stereo)const{
+        static const auto sprites=[]{
+            const auto image=load(NativeMixerArtworkBinary::formathardware25x152x1_png,
+                                  NativeMixerArtworkBinary::formathardware25x152x1_pngSize);
+            if(image.getWidth()!=50||image.getHeight()!=15)
+                throw std::runtime_error("Invalid M/ST atlas dimensions");
+            return std::array{image.getClippedImage({0,0,25,15}).createCopy(),
+                              image.getClippedImage({25,0,25,15}).createCopy()};
+        }();
+        const auto face=r.withSizeKeepingCentre(25,15);
+        g.setOpacity(1.f);g.drawImageAt(sprites[stereo?1:0],face.getX(),face.getY());
+    }
     // Original WebView 15px polarity glyph inside the 17px micro key.
     void drawPhase(juce::Graphics& g,juce::Rectangle<int> r,bool enabled,bool active,
                    bool hovered=false,bool down=false,bool focused=false)const{
@@ -475,7 +487,10 @@ inline void paintChannelIdentityHeader(juce::Graphics& g,juce::Rectangle<int> r,
     static const auto nameFont=armix::ui::EmbeddedInterLookAndFeel::cssSize(11.f,true);
     g.setFont(nameFont);
     paintIdentityCaption(g,face.name,text,juce::Justification::centred,juce::Colour(0xfff3f9fb));
-    g.setFont(juce::FontOptions(14.f));
+    // Retain the approved Unicode identity symbols at their CSS em sizes.
+    // Windows symbol glyphs are separate from embedded Inter caption text.
+    static const auto symbolFont=juce::Font(juce::FontOptions("Segoe UI Symbol","Regular",14.f).withPointHeight(14.f));
+    g.setFont(symbolFont);g.setColour(juce::Colours::white);
     if(face.icon.isNotEmpty()&&!paintInstrumentIcon(g,face.icon,icon,14.f))
         g.drawFittedText(face.icon,icon,juce::Justification::centred,1);
 }
@@ -489,7 +504,8 @@ inline void paintChannelIdentityFooter(juce::Graphics& g,juce::Rectangle<int> r,
     g.setFont(nameFont);
     paintIdentityCaption(g,face.name,caption.withTrimmedLeft(6).withTrimmedRight(2),
                          juce::Justification::centred,juce::Colour(0xfff6fbff));
-    g.setColour(juce::Colours::white);g.setFont(juce::FontOptions(15.f));
+    static const auto symbolFont=juce::Font(juce::FontOptions("Segoe UI Symbol","Regular",15.f).withPointHeight(15.f));
+    g.setColour(juce::Colours::white);g.setFont(symbolFont);
     if(face.icon.isNotEmpty()&&!paintInstrumentIcon(g,face.icon,icon,15.f))
         g.drawFittedText(face.icon,icon,juce::Justification::centred,1);
 }

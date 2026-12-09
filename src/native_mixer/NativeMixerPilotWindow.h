@@ -114,6 +114,7 @@ public:
     }
     void setMidiIndicatorReady(bool ready){bank.setMidiIndicatorReady(ready);}
     void setHostStatus(juce::String status){bank.setHostStatus(std::move(status));}
+    void setFooterHealth(const juce::var& sample){bank.setFooterHealth(sample);}
     void createWorkflowStrip(MixerStripKind kind){bank.createWorkflowStrip(kind);}
     std::optional<GroupSelectionIntent> groupSelection()const{return bank.groupSelection();}
     bool createSelectedGroup(const GroupSelectionIntent& intent){return bank.createSelectedGroup(intent);}

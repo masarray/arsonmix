@@ -30,6 +30,15 @@ jobs:
         with:
           ref: ${{ env.PROBE_SOURCE }}
           persist-credentials: false
+      - name: Verify exact-source Browser and mixer geometry (fast, no JUCE or CEF)
+        shell: bash
+        run: |
+          set -euo pipefail
+          g++ -std=c++20 -O2 -Wall -Wextra -pedantic tests/browser_workspace_layout_test.cpp -o /tmp/browser-layout
+          /tmp/browser-layout
+          g++ -std=c++20 -O2 -Isrc/native_mixer tests/native_mixer_layout_test.cpp -o /tmp/mixer-layout
+          /tmp/mixer-layout
+          echo 'BROWSER_RIBBON_GEOMETRY_PASS: 28px shared height / 480–3840px / logical DPI projection 100–200%'
       - name: Stage exact official SDK with a bounded transfer
         shell: bash
         run: |
