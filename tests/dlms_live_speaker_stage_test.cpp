@@ -35,6 +35,16 @@ int main(){
     assert(stage.readback(7).appliedRevision==stage.readback(7).revision&&!stage.readback(7).pending);
     for(int i=0;i<40;++i)render();
     assert(std::abs(buf[2].back()-.2f*std::pow(10.f,-12.f/20.f))<.001f);
+    // Adding a muted destination must not fade an unchanged delayed
+    // output into an empty delay ring. Assert continuity sample by sample.
+    routes.push_back({"OUT-2","device:physical2",1,true});
+    assert(stage.updateRoutes(d,routes));stage.poll(7);
+    const float expected=.2f*std::pow(10.f,-12.f/20.f);
+    for(int block=0;block<40;++block){
+        render();
+        for(float sample:buf[2])assert(std::abs(sample-expected)<.001f);
+    }
+    assert(!stage.readback(7).pending);
     d.outputs[0].section=3;assert(stage.updateDesign(d));
     buf[2].fill(0.f);render();assert(buf[2].back()==0.f);
     stage.poll(7);render();

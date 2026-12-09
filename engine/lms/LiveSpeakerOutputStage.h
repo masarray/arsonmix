@@ -29,7 +29,7 @@ private:
         std::array<std::uint64_t,maxPins> token{};
     };
     struct Plan {
-        std::uint64_t epoch=0,revision=0;int capacity=0,count=0;
+        std::uint64_t epoch=0,revision=0;int capacity=0,count=0,historyFrames=0;
         std::array<std::uint64_t,maxPins> token{};
         std::array<float*,maxPins> buffers{};
         std::vector<float> scratch;
@@ -40,7 +40,8 @@ private:
     };
     struct Transition {
         std::shared_ptr<Plan> old,next; // no refcount traffic on AUDIO
-        int elapsed=0;
+        // Warm replacement delay history while the old authorized path plays.
+        int elapsed=0,warmup=0;
         std::array<int,maxPins> ramp{};
         std::atomic<bool> settled{false};
         std::atomic<std::uint64_t> frames{0};
@@ -112,9 +113,14 @@ private:
         for(std::size_t i=0;i<w.routes.size();++i){
             const auto& r=w.routes[i];auto patch=*output(w.design,r.outputId);
             patch.portIdentity=r.identity;patch.mute=r.mute;
+            if(!r.mute)p->historyFrames=std::max(p->historyFrames,static_cast<int>(std::ceil(patch.delayMs*w.rate/1000.)));
             req.outputs.push_back(std::move(patch));req.verifiedPorts.push_back({r.identity,r.ordinal});
             p->buffers[static_cast<std::size_t>(r.ordinal)]=p->scratch.data()+i*static_cast<std::size_t>(w.capacity);
         }
+        // Delayed samples must also contain settled crossover history. Bound
+        // the extra pre-roll to four cycles of the lowest validated split.
+        if(p->historyFrames&&!w.design.crossoverHz.empty())
+            p->historyFrames+=static_cast<int>(std::ceil(4.*w.rate/w.design.crossoverHz.front()));
         if(!PreparedSpeakerSystem::prepare(req,p->dsp).ok())return {};
         return p;
     }
@@ -178,6 +184,7 @@ public:
             t->gainCount=desired_->routes.size();publishGains(*t,*desired_);
             if(current_&&current_->epoch==epoch&&current_->count==plan->count&&current_->capacity==plan->capacity)
                 t->old=current_;
+            if(t->old)t->warmup=plan->historyFrames;
             if(prior&&t->old)for(std::size_t i=0;i<t->ramp.size();++i)
                 if(t->old->token[i]&&t->old->token[i]==plan->token[i]&&
                    prior->status[i].load(std::memory_order_acquire)==static_cast<int>(Status::live))t->ramp[i]=fadeSamples;
@@ -228,7 +235,8 @@ public:
                 }
             }
             if(!t->next->render(l,r,n))return;
-            const bool oldOk=t->elapsed<fadeSamples&&t->old&&t->old->render(l,r,n);
+            const int transitionFrames=t->warmup+fadeSamples;
+            const bool oldOk=t->elapsed<transitionFrames&&t->old&&t->old->render(l,r,n);
             for(int pin=0;pin<count;++pin){
                 const auto i=static_cast<std::size_t>(pin);
                 const auto token=owner_.authority_[i].load(std::memory_order_acquire);
@@ -241,16 +249,18 @@ public:
                 const auto* a=old?t->old->buffers[i]:nullptr;const auto* b=next?t->next->buffers[i]:nullptr;
                 auto& ramp=t->ramp[i];float peak=0.f;
                 for(int j=0;j<n;++j){
-                    const float x=std::min(1.f,static_cast<float>(t->elapsed+j+1)/fadeSamples);
+                    const int afterWarmup=t->elapsed+j+1-t->warmup;
+                    const float x=std::clamp(static_cast<float>(afterWarmup)/fadeSamples,0.f,1.f);
+                    if(!a&&afterWarmup<=0){hw[pin][j]=0.f;continue;}
                     const float y=static_cast<float>(ramp<fadeSamples?++ramp:fadeSamples)/fadeSamples;
-                    const float v=((a?a[j]*(1.f-x):0.f)+(b?b[j]*x:0.f))*y;
+                    const float v=(a?(a[j]*(1.f-x)+(b?b[j]*x:0.f)):(b?b[j]:0.f))*y;
                     hw[pin][j]=v;peak=std::max(peak,std::abs(v));
                 }
                 t->peak[i].store(peak,std::memory_order_release);t->status[i].store(static_cast<int>(Status::live),std::memory_order_release);
             }
-            t->elapsed=std::min(fadeSamples,t->elapsed+n);t->frames.fetch_add(static_cast<std::uint64_t>(n),std::memory_order_release);
+            t->elapsed=std::min(transitionFrames,t->elapsed+n);t->frames.fetch_add(static_cast<std::uint64_t>(n),std::memory_order_release);
             t->appliedIntent.store(t->audioGainRevision,std::memory_order_release);
-            if(t->elapsed>=fadeSamples)t->settled.store(true,std::memory_order_release);
+            if(t->elapsed>=transitionFrames)t->settled.store(true,std::memory_order_release);
         }
     };
 };
