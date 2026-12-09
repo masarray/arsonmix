@@ -3,7 +3,6 @@
 #include "NativeMidiScalarOwner.h"
 #include "de_ezzer/DeEzzerInsert.h"
 #include "../core/RealtimeNativeFxControl.h"
-#include "../core/NativeFxCueBus.h"
 #include <juce_audio_processors/juce_audio_processors.h>
 namespace armix::builtin_fx {
 // Existing FxInstance owns this processor and its single stereo PCM callback.
@@ -35,29 +34,21 @@ public:
         ready_=epoch!=std::numeric_limits<std::uint64_t>::max()&&
             insert_.prepare({instance_,epoch+1},rate,2,frames);
         if(ready_)setRateAndBufferSizeDetails(rate,frames);
-        submittedSequence_=0;fullyBypassed_=false;cueBypassed_=false;audioEpoch_=ready_?epoch+1:0;
+        submittedSequence_=0;fullyBypassed_=false;
     }
-    void releaseResources() override {ready_=false;audioEpoch_=0;}
+    void releaseResources() override {ready_=false;}
     void processBlock(juce::AudioBuffer<float>& pcm,juce::MidiBuffer&) override {
         juce::ScopedNoDenormals noDenormals;
         if(!ready_||pcm.getNumChannels()<2||pcm.getNumSamples()<=0)return;
         // FxInstance calls the edit hook itself only when fully bypassed.
         if(!fullyBypassed_)consumeRealtimeEdits();
         auto* l=pcm.getWritePointer(0);auto* r=pcm.getWritePointer(1);const int n=pcm.getNumSamples();
-        if(!cueBypassed_){
-            if(auto* cue=armix::mixer::FxCueScope::claim(instance_,audioEpoch_,n)){
-                const auto mode=static_cast<de_ezzer::CueMode>(cue->mode);
-                if(insert_.processAudioWithCue(l,r,n,mode,cue->left,cue->right)){
-                    cue->written=true;return;
-                }
-            }
-        }
         (void)insert_.processAudio(l,r,n);
     }
     void processBlock(juce::AudioBuffer<double>&,juce::MidiBuffer&) override {}
     void consumeRealtimeEdits() noexcept override {if(ready_)insert_.consumeRealtimeEdits();}
     bool requiresContinuousBypassProcessing() const noexcept override {return true;}
-    void onRealtimeBypass(bool requested,bool fully) noexcept override {fullyBypassed_=fully;cueBypassed_=requested||fully;}
+    void onRealtimeBypass(bool requested,bool fully) noexcept override {fullyBypassed_=fully;if(requested||fully)insert_.cancelInlineAudio();}
     void sealForRealtime() noexcept override {insert_.seal();}
     bool stateSnapshotQuiescent() const noexcept override {return insert_.stateSnapshotQuiescent();}
     bool isReady() const noexcept {return ready_;}
@@ -109,6 +100,10 @@ protected:
     }
 public:
     void requestAnalysis() noexcept {if(ready_)insert_.requestAnalysis();}
+    void setInline(de_ezzer::CueMode mode) noexcept {insert_.setInline(mode);}
+    void renewInline() noexcept {insert_.renewInline();}
+    auto requestedInline() const noexcept {return insert_.requestedInline();}
+    auto appliedInline() const noexcept {return insert_.appliedInline();}
     de_ezzer::Snapshot readback() noexcept {return insert_.readback();}
     de_ezzer::Identity identity() const noexcept {return insert_.identity();}
     void getStateInformation(juce::MemoryBlock& out) override {
@@ -117,7 +112,6 @@ public:
     }
     bool restoreUnpublishedState(const void* data,int size) {
         const bool ok=size>=0&&insert_.restoreUnpublished(data,static_cast<std::size_t>(size));
-        if(ok&&ready_)audioEpoch_=insert_.identity().epoch;
         return ok;
     }
     void setStateInformation(const void* data,int size) override {(void)restoreUnpublishedState(data,size);}
@@ -126,7 +120,6 @@ private:
     de_ezzer::Insert insert_;
     const std::uint64_t instance_;
     std::uint64_t submittedSequence_=0,midiSequence_=0,midiRequest_=0;
-    std::uint64_t audioEpoch_=0; // set only while quiescent, read on audio
-    bool ready_=false,fullyBypassed_=false,cueBypassed_=false;
+    bool ready_=false,fullyBypassed_=false;
 };
 } // namespace armix::builtin_fx

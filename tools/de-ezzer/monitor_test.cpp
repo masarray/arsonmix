@@ -38,5 +38,40 @@ int main(){
         for(int k=0;k<600;++k){a.fill(0);b.fill(0);require(observed.process(a.data(),channels==2?b.data():nullptr,n),"expiry");Snapshot tmp;while(observed.pollTelemetry(tmp)){}}
         require(!observed.quiescentSnapshot().observation.valid,"editor analysis expires");
     }
-    std::cout<<"PASS: separate ESS/sidechain/delta/mix PCM, exact programme parity, real band readback, alias rejection and lease expiry\n";
+    // The production insert audition must modify the insert output itself,
+    // with no private monitor destination and no second core render.
+    {
+        constexpr int n=128;
+        constexpr double rate=48000.;
+        Settings settings;settings.amount=1;settings.sensitivity=1;settings.rangeDb=18;
+        Control normal,local;
+        require(normal.prepare({8,1},rate,2,settings)&&local.prepare({9,1},rate,2,settings),"inline prepare");
+        std::array<float,n> l{},r{},a{},b{},dry{};
+        double essEnergy=0,deltaError=0;
+        for(int block=0;block<240;++block){
+            if(block==20)local.setInline(CueMode::Ess);
+            if(block==80)local.setInline(CueMode::Sidechain);
+            if(block==120)local.setInline(CueMode::Delta);
+            if(block==180)local.setInline(CueMode::Mix);
+            for(int j=0;j<n;++j){
+                const double t=(block*n+j)/rate;
+                l[j]=dry[j]=static_cast<float>(.12*std::sin(2*std::numbers::pi*800*t)+.25*std::sin(2*std::numbers::pi*6300*t));r[j]=-l[j];
+            }
+            a=l;b=r;
+            require(normal.process(l.data(),r.data(),n)&&local.process(a.data(),b.data(),n),"inline process");
+            if(block<20||block>184)require(a==l&&b==r,"normal insert parity after audition");
+            for(int j=0;j<n;++j){
+                require(std::isfinite(a[j])&&a[j]==-b[j],"inline finite stereo");
+                if(block>25&&block<80)essEnergy+=a[j]*a[j];
+                if(block>124&&block<180)deltaError=std::max(deltaError,std::abs(static_cast<double>(a[j])-(dry[j]-l[j])));
+            }
+        }
+        require(essEnergy>.01&&deltaError<1e-6,"inline ESS and true delta");
+        local.setInline(CueMode::Sidechain);
+        a.fill(0);b.fill(0);require(local.process(a.data(),b.data(),n),"inline sidechain");
+        require(local.appliedInline()==CueMode::Sidechain,"local applied readback");
+        for(int k=0;k<1200;++k){a.fill(0);b.fill(0);require(local.process(a.data(),b.data(),n),"inline lease expiry");}
+        require(local.requestedInline()==CueMode::Mix&&local.appliedInline()==CueMode::Mix,"abandoned editor restores normal");
+    }
+    std::cout<<"PASS: inline audition, exact normal return and expiry;  separate ESS/sidechain/delta/mix PCM, exact programme parity, real band readback, alias rejection and lease expiry\n";
 }

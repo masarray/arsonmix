@@ -1335,6 +1335,23 @@ static void verifyPrivatePflCapturePcm() {
     assert(session.selectPfl(epoch,2,routeKey,voice));
     assert(!listen(routeKey,true)&&!session.pflState(epoch,2,routeKey).requested.value);
     assert(listen()&&near(nL[63],0.f)); // cannot silently rearm after mute
+    // Logical selection remains responsive without a physical monitor receipt.
+    // Only a validated render route can make the selection audible.
+    assert(session.selectPfl(epoch,2,0,voice));
+    assert(session.pflState(epoch,2,0).requested==voice);
+    assert(!session.pflState(epoch,2,0).applied.value);
+    assert(listen(0)&&near(nL[63],0.f)&&near(mL[63],0.f));
+    assert(session.pflState(epoch,2,0).requested==voice);
+    assert(listen()&&near(nL[63],.1f)&&near(mL[63],0.f));
+    assert(session.pflState(epoch,2,routeKey).applied==voice);
+    assert(session.selectPfl(epoch,2,0,source));
+    assert(session.selectPfl(epoch,2,0,voice));
+    assert(session.selectPfl(epoch,2,0,source));
+    assert(listen()&&near(nL[63],.0625f)&&near(mL[63],0.f));
+    assert(session.pflState(epoch,2,routeKey).applied==source);
+    assert(listen(0)&&!session.pflState(epoch,2,0).applied.value);
+    assert(session.selectPfl(epoch,2,0,ChannelId{}));
+    assert(listen()&&near(nL[63],0.f));
     assert(session.acceptedGraphRevision()==2);
     session.unpublish();session.pollRetirement();
     std::puts("PRIVATE_PFL_CAPTURE_PCM_PASS post FX, pre fader/mute, source-only, bus, unchanged MAIN/MONITOR, stale/muted readback");
