@@ -146,7 +146,7 @@ try {
   $vendorHandoffAttempted=$true
   # Official reference manual requires the vendor GUI, admin and reboot.
   # No undocumented silent switches and no TrustedPublisher modification.
-  # An explicit Setup Finish or Start Menu action owns this vendor GUI.
+  # Interactive Setup or the Start Menu can open this separate vendor GUI.
   # Wait for the vendor process only, with a bounded limit: its Install Driver
   # button and any spawned descendants cannot freeze the ArSonMix setup.
   # Do not terminate a pending driver transaction or delete files it uses.

@@ -180,7 +180,7 @@ def browser_assets(root, binary, hashes, build, installer, portable, sha):
                 "bytes": (root / binary[3]).stat().st_size, "sha256": hashes[binary[3]],
                 "sdkSha256": BROWSER_SDK, "runtimeManifestSha256": proof.get("manifestSha256"),
             }
-            or installer.get("browserRuntimeInstall") != "EXTERNAL_COMPONENT_REQUIRED"
+            or installer.get("browserRuntimeInstall") != "VERIFIED_EXACT_CEF_HASHES_FRESH_AND_UPGRADE"
             or installer.get("browserRuntimeManifestSha256") != proof.get("manifestSha256")):
         raise ValueError("Browser delivery differs between Setup, Portable and runtime")
     browser_name = "BrowserRuntime/CEF_RUNTIME_PROVENANCE.json"

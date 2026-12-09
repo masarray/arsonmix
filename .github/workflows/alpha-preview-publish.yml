@@ -603,8 +603,9 @@ jobs:
       - name: Build, install, upgrade and uninstall exact verified Windows installer
         shell: pwsh
         run: |
-          $browserSetup=@{DetachedBrowserRuntime=($env:ARMIX_BROWSER_BETA -ceq '1')}
-          & ./scripts/build_verify_windows_installer.ps1 -OutputDir dist -InstallerOutput installer-output -IncludePortableUpdater @browserSetup
+          # Setup owns the verified offline runtime. Only the fast Portable
+          # delivery below remains split; do not reuse that split for Setup.
+          & ./scripts/build_verify_windows_installer.ps1 -OutputDir dist -InstallerOutput installer-output -IncludePortableUpdater
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Qualify real M9 public installer migration and rollback
@@ -648,7 +649,8 @@ jobs:
           Copy-Item -LiteralPath $setup -Destination $releasedExe
           # Public landing prefers this ZIP-wrapped installer. Keep the
           # direct EXE for compatibility. No silent change to its bytes.
-          Compress-Archive -LiteralPath $releasedExe -DestinationPath $releasedZip -CompressionLevel Fastest
+          $wrapCompression=if($env:ARMIX_BROWSER_BETA -ceq '1'){'NoCompression'}else{'Fastest'}
+          Compress-Archive -LiteralPath $releasedExe -DestinationPath $releasedZip -CompressionLevel $wrapCompression
           python scripts/verify_release_setup_zip.py --exe $releasedExe --zip $releasedZip
           if ($LASTEXITCODE -ne 0) { throw "Installer ZIP failed byte-for-byte verification" }
           if ($env:ARMIX_M9_PUBLIC_BETA -ceq '1' -or $env:ARMIX_WEBVIEW_PUBLIC_BETA -ceq '1') {

@@ -485,3 +485,18 @@ test('Windows release runs mixer and Browser in parallel, then verifies only sam
   assert.match(publish,/inputs\.promote_run != '' && needs\.alpha\.result == 'skipped' && needs\.package\.result == 'skipped'/);
   assert.match(publish,/run-id: \$\{\{ inputs\.promote_run \}\}/);
 });
+
+test('Browser Beta.3 delivers verified CEF in Setup while keeping Portable split', () => {
+  const source=readFileSync(new URL('../.github/workflows/alpha-preview-publish.yml',import.meta.url),'utf8');
+  const installer=readFileSync(new URL('../scripts/build_verify_windows_installer.ps1',import.meta.url),'utf8');
+  assert.doesNotMatch(source+installer,/DetachedBrowserRuntime/);
+  assert.match(source,/build_verify_windows_installer\.ps1 -OutputDir dist -InstallerOutput installer-output -IncludePortableUpdater/);
+  assert.match(source,/prepare_split_browser_delivery\.py/);
+  assert.match(installer,/Beta\.3 requires the verified offline runtime in Setup/);
+  assert.match(installer,/DBundledBrowserRuntime=1/);
+  assert.match(installer,/Assert-InstalledBrowserRuntime "fresh-install"/);
+  assert.match(installer,/Assert-InstalledBrowserRuntime "in-place-upgrade"/);
+  assert.match(installer,/200MB-4KB/);
+  const setup=readFileSync(new URL('../installer/ArSonMix.iss',import.meta.url),'utf8');
+  assert.match(setup,/#ifdef BundledBrowserRuntime[^#]*Compression=lzma2\/ultra64/);
+});

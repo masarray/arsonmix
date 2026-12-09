@@ -65,7 +65,7 @@ test('installer retires only allowlisted legacy paths and keeps recovery out of 
   assert.match(isolatedSmoke,/INNO_START_MENU_MIGRATION_PASS/);
 });
 
-test('interactive Setup cannot be held by optional signed VB-CABLE, which remains an opt-in action', () => {
+test('interactive Setup checks for VB-CABLE automatically without checkboxes or waiting on UAC', () => {
   const m = JSON.parse(read('config/vbcable-official-package.json'));
   const pack = read('scripts/prepare_vbcable_package.ps1');
   const bootstrap = read('installer/ArSonMixVBCableInstall.ps1');
@@ -82,19 +82,24 @@ test('interactive Setup cannot be held by optional signed VB-CABLE, which remain
   assert.equal(entries.length, 3);
   assert.match(entries[0], /ArSonMixWebView2Prerequisite\.ps1/);
   assert.match(entries[0], /Flags: runasoriginaluser skipifsilent waituntilterminated runhidden/);
-  assert.match(entries[1], /^Filename: "\{app\}\\ArSonMix\.exe"/);
-  assert.match(entries[1], /Description: "Launch ArSonMix"; Flags: postinstall nowait runasoriginaluser skipifsilent$/);
-  assert.match(entries[2], /ArSonMixVBCableInstall\.ps1/);
-  assert.match(entries[2], /Set up VB-CABLE if missing/);
-  assert.match(entries[2], /Flags: postinstall unchecked skipifsilent nowait runasoriginaluser; Check: OfferInteractiveVBCable$/);
-  assert.match(iss, /function OfferInteractiveVBCable: Boolean;\s*begin\s*Result := not WizardSilent and not IsArSonMixAutoUpdate and not IsArSonMixRecovery;/);
-  assert.doesNotMatch(entries[2], /waituntilterminated|runascurrentuser|runhidden/);
+  assert.match(entries[1], /ArSonMixVBCableInstall\.ps1/);
+  assert.match(entries[1], /Flags: skipifsilent nowait runasoriginaluser runhidden; Check: IsInteractiveUserSetup$/);
+  assert.doesNotMatch(entries[1], /waituntilterminated|runascurrentuser/);
+  assert.match(entries[2], /^Filename: "\{app\}\\ArSonMix\.exe"/);
+  assert.match(entries[2], /Flags: nowait runasoriginaluser skipifsilent; Check: IsInteractiveUserSetup$/);
+  assert.doesNotMatch(run, /\b(postinstall|showcheckbox|unchecked)\b|Set up VB-CABLE if missing/i);
+  assert.match(iss, /function IsInteractiveUserSetup: Boolean;\s*begin\s*Result := not WizardSilent and not IsArSonMixAutoUpdate and not IsArSonMixRecovery;/);
+  const gateExisting=bootstrap.indexOf('if($all.Count -gt 0)');
+  const vendorLaunch=bootstrap.indexOf('-Verb RunAs');
+  assert.ok(gateExisting>0&&vendorLaunch>gateExisting, 'inspect device state before requesting elevation');
+  assert.match(bootstrap.slice(gateExisting,vendorLaunch), /ALREADY_PRESENT[^\n]*\s+exit 0/);
+  assert.match(bootstrap, /PENDING_REBOOT[^\n]*\s+exit 0/);
   assert.match(bootstrap, /\[IO\.FileShare\]::None/);
   assert.ok(bootstrap.indexOf('[IO.FileShare]::None') < bootstrap.indexOf('$hadPreviousStatus='));
   assert.match(bootstrap, /finally \{\s*\$lease\.Dispose\(\)/);
   assert.match(iss, /Install optional VB-CABLE \(Administrator approval required\)/);
   assert.match(iss, /-File ""\{app\}\\ThirdParty\\VB-Audio\\ArSonMixVBCableInstall\.ps1""/);
-  for (const entry of entries.slice(0, 2)) assert.doesNotMatch(entry, /;\s*(Check|Tasks):/i);
+  assert.doesNotMatch(entries[0], /;\s*(Check|Tasks):/i);
   assert.match(iss, /^RestartIfNeededByRun=no$/m);
   assert.doesNotMatch(iss + bootstrap, /VBCableRestart|RestartMarker|CanLaunchMixer|function NeedRestart/);
   assert.match(iss, /-ExpectedSha256 ""\{#VBCableSha256\}""/);
@@ -217,7 +222,7 @@ test('single installer preflight requests graceful shutdown; Restart Manager can
   assert.match(iss, /Source: "\{#SourceRoot\}\\verified-gui\.exe"; DestDir: "\{app\}"; DestName: "ArSonMix\.exe"/);
 });
 
-test('interactive Setup offers one mixer launch, selected by default', () => {
+test('interactive Setup launches the mixer once without a Finish-page checkbox', () => {
   assert.equal((iss.match(/^\[Run\]$/gm) ?? []).length, 1);
   assert.equal((iss.match(/^Filename: "\{app\}\\ArSonMix\.exe"/gm) ?? []).length, 1);
   const runLine = iss.split('\n').find(s => s.startsWith('Filename: "{app}\\ArSonMix.exe"'));
@@ -225,8 +230,8 @@ test('interactive Setup offers one mixer launch, selected by default', () => {
   for (const flag of ['nowait', 'runasoriginaluser', 'skipifsilent']) {
     assert.ok(runLine.includes(flag), flag);
   }
-  assert.doesNotMatch(runLine, /\bunchecked\b|\brunhidden\b/);
-  // Interactive: the normal app launch is selected by default on Finish.
+  assert.doesNotMatch(runLine, /\bunchecked\b|\brunhidden\b|\bpostinstall\b/);
+  // Interactive setup launches automatically after installing the app.
   // Silent enterprise/CI installs: never open an audio device in Session 0.
   assert.match(iss, /^DisableFinishedPage=no$/m);
   assert.match(iss, /^RestartApplications=no$/m);
