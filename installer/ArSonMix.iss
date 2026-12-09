@@ -125,11 +125,12 @@ Name: "{autoprograms}\ArSonMix Support\Install optional VB-CABLE (Administrator 
 ; WebView2 is a real GUI prerequisite. Check/install only when missing;
 ; silent/enterprise/auto-update installs never fetch or alter OS components.
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -NoProfile -ExecutionPolicy Bypass -File ""{app}\ArSonMixWebView2Prerequisite.ps1"""; WorkingDir: "{app}"; StatusMsg: "Checking Microsoft WebView2 for ArSonMix..."; Flags: runasoriginaluser skipifsilent waituntilterminated runhidden
-; Launch the mixer independently, even if the optional driver is declined.
-Filename: "{app}\ArSonMix.exe"; WorkingDir: "{app}"; Description: "Launch ArSonMix"; Flags: postinstall nowait runasoriginaluser skipifsilent
-; An unchecked Finish-page action gives explicit consent without waiting on UAC
-; or the vendor UI. The same helper detects existing/pending devices.
-Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -NoProfile -ExecutionPolicy Bypass -File ""{app}\ThirdParty\VB-Audio\ArSonMixVBCableInstall.ps1"" -Archive ""{app}\ThirdParty\VB-Audio\VBCABLE_Driver_Pack45.zip"" -ExpectedSha256 ""{#VBCableSha256}"""; WorkingDir: "{app}"; Description: "Set up VB-CABLE if missing (optional; administrator approval and restart required)"; Flags: postinstall unchecked skipifsilent nowait runasoriginaluser; Check: OfferInteractiveVBCable
+; The helper checks Windows for existing or pending VB-CABLE first, then
+; opens only the pinned vendor installer when genuinely missing. Windows
+; retains UAC and the vendor UI; neither delays the main app installation.
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -NoProfile -ExecutionPolicy Bypass -File ""{app}\ThirdParty\VB-Audio\ArSonMixVBCableInstall.ps1"" -Archive ""{app}\ThirdParty\VB-Audio\VBCABLE_Driver_Pack45.zip"" -ExpectedSha256 ""{#VBCableSha256}"""; WorkingDir: "{app}"; StatusMsg: "Checking VB-CABLE..."; Flags: skipifsilent nowait runasoriginaluser runhidden; Check: IsInteractiveUserSetup
+; Start once without a Finish-page checkbox. The updater owns its own restart.
+Filename: "{app}\ArSonMix.exe"; WorkingDir: "{app}"; Flags: nowait runasoriginaluser skipifsilent; Check: IsInteractiveUserSetup
 
 ; Never delete private Studio data on install/update/uninstall; never install
 ; portable_mode.txt or silently ARM an audio output.
@@ -217,7 +218,7 @@ begin
     end;
 end;
 
-function OfferInteractiveVBCable: Boolean;
+function IsInteractiveUserSetup: Boolean;
 begin
   Result := not WizardSilent and not IsArSonMixAutoUpdate and not IsArSonMixRecovery;
 end;

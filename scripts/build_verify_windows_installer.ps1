@@ -423,7 +423,7 @@ try {
         certification="PREVIEW__INSTALLER_INTEGRITY_AND_UPDATE_TESTED";mode="PER_USER_NO_AUTOARM"
         updaterTest="WM_CLOSE_IN_PLACE_SHA256_AND_USER_DATA_PRESERVED"
         factoryFxInstall="VERIFIED_LOCK_AND_RESOURCE_HASHES_FRESH_AND_UPGRADE"
-        vbCablePayload="OFFICIAL_STANDARD_ARCHIVE_VERIFIED_FRESH_AND_UPGRADE_OPT_IN_NO_DRIVER_EXECUTION"
+        vbCablePayload="OFFICIAL_STANDARD_ARCHIVE_VERIFIED_FRESH_AND_UPGRADE_NO_DRIVER_EXECUTION_IN_SILENT_TEST"
         vbCableArchiveSha256=$vendor.sha256
         browserRuntimeInstall=if($browserBundled){"VERIFIED_EXACT_CEF_HASHES_FRESH_AND_UPGRADE"}elseif($DetachedBrowserRuntime){"EXTERNAL_COMPONENT_REQUIRED"}else{"NOT_BUNDLED"}
         browserRuntimeManifestSha256=if($browserBundled -or $DetachedBrowserRuntime){$manifest.browserRuntime.manifestSha256}else{""}
