@@ -2212,8 +2212,21 @@ public:
     }
     const auto& dlmsRoutes() const noexcept {return dryRoutingLab_.dlmsRoutes();}
     auto dlmsReadback() const noexcept {return dryRoutingLab_.dlmsReadback();}
+    struct DlmsMainMeter {std::uint64_t epoch{},frame{};float left{},right{};bool valid{};};
+    DlmsMainMeter dlmsMainMeter() const noexcept {
+        const auto ep=dryRoutingLab_.epoch(),frame=directCallbackCount();
+        if(!directRouteAuthorized()||independent_.active()||isOutputMuted()||
+           !dryRoutingLab_.channelIdPhysicalPcmActive()||!dryRoutingLab_.renderedNativeRevision())return {};
+        const auto l=dryRoutingLab_.peakLeft(),r=dryRoutingLab_.peakRight();
+        if(ep!=dryRoutingLab_.epoch()||!std::isfinite(l)||!std::isfinite(r))return {};
+        return {ep,frame,l,r,true};
+    }
     auto dlmsAfsReadback() const {return dryRoutingLab_.dlmsAfsReadback();}
     void setDlmsAfsSpectrum(armix::lms::afs::Runtime::Source s) noexcept {dryRoutingLab_.setDlmsAfsSpectrum(s);}
+    auto dlmsAfsScope() const noexcept {return dryRoutingLab_.dlmsAfsScope();}
+    bool setDlmsAfsMode(armix::lms::afs::Runtime::Mode m) noexcept {return dryRoutingLab_.setDlmsAfsMode(m);}
+    bool editDlmsAfs(armix::lms::afs::Edit e,int slot,std::uint64_t gen) noexcept {return dryRoutingLab_.editDlmsAfs(e,slot,gen);}
+    bool setDlmsAfsOptions(armix::lms::afs::Options options) noexcept {return dryRoutingLab_.setDlmsAfsOptions(options);}
     bool setDlmsRoute(std::uint64_t expected,std::uint64_t ep,const std::string& id,int physical,const juce::String& name){
         // Unassign always succeeds locally, without a driver call.
         if(physical<0)return dryRoutingLab_.removeDlmsRoute(expected,id);

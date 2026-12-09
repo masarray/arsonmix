@@ -11,6 +11,21 @@ int main(){
     for(int b=0;b<70;++b){for(std::size_t i=0;i<l.size();++i,++t){double amp=std::min(.35,.004*std::exp(double(t)/48000.*20.));l[i]=float(amp*std::sin(2.*std::numbers::pi*1371.3*t/48000.));q[i]=0;}r.process(l.data(),q.data(),l.size(),true);std::this_thread::sleep_for(std::chrono::milliseconds(10));}
     s=r.read();if(!s.captured[12].enabled||std::abs(s.captured[12].spec.hz-1371.3)>3.||s.settledRevision!=s.revision)return 3;
     r.setMode(Runtime::Mode::bypass);for(int b=0;b<2;++b){l.fill(.2f);q.fill(-.2f);r.process(l.data(),q.data(),l.size(),true);}if(l.back()!=.2f||q.back()!=-.2f)return 4;
+    // Bypass must not prevent an explicit bank edit or its ACK.
+    if(r.edit(Edit::freeze,12,s.generations[12]+1)||!r.edit(Edit::freeze,12,s.generations[12]))return 5;
+    r.setSource(Runtime::Source::off);
+    for(int b=0;b<30;++b){l.fill(.2f);q.fill(-.2f);r.process(l.data(),q.data(),l.size(),true);std::this_thread::sleep_for(std::chrono::milliseconds(10));}
+    s=r.read();if(!s.captured[0].enabled||s.captured[12].enabled||s.historyCount<3||s.revision!=s.settledRevision)return 6;
+    SavedSettings saved;saved.fixed=fixedSpecs(s.captured);saved.options={1,0,1,4};
+    if(!saved.valid(48000.)||!saved.fixed[0].hz)return 7;
+    Runtime restored(48000.,saved);
+    l.fill(.2f);q.fill(-.2f);restored.process(l.data(),q.data(),l.size(),true);
+    const auto recovered=restored.read();if(l.back()!=.2f||q.back()!=-.2f||!recovered.captured[0].enabled||recovered.captured[12].enabled||recovered.options!=saved.options)return 8;
+    QuietRecovery recovery;
+    if(recovery.observe(0,-90.f,48000*30,48000.,30)||recovery.observe(12,-90.f,48000*29,48000.,30)||recovery.observe(12,-40.f,48000*30,48000.,30)||recovery.observe(12,-90.f,48000,48000.,30))return 9;
+    if(!recovery.observe(12,-90.f,48000*29,48000.,30))return 10;
+    auto bank=prepareFixed(saved,48000.);bank[12]=*prepare({3000.,6.,24.},48000.);
+    if(!editBank(bank,Edit::clearLive,-1)||!bank[0].enabled||bank[12].enabled)return 11;
     r.process(nullptr,nullptr,0,false);r.setSource(Runtime::Source::off);
-    std::cout<<"PASS bounded worker capture, PCM bypass, real PRE spectrum, bypass retention; synthetic bench only\n";
+    std::cout<<"PASS bounded worker capture, PCM bypass, real PRE spectrum, bypass retention, stale-slot rejection, fixed promotion/restore, quiet recovery; synthetic bench only\n";
 }

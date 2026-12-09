@@ -218,6 +218,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           [string[]]$browserFlags=@()
           if($env:ARMIX_BROWSER_BETA -ceq '1'){$browserFlags+='-DARMIX_BROWSER_WORKSPACE=ON'}
+          if($env:ARMIX_RELEASE_TAG -ceq 'v0.5.0-beta.4'){$browserFlags+='-DARMIX_NATIVE_BENDER_CANDIDATE=ON'}
           $buildTests = if ($env:ARMIX_BROWSER_BETA -ceq '1') { 'OFF' } else { 'ON' }
           cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -C cmake/WebViewFullFxQualificationCache.cmake "-DBUILD_TESTING=$buildTests" "-DARMIX_RELEASE_TAG=$env:ARMIX_RELEASE_TAG" "-DJUCE_ROOT=$PWD/third_party/JUCE" "-DJUCE_WEBVIEW2_PACKAGE_LOCATION=$PWD/.deps" "-DANTIVALS_ROOT=$PWD/av-source" "-DANTIVALS_UI_DIR=$PWD/av-ui" @browserFlags
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -289,10 +290,14 @@ jobs:
           if ($manifest.sourceCommit -cne $env:GITHUB_SHA) { throw 'WEBVIEW_RELEASE_MANIFEST_MISMATCH' }
           [string[]]$browserInventory=@()
           if($env:ARMIX_BROWSER_BETA -ceq '1'){$browserInventory+='--webview-browser-beta'}
+          $withBender=$env:ARMIX_RELEASE_TAG -ceq 'v0.5.0-beta.4'
+          if($withBender){$browserInventory+='--require-bender'}
           python scripts/verify_windows_spatial_fx_packaging.py --build-dir build --exe "dist/$($manifest.executable)" --require-rappson --webview-full-fx-receipt dist/webview-full-fx-inventory.json @browserInventory
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $inventory=Get-Content -LiteralPath dist/webview-full-fx-inventory.json -Raw | ConvertFrom-Json
-          if ($inventory.exeSha256 -cne $manifest.exeSha256 -or $inventory.nativeFx.Count -ne 21) { throw 'WEBVIEW_RELEASE_INVENTORY_MISMATCH' }
+          $expectedFx=if($withBender){22}else{21}
+          if ($inventory.exeSha256 -cne $manifest.exeSha256 -or $inventory.nativeFx.Count -ne $expectedFx -or
+              ($withBender -and 'ArSon Bender FLUX' -cnotin $inventory.nativeFx)) { throw 'WEBVIEW_RELEASE_INVENTORY_MISMATCH' }
           $av=(git -C av-source rev-parse HEAD).Trim()
           if ($LASTEXITCODE -ne 0 -or $av -cne '91fc3db70b5ba1d628a1979965f3864937f241d0') { throw 'WEBVIEW_RELEASE_ANTIVALS_SOURCE_MISMATCH' }
           Copy-Item -LiteralPath av-source/LICENSE -Destination dist/AntiVals-LICENSE.txt

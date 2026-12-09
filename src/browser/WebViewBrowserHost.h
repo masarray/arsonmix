@@ -106,30 +106,20 @@ public:
         resized();
         if(onStateChanged)onStateChanged();
     }
-    void setEmbeddedWorkspace(bool active,int ribbon){if(embeddedWorkspace_==active&&embeddedRibbon_==ribbon)return;embeddedWorkspace_=active;embeddedRibbon_=ribbon;resized();}
+    void setEmbeddedWorkspace(juce::Component* view,int ribbon){
+        if(embeddedView_.getComponent()==view&&embeddedRibbon_==ribbon)return;
+        if(auto* old=embeddedView_.getComponent())mixerPlane_.removeChildComponent(old);
+        embeddedView_=view;embeddedRibbon_=ribbon;
+        if(view)mixerPlane_.addChildComponent(view);
+        resized();
+    }
     void resized()override{
         const auto area=getLocalBounds();
         preparationStatus_.setBounds(area.withSizeKeepingCentre(juce::jmin(area.getWidth(),416),24)
             .withY(juce::jmin(ribbonBottom_+6,area.getHeight())));
-        if(embeddedWorkspace_){
-            const auto header=area.withHeight(juce::jlimit(0,area.getHeight(),embeddedRibbon_));
-#if defined(_WIN32)
-            if(dockedMixerHandle_){SetWindowRgn(dockedMixerHandle_,nullptr,TRUE);dockedMixerHandle_=nullptr;lastOcclusionValid_=false;}
-            if(mixerPlane_.isOnDesktop()){
-                if(auto* peer=getPeer())if(auto* mp=mixerPlane_.getPeer()){
-                    const auto origin=peer->getComponent().getLocalPoint(this,juce::Point<int>{});const auto dpi=peer->getPlatformScaleFactor();
-                    const auto px=[dpi](int v){return juce::roundToInt(v*dpi);};
-                    SetWindowPos(static_cast<HWND>(mp->getNativeHandle()),nullptr,px(origin.x),px(origin.y),px(origin.x+header.getWidth())-px(origin.x),px(origin.y+header.getHeight())-px(origin.y),SWP_NOACTIVATE|SWP_NOZORDER);
-                }
-            }else
-#endif
-                mixerPlane_.setBounds(header);
-            mixer_.setBounds(mixerPlane_.getLocalBounds().withHeight(header.getHeight()));
-            workspace_.suspendDockPresentation();dockPane_.setVisible(false);preparationStatus_.setVisible(false);
-            return;
-        }
         const auto base=workspace_.geometry(area);
-        const auto g=belowMixerRibbon(base,ribbonBottom_);
+        const int ribbon=embeddedView_!=nullptr?embeddedRibbon_:ribbonBottom_;
+        const auto g=belowMixerRibbon(base,ribbon);
         const auto dock=dockedBody(g);
         juce::Component* pane=nullptr;
         auto present=g;
@@ -150,7 +140,7 @@ public:
                         px(origin.x+area.getWidth())-px(origin.x),px(origin.y+area.getHeight())-px(origin.y),
                         SWP_NOACTIVATE|SWP_NOZORDER);
                     mixerPlane_.setVisible(true);
-                    mixer_.setBounds(mixerPlane_.getLocalBounds());
+                    mixer_.setBounds(embeddedView_!=nullptr?mixerPlane_.getLocalBounds().withHeight(juce::jlimit(0,area.getHeight(),ribbon)):mixerPlane_.getLocalBounds());
                     if(dock.w>0&&dock.h>0){
                         if(!dockPane_.isOnDesktop())dockPane_.addToDesktop(0,parent);
                         auto* dp=dockPane_.getPeer();
@@ -179,7 +169,7 @@ public:
 #endif
         if(!mixerPlane_.isOnDesktop()){
             mixerPlane_.setBounds(area);
-            mixer_.setBounds(mixerPlane_.getLocalBounds());
+            mixer_.setBounds(embeddedView_!=nullptr?mixerPlane_.getLocalBounds().withHeight(juce::jlimit(0,area.getHeight(),ribbon)):mixerPlane_.getLocalBounds());
         }
         // Foreground ownership failure must not regress to a dock HWND on top
         // of popup controls. The existing owned floating presentation still works.
@@ -190,6 +180,11 @@ public:
             workspace_.syncDockPresentation();
         }
         const auto m=g.mixer;
+        if(auto* view=embeddedView_.getComponent()){
+            auto body=pane?juce::Rectangle<int>(m.x,m.y,m.w,m.h):area;
+            body.removeFromTop(juce::jlimit(0,body.getHeight(),ribbon));
+            view->setBounds(body);view->toFront(false);
+        }
         const int width=pane?m.w:0,left=pane?m.x:0;
         if(width!=dockWidth_||left!=dockLeft_){
             dockWidth_=width;dockLeft_=left;
@@ -323,7 +318,7 @@ private:
     juce::Component mixerPlane_;
     DockPane dockPane_;
     armix::native_mixer::NativeBrowserWorkspace workspace_;
-    bool embeddedWorkspace_=false;int embeddedRibbon_=76;
+    juce::Component::SafePointer<juce::Component> embeddedView_;int embeddedRibbon_=76;
     bool mixerModalActive_=false;
     std::vector<juce::Rectangle<float>> foregroundCss_;
     int ribbonBottom_=76,dockWidth_=0,dockLeft_=0;

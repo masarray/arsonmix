@@ -27,11 +27,13 @@ public:
         SpectrumSource source=SpectrumSource::pre;
         juce::String profile="MUSIC",sensitivity="0 dB",range="80 Hz – 16 kHz",lift="2 min",status="NOT CONNECTED";
         bool available=false;
+        juce::StringArray history;
     };
     struct Intent {
         enum class Kind {mode,spectrum,action} kind{};
         int value{},slot=-1;
         std::uint64_t scopeGeneration{},slotGeneration{};
+        int choice=-1;
     };
     using Submit=std::function<void(const Intent&)>;
 private:
@@ -48,6 +50,12 @@ private:
     int selected_=-1,first_=0;
     std::vector<int> rows_;
     bool standalone_=false,listFocus_=false,fresh_=false;
+    int menuAction_=-1;
+    juce::StringArray menuItems_;
+    Rect menuBounds_{};
+    Intent menuIntent_{};
+    juce::ComponentDragger dragger_;
+    bool titleDrag_=false;
     static Rect rect(Box b){return {b.x,b.y,b.w,b.h};}
     static juce::Colour color(unsigned rgb){return juce::Colour(0xff000000u|rgb);}
     static juce::Image asset(const char* name){
@@ -154,10 +162,31 @@ private:
         text(g,"dB",{geo_.graph.x+4,geo_.graph.y+23,28,14},9,0xd4c3a1,juce::Justification::centredRight);
         text(g,"dBFS",{geo_.plot.x+geo_.plot.w+3,geo_.graph.y+23,34,14},9,0x91d7df);
     }
-    void send(Intent::Kind kind,int value){
+    void send(Intent::Kind kind,int value,int choice=-1){
         if(!submit_||!state_.available)return;
         auto generation=selected_>=0?state_.slots[static_cast<std::size_t>(selected_)].generation:0;
-        submit_({kind,value,selected_,state_.scopeGeneration,generation});
+        submit_({kind,value,selected_,state_.scopeGeneration,generation,choice});
+    }
+    void openAction(int action,Box anchor){
+        menuItems_.clear();menuAction_=action;
+        switch(static_cast<Action>(action)){
+            case Action::profile:menuItems_={"MUSIC","MIXED","SPEECH"};break;
+            case Action::sensitivity:menuItems_={"-6 dB","0 dB","+6 dB"};break;
+            case Action::range:menuItems_={"80 Hz – 16 kHz","160 Hz – 8 kHz","500 Hz – 8 kHz"};break;
+            case Action::lift:menuItems_={"OFF","30 sec","2 min","5 min","10 min"};break;
+            case Action::history:menuItems_=state_.history;if(menuItems_.isEmpty())menuItems_.add("No captured events");break;
+            case Action::settings:menuItems_={"Profile: "+state_.profile,"Sensitivity: "+state_.sensitivity,"Range: "+state_.range,"Live lift: "+state_.lift,"Fixed filters saved / live filters temporary"};break;
+            case Action::ringout:menuItems_={"Start fixed capture (no gain change)","Cancel"};break;
+            case Action::remove:menuItems_={"Remove selected filter","Cancel"};break;
+            case Action::clearLive:menuItems_={"Clear live filters","Cancel"};break;
+            default:send(Intent::Kind::action,action);menuAction_=-1;return;
+        }
+        // Confirmation applies to the exact occupant that opened the menu.
+        menuIntent_={Intent::Kind::action,action,selected_,state_.scopeGeneration,selected_>=0?state_.slots[std::size_t(selected_)].generation:0,-1};
+        const float w=std::min(float(getWidth()-16),action==int(Action::settings)||action==int(Action::history)?310.f:256.f);
+        const float h=std::min(float(getHeight()-16),float(menuItems_.size()*21+12));
+        menuBounds_={std::clamp(anchor.x,8.f,std::max(8.f,float(getWidth())-w-8)),std::max(8.f,anchor.y-h-4),w,h};
+        repaint();
     }
     double now()const{return juce::Time::getMillisecondCounterHiRes()/1000.;}
     void timerCallback()override{
@@ -166,7 +195,7 @@ private:
         if(changed||isFresh!=fresh_)repaint(rect(geo_.graph).getSmallestIntegerContainer());
         fresh_=isFresh;
     }
-    void syncTimer(){if(isShowing()&&geo_.graph.w>0&&state_.source!=SpectrumSource::off)startTimerHz(30);else stopTimer();}
+    void syncTimer(){if(isShowing()&&geo_.graph.w>0&&state_.source!=SpectrumSource::off){if(!isTimerRunning())startTimerHz(30);}else stopTimer();}
 public:
     std::function<void()> onClose;
     explicit NativeAfsPanel(bool standalone,Submit submit):submit_(std::move(submit)),standalone_(standalone){
@@ -197,7 +226,7 @@ public:
     bool setSpectrum(const SpectrumPresentation::Frame& f){return spectrum_.accept(f);}
     void visibilityChanged()override{syncTimer();}
     void parentHierarchyChanged()override{syncTimer();}
-    void resized()override{geo_=layout(getWidth(),getHeight(),standalone_,listFocus_);rebuildRows();rebuildBackground();rebuildResponse();syncTimer();}
+    void resized()override{menuAction_=-1;geo_=layout(getWidth(),getHeight(),standalone_,listFocus_);rebuildRows();rebuildBackground();rebuildResponse();syncTimer();}
     void paint(juce::Graphics& g)override{
         if(!geo_.fits){g.fillAll(color(0x303336));text(g,"Expand AFS workspace",getLocalBounds().toFloat(),12);return;}
         drawImage(g,background_,getLocalBounds().toFloat());
@@ -268,16 +297,27 @@ public:
             for(int i=0;i<10;++i)key(g,geo_.actions[static_cast<std::size_t>(i)],vals[i],i==0,enabled);
         }
         text(g,"MAIN L/R · PRE-CROSSOVER  |  "+(enabled?(artworkReady()?state_.status:state_.status+" / ARTWORK MISSING"):juce::String("NOT CONNECTED")),rect(geo_.footer),9,0xaebfc6);
+        if(menuAction_>=0){glass(g,menuBounds_);juce::Graphics::ScopedSaveState clip(g);g.reduceClipRegion(menuBounds_.getSmallestIntegerContainer());
+            for(int i=0;i<menuItems_.size();++i){auto row=Rect(menuBounds_.getX()+6,menuBounds_.getY()+6+i*21,menuBounds_.getWidth()-12,21);if(row.getBottom()>menuBounds_.getBottom())break;
+                if(i%2){g.setColour(color(0x243840));g.fillRect(row);}text(g,menuItems_[i],row.reduced(4,0),11);}
+        }
     }
     void mouseDown(const juce::MouseEvent& e)override{
         const auto p=e.position;grabKeyboardFocus();
+        if(menuAction_>=0){const int action=menuAction_,row=int((p.y-menuBounds_.getY()-6)/21);const bool inside=menuBounds_.contains(p)&&row>=0&&row<menuItems_.size();menuAction_=-1;repaint();
+            if(inside&&submit_){if(action<=int(Action::lift)){menuIntent_.choice=row;submit_(menuIntent_);}else if(row==0&&(action==int(Action::ringout)||action==int(Action::remove)||action==int(Action::clearLive)))submit_(menuIntent_);}return;
+        }
         if(standalone_&&rect(geo_.close).contains(p)){if(onClose)onClose();return;}
         for(int i=0;i<5;++i)if(rect(geo_.modes[static_cast<std::size_t>(i)]).contains(p)){send(Intent::Kind::mode,i);return;}
+        if(standalone_&&rect(geo_.title).contains(p)){if(auto* top=getTopLevelComponent();top&&top!=this){titleDrag_=true;dragger_.startDraggingComponent(top,e);}return;}
         for(int i=0;i<3;++i)if(rect(geo_.rta[static_cast<std::size_t>(i)]).contains(p)){send(Intent::Kind::spectrum,i);return;}
         auto l=rect(geo_.list);if((geo_.compact||geo_.listFocus)&&Rect(l.getRight()-181,l.getY()+2,94,19).contains(p)){listFocus_=!listFocus_;resized();repaint();return;}
         if(rect(geo_.rows).contains(p)){const int row=first_+int((p.y-geo_.rows.y)/rowHeight());if(row>=0&&row<int(rows_.size())){selected_=rows_[static_cast<std::size_t>(row)];repaint();}return;}
-        for(int i=0;i<10;++i)if(rect(geo_.actions[static_cast<std::size_t>(i)]).contains(p)){send(Intent::Kind::action,geo_.wide&&i>=4?i+1:i);return;}
+        for(int i=0;i<10;++i)if(rect(geo_.actions[static_cast<std::size_t>(i)]).contains(p)){if(state_.available)openAction(geo_.wide&&i>=4?i+1:i,geo_.actions[std::size_t(i)]);return;}
     }
+    void mouseDrag(const juce::MouseEvent& e)override {if(titleDrag_)if(auto* top=getTopLevelComponent();top&&top!=this)dragger_.dragComponent(top,e,nullptr);}
+    void mouseUp(const juce::MouseEvent&)override {titleDrag_=false;}
+    bool keyPressed(const juce::KeyPress& k)override {if(k==juce::KeyPress::escapeKey&&menuAction_>=0){menuAction_=-1;repaint();return true;}return false;}
     void mouseWheelMove(const juce::MouseEvent& e,const juce::MouseWheelDetails& w)override{
         if(!rect(geo_.list).contains(e.position)||w.deltaY==0||rows_.empty())return;
         first_=std::clamp(first_+(w.deltaY<0?1:-1),0,std::max(0,int(rows_.size())-visibleRows()));repaint(rect(geo_.list).getSmallestIntegerContainer());

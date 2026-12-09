@@ -68,7 +68,10 @@ WEBVIEW_EXCLUDED_FLAGS = (
 )
 
 
-def require_webview_full_fx(cache: bytes, exe: bytes, *, private_field: bool = False, browser_beta: bool = False) -> list[str]:
+def require_webview_full_fx(cache: bytes, exe: bytes, *, private_field: bool = False, browser_beta: bool = False,
+                           require_bender: bool = False) -> list[str]:
+    if require_bender and (not browser_beta or private_field):
+        raise ValueError("BENDER_RELEASE_REQUIRES_PUBLIC_BROWSER_BETA")
     lines = cache.decode("utf-8-sig", errors="strict").splitlines()
     for name, state in ([(flag, "ON") for flag in FULL_FX_FLAGS]
                         + [(flag, "OFF") for flag in WEBVIEW_EXCLUDED_FLAGS]):
@@ -98,8 +101,8 @@ def require_webview_full_fx(cache: bytes, exe: bytes, *, private_field: bool = F
         if not private_field:
             raise ValueError("WEBVIEW_PUBLIC_PRIVATE_FX_FORBIDDEN")
         effects.append("Dynamic EQ")
-    if require_bender_field(cache, exe, required=False):
-        if not private_field:
+    if require_bender_field(cache, exe, required=require_bender):
+        if not (private_field or require_bender):
             raise ValueError("WEBVIEW_PUBLIC_PRIVATE_FX_FORBIDDEN")
         effects.append("ArSon Bender FLUX")
     return effects
@@ -252,7 +255,7 @@ def require_bender_field(cache: bytes, executable: bytes, required: bool) -> boo
         for marker in BENDER_MARKERS:
             if marker not in executable:
                 raise ValueError(f"BENDER_FIELD_CATALOG_MISSING:{marker.decode()}")
-    elif any(marker in executable for marker in BENDER_MARKERS):
+    elif any(marker in executable for marker in BENDER_MARKERS[1:]):
         raise ValueError("BENDER_NATIVE_CATALOG_WITHOUT_CONFIGURED_FEATURE")
     return enabled
 
@@ -266,9 +269,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--webview-full-fx-receipt", type=Path)
     parser.add_argument("--webview-private-field", action="store_true")
     parser.add_argument("--webview-browser-beta", action="store_true")
+    parser.add_argument("--require-bender", action="store_true")
     args = parser.parse_args(argv)
     if args.webview_private_field and not args.webview_full_fx_receipt:
         parser.error("--webview-private-field requires --webview-full-fx-receipt")
+    if args.require_bender and (not args.webview_full_fx_receipt or not args.webview_browser_beta
+                                or args.webview_private_field):
+        parser.error("--require-bender requires the public WebView Browser beta inventory")
     try:
         scenes = {name: (args.scene_dir / (name + ".png")).read_bytes() for name in SCENES}
         cache = (args.build_dir / "CMakeCache.txt").read_bytes()
@@ -292,12 +299,17 @@ def main(argv: list[str] | None = None) -> int:
             print("DYNAMIC_EQ_NATIVE_BINARY_PASS catalog=armix.builtin.dynamic-eq.v1")
         if require_bender_field(cache, executable, os.environ.get("FIELD_PREVIEW") == "true"):
             print("BENDER_NATIVE_BINARY_PASS catalog=armix.builtin.bender.v1")
+        if args.require_bender:
+            for name in ("compact_plate_v36.png", "expanded_plate_v36.png"):
+                asset = (Path("assets/fx/bender-v36") / name).read_bytes()
+                if not asset.startswith(PNG_MAGIC) or asset not in executable:
+                    raise ValueError(f"BENDER_RELEASE_ARTWORK_NOT_EMBEDDED:{name}")
         if args.webview_full_fx_receipt:
             if args.webview_browser_beta and (args.webview_private_field or
                     b"ARMIX_BROWSER_WORKSPACE:BOOL=ON" not in cache):
                 raise ValueError("Browser beta requires the public WebView profile with CEF")
             effects = require_webview_full_fx(cache, executable, private_field=args.webview_private_field,
-                                              browser_beta=args.webview_browser_beta)
+                                              browser_beta=args.webview_browser_beta, require_bender=args.require_bender)
             args.webview_full_fx_receipt.write_text(json.dumps({
                 "evidence": "CONFIGURED_CACHE_AND_COMPILED_PE",
                 "mixerPresentation": "WEBVIEW_DESKTOP_PROFILE",

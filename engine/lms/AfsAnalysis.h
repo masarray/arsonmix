@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <numbers>
 #include <optional>
+#include "AfsSettings.h"
 
 namespace armix::lms::afs {
 // Non-RT-only analysis. One fixed FFT workspace, no heap or GUI dependency.
@@ -38,10 +39,10 @@ private:
         }
         for(std::size_t k=0;k<=half;++k)magnitude_[side][k]=std::abs(fft_[k])*float((k==0||k==half?2.:4.)/size);
     }
-    std::optional<Candidate> detect(unsigned side) noexcept {
+    std::optional<Candidate> detect(unsigned side,Options policy) noexcept {
         const auto& m=magnitude_[side];const auto step=rate_/size;
-        const auto lo=std::max<std::size_t>(5,static_cast<std::size_t>(std::ceil(80./step)));
-        const auto hi=std::min<std::size_t>(half-6,static_cast<std::size_t>(std::floor(std::min(16000.,rate_*.45)/step)));
+        const auto lo=std::max<std::size_t>(5,static_cast<std::size_t>(std::ceil(policy.lowHz()/step)));
+        const auto hi=std::min<std::size_t>(half-6,static_cast<std::size_t>(std::floor(std::min(policy.highHz(),rate_*.45)/step)));
         if(lo>hi)return {};
         // Strongest *prominent* local peak, independently for each channel.
         std::size_t best=0;double bestLevel=-120.;
@@ -49,7 +50,7 @@ private:
             if(m[k]<=m[k-1]||m[k]<m[k+1])continue;
             const auto level=db(m[k]);if(level< -45.||level<=bestLevel)continue;
             double floor=0.;for(int j=3;j<=5;++j)floor+=m[k-j]+m[k+j];
-            if(level-db(floor/6.)<18.)continue;
+            if(level-db(floor/6.)<(18.-2.*policy.profile))continue;
             best=k;bestLevel=level;
         }
         auto& t=track_[side];if(!best){t={};return {};}
@@ -60,7 +61,8 @@ private:
         t.hz=hz;t.growth+=std::clamp(level-t.last,0.,3.);t.last=level;++t.frames;
         // Require growth over a finite recent observation, not mere sustain.
         if(t.frames>16){t={hz,level,level,0.,1};return {};}
-        if(t.frames>=5&&level-t.first>=7.&&t.growth>=7.&&level> -30.){
+        const double growth=7.-policy.profile+2.*(1-policy.sensitivity);
+        if(t.frames>=unsigned(5-policy.profile)&&level-t.first>=growth&&t.growth>=growth&&level> -30.+6.*(1-policy.sensitivity)){
             Candidate out{hz,level-t.first,level,std::max(.5,step*.2)};t={hz,level,level,0.,1};return out;
         }
         return {};
@@ -85,7 +87,7 @@ public:
             mapping_[i]={std::min(half,static_cast<std::size_t>(std::ceil(low/step))),std::min(half,static_cast<std::size_t>(std::floor(high/step))),j,float(std::clamp(k-j,0.,1.))};
         }
     }
-    Result push(const std::array<float,hop>& l,const std::array<float,hop>& r,bool candidates,bool display=true) noexcept {
+    Result push(const std::array<float,hop>& l,const std::array<float,hop>& r,bool candidates,bool display=true,Options policy={}) noexcept {
         Result out;out.spectrum.fill(-90.f);
         for(std::size_t i=0;i<hop;++i){pcm_[0][cursor_]=std::isfinite(l[i])?l[i]:0.f;pcm_[1][cursor_]=std::isfinite(r[i])?r[i]:0.f;cursor_=(cursor_+1)%size;}
         filled_=std::min(size,filled_+hop);if(filled_<size||(!candidates&&!display))return out;
@@ -97,7 +99,7 @@ public:
             else for(const auto& side:magnitude_)value=std::max(value,std::lerp(side[m.nearest],side[m.nearest+1],m.mix));
             out.spectrum[i]=float(std::clamp(db(value),-90.,0.));
         }
-        if(candidates){auto l=detect(0),r=detect(1);out.candidate=l&&r?(l->growthDb>=r->growthDb?l:r):(l?l:r);}else track_={};
+        if(candidates){auto l=detect(0,policy),r=detect(1,policy);out.candidate=l&&r?(l->growthDb>=r->growthDb?l:r):(l?l:r);}else track_={};
         return out;
     }
 };
