@@ -148,7 +148,11 @@ class OperatorConsoleTests(unittest.TestCase):
         self.assertIn("viewportWidth:Math.round(window.innerWidth)",bridge)
         self.assertIn("presentNativeOnlyTools()",bridge)
         main=(ROOT/"src/Main.cpp").read_text(encoding="utf-8")
-        self.assertIn("browser_.resized(); // first visible HWND",main)
+        warmup=main.split("if (!webViewPeerWarmed_)",1)[1].split("publishRibbonWindowState();",1)[0]
+        self.assertLess(warmup.index("setStartupCompositorCloaked (true)"),
+                        warmup.index("setVisible (true);"))
+        self.assertLess(warmup.index("setVisible (true);"),
+                        warmup.index("browser_.resized();"))
         # Initial window sizing may restore a prior rectangle, but must still
         # fit the active display before the WebView is first navigated.
         self.assertLess(main.index("setBounds(bounds.x, bounds.y, bounds.width, bounds.height);", main.index("const auto& bounds = openedMixerPlacement_;")),
