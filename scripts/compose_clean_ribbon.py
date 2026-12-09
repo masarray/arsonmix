@@ -1,5 +1,6 @@
 """Compile owner-approved ribbon into existing Pages/native CSS owner."""
 from pathlib import Path
+from shutil import copyfile
 
 def apply_clean_ribbon(html: str, assets: Path) -> str:
     # Replace only the two historical bank vectors at assembly time. The
@@ -63,6 +64,8 @@ document.getElementById('wireWsSearch').addEventListener('input',e=>{"""),
     if html.count(old) != 1:
         raise ValueError("Clean Ribbon V6 WIRE navigation anchor drift")
     html = html.replace(old, new, 1)
+    wordmark = Path(__file__).resolve().parents[1] / "assets/startup/aurora-wordmark-chromium.png"
+    copyfile(wordmark, assets / wordmark.name)
     ribbon_css = Path(__file__).with_name("clean_ribbon_v6.css").read_text(encoding="utf-8")
     chrome = assets / "mixer-chrome-material.css"
     chrome.write_text(chrome.read_text(encoding="utf-8")+"\n"+ribbon_css+"\n",encoding="utf-8")

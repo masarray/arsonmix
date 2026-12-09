@@ -317,12 +317,25 @@ void showRecoveryNotice(const juce::String& title,const juce::String& message,
     recoveryNotice=std::make_unique<ArSonRecoveryNotice>(title,message,primary,cancel,std::move(callback));
 }
 
-void showWebViewStartupError (const juce::String& detail)
+void showMixerStartupError (const juce::String& detail, const juce::String& reason,
+                            bool browserBackendUnavailable = false)
 {
-    writeStartupDiagnostic("WEBVIEW_STARTUP_FAILED",detail);
+    writeStartupDiagnostic(reason,detail);
+#if defined(_WIN32)
+    if (!browserBackendUnavailable)
+    {
+        showRecoveryNotice("Mixer startup incomplete", detail+
+            "\n\nIf the problem repeats, open Diagnose ArSonMix Startup under ArSonMix Support in the Start menu.\n"
+            "Diagnostic: %LOCALAPPDATA%\\ArSonMix\\diagnostics\\startup-failure.txt",
+            "Close",{},[](bool){juce::JUCEApplication::getInstance()->systemRequestedQuit();});
+        return;
+    }
+#else
+    juce::ignoreUnused (browserBackendUnavailable);
+#endif
 #if defined(_WIN32)
     showRecoveryNotice("Mixer interface unavailable",
-        "The offline mixer needs Microsoft Edge WebView2 Runtime.\n\n"+detail+
+        "The embedded browser backend is unavailable. Edge and WebView2 Runtime are separate.\n\n"+detail+
         "\n\nChoose Repair WebView2 to open the official Microsoft download. "
         "If the problem persists, open Diagnose ArSonMix Startup under ArSonMix Support in the Start menu.\n"
         "Diagnostic: %LOCALAPPDATA%\\ArSonMix\\diagnostics\\startup-failure.txt",
@@ -18955,7 +18968,8 @@ private:
                 stopTimer();
                 if (onStartupStage_) onStartupStage_ (3);
                 if (!updaterProbeMode_)
-                    showWebViewStartupError ("The Windows compositor could not stage the mixer window.");
+                    showMixerStartupError ("The Windows compositor could not stage the mixer window.",
+                                           "WEBVIEW_COMPOSITOR_STAGE_FAILED");
                 else writeStartupDiagnostic ("WEBVIEW_COMPOSITOR_STAGE_FAILED");
                 return;
             }
@@ -18982,8 +18996,8 @@ private:
             engine_.stop();
             if (onStartupStage_) onStartupStage_ (3); // dismiss splash before error dialog
             if (!updaterProbeMode_)
-                showWebViewStartupError ("The embedded mixer did not initialize in 25 seconds."
-                                         " Check the WebView2 Runtime and browser-cache folder permissions.");
+                showMixerStartupError ("The mixer interface did not respond in 25 seconds.",
+                                       "WEBVIEW_GUI_READY_TIMEOUT");
             else
                 writeStartupDiagnostic("WEBVIEW_GUI_READY_TIMEOUT");
             return;
@@ -19981,7 +19995,8 @@ public:
                 systemRequestedQuit();
                 return;
             }
-            showWebViewStartupError ("Cannot create the browser-cache folder: " + folder.getFullPathName());
+            showMixerStartupError ("Cannot create the browser-cache folder: " + folder.getFullPathName(),
+                                   "WEBVIEW_PROFILE_UNWRITABLE");
             return;
         }
         if (!juce::WebBrowserComponent::areOptionsSupported (webViewOptions()))
@@ -19992,7 +20007,8 @@ public:
                 systemRequestedQuit();
                 return;
             }
-            showWebViewStartupError ("The native browser backend could not be initialized on this machine.");
+            showMixerStartupError ("The native browser backend could not be initialized on this machine.",
+                                   "WEBVIEW_BACKEND_UNAVAILABLE", true);
             return;
         }
         writeStartupDiagnostic("WEBVIEW_AWAITING_GUI_READY");
@@ -20112,7 +20128,8 @@ private:
         if (!window_->setStartupCompositorCloaked (false))
         {
             splash_.reset();
-            showWebViewStartupError ("The Windows compositor could not present the prepared mixer.");
+            showMixerStartupError ("The Windows compositor could not present the prepared mixer.",
+                                   "WEBVIEW_COMPOSITOR_PRESENT_FAILED");
             return;
         }
         startupMixerPresented_ = true;
