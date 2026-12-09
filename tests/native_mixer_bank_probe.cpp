@@ -3339,6 +3339,34 @@ int runBankProbe(int argc,char** argv){
             check(stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(raster,stream),"capture actual routing popup");
         }
         juce::PopupMenu::dismissAllActiveMenus();
+        NativeSvgMenuLook appLook(NativeSvgMenuLook::Face::application),
+                          appFlyoutLook(NativeSvgMenuLook::Face::applicationFlyout);
+        const auto appFont=appLook.getPopupMenuFont();
+        check(appFont==armix::ui::EmbeddedInterLookAndFeel::cssSize(12.f)&&appFont.getHeight()>11.f,
+              "application menu uses a 12px embedded Inter em, not an 11px line box");
+        int w=0,h=0;
+        appFlyoutLook.getIdealPopupMenuItemSize("New from I/O defaults",false,0,w,h);
+        check(w+2*appFlyoutLook.getPopupMenuBorderSize()>=244&&h==29,
+              "application cascade retains readable 28px rows and a gutter");
+        auto app=makeApplicationSvgMenu();
+        auto project=makeApplicationSvgMenu(true);project.addItem(9,"New from I/O defaults");
+        app.addSubMenu("Project",project);
+        app.addItem(1,juce::String::fromUTF8("Open mixer (.smix)…"));
+        app.addSectionHeader("Native auxiliary tools");
+        app.addItem(6,"MIDI & Control Surfaces");
+        app.addItem(13,"Hide Browser (keep audio)");
+        app.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&anchor));
+        auto* appPeer=juce::Component::getCurrentlyModalComponent();
+        check(appPeer&&appPeer->isShowing(),"application menu uses the real anchored popup");
+        const auto appRaster=appPeer->createComponentSnapshot(appPeer->getLocalBounds());
+        check(appRaster.isValid()&&appRaster.getWidth()>=224,"application menu popup width matches WebView");
+        if(argc>1){
+            const auto file=juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(argv[1])).getSiblingFile("native-application-menu-debug.png");
+            check(!file.exists()||file.deleteFile(),"replace application menu raster");
+            juce::FileOutputStream stream(file);
+            check(stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(appRaster,stream),"capture actual application popup");
+        }
+        juce::PopupMenu::dismissAllActiveMenus();
         anchor.removeFromDesktop();
     }
     {

@@ -9,7 +9,10 @@ namespace armix::native_mixer {
 class NativeSvgMenuLook : public juce::LookAndFeel_V4 {
 public:
     static constexpr juce::uint32 body=0xff161b1f,row=0xff1a2024,lit=0xff294757;
-    explicit NativeSvgMenuLook(bool routing=false):routingMetal(routing){
+    enum class Face { utility, routing, application, applicationFlyout };
+    explicit NativeSvgMenuLook(Face face=Face::utility)
+        :routingMetal(face==Face::routing),application(face==Face::application||face==Face::applicationFlyout),
+         flyout(face==Face::applicationFlyout){
         setColour(juce::PopupMenu::backgroundColourId,juce::Colour(body));
         setColour(juce::PopupMenu::textColourId,juce::Colour(0xffd1e3ed));
         setColour(juce::PopupMenu::headerTextColourId,juce::Colour(0xffd1e8f2));
@@ -17,8 +20,18 @@ public:
         setColour(juce::PopupMenu::highlightedTextColourId,juce::Colour(0xffe7f6fa));
     }
     int getPopupMenuBorderSize() override{return routingMetal?7:5;}
-    juce::Font getPopupMenuFont() override{return juce::Font(juce::FontOptions(11.f));}
+    // CSS 12px is an em size; FontOptions(12) instead specifies JUCE's full
+    // ascent + descent, shrinking the visible glyphs. Use the embedded Inter em.
+    juce::Font getPopupMenuFont() override{
+        return application?armix::ui::EmbeddedInterLookAndFeel::cssSize(12.f):juce::Font(juce::FontOptions(11.f));
+    }
     void getIdealPopupMenuItemSize(const juce::String& text,bool separator,int standard,int& w,int& h) override{
+        if(application){
+            h=separator?7:juce::jmax(29,standard);
+            const auto floor=(flyout?244:224)-2*getPopupMenuBorderSize();
+            w=separator?0:juce::jmax(floor,juce::roundToInt(juce::TextLayout::getStringWidth(getPopupMenuFont(),text))+52);
+            return;
+        }
         h=separator?7:juce::jmax(routingMetal?29:27,standard);
         w=separator?0:juce::jmax(routingMetal?220:138,juce::roundToInt(juce::TextLayout::getStringWidth(getPopupMenuFont(),text))+(routingMetal?38:66));
     }
@@ -28,18 +41,28 @@ public:
         {
             juce::Graphics::ScopedSaveState clip(g);
             juce::Path edge;edge.addRoundedRectangle(shell,4.f);g.reduceClipRegion(edge);
-            if(routingMetal){
+            if(application){
+                // Assembled WebView #moreTools uses the shared brushed chassis.
+                g.setColour(juce::Colour(0xff303336));g.fillRect(0,0,w,h);
+                const auto& grain=HardwareArtwork::sharedConsoleGrain();
+                if(grain.isValid()){g.setTiledImageFill(grain,0,0,.40f);g.fillRect(0,0,w,h);}
+                juce::ColourGradient metal(juce::Colour(0xc735383b),0,0,juce::Colour(0xd9282b2e),0,float(h),false);
+                metal.addColour(.4,juce::Colour(0xcf2e3134));
+                g.setGradientFill(metal);g.fillRect(0,0,w,h);
+            }else if(routingMetal){
                 juce::ColourGradient metal(juce::Colour(0xff45494d),0,0,juce::Colour(0xff292e32),0,float(h),false);
                 g.setGradientFill(metal);g.fillRect(0,0,w,h);
                 const auto& grain=HardwareArtwork::sharedConsoleGrain();
                 if(grain.isValid()){g.setTiledImageFill(grain,0,0,.42f);g.fillRect(0,0,w,h);}
             }else HardwareArtwork::drawPopupChassis(g,{0,0,w,h});
         }
-        g.setColour(juce::Colour(routingMetal?0xff797f83:0xff3b4f5c));g.drawRoundedRectangle(shell,routingMetal?5.f:4.f,1.f);
+        g.setColour(juce::Colour(application?(flyout?0xff53575a:0xff526977):routingMetal?0xff797f83:0xff3b4f5c));
+        g.drawRoundedRectangle(shell,(application||routingMetal)?5.f:4.f,1.f);
     }
     void drawPopupMenuSectionHeader(juce::Graphics& g,const juce::Rectangle<int>& a,const juce::String& section) override{
-        g.setColour(juce::Colour(0xffd1e8f2));g.setFont(getPopupMenuFont());
-        g.drawFittedText(section,a.reduced(8,0),juce::Justification::centredLeft,1,.76f);
+        g.setColour(juce::Colour(application?0xff9fb5c1:0xffd1e8f2));
+        g.setFont(application?armix::ui::EmbeddedInterLookAndFeel::cssSize(11.f):getPopupMenuFont());
+        g.drawFittedText(section,a.reduced(8,0),juce::Justification::centredLeft,1,application?1.f:.76f);
     }
     void drawPopupMenuItem(juce::Graphics& g,const juce::Rectangle<int>& a,bool separator,
         bool active,bool hover,bool ticked,bool submenu,const juce::String& text,
@@ -49,13 +72,22 @@ public:
             g.drawHorizontalLine(a.getCentreY(),float(a.getX()+4),float(a.getRight()-4));
             return;
         }
-        g.setColour(juce::Colour(routingMetal?(active&&hover?0xff384b51:0xff253035):(active&&(hover||ticked)?lit:row)));
-        g.fillRoundedRectangle(a.toFloat().reduced(0,.5f),routingMetal?3.f:2.f);
+        if(application){
+            if(active&&(hover||ticked)){
+                const auto face=a.toFloat().reduced(0,.5f);
+                g.setColour(juce::Colour(0xff2a4858));g.fillRoundedRectangle(face,3.f);
+                g.setColour(juce::Colour(0xff3b687b));g.drawRoundedRectangle(face.reduced(.5f),2.5f,1.f);
+            }
+        }else{
+            g.setColour(juce::Colour(routingMetal?(active&&hover?0xff384b51:0xff253035):(active&&(hover||ticked)?lit:row)));
+            g.fillRoundedRectangle(a.toFloat().reduced(0,.5f),routingMetal?3.f:2.f);
+        }
         if(routingMetal&&active&&ticked){
             g.setColour(juce::Colour(0xff8ec5d0));g.fillRoundedRectangle(a.toFloat().withWidth(2.f).reduced(0,5.f),1.f);
         }
         auto label=a.reduced(8,0);
-        const auto ink=(custom?*custom:juce::Colour(0xffd1e3ed)).withMultipliedAlpha(active?1.f:.52f);
+        const auto ink=(custom?*custom:juce::Colour(application?(active&&hover?0xffeffaff:0xffdce9ef):0xffd1e3ed))
+            .withMultipliedAlpha(active?1.f:(application?.45f:.52f));
         if(icon){
             icon->drawWithin(g,label.removeFromLeft(18).toFloat().reduced(2),juce::RectanglePlacement::centred,active?1.f:.52f);
             label.removeFromLeft(3);
@@ -73,14 +105,14 @@ public:
             g.drawFittedText(shortcut,label.removeFromRight(width),juce::Justification::centredRight,1,.76f);
             label.removeFromRight(4);
         }
-        g.drawFittedText(text,label,juce::Justification::centredLeft,1,.76f);
+        g.drawFittedText(text,label,juce::Justification::centredLeft,1,application?1.f:.76f);
     }
     void drawPopupMenuUpDownArrow(juce::Graphics& g,int w,int h,bool up) override{
         g.setColour(juce::Colour(body));g.fillRect(1,0,w-2,h);
         chevron(g,{float(w)*.5f,float(h)*.5f},juce::Colour(0xffa9c6d1),up?juce::MathConstants<float>::pi:0.f);
     }
 private:
-    bool routingMetal=false;
+    const bool routingMetal,application,flyout;
     static void stroke(juce::Graphics& g,const juce::Path& p,juce::AffineTransform t,juce::Colour ink){
         g.setColour(ink);g.strokePath(p,juce::PathStrokeType(1.1f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded),t);
     }
@@ -126,7 +158,13 @@ inline juce::PopupMenu makeMixerSvgMenu(){
     juce::PopupMenu menu;menu.setLookAndFeel(&look);return menu;
 }
 inline juce::PopupMenu makeRoutingSvgMenu(){
-    static NativeSvgMenuLook look(true);
+    static NativeSvgMenuLook look(NativeSvgMenuLook::Face::routing);
     juce::PopupMenu menu;menu.setLookAndFeel(&look);return menu;
 }
+inline juce::PopupMenu makeApplicationSvgMenu(bool subMenu=false){
+    static NativeSvgMenuLook root(NativeSvgMenuLook::Face::application),
+                             flyout(NativeSvgMenuLook::Face::applicationFlyout);
+    juce::PopupMenu menu;menu.setLookAndFeel(subMenu?&flyout:&root);return menu;
+}
+
 }

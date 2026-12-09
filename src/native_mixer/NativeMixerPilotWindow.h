@@ -323,8 +323,8 @@ private:
         file.setTitle(juce::String::fromUTF8("ArSonMix — session and tools menu"));
         file.onClick=[this]{
             if(!nativeActive()||!dispatchFile)return;
-            auto menu=makeMixerSvgMenu();
-            auto projectMenu=makeMixerSvgMenu();
+            auto menu=makeApplicationSvgMenu();
+            auto projectMenu=makeApplicationSvgMenu(true);
             static constexpr const char* names[]={"New Project · empty mixer","New from I/O defaults","Reset I/O to defaults","Open session archive"};
             for(int i=0;i<4;++i)projectMenu.addItem(9+i,juce::String::fromUTF8(names[i]));
             menu.addSubMenu("Project",projectMenu);
