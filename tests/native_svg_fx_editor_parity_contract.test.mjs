@@ -32,11 +32,15 @@ test('native FIELD docs and diagnostic do not require WebView2 for a matching na
   assert.match(read('scripts/package_native_windows.ps1'),/if \(\$NativeSvgField\) \{"docs\/NATIVE_SVG_FIELD_README.md"\} else \{"README.md"\}/);
 });
 
-test('native mixer reveals before audio restore and paints acknowledged PFL selection while MON is absent',()=>{
+test('native splash waits for the real mixer workspace and PFL still paints without MON',()=>{
   const source=readFileSync('src/Main.cpp','utf8').replace(/\r\n/g,'\n');
   const bank=readFileSync('src/native_mixer/NativeMixerBank.h','utf8');
-  const start=source.indexOf('NATIVE_STARTUP_SHELL_READY');
-  assert.ok(start>0 && start<source.indexOf('audioEngineStarted_ = true;',start));
+  assert.doesNotMatch(source,/NATIVE_STARTUP_SHELL_READY/);
+  assert.match(source,/const bool ready = workspaceAvailable && nativeStartupWorkspaceStaged_ && !startupIsolatedRestorePending_/);
+  assert.match(source,/const bool graceExpired = [^;]* >= 8000u/);
+  assert.match(source,/if \(!workspaceAvailable\)\s*nativeMixerHost_->presentAudioIoRecovery/);
+  assert.match(source,/nativeStartupWorkspaceStaged_ = mixerSessionStartupInspected_[^;]*visibleStrips\(\) > 0/);
+  assert.match(source,/nativeGuiReady_&&nativeMixerHost_&&mixerWindowPresented_/);
   assert.match(bank,/pfl\.setAcceptedFace\(p\.pflRequested==c\.id\?KeyFace::on:KeyFace::off\)/);
   assert.match(bank,/pfl\.setIntentAvailable\(p\.allows\(c,"SET_PFL"\)\)/);
 });

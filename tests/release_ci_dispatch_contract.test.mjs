@@ -453,3 +453,35 @@ test('Browser Beta qualifies once and promotion reuses only the exact successful
   assert.match(wf,/gh api .*\/actions\/runs\/\$CANDIDATE_RUN/);
   assert.match(wf,/WEBVIEW_GENUINE_\$\{baseline\}_UPGRADE_PASS/);
 });
+
+test('Windows release runs mixer and Browser in parallel, then verifies only same-run transfers',()=>{
+  const file=readFileSync(new URL('../.github/workflows/alpha-preview-publish.yml',import.meta.url),'utf8');
+  const job=(name,next)=>file.split(`\n  ${name}:\n`)[1]?.split(`\n  ${next}:\n`)[0]||'';
+  const mixer=job('alpha','browser'), browser=job('browser','package'), pack=job('package','publish'), publish=file.split('\n  publish:\n')[1];
+  assert.ok(mixer&&browser&&pack&&publish);
+  assert.doesNotMatch(mixer,/^    needs:/m);
+  assert.doesNotMatch(browser,/^    needs:/m);
+  assert.match(browser,/release_tag == 'v0\.5\.0-beta\.3' && inputs\.promote_run == ''/);
+  assert.match(mixer,/Copy-Item -LiteralPath build\/CMakeCache\.txt -Destination mixer-stage\/build\/CMakeCache\.txt/);
+  assert.doesNotMatch(mixer,/browse[r_-]+workspace_smoke\.exe/i);
+  assert.match(browser,/cef-windows-x64-sdk-\$\{\{ env\.CEF_SDK_SHA256 \}\}/);
+  assert.match(browser,/Pinned CEF download mismatch/);
+  assert.match(browser,/browser_workspace_smoke\.exe/);
+  assert.match(pack,/needs: \[alpha, browser\]/);
+  assert.match(pack,/needs\.browser\.result == 'success'/);
+  assert.match(pack,/needs\.browser\.result == 'skipped'/);
+  assert.match(pack,/name: \$\{\{ needs\.alpha\.outputs\.artifact_name \}\}/);
+  assert.match(pack,/name: \$\{\{ needs\.browser\.outputs\.artifact_name \}\}/);
+  assert.doesNotMatch(pack,/run-id:|workflow:|cmake --build/);
+  assert.match(pack,/Get-FileHash -LiteralPath \$archive -Algorithm SHA256/);
+  assert.match(pack,/Qualified mixer EXE identity mismatch/);
+  assert.match(pack,/repository: masarray\/antivals\s+ref: 91fc3db70b5ba1d628a1979965f3864937f241d0\s+path: av-source\s+sparse-checkout: \/LICENSE/);
+  assert.match(browser,/name: Extract the verified CEF SDK\s+timeout-minutes: 8/);
+  assert.match(browser,/name: Configure and compile the pinned Browser worker\s+timeout-minutes: 24/);
+  assert.match(pack,/verify_browser_runtime_tree\.py --root browser-stage --sha \$env:EXPECTED_SHA/);
+  assert.match(pack,/WEBVIEW_GENUINE_\$\{baseline\}_ROLLBACK_PASS/);
+  assert.match(pack,/name: windows-release-\$\{\{ inputs\.expected_sha \}\}/);
+  assert.match(publish,/needs\.package\.result == 'success'/);
+  assert.match(publish,/inputs\.promote_run != '' && needs\.alpha\.result == 'skipped' && needs\.package\.result == 'skipped'/);
+  assert.match(publish,/run-id: \$\{\{ inputs\.promote_run \}\}/);
+});

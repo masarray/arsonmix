@@ -2032,6 +2032,9 @@ private:
     bool startupPresentationRequested_ = false;
     bool startupPresentationReleased_ = false;
     juce::uint32 startupPresentationRequestTick_ = 0;
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+    bool nativeStartupWorkspaceStaged_ = false;
+#endif
     std::function<juce::var(const juce::var&)> onUpdateCenter_;
     // UI preference is machine-user scoped, not a .smix field or browser
     // profile setting. It survives switching to the safe WebView2 profile.
@@ -20863,6 +20866,25 @@ private:
 
     void timerCallback() override
     {
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        // The independent splash covers a staged, cloaked peer. A slow saved
+        // FX restore must not keep a usable workspace hidden indefinitely.
+        if (!updaterProbeMode_ && nativeGuiReady_ && !startupPresentationReleased_ && nativeMixerHost_)
+        {
+            const bool workspaceAvailable = nativeMixerHost_->nativeSurface().visibleStrips() > 0;
+            const bool ready = workspaceAvailable && nativeStartupWorkspaceStaged_ && !startupIsolatedRestorePending_;
+            const bool graceExpired = juce::Time::getMillisecondCounter() - guiReadyTick_ >= 8000u;
+            if (ready || graceExpired)
+            {
+                if (!workspaceAvailable)
+                    nativeMixerHost_->presentAudioIoRecovery(startupAudioSetupMissingProfile_);
+                startupPresentationReleased_ = true;
+                diagnostics_.record (ready ? "NATIVE_STARTUP_WORKSPACE_READY" : "NATIVE_STARTUP_RECOVERY_PRESENTED",
+                                     workspaceAvailable ? "Canonical mixer workspace staged" : "Audio I/O available; workspace still pending");
+                if (onStartupStage_) onStartupStage_ (2);
+            }
+        }
+#endif
 #if defined(_WIN32)
         // JUCE can exit kiosk mode on WM_ACTIVATEAPP before F11 arrives.
         // Restore the saved window mode and publish the same state as an explicit exit.
@@ -21034,30 +21056,19 @@ private:
                 if (onStartupStage_) onStartupStage_ (2);
             }
         }
-#else
-        // The native surface was installed on the preceding message-loop tick.
-        // Reveal it before touching the audio device or restoring saved FX.
-        if (!updaterProbeMode_ && nativeGuiReady_ && !startupPresentationReleased_)
-        {
-            if (startupPresentationRequested_)
-            {
-                startupPresentationReleased_ = true;
-                diagnostics_.record ("NATIVE_STARTUP_SHELL_READY", "Native surface installed before audio restore");
-                if (onStartupStage_) onStartupStage_ (2);
-            }
-            else
-                startupPresentationRequested_ = true;
-        }
 #endif
         // Health probes verify WebView/native readiness without opening any
         // audio device, restoring plugins or writing a replacement .smix.
         if (updaterProbeMode_ && audioEngineStarted_)
             return;
-        // Interactive GUI presentation precedes normal device discovery. Reuse the
-        // existing timer; never add a worker or poll the audio callback.
+        // The SVG peer can stage its canonical workspace while cloaked. The
+        // legacy WebView path still needs its interactive shell presented first.
         if (!audioEngineStarted_)
         {
-            if (!mixerPresentationReady() || (!updaterProbeMode_ && !mixerWindowPresented_) ||
+            if (!mixerPresentationReady() ||
+#if !defined(ARMIX_NATIVE_MIXER_PRIMARY)
+                (!updaterProbeMode_ && !mixerWindowPresented_) ||
+#endif
                 mixerSessionWorker_.busy() || logicalVendorEditor_ ||
                 juce::Time::getMillisecondCounter() - guiReadyTick_ < 150u)
                 return;
@@ -21207,8 +21218,8 @@ private:
                 !armix::session::NativeMixerSessionStore(settingsDirectory()).exists() &&
                 startupError_.isEmpty())
                 inspectFirstRunAudio();
-            // The visible GUI receives authoritative session/status snapshots
-            // as preparation progresses; no audio admission is inferred from presentation.
+            // The GUI receives authoritative session/status snapshots as
+            // preparation progresses; presentation is not audio admission.
         }
         // Factory entries are published only after asynchronous manifest
         // verification. Restore once they are visible, never reject a saved
@@ -21787,10 +21798,13 @@ private:
             if(auto* surface=nativeMixerTarget())surface->snapshot(snapshot);
 #endif
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
-            // Ordinary runtime receipt, after the actual canonical snapshot.
-            // File I/O remains on the existing bounded diagnostic worker.
+            // Require a real nonempty canonical projection before the next
+            // message-loop turn can reveal the window. Record only after reveal.
+            if (!updaterProbeMode_ && !startupPresentationReleased_)
+                nativeStartupWorkspaceStaged_ = mixerSessionStartupInspected_ && nativeGuiReady_ && nativeMixerHost_ &&
+                    nativeMixerHost_->nativeActive() && nativeMixerHost_->nativeSurface().visibleStrips() > 0;
             if(!nativePrimaryStartupRecorded_&&!updaterProbeMode_&&
-               mixerSessionStartupInspected_&&nativeGuiReady_&&nativeMixerHost_&&
+               mixerSessionStartupInspected_&&nativeGuiReady_&&nativeMixerHost_&&mixerWindowPresented_&&
                nativeMixerHost_->nativeActive()&&nativeMixerHost_->nativeSurface().visibleStrips()>0&&getPeer()){
                 auto receipt=std::make_unique<juce::DynamicObject>();
                 receipt->setProperty("sourceCommit",juce::String(ARMIX_BUILD_SOURCE_SHA));

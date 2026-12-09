@@ -280,7 +280,7 @@ test("dedicated native FIELD starts without constructing or negotiating a WebVie
  assert.match(source,/#if defined\(ARMIX_NATIVE_MIXER_PRIMARY\)\s*writeStartupDiagnostic\("NATIVE_JUCE_STARTUP"\);\s*#else\s*writeStartupDiagnostic\("WEBVIEW_PROFILE_PREFLIGHT"\)/);
  assert.match(source,/return nativeGuiReady_;\s*#else\s*return browser_\.loaded;/);
  assert.doesNotMatch(source,/return nativeGuiReady_ \|\| browser_\.loaded/);
- assert.match(source,/if \(!mixerPresentationReady\(\) \|\| \(!updaterProbeMode_ && !mixerWindowPresented_\) \|\|\s*mixerSessionWorker_/);
+ assert.match(source,/if \(!mixerPresentationReady\(\) \|\|\s*#if !defined\(ARMIX_NATIVE_MIXER_PRIMARY\)\s*\(!updaterProbeMode_ && !mixerWindowPresented_\) \|\|\s*#endif\s*mixerSessionWorker_/);
  assert.match(source,/bool launchSmartUpdater \(bool applyStaged,bool checkNow=false\)\s*\{\s*#if defined\(ARMIX_NATIVE_MIXER_PRIMARY\)\s*juce::ignoreUnused\(applyStaged,checkNow\);return false;/);
  assert.match(source,/browser_\.isShowing\(\)\|\|browser_\.created\(\)/);
  assert.match(source,/result->setProperty\("visibleStrips",static_cast<int>\(strips\)\)/);
