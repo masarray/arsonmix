@@ -207,37 +207,52 @@ function install(){
    window.addEventListener('resize',reportRibbonMetrics,{passive:true});
    reportRibbonMetrics();
    browserBackend.emitEvent('arMixBrowserWorkspace',{operation:'READY'});
-   // A native dock HWND sits over the WebView, so CSS z-index cannot put a
-   // mixer modal above it. Relay only visible foreground modal transitions.
-   // Browser availability, dock layout and media transport stay independent.
-   const modalSelector='[aria-modal="true"],dialog[open]';
-   let modalActive=null;
-   const publishModal=()=>{
-     const active=Array.from(document.querySelectorAll(modalSelector)).some(el=>{
-       if(el.matches('dialog')&&!el.matches(':modal')&&el.getAttribute('aria-modal')!=='true')return false;
-       return !el.closest('[hidden]')&&el.getClientRects().length>0&&getComputedStyle(el).visibility==='visible';
-     });
-     if(active===modalActive)return;
-     modalActive=active;
-     browserBackend.emitEvent('arMixBrowserWorkspace',{operation:'SHELL_MODAL',active});
+   // The Browser is a base HWND. Share foreground geometry once for all
+   // popup surfaces; native shell regions enforce both paint and hit order.
+   const selector='[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"],dialog,[popover],[data-armix-mixer-foreground],.more-tools-panel';
+   const modalSelector='[aria-modal="true"],dialog:modal';
+   let foregroundFrame=0,lastForeground='',registryDirty=true,candidates=[];
+   const updateForeground=()=>{
+     foregroundFrame=0;
+     if(registryDirty){candidates=Array.from(document.querySelectorAll(selector));registryDirty=false;}
+     let modal=false,overflow=false;
+     const regions=[];
+     for(const el of candidates){
+       if(el.closest('[hidden],[aria-hidden="true"]')||!el.getClientRects().length||
+          getComputedStyle(el).visibility!=='visible')continue;
+       if(el.matches('dialog')&&!el.open)continue;
+       if(el.hasAttribute('popover')&&!el.matches(':popover-open'))continue;
+       if(el.matches(modalSelector))modal=true;
+       const r=el.getBoundingClientRect();
+       if(r.width<=0||r.height<=0)continue;
+       if(regions.length>=64){overflow=true;break;}
+       // Include the small physical popup edge/shadow in the foreground.
+       const pad=8,x=Math.floor(r.x)-pad,y=Math.floor(r.y)-pad;
+       regions.push([x,y,Math.ceil(r.right)+pad-x,Math.ceil(r.bottom)+pad-y]);
+     }
+     const snapshot={operation:'SHELL_FOREGROUND',modal:modal||overflow,regions};
+     const key=JSON.stringify(snapshot);
+     if(key!==lastForeground){lastForeground=key;browserBackend.emitEvent('arMixBrowserWorkspace',snapshot);}
+     // Poll geometry only while an actual foreground can move over the dock.
+     if(regions.length&&header.parentElement.hasAttribute('data-armix-browser-docked'))scheduleForeground();
    };
-   const relatesToModal=node=>node?.nodeType===1&&(node.matches(modalSelector)||!!node.querySelector(modalSelector));
-   const modalObserver=new MutationObserver(records=>{
-     for(const rec of records){
-       if(rec.type==='attributes'){
-         if(rec.attributeName==='open'&&rec.target.matches('dialog')||
-            rec.attributeName==='aria-modal'||relatesToModal(rec.target)){
-           publishModal();return;
-         }
-       }else if(Array.from(rec.addedNodes).some(relatesToModal)||
-                 Array.from(rec.removedNodes).some(relatesToModal)){
-         publishModal();return;
+   function scheduleForeground(){if(!foregroundFrame)foregroundFrame=requestAnimationFrame(updateForeground);}
+   const relates=node=>node?.nodeType===1&&(node.matches(selector)||!!node.querySelector(selector));
+   const foregroundObserver=new MutationObserver(records=>{
+     for(const r of records){
+       if(r.type==='attributes'?(r.attributeName==='data-armix-browser-docked'||r.attributeName==='data-armix-mixer-foreground'||
+          r.attributeName==='aria-modal'||relates(r.target)||
+          (r.attributeName==='open'&&r.target.matches('dialog'))):
+          Array.from(r.addedNodes).some(relates)||Array.from(r.removedNodes).some(relates)){
+         registryDirty=true;scheduleForeground();return;
        }
      }
    });
-   modalObserver.observe(document.body,{subtree:true,childList:true,attributes:true,
-                                        attributeFilter:['hidden','open','aria-modal']});
-   publishModal();
+   foregroundObserver.observe(document.body,{subtree:true,childList:true,attributes:true,
+       attributeFilter:['hidden','open','aria-hidden','aria-modal','data-armix-browser-docked','data-armix-mixer-foreground']});
+   document.addEventListener('toggle',scheduleForeground,true);
+   window.addEventListener('resize',scheduleForeground,{passive:true});
+   scheduleForeground();
  }
  // Exact V6 right-hand caption: independent from the tablist, no web fullscreen
  // or browser close simulation. Only the native host can admit these actions.

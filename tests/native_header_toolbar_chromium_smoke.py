@@ -522,26 +522,41 @@ def assert_native_docked_browser_shell(browser, bundle_path):
         assert box["x"]>=dock_left and box["x"]+box["width"]<=dock_left+dock_width
         page.locator("#ribbonBrowserMenuYouTube").click()
         assert page.evaluate("()=>window.__events.at(-1).payload.operation")=="YOUTUBE"
+        # A modeless FX surface remains interactive above the dock without
+        # diluting the app-wide modal state or stealing the rest of Browser.
+        initial_x=width//2-90
+        page.evaluate("""(x)=>{
+          const pane=document.createElement('section');pane.id='field-modeless';
+          pane.setAttribute('data-armix-mixer-foreground','');
+          Object.assign(pane.style,{position:'fixed',top:'130px',left:x+'px',width:'270px',height:'180px'});
+          document.body.append(pane);
+        }""", initial_x)
+        region_sent="""(x)=>window.__events.filter(e=>e.name==='arMixBrowserWorkspace'&&
+          e.payload.operation==='SHELL_FOREGROUND').at(-1)?.payload.regions.some(r=>r[0]===x-8&&r[1]===122)"""
+        page.wait_for_function(region_sent,arg=initial_x)
+        page.evaluate("x=>document.getElementById('field-modeless').style.left=x+'px'",initial_x+27)
+        page.wait_for_function(region_sent,arg=initial_x+27)
+        page.evaluate("()=>document.getElementById('field-modeless').remove()")
+        page.wait_for_function("""()=>!window.__events.filter(e=>e.name==='arMixBrowserWorkspace'&&
+          e.payload.operation==='SHELL_FOREGROUND').at(-1)?.payload.regions.some(r=>r[1]===122)""")
         # Actual bundled Audio I/O modal, not an artificial popup. The
         # bridge's shell-modal signal is independent from Browser I/O.
         page.evaluate("()=>window.__nativeListeners.get('arMixOpenAudioIO')()")
         audio=page.get_by_role("dialog",name="Audio hardware setup")
         audio.wait_for(state="visible")
         page.wait_for_function("""()=>window.__events.filter(e=>
-          e.name==='arMixBrowserWorkspace'&&e.payload.operation==='SHELL_MODAL').at(-1)?.payload.active===true""")
+          e.name==='arMixBrowserWorkspace'&&e.payload.operation==='SHELL_FOREGROUND').at(-1)?.payload.modal===true""")
         assert body.bounding_box()["width"]==dock_width
         assert toolbar.bounding_box()["width"]==width
-        modal_count=page.evaluate("""()=>window.__events.filter(e=>
-          e.name==='arMixBrowserWorkspace'&&e.payload.operation==='SHELL_MODAL').length""")
         page.evaluate("""()=>{const d=document.createElement('dialog');d.id='nested-dock-test';
           document.body.append(d);d.showModal()}""")
         page.locator("#nested-dock-test").wait_for(state="visible")
         page.evaluate("""()=>{const d=document.querySelector('#nested-dock-test');d.close();d.remove()}""")
         assert page.evaluate("""()=>window.__events.filter(e=>
-          e.name==='arMixBrowserWorkspace'&&e.payload.operation==='SHELL_MODAL').length""")==modal_count
+          e.name==='arMixBrowserWorkspace'&&e.payload.operation==='SHELL_FOREGROUND').at(-1)?.payload.modal===true""")
         audio.locator("[data-audio-close]").click()
         page.wait_for_function("""()=>window.__events.filter(e=>
-          e.name==='arMixBrowserWorkspace'&&e.payload.operation==='SHELL_MODAL').at(-1)?.payload.active===false""")
+          e.name==='arMixBrowserWorkspace'&&e.payload.operation==='SHELL_FOREGROUND').at(-1)?.payload.modal===false""")
         assert body.bounding_box()["width"]==dock_width
         page.evaluate("""()=>window.__nativeListeners.get('arMixBrowserWorkspaceState')(
           {available:true,visible:false,canClose:true,dockBodyWidth:0,dockBodyLeft:0})""")

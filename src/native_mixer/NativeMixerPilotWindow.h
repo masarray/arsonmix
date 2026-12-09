@@ -329,9 +329,16 @@ private:
             menu.addItem(3,"Performance Monitor");menu.addItem(4,"ArSon SoundPad");menu.addItem(5,"ArSon Player");menu.addItem(6,"MIDI & Control Surfaces");
             menu.addItem(8,"Plugin Manager");
             if(legacy){menu.addSeparator();menu.addItem(7,"Compatibility Tools");}
+            if(onBrowser){
+                menu.addSeparator();
+                menu.addItem(13,browserMenuLabel?browserMenuLabel():juce::String("Open Browser"));
+                menu.addItem(14,"YouTube");
+                if(browserCanClose&&browserCanClose())menu.addItem(15,"Close Browser (stop audio)");
+            }
             menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&file),
                 [safe=juce::Component::SafePointer<NativeMixerHostSurface>(this)](int result){
-                    if(!safe||!safe->nativeActive()||!safe->dispatchFile||result<1||result>12)return;
+                    if(!safe||!safe->nativeActive()||!safe->dispatchFile||result<1||result>15)return;
+                    if(result>=13){if(safe->onBrowser)safe->onBrowser(result-13);return;}
                     if(result>=9){
                         const auto action=static_cast<ProjectAction>(result-9);
                         if(auto intent=safe->native.readProjectIntent(action))safe->project.open(std::move(*intent));
@@ -413,12 +420,24 @@ public:
         soundPad->setVisible(false);soundPad->reset();resized();
     }
     NativeSoundPadStrip* soundPadStrip()const noexcept{return soundPad.get();}
+    // Viewport ownership only. The window chrome/ribbon and native dialogs
+    // keep using the full host rectangle and remain above the Browser sibling.
+    std::function<void(int)> onBrowser;
+    std::function<juce::String()> browserMenuLabel;
+    std::function<bool()> browserCanClose;
+    int browserRibbonBottom()const noexcept{return headerHeight+NativeMixerBank::workflowRibbonHeight;}
+    void setBrowserMixerBody(juce::Rectangle<int> body){
+        if(browserMixerBody==body)return;
+        browserMixerBody=body;
+        resized();
+    }
     void openAudioIo(){if(nativeActive()){selectWorkflow(5);native.closeRouting();audioPanel.open();}}
     void presentAudioIoRecovery(bool firstSetup=false){
         if(!nativeActive()||audioPanel.isVisible())return;
         audioPanel.openForSetup(firstSetup);
     }
     std::function<void()> onAudioIoPresented;
+    bool audioIoShowing()const noexcept{return audioPanel.isShowing();}
     void deviceInventory(const juce::var& v){audioPanel.acceptInventory(v);}
     void secondaryOutputInventory(const juce::var& v){audioPanel.secondaryInventory(v);}
     void secondaryOutputAck(const juce::var& v){audioPanel.secondaryAck(v);}
@@ -466,14 +485,17 @@ public:
             statusBounds=bar.reduced(4,0);
         }
         if(legacy)legacy->setBounds(area);
-        const bool padOpen=nativeSelected&&soundPad&&soundPad->isVisible()&&area.getHeight()>0;
-        const auto geometry=responsiveBankGeometry(area.getWidth(),padOpen);
+        const auto mixerArea=browserMixerBody.isEmpty()?area:area.getIntersection(browserMixerBody);
+        const bool padOpen=nativeSelected&&soundPad&&soundPad->isVisible()&&mixerArea.getHeight()>0;
+        const auto geometry=responsiveBankGeometry(mixerArea.getWidth(),padOpen);
         // Preserve an unobstructed fixed STOP target. Limit only the command
         // lanes; the strip bank, MAIN and footer still own the complete area.
         const int ribbonInset=nativeSelected&&stop.isVisible()
             ? std::clamp(area.getRight()-stop.getX()+4,0,area.getWidth()) : 0;
-        native.setMixerRibbonTrailingInset(ribbonInset);
-        native.setResponsiveBounds(area,geometry.dockWidth>0?
+        const int mixerRibbonInset=nativeSelected&&stop.isVisible()
+            ?std::clamp(mixerArea.getRight()-stop.getX()+4,0,mixerArea.getWidth()):0;
+        native.setMixerRibbonTrailingInset(mixerRibbonInset);
+        native.setResponsiveBounds(mixerArea,geometry.dockWidth>0?
             std::optional<std::size_t>{geometry.mainBank}:std::nullopt,
             padOpen?soundPad.get():nullptr,geometry.dockWidth);
         const auto ioArea=getLocalBounds().reduced(12);
@@ -514,6 +536,10 @@ public:
             tools=ribbon.getLocalBounds().withTrimmedLeft(299).withTrimmedRight(12).withY(6).withHeight(27);
         }
         ribbon.statusBounds=currentWorkflow==3||currentWorkflow==5?juce::Rectangle<int>{}:tools.reduced(9,0);
+        if(audioPanel.isVisible())audioPanel.toFront(false);
+        if(project.isVisible())project.toFront(false);
+        if(showLibrary.isVisible())showLibrary.toFront(false);
+        if(groupConfirm.isVisible())groupConfirm.toFront(false);
     }
     void paint(juce::Graphics& g)override{
         g.fillAll(juce::Colour(0xff171e22));
@@ -537,6 +563,7 @@ public:
         }
     }
 private:
+    juce::Rectangle<int> browserMixerBody;
     static constexpr int headerHeight=34;
     class WorkflowRibbon final:public juce::Component{
     public:

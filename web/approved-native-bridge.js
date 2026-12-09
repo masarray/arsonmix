@@ -192,6 +192,8 @@
     function openExact(host,key,track,slot,instanceId,lease=null) {
       const selector=selectors[key],root=document.querySelector(selector||"#__none__");
       if(!root||typeof host?.open!=="function"||!instanceId)return false;
+      // All existing built-in editor roots use the same compositor contract.
+      root.setAttribute("data-armix-mixer-foreground","");
       const identity=JSON.stringify([lease?.authority,lease?.workspaceToken,
         lease?.deviceEpoch,String(instanceId)]);
       const previous=editorOwners.get(root)?.lease;

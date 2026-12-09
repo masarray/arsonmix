@@ -354,9 +354,6 @@ target_compile_features(ARMixVocalReverbCpuProfile PRIVATE cxx_std_17)
 
 
 option(ARMIX_BROWSER_WORKSPACE "Enable integrated isolated Browser in a qualified CEF FIELD" OFF)
-if(ARMIX_NATIVE_MIXER_PRIMARY AND ARMIX_BROWSER_WORKSPACE)
-  message(FATAL_ERROR "Browser workspace belongs to the WebView profile; keep native SVG independent")
-endif()
 if(ARMIX_BROWSER_WORKSPACE AND NOT WIN32)
   message(FATAL_ERROR "Browser workspace requires Windows CEF runtime")
 endif()

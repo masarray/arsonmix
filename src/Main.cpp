@@ -1246,10 +1246,11 @@ public:
                   const auto op=args.getProperty("operation","").toString();
 #if defined(_WIN32) && defined(ARMIX_BROWSER_WORKSPACE)
                   if(browserHost_&&!updaterProbeMode_&&!sessionLifecycleShuttingDown_){
-                      if(op=="SHELL_MODAL"){
-                          const auto active=args.getProperty("active",{});
-                          if(active.isBool())browserHost_->setMixerModalActive(bool(active));
-                          return; // presentation only; no Browser session or device command
+                      if(op=="SHELL_FOREGROUND"){
+                          const auto modal=args.getProperty("modal",{});
+                          const auto regions=args.getProperty("regions",{});
+                          if(modal.isBool())browserHost_->setMixerForeground(bool(modal),regions.getArray());
+                          return; // window region only; no Browser session or device command
                       }
                       if(op=="RIBBON_METRICS"){
                           browserHost_->setRibbonMetrics(
@@ -1437,7 +1438,25 @@ public:
 #endif
         // Select before attaching to the visible top-level peer.
         nativeMixerHost_->showNative(true);
+#if defined(_WIN32) && defined(ARMIX_BROWSER_WORKSPACE)
+        browserHost_=std::make_unique<armix::browser::WebViewBrowserHost>(*nativeMixerHost_,
+            engine_.browserInput(),settingsDirectory(),armix::browser::WebViewBrowserHost::Presentation::nativeMixer);
+        browserHost_->onNativeMixerBody=[this](auto bounds){nativeMixerHost_->setBrowserMixerBody(bounds);};
+        browserHost_->setNativeRibbonBottom(nativeMixerHost_->browserRibbonBottom());
+        browserHost_->onAudioRequested=[this]{browserMediaPending_=true;browserMediaAttempts_=0;browserMediaNextTick_=0;};
+        browserHost_->onAudioCancelled=[this]{browserMediaPending_=false;};
+        nativeMixerHost_->browserMenuLabel=[this]{return browserHost_->browserMenuLabel();};
+        nativeMixerHost_->browserCanClose=[this]{return browserHost_->canClose();};
+        nativeMixerHost_->onBrowser=[this](int action){
+            if(updaterProbeMode_||sessionLifecycleShuttingDown_)return;
+            if(action==0)browserHost_->toggle();
+            if(action==1)browserHost_->openYouTube();
+            if(action==2)browserHost_->close();
+        };
+        setContentNonOwned(browserHost_.get(),false);
+#else
         setContentNonOwned(nativeMixerHost_.get(),false);
+#endif
         setName("ArSonMix - Native SVG / JUCE FIELD");
 #else
 #if defined(_WIN32) && defined(ARMIX_BROWSER_WORKSPACE)
@@ -1856,7 +1875,11 @@ public:
         if(startupFxGuard_)(void)startupFxGuard_->complete();
         browser_.setVisible (false);
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
-        clearContentComponent();nativeMixerHost_.reset();
+        clearContentComponent();
+#if defined(_WIN32) && defined(ARMIX_BROWSER_WORKSPACE)
+        browserHost_.reset(); // workspace children must retire before their native mixer owner
+#endif
+        nativeMixerHost_.reset();
 #elif defined(_WIN32) && defined(ARMIX_BROWSER_WORKSPACE)
         if(browserHost_){clearContentComponent();browserHost_.reset();}
 #endif
@@ -2057,6 +2080,10 @@ private:
         result->setProperty("legacyShowing",browser_.isShowing());
         result->setProperty("browserCreated",browser_.created());
         result->setProperty("browserCompiled",JUCE_WEB_BROWSER != 0);
+#if defined(_WIN32) && defined(ARMIX_BROWSER_WORKSPACE)
+        result->setProperty("separateBrowserWorkspaceBuilt",browserHost_!=nullptr&&bool(nativeMixerHost_->onBrowser));
+#endif
+
         result->setProperty("browserReady",browser_.loaded);
 #if defined(ARMIX_MULTIBAND_FIELD_SMOKE) && !JUCE_WEB_BROWSER
         result->setProperty("nativeMultibandPickerVerified",true);
@@ -20761,7 +20788,12 @@ private:
 #if defined(_WIN32) && defined(ARMIX_BROWSER_WORKSPACE)
         // Restore only after the real mixer has been presented and device
         // startup has returned. The updater probe never opens CEF or writes preferences.
-        if(browserHost_&&browser_.loaded&&audioEngineStarted_&&mixerWindowPresented_&&
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        const bool browserMixerReady=nativeGuiReady_;
+#else
+        const bool browserMixerReady=browser_.loaded;
+#endif
+        if(browserHost_&&browserMixerReady&&audioEngineStarted_&&mixerWindowPresented_&&
            !updaterProbeMode_&&!sessionLifecycleShuttingDown_)
             browserHost_->restoreStartup();
 #endif
@@ -21605,6 +21637,11 @@ private:
                 receipt->setProperty("nativeShowing",isShowing());
                 receipt->setProperty("browserCreated",browser_.created());
                 receipt->setProperty("browserReady",browser_.loaded);
+                receipt->setProperty("smartAudioIoShowing",nativeMixerHost_->audioIoShowing());
+#if defined(_WIN32) && defined(ARMIX_BROWSER_WORKSPACE)
+                receipt->setProperty("separateBrowserWorkspaceBuilt",browserHost_!=nullptr&&bool(nativeMixerHost_->onBrowser));
+#endif
+
                 receipt->setProperty("visibleStrips",int(nativeMixerHost_->nativeSurface().visibleStrips()));
                 receipt->setProperty("logicalOnly",nativeMixerHost_->nativeSurface().logicalOnly());
                 receipt->setProperty("audioDeviceOpened",engine_.devices().getCurrentAudioDevice()!=nullptr);

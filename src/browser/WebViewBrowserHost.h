@@ -8,9 +8,17 @@ namespace armix::browser {
 // authority. The shared BrowserWorkspace owns docking and process lifetime.
 class WebViewBrowserHost final : public juce::Component,private juce::Timer {
 public:
-    WebViewBrowserHost(juce::Component& mixer,BrowserEngineIngress& ingress,juce::File settings)
-        : mixer_(mixer),workspace_(*this,settings.getChildFile("browser-workspace.json")){
-        addAndMakeVisible(mixer_);
+    enum class Presentation { webView, nativeMixer };
+    WebViewBrowserHost(juce::Component& mixer,BrowserEngineIngress& ingress,juce::File settings,
+                       Presentation presentation=Presentation::webView)
+        : mixer_(mixer),presentation_(presentation),
+          workspace_(presentation==Presentation::nativeMixer?mixer:*this,settings.getChildFile("browser-workspace.json")){
+        if(presentation_==Presentation::nativeMixer)addAndMakeVisible(mixer_);
+        else{
+            mixerPlane_.setOpaque(true);
+            addAndMakeVisible(mixerPlane_);
+            mixerPlane_.addAndMakeVisible(mixer_);
+        }
         dockPane_.setOpaque(true);
         preparationStatus_.setColour(juce::Label::backgroundColourId,juce::Colour(0xff152126));
         preparationStatus_.setColour(juce::Label::textColourId,juce::Colour(0xffd2e8ed));
@@ -26,13 +34,36 @@ public:
         stopPreparation();
         workspace_.onLayoutChanged={};workspace_.onAudioRequested={};workspace_.onAudioCancelled={};
         workspace_.stopForShutdown();
-        removeChildComponent(&mixer_);
+        if(presentation_==Presentation::nativeMixer)removeChildComponent(&mixer_);
+        else mixerPlane_.removeChildComponent(&mixer_);
     }
     std::function<void()> onStateChanged,onAudioRequested,onAudioCancelled;
-    void setMixerModalActive(bool active){
-        if(mixerModalActive_==active)return;
-        mixerModalActive_=active;
-        syncDockVisibility();
+    // Native renderer owns a JUCE sibling dock, not a WebView HWND or JS bridge.
+    std::function<void(juce::Rectangle<int>)> onNativeMixerBody;
+    void setNativeRibbonBottom(int y){ribbonBottom_=y;resized();}
+    juce::String browserMenuLabel()const{return workspace_.toggleLabel();}
+    void setMixerForeground(bool modal,const juce::Array<juce::var>* values){
+        if(values==nullptr||values->size()>64)return;
+        std::vector<juce::Rectangle<float>> next;
+        next.reserve(static_cast<size_t>(values->size()));
+        for(const auto& value:*values){
+            const auto* v=value.getArray();
+            if(v==nullptr||v->size()!=4)return;
+            float n[4]{};
+            for(int i=0;i<4;++i){
+                const auto coord=v->getReference(i);
+                if(!(coord.isInt()||coord.isInt64()||coord.isDouble()))return;
+                n[i]=float(double(coord));
+                if(!std::isfinite(n[i])||std::abs(n[i])>32768.f)return;
+            }
+            if(n[2]>0.f&&n[3]>0.f)next.emplace_back(n[0],n[1],n[2],n[3]);
+        }
+        if(mixerModalActive_==modal&&foregroundCss_==next)return;
+        mixerModalActive_=modal;foregroundCss_=std::move(next);
+#if defined(_WIN32)
+        // Movement changes only the foreground region, not DOM sizes or CEF state.
+        if(dockedMixerHandle_&& !applyMixerRegion())resized();
+#endif
     }
     double dockBodyWidth()const noexcept{return dockWidth_/ribbonZoom_;}
     double dockBodyLeft()const noexcept{return dockLeft_/ribbonZoom_;}
@@ -59,7 +90,7 @@ public:
     }
     void restoreStartup(){
         if(canUseRuntime()||!workspace_.wantsStartupVisible())workspace_.restoreStartup();
-        else beginPreparation(Intent::restore);
+        else if(featureAvailable())beginPreparation(Intent::restore);
     }
     void openYouTube(){
         if(canUseRuntime())workspace_.openYouTube();
@@ -92,42 +123,72 @@ public:
         const auto base=workspace_.geometry(area);
         const auto g=belowMixerRibbon(base,ribbonBottom_);
         const auto dock=dockedBody(g);
+        if(presentation_==Presentation::nativeMixer){
+            mixer_.setBounds(area);
+            workspace_.place(area,g);
+            const auto m=g.mixer;
+            if(onNativeMixerBody)onNativeMixerBody({m.x,m.y,m.w,m.h});
+            return;
+        }
         juce::Component* pane=nullptr;
+        auto present=g;
 #if defined(_WIN32)
-        if(dock.w>0&&dock.h>0){
-            if(auto* peer=getPeer()){
-                const auto parent=static_cast<HWND>(peer->getNativeHandle());
-                if(parent){
-                    // WebView2 owns a child HWND. A light JUCE sibling behind
-                    // it cannot receive clicks. Embed ONE opaque child peer
-                    // at the body-only dock; never cover or clone the ribbon.
-                    if(!dockPane_.isOnDesktop())
-                        dockPane_.addToDesktop(0,parent);
-                    if(auto* childPeer=dockPane_.getPeer()){
-                        const auto child=static_cast<HWND>(childPeer->getNativeHandle());
-                        if(child&&GetParent(child)==parent){
-                            const auto origin=peer->getComponent().getLocalPoint(this,juce::Point<int>{});
-                            const auto scale=peer->getPlatformScaleFactor();
-                            const auto px=[scale](int v){return juce::roundToInt(v*scale);};
-                            const int x=origin.x+dock.x,y=origin.y+dock.y;
-                            // SetWindowPos uses physical parent-client coordinates;
-                            // JUCE receives WM_SIZE and resizes the child peer.
-                            if(SetWindowPos(child,HWND_TOP,px(x),px(y),
-                                px(x+dock.w)-px(x),px(y+dock.h)-px(y),SWP_NOACTIVATE))
-                                pane=&dockPane_;
+        if(auto* peer=getPeer()){
+            const auto parent=static_cast<HWND>(peer->getNativeHandle());
+            if(parent){
+                if(!mixerPlane_.isOnDesktop())mixerPlane_.addToDesktop(0,parent);
+                auto* mp=mixerPlane_.getPeer();
+                const auto foreground=mp?static_cast<HWND>(mp->getNativeHandle()):nullptr;
+                if(foreground&&foreground!=parent&&GetParent(foreground)==parent){
+                    const auto origin=peer->getComponent().getLocalPoint(this,juce::Point<int>{});
+                    const auto dpi=peer->getPlatformScaleFactor();
+                    const auto px=[dpi](int v){return juce::roundToInt(v*dpi);};
+                    // Own the HWND that hosts WebView2. No Chromium child class
+                    // discovery, CSS z-index tricks, or per-editor native z-order.
+                    SetWindowPos(foreground,nullptr,px(origin.x),px(origin.y),
+                        px(origin.x+area.getWidth())-px(origin.x),px(origin.y+area.getHeight())-px(origin.y),
+                        SWP_NOACTIVATE|SWP_NOZORDER);
+                    mixerPlane_.setVisible(true);
+                    mixer_.setBounds(mixerPlane_.getLocalBounds());
+                    if(dock.w>0&&dock.h>0){
+                        if(!dockPane_.isOnDesktop())dockPane_.addToDesktop(0,parent);
+                        auto* dp=dockPane_.getPeer();
+                        const auto background=dp?static_cast<HWND>(dp->getNativeHandle()):nullptr;
+                        const int x=origin.x+dock.x,y=origin.y+dock.y;
+                        // Explicitly insert behind the Mixer peer. The foreground
+                        // HWND admits only shell/mixer + registered popup regions.
+                        if(background&&background!=parent&&GetParent(background)==parent&&
+                           SetWindowPos(background,foreground,px(x),px(y),px(x+dock.w)-px(x),
+                                        px(y+dock.h)-px(y),SWP_NOACTIVATE)){
+                            dockedMixerHandle_=foreground;dockPixels_={px(x)-px(origin.x),px(y)-px(origin.y),
+                                px(x+dock.w)-px(x),px(y+dock.h)-px(y)};
+                            windowPixels_={0,0,px(origin.x+area.getWidth())-px(origin.x),
+                                px(origin.y+area.getHeight())-px(origin.y)};
+                            dockDpi_=dpi;
+                            if(applyMixerRegion())pane=&dockPane_;
                         }
+                    }
+                    if(!pane&&dockedMixerHandle_){
+                        SetWindowRgn(dockedMixerHandle_,nullptr,TRUE);
+                        dockedMixerHandle_=nullptr;lastOcclusionValid_=false;
                     }
                 }
             }
         }
 #endif
+        if(!mixerPlane_.isOnDesktop()){
+            mixerPlane_.setBounds(area);
+            mixer_.setBounds(mixerPlane_.getLocalBounds());
+        }
+        // Foreground ownership failure must not regress to a dock HWND on top
+        // of popup controls. The existing owned floating presentation still works.
+        if(!pane&&dock.w>0&&dock.h>0){present.floating=true;present.browser={};present.splitter={};}
+        workspace_.place(area,present,pane);
+        if(dockPane_.isVisible()!=(pane!=nullptr)){
+            dockPane_.setVisible(pane!=nullptr);
+            workspace_.syncDockPresentation();
+        }
         const auto m=g.mixer;
-        // Fallback is contained to a missing child HWND; retain a usable
-        // mixer + Browser and retry when the owning peer becomes available.
-        mixer_.setBounds(pane?area:juce::Rectangle<int>{m.x,m.y,m.w,m.h});
-        workspace_.place(area,g,pane);
-        dockAttached_=pane!=nullptr;
-        syncDockVisibility();
         const int width=pane?m.w:0,left=pane?m.x:0;
         if(width!=dockWidth_||left!=dockLeft_){
             dockWidth_=width;dockLeft_=left;
@@ -137,15 +198,45 @@ public:
     void parentHierarchyChanged()override{resized();}
     void moved()override{resized();}
 private:
-    void syncDockVisibility(){
-        // HWND z-order is above all WebView pixels, including DOM dialogs.
-        // Yield only this dock's presentation; keep the workspace, layout,
-        // URL, CEF process and mixer audio route untouched.
-        const bool show=dockAttached_&&!mixerModalActive_;
-        if(dockPane_.isVisible()==show)return;
-        dockPane_.setVisible(show);
-        workspace_.syncDockPresentation();
+#if defined(_WIN32)
+    bool applyMixerRegion(){
+        if(!dockedMixerHandle_||windowPixels_.isEmpty()||dockPixels_.isEmpty())return false;
+        std::vector<juce::Rectangle<int>> foreground;
+        if(!mixerModalActive_){
+            foreground.reserve(foregroundCss_.size());
+            const auto scale=float(dockDpi_*ribbonZoom_);
+            for(const auto r:foregroundCss_){
+                // Round outward, not nearest: no clipped popup edge at 125/150%.
+                const auto part=(r*scale).getSmallestIntegerContainer().getIntersection(dockPixels_);
+                if(!part.isEmpty())foreground.push_back(part);
+            }
+        }
+        if(lastOcclusionValid_&&lastMixerHandle_==dockedMixerHandle_&&lastWindowPixels_==windowPixels_&&
+           lastDockPixels_==dockPixels_&&lastModal_==mixerModalActive_&&lastForeground_==foreground)return true;
+        const auto make=[](juce::Rectangle<int> r){return CreateRectRgn(r.getX(),r.getY(),r.getRight(),r.getBottom());};
+        auto region=make(windowPixels_);
+        if(!region)return false;
+        const auto combine=[&](juce::Rectangle<int> r,int mode){
+            const auto part=make(r);if(!part)return false;
+            const bool ok=CombineRgn(region,region,part,mode)!=ERROR;
+            DeleteObject(part);return ok;
+        };
+        bool ok=mixerModalActive_||combine(dockPixels_,RGN_DIFF);
+        for(const auto rect:foreground)if(ok)ok=combine(rect,RGN_OR);
+        if(!ok||!SetWindowRgn(dockedMixerHandle_,region,TRUE)){
+            DeleteObject(region); // system takes ownership on success only
+            return false;
+        }
+        lastMixerHandle_=dockedMixerHandle_;lastWindowPixels_=windowPixels_;lastDockPixels_=dockPixels_;
+        lastModal_=mixerModalActive_;lastForeground_=std::move(foreground);lastOcclusionValid_=true;
+        return true;
     }
+    HWND dockedMixerHandle_{},lastMixerHandle_{};
+    juce::Rectangle<int> dockPixels_,windowPixels_,lastDockPixels_,lastWindowPixels_;
+    double dockDpi_=1.;
+    std::vector<juce::Rectangle<int>> lastForeground_;
+    bool lastModal_=false,lastOcclusionValid_=false;
+#endif
     class DockPane final : public juce::Component {
         void paint(juce::Graphics& g)override{g.fillAll(juce::Colour(0xff151c21));}
     };
@@ -166,7 +257,11 @@ private:
     }
     void beginPreparation(Intent intent){
 #if defined(_WIN32) && defined(ARMIX_BUILD_SOURCE_SHA)
-        if(!featureAvailable())return;
+        if(!featureAvailable()){
+            if(intent!=Intent::restore&&presentation_==Presentation::nativeMixer)
+                setPreparationStatus("Browser runtime not found. Copy the existing BrowserRuntime beside this FIELD executable, then reopen Browser.");
+            return;
+        }
         pending_=intent;
         if(worker_)return;
         const auto shell=juce::File::getSpecialLocation(juce::File::windowsSystemDirectory)
@@ -228,9 +323,12 @@ private:
     Intent pending_=Intent::restore;
     bool prepared_{};
     juce::Component& mixer_;
+    const Presentation presentation_;
+    juce::Component mixerPlane_;
     DockPane dockPane_;
     armix::native_mixer::NativeBrowserWorkspace workspace_;
-    bool dockAttached_=false,mixerModalActive_=false;
+    bool mixerModalActive_=false;
+    std::vector<juce::Rectangle<float>> foregroundCss_;
     int ribbonBottom_=76,dockWidth_=0,dockLeft_=0;
     double ribbonZoom_=1.;
 };
