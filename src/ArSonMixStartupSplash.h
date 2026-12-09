@@ -2,30 +2,53 @@
 #pragma once
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <BinaryData.h>
+#include <cmath>
+#include <functional>
+#include <utility>
 #include "StartupSplashProgress.h"
 
-// Native opaque first-paint guard. Both images are embedded and decoded once.
-// Background blur, colour grading and vignette are baked into the small JPEG.
-// Preserve startup handoff: no runtime convolution, extra timer or disk I/O.
-class ArSonMixStartupSplash final : public juce::Component
+// AURORA: independent message-thread presentation, not a startup owner.
+// The circular surface has an alpha exterior on supported desktop peers.
+// Retain the previous opaque first-frame guard if the hidden mixer cannot
+// reach its authenticated GUI handshake promptly.
+class ArSonMixStartupSplash final : public juce::Component,
+                                    private juce::Timer
 {
 public:
     ArSonMixStartupSplash()
-        : background_ (juce::ImageFileFormat::loadFrom (
-              BinaryData::arsonmixsplashbackground_jpg,
-              static_cast<size_t> (BinaryData::arsonmixsplashbackground_jpgSize))),
-          brand_ (juce::ImageFileFormat::loadFrom (
+        : brand_ (juce::ImageFileFormat::loadFrom (
               BinaryData::arsonmix256_png,
               static_cast<size_t> (BinaryData::arsonmix256_pngSize)))
     {
         progress_.markAssetsDecoded (elapsedMs());
         setName ("ArSonMix loading");
-        setOpaque (true);
-        setSize (740, 420);
-        centreWithSize (740, 420);
-        addToDesktop (juce::ComponentPeer::windowHasDropShadow);
+        transparentPeer_ = juce::Desktop::canUseSemiTransparentWindows();
+        opaqueCover_ = !transparentPeer_;
+        setOpaque (opaqueCover_);
+        centreWithSize (360, 360);
+        addToDesktop (0);
         setAlwaysOnTop (true);
         setVisible (true);
+        startTimerHz (30);
+    }
+
+    ~ArSonMixStartupSplash() override { stopTimer(); }
+
+    // Called once on the message thread before the existing warm-peer tick.
+    void beginPeerWarmup (juce::Rectangle<int> mixerBounds,
+                          std::function<void(bool)> setMixerMasked)
+    {
+        mixerBounds_ = mixerBounds;
+        maskMixer_ = std::move (setMixerMasked);
+        if (transparentPeer_)
+        {
+            setBounds (mixerBounds.withSizeKeepingCentre (360, 360));
+            warmupStartedMs_ = elapsedMs();
+            maskMixer_ (true);
+        }
+        else
+            activateOpaqueFallback();
+        toFront (true);
     }
 
     void setStage (int stage)
@@ -34,130 +57,155 @@ public:
             repaint();
     }
 
-    // Read once at the existing native handoff diagnostic. All values are
-    // milliseconds from splash construction, not OS process launch.
     juce::String timingSummary() const
     {
         return "Splash timings (ms from construction; -1 = unobserved): assets="
             + juce::String (progress_.assetsDecodedMs(), 2)
             + ", paint=" + juce::String (progress_.firstPaintMs(), 2)
             + ", gui_handshake=" + juce::String (progress_.guiHandshakeMs(), 2)
-            + ", native_handoff=" + juce::String (progress_.handoffMs(), 2);
+            + ", native_handoff=" + juce::String (progress_.handoffMs(), 2)
+            + ", opaque_fallback=" + juce::String (opaqueCover_ ? "yes" : "no");
     }
 
     void paint (juce::Graphics& g) override
     {
-        // Fill the entire HWND even if an embedded image fails to decode.
-        g.fillAll (juce::Colour (0xff0b1823));
+        // Clear all alpha pixels of the layered peer on every paint.
+        g.fillAll (opaqueCover_ ? juce::Colour (0xff0b1823)
+                                : juce::Colours::transparentBlack);
         if (getWidth() <= 0 || getHeight() <= 0)
             return;
-        if (background_.isValid())
-        {
-            g.setImageResamplingQuality (juce::Graphics::mediumResamplingQuality);
-            g.drawImageWithin (background_, 0, 0, getWidth(), getHeight(),
-                               juce::RectanglePlacement::fillDestination);
-        }
-        constexpr float cardWidth = 620.0f, cardHeight = 306.0f;
-        const float width = static_cast<float> (getWidth());
-        const float height = static_cast<float> (getHeight());
-
-        const float scale = juce::jmin (1.20f, juce::jmin (
-            width / (cardWidth + 24.0f), height / (cardHeight + 24.0f)));
-        juce::Graphics::ScopedSaveState restore (g);
+        const auto width = static_cast<float> (getWidth());
+        const auto height = static_cast<float> (getHeight());
+        const auto scale = juce::jmin (1.0f, juce::jmin (width, height) / 360.0f);
+        juce::Graphics::ScopedSaveState save (g);
         g.addTransform (juce::AffineTransform::scale (scale).translated (
-            (width - cardWidth * scale) * 0.5f,
-            (height - cardHeight * scale) * 0.5f));
+            (width - 360.0f * scale) * 0.5f, (height - 360.0f * scale) * 0.5f));
 
-        const juce::Rectangle<float> card (0.0f, 0.0f, cardWidth, cardHeight);
-        g.setColour (juce::Colour (0xe90b171f));
-        g.fillRoundedRectangle (card, 12.0f);
-        g.setColour (juce::Colour (0xff36525b));
-        g.drawRoundedRectangle (card.reduced (0.5f), 12.0f, 1.0f);
+        drawChassis (g);
+        drawAuroraRing (g, elapsedMs());
 
-        // Preserve the source aspect ratio and alpha; never recreate the
-        // product artwork from decorative faders or split text.
         if (brand_.isValid())
         {
             g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
-            g.drawImageWithin (brand_, 265, 22, 90, 90,
+            g.drawImageWithin (brand_, 112, 61, 136, 136,
                                juce::RectanglePlacement::centred);
         }
 
         g.setColour (juce::Colour (0xffeaf3f7));
-        g.setFont (juce::FontOptions (42.0f));
-        g.drawText ("ArSonMix", 24, 116, 572, 50, juce::Justification::centred);
-        g.setColour (juce::Colour (0xff92aab9));
-        g.setFont (juce::FontOptions (13.0f));
-        g.drawText ("LIVE DIGITAL MIXER  /  NATIVE VST3 HOST", 24, 169, 572, 22,
+        g.setFont (juce::FontOptions (28.0f));
+        g.drawText ("ArSonMix", 60, 203, 240, 36, juce::Justification::centred);
+        g.setColour (juce::Colour (0xff91abb7));
+        g.setFont (juce::FontOptions (10.0f));
+        g.drawText ("LIVE DIGITAL MIXER", 60, 243, 240, 16,
                     juce::Justification::centred);
 
         const auto stage = progress_.stage();
         const juce::String status = stage == 0 ? "Loading mixer interface..."
                                  : stage == 1 ? "Preparing audio device..."
-                                               : "Opening mixer...";
-        g.setColour (juce::Colour (0xffd9ebf2));
-        g.setFont (juce::FontOptions (15.0f));
-        g.drawText (status, 24, 207, 572, 26, juce::Justification::centred);
-
-        // Aurora Glass Linear: first paint, authenticated GUI handshake,
-        // and native startup handoff are three equal *checkpoints*, not
-        // measured time or device/session readiness. No timer or fake %.
-        drawAuroraProgress (g, progress_.fraction());
-
+                                              : "Opening mixer...";
+        g.setColour (juce::Colour (0xffc7e7e8));
         g.setFont (juce::FontOptions (11.0f));
-        g.setColour (juce::Colour (0xff92aab9));
-        g.drawText ("STARTUP CHECKPOINTS", 100, 269, 238, 18,
-                    juce::Justification::centredLeft);
-        g.drawText (juce::String (stage + 1) + " / 3", 350, 269, 170, 18,
-                    juce::Justification::centredRight);
+        g.drawText (status, 60, 270, 240, 18, juce::Justification::centred);
 
-        // This is the first completed JUCE paint, not compositor presentation.
         if (progress_.firstPaintMs() < 0.0)
             progress_.markFirstPaint (elapsedMs());
     }
 
 private:
+    void timerCallback() override
+    {
+        // A fully transparent peer can defer first presentation on some
+        // WebView2/graphics combinations. Never let the visual hold startup.
+        if (!opaqueCover_ && warmupStartedMs_ >= 0.0
+            && progress_.stage() == 0
+            && elapsedMs() - warmupStartedMs_ >= 2500.0)
+            activateOpaqueFallback();
+
+        // Repaint only the centered 360 px area even in full-window fallback.
+        repaint (getLocalBounds().withSizeKeepingCentre (
+            juce::jmin (360, getWidth()), juce::jmin (360, getHeight())));
+    }
+
+    void activateOpaqueFallback()
+    {
+        opaqueCover_ = true;
+        if (!mixerBounds_.isEmpty())
+            setBounds (mixerBounds_);
+        repaint();
+        // Cover first, then reveal the mixer. Do not pump the message loop.
+        if (auto* peer = getPeer())
+            peer->performAnyPendingRepaintsNow();
+        if (maskMixer_)
+            maskMixer_ (false);
+    }
+
     double elapsedMs() const noexcept
     {
         return juce::Time::getMillisecondCounterHiRes() - startedMs_;
     }
 
-    static void drawAuroraProgress (juce::Graphics& g, float fraction)
+    static void drawChassis (juce::Graphics& g)
     {
-        // Keep a fixed optical centre and a slim hardware-like recessed track.
-        const juce::Rectangle<float> track (100.0f, 240.0f, 420.0f, 14.0f);
-        const auto inner = track.reduced (3.0f);
-        g.setGradientFill (juce::ColourGradient (
-            juce::Colour (0xff03090d), track.getX(), track.getY(),
-            juce::Colour (0xff26343e), track.getX(), track.getBottom(), false));
-        g.fillRoundedRectangle (track, 7.0f);
-        g.setColour (juce::Colour (0xff51626e));
-        g.drawRoundedRectangle (track.reduced (0.5f), 6.5f, 0.7f);
-
-        const auto fill = inner.withWidth (inner.getWidth() * fraction);
-        const float radius = juce::jmin (fill.getHeight() * 0.5f, fill.getWidth() * 0.5f);
-        juce::ColourGradient aurora (
-            juce::Colour (0xff167a91), fill.getX(), fill.getCentreY(),
-            juce::Colour (0xffb4efe1), fill.getRight(), fill.getCentreY(), false);
-        aurora.addColour (0.35, juce::Colour (0xff20b3bd));
-        aurora.addColour (0.70, juce::Colour (0xff59ded0));
-        g.setGradientFill (aurora);
-        g.fillRoundedRectangle (fill, radius);
-
-        // A single translucent specular overlay; no offscreen blur, shadow
-        // bitmap, animation, new compositor or per-frame allocation of images.
-        juce::ColourGradient glass (
-            juce::Colour (0xb3ffffff), fill.getX(), fill.getY(),
-            juce::Colour (0x3d00262a), fill.getX(), fill.getBottom(), false);
-        glass.addColour (0.40, juce::Colour (0x1fffffff));
-        glass.addColour (0.50, juce::Colour (0x00ffffff));
-        g.setGradientFill (glass);
-        g.fillRoundedRectangle (fill, radius);
+        g.setColour (juce::Colour (0x1f000000));
+        g.fillEllipse (17.0f, 17.0f, 326.0f, 326.0f);
+        g.setColour (juce::Colour (0x38000000));
+        g.fillEllipse (21.0f, 21.0f, 318.0f, 318.0f);
+        const juce::Rectangle<float> disk (25.0f, 25.0f, 310.0f, 310.0f);
+        juce::ColourGradient body (juce::Colour (0xff24333c), 130.0f, 85.0f,
+                                   juce::Colour (0xff080e14), 286.0f, 310.0f, true);
+        body.addColour (0.48, juce::Colour (0xff101c24));
+        g.setGradientFill (body);
+        g.fillEllipse (disk);
+        juce::ColourGradient rim (juce::Colour (0xff7795a1), 25.0f, 25.0f,
+                                  juce::Colour (0xff344e5d), 335.0f, 335.0f, false);
+        rim.addColour (0.25, juce::Colour (0xff1a333e));
+        rim.addColour (0.67, juce::Colour (0xff071118));
+        g.setGradientFill (rim);
+        g.drawEllipse (disk, 1.5f);
+        const juce::Rectangle<float> track (35.0f, 35.0f, 290.0f, 290.0f);
+        g.setColour (juce::Colour (0xff061016));
+        g.drawEllipse (track, 11.0f);
+        g.setColour (juce::Colour (0xff29434d));
+        g.drawEllipse (track, 1.0f);
+        g.setColour (juce::Colour (0x29688893));
+        g.drawEllipse (48.0f, 48.0f, 264.0f, 264.0f, 0.8f);
     }
 
-    // Declaration order deliberately timestamps before embedded image decode.
+    static void drawAuroraRing (juce::Graphics& g, double ms)
+    {
+        // Elapsed-time driven, no simulated percentages or frame-count state.
+        constexpr auto twoPi = juce::MathConstants<float>::twoPi;
+        const auto phase = static_cast<float> (std::fmod (ms, 2400.0) / 2400.0);
+        const auto start = phase * twoPi;
+        const auto sweep = twoPi * (0.72f + 0.11f * std::sin (phase * twoPi));
+        juce::Path arc;
+        arc.addCentredArc (180.0f, 180.0f, 145.0f, 145.0f,
+                           0.0f, start, start + sweep, true);
+        g.setColour (juce::Colour (0x1821b7c5));
+        g.strokePath (arc, juce::PathStrokeType (16.0f,
+            juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        const auto end = start + sweep;
+        const auto sx = 180.0f + 145.0f * std::sin (start);
+        const auto sy = 180.0f - 145.0f * std::cos (start);
+        const auto ex = 180.0f + 145.0f * std::sin (end);
+        const auto ey = 180.0f - 145.0f * std::cos (end);
+        juce::ColourGradient light (juce::Colour (0xff146775), sx, sy,
+                                    juce::Colour (0xffd9fff5), ex, ey, false);
+        light.addColour (0.48, juce::Colour (0xff20b3bd));
+        light.addColour (0.8, juce::Colour (0xff59ded0));
+        g.setGradientFill (light);
+        g.strokePath (arc, juce::PathStrokeType (7.0f,
+            juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        g.setColour (juce::Colour (0xffe2fffa));
+        g.fillEllipse (ex - 2.5f, ey - 2.5f, 5.0f, 5.0f);
+    }
+
     const double startedMs_ = juce::Time::getMillisecondCounterHiRes();
-    const juce::Image background_;
     const juce::Image brand_;
     armix::startup::SplashProgress progress_;
+    juce::Rectangle<int> mixerBounds_;
+    std::function<void(bool)> maskMixer_;
+    double warmupStartedMs_ = -1.0;
+    bool transparentPeer_ = false;
+    bool opaqueCover_ = false;
 };

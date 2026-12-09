@@ -19633,6 +19633,7 @@ public:
             {
                 if (stage==2) writeStartupDiagnostic("GUI_READY",
                     splash_ ? splash_->timingSummary() : juce::String{});
+                if (splash_ && window_) window_->setAlpha (1.0f);
                 splash_.reset(); // no overlay over live mixer after engine init
 #if defined(_WIN32)
                 // A real JUCE/WebView ready acknowledgement, not simply
@@ -19669,13 +19670,13 @@ public:
         if (!isAutoUpdateHealthProbe())
             launchSmartUpdater (false);
 #endif
-        // Opaque cover exactly matches the large HWND, not a small 740×420
-        // card leaving white WebView2 edges exposed during first paint.
+        // Keep the mixer peer alive for WebView2 navigation without revealing
+        // an unpainted rectangle. The splash owns a bounded opaque fallback.
         if (splash_ && window_)
-        {
-            splash_->setBounds (window_->getBounds());
-            splash_->toFront (true);
-        }
+            splash_->beginPeerWarmup (window_->getBounds(), [this] (bool masked)
+            {
+                if (window_) window_->setAlpha (masked ? 0.0f : 1.0f);
+            });
     }
     void shutdown() override
     {
