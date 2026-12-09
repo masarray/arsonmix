@@ -282,7 +282,6 @@ html .app #armix-ribbon-commands .armix-ribbon-scene button{letter-spacing:0!imp
    Mac-inspired semantic feedback, Windows placement and native ACK unchanged.
    No separate web titlebar and no simulated desktop actions. */
 .armix-ribbon-window-controls{display:flex;align-items:stretch;flex:none;position:relative;z-index:10;margin-left:8px;padding-left:0;border-left:1px solid #405561;background:transparent;box-sizing:border-box}
-.armix-ribbon-window-controls[hidden]{display:none!important}
 .armix-ribbon-window-controls button{display:grid;place-items:center;width:34px;height:var(--armix-tab-height);min-width:0;padding:0;border:0;border-radius:0;background:transparent;color:#c3d5df;transition:none!important;cursor:pointer}
 .armix-ribbon-window-controls button svg{width:16px;height:16px;stroke-width:1.5;pointer-events:none}
 /* Quiet at rest; semantic hover and a stronger tactile pressed state.
@@ -459,4 +458,23 @@ html .app #armix-ribbon-commands.command-bar.armix-ribbon .armix-ribbon-scene>bu
  html.armix-native-desktop .app #armix-ribbon-commands.armix-ribbon>#moreTools{
   position:fixed!important;top:0!important;left:0!important;
  }
+}
+
+/* Native dock clips only the body. Keep the original full-width ribbon,
+   tabs and caption and their normal pointer/keyboard hit regions. */
+html.armix-native-desktop .app[data-armix-browser-docked] > :is(.console-pane,.status-bar) {
+ box-sizing:border-box;
+ width:var(--armix-dock-body-width,100%);
+ margin-left:var(--armix-dock-body-left,0px);
+}
+
+/* Keep the application menu usable above either dock orientation: its
+   button stays in the shell, while the cascade opens over the mixer body. */
+html.armix-native-desktop .app[data-armix-browser-docked] #armix-ribbon-commands.armix-ribbon #moreTools>.more-tools-panel{
+ left:calc(var(--armix-dock-body-left) + 5px)!important;
+ width:min(224px,calc((var(--armix-dock-body-width) - 16px)/2))!important;
+ box-sizing:border-box;
+}
+html.armix-native-desktop .app[data-armix-browser-docked] #armix-ribbon-commands.armix-ribbon #moreTools .armix-menu-flyout{
+ width:min(244px,calc((var(--armix-dock-body-width) - 16px)/2));
 }

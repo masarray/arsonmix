@@ -1230,13 +1230,8 @@ public:
         if(armix::browser::WebViewBrowserHost::featureAvailable()){
             browserHost_=std::make_unique<armix::browser::WebViewBrowserHost>(browser_,engine_.browserInput(),settingsDirectory());
             browserHost_->onStateChanged=[this]{publishBrowserWorkspace();};
-            browserHost_->onWindowCommand=[this](const char* operation){
-                auto args=std::make_unique<juce::DynamicObject>();
-                args->setProperty("operation",operation);
-                handleRibbonWindowCommand(juce::var(args.release()));
-            };
-        browserHost_->onAudioRequested=[this]{browserMediaPending_=true;browserMediaAttempts_=0;browserMediaNextTick_=0;};
-        browserHost_->onAudioCancelled=[this]{browserMediaPending_=false;};
+            browserHost_->onAudioRequested=[this]{browserMediaPending_=true;browserMediaAttempts_=0;browserMediaNextTick_=0;};
+            browserHost_->onAudioCancelled=[this]{browserMediaPending_=false;};
             setContentNonOwned(browserHost_.get(),false);
         }else
 #endif
@@ -1447,9 +1442,6 @@ public:
         const int state=(maximised?1:0)|(operatorFullscreen_?2:0)|(isMinimised()?4:0);
         if(state==lastRibbonWindowState_)return;
         lastRibbonWindowState_=state;
-#if defined(ARMIX_BROWSER_WORKSPACE)
-        if(browserHost_)browserHost_->admitShellTitlebar();
-#endif
         publishBrowserWorkspace();
         auto reply=std::make_unique<juce::DynamicObject>();
         reply->setProperty("active",true);
@@ -1467,7 +1459,10 @@ public:
         reply->setProperty("available",browserHost_&&armix::browser::WebViewBrowserHost::featureAvailable());
         reply->setProperty("visible",browserHost_&&browserHost_->visible());
         reply->setProperty("canClose",browserHost_&&browserHost_->canClose());
-        reply->setProperty("shellOwnsWindowButtons",browserHost_&&browserHost_->ownsWindowButtons());
+        if(browserHost_){
+            reply->setProperty("dockBodyWidth",browserHost_->dockBodyWidth());
+            reply->setProperty("dockBodyLeft",browserHost_->dockBodyLeft());
+        }
 #else
         reply->setProperty("available",false);
         reply->setProperty("visible",false);

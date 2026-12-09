@@ -28,8 +28,8 @@ int main(){
     assert(completeAddress("youtube m")=="youtube music");
     assert(completeAddress("jazz live").empty());
     assert(completeAddress("https://").empty());
-    for(bool docked:{false,true})for(int w=480;w<=3840;++w){
-        const auto bar=browserToolbarGeometry(w,docked);
+    for(int w=480;w<=3840;++w){
+        const auto bar=browserToolbarGeometry(w);
         assert(bar.expanded==(w>=620));
         int right=0;
         const auto fit=[&](Bounds b){
@@ -41,8 +41,6 @@ int main(){
         fit(bar.more);
         if(bar.expanded){fit(bar.dockLeft);fit(bar.dockRight);fit(bar.floating);}
         else assert(bar.dockLeft.w==0&&bar.dockRight.w==0&&bar.floating.w==0);
-        if(docked){fit(bar.hide);fit(bar.close);}
-        else assert(bar.hide.w==0&&bar.close.w==0);
         assert(right==w-6);
         // Device-pixel projection of logical geometry at common Windows scale factors.
         // This proves rounding and non-overlap, not actual monitor DPI transitions.
@@ -57,7 +55,6 @@ int main(){
             for(auto q:bar.navigation)checkPixels(q);
             checkPixels(bar.address);checkPixels(bar.more);
             if(bar.expanded){checkPixels(bar.dockLeft);checkPixels(bar.dockRight);checkPixels(bar.floating);}
-            if(docked){checkPixels(bar.hide);checkPixels(bar.close);}
         }
     }
     BrowserWorkspaceLayout s;
@@ -71,20 +68,14 @@ int main(){
     assert((below.splitter==Bounds{956,76,8,860}));
     assert(below.mixer==right.mixer);
     assert(belowMixerRibbon(right,-5)==right);
-    assert(belowMixerRibbon(right,1800).browser.h==0);
+    assert(dockedBody(belowMixerRibbon(right,1800))==Bounds{});
     const auto laptop=s.geometry(1059,800);
     assert(laptop.browser.w==526&&laptop.mixer.w==525);
-    const auto laptopTitle=shellTitlebar(laptop,34);
-    assert((laptopTitle.extension==Bounds{525,0,534,34}));
-    assert(laptopTitle.pinsWindowButtons);
-    assert(belowMixerRibbon(laptop,76).browser.y>laptopTitle.extension.h);
+    assert((dockedBody(belowMixerRibbon(laptop,76))==Bounds{525,76,534,724}));
     s.dock(DockSide::left);
     const auto left=s.geometry(1920,936);
     assert((left.browser==Bounds{0,0,956,936}));
     assert((left.mixer==Bounds{964,0,956,936}));
-    const auto leftTitle=shellTitlebar(left,34);
-    assert((leftTitle.extension==Bounds{0,0,964,34}));
-    assert(!leftTitle.pinsWindowButtons);
     s.dock(DockSide::right);
     assert(s.ratioForDivider(1920,544)==7155);
     s.restoreRatio(s.ratioForDivider(1920,544));
@@ -97,12 +88,13 @@ int main(){
     assert((leftBelow.browser==Bounds{0,61,956,875}));
     assert((leftBelow.splitter==Bounds{956,61,8,875}));
     assert(leftBelow.mixer==left.mixer);
+    assert((dockedBody(leftBelow)==Bounds{0,61,964,875}));
     const auto saved=s.browserRatio;
     s.undock();assert(s.geometry(1920,936).floating);
     assert(belowMixerRibbon(s.geometry(1920,936),76)==s.geometry(1920,936));
-    assert(shellTitlebar(s.geometry(1920,936),34).extension.w==0);
+    assert(dockedBody(belowMixerRibbon(s.geometry(1920,936),76)).w==0);
     s.hide();assert(!s.geometry(1920,936).floating);
-    assert(shellTitlebar(s.geometry(1920,936),34).extension.w==0);
+    assert(dockedBody(belowMixerRibbon(s.geometry(1920,936),76)).w==0);
     s.toggle();assert(s.geometry(1920,936).floating);
     s.dockBack();assert(s.side==DockSide::left&&s.browserRatio==saved);
     assert(s.geometry(700,936).floating&&s.browserRatio==saved);

@@ -19,7 +19,7 @@ test("Browser source uses canonical ChannelId identity, never M4 or physical pin
  assert.equal(vm.readbackBindings({native,channel:{...graph.channels[0],source:{sourceFormat:"BROWSER",sourceId:"2"}},channels:graph.channels,targets:[],inputLabel:()=>"wrong"}).input,"None");
 });
 
-test("Browser control remains reachable when the dock narrows the WebView",()=>{
+test("Browser control remains reachable with the Browser dock open",()=>{
  const fs=require("node:fs");
  const path=require("node:path");
  const read=p=>fs.readFileSync(path.join(__dirname,"..",p),"utf8");
@@ -59,7 +59,7 @@ test("Browser V8.1 restores visible state once, passive startup never requests a
  assert.match(ribbon,/op==='YOUTUBE'\?'root':'view'/);
 });
 
-test("WebView docks Browser below the native-rendered continuation of the measured mixer ribbon",()=>{
+test("WebView docks Browser below the measured full-width WebView ribbon",()=>{
  const fs=require("node:fs"),path=require("node:path");
  const read=p=>fs.readFileSync(path.join(__dirname,"..",p),"utf8");
  const app=read("src/Main.cpp"),ribbon=read("site/preview-v2/assets/clean-ribbon-v6.js");
@@ -68,22 +68,25 @@ test("WebView docks Browser below the native-rendered continuation of the measur
  assert.match(ribbon,/operation:'RIBBON_METRICS',navigationBottom,commandsBottom/);
  assert.match(app,/double\(args\.getProperty\("commandsBottom",0\)\),mixerZoom_\.factor\(\)/);
  assert.match(host,/belowMixerRibbon\(base,ribbonBottom_\)/);
- assert.match(host,/workspace_\.place\(area,g\)/);
+ assert.match(host,/workspace_\.place\(area,g,pane\)/);
 });
 
 
-test("Docked-right caption transfers the one ArSonMix window control group, not Browser transport",()=>{
+test("The Browser is a body-only child; the original ribbon and caption stay interactive",()=>{
  const {readFileSync}=require("node:fs"),{join}=require("node:path");
  const read=p=>readFileSync(join(__dirname,"..",p),"utf8");
  const host=read("src/browser/WebViewBrowserHost.h");
  const app=read("src/Main.cpp");
  const ribbon=read("site/preview-v2/assets/clean-ribbon-v6.js");
  const css=read("scripts/clean_ribbon_v6.css");
- assert.match(host,/const auto shell=shellTitlebar\(base,/);
- assert.match(host,/setLayout\(captionAdmitted_&&shell\.pinsWindowButtons,captionWidth_\)/);
- for(const command of ["MINIMISE","TOGGLE_MAXIMISE","CLOSE","BEGIN_MOVE"])
-     assert.ok(host.includes('send("'+command+'")'));
- assert.match(app,/browserHost_->onWindowCommand=.*?handleRibbonWindowCommand\(juce::var\(args\.release\(\)\)\);/s);
- assert.match(ribbon,/caption\.hidden=state\?\.shellOwnsWindowButtons===true/);
- assert.match(css,/\.armix-ribbon-window-controls\[hidden\]\{display:none!important\}/);
+ const toolbar=read("src/browser/NativeBrowserWorkspace.h");
+ assert.match(host,/dockPane_\.addToDesktop\(0,parent\)/);
+ assert.match(host,/SetWindowPos\(child,HWND_TOP/);
+ assert.match(host,/mixer_\.setBounds\(pane\?area:/);
+ assert.match(app,/setProperty\("dockBodyWidth",browserHost_->dockBodyWidth\(\)\)/);
+ assert.match(ribbon,/app.style.setProperty\('--armix-dock-body-width',width\+'px'\)/);
+ assert.match(ribbon,/header.append\(caption\)/);
+ assert.match(css,/\.app\[data-armix-browser-docked\] > :is\(\.console-pane,\.status-bar\)\s*\{/);
+ assert.doesNotMatch(host,/DockCaption|shellOwnsWindowButtons/);
+ assert.doesNotMatch(toolbar,/hideButton|closeButton\.setComponentID/);
 });
