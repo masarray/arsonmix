@@ -18,3 +18,10 @@ requires the pinned CEF inventory, and rejects either candidate above 200 MiB.
 The core is marked `EXTERNAL_COMPONENT_REQUIRED`; it is not a full offline
 release. The remaining integration is the attested runtime installer/client,
 public tag admission and genuine updater/install/rollback testing.
+
+Release preflight can also reconstruct the detached Browser in a new staging
+directory with `scripts/stage_verified_browser_component.py`. Supply exact
+source, byte count, ZIP SHA-256 and runtime manifest SHA-256 from the verified
+release pipeline. It checks the entire runtime tree before publishing staging
+output. This is a release-tool check, **not** the Windows first-use downloader.
+A local descriptor alone is not a verification source.
