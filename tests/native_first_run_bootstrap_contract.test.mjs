@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-const read=path=>readFileSync(new URL('../'+path,import.meta.url),'utf8');
+const read=path=>readFileSync(new URL('../'+path,import.meta.url),'utf8').replace(/\r\n/g,'\n');
 const main=read('src/Main.cpp');
 const discovery=read('engine/device/WindowsFirstRunEndpointDiscovery.h');
 const policy=read('engine/device/FirstRunEndpointPolicy.h');
