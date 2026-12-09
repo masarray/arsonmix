@@ -1358,6 +1358,10 @@ public:
             [this](juce::var request){dispatchNativeMixerIntent(std::move(request));},
             settingsDirectory().getChildFile("native-mixer-layout-v1.json"));
         nativeMixerHost_->configureBrowser(engine_.browserInput(),settingsDirectory().getChildFile("ArSonBrowser"));
+        nativeMixerHost_->configureBrowserAudioIntent([this]{
+            browserMediaPending_=true;browserMediaAttempts_=0;browserMediaNextTick_=0;
+            serviceBrowserMediaIntent();
+        },[this]{browserMediaPending_=false;});
         nativeMixerHost_->onAudioIoPresented=[this]{startupAudioSetupPresented_=true;};
         nativeMixerHost_->nativeSurface().setFxCatalogReader([this](bool includeScanFolders){return canonicalFxCatalog(includeScanFolders);});
 #if defined(_WIN32)
@@ -8220,6 +8224,39 @@ private:
             "Verified device and authorized MAIN output; capture not required");
     }
 
+    // Only outstanding user Open intent is serviced; Hide preserves it.
+    // A successfully accepted route is never re-assigned by a timer.
+    bool browserMediaPending_=false;
+    unsigned browserMediaAttempts_=0;
+    std::uint64_t browserMediaNextTick_=0;
+    void serviceBrowserMediaIntent(){
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        if(!browserMediaPending_)return;
+        if(!nativeMixerHost_||!nativeMixerHost_->browserAudioSessionActive()||
+           sessionLifecycleShuttingDown_||updaterProbeMode_){browserMediaPending_=false;return;}
+        if(operatorOutputMuted_){browserMediaPending_=false;return;}
+        const auto now=static_cast<std::uint64_t>(monotonicMilliseconds());
+        if(now<browserMediaNextTick_)return;
+        browserMediaNextTick_=now+500;
+        if(deviceApply_.busy()||nativeShowBusy_||studioBackupBusy_||mixerSessionWorker_.busy()||
+           mixerSessionRecoveryPending_||vendorSafeRecoveryActive()||automaticDriverLifecycleBlocked()||
+           directCallbackStalled_||pendingRetainedFxCapture_||retainedOfflineFxActive_||
+           engine_.hasPendingDirectRestore()||!engine_.verifiedMainPlaybackObserved())return;
+        const auto result=engine_.prepareSmartMediaRoute(armix::browser::sourceId);
+        if(result.accepted){
+            browserMediaPending_=false;
+            requestAutomaticMain(false);
+            emitApprovedNativeSnapshot();
+            return;
+        }
+        // Readiness is cheap and may change after a device reconnect.
+        // Limit failed graph publications; do not repeatedly rebuild PCM.
+        if(juce::String(result.error?result.error:"")!="MEDIA_ROUTE_NOT_READY"&&++browserMediaAttempts_>=3){
+            browserMediaPending_=false;
+            emitNotice("Browser audio route unavailable; reopen Browser after audio recovery.",true);
+        }
+#endif
+    }
     void requestAutomaticMain(bool requireInput=true) {
         if(vendorSafeRecoveryActive()){autoMainEpoch_=0;return;}
         if(operatorOutputMuted_){autoMainEpoch_=0;return;}
@@ -20449,6 +20486,7 @@ private:
             onAction(stop);
         }
         serviceDeferredRetirementControl(); // existing 12 Hz CONTROL tick, no audio-thread dispatch
+        serviceBrowserMediaIntent();
         serviceSecondaryInventory();
         (void)persistSecondaryPreference();
         servicePhysicalLoopback();

@@ -411,6 +411,8 @@ public:
     bool nativeActive()const{return initialized&&nativeSelected&&native.isShowing()&&native.bankShowing()&&(!legacy||!legacy->isShowing());}
     NativeMixerSurface& nativeSurface(){return native;}
     void configureBrowser(armix::browser::BrowserEngineIngress& ingress,juce::File profile){browserWorkspace.configure(ingress,std::move(profile));}
+    void configureBrowserAudioIntent(std::function<void()> request,std::function<void()> cancel){browserWorkspace.onAudioRequested=std::move(request);browserWorkspace.onAudioCancelled=std::move(cancel);}
+    bool browserAudioSessionActive()const noexcept{return browserWorkspace.audioSessionActive();}
     bool playerRibbonActive()const{return nativeActive()&&playerRibbon.active();}
     void receivePlayerRibbonState(const juce::var& state){playerRibbon.receive(state);}
     NativeSoundPadStrip& showSoundPad(){

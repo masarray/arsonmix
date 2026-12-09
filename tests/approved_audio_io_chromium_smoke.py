@@ -607,11 +607,12 @@ def verify_output_matrix_direct_patch(page,out):
     cells.nth(2).click()
     again=page.evaluate("()=>window.__actions.filter(x=>x.action==='routingExternalOutput').at(-1)")
     assert again["requestId"]!=remove["requestId"] and (again["left"],again["right"])==(2,3)
-    emit(page,"arMixExternalOutputAck",{"requestId":again["requestId"],"ok":True})
     state["externalOutputs"]=[{"channelId":SOURCE,"physicalLeft":2,"physicalRight":3,"status":"PENDING"}]
     emit(page,"arMixConsoleSnapshot",state)
     assert cells.nth(2).get_attribute("data-mark")=="L"
-    assert cells.nth(3).is_enabled(),"PCM observation cannot hold an accepted route transaction"
+    assert cells.nth(3).is_disabled(),"readback alone does not settle an outstanding edit"
+    emit(page,"arMixExternalOutputAck",{"requestId":again["requestId"],"ok":True})
+    assert cells.nth(3).is_enabled(),"a late ACK settles against the existing readback without another snapshot"
     assert not page.evaluate("()=>window.__actions.some(x=>x.action==='monitor'&&x.value===true)")
     row.get_by_label("CH03 assignment",exact=True).select_option(label="None")
     final=page.evaluate("()=>window.__actions.filter(x=>x.action==='routingExternalOutput').at(-1)")

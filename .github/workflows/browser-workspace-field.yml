@@ -36,6 +36,9 @@ jobs:
           set -euo pipefail
           g++ -std=c++20 -O2 -Wall -Wextra -pedantic tests/browser_workspace_layout_test.cpp -o /tmp/browser-layout
           /tmp/browser-layout
+          g++ -std=c++20 -O1 -Wall -Wextra -pedantic tests/smart_media_channel_policy_test.cpp -o /tmp/smart-media-policy
+          /tmp/smart-media-policy
+          echo SMART_MEDIA_CHANNEL_POLICY_PASS
           g++ -std=c++20 -O2 -Isrc/native_mixer tests/native_mixer_layout_test.cpp -o /tmp/mixer-layout
           /tmp/mixer-layout
           echo 'BROWSER_RIBBON_GEOMETRY_PASS: 28px shared height / 480–3840px / logical DPI projection 100–200%'

@@ -2488,6 +2488,22 @@ public:
     static constexpr std::uint64_t soundPadDeckId=2;
     // CONTROL only: native browser host owns process launch and mapping.
     armix::browser::BrowserEngineIngress& browserInput() noexcept {return browserIngress_;}
+    // Shared media first-sound admission: same verified MAIN, no device reopen.
+    // Actual automatic MAIN activation stays in the existing host coordinator.
+    LiveDryRoutingLab::NativeBusResult prepareSmartMediaRoute(std::uint64_t deck) {
+        LiveDryRoutingLab::NativeBusResult rejected;rejected.error="MEDIA_ROUTE_NOT_READY";
+        const auto ep=dryRoutingLab_.epoch(),rev=dryRoutingLab_.controlRevision();
+        if(driverReadbackBlocked_||masterMute_.load(std::memory_order_acquire)||
+           !dormantAdditionReady(ep,rev)||!verifiedMainPlaybackObserved()||
+           liveOutputArmFault(false).isNotEmpty())return rejected;
+        const auto disarmed=allOutputsDisarmed();
+        const auto ticket=secondaryOutput_.captureProducerTicket();
+        const auto valid=[this,ep,rev,disarmed,ticket]{
+            return dormantAdditionReady(ep,rev)&&disarmed==allOutputsDisarmed()&&
+                ticket==secondaryOutput_.captureProducerTicket()&&!driverReadbackBlocked_;
+        };
+        return dryRoutingLab_.ensureSmartMediaSource(deck,disarmed,valid);
+    }
     // CONTROL only. Steady-state pad hits never open/arm a device or alter routing.
     bool soundPadCanTrigger() const noexcept {
         return attached_ && soundPadRate()>0 && !independent_.active() && directFence_.permitted() &&
@@ -2513,7 +2529,7 @@ public:
         // Same trusted internal-source publication as the existing Music
         // Player; the physical MAIN and MON/STREAM bindings are unchanged.
         // Do not use the physical-input edit gate, which rejects armed STREAM.
-        const auto result=dryRoutingLab_.ensureNativeSoundPad(allOutputsDisarmed(),true);
+        const auto result=prepareSmartMediaRoute(soundPadDeckId);
         if(!result.accepted)return juce::String(result.error?result.error:"SoundPad route rejected");
         return soundPadCanTrigger()?juce::String{}:juce::String("SoundPad route not ready; retry");
     }
@@ -2584,21 +2600,9 @@ public:
         if(!device || !device->isOpen() ||
            liveOutputArmFault(false).isNotEmpty())
             return "Choose a verified MAIN output";
-        // No implicit MUSIC→MAIN routing on Play. Only an explicitly
-        // installed INPUT source binding can authorize playback. This also
-        // prevents duplicate internal MUSIC channels on repeated Play.
-        if(!dryRoutingLab_.nativePlayerSource().value)
-            return "Choose Music Player as INPUT on a routed channel before Play";
-        const bool monitoring=isMonitorEnabled();
-        bool publishing=false;
-        const auto result=dryRoutingLab_.ensureNativePlayerA(
-            allOutputsDisarmed(),true,[&] {
-                publishing=true;
-                if(monitoring)
-                    topologyPublicationMute_.store(true,std::memory_order_release);
-                return true;
-            });
-        if(publishing)topologyPublicationMute_.store(false,std::memory_order_release);
+        // Reuse the existing accepted assignment, or allocate a free stereo
+        // input on the verified graph. No user PATCH prerequisite.
+        const auto result=prepareSmartMediaRoute(1);
         if(!result.accepted) {
             return result.error&&result.error[0]?
                 juce::String(result.error):juce::String("Unable to prepare MUSIC route");

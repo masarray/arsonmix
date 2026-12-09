@@ -702,16 +702,20 @@ public:
         }
     }
     ~NativeBrowserWorkspace(){if(window_){window_->onSave={};window_->onClose={};window_->onHide={};window_->clearContentComponent();window_.reset();}}
-    std::function<void()> onLayoutChanged;
+    std::function<void()> onLayoutChanged,onAudioRequested,onAudioCancelled;
+    bool audioSessionActive()const noexcept{return panel_.session.running()||panel_.session.reopenPending();}
     void configure(armix::browser::BrowserEngineIngress& ingress,juce::File profile){panel_.configure(ingress,std::move(profile));}
     void toggle(){
         if(model.visible){hide();return;}
+        const bool existing=panel_.session.running();
         model.toggle();change();panel_.ensureStarted();save();
+        if(!existing&&audioSessionActive()&&onAudioRequested)onAudioRequested();
     }
     void hide(){if(model.visible){scheduleSave();model.hide();change();save();}}
     void close(){
         // Never destroy a caption or panel from within its own click handler.
         // Detach audio now; runtime owns asynchronous process/worker retirement.
+        if(onAudioCancelled)onAudioCancelled();
         panel_.closeRuntime();hide();
     }
     juce::String toggleLabel()const{

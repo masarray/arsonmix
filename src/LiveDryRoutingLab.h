@@ -6,6 +6,7 @@
 #include "RuntimeVendorCrashJournal.h"
 #include "RuntimeVst3GraphProcessor.h"
 #include "../engine/core/PreparedMixerBlock.h"
+#include "../engine/core/SmartMediaChannelPolicy.h"
 #include "../engine/core/DmxOutputSinkPlan.h"
 #include "../engine/core/RealtimeSlew64.h"
 #include "../engine/core/MasterOutputMonoPolicy.h"
@@ -2435,6 +2436,39 @@ public:
                 if(send.gain>0.f)stack.push_back(send.destination);
         }
         return false;
+    }
+
+    // One accepted source allocator for Player, SoundPad and Browser.
+    NativeBusResult ensureSmartMediaSource(std::uint64_t deck,bool outputsDisarmed,
+            const std::function<bool()>& valid) {
+        using namespace armix::mixer;
+        NativeBusResult reply;reply.error="MEDIA_ROUTE_NOT_READY";
+        const auto ep=epoch(),rev=nativeAccepted_.pcmRevision,rosterRev=nativeAccepted_.graph.roster.revision();
+        if(!valid||!valid()||!channelIdPhysicalPcmActive()||!nativeAccepted_.fxOwners)return reply;
+        const auto decision=planSmartMediaChannel(nativeAccepted_.graph.roster,nativeAccepted_.graph.request.sources,deck,
+            [&](ChannelId id){
+                return logicalInputs_.assignedPort(id.value)||logicalOutputs_.assignedPort(id.value)||
+                    nativeAccepted_.fxOwners->insertCount(id)>0||nativeAccepted_.fxOwners->externalChannel()==id||
+                    std::any_of(waitingAsioInputs_.begin(),waitingAsioInputs_.end(),[id](const auto& x){return x.id==id;})||
+                    std::any_of(externalOutputAssignments_.begin(),externalOutputAssignments_.end(),[id](const auto& x){return x.channel==id;})||
+                    nativePublisher_.requestedPhysicalSourceTicket(ep,rev,id)!=nativePublisher_.appliedPhysicalSourceTicket(ep,rev,id);
+            });
+        using Action=SmartMediaChannelPlan::Action;
+        if(decision.action==Action::existing){
+            reply.accepted=true;reply.created=decision.channel;reply.error="";
+            reply.pcmRevision=rev;reply.rosterRevision=rosterRev;return reply;
+        }
+        if(decision.action==Action::reuse){
+            reply=patchNativeInputSource(ep,rev,rosterRev,decision.channel,-1,-1,true,
+                outputsDisarmed,{},deck,valid);
+            if(reply.accepted){reply.created=decision.channel;return reply;}
+            // A declined continuity proof does not authorize a destructive
+            // fallback or a hardware restart. The old graph stays accepted.
+            return reply;
+        }
+        if(decision.action!=Action::create)return reply;
+        return createNativeInputChannel(ep,rev,rosterRev,deck==1?"MUSIC":deck==2?"Sound FX":"Browser",
+            ProcessingFormat::stereo,outputsDisarmed,{},deck,true,false,valid);
     }
 
     // CONTROL only: existing trusted MAIN + one owned PLAYER A channel.
