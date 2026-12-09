@@ -568,6 +568,9 @@ juce_add_binary_data(ARMixAssets SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/startup/aurora-v3-chassis.png"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/startup/aurora-fader-silver.png"
     "${CMAKE_CURRENT_SOURCE_DIR}/web/assets/faders/FADER-ARI-SILVER.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/lms/dlms-v71-brushed.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/lms/dlms-v71-keys.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/lms/dlms-v71-pfl.png"
     ${ARMIX_IMERSIB_SCENE_PNG_SOURCES}
     "${ARMIX_HARMONY_CHASSIS_RESOURCE}"
     "${ARMIX_HARMONY_FOREGROUND_RESOURCE}"
@@ -654,6 +657,13 @@ if(ARMIX_NATIVE_MULTIBAND_CANDIDATE)
   endif()
 endif()
 if(WIN32 AND "$ENV{FIELD_PREVIEW}" STREQUAL "true")
+  target_compile_definitions(ARMixConsole PRIVATE ARMIX_DLMS_FIELD_SMOKE=1)
+  add_custom_command(TARGET ARMixConsole POST_BUILD
+    COMMAND "${CMAKE_COMMAND}" "-DAPP=$<TARGET_FILE:ARMixConsole>"
+            "-DEVIDENCE=${CMAKE_BINARY_DIR}/dlms-qualification"
+            "-DSOURCE=${ARMIX_BUILD_SOURCE_SHA}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/VerifyDlmsField.cmake"
+    VERBATIM)
   target_compile_definitions(ARMixConsole PRIVATE ARMIX_FORGE_FIELD_SMOKE=1)
   add_custom_command(TARGET ARMixConsole POST_BUILD
     COMMAND "${CMAKE_COMMAND}" "-DAPP=$<TARGET_FILE:ARMixConsole>"

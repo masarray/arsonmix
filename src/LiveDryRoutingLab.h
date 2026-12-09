@@ -4157,8 +4157,11 @@ public:
     std::uint64_t dlmsDesignRevision() const noexcept {return dlmsDesignRevision_;}
     const std::optional<armix::lms::OfflineSpeakerDraft>& dlmsDesign() const noexcept {return dlmsDesign_;}
     bool replaceDlmsDesign(std::uint64_t expected,std::optional<armix::lms::OfflineSpeakerDraft> next) {
-        if(expected!=dlmsDesignRevision_||!nativeAccepted_.fxOwners||
+        if(expected!=dlmsDesignRevision_||
            (next&&!armix::lms::OfflineSpeakerDraftPolicy::valid(*next)))return false;
+        // Offline session editing is independent of physical graph admission.
+        // Never permit a live route edit without its accepted owner.
+        if(!nativeAccepted_.fxOwners&&!dlmsStage_.routes().empty())return false;
         if(dlmsStage_.desiredEpoch()!=epoch())dlmsStage_.clear();
         if(next&&!dlmsStage_.updateDesign(*next))return false;
         if(!next)dlmsStage_.clear();

@@ -7,8 +7,8 @@ using namespace armix::lms::ui;
 void check(bool ok){if(!ok){std::cerr<<"DLMS assertion failed\n";std::abort();}}
 int main(){
     check(!layout(1023,768,8,0).fits);
-    check(!layout(1024,767,8,0).fits);
-    for(int w:{1024,1280,1440,1920,2560,3840})for(int h:{768,800,900,1020,1440})
+    check(!layout(1024,minHeight-1,8,0).fits);
+    for(int w:{1024,1280,1366,1440,1920,2560,3840})for(int h:{704,720,728,736,767,768,800,900,1020,1440})
     for(int n:{0,1,8,32})for(int first:{-20,0,3,31})for(bool focus:{false,true})
     for(int delta:{-5000,0,5000}){
         auto g=layout(w,h,n,first,focus,delta);
@@ -24,6 +24,19 @@ int main(){
         auto next=layout(w,h,n,pageBank(g,1));check(next.firstOutput>=g.firstOutput);
         auto prev=layout(w,h,n,pageBank(g,-1));check(prev.firstOutput<=g.firstOutput);
     }
+    const auto work=layout(1366,728,8,0);
+    check(work.fits&&work.graph.y==148&&work.bank.h>=minBank);
+    check(work.bank.y+258<=work.bank.y+work.bank.h-48); // fader readback vs port picker
+    const auto embedded=embeddedLayout(1920,944,8,0);
+    check(embedded.fits&&embedded.graph==Rect{18,99,1510,378});
+    check(embedded.bank.y+embedded.bank.h<=944-footer);
+    for(int w:{760,1008,1024,1366,1920})for(int h:{576,600,628,652,692,944})for(bool focus:{false,true}){
+        const auto x=embeddedLayout(w,h,8,0,focus);
+        check(x.fits&&x.graph.x+x.graph.w<=w&&x.graph.y+x.graph.h<=h-footer&&x.graph.h>=90);
+        if(!focus)check(x.bank.x+x.bank.w<=w&&x.bank.h>=minBank&&x.bank.y+x.bank.h<=h-footer);
+    }
+    const auto small=embeddedLayout(1366,652,8,0);
+    check(small.fits&&small.bank.y+small.bank.h<=652-footer);
     check(layout(1920,1020,8,0).graph==Rect{18,175,1510,378});
     check(layout(1440,900,8,0).graph==Rect{18,175,1095,322});
     check(layout(1280,800,8,0).graph.h==226);

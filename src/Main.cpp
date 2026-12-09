@@ -1086,10 +1086,12 @@ public:
                   serviceMidi();
                   if(midi_.active()&&!midiPollTimer_.isTimerRunning())midiPollTimer_.startTimer(midi_.cadenceMs());
               })
-              .withEventListener ("arMixDlmsOpen",[this](juce::var){
+              .withEventListener ("arMixDlmsOpen",[this](juce::var args){
                   if(updaterProbeMode_||sessionLifecycleShuttingDown_)return;
-                  if(!dlmsWindow_)dlmsWindow_=std::make_unique<armix::lms::ui::NativeDlmsWorkspace>(*this,engine_);
-                  if(!dlmsWindow_->present())emitNotice("Unable to open DLMS",true);
+                  const bool active=bool(args.getProperty("active",true));
+                  const double bottom=double(args.getProperty("ribbonBottom",76));
+                  if(std::isfinite(bottom)&&bottom>=16&&bottom<=160)dlmsRibbonBottom_=juce::roundToInt(bottom*mixerZoom_.factor());
+                  setDlmsWorkspace(active);
               })
               .withEventListener ("arMixPerformanceWindowOpen",[this](juce::var scope){openPerformanceWindow(scope);})
               .withEventListener ("arMixPerformanceAssistant",[this](juce::var state){if(performanceWindow_)performanceWindow_->emit("arMixPerformanceAssistant",state);})
@@ -1109,6 +1111,13 @@ public:
               })
               .withEventListener ("arMixBrowserWorkspace", [this] (juce::var args) {
                   const auto op=args.getProperty("operation","").toString();
+                  if(op=="RIBBON_METRICS"){
+                      const double bottom=double(args.getProperty("commandsBottom",0));
+                      if(std::isfinite(bottom)&&bottom>=16&&bottom<=160){
+                          const auto next=juce::roundToInt(bottom*mixerZoom_.factor());
+                          if(next!=dlmsRibbonBottom_){dlmsRibbonBottom_=next;if(dlmsWorkspaceActive_)resized();}
+                      }
+                  }
 #if defined(_WIN32) && defined(ARMIX_BROWSER_WORKSPACE)
                   if(browserHost_&&!updaterProbeMode_&&!sessionLifecycleShuttingDown_){
                       if(op=="SHELL_FOREGROUND"){
@@ -1399,9 +1408,32 @@ public:
     // Rebind the embedded WebView2 controller whenever its JUCE content
     // window is resized. This catches the hidden-peer/show path, DPI moves
     // and normal operator window drags without a per-frame polling timer.
+    void setDlmsWorkspace(bool active){
+        if(active&&!dlmsWindow_){
+            dlmsWindow_=std::make_unique<armix::lms::ui::NativeDlmsWorkspace>(engine_);
+            addChildComponent(*dlmsWindow_);
+            dlmsWindow_->onExit=[this]{setDlmsWorkspace(false);browser_.emitEventIfBrowserIsVisible("arMixDlmsClosed",{});};
+        }
+        dlmsWorkspaceActive_=active;
+        if(dlmsWindow_&&!active)dlmsWindow_->dismiss();
+        resized();
+        if(active&&dlmsWindow_&&!dlmsWindow_->isVisible())dlmsWindow_->present();
+    }
     void resized() override
     {
         juce::DocumentWindow::resized();
+        if(auto* content=getContentComponent()){
+            const auto area=content->getBounds();
+#if defined(_WIN32) && defined(ARMIX_BROWSER_WORKSPACE)
+            if(browserHost_&&content==browserHost_.get())browserHost_->setEmbeddedWorkspace(dlmsWorkspaceActive_,dlmsRibbonBottom_);
+            else
+#endif
+            if(dlmsWorkspaceActive_&&content==&browser_)browser_.setBounds(area.withHeight(juce::jlimit(0,area.getHeight(),dlmsRibbonBottom_)));
+            if(dlmsWorkspaceActive_&&dlmsWindow_){
+                auto body=area;body.removeFromTop(juce::jlimit(0,body.getHeight(),dlmsRibbonBottom_));
+                dlmsWindow_->setBounds(body);dlmsWindow_->toFront(false);
+            }
+        }
         if (getContentComponent() == &browser_ && browser_.isShowing())
             browser_.resized();
 #if defined(_WIN32) && defined(ARMIX_BROWSER_WORKSPACE)
@@ -1690,6 +1722,7 @@ private:
     std::unique_ptr<MidiDesktopWindow> midiWindow_;
     std::unique_ptr<PerformanceDesktopWindow> performanceWindow_;
     std::unique_ptr<armix::lms::ui::NativeDlmsWorkspace> dlmsWindow_;
+    bool dlmsWorkspaceActive_=false;int dlmsRibbonBottom_=76;
     juce::var performanceWindowScope_;
     std::uint64_t soundPadPublished_=0;
     bool soundPadSubscribed_=false;
@@ -19819,6 +19852,13 @@ public:
     }
     void initialise (const juce::String& commandLine) override
     {
+#if defined(ARMIX_DLMS_FIELD_SMOKE)
+        if(commandLine.trim()=="--dlms-v71-smoke" && juce::SystemStats::getEnvironmentVariable("FIELD_PREVIEW",{})=="true"){
+            const auto output=juce::File::getCurrentWorkingDirectory().getChildFile("dlms-qualification");
+            setApplicationReturnValue(armix::lms::ui::NativeDlmsWorkspace::fieldQualification(output,ARMIX_BUILD_SOURCE_SHA));
+            quit();return;
+        }
+#endif
 #if defined(ARMIX_BENDER_FIELD_SMOKE)
         if(commandLine.trim()=="--flux-v36-smoke" && juce::SystemStats::getEnvironmentVariable("FIELD_PREVIEW",{})=="true"){
             const auto output=juce::File::getCurrentWorkingDirectory().getChildFile("flux-qualification");
