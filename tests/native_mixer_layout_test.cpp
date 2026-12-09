@@ -33,8 +33,8 @@ int main(){
     static_assert(!mixerRibbonUsesFigmaDesktop(628)&&!mixerRibbonUsesFigmaDesktop(1049)&&
                   mixerRibbonUsesFigmaDesktop(1050)&&mixerRibbonUsesFigmaDesktop(1920));
     const auto desktop=mixerRibbonSlots(1920);
-    check(desktop[1].x==49&&desktop[1].width==114&&desktop[7].width==96&&desktop[9].width==124,
-          "Figma ribbon dropdown and action spacing");
+    check(desktop[1].x==49&&desktop[1].width==107&&desktop[7].width==89&&desktop[9].width==98,
+          "Windows WebView ribbon dropdown and action spacing");
     for(int w=555;w<=1920;++w){
         const auto slots=mixerRibbonSlots(w);
         int last=0;
@@ -62,9 +62,10 @@ int main(){
         check(solveLayout(804,{true,true,false,view}).heights==std::array<float,8>{25,108,230,27,37,40,293,44},"110 geometry");
         check(solveLayout(804,{true,true,true,view}).heights==std::array<float,8>{25,108,164,112,37,40,288,44},"111 geometry");
     }
-    const auto frame06=solveLayout(924,{true,true,false});
-    check(frame06.heights==std::array<float,8>{25,108,296,27,37,40,359,32},"Figma 06 924px body");
-    check(frame06.extent()==924&&frame06.top(Row::footer)==892,"Frame 06 fader and nameplate boundary");
+    const auto framedField=solveLayout(920,{true,true,false});
+    check(framedField.heights==std::array<float,8>{25,108,288,27,37,40,351,44},
+          "Windows 1453x1032 WebView body, including native window frame inset");
+    check(framedField.extent()==920&&framedField.top(Row::footer)==876,"full-height nameplate");
     // Measured from the assembled Beta.2 renderer at 1920 and 628px wide
     // with the same 1032px height, WIRE open, for both FX RACK and GAIN.
     for(auto view:{ProcessingView::effects,ProcessingView::gain}){

@@ -191,9 +191,37 @@ static void probeFullMixerVisual(const juce::var& full,const char* outputDir){
     NativeMixerStrip* first=nullptr;
     for(auto* child:surfaceBank->getChildren())
         if(auto* strip=dynamic_cast<NativeMixerStrip*>(child)){first=strip;break;}
-    check(first&&first->getX()==28&&first->row(Row::effects).getHeight()==296&&
-          first->row(Row::fader).getHeight()==359&&first->row(Row::footer).getHeight()==32,
-          "actual JUCE strip follows Figma 06 body boundaries");
+    check(first&&first->getX()==28&&first->row(Row::effects).getHeight()==290&&
+          first->row(Row::fader).getHeight()==353&&first->row(Row::footer).getHeight()==44,
+          "actual strip preserves the WebView identity-footer budget at 1020px");
+    // The M/ST bezel must be the released 25x15 sprite, not a generic
+    // silicone pad. Check both cells through the same renderer as the strip.
+    HardwareArtwork utility;
+    juce::Image formatKeys(juce::Image::ARGB,50,15,true);
+    juce::Graphics keyGraphics(formatKeys);
+    utility.drawInputFormat(keyGraphics,{0,0,25,15},false);
+    utility.drawInputFormat(keyGraphics,{25,0,25,15},true);
+    const auto atlas=juce::ImageFileFormat::loadFrom(NativeMixerArtworkBinary::formathardware25x152x1_png,
+        NativeMixerArtworkBinary::formathardware25x152x1_pngSize);
+    check(atlas.getWidth()==50&&atlas.getHeight()==15,"original published M/ST atlas");
+    for(int y=0;y<15;++y)for(int x=0;x<50;++x)
+        check(formatKeys.getPixelAt(x,y)==atlas.getPixelAt(x,y),"exact original M/ST sprite pixel");
+    const auto footerRaster=[&]{
+        juce::Image pixels(juce::Image::RGB,900,20,true);
+        juce::Graphics status(pixels);surfaceBank->drawStatusFooter(status,{0,0,900,20});
+        return pixels;
+    };
+    const auto same=[](const juce::Image& lhs,const juce::Image& rhs){
+        for(int y=0;y<lhs.getHeight();++y)for(int x=0;x<lhs.getWidth();++x)
+            if(lhs.getPixelAt(x,y)!=rhs.getPixelAt(x,y))return false;
+        return true;
+    };
+    const auto blank=footerRaster();
+    auto health=juce::JSON::parse(R"({"footerHealthSequence":1,"connected":true,"directRouteAuthorized":true,"adaptiveClockActive":false,"rate":48000,"driverReportedInputLatencyFrames":48,"driverReportedOutputLatencyFrames":48,"latencySamples":0,"periodUs":1000,"callbackDurationUs":240,"footerProcessCpuPercent":2.1,"footerProcessWorkingSetMiB":119})");
+    surfaceBank->setFooterHealth(health);
+    check(!same(blank,footerRaster()),"footer paints values only from the 1Hz host sample");
+    surfaceBank->setFooterHealth(juce::JSON::parse(R"({"footerHealthSequence":2})"));
+    check(same(blank,footerRaster()),"missing samples clear stale telemetry rather than showing fictitious zeros");
     const auto raster=host.createComponentSnapshot(host.getLocalBounds(),true,1.f);
     check(raster.getWidth()==1920&&raster.getHeight()==1020,"Figma 06 full host capture dimensions");
     check(raster.getPixelAt(700,1005)==juce::Colour(0xff292b2c),"20px footer is pinned below the viewport");

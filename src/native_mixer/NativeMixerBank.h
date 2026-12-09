@@ -107,6 +107,23 @@ private:
         if(hasKeyboardFocus(false))drawMixerControlFocus(g,getLocalBounds().toFloat().reduced(1.f));
     }
 };
+class StripFormatKey final:public juce::TextButton {
+public:
+    explicit StripFormatKey(const HardwareArtwork& art):juce::TextButton("M"),artwork(art){}
+private:
+    const HardwareArtwork& artwork;
+    void paintButton(juce::Graphics& g,bool hovered,bool down)override{
+        const auto r=getLocalBounds();
+        artwork.drawInputFormat(g,r,getToggleState());
+        if(hovered&&isEnabled()&&!down){
+            g.setColour(juce::Colour(0x12f0fbff));g.fillRect(r.withSizeKeepingCentre(23,13));
+        }
+        if(hasKeyboardFocus(false))drawMixerControlFocus(g,r.toFloat().reduced(1.f));
+        static const auto font=armix::ui::EmbeddedInterLookAndFeel::cssSize(9.f,true);
+        g.setFont(font);g.setColour(juce::Colour(getToggleState()?0xfff9fdff:0xff23323a));
+        g.drawText(getButtonText(),r,juce::Justification::centred);
+    }
+};
 class StripPhaseKey final:public juce::Button{
 public:
     explicit StripPhaseKey(const HardwareArtwork& art):juce::Button("Invert input polarity"),artwork(art){
@@ -135,7 +152,7 @@ public:
     static constexpr int fxRowHeight=30,fxRowGap=2,fxPitch=fxRowHeight+fxRowGap;
     NativeMixerStrip(const HardwareArtwork& a,Submit fn,std::function<void(std::uint64_t)> select,NativePanelLook& scrollLook):
         art(a),submit(std::move(fn)),selectChannel(std::move(select)),fader(a),
-        mute(a,KeyKind::mute,"Mute"),solo(a,KeyKind::solo,"Solo"),pfl(a,KeyKind::pfl,"PFL"),phaseKey(a){
+        mute(a,KeyKind::mute,"Mute"),solo(a,KeyKind::solo,"Solo"),pfl(a,KeyKind::pfl,"PFL"),formatKey(a),phaseKey(a){
         for(auto* c:std::array<juce::Component*,8>{&fader,&mute,&solo,&pfl,&rackPower,&rackAccess,&formatKey,&phaseKey})addAndMakeVisible(*c);
         const auto bindRoute=[this](StripRouteKey& key,const char* id,auto callback){
             key.setComponentID(id);addChildComponent(key);
@@ -148,7 +165,6 @@ public:
         bindRoute(routeIn,"strip-route-in",&NativeMixerStrip::onInMenu);
         bindRoute(routeOut,"strip-route-out",&NativeMixerStrip::onOutMenu);
         bindRoute(routeExt,"strip-route-ext",&NativeMixerStrip::onExtMenu);
-        formatKey.setLookAndFeel(&scrollLook);panelSilicone(formatKey);
         formatKey.setComponentID("processing-format");formatKey.setName("Processing width M/ST");formatKey.setTitle("Processing width M/ST");
         formatKey.setTooltip("Toggle mono/stereo processing without changing the physical input.");
         formatKey.setToggleable(true);formatKey.setClickingTogglesState(false);
@@ -182,7 +198,7 @@ public:
         };
         setOpaque(true);
     }
-    ~NativeMixerStrip()override{removeMouseListener(&visualMouse);rackScroll.removeListener(this);rackScroll.setLookAndFeel(nullptr);formatKey.setLookAndFeel(nullptr);}
+    ~NativeMixerStrip()override{removeMouseListener(&visualMouse);rackScroll.removeListener(this);rackScroll.setLookAndFeel(nullptr);}
     void bind(const MixerProjection& p,const ChannelView& c,bool busy,bool selected,std::uint64_t sof,const juce::String& extLabel="Unavailable",bool formatBusy=false,const juce::String& mainOutput=juce::String::fromUTF8("Configure audio output\xE2\x80\xA6"),const juce::String& mainMonitor="None",bool faderInFlight=false){
         const auto* out=p.find(c.out);
         juce::String nextOut=c.role=="MAIN"?mainOutput:out?out->name:juce::String("None");
@@ -352,7 +368,7 @@ public:
         phaseKey.setVisible(fold.route);
         phaseKey.setBounds(row(Row::route).reduced(4,3).removeFromTop(21).withWidth(20));
         formatKey.setVisible(fold.route&&channel.role=="INPUT");
-        formatKey.setBounds(row(Row::route).withTrimmedRight(5).removeFromRight(20).withTrimmedTop(3).withHeight(20));
+        formatKey.setBounds(row(Row::route).withTrimmedRight(5).removeFromRight(25).withTrimmedTop(3).withHeight(20));
         fader.setBounds(row(Row::fader).withTrimmedRight(1));
         const auto effects = row(Row::effects);
         rackPower.setVisible(fold.effects && processingView() == ProcessingView::effects && effects.getHeight() >= 30);
@@ -389,7 +405,9 @@ public:
         auto fxHeader=fx.removeFromTop(fold.effects?27:20);
         art.drawRackPlate(g,fxHeader);
         g.setColour(juce::Colour(0xffdfe3e5));
-        g.setFont(juce::FontOptions(processingView()==ProcessingView::gain?11.f:10.f,juce::Font::bold));
+        static const auto rackHeading=armix::ui::EmbeddedInterLookAndFeel::cssSize(10.f,true);
+        static const auto gainHeading=armix::ui::EmbeddedInterLookAndFeel::cssSize(11.f,true);
+        g.setFont(processingView()==ProcessingView::gain?gainHeading:rackHeading);
         auto processingTitle=fxHeader.withTrimmedLeft(3);
         if(processingView()==ProcessingView::gain&&channel.role=="INPUT"){
             const auto badge=processingTitle.removeFromLeft(15).toFloat().withSizeKeepingCentre(10,10);
@@ -432,7 +450,7 @@ public:
                     drawRackRemove(g,remove,fxRemoveAvailable,fxRemoveAvailable&&pressedRemoveFx.isNotEmpty()&&
                         pressedRemoveFx==insert.instance);
                     g.setColour(face==FxPowerFace::on?juce::Colour(0xffe0e8ec):juce::Colour(0xffa2aaae));
-                    static const auto insertFont=armix::ui::EmbeddedInterLookAndFeel::font(12.f);
+                    static const auto insertFont=armix::ui::EmbeddedInterLookAndFeel::cssSize(11.f,true);
                     g.setFont(insertFont);
                     g.drawText(insert.name,label.reduced(2,0),juce::Justification::centredLeft,true);
                     slots.removeFromTop(fxRowGap);
@@ -709,7 +727,7 @@ private:
         }
     } visualMouse;
     NativeFaderPanel fader;HardwareKey mute,solo,pfl;
-    RackPowerKey rackPower;RackAccessKey rackAccess;juce::TextButton formatKey{"M"};StripPhaseKey phaseKey;
+    RackPowerKey rackPower;RackAccessKey rackAccess;StripFormatKey formatKey;StripPhaseKey phaseKey;
     StripRouteKey routeIn{"IN"},routeOut{"OUT"},routeExt{"EXT"};
     juce::Rectangle<int> routeFieldBounds(int field)const{
         auto route=row(Row::route).reduced(4,3);
@@ -888,12 +906,14 @@ private:
         g.drawText(accepted ? juce::String(value, 1) + " dB" : "-- dB", gainLcd(), juce::Justification::centred);
     }
     static void textField(juce::Graphics& g,juce::Rectangle<int> b,const juce::String& label,const juce::String& value,bool readOnly=false){
-        g.setFont(juce::FontOptions(10.f));g.setColour(juce::Colour(0xffe0e3e5));
-        g.drawText(label,b.removeFromLeft(24),juce::Justification::centredLeft);
+        static const auto captionFont=armix::ui::EmbeddedInterLookAndFeel::cssSize(10.f);
+        static const auto valueFont=armix::ui::EmbeddedInterLookAndFeel::cssSize(11.f);
+        g.setFont(captionFont);g.setColour(juce::Colour(0xffe0e3e5));
+        g.drawFittedText(label,b.removeFromLeft(24),juce::Justification::centredLeft,1,.8f);
         b=b.reduced(0,readOnly?2:1);g.setColour(juce::Colour(readOnly?0xff1c2529:0xff171a1c));
         g.fillRoundedRectangle(b.toFloat(),2);
         g.setColour(juce::Colour(readOnly?0xff3e494e:0xff494e51));g.drawRoundedRectangle(b.toFloat().reduced(.5f),2,1);
-        g.setFont(juce::FontOptions(readOnly?10.f:11.f));
+        g.setFont(readOnly?captionFont:valueFont);
         g.setColour(juce::Colour(readOnly?0xffbccad0:0xffe0eff4));
         g.drawText(value,b.reduced(4),juce::Justification::centredLeft,true);
     }
@@ -935,8 +955,15 @@ private:
         const auto bounds = getLocalBounds();
         if(bounds.isEmpty())return;
         drawSectionRailFace(g,art,bounds);
-        // Frame 37:3959 uses a recessed neutral rail, not an expanded
-        // cyan slab. Keep interaction light localized to hover/press.
+        // The shipped WebView upper rail picks up a cool grazing light
+        // when open. Keep the original graphite grain visible underneath.
+        if(getToggleState()&&(row==Row::route||row==Row::effects)){
+            const auto r=bounds.toFloat().reduced(1.f);
+            juce::ColourGradient wash(juce::Colour(0x1d759baa),r.getTopLeft(),
+                juce::Colour(0x78557f93),r.getTopRight(),false);
+            wash.addColour(.58,juce::Colour(0xab608594));
+            g.setGradientFill(wash);g.fillRoundedRectangle(r,1.5f);
+        }
         const auto face=bounds.toFloat().reduced(.5f);
         juce::ColourGradient bevel(juce::Colour(0x5703080c),face.getTopLeft(),
                                    juce::Colour(0x61020508),face.getTopRight(),false);
@@ -1571,6 +1598,31 @@ public:
         }
         if(!externalFooter)drawStatusFooter(g,getLocalBounds().removeFromBottom(statusHeight));
     }
+    // Reuse the WebView's existing 1Hz host sample. No new timer,
+    // engine query or synthetic defaults for unknown readings.
+    void setFooterHealth(const juce::var& sample){
+        if(!sample.getProperty("footerHealthSequence",{}).isInt())return;
+        const auto read=[&](const char* key){return finiteNumber(sample.getProperty(key,{}));};
+        const auto frames=[&](const char* key)->std::optional<double>{
+            const auto n=read(key);return n&&*n>=0&&*n<=4294967295.&&std::floor(*n)==*n?n:std::nullopt;
+        };
+        const bool direct=sample.getProperty("connected",{})==juce::var(true)&&
+            sample.getProperty("directRouteAuthorized",{})==juce::var(true)&&
+            sample.getProperty("adaptiveClockActive",{})==juce::var(false);
+        const auto rate=read("rate"),in=frames("driverReportedInputLatencyFrames"),
+            out=frames("driverReportedOutputLatencyFrames"),fx=frames("latencySamples");
+        const auto period=read("periodUs"),callback=read("callbackDurationUs");
+        const auto cpu=read("footerProcessCpuPercent"),ram=frames("footerProcessWorkingSetMiB");
+        const auto latency=direct&&rate&&*rate>0&&in&&out&&fx?
+            "LAT ~"+juce::String(1000.*(*in+*out+*fx)/ *rate,1)+" ms":juce::String{};
+        const auto rt=direct&&period&&*period>0&&callback&&*callback>=0?
+            "RT last "+juce::String(juce::roundToInt(std::min(999.,100.* *callback/ *period)))+"%":juce::String{};
+        const auto cpuText=cpu&&*cpu>=0&&*cpu<=100?"CPU App "+juce::String(*cpu,1)+"%":juce::String{};
+        const auto ramText=ram?"RAM "+juce::String(static_cast<juce::int64>(*ram))+" MiB":juce::String{};
+        if(footerLatency!=latency||footerRt!=rt||footerCpu!=cpuText||footerRam!=ramText){
+            footerLatency=latency;footerRt=rt;footerCpu=cpuText;footerRam=ramText;repaintStatus();
+        }
+    }
     void drawStatusFooter(juce::Graphics& g,juce::Rectangle<int> footer)const{
         const auto controlStatus=gate.status=="NATIVE_WIRE_FEEDBACK_CYCLE"
             ?juce::String("WIRE would create feedback. Check existing routes and FX sidechain sources.")
@@ -1578,10 +1630,22 @@ public:
         const auto detail=(projection.admitted?"Mixer - "+(physical.status.isNotEmpty()?physical.status+" | ":juce::String{})+(rackGate.pending?"FX "+rackGate.status:editor.hasPending()?editor.status:controlStatus.isNotEmpty()?controlStatus:rackGate.status)+(rackGate.status.isNotEmpty()&&!rackGate.pending?" | FX "+rackGate.status:juce::String{})+(editor.status.isNotEmpty()&&!editor.hasPending()?" | "+editor.status:juce::String{}):projection.logicalOnly?(projection.logicalToken.isNotEmpty()?"Offline workspace - "+(editor.status.isNotEmpty()?editor.status:gate.status.isNotEmpty()&&gate.status!="Unavailable"?gate.status:juce::String("editable"))+" / no PCM":juce::String("Offline workspace - read-only / no PCM")):juce::String("No admitted ChannelId graph - read-only"));
         g.setColour(juce::Colour(0xff292b2c));g.fillRect(footer);
         g.setColour(juce::Colour(0xff111111));g.drawHorizontalLine(footer.getY(),float(footer.getX()),float(footer.getRight()));
-        footer=footer.reduced(11,0);g.setFont(juce::FontOptions(10.f));
-        auto guard=footer.removeFromRight(136);
-        g.setColour(juce::Colour(projection.admitted?0xff9ec8d0:0xffd8b981));
-        g.drawText(projection.admitted?"LIVE MIXER":"NO LIVE AUDIO",guard,juce::Justification::centredRight,true);
+        footer=footer.reduced(11,0);
+        static const auto statusFont=armix::ui::EmbeddedInterLookAndFeel::cssSize(10.f,false,true);
+        g.setFont(statusFont);
+        if(projection.admitted&&footer.getWidth()>=628){
+            auto health=footer.removeFromRight(268);
+            auto text=juce::StringArray{footerCpu.isNotEmpty()?footerCpu:juce::String::fromUTF8("CPU App \xe2\x80\x94"),
+                                       footerRt.isNotEmpty()?footerRt:juce::String::fromUTF8("RT \xe2\x80\x94"),
+                                       footerRam.isNotEmpty()?footerRam:juce::String::fromUTF8("RAM \xe2\x80\x94")}.joinIntoString("  |  ");
+            g.setColour(juce::Colour(0xffa6bbc6));g.drawFittedText(text,health,juce::Justification::centredRight,1,.9f);
+            const auto lat=footerLatency.isNotEmpty()?footerLatency:juce::String::fromUTF8("LAT \xe2\x80\x94");
+            g.setColour(juce::Colour(0xff9ec8d0));g.drawText(lat,footer.removeFromLeft(92),juce::Justification::centredLeft);
+        }else{
+            auto guard=footer.removeFromRight(106);
+            g.setColour(juce::Colour(projection.admitted?0xff9ec8d0:0xffd8b981));
+            g.drawText(projection.admitted?"LIVE MIXER":"NO LIVE AUDIO",guard,juce::Justification::centredRight,true);
+        }
         g.setColour(juce::Colour(0xff9aa0a2));
         g.drawFittedText(fileGate.status.isNotEmpty()?fileGate.status:hostStatus.isNotEmpty()?hostStatus+"  |  "+detail:detail,
             footer.withTrimmedRight(13),juce::Justification::centredLeft,1,.85f);
@@ -1617,7 +1681,7 @@ private:
     bool freshReceipt=false,rackFreshReceipt=false,layoutDirty=true;
     double lastDispatch=-1000,lastSnapshot=-1000;
     Layout paintedLayout;FoldState paintedFold;
-    juce::String paintedStatus,hostStatus;
+    juce::String paintedStatus,hostStatus,footerLatency,footerRt,footerCpu,footerRam;
     bool paintedEmpty=true;
     std::vector<std::unique_ptr<NativeMixerStrip>> strips;NativeWireLayer layer;
 public: // Shared ribbon hardware face for the host workflow lane.

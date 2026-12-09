@@ -19,6 +19,7 @@ function(armix_stage_native_mixer_artwork REPO ART)
     "${ART}/keys.png" "${ART}/pfl.png" "${ART}/silver.png" "${ART}/rose.png"
     "${REPO}/site/preview-v2/assets/geq31-brushed-metal.jpg"
     "${REPO}/site/preview-v2/assets/auto-ducker-brushed-v6.png"
+    "${REPO}/site/preview-v2/assets/format-hardware-25x15-2x1.png"
     "${ART}/pan.png" "${ART}/gain.png" "${ART}/grain.png" "${ART}/route.svg" "${ART}/fx.svg"
     "${REPO}/design-references/native-svg-mixer/fx-rack/rack_power_on.svg"
     "${REPO}/design-references/native-svg-mixer/fx-rack/rack_power_off.svg"
