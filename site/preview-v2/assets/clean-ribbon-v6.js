@@ -207,6 +207,37 @@ function install(){
    window.addEventListener('resize',reportRibbonMetrics,{passive:true});
    reportRibbonMetrics();
    browserBackend.emitEvent('arMixBrowserWorkspace',{operation:'READY'});
+   // A native dock HWND sits over the WebView, so CSS z-index cannot put a
+   // mixer modal above it. Relay only visible foreground modal transitions.
+   // Browser availability, dock layout and media transport stay independent.
+   const modalSelector='[aria-modal="true"],dialog[open]';
+   let modalActive=null;
+   const publishModal=()=>{
+     const active=Array.from(document.querySelectorAll(modalSelector)).some(el=>{
+       if(el.matches('dialog')&&!el.matches(':modal')&&el.getAttribute('aria-modal')!=='true')return false;
+       return !el.closest('[hidden]')&&el.getClientRects().length>0&&getComputedStyle(el).visibility==='visible';
+     });
+     if(active===modalActive)return;
+     modalActive=active;
+     browserBackend.emitEvent('arMixBrowserWorkspace',{operation:'SHELL_MODAL',active});
+   };
+   const relatesToModal=node=>node?.nodeType===1&&(node.matches(modalSelector)||!!node.querySelector(modalSelector));
+   const modalObserver=new MutationObserver(records=>{
+     for(const rec of records){
+       if(rec.type==='attributes'){
+         if(rec.attributeName==='open'&&rec.target.matches('dialog')||
+            rec.attributeName==='aria-modal'||relatesToModal(rec.target)){
+           publishModal();return;
+         }
+       }else if(Array.from(rec.addedNodes).some(relatesToModal)||
+                 Array.from(rec.removedNodes).some(relatesToModal)){
+         publishModal();return;
+       }
+     }
+   });
+   modalObserver.observe(document.body,{subtree:true,childList:true,attributes:true,
+                                        attributeFilter:['hidden','open','aria-modal']});
+   publishModal();
  }
  // Exact V6 right-hand caption: independent from the tablist, no web fullscreen
  // or browser close simulation. Only the native host can admit these actions.

@@ -90,3 +90,22 @@ test("The Browser is a body-only child; the original ribbon and caption stay int
  assert.doesNotMatch(host,/DockCaption|shellOwnsWindowButtons/);
  assert.doesNotMatch(toolbar,/hideButton|closeButton\.setComponentID/);
 });
+
+test("WebView modal yields only the native dock HWND; no transport or workspace mutations",()=>{
+ const {readFileSync}=require("node:fs"),{join}=require("node:path");
+ const read=p=>readFileSync(join(__dirname,"..",p),"utf8");
+ const host=read("src/browser/WebViewBrowserHost.h");
+ const app=read("src/Main.cpp");
+ const ribbon=read("site/preview-v2/assets/clean-ribbon-v6.js");
+ assert.match(ribbon,/operation:'SHELL_MODAL',active/);
+ assert.match(ribbon,/attributeFilter:\['hidden','open','aria-modal'\]/);
+ assert.match(app,/if\(active.isBool\(\)\)browserHost_->setMixerModalActive\(bool\(active\)\)/);
+ assert.match(host,/const bool show=dockAttached_&&!mixerModalActive_;/);
+ const transition=host.split("void setMixerModalActive")[1].split("double dockBodyWidth")[0];
+ assert.match(transition,/syncDockVisibility\(\)/);
+ assert.doesNotMatch(transition,/workspace_\.(toggle|hide|close|save|open)/);
+ const hide=host.split("void syncDockVisibility()")[1].split("class DockPane")[0];
+ assert.match(hide,/dockPane_\.setVisible\(show\);/);
+ assert.match(hide,/workspace_\.syncDockPresentation\(\);/);
+ assert.doesNotMatch(hide,/workspace_\.(toggle|hide|close|save|open)/);
+});
