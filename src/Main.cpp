@@ -11,6 +11,7 @@
 #include "../integration/ApprovedNativeControlIntent.h"
 #include "LiveAudioEngine.h"
 #include "lms/NativeDlmsWorkspace.h"
+#include "audio_editor/NativeAudioEditorWorkspace.h"
 #if defined(_WIN32)
 #include "ApplicationInputCatalogWin.h"
 #endif
@@ -1087,6 +1088,24 @@ public:
                   serviceMidi();
                   if(midi_.active()&&!midiPollTimer_.isTimerRunning())midiPollTimer_.startTimer(midi_.cadenceMs());
               })
+              .withEventListener ("arMixAudioEditorPlacement",[this](juce::var args){
+                  if(updaterProbeMode_||sessionLifecycleShuttingDown_)return;
+                  const auto op=args.getProperty("operation","").toString();
+                  using P=armix::editor::Placement;
+                  if(op=="OPEN"){ensureAudioEditor();setAudioEditorPlacement(editorPlacement_.last);}
+                  else if(op=="HIDE")setAudioEditorPlacement(P::hidden);
+                  else if(op=="READY")publishAudioEditorState(true);
+              })
+              .withEventListener ("arMixAudioEditorCapture",[this](juce::var args){
+                  if(updaterProbeMode_||sessionLifecycleShuttingDown_)return;
+                  const auto op=args.getProperty("operation","").toString();
+                  if(op=="TOGGLE"||op=="REC"||op=="STOP"){
+                      ensureAudioEditor();
+                      if(op=="STOP"||(op=="TOGGLE"&&audioEditorService_->captureRequested()))audioEditorService_->stopCapture();
+                      else audioEditorService_->record();
+                      publishAudioEditorState(true);
+                  }
+              })
               .withEventListener ("arMixDlmsOpen",[this](juce::var args){
                   if(updaterProbeMode_||sessionLifecycleShuttingDown_)return;
                   const bool active=bool(args.getProperty("active",true));
@@ -1114,7 +1133,12 @@ public:
                   const auto op=args.getProperty("operation","").toString();
                   if(op=="RIBBON_METRICS"){
                       const double nav=double(args.getProperty("navigationBottom",0));
-                      if(nav>=16.&&nav<=72.&&nav!=dlmsNavigationCss_){dlmsNavigationCss_=nav;if(dlmsWorkspaceActive_)resized();}
+                      const double commands=double(args.getProperty("commandsBottom",0));
+                      const bool ribbonChanged=commands>nav&&commands<=160.&&commands!=editorRibbonCss_;
+                      const bool navChanged=nav>=16.&&nav<=72.&&nav!=dlmsNavigationCss_;
+                      if(ribbonChanged)editorRibbonCss_=commands;
+                      if(navChanged)dlmsNavigationCss_=nav;
+                      if((ribbonChanged||navChanged)&&(dlmsWorkspaceActive_||editorPlacement_.desired!=armix::editor::Placement::hidden))resized();
                   }
 #if defined(_WIN32) && defined(ARMIX_BROWSER_WORKSPACE)
                   if(browserHost_&&!updaterProbeMode_&&!sessionLifecycleShuttingDown_){
@@ -1131,7 +1155,11 @@ public:
                           return; // presentation only, no audio or browser command
                       }
                       if(!browser_.loaded)return;
-                      if(op=="TOGGLE")browserHost_->toggle();
+                      const bool displaced=editorPlacement_.desired!=armix::editor::Placement::hidden&&
+                          editorPlacement_.desired!=armix::editor::Placement::floating;
+                      if(displaced&&(op=="TOGGLE"||op=="YOUTUBE"))
+                          setAudioEditorPlacement(armix::editor::Placement::hidden);
+                      if(op=="TOGGLE"){if(!displaced||!browserHost_->visible())browserHost_->toggle();}
                       else if(op=="CLOSE")browserHost_->close();
                       else if(op=="YOUTUBE")browserHost_->openYouTube();
                   }
@@ -1428,12 +1456,75 @@ public:
         }
         return false;
     }
+    void ensureAudioEditor(){
+        if(!audioEditorService_){
+            auto folder=juce::File::getSpecialLocation(juce::File::userMusicDirectory).getChildFile("ArSonMix/AudioEditor");
+            audioEditorService_=std::make_unique<armix::editor::EditorService>(
+                engine_.audioEditorRecorder(),engine_.audioEditorPreview(),armix::editor::ui::pathFor(folder),48000,
+                armix::editor::ui::decodeAudio);
+        }
+    }
+    void ensureAudioEditorView(){
+        ensureAudioEditor();
+        if(!audioEditorView_){
+            audioEditorView_=std::make_unique<armix::editor::ui::Workspace>(*audioEditorService_,engine_.audioEditorRecorder(),engine_.audioEditorPreview());
+            audioEditorView_->onPlacement=[this](auto p){setAudioEditorPlacement(p);};
+        }
+    }
+    void setAudioEditorPlacement(armix::editor::Placement placement){
+        using P=armix::editor::Placement;
+        if(placement!=P::hidden)ensureAudioEditorView();
+        if(placement!=P::hidden&&dlmsWorkspaceActive_)setDlmsWorkspace(false);
+        if(placement!=P::floating&&audioEditorFloat_){
+            audioEditorFloat_->clearContentComponent();audioEditorFloat_->setVisible(false);
+        }
+        editorPlacement_.select(placement);
+        if(placement==P::floating){
+            resized(); // release embedded peer before moving the single view
+            if(!audioEditorFloat_){
+                audioEditorFloat_=std::make_unique<armix::editor::ui::FloatingWindow>(*audioEditorView_);
+                audioEditorFloat_->onHide=[this]{setAudioEditorPlacement(P::hidden);};
+            }else audioEditorFloat_->setContentNonOwned(audioEditorView_.get(),false);
+            armix::ui::placeFloatingEditor(*audioEditorFloat_,*this,false);
+            audioEditorFloat_->setVisible(true);audioEditorView_->setVisible(true);
+            armix::ui::attachOwnedFloatingWindow(*audioEditorFloat_,*this);
+            armix::ui::raiseOwnedFloatingWindow(*audioEditorFloat_,*this);
+        }else if(placement==P::hidden){
+            if(audioEditorView_)audioEditorView_->setVisible(false);
+            resized();
+        }else{
+            audioEditorView_->setVisible(true);resized();
+        }
+        publishAudioEditorState(true);
+    }
+    void publishAudioEditorState(bool force=false){
+        if(!browser_.loaded||updaterProbeMode_||sessionLifecycleShuttingDown_)return;
+        using P=armix::editor::Placement;
+        auto state=engine_.audioEditorRecorder().snapshot();
+        const bool desired=audioEditorService_&&audioEditorService_->captureRequested();
+        const auto place=editorEffective_;
+        const auto seconds=static_cast<juce::int64>(state.seconds);
+        const auto phase=static_cast<int>(state.phase);
+        const auto key=juce::String(static_cast<int>(place))+":"+juce::String(phase)+":"+juce::String(seconds)+":"+juce::String(desired?1:0);
+        if(!force&&key==editorStatusKey_)return;
+        editorStatusKey_=key;
+        auto obj=std::make_unique<juce::DynamicObject>();
+        obj->setProperty("placement",place==P::full?"full":place==P::dockLeft?"left":place==P::dockRight?"right":place==P::floating?"floating":"hidden");
+        obj->setProperty("recording",state.phase==armix::editor::CapturePhase::recording);
+        obj->setProperty("requested",desired);obj->setProperty("phase",phase);obj->setProperty("seconds",seconds);
+        browser_.emitEventIfBrowserIsVisible("arMixAudioEditorState",juce::var(obj.release()));
+    }
     void setDlmsWorkspace(bool active){
+        if(active&&editorPlacement_.desired!=armix::editor::Placement::hidden&&
+           editorPlacement_.desired!=armix::editor::Placement::floating)
+            setAudioEditorPlacement(armix::editor::Placement::hidden);
         if(active&&!dlmsWindow_){
             dlmsWindow_=std::make_unique<armix::lms::ui::NativeDlmsWorkspace>(engine_);
             dlmsViewport_=std::make_unique<armix::lms::ui::NativeDlmsViewport>(*dlmsWindow_);
             dlmsWindow_->onExit=[this]{setDlmsWorkspace(false);browser_.emitEventIfBrowserIsVisible("arMixDlmsClosed",{});};
             dlmsWindow_->onZoomKey=[this](const juce::KeyPress& k){return applyDlmsZoomKey(k);};
+            dlmsWindow_->onDeviceInventory=[this]{return collectDeviceInventory(false);};
+            dlmsWindow_->onDeviceApply=[this](juce::var args){applyCustomAudioDevice(args);};
         }
         dlmsWorkspaceActive_=active;
         if(dlmsWindow_&&!active)dlmsWindow_->dismiss();
@@ -1450,25 +1541,42 @@ public:
             const auto zoom=mixerZoom_.factor();
             const int navigation=juce::jlimit(0,area.getHeight(),static_cast<int>(std::ceil(dlmsNavigationCss_*zoom)));
             if(dlmsViewport_)dlmsViewport_->setZoom(zoom);
+            using P=armix::editor::Placement;
+            const int editorRibbon=juce::jlimit(navigation,area.getHeight(),juce::roundToInt(editorRibbonCss_*zoom));
+            const int mixerMinimum=std::max(288,juce::roundToInt(372*zoom)); // one strip + pinned MAIN at current scale
+            const auto geo=editorPlacement_.geometry(area.getWidth(),area.getHeight(),navigation,editorRibbon,mixerMinimum);
+            const bool embedded=audioEditorView_&&(geo.effective==P::full||geo.effective==P::dockLeft||geo.effective==P::dockRight);
+            editorEffective_=geo.effective;
 #if defined(_WIN32) && defined(ARMIX_BROWSER_WORKSPACE)
-            if(browserHost_&&content==browserHost_.get())
+            if(browserHost_&&content==browserHost_.get()){
                 browserHost_->setEmbeddedWorkspace(dlmsWorkspaceActive_?dlmsViewport_.get():nullptr,navigation);
-            else
+                browserHost_->setAudioEditorWorkspace(embedded?audioEditorView_.get():nullptr,geo,navigation,
+                    [this,mixerMinimum](int x){
+                        if(auto* c=getContentComponent()){editorPlacement_.drag(c->getWidth(),x,mixerMinimum);resized();}
+                    });
+                if(embedded&&browserHost_->audioEditorFullFallback())editorEffective_=P::full;
+            }else
 #endif
             {
                 if(content==&mixerShell_){
-                    browser_.setBounds(dlmsWorkspaceActive_?area.withHeight(navigation):area);
-                    if(dlmsWorkspaceActive_&&dlmsViewport_){
-                        if(dlmsViewport_->getParentComponent()!=&mixerShell_)
-                            mixerShell_.addChildComponent(*dlmsViewport_);
-                        dlmsViewport_->setBounds(area.withTrimmedTop(navigation));
-                        dlmsViewport_->toFront(false);
+                    browser_.setBounds((embedded||dlmsWorkspaceActive_)?area.withHeight(navigation):area);
+                    if(embedded){
+                        editorEffective_=P::full;
+                        if(audioEditorView_->getParentComponent()!=&mixerShell_)mixerShell_.addChildComponent(*audioEditorView_);
+                        audioEditorView_->setBounds(area.withTrimmedTop(navigation));audioEditorView_->toFront(false);
+                    }else{
+                        if(audioEditorView_&&audioEditorView_->getParentComponent()==&mixerShell_)
+                            mixerShell_.removeChildComponent(audioEditorView_.get());
+                        if(dlmsWorkspaceActive_&&dlmsViewport_){
+                            if(dlmsViewport_->getParentComponent()!=&mixerShell_)
+                                mixerShell_.addChildComponent(*dlmsViewport_);
+                            dlmsViewport_->setBounds(area.withTrimmedTop(navigation));dlmsViewport_->toFront(false);
+                        }
                     }
                 }
             }
         }
-        if(browser_.isShowing())
-            browser_.resized(); // refresh WebView2 bounds on DPI/peer transitions
+        if(browser_.isShowing())browser_.resized(); // refresh WebView2 on DPI/peer transitions
     }
 
     // Reversible native F11. Restore the exact pre-entry maximize/normal
@@ -1649,6 +1757,11 @@ public:
         catalog_.onChanged = nullptr;
         soundPadChooser_.reset();
         dlmsViewport_.reset();dlmsWindow_.reset();
+#if defined(_WIN32) && defined(ARMIX_BROWSER_WORKSPACE)
+        if(browserHost_)browserHost_->setAudioEditorWorkspace(nullptr,{},0,{});
+#endif
+        if(audioEditorFloat_)audioEditorFloat_->clearContentComponent();
+        audioEditorFloat_.reset();audioEditorView_.reset();audioEditorService_.reset();
         stopPerformance("STOPPED");performanceCompletedJob_.reset();performanceWindow_.reset();
         midiWindow_.reset();
         soundPadWindow_.reset();
@@ -1755,6 +1868,13 @@ private:
     std::unique_ptr<armix::lms::ui::NativeDlmsViewport> dlmsViewport_;
     double dlmsNavigationCss_=34.; // approved ribbon CSS: 32px tab + 2px rail
     bool dlmsWorkspaceActive_=false;
+    std::unique_ptr<armix::editor::EditorService> audioEditorService_;
+    std::unique_ptr<armix::editor::ui::Workspace> audioEditorView_;
+    std::unique_ptr<armix::editor::ui::FloatingWindow> audioEditorFloat_;
+    armix::editor::WorkspacePlacement editorPlacement_;
+    armix::editor::Placement editorEffective_=armix::editor::Placement::hidden;
+    double editorRibbonCss_=76.;
+    juce::String editorStatusKey_;
     juce::var performanceWindowScope_;
     std::uint64_t soundPadPublished_=0;
     bool soundPadSubscribed_=false;
@@ -6093,7 +6213,7 @@ private:
             (engine_.hasPristineStartupMixer()||
              (!engine_.hasBoundMixerRoute()&&!logicalMixer_.loaded()));
     }
-    void emitDeviceInventory(bool explicitRescan)
+    juce::var collectDeviceInventory(bool explicitRescan)
     {
         const bool readbackBlocked=automaticDriverLifecycleBlocked();
         const bool scanSafe=engine_.allOutputsDisarmed()
@@ -6153,9 +6273,11 @@ private:
         if(explicitRescan)
             diagnostics_.record("DEVICE_REFRESH",
                 scanState+" | "+juce::String(static_cast<juce::int64>(elapsed))+" ms");
-        if(browser_.loaded)
-            browser_.emitEventIfBrowserIsVisible("arMixAudioDeviceInventory",
-                juce::var(inventory.release()));
+        return juce::var(inventory.release());
+    }
+    void emitDeviceInventory(bool explicitRescan){
+        auto inventory=collectDeviceInventory(explicitRescan);
+        if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixAudioDeviceInventory",inventory);
     }
 
 
@@ -7130,7 +7252,9 @@ private:
                                  "driverOutputLatencyFrames","hostFxLatencyFrames",
                                  "hostFxLatestLatencyFrames","backendXrunCount"})
                 snapshot->removeProperty(key);
-            return juce::var(snapshot.release());
+            const juce::var stale(snapshot.release());
+            if(dlmsWindow_&&dlmsWindow_->isVisible())dlmsWindow_->updateDeviceReadback(stale);
+            return stale;
         }
         // This readback is used for UI and ACK, never to claim that a staged
         // select value is already open/playing on hardware.
@@ -7223,6 +7347,7 @@ private:
         o->setProperty("readbackRouteEpoch",live.getProperty("dryRoutingLab",{}).getProperty("epoch",{}));
         o->setProperty("readbackStopCount",live.getProperty("deviceStopCount",{}));
         lastDeviceSnapshot_=juce::var(o.release());
+        if(dlmsWindow_&&dlmsWindow_->isVisible())dlmsWindow_->updateDeviceReadback(lastDeviceSnapshot_);
         return lastDeviceSnapshot_.clone();
     }
 
@@ -7380,13 +7505,15 @@ private:
 
     void sendDeviceApplyStatus(const juce::String& request,const juce::String& state,
                                const juce::String& error) {
-        if(!browser_.loaded || request.isEmpty())return;
+        if(request.isEmpty())return;
         auto ack=std::make_unique<juce::DynamicObject>();
         ack->setProperty("requestId",request);
         ack->setProperty("ok",false);
         ack->setProperty("state",state);
         ack->setProperty("error",error);
-        browser_.emitEventIfBrowserIsVisible("arMixAudioDeviceApplyAck",juce::var(ack.release()));
+        const juce::var result(ack.release());
+        if(dlmsWindow_)dlmsWindow_->deviceApplyAck(result);
+        if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixAudioDeviceApplyAck",result);
     }
 
     bool explicitApplyTransitionPending() {
@@ -7470,13 +7597,14 @@ private:
             ack->setProperty("ok",false);
             ack->setProperty("state","RECOVERY_REQUIRED");
             ack->setProperty("error","Audio callback has not returned. Mixer retained; retry after it recovers or restart the application.");
-            if(browser_.loaded)browser_.emitEventIfBrowserIsVisible(
-                "arMixAudioDeviceApplyAck",juce::var(ack.release()));
+            const juce::var result(ack.release());
+            if(dlmsWindow_)dlmsWindow_->deviceApplyAck(result);
+            if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixAudioDeviceApplyAck",result);
             return;
         }
         auto applying=deviceApply_.tryBegin(
             armix::device::NativeDeviceApplyCoordinator::Purpose::explicitApply);
-        if(!applying)return;
+        if(!applying){sendDeviceApplyStatus(id,"REJECTED","Audio device transaction unavailable");return;}
         const auto oldGeneration=engine_.status().getProperty("deviceGeneration",0);
         const auto config=args.getProperty("config",{});
         auto send=[this,id,config](bool ok,const juce::String& state,const juce::String& error,
@@ -7502,8 +7630,9 @@ private:
             ack->setProperty("outputMuted",engine_.isOutputMuted());
             ack->setProperty("mixerBound",engine_.hasBoundMixerRoute());
             ack->setProperty("canReusePins",canReusePins);
-            if(browser_.loaded)
-                browser_.emitEventIfBrowserIsVisible("arMixAudioDeviceApplyAck",juce::var(ack.release()));
+            const juce::var result(ack.release());
+            if(dlmsWindow_)dlmsWindow_->deviceApplyAck(result);
+            if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixAudioDeviceApplyAck",result);
         };
         const auto generation=args.getProperty("expectedDeviceGeneration",{});
         const auto hasPins=[&](const char* name) {
@@ -19101,6 +19230,7 @@ private:
 
     void timerCallback() override
     {
+        if(audioEditorService_)publishAudioEditorState(); // independent of deviceApply busy state
 #if defined(_WIN32)
         // A startup splash can delay HWND creation; attach once the real JUCE
         // peer exists. Never install a low-level keyboard hook.

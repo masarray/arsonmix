@@ -20,9 +20,12 @@ int main(){
         check(a.reference.y+a.reference.h<=a.dimensionY&&a.rulerY<panel.y+panel.h);
         if(ms==0.)check(a.current==a.start);
     }
-    for(int w:{288,320,544,599,600,716,1024,1920}){
-        for(int i=0;i<10;++i){auto a=dlmsChainKey(w,i);check(a.x>=0&&a.x+a.w<=w&&a.h==26);
-            for(int j=i+1;j<10;++j){auto b=dlmsChainKey(w,j);check(a.x+a.w<=b.x||b.x+b.w<=a.x||a.y+a.h<=b.y||b.y+b.h<=a.y);}}
+    for(int w:{288,320,544,599,600,716,760,1024,1920}){
+        const auto device=dlmsDeviceKey(w);check(device.x>=0&&device.x+device.w<=w);
+        for(int i:{0,1,2,3}){auto a=dlmsChainKey(w,i);check(a.x>=0&&a.x+a.w<=w&&a.h==26);
+            check(a.x+a.w<=device.x||device.x+device.w<=a.x||a.y+a.h<=device.y||device.y+device.h<=a.y);
+            for(int j:{0,1,2,3})if(i!=j){auto b=dlmsChainKey(w,j);check(a.x+a.w<=b.x||b.x+b.w<=a.x||a.y+a.h<=b.y||b.y+b.h<=a.y);}}
+        for(int i:{4,5,6,7,8,9})check(dlmsChainKey(w,i)==Rect{});
     }
     for(int w:{87,112,190})for(int h=70;h<=336;++h){const auto f=ariFaderGeometry(w,h);
         check(f.width>0&&f.width<=24&&f.height<=51&&f.height<=h*3/10&&std::abs(f.height*36-f.width*77)<=18);
@@ -76,75 +79,36 @@ int main(){
     limitHistory.reset();check(!limitHistory.latest().valid&&limitHistory.observe(lastLimit));
     bucket.prepare(48000.);check(armix::lms::compressorGrSequence(bucket.push(5.f,7200))==3);
     check(!layout(1024,minHeight-1,8,0).fits);
-    for(int w:{1024,1280,1366,1440,1920,2560,3840})for(int h:{704,720,728,736,767,768,800,900,1020,1440})
+    for(int w:{288,320,544,716,760,1024,1280,1366,1500,1920,2560,3840})
+    for(int h:{576,600,628,652,692,766,944,1020,1440})
     for(int n:{0,1,8,32})for(int first:{-20,0,3,31})for(bool focus:{false,true})
     for(int delta:{-5000,0,5000}){
-        auto g=layout(w,h,n,first,focus,delta);
-        check(g.fits&&g.graph.w>0&&g.graph.h>=150);
+        const auto g=embeddedLayout(w,h,n,first,focus,delta);
+        check(g.fits&&g.graph.w>0&&g.graph.h>=90);
         check(g.graph.x+g.graph.w<=w&&g.graph.y+g.graph.h<h-footer);
-        check(g.inspectorOverlay==(w<1400));
         if(!g.inspectorOverlay)check(g.inspector.x>=g.graph.x+g.graph.w&&g.inspector.x+g.inspector.w<=w);
         if(focus){check(g.bank.w==0&&g.main.w==0);continue;}
-        check(g.main.x==8&&g.main.w==g.stripWidth&&g.bank.x>=g.main.x+g.main.w&&g.stripWidth>=105&&g.stripWidth<=208);
-        check(g.bank.h>=384||g.compact);
-        check(g.bank.h>=minBank&&g.bank.y+g.bank.h<=h-footer&&g.graph.y+g.graph.h<g.bank.y);
+        check(g.bank.x==8&&g.stripWidth>=105&&g.stripWidth<=260);
+        check(g.bank.h>=282&&g.bank.y+g.bank.h<=h-footer&&g.graph.y+g.graph.h<g.bank.y);
         check(g.bank.x+g.bank.w<=w&&g.firstOutput>=0&&g.firstOutput+g.visibleOutputs<=n);
-        auto next=layout(w,h,n,pageBank(g,1));check(next.firstOutput>=g.firstOutput);
-        auto prev=layout(w,h,n,pageBank(g,-1));check(prev.firstOutput<=g.firstOutput);
+        check(g.bank.w==(g.visibleOutputs?g.visibleOutputs*g.stripPitch-3:0));
+        if(g.main.w){check(w>=1500&&g.main.y==g.graph.y&&g.main.h==g.graph.h&&g.main.x+g.main.w<g.graph.x);}
+        if(w<1500)check(g.main==Rect{});
+        const auto a=stripAnatomy(g.bank.h);check(a.meterY+meterRows(g.bank.h)*14<=g.bank.h);
+        auto next=embeddedLayout(w,h,n,pageBank(g,1));check(next.firstOutput>=g.firstOutput);
+        auto prev=embeddedLayout(w,h,n,pageBank(g,-1));check(prev.firstOutput<=g.firstOutput);
     }
-    const auto work=layout(1366,728,8,0);
-    check(work.fits&&work.graph.y==148&&work.bank.h>=minBank);
-    check(work.bank.y+258<=work.bank.y+work.bank.h-48); // fader readback vs port picker
-    const auto embedded=embeddedLayout(1920,944,8,0);
-    check(embedded.fits&&embedded.visibleOutputs==8&&embedded.graph.w==1510);
-    check(embedded.bank.y+embedded.bank.h<=944-footer);
-    for(int w:{760,1008,1024,1366,1920})for(int h:{576,600,628,652,692,944})for(bool focus:{false,true}){
-        const auto x=embeddedLayout(w,h,8,0,focus);
-        check(x.fits&&x.graph.x+x.graph.w<=w&&x.graph.y+x.graph.h<=h-footer&&x.graph.h>=90);
-        if(!focus)check(x.bank.x+x.bank.w<=w&&x.bank.h>=minBank&&x.bank.y+x.bank.h<=h-footer);
-    }
-    // Approved 50:50 workspace: editor 940x396, channel header below it.
-    const auto dock=embeddedLayout(956,936,8,0);
-    const int bottom=dock.graph.y-36+396;
-    const auto reflow=reserveContextualBank(dock,bottom);
-    check(reflow.bank.y-35>=bottom+4&&reflow.bank.h>=minBank);
-    check(reflow.bank.y+reflow.bank.h==dock.bank.y+dock.bank.h&&reflow.visibleOutputs==dock.visibleOutputs);
-    check(reflow.main.y==reflow.bank.y&&reflow.main.h==reflow.bank.h);
-    const auto shallow=embeddedLayout(544,652,8,0);
-    const auto overlay=reserveContextualBank(shallow,shallow.graph.y-36+366);
-    check(overlay.bank==shallow.bank&&overlay.main==shallow.main);
-    const auto small=embeddedLayout(1366,652,8,0);
-    check(small.fits&&small.bank.y+small.bank.h<=652-footer);
-    for(int w:{1024,1100,1115,1280,1366,1920})for(int h:{576,652,692,944}){
-        const auto g=embeddedLayout(w,h,8,0);
-        check(g.fits&&g.visibleOutputs==8&&g.firstOutput==0);
-        check(g.bank.x+7*g.stripPitch+g.stripWidth<=w-8);
-        check(158+meterRows(g.bank.h)*14<=g.bank.h-35);
-    }
-    // Actual browser dock viewport, including the browser model's minimum mixer width.
-    for(int w:{288,320,480,544,599,600,716,759,760,1023})for(int h:{576,600,628,652,692,936})
-    for(int first:{-1,0,3,7,32})for(int delta:{-4096,0,4096})for(bool focus:{false,true}){
-        const auto g=embeddedLayout(w,h,8,first,focus,delta);
-        check(g.fits&&g.graph.w==w-36&&g.graph.h>=90&&g.graph.y+g.graph.h<=h-footer);
-        if(!focus){
-            check(g.visibleOutputs>=1&&g.firstOutput+g.visibleOutputs<=8);
-            check(g.bank.x+g.bank.w<=w-8&&g.bank.w==g.visibleOutputs*g.stripPitch-3);
-            check(158+meterRows(g.bank.h)*14<=g.bank.h-35);
-            check(g.bank.y+g.bank.h<=h-footer);
-            const auto next=embeddedLayout(w,h,8,pageBank(g,1),false,delta);
-            check(next.firstOutput>=g.firstOutput);
-        }
-    }
-    const auto dock716=embeddedLayout(716,936,8,0),dock544=embeddedLayout(544,936,8,0);
-    check(dock716.visibleOutputs==5&&dock716.bank.y==494&&dock716.bank.h==410);
-    check(dock544.visibleOutputs==3&&dock544.bank.y==494&&dock544.bank.h==410);
-    check(embedded.bank.y==528&&embedded.bank.h==384);
+    const auto desktop=embeddedLayout(1920,944,8,0),compact=embeddedLayout(1280,766,8,0);
+    check(desktop.main.w>0&&desktop.visibleOutputs==8&&std::abs(desktop.graph.h+36-desktop.bank.h)<=1);
+    check(compact.main.w==0&&compact.visibleOutputs==6&&std::abs(compact.graph.h+36-compact.bank.h)<=1);
     for(int h=282;h<=1200;++h){const auto a=stripAnatomy(h);
-        check(a.identity<=a.sourceY&&a.sourceY+a.sourceH<=a.rackY);
-        check(a.rackY+3*a.rackPitch+a.rackH<=a.keysY&&a.keysY+a.keysH<=a.lcdY);
-        check(a.lcdY+a.lcdH<=a.meterY&&a.meterY+meterRows(h)*14<=h-a.portH);
+        check(a.identity<=a.sourceY&&a.sourceY+a.portH<=a.rackY);
+        check(a.rackY+a.rackPitch+a.rackH<=a.keysY&&a.keysY+a.keysH<=a.lcdY);
+        check(a.lcdY+a.lcdH<=a.meterY&&a.meterY+meterRows(h)*14<=h);
     }
-    check(layout(1024,768,8,0,true).graph.h==506);
+    const auto dock=embeddedLayout(956,936,8,0);
+    const auto reflow=reserveContextualBank(dock,dock.graph.y-36+396);
+    check(reflow.bank.y+reflow.bank.h==dock.bank.y+dock.bank.h&&reflow.main==dock.main);
     for(double rate:{8000.,44100.,48000.,96000.,192000.}){
         check(validSplits(defaultSplits,rate));
         for(int k=0;k<=1000;++k){

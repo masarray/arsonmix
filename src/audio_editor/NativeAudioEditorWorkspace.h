@@ -1,0 +1,651 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#pragma once
+#include "../../engine/audio_editor/EditorService.h"
+#include "../../engine/audio_editor/WorkspacePlacement.h"
+#include "../NativeOwnedFloatingWindow.h"
+#include "../MixerLedMeter.h"
+#include <juce_audio_formats/juce_audio_formats.h>
+#include <juce_gui_extra/juce_gui_extra.h>
+#include <ARMixReverbInterBinary.h>
+#include <AudioEditorArtworkData.h>
+#include <BinaryData.h>
+#include <functional>
+
+namespace armix::editor::ui {
+using RectI=juce::Rectangle<int>;
+inline juce::Font inter(float size){
+    static const auto face=juce::Typeface::createSystemTypefaceFor(
+        ARMixReverbInter::InterRegular_ttf,static_cast<std::size_t>(ARMixReverbInter::InterRegular_ttfSize));
+    return juce::Font(juce::FontOptions(face).withHeight(size));
+}
+inline juce::Colour color(unsigned v){return juce::Colour(v);}
+inline void label(juce::Graphics& g,juce::String s,RectI r,float size=11.f,
+                  unsigned ink=0xffc9d5d6,juce::Justification align=juce::Justification::centredLeft){
+    if(r.isEmpty())return;
+    g.setFont(inter(size));g.setColour(color(ink));g.drawFittedText(s,r,align,1);
+}
+inline fs::path pathFor(const juce::File& file){
+#if JUCE_WINDOWS
+    return fs::path(file.getFullPathName().toWideCharPointer());
+#else
+    return fs::path(file.getFullPathName().toStdString());
+#endif
+}
+inline juce::File fileFor(const fs::path& path){
+#if JUCE_WINDOWS
+    return juce::File(juce::String(path.wstring().c_str()));
+#else
+    return juce::File(juce::String(path.string()));
+#endif
+}
+// Reuse the native player's installed JUCE codecs. Decoder + conversion
+// remain on the application worker. Mono is explicitly duplicated; no
+// implicit multichannel downmix. The source is never rewritten.
+inline bool decodeAudio(ProjectStore& store,const fs::path& path,const EditorService::Cancel& cancel){
+    juce::AudioFormatManager formats;formats.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(fileFor(path)));
+    if(!reader||reader->numChannels<1||reader->numChannels>2||
+       !std::isfinite(reader->sampleRate)||reader->sampleRate<8000||reader->sampleRate>384000||
+       reader->lengthInSamples<=0)return false;
+    const auto rate=static_cast<unsigned>(std::llround(reader->sampleRate));
+    return store.importDecoded(rate,reader->lengthInSamples,
+        [&](Frame at,int n,float* l,float* r){
+            float* dest[]{l,r};
+            if(!reader->read(dest,static_cast<int>(reader->numChannels),at,n))return false;
+            if(reader->numChannels==1)std::copy_n(l,n,r);
+            return true;
+        },cancel);
+}
+inline std::unique_ptr<juce::Drawable> glyph(const char* file){
+    for(int i=0;i<AudioEditorArtworkData::namedResourceListSize;++i){
+        const auto* name=AudioEditorArtworkData::namedResourceList[i];
+        if(juce::String(AudioEditorArtworkData::getNamedResourceOriginalFilename(name))!=file)continue;
+        int n=0;const auto* bytes=AudioEditorArtworkData::getNamedResource(name,n);
+        if(!bytes||n<=0)return {};
+        // Only currentColor tint changes; retain original 24x24 SVG geometry.
+        const auto svg=juce::String::fromUTF8(bytes,n).replace("currentColor","#dfe4e5");
+        if(auto xml=juce::parseXML(svg))return juce::Drawable::createFromSVG(*xml);
+        return {};
+    }
+    return {};
+}
+inline juce::Image brushed(){
+    for(int i=0;i<BinaryData::namedResourceListSize;++i){
+        const auto* name=BinaryData::namedResourceList[i];
+        if(juce::String(BinaryData::getNamedResourceOriginalFilename(name))=="dlms-v71-brushed.png"){
+            int n=0;const auto* bytes=BinaryData::getNamedResource(name,n);
+            return juce::ImageFileFormat::loadFrom(bytes,static_cast<std::size_t>(n));
+        }
+    }
+    return {};
+}
+// Actual Figma V3 Lucide assets, fixed socket and moving metal cap.
+// One cached SVG per control; no parsing, blur or image allocation in paint.
+class Key final:public juce::Button{
+public:
+    Key(juce::String title,const char* icon):juce::Button(title),icon_(glyph(icon)){
+        setTooltip(title);setTitle(title);setWantsKeyboardFocus(true);
+    }
+    void compact(bool b){if(compact_!=b){compact_=b;repaint();}}
+    void recordLamp(bool b){if(record_!=b){record_=b;repaint();}}
+    void paintButton(juce::Graphics& g,bool hover,bool down)override{
+        const auto r=getLocalBounds().toFloat().reduced(.5f);
+        g.setColour(color(0xff0d1114));g.fillRoundedRectangle(r,4.f);
+        auto cap=r.reduced(1.f).withTrimmedBottom(2.f).translated(0.f,down?1.f:0.f);
+        if(cap.isEmpty())return;
+        const bool on=getToggleState()||record_;
+        const auto top=color(record_?0xff923f3d:on?0xff52786d:0xff485157);
+        const auto bottom=color(record_?0xff4e2528:on?0xff30483f:0xff292f33);
+        g.setColour(color(0x88000000));g.fillRoundedRectangle(cap.translated(0,1),3.f);
+        juce::ColourGradient grad(top.brighter(hover?.09f:0.f),cap.getX(),cap.getY(),bottom,cap.getX(),cap.getBottom(),false);
+        g.setGradientFill(grad);g.fillRoundedRectangle(cap,3.f);
+        g.setColour(color(on?0xff739387:0xff626a6d).withMultipliedAlpha(isEnabled()?1.f:.5f));
+        g.drawRoundedRectangle(cap,3.f,.7f);
+        if(hasKeyboardFocus(false)){g.setColour(color(0xff8dc9c3));g.drawRoundedRectangle(r.reduced(1),3,1);}
+        const float opacity=isEnabled()?1.f:.42f;
+        const bool showText=!compact_&&getWidth()>46;
+        const int h=getHeight()>=32?18:16;
+        const int textWidth=showText?juce::jmax(0,getWidth()-h-12):0;
+        const int x=showText?6:(getWidth()-h)/2;
+        if(icon_)icon_->drawWithin(g,juce::Rectangle<float>(float(x),float((getHeight()-h)/2+(down?1:0)),float(h),float(h)),
+                                   juce::RectanglePlacement::centred,opacity);
+        if(showText){g.setFont(inter(10.f));g.setColour(color(0xffdfe4e5).withMultipliedAlpha(opacity));
+            g.drawFittedText(getButtonText(),{x+h+4,down?1:0,textWidth,getHeight()},juce::Justification::centredLeft,1);}
+    }
+private:
+    std::unique_ptr<juce::Drawable> icon_;
+    bool compact_{},record_{};
+};
+class Workspace final:public juce::Component,private juce::Timer{
+    struct Control{std::unique_ptr<Key> key;int width{};bool keepText{};};
+    enum class Gesture{none,range,move,trimLeft,trimRight,overview};
+public:
+    Workspace(EditorService& service,RecorderService& recorder,PreviewTransport& preview)
+        :service_(service),recorder_(recorder),preview_(preview),grain_(brushed()){
+        setOpaque(true);setWantsKeyboardFocus(true);meterPainter_.prepare(20);
+        add(header_,"Dock L","arrow-left-right.svg",84,[this]{place(Placement::dockLeft);});
+        add(header_,"Dock R","arrow-left-right.svg",84,[this]{place(Placement::dockRight);});
+        add(header_,"Float","scan.svg",76,[this]{place(Placement::floating);});
+        add(header_,"Layout","chevron-down.svg",80,[this]{layoutMenu();});
+        add(header_,"Open","folder-open.svg",32,[this]{choose(EditorOp::open);});
+        add(header_,"Save","save.svg",32,[this]{command(EditorOp::save);});
+        add(header_,"Export","download.svg",100,[this]{choose(EditorOp::exportAudio);});
+        rec_=add(captureKeys_,"REC","circle.svg",64,[this]{service_.record();});
+        add(captureKeys_,"Pause REC","pause.svg",32,[this]{service_.pause();});
+        add(captureKeys_,"Stop REC","square.svg",32,[this]{service_.stopCapture();});
+        add(audition_,"Start","skip-back.svg",32,[this]{cursor_=0;service_.stopPreview();repaint(plot_);repaint(cursorDisplay_);});
+        play_=add(audition_,"Play","play.svg",56,[this]{play();});
+        add(audition_,"Pause","pause.svg",32,[this]{pausePreview();});
+        add(audition_,"Stop","square.svg",32,[this]{service_.stopPreview();cursor_=selection_.valid()?selection_.begin:0;repaint(plot_);repaint(cursorDisplay_);});
+        add(audition_,"End","skip-forward.svg",32,[this]{service_.stopPreview();cursor_=length();repaint(plot_);repaint(cursorDisplay_);});
+        loopKey_=add(audition_,"Loop","repeat.svg",32,[this]{loop_=!loop_;loopKey_->setToggleState(loop_,juce::dontSendNotification);});
+        add(nav_,"Zoom out","zoom-out.svg",32,[this]{zoom(2.0);});
+        add(nav_,"Zoom in","zoom-in.svg",32,[this]{zoom(.5);});
+        add(nav_,"Fit","maximize.svg",32,[this]{fit();});
+        snapKey_=add(nav_,"Snap","magnet.svg",64,[this]{snap_=!snap_;snapKey_->setToggleState(snap_,juce::dontSendNotification);});
+        snapKey_->setToggleState(true,juce::dontSendNotification);
+        add(edits_,"Select","mouse-pointer-2.svg",66,[this]{gesture_=Gesture::none;grabKeyboardFocus();});
+        add(edits_,"Split","split.svg",64,[this]{command(EditorOp::split);});
+        add(edits_,"Trim","crop.svg",64,[this]{trimSelection();});
+        add(edits_,"Cut","scissors.svg",60,[this]{command(EditorOp::cut);});
+        add(edits_,"Copy","copy.svg",64,[this]{command(EditorOp::copy);});
+        add(edits_,"Paste","clipboard-paste.svg",68,[this]{command(EditorOp::paste);});
+        add(edits_,"Delete","trash-2.svg",72,[this]{command(EditorOp::erase);});
+        add(edits_,"Join","link-2.svg",60,[this]{command(EditorOp::join);});
+        add(edits_,"Silence","volume-x.svg",76,[this]{command(EditorOp::silence);});
+        add(edits_,"Gain","volume-2.svg",62,[this]{gainMenu();});
+        add(edits_,"Fade in","trending-up.svg",76,[this]{command(EditorOp::fadeIn);});
+        add(edits_,"Fade out","trending-down.svg",82,[this]{command(EditorOp::fadeOut);});
+        add(edits_,"Normalize","audio-lines.svg",92,[this]{command(EditorOp::normalize,.891250938);});
+        undo_=add(edits_,"Undo","undo-2.svg",66,[this]{command(EditorOp::undo);});
+        redo_=add(edits_,"Redo","redo-2.svg",66,[this]{command(EditorOp::redo);});
+        rippleKey_=add(edits_,"Ripple","move-horizontal.svg",82,[this]{ripple_=!ripple_;rippleKey_->setToggleState(ripple_,juce::dontSendNotification);});
+        rippleKey_->setToggleState(true,juce::dontSendNotification);
+        add(footerKeys_,"Import","file-plus.svg",86,[this]{choose(EditorOp::importAudio);});
+        add(footerKeys_,"Export selection","download.svg",140,[this]{choose(EditorOp::exportAudio);});
+        initTime(start_,"Selection start");initTime(end_,"Selection end");
+        start_.onReturnKey=[this]{readSelection();};end_.onReturnKey=[this]{readSelection();};
+        refresh();
+    }
+    ~Workspace()override{stopTimer();chooser_.reset();}
+    std::function<void(Placement)> onPlacement;
+    void visibilityChanged()override{
+        if(isShowing()){refresh();startTimerHz(15);}else stopTimer();
+    }
+    void parentHierarchyChanged()override{visibilityChanged();}
+    void resized()override{
+        auto area=getLocalBounds().reduced(7);
+        title_=area.removeFromTop(35);area.removeFromTop(5);
+        auto right=title_.reduced(5,4);
+        const bool compactHeader=right.getWidth()<1050;
+        for(auto it=header_.rbegin();it!=header_.rend();++it){
+            const int w=compactHeader?32:it->width;
+            it->key->compact(compactHeader||it->width<=32);
+            it->key->setBounds(right.removeFromRight(w));right.removeFromRight(5);
+        }
+        titleText_=right;
+        const bool narrow=area.getWidth()<900;
+        const bool compactTransport=area.getWidth()<1180;
+        transport_=area.removeFromTop(narrow?138:92);area.removeFromTop(5);
+        auto tr=transport_.reduced(8,4);
+        auto second=narrow?tr.removeFromBottom(58):RectI{};
+        auto left=tr.removeFromLeft(compactTransport?150:170);
+        captureLabel_=left.removeFromTop(13);layoutSingle(captureKeys_,left.removeFromTop(33),false);
+        captureStatus_=left.removeFromTop(18);tr.removeFromLeft(8);
+        auto audition=tr.removeFromLeft(compactTransport?204:240);
+        auditionLabel_=audition.removeFromTop(13);layoutSingle(audition_,audition.removeFromTop(33),true);
+        auditionStatus_=audition.removeFromTop(18);tr.removeFromLeft(8);
+        if(narrow)tr=second;
+        auto tc=tr.removeFromLeft(std::min(254,std::max(110,tr.getWidth()/3)));
+        cursorLabel_=tc.removeFromTop(13);cursorDisplay_=tc.removeFromTop(40);
+        tr.removeFromLeft(8);
+        auto meter=tr.removeFromLeft(std::min(160,std::max(0,tr.getWidth()/2)));
+        meterLabel_=meter.removeFromTop(13);meterBounds_=meter.removeFromTop(26);
+        tr.removeFromLeft(6);
+        navLabel_=tr.removeFromTop(13);layoutSingle(nav_,tr.removeFromTop(28),compactTransport);
+        formatStatus_=tr.removeFromTop(20);
+        const bool compactEdit=area.getWidth()<1200;
+        int n=0;for(auto& c:edits_)n+=compactEdit?34:c.width+4;
+        const int rows=std::max(1,(n+std::max(1,area.getWidth()-16)-1)/std::max(1,area.getWidth()-16));
+        toolbar_=area.removeFromTop(13+rows*31+5);area.removeFromTop(5);
+        layoutWrap(edits_,toolbar_.reduced(7,4).withTrimmedTop(12),compactEdit);
+        footer_=area.removeFromBottom(area.getWidth()<780?92:72);area.removeFromBottom(4);
+        timeline_=area;auto body=timeline_.reduced(3);
+        rail_=body.removeFromLeft(area.getWidth()<1000?92:130);
+        ruler_=body.removeFromTop(22);
+        overview_=body.removeFromBottom(21).reduced(1,2);
+        plot_=body.reduced(1,1);
+        auto f=footer_.reduced(8,6);auto fields=f.removeFromLeft(std::min(330,f.getWidth()/2));
+        fieldLabel_=fields.removeFromTop(14);
+        auto values=fields.removeFromTop(25);
+        start_.setBounds(values.removeFromLeft(values.getWidth()/2).reduced(2,0));
+        end_.setBounds(values.reduced(2,0));
+        auto keys=f.removeFromRight(std::min(238,f.getWidth()/2));
+        layoutSingle(footerKeys_,keys.removeFromTop(30),keys.getWidth()<180);
+        footerText_=f;requestWave(true);
+    }
+    void paint(juce::Graphics& g)override{
+        g.fillAll(color(0xff23282c));
+        juce::ColourGradient body(color(0xff3a4145),0,0,color(0xff23282c),0,float(getHeight()),false);
+        g.setGradientFill(body);g.fillRect(getLocalBounds());
+        g.setColour(color(0xff596268));g.drawRect(getLocalBounds(),1);
+        panel(g,title_,0xff30373b);if(grain_.isValid()){
+            juce::Graphics::ScopedSaveState saved(g);g.reduceClipRegion(title_);
+            g.setTiledImageFill(grain_,0,0,.15f);g.fillRect(title_);
+        }
+        label(g,"AUDIO EDITOR",titleText_.withWidth(112),11.f,0xffb7c5c7);
+        label(g,projectName(),titleText_.withTrimmedLeft(112),11.f,0xff9facae);
+        panel(g,transport_,0xff242a2e);panel(g,toolbar_,0xff252c30);
+        label(g,"CAPTURE / MAIN L/R",captureLabel_,10,0xffaeb9b9);
+        label(g,"AUDITION / MON",auditionLabel_,10,0xffaeb9b9);
+        label(g,captureText(),captureStatus_,10,recording()?0xffe2a39c:0xffaeb9b9);
+        label(g,previewText(),auditionStatus_,10,0xffb3c9c8);
+        label(g,"EDIT CURSOR",cursorLabel_,10);
+        recess(g,cursorDisplay_);label(g,time(cursor_),cursorDisplay_.reduced(8,0),23.f,0xffd0e4d7);
+        label(g,"CAPTURE LEVEL",meterLabel_,9);
+        if(g.clipRegionIntersects(meterBounds_))paintMeter(g);
+        label(g,"VIEW / SNAP",navLabel_,10);
+        label(g,juce::String(rate())+" Hz · Stereo · WAV24",formatStatus_,10);
+        label(g,"TOOLS       CLIP / PROCESS                                  HISTORY",toolbar_.reduced(8,2).withHeight(13),9,0xffaeb9b9);
+        if(g.clipRegionIntersects(timeline_))paintTimeline(g);
+        panel(g,footer_,0xff252c30);
+        label(g,"START                         END",fieldLabel_,9,0xffb1bebf);
+        label(g,juce::String(view_?static_cast<int>(view_->timeline.clips.size()):0)+" clips · "+time(length()),footerText_.withHeight(19),11);
+        const auto status=view_?juce::String::fromUTF8(view_->message.c_str()):juce::String("Ready");
+        label(g,status,footerText_.withTrimmedTop(20).withHeight(19),10,view_&&!view_->ok?0xffe3aa83:0xff9faeb0);
+    }
+    void mouseDown(const juce::MouseEvent& e)override{
+        if(e.mods.isPopupMenu()&&plot_.contains(e.getPosition())){editMenu();return;}
+        if(overview_.contains(e.getPosition())){
+            gesture_=Gesture::overview;overviewAt(e.x);return;
+        }
+        if(!plot_.contains(e.getPosition())||!length())return;
+        grabKeyboardFocus();anchor_=snapFrame(frameAt(e.x));cursor_=anchor_;
+        selection_={anchor_,anchor_};gesture_=Gesture::range;dragClip_=0;
+        if(view_&&e.y<plot_.getY()+20){
+            for(const auto& c:view_->timeline.clips){
+                if(c.start<=anchor_&&anchor_<(c.start+c.length())){
+                    dragClip_=c.id;dragClipRange_={c.start,(c.start+c.length())};
+                    if(std::abs(e.x-xAt(c.start))<=7)gesture_=Gesture::trimLeft;
+                    else if(std::abs(e.x-xAt((c.start+c.length())))<=7)gesture_=Gesture::trimRight;
+                    else gesture_=Gesture::move;
+                    selection_=dragClipRange_;break;
+                }
+            }
+        }
+        syncFields();repaint(plot_);repaint(cursorDisplay_);
+    }
+    void mouseDrag(const juce::MouseEvent& e)override{
+        if(gesture_==Gesture::overview){overviewAt(e.x);return;}
+        if(gesture_==Gesture::none)return;
+        const auto f=snapFrame(frameAt(e.x));cursor_=f;
+        if(gesture_==Gesture::range)selection_={std::min(anchor_,f),std::max(anchor_,f)};
+        else if(gesture_==Gesture::move){
+            const auto start=std::clamp<Frame>(dragClipRange_.begin+f-anchor_,0,maxFrame-dragClipRange_.length());
+            selection_={start,start+dragClipRange_.length()};
+        }else if(gesture_==Gesture::trimLeft)selection_={std::clamp(f,dragClipRange_.begin,dragClipRange_.end-1),dragClipRange_.end};
+        else selection_={dragClipRange_.begin,std::clamp(f,dragClipRange_.begin+1,dragClipRange_.end)};
+        syncFields();repaint(plot_);repaint(cursorDisplay_);
+    }
+    void mouseUp(const juce::MouseEvent&)override{
+        if(gesture_==Gesture::move&&dragClip_&&selection_.begin!=dragClipRange_.begin){
+            EditorCommand c;c.op=EditorOp::move;c.clip=dragClip_;c.at=selection_.begin;submit(c);
+        }else if((gesture_==Gesture::trimLeft||gesture_==Gesture::trimRight)&&dragClip_&&selection_.valid()){
+            EditorCommand c;c.op=EditorOp::trim;c.clip=dragClip_;c.range=selection_;submit(c);
+        }
+        gesture_=Gesture::none;
+    }
+    void mouseWheelMove(const juce::MouseEvent& e,const juce::MouseWheelDetails& wheel)override{
+        if(!plot_.contains(e.getPosition()))return;
+        if(e.mods.isCtrlDown()||e.mods.isCommandDown()){cursor_=frameAt(e.x);zoom(wheel.deltaY>0?.7:1.4);}
+        else{
+            const auto d=wheel.deltaX!=0?wheel.deltaX:wheel.deltaY;
+            viewStart_=std::clamp<Frame>(viewStart_-static_cast<Frame>(d*double(visibleFrames_)*.25),0,std::max<Frame>(0,length()-visibleFrames_));
+            requestWave(true);repaint(timeline_);
+        }
+    }
+    bool keyPressed(const juce::KeyPress& k)override{
+        if(start_.hasKeyboardFocus(true)||end_.hasKeyboardFocus(true))return false;
+        const bool cmd=k.getModifiers().isCommandDown()||k.getModifiers().isCtrlDown();
+        const auto ch=juce::CharacterFunctions::toLowerCase(k.getTextCharacter());
+        if(k==juce::KeyPress::spaceKey){play();return true;}
+        if(k==juce::KeyPress::deleteKey||k==juce::KeyPress::backspaceKey){command(EditorOp::erase);return true;}
+        if(k==juce::KeyPress::escapeKey){if(gesture_!=Gesture::none){gesture_=Gesture::none;return true;}place(Placement::hidden);return true;}
+        if(cmd){
+            switch(ch){
+            case 'x':command(EditorOp::cut);return true;case 'c':command(EditorOp::copy);return true;
+            case 'v':command(EditorOp::paste);return true;case 'j':command(EditorOp::join);return true;
+            case 'z':command(k.getModifiers().isShiftDown()?EditorOp::redo:EditorOp::undo);return true;
+            case 'y':command(EditorOp::redo);return true;case 's':command(EditorOp::save);return true;
+            default:break;
+            }
+        }
+        return false;
+    }
+private:
+    Key* add(std::vector<Control>& group,const char* title,const char* icon,int width,std::function<void()> action){
+        auto key=std::make_unique<Key>(title,icon);auto* result=key.get();
+        result->onClick=std::move(action);addAndMakeVisible(*result);group.push_back({std::move(key),width,width>45});return result;
+    }
+    static void panel(juce::Graphics& g,RectI r,unsigned fill){
+        if(r.isEmpty())return;g.setColour(color(fill));g.fillRoundedRectangle(r.toFloat(),4);
+        g.setColour(color(0xff404a4e));g.drawRoundedRectangle(r.toFloat().reduced(.5f),4,.65f);
+    }
+    static void recess(juce::Graphics& g,RectI r){
+        if(r.isEmpty())return;g.setColour(color(0xff101a1a));g.fillRoundedRectangle(r.toFloat(),3);
+        g.setColour(color(0xff0a1012));g.drawRoundedRectangle(r.toFloat().reduced(.5f),3,1);
+    }
+    void initTime(juce::TextEditor& t,const char* name){
+        t.setName(name);t.setTitle(name);t.setFont(inter(11));t.setColour(juce::TextEditor::backgroundColourId,color(0xff101a1a));
+        t.setColour(juce::TextEditor::textColourId,color(0xffd0e4d7));t.setColour(juce::TextEditor::outlineColourId,color(0xff3b4b4b));
+        t.setInputRestrictions(18,"0123456789:.");addAndMakeVisible(t);
+    }
+    void layoutSingle(std::vector<Control>& group,RectI row,bool compact){
+        const int available=std::max(1,row.getWidth());
+        int wanted=0;for(auto& c:group)wanted+=(compact?32:c.width)+4;
+        for(auto& c:group){
+            const bool tiny=compact||wanted>available;
+            const int w=tiny?std::max(20,(available-4*int(group.size()))/std::max(1,int(group.size()))):c.width;
+            c.key->compact(tiny||c.width<=32);c.key->setBounds(row.removeFromLeft(std::min(w,row.getWidth())));row.removeFromLeft(std::min(4,row.getWidth()));
+        }
+    }
+    void layoutWrap(std::vector<Control>& group,RectI area,bool compact){
+        int x=area.getX(),y=area.getY();
+        for(auto& c:group){
+            const int w=compact?30:c.width;
+            if(x+w>area.getRight()&&x!=area.getX()){x=area.getX();y+=31;}
+            c.key->compact(compact);c.key->setBounds(x,y,w,28);x+=w+4;
+        }
+    }
+    void paintMeter(juce::Graphics& g){
+        if(meterBounds_.isEmpty())return;
+        juce::Graphics::ScopedSaveState save(g);g.reduceClipRegion(meterBounds_);
+        const float scale=std::min(float(meterBounds_.getWidth())/280.f,float(meterBounds_.getHeight())/24.f);
+        if(scale<=0)return;
+        g.setColour(color(0xff10191c));g.fillRect(meterBounds_);
+        g.addTransform(juce::AffineTransform(0,-scale,float(meterBounds_.getX())+280.f*scale,
+            scale,0,float(meterBounds_.getY())));
+        meterPainter_.paint(g,0,0,meterL_);meterPainter_.paint(g,12,0,meterR_);
+    }
+    void timerCallback()override{refresh();}
+    void refresh(){
+        const auto next=service_.view();const auto oldLength=length();const auto old= view_;
+        const auto capture=recorder_.snapshot();const auto ps=preview_.status();
+        const bool changed=next!=view_;
+        const bool activeCapture=capture.revision!=capture_.revision||capture.desired!=capture_.desired;
+        const bool activePreview=ps.phase!=previewState_.phase||ps.cursor!=previewState_.cursor;
+        capture_=capture;previewState_=ps;view_=next;
+        const auto db=[](float a,float b){return 20.f*std::log10(std::max(1e-6f,std::max(std::abs(a),std::abs(b))));};
+        const auto now=juce::Time::getMillisecondCounterHiRes();
+        const auto& peak=capture_.recentPeak;
+        const bool meterChanged=meterL_.observe(activeCapture,peak.present?db(peak.minL,peak.maxL):-120.f,now,20);
+        const bool meterChangedR=meterR_.observe(activeCapture,peak.present?db(peak.minR,peak.maxR):-120.f,now,20);
+        if(meterChanged||meterChangedR)repaint(meterBounds_);
+        if(changed){
+            if(view_&&(!old||old->folder!=view_->folder||old->timeline.revision!=view_->timeline.revision)){
+                cursor_=std::clamp<Frame>(cursor_,0,length());
+                selection_.begin=std::clamp<Frame>(selection_.begin,0,length());
+                selection_.end=std::clamp<Frame>(selection_.end,selection_.begin,length());
+                if(!old||old->folder!=view_->folder||visibleFrames_>=oldLength){viewStart_=0;visibleFrames_=std::max<Frame>(1,length());}
+                else viewStart_=std::clamp<Frame>(viewStart_,0,std::max<Frame>(0,length()-visibleFrames_));
+                requestWave(true);syncFields();
+            }
+            undo_->setEnabled(view_&&view_->canUndo);redo_->setEnabled(view_&&view_->canRedo);
+        }
+        rec_->recordLamp(recording());play_->setToggleState(ps.phase==PreviewTransport::Phase::playing,juce::dontSendNotification);
+        if(activePreview&&ps.phase==PreviewTransport::Phase::playing){cursor_=ps.cursor;ensureCursorVisible();}
+        if(changed)repaint();
+        else{
+            if(activeCapture){repaint(captureStatus_);repaint(overview_);}
+            if(activePreview){repaint(auditionStatus_);repaint(cursorDisplay_);repaint(timeline_);}
+        }
+    }
+    void ensureCursorVisible(){
+        if(cursor_>=viewStart_&&cursor_<=viewStart_+visibleFrames_)return;
+        viewStart_=std::clamp<Frame>(cursor_-visibleFrames_/4,0,std::max<Frame>(0,length()-visibleFrames_));
+        requestWave(true);
+    }
+    Frame length()const{return view_?view_->timeline.length():0;}
+    unsigned rate()const{return view_&&view_->rate?view_->rate:48000;}
+    Range visibleRange()const{return {viewStart_,std::min(length(),viewStart_+visibleFrames_)};}
+    bool recording()const{return capture_.phase==CapturePhase::recording;}
+    juce::String projectName()const{
+        if(!view_||view_->folder.empty())return "New session";
+        return fileFor(view_->folder).getFileName()+(view_->dirty?" · Unsaved":" · Saved");
+    }
+    juce::String time(Frame f)const{
+        const auto ms=static_cast<std::int64_t>(std::llround(double(std::max<Frame>(0,f))*1000/rate()));
+        return juce::String::formatted("%02lld:%02lld:%02lld.%03lld",
+            static_cast<long long>(ms/3600000),static_cast<long long>((ms/60000)%60),
+            static_cast<long long>((ms/1000)%60),static_cast<long long>(ms%1000));
+    }
+    juce::String captureText()const{
+        if(capture_.phase==CapturePhase::error)return "Take retained · storage / capture error";
+        if(capture_.phase==CapturePhase::recording)return "REC  "+time(static_cast<Frame>(capture_.seconds*rate()));
+        if(capture_.phase==CapturePhase::paused)return "Paused · "+time(static_cast<Frame>(capture_.seconds*rate()));
+        if(capture_.phase==CapturePhase::finalizing)return "Saving take…";
+        if(capture_.desired==CaptureIntent::record||service_.captureRequested())return "Waiting for MAIN PCM";
+        return "Ready · 24 bit";
+    }
+    juce::String previewText()const{
+        switch(previewState_.phase){
+        case PreviewTransport::Phase::playing:return "Playing · MON only";
+        case PreviewTransport::Phase::waitingMon:return "Select / enable isolated MON";
+        case PreviewTransport::Phase::buffering:return "Buffering…";
+        case PreviewTransport::Phase::error:return "Preview source unavailable";
+        default:return "Stopped · MON only";
+        }
+    }
+    int xAt(Frame f)const{
+        const double x=double(f-viewStart_)/std::max<Frame>(1,visibleFrames_);
+        return plot_.getX()+static_cast<int>(std::llround(std::clamp(x,-2.0,3.0)*plot_.getWidth()));
+    }
+    Frame frameAt(int x)const{
+        return std::clamp<Frame>(viewStart_+static_cast<Frame>(std::llround(double(x-plot_.getX())*visibleFrames_/std::max(1,plot_.getWidth()))),0,length());
+    }
+    Frame snapFrame(Frame f)const{
+        if(!snap_||!view_)return f;
+        Frame best=f;int dist=7;
+        for(const auto& c:view_->timeline.clips)for(const auto edge:{c.start,(c.start+c.length())}){
+            const int d=std::abs(xAt(edge)-xAt(f));if(d<dist){dist=d;best=edge;}
+        }
+        return best;
+    }
+    void paintTimeline(juce::Graphics& g){
+        recess(g,timeline_);g.setColour(color(0xff20292d));g.fillRect(rail_);
+        label(g,"01  MAIN MIX",rail_.reduced(7,0).withHeight(23),10);
+        label(g,"STEREO L/R",rail_.reduced(7,0).withTrimmedTop(22).withHeight(18),9,0xff9aa9aa);
+        if(plot_.isEmpty())return;
+        juce::Graphics::ScopedSaveState clip(g);g.reduceClipRegion(timeline_);
+        g.setColour(color(0xff151e22));g.fillRect(plot_);
+        const int top=plot_.getY()+20,h=std::max(1,(plot_.getBottom()-top)/2);
+        for(int lane=0;lane<2;++lane){
+            const int y=top+lane*h,mid=y+h/2;
+            g.setColour(color(0xff33454a));g.drawHorizontalLine(mid,float(plot_.getX()),float(plot_.getRight()));
+            label(g,lane?"R":"L",rail_.withY(y).withHeight(h),10,0xffb6c1c1,juce::Justification::centred);
+            label(g,"+1",rail_.withY(y).withHeight(13).withTrimmedLeft(rail_.getWidth()-26),9);
+            label(g,"-1",rail_.withY(y+h-13).withHeight(13).withTrimmedLeft(rail_.getWidth()-26),9);
+        }
+        for(int i=0;i<=8;++i){
+            const int x=plot_.getX()+plot_.getWidth()*i/8;
+            const auto at=viewStart_+visibleFrames_*i/8;
+            g.setColour(color(0xff2a383e));g.drawVerticalLine(x,float(ruler_.getY()),float(plot_.getBottom()));
+            if(i<8)label(g,time(at),{x+3,ruler_.getY(),std::max(30,plot_.getWidth()/8-4),ruler_.getHeight()},9,0xffa9b7b8);
+        }
+        if(view_)for(const auto& c:view_->timeline.clips){
+            if((c.start+c.length())<=viewStart_||c.start>=viewStart_+visibleFrames_)continue;
+            const auto rr=RectI(xAt(c.start),plot_.getY(),std::max(1,xAt((c.start+c.length()))-xAt(c.start())),plot_.getHeight()).getIntersection(plot_);
+            g.setColour(color(0xff1d3439));g.fillRect(rr);
+            g.setColour(color(0xff345c60));g.fillRect(rr.withHeight(19));
+            g.setColour(color(0xff639592));g.drawRect(rr,1);
+            label(g,"Take "+juce::String(static_cast<juce::int64>(c.id)),rr.withHeight(19).reduced(5,0),10,0xffb8d6d2);
+        }
+        const auto w=view_?view_->wave:nullptr;const auto vr=visibleRange();
+        if(w&&w->revision==view_->timeline.revision&&w->range.begin==vr.begin&&w->range.end==vr.end&&!w->bins.empty()){
+            const Frame binWidth=1+(w->range.length()-1)/static_cast<Frame>(w->bins.size());
+            g.setColour(color(0xff77bcb8));
+            for(std::size_t i=0;i<w->bins.size();++i){
+                const auto& b=w->bins[i];if(!b.present)continue;
+                const int x=xAt(w->range.begin+static_cast<Frame>(i)*binWidth);
+                const int xe=xAt(std::min(w->range.end,w->range.begin+static_cast<Frame>(i+1)*binWidth));
+                if(x>=plot_.getRight())break;
+                for(int lane=0;lane<2;++lane){
+                    const float mid=float(top+lane*h+h/2);
+                    const float scale=std::max(1.f,float(h)*.47f);
+                    const float lo=std::clamp(lane?b.minR:b.minL,-1.f,1.f),hi=std::clamp(lane?b.maxR:b.maxL,-1.f,1.f);
+                    g.fillRect(float(x),mid-hi*scale,float(std::max(1,xe-x)),std::max(1.f,(hi-lo)*scale));
+                }
+            }
+        }else if(length())label(g,"Preparing waveform from PCM…",plot_,11,0xffa0b4b5,juce::Justification::centred);
+        else label(g,"Press REC or Import Audio",plot_,16,0xffa6b9ba,juce::Justification::centred);
+        // Zero lines and actual selection remain visible over clip fill.
+        g.setColour(color(0xff608080).withAlpha(.55f));
+        for(int lane=0;lane<2;++lane)g.drawHorizontalLine(top+lane*h+h/2,float(plot_.getX()),float(plot_.getRight()));
+        if(selection_.valid()){
+            auto selected=RectI(xAt(selection_.begin),plot_.getY(),std::max(1,xAt(selection_.end)-xAt(selection_.begin)),plot_.getHeight()).getIntersection(plot_);
+            g.setColour(color(0x406e693b));g.fillRect(selected);g.setColour(color(0xffc9a45e));g.drawRect(selected,1);
+        }
+        if(cursor_>=viewStart_&&cursor_<=viewStart_+visibleFrames_){g.setColour(color(0xffe3c17f));g.drawVerticalLine(xAt(cursor_),float(plot_.getY()),float(plot_.getBottom()));}
+        g.setColour(color(0xff10191c));g.fillRect(overview_);
+        if(capture_.liveWave&&!capture_.liveWave->bins.empty()&&
+           (capture_.desired!=CaptureIntent::stopped||capture_.phase==CapturePhase::finalizing)){
+            const auto& bins=capture_.liveWave->bins;
+            const float mid=float(overview_.getCentreY()),scale=float(overview_.getHeight())*.46f;
+            const float dx=float(overview_.getWidth())/float(bins.size());
+            g.setColour(color(0xff77bcb8));
+            for(std::size_t i=0;i<bins.size();++i){
+                const auto& b=bins[i];if(!b.present)continue;
+                const float lo=std::clamp(std::min(b.minL,b.minR),-1.f,1.f),hi=std::clamp(std::max(b.maxL,b.maxR),-1.f,1.f);
+                g.fillRect(float(overview_.getX())+float(i)*dx,mid-hi*scale,std::max(1.f,dx),std::max(1.f,(hi-lo)*scale));
+            }
+            return;
+        }
+        if(length()&&view_){
+            const auto ox=[&](Frame f){return overview_.getX()+int(double(f)*overview_.getWidth()/length());};
+            for(const auto& c:view_->timeline.clips){g.setColour(color(0xff356065));g.fillRect(ox(c.start),overview_.getY()+3,std::max(1,ox((c.start+c.length()))-ox(c.start())),std::max(1,overview_.getHeight()-6));}
+            g.setColour(color(0xffa0c8c3));g.drawRect(ox(viewStart_),overview_.getY(),std::max(1,ox(std::min(length(),viewStart_+visibleFrames_))-ox(viewStart_)),overview_.getHeight(),1);
+        }
+    }
+    void requestWave(bool force){
+        const auto range=visibleRange();if(!range.valid()||plot_.getWidth()<=0)return;
+        const auto columns=static_cast<unsigned>(std::clamp(plot_.getWidth(),1,2048));
+        if(!force&&requestedRange_.begin==range.begin&&requestedRange_.end==range.end&&requestedColumns_==columns)return;
+        requestedRange_=range;requestedColumns_=columns;
+        EditorCommand c;c.op=EditorOp::viewport;c.range=range;c.columns=columns;c.id=++serial_;service_.submit(std::move(c));
+    }
+    void fit(){viewStart_=0;visibleFrames_=std::max<Frame>(1,length());requestWave(true);repaint(timeline_);}
+    void zoom(double factor){
+        if(!length())return;
+        const Frame minimum=std::min<Frame>(length(),std::max<Frame>(1,rate()/100));
+        const auto next=std::clamp<Frame>(static_cast<Frame>(std::llround(double(visibleFrames_)*factor)),minimum,length());
+        viewStart_=std::clamp<Frame>(cursor_-next/2,0,std::max<Frame>(0,length()-next));visibleFrames_=next;
+        requestWave(true);repaint(timeline_);
+    }
+    void overviewAt(int x){
+        if(!length())return;
+        const auto at=static_cast<Frame>(double(x-overview_.getX())*length()/std::max(1,overview_.getWidth()));
+        viewStart_=std::clamp<Frame>(at-visibleFrames_/2,0,std::max<Frame>(0,length()-visibleFrames_));
+        requestWave(true);repaint(timeline_);
+    }
+    void syncFields(){
+        if(!start_.hasKeyboardFocus(true))start_.setText(time(selection_.valid()?selection_.begin:cursor_),false);
+        if(!end_.hasKeyboardFocus(true))end_.setText(time(selection_.valid()?selection_.end:cursor_),false);
+    }
+    std::optional<Frame> parseTime(const juce::String& s)const{
+        juce::StringArray tokens;tokens.addTokens(s,":","");
+        if(tokens.size()!=3)return {};
+        const auto secs=tokens[0].getDoubleValue()*3600+tokens[1].getDoubleValue()*60+tokens[2].getDoubleValue();
+        if(!std::isfinite(secs)||secs<0||secs>double(maxFrame)/rate())return {};
+        return std::clamp<Frame>(static_cast<Frame>(std::llround(secs*rate())),0,length());
+    }
+    void readSelection(){
+        const auto a=parseTime(start_.getText()),b=parseTime(end_.getText());
+        if(a&&b){selection_={std::min(*a,*b),std::max(*a,*b)};cursor_=selection_.begin;repaint(plot_);repaint(cursorDisplay_);}
+    }
+    Range selectedOrAll()const{return selection_.valid()?selection_:Range{0,length()};}
+    void submit(EditorCommand c){c.id=++serial_;service_.submit(std::move(c));}
+    void command(EditorOp op,double value=1){
+        EditorCommand c;c.op=op;c.range=selection_;c.at=cursor_;c.ripple=ripple_;c.value=value;
+        if(op==EditorOp::normalize&&!c.range.valid())c.range={0,length()};
+        submit(c);
+    }
+    void trimSelection(){
+        if(!selection_.valid()||!view_)return;
+        for(const auto& clip:view_->timeline.clips)if(clip.start<=selection_.begin&&selection_.end<=(clip.start+clip.length())){
+            EditorCommand c;c.op=EditorOp::trim;c.clip=clip.id;c.range=selection_;submit(c);break;
+        }
+    }
+    void play(){
+        if(previewState_.phase==PreviewTransport::Phase::playing){pausePreview();return;}
+        auto range=selection_.valid()?selection_:Range{cursor_,length()};
+        if(!range.valid())range={0,length()};
+        EditorCommand c;c.op=EditorOp::play;c.range=range;c.loop=loop_;submit(c);
+    }
+    void pausePreview(){cursor_=preview_.status().cursor;service_.stopPreview();repaint(plot_);repaint(cursorDisplay_);}
+    void choose(EditorOp op){
+        if(chooser_)return;
+        const bool exportAudio=op==EditorOp::exportAudio;
+        const bool openProject=op==EditorOp::open;
+        if(exportAudio&&!selectedOrAll().valid())return;
+        auto start=juce::File::getSpecialLocation(juce::File::userMusicDirectory);
+        if(exportAudio)start=start.getChildFile("ArSonMix-Edited.wav");
+        chooser_=std::make_unique<juce::FileChooser>(exportAudio?"Export WAV24":openProject?"Open project folder":"Import audio",
+            start,exportAudio?"*.wav":openProject?"":"*.wav;*.mp3;*.aif;*.aiff;*.flac;*.ogg");
+        int flags=exportAudio?(juce::FileBrowserComponent::saveMode|juce::FileBrowserComponent::canSelectFiles):
+            juce::FileBrowserComponent::openMode|(openProject?juce::FileBrowserComponent::canSelectDirectories:juce::FileBrowserComponent::canSelectFiles);
+        const auto range=selectedOrAll();
+        chooser_->launchAsync(flags,[safe=juce::Component::SafePointer<Workspace>(this),op,range](const juce::FileChooser& f){
+            if(!safe)return;const auto result=f.getResult();
+            if(result!=juce::File{}){
+                EditorCommand c;c.op=op;c.path=pathFor(result);c.range=range;
+                if(op==EditorOp::exportAudio&&result.getFileExtension().isEmpty())c.path+=".wav";
+                safe->submit(c);
+            }
+            juce::MessageManager::callAsync([safe]{if(safe)safe->chooser_.reset();});
+        });
+    }
+    void place(Placement p){if(onPlacement)onPlacement(p);}
+    void layoutMenu(){
+        juce::PopupMenu m;m.addItem(1,"Full editor");m.addItem(2,"Dock left");m.addItem(3,"Dock right");m.addItem(4,"Float");m.addItem(5,"Hide editor");m.addSeparator();m.addItem(6,"Import Audio");
+        m.showMenuAsync(juce::PopupMenu::Options(),[safe=juce::Component::SafePointer<Workspace>(this)](int n){
+            if(!safe)return;switch(n){case 1:safe->place(Placement::full);break;case 2:safe->place(Placement::dockLeft);break;case 3:safe->place(Placement::dockRight);break;case 4:safe->place(Placement::floating);break;case 5:safe->place(Placement::hidden);break;case 6:safe->choose(EditorOp::importAudio);break;default:break;}
+        });
+    }
+    void gainMenu(){
+        juce::PopupMenu m;for(int i=0;i<6;++i){constexpr int db[]{-12,-6,-3,3,6,12};m.addItem(i+1,juce::String(db[i])+" dB");}
+        m.showMenuAsync(juce::PopupMenu::Options(),[safe=juce::Component::SafePointer<Workspace>(this)](int n){
+            constexpr int db[]{-12,-6,-3,3,6,12};if(safe&&n>=1&&n<=6)safe->command(EditorOp::gain,std::pow(10.,db[n-1]/20.));
+        });
+    }
+    void editMenu(){
+        juce::PopupMenu m;m.addItem(1,"Cut");m.addItem(2,"Copy");m.addItem(3,"Paste");m.addItem(4,"Delete");m.addItem(5,"Join");m.addItem(6,"Split");m.addItem(7,"Normalize");
+        m.showMenuAsync(juce::PopupMenu::Options(),[safe=juce::Component::SafePointer<Workspace>(this)](int n){
+            constexpr EditorOp ops[]{EditorOp::cut,EditorOp::copy,EditorOp::paste,EditorOp::erase,EditorOp::join,EditorOp::split,EditorOp::normalize};
+            if(safe&&n>=1&&n<=7)safe->command(ops[n-1],n==7?.891250938:1.);
+        });
+    }
+    EditorService& service_;RecorderService& recorder_;PreviewTransport& preview_;
+    juce::Image grain_;
+    std::vector<Control> header_,captureKeys_,audition_,nav_,edits_,footerKeys_;
+    Key *rec_{},*play_{},*snapKey_{},*loopKey_{},*rippleKey_{},*undo_{},*redo_{};
+    juce::TextEditor start_,end_;std::unique_ptr<juce::FileChooser> chooser_;
+    RectI title_,titleText_,transport_,toolbar_,footer_,timeline_,rail_,ruler_,plot_,overview_,
+        captureLabel_,captureStatus_,auditionLabel_,auditionStatus_,cursorLabel_,cursorDisplay_,navLabel_,formatStatus_,fieldLabel_,footerText_;
+    RectI meterLabel_,meterBounds_;
+    armix::ui::meter::PortraitLedPainter meterPainter_;
+    armix::ui::meter::LaneState meterL_,meterR_;
+    std::shared_ptr<const EditorView> view_;RecorderSnapshot capture_;PreviewTransport::Status previewState_;
+    Range selection_{},dragClipRange_{},requestedRange_{};Frame cursor_{},anchor_{},viewStart_{},visibleFrames_{1};
+    Id dragClip_{};unsigned requestedColumns_{};std::uint64_t serial_{};
+    Gesture gesture_{Gesture::none};bool snap_{true},ripple_{true},loop_{};
+};
+class FloatingWindow final:public juce::DocumentWindow{
+public:
+    explicit FloatingWindow(Workspace& view):juce::DocumentWindow("ArSonMix Audio Editor",color(0xff30373b),allButtons,true){
+        setUsingNativeTitleBar(true);setResizable(true,false);setResizeLimits(760,420,8192,8192);
+        setContentNonOwned(&view,false);centreWithSize(1456,720);
+    }
+    void closeButtonPressed()override{if(onHide)onHide();}
+    std::function<void()> onHide;
+};
+} // namespace armix::editor::ui

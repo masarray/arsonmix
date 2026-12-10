@@ -606,6 +606,10 @@ target_compile_definitions(ARMixConsole PRIVATE ARMIX_GEQ31_VECTOR_ASSET=1 ARMIX
 
 target_link_libraries(ARMixConsole PRIVATE ARMixArVerbCore)
 target_link_libraries(ARMixConsole PRIVATE ARMixReverbInterFont)
+# Audio Editor V3: approved original Lucide SVGs, one app-only resource namespace.
+file(GLOB ARMIX_AUDIO_EDITOR_ICONS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/design/audio-editor/v3/icons/*.svg")
+juce_add_binary_data(ARMixAudioEditorArtwork HEADER_NAME AudioEditorArtworkData.h NAMESPACE AudioEditorArtworkData SOURCES ${ARMIX_AUDIO_EDITOR_ICONS})
+target_link_libraries(ARMixConsole PRIVATE ARMixAudioEditorArtwork)
 if(ARMIX_NATIVE_DYNAMIC_EQ_CANDIDATE)
   file(GLOB DYNAMIC_EQ_ASSETS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/engine/builtin_fx/dynamic_eq/assets/*.svg" "${CMAKE_CURRENT_SOURCE_DIR}/engine/builtin_fx/dynamic_eq/assets/*.png")
   juce_add_binary_data(ARMixDynamicEqArtwork HEADER_NAME DynamicEqArtworkData.h NAMESPACE DynamicEqArtworkData SOURCES ${DYNAMIC_EQ_ASSETS})

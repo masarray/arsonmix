@@ -21,29 +21,26 @@ struct Geometry {
 inline constexpr int stripWidth=105, stripPitch=108, minWidth=1024, minHeight=704;
 inline constexpr int graphTop=175, footer=26, bankHeader=36, minBank=316;
 inline constexpr int maxOutputs=32;
-// Preserve V7.1 artwork proportions at full width; distribute whole readable strips
-// across the actual mixer pane, not the outer desktop or browser width.
+// V7.5: full lower bank for speaker outputs; MAIN is a conditional upper monitor.
 constexpr void fitBank(Geometry& g,int w,int count,int first) noexcept {
     count=std::clamp(count,0,maxOutputs);
-    const int capacity=std::clamp((w-16+3)/stripPitch,1,count+1);
-    g.stripWidth=std::clamp((w-16-3*(capacity-1))/capacity,105,208);
-    g.stripPitch=g.stripWidth+3;g.main.w=g.stripWidth;
-    g.bank.x=g.main.x+g.stripPitch;g.bank.w=w-8-g.bank.x;
-    const int full=std::max(1,(g.bank.w+3)/g.stripPitch);
-    g.visibleOutputs=std::min(count,full);g.firstOutput=std::clamp(first,0,std::max(0,count-full));
+    const int target=w>=1500?208:w>=1024?190:140;
+    const int capacity=std::clamp((w-16+3)/(target+3),1,std::max(1,count));
+    g.visibleOutputs=std::min(count,capacity);
+    g.stripWidth=std::clamp((w-16-3*(capacity-1))/capacity,105,260);
+    g.stripPitch=g.stripWidth+3;g.bank.x=8;
+    g.firstOutput=std::clamp(first,0,std::max(0,count-g.visibleOutputs));
     g.bank.w=g.visibleOutputs?g.visibleOutputs*g.stripPitch-3:0;
     g.contentWidth=count?count*g.stripPitch-3:0;
 }
-// V7.1 strip anatomy, derived from docked Figma OUT 01 (610:16560).
-// Short banks compact only the fixed control region; LED cells retain V51 pitch.
 struct StripAnatomy {int identity,sourceY,sourceH,rackY,rackPitch,rackH,keysY,keysH,lcdY,lcdH,meterY,portH;};
 constexpr StripAnatomy stripAnatomy(int h) noexcept {
-    return h>=350?StripAnatomy{25,29,24,56,18,17,130,19,153,17,172,49}
-                 :StripAnatomy{22,25,20,48,16,15,114,18,135,18,155,49};
+    return h>=350?StripAnatomy{25,31,29,82,26,23,136,22,162,18,182,46}
+                 :StripAnatomy{22,26,26,70,21,19,113,19,136,17,155,40};
 }
 constexpr int meterRows(int bankHeight) noexcept {
     const auto a=stripAnatomy(bankHeight);
-    return std::clamp((bankHeight-a.meterY-a.portH-4)/14,5,24);
+    return std::clamp((bankHeight-a.meterY-4)/14,5,24);
 }
 // V7.4: retain original ARI artwork, not its display dimensions.
 // Limit cap to 30% of lane height and 24x51 logical pixels.
@@ -64,73 +61,49 @@ constexpr bool ariFaderTick(int travel,int db) noexcept {
     if(travel>=66)return db==-12||db==-24||db==-36||db==-48;
     return travel>=36&&db==-24;
 }
-// Ten controls including the dedicated return-to-Mixer key; no shared ribbon.
-constexpr Rect dlmsChainKey(int width,int n) noexcept {
-    const int count=width<600?5:10;
-    const int start=12,gap=4;
-    const int w=std::max(1,std::min(126,(width-2*start-(count-1)*gap)/count));
-    return {start+(n%count)*(w+gap),6+(n/count)*30,w,26};
+// Stable semantic command IDs: hidden module keys are empty, contextual or More.
+constexpr int dlmsHeaderHeight(int width) noexcept {return width<760?68:40;}
+constexpr Rect dlmsDeviceKey(int width) noexcept {
+    return {12,6,width<760?width-24:std::min(360,width-450),28};
 }
-// splitOffset is a transient pixel adjustment from the reference Tune split.
-// All densities retain the channel FX rack.
-constexpr Geometry layout(int w,int h,int count,int first,bool focus=false,int splitOffset=0) noexcept {
-    Geometry g;
-    if(w<minWidth||h<minHeight)return g;
-    g.fits=true;g.focused=focus;g.inspectorOverlay=w<1400;
-    g.compact=w<1700||h<960;
-    const int iw=g.inspectorOverlay?0:(w>=1700?365:300);
-    const int graphW=w-36-(iw?iw+9:0);
-    // 768p screens have less than 768 logical pixels after the taskbar.
-    // Recover header space without shrinking the fixed output controls.
-    const int top=h<768?148:graphTop;
-    const int maxGraph=h-top-footer-bankHeader-(focus?0:minBank)-21;
-    const int preferred=std::min(h>=960?378+(h-1020):h>=880?282+(h-900):h-574,std::max(150,(h-76)*42/100));
-    const int base=std::clamp(preferred,150,maxGraph);
-    const int gh=focus?h-262:std::clamp(base+std::clamp(splitOffset,-4096,4096),150,maxGraph);
-    g.graph={18,top,graphW,gh};
-    if(iw)g.inspector={18+graphW+9,top,iw,gh};
-    count=std::clamp(count,0,maxOutputs);
-    if(!focus){
-        const int y=top+gh+51, bh=h-footer-6-y;
-        g.main={8,y,stripWidth,bh};g.bank={219,y,w-227,bh};
-        g.compact=g.compact||bh<384;
-        g.splitter={8,top+gh+7,w-16,4};
-        fitBank(g,w,count,first);
-    }
-    return g;
+constexpr Rect dlmsChainKey(int width,int n) noexcept {
+    const int index=n==3?0:n==1?1:n==2?2:n==0?3:-1;
+    if(index<0)return {};
+    const int available=width<760?width-24:420;
+    const int w=(available-12)/4;
+    return {width<760?12+index*(w+4):width-12-available+index*(w+4),
+            width<760?38:6,w,26};
 }
 inline constexpr int shellHeight=76;
 constexpr Geometry embeddedLayout(int w,int h,int count,int first,bool focus=false,int splitOffset=0) noexcept {
-    if(w<288||h<576)return {};
-    if(w<1024){
-        Geometry g;g.fits=true;g.compact=true;g.inspectorOverlay=true;g.focused=focus;
-        // Figma 716/544 dock frames share a bank top of 494 at 936px body height.
-        // Use the actual dock pane, never the outer desktop width.
-        const int top=w<600?(h<650?110:128):(w>=760&&h<650?80:98);
-        const int minimumBank=w<760&&h<650?282:minBank;
-        const int maxGraph=h-top-footer-51-6-minimumBank;
-        const int preferred=(w<600?315:345)+(h-936)*45/100;
-        const int gh=focus?h-top-footer-12:std::clamp(preferred+std::clamp(splitOffset,-4096,4096),90,maxGraph);
-        g.graph={18,top,w-36,gh};
-        if(!focus){const int y=top+gh+51;g.main={8,y,stripWidth,h-footer-6-y};g.bank={219,y,w-227,g.main.h};g.splitter={8,top+gh+7,w-16,4};fitBank(g,w,count,first);}
-        return g;
+    Geometry g;if(w<288||h<576)return g;
+    g.fits=true;g.focused=focus;g.compact=w<1500||h<850;
+    const int top=dlmsHeaderHeight(w)+36;
+    const int bottom=h-footer-6;
+    const int available=bottom-top-51;
+    const int maxGraph=available-282;
+    // The title belongs to the upper half; reserve minimum readable bank.
+    const int preferred=(available-36)/2;
+    const int gh=focus?bottom-top-5:std::clamp(preferred+std::clamp(splitOffset,-4096,4096),90,maxGraph);
+    const int bh=focus?0:available-gh;
+    const int mw=!focus&&w>=1500&&gh>=meterRows(bh)*14+48?140:0;
+    g.inspectorOverlay=w<1500||gh<225;
+    const int iw=g.inspectorOverlay?0:(w>=1700?330:285);
+    const int gx=18+(mw?mw+8:0);
+    g.graph={gx,top,w-gx-18-(iw?iw+9:0),gh};
+    if(iw)g.inspector={gx+g.graph.w+9,top,iw,gh};
+    if(mw)g.main={8,top,mw,gh};
+    if(!focus){
+        g.bank={8,top+gh+51,w-16,bh};
+        g.splitter={8,top+gh+7,w-16,4};fitBank(g,w,count,first);
     }
-    if(h+shellHeight<minHeight){
-        Geometry g;g.fits=true;g.compact=true;g.inspectorOverlay=true;g.focused=focus;
-        const int top=80, maxGraph=h-top-footer-51-6-minBank;
-        const int gh=focus?h-top-footer-12:std::clamp(150+std::clamp(splitOffset,-4096,4096),90,maxGraph);
-        g.graph={18,top,w-36,gh};
-        if(!focus){
-            const int y=top+gh+51;g.main={8,y,stripWidth,h-footer-6-y};g.bank={219,y,w-227,g.main.h};g.splitter={8,top+gh+7,w-16,4};
-            fitBank(g,w,count,first);
-        }return g;
-    }
-    auto g=layout(std::max(w,minWidth),h+shellHeight,count,first,focus,splitOffset);
-    if(w<minWidth&&g.fits){g.graph.w=w-36;if(!focus){fitBank(g,w,count,first);g.splitter.w=w-16;}}
-    if(!g.fits)return g;
-    auto shift=[](Rect& r){if(r.h>0)r.y-=shellHeight;};
-    shift(g.graph);shift(g.inspector);shift(g.main);shift(g.bank);shift(g.splitter);
     return g;
+}
+constexpr Geometry layout(int w,int h,int count,int first,bool focus=false,int splitOffset=0) noexcept {
+    if(w<minWidth||h<minHeight)return {};
+    auto g=embeddedLayout(w,h-shellHeight,count,first,focus,splitOffset);
+    auto shift=[](Rect& r){if(r.h>0)r.y+=shellHeight;};
+    shift(g.graph);shift(g.inspector);shift(g.main);shift(g.bank);shift(g.splitter);return g;
 }
 // Contextual editors replace the graph area in the approved dock layout.
 // Keep the output header and full channel controls visible when height permits;
@@ -141,7 +114,7 @@ constexpr Geometry reserveContextualBank(Geometry g,int editorBottom,int minimum
     if(y<=g.bank.y||g.bank.y+g.bank.h-y<minimumHeight)return g;
     const int delta=y-g.bank.y;
     g.bank.y+=delta;g.bank.h-=delta;
-    g.main.y+=delta;g.main.h-=delta;
+    // Upper monitor belongs to the crossover, not the contextual bank.
     g.splitter.y=editorBottom+1;
     return g;
 }
