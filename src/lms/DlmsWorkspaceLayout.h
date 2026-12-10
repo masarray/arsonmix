@@ -90,12 +90,13 @@ constexpr bool ariFaderTick(int travel,int db) noexcept {
     return travel>=36&&db==-24;
 }
 // Stable semantic command IDs: hidden module keys are empty, contextual or More.
+inline constexpr int dlmsCommandHeight=30;
 constexpr int dlmsHeaderHeight(int) noexcept {return 40;}
 constexpr Rect dlmsChainKey(int width,int n) noexcept {
     const int index=n==3?0:n==1?1:n==2?2:n==0?3:-1;
     if(index<0)return {};
     const int available=std::min(width-24,420),w=(available-12)/4;
-    return {12+index*(w+4),6,w,26};
+    return {12+index*(w+4),4,w,dlmsCommandHeight};
 }
 inline constexpr int shellHeight=76;
 constexpr Geometry embeddedLayout(int w,int h,int count,int first,bool focus=false,int splitOffset=0) noexcept {

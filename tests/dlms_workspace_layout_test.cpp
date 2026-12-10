@@ -21,7 +21,7 @@ int main(){
         if(ms==0.)check(a.current==a.start);
     }
     for(int w:{288,320,544,599,600,716,760,1024,1920}){
-        for(int i:{0,1,2,3}){auto a=dlmsChainKey(w,i);check(a.x>=0&&a.x+a.w<=w&&a.h==26);
+        for(int i:{0,1,2,3}){auto a=dlmsChainKey(w,i);check(a.x>=0&&a.x+a.w<=w&&a.h==dlmsCommandHeight&&a.y>=0&&a.y+a.h<=dlmsHeaderHeight(w));
             for(int j:{0,1,2,3})if(i!=j){auto b=dlmsChainKey(w,j);check(a.x+a.w<=b.x||b.x+b.w<=a.x||a.y+a.h<=b.y||b.y+b.h<=a.y);}}
         for(int i:{4,5,6,7,8,9})check(dlmsChainKey(w,i)==Rect{});
     }
