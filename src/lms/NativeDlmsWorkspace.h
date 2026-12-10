@@ -169,7 +169,7 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
         const float radius=std::min(5.f,float(r.getHeight())*.23f);
         g.setColour(juce::Colour(0xff121415));g.fillRoundedRectangle(socket,radius);
         auto cap=socket.reduced(1.5f,1.f).withTrimmedBottom(2.f).translated(0.f,down?1.5f:0.f);
-        const auto base=on?tint:juce::Colour(0xffbec3c3);
+        const auto base=(on||down)?tint:juce::Colour(0xffbec3c3);
         const auto colour=enabled?base:juce::Colour(0xff666e70);
         g.setColour(juce::Colour(0x99000000));g.fillRoundedRectangle(cap.translated(0.f,down?.5f:2.f),radius);
         g.setGradientFill(juce::ColourGradient(colour.brighter(.06f),0.f,cap.getY(),colour.darker(.38f),0.f,cap.getBottom(),false));g.fillRoundedRectangle(cap,radius);
@@ -237,7 +237,6 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
     int gainTravel(int i)const{return capGeometry(i).travel;}
     int gainY(int i,double gain)const {const auto f=fader(i);const auto c=capGeometry(i);return f.getY()+c.top+juce::roundToInt((6.-std::clamp(gain,-60.,6.))*c.travel/66.);}
     static bool levelTick(int h,int db){return h>=112||db==0||db==-24||db==-48||db==-60;}
-    static bool gainTick(int travel,int db){return travel>=132||(travel>=84?db!=0:travel>=40?(db==6||db==-24||db==-60):(db==6||db==-60));}
     void levelLane(juce::Graphics& g,int x,R b,const armix::ui::meter::LaneState& state){
         const R lane(x-3,b.getY(),16,b.getHeight());
         recess(g,lane);g.setColour(juce::Colour(0xff06121a));g.fillRect(lane.reduced(2,1));
@@ -272,8 +271,8 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
         const int labelX=b.getX()+22,leftW=std::max(1,f.getX()-labelX-3);
         for(int db:{0,-12,-24,-36,-48,-60}){if(!levelTick(b.getHeight(),db))continue;const int y=b.getY()+6+int((-db)*(b.getHeight()-12)/60);
             text(g,juce::String(db),{labelX,y-6,leftW,12},10.f,juce::Colour(0xffc3d0d4),juce::Justification::centredRight);}
-        for(int db:{6,0,-12,-24,-36,-48,-60}){if(!gainTick(geometry.travel,db))continue;const int y=gainY(i,db);
-            text(g,(db>0?juce::String("+"):juce::String())+juce::String(db),{f.getRight()+2,y-6,std::max(1,b.getRight()-f.getRight()-3),12},10.f,juce::Colour(0xffc3d0d4),juce::Justification::centred);}
+        for(int db:{6,0,-12,-24,-36,-48,-60}){if(!ariFaderTick(geometry.travel,db))continue;const int y=gainY(i,db);
+            text(g,(db>0?juce::String("+"):juce::String())+juce::String(db),{f.getRight()+2,y-6,std::max(1,b.getRight()-f.getRight()-3),12},10.f,juce::Colour(db==0?0xffe4edef:0xffaebbc0),juce::Justification::centred);}
     }
     R mainPeqKey()const {const auto s=rect(geo_.main);const auto a=stripAnatomy(s.getHeight());return s.withTrimmedTop(a.sourceY+55).withHeight(25).reduced(5,0);}
     R muteKey(int i)const {return keyRow(strip(i),0);}
