@@ -140,3 +140,15 @@ test("Focused browser consumes native key messages before JUCE can synthesize an
  assert.ok(separate);
  assert.equal((separate.match(/->SendKeyEvent\(/g)||[]).length,1);
 });
+
+// DLMS replaces only the command/body region, never the shared application tabs.
+test("DLMS keeps the measured navigation and uses a native logical viewport",()=>{
+ const app=read("src/Main.cpp"),dlms=read("src/lms/NativeDlmsWorkspace.h");
+ assert.match(app,/dlmsNavigationCss_\*zoom/);
+ assert.match(app,/setEmbeddedWorkspace\(dlmsWorkspaceActive_\?dlmsViewport_\.get\(\):nullptr,navigation\)/);
+ assert.match(app,/area\.withTrimmedTop\(navigation\)/);
+ assert.match(dlms,/body_\.setTransform\(juce::AffineTransform::scale/);
+ assert.match(dlms,/g\.setOpacity\(1\.f\);[^\n]*\n\s*g\.drawImage\(cap_/);
+ assert.match(dlms,/if\(!dspRect\(\)\.contains\(at\)\)return;/);
+ assert.match(dlms,/followOutput\(p\.outputId\)/);
+});
