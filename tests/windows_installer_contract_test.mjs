@@ -767,7 +767,7 @@ test('Portable release handoff downloads an attested ZIP but cannot apply or mod
   assert.match(n,/command.add \(portable \? "-PreparePortable" : "-ApplyStaged"\)/);
   assert.match(bridge,/Portable download only/);
   const workflow=read('.github/workflows/alpha-preview-publish.yml');
-  assert.match(workflow,/\$portableUpdater=@\{IncludePortableUpdater=\(\$env:ARMIX_RELEASE_TAG -cnotin @\('v0\.5\.0-beta\.4','v0\.5\.0-beta\.5'\)\)\}/);
+  assert.match(workflow,/\$portableUpdater=@\{IncludePortableUpdater=\(\$env:ARMIX_RELEASE_TAG -cnotin @\('v0\.5\.0-beta\.4','v0\.5\.0-beta\.5','v0\.5\.0-beta\.6'\)\)\}/);
   assert.match(workflow,/build_verify_windows_installer\.ps1 -OutputDir dist -InstallerOutput installer-output @portableUpdater/);
   assert.match(read('scripts/build_verify_windows_installer.ps1'),/PORTABLE_RELEASE_UPDATE_DOWNLOADER_STAGED/);
 });

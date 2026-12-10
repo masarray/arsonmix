@@ -699,7 +699,7 @@ set(ARMIX_RELEASE_TAG "" CACHE STRING "Verified official release tag")
 if(ARMIX_NATIVE_MULTIBAND_CANDIDATE AND (ARMIX_RELEASE_TAG OR ARMIX_M9_BETA_QUALIFICATION OR ARMIX_M9_PRIVATE_RC OR ARMIX_NATIVE_MIXER_PILOT OR ARMIX_NATIVE_MIXER_PRIMARY))
   message(FATAL_ERROR "Multiband V4.1 is a private WebView candidate; not admitted to release or SVG mixer")
 endif()
-if(ARMIX_RELEASE_TAG MATCHES "^v0[.]5[.]0-beta[.][45]$")
+if(ARMIX_RELEASE_TAG MATCHES "^v0[.]5[.]0-beta[.][456]$")
   if(NOT WIN32 OR NOT ARMIX_BROWSER_WORKSPACE OR NOT ARMIX_NATIVE_BENDER_CANDIDATE OR
      ARMIX_NATIVE_MIXER_PRIMARY OR ARMIX_NATIVE_MIXER_PILOT)
     message(FATAL_ERROR "WebView installer beta requires the native FLUX FX and Browser workspace")
@@ -739,7 +739,7 @@ elseif(ARMIX_RELEASE_TAG STREQUAL "v0.5.0-beta.1")
   armix_check_m9_public_context()
   set(ARMIX_APP_VERSION "0.5.0-beta.1")
   set(ARMIX_M9_PUBLIC_APP_VERSION "${ARMIX_APP_VERSION}" CACHE INTERNAL "Public M9 application identity")
-elseif(ARMIX_RELEASE_TAG MATCHES "^v0[.]5[.]0-beta[.][2345]$")
+elseif(ARMIX_RELEASE_TAG MATCHES "^v0[.]5[.]0-beta[.][23456]$")
   set(browser_public_ref "refs/heads/releases/alpha/${ARMIX_RELEASE_TAG}")
   if(NOT PROJECT_VERSION STREQUAL "0.5.0" OR NOT WIN32 OR
      NOT CMAKE_SIZEOF_VOID_P EQUAL 8 OR NOT CMAKE_GENERATOR_PLATFORM STREQUAL "x64" OR
