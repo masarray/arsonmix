@@ -121,6 +121,19 @@ private:
     int glyphSize_{},textWidth_{};
     bool compact_{},record_{};
 };
+class RailGainLook final:public juce::LookAndFeel_V4{
+public:
+    void drawLinearSlider(juce::Graphics& g,int x,int y,int w,int h,float pos,float,float,
+                          const juce::Slider::SliderStyle,juce::Slider&)override{
+        auto track=juce::Rectangle<float>(float(x),float(y+h/2)-2.5f,float(w),5.f);
+        g.setColour(color(0xff11191b));g.fillRoundedRectangle(track,2.5f);
+        g.setColour(color(0xff60716f));g.fillRoundedRectangle(track.withWidth(std::clamp(pos-float(x),0.f,float(w))),2.5f);
+        auto cap=juce::Rectangle<float>(12.f,14.f).withCentre({pos,float(y+h/2)});
+        g.setColour(color(0xff101619));g.fillRoundedRectangle(cap.translated(0,1.5f),2);
+        g.setGradientFill(juce::ColourGradient(color(0xffbfc7c6),cap.getX(),cap.getY(),color(0xff667174),cap.getX(),cap.getBottom(),false));
+        g.fillRoundedRectangle(cap,2);
+    }
+};
 class Workspace final:public juce::Component,private juce::Timer{
     struct Control{std::unique_ptr<Key> key;int width{};bool keepText{};};
     enum class Gesture{none,range,move,trimLeft,trimRight,overview};
@@ -173,9 +186,20 @@ public:
         initTime(start_,"Selection start");initTime(end_,"Selection end");
         start_.setText(time(0),false);end_.setText(time(0),false);
         start_.onReturnKey=[this]{readSelection();};end_.onReturnKey=[this]{readSelection();};
+        mute_=add(railKeys_,"Mute","volume-x.svg",62,[this]{
+            monitorMuted_=!monitorMuted_;mute_->setToggleState(monitorMuted_,juce::dontSendNotification);applyMonitorGain();
+        });
+        mute_->setTooltip("Mute editor audition only (MON); recording and export unaffected");
+        monitorGain_.setName("Editor monitor gain");monitorGain_.setTitle("Editor monitor gain");
+        monitorGain_.setSliderStyle(juce::Slider::LinearHorizontal);monitorGain_.setTextBoxStyle(juce::Slider::NoTextBox,false,0,0);
+        monitorGain_.setRange(-60.,12.,.5);monitorGain_.setValue(0.,juce::dontSendNotification);
+        monitorGain_.setSkewFactorFromMidPoint(0.);
+        monitorGain_.setDoubleClickReturnValue(true,0.);monitorGain_.setTooltip("Audition gain only; double-click resets to 0 dB");
+        monitorGain_.setLookAndFeel(&railLook_);monitorGain_.onValueChange=[this]{applyMonitorGain();};
+        addAndMakeVisible(monitorGain_);
         refresh();
     }
-    ~Workspace()override{stopTimer();chooser_.reset();}
+    ~Workspace()override{stopTimer();chooser_.reset();monitorGain_.setLookAndFeel(nullptr);}
     std::function<void(Placement)> onPlacement;
     void setPlacementFeedback(Placement desired,Placement effective){
         if(desiredPlacement_==desired&&effectivePlacement_==effective)return;
@@ -234,6 +258,10 @@ public:
         ruler_=body.removeFromTop(22);
         overview_=body.removeFromBottom(21).reduced(1,2);
         plot_=body.reduced(1,1);
+        mute_->setBounds(rail_.getX()+7,rail_.getY()+40,std::min(62,rail_.getWidth()-14),23);
+        gainLabel_=RectI(rail_.getX()+7,rail_.getY()+66,rail_.getWidth()-14,12);
+        monitorGain_.setBounds(gainLabel_.withY(gainLabel_.getBottom()).withHeight(18));
+        mute_->setVisible(rail_.getHeight()>=105);monitorGain_.setVisible(rail_.getHeight()>=105);
         auto f=footer_.reduced(8,4);
         auto fields=compactFooter?f.removeFromTop(39):f.removeFromLeft(std::min(400,f.getWidth()/2));
         fieldLabel_=fields.removeFromTop(13);
@@ -282,6 +310,9 @@ public:
     }
     void mouseDown(const juce::MouseEvent& e)override{
         if(e.mods.isPopupMenu()&&plot_.contains(e.getPosition())){editMenu();return;}
+        if(ruler_.contains(e.getPosition())&&length()){
+            grabKeyboardFocus();cursor_=snapFrame(frameAt(e.x));selection_={cursor_,cursor_};syncFields();repaint(plot_);repaint(cursorDisplay_);return;
+        }
         if(overview_.contains(e.getPosition())){
             gesture_=Gesture::overview;overviewAt(e.x);return;
         }
@@ -337,10 +368,11 @@ public:
         const bool cmd=k.getModifiers().isCommandDown()||k.getModifiers().isCtrlDown();
         const auto ch=juce::CharacterFunctions::toLowerCase(k.getTextCharacter());
         if(k==juce::KeyPress::spaceKey){play();return true;}
-        if(k==juce::KeyPress::deleteKey||k==juce::KeyPress::backspaceKey){command(EditorOp::erase);return true;}
+        if(k==juce::KeyPress::deleteKey||k==juce::KeyPress::backspaceKey){if(selection_.valid())command(EditorOp::erase);return true;}
         if(k==juce::KeyPress::escapeKey){if(gesture_!=Gesture::none){gesture_=Gesture::none;return true;}place(Placement::hidden);return true;}
         if(cmd){
             switch(ch){
+            case 'a':selection_={0,length()};cursor_=0;syncFields();repaint(plot_);repaint(cursorDisplay_);return true;
             case 'x':command(EditorOp::cut);return true;case 'c':command(EditorOp::copy);return true;
             case 'v':command(EditorOp::paste);return true;case 'j':command(EditorOp::join);return true;
             case 'z':command(k.getModifiers().isShiftDown()?EditorOp::redo:EditorOp::undo);return true;
@@ -356,6 +388,7 @@ private:
         auto key=std::make_unique<Key>(title,icon,glyphSize);auto* result=key.get();
         result->onClick=std::move(action);addAndMakeVisible(*result);group.push_back({std::move(key),width,width>45});return result;
     }
+    void applyMonitorGain(){preview_.setMonitorGain(monitorMuted_?0.f:static_cast<float>(std::pow(10.,monitorGain_.getValue()/20.)));repaint(gainLabel_);}
     static void panel(juce::Graphics& g,RectI r,unsigned fill){
         if(r.isEmpty())return;g.setColour(color(fill));g.fillRoundedRectangle(r.toFloat(),4);
         g.setColour(color(0xff404a4e));g.drawRoundedRectangle(r.toFloat().reduced(.5f),4,.65f);
@@ -486,6 +519,7 @@ private:
         recess(g,timeline_);g.setColour(color(0xff20292d));g.fillRect(rail_);
         label(g,"01  MAIN MIX",rail_.reduced(7,0).withHeight(23),10);
         label(g,"STEREO L/R",rail_.reduced(7,0).withTrimmedTop(22).withHeight(18),9,0xff9aa9aa);
+        if(rail_.getHeight()>=105)label(g,"MON "+juce::String(monitorGain_.getValue(),1)+" dB",gainLabel_,9,0xffb8c8c7);
         if(plot_.isEmpty())return;
         juce::Graphics::ScopedSaveState clip(g);g.reduceClipRegion(timeline_);
         g.setColour(color(0xff151e22));g.fillRect(plot_);
@@ -493,7 +527,7 @@ private:
         for(int lane=0;lane<2;++lane){
             const int y=top+lane*h,mid=y+h/2;
             g.setColour(color(0xff33454a));g.drawHorizontalLine(mid,float(plot_.getX()),float(plot_.getRight()));
-            label(g,lane?"R":"L",rail_.withY(y).withHeight(h),10,0xffb6c1c1,juce::Justification::centred);
+            label(g,lane?"R":"L",rail_.withY(y).withHeight(h).withTrimmedLeft(rail_.getWidth()-26),10,0xffb6c1c1,juce::Justification::centredLeft);
             label(g,"+1",rail_.withY(y).withHeight(13).withTrimmedLeft(rail_.getWidth()-26),9);
             label(g,"0",rail_.withY(mid-6).withHeight(13).withTrimmedLeft(rail_.getWidth()-26),9);
             label(g,"-1",rail_.withY(y+h-13).withHeight(13).withTrimmedLeft(rail_.getWidth()-26),9);
@@ -576,11 +610,18 @@ private:
         }
         if(length()&&view_){
             const auto ox=[&](Frame f){return overview_.getX()+int(double(f)*overview_.getWidth()/length());};
-            g.setColour(color(0xff356065));
-            for(const auto& c:view_->timeline.clips){
-                if(const auto pixels=clipPixels(c,{0,length()},overview_.getWidth()))
-                    g.fillRect(overview_.getX()+pixels->x,overview_.getY()+3,pixels->width,std::max(1,overview_.getHeight()-6));
-            }
+            if(const auto& full=view_->overview;full&&!full->bins.empty()){
+                const Frame step=1+(length()-1)/static_cast<Frame>(full->bins.size());
+                const float mid=float(overview_.getCentreY()),scale=float(overview_.getHeight())*.46f;
+                g.setColour(color(0xff77bcb8));
+                for(std::size_t i=0;i<full->bins.size();++i){
+                    const auto& b=full->bins[i];if(!b.present)continue;
+                    const Frame at=static_cast<Frame>(i)*step;
+                    const float lo=std::clamp(std::min(b.minL,b.minR),-1.f,1.f),hi=std::clamp(std::max(b.maxL,b.maxR),-1.f,1.f);
+                    const int x=ox(at),xe=ox(std::min(length(),at+step));
+                    g.fillRect(float(x),mid-hi*scale,float(std::max(1,xe-x)),std::max(1.f,(hi-lo)*scale));
+                }
+            }else label(g,"Preparing overview...",overview_,9,0xff9faeb0);
             g.setColour(color(0xffa0c8c3));g.drawRect(ox(viewStart_),overview_.getY(),std::max(1,ox(std::min(length(),viewStart_+visibleFrames_))-ox(viewStart_)),overview_.getHeight(),1);
         }
     }
@@ -686,7 +727,8 @@ private:
     }
     EditorService& service_;RecorderService& recorder_;PreviewTransport& preview_;
     juce::Image grain_;
-    std::vector<Control> header_,captureKeys_,audition_,nav_,edits_,footerKeys_;
+    std::vector<Control> header_,captureKeys_,audition_,nav_,edits_,footerKeys_,railKeys_;
+    RailGainLook railLook_;juce::Slider monitorGain_;Key* mute_{};bool monitorMuted_{};RectI gainLabel_;
     Key *rec_{},*play_{},*snapKey_{},*loopKey_{},*rippleKey_{},*undo_{},*redo_{},*exportAll_{},*exportRange_{};
     juce::TextEditor start_,end_;std::unique_ptr<juce::FileChooser> chooser_;
     juce::TooltipWindow tooltips_{this,450};

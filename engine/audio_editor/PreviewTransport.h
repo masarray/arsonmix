@@ -50,6 +50,10 @@ public:
         }
         invalidate();
     }
+    void setMonitorGain(float linear)noexcept{
+        if(std::isfinite(linear))monitorGain_.store(std::clamp(linear,0.f,4.f),std::memory_order_relaxed);
+    }
+    float monitorGain()const noexcept{return monitorGain_.load(std::memory_order_relaxed);}
     Status status()const noexcept{return {phase_.load(),cursor_.load(),generation_.load()};}
     bool requested()const noexcept{return requested_.load(std::memory_order_relaxed)&&finished_.load(std::memory_order_relaxed)!=generation_.load(std::memory_order_relaxed);}
     void unavailable()noexcept{
@@ -69,6 +73,16 @@ public:
         const auto n=ring_.read(l,r,static_cast<std::size_t>(frames));
         if(generation_.load()!=g||!requested()){
             std::fill_n(l,frames,0.f);std::fill_n(r,frames,0.f);return 0;
+        }
+        // Single callback owns smoothing; no file/render graph mutation.
+        const auto target=monitorGain();
+        if(gainGeneration_!=g){gainGeneration_=g;currentGain_=target;}
+        if(currentGain_!=1.f||target!=1.f){
+            constexpr float step=1.f/64.f;
+            for(std::size_t i=0;i<n;++i){
+                currentGain_+=std::clamp(target-currentGain_,-step,step);
+                l[i]*=currentGain_;r[i]*=currentGain_;
+            }
         }
         const auto consumed=consumed_.fetch_add(n)+n;
         const auto total=total_.load(std::memory_order_relaxed);
@@ -144,6 +158,8 @@ private:
     std::atomic<unsigned> rate_{0},sourceRate_{0},readers_{0};
     std::atomic<std::uint64_t> generation_{1},ready_{0},eof_{0},finished_{0},consumed_{0},total_{0};
     std::atomic<Frame> origin_{0},end_{0},cursor_{0};
+    std::atomic<float> monitorGain_{1.f};
+    std::uint64_t gainGeneration_{};float currentGain_{1.f}; // single PCM consumer
     std::atomic<Phase> phase_{Phase::stopped};
 };
 } // namespace armix::editor

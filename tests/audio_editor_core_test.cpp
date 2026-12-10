@@ -247,7 +247,10 @@ int main(){
         CHECK(service.submit(cut));
         CHECK(waitFor([&]{auto v=service.view();return v&&v->ack==1&&v->ok&&v->timeline.length()==6;}));
         EditorCommand view;view.op=EditorOp::viewport;view.id=2;view.range={0,6};view.columns=6;
-        CHECK(service.submit(view));CHECK(waitFor([&]{auto v=service.view();return v&&v->wave&&v->wave->bins.size()==6;}));
+        CHECK(service.submit(view));CHECK(waitFor([&]{auto v=service.view();return v&&v->wave&&v->wave->bins.size()==6&&v->overview==v->wave;}));
+        const auto fullOverview=service.view()->overview;
+        view.id=22;view.range={1,4};view.columns=3;
+        CHECK(service.submit(view));CHECK(waitFor([&]{auto v=service.view();return v&&v->ack==22&&v->wave&&v->wave->range.begin==1&&v->overview==fullOverview;}));
         EditorCommand play;play.op=EditorOp::play;play.id=3;play.range={0,6};
         CHECK(service.submit(play));
         CHECK(waitFor([&]{auto v=service.view();return v&&v->ack==3&&v->ok;}));
@@ -255,6 +258,15 @@ int main(){
         CHECK(waitFor([&]{return preview.pull(l.data(),r.data(),6,48000,true)==6;}));
         CHECK(l[0]==.125f&&l[2]==.625f&&r[5]==.25f);
         service.stopPreview();CHECK(preview.pull(l.data(),r.data(),6,48000,true)==0);
+        preview.setMonitorGain(0.f);play.id=31;CHECK(service.submit(play));
+        CHECK(waitFor([&]{auto v=service.view();return v&&v->ack==31&&v->ok;}));
+        CHECK(waitFor([&]{return preview.pull(l.data(),r.data(),6,48000,true)==6;}));
+        for(int i=0;i<6;++i)CHECK(l[i]==0.f&&r[i]==0.f);
+        preview.setMonitorGain(.5f);play.id=32;CHECK(service.submit(play));
+        CHECK(waitFor([&]{auto v=service.view();return v&&v->ack==32&&v->ok;}));
+        CHECK(waitFor([&]{return preview.pull(l.data(),r.data(),6,48000,true)==6;}));
+        CHECK(l[0]==.0625f&&l[2]==.3125f&&r[5]==.125f);
+        service.stopPreview();preview.setMonitorGain(0.f);
         EditorCommand out;out.op=EditorOp::exportAudio;out.id=4;out.range={0,6};out.path=root/"service-export.wav";
         CHECK(service.submit(out));CHECK(waitFor([&]{auto v=service.view();return v&&v->ack==4&&v->ok;}));
         OwnedWav24Reader exported(out.path);CHECK(exported.valid()&&exported.frames()==6);
