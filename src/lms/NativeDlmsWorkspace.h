@@ -926,8 +926,13 @@ public:
     // Evidence is native BODY raster + logical edit, not HWND or physical FAT.
     static int fieldQualification(const juce::File& output,const juce::String& source){
         if(output.createDirectory().failed())return 1;
-        LiveAudioEngine engine;
-        NativeDlmsWorkspace view(engine);
+        // Match production heap ownership: the engine has large preallocated
+        // PCM blocks and must not consume the Windows UI thread stack.
+        // Allocate once off the callback; destroy the view before the engine.
+        auto engineOwner=std::make_unique<LiveAudioEngine>();
+        auto& engine=*engineOwner;
+        auto viewOwner=std::make_unique<NativeDlmsWorkspace>(engine);
+        auto& view=*viewOwner;
         if(!view.buttonMetal_.isValid()||!view.brushed_.isValid()||!view.knob_.isValid()||!view.cap_.isValid()||view.cap_.getWidth()!=36||view.cap_.getHeight()!=77||!view.editorCap_.isValid()||!view.speakerAsset_.isValid()||view.speakerAsset_.getWidth()!=180||view.speakerAsset_.getHeight()!=240)return 2;
         if(!engine.replaceDlmsDesign(engine.dlmsDesignRevision(),Editor::newStereoFourWay()))return 3;
         const auto save=[&](const char* name,int w,int h,bool focus,bool filter){
