@@ -36,7 +36,10 @@ class CompressorGrHistory {
 public:
     static constexpr std::size_t capacity=120;
     struct Sample {float db=0.f;bool valid=false;};
-    void reset() noexcept {samples_={};next_=0;sequence_=0;}
+    // Expiry clears the display but retains the last consumed packet identity.
+    // Otherwise a stopped producer's last packet becomes new on the next tick.
+    void expire() noexcept {samples_={};next_=0;}
+    void reset() noexcept {expire();sequence_=0;}
     bool observe(std::uint64_t packet) noexcept {
         const auto seq=compressorGrSequence(packet);
         if(!seq||seq==sequence_)return false;

@@ -43,8 +43,8 @@ public:
             const auto i=std::size_t(limit_);
             if(fresh&&!r.pending&&!r.failed&&r.status[i]==Stage::Status::live){
                 if(limiter_.observe(r.limiterMeter[i]))lastLimit_=now;
-                if(lastLimit_>=0.&&now-lastLimit_>.5){limiter_.reset();lastLimit_=-1.;}
-            }else{limiter_.reset();lastLimit_=-1.;}
+                if(lastLimit_>=0.&&now-lastLimit_>.5){limiter_.expire();lastLimit_=-1.;}
+            }else{limiter_.expire();lastLimit_=-1.;}
         }
     }
     const auto& spectrum()const noexcept{return spectrum_.values();}
