@@ -9,6 +9,12 @@
 #include <memory>
 #include <string>
 #include <vector>
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 namespace armix::editor {
 namespace fs=std::filesystem;
@@ -48,7 +54,7 @@ public:
     bool append(const Block& b){
         if(failed()||directory_.empty()||!b.epoch||!b.rate||!b.frames||
            b.frames>b.left.size()||b.frames>b.right.size())return fail("Invalid capture block");
-        if(writer_&&(b.epoch!=epoch_||b.rate!=rate_||
+        if(writer_&&(b.gapBefore||b.epoch!=epoch_||b.rate!=rate_||
            b.frames>Wav24Writer::maxFrames-writer_->frames())){
             if(!seal())return false;
         }
@@ -87,16 +93,18 @@ private:
         writer_.reset();stream_.close();
         if(stream_.fail())return fail("Cannot close WAV; partial retained");
         std::error_code ec;
-        // Publish without replacing any existing path. Hard links are
-        // atomic on NTFS; on FAT/exFAT fall back to non-overwriting copy.
+        // Publish without a long full-file copy competing with capture.
+        // Both paths belong to our unique take folder. Never replace a file.
         fs::create_hard_link(partial_,final_,ec);
         if(ec){
-            ec.clear();
-            if(!fs::copy_file(partial_,final_,fs::copy_options::none,ec)||ec)
-                return fail("Cannot publish take; partial retained");
+#if defined(_WIN32)
+            if(!::MoveFileW(partial_.c_str(),final_.c_str()))
+                return fail("Cannot publish take; WAV partial retained");
+#else
+            return fail("Cannot publish take on this filesystem; WAV partial retained");
+#endif
         }
         sealed_.push_back(receipt);
-        // Deleting only our own partial after the final file was published.
         ec.clear();fs::remove(partial_,ec);
         // A leftover .partial is recoverable and must not revoke a good take.
         rate_=0;epoch_=0;return true;

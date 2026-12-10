@@ -5,6 +5,7 @@
 #include "../engine/audio_editor/Wav24Writer.h"
 #include "../engine/audio_editor/ProgressivePeaks.h"
 #include "../engine/audio_editor/RecordingFileSink.h"
+#include "../engine/audio_editor/RecorderService.h"
 #include <sstream>
 #include <array>
 #include <cmath>
@@ -114,6 +115,35 @@ int main(){
         OwnedWav24Reader edited(out);CHECK(edited.valid()&&edited.frames()==2);
         CHECK(edited.read(0,2,l.data(),r.data())&&l[1]==.5f&&r[0]==-.125f);
         CHECK(source.frames()==4); // original take unchanged
+    }
+    {
+        RecorderService svc;
+        auto waitFor=[&](auto&& pred){
+            const auto end=std::chrono::steady_clock::now()+std::chrono::seconds(4);
+            while(std::chrono::steady_clock::now()<end){
+                if(pred())return true;
+                std::this_thread::sleep_for(std::chrono::milliseconds(3));
+            }
+            return false;
+        };
+        svc.record(root);svc.record(root);
+        CHECK(waitFor([&]{return svc.ticket()!=0;}));const auto first=svc.ticket();
+        float rl[4]{.125f,.25f,.375f,.5f},rr[4]{-.125f,-.25f,-.375f,-.5f};
+        CHECK(svc.publish(first,20,48000,rl,rr,4));
+        CHECK(waitFor([&]{return svc.snapshot().phase==CapturePhase::recording;}));
+        svc.pause();CHECK(!svc.ticket());
+        CHECK(waitFor([&]{return svc.snapshot().phase==CapturePhase::paused;}));
+        CHECK(!svc.publish(first,20,48000,rl,rr,4));
+        svc.record(root);CHECK(waitFor([&]{return svc.ticket()!=0;}));const auto second=svc.ticket();
+        CHECK(second>first&&svc.publish(second,20,48000,rl,rr,4));
+        svc.unavailable(second);CHECK(svc.publish(second,20,48000,rl,rr,4));
+        svc.stop();CHECK(!svc.ticket());
+        CHECK(waitFor([&]{const auto x=svc.snapshot();return x.phase==CapturePhase::ready&&x.sealed.size()==2;}));
+        const auto done=svc.snapshot();CHECK(done.framesWritten==12&&done.discardedFrames==0);
+        CHECK(done.sealed[0].frames==8&&done.sealed[1].frames==4);
+        CHECK(done.session==1&&done.error.empty());
+        svc.record(root);svc.stop();
+        CHECK(waitFor([&]{return !svc.ticket()&&svc.snapshot().desired==CaptureIntent::stopped;}));
     }
     CHECK(std::filesystem::remove_all(root)>0);
     std::cout<<"Audio Editor timeline PCM, capture prefix, real disk WAV24 record/edit/export, real peaks and workspace geometry PASS\n";

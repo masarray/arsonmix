@@ -19,6 +19,7 @@ public:
     struct Block {
         std::uint64_t ticket{},epoch{},sequence{};
         unsigned rate{},frames{};
+        bool gapBefore{};
         std::array<float,Quantum> left{},right{};
     };
     CaptureIngress():blocks_(std::make_unique<Block[]>(Slots)){}
@@ -49,9 +50,16 @@ public:
         for(std::uint64_t i=0;i<need;++i){
             auto& b=blocks_[(w+i)%Slots];const unsigned n=std::min(Quantum,frames-pos);
             b.ticket=ticket;b.epoch=epoch;b.sequence=w+i;b.rate=rate;b.frames=n;
+            b.gapBefore=i==0&&gapTicket_==ticket;
             std::copy_n(l+pos,n,b.left.data());std::copy_n(r+pos,n,b.right.data());pos+=n;
         }
-        write_.store(w+need,std::memory_order_release);return true;
+        write_.store(w+need,std::memory_order_release);
+        acceptedTicket_=ticket;gapTicket_=0;return true;
+    }
+    // Same admitted callback producer only. A rejected producer block
+    // after real capture marks the next accepted block for segment rotation.
+    void noteUnavailable(std::uint64_t ticket)noexcept{
+        if(ticket&&ticket==acceptedTicket_&&ticket==requested())gapTicket_=ticket;
     }
     const Block* front()const noexcept{
         const auto q=read_.load(std::memory_order_relaxed);
@@ -67,6 +75,7 @@ public:
 private:
     std::unique_ptr<Block[]> blocks_;
     std::uint64_t lastTicket_{};
+    std::uint64_t acceptedTicket_{},gapTicket_{}; // producer only
     alignas(64) std::atomic<std::uint64_t> requested_{0},failed_{0};
     alignas(64) std::atomic<std::uint64_t> write_{0};
     alignas(64) std::atomic<std::uint64_t> read_{0};
