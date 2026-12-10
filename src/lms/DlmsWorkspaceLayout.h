@@ -57,6 +57,13 @@ constexpr AriFaderGeometry ariFaderGeometry(int laneWidth,int laneHeight) noexce
     const int top=(h*38+38)/77+3,bottom=h-(h*38+38)/77+3;
     return {w,h,top,bottom,std::max(1,laneHeight-top-bottom)};
 }
+// Preserve unity gain and the lower endpoint before optional scale labels.
+constexpr bool ariFaderTick(int travel,int db) noexcept {
+    if(db==0||db==-60)return true;
+    if(db==6)return travel>=132;
+    if(travel>=66)return db==-12||db==-24||db==-36||db==-48;
+    return travel>=36&&db==-24;
+}
 // Ten controls including the dedicated return-to-Mixer key; no shared ribbon.
 constexpr Rect dlmsChainKey(int width,int n) noexcept {
     const int count=width<600?5:10;

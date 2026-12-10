@@ -68,6 +68,12 @@ int main(){
     assert((below.splitter==Bounds{956,76,8,860}));
     assert(below.mixer==right.mixer);
     assert(belowMixerRibbon(right,-5)==right);
+    // DLMS owns the full-height mixer pane and dock with zero ribbon.
+    // Restoring Mixer must use the same persisted split and full ribbon.
+    assert(belowMixerRibbon(right,0)==right);
+    assert(dockedBody(belowMixerRibbon(right,0)).y==0);
+    assert(dockedBody(belowMixerRibbon(right,0)).h==right.browser.h);
+    assert(belowMixerRibbon(right,76)==below);
     assert(dockedBody(belowMixerRibbon(right,1800))==Bounds{});
     const auto laptop=s.geometry(1059,800);
     assert(laptop.browser.w==526&&laptop.mixer.w==525);

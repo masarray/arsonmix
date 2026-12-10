@@ -19,6 +19,14 @@ int main(){
         check(left>=35&&right<=w-12);
     }
     check(ariFaderGeometry(190,210).width==36&&ariFaderGeometry(190,210).height==77);
+    for(int travel=18;travel<=330;++travel){
+        check(ariFaderTick(travel,0)&&ariFaderTick(travel,-60));
+        int previous=-100;
+        for(int db:{6,0,-12,-24,-36,-48,-60})if(ariFaderTick(travel,db)){
+            const int y=((6-db)*travel+33)/66;
+            check(y-previous>=12);previous=y;
+        }
+    }
     check(!layout(1023,768,8,0).fits);
     for(int w:{528,700,940,1008})for(int h:{330,366,396,420}){
         const auto c=compressorLayout(w,h);check(c.fits);
