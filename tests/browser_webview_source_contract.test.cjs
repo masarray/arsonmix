@@ -186,7 +186,11 @@ test("DLMS brushed steel and real device-first controls preserve hardware assets
  assert.match(dlms,/const auto face=keyCap\(r\)\.toFloat\(\)/);
  assert.match(dlms,/const auto legend=keyCap\(r\)/);
  assert.match(dlms,/R muteKey\(int i\)const \{return rackRow\(i,4\);\}/);
- assert.match(dlms,/0xff2c3235/);
+ assert.match(dlms,/0xff181c1f/);
+ assert.match(dlms,/faderSprite_\(asset\("dlms-v76-ari-cast-2x\.png"\)\)/);
+ assert.match(dlms,/drawImage\(faderSprite_,dst,juce::RectanglePlacement::stretchToFit\)/);
+ assert.match(dlms,/view\.faderSprite_\.getWidth\(\)!=98\|\|view\.faderSprite_\.getHeight\(\)!=182/);
+ assert.match(read("src/lms/DlmsWorkspaceLayout.h"),/dlmsCommandHeight=30/);
  assert.match(dlms,/repaint\(meterBox\(s\)\);repaint\(clipKey\(s\)\)/);
  assert.doesNotMatch(read("CMakeLists.txt"),/dlms-v71-(keys|pfl)\.png/);
  assert.match(dlms,/colour\(i\)\.withAlpha\(\.55f\)/);
