@@ -98,7 +98,7 @@ COPY = json.loads(r'''{
   "Start with your microphone, an audio device and headphones or speakers. Follow these steps for the Windows edition.": "Siapkan mikrofon, perangkat audio, dan headphone atau speaker. Ikuti langkah berikut untuk edisi Windows.",
   "Follow the full beginner guide": "Baca panduan lengkap pemula",
   "Download and install": "Unduh dan instal",
-  "Download the Windows installer ZIP. Right-click it, choose Extract All, then run the ArSonMix installer inside.": "Unduh ZIP installer Windows. Klik kanan, pilih Extract All, lalu jalankan installer ArSonMix di dalamnya.",
+  "Choose Windows x64 below, then run the downloaded Setup.exe. Browser Runtime is included.": "Pilih Windows x64 di bawah, lalu jalankan Setup.exe yang diunduh. Browser Runtime sudah disertakan.",
   "Connect your audio": "Hubungkan audio Anda",
   "Open Audio Setup and select your microphone or audio interface and your headphones or speakers. Keep the volume low at first.": "Buka Audio Setup dan pilih mikrofon atau audio interface serta headphone atau speaker. Mulai dengan volume rendah.",
   "Add a channel, select its input and route it to MAIN (your main output). Raise the volume slowly, try an effect and save your mix.": "Tambahkan channel, pilih input, dan arahkan ke MAIN (output utama). Naikkan volume perlahan, coba efek, lalu simpan mix Anda.",
