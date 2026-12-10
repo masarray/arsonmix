@@ -1,8 +1,10 @@
 # ArSonMix Audio Editor — integrated recorder + non-destructive stereo editing
 
+**Current workspace integration:** [Smart mixer workspace](../design/audio-editor/v3/WORKSPACE_INTEGRATION.md) — full integrated default, optional left/right dock and detached owned window, persistent capture status; supersedes any earlier single-host-only description.
+
 **Current visual target V3 (2026-12-10):** [hardware layout and icon handoff](../design/audio-editor/v3/README.md). [Figma V3](https://www.figma.com/design/fI4OYD8s0Tj91TmIZKQpcW/ArSonMix?node-id=698-12408). V2 is historical visual reference; its capture/edit engine contract remains normative except V3 separate transport and responsive layout refinements.
 Owner clarification 2026-12-10: Audacity-like recording, cut/delete/join/edit/export inside ArSonMix. This supersedes recorder-only product UX and deferred timeline language below; the original recorder lifecycle and isolation remain the capture subsystem contract, NOT a separate release milestone.
-Primary Figma workspace: https://www.figma.com/design/fI4OYD8s0Tj91TmIZKQpcW/ArSonMix?node-id=694-10875
+Primary Figma workspace integration: https://www.figma.com/design/fI4OYD8s0Tj91TmIZKQpcW/ArSonMix?node-id=706-11261
 Compact recorder companion (same engine): https://www.figma.com/design/fI4OYD8s0Tj91TmIZKQpcW/ArSonMix?node-id=687-10739
 Design only. No native code, CI, audio qualification or binary claimed.
 

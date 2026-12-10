@@ -1,5 +1,5 @@
 # Audio Editor V3 — hardware visual and workflow handoff (2026-12-10)
-Primary V3 replaces V2 visual target only; V2 engine contract remains. Design only, no production GUI or CI claimed.
+Primary V3 replaces V2 visual target only; **[Smart mixer workspace integration](WORKSPACE_INTEGRATION.md)** is the current host/layout contract.  V2 engine contract remains. Design only, no production GUI or CI claimed.
 - Desktop 1456×720, compact 960×520, recording+editing case: https://www.figma.com/design/fI4OYD8s0Tj91TmIZKQpcW/ArSonMix?node-id=698-12408
 - 37 SVG icon masters: https://www.figma.com/design/fI4OYD8s0Tj91TmIZKQpcW/ArSonMix?node-id=698-12411
 - Context menu: https://www.figma.com/design/fI4OYD8s0Tj91TmIZKQpcW/ArSonMix?node-id=700-11352
