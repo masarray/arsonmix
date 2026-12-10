@@ -8,6 +8,7 @@
 #include "../engine/audio_editor/RecorderService.h"
 #include "../engine/audio_editor/LogicalMainTap.h"
 #include "../engine/audio_editor/ProjectStore.h"
+#include "../engine/audio_editor/EditorService.h"
 #include <sstream>
 #include <array>
 #include <cmath>
@@ -193,6 +194,38 @@ int main(){
         CHECK(svc.takeCompleted().empty());
         svc.stop();
         CHECK(waitFor([&]{return !svc.ticket()&&svc.snapshot().desired==CaptureIntent::stopped;}));
+    }
+    {
+        RecorderService recorder;PreviewTransport preview;preview.deviceRate(48000);
+        EditorService service(recorder,preview,root/"sessions");
+        auto waitFor=[&](auto&& pred){
+            const auto end=std::chrono::steady_clock::now()+std::chrono::seconds(5);
+            while(std::chrono::steady_clock::now()<end){
+                if(pred())return true;
+                std::this_thread::sleep_for(std::chrono::milliseconds(3));
+            }
+            return false;
+        };
+        service.record();CHECK(waitFor([&]{return recorder.ticket()!=0;}));
+        float x[8]{.125f,.25f,.375f,.5f,.625f,.75f,.5f,.25f};
+        CHECK(recorder.publish(recorder.ticket(),7,48000,x,x,8));
+        service.stopCapture();
+        CHECK(waitFor([&]{auto v=service.view();return v&&v->timeline.length()==8&&!v->dirty;}));
+        EditorCommand cut;cut.op=EditorOp::erase;cut.id=1;cut.range={2,4};
+        CHECK(service.submit(cut));
+        CHECK(waitFor([&]{auto v=service.view();return v&&v->ack==1&&v->ok&&v->timeline.length()==6;}));
+        EditorCommand view;view.op=EditorOp::viewport;view.id=2;view.range={0,6};view.columns=6;
+        CHECK(service.submit(view));CHECK(waitFor([&]{auto v=service.view();return v&&v->wave&&v->wave->bins.size()==6;}));
+        EditorCommand play;play.op=EditorOp::play;play.id=3;play.range={0,6};
+        CHECK(service.submit(play));
+        CHECK(waitFor([&]{auto v=service.view();return v&&v->ack==3&&v->ok;}));
+        CHECK(preview.pull(l.data(),r.data(),6,48000,false)==0);
+        CHECK(waitFor([&]{return preview.pull(l.data(),r.data(),6,48000,true)==6;}));
+        CHECK(l[0]==.125f&&l[2]==.625f&&r[5]==.25f);
+        service.stopPreview();CHECK(preview.pull(l.data(),r.data(),6,48000,true)==0);
+        EditorCommand out;out.op=EditorOp::exportAudio;out.id=4;out.range={0,6};out.path=root/"service-export.wav";
+        CHECK(service.submit(out));CHECK(waitFor([&]{auto v=service.view();return v&&v->ack==4&&v->ok;}));
+        OwnedWav24Reader exported(out.path);CHECK(exported.valid()&&exported.frames()==6);
     }
     CHECK(std::filesystem::remove_all(root)>0);
     std::cout<<"Audio Editor timeline PCM, capture prefix, real disk WAV24 record/edit/export, real peaks and workspace geometry PASS\n";
