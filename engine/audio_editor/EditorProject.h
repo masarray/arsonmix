@@ -6,6 +6,8 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <set>
+#include <limits>
 #include <utility>
 #include <vector>
 
@@ -68,6 +70,16 @@ public:
         if(!id||frames<=0||frames>maxFrame||!rate_||rate!=rate_)return false;
         const auto [it,inserted]=assets_.emplace(id,frames);
         return inserted||it->second==frames;
+    }
+    // Restore only validated metadata; no partial publication or restored
+    // undo history. The caller registers verified media on a candidate.
+    bool restore(Snapshot candidate){
+        if(candidate.revision==std::numeric_limits<std::uint64_t>::max()||
+           !validate(candidate.clips))return false;
+        Id highest=0;for(const auto& c:candidate.clips)highest=std::max(highest,c.id);
+        if(highest>=std::numeric_limits<Id>::max()-1)return false;
+        nextId_=highest+1;state_=std::move(candidate);
+        undo_.clear();redo_.clear();clipboard_={};return true;
     }
     bool append(Id asset,Frame start,Frame offset,Frame count){
         if(!asset||!validSpan({asset,offset,count,1,{}})||start<0||start>maxFrame-count)return false;
@@ -234,11 +246,10 @@ private:
         if(history.size()>=maxHistory)history.erase(history.begin());
         history.push_back(std::move(clips));
     }
-    bool commit(Clips next){
-        std::sort(next.begin(),next.end(),[](const auto& a,const auto& b){return a.start<b.start;});
-        Frame end=0;std::size_t spans=0;
+    bool validate(const Clips& next)const{
+        Frame end=0;std::size_t spans=0;std::set<Id> ids;
         for(const auto& c:next){
-            if(!c.id||c.start<end||c.start>maxFrame||c.spans.empty())return false;
+            if(!c.id||!ids.insert(c.id).second||c.start<end||c.start>maxFrame||c.spans.empty())return false;
             Frame pos=c.start;
             for(const auto& s:c.spans){
                 if(++spans>maxSpans||!validSpan(s)||s.length>maxFrame-pos)return false;
@@ -246,6 +257,11 @@ private:
             }
             end=pos;
         }
+        return true;
+    }
+    bool commit(Clips next){
+        std::sort(next.begin(),next.end(),[](const auto& a,const auto& b){return a.start<b.start;});
+        if(!validate(next))return false;
         remember(undo_,std::move(state_.clips));redo_.clear();
         state_.clips=std::move(next);++state_.revision;return true;
     }

@@ -67,6 +67,12 @@ public:
         std::lock_guard lock(mutex_);
         auto s=published_;s.desired=command_.mode;return s;
     }
+    // Independent delivery queue: a new REC status cannot erase a sealed
+    // take before the application owner imports it. Files remain on disk.
+    std::vector<SealedTake> takeCompleted(){
+        std::lock_guard lock(mutex_);
+        std::vector<SealedTake> out;out.swap(completed_);return out;
+    }
     // Primary admitted audio callback only; no mutex, wake, I/O or allocation.
     std::uint64_t ticket()const noexcept{return ingress_.requested();}
     bool publish(std::uint64_t ticket,std::uint64_t epoch,unsigned rate,
@@ -158,6 +164,11 @@ private:
                 ingress_.close();phase=CapturePhase::finalizing;
                 if(ingress_.closedAndDrained()){
                     if(!c.sink->finish()&&c.error.empty())c.error=c.sink->error();
+                    {
+                        std::lock_guard lock(mutex_);
+                        const auto& parts=c.sink->sealed();
+                        completed_.insert(completed_.end(),parts.begin(),parts.end());
+                    }
                     update(c,c.error.empty()?CapturePhase::ready:CapturePhase::error);
                     c.sink.reset();if(quit)return;continue;
                 }
@@ -190,6 +201,7 @@ private:
     std::condition_variable wake_;
     Command command_;
     RecorderSnapshot published_;
+    std::vector<SealedTake> completed_;
     bool shutdown_{};
     std::thread worker_;
 };

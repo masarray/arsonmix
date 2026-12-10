@@ -7,6 +7,7 @@
 #include "../engine/audio_editor/RecordingFileSink.h"
 #include "../engine/audio_editor/RecorderService.h"
 #include "../engine/audio_editor/LogicalMainTap.h"
+#include "../engine/audio_editor/ProjectStore.h"
 #include <sstream>
 #include <array>
 #include <cmath>
@@ -123,6 +124,26 @@ int main(){
         OwnedWav24Reader edited(out);CHECK(edited.valid()&&edited.frames()==2);
         CHECK(edited.read(0,2,l.data(),r.data())&&l[1]==.5f&&r[0]==-.125f);
         CHECK(source.frames()==4); // original take unchanged
+        ProjectStore store(48000);CHECK(store.create(root/"project"));
+        CHECK(store.adopt(sink.sealed()[0].file,true));
+        CHECK(!store.adopt(sink.sealed()[1].file,true));
+        CHECK(store.project().erase({1,3},true));CHECK(store.project().join({0,2}));
+        auto frozen=store.project().state();auto rd=store.reader();
+        auto gain=peakGain(frozen,{0,2},.75,rd,[]{return false;});
+        CHECK(gain&&*gain==1.5);
+        CHECK(store.project().gain({0,2},*gain,frozen.revision));
+        CHECK(!store.project().gain({0,2},*gain,frozen.revision));
+        auto peaks=viewportPeaks(store.project().state(),{0,2},2,rd,[]{return false;});
+        CHECK(peaks&&(*peaks)[1].maxL==.75f&&(*peaks)[1].minR==-.75f);
+        CHECK(!viewportPeaks(store.project().state(),{0,2},2,rd,[]{return true;}));
+        CHECK(store.save());
+        ProjectStore reopened(44100);CHECK(reopened.open(root/"project"));
+        CHECK(reopened.project().rate()==48000&&reopened.project().state().length()==2);
+        auto rr=reopened.reader();
+        CHECK(render(reopened.project().state(),0,2,l.data(),r.data(),rr)&&l[1]==.75f);
+        CHECK(reopened.project().split(1));
+        CHECK(reopened.project().state().clips[0].id!=reopened.project().state().clips[1].id);
+        CHECK(!reopened.open(root/"missing")&&reopened.project().state().length()==2);
     }
     {
         RecorderService svc;
@@ -150,7 +171,12 @@ int main(){
         const auto done=svc.snapshot();CHECK(done.framesWritten==12&&done.discardedFrames==0);
         CHECK(done.sealed[0].frames==8&&done.sealed[1].frames==4);
         CHECK(done.session==1&&done.error.empty());
-        svc.record(root);svc.stop();
+        svc.record(root);
+        CHECK(waitFor([&]{return svc.ticket()!=0;}));
+        const auto completed=svc.takeCompleted();
+        CHECK(completed.size()==2&&completed[0].frames==8&&completed[1].frames==4);
+        CHECK(svc.takeCompleted().empty());
+        svc.stop();
         CHECK(waitFor([&]{return !svc.ticket()&&svc.snapshot().desired==CaptureIntent::stopped;}));
     }
     CHECK(std::filesystem::remove_all(root)>0);
