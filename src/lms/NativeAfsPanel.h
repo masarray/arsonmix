@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "AfsV3Layout.h"
+#include "DlmsHardwarePad.h"
 #include "AfsSpectrumPresentation.h"
 #include "../../engine/lms/AfsPrecisionNotch.h"
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -49,16 +50,15 @@ public:
     };
     using Submit=std::function<void(const Intent&)>;
 private:
-    struct KeySkin {juce::Image left,middle,right;};
     using Rect=juce::Rectangle<float>;
     Snapshot state_{};
     Submit submit_;
     Layout geo_{};
     SpectrumPresentation spectrum_;
-    juce::Image metal_,cap_,close_,background_;
+    juce::Image metal_,cap_,close_,background_,buttonMetal_;
     float backgroundScale_=0.f;
     float rasterScale()const noexcept{return std::clamp(juce::Component::getApproximateScaleFactorForComponent(this),1.f,2.f);}
-    std::array<std::array<KeySkin,2>,4> keys_{};
+    juce::Point<float> pressedAt_{-1.f,-1.f};
     juce::Path response_;
     std::array<juce::Point<float>,24> markers_{};
     int selected_=-1,first_=0;
@@ -113,20 +113,11 @@ private:
     }
     void key(juce::Graphics& g,Box b,const juce::String& caption,bool active=false,bool enabled=true){
         auto r=rect(b);if(r.isEmpty())return;
-        const int h=int(b.h),idx=h==19?0:h==21?1:h==22?2:3;
-        const auto& k=keys_[static_cast<std::size_t>(idx)][active?1u:0u];
-        juce::Graphics::ScopedSaveState save(g);if(!enabled)g.setOpacity(.48f);
-        // Source exports include -2px horizontal / +4px bottom shadow.
-        // 6 logical-pixel edge slices preserve the original corner geometry.
-        auto dst=Rect(r.getX()-2,r.getY(),r.getWidth()+4,r.getHeight()+4);
-        if(k.left.isValid()&&k.middle.isValid()&&k.right.isValid()){
-            drawImage(g,k.left,dst.removeFromLeft(6));auto right=dst.removeFromRight(6);
-            drawImage(g,k.middle,dst);drawImage(g,k.right,right);
-        }else{ // Missing assets are visible as unavailable, not silently replaced.
-            g.setColour(color(0x142027));g.fillRect(r);
-            g.setColour(color(0x74838b));g.drawRect(r);
-        }
-        text(g,caption,r,10,active?0xe7fdff:0xc9d6da,juce::Justification::centred);
+        const bool down=enabled&&r.contains(pressedAt_);
+        const auto tint=color(0x65c8de);
+        paintDlmsPadFace(g,r.getSmallestIntegerContainer(),buttonMetal_,down,active,enabled,tint);
+        text(g,caption,dlmsKeyCap(r.getSmallestIntegerContainer()).toFloat(),10,
+             !enabled?0x849399:active||down?0x9ee2f2:0xe0e8eb,juce::Justification::centred);
     }
     double maxHz()const{return std::clamp(state_.rate*.5,100.,20000.);}
     float xHz(double hz)const{
@@ -218,19 +209,11 @@ public:
     std::function<void()> onClose;
     explicit NativeAfsPanel(bool standalone,Submit submit):submit_(std::move(submit)),standalone_(standalone){
         metal_=asset("dlms-v71-brushed.png");cap_=asset("afs-v3-steel-cap.png");close_=asset("afs-v3-close.png");
-        const std::array<int,4> heights{19,21,22,25};
-        for(std::size_t i=0;i<heights.size();++i)for(int j=0;j<2;++j){
-            auto name="afs-v3-key-"+juce::String(heights[i])+(j?"-active.png":"-idle.png");
-            auto img=asset(name.toRawUTF8());if(img.isValid()&&img.getWidth()>24){
-                auto& k=keys_[i][static_cast<std::size_t>(j)];const int w=img.getWidth(),h=img.getHeight();
-                k.left=img.getClippedImage({0,0,12,h});k.middle=img.getClippedImage({12,0,w-24,h});k.right=img.getClippedImage({w-12,0,12,h});
-            }
-        }
+        buttonMetal_=darkenDlmsPadPhoto(asset("geq31_brushed_metal.jpg"));
         rows_.reserve(24);setWantsKeyboardFocus(true);
     }
     bool artworkReady()const noexcept{
-        if(!metal_.isValid()||!cap_.isValid()||!close_.isValid())return false;
-        for(const auto& p:keys_)for(const auto& k:p)if(!k.middle.isValid())return false;return true;
+        return metal_.isValid()&&cap_.isValid()&&close_.isValid()&&buttonMetal_.isValid();
     }
     void setReadback(Snapshot next){
         const bool curve=state_.scopeGeneration!=next.scopeGeneration||state_.revision!=next.revision||state_.rate!=next.rate||state_.mode!=next.mode;
@@ -336,7 +319,7 @@ public:
         }
     }
     void mouseDown(const juce::MouseEvent& e)override{
-        const auto p=e.position;grabKeyboardFocus();
+        const auto p=e.position;pressedAt_=p;grabKeyboardFocus();repaint();
         if(menuAction_>=0){const int action=menuAction_,row=int((p.y-menuBounds_.getY()-6)/21);const bool inside=menuBounds_.contains(p)&&row>=0&&row<menuItems_.size();menuAction_=-1;repaint();
             if(inside&&submit_){if(action<=int(Action::lift)){menuIntent_.choice=row;submit_(menuIntent_);}else if(row==0&&(action==int(Action::ringout)||action==int(Action::remove)||action==int(Action::clearLive)))submit_(menuIntent_);}return;
         }
@@ -349,7 +332,7 @@ public:
         for(int i=0;i<10;++i)if(rect(geo_.actions[static_cast<std::size_t>(i)]).contains(p)){if(state_.available)openAction(geo_.wide&&i>=4?i+1:i,geo_.actions[std::size_t(i)]);return;}
     }
     void mouseDrag(const juce::MouseEvent& e)override {if(titleDrag_)if(auto* top=getTopLevelComponent();top&&top!=this)dragger_.dragComponent(top,e,nullptr);}
-    void mouseUp(const juce::MouseEvent&)override {titleDrag_=false;}
+    void mouseUp(const juce::MouseEvent&)override {titleDrag_=false;pressedAt_={-1.f,-1.f};repaint();}
     bool keyPressed(const juce::KeyPress& k)override {if(k==juce::KeyPress::escapeKey&&menuAction_>=0){menuAction_=-1;repaint();return true;}return false;}
     void mouseWheelMove(const juce::MouseEvent& e,const juce::MouseWheelDetails& w)override{
         if(!rect(geo_.list).contains(e.position)||w.deltaY==0||rows_.empty())return;

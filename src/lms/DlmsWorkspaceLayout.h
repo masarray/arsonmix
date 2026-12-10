@@ -113,7 +113,7 @@ constexpr Rect dlmsTitleKey(const Geometry& g,int width,bool bankFocus,int n) no
         return {};
     }
     const int w=std::clamp((width-110)/3,52,width<1024?90:130);
-    return {width-12-(3-n)*(w+5)+5,y,w,dlmsCommandHeight};
+    return n==1?Rect{width-12-w,y,w,dlmsCommandHeight}:n==2?Rect{width-17-2*w,y,w,dlmsCommandHeight}:Rect{};
 }
 inline constexpr int shellHeight=76;
 constexpr Geometry embeddedLayout(int w,int h,int count,int first,bool focus=false,int splitOffset=0) noexcept {
@@ -127,9 +127,9 @@ constexpr Geometry embeddedLayout(int w,int h,int count,int first,bool focus=fal
     const int preferred=(available-36)/2;
     const int gh=focus?bottom-top-5:std::clamp(preferred+std::clamp(splitOffset,-4096,4096),90,maxGraph);
     const int bh=focus?0:available-gh;
-    const int mw=!focus&&w>=1500&&gh>=120?140:0;
-    g.inspectorOverlay=w<1500||gh<225;
-    const int iw=g.inspectorOverlay?0:(w>=1700?330:285);
+    const int mw=!focus&&gh>=120?(w>=1500?140:w>=768?86:0):0;
+    g.inspectorOverlay=false;
+    const int iw=w>=1700?330:w>=1320?285:w>=768?210:w>=496?154:112;
     const int gx=18+(mw?mw+8:0);
     g.graph={gx,top,w-gx-18-(iw?iw+9:0),gh};
     if(iw)g.inspector={gx+g.graph.w+9,top,iw,gh};
@@ -146,17 +146,15 @@ constexpr Geometry layout(int w,int h,int count,int first,bool focus=false,int s
     auto shift=[](Rect& r){if(r.h>0)r.y+=shellHeight;};
     shift(g.graph);shift(g.inspector);shift(g.main);shift(g.bank);shift(g.splitter);return g;
 }
-// Contextual editors replace the graph area in the approved dock layout.
-// Keep the output header and full channel controls visible when height permits;
-// on short work areas retain the existing overlay instead of crushing faders.
-constexpr Geometry reserveContextualBank(Geometry g,int editorBottom,int minimumHeight=minBank) noexcept {
+// Use the crossover region itself. On short work areas prioritize the active
+// editor while preserving a usable, pageable output bank.
+constexpr Geometry contextEditorLayout(Geometry g,int minimumEditorHeight) noexcept {
     if(!g.fits||g.focused||g.bank.h<=0)return g;
-    const int y=editorBottom+39; // 4px gap + 35px bank header
-    if(y<=g.bank.y||g.bank.y+g.bank.h-y<minimumHeight)return g;
-    const int delta=y-g.bank.y;
-    g.bank.y+=delta;g.bank.h-=delta;
-    // Upper monitor belongs to the crossover, not the contextual bank.
-    g.splitter.y=editorBottom+1;
+    constexpr int minimumContextBank=184;
+    const int delta=std::clamp(minimumEditorHeight-(g.graph.h+43),0,std::max(0,g.bank.h-minimumContextBank));
+    g.graph.h+=delta;g.inspector.h+=delta;
+    if(g.main.w>0)g.main.h+=delta;
+    g.splitter.y+=delta;g.bank.y+=delta;g.bank.h-=delta;
     return g;
 }
 constexpr int pageBank(const Geometry& g,int direction) noexcept {
@@ -184,9 +182,9 @@ struct DelayAlignmentGeometry {
 };
 inline DelayAlignmentGeometry delayAlignment(Rect panel,double ms,double range) noexcept {
     DelayAlignmentGeometry g;
-    if(panel.w<200||panel.h<124||!std::isfinite(ms)||!std::isfinite(range)||range<=0.)return g;
+    if(panel.w<200||panel.h<100||!std::isfinite(ms)||!std::isfinite(range)||range<=0.)return g;
     g.range=std::min(500.,range);
-    const int height=std::clamp(panel.h-83,40,83),width=(height*3+2)/4;
+    const int height=std::clamp(panel.h-68,26,83),width=(height*3+2)/4;
     g.start=panel.x+12+width;g.end=panel.x+panel.w-12-width;
     g.travel=g.end-g.start;if(g.travel<=0)return g;
     g.current=g.start+int(std::round(std::clamp(ms/g.range,0.,1.)*g.travel));

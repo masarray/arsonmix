@@ -166,25 +166,28 @@ test("DLMS keeps the measured navigation and uses a native logical viewport",()=
 // V7.6: exact photographic JPEG with flat cap; no convex gradient or duplicate device selector.
 test("DLMS brushed steel and real device-first controls preserve hardware assets",()=>{
  const dlms=read("src/lms/NativeDlmsWorkspace.h"),app=read("src/Main.cpp");
+ const sharedPad=read("src/lms/DlmsHardwarePad.h");
  const surface=dlms.slice(dlms.indexOf("static void chamfer("),dlms.indexOf("static void tile("));
  assert.match(surface,/g\.fillPath\(top\);g\.setColour\(shade\);g\.fillPath\(bottom\)/);
- assert.match(surface,/path\.addRoundedRectangle\(face,2\.f\)/);
- assert.match(surface,/asset\("geq31_brushed_metal\.jpg"\)/);
- assert.match(surface,/drawImage\(buttonMetal_,face,juce::RectanglePlacement::fillDestination\)/);
- assert.doesNotMatch(surface.slice(surface.indexOf("void padFace("),surface.indexOf("void key(")),/ColourGradient|setTiledImageFill|DropShadow/);
+ assert.match(sharedPad,/path\.addRoundedRectangle\(face,2\.f\)/);
+ assert.match(dlms,/asset\("geq31_brushed_metal\.jpg"\)/);
+ assert.match(sharedPad,/drawImage\(buttonMetal_,face,juce::RectanglePlacement::fillDestination\)/);
+ assert.doesNotMatch(sharedPad,/ColourGradient|setTiledImageFill|DropShadow/);
  assert.match(dlms,/FADER-ARI-SILVER\.png/);
  assert.match(dlms,/dlms-v72-speaker-skeleton\.png/);
  assert.doesNotMatch(dlms,/picker\(g,deviceKey\(\)/);
- assert.match(dlms,/localAreaToGlobal\(portPickerAnchor\(\)\)/);
+ assert.match(dlms,/void selectDeviceRow\(int i\)/);
+ assert.match(dlms,/submitDevice\(config,pickerDeviceSnapshot_\)/);
+ assert.match(read("src/lms/NativeAfsPanel.h"),/paintDlmsPadFace/);
  assert.match(dlms,/picker\(g,port,r\?/);
- assert.match(dlms,/menuDeviceKey\(\),"Sound device…"/);
+ assert.match(dlms,/menuDeviceKey\(\),choosingDevice_\?"Back":"Select device"/);
  assert.doesNotMatch(dlms,/juce::String\("Not assigned"\)/);
  assert.match(dlms,/faderBay\(strip\(i\)\)\.contains\(at\)/);
  assert.match(dlms,/mainMeterRows\(geo_\.main\.h\)/);
  assert.match(dlms,/const bool down=enabled&&r\.contains\(pressedAt_\),lit=enabled&&\(down\|\|on\|\|selected\)/);
  assert.match(dlms,/stripCapGeometry\(laneLayout\(strip\(i\)\)\)/);
- assert.match(dlms,/const auto face=keyCap\(r\)\.toFloat\(\)/);
- assert.match(dlms,/const auto legend=keyCap\(r\)/);
+ assert.match(sharedPad,/const auto face=dlmsKeyCap\(r\)\.toFloat\(\)/);
+ assert.match(dlms,/const auto legend=dlmsKeyCap\(r\)/);
  assert.match(dlms,/R muteKey\(int i\)const \{return rackRow\(i,4\);\}/);
  assert.match(dlms,/0xff181c1f/);
  assert.match(dlms,/faderSprite_\(asset\("dlms-v76-ari-cast-2x\.png"\)\)/);

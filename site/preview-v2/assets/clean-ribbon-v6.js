@@ -161,7 +161,7 @@ function install(){
    navTools.insertAdjacentHTML('beforeend',button('ribbonQuickBrowser','ArSon Browser',icon('<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M7 6h.01M10 6h.01"/>')));
    const browser=$('ribbonQuickBrowser');browser.hidden=true;
    const rec=document.createElement('button');rec.type='button';rec.id='ribbonAudioEditorRec';rec.className='tool';
-   rec.textContent='REC';rec.setAttribute('aria-label','Start MAIN recording');rec.title='Start MAIN recording';
+   rec.textContent='REC';rec.setAttribute('aria-label','Start MAIN recording');
    navTools.append(rec);
    rec.addEventListener('click',()=>browserBackend.emitEvent('arMixAudioEditorCapture',{operation:'TOGGLE'}));
    browserBackend.addEventListener('arMixAudioEditorState',s=>{
@@ -172,7 +172,6 @@ function install(){
      rec.style.color=recording?'#ef9c94':'';
      rec.setAttribute('aria-pressed',String(recording));
      rec.setAttribute('aria-label',requested?'Stop MAIN recording':'Start MAIN recording');
-     rec.title=rec.getAttribute('aria-label');
      editorPlacement=s?.placement||'hidden';
       if(s?.placement==='full'&&active!=='audioeditor')select('audioeditor',false,false);
      else if(s?.placement!=='full'&&active==='audioeditor')select('mixer',false,false);
@@ -186,7 +185,7 @@ function install(){
      menu?.append(el);
    }
    toggle.textContent='Open Browser';close.textContent='Close Browser (stop audio)';
-   youtube.textContent='YouTube';youtube.title='Open YouTube in ArSon Browser';
+   youtube.textContent='YouTube';youtube.setAttribute('aria-label','Open YouTube in ArSon Browser');
    browserBackend.addEventListener('arMixBrowserWorkspaceState',state=>{
      if(typeof state?.available!=='boolean'||typeof state?.visible!=='boolean')return;
      // The shell keeps its full native viewport; only the mixer body and

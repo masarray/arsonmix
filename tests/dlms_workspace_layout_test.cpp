@@ -84,21 +84,21 @@ int main(){
         const auto g=embeddedLayout(w,h,n,first,focus,delta);
         check(g.fits&&g.graph.w>0&&g.graph.h>=90);
         check(g.graph.x+g.graph.w<=w&&g.graph.y+g.graph.h<h-footer);
-        if(!g.inspectorOverlay)check(g.inspector.x>=g.graph.x+g.graph.w&&g.inspector.x+g.inspector.w<=w);
+        check(g.inspector.x>=g.graph.x+g.graph.w&&g.inspector.x+g.inspector.w<=w);
         if(focus){check(g.bank.w==0&&g.main.w==0);continue;}
         check(g.bank.x==8&&g.stripWidth>=139&&g.stripWidth<=260);
         check(g.bank.h>=282&&g.bank.y+g.bank.h<=h-footer&&g.graph.y+g.graph.h<g.bank.y);
         check(g.bank.x+g.bank.w<=w&&g.firstOutput>=0&&g.firstOutput+g.visibleOutputs<=n);
         check(g.bank.w==(g.visibleOutputs?g.visibleOutputs*g.stripPitch-3:0));
-        if(g.main.w){check(w>=1500&&g.main.y==g.graph.y&&g.main.h==g.graph.h&&g.main.x+g.main.w<g.graph.x);}
-        if(w<1500)check(g.main==Rect{});
+        if(g.main.w){check(w>=768&&g.main.y==g.graph.y&&g.main.h==g.graph.h&&g.main.x+g.main.w<g.graph.x);}
+        if(w<768)check(g.main==Rect{});
         const auto a=stripAnatomy(g.bank.h);check(a.meterY+meterRows(g.bank.h)*14<=g.bank.h);
         auto next=embeddedLayout(w,h,n,pageBank(g,1));check(next.firstOutput>=g.firstOutput);
         auto prev=embeddedLayout(w,h,n,pageBank(g,-1));check(prev.firstOutput<=g.firstOutput);
     }
     const auto desktop=embeddedLayout(1920,944,8,0),compact=embeddedLayout(1280,766,8,0);
     check(desktop.main.w>0&&desktop.visibleOutputs==8&&std::abs(desktop.graph.h+36-desktop.bank.h)<=1);
-    check(compact.main.w==0&&compact.visibleOutputs==6&&std::abs(compact.graph.h+36-compact.bank.h)<=1);
+    check(compact.main.w>0&&compact.visibleOutputs==6&&std::abs(compact.graph.h+36-compact.bank.h)<=1);
     for(int w=139;w<=260;++w)for(int h=282;h<=1440;++h){
         const auto a=stripAnatomy(h);const auto s=stripLanes(w,h);
         const auto right=[](Rect r){return r.x+r.w;};const auto bottom=[](Rect r){return r.y+r.h;};
@@ -113,24 +113,17 @@ int main(){
         for(int k=0;k<5;++k){const auto b=stripRackKey(s,k);check(b.x==s.rack.x&&right(b)==right(s.rack)&&b.h>=30&&b.h==stripRackKey(s,0).h&&bottom(b)<=bottom(s.rack));if(k)check(bottom(stripRackKey(s,k-1))<b.y);}
         check(stripRackKey(s,-1)==Rect{}&&stripRackKey(s,5)==Rect{});
     }
-    // Figma final geometry: command keys and graph-anchored title controls.
     for(int w:{288,320,544,716,956,1024,1280,1920,2560})for(bool focused:{false,true}){
         const auto g=embeddedLayout(w,944,8,0,focused);
         const bool bankFocus=!focused&&w>=544;
         const auto link=dlmsTitleKey(g,w,bankFocus,1);
-        const auto filter=dlmsTitleKey(g,w,bankFocus,bankFocus?2:0);
         const auto focus=dlmsTitleKey(g,w,bankFocus,2);
         check(link.w>0&&link.x>=0&&link.x+link.w<=w&&link.y+link.h<=g.graph.y);
-        if(bankFocus)check(link.x+link.w<=g.graph.x+g.graph.w);
-        if(g.inspectorOverlay){check(filter.w>0&&filter.x>=0&&filter.x+filter.w<=w);
-            check(filter.x+filter.w<=link.x||link.x+link.w<=filter.x);}
-        if(!bankFocus)check(link.x+link.w<=focus.x&&focus.x+focus.w<=w);
+        if(!bankFocus)check(focus.x>=0&&focus.x+focus.w<=link.x);
+        else check(focus==Rect{});
     }
-    check(dlmsTitleKey(desktop,1920,true,1).w==80);
-    check(dlmsTitleKey(compact,1280,true,1).w==80&&dlmsTitleKey(compact,1280,true,2).w==84);
     check(dlmsChainKey(1920,3)==Rect{12,8,102,30});
     const auto dock=embeddedLayout(956,936,8,0);
-    check(dlmsTitleKey(dock,956,true,1).w==105&&dlmsTitleKey(dock,956,true,2).w==100);
     check(dlmsChainKey(956,3)==Rect{12,7,102,30});
     check(dock.visibleOutputs==5&&dock.stripWidth==185&&dock.bank.w==937);
     const auto dock50=embeddedLayout(956,998,8,0);
@@ -138,8 +131,13 @@ int main(){
     const auto narrow=embeddedLayout(716,936,8,0);
     check(narrow.visibleOutputs==3&&narrow.stripWidth>=200);
     check(pageBank(dock,1)==5&&embeddedLayout(956,936,8,5).firstOutput==3);
-    const auto reflow=reserveContextualBank(dock,dock.graph.y-36+396);
-    check(reflow.bank.y+reflow.bank.h==dock.bank.y+dock.bank.h&&reflow.main==dock.main);
+    for(int w:{288,544,716,956,1280,1920})for(int h:{576,652,766,936}){
+        const auto before=embeddedLayout(w,h,8,0),ctx=contextEditorLayout(before,344);
+        check(ctx.bank.h>=184&&ctx.bank.y+ctx.bank.h==before.bank.y+before.bank.h);
+        check(ctx.graph.y+ctx.graph.h+11<=ctx.bank.y-35&&ctx.main.w==before.main.w);
+        if(ctx.main.w)check(ctx.main.h==ctx.graph.h&&ctx.main.x+ctx.main.w<ctx.graph.x);
+        if(w>=544&&h>=652)check(ctx.graph.h+43>=344);
+    }
     for(double rate:{8000.,44100.,48000.,96000.,192000.}){
         check(validSplits(defaultSplits,rate));
         for(int k=0;k<=1000;++k){
