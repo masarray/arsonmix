@@ -96,7 +96,24 @@ constexpr Rect dlmsChainKey(int width,int n) noexcept {
     const int index=n==3?0:n==1?1:n==2?2:n==0?3:-1;
     if(index<0)return {};
     const int available=std::min(width-24,420),w=(available-12)/4;
-    return {12+index*(w+4),4,w,dlmsCommandHeight};
+    return {12+index*(w+4),width<1024?7:8,w,dlmsCommandHeight};
+}
+// Title commands are aligned to the response LCD, not the window edge.
+// Use the approved 80/84 desktop keys and 105/100 dock keys when the
+// bank owns Focus. The three-key narrow/focused state retains equal slots.
+constexpr Rect dlmsTitleKey(const Geometry& g,int width,bool bankFocus,int n) noexcept {
+    if(n<0||n>2||!g.fits)return {};
+    const int y=g.graph.y-31;
+    if(bankFocus){
+        const int right=g.graph.x+g.graph.w-(width<1024?3:5);
+        const int linkW=width<1024?105:80,filterW=width<1024?100:84,gap=width<1024?12:8;
+        if(!g.inspectorOverlay)return n==1?Rect{right-linkW,y,linkW,dlmsCommandHeight}:Rect{};
+        if(n==2)return {right-filterW,y,filterW,dlmsCommandHeight};
+        if(n==1)return {right-filterW-gap-linkW,y,linkW,dlmsCommandHeight};
+        return {};
+    }
+    const int w=std::clamp((width-110)/3,52,width<1024?90:130);
+    return {width-12-(3-n)*(w+5)+5,y,w,dlmsCommandHeight};
 }
 inline constexpr int shellHeight=76;
 constexpr Geometry embeddedLayout(int w,int h,int count,int first,bool focus=false,int splitOffset=0) noexcept {

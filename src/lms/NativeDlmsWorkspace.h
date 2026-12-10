@@ -270,7 +270,7 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
     R meterBox(R s)const {return within(s,laneLayout(s).meter);}
     R faderBay(R s)const {return within(s,laneLayout(s).fader);}
     R clipKey(R s)const{return within(s,laneLayout(s).clip);}
-    R titleKey(int n)const {const int w=std::clamp((getWidth()-110)/3,52,getWidth()<1024?90:130);return {getWidth()-12-(3-n)*(w+5)+5,graphHeaderY()+1,w,dlmsCommandHeight};}
+    R titleKey(int n)const {return rect(dlmsTitleKey(geo_,getWidth(),bankFocus(),n));}
     R filterKey()const{return titleKey(bankFocus()?2:0);}
     R inspectorRect()const{return geo_.inspectorOverlay?R(std::max(8,getWidth()-365),geo_.graph.y,std::min(347,getWidth()-16),std::min(getHeight()-geo_.graph.y-footer,std::max(260,geo_.graph.h))):rect(geo_.inspector);}
     R fader(int i)const {const auto s=strip(i);return within(s,stripFaderTrack(laneLayout(s)));}
@@ -1104,8 +1104,10 @@ public:
         if(!bankFocus())key(g,focusKey(),focus_?"Outputs":"Focus");
 
         const auto title=juce::String("Crossover");
-        text(g,title,{18,titleY+2,std::max(1,std::min(365,titleKey(0).getX()-24)),27},14.f,juce::Colour(0xffdeeaf0));
-        if(getWidth()>=1024)text(g,"LR4 · 24 dB/oct",{150,titleY+2,160,27},11.f,juce::Colour(0xffa0b5bf));
+        const int titleX=geo_.main.w>0?geo_.graph.x+4:18;
+        const int titleEnd=(!bankFocus()&&geo_.inspectorOverlay?filterKey():linkKey()).getX()-6;
+        text(g,title,{titleX,titleY+2,std::max(1,std::min(110,titleEnd-titleX)),27},14.f,juce::Colour(0xffdeeaf0));
+        if(titleEnd-titleX>=260)text(g,"LR4 · 24 dB/oct",{titleX+112,titleY+2,148,27},11.f,juce::Colour(0xffa0b5bf));
         if(!d){text(g,notice_,rect(geo_.graph));return;}
         const auto box=rect(geo_.graph),b=plot();g.setColour(juce::Colour(0xff030608));g.fillRect(box);
         for(int db:{0,-6,-12,-24,-36,-48,-60}){g.setColour(juce::Colour(db==0?0xff657984:0xff2c424c));g.drawHorizontalLine(juce::roundToInt(yDb(db)),float(b.getX()),float(b.getRight()));text(g,juce::String(db),{box.getX()+2,juce::roundToInt(yDb(db))-8,std::max(1,b.getX()-box.getX()-8),16},11.f,juce::Colour(0xff9bb4bd),juce::Justification::centredRight);}
@@ -1146,8 +1148,10 @@ public:
                 const auto a=stripAnatomy(s.getHeight());const auto accent=colour(p.section);
                 const auto speaker=band(p.section,d->ways)+(p.sourceSide?" R":" L");
                 metal(g,s);identity(g,s.reduced(1,0).withHeight(a.identity),accent,accent.withMultipliedBrightness(.42f));
-                text(g,speaker,s.withHeight(a.identity),13.f,juce::Colour(0xffdeeaf0),juce::Justification::centred);
-                if(p.outputId==selected){g.setColour(accent.brighter(.18f));g.fillEllipse(float(s.getX()+5),float(s.getY()+a.identity/2-2),4.f,4.f);}
+                const auto identityRow=s.withHeight(a.identity);
+                text(g,juce::String(i+1).paddedLeft('0',2),identityRow.withTrimmedLeft(8).withWidth(30),10.f,juce::Colour(0xffdeeaf0));
+                text(g,speaker,identityRow.withTrimmedLeft(39).withTrimmedRight(7),13.f,juce::Colour(0xffdeeaf0),juce::Justification::centred);
+                if(p.outputId==selected){g.setColour(accent.brighter(.18f));g.fillEllipse(float(s.getRight()-11),float(s.getY()+a.identity/2-2),4.f,4.f);}
                 const bool editing=dspId_==p.outputId;
                 rackItem(g,rackRow(i,0),"PEQ",!p.peq.empty(),editing&&module_==Module::peq);
                 rackItem(g,rackRow(i,1),"COMP",p.compressor.enabled,editing&&module_==Module::compressor);

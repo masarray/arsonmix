@@ -113,7 +113,25 @@ int main(){
         for(int k=0;k<5;++k){const auto b=stripRackKey(s,k);check(b.x==s.rack.x&&right(b)==right(s.rack)&&b.h>=30&&b.h==stripRackKey(s,0).h&&bottom(b)<=bottom(s.rack));if(k)check(bottom(stripRackKey(s,k-1))<b.y);}
         check(stripRackKey(s,-1)==Rect{}&&stripRackKey(s,5)==Rect{});
     }
+    // Figma final geometry: command keys and graph-anchored title controls.
+    for(int w:{288,320,544,716,956,1024,1280,1920,2560})for(bool focused:{false,true}){
+        const auto g=embeddedLayout(w,944,8,0,focused);
+        const bool bankFocus=!focused&&w>=544;
+        const auto link=dlmsTitleKey(g,w,bankFocus,1);
+        const auto filter=dlmsTitleKey(g,w,bankFocus,bankFocus?2:0);
+        const auto focus=dlmsTitleKey(g,w,bankFocus,2);
+        check(link.w>0&&link.x>=0&&link.x+link.w<=w&&link.y+link.h<=g.graph.y);
+        if(bankFocus)check(link.x+link.w<=g.graph.x+g.graph.w);
+        if(g.inspectorOverlay){check(filter.w>0&&filter.x>=0&&filter.x+filter.w<=w);
+            check(filter.x+filter.w<=link.x||link.x+link.w<=filter.x);}
+        if(!bankFocus)check(link.x+link.w<=focus.x&&focus.x+focus.w<=w);
+    }
+    check(dlmsTitleKey(desktop,1920,true,1).w==80);
+    check(dlmsTitleKey(compact,1280,true,1).w==80&&dlmsTitleKey(compact,1280,true,2).w==84);
+    check(dlmsChainKey(1920,3)==Rect{12,8,102,30});
     const auto dock=embeddedLayout(956,936,8,0);
+    check(dlmsTitleKey(dock,956,true,1).w==105&&dlmsTitleKey(dock,956,true,2).w==100);
+    check(dlmsChainKey(956,3)==Rect{12,7,102,30});
     check(dock.visibleOutputs==5&&dock.stripWidth==185&&dock.bank.w==937);
     const auto dock50=embeddedLayout(956,998,8,0);
     check(dock50.visibleOutputs==5&&dock50.bank.h>=400&&stripCapGeometry(stripLanes(dock50.stripWidth,dock50.bank.h)).width==23);
