@@ -19033,7 +19033,6 @@ private:
         serviceRackTransition();
         if(deviceApply_.busy()) {
             observeNativeCallbackHeartbeat(); // atomic-only during nested vendor dispatch
-            servicePendingDeviceApply(); // may expire the intent, never nest a device open
             return;
         }
 #if defined(_WIN32)
