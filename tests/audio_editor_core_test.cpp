@@ -4,6 +4,7 @@
 #include "../engine/audio_editor/WorkspacePlacement.h"
 #include "../engine/audio_editor/Wav24Writer.h"
 #include "../engine/audio_editor/ProgressivePeaks.h"
+#include "../engine/audio_editor/RecordingFileSink.h"
 #include <sstream>
 #include <array>
 #include <cmath>
@@ -81,5 +82,39 @@ int main(){
     CHECK(peaks.append(pl,pr,8));const auto view=peaks.snapshot();
     CHECK(view.frames==8&&view.framesPerBin==2&&view.bins.size()==4);
     CHECK(view.bins[1].minL==-.9f&&view.bins[1].maxR==.95f);
-    std::cout<<"Audio Editor timeline PCM, capture prefix, WAV24 export, real stereo peaks and workspace geometry PASS\n";
+    // Real disk roundtrip: capture ingress -> worker file rotation -> source
+    // registration -> edit -> export from a verified on-disk PCM24 asset.
+    const auto stamp=std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto root=std::filesystem::temp_directory_path()/("armix-editor-test-"+std::to_string(stamp));
+    CHECK(std::filesystem::create_directory(root));
+    {
+        RecordingFileSink sink;CHECK(sink.begin(root,1));
+        CaptureIngress<8,4> ingress;CHECK(ingress.open(1));
+        float xl[4]{.125f,.25f,.375f,.5f},xr[4]{-.125f,-.25f,-.375f,-.5f};
+        CHECK(ingress.push(1,10,48000,xl,xr,4));
+        CHECK(ingress.push(1,11,44100,xl,xr,4));ingress.close();
+        while(const auto* b=ingress.front()){CHECK(sink.append(*b));ingress.consume();}
+        CHECK(ingress.closedAndDrained()&&sink.finish()&&sink.sealed().size()==2);
+        CHECK(sink.sealed()[0].rate==48000&&sink.sealed()[1].rate==44100);
+        CHECK(sink.sealed()[0].frames==4&&sink.sealed()[1].frames==4);
+        OwnedWav24Reader source(sink.sealed()[0].file);
+        CHECK(source.valid()&&source.frames()==4&&source.rate()==48000);
+        Project captured(48000);CHECK(captured.registerAsset(1,source.frames(),source.rate()));
+        CHECK(captured.append(1,0,0,source.frames()));CHECK(captured.erase({1,3},true));
+        CHECK(captured.join({0,2}));CHECK(captured.state().length()==2);
+        auto diskRead=[&](Id id,Frame at,int n,float* a,float* b){return id==1&&source.read(at,n,a,b);};
+        CHECK(render(captured.state(),0,2,l.data(),r.data(),diskRead));
+        CHECK(l[0]==.125f&&l[1]==.5f&&r[1]==-.5f);
+        const auto out=root/"edited.wav";
+        {
+            std::ofstream stream(out,std::ios::binary);
+            Wav24Writer edited(stream,48000);CHECK(exportSelection(captured.state(),{0,2},edited,diskRead,[]{return false;}));
+            stream.close();CHECK(!stream.fail());
+        }
+        OwnedWav24Reader edited(out);CHECK(edited.valid()&&edited.frames()==2);
+        CHECK(edited.read(0,2,l.data(),r.data())&&l[1]==.5f&&r[0]==-.125f);
+        CHECK(source.frames()==4); // original take unchanged
+    }
+    CHECK(std::filesystem::remove_all(root)>0);
+    std::cout<<"Audio Editor timeline PCM, capture prefix, real disk WAV24 record/edit/export, real peaks and workspace geometry PASS\n";
 }
