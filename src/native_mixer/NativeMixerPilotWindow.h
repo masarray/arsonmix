@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
+#include "../MixerZoomPolicy.h"
 #include "NativeMixerBank.h"
 #include "NativeAudioIoPanel.h"
 #include "NativeAudioRibbonReadback.h"
@@ -431,6 +432,7 @@ public:
     std::function<void(int)> onBrowser;
     std::function<juce::String()> browserMenuLabel;
     std::function<bool()> browserCanClose;
+    void setMixerPreferredZoom(int percent){mixerPreferredZoom=percent;}
     int browserRibbonBottom()const noexcept{return headerHeight+NativeMixerBank::workflowRibbonHeight;}
     void setBrowserMixerBody(juce::Rectangle<int> body){
         if(browserMixerBody==body)return;
@@ -502,7 +504,16 @@ public:
         // Docking changes the strip bank only. All workflows, including
         // Mixer, own one full-width host ribbon above the Browser/splitter.
         native.routingBank().layoutHostedMixerRibbon(area.getWidth(),ribbonInset);
-        native.setResponsiveBounds(mixerArea,geometry.dockWidth>0?
+        // Zoom the mixer body only. Browser HWND, shell chrome and dialogs
+        // stay in host coordinates; JUCE maps pointer events through the transform.
+        const auto scale=armix::ui::mixer_zoom::effectivePercent(mixerPreferredZoom,
+            mixerArea.getHeight(),armix::ui::mixer_zoom::svgBodyDesignHeight)/100.0f;
+        const auto transform=juce::AffineTransform::scale(scale)
+            .translated(mixerArea.getX()*(1-scale),mixerArea.getY()*(1-scale));
+        if(native.getTransform()!=transform)native.setTransform(transform);
+        const auto logicalMixerArea=mixerArea.withSize(
+            int(std::floor(mixerArea.getWidth()/scale)),int(std::floor(mixerArea.getHeight()/scale)));
+        native.setResponsiveBounds(logicalMixerArea,geometry.dockWidth>0?
             std::optional<std::size_t>{geometry.mainBank}:std::nullopt,
             padOpen?soundPad.get():nullptr,geometry.dockWidth);
         const auto ioArea=getLocalBounds().reduced(12);
@@ -571,6 +582,7 @@ public:
         }
     }
 private:
+    int mixerPreferredZoom=100;
     juce::Rectangle<int> browserMixerBody;
     static constexpr int headerHeight=34;
     class WorkflowRibbon final:public juce::Component{

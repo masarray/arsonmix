@@ -10,7 +10,7 @@ struct WindowBounds {
     int x{}, y{}, width{}, height{};
     constexpr bool operator==(const WindowBounds&) const = default;
 };
-inline constexpr int minimumMixerWidth = 584, minimumMixerHeight = 650;
+inline constexpr int minimumMixerWidth = 584, minimumMixerHeight = 450;
 inline constexpr int maximumMixerWidth = 3840, maximumMixerHeight = 2160;
 
 inline std::optional<WindowBounds> parseWindowPlacement(std::string_view text) noexcept

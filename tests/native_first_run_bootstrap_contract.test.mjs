@@ -110,12 +110,20 @@ test("ASIO artwork is optional, registered locally and never opens a driver",()=
  assert.match(bridge,/identity\.dataset\.driverName===result\.name/);
 });
 
-test('startup waits for the paint receipt of the actual presentation profile',()=>{
-  const stage=main.split('// Give the native peer an event-loop turn')[1]
-                  .split('Initial frame/session acknowledgement timeout')[0];
-  const [native,webview]=stage.split('#endif',2);
-  assert.match(native,/nativePrimaryStartupRecorded_ && !startupIsolatedRestorePending_/);
-  assert.match(native,/if \(startupPresentationRequested_\)[\s\S]*?onStartupStage_ \(2\)/);
+test('startup reveal preserves the native workspace and WebView frame gates',()=>{
+  const timer=main.split('void timerCallback() override\n    {\n#if defined(ARMIX_NATIVE_MIXER_PRIMARY)')[1];
+  assert.ok(timer,'native timer entry must exist');
+  const native=timer.split('#endif')[0];
+  assert.match(native,/nativeMixerHost_->nativeSurface\(\)\.visibleStrips\(\) > 0/);
+  assert.match(native,/workspaceAvailable && nativeStartupWorkspaceStaged_ && !startupIsolatedRestorePending_/);
+  assert.match(native,/guiReadyTick_ >= 8000u[\s\S]*?if \(ready \|\| graceExpired\)/);
+  assert.match(native,/presentAudioIoRecovery[\s\S]*?startupPresentationReleased_ = true[\s\S]*?onStartupStage_ \(2\)/);
   assert.doesNotMatch(native,/browser_\.|evaluateJavascript/);
-  assert.match(webview,/#if !defined\(ARMIX_NATIVE_MIXER_PRIMARY\)[\s\S]*?browser_\.evaluateJavascript/);
+  const webview=timer.split('#if !defined(ARMIX_NATIVE_MIXER_PRIMARY)\n        if (!browser_.loaded')[1];
+  assert.ok(webview,'WebView-only startup gate must exist');
+  const webGate=webview.split('#endif')[0];
+  assert.match(webGate,/!updaterProbeMode_ && browser_\.loaded && !startupPresentationReleased_/);
+  assert.match(webGate,/requestAnimationFrame\(\(\) => requestAnimationFrame\(\(\) =>[\s\S]*?arMixStartupFramePresented/);
+  assert.match(webGate,/startupPresentationRequestTick_ >= 1000u[\s\S]*?STARTUP_GUI_REVEAL_WITHOUT_FRAME_RECEIPT/);
+  assert.match(main,/withEventListener \("arMixStartupFramePresented"[\s\S]*?if \(!startupPresentationRequested_ \|\| startupPresentationReleased_[\s\S]*?STARTUP_FRAME_RECEIPT[\s\S]*?onStartupStage_ \(2\)/);
 });
