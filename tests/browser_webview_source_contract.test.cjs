@@ -83,7 +83,7 @@ test("The Browser is a body-only child; the original ribbon and caption stay int
  const css=read("scripts/clean_ribbon_v6.css");
  const toolbar=read("src/browser/NativeBrowserWorkspace.h");
  assert.match(host,/dockPane_\.addToDesktop\(0,parent\)/);
- assert.match(host,/position\(background,foreground,dockBounds,0\)/);
+ assert.match(host,/position\(dockWindow,HWND_TOP,dockBounds,0\)/);
  assert.match(host,/mixerPlane_\.addAndMakeVisible\(mixer_\);/);
  assert.match(app,/setProperty\("dockBodyWidth",browserHost_->dockBodyWidth\(\)\)/);
  assert.match(ribbon,/app.style.setProperty\('--armix-dock-body-width',width\+'px'\)/);
@@ -104,10 +104,11 @@ test("One foreground region puts every popup above Browser without manipulating 
  assert.match(ribbon,/role="dialog"/);
  assert.match(bridge,/root.setAttribute\("data-armix-mixer-foreground",""\)/);
  assert.match(app,/setMixerForeground\(bool\(modal\),regions.getArray\(\)\)/);
- assert.match(host,/position\(background,foreground,dockBounds,0\)/);
- assert.match(host,/combine\(region,dockPixels_,RGN_DIFF\)/);
- assert.match(host,/combine\(region,r\.getIntersection\(dockPixels_\),RGN_OR\)/);
- assert.match(host,/apply\(dockedMixerHandle_,region,ok\)/);
+ assert.match(host,/position\(dockWindow,HWND_TOP,dockBounds,0\)/);
+ assert.match(host,/clipChild\(dockHandle_,dockPixels_\)/);
+ assert.match(host,/clipChild\(bodyHandle_,bodyPixels_\)/);
+ assert.match(host,/CombineRgn\(region,region,part,RGN_DIFF\)/);
+ assert.doesNotMatch(host,/SetWindowRgn\((mixerWindow|foreground|dockedMixerHandle_)|RGN_OR/);
  assert.doesNotMatch(host,/HWND_TOPMOST|setMixerModalActive|syncDockVisibility/);
  const transition=host.split("void setMixerForeground")[1].split("double dockBodyWidth")[0];
  assert.doesNotMatch(transition,/workspace_\.(toggle|hide|close|save|open)/);
@@ -165,9 +166,8 @@ test("DLMS keeps the measured navigation and uses a native logical viewport",()=
  assert.match(host,/bodyPane_\.setOpaque\(true\)/);
  assert.match(host,/bp->handleMovedOrResized\(\)/);
  assert.match(host,/bodyPeer=!bodyView->getLocalBounds\(\)\.isEmpty\(\)/);
- assert.match(host,/combine\(region,dockPixels_,RGN_DIFF\)/);
- assert.match(host,/getIntersection\(bodyPixels_\)\.translated\(-bodyPixels_\.getX\(\),-bodyPixels_\.getY\(\)\),RGN_DIFF/);
- assert.doesNotMatch(host,/combine\(region,bodyPixels_,RGN_DIFF\)/);
+ assert.match(host,/auto body=area\.withTrimmedTop\(ribbon\)/);
+ assert.match(host,/r\.getIntersection\(bounds\)\.translated\(-bounds\.getX\(\),-bounds\.getY\(\)\)/);
  assert.match(host,/mixer_\.setBounds\(mixerPlane_\.getLocalBounds\(\)\)/);
  assert.doesNotMatch(host,/mixer_\.setBounds\([^\n]*withHeight/);
  assert.match(dlms,/body_\.setTransform\(juce::AffineTransform::scale/);

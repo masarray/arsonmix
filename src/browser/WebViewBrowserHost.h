@@ -53,8 +53,9 @@ public:
         if(mixerModalActive_==modal&&foregroundCss_==next)return;
         mixerModalActive_=modal;foregroundCss_=std::move(next);
 #if defined(_WIN32)
-        // Movement changes only the foreground region, not DOM sizes or CEF state.
-        if(dockedMixerHandle_&& !applyShellRegions())resized();
+        // Legacy inline popups change only native child visibility regions.
+        // The mixer WebView, browser bounds and audio keep running unchanged.
+        if((dockHandle_||bodyHandle_)&&!applyChildRegions())resized();
 #endif
     }
     double dockBodyWidth()const noexcept{return dockWidth_/ribbonZoom_;}
@@ -151,13 +152,15 @@ public:
         bool bodyPeer=false;
         auto present=g;
 #if defined(_WIN32)
+        dockHandle_=nullptr;bodyHandle_=nullptr;
+        dockPixels_={};bodyPixels_={};
         if(auto* peer=getPeer()){
             const auto parent=static_cast<HWND>(peer->getNativeHandle());
             if(parent){
                 if(!mixerPlane_.isOnDesktop())mixerPlane_.addToDesktop(0,parent);
                 auto* mp=mixerPlane_.getPeer();
-                const auto foreground=mp?static_cast<HWND>(mp->getNativeHandle()):nullptr;
-                if(foreground&&foreground!=parent&&GetParent(foreground)==parent){
+                const auto mixerWindow=mp?static_cast<HWND>(mp->getNativeHandle()):nullptr;
+                if(mixerWindow&&mixerWindow!=parent&&GetParent(mixerWindow)==parent){
                     const auto origin=peer->getComponent().getLocalPoint(this,juce::Point<int>{});
                     const auto dpi=peer->getPlatformScaleFactor();
                     const auto px=[dpi](int v){return juce::roundToInt(v*dpi);};
@@ -173,18 +176,21 @@ public:
                         return juce::Rectangle<int>{px(x)-px(origin.x),px(y)-px(origin.y),
                            px(x+r.getWidth())-px(x),px(y+r.getHeight())-px(y)};
                     };
-                    position(foreground,nullptr,area,SWP_NOZORDER);
+                    position(mixerWindow,nullptr,area,SWP_NOZORDER);
                     mixerPlane_.setVisible(true);
                     mixer_.setBounds(mixerPlane_.getLocalBounds());
-                    dockDpi_=dpi;windowPixels_=pixels(area);dockPixels_={};bodyPixels_={};
+                    dockDpi_=dpi;
                     if(!editor&&dock.w>0&&dock.h>0){
-                        if(!dockPane_.isOnDesktop())dockPane_.addToDesktop(0,parent);
-                        auto* dp=dockPane_.getPeer();
-                        const auto background=dp?static_cast<HWND>(dp->getNativeHandle()):nullptr;
                         const juce::Rectangle<int> dockBounds(dock.x,dock.y,dock.w,dock.h);
-                        if(background&&background!=parent&&GetParent(background)==parent&&
-                           position(background,foreground,dockBounds,0)){
-                            dockPixels_=pixels(dockBounds);pane=&dockPane_;
+                        if(!dockPane_.isOnDesktop()){
+                            dockPane_.setBounds(dockBounds);
+                            dockPane_.addToDesktop(0,parent);
+                        }
+                        auto* dp=dockPane_.getPeer();
+                        const auto dockWindow=dp?static_cast<HWND>(dp->getNativeHandle()):nullptr;
+                        if(dockWindow&&dockWindow!=parent&&GetParent(dockWindow)==parent&&
+                           position(dockWindow,HWND_TOP,dockBounds,0)){
+                            dockHandle_=dockWindow;dockPixels_=pixels(dockBounds);pane=&dockPane_;
                         }
                     }
                     if(embeddedView_&&pane)body={g.mixer.x,ribbon,g.mixer.w,std::max(0,area.getHeight()-ribbon)};
@@ -193,7 +199,6 @@ public:
                         const auto split=editorGeometry_.splitter;
                         body=edit.getUnion({split.x,split.y,split.w,split.h});
                     }
-                    bodyHandle_=nullptr;
                     if(bodyView&&!body.isEmpty()){
                         if(!bodyPane_.isOnDesktop()){
                             bodyPane_.setBounds(body);
@@ -217,17 +222,13 @@ public:
                             if(bodyPeer){bodyHandle_=hwnd;bodyPixels_=pixels(body);}
                         }
                     }
-                    if(!dockPixels_.isEmpty()||bodyHandle_||dockedMixerHandle_){
-                        dockedMixerHandle_=foreground;
-                        if(!applyShellRegions()){
-                            // A failed region call must not leave the view under an old WebView hole.
-                            lastOcclusionValid_=false;
-                            SetWindowRgn(foreground,nullptr,TRUE);
-                            if(bodyHandle_)SetWindowRgn(bodyHandle_,nullptr,TRUE);
-                            pane=nullptr;
-                        }
+                    if(!applyChildRegions()){
+                        lastOcclusionValid_=false;
+                        // Keep workspaces and audio usable if region creation fails.
+                        // These handles refer only to our sibling children, never WebView2.
+                        if(dockHandle_)SetWindowRgn(dockHandle_,nullptr,TRUE);
+                        if(bodyHandle_)SetWindowRgn(bodyHandle_,nullptr,TRUE);
                     }
-                    if(!pane&&!bodyPeer)dockedMixerHandle_=nullptr;
                 }
             }
         }
@@ -268,58 +269,51 @@ public:
     void moved()override{resized();}
 private:
 #if defined(_WIN32)
-    bool applyShellRegions(){
-        if(!dockedMixerHandle_||windowPixels_.isEmpty())return false;
+    bool applyChildRegions(){
         std::vector<juce::Rectangle<int>> foreground;
         const bool mixerModal=mixerModalActive_;
-        if(!mixerModal){
+        if(!mixerModal&&(dockHandle_||bodyHandle_)){
             foreground.reserve(foregroundCss_.size());
             const auto scale=float(dockDpi_*ribbonZoom_);
-            for(const auto r:foregroundCss_)
-                foreground.push_back((r*scale).getSmallestIntegerContainer());
+            for(const auto r:foregroundCss_)foreground.push_back((r*scale).getSmallestIntegerContainer());
         }
-        if(lastOcclusionValid_&&lastMixerHandle_==dockedMixerHandle_&&lastBodyHandle_==bodyHandle_
-           &&lastWindowPixels_==windowPixels_&&lastDockPixels_==dockPixels_&&lastBodyPixels_==bodyPixels_
+        if(lastOcclusionValid_&&lastDockHandle_==dockHandle_&&lastBodyHandle_==bodyHandle_
+           &&lastDockPixels_==dockPixels_&&lastBodyPixels_==bodyPixels_
            &&lastModal_==mixerModal&&lastForeground_==foreground)return true;
 
-        const auto make=[](juce::Rectangle<int> r){return CreateRectRgn(r.getX(),r.getY(),r.getRight(),r.getBottom());};
-        const auto combine=[&](HRGN region,juce::Rectangle<int> r,int mode){
-            if(r.isEmpty())return true;
-            const auto part=make(r);if(!part)return false;
-            const bool ok=CombineRgn(region,region,part,mode)!=ERROR;
-            DeleteObject(part);return ok;
-        };
-        const auto apply=[](HWND hwnd,HRGN region,bool valid){
-            if(valid&&SetWindowRgn(hwnd,region,TRUE))return true;
-            if(region)DeleteObject(region);
+        // The mixer WebView is a full rectangular sibling at all times.
+        // Only subtract visible legacy inline popups from our native children.
+        // Owned native FX/tool windows already stack above the main HWND.
+        const auto clipChild=[&](HWND hwnd,juce::Rectangle<int> bounds){
+            if(!hwnd)return true;
+            const auto make=[](juce::Rectangle<int> r){return CreateRectRgn(r.getX(),r.getY(),r.getRight(),r.getBottom());};
+            if(!mixerModal&&std::none_of(foreground.begin(),foreground.end(),
+                  [bounds](auto r){return r.intersects(bounds);}))
+                return SetWindowRgn(hwnd,nullptr,TRUE)!=FALSE;
+            const auto region=make(mixerModal?juce::Rectangle<int>{}:bounds.withZeroOrigin());
+            if(!region)return false;
+            bool ok=true;
+            for(const auto r:foreground){
+                const auto cut=r.getIntersection(bounds).translated(-bounds.getX(),-bounds.getY());
+                if(cut.isEmpty())continue;
+                const auto part=make(cut);
+                if(!part){ok=false;break;}
+                ok=CombineRgn(region,region,part,RGN_DIFF)!=ERROR;
+                DeleteObject(part);
+                if(!ok)break;
+            }
+            if(ok&&SetWindowRgn(hwnd,region,TRUE))return true;
+            DeleteObject(region);
             return false;
         };
-        // Keep WebView2 fully rendered where native workspaces sit; only
-        // the separately hosted Browser still needs a WebView dock cutout.
-        if(mixerModal||dockPixels_.isEmpty()){
-            if((!lastOcclusionValid_||!lastDockPixels_.isEmpty()||lastMixerHandle_!=dockedMixerHandle_)
-               && !SetWindowRgn(dockedMixerHandle_,nullptr,TRUE))return false;
-        }else{
-            const auto region=make(windowPixels_);
-            bool ok=region&&combine(region,dockPixels_,RGN_DIFF);
-            for(const auto r:foreground)if(ok)ok=combine(region,r.getIntersection(dockPixels_),RGN_OR);
-            if(!apply(dockedMixerHandle_,region,ok))return false;
-        }
-        if(bodyHandle_){
-            const auto local=bodyPixels_.withZeroOrigin();
-            const auto region=make(mixerModal?juce::Rectangle<int>{}:local);
-            bool ok=region!=nullptr;
-            for(const auto r:foreground)if(ok)ok=combine(region,
-                r.getIntersection(bodyPixels_).translated(-bodyPixels_.getX(),-bodyPixels_.getY()),RGN_DIFF);
-            if(!apply(bodyHandle_,region,ok))return false;
-        }
-        lastMixerHandle_=dockedMixerHandle_;lastBodyHandle_=bodyHandle_;
-        lastWindowPixels_=windowPixels_;lastDockPixels_=dockPixels_;lastBodyPixels_=bodyPixels_;
+        if(!clipChild(dockHandle_,dockPixels_)||!clipChild(bodyHandle_,bodyPixels_))return false;
+        lastDockHandle_=dockHandle_;lastBodyHandle_=bodyHandle_;
+        lastDockPixels_=dockPixels_;lastBodyPixels_=bodyPixels_;
         lastModal_=mixerModal;lastForeground_=std::move(foreground);lastOcclusionValid_=true;
         return true;
     }
-    HWND dockedMixerHandle_{},lastMixerHandle_{},bodyHandle_{},lastBodyHandle_{};
-    juce::Rectangle<int> dockPixels_,bodyPixels_,windowPixels_,lastDockPixels_,lastBodyPixels_,lastWindowPixels_;
+    HWND dockHandle_{},lastDockHandle_{},bodyHandle_{},lastBodyHandle_{};
+    juce::Rectangle<int> dockPixels_,bodyPixels_,lastDockPixels_,lastBodyPixels_;
     double dockDpi_=1.;
     std::vector<juce::Rectangle<int>> lastForeground_;
     bool lastModal_=false,lastOcclusionValid_=false;
