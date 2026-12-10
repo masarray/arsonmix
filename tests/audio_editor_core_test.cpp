@@ -2,6 +2,7 @@
 #include "../engine/audio_editor/EditorProject.h"
 #include "../engine/audio_editor/CaptureIngress.h"
 #include "../engine/audio_editor/WorkspacePlacement.h"
+#include "../engine/audio_editor/ClipPixels.h"
 #include "../engine/audio_editor/Wav24Writer.h"
 #include "../engine/audio_editor/ProgressivePeaks.h"
 #include "../engine/audio_editor/RecordingFileSink.h"
@@ -22,6 +23,18 @@ static bool fixtureRead(Id id,Frame at,int n,float* l,float* r){
     for(int i=0;i<n;++i){l[i]=float(at+i+1)*0.01f;r[i]=-l[i];}return true;
 }
 int main(){
+    {
+        const Clip c{1,100,{{1,0,200,1,{}}}};
+        auto b=clipPixels(c,{0,400},400);CHECK(b&&b->x==100&&b->width==200);
+        b=clipPixels(c,{150,250},120);CHECK(b&&b->x==0&&b->width==120);
+        b=clipPixels(c,{200,400},100);CHECK(b&&b->x==0&&b->width==50);
+        CHECK(!clipPixels(c,{0,100},100));CHECK(!clipPixels(c,{300,400},100));
+        CHECK(!clipPixels(c,{0,400},0));CHECK(!clipPixels(c,{20,20},100));
+        const Clip tiny{2,399,{{1,0,1,1,{}}}};
+        b=clipPixels(tiny,{0,400},10);CHECK(b&&b->x==9&&b->width==1);
+        const Clip far{3,maxFrame-10,{{1,0,10,1,{}}}};
+        b=clipPixels(far,{maxFrame-20,maxFrame},200);CHECK(b&&b->x==100&&b->width==100);
+    }
     float logicalL[2]{.25f,.5f},logicalR[2]{-.125f,.25f},tapL[2]{},tapR[2]{};
     copyDisarmedLogicalMain(logicalL,logicalR,tapL,tapR,2,2.f,false,false);
     CHECK(tapL[0]==.5f&&tapR[0]==-.25f&&tapL[1]==1.f);
