@@ -1232,7 +1232,7 @@ public:
     }
     void mouseDown(const juce::MouseEvent& e)override {grabKeyboardFocus();pressedAt_=e.getPosition();repaint();if(!beginDelayDrag(e.getPosition(),e.mods.isShiftDown())&&!beginDspKnob(e.getPosition(),e.mods.isShiftDown()))handlePress(e.getPosition());}
     void handlePress(juce::Point<int> at){
-        if(!geo_.fits&&R(8,4,std::min(100,std::max(1,getWidth()-16)),26).contains(at)){pressedAt_={-1,-1};if(onExit)onExit();return;}
+        if(!geo_.fits&&R(8,4,std::min(100,std::max(1,getWidth()-16)),dlmsCommandHeight).contains(at)){pressedAt_={-1,-1};if(onExit)onExit();return;}
         if(!menuId_.empty()){auto m=menuRect();if(m.contains(at)){if(menuDeviceKey().contains(at)){menuId_.clear();openDevicePicker();return;}if(at.y>=m.getY()+32&&at.y<m.getBottom()-28)choosePort(menuScroll_+(at.y-m.getY()-32)/28);return;}menuId_.clear();repaint();}
         if(geo_.fits&&chainKey(0).contains(at)){openMore();return;}
         if(!dspId_.empty()&&dspRect().contains(at)){dspClick(at);return;}
