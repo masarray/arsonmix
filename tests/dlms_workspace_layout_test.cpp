@@ -8,6 +8,15 @@
 using namespace armix::lms::ui;
 void check(bool ok){if(!ok){std::cerr<<"DLMS assertion failed\n";std::abort();}}
 int main(){
+    for(int w:{288,320,544,599,600,716,1024,1920}){
+        for(int i=0;i<10;++i){auto a=dlmsChainKey(w,i);check(a.x>=0&&a.x+a.w<=w&&a.h==26);
+            for(int j=i+1;j<10;++j){auto b=dlmsChainKey(w,j);check(a.x+a.w<=b.x||b.x+b.w<=a.x||a.y+a.h<=b.y||b.y+b.h<=a.y);}}
+    }
+    for(int w:{87,112,190})for(int h=70;h<=336;++h){const auto f=ariFaderGeometry(w,h);
+        check(f.width>0&&f.width<=36&&f.height<=77&&std::abs(f.height*36-f.width*77)<=18);
+        check(f.travel>0&&f.top+f.bottom+f.travel==h);
+    }
+    check(ariFaderGeometry(190,210).width==36&&ariFaderGeometry(190,210).height==77);
     check(!layout(1023,768,8,0).fits);
     for(int w:{528,700,940,1008})for(int h:{330,366,396,420}){
         const auto c=compressorLayout(w,h);check(c.fits);

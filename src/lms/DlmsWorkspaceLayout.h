@@ -45,6 +45,25 @@ constexpr int meterRows(int bankHeight) noexcept {
     const auto a=stripAnatomy(bankHeight);
     return std::clamp((bankHeight-a.meterY-a.portH-4)/14,5,24);
 }
+// Original ARI 36x77 RGBA thumb, uniformly scaled only if the compact
+// lane cannot fit its natural size. The detent at source row 38 is the
+// gain anchor; render and relative drag use the same travel.
+struct AriFaderGeometry {int width,height,top,bottom,travel;};
+constexpr AriFaderGeometry ariFaderGeometry(int laneWidth,int laneHeight) noexcept {
+    const int maxW=std::clamp((laneWidth-38)*2/3,18,36);
+    const int maxH=std::max(1,std::min(77,laneHeight-26));
+    const int w=std::max(1,std::min(maxW,maxH*36/77));
+    const int h=(w*77+18)/36;
+    const int top=(h*38+38)/77+3,bottom=h-(h*38+38)/77+3;
+    return {w,h,top,bottom,std::max(1,laneHeight-top-bottom)};
+}
+// Ten controls including the dedicated return-to-Mixer key; no shared ribbon.
+constexpr Rect dlmsChainKey(int width,int n) noexcept {
+    const int count=width<600?5:10;
+    const int start=12,gap=4;
+    const int w=std::max(1,std::min(126,(width-2*start-(count-1)*gap)/count));
+    return {start+(n%count)*(w+gap),6+(n/count)*30,w,26};
+}
 // splitOffset is a transient pixel adjustment from the reference Tune split.
 // All densities retain the channel FX rack.
 constexpr Geometry layout(int w,int h,int count,int first,bool focus=false,int splitOffset=0) noexcept {
