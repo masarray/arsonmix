@@ -283,3 +283,23 @@ test("Record audition uses verified physical MAIN after programme fan-out withou
  assert.match(workspace,/PLAYBACK \/ MAIN/);
  assert.doesNotMatch(workspace,/Select \/ enable isolated MON/);
 });
+
+test("Remembered application source restores only the selected image into an eligible mixer strip",()=>{
+ const host=read("src/Main.cpp"), catalog=read("src/ApplicationInputCatalogWin.h");
+ const dry=read("src/LiveDryRoutingLab.h");
+ assert.match(host,/application-input-v1-.*\.json/);
+ const save=host.slice(host.indexOf("void saveApplicationPreference()"),host.indexOf("void clearApplicationPreferenceFor"));
+ assert.match(save,/setProperty\("executable",rememberedApplication_->executable\)/);
+ assert.doesNotMatch(save,/creationTime|\.pid|requestId/);
+ assert.match(catalog,/row\.executable\.compareIgnoreCase\(image\)!=0[\s\S]*if\(result\)return \{\}/);
+ assert.match(host,/safe->mixerSessionId_!=session\|\|safe->applicationIntentRevision_!=intent/);
+ assert.match(host,/stageApplicationCapture\(std::move\(\*choice\),preference\.channel/);
+ assert.match(host,/clearApplicationPreferenceFor\(armix::mixer::ChannelId\{id\}\)/);
+ assert.match(dry,/p\.id==id&&\!\(application\|\|parked\)/);
+ assert.match(dry,/logicalInputs_\.assignedPort\(id.value\)/);
+ const native={admitted:true,raw:{applicationInputWaitingChannel:"7",applicationInputWaitingLabel:"Brave (waiting)"}};
+ const project=(id,source={sourceFormat:"NONE"})=>vm.readbackBindings({native,channel:{id,role:"INPUT",source},channels:[],targets:[],inputLabel:()=>"Hardware IN"});
+ assert.equal(project("7").input,"Brave (waiting)");
+ assert.equal(project("8").input,"None");
+ assert.equal(project("7",{sourceFormat:"MONO",portId:"in:1"}).input,"Hardware IN");
+});

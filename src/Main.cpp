@@ -1856,7 +1856,17 @@ private:
         armix::ui::ApplicationInputChoice choice;
         armix::mixer::ChannelId channel{};
         std::uint64_t epoch{},revision{},roster{},deadline{},generation{};
+        juce::String session;
+        bool automatic{};
     };
+    struct RememberedApplicationInput {
+        armix::mixer::ChannelId channel{};
+        juce::String executable,label;
+    };
+    juce::String applicationPreferencesOwner_;
+    std::optional<RememberedApplicationInput> rememberedApplication_;
+    std::uint64_t applicationIntentRevision_{},applicationRestoreAt_{};
+    bool applicationRestoreProbe_{};
     // Only the two non-RT capture workers and the control thread use this
     // short producer fence. The installed audio callback never takes it.
     std::mutex applicationProducerMutex_;
@@ -5440,6 +5450,11 @@ private:
 #if defined(_WIN32)
             obj->setProperty("applicationInputAvailable",ApplicationCapture::supported());
             obj->setProperty("applicationInputLabel",applicationInputLabel_);
+            if(applicationActive_<0&&rememberedApplication_&&applicationPreferencesOwner_==mixerSessionId_&&
+               engine_.applicationRestoreLease(rememberedApplication_->channel)){
+                obj->setProperty("applicationInputWaitingChannel",juce::String(std::to_string(rememberedApplication_->channel.value)));
+                obj->setProperty("applicationInputWaitingLabel",rememberedApplication_->label+" (waiting)");
+            }
 #endif
             obj->setProperty("secondaryOutputName",live.getProperty("secondaryOutputName",""));
             obj->setProperty("secondaryOutputRecovering",secondaryRecoveryPending()||startupMonitorRetryVisible());
@@ -12921,21 +12936,118 @@ private:
         applicationActive_=applicationStaged_=-1;
         applicationRequest_.reset();
     }
+    juce::File applicationPreferenceFile(const juce::String& session) const {
+        if(session.length()!=36||!session.containsOnly("0123456789abcdef-"))return {};
+        return settingsDirectory().getChildFile("application-input-v1-"+session+".json");
+    }
+    void loadApplicationPreference() {
+        if(applicationPreferencesOwner_==mixerSessionId_)return;
+        ++applicationIntentRevision_;
+        applicationPreferencesOwner_=mixerSessionId_;
+        rememberedApplication_.reset();
+        const auto file=applicationPreferenceFile(mixerSessionId_);
+        if(!file.existsAsFile()||file.getSize()>65536)return;
+        const auto json=juce::JSON::parse(file.loadFileAsString());
+        std::uint64_t channel{};
+        auto exe=json.getProperty("executable",{}).toString();
+        auto label=json.getProperty("label",{}).toString();
+        if(json.isObject()&&juce::File::isAbsolutePath(exe)&&exe.length()<=32767&&
+           armix::console::approvedNativeId(json.getProperty("channelId",{}),channel)&&
+           label.isNotEmpty()&&label.length()<=256)
+            rememberedApplication_=RememberedApplicationInput{{channel},std::move(exe),std::move(label)};
+    }
+    void saveApplicationPreference() {
+        const auto file=applicationPreferenceFile(applicationPreferencesOwner_);
+        if(file==juce::File{})return;
+        auto data=std::make_unique<juce::DynamicObject>();
+        if(rememberedApplication_){
+            data->setProperty("channelId",juce::String(std::to_string(rememberedApplication_->channel.value)));
+            data->setProperty("executable",rememberedApplication_->executable);
+            data->setProperty("label",rememberedApplication_->label);
+        }
+        if(file.getParentDirectory().createDirectory().wasOk()){
+            juce::TemporaryFile temp(file);
+            if(temp.getFile().replaceWithText(juce::JSON::toString(juce::var(data.release()),true))&&
+               temp.overwriteTargetFileWithTemporary())return;
+        }
+        emitNotice("Application input could not be saved on this PC",false);
+    }
+    void clearApplicationPreferenceFor(armix::mixer::ChannelId target) {
+        loadApplicationPreference();
+        if(!rememberedApplication_||rememberedApplication_->channel!=target)return;
+        ++applicationIntentRevision_;
+        rememberedApplication_.reset();
+        saveApplicationPreference();
+        if(applicationRequest_&&applicationRequest_->automatic){
+            applicationCapture_[applicationStaged_].requestStop();
+            applicationStaged_=-1;
+            applicationRequest_.reset();
+        }
+    }
+    bool stageApplicationCapture(armix::ui::ApplicationInputChoice choice,
+        armix::mixer::ChannelId target,std::uint64_t epoch,std::uint64_t revision,
+        std::uint64_t roster,const juce::String& request,bool automatic) {
+        const int slot=applicationActive_==0?1:0;
+        if(applicationRequest_||!applicationCapture_[slot].tryReap())return false;
+        const auto generation=++applicationGenerationCounter_;
+        if(!applicationCapture_[slot].start(choice.pid,choice.creationTime,[this,generation](const float* left,const float* right,int frames){
+            std::lock_guard lock(applicationProducerMutex_);
+            if(applicationProducerGeneration_==generation)engine_.applicationInput().push(left,right,frames);
+        }))return false;
+        applicationStaged_=slot;
+        applicationRequest_=ApplicationInputRequest{request,std::move(choice),target,epoch,revision,roster,
+            static_cast<std::uint64_t>(monotonicMilliseconds())+5'000,generation,mixerSessionId_,automatic};
+        return true;
+    }
+    void serviceRememberedApplication() {
+        if(!ApplicationCapture::supported()||!mixerSessionStartupInspected_||mixerSessionRecoveryPending_||
+           logicalMixer_.readOnly()||mixerSessionWorker_.busy()||nativeShowBusy_||studioBackupBusy_)return;
+        loadApplicationPreference();
+        const auto now=static_cast<std::uint64_t>(monotonicMilliseconds());
+        if(!rememberedApplication_||applicationActive_>=0||applicationRequest_||applicationListPending_||
+           applicationRestoreProbe_||now<applicationRestoreAt_||
+           (applicationChoiceLease_.isNotEmpty()&&now<applicationChoiceExpiry_))return;
+        const auto preference=*rememberedApplication_;
+        if(!engine_.applicationRestoreLease(preference.channel))return;
+        applicationRestoreAt_=now+4000;
+        applicationRestoreProbe_=true;
+        auto safe=juce::Component::SafePointer<ConsoleWindow>(this);
+        const auto session=mixerSessionId_;
+        const auto intent=applicationIntentRevision_;
+        if(!juce::Thread::launch([safe,preference,session,intent]{
+            std::optional<armix::ui::ApplicationInputChoice> choice;
+            try{choice=armix::ui::findRememberedApplication(
+                armix::ui::listApplicationInputChoices(),preference.executable);}catch(...){}
+            juce::MessageManager::callAsync([safe,session,intent,preference,choice=std::move(choice)]() mutable {
+                if(!safe)return;
+                safe->applicationRestoreProbe_=false;
+                if(!choice||safe->mixerSessionId_!=session||safe->applicationIntentRevision_!=intent||
+                   safe->deviceApply_.busy()||safe->mixerSessionRecoveryPending_||safe->mixerSessionWorker_.busy()||
+                   safe->nativeShowBusy_||safe->studioBackupBusy_||safe->logicalMixer_.readOnly()||
+                   safe->applicationActive_>=0||safe->applicationRequest_)return;
+                const auto lease=safe->engine_.applicationRestoreLease(preference.channel);
+                if(lease)(void)safe->stageApplicationCapture(std::move(*choice),preference.channel,
+                    lease->epoch,lease->revision,lease->roster,{},true);
+            });
+        }))applicationRestoreProbe_=false;
+    }
     void serviceApplicationCapture() {
         for(int i=0;i<2;++i)
             if(i!=applicationActive_&&i!=applicationStaged_)(void)applicationCapture_[i].tryReap();
         if(applicationActive_>=0) {
             const auto state=applicationCapture_[applicationActive_].snapshot().state;
-            const bool bound=engine_.applicationInputChannel().value!=0;
+            const bool bound=applicationPreferencesOwner_==mixerSessionId_&&
+                engine_.applicationInputChannel().value!=0;
             if(!bound||state!=ApplicationCapture::State::active) {
                 stopApplicationProducer();
                 applicationCapture_[applicationActive_].requestStop();
                 applicationActive_=-1;
                 applicationInputLabel_=bound?"Application Audio (stopped)":juce::String{};
-                if(bound)emitNotice("Application audio stopped · choose the application from IN again",false);
+                if(bound&&rememberedApplication_)
+                    applicationInputLabel_=rememberedApplication_->label+" (waiting)";
             }
         }
-        if(!applicationRequest_)return;
+        if(!applicationRequest_){serviceRememberedApplication();return;}
         const auto state=applicationCapture_[applicationStaged_].snapshot().state;
         if(state==ApplicationCapture::State::starting&&
            static_cast<std::uint64_t>(monotonicMilliseconds())<applicationRequest_->deadline)return;
@@ -12944,7 +13056,9 @@ private:
         const auto owner=engine_.applicationInputChannel();
         const bool canCommit=state==ApplicationCapture::State::active&&engine_.applicationInput().ready()&&
             (owner.value==0||owner==request.channel)&&
-            engine_.nativeTopologyMatches(request.epoch,request.revision);
+            request.session==mixerSessionId_&&
+            (!request.automatic||engine_.applicationRestoreLease(request.channel).has_value())&&
+            engine_.nativeTopologyMatches(request.epoch,request.revision,request.roster);
         auto accepted=canCommit&&owner==request.channel;
         if(canCommit&&!accepted) {
             // Never use the optional fallback that gates unrelated output.
@@ -12957,7 +13071,7 @@ private:
         if(!accepted){
             applicationCapture_[applicationStaged_].requestStop();
             applicationStaged_=-1;
-            applicationInputResult(request.requestId,state==ApplicationCapture::State::active?
+            if(!request.automatic)applicationInputResult(request.requestId,state==ApplicationCapture::State::active?
                 "Routing changed before application audio was ready. The previous input was kept.":
                 "Could not start audio from that application. The previous input was kept.");
             return;
@@ -12974,8 +13088,13 @@ private:
         // A successful explicit source selection is a first-sound intent,
         // just like internal Browser Audio. The common path preserves STOP,
         // verified output pins and feedback protection.
-        requestAutomaticMain(false);
-        applicationInputResult(request.requestId,nullptr);
+        if(!request.automatic){
+            applicationPreferencesOwner_=mixerSessionId_;
+            rememberedApplication_=RememberedApplicationInput{request.channel,request.choice.executable,applicationInputLabel_};
+            saveApplicationPreference();
+            requestAutomaticMain(false);
+            applicationInputResult(request.requestId,nullptr);
+        }
         emitApprovedNativeSnapshot();
     }
     void handleApplicationInput(const juce::String& action,const juce::var& args) {
@@ -12992,9 +13111,12 @@ private:
         }
         const armix::mixer::ChannelId target{id};
         if(action=="applicationInputStop"){
-            if(engine_.applicationInputChannel()!=target){
+            loadApplicationPreference();
+            if(engine_.applicationInputChannel()!=target&&
+               (!rememberedApplication_||rememberedApplication_->channel!=target)){
                 applicationInputResult(request,"This channel no longer owns the application input.");return;
             }
+            clearApplicationPreferenceFor(target);
             stopApplicationCapture();
             applicationInputLabel_="Application Audio (stopped)";
             applicationInputResult(request,nullptr);
@@ -13003,6 +13125,11 @@ private:
         }
         if(action=="applicationInputList"){
             if(applicationListPending_){applicationInputResult(request,"Refreshing available applications.");return;}
+            ++applicationIntentRevision_;
+            if(applicationRequest_&&applicationRequest_->automatic){
+                applicationCapture_[applicationStaged_].requestStop();
+                applicationStaged_=-1;applicationRequest_.reset();
+            }
             applicationChoices_.clear();applicationChoiceLease_.clear();
             applicationListPending_=true;
             auto safe=juce::Component::SafePointer<ConsoleWindow>(this);
@@ -13045,22 +13172,9 @@ private:
             applicationInputResult(request,"Application audio is already assigned to another channel. Keep that channel or change its IN first.");
             return;
         }
-        const int slot=applicationActive_==0?1:0;
-        if(applicationRequest_||!applicationCapture_[slot].tryReap()){
-            applicationInputResult(request,"Application audio is still switching. The current input is unchanged.");
-            return;
-        }
-        const auto generation=++applicationGenerationCounter_;
-        if(!applicationCapture_[slot].start(choice.pid,choice.creationTime,[this,generation](const float* left,const float* right,int frames){
-            std::lock_guard lock(applicationProducerMutex_);
-            if(applicationProducerGeneration_==generation)engine_.applicationInput().push(left,right,frames);
-        })){
-            applicationInputResult(request,"The selected application has closed. Open IN and choose it again.");
-            return;
-        }
-        applicationStaged_=slot;
-        applicationRequest_=ApplicationInputRequest{request,std::move(choice),target,epoch,revision,roster,
-            static_cast<std::uint64_t>(monotonicMilliseconds())+5'000,generation};
+        if(mixerSessionId_.isEmpty())mixerSessionId_=juce::Uuid().toDashedString().toLowerCase();
+        if(!stageApplicationCapture(std::move(choice),target,epoch,revision,roster,request,false))
+            applicationInputResult(request,"Could not start that application. The previous input was kept.");
     }
 #endif
     void onAction (const juce::var& args)
@@ -15558,6 +15672,7 @@ private:
                 armix::session::parseDecimal(args.getProperty("rosterRevision",{}),roster)&&
                 armix::session::parseDecimal(args.getProperty("logicalRevision",{}),logical)&&
                 engine_.nativeLogicalEditMatches(ep,rev,roster,logical,false);
+            const auto editedInputChannel=edit.channel;
             LiveDryRoutingLab::NativeBusResult result;result.error="LOGICAL_INPUT_NOT_ADMITTED";
             if(valid){
                 acceptedControlRequests_.add(request);
@@ -15570,6 +15685,10 @@ private:
                     return engine_.editNativeLogicalInput(ep,rev,roster,logical,std::move(edit),gate);
                 });
             }
+#if defined(_WIN32)
+            if(valid&&result.accepted&&editedInputChannel)
+                clearApplicationPreferenceFor(armix::mixer::ChannelId{editedInputChannel});
+#endif
             auto ack=std::make_unique<juce::DynamicObject>();
             ack->setProperty("requestId",request);ack->setProperty("ok",valid&&result.accepted);
             ack->setProperty("error",result.error?result.error:"LOGICAL_INPUT_UNKNOWN");
@@ -15701,6 +15820,9 @@ private:
                 ack->setProperty("sourceSwitchTicket",juce::String(std::to_string(result.sourceTicket)));
             if(browser_.loaded)browser_.emitEventIfBrowserIsVisible(
                 "arMixNativeSourceAck",juce::var(ack.release()));
+#if defined(_WIN32)
+            if(valid&&result.accepted)clearApplicationPreferenceFor(armix::mixer::ChannelId{id});
+#endif
             if(valid&&result.accepted)
                 diagnostics_.record("DAW_NATIVE_SOURCE",
                     "ChannelId "+rawId.toString()+" → "+mode);

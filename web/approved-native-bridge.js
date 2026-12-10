@@ -1315,7 +1315,7 @@
     // Rack/slot bypass is applied in-place from independent readback below.
     const structure=JSON.stringify([
       appearanceRevision, // cosmetic readback invalidates DOM projection
-      next.raw?.applicationInputLabel,
+      next.raw?.applicationInputLabel,next.raw?.applicationInputWaitingChannel,next.raw?.applicationInputWaitingLabel,
       next.logical,next.admitted,next.readOnly,next.graph.capabilities.supportedOps,
       next.graph.channels.map(ch=>[ch.id,ch.role,ch.name,
         ch.processingFormat,ch.source,ch.primaryOutId,
@@ -6908,7 +6908,8 @@
     // unchanged saved insert flags. Include its accepted PCM readback so
     // bypassing every FX repaints each mounted rack without rebuilding DOM.
     const signature=next.identity+"|"+JSON.stringify(caps.supportedOps)+"|"+String(next.raw?.globalFxBypassed)+"|"+
-      JSON.stringify([next.raw?.applicationInputAvailable,next.raw?.applicationInputLabel])+"|"+
+      JSON.stringify([next.raw?.applicationInputAvailable,next.raw?.applicationInputLabel,
+        next.raw?.applicationInputWaitingChannel,next.raw?.applicationInputWaitingLabel])+"|"+
       JSON.stringify(next.graph.channels.map(ch=>[
       ch.id,ch.controls,ch.inserts,ch.fxRackBypassed,ch.primaryOutId,ch.source]))+"|"+
       JSON.stringify(next.graph.edges)+"|"+appearanceRevision;
@@ -7739,7 +7740,8 @@
       if(t?.kind!=="audio")return labels;
       const appLabel=controller?.state()?.current?.graph?.channels?.find(row=>row.id===nativeIdFor(t))?.source?.sourceFormat==="APPLICATION"?t.input:null;
       if(appLabel&&!labels.includes(appLabel))labels.push(appLabel);
-      if(appLabel&&appLabel!=="Application Audio (stopped)"&&applicationInputIdentity(nativeIdFor(t)))
+      const waiting=hardware?.raw?.applicationInputWaitingChannel===nativeIdFor(t);
+      if((waiting||appLabel&&appLabel!=="Application Audio (stopped)")&&applicationInputIdentity(nativeIdFor(t)))
         labels.push(applicationInputStopChoice);
       if(hardware?.raw?.applicationInputAvailable&&applicationInputIdentity(nativeIdFor(t)))
         labels.push(applicationInputChoice);
