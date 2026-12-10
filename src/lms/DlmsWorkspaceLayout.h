@@ -25,7 +25,10 @@ inline constexpr int maxOutputs=32;
 // across the actual mixer pane, not the outer desktop or browser width.
 constexpr void fitBank(Geometry& g,int w,int count,int first) noexcept {
     count=std::clamp(count,0,maxOutputs);
-    const int capacity=std::clamp((w-16+3)/stripPitch,1,count+1);
+    // Dock reference is 129px per strip; page instead of squeezing labels.
+    // Very narrow and full-console layouts retain the existing readable minimum.
+    const int preferredPitch=w>=528&&w<1024?132:stripPitch;
+    const int capacity=std::clamp((w-16+3)/preferredPitch,1,count+1);
     g.stripWidth=std::clamp((w-16-3*(capacity-1))/capacity,105,208);
     g.stripPitch=g.stripWidth+3;g.main.w=g.stripWidth;
     g.bank.x=g.main.x+g.stripPitch;g.bank.w=w-8-g.bank.x;
@@ -34,7 +37,8 @@ constexpr void fitBank(Geometry& g,int w,int count,int first) noexcept {
     g.bank.w=g.visibleOutputs?g.visibleOutputs*g.stripPitch-3:0;
     g.contentWidth=count?count*g.stripPitch-3:0;
 }
-constexpr int meterRows(int bankHeight) noexcept {return std::clamp((bankHeight-202)/14,6,24);}
+constexpr int stripMeterTop(int bankHeight) noexcept {return bankHeight>=384?175:158;}
+constexpr int meterRows(int bankHeight) noexcept {return std::clamp((bankHeight-stripMeterTop(bankHeight)-(bankHeight>=384?51:44))/14,6,24);}
 // splitOffset is a transient pixel adjustment from the reference Tune split.
 // All densities retain the channel FX rack.
 constexpr Geometry layout(int w,int h,int count,int first,bool focus=false,int splitOffset=0) noexcept {

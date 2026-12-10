@@ -82,7 +82,7 @@ int main(){
         const auto g=embeddedLayout(w,h,8,0);
         check(g.fits&&g.visibleOutputs==8&&g.firstOutput==0);
         check(g.bank.x+7*g.stripPitch+g.stripWidth<=w-8);
-        check(158+meterRows(g.bank.h)*14<=g.bank.h-35);
+        check(stripMeterTop(g.bank.h)+meterRows(g.bank.h)*14<=g.bank.h-35);
     }
     // Actual browser dock viewport, including the browser model's minimum mixer width.
     for(int w:{288,320,480,544,599,600,716,759,760,1023})for(int h:{576,600,628,652,692,936})
@@ -92,13 +92,16 @@ int main(){
         if(!focus){
             check(g.visibleOutputs>=1&&g.firstOutput+g.visibleOutputs<=8);
             check(g.bank.x+g.bank.w<=w-8&&g.bank.w==g.visibleOutputs*g.stripPitch-3);
-            check(158+meterRows(g.bank.h)*14<=g.bank.h-35);
+            check(stripMeterTop(g.bank.h)+meterRows(g.bank.h)*14<=g.bank.h-35);
             check(g.bank.y+g.bank.h<=h-footer);
             const auto next=embeddedLayout(w,h,8,pageBank(g,1),false,delta);
             check(next.firstOutput>=g.firstOutput);
         }
     }
-    check(embeddedLayout(716,936,8,0).visibleOutputs==5);
+    check(embeddedLayout(716,936,8,0).visibleOutputs==4);
+    const auto approvedDock=embeddedLayout(544,936,8,0);
+    check(approvedDock.visibleOutputs==3&&approvedDock.stripWidth>=129);
+    check(stripMeterTop(approvedDock.bank.h)+meterRows(approvedDock.bank.h)*14<=approvedDock.bank.h-35);
     check(layout(1024,768,8,0,true).graph.h==506);
     for(double rate:{8000.,44100.,48000.,96000.,192000.}){
         check(validSplits(defaultSplits,rate));

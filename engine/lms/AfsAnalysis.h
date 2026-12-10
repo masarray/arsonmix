@@ -30,6 +30,8 @@ private:
     std::array<Track,2> track_{};
     struct DisplayBin {std::size_t lo{},hi{},nearest{};float mix{};};
     std::array<DisplayBin,bins> mapping_{};
+    struct ProgramBand {std::size_t lo{},hi{};float center{},core{},edge{};};
+    std::array<ProgramBand,bins> programBands_{};
     static double db(double x) noexcept {return 20.*std::log10(std::max(1.e-9,x));}
     void transform(unsigned side) noexcept {
         for(std::size_t i=0;i<size;++i)fft_[reverse_[i]]={pcm_[side][(cursor_+i)%size]*window_[i],0.f};
@@ -85,7 +87,28 @@ public:
             const auto k=20.*std::pow(maxHz/20.,double(i)/(bins-1))/step;
             const auto j=std::min(half-1,static_cast<std::size_t>(k));
             mapping_[i]={std::min(half,static_cast<std::size_t>(std::ceil(low/step))),std::min(half,static_cast<std::size_t>(std::floor(high/step))),j,float(std::clamp(k-j,0.,1.))};
+            // Overlapping 1/6-octave energy bands; minimum width covers the Hann main lobe.
+            const double core=std::max(1.5,k*(std::pow(2.,1./12.)-1.)),edge=core*1.7;
+            programBands_[i]={std::size_t(std::max(1.,std::floor(k-edge))),std::min(half-1,std::size_t(std::ceil(k+edge))),float(k),float(core),float(edge)};
         }
+    }
+    // AFS presentation ONLY, after push() reports ready. Reuse its FFT; detector,
+    // quiet recovery and shared PEQ peak-bin semantics are intentionally unchanged.
+    // Integrate power across each overlapping band, compensate Hann ENBW (1.5 bins),
+    // and express as sine-peak-equivalent dBFS. Max of L/R preserves anti-phase audio.
+    Spectrum programSpectrum() const noexcept {
+        Spectrum out{};
+        for(std::size_t i=0;i<bins;++i){
+            const auto& band=programBands_[i];double power=0.;
+            for(const auto& side:magnitude_){double sum=0.;
+                for(auto k=band.lo;k<=band.hi;++k){const double d=std::abs(double(k)-band.center);
+                    const double w=std::clamp((band.edge-d)/(band.edge-band.core),0.,1.);
+                    const double m=side[k];sum+=w*m*m;}
+                power=std::max(power,sum/1.5);
+            }
+            out[i]=float(std::clamp(10.*std::log10(std::max(1.e-9,power)),-90.,0.));
+        }
+        return out;
     }
     Spectrum displayWindow(const std::array<float,size>& l,const std::array<float,size>* r) noexcept {
         cursor_=0;for(std::size_t i=0;i<size;++i)pcm_[0][i]=std::isfinite(l[i])?l[i]:0.f;
