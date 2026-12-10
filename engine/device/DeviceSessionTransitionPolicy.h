@@ -5,7 +5,7 @@
 
 namespace armix::device {
 
-enum class DeviceBindingMode { exact, verifiedDeviceApply, verifiedMainPinApply, verifiedAsioRestart };
+enum class DeviceBindingMode { exact, verifiedDeviceApply, verifiedMainPinApply, verifiedAsioRestart, verifiedWasapiStartup };
 
 // The mixer document is not a hardware binding. An epoch change invalidates
 // PCM admission, NOT the operator's authored controls, WIREs or VST3 leases.
