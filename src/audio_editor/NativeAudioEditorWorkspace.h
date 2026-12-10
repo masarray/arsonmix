@@ -86,6 +86,8 @@ class Key final:public juce::Button{
 public:
     Key(juce::String title,const char* icon,int glyphSize):juce::Button(title),icon_(glyph(icon)),glyphSize_(glyphSize){
         setButtonText(title);setTooltip(title);setTitle(title);setWantsKeyboardFocus(true);
+        juce::GlyphArrangement glyphs;glyphs.addLineOfText(inter(10.f),title,0.f,0.f);
+        textWidth_=static_cast<int>(std::ceil(glyphs.getBoundingBox(0,-1,true).getWidth()))+2;
     }
     void compact(bool b){if(compact_!=b){compact_=b;repaint();}}
     void recordLamp(bool b){if(record_!=b){record_=b;repaint();}}
@@ -107,7 +109,7 @@ public:
         const bool showText=!compact_&&getWidth()>46;
         const int h=std::max(8,std::min({glyphSize_-2,getWidth()-6,getHeight()-6})); // preserve SVG viewBox breathing room
         const auto font=inter(10.f);
-        const int textWidth=showText?juce::jmin(juce::jmax(0,getWidth()-h-12),font.getStringWidth(getButtonText())+2):0;
+        const int textWidth=showText?juce::jmin(juce::jmax(0,getWidth()-h-12),textWidth_):0;
         const int x=std::max(2,(getWidth()-h-(showText?textWidth+4:0))/2);
         if(icon_)icon_->drawWithin(g,juce::Rectangle<float>(float(x),float((getHeight()-h)/2+(down?1:0)),float(h),float(h)),
                                    juce::RectanglePlacement::centred,opacity);
@@ -116,7 +118,7 @@ public:
     }
 private:
     std::unique_ptr<juce::Drawable> icon_;
-    int glyphSize_{};
+    int glyphSize_{},textWidth_{};
     bool compact_{},record_{};
 };
 class Workspace final:public juce::Component,private juce::Timer{
@@ -617,7 +619,7 @@ private:
     }
     void readSelection(){
         const auto a=parseTime(start_.getText()),b=parseTime(end_.getText());
-        if(a&&b){selection_={std::min(*a,*b),std::max(*a,*b)};cursor_=selection_.begin;repaint(plot_);repaint(cursorDisplay_);}
+        if(a&&b){selection_={std::min(*a,*b),std::max(*a,*b)};cursor_=selection_.begin;syncFields();repaint(plot_);repaint(cursorDisplay_);}
     }
     Range selectedOrAll()const{return selection_.valid()?selection_:Range{0,length()};}
     void submit(EditorCommand c){c.id=++serial_;service_.submit(std::move(c));}
