@@ -183,6 +183,10 @@ test("DLMS brushed steel and real device-first controls preserve hardware assets
  assert.match(dlms,/mainMeterRows\(geo_\.main\.h\)/);
  assert.match(dlms,/const bool down=enabled&&r\.contains\(pressedAt_\),lit=enabled&&\(down\|\|on\|\|selected\)/);
  assert.match(dlms,/stripCapGeometry\(laneLayout\(strip\(i\)\)\)/);
+ assert.match(dlms,/const auto face=keyCap\(r\)\.toFloat\(\)/);
+ assert.match(dlms,/const auto legend=keyCap\(r\)/);
+ assert.match(dlms,/R muteKey\(int i\)const \{return rackRow\(i,4\);\}/);
+ assert.match(dlms,/0xff2c3235/);
  assert.match(dlms,/repaint\(meterBox\(s\)\);repaint\(clipKey\(s\)\)/);
  assert.doesNotMatch(read("CMakeLists.txt"),/dlms-v71-(keys|pfl)\.png/);
  assert.match(dlms,/colour\(i\)\.withAlpha\(\.55f\)/);
