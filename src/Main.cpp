@@ -175,7 +175,8 @@ juce::File webViewProfile()
 // Materialize browser cache BEFORE WebView2 construction (USB portable mode).
 // This single options factory also drives the startup preflight below.
 juce::WebBrowserComponent::Options webViewOptions(
-    double initialMixerZoom=1.0, std::function<double(unsigned,unsigned)> mixerZoomAccelerator={})
+    double initialMixerZoom=1.0, std::function<double(unsigned,unsigned)> mixerZoomAccelerator={},
+    std::function<double()> mixerFit={})
 {
     const auto folder = webViewProfile();
     folder.createDirectory();
@@ -186,10 +187,10 @@ juce::WebBrowserComponent::Options webViewOptions(
         .withWinWebView2Options (
             juce::WebBrowserComponent::Options::WinWebView2{}.withUserDataFolder (folder)
             .withBackgroundColour (juce::Colour (0xff101921))
-            .withArSonMixZoom(initialMixerZoom,std::move(mixerZoomAccelerator)))
+            .withArSonMixZoom(initialMixerZoom,std::move(mixerZoomAccelerator),std::move(mixerFit)))
         .withKeepPageLoadedWhenBrowserIsHidden();
 #else
-    juce::ignoreUnused(initialMixerZoom,mixerZoomAccelerator);
+    juce::ignoreUnused(initialMixerZoom,mixerZoomAccelerator,mixerFit);
     // Same compiled /preview/ resource provider + JUCE native JS ACK/readback.
     // JUCE 8 uses WKWebView on macOS and WebKitGTK on Linux; no WebView2 fallback.
     return juce::WebBrowserComponent::Options{}
@@ -1007,7 +1008,7 @@ public:
                   if(cmd==Command::none)return 0.0;
                   if(hotkeys_.ownsChord(key,modifiers))return -1.0; // preserve assigned FX/SoundPad/PANIC
                   return mixerZoom_.apply(cmd);
-              })
+              }, [this]{return updateMixerViewportZoom();})
               .withNativeIntegrationEnabled()
               // Host-owned renderer policy, injected before resource loading.
               .withInitialisationData("arMixSonKuRenderer",juce::var(juce::String(
@@ -1308,6 +1309,11 @@ public:
 
 private:
     static constexpr int mixerCaptionHeight=31;
+    double updateMixerViewportZoom() noexcept {
+        if (const auto* content=getContentComponent())
+            mixerZoom_.setViewportHeight(content->getHeight());
+        return mixerZoom_.factor();
+    }
 
     static juce::File mixerPlacementFile()
     {
@@ -1771,16 +1777,30 @@ private:
     // UI preference is machine-user scoped, not a .smix field or browser
     // profile setting. It survives switching to the safe WebView2 profile.
     struct MixerZoomPreference final : private juce::Timer {
-        MixerZoomPreference(juce::File file, int initialPercent)
-            : file_(std::move(file)), pct_(initialPercent) {
+        MixerZoomPreference(juce::File file, int initialHeight)
+            : file_(std::move(file)), viewportHeight_(initialHeight) {
             juce::String raw;
             if(armix::storage::BoundedDataInput::text(file_,16,raw))
-                pct_=armix::ui::mixer_zoom::parse(raw.trim().toStdString(),initialPercent);
+                pct_=armix::ui::mixer_zoom::parse(raw.trim().toStdString());
         }
         ~MixerZoomPreference() override {stopTimer();flush();}
-        double factor() const noexcept {return pct_/100.0;}
+        void setViewportHeight(int height) noexcept {if (height>0) viewportHeight_=height;}
+        int preferredPercent() const noexcept {return pct_;}
+        double factor() const noexcept {
+            return armix::ui::mixer_zoom::effectivePercent(pct_,viewportHeight_)/100.0;
+        }
         double apply(armix::ui::mixer_zoom::Command cmd) {
-            const auto next=armix::ui::mixer_zoom::next(pct_,cmd);
+            using namespace armix::ui::mixer_zoom;
+            const auto fit=autoPercent(viewportHeight_);
+            const auto current=effectivePercent(pct_,viewportHeight_);
+            const auto next=armix::ui::mixer_zoom::next(current,cmd);
+            if (cmd==Command::in && fit<100 && next>fit) {
+                // A manual request above the current fit must not reintroduce
+                // clipping. At the fit ceiling, keep the saved preference.
+                if(current>=fit)return factor();
+                pct_=100;dirty_=true;startTimer(300);
+                return factor();
+            }
             if(next!=pct_ || cmd==armix::ui::mixer_zoom::Command::reset) {
                 pct_=next;dirty_=true;startTimer(300);
             }
@@ -1796,12 +1816,13 @@ private:
         }
         juce::File file_;
         int pct_=100;
+        int viewportHeight_=0;
         bool dirty_=false;
     } mixerZoom_{machineSettingsDirectory().getChildFile("mixer-ui-zoom.v1"),
 #if defined(_WIN32)
-        armix::ui::mixer_zoom::autoPercent(openedMixerPlacement_.height - mixerCaptionHeight)
+        openedMixerPlacement_.height - mixerCaptionHeight
 #else
-        100
+        0
 #endif
     };
     Browser browser_;

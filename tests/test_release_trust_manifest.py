@@ -81,7 +81,7 @@ class TrustTests(unittest.TestCase):
         return binaries, meta, sums
 
     def test_browser_setup_beta_only_admits_the_verified_setup(self):
-        tag = trust.BROWSER_SETUP_BETA
+        tag = trust.BROWSER_HOTFIX_BETA
         binaries, metadata, checksums = trust.layout("windows", tag)
         self.assertEqual(binaries, [f"ArSonMix-{tag}-Windows-x64-Setup.exe"])
         setup = self.root / binaries[0]
@@ -294,7 +294,7 @@ class TrustTests(unittest.TestCase):
                               ("macos", "v0.5.0-beta.2"),
                               ("linux", "v0.5.0-beta.3"),
                               ("linux", "v0.5.0-beta.4"),
-                              ("windows", "v0.5.0-beta.5"),
+                              ("windows", "v0.5.0-beta.6"),
                               ("windows", "v0.5.0-beta.01"),
                               ("windows", "v0.6.0-beta.1"),
                               ("windows", "v0.5.0-rc.1"),
