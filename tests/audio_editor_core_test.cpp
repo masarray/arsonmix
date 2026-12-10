@@ -2,13 +2,16 @@
 #include "../engine/audio_editor/EditorProject.h"
 #include "../engine/audio_editor/CaptureIngress.h"
 #include "../engine/audio_editor/WorkspacePlacement.h"
+#include "../engine/audio_editor/Wav24Writer.h"
+#include "../engine/audio_editor/ProgressivePeaks.h"
+#include <sstream>
 #include <array>
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
 using namespace armix::editor;
 #define CHECK(x) do{if(!(x)){std::cerr<<"FAIL "<<__LINE__<<": "<<#x<<'\n';std::abort();}}while(false)
-static bool read(Id id,Frame at,int n,float* l,float* r){
+static bool fixtureRead(Id id,Frame at,int n,float* l,float* r){
     if(id!=1&&id!=2)return false;
     for(int i=0;i<n;++i){l[i]=float(at+i+1)*0.01f;r[i]=-l[i];}return true;
 }
@@ -20,21 +23,21 @@ int main(){
     CHECK(p.split(5));CHECK(p.state().clips.size()==3);
     CHECK(p.join({0,24}));CHECK(p.state().clips.size()==1);CHECK(p.state().clips[0].spans.size()==4);
     std::array<float,24> l{},r{};
-    CHECK(render(p.state(),0,24,l.data(),r.data(),read));
+    CHECK(render(p.state(),0,24,l.data(),r.data(),fixtureRead));
     CHECK(std::abs(l[0]-.01f)<1e-6f&&l[12]==0&&l[15]==0&&std::abs(l[16]-.11f)<1e-6f);
     CHECK(r[16]==-l[16]);CHECK(p.undo());CHECK(p.undo());CHECK(p.state().clips.size()==2);
     CHECK(p.cut({4,8},true));CHECK(p.clipboard().length==4&&p.state().length()==20);
     CHECK(p.paste(4,true));CHECK(p.state().length()==24);
-    CHECK(render(p.state(),0,24,l.data(),r.data(),read));CHECK(std::abs(l[7]-.08f)<1e-6f);
+    CHECK(render(p.state(),0,24,l.data(),r.data(),fixtureRead));CHECK(std::abs(l[7]-.08f)<1e-6f);
     CHECK(p.copy({10,18}));CHECK(!p.paste(2,false));
-    CHECK(p.erase({2,6},false));CHECK(render(p.state(),0,24,l.data(),r.data(),read));
+    CHECK(p.erase({2,6},false));CHECK(render(p.state(),0,24,l.data(),r.data(),fixtureRead));
     CHECK(l[2]==0&&l[5]==0&&std::abs(l[6]-.07f)<1e-6f);
     CHECK(p.undo());CHECK(p.redo());CHECK(!p.canRedo());
-    CHECK(p.silence({6,9}));CHECK(render(p.state(),0,24,l.data(),r.data(),read));CHECK(l[6]==0&&l[8]==0);
+    CHECK(p.silence({6,9}));CHECK(render(p.state(),0,24,l.data(),r.data(),fixtureRead));CHECK(l[6]==0&&l[8]==0);
     Project f(48000);CHECK(f.registerAsset(1,100,48000));CHECK(f.append(1,0,0,10));
     CHECK(f.fade({0,10},true));CHECK(f.fade({0,10},false));
-    CHECK(render(f.state(),0,10,l.data(),r.data(),read));auto before=l;
-    CHECK(f.split(3));CHECK(render(f.state(),0,10,l.data(),r.data(),read));
+    CHECK(render(f.state(),0,10,l.data(),r.data(),fixtureRead));auto before=l;
+    CHECK(f.split(3));CHECK(render(f.state(),0,10,l.data(),r.data(),fixtureRead));
     for(int i=0;i<10;++i)CHECK(std::abs(l[i]-before[i])<1e-7f);
     CHECK(f.gain({0,10},2,f.state().revision));CHECK(!f.gain({0,10},2,0));
     auto id=f.state().clips.front().id;CHECK(f.trim(id,{1,3}));CHECK(f.move(id,12));CHECK(!f.move(id,4));
@@ -58,5 +61,25 @@ int main(){
     w.drag(1920,100,372);CHECK(w.geometry(1920,1012,34,76,372).editor.w==960);
     w.hide();w.open();CHECK(w.desired==Placement::dockLeft);w.select(Placement::floating);
     CHECK(!w.geometry(1920,1012,34,76,372).displacesBrowser);
-    std::cout<<"Audio Editor timeline PCM, capture prefix and workspace geometry PASS\n";
+    std::ostringstream file(std::ios::binary|std::ios::out);
+    Wav24Writer writer(file,48000);CHECK(writer.good());
+    CHECK(exportSelection(p.state(),{0,24},writer,fixtureRead,[]{return false;}));
+    const auto bytes=file.str();CHECK(bytes.size()==44+24*6);
+    CHECK(bytes.substr(0,4)=="RIFF"&&bytes.substr(8,4)=="WAVE"&&bytes.substr(36,4)=="data");
+    auto u8=[&](std::size_t i){return static_cast<unsigned char>(bytes[i]);};
+    CHECK(u8(40)==144&&u8(41)==0&&u8(24)==128&&u8(25)==187);
+    CHECK(u8(56)==0&&u8(57)==0&&u8(58)==0); // removed range is silence
+    CHECK(writer.frames()==24);
+    std::ostringstream extrema(std::ios::binary|std::ios::out);
+    Wav24Writer e(extrema,44100);float el[2]{-1.f,1.25f},er[2]{1.f,-1.25f};
+    CHECK(e.append(el,er,2)==Wav24Writer::Result::ok);
+    CHECK(e.clippedSamples()==2&&e.checkpoint()&&e.finalize());
+    const auto ex=extrema.str();CHECK(static_cast<unsigned char>(ex[46])==128);
+    CHECK(static_cast<unsigned char>(ex[47])==255&&static_cast<unsigned char>(ex[49])==127);
+    ProgressivePeaks<4> peaks(1);float pl[8]{.1f,.2f,.3f,-.9f,.5f,.6f,.7f,.8f};
+    float pr[8]{-.1f,-.2f,-.3f,.95f,-.5f,-.6f,-.7f,-.8f};
+    CHECK(peaks.append(pl,pr,8));const auto view=peaks.snapshot();
+    CHECK(view.frames==8&&view.framesPerBin==2&&view.bins.size()==4);
+    CHECK(view.bins[1].minL==-.9f&&view.bins[1].maxR==.95f);
+    std::cout<<"Audio Editor timeline PCM, capture prefix, WAV24 export, real stereo peaks and workspace geometry PASS\n";
 }
