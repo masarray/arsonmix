@@ -4232,18 +4232,18 @@ public:
     // Route authority is an explicit selection against the current named device
     // inventory. Design and ordinary controls do not requery or reopen the driver.
     bool setDlmsRoute(std::uint64_t expected,const armix::device::JuceActivePortSnapshot& pins,
-                      double rate,const std::string& id,int physical,const juce::String& name){
+                      double rate,const std::string& id,int physical,const juce::String& name,bool muted=true){
         if(expected!=dlmsDesignRevision_||!dlmsDesign_||!channelIdPhysicalPcmActive()||
            !matchesSessionDevice(pins)||pins.epoch!=nativeAccepted_.deviceEpoch)return false;
         auto routes=dlmsStage_.desiredEpoch()==pins.epoch?dlmsStage_.routes():std::vector<DlmsStage::Route>{};
         std::erase_if(routes,[&](const auto& r){return r.outputId==id;});
         const auto ports=dlmsPorts(pins.outputNames);
         const auto it=std::find_if(ports.begin(),ports.end(),[&](const auto& p){
-            return p.physical==physical&&p.name==name&&!p.occupied;
+            return p.physical==physical&&p.name==name&&!p.occupied&&std::none_of(routes.begin(),routes.end(),[&](const auto& r){return r.ordinal==p.ordinal;});
         });
         if(it==ports.end())return false;
         const auto identity=(pins.typeName+"|"+pins.deviceName+"|"+name+"|"+juce::String(physical)).toStdString();
-        routes.push_back({id,identity,it->ordinal,true}); // newly assigned driver output is muted until explicitly enabled
+        routes.push_back({id,identity,it->ordinal,muted}); // preserve the selecting strip’s mute intent
         return dlmsStage_.submit(pins.epoch,rate,nativeAccepted_.graph.request.maxFrames,pins.outputCount,*dlmsDesign_,std::move(routes));
     }
     bool setDlmsRouteMute(std::uint64_t expected,const std::string& id,bool mute){

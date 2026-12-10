@@ -63,19 +63,28 @@ def assert_ribbon_seam(page, width, *, check_pixels=False, evidence_suffix=""):
 def assert_menu_color_role(page, workflow, opened):
     # Read the rendered SVG stop colors, not merely authored CSS tokens.
     # Native <details> remains the disclosure authority; one tab is selected.
+    page.locator("#moreTools > summary img.armix-menu-wordmark").evaluate("e=>e.decode()")
     state=page.evaluate("""()=>{
       const menu=document.querySelector('#moreTools');
       const summary=menu.querySelector('summary');
       const selected=[...document.querySelectorAll('.armix-ribbon-tabs [aria-selected=true]')];
+      const mark=summary.querySelector('img.armix-menu-wordmark');
       const stops=el=>[...el.querySelectorAll('stop')].map(s=>getComputedStyle(s).stopColor);
       return {open:menu.open,selected:selected.map(t=>t.id),
         menuColors:stops(summary),tabColors:selected.length===1?stops(selected[0]):[],
         label:getComputedStyle(summary).color,
-        brand:getComputedStyle(summary.querySelector('.armix-menu-brand-accent')).color,
+        brand:mark ? {loaded:mark.complete && mark.naturalWidth>0 && mark.naturalHeight>0,
+          src:mark.getAttribute('src'), decorative:mark.alt==='',
+          width:mark.getBoundingClientRect().width,height:mark.getBoundingClientRect().height} : null,
+        accessibleName:summary.getAttribute('aria-label'),
         closedGlyph:getComputedStyle(summary.querySelector('.armix-menu-icon-closed')).display,
         openGlyph:getComputedStyle(summary.querySelector('.armix-menu-icon-open')).display};
     }""")
     assert state["open"]==opened and state["selected"]==["ribbon-tab-"+workflow],state
+    assert state["accessibleName"] == "ArSonMix application menu", state
+    mark = state["brand"]
+    assert mark and mark["loaded"] and mark["decorative"] and mark["src"] == "assets/aurora-wordmark-chromium.png", state
+    assert mark["width"] > 0 and mark["height"] > 0, state
     # Approved Satin Gunmetal ribbon joins the active tab to the cyan rail.
     assert state["tabColors"]==["rgb(54, 184, 218)","rgb(32, 161, 195)","rgb(47, 169, 200)"],state
     assert state["menuColors"]!=state["tabColors"],state
@@ -92,9 +101,9 @@ def assert_menu_color_role(page, workflow, opened):
     for stop in state["menuColors"]:
         red,green,blue=rgb(stop)
         assert red>green>blue,("copper role lost",state)
-        for fg in (state["label"],state["brand"]):
-            ratio=(max(luminance(fg),luminance(stop))+.05)/(min(luminance(fg),luminance(stop))+.05)
-            assert ratio>=4.5,("menu text contrast",ratio,state)
+        fg = state["label"]
+        ratio=(max(luminance(fg),luminance(stop))+.05)/(min(luminance(fg),luminance(stop))+.05)
+        assert ratio>=4.5,("menu caption ink contrast",ratio,state)
     assert (state["openGlyph"]!="none")==opened,state
     assert (state["closedGlyph"]!="none")== (not opened),state
     return state
@@ -460,10 +469,12 @@ def assert_native_side_by_side(browser, bundle_path):
 
     # Layout/bank actions must not send any native mixer, device, transport,
     # or FX mutation. Only read-only UI readiness telemetry is expected.
-    events = page.evaluate("window.__events.map(e=>e.name)")
-    assert not [e for e in events if e not in {
+    events = page.evaluate("window.__events")
+    unexpected = [e for e in events if e["name"] not in {
         "arMixGuiPerformance", "arMixRibbonWindow", "arMixGuiPerf"
-    }], events
+    } and not (e["name"] == "arMixBrowserWorkspace" and
+               (e.get("payload") or {}).get("operation") in {"RIBBON_METRICS", "SHELL_FOREGROUND"})]
+    assert not unexpected, unexpected
     page.locator(".console-pane").evaluate("e=>e.scrollTop=0")
     bar.evaluate("e=>e.scrollLeft=0")
     page.screenshot(path="operator-ux-side-by-side-568.png")
@@ -512,6 +523,30 @@ def assert_native_docked_browser_shell(browser, bundle_path):
             box=row.bounding_box()
             assert box["x"]==dock_left and box["width"]==dock_width,(width,box)
         assert toolbar.bounding_box()["y"]+toolbar.bounding_box()["height"]==body.bounding_box()["y"]
+        # The browser/mock protocol still requires a single transition from
+        # one body to the other, and the menu stays hit-testable throughout.
+        if width == 1440:
+            ribbon_box = toolbar.bounding_box()
+            browser_box = body.bounding_box()
+            for tab, event, action in (
+                ("dlms", "arMixDlmsOpen", {"active": True}),
+                ("audioeditor", "arMixAudioEditorPlacement", {"operation": "OPEN"}),
+                ("dlms", "arMixDlmsOpen", {"active": True}),
+                ("mixer", "arMixDlmsOpen", {"active": False}),
+            ):
+                page.evaluate("window.__events.length=0")
+                t = page.locator("#ribbon-tab-"+tab)
+                t.click()
+                if tab == "audioeditor":
+                    assert t.inner_text().strip() == "Record"
+                assert toolbar.bounding_box() == ribbon_box and body.bounding_box() == browser_box
+                transitions = page.evaluate("""()=>window.__events.filter(e=>
+                    ['arMixDlmsOpen','arMixAudioEditorPlacement'].includes(e.name))""")
+                assert len(transitions) == 1 and transitions[0]["name"] == event, transitions
+                assert all(transitions[0]["payload"].get(k) == v for k,v in action.items())
+                page.locator("#moreTools > summary").click()
+                assert page.locator("#moreTools > .more-tools-panel").is_visible()
+                page.locator("#moreTools > summary").click()
         page.locator("#ribbon-tab-fx").click()
         assert toolbar.get_attribute("data-ribbon-tab")=="fx"
         page.locator("#ribbonWinMax").click()
@@ -718,12 +753,14 @@ def main():
             visible = metrics["visible"]
             # V6 menu belongs to the navigation row, not the command row.
             assert metrics['nav']['height']==34 and abs(metrics['more']['bottom']-metrics['nav']['bottom'])<=3,(width,metrics)
-            assert page.locator('.armix-ribbon-tabs [role=tab]').count()==6
+            expected_tabs = ["mixer", "audioeditor", "player", "fx", "routing", "scenes", "io", "dlms"]
+            assert page.locator('.armix-ribbon-tabs [role=tab]').evaluate_all(
+                "nodes=>nodes.map(el=>el.dataset.workflow)") == expected_tabs
             assert_ribbon_seam(page,width,check_pixels=True)
             closed_color=assert_menu_color_role(page,"mixer",False)
             tabs=page.locator('.armix-ribbon-tabs [role=tab]').evaluate_all("""nodes=>nodes.map(el=>({z:Number(getComputedStyle(el).zIndex),x:el.getBoundingClientRect().x,w:el.getBoundingClientRect().width,path:el.querySelector('path').getAttribute('d')}))""")
-            assert all(tabs[i]["z"]>tabs[i+1]["z"] for i in range(5)),(width,tabs)
-            assert all(abs(tabs[i]["x"]+tabs[i]["w"]-tabs[i+1]["x"]-22)<=1 for i in range(5)),(width,tabs)
+            assert all(tabs[i]["z"]>tabs[i+1]["z"] for i in range(len(expected_tabs)-1)),(width,tabs)
+            assert all(abs(tabs[i]["x"]+tabs[i]["w"]-tabs[i+1]["x"]-22)<=1 for i in range(len(expected_tabs)-1)),(width,tabs)
             assert all("H102 Q109 0 115 12" in t["path"] for t in tabs),(width,tabs)
             assert page.locator('.armix-ribbon-nav .logo').is_hidden()
             assert page.locator('.armix-ribbon-nav .file-name').is_hidden()

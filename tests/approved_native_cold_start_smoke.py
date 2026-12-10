@@ -86,9 +86,19 @@ def verify_workspace_restore(browser, out):
     assert measure['action']=="latencyCheckMeasure" and measure['key']=="15"
     assert measure['physical'] is False
     emit(page,"arMixLatencyCheck",dict(requestId=measure['requestId'],state="CAPTURING",message="Observing"))
+    # Other native bridge traffic can follow Escape (focus or workspace
+    # readback). Verify cancellation of this measurement, not the last event.
+    before_escape = page.evaluate("()=>window.__events.length")
     page.keyboard.press("Escape")
     assert not card.is_visible()
-    assert page.evaluate("()=>window.__events.at(-1).payload.action")=="latencyCheckCancel"
+    escape_events = page.evaluate("(start)=>window.__events.slice(start)", before_escape)
+    cancellations = [
+        e["payload"] for e in escape_events
+        if e["name"] == "arMixAction" and e["payload"].get("action") == "latencyCheckCancel"
+    ]
+    assert len(cancellations) == 1, escape_events
+    assert cancellations[0]["requestId"] == measure["requestId"], escape_events
+    assert cancellations[0]["key"] == measure["key"], escape_events
     open_verified_audio_io(page,state,"performance")
     page.locator("[data-perf-open]").click()
     monitor=page.get_by_role("dialog",name="Performance Monitor")

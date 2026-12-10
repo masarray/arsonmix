@@ -137,7 +137,7 @@ function install(){
  const tabs=document.createElement('div');tabs.className='armix-ribbon-tabs';tabs.setAttribute('role','tablist');tabs.setAttribute('aria-label','Mixer workflows');
  const shape=(id,w,cls='')=>{const end=w-24;return '<svg class="'+cls+'" viewBox="0 0 '+w+' 32" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="armix-shape-'+id+'" x1="0" y1="0" x2="0" y2="1"><stop style="stop-color:var(--tab-top)"/><stop offset=".45" style="stop-color:var(--tab-mid)"/><stop offset="1" style="stop-color:var(--tab-bottom)"/></linearGradient></defs><path d="M0 0 H'+end+' Q'+(end+7)+' 0 '+(end+13)+' 12 L'+w+' 32 H0 Z" fill="url(#armix-shape-'+id+')"/></svg>';};
  const names=[['mixer','Mixer'],['player','Player'],['fx','FX Rack'],['routing','Routing'],['scenes','Scenes'],['io','Audio I/O']];
- if(window.__JUCE__?.backend?.emitEvent){names.splice(1,0,['audioeditor','Audio Editor']);names.push(['dlms','DLMS']);}
+ if(window.__JUCE__?.backend?.emitEvent){names.splice(1,0,['audioeditor','Record']);names.push(['dlms','DLMS']);}
  for(const [id,name] of names){
    const tab=document.createElement('button');tab.type='button';tab.id='ribbon-tab-'+id;tab.className='armix-ribbon-tab';tab.dataset.workflow=id;tab.setAttribute('role','tab');tab.setAttribute('aria-controls','armix-ribbon-commands');tab.style.zIndex=String(names.length-names.findIndex(n=>n[0]===id));tab.innerHTML=shape(id,126)+'<span>'+name+'</span>';tabs.append(tab);
  }
@@ -161,7 +161,7 @@ function install(){
    navTools.insertAdjacentHTML('beforeend',button('ribbonQuickBrowser','ArSon Browser',icon('<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M7 6h.01M10 6h.01"/>')));
    const browser=$('ribbonQuickBrowser');browser.hidden=true;
    const rec=document.createElement('button');rec.type='button';rec.id='ribbonAudioEditorRec';rec.className='tool';
-   rec.textContent='REC';rec.setAttribute('aria-label','Start MAIN recording');rec.title='Start MAIN recording';
+   rec.textContent='REC';rec.setAttribute('aria-label','Start MAIN recording');
    navTools.append(rec);
    rec.addEventListener('click',()=>browserBackend.emitEvent('arMixAudioEditorCapture',{operation:'TOGGLE'}));
    browserBackend.addEventListener('arMixAudioEditorState',s=>{
@@ -172,8 +172,8 @@ function install(){
      rec.style.color=recording?'#ef9c94':'';
      rec.setAttribute('aria-pressed',String(recording));
      rec.setAttribute('aria-label',requested?'Stop MAIN recording':'Start MAIN recording');
-     rec.title=rec.getAttribute('aria-label');
      editorPlacement=s?.placement||'hidden';
+     header.parentElement.toggleAttribute('data-armix-native-body',active==='dlms'||['full','left','right'].includes(editorPlacement));
       if(s?.placement==='full'&&active!=='audioeditor')select('audioeditor',false,false);
      else if(s?.placement!=='full'&&active==='audioeditor')select('mixer',false,false);
    });
@@ -186,7 +186,7 @@ function install(){
      menu?.append(el);
    }
    toggle.textContent='Open Browser';close.textContent='Close Browser (stop audio)';
-   youtube.textContent='YouTube';youtube.title='Open YouTube in ArSon Browser';
+   youtube.textContent='YouTube';youtube.setAttribute('aria-label','Open YouTube in ArSon Browser');
    browserBackend.addEventListener('arMixBrowserWorkspaceState',state=>{
      if(typeof state?.available!=='boolean'||typeof state?.visible!=='boolean')return;
      // The shell keeps its full native viewport; only the mixer body and
@@ -229,7 +229,7 @@ function install(){
    browserBackend.emitEvent('arMixBrowserWorkspace',{operation:'READY'});
    // The Browser is a base HWND. Share foreground geometry once for all
    // popup surfaces; native shell regions enforce both paint and hit order.
-   const selector='[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"],dialog,[popover],[data-armix-mixer-foreground],.more-tools-panel';
+   const selector='#pluginBrowser,[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"],dialog,[popover],[data-armix-mixer-foreground],.more-tools-panel';
    const modalSelector='[aria-modal="true"],dialog:modal';
    let foregroundFrame=0,lastForeground='',registryDirty=true,candidates=[];
    const updateForeground=()=>{
@@ -254,13 +254,13 @@ function install(){
      const key=JSON.stringify(snapshot);
      if(key!==lastForeground){lastForeground=key;browserBackend.emitEvent('arMixBrowserWorkspace',snapshot);}
      // Poll geometry only while an actual foreground can move over the dock.
-     if(regions.length&&header.parentElement.hasAttribute('data-armix-browser-docked'))scheduleForeground();
+     if(regions.length&&header.parentElement.matches('[data-armix-browser-docked],[data-armix-native-body]'))scheduleForeground();
    };
    function scheduleForeground(){if(!foregroundFrame)foregroundFrame=requestAnimationFrame(updateForeground);}
    const relates=node=>node?.nodeType===1&&(node.matches(selector)||!!node.querySelector(selector));
    const foregroundObserver=new MutationObserver(records=>{
      for(const r of records){
-       if(r.type==='attributes'?(r.attributeName==='data-armix-browser-docked'||r.attributeName==='data-armix-mixer-foreground'||
+       if(r.type==='attributes'?(r.attributeName==='data-armix-browser-docked'||r.attributeName==='data-armix-native-body'||r.attributeName==='data-armix-mixer-foreground'||
           r.attributeName==='aria-modal'||relates(r.target)||
           (r.attributeName==='open'&&r.target.matches('dialog'))):
           Array.from(r.addedNodes).some(relates)||Array.from(r.removedNodes).some(relates)){
@@ -269,7 +269,7 @@ function install(){
      }
    });
    foregroundObserver.observe(document.body,{subtree:true,childList:true,attributes:true,
-       attributeFilter:['hidden','open','aria-hidden','aria-modal','data-armix-browser-docked','data-armix-mixer-foreground']});
+       attributeFilter:['hidden','open','aria-hidden','aria-modal','data-armix-browser-docked','data-armix-native-body','data-armix-mixer-foreground']});
    document.addEventListener('toggle',scheduleForeground,true);
    window.addEventListener('resize',scheduleForeground,{passive:true});
    scheduleForeground();
@@ -297,12 +297,24 @@ function install(){
    });
    for(const [id,operation] of [['ribbonWinMin','MINIMISE'],['ribbonWinMax','TOGGLE_MAXIMISE'],['ribbonWinClose','CLOSE']])
      $(id).addEventListener('click',()=>{if(windowAdmitted)windowSend(operation);});
-   // Blank space only; tabs, quick Player and caption never initiate drag.
-   let start=null;
-   tabs.addEventListener('pointerdown',e=>{if(windowAdmitted&&!windowMaximised&&e.target===tabs&&e.button===0)start={x:e.clientX,y:e.clientY};});
-   tabs.addEventListener('pointermove',e=>{if(!start)return;if(!(e.buttons&1)){start=null;return;}
-     if(Math.hypot(e.clientX-start.x,e.clientY-start.y)>=5){start=null;windowSend('BEGIN_MOVE');}});
-   for(const event of ['pointerup','pointercancel','pointerleave'])tabs.addEventListener(event,()=>{start=null;});
+   // Tap selects normally; primary mouse movement past threshold is a
+   // caption drag and never activates the tab reached on release.
+   let start=null,suppressDragClick=false;
+   tabs.addEventListener('pointerdown',e=>{
+     suppressDragClick=false;
+     if(windowAdmitted&&!windowMaximised&&e.isPrimary&&e.pointerType==='mouse'&&e.button===0&&
+        (e.target===tabs||e.target.closest('[role=tab]')))start={id:e.pointerId,x:e.screenX,y:e.screenY};
+   });
+   window.addEventListener('pointermove',e=>{
+     if(!start||start.id!==e.pointerId)return;
+     if(!(e.buttons&1)){start=null;return;}
+     if(Math.hypot(e.screenX-start.x,e.screenY-start.y)<5)return;
+     start=null;suppressDragClick=true;windowSend('BEGIN_MOVE');
+   },{passive:true});
+   for(const event of ['pointerup','pointercancel','blur'])window.addEventListener(event,()=>{start=null;});
+   tabs.addEventListener('click',e=>{
+     if(suppressDragClick&&e.detail!==0){suppressDragClick=false;e.preventDefault();e.stopImmediatePropagation();}
+   },true);
    tabs.addEventListener('dblclick',e=>{if(windowAdmitted&&e.target===tabs)windowSend('TOGGLE_MAXIMISE');});
    windowSend('READY');
  } else {
@@ -469,12 +481,18 @@ function install(){
    active=id;bar.dataset.ribbonTab=id;
    tabs.querySelectorAll('[role=tab]').forEach(t=>{const on=t.dataset.workflow===id;t.setAttribute('aria-selected',String(on));t.tabIndex=on?0:-1;if(on&&focus)t.focus();});
    if(more.open)more.open=false;apply();syncPlayer();
-   // DLMS replaces only the body, not the native Mixer navigation.
-   header.parentElement.toggleAttribute('data-armix-dlms-active',id==='dlms');
-   if(notify&&(id==='dlms'||wasDlms))window.__JUCE__?.backend?.emitEvent?.('arMixDlmsOpen',{active:id==='dlms',navigationBottom:header.getBoundingClientRect().bottom,ribbonBottom:bar.getBoundingClientRect().bottom});
-   if(notify&&(id==='audioeditor'||wasEditor||(id==='mixer'&&(editorPlacement==='left'||editorPlacement==='right'))))window.__JUCE__?.backend?.emitEvent?.('arMixAudioEditorPlacement',{operation:id==='audioeditor'?'OPEN':'HIDE'});
+   // One native transition per click. Entering the other body replaces it
+   // atomically; there is no intermediate mixer/Browser resize.
+   header.parentElement.toggleAttribute('data-armix-native-body',id==='dlms'||id==='audioeditor'||editorPlacement==='left'||editorPlacement==='right');
+   if(notify){
+     const send=(name,payload)=>window.__JUCE__?.backend?.emitEvent?.(name,payload);
+     if(id==='dlms')send('arMixDlmsOpen',{active:true,navigationBottom:header.getBoundingClientRect().bottom,ribbonBottom:bar.getBoundingClientRect().bottom});
+     else if(id==='audioeditor')send('arMixAudioEditorPlacement',{operation:'OPEN'});
+     else if(wasDlms)send('arMixDlmsOpen',{active:false});
+     else if(wasEditor||(id==='mixer'&&(editorPlacement==='left'||editorPlacement==='right')))send('arMixAudioEditorPlacement',{operation:'HIDE'});
+   }
  }
- window.__JUCE__?.backend?.addEventListener?.('arMixDlmsClosed',()=>{if(active==='dlms')select('mixer');});
+ window.__JUCE__?.backend?.addEventListener?.('arMixDlmsClosed',()=>{if(active==='dlms')select('mixer',false,false);});
  tabs.addEventListener('click',e=>{const tab=e.target.closest('[role=tab]');if(tab)select(tab.dataset.workflow);});
  tabs.addEventListener('keydown',e=>{const i=names.findIndex(x=>x[0]===active);let n=i;if(e.key==='ArrowRight')n=(i+1)%names.length;else if(e.key==='ArrowLeft')n=(i+names.length-1)%names.length;else if(e.key==='Home')n=0;else if(e.key==='End')n=names.length-1;else return;e.preventDefault();select(names[n][0],true);});
  // Bridge creates a few real toolbar controls during native startup. Only

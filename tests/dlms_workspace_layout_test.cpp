@@ -12,14 +12,22 @@ int main(){
     check(std::abs(2.5*speedOfSoundMetresPerMs-.8575)<1.e-8);
     check(delayDragValue(2.5,40,200,5.)==3.5&&delayDragValue(2.5,40,200,5.,true)==2.6);
     check(delayDragValue(0.,-900,200,5.)==0.&&delayDragValue(490.,900,200,500.)==500.);
-    for(int w:{252,300,508,680,988})for(int h:{124,143,167,179})for(double ms:{0.,.01,2.5,5.,20.,100.,500.}){
+    for(int w:{252,300,508,680,988})for(int h:{100,124,143,167,179,280,460})for(double ms:{0.,.01,2.5,5.,20.,100.,500.}){
         const Rect panel{10,20,w,h};const auto a=delayAlignment(panel,ms,delayDisplayRange(ms));
         check(a.fits&&a.travel>0&&a.current>=a.start&&a.current<=a.end);
         check(a.reference.x>=panel.x&&a.reference.x+a.reference.w<=a.delayed.x);
         check(a.delayed.x+a.delayed.w<=panel.x+panel.w);
         check(a.reference.y+a.reference.h<=a.dimensionY&&a.rulerY<panel.y+panel.h);
+        check(a.reference.y>=panel.y+34&&a.reference.y==a.delayed.y);
+        check(a.dimensionY-(a.reference.y+a.reference.h)>=5&&a.dimensionY-(a.reference.y+a.reference.h)<=17);
         if(ms==0.)check(a.current==a.start);
     }
+    struct Port{int physical,ordinal;bool occupied;};
+    check(uniqueDlmsPort(std::array<Port,2>{{{0,0,true},{1,1,true}}})==-1);
+    check(uniqueDlmsPort(std::array<Port,2>{{{0,0,true},{4,1,false}}})==4);
+    check(uniqueDlmsPort(std::array<Port,2>{{{2,0,false},{4,1,false}}})==-1);
+    check(uniqueDlmsPort(std::array<Port,2>{{{2,0,false},{4,1,false}}},1)==4);
+    check(uniqueDlmsPort(std::array<Port,2>{{{2,0,false},{4,1,true}}},1)==2);
     for(int w:{288,320,544,599,600,716,760,1024,1920}){
         for(int i:{0,1,2,3}){auto a=dlmsChainKey(w,i);check(a.x>=0&&a.x+a.w<=w&&a.h==dlmsCommandHeight&&a.y>=0&&a.y+a.h<=dlmsHeaderHeight(w));
             for(int j:{0,1,2,3})if(i!=j){auto b=dlmsChainKey(w,j);check(a.x+a.w<=b.x||b.x+b.w<=a.x||a.y+a.h<=b.y||b.y+b.h<=a.y);}}
@@ -84,21 +92,21 @@ int main(){
         const auto g=embeddedLayout(w,h,n,first,focus,delta);
         check(g.fits&&g.graph.w>0&&g.graph.h>=90);
         check(g.graph.x+g.graph.w<=w&&g.graph.y+g.graph.h<h-footer);
-        if(!g.inspectorOverlay)check(g.inspector.x>=g.graph.x+g.graph.w&&g.inspector.x+g.inspector.w<=w);
+        check(g.inspector.x>=g.graph.x+g.graph.w&&g.inspector.x+g.inspector.w<=w);
         if(focus){check(g.bank.w==0&&g.main.w==0);continue;}
         check(g.bank.x==8&&g.stripWidth>=139&&g.stripWidth<=260);
         check(g.bank.h>=282&&g.bank.y+g.bank.h<=h-footer&&g.graph.y+g.graph.h<g.bank.y);
         check(g.bank.x+g.bank.w<=w&&g.firstOutput>=0&&g.firstOutput+g.visibleOutputs<=n);
         check(g.bank.w==(g.visibleOutputs?g.visibleOutputs*g.stripPitch-3:0));
-        if(g.main.w){check(w>=1500&&g.main.y==g.graph.y&&g.main.h==g.graph.h&&g.main.x+g.main.w<g.graph.x);}
-        if(w<1500)check(g.main==Rect{});
+        if(g.main.w){check(w>=768&&g.main.y==g.graph.y&&g.main.h==g.graph.h&&g.main.x+g.main.w<g.graph.x);}
+        if(w<768)check(g.main==Rect{});
         const auto a=stripAnatomy(g.bank.h);check(a.meterY+meterRows(g.bank.h)*14<=g.bank.h);
         auto next=embeddedLayout(w,h,n,pageBank(g,1));check(next.firstOutput>=g.firstOutput);
         auto prev=embeddedLayout(w,h,n,pageBank(g,-1));check(prev.firstOutput<=g.firstOutput);
     }
     const auto desktop=embeddedLayout(1920,944,8,0),compact=embeddedLayout(1280,766,8,0);
     check(desktop.main.w>0&&desktop.visibleOutputs==8&&std::abs(desktop.graph.h+36-desktop.bank.h)<=1);
-    check(compact.main.w==0&&compact.visibleOutputs==6&&std::abs(compact.graph.h+36-compact.bank.h)<=1);
+    check(compact.main.w>0&&compact.visibleOutputs==6&&std::abs(compact.graph.h+36-compact.bank.h)<=1);
     for(int w=139;w<=260;++w)for(int h=282;h<=1440;++h){
         const auto a=stripAnatomy(h);const auto s=stripLanes(w,h);
         const auto right=[](Rect r){return r.x+r.w;};const auto bottom=[](Rect r){return r.y+r.h;};
@@ -113,15 +121,31 @@ int main(){
         for(int k=0;k<5;++k){const auto b=stripRackKey(s,k);check(b.x==s.rack.x&&right(b)==right(s.rack)&&b.h>=30&&b.h==stripRackKey(s,0).h&&bottom(b)<=bottom(s.rack));if(k)check(bottom(stripRackKey(s,k-1))<b.y);}
         check(stripRackKey(s,-1)==Rect{}&&stripRackKey(s,5)==Rect{});
     }
+    for(int w:{288,320,544,716,956,1024,1280,1920,2560})for(bool focused:{false,true}){
+        const auto g=embeddedLayout(w,944,8,0,focused);
+        const bool bankFocus=!focused&&w>=544;
+        const auto link=dlmsTitleKey(g,w,bankFocus,1);
+        const auto focus=dlmsTitleKey(g,w,bankFocus,2);
+        check(link.w>0&&link.x>=0&&link.x+link.w<=w&&link.y+link.h<=g.graph.y);
+        if(!bankFocus)check(focus.x>=0&&focus.x+focus.w<=link.x);
+        else check(focus==Rect{});
+    }
+    check(dlmsChainKey(1920,3)==Rect{12,8,102,30});
     const auto dock=embeddedLayout(956,936,8,0);
+    check(dlmsChainKey(956,3)==Rect{12,7,102,30});
     check(dock.visibleOutputs==5&&dock.stripWidth==185&&dock.bank.w==937);
     const auto dock50=embeddedLayout(956,998,8,0);
     check(dock50.visibleOutputs==5&&dock50.bank.h>=400&&stripCapGeometry(stripLanes(dock50.stripWidth,dock50.bank.h)).width==23);
     const auto narrow=embeddedLayout(716,936,8,0);
     check(narrow.visibleOutputs==3&&narrow.stripWidth>=200);
     check(pageBank(dock,1)==5&&embeddedLayout(956,936,8,5).firstOutput==3);
-    const auto reflow=reserveContextualBank(dock,dock.graph.y-36+396);
-    check(reflow.bank.y+reflow.bank.h==dock.bank.y+dock.bank.h&&reflow.main==dock.main);
+    for(int w:{288,544,716,956,1280,1920})for(int h:{576,652,766,936}){
+        const auto before=embeddedLayout(w,h,8,0),ctx=contextEditorLayout(before,344);
+        check(ctx.bank.h>=184&&ctx.bank.y+ctx.bank.h==before.bank.y+before.bank.h);
+        check(ctx.graph.y+ctx.graph.h+11<=ctx.bank.y-35&&ctx.main.w==before.main.w);
+        if(ctx.main.w)check(ctx.main.h==ctx.graph.h&&ctx.main.x+ctx.main.w<ctx.graph.x);
+        if(w>=544&&h>=652)check(ctx.graph.h+43>=344);
+    }
     for(double rate:{8000.,44100.,48000.,96000.,192000.}){
         check(validSplits(defaultSplits,rate));
         for(int k=0;k<=1000;++k){

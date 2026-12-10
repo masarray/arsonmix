@@ -481,7 +481,3 @@ html.armix-native-desktop .app[data-armix-browser-docked] #armix-ribbon-commands
 
 /* DLMS is a Mixer child. Keep the real navigation at y=0 even in a short
    WebView viewport, independent of the normal body min-height and scroll. */
-html.armix-native-desktop .app[data-armix-dlms-active]{position:absolute!important;inset:0!important;margin:0!important;min-height:0!important;max-height:none!important;overflow:hidden!important}
-html.armix-native-desktop .app[data-armix-dlms-active]>.armix-ribbon-nav{position:relative!important;top:0!important;flex-shrink:0!important}
-html.armix-native-desktop .app[data-armix-dlms-active] .armix-ribbon-tab:first-child{position:sticky;left:0;z-index:20!important}
-@media(max-width:1100px){html.armix-native-desktop .app[data-armix-dlms-active] .armix-ribbon-tab{flex-basis:96px}}

@@ -77,7 +77,7 @@ public:
         return list;
     }
     std::uint64_t deviceEpoch()const noexcept{return engine_.dryRoutingLabEpoch();}
-    bool selectPort(std::uint64_t rev,std::uint64_t epoch,const std::string& id,int pin,const juce::String& name){return engine_.setDlmsRoute(rev,epoch,id,pin,name);}
+    bool selectPort(std::uint64_t rev,std::uint64_t epoch,const std::string& id,int pin,const juce::String& name,bool muted=true){return engine_.setDlmsRoute(rev,epoch,id,pin,name,muted);}
     bool mute(std::uint64_t rev,const std::string& id,bool mute){return engine_.setDlmsRouteMute(rev,id,mute);}
 };
 }

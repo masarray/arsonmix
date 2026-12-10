@@ -24,7 +24,7 @@ struct WorkspacePlacement{
         if(desired==Placement::hidden||desired==Placement::floating)return g;
         const int body=height-ribbonBottom;
         if(desired==Placement::full||width<std::int64_t(minEditorWidth)+divider+minMixer||body<minEditorHeight){
-            g.effective=Placement::full;g.editor=g.mixer;g.mixer={};g.displacesBrowser=true;return g;
+            g.effective=Placement::full;g.editor={0,ribbonBottom,width,body};g.mixer={};g.displacesBrowser=true;return g;
         }
         const int available=width-divider;
         const int requested=static_cast<int>((std::int64_t(available)*std::clamp(ratio,0,scale)+scale/2)/scale);

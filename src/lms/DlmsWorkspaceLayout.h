@@ -96,7 +96,24 @@ constexpr Rect dlmsChainKey(int width,int n) noexcept {
     const int index=n==3?0:n==1?1:n==2?2:n==0?3:-1;
     if(index<0)return {};
     const int available=std::min(width-24,420),w=(available-12)/4;
-    return {12+index*(w+4),4,w,dlmsCommandHeight};
+    return {12+index*(w+4),width<1024?7:8,w,dlmsCommandHeight};
+}
+// Title commands are aligned to the response LCD, not the window edge.
+// Use the approved 80/84 desktop keys and 105/100 dock keys when the
+// bank owns Focus. The three-key narrow/focused state retains equal slots.
+constexpr Rect dlmsTitleKey(const Geometry& g,int width,bool bankFocus,int n) noexcept {
+    if(n<0||n>2||!g.fits)return {};
+    const int y=g.graph.y-31;
+    if(bankFocus){
+        const int right=g.graph.x+g.graph.w-(width<1024?3:5);
+        const int linkW=width<1024?105:80,filterW=width<1024?100:84,gap=width<1024?12:8;
+        if(!g.inspectorOverlay)return n==1?Rect{right-linkW,y,linkW,dlmsCommandHeight}:Rect{};
+        if(n==2)return {right-filterW,y,filterW,dlmsCommandHeight};
+        if(n==1)return {right-filterW-gap-linkW,y,linkW,dlmsCommandHeight};
+        return {};
+    }
+    const int w=std::clamp((width-110)/3,52,width<1024?90:130);
+    return n==1?Rect{width-12-w,y,w,dlmsCommandHeight}:n==2?Rect{width-17-2*w,y,w,dlmsCommandHeight}:Rect{};
 }
 inline constexpr int shellHeight=76;
 constexpr Geometry embeddedLayout(int w,int h,int count,int first,bool focus=false,int splitOffset=0) noexcept {
@@ -110,9 +127,9 @@ constexpr Geometry embeddedLayout(int w,int h,int count,int first,bool focus=fal
     const int preferred=(available-36)/2;
     const int gh=focus?bottom-top-5:std::clamp(preferred+std::clamp(splitOffset,-4096,4096),90,maxGraph);
     const int bh=focus?0:available-gh;
-    const int mw=!focus&&w>=1500&&gh>=120?140:0;
-    g.inspectorOverlay=w<1500||gh<225;
-    const int iw=g.inspectorOverlay?0:(w>=1700?330:285);
+    const int mw=!focus&&gh>=120?(w>=1500?140:w>=768?86:0):0;
+    g.inspectorOverlay=false;
+    const int iw=w>=1700?330:w>=1320?285:w>=768?210:w>=496?154:112;
     const int gx=18+(mw?mw+8:0);
     g.graph={gx,top,w-gx-18-(iw?iw+9:0),gh};
     if(iw)g.inspector={gx+g.graph.w+9,top,iw,gh};
@@ -129,17 +146,15 @@ constexpr Geometry layout(int w,int h,int count,int first,bool focus=false,int s
     auto shift=[](Rect& r){if(r.h>0)r.y+=shellHeight;};
     shift(g.graph);shift(g.inspector);shift(g.main);shift(g.bank);shift(g.splitter);return g;
 }
-// Contextual editors replace the graph area in the approved dock layout.
-// Keep the output header and full channel controls visible when height permits;
-// on short work areas retain the existing overlay instead of crushing faders.
-constexpr Geometry reserveContextualBank(Geometry g,int editorBottom,int minimumHeight=minBank) noexcept {
+// Use the crossover region itself. On short work areas prioritize the active
+// editor while preserving a usable, pageable output bank.
+constexpr Geometry contextEditorLayout(Geometry g,int minimumEditorHeight) noexcept {
     if(!g.fits||g.focused||g.bank.h<=0)return g;
-    const int y=editorBottom+39; // 4px gap + 35px bank header
-    if(y<=g.bank.y||g.bank.y+g.bank.h-y<minimumHeight)return g;
-    const int delta=y-g.bank.y;
-    g.bank.y+=delta;g.bank.h-=delta;
-    // Upper monitor belongs to the crossover, not the contextual bank.
-    g.splitter.y=editorBottom+1;
+    constexpr int minimumContextBank=184;
+    const int delta=std::clamp(minimumEditorHeight-(g.graph.h+43),0,std::max(0,g.bank.h-minimumContextBank));
+    g.graph.h+=delta;g.inspector.h+=delta;
+    if(g.main.w>0)g.main.h+=delta;
+    g.splitter.y+=delta;g.bank.y+=delta;g.bank.h-=delta;
     return g;
 }
 constexpr int pageBank(const Geometry& g,int direction) noexcept {
@@ -167,17 +182,31 @@ struct DelayAlignmentGeometry {
 };
 inline DelayAlignmentGeometry delayAlignment(Rect panel,double ms,double range) noexcept {
     DelayAlignmentGeometry g;
-    if(panel.w<200||panel.h<124||!std::isfinite(ms)||!std::isfinite(range)||range<=0.)return g;
+    if(panel.w<200||panel.h<100||!std::isfinite(ms)||!std::isfinite(range)||range<=0.)return g;
     g.range=std::min(500.,range);
-    const int height=std::clamp(panel.h-83,40,83),width=(height*3+2)/4;
+    const int height=std::clamp(panel.h-68,26,83),width=(height*3+2)/4;
     g.start=panel.x+12+width;g.end=panel.x+panel.w-12-width;
     g.travel=g.end-g.start;if(g.travel<=0)return g;
     g.current=g.start+int(std::round(std::clamp(ms/g.range,0.,1.)*g.travel));
-    const int speakerY=panel.y+34;
+    g.dimensionY=panel.y+panel.h-29;g.rulerY=panel.y+panel.h-16;
+    // Keep the ruler fixed, with the cabinets just above the dimension label.
+    // Preserve room for the reference/drag captions at the minimum panel size.
+    const int speakerY=std::max(panel.y+34,g.dimensionY-17-height);
     g.reference={g.start-width,speakerY,width,height};
     g.delayed={g.current,speakerY,width,height};
-    g.dimensionY=panel.y+panel.h-29;g.rulerY=panel.y+panel.h-16;
     g.fits=true;return g;
+}
+// Preserve an already owned pin. Otherwise a device-only click may bind
+// a unique free pin; ambiguous crossover destinations need a named choice.
+template<typename Ports>
+constexpr int uniqueDlmsPort(const Ports& ports,int existingOrdinal=-1) noexcept {
+    int only=-1,count=0;
+    for(const auto& port:ports){
+        if(port.occupied||port.physical<0||port.ordinal<0)continue;
+        if(port.ordinal==existingOrdinal)return port.physical;
+        only=port.physical;++count;
+    }
+    return count==1?only:-1;
 }
 // Generic editable stereo 4-way seed; never selects or arms physical pins.
 inline constexpr std::array<double,3> defaultSplits{80.,250.,2400.};
