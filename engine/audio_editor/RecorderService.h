@@ -17,6 +17,8 @@ struct RecorderSnapshot{
     double seconds{};
     std::filesystem::path directory;
     std::vector<SealedTake> sealed;
+    std::shared_ptr<const ProgressivePeaks<1024>::View> liveWave;
+    StereoPeak recentPeak;
     std::string error;
 };
 // Owns the recorder thread and stable ingress for the application lifetime.
@@ -111,7 +113,10 @@ private:
                 s.framesWritten+=part.frames;
                 s.seconds+=double(part.frames)/part.rate;
             }
-            if(s.rate){s.framesWritten+=c.sink->activeFrames();s.seconds+=double(c.sink->activeFrames())/s.rate;}
+            if(s.rate){s.framesWritten+=c.sink->activeFrames();s.seconds+=double(c.sink->activeFrames())/s.rate;
+                s.liveWave=std::make_shared<const ProgressivePeaks<1024>::View>(c.sink->peaks().snapshot());
+                if(phase==CapturePhase::recording)s.recentPeak=c.sink->recentPeak();
+            }
         }
         std::lock_guard lock(mutex_);
         s.revision=published_.revision+1;s.desired=command_.mode;

@@ -48,7 +48,8 @@ public:
     const std::string& error()const noexcept{return error_;}
     std::uint64_t activeFrames()const noexcept{return writer_?writer_->frames():0;}
     unsigned activeRate()const noexcept{return rate_;}
-    const ProgressivePeaks<>& peaks()const noexcept{return peaks_;}
+    const ProgressivePeaks<1024>& peaks()const noexcept{return peaks_;}
+    StereoPeak recentPeak()const noexcept{return recent_;}
     bool failed()const noexcept{return !error_.empty();}
     template<class Block>
     bool append(const Block& b){
@@ -63,6 +64,8 @@ public:
             return fail("Recording write failed; partial file retained");
         if(!peaks_.append(b.left.data(),b.right.data(),static_cast<int>(b.frames)))
             return fail("Recording waveform index failed");
+        recent_={};
+        for(unsigned i=0;i<b.frames;++i)recent_.add(b.left[i],b.right[i]);
         // Header checkpoint approximately every second of committed PCM.
         if(writer_->frames()-checkpointFrames_>=rate_){
             if(!writer_->checkpoint())return fail("Recording checkpoint failed; partial retained");
@@ -82,7 +85,7 @@ private:
         if(!stream_)return fail("Cannot open take part");
         writer_=std::make_unique<Wav24Writer>(stream_,rate);
         if(!writer_->good())return fail("Cannot write WAV header");
-        epoch_=epoch;rate_=rate;checkpointFrames_=0;peaks_=ProgressivePeaks<>{};
+        epoch_=epoch;rate_=rate;checkpointFrames_=0;peaks_=ProgressivePeaks<1024>{};
         return true;
     }
     bool seal(){
@@ -112,7 +115,7 @@ private:
     fs::path directory_,partial_,final_;
     std::ofstream stream_;
     std::unique_ptr<Wav24Writer> writer_;
-    ProgressivePeaks<> peaks_;
+    ProgressivePeaks<1024> peaks_;StereoPeak recent_;
     std::vector<SealedTake> sealed_;
     std::string error_;
     std::uint64_t epoch_{},checkpointFrames_{};

@@ -3,6 +3,7 @@
 #include "RecordingFileSink.h"
 #include "StereoRateConverter.h"
 #include <iomanip>
+#include <functional>
 #include <locale>
 #include <map>
 #include <set>
@@ -113,6 +114,45 @@ public:
            !project_.append(id,project_.state().length(),0,total))return fail("Import timeline failed; media retained");
         assets_.emplace(id,total);nextAsset_=id+1;return true;
     }
+    // Receipt and timeline share the same atomic manifest. Even if a take
+    // was deleted from the timeline later, it must not be imported again.
+    bool admitTake(const fs::path& file){
+        const auto rel=file.lexically_relative(root_);
+        if(!validReceipt(rel))return fail("Invalid take ownership");
+        const auto key=rel.generic_string();
+        if(receipts_.count(key))return true;
+        if(receipts_.size()>=maxSpans)return fail("Take receipt limit");
+        if(!adopt(file,true))return false;
+        receipts_.insert(key);return true;
+    }
+    // Only sealed files; never touch an active .partial or infer PCM from
+    // file length. Source files remain intact even if recovery fails.
+    bool recoverSealed(const std::function<bool()>& cancel){
+        std::error_code ec;const auto takes=root_/"takes";
+        if(!fs::exists(takes,ec))return !ec;
+        std::vector<fs::path> files;
+        for(fs::directory_iterator it(takes,ec),end;!ec&&it!=end;it.increment(ec)){
+            if(cancel())return false;
+            if(it->is_symlink(ec)||!it->is_directory(ec))continue;
+            for(fs::directory_iterator part(it->path(),ec),last;!ec&&part!=last;part.increment(ec)){
+                if(cancel())return false;
+                if(part->is_symlink(ec)||!part->is_regular_file(ec)||!validReceipt(part->path().lexically_relative(root_)))continue;
+                if(files.size()>=maxSpans)return fail("Take recovery limit");
+                files.push_back(part->path());
+            }
+            if(ec)return fail("Cannot scan take folder");
+        }
+        if(ec)return fail("Cannot scan take folder");
+        std::sort(files.begin(),files.end(),[](const auto& a,const auto& b){
+            if(a.parent_path()!=b.parent_path())return a.parent_path()<b.parent_path();
+            const auto x=a.filename().string(),y=b.filename().string();
+            return x.size()!=y.size()?x.size()<y.size():x<y;
+        });
+        for(const auto& file:files){
+            if(cancel()||!admitTake(file))return false;
+        }
+        return true;
+    }
     // Versioned, bounded text manifest. Immutable assets remain even if
     // currently unreferenced (undo/history may still reference them).
     // Publish atomically on same filesystem; preserve old manifest on error.
@@ -123,7 +163,7 @@ public:
         std::ofstream out(tmp,std::ios::binary|std::ios::trunc);
         out.imbue(std::locale::classic());out<<std::setprecision(17);
         const auto& s=project_.state();
-        out<<"ARSONEDITOR 1 "<<project_.rate()<<' '<<s.revision<<' '<<assets_.size()<<' '<<s.clips.size()<<'\n';
+        out<<"ARSONEDITOR 2 "<<project_.rate()<<' '<<s.revision<<' '<<assets_.size()<<' '<<s.clips.size()<<' '<<receipts_.size()<<'\n';
         for(const auto& [id,frames]:assets_)out<<id<<' '<<frames<<'\n';
         for(const auto& c:s.clips){
             out<<c.id<<' '<<c.start<<' '<<c.spans.size()<<'\n';
@@ -133,6 +173,7 @@ public:
                 out<<'\n';
             }
         }
+        for(const auto& key:receipts_)out<<std::quoted(key)<<'\n';
         out.flush();out.close();if(!out)return fail("Cannot save project; prior manifest retained");
 #if defined(_WIN32)
         if(!::MoveFileExW(tmp.c_str(),dest.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH))
@@ -154,8 +195,10 @@ public:
         std::string magic;unsigned version=0,rate=0;std::size_t count=0,clips=0;
         Snapshot s;
         if(!(in>>magic>>version>>rate>>s.revision>>count>>clips)||
-           magic!="ARSONEDITOR"||version!=1||rate<8000||rate>384000||
+           magic!="ARSONEDITOR"||(version!=1&&version!=2)||rate<8000||rate>384000||
            count>maxSpans||clips>maxSpans)return fail("Invalid project header");
+        std::size_t receiptCount=0;
+        if(version==2&&(!(in>>receiptCount)||receiptCount>maxSpans))return fail("Invalid receipt count");
         Project candidate(rate);std::map<Id,Frame> assets;Id highest=0;
         for(std::size_t i=0;i<count;++i){
             Id id=0;Frame frames=0;
@@ -181,9 +224,15 @@ public:
             }
             s.clips.push_back(std::move(c));
         }
+        std::set<std::string> receipts;
+        for(std::size_t i=0;i<receiptCount;++i){
+            std::string key;
+            if(!(in>>std::quoted(key))||!validReceipt(fs::path(key))||!receipts.insert(key).second)
+                return fail("Invalid take receipt");
+        }
         in>>std::ws;
         if(!in.eof()||!candidate.restore(std::move(s)))return fail("Invalid timeline");
-        root_=folder;project_=std::move(candidate);assets_=std::move(assets);nextAsset_=highest+1;
+        root_=folder;project_=std::move(candidate);assets_=std::move(assets);receipts_=std::move(receipts);nextAsset_=highest+1;
         return true;
     }
     // Separate reader instances for each job, bounded open handles.
@@ -202,9 +251,19 @@ public:
     };
     Reader reader()const{return Reader(root_);}
 private:
+    static bool validReceipt(const fs::path& p){
+        if(p.is_absolute()||p.has_root_path())return false;
+        auto it=p.begin();if(it==p.end()||*it++!="takes")return false;
+        if(it==p.end())return false;
+        const auto dir=(it++)->string();
+        if(dir.rfind("Take-",0)!=0||it==p.end())return false;
+        const auto name=(it++)->string();
+        return it==p.end()&&name.size()>9&&name.rfind("Part-",0)==0&&name.ends_with(".wav")&&
+            std::all_of(name.begin()+5,name.end()-4,[](char c){return c>='0'&&c<='9';});
+    }
     static fs::path mediaPath(const fs::path& root,Id id){return root/"media"/(std::to_string(id)+".wav");}
     bool fail(const char* why){error_=why;return false;}
-    Project project_;fs::path root_;std::map<Id,Frame> assets_;Id nextAsset_{1};std::string error_;
+    Project project_;fs::path root_;std::map<Id,Frame> assets_;std::set<std::string> receipts_;Id nextAsset_{1};std::string error_;
 };
 // Shared frozen render; one pass yields actual peak/normalization target.
 // Caller verifies revision before applying gain. Cancellation never mutates

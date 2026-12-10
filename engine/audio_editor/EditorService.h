@@ -98,13 +98,13 @@ private:
             // misroute a completed recording into the newly opened session.
             const auto owner=take.file.parent_path().parent_path().parent_path();
             if(owner==store_.root()){
-                if(store_.adopt(take.file,true)){
+                if(store_.admitTake(take.file)){
                     dirty_=true;persist();wave_.reset();
                     publish(0,!dirty_,dirty_?"Take retained; project save failed":"Take added");
                 }else publish(0,false,"Take retained at "+take.file.string()+": "+store_.error());
             }else{
                 ProjectStore other(store_.project().rate());
-                if(!other.open(owner)||!other.adopt(take.file,true)||!other.save())
+                if(!other.open(owner)||!other.admitTake(take.file)||!other.save())
                     publish(0,false,"Take retained at "+take.file.string()+"; reopen original project to import");
             }
         }
@@ -146,9 +146,18 @@ private:
             if(dirty_&&!persist()){msg="Save current project first";break;}
             ProjectStore next(p.rate());
             ok=c.op==EditorOp::create?next.create(c.path):next.open(c.path);
-            if(ok){preview_.stop();store_=std::move(next);wave_.reset();dirty_=false;}
+            if(ok){
+                preview_.stop();store_=std::move(next);wave_.reset();dirty_=false;
+                if(c.op==EditorOp::open){
+                    const auto revision=store_.project().state().revision;
+                    const bool recovered=store_.recoverSealed(cancel);
+                    if(revision!=store_.project().state().revision){dirty_=true;persist();}
+                    if(!recovered||dirty_)msg="Project opened; some takes retained for recovery";
+                    else if(revision!=store_.project().state().revision)msg="Project opened; recovered recording";
+                }
+            }
             else msg=next.error();
-            publish(c.id,ok,ok?"Project opened":msg);return;
+            publish(c.id,ok,msg.empty()?"Project opened":msg);return;
         }
         case EditorOp::importAudio:
             if(ensureProject())ok=decoder_?decoder_(store_,c.path,cancel):store_.adopt(c.path,false);

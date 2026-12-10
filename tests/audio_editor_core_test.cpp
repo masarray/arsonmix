@@ -266,6 +266,22 @@ int main(){
         CHECK(waitFor([&]{auto v=service.view();return v&&v->ack==2;}));
         CHECK(!preview.requested()&&preview.pull(l.data(),r.data(),4,48000,true)==0);
     }
+    {
+        ProjectStore recovery(48000);CHECK(recovery.create(root/"recovery"));
+        RecordingFileSink sink;CHECK(sink.begin(recovery.root()/"takes",1));
+        CaptureIngress<4,4> q;CHECK(q.open(1));float x[4]{.125f,.25f,.5f,.75f};
+        CHECK(q.push(1,1,48000,x,x,4));CHECK(sink.append(*q.front()));q.consume();
+        CHECK(sink.recentPeak().maxL==.75f&&sink.peaks().snapshot().frames==4);
+        CHECK(sink.finish());
+        ProjectStore reopened(48000);CHECK(reopened.open(recovery.root()));
+        CHECK(reopened.recoverSealed([]{return false;}));CHECK(reopened.project().state().length()==4);
+        CHECK(reopened.save());
+        ProjectStore again(48000);CHECK(again.open(recovery.root()));
+        CHECK(again.recoverSealed([]{return false;}));CHECK(again.project().state().length()==4);
+        CHECK(again.project().erase({0,4},true));CHECK(again.save());
+        CHECK(reopened.open(recovery.root()));CHECK(reopened.recoverSealed([]{return false;}));
+        CHECK(reopened.project().state().length()==0);
+    }
     CHECK(std::filesystem::remove_all(root)>0);
     std::cout<<"Audio Editor timeline PCM, capture prefix, real disk WAV24 record/edit/export, real peaks and workspace geometry PASS\n";
 }

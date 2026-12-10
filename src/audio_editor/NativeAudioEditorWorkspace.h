@@ -3,6 +3,7 @@
 #include "../../engine/audio_editor/EditorService.h"
 #include "../../engine/audio_editor/WorkspacePlacement.h"
 #include "../NativeOwnedFloatingWindow.h"
+#include "../MixerLedMeter.h"
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_gui_extra/juce_gui_extra.h>
 #include <ARMixReverbInterBinary.h>
@@ -121,7 +122,7 @@ class Workspace final:public juce::Component,private juce::Timer{
 public:
     Workspace(EditorService& service,RecorderService& recorder,PreviewTransport& preview)
         :service_(service),recorder_(recorder),preview_(preview),grain_(brushed()){
-        setOpaque(true);setWantsKeyboardFocus(true);
+        setOpaque(true);setWantsKeyboardFocus(true);meterPainter_.prepare(20);
         add(header_,"Dock L","arrow-left-right.svg",84,[this]{place(Placement::dockLeft);});
         add(header_,"Dock R","arrow-left-right.svg",84,[this]{place(Placement::dockRight);});
         add(header_,"Float","scan.svg",76,[this]{place(Placement::floating);});
@@ -183,18 +184,24 @@ public:
             it->key->setBounds(right.removeFromRight(w));right.removeFromRight(5);
         }
         titleText_=right;
+        const bool narrow=area.getWidth()<900;
         const bool compactTransport=area.getWidth()<1180;
-        transport_=area.removeFromTop(compactTransport?92:81);area.removeFromTop(5);
+        transport_=area.removeFromTop(narrow?138:92);area.removeFromTop(5);
         auto tr=transport_.reduced(8,4);
+        auto second=narrow?tr.removeFromBottom(58):RectI{};
         auto left=tr.removeFromLeft(compactTransport?150:170);
         captureLabel_=left.removeFromTop(13);layoutSingle(captureKeys_,left.removeFromTop(33),false);
         captureStatus_=left.removeFromTop(18);tr.removeFromLeft(8);
         auto audition=tr.removeFromLeft(compactTransport?204:240);
         auditionLabel_=audition.removeFromTop(13);layoutSingle(audition_,audition.removeFromTop(33),true);
         auditionStatus_=audition.removeFromTop(18);tr.removeFromLeft(8);
-        auto tc=tr.removeFromLeft(std::min(254,std::max(110,tr.getWidth()/2)));
+        if(narrow)tr=second;
+        auto tc=tr.removeFromLeft(std::min(254,std::max(110,tr.getWidth()/3)));
         cursorLabel_=tc.removeFromTop(13);cursorDisplay_=tc.removeFromTop(40);
         tr.removeFromLeft(8);
+        auto meter=tr.removeFromLeft(std::min(160,std::max(0,tr.getWidth()/2)));
+        meterLabel_=meter.removeFromTop(13);meterBounds_=meter.removeFromTop(26);
+        tr.removeFromLeft(6);
         navLabel_=tr.removeFromTop(13);layoutSingle(nav_,tr.removeFromTop(28),compactTransport);
         formatStatus_=tr.removeFromTop(20);
         const bool compactEdit=area.getWidth()<1200;
@@ -235,6 +242,8 @@ public:
         label(g,previewText(),auditionStatus_,10,0xffb3c9c8);
         label(g,"EDIT CURSOR",cursorLabel_,10);
         recess(g,cursorDisplay_);label(g,time(cursor_),cursorDisplay_.reduced(8,0),23.f,0xffd0e4d7);
+        label(g,"CAPTURE LEVEL",meterLabel_,9);
+        if(g.clipRegionIntersects(meterBounds_))paintMeter(g);
         label(g,"VIEW / SNAP",navLabel_,10);
         label(g,juce::String(rate())+" Hz · Stereo · WAV24",formatStatus_,10);
         label(g,"TOOLS       CLIP / PROCESS                                  HISTORY",toolbar_.reduced(8,2).withHeight(13),9,0xffaeb9b9);
@@ -255,10 +264,10 @@ public:
         selection_={anchor_,anchor_};gesture_=Gesture::range;dragClip_=0;
         if(view_&&e.y<plot_.getY()+20){
             for(const auto& c:view_->timeline.clips){
-                if(c.start<=anchor_&&anchor_<c.end()){
-                    dragClip_=c.id;dragClipRange_={c.start,c.end()};
+                if(c.start<=anchor_&&anchor_<(c.start+c.length())){
+                    dragClip_=c.id;dragClipRange_={c.start,(c.start+c.length())};
                     if(std::abs(e.x-xAt(c.start))<=7)gesture_=Gesture::trimLeft;
-                    else if(std::abs(e.x-xAt(c.end()))<=7)gesture_=Gesture::trimRight;
+                    else if(std::abs(e.x-xAt((c.start+c.length())))<=7)gesture_=Gesture::trimRight;
                     else gesture_=Gesture::move;
                     selection_=dragClipRange_;break;
                 }
@@ -348,6 +357,16 @@ private:
             c.key->compact(compact);c.key->setBounds(x,y,w,28);x+=w+4;
         }
     }
+    void paintMeter(juce::Graphics& g){
+        if(meterBounds_.isEmpty())return;
+        juce::Graphics::ScopedSaveState save(g);g.reduceClipRegion(meterBounds_);
+        const float scale=std::min(float(meterBounds_.getWidth())/280.f,float(meterBounds_.getHeight())/24.f);
+        if(scale<=0)return;
+        g.setColour(color(0xff10191c));g.fillRect(meterBounds_);
+        g.addTransform(juce::AffineTransform(0,-scale,float(meterBounds_.getX())+280.f*scale,
+            scale,0,float(meterBounds_.getY())));
+        meterPainter_.paint(g,0,0,meterL_);meterPainter_.paint(g,12,0,meterR_);
+    }
     void timerCallback()override{refresh();}
     void refresh(){
         const auto next=service_.view();const auto oldLength=length();const auto old= view_;
@@ -356,6 +375,12 @@ private:
         const bool activeCapture=capture.revision!=capture_.revision||capture.desired!=capture_.desired;
         const bool activePreview=ps.phase!=previewState_.phase||ps.cursor!=previewState_.cursor;
         capture_=capture;previewState_=ps;view_=next;
+        const auto db=[](float a,float b){return 20.f*std::log10(std::max(1e-6f,std::max(std::abs(a),std::abs(b))));};
+        const auto now=juce::Time::getMillisecondCounterHiRes();
+        const auto& peak=capture_.recentPeak;
+        const bool meterChanged=meterL_.observe(activeCapture,peak.present?db(peak.minL,peak.maxL):-120.f,now,20);
+        const bool meterChangedR=meterR_.observe(activeCapture,peak.present?db(peak.minR,peak.maxR):-120.f,now,20);
+        if(meterChanged||meterChangedR)repaint(meterBounds_);
         if(changed){
             if(view_&&(!old||old->folder!=view_->folder||old->timeline.revision!=view_->timeline.revision)){
                 cursor_=std::clamp<Frame>(cursor_,0,length());
@@ -371,7 +396,7 @@ private:
         if(activePreview&&ps.phase==PreviewTransport::Phase::playing){cursor_=ps.cursor;ensureCursorVisible();}
         if(changed)repaint();
         else{
-            if(activeCapture)repaint(captureStatus_);
+            if(activeCapture){repaint(captureStatus_);repaint(overview_);}
             if(activePreview){repaint(auditionStatus_);repaint(cursorDisplay_);repaint(timeline_);}
         }
     }
@@ -421,7 +446,7 @@ private:
     Frame snapFrame(Frame f)const{
         if(!snap_||!view_)return f;
         Frame best=f;int dist=7;
-        for(const auto& c:view_->timeline.clips)for(const auto edge:{c.start,c.end()}){
+        for(const auto& c:view_->timeline.clips)for(const auto edge:{c.start,(c.start+c.length())}){
             const int d=std::abs(xAt(edge)-xAt(f));if(d<dist){dist=d;best=edge;}
         }
         return best;
@@ -448,8 +473,8 @@ private:
             if(i<8)label(g,time(at),{x+3,ruler_.getY(),std::max(30,plot_.getWidth()/8-4),ruler_.getHeight()},9,0xffa9b7b8);
         }
         if(view_)for(const auto& c:view_->timeline.clips){
-            if(c.end()<=viewStart_||c.start>=viewStart_+visibleFrames_)continue;
-            const auto rr=RectI(xAt(c.start),plot_.getY(),std::max(1,xAt(c.end())-xAt(c.start())),plot_.getHeight()).getIntersection(plot_);
+            if((c.start+c.length())<=viewStart_||c.start>=viewStart_+visibleFrames_)continue;
+            const auto rr=RectI(xAt(c.start),plot_.getY(),std::max(1,xAt((c.start+c.length()))-xAt(c.start())),plot_.getHeight()).getIntersection(plot_);
             g.setColour(color(0xff1d3439));g.fillRect(rr);
             g.setColour(color(0xff345c60));g.fillRect(rr.withHeight(19));
             g.setColour(color(0xff639592));g.drawRect(rr,1);
@@ -482,9 +507,22 @@ private:
         }
         if(cursor_>=viewStart_&&cursor_<=viewStart_+visibleFrames_){g.setColour(color(0xffe3c17f));g.drawVerticalLine(xAt(cursor_),float(plot_.getY()),float(plot_.getBottom()));}
         g.setColour(color(0xff10191c));g.fillRect(overview_);
+        if(capture_.liveWave&&!capture_.liveWave->bins.empty()&&
+           (capture_.desired!=CaptureIntent::stopped||capture_.phase==CapturePhase::finalizing)){
+            const auto& bins=capture_.liveWave->bins;
+            const float mid=float(overview_.getCentreY()),scale=float(overview_.getHeight())*.46f;
+            const float dx=float(overview_.getWidth())/float(bins.size());
+            g.setColour(color(0xff77bcb8));
+            for(std::size_t i=0;i<bins.size();++i){
+                const auto& b=bins[i];if(!b.present)continue;
+                const float lo=std::clamp(std::min(b.minL,b.minR),-1.f,1.f),hi=std::clamp(std::max(b.maxL,b.maxR),-1.f,1.f);
+                g.fillRect(float(overview_.getX())+float(i)*dx,mid-hi*scale,std::max(1.f,dx),std::max(1.f,(hi-lo)*scale));
+            }
+            return;
+        }
         if(length()&&view_){
             const auto ox=[&](Frame f){return overview_.getX()+int(double(f)*overview_.getWidth()/length());};
-            for(const auto& c:view_->timeline.clips){g.setColour(color(0xff356065));g.fillRect(ox(c.start),overview_.getY()+3,std::max(1,ox(c.end())-ox(c.start())),std::max(1,overview_.getHeight()-6));}
+            for(const auto& c:view_->timeline.clips){g.setColour(color(0xff356065));g.fillRect(ox(c.start),overview_.getY()+3,std::max(1,ox((c.start+c.length()))-ox(c.start())),std::max(1,overview_.getHeight()-6));}
             g.setColour(color(0xffa0c8c3));g.drawRect(ox(viewStart_),overview_.getY(),std::max(1,ox(std::min(length(),viewStart_+visibleFrames_))-ox(viewStart_)),overview_.getHeight(),1);
         }
     }
@@ -533,7 +571,7 @@ private:
     }
     void trimSelection(){
         if(!selection_.valid()||!view_)return;
-        for(const auto& clip:view_->timeline.clips)if(clip.start<=selection_.begin&&selection_.end<=clip.end()){
+        for(const auto& clip:view_->timeline.clips)if(clip.start<=selection_.begin&&selection_.end<=(clip.start+clip.length())){
             EditorCommand c;c.op=EditorOp::trim;c.clip=clip.id;c.range=selection_;submit(c);break;
         }
     }
@@ -593,6 +631,9 @@ private:
     juce::TextEditor start_,end_;std::unique_ptr<juce::FileChooser> chooser_;
     RectI title_,titleText_,transport_,toolbar_,footer_,timeline_,rail_,ruler_,plot_,overview_,
         captureLabel_,captureStatus_,auditionLabel_,auditionStatus_,cursorLabel_,cursorDisplay_,navLabel_,formatStatus_,fieldLabel_,footerText_;
+    RectI meterLabel_,meterBounds_;
+    armix::ui::meter::PortraitLedPainter meterPainter_;
+    armix::ui::meter::LaneState meterL_,meterR_;
     std::shared_ptr<const EditorView> view_;RecorderSnapshot capture_;PreviewTransport::Status previewState_;
     Range selection_{},dragClipRange_{},requestedRange_{};Frame cursor_{},anchor_{},viewStart_{},visibleFrames_{1};
     Id dragClip_{};unsigned requestedColumns_{};std::uint64_t serial_{};
