@@ -6,14 +6,14 @@ const REPO='masarray/arsonmix';
 const CONTROL_ISSUE=450;
 const M9_BETA='v0.5.0-beta.1';
 const WEBVIEW_BETA='v0.5.0-beta.2';
-const BROWSER_BETAS=new Set(['v0.5.0-beta.3','v0.5.0-beta.4','v0.5.0-beta.5']);
+const BROWSER_BETAS=new Set(['v0.5.0-beta.3','v0.5.0-beta.4','v0.5.0-beta.5','v0.5.0-beta.6']);
 const M9_RC_SHA='1da5c586e05a8efad5913b85e76fbaecf50b8dba';
 const M9_RC_RUN=47472682079;
 const M9_RC_JOB=145524749521;
 const M9_RC_ARTIFACT=15913824733;
 const M9_RC_ARTIFACT_DIGEST='sha256:ffdcec56f98dde73b6db6dced1c725fb415a42ce659cf5b57b3658e7231b6cc4';
 export function parseReleaseCommand(body) {
-  const m=/^\/arsonmix-release (v\d+\.\d+\.\d+-alpha\.\d+|v0\.5\.0-beta\.[12345]) ([0-9a-f]{40})(?: ([1-9][0-9]{5,19}))?$/.exec(
+  const m=/^\/arsonmix-release (v\d+\.\d+\.\d+-alpha\.\d+|v0\.5\.0-beta\.[123456]) ([0-9a-f]{40})(?: ([1-9][0-9]{5,19}))?$/.exec(
     typeof body==='string'?body.trim():'');
   if (!m || (m[3] && !BROWSER_BETAS.has(m[1]))) return null;
   return {tag:m[1],sha:m[2],branch:'releases/alpha/'+m[1],...(m[3]?{promoteRun:m[3]}:{})};
