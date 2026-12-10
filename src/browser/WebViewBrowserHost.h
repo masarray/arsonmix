@@ -198,7 +198,8 @@ private:
     bool applyMixerRegion(){
         if(!dockedMixerHandle_||windowPixels_.isEmpty()||dockPixels_.isEmpty())return false;
         std::vector<juce::Rectangle<int>> foreground;
-        if(!mixerModalActive_){
+        const bool mixerModal=mixerModalActive_&&embeddedView_==nullptr;
+        if(!mixerModal&&embeddedView_==nullptr){
             foreground.reserve(foregroundCss_.size());
             const auto scale=float(dockDpi_*ribbonZoom_);
             for(const auto r:foregroundCss_){
@@ -208,7 +209,7 @@ private:
             }
         }
         if(lastOcclusionValid_&&lastMixerHandle_==dockedMixerHandle_&&lastWindowPixels_==windowPixels_&&
-           lastDockPixels_==dockPixels_&&lastModal_==mixerModalActive_&&lastForeground_==foreground)return true;
+           lastDockPixels_==dockPixels_&&lastModal_==mixerModal&&lastForeground_==foreground)return true;
         const auto make=[](juce::Rectangle<int> r){return CreateRectRgn(r.getX(),r.getY(),r.getRight(),r.getBottom());};
         auto region=make(windowPixels_);
         if(!region)return false;
@@ -217,14 +218,14 @@ private:
             const bool ok=CombineRgn(region,region,part,mode)!=ERROR;
             DeleteObject(part);return ok;
         };
-        bool ok=mixerModalActive_||combine(dockPixels_,RGN_DIFF);
+        bool ok=mixerModal||combine(dockPixels_,RGN_DIFF);
         for(const auto rect:foreground)if(ok)ok=combine(rect,RGN_OR);
         if(!ok||!SetWindowRgn(dockedMixerHandle_,region,TRUE)){
             DeleteObject(region); // system takes ownership on success only
             return false;
         }
         lastMixerHandle_=dockedMixerHandle_;lastWindowPixels_=windowPixels_;lastDockPixels_=dockPixels_;
-        lastModal_=mixerModalActive_;lastForeground_=std::move(foreground);lastOcclusionValid_=true;
+        lastModal_=mixerModal;lastForeground_=std::move(foreground);lastOcclusionValid_=true;
         return true;
     }
     HWND dockedMixerHandle_{},lastMixerHandle_{};

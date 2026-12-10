@@ -15,6 +15,8 @@ int main(){
     for(int w:{87,112,190})for(int h=70;h<=336;++h){const auto f=ariFaderGeometry(w,h);
         check(f.width>0&&f.width<=36&&f.height<=77&&std::abs(f.height*36-f.width*77)<=18);
         check(f.travel>0&&f.top+f.bottom+f.travel==h);
+        const int center=w*65/100,left=center-f.width/2,right=left+f.width;
+        check(left>=35&&right<=w-12);
     }
     check(ariFaderGeometry(190,210).width==36&&ariFaderGeometry(190,210).height==77);
     check(!layout(1023,768,8,0).fits);

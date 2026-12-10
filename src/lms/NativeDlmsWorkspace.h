@@ -45,7 +45,7 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
     bool afsInlineActive_=false;
     bool floatingAfsVisible()const{return afsFloat_&&afsFloat_->isVisible();}
     R afsBounds()const{
-        const int y=chainKey(8).getBottom()+8;
+        const int y=chainKey(9).getBottom()+8;
         const int bottom=focus_?getHeight()-footer-6:geo_.bank.y-37;
         return {8,y,std::max(0,getWidth()-16),std::max(0,bottom-y)};
     }
@@ -221,7 +221,7 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
     R titleKey(int n)const {const int w=std::clamp((getWidth()-110)/3,52,getWidth()<1024?90:130);return {getWidth()-12-(3-n)*(w+5)+5,graphHeaderY()+3,w,26};}
     R filterKey()const{return titleKey(bankFocus()?2:0);}
     R inspectorRect()const{return geo_.inspectorOverlay?R(std::max(8,getWidth()-365),geo_.graph.y,std::min(347,getWidth()-16),std::min(getHeight()-geo_.graph.y-footer,std::max(260,geo_.graph.h))):rect(geo_.inspector);}
-    R fader(int i)const {const auto b=meterBox(strip(i));const int width=std::clamp(b.getWidth()/5,18,32);return {b.getX()+b.getWidth()*65/100-width/2,b.getY(),width,b.getHeight()};}
+    R fader(int i)const {const auto b=meterBox(strip(i));const int width=std::max(18,ariFaderGeometry(b.getWidth(),b.getHeight()).width);return {b.getX()+b.getWidth()*65/100-width/2,b.getY(),width,b.getHeight()};}
     static void identity(juce::Graphics& g,R r,juce::Colour c,juce::Colour bottom){
         g.setGradientFill(juce::ColourGradient(c,0.f,float(r.getY()),bottom,0.f,float(r.getBottom()),false));
         g.fillRoundedRectangle(r.toFloat(),2.f);
@@ -237,7 +237,7 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
     int gainTravel(int i)const{return capGeometry(i).travel;}
     int gainY(int i,double gain)const {const auto f=fader(i);const auto c=capGeometry(i);return f.getY()+c.top+juce::roundToInt((6.-std::clamp(gain,-60.,6.))*c.travel/66.);}
     static bool levelTick(int h,int db){return h>=112||db==0||db==-24||db==-48||db==-60;}
-    static bool gainTick(int h,int db){return h>=170||(h>=112?(db!=0):(db==6||db==-24||db==-60));}
+    static bool gainTick(int travel,int db){return travel>=132||(travel>=84?db!=0:travel>=40?(db==6||db==-24||db==-60):(db==6||db==-60));}
     void levelLane(juce::Graphics& g,int x,R b,const armix::ui::meter::LaneState& state){
         const R lane(x-3,b.getY(),16,b.getHeight());
         recess(g,lane);g.setColour(juce::Colour(0xff06121a));g.fillRect(lane.reduced(2,1));
@@ -255,7 +255,7 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
         auto lcd=faderDisplay(s);recess(g,lcd);text(g,juce::String(p.gainDb,1)+" dB",lcd.withTrimmedRight(21),12.f,juce::Colour(0xff98e6f5),juce::Justification::centred);
         peakLamp(g,lcd.removeFromRight(20).reduced(2,2),lane);
         pocket(g,b);levelLane(g,b.getX()+7,b,lane);
-        pocket(g,f);
+        pocket(g,f.withSizeKeepingCentre(std::min(f.getWidth(),26),f.getHeight()));
         const auto geometry=capGeometry(i);
         const R rail(f.getCentreX()-2,f.getY()+geometry.top,4,geometry.travel);
         juce::ColourGradient track(juce::Colour(0xff030a10),0,float(rail.getY()),juce::Colour(0xff0a222e),0,float(rail.getBottom()),false);
@@ -272,7 +272,7 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
         const int labelX=b.getX()+22,leftW=std::max(1,f.getX()-labelX-3);
         for(int db:{0,-12,-24,-36,-48,-60}){if(!levelTick(b.getHeight(),db))continue;const int y=b.getY()+6+int((-db)*(b.getHeight()-12)/60);
             text(g,juce::String(db),{labelX,y-6,leftW,12},10.f,juce::Colour(0xffc3d0d4),juce::Justification::centredRight);}
-        for(int db:{6,0,-12,-24,-36,-48,-60}){if(!gainTick(f.getHeight(),db))continue;const int y=gainY(i,db);
+        for(int db:{6,0,-12,-24,-36,-48,-60}){if(!gainTick(geometry.travel,db))continue;const int y=gainY(i,db);
             text(g,(db>0?juce::String("+"):juce::String())+juce::String(db),{f.getRight()+2,y-6,std::max(1,b.getRight()-f.getRight()-3),12},10.f,juce::Colour(0xffc3d0d4),juce::Justification::centred);}
     }
     R mainPeqKey()const {const auto s=rect(geo_.main);const auto a=stripAnatomy(s.getHeight());return s.withTrimmedTop(a.sourceY+55).withHeight(25).reduced(5,0);}
@@ -717,7 +717,7 @@ public:
         setVisible(true);toFront(false);grabKeyboardFocus();refresh();startTimerHz(24);
     }
     void dismiss(){pressedAt_={-1,-1};stopTimer();closeAfs();menuId_.clear();filterOverlay_=false;closeDsp();split_=trim_=-1;divider_=false;setVisible(false);}
-    void visibilityChanged()override{if(!isShowing())telemetry_.select(-1,-1);}
+    void visibilityChanged()override{if(!isShowing()){pressedAt_={-1,-1};telemetry_.select(-1,-1);}}
     void resized()override {dspKnob_.reset();cancelEntry();split_=trim_=-1;knobDrag_=divider_=false;rebuild();updateAfsView();menuScroll_=std::clamp(menuScroll_,0,std::max(0,int(menuPorts_.size())+1-menuRows()));}
 #if defined(ARMIX_DLMS_FIELD_SMOKE)
     // Same compiled native component, isolated from device/session startup.
@@ -741,10 +741,13 @@ public:
             const int width=std::min(w,1280),height=std::max(1,h*width/w);
             return jpg&&jpeg.writeImageToStream(raster.rescaled(width,height,juce::Graphics::highResamplingQuality),*jpg);
         };
-        if(!save("desktop",1920,944,false,false)||!save("compact",1024,692,false,false)||
+        if(!save("full-height",1920,1020,false,false)||!save("full-height-dock",716,1012,false,false)||!save("desktop",1920,944,false,false)||!save("compact",1024,692,false,false)||
            !save("workarea",1366,652,false,false)||!save("browser-dock-956",956,936,false,false)||!save("browser-dock-716",716,936,false,false)||!save("browser-dock-544-tall",544,936,false,false)||!save("browser-dock-544",544,652,false,false)||!save("browser-dock-288",288,576,false,false)||!save("filter",1024,692,false,true)||
            !save("focus",1366,652,true,false))return 4;
         view.focus_=false;view.filterOverlay_=false;view.setSize(1024,692);view.rebuild();
+        bool returned=false;view.onExit=[&returned]{returned=true;};view.handlePress(view.chainKey(9).getCentre());
+        if(!returned)return 35;
+        view.onExit={};
         view.handlePress(view.rackRow(0,0).getCentre());
         if(view.dspId_!="OUT-1"||view.module_!=Module::peq)return 9;
         view.closeDsp();view.handlePress(view.rackRow(0,1).getCentre());

@@ -50,7 +50,7 @@ constexpr int meterRows(int bankHeight) noexcept {
 // gain anchor; render and relative drag use the same travel.
 struct AriFaderGeometry {int width,height,top,bottom,travel;};
 constexpr AriFaderGeometry ariFaderGeometry(int laneWidth,int laneHeight) noexcept {
-    const int maxW=std::clamp((laneWidth-38)*2/3,18,36);
+    const int maxW=std::clamp(laneWidth-58,18,36);
     const int maxH=std::max(1,std::min(77,laneHeight-26));
     const int w=std::max(1,std::min(maxW,maxH*36/77));
     const int h=(w*77+18)/36;
