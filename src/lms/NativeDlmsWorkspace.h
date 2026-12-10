@@ -95,7 +95,14 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
     juce::var pickerDeviceSnapshot_;
     struct DeviceChoice { juce::String name,backend; juce::var config; bool current=false; };
     std::vector<DeviceChoice> devices_;
-    std::array<bool,32> offlineMuted_{}; // unassigned UI only; new physical pins always start muted
+    std::array<bool,32> offlineMuted_{};
+    struct DeviceRouteIntent {std::string id;juce::String backend,playback;};
+    std::optional<DeviceRouteIntent> deviceIntent_;
+    struct VerifiedDeviceSelection {std::string id;juce::String backend,playback;};
+    std::array<VerifiedDeviceSelection,32> deviceSelections_{};
+    struct PendingDeviceRoute {DeviceRouteIntent intent;std::uint64_t epoch{};double next{},deadline{};};
+    std::optional<PendingDeviceRoute> pendingDeviceRoute_;
+    juce::String activeBackend_,activePlayback_;
     armix::ui::meter::PortraitLedPainter led_;
     std::array<armix::ui::meter::LaneState,32> lanes_{};
     int rows_=10,mainRows_=10;
@@ -127,7 +134,7 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
     bool focus_=false,linked_=true,divider_=false;
     std::string trimId_,menuId_,selectedOutput_;
     std::vector<LiveDryRoutingLab::DlmsPort> menuPorts_;
-    juce::String notice_,deviceLabel_,deviceRequest_;
+    juce::String notice_,deviceRequest_;
     // Custom owned inspector; selection and entry are presentation only.
     // All accepted edits still pass through the native session revision.
     std::string dspId_;
@@ -774,6 +781,7 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
         mainDirty=mainLanes_[1].observe(mainNew,20.f*std::log10(std::max(1.e-6f,main.right)),now,mainRows_)||mainDirty;
         if(designRev_!=model_.revision()||(design()&&rate(*design())!=graphRate_))rebuild();
         if(!dspId_.empty()&&!dspOutput())closeDsp();
+        serviceDeviceRoute(now);
         if(module_==Module::compressor&&dspOutput()){
             const auto* r=route(dspId_);const int pin=r?r->ordinal:-1;
             if(compEpoch_!=read_.epoch||compPlan_!=read_.preparedRevision||compRevision_!=read_.appliedRevision||compPin_!=pin){compHistory_.reset();compLastMs_=-1.;compEpoch_=read_.epoch;compPlan_=read_.preparedRevision;compRevision_=read_.appliedRevision;compPin_=pin;}
@@ -813,23 +821,76 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
         menuSelection_=-1;menuHover_={-1,-1};menuScroll_=0;
         loadMenuDevices();repaint();
     }
+    std::optional<std::size_t> outputIndex(const std::string& id)const{
+        if(const auto* d=design())for(std::size_t i=0;i<std::min(d->outputs.size(),offlineMuted_.size());++i)
+            if(d->outputs[i].outputId==id)return i;
+        return {};
+    }
+    bool outputMuted(const std::string& id)const{
+        if(const auto* r=route(id))return r->mute;
+        const auto i=outputIndex(id);return i&&offlineMuted_[*i];
+    }
+    const VerifiedDeviceSelection* deviceSelection(const std::string& id,std::size_t i)const{
+        const auto& s=deviceSelections_[i];
+        return s.id==id&&!s.playback.isEmpty()&&s.backend==activeBackend_&&s.playback==activePlayback_?&s:nullptr;
+    }
     void chooseMenuRow(int i){
         if(!menuRowEnabled(i))return;
         if(isDeviceRow(i)){selectDeviceRow(i);return;}
         i-=firstPortRow();
-        bool ok=false;if(!i)ok=model_.selectPort(menuRev_,menuEpoch_,menuId_,-1,{});
-        else {const auto& p=menuPorts_[static_cast<std::size_t>(i-1)];if(!p.occupied)ok=model_.selectPort(menuRev_,menuEpoch_,menuId_,p.physical,p.name);}
+        const auto id=menuId_;
+        const bool muted=outputMuted(id);
+        if(pendingDeviceRoute_&&pendingDeviceRoute_->intent.id==id)pendingDeviceRoute_.reset();
+        if(deviceIntent_&&deviceIntent_->id==id)deviceIntent_.reset(); // never bind over a newer explicit pin/unassign
+        bool ok=false;
+        if(!i){
+            ok=model_.selectPort(menuRev_,menuEpoch_,id,-1,{});
+            if(ok)if(const auto at=outputIndex(id))deviceSelections_[*at]={};
+        }else {
+            const auto& p=menuPorts_[static_cast<std::size_t>(i-1)];
+            if(!p.occupied)ok=model_.selectPort(menuRev_,menuEpoch_,id,p.physical,p.name,muted);
+        }
         notice_=ok?juce::String{}:juce::String("Output unavailable / choose another port");menuId_.clear();refresh();
     }
     void submitDevice(juce::var config,const juce::var& active){
-        if(!onDeviceApply)return;
+        if(!onDeviceApply||menuId_.empty())return;
         auto args=std::make_unique<juce::DynamicObject>();
         deviceRequest_="dlms-io-"+juce::Uuid().toString();
+        pendingDeviceRoute_.reset();
+        if(const auto i=outputIndex(menuId_))offlineMuted_[*i]=outputMuted(menuId_);
+        deviceIntent_=DeviceRouteIntent{menuId_,config.getProperty("backend",{}).toString(),
+            config.getProperty("playbackDevice",{}).toString()};
         args->setProperty("requestId",deviceRequest_);
         args->setProperty("expectedDeviceGeneration",active.getProperty("deviceGeneration",0));
         args->setProperty("config",config);
         notice_.clear();menuId_.clear();repaint();
         onDeviceApply(juce::var(args.release()));
+    }
+    void serviceDeviceRoute(double now){
+        if(!pendingDeviceRoute_||now<pendingDeviceRoute_->next)return;
+        auto& waiting=*pendingDeviceRoute_;
+        const auto& intent=waiting.intent;
+        if(waiting.epoch!=model_.deviceEpoch()||intent.backend!=activeBackend_||
+           intent.playback!=activePlayback_||!outputIndex(intent.id)){
+            pendingDeviceRoute_.reset();return;
+        }
+        const auto ports=model_.ports(intent.id);
+        const auto* owned=route(intent.id);
+        const int pin=uniqueDlmsPort(ports,owned?owned->ordinal:-1);
+        if(pin>=0){
+            const auto port=std::find_if(ports.begin(),ports.end(),[pin](const auto& p){return p.physical==pin;});
+            if((owned&&owned->ordinal==port->ordinal)||
+               model_.selectPort(model_.revision(),waiting.epoch,intent.id,pin,port->name,outputMuted(intent.id))){
+                pendingDeviceRoute_.reset();notice_.clear();repaint();return;
+            }
+        }else if(!ports.empty()){
+            const bool free=std::any_of(ports.begin(),ports.end(),[](const auto& p){return !p.occupied;});
+            notice_=free?"Device selected · choose its named output port":
+                "Device selected · no free output ports (MAIN / MON or another route)";
+            pendingDeviceRoute_.reset();repaint();return;
+        }
+        if(now>=waiting.deadline){notice_="Device selected · no verified output port available";pendingDeviceRoute_.reset();repaint();}
+        else waiting.next=now+160.;
     }
     void loadMenuDevices(){
         devices_.clear();pickerDeviceSnapshot_=juce::var{};
@@ -895,15 +956,27 @@ public:
     std::function<juce::var()> onDeviceInventory;
     std::function<void(juce::var)> onDeviceApply;
     void updateDeviceReadback(const juce::var& active){
-        const auto label=bool(active.getProperty("open",false))&&!bool(active.getProperty("driverReadbackStale",false))?
-            active.getProperty("playbackDevice",{}).toString()+" / "+active.getProperty("backend",{}).toString():juce::String{};
-        if(label!=deviceLabel_){deviceLabel_=label;}
+        const bool verified=bool(active.getProperty("open",false))&&!bool(active.getProperty("driverReadbackStale",false));
+        const auto backend=verified?active.getProperty("backend",{}).toString():juce::String{};
+        const auto playback=verified?active.getProperty("playbackDevice",{}).toString():juce::String{};
+        if(backend!=activeBackend_||playback!=activePlayback_){activeBackend_=backend;activePlayback_=playback;repaint();}
     }
     void deviceApplyAck(const juce::var& ack){
         if(deviceRequest_.isEmpty()||ack.getProperty("requestId",{}).toString()!=deviceRequest_)return;
         deviceRequest_.clear();
-        if(ack.getProperty("active",{}).isObject())updateDeviceReadback(ack.getProperty("active",{}));
-        notice_=bool(ack.getProperty("ok",false))?juce::String{}:ack.getProperty("error","Device selection incomplete").toString();
+        const auto intent=std::exchange(deviceIntent_,std::nullopt);
+        const auto active=ack.getProperty("active",{});
+        if(active.isObject())updateDeviceReadback(active);
+        const bool accepted=bool(ack.getProperty("ok",false));
+        notice_=accepted?juce::String{}:ack.getProperty("error","Device selection incomplete").toString();
+        if(accepted&&intent&&active.isObject()&&intent->backend==activeBackend_&&
+           intent->playback==activePlayback_&&!activePlayback_.isEmpty()){
+            if(const auto i=outputIndex(intent->id)){
+                deviceSelections_[*i]={intent->id,activeBackend_,activePlayback_};
+                const auto now=juce::Time::getMillisecondCounterHiRes();
+                pendingDeviceRoute_=PendingDeviceRoute{*intent,model_.deviceEpoch(),now,now+1800.};
+            }
+        }
         refresh();
         if(!menuId_.empty()){const auto id=menuId_;openPorts(id);}
         repaint();
@@ -1003,6 +1076,22 @@ public:
         view.handlePress(firstDevice.getCentre());
         if(int(deviceIntent.getProperty("expectedDeviceGeneration",0))!=17||
            deviceIntent.getProperty("config",{}).getProperty("playbackDevice",{}).toString()!="Fixture Speakers")return 47;
+        auto active=std::make_unique<juce::DynamicObject>();
+        active->setProperty("open",true);active->setProperty("backend","WASAPI");
+        active->setProperty("playbackDevice","Fixture Speakers");
+        const juce::var activeState(active.release());
+        const auto sendAck=[&](const juce::String& request){
+            auto ack=std::make_unique<juce::DynamicObject>();
+            ack->setProperty("requestId",request);ack->setProperty("ok",true);ack->setProperty("active",activeState);
+            view.deviceApplyAck(juce::var(ack.release()));
+        };
+        sendAck("stale-request");
+        if(view.deviceSelection("OUT-1",0))return 52;
+        sendAck(deviceIntent.getProperty("requestId",{}).toString());
+        const auto* chosen=view.deviceSelection("OUT-1",0);
+        if(!chosen||chosen->playback!="Fixture Speakers"||view.route("OUT-1")||view.deviceSelection("OUT-2",1))return 53;
+        if(!save("device-selected",544,652,false,false))return 54;
+        view.pendingDeviceRoute_.reset();
         view.onDeviceInventory={};view.onDeviceApply={};view.deviceRequest_.clear();
         view.handlePress(view.muteKey(0).getCentre());
         if(!view.offlineMuted_[0]||!view.menuId_.empty()||view.route("OUT-1"))return 48;
@@ -1179,8 +1268,15 @@ public:
                 if(r){status="PENDING";if(r->mute)status="MUTED";else if(read_.failed)status="FAILED";else if(read_.pending||read_.appliedRevision!=read_.revision)status="PENDING";else if(fresh()&&r->ordinal>=0&&r->ordinal<Stage::maxPins){switch(read_.status[static_cast<std::size_t>(r->ordinal)]){case Stage::Status::live:status="LIVE";break;case Stage::Status::occupied:status="PORT IN USE";break;case Stage::Status::missing:status="PORT MISSING";break;default:break;}}else status="NO PCM";}
                 // One label, plus a status lamp when a real route exists.
                 const bool problem=status=="FAILED"||status=="PORT MISSING"||status=="PORT IN USE";
-                picker(g,port,r?(problem?status:juce::String(r->identity).fromFirstOccurrenceOf("|",false,false).fromFirstOccurrenceOf("|",false,false).upToLastOccurrenceOf("|",false,false)):juce::String("Select output"),menuId_==p.outputId,r!=nullptr);
-                if(r){const auto c=status=="LIVE"?0xff70c58a:status=="MUTED"?0xffc2a16c:0xffe39477;
+                const auto* device=deviceSelection(p.outputId,static_cast<std::size_t>(i));
+                const auto label=r?juce::String(r->identity).fromFirstOccurrenceOf("|",false,false).upToFirstOccurrenceOf("|",false,false):
+                    device?device->playback:juce::String("Select output");
+                picker(g,port,label,menuId_==p.outputId,r!=nullptr||device);
+                if(device&&!r){
+                    g.setColour(juce::Colour(0xffe39477));
+                    g.fillEllipse(float(port.getRight()-25),float(port.getCentreY()-2),4.f,4.f);
+                }
+                if(r){const auto c=status=="LIVE"&&!problem?0xff70c58a:status=="MUTED"?0xffc2a16c:0xffe39477;
                     g.setColour(juce::Colour(c));g.fillEllipse(float(port.getRight()-25),float(port.getCentreY()-2),4.f,4.f);
                 }
             }
@@ -1330,7 +1426,9 @@ public:
         
         for(int i=first_;i<std::min(int(d->outputs.size()),first_+geo_.visibleOutputs);++i)if(strip(i).contains(at)){const auto& p=d->outputs[static_cast<std::size_t>(i)];followOutput(p.outputId);repaint();if(rackRow(i,0).contains(at)||rackRow(i,1).contains(at)||rackRow(i,2).contains(at)||rackRow(i,3).contains(at)){
             const auto mode=rackRow(i,0).contains(at)?Module::peq:rackRow(i,1).contains(at)?Module::compressor:rackRow(i,2).contains(at)?Module::delay:Module::limiter;
-            openDsp(p.outputId,mode);}else if(portKey(i).contains(at))openPorts(p.outputId);else if(muteKey(i).contains(at)){if(auto* r=route(p.outputId)){if(!model_.mute(gestureRev_,p.outputId,!r->mute))notice_="Route no longer current";refresh();}else {auto& muted=offlineMuted_[static_cast<std::size_t>(i)];muted=!muted;repaint(muteKey(i));}}else if(faderBay(strip(i)).contains(at)){trim_=i;trimId_=p.outputId;gainStart_=p.gainDb;startY_=at.y;}return;}
+            openDsp(p.outputId,mode);}else if(portKey(i).contains(at))openPorts(p.outputId);else if(muteKey(i).contains(at)){if(auto* r=route(p.outputId)){const bool muted=!r->mute;
+                if(model_.mute(gestureRev_,p.outputId,muted))offlineMuted_[static_cast<std::size_t>(i)]=muted;
+                else notice_="Route no longer current";refresh();}else {auto& muted=offlineMuted_[static_cast<std::size_t>(i)];muted=!muted;repaint(muteKey(i));}}else if(faderBay(strip(i)).contains(at)){trim_=i;trimId_=p.outputId;gainStart_=p.gainDb;startY_=at.y;}return;}
     }
     void mouseDoubleClick(const juce::MouseEvent& e)override {
         if(chainKey(2).contains(e.getPosition())&&design()){openAfs(true);return;}

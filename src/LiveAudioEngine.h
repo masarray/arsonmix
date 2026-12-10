@@ -2262,7 +2262,7 @@ public:
     bool setDlmsAfsMode(armix::lms::afs::Runtime::Mode m) noexcept {return dryRoutingLab_.setDlmsAfsMode(m);}
     bool editDlmsAfs(armix::lms::afs::Edit e,int slot,std::uint64_t gen) noexcept {return dryRoutingLab_.editDlmsAfs(e,slot,gen);}
     bool setDlmsAfsOptions(armix::lms::afs::Options options) noexcept {return dryRoutingLab_.setDlmsAfsOptions(options);}
-    bool setDlmsRoute(std::uint64_t expected,std::uint64_t ep,const std::string& id,int physical,const juce::String& name){
+    bool setDlmsRoute(std::uint64_t expected,std::uint64_t ep,const std::string& id,int physical,const juce::String& name,bool muted=true){
         // Unassign always succeeds locally, without a driver call.
         if(physical<0)return dryRoutingLab_.removeDlmsRoute(expected,id);
         if(ep!=dryRoutingLab_.epoch()||driverReadbackBlocked_||!directFence_.permitted()||
@@ -2277,7 +2277,7 @@ public:
         if(deviceManager_.getCurrentAudioDevice()!=device||
            !armix::session::MixerDeviceBindingPolicy::sameBinding(*acceptedMixerBinding_,binding)||
            acceptedMixerBinding_->outputNames!=binding.outputNames)return false;
-        return dryRoutingLab_.setDlmsRoute(expected,pins,binding.rate,id,physical,name);
+        return dryRoutingLab_.setDlmsRoute(expected,pins,binding.rate,id,physical,name,muted);
     }
     bool setDlmsRouteMute(std::uint64_t expected,const std::string& id,bool mute){
         return dryRoutingLab_.setDlmsRouteMute(expected,id,mute);

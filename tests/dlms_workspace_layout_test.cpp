@@ -22,6 +22,12 @@ int main(){
         check(a.dimensionY-(a.reference.y+a.reference.h)>=5&&a.dimensionY-(a.reference.y+a.reference.h)<=17);
         if(ms==0.)check(a.current==a.start);
     }
+    struct Port{int physical,ordinal;bool occupied;};
+    check(uniqueDlmsPort(std::array<Port,2>{{{0,0,true},{1,1,true}}})==-1);
+    check(uniqueDlmsPort(std::array<Port,2>{{{0,0,true},{4,1,false}}})==4);
+    check(uniqueDlmsPort(std::array<Port,2>{{{2,0,false},{4,1,false}}})==-1);
+    check(uniqueDlmsPort(std::array<Port,2>{{{2,0,false},{4,1,false}}},1)==4);
+    check(uniqueDlmsPort(std::array<Port,2>{{{2,0,false},{4,1,true}}},1)==2);
     for(int w:{288,320,544,599,600,716,760,1024,1920}){
         for(int i:{0,1,2,3}){auto a=dlmsChainKey(w,i);check(a.x>=0&&a.x+a.w<=w&&a.h==dlmsCommandHeight&&a.y>=0&&a.y+a.h<=dlmsHeaderHeight(w));
             for(int j:{0,1,2,3})if(i!=j){auto b=dlmsChainKey(w,j);check(a.x+a.w<=b.x||b.x+b.w<=a.x||a.y+a.h<=b.y||b.y+b.h<=a.y);}}

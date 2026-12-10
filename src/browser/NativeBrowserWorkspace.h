@@ -21,6 +21,18 @@
 namespace armix::native_mixer {
 using BrowserLayout=armix::browser::BrowserWorkspaceLayout;
 using BrowserDock=armix::browser::DockSide;
+#if defined(_WIN32)
+// Presentation only: an empty browser HWND region keeps its CEF view,
+// audio ingress, focus policy and stored dock geometry alive underneath.
+inline bool setBrowserPeerOccluded(HWND peer,bool occluded)noexcept{
+    if(!peer)return true;
+    if(!occluded)return SetWindowRgn(peer,nullptr,TRUE)!=FALSE;
+    const auto empty=CreateRectRgn(0,0,0,0);
+    if(!empty)return false;
+    if(SetWindowRgn(peer,empty,TRUE))return true; // OS owns successful region
+    DeleteObject(empty);return false;
+}
+#endif
 class BrowserRuntimeSession final : private juce::Timer {
 public:
     ~BrowserRuntimeSession(){
@@ -925,6 +937,9 @@ public:
         return "Close Browser (stop audio)";
     }
     bool visible()const noexcept{return model.visible;}
+    void setForegroundOcclusion(bool occluded)noexcept{
+        foregroundOccluded_=occluded;applyFloatingOcclusion();
+    }
     void suspendDockPresentation(){if(!floating_){preview_.setVisible(false);panel_.setVisible(false);divider_.setVisible(false);panel_.syncPresentation();}}
     void syncDockPresentation(){if(!floating_)panel_.syncPresentation();}
     armix::browser::WorkspaceGeometry geometry(juce::Rectangle<int> body)const noexcept{return model.geometry(body.getWidth(),body.getHeight());}
@@ -941,11 +956,14 @@ public:
                 window_->onPreview=[this](auto side){preview_.setVisible(side.has_value());if(side){auto r=body_;preview_.setBounds(*side==BrowserDock::left?r.removeFromLeft(48):r.removeFromRight(48));preview_.toFront(false);}};
             }else if(window_->getContentComponent()!=&panel_)window_->setContentNonOwned(&panel_,false);
             panel_.setPresentation(true,model.side);panel_.setVisible(true);
+            floating_=true;applyFloatingOcclusion();
             if(!window_->isVisible()){
                 armix::ui::placeFloatingEditor(*window_,owner_,false);window_->setVisible(true);
-                armix::ui::attachOwnedFloatingWindow(*window_,owner_);window_->toFront(true);
+                armix::ui::attachOwnedFloatingWindow(*window_,owner_);
+                if(!foregroundOccluded_)window_->toFront(true);
+                applyFloatingOcclusion();
             }
-            panel_.syncPresentation();floating_=true;return;
+            panel_.syncPresentation();return;
         }
         if(window_&&window_->getContentComponent()==&panel_){if(!window_->isFullScreen()&&!window_->isMinimised())normalBounds_=window_->getBounds();window_->clearContentComponent();window_->setVisible(false);}
         auto& target=dockPane?*dockPane:owner_;
@@ -958,6 +976,15 @@ public:
         panel_.syncPresentation();divider_.setBounds(rect(g.splitter));divider_.setVisible(true);floating_=false;
     }
 private:
+    void applyFloatingOcclusion()noexcept{
+#if defined(_WIN32)
+        const auto* peer=window_?window_->getPeer():nullptr;
+        auto hwnd=peer?static_cast<HWND>(peer->getNativeHandle()):nullptr;
+        const bool occluded=floating_&&foregroundOccluded_;
+        if(!hwnd||(floatOcclusionPeer_==hwnd&&floatPeerOccluded_==occluded))return;
+        if(setBrowserPeerOccluded(hwnd,occluded)){floatOcclusionPeer_=hwnd;floatPeerOccluded_=occluded;}
+#endif
+    }
     void change(){if(onLayoutChanged)onLayoutChanged();}
     void scheduleSave(){if(window_&&window_->isVisible()&&!window_->isFullScreen()&&!window_->isMinimised())normalBounds_=window_->getBounds();
         // Only persist on a completed gesture or explicit presentation command.
@@ -975,5 +1002,9 @@ private:
     juce::Component& owner_;juce::File prefs_;BrowserLayout model;BrowserPanel panel_;
     Divider divider_;Preview preview_;std::unique_ptr<FloatWindow> window_;
     juce::Rectangle<int> body_,normalBounds_;bool floating_{},startupApplied_{},restoreVisible_=true;
+    bool foregroundOccluded_{};
+#if defined(_WIN32)
+    HWND floatOcclusionPeer_{};bool floatPeerOccluded_{};
+#endif
 };
 }

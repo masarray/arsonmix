@@ -229,7 +229,7 @@ function install(){
    browserBackend.emitEvent('arMixBrowserWorkspace',{operation:'READY'});
    // The Browser is a base HWND. Share foreground geometry once for all
    // popup surfaces; native shell regions enforce both paint and hit order.
-   const selector='[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"],dialog,[popover],[data-armix-mixer-foreground],.more-tools-panel';
+   const selector='#pluginBrowser,[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"],dialog,[popover],[data-armix-mixer-foreground],.more-tools-panel';
    const modalSelector='[aria-modal="true"],dialog:modal';
    let foregroundFrame=0,lastForeground='',registryDirty=true,candidates=[];
    const updateForeground=()=>{

@@ -196,6 +196,18 @@ inline DelayAlignmentGeometry delayAlignment(Rect panel,double ms,double range) 
     g.delayed={g.current,speakerY,width,height};
     g.fits=true;return g;
 }
+// Preserve an already owned pin. Otherwise a device-only click may bind
+// a unique free pin; ambiguous crossover destinations need a named choice.
+template<typename Ports>
+constexpr int uniqueDlmsPort(const Ports& ports,int existingOrdinal=-1) noexcept {
+    int only=-1,count=0;
+    for(const auto& port:ports){
+        if(port.occupied||port.physical<0||port.ordinal<0)continue;
+        if(port.ordinal==existingOrdinal)return port.physical;
+        only=port.physical;++count;
+    }
+    return count==1?only:-1;
+}
 // Generic editable stereo 4-way seed; never selects or arms physical pins.
 inline constexpr std::array<double,3> defaultSplits{80.,250.,2400.};
 inline constexpr double minimumHz=20., spacing=1.01;

@@ -93,7 +93,7 @@ test("The Browser is a body-only child; the original ribbon and caption stay int
  assert.doesNotMatch(toolbar,/hideButton|closeButton\.setComponentID/);
 });
 
-test("One foreground region puts every popup above Browser without manipulating media",()=>{
+test("Inline popups hide the whole Browser presentation without manipulating media",()=>{
  const {readFileSync}=require("node:fs"),{join}=require("node:path");
  const read=p=>readFileSync(join(__dirname,"..",p),"utf8");
  const host=read("src/browser/WebViewBrowserHost.h");
@@ -105,7 +105,17 @@ test("One foreground region puts every popup above Browser without manipulating 
  assert.match(bridge,/root.setAttribute\("data-armix-mixer-foreground",""\)/);
  assert.match(app,/setMixerForeground\(bool\(modal\),regions.getArray\(\)\)/);
  assert.match(host,/position\(dockWindow,HWND_TOP,dockBounds,0\)/);
- assert.match(host,/clipChild\(dockHandle_,dockPixels_\)/);
+ const workspace=read("src/browser/NativeBrowserWorkspace.h");
+ assert.match(ribbon,/selector='#pluginBrowser,/);
+ assert.match(host,/mixerModalActive_\|\|!foregroundCss_\.empty\(\)/);
+ assert.match(host,/setBrowserPeerOccluded\(dockHandle_,browserOccluded\)/);
+ assert.match(host,/workspace_\.setForegroundOcclusion\(browserForegroundOccluded\(\)\)/);
+ assert.doesNotMatch(host,/clipChild\(dockHandle_/);
+ assert.match(workspace,/if\(!occluded\)return SetWindowRgn\(peer,nullptr,TRUE\)/);
+ assert.match(workspace,/CreateRectRgn\(0,0,0,0\)/);
+ assert.match(workspace,/setBrowserPeerOccluded\(hwnd,occluded\)/);
+ const suppress=workspace.split("void setForegroundOcclusion")[1].split("void suspendDockPresentation")[0];
+ assert.doesNotMatch(suppress,/setVisible|syncPresentation|save|model/);
  assert.match(host,/clipChild\(bodyHandle_,bodyPixels_\)/);
  assert.match(host,/CombineRgn\(region,region,part,RGN_DIFF\)/);
  assert.doesNotMatch(host,/SetWindowRgn\((mixerWindow|foreground|dockedMixerHandle_)|RGN_OR/);
@@ -192,7 +202,10 @@ test("DLMS brushed steel and real device-first controls preserve hardware assets
  assert.match(dlms,/void selectDeviceRow\(int i\)/);
  assert.match(dlms,/submitDevice\(config,pickerDeviceSnapshot_\)/);
  assert.match(read("src/lms/NativeAfsPanel.h"),/paintDlmsPadFace/);
- assert.match(dlms,/picker\(g,port,r\?/);
+ assert.match(dlms,/picker\(g,port,label,/);
+ assert.match(dlms,/device\?device->playback:juce::String\("Select output"\)/);
+ assert.match(dlms,/uniqueDlmsPort\(ports,owned\?owned->ordinal:-1\)/);
+ assert.match(dlms,/intent->playback==activePlayback_/);
  assert.doesNotMatch(dlms,/menuDeviceKey|openDevicePicker|choosingDevice_/);
  assert.match(dlms,/void openPorts\([\s\S]*?loadMenuDevices\(\);repaint\(\);/);
  assert.match(dlms,/if\(isDeviceRow\(i\)\)\{selectDeviceRow\(i\);return;\}/);

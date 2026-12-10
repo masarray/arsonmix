@@ -53,8 +53,9 @@ public:
         if(mixerModalActive_==modal&&foregroundCss_==next)return;
         mixerModalActive_=modal;foregroundCss_=std::move(next);
 #if defined(_WIN32)
-        // Legacy inline popups change only native child visibility regions.
-        // The mixer WebView, browser bounds and audio keep running unchanged.
+        // Reuse Audio I/O's transient, presentation-only hide. The mixer,
+        // CEF transport and saved Browser placement do not change.
+        workspace_.setForegroundOcclusion(browserForegroundOccluded());
         if((dockHandle_||bodyHandle_)&&!applyChildRegions())resized();
 #endif
     }
@@ -226,7 +227,6 @@ public:
                         lastOcclusionValid_=false;
                         // Keep workspaces and audio usable if region creation fails.
                         // These handles refer only to our sibling children, never WebView2.
-                        if(dockHandle_)SetWindowRgn(dockHandle_,nullptr,TRUE);
                         if(bodyHandle_)SetWindowRgn(bodyHandle_,nullptr,TRUE);
                     }
                 }
@@ -269,21 +269,25 @@ public:
     void moved()override{resized();}
 private:
 #if defined(_WIN32)
+    bool browserForegroundOccluded()const noexcept{return mixerModalActive_||!foregroundCss_.empty();}
     bool applyChildRegions(){
         std::vector<juce::Rectangle<int>> foreground;
         const bool mixerModal=mixerModalActive_;
-        if(!mixerModal&&(dockHandle_||bodyHandle_)){
+        const bool browserOccluded=browserForegroundOccluded();
+        if(!mixerModal&&bodyHandle_){
             foreground.reserve(foregroundCss_.size());
             const auto scale=float(dockDpi_*ribbonZoom_);
             for(const auto r:foregroundCss_)foreground.push_back((r*scale).getSmallestIntegerContainer());
         }
         if(lastOcclusionValid_&&lastDockHandle_==dockHandle_&&lastBodyHandle_==bodyHandle_
            &&lastDockPixels_==dockPixels_&&lastBodyPixels_==bodyPixels_
-           &&lastModal_==mixerModal&&lastForeground_==foreground)return true;
+           &&lastModal_==mixerModal&&lastForeground_==foreground&&lastBrowserOccluded_==browserOccluded)return true;
 
         // The mixer WebView is a full rectangular sibling at all times.
-        // Only subtract visible legacy inline popups from our native children.
-        // Owned native FX/tool windows already stack above the main HWND.
+        // Only subtract inline popup shapes from native DLMS/Record. The
+        // entire Browser disappears during an inline popup, not just its overlap.
+        if((!lastOcclusionValid_||lastDockHandle_!=dockHandle_||lastBrowserOccluded_!=browserOccluded)&&
+           !armix::native_mixer::setBrowserPeerOccluded(dockHandle_,browserOccluded))return false;
         const auto clipChild=[&](HWND hwnd,juce::Rectangle<int> bounds){
             if(!hwnd)return true;
             const auto make=[](juce::Rectangle<int> r){return CreateRectRgn(r.getX(),r.getY(),r.getRight(),r.getBottom());};
@@ -306,17 +310,17 @@ private:
             DeleteObject(region);
             return false;
         };
-        if(!clipChild(dockHandle_,dockPixels_)||!clipChild(bodyHandle_,bodyPixels_))return false;
+        if(!clipChild(bodyHandle_,bodyPixels_))return false;
         lastDockHandle_=dockHandle_;lastBodyHandle_=bodyHandle_;
         lastDockPixels_=dockPixels_;lastBodyPixels_=bodyPixels_;
-        lastModal_=mixerModal;lastForeground_=std::move(foreground);lastOcclusionValid_=true;
+        lastModal_=mixerModal;lastBrowserOccluded_=browserOccluded;lastForeground_=std::move(foreground);lastOcclusionValid_=true;
         return true;
     }
     HWND dockHandle_{},lastDockHandle_{},bodyHandle_{},lastBodyHandle_{};
     juce::Rectangle<int> dockPixels_,bodyPixels_,lastDockPixels_,lastBodyPixels_;
     double dockDpi_=1.;
     std::vector<juce::Rectangle<int>> lastForeground_;
-    bool lastModal_=false,lastOcclusionValid_=false;
+    bool lastModal_=false,lastBrowserOccluded_=false,lastOcclusionValid_=false;
 #endif
     class DockPane final : public juce::Component {
         void paint(juce::Graphics& g)override{g.fillAll(juce::Colour(0xff151c21));}
