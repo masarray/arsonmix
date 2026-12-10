@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "RecordingFileSink.h"
+#include "StereoRateConverter.h"
 #include <iomanip>
 #include <locale>
 #include <map>
@@ -35,7 +36,9 @@ public:
         if(root_.empty())return fail("No project open");
         OwnedWav24Reader input(source);
         if(!input.valid()||input.frames()<=0)return fail("Invalid or incomplete PCM24 source");
-        if(input.rate()!=project_.rate())return fail("Convert source to project sample rate first");
+        if(input.rate()!=project_.rate())
+            return importDecoded(input.rate(),input.frames(),
+                [&](Frame at,int n,float* l,float* r){return input.read(at,n,l,r);},[]{return false;});
         if(assets_.size()>=maxSpans)return fail("Project source limit");
         Id id=nextAsset_;
         std::error_code ec;
@@ -62,6 +65,53 @@ public:
             return fail("Cannot append source; owned media retained");
         assets_.emplace(asset,check.frames());nextAsset_=id;
         return true;
+    }
+    // Generic decoder seam (JUCE format reader in native host), worker
+    // only. Convert once into owned project-rate PCM; no source overwrite.
+    template<class Reader,class Cancel>
+    bool importDecoded(unsigned rate,Frame frames,Reader&& reader,Cancel&& cancel){
+        error_.clear();
+        if(root_.empty()||assets_.size()>=maxSpans)return fail("No project or source limit");
+        StereoRateConverter converter(rate,project_.rate());
+        const Frame total=converter.outputLength(frames);
+        if(total<=0||std::uint64_t(total)>Wav24Writer::maxFrames||
+           total>maxFrame-project_.state().length())return fail("Unsupported import length or format");
+        Id id=nextAsset_;fs::path dest,partial;std::error_code ec;
+        for(;;){
+            if(id==std::numeric_limits<Id>::max())return fail("Source ID exhausted");
+            dest=mediaPath(root_,id);partial=dest;partial+=".partial";
+            const bool a=fs::exists(dest,ec);if(ec)return fail("Cannot inspect media");
+            const bool b=fs::exists(partial,ec);if(ec)return fail("Cannot inspect media");
+            if(!a&&!b)break;
+            ++id;
+        }
+        bool ok=false;
+        {
+            std::ofstream out(partial,std::ios::binary|std::ios::out);
+            Wav24Writer writer(out,project_.rate());
+            std::array<float,4096> l{},r{};
+            Frame at=0;
+            while(writer.good()&&at<total&&!cancel()){
+                const int n=static_cast<int>(std::min<Frame>(total-at,l.size()));
+                if(!converter.read(frames,at,n,l.data(),r.data(),reader)||
+                   writer.append(l.data(),r.data(),static_cast<unsigned>(n))!=Wav24Writer::Result::ok)break;
+                at+=n;
+            }
+            ok=at==total&&!cancel()&&writer.finalize();out.close();ok=ok&&bool(out);
+        }
+        if(!ok){fs::remove(partial,ec);return fail("Import cancelled or source read/write failed");}
+        fs::create_hard_link(partial,dest,ec);
+        if(ec){
+#if defined(_WIN32)
+            if(!::MoveFileW(partial.c_str(),dest.c_str()))return fail("Import media publication failed");
+#else
+            return fail("Import media publication failed");
+#endif
+        }
+        ec.clear();fs::remove(partial,ec);
+        if(!project_.registerAsset(id,total,project_.rate())||
+           !project_.append(id,project_.state().length(),0,total))return fail("Import timeline failed; media retained");
+        assets_.emplace(id,total);nextAsset_=id+1;return true;
     }
     // Versioned, bounded text manifest. Immutable assets remain even if
     // currently unreferenced (undo/history may still reference them).

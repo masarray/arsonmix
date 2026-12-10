@@ -126,7 +126,22 @@ int main(){
         CHECK(source.frames()==4); // original take unchanged
         ProjectStore store(48000);CHECK(store.create(root/"project"));
         CHECK(store.adopt(sink.sealed()[0].file,true));
-        CHECK(!store.adopt(sink.sealed()[1].file,true));
+        ProjectStore mixed(48000);CHECK(mixed.create(root/"mixed"));
+        CHECK(mixed.adopt(sink.sealed()[1].file,true));
+        CHECK(mixed.project().state().length()==5);
+        StereoRateConverter converter(48000,16000);
+        CHECK(converter.outputLength(48000)==16000);
+        auto constant=[](Frame,int n,float* a,float* b){std::fill_n(a,n,.25f);std::fill_n(b,n,-.5f);return true;};
+        CHECK(converter.read(48000,0,24,l.data(),r.data(),constant));
+        for(int i=0;i<24;++i)CHECK(std::abs(l[i]-.25f)<1e-6f&&std::abs(r[i]+.5f)<1e-6f);
+        // 12 kHz input at 48k must not alias into the 16k output passband.
+        auto tone=[](Frame at,int n,float* a,float* b){
+            for(int i=0;i<n;++i){a[i]=float(std::sin(2*std::numbers::pi*.25*double(at+i)));b[i]=-a[i];}return true;
+        };
+        CHECK(converter.read(48000,100,24,l.data(),r.data(),tone));
+        for(int i=0;i<24;++i)CHECK(std::abs(l[i])<.002f&&std::abs(r[i])<.002f);
+        CHECK(!mixed.importDecoded(48000,100,constant,[]{return true;}));
+        CHECK(mixed.project().state().length()==5);
         CHECK(store.project().erase({1,3},true));CHECK(store.project().join({0,2}));
         auto frozen=store.project().state();auto rd=store.reader();
         auto gain=peakGain(frozen,{0,2},.75,rd,[]{return false;});
