@@ -68,7 +68,7 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
         updateAfsView();
     }
     void openAfs(bool standalone=false){
-        closeDsp();menuId_.clear();choosingDevice_=false;
+        closeDsp();menuId_.clear();
         const auto submit=[this](const afs::NativeAfsPanel::Intent& i){afsModel_.submit(i);updateAfsView();};
         if(!standalone&&afsBounds().getWidth()>=480&&afsBounds().getHeight()>=340){
             if(afsFloat_)afsFloat_->setVisible(false);
@@ -92,11 +92,9 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
     juce::Image cap_,brushed_,editorCap_,speakerAsset_,buttonMetal_,faderSprite_;
     juce::Point<int> pressedAt_{-1,-1},menuHover_{-1,-1};
     R cachedPlot_{};std::vector<double> cachedSplits_;int cachedWays_=0;
-    bool choosingDevice_=false;
     juce::var pickerDeviceSnapshot_;
     struct DeviceChoice { juce::String name,backend; juce::var config; bool current=false; };
     std::vector<DeviceChoice> devices_;
-    std::string deviceMenuTarget_;
     std::array<bool,32> offlineMuted_{}; // unassigned UI only; new physical pins always start muted
     armix::ui::meter::PortraitLedPainter led_;
     std::array<armix::ui::meter::LaneState,32> lanes_{};
@@ -193,9 +191,9 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
     }
     void picker(juce::Graphics& g,R r,const juce::String& label,bool primary=false,bool statusLamp=false){
         if(r.isEmpty())return;
-        g.setColour(juce::Colour(0xff0e2028));g.fillRoundedRectangle(r.toFloat(),3.f);
+        g.setColour(juce::Colour(primary?0xff28404b:0xff21353f));g.fillRoundedRectangle(r.toFloat(),3.f);
         g.setColour(juce::Colour(primary?0xff59aeba:0xff526c77));g.drawRoundedRectangle(r.toFloat().reduced(.5f),3.f,primary?1.2f:.75f);
-        text(g,label,r.withTrimmedRight(statusLamp?30:20).reduced(7,0),primary?13.f:11.5f,juce::Colour(0xffcbe8ef));
+        text(g,label,r.withTrimmedRight(statusLamp?30:20).reduced(7,0),13.f,juce::Colour(0xffe5f2f6));
         juce::Path arrow;const float x=float(r.getRight()-12),y=float(r.getCentreY());
         arrow.addTriangle(x-4.f,y-2.f,x+4.f,y-2.f,x,y+3.f);g.setColour(juce::Colour(0xff98cbd7));g.fillPath(arrow);
     }
@@ -344,18 +342,24 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
         const int h=std::max(26,std::min(89,(in.getHeight()-34)/std::max(1,count)));
         return {in.getX()+12,in.getY()+33+i*h,in.getWidth()-24,h-3};
     }
-    int menuRows()const{return std::max(1,std::min(12,(getHeight()-90)/28));}
-    int menuItemCount()const{return choosingDevice_?int(devices_.size()):int(menuPorts_.size())+1;}
-    R menuRow(const R m,int i)const{return {m.getX()+7,m.getY()+32+(i-menuScroll_)*28,m.getWidth()-14,27};}
+    static constexpr int menuHeader=38,menuPitch=36,menuFooter=30;
+    int menuRows()const{return std::max(1,std::min(10,(getHeight()-menuHeader-menuFooter-16)/menuPitch));}
+    int firstPortRow()const{return int(devices_.size());} // this row is Unassign
+    int menuItemCount()const{return firstPortRow()+1+int(menuPorts_.size());}
+    bool isDeviceRow(int i)const{return i>=0&&i<firstPortRow();}
+    R menuRow(const R m,int i)const{return {m.getX()+7,m.getY()+menuHeader+(i-menuScroll_)*menuPitch,m.getWidth()-14,menuPitch};}
     R menuRect()const{
-        const int width=std::min(374,getWidth()-16),height=60+28*std::min(menuRows(),std::max(1,menuItemCount()));
-        int x=getWidth()-386,y=getHeight()-footer-height;
+        const int width=std::min(440,getWidth()-16),height=menuHeader+menuFooter+menuPitch*std::min(menuRows(),std::max(1,menuItemCount()));
+        int x=getWidth()-width-12,y=getHeight()-footer-height;
         if(const auto* d=design())for(int i=first_;i<std::min(int(d->outputs.size()),first_+geo_.visibleOutputs);++i)
-            if(d->outputs[static_cast<std::size_t>(i)].outputId==menuId_){const auto anchor=portKey(i);x=anchor.getX();y=anchor.getBottom()+2;break;}
+            if(d->outputs[static_cast<std::size_t>(i)].outputId==menuId_){const auto anchor=portKey(i);x=anchor.getX();y=anchor.getBottom()+3;
+                if(y+height>getHeight()-8&&anchor.getY()-height-3>=8)y=anchor.getY()-height-3;
+                break;}
         return {std::clamp(x,8,std::max(8,getWidth()-width-8)),std::clamp(y,8,std::max(8,getHeight()-height-8)),width,height};
     }
-    bool menuRowEnabled(int i)const{return i>=0&&i<menuItemCount()&&(choosingDevice_||i==0||!menuPorts_[static_cast<std::size_t>(i-1)].occupied);}
-    R menuDeviceKey()const{const auto m=menuRect();return m.withHeight(30).removeFromRight(std::min(140,m.getWidth()/2)).reduced(4,3);}
+    bool menuRowEnabled(int i)const{
+        return i>=0&&i<menuItemCount()&&(i<=firstPortRow()||!menuPorts_[static_cast<std::size_t>(i-firstPortRow()-1)].occupied);
+    }
     R chainKey(int n)const{return rect(dlmsChainKey(getWidth(),n));}
     std::string selectedId()const {
         if(const auto* d=design()){
@@ -366,7 +370,7 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
     void prepareCompMeter(){const auto geo=compGeometry();if(module_==Module::compressor&&geo.fits&&geo.rows!=compLedRows_){compLedRows_=geo.rows;compLed_.prepare(compLedRows_,true);}}
     void openDsp(std::string id,Module mode){
         if(id.empty())return;
-        closeAfs();dspKnob_.reset();delayDrag_.reset();cancelEntry();menuId_.clear();choosingDevice_=false;dspId_=std::move(id);module_=mode;
+        closeAfs();dspKnob_.reset();delayDrag_.reset();cancelEntry();menuId_.clear();dspId_=std::move(id);module_=mode;
         selectedBand_=0;mapFirst_=0;compHistory_.reset();compLastMs_=-1.;rebuild();notice_.clear();repaint();
     }
     void openSelectedDsp(Module mode){openDsp(selectedId(),mode);}
@@ -806,10 +810,13 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
     void openPorts(const std::string& id){
         closeAfs();menuId_=id;menuRev_=model_.revision();menuEpoch_=model_.deviceEpoch();
         menuPorts_=model_.ports(id);
-        choosingDevice_=false;menuSelection_=-1;menuHover_={-1,-1};menuScroll_=0;repaint();
+        menuSelection_=-1;menuHover_={-1,-1};menuScroll_=0;
+        loadMenuDevices();repaint();
     }
-    void choosePort(int i){
+    void chooseMenuRow(int i){
         if(!menuRowEnabled(i))return;
+        if(isDeviceRow(i)){selectDeviceRow(i);return;}
+        i-=firstPortRow();
         bool ok=false;if(!i)ok=model_.selectPort(menuRev_,menuEpoch_,menuId_,-1,{});
         else {const auto& p=menuPorts_[static_cast<std::size_t>(i-1)];if(!p.occupied)ok=model_.selectPort(menuRev_,menuEpoch_,menuId_,p.physical,p.name);}
         notice_=ok?juce::String{}:juce::String("Output unavailable / choose another port");menuId_.clear();refresh();
@@ -824,13 +831,13 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
         notice_.clear();menuId_.clear();repaint();
         onDeviceApply(juce::var(args.release()));
     }
-    void openDevicePicker(){
-        if(!onDeviceInventory)return;
+    void loadMenuDevices(){
+        devices_.clear();pickerDeviceSnapshot_=juce::var{};
+        if(!onDeviceInventory||!onDeviceApply)return;
         const auto inventory=onDeviceInventory(),active=inventory.getProperty("active",{});
         updateDeviceReadback(active);
         const auto types=inventory.getProperty("types",{});
-        choosingDevice_=true;pickerDeviceSnapshot_=active;deviceMenuTarget_=menuId_;
-        devices_.clear();menuSelection_=-1;menuHover_={-1,-1};menuScroll_=0;
+        pickerDeviceSnapshot_=active;
         if(const auto* list=types.getArray())for(const auto& type:*list){
             const auto backend=type.getProperty("name",{}).toString();
             const auto outputs=type.getProperty("outputs",{}),inputs=type.getProperty("inputs",{});
@@ -868,12 +875,10 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
             c->setProperty("enabledOutputs",juce::var(pins));
             devices_.push_back({"Enable all device outputs","Current device",juce::var(c.release()),false});
         }
-        repaint();
     }
     void selectDeviceRow(int i){
         if(i<0||i>=int(devices_.size()))return;
         auto config=devices_[static_cast<std::size_t>(i)].config;
-        choosingDevice_=false;
         submitDevice(config,pickerDeviceSnapshot_);
     }
     void openMore(){
@@ -898,11 +903,10 @@ public:
         if(deviceRequest_.isEmpty()||ack.getProperty("requestId",{}).toString()!=deviceRequest_)return;
         deviceRequest_.clear();
         if(ack.getProperty("active",{}).isObject())updateDeviceReadback(ack.getProperty("active",{}));
-        auto target=std::exchange(deviceMenuTarget_,{});
-        if(isShowing()&&!target.empty()&&menuId_.empty())openPorts(target);
-        deviceMenuTarget_.clear();
         notice_=bool(ack.getProperty("ok",false))?juce::String{}:ack.getProperty("error","Device selection incomplete").toString();
-        menuId_.clear();refresh();repaint();
+        refresh();
+        if(!menuId_.empty()){const auto id=menuId_;openPorts(id);}
+        repaint();
     }
     explicit NativeDlmsWorkspace(LiveAudioEngine& engine):engine_(engine),cap_(asset("FADER-ARI-SILVER.png")),brushed_(asset("dlms-v71-brushed.png")),editorCap_(asset("afs-v3-steel-cap.png")),speakerAsset_(asset("dlms-v72-speaker-skeleton.png")),buttonMetal_(darkenDlmsPadPhoto(asset("geq31_brushed_metal.jpg"))),faderSprite_(asset("dlms-v76-ari-cast-2x.png")){
         setOpaque(true);setWantsKeyboardFocus(true);
@@ -919,7 +923,7 @@ public:
         if(!design())commit(Editor::newStereoFourWay(),model_.revision());
         setVisible(true);toFront(false);grabKeyboardFocus();if(onDeviceInventory)updateDeviceReadback(onDeviceInventory().getProperty("active",{}));refresh();startTimerHz(24);
     }
-    void dismiss(){pressedAt_={-1,-1};stopTimer();closeAfs();menuId_.clear();choosingDevice_=false;closeDsp();split_=trim_=-1;divider_=false;setVisible(false);}
+    void dismiss(){pressedAt_={-1,-1};stopTimer();closeAfs();menuId_.clear();closeDsp();split_=trim_=-1;divider_=false;setVisible(false);}
     void visibilityChanged()override{if(!isShowing()){pressedAt_={-1,-1};telemetry_.select(-1,-1);}}
     void resized()override {
         // Geometry invalidates active drag coordinates, not the typed value.
@@ -990,13 +994,16 @@ public:
         juce::var deviceIntent;
         view.onDeviceApply=[&](juce::var args){deviceIntent=std::move(args);};
         view.handlePress(view.portKey(0).getCentre());
-        if(view.menuId_!="OUT-1"||view.choosingDevice_)return 45;
-        view.handlePress(view.menuDeviceKey().getCentre());
-        if(!view.choosingDevice_||view.devices_.size()!=1)return 46;
-        view.handlePress(view.menuRow(view.menuRect(),0).getCentre());
+        if(view.menuId_!="OUT-1"||!view.isDeviceRow(0)||view.firstPortRow()!=1)return 45;
+        if(view.isDeviceRow(view.firstPortRow())||!view.menuRowEnabled(view.firstPortRow()))return 46;
+        if(!save("device-menu",544,652,false,false))return 50;
+        const auto menu=view.menuRect();
+        const auto firstDevice=view.menuRow(menu,0);
+        if(!view.getLocalBounds().contains(menu)||!menu.contains(firstDevice)||firstDevice.getHeight()!=menuPitch)return 51;
+        view.handlePress(firstDevice.getCentre());
         if(int(deviceIntent.getProperty("expectedDeviceGeneration",0))!=17||
            deviceIntent.getProperty("config",{}).getProperty("playbackDevice",{}).toString()!="Fixture Speakers")return 47;
-        view.onDeviceInventory={};view.onDeviceApply={};view.deviceRequest_.clear();view.deviceMenuTarget_.clear();
+        view.onDeviceInventory={};view.onDeviceApply={};view.deviceRequest_.clear();
         view.handlePress(view.muteKey(0).getCentre());
         if(!view.offlineMuted_[0]||!view.menuId_.empty()||view.route("OUT-1"))return 48;
         view.handlePress(view.muteKey(0).getCentre());
@@ -1197,28 +1204,42 @@ public:
     void paintRouteMenu(juce::Graphics& g){
         const auto m=menuRect();
         if(!g.clipRegionIntersects(m))return;
-        recess(g,m);
         const auto* selected=model_.output(menuId_);
-        const auto caption=choosingDevice_?juce::String("SELECT DEVICE"):selected?band(selected->section,design()->ways)+(selected->sourceSide?" R":" L"):juce::String("SELECT OUTPUT");
-        text(g,caption,m.withHeight(30).withTrimmedRight(menuDeviceKey().getWidth()+8).reduced(10,0),12.f,juce::Colour(0xffa8deeb));
-        key(g,menuDeviceKey(),choosingDevice_?"Back":"Select device");
-        if(choosingDevice_&&devices_.empty())text(g,"No sound devices found",menuRow(m,0).reduced(6,0),12.f);
+        const auto sectionColour=selected?colour(selected->section):juce::Colour(0xff79c9df);
+        face(g,m,juce::Colour(0xff303a42));
+        const auto heading=m.reduced(2,2).withHeight(menuHeader-3);
+        g.setColour(juce::Colour(0xff3c4952));g.fillRect(heading);
+        g.setColour(sectionColour);g.fillRect(heading.getX(),heading.getY(),3,heading.getHeight());
+        const auto caption=selected?band(selected->section,design()->ways)+(selected->sourceSide?" R":" L"):juce::String("SELECT OUTPUT");
+        text(g,caption,heading.reduced(12,0),14.f,juce::Colour(0xfff0f7fa));
+        text(g,"Audio output",heading.withTrimmedLeft(100).reduced(11,0),12.f,juce::Colour(0xffd5e5ec),juce::Justification::centredRight);
         for(int i=menuScroll_;i<std::min(menuItemCount(),menuScroll_+menuRows());++i){
             const auto row=menuRow(m,i);
-            const bool used=!choosingDevice_&&i&&menuPorts_[static_cast<std::size_t>(i-1)].occupied;
-            const bool current=choosingDevice_&&devices_[static_cast<std::size_t>(i)].current;
-            if(current||i==menuSelection_||row.contains(menuHover_)){g.setColour(juce::Colour(current?0xff23434d:0xff21323a));g.fillRoundedRectangle(row.toFloat(),2.f);}
-            const auto label=choosingDevice_?devices_[static_cast<std::size_t>(i)].name:i?juce::String(menuPorts_[static_cast<std::size_t>(i-1)].name):juce::String("Unassign");
-            auto bounds=row.reduced(6,0);
-            if(choosingDevice_){
-                const auto backend=devices_[static_cast<std::size_t>(i)].backend;
-                text(g,backend,bounds.removeFromRight(std::min(130,bounds.getWidth()/2)),10.f,juce::Colour(0xff9eb4bf),juce::Justification::centredRight);
-            }else if(used)text(g,"IN USE",bounds.removeFromRight(54),10.f,juce::Colour(0xffc6a879),juce::Justification::centredRight);
-            text(g,label,bounds,12.f,juce::Colour(used?0xff9babb2:0xffd9e5e9));
+            const bool device=isDeviceRow(i),used=!menuRowEnabled(i);
+            const bool current=device&&devices_[static_cast<std::size_t>(i)].current;
+            if(!device&&i==firstPortRow()&&i>0){
+                g.setColour(juce::Colour(0xff32424a));
+                g.drawHorizontalLine(row.getY()-1,float(row.getX()),float(row.getRight()));
+            }
+            const bool highlighted=i==menuSelection_||row.contains(menuHover_);
+            if(current||highlighted){
+                g.setColour(juce::Colour(highlighted&&!used?0xff4b6674:0xff3d535d));g.fillRect(row.reduced(0,1));
+            }
+            if(current){g.setColour(sectionColour);g.fillRect(row.getX(),row.getY()+7,2,row.getHeight()-14);}
+            const auto label=device?devices_[static_cast<std::size_t>(i)].name:
+                i==firstPortRow()?juce::String("Unassign"):juce::String(menuPorts_[static_cast<std::size_t>(i-firstPortRow()-1)].name);
+            auto bounds=row.reduced(11,0);
+            if(device){
+                const auto& backend=devices_[static_cast<std::size_t>(i)].backend;
+                text(g,backend,bounds.removeFromRight(std::min(105,bounds.getWidth()/3)),12.f,juce::Colour(0xffc8dae1),juce::Justification::centredRight);
+            }else if(used)text(g,"IN USE",bounds.removeFromRight(60),12.f,juce::Colour(0xfff2cf8a),juce::Justification::centredRight);
+            text(g,label,bounds.withTrimmedRight(5),15.f,juce::Colour(used?0xffbacbd2:0xfff2f8fb));
         }
-        const bool noFreePort=!choosingDevice_&&std::none_of(menuPorts_.begin(),menuPorts_.end(),[](const auto& p){return !p.occupied;});
-        const auto footerText=noFreePort?"No free output / select a device":menuItemCount()>menuRows()?"Scroll for more / Esc to close":"Esc to close";
-        text(g,footerText,m.withTrimmedTop(m.getHeight()-25).reduced(10,0),10.f);
+        const auto footerText=menuItemCount()>menuRows()?"Scroll for more / Esc to close":
+            devices_.empty()&&menuPorts_.empty()?"No sound devices found":"Esc to close";
+        const auto foot=m.withTrimmedTop(m.getHeight()-menuFooter).reduced(12,0);
+        g.setColour(juce::Colour(0xff51616a));g.drawHorizontalLine(foot.getY(),float(foot.getX()),float(foot.getRight()));
+        text(g,footerText,foot,12.f,juce::Colour(0xffcddde4));
 
     }
     bool beginDelayDrag(juce::Point<int> at,bool fine){
@@ -1279,10 +1300,10 @@ public:
     void mouseDown(const juce::MouseEvent& e)override {grabKeyboardFocus();pressedAt_=e.getPosition();repaint(R(pressedAt_.x-145,pressedAt_.y-45,290,90));if(!beginDelayDrag(e.getPosition(),e.mods.isShiftDown())&&!beginDspKnob(e.getPosition(),e.mods.isShiftDown()))handlePress(e.getPosition());}
     void handlePress(juce::Point<int> at){
         if(!geo_.fits&&R(8,4,std::min(100,std::max(1,getWidth()-16)),dlmsCommandHeight).contains(at)){pressedAt_={-1,-1};if(onExit)onExit();return;}
-        if(!menuId_.empty()){auto m=menuRect();if(m.contains(at)){if(menuDeviceKey().contains(at)){
-            if(choosingDevice_)openPorts(menuId_);else openDevicePicker();return;}
-            if(at.y>=m.getY()+32&&at.y<m.getBottom()-28){const int row=menuScroll_+(at.y-m.getY()-32)/28;if(choosingDevice_)selectDeviceRow(row);else choosePort(row);}return;
-        }menuId_.clear();choosingDevice_=false;repaint();}
+        if(!menuId_.empty()){const auto m=menuRect();if(m.contains(at)){
+            if(at.y>=m.getY()+menuHeader&&at.y<m.getBottom()-menuFooter)chooseMenuRow(menuScroll_+(at.y-m.getY()-menuHeader)/menuPitch);
+            return;
+        }menuId_.clear();repaint();}
         if(geo_.fits&&chainKey(0).contains(at)){openMore();return;}
         if(!dspId_.empty()&&dspRect().contains(at)){dspClick(at);return;}
         if(entryActive_)cancelEntry();
@@ -1294,7 +1315,7 @@ public:
             switch(n){case 0:openSelectedDsp(Module::routing);break;
                 case 1:openSelectedDsp(Module::inputPeq);break;
                 case 2:openAfs();break;
-                case 3:closeDsp();choosingDevice_=false;repaint();break;
+                case 3:closeDsp();repaint();break;
                 case 4:openSelectedDsp(Module::peq);break;case 5:openSelectedDsp(Module::delay);break;
                 case 6:openSelectedDsp(Module::compressor);break;case 7:openSelectedDsp(Module::limiter);break;
                 case 8:openSelectedDsp(Module::outputMap);break;}return;
@@ -1339,11 +1360,10 @@ public:
     }
     bool keyPressed(const juce::KeyPress& k)override {
         if(onZoomKey&&onZoomKey(k))return true;
-        if(k==juce::KeyPress::escapeKey&&!menuId_.empty()){if(choosingDevice_)openPorts(menuId_);else {menuId_.clear();repaint();}return true;}
+        if(k==juce::KeyPress::escapeKey&&!menuId_.empty()){menuId_.clear();repaint();return true;}
         if(!menuId_.empty()){
             if(k==juce::KeyPress::returnKey){
-                if(menuSelection_<0){if(!choosingDevice_)openDevicePicker();}
-                else if(choosingDevice_)selectDeviceRow(menuSelection_);else choosePort(menuSelection_);
+                if(menuSelection_>=0)chooseMenuRow(menuSelection_);
                 return true;
             }
             if(k==juce::KeyPress::upKey||k==juce::KeyPress::downKey){

@@ -193,7 +193,10 @@ test("DLMS brushed steel and real device-first controls preserve hardware assets
  assert.match(dlms,/submitDevice\(config,pickerDeviceSnapshot_\)/);
  assert.match(read("src/lms/NativeAfsPanel.h"),/paintDlmsPadFace/);
  assert.match(dlms,/picker\(g,port,r\?/);
- assert.match(dlms,/menuDeviceKey\(\),choosingDevice_\?"Back":"Select device"/);
+ assert.doesNotMatch(dlms,/menuDeviceKey|openDevicePicker|choosingDevice_/);
+ assert.match(dlms,/void openPorts\([\s\S]*?loadMenuDevices\(\);repaint\(\);/);
+ assert.match(dlms,/if\(isDeviceRow\(i\)\)\{selectDeviceRow\(i\);return;\}/);
+ assert.match(dlms,/i-=firstPortRow\(\);/);
  assert.doesNotMatch(dlms,/juce::String\("Not assigned"\)/);
  assert.match(dlms,/faderBay\(strip\(i\)\)\.contains\(at\)/);
  assert.match(dlms,/mainMeterRows\(geo_\.main\.h\)/);
