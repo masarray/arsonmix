@@ -49,8 +49,8 @@ static void verifyTransactionOutcomes() {
     binding={"Mixer preparation was rejected"};
     canRestore=false;
     result=Coordinator::complete({},false,bind,rollback);
-    assert(result.state==Outcome::recoveryRequired && result.error==binding.error &&
-           bindCalls==3 && rollbackCalls==2);
+    assert(result.state==Outcome::deviceReadyUnbound && result.error==binding.error &&
+           bindCalls==3 && rollbackCalls==1);
 
     // Reproduce switching from a playing mixer to an opened, verified
     // multi-output interface whose MAIN pair has not yet been selected.
@@ -84,7 +84,7 @@ static void verifyTransactionOutcomes() {
     assert(result.state==Outcome::deferred && rollbackCalls==beforeDeferredRollback);
     binding={"Worker staging rejected",false,false,true};
     result=Coordinator::complete({},false,bind,rollback);
-    assert(result.state==Outcome::recoveryRequired && rollbackCalls==beforeDeferredRollback+1);
+    assert(result.state==Outcome::deviceReadyUnbound && rollbackCalls==beforeDeferredRollback);
 
     juce::BigInteger selected;
     selected.setBit(0);
@@ -296,6 +296,18 @@ int main() {
     observed.deviceRate=48000.;
     observed.deviceBuffer=256;
     assert(Coordinator::matchesApplied(request,candidate,observed));
+    // The same verified driver negotiated another period. Permit its real
+    // format, never an inconsistent device/manager snapshot or another ASIO driver.
+    observed.actual.bufferSize=observed.deviceBuffer=128;
+    assert(!Coordinator::matchesApplied(request,candidate,observed));
+    assert(Coordinator::matchesApplied(request,candidate,observed,false));
+    observed.deviceName="Other ASIO";
+    assert(!Coordinator::matchesApplied(request,candidate,observed,false));
+    observed.deviceName="ASIO Test";
+    observed.deviceBuffer=64;
+    assert(!Coordinator::matchesApplied(request,candidate,observed,false));
+    observed.actual=candidate;
+    observed.deviceBuffer=256;
     observed.deviceName="ASIO Different";
     assert(!Coordinator::matchesApplied(request,candidate,observed));
     observed.deviceName="ASIO Test";

@@ -82,6 +82,7 @@ static void nativeInsertCatalogInstanceProjectionRegression() {
     item->setProperty("runtimeFaulted",true);
     item->setProperty("editorFaulted",true);
     item->setProperty("runtimeRecovering",false);
+    item->setProperty("restoreHeld",true);
     item->setProperty("id","vendor.eq.catalog");
     item->setProperty("name","Vendor EQ");
     item->setProperty("bypassed",false);
@@ -110,6 +111,7 @@ static void nativeInsertCatalogInstanceProjectionRegression() {
     assert(static_cast<bool>(live.getProperty("runtimeFaulted",false)));
     assert(live.getProperty("editorFaulted",{}).isBool()&&static_cast<bool>(live.getProperty("editorFaulted",false)));
     assert(live.getProperty("runtimeRecovering",{}).isBool()&&!static_cast<bool>(live.getProperty("runtimeRecovering",true)));
+    assert(live.getProperty("restoreHeld",{}).isBool()&&static_cast<bool>(live.getProperty("restoreHeld",false)));
     assert(!static_cast<bool>(live.getProperty("bypassed",true)));
     assert(static_cast<bool>(snapshot.getProperty("graph",{})
         .getProperty("channels",{})[0].getProperty("fxRackBypassed",false)));

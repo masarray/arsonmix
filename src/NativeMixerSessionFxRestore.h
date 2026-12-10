@@ -58,6 +58,7 @@ public:
     bool bypassToSilence() const noexcept override {return wet_;}
     bool supportsLiveStateSnapshot() const noexcept override {return true;}
     bool preservesEmptyStateSnapshot() const noexcept override {return true;}
+    bool restoreHeldForControl() const noexcept override {return true;}
     void getStateInformation(juce::MemoryBlock& out) override {out=*saved_;}
     void setStateInformation(const void*,int) override {} // never overwrite rejected original bytes
 };
@@ -219,7 +220,9 @@ public:
                     if(error.isNotEmpty()||!processor) {
                         // No fallbacks for corrupt manifest/hash, missing state,
                         // untrusted VST3, graph, or hardware validation errors.
-                        if(!canHold)
+                        const bool isolatedHold=heldBuiltIns&&external&&!localName&&
+                            error.startsWith("DEVICE_APPLY_FX_HOLD: ");
+                        if(!canHold&&!isolatedHold)
                             return error.isNotEmpty()?error:juce::String("Saved FX prepared owner unavailable");
                         // Never leak unprocessed SEND into a parallel return.
                         // Keep a failed limiter protective rather than expose
@@ -227,14 +230,17 @@ public:
                         // not turn a valid source into permanent silence.
                         const bool wet=armix::mixer::isWetReturnCatalog(insert.catalogId.toStdString())||
                             ch.role==armix::mixer::ChannelRole::fxReturn;
-                        const bool protective=insert.catalogId=="armix.builtin.limiter.v1";
+                        // An unavailable external worker has no proven dry
+                        // behavior (it can be an instrument or a limiter).
+                        const bool protective=isolatedHold||insert.catalogId=="armix.builtin.limiter.v1";
                         auto& original=heldStates[insert.sha256.toStdString()];
                         if(!original)original=std::make_shared<const juce::MemoryBlock>(state.bytes);
                         processor=std::make_unique<SavedBuiltInFxHold>(original,wet,protective);
                         processor->prepareToPlay(sampleRate,frames);
                         heldSlot=true;faultDryEligible=false;
                         held.add(juce::String(ch.name)+" / "+juce::String(static_cast<int>(insert.slot+1))+
-                            " "+localName+(wet||protective?" [silent hold]: ":" [dry fallback]: ")+error);
+                            " "+(localName?juce::String(localName):insert.name)+
+                            (wet||protective?" [silent hold]: ":" [dry fallback]: ")+error);
                     }
                     if(auto* native=dynamic_cast<armix::mixer::RealtimeNativeFxControl*>(processor.get());
                        native&&native->bypassToSilence()&&ch.role!=armix::mixer::ChannelRole::fxReturn)

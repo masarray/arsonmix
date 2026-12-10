@@ -7339,18 +7339,94 @@ private:
             });
     }
 
-    void applyCustomAudioDevice(const juce::var& args)
+    struct PendingDeviceApply {
+        juce::var args;
+        double queuedAt=0;
+        bool localEditorCloseRequested=false;
+    };
+    std::optional<PendingDeviceApply> pendingDeviceApply_;
+
+    void sendDeviceApplyStatus(const juce::String& request,const juce::String& state,
+                               const juce::String& error) {
+        if(!browser_.loaded || request.isEmpty())return;
+        auto ack=std::make_unique<juce::DynamicObject>();
+        ack->setProperty("requestId",request);
+        ack->setProperty("ok",false);
+        ack->setProperty("state",state);
+        ack->setProperty("error",error);
+        browser_.emitEventIfBrowserIsVisible("arMixAudioDeviceApplyAck",juce::var(ack.release()));
+    }
+
+    bool explicitApplyTransitionPending() {
+        // The detached offline editor may own uncommitted state. Its
+        // save/close handoff must finish before stopping the driver.
+        return deviceApply_.busy()||pendingRetainedFxCapture_||logicalVendorEditor_||nativeShowBusy_||
+            studioBackupBusy_||mixerSessionWorker_.busy()||engine_.isGraphSwitchPending()||
+            static_cast<bool>(engine_.status().getProperty("dryRoutingLab",{}).getProperty("pending",false));
+    }
+
+    void servicePendingDeviceApply() {
+        if(!pendingDeviceApply_||sessionLifecycleShuttingDown_)return;
+        if(monotonicMilliseconds()-pendingDeviceApply_->queuedAt>=24000.) {
+            auto request=pendingDeviceApply_->args.getProperty("requestId",{}).toString();
+            pendingDeviceApply_.reset();
+            sendDeviceApplyStatus(request,"RECOVERY_REQUIRED",
+                "Previous audio operation did not finish. Your device selection is unchanged.");
+            return;
+        }
+        if(deviceApply_.busy()||automaticDriverLifecycleBlocked())return;
+        if(logicalVendorEditor_) {
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+            if(logicalVendorEditor_->runtime) {
+                // One cooperative step, not the synchronous shutdown wait.
+                serviceIsolatedLogicalEditor(true);
+                return;
+            }
+#endif
+            if(!pendingDeviceApply_->localEditorCloseRequested&&!mixerSessionWorker_.busy()) {
+                pendingDeviceApply_->localEditorCloseRequested=true;
+                if(logicalVendorEditor_->window)logicalVendorEditor_->window->setVisible(false);
+                saveClosedLogicalVendorEditor();
+            }
+            return;
+        }
+        if(explicitApplyTransitionPending())return;
+        auto request=std::move(pendingDeviceApply_->args);
+        pendingDeviceApply_.reset();
+        if(browser_.loaded) {
+            auto progress=std::make_unique<juce::DynamicObject>();
+            progress->setProperty("requestId",request.getProperty("requestId",{}));
+            browser_.emitEventIfBrowserIsVisible("arMixAudioDeviceApplyProgress",
+                juce::var(progress.release()));
+        }
+        applyCustomAudioDevice(request,true);
+    }
+
+    void applyCustomAudioDevice(const juce::var& args,bool resumed=false)
     {
         // JUCE device lifecycle runs on the message thread, including ASIO's
         // modal callbacks. Serialize transactions across nested dispatch.
         const auto id=args.getProperty("requestId",{}).toString().substring(0,64);
-        if(deviceApply_.busy()) {
-            auto ack=std::make_unique<juce::DynamicObject>();
-            ack->setProperty("requestId",id);
-            ack->setProperty("ok",false);
-            ack->setProperty("state","BUSY");
-            ack->setProperty("error","Audio I/O is already applying a device change.");
-            browser_.emitEventIfBrowserIsVisible("arMixAudioDeviceApplyAck",juce::var(ack.release()));
+        if(!resumed&&(deviceApply_.busy()||pendingDeviceApply_||
+            (!automaticDriverLifecycleBlocked()&&explicitApplyTransitionPending()))) {
+            const auto config=args.getProperty("config",{});
+            const auto parsed=armix::device::NativeDeviceApplyCoordinator::parse(config);
+            if(id.isEmpty()||!parsed) {
+                sendDeviceApplyStatus(id,"REJECTED",parsed.error);
+                return;
+            }
+            if(pendingDeviceApply_) {
+                const auto prior=pendingDeviceApply_->args.getProperty("requestId",{}).toString();
+                if(prior==id)return;
+                sendDeviceApplyStatus(prior,"SUPERSEDED","A newer audio device selection replaced this request.");
+            }
+            pendingDeviceApply_=PendingDeviceApply{args,monotonicMilliseconds()};
+            if(browser_.loaded) {
+                auto progress=std::make_unique<juce::DynamicObject>();
+                progress->setProperty("requestId",id);
+                progress->setProperty("waitingForHandoff",true);
+                browser_.emitEventIfBrowserIsVisible("arMixAudioDeviceApplyProgress",juce::var(progress.release()));
+            }
             return;
         }
         // Do not turn a confirmed held render into a second GUI/driver
@@ -7368,9 +7444,10 @@ private:
         }
         auto applying=deviceApply_.tryBegin(
             armix::device::NativeDeviceApplyCoordinator::Purpose::explicitApply);
-        if(!applying)return; // busy ACK already emitted above
+        if(!applying)return;
         const auto oldGeneration=engine_.status().getProperty("deviceGeneration",0);
-        auto send=[this,id](bool ok,const juce::String& state,const juce::String& error,
+        const auto config=args.getProperty("config",{});
+        auto send=[this,id,config](bool ok,const juce::String& state,const juce::String& error,
                       bool canReusePins=false,bool readDevice=true)
         {
             auto ack=std::make_unique<juce::DynamicObject>();
@@ -7378,29 +7455,49 @@ private:
             ack->setProperty("ok",ok);
             ack->setProperty("state",state);
             ack->setProperty("error",error);
-            if(readDevice)ack->setProperty("active",currentDeviceSnapshot());
+            if(readDevice) {
+                auto active=currentDeviceSnapshot();
+                if(ok) {
+                    const double rate=config.getProperty("sampleRate",0);
+                    const int buffer=config.getProperty("bufferSize",0);
+                    const double negotiatedRate=active.getProperty("rate",0);
+                    const int negotiatedBuffer=active.getProperty("buffer",0);
+                    ack->setProperty("formatAdjusted",
+                        (rate>0.&&rate!=negotiatedRate)||(buffer>0&&buffer!=negotiatedBuffer));
+                }
+                ack->setProperty("active",active);
+            }
             ack->setProperty("outputMuted",engine_.isOutputMuted());
             ack->setProperty("mixerBound",engine_.hasBoundMixerRoute());
             ack->setProperty("canReusePins",canReusePins);
             if(browser_.loaded)
                 browser_.emitEventIfBrowserIsVisible("arMixAudioDeviceApplyAck",juce::var(ack.release()));
         };
-        if(id.isEmpty()||id.length()>64||!(args.getProperty("expectedDeviceGeneration",{}).isDouble()||
-                args.getProperty("expectedDeviceGeneration",{}).isInt()||
-                args.getProperty("expectedDeviceGeneration",{}).isInt64())||
-            static_cast<double>(args.getProperty("expectedDeviceGeneration",{})) !=
-                static_cast<double>(oldGeneration))
-            return send(false,"REJECTED","Stale device generation; refresh DEVICE / DRIVER");
-        const auto nativeRoute=engine_.status().getProperty("dryRoutingLab",{});
-        if(pendingRetainedFxCapture_||nativeShowBusy_||studioBackupBusy_||mixerSessionWorker_.busy()||logicalVendorEditor_||
-           engine_.isGraphSwitchPending()||
-            static_cast<bool>(nativeRoute.getProperty("pending",false))||
-            engine_.independentClockActive()||
-            engine_.diagnosticRoute()!=armix::diagnostics::Route::normal)
-            return send(false,"REJECTED",
-                "Finish active Show/FX/diagnostic/clock transition first");
+        const auto generation=args.getProperty("expectedDeviceGeneration",{});
+        const auto hasPins=[&](const char* name) {
+            const auto value=config.getProperty(name,{});
+            const auto* pins=value.getArray();
+            return pins&&!pins->isEmpty();
+        };
+        // A queued endpoint-only selection can be revalidated by driver name.
+        // Never reinterpret requested physical pin indices on a later device.
+        const bool revalidateSelection=resumed&&!hasPins("enabledInputs")&&!hasPins("enabledOutputs")&&
+            config.getProperty("assignSelectedPlaybackPinsToMain",false)!=juce::var(true)&&
+            config.getProperty("confirmRetainedPinMapping",false)!=juce::var(true);
+        if(id.isEmpty()||!(generation.isDouble()||generation.isInt()||generation.isInt64())||
+           (!revalidateSelection&&static_cast<double>(generation)!=static_cast<double>(oldGeneration)))
+            return send(false,"REJECTED","Device changed; refresh physical pin selection");
+        if(engine_.independentClockActive()) {
+            const auto error=engine_.setIndependentClockEnabled(false);
+            if(error.isNotEmpty()&&engine_.independentClockActive())
+                return send(false,"RECOVERY_REQUIRED",error);
+        }
+        if(engine_.diagnosticRoute()!=armix::diagnostics::Route::normal) {
+            const auto error=engine_.setDiagnosticRoute(armix::diagnostics::Route::normal);
+            if(error.isNotEmpty())return send(false,"RECOVERY_REQUIRED",error);
+        }
         using Apply=armix::device::NativeDeviceApplyCoordinator;
-        const auto prepared=Apply::prepare(engine_.devices(),args.getProperty("config",{}));
+        const auto prepared=Apply::prepare(engine_.devices(),config);
         if(prepared.error.isNotEmpty())return send(false,"REJECTED",prepared.error);
 
         const auto& typeName=prepared.requested.backend;
@@ -7522,6 +7619,15 @@ private:
                 resumeStream(false);
                 send(true,engine_.isMonitorEnabled()?"ACCEPTED_LIVE":"ACCEPTED_MUTED",{});
                 break;
+            case Apply::Outcome::deviceReadyUnbound:
+                directRestore_.cancel();
+                verifiedWasapiSetup_.reset();
+                wasapiRecovery_.cancel();
+                autoMainEpoch_=0;
+                asioRecoveryEpoch_=engine_.dryRoutingLabEpoch();
+                diagnostics_.record("CUSTOM_AUDIO_MIXER_NOT_BOUND",result.error);
+                send(false,"DEVICE_READY_MIXER_PENDING",result.error,false,readDevice);
+                break;
             case Apply::Outcome::topologyChanged:
                 diagnostics_.record("CUSTOM_AUDIO_ASIO_TOPOLOGY_CHANGED",result.error);
                 return send(false,"RECOVERY_REQUIRED",result.error);
@@ -7543,48 +7649,17 @@ private:
             }
             if(readDevice)emitApprovedNativeSnapshot();
         };
-        const bool rollbackInstalledMixer=previousMixerBound&&
-            !(engine_.hasPristineStartupMixer()&&mixerSessionRecoveryPending_)&&!Apply::isMappingOnly(prepared);
-        const auto finishLiveApply=[this,prepared,finishApply,rollbackInstalledMixer](juce::String failure,bool ownsBinding) {
+        const auto finishLiveApply=[this,finishApply](juce::String failure,bool ownsBinding) {
             if(!pendingLiveApplyLease_)return;
-            bool restored=false;
-            const bool safeRollback=ownsBinding&&!automaticDriverLifecycleBlocked();
-            if(failure.isNotEmpty()&&safeRollback&&rollbackInstalledMixer) {
-                restored=deviceApply_.rollbackVerified(engine_.devices(),prepared,{
-                    {},
-                    [this]{engine_.beginManualAudioSetup();},
-                    [this](MixerBindingMode mode)->Apply::BindResult {
-                        mixerSessionError_.clear();
-                        if(finishAudioSetupAndRecoverMixer(mode,false,{},nullptr,false))return {};
-                        return {mixerSessionError_.isNotEmpty()?mixerSessionError_:
-                            juce::String("Retained mixer rollback could not be verified")};
-                    },
-                    [this](const juce::String& key,const juce::String& value){
-                        diagnostics_.record(key,value);
-                    }
-                });
-            }
-            // Release CONTROL ownership before automatic MAIN/STREAM
-            // admission and terminal readback. Explicit STOP is never undone.
+            // The mixer worker has no authority to reopen a previous device.
+            // Release CONTROL before automatic MAIN/STREAM and terminal readback.
             pendingLiveApplyLease_.reset();
-            if(failure.isEmpty())return finishApply({Apply::Outcome::accepted,{}});
-            if(safeRollback&&!rollbackInstalledMixer){
-                mixerSessionError_=failure;mixerSessionStatus_="RESTORE_REJECTED";
-                return finishApply({Apply::Outcome::needsRemap,failure});
-            }
-            if(restored){
-                mixerSessionError_.clear();
-                mixerSessionStatus_="RESTORED_MUTED";
-            }else{
-                mixerSessionError_=failure;
-                mixerSessionStatus_="RESTORE_REJECTED";
-                directRestore_.cancel();
-                verifiedWasapiSetup_.reset();
-                wasapiRecovery_.cancel();
-                autoMainEpoch_=0;
-            }
-            finishApply({restored?Apply::Outcome::restored:Apply::Outcome::recoveryRequired,
-                         failure},safeRollback&&!automaticDriverLifecycleBlocked());
+            const bool canRead=ownsBinding&&!automaticDriverLifecycleBlocked();
+            if(failure.isEmpty()&&canRead)return finishApply({Apply::Outcome::accepted,{}});
+            mixerSessionError_=failure;
+            mixerSessionStatus_="RESTORE_REJECTED";
+            finishApply({canRead?Apply::Outcome::deviceReadyUnbound:Apply::Outcome::recoveryRequired,
+                         failure},canRead);
         };
         bool liveApplyDeferred=false;
         // Explicit Apply can hang in close/open/rollback just like automatic
@@ -9966,11 +10041,10 @@ private:
         juce::StringArray held;
         const auto error=engine_.restoreNativeMixerSession(std::move(doc),states,
             replaceActive,nullptr,mode,external,false,allowFxHold?&held:nullptr);
-        if(error.isEmpty()&&!held.isEmpty()){
+        if(error.isEmpty()&&!held.isEmpty())
             diagnostics_.record("DEVICE_APPLY_FX_HELD",held.joinIntoString(" | "));
-            emitNotice("Audio device bound. FX recovery (original state retained): "+
-                held.joinIntoString("; "),true);
-        }
+        // Accepted rack readback marks the affected slot; do not stop the
+        // operator with a second global FX notification.
         return error;
     }
 
@@ -9980,7 +10054,12 @@ private:
             bool allowDeferredStartup=false,DeferredLiveApply liveApplyCompletion={},
             bool* liveApplyDeferred=nullptr,
             LiveDryRoutingLab::RetainedMixerCapture* capturedRetained=nullptr,bool allowFxHold=true) {
-        if(vendorSafeRecoveryActive()||engine_.hasRuntimeFxFault()) {
+        const bool verifiedHeldApply=capturedRetained&&liveApplyCompletion&&
+            capturedRetained->holdFaultedIsolatedForApply&&
+            !capturedRetained->heldApplyInstances.empty()&&
+            (bindingMode==MixerBindingMode::verifiedDeviceApply||
+             bindingMode==MixerBindingMode::verifiedMainPinApply);
+        if(vendorSafeRecoveryActive()||(engine_.hasRuntimeFxFault()&&!verifiedHeldApply)) {
             mixerSessionRecoveryPending_=true;
             mixerSessionStatus_="STARTUP_FX_SAFE_RECOVERY";
             return "Previous vendor lifetime ended unexpectedly. Open a verified .smix manually; MAIN remains disarmed automatically.";
@@ -10176,10 +10255,12 @@ private:
             const auto frames=binding.frames;
             const auto executable=juce::File::getSpecialLocation(juce::File::currentExecutableFile);
             auto safe=juce::Component::SafePointer<ConsoleWindow>(this);
+            auto heldForApply=capturedRetained?capturedRetained->heldApplyInstances:std::set<juce::String>{};
             if(!mixerSessionWorker_.rackArchive(
-                [job,executable,rate,frames]{
-                    return job->batch.stage(job->doc,job->states,executable,rate,frames,
-                        [](const juce::String& id){return !armix::session::NativeMixerSessionFxRestore::usesExternalWorker(id);});
+                [job,executable,rate,frames,heldForApply=std::move(heldForApply)]{
+                    return job->batch.stageForDeviceApply(job->doc,job->states,executable,rate,frames,
+                        [](const juce::String& id){return !armix::session::NativeMixerSessionFxRestore::usesExternalWorker(id);},
+                        heldForApply);
                 },[safe,job,stamp,owner,binding,outputs,epoch,plan,finish,liveApplyCompletion,allowFxHold](juce::String failure) {
                     if(!safe||safe->sessionLifecycleShuttingDown_||!safe->pendingLiveApplyLease_)return;
                     auto& live=safe->engine_;
@@ -10245,9 +10326,13 @@ private:
             const auto executable=juce::File::getSpecialLocation(juce::File::currentExecutableFile);
             auto safe=juce::Component::SafePointer<ConsoleWindow>(this);
             if(!mixerSessionWorker_.rackArchive(
-                [job,executable,rate,frames]{
-                    return job->batch.stage(job->doc,job->states,executable,rate,frames,
-                        [](const juce::String& id){return !armix::session::NativeMixerSessionFxRestore::usesExternalWorker(id);},job->defaults);
+                [job,executable,rate,frames,explicitDiskApply]{
+                    const auto skip=[](const juce::String& id){
+                        return !armix::session::NativeMixerSessionFxRestore::usesExternalWorker(id);
+                    };
+                    if(explicitDiskApply&&job->defaults.empty())
+                        return job->batch.stageForDeviceApply(job->doc,job->states,executable,rate,frames,skip);
+                    return job->batch.stage(job->doc,job->states,executable,rate,frames,skip,job->defaults);
                 },[safe,job,stamp,workspace,rate,frames,binding,epoch,guard,plan,finish,explicitDiskApply,liveApplyCompletion,allowFxHold](juce::String failure){
                     if(!safe||safe->sessionLifecycleShuttingDown_)return;
                     if(explicitDiskApply&&!safe->pendingLiveApplyLease_)return;
@@ -17842,6 +17927,12 @@ private:
     }
     void serviceLiveApplyCapture(const std::shared_ptr<LiveApplyCapture>& job) {
         if(!pendingLiveApplyLease_)return;
+        if(pendingDeviceApply_) {
+            // A newer device intent wins over state capture for the old one.
+            // Terminate via the existing receipt/lease path; never reopen here.
+            job->complete("A newer audio device selection superseded FX capture",false);
+            return;
+        }
         // Keep the original transaction while the existing cooperative
         // capture obtains fresh isolated state. Never wait on vendor IPC.
         if(!liveApplyCaptureCurrent(*job)){
@@ -17874,6 +17965,8 @@ private:
         auto job=std::make_shared<LiveApplyCapture>();
         job->mode=mode;job->complete=std::move(complete);
         auto error=engine_.beginRetainedMixerCapture(job->capture);
+        job->capture.holdFaultedIsolatedForApply=!requireChangedFormat&&
+            (mode==MixerBindingMode::verifiedDeviceApply||mode==MixerBindingMode::verifiedMainPinApply);
         if(error.isEmpty())error=engine_.inspectNativeMixerSessionBinding(
             job->capture.document,job->binding,mode);
         if(error.isNotEmpty())return error;
@@ -18996,6 +19089,8 @@ private:
             pendingSecondaryStop_.reset();
             onAction(stop);
         }
+        servicePendingDeviceApply(); // latest explicit choice precedes passive recovery
+        if(deviceApply_.busy())return;
         serviceDeferredRetirementControl(); // existing 12 Hz CONTROL tick, no audio-thread dispatch
 #if defined(_WIN32) && defined(ARMIX_BROWSER_WORKSPACE)
         // Restore only after the real mixer has been presented and device
@@ -19034,7 +19129,7 @@ private:
         servicePendingNativeSonKu();
         servicePendingNativeHarmony();
         servicePendingNativeThrow();
-        saveClosedLogicalVendorEditor();
+        if(!pendingDeviceApply_)saveClosedLogicalVendorEditor();
         // The HWND must be logically visible for WebView2. DWM cloaks it
         // before ShowWindow, so neither the native underlay nor ribbon leaks.
         if (!webViewPeerWarmed_)
@@ -19325,7 +19420,6 @@ private:
             const bool faulted=engine_.hasRuntimeFxFault();
             if(faulted&&!runtimeFxFaultNoticeSent_) {
                 diagnostics_.record("VST3_RUNTIME_FAULT_LATCHED","Affected FX quarantined; serial aligned dry or policy silence; replace/remove failed instance");
-                emitNotice("FX ERROR: affected insert path isolated. Remove or replace the failed FX; saved checkpoint preserved.",true);
             }
             runtimeFxFaultNoticeSent_=faulted;
         }

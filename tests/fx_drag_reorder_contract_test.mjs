@@ -258,7 +258,9 @@ test('first disk Apply keeps the same deferred receipt and verified driver on is
  assert.match(native,/const bool explicitDiskApply=liveApplyCompletion&&liveApplyDeferred/);
  assert.match(native,/if\(explicitDiskApply&&!ownsBinding\)\{\s*liveApplyCompletion\("Audio binding changed during isolated Apply",false\)/);
  assert.match(native,/if\(explicitDiskApply\)\{liveApplyCompletion\(result,ownsBinding\);return;\}/);
- assert.match(native,/if\(safeRollback&&!rollbackInstalledMixer\)\{[\s\S]*?finishApply\(\{Apply::Outcome::needsRemap,failure\}\)/);
+ const completion=native.split('const auto finishLiveApply=')[1].split('bool liveApplyDeferred=')[0];
+ assert.match(completion,/canRead\?Apply::Outcome::deviceReadyUnbound:Apply::Outcome::recoveryRequired/);
+ assert.doesNotMatch(completion,/rollbackVerified/);
  assert.match(native,/restoreSavedMixerSession\(false,bindingMode,false,\s*std::move\(liveApplyCompletion\),liveApplyDeferred,nullptr,allowFxHold\)/);
 });
 
