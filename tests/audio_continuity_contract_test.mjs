@@ -1734,3 +1734,14 @@ test('PFL admits Windows MON independently of primary MON pins',()=>{
  assert.match(lab,/if\(secondaryPflTap\)\*secondaryPflTap=\{\{nullptr,nullptr\}\}/);
  assert.match(lab,/finishSecondaryPfl\(\*nativeCallback,\s*secondaryPflValid&&!mixedNativeRevisions/);
 });
+
+test('explicit Apply holds a faulted isolated owner from its own checkpoint without retrying it',()=>{
+ const lab=readFileSync('src/LiveDryRoutingLab.h','utf8');
+ const batch=readFileSync('src/RuntimeVst3SessionRestoreBatch.h','utf8');
+ const capture=lab.split('juce::String stepRetainedMixerCapture')[1];
+ assert.match(capture,/processorPermit&&c\.holdFaultedIsolatedForApply&&[\s\S]*?isolated->copyDetachedRecoveryCheckpoint\(bytes\)[\s\S]*?c\.heldApplyInstances.insert\(\(\*owner\)->instanceId\)/);
+ assert.match(main,/vendorSafeRecoveryActive\(\)\|\|\(engine_\.hasRuntimeFxFault\(\)&&!verifiedHeldApply\)/);
+ assert.match(main,/if\(pendingDeviceApply_\) \{[\s\S]*?superseded FX capture",false/);
+ assert.ok(batch.indexOf('Duplicate isolated VST3 slot or instance identity')<batch.indexOf('alreadyHeld->contains(insert.instanceId)'));
+ assert.match(batch,/if\(alreadyHeld&&alreadyHeld->contains\(insert.instanceId\)\)continue/);
+});

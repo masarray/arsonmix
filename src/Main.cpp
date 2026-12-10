@@ -10030,7 +10030,12 @@ private:
             bool allowDeferredStartup=false,DeferredLiveApply liveApplyCompletion={},
             bool* liveApplyDeferred=nullptr,
             LiveDryRoutingLab::RetainedMixerCapture* capturedRetained=nullptr,bool allowFxHold=true) {
-        if(vendorSafeRecoveryActive()||engine_.hasRuntimeFxFault()) {
+        const bool verifiedHeldApply=capturedRetained&&liveApplyCompletion&&
+            capturedRetained->holdFaultedIsolatedForApply&&
+            !capturedRetained->heldApplyInstances.empty()&&
+            (bindingMode==MixerBindingMode::verifiedDeviceApply||
+             bindingMode==MixerBindingMode::verifiedMainPinApply);
+        if(vendorSafeRecoveryActive()||(engine_.hasRuntimeFxFault()&&!verifiedHeldApply)) {
             mixerSessionRecoveryPending_=true;
             mixerSessionStatus_="STARTUP_FX_SAFE_RECOVERY";
             return "Previous vendor lifetime ended unexpectedly. Open a verified .smix manually; MAIN remains disarmed automatically.";
@@ -10226,10 +10231,12 @@ private:
             const auto frames=binding.frames;
             const auto executable=juce::File::getSpecialLocation(juce::File::currentExecutableFile);
             auto safe=juce::Component::SafePointer<ConsoleWindow>(this);
+            auto heldForApply=capturedRetained?capturedRetained->heldApplyInstances:std::set<juce::String>{};
             if(!mixerSessionWorker_.rackArchive(
-                [job,executable,rate,frames]{
+                [job,executable,rate,frames,heldForApply=std::move(heldForApply)]{
                     return job->batch.stageForDeviceApply(job->doc,job->states,executable,rate,frames,
-                        [](const juce::String& id){return !armix::session::NativeMixerSessionFxRestore::usesExternalWorker(id);});
+                        [](const juce::String& id){return !armix::session::NativeMixerSessionFxRestore::usesExternalWorker(id);},
+                        heldForApply);
                 },[safe,job,stamp,owner,binding,outputs,epoch,plan,finish,liveApplyCompletion,allowFxHold](juce::String failure) {
                     if(!safe||safe->sessionLifecycleShuttingDown_||!safe->pendingLiveApplyLease_)return;
                     auto& live=safe->engine_;
@@ -17896,6 +17903,12 @@ private:
     }
     void serviceLiveApplyCapture(const std::shared_ptr<LiveApplyCapture>& job) {
         if(!pendingLiveApplyLease_)return;
+        if(pendingDeviceApply_) {
+            // A newer device intent wins over state capture for the old one.
+            // Terminate via the existing receipt/lease path; never reopen here.
+            job->complete("A newer audio device selection superseded FX capture",false);
+            return;
+        }
         // Keep the original transaction while the existing cooperative
         // capture obtains fresh isolated state. Never wait on vendor IPC.
         if(!liveApplyCaptureCurrent(*job)){
@@ -17928,6 +17941,8 @@ private:
         auto job=std::make_shared<LiveApplyCapture>();
         job->mode=mode;job->complete=std::move(complete);
         auto error=engine_.beginRetainedMixerCapture(job->capture);
+        job->capture.holdFaultedIsolatedForApply=!requireChangedFormat&&
+            (mode==MixerBindingMode::verifiedDeviceApply||mode==MixerBindingMode::verifiedMainPinApply);
         if(error.isEmpty())error=engine_.inspectNativeMixerSessionBinding(
             job->capture.document,job->binding,mode);
         if(error.isNotEmpty())return error;

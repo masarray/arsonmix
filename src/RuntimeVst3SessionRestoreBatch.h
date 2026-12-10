@@ -9,6 +9,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <string>
+#include <set>
 
 namespace armix::vst {
 // Persisted external worker staging shared by the actual session factory
@@ -30,8 +31,9 @@ public:
     juce::String stageForDeviceApply(const armix::session::MixerSessionDocument& doc,
             const std::vector<armix::shows::BinaryState>& states,
             const juce::File& executable,double rate,int frames,Skip&& skip,
+            const std::set<juce::String>& alreadyHeld={},
             const armix::vst::DescriptionCache& cache=armix::vst::DescriptionCache{}) {
-        const auto error=stageImpl(doc,states,executable,rate,frames,skip,cache,{},nullptr,false,true);
+        const auto error=stageImpl(doc,states,executable,rate,frames,skip,cache,{},nullptr,false,true,&alreadyHeld);
         allowSavedDeviceHold_=error.isEmpty();
         return error;
     }
@@ -72,7 +74,7 @@ private:
             const armix::vst::DescriptionCache& cache,
             const std::vector<armix::session::StoredInsert>& defaults,
             armix::session::NativeLogicalMixerWorkspace* candidate,bool routingDefaults=false,
-            bool allowSavedDeviceHold=false) {
+            bool allowSavedDeviceHold=false,const std::set<juce::String>* alreadyHeld=nullptr) {
         if(!entries_.empty())return "Runtime restore batch already used";
         rate_=rate;frames_=frames;executable_=executable;
         const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(12);
@@ -109,6 +111,7 @@ private:
             if(!slots.insert(slotKey(insert)).second||
                (insert.instanceId.isNotEmpty()&&!identities.insert(insert.instanceId.toStdString()).second))
                 return "Duplicate isolated VST3 slot or instance identity";
+            if(alreadyHeld&&alreadyHeld->contains(insert.instanceId))continue;
             if(allowSavedDeviceHold&&std::chrono::steady_clock::now()>=deadline)continue;
             const auto desc=resolve(insert);
             if(!desc) {
