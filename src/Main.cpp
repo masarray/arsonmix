@@ -7369,6 +7369,13 @@ private:
         if(reason!=nullptr)mainAuthorizedEpoch_=0;
         outputHoldReason_=reason!=nullptr?reason:"NONE";
     }
+    // A closed output gate is not a saved STOP. Preserve actual hold intent
+    // separately from a pending first sound or a transient device handoff.
+    std::optional<bool> checkpointMainIntent(bool continuing) const {
+        if(operatorOutputMuted_)return false;
+        if(continuing)return true;
+        return std::nullopt;
+    }
     std::optional<std::uint64_t> autoMainCheckedRevision_;
     void serviceAutomaticMain() {
         // A returned DSP exception already mutes its own FX path. It is
@@ -10386,7 +10393,7 @@ private:
                 autoMainEpoch_=0;
                 engine_.setMonitorEnabled(false);
                 diagnostics_.record("OUTPUT_MUTE",usedPrevious?
-                    "ON | previous checkpoint recovery":"ON | saved explicit MAIN mute");
+                    "ON | previous checkpoint recovery":"ON | saved MAIN hold (origin unavailable)");
             }
             if(plan.resumeMain)
                 requestAutomaticMain(!savedMainRequested &&
@@ -10591,7 +10598,7 @@ private:
         doc.id=mixerSessionId_.isNotEmpty()?mixerSessionId_:
             juce::Uuid().toDashedString().toLowerCase();
         doc.savedMs=juce::Time::currentTimeMillis();
-        doc.resumeMain=engine_.wantsMainContinuation()&&!operatorOutputMuted_;
+        doc.resumeMain=checkpointMainIntent(engine_.wantsMainContinuation());
         if(hotkeys_.activeSession()==doc.id)doc.hotkeys=hotkeys_.sessionEntries();
         doc.soundPadBank=soundPad_.captureBank();
         error=resolveMixerSessionCatalog(doc,true);
@@ -10739,8 +10746,7 @@ private:
         // The periodic autosave caller passes false because speakers must
         // be gated for snapshot capture. That does NOT mean the operator
         // disabled MAIN. Capture desired intent independently of the gate.
-        if(automatic)doc.resumeMain=resumeMain ||
-            (engine_.wantsMainContinuation() && !operatorOutputMuted_);
+        if(automatic)doc.resumeMain=checkpointMainIntent(resumeMain || engine_.wantsMainContinuation());
         doc.id=mixerSessionId_.isNotEmpty()?mixerSessionId_:
             juce::Uuid().toDashedString().toLowerCase();
         // Shortcut entries are additive .smix data, never callback state.
