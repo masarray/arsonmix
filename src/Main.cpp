@@ -1110,6 +1110,10 @@ public:
               })
               .withEventListener ("arMixBrowserWorkspace", [this] (juce::var args) {
                   const auto op=args.getProperty("operation","").toString();
+                  if(op=="RIBBON_METRICS"){
+                      const double nav=double(args.getProperty("navigationBottom",0));
+                      if(nav>=16.&&nav<=72.&&nav!=dlmsNavigationCss_){dlmsNavigationCss_=nav;if(dlmsWorkspaceActive_)resized();}
+                  }
 #if defined(_WIN32) && defined(ARMIX_BROWSER_WORKSPACE)
                   if(browserHost_&&!updaterProbeMode_&&!sessionLifecycleShuttingDown_){
                       if(op=="SHELL_FOREGROUND"){
@@ -1301,7 +1305,7 @@ public:
 private:
     static constexpr int mixerCaptionHeight=31;
     double updateMixerViewportZoom() noexcept {
-        if (const auto* content=getContentComponent())
+        if (const auto* content=getContentComponent(); content && !(dlmsWorkspaceActive_&&content==&browser_))
             mixerZoom_.setViewportHeight(content->getHeight());
         return mixerZoom_.factor();
     }
@@ -1360,6 +1364,7 @@ public:
             toggleOperatorFullscreen();return true;
         }
 #endif
+        if(applyDlmsZoomKey(key))return true;
         return juce::DocumentWindow::keyPressed(key);
     }
 
@@ -1406,14 +1411,28 @@ public:
     // Rebind the embedded WebView2 controller whenever its JUCE content
     // window is resized. This catches the hidden-peer/show path, DPI moves
     // and normal operator window drags without a per-frame polling timer.
+    bool applyDlmsZoomKey(const juce::KeyPress& key){
+        if(dlmsWorkspaceActive_&&key.getModifiers().isCtrlDown()&&!key.getModifiers().isAltDown()&&!hotkeys_.captureMode()){
+            using namespace armix::ui::mixer_zoom;
+            const auto c=key.getTextCharacter();const auto k=key.getKeyCode();
+            const unsigned vk=(c=='+'||c=='='||k=='+'||k=='=')?0xbb:(c=='-'||k=='-')?0xbd:(c=='0'||k=='0')?0x30:0;
+            const unsigned mods=key.getModifiers().isShiftDown()?6:2;
+            const auto cmd=command(vk,mods);
+            if(cmd!=Command::none&&!hotkeys_.ownsChord(vk,mods)){mixerZoom_.apply(cmd);resized();return true;}
+        }
+        return false;
+    }
     void setDlmsWorkspace(bool active){
         if(active&&!dlmsWindow_){
             dlmsWindow_=std::make_unique<armix::lms::ui::NativeDlmsWorkspace>(engine_);
-            addChildComponent(*dlmsWindow_);
+            dlmsViewport_=std::make_unique<armix::lms::ui::NativeDlmsViewport>(*dlmsWindow_);
+            addChildComponent(*dlmsViewport_);
             dlmsWindow_->onExit=[this]{setDlmsWorkspace(false);browser_.emitEventIfBrowserIsVisible("arMixDlmsClosed",{});};
+            dlmsWindow_->onZoomKey=[this](const juce::KeyPress& k){return applyDlmsZoomKey(k);};
         }
         dlmsWorkspaceActive_=active;
         if(dlmsWindow_&&!active)dlmsWindow_->dismiss();
+        if(dlmsViewport_)dlmsViewport_->setVisible(active);
         resized();
         if(active&&dlmsWindow_&&!dlmsWindow_->isVisible())dlmsWindow_->present();
     }
@@ -1422,16 +1441,20 @@ public:
         juce::DocumentWindow::resized();
         if(auto* content=getContentComponent()){
             const auto area=content->getBounds();
+            mixerZoom_.setViewportHeight(area.getHeight());
+            const auto zoom=mixerZoom_.factor();
+            const int navigation=juce::jlimit(0,area.getHeight(),juce::roundToInt(dlmsNavigationCss_*zoom));
+            if(dlmsViewport_)dlmsViewport_->setZoom(zoom);
 #if defined(_WIN32) && defined(ARMIX_BROWSER_WORKSPACE)
             if(browserHost_&&content==browserHost_.get())
-                browserHost_->setEmbeddedWorkspace(dlmsWorkspaceActive_?dlmsWindow_.get():nullptr,0);
+                browserHost_->setEmbeddedWorkspace(dlmsWorkspaceActive_?dlmsViewport_.get():nullptr,navigation);
             else
 #endif
             {
-                if(content==&browser_)browser_.setBounds(dlmsWorkspaceActive_?area.withHeight(0):area);
-                if(dlmsWorkspaceActive_&&dlmsWindow_){
-                    if(dlmsWindow_->getParentComponent()!=this)addChildComponent(*dlmsWindow_);
-                    dlmsWindow_->setBounds(area);dlmsWindow_->toFront(false);
+                if(content==&browser_)browser_.setBounds(dlmsWorkspaceActive_?area.withHeight(navigation):area);
+                if(dlmsWorkspaceActive_&&dlmsViewport_){
+                    if(dlmsViewport_->getParentComponent()!=this)addChildComponent(*dlmsViewport_);
+                    dlmsViewport_->setBounds(area.withTrimmedTop(navigation));dlmsViewport_->toFront(false);
                 }
             }
         }
@@ -1620,7 +1643,7 @@ public:
 #endif
         catalog_.onChanged = nullptr;
         soundPadChooser_.reset();
-        dlmsWindow_.reset();
+        dlmsViewport_.reset();dlmsWindow_.reset();
         stopPerformance("STOPPED");performanceCompletedJob_.reset();performanceWindow_.reset();
         midiWindow_.reset();
         soundPadWindow_.reset();
@@ -1723,6 +1746,8 @@ private:
     std::unique_ptr<MidiDesktopWindow> midiWindow_;
     std::unique_ptr<PerformanceDesktopWindow> performanceWindow_;
     std::unique_ptr<armix::lms::ui::NativeDlmsWorkspace> dlmsWindow_;
+    std::unique_ptr<armix::lms::ui::NativeDlmsViewport> dlmsViewport_;
+    double dlmsNavigationCss_=34.; // approved ribbon CSS: 32px tab + 2px rail
     bool dlmsWorkspaceActive_=false;
     juce::var performanceWindowScope_;
     std::uint64_t soundPadPublished_=0;

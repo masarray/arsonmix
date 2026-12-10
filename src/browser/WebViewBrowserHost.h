@@ -108,9 +108,12 @@ public:
     }
     void setEmbeddedWorkspace(juce::Component* view,int ribbon){
         if(embeddedView_.getComponent()==view&&embeddedRibbon_==ribbon)return;
-        if(auto* old=embeddedView_.getComponent())mixerPlane_.removeChildComponent(old);
-        embeddedView_=view;embeddedRibbon_=ribbon;
-        if(view)mixerPlane_.addChildComponent(view);
+        if(embeddedView_.getComponent()!=view){
+            if(auto* old=embeddedView_.getComponent())mixerPlane_.removeChildComponent(old);
+            embeddedView_=view;
+            if(view)mixerPlane_.addChildComponent(view);
+        }
+        embeddedRibbon_=ribbon; // zoom updates must not reparent the focused editor
         resized();
     }
     void resized()override{

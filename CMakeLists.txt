@@ -569,6 +569,7 @@ juce_add_binary_data(ARMixAssets SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/startup/aurora-fader-silver.png"
     "${CMAKE_CURRENT_SOURCE_DIR}/web/assets/faders/FADER-ARI-SILVER.png"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/lms/dlms-v71-brushed.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/lms/dlms-v72-speaker-skeleton.png"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/lms/dlms-v71-keys.png"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/lms/dlms-v71-pfl.png"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/lms/afs-v3-steel-cap.png"
@@ -1817,6 +1818,10 @@ if(BUILD_TESTING)
   add_test(NAME ArSonPlayerVirtualPcmFirstSoundAndSourceOnly COMMAND ARMixPlayerVirtualSourceTests)
   add_dependencies(ARMixMixerRoutingTests ARMixPlayerVirtualSourceTests)
   find_package(Threads REQUIRED)
+  add_executable(ARMixAudioEditorCoreTests tests/audio_editor_core_test.cpp)
+  target_compile_features(ARMixAudioEditorCoreTests PRIVATE cxx_std_20)
+  add_test(NAME ArSonAudioEditorCore COMMAND ARMixAudioEditorCoreTests)
+  add_dependencies(ARMixMixerRoutingTests ARMixAudioEditorCoreTests)
   add_executable(ARMixPlayerPcmRingTests tests/player_pcm_ring_test.cpp)
   target_compile_features(ARMixPlayerPcmRingTests PRIVATE cxx_std_20)
   target_link_libraries(ARMixPlayerPcmRingTests PRIVATE Threads::Threads)

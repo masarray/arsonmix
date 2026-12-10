@@ -140,3 +140,27 @@ test("Focused browser consumes native key messages before JUCE can synthesize an
  assert.ok(separate);
  assert.equal((separate.match(/->SendKeyEvent\(/g)||[]).length,1);
 });
+
+// DLMS replaces only the command/body region, never the shared application tabs.
+test("DLMS keeps the measured navigation and uses a native logical viewport",()=>{
+ const app=read("src/Main.cpp"),dlms=read("src/lms/NativeDlmsWorkspace.h");
+ assert.match(app,/dlmsNavigationCss_\*zoom/);
+ assert.match(app,/setEmbeddedWorkspace\(dlmsWorkspaceActive_\?dlmsViewport_\.get\(\):nullptr,navigation\)/);
+ assert.match(app,/area\.withTrimmedTop\(navigation\)/);
+ assert.match(dlms,/body_\.setTransform\(juce::AffineTransform::scale/);
+ assert.match(dlms,/g\.setOpacity\(1\.f\);[^\n]*\n\s*g\.drawImage\(cap_/);
+ assert.match(dlms,/if\(!dspRect\(\)\.contains\(at\)\)return;/);
+ assert.match(dlms,/followOutput\(p\.outputId\)/);
+});
+
+// V7.3 presentation-only: filled chamfers and planar surfaces, not convex glaze.
+test("DLMS uses filled planar facets and preserves hardware asset ownership",()=>{
+ const dlms=read("src/lms/NativeDlmsWorkspace.h");
+ const surface=dlms.slice(dlms.indexOf("static void chamfer("),dlms.indexOf("static void tile("));
+ assert.match(surface,/g\.fillPath\(top\);g\.setColour\(shade\);g\.fillPath\(bottom\)/);
+ assert.match(surface,/g\.fillRect\(cap\)/);
+ assert.match(surface,/chamfer\(g,cap,1\.25f/);
+ assert.doesNotMatch(surface,/ColourGradient|drawRoundedRectangle|drawHorizontalLine|DropShadow/);
+ assert.match(dlms,/FADER-ARI-SILVER\.png/);
+ assert.match(dlms,/dlms-v72-speaker-skeleton\.png/);
+});

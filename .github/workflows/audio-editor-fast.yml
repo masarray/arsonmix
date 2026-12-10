@@ -1,0 +1,22 @@
+name: Audio Editor fast core
+on:
+  pull_request:
+    paths:
+      - 'engine/audio_editor/**'
+      - 'tests/audio_editor_core_test.cpp'
+      - '.github/workflows/audio-editor-fast.yml'
+permissions:
+  contents: read
+concurrency:
+  group: audio-editor-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Compile and execute deterministic native editor core
+        run: |
+          g++ -std=c++20 -O2 -Wall -Wextra -Werror -pthread tests/audio_editor_core_test.cpp -o "$RUNNER_TEMP/audio-editor-core"
+          "$RUNNER_TEMP/audio-editor-core"

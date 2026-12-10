@@ -1,0 +1,7 @@
+# Audio Editor V3 implementation checkpoint
+Same owning PR, same Figma masters and 37 SVG assets. Code only; tests must be independently executed. No user-facing launcher yet.
+- EditorProject: project-rate source identities, frame-domain metadata split, cut/copy/paste, ripple/non-ripple delete, trim, move, join with explicit gaps, silence, gain, composed fades, bounded undo/redo. Snapshot worker render rejects unavailable media. Asset registry is not a file store.
+- CaptureIngress: bounded preallocated SPSC stereo callback ring, whole-callback publication, monotonic take ticket and format/sequence metadata. Overflow closes generation and retains accepted prefix. Stable lifetime; control/worker owns close/drain/open.
+- WorkspacePlacement: pure layout geometry and desired/effective placement, editor minimum and measured mixer minimum, shared dock displacement intent, full fallback preserving preference.
+- Targeted native C++20 regression and CMake registration. No release, no production tap, no GUI ACK, no hardware claim.
+Remaining within SAME integrated milestone: writer worker with recovery and format epochs, project store, real source import/resampling and waveform index, audited independent logical MAIN producer and safe MON preview consumption, approved GUI wiring and physical hosting, export and end-to-end Windows acceptance. Do not tap speaker/STREAM output or change driver/FX authorization to capture.
