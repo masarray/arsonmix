@@ -15,7 +15,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - name: Targeted source clock, musical centre and phase seam regression
@@ -26,7 +26,7 @@ jobs:
           /tmp/m7a | tee m7a-evidence/optimized.log
           clang++ -std=c++20 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-omit-frame-pointer tools/rappson/m7a_test.cpp -o /tmp/m7a-san
           /tmp/m7a-san | tee m7a-evidence/sanitized.log
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
           name: rappson-m7a-fast-evidence
@@ -36,14 +36,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - name: Same real-vocal PCM paired against v0.6.0
         run: |
           c++ -std=c++20 -O3 -Wall -Wextra -Werror tools/rappson/musical_intent_render.cpp -o /tmp/m7a-render
           python3 tools/rappson/qualify_m7a.py /tmp/m7a-render m7a-real
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
           name: rappson-m7a-vocal-ablation
@@ -53,10 +53,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: e2c7417e683c6c0412d8e8d5b02b114bfff71b25
           path: frozen-v060
@@ -73,7 +73,7 @@ jobs:
           /tmp/m7a-frozen > m7a-perf/frozen.csv
           /tmp/m7a-compat > m7a-perf/compat.csv
           python3 tools/rappson/compare_frozen_rack.py m7a-perf/frozen.csv m7a-perf/compat.csv
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
           name: rappson-m7a-performance-evidence
