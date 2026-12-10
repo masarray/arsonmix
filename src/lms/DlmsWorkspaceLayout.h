@@ -24,23 +24,38 @@ inline constexpr int maxOutputs=32;
 // V7.5: full lower bank for speaker outputs; MAIN is a conditional upper monitor.
 constexpr void fitBank(Geometry& g,int w,int count,int first) noexcept {
     count=std::clamp(count,0,maxOutputs);
-    const int target=w>=1500?208:w>=1024?190:140;
+    const int target=w>=1500?208:w>=1024?190:150;
     const int capacity=std::clamp((w-16+3)/(target+3),1,std::max(1,count));
     g.visibleOutputs=std::min(count,capacity);
-    g.stripWidth=std::clamp((w-16-3*(capacity-1))/capacity,105,260);
+    g.stripWidth=std::clamp((w-16-3*(capacity-1))/capacity,139,260);
     g.stripPitch=g.stripWidth+3;g.bank.x=8;
     g.firstOutput=std::clamp(first,0,std::max(0,count-g.visibleOutputs));
     g.bank.w=g.visibleOutputs?g.visibleOutputs*g.stripPitch-3:0;
     g.contentWidth=count?count*g.stripPitch-3:0;
 }
-struct StripAnatomy {int identity,sourceY,sourceH,rackY,rackPitch,rackH,keysY,keysH,lcdY,lcdH,meterY,portH;};
-constexpr StripAnatomy stripAnatomy(int h) noexcept {
-    return h>=350?StripAnatomy{25,31,29,82,26,23,136,22,162,18,182,46}
-                 :StripAnatomy{22,26,26,70,21,19,113,19,136,17,155,40};
-}
+// V7.6: shared strip geometry drives painting and hit-testing. All lanes
+// occupy the complete usable body height; a remainder < one LED pitch is intentional.
+struct StripAnatomy {int identity,sourceY,sourceH,lcdY,lcdH,meterY;};
+constexpr StripAnatomy stripAnatomy(int) noexcept {return {25,29,24,57,22,84};}
 constexpr int meterRows(int bankHeight) noexcept {
-    const auto a=stripAnatomy(bankHeight);
-    return std::clamp((bankHeight-a.meterY-4)/14,5,24);
+    return std::clamp((bankHeight-stripAnatomy(bankHeight).meterY-6)/14,1,256);
+}
+constexpr int mainMeterRows(int graphHeight) noexcept {return std::clamp((graphHeight-39)/14,1,256);}
+struct StripLanes {Rect meter,fader,rack,gain,clip,mute;};
+constexpr StripLanes stripLanes(int w,int h) noexcept {
+    const auto a=stripAnatomy(h);
+    const int mw=36,remaining=std::max(85,w-10-mw-8);
+    const int rw=std::max(43,remaining*46/100),fw=remaining-rw;
+    const int mh=meterRows(h)*14,fx=5+mw+4,rx=fx+fw+4;
+    const int muteW=w<170?42:52,clipX=w-5-muteW-4-32;
+    return {{5,a.meterY,mw,mh},{fx,a.meterY,fw,mh},{rx,a.meterY,rw,mh},
+            {5,a.lcdY,std::max(1,clipX-9),a.lcdH},{clipX,a.lcdY,32,a.lcdH},
+            {w-5-muteW,a.lcdY,muteW,a.lcdH}};
+}
+constexpr Rect stripRackKey(const StripLanes& l,int n) noexcept {
+    const int y0=l.rack.y+l.rack.h*n/4,y1=l.rack.y+l.rack.h*(n+1)/4;
+    const int h=std::min(44,y1-y0-6);
+    return {l.rack.x,y0+(y1-y0-h)/2,l.rack.w,h};
 }
 // V7.4: retain original ARI artwork, not its display dimensions.
 // Limit cap to 30% of lane height and 24x51 logical pixels.
@@ -62,17 +77,12 @@ constexpr bool ariFaderTick(int travel,int db) noexcept {
     return travel>=36&&db==-24;
 }
 // Stable semantic command IDs: hidden module keys are empty, contextual or More.
-constexpr int dlmsHeaderHeight(int width) noexcept {return width<760?68:40;}
-constexpr Rect dlmsDeviceKey(int width) noexcept {
-    return {12,6,width<760?width-24:std::min(360,width-450),28};
-}
+constexpr int dlmsHeaderHeight(int) noexcept {return 40;}
 constexpr Rect dlmsChainKey(int width,int n) noexcept {
     const int index=n==3?0:n==1?1:n==2?2:n==0?3:-1;
     if(index<0)return {};
-    const int available=width<760?width-24:420;
-    const int w=(available-12)/4;
-    return {width<760?12+index*(w+4):width-12-available+index*(w+4),
-            width<760?38:6,w,26};
+    const int available=std::min(width-24,420),w=(available-12)/4;
+    return {12+index*(w+4),6,w,26};
 }
 inline constexpr int shellHeight=76;
 constexpr Geometry embeddedLayout(int w,int h,int count,int first,bool focus=false,int splitOffset=0) noexcept {
@@ -86,7 +96,7 @@ constexpr Geometry embeddedLayout(int w,int h,int count,int first,bool focus=fal
     const int preferred=(available-36)/2;
     const int gh=focus?bottom-top-5:std::clamp(preferred+std::clamp(splitOffset,-4096,4096),90,maxGraph);
     const int bh=focus?0:available-gh;
-    const int mw=!focus&&w>=1500&&gh>=meterRows(bh)*14+48?140:0;
+    const int mw=!focus&&w>=1500&&gh>=120?140:0;
     g.inspectorOverlay=w<1500||gh<225;
     const int iw=g.inspectorOverlay?0:(w>=1700?330:285);
     const int gx=18+(mw?mw+8:0);
