@@ -3831,7 +3831,35 @@ static void verifyEditionMissingFluxSession(){
     std::cout<<"INSTALLER_EDITION_FX_DRY_RESTORE_PASS\n";
 #endif
 }
+static void verifyOutputOnlyWindowsStartupBinding() {
+    using Policy=armix::session::MixerDeviceBindingPolicy;
+    using Mode=Policy::Mode;
+    using armix::session::MixerSessionDocument;
+    MixerSessionDocument saved;
+    saved.binding={"Windows Audio","Old microphone","Headphones","1","3",
+                   44100.,256,{"Mic"},{"Left","Right"}};
+    saved.outputs={2,0,1,-1,-1,false};
+    saved.request.physicalInputs=1;
+    saved.resumeMain=true;
+    auto live=saved.binding;
+    live.capture.clear();live.inputNames.clear();live.inputMask="0";
+    live.rate=48000.;live.frames=480;
+    const auto pair=Policy::proposedOutputs(saved,live,2,Mode::verifiedWasapiStartup);
+    assert(pair.valid()&&pair.mainL==0&&pair.mainR==1);
+    auto recovered=saved;
+    assert(Policy::apply(recovered,live,pair,0,Mode::verifiedWasapiStartup).isEmpty());
+    assert(recovered.binding.rate==48000.&&recovered.request.physicalInputs==0&&recovered.resumeMain==true);
+    auto otherOutput=live;
+    otherOutput.playback="Different speakers";
+    assert(!Policy::proposedOutputs(saved,otherOutput,2,Mode::verifiedWasapiStartup).valid());
+    otherOutput=live;otherOutput.outputNames={"Right","Left"};
+    assert(!Policy::proposedOutputs(saved,otherOutput,2,Mode::verifiedWasapiStartup).valid());
+    saved.request.sources.push_back({{1},0,-1,false});
+    assert(!Policy::proposedOutputs(saved,live,2,Mode::verifiedWasapiStartup).valid());
+}
+
 int main(){
+    verifyOutputOnlyWindowsStartupBinding();
     verifyEditionMissingFluxSession();
     verifyDlmsDetachedRoundtrip();
     verifySavedBoundVocalThrowOfflineOwner();

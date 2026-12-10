@@ -4071,7 +4071,9 @@
       d.enabledOutputs?.length>=2);
     const playback=String(d?.playbackDevice||"unknown output");
     const virtualOut=/VB-Audio Virtual Cable|CABLE Input/i.test(playback);
-    const transport=next?.retained?"Output disconnected · Open Audio I/O":
+    const savedMixerNeedsDevice=extraLive?.mixerSessionStatus==="NEEDS_REMAP";
+    const transport=savedMixerNeedsDevice?"Saved mixer waiting for playback setup":
+      next?.retained?"Output disconnected · Open Audio I/O":
       !deviceOpen?"Audio device unavailable · Open Audio I/O":
       (d.outputArmed?"Output enabled":"Output muted")+" · "+playback+
       (virtualOut?" · Virtual output · No speakers":"");
@@ -4101,6 +4103,7 @@
     const hold=protocol.outputHoldPresentation(next?.raw);
     const warningText=next?.raw?.primaryCallbackStalled===true?
       "AUDIO DRIVER NOT RESPONDING · AUDIO I/O":
+      savedMixerNeedsDevice?"OPEN AUDIO I/O · RESTORE AUDIO":
       next?.retained?"PLAYBACK UNAVAILABLE · MIXER SAVED":
       !deviceOpen?"NO VERIFIED AUDIO DEVICE":
       !d.outputArmed&&hold?hold.warning:
@@ -4900,7 +4903,7 @@
         !el.hidden&&el.getClientRects().length>0&&getComputedStyle(el).visibility!=="hidden");
     if(deviceVM.startupAudioSetupDecision(live,{presented:startupAudioSetupPresented,
        busy:deviceBusy(),blocked})){
-      if(live.startupAudioSetupRequired===true&&live.startupAudioSetupReason!=="DEVICE_UNAVAILABLE")
+      if(live.startupAudioSetupRequired===true&&live.startupAudioSetupReason==="FIRST_SETUP")
         openNativeAudioIO(null,true);
       else openNativeAudioIO(null,false,true);
     }
@@ -5189,9 +5192,8 @@
             You can close this setup and edit the mixer offline.
           </div>
           <div class="armix-device-note" data-audio-recovery-guide hidden role="status">
-            <strong>Restore your audio</strong> · Check the selected playback device and click Apply device.
-            If disconnected, choose an available interface or speakers. Review Hardware Pins if requested.
-            Your mixer settings are retained. You can close this window; it will not reopen automatically this session.
+            <strong>Restore your audio</strong> · Select where you want to hear the mixer, then click Restore audio.
+            Your mixer settings are kept. If you only want to play Browser Audio, you can leave the hardware input off.
           </div>
           <div class="armix-device-note" data-audio-stalled-guide hidden role="status">
             <strong>Audio driver is not responding.</strong> Your mixer settings are retained.
@@ -5424,6 +5426,8 @@
       devicePanel.querySelector("[data-audio-startup-guide]").hidden=!startup;
       devicePanel.querySelector("[data-audio-recovery-guide]").hidden=startup||!recovery;
       devicePanel.dataset.setupAttention=startup||recovery?"pending":"";
+      devicePanel.dataset.restoreAudio=recovery?"true":"false";
+      showDeviceApplyProgress(false);
       devicePanel.querySelector("[data-audio-seed-starter]").checked=true;
       devicePanel.querySelector("[data-audio-close]").focus({preventScroll:true});
     }
@@ -5630,7 +5634,8 @@
     devicePanel.querySelector("[data-audio-active]").hidden=pending;
     const apply=devicePanel.querySelector("[data-audio-apply]");
     apply.textContent=pending?"Applying…":
-      devicePanel.querySelector(".armix-audio-dialog").dataset.audioTab==="pins"?"Apply pins":"Apply device";
+      devicePanel.querySelector(".armix-audio-dialog").dataset.audioTab==="pins"?"Apply pins":
+      devicePanel.dataset.restoreAudio==="true"?"Restore audio":"Apply device";
     apply.setAttribute("aria-busy",String(pending));
     if(pending&&!window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches){
       svg.setCurrentTime?.(0);
@@ -5680,8 +5685,9 @@
     deviceState=begun.state;
     syncRibbonBuffer();
     closeAfterVerifiedPinApply=!confirmRetainedPinMapping &&
-      devicePanel?.querySelector(".armix-audio-dialog")?.dataset.audioTab==="pins" &&
-      begun.state.pending.expected.requestedPins!==null;
+      (devicePanel?.dataset.restoreAudio==="true" ||
+       (devicePanel?.querySelector(".armix-audio-dialog")?.dataset.audioTab==="pins" &&
+        begun.state.pending.expected.requestedPins!==null));
     showDeviceApplyProgress(true);
     renderDevicePanel();
     // Reuse the ONLY native arMixAction dispatcher. UI state cannot touch PCM.
@@ -5806,7 +5812,8 @@
     if(!devicePanel)return;
     showDeviceApplyProgress(false);
     const closePins=closeAfterVerifiedPinApply && deviceState.phase==="ACCEPTED" &&
-      !!verifiedSnapshot?.device && deviceState.inspectNewAsio!==true;
+      !!verifiedSnapshot?.device && deviceState.inspectNewAsio!==true &&
+      (devicePanel.dataset.restoreAudio!=="true"||verifiedSnapshot.admitted===true);
     closeAfterVerifiedPinApply=false;
     if(deviceState.phase==="ACCEPTED"){
       deviceChoice=null;
@@ -6789,6 +6796,7 @@
         "Saved mixer recovery required · Open a verified .smix file":
         readModel.kind==="RETAINED_OFFLINE"?
         "FX OFFLINE · saved edits · reconnect and Apply Audio I/O":
+        readModel.kind==="NEEDS_REMAP"?"Mixer settings kept · open Audio I/O to restore sound":
         "Mixer ready to edit · connect Audio I/O to enable sound");
       // Drain only AFTER projection of the independently verified revision.
       // Never use the prior revision from the just-settled transaction.
@@ -7229,9 +7237,12 @@
     backend.addEventListener("arMixStatus", live=>{
       syncAudioRecoveryInventory(live);
       observeAudioRecoveryOffer(live);
-      maybePresentStartupAudioSetup(live);
       const previous=protocol.secondaryOutputView(hardware,extraLive);
+      const remapChanged=(extraLive?.mixerSessionStatus==="NEEDS_REMAP")!==
+        (live?.mixerSessionStatus==="NEEDS_REMAP");
       extraLive=live;++extraStatusSerial;
+      maybePresentStartupAudioSetup(live);
+      if(remapChanged&&hardware)paintAudioHealthFooter(hardware);
       settleAdditionalOutput(live);
       paintAdditionalOutput();
       const current=protocol.secondaryOutputView(hardware,live);

@@ -534,6 +534,22 @@ public:
                 plan.originalInputNames,plan.originalOutputNames,inspectRollback(manager));
     }
 
+    // On explicit startup recovery, rebind an exactly matching open
+    // Windows Audio stream without reopening it. AUTO and changes fall through.
+    static bool canBindOpenWasapi(const ApplyPlan& plan,const RollbackReadback& live) noexcept {
+        const auto& r=plan.requested;
+        const auto& c=plan.candidate;
+        const auto& b=plan.before;
+        return r.backend=="Windows Audio" && plan.previousBackend==r.backend &&
+            live.deviceType==r.backend && !r.assignMain && !r.confirmRetainedPinMapping &&
+            r.capture==b.inputDeviceName && r.playback==b.outputDeviceName &&
+            !c.useDefaultInputChannels && !c.useDefaultOutputChannels &&
+            c.inputChannels==b.inputChannels && c.outputChannels==b.outputChannels &&
+            r.rate>0. && r.rate==b.sampleRate && r.block>0 && r.block==b.bufferSize &&
+            live.inputNames==plan.originalInputNames && live.outputNames==plan.originalOutputNames &&
+            matchesRollback(b,plan.previousBackend,plan.originalInputNames,plan.originalOutputNames,live);
+    }
+
     enum class Outcome { rejected, accepted, needsRemap, topologyChanged, restored, recoveryRequired, deviceReadyUnbound, deferred };
     struct ApplyResult {
         Outcome state;
@@ -572,7 +588,7 @@ public:
     }
 
     ApplyResult execute(juce::AudioDeviceManager& manager,const ApplyPlan& plan,
-                        const ApplyHooks& hooks) {
+                        const ApplyHooks& hooks,bool bindOpenWasapi=false) {
         if(activePurpose()!=Purpose::explicitApply)
             return {Outcome::rejected,"Audio device Apply requires the active transaction"};
         if(plan.error.isNotEmpty() || plan.requested.confirmRetainedPinMapping)
@@ -603,6 +619,15 @@ public:
             if(result.deferred&&result.error.isEmpty())return {Outcome::deferred,{}};
             if(result.error.isNotEmpty())return {Outcome::recoveryRequired,result.error};
             return {Outcome::accepted,{}};
+        }
+
+        if(bindOpenWasapi&&canBindOpenWasapi(plan,inspectRollback(manager))) {
+            hooks.suspend();
+            if(!canBindOpenWasapi(plan,inspectRollback(manager)))
+                return {Outcome::topologyChanged,"Playback changed. Choose your speakers and apply again."};
+            hooks.record("CUSTOM_AUDIO_PHASE","BIND_OPEN_WASAPI");
+            return complete({},false,[&]{return hooks.bind(BindingMode::verifiedDeviceApply);},
+                            []{return false;});
         }
 
         hooks.suspend();
