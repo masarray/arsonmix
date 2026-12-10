@@ -69,10 +69,10 @@ if($publicWebView){
        $env:GITHUB_REF -cne ("refs/heads/releases/alpha/"+$env:ARMIX_RELEASE_TAG) -or
        $env:GITHUB_SHA -cne $sha -or $manifest.mixerPresentation -cne 'WEBVIEW_DESKTOP_PRIMARY' -or
        $manifest.webViewStartupSmoke -cne 'EXACT_PACKAGED_EXE_GUI_READY_NO_AUDIO'){
-        throw 'WebView installer requires the launched official exact Beta.2 image'
+        throw 'WebView installer requires the launched official exact WebView Beta image'
     }
     $betaCache=Get-Content -LiteralPath (Join-Path $root 'build/CMakeCache.txt') -Raw -Encoding UTF8
-    if($betaCache -cnotmatch '(?m)^ARMIX_WEBVIEW_PUBLIC_APP_VERSION:INTERNAL=(0\.5\.0-beta\.[234])\r?$' -or
+    if($betaCache -cnotmatch '(?m)^ARMIX_WEBVIEW_PUBLIC_APP_VERSION:INTERNAL=([0-9]+\.[0-9]+\.[0-9]+-beta\.[0-9]+)\r?$' -or
        ('v'+$Matches[1]) -cne $env:ARMIX_RELEASE_TAG){
         throw 'WebView installer requires the exact native Beta application identity'
     }
