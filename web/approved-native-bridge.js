@@ -4345,6 +4345,17 @@
     else nativeToast("SonKu JUCE · "+(reply.reason||"native open rejected"));
     // No implicit legacy fallback; explicit env=0 only.
   });
+  // Only the Windows mixer advertises the owned desktop host. Preview and
+  // unsupported editors retain their existing inline fallback.
+  function requestOwnedBuiltinEditor(lease,recenter){
+    const catalogs=window.__JUCE__?.initialisationData?.arMixOwnedBuiltinFxCatalogs?.[0];
+    if(!lease||typeof catalogs!=="string"||!catalogs.split("|").includes(lease.catalogId))return false;
+    backend.emitEvent("arMixAction",{action:"floatingBuiltinOpen",
+      channelId:lease.channelId,instanceId:lease.instanceId,catalogId:lease.catalogId,slot:lease.slot,
+      workspaceToken:lease.workspaceToken??"",deviceEpoch:lease.deviceEpoch??"0",
+      graphRevision:lease.graphRevision,recenter:recenter===true});
+    return true;
+  }
   // Async confirmation must not rely on the old synchronous modal freeze.
   // Capture authority and routing state, never continuously changing meters.
   function ioConfirmationLease(){
@@ -8131,8 +8142,8 @@
             const surface=fxRackVM.editorSurfacePlan(current,editor,{
               hardwareConfiguration:protocol.nativeHardwareConfiguration(current?.device)});
             if(surface.kind==="BROWSER"){
-              // G-MV approved lease stays native-authoritative; no nested
-              // WebView2/child HWND or FX DOM outside this mixer viewport.
+              // The same accepted lease serves native, owned, or inline editors.
+              // Only the native mixer can advertise a top-level editor host.
               const view=activeView();
               const fresh=fxRackVM.refreshEditorNavigationLease(view,editor,{
                 hardwareConfiguration:protocol.nativeHardwareConfiguration(view?.device)});
@@ -8142,6 +8153,7 @@
                 else requestSonKuNativeEditor(view,fresh);
                 return true;
               }
+              if(requestOwnedBuiltinEditor(fresh,recenter))return true;
               const host=window[surface.windowKey];
               if(!fresh||!inlineFxClip?.openExact(
                  host,surface.windowKey,t,slot,fresh.instanceId,fresh))

@@ -571,6 +571,23 @@ private:
 // but there is NO JUCE DocumentWindow titlebar, frame or extra Close key.
 // The WebView2 content IS the complete approved /preview/ hardware editor.
 // No duplicate mixer UI/PCM and no CSS fake window clipped to the mixer.
+// One Windows capability list shared by the rack UI and the native host.
+static juce::StringArray ownedBuiltinFxCatalogs() {
+#if JUCE_WINDOWS
+    const juce::StringArray editors{
+            "armix.builtin.channel-eq.v1",
+            "armix.builtin.channel-compressor.v1",
+            "armix.builtin.auto-ducker.v1",
+            "armix.builtin.graphic-eq31.v1",
+            "armix.builtin.arson-harmony.v1",
+            "armix.builtin.8d-sonku.v1"
+        };
+    return editors;
+#else
+    return {};
+#endif
+}
+
 class BuiltinFxDesktopWindow final : public juce::TopLevelWindow, private juce::Timer {
 public:
     using OnIntent=std::function<void(juce::var)>;
@@ -581,6 +598,8 @@ public:
         : TopLevelWindow(label,false),
           mixer_(mixer),
           browser_(webViewOptions().withNativeIntegrationEnabled()
+              // This owned canvas intentionally mounts the approved DOM module.
+              .withInitialisationData("arMixSonKuRenderer",juce::var(juce::String("WEBVIEW2_AB")))
               .withEventListener("arMixFloatingReady",
                   [this,ready=std::move(onReady)](juce::var message){
                       if(message.getProperty("gui","").toString()!=
@@ -644,22 +663,23 @@ public:
     void resized() override {
         browser_.setBounds(getLocalBounds()); // exact edge-to-edge WebView2
     }
-    void present(bool recenter=false) {
+    bool present(bool recenter=false) {
         recenterAfterInitialPanelSize_=recenter && !hasMeasuredPanel_;
-        (void)armix::ui::attachOwnedFloatingWindow(*this,mixer_);
+        if(!armix::ui::attachOwnedFloatingWindow(*this,mixer_)){stopTimer();setVisible(false);return false;}
         if(!hasMeasuredPanel_) {
             // Let WebView2 mount at its real S/M/L scale off-screen before
             // any top-level rectangle is painted in front of the operator.
             setTopLeftPosition(-20000,-20000);
             if(!isVisible())setVisible(true);
             startTimer(1800); // fail-open if asset/JS fails to mount
-            return;
+            return true;
         }
         // A measured built-in GEQ31 window belongs at the user's position;
         // reopen only raises it, or recovers an off-monitor window.
         armix::ui::placeFloatingEditor(*this,mixer_,false);
         if(!isVisible())setVisible(true);
         toFront(true);
+        return true;
     }
     void emit(const juce::String& event,const juce::var& payload) {
         if(browser_.loaded && isVisible())
@@ -1011,6 +1031,7 @@ public:
                   return mixerZoom_.apply(cmd);
               }, [this]{return updateMixerViewportZoom();})
               .withNativeIntegrationEnabled()
+              .withInitialisationData("arMixOwnedBuiltinFxCatalogs",juce::var(ownedBuiltinFxCatalogs().joinIntoString("|")))
               // Host-owned renderer policy, injected before resource loading.
               .withInitialisationData("arMixSonKuRenderer",juce::var(juce::String(
 #if defined(ARMIX_SONKU_NATIVE_GUI_PILOT)
@@ -3053,14 +3074,7 @@ private:
         const auto workspace=args.getProperty("workspaceToken","").toString();
         // Explicitly allowlist the six existing original DOM editors; other
         // built-ins providing JUCE editors use PluginEditorWindow instead.
-        const juce::StringArray editors{
-            "armix.builtin.channel-eq.v1",
-            "armix.builtin.channel-compressor.v1",
-            "armix.builtin.auto-ducker.v1",
-            "armix.builtin.graphic-eq31.v1",
-            "armix.builtin.arson-harmony.v1",
-            "armix.builtin.8d-sonku.v1"
-        };
+        const auto editors=ownedBuiltinFxCatalogs();
         const auto current=approvedNativeSnapshot();
         const auto physical=current.getProperty("graph",{});
         const auto saved=current.getProperty("logicalMixer",{});
@@ -3111,8 +3125,10 @@ private:
             if(held && held->channelId==channel && held->slot==slot &&
                held->instanceId==instance && held->catalogId==catalog &&
                held->workspaceToken==workspace) {
-                held->window->present(static_cast<bool>(
-                    args.getProperty("recenter",false)));
+                if(!held->window->present(static_cast<bool>(args.getProperty("recenter",false)))){
+                    emitNotice("FX window could not open · reopen FX Rack",true);
+                    return;
+                }
                 emitFloatingBuiltinOpen(*held);
                 return; // no duplicate WebView or processor for repeated clicks
             }
@@ -3249,7 +3265,11 @@ private:
             *this,"ArSonMix FX · "+catalog,catalog,std::move(onAction),
             std::move(onPower),std::move(ready));
         floatingBuiltinFx_.push_back(std::move(owned));
-        floatingBuiltinFx_.back()->window->present(true); // first open centred
+        if(!floatingBuiltinFx_.back()->window->present(true)){ // first open centred
+            floatingBuiltinFx_.pop_back();
+            emitNotice("FX window could not open · reopen FX Rack",true);
+            return;
+        }
         emitFloatingBuiltinOpen(*floatingBuiltinFx_.back());
     }
 
@@ -13173,7 +13193,7 @@ private:
         if(action=="latencyCheckRead"||action=="latencyCheckCopy"||
            action=="latencyCheckMeasure"||action=="latencyCheckCancel")
             return requestLatencyCheck(args,action);
-        if(action=="floatingBuiltinOpen")return; // retired: built-in FX stays in ONE mixer WebView
+        if(action=="floatingBuiltinOpen")return openFloatingBuiltin(args);
         if (action=="audioLoopbackRead" || action=="audioLoopbackMeasure") {
             if (!deviceApply_.busy())
                 requestPhysicalLoopback(args,action=="audioLoopbackMeasure");
