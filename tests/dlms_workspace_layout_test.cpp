@@ -106,10 +106,19 @@ int main(){
         check(right(s.gain)<s.clip.x&&right(s.clip)<s.mute.x&&right(s.mute)==w-5);
         check(right(s.meter)+4==s.fader.x&&right(s.fader)+4==s.rack.x&&right(s.rack)<=w-5);
         check(s.meter.h==s.fader.h&&s.fader.h==s.rack.h&&s.meter.h==meterRows(h)*14);
+        const auto track=stripFaderTrack(s),scale=stripGainScale(s);const auto cap=stripCapGeometry(s);
+        check(track.w>=17&&right(track)==scale.x&&right(scale)==right(s.fader));
+        check(cap.width<=track.w-8&&cap.height<=51&&cap.travel>0&&cap.top+cap.bottom+cap.travel==track.h);
         check(bottom(s.meter)<=h-6&&h-6-bottom(s.meter)<14);
         for(int k=0;k<4;++k){const auto b=stripRackKey(s,k);check(b.x==s.rack.x&&right(b)==right(s.rack)&&b.h>0&&bottom(b)<=bottom(s.rack));if(k)check(bottom(stripRackKey(s,k-1))<b.y);}
     }
     const auto dock=embeddedLayout(956,936,8,0);
+    check(dock.visibleOutputs==5&&dock.stripWidth==185&&dock.bank.w==937);
+    const auto dock50=embeddedLayout(956,998,8,0);
+    check(dock50.visibleOutputs==5&&dock50.bank.h>=400&&stripCapGeometry(stripLanes(dock50.stripWidth,dock50.bank.h)).width==23);
+    const auto narrow=embeddedLayout(716,936,8,0);
+    check(narrow.visibleOutputs==3&&narrow.stripWidth>=200);
+    check(pageBank(dock,1)==5&&embeddedLayout(956,936,8,5).firstOutput==3);
     const auto reflow=reserveContextualBank(dock,dock.graph.y-36+396);
     check(reflow.bank.y+reflow.bank.h==dock.bank.y+dock.bank.h&&reflow.main==dock.main);
     for(double rate:{8000.,44100.,48000.,96000.,192000.}){

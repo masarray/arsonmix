@@ -181,6 +181,10 @@ test("DLMS brushed steel and real device-first controls preserve hardware assets
  assert.doesNotMatch(dlms,/juce::String\("Not assigned"\)/);
  assert.match(dlms,/faderBay\(strip\(i\)\)\.contains\(at\)/);
  assert.match(dlms,/mainMeterRows\(geo_\.main\.h\)/);
+ assert.match(dlms,/const bool down=enabled&&r\.contains\(pressedAt_\),lit=enabled&&\(down\|\|on\|\|selected\)/);
+ assert.match(dlms,/stripCapGeometry\(laneLayout\(strip\(i\)\)\)/);
+ assert.match(dlms,/repaint\(meterBox\(s\)\);repaint\(clipKey\(s\)\)/);
+ assert.doesNotMatch(read("CMakeLists.txt"),/dlms-v71-(keys|pfl)\.png/);
  assert.match(dlms,/colour\(i\)\.withAlpha\(\.55f\)/);
  assert.doesNotMatch(dlms,/hardwareKey\(g,keyRow\(s,[12]\)/);
  assert.match(dlms,/expectedDeviceGeneration/);
