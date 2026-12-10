@@ -98,7 +98,15 @@ int main(){
             check(next.firstOutput>=g.firstOutput);
         }
     }
-    check(embeddedLayout(716,936,8,0).visibleOutputs==5);
+    const auto dock716=embeddedLayout(716,936,8,0),dock544=embeddedLayout(544,936,8,0);
+    check(dock716.visibleOutputs==5&&dock716.bank.y==494&&dock716.bank.h==410);
+    check(dock544.visibleOutputs==3&&dock544.bank.y==494&&dock544.bank.h==410);
+    check(embedded.bank.y==528&&embedded.bank.h==384);
+    for(int h=282;h<=1200;++h){const auto a=stripAnatomy(h);
+        check(a.identity<=a.sourceY&&a.sourceY+a.sourceH<=a.rackY);
+        check(a.rackY+3*a.rackPitch+a.rackH<=a.keysY&&a.keysY+a.keysH<=a.lcdY);
+        check(a.lcdY+a.lcdH<=a.meterY&&a.meterY+meterRows(h)*14<=h-a.portH);
+    }
     check(layout(1024,768,8,0,true).graph.h==506);
     for(double rate:{8000.,44100.,48000.,96000.,192000.}){
         check(validSplits(defaultSplits,rate));
