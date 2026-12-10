@@ -316,6 +316,41 @@ int main(){
         ProjectStore verify(48000);CHECK(verify.open(store.root()));
         CHECK(verify.recoverSealed([]{return false;}));CHECK(verify.project().state().length()==4);
     }
+    {
+        ProjectStore store(48000);CHECK(store.create(root/"partial-recovery"));
+        const auto take=store.root()/"takes"/"Take-1";
+        CHECK(fs::create_directories(take));
+        const auto partial=take/"Part-1.wav.partial",final=take/"Part-1.wav";
+        float x[4]{.125f,.25f,.5f,.75f};
+        {std::ofstream out(partial,std::ios::binary);Wav24Writer writer(out,48000);
+         CHECK(writer.append(x,x,4)==Wav24Writer::Result::ok);CHECK(writer.checkpoint());
+         CHECK(writer.append(x,x,4)==Wav24Writer::Result::ok);}
+        const auto originalSize=fs::file_size(partial);
+        CHECK(originalSize==44+8*6);
+        CHECK(store.recoverSealed([]{return false;}));CHECK(!fs::exists(final));
+        CHECK(!OwnedWav24Reader::recoverCheckpoint(partial,final,[]{return true;}));CHECK(!fs::exists(final));
+        CHECK(store.recoverSealed([]{return false;},true));
+        CHECK(store.project().state().length()==4&&fs::file_size(partial)==originalSize);
+        OwnedWav24Reader reader(final);CHECK(reader.valid()&&reader.frames()==4);
+        CHECK(reader.read(0,4,l.data(),r.data())&&l[3]==.75f);
+        CHECK(store.save());
+        ProjectStore reopened(48000);CHECK(reopened.open(store.root()));
+        CHECK(reopened.recoverSealed([]{return false;},true));CHECK(reopened.project().state().length()==4);
+        CHECK(reopened.project().erase({0,4},true));CHECK(reopened.save());
+        CHECK(store.open(reopened.root()));CHECK(store.recoverSealed([]{return false;},true));
+        CHECK(store.project().state().length()==0);
+        const auto broken=take/"Part-2.wav.partial";
+        {std::ofstream out(broken,std::ios::binary);Wav24Writer writer(out,48000);
+         CHECK(writer.append(x,x,4)==Wav24Writer::Result::ok);CHECK(writer.checkpoint());}
+        fs::resize_file(broken,44+6);
+        CHECK(!store.recoverSealed([]{return false;},true));
+        CHECK(!fs::exists(take/"Part-2.wav")&&fs::file_size(broken)==50);
+        const auto zero=take/"Part-3.wav.partial";
+        {std::ofstream out(zero,std::ios::binary);Wav24Writer writer(out,48000);
+         CHECK(writer.append(x,x,4)==Wav24Writer::Result::ok);}
+        CHECK(!OwnedWav24Reader::recoverCheckpoint(zero,take/"Part-3.wav",[]{return false;}));
+        CHECK(fs::exists(zero)&&!fs::exists(take/"Part-3.wav"));
+    }
     CHECK(std::filesystem::remove_all(root)>0);
     std::cout<<"Audio Editor timeline PCM, capture prefix, real disk WAV24 record/edit/export, real peaks and workspace geometry PASS\n";
 }

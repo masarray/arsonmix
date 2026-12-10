@@ -150,7 +150,7 @@ private:
                 preview_.stop();store_=std::move(next);wave_.reset();dirty_=false;
                 if(c.op==EditorOp::open){
                     const auto revision=store_.project().state().revision;
-                    const bool recovered=store_.recoverSealed(cancel);
+                    const bool recovered=store_.recoverSealed(cancel,!capturePoll_);
                     if(revision!=store_.project().state().revision){dirty_=true;persist();}
                     if(!recovered||dirty_)msg="Project opened; some takes retained for recovery";
                     else if(revision!=store_.project().state().revision)msg="Project opened; recovered recording";
@@ -235,7 +235,7 @@ private:
         if(!next.open(newest)){publish(0,false,"Last session retained; open manually");return;}
         store_=std::move(next);
         const auto before=store_.project().state().revision;
-        const bool ok=store_.recoverSealed([&]{return quit_.load();});
+        const bool ok=store_.recoverSealed([&]{return quit_.load();},true);
         if(before!=store_.project().state().revision){dirty_=true;persist();}
         publish(0,ok&&!dirty_,!ok||dirty_?"Session restored; some takes retained for recovery":
             before!=store_.project().state().revision?"Recovered recording":"Last session restored");
