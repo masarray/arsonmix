@@ -80,7 +80,8 @@ private:
     }
     static juce::Font font(float size){
         static const auto face=juce::Typeface::createSystemTypefaceFor(ARMixReverbInter::InterRegular_ttf,static_cast<std::size_t>(ARMixReverbInter::InterRegular_ttfSize));
-        return juce::Font(juce::FontOptions(face).withHeight(size));
+        // JUCE total line height is not CSS/Figma em size. Match visible Inter glyphs.
+        return juce::Font(juce::FontOptions(face).withHeight(size*1.12f));
     }
     static void text(juce::Graphics& g,const juce::String& s,Rect r,float size=10.f,unsigned rgb=0xcad9de,juce::Justification j=juce::Justification::centredLeft){
         g.setFont(font(size));g.setColour(color(rgb));g.drawText(s,r,j,false);
@@ -101,6 +102,8 @@ private:
         g.setColour(juce::Colours::black.withAlpha(.4f));g.fillRoundedRectangle(r.translated(0,2),4);
         juce::ColourGradient gr(color(0x071115),0,r.getY(),color(0x162d35),0,r.getBottom(),false);
         gr.addColour(.6,color(0x12232a));g.setGradientFill(gr);g.fillRoundedRectangle(r,4);
+        // Figma inset shadow: retain the recess rather than a flat bordered card.
+        for(int i=0;i<4;++i){g.setColour(juce::Colours::black.withAlpha(.20f-float(i)*.04f));g.drawRoundedRectangle(r.reduced(1.f+float(i)),3,1);}
         g.setColour(color(0x74838b));g.drawRoundedRectangle(r.reduced(.5f),4,1);
     }
     static void drawImage(juce::Graphics& g,const juce::Image& i,Rect r){
@@ -158,9 +161,10 @@ private:
     }
     void rebuildBackground(){
         background_={};if(!geo_.fits||getWidth()<=0||getHeight()<=0)return;
-        background_=juce::Image(juce::Image::ARGB,getWidth(),getHeight(),true);
-        juce::Graphics g(background_);metal(g,getLocalBounds().toFloat());g.setColour(color(0x66747c));g.drawRect(getLocalBounds().toFloat());
-        auto t=rect(geo_.title);gradient(g,t,0x53646e,0x19282f,2);g.setColour(color(0x687e89));g.drawRoundedRectangle(t.reduced(.5f),2,1);
+        const float scale=std::clamp(juce::Component::getApproximateScaleFactorForComponent(this),1.f,2.f);
+        background_=juce::Image(juce::Image::ARGB,int(std::ceil(getWidth()*scale)),int(std::ceil(getHeight()*scale)),true);
+        juce::Graphics g(background_);g.addTransform(juce::AffineTransform::scale(scale));metal(g,getLocalBounds().toFloat());g.setColour(color(0x66747c));g.drawRect(getLocalBounds().toFloat());
+        auto t=rect(geo_.title);juce::ColourGradient rail(color(0x53646e),0,t.getY(),color(0x19282f),0,t.getBottom(),false);rail.addColour(.08,color(0x394b54));g.setGradientFill(rail);g.fillRoundedRectangle(t,2);g.setColour(color(0x687e89));g.drawRoundedRectangle(t.reduced(.5f),2,1);
         auto c=rect(geo_.controls);metal(g,c);g.setColour(color(0x65737a));g.drawRoundedRectangle(c.reduced(.5f),3,1);
         glass(g,rect(geo_.graph));glass(g,rect(geo_.list));
         if(geo_.plot.w<=0)return;
@@ -256,11 +260,16 @@ public:
             juce::Graphics::ScopedSaveState clip(g);g.reduceClipRegion(rect(geo_.plot).getSmallestIntegerContainer());
             if(state_.source!=SpectrumSource::off){
                 const auto& v=spectrum_.values();juce::Path line;
-                for(std::size_t i=0;i<v.size();++i){const float x=geo_.plot.x+geo_.plot.w*float(i)/float(v.size()-1),y=yRta(v[i]);
-                    if(!i)line.startNewSubPath(x,y);else{const float prev=geo_.plot.x+geo_.plot.w*float(i-1)/float(v.size()-1),mid=(prev+x)*.5f;line.cubicTo(mid,yRta(v[i-1]),mid,y,x,y);}}
+                const float dx=geo_.plot.w/float(v.size()-1);
+                line.startNewSubPath(geo_.plot.x,yRta(v[0]));
+                for(std::size_t i=1;i<v.size();++i){const float x=geo_.plot.x+dx*float(i),prev=x-dx;
+                    line.cubicTo(prev+dx/3.f,yRta(v[i-1]+SpectrumPresentation::tangent(v,i-1)/3.f),x-dx/3.f,yRta(v[i]-SpectrumPresentation::tangent(v,i)/3.f),x,yRta(v[i]));}
                 auto fill=line;fill.lineTo(geo_.plot.x+geo_.plot.w,geo_.plot.y+geo_.plot.h);fill.lineTo(geo_.plot.x,geo_.plot.y+geo_.plot.h);fill.closeSubPath();
-                juce::ColourGradient gr(color(0x64e5eb).withAlpha(.72f),0,geo_.plot.y,color(0x15364d).withAlpha(.08f),0,geo_.plot.y+geo_.plot.h,false);gr.addColour(.42,color(0x2595b3).withAlpha(.38f));g.setGradientFill(gr);g.fillPath(fill);
-                g.setColour(color(0x8be9ef));g.strokePath(line,juce::PathStrokeType(1.4f));
+                // Optics follow the measured crest, not a gain boost or invented signal.
+                const float bottom=geo_.plot.y+geo_.plot.h,crest=std::min(bottom-1.f,yRta(*std::max_element(v.begin(),v.end())));
+                juce::ColourGradient gr(color(0x64e5eb).withAlpha(.66f),0,crest,color(0x15364d).withAlpha(.08f),0,bottom,false);gr.addColour(.42,color(0x2595b3).withAlpha(.36f));g.setGradientFill(gr);g.fillPath(fill);
+                if(*std::max_element(v.begin(),v.end())>-60.f){g.setColour(color(0x64e5eb).withAlpha(.16f));g.strokePath(line,juce::PathStrokeType(3.4f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));}
+                g.setColour(color(0x8be9ef));g.strokePath(line,juce::PathStrokeType(1.5f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
                 if(!fresh_)text(g,"NO FRESH RTA",rect(geo_.plot).withHeight(20).reduced(4,0),10,0x91aab6,juce::Justification::centredRight);
             }
             g.setColour(color(0xf2ddad));g.strokePath(response_,juce::PathStrokeType(1.6f));

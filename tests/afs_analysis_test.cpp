@@ -7,10 +7,13 @@ int main(){
     unsigned hits=0;double freq=0.;std::size_t t=0;Analysis::Result result;
     for(int block=0;block<60;++block){for(std::size_t i=0;i<l.size();++i,++t){l[i]=float(.2*std::sin(2.*std::numbers::pi*1000.*t/48000.));r[i]=-l[i];}result=a.push(l,r,true);if(result.candidate)++hits;}
     if(hits||!result.ready||*std::max_element(result.spectrum.begin(),result.spectrum.end())< -16.f)return 1;
+    const auto program=a.programSpectrum();const auto peak=*std::max_element(program.begin(),program.end());
+    if(std::abs(peak-20.*std::log10(.2))>1.5)return 5;
     a.reset(48000.);t=0;
     for(int block=0;block<36;++block){for(std::size_t i=0;i<l.size();++i,++t){double amp=std::min(.35,.004*std::exp(double(t)/48000.*20.));l[i]=float(amp*std::sin(2.*std::numbers::pi*1371.3*t/48000.));r[i]=0.f;}result=a.push(l,r,true);if(result.candidate){++hits;freq=result.candidate->hz;}}
     if(!hits||std::abs(freq-1371.3)>3.)return 2;
     a.reset(48000.);l.fill(0);r.fill(0);for(int i=0;i<24;++i){result=a.push(l,r,true);if(result.candidate)return 3;}
     if(*std::max_element(result.spectrum.begin(),result.spectrum.end())!= -90.f)return 4;
+    const auto quiet=a.programSpectrum();if(*std::max_element(quiet.begin(),quiet.end())!= -90.f)return 6;
     std::cout<<"PASS synthetic sustained anti-phase tone, rising tone at "<<freq<<" Hz, silence; no acoustic qualification\n";
 }
