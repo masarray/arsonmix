@@ -60,7 +60,9 @@ public:
     double dockBodyLeft()const noexcept{return dockLeft_/ribbonZoom_;}
     static bool runtimeAvailable(){return completeRuntime(executableDirectory().getChildFile("BrowserRuntime"));}
     static bool featureAvailable(){
-#if defined(_WIN32) && defined(ARMIX_BUILD_SOURCE_SHA)
+#if !defined(ARMIX_BROWSER_WORKSPACE)
+        return false; // Dock shell remains available in non-CEF builds.
+#elif defined(_WIN32) && defined(ARMIX_BUILD_SOURCE_SHA)
         // Developer, LAB and FIELD versions are not public download identities.
         const juce::String tag("v" JUCE_APPLICATION_VERSION_STRING);
         const juce::String source(ARMIX_BUILD_SOURCE_SHA);

@@ -18,7 +18,7 @@ struct EditorView{
     unsigned rate{};Snapshot timeline;bool canUndo{},canRedo{},canPaste{};
     fs::path folder;std::string message;
     struct Wave{std::uint64_t revision{};Range range{};unsigned columns{};std::vector<StereoPeak> bins;};
-    std::shared_ptr<const Wave> wave;
+    std::shared_ptr<const Wave> wave,overview;
 };
 // One project owner, independent from capture and read-ahead workers.
 // GUI receives immutable snapshots only on changes. No GUI/driver calls
@@ -85,6 +85,7 @@ private:
         v->canUndo=store_.project().canUndo();v->canRedo=store_.project().canRedo();
         v->canPaste=store_.project().clipboard().length>0;v->folder=store_.root();v->message=std::move(message);
         if(wave_&&wave_->revision==v->timeline.revision)v->wave=wave_;
+        if(overview_&&overview_->revision==v->timeline.revision)v->overview=overview_;
         std::lock_guard lock(mutex_);published_=std::move(v);
     }
     bool persist(){
@@ -147,10 +148,10 @@ private:
             ProjectStore next(p.rate());
             ok=c.op==EditorOp::create?next.create(c.path):next.open(c.path);
             if(ok){
-                preview_.stop();store_=std::move(next);wave_.reset();dirty_=false;
+                preview_.stop();store_=std::move(next);wave_.reset();overview_.reset();dirty_=false;
                 if(c.op==EditorOp::open){
                     const auto revision=store_.project().state().revision;
-                    const bool recovered=store_.recoverSealed(cancel);
+                    const bool recovered=store_.recoverSealed(cancel,!capturePoll_);
                     if(revision!=store_.project().state().revision){dirty_=true;persist();}
                     if(!recovered||dirty_)msg="Project opened; some takes retained for recovery";
                     else if(revision!=store_.project().state().revision)msg="Project opened; recovered recording";
@@ -206,14 +207,26 @@ private:
     }
     void renderViewport(const EditorCommand& c,std::uint64_t ticket){
         const auto& s=store_.project().state();
-        if(wave_&&wave_->revision==s.revision&&wave_->range.begin==c.range.begin&&
-           wave_->range.end==c.range.end&&wave_->columns==c.columns)return;
-        auto reader=store_.reader();
-        auto peaks=viewportPeaks(s,c.range,c.columns,reader,[&]{return quit_.load()||viewTicket_.load()!=ticket;});
-        if(!peaks||viewTicket_.load()!=ticket)return;
-        auto w=std::make_shared<EditorView::Wave>();
-        w->revision=s.revision;w->range=c.range;w->columns=c.columns;w->bins=std::move(*peaks);
-        wave_=std::move(w);publish(c.id,true,"Ready");
+        const auto cancelled=[&]{return quit_.load()||viewTicket_.load()!=ticket;};
+        const auto build=[&](Range range,unsigned columns)->std::shared_ptr<const EditorView::Wave>{
+            auto reader=store_.reader();
+            auto peaks=viewportPeaks(s,range,columns,reader,cancelled);
+            if(!peaks||cancelled())return {};
+            auto w=std::make_shared<EditorView::Wave>();
+            w->revision=s.revision;w->range=range;w->columns=columns;w->bins=std::move(*peaks);
+            return w;
+        };
+        if(!wave_||wave_->revision!=s.revision||wave_->range.begin!=c.range.begin||
+           wave_->range.end!=c.range.end||wave_->columns!=c.columns){
+            auto w=build(c.range,c.columns);if(!w)return;
+            wave_=std::move(w);
+            if(c.range.begin==0&&c.range.end==s.length())overview_=wave_;
+            publish(c.id,true,"Ready");
+        }
+        if(s.length()>0&&(!overview_||overview_->revision!=s.revision)){
+            auto w=build({0,s.length()},512);
+            if(w){overview_=std::move(w);publish(c.id,true,"Ready");}
+        }
     }
     // Lazy editor startup (not mixer startup): reopen the most recently
     // saved automatically created session and reconcile sealed take receipts.
@@ -235,7 +248,7 @@ private:
         if(!next.open(newest)){publish(0,false,"Last session retained; open manually");return;}
         store_=std::move(next);
         const auto before=store_.project().state().revision;
-        const bool ok=store_.recoverSealed([&]{return quit_.load();});
+        const bool ok=store_.recoverSealed([&]{return quit_.load();},true);
         if(before!=store_.project().state().revision){dirty_=true;persist();}
         publish(0,ok&&!dirty_,!ok||dirty_?"Session restored; some takes retained for recovery":
             before!=store_.project().state().revision?"Recovered recording":"Last session restored");
@@ -281,7 +294,7 @@ private:
     ProjectStore store_;Decoder decoder_;
     mutable std::mutex mutex_;std::condition_variable wake_;std::deque<EditorCommand> commands_;
     std::optional<EditorCommand> viewport_;
-    std::shared_ptr<const EditorView> published_;std::shared_ptr<const EditorView::Wave> wave_;
+    std::shared_ptr<const EditorView> published_;std::shared_ptr<const EditorView::Wave> wave_,overview_;
     std::atomic<bool> quit_{false};std::atomic<std::uint64_t> viewTicket_{0},jobTicket_{0};
     bool desiredCapture_{},captureChanged_{},dirty_{},capturePoll_{};
     std::uint64_t sequence_{},previewTicket_{};std::thread worker_;

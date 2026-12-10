@@ -91,8 +91,18 @@ int main(){
     CHECK(g.editor.w==1195&&g.mixer.w==717&&g.editor.h==936&&g.splitter.w==8);
     w.select(Placement::dockLeft);g=w.geometry(1920,1012,34,76,372);
     CHECK(g.editor.x==0&&g.mixer.x==1203&&g.mixer.h==936);
-    CHECK(w.geometry(1280,720,34,76,372).effective==Placement::full&&w.desired==Placement::dockLeft);
-    w.drag(1920,100,372);CHECK(w.geometry(1920,1012,34,76,372).editor.w==960);
+    for(const int width:{940,1187,1280,1366,1920}){
+        for(const auto side:{Placement::dockLeft,Placement::dockRight}){
+            w.select(side);const auto compact=w.geometry(width,650,34,76,372);
+            CHECK(compact.effective==side&&compact.editor.w>=560&&compact.mixer.w>=372);
+            CHECK(compact.editor.w+compact.mixer.w+compact.splitter.w==width);
+            CHECK(compact.editor.h==574&&compact.splitter.w==8);
+        }
+    }
+    w.select(Placement::dockLeft);
+    CHECK(w.geometry(900,720,34,76,372).effective==Placement::full&&w.desired==Placement::dockLeft);
+    CHECK(w.geometry(1280,480,34,76,372).effective==Placement::full);
+    w.drag(1920,100,372);CHECK(w.geometry(1920,1012,34,76,372).editor.w==560);
     w.hide();w.open();CHECK(w.desired==Placement::dockLeft);w.select(Placement::floating);
     CHECK(!w.geometry(1920,1012,34,76,372).displacesBrowser);
     std::ostringstream file(std::ios::binary|std::ios::out);
@@ -237,7 +247,10 @@ int main(){
         CHECK(service.submit(cut));
         CHECK(waitFor([&]{auto v=service.view();return v&&v->ack==1&&v->ok&&v->timeline.length()==6;}));
         EditorCommand view;view.op=EditorOp::viewport;view.id=2;view.range={0,6};view.columns=6;
-        CHECK(service.submit(view));CHECK(waitFor([&]{auto v=service.view();return v&&v->wave&&v->wave->bins.size()==6;}));
+        CHECK(service.submit(view));CHECK(waitFor([&]{auto v=service.view();return v&&v->wave&&v->wave->bins.size()==6&&v->overview==v->wave;}));
+        const auto fullOverview=service.view()->overview;
+        view.id=22;view.range={1,4};view.columns=3;
+        CHECK(service.submit(view));CHECK(waitFor([&]{auto v=service.view();return v&&v->ack==22&&v->wave&&v->wave->range.begin==1&&v->overview==fullOverview;}));
         EditorCommand play;play.op=EditorOp::play;play.id=3;play.range={0,6};
         CHECK(service.submit(play));
         CHECK(waitFor([&]{auto v=service.view();return v&&v->ack==3&&v->ok;}));
@@ -245,6 +258,15 @@ int main(){
         CHECK(waitFor([&]{return preview.pull(l.data(),r.data(),6,48000,true)==6;}));
         CHECK(l[0]==.125f&&l[2]==.625f&&r[5]==.25f);
         service.stopPreview();CHECK(preview.pull(l.data(),r.data(),6,48000,true)==0);
+        preview.setMonitorGain(0.f);play.id=31;CHECK(service.submit(play));
+        CHECK(waitFor([&]{auto v=service.view();return v&&v->ack==31&&v->ok;}));
+        CHECK(waitFor([&]{return preview.pull(l.data(),r.data(),6,48000,true)==6;}));
+        for(int i=0;i<6;++i)CHECK(l[i]==0.f&&r[i]==0.f);
+        preview.setMonitorGain(.5f);play.id=32;CHECK(service.submit(play));
+        CHECK(waitFor([&]{auto v=service.view();return v&&v->ack==32&&v->ok;}));
+        CHECK(waitFor([&]{return preview.pull(l.data(),r.data(),6,48000,true)==6;}));
+        CHECK(l[0]==.0625f&&l[2]==.3125f&&r[5]==.125f);
+        service.stopPreview();preview.setMonitorGain(0.f);
         EditorCommand out;out.op=EditorOp::exportAudio;out.id=4;out.range={0,6};out.path=root/"service-export.wav";
         CHECK(service.submit(out));CHECK(waitFor([&]{auto v=service.view();return v&&v->ack==4&&v->ok;}));
         OwnedWav24Reader exported(out.path);CHECK(exported.valid()&&exported.frames()==6);
@@ -315,6 +337,41 @@ int main(){
         CHECK(ready);
         ProjectStore verify(48000);CHECK(verify.open(store.root()));
         CHECK(verify.recoverSealed([]{return false;}));CHECK(verify.project().state().length()==4);
+    }
+    {
+        ProjectStore store(48000);CHECK(store.create(root/"partial-recovery"));
+        const auto take=store.root()/"takes"/"Take-1";
+        CHECK(fs::create_directories(take));
+        const auto partial=take/"Part-1.wav.partial",final=take/"Part-1.wav";
+        float x[4]{.125f,.25f,.5f,.75f};
+        {std::ofstream out(partial,std::ios::binary);Wav24Writer writer(out,48000);
+         CHECK(writer.append(x,x,4)==Wav24Writer::Result::ok);CHECK(writer.checkpoint());
+         CHECK(writer.append(x,x,4)==Wav24Writer::Result::ok);}
+        const auto originalSize=fs::file_size(partial);
+        CHECK(originalSize==44+8*6);
+        CHECK(store.recoverSealed([]{return false;}));CHECK(!fs::exists(final));
+        CHECK(!OwnedWav24Reader::recoverCheckpoint(partial,final,[]{return true;}));CHECK(!fs::exists(final));
+        CHECK(store.recoverSealed([]{return false;},true));
+        CHECK(store.project().state().length()==4&&fs::file_size(partial)==originalSize);
+        OwnedWav24Reader reader(final);CHECK(reader.valid()&&reader.frames()==4);
+        CHECK(reader.read(0,4,l.data(),r.data())&&l[3]==.75f);
+        CHECK(store.save());
+        ProjectStore reopened(48000);CHECK(reopened.open(store.root()));
+        CHECK(reopened.recoverSealed([]{return false;},true));CHECK(reopened.project().state().length()==4);
+        CHECK(reopened.project().erase({0,4},true));CHECK(reopened.save());
+        CHECK(store.open(reopened.root()));CHECK(store.recoverSealed([]{return false;},true));
+        CHECK(store.project().state().length()==0);
+        const auto broken=take/"Part-2.wav.partial";
+        {std::ofstream out(broken,std::ios::binary);Wav24Writer writer(out,48000);
+         CHECK(writer.append(x,x,4)==Wav24Writer::Result::ok);CHECK(writer.checkpoint());}
+        fs::resize_file(broken,44+6);
+        CHECK(!store.recoverSealed([]{return false;},true));
+        CHECK(!fs::exists(take/"Part-2.wav")&&fs::file_size(broken)==50);
+        const auto zero=take/"Part-3.wav.partial";
+        {std::ofstream out(zero,std::ios::binary);Wav24Writer writer(out,48000);
+         CHECK(writer.append(x,x,4)==Wav24Writer::Result::ok);}
+        CHECK(!OwnedWav24Reader::recoverCheckpoint(zero,take/"Part-3.wav",[]{return false;}));
+        CHECK(fs::exists(zero)&&!fs::exists(take/"Part-3.wav"));
     }
     CHECK(std::filesystem::remove_all(root)>0);
     std::cout<<"Audio Editor timeline PCM, capture prefix, real disk WAV24 record/edit/export, real peaks and workspace geometry PASS\n";

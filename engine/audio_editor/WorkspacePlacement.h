@@ -8,7 +8,7 @@ enum class Placement{hidden,full,dockLeft,dockRight,floating};
 struct Rect{int x{},y{},w{},h{};constexpr bool operator==(const Rect&)const=default;};
 struct Geometry{Placement effective{Placement::hidden};Rect mixer{},editor{},splitter{};bool displacesBrowser{};};
 struct WorkspacePlacement{
-    static constexpr int divider=8,minEditorWidth=960,minEditorHeight=520,scale=10000;
+    static constexpr int divider=8,minEditorWidth=560,minEditorHeight=420,scale=10000;
     Placement desired{Placement::hidden},last{Placement::full},lastDock{Placement::dockRight};
     int ratio{6250};
     constexpr void select(Placement p)noexcept{

@@ -125,33 +125,46 @@ public:
         if(!adopt(file,true))return false;
         receipts_.insert(key);return true;
     }
-    // Only sealed files; never touch an active .partial or infer PCM from
-    // file length. Source files remain intact even if recovery fails.
-    bool recoverSealed(const std::function<bool()>& cancel){
+    // Recover sealed receipts, and optionally checkpoint prefixes in an
+    // idle project. Never touch active capture or mutate original partials.
+    bool recoverSealed(const std::function<bool()>& cancel,bool idlePartials=false){
         std::error_code ec;const auto takes=root_/"takes";
         if(!fs::exists(takes,ec))return !ec;
-        std::vector<fs::path> files;
+        std::set<fs::path> uniqueFiles;
         for(fs::directory_iterator it(takes,ec),end;!ec&&it!=end;it.increment(ec)){
             if(cancel())return false;
             if(it->is_symlink(ec)||!it->is_directory(ec))continue;
             for(fs::directory_iterator part(it->path(),ec),last;!ec&&part!=last;part.increment(ec)){
                 if(cancel())return false;
-                if(part->is_symlink(ec)||!part->is_regular_file(ec)||!validReceipt(part->path().lexically_relative(root_)))continue;
-                if(files.size()>=maxSpans)return fail("Take recovery limit");
-                files.push_back(part->path());
+                if(part->is_symlink(ec)||!part->is_regular_file(ec))continue;
+                auto file=part->path();
+                if(idlePartials&&file.extension()==".partial")file.replace_extension();
+                if(!validReceipt(file.lexically_relative(root_)))continue;
+                uniqueFiles.insert(file);
+                if(uniqueFiles.size()>maxSpans)return fail("Take recovery limit");
             }
             if(ec)return fail("Cannot scan take folder");
         }
         if(ec)return fail("Cannot scan take folder");
+        std::vector<fs::path> files(uniqueFiles.begin(),uniqueFiles.end());
         std::sort(files.begin(),files.end(),[](const auto& a,const auto& b){
             if(a.parent_path()!=b.parent_path())return a.parent_path()<b.parent_path();
             const auto x=a.filename().string(),y=b.filename().string();
             return x.size()!=y.size()?x.size()<y.size():x<y;
         });
+        bool all=true;
         for(const auto& file:files){
-            if(cancel()||!admitTake(file))return false;
+            if(cancel())return false;
+            if(receipts_.count(file.lexically_relative(root_).generic_string()))continue;
+            ec.clear();const bool exists=fs::exists(file,ec);
+            if(ec){all=false;continue;}
+            if(!exists&&idlePartials){
+                auto partial=file;partial+=".partial";
+                if(!OwnedWav24Reader::recoverCheckpoint(partial,file,cancel)){all=false;continue;}
+            }
+            if(fs::is_symlink(file,ec)||ec||!admitTake(file))all=false;
         }
-        return true;
+        return all;
     }
     // Versioned, bounded text manifest. Immutable assets remain even if
     // currently unreferenced (undo/history may still reference them).
