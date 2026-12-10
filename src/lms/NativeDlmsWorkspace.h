@@ -814,6 +814,14 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
                 config->setProperty("backend",backend);config->setProperty("captureDevice",capture);config->setProperty("playbackDevice",playback);
                 config->setProperty("sampleRate",0);config->setProperty("bufferSize",0);
                 const bool same=bool(active.getProperty("open",false))&&!bool(active.getProperty("driverReadbackStale",false))&&backend==active.getProperty("backend",{}).toString()&&playback==active.getProperty("playbackDevice",{}).toString();
+                // Reselecting the current device is a legitimate recovery intent.
+                // Retain its exact format and pin masks; canonical Apply decides idempotence.
+                if(same){
+                    config->setProperty("captureDevice",active.getProperty("captureDevice",{}));
+                    config->setProperty("sampleRate",active.getProperty("rate",0));
+                    config->setProperty("bufferSize",active.getProperty("buffer",0));
+                    for(const char* name:{"enabledInputs","enabledOutputs"})config->setProperty(name,active.getProperty(name,{}));
+                }
                 configs.emplace_back(config.release());menu.addItem(int(configs.size()),playback+" · "+backend,true,same);
             }
         }
@@ -833,7 +841,6 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
             [safe,active,configs=std::move(configs)](int i){
                 if(!safe||!safe->isShowing()||i<=0||i>int(configs.size()))return;
                 const auto& c=configs[std::size_t(i-1)];
-                if(!c.getProperty("enabledOutputs",{}).isArray()&&bool(active.getProperty("open",false))&&!bool(active.getProperty("driverReadbackStale",false))&&c.getProperty("backend",{})==active.getProperty("backend",{})&&c.getProperty("playbackDevice",{})==active.getProperty("playbackDevice",{}))return;
                 safe->submitDevice(c,active);
             });
     }
@@ -1067,9 +1074,13 @@ public:
             metal(g,{8,bank.getY()-35,getWidth()-16,31});
             text(g,getWidth()<480?"Outputs":"Speaker outputs",{18,bank.getY()-35,getWidth()<480?80:164,31},13.f);
             const auto page=pageKey(1);
-            if(geo_.visibleOutputs<int(d->outputs.size())){pageButton(g,pageKey(0),false);pageButton(g,page,true);}
-            const int countX=page.getRight()+7,countEnd=bankFocus()?focusKey().getX()-5:getWidth()-10;
-            text(g,"Outputs "+juce::String(first_+1)+"-"+juce::String(first_+geo_.visibleOutputs)+" / "+juce::String(int(d->outputs.size())),{countX,bank.getY()-33,std::max(1,std::min(220,countEnd-countX)),26},getWidth()<480?10.f:12.f,juce::Colour(0xffa0b5bf));
+            const bool paged=geo_.visibleOutputs<int(d->outputs.size());
+            if(paged){pageButton(g,pageKey(0),false);pageButton(g,page,true);}
+            const int countX=paged?page.getRight()+7:184,countEnd=bankFocus()?focusKey().getX()-5:getWidth()-10;
+            const auto assigned=std::count_if(d->outputs.begin(),d->outputs.end(),[this](const auto& p){return route(p.outputId)!=nullptr;});
+            const auto count=paged?juce::String(first_+1)+"-"+juce::String(first_+geo_.visibleOutputs)+" / "+juce::String(int(d->outputs.size())):
+                juce::String(int(assigned))+" / "+juce::String(int(d->outputs.size()))+" assigned";
+            text(g,count,{countX,bank.getY()-33,std::max(1,std::min(220,countEnd-countX)),26},getWidth()<480?10.f:12.f,juce::Colour(0xffa0b5bf));
             if(bankFocus())key(g,focusKey(),"Focus tuning");
             g.setColour(juce::Colour(0xff111416));g.fillRoundedRectangle(rect(geo_.splitter).toFloat(),2.f);
             juce::Graphics::ScopedSaveState clip(g);g.reduceClipRegion(bank);
@@ -1102,7 +1113,8 @@ public:
             const int rowH=std::max(32,std::min(89,(in.getHeight()-40)/std::max(1,int(d->crossoverHz.size()))));
             for(int i=0;i<int(d->crossoverHz.size());++i){R row=boundaryRow(i,int(d->crossoverHz.size()));if(row.getBottom()>in.getBottom())break;if(knob_.isValid()&&rowH>=60){const float cx=float(row.getX()+29),cy=float(row.getY()+29);juce::Path arc;arc.addCentredArc(cx,cy,25.f,25.f,0.f,-2.35f,2.35f,true);g.setColour(juce::Colour(0xffbac9d0));g.strokePath(arc,juce::PathStrokeType(3.f));juce::Path pos;pos.addCentredArc(cx,cy,25.f,25.f,0.f,-2.35f,float(-2.35+4.7*fractionAt(d->crossoverHz[static_cast<std::size_t>(i)],graphRate_)),true);g.setColour(juce::Colour(0xffefa64b));g.strokePath(pos,juce::PathStrokeType(3.f));{juce::Graphics::ScopedSaveState state(g);g.setOpacity(1.f);g.drawImageWithin(knob_,row.getX()+9,row.getY()+9,40,40,juce::RectanglePlacement::centred);}}text(g,band(i,d->ways)+" / "+band(i+1,d->ways),row.withTrimmedLeft(rowH>=60?70:0).withHeight(22),12.f,colour(i));auto value=row.withTrimmedLeft(rowH>=60?70:0).withTrimmedTop(22).withHeight(std::min(25,row.getHeight()-22));
                 recess(g,value);text(g,juce::String(d->crossoverHz[static_cast<std::size_t>(i)],1)+" Hz",value,14.f,juce::Colour(0xff95e4f8),juce::Justification::centred);
-                // Filter family is stated once in the header.}}
+                // Filter family is stated once in the header.
+            }}
         if(const auto* p=dspOutput())paintDsp(g,*p);
         if(!menuId_.empty()){auto m=menuRect();metal(g,m);text(g,"OUTPUT / "+juce::String(menuId_),m.withHeight(30).reduced(10,0),13.f);for(int i=menuScroll_;i<std::min(int(menuPorts_.size())+1,menuScroll_+menuRows());++i){R row(m.getX()+7,m.getY()+32+(i-menuScroll_)*28,m.getWidth()-14,27);bool used=i&&menuPorts_[static_cast<std::size_t>(i-1)].occupied;juce::String label=i?menuPorts_[static_cast<std::size_t>(i-1)].name:"Unassign";if(used)label+=" / IN USE";text(g,label,row.reduced(6,0),12.f,used?juce::Colour(0xff77848b):juce::Colour(0xffd9e5e9));}text(g,"Scroll for more / Esc to close",{m.getX()+10,m.getBottom()-25,m.getWidth()-20,20},11.f);}
     }

@@ -374,8 +374,8 @@ test('DEVICE2 native device list is cached on overlay open; explicit scan is fai
  assert.match(section,/action == "audioDeviceRefresh"/);
  assert.match(section,/emitDeviceInventory\(true\)/);
  assert.doesNotMatch(section,/scanForDevices/);
- const inventory=native.slice(native.indexOf('void emitDeviceInventory('),
-                              native.indexOf('juce::var currentDeviceSnapshot()'));
+ const inventory=native.slice(native.indexOf('juce::var collectDeviceInventory('),
+                              native.indexOf('void emitDeviceInventory('));
  assert.match(inventory,/explicitRescan && scanSafe/);
  assert.match(inventory,/engine_\.allOutputsDisarmed\(\)/);
  assert.match(inventory,/type->scanForDevices\(\)/);
